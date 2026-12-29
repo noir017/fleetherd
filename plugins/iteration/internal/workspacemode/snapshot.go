@@ -74,7 +74,8 @@ func CaptureDirectorySnapshot(
 			if snap.Truncated {
 				return nil
 			}
-			if entry.Dir && defaultSnapshotSkipDirs[entry.Name] {
+			// What a link leads to is where it is, or not in here at all: that would be refused.
+			if entry.Link || entry.Dir && defaultSnapshotSkipDirs[entry.Name] {
 				continue
 			}
 			childRel := entry.Name

@@ -18,14 +18,15 @@ type Client interface {
 	Git(ctx context.Context, params gatewayplugin.WorkspaceGitParams) (gatewayplugin.WorkspaceGitResult, error)
 }
 
-// FileOpsClient extends Client with mutating workspace.files operations (mkdirp, write, rename, remove).
+// FileOpsClient extends Client with mutating workspace.files operations. RemoveTree is the only way anything with
+// something in it is deleted: the gateway follows no link in there, nor one that is swapped in while it is at it.
 // Existing read/git-only mocks continue implementing Client without breaking.
 type FileOpsClient interface {
 	Client
 	WriteFile(ctx context.Context, params gatewayplugin.WorkspaceWriteFileParams) (gatewayplugin.WorkspaceWriteFileResult, error)
 	Mkdirp(ctx context.Context, params gatewayplugin.WorkspacePathParams) (gatewayplugin.WorkspaceMkdirpResult, error)
-	Rename(ctx context.Context, params gatewayplugin.WorkspaceRenameParams) (gatewayplugin.WorkspaceRenameResult, error)
-	Remove(ctx context.Context, params gatewayplugin.WorkspacePathParams) (gatewayplugin.WorkspaceRemoveResult, error)
+	RemoveTree(ctx context.Context, params gatewayplugin.WorkspacePathParams) (gatewayplugin.WorkspaceRemoveTreeResult, error)
+	LinkFile(ctx context.Context, params gatewayplugin.WorkspaceLinkFileParams) (gatewayplugin.WorkspaceLinkFileResult, error)
 }
 
 const (
@@ -86,10 +87,10 @@ func (a *pluginAdapter) Mkdirp(ctx context.Context, params gatewayplugin.Workspa
 	return a.plugin.WorkspaceMkdirp(ctx, params)
 }
 
-func (a *pluginAdapter) Rename(ctx context.Context, params gatewayplugin.WorkspaceRenameParams) (gatewayplugin.WorkspaceRenameResult, error) {
-	return a.plugin.WorkspaceRename(ctx, params)
+func (a *pluginAdapter) RemoveTree(ctx context.Context, params gatewayplugin.WorkspacePathParams) (gatewayplugin.WorkspaceRemoveTreeResult, error) {
+	return a.plugin.WorkspaceRemoveTree(ctx, params, CallTimeout(MaxExecTimeoutMs))
 }
 
-func (a *pluginAdapter) Remove(ctx context.Context, params gatewayplugin.WorkspacePathParams) (gatewayplugin.WorkspaceRemoveResult, error) {
-	return a.plugin.WorkspaceRemove(ctx, params)
+func (a *pluginAdapter) LinkFile(ctx context.Context, params gatewayplugin.WorkspaceLinkFileParams) (gatewayplugin.WorkspaceLinkFileResult, error) {
+	return a.plugin.WorkspaceLinkFile(ctx, params, CallTimeout(MaxExecTimeoutMs))
 }

@@ -3,9 +3,9 @@ package worktree
 import (
 	"context"
 	"encoding/base64"
+	"fmt"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"strings"
 
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
@@ -140,39 +140,46 @@ func EnsureGitInfoExclude(
 	return err
 }
 
-// MakeLocalTreeWritable restores write permissions on a local directory tree so read-only
-// staged inputs can be overwritten or removed during cleanup.
-func MakeLocalTreeWritable(absDir string) {
-	if strings.TrimSpace(absDir) == "" {
+// MakeLocalTreeReadOnly keeps the files under rel, a directory in workDir, from being changed. The directories stay
+// writable: one that is not could not even be deleted by the person it belongs to. No link is followed, on the way there
+// or in there: what it leads to is not the plugin's.
+func MakeLocalTreeReadOnly(workDir, rel string) {
+	if strings.TrimSpace(workDir) == "" {
 		return
 	}
-	if _, err := os.Stat(absDir); err != nil {
-		return
-	}
-	_ = filepath.WalkDir(absDir, func(p string, d fs.DirEntry, err error) error {
+	dir, err := os.OpenRoot(workDir)
+	for _, name := range strings.Split(rel, "/") {
 		if err != nil {
-			_ = os.Chmod(p, 0o755)
-			return nil
+			return
 		}
-		if d.IsDir() {
-			_ = os.Chmod(p, 0o755)
-		} else {
-			_ = os.Chmod(p, 0o644)
+		dir, err = openRealDir(dir, name)
+	}
+	if err != nil {
+		return
+	}
+	defer func() { _ = dir.Close() }()
+	_ = fs.WalkDir(dir.FS(), ".", func(p string, d fs.DirEntry, err error) error {
+		if err == nil && d.Type().IsRegular() {
+			_ = dir.Chmod(p, 0o444)
 		}
 		return nil
 	})
 }
 
-// MakeLocalTreeReadOnly keeps what is in a local directory tree from being changed. The directories stay writable: one
-// that is not could not even be deleted by the person it belongs to.
-func MakeLocalTreeReadOnly(absDir string) {
-	if strings.TrimSpace(absDir) == "" {
-		return
+// openRealDir opens a directory in another one, which it closes; not one behind a link.
+func openRealDir(in *os.Root, name string) (*os.Root, error) {
+	defer func() { _ = in.Close() }()
+	at, err := in.Lstat(name)
+	if err != nil {
+		return nil, err
 	}
-	_ = filepath.WalkDir(absDir, func(p string, d fs.DirEntry, err error) error {
-		if err == nil && !d.IsDir() {
-			_ = os.Chmod(p, 0o444)
-		}
-		return nil
-	})
+	dir, err := in.OpenRoot(name)
+	if err != nil {
+		return nil, err
+	}
+	if is, err := dir.Stat("."); err != nil || !os.SameFile(at, is) {
+		_ = dir.Close()
+		return nil, fmt.Errorf("%s is not a directory of its own", name)
+	}
+	return dir, nil
 }

@@ -14,7 +14,6 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/dag"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/workspaceclient"
-	"github.com/noir017/fleetherd/plugins/iteration/internal/worktree"
 )
 
 type localFileOpsWorkspace struct {
@@ -57,21 +56,12 @@ func (c *localFileOpsWorkspace) Mkdirp(_ context.Context, params gatewayplugin.W
 	return gatewayplugin.WorkspaceMkdirpResult{Created: true}, nil
 }
 
-func (c *localFileOpsWorkspace) Rename(_ context.Context, params gatewayplugin.WorkspaceRenameParams) (gatewayplugin.WorkspaceRenameResult, error) {
-	from := filepath.Join(c.roots[params.WorkspaceRef], filepath.FromSlash(params.From))
-	to := filepath.Join(c.roots[params.WorkspaceRef], filepath.FromSlash(params.To))
-	if err := os.Rename(from, to); err != nil {
-		return gatewayplugin.WorkspaceRenameResult{}, err
-	}
-	return gatewayplugin.WorkspaceRenameResult{Renamed: true}, nil
+func (c *localFileOpsWorkspace) RemoveTree(_ context.Context, params gatewayplugin.WorkspacePathParams) (gatewayplugin.WorkspaceRemoveTreeResult, error) {
+	return workspaceclient.LocalRemoveTree(c.roots[params.WorkspaceRef], params)
 }
 
-func (c *localFileOpsWorkspace) Remove(_ context.Context, params gatewayplugin.WorkspacePathParams) (gatewayplugin.WorkspaceRemoveResult, error) {
-	abs := filepath.Join(c.roots[params.WorkspaceRef], filepath.FromSlash(params.Path))
-	if err := os.RemoveAll(abs); err != nil {
-		return gatewayplugin.WorkspaceRemoveResult{}, err
-	}
-	return gatewayplugin.WorkspaceRemoveResult{Removed: true}, nil
+func (c *localFileOpsWorkspace) LinkFile(_ context.Context, params gatewayplugin.WorkspaceLinkFileParams) (gatewayplugin.WorkspaceLinkFileResult, error) {
+	return workspaceclient.LocalLinkFile(c.roots[params.WorkspaceRef], params)
 }
 
 func TestStageTaskInputsIsolatedReadOnlyAndOversized(t *testing.T) {
@@ -108,7 +98,6 @@ func TestStageTaskInputsIsolatedReadOnlyAndOversized(t *testing.T) {
 	}
 
 	t2Dir := t.TempDir()
-	t.Cleanup(func() { worktree.MakeLocalTreeWritable(filepath.Join(t2Dir, ".fleetherd-iter", "inputs")) })
 
 	inputs, err := mgr.GetTaskInputs(ctx, GetTaskInputsRequest{IterationID: "iter1", TaskID: "T2", BindAttemptNo: 1})
 	if err != nil {
@@ -203,7 +192,6 @@ func TestStageTaskInputsGitCommitInPlaceSkipAndGitInfoExclude(t *testing.T) {
 	if err := os.Remove(filepath.Join(repo, "from_commit.txt")); err != nil {
 		t.Fatalf("remove from_commit.txt: %v", err)
 	}
-	t.Cleanup(func() { worktree.MakeLocalTreeWritable(filepath.Join(repo, ".fleetherd-iter", "inputs")) })
 
 	inputs, err := mgr.GetTaskInputs(ctx, GetTaskInputsRequest{IterationID: "iter1", TaskID: "T2", BindAttemptNo: 1})
 	if err != nil {
@@ -271,7 +259,6 @@ func TestStagedManifestLeavesAHandedOverFileOfThatNameAlone(t *testing.T) {
 		}
 	}
 	workDir := t.TempDir()
-	t.Cleanup(func() { worktree.MakeLocalTreeWritable(filepath.Join(workDir, ".fleetherd-iter", "inputs")) })
 	inputs, err := mgr.GetTaskInputs(ctx, GetTaskInputsRequest{IterationID: "iter1", TaskID: "T2", BindAttemptNo: 1})
 	if err != nil {
 		t.Fatalf("GetTaskInputs: %v", err)

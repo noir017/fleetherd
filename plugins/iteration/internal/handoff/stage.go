@@ -3,10 +3,9 @@ package handoff
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"path"
-	"path/filepath"
-	"sort"
 	"strings"
 
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
@@ -62,10 +61,6 @@ func (m *Manager) StageTaskInputs(ctx context.Context, req StageInputsRequest) (
 	maxTotalBytes := req.MaxTotalBytes
 	if maxTotalBytes <= 0 {
 		maxTotalBytes = DefaultStageMaxTotalBytes
-	}
-
-	if host == "local" {
-		worktree.MakeLocalTreeWritable(filepath.Join(workDir, worktree.StagedInputsRel))
 	}
 
 	openedDst, err := fc.Open(ctx, gatewayplugin.WorkspaceOpenParams{
@@ -139,7 +134,7 @@ func (m *Manager) StageTaskInputs(ctx context.Context, req StageInputsRequest) (
 			}
 
 			if !depHasFiles {
-				_ = removeStageDir(ctx, fc, openedDst.WorkspaceRef, openedDst.Host, depDir)
+				_, _ = fc.RemoveTree(ctx, gatewayplugin.WorkspacePathParams{WorkspaceRef: openedDst.WorkspaceRef, Host: openedDst.Host, Path: depDir})
 			}
 
 			switch art.Kind {
@@ -202,6 +197,7 @@ func (m *Manager) StageTaskInputs(ctx context.Context, req StageInputsRequest) (
 				WorkspaceRef: openedDst.WorkspaceRef,
 				Host:         openedDst.Host,
 				Path:         depDir,
+				NoLinks:      true,
 			}); mkErr == nil {
 				// What was handed over may itself be called MANIFEST.md, and is not written over.
 				manifestRel = freeStagePath(ctx, fc, openedDst, manifestRel)
@@ -217,6 +213,7 @@ func (m *Manager) StageTaskInputs(ctx context.Context, req StageInputsRequest) (
 					Content:      strings.Join(manifestLines, "\n") + "\n",
 					Encoding:     "utf8",
 					Expect:       gatewayplugin.WorkspaceWriteExpect{Force: true},
+					NoLinks:      true,
 				}); wErr != nil {
 					out.Warnings = append(out.Warnings, fmt.Sprintf("stage %s: %v", manifestRel, wErr))
 				}
@@ -231,7 +228,7 @@ func (m *Manager) StageTaskInputs(ctx context.Context, req StageInputsRequest) (
 			_ = worktree.EnsureGitInfoExclude(ctx, m.ws, host, repoRoot, req.GrantID, worktree.DefaultGitExcludePatterns...)
 		}
 		if host == "local" {
-			worktree.MakeLocalTreeReadOnly(filepath.Join(workDir, worktree.StagedInputsRel))
+			worktree.MakeLocalTreeReadOnly(workDir, worktree.StagedInputsRel)
 		}
 	}
 
@@ -384,12 +381,17 @@ func (m *Manager) stageDirectory(
 		srcRoot = snap.Path(art.RelPath)
 	}
 
-	files, walkErr := listSourceDirFiles(ctx, fc, openedSrc.WorkspaceRef, openedSrc.Host, srcRoot)
-	if walkErr != nil {
+	type source struct{ sub, real string }
+	var files []source
+	walkErr := workspaceclient.Walk(ctx, fc, openedSrc, srcRoot, workspaceclient.WalkOptions{Limit: maxStageDirEntries}, func(rel, real string) error {
+		files = append(files, source{rel, real})
+		return nil
+	})
+	if walkErr != nil && !errors.Is(walkErr, workspaceclient.ErrTooMany) {
 		return 0, 0, nil, walkErr
 	}
-	for _, sub := range files {
-		srcPath := path.Join(srcRoot, sub)
+	for _, f := range files {
+		sub, srcPath := f.sub, f.real
 		st, stErr := fc.Stat(ctx, gatewayplugin.WorkspaceStatParams{
 			WorkspaceRef: openedSrc.WorkspaceRef,
 			Host:         openedSrc.Host,
@@ -436,6 +438,7 @@ func writeStagedFile(
 			WorkspaceRef: openedDst.WorkspaceRef,
 			Host:         openedDst.Host,
 			Path:         parent,
+			NoLinks:      true,
 		}); err != nil {
 			return err
 		}
@@ -453,52 +456,9 @@ func writeStagedFile(
 		Content:      content,
 		Encoding:     enc,
 		Expect:       gatewayplugin.WorkspaceWriteExpect{Force: true},
+		NoLinks:      true,
 	})
 	return err
-}
-
-func listSourceDirFiles(
-	ctx context.Context,
-	fc workspaceclient.FileOpsClient,
-	wsRef, host, rootRel string,
-) ([]string, error) {
-	type item struct {
-		abs string
-		sub string
-	}
-	queue := []item{{abs: rootRel, sub: ""}}
-	var files []string
-	seen := 0
-	for len(queue) > 0 {
-		cur := queue[0]
-		queue = queue[1:]
-		res, err := fc.ListDir(ctx, gatewayplugin.WorkspaceListDirParams{
-			WorkspaceRef: wsRef,
-			Host:         host,
-			Path:         cur.abs,
-		})
-		if err != nil {
-			return nil, err
-		}
-		for _, e := range res.Entries {
-			seen++
-			if seen > maxStageDirEntries {
-				return files, nil
-			}
-			nextSub := e.Name
-			if cur.sub != "" {
-				nextSub = path.Join(cur.sub, e.Name)
-			}
-			nextAbs := path.Join(cur.abs, e.Name)
-			if e.Dir {
-				queue = append(queue, item{abs: nextAbs, sub: nextSub})
-			} else {
-				files = append(files, nextSub)
-			}
-		}
-	}
-	sort.Strings(files)
-	return files, nil
 }
 
 // freeStagePath returns rel, or the first of rel-1, rel-2 ... (before its extension) where nothing is.
@@ -512,35 +472,6 @@ func freeStagePath(ctx context.Context, fc workspaceclient.FileOpsClient, ws gat
 		}
 		free = fmt.Sprintf("%s-%d%s", strings.TrimSuffix(rel, ext), n, ext)
 	}
-}
-
-func removeStageDir(ctx context.Context, fc workspaceclient.FileOpsClient, wsRef, host, rel string) error {
-	st, err := fc.Stat(ctx, gatewayplugin.WorkspaceStatParams{
-		WorkspaceRef: wsRef,
-		Host:         host,
-		Path:         rel,
-	})
-	if err != nil || !st.Exists {
-		return err
-	}
-	if st.Dir == nil || !*st.Dir {
-		_, err = fc.Remove(ctx, gatewayplugin.WorkspacePathParams{WorkspaceRef: wsRef, Host: host, Path: rel})
-		return err
-	}
-	res, err := fc.ListDir(ctx, gatewayplugin.WorkspaceListDirParams{WorkspaceRef: wsRef, Host: host, Path: rel})
-	if err != nil {
-		return err
-	}
-	for _, e := range res.Entries {
-		child := path.Join(rel, e.Name)
-		if e.Dir {
-			_ = removeStageDir(ctx, fc, wsRef, host, child)
-		} else {
-			_, _ = fc.Remove(ctx, gatewayplugin.WorkspacePathParams{WorkspaceRef: wsRef, Host: host, Path: child})
-		}
-	}
-	_, err = fc.Remove(ctx, gatewayplugin.WorkspacePathParams{WorkspaceRef: wsRef, Host: host, Path: rel})
-	return err
 }
 
 func sanitizeStageSegment(taskID string) string {

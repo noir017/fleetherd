@@ -126,6 +126,16 @@ export async function placesOf(ws: Workspace, paths: readonly string[], mode: Pa
   });
 }
 
+const LINKS = `cd -- "$1" || exit 1; for f in * .[!.]* ..?*; do if [ -h "./$f" ]; then printf '%s\\000' "$f"; fi; done`;
+
+/** The names in a directory that are links. */
+export async function linksIn(ws: Workspace, dir: string): Promise<ReadonlySet<string>> {
+  if (ws.host === 'local') return new Set(fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isSymbolicLink()).map((e) => e.name));
+  const res = await ws.run(['sh', '-c', LINKS, 'fleetherd', dir], { cwd: '/', timeoutMs: 30_000, maxBytes: 8 << 20 });
+  if (res.code !== 0 || res.truncated) throw new Error(`could not tell the links in ${dir} on ${ws.host}`);
+  return new Set(res.output.toString('utf8').split('\0').filter(Boolean));
+}
+
 /** `.git`, also as the file systems of other machines spell it: any case, a dot or space at its end, its short name, a stream of it, characters macOS leaves out. */
 export function isGitName(name: string): boolean {
   const plain = name.replace(/[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/g, '').split(':')[0]!.toLowerCase().replace(/[. ]+$/, '');

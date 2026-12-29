@@ -376,7 +376,8 @@ func (m *Manager) prepareIsolatedDir(
 		if err != nil {
 			return nil, fmt.Errorf("look for the directory of attempt #%d: %w", before.AttemptNo, err)
 		}
-		if kept = st.Exists; kept {
+		// A link in its place leads to somebody else's files: this attempt begins anew.
+		if kept = st.Exists && st.LeadsTo == ""; kept {
 			workDirRel = before.WorkDirRel
 		}
 	}
@@ -385,6 +386,8 @@ func (m *Manager) prepareIsolatedDir(
 		WorkspaceRef: opened.WorkspaceRef,
 		Host:         opened.Host,
 		Path:         workDirRel,
+		NoLinks:      true,
+		Own:          !kept,
 	}); err != nil {
 		return nil, fmt.Errorf("mkdirp isolated_dir %q: %w", workDirRel, err)
 	}
