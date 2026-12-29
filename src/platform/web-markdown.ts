@@ -38,7 +38,7 @@
  * alternative makes every streamed code block flicker through a paragraph first.
  */
 
-import type { AskCard, ScheduleCard } from '../types.js';
+import type { AskCard, PluginCard, ScheduleCard } from '../types.js';
 import { anchor, bareUrlAt } from './bare-url.js';
 import { icon } from './webui/icons.js';
 
@@ -240,6 +240,10 @@ export function renderWebAsk(card: AskCard): string {
   if (card.variant !== 'permission') return renderWebMarkdown(card.prompt);
   const detail = card.detail ? `\n\n\`\`\`\n${card.detail}\n\`\`\`` : '';
   return renderWebMarkdown(`\`\`\`\n${card.prompt}\n\`\`\`${detail}`);
+}
+
+export function renderWebPluginCard(card: PluginCard): string {
+  return card.body ? renderWebMarkdown(card.body) : '';
 }
 
 export function renderWebScheduleCard(card: ScheduleCard): string {

@@ -6,6 +6,7 @@ import { text } from '../../../services/api.js';
 import { askFormHtml, settledFormHtml } from './ask-form-markup.js';
 import { btwAsked } from './btw.js';
 import { messageActionsMarkup, polishLabel } from './message-actions.js';
+import { pluginCardHtml } from './plugin-card.js';
 import { relayAsked, relayFace } from './relay-card.js';
 import { turnAwayText, type TurnDiffOutcome } from './turn-diff.js';
 import type {
@@ -557,6 +558,7 @@ function msgBodyHtml(
   if (!hist && m.workdir) return workdirPicker(m, ctx.icons);
   const card = m.ask ? askCard(key, m, m.ask, hist, ctx) : null;
   if (card !== null) return card;
+  if (m.pluginCard) return pluginCardHtml(m, m.pluginCard, ctx.icons);
   let h = bubbleHtml(key, m, folded, ctx);
   if (m.file) h += renderFileAttachment(m);
   if (m.turnChanges) h += turnChangeRow(m, ctx.icons, ctx.canOpenGit, Boolean(ctx.canOpenSideDiff), ctx.sideDiffs?.[key]);
