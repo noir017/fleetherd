@@ -12,6 +12,7 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/execution"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/handoff"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/itermemory"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/worktree"
 )
 
@@ -151,6 +152,15 @@ func (a *App) handleExecutionStart(ctx context.Context, raw json.RawMessage) (an
 	res, err := mgr.StartAttempt(ctx, in)
 	if err != nil {
 		return nil, mapC3bError(err)
+	}
+	if res.Session.State == store.SessionStateFailed && res.Session.TopicID == "" {
+		msg := res.Session.OutcomeReason
+		if st, stErr := a.Store(); stErr == nil {
+			if _, text, fErr := st.GetAttemptFailure(ctx, in.IterationID, in.TaskID, res.Session.AttemptNo); fErr == nil && text != "" {
+				msg = text
+			}
+		}
+		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, msg, nil)
 	}
 	return res, nil
 }
