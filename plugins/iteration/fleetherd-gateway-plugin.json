@@ -19,7 +19,8 @@
       "services.provide",
       "sessions.actions",
       "events.subscribe",
-      "operations.query"
+      "operations.query",
+      "ui.cards"
     ]
   },
   "contributes": {

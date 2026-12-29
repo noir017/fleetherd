@@ -37,6 +37,14 @@ func TestRegisteredSurfaceMatchesBaseline(t *testing.T) {
 		"iteration.handoff.inputs",
 		"iteration.handoff.read",
 		"iteration.info",
+		"iteration.lifecycle.confirm.cancel",
+		"iteration.lifecycle.confirm.request",
+		"iteration.lifecycle.delete",
+		"iteration.lifecycle.pause-immediate",
+		"iteration.lifecycle.pause-scheduling",
+		"iteration.lifecycle.resume",
+		"iteration.lifecycle.status",
+		"iteration.lifecycle.terminate",
 		"iteration.memory.archive",
 		"iteration.memory.context",
 		"iteration.memory.delete",
@@ -110,6 +118,7 @@ func TestRegisteredSurfaceMatchesBaseline(t *testing.T) {
 	}
 
 	wantSources := []string{
+		gatewayplugin.CardsEventSource,
 		gatewayplugin.EventSourceGatewayTopics,
 		gatewayplugin.TriggersEventSource,
 	}
@@ -125,6 +134,7 @@ func TestRegisteredSurfaceMatchesBaseline(t *testing.T) {
 		gatewayplugin.CapabilitySessionsActions,
 		gatewayplugin.CapabilityTopicsManage,
 		gatewayplugin.CapabilityTriggersManage,
+		gatewayplugin.CapabilityUiCards,
 		gatewayplugin.CapabilityWorkspaceExec,
 		gatewayplugin.CapabilityWorkspaceFiles,
 	}
@@ -143,6 +153,7 @@ func TestRegistryLifecycleExplicitOrdering(t *testing.T) {
 		"core.subscribe-events",
 		"c3b.execution.reconcile",
 		"c4a.verification.reconcile",
+		"c5b.lifecycle.reconcile",
 		"c3c.scheduler.recover",
 	}
 	gotStartups := make([]string, len(startups))
