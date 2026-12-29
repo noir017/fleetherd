@@ -365,12 +365,15 @@ registerPage({
                         merged?: boolean;
                         stillBlocked?: boolean;
                         needsRework?: boolean;
+                        reason?: string;
                         detail?: string;
                       };
                     };
                     const r = res?.result;
                     if (r?.merged) {
                       currentCtx.ui.showToast(t('dec.landingMergedToast'), { tone: 'ok' });
+                    } else if (r?.reason === 'in_progress') {
+                      currentCtx.ui.showToast(t('dec.landingInProgressToast'), { tone: 'info' });
                     } else if (r?.needsRework) {
                       currentCtx.ui.showToast(
                         t('dec.landingConflictToast', { detail: r.detail || '' }),
