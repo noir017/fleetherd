@@ -1,7 +1,8 @@
 import crypto from 'node:crypto';
 import type net from 'node:net';
 import type { PluginDataChannelServer, IssuedDataChannel } from './data-channel.js';
-import { PluginRpcError, RpcErrorCode } from './protocol.js';
+import { PROTOCOL_ERROR_CODES } from './protocol.js';
+import { PluginRpcError } from './rpc.js';
 import type { PluginViewManager } from './views.js';
 
 export const VIEWS_STREAM_METHOD = 'views.stream';
@@ -199,24 +200,24 @@ function clampPositiveInt(value: unknown, ceiling: number): number | undefined {
 function mapStreamRpcError(err: unknown): Extract<ViewStreamOpenResult, { ok: false }> {
   if (err instanceof PluginRpcError) {
     const status =
-      err.code === RpcErrorCode.UNAUTHORIZED
+      err.code === PROTOCOL_ERROR_CODES.PERMISSION_DENIED
         ? 403
-        : err.code === RpcErrorCode.INVALID_PARAMS
+        : err.code === PROTOCOL_ERROR_CODES.INVALID_PARAMS
           ? 400
-          : err.code === RpcErrorCode.METHOD_NOT_FOUND
+          : err.code === PROTOCOL_ERROR_CODES.METHOD_NOT_FOUND
             ? 501
-            : err.code === RpcErrorCode.TIMEOUT
+            : err.code === PROTOCOL_ERROR_CODES.REQUEST_TIMEOUT
               ? 504
-              : err.code === RpcErrorCode.CANCELLED
+              : err.code === PROTOCOL_ERROR_CODES.REQUEST_CANCELLED
                 ? 499
                 : 502;
     return {
       ok: false,
       status,
       code:
-        err.code === RpcErrorCode.TIMEOUT
+        err.code === PROTOCOL_ERROR_CODES.REQUEST_TIMEOUT
           ? 'timeout'
-          : err.code === RpcErrorCode.CANCELLED
+          : err.code === PROTOCOL_ERROR_CODES.REQUEST_CANCELLED
             ? 'cancelled'
             : 'plugin_error',
       error: err.message,

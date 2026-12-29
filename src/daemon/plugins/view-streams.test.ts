@@ -4,8 +4,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { PluginDataChannelServer } from './data-channel.js';
-import type { PluginManifest } from './manifest.js';
-import { PluginRpcError, RpcErrorCode } from './protocol.js';
+import type { GatewayPluginManifest } from './manifest.js';
+import { PROTOCOL_ERROR_CODES } from './protocol.js';
+import { PluginRpcError } from './rpc.js';
 import type { PluginSession } from './session.js';
 import {
   encodeLengthPrefixedFrame,
@@ -17,14 +18,14 @@ import {
 } from './view-streams.js';
 import { PluginViewManager, UI_VIEWS_CAPABILITY, type PluginViewRuntime } from './views.js';
 
-function makeManifest(id = 'stream-demo'): PluginManifest {
+function makeManifest(id = 'stream-demo'): GatewayPluginManifest {
   return {
+    apiVersion: 1,
     id,
     name: 'Stream Demo',
     version: '1.0.0',
-    protocolVersion: '1',
-    entry: 'plugin.js',
-    capabilities: [UI_VIEWS_CAPABILITY],
+    entry: { runtime: 'node', path: 'plugin.mjs' },
+    capabilities: { required: [UI_VIEWS_CAPABILITY], optional: [] },
     contributes: {
       views: [{ id: 'viewer', title: 'Viewer', place: 'page' }],
     },
@@ -83,7 +84,7 @@ function createFakeSession(handlers: {
         if (handlers.onCall) return handlers.onCall(params ?? {});
         return { pong: true };
       }
-      throw new PluginRpcError(RpcErrorCode.METHOD_NOT_FOUND, `unknown method ${method}`);
+      throw new PluginRpcError(PROTOCOL_ERROR_CODES.METHOD_NOT_FOUND, `unknown method ${method}`);
     },
     notify: () => {},
   };
