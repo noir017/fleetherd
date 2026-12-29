@@ -8,7 +8,7 @@ import { parseTextCommand } from '../core/text-command.js';
 import { fallbackTitle } from '../core/title-namer.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
 import type { BackgroundTasksView, ConversationId, InboundMessage, PendingQueueItem, ToolEvent } from '../types.js';
-import { atWorkUnasked } from './agent.js';
+import { atWorkUnasked, CLOSED_BEFORE_DONE, TurnFailure } from './agent.js';
 import { resolveAgentCwd } from './agent-common.js';
 import type { RespawnCounts } from './config-reload.js';
 import type { CallOffReason, ConversationContext, ConversationLane, ConversationState } from './conversation-context.js';
@@ -138,6 +138,8 @@ export class ConversationTurns {
   private readonly respawnChecks = new Map<ConversationId, () => void>();
   /** Turns between recordTurnStart and recordTurnEnd: a follow-up's tools must not revive the strip. */
   private readonly liveTurns = new Set<ConversationId>();
+  /** The mergers of managed sessions that were closed (closeInput). */
+  private readonly closedInputs = new WeakSet<InboundMerger>();
   private drainingNow = false;
 
   constructor(
@@ -275,9 +277,43 @@ export class ConversationTurns {
     if (turn) this.ctx.status.live(id, statusLive(turn));
   }
 
+  /**
+   * A plugin closed this conversation: a turn that is going ends here and now, and nothing its merger still holds
+   * starts another. Told now, not as the agent unwinds: by then the topic may be open again, and the end would be
+   * taken for that of the turn it is in. True when a message was waiting and no turn had begun for it.
+   */
+  closeInput(id: ConversationId): boolean {
+    const merger = this.ctx.conversations.get(id)?.merger;
+    if (!merger) return false;
+    this.closedInputs.add(merger);
+    const waiting = merger.discardMatching(() => true) > 0 || merger.runningSince() !== undefined;
+    if (!this.liveTurns.delete(id)) return waiting;
+    this.outcomes.turnEnded(id, { kind: 'stopped' });
+    this.ctx.hooks?.onTurnEnded?.(id, { kind: 'failed', error: new TurnFailure(CLOSED_BEFORE_DONE, 'other') });
+    return false;
+  }
+
+  /** Whatever starts a turn, a message kept over a restart too: nobody works in a plugin's topic without its directory or its agent. */
+  private cannotWork(id: ConversationId, batch: readonly InboundMessage[]): boolean {
+    if (!this.ctx.managedDefect(id)) return false;
+    const last = batch.filter((m) => !GATEWAY_SENDERS.has(m.conversation.user)).at(-1);
+    if (last) this.ctx.tellDefect(id, last.conversation.platform, { channel: last.conversation.channel, ...(last.conversation.thread ? { thread: last.conversation.thread } : {}) });
+    else console.log(`[conversation] ${id}: no turn for ${batch.length} message(s): ${this.ctx.managedDefect(id)}`);
+    return true;
+  }
+
+  /** A plugin's topic is worked in by the agent on its record, which the plugin may have changed since the last turn. */
+  private followRecord(id: ConversationId): void {
+    const { store } = this.ctx;
+    const state = this.ctx.conversations.get(id);
+    const agent = store?.managedOf?.(id) ? store.boundAgent(id) : undefined;
+    if (!state || !agent || state.agentId === agent) return;
+    this.ctx.rebind(id, state, agent, state.platform, state.lane ?? { channel: '' }, false);
+  }
+
   buildMerger(conversationId: ConversationId): InboundMerger {
     const ctx = this.ctx;
-    return new InboundMerger(
+    const merger: InboundMerger = new InboundMerger(
       {
         mergeWindowMs: ctx.config.inbound.mergeWindowMs,
         maxMergeWindowMs: ctx.config.inbound.maxMergeWindowMs,
@@ -291,11 +327,12 @@ export class ConversationTurns {
         // Resolved at call time: a shared-scope conversation's platform may change after the merger is built.
         addReaction: (ref, emoji) => this.adapterFor(conversationId).addReaction(ref, emoji),
         runTurn: async (batch, signal) => {
-          if (this.refusesTurn(conversationId, batch)) return 'refused';
+          if (this.closedInputs.has(merger) || this.refusesTurn(conversationId, batch) || this.cannotWork(conversationId, batch)) return 'refused';
           const effective = this.filterAutomatedBatch(conversationId, batch);
           if (effective.length === 0) return 'refused';
+          this.followRecord(conversationId);
           beginSkillTurn(conversationId, ctx.agentIdOf(conversationId), effective);
-          return this.runner.runTurn(conversationId, effective, signal);
+          return this.runner.runTurn(conversationId, effective, signal, () => this.closedInputs.has(merger));
         },
         isWhole: (msg) => ctx.platforms.get(msg.conversation.platform)?.capabilities.wholeMessages === true,
         unsentInput: () => {
@@ -304,7 +341,7 @@ export class ConversationTurns {
         },
         steer: (batch) => {
           const effective = this.filterAutomatedBatch(conversationId, batch);
-          if (effective.length === 0) return Promise.resolve('refused' as const);
+          if (effective.length === 0 || this.closedInputs.has(merger)) return Promise.resolve('refused' as const);
           return this.runner.steer(conversationId, effective);
         },
         canSteer: () => this.runner.canSteer(conversationId),
@@ -335,6 +372,7 @@ export class ConversationTurns {
         },
       }
     );
+    return merger;
   }
 
   /**
