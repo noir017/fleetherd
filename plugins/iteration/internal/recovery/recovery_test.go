@@ -640,3 +640,54 @@ func TestCanaryRecoveryWithoutHealthProbePreventsStampede(t *testing.T) {
 		t.Fatalf("expected remaining task resumed after canary success, got tick=%+v dispatches=%d", tick2, len(disp.requests))
 	}
 }
+
+func TestFailoverProactivelySkipsOfflineAndLowQuotaCandidatesViaProbe(t *testing.T) {
+	ctx := context.Background()
+	st, _ := openTestStore(t)
+	seedIterationAndTasks(t, st, "iter-probe", "task-1")
+	seedWorkerCandidates(t, st, "iter-probe", "agent-1", "agent-2", "agent-3", "agent-4")
+
+	now := time.Date(2026, 12, 28, 17, 0, 0, 0, time.UTC)
+	disp := &fakeDispatcher{}
+	probe := probeFunc(func(_ context.Context, agentID string) (HealthObservation, bool, error) {
+		switch agentID {
+		case "agent-2":
+			return HealthObservation{AgentID: "agent-2", Available: false, Status: string(roles.AgentUnavailable), Reason: "host offline"}, true, nil
+		case "agent-3":
+			return HealthObservation{AgentID: "agent-3", Available: false, Status: string(roles.AgentQuotaExhausted), Reason: "quota below threshold"}, true, nil
+		default:
+			// agent-4 has unknown health (ok=false) -> must be treated as available.
+			return HealthObservation{}, false, nil
+		}
+	})
+	mgr := NewManager(Dependencies{
+		Store:      st,
+		Health:     probe,
+		Dispatcher: disp,
+		Policy:     Policy{QuotaCooldownDefault: 5 * time.Minute},
+		Now:        func() time.Time { return now },
+	})
+
+	res, err := mgr.HandleFailure(ctx, HandleFailureRequest{
+		IterationID: "iter-probe",
+		TaskID:      "task-1",
+		AttemptNo:   1,
+		AgentID:     "agent-1",
+		Signal:      FailureSignal{TurnFailureReason: "limit", ErrorMessage: "quota exceeded"},
+	})
+	if err != nil {
+		t.Fatalf("HandleFailure: %v", err)
+	}
+	if res.Action != "handoff" || res.NextCandidate == nil || res.NextCandidate.AgentID != "agent-4" {
+		t.Fatalf("expected proactive failover skipping offline/low-quota to agent-4, got %+v", res)
+	}
+	if len(disp.requests) != 1 || disp.requests[0].Candidate.AgentID != "agent-4" {
+		t.Fatalf("expected dispatch to agent-4, got %+v", disp.requests)
+	}
+}
+
+type probeFunc func(ctx context.Context, agentID string) (HealthObservation, bool, error)
+
+func (f probeFunc) CheckAgent(ctx context.Context, agentID string) (HealthObservation, bool, error) {
+	return f(ctx, agentID)
+}
