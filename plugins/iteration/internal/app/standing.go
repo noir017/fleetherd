@@ -162,12 +162,9 @@ func (r *round) person(taskID string) (waitsFor, bool) {
 	return waitsFor{}, false
 }
 
-// topic says what goes on in a session on record as at work.
-func (r *round) topic(ctx context.Context, topicID, what, control string, since int64) (waitsFor, error) {
-	switch control {
-	case string(gatewayplugin.TopicControlStatusPaused), string(gatewayplugin.TopicControlStatusTakenOver):
-		return waitsFor{Kind: waitPerson, Detail: what + " is " + control + " by the person"}, nil
-	}
+// topic says what goes on in a session on record as at work, going by the gateway: that a session is paused may be on
+// record here long after it was given back.
+func (r *round) topic(ctx context.Context, topicID, what string, since int64) (waitsFor, error) {
 	if r.now-since < aMomentAgo.Milliseconds() {
 		return waitsFor{Kind: waitTurn, Detail: what}, nil
 	}
@@ -186,6 +183,8 @@ func (r *round) topic(ctx context.Context, topicID, what, control string, since 
 		return waitsFor{}, err
 	}
 	switch {
+	case !got.Topic.PausedAll && got.Topic.ControlStatus == gatewayplugin.TopicControlStatusPaused && got.Topic.PausedBy == gatewayplugin.TopicControlActorPlugin:
+		return waitsFor{Detail: what + " was paused by the plugin, and the iteration goes on"}, nil
 	case got.Topic.PausedAll, got.Topic.ControlStatus == gatewayplugin.TopicControlStatusPaused, got.Topic.ControlStatus == gatewayplugin.TopicControlStatusTakenOver:
 		return waitsFor{Kind: waitPerson, Detail: what + " is held by the person"}, nil
 	case got.Topic.PendingPermission != nil:
@@ -199,13 +198,13 @@ func (r *round) topic(ctx context.Context, topicID, what, control string, since 
 // atWork: somebody has the task, an agent or this plugin.
 func (r *round) atWork(ctx context.Context, t domain.Task) (waitsFor, error) {
 	if s := r.sessions[t.ID]; s.TaskID != "" && !s.State.IsTerminal() {
-		return r.topic(ctx, s.TopicID, fmt.Sprintf("work session #%d", s.AttemptNo), s.ControlStatus, s.UpdatedAt)
+		return r.topic(ctx, s.TopicID, fmt.Sprintf("work session #%d", s.AttemptNo), s.UpdatedAt)
 	}
 	if v := r.runs[t.ID]; v.TaskID != "" {
-		return r.topic(ctx, v.TopicID, fmt.Sprintf("verification #%d", v.VerificationNo), v.ControlStatus, v.UpdatedAt)
+		return r.topic(ctx, v.TopicID, fmt.Sprintf("verification #%d", v.VerificationNo), v.UpdatedAt)
 	}
 	if h := r.helps[t.ID]; h.TaskID != "" {
-		w, err := r.topic(ctx, h.TopicID, fmt.Sprintf("the main agent's look at it #%d", h.InterventionNo), "", h.UpdatedAt)
+		w, err := r.topic(ctx, h.TopicID, fmt.Sprintf("the main agent's look at it #%d", h.InterventionNo), h.UpdatedAt)
 		if err == nil && w.Kind == waitNothing {
 			// Between two of its turns it rests, for longer each time (rework.tryAgainLocked).
 			if r.now-h.UpdatedAt < time.Hour.Milliseconds() {
@@ -266,9 +265,21 @@ func (r *round) task(ctx context.Context, t domain.Task) (w waitsFor, whole bool
 		if len(r.claims) >= r.it.MaxConcurrency && r.claims[t.ID].TaskID == "" {
 			return waitsFor{Kind: waitJob, Detail: "every slot is taken"}, false, nil
 		}
-		if t.Status == domain.TaskReopened || rec.State.Waits() {
-			w, err := r.agents(ctx, t.ID, domain.RoleWorker)
-			return w, false, err
+		// Whether it is to be tried again, sent back to its worker or put to the main agent: with those out, that waits.
+		if stage != store.RecoveryStageReview {
+			if w, err := r.agents(ctx, t.ID, domain.RoleWorker); err != nil || w.Kind != waitNothing || t.Status == domain.TaskReopened || rec.State.Waits() {
+				return w, false, err
+			}
+			mgr, err := r.a.ReworkManager()
+			if err != nil {
+				return waitsFor{}, false, err
+			}
+			if next, err := mgr.ManagerIsNext(ctx, r.it.ID, t.ID); err != nil {
+				return waitsFor{}, false, err
+			} else if next || rec.State == store.RecoveryStateExhausted {
+				w, err := r.agents(ctx, t.ID, domain.RoleManager)
+				return w, false, err
+			}
 		}
 	case domain.TaskVerifying:
 		if len(r.runs) >= r.it.MaxConcurrency {
@@ -388,7 +399,7 @@ func (r *round) whole(ctx context.Context) (waitsFor, error) {
 		return w, nil
 	}
 	if s, err := r.st.GetManagerSession(ctx, r.it.ID); err == nil && s.ActiveTurnID != "" {
-		return r.topic(ctx, s.TopicID, "the main agent", s.ControlStatus, s.UpdatedAt)
+		return r.topic(ctx, s.TopicID, "the main agent", s.UpdatedAt)
 	} else if err != nil && !errors.Is(err, domain.ErrNotFound) {
 		return waitsFor{}, err
 	} else if err == nil && s.ControlStatus != "" && s.ControlStatus != string(gatewayplugin.TopicControlStatusActive) {
