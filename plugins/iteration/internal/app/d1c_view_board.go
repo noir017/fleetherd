@@ -1261,12 +1261,25 @@ func (a *App) handleViewTaskReopen(ctx context.Context, req *gatewayplugin.ViewC
 		updated = res.Task
 		affected = res.AffectedDownstream
 	} else {
+		next := domain.TaskQueued
+		if rMgr, rErr := a.RecoveryManager(); rErr == nil {
+			// Work that is done and could only not be verified is not done over.
+			reviewOnly, fErr := rMgr.PersonGoesOn(ctx, in.IterationID, in.TaskID)
+			if fErr != nil {
+				return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, fErr.Error(), nil)
+			}
+			if reviewOnly && cur.Status == domain.TaskBlocked {
+				next = domain.TaskVerifying
+			}
+		}
 		var uErr error
-		updated, uErr = st.UpdateTaskStatus(ctx, in.IterationID, in.TaskID, ver, domain.TaskQueued, "", eventID, actor)
+		updated, uErr = st.UpdateTaskStatus(ctx, in.IterationID, in.TaskID, ver, next, "", eventID, actor)
 		if uErr != nil {
 			return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, uErr.Error(), nil)
 		}
-		if it.Status == domain.IterationRunning {
+		if it.Status == domain.IterationRunning && next == domain.TaskVerifying {
+			a.nudgeTask(in.IterationID, in.TaskID)
+		} else if it.Status == domain.IterationRunning {
 			if schedMgr, sErr := a.SchedulerManager(); sErr == nil {
 				_, _ = schedMgr.Wake(ctx, scheduler.WakeRequest{
 					IterationID: in.IterationID,

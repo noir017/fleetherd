@@ -111,6 +111,7 @@ func (a *App) ExecutionManager() (*execution.Manager, error) {
 		artMgr = artifacts.NewManager(st, ws)
 		wtMgr = worktree.NewManager(st, ws)
 	}
+	opener, _ := a.SessionOpener()
 	mgr := execution.NewManager(execution.Dependencies{
 		Store:      st,
 		Topics:     topics,
@@ -120,6 +121,8 @@ func (a *App) ExecutionManager() (*execution.Manager, error) {
 		Worktree:   wtMgr,
 		Workspace:  a.executionWorkspaceAdapter(),
 		OnFinished: a.onExecutionAttemptFinished,
+		Sessions:   opener,
+		OnOpened:   a.onSessionOpened,
 	})
 	return a.setService("c3b.exec", mgr).(*execution.Manager), nil
 }

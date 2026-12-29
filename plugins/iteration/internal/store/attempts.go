@@ -255,23 +255,3 @@ func scanAttempt(row rowScanner) (domain.TaskAttempt, error) {
 	}
 	return a, nil
 }
-
-// FailUnstartedAttempt closes an attempt whose session never came to be, and its session row when there is one.
-func (s *Store) FailUnstartedAttempt(ctx context.Context, iterationID, taskID string, attemptNo int, errMsg string) error {
-	return s.WithTx(ctx, func(tx *sql.Tx) error {
-		now := s.NowMs()
-		if _, err := tx.ExecContext(ctx, `
-			UPDATE attempt_sessions SET state = 'failed', outcome_reason = 'open_failed', finished_at = ?, updated_at = ?
-			WHERE iteration_id = ? AND task_id = ? AND attempt_no = ? AND state = 'opening'
-		`, now, now, iterationID, taskID, attemptNo); err != nil {
-			return fmt.Errorf("fail unstarted session: %w", err)
-		}
-		if _, err := tx.ExecContext(ctx, `
-			UPDATE task_attempts SET status = 'failed', error_message = ?, finished_at = ?, version = version + 1
-			WHERE iteration_id = ? AND task_id = ? AND attempt_no = ? AND status IN ('starting', 'running')
-		`, errMsg, now, iterationID, taskID, attemptNo); err != nil {
-			return fmt.Errorf("fail unstarted attempt: %w", err)
-		}
-		return nil
-	})
-}

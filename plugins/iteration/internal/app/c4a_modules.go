@@ -80,6 +80,7 @@ func mapC4aError(err error) error {
 		errors.Is(err, verification.ErrMissingEvidence),
 		errors.Is(err, verification.ErrInvalidEvidence),
 		errors.Is(err, verification.ErrArtifactNotVerified),
+		errors.Is(err, verification.ErrNoReviewer),
 		errors.Is(err, verification.ErrNoReviewerAvailable):
 		return gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, err.Error(), nil)
 	case errors.Is(err, verification.ErrStaleVerification):
@@ -111,12 +112,16 @@ func (a *App) VerificationManager() (*verification.Manager, error) {
 	if ws != nil {
 		artMgr = artifacts.NewManager(st, ws)
 	}
+	opener, _ := a.SessionOpener()
 	mgr := verification.NewManager(verification.Dependencies{
-		Store:       st,
-		Topics:      topics,
-		Artifacts:   artMgr,
-		Workspace:   a.verificationWorkspaceAdapter(),
-		OnCompleted: a.onVerificationCompleted,
+		Store:        st,
+		Topics:       topics,
+		Artifacts:    artMgr,
+		Workspace:    a.verificationWorkspaceAdapter(),
+		OnCompleted:  a.onVerificationCompleted,
+		Sessions:     opener,
+		OnOpened:     a.onSessionOpened,
+		Availability: a.agentAvailabilityStates,
 	})
 	return a.setService("c4a.verify", mgr).(*verification.Manager), nil
 }

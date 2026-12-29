@@ -796,7 +796,7 @@ func (s *Store) InvalidateAcceptanceRecord(
 		if err != nil {
 			return fmt.Errorf("read acceptance_record for invalidation: %w", err)
 		}
-		if rec.Status != AcceptanceStatusAccepted && rec.Status != AcceptanceStatusPendingHuman {
+		if rec.Status != AcceptanceStatusAccepted && rec.Status != AcceptanceStatusPendingHuman && rec.Status != AcceptanceStatusLandingFailed {
 			updated = rec
 			return nil
 		}

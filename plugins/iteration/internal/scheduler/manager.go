@@ -29,6 +29,7 @@ type Manager struct {
 	leaseTTL         time.Duration
 	onTaskSucceeded  func(ctx context.Context, it domain.Iteration, ev execution.AttemptFinishedEvent) (domain.TaskStatus, string)
 	keepFailedClaims bool
+	onEnded          func(iterationID, taskID string)
 
 	gatesMu sync.RWMutex
 	gates   []DispatchGate
@@ -53,12 +54,16 @@ func NewManager(deps Dependencies) *Manager {
 		leaseTTL:         ttl,
 		onTaskSucceeded:  deps.OnTaskAttemptSucceeded,
 		keepFailedClaims: deps.KeepFailedClaims,
+		onEnded:          deps.OnEnded,
 		iterLocks:        make(map[string]*sync.Mutex),
 	}
 	// Built-in gates run first: iteration status (I34/lifecycle) and plan approval (I09).
 	m.gates = []DispatchGate{
 		iterationStatusGate(),
 		planApprovalGate(deps.PlanReview),
+	}
+	if m.onEnded == nil {
+		m.onEnded = func(string, string) {}
 	}
 	return m
 }
@@ -220,6 +225,12 @@ func (m *Manager) Wake(ctx context.Context, req WakeRequest) (WakeResult, error)
 		return WakeResult{}, ErrExecutionUnavailable
 	}
 
+	var ended []string
+	defer func() { // once the lock is released: whoever hears of it may want a slot
+		for _, taskID := range ended {
+			m.onEnded(iterID, taskID)
+		}
+	}()
 	unlock := m.lockIteration(iterID)
 	defer unlock()
 
@@ -356,14 +367,15 @@ func (m *Manager) Wake(ctx context.Context, req WakeRequest) (WakeResult, error)
 			}
 			started, startErr := m.starter.StartAttempt(ctx, startReq)
 			if startErr != nil {
+				// No attempt was used up (no permission, no gateway): the task goes back to where it was.
 				_, _, _ = m.store.ReleaseDispatchClaim(
 					ctx,
 					item.claim.ID,
 					store.ClaimStateFailed,
 					"start_failed",
 					startErr.Error(),
-					domain.TaskFailed,
-					"start_failed",
+					domain.TaskQueued,
+					"",
 					fmt.Sprintf("evt-claim-fail:%s:%s:c%d", iterID, item.claim.TaskID, item.claim.ClaimNo),
 					actor,
 				)
@@ -385,6 +397,13 @@ func (m *Manager) Wake(ctx context.Context, req WakeRequest) (WakeResult, error)
 			)
 			if markErr != nil {
 				return result, markErr
+			}
+			if started.Session.State.IsTerminal() {
+				result.FailedStarts = append(result.FailedStarts, FailedStartItem{
+					TaskID: item.claim.TaskID, ClaimID: item.claim.ID, AgentID: item.claim.AgentID, Error: started.Session.OutcomeReason,
+				})
+				ended = append(ended, item.claim.TaskID)
+				continue
 			}
 			result.Dispatched = append(result.Dispatched, DispatchedItem{
 				Claim:             updatedClaim,

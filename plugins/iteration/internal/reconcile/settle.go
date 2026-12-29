@@ -10,8 +10,10 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/acceptance"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/execution"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/recovery"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/rework"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/scheduler"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/session"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/verification"
 )
@@ -37,6 +39,7 @@ type FailedWork struct {
 	OutcomeReason     string
 	TurnFailureReason string
 	ErrorMessage      string
+	Retryable         bool // of a landing: whoever landed it says that trying again may help
 }
 
 // AskRecovery decides what follows failed work. keepSlot means that somebody already works on in the slot it held.
@@ -58,6 +61,7 @@ const (
 	stepHumanAccept        // a person accepted it and the landing was cut off
 	stepReworkAccept       // turned down by a person, or not landable as it is
 	stepIntervention       // the main agent decided what to do about it
+	stepResume             // a rework, or the main agent's turn, was decided and never started
 )
 
 const maxStepsInARow = 12
@@ -109,8 +113,8 @@ func (c *Coordinator) settle(ctx context.Context, iterationID, taskID string, re
 		if ctx.Err() != nil {
 			return moved, ctx.Err()
 		}
-		if errors.Is(err, scheduler.ErrNoSlot) || errors.Is(err, verification.ErrNoSlot) {
-			return moved, nil // its turn comes when a slot is given back
+		if notNow(err) {
+			return moved, nil // its turn comes with a free slot, the permission, or an agent that is back
 		}
 		after, lookErr := c.look(ctx, iterationID, taskID)
 		if lookErr != nil {
@@ -131,6 +135,17 @@ func (c *Coordinator) settle(ctx context.Context, iterationID, taskID string, re
 	}
 }
 
+func notNow(err error) bool {
+	for _, target := range []error{
+		scheduler.ErrNoSlot, verification.ErrNoSlot, verification.ErrNoReviewerAvailable, session.ErrNotAuthorized, recovery.ErrNotNow,
+	} {
+		if errors.Is(err, target) {
+			return true
+		}
+	}
+	return false
+}
+
 func (c *Coordinator) look(ctx context.Context, iterationID, taskID string) (taskState, error) {
 	var s taskState
 	var err error
@@ -142,14 +157,24 @@ func (c *Coordinator) look(ctx context.Context, iterationID, taskID string) (tas
 	}
 	switch s.task.Status {
 	case domain.TaskRunning, domain.TaskVerifying, domain.TaskPendingAccept, domain.TaskReopened, domain.TaskFailed, domain.TaskBlocked:
+	case domain.TaskQueued:
+		if s.task.CurrentAttempt == 0 {
+			return s, nil
+		}
 	default:
 		return s, nil
 	}
-	if c.rework != nil {
+	if c.rework != nil && s.task.Status != domain.TaskQueued {
 		if _, todo, err := c.rework.InterventionToApply(ctx, iterationID, taskID); err != nil {
 			return s, err
 		} else if todo {
 			s.step = stepIntervention
+			return s, nil
+		}
+		if key, err := c.rework.Unfinished(ctx, iterationID, taskID); err != nil {
+			return s, err
+		} else if key != "" {
+			s.step = stepResume
 			return s, nil
 		}
 	}
@@ -163,6 +188,10 @@ func (c *Coordinator) look(ctx context.Context, iterationID, taskID string) (tas
 		return s, nil
 	} else {
 		s.session = store.AttemptSession{AttemptNo: s.task.CurrentAttempt, State: store.SessionStateSucceeded}
+	}
+	if s.task.Status == domain.TaskFailed && (len(sessions) == 0 || s.session.AttemptNo < s.task.CurrentAttempt) {
+		// An attempt from before a start that fails had a session on record.
+		s.session = store.AttemptSession{AttemptNo: s.task.CurrentAttempt, State: store.SessionStateFailed, OutcomeReason: s.task.WaitReason}
 	}
 	if !s.session.State.IsTerminal() {
 		return s, nil
@@ -212,7 +241,7 @@ func (c *Coordinator) nextStep(ctx context.Context, s taskState) (step, error) {
 		if todo, err := c.reworkDue(ctx, s, s.run.Outcome == store.VerificationRejected, verdictKey(s.run)); err != nil || todo {
 			return stepReworkVerdict, err
 		}
-		if s.run.Outcome == store.VerificationFailed && rec.UpdatedAt < s.run.FinishedAt &&
+		if s.run.Outcome == store.VerificationFailed && !s.told(rec, store.RecoveryStageReview, s.run.VerificationNo) &&
 			(s.task.Status == domain.TaskVerifying || s.task.Status == domain.TaskFailed) {
 			return stepAskReview, nil
 		}
@@ -225,7 +254,11 @@ func (c *Coordinator) nextStep(ctx context.Context, s taskState) (step, error) {
 			return stepReworkAccept, err
 		}
 	}
-	if s.session.State != store.SessionStateSucceeded || waitsForRecovery(rec) {
+	if s.session.State == store.SessionStateFailed && s.task.Status == domain.TaskFailed &&
+		!s.told(rec, store.RecoveryStageWork, s.session.AttemptNo) {
+		return stepFinish, nil // nothing stays failed without somebody having decided about it
+	}
+	if s.session.State != store.SessionStateSucceeded || rec.State.Waits() {
 		return stepNone, nil
 	}
 	switch s.task.Status {
@@ -236,7 +269,7 @@ func (c *Coordinator) nextStep(ctx context.Context, s taskState) (step, error) {
 		}
 	case domain.TaskPendingAccept:
 		if s.record.Status == store.AcceptanceStatusLandingFailed && s.record.LandingNext != store.LandingNextRework &&
-			rec.UpdatedAt < s.record.CreatedAt && c.askRecovery != nil {
+			!s.told(rec, store.RecoveryStageLand, s.record.AcceptanceNo) && c.askRecovery != nil {
 			return stepAskLanding, nil
 		}
 		if s.accept.Actor != "" {
@@ -292,13 +325,19 @@ func (c *Coordinator) reworkDue(ctx context.Context, s taskState, turnedDown boo
 	return !started, err
 }
 
-func waitsForRecovery(rec store.TaskRecoveryRecord) bool {
-	switch rec.State {
-	case store.RecoveryStateBackoffWaiting, store.RecoveryStateWaitingCandidates, "waiting_authorization":
-		return true
-	default:
+// told reports whether recovery has settled this very failure. One it wanted to hand on to somebody, and could not, is
+// asked about again.
+func (s taskState) told(rec store.TaskRecoveryRecord, stage store.RecoveryStage, no int) bool {
+	if rec.Stage != stage || rec.LastAttemptNo != no {
 		return false
 	}
+	switch rec.State {
+	case store.RecoveryStateNormal:
+		return false
+	case store.RecoveryStateExhausted:
+		return strings.HasPrefix(s.task.WaitReason, "waiting_human_")
+	}
+	return true
 }
 
 func verdictKey(run store.VerificationRun) string {
@@ -325,7 +364,7 @@ func (c *Coordinator) take(ctx context.Context, s taskState) error {
 		// To land it again, whoever answers invalidates the record; that makes it stepAccept.
 		_, err := c.askRecovery(ctx, FailedWork{
 			IterationID: s.task.IterationID, TaskID: s.task.ID, Stage: StageLand, No: s.record.AcceptanceNo,
-			OutcomeReason: s.record.Reason, ErrorMessage: s.record.LandingDetail,
+			OutcomeReason: s.record.Reason, ErrorMessage: s.record.LandingDetail, Retryable: s.record.LandingNext == store.LandingNextRetry,
 		})
 		return err
 	case stepVerify:
@@ -349,6 +388,8 @@ func (c *Coordinator) take(ctx context.Context, s taskState) error {
 		return c.reworkAcceptance(ctx, s)
 	case stepIntervention:
 		return c.rework.ApplyIntervention(ctx, s.task.IterationID, s.task.ID)
+	case stepResume:
+		return c.rework.Resume(ctx, s.task.IterationID, s.task.ID)
 	default:
 		return nil
 	}
@@ -375,7 +416,7 @@ func (c *Coordinator) finishAttempt(ctx context.Context, s taskState) error {
 	// Recovery first, while the slot is still held: whoever takes over works in it.
 	if s.session.State == store.SessionStateFailed && c.askRecovery != nil {
 		reason, msg, err := c.store.GetAttemptFailure(ctx, ev.IterationID, ev.TaskID, ev.AttemptNo)
-		if err != nil {
+		if err != nil && !errors.Is(err, domain.ErrNotFound) {
 			return err
 		}
 		ev.TurnFailureReason, ev.ErrorMessage = reason, msg
@@ -412,9 +453,38 @@ func (c *Coordinator) verify(ctx context.Context, s taskState) error {
 	if c.verification == nil {
 		return nil
 	}
-	cfg, _, err := c.store.GetDispatchConfig(ctx, s.task.IterationID)
+	req, err := c.verificationRequest(ctx, s)
 	if err != nil {
 		return err
+	}
+	if s.run.VerificationNo > 0 {
+		// The verdict before no longer holds. Without a name of its own this would find that run and start none.
+		req.OperationID = fmt.Sprintf("iter-verify-again:%s:%s:a%d:v%d", s.task.IterationID, s.task.ID, s.session.AttemptNo, s.run.VerificationNo)
+	}
+	_, err = c.startVerification(ctx, req)
+	return err
+}
+
+// VerifyAgain has candidate verify the latest attempt again, after a verification that failed without a verdict. Called
+// by recovery, which may itself have been asked from SettleTask.
+func (c *Coordinator) VerifyAgain(ctx context.Context, iterationID, taskID string, candidate domain.RoleCandidate, operationID string) (store.VerificationRun, error) {
+	s, err := c.look(ctx, iterationID, taskID)
+	if err != nil {
+		return store.VerificationRun{}, err
+	}
+	req, err := c.verificationRequest(ctx, s)
+	if err != nil {
+		return store.VerificationRun{}, err
+	}
+	req.AgentID, req.Model, req.Thinking = candidate.AgentID, candidate.Model, candidate.Thinking
+	req.OperationID, req.Actor = operationID, "recovery"
+	return c.startVerification(ctx, req)
+}
+
+func (c *Coordinator) verificationRequest(ctx context.Context, s taskState) (verification.StartVerificationRequest, error) {
+	cfg, _, err := c.store.GetDispatchConfig(ctx, s.task.IterationID)
+	if err != nil {
+		return verification.StartVerificationRequest{}, err
 	}
 	host, cwd := cfg.Host, cfg.Cwd
 	if s.session.Host != "" {
@@ -423,7 +493,7 @@ func (c *Coordinator) verify(ctx context.Context, s taskState) error {
 	if s.session.Cwd != "" {
 		cwd = s.session.Cwd
 	}
-	req := verification.StartVerificationRequest{
+	return verification.StartVerificationRequest{
 		IterationID:   s.task.IterationID,
 		TaskID:        s.task.ID,
 		AttemptNo:     s.session.AttemptNo,
@@ -434,27 +504,41 @@ func (c *Coordinator) verify(ctx context.Context, s taskState) error {
 		ParentTopicID: cfg.ParentTopicID,
 		Platform:      cfg.Platform,
 		Channel:       cfg.Channel,
-	}
-	if s.run.VerificationNo > 0 {
-		// The verdict before no longer holds. Without a name of its own this would find that run and start none.
-		req.OperationID = fmt.Sprintf("iter-verify-again:%s:%s:a%d:v%d", s.task.IterationID, s.task.ID, s.session.AttemptNo, s.run.VerificationNo)
-	}
-	_, err = c.verification.StartVerification(ctx, req)
-	if errors.Is(err, verification.ErrArtifactNotVerified) && c.rework != nil {
+	}, nil
+}
+
+func (c *Coordinator) startVerification(ctx context.Context, req verification.StartVerificationRequest) (store.VerificationRun, error) {
+	res, err := c.verification.StartVerification(ctx, req)
+	switch {
+	case errors.Is(err, verification.ErrArtifactNotVerified) && c.rework != nil:
 		// What was handed in is gone or not the same any more, and no reviewer can help that.
-		_, err = c.rework.HandleTrigger(ctx, rework.TriggerInput{
-			IterationID: s.task.IterationID,
-			TaskID:      s.task.ID,
-			TriggerKey:  fmt.Sprintf("artifact:%s:%s:a%d", s.task.IterationID, s.task.ID, s.session.AttemptNo),
+		if _, err := c.rework.HandleTrigger(ctx, rework.TriggerInput{
+			IterationID: req.IterationID,
+			TaskID:      req.TaskID,
+			TriggerKey:  fmt.Sprintf("artifact:%s:%s:a%d", req.IterationID, req.TaskID, req.AttemptNo),
 			Source:      rework.SourceVerificationRejected,
-			AttemptNo:   s.session.AttemptNo,
+			AttemptNo:   req.AttemptNo,
 			Summary:     "what was handed in can no longer be found as it was",
 			Reason:      err.Error(),
 			Actor:       "system:reconcile",
-		})
+		}); err != nil {
+			return store.VerificationRun{}, err
+		}
+		return store.VerificationRun{}, recovery.ErrNotNow
+	case errors.Is(err, verification.ErrNoReviewer):
+		// The person sees it, and once there is one the next look starts it.
+		task, tErr := c.store.GetTask(ctx, req.IterationID, req.TaskID)
+		if tErr == nil && task.WaitReason != waitNoReviewer {
+			_, tErr = c.store.UpdateTaskStatus(ctx, req.IterationID, req.TaskID, task.Version, task.Status, waitNoReviewer, "", "system:reconcile")
+		}
+		return store.VerificationRun{}, errors.Join(tErr, recovery.ErrNotNow)
+	case err != nil || res.Run == nil:
+		return store.VerificationRun{}, err
 	}
-	return err
+	return *res.Run, nil
 }
+
+const waitNoReviewer = "waiting_human_no_reviewer"
 
 func (c *Coordinator) reworkVerdict(ctx context.Context, s taskState) error {
 	var findings []string

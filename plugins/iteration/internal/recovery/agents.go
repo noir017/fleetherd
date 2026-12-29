@@ -53,6 +53,17 @@ func (m *Manager) benchLocked(ctx context.Context, agentID string, cls Classific
 	return err
 }
 
+// NoteAgentFailed takes an agent out of use when the failure of some session of its is the agent's own.
+func (m *Manager) NoteAgentFailed(ctx context.Context, agentID string, sig FailureSignal) error {
+	cls := classifyAt(sig, m.now())
+	if !PlanFor(store.RecoveryStageWork, cls.Class).Benched {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.benchLocked(ctx, agentID, cls, sig.ErrorMessage)
+}
+
 // RecordAgentHealth updates an agent's persisted availability state (from external/gateway signals).
 func (m *Manager) RecordAgentHealth(ctx context.Context, obs HealthObservation) (store.AgentHealthRecord, error) {
 	m.mu.Lock()

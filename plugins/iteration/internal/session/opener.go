@@ -50,9 +50,14 @@ type Opened struct {
 }
 
 // Open records params and asks the gateway for the session. On ErrUnsure the caller leaves its record as `opening`.
+// Asked for a key again, it finishes the first opening.
 func (o *Opener) Open(ctx context.Context, iterationID string, p gatewayplugin.OpenWorkSessionParams) (Opened, error) {
-	if err := o.Remember(ctx, iterationID, p); err != nil {
+	first, err := o.remember(ctx, iterationID, p)
+	if err != nil {
 		return Opened{}, err
+	}
+	if !first {
+		return o.Settle(ctx, p.Key)
 	}
 	if !o.allowed(ctx, iterationID) {
 		return Opened{}, ErrNotAuthorized
@@ -62,9 +67,14 @@ func (o *Opener) Open(ctx context.Context, iterationID string, p gatewayplugin.O
 
 // Remember records what a session is for without opening one: a rework that goes into an existing session.
 func (o *Opener) Remember(ctx context.Context, iterationID string, p gatewayplugin.OpenWorkSessionParams) error {
+	_, err := o.remember(ctx, iterationID, p)
+	return err
+}
+
+func (o *Opener) remember(ctx context.Context, iterationID string, p gatewayplugin.OpenWorkSessionParams) (first bool, err error) {
 	raw, err := json.Marshal(p)
 	if err != nil {
-		return err
+		return false, err
 	}
 	return o.store.SaveSessionOpening(ctx, store.SessionOpening{TopicKey: p.Key, IterationID: iterationID, ParamsJSON: string(raw)})
 }
@@ -153,6 +163,15 @@ func (o *Opener) Brief(ctx context.Context, key string) string {
 		return ""
 	}
 	return p.Prompt
+}
+
+// Briefs returns how often the brief recorded under key was sent again.
+func (o *Opener) Briefs(ctx context.Context, key string) int {
+	rec, err := o.store.GetSessionOpening(ctx, key)
+	if err != nil {
+		return 0
+	}
+	return rec.Briefs
 }
 
 // Allowed reports whether the iteration has the person's permission to work.

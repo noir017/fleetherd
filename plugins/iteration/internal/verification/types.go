@@ -37,9 +37,9 @@ var (
 	ErrAgentMismatch             = errors.New("verification: verified agent does not match bound reviewer")
 	ErrSessionClosed             = errors.New("verification: verification session is closed or controlled by a human")
 	ErrTopicsUnavailable         = errors.New("verification: gateway topics client is unavailable")
-	ErrNoReviewerAvailable       = errors.New("verification: no reviewer candidate available")
-	// ErrNotOpened: the run is written down as failed, and OnCompleted is told.
-	ErrNotOpened = errors.New("verification: the session could not be opened")
+	// ErrNoReviewerAvailable: those there are rest; ErrNoReviewer: there is none that may do it.
+	ErrNoReviewerAvailable = errors.New("verification: no reviewer candidate available")
+	ErrNoReviewer          = errors.New("verification: no approved reviewer is configured")
 	// ErrNoSlot means as many reviewers are at work as the person allows. The task stays in verifying and is asked for again.
 	ErrNoSlot = errors.New("verification: no free reviewer slot")
 )

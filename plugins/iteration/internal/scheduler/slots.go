@@ -58,6 +58,9 @@ func (m *Manager) StartInSlot(ctx context.Context, req execution.StartAttemptReq
 		OperationID: req.OperationID,
 		Actor:       req.Actor,
 	})
+	if err == nil && res.Session.State.IsTerminal() {
+		m.onEnded(req.IterationID, req.TaskID)
+	}
 	return res, err
 }
 

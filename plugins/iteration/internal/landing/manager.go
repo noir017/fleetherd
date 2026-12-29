@@ -1024,6 +1024,10 @@ func (m *Manager) runPreMergeCommands(
 }
 
 func (m *Manager) failRunConflict(ctx context.Context, run store.LandingRun, conflicts []string, output string) (LandResult, error) {
+	if len(conflicts) == 0 {
+		// Git did not get as far as merging (no identity to commit with, a full disk): nothing the worker could rework.
+		return m.failRunError(ctx, run, "merge_failed", errors.New("git merge failed: "+output))
+	}
 	conflictsJSON, _ := json.Marshal(nonNilSlice(conflicts))
 	run.State = store.LandingStateFailedConflict
 	run.ConflictFilesJSON = string(conflictsJSON)
@@ -1032,9 +1036,6 @@ func (m *Manager) failRunConflict(ctx context.Context, run store.LandingRun, con
 	run.FinishedAt = m.store.NowMs()
 	run, _ = m.store.UpdateLandingRun(ctx, run)
 	detail := fmt.Sprintf("merge conflict in %s", strings.Join(conflicts, ", "))
-	if len(conflicts) == 0 {
-		detail = "git merge failed: " + output
-	}
 	m.emitLandingEvent(ctx, "landing.failed", run, map[string]any{
 		"reason":        "merge_conflict",
 		"conflictFiles": conflicts,
@@ -1435,10 +1436,5 @@ func randHex(n int) string {
 }
 
 func classifyErr(err error) recovery.Classification {
-	sig := recovery.FailureSignal{ErrorMessage: err.Error()}
-	var rpcErr *gatewayplugin.RPCError
-	if errors.As(err, &rpcErr) && rpcErr != nil {
-		sig.RPCCode = rpcErr.Code
-	}
-	return recovery.Classify(sig)
+	return recovery.Classify(recovery.SignalFromError(err))
 }

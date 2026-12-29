@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/roles"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/topicsclient"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/workspaceclient"
@@ -372,7 +373,7 @@ func (m *Manager) carryOut(ctx context.Context, req HandleFailureRequest, d deci
 		}
 		started, after, err := m.start(ctx, d.res.Recovery, cand)
 		switch {
-		case errors.Is(err, ErrNotNow), errors.Is(err, ErrReported):
+		case errors.Is(err, ErrNotNow):
 			return d.res, nil
 		case err != nil:
 			return nil, err
@@ -389,6 +390,9 @@ func (m *Manager) carryOut(ctx context.Context, req HandleFailureRequest, d deci
 
 	case d.escalate != nil:
 		out, err := m.escalate(ctx, *d.escalate)
+		if errors.Is(err, ErrNotNow) {
+			return d.res, nil // still `exhausted`: whoever finds the task failed asks again
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -434,24 +438,15 @@ func (m *Manager) start(ctx context.Context, rec store.TaskRecoveryRecord, cand 
 		ResumeReason: resumeReason(rec, cand.AgentID),
 	})
 	if dErr != nil {
-		if errors.Is(dErr, ErrNotNow) || errors.Is(dErr, ErrReported) || ctx.Err() != nil {
-			if ctx.Err() != nil {
-				dErr = ErrNotNow
-			}
-			return nil, nil, dErr
+		if errors.Is(dErr, ErrNotNow) || ctx.Err() != nil {
+			return nil, nil, ErrNotNow
 		}
 		m.mu.Lock()
 		delete(m.starting, key)
 		m.mu.Unlock()
-		sig := SignalFromError(dErr)
-		var se *StartError
-		no := 0
-		if errors.As(dErr, &se) {
-			no = se.AttemptNo
-		}
 		after, err := m.HandleFailure(ctx, HandleFailureRequest{
-			IterationID: rec.IterationID, TaskID: rec.TaskID, AttemptNo: no, AgentID: cand.AgentID, Stage: rec.Stage,
-			Role: roleOf(rec.Stage), Signal: sig, Actor: "recovery",
+			IterationID: rec.IterationID, TaskID: rec.TaskID, AgentID: cand.AgentID, Stage: rec.Stage,
+			Role: roleOf(rec.Stage), Signal: SignalFromError(dErr), Actor: "recovery",
 		})
 		return nil, after, err
 	}
@@ -499,7 +494,7 @@ func (m *Manager) escalation(rec store.TaskRecoveryRecord, to Last, code string)
 		switch {
 		case class == ClassEnvironment:
 			e.Code = "waiting_human_environment"
-		case class == ClassPermission:
+		case class == ClassPermission && rec.Stage != store.RecoveryStageLand:
 			e.Code = rec.FailureReason
 		case rec.Stage == store.RecoveryStageReview && class == ClassCancelled:
 			e.Code = "waiting_human_review_stopped"
@@ -606,21 +601,35 @@ func (m *Manager) auditLocked(ctx context.Context, rec store.TaskRecoveryRecord,
 	})
 }
 
-// Forget drops what recovery has planned for a task: the person has decided how it goes on.
-func (m *Manager) Forget(ctx context.Context, iterationID, taskID string) error {
+// PersonGoesOn drops what recovery had planned for a task, because the person has it done again. An agent that was
+// signed out is asked again at once: they may just have signed it in. reviewOnly says that the work itself is done and
+// only its verification failed.
+func (m *Manager) PersonGoesOn(ctx context.Context, iterationID, taskID string) (reviewOnly bool, err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	rec, err := m.store.GetTaskRecovery(ctx, iterationID, taskID)
 	if errors.Is(err, domain.ErrNotFound) {
-		return nil
+		return false, nil
 	}
 	if err != nil {
-		return err
+		return false, err
+	}
+	reviewOnly = rec.Stage == store.RecoveryStageReview && (rec.State == store.RecoveryStateExhausted || rec.State.Waits())
+	all, err := m.store.ListAgentHealth(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, h := range all {
+		if h.FailureCategory == string(ClassAgentSignedOut) {
+			if _, err := m.store.UpsertAgentHealth(ctx, store.AgentHealthRecord{AgentID: h.AgentID, Status: string(roles.AgentAvailable), Reason: "asked_again_by_person"}); err != nil {
+				return false, err
+			}
+		}
 	}
 	rec.State, rec.NextRetryAt, rec.ResumeToken = store.RecoveryStateNormal, 0, ""
 	rec.RetryCount, rec.HandoffCount, rec.TriedAgentsJSON = 0, 0, "[]"
 	_, err = m.store.UpsertTaskRecovery(ctx, rec)
-	return err
+	return reviewOnly, err
 }
 
 func (m *Manager) handoffBrief(rec store.TaskRecoveryRecord, to string) string {

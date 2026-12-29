@@ -690,8 +690,8 @@ func TestStartFailureFreesSlotAndDispatchesNextTask(t *testing.T) {
 		t.Fatalf("expected T2 immediately dispatched into freed slot, got %+v", res.Dispatched)
 	}
 	t1, _ := st.GetTask(ctx, "iter-1", "T1")
-	if t1.Status != domain.TaskFailed {
-		t.Fatalf("expected T1 marked failed, got %s", t1.Status)
+	if t1.Status != domain.TaskQueued {
+		t.Fatalf("no attempt was used up: expected T1 back in the queue, got %s", t1.Status)
 	}
 }
 

@@ -19,20 +19,22 @@ type SessionOpening struct {
 	Briefs      int // times the brief was sent again
 }
 
-// SaveSessionOpening records an opening before the gateway is asked. The first one under a key stays.
-func (s *Store) SaveSessionOpening(ctx context.Context, o SessionOpening) error {
+// SaveSessionOpening records an opening before the gateway is asked. The first one under a key stays; saved says whether
+// this was it.
+func (s *Store) SaveSessionOpening(ctx context.Context, o SessionOpening) (saved bool, err error) {
 	if strings.TrimSpace(o.TopicKey) == "" || strings.TrimSpace(o.IterationID) == "" {
-		return fmt.Errorf("%w: topicKey and iterationId are required", domain.ErrInvalidInput)
+		return false, fmt.Errorf("%w: topicKey and iterationId are required", domain.ErrInvalidInput)
 	}
 	now := s.NowMs()
-	_, err := s.db.ExecContext(ctx, `
+	res, err := s.db.ExecContext(ctx, `
 		INSERT OR IGNORE INTO session_openings (topic_key, iteration_id, params_json, opens, briefs, created_at, updated_at)
 		VALUES (?, ?, ?, 1, 0, ?, ?)
 	`, o.TopicKey, o.IterationID, o.ParamsJSON, now, now)
 	if err != nil {
-		return fmt.Errorf("save session opening: %w", err)
+		return false, fmt.Errorf("save session opening: %w", err)
 	}
-	return nil
+	n, err := res.RowsAffected()
+	return n > 0, err
 }
 
 // GetSessionOpening returns the opening recorded under a topic key, or domain.ErrNotFound.

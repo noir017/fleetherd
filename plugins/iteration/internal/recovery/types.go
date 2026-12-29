@@ -49,7 +49,7 @@ const (
 type FailureSignal struct {
 	TurnFailureReason       string             `json:"turnFailureReason,omitempty"`
 	ErrorMessage            string             `json:"errorMessage,omitempty"`
-	RPCCode                 int                `json:"rpcCode,omitempty"`
+	RPCCode                 int                `json:"rpcCode,omitempty"` // read from ErrorMessage when 0
 	OperationID             string             `json:"operationId,omitempty"`
 	DisconnectedAfterSubmit bool               `json:"disconnectedAfterSubmit,omitempty"`
 	ExternalEffectRisk      ExternalEffectRisk `json:"externalEffectRisk,omitempty"`
@@ -182,23 +182,12 @@ type DispatchResult struct {
 	Replayed  bool   `json:"replayed,omitempty"`
 }
 
-var (
-	// ErrNotNow: nothing was started and nothing went wrong (no free slot, the gateway is going away). Asked again later.
-	ErrNotNow = errors.New("recovery: cannot be started right now")
-	// ErrReported: it did not start, and HandleFailure has already been told.
-	ErrReported = errors.New("recovery: did not start, already reported")
-)
+// ErrNotNow: nothing was started and nothing went wrong (no free slot, no permission, the gateway is going away). Asked
+// again later. An Escalator says it too.
+var ErrNotNow = errors.New("recovery: cannot be started right now")
 
-// StartError is a failure to start that used up an attempt.
-type StartError struct {
-	AttemptNo int
-	Err       error
-}
-
-func (e *StartError) Error() string { return e.Err.Error() }
-func (e *StartError) Unwrap() error { return e.Err }
-
-// Dispatcher does one stage of a job again. It is called without recovery's lock held.
+// Dispatcher does one stage of a job again. It is called without recovery's lock held. A try that ended at once is still
+// a try: its failure comes back through HandleFailure. An error means that there was none.
 type Dispatcher interface {
 	Dispatch(ctx context.Context, req DispatchRequest) (DispatchResult, error)
 }

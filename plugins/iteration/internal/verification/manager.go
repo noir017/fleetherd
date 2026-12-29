@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
@@ -182,6 +183,7 @@ func (m *Manager) EvaluateTaskPolicy(ctx context.Context, iterationID, taskID st
 
 // StartVerification evaluates I23 policy and either records a waived run, awaits manager decision,
 // or opens a clean isolated I24 reviewer session covered by the startup scope grant.
+// A session that cannot be opened is a run that failed, like one whose session failed later on.
 func (m *Manager) StartVerification(ctx context.Context, req StartVerificationRequest) (*StartVerificationResult, error) {
 	defer m.flushCompleted(ctx)
 	defer m.lockTask(req.IterationID, req.TaskID)()
@@ -431,7 +433,9 @@ func (m *Manager) StartVerification(ctx context.Context, req StartVerificationRe
 		if err := m.failOpening(ctx, run, openErr, actor); err != nil {
 			return nil, err
 		}
-		return nil, fmt.Errorf("%w: %w", ErrNotOpened, openErr)
+		failed, err := m.store.GetVerificationRun(ctx, run.IterationID, run.TaskID, run.VerificationNo)
+		res.Run = &failed
+		return res, err
 	}
 	bound, err := m.bindOpened(ctx, run, opened, actor)
 	if err != nil {
@@ -1299,6 +1303,12 @@ func (m *Manager) selectReviewer(ctx context.Context, req StartVerificationReque
 		}
 	}
 	sel, err := roles.SelectCandidate(reviewers, states, approvedSet)
+	if err != nil && !slices.ContainsFunc(reviewers, func(c domain.RoleCandidate) bool {
+		_, ok := approvedSet[c.AgentID]
+		return ok || approvedSet == nil
+	}) {
+		return domain.RoleCandidate{}, ErrNoReviewer
+	}
 	if err != nil {
 		return domain.RoleCandidate{}, fmt.Errorf("%w: %v", ErrNoReviewerAvailable, err)
 	}

@@ -98,17 +98,9 @@ func TopicKeyForAttempt(iterationID, taskID string, attemptNo int) string {
 	return fmt.Sprintf("iter:%s:task:%s:a%d", iterationID, taskID, attemptNo)
 }
 
-// StartError is a start that used up an attempt: AttemptNo is written down as failed, with Err.
-type StartError struct {
-	AttemptNo int
-	Err       error
-}
-
-func (e *StartError) Error() string { return e.Err.Error() }
-func (e *StartError) Unwrap() error { return e.Err }
-
 // StartAttempt opens an isolated work session for one task attempt and dispatches its assembled brief. When the gateway
-// goes away in the middle, the session is returned as `opening`, and Reconcile finishes it.
+// goes away in the middle, the session is returned as `opening`, and Reconcile finishes it. When the attempt cannot be
+// started, the session is returned as `failed`: what follows is the same as for one that failed later on.
 func (m *Manager) StartAttempt(ctx context.Context, req StartAttemptRequest) (*StartAttemptResult, error) {
 	if m.topics == nil {
 		return nil, ErrTopicsUnavailable
@@ -200,12 +192,43 @@ func (m *Manager) StartAttempt(ctx context.Context, req StartAttemptRequest) (*S
 		if ctx.Err() != nil {
 			return nil, err
 		}
-		if fErr := m.store.FailUnstartedAttempt(ctx, req.IterationID, req.TaskID, attempt.AttemptNo, err.Error()); fErr != nil {
+		sess, fErr := m.failStartLocked(ctx, req, attempt, host, maxReminders, err)
+		if fErr != nil {
 			return nil, errors.Join(err, fErr)
 		}
-		return nil, &StartError{AttemptNo: attempt.AttemptNo, Err: err}
+		return &StartAttemptResult{Session: sess}, nil
 	}
 	return res, nil
+}
+
+// failStartLocked writes down an attempt that ended before it had a session.
+func (m *Manager) failStartLocked(ctx context.Context, req StartAttemptRequest, attempt domain.TaskAttempt, host string, maxReminders int, startErr error) (store.AttemptSession, error) {
+	sess, _, err := m.store.CreateAttemptSession(ctx, store.AttemptSession{
+		IterationID:     req.IterationID,
+		TaskID:          req.TaskID,
+		AttemptNo:       attempt.AttemptNo,
+		TopicKey:        TopicKeyForAttempt(req.IterationID, req.TaskID, attempt.AttemptNo),
+		AgentID:         attempt.AgentID,
+		Model:           attempt.Model,
+		Thinking:        attempt.Thinking,
+		Host:            host,
+		OpenOperationID: openOperationID(req.IterationID, req.TaskID, attempt.AttemptNo),
+		State:           store.SessionStateOpening,
+		MaxReminders:    maxReminders,
+	})
+	if err != nil {
+		return sess, err
+	}
+	// OnFinished is not told: whoever asked for the start may hold locks, and sees it in the result.
+	sess, _, err = m.store.FinishAttemptSession(
+		ctx, sess.IterationID, sess.TaskID, sess.AttemptNo, store.SessionStateFailed, domain.AttemptFailed, "start_failed", startErr.Error(),
+		fmt.Sprintf("evt-start-failed:%s:%s:a%d", sess.IterationID, sess.TaskID, sess.AttemptNo), "plugin:iteration",
+	)
+	return sess, err
+}
+
+func openOperationID(iterationID, taskID string, attemptNo int) string {
+	return fmt.Sprintf("iter-open:%s:%s:a%d", iterationID, taskID, attemptNo)
 }
 
 func (m *Manager) startAttemptLocked(
@@ -313,7 +336,7 @@ func (m *Manager) startAttemptLocked(
 	})
 
 	topicKey := TopicKeyForAttempt(req.IterationID, req.TaskID, attempt.AttemptNo)
-	openOpID := fmt.Sprintf("iter-open:%s:%s:a%d", req.IterationID, req.TaskID, attempt.AttemptNo)
+	openOpID := openOperationID(req.IterationID, req.TaskID, attempt.AttemptNo)
 
 	// Write-ahead intent so a crash between topics.open and BindAttemptSessionTopic recovers cleanly without re-opening.
 	sess, existed, err := m.store.CreateAttemptSession(ctx, store.AttemptSession{

@@ -2,6 +2,8 @@ package recovery
 
 import (
 	"errors"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -14,13 +16,16 @@ import (
 // Words an agent, its harness or the gateway uses, lower case. The gateway's own category comes first (Classify): only
 // a harness that reports plain text gets here.
 var (
-	environmentPatterns = []string{
+	// The machine's own trouble. Also believed when the agent tells it: it could do nothing about it either.
+	machinePatterns = []string{
 		"please tell me who you are",
 		"identity unknown", // git: "Committer identity unknown", "Author identity unknown"
 		"empty ident name",
 		"no space left on device",
 		"disk quota exceeded",
 		"read-only file system",
+	}
+	environmentPatterns = []string{
 		"outside authorized roots",
 		"workspace root does not exist",
 		"not a git repository",
@@ -159,6 +164,9 @@ var (
 	}
 )
 
+// rpcCodeInText finds the code in what gatewayplugin.RPCError prints: all that is left of an error once it is on record.
+var rpcCodeInText = regexp.MustCompile(`rpc error (-?\d+):`)
+
 // Classify names a failure. Nothing it does not know is final: an unknown error is ClassAgentError, which is tried again
 // and handed on before anybody is bothered.
 func Classify(sig FailureSignal) Classification { return classifyAt(sig, time.Now()) }
@@ -166,6 +174,9 @@ func Classify(sig FailureSignal) Classification { return classifyAt(sig, time.No
 func classifyAt(sig FailureSignal, now time.Time) Classification {
 	category := strings.ToLower(strings.TrimSpace(sig.TurnFailureReason))
 	text := strings.ToLower(strings.TrimSpace(sig.ErrorMessage))
+	if m := rpcCodeInText.FindStringSubmatch(text); m != nil && sig.RPCCode == 0 {
+		sig.RPCCode, _ = strconv.Atoi(m[1])
+	}
 	named := func(class FailureClass, reason string) Classification {
 		return Classification{Class: class, Reason: reason, ResetsAtMs: sig.ResetsAtMs, RetryAfterMs: sig.RetryAfterMs}
 	}
@@ -176,6 +187,9 @@ func classifyAt(sig FailureSignal, now time.Time) Classification {
 	// Permission denials/timeouts are human decisions, never transient errors or agent failures.
 	if r := permissionReason(category, text); r != "" {
 		return named(ClassPermission, r)
+	}
+	if containsAny(text, machinePatterns) {
+		return named(ClassEnvironment, "machine")
 	}
 	if sig.ReportedByAgent {
 		return named(ClassTaskFailed, "reported_by_agent")

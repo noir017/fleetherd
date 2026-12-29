@@ -52,6 +52,8 @@ type Dependencies struct {
 	OnTaskAttemptSucceeded func(ctx context.Context, it domain.Iteration, ev execution.AttemptFinishedEvent) (domain.TaskStatus, string)
 	// KeepFailedClaims leaves the slot of an attempt that failed while nobody ran to whoever asks recovery about it.
 	KeepFailedClaims bool
+	// OnEnded is called for an attempt that had ended by the time its slot was marked as used by it: it did not start.
+	OnEnded func(iterationID, taskID string)
 }
 
 // WakeRequest asks the scheduler to evaluate ready tasks and fill available concurrency slots.

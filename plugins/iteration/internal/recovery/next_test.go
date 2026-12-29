@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
+
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 )
@@ -306,10 +308,23 @@ func TestAskedAgainNothingIsDoneTwice(t *testing.T) {
 
 func TestAStartThatFailsIsAFailureLikeAnyOther(t *testing.T) {
 	w := newWorld(t, store.RecoveryStageWork, "a b", "")
-	w.refuse = &StartError{AttemptNo: 2, Err: errors.New("prepare workspace: create worktree: fatal: not a git repository")}
+	w.refuse = errors.New("prepare workspace: create worktree: fatal: not a git repository")
 	res := w.fail(FailureSignal{ErrorMessage: "quota exceeded"})
 	if res.KeepSlot || w.task().Status != domain.TaskBlocked || strings.Join(w.steps, ", ") != "person(waiting_human_environment)" {
 		t.Fatalf("%+v, %v, %s(%s)", res, w.steps, w.task().Status, w.task().WaitReason)
+	}
+}
+
+func TestAnErrorOnRecordIsReadLikeTheErrorItself(t *testing.T) {
+	refused := gatewayplugin.NewRPCError(gatewayplugin.ErrCodeRateLimited, "slow down", nil)
+	fromText := Classify(FailureSignal{ErrorMessage: "open work session: " + refused.Error()})
+	if direct := Classify(SignalFromError(refused)); fromText.Class != direct.Class || direct.Class != ClassTransient {
+		t.Fatalf("from its text %+v, from itself %+v", fromText, direct)
+	}
+	// What is wrong with the machine is no fault of the job, whoever tells.
+	told := Classify(FailureSignal{ReportedByAgent: true, ErrorMessage: "git commit: Author identity unknown *** Please tell me who you are."})
+	if told.Class != ClassEnvironment {
+		t.Fatalf("told by the agent: %+v", told)
 	}
 }
 
@@ -344,13 +359,13 @@ func TestCountsDoNotOutliveTheirOccasion(t *testing.T) {
 	if res := w.fail(sig); res.Action != "scheduled_backoff_retry" || res.Recovery.RetryCount != 1 {
 		t.Fatalf("after the person sent it round again: %+v", res)
 	}
-	if err := w.mgr.Forget(context.Background(), "it", "T1"); err != nil {
-		t.Fatal(err)
+	if reviewOnly, err := w.mgr.PersonGoesOn(context.Background(), "it", "T1"); err != nil || reviewOnly {
+		t.Fatal(reviewOnly, err)
 	}
 	w.now = w.now.Add(time.Hour)
 	if had := len(w.steps); true {
 		if w.tick(); len(w.steps) != had {
-			t.Fatalf("a forgotten step was taken: %v", w.steps[had:])
+			t.Fatalf("a dropped step was taken: %v", w.steps[had:])
 		}
 	}
 }

@@ -9,6 +9,7 @@ import (
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/planreview"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/recovery"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/rework"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/scheduler"
 )
@@ -90,16 +91,24 @@ func (a *App) ReworkManager() (*rework.Manager, error) {
 		lease = schedMgr
 	}
 
+	opener, _ := a.SessionOpener()
 	mgr := rework.NewManager(rework.Dependencies{
-		Store:        st,
-		Topics:       topics,
-		Starter:      starter,
-		Verifier:     verifier,
-		Lease:        lease,
-		PlanReview:   planreview.NewManager(st),
-		Availability: rework.AvailabilityFunc(a.agentAvailabilityStates),
+		Store:         st,
+		Topics:        topics,
+		Starter:       starter,
+		Verifier:      verifier,
+		Lease:         lease,
+		PlanReview:    planreview.NewManager(st),
+		Availability:  rework.AvailabilityFunc(a.agentAvailabilityStates),
 		WakeScheduler: func(_ context.Context, iterationID, _ string) { a.nudge(iterationID) },
 		Later:         func(iterationID, _ string) { a.nudge(iterationID) },
+		Sessions:      opener,
+		OnOpened:      a.onSessionOpened,
+		OnAgentFailed: func(ctx context.Context, agentID string, sig recovery.FailureSignal) {
+			if rMgr, err := a.RecoveryManager(); err == nil {
+				a.logSweepError("agent "+agentID, rMgr.NoteAgentFailed(ctx, agentID, sig))
+			}
+		},
 		Now: a.opts.Now,
 	})
 	return a.setService("c5c.rework", mgr).(*rework.Manager), nil
