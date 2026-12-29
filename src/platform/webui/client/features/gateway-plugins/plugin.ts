@@ -59,7 +59,7 @@ export function createGatewayPluginsPlugin(deps: GatewayPluginsPluginDeps = {}):
         let activityHandle: { dispose(): void } | null = null;
         const localShellState = new GatewayPluginsShellState();
         ctx.subscriptions.add(localShellState);
-        ctx.subscriptions.add(new GatewayPluginEntriesController(ctx, localShellState, deps));
+        ctx.subscriptions.add(new GatewayPluginEntriesController(ctx, localShellState, effectiveDeps));
         const syncActivity = (): void => {
           localShellState.setPlugins(store.plugins());
           const has = store.plugins().length > 0;
