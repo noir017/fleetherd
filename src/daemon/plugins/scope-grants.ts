@@ -120,6 +120,7 @@ const RequestGrantParamsSchema = z
     git: z
       .object({
         targetBranches: z.array(z.string().min(1).max(256)).max(16).optional(),
+        allowCheckoutFastForward: z.boolean().optional(),
         allowPush: z.boolean().optional(),
         pushRemotes: z.array(NonEmptyShort).max(8).optional(),
       })
@@ -176,6 +177,7 @@ export function toPublicScopeGrant(grant: WorkspaceScopeGrant): PublicScopeGrant
       ? {
           git: {
             targetBranches: [...grant.git.targetBranches],
+            ...(grant.git.allowCheckoutFastForward ? { allowCheckoutFastForward: true } : {}),
             ...(grant.git.allowPush ? { allowPush: true } : {}),
             ...(grant.git.pushRemotes?.length ? { pushRemotes: [...grant.git.pushRemotes] } : {}),
           },
@@ -214,6 +216,9 @@ function formatGrantCard(pluginId: string, params: z.infer<typeof RequestGrantPa
   pushListLine(lines, 'Post commands', cmds?.post, ' ; ');
   if (params.git?.targetBranches?.length) {
     pushListLine(lines, 'Git target branches', params.git.targetBranches);
+  }
+  if (params.git?.allowCheckoutFastForward) {
+    lines.push('• Git checkout update: fast-forward checked-out target branch (preserves uncommitted changes)');
   }
   if (params.git?.allowPush) {
     const remotes = params.git.pushRemotes?.length ? params.git.pushRemotes.join(', ') : 'origin';
@@ -335,6 +340,9 @@ export class PluginScopeGrantManager {
     }
     if (git.allowPush && branches.length === 0) {
       invalidParams('git allowPush requires at least one targetBranch');
+    }
+    if (git.allowCheckoutFastForward && branches.length === 0) {
+      invalidParams('git allowCheckoutFastForward requires at least one targetBranch');
     }
     for (const r of git.pushRemotes ?? []) {
       if (!normalizeGitRemoteName(r)) {

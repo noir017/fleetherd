@@ -25,6 +25,7 @@ test('SDK grants.scope helpers forward request, get, list, and revoke', async ()
     purposes: ['execute'],
     roots: ['/tmp/repo'],
     commands: { check: ['npm test'] },
+    git: { targetBranches: ['main'], allowCheckoutFastForward: true },
   });
   assert.deepEqual(calls.at(-1), {
     method: GRANTS_METHODS.request,
@@ -35,6 +36,7 @@ test('SDK grants.scope helpers forward request, get, list, and revoke', async ()
       purposes: ['execute'],
       roots: ['/tmp/repo'],
       commands: { check: ['npm test'] },
+      git: { targetBranches: ['main'], allowCheckoutFastForward: true },
     },
   });
 

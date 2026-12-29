@@ -355,11 +355,7 @@ func (a *App) handleViewD2aSettingsSave(ctx context.Context, req *gatewayplugin.
 				Post:    preview.Summary.Commands.Post,
 			}
 		}
-		if preview.Summary.TargetBranch != "" {
-			grantParams.Git = &gatewayplugin.ScopeGrantGit{
-				TargetBranches: []string{preview.Summary.TargetBranch},
-			}
-		}
+		grantParams.Git = buildStartupGitGrant(preview.Summary, iterID)
 		grantRes, gErr := a.requestStartupScopeGrant(ctx, grantParams)
 		if gErr != nil {
 			return nil, gErr

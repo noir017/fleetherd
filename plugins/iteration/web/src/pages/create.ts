@@ -110,6 +110,8 @@ export interface PreviewSummary {
   readonly directory: string;
   readonly workspaceMode: string;
   readonly targetBranch: string;
+  readonly checkoutUpdateDir?: string;
+  readonly fallbackBranch?: string;
   readonly agents: readonly { readonly agentId: string; readonly roles: readonly string[] }[];
   readonly purposes: readonly string[];
   readonly commands: {
@@ -1266,6 +1268,20 @@ registerPage({
                     ${summary?.workspaceMode ? ` (${t(workspaceModeLabelKey(summary.workspaceMode))})` : ''}
                   </span>
                 </div>
+
+                ${summary?.checkoutUpdateDir
+                  ? html`
+                      <div class="iter-summary-item" data-testid="summary-checkout-update-dir">
+                        <span class="iter-summary-label">${t('create.summaryCheckoutUpdate')}</span>
+                        <span class="iter-summary-val iter-summary-mono">
+                          ${t('create.summaryCheckoutUpdateVal', {
+                            dir: summary.checkoutUpdateDir,
+                            branch: summary.targetBranch,
+                          })}
+                        </span>
+                      </div>
+                    `
+                  : ''}
 
                 <div class="iter-summary-item">
                   <span class="iter-summary-label">${t('create.summaryCommands')}</span>

@@ -514,7 +514,7 @@ export async function startCrashHarness(
               },
             }
           : {}),
-        git: { targetBranches: ['main'], allowPush: false },
+        git: { targetBranches: ['main'], allowPush: false, allowCheckoutFastForward: true },
       });
 
       const cardsIndexAfterStartup = allCards.length;

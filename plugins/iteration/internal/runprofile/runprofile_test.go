@@ -779,3 +779,81 @@ func TestOnCompletedNotifiesExactlyOnce(t *testing.T) {
 		t.Fatalf("expected notification count to remain 1, got %d", notifyCount)
 	}
 }
+
+func TestWaitingRecoveryBlocksCompletionUntilRecovered(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 7, 1, 17, 0, 0, 0, time.UTC)
+	h := newHarness(t, now)
+	notifyCount := 0
+	h.profMgr.onCompleted = func(_ context.Context, _ domain.Iteration, _ CompletionSummary) {
+		notifyCount++
+	}
+
+	seedDraftIteration(t, ctx, h.st, "iter-rec", "", false)
+	addTask(t, ctx, h.st, "iter-rec", "T1", domain.SourceManual, domain.TaskAccepted)
+	addTask(t, ctx, h.st, "iter-rec", "T2", domain.SourceManual, domain.TaskQueued)
+	if _, err := h.profMgr.ApplyPreset(ctx, "iter-rec", PresetChecklist, nil); err != nil {
+		t.Fatalf("apply preset: %v", err)
+	}
+
+	// Mark T2 waiting for candidate recovery before starting.
+	if _, err := h.st.UpsertTaskRecovery(ctx, store.TaskRecoveryRecord{
+		IterationID: "iter-rec",
+		TaskID:      "T2",
+		State:       store.RecoveryStateWaitingCandidates,
+		NextRetryAt: now.Add(5 * time.Minute).UnixMilli(),
+	}); err != nil {
+		t.Fatalf("upsert recovery waiting_candidates: %v", err)
+	}
+
+	startRes, err := h.profMgr.StartIteration(ctx, StartRequest{IterationID: "iter-rec", Actor: "human:alice"})
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	if startRes.Status != domain.IterationRunning || notifyCount != 0 {
+		t.Fatalf("expected iteration running while T2 waits for recovery, got status=%s notify=%d", startRes.Status, notifyCount)
+	}
+
+	// Even if T2 is temporarily TaskFailed while reconciling or handoff_pending, Evaluate must NOT complete.
+	t2, err := h.st.GetTask(ctx, "iter-rec", "T2")
+	if err != nil {
+		t.Fatalf("get T2: %v", err)
+	}
+	t2, err = h.st.UpdateTaskStatus(ctx, "iter-rec", "T2", t2.Version, domain.TaskFailed, "reconciling", "evt-t2-fail", "test")
+	if err != nil {
+		t.Fatalf("mark T2 failed: %v", err)
+	}
+	if _, err := h.st.UpsertTaskRecovery(ctx, store.TaskRecoveryRecord{
+		IterationID: "iter-rec",
+		TaskID:      "T2",
+		State:       store.RecoveryStateReconciling,
+	}); err != nil {
+		t.Fatalf("upsert recovery reconciling: %v", err)
+	}
+	evalRec, err := h.profMgr.Evaluate(ctx, "iter-rec", "after_accept_T1")
+	if err != nil {
+		t.Fatalf("evaluate reconciling: %v", err)
+	}
+	if evalRec.Completed || evalRec.IterationStatus != domain.IterationRunning || notifyCount != 0 {
+		t.Fatalf("reconciling task must block completion, got %+v notify=%d", evalRec, notifyCount)
+	}
+
+	// Once T2 hands off, resumes, and is accepted, Evaluate completes the iteration and notifies once.
+	if _, err := h.st.UpsertTaskRecovery(ctx, store.TaskRecoveryRecord{
+		IterationID: "iter-rec",
+		TaskID:      "T2",
+		State:       store.RecoveryStateResumed,
+	}); err != nil {
+		t.Fatalf("upsert recovery resumed: %v", err)
+	}
+	if _, err := h.st.UpdateTaskStatus(ctx, "iter-rec", "T2", t2.Version, domain.TaskAccepted, "", "evt-t2-acc", "test"); err != nil {
+		t.Fatalf("mark T2 accepted: %v", err)
+	}
+	evalDone, err := h.profMgr.Evaluate(ctx, "iter-rec", "after_accept_T2")
+	if err != nil {
+		t.Fatalf("evaluate done: %v", err)
+	}
+	if !evalDone.Completed || evalDone.IterationStatus != domain.IterationCompleted || notifyCount != 1 {
+		t.Fatalf("expected completion after failover task accepted, got %+v notify=%d", evalDone, notifyCount)
+	}
+}

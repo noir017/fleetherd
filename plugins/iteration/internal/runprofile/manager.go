@@ -469,7 +469,7 @@ func (m *Manager) evaluateLocked(ctx context.Context, iterID string, reason stri
 		return EvaluateResult{}, err
 	}
 
-	counts := classifyTasks(tasks, edges)
+	counts := classifyTasks(tasks, edges, m.loadPendingRecoveries(ctx, iterID))
 
 	var limStatus limits.Status
 	limAllowed := true
@@ -579,6 +579,17 @@ func (m *Manager) evaluateLocked(ctx context.Context, iterID string, reason stri
 	if counts.waitingHuman > 0 {
 		res.RuntimeState = StateWaitingHuman
 		res.WaitReason = fmt.Sprintf("waiting for human decision on tasks: %s", strings.Join(counts.waitingHumanTaskLabels, ", "))
+		_ = m.store.UpdateRunProfileRuntimeState(ctx, iterID, string(res.RuntimeState), res.WaitReason, 0, nowMs)
+		return res, nil
+	}
+
+	// 6b. Tasks waiting for recovery (backoff, candidate recovery, reconciliation, or handoff): NEVER falsely report completed!
+	if counts.waitingRecovery > 0 {
+		res.RuntimeState = StateActive
+		res.WaitReason = fmt.Sprintf("waiting for recovery on tasks: %s", strings.Join(counts.waitingRecoveryTaskLabels, ", "))
+		if counts.nextRecoveryAt > 0 {
+			res.NextWakeAt = counts.nextRecoveryAt
+		}
 		_ = m.store.UpdateRunProfileRuntimeState(ctx, iterID, string(res.RuntimeState), res.WaitReason, 0, nowMs)
 		return res, nil
 	}
@@ -977,15 +988,42 @@ func (m *Manager) completeIterationLocked(
 }
 
 type taskClassification struct {
-	inFlight               int
-	ready                  int
-	queuedBlockedByDep     int
-	blockedDepTaskIDs      []string
-	waitingHuman           int
-	waitingHumanTaskLabels []string
+	inFlight                  int
+	ready                     int
+	queuedBlockedByDep        int
+	blockedDepTaskIDs         []string
+	waitingHuman              int
+	waitingHumanTaskLabels    []string
+	waitingRecovery           int
+	waitingRecoveryTaskLabels []string
+	nextRecoveryAt            int64
 }
 
-func classifyTasks(tasks []domain.Task, edges []domain.TaskEdge) taskClassification {
+func (m *Manager) loadPendingRecoveries(ctx context.Context, iterID string) map[string]store.TaskRecoveryRecord {
+	states := []store.RecoveryState{
+		store.RecoveryStateBackoffWaiting,
+		store.RecoveryStateWaitingCandidates,
+		store.RecoveryStateReconciling,
+		store.RecoveryStateHandoffPending,
+		store.RecoveryStateWaitingHumanReconcile,
+	}
+	var out map[string]store.TaskRecoveryRecord
+	for _, st := range states {
+		recs, err := m.store.ListTaskRecoveriesByState(ctx, iterID, st)
+		if err != nil {
+			continue
+		}
+		for _, rec := range recs {
+			if out == nil {
+				out = make(map[string]store.TaskRecoveryRecord)
+			}
+			out[rec.TaskID] = rec
+		}
+	}
+	return out
+}
+
+func classifyTasks(tasks []domain.Task, edges []domain.TaskEdge, pendingRecoveries map[string]store.TaskRecoveryRecord) taskClassification {
 	byID := make(map[string]domain.Task, len(tasks))
 	for _, t := range tasks {
 		byID[t.ID] = t
@@ -997,6 +1035,26 @@ func classifyTasks(tasks []domain.Task, edges []domain.TaskEdge) taskClassificat
 
 	var c taskClassification
 	for _, t := range tasks {
+		if rec, ok := pendingRecoveries[t.ID]; ok &&
+			t.Status != domain.TaskAccepted &&
+			t.Status != domain.TaskCancelled &&
+			t.Status != domain.TaskSkipped {
+			if rec.State == store.RecoveryStateWaitingHumanReconcile {
+				c.waitingHuman++
+				c.waitingHumanTaskLabels = append(c.waitingHumanTaskLabels, fmt.Sprintf("%s(%s)", t.ID, rec.State))
+				continue
+			}
+			if t.Status == domain.TaskRunning || t.Status == domain.TaskVerifying {
+				c.inFlight++
+				continue
+			}
+			c.waitingRecovery++
+			c.waitingRecoveryTaskLabels = append(c.waitingRecoveryTaskLabels, fmt.Sprintf("%s(%s)", t.ID, rec.State))
+			if rec.NextRetryAt > 0 && (c.nextRecoveryAt == 0 || rec.NextRetryAt < c.nextRecoveryAt) {
+				c.nextRecoveryAt = rec.NextRetryAt
+			}
+			continue
+		}
 		switch t.Status {
 		case domain.TaskRunning, domain.TaskVerifying:
 			c.inFlight++
@@ -1022,6 +1080,7 @@ func classifyTasks(tasks []domain.Task, edges []domain.TaskEdge) taskClassificat
 	}
 	sort.Strings(c.blockedDepTaskIDs)
 	sort.Strings(c.waitingHumanTaskLabels)
+	sort.Strings(c.waitingRecoveryTaskLabels)
 	return c
 }
 
