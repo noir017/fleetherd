@@ -1,0 +1,113 @@
+{
+  "postRequest": {
+    "operationId": "op-card-post-01",
+    "topicId": "web:main/topic-01",
+    "cardKey": "release-approval-42",
+    "title": "Approve staging deployment?",
+    "subtitle": "Build #42 ready",
+    "body": "All checks passed for **v2.1.0**.",
+    "icon": "bell",
+    "tone": "warning",
+    "badge": "Needs decision",
+    "rows": [
+      { "label": "Target", "value": "staging-us-east" },
+      { "label": "Commit", "value": "a1b2c3d" }
+    ],
+    "actions": [
+      { "id": "approve", "label": "Approve", "style": "primary" },
+      { "id": "reject", "label": "Reject", "style": "danger" }
+    ],
+    "persistent": true,
+    "closeOnAction": true
+  },
+  "postFormRequest": {
+    "operationId": "op-card-post-02",
+    "topicId": "web:main/topic-01",
+    "cardKey": "release-params-42",
+    "title": "Release parameters",
+    "icon": "bolt",
+    "tone": "info",
+    "form": {
+      "fields": [
+        { "key": "version", "label": "Version", "kind": "text", "required": true, "minLength": 3 },
+        { "key": "canary", "label": "Canary %", "kind": "number", "integer": true, "min": 1, "max": 100, "required": true, "default": 10 },
+        { "key": "notify", "label": "Notify team", "kind": "boolean", "required": false, "default": true },
+        {
+          "key": "env",
+          "label": "Environment",
+          "kind": "choice",
+          "required": true,
+          "options": [
+            { "label": "Staging", "value": "staging" },
+            { "label": "Production", "value": "prod" }
+          ]
+        }
+      ],
+      "submitLabel": "Confirm",
+      "cancelLabel": "Skip"
+    },
+    "persistent": true,
+    "closeOnAction": true
+  },
+  "postResult": {
+    "card": {
+      "cardId": "crd_0123456789abcdef",
+      "pluginId": "sample-plugin",
+      "cardKey": "release-approval-42",
+      "topicId": "web:main/topic-01",
+      "messageId": "m42",
+      "title": "Approve staging deployment?",
+      "state": "open",
+      "version": 1,
+      "persistent": true,
+      "closeOnAction": true,
+      "createdAt": "2026-12-28T00:00:00.000Z",
+      "updatedAt": "2026-12-28T00:00:00.000Z"
+    },
+    "created": true
+  },
+  "updateRequest": {
+    "operationId": "op-card-update-01",
+    "cardId": "crd_0123456789abcdef",
+    "badge": "Updated",
+    "statusText": "Waiting for operator confirmation"
+  },
+  "closeRequest": {
+    "operationId": "op-card-close-01",
+    "cardId": "crd_0123456789abcdef",
+    "state": "resolved",
+    "statusText": "Approved by operator"
+  },
+  "actionEvent": {
+    "cardId": "crd_0123456789abcdef",
+    "cardKey": "release-approval-42",
+    "topicId": "web:main/topic-01",
+    "messageId": "m42",
+    "actionId": "approve",
+    "actionLabel": "Approve",
+    "actor": { "platform": "web", "userId": "operator" },
+    "clickedAt": "2026-12-28T00:05:00.000Z"
+  },
+  "submittedEvent": {
+    "cardId": "crd_fedcba9876543210",
+    "cardKey": "release-params-42",
+    "topicId": "web:main/topic-01",
+    "messageId": "m43",
+    "values": {
+      "version": "2.1.0",
+      "canary": 25,
+      "notify": true,
+      "env": "prod"
+    },
+    "actor": { "platform": "web", "userId": "operator" },
+    "submittedAt": "2026-12-28T00:06:00.000Z"
+  },
+  "cancelledEvent": {
+    "cardId": "crd_fedcba9876543210",
+    "cardKey": "release-params-42",
+    "topicId": "web:main/topic-01",
+    "messageId": "m43",
+    "actor": { "platform": "web", "userId": "operator" },
+    "cancelledAt": "2026-12-28T00:07:00.000Z"
+  }
+}

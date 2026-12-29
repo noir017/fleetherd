@@ -191,11 +191,28 @@ class AskFormsImpl implements AskForms {
     const id = this._id(key);
     const d = this._deps.drafts.get(id);
     if (!d) return;
+    if (m.pluginCard) {
+      this._paintedPluginCard(id, d, m);
+      return;
+    }
     if (m.ask?.state === 'withdrawn') {
       this._letGo(d, m.ask.fields ?? []);
     } else if (m.ask?.state !== 'open') {
       this._deps.drafts.delete(id);
     } else if (hist || !m.buttons?.length) {
+      d.orphan = true;
+      d.sending = undefined;
+    } else if (d.sending?.taken) {
+      this._release(id, d, d.sending);
+    } else if (d.sending) {
+      d.sending.redrawn = true;
+    }
+  }
+
+  private _paintedPluginCard(id: string, d: AskFormDraft, m: TranscriptMessage): void {
+    if (m.pluginCard?.state !== 'open') {
+      this._deps.drafts.delete(id);
+    } else if (!m.buttons?.length) {
       d.orphan = true;
       d.sending = undefined;
     } else if (d.sending?.taken) {
@@ -365,7 +382,8 @@ class AskFormsImpl implements AskForms {
 
   private _submit(form: HTMLFormElement): void {
     const m = this._mounted.get(form);
-    const fields = m && this._deps.getMessage(m.key)?.ask?.fields;
+    const msg = m && this._deps.getMessage(m.key);
+    const fields = msg?.ask?.fields ?? msg?.pluginCard?.form?.fields;
     if (!fields) return;
     const rows = rowsOf(form);
     const { values, wrong } = readValues(fields, rows.map(readRow));
@@ -378,15 +396,16 @@ class AskFormsImpl implements AskForms {
   private _send(form: HTMLFormElement, by: Sending['by'], values?: FormValues): void {
     const m = this._mounted.get(form);
     const message = m && this._deps.getMessage(m.key);
-    const button = message?.buttons?.[by === 'submit' ? 0 : 1];
-    if (!m || !message || !button) return;
+    const explicitId = form.getAttribute(by === 'submit' ? 'data-submit-btn' : 'data-cancel-btn');
+    const buttonId = explicitId || message?.buttons?.[by === 'submit' ? 0 : 1]?.id;
+    if (!m || !message || !buttonId) return;
     const d = this._keep(form, m);
     if (d.sending) return;
     const mine: Sending = { by, taken: false, redrawn: false };
     d.sending = mine;
     d.failed = false;
     this._show(form, d);
-    const click = { topic: this._deps.getTopic(), messageId: message.id, buttonId: button.id, ...(values ? { form: values } : {}) };
+    const click = { topic: this._deps.getTopic(), messageId: message.id, buttonId, ...(values ? { form: values } : {}) };
     (this._deps.post ?? post)('api/click', click, 1, POST_LIMIT_MS)
       .then((r) => {
         if (!r.ok) throw new Error(`api/click answered ${r.status}`);
