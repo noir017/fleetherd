@@ -692,7 +692,7 @@ func (m *Manager) evaluateLocked(ctx context.Context, iterID string, reason stri
 				switch {
 				case tr.Invoked:
 					res.RuntimeState = StateExploring
-				case tr.SkipReason == "explore_backoff":
+				case tr.SkipReason == "explore_backoff" || tr.SkipReason == "explore_backoff_active":
 					res.RuntimeState = StateSleeping
 					res.WaitReason = "explore_backoff"
 					res.NextWakeAt = tr.NextAllowedAt

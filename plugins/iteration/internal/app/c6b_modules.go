@@ -177,6 +177,9 @@ func (a *App) handleC6bProposeExploration(ctx context.Context, req *gatewayplugi
 	if err != nil {
 		return nil, mapC6bError(err)
 	}
+	if res.IterationID != "" {
+		a.nudge(res.IterationID)
+	}
 	return res, nil
 }
 
