@@ -14,6 +14,7 @@ type promptBuildInput struct {
 	Iteration          domain.Iteration
 	Config             store.ManagerConfig
 	Session            store.ManagerSession
+	WorkspaceMode      store.WorkspaceMode
 	Tasks              []domain.Task
 	Edges              []domain.TaskEdge
 	Artifacts          []store.TaskArtifact
@@ -32,6 +33,17 @@ func buildManagerPrompt(in promptBuildInput) string {
 	fmt.Fprintf(&b, "Direction: %s\n", strings.TrimSpace(in.Iteration.Direction))
 	if strings.TrimSpace(in.Config.GoalCriteria) != "" {
 		fmt.Fprintf(&b, "Goal Criteria: %s\n", strings.TrimSpace(in.Config.GoalCriteria))
+	}
+	if in.WorkspaceMode != "" {
+		fmt.Fprintf(&b, "Workspace Mode: %s\n", in.WorkspaceMode)
+		switch in.WorkspaceMode {
+		case store.WorkspaceModeIsolatedDir:
+			b.WriteString("Workspace Rule: Each task executes in its own isolated working directory (NOT the project root). Task descriptions and acceptance criteria MUST specify relative output paths inside the task's working directory and NEVER use absolute paths to the project directory. Direct prerequisite outputs are staged read-only under inputs/<task>/.\n")
+		case store.WorkspaceModeGitWorktree:
+			b.WriteString("Workspace Rule: Each task executes in its own git worktree. Task descriptions and acceptance criteria MUST use repository-relative paths and NEVER use absolute filesystem paths.\n")
+		case store.WorkspaceModeSharedDir:
+			b.WriteString("Workspace Rule: Tasks execute in the shared working directory; use relative paths inside the workspace.\n")
+		}
 	}
 
 	if in.Rehydrated {

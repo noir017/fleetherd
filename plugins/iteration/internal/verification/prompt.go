@@ -68,6 +68,7 @@ func BuildVerificationBrief(in BriefInput) BuiltPrompt {
 	fmt.Fprintf(&header, "\nTask: %s — %s (attempt #%d, verification #%d)", in.TaskID, strings.TrimSpace(in.TaskTitle), in.AttemptNo, in.VerificationNo)
 	if strings.TrimSpace(in.WorkDir) != "" {
 		fmt.Fprintf(&header, "\nWorking directory: %s", strings.TrimSpace(in.WorkDir))
+		header.WriteString("\nIMPORTANT: Verify that all deliverables reside inside this working directory and do not write files outside this working directory.")
 	}
 	if strings.TrimSpace(in.ArtifactManifestHash) != "" {
 		fmt.Fprintf(&header, "\nArtifact manifest version: %s", strings.TrimSpace(in.ArtifactManifestHash))

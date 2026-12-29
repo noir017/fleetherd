@@ -469,11 +469,16 @@ func (m *Manager) invokeManagerLocked(
 		}
 	}
 
+	wsMode := store.WorkspaceMode("")
+	if wp, wErr := m.st.GetWorkspacePolicy(ctx, it.ID); wErr == nil && wp.Mode != "" {
+		wsMode = wp.Mode
+	}
 	promptText := buildManagerPrompt(promptBuildInput{
 		RunKind:            runKind,
 		Iteration:          it,
 		Config:             cfg,
 		Session:            sess,
+		WorkspaceMode:      wsMode,
 		Tasks:              tasks,
 		Edges:              edges,
 		Artifacts:          artifacts,
