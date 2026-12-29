@@ -655,6 +655,40 @@ func (s *Store) ListSpaces(ctx context.Context) ([]string, error) {
 	return spaces, nil
 }
 
+// PurgeSpace atomically removes all notes, revisions, and idempotency records for a single space.
+// Other spaces are untouched. Purging an empty space succeeds with zero counts.
+func (s *Store) PurgeSpace(ctx context.Context, space string) (*PurgeSpaceResult, error) {
+	sp, err := normalizeSpace(space)
+	if err != nil {
+		return nil, err
+	}
+	res := &PurgeSpaceResult{Space: sp}
+	err = s.WithTx(ctx, func(tx *sql.Tx) error {
+		r, err := tx.ExecContext(ctx, `DELETE FROM memory_notes WHERE space = ?`, sp)
+		if err != nil {
+			return fmt.Errorf("purge memory notes: %w", err)
+		}
+		res.NotesDeleted, _ = r.RowsAffected()
+
+		r, err = tx.ExecContext(ctx, `DELETE FROM memory_revisions WHERE space = ?`, sp)
+		if err != nil {
+			return fmt.Errorf("purge memory revisions: %w", err)
+		}
+		res.RevisionsDeleted, _ = r.RowsAffected()
+
+		r, err = tx.ExecContext(ctx, `DELETE FROM memory_idempotency WHERE space = ?`, sp)
+		if err != nil {
+			return fmt.Errorf("purge memory idempotency: %w", err)
+		}
+		res.IdempotencyDeleted, _ = r.RowsAffected()
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return res, nil
+}
+
 func (s *Store) queryNotesPage(ctx context.Context, whereSQL string, args []any, limit, offset int) (*ListResult, error) {
 	var total int
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM memory_notes WHERE `+whereSQL, args...).Scan(&total); err != nil {
