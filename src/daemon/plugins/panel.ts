@@ -48,15 +48,16 @@ const UNIX_ABS_PATH_RE = /(^|[\s"'(\[:=])(\/(?:[^\s"'()[\],;:]+\/)+[^\s"'()[\],;
 const HOME_REL_PATH_RE = /(^|[\s"'(\[:=])(~\/[^\s"'()[\],;:]+)/g;
 const WIN_ABS_PATH_RE = /(^|[\s"'(\[:=])([A-Za-z]:\\[^\s"'()[\],;:]+)/g;
 
-export function dirLastSegment(rawPath: string): string {
+export function dirLastSegment(rawPath: string | undefined): string {
+  if (!rawPath) return '';
   const trimmed = rawPath.trim().replace(/[\\/]+$/g, '');
   if (!trimmed) return '';
   const parts = trimmed.split(/[\\/]+/).filter(Boolean);
   return parts[parts.length - 1] ?? '';
 }
 
-export function stableFallbackPluginId(rawPath: string, occurrence = 1): string {
-  const hash = crypto.createHash('sha256').update(rawPath).digest('hex').slice(0, 12);
+export function stableFallbackPluginId(rawPath: string | undefined, occurrence = 1): string {
+  const hash = crypto.createHash('sha256').update(rawPath ?? '').digest('hex').slice(0, 12);
   return occurrence > 1 ? `unidentified:${hash}-${occurrence}` : `unidentified:${hash}`;
 }
 
@@ -249,15 +250,20 @@ function toToolsView(
 }
 
 function resolveEntries(supervisor: GatewayPluginSupervisor): ResolvedPluginEntry[] {
-  const seenFallbackPaths = new Map<string, number>();
+  const seenFallbackKeys = new Map<string, number>();
   return supervisor.list().map((snapshot) => {
     if (snapshot.id) {
       return { id: snapshot.id, snapshot };
     }
-    const count = (seenFallbackPaths.get(snapshot.path) ?? 0) + 1;
-    seenFallbackPaths.set(snapshot.path, count);
-    return { id: stableFallbackPluginId(snapshot.path, count), snapshot };
+    const fallbackKey = snapshot.path ?? (snapshot.configId ? `id:${snapshot.configId}` : '');
+    const count = (seenFallbackKeys.get(fallbackKey) ?? 0) + 1;
+    seenFallbackKeys.set(fallbackKey, count);
+    return { id: stableFallbackPluginId(fallbackKey, count), snapshot };
   });
+}
+
+function displayNameForPlugin(snapshot: GatewayPluginSnapshot, dirName: string, id: string): string {
+  return snapshot.name ?? (dirName || snapshot.configId || id);
 }
 
 function mapViewSummaries(
@@ -289,7 +295,7 @@ function toListItem(
   return {
     id,
     dirName,
-    name: snapshot.name ?? (dirName || id),
+    name: displayNameForPlugin(snapshot, dirName, id),
     ...(snapshot.version !== undefined ? { version: snapshot.version } : {}),
     state: snapshot.state,
     ...(reason !== undefined ? { reason } : {}),
@@ -361,7 +367,7 @@ function mapUpdateResult(
   result: PluginSettingsUpdateResult,
   updatedView: PluginSettingsView | undefined,
   locale: Locale,
-  knownPath: string,
+  knownPath: string | undefined,
   redact: (value: string) => string
 ): GatewayPluginSettingsUpdateResult {
   if (result.ok) {
