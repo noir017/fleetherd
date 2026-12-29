@@ -101,14 +101,14 @@ export class FakeHost {
       const id = h.id;
       this.connectedAddresses.push(h.connect);
       if (!this.onConnect) {
-        this.link.send({ t: 'exit', id, code: null, error: 'connect not configured on FakeHost' });
+        this.link.send({ t: 'exit', id, error: 'connect not configured on FakeHost' });
         return true;
       }
       let stream: Duplex;
       try {
         stream = this.onConnect(h.connect);
       } catch (err) {
-        this.link.send({ t: 'exit', id, code: null, error: err instanceof Error ? err.message : String(err) });
+        this.link.send({ t: 'exit', id, error: err instanceof Error ? err.message : String(err) });
         return true;
       }
       this.connected.set(id, stream);

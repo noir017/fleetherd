@@ -29,7 +29,7 @@ function makeManifest(id: string): GatewayPluginManifest {
     id,
     name: `Plugin ${id}`,
     version: '1.0.0',
-    entrypoint: './plugin.js',
+    entry: { runtime: 'node', path: './plugin.js' },
     capabilities: { required: [HOST_FORWARD_CAPABILITY], optional: [] },
     contributes: {
       settings: [
