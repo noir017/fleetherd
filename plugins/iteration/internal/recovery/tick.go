@@ -1,6 +1,7 @@
 package recovery
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -191,7 +192,7 @@ func (m *Manager) askAfterAgentsLocked(
 			}
 			nowMs := m.now().UnixMilli()
 			if h.NextCheckAt > nowMs || h.NextCheckAt == 0 && h.CooldownUntil > nowMs {
-				later(max(h.NextCheckAt, min(h.NextCheckAt, h.CooldownUntil)))
+				later(cmp.Or(h.NextCheckAt, h.CooldownUntil))
 				continue
 			}
 			res.ProbeChecksRun++
