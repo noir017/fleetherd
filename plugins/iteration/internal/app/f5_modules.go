@@ -8,6 +8,7 @@ import (
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/landing"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/worktree"
 )
 
 func init() {
@@ -36,6 +37,7 @@ func buildStartupGitGrant(summary d1bPreviewSummary, iterID string) *gatewayplug
 		}
 		return &gatewayplugin.ScopeGrantGit{
 			TargetBranches:           branches,
+			BranchPrefixes:           []string{worktree.BranchPrefix(iterID)},
 			AllowCheckoutFastForward: true,
 		}
 	}

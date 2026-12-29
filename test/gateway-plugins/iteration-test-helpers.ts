@@ -378,6 +378,7 @@ export interface IterationTestHarness {
     };
     readonly git?: {
       readonly targetBranches?: readonly string[];
+      readonly branchPrefixes?: readonly string[];
       readonly allowPush?: boolean;
       readonly pushRemotes?: readonly string[];
       readonly allowCheckoutFastForward?: boolean;
@@ -710,6 +711,7 @@ export async function startIterationHarness(
           ? {
               git: {
                 ...(params.git.targetBranches ? { targetBranches: [...params.git.targetBranches] } : {}),
+                ...(params.git.branchPrefixes ? { branchPrefixes: [...params.git.branchPrefixes] } : {}),
                 ...(params.git.allowPush !== undefined ? { allowPush: params.git.allowPush } : {}),
                 ...(params.git.pushRemotes ? { pushRemotes: [...params.git.pushRemotes] } : {}),
                 ...(params.git.allowCheckoutFastForward !== undefined
