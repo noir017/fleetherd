@@ -1472,6 +1472,22 @@ export class PluginWorkspaceService {
     }
   }
 
+  private async isCheckedOutNamedBranch(
+    handle: WorkspaceHandle,
+    ws: Workspace,
+    cwd: string
+  ): Promise<boolean> {
+    const runEnv =
+      handle.host === 'local'
+        ? (buildSanitizedLocalEnv({}) as Record<string, string>)
+        : undefined;
+    const sym = await ws.run(
+      ['git', '-c', 'core.hooksPath=/dev/null', 'symbolic-ref', '--short', 'HEAD'],
+      { cwd, timeoutMs: DEFAULT_GIT_TIMEOUT_MS, ...(runEnv ? { env: runEnv } : {}) }
+    );
+    return sym.code === 0 && Boolean(normalizeGitBranchName(sym.output.toString('utf8')));
+  }
+
   private async validateGitMergeArgs(
     handle: WorkspaceHandle,
     ws: Workspace,
@@ -1497,19 +1513,9 @@ export class PluginWorkspaceService {
         { reason: 'git_merge_root_forbidden' }
       );
     }
-    if (this.isStrictCheckoutFastForward(rest)) {
-      const runEnv =
-        handle.host === 'local'
-          ? (buildSanitizedLocalEnv({}) as Record<string, string>)
-          : undefined;
-      const sym = await ws.run(
-        ['git', '-c', 'core.hooksPath=/dev/null', 'symbolic-ref', '--short', 'HEAD'],
-        { cwd, timeoutMs: DEFAULT_GIT_TIMEOUT_MS, ...(runEnv ? { env: runEnv } : {}) }
-      );
-      if (sym.code === 0 && normalizeGitBranchName(sym.output.toString('utf8'))) {
-        await this.validateCheckoutFastForward(handle, ws, cwd, rest[1]!, grantId);
-        return;
-      }
+    if (this.isStrictCheckoutFastForward(rest) && (await this.isCheckedOutNamedBranch(handle, ws, cwd))) {
+      await this.validateCheckoutFastForward(handle, ws, cwd, rest[1]!, grantId);
+      return;
     }
     this.grantStore.assertGitWriteAllowed({
       pluginId: handle.pluginId,
@@ -1518,6 +1524,10 @@ export class PluginWorkspaceService {
       ...(grantId ? { grantId } : {}),
       P: sep(ws),
     });
+    this.validateWorktreeMergeFlags(rest);
+  }
+
+  private validateWorktreeMergeFlags(rest: readonly string[]): void {
     let positionalCount = 0;
     let sawAbort = false;
     for (let i = 0; i < rest.length; i += 1) {
