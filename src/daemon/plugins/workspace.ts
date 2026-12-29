@@ -1403,6 +1403,8 @@ export class PluginWorkspaceService {
         return this.branchArgv(handle, ws, rest, grantId);
       case 'merge':
         return this.mergeArgv(handle, ws, cwd, rest, grantId);
+      case 'read-tree':
+        return this.checkoutUndoArgv(handle, ws, cwd, rest, grantId);
       case 'update-ref':
         return this.updateRefArgv(handle, ws, rest, grantId);
       case 'push':
@@ -1598,13 +1600,13 @@ export class PluginWorkspaceService {
     }
   }
 
-  private async validateCheckoutFastForward(
+  /** The checked-out branch a grant allows to be moved, with no git operation of the person's under way. */
+  private async assertMovableCheckout(
     handle: WorkspaceHandle,
     ws: Workspace,
     cwd: string,
-    newOid: string,
     grantId: string | undefined
-  ): Promise<void> {
+  ): Promise<{ readonly branch: string; readonly runEnv: Record<string, string> | undefined }> {
     const runEnv =
       handle.host === 'local'
         ? (buildSanitizedLocalEnv({}) as Record<string, string>)
@@ -1631,6 +1633,17 @@ export class PluginWorkspaceService {
       P: sep(ws),
     });
     await this.assertNoGitOperationInProgress(handle, ws, cwd, branch, runEnv);
+    return { branch, runEnv };
+  }
+
+  private async validateCheckoutFastForward(
+    handle: WorkspaceHandle,
+    ws: Workspace,
+    cwd: string,
+    newOid: string,
+    grantId: string | undefined
+  ): Promise<void> {
+    const { branch, runEnv } = await this.assertMovableCheckout(handle, ws, cwd, grantId);
     const anc = await ws.run(
       ['git', ...gitPreamble('merge-base'), 'merge-base', '--is-ancestor', 'HEAD', newOid],
       { cwd, timeoutMs: DEFAULT_GIT_TIMEOUT_MS, ...(runEnv ? { env: runEnv } : {}) }
@@ -1642,6 +1655,48 @@ export class PluginWorkspaceService {
         { reason: 'git_history_rewrite_forbidden', branch, newOid }
       );
     }
+  }
+
+  /**
+   * A fast-forward git gave up on after it had already changed the files (the branch was locked) is taken back with
+   * `read-tree -m -u <commit> HEAD`, and in no other form: it resets only what is, byte for byte, what that commit has.
+   */
+  private async checkoutUndoArgv(
+    handle: WorkspaceHandle,
+    ws: Workspace,
+    cwd: string,
+    rest: readonly string[],
+    grantId: string | undefined
+  ): Promise<string[]> {
+    const [merge, update, oid = '', head] = rest;
+    if (
+      rest.length !== 4 ||
+      merge !== '-m' ||
+      update !== '-u' ||
+      head !== 'HEAD' ||
+      !GIT_OID_RE.test(oid) ||
+      ZERO_GIT_OID_RE.test(oid)
+    ) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+        'git read-tree is only allowed as: -m -u <full commit SHA> HEAD',
+        { reason: 'git_flag_forbidden' }
+      );
+    }
+    const { branch, runEnv } = await this.assertMovableCheckout(handle, ws, cwd, grantId);
+    const landed = await ws.run(['git', ...gitPreamble('merge-base'), 'merge-base', '--is-ancestor', oid, 'HEAD'], {
+      cwd,
+      timeoutMs: DEFAULT_GIT_TIMEOUT_MS,
+      ...(runEnv ? { env: runEnv } : {}),
+    });
+    if (landed.code !== 1) {
+      throw new PluginRpcError(
+        PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+        `git read-tree refused: ${oid} is not a commit that failed to reach ${branch}`,
+        { reason: 'git_nothing_to_undo', branch, oid }
+      );
+    }
+    return ['read-tree', '-m', '-u', oid, 'HEAD'];
   }
 
   private async getCheckedOutBranch(

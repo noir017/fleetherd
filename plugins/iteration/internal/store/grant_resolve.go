@@ -153,7 +153,7 @@ func (s *Store) SyncIterationGrantID(ctx context.Context, iterationID, grantID, 
 				changed += n
 			}
 		}
-		return nil
+		return askGrantHandoverTx(ctx, tx, iterID)
 	})
 	if err != nil {
 		return err

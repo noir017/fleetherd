@@ -1074,6 +1074,88 @@ describe('PluginWorkspaceService (I15 & I16)', () => {
     });
   });
 
+  it('takes back a fast-forward the branch lock stopped half way, and nothing else', async () => {
+    const { baseDir, allowedRoot } = setupLocal();
+    const repoDir = path.join(allowedRoot, 'repo-undo');
+    fs.mkdirSync(repoDir, { recursive: true });
+    const identity = { GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@example.com' };
+    const git = (args: string[], cwd = repoDir) =>
+      execFileSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, ...identity } }).trimEnd();
+    const write = (name: string, text: string) => fs.writeFileSync(path.join(repoDir, name), text);
+    git(['init', '-b', 'main']);
+    for (const name of ['a.txt', 'mine.txt', 'staged.txt']) write(name, `base ${name}\n`);
+    git(['add', '.']);
+    git(['commit', '-m', 'init']);
+    const base = git(['rev-parse', 'HEAD']);
+    const wt = path.join(repoDir, '.worktrees/m');
+    git(['worktree', 'add', '--detach', wt, base]);
+    fs.writeFileSync(path.join(wt, 'a.txt'), 'new a\n');
+    fs.writeFileSync(path.join(wt, 'c.txt'), 'new c\n');
+    git(['add', '.'], wt);
+    git(['commit', '-m', 'feat'], wt);
+    const merged = git(['rev-parse', 'HEAD'], wt);
+    git(['worktree', 'remove', '--force', wt]);
+
+    const service = new PluginWorkspaceService({ baseDir, allowedRoots: { local: [allowedRoot] } });
+    const open = async (allowCheckoutFastForward: boolean) => {
+      const { grantId } = service.approveScopeGrant({
+        pluginId: 'iteration',
+        host: 'local',
+        roots: [repoDir],
+        git: { targetBranches: ['main'], allowCheckoutFastForward },
+      });
+      return (await service.open('iteration', { host: 'local', root: repoDir, grantId })).workspaceRef;
+    };
+    const workspaceRef = await open(true);
+    const run = (args: string[], ref = workspaceRef) => service.git('iteration', { workspaceRef: ref, cwd: '.', args });
+    const refused = async (args: string[], reason: string, ref = workspaceRef) =>
+      expect(run(args, ref)).rejects.toSatisfy((e) => {
+        expectRpcError(e, PROTOCOL_ERROR_CODES.PERMISSION_DENIED, reason);
+        return true;
+      });
+    const undo = ['read-tree', '-m', '-u', merged, 'HEAD'];
+
+    write('mine.txt', 'being written\n');
+    write('staged.txt', 'staged by the person\n');
+    git(['add', 'staged.txt']);
+    write('note.txt', 'not in git\n');
+    const before = git(['status', '--porcelain=v1', '-uall']);
+
+    for (const lock of ['refs/heads/main.lock', 'HEAD.lock']) {
+      fs.writeFileSync(path.join(repoDir, '.git', lock), '');
+      expect((await run(['merge', '--ff-only', merged])).exitCode).not.toBe(0);
+      expect(git(['status', '--porcelain=v1', '-uall'])).not.toBe(before); // what git leaves behind
+      expect((await run(undo)).exitCode).toBe(0);
+      fs.unlinkSync(path.join(repoDir, '.git', lock));
+      expect(git(['status', '--porcelain=v1', '-uall'])).toBe(before);
+      expect(git(['rev-parse', 'HEAD'])).toBe(base);
+    }
+    expect(fs.readFileSync(path.join(repoDir, 'a.txt'), 'utf8')).toBe('base a.txt\n');
+    expect(fs.existsSync(path.join(repoDir, 'c.txt'))).toBe(false);
+    expect(fs.readFileSync(path.join(repoDir, 'mine.txt'), 'utf8')).toBe('being written\n');
+    expect(git(['show', ':staged.txt'])).toBe('staged by the person');
+
+    for (const args of [
+      ['read-tree', merged],
+      ['read-tree', 'HEAD'],
+      ['read-tree', '-m', '-u', 'main', 'HEAD'],
+      ['read-tree', '-m', '-u', merged, base],
+      ['read-tree', '--reset', '-u', merged, 'HEAD'],
+      ['read-tree', '-m', '-u', merged, 'HEAD', '--prefix=x'],
+      ['read-tree', '--index-output=/tmp/x', '-u', merged, 'HEAD'],
+      ['read-tree', '-m', '-u', '0'.repeat(40), 'HEAD'],
+    ]) {
+      await refused(args, 'git_flag_forbidden');
+    }
+    await refused(['read-tree', '-m', '-u', base, 'HEAD'], 'git_nothing_to_undo');
+    await refused(undo, 'git_checkout_ff_not_granted', await open(false));
+    git(['checkout', '-q', '--detach']);
+    await refused(undo, 'git_checkout_not_on_branch');
+    git(['checkout', '-q', 'main']);
+    fs.writeFileSync(path.join(repoDir, '.git/MERGE_HEAD'), `${merged}\n`);
+    await refused(undo, 'git_operation_in_progress');
+  });
+
   it('supports ranged readFile with offset/maxBytes and full-file sha256 over 512 KiB', async () => {
     const { allowedRoot, service } = setupLocal();
     const { workspaceRef } = await service.open('plugin-a', { host: 'local', root: allowedRoot });

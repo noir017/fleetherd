@@ -34,6 +34,7 @@ type IterationSummary struct {
 	DoneCount         int                     `json:"doneCount"`
 	FailedCount       int                     `json:"failedCount"`
 	TotalCount        int                     `json:"totalCount"`
+	LandingHold       *HeldWork               `json:"landingHold,omitempty"` // done, but not in the target branch yet
 	TodayUsage        IterationUsageSummary   `json:"todayUsage"`
 	CreatedAt         int64                   `json:"createdAt"`
 	UpdatedAt         int64                   `json:"updatedAt"`

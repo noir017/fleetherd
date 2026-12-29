@@ -29,6 +29,7 @@ const (
 	ClassAgentUnavailable FailureClass = "agent_unavailable"
 	ClassAgentSignedOut   FailureClass = "agent_signed_out"
 	ClassNotAuthorized    FailureClass = "not_authorized"
+	ClassAgentRemoved     FailureClass = "agent_removed"
 	ClassEnvironment      FailureClass = "environment"
 	ClassPermission       FailureClass = "permission"
 	ClassCancelled        FailureClass = "cancelled"

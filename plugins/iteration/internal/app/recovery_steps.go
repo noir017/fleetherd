@@ -46,7 +46,13 @@ func (a *App) SessionOpener() (*session.Opener, error) {
 	return a.setService("r2.opener", session.NewOpener(st, topics, a.iterationAuthorized)).(*session.Opener), nil
 }
 
+// iterationAuthorized reports whether anything of the iteration may be begun right now.
 func (a *App) iterationAuthorized(ctx context.Context, iterationID string) bool {
+	st, err := a.Store()
+	return err == nil && a.hasGrant(ctx, iterationID) && !a.pausedAll(ctx) && !a.leavesDirectory(ctx, st, iterationID)
+}
+
+func (a *App) hasGrant(ctx context.Context, iterationID string) bool {
 	if a.Plugin() == nil && a.scopeGrantGetter() == nil {
 		return true // no gateway to ask
 	}
@@ -165,9 +171,13 @@ func (d *executionDispatcher) land(ctx context.Context, req recovery.DispatchReq
 		if !strings.HasPrefix(rec.DecidedBy, "system:") {
 			accept := store.HumanAccept{
 				IterationID: rec.IterationID, TaskID: rec.TaskID, AttemptNo: rec.AttemptNo, ManifestHash: rec.ArtifactManifestHash, Actor: rec.DecidedBy,
+				Reason: rec.HumanReason,
 			}
 			if rec.VerificationOutcome != store.VerificationPassed && rec.VerificationOutcome != store.VerificationWaived {
-				accept.Override, accept.Reason = true, "accepted anyway; landing again"
+				accept.Override = true
+				if accept.Reason == "" { // written down before the reason was kept
+					accept.Reason = "accepted anyway; landing again"
+				}
 			}
 			if err := st.PutHumanAccept(ctx, accept); err != nil {
 				return recovery.DispatchResult{}, err

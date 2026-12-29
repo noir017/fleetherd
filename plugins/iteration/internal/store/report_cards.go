@@ -61,6 +61,13 @@ func (s *Store) SetStopUsage(ctx context.Context, rec CompletionSummaryRecord) e
 	return err
 }
 
+// OweReportCardAgain has the card about the latest stop posted once more, if there is one: what it says has changed.
+func (s *Store) OweReportCardAgain(ctx context.Context, iterationID string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE iteration_completion_summaries SET card_state = ? WHERE iteration_id = ? AND active = 1 AND card_state = ?`,
+		reportCardOwed, iterationID, reportCardSent)
+	return err
+}
+
 // ListOwedReportCards returns the stops the person has not been told of. One that is no longer the latest is not listed.
 func (s *Store) ListOwedReportCards(ctx context.Context) ([]CompletionSummaryRecord, error) {
 	return s.listStops(ctx, `SELECT iteration_id FROM iteration_completion_summaries WHERE active = 1 AND card_state = ? ORDER BY id`, reportCardOwed)

@@ -284,7 +284,7 @@ func (a *App) SDKOptions() gatewayplugin.Options {
 		OnInitialized: func(ctx context.Context, p *gatewayplugin.Plugin) {
 			a.mu.Lock()
 			a.ws = workspaceclient.NewPluginClient(p)
-			a.topics = topicsclient.Counting(topicsclient.NewPluginClient(p), a.countTurn)
+			a.topics = topicsclient.Granted(topicsclient.Resending(topicsclient.Counting(topicsclient.NewPluginClient(p), a.countTurn), a.sessionTools), a.agentRemoved)
 			a.plug = p
 			a.mu.Unlock()
 			dataDir := a.opts.DataDirOverride

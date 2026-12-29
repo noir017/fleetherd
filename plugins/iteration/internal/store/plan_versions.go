@@ -388,6 +388,9 @@ func (s *Store) DecidePlanVersionTx(
 		if _, err := s.UpsertPlanSettingsTx(ctx, tx, settings); err != nil {
 			return PlanVersionRecord{}, err
 		}
+		if err := s.GoOnWithApprovedPlanTx(ctx, tx, iterationID, actor); err != nil {
+			return PlanVersionRecord{}, err
+		}
 	}
 
 	if eventID != "" {

@@ -115,6 +115,9 @@ func (a *App) mergeFallback(ctx context.Context, mgr *landing.Manager, in landin
 	defer cancel()
 	res, err := detached(wait, a, func(ctx context.Context) (landing.MergeFallbackResult, error) {
 		res, err := mgr.MergeFallback(ctx, in)
+		if err == nil && res.Merged {
+			a.reportMergedBack(ctx, in.IterationID)
+		}
 		a.viewHub().NotifyStoreChange()
 		return res, err
 	})
