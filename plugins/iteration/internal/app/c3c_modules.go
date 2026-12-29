@@ -113,6 +113,30 @@ func (a *App) onExecutionAttemptFinished(ctx context.Context, ev execution.Attem
 		_, _ = fmt.Fprintf(a.logger, "[iteration] scheduler backfill after attempt finish (%s/%s#%d) failed: %v\n",
 			ev.IterationID, ev.TaskID, ev.AttemptNo, err)
 	}
+	if ev.State == store.SessionStateSucceeded {
+		if st, sErr := a.Store(); sErr == nil {
+			if task, tErr := st.GetTask(ctx, ev.IterationID, ev.TaskID); tErr == nil && task.Status == domain.TaskPendingAccept {
+				if pol, pErr := st.GetAcceptancePolicy(ctx, ev.IterationID); pErr == nil && pol.Mode == store.AcceptanceAuto {
+					a.onVerificationPassedForAcceptance(ctx, verification.VerificationCompletedEvent{
+						IterationID: ev.IterationID,
+						TaskID:      ev.TaskID,
+						AttemptNo:   ev.AttemptNo,
+						Outcome:     store.VerificationWaived,
+					})
+				}
+			}
+		}
+	}
+	if st, sErr := a.Store(); sErr == nil {
+		latestSeq, _ := st.LatestEventSeq(ctx)
+		_, _ = a.PublishUIEvent(ctx, "state.changed", map[string]any{
+			"reason":      "task.attempt_finished",
+			"iterationId": ev.IterationID,
+			"taskId":      ev.TaskID,
+			"revision":    a.viewHub().Revision(),
+			"latestSeq":   latestSeq,
+		})
+	}
 }
 
 func (a *App) handleSchedulerConfigSet(ctx context.Context, raw json.RawMessage) (any, error) {
