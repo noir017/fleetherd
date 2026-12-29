@@ -52,6 +52,7 @@ import {
 } from './service-calls.js';
 import {
   PluginTriggerManager,
+  TRIGGERS_EVENT_SOURCE,
   registerTriggersManageCapability,
 } from './triggers.js';
 import {
@@ -70,6 +71,7 @@ import { PluginHostForwardManager } from './host-forward.js';
 import { PLUGIN_DATA_DIR_NAME } from './storage.js';
 import type { PluginToolsView, TopicToolBinding } from './plugin-tools.js';
 import {
+  CONVERSATIONS_EVENT_SOURCE,
   PluginSessionActions,
   registerSessionsActionsCapability,
   type ConversationEndReason,
@@ -85,6 +87,7 @@ import {
 } from './settings.js';
 import {
   PluginServiceCatalog,
+  SERVICES_EVENT_SOURCE,
   registerServicesDiscoverCapability,
   type PluginServiceRuntimeStatus,
   type PluginServicesView,
@@ -104,9 +107,19 @@ import {
   registerWorkspaceFilesCapability,
 } from './workspace.js';
 import {
+  GRANTS_EVENT_SOURCE,
   PluginScopeGrantManager,
   registerGrantsScopeCapability,
 } from './scope-grants.js';
+
+export const BUILTIN_EVENT_SOURCES: readonly string[] = Object.freeze(
+  [
+    CONVERSATIONS_EVENT_SOURCE,
+    GRANTS_EVENT_SOURCE,
+    SERVICES_EVENT_SOURCE,
+    TRIGGERS_EVENT_SOURCE,
+  ].sort(),
+);
 
 export type GatewayPluginState =
   | 'starting'

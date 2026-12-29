@@ -13,7 +13,7 @@ import {
 } from './events.js';
 import { PROTOCOL_ERROR_CODES, PROTOCOL_METHODS } from './protocol.js';
 import { createPluginSession, type PluginSession } from './session.js';
-import { GatewayPluginSupervisor } from './supervisor.js';
+import { BUILTIN_EVENT_SOURCES, GatewayPluginSupervisor } from './supervisor.js';
 
 interface DeliverPayload {
   readonly subscriptionId: string;
@@ -656,11 +656,7 @@ describe('PluginEventBus & events.subscribe capability (A12)', () => {
 
   it('registers only built-in event sources in the formal gateway supervisor and returns a clear unknown_source error', async () => {
     const supervisor = new GatewayPluginSupervisor();
-    expect(supervisor.events().listSources()).toEqual([
-      'gateway.conversations',
-      'gateway.services',
-      'gateway.triggers',
-    ]);
+    expect(supervisor.events().listSources()).toEqual(BUILTIN_EVENT_SOURCES);
 
     const plugin = await createFakePlugin(supervisor.events(), 'plugin-formal');
     const subRes = await plugin.callRaw(EVENTS_METHODS.subscribe, { source: 'topics' });
