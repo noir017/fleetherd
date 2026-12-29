@@ -7,21 +7,24 @@
     "runtime": "exec",
     "path": "bin/iteration"
   },
-  "activation": ["onStartup"],
+  "activation": [
+    "onStartup"
+  ],
   "capabilities": {
     "required": [],
     "optional": [
       "agents.health",
-      "workspace.files",
-      "workspace.exec",
-      "topics.manage",
+      "events.subscribe",
       "grants.scope",
-      "triggers.manage",
+      "operations.query",
       "services.provide",
       "sessions.actions",
-      "events.subscribe",
-      "operations.query",
-      "ui.views"
+      "topics.manage",
+      "triggers.manage",
+      "ui.cards",
+      "ui.views",
+      "workspace.exec",
+      "workspace.files"
     ]
   },
   "contributes": {
@@ -45,6 +48,22 @@
       {
         "id": "reviewer.submit_verdict",
         "title": "Submit iteration verification verdict"
+      },
+      {
+        "id": "manager.propose_plan",
+        "title": "Propose iteration plan changes (tasks, dependencies, acceptance criteria)"
+      },
+      {
+        "id": "manager.assess_goal",
+        "title": "Submit evidence-backed iteration goal achievement assessment"
+      },
+      {
+        "id": "manager.propose_exploration",
+        "title": "Propose bounded exploration tasks within direction and scope"
+      },
+      {
+        "id": "manager.submit_intervention",
+        "title": "Submit iteration manager rework intervention decision"
       }
     ],
     "tools": [
@@ -59,7 +78,10 @@
             "status": {
               "type": "string",
               "description": "Outcome of the task attempt: succeeded or failed.",
-              "enum": ["succeeded", "failed"]
+              "enum": [
+                "succeeded",
+                "failed"
+              ]
             },
             "summary": {
               "type": "string",
@@ -78,7 +100,10 @@
               "description": "Optional idempotency key for this receipt submission."
             }
           },
-          "required": ["status", "summary"],
+          "required": [
+            "status",
+            "summary"
+          ],
           "additionalProperties": false
         }
       },
@@ -93,7 +118,10 @@
             "verdict": {
               "type": "string",
               "description": "Verification decision: pass or reject.",
-              "enum": ["pass", "reject"]
+              "enum": [
+                "pass",
+                "reject"
+              ]
             },
             "summary": {
               "type": "string",
@@ -120,7 +148,180 @@
               "description": "Optional idempotency key for this verdict submission."
             }
           },
-          "required": ["verdict", "summary"],
+          "required": [
+            "verdict",
+            "summary"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "propose_plan",
+        "description": "Propose a complete set of iteration tasks, dependency edges, acceptance criteria, or requirement updates through plan review.",
+        "action": "manager.propose_plan",
+        "scope": "bound",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "direction": {
+              "type": "string",
+              "description": "Optional updated iteration direction (always requires human confirmation)."
+            },
+            "tasksJson": {
+              "type": "string",
+              "description": "JSON array of tasks: [{\"id\":\"T1\",\"title\":\"...\",\"description\":\"...\",\"acceptanceCriteria\":\"...\",\"priority\":10}]."
+            },
+            "edgesJson": {
+              "type": "string",
+              "description": "Optional JSON array of DAG edges: [{\"taskId\":\"T2\",\"dependsOnTaskId\":\"T1\"}]."
+            },
+            "cancelTaskIdsJson": {
+              "type": "string",
+              "description": "Optional JSON array of task IDs to cancel."
+            },
+            "scopeJson": {
+              "type": "string",
+              "description": "Optional JSON object of scope changes: {\"agents\":[],\"roots\":[],\"purposes\":[],\"commands\":[]}."
+            },
+            "summary": {
+              "type": "string",
+              "description": "Concise summary of the proposed plan changes."
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "assess_goal",
+        "description": "Assess whether the iteration goal has been achieved. Claiming achieved=true requires verifiable evidence of accepted tasks or artifacts.",
+        "action": "manager.assess_goal",
+        "scope": "bound",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "achieved": {
+              "type": "boolean",
+              "description": "True only when the goal is verified as achieved with concrete evidence."
+            },
+            "summary": {
+              "type": "string",
+              "description": "Concise summary of the goal assessment."
+            },
+            "evidenceJson": {
+              "type": "string",
+              "description": "JSON array of verifiable evidence items: [{\"kind\":\"task_accepted|artifact|verification|command|link\",\"taskId\":\"...\",\"artifactRef\":\"...\",\"command\":\"...\",\"exitCode\":0,\"summary\":\"...\"}]."
+            },
+            "missingCriteriaJson": {
+              "type": "string",
+              "description": "Optional JSON array of remaining unmet goal criteria when achieved is false."
+            }
+          },
+          "required": [
+            "achieved",
+            "summary"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "propose_exploration",
+        "description": "Propose up to the configured batch size of non-duplicate exploration tasks within the allowed direction and scope, or report noMoreWork=true.",
+        "action": "manager.propose_exploration",
+        "scope": "bound",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "candidatesJson": {
+              "type": "string",
+              "description": "JSON array of candidate tasks: [{\"id\":\"...\",\"title\":\"...\",\"description\":\"...\",\"acceptanceCriteria\":\"...\",\"scope\":\"...\",\"priority\":0,\"dedupKey\":\"...\",\"outOfScope\":false}]."
+            },
+            "noMoreWork": {
+              "type": "boolean",
+              "description": "Set to true when no worthwhile non-duplicate work remains in scope."
+            },
+            "summary": {
+              "type": "string",
+              "description": "Concise summary of the exploration pass."
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "submit_rework_intervention",
+        "description": "Submit the manager intervention decision after automatic rework attempts are exhausted: reassign, split, change_approach, or escalate.",
+        "action": "manager.submit_intervention",
+        "scope": "bound",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "description": "Intervention action: reassign, split, change_approach, or escalate.",
+              "enum": [
+                "reassign",
+                "split",
+                "change_approach",
+                "escalate"
+              ]
+            },
+            "summary": {
+              "type": "string",
+              "description": "Concise explanation of the manager decision."
+            },
+            "targetAgentId": {
+              "type": "string",
+              "description": "Approved worker agent ID when action is reassign."
+            },
+            "targetModel": {
+              "type": "string",
+              "description": "Optional model override when action is reassign."
+            },
+            "targetThinking": {
+              "type": "string",
+              "description": "Optional thinking override when action is reassign."
+            },
+            "approach": {
+              "type": "string",
+              "description": "Revised approach or guidance when action is change_approach or reassign."
+            },
+            "subtasksJson": {
+              "type": "string",
+              "description": "JSON array of subtasks when action is split: [{\"id\":\"...\",\"title\":\"...\",\"description\":\"...\",\"acceptanceCriteria\":\"...\",\"dependsOn\":[\"...\"]}]."
+            },
+            "cannotSolveReason": {
+              "type": "string",
+              "description": "Why the task cannot be solved automatically when action is escalate."
+            },
+            "triedSummary": {
+              "type": "string",
+              "description": "Summary of what has been tried when action is escalate."
+            },
+            "humanDecisionNeeded": {
+              "type": "string",
+              "description": "Specific decision required from the human when action is escalate."
+            },
+            "decisionId": {
+              "type": "string",
+              "description": "Optional idempotency key for this intervention decision."
+            },
+            "inputTokens": {
+              "type": "integer",
+              "description": "Optional input token count attributed to manager usage."
+            },
+            "outputTokens": {
+              "type": "integer",
+              "description": "Optional output token count attributed to manager usage."
+            },
+            "totalTokens": {
+              "type": "integer",
+              "description": "Optional total token count attributed to manager usage."
+            }
+          },
+          "required": [
+            "action",
+            "summary"
+          ],
           "additionalProperties": false
         }
       }

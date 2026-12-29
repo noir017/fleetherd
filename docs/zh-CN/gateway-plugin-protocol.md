@@ -402,6 +402,7 @@
 | `views.open` | 网关 → 插件 | `{ instance, view, params?, context: { operator, topic?, view } }` | `{ ok?: boolean }` |
 | `views.close` | 网关 → 插件（通知） | `{ instance, view, reason }` | — |
 | `views.call` | 网关 → 插件 | `{ instance, view, method, params?, context: { operator, actor, pluginId, topic?, view } }` | 任意 JSON 值（不超过 1 MiB 减信封） |
+| `views.stream` | 网关 → 插件 | `{ instance, view, streamId, purpose, mode: "duplex" \| "download", channel, params?, context }` | `{ ok: true, filename?, contentType?, maxBytes?, maxFrameBytes?, dropPolicy? }` |
 | `ui.emit` | 插件 → 网关 | `{ instance?, view?, event, data? }` | `{ delivered: number }` |
 
 - **资源拉取与校验**：`views.asset` 单片 UTF-8 字节上限为 `256 KiB`，单个视图的 `html + js + css` 总计上限为 `5 MiB`；末片省略 `next`，非末片 `next` 必须严格大于 `offset`。脚本中包含 `</script` 或样式中包含 `</style`（忽略大小写）会被拒绝。拼装后的文档会缓存，直到插件重启、停止、停用或版本变化时失效。
@@ -412,6 +413,12 @@
   - `POST /api/gateway-plugins/views/call` 校验实例归属当前登录会话，单窗口在途上限 `32`（超出返回 `429`），默认/最长超时 `30s`，消息体上限 `1 MiB` 减信封（`1044480` 字节，超出返回 `413`），随后向插件转发 `views.call` 并附带网关签发的 `context`。取消或关闭实例会中止在途调用并向插件发送 `protocol.cancel`。审计日志仅记录插件、视图、方法、结果与耗时，绝不记录 `params` 或 `result`。
   - `ui.emit` 可按单个 `instance` 或 `view` 全部打开实例定向推送，复用现有 WebUI SSE 连接但仅投递给实例所属登录会话。SSE 重连后会向视图发送 `missedEvents`；插件重启会作废旧实例，恢复为 `running` 时宿主自动重开一次。
 - **共用样例数据**：[`protocol/gateway-plugins/v1/payloads/views.json`](../../protocol/gateway-plugins/v1/payloads/views.json)。
+- **有界二进制数据流与文件下载（`views.stream`）**：
+  - `POST /api/gateway-plugins/views/stream` 校验 `instance` 归属当前登录会话，限制单实例最多 `8` 条、单插件最多 `32` 条并发流（`429`），签发 32 字节随机一次性 `streamId`（`30s` 附着过期）与一次性 `dataSocket` 通道令牌，并向插件发送 `views.stream`。
+  - 完成 `dataSocket` 首行 NDJSON 握手后，网关与插件收发 4 字节大端无符号整型长度前缀二进制帧（单帧上限 `16 MiB`），超限头立即中止不缓冲。
+  - `duplex` 模式（实时画面、预览、分块上传）下，WebUI 宿主经同源 WebSocket 连接 `/api/gateway-plugins/views/stream/<streamId>`（严格 `Origin` 校验 `403`、登录校验 `401`、未知/跨会话/过期/重放统一 `404`），并通过 `MessageChannel` 零拷贝转发 `ArrayBuffer`（`streamOpen`、`streamSend`、`streamClose`、`streamOpenResult`、`streamData`）。慢消费者按 `dropPolicy: "drop-oldest"` 丢弃旧帧或在 `4 MiB` 缓冲上限处断开，绝不阻塞控制通道 `views.call`。
+  - `download` 模式下，`GET /api/gateway-plugins/views/stream/<streamId>` 将插件帧流式输出为 `Content-Type: application/octet-stream`、`Content-Disposition: attachment`（已清洗文件名）、`X-Content-Type-Options: nosniff`、`Cache-Control: no-store`，边传边查 `maxBytes`（默认 `100 MiB`，硬上限 `256 MiB`），中途超限或断开时销毁响应使浏览器感知未完成并可重新发起下载。
+  - 共用样例数据：[`protocol/gateway-plugins/v1/payloads/views-stream.json`](../../protocol/gateway-plugins/v1/payloads/views-stream.json)。
 
 ## 20. 声明式网页入口与托管话题控制：`ui.set-entries` 与 `ui.action`
 

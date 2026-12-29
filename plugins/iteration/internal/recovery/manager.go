@@ -65,6 +65,13 @@ func NewManager(deps Dependencies) *Manager {
 	}
 }
 
+// SetHealthProbe attaches or replaces the read-only gateway HealthProbe at runtime.
+func (m *Manager) SetHealthProbe(probe HealthProbe) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.health = probe
+}
+
 // HandleFailure classifies a failure signal, reconciles unknown outcomes, schedules bounded
 // backoff for transient faults, or preserves site and fails over to the next priority candidate.
 func (m *Manager) HandleFailure(ctx context.Context, req HandleFailureRequest) (*HandleFailureResult, error) {
@@ -79,6 +86,14 @@ func (m *Manager) HandleFailure(ctx context.Context, req HandleFailureRequest) (
 	}
 	if req.Actor == "" {
 		req.Actor = "recovery"
+	}
+	if it, itErr := m.store.GetIteration(ctx, req.IterationID); itErr != nil {
+		return nil, itErr
+	} else if it.Status == domain.IterationTerminated {
+		return &HandleFailureResult{
+			Action:     "ignored_terminated",
+			TaskStatus: domain.TaskCancelled,
+		}, nil
 	}
 
 	task, err := m.store.GetTask(ctx, req.IterationID, req.TaskID)
@@ -433,6 +448,7 @@ func (m *Manager) handleAgentFailoverLocked(
 	if err != nil {
 		return nil, err
 	}
+	m.enrichAvailabilityWithProbe(ctx, candidates, healthMap)
 
 	sel, selErr := roles.SelectCandidate(candidates, healthMap, req.ApprovedAgents)
 	if selErr != nil {
@@ -536,6 +552,14 @@ func (m *Manager) TickRecovery(ctx context.Context, iterationID string, approved
 	if strings.TrimSpace(iterationID) == "" {
 		return nil, fmt.Errorf("%w: iterationId is required", ErrInvalidInput)
 	}
+	if it, itErr := m.store.GetIteration(ctx, iterationID); itErr != nil {
+		if errors.Is(itErr, domain.ErrNotFound) {
+			return &RecoveryTickResult{}, nil
+		}
+		return nil, itErr
+	} else if it.Status != domain.IterationRunning {
+		return &RecoveryTickResult{}, nil
+	}
 	now := m.now()
 	nowMs := now.UnixMilli()
 	res := &RecoveryTickResult{}
@@ -607,6 +631,7 @@ func (m *Manager) TickRecovery(ctx context.Context, iterationID string, approved
 	if err != nil {
 		return nil, err
 	}
+	m.enrichAvailabilityWithProbe(ctx, candidates, healthMap)
 
 	for _, rec := range backoffList {
 		if rec.NextRetryAt > nowMs {
@@ -824,6 +849,35 @@ func (m *Manager) loadAvailabilityMap(ctx context.Context) (map[string]roles.Age
 		}
 	}
 	return out, nil
+}
+
+// enrichAvailabilityWithProbe proactively checks candidates via HealthProbe so offline hosts
+// or low-quota agents are skipped before handoff or resume; unknown readings stay available.
+func (m *Manager) enrichAvailabilityWithProbe(
+	ctx context.Context,
+	candidates []domain.RoleCandidate,
+	healthMap map[string]roles.AgentAvailability,
+) {
+	if m.health == nil {
+		return
+	}
+	for _, c := range candidates {
+		if cur, ok := healthMap[c.AgentID]; ok && (cur.Status == roles.AgentUnavailable || cur.Status == roles.AgentQuotaExhausted) {
+			continue
+		}
+		obs, known, err := m.health.CheckAgent(ctx, c.AgentID)
+		if err != nil || !known || obs.Available {
+			continue
+		}
+		st := roles.AgentStatus(obs.Status)
+		if st == "" || st == roles.AgentAvailable {
+			st = roles.AgentUnavailable
+		}
+		healthMap[c.AgentID] = roles.AgentAvailability{
+			Status: st,
+			Reason: obs.Reason,
+		}
+	}
 }
 
 func (m *Manager) earliestCandidateCheckMs(ctx context.Context, candidates []domain.RoleCandidate, fallbackMs int64) int64 {

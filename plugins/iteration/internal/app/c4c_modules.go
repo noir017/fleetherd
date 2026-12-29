@@ -80,6 +80,7 @@ func (a *App) AcceptanceManager() (*acceptance.Manager, error) {
 		Verification:   verifyMgr,
 		Artifacts:      artMgr,
 		WakeDownstream: a.wakeSchedulerAfterAccept,
+		OnDecision:     a.onAcceptanceDecisionForRework,
 	})
 	return a.setService("c4c.accept", mgr).(*acceptance.Manager), nil
 }

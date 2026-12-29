@@ -75,24 +75,36 @@ if (process.argv.includes('--check')) {
 ensureWebAssets();
 
 const native = process.arch === 'arm64' ? 'arm64' : 'amd64';
-const arches = process.argv.includes('--native') ? [native] : ['amd64', 'arm64'];
+const nativeOnly = process.argv.includes('--native');
+const nativeOs = process.platform === 'darwin' ? 'darwin' : 'linux';
+const targets = nativeOnly
+  ? [{ goos: nativeOs, goarch: native }]
+  : [
+      { goos: 'linux', goarch: 'amd64' },
+      { goos: 'linux', goarch: 'arm64' },
+    ];
 fs.mkdirSync(outDir, { recursive: true });
 
-for (const arch of arches) {
-  const target = path.join(outDir, `iteration-linux-${arch}`);
-  go(['build', '-trimpath', '-buildvcs=false', '-ldflags', '-s -w', '-o', target, './cmd/iteration'], {
-    GOOS: 'linux',
-    GOARCH: arch,
+for (const { goos, goarch } of targets) {
+  const target = path.join(outDir, `iteration-${goos}-${goarch}`);
+  const tmpTarget = `${target}.tmp.${process.pid}`;
+  go(['build', '-trimpath', '-buildvcs=false', '-ldflags', '-s -w', '-o', tmpTarget, './cmd/iteration'], {
+    GOOS: goos,
+    GOARCH: goarch,
   });
+  fs.chmodSync(tmpTarget, 0o755);
+  fs.renameSync(tmpTarget, target);
   const mib = (fs.statSync(target).size / 1048576).toFixed(2);
-  console.log(`build-iteration: bin/iteration-linux-${arch} (${mib} MiB)`);
+  console.log(`build-iteration: bin/iteration-${goos}-${goarch} (${mib} MiB)`);
 }
 
-if (process.platform === 'linux') {
-  const nativeSrc = path.join(outDir, `iteration-linux-${native}`);
+if (process.platform === 'linux' || process.platform === 'darwin') {
+  const nativeSrc = path.join(outDir, `iteration-${nativeOs}-${native}`);
   const nativeDst = path.join(outDir, 'iteration');
   if (fs.existsSync(nativeSrc)) {
-    fs.copyFileSync(nativeSrc, nativeDst);
-    fs.chmodSync(nativeDst, 0o755);
+    const tmpDst = `${nativeDst}.tmp.${process.pid}`;
+    fs.copyFileSync(nativeSrc, tmpDst);
+    fs.chmodSync(tmpDst, 0o755);
+    fs.renameSync(tmpDst, nativeDst);
   }
 }

@@ -33,6 +33,12 @@ type ScopeGrantCommandHashes struct {
 	Post    []string `json:"post"`
 }
 
+type ScopeGrantGit struct {
+	TargetBranches []string `json:"targetBranches,omitempty"`
+	AllowPush      bool     `json:"allowPush,omitempty"`
+	PushRemotes    []string `json:"pushRemotes,omitempty"`
+}
+
 type ScopeGrant struct {
 	GrantID       string                  `json:"grantId"`
 	PluginID      string                  `json:"pluginId"`
@@ -41,6 +47,7 @@ type ScopeGrant struct {
 	Roots         []string                `json:"roots"`
 	Agents        []string                `json:"agents"`
 	Purposes      []string                `json:"purposes"`
+	Git           *ScopeGrantGit          `json:"git,omitempty"`
 	CommandHashes ScopeGrantCommandHashes `json:"commandHashes"`
 	ApprovedBy    string                  `json:"approvedBy"`
 	CreatedAt     int64                   `json:"createdAt"`
@@ -58,6 +65,7 @@ type RequestScopeGrantParams struct {
 	Agents        []string            `json:"agents,omitempty"`
 	Purposes      []string            `json:"purposes,omitempty"`
 	Commands      *ScopeGrantCommands `json:"commands,omitempty"`
+	Git           *ScopeGrantGit      `json:"git,omitempty"`
 	ParentTopicID string              `json:"parentTopicId,omitempty"`
 	Platform      string              `json:"platform,omitempty"`
 	Channel       string              `json:"channel,omitempty"`

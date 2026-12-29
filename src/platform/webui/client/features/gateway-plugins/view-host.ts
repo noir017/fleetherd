@@ -1,3 +1,5 @@
+import { unsafeHTML } from 'lit-html/directives/unsafe-html.js';
+import { icon } from '../../../icons.js';
 import { html, nothing, render, type TemplateResult } from '../../base/html.js';
 import { type Disposable, DisposableStore, toDisposable } from '../../base/lifecycle.js';
 import { renderNotice } from '../../components/index.js';
@@ -13,12 +15,15 @@ import {
   type GatewayPluginViewEditorInput,
   type GatewayPluginsPluginDeps,
 } from './types.js';
+import type { LivePluginViewHostHandle, PluginViewPlacementController } from './view-placement.js';
+import { getPluginViewPortalLayer, type PortalAttachment } from './view-portal.js';
 import {
   appendThemeQuery,
   collectThemeSnapshot,
   resolveDocTheme,
   type PluginViewThemeSnapshot,
 } from './view-theme.js';
+import { PluginViewStreamBridge } from './view-streams.js';
 
 export type PluginViewHostState =
   | 'loading'
@@ -26,7 +31,8 @@ export type PluginViewHostState =
   | 'plugin-stopped'
   | 'rejected'
   | 'disconnected'
-  | 'navigated';
+  | 'navigated'
+  | 'topic-missing';
 
 export const DEFAULT_PLUGIN_VIEW_HEARTBEAT_MS = 60_000;
 export const MAX_VIEW_IN_FLIGHT_CALLS = 32;
@@ -38,6 +44,10 @@ const VALID_INBOUND_MESSAGE_TYPES = new Set([
   'ready',
   'close',
   'openSettings',
+  'exitFullscreen',
+  'streamOpen',
+  'streamSend',
+  'streamClose',
 ]);
 
 export type PluginViewOutboundMessage =
@@ -107,7 +117,9 @@ export interface PluginViewHostOptions {
   readonly deps?: GatewayPluginsPluginDeps;
   readonly onTitleChange?: (title: string) => void;
   readonly onClose?: () => void;
+  readonly onExitFullscreen?: () => void;
   readonly onWarn?: (message: string) => void;
+  readonly usePortal?: boolean;
 }
 
 interface OpenApiResponse {
@@ -142,25 +154,31 @@ function classifyOpenFailure(status: number, body: OpenApiResponse | null): {
   detail: string;
 } {
   const detail = typeof body?.error === 'string' && body.error ? body.error : `HTTP ${status}`;
+  if (body?.code === 'unknown_topic') {
+    return { state: 'topic-missing', detail };
+  }
   if (status === 503 || body?.code === 'plugin_not_running') {
     return { state: 'plugin-stopped', detail };
   }
   return { state: 'rejected', detail };
 }
 
-export class PluginViewHost implements Disposable {
+export class PluginViewHost implements Disposable, LivePluginViewHostHandle {
   readonly element: HTMLElement;
   private readonly _doc: Document;
   private readonly _win: Window;
   private readonly _fetchFn: typeof fetch;
   private readonly _heartbeatMs: number;
   private readonly _opts: PluginViewHostOptions;
+  private readonly _usePortal: boolean;
   private readonly _frameSlot: HTMLElement;
   private readonly _overlaySlot: HTMLElement;
   private readonly _disposables = new DisposableStore();
   private readonly _inFlight = new Map<string, AbortController>();
   private readonly _warnedUnknownTypes = new Set<string>();
+  private readonly _streams: PluginViewStreamBridge;
   private _iframe: HTMLIFrameElement | null = null;
+  private _portalAttachment: PortalAttachment | null = null;
   private _port: MessagePort | null = null;
   private _instance: string | null = null;
   private _state: PluginViewHostState = 'loading';
@@ -174,9 +192,17 @@ export class PluginViewHost implements Disposable {
   private _hostVisible = true;
   private _lastSentVisible = true;
   private _lastSentTheme: 'dark' | 'light' | null = null;
+  private _mobileFullscreen = false;
+  private _onTitleChange: ((title: string) => void) | undefined;
+  private _onClose: (() => void) | undefined;
+  private _onExitFullscreen: (() => void) | undefined;
 
   constructor(opts: PluginViewHostOptions) {
     this._opts = opts;
+    this._usePortal = opts.usePortal ?? false;
+    this._onTitleChange = opts.onTitleChange;
+    this._onClose = opts.onClose;
+    this._onExitFullscreen = opts.onExitFullscreen;
     this._doc = opts.deps?.doc ?? document;
     this._win = opts.deps?.win ?? window;
     this._fetchFn =
@@ -206,6 +232,9 @@ export class PluginViewHost implements Disposable {
       ),
     );
     this._wireEvents();
+    this._streams = new PluginViewStreamBridge(
+      (port, instance) => !this._disposed && this._port === port && this._instance === instance
+    );
     this._paintOverlay();
   }
 
@@ -225,6 +254,47 @@ export class PluginViewHost implements Disposable {
     if (this._disposed) return;
     this._hostVisible = visible;
     this._syncVisibility();
+    this._syncPortalVisibility();
+  }
+
+  setMobileFullscreen(active: boolean): void {
+    if (this._disposed || this._mobileFullscreen === active) return;
+    this._mobileFullscreen = active;
+    this._portalAttachment?.setMobileFullscreen(active);
+  }
+
+  syncPortal(): void {
+    if (this._disposed) return;
+    this._portalAttachment?.sync();
+  }
+
+  detachToPark(): void {
+    if (this._disposed) return;
+    this._portalAttachment?.setVisible(false);
+    this.element.remove();
+  }
+
+  reattachTo(container: HTMLElement): void {
+    if (this._disposed) return;
+    container.appendChild(this.element);
+    this._portalAttachment?.setSlot(this._frameSlot);
+    this._syncPortalVisibility();
+    this._portalAttachment?.sync();
+    if (typeof this._win.requestAnimationFrame === 'function') {
+      this._win.requestAnimationFrame(() => {
+        if (!this._disposed) this._portalAttachment?.sync();
+      });
+    }
+  }
+
+  updateCallbacks(cbs: {
+    readonly onTitleChange?: (title: string) => void;
+    readonly onClose?: () => void;
+    readonly onExitFullscreen?: () => void;
+  }): void {
+    this._onTitleChange = cbs.onTitleChange;
+    this._onClose = cbs.onClose;
+    this._onExitFullscreen = cbs.onExitFullscreen;
   }
 
   async open(): Promise<void> {
@@ -247,7 +317,7 @@ export class PluginViewHost implements Disposable {
 
     this._instance = fetched.instance;
     if (fetched.title) {
-      this._opts.onTitleChange?.(fetched.title);
+      this._onTitleChange?.(fetched.title);
     }
     this._mountIframe(fetched.instance, fetched.url, fetched.title ?? this._opts.title ?? this._opts.view);
     this._startHeartbeat();
@@ -430,7 +500,15 @@ export class PluginViewHost implements Disposable {
 
     this._iframe = iframe;
     iframe.src = appendThemeQuery(url, resolveDocTheme(this._doc));
-    this._frameSlot.appendChild(iframe);
+    if (this._usePortal) {
+      const layer = getPluginViewPortalLayer(this._doc, this._win, this._opts.deps?.overlays);
+      this._portalAttachment = layer.attach(this._frameSlot, iframe, {
+        visible: this._shouldShowIframe(),
+        mobileFullscreen: this._mobileFullscreen,
+      });
+    } else {
+      this._frameSlot.appendChild(iframe);
+    }
   }
 
   private _isHandshakeRequest(data: unknown): boolean {
@@ -478,6 +556,7 @@ export class PluginViewHost implements Disposable {
   }
 
   private _closeBridge(reason = 'closed'): void {
+    this._streams.closeAll();
     if (this._port) {
       const port = this._port;
       this._port = null;
@@ -530,7 +609,10 @@ export class PluginViewHost implements Disposable {
         return;
       case 'close':
         this._teardownInstance(true);
-        this._opts.onClose?.();
+        this._onClose?.();
+        return;
+      case 'exitFullscreen':
+        this._onExitFullscreen?.();
         return;
       case 'openSettings':
         void this._opts.ctx?.editors.open(GATEWAY_PLUGIN_EDITOR_KIND, { id: this._opts.plugin });
@@ -541,6 +623,23 @@ export class PluginViewHost implements Disposable {
       case 'call':
         void this._handleCallMessage(port, instance, msg);
         return;
+      default:
+        this._dispatchStreamMessage(type, port, instance, msg);
+    }
+  }
+
+  private _dispatchStreamMessage(
+    type: string,
+    port: MessagePort,
+    instance: string,
+    msg: Record<string, unknown>,
+  ): void {
+    if (type === 'streamOpen') {
+      void this._streams.handleOpen(port, instance, msg);
+    } else if (type === 'streamSend') {
+      this._streams.handleSend(port, instance, msg);
+    } else if (type === 'streamClose') {
+      this._streams.handleClose(msg);
     }
   }
 
@@ -692,9 +791,27 @@ export class PluginViewHost implements Disposable {
   }
 
   private _clearIframe(): void {
+    if (this._portalAttachment) {
+      this._portalAttachment.dispose();
+      this._portalAttachment = null;
+      this._iframe = null;
+      return;
+    }
     if (this._iframe) {
       this._iframe.remove();
       this._iframe = null;
+    }
+  }
+
+  private _shouldShowIframe(): boolean {
+    return this._hostVisible && this._state === 'ready';
+  }
+
+  private _syncPortalVisibility(): void {
+    if (!this._portalAttachment) return;
+    this._portalAttachment.setVisible(this._shouldShowIframe());
+    if (this._shouldShowIframe()) {
+      this._portalAttachment.sync();
     }
   }
 
@@ -755,6 +872,7 @@ export class PluginViewHost implements Disposable {
     this._detail = detail;
     this.element.dataset.gwpViewState = next;
     this._paintOverlay();
+    this._syncPortalVisibility();
   }
 
   private _paintOverlay(): void {
@@ -815,6 +933,12 @@ export class PluginViewHost implements Disposable {
           title: tr('gwPlugins.viewNavigatedTitle'),
           body: tr('gwPlugins.viewNavigatedBody'),
         };
+      case 'topic-missing':
+        return {
+          tone: 'warn',
+          title: tr('gwPlugins.viewTopicMissingTitle'),
+          body: tr('gwPlugins.viewTopicMissingBody'),
+        };
       default:
         return {
           tone: 'err',
@@ -848,9 +972,14 @@ export class GatewayPluginViewEditor implements GatewayPluginPanelComponent {
   private readonly _ctx: PluginContext;
   private readonly _store: GatewayPluginsStore;
   private readonly _deps: GatewayPluginsPluginDeps;
+  private readonly _mobileBar: HTMLElement;
+  private readonly _bodySlot: HTMLElement;
+  private readonly _disposables = new DisposableStore();
   private _panelCtx: GatewayPluginPanelInitContext | null = null;
   private _host: PluginViewHost | null = null;
   private _input: GatewayPluginViewEditorInput | null = null;
+  private _title = '';
+  private _visible = true;
   private _disposed = false;
 
   constructor(ctx: PluginContext, store: GatewayPluginsStore, deps: GatewayPluginsPluginDeps = {}) {
@@ -860,10 +989,41 @@ export class GatewayPluginViewEditor implements GatewayPluginPanelComponent {
     const doc = deps.doc ?? document;
     this.element = doc.createElement('div');
     this.element.className = 'fh-gwp-view-editor';
+    this._mobileBar = doc.createElement('div');
+    this._mobileBar.className = 'fh-gwp-view-mobile-bar';
+    this._mobileBar.hidden = true;
+    this._bodySlot = doc.createElement('div');
+    this._bodySlot.className = 'fh-gwp-view-editor-body';
+    this.element.appendChild(this._mobileBar);
+    this.element.appendChild(this._bodySlot);
   }
 
   init(params: unknown, initCtx: GatewayPluginPanelInitContext): void {
     this._panelCtx = initCtx;
+    this._visible = initCtx.api.isVisible ?? true;
+    this._disposables.add(
+      initCtx.api.onDidVisibilityChange((visible) => {
+        this._visible = visible;
+        this._host?.setVisible(visible);
+        this._syncChrome();
+      }),
+    );
+    this._disposables.add(
+      initCtx.api.onDidDimensionsChange(() => {
+        this._host?.syncPortal();
+        this._syncChrome();
+      }),
+    );
+    const placement = this._placement();
+    if (placement) {
+      this._disposables.add(
+        placement.onDidLayoutChange(() => {
+          this._syncChrome();
+          this._host?.syncPortal();
+        }),
+      );
+    }
+    this._disposables.add(toDisposable(onLocaleChange(() => this._syncChrome())));
     const parsed = parseGatewayPluginViewEditorInput(params);
     if (!parsed) return;
     this._mount(parsed);
@@ -876,8 +1036,10 @@ export class GatewayPluginViewEditor implements GatewayPluginPanelComponent {
       this._input &&
       this._input.plugin === parsed.plugin &&
       this._input.view === parsed.view &&
-      this._input.topic === parsed.topic
+      this._input.topic === parsed.topic &&
+      JSON.stringify(this._input.params ?? null) === JSON.stringify(parsed.params ?? null)
     ) {
+      this._host?.syncPortal();
       return;
     }
     this._mount(parsed);
@@ -895,17 +1057,67 @@ export class GatewayPluginViewEditor implements GatewayPluginPanelComponent {
   dispose(): void {
     if (this._disposed) return;
     this._disposed = true;
-    this._host?.dispose();
+    const panelId = this._panelCtx?.id;
+    const placement = this._placement();
+    if (panelId && placement?.isParking(panelId) && this._host) {
+      this._host.detachToPark();
+    } else if (this._host) {
+      if (panelId && placement) placement.unregisterLiveHost(panelId, this._host);
+      this._host.dispose();
+    }
     this._host = null;
+    this._disposables.dispose();
+    render(nothing, this._mobileBar);
     this.element.remove();
   }
 
+  private _placement(): PluginViewPlacementController | undefined {
+    return this._deps.placement;
+  }
+
   private _mount(input: GatewayPluginViewEditorInput): void {
-    this._host?.dispose();
+    const panelId = this._panelCtx?.id;
+    const placement = this._placement();
+    if (this._host) {
+      if (panelId && placement) placement.unregisterLiveHost(panelId, this._host);
+      this._host.dispose();
+    }
     this._host = null;
     this._input = input;
-    const fallbackTitle = input.title ?? input.view;
-    this._panelCtx?.api.setTitle(fallbackTitle);
+    this._title = input.title ?? input.view;
+    this._panelCtx?.api.setTitle(this._title);
+
+    const callbacks = {
+      onTitleChange: (title: string) => {
+        if (this._disposed) return;
+        this._title = title;
+        this._panelCtx?.api.setTitle(title);
+        this._syncChrome();
+      },
+      onClose: () => {
+        if (this._disposed) return;
+        if (panelId && placement) {
+          placement.closeView(panelId);
+        } else {
+          this._panelCtx?.api.close();
+        }
+      },
+      onExitFullscreen: () => {
+        if (this._disposed) return;
+        placement?.exitFullscreen();
+      },
+    };
+
+    const adopted = panelId ? placement?.adoptParkedHost(panelId) : null;
+    if (adopted instanceof PluginViewHost) {
+      this._host = adopted;
+      adopted.updateCallbacks(callbacks);
+      adopted.reattachTo(this._bodySlot);
+      adopted.setVisible(this._visible);
+      if (panelId && placement) placement.registerLiveHost(panelId, input, adopted);
+      this._syncChrome();
+      return;
+    }
 
     const host = new PluginViewHost({
       plugin: input.plugin,
@@ -916,13 +1128,112 @@ export class GatewayPluginViewEditor implements GatewayPluginPanelComponent {
       ctx: this._ctx,
       store: this._store,
       deps: this._deps,
-      onTitleChange: (title) => {
-        if (!this._disposed) this._panelCtx?.api.setTitle(title);
-      },
+      usePortal: true,
+      ...callbacks,
     });
     this._host = host;
-    this.element.appendChild(host.element);
+    this._bodySlot.appendChild(host.element);
+    host.setVisible(this._visible);
+    if (panelId && placement) placement.registerLiveHost(panelId, input, host);
+    this._syncChrome();
     void host.open();
+  }
+
+  private _syncChrome(): void {
+    if (this._disposed || !this._panelCtx) return;
+    const placement = this._placement();
+    const panelId = this._panelCtx.id;
+    const isMobile = placement?.isMobile() ?? false;
+    const isSolo = placement?.isSolo() ?? false;
+    const mobileFullscreen = isMobile && !isSolo && this._visible;
+
+    this.element.classList.toggle('is-mobile-fullscreen', mobileFullscreen);
+    this._host?.setMobileFullscreen(mobileFullscreen);
+    this._mobileBar.hidden = !mobileFullscreen;
+
+    if (mobileFullscreen) {
+      render(this._renderMobileBar(panelId), this._mobileBar);
+    } else {
+      render(nothing, this._mobileBar);
+    }
+
+    if (isMobile || isSolo || !placement || !this._input) {
+      this._panelCtx.api.setActions?.([]);
+      return;
+    }
+
+    const maximized = placement.isFullscreen(panelId);
+    const actions: Array<{
+      readonly id: string;
+      readonly title: string;
+      readonly icon: string;
+      readonly active?: boolean;
+      readonly run: () => void;
+    }> = [
+      {
+        id: 'gwp-view-fullscreen',
+        title: maximized ? tr('gwPlugins.viewExitFullscreen') : tr('gwPlugins.viewFullscreen'),
+        icon: icon('expand'),
+        active: maximized,
+        run: () => {
+          placement.toggleFullscreen(panelId);
+          this._syncChrome();
+          this._host?.syncPortal();
+        },
+      },
+      {
+        id: 'gwp-view-new-tab',
+        title: tr('gwPlugins.viewOpenNewTab'),
+        icon: icon('popOut'),
+        run: () => {
+          if (this._input) placement.openInNewTab(this._input);
+        },
+      },
+      {
+        id: 'gwp-view-close',
+        title: tr('gwPlugins.viewClose'),
+        icon: icon('cross'),
+        run: () => placement.closeView(panelId),
+      },
+    ];
+    this._panelCtx.api.setActions?.(actions);
+  }
+
+  private _renderMobileBar(panelId: string): TemplateResult {
+    const placement = this._placement();
+    return html`
+      <button
+        type="button"
+        class="fh-btn fh-btn--ghost fh-gwp-mobile-back"
+        data-gwp-view-back
+        aria-label=${tr('gwPlugins.viewBack')}
+        @click=${() => placement?.closeView(panelId)}
+      >
+        <span class="fh-gwp-mobile-back-icon">${unsafeHTML(icon('chevronLeft'))}</span>
+        <span>${tr('gwPlugins.viewBack')}</span>
+      </button>
+      <span class="fh-gwp-mobile-title">${this._title}</span>
+      <div class="fh-gwp-mobile-actions">
+        <button
+          type="button"
+          class="fh-btn fh-btn--ghost fh-btn--icon"
+          data-gwp-view-new-tab
+          title=${tr('gwPlugins.viewOpenNewTab')}
+          aria-label=${tr('gwPlugins.viewOpenNewTab')}
+          @click=${() => {
+            if (this._input) placement?.openInNewTab(this._input);
+          }}
+        >${unsafeHTML(icon('popOut'))}</button>
+        <button
+          type="button"
+          class="fh-btn fh-btn--ghost fh-btn--icon"
+          data-gwp-view-close
+          title=${tr('gwPlugins.viewClose')}
+          aria-label=${tr('gwPlugins.viewClose')}
+          @click=${() => placement?.closeView(panelId)}
+        >${unsafeHTML(icon('cross'))}</button>
+      </div>
+    `;
   }
 }
 

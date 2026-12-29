@@ -289,6 +289,7 @@ export {
   type RevokeScopeGrantResult,
   type ScopeGrant,
   type ScopeGrantCommands,
+  type ScopeGrantGit,
 } from './grants.js';
 
 export {
@@ -346,6 +347,22 @@ export {
   type HostsOpenParams,
   type HostsOpenResult,
 } from './hosts.js';
+
+export {
+  MAX_VIEW_STREAM_FRAME_BYTES,
+  VIEWS_STREAM_METHOD,
+  ViewStreamFrameDecoder,
+  dialViewStream,
+  encodeViewStreamFrame,
+  handleViewStream,
+  wrapFramedViewStream,
+  type FramedViewStream,
+  type ViewStreamDropPolicy,
+  type ViewStreamHandler,
+  type ViewStreamMode,
+  type ViewStreamRequest,
+  type ViewStreamResponse,
+} from './view-stream.js';
 
 export {
   CARDS_EVENT_SOURCE,
