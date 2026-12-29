@@ -57,7 +57,7 @@ export interface ConnectOptions {
 
 export interface MessagePortLike {
   onmessage: ((ev: MessageEvent) => unknown) | null;
-  postMessage(message: unknown): void;
+  postMessage(message: unknown, transfer?: Transferable[]): void;
   close(): void;
   start?(): void;
 }
@@ -84,6 +84,40 @@ export interface DocumentLike {
 
 export type Unsubscribe = () => void;
 
+export type WebviewStreamDropPolicy = 'none' | 'drop-oldest';
+
+export interface WebviewStreamOpenOptions {
+  readonly params?: Readonly<Record<string, unknown>>;
+  readonly maxBytes?: number;
+  readonly dropPolicy?: WebviewStreamDropPolicy;
+  readonly signal?: AbortSignal;
+  readonly timeoutMs?: number;
+}
+
+export interface WebviewDownloadOptions {
+  readonly params?: Readonly<Record<string, unknown>>;
+  readonly maxBytes?: number;
+  readonly signal?: AbortSignal;
+  readonly timeoutMs?: number;
+}
+
+export interface WebviewDownloadResult {
+  readonly streamId: string;
+  readonly filename?: string;
+  readonly maxBytes?: number;
+}
+
+export interface WebviewStream {
+  readonly id: string;
+  readonly maxBytes?: number;
+  readonly maxFrameBytes: number;
+  readonly closed: boolean;
+  send(data: ArrayBuffer | Uint8Array): void;
+  onData(handler: (data: Uint8Array) => void): Unsubscribe;
+  onClose(handler: (reason: string) => void): Unsubscribe;
+  close(reason?: string): void;
+}
+
 export interface WebviewClient<
   M extends WebviewMethodMap = DefaultWebviewMethodMap,
   E extends WebviewEventMap = DefaultWebviewEventMap,
@@ -105,6 +139,9 @@ export interface WebviewClient<
   onVisibilityChange(handler: (visible: boolean) => void): Unsubscribe;
   onMissedEvents(handler: () => void): Unsubscribe;
   onClose(handler: (reason: string) => void): Unsubscribe;
+
+  openStream(purpose: string, options?: WebviewStreamOpenOptions): Promise<WebviewStream>;
+  downloadFile(purpose: string, options?: WebviewDownloadOptions): Promise<WebviewDownloadResult>;
 
   close(): void;
   openSettings(): void;
