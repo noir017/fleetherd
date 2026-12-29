@@ -1,0 +1,61 @@
+{
+  "capability": "sessions.actions",
+  "eventSource": "gateway.conversations",
+  "sessionsCallRequest": {
+    "jsonrpc": "2.0",
+    "id": "sc-1",
+    "method": "sessions.call",
+    "params": {
+      "action": "open",
+      "params": {
+        "url": "https://example.com"
+      },
+      "context": {
+        "conversation": "web:main/c962cd3f",
+        "platform": "web",
+        "topic": "c962cd3f",
+        "agent": "demo-agent",
+        "host": "worker-1",
+        "cwd": "/home/user/project"
+      }
+    }
+  },
+  "sessionsCallResponse": {
+    "jsonrpc": "2.0",
+    "id": "sc-1",
+    "result": {
+      "ok": true,
+      "title": "Example Domain"
+    }
+  },
+  "sessionsCallErrorResponse": {
+    "jsonrpc": "2.0",
+    "id": "sc-1",
+    "error": {
+      "code": -32008,
+      "message": "session action denied"
+    }
+  },
+  "conversationEndedEvent": {
+    "jsonrpc": "2.0",
+    "id": "ev-1",
+    "method": "events.deliver",
+    "params": {
+      "subscription": "sub-1",
+      "source": "gateway.conversations",
+      "events": [
+        {
+          "id": "evt_demo_1",
+          "source": "gateway.conversations",
+          "object": "web:main/c962cd3f",
+          "type": "conversation.deleted",
+          "timestamp": 1735400000000,
+          "data": {
+            "conversation": "web:main/c962cd3f",
+            "reason": "deleted"
+          }
+        }
+      ]
+    }
+  }
+}

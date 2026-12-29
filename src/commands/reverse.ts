@@ -12,6 +12,7 @@ import type {
   IterateShowResult,
   IterateTextResult,
   ListChannelsResult,
+  PluginCallResult,
   ScheduleListResult,
   ScheduleLogResult,
   ScheduleRunView,
@@ -29,7 +30,7 @@ import type {
   TaskStatusResult,
   VoiceLogResult,
 } from '../ipc/protocol.js';
-import { DEFAULT_ASK_TIMEOUT_MS, MAX_ARCHIVED_ROWS } from '../ipc/protocol.js';
+import { DEFAULT_ASK_TIMEOUT_MS, MAX_ARCHIVED_ROWS, PLUGIN_CALL_EXIT_CODES } from '../ipc/protocol.js';
 import type { InboundMessage } from '../types.js';
 import { envOf } from '../legacy-name.js';
 
@@ -54,6 +55,8 @@ export interface ReverseOutput {
   stderr?: string;
   /** The command did not do what it was asked: a shell sees that in the exit code. */
   failed?: true;
+  /** Explicit non-zero process exit code when a command defines distinct failure codes. */
+  exitCode?: number;
 }
 
 /**
@@ -130,7 +133,8 @@ export async function runReverse(rawAction: IpcAction): Promise<void> {
   const out = renderResult(action, resp.data);
   console.log(out.stdout);
   if (out.stderr) console.error(out.stderr);
-  if (out.failed) process.exitCode = 1;
+  if (out.exitCode !== undefined) process.exitCode = out.exitCode;
+  else if (out.failed) process.exitCode = 1;
 }
 
 /**
@@ -138,6 +142,37 @@ export async function runReverse(rawAction: IpcAction): Promise<void> {
  * `ask` is the one exception: its result is the user's chosen label, printed verbatim so
  * the agent can branch on it directly (an empty line means timeout/no-selection).
  */
+function renderAsk(action: Extract<IpcAction, { kind: 'ask' }>, data: unknown): ReverseOutput {
+  const chosen = (data as { chosen?: string | null } | undefined)?.chosen ?? null;
+  // An empty stdout line is a legitimate answer shape, which makes it a poor way to learn that
+  // nobody answered at all — the agent sees the same blank either way and reasonably concludes
+  // the command is broken. Say so on stderr, where it cannot corrupt the label on stdout.
+  if (chosen !== null) return { stdout: chosen };
+  const waited = Math.round((action.timeoutMs ?? DEFAULT_ASK_TIMEOUT_MS) / 1000);
+  return {
+    stdout: '',
+    stderr:
+      `ask: no option was chosen within ${waited}s (the buttons have been withdrawn). ` +
+      `The question was delivered — nobody clicked. Ask again in plain text, or retry with ` +
+      `--timeout <ms> for longer.`,
+  };
+}
+
+function renderPluginCall(data: unknown): ReverseOutput {
+  const res = data as PluginCallResult;
+  if (res.ok) {
+    const text = typeof res.result === 'string' ? res.result : JSON.stringify(res.result ?? null);
+    return { stdout: text };
+  }
+  const errObj: Record<string, unknown> = { error: res.error, code: res.code };
+  if (res.rpcCode !== undefined) errObj.rpcCode = res.rpcCode;
+  return {
+    stdout: JSON.stringify(errObj),
+    failed: true,
+    exitCode: PLUGIN_CALL_EXIT_CODES[res.code] ?? 1,
+  };
+}
+
 export function renderResult(action: IpcAction, data: unknown): ReverseOutput {
   // Commands whose answer depends only on the data, not on the options that asked for it.
   const tabular = DATA_PRINTERS[action.kind];
@@ -145,21 +180,10 @@ export function renderResult(action: IpcAction, data: unknown): ReverseOutput {
   switch (action.kind) {
     case 'skills':
       return renderSkills(action, data);
-    case 'ask': {
-      const chosen = (data as { chosen?: string | null } | undefined)?.chosen ?? null;
-      // An empty stdout line is a legitimate answer shape, which makes it a poor way to learn that
-      // nobody answered at all — the agent sees the same blank either way and reasonably concludes
-      // the command is broken. Say so on stderr, where it cannot corrupt the label on stdout.
-      if (chosen !== null) return { stdout: chosen };
-      const waited = Math.round((action.timeoutMs ?? DEFAULT_ASK_TIMEOUT_MS) / 1000);
-      return {
-        stdout: '',
-        stderr:
-          `ask: no option was chosen within ${waited}s (the buttons have been withdrawn). ` +
-          `The question was delivered — nobody clicked. Ask again in plain text, or retry with ` +
-          `--timeout <ms> for longer.`,
-      };
-    }
+    case 'plugin-call':
+      return renderPluginCall(data);
+    case 'ask':
+      return renderAsk(action, data);
     case 'fetch-messages':
       return { stdout: renderFetchMessages(action, data) };
     case 'create-thread': {

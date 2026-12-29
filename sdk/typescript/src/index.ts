@@ -142,6 +142,17 @@ export {
 } from './service-events.js';
 
 export {
+  CONVERSATIONS_EVENT_SOURCE,
+  SESSIONS_ACTIONS_CAPABILITY,
+  SESSIONS_CALL_METHOD,
+  parseSessionCallRequest,
+  type SessionActionContext,
+  type SessionActionHandler,
+  type SessionActionHandlerContext,
+  type SessionCallRequest,
+} from './session-actions.js';
+
+export {
   TOPICS_EVENT_SOURCE,
   TOPICS_MANAGE_CAPABILITY,
   TOPICS_METHODS,

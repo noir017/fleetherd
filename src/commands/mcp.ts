@@ -13,6 +13,14 @@ import {
   type McpToolText,
 } from '../ipc/mcp-rpc.js';
 import type { IpcAction, IpcResponse } from '../ipc/protocol.js';
+import type { PluginCallResult, PluginToolsResult } from '../ipc/protocol.js';
+import {
+  PLUGIN_TOOL_LIST_TIMEOUT_MS,
+  PLUGIN_TOOL_OUTPUT_MAX_BYTES,
+  truncateUtf8ToolOutput,
+  validatePluginToolArgs,
+  type PluginMcpToolDescriptor,
+} from '../ipc/plugin-tool-schema.js';
 import { findNativeTool, libraryLine, NATIVE_TOOLS, PRIVATE_NO_SKILLS, toolAction, toolInputSchema } from '../ipc/tools.js';
 import { friendlyError, normalizeActionPaths, renderResult } from './reverse.js';
 import { envOf } from '../legacy-name.js';
@@ -79,11 +87,53 @@ export function handleMcpMessage(msg: unknown, deps: McpDeps): Promise<JsonRpcRe
 
 /** The native tools as one MCP server, calling the daemon through `deps`. */
 function nativeServer(deps: McpDeps): McpServer {
+  const pluginTools = new Map<string, PluginMcpToolDescriptor>();
+  let pluginToolsLoaded = false;
   return {
     version: deps.version,
-    listTools: () => listTools(deps),
-    callTool: (name, args) => callTool(name, args, deps),
+    listTools: () =>
+      listTools(deps, (tools) => {
+        pluginToolsLoaded = true;
+        pluginTools.clear();
+        for (const t of tools) pluginTools.set(t.name, t);
+      }),
+    callTool: (name, args) =>
+      callTool(name, args, deps, {
+        get: (toolName) => pluginTools.get(toolName),
+        ensureLoaded: async () => {
+          if (pluginToolsLoaded) return;
+          pluginToolsLoaded = true;
+          const tools = await fetchPluginTools(deps);
+          for (const t of tools) pluginTools.set(t.name, t);
+        },
+      }),
   };
+}
+
+async function raceWithTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), timeoutMs);
+        timer.unref?.();
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function fetchPluginTools(deps: McpDeps): Promise<PluginMcpToolDescriptor[]> {
+  try {
+    const res = await raceWithTimeout(deps.call({ kind: 'plugin-tools' }), PLUGIN_TOOL_LIST_TIMEOUT_MS);
+    if (!res?.ok) return [];
+    const data = res.data as Partial<PluginToolsResult> | undefined;
+    return Array.isArray(data?.tools) ? data.tools : [];
+  } catch {
+    return [];
+  }
 }
 
 /**
@@ -99,26 +149,47 @@ function nativeServer(deps: McpDeps): McpServer {
  * context accounting with `antigravity-config` in the library, never searching for it — six
  * searches in 19 hours, across every conversation. Never back to counts: see libraryLine.
  */
-async function listTools(deps: McpDeps): Promise<McpTool[]> {
+async function listTools(
+  deps: McpDeps,
+  onPluginTools?: (tools: readonly PluginMcpToolDescriptor[]) => void
+): Promise<McpTool[]> {
   let library = '';
   let noSkills = false;
-  try {
-    const res = await Promise.race([
-      deps.call({ kind: 'skills', action: 'categories' }),
-      new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 3000).unref?.()),
-    ]);
-    if (res?.ok) library = libraryLine(res.data);
-    else if (res && res.error === PRIVATE_NO_SKILLS) noSkills = true;
-  } catch {
-    // no daemon, or no answer: the tool still works, its description just says less
-  }
+  const [skillsRes, pluginTools] = await Promise.all([
+    (async () => {
+      try {
+        return await raceWithTimeout(
+          deps.call({ kind: 'skills', action: 'categories' }),
+          PLUGIN_TOOL_LIST_TIMEOUT_MS
+        );
+      } catch {
+        return undefined;
+      }
+    })(),
+    fetchPluginTools(deps),
+  ]);
+  if (skillsRes?.ok) library = libraryLine(skillsRes.data);
+  else if (skillsRes && skillsRes.error === PRIVATE_NO_SKILLS) noSkills = true;
+
+  onPluginTools?.(pluginTools);
   const tools = noSkills ? NATIVE_TOOLS.filter((t) => t.name !== 'skills') : NATIVE_TOOLS;
-  return tools.map((t) => ({
+  const nativeList: McpTool[] = tools.map((t) => ({
     name: t.name,
     description: t.name === 'skills' && library ? `${t.description} ${library}` : t.description,
     inputSchema: toolInputSchema(t),
     _meta: ALWAYS_LOAD,
   }));
+  if (pluginTools.length === 0) return nativeList;
+  // Plugin tools intentionally omit `_meta["anthropic/alwaysLoad"]` so harnesses can defer them.
+  for (const pt of pluginTools) {
+    if (findNativeTool(pt.name)) continue;
+    nativeList.push({
+      name: pt.name,
+      description: pt.description,
+      inputSchema: pt.inputSchema as unknown as Record<string, unknown>,
+    });
+  }
+  return nativeList;
 }
 
 /**
@@ -128,14 +199,81 @@ async function listTools(deps: McpDeps): Promise<McpTool[]> {
  */
 const ALWAYS_LOAD: Readonly<Record<string, unknown>> = { 'anthropic/alwaysLoad': true };
 
+interface PluginToolLookup {
+  get(name: string): PluginMcpToolDescriptor | undefined;
+  ensureLoaded(): Promise<void>;
+}
+
+function formatPluginToolOutput(result: unknown): string {
+  if (result === undefined) return '';
+  if (typeof result === 'string') return truncateUtf8ToolOutput(result, PLUGIN_TOOL_OUTPUT_MAX_BYTES);
+  return truncateUtf8ToolOutput(JSON.stringify(result), PLUGIN_TOOL_OUTPUT_MAX_BYTES);
+}
+
+async function callPluginTool(
+  desc: PluginMcpToolDescriptor,
+  args: unknown,
+  deps: McpDeps
+): Promise<McpToolText> {
+  const validated = validatePluginToolArgs(desc.inputSchema, args);
+  if (!validated.ok) {
+    return { text: encode({ error: validated.error }), isError: true };
+  }
+  let resp: IpcResponse;
+  try {
+    resp = await deps.call({
+      kind: 'plugin-call',
+      plugin: desc.pluginId,
+      action: desc.action,
+      params: validated.args,
+    });
+  } catch (e) {
+    return { text: encode({ error: e instanceof Error ? e.message : String(e) }), isError: true };
+  }
+  if (!resp.ok) {
+    return {
+      text: truncateUtf8ToolOutput(encode(friendlyError(resp.error, deps.socket)), PLUGIN_TOOL_OUTPUT_MAX_BYTES),
+      isError: true,
+    };
+  }
+  const data = resp.data as PluginCallResult | undefined;
+  if (!data || typeof data !== 'object' || typeof data.ok !== 'boolean') {
+    return { text: encode({ error: 'invalid response from plugin' }), isError: true };
+  }
+  if (!data.ok) {
+    return {
+      text: truncateUtf8ToolOutput(
+        encode({ error: data.error, code: data.code }),
+        PLUGIN_TOOL_OUTPUT_MAX_BYTES
+      ),
+      isError: true,
+    };
+  }
+  return { text: formatPluginToolOutput(data.result) };
+}
+
 /**
  * tools/call. An unknown tool is a protocol error (the spec's -32602), but everything after that
  * is a tool result with `isError` — bad arguments, a daemon that refused — because those are for
  * the model to read and correct, and a protocol error is what a harness shows to nobody.
  */
-async function callTool(name: string, args: unknown, deps: McpDeps): Promise<McpToolText | undefined> {
+async function callTool(
+  name: string,
+  args: unknown,
+  deps: McpDeps,
+  pluginLookup?: PluginToolLookup
+): Promise<McpToolText | undefined> {
   const tool = findNativeTool(name);
-  if (!tool) return undefined;
+  if (!tool) {
+    if (!pluginLookup) return undefined;
+    let desc = pluginLookup.get(name);
+    if (!desc) {
+      await pluginLookup.ensureLoaded();
+      desc = pluginLookup.get(name);
+    }
+    if (!desc) return undefined;
+    return callPluginTool(desc, args, deps);
+  }
   let action: IpcAction;
   try {
     action = normalizeActionPaths(toolAction(tool, args), deps.cwd, deps.home);
