@@ -42,6 +42,7 @@ func (r *Registry) Handlers() map[string]gatewayplugin.Handler {
 func registerModules(r *Registry, a *App) {
 	r.Register("iteration.info", a.handleInfo)
 	registerC2Modules(r, a)
+	registerC3aModules(r, a)
 	registerC8bModules(r, a)
 	registerC9bModules(r, a)
 }

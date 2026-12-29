@@ -761,6 +761,7 @@ export interface SessionMemory {
   setAgentSession: (key: string, agentId: string, sessionId: string) => void;
   conversationCwd: (key: string) => string | undefined;
   conversationChoice?: (key: string, agentId: string, which: ConversationChoice) => string | undefined;
+  managedOf?: (key: string) => { readonly pluginId: string; readonly tools?: readonly string[] } | undefined;
 }
 
 /**

@@ -63,7 +63,7 @@ import {
 import type { PluginSession } from './session.js';
 import type { PluginMcpToolDescriptor } from '../../ipc/plugin-tool-schema.js';
 import type { PluginCallResult } from '../../ipc/protocol.js';
-import type { PluginToolsView } from './plugin-tools.js';
+import type { PluginToolsView, TopicToolBinding } from './plugin-tools.js';
 import {
   PluginSessionActions,
   registerSessionsActionsCapability,
@@ -98,6 +98,10 @@ import {
   registerWorkspaceExecCapability,
   registerWorkspaceFilesCapability,
 } from './workspace.js';
+import {
+  PluginScopeGrantManager,
+  registerGrantsScopeCapability,
+} from './scope-grants.js';
 
 export type GatewayPluginState =
   | 'starting'
@@ -163,12 +167,23 @@ export interface GatewayPluginSupervisorOptions {
   readonly serviceCatalog?: PluginServiceCatalog;
   readonly serviceCaller?: PluginServiceCaller;
   readonly serviceEvents?: PluginServiceEvents;
-  readonly workspaceService?: PluginWorkspaceService;
   readonly sessionActions?: PluginSessionActions;
+  readonly workspaceService?: PluginWorkspaceService;
+  readonly scopeGrants?: PluginScopeGrantManager;
+  readonly createScopeGrants?: (ctx: {
+    readonly workspace: PluginWorkspaceService;
+    readonly eventBus: PluginEventBus;
+  }) => PluginScopeGrantManager;
   readonly topics?: PluginTopicManager;
+  readonly getTopicBinding?: (conversationId: string) => TopicToolBinding | undefined;
   readonly createTopics?: (ctx: {
     readonly eventBus: PluginEventBus;
     readonly isPluginReady: (pluginId: string) => boolean;
+    readonly scopeGrants: PluginScopeGrantManager;
+    readonly validateTools: (
+      pluginId: string,
+      tools: readonly string[]
+    ) => { ok: true; tools: string[] } | { ok: false; error: string };
   }) => PluginTopicManager;
   readonly triggers?: PluginTriggerManager;
   readonly settingsTimeoutMs?: number;
@@ -468,8 +483,9 @@ export class GatewayPluginSupervisor {
   private readonly serviceCaller: PluginServiceCaller;
   private readonly serviceEventManager: PluginServiceEvents;
   private readonly viewManager: PluginViewManager;
-  private readonly workspaceService: PluginWorkspaceService;
   private readonly sessionActionsManager: PluginSessionActions;
+  private readonly workspaceService: PluginWorkspaceService;
+  private readonly scopeGrantManager: PluginScopeGrantManager;
   private readonly topicManager: PluginTopicManager | undefined;
   private readonly triggerManager: PluginTriggerManager;
   private readonly registry: PluginCapabilityRegistry;
@@ -545,6 +561,8 @@ export class GatewayPluginSupervisor {
         deliverChanged: (pluginId, params, timeoutMs) =>
           this.deliverSettingsChanged(pluginId, params, timeoutMs),
       });
+    this.workspaceService = this.initWorkspaceService(options);
+    this.scopeGrantManager = this.initScopeGrants(options);
     const services = this.initServiceSubsystems(options);
     this.serviceCatalog = services.catalog;
     this.serviceCaller = services.caller;
@@ -554,7 +572,6 @@ export class GatewayPluginSupervisor {
       now: () => this.clock.now(),
       onLog: (msg) => this.safeLog(msg),
     });
-    this.workspaceService = this.initWorkspaceService(options);
     this.sessionActionsManager = services.sessionActions;
     this.topicManager = services.topics;
     this.triggerManager = this.initTriggerManager(options.triggers);
@@ -611,14 +628,38 @@ export class GatewayPluginSupervisor {
       new PluginSessionActions({
         eventBus: this.eventBus,
         redact: this.redact,
+        ...(options.getTopicBinding ? { getTopicBinding: options.getTopicBinding } : {}),
       });
     const topics =
       options.topics ??
       options.createTopics?.({
         eventBus: this.eventBus,
         isPluginReady: (pluginId) => this.getReadySession(pluginId) !== undefined,
+        scopeGrants: this.scopeGrantManager,
+        validateTools: (pluginId, tools) => sessionActions.validateDeclaredTools(pluginId, tools),
       });
     return { catalog, caller, events, sessionActions, topics };
+  }
+
+  private initScopeGrants(options: GatewayPluginSupervisorOptions): PluginScopeGrantManager {
+    return (
+      options.scopeGrants ??
+      options.createScopeGrants?.({
+        workspace: this.workspaceService,
+        eventBus: this.eventBus,
+      }) ??
+      new PluginScopeGrantManager({
+        workspace: this.workspaceService,
+        eventBus: this.eventBus,
+        clock: {
+          now: () => this.clock.now(),
+          schedule: (fn, ms) => {
+            const timer = this.clock.setTimeout(fn, ms);
+            return () => this.clock.clearTimeout(timer);
+          },
+        },
+      })
+    );
   }
 
   private initWorkspaceService(options: GatewayPluginSupervisorOptions): PluginWorkspaceService {
@@ -647,6 +688,7 @@ export class GatewayPluginSupervisor {
     registerWorkspaceFilesCapability(registry, this.workspaceService);
     registerWorkspaceExecCapability(registry, this.workspaceService);
     registerSessionsActionsCapability(registry);
+    registerGrantsScopeCapability(registry, this.scopeGrantManager);
     if (this.topicManager) {
       registerTopicsManageCapability(registry, this.topicManager);
     }
@@ -734,7 +776,6 @@ export class GatewayPluginSupervisor {
   workspace(): PluginWorkspaceService {
     return this.workspaceService;
   }
-
   sessionActions(): PluginSessionActions {
     return this.sessionActionsManager;
   }
@@ -743,8 +784,8 @@ export class GatewayPluginSupervisor {
     return this.sessionActionsManager.call(input);
   }
 
-  listMcpTools(): PluginMcpToolDescriptor[] {
-    return this.sessionActionsManager.listMcpTools();
+  listMcpTools(conversationId?: string): PluginMcpToolDescriptor[] {
+    return this.sessionActionsManager.listMcpTools(conversationId);
   }
 
   viewTools(pluginId: string): PluginToolsView | undefined {
@@ -753,6 +794,10 @@ export class GatewayPluginSupervisor {
 
   notifyConversationEnded(conversation: string, reason: ConversationEndReason = 'ended'): void {
     this.sessionActionsManager.notifyConversationEnded(conversation, reason);
+  }
+
+  scopeGrants(): PluginScopeGrantManager {
+    return this.scopeGrantManager;
   }
 
   viewServices(pluginId: string): PluginServicesView | undefined {
@@ -879,6 +924,7 @@ export class GatewayPluginSupervisor {
     this.pendingDesired = undefined;
     this.cancelAllRetryTimers();
     this.topicManager?.dispose();
+    this.scopeGrantManager.dispose();
     this.triggerManager.stop();
 
     if (this.active.size === 0 && !this.reconcileRunning && this.pluginQueues.size === 0) {

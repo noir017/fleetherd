@@ -11,6 +11,7 @@ export const TOPICS_METHODS = {
   list: 'topics.list',
   getTurn: 'topics.turn',
   close: 'topics.close',
+  setTools: 'topics.set-tools',
   control: 'topics.control',
   pauseAll: 'topics.pause-all',
   resumeAll: 'topics.resume-all',
@@ -48,6 +49,7 @@ export interface TopicSummary {
   readonly cwd?: string;
   readonly model?: string;
   readonly effort?: string;
+  readonly tools?: readonly string[];
   readonly pinned?: boolean;
   readonly busy: boolean;
   readonly controlStatus?: TopicControlStatus;
@@ -97,6 +99,7 @@ export interface EnsureTopicParams {
   readonly cwd?: string;
   readonly model?: string;
   readonly effort?: string;
+  readonly tools?: readonly string[];
   readonly pinned?: boolean;
 }
 
@@ -117,6 +120,11 @@ export interface OpenWorkSessionParams {
   readonly model?: string;
   readonly effort?: string;
   readonly prompt?: string;
+  readonly grantId?: string;
+  readonly scopeId?: string;
+  readonly purpose?: string;
+  readonly host?: string;
+  readonly tools?: readonly string[];
 }
 
 export interface SendTopicMessageResult {
@@ -143,6 +151,9 @@ export interface SendTopicMessageParams {
   readonly model?: string;
   readonly effort?: string;
   readonly queue?: boolean;
+  readonly grantId?: string;
+  readonly scopeId?: string;
+  readonly purpose?: string;
 }
 
 export interface GetTopicParams {
@@ -182,6 +193,17 @@ export interface CloseTopicParams {
 export interface CloseTopicResult {
   readonly topicId: string;
   readonly closed: boolean;
+}
+
+export interface SetTopicToolsParams {
+  readonly operationId: string;
+  readonly topicId: string;
+  readonly tools: readonly string[];
+}
+
+export interface SetTopicToolsResult {
+  readonly topicId: string;
+  readonly tools: readonly string[];
 }
 
 export interface TopicRpcCaller {
@@ -254,6 +276,14 @@ export function closeTopic(
   options?: RequestOptions
 ): Promise<CloseTopicResult> {
   return caller.request<CloseTopicResult>(TOPICS_METHODS.close, toRecord(params), options);
+}
+
+export function setTopicTools(
+  caller: TopicRpcCaller,
+  params: SetTopicToolsParams,
+  options?: RequestOptions
+): Promise<SetTopicToolsResult> {
+  return caller.request<SetTopicToolsResult>(TOPICS_METHODS.setTools, toRecord(params), options);
 }
 
 export interface ControlTopicParams {
