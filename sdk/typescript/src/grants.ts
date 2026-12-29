@@ -21,6 +21,12 @@ export interface ScopeGrantCommands {
   readonly post?: readonly string[];
 }
 
+export interface ScopeGrantGit {
+  readonly targetBranches?: readonly string[];
+  readonly allowPush?: boolean;
+  readonly pushRemotes?: readonly string[];
+}
+
 export interface ScopeGrant {
   readonly grantId: string;
   readonly pluginId: string;
@@ -29,6 +35,7 @@ export interface ScopeGrant {
   readonly roots: readonly string[];
   readonly agents: readonly string[];
   readonly purposes: readonly string[];
+  readonly git?: ScopeGrantGit;
   readonly commandHashes: {
     readonly prepare: readonly string[];
     readonly check: readonly string[];
@@ -50,6 +57,7 @@ export interface RequestScopeGrantParams {
   readonly agents?: readonly string[];
   readonly purposes?: readonly string[];
   readonly commands?: ScopeGrantCommands;
+  readonly git?: ScopeGrantGit;
   readonly parentTopicId?: string;
   readonly platform?: string;
   readonly channel?: string;

@@ -218,6 +218,7 @@ type WorkspaceGitParams struct {
 	Cwd          string   `json:"cwd,omitempty"`
 	Args         []string `json:"args"`
 	TimeoutMs    int      `json:"timeoutMs,omitempty"`
+	GrantID      string   `json:"grantId,omitempty"`
 }
 
 type WorkspaceGitResult struct {

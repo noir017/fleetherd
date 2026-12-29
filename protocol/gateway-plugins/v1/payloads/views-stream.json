@@ -1,0 +1,56 @@
+{
+  "$schema": "https://fleetherd.dev/schemas/gateway-plugins/v1/payload-fixture.json",
+  "title": "views.stream bounded view data channel & download payloads (R12)",
+  "method": "views.stream",
+  "framing": {
+    "prefixBytes": 4,
+    "endian": "big",
+    "maxFrameBytes": 16777216
+  },
+  "duplexRequest": {
+    "instance": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "view": "browser-viewer",
+    "streamId": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+    "purpose": "frames",
+    "mode": "duplex",
+    "channel": "single-use-data-socket-token",
+    "params": {
+      "tabId": "tab-1"
+    },
+    "context": {
+      "operator": "owner",
+      "actor": "operator",
+      "pluginId": "example-browser",
+      "view": "browser-viewer",
+      "topic": "topic-1"
+    }
+  },
+  "duplexResponse": {
+    "ok": true,
+    "dropPolicy": "drop-oldest",
+    "maxFrameBytes": 4194304
+  },
+  "downloadRequest": {
+    "instance": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "view": "iteration-board",
+    "streamId": "111122223333444455556666777788889999aaaabbbbccccddddeeeeffff0000",
+    "purpose": "artifact-download",
+    "mode": "download",
+    "channel": "single-use-data-socket-token-2",
+    "params": {
+      "artifactId": "art-42"
+    },
+    "context": {
+      "operator": "owner",
+      "actor": "operator",
+      "pluginId": "iteration",
+      "view": "iteration-board"
+    }
+  },
+  "downloadResponse": {
+    "ok": true,
+    "filename": "report.pdf",
+    "contentType": "application/pdf",
+    "maxBytes": 10485760
+  }
+}

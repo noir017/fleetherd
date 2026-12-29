@@ -4,14 +4,18 @@
 //
 //   node plugins/iteration/build.mjs           build amd64 + arm64 + native bin/iteration
 //   node plugins/iteration/build.mjs --native  build only native arch
-//   node plugins/iteration/build.mjs --check   run go vet + go test (CGO_ENABLED=0)
+//   node plugins/iteration/build.mjs --check   build/typecheck/test web + run go vet + go test (CGO_ENABLED=0)
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
+const repoRoot = path.resolve(dir, '..', '..');
+const sdkWebviewDir = path.join(repoRoot, 'sdk', 'webview');
+const webDir = path.join(dir, 'web');
 const outDir = path.join(dir, 'bin');
+const npmBin = process.platform === 'win32' ? 'npm.cmd' : 'npm';
 
 const go = (args, env = {}) =>
   execFileSync('go', args, {
@@ -19,6 +23,31 @@ const go = (args, env = {}) =>
     stdio: 'inherit',
     env: { ...process.env, CGO_ENABLED: '0', ...env },
   });
+
+const npmIn = (cwd, args) =>
+  execFileSync(npmBin, args, {
+    cwd,
+    stdio: 'inherit',
+    env: { ...process.env, OFFLOAD: '0' },
+  });
+
+function ensureWebAssets({ runTests = false } = {}) {
+  if (!fs.existsSync(path.join(sdkWebviewDir, 'dist', 'index.js'))) {
+    if (!fs.existsSync(path.join(sdkWebviewDir, 'node_modules'))) {
+      npmIn(sdkWebviewDir, ['ci', '--no-audit', '--no-fund']);
+    }
+    npmIn(sdkWebviewDir, ['run', 'build']);
+  }
+  if (!fs.existsSync(path.join(webDir, 'node_modules'))) {
+    const hasLock = fs.existsSync(path.join(webDir, 'package-lock.json'));
+    npmIn(webDir, [hasLock ? 'ci' : 'install', '--no-audit', '--no-fund']);
+  }
+  npmIn(webDir, ['run', 'typecheck']);
+  if (runTests) {
+    npmIn(webDir, ['test']);
+  }
+  npmIn(webDir, ['run', 'build']);
+}
 
 try {
   execFileSync('go', ['version'], { stdio: 'ignore' });
@@ -28,10 +57,13 @@ try {
 }
 
 if (process.argv.includes('--check')) {
+  ensureWebAssets({ runTests: true });
   go(['vet', './...']);
   go(['test', '-count=1', './...']);
   process.exit(0);
 }
+
+ensureWebAssets();
 
 const native = process.arch === 'arm64' ? 'arm64' : 'amd64';
 const arches = process.argv.includes('--native') ? [native] : ['amd64', 'arm64'];

@@ -20,11 +20,20 @@
       "topics.manage",
       "triggers.manage",
       "ui.cards",
+      "ui.views",
       "workspace.exec",
       "workspace.files"
     ]
   },
   "contributes": {
+    "views": [
+      {
+        "id": "iterations",
+        "title": "Iterations",
+        "place": "page",
+        "ui": 1
+      }
+    ],
     "sessionActions": [
       {
         "id": "tasks.submit",
