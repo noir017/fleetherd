@@ -46,7 +46,7 @@
             },
             "artifactsJson": {
               "type": "string",
-              "description": "Optional JSON array string of produced artifacts: [{\"kind\":\"file|diff|commit|link|note\",\"title\":\"...\",\"relPath|commitSha|linkUrl\":\"...\"}]."
+              "description": "Optional JSON array string of produced artifacts: [{\"kind\":\"file|directory|git_commit|link\",\"title\":\"...\",\"relPath|commitSha|linkUrl\":\"...\"}]."
             },
             "errorMessage": {
               "type": "string",

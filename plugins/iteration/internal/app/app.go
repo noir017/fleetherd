@@ -35,14 +35,14 @@ type App struct {
 	opts   Options
 	logger io.Writer
 
-	mu    sync.RWMutex
-	store *store.Store
-	mem   *memory.Store
-	ws    workspaceclient.Client
-	topics topicsclient.Client
-	exec  *execution.Manager
+	mu       sync.RWMutex
+	store    *store.Store
+	mem      *memory.Store
+	ws       workspaceclient.Client
+	topics   topicsclient.Client
+	exec     *execution.Manager
 	bgCancel context.CancelFunc
-	initE error
+	initE    error
 }
 
 func New(opts Options) *App {
@@ -168,10 +168,20 @@ func (a *App) SDKOptions() gatewayplugin.Options {
 	return gatewayplugin.Options{
 		PluginID:      version.PluginID,
 		PluginVersion: version.PluginVersion,
-		Reader:        a.opts.Stdin,
-		Writer:        a.opts.Stdout,
-		Logger:        a.logger,
-		Handlers:      reg.Handlers(),
+		Capabilities: gatewayplugin.Capabilities{
+			Optional: []string{
+				gatewayplugin.CapabilityWorkspaceFiles,
+				gatewayplugin.CapabilityWorkspaceExec,
+				gatewayplugin.CapabilityTopicsManage,
+				gatewayplugin.CapabilityGrantsScope,
+				gatewayplugin.CapabilitySessionsActions,
+				gatewayplugin.CapabilityEventsSubscribe,
+			},
+		},
+		Reader:   a.opts.Stdin,
+		Writer:   a.opts.Stdout,
+		Logger:   a.logger,
+		Handlers: reg.Handlers(),
 		OnInitialized: func(ctx context.Context, p *gatewayplugin.Plugin) {
 			a.mu.Lock()
 			a.ws = workspaceclient.NewPluginClient(p)
@@ -205,20 +215,20 @@ func (a *App) SDKOptions() gatewayplugin.Options {
 }
 
 func (a *App) startTopicLifecycleLoop(ctx context.Context, p *gatewayplugin.Plugin) {
-if _, err := p.Call(ctx, gatewayplugin.MethodEventsSubscribe, map[string]any{
-	"source": gatewayplugin.EventSourceGatewayTopics,
-}); err != nil {
-	if ctx.Err() == nil {
-		_, _ = fmt.Fprintf(a.logger, "[%s] failed to subscribe to %s: %v\n", version.PluginID, gatewayplugin.EventSourceGatewayTopics, err)
+	if _, err := p.Call(ctx, gatewayplugin.MethodEventsSubscribe, map[string]any{
+		"source": gatewayplugin.EventSourceGatewayTopics,
+	}); err != nil {
+		if ctx.Err() == nil {
+			_, _ = fmt.Fprintf(a.logger, "[%s] failed to subscribe to %s: %v\n", version.PluginID, gatewayplugin.EventSourceGatewayTopics, err)
+		}
 	}
-}
-mgr, err := a.ExecutionManager()
-if err != nil {
-	return
-}
-if _, err := mgr.Reconcile(ctx); err != nil && ctx.Err() == nil {
-	_, _ = fmt.Fprintf(a.logger, "[%s] startup reconcile failed: %v\n", version.PluginID, err)
-}
+	mgr, err := a.ExecutionManager()
+	if err != nil {
+		return
+	}
+	if _, err := mgr.Reconcile(ctx); err != nil && ctx.Err() == nil {
+		_, _ = fmt.Fprintf(a.logger, "[%s] startup reconcile failed: %v\n", version.PluginID, err)
+	}
 }
 
 // RunStdio runs the iteration plugin over stdin/stdout and returns the process exit code.

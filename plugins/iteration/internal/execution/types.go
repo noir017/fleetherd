@@ -11,8 +11,8 @@ const (
 	SubmitResultToolName = "submit_result"
 	// SubmitResultActionID is the sessions.call action ID backing submit_result.
 	SubmitResultActionID = "worker.submit_result"
-	// ExposedSubmitResultToolName is the full MCP tool name exposed to agents (<pluginId>__<toolName>).
-	ExposedSubmitResultToolName = "iteration__submit_result"
+	// ExposedSubmitResultToolName is the full MCP tool name exposed to agents (<pluginId>_<toolName>).
+	ExposedSubmitResultToolName = "iteration_submit_result"
 
 	// DefaultMaxReminders caps how many follow-up nudges are sent when a turn finishes without calling submit_result.
 	DefaultMaxReminders = 2
