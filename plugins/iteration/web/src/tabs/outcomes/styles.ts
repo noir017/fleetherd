@@ -504,8 +504,13 @@ const OUTCOMES_CSS = `
   .iter-out-dialog-body button,
   .iter-out-dialog-body .fh-btn,
   .iter-out-dialog-body a.fh-btn,
-  .iter-out-batch-item {
+  .iter-out-batch-item,
+  .fh-dialog-close,
+  .fh-dialog-foot button {
     min-height: 40px;
+  }
+  .fh-dialog-close {
+    min-width: 40px;
   }
 }
 `;

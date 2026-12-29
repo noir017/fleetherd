@@ -447,11 +447,12 @@ const BOARD_CSS = `
   .iter-life-body .fh-btn,
   .iter-header-actions .fh-btn,
   .iter-tabs-shell .fh-tab,
-  .fh-dialog__footer .fh-btn,
-  .fh-dialog__close {
+  .fh-dialog-foot button,
+  .fh-dialog-foot .fh-btn,
+  .fh-dialog-close {
     min-height: 40px;
   }
-  .fh-dialog__close {
+  .fh-dialog-close {
     min-width: 40px;
   }
 }
