@@ -88,12 +88,17 @@ func TestC3bWireExecutionLifecycle(t *testing.T) {
 				var result any
 				switch method {
 				case gatewayplugin.MethodEventsSubscribe:
+					src, _ := params["source"].(string)
 					gwMu.Lock()
-					subscribedSrc, _ = params["source"].(string)
+					if src == gatewayplugin.EventSourceGatewayTopics {
+						subscribedSrc = src
+					}
 					gwMu.Unlock()
-					select {
-					case subscribedCh <- struct{}{}:
-					default:
+					if src == gatewayplugin.EventSourceGatewayTopics {
+						select {
+						case subscribedCh <- struct{}{}:
+						default:
+						}
 					}
 					result = map[string]any{"subscriptionId": "sub-1", "cursor": "1"}
 				case gatewayplugin.MethodTopicsOpen:

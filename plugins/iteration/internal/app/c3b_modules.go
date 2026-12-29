@@ -118,6 +118,7 @@ func (a *App) ExecutionManager() (*execution.Manager, error) {
 		Memory:     memMgr,
 		Artifacts:  artMgr,
 		Worktree:   wtMgr,
+		Workspace:  a.executionWorkspaceAdapter(),
 		OnFinished: a.onExecutionAttemptFinished,
 	})
 	return a.setService("c3b.exec", mgr).(*execution.Manager), nil
