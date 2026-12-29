@@ -672,14 +672,15 @@ func (m *Manager) handleTurnEndedLocked(ctx context.Context, topicID string, tur
 		m.revokeBoundToolsBestEffort(ctx, updated)
 		if changed {
 			m.notifyFinished(ctx, AttemptFinishedEvent{
-				IterationID:   updated.IterationID,
-				TaskID:        updated.TaskID,
-				AttemptNo:     updated.AttemptNo,
-				TopicID:       updated.TopicID,
-				AgentID:       updated.AgentID,
-				State:         updated.State,
-				OutcomeReason: updated.OutcomeReason,
-				ErrorMessage:  errMsg,
+				IterationID:       updated.IterationID,
+				TaskID:            updated.TaskID,
+				AttemptNo:         updated.AttemptNo,
+				TopicID:           updated.TopicID,
+				AgentID:           updated.AgentID,
+				State:             updated.State,
+				OutcomeReason:     updated.OutcomeReason,
+				TurnFailureReason: strings.TrimSpace(turn.FailureReason),
+				ErrorMessage:      errMsg,
 			})
 		}
 		return nil

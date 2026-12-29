@@ -127,6 +127,7 @@ type AttemptFinishedEvent struct {
 	AgentID       string                    `json:"agentId"`
 	State         store.AttemptSessionState `json:"state"`
 	OutcomeReason string                    `json:"outcomeReason"`
+	TurnFailureReason string                `json:"turnFailureReason,omitempty"`
 	Summary       string                    `json:"summary,omitempty"`
 	ErrorMessage  string                    `json:"errorMessage,omitempty"`
 	ReceiptID     string                    `json:"receiptId,omitempty"`

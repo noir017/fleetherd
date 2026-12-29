@@ -180,10 +180,7 @@ func (d *executionDispatcher) Dispatch(ctx context.Context, req recovery.Dispatc
 	}
 	cwd := strings.TrimSpace(req.PreservedCwd)
 	useWorktree := cfg.UseWorktree
-	if cwd != "" {
-		// Reuse the preserved site directly instead of creating a fresh worktree.
-		useWorktree = false
-	} else {
+	if cwd == "" {
 		cwd = grant.Cwd
 	}
 	res, err := execMgr.StartAttempt(ctx, execution.StartAttemptRequest{
@@ -260,6 +257,54 @@ func (a *App) agentAvailabilityStates(ctx context.Context, _ string) (map[string
 		}
 	}
 	return out, nil
+}
+
+func failureSignalFromExecution(ev execution.AttemptFinishedEvent) recovery.FailureSignal {
+	reason := strings.TrimSpace(ev.TurnFailureReason)
+	outcome := strings.TrimSpace(ev.OutcomeReason)
+	errMsg := strings.TrimSpace(ev.ErrorMessage)
+	if errMsg == "" {
+		errMsg = outcome
+	}
+	if reason == "" {
+		switch outcome {
+		case "terminated_by_human", "turn_stopped":
+			reason = "stopped"
+		case "limit", "startup", "preLaunch", "prelaunch", "access", "connection", "service", "hung", "provider", "restart":
+			reason = outcome
+		default:
+			if strings.HasPrefix(outcome, "open_failed") {
+				reason = "preLaunch"
+			}
+		}
+	}
+	return recovery.FailureSignal{
+		TurnFailureReason: reason,
+		ErrorMessage:      errMsg,
+	}
+}
+
+func (a *App) onExecutionFailedForRecovery(ctx context.Context, ev execution.AttemptFinishedEvent) {
+	if ev.State != store.SessionStateFailed {
+		return
+	}
+	mgr, err := a.RecoveryManager()
+	if err != nil {
+		return
+	}
+	if _, err := mgr.HandleFailure(ctx, recovery.HandleFailureRequest{
+		IterationID: ev.IterationID,
+		TaskID:      ev.TaskID,
+		AttemptNo:   ev.AttemptNo,
+		AgentID:     ev.AgentID,
+		Role:        domain.RoleWorker,
+		TopicID:     ev.TopicID,
+		Signal:      failureSignalFromExecution(ev),
+		Actor:       "execution",
+	}); err != nil {
+		_, _ = fmt.Fprintf(a.logger, "[iteration] recovery for failed execution (%s/%s#a%d) failed: %v\n",
+			ev.IterationID, ev.TaskID, ev.AttemptNo, err)
+	}
 }
 
 func failureSignalFromVerification(ev verification.VerificationCompletedEvent) recovery.FailureSignal {
@@ -460,6 +505,13 @@ func (a *App) handleRecoveryHealthRecord(ctx context.Context, raw json.RawMessag
 		return nil, mapC5aError(err)
 	}
 	if roles.AgentStatus(rec.Status) == roles.AgentAvailable {
+		if st, sErr := a.Store(); sErr == nil {
+			if runningIDs, lErr := st.ListIterationIDsByStatus(ctx, domain.IterationRunning); lErr == nil {
+				for _, iterID := range runningIDs {
+					_, _ = mgr.TickRecovery(ctx, iterID, nil)
+				}
+			}
+		}
 		a.triggerAutoWakeAllRunning("agent_health_recovered")
 	}
 	return rec, nil

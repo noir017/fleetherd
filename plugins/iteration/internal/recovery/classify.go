@@ -10,6 +10,7 @@ import (
 var (
 	quotaPatterns = []string{
 		"quota exceeded",
+		"quota_exhausted",
 		"insufficient_quota",
 		"out of credits",
 		"usage limit",
@@ -53,6 +54,19 @@ var (
 		"eof",
 		"network is unreachable",
 		"dns",
+		"process exited",
+		"exited with code",
+		"exited unexpectedly",
+		"exit code",
+		"harness exited",
+		"connection closed",
+		"broken pipe",
+		"epipe",
+		"sigkill",
+		"sigterm",
+		"sigsegv",
+		"crashed",
+		"terminated unexpectedly",
 	}
 	irreversibleActionHints = []string{
 		"email",
