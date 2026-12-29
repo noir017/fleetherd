@@ -3102,7 +3102,6 @@ export class WebRoom {
     } else {
       delete rec.msg.handoff;
     }
-    if (ask) rec.msg.ask = ask;
     if (ask) {
       rec.msg.ask = ask;
       if (ask.acceptsText === false) rec.buttonsOnly = true;

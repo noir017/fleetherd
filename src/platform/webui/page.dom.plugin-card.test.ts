@@ -1,0 +1,252 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { WebuiConfigSchema } from '../../config/platform-schemas.js';
+import type { PluginCard } from '../../types.js';
+import { renderWebPluginCard } from '../web-markdown.js';
+import { diskTranscriptStore } from './index.js';
+import { message, open, sync, tick } from './page.dom.test-helpers.js';
+import { TopicStore, WebRoom } from './room.js';
+
+describe('webui page: gateway plugin topic cards (R01)', () => {
+  const T = 'a1b2c3d4';
+
+  function cardMsg(
+    id: string,
+    card: PluginCard,
+    buttons: Array<{ id: string; label: string }> = [],
+    extra: Record<string, unknown> = {},
+  ): Record<string, unknown> {
+    return {
+      ...message(id, renderWebPluginCard(card)),
+      pluginCard: card,
+      buttons,
+      ...extra,
+    };
+  }
+
+  it('renders a button card with inline SVG icon, attribution, rows, and posts api/click', async () => {
+    const h = await open();
+    const card: PluginCard = {
+      cardId: 'crd_1',
+      pluginId: 'iter',
+      pluginName: 'Iteration',
+      title: 'Approve deployment?',
+      subtitle: 'Staging -> Production',
+      body: 'Ready to ship **v2.1.0**.',
+      icon: 'bell',
+      tone: 'warning',
+      badge: 'Needs decision',
+      rows: [{ label: 'Target', value: 'prod-us-east' }],
+      actions: [
+        { id: 'approve', label: 'Approve', style: 'primary' },
+        { id: 'reject', label: 'Reject', style: 'danger' },
+      ],
+      state: 'open',
+      version: 1,
+    };
+    const buttons = [
+      { id: 'pcd:crd_1:btn:approve', label: 'Approve' },
+      { id: 'pcd:crd_1:btn:reject', label: 'Reject' },
+    ];
+    await h.emit(sync(T, [cardMsg('m1', card, buttons)], [T]));
+
+    const el = h.doc.querySelector<HTMLElement>('#log .pcard');
+    expect(el).not.toBeNull();
+    expect(el?.dataset.cardId).toBe('crd_1');
+    expect(el?.dataset.pluginId).toBe('iter');
+    expect(el?.dataset.tone).toBe('warning');
+    expect(el?.dataset.st).toBe('open');
+    expect(el?.querySelector('.pcard-ic svg')).not.toBeNull();
+    expect(el?.querySelector('.pcard-title')?.textContent).toBe('Approve deployment?');
+    expect(el?.querySelector('.pcard-sub')?.textContent).toBe('Staging -> Production');
+    expect(el?.querySelector('.pcard-src')?.textContent).toBe('Iteration');
+    expect(el?.querySelector('.pcard-badge')?.textContent).toBe('Needs decision');
+    expect(el?.querySelector('.pcard-body')?.innerHTML).toContain('<strong>v2.1.0</strong>');
+    expect(el?.querySelector('.pcard-rk')?.textContent).toBe('Target');
+    expect(el?.querySelector('.pcard-rv')?.textContent).toBe('prod-us-east');
+
+    await h.click('#log .pcard-btn[data-btn="pcd:crd_1:btn:approve"]');
+    expect(h.calls.find((c) => c.path === 'api/click')?.body).toEqual({
+      topic: T,
+      messageId: 'm1',
+      buttonId: 'pcd:crd_1:btn:approve',
+    });
+  });
+
+  it('validates and submits a form card, supports cancel, and renders settled submitted values', async () => {
+    const h = await open();
+    const formCard: PluginCard = {
+      cardId: 'crd_form',
+      pluginId: 'iter',
+      pluginName: 'Iteration',
+      title: 'Release parameters',
+      form: {
+        fields: [
+          { key: 'tag', label: 'Tag', kind: 'text', required: true },
+          { key: 'canary', label: 'Canary %', kind: 'number', integer: true, required: true, default: 10 },
+          { key: 'notify', label: 'Notify', kind: 'boolean', required: false, default: true },
+        ],
+        submitLabel: 'Ship it',
+        cancelLabel: 'Hold off',
+      },
+      state: 'open',
+      version: 1,
+    };
+    const buttons = [
+      { id: 'pcd:crd_form:submit', label: 'Ship it' },
+      { id: 'pcd:crd_form:cancel', label: 'Hold off' },
+    ];
+    await h.emit(sync(T, [cardMsg('m2', formCard, buttons)], [T]));
+
+    const form = h.doc.querySelector<HTMLFormElement>('#log .pcard form.ask-form');
+    expect(form).not.toBeNull();
+    expect(form?.getAttribute('data-submit-btn')).toBe('pcd:crd_form:submit');
+    expect(form?.getAttribute('data-cancel-btn')).toBe('pcd:crd_form:cancel');
+
+    // Submit empty required field -> blocked client-side, no api/click
+    const EventCtor = h.doc.defaultView!.Event;
+    form!.dispatchEvent(new EventCtor('submit', { bubbles: true, cancelable: true }));
+    await tick();
+    expect(h.calls.filter((c) => c.path === 'api/click')).toHaveLength(0);
+    expect(form!.querySelector('.ask-fd.bad')).not.toBeNull();
+
+    // Fill tag and submit
+    const tagInput = form!.querySelector<HTMLInputElement>('input.ask-in');
+    tagInput!.value = 'v2.2.0';
+    tagInput!.dispatchEvent(new EventCtor('input', { bubbles: true }));
+    form!.dispatchEvent(new EventCtor('submit', { bubbles: true, cancelable: true }));
+    await tick();
+
+    const click = h.calls.find((c) => c.path === 'api/click');
+    expect(click?.body).toEqual({
+      topic: T,
+      messageId: 'm2',
+      buttonId: 'pcd:crd_form:submit',
+      form: { tag: 'v2.2.0', canary: 10, notify: true },
+    });
+
+    // Server resolves card -> form replaced by settled values
+    const settledCard: PluginCard = {
+      ...formCard,
+      state: 'resolved',
+      version: 2,
+      form: { ...formCard.form!, submitted: { tag: 'v2.2.0', canary: 10, notify: true } },
+      statusText: 'Submitted by operator',
+    };
+    await h.emit({ t: 'msg', msg: cardMsg('m2', settledCard, []) });
+    expect(h.doc.querySelector('#log .pcard form.ask-form')).toBeNull();
+    expect(h.doc.querySelector('#log .pcard .ask-vs')?.textContent).toContain('v2.2.0');
+    expect(h.doc.querySelector('#log .pcard .pcard-st')?.textContent).toBe('Completed');
+    expect(h.doc.querySelector('#log .pcard .pcard-foot')?.textContent).toBe('Submitted by operator');
+  });
+
+  it('keeps restored persistent cards clickable across restart epochs (hist=true) and disables closed cards', async () => {
+    const h = await open();
+    const persistedCard: PluginCard = {
+      cardId: 'crd_restart',
+      pluginId: 'iter',
+      title: 'Pending decision from before restart',
+      actions: [{ id: 'proceed', label: 'Proceed', style: 'primary' }],
+      state: 'open',
+      version: 1,
+    };
+    const closedCard: PluginCard = {
+      cardId: 'crd_closed',
+      pluginId: 'iter',
+      title: 'Already retired',
+      actions: [{ id: 'proceed', label: 'Proceed' }],
+      state: 'unavailable',
+      version: 2,
+    };
+    // g: 0 is earlier than sync epoch (hist = true)
+    await h.emit(
+      sync(
+        T,
+        [
+          cardMsg('m_old', persistedCard, [{ id: 'pcd:crd_restart:btn:proceed', label: 'Proceed' }], { g: 0 }),
+          cardMsg('m_dead', closedCard, [], { g: 0 }),
+        ],
+        [T],
+      ),
+    );
+
+    // Persisted open card with restored buttons is still clickable even though hist=true!
+    const liveBtn = h.doc.querySelector<HTMLButtonElement>('#log .pcard[data-card-id="crd_restart"] .pcard-btn');
+    expect(liveBtn).not.toBeNull();
+    expect(liveBtn?.disabled).toBe(false);
+    await h.click('#log .pcard[data-card-id="crd_restart"] .pcard-btn');
+    expect(h.calls.find((c) => c.path === 'api/click')?.body).toEqual({
+      topic: T,
+      messageId: 'm_old',
+      buttonId: 'pcd:crd_restart:btn:proceed',
+    });
+
+    // Closed/unavailable card has no action buttons and shows unavailable hint
+    expect(h.doc.querySelector('#log .pcard[data-card-id="crd_closed"] .pcard-btn')).toBeNull();
+    expect(h.doc.querySelector('#log .pcard[data-card-id="crd_closed"] .pcard-foot')?.textContent).toBe(
+      'This plugin is currently disabled.',
+    );
+  });
+
+  it('escapes HTML/script payloads in card metadata fields and persists pluginCard through diskTranscriptStore', async () => {
+    const h = await open();
+    const tricky: PluginCard = {
+      cardId: 'crd_xss',
+      pluginId: 'iter',
+      pluginName: '<b>Evil</b>',
+      title: '<img src=x onerror=alert(1)>',
+      subtitle: '<script>window.__xss=1</script>',
+      badge: '<em>tag</em>',
+      rows: [{ label: '<a>k</a>', value: '<svg onload=alert(1)>' }],
+      statusText: '<iframe src="javascript:alert(1)">',
+      state: 'open',
+      version: 1,
+    };
+    await h.emit(sync(T, [cardMsg('m_xss', tricky, [])], [T]));
+    const el = h.doc.querySelector('#log .pcard')!;
+    expect(el.querySelector('script, img, iframe, svg')).toBeNull();
+    expect(el.querySelector('.pcard-title')?.textContent).toBe('<img src=x onerror=alert(1)>');
+
+    // Transcript disk round-trip
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fh-pcard-disk-'));
+    try {
+      const makeRoom = (): WebRoom => {
+        const room = new WebRoom(
+          { ...WebuiConfigSchema.parse({ type: 'webui', token: 'secret' }), id: 'web' },
+          new TopicStore(path.join(tmp, 'topics.json')),
+        );
+        room.useTranscripts(diskTranscriptStore(path.join(tmp, 'transcripts')));
+        return room;
+      };
+      const room1 = makeRoom();
+      const topicId = room1.topics.create('plugin').id;
+      const diskCard: PluginCard = {
+        cardId: 'crd_disk',
+        pluginId: 'iter',
+        title: 'Persisted card',
+        actions: [{ id: 'ok', label: 'OK', style: 'primary' }],
+        state: 'open',
+        version: 1,
+      };
+      room1.post(topicId, {
+        own: false,
+        html: renderWebPluginCard(diskCard),
+        pluginCard: diskCard,
+        buttons: [{ id: 'pcd:crd_disk:btn:ok', label: 'OK' }],
+      }, diskCard.title);
+      room1.dispose();
+
+      const room2 = makeRoom();
+      const events: Array<{ t: string; messages?: Array<{ pluginCard?: PluginCard }> }> = [];
+      room2.subscribe(topicId, (_id, ev) => events.push(ev as { t: string; messages?: Array<{ pluginCard?: PluginCard }> }))();
+      const loaded = events[0]?.messages?.find((m) => m.pluginCard?.cardId === 'crd_disk');
+      room2.dispose();
+      expect(loaded?.pluginCard?.title).toBe('Persisted card');
+      expect(loaded?.pluginCard?.actions?.[0]?.id).toBe('ok');
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+});
