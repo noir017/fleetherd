@@ -335,68 +335,68 @@
         "title": "Iteration Supervision & Collaboration",
         "actions": [
           {
-            "id": "add_task",
-            "title": "Add task to iteration",
-            "effect": true
-          },
-          {
-            "id": "create_draft",
-            "title": "Create draft iteration",
-            "effect": true
-          },
-          {
-            "id": "get_anomalies",
+            "id": "anomalies.get",
             "title": "Query iteration anomalies and pending decisions",
             "effect": false
           },
           {
-            "id": "get_progress",
-            "title": "Query iteration progress",
-            "effect": false
+            "id": "dependencies.update",
+            "title": "Update task dependencies",
+            "effect": true
           },
           {
-            "id": "get_results",
-            "title": "Query iteration results and artifacts",
-            "effect": false
+            "id": "draft.create",
+            "title": "Create draft iteration",
+            "effect": true
           },
           {
-            "id": "list_iterations",
-            "title": "List visible iterations",
-            "effect": false
-          },
-          {
-            "id": "pause",
+            "id": "iteration.pause",
             "title": "Pause authorized iteration",
             "effect": true
           },
           {
-            "id": "reassign_task",
-            "title": "Reassign task to approved worker",
-            "effect": true
-          },
-          {
-            "id": "reorder_tasks",
-            "title": "Reorder iteration task priorities",
-            "effect": true
-          },
-          {
-            "id": "resume",
+            "id": "iteration.resume",
             "title": "Resume plugin-paused iteration",
             "effect": true
           },
           {
-            "id": "retry_task",
-            "title": "Retry failed or blocked task",
-            "effect": true
+            "id": "iterations.list",
+            "title": "List visible iterations",
+            "effect": false
           },
           {
-            "id": "submit_suggestion",
+            "id": "progress.get",
+            "title": "Query iteration progress",
+            "effect": false
+          },
+          {
+            "id": "results.get",
+            "title": "Query iteration results and artifacts",
+            "effect": false
+          },
+          {
+            "id": "suggestion.submit",
             "title": "Submit advisory suggestion",
             "effect": true
           },
           {
-            "id": "update_dependencies",
-            "title": "Update task dependencies",
+            "id": "task.add",
+            "title": "Add task to iteration",
+            "effect": true
+          },
+          {
+            "id": "task.reassign",
+            "title": "Reassign task to approved worker",
+            "effect": true
+          },
+          {
+            "id": "task.retry",
+            "title": "Retry failed or blocked task",
+            "effect": true
+          },
+          {
+            "id": "tasks.reorder",
+            "title": "Reorder iteration task priorities",
             "effect": true
           }
         ],
