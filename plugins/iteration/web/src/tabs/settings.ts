@@ -11,6 +11,7 @@ import {
 } from '../core/d2a-create-helpers.js';
 import { registerTab } from '../core/registry.js';
 import { isZhLocale, withLocale } from '../core/i18n.js';
+import { OPTION_VALUES, planReviewLabelKey } from '../core/options.js';
 import type { TabContext, TabHandle } from '../core/types.js';
 
 interface RoleCandidate {
@@ -345,9 +346,9 @@ registerTab({
                     schedulePreview(true);
                   }}
                 >
-                  <option value="first_review">${t('create.planFirstReview')}</option>
-                  <option value="every_change">${t('create.planEveryChange')}</option>
-                  <option value="auto">${t('create.planAuto')}</option>
+                  ${OPTION_VALUES.planReviewMode.map(
+                    (v) => html`<option value=${v}>${t(planReviewLabelKey(v))}</option>`,
+                  )}
                 </select>
               </label>
             </div>

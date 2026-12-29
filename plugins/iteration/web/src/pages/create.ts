@@ -1,4 +1,12 @@
 import { isZhLocale, withLocale } from '../core/i18n.js';
+import {
+  acceptanceLabelKey,
+  normalizeAcceptanceMode,
+  OPTION_VALUES,
+  planReviewLabelKey,
+  verificationLabelKey,
+  workspaceModeLabelKey,
+} from '../core/options.js';
 import { registerListAction, registerPage } from '../core/registry.js';
 import type { PageContext, PageHandle } from '../core/types.js';
 import {
@@ -221,6 +229,7 @@ export function loadDraft(storage: StorageLike | null = getBrowserStorage()): {
     const merged: CreateDraft = {
       ...base,
       ...parsed,
+      acceptanceMode: normalizeAcceptanceMode(parsed.acceptanceMode),
       roles: {
         worker: Array.isArray(parsed.roles?.worker) ? parsed.roles.worker.filter((x) => Boolean(x?.agentId)) : [],
         reviewer: Array.isArray(parsed.roles?.reviewer) ? parsed.roles.reviewer.filter((x) => Boolean(x?.agentId)) : [],
@@ -348,42 +357,6 @@ function roleLabelKey(role: string): string {
       return 'create.roleManager';
     default:
       return role;
-  }
-}
-
-function workspaceModeLabelKey(mode: string): string {
-  switch (mode) {
-    case 'shared':
-      return 'create.wsShared';
-    case 'isolated':
-      return 'create.wsIsolated';
-    case 'worktree':
-    default:
-      return 'create.wsWorktree';
-  }
-}
-
-function verificationLabelKey(mode: string): string {
-  switch (mode) {
-    case 'on_demand':
-      return 'create.verifyOnDemand';
-    case 'none':
-      return 'create.verifyNone';
-    case 'all':
-    default:
-      return 'create.verifyAll';
-  }
-}
-
-function acceptanceLabelKey(mode: string): string {
-  switch (mode) {
-    case 'all':
-      return 'create.acceptAll';
-    case 'auto':
-      return 'create.acceptAuto';
-    case 'on_demand':
-    default:
-      return 'create.acceptOnDemand';
   }
 }
 
@@ -1101,9 +1074,9 @@ registerPage({
                       persistAndSchedulePreview(true);
                     }}
                   >
-                    <option value="all">${t('create.verifyAll')}</option>
-                    <option value="on_demand">${t('create.verifyOnDemand')}</option>
-                    <option value="none">${t('create.verifyNone')}</option>
+                    ${OPTION_VALUES.verificationMode.map(
+                      (v) => html`<option value=${v}>${t(verificationLabelKey(v))}</option>`,
+                    )}
                   </select>
                 </label>
 
@@ -1118,9 +1091,9 @@ registerPage({
                       persistAndSchedulePreview(true);
                     }}
                   >
-                    <option value="on_demand">${t('create.acceptOnDemand')}</option>
-                    <option value="all">${t('create.acceptAll')}</option>
-                    <option value="auto">${t('create.acceptAuto')}</option>
+                    ${OPTION_VALUES.acceptanceMode.map(
+                      (v) => html`<option value=${v}>${t(acceptanceLabelKey(v))}</option>`,
+                    )}
                   </select>
                 </label>
               </div>
@@ -1139,9 +1112,9 @@ registerPage({
                         persistAndSchedulePreview(true);
                       }}
                     >
-                      <option value="worktree">${t('create.wsWorktree')}</option>
-                      <option value="shared">${t('create.wsShared')}</option>
-                      <option value="isolated">${t('create.wsIsolated')}</option>
+                      ${OPTION_VALUES.workspaceMode.map(
+                        (v) => html`<option value=${v}>${t(workspaceModeLabelKey(v))}</option>`,
+                      )}
                     </select>
                   </label>
 
@@ -1156,9 +1129,9 @@ registerPage({
                         persistAndSchedulePreview(true);
                       }}
                     >
-                      <option value="first_review">${t('create.planFirstReview')}</option>
-                      <option value="every_change">${t('create.planEveryChange')}</option>
-                      <option value="auto">${t('create.planAuto')}</option>
+                      ${OPTION_VALUES.planReviewMode.map(
+                        (v) => html`<option value=${v}>${t(planReviewLabelKey(v))}</option>`,
+                      )}
                     </select>
                   </label>
 

@@ -1,5 +1,12 @@
 import type { FleetherdUI, UiTemplate } from 'fleetherd-webview-sdk';
 import { isZhLocale } from './i18n.js';
+import {
+  afterStopLabelKey,
+  OPTION_VALUES,
+  scheduleKindLabelKey,
+  scheduleModeLabelKey,
+  scheduleOverlapLabelKey,
+} from './options.js';
 
 export interface SourcesDraft {
   manual: boolean;
@@ -549,8 +556,9 @@ export function renderD2aTemplatePanels(opts: {
                                     cb.onMutate(true);
                                   }}
                                 >
-                                  <option value="enqueue_task">${t('d2a.scheduleModeEnqueue')}</option>
-                                  <option value="wake_iteration">${t('d2a.scheduleModeWake')}</option>
+                                  ${OPTION_VALUES.scheduleMode.map(
+                                    (v) => html`<option value=${v}>${t(scheduleModeLabelKey(v))}</option>`,
+                                  )}
                                 </select>
                               </label>
                               <label class="iter-field">
@@ -564,8 +572,9 @@ export function renderD2aTemplatePanels(opts: {
                                     cb.onPreviewSchedule(idx);
                                   }}
                                 >
-                                  <option value="cron">${t('d2a.scheduleKindCron')}</option>
-                                  <option value="at">${t('d2a.scheduleKindAt')}</option>
+                                  ${OPTION_VALUES.scheduleKind.map(
+                                    (v) => html`<option value=${v}>${t(scheduleKindLabelKey(v))}</option>`,
+                                  )}
                                 </select>
                               </label>
                               ${rule.exprKind === 'cron'
@@ -629,8 +638,9 @@ export function renderD2aTemplatePanels(opts: {
                                           cb.onMutate(false);
                                         }}
                                       >
-                                        <option value="skip">${t('d2a.scheduleOverlapSkip')}</option>
-                                        <option value="coalesce">${t('d2a.scheduleOverlapCoalesce')}</option>
+                                        ${OPTION_VALUES.scheduleOverlap.map(
+                                          (v) => html`<option value=${v}>${t(scheduleOverlapLabelKey(v))}</option>`,
+                                        )}
                                       </select>
                                     </label>
                                   `
@@ -821,9 +831,9 @@ export function renderD2aComposableGroups(opts: {
                 onMutate(true);
               }}
             >
-              <option value="reject">${t('d2a.afterStopReject')}</option>
-              <option value="queue_pending">${t('d2a.afterStopQueue')}</option>
-              <option value="reopen">${t('d2a.afterStopReopen')}</option>
+              ${OPTION_VALUES.afterStopPolicy.map(
+                (v) => html`<option value=${v}>${t(afterStopLabelKey(v))}</option>`,
+              )}
             </select>
           </label>
         </div>
