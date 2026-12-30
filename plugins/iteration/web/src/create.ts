@@ -102,7 +102,6 @@ interface AgentOption {
 interface Meta {
   readonly agents: readonly AgentOption[];
   readonly defaults: Readonly<Record<string, unknown>>;
-  readonly roots?: readonly { host: string; path: string }[];
 }
 
 interface Grant {
@@ -268,8 +267,8 @@ export function mount(ctx: Ctx, host: HTMLElement): { refresh(): Promise<void> }
     return ui.renderFieldRow({ label, control, ...(hint ? { hint } : {}) });
   }
 
-  function text(k: 'title' | 'root' | 'targetBranch', ph = '', list?: string): unknown {
-    return ui.html`<input type="text" class="fh-input" .value=${form![k]} placeholder=${ph} list=${list ?? ui.nothing} @input=${(ev: Event) => {
+  function text(k: 'title' | 'root' | 'targetBranch', ph = ''): unknown {
+    return ui.html`<input type="text" class="fh-input" .value=${form![k]} placeholder=${ph} @input=${(ev: Event) => {
       form![k] = (ev.target as HTMLInputElement).value;
       touch();
     }}>`;
@@ -356,7 +355,6 @@ export function mount(ctx: Ctx, host: HTMLElement): { refresh(): Promise<void> }
     const f = form;
     const hosts = [...new Set([f.host, ...meta.agents.map((a) => a.host)])];
     const here = meta.agents.filter((a) => a.host === f.host);
-    const roots = (meta.roots ?? []).filter((r) => r.host === f.host);
     const stale = !!preview && previewed !== JSON.stringify(body(f));
     const canStart = !!preview?.ok && !!preview.previewId && !stale && !busy;
     ui.render(
@@ -371,7 +369,7 @@ export function mount(ctx: Ctx, host: HTMLElement): { refresh(): Promise<void> }
         <section class="itp-form">
           <h3>${t('c.place')}</h3>
           ${field(t('c.host'), ui.renderSelect({ value: f.host, options: hosts.map((h) => ({ value: h, label: h })), onChange: (v) => set('host', v) }))}
-          ${field(t('c.root'), ui.html`${text('root', t('c.rootPh'), roots.length ? 'itp-roots' : undefined)}${roots.length ? ui.html`<datalist id="itp-roots">${roots.map((r) => ui.html`<option value=${r.path}></option>`)}</datalist>` : ui.nothing}`)}
+          ${field(t('c.root'), text('root', t('c.rootPh')))}
           ${field(t('c.branch'), text('targetBranch', 'main'))}
           <div class="itp-muted">${t('c.worktree')}</div>
         </section>

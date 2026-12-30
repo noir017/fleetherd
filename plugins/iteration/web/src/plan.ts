@@ -56,7 +56,7 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
       chosen.clear();
       env.reload();
     } catch (err) {
-      ui.showToast(api.has('ui.iteration.tasks.approve') ? failure(err).message : t('notYet'), { tone: 'err' });
+      ui.showToast(failure(err).message, { tone: 'err' });
     }
   }
 
@@ -67,30 +67,29 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
     for (const id of [...chosen]) if (!pending.some((r) => r.id === id)) chosen.delete(id);
     const deps = tasks.filter((r) => (r.needs ?? []).length);
     const cfg = settings?.config;
-    const canApprove = api.has('ui.iteration.tasks.approve');
     ui.render(
       ui.html`<section class="itp-sect">
           <h3 class="itp-group-title">${t('p.goal')}</h3>
           ${cfg?.direction || cfg?.method
             ? ui.html`${cfg.direction ? ui.html`<div class="itp-sub">${t('p.direction')}</div><div class="itp-pre-wrap">${cfg.direction}</div>` : ui.nothing}
                 ${cfg.method ? ui.html`<div class="itp-sub">${t('p.method')}</div><div class="itp-pre-wrap">${cfg.method}</div>` : ui.nothing}`
-            : ui.html`<div class="itp-muted">${settings ? t('p.noGoal') : api.has('ui.iteration.settings.get') ? t('loading') : t('notYet')}</div>`}
+            : ui.html`<div class="itp-muted">${settings ? t('p.noGoal') : t('loading')}</div>`}
         </section>
         <section class="itp-sect">
           <h3 class="itp-group-title">${t('p.pending')}<span class=${`itp-count${pending.length ? ' is-attn' : ''}`}>${pending.length}</span></h3>
           ${pending.length
             ? ui.html`${pending.map(
                 (r) => ui.html`<label class="itp-plan-row">
-                  ${canApprove ? ui.html`<input type="checkbox" .checked=${chosen.has(r.id)} @change=${(ev: Event) => {
+                  <input type="checkbox" .checked=${chosen.has(r.id)} @change=${(ev: Event) => {
                     if ((ev.target as HTMLInputElement).checked) chosen.add(r.id);
                     else chosen.delete(r.id);
                     draw();
-                  }}>` : ui.nothing}
+                  }}>
                   <span class="itp-id">${r.id}</span><span>${r.title}</span>
                   ${r.source ? ui.html`<span class="itp-muted">${t('p.from', { who: r.source.agent ?? r.source.kind })}</span>` : ui.nothing}
                 </label>`,
               )}
-              ${canApprove ? ui.html`<div class="itp-acts"><button type="button" class="fh-btn fh-btn--primary" ?disabled=${!chosen.size} @click=${() => void approve(pending.filter((r) => chosen.has(r.id)))}>${t('p.approve')}</button></div>` : ui.nothing}`
+              <div class="itp-acts"><button type="button" class="fh-btn fh-btn--primary" ?disabled=${!chosen.size} @click=${() => void approve(pending.filter((r) => chosen.has(r.id)))}>${t('p.approve')}</button></div>`
             : ui.html`<div class="itp-muted">${t('p.noPending')}</div>`}
         </section>
         <section class="itp-sect">
@@ -107,7 +106,7 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
 
   async function loadSettings(): Promise<void> {
     try {
-      settings = await api.optional<Settings>('ui.iteration.settings.get', { iteration: env.iteration });
+      settings = await api.call<Settings>('ui.iteration.settings.get', { iteration: env.iteration });
     } catch {
       settings = undefined;
     }

@@ -21,6 +21,7 @@ export interface Summary {
   readonly reason?: string;
   readonly host: string;
   readonly root: string;
+  readonly workspace?: string;
   readonly targetBranch?: string;
   readonly tag?: string;
   readonly baselineOid?: string;
@@ -35,7 +36,6 @@ export interface Summary {
   readonly current?: { readonly task: string; readonly title: string; readonly agent?: string };
   readonly landing?: { readonly pending: number; readonly branch: string; readonly reason?: string; readonly detail?: string };
   readonly mainTopicId?: string;
-  readonly waitUntil?: number;
   readonly actions?: readonly string[];
 }
 
@@ -92,7 +92,6 @@ export interface TaskRow {
   readonly reply?: { readonly status: string; readonly chars?: number };
   readonly source?: ActorRef;
   readonly actions?: readonly string[];
-  readonly waitUntil?: number;
   readonly reworks?: number;
   readonly position?: number;
   readonly verify?: string;
@@ -193,57 +192,28 @@ export interface HistoryItem {
 
 export interface Failure {
   readonly message: string;
-  readonly rpcCode?: number;
   readonly reason?: string;
 }
-
-const METHOD_NOT_FOUND = -32601;
 
 /** A failed call as the page shows it: the plugin's sentence, and whether the version moved under the person. */
 export function failure(err: unknown): Failure {
   if (err && typeof err === 'object') {
-    const e = err as { message?: unknown; rpcCode?: unknown; data?: unknown };
+    const e = err as { message?: unknown; data?: unknown };
     const data = e.data && typeof e.data === 'object' ? (e.data as { reason?: unknown }) : undefined;
     return {
       message: typeof e.message === 'string' ? e.message : String(err),
-      ...(typeof e.rpcCode === 'number' ? { rpcCode: e.rpcCode } : {}),
       ...(typeof data?.reason === 'string' ? { reason: data.reason } : {}),
     };
   }
   return { message: String(err) };
 }
 
-/**
- * The plugin's page methods. A method the plugin does not have yet answers -32601 once; the page remembers that
- * and hides what needs it, so a page newer than its plugin degrades instead of failing on every click.
- */
+/** The plugin's page methods. The page ships inside the plugin, so every method it calls is there. */
 export class Api {
-  readonly missing = new Set<string>();
-
   constructor(private readonly client: WebviewClient) {}
 
-  has(method: string): boolean {
-    return !this.missing.has(method);
-  }
-
-  async call<R>(method: string, params?: unknown): Promise<R> {
-    try {
-      return (await this.client.call(method, params)) as R;
-    } catch (err) {
-      if (failure(err).rpcCode === METHOD_NOT_FOUND) this.missing.add(method);
-      throw err;
-    }
-  }
-
-  /** Like `call`, but a method the plugin lacks gives `undefined`. */
-  async optional<R>(method: string, params?: unknown): Promise<R | undefined> {
-    if (this.missing.has(method)) return undefined;
-    try {
-      return await this.call<R>(method, params);
-    } catch (err) {
-      if (this.missing.has(method)) return undefined;
-      throw err;
-    }
+  call<R>(method: string, params?: unknown): Promise<R> {
+    return this.client.call(method, params) as Promise<R>;
   }
 
   list(): Promise<{ iterations: Summary[] }> {
@@ -258,8 +228,8 @@ export class Api {
     return this.call('ui.iteration.task', { iteration, task, body });
   }
 
-  decisions(iteration?: string): Promise<{ items: Decision[]; seq?: number } | undefined> {
-    return this.optional('ui.decisions.list', iteration ? { iteration } : {});
+  decisions(iteration?: string): Promise<{ items: Decision[]; seq?: number }> {
+    return this.call('ui.decisions.list', iteration ? { iteration } : {});
   }
 }
 

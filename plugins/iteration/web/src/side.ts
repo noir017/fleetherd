@@ -1,5 +1,6 @@
 import type { UiListItem, UiStatusTone } from 'fleetherd-webview-sdk';
 import { failure, type Summary } from './api.js';
+import { control, controlMenu, controlsOf } from './control.js';
 import { div, ic, type Ctx } from './dom.js';
 import { memo } from './memo.js';
 import { needsCount } from './model.js';
@@ -25,7 +26,17 @@ export function mountList(ctx: Ctx, host: HTMLElement): { refresh(): Promise<voi
     ariaLabel: t('iterations'),
     empty: { icon: 'iterate', title: t('none'), description: t('noneHint'), action: { label: t('new'), onClick: () => ctx.openCreate() } },
     className: 'itp-side-list',
+    menuIcon: 'more',
     onActivate: (item) => open(item),
+    onItemMenu: (item, anchor) => {
+      const s = item.data;
+      if (!s) return;
+      const m = ui.createMenu({ align: 'end', onClose: () => m.dispose() });
+      m.open(anchor, controlMenu(t, s), (id) => {
+        const c = controlsOf(s).find((x) => x === id);
+        if (c) void control(ctx, s, c).then((res) => res && refresh());
+      });
+    },
   });
   root.append(top, notice, list.el);
   host.replaceChildren(root);
@@ -45,6 +56,8 @@ export function mountList(ctx: Ctx, host: HTMLElement): { refresh(): Promise<voi
       leading: ui.renderStatusDot({ status: tone(s), pulsing: s.state === 'running' && s.counts.working > 0 }),
       meta: ui.html`<span class="itp-side-meta">${t(`state.${s.state}`)} · ${t('doneOf', { done: s.counts.done, total: s.counts.total })}</span>${now}`,
       trailing: n > 0 ? ui.renderBadge({ count: n, tone: 'warn', title: t('needsN', { n }) }) : undefined,
+      hasMenu: controlMenu(t, s).length > 0,
+      menuTitle: t('more'),
       data: s,
     };
   }

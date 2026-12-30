@@ -1,8 +1,8 @@
-import type { UiMenuEntry } from 'fleetherd-webview-sdk';
-import { failure, requestId, type Board, type Changed, type Summary } from './api.js';
+import { failure, type Board, type Changed, type Summary } from './api.js';
+import { control, CONTROL_ICON, controlsOf, type Control } from './control.js';
 import { div, ic, type Ctx } from './dom.js';
 import { memo } from './memo.js';
-import { clock, needsCount, short } from './model.js';
+import { needsCount, short } from './model.js';
 import { TasksTab } from './tasks.js';
 
 export const TABS = ['tasks', 'plan', 'records', 'settings'] as const;
@@ -174,36 +174,22 @@ export class IterationPage {
     );
   }
 
-  private async control(action: string): Promise<void> {
-    const { ui, t, api } = this.ctx;
-    if (action === 'terminate' && !(await ui.openConfirmDialog({ title: t('terminate'), body: t('terminateAsk'), confirmLabel: t('terminate'), danger: true }))) return;
-    const method = action === 'pause_now' ? 'ui.iteration.pause' : `ui.iteration.${action}`;
-    try {
-      const res = await api.call<Changed>(method, { iteration: this.id, requestId: requestId(), ...(action === 'pause_now' ? { now: true } : {}) });
-      this.applied(res);
-    } catch (err) {
-      ui.showToast(api.has(method) ? failure(err).message : t('notYet'), { tone: 'err' });
-    }
+  private async control(action: Control): Promise<void> {
+    const s = this.board?.iteration;
+    if (!s) return;
+    const res = await control(this.ctx, s, action);
+    if (res) this.applied(res);
   }
 
   private drawHead(): void {
-    const { ui, t, locale } = this.ctx;
+    const { ui, t } = this.ctx;
     const s = this.board?.iteration;
     if (!s) return;
-    const acts = s.actions ?? [];
-    const menu: UiMenuEntry[] = [];
-    if (acts.includes('pause_now')) menu.push({ id: 'pause_now', label: t('pauseNow'), icon: 'pauseAll' });
-    if (acts.includes('terminate')) menu.push({ id: 'terminate', label: t('terminate'), icon: 'stop', danger: true });
-    const openMenu = (ev: MouseEvent): void => {
-      const m = ui.createMenu({ align: 'end', onClose: () => m.dispose() });
-      m.open(ev.currentTarget as HTMLElement, menu, (id) => void this.control(id));
-    };
     const place = `${s.host && s.host !== 'local' ? `${s.host}:` : ''}${s.root}`;
-    const wait = s.waitUntil ? ` · ${t('until', { time: clock(s.waitUntil, locale) })}` : '';
     ui.render(
       ui.html`<header class="itp-head">
         <div class="itp-head-main">
-          <div class="itp-head-title"><h2>${s.title || s.id}</h2>${ui.renderTag({ label: t(`state.${s.state}`) + wait, tone: stateTone(s) })}</div>
+          <div class="itp-head-title"><h2>${s.title || s.id}</h2>${ui.renderTag({ label: t(`state.${s.state}`), tone: stateTone(s) })}</div>
           <div class="itp-head-sub" title=${place}>
             <span>${place}</span>${s.targetBranch ? ui.html`<span>${ic(ui, 'git')}${s.targetBranch}</span>` : ui.nothing}
             ${s.tag ? ui.html`<span title=${s.baselineOid ?? ''}>${ic(ui, 'tag')}${s.tag}${s.baselineOid ? ` @ ${short(s.baselineOid)}` : ''}</span>` : ui.nothing}
@@ -212,12 +198,10 @@ export class IterationPage {
         </div>
         <div class="itp-head-acts">
           ${s.mainTopicId ? ui.html`<button type="button" class="fh-btn fh-btn--secondary" @click=${() => this.ctx.client.openTopic(s.mainTopicId!)}>${ic(ui, 'chat')}<span>${t('mainTopic')}</span></button>` : ui.nothing}
-          ${acts.includes('pause')
-            ? ui.html`<button type="button" class="fh-btn fh-btn--secondary" @click=${() => void this.control('pause')}>${ic(ui, 'pause')}<span>${t('pause')}</span></button>`
-            : acts.includes('resume')
-              ? ui.html`<button type="button" class="fh-btn fh-btn--primary" @click=${() => void this.control('resume')}>${ic(ui, 'play')}<span>${t('resume')}</span></button>`
-              : ui.nothing}
-          ${menu.length ? ui.html`<button type="button" class="itp-icbtn" title=${t('more')} aria-label=${t('more')} aria-haspopup="menu" @click=${openMenu}>${ic(ui, 'more')}</button>` : ui.nothing}
+          ${controlsOf(s).map(
+            (c) => ui.html`<button type="button" class=${`fh-btn ${c === 'resume' ? 'fh-btn--primary' : c === 'terminate' ? 'fh-btn--ghost itp-danger' : 'fh-btn--secondary'}`} title=${t(`${c}Hint`)}
+              @click=${() => void this.control(c)}>${ic(ui, CONTROL_ICON[c])}<span>${t(c)}</span></button>`,
+          )}
         </div>
       </header>`,
       this.head,

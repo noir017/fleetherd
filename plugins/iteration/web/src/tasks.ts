@@ -69,10 +69,6 @@ export class TasksTab implements RowHost {
     return this.index;
   }
 
-  order(): readonly string[] {
-    return (this.board?.tasks ?? []).filter((r) => r.phase === 'work' && !r.runState).map((r) => r.id);
-  }
-
   redraw(_iteration: string, task: string): void {
     if (!task) {
       this.drawBatch();
@@ -137,7 +133,7 @@ export class TasksTab implements RowHost {
     );
     ui.render(
       tasks.length === 0
-        ? ui.renderEmptyState({ icon: 'goal', title: t('emptyTasks'), description: t('emptyTasksHint'), action: this.addable() ? { label: t('addTask'), onClick: () => this.openAdd() } : undefined })
+        ? ui.renderEmptyState({ icon: 'goal', title: t('emptyTasks'), description: t('emptyTasksHint'), action: { label: t('addTask'), onClick: () => this.openAdd() } })
         : shown.length === 0
           ? ui.html`<div class="itp-muted itp-pad">${t('noMatch')}</div>`
           : ui.nothing,
@@ -160,10 +156,6 @@ export class TasksTab implements RowHost {
       );
       place(sec.list, folded ? [] : rows.map((r) => this.drawRow(r)));
     }
-  }
-
-  private addable(): boolean {
-    return this.ctx.api.has('ui.iteration.tasks.add');
   }
 
   private openAdd(): void {
@@ -198,7 +190,7 @@ export class TasksTab implements RowHost {
               s.q = (ev.target as HTMLInputElement).value;
               this.draw();
             }}></label>
-          ${this.addable() && !s.adding ? ui.html`<button type="button" class="fh-btn fh-btn--secondary" @click=${() => this.openAdd()}>${ic(ui, 'plus')}<span>${t('addTask')}</span></button>` : ui.nothing}
+          ${!s.adding ? ui.html`<button type="button" class="fh-btn fh-btn--secondary" @click=${() => this.openAdd()}>${ic(ui, 'plus')}<span>${t('addTask')}</span></button>` : ui.nothing}
         </div>
         ${s.adding
           ? ui.html`<div class="itp-add">

@@ -3,7 +3,6 @@ import { renderIterationDecision, renderRow, RowState, type RowHost } from './ca
 import { div, ic, Keyed, place, type Ctx } from './dom.js';
 import { extend } from './i18n.js';
 import { memo } from './memo.js';
-import { needsCount, needsPerson } from './model.js';
 
 extend({
   zh: { 'd.title': '等我定', 'd.none': '没有等你定的事', 'd.noneHint': '有任务要你收下、退回或处理例外时会列在这里。', 'd.open': '打开迭代' },
@@ -13,8 +12,6 @@ extend({
 /** Ticks, drafts and open rows here outlive the view, like the task list's. */
 const state = new RowState();
 let kept: Decision[] | undefined;
-/** A plugin without `ui.decisions.list` is read board by board, at most this many. */
-const FALLBACK_BOARDS = 8;
 
 export function mount(ctx: Ctx, host: HTMLElement): { refresh(): Promise<void>; pushed(ids: readonly string[]): void } {
   const { ui, t, api } = ctx;
@@ -91,21 +88,9 @@ export function mount(ctx: Ctx, host: HTMLElement): { refresh(): Promise<void>; 
     );
   }
 
-  async function fallback(): Promise<Decision[]> {
-    const { iterations } = await api.list();
-    memo.list = iterations;
-    const busy = iterations.filter((s) => needsCount(s) > 0).slice(0, FALLBACK_BOARDS);
-    const boards = await Promise.all(busy.map((s) => api.board(s.id)));
-    return boards.flatMap((b) => {
-      memo.boards.set(b.iteration.id, b);
-      return b.tasks.filter(needsPerson).map((row) => ({ id: `${b.iteration.id}/${row.id}`, iteration: b.iteration.id, iterationTitle: b.iteration.title, kind: row.waitReason ?? 'plan', row }));
-    });
-  }
-
   async function refresh(): Promise<void> {
     try {
-      const res = await api.decisions();
-      items = res ? res.items : await fallback();
+      items = (await api.decisions()).items;
       kept = items;
       error = '';
     } catch (err) {
