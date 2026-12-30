@@ -319,11 +319,6 @@ func (m *Manager) startAttemptLocked(
 			}
 			inputs = staged
 		}
-		for _, ex := range inputs.Excluded {
-			if ex.Status == domain.TaskSkipped || ex.Status == domain.TaskCancelled {
-				inputs.Warnings = append(inputs.Warnings, fmt.Sprintf("%s (%s), which this task was to build on, was dropped from the plan: there is no result of it. Do this task without it.", ex.TaskID, ex.Title))
-			}
-		}
 		prereqBlock = handoff.FormatPromptInputs(inputs)
 	}
 

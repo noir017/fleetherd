@@ -519,33 +519,27 @@ func TestATaskWhoseReviewWasEndedIsReviewedWhenItIsOpenedAgain(t *testing.T) {
 	}
 }
 
-// T1 is dropped: T2 does not wait for it, but for what T1 had waited for, and is told that there is nothing from T1.
-func TestWhatBuildsOnADroppedTaskIsDoneWithoutIt(t *testing.T) {
+// T1 is skipped: that does not satisfy T2, which waits for it until the person has it done after all.
+func TestWhatBuildsOnASkippedTaskWaitsForIt(t *testing.T) {
 	l := startLife(t, 1, domain.VerifyNone, 2, false, "T0: a\nT1: b -> T0\nT2: c -> T1")
 	defer l.end()
 	first := l.until("w")
 	if err := l.view("ui.iteration.task.skip", map[string]any{"iterationId": "it", "taskId": "T1"}); err != nil {
 		t.Fatal(err)
 	}
-	l.quietly(10 * time.Minute)
-	if r := l.running(); len(r) != 1 || r[0] != first {
-		l.fail("%d at work before T0 is done", len(r))
-	}
 	l.finish(first, true)
+	l.quietly(20 * time.Minute)
+	if n := len(l.running()); n != 0 || l.status() != domain.IterationRunning {
+		l.fail("%d at work, the iteration is %s", n, l.status())
+	}
+	if err := l.view("ui.iteration.task.reopen", map[string]any{"iterationId": "it", "taskId": "T1"}); err != nil {
+		t.Fatal(err)
+	}
 	l.quietly(30 * time.Second)
-	r := l.running()
-	if len(r) != 1 || !strings.Contains(r[0].sum.Key, "T2") {
-		l.fail("%d at work, want T2 alone", len(r))
+	if r := l.running(); len(r) != 1 || !strings.Contains(r[0].sum.Key, "T1") {
+		l.fail("%d at work, want T1 alone", len(r))
 	}
-	if !strings.Contains(r[0].text, "T1") || !strings.Contains(r[0].text, "no result of it") {
-		l.fail("it is told %s", r[0].text)
-	}
-	l.wantNobodyAsked()
-	l.finish(r[0], true)
-	l.quietly(30 * time.Second)
-	if l.status() != domain.IterationCompleted {
-		l.fail("the iteration is %s: %v", l.status(), l.states())
-	}
+	l.wantDone()
 }
 
 // Everything is paused from the main topic, for as long as the person likes. That it is over may never be told.

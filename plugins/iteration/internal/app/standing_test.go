@@ -773,7 +773,7 @@ func (l *life) answers(t domain.Task, rows []store.PendingDecisionRow) string {
 	return ""
 }
 
-// before returns a task that is still to be done before this one, through those that were dropped.
+// before returns a task that is still to be done before this one, or that was skipped and holds it up.
 func (l *life) before(taskID string) string {
 	ctx, st := context.Background(), l.store()
 	edges, _ := st.ListEdges(ctx, "it")
@@ -785,13 +785,8 @@ func (l *life) before(taskID string) string {
 		if err != nil {
 			l.t.Fatal(err)
 		}
-		if !over(d) {
+		if d.Status != domain.TaskAccepted || d.NeedsRecheck {
 			return d.ID
-		}
-		if d.Status != domain.TaskAccepted {
-			if id := l.before(d.ID); id != "" {
-				return id
-			}
 		}
 	}
 	return ""

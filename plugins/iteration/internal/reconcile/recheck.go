@@ -31,13 +31,7 @@ func (c *Coordinator) recheckDue(ctx context.Context, task domain.Task) (bool, e
 		return false, err
 	}
 	for _, d := range deps {
-		switch d.Status {
-		case domain.TaskAccepted:
-			if d.NeedsRecheck {
-				return false, nil
-			}
-		case domain.TaskSkipped, domain.TaskCancelled:
-		default:
+		if d.Status != domain.TaskAccepted || d.NeedsRecheck {
 			return false, nil
 		}
 	}
