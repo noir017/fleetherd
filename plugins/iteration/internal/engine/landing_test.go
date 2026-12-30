@@ -211,6 +211,10 @@ func TestDownstreamIsGivenWhatItsPrerequisitesSaid(t *testing.T) {
 	}
 	tasks := []TaskInput{{Title: "survey", Ref: "s"}, {Title: "act on it", Needs: []string{"s"}}}
 	it := r.begin(plainSettings, tasks...)
+	r.waitTask(it.ID, "t1", func(t store.Task) bool { return t.WaitReason == WaitNeedsDecision })
+	if _, err := r.eng.Accept(context.Background(), Actor{Kind: ActorHuman, ID: "owner"}, DecideInput{Iteration: it.ID, Task: "t1", OutputRev: 1}); err != nil {
+		t.Fatal(err)
+	}
 	r.waitState(it.ID, store.StateCompleted, 20*time.Second)
 	var second prompt
 	for _, p := range r.gw.sent() {

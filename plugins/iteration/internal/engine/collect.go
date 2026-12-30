@@ -16,6 +16,8 @@ const (
 	GapNothingDelivered = "nothing_delivered"
 	GapReplyUnavailable = "reply_unavailable"
 	GapReplyTruncated   = "reply_truncated"
+	// GapNoCommits: a git task nobody reviews left a reply and no commit. Only a person takes it in or sends it back.
+	GapNoCommits = "no_commits"
 )
 
 const listCap = 200
@@ -42,6 +44,15 @@ func (e *Engine) collect(ctx context.Context, it store.Iteration, run store.Run)
 		return err
 	}
 	m := manifest(facts, g, reply)
+	if g != nil && g.Commits == 0 && strings.TrimSpace(reply) != "" {
+		t, err := e.st.Task(ctx, it.ID, run.Task)
+		if err != nil {
+			return err
+		}
+		if !needsReview(it.Config, t) {
+			m.Gaps = append(m.Gaps, GapNoCommits)
+		}
+	}
 	return e.update(ctx, run.ID, store.RunCollecting, func(tx *store.Tx, r *store.Run) error {
 		r.State, r.EndedAt = store.RunCollected, tx.Now()
 		_, err := e.newOutput(ctx, tx, it, run.Task, run.ID, run.Input.SpecRev, m, reply)
@@ -120,6 +131,29 @@ func (e *Engine) collectReview(ctx context.Context, it store.Iteration, run stor
 			Detail: mustJSON(map[string]any{"run": run.ID, "rev": t.OutputRev})})
 		return err
 	})
+}
+
+// gapsCleared says a version's gaps were weighed by a passing verdict: anyone's, but a person's when the task is not
+// reviewed and there is no commit to it.
+func gapsCleared(c store.Config, t store.Task, o store.Output) bool {
+	if o.Review == nil || o.Review.Decision != verdictPass {
+		return false
+	}
+	return o.Review.By.Kind == string(ActorHuman) || !personOnly(c, t, o)
+}
+
+// personOnly: a version with no commit, of a task nobody reviews, is the person's alone to decide on; an agent's
+// verdict on it is recorded and moves nothing.
+func personOnly(c store.Config, t store.Task, o store.Output) bool {
+	if needsReview(c, t) {
+		return false
+	}
+	for _, g := range o.Manifest.Gaps {
+		if g == GapNoCommits {
+			return true
+		}
+	}
+	return false
 }
 
 // needsReview: the choice made for the task, else the iteration's setting; with "pick", a task nobody chose for
@@ -240,9 +274,8 @@ func (e *Engine) accept(ctx context.Context, it store.Iteration, t store.Task) e
 		if err != nil || fresh.Revision != t.Revision {
 			return err
 		}
-		passed := out.Review != nil && out.Review.Decision == verdictPass
 		switch {
-		case len(out.Manifest.Gaps) > 0 && !passed:
+		case len(out.Manifest.Gaps) > 0 && !gapsCleared(it.Config, fresh, out):
 			return tx.UpdateTask(ctx, it.ID, t.ID, store.TaskUpdate{Wait: str(WaitNeedsDecision), Detail: str(strings.Join(out.Manifest.Gaps, ","))})
 		case t.Spec.SelfAccept || it.Config.Acceptance == "all" || (it.Config.Acceptance == "pick" && out.Review != nil && out.Review.AskPerson):
 			return tx.UpdateTask(ctx, it.ID, t.ID, store.TaskUpdate{Wait: str(WaitHumanAccept)})

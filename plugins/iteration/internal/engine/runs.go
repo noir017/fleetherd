@@ -574,6 +574,9 @@ func (e *Engine) message(ctx context.Context, it store.Iteration, run store.Run)
 	if n < len(text) {
 		note += fmt.Sprintf(" Only its first %d of %d bytes fit in the file.", n, len(text))
 	}
+	if s := placeLine(it, run); s != "" {
+		note += "\n\n" + s
+	}
 	return note, nil
 }
 
