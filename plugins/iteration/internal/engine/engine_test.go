@@ -178,7 +178,7 @@ func TestPlainRepliesFinishTheList(t *testing.T) {
 	r := newRig(t)
 	before := r.personsWork()
 	p := r.plan("k1", "first task", "second task", "third task")
-	it, err := r.eng.Begin(context.Background(), p, "approval-token-0123456789")
+	it, err := r.eng.Begin(context.Background(), p, Approval{ViewToken: "approval-token-0123456789"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,13 +238,13 @@ func TestPlainRepliesFinishTheList(t *testing.T) {
 func TestStartingTwiceMakesOneIteration(t *testing.T) {
 	r := newRig(t)
 	p := r.plan("same-key", "only task")
-	first, err := r.eng.Begin(context.Background(), p, "approval-token-0123456789")
+	first, err := r.eng.Begin(context.Background(), p, Approval{ViewToken: "approval-token-0123456789"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	again := p
 	again.ID = NewID()
-	second, err := r.eng.Begin(context.Background(), again, "approval-token-9876543210")
+	second, err := r.eng.Begin(context.Background(), again, Approval{ViewToken: "approval-token-9876543210"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -279,7 +279,7 @@ func TestRestartsDoNotRepeatWork(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t)
 			c.setup(r)
-			it, err := r.eng.Begin(context.Background(), r.plan("k", "one", "two", "three"), "approval-token-0123456789")
+			it, err := r.eng.Begin(context.Background(), r.plan("k", "one", "two", "three"), Approval{ViewToken: "approval-token-0123456789"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -316,7 +316,7 @@ func TestAHalfMadeWorktreeIsMadeAgain(t *testing.T) {
 	p := r.plan("k", "only task")
 	rel := worktreeRel(p.ID, "t1")
 	gitOut(t, r.root, "worktree", "add", "--no-checkout", "-b", BranchPrefix(p.ID)+"t1", rel, p.Baseline)
-	it, err := r.eng.Begin(context.Background(), p, "approval-token-0123456789")
+	it, err := r.eng.Begin(context.Background(), p, Approval{ViewToken: "approval-token-0123456789"})
 	if err != nil {
 		t.Fatal(err)
 	}

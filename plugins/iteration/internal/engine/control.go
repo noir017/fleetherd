@@ -24,6 +24,9 @@ type IterationChanged struct {
 
 // steer runs fn on one iteration in one transaction, once per request id, after checking the caller may.
 func (e *Engine) steer(ctx context.Context, a Actor, op Op, in IterationInput, fn func(tx *store.Tx, it store.Iteration) error) (IterationChanged, error) {
+	if err := e.bindIteration(ctx, a, &in.Iteration); err != nil {
+		return IterationChanged{}, err
+	}
 	if in.Iteration == "" {
 		return IterationChanged{}, refuse(RefusedInvalid, say("need_iteration"), "say which iteration")
 	}

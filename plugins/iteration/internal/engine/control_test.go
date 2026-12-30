@@ -25,7 +25,7 @@ func (r *rig) tasksIn(iid string) map[string]int {
 func TestPauseFinishesWhatRunsAndStartsNothing(t *testing.T) {
 	r := newRig(t)
 	r.gw.holdTurn = make(chan struct{})
-	it, err := r.eng.Begin(context.Background(), r.plan("k", "one", "two", "three", "four"), "approval-token-0123456789")
+	it, err := r.eng.Begin(context.Background(), r.plan("k", "one", "two", "three", "four"), Approval{ViewToken: "approval-token-0123456789"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +62,7 @@ func TestTerminateRecordsWhatRunsAndNothingAfter(t *testing.T) {
 	r := newRig(t)
 	r.gw.holdTurn = make(chan struct{})
 	p := r.plan("k", "one", "two", "three")
-	it, err := r.eng.Begin(context.Background(), p, "approval-token-0123456789")
+	it, err := r.eng.Begin(context.Background(), p, Approval{ViewToken: "approval-token-0123456789"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,12 +114,29 @@ func TestTerminateRecordsWhatRunsAndNothingAfter(t *testing.T) {
 	}
 }
 
-func TestOnlyThePersonAndManagingPluginsSteer(t *testing.T) {
+// An agent does whatever a person does; a plugin only what the iteration's collaboration level lets it, and never a
+// personal decision.
+func TestAnAgentDoesWhatThePersonDoes(t *testing.T) {
+	it := store.Iteration{Config: store.Config{Collab: CollabManage}}
+	for _, op := range []Op{OpView, OpAddTasks, OpVerify, OpInspect, OpAccept, OpReject, OpRetry, OpApprove, OpVerification, OpPause, OpResume,
+		OpTerminate, OpCreate, OpSettings} {
+		if err := authorize(Actor{Kind: ActorAgent, ID: "topic"}, it, op); err != nil {
+			t.Errorf("an agent may not %s: %v", op, err)
+		}
+		if err := authorize(person, it, op); err != nil {
+			t.Errorf("the person may not %s: %v", op, err)
+		}
+	}
+	for _, op := range []Op{OpAccept, OpReject, OpApprove, OpVerification, OpCreate, OpSettings} {
+		if err := authorize(Actor{Kind: ActorPlugin, ID: "super"}, it, op); err == nil {
+			t.Errorf("a managing plugin may %s", op)
+		}
+	}
+}
+
+func TestOnlyManagingPluginsSteer(t *testing.T) {
 	it := store.Iteration{Config: store.Config{Collab: CollabAssist}}
 	for _, op := range []Op{OpPause, OpResume, OpTerminate} {
-		if err := authorize(Actor{Kind: ActorAgent, ID: "topic"}, it, op); err == nil {
-			t.Fatalf("an agent may %s", op)
-		}
 		if err := authorize(Actor{Kind: ActorPlugin, ID: "super"}, it, op); err == nil {
 			t.Fatalf("an assisting plugin may %s", op)
 		}

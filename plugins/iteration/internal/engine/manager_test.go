@@ -72,7 +72,7 @@ func TestTheMainAgentAddsAtStartAndTheListFinishes(t *testing.T) {
 	})
 	p := r.withManager(r.plan("k"), 0)
 	p.Tasks = nil
-	it, err := r.eng.Begin(context.Background(), p, "approval-token-0123456789")
+	it, err := r.eng.Begin(context.Background(), p, Approval{ViewToken: "approval-token-0123456789"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func TestTheMainAgentIsWokenEveryInterval(t *testing.T) {
 		}
 		return work(topic, cwd, prompt)
 	}
-	it, err := r.eng.Begin(context.Background(), r.withManager(r.plan("k", "slow task"), 5), "approval-token-0123456789")
+	it, err := r.eng.Begin(context.Background(), r.withManager(r.plan("k", "slow task"), 5), Approval{ViewToken: "approval-token-0123456789"})
 	if err != nil {
 		t.Fatal(err)
 	}

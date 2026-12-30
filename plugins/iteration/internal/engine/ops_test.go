@@ -20,7 +20,7 @@ func refusedAs(t *testing.T, err error, kind, words string) {
 
 func (r *rig) finished(titles ...string) store.Iteration {
 	r.t.Helper()
-	it, err := r.eng.Begin(context.Background(), r.plan("k", titles...), "approval-token-0123456789")
+	it, err := r.eng.Begin(context.Background(), r.plan("k", titles...), Approval{ViewToken: "approval-token-0123456789"})
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -108,7 +108,7 @@ func TestWhatAnAgentAddsWaitsWhenEveryChangeIsReviewed(t *testing.T) {
 	r := newRig(t)
 	p := r.plan("k", "first")
 	p.Config.PlanReview = "each"
-	it, err := r.eng.Begin(context.Background(), p, "approval-token-0123456789")
+	it, err := r.eng.Begin(context.Background(), p, Approval{ViewToken: "approval-token-0123456789"})
 	if err != nil {
 		t.Fatal(err)
 	}

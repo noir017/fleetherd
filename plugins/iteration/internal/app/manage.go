@@ -22,7 +22,14 @@ type addInput struct {
 	RequestID string             `json:"requestId,omitempty"`
 }
 
-type manageFunc func(ctx context.Context, eng *engine.Engine, actor engine.Actor, raw json.RawMessage) (any, error)
+// call is one management operation as it came in: who asks, and what the gateway gave the call to ask for a grant
+// with.
+type call struct {
+	actor    engine.Actor
+	approval engine.Approval
+}
+
+type manageFunc func(a *App, ctx context.Context, eng *engine.Engine, c call, raw json.RawMessage) (any, error)
 
 func decoded[T any](raw json.RawMessage) (T, error) {
 	var in T
@@ -34,37 +41,44 @@ func decoded[T any](raw json.RawMessage) (T, error) {
 	return in, nil
 }
 
-func decide(fn func(*engine.Engine, context.Context, engine.Actor, engine.DecideInput) (engine.Changed, error)) manageFunc {
-	return func(ctx context.Context, eng *engine.Engine, actor engine.Actor, raw json.RawMessage) (any, error) {
-		in, err := decoded[engine.DecideInput](raw)
+// read is an operation that takes its input as decoded and answers on the caller's behalf.
+func read[T any, R any](fn func(*engine.Engine, context.Context, engine.Actor, T) (R, error)) manageFunc {
+	return func(_ *App, ctx context.Context, eng *engine.Engine, c call, raw json.RawMessage) (any, error) {
+		in, err := decoded[T](raw)
 		if err != nil {
 			return nil, err
 		}
-		return fn(eng, ctx, actor, in)
+		return fn(eng, ctx, c.actor, in)
 	}
 }
 
-func steer(fn func(*engine.Engine, context.Context, engine.Actor, engine.IterationInput) (engine.IterationChanged, error)) manageFunc {
-	return func(ctx context.Context, eng *engine.Engine, actor engine.Actor, raw json.RawMessage) (any, error) {
-		in, err := decoded[engine.IterationInput](raw)
+// decideInput is a decision as any entrance may send it; a tool sends the tasks to approve as one comma-separated
+// line.
+type decideInput struct {
+	engine.DecideInput
+	TaskList string `json:"taskList,omitempty"`
+}
+
+func decide(fn func(*engine.Engine, context.Context, engine.Actor, engine.DecideInput) (engine.Changed, error)) manageFunc {
+	return func(_ *App, ctx context.Context, eng *engine.Engine, c call, raw json.RawMessage) (any, error) {
+		in, err := decoded[decideInput](raw)
 		if err != nil {
 			return nil, err
 		}
-		return fn(eng, ctx, actor, in)
+		for _, id := range strings.Split(in.TaskList, ",") {
+			if id = strings.TrimSpace(id); id != "" {
+				in.Tasks = append(in.Tasks, id)
+			}
+		}
+		return fn(eng, ctx, c.actor, in.DecideInput)
 	}
 }
 
 // operations is the one table of management operations; every entrance looks its operation up here, and the
 // engine's authorize says who may.
 var operations = map[string]manageFunc{
-	"view": func(ctx context.Context, eng *engine.Engine, actor engine.Actor, raw json.RawMessage) (any, error) {
-		in, err := decoded[engine.ViewInput](raw)
-		if err != nil {
-			return nil, err
-		}
-		return eng.View(ctx, actor, in)
-	},
-	"tasks.add": func(ctx context.Context, eng *engine.Engine, actor engine.Actor, raw json.RawMessage) (any, error) {
+	"view": read((*engine.Engine).View),
+	"tasks.add": func(_ *App, ctx context.Context, eng *engine.Engine, c call, raw json.RawMessage) (any, error) {
 		in, err := decoded[addInput](raw)
 		if err != nil {
 			return nil, err
@@ -76,67 +90,45 @@ var operations = map[string]manageFunc{
 					Said: engine.Say("bad_tasks_json", "error", err.Error())}
 			}
 		}
-		return eng.AddTasks(ctx, actor, engine.AddInput{Iteration: in.Iteration, Tasks: tasks, Text: in.Text, RequestID: in.RequestID})
+		return eng.AddTasks(ctx, c.actor, engine.AddInput{Iteration: in.Iteration, Tasks: tasks, Text: in.Text, RequestID: in.RequestID})
 	},
-	"verify": func(ctx context.Context, eng *engine.Engine, actor engine.Actor, raw json.RawMessage) (any, error) {
-		in, err := decoded[engine.VerifyInput](raw)
-		if err != nil {
-			return nil, err
-		}
-		return eng.Verify(ctx, actor, in)
-	},
+	"verify":       read((*engine.Engine).Verify),
 	"inspect":      decide((*engine.Engine).Inspect),
 	"accept":       decide((*engine.Engine).Accept),
 	"reject":       decide((*engine.Engine).Reject),
 	"retry":        decide((*engine.Engine).Retry),
 	"approve":      decide((*engine.Engine).Approve),
 	"verification": decide((*engine.Engine).SetVerification),
-	"pause":        steer((*engine.Engine).Pause),
-	"resume":       steer((*engine.Engine).Resume),
-	"terminate":    steer((*engine.Engine).Terminate),
-	"settings": func(ctx context.Context, eng *engine.Engine, actor engine.Actor, raw json.RawMessage) (any, error) {
-		in, err := decoded[engine.IterationInput](raw)
-		if err != nil {
-			return nil, err
-		}
-		return eng.Settings(ctx, actor, in)
-	},
-	"landing.retry": func(ctx context.Context, eng *engine.Engine, actor engine.Actor, raw json.RawMessage) (any, error) {
+	"pause":        read((*engine.Engine).Pause),
+	"resume":       read((*engine.Engine).Resume),
+	"terminate":    read((*engine.Engine).Terminate),
+	"create":       (*App).create,
+	"settings":     (*App).settings,
+	"settings.get": read((*engine.Engine).Settings),
+	"landing.retry": func(_ *App, ctx context.Context, eng *engine.Engine, c call, raw json.RawMessage) (any, error) {
 		in, err := decoded[engine.DecideInput](raw)
 		if err != nil {
 			return nil, err
 		}
-		return eng.RetryLanding(ctx, actor, in.Iteration)
+		return eng.RetryLanding(ctx, c.actor, in.Iteration)
 	},
-	"decisions": func(ctx context.Context, eng *engine.Engine, actor engine.Actor, raw json.RawMessage) (any, error) {
+	"decisions": func(_ *App, ctx context.Context, eng *engine.Engine, c call, raw json.RawMessage) (any, error) {
 		in, err := decoded[engine.ViewInput](raw)
 		if err != nil {
 			return nil, err
 		}
-		return eng.Decisions(ctx, actor, in.Iteration)
+		return eng.Decisions(ctx, c.actor, in.Iteration)
 	},
-	"history": func(ctx context.Context, eng *engine.Engine, actor engine.Actor, raw json.RawMessage) (any, error) {
-		in, err := decoded[engine.HistoryInput](raw)
-		if err != nil {
-			return nil, err
-		}
-		return eng.History(ctx, actor, in)
-	},
-	"diff": func(ctx context.Context, eng *engine.Engine, actor engine.Actor, raw json.RawMessage) (any, error) {
-		in, err := decoded[engine.DiffInput](raw)
-		if err != nil {
-			return nil, err
-		}
-		return eng.Diff(ctx, actor, in)
-	},
+	"history": read((*engine.Engine).History),
+	"diff":    read((*engine.Engine).Diff),
 }
 
-func (a *App) manage(ctx context.Context, op string, actor engine.Actor, raw json.RawMessage) (any, error) {
+func (a *App) manage(ctx context.Context, op string, c call, raw json.RawMessage) (any, error) {
 	eng, err := a.engine(ctx)
 	if err != nil {
 		return nil, err
 	}
-	out, err := operations[op](ctx, eng, actor, raw)
+	out, err := operations[op](a, ctx, eng, c, raw)
 	return out, a.rpcError(err)
 }
 
@@ -145,13 +137,35 @@ func (a *App) manage(ctx context.Context, op string, actor engine.Actor, raw jso
 // be called only where that tool is bound; both lead to the same operation. The gateway vouches for the
 // conversation; nothing in params says who is asking.
 var sessionOps = map[string]string{
-	"manage.view":      "view",
-	"manage.tasks.add": "tasks.add",
-	"manage.verify":    "verify",
-	"manage.inspect":   "inspect",
-	"tool.view":        "view",
-	"tool.tasks.add":   "tasks.add",
-	"tool.verify":      "verify",
+	"manage.view":          "view",
+	"manage.tasks.add":     "tasks.add",
+	"manage.verify":        "verify",
+	"manage.inspect":       "inspect",
+	"manage.accept":        "accept",
+	"manage.reject":        "reject",
+	"manage.approve":       "approve",
+	"manage.verification":  "verification",
+	"manage.retry":         "retry",
+	"manage.landing.retry": "landing.retry",
+	"manage.pause":         "pause",
+	"manage.resume":        "resume",
+	"manage.terminate":     "terminate",
+	"manage.create":        "create",
+	"manage.settings":      "settings",
+	"tool.view":            "view",
+	"tool.tasks.add":       "tasks.add",
+	"tool.verify":          "verify",
+	"tool.accept":          "accept",
+	"tool.reject":          "reject",
+	"tool.approve":         "approve",
+	"tool.verification":    "verification",
+	"tool.retry":           "retry",
+	"tool.landing.retry":   "landing.retry",
+	"tool.pause":           "pause",
+	"tool.resume":          "resume",
+	"tool.terminate":       "terminate",
+	"tool.create":          "create",
+	"tool.settings":        "settings",
 }
 
 func (a *App) sessionCall(ctx context.Context, raw json.RawMessage) (any, error) {
@@ -164,7 +178,8 @@ func (a *App) sessionCall(ctx context.Context, raw json.RawMessage) (any, error)
 		return nil, sdk.NewRPCError(sdk.ErrCodeMethodNotFound, "no session action "+req.Action, nil)
 	}
 	s := req.Context
-	return a.manage(ctx, op, engine.Actor{Kind: engine.ActorAgent, ID: s.Conversation, Agent: s.Agent}, req.Params)
+	return a.manage(ctx, op, call{actor: engine.Actor{Kind: engine.ActorAgent, ID: s.Conversation, Agent: s.Agent},
+		approval: engine.Approval{CallToken: s.CallToken}}, req.Params)
 }
 
 // Service actions of iteration.supervision, for other plugins; the caller's level is the iteration's setting.
@@ -197,7 +212,7 @@ func (a *App) serviceInvoke(ctx context.Context, raw json.RawMessage) (any, erro
 	if req.Action == "results.get" {
 		params = withDefault(params, "body", true)
 	}
-	return a.manage(ctx, op, engine.Actor{Kind: engine.ActorPlugin, ID: req.Context.Caller}, params)
+	return a.manage(ctx, op, call{actor: engine.Actor{Kind: engine.ActorPlugin, ID: req.Context.Caller}}, params)
 }
 
 func withDefault(raw json.RawMessage, key string, value any) json.RawMessage {
@@ -229,7 +244,7 @@ var pageOps = map[string]string{
 	"ui.iteration.pause":             "pause",
 	"ui.iteration.resume":            "resume",
 	"ui.iteration.terminate":         "terminate",
-	"ui.iteration.settings.get":      "settings",
+	"ui.iteration.settings.get":      "settings.get",
 	"ui.decisions.list":              "decisions",
 	"ui.iteration.history.list":      "history",
 	"ui.iteration.outcomes.diff":     "diff",
@@ -257,7 +272,7 @@ func (a *App) viewCall(ctx context.Context, req sdk.ViewCallRequest) (any, error
 		return nil, err
 	}
 	if op, ok := pageOps[req.Method]; ok {
-		return a.manage(ctx, op, actor, req.Params)
+		return a.manage(ctx, op, call{actor: actor, approval: engine.Approval{ViewToken: req.Context.ApprovalToken}}, req.Params)
 	}
 	switch req.Method {
 	case "ui.create.meta":

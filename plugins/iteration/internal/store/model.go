@@ -98,6 +98,8 @@ type Config struct {
 	Stop         string      `json:"stop"`
 	Commands     Commands    `json:"commands,omitempty"`
 	CreatedBy    string      `json:"createdBy,omitempty"`
+	// ScheduleGen counts the changes to Schedules, so each change has them registered again.
+	ScheduleGen int `json:"scheduleGen,omitempty"`
 }
 
 type Iteration struct {
@@ -200,6 +202,8 @@ type RunInput struct {
 	// woken with every task done; the list is finished once a turn ends with it still so.
 	Wake string `json:"wake,omitempty"`
 	Mark string `json:"mark,omitempty"`
+	// GrantID is the grant the run was planned under; a change of settings that asks for a new one leaves it be.
+	GrantID string `json:"grantId,omitempty"`
 }
 
 // Failed names the agent of a session that failed a task, and what it failed with.

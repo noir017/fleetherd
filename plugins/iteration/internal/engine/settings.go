@@ -1,0 +1,169 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+
+	sdk "github.com/noir017/fleetherd/sdk/go"
+
+	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
+)
+
+// SettingsResult answers a change of settings: the settings as they are now, or what keeps the change from being
+// made, in which case nothing was changed.
+type SettingsResult struct {
+	OK      bool         `json:"ok"`
+	Issues  []*store.Msg `json:"issues"`
+	Changed []string     `json:"changed"`
+	SettingsView
+}
+
+// Reconfigure changes an iteration's settings, running or not. edit is given the iteration as it is and returns the
+// settings it is to have, or what is wrong with them. Where the work is done stays where it was created. When the
+// new settings need what the iteration's grant does not name, an agent, a purpose or a target branch, a new grant is
+// asked for in this call; sessions under way keep the one they were started under, and what changed is used from
+// the next session on.
+func (e *Engine) Reconfigure(ctx context.Context, a Actor, iid string, approval Approval,
+	edit func(it store.Iteration) (store.Config, []*store.Msg)) (SettingsResult, error) {
+	if err := e.bindIteration(ctx, a, &iid); err != nil {
+		return SettingsResult{}, err
+	}
+	if iid == "" {
+		return SettingsResult{}, refuse(RefusedInvalid, say("need_iteration"), "say which iteration")
+	}
+	if _, err := e.iteration(ctx, a, iid, OpSettings); err != nil {
+		return SettingsResult{}, err
+	}
+	lock := e.keyLock(e.begins, "settings:"+iid)
+	lock.Lock()
+	defer lock.Unlock()
+	it, err := e.iteration(ctx, a, iid, OpSettings)
+	if err != nil {
+		return SettingsResult{}, err
+	}
+	next, issues := edit(it)
+	if len(issues) > 0 {
+		return SettingsResult{Issues: issues, Changed: []string{}}, nil
+	}
+	if next.Workspace != it.Config.Workspace || next.Host != it.Config.Host || next.Root != it.Config.Root {
+		return SettingsResult{}, refuse(RefusedInvalid, say("place_fixed", "iteration", it.ID),
+			"iteration %s works where it was created; start another iteration to work elsewhere", it.ID)
+	}
+	next.Commands, next.CreatedBy, next.Stop, next.ScheduleGen = it.Config.Commands, it.Config.CreatedBy, it.Config.Stop, it.Config.ScheduleGen
+	if !slices.Equal(next.Schedules, it.Config.Schedules) {
+		next.ScheduleGen++
+	}
+	changed := changedFields(it.Config, next)
+	if len(changed) > 0 {
+		if err := e.reconfigure(ctx, a, it, next, changed, approval); err != nil {
+			return SettingsResult{}, err
+		}
+	}
+	view, err := e.Settings(ctx, a, IterationInput{Iteration: it.ID})
+	return SettingsResult{OK: true, Issues: []*store.Msg{}, Changed: changed, SettingsView: view}, err
+}
+
+func (e *Engine) reconfigure(ctx context.Context, a Actor, it store.Iteration, next store.Config, changed []string, approval Approval) error {
+	grantID := it.GrantID
+	if it.GrantID != "" {
+		want := GrantRequest(it.ID, next, e.baselineOf(ctx, it))
+		ok, err := e.covers(ctx, it.GrantID, want)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			if grantID, err = e.requestGrant(ctx, want, approval); err != nil {
+				return err
+			}
+		}
+	}
+	err := e.st.Tx(ctx, func(tx *store.Tx) error {
+		u := store.IterationUpdate{Config: &next}
+		if grantID != it.GrantID {
+			u.GrantID = &grantID
+		}
+		if err := tx.UpdateIteration(ctx, it.ID, u); err != nil {
+			return err
+		}
+		detail := map[string]any{"changed": changed}
+		if grantID != it.GrantID {
+			detail["grantId"] = grantID
+		}
+		_, err := tx.Record(ctx, store.HistoryEntry{IID: it.ID, EventKey: fmt.Sprintf("settings:%s:%s:%d", it.ID, a.label(), tx.Now()), Actor: a.label(),
+			Kind: "settings", Detail: mustJSON(detail)})
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	for n := len(next.Schedules); n < len(it.Config.Schedules); n++ {
+		key := unscheduledKey(it.ID, n, next.ScheduleGen)
+		if _, err := e.gw.DeleteTrigger(ctx, sdk.MutateTriggerParams{OperationID: key, Key: triggerKey(it.ID, n)}); err != nil {
+			e.logf("iteration %s: take away schedule %d: %v", it.ID, n, err)
+		}
+	}
+	e.changed(it.ID)
+	e.Wake(it.ID)
+	return nil
+}
+
+// baselineOf is the commit the iteration's tag names, or is to name while it is being made.
+func (e *Engine) baselineOf(ctx context.Context, it store.Iteration) string {
+	if it.BaselineOID != "" || it.Config.Workspace != WorkspaceWorktree {
+		return it.BaselineOID
+	}
+	act, err := e.st.Action(ctx, "baseline:"+it.ID)
+	if err != nil {
+		return ""
+	}
+	var want struct{ OID string }
+	_ = json.Unmarshal(act.Expected, &want)
+	return want.OID
+}
+
+// covers says whether a grant names every agent, purpose and target branch a request asks for.
+func (e *Engine) covers(ctx context.Context, grantID string, want sdk.RequestScopeGrantParams) (bool, error) {
+	got, err := e.gw.GetScopeGrant(ctx, sdk.GetScopeGrantParams{GrantID: grantID})
+	if err != nil {
+		return false, err
+	}
+	g := got.Grant
+	if g.RevokedAt != 0 || !subset(want.Agents, g.Agents) || !subset(want.Purposes, g.Purposes) {
+		return false, nil
+	}
+	if want.Git == nil {
+		return true, nil
+	}
+	return g.Git != nil && subset(want.Git.TargetBranches, g.Git.TargetBranches), nil
+}
+
+func subset(want, have []string) bool {
+	for _, w := range want {
+		if !slices.Contains(have, w) {
+			return false
+		}
+	}
+	return true
+}
+
+// changedFields names the settings that differ, as the settings view names them.
+func changedFields(old, next store.Config) []string {
+	var a, b map[string]json.RawMessage
+	_ = json.Unmarshal(mustJSON(old), &a)
+	_ = json.Unmarshal(mustJSON(next), &b)
+	out := []string{}
+	for k, v := range b {
+		if k != "scheduleGen" && string(a[k]) != string(v) {
+			out = append(out, k)
+		}
+	}
+	for k := range a {
+		if _, ok := b[k]; !ok {
+			out = append(out, k)
+		}
+	}
+	slices.Sort(out)
+	return out
+}

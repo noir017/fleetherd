@@ -181,7 +181,7 @@ func TestATargetUnderRebaseIsNotMovedUnderIt(t *testing.T) {
 	p := r.plan("rebase", "only task")
 	p.Config.Verification, p.Config.Acceptance = "none", "auto"
 	p.Baseline = mainBefore
-	it, err := r.eng.Begin(context.Background(), p, "approval-token-0123456789")
+	it, err := r.eng.Begin(context.Background(), p, Approval{ViewToken: "approval-token-0123456789"})
 	if err != nil {
 		t.Fatal(err)
 	}

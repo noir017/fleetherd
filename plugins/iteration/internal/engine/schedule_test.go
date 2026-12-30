@@ -13,7 +13,7 @@ func TestASchedulesFiringAddsOneTaskEachTime(t *testing.T) {
 	r.gw.agent = func(topic, cwd, prompt string) (string, error) { return committer(topic, cwd, topic+" "+prompt) }
 	p := r.plan("k", "first task")
 	p.Config.Schedules = []store.Schedule{{Cron: "0 3 * * *", Text: "nightly check\nlook at the logs"}, {Cron: "x x x x x", Text: "never"}}
-	it, err := r.eng.Begin(context.Background(), p, "approval-token-0123456789")
+	it, err := r.eng.Begin(context.Background(), p, Approval{ViewToken: "approval-token-0123456789"})
 	if err != nil {
 		t.Fatal(err)
 	}

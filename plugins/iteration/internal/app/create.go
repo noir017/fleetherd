@@ -428,12 +428,7 @@ func (a *App) createStart(ctx context.Context, actor engine.Actor, req sdk.ViewC
 	}
 	var plan engine.Plan
 	if it, err := eng.Store().IterationByCreateKey(ctx, in.CreateKey); err == nil {
-		plan = engine.Plan{ID: it.ID, CreateKey: it.CreateKey, Config: it.Config, By: actor}
-		if act, err := eng.Store().Action(ctx, "baseline:"+it.ID); err == nil {
-			var want struct{ OID string }
-			_ = json.Unmarshal(act.Expected, &want)
-			plan.Baseline = want.OID
-		}
+		plan = a.planOf(ctx, eng, it, actor)
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return nil, a.rpcError(err)
 	} else {
@@ -452,7 +447,7 @@ func (a *App) createStart(ctx context.Context, actor engine.Actor, req sdk.ViewC
 		}
 		plan = pv.Plan
 	}
-	it, err := eng.Begin(ctx, plan, req.Context.ApprovalToken)
+	it, err := eng.Begin(ctx, plan, engine.Approval{ViewToken: req.Context.ApprovalToken})
 	out := startResult{IterationID: it.ID, State: it.State, Reason: it.StateReason}
 	if err != nil {
 		if out.IterationID == "" {
