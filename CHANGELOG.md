@@ -5,6 +5,10 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **Iteration plugin supports immediate pause (`now: true`) alongside graceful pause.** Calling `ui.iteration.pause`, `manage.pause`, `tool.pause`, or `iteration.supervision`'s `iteration.pause` with `now: true` immediately marks the iteration paused and stops active work, review, and main-agent sessions via `topics.control` without treating the interruption as a failure (no candidate switch, rework count, todo, or partial output) while keeping worktrees, topics, and commits intact. Resuming lifts topic pause and sends a short continuation message in the same topic and worktree; paused state survives plugin and gateway restarts. The Web UI sidebar menu and iteration header pause button both offer "Pause after current" and "Pause now".
+
 ## [4.6.0] - 2026-12-31
 
 ### Changed

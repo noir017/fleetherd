@@ -125,7 +125,7 @@ func TestTheMainAgentIsWokenEveryInterval(t *testing.T) {
 		}
 		return n >= 3
 	})
-	if _, err := r.eng.Pause(context.Background(), person, IterationInput{Iteration: it.ID}); err != nil {
+	if _, err := r.eng.Pause(context.Background(), person, PauseInput{IterationInput: IterationInput{Iteration: it.ID}}); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(150 * time.Millisecond)

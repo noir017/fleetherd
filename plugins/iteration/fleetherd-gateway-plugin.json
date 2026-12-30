@@ -95,7 +95,7 @@
       },
       {
         "id": "manage.pause",
-        "title": "Stop starting new sessions; the ones under way finish and are taken in"
+        "title": "Pause the iteration; with now=true, also stop sessions under way without failing them"
       },
       {
         "id": "manage.resume",
@@ -454,7 +454,7 @@
       },
       {
         "name": "pause",
-        "description": "Pause the iteration: no new sessions; the ones under way finish and are taken in.",
+        "description": "Pause the iteration: no new sessions; by default sessions under way finish and are taken in, or with now=true they are stopped where they stand and continue on resume.",
         "action": "tool.pause",
         "scope": "bound",
         "inputSchema": {
@@ -463,6 +463,10 @@
             "iteration": {
               "type": "string",
               "description": "Iteration id; defaults to this session's."
+            },
+            "now": {
+              "type": "boolean",
+              "description": "Stop sessions under way immediately instead of waiting for them to finish."
             },
             "requestId": {
               "type": "string",
@@ -789,7 +793,7 @@
           },
           {
             "id": "iteration.pause",
-            "title": "Stop starting new sessions; the ones under way finish and are taken in",
+            "title": "Pause the iteration; with now=true, also stop sessions under way without failing them",
             "effect": true
           },
           {

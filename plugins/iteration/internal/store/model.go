@@ -27,6 +27,7 @@ const (
 	RunOpening    = "opening"
 	RunSending    = "sending"
 	RunWorking    = "working"
+	RunPaused     = "paused"
 	RunCollecting = "collecting"
 	RunCollected  = "collected"
 	RunFailed     = "failed"
@@ -226,6 +227,11 @@ type RunResult struct {
 	Last     *TurnFact `json:"last,omitempty"`
 	FirstSeq int       `json:"firstSeq,omitempty"`
 	Error    string    `json:"error,omitempty"`
+	// PausedAt is set while the run is paused by pause-now; Resumes counts how many times it has been resumed,
+	// giving each pause/resume call its own operation id.
+	PausedAt    int64 `json:"pausedAt,omitempty"`
+	Resumes     int   `json:"resumes,omitempty"`
+	TopicPaused bool  `json:"topicPaused,omitempty"`
 }
 
 type Run struct {

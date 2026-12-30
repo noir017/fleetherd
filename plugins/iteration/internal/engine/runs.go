@@ -323,6 +323,9 @@ func (e *Engine) stepRuns(ctx context.Context, it store.Iteration) error {
 }
 
 func (e *Engine) spawnRun(it store.Iteration, r store.Run) {
+	if r.State == store.RunPaused && it.State == store.StatePaused && r.Result.TopicPaused {
+		return
+	}
 	if r.State == store.RunWorking && !e.dueForCheck(r.ID) {
 		return
 	}
@@ -364,6 +367,12 @@ func (e *Engine) markChecked(runID string) {
 	e.mu.Unlock()
 }
 
+func (e *Engine) clearChecked(runID string) {
+	e.mu.Lock()
+	delete(e.checked, runID)
+	e.mu.Unlock()
+}
+
 func (e *Engine) stepRun(ctx context.Context, runID string) error {
 	var run store.Run
 	var it store.Iteration
@@ -389,10 +398,97 @@ func (e *Engine) stepRun(ctx context.Context, runID string) error {
 		return e.send(ctx, it, run)
 	case store.RunWorking:
 		return e.check(ctx, run)
+	case store.RunPaused:
+		if it.State == store.StatePaused {
+			if !run.Result.TopicPaused && run.TopicID != "" {
+				return e.pauseTopic(ctx, run)
+			}
+			return nil
+		}
+		if it.State == store.StateRunning {
+			return e.resumeRun(ctx, it, run)
+		}
+		return nil
 	case store.RunCollecting:
 		return e.collect(ctx, it, run)
 	}
 	return nil
+}
+
+func (e *Engine) pauseTopic(ctx context.Context, run store.Run) error {
+	if run.TopicID == "" {
+		return nil
+	}
+	if _, err := e.gw.ControlTopic(ctx, sdk.ControlTopicParams{
+		OperationID: fmt.Sprintf("pause:%s:%d", run.ID, run.Result.Resumes),
+		TopicID:     run.TopicID,
+		Action:      sdk.TopicControlActionPause,
+		Reason:      "iteration paused",
+	}); err != nil {
+		return err
+	}
+	return e.update(ctx, run.ID, store.RunPaused, func(_ *store.Tx, r *store.Run) error {
+		r.Result.TopicPaused = true
+		return nil
+	})
+}
+
+func (e *Engine) resumeRun(ctx context.Context, it store.Iteration, run store.Run) error {
+	n := run.Result.Resumes + 1
+	if _, err := e.gw.ControlTopic(ctx, sdk.ControlTopicParams{
+		OperationID: fmt.Sprintf("resume:%s:%d", run.ID, n),
+		TopicID:     run.TopicID,
+		Action:      sdk.TopicControlActionResume,
+		Reason:      "iteration resumed",
+	}); err != nil {
+		return err
+	}
+	var text string
+	if run.SentAt == 0 {
+		var err error
+		if text, err = e.message(ctx, it, run); err != nil {
+			return err
+		}
+	} else {
+		text = resumeMessage(it, run)
+	}
+	c := run.Input.Candidate
+	res, err := e.gw.SendTopicMessage(ctx, sdk.SendTopicMessageParams{
+		OperationID: fmt.Sprintf("resume-send:%s:%d", run.ID, n),
+		TopicID:     run.TopicID, Text: text, AgentID: c.Agent, Model: c.Model, Effort: c.Effort,
+		GrantID: runGrant(it, run), ScopeID: it.ID, Purpose: run.Input.Purpose,
+	})
+	if err != nil {
+		return err
+	}
+	e.clearChecked(run.ID)
+	return e.update(ctx, run.ID, store.RunPaused, func(tx *store.Tx, r *store.Run) error {
+		r.TurnID, r.TurnSeq, r.SentAt, r.State = res.TurnID, 0, tx.Now(), store.RunWorking
+		r.Result.Last, r.Result.PausedAt, r.Result.TopicPaused, r.Result.Resumes = nil, 0, false, n
+		_, err := tx.Record(ctx, store.HistoryEntry{IID: it.ID, Task: run.Task,
+			EventKey: fmt.Sprintf("resumed:%s:%d", run.ID, n), Actor: "plugin", Kind: "sent",
+			Detail: mustJSON(map[string]string{"run": run.ID, "turnId": res.TurnID})})
+		return err
+	})
+}
+
+func resumeMessage(it store.Iteration, run store.Run) string {
+	switch run.Role {
+	case store.RoleManager:
+		return "The iteration has resumed; continue from where you left off."
+	case store.RoleReview:
+		msg := fmt.Sprintf("Continue reviewing %s version %d from where you left off.", run.Task, run.Input.OutputRev)
+		if run.Input.Cwd != "" {
+			msg += fmt.Sprintf("\n\nThe version to review is checked out, detached, at %s to look at.", run.Input.Cwd)
+		}
+		return msg
+	default:
+		msg := fmt.Sprintf("Continue %s from where you left off.", run.Task)
+		if it.Config.Workspace != WorkspaceDir && run.Input.Cwd != "" {
+			msg += fmt.Sprintf("\n\nYour work is still in %s on branch %s.", run.Input.Cwd, run.Input.Branch)
+		}
+		return msg
+	}
 }
 
 // update changes a run as it is in the store now, provided it is still in state from, together with whatever
@@ -437,7 +533,7 @@ func turnEnded(code, prefix, why string) saidErr {
 func (e *Engine) failRun(ctx context.Context, runID string, cause error) error {
 	return e.st.Tx(ctx, func(tx *store.Tx) error {
 		run, err := tx.Run(ctx, runID)
-		if err != nil || run.EndedAt != 0 {
+		if err != nil || run.EndedAt != 0 || run.State == store.RunPaused {
 			return err
 		}
 		from := run.State
