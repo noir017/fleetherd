@@ -369,6 +369,22 @@ root escape, impersonated purpose, re-binding, or post-revocation call fails clo
 per-call `ptp:` card; revoking a grant cancels sessions, workspace access, commands, and pending
 queued launches together (`src/daemon/plugins/scope-grants.test.ts`).
 
+**A grant a plugin asks for inside an agent's session goes by `delegation.confirm`, as a sub-agent
+does** (`daemon/plugins/session-actions.ts`, `daemon/plugins/scope-grants.ts`; decided with the
+operator on 2026-12-31: an agent may do with an iteration whatever the person can). Every
+`sessions.call` carries a `callToken` the gateway mints, valid until that call returns and used once,
+as `views.call`'s `approvalToken` is. A `grants.request` that passes it as `sessionCallToken` is
+decided as a sub-task proposed in the calling conversation would be (`Delegation.grantStartsAtOnce`,
+the same `startsAtOnce`): under `false` it is approved and a record card without buttons is posted
+in that conversation; under `'first'` the same once the person has approved every requested agent in
+that conversation's tree, on a sub-task's card or a grant's, which share one record
+(`confirmedOnce`), and otherwise its card goes up there; under `true`, and under `'first'` two levels
+down or in a merging iteration, its card goes up there; an external coordination topic always gets
+the card. A request without a token, or with one that is spent, another plugin's or unknown, asks as
+before. What it costs: under `false` an agent in any of the person's conversations can have a plugin
+authorized, through that plugin's action, for agents, directories and commands with no tap; the
+record card shows what (`src/daemon/plugins/scope-grants.test.ts`, `src/daemon/delegation.test.ts`).
+
 ## 7. Push endpoints
 
 **The web UI POSTs only to push services.** A push subscription's endpoint is a URL a browser chose,
