@@ -21,6 +21,8 @@ import {
   verificationLabelKey,
 } from '../../core/options.js';
 import type { TabContext, TabHandle } from '../../core/types.js';
+import '../../i18n/lazy/d2a.js';
+import '../../i18n/lazy/create.js';
 
 interface RoleCandidate {
   readonly agentId: string;

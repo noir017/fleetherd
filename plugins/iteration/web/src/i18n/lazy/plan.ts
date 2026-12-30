@@ -2,7 +2,6 @@ import { registerMessages } from '../../core/i18n.js';
 
 registerMessages('plan', {
   en: {
-    tabTitle: 'Plan & Review',
     emptyTitle: 'No plan versions yet',
     emptyDesc: 'Plan versions and diffs will appear here once a plan is proposed.',
     bannerPendingTitle: 'Version {ver} needs your review',
@@ -31,7 +30,6 @@ registerMessages('plan', {
     editTasksHeading: 'Tasks',
     editTaskTitleLabel: 'Title',
     editTaskCriteriaLabel: 'Acceptance criteria',
-    editTaskDescLabel: 'Description',
     editEdgesHeading: 'Dependencies',
     editAddEdgeBtn: 'Add link',
     editRemoveEdgeBtn: 'Remove',
@@ -45,7 +43,6 @@ registerMessages('plan', {
     statusApproved: 'Approved',
     statusRejected: 'Returned',
     statusSuperseded: 'Superseded',
-    policyLabel: 'Review mode',
     policyAuto: 'Automatic',
     policyFirstReview: 'First review only',
     policyEveryChange: 'Every change',
@@ -88,7 +85,6 @@ registerMessages('plan', {
     historyHeading: 'Plan versions',
   },
   'zh-CN': {
-    tabTitle: '计划与审核',
     emptyTitle: '还没有计划版本',
     emptyDesc: '生成或提交计划后，这里会展示版本差异和审核入口。',
     bannerPendingTitle: '第 {ver} 版计划等你审核',
@@ -117,7 +113,6 @@ registerMessages('plan', {
     editTasksHeading: '任务与验收标准',
     editTaskTitleLabel: '任务名',
     editTaskCriteriaLabel: '验收标准',
-    editTaskDescLabel: '任务说明',
     editEdgesHeading: '依赖关系',
     editAddEdgeBtn: '加一条依赖',
     editRemoveEdgeBtn: '移除',
@@ -131,7 +126,6 @@ registerMessages('plan', {
     statusApproved: '已通过',
     statusRejected: '已退回',
     statusSuperseded: '已被新版本替代',
-    policyLabel: '审核模式',
     policyAuto: '全自动',
     policyFirstReview: '首次审核',
     policyEveryChange: '逐次审核',

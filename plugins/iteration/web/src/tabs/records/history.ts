@@ -42,7 +42,7 @@ function kindLabel(kind: string, t: TabContext['t']): string {
 export function mount(ctx: TabContext): TabHandle {
   let currentCtx = ctx;
   let subView: HistorySubView = 'timeline';
-  let filterTaskId = '';
+  let filterTaskId = ctx.route.params?.taskId ?? '';
   let filterActor = '';
   let searchQuery = '';
   let groupByTask = true;

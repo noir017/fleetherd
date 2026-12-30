@@ -192,3 +192,6 @@ body:has(> .iter-app) {
 .iter-dag-edge.is-blocking { stroke: var(--fh-err); stroke-width: 2; }
 .iter-dag-edge.is-downstream { stroke: var(--fh-accent); }
 .iter-dag-edge.is-satisfied { stroke: var(--fh-ok); }
+
+.iter-acts > .fh-select, .iter-acts > .fh-input, .iter-row > .fh-select, .iter-row > .fh-input { width: auto; flex: 1 1 160px; min-width: 0; }
+.iter-stack > .fh-btn, .iter-box > .fh-btn, .iter-stack > .fh-tag, .iter-box > .fh-tag { align-self: flex-start; }

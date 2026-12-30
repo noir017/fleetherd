@@ -26,7 +26,6 @@ registerMessages('dag', {
     openTaskDetail: 'Task details',
     taskDetailUnavailable: 'Task detail view is not enabled yet.',
     blockedByHeading: 'Blocked by',
-    blockingChainLabel: 'Blocking chain',
     noBlockers: 'No blockers — all prerequisites are satisfied.',
     directPrereqsHeading: 'Prerequisites',
     noPrereqs: 'None (starting layer)',
@@ -62,8 +61,6 @@ registerMessages('dag', {
     statusSkipped: 'Skipped',
     statusCancelled: 'Cancelled',
     legendPrefix: 'Status:',
-    edgeSatisfied: 'Satisfied',
-    edgeUnsatisfied: 'Waiting',
   },
   'zh-CN': {
     tabTitle: '依赖图',
@@ -90,7 +87,6 @@ registerMessages('dag', {
     openTaskDetail: '查看任务详情',
     taskDetailUnavailable: '任务详情页尚未启用。',
     blockedByHeading: '卡在谁',
-    blockingChainLabel: '阻塞链',
     noBlockers: '没有卡点，前置都已满足。',
     directPrereqsHeading: '直接前置',
     noPrereqs: '无（起始层任务）',
@@ -126,7 +122,5 @@ registerMessages('dag', {
     statusSkipped: '已跳过',
     statusCancelled: '已取消',
     legendPrefix: '状态：',
-    edgeSatisfied: '已满足',
-    edgeUnsatisfied: '等待中',
   },
 });
