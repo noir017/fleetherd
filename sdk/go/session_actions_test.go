@@ -215,3 +215,28 @@ func TestParseSessionCallBoundRequestFixture(t *testing.T) {
 		t.Fatalf("expected negative turn to be rejected")
 	}
 }
+
+func TestSessionCallTokenRoundTrip(t *testing.T) {
+	req, err := ParseSessionCallRequest(json.RawMessage(`{"action":"x","params":{},"context":{"conversation":"c","platform":"web","agent":"a","callToken":"tok-0123456789abcdef"}}`))
+	if err != nil {
+		t.Fatalf("ParseSessionCallRequest: %v", err)
+	}
+	if req.Context.CallToken != "tok-0123456789abcdef" {
+		t.Fatalf("callToken not parsed: %+v", req.Context)
+	}
+	raw, err := json.Marshal(RequestScopeGrantParams{ScopeID: "s", SessionCallToken: req.Context.CallToken})
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	var wire map[string]any
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if wire["sessionCallToken"] != "tok-0123456789abcdef" {
+		t.Fatalf("sessionCallToken not on the wire: %s", raw)
+	}
+	raw, _ = json.Marshal(RequestScopeGrantParams{ScopeID: "s"})
+	if string(raw) != `{"operationId":"","scopeId":"s"}` {
+		t.Fatalf("empty sessionCallToken must be omitted: %s", raw)
+	}
+}

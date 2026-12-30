@@ -25,6 +25,7 @@ type SessionActionContext struct {
 	Cwd          string `json:"cwd,omitempty"`
 	Session      string `json:"session,omitempty"`
 	Turn         int    `json:"turn,omitempty"`
+	CallToken    string `json:"callToken,omitempty"`
 }
 
 // SessionCallRequest is the parsed payload of a sessions.call JSON-RPC request.
