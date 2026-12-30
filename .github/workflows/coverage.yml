@@ -1,0 +1,35 @@
+name: Coverage
+
+# Runs the full Vitest suite with V8 coverage and enforces the thresholds in
+# vitest.config.ts. Kept separate from ci.yml so latest-gate.mjs does not wait
+# on the slower isolated coverage run before moving :latest.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  coverage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      # Pinned: keep in lockstep with ci.yml, build.yml and release.yml (docs/releasing.md).
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.5'
+          cache-dependency-path: remote/go.mod
+      - run: npm ci
+      - name: Test + coverage
+        run: npm run test:coverage
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage
+          path: coverage/
+          if-no-files-found: ignore

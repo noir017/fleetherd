@@ -6,7 +6,46 @@ on:
   pull_request:
 
 jobs:
-  build:
+  typecheck-lint:
+    name: Typecheck & Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Lint
+        run: npm run lint
+
+  test:
+    name: Test (${{ matrix.shard }}/4)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      # Needed by src/remote/remote.integration.test.ts (skips itself without Go).
+      # Pinned: keep in lockstep with build.yml, release.yml and coverage.yml (docs/releasing.md).
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.5'
+          cache-dependency-path: remote/go.mod
+      - run: npm ci
+      - name: Test (shard ${{ matrix.shard }}/4)
+        run: npx vitest run --shard=${{ matrix.shard }}/4
+
+  test-remote:
+    name: Test fleetherd-remote
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -16,32 +55,47 @@ jobs:
           cache: npm
       # fleetherd-remote (remote/) is Go: its tests run here, and `npm run build` cross-compiles it.
       # Pinned: a new Go changes the helper's bytes, and the release that carries them stops every
-      # agent on every host once. Upgrade it on purpose, in all three workflows, as such a release
+      # agent on every host once. Upgrade it on purpose, across all workflows, as such a release
       # (docs/releasing.md). Not go.mod: its `go` line is only the language floor.
       - uses: actions/setup-go@v7
         with:
           go-version: '1.27.5'
           cache-dependency-path: remote/go.mod
-      - run: npm ci
-      - name: Typecheck
-        run: npm run typecheck
-      - name: Lint
-        run: npm run lint
-      - name: Test + coverage
-        run: npm run test:coverage
       - name: Test fleetherd-remote
         run: npm run test:remote
-      - name: Upload coverage report
-        if: always()
-        uses: actions/upload-artifact@v7
+
+  test-sdk:
+    name: Test gateway plugin SDKs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          name: coverage
-          path: coverage/
-          if-no-files-found: ignore
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.5'
+          cache-dependency-path: remote/go.mod
       - name: Test gateway plugin Go SDK and examples
         run: npm run test:sdk-go
       - name: Test gateway plugin TypeScript SDK and examples
         run: npm run test:sdk-ts
+
+  test-plugins:
+    name: Test gateway plugin integration
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.5'
+          cache-dependency-path: remote/go.mod
+      - run: npm ci
       - name: Build web UI assets
         run: npm run build:assets
       - name: Test gateway plugin integration
