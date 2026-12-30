@@ -44,12 +44,16 @@ export interface Verdict {
   readonly basis?: string;
   readonly by: ActorRef;
   readonly self?: boolean;
+  readonly askPerson?: boolean;
   readonly at: number;
 }
 
 export interface Acceptance {
+  readonly decision?: string;
   readonly by: ActorRef;
   readonly auto?: boolean;
+  readonly anyway?: boolean;
+  readonly reason?: string;
   readonly at: number;
 }
 
@@ -59,6 +63,7 @@ export interface Delivery {
   readonly from?: string;
   readonly to?: string;
   readonly method?: string;
+  readonly fallback?: { readonly branch: string; readonly tip?: string; readonly reason?: string; readonly detail?: string; readonly landedTo?: string };
   readonly at?: number;
 }
 
@@ -115,6 +120,7 @@ export interface Output {
   readonly rev: number;
   readonly runId: string;
   readonly manifest: {
+    readonly inspected?: boolean;
     readonly reply: { readonly status: string; readonly topicId?: string; readonly chars: number };
     readonly git?: GitFacts;
     readonly gaps?: readonly string[];

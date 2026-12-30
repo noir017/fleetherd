@@ -276,7 +276,10 @@ function facts(host: RowHost, row: TaskRow): string[] {
   if (row.git?.head) out.push(short(row.git.head));
   if (row.git?.filesTotal !== undefined) out.push(t('files', { n: row.git.filesTotal }));
   if (row.git?.commits !== undefined) out.push(t('commits', { n: row.git.commits }));
-  if (row.reply) out.push(row.reply.chars ? t('replyChars', { n: row.reply.chars }) : word(t, 'gap', `reply_${row.reply.status}`));
+  if (row.reply) {
+    if (row.reply.chars) out.push(t('replyChars', { n: row.reply.chars }));
+    if (!row.reply.chars || row.reply.status === 'truncated') out.push(word(t, 'gap', `reply_${row.reply.status}`));
+  }
   for (const g of row.gaps ?? []) out.push(word(t, 'gap', g));
   if (row.reworks) out.push(t('reworks', { n: row.reworks }));
   return out;
@@ -428,9 +431,26 @@ function runLine(host: RowHost, run: Run): unknown {
     <span class="itp-run-head">${word(t, 'role', run.role)}${run.outputRev ? ` · ${t('rev', { n: run.outputRev })}` : ''} · ${run.agent} · ${word(t, 'run', run.state)} · ${when}</span>
     ${run.topicId ? ui.html`<button type="button" class="itp-link" @click=${() => host.ctx.client.openTopic(run.topicId!)}>${run.role === 'review' ? t('act.reviewChat') : t('act.chat')}</button>` : ui.nothing}
     ${run.reason ? ui.html`<div class="itp-why">${run.reason}</div>` : ui.nothing}
-    ${run.brief ? ui.html`<details class="itp-brief"><summary>${t('brief')}</summary><pre class="itp-pre">${run.brief}</pre></details>` : ui.nothing}
+    ${run.brief ? ui.html`<div class="itp-why">${t('briefAt', { path: run.brief })}</div>` : ui.nothing}
     ${run.error ? ui.html`<div class="itp-err">${t('error')}: ${run.error}</div>` : ui.nothing}
   </li>`;
+}
+
+function acceptanceLine(host: RowHost, o: Output): unknown {
+  const { ui, t } = host.ctx;
+  const a = o.acceptance!;
+  const by = a.auto ? t('by.auto') : who(a.by, false, t);
+  if (a.decision === 'reject') return ui.html`<div class="itp-basis"><b>${t('rejectedBy', { who: by })}</b>${a.reason ? ui.html` <span>${a.reason}</span>` : ui.nothing}</div>`;
+  return ui.html`<div class="itp-facts">${t(a.anyway ? 'acceptedAnyway' : 'acceptedBy', { who: by })}</div>`;
+}
+
+function deliveryText(host: RowHost, o: Output): string {
+  const { t } = host.ctx;
+  const d = o.delivery!;
+  if (d.fallback && !d.fallback.landedTo) return t('onFallback', { branch: d.fallback.branch });
+  const to = d.fallback?.landedTo ?? d.to;
+  if (d.kind === 'text') return t('textOutput');
+  return to ? t('landed', { to: `${d.target ?? ''} ${short(to)}`.trim() }) : d.kind;
 }
 
 function outputBlock(host: RowHost, iteration: string, row: TaskRow, o: Output, current: boolean): unknown {
@@ -441,14 +461,15 @@ function outputBlock(host: RowHost, iteration: string, row: TaskRow, o: Output, 
     bits.push(`${short(g.base)}..${short(g.head)}`, t('commits', { n: g.commits }), t('files', { n: g.filesTotal }));
   } else bits.push(t('textOutput'));
   bits.push(o.manifest.reply.chars ? t('replyChars', { n: o.manifest.reply.chars }) : t('noReply'));
+  if (o.manifest.inspected) bits.push(t('inspected'));
   const slot = host.state.slots.get(slotKey(iteration, row.id));
   return ui.html`<div class=${`itp-out${current ? ' is-current' : ''}`}>
     <div class="itp-out-head">${bits.join(' · ')}</div>
     ${(o.manifest.gaps ?? []).length ? ui.html`<div class="itp-facts is-warn">${(o.manifest.gaps ?? []).map((x) => word(t, 'gap', x)).join(' · ')}</div>` : ui.nothing}
     ${g?.files?.length ? ui.html`<div class="itp-files">${g.files.join('  ')}${g.filesTotal > g.files.length ? ' …' : ''}</div>` : ui.nothing}
     ${o.review ? ui.html`<div class="itp-basis"><b>${verdictLabel(o.review, t)}</b>${o.review.basis ? ui.html` <span>${o.review.basis}</span>` : ui.nothing}</div>` : ui.nothing}
-    ${o.acceptance ? ui.html`<div class="itp-facts">${t('acceptedBy', { who: o.acceptance.auto ? t('by.auto') : who(o.acceptance.by, false, t) })}</div>` : ui.nothing}
-    ${o.delivery ? ui.html`<div class="itp-facts">${o.delivery.to ? t('landed', { to: `${o.delivery.target ?? ''} ${short(o.delivery.to)}`.trim() }) : o.delivery.kind}${o.delivery.method ? ` · ${o.delivery.method}` : ''}</div>` : ui.nothing}
+    ${o.acceptance ? acceptanceLine(host, o) : ui.nothing}
+    ${o.delivery ? ui.html`<div class="itp-facts">${deliveryText(host, o)}</div>` : ui.nothing}
     ${current && o.manifest.reply.chars
       ? slot?.body !== undefined
         ? ui.html`<div class="itp-sub">${t('agentSays')}</div><pre class="itp-pre">${slot.body}</pre>`

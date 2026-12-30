@@ -76,7 +76,7 @@ export function who(by: ActorRef | undefined, self: boolean | undefined, t: T): 
 }
 
 export function verdictLabel(v: Verdict, t: T): string {
-  return `${word(t, 'verdict', v.decision)} · ${who(v.by, v.self, t)}`;
+  return `${word(t, 'verdict', v.decision)} · ${who(v.by, v.self, t)}${v.askPerson ? ` · ${t('askPerson')}` : ''}`;
 }
 
 /** What the review chip says, or nothing when the task has no review to speak of. */
