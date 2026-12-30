@@ -214,6 +214,7 @@ type CompletionSummary struct {
 	CompletedAt             int64                  `json:"completedAt"`
 	SucceededCount          int                    `json:"succeededCount"`
 	SucceededTaskIDs        []string               `json:"succeededTaskIds,omitempty"`
+	AcceptedAnyway          []string               `json:"acceptedAnyway,omitempty"` // titles: no verification had passed them
 	PendingAcceptCount      int                    `json:"pendingAcceptCount"`
 	BlockedCount            int                    `json:"blockedCount"`
 	FailedCount             int                    `json:"failedCount"`

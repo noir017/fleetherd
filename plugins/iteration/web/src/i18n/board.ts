@@ -55,6 +55,7 @@ registerMessages('board', {
     badgeFiles: '{n} files',
     badgeHumanCheck: 'Human check',
     badgeNeedsRecheck: 'Needs recheck',
+    badgeAcceptedAnyway: 'Not passed by verification, accepted by a person',
     recheckHint: 'Upstream task {source} changed — recheck recommended.',
 
     actionAccept: 'Accept',
@@ -259,6 +260,7 @@ registerMessages('board', {
     badgeFiles: '{n} 个文件',
     badgeHumanCheck: '需人工确认',
     badgeNeedsRecheck: '需重查',
+    badgeAcceptedAnyway: '未通过验收，人工收下',
     recheckHint: '上游任务 {source} 已重开，建议重新核对。',
 
     actionAccept: '通过',

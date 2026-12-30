@@ -112,6 +112,8 @@ export interface BoardTaskCard {
   readonly activeTopicId?: string;
   readonly reworkCount?: number;
   readonly verificationOutcome?: string;
+  /** Taken by a person although no verification had passed it. */
+  readonly acceptedAnyway?: boolean;
   readonly changedFileCount?: number;
   readonly updatedAt: number;
 }
@@ -181,6 +183,7 @@ export interface AcceptanceView {
   readonly status: string;
   readonly policyMode?: string;
   readonly decisionSource?: string;
+  readonly acceptedAnyway?: boolean;
   readonly decidedBy?: string;
   readonly reason?: string;
   readonly triggers?: readonly ConfirmationTrigger[];

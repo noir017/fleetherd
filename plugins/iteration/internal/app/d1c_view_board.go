@@ -143,6 +143,7 @@ type boardTaskCard struct {
 	ActiveTopicID       string                           `json:"activeTopicId,omitempty"`
 	ReworkCount         int                              `json:"reworkCount,omitempty"`
 	VerificationOutcome string                           `json:"verificationOutcome,omitempty"`
+	AcceptedAnyway      bool                             `json:"acceptedAnyway,omitempty"`
 	ChangedFileCount    int                              `json:"changedFileCount,omitempty"`
 	UpdatedAt           int64                            `json:"updatedAt"`
 }
@@ -202,6 +203,7 @@ type acceptanceView struct {
 	Status         string                           `json:"status"`
 	PolicyMode     string                           `json:"policyMode,omitempty"`
 	DecisionSource string                           `json:"decisionSource,omitempty"`
+	AcceptedAnyway bool                             `json:"acceptedAnyway,omitempty"`
 	DecidedBy      string                           `json:"decidedBy,omitempty"`
 	Reason         string                           `json:"reason,omitempty"`
 	Triggers       []acceptance.ConfirmationTrigger `json:"triggers,omitempty"`
@@ -696,6 +698,7 @@ func (a *App) handleViewIterationBoard(ctx context.Context, req *gatewayplugin.V
 			ActiveAgentID:       att.AgentID,
 			ActiveTopicID:       att.TopicID,
 			ReworkCount:         ver.RejectedCount + acc.RejectedCount,
+			AcceptedAnyway:      acc.AcceptedAnyway,
 			VerificationOutcome: string(ver.Outcome),
 			ChangedFileCount:    changedCount,
 			UpdatedAt:           t.UpdatedAt,
@@ -902,6 +905,7 @@ func (a *App) handleViewTaskDetail(ctx context.Context, req *gatewayplugin.ViewC
 			Status:         string(ar.Status),
 			PolicyMode:     string(ar.PolicyMode),
 			DecisionSource: ar.DecisionSource,
+			AcceptedAnyway: ar.AcceptedAnyway(),
 			DecidedBy:      ar.DecidedBy,
 			Reason:         ar.Reason,
 			Triggers:       trigs,

@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -509,6 +510,48 @@ func TestATaskWhoseReviewWasEndedIsReviewedWhenItIsOpenedAgain(t *testing.T) {
 	l.wantDone()
 	if n := l.tasks()[0].CurrentAttempt; n != 1 {
 		l.fail("the work was done %d times", n)
+	}
+}
+
+// A person, and nobody else, may take what no verification has passed, with a reason. It says so wherever it is shown.
+func TestWhatIsAcceptedAnywaySaysSoEverywhere(t *testing.T) {
+	l := startLife(t, 1, domain.VerifyAll, 1, false, "T1: a")
+	defer l.end()
+	l.g.control(l.until("r"), "terminate", "human")
+	l.quietly(time.Minute)
+	accept := func(reason string) error {
+		return l.view("ui.iteration.task.accept", map[string]any{"iterationId": "it", "taskId": "T1", "reason": reason})
+	}
+	if accept("") == nil {
+		l.fail("it was accepted without a reason")
+	}
+	raw, _ := json.Marshal(map[string]any{"iterationId": "it", "taskId": "T1", "reason": "fine"})
+	for _, actor := range []string{"agent", "plugin", ""} {
+		if _, err := callView(t, l.reg, gatewayplugin.ViewCallRequest{Instance: "i", View: IterationsViewID, Method: "ui.iteration.task.accept", Params: raw, Context: gatewayplugin.ViewContext{Actor: actor, Operator: "x"}}); err == nil {
+			l.fail("%q may accept it", actor)
+		}
+	}
+	if err := accept("fine by me"); err != nil {
+		t.Fatal(err)
+	}
+	l.quietly(30 * time.Second)
+	show := func(method string) string {
+		raw, _ := json.Marshal(map[string]any{"iterationId": "it", "taskId": "T1"})
+		out, err := callView(t, l.reg, gatewayplugin.ViewCallRequest{Instance: "i", View: IterationsViewID, Method: method, Params: raw, Context: humanViewCtx()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		said, _ := json.Marshal(out)
+		return string(said)
+	}
+	if said := show("ui.iteration.board"); !strings.Contains(said, `"acceptedAnyway":true`) {
+		l.fail("the board: %s", said)
+	}
+	if said := show("ui.iteration.task.detail"); !strings.Contains(said, `"acceptedAnyway":true`) || !strings.Contains(said, "fine by me") {
+		l.fail("the task: %s", said)
+	}
+	if said := show("ui.iteration.outcomes"); strings.Count(said, `"acceptedAnyway":`) != 2 || !strings.Contains(said, "未通过验收，人工收下：a") {
+		l.fail("the report: %s", said)
 	}
 }
 
