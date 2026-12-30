@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"sync"
 	"testing"
@@ -18,6 +19,7 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/itermemory"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/limits"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/planreview"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/roles"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/scheduler"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 )
@@ -1029,5 +1031,91 @@ func TestTheMainAgentThePersonChoseNowIsTheOneAsked(t *testing.T) {
 	plan()
 	if p := last(); p.AgentID != "third-agent" || env.topics.ensureCalls != 1 {
 		t.Fatalf("once there is one again: %+v ensure=%d", p, env.topics.ensureCalls)
+	}
+}
+
+// With every main agent out, planning is not stopped until somebody looks: it is asked as before, and a turn that comes
+// to nothing is tried again later by itself, with a time the run profile can wait for.
+func TestPlanningGoesOnWhenEveryMainAgentIsOut(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+	const id = "iter-out"
+	env.seedIteration(t, id, "Ship v1")
+	if err := env.st.SaveRoleCandidates(ctx, id, []domain.RoleCandidate{
+		{Role: domain.RoleManager, Ordinal: 0, AgentID: "mgr-agent", Model: "pro"},
+		{Role: domain.RoleManager, Ordinal: 1, AgentID: "backup-agent", Model: "flash"},
+		{Role: domain.RoleWorker, Ordinal: 0, AgentID: "worker-agent"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	out := map[string]roles.AgentAvailability{}
+	setOut := func(ids ...string) {
+		mu.Lock()
+		defer mu.Unlock()
+		out = map[string]roles.AgentAvailability{}
+		for _, a := range ids {
+			out[a] = roles.AgentAvailability{Status: roles.AgentQuotaExhausted}
+		}
+	}
+	mgr := NewManager(Dependencies{
+		Store: env.st, PlanReview: env.pr, Memory: env.mem, Topics: env.topics, Scheduler: env.sched,
+		Availability: scheduler.AgentAvailabilityFunc(func(context.Context, string) (map[string]roles.AgentAvailability, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			return maps.Clone(out), nil
+		}),
+	})
+	last := func() string { return env.topics.sent[len(env.topics.sent)-1].AgentID }
+	addTask := func(taskID string) {
+		t.Helper()
+		env.advance(time.Second)
+		if _, _, err := env.st.CreateTask(ctx, domain.Task{IterationID: id, ID: taskID, Title: taskID, Source: domain.SourceManual, Status: domain.TaskQueued}, "ev-"+taskID, "human:me"); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	r, err := mgr.TriggerPlan(ctx, TriggerRequest{IterationID: id, Force: true})
+	if err != nil || !r.Invoked || last() != "mgr-agent" {
+		t.Fatalf("first: %+v %v", r, err)
+	}
+	emitTurnEnded(t, mgr, r.TopicID, r.TurnID, gatewayplugin.TopicTurnStatusDone, 10, 10)
+
+	setOut("mgr-agent")
+	addTask("A")
+	if r, err = mgr.TriggerPlan(ctx, TriggerRequest{IterationID: id}); err != nil || !r.Invoked || last() != "backup-agent" {
+		t.Fatalf("with the first out: %+v %v", r, err)
+	}
+	emitTurnEnded(t, mgr, r.TopicID, r.TurnID, gatewayplugin.TopicTurnStatusDone, 10, 10)
+
+	setOut("mgr-agent", "backup-agent")
+	addTask("B")
+	if r, err = mgr.TriggerPlan(ctx, TriggerRequest{IterationID: id}); err != nil || !r.Invoked || last() != "backup-agent" {
+		t.Fatalf("with everybody out it is asked as before: %+v %v", r, err)
+	}
+	emitTurnEnded(t, mgr, r.TopicID, r.TurnID, gatewayplugin.TopicTurnStatusFailed, 0, 0)
+	env.advance(time.Second)
+	sends := env.topics.sendCalls
+	if r, err = mgr.TriggerPlan(ctx, TriggerRequest{IterationID: id}); err != nil || r.Invoked || r.SkipReason != "retry_backoff" || r.NextAllowedAt <= env.st.NowMs() {
+		t.Fatalf("after the failed turn: %+v %v", r, err)
+	}
+
+	setOut()
+	env.advance(2 * time.Minute)
+	if r, err = mgr.TriggerPlan(ctx, TriggerRequest{IterationID: id}); err != nil || !r.Invoked || last() != "mgr-agent" || env.topics.sendCalls != sends+1 {
+		t.Fatalf("once it is back: %+v %v", r, err)
+	}
+
+	// The one it was bound to is no longer the person's: nobody being free, their first is asked.
+	emitTurnEnded(t, mgr, r.TopicID, r.TurnID, gatewayplugin.TopicTurnStatusDone, 10, 10)
+	if err := env.st.SaveRoleCandidates(ctx, id, []domain.RoleCandidate{
+		{Role: domain.RoleManager, Ordinal: 0, AgentID: "third-agent"},
+		{Role: domain.RoleManager, Ordinal: 1, AgentID: "backup-agent"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	setOut("third-agent", "backup-agent")
+	if r, err = mgr.TriggerPlan(ctx, TriggerRequest{IterationID: id, Force: true}); err != nil || !r.Invoked || last() != "third-agent" {
+		t.Fatalf("bound one gone, everybody out: %+v %v", r, err)
 	}
 }
