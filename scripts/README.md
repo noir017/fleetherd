@@ -65,7 +65,8 @@ GITHUB_REPOSITORY=noir017/fleetherd WAIT_MINUTES=0 node scripts/latest-gate.mjs 
 
 Run by `image.yml` before it moves the image's `:latest`: waits for `ci.yml` and `webui-e2e.yml` on the
 version's commit and exits non-zero, saying which is red and what to do, unless the newest run of each
-succeeded. It deliberately does not look at `build.yml`, which runs the same tests again. By hand it
+succeeded. It deliberately does not look at `coverage.yml` (the slower coverage run on `main`) or
+`build.yml` (tarball packaging). By hand it
 needs `gh` logged in, and only reads. What follows a refusal is in
 [docs/releasing.md](../docs/releasing.md#when-latest-stays-back).
 

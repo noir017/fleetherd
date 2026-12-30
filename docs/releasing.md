@@ -35,9 +35,12 @@ a host set up before 3.0.0).
   running daemon you can check only after step 3, in a later turn; until you have, say so plainly
   instead of implying it was checked.
 - **CI does not hold a release back; it holds `:latest` back.** The full Vitest suite runs in `ci.yml`
-  (pushes to `main`, and pull requests) and again in `build.yml` (every push, tags included), and the
-  browser tests in `webui-e2e.yml` (pushes that touch the web UI, and every tag). Testing and releasing
-  are decoupled: neither `npm run release` nor the Release and the `X.Y.Z` image wait for them
+  (sharded in parallel, on pushes to `main` and pull requests) alongside `test:remote`, SDK checks,
+  and gateway plugin integration tests; coverage runs separately in `coverage.yml` (pushes to `main`)
+  and does not gate `:latest`. `build.yml` runs the fast build gates (typecheck, lint, `test:remote`)
+  and packs the tarball on every push without re-running Vitest, and `webui-e2e.yml` runs the browser
+  tests (pushes that touch the web UI, and every tag). Testing and releasing are decoupled: neither
+  `npm run release` nor the Release and the `X.Y.Z` image wait for them
   (2026-11-20). `:latest`, which the gateway host pulls, does ([below](#when-latest-stays-back)). So
   look at the last runs on `main` before step 1: released on a red `main`, a version does not reach the
   host.
@@ -103,9 +106,10 @@ never rolls the host back to it. `scripts/latest-gate.mjs` is the check, and run
 - **A release that changes the host's helper stops every agent there once**, mid-background-work
   included. The helper (`fleetherd-remote`) is installed under a hash of its own bytes, so what counts
   is the binary, not the source: a diff of `remote/` that comes up empty proves nothing, because a new
-  Go compiler changes the bytes with no change to the source (3.96.1). That is why `ci.yml`, `build.yml`
-  and `release.yml` pin one exact Go version. Upgrading it, for a security fix in Go's standard library
-  say, is a release that changes the helper: move all three together, and treat it as one. Compare the
+  Go compiler changes the bytes with no change to the source (3.96.1). That is why `ci.yml`,
+  `coverage.yml`, `build.yml` and `release.yml` pin one exact Go version. Upgrading it, for a security
+  fix in Go's standard library say, is a release that changes the helper: move all four together, and
+  treat it as one. Compare the
   published binaries once step 1 is done:
 
   ```bash

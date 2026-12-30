@@ -123,12 +123,16 @@ describe('the workflows', () => {
   });
 
   it('build with one exact Go version: another one replaces the helper on every host', () => {
-    const versions = ['ci.yml', 'build.yml', 'release.yml'].flatMap((file) =>
+    const files = ['ci.yml', 'coverage.yml', 'build.yml', 'release.yml'];
+    const byFile = files.map((file) =>
       Object.values(load(file).jobs).flatMap((job) =>
         (job.steps ?? []).filter((s) => s.uses?.startsWith('actions/setup-go@')).map((s) => s.with['go-version']),
       ),
     );
-    expect(versions).toHaveLength(3);
+    for (const [i, list] of byFile.entries()) {
+      expect(list.length, files[i]).toBeGreaterThanOrEqual(1);
+    }
+    const versions = byFile.flat();
     expect(new Set(versions).size).toBe(1);
     expect(versions[0]).toMatch(/^\d+\.\d+\.\d+$/);
   });

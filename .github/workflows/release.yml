@@ -37,7 +37,7 @@ jobs:
           cache: npm
       # fleetherd-remote (remote/) is Go: its tests run here, and `npm run build` cross-compiles it.
       # Pinned: a new Go changes the helper's bytes, and the release that carries them stops every
-      # agent on every host once. Upgrade it on purpose, in all three workflows, as such a release
+      # agent on every host once. Upgrade it on purpose, across all workflows, as such a release
       # (docs/releasing.md). Not go.mod: its `go` line is only the language floor.
       - uses: actions/setup-go@v7
         with:

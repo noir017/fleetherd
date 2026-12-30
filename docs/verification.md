@@ -41,7 +41,7 @@ below was run as written on a 4-vCPU Linux container; the times are from there (
 - **A HOME per test file.** `vitest.setup.ts` gives each one its own: code under test makes
   directories under the home it finds, and the suite runs on machines whose home is live.
 - **What never runs locally**: `npm test` and `npm run test:coverage`. The full suite is heavy on
-  shared containers and runs only in CI (`ci.yml`, `build.yml`). `npx vitest related <files> --run` is
+  shared containers and runs only in CI (`ci.yml` sharded; `coverage.yml` for coverage). `npx vitest related <files> --run` is
   allowed, but on a hub file (`types.ts`, `daemon/daemon.ts`, anything under `platform/webui/`) it
   selects most of the suite: name the test files instead.
 - If your machine transparently routes `npm`/`npx` to a remote test runner, files those runs
@@ -106,7 +106,7 @@ npm run typecheck && npm run lint && \
   (umask 0022; env $(env | grep -oE '^(FLEETHERD|TALKCODE)_[A-Z_]+' | sed 's/^/-u /') npm run test:remote) && \
   npm run build
 test -f dist/webui-assets/manifest.json && test -f dist/webui-assets/licenses.txt
-gh run list --workflow ci.yml --limit 3          # the full suite + coverage, on the pushed commit
+gh run list --workflow ci.yml --limit 3          # the full suite (sharded), SDK and plugin tests, on the pushed commit
 gh run list --workflow webui-e2e.yml --limit 3   # the browser tests; red in either holds `:latest` back
 
 Then follow [releasing.md](releasing.md). Docs- and tests-only changes get no release.

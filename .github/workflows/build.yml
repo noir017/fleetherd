@@ -1,10 +1,10 @@
 name: Build
 
-# Upstream `ci.yml` is a quality gate only — it uploads a coverage report and no
-# installable artifact. This workflow adds the packaging step: same gates first
-# (a tarball that fails typecheck/lint/tests is not worth installing), then
-# `npm pack` so the exact CI-built tarball can be fetched with `gh run download`
-# and installed with `npm i -g`.
+# Packs an installable tarball on every push so any commit can be fetched with
+# `gh run download` and installed with `npm i -g`. Runs the fast build gates
+# (typecheck, lint, test:remote) before building and packing; the full Vitest
+# suite runs in `ci.yml` (and coverage in `coverage.yml`) rather than repeating
+# here.
 
 on:
   push:
@@ -21,7 +21,7 @@ jobs:
           cache: npm
       # fleetherd-remote (remote/) is Go: its tests run here, and `npm run build` cross-compiles it.
       # Pinned: a new Go changes the helper's bytes, and the release that carries them stops every
-      # agent on every host once. Upgrade it on purpose, in all three workflows, as such a release
+      # agent on every host once. Upgrade it on purpose, across all workflows, as such a release
       # (docs/releasing.md). Not go.mod: its `go` line is only the language floor.
       - uses: actions/setup-go@v7
         with:
@@ -37,9 +37,6 @@ jobs:
 
       - name: Lint
         run: npm run lint
-
-      - name: Test
-        run: npm test
 
       - name: Test fleetherd-remote
         run: npm run test:remote
