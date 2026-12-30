@@ -1,171 +1,289 @@
-package app_test
+package app
 
 import (
-	"bufio"
-	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
-	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
-	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
+	sdk "github.com/noir017/fleetherd/sdk/go"
 
-	"github.com/noir017/fleetherd/plugins/iteration/internal/app"
-	"github.com/noir017/fleetherd/plugins/iteration/internal/version"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/engine"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 )
 
-func readFrame(t *testing.T, r *bufio.Reader) map[string]any {
-	t.Helper()
-	line, err := r.ReadBytes('\n')
-	if err != nil {
-		t.Fatalf("read frame: %v", err)
-	}
-	var msg map[string]any
-	if err := json.Unmarshal(line, &msg); err != nil {
-		t.Fatalf("unmarshal frame %q: %v", string(line), err)
-	}
-	return msg
-}
+const executorTopic = "web#main#exec"
 
-func writeFrame(t *testing.T, w io.Writer, msg map[string]any) {
+// newApp has one paused iteration whose task t1 has output version 1, made in executorTopic; paused, so nothing
+// asks the gateway.
+func newApp(t *testing.T) (*App, *store.Store) {
 	t.Helper()
-	b, err := json.Marshal(msg)
+	st, err := store.Open(t.TempDir(), func() int64 { return time.Now().UnixMilli() })
 	if err != nil {
 		t.Fatal(err)
 	}
-	b = append(b, '\n')
-	if _, err := w.Write(b); err != nil {
-		t.Fatalf("write frame: %v", err)
-	}
-}
-
-// I01: end-to-end stdio wire protocol handshake, isolated storage init, info query, clean shutdown & exit 0.
-func TestWireLifecycleWithIsolatedStorage(t *testing.T) {
-	t.Run("at once", func(t *testing.T) { wireLifecycle(t, false) })
-	t.Run("the database cannot be opened at first", func(t *testing.T) { wireLifecycle(t, true) })
-}
-
-func wireLifecycle(t *testing.T, inTheWay bool) {
-	inR, inW := io.Pipe()
-	outR, outW := io.Pipe()
-	var logs bytes.Buffer
-
-	dataDir := filepath.Join(t.TempDir(), "plugin-data", "iteration", "files")
-	if inTheWay {
-		if err := os.MkdirAll(filepath.Dir(dataDir), 0o755); err != nil {
-			t.Fatal(err)
+	eng := engine.New(engine.Options{Store: st})
+	a := New(io.Discard)
+	a.st, a.eng = st, eng
+	close(a.ready)
+	t.Cleanup(func() { eng.Stop(); _ = st.Close() })
+	ctx := context.Background()
+	err = st.Tx(ctx, func(tx *store.Tx) error {
+		cfg := store.Config{Title: "demo", Workspace: engine.WorkspaceWorktree, Collab: engine.CollabAssist, PlanReview: "first", Stop: "list"}
+		if _, _, err := tx.InsertIteration(ctx, store.Iteration{ID: "i1", CreateKey: "k", State: store.StatePaused, Config: cfg}); err != nil {
+			return err
 		}
-		if err := os.WriteFile(dataDir, nil, 0o600); err != nil {
-			t.Fatal(err)
+		if _, err := tx.AddTasks(ctx, "i1", []store.NewTask{{SourceKey: "s", Spec: store.TaskSpec{Title: "one"}, Approved: true}}); err != nil {
+			return err
 		}
-		time.AfterFunc(300*time.Millisecond, func() { _ = os.Remove(dataDir) })
-	}
-	a := app.New(app.Options{
-		Stdin:  inR,
-		Stdout: outW,
-		Logger: &logs,
-		Now:    func() time.Time { return time.UnixMilli(1_700_000_000_000) },
+		if err := tx.InsertRun(ctx, store.Run{ID: "r1", IID: "i1", Task: "t1", Role: store.RoleWork, Agent: "fake", TopicKey: "k1", TopicID: executorTopic,
+			State: store.RunCollected, StartedAt: 1, EndedAt: 2}); err != nil {
+			return err
+		}
+		if err := tx.InsertOutput(ctx, store.Output{IID: "i1", Task: "t1", Rev: 1, RunID: "r1", SpecRev: 1, Body: "the reply"}); err != nil {
+			return err
+		}
+		return tx.UpdateTask(ctx, "i1", "t1", store.TaskUpdate{Phase: store.PhaseAccept, OutputRev: intp(1)})
 	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a, st
+}
 
-	done := make(chan int, 1)
-	go func() {
-		p, err := gatewayplugin.NewPlugin(a.SDKOptions())
+func intp(n int) *int { return &n }
+
+func raw(v any) json.RawMessage {
+	b, _ := json.Marshal(v)
+	return b
+}
+
+func rpcCode(err error) int {
+	var r *sdk.RPCError
+	if errors.As(err, &r) {
+		return r.Code
+	}
+	return 0
+}
+
+func invoke(a *App, caller, action, opID string, params any) (any, error) {
+	return a.serviceInvoke(context.Background(), raw(map[string]any{"service": SupervisionService, "action": action, "params": params,
+		"context": map[string]any{"caller": caller, "chain": []string{caller}, "deadlineMs": 5000, "callToken": "tok", "operationId": opID}}))
+}
+
+func session(a *App, conversation, action string, params any) (any, error) {
+	return a.sessionCall(context.Background(), raw(map[string]any{"action": action, "params": params,
+		"context": map[string]any{"conversation": conversation, "platform": "web", "agent": "fake"}}))
+}
+
+func TestEverySessionEntranceIsTheSameOperation(t *testing.T) {
+	a, _ := newApp(t)
+	for _, action := range []string{"tool.verify", "manage.verify"} {
+		out, err := session(a, executorTopic, action, map[string]any{"decision": "pass", "basis": "re-ran it"})
 		if err != nil {
-			_ = outW.Close()
-			done <- 1
-			return
+			t.Fatalf("%s: %v", action, err)
 		}
-		res := p.Run()
-		_ = outW.Close()
-		done <- gatewayplugin.ExitCode(res)
-	}()
-
-	reader := bufio.NewReader(outR)
-
-	// 1. protocol.initialize with isolated dataDir.
-	writeFrame(t, inW, map[string]any{
-		"jsonrpc": "2.0",
-		"id":      1,
-		"method":  "protocol.initialize",
-		"params": map[string]any{
-			"apiVersion":     1,
-			"pluginId":       version.PluginID,
-			"gatewayVersion": "4.2.0",
-			"capabilities":   map[string]any{"available": []string{}},
-			"dataDir":        dataDir,
-		},
-	})
-	initResp := readFrame(t, reader)
-	resObj, ok := initResp["result"].(map[string]any)
-	if !ok || resObj["pluginId"] != version.PluginID || resObj["pluginVersion"] != version.PluginVersion {
-		t.Fatalf("unexpected initialize result: %+v", initResp)
-	}
-
-	// 2. protocol.initialized notification.
-	writeFrame(t, inW, map[string]any{
-		"jsonrpc": "2.0",
-		"method":  "protocol.initialized",
-		"params":  map[string]any{"grantedCapabilities": []string{}},
-	})
-
-	// Poll iteration.info briefly until OnInitialized goroutine finishes opening SQLite.
-	var infoResult map[string]any
-	deadline := time.Now().Add(3 * time.Second)
-	for reqID := 2; time.Now().Before(deadline); reqID++ {
-		writeFrame(t, inW, map[string]any{
-			"jsonrpc": "2.0",
-			"id":      reqID,
-			"method":  "iteration.info",
-			"params":  map[string]any{},
-		})
-		resp := readFrame(t, reader)
-		m, _ := resp["result"].(map[string]any)
-		if ready, _ := m["storageReady"].(bool); ready {
-			infoResult = m
-			break
+		if v := out.(engine.VerifyResult); !v.Self || v.Task != "t1" || v.Rev != 1 {
+			t.Fatalf("%s: %+v", action, v)
 		}
-		time.Sleep(15 * time.Millisecond)
 	}
-	if infoResult == nil {
-		t.Fatalf("storage did not become ready; logs=%s", logs.String())
+	out, err := session(a, executorTopic, "manage.view", map[string]any{"body": true})
+	if err != nil || out.(engine.TaskDetail).Outputs[0].Body != "the reply" {
+		t.Fatalf("a bound session sees its own task: %+v %v", out, err)
 	}
-	if schemaVer, ok := infoResult["schemaVersion"].(float64); !ok || schemaVer < 2 {
-		t.Fatalf("schemaVersion = %v, want >= 2", infoResult["schemaVersion"])
+	_, err = session(a, "web#main#other", "manage.verify", map[string]any{"iteration": "i1", "task": "t1", "decision": "pass", "basis": "x"})
+	if rpcCode(err) != sdk.ErrCodeInvalidParams || !strings.Contains(err.Error(), "current one is 1") {
+		t.Fatalf("an unbound caller names no version: %v", err)
 	}
-
-	// 3. protocol.shutdown + protocol.exit -> exit code 0.
-	writeFrame(t, inW, map[string]any{
-		"jsonrpc": "2.0",
-		"id":      99,
-		"method":  "protocol.shutdown",
-		"params":  map[string]any{},
-	})
-	shutResp := readFrame(t, reader)
-	if _, hasErr := shutResp["error"]; hasErr {
-		t.Fatalf("shutdown returned error: %+v", shutResp)
-	}
-	writeFrame(t, inW, map[string]any{
-		"jsonrpc": "2.0",
-		"method":  "protocol.exit",
-		"params":  map[string]any{},
-	})
-	_ = inW.Close()
-
-	if code := <-done; code != 0 {
-		t.Fatalf("exit code = %d, want 0 (logs=%s)", code, logs.String())
+	added, err := session(a, "web#main#other", "tool.tasks.add", map[string]any{"iteration": "i1", "tasksJson": `[{"title":"two","needs":["t1"]}]`})
+	if err != nil || added.(engine.AddResult).Tasks[0].Needs[0] != "t1" {
+		t.Fatalf("tasks as JSON text, as a tool sends them: %+v %v", added, err)
 	}
 }
 
-// I01 rejection: duplicate handler registration fails fast.
-func TestRegistryRejectsDuplicateHandler(t *testing.T) {
-	defer func() {
-		if r := recover(); r == nil {
-			t.Fatal("expected panic on duplicate handler registration")
+func TestTheSupervisionServiceGoesByTheIterationsLevel(t *testing.T) {
+	a, st := newApp(t)
+	if _, err := invoke(a, "super", "task.verify", "op1", map[string]any{"iteration": "i1", "task": "t1", "rev": 1, "decision": "reject", "basis": "no test"}); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := invoke(a, "super", "task.add", "op2", map[string]any{"iteration": "i1", "text": "from the supervisor"}); err != nil {
+			t.Fatal(err)
 		}
-	}()
-	reg := app.NewRegistry()
-	reg.Register("iteration.test", nil)
-	reg.Register("iteration.test", nil)
+	}
+	tasks, _ := st.Tasks(context.Background(), "i1")
+	if len(tasks) != 2 || tasks[1].Spec.Source.Kind != "plugin" || tasks[1].Spec.Source.ID != "super" {
+		t.Fatalf("the same operation id adds once, as the plugin: %+v", tasks)
+	}
+	res, err := invoke(a, "super", "results.get", "", map[string]any{"iteration": "i1", "task": "t1"})
+	if err != nil || res.(engine.TaskDetail).Outputs[0].Body != "the reply" || res.(engine.TaskDetail).Review.By.ID != "super" {
+		t.Fatalf("%+v %v", res, err)
+	}
+	ctx := context.Background()
+	if err := st.Tx(ctx, func(tx *store.Tx) error {
+		it, _ := tx.Iteration(ctx, "i1")
+		it.Config.Collab = engine.CollabObserve
+		return tx.UpdateIteration(ctx, "i1", store.IterationUpdate{Config: &it.Config})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := invoke(a, "super", "progress.get", "", map[string]any{"iteration": "i1"}); err != nil {
+		t.Fatalf("an observer reads: %v", err)
+	}
+	_, err = invoke(a, "super", "task.add", "op3", map[string]any{"iteration": "i1", "text": "x"})
+	if rpcCode(err) != sdk.ErrCodePermissionDenied {
+		t.Fatalf("an observer adds: %v", err)
+	}
+	_, err = invoke(a, "super", "progress.get", "", map[string]any{"iteration": "missing"})
+	if rpcCode(err) != sdk.ErrCodePermissionDenied || !strings.Contains(err.Error(), "access denied or resource unavailable") {
+		t.Fatalf("a missing iteration looks like a refused one: %v", err)
+	}
+}
+
+func TestThePageNeedsAPerson(t *testing.T) {
+	a, _ := newApp(t)
+	call := func(actor string) error {
+		_, err := a.viewCallRaw(context.Background(), raw(map[string]any{"instance": "x", "view": ViewPage, "method": "ui.iteration.task.verify",
+			"params":  map[string]any{"iteration": "i1", "task": "t1", "rev": 1, "decision": "pass", "basis": "looked"},
+			"context": map[string]any{"operator": "owner", "actor": actor, "view": ViewPage}}))
+		return err
+	}
+	if rpcCode(call("plugin")) != sdk.ErrCodePermissionDenied {
+		t.Fatal("a view call not made by a person went through")
+	}
+	if err := call("operator"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Every entrance names an operation there is, and the manifest declares what the gateway routes to the plugin.
+func TestEveryEntranceLeadsToAnOperationTheManifestDeclares(t *testing.T) {
+	for name, table := range map[string]map[string]string{"page": pageOps, "session": sessionOps, "service": serviceOps} {
+		for k, op := range table {
+			if operations[op] == nil {
+				t.Errorf("%s %s leads to %q, which is no operation", name, k, op)
+			}
+		}
+	}
+	raw, err := os.ReadFile("../../fleetherd-gateway-plugin.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m struct {
+		Contributes struct {
+			SessionActions []struct{ ID string } `json:"sessionActions"`
+			Tools          []struct{ Action string }
+		}
+		Services struct {
+			Provides []struct {
+				ID      string
+				Actions []struct{ ID string }
+			}
+		}
+	}
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err)
+	}
+	declared := map[string]bool{}
+	for _, a := range m.Contributes.SessionActions {
+		declared[a.ID] = true
+	}
+	for k := range sessionOps {
+		if !declared[k] {
+			t.Errorf("session action %s is not in the manifest", k)
+		}
+	}
+	for _, tool := range m.Contributes.Tools {
+		if _, ok := sessionOps[tool.Action]; !ok {
+			t.Errorf("tool action %s is answered by nothing", tool.Action)
+		}
+	}
+	served := map[string]bool{}
+	for _, a := range m.Services.Provides[0].Actions {
+		served[a.ID] = true
+	}
+	for k := range serviceOps {
+		if !served[k] {
+			t.Errorf("service action %s is not in the manifest", k)
+		}
+	}
+}
+
+func TestTheFormFixesWhatAFolderDecides(t *testing.T) {
+	c := store.Config{Title: "t", Workspace: engine.WorkspaceDir, Root: "/data/notes", TargetBranch: "main", Concurrency: 4, Verification: "all",
+		Acceptance: "pick", PlanReview: "first", Collab: engine.CollabAssist}
+	if issues := formIssues(&c); len(issues) != 0 {
+		t.Fatalf("issues %s", raw(issues))
+	}
+	if c.TargetBranch != "" || c.Concurrency != 1 {
+		t.Fatalf("a folder kept branch %q and concurrency %d", c.TargetBranch, c.Concurrency)
+	}
+	c.Workspace = "elsewhere"
+	if issues := formIssues(&c); len(issues) != 1 || issues[0].Code != "bad_workspace" {
+		t.Fatalf("issues %s", raw(issues))
+	}
+	issues := scheduleIssues(&c, []store.Schedule{{Cron: "0 3 * * *", Text: " nightly "}, {Cron: "daily", Text: ""}})
+	if len(issues) != 2 || issues[0].Code != "bad_cron" || issues[0].Params["n"] != 2 || issues[1].Code != "need_schedule_text" {
+		t.Fatalf("issues %s", raw(issues))
+	}
+	if c.Schedules[0].Text != "nightly" {
+		t.Fatalf("schedules %s", raw(c.Schedules))
+	}
+}
+
+func TestARefusalCarriesItsCode(t *testing.T) {
+	a, _ := newApp(t)
+	_, err := session(a, executorTopic, "manage.verify", map[string]any{"iteration": "i1", "task": "t1", "rev": 1, "decision": "maybe", "basis": "x"})
+	var r *sdk.RPCError
+	if !errors.As(err, &r) {
+		t.Fatalf("err %v", err)
+	}
+	var data struct{ Reason, Code string }
+	if json.Unmarshal(r.Data, &data) != nil || data.Reason != engine.RefusedInvalid || data.Code != "bad_decision" {
+		t.Fatalf("data %s", r.Data)
+	}
+}
+
+func TestPausingIsThePersonsOrAManagingPlugins(t *testing.T) {
+	a, st := newApp(t)
+	if _, err := invoke(a, "super", "iteration.resume", "op1", map[string]any{"iteration": "i1"}); rpcCode(err) != sdk.ErrCodePermissionDenied {
+		t.Fatalf("an assisting plugin resumed: %v", err)
+	}
+	ctx := context.Background()
+	if err := st.Tx(ctx, func(tx *store.Tx) error {
+		it, err := tx.Iteration(ctx, "i1")
+		if err != nil {
+			return err
+		}
+		it.Config.Collab = engine.CollabManage
+		return tx.UpdateIteration(ctx, "i1", store.IterationUpdate{Config: &it.Config})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := invoke(a, "super", "iteration.terminate", "op2", map[string]any{"iteration": "i1"}); err != nil {
+		t.Fatalf("a managing plugin could not end it: %v", err)
+	}
+	if it, _ := st.Iteration(ctx, "i1"); it.State != store.StateTerminated {
+		t.Fatal(it.State)
+	}
+}
+
+func TestThePluginAsksForWhatItsManifestLists(t *testing.T) {
+	raw, err := os.ReadFile("../../fleetherd-gateway-plugin.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m struct {
+		Capabilities struct{ Optional []string } `json:"capabilities"`
+	}
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(m.Capabilities.Optional, ",") != strings.Join(Capabilities, ",") {
+		t.Fatalf("manifest %v, asked for %v", m.Capabilities.Optional, Capabilities)
+	}
 }

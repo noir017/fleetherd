@@ -9,14 +9,9 @@ All notable changes to this project are documented here. The format is based on
 
 - **Gateway plugins can read a turn's whole reply, also after the gateway restarts.** `topics.turn` takes `includeFullReply: true` and returns the reply as the conversation library keeps it (up to 200,000 characters) with a `fullReplyStatus` of `complete`, `empty`, `truncated` or `unavailable`, and takes `turnSeq` or a `history-<seq>` turn id to name a turn from before a restart. Until now a plugin saw only the first 4,000 characters of the last text segment, held in memory, so it could not take a result an agent wrote in its reply. Without the new parameter the answer is as before.
 
-### Fixed
+### Changed
 
-- **The Iteration plugin's settings now take effect.** Saving settings no longer turns off "let the main agent decide which tasks to check" or drops the per-task check choices, so on-demand checking no longer quietly checks nothing. A changed main agent or model gets the next request instead of the old one. A goal the main agent called reached, whose evidence did not hold up, is asked about again with what was missing instead of being left alone.
-- **The Iteration plugin no longer cuts what you asked for out of a brief.** When a worker's or checker's brief is long, only background such as memory and earlier tasks is shortened; your requirements and acceptance criteria are always sent whole.
-
-### Removed
-
-- **The Iteration plugin no longer restarts the main agent's session after 20 turns or 120,000 tokens.** Total usage says nothing about how full a session is; the agent and its harness manage their own context. Resetting it yourself still works.
+- **The Iteration plugin is rewritten from scratch: you start an iteration once and it keeps going, a plain reply is enough to hand in work, and the plugin no longer tells agents how to work.** Starting one tags the target branch in your repository (`iteration/<id>/start`) instead of cloning it, and each task works in a git worktree of its own under `.worktrees/`, its session opened in the repository root; a plain folder without git works too. A verdict is given with a tool that any agent can call (`fleetherd plugin-call iteration manage.verify`, or the bound tool in a reviewer's session), and the page shows who gave it, marking a worker's verdict on its own work as self-review. A git task that was not reviewed and made no commit waits for you; work that cannot land on the target goes onto one fallback branch that later tasks start from; a session that fails passes the task to the next candidate; an iteration can be paused, resumed and ended; an optional main agent is an ordinary session that follows your instructions and wakes on an interval; schedules add tasks. The old plugin, some 84,000 lines of Go, made agents call delivery tools and follow fixed procedures that agents on several harnesses could not, and spent turns chasing them instead of doing the work; the new one is about a tenth of that. Iterations made with the old plugin are not carried over (their database stays where it was), and the old code is kept at tag `archive/iteration-plugin-v1`.
 
 ## [4.4.0] - 2026-12-30
 

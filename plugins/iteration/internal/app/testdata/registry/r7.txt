@@ -1,2 +1,0 @@
-viewmethod ui.iteration.tasks.add
-viewmethod ui.iteration.tasks.add.parse

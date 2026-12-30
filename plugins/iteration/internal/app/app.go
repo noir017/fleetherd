@@ -1,370 +1,238 @@
+// Package app is the plugin's front door: the page's view calls, the agents' session actions and tools, the
+// supervision service and the gateway's events all come in here and go to the engine.
 package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"os"
-	"strings"
 	"sync"
 	"time"
 
-	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
-	"github.com/noir017/fleetherd/sdk/go/memory"
+	sdk "github.com/noir017/fleetherd/sdk/go"
 
+	"github.com/noir017/fleetherd/plugins/iteration/internal/engine"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
-	"github.com/noir017/fleetherd/plugins/iteration/internal/topicsclient"
-	"github.com/noir017/fleetherd/plugins/iteration/internal/version"
-	"github.com/noir017/fleetherd/plugins/iteration/internal/workspaceclient"
 )
 
-var ErrStoreNotReady = errors.New("iteration storage is not initialized")
+const (
+	ViewPage = "iterations"
+	ViewSide = "iterations-side"
+)
 
-// Options configures the iteration plugin runtime.
-type Options struct {
-	Stdin           io.Reader
-	Stdout          io.Writer
-	Logger          io.Writer
-	DataDirOverride string
-	Now             func() time.Time
+// Capabilities are what the plugin asks the gateway for when it starts; the manifest lists the same.
+var Capabilities = []string{
+	"agents.health", "events.subscribe", "grants.scope", "operations.query", "services.provide", "sessions.actions",
+	"topics.manage", "triggers.manage", "ui.entries", "ui.views", "workspace.exec", "workspace.files",
 }
 
-// App coordinates the gateway plugin lifecycle and isolated SQLite store.
 type App struct {
-	opts   Options
-	logger io.Writer
+	log io.Writer
 
-	mu       sync.RWMutex
-	store    *store.Store
-	mem      *memory.Store
-	ws       workspaceclient.Client
-	topics   topicsclient.Client
-	plug     *gatewayplugin.Plugin
-	reg      *Registry
-	services map[string]any
-	bgCancel context.CancelFunc
-	initE    error
-	uiLocale string
+	ready chan struct{}
+	once  sync.Once
+	p     *sdk.Plugin
+	eng   *engine.Engine
+	st    *store.Store
+	err   error
+
+	previews *previews
+
+	pushMu  sync.Mutex
+	pending map[string]bool
+	timer   *time.Timer
 }
 
-func New(opts Options) *App {
-	logger := opts.Logger
-	if logger == nil {
-		logger = os.Stderr
-	}
-	return &App{
-		opts:   opts,
-		logger: logger,
-	}
+func New(log io.Writer) *App {
+	return &App{log: log, ready: make(chan struct{}), previews: newPreviews(), pending: map[string]bool{}}
 }
 
-// Store returns the initialized SQLite store or ErrStoreNotReady.
-func (a *App) Store() (*store.Store, error) {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
-	if a.store == nil {
-		if a.initE != nil {
-			return nil, a.initE
+func (a *App) logf(format string, args ...any) {
+	_, _ = fmt.Fprintf(a.log, "[iteration] "+format+"\n", args...)
+}
+
+// Handlers are every method the plugin answers, for the SDK's Options.
+func (a *App) Handlers() (map[string]sdk.Handler, error) {
+	assets, err := viewAssets()
+	if err != nil {
+		return nil, err
+	}
+	return map[string]sdk.Handler{
+		sdk.MethodViewsOpen:      func(context.Context, json.RawMessage) (any, error) { return map[string]any{"ok": true}, nil },
+		sdk.MethodViewsCall:      a.viewCallRaw,
+		sdk.MethodViewsAsset:     assets,
+		sdk.MethodEventsDeliver:  a.eventsDeliver,
+		sdk.MethodSessionsCall:   a.sessionCall,
+		sdk.MethodServicesInvoke: a.serviceInvoke,
+	}, nil
+}
+
+// Start opens the database, subscribes to topic events and starts the engine. Calls that come in before it is
+// done wait for it.
+func (a *App) Start(ctx context.Context, p *sdk.Plugin) {
+	a.once.Do(func() {
+		a.p = p
+		defer close(a.ready)
+		a.err = a.start(ctx, p)
+		if a.err != nil {
+			a.logf("not started: %v", a.err)
 		}
-		return nil, ErrStoreNotReady
-	}
-	return a.store, nil
+	})
 }
 
-// MemoryStore returns the initialized shared memory store or ErrStoreNotReady.
-func (a *App) MemoryStore() (*memory.Store, error) {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
-	if a.mem == nil {
-		if a.initE != nil {
-			return nil, a.initE
-		}
-		return nil, ErrStoreNotReady
+func (a *App) start(ctx context.Context, p *sdk.Plugin) error {
+	dir, ok := p.DataDir()
+	if !ok {
+		return errors.New("the gateway gave no data directory")
 	}
-	return a.mem, nil
+	st, err := store.Open(dir, func() int64 { return time.Now().UnixMilli() })
+	if err != nil {
+		return err
+	}
+	a.st = st
+	a.eng = engine.New(engine.Options{Store: st, Gateway: p, Logf: a.logf, Changed: a.push})
+	if _, err := p.Call(ctx, sdk.MethodEventsSubscribe, map[string]any{"source": sdk.EventSourceGatewayTopics}); err != nil {
+		a.logf("subscribe to topic events: %v; sessions are checked on a timer instead", err)
+	}
+	if _, err := p.Call(ctx, sdk.MethodEventsSubscribe, map[string]any{"source": sdk.TriggersEventSource}); err != nil {
+		a.logf("subscribe to trigger events: %v; schedules add nothing", err)
+	}
+	return a.eng.Start()
 }
 
-// WorkspaceClient returns the gateway workspace client once initialized.
-func (a *App) WorkspaceClient() (workspaceclient.Client, error) {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
-	if a.ws == nil {
-		return nil, ErrStoreNotReady
-	}
-	return a.ws, nil
-}
-
-// TopicsClient returns the gateway managed-topics client once initialized.
-func (a *App) TopicsClient() (topicsclient.Client, error) {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
-	if a.topics == nil {
-		return nil, ErrStoreNotReady
-	}
-	return a.topics, nil
-}
-
-// Plugin returns the underlying gateway plugin handle once initialized.
-func (a *App) Plugin() *gatewayplugin.Plugin {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
-	return a.plug
-}
-
-// NormalizeUILocale maps browser locale tags to "zh-CN" or "en".
-func NormalizeUILocale(raw string) string {
-	low := strings.ToLower(strings.TrimSpace(raw))
-	if low == "" {
-		return ""
-	}
-	if low == "zh" || strings.HasPrefix(low, "zh-") || strings.HasPrefix(low, "zh_") {
-		return "zh-CN"
-	}
-	return "en"
-}
-
-const uiLocaleSetting = "ui.locale"
-
-// UILocale returns the language of the page the person last had open ("zh-CN" or "en"), or "" when there was none.
-func (a *App) UILocale() string {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
-	if a.uiLocale == "" && a.store != nil {
-		saved, _ := a.store.PluginSetting(context.Background(), uiLocaleSetting)
-		return NormalizeUILocale(saved)
-	}
-	return a.uiLocale
-}
-
-// SetUILocale updates the remembered UI locale and refreshes dynamic sidebar entry titles.
-func (a *App) SetUILocale(raw string) {
-	norm := NormalizeUILocale(raw)
-	if norm == "" || norm == a.UILocale() {
+func (a *App) Stop() {
+	select {
+	case <-a.ready:
+	default:
 		return
 	}
-	a.mu.Lock()
-	a.uiLocale = norm
-	st := a.store
-	a.mu.Unlock()
-	if st != nil {
-		// Kept, because most cards are written while no page is open, and after a restart nothing else says it.
-		a.logSweepError("save ui locale", st.SetPluginSetting(context.Background(), uiLocaleSetting, norm))
+	if a.eng != nil {
+		a.eng.Stop()
 	}
-	a.badgeHub().scheduleSync()
+	if a.st != nil {
+		_ = a.st.Close()
+	}
 }
 
-func (a *App) formatPrimaryTopicTitle(title string) string {
-	trimmed := strings.TrimSpace(title)
-	if a.UILocale() == "zh-CN" {
-		return fmt.Sprintf("迭代：%s", trimmed)
+func (a *App) engine(ctx context.Context) (*engine.Engine, error) {
+	select {
+	case <-a.ready:
+	case <-ctx.Done():
+		return nil, ctx.Err()
 	}
-	return fmt.Sprintf("Iteration: %s", trimmed)
+	if a.err != nil {
+		return nil, sdk.NewRPCError(sdk.ErrCodeInternalError, "the iteration plugin did not start: "+a.err.Error(), nil)
+	}
+	return a.eng, nil
 }
 
-func (a *App) activeRegistry() *Registry {
-	a.mu.RLock()
-	reg := a.reg
-	a.mu.RUnlock()
-	if reg != nil {
-		return reg
+func (a *App) eventsDeliver(ctx context.Context, raw json.RawMessage) (any, error) {
+	req, err := sdk.ParseEventsDeliverRequest(raw)
+	if err != nil {
+		return nil, sdk.NewRPCError(sdk.ErrCodeInvalidParams, err.Error(), nil)
 	}
-	reg = NewRegistry()
-	registerModules(reg, a)
-	return reg
+	eng, err := a.engine(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if req.Gap != nil {
+		a.logf("topic events skipped some (%s); looking at every session", req.Gap.Reason)
+		eng.Recheck()
+	}
+	for _, ev := range req.Events {
+		if ev.Source == sdk.TriggersEventSource && ev.Type == sdk.TriggerEventFired {
+			if err := a.triggerFired(ctx, eng, ev.ID, ev.Data); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if ev.Source != sdk.EventSourceGatewayTopics || ev.Type != sdk.EventTopicTurnEnded {
+			continue
+		}
+		var turn sdk.TopicTurnRecord
+		if err := json.Unmarshal(ev.Data, &turn); err != nil || turn.TopicID == "" {
+			a.logf("event %s: unreadable turn: %v", ev.ID, err)
+			continue
+		}
+		if err := eng.TurnEnded(ctx, ev.ID, turn); err != nil {
+			return nil, err
+		}
+	}
+	return map[string]any{}, nil
 }
 
-func (a *App) service(key string) (any, bool) {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
-	if a.services == nil {
-		return nil, false
-	}
-	v, ok := a.services[key]
-	return v, ok
-}
-
-func (a *App) setService(key string, val any) any {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.services == nil {
-		a.services = make(map[string]any)
-	}
-	if existing, ok := a.services[key]; ok {
-		return existing
-	}
-	a.services[key] = val
-	return val
-}
-
-func (a *App) stopBackground(_ context.Context) error {
-	a.mu.Lock()
-	cancel := a.bgCancel
-	a.bgCancel = nil
-	a.mu.Unlock()
-	if cancel != nil {
-		cancel()
-	}
-	return nil
-}
-
-func (a *App) initStorage(ctx context.Context, dataDir string) error {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.store != nil {
+func (a *App) triggerFired(ctx context.Context, eng *engine.Engine, id string, raw json.RawMessage) error {
+	var fired sdk.TriggerFiredEventData
+	if err := json.Unmarshal(raw, &fired); err != nil {
+		a.logf("event %s: unreadable trigger: %v", id, err)
 		return nil
 	}
-	var stOpts []store.Options
-	if a.opts.Now != nil {
-		stOpts = append(stOpts, store.Options{Now: a.opts.Now})
+	iid, n, ok := engine.ParseTriggerKey(fired.Key)
+	if !ok {
+		a.logf("event %s: trigger %q is not an iteration's schedule", id, fired.Key)
+		return nil
 	}
-	st, err := store.Open(ctx, dataDir, stOpts...)
-	if err != nil {
-		a.initE = err
-		return err
+	err := eng.ScheduleFired(ctx, iid, n, fired.PlannedAt)
+	if errors.Is(err, store.ErrNotFound) {
+		a.logf("event %s: trigger %q names no iteration", id, fired.Key)
+		return nil
 	}
-	var memOpts []memory.Options
-	if a.opts.Now != nil {
-		memOpts = append(memOpts, memory.Options{Now: a.opts.Now})
-	}
-	mem, err := memory.Open(ctx, dataDir, memOpts...)
-	if err != nil {
-		_ = st.Close()
-		a.initE = err
-		return err
-	}
-	a.store = st
-	a.mem = mem
-	a.initE = nil
-	return nil
+	return err
 }
 
-func (a *App) closeStorage() error {
-	a.mu.Lock()
-	st := a.store
-	mem := a.mem
-	cancel := a.bgCancel
-	a.store = nil
-	a.mem = nil
-	a.services = nil
-	a.bgCancel = nil
-	a.mu.Unlock()
-	if cancel != nil {
-		cancel()
-	}
-	var firstErr error
-	if mem != nil {
-		if err := mem.Close(); err != nil && firstErr == nil {
-			firstErr = err
-		}
-	}
-	if st != nil {
-		if err := st.Close(); err != nil && firstErr == nil {
-			firstErr = err
-		}
-	}
-	return firstErr
-}
-
-// SDKOptions builds gatewayplugin.Options wired to this App.
-func (a *App) SDKOptions() gatewayplugin.Options {
-	reg := NewRegistry()
-	registerModules(reg, a)
-
-	return gatewayplugin.Options{
-		PluginID:      version.PluginID,
-		PluginVersion: version.PluginVersion,
-		Capabilities: gatewayplugin.Capabilities{
-			Optional: reg.OptionalCapabilities(),
-		},
-		Reader:   a.opts.Stdin,
-		Writer:   a.opts.Stdout,
-		Logger:   a.logger,
-		Handlers: reg.Handlers(),
-		OnInitialized: func(ctx context.Context, p *gatewayplugin.Plugin) {
-			a.mu.Lock()
-			a.ws = workspaceclient.NewPluginClient(p)
-			a.topics = topicsclient.Granted(topicsclient.Resending(topicsclient.Counting(topicsclient.NewPluginClient(p), a.countTurn), a.sessionTools), a.agentRemoved)
-			a.plug = p
-			a.mu.Unlock()
-			dataDir := a.opts.DataDirOverride
-			if dataDir == "" {
-				var ok bool
-				dataDir, ok = p.DataDir()
-				if !ok || dataDir == "" {
-					_, _ = fmt.Fprintf(a.logger, "[%s] gateway did not supply dataDir; storage remains closed\n", version.PluginID)
-					return
-				}
-			}
-			// ctx ends with the connection to the gateway, and so must everything started here.
-			bgCtx, cancel := context.WithCancel(ctx)
-			a.mu.Lock()
-			a.bgCancel = cancel
-			a.mu.Unlock()
-			a.begin(bgCtx, p, reg, dataDir)
-		},
-		OnShutdown: func(ctx context.Context) error {
-			return a.runShutdownHooks(ctx, reg)
-		},
-	}
-}
-
-// begin opens the database and starts working. Without one the plugin would be there and do nothing until somebody
-// started it anew, so it goes on trying.
-func (a *App) begin(ctx context.Context, p *gatewayplugin.Plugin, reg *Registry, dataDir string) {
-	said := ""
-	open := func() bool {
-		err := a.initStorage(ctx, dataDir)
-		if err == nil {
-			go a.runStartupHooks(ctx, p, reg)
-			return true
-		}
-		if err.Error() != said {
-			said = err.Error()
-			_, _ = fmt.Fprintf(a.logger, "[%s] failed to open isolated store, trying again: %v\n", version.PluginID, err)
-		}
-		return false
-	}
-	if open() {
+// push tells open pages that an iteration changed, at most a few times a second.
+func (a *App) push(iid string) {
+	a.pushMu.Lock()
+	defer a.pushMu.Unlock()
+	a.pending[iid] = true
+	if a.timer != nil {
 		return
 	}
-	go func() {
-		for wait := time.Second; ; wait = min(2*wait, time.Minute) {
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(wait):
+	a.timer = time.AfterFunc(250*time.Millisecond, func() {
+		a.pushMu.Lock()
+		ids := make([]string, 0, len(a.pending))
+		for id := range a.pending {
+			ids = append(ids, id)
+		}
+		clear(a.pending)
+		a.timer = nil
+		a.pushMu.Unlock()
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		for _, view := range []string{ViewPage, ViewSide} {
+			if _, err := a.p.EmitUI(ctx, sdk.UIEmitParams{View: view, Event: "changed", Data: map[string]any{"iterations": ids}}); err != nil {
+				a.logf("tell the page: %v", err)
 			}
-			if open() {
-				return
+		}
+	})
+}
+
+// rpcError turns an engine refusal into what the caller is told; anything else is logged and kept vague.
+func (a *App) rpcError(err error) error {
+	if err == nil {
+		return nil
+	}
+	var r *engine.Refusal
+	if errors.As(err, &r) {
+		d := map[string]any{"reason": r.Kind}
+		if r.Said != nil {
+			d["code"] = r.Said.Code
+			if len(r.Said.Params) > 0 {
+				d["params"] = r.Said.Params
 			}
 		}
-	}()
-}
-
-func (a *App) runStartupHooks(ctx context.Context, p *gatewayplugin.Plugin, reg *Registry) {
-	for _, hook := range reg.StartupHooks() {
-		if ctx.Err() != nil {
-			return
+		data, _ := json.Marshal(d)
+		if r.Kind == engine.RefusedDenied {
+			return sdk.NewRPCError(sdk.ErrCodePermissionDenied, r.Msg, data)
 		}
-		if err := hook.Fn(ctx, p); err != nil && ctx.Err() == nil {
-			_, _ = fmt.Fprintf(a.logger, "[%s] startup hook %s failed: %v\n", version.PluginID, hook.Name, err)
-		}
+		return sdk.NewRPCError(sdk.ErrCodeInvalidParams, r.Msg, data)
 	}
-}
-
-func (a *App) runShutdownHooks(ctx context.Context, reg *Registry) error {
-	var firstErr error
-	for _, hook := range reg.ShutdownHooks() {
-		if err := hook.Fn(ctx); err != nil && firstErr == nil {
-			firstErr = err
-		}
+	var rpc *sdk.RPCError
+	if errors.As(err, &rpc) {
+		return err
 	}
-	return firstErr
-}
-
-// RunStdio runs the iteration plugin over stdin/stdout and returns the process exit code.
-func RunStdio(opts Options) int {
-	a := New(opts)
-	return gatewayplugin.RunStdio(a.SDKOptions())
+	a.logf("%v", err)
+	return sdk.NewRPCError(sdk.ErrCodeInternalError, "the iteration plugin failed: "+err.Error(), nil)
 }

@@ -1,7 +1,7 @@
 {
   "id": "iteration",
   "name": "Iteration",
-  "version": "0.1.0",
+  "version": "0.5.0",
   "apiVersion": 1,
   "entry": {
     "runtime": "exec",
@@ -21,7 +21,6 @@
       "sessions.actions",
       "topics.manage",
       "triggers.manage",
-      "ui.cards",
       "ui.entries",
       "ui.views",
       "workspace.exec",
@@ -55,326 +54,128 @@
     ],
     "sessionActions": [
       {
-        "id": "tasks.submit",
-        "title": "Submit external task to an iteration"
+        "id": "manage.view",
+        "title": "Show iterations, one iteration's tasks, or one task with its outputs and verdicts"
       },
       {
-        "id": "worker.submit_result",
-        "title": "Submit iteration task attempt result"
+        "id": "manage.tasks.add",
+        "title": "Add tasks to an iteration"
       },
       {
-        "id": "reviewer.submit_verdict",
-        "title": "Submit iteration verification verdict"
+        "id": "manage.verify",
+        "title": "Record a pass or reject verdict, with its basis, on one version of a task's output"
       },
       {
-        "id": "manager.propose_plan",
-        "title": "Propose iteration plan changes (tasks, dependencies, acceptance criteria)"
+        "id": "manage.inspect",
+        "title": "Read a task's worktree as it stands and make what is new there its next version"
       },
       {
-        "id": "manager.assess_goal",
-        "title": "Submit evidence-backed iteration goal achievement assessment"
+        "id": "tool.view",
+        "title": "The view tool of a session the iteration opened"
       },
       {
-        "id": "manager.propose_exploration",
-        "title": "Propose bounded exploration tasks within direction and scope"
+        "id": "tool.tasks.add",
+        "title": "The add_tasks tool of a session the iteration opened"
       },
       {
-        "id": "manager.submit_intervention",
-        "title": "Submit iteration manager rework intervention decision"
-      },
-      {
-        "id": "manager.submit_retrospective",
-        "title": "Submit iteration manager periodic retrospective report, memory updates, and plan adjustments"
+        "id": "tool.verify",
+        "title": "The verify tool of a session the iteration opened"
       }
     ],
     "tools": [
       {
-        "name": "submit_result",
-        "description": "Submit the structured completion or failure receipt for the current iteration task attempt.",
-        "action": "worker.submit_result",
+        "name": "view",
+        "description": "Show this session's iteration and task: the task list, or one task with its output versions and verdicts. Pass iteration or task to look elsewhere.",
+        "action": "tool.view",
         "scope": "bound",
         "inputSchema": {
           "type": "object",
           "properties": {
-            "status": {
+            "iteration": {
               "type": "string",
-              "description": "Outcome of the task attempt: succeeded or failed.",
-              "enum": [
-                "succeeded",
-                "failed"
-              ]
+              "description": "Iteration id; defaults to this session's."
             },
-            "summary": {
+            "task": {
               "type": "string",
-              "description": "Concise summary of what was completed or why the attempt failed."
+              "description": "Task id; defaults to this session's task."
             },
-            "artifactsJson": {
-              "type": "string",
-              "description": "Optional JSON array string of produced artifacts: [{\"kind\":\"file|directory|git_commit|link\",\"title\":\"...\",\"relPath|commitSha|linkUrl\":\"...\"}]."
-            },
-            "errorMessage": {
-              "type": "string",
-              "description": "Optional error details when status is failed."
-            },
-            "receiptId": {
-              "type": "string",
-              "description": "Optional idempotency key for this receipt submission."
-            }
-          },
-          "required": [
-            "status",
-            "summary"
-          ],
-          "additionalProperties": false
-        }
-      },
-      {
-        "name": "submit_verification",
-        "description": "Submit the structured verification verdict for the current iteration task. Passing verdicts require verifiable evidence.",
-        "action": "reviewer.submit_verdict",
-        "scope": "bound",
-        "inputSchema": {
-          "type": "object",
-          "properties": {
-            "verdict": {
-              "type": "string",
-              "description": "Verification decision: pass or reject.",
-              "enum": [
-                "pass",
-                "reject"
-              ]
-            },
-            "summary": {
-              "type": "string",
-              "description": "Concise explanation of the verification decision."
-            },
-            "evidenceJson": {
-              "type": "string",
-              "description": "JSON array of verifiable evidence items (required when verdict is pass): [{\"kind\":\"command|test_result|artifact_check|file_excerpt|link\",\"command|artifactRef|location|linkUrl\":\"...\",\"exitCode\":0,\"summary\":\"...\"}]."
-            },
-            "findingsJson": {
-              "type": "string",
-              "description": "Optional JSON array of defect strings when verdict is reject."
-            },
-            "requestHumanAccept": {
+            "body": {
               "type": "boolean",
-              "description": "Optional flag recommending human confirmation during acceptance."
-            },
-            "humanAcceptReason": {
-              "type": "string",
-              "description": "Optional reason when requestHumanAccept is true."
-            },
-            "verdictId": {
-              "type": "string",
-              "description": "Optional idempotency key for this verdict submission."
+              "description": "Include the full reply of the current output."
             }
           },
-          "required": [
-            "verdict",
-            "summary"
-          ],
           "additionalProperties": false
         }
       },
       {
-        "name": "propose_plan",
-        "description": "Propose a complete set of iteration tasks, dependency edges, acceptance criteria, or requirement updates through plan review.",
-        "action": "manager.propose_plan",
+        "name": "add_tasks",
+        "description": "Add tasks to this session's iteration. Give text with one task per line (indented lines are its details), or tasksJson.",
+        "action": "tool.tasks.add",
         "scope": "bound",
         "inputSchema": {
           "type": "object",
           "properties": {
-            "direction": {
+            "text": {
               "type": "string",
-              "description": "Optional updated iteration direction (always requires human confirmation)."
+              "description": "One task per line; indented lines below a task are its details."
             },
             "tasksJson": {
               "type": "string",
-              "description": "JSON array of tasks: [{\"id\":\"T1\",\"title\":\"...\",\"description\":\"...\",\"acceptanceCriteria\":\"...\",\"priority\":10}]."
+              "description": "JSON array of {title, body?, criteria?, needs?: [task ids], ref?}."
             },
-            "edgesJson": {
+            "requestId": {
               "type": "string",
-              "description": "Optional JSON array of DAG edges: [{\"taskId\":\"T2\",\"dependsOnTaskId\":\"T1\"}]."
+              "description": "Repeating a call with the same requestId adds nothing twice."
             },
-            "cancelTaskIdsJson": {
+            "iteration": {
               "type": "string",
-              "description": "Optional JSON array of task IDs to cancel."
-            },
-            "scopeJson": {
-              "type": "string",
-              "description": "Optional JSON object of scope changes: {\"agents\":[],\"roots\":[],\"purposes\":[],\"commands\":[]}."
-            },
-            "summary": {
-              "type": "string",
-              "description": "Concise summary of the proposed plan changes."
+              "description": "Iteration id; defaults to this session's."
             }
           },
           "additionalProperties": false
         }
       },
       {
-        "name": "assess_goal",
-        "description": "Assess whether the iteration goal has been achieved. Claiming achieved=true requires verifiable evidence of accepted tasks or artifacts.",
-        "action": "manager.assess_goal",
+        "name": "verify",
+        "description": "Record your verdict on the version of this session's task you were given. Both a pass and a reject need their basis: what you checked and what it showed, or what is wrong.",
+        "action": "tool.verify",
         "scope": "bound",
         "inputSchema": {
           "type": "object",
           "properties": {
-            "achieved": {
-              "type": "boolean",
-              "description": "True only when the goal is verified as achieved with concrete evidence."
-            },
-            "summary": {
+            "decision": {
               "type": "string",
-              "description": "Concise summary of the goal assessment."
-            },
-            "evidenceJson": {
-              "type": "string",
-              "description": "JSON array of verifiable evidence items: [{\"kind\":\"task_accepted|artifact|verification|command|link\",\"taskId\":\"...\",\"artifactRef\":\"...\",\"command\":\"...\",\"exitCode\":0,\"summary\":\"...\"}]."
-            },
-            "missingCriteriaJson": {
-              "type": "string",
-              "description": "Optional JSON array of remaining unmet goal criteria when achieved is false."
-            }
-          },
-          "required": [
-            "achieved",
-            "summary"
-          ],
-          "additionalProperties": false
-        }
-      },
-      {
-        "name": "propose_exploration",
-        "description": "Propose up to the configured batch size of non-duplicate exploration tasks within the allowed direction and scope, or report noMoreWork=true.",
-        "action": "manager.propose_exploration",
-        "scope": "bound",
-        "inputSchema": {
-          "type": "object",
-          "properties": {
-            "candidatesJson": {
-              "type": "string",
-              "description": "JSON array of candidate tasks: [{\"id\":\"...\",\"title\":\"...\",\"description\":\"...\",\"acceptanceCriteria\":\"...\",\"scope\":\"...\",\"priority\":0,\"dedupKey\":\"...\",\"outOfScope\":false}]."
-            },
-            "noMoreWork": {
-              "type": "boolean",
-              "description": "Set to true when no worthwhile non-duplicate work remains in scope."
-            },
-            "summary": {
-              "type": "string",
-              "description": "Concise summary of the exploration pass."
-            }
-          },
-          "additionalProperties": false
-        }
-      },
-      {
-        "name": "submit_rework_intervention",
-        "description": "Submit the manager intervention decision after automatic rework attempts are exhausted: reassign, split, change_approach, or escalate.",
-        "action": "manager.submit_intervention",
-        "scope": "bound",
-        "inputSchema": {
-          "type": "object",
-          "properties": {
-            "action": {
-              "type": "string",
-              "description": "Intervention action: reassign, split, change_approach, or escalate.",
               "enum": [
-                "reassign",
-                "split",
-                "change_approach",
-                "escalate"
-              ]
+                "pass",
+                "reject"
+              ],
+              "description": "pass or reject."
             },
-            "summary": {
+            "basis": {
               "type": "string",
-              "description": "Concise explanation of the manager decision."
+              "description": "What you checked and what it showed; for a reject, what is wrong. It is passed on as you write it."
             },
-            "targetAgentId": {
-              "type": "string",
-              "description": "Approved worker agent ID when action is reassign."
+            "rev": {
+              "type": "integer",
+              "description": "Output version; defaults to the one this session was given."
             },
-            "targetModel": {
+            "iteration": {
               "type": "string",
-              "description": "Optional model override when action is reassign."
+              "description": "Iteration id; defaults to this session's."
             },
-            "targetThinking": {
+            "task": {
               "type": "string",
-              "description": "Optional thinking override when action is reassign."
+              "description": "Task id; defaults to this session's task."
             },
-            "approach": {
-              "type": "string",
-              "description": "Revised approach or guidance when action is change_approach or reassign."
-            },
-            "subtasksJson": {
-              "type": "string",
-              "description": "JSON array of subtasks when action is split: [{\"id\":\"...\",\"title\":\"...\",\"description\":\"...\",\"acceptanceCriteria\":\"...\",\"dependsOn\":[\"...\"]}]."
-            },
-            "cannotSolveReason": {
-              "type": "string",
-              "description": "Why the task cannot be solved automatically when action is escalate."
-            },
-            "triedSummary": {
-              "type": "string",
-              "description": "Summary of what has been tried when action is escalate."
-            },
-            "humanDecisionNeeded": {
-              "type": "string",
-              "description": "Specific decision required from the human when action is escalate."
-            },
-            "decisionId": {
-              "type": "string",
-              "description": "Optional idempotency key for this intervention decision."
+            "askPerson": {
+              "type": "boolean",
+              "description": "Ask for the person to take this version in themselves."
             }
           },
           "required": [
-            "action",
-            "summary"
+            "decision",
+            "basis"
           ],
-          "additionalProperties": false
-        }
-      },
-      {
-        "name": "submit_retrospective",
-        "description": "Submit the periodic retrospective concise report, provenance-backed memory updates, repeated rework analyses, and plan adjustments.",
-        "action": "manager.submit_retrospective",
-        "scope": "bound",
-        "inputSchema": {
-          "type": "object",
-          "properties": {
-            "summary": {
-              "type": "string",
-              "description": "1-2 sentence headline summary of the retrospective."
-            },
-            "accomplishedJson": {
-              "type": "string",
-              "description": "JSON array of concise strings describing what was accomplished."
-            },
-            "blockersJson": {
-              "type": "string",
-              "description": "JSON array of concise strings describing current blockers."
-            },
-            "decisionsJson": {
-              "type": "string",
-              "description": "JSON array of concise strings describing decisions needed from the human."
-            },
-            "nextStepsJson": {
-              "type": "string",
-              "description": "JSON array of concise strings describing immediate next steps."
-            },
-            "memoryUpdatesJson": {
-              "type": "string",
-              "description": "Optional JSON array of memory updates: [{\"key\":\"...\",\"category\":\"experience|rejection|constraint|decision|open_issue\",\"title\":\"...\",\"content\":\"...\",\"sourceRef\":\"...\",\"sourceNote\":\"...\",\"action\":\"put|archive\"}]."
-            },
-            "reworkAnalysesJson": {
-              "type": "string",
-              "description": "Optional JSON array explaining repeated rework causes: [{\"taskId\":\"...\",\"reworkCount\":2,\"rootCause\":\"...\",\"recommendation\":\"...\"}]."
-            },
-            "planChangesJson": {
-              "type": "string",
-              "description": "Optional JSON object of plan adjustments routed through plan review: {\"summary\":\"...\",\"direction\":\"...\",\"mergeDuplicates\":[...],\"dropObsolete\":[...],\"reprioritize\":[...],\"addTasks\":[...],\"updateEdges\":[...]}."
-            }
-          },
           "additionalProperties": false
         }
       }
@@ -384,109 +185,58 @@
     "provides": [
       {
         "id": "iteration.supervision",
-        "version": "1.0.0",
-        "title": "Iteration Supervision & Collaboration",
+        "version": "2.2.0",
+        "title": "Iteration supervision",
         "actions": [
           {
-            "id": "anomalies.get",
-            "title": "Query iteration anomalies and pending decisions",
-            "effect": false
-          },
-          {
-            "id": "dependencies.update",
-            "title": "Update task dependencies",
-            "effect": true
-          },
-          {
-            "id": "draft.create",
-            "title": "Create draft iteration",
-            "effect": true
-          },
-          {
-            "id": "iteration.pause",
-            "title": "Pause authorized iteration",
-            "effect": true
-          },
-          {
-            "id": "iteration.resume",
-            "title": "Resume plugin-paused iteration",
-            "effect": true
-          },
-          {
             "id": "iterations.list",
-            "title": "List visible iterations",
+            "title": "List the iterations this caller may see",
             "effect": false
           },
           {
             "id": "progress.get",
-            "title": "Query iteration progress",
+            "title": "One iteration's tasks and where each stands",
             "effect": false
           },
           {
             "id": "results.get",
-            "title": "Query iteration results and artifacts",
+            "title": "One task with its output versions, verdicts and reply",
             "effect": false
           },
           {
-            "id": "suggestion.submit",
-            "title": "Submit advisory suggestion",
-            "effect": true
-          },
-          {
             "id": "task.add",
-            "title": "Add task to iteration",
+            "title": "Add tasks to an iteration",
             "effect": true
           },
           {
-            "id": "task.reassign",
-            "title": "Reassign task to approved worker",
+            "id": "task.verify",
+            "title": "Record a verdict on one version of a task's output",
+            "effect": true
+          },
+          {
+            "id": "task.inspect",
+            "title": "Read a task's worktree as it stands and make what is new there its next version",
             "effect": true
           },
           {
             "id": "task.retry",
-            "title": "Retry failed or blocked task",
+            "title": "Try again the step a task waits at",
             "effect": true
           },
           {
-            "id": "tasks.reorder",
-            "title": "Reorder iteration task priorities",
+            "id": "iteration.pause",
+            "title": "Stop starting new sessions; the ones under way finish and are taken in",
             "effect": true
-          }
-        ],
-        "events": [
-          {
-            "id": "completed",
-            "title": "Iteration completed or terminated"
           },
           {
-            "id": "decision.needed",
-            "title": "Human decision needed"
-          },
-          {
-            "id": "stalled",
-            "title": "Iteration stalled with no progress"
-          },
-          {
-            "id": "status.changed",
-            "title": "Iteration status changed"
-          }
-        ]
-      },
-      {
-        "id": "iteration.tasks",
-        "version": "1.0.0",
-        "title": "Iteration Task Delivery",
-        "actions": [
-          {
-            "id": "submit",
-            "title": "Submit external task",
+            "id": "iteration.resume",
+            "title": "Let a paused iteration start sessions again",
             "effect": true
-          }
-        ],
-        "events": [
+          },
           {
-            "id": "task.submitted",
-            "title": "External task submitted"
+            "id": "iteration.terminate",
+            "title": "End an iteration for good: nothing more is started, taken in or landed",
+            "effect": true
           }
         ]
       }

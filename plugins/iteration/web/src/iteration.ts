@@ -1,0 +1,223 @@
+import type { UiMenuEntry } from 'fleetherd-webview-sdk';
+import { failure, type Board, type Changed, type Summary } from './api.js';
+import { control } from './control.js';
+import { div, ic, type Ctx } from './dom.js';
+import { say } from './i18n.js';
+import { memo } from './memo.js';
+import { clock, needsCount, short } from './model.js';
+import { TasksTab } from './tasks.js';
+
+export const TABS = ['tasks', 'plan', 'records', 'settings'] as const;
+export type Tab = (typeof TABS)[number];
+const asTab = (v: string): Tab => (TABS.includes(v as Tab) ? (v as Tab) : 'tasks');
+
+/** A tab other than the task list, loaded the first time it is opened. */
+export interface TabPart {
+  update(board: Board): void;
+  shown?(): void;
+}
+export interface TabEnv {
+  readonly ctx: Ctx;
+  readonly iteration: string;
+  board(): Board | undefined;
+  reload(): void;
+  applied(res: Changed | undefined): void;
+}
+
+const LAZY: Record<Exclude<Tab, 'tasks'>, () => Promise<{ mount(env: TabEnv, host: HTMLElement): TabPart }>> = {
+  plan: () => import('./plan.js'),
+  records: () => import('./records.js'),
+  settings: () => import('./settings.js'),
+};
+
+function stateTone(s: Summary): 'accent' | 'neutral' | 'ok' | 'warn' | 'err' {
+  if (s.state === 'running' || s.state === 'creating' || s.state === 'draining') return 'accent';
+  if (s.state === 'completed') return 'ok';
+  if (s.state === 'terminated') return 'err';
+  if (s.state === 'paused') return 'warn';
+  return 'neutral';
+}
+
+/** One iteration: its head, the four tabs, and the task list under the first. */
+export class IterationPage {
+  private board: Board | undefined;
+  private tab: Tab;
+  private error = '';
+  private loading: Promise<void> | undefined;
+  private again = false;
+  private readonly head = div('itp-headbox');
+  private readonly tabs = div('itp-tabs');
+  private readonly notice = div('itp-noticebar');
+  private readonly bodies = new Map<Tab, HTMLElement>();
+  private readonly parts = new Map<Tab, TabPart | Promise<TabPart | undefined>>();
+  private readonly tasks: TasksTab;
+
+  constructor(
+    private readonly ctx: Ctx,
+    host: HTMLElement,
+    readonly id: string,
+    tab: Tab,
+  ) {
+    this.tab = tab;
+    const body = div('itp-body');
+    for (const t of TABS) {
+      const el = div(`itp-tab is-${t}`);
+      el.hidden = true;
+      this.bodies.set(t, el);
+      body.append(el);
+    }
+    host.replaceChildren(this.head, this.tabs, this.notice, body);
+    this.tasks = new TasksTab({ ctx, iteration: id, reload: () => void this.refresh(), applied: (res) => this.applied(res) }, this.bodies.get('tasks')!);
+    this.parts.set('tasks', this.tasks);
+    const kept = memo.boards.get(id);
+    if (kept) this.apply(kept);
+    this.show(tab);
+  }
+
+  setTab(tab: Tab): void {
+    if (tab !== this.tab) this.show(tab);
+  }
+
+  private env(): TabEnv {
+    return { ctx: this.ctx, iteration: this.id, board: () => this.board, reload: () => void this.refresh(), applied: (res) => this.applied(res) };
+  }
+
+  private show(tab: Tab): void {
+    this.tab = tab;
+    for (const [t, el] of this.bodies) el.hidden = t !== tab;
+    this.drawTabs();
+    const part = this.parts.get(tab);
+    if (part && !(part instanceof Promise)) {
+      part.shown?.();
+      return;
+    }
+    if (part || tab === 'tasks') return;
+    const host = this.bodies.get(tab)!;
+    host.replaceChildren(Object.assign(div('itp-muted itp-pad'), { textContent: this.ctx.t('loading') }));
+    const loading = LAZY[tab]()
+      .then((mod) => {
+        const p = mod.mount(this.env(), host);
+        this.parts.set(tab, p);
+        if (this.board) p.update(this.board);
+        return p;
+      })
+      .catch((err: unknown) => {
+        this.parts.delete(tab);
+        this.ctx.ui.render(this.ctx.ui.renderNotice({ tone: 'err', message: failure(err, this.ctx.t).message }), host);
+        return undefined;
+      });
+    this.parts.set(tab, loading);
+  }
+
+  /** Read the board again; a call that comes while one is under way is folded into one more read after it. */
+  refresh(): Promise<void> {
+    if (this.loading) {
+      this.again = true;
+      return this.loading;
+    }
+    this.loading = (async () => {
+      do {
+        this.again = false;
+        try {
+          const b = await this.ctx.api.board(this.id);
+          this.error = '';
+          this.apply(b);
+        } catch (err) {
+          this.error = failure(err, this.ctx.t).message;
+          this.drawNotice();
+        }
+      } while (this.again);
+      this.loading = undefined;
+    })();
+    return this.loading;
+  }
+
+  applied(res: Changed | undefined): void {
+    if (this.board && res?.tasks?.length) {
+      const fresh = new Map(res.tasks.map((r) => [r.id, r]));
+      this.apply({ ...this.board, ...(res.iteration ? { iteration: res.iteration } : {}), tasks: this.board.tasks.map((r) => fresh.get(r.id) ?? r) });
+    }
+    void this.refresh();
+  }
+
+  private apply(b: Board): void {
+    this.board = b;
+    memo.boards.set(this.id, b);
+    this.ctx.client.setTitle(b.iteration.title || b.iteration.id);
+    this.drawHead();
+    this.drawTabs();
+    this.drawNotice();
+    for (const p of this.parts.values()) if (!(p instanceof Promise)) p.update(b);
+  }
+
+  private drawNotice(): void {
+    const { ui, t } = this.ctx;
+    ui.render(
+      this.error
+        ? ui.renderNotice({ tone: 'warn', message: t('refreshFailed', { msg: this.error }), actions: ui.html`<button type="button" class="fh-btn fh-btn--secondary" @click=${() => void this.refresh()}>${t('retry')}</button>` })
+        : !this.board
+          ? ui.html`<div class="itp-muted itp-pad">${t('loading')}</div>`
+          : ui.nothing,
+      this.notice,
+    );
+  }
+
+  private drawTabs(): void {
+    const { ui, t } = this.ctx;
+    const n = this.board ? needsCount(this.board.iteration) : 0;
+    ui.render(
+      ui.renderTabs({
+        items: TABS.map((id) => ({ id, label: t(`tab.${id}`), ...(id === 'tasks' && n > 0 ? { badge: n } : {}) })),
+        activeId: this.tab,
+        ariaLabel: this.board?.iteration.title ?? t('iterations'),
+        onSelect: (id) => this.show(asTab(id)),
+      }),
+      this.tabs,
+    );
+  }
+
+  private async control(action: string): Promise<void> {
+    const s = this.board?.iteration;
+    if (!s) return;
+    const res = await control(this.ctx, s, action);
+    if (res) this.applied(res);
+  }
+
+  private drawHead(): void {
+    const { ui, t, locale } = this.ctx;
+    const s = this.board?.iteration;
+    if (!s) return;
+    const acts = s.actions ?? [];
+    const menu: UiMenuEntry[] = [];
+    if (acts.includes('pause_now')) menu.push({ id: 'pause_now', label: t('pauseNow'), icon: ui.icon('pauseAll') });
+    if (acts.includes('terminate')) menu.push({ id: 'terminate', label: t('terminate'), icon: ui.icon('stop'), danger: true });
+    const openMenu = (ev: MouseEvent): void => {
+      const m = ui.createMenu({ align: 'end', onClose: () => m.dispose() });
+      m.open(ev.currentTarget as HTMLElement, menu, (id) => void this.control(id));
+    };
+    const place = `${s.host && s.host !== 'local' ? `${s.host}:` : ''}${s.root}`;
+    const wait = s.waitUntil ? ` · ${t('until', { time: clock(s.waitUntil, locale) })}` : '';
+    ui.render(
+      ui.html`<header class="itp-head">
+        <div class="itp-head-main">
+          <div class="itp-head-title"><h2>${s.title || s.id}</h2>${ui.renderTag({ label: t(`state.${s.state}`) + wait, tone: stateTone(s) })}</div>
+          <div class="itp-head-sub" title=${place}>
+            <span>${place}</span>${s.targetBranch ? ui.html`<span>${ic(ui, 'git')}${s.targetBranch}</span>` : ui.nothing}
+            ${s.tag ? ui.html`<span title=${s.baselineOid ?? ''}>${ic(ui, 'tag')}${s.tag}${s.baselineOid ? ` @ ${short(s.baselineOid)}` : ''}</span>` : ui.nothing}
+          </div>
+          ${s.reason ? ui.html`<div class="itp-head-reason">${say(t, s.reason)}</div>` : ui.nothing}
+        </div>
+        <div class="itp-head-acts">
+          ${s.mainTopicId ? ui.html`<button type="button" class="fh-btn fh-btn--secondary" @click=${() => this.ctx.client.openTopic(s.mainTopicId!)}>${ic(ui, 'chat')}<span>${t('mainTopic')}</span></button>` : ui.nothing}
+          ${acts.includes('pause')
+            ? ui.html`<button type="button" class="fh-btn fh-btn--secondary" @click=${() => void this.control('pause')}>${ic(ui, 'pause')}<span>${t('pause')}</span></button>`
+            : acts.includes('resume')
+              ? ui.html`<button type="button" class="fh-btn fh-btn--primary" @click=${() => void this.control('resume')}>${ic(ui, 'play')}<span>${t('resume')}</span></button>`
+              : ui.nothing}
+          ${menu.length ? ui.html`<button type="button" class="itp-icbtn" title=${t('more')} aria-label=${t('more')} aria-haspopup="menu" @click=${openMenu}>${ic(ui, 'more')}</button>` : ui.nothing}
+        </div>
+      </header>`,
+      this.head,
+    );
+  }
+}

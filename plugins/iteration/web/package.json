@@ -1,7 +1,7 @@
 {
   "name": "fleetherd-iteration-webview",
-  "version": "0.1.0",
-  "description": "Isolated webview frontend for the Fleetherd Iteration gateway plugin",
+  "version": "0.2.0",
+  "description": "The page of the Fleetherd Iteration gateway plugin",
   "private": true,
   "type": "module",
   "engines": {
@@ -10,7 +10,7 @@
   "scripts": {
     "build": "node build.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "rm -rf .test-out && tsc -p tsconfig.test.json && node --test .test-out/core/*.test.js .test-out/pages/*.test.js"
+    "test": "rm -rf .test-out && tsc -p tsconfig.test.json && node --test .test-out/*.test.js"
   },
   "dependencies": {
     "fleetherd-webview-sdk": "file:../../../sdk/webview"

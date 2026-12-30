@@ -1,8 +1,0 @@
-cap events.subscribe
-cap topics.manage
-method iteration.permissions.get
-method iteration.permissions.list
-method iteration.permissions.reconcile
-method iteration.permissions.retry
-source gateway.topics
-startup 225 c7c.permissions.reconcile

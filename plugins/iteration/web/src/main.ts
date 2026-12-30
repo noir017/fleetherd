@@ -1,184 +1,133 @@
-import { defineView, requireUI } from 'fleetherd-webview-sdk';
-import type { FleetherdUI } from 'fleetherd-webview-sdk';
-import { translate } from './core/i18n.js';
-import { createPushHub } from './core/push.js';
-import { getPage, listPages } from './core/registry.js';
-import type {
-  IterationSDK,
-  IterationViewEvents,
-  IterationViewMethods,
-  PageContext,
-  PageHandle,
-  Route,
-} from './core/types.js';
+import { defineView, requireUI, type WebviewClient } from 'fleetherd-webview-sdk';
+import { Api, failure } from './api.js';
+import { PAGE_VIEW, SIDE_VIEW, type Ctx } from './dom.js';
+import { translator } from './i18n.js';
+import type { Tab } from './iteration.js';
+import { mountList } from './side.js';
 
-/** The page view in the editor area; the side bar's list is `SIDE_VIEW`. Both run this bundle. */
-export const PAGE_VIEW = 'iterations';
-export const SIDE_VIEW = 'iterations-side';
-const SIDE_PAGE = 'side-list';
+type Route = { readonly page: 'list' } | { readonly page: 'create' } | { readonly page: 'decisions' } | { readonly page: 'iteration'; readonly id: string; readonly tab: Tab };
 
-export function routeFromParams(params: Readonly<Record<string, unknown>> | undefined): Route {
-  if (params && typeof params.iterationId === 'string' && params.iterationId.trim() !== '') {
-    return {
-      page: 'detail',
-      iterationId: params.iterationId.trim(),
-      tab: typeof params.tab === 'string' ? params.tab.trim() : undefined,
-    };
-  }
-  if (params && typeof params.page === 'string' && getPage(params.page)) {
-    return { page: params.page };
-  }
+const TABS: readonly Tab[] = ['tasks', 'plan', 'records', 'settings'];
+const asTab = (v: unknown): Tab => (TABS.includes(v as Tab) ? (v as Tab) : 'tasks');
+/** The iteration page is its own chunk: the side bar loads without it and fetches it once it has drawn. */
+const iterationPart = (): Promise<typeof import('./iteration.js')> => import('./iteration.js');
+
+export function routeOf(view: string, params: Readonly<Record<string, unknown>> | undefined): Route {
+  if (view === SIDE_VIEW) return { page: 'list' };
+  if (typeof params?.iteration === 'string' && params.iteration) return { page: 'iteration', id: params.iteration, tab: asTab(params.tab) };
+  if (params?.page === 'create') return { page: 'create' };
+  if (params?.page === 'decisions') return { page: 'decisions' };
   return { page: 'list' };
 }
 
-/** The params and panel key a route opens the page view with: one tab per iteration, one per other page. */
-export function pageViewTarget(route: Route): { readonly key: string; readonly params: Record<string, unknown> } {
-  if (route.iterationId) {
-    return {
-      key: `detail:${route.iterationId}`,
-      params: { iterationId: route.iterationId, ...(route.tab ? { tab: route.tab } : {}) },
-    };
-  }
-  return { key: `page:${route.page}`, params: { page: route.page, ...(route.params ?? {}) } };
+/** What a mounted page answers to: a push naming iterations, a gap in pushes, coming back on screen. */
+interface Mounted {
+  readonly route: Route;
+  refresh(): Promise<void> | void;
+  pushed(ids: readonly string[]): void;
+  setTab?(tab: Tab): void;
+  dispose?(): void;
 }
 
-function initialRoute(sdk: IterationSDK): Route {
-  if (sdk.context.view === SIDE_VIEW) return { page: getPage(SIDE_PAGE) ? SIDE_PAGE : 'list' };
-  return routeFromParams(sdk.context.params);
-}
-
-export interface ShellMountOptions {
-  readonly sdk: IterationSDK;
-  readonly ui: FleetherdUI;
-  readonly pageHost: HTMLElement;
-  readonly globalNoticeSlot: HTMLElement;
-}
-
-/** Draw the current route into `pageHost`; returns what ends it. */
-export async function mountShell(opts: ShellMountOptions): Promise<() => void> {
-  const { sdk, ui, pageHost, globalNoticeSlot } = opts;
-  const inSide = sdk.context.view === SIDE_VIEW;
-  let locale = sdk.locale;
-  let route: Route = initialRoute(sdk);
-  let activePageId: string | null = null;
-  let activeHandle: PageHandle | null = null;
-  let syncErrorVisible = false;
-  let ended = false;
-
-  const t = (key: string, vars?: Record<string, string | number>): string => translate(locale, key, vars);
-
-  const showSyncError = (): void => {
-    syncErrorVisible = true;
-    const notice = ui.createNotice({
-      tone: 'warn',
-      message: t('shell.syncError'),
-      dismissible: true,
-      actions: ui.html`
-        <button class="fh-btn fh-btn--secondary" @click=${() => {
-          syncErrorVisible = false;
-          globalNoticeSlot.replaceChildren();
-          void pushHub.catchUpNow();
-        }}>${t('shell.retry')}</button>
-      `,
-    });
-    globalNoticeSlot.replaceChildren(notice.el);
-  };
-
-  const pushHub = createPushHub(sdk, () => {
-    showSyncError();
-  });
-
-  const makeCtx = (): PageContext => ({
-    sdk,
-    ui,
-    container: pageHost,
-    route,
-    get locale() {
-      return locale;
-    },
+function makeCtx(client: WebviewClient, locale: string): Ctx {
+  const t = translator(locale);
+  return {
+    client,
+    ui: requireUI(),
+    api: new Api(client),
     t,
-    navigate(nextRoute) {
-      route = nextRoute;
-      void renderRoute();
-    },
-    ...(inSide
-      ? {
-          openPage(target: Route) {
-            const { key, params } = pageViewTarget(target);
-            sdk.openView(PAGE_VIEW, { key, params });
-          },
-        }
-      : {}),
-    onPush(handler) {
-      return pushHub.subscribe(handler);
-    },
-    recordCursor(revision, latestSeq) {
-      pushHub.recordCursor(revision, latestSeq);
-    },
-  });
-
-  const renderRoute = async (): Promise<void> => {
-    if (ended) return;
-    const target = getPage(route.page) ?? listPages()[0];
-    if (!target) return;
-    const ctx = makeCtx();
-    if (activePageId === target.id && activeHandle?.update) {
-      await activeHandle.update(ctx);
-      return;
-    }
-    activeHandle?.dispose();
-    activeHandle = null;
-    activePageId = target.id;
-    const localeAtMount = locale;
-    const handle = await target.mount(ctx);
-    if (ended) {
-      handle.dispose();
-      return;
-    }
-    activeHandle = handle;
-    if (locale !== localeAtMount) {
-      activeHandle.onLocaleChange?.(locale);
-    }
-  };
-
-  const syncLocaleToBackend = (nextLocale: string): void => {
-    void sdk.call('ui.sync', { locale: nextLocale }).catch(() => {});
-  };
-
-  const offLocale = sdk.onLocaleChange((nextLocale) => {
-    locale = nextLocale;
-    syncLocaleToBackend(nextLocale);
-    if (syncErrorVisible) {
-      showSyncError();
-    }
-    activeHandle?.onLocaleChange?.(nextLocale);
-  });
-
-  // The page view was brought forward for another route (the side bar's list opened it again).
-  const offParams = sdk.onParamsChange((params) => {
-    route = routeFromParams(params);
-    void renderRoute();
-  });
-
-  syncLocaleToBackend(locale);
-  await renderRoute();
-
-  return () => {
-    ended = true;
-    offLocale();
-    offParams();
-    activeHandle?.dispose();
-    activeHandle = null;
-    pushHub.dispose();
+    locale,
+    openIteration: (id, title) => client.openView(PAGE_VIEW, { params: { iteration: id }, key: `iteration:${id}`, title: title || id }),
+    openCreate: () => client.openView(PAGE_VIEW, { params: { page: 'create' }, key: 'create', title: t('new') }),
+    openDecisions: () => client.openView(PAGE_VIEW, { params: { page: 'decisions' }, key: 'decisions', title: t('decide') }),
   };
 }
 
-export default defineView<IterationViewMethods, IterationViewEvents>((sdk, root) => {
-  const ui = requireUI();
-  const pageHost = root.querySelector<HTMLElement>('.iter-page-host');
-  const globalNoticeSlot = root.querySelector<HTMLElement>('.iter-global-notice');
-  if (!pageHost || !globalNoticeSlot) {
-    throw new Error('iteration web: missing mount containers');
+function mountRoute(ctx: Ctx, host: HTMLElement, route: Route): Mounted {
+  switch (route.page) {
+    case 'list': {
+      if (ctx.client.context.view !== SIDE_VIEW) ctx.client.setTitle(ctx.t('iterations'));
+      const list = mountList(ctx, host);
+      void list.refresh().then(() => setTimeout(() => void iterationPart().catch(() => undefined), 300));
+      return { route, refresh: list.refresh, pushed: () => void list.refresh(), dispose: list.dispose };
+    }
+    case 'iteration': {
+      let page: import('./iteration.js').IterationPage | undefined;
+      let tab = route.tab;
+      iterationPart().then(
+        (mod) => {
+          page = new mod.IterationPage(ctx, host, route.id, tab);
+          void page.refresh();
+        },
+        (err: unknown) => ctx.ui.render(ctx.ui.renderNotice({ tone: 'err', message: failure(err, ctx.t).message }), host),
+      );
+      return {
+        route,
+        refresh: () => page?.refresh(),
+        pushed: (ids) => {
+          if (!ids.length || ids.includes(route.id)) void page?.refresh();
+        },
+        setTab: (next) => {
+          tab = next;
+          page?.setTab(next);
+        },
+      };
+    }
+    case 'create':
+    case 'decisions': {
+      let part: { refresh(): Promise<void>; pushed?(ids: readonly string[]): void } | undefined;
+      const load = route.page === 'create' ? import('./create.js') : import('./decisions.js');
+      load.then(
+        (mod) => {
+          part = mod.mount(ctx, host);
+        },
+        (err: unknown) => ctx.ui.render(ctx.ui.renderNotice({ tone: 'err', message: failure(err, ctx.t).message }), host),
+      );
+      return {
+        route,
+        refresh: () => part?.refresh(),
+        pushed: (ids) => part?.pushed?.(ids),
+      };
+    }
+    default: {
+      const _exhaustive: never = route;
+      return _exhaustive;
+    }
   }
-  return mountShell({ sdk, ui, pageHost, globalNoticeSlot });
+}
+
+export default defineView((client, root) => {
+  const host = (root.querySelector('.itp-app') as HTMLElement | null) ?? root;
+  let ctx = makeCtx(client, client.locale);
+  let mounted = mountRoute(ctx, host, routeOf(client.context.view, client.context.params));
+
+  const remount = (route: Route): void => {
+    mounted.dispose?.();
+    mounted = mountRoute(ctx, host, route);
+  };
+  const offs = [
+    client.on('changed', (data) => {
+      const ids = data && typeof data === 'object' && Array.isArray((data as { iterations?: unknown }).iterations) ? ((data as { iterations: unknown[] }).iterations.filter((x) => typeof x === 'string') as string[]) : [];
+      mounted.pushed(ids);
+    }),
+    client.onMissedEvents(() => void mounted.refresh()),
+    client.onVisibilityChange((visible) => {
+      if (visible) void mounted.refresh();
+    }),
+    client.onParamsChange((params) => {
+      const next = routeOf(client.context.view, params);
+      const cur = mounted.route;
+      if (next.page === 'iteration' && cur.page === 'iteration' && next.id === cur.id) mounted.setTab?.(next.tab);
+      else if (next.page !== cur.page || next.page === 'iteration') remount(next);
+      else void mounted.refresh();
+    }),
+    client.onLocaleChange((locale) => {
+      ctx = makeCtx(client, locale);
+      remount(mounted.route);
+    }),
+  ];
+  return () => {
+    offs.forEach((off) => off());
+    mounted.dispose?.();
+  };
 });

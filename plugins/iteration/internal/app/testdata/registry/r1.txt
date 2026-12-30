@@ -1,2 +1,0 @@
-startup 400 r1.sweep.start
-shutdown 100 r1.sweep.stop

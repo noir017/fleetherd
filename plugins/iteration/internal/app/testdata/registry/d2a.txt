@@ -1,9 +1,0 @@
-cap agents.health
-cap grants.scope
-cap triggers.manage
-viewmethod ui.d2a.schedule.preview
-viewmethod ui.d2a.settings.get
-viewmethod ui.d2a.settings.preview
-viewmethod ui.d2a.settings.save
-viewmethod ui.d2a.usage.get
-viewmethod ui.iteration.task.verification

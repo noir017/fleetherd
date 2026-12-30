@@ -1,9 +1,0 @@
-cap workspace.exec
-cap workspace.files
-method iteration.landing.config.get
-method iteration.landing.config.set
-method iteration.landing.get
-method iteration.landing.list
-method iteration.landing.recover
-method iteration.landing.run
-startup 310 c4d.landing.init

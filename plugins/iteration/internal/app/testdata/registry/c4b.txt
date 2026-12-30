@@ -1,7 +1,0 @@
-cap workspace.exec
-method iteration.git.record.capture
-method iteration.git.record.get
-method iteration.git.record.list
-method iteration.git.record.verify
-method iteration.git.scope.get
-method iteration.git.scope.set

@@ -1,3 +1,0 @@
-method iteration.landing.fallback.get
-method iteration.landing.fallback.merge
-viewmethod ui.decisions.landing.merge
