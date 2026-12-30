@@ -5,6 +5,10 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- **An agent can create an iteration, change its settings while it runs, and do anything else you can do on the Iteration page.** `fleetherd plugin-call iteration manage.create` takes the create form's fields and previews and starts in one call, answering with what is wrong instead of starting; `manage.settings` changes the settings given (agents, concurrency, review, acceptance, plan review, rework limit, collaboration, main agent, schedules, target branch, direction, method, name) and they apply from the next session on, sessions under way going on as they were; and taking a version in, sending it back, approving added tasks, choosing per task whether it is reviewed, retrying, pausing, resuming and ending are no longer the person's alone. The sessions an iteration opens get the same as tools. A wider grant is asked for in the agent's own call, so it follows `delegation.confirm` of that conversation like a sub-agent. Iterations could only be set up and steered on the page, though the old built-in one let agents create and change them, and agents here already run with full access.
+
 ## [4.5.0] - 2026-12-30
 
 ### Added
