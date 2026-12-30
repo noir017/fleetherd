@@ -3,6 +3,8 @@ package worktree
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"os"
 	"os/exec"
@@ -45,11 +47,28 @@ func (c *localWorkspaceClient) Stat(_ context.Context, params gatewayplugin.Work
 	}
 	isDir := fi.IsDir()
 	size := fi.Size()
-	return gatewayplugin.WorkspaceStatResult{Exists: true, Dir: &isDir, Size: &size}, nil
+	res := gatewayplugin.WorkspaceStatResult{Exists: true, Dir: &isDir, Size: &size}
+	if params.IncludeSHA256 && !isDir {
+		raw, err := os.ReadFile(filepath.Join(root, params.Path))
+		if err != nil {
+			return gatewayplugin.WorkspaceStatResult{}, err
+		}
+		sum := sha256.Sum256(raw)
+		res.SHA256 = hex.EncodeToString(sum[:])
+	}
+	return res, nil
 }
 
-func (c *localWorkspaceClient) ListDir(_ context.Context, _ gatewayplugin.WorkspaceListDirParams) (gatewayplugin.WorkspaceListDirResult, error) {
-	return gatewayplugin.WorkspaceListDirResult{}, nil
+func (c *localWorkspaceClient) ListDir(_ context.Context, params gatewayplugin.WorkspaceListDirParams) (gatewayplugin.WorkspaceListDirResult, error) {
+	entries, err := os.ReadDir(filepath.Join(c.roots[params.WorkspaceRef], params.Path))
+	if err != nil {
+		return gatewayplugin.WorkspaceListDirResult{}, err
+	}
+	var out gatewayplugin.WorkspaceListDirResult
+	for _, e := range entries {
+		out.Entries = append(out.Entries, gatewayplugin.WorkspaceDirEntry{Name: e.Name(), Dir: e.IsDir(), Link: e.Type()&os.ModeSymlink != 0})
+	}
+	return out, nil
 }
 
 func (c *localWorkspaceClient) ReadFile(_ context.Context, _ gatewayplugin.WorkspaceReadFileParams) (gatewayplugin.WorkspaceReadFileResult, error) {
