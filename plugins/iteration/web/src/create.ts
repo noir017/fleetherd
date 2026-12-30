@@ -147,7 +147,6 @@ interface Form {
   targetBranch: string;
   workers: string[];
   reviewers: string[];
-  manager: string;
   concurrency: number;
   verification: string;
   acceptance: string;
@@ -169,7 +168,6 @@ const blank = (d: Readonly<Record<string, unknown>> = {}, keep?: Form): Form => 
   targetBranch: keep?.targetBranch ?? String(d.targetBranch ?? 'main'),
   workers: keep?.workers ?? [],
   reviewers: keep?.reviewers ?? [],
-  manager: keep?.manager ?? '',
   concurrency: Number(d.concurrency ?? 2),
   verification: String(d.verification ?? 'none'),
   acceptance: String(d.acceptance ?? 'auto'),
@@ -203,7 +201,6 @@ function body(f: Form): Record<string, unknown> {
     collab: f.collab,
     reworkLimit: f.reworkLimit,
     ...(f.verification !== 'none' && f.reviewers.length ? { reviewers: cand(f.reviewers) } : {}),
-    ...(f.manager ? { manager: { agent: f.manager } } : {}),
   };
 }
 
@@ -382,18 +379,17 @@ export function mount(ctx: Ctx, host: HTMLElement): { refresh(): Promise<void> }
           <h3>${t('c.workers')}</h3>
           ${picks('workers', here)}
           <div class="itp-muted">${t('c.workersHint')}</div>
+          ${field(t('o.verification'), seg('verification', OPTIONS.verification, 'o.verification'))}
+          ${f.verification !== 'none' ? field(t('o.reviewers'), picks('reviewers', here)) : ui.nothing}
         </section>
         <section class="itp-form">
           <button type="button" class="itp-group-toggle" aria-expanded=${f.more ? 'true' : 'false'} @click=${() => set('more', !f.more)}>${ic(ui, f.more ? 'chevronDown' : 'chevronRight')}<span>${t('c.more')}</span></button>
           ${f.more
             ? ui.html`
               ${field(t('o.concurrency'), num('concurrency', 1, 16))}
-              ${field(t('o.verification'), seg('verification', OPTIONS.verification, 'o.verification'))}
-              ${f.verification !== 'none' ? field(t('o.reviewers'), picks('reviewers', here)) : ui.nothing}
               ${field(t('o.acceptance'), seg('acceptance', OPTIONS.acceptance, 'o.acceptance'))}
               ${field(t('o.reworkLimit'), num('reworkLimit', 0, 20))}
               ${field(t('o.planReview'), seg('planReview', OPTIONS.planReview, 'o.planReview'))}
-              ${field(t('o.manager'), ui.renderSelect({ value: f.manager, options: [{ value: '', label: t('o.noManager') }, ...here.map((a) => ({ value: a.agentId, label: a.agentId }))], onChange: (v) => set('manager', v) }))}
               ${field(t('o.collab'), ui.renderSelect({ value: f.collab, options: OPTIONS.collab.map((v) => ({ value: v, label: t(`o.collab.${v}`) })), onChange: (v) => set('collab', v) }))}
               ${f.mode === 'list' ? field(t('c.direction'), area('direction', '', 3)) : ui.nothing}
               ${field(t('c.method'), area('method', t('c.methodPh'), 3))}`
@@ -416,8 +412,10 @@ export function mount(ctx: Ctx, host: HTMLElement): { refresh(): Promise<void> }
       meta = await api.call<Meta>('ui.create.meta');
       if (!form) {
         form = blank(meta.defaults);
-        const first = meta.agents.find((a) => a.host === form!.host);
-        if (first) form.workers = [first.agentId];
+        const here = meta.agents.filter((a) => a.host === form!.host);
+        if (here[0]) form.workers = [here[0].agentId];
+        const other = here.find((a) => a.agentId !== here[0]?.agentId) ?? here[0];
+        if (other) form.reviewers = [other.agentId];
       }
       note = '';
     } catch (err) {
