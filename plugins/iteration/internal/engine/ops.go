@@ -47,6 +47,9 @@ const (
 	OpRetry        Op = "retry"
 	OpApprove      Op = "approve"
 	OpVerification Op = "verification"
+	OpPause        Op = "pause"
+	OpResume       Op = "resume"
+	OpTerminate    Op = "terminate"
 )
 
 // Collaboration levels a plugin caller is held to, per iteration.
@@ -61,7 +64,10 @@ var collabRank = map[string]int{CollabOff: 0, CollabObserve: 1, CollabAssist: 2,
 
 // opRank is the collaboration level a plugin needs for an operation; personal is what only a person decides: taking
 // a version in, sending it back, approving a plan change, and whether a task is reviewed.
-var opRank = map[Op]int{OpView: 1, OpAddTasks: 2, OpVerify: 2, OpInspect: 2, OpRetry: 3}
+var opRank = map[Op]int{OpView: 1, OpAddTasks: 2, OpVerify: 2, OpInspect: 2, OpRetry: 3, OpPause: 3, OpResume: 3, OpTerminate: 3}
+
+// managing is what a plugin at the manage level may do, and an agent may not.
+var managing = map[Op]bool{OpRetry: true, OpPause: true, OpResume: true, OpTerminate: true}
 
 var personal = map[Op]bool{OpAccept: true, OpReject: true, OpApprove: true, OpVerification: true}
 
@@ -116,14 +122,14 @@ func Said(err error) *store.Msg {
 	return say("error", "error", errText(err))
 }
 
-// authorize is the one place that says who may do what: a person anything, an agent what is not the person's own
-// or a retry, a plugin what the iteration's collaboration level allows short of the person's own.
+// authorize is the one place that says who may do what: a person anything, an agent what is neither the person's own
+// nor managing the iteration, a plugin what the iteration's collaboration level allows short of the person's own.
 func authorize(a Actor, it store.Iteration, op Op) error {
 	switch a.Kind {
 	case ActorHuman:
 		return nil
 	case ActorAgent:
-		if personal[op] || op == OpRetry {
+		if personal[op] || managing[op] {
 			return refuse(RefusedDenied, say("denied_person"), "only the person decides that, on the iteration's page")
 		}
 		return nil
@@ -154,7 +160,13 @@ func (e *Engine) iteration(ctx context.Context, a Actor, iid string, op Op) (sto
 	if err != nil {
 		return it, err
 	}
-	return it, authorize(a, it, op)
+	if err := authorize(a, it, op); err != nil {
+		return it, err
+	}
+	if it.State == store.StateTerminated && op != OpView && op != OpVerify && op != OpTerminate {
+		return it, refuse(RefusedInvalid, say("terminated", "iteration", it.ID), "iteration %s was ended", it.ID)
+	}
+	return it, nil
 }
 
 // binding is the run an agent's conversation was opened for, when the plugin opened it.
@@ -323,9 +335,6 @@ func (e *Engine) AddTasks(ctx context.Context, a Actor, in AddInput) (AddResult,
 	it, err := e.iteration(ctx, a, in.Iteration, OpAddTasks)
 	if err != nil {
 		return AddResult{}, err
-	}
-	if it.State == store.StateTerminated {
-		return AddResult{}, refuse(RefusedInvalid, say("terminated", "iteration", it.ID), "iteration %s was ended; nothing is added to it", it.ID)
 	}
 	list := in.Tasks
 	if len(list) == 0 && strings.TrimSpace(in.Text) != "" {
@@ -507,7 +516,7 @@ func (e *Engine) Verify(ctx context.Context, a Actor, in VerifyInput) (VerifyRes
 
 // applyVerdict moves a task on by a verdict on its current version, while that version is not taken in.
 func applyVerdict(ctx context.Context, tx *store.Tx, it store.Iteration, t store.Task, out store.Output, v *store.Verdict) error {
-	if out.Acceptance != nil && out.Acceptance.Decision == store.Accepted {
+	if (out.Acceptance != nil && out.Acceptance.Decision == store.Accepted) || it.State == store.StateTerminated {
 		return nil
 	}
 	if personOnly(it.Config, t, out) && v.By.Kind != string(ActorHuman) {

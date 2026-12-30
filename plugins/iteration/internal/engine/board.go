@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -231,7 +232,20 @@ func (f *facts) row(t store.Task) TaskRow {
 		row.StaleInputs = f.stale(lastWork.Input.Inputs)
 	}
 	row.Actions = actions(f.it.Config, t, o, ok, active)
+	if f.it.State == store.StateTerminated {
+		row.Actions = keep(row.Actions, "diff")
+	}
 	return row
+}
+
+func keep(list []string, allowed ...string) []string {
+	out := []string{}
+	for _, a := range list {
+		if slices.Contains(allowed, a) {
+			out = append(out, a)
+		}
+	}
+	return out
 }
 
 // stale lists the prerequisites whose current version is not the one a run was given.
@@ -340,9 +354,7 @@ func (e *Engine) summary(ctx context.Context, it store.Iteration, f *facts) (Ite
 	s.Landing = f.landing()
 	items := f.decisions()
 	s.Needs = len(items)
-	if s.Landing != nil {
-		s.Actions = append(s.Actions, "retry_landing")
-	}
+	s.Actions = iterationActions(it, s.Landing != nil)
 	return s, nil
 }
 

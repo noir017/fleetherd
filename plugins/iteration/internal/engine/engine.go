@@ -125,7 +125,7 @@ func (e *Engine) Stop() {
 }
 
 func (e *Engine) WakeAll() {
-	its, err := e.st.Iterations(e.ctx, store.StateCreating, store.StateRunning, store.StateDraining)
+	its, err := e.st.Iterations(e.ctx, store.StateCreating, store.StateRunning, store.StateDraining, store.StatePaused, store.StateTerminated)
 	if err != nil {
 		e.logf("list iterations: %v", err)
 		return
@@ -255,7 +255,9 @@ func (e *Engine) advance(ctx context.Context, iid string) error {
 			e.spawn(iid, "baseline:"+iid, func(ctx context.Context) error { return e.baseline(ctx, iid) })
 		}
 		return nil
-	case store.StateRunning, store.StateDraining:
+	case store.StateRunning, store.StateDraining, store.StatePaused:
+	case store.StateTerminated:
+		return e.afterEnd(ctx, it)
 	default:
 		return nil
 	}
@@ -274,6 +276,12 @@ func (e *Engine) advance(ctx context.Context, iid string) error {
 		}
 	}
 	return e.finishIfDone(ctx, it)
+}
+
+// afterEnd follows what an ended iteration still has under way: sessions sent their task before it ended, and its
+// schedules until they are taken away. Nothing new is started, taken in or landed.
+func (e *Engine) afterEnd(ctx context.Context, it store.Iteration) error {
+	return e.stepRuns(ctx, it)
 }
 
 // permanent says whether asking again cannot help: the gateway refused, or the request itself is wrong.
