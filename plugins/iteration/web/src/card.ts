@@ -8,7 +8,7 @@ export interface Draft {
   kind: 'reject' | 'verify';
   text: string;
   decision: 'pass' | 'reject';
-  /** The task's revision and output when the person started writing: a change since is pointed out, the text kept. */
+  /** The task's revision and output the person is writing about: sent with the decision, so a newer output refuses it. */
   revision: number;
   outputRev?: number;
 }
@@ -336,8 +336,8 @@ function renderDraft(host: RowHost, iteration: string, row: TaskRow): unknown {
   const submit = (): void => {
     const text = draft.text.trim();
     if (!text) return;
-    if (draft.kind === 'reject') void act(host, iteration, row, 'reject', { reason: text });
-    else void act(host, iteration, row, 'verify', { decision: draft.decision, basis: text });
+    if (draft.kind === 'reject') void act(host, iteration, row, 'reject', { reason: text, expectedRevision: draft.revision, outputRev: draft.outputRev });
+    else void act(host, iteration, row, 'verify', { decision: draft.decision, basis: text, rev: draft.outputRev });
   };
   return ui.html`<div class="itp-draft">
     ${draft.kind === 'verify'
@@ -356,7 +356,18 @@ function renderDraft(host: RowHost, iteration: string, row: TaskRow): unknown {
         draft.text = (ev.target as HTMLTextAreaElement).value;
         if (had !== (draft.text.trim() !== '')) host.redraw(iteration, row.id);
       }}></textarea>
-    ${moved ? ui.renderNotice({ tone: 'warn', message: t('draftKept') }) : ui.nothing}
+    ${moved
+      ? ui.renderNotice({
+          tone: 'warn',
+          message: t('draftKept'),
+          actions: ui.html`<button type="button" class="fh-btn fh-btn--secondary" @click=${() => {
+            draft.revision = row.revision;
+            if (row.outputRev) draft.outputRev = row.outputRev;
+            else delete draft.outputRev;
+            host.redraw(iteration, row.id);
+          }}>${t('rebind', { n: row.outputRev ?? 0 })}</button>`,
+        })
+      : ui.nothing}
     <div class="itp-acts">
       <button type="button" class=${`fh-btn ${draft.kind === 'reject' || draft.decision === 'reject' ? 'fh-btn--danger' : 'fh-btn--primary'}`} ?disabled=${busy || !draft.text.trim()} @click=${submit}>
         ${draft.kind === 'reject' ? t('rejectSend') : t('act.verify')}</button>

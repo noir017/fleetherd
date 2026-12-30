@@ -152,7 +152,8 @@ const zh: Table = {
   pass: '通过',
   rejectIt: '退回',
   stale: '这一件刚变过，已重新读取，请再看一眼。',
-  draftKept: '这一件刚有变化，你写的内容还在。',
+  draftKept: '这一件刚有变化，你写的内容还在；现在提交仍针对你看的那一版，会被拒。',
+  rebind: '改为针对第 {n} 版',
   doneToast: '已处理',
 
   expand: '展开',
@@ -331,7 +332,8 @@ const en: Table = {
   pass: 'Pass',
   rejectIt: 'Reject',
   stale: 'This task just changed and was read again; have another look.',
-  draftKept: 'This task just changed; what you wrote is kept.',
+  draftKept: 'This task just changed; what you wrote is kept. Sending now still names the version you were looking at and will be refused.',
+  rebind: 'Make it about version {n}',
   doneToast: 'Done',
 
   expand: 'Expand',

@@ -30,7 +30,7 @@ function fakeUi(toasts: string[]): FleetherdUI {
     icon: () => '<svg></svg>',
     renderStatusDot: (o: { status: string }) => html`<span class=${`fh-dot fh-dot--${o.status}`}></span>`,
     renderEmptyState: (o: { title: string }) => html`<div class="fh-empty">${o.title}</div>`,
-    renderNotice: (o: { message: unknown }) => html`<div class="fh-notice">${o.message}</div>`,
+    renderNotice: (o: { message: unknown; actions?: unknown }) => html`<div class="fh-notice">${o.message}${o.actions ?? nothing}</div>`,
     renderSegmentedField: (o: { options: { value: string; label: string }[]; onChange: (v: string) => void }) =>
       html`<div>${o.options.map((x) => html`<button data-seg-value=${x.value} @click=${() => o.onChange(x.value)}>${x.label}</button>`)}</div>`,
     createMenu: () => ({ open() {}, close() {}, dispose() {}, isOpen: () => false, el: document.createElement('div') }),
@@ -51,13 +51,18 @@ function board(rows: TaskRow[], seq = 1): Board {
   };
 }
 
-function mount() {
+/** Like the plugin: a decision on an output that is no longer the task's current one is refused as stale. */
+function mount(current: Record<string, number> = {}) {
   const toasts: string[] = [];
   const opened: string[] = [];
   const calls: { method: string; params: unknown }[] = [];
   const client = {
     call: async (method: string, params: unknown) => {
       calls.push({ method, params });
+      const p = params as { task?: string; outputRev?: number };
+      if (method === 'ui.iteration.task.reject' && p.task && current[p.task] !== undefined && current[p.task] !== p.outputRev) {
+        throw Object.assign(new Error(`superseded by version ${current[p.task]}`), { rpcCode: -32602, data: { reason: 'stale' } });
+      }
       if (method === 'ui.iteration.task') {
         const id = (params as { task: string }).task;
         return { ...row({ id }), spec: { title: `task ${id}`, body: `what ${id} is about` }, outputs: [], runs: [] };
@@ -93,7 +98,8 @@ const first = [
 ];
 
 test('a push leaves a draft, an open row and a tick where they were', async () => {
-  const m = mount();
+  const current = { t1: 1 };
+  const m = mount(current);
   m.tab.update(board(first));
   const t1 = () => q(m.host, '.itp-row-slot .itp-row[data-task="t1"]').parentElement!;
   buttonNamed(t1(), 'Send back').click();
@@ -107,12 +113,24 @@ test('a push leaves a draft, an open row and a tick where they were', async () =
   assert.match(q(m.host, '.itp-row[data-task="t2"] .itp-more').textContent ?? '', /what t2 is about/);
 
   const moved = [{ ...first[0]!, revision: 2, outputRev: 2 }, first[1]!, row({ id: 't4' }), first[2]!];
+  current.t1 = 2;
   m.tab.update(board(moved, 2));
   await settle();
 
   assert.equal(q<HTMLTextAreaElement>(t1(), 'textarea'), area, 'the same textarea, so focus and caret stay');
   assert.equal(area.value, 'the endpoint list is missing');
   assert.match(t1().textContent ?? '', /just changed; what you wrote is kept/);
+  buttonNamed(q(t1(), '.itp-draft'), 'Send back').click();
+  await settle();
+  const sentOld = m.calls.filter((c) => c.method === 'ui.iteration.task.reject').at(-1)!.params as Record<string, unknown>;
+  assert.deepEqual([sentOld.expectedRevision, sentOld.outputRev], [1, 1], 'the draft names the version it was written about');
+  assert.equal(q<HTMLTextAreaElement>(t1(), 'textarea').value, 'the endpoint list is missing', 'a refused send-back keeps the text');
+  assert.ok(m.toasts.some((x) => /just changed and was read again/.test(x)));
+  buttonNamed(t1(), 'Make it about version 2').click();
+  buttonNamed(q(t1(), '.itp-draft'), 'Send back').click();
+  await settle();
+  const sentNew = m.calls.filter((c) => c.method === 'ui.iteration.task.reject').at(-1)!.params as Record<string, unknown>;
+  assert.deepEqual([sentNew.expectedRevision, sentNew.outputRev], [2, 2]);
   assert.equal(q<HTMLInputElement>(t1(), 'input.itp-check').checked, true);
   assert.match(q(m.host, '.itp-batchbar').textContent ?? '', /1 selected/);
   assert.equal(q(m.host, '.itp-row[data-task="t2"] button[aria-expanded]').getAttribute('aria-expanded'), 'true');
