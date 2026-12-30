@@ -1,7 +1,7 @@
 /**
  * Gateway plugin status, logs, and settings routes (`daemon/plugins/panel.ts`).
  *
- * Security invariant 12: strictly four routes only (list, detail, logs, update settings).
+ * Strictly four routes only (list, detail, logs, update settings).
  * Never add install, enable, disable, restart, or replace routes here, and mount before
  * `/api/plugins/` so external web UI plugins stay last in `GUARDED`.
  */

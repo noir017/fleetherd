@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { setLocale as setPageLocale } from '../i18n/index.js';
+import { OverlayManager } from '../services/overlays.js';
 import { createPluginUiRuntime, PLUGIN_UI_VERSION } from './index.js';
 
-function resetDom(lang = 'en'): { win: Window & typeof globalThis; doc: Document } {
+function resetDom(lang: 'en' | 'zh-CN' = 'en'): { win: Window & typeof globalThis; doc: Document } {
   document.documentElement.lang = lang;
+  setPageLocale(lang);
   document.body.innerHTML = '';
   return { win: window, doc: document };
 }
@@ -13,7 +16,7 @@ describe('plugin-ui runtime', () => {
     vi.useRealTimers();
   });
 
-  it('exposes version 1, icons from icons.ts, dropdown custom elements, and locale sync', () => {
+  it("exposes version 1, icons from icons.ts, dropdown custom elements, and the page's language without changing it", () => {
     const { win, doc } = resetDom('en');
     const ui = createPluginUiRuntime(win, doc);
 
@@ -25,11 +28,25 @@ describe('plugin-ui runtime', () => {
     expect(win.customElements.get(ui.DROPDOWN_TAG)).toBeDefined();
     expect(win.customElements.get(ui.COMBOBOX_TAG)).toBeDefined();
 
-    expect(ui.setLocale('zh-CN')).toBe('zh-CN');
-    expect(ui.getLocale()).toBe('zh-CN');
-    expect(ui.setLocale('en-US')).toBe('en');
     expect(ui.getLocale()).toBe('en');
+    expect(ui.setLocale('zh-CN')).toBe('en');
+    expect(ui.getLocale()).toBe('en');
+    setPageLocale('zh-CN');
+    expect(ui.getLocale()).toBe('zh-CN');
     ui.overlays.dispose();
+  });
+
+  it("uses the page's overlays when given, so a plugin dialog stacks with the page's", () => {
+    const { win, doc } = resetDom('en');
+    const overlays = new OverlayManager();
+    overlays.attach(doc);
+    const ui = createPluginUiRuntime(win, doc, overlays);
+    expect(ui.overlays).toBe(overlays);
+    const dlg = ui.openDialog({ title: 'T', body: 'b' });
+    doc.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(ui.isDialogOpen()).toBe(false);
+    dlg.dispose();
+    overlays.dispose();
   });
 
   it('auto-wires OverlayManager so Escape closes dialogs and menus without caller boilerplate', () => {
@@ -49,7 +66,7 @@ describe('plugin-ui runtime', () => {
     ui.overlays.dispose();
   });
 
-  it('defaults createFilterBar storage to null so sandboxed iframes without localStorage never throw', () => {
+  it('defaults createFilterBar storage to null so a browser without localStorage never throws', () => {
     const { win, doc } = resetDom('en');
     const prevDesc = Object.getOwnPropertyDescriptor(win, 'localStorage');
     Object.defineProperty(win, 'localStorage', {

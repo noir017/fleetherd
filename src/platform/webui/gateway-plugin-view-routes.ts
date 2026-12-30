@@ -1,11 +1,11 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Socket } from 'node:net';
 import type {
+  GatewayPluginViewAssetFile,
   GatewayPluginViewsPanel,
   GatewayPluginViewStreamAttachment,
 } from '../workbench.js';
 import {
-  GATEWAY_PLUGIN_VIEW_INSTANCE_RE,
   GATEWAY_PLUGIN_VIEW_STREAM_ID_RE,
   GatewayPluginViewCallRequestSchema,
   GatewayPluginViewInstanceRequestSchema,
@@ -31,6 +31,7 @@ export const MAX_VIEW_INSTANCE_BODY_BYTES = 4 * 1024;
 export const MAX_VIEW_CALL_BODY_BYTES = 1 << 20;
 export const MAX_VIEW_STREAM_OPEN_BODY_BYTES = 16 * 1024;
 export const PLUGIN_VIEW_STREAM_PATH_PREFIX = '/api/gateway-plugins/views/stream/';
+export const PLUGIN_VIEW_ASSET_PATH_PREFIX = '/api/gateway-plugins/views/assets/';
 const MAX_WS_OUTBOUND_BUFFER_BYTES = 4 * 1024 * 1024;
 const MAX_DROP_OLDEST_QUEUE = 2;
 
@@ -58,6 +59,8 @@ export interface GatewayPluginViewRouteTools {
     logRefusals?: boolean,
     maxBytes?: number
   ): Promise<T | undefined>;
+  /** Answer with a plugin's view script or stylesheet: its name is a content hash, so it is kept for good. */
+  sendAsset(req: IncomingMessage, res: ServerResponse, key: string, file: GatewayPluginViewAssetFile): Promise<void>;
 }
 
 export interface GatewayPluginViewRoute {
@@ -180,7 +183,17 @@ export function gatewayPluginViewRoutes(tools: GatewayPluginViewRouteTools): Gat
     }
   };
 
+  const asset: GatewayPluginViewRoute['run'] = async ({ req, res, rest }, ctx) => {
+    const slash = (rest ?? '').indexOf('/');
+    const plugin = slash > 0 ? decodeSegment((rest ?? '').slice(0, slash)) : undefined;
+    const path = slash > 0 ? (rest ?? '').slice(slash + 1) : '';
+    const file = plugin ? await ctx.room.gatewayPluginViews()?.asset(plugin, path) : undefined;
+    if (!plugin || !file || res.destroyed) return sendViewNotFound(res);
+    await tools.sendAsset(req, res, `gwp:${plugin}/${path}`, file);
+  };
+
   return [
+    { method: 'GET', path: PLUGIN_VIEW_ASSET_PATH_PREFIX, prefix: true, run: asset },
     { method: 'POST', path: '/api/gateway-plugins/views/open', run: open },
     { method: 'POST', path: '/api/gateway-plugins/views/close', run: close },
     { method: 'POST', path: '/api/gateway-plugins/views/heartbeat', run: heartbeat },
@@ -252,6 +265,15 @@ function gatewayPluginViewStreamRoutes(tools: GatewayPluginViewRouteTools): Gate
   ];
 }
 
+function decodeSegment(raw: string): string | undefined {
+  try {
+    const decoded = decodeURIComponent(raw);
+    return /^[a-z][a-z0-9-]{1,40}$/.test(decoded) ? decoded : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function sendViewNotFound(res: ServerResponse): void {
   res.writeHead(404, {
     'Content-Type': 'text/plain; charset=utf-8',
@@ -259,49 +281,6 @@ function sendViewNotFound(res: ServerResponse): void {
     'X-Content-Type-Options': 'nosniff',
   });
   res.end('not found');
-}
-
-const INITIAL_THEME_PALETTE: Readonly<Record<'dark' | 'light', { readonly bg: string; readonly fg: string }>> = {
-  dark: { bg: '#1f1f1f', fg: '#cccccc' },
-  light: { bg: '#ffffff', fg: '#3b3b3b' },
-};
-
-export function applyInitialViewTheme(html: string, theme: string | undefined): string {
-  if (theme !== 'dark' && theme !== 'light') return html;
-  const palette = INITIAL_THEME_PALETTE[theme];
-  const style = `<style>html,body{color-scheme:${theme};background:${palette.bg};color:${palette.fg}}</style>`;
-  let out = html.replace('<html>', `<html data-theme="${theme}">`);
-  const viewportTag = '<meta name="viewport" content="width=device-width, initial-scale=1">';
-  if (out.includes(viewportTag)) {
-    out = out.replace(viewportTag, `${viewportTag}\n${style}`);
-  } else if (out.includes('<head>')) {
-    out = out.replace('<head>', `<head>\n${style}`);
-  }
-  return out;
-}
-
-export function servePluginViewDocument(
-  res: ServerResponse,
-  panel: GatewayPluginViewsPanel | null,
-  instance: string,
-  sessionKey: string | undefined,
-  initialTheme?: string
-): void {
-  if (!sessionKey || !panel || !GATEWAY_PLUGIN_VIEW_INSTANCE_RE.test(instance)) {
-    return sendViewNotFound(res);
-  }
-  const doc = panel.render(instance, sessionKey);
-  if (!doc) {
-    return sendViewNotFound(res);
-  }
-  res.writeHead(200, {
-    'Content-Type': 'text/html; charset=utf-8',
-    'Cache-Control': 'no-store',
-    'X-Content-Type-Options': 'nosniff',
-    'Referrer-Policy': 'no-referrer',
-    'Content-Security-Policy': doc.csp,
-  });
-  res.end(applyInitialViewTheme(doc.html, initialTheme));
 }
 
 function buildAttachmentDisposition(filename: string): string {

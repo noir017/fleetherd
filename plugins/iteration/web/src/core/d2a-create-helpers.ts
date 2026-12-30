@@ -337,19 +337,19 @@ export function renderD2aWorkspaceSection(opts: {
   ];
 
   return html`
-    <section class="fh-card iter-create-section" data-section="workspace">
-      <h2 class="iter-create-section-title">${t('d2a.sectionWorkspace')}</h2>
-      <div class="d2a-ws-grid">
+    <section class="fh-card iter-box" data-section="workspace">
+      <h2 class="iter-strong">${t('d2a.sectionWorkspace')}</h2>
+      <div class="iter-grid">
         ${modes.map(
           (m) => html`
             <button
               type="button"
-              class=${`d2a-ws-card ${workspaceMode === m.id ? 'd2a-ws-card--active' : ''}`}
+              class=${`iter-choice ${workspaceMode === m.id ? 'is-on' : ''}`}
               data-ws-mode=${m.id}
               @click=${() => onChangeMode(m.id)}
             >
-              <span class="d2a-ws-title">${m.title}</span>
-              <p class="d2a-ws-desc">${m.desc}</p>
+              <span class="iter-strong">${m.title}</span>
+              <p class="iter-dim">${m.desc}</p>
             </button>
           `,
         )}
@@ -358,9 +358,9 @@ export function renderD2aWorkspaceSection(opts: {
       ${workspaceMode === 'worktree'
         ? html`
             <label class="iter-field">
-              <span class="iter-field-label">${t('create.fieldBranch')}</span>
+              <span class="iter-label">${t('create.fieldBranch')}</span>
               <input
-                class="iter-input"
+                class="fh-input"
                 type="text"
                 name="targetBranch"
                 .value=${targetBranch}
@@ -373,8 +373,8 @@ export function renderD2aWorkspaceSection(opts: {
       ${workspaceMode === 'shared'
         ? html`
             ${renderNotice({ tone: 'warn', message: t('d2a.wsSharedWarning') })}
-            <div class="d2a-check-group">
-              <label class="d2a-check-row">
+            <div class="iter-stack">
+              <label class="iter-check-row">
                 <input
                   type="checkbox"
                   name="workspaceAllowParallel"
@@ -389,7 +389,7 @@ export function renderD2aWorkspaceSection(opts: {
               </label>
               ${extras.workspaceAllowParallel
                 ? html`
-                    <label class="d2a-check-row">
+                    <label class="iter-check-row">
                       <input
                         type="checkbox"
                         name="workspaceAckConflictRisk"
@@ -430,24 +430,24 @@ export function renderD2aTemplatePanels(opts: {
   return html`
     ${showGoal
       ? html`
-          <section class="fh-card iter-create-section" data-section="goal">
-            <h2 class="iter-create-section-title">${t('d2a.sectionGoal')}</h2>
+          <section class="fh-card iter-box" data-section="goal">
+            <h2 class="iter-strong">${t('d2a.sectionGoal')}</h2>
             ${renderNotice({ tone: 'info', message: t('d2a.goalSplitNotice') })}
-            <div class="iter-form-grid">
-              <label class="iter-field iter-field--full">
-                <span class="iter-field-label">${t('d2a.fieldGoalDirection')}</span>
+            <div class="iter-grid">
+              <label class="iter-field iter-full">
+                <span class="iter-label">${t('d2a.fieldGoalDirection')}</span>
                 <textarea
-                  class="iter-textarea iter-textarea--compact"
+                  class="fh-input iter-textarea "
                   name="goalDirection"
                   placeholder=${t('d2a.placeholderGoalDirection')}
                   .value=${direction}
                   @input=${(e: Event) => onDirectionChange((e.target as HTMLTextAreaElement).value)}
                 ></textarea>
               </label>
-              <label class="iter-field iter-field--full">
-                <span class="iter-field-label">${t('d2a.fieldGoalCriteria')}</span>
+              <label class="iter-field iter-full">
+                <span class="iter-label">${t('d2a.fieldGoalCriteria')}</span>
                 <textarea
-                  class="iter-textarea iter-textarea--compact"
+                  class="fh-input iter-textarea "
                   name="goalCriteria"
                   placeholder=${t('d2a.placeholderGoalCriteria')}
                   .value=${extras.sources.goalCriteria}
@@ -464,13 +464,13 @@ export function renderD2aTemplatePanels(opts: {
 
     ${showExplore
       ? html`
-          <section class="fh-card iter-create-section" data-section="explore">
-            <h2 class="iter-create-section-title">${t('d2a.sectionExplore')}</h2>
-            <div class="iter-form-grid">
-              <label class="iter-field iter-field--full">
-                <span class="iter-field-label">${t('d2a.fieldExploreDirection')}</span>
+          <section class="fh-card iter-box" data-section="explore">
+            <h2 class="iter-strong">${t('d2a.sectionExplore')}</h2>
+            <div class="iter-grid">
+              <label class="iter-field iter-full">
+                <span class="iter-label">${t('d2a.fieldExploreDirection')}</span>
                 <textarea
-                  class="iter-textarea iter-textarea--compact"
+                  class="fh-input iter-textarea "
                   name="exploreDirection"
                   placeholder=${t('d2a.placeholderExploreDirection')}
                   .value=${direction}
@@ -478,9 +478,9 @@ export function renderD2aTemplatePanels(opts: {
                 ></textarea>
               </label>
               <label class="iter-field">
-                <span class="iter-field-label">${t('d2a.fieldExploreBatch')}</span>
+                <span class="iter-label">${t('d2a.fieldExploreBatch')}</span>
                 <input
-                  class="iter-input"
+                  class="fh-input"
                   type="number"
                   name="exploreBatchSize"
                   min="1"
@@ -494,9 +494,9 @@ export function renderD2aTemplatePanels(opts: {
                 />
               </label>
               <label class="iter-field">
-                <span class="iter-field-label">${t('d2a.fieldExploreMinReady')}</span>
+                <span class="iter-label">${t('d2a.fieldExploreMinReady')}</span>
                 <input
-                  class="iter-input"
+                  class="fh-input"
                   type="number"
                   name="exploreMinReadyTasks"
                   min="0"
@@ -510,9 +510,9 @@ export function renderD2aTemplatePanels(opts: {
                 />
               </label>
               <label class="iter-field">
-                <span class="iter-field-label">${t('d2a.fieldExploreMaxEmpty')}</span>
+                <span class="iter-label">${t('d2a.fieldExploreMaxEmpty')}</span>
                 <input
-                  class="iter-input"
+                  class="fh-input"
                   type="number"
                   name="exploreMaxEmptyPasses"
                   min="1"
@@ -525,10 +525,10 @@ export function renderD2aTemplatePanels(opts: {
                   }}
                 />
               </label>
-              <label class="iter-field iter-field--full">
-                <span class="iter-field-label">${t('d2a.fieldExploreAllowed')}</span>
+              <label class="iter-field iter-full">
+                <span class="iter-label">${t('d2a.fieldExploreAllowed')}</span>
                 <textarea
-                  class="iter-textarea iter-textarea--compact"
+                  class="fh-input iter-textarea "
                   name="exploreAllowedScopes"
                   placeholder=${t('d2a.placeholderExploreAllowed')}
                   .value=${extras.exploreAllowedText}
@@ -538,10 +538,10 @@ export function renderD2aTemplatePanels(opts: {
                   }}
                 ></textarea>
               </label>
-              <label class="iter-field iter-field--full">
-                <span class="iter-field-label">${t('d2a.fieldExploreForbidden')}</span>
+              <label class="iter-field iter-full">
+                <span class="iter-label">${t('d2a.fieldExploreForbidden')}</span>
                 <textarea
-                  class="iter-textarea iter-textarea--compact"
+                  class="fh-input iter-textarea "
                   name="exploreForbiddenScopes"
                   placeholder=${t('d2a.placeholderExploreForbidden')}
                   .value=${extras.exploreForbiddenText}
@@ -558,9 +558,9 @@ export function renderD2aTemplatePanels(opts: {
 
     ${showSchedule
       ? html`
-          <section class="fh-card iter-create-section" data-section="daemon">
-            <div class="d2a-schedule-head">
-              <h2 class="iter-create-section-title">${t('d2a.sectionDaemon')}</h2>
+          <section class="fh-card iter-box" data-section="daemon">
+            <div class="iter-row">
+              <h2 class="iter-strong">${t('d2a.sectionDaemon')}</h2>
               ${extras.sources.schedule
                 ? html`
                     <button
@@ -588,19 +588,19 @@ export function renderD2aTemplatePanels(opts: {
                   `
                 : ''}
             </div>
-            ${extras.sources.external ? html`<p class="d2a-note">${t('d2a.daemonExternalHint')}</p>` : ''}
+            ${extras.sources.external ? html`<p class="iter-dim">${t('d2a.daemonExternalHint')}</p>` : ''}
             ${extras.sources.schedule
               ? extras.scheduleRules.length === 0
-                ? html`<p class="d2a-note">${t('d2a.scheduleEmpty')}</p>`
+                ? html`<p class="iter-dim">${t('d2a.scheduleEmpty')}</p>`
                 : html`
-                    <div class="d2a-schedule-list">
+                    <div class="iter-stack">
                       ${extras.scheduleRules.map((rule, idx) => {
                         const prev = schedulePreviews[idx];
                         return html`
-                          <div class="d2a-schedule-card" data-schedule-idx=${idx}>
-                            <div class="d2a-schedule-head">
+                          <div class="iter-box" data-schedule-idx=${idx}>
+                            <div class="iter-row">
                               <strong>#${idx + 1} · ${rule.id || `sched-${idx + 1}`}</strong>
-                              <div class="d2a-switch-actions">
+                              <div class="iter-acts">
                                 <button
                                   type="button"
                                   class="fh-btn fh-btn--ghost"
@@ -620,11 +620,11 @@ export function renderD2aTemplatePanels(opts: {
                                 </button>
                               </div>
                             </div>
-                            <div class="iter-form-grid">
+                            <div class="iter-grid">
                               <label class="iter-field">
-                                <span class="iter-field-label">${t('d2a.scheduleRuleId')}</span>
+                                <span class="iter-label">${t('d2a.scheduleRuleId')}</span>
                                 <input
-                                  class="iter-input"
+                                  class="fh-input"
                                   type="text"
                                   .value=${rule.id}
                                   @input=${(e: Event) => {
@@ -634,9 +634,9 @@ export function renderD2aTemplatePanels(opts: {
                                 />
                               </label>
                               <label class="iter-field">
-                                <span class="iter-field-label">${t('d2a.scheduleMode')}</span>
+                                <span class="iter-label">${t('d2a.scheduleMode')}</span>
                                 <select
-                                  class="iter-select"
+                                  class="fh-select"
                                   .value=${rule.mode}
                                   @change=${(e: Event) => {
                                     rule.mode = (e.target as HTMLSelectElement).value as 'enqueue_task' | 'wake_iteration';
@@ -649,9 +649,9 @@ export function renderD2aTemplatePanels(opts: {
                                 </select>
                               </label>
                               <label class="iter-field">
-                                <span class="iter-field-label">${t('d2a.scheduleExprKind')}</span>
+                                <span class="iter-label">${t('d2a.scheduleExprKind')}</span>
                                 <select
-                                  class="iter-select"
+                                  class="fh-select"
                                   .value=${rule.exprKind}
                                   @change=${(e: Event) => {
                                     rule.exprKind = (e.target as HTMLSelectElement).value as 'cron' | 'at';
@@ -667,9 +667,9 @@ export function renderD2aTemplatePanels(opts: {
                               ${rule.exprKind === 'cron'
                                 ? html`
                                     <label class="iter-field">
-                                      <span class="iter-field-label">${t('d2a.scheduleCron')}</span>
+                                      <span class="iter-label">${t('d2a.scheduleCron')}</span>
                                       <input
-                                        class="iter-input"
+                                        class="fh-input"
                                         type="text"
                                         name="scheduleCron"
                                         placeholder=${t('d2a.scheduleCronPlaceholder')}
@@ -684,9 +684,9 @@ export function renderD2aTemplatePanels(opts: {
                                   `
                                 : html`
                                     <label class="iter-field">
-                                      <span class="iter-field-label">${t('d2a.scheduleAt')}</span>
+                                      <span class="iter-label">${t('d2a.scheduleAt')}</span>
                                       <input
-                                        class="iter-input"
+                                        class="fh-input"
                                         type="text"
                                         name="scheduleAt"
                                         placeholder=${t('d2a.scheduleAtPlaceholder')}
@@ -702,9 +702,9 @@ export function renderD2aTemplatePanels(opts: {
                               ${rule.mode === 'enqueue_task'
                                 ? html`
                                     <label class="iter-field">
-                                      <span class="iter-field-label">${t('d2a.scheduleTaskTitle')}</span>
+                                      <span class="iter-label">${t('d2a.scheduleTaskTitle')}</span>
                                       <input
-                                        class="iter-input"
+                                        class="fh-input"
                                         type="text"
                                         name="scheduleTaskTitle"
                                         placeholder=${t('d2a.scheduleTaskTitlePlaceholder')}
@@ -716,9 +716,9 @@ export function renderD2aTemplatePanels(opts: {
                                       />
                                     </label>
                                     <label class="iter-field">
-                                      <span class="iter-field-label">${t('d2a.scheduleOverlap')}</span>
+                                      <span class="iter-label">${t('d2a.scheduleOverlap')}</span>
                                       <select
-                                        class="iter-select"
+                                        class="fh-select"
                                         .value=${rule.overlapPolicy}
                                         @change=${(e: Event) => {
                                           rule.overlapPolicy = (e.target as HTMLSelectElement).value as 'skip' | 'coalesce';
@@ -734,14 +734,14 @@ export function renderD2aTemplatePanels(opts: {
                                 : ''}
                             </div>
                             ${prev === 'loading'
-                              ? html`<p class="d2a-note">${t('d2a.schedulePreviewLoading')}</p>`
+                              ? html`<p class="iter-dim">${t('d2a.schedulePreviewLoading')}</p>`
                               : prev
                                 ? prev.valid
                                   ? html`
                                       <div>
-                                        <p class="d2a-note">${t('d2a.schedulePreviewTitle', { tz: prev.timezone })}</p>
-                                        <div class="d2a-preview-runs">
-                                          ${prev.nextRuns.map((r) => html`<span class="d2a-run-chip">${r.formatted}</span>`)}
+                                        <p class="iter-dim">${t('d2a.schedulePreviewTitle', { tz: prev.timezone })}</p>
+                                        <div class="iter-acts">
+                                          ${prev.nextRuns.map((r) => html`<span class="iter-chip">${r.formatted}</span>`)}
                                         </div>
                                       </div>
                                     `
@@ -785,13 +785,13 @@ export function renderD2aComposableGroups(opts: {
   const { html } = ui;
 
   return html`
-    <section class="fh-card iter-create-section" data-section="composable">
-      <h2 class="iter-create-section-title">${t('d2a.sectionComposable')}</h2>
-      <div class="d2a-composable-grid">
-        <div class="d2a-group-box">
-          <h3 class="d2a-group-title">${t('d2a.groupSources')}</h3>
-          <div class="d2a-check-group">
-            <label class="d2a-check-row">
+    <section class="fh-card iter-box" data-section="composable">
+      <h2 class="iter-strong">${t('d2a.sectionComposable')}</h2>
+      <div class="iter-grid">
+        <div class="iter-box">
+          <h3 class="iter-strong">${t('d2a.groupSources')}</h3>
+          <div class="iter-stack">
+            <label class="iter-check-row">
               <input
                 type="checkbox"
                 .checked=${extras.sources.manual}
@@ -802,7 +802,7 @@ export function renderD2aComposableGroups(opts: {
               />
               <span>${t('d2a.srcManual')}</span>
             </label>
-            <label class="d2a-check-row">
+            <label class="iter-check-row">
               <input
                 type="checkbox"
                 .checked=${extras.sources.goalDecompose}
@@ -813,7 +813,7 @@ export function renderD2aComposableGroups(opts: {
               />
               <span>${t('d2a.srcGoal')}</span>
             </label>
-            <label class="d2a-check-row">
+            <label class="iter-check-row">
               <input
                 type="checkbox"
                 .checked=${extras.sources.explore}
@@ -824,7 +824,7 @@ export function renderD2aComposableGroups(opts: {
               />
               <span>${t('d2a.srcExplore')}</span>
             </label>
-            <label class="d2a-check-row">
+            <label class="iter-check-row">
               <input
                 type="checkbox"
                 .checked=${extras.sources.schedule}
@@ -835,7 +835,7 @@ export function renderD2aComposableGroups(opts: {
               />
               <span>${t('d2a.srcSchedule')}</span>
             </label>
-            <label class="d2a-check-row">
+            <label class="iter-check-row">
               <input
                 type="checkbox"
                 .checked=${extras.sources.external}
@@ -849,10 +849,10 @@ export function renderD2aComposableGroups(opts: {
           </div>
         </div>
 
-        <div class="d2a-group-box">
-          <h3 class="d2a-group-title">${t('d2a.groupStop')}</h3>
-          <div class="d2a-check-group">
-            <label class="d2a-check-row">
+        <div class="iter-box">
+          <h3 class="iter-strong">${t('d2a.groupStop')}</h3>
+          <div class="iter-stack">
+            <label class="iter-check-row">
               <input
                 type="checkbox"
                 .checked=${extras.stop.whenQueueDrained}
@@ -863,7 +863,7 @@ export function renderD2aComposableGroups(opts: {
               />
               <span>${t('d2a.stopDrained')}</span>
             </label>
-            <label class="d2a-check-row">
+            <label class="iter-check-row">
               <input
                 type="checkbox"
                 .checked=${extras.stop.whenGoalAchieved}
@@ -874,7 +874,7 @@ export function renderD2aComposableGroups(opts: {
               />
               <span>${t('d2a.stopGoal')}</span>
             </label>
-            <label class="d2a-check-row">
+            <label class="iter-check-row">
               <input
                 type="checkbox"
                 .checked=${extras.stop.whenExploreExhausted}
@@ -885,7 +885,7 @@ export function renderD2aComposableGroups(opts: {
               />
               <span>${t('d2a.stopExplore')}</span>
             </label>
-            <label class="d2a-check-row">
+            <label class="iter-check-row">
               <input
                 type="checkbox"
                 .checked=${extras.stop.whenLimitsReached}
@@ -896,7 +896,7 @@ export function renderD2aComposableGroups(opts: {
               />
               <span>${t('d2a.stopLimits')}</span>
             </label>
-            <label class="d2a-check-row">
+            <label class="iter-check-row">
               <input
                 type="checkbox"
                 .checked=${extras.stop.sleepWhenIdle}
@@ -909,9 +909,9 @@ export function renderD2aComposableGroups(opts: {
             </label>
           </div>
           <label class="iter-field">
-            <span class="iter-field-label">${t('d2a.afterStopLabel')}</span>
+            <span class="iter-label">${t('d2a.afterStopLabel')}</span>
             <select
-              class="iter-select"
+              class="fh-select"
               .value=${extras.stop.onNewTaskAfterStop}
               @change=${(e: Event) => {
                 extras.stop.onNewTaskAfterStop = (e.target as HTMLSelectElement).value as 'reject' | 'reopen' | 'queue_pending';
@@ -925,12 +925,12 @@ export function renderD2aComposableGroups(opts: {
           </label>
         </div>
 
-        <div class="d2a-group-box">
-          <h3 class="d2a-group-title">${t('d2a.groupLimits')}</h3>
+        <div class="iter-box">
+          <h3 class="iter-strong">${t('d2a.groupLimits')}</h3>
           <label class="iter-field">
-            <span class="iter-field-label">${t('d2a.fieldTimezone')}</span>
+            <span class="iter-label">${t('d2a.fieldTimezone')}</span>
             <input
-              class="iter-input"
+              class="fh-input"
               type="text"
               name="timezone"
               .value=${extras.timezone}
@@ -939,19 +939,19 @@ export function renderD2aComposableGroups(opts: {
                 onMutate(false);
               }}
             />
-            <span class="d2a-note">
+            <span class="iter-dim">
               ${t('d2a.fieldTimezoneHint', { tz: extras.timezone.trim() || detectBrowserTimezone() })}
             </span>
           </label>
           <div class="iter-field" data-field="work-windows">
-            <span class="iter-field-label">${t('d2a.fieldWorkWindows')}</span>
-            <span class="d2a-note">${t('d2a.fieldWorkWindowsHint')}</span>
+            <span class="iter-label">${t('d2a.fieldWorkWindows')}</span>
+            <span class="iter-dim">${t('d2a.fieldWorkWindowsHint')}</span>
             ${extras.windows.map(
               (win, wIdx) => html`
-                <div class="d2a-window-row" data-window-index=${wIdx} style="border:1px solid var(--fh-border);border-radius:8px;padding:8px;margin-top:6px;display:flex;flex-direction:column;gap:6px;">
+                <div class="iter-row" data-window-index=${wIdx} style="border:1px solid var(--fh-border);border-radius:8px;padding:8px;margin-top:6px;display:flex;flex-direction:column;gap:6px;">
                   <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
                     <input
-                      class="iter-input"
+                      class="fh-input"
                       type="time"
                       name=${`windowStart_${wIdx}`}
                       aria-label=${t('d2a.windowStart')}
@@ -963,7 +963,7 @@ export function renderD2aComposableGroups(opts: {
                     />
                     <span>–</span>
                     <input
-                      class="iter-input"
+                      class="fh-input"
                       type="time"
                       name=${`windowEnd_${wIdx}`}
                       aria-label=${t('d2a.windowEnd')}
@@ -988,7 +988,7 @@ export function renderD2aComposableGroups(opts: {
                     ${[1, 2, 3, 4, 5, 6, 0].map((day) => {
                       const checked = win.daysOfWeek.includes(day);
                       return html`
-                        <label class="d2a-check-row" style="gap:4px;">
+                        <label class="iter-check-row" style="gap:4px;">
                           <input
                             type="checkbox"
                             .checked=${checked}
@@ -1025,10 +1025,10 @@ export function renderD2aComposableGroups(opts: {
             </div>
           </div>
           <label class="iter-field">
-            <span class="iter-field-label">${t('d2a.fieldDeadline')}</span>
+            <span class="iter-label">${t('d2a.fieldDeadline')}</span>
             <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
               <input
-                class="iter-input"
+                class="fh-input"
                 type="datetime-local"
                 name="deadlineLocal"
                 .value=${extras.deadlineLocal}
@@ -1052,14 +1052,14 @@ export function renderD2aComposableGroups(opts: {
                   `
                 : ''}
             </div>
-            <span class="d2a-note">
+            <span class="iter-dim">
               ${t('d2a.fieldDeadlineHint', { tz: extras.timezone.trim() || detectBrowserTimezone() })}
             </span>
           </label>
           <label class="iter-field">
-            <span class="iter-field-label">${t('d2a.fieldMaxTasks')}</span>
+            <span class="iter-label">${t('d2a.fieldMaxTasks')}</span>
             <input
-              class="iter-input"
+              class="fh-input"
               type="number"
               name="maxTasks"
               min="0"
@@ -1072,9 +1072,9 @@ export function renderD2aComposableGroups(opts: {
             />
           </label>
           <label class="iter-field">
-            <span class="iter-field-label">${t('create.fieldWorkerLimit')}</span>
+            <span class="iter-label">${t('create.fieldWorkerLimit')}</span>
             <input
-              class="iter-input"
+              class="fh-input"
               type="number"
               name="workerDailyTokenLimitTop"
               min="0"
@@ -1087,9 +1087,9 @@ export function renderD2aComposableGroups(opts: {
             />
           </label>
           <label class="iter-field">
-            <span class="iter-field-label">${t('d2a.fieldReviewerLimit')}</span>
+            <span class="iter-label">${t('d2a.fieldReviewerLimit')}</span>
             <input
-              class="iter-input"
+              class="fh-input"
               type="number"
               name="reviewerDailyTokenLimit"
               min="0"
@@ -1103,9 +1103,9 @@ export function renderD2aComposableGroups(opts: {
             />
           </label>
           <label class="iter-field">
-            <span class="iter-field-label">${t('d2a.fieldManagerLimitSeparate')}</span>
+            <span class="iter-label">${t('d2a.fieldManagerLimitSeparate')}</span>
             <input
-              class="iter-input"
+              class="fh-input"
               type="number"
               name="managerDailyTokenLimitTop"
               min="0"
@@ -1116,7 +1116,7 @@ export function renderD2aComposableGroups(opts: {
                 onManagerLimitChange(Number.isFinite(n) && n >= 0 ? n : 0);
               }}
             />
-            <span class="d2a-note">${t('d2a.fieldManagerLimitHint')}</span>
+            <span class="iter-dim">${t('d2a.fieldManagerLimitHint')}</span>
           </label>
         </div>
       </div>

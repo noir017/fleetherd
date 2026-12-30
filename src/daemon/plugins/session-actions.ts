@@ -279,7 +279,7 @@ export class PluginSessionActions {
 
     this.recordInteraction(input.pluginId, input.context.conversation);
 
-    // Security invariant 12: context is always constructed from gateway session identity,
+    // Context is always constructed from gateway session identity,
     // never merged from or overridden by caller-supplied params.
     const wireContext = buildWireContext(input.context);
     const timeoutMs = clampTimeoutMs(input.timeoutMs);

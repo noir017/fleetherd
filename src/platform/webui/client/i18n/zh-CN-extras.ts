@@ -1191,6 +1191,7 @@ export const zhCNExtras = {
   'gwPlugins.viewsTitle': '视图',
   'gwPlugins.viewPlace.page': '页面',
   'gwPlugins.viewPlace.topic': '话题',
+  'gwPlugins.viewPlace.side': '侧栏',
   'gwPlugins.viewMissingCapability': '需授予 ui.views 能力后才能打开视图。',
   'gwPlugins.viewLoading': '正在加载视图…',
   'gwPlugins.viewPluginStoppedTitle': '插件未运行',

@@ -6,55 +6,60 @@ import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 describe('sdk/webview build helper', () => {
-  it('bundles entry, html, and css into D01 index.{html,js,css} and rejects </style', async () => {
+  it('builds an ES module entry, its import() chunks, the stylesheet and the markup', async () => {
     const here = path.dirname(fileURLToPath(import.meta.url));
     const sdkRoot = path.resolve(here, '..', '..', '..');
-    const { buildWebview, assertSafeWebviewAssets } = (await import(path.join(sdkRoot, 'build.mjs'))) as {
-      assertSafeWebviewAssets: (js: string, css: string) => void;
+    const { buildWebview } = (await import(path.join(sdkRoot, 'build.mjs'))) as {
       buildWebview: (opts: {
         entry: string;
-        html: string;
+        html?: string;
         css?: string;
         outDir: string;
         minify?: boolean;
-      }) => Promise<{ htmlBytes: number; jsBytes: number; cssBytes: number }>;
+      }) => Promise<{ htmlBytes: number; jsBytes: number; cssBytes: number; chunks: { name: string; bytes: number }[] }>;
     };
 
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fh-webview-build-'));
     try {
       const entry = path.join(tmpDir, 'main.ts');
+      const later = path.join(tmpDir, 'later.ts');
       const html = path.join(tmpDir, 'index.html');
       const css = path.join(tmpDir, 'styles.css');
       const outDir = path.join(tmpDir, 'out');
       const sdkEntry = path.join(sdkRoot, 'dist', 'index.js').replace(/\\/g, '/');
 
+      fs.writeFileSync(later, 'export const heavy = "loaded on demand";\n', 'utf8');
       fs.writeFileSync(
         entry,
-        `import { connect } from ${JSON.stringify(sdkEntry)};\nvoid connect().catch(() => {});\n`,
+        `import { defineView } from ${JSON.stringify(sdkEntry)};
+export default defineView((client, root) => {
+  void import('./later.js').then((m) => { root.textContent = m.heavy; });
+});
+`,
         'utf8',
       );
-      fs.writeFileSync(html, '<!doctype html><html><body><div id="root">hi</div></body></html>', 'utf8');
-      fs.writeFileSync(css, 'body { background: var(--fh-bg); color: var(--fh-fg); }', 'utf8');
+      fs.writeFileSync(html, '<!doctype html><html><body><div class="root">hi</div></body></html>', 'utf8');
+      fs.writeFileSync(css, '.demo-root { background: var(--fh-bg); color: var(--fh-fg); }', 'utf8');
 
       const res = await buildWebview({ entry, html, css, outDir });
       assert.ok(res.jsBytes > 0);
       assert.ok(res.cssBytes > 0);
-      assert.equal(fs.readFileSync(path.join(outDir, 'index.html'), 'utf8').trim(), '<div id="root">hi</div>');
+      assert.equal(fs.readFileSync(path.join(outDir, 'index.html'), 'utf8').trim(), '<div class="root">hi</div>');
       const js = fs.readFileSync(path.join(outDir, 'index.js'), 'utf8');
-      assert.equal(/<\/script/i.test(js), false);
-      assert.equal(/<script/i.test(js), false);
+      assert.match(js, /export\s*\{[^}]*as default/);
+      assert.equal(res.chunks.length, 1);
+      const chunk = res.chunks[0]!;
+      assert.match(chunk.name, /^chunk-[A-Z0-9]+\.js$/);
+      assert.ok(js.includes(`./${chunk.name}`), 'the entry imports the chunk beside it');
+      assert.match(fs.readFileSync(path.join(outDir, chunk.name), 'utf8'), /loaded on demand/);
 
-      // Guard rejects raw </script and </style sequences
-      assert.throws(
-        () => assertSafeWebviewAssets('const x = "</script>";', ''),
-        /forbidden "<\/script"/i,
-      );
-      assert.throws(
-        () => assertSafeWebviewAssets('', 'body { content: "</style>"; }'),
-        /forbidden "<\/style"/i,
-      );
+      // Without markup the view starts from an empty element
+      const bare = await buildWebview({ entry, outDir: path.join(tmpDir, 'bare') });
+      assert.equal(bare.htmlBytes, 0);
+
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 });
+

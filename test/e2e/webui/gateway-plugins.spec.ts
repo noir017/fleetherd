@@ -232,7 +232,7 @@ test.describe('Gateway Plugins management page (configured plugins)', () => {
     expect(await editor.locator('img, script, a').count()).toBe(0);
     expect(await page.evaluate(() => (window as unknown as { __gwpXss?: unknown }).__gwpXss)).toBeUndefined();
 
-    // No install / enable / disable / restart buttons (Security invariant 12).
+    // No install / enable / disable / restart buttons: only config.yaml enables a plugin.
     const btnTexts = await editor.locator('button').allTextContents();
     for (const txt of btnTexts) {
       expect(txt.toLowerCase()).not.toMatch(/\b(install|enable|disable|restart)\b/);

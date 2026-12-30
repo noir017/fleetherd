@@ -4,7 +4,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import type { FleetherdUI } from 'fleetherd-webview-sdk';
-import '../i18n/create.js';
+import '../i18n/lazy/create.js';
 import { mountShell } from '../main.js';
 import { formatActorLabel, formatShortTime } from './d2c-state.js';
 import { isZhLocale, normalizeLocale, withLocale } from './i18n.js';
@@ -140,6 +140,7 @@ test('mountShell keeps ctx.locale live and notifies active page on locale switch
     onVisibilityChange: () => () => {},
     onMissedEvents: () => () => {},
     onClose: () => () => {},
+    onParamsChange: () => () => {},
     call: async () => ({}),
   } as unknown as IterationSDK;
 

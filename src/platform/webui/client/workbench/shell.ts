@@ -433,12 +433,20 @@ export class WorkbenchShell implements Disposable {
       store.add(this._attachLayoutCommands(createRegistryCommandAdapter(registry)));
     }
     const activitySubs = new DisposableStore();
-    const viewSubs = new DisposableStore();
+    const viewRegs = new Map<string, { readonly view: ViewContribution; readonly reg: Disposable }>();
     const editorSubs = new DisposableStore();
     const toolSubs = new DisposableStore();
     const statusSubs = new DisposableStore();
+    const dropView = (id: string): void => {
+      const rec = viewRegs.get(id);
+      if (!rec) return;
+      viewRegs.delete(id);
+      this._views.delete(id);
+      this.dock.removePanel(id);
+      rec.reg.dispose();
+    };
     store.add(activitySubs);
-    store.add(viewSubs);
+    store.add(toDisposable(() => [...viewRegs.keys()].forEach(dropView)));
     store.add(editorSubs);
     store.add(toolSubs);
     store.add(statusSubs);
@@ -468,10 +476,18 @@ export class WorkbenchShell implements Disposable {
     };
 
     // An activity's bar follows its view's part, so a view arriving can move a button across.
+    // Only what changed: re-registering every view removed every open panel, the topic list
+    // included, whenever a plugin's view arrived after the page had started.
     const syncViews = (): void => {
-      viewSubs.clear();
-      for (const view of registry.listViews()) {
-        viewSubs.add(this._registerView(view));
+      const next = registry.listViews();
+      const ids = new Set(next.map((v) => v.id));
+      for (const id of [...viewRegs.keys()]) if (!ids.has(id)) dropView(id);
+      for (const view of next) {
+        const prev = viewRegs.get(view.id);
+        if (prev?.view === view) continue;
+        prev?.reg.dispose();
+        viewRegs.set(view.id, { view, reg: this.dock.registerComponent(`view:${view.id}`, view.component) });
+        this._views.set(view.id, view);
       }
       this._syncMobileTabs();
       this._syncLayout();

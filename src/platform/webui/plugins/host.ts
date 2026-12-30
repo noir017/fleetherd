@@ -276,7 +276,7 @@ export class PluginHostManager {
           if (this.room.topicList().some((t) => t.id === id && t.iterate)) {
             throw new Error(`topic ${id} belongs to an iteration, where only the person writes`);
           }
-          // Security invariant 12: plugin messages are always visible and explicitly attributed
+          // Plugin messages are always visible and explicitly attributed
           // to the plugin in the conversation transcript; never hidden or injected into prompts.
           const visibleText = `[plugin:${plugin.id}] ${trimmed}`;
           const outcome = this.room.submit({ topic: id, text: visibleText });
