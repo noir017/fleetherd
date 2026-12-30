@@ -328,7 +328,7 @@ registerTab({
                 ? ui.html`<span>· ${t('board.badgeFiles', { n: card.changedFileCount ?? 0 })}</span>`
                 : ui.nothing}
             </div>
-            ${card.needsRecheck || card.humanConfirmMarked || triggerTags.length > 0
+            ${card.needsRecheck || card.humanConfirmMarked || card.acceptedAnyway || triggerTags.length > 0
               ? ui.html`
                   <div class="iter-chip-row">
                     ${card.needsRecheck
@@ -336,6 +336,9 @@ registerTab({
                       : ui.nothing}
                     ${card.humanConfirmMarked
                       ? ui.renderTag({ label: t('board.badgeHumanCheck'), tone: 'warn' })
+                      : ui.nothing}
+                    ${card.acceptedAnyway
+                      ? ui.renderTag({ label: t('board.badgeAcceptedAnyway'), tone: 'warn' })
                       : ui.nothing}
                     ${triggerTags.map((label) => ui.renderTag({ label, tone: 'warn' }))}
                   </div>

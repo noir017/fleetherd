@@ -278,8 +278,7 @@ type ReadyReport struct {
 
 // ComputeReady evaluates the DAG to find runnable tasks and blocking chains.
 // Only queued tasks without needs_recheck whose direct prerequisites are ALL accepted are ready.
-// Failed, pending_accept, verifying, running, and reopened tasks do NOT satisfy dependencies. One that was skipped or
-// cancelled is done without: nothing will ever come of it, and what it waited for is waited for in its place.
+// Skipped, cancelled, failed, pending_accept, verifying, running, and reopened tasks do NOT satisfy dependencies.
 func ComputeReady(tasks []domain.Task, edges []domain.TaskEdge) ReadyReport {
 	byID := make(map[string]domain.Task, len(tasks))
 	for _, t := range tasks {
@@ -304,7 +303,21 @@ func ComputeReady(tasks []domain.Task, edges []domain.TaskEdge) ReadyReport {
 	}
 
 	for _, t := range tasks {
-		unsat := unsatisfied(t.ID, byID, prereqs)
+		var unsat []UnsatisfiedDep
+		for _, depID := range prereqs[t.ID] {
+			dep, ok := byID[depID]
+			if !ok {
+				unsat = append(unsat, UnsatisfiedDep{TaskID: depID, Status: domain.TaskBlocked})
+				continue
+			}
+			if dep.Status != domain.TaskAccepted || dep.NeedsRecheck {
+				unsat = append(unsat, UnsatisfiedDep{
+					TaskID:       dep.ID,
+					Status:       dep.Status,
+					NeedsRecheck: dep.NeedsRecheck,
+				})
+			}
+		}
 
 		isReady := t.Status == domain.TaskQueued && !t.NeedsRecheck && len(unsat) == 0
 		var chains [][]string
@@ -338,31 +351,6 @@ func ComputeReady(tasks []domain.Task, edges []domain.TaskEdge) ReadyReport {
 	return report
 }
 
-func unsatisfied(taskID string, byID map[string]domain.Task, prereqs map[string][]string) []UnsatisfiedDep {
-	var out []UnsatisfiedDep
-	seen := map[string]bool{taskID: true}
-	var walk func(id string)
-	walk = func(id string) {
-		for _, depID := range prereqs[id] {
-			if seen[depID] {
-				continue
-			}
-			seen[depID] = true
-			dep, ok := byID[depID]
-			switch {
-			case !ok:
-				out = append(out, UnsatisfiedDep{TaskID: depID, Status: domain.TaskBlocked})
-			case dep.Status == domain.TaskSkipped, dep.Status == domain.TaskCancelled:
-				walk(depID)
-			case dep.Status != domain.TaskAccepted, dep.NeedsRecheck:
-				out = append(out, UnsatisfiedDep{TaskID: dep.ID, Status: dep.Status, NeedsRecheck: dep.NeedsRecheck})
-			}
-		}
-	}
-	walk(taskID)
-	return out
-}
-
 func buildBlockingChains(targetID string, byID map[string]domain.Task, prereqs map[string][]string) [][]string {
 	var chains [][]string
 	var walk func(cur string, suffix []string, depth int)
@@ -370,7 +358,13 @@ func buildBlockingChains(targetID string, byID map[string]domain.Task, prereqs m
 		if depth > len(byID)+1 {
 			return
 		}
-		unsatDeps := unsatisfied(cur, byID, prereqs)
+		var unsatDeps []string
+		for _, depID := range prereqs[cur] {
+			dep, ok := byID[depID]
+			if !ok || dep.Status != domain.TaskAccepted || dep.NeedsRecheck {
+				unsatDeps = append(unsatDeps, depID)
+			}
+		}
 		if len(unsatDeps) == 0 {
 			if len(suffix) > 1 {
 				chain := make([]string, len(suffix))
@@ -379,9 +373,9 @@ func buildBlockingChains(targetID string, byID map[string]domain.Task, prereqs m
 			}
 			return
 		}
-		for _, dep := range unsatDeps {
-			nextSuffix := append([]string{dep.TaskID}, suffix...)
-			walk(dep.TaskID, nextSuffix, depth+1)
+		for _, depID := range unsatDeps {
+			nextSuffix := append([]string{depID}, suffix...)
+			walk(depID, nextSuffix, depth+1)
 		}
 	}
 	walk(targetID, []string{targetID}, 0)

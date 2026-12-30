@@ -34,6 +34,7 @@ export interface OutcomesCompletionSummary {
   readonly nextWakeAt?: number;
   readonly nextStep?: string;
   readonly waitingHumanItems?: readonly string[];
+  readonly acceptedAnyway?: readonly string[];
   readonly totalTokens: number;
   readonly managerTokens: number;
   readonly workerTokens: number;
@@ -158,6 +159,7 @@ export interface OutcomesAcceptanceView {
   readonly decidedBy?: string;
   readonly decidedAt?: number;
   readonly reason?: string;
+  readonly acceptedAnyway?: boolean;
   readonly triggers?: readonly string[];
   readonly canAccept: boolean;
   readonly canReject: boolean;

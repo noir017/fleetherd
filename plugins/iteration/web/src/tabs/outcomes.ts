@@ -266,6 +266,9 @@ function renderCompletionSummary(
         <span class="iter-out-pill iter-out-pill--info">${stopReasonLabel(ctx, summary.stopReason)}</span>
       </div>
       <p class="iter-out-text">${summaryLine}</p>
+      ${summary.acceptedAnyway?.length
+        ? ctx.ui.html`<p class="iter-out-text">${ctx.t('board.badgeAcceptedAnyway')}: ${summary.acceptedAnyway.join(', ')}</p>`
+        : ctx.ui.nothing}
       <div class="iter-out-summary-grid">
         <div class="iter-out-stat">
           <span class="iter-out-stat-label">${ctx.t('outcomes.summaryAccepted')}</span>
@@ -456,6 +459,9 @@ function renderTaskOutcomeCard(ctx: TabContext, task: OutcomesTaskItem, cb: Task
           <span class="iter-out-pill ${verificationPillTone(task.verification.state, task.verification.stale)}">
             ${task.verification.stale ? ctx.t('outcomes.verif.invalidated') : ctx.t(`outcomes.verif.${task.verification.state}`)}
           </span>
+          ${task.acceptance.acceptedAnyway
+            ? ctx.ui.html`<span class="iter-out-pill iter-out-pill--warn">${ctx.t('board.badgeAcceptedAnyway')}</span>`
+            : ctx.ui.nothing}
         </div>
       </div>
 

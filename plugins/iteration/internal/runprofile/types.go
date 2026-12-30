@@ -214,6 +214,7 @@ type CompletionSummary struct {
 	CompletedAt             int64                  `json:"completedAt"`
 	SucceededCount          int                    `json:"succeededCount"`
 	SucceededTaskIDs        []string               `json:"succeededTaskIds,omitempty"`
+	AcceptedAnyway          []string               `json:"acceptedAnyway,omitempty"` // titles: no verification had passed them
 	PendingAcceptCount      int                    `json:"pendingAcceptCount"`
 	BlockedCount            int                    `json:"blockedCount"`
 	FailedCount             int                    `json:"failedCount"`
@@ -256,8 +257,6 @@ type NewTaskArrivedRequest struct {
 	TaskID      string            `json:"taskId,omitempty"`
 	Actor       string            `json:"actor,omitempty"`
 	Reason      string            `json:"reason,omitempty"`
-	// ByPerson says that the person brought it: it is done, whatever the setting, which is for what others bring.
-	ByPerson bool `json:"-"`
 }
 
 // NewTaskDecision reports how the iteration responded to a new task arriving while sleeping or after stop.

@@ -9,13 +9,14 @@ import (
 	"strings"
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/recovery"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 )
 
 // A task is marked needs_recheck when something before it is opened again. Nobody has to come back to it: once all it
 // was given is accepted, one that has yet to be done just joins the queue again, and one that was accepted counts as it
 // is if what it was given came out the same, else it is verified once more, in the same attempt. Only a verdict against
-// it leads to a rework, as any other does.
+// it leads to a rework, as any other does. What may have had an effect outside is the person's to decide.
 
 // RecheckInputs gets ready for looking at an accepted result again: it hands the task what is accepted now, which counts
 // as what it was given from then on, and returns the directory to look in and the words that say what is in there.
@@ -31,13 +32,7 @@ func (c *Coordinator) recheckDue(ctx context.Context, task domain.Task) (bool, e
 		return false, err
 	}
 	for _, d := range deps {
-		switch d.Status {
-		case domain.TaskAccepted:
-			if d.NeedsRecheck {
-				return false, nil
-			}
-		case domain.TaskSkipped, domain.TaskCancelled:
-		default:
+		if d.Status != domain.TaskAccepted || d.NeedsRecheck {
 			return false, nil
 		}
 	}
@@ -78,7 +73,15 @@ func (c *Coordinator) recheck(ctx context.Context, s taskState) error {
 	if rec.DecisionSource == "human_override_accept" {
 		return c.keepAsItIs(ctx, s.task, "accepted_anyway") // the person's word, given over the reviewer's
 	}
-	return c.store.BeginRecheck(ctx, s.task, changed)
+	status, wait := domain.TaskVerifying, ""
+	risk, err := c.store.GetTaskRecovery(ctx, s.task.IterationID, s.task.ID)
+	if err != nil && !errors.Is(err, domain.ErrNotFound) {
+		return err
+	}
+	if risk.ExternalEffectRisk == int(recovery.EffectExternalIrreversible) || risk.State == store.RecoveryStateWaitingHumanReconcile {
+		status, wait = domain.TaskBlocked, "unknown_external_outcome_needs_human" // a verdict against it would have it done over
+	}
+	return c.store.BeginRecheck(ctx, s.task, changed, status, wait)
 }
 
 func (c *Coordinator) keepAsItIs(ctx context.Context, task domain.Task, why string) error {

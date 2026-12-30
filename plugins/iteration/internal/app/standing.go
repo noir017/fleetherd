@@ -27,8 +27,8 @@ import (
 
 // The standing rule: an iteration that is neither over nor paused can say at any moment what goes on in it, a turn that
 // really runs, something that is due at a time, or something the person has to decide; and so can each job in it that is
-// not done. What cannot has been forgotten by whoever was to see to it. After standingPatience its next step is worked
-// out anew, and if that does not help either, it is put before the person and holds up nobody else.
+// not done. What cannot has been forgotten by whoever was to see to it. After standingPatience it is put before the person
+// and holds up nobody else.
 //
 // It is a net under everything else, not a way to get things done: what lands in it is a defect, and is logged as one.
 const standingPatience = 2 * time.Minute
@@ -367,7 +367,7 @@ func (r *round) agents(ctx context.Context, taskID string, role domain.RoleName)
 	if err != nil {
 		return waitsFor{}, err
 	}
-	states, err := rec.AgentStates(ctx)
+	states, err := rec.AgentStates(ctx, r.it.ID)
 	if err != nil {
 		return waitsFor{}, err
 	}
@@ -380,7 +380,7 @@ func (r *round) agents(ctx context.Context, taskID string, role domain.RoleName)
 		if c.Role != role {
 			continue
 		}
-		if st := roles.For(r.it.ID+"/"+taskID, states)[c.AgentID]; st.Status != "" && st.Status != roles.AgentAvailable && st.Early == 0 {
+		if st := roles.For(r.it.ID+"/"+taskID, states)[c.AgentID]; st.Status != "" && st.Status != roles.AgentAvailable {
 			out = waitsFor{Kind: waitAgents, Detail: c.AgentID + ": " + st.Reason}
 			continue
 		}
@@ -444,9 +444,8 @@ type standingWatch struct {
 }
 
 type unseen struct {
-	since     time.Duration
-	last      time.Duration // when it was found so last: a task that was done meanwhile, or a pause, begins it anew
-	rethought time.Duration // 0: not yet
+	since time.Duration
+	last  time.Duration // when it was found so last: a task that was done meanwhile, or a pause, begins it anew
 }
 
 func (a *App) standing() *standingWatch {
@@ -471,36 +470,21 @@ func (w *standingWatch) remember(iterationID string, res runprofile.EvaluateResu
 	w.evals[iterationID] = res
 }
 
-type verdict int
-
-const (
-	verdictWait verdict = iota
-	verdictRethink
-	verdictRaise
-)
-
-// judge notes that nobody was at key now, and says what is to be done about it.
-func (w *standingWatch) judge(key string, now time.Duration) (verdict, time.Duration) {
+// judge notes that nobody was at key now, and says whether that has gone on for too long.
+func (w *standingWatch) judge(key string, now time.Duration) (tooLong bool, after time.Duration) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	s := w.seen[key]
-	if s != nil && now-s.last >= standingPatience {
-		s = nil
-	}
-	if s != nil {
-		s.last = now
-	}
-	switch {
-	case s == nil:
+	if s == nil || now-s.last >= standingPatience {
 		w.seen[key] = &unseen{since: now, last: now}
-	case s.rethought == 0 && now-s.since >= standingPatience:
-		s.rethought = now
-		return verdictRethink, now - s.since
-	case s.rethought != 0 && now-s.rethought >= standingPatience:
-		delete(w.seen, key)
-		return verdictRaise, now - s.since
+		return false, 0
 	}
-	return verdictWait, 0
+	s.last = now
+	if now-s.since < standingPatience {
+		return false, 0
+	}
+	delete(w.seen, key)
+	return true, now - s.since
 }
 
 func (w *standingWatch) fine(key string) {
@@ -576,11 +560,8 @@ func sweepStanding(ctx context.Context, a *App, it domain.Iteration) error {
 	}
 	if key := it.ID + "/"; !wholeStuck {
 		w.fine(key)
-	} else if v, after := w.judge(key, now); v == verdictRethink {
-		a.logStanding(it.ID, "", after, stuck.Detail, "looked over again")
-		a.nudge(it.ID)
-	} else if v == verdictRaise {
-		a.logStanding(it.ID, "", after, stuck.Detail, "put before the person")
+	} else if tooLong, after := w.judge(key, now); tooLong {
+		a.logStanding(it.ID, "", after, stuck.Detail)
 		w.mu.Lock()
 		w.raised[key] = store.PendingDecisionRow{
 			ID: "stuck:" + it.ID, Kind: "blocked", IterationID: it.ID, IterationTitle: it.Title, TargetTab: "board",
@@ -595,8 +576,8 @@ func sweepStanding(ctx context.Context, a *App, it domain.Iteration) error {
 
 // nobodySeesTo deals with one task that cannot say what it waits for.
 func (a *App) nobodySeesTo(ctx context.Context, st *store.Store, r *round, t domain.Task, wait waitsFor, now time.Duration) error {
-	v, after := a.standing().judge(r.it.ID+"/"+t.ID, now)
-	if v == verdictWait {
+	tooLong, after := a.standing().judge(r.it.ID+"/"+t.ID, now)
+	if !tooLong {
 		return nil
 	}
 	at := r.stoppedAt(ctx, t, wait)
@@ -604,28 +585,17 @@ func (a *App) nobodySeesTo(ctx context.Context, st *store.Store, r *round, t dom
 	if err != nil {
 		return err
 	}
-	did, err := coord.Rethink(ctx, r.it.ID, t.ID)
-	if err != nil {
-		return err
-	}
-	if v == verdictRethink {
-		if did == "" {
-			did = "looked over again"
-		}
-		a.logStanding(r.it.ID, t.ID, after, at, did)
-		a.nudgeTask(r.it.ID, t.ID)
-		a.nudge(r.it.ID)
-		return nil
-	}
-	a.logStanding(r.it.ID, t.ID, after, at, "put before the person")
+	a.logStanding(r.it.ID, t.ID, after, at)
 	rep, _ := json.Marshal(rework.BlockReport{
 		IterationID: r.it.ID, TaskID: t.ID, BlockedAt: st.NowMs(), StuckOn: at,
-		Reason:         fmt.Sprintf("Nothing has gone on with it for %s, nothing was due, and working out its next step anew did not help.", after.Round(time.Minute)),
+		Reason:         fmt.Sprintf("Nothing has gone on with it for %s, and nothing was due.", after.Round(time.Minute)),
 		DecisionNeeded: "Have it done again, or skip it. The other tasks go on.",
 	})
-	_, err = st.UpdateTaskReworkDirective(ctx, r.it.ID, t.ID, store.ReworkStateBlockedHuman, "", "", "", "", string(rep),
-		domain.TaskBlocked, stuckAt(t), "task.stuck", fmt.Sprintf("evt-stuck:%s:%s:%d", r.it.ID, t.ID, st.NowMs()), "plugin:iteration")
-	return err
+	return coord.PutAside(ctx, r.it.ID, t.ID, func() error {
+		_, err := st.UpdateTaskReworkDirective(ctx, r.it.ID, t.ID, store.ReworkStateBlockedHuman, "", "", "", "", string(rep),
+			domain.TaskBlocked, stuckAt(t), "task.stuck", fmt.Sprintf("evt-stuck:%s:%s:%d", r.it.ID, t.ID, st.NowMs()), "plugin:iteration")
+		return err
+	})
 }
 
 // stoppedAt puts in words where a task was left lying.
@@ -670,12 +640,12 @@ func (r *round) stoppedAt(ctx context.Context, t domain.Task, wait waitsFor) str
 	return strings.Join(slices.DeleteFunc(parts, func(s string) bool { return s == "" }), ", ")
 }
 
-func (a *App) logStanding(iterationID, taskID string, after time.Duration, at, did string) {
+func (a *App) logStanding(iterationID, taskID string, after time.Duration, at string) {
 	what := "iteration " + iterationID
 	if taskID != "" {
 		what = "task " + iterationID + "/" + taskID
 	}
-	_, _ = fmt.Fprintf(a.logger, "[%s] %s waited for nobody for %s: %s. It was %s.\n", version.PluginID, what, after.Round(time.Second), at, did)
+	_, _ = fmt.Fprintf(a.logger, "[%s] %s waited for nobody for %s: %s. It was put before the person.\n", version.PluginID, what, after.Round(time.Second), at)
 }
 
 // stuckIterations are the rows of "waiting for me" that no task stands for.

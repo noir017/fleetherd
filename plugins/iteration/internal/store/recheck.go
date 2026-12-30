@@ -49,11 +49,15 @@ func (s *Store) SettleRecheck(ctx context.Context, task domain.Task, why string)
 		`needs_recheck = 0, recheck_reason = ''`, nil)
 }
 
-// BeginRecheck has an accepted task verified once more, because what it had been given has changed. Its verdict and its
-// acceptance no longer hold; its result stays where it is.
-func (s *Store) BeginRecheck(ctx context.Context, task domain.Task, changed []string) error {
+// BeginRecheck has an accepted task verified once more, or put before the person, because what it had been given has
+// changed. Its verdict and its acceptance no longer hold; its result stays where it is.
+func (s *Store) BeginRecheck(ctx context.Context, task domain.Task, changed []string, status domain.TaskStatus, wait string) error {
 	return s.recheckTx(ctx, task, "task.recheck_started", map[string]any{"changed": changed},
-		`needs_recheck = 0, recheck_reason = '', status = 'verifying', wait_reason = ''`, func(tx *sql.Tx, now int64) error {
+		`needs_recheck = 0, recheck_reason = ''`, func(tx *sql.Tx, now int64) error {
+			if _, err := tx.ExecContext(ctx, `UPDATE tasks SET status = ?, wait_reason = ? WHERE iteration_id = ? AND id = ?`,
+				string(status), wait, task.IterationID, task.ID); err != nil {
+				return err
+			}
 			reason := PrerequisiteChanged + strings.Join(changed, ",")
 			if _, err := tx.ExecContext(ctx, `
 				UPDATE verification_runs

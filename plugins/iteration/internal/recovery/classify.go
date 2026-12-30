@@ -176,16 +176,14 @@ var rpcCodeInText = regexp.MustCompile(`rpc error (-?\d+):`)
 
 // Classify names a failure. Nothing it does not know is final: an unknown error is ClassAgentError, which is tried again
 // and handed on before anybody is bothered.
-func Classify(sig FailureSignal) Classification { return classifyAt(sig, time.Now()) }
-
-func classifyAt(sig FailureSignal, now time.Time) Classification {
+func Classify(sig FailureSignal) Classification {
 	category := strings.ToLower(strings.TrimSpace(sig.TurnFailureReason))
 	text := strings.ToLower(strings.TrimSpace(sig.ErrorMessage))
 	if m := rpcCodeInText.FindStringSubmatch(text); m != nil && sig.RPCCode == 0 {
 		sig.RPCCode, _ = strconv.Atoi(m[1])
 	}
 	named := func(class FailureClass, reason string) Classification {
-		return Classification{Class: class, Reason: reason, ResetsAtMs: sig.ResetsAtMs, RetryAfterMs: sig.RetryAfterMs}
+		return Classification{Class: class, Reason: reason, RetryAfterMs: sig.RetryAfterMs}
 	}
 
 	if category == "stopped" || sig.RPCCode == gatewayplugin.ErrCodeRequestCancelled {
@@ -231,11 +229,6 @@ func classifyAt(sig FailureSignal, now time.Time) Classification {
 	}
 	c := named(class, reason)
 	c.SafeToRetry = PlanFor(store.RecoveryStageWork, class).Retries > 0
-	if class == ClassAgentQuota && c.ResetsAtMs == 0 {
-		if at, ok := parseReset(sig.ErrorMessage, now); ok {
-			c.ResetsAtMs = at.UnixMilli()
-		}
-	}
 	return c
 }
 
@@ -326,18 +319,6 @@ func ComputeBackoff(p Policy, retryAttempt int, retryAfterMs int64) time.Duratio
 		delay = p.MaxBackoff
 	}
 	return delay
-}
-
-// NextCheckInterval returns the bounded low-frequency recovery check interval for checkCount (0-indexed).
-func NextCheckInterval(p Policy, checkCount int) time.Duration {
-	p = p.normalized()
-	if checkCount < 0 {
-		checkCount = 0
-	}
-	if checkCount >= len(p.RecoveryCheckIntervals) {
-		return p.RecoveryCheckIntervals[len(p.RecoveryCheckIntervals)-1]
-	}
-	return p.RecoveryCheckIntervals[checkCount]
 }
 
 func unknownOutcomeReason(sig FailureSignal) string {

@@ -70,7 +70,7 @@ const leftBehind = `
 		AND t.status NOT IN ('accepted', 'skipped', 'cancelled', 'pending_approval')
 		AND NOT EXISTS (SELECT 1 FROM void_attempts v WHERE v.iteration_id = t.iteration_id AND v.task_id = t.id AND v.attempt_no = t.current_attempt)`
 
-// LeftBehind lists the tasks that were begun in the directory the iteration has moved from, and have to be begun again.
+// LeftBehind lists the tasks that were begun in the directory the iteration has moved from, and have to be stopped.
 func (s *Store) LeftBehind(ctx context.Context, iterationID string) ([]string, error) {
 	return s.ids(ctx, `SELECT t.id`+leftBehind+` ORDER BY t.seq`, iterationID)
 }
@@ -98,9 +98,9 @@ func (s *Store) ids(ctx context.Context, query string, args ...any) ([]string, e
 	return out, rows.Err()
 }
 
-// StartTaskOver puts a task that is left behind back into the queue, for an attempt that has nothing to do with the ones
-// before it: they, and what was found out about them, count for nothing. Their sessions have to be stopped already.
-func (s *Store) StartTaskOver(ctx context.Context, iterationID, taskID, from, to, reason, actor string) error {
+// LeaveTaskBehind puts a task that is left behind before the person. Opened again it gets an attempt that has nothing to do
+// with the ones before it: they, and what was found out about them, count for nothing. Their sessions have to be stopped already.
+func (s *Store) LeaveTaskBehind(ctx context.Context, iterationID, taskID, from, to, reason, actor string) error {
 	return s.WithTx(ctx, func(tx *sql.Tx) error {
 		task, err := s.GetTaskTx(ctx, tx, iterationID, taskID)
 		if err != nil {
@@ -121,16 +121,16 @@ func (s *Store) StartTaskOver(ctx context.Context, iterationID, taskID, from, to
 			{`UPDATE landing_runs SET state = 'failed_error', failure_reason = ?, worktree_cleaned = 1, finished_at = ?, updated_at = ?
 				WHERE iteration_id = ? AND task_id = ? AND state NOT IN ('landed') AND finished_at = 0`, []any{reason, now, now, iterationID, taskID}},
 			{`DELETE FROM task_recovery_states WHERE iteration_id = ? AND task_id = ?`, []any{iterationID, taskID}},
-			{`UPDATE rework_triggers SET action_taken = 'started_over' WHERE iteration_id = ? AND task_id = ?
+			{`UPDATE rework_triggers SET action_taken = 'left_behind' WHERE iteration_id = ? AND task_id = ?
 				AND action_taken IN ('rework_dispatched', 'manager_decided')`, []any{iterationID, taskID}},
 			{`UPDATE task_rework_states SET rework_count = 0, manager_interventions = 0, state = 'idle', assigned_agent_id = '', assigned_model = '',
 				assigned_thinking = '', revised_approach = '', block_report_json = '', last_worker_topic_id = '', version = version + 1, updated_at = ?
 				WHERE iteration_id = ? AND task_id = ?`, []any{now, iterationID, taskID}},
-			{`UPDATE tasks SET status = 'queued', wait_reason = '', needs_recheck = 0, recheck_reason = '', version = version + 1, updated_at = ?
-				WHERE iteration_id = ? AND id = ?`, []any{now, iterationID, taskID}},
+			{`UPDATE tasks SET status = 'blocked', wait_reason = ?, needs_recheck = 0, recheck_reason = '', version = version + 1, updated_at = ?
+				WHERE iteration_id = ? AND id = ?`, []any{reason, now, iterationID, taskID}},
 		} {
 			if _, err := tx.ExecContext(ctx, q.sql, q.args...); err != nil {
-				return fmt.Errorf("start task over: %w", err)
+				return fmt.Errorf("leave task behind: %w", err)
 			}
 		}
 		if _, err := s.RefreshPlanFingerprintTx(ctx, tx, iterationID); err != nil {
@@ -138,8 +138,8 @@ func (s *Store) StartTaskOver(ctx context.Context, iterationID, taskID, from, to
 		}
 		payload, _ := json.Marshal(map[string]any{"attemptNo": task.CurrentAttempt, "was": task.Status, "from": from, "to": to})
 		_, err = s.AppendEventTx(ctx, tx, domain.Event{
-			EventID: fmt.Sprintf("evt-start-over:%s:%s:a%d", iterationID, taskID, task.CurrentAttempt), IterationID: iterationID, TaskID: taskID,
-			AttemptNo: task.CurrentAttempt, Kind: "task.started_over", Actor: actor, PayloadJSON: string(payload),
+			EventID: fmt.Sprintf("evt-left-behind:%s:%s:a%d", iterationID, taskID, task.CurrentAttempt), IterationID: iterationID, TaskID: taskID,
+			AttemptNo: task.CurrentAttempt, Kind: "task.left_behind", Actor: actor, PayloadJSON: string(payload),
 		})
 		return err
 	})

@@ -133,7 +133,7 @@ func (a *App) VerificationManager() (*verification.Manager, error) {
 func (a *App) onVerificationCompleted(ctx context.Context, ev verification.VerificationCompletedEvent) {
 	if (ev.Outcome == store.VerificationPassed || ev.Outcome == store.VerificationRejected) && ev.AgentID != "" {
 		if rMgr, rErr := a.RecoveryManager(); rErr == nil && rMgr != nil {
-			_ = rMgr.RecordAgentSuccess(ctx, ev.AgentID)
+			_ = rMgr.RecordAgentSuccess(ctx, ev.IterationID, ev.AgentID)
 		}
 	}
 	if ev.Outcome == store.VerificationRejected {

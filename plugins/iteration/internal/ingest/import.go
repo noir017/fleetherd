@@ -27,6 +27,7 @@ type TaskInput struct {
 	DedupKey           string            `json:"dedupKey,omitempty"`
 	Priority           int               `json:"priority,omitempty"`
 	Status             domain.TaskStatus `json:"status,omitempty"`
+	WaitReason         string            `json:"-"`
 }
 
 // RowError identifies a validation failure at a specific 1-based row/line number.
@@ -263,6 +264,7 @@ func validateAndNormalize(req ImportRequest) ([]normalizedItem, []RowError) {
 				DedupKey:           dedupKey,
 				Priority:           raw.Priority,
 				Status:             status,
+				WaitReason:         raw.WaitReason,
 			},
 		})
 	}

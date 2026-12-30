@@ -47,6 +47,7 @@ type Dependencies struct {
 // Manager coordinates I23 verification policies and I24 clean verification sessions.
 type Manager struct {
 	store       *store.Store
+	since       int64 // when this process began
 	topics      topicsclient.Client
 	artifacts   *artifacts.Manager
 	workspace   WorkspaceContextProvider
@@ -92,6 +93,7 @@ func NewManager(deps Dependencies) *Manager {
 		trial:       deps.Trial,
 		onOpened:    deps.OnOpened,
 		store:       deps.Store,
+		since:       deps.Store.NowMs(),
 		topics:      deps.Topics,
 		artifacts:   deps.Artifacts,
 		workspace:   deps.Workspace,
@@ -331,10 +333,6 @@ func (m *Manager) StartVerification(ctx context.Context, req StartVerificationRe
 	if strings.TrimSpace(req.Channel) == "" {
 		req.Channel = grant.Channel
 	}
-	maxReminders := DefaultMaxReminders
-	if req.MaxReminders != nil && *req.MaxReminders >= 0 {
-		maxReminders = *req.MaxReminders
-	}
 	openOpID := strings.TrimSpace(req.OperationID)
 	if openOpID == "" {
 		openOpID = fmt.Sprintf("iter-verify-open:%s:%s:a%d:%s", req.IterationID, req.TaskID, attemptNo, shortHash(manifestHash))
@@ -408,7 +406,6 @@ func (m *Manager) StartVerification(ctx context.Context, req StartVerificationRe
 		Purpose:              purpose,
 		ParentTopicID:        strings.TrimSpace(req.ParentTopicID),
 		OpenOperationID:      openOpID,
-		MaxReminders:         maxReminders,
 		PromptTruncated:      brief.Truncated,
 		PromptRunes:          brief.Runes,
 		ArtifactSnapshotJSON: snapshotJSON,
@@ -1073,18 +1070,7 @@ func (m *Manager) reconcileOne(ctx context.Context, run store.VerificationRun, r
 	}
 	if turn != nil {
 		switch turn.Status {
-		case gatewayplugin.TopicTurnStatusDone:
-			prevRem := run.ReminderCount
-			if err := m.handleMissingVerdictLocked(ctx, run, turn.TurnID); err == nil {
-				updated, _ := m.store.GetVerificationRun(ctx, run.IterationID, run.TaskID, run.VerificationNo)
-				if updated.Outcome.IsTerminal() {
-					report.Finished++
-				} else if updated.ReminderCount > prevRem {
-					report.Reminded++
-				}
-			}
-			return
-		case gatewayplugin.TopicTurnStatusFailed, gatewayplugin.TopicTurnStatusStopped:
+		case gatewayplugin.TopicTurnStatusDone, gatewayplugin.TopicTurnStatusFailed, gatewayplugin.TopicTurnStatusStopped:
 			if err := m.handleTurnEndedLocked(ctx, run.TopicID, *turn); err == nil {
 				report.Finished++
 			}
@@ -1171,7 +1157,10 @@ func (m *Manager) handleTurnEndedLocked(ctx context.Context, topicID string, tur
 
 	switch turn.Status {
 	case gatewayplugin.TopicTurnStatusDone:
-		return m.handleMissingVerdictLocked(ctx, run, turn.TurnID)
+		if turn.StartedAt > 0 && turn.StartedAt < m.since {
+			return m.redeliverLocked(ctx, run) // the plugin was restarted under it, and may not have been there to hand it to
+		}
+		return m.noVerdictLocked(ctx, run, turn.TurnID)
 	case gatewayplugin.TopicTurnStatusFailed:
 		if topicsclient.CutOff(turn) {
 			return m.redeliverLocked(ctx, run)
@@ -1222,75 +1211,16 @@ func (m *Manager) handleTurnEndedLocked(ctx context.Context, topicID string, tur
 	}
 }
 
-func (m *Manager) handleMissingVerdictLocked(ctx context.Context, run store.VerificationRun, endedTurnID string) error {
-	if endedTurnID != "" && run.LastRemindedTurnID == endedTurnID {
-		return nil
-	}
-	if run.ReminderCount >= run.MaxReminders {
-		failed, transitioned, err := m.store.FinishVerificationFailed(
-			ctx,
-			run.IterationID, run.TaskID, run.VerificationNo,
-			"missing_verdict_exhausted",
-			"",
-			"system:verification",
-		)
-		m.revokeBoundToolsBestEffort(ctx, run)
-		m.closeTopicBestEffort(ctx, run, endedTurnID)
-		if err == nil && transitioned {
-			m.notifyCompleted(ctx, buildCompletedEvent(failed))
-		}
-		return err
-	}
-	if m.topics == nil || run.TopicID == "" {
-		return nil
-	}
-
-	nextCount := run.ReminderCount + 1
-	nudge := fmt.Sprintf(
-		"Your turn finished without submitting a structured verification verdict. Please call `%s` with `verdict` (`pass` or `reject`), `summary`, and verifiable `evidenceJson` (required for `pass`). (Reminder %d/%d)",
-		ExposedSubmitVerificationToolName, nextCount, run.MaxReminders,
+// noVerdictLocked ends a run whose turn ended without a verdict.
+func (m *Manager) noVerdictLocked(ctx context.Context, run store.VerificationRun, endedTurnID string) error {
+	failed, transitioned, err := m.store.FinishVerificationFailed(
+		ctx, run.IterationID, run.TaskID, run.VerificationNo, "missing_verdict_exhausted", "", "system:verification",
 	)
-	if brief := m.sessions.Brief(ctx, run.TopicKey); nextCount == run.MaxReminders && brief != "" {
-		nudge += "\n\nThis is what you were asked to do:\n\n" + brief
+	m.revokeBoundToolsBestEffort(ctx, run)
+	m.closeTopicBestEffort(ctx, run, endedTurnID)
+	if err == nil && transitioned {
+		m.notifyCompleted(ctx, buildCompletedEvent(failed))
 	}
-	if !m.sessions.Allowed(ctx, run.IterationID) {
-		return nil // Reconcile finds the turn that ended once the permission is back
-	}
-	// The permission of now, which may not be the one the session was opened under.
-	grant := m.store.ResolveIterationGrant(ctx, run.IterationID, "", run.ScopeID, run.Purpose)
-	if grant.GrantID == "" {
-		grant.GrantID, grant.ScopeID = run.GrantID, run.ScopeID
-	}
-	if grant.Purpose == "" {
-		grant.Purpose = DefaultVerificationPurpose
-	}
-	sent, err := m.topics.SendTopicMessage(ctx, gatewayplugin.SendTopicMessageParams{
-		OperationID: fmt.Sprintf("iter-verify-remind:%s:%s:v%d:r%d", run.IterationID, run.TaskID, run.VerificationNo, nextCount),
-		TopicID:     run.TopicID,
-		Text:        nudge,
-		GrantID:     grant.GrantID,
-		ScopeID:     grant.ScopeID,
-		Purpose:     grant.Purpose,
-	})
-	if errors.Is(err, topicsclient.ErrAgentRemoved) {
-		return m.failOpening(ctx, run, err, "system:verification")
-	}
-	if err != nil && !topicsclient.IsUnsure(err) && ctx.Err() == nil {
-		// Under this operation id the gateway repeats its refusal for days. The brief has a new one each time.
-		return m.redeliverLocked(ctx, run)
-	}
-	if err != nil {
-		return err
-	}
-	if endedTurnID != "" && sent.TurnID == endedTurnID {
-		// Sent before the plugin went away and could write it down: the turn that has ended is the answer to it.
-		run, _, err = m.store.RecordVerificationReminder(ctx, run.IterationID, run.TaskID, run.VerificationNo, "", sent.TurnID, "system:verification")
-		if err != nil || run.Outcome.IsTerminal() {
-			return err
-		}
-		return m.handleMissingVerdictLocked(ctx, run, endedTurnID)
-	}
-	_, _, err = m.store.RecordVerificationReminder(ctx, run.IterationID, run.TaskID, run.VerificationNo, endedTurnID, sent.TurnID, "system:verification")
 	return err
 }
 
@@ -1494,7 +1424,7 @@ func (m *Manager) selectReviewer(ctx context.Context, req StartVerificationReque
 		}
 		states = roles.For(req.IterationID+"/"+req.TaskID, states)
 	}
-	sel, err := roles.SelectOrTry(reviewers, states, approvedSet)
+	sel, err := roles.SelectCandidate(reviewers, states, approvedSet)
 	for err == nil && states[sel.Candidate.AgentID].Trial && m.trial != nil {
 		ok, tErr := m.trial(ctx, sel.Candidate.AgentID, req.IterationID, req.TaskID)
 		if tErr != nil {
@@ -1504,7 +1434,7 @@ func (m *Manager) selectReviewer(ctx context.Context, req StartVerificationReque
 			break
 		}
 		states[sel.Candidate.AgentID] = roles.AgentAvailability{Status: roles.AgentUnavailable, Reason: "on_trial"}
-		sel, err = roles.SelectOrTry(reviewers, states, approvedSet)
+		sel, err = roles.SelectCandidate(reviewers, states, approvedSet)
 	}
 	if err != nil && !slices.ContainsFunc(reviewers, func(c domain.RoleCandidate) bool {
 		_, ok := approvedSet[c.AgentID]

@@ -174,25 +174,25 @@ func TestWhereEveryFailureLeads(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		sig  FailureSignal
-		work string // worked on by a, then b; then it waits for an hour, or until the time an agent named
+		work string // worked on by a, then b; then it waits until the first of them gets its try of the hour
 	}{
-		{"529", said(`API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}`), retries + ", again b, " + retriesB + ", wait 1h0m0s"},
-		{"503", said("API Error: 503 no available channel for model"), retries + ", again b, " + retriesB + ", wait 1h0m0s"},
-		{"socket hang up", said("socket hang up"), retries + ", again b, " + retriesB + ", wait 1h0m0s"},
-		{"the gateway says service", FailureSignal{TurnFailureReason: "service", ErrorMessage: "whatever"}, retries + ", again b, " + retriesB + ", wait 1h0m0s"},
-		{"hung", FailureSignal{TurnFailureReason: "hung", ErrorMessage: "no output for 10 minutes"}, "rest 30s, again a, again b, rest 30s, again b, wait 1h0m0s"},
-		{"Internal error", said("Internal error"), retries + ", again b, " + retriesB + ", manager(waiting_human_failed)"},
-		{"never heard of", said("flux capacitor misaligned"), retries + ", again b, " + retriesB + ", manager(waiting_human_failed)"},
-		{"crash", said("Claude Code process exited with code 1"), retries + ", again b, " + retriesB + ", manager(waiting_human_failed)"},
-		{"no words at all", FailureSignal{TurnFailureReason: "other"}, retries + ", again b, " + retriesB + ", manager(waiting_human_failed)"},
+		{"529", said(`API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}`), retries + ", again b, " + retriesB + ", wait 56m30s"},
+		{"503", said("API Error: 503 no available channel for model"), retries + ", again b, " + retriesB + ", wait 56m30s"},
+		{"socket hang up", said("socket hang up"), retries + ", again b, " + retriesB + ", wait 56m30s"},
+		{"the gateway says service", FailureSignal{TurnFailureReason: "service", ErrorMessage: "whatever"}, retries + ", again b, " + retriesB + ", wait 56m30s"},
+		{"hung", FailureSignal{TurnFailureReason: "hung", ErrorMessage: "no output for 10 minutes"}, "rest 30s, again a, again b, rest 30s, again b, wait 59m30s"},
+		{"Internal error", said("Internal error"), retries + ", again b, " + retriesB + ", wait 56m30s"},
+		{"never heard of", said("flux capacitor misaligned"), retries + ", again b, " + retriesB + ", wait 56m30s"},
+		{"crash", said("Claude Code process exited with code 1"), retries + ", again b, " + retriesB + ", wait 56m30s"},
+		{"no words at all", FailureSignal{TurnFailureReason: "other"}, retries + ", again b, " + retriesB + ", wait 56m30s"},
 		{"too long", said("prompt is too long: 214000 tokens > 200000 maximum"), "again a, again a, again b, again b, again b, manager(waiting_human_failed)"},
 		{"empty system block", said("API Error: 400 system content must contain at least one block"), "again a, again a, again b, again b, again b, manager(waiting_human_failed)"},
 		{"session gone", said("Session not found"), "again a, again a, again b, again b, again b, manager(waiting_human_failed)"},
-		{"session limit", said("You've hit your session limit · resets 3am"), "again b, wait 2h1m0s"},
+		{"session limit", said("You've hit your session limit · resets 3am"), "again b, wait 1h0m0s"},
 		{"quota", said("You have hit your usage limit (429 quota_exhausted). Please try again later."), "again b, wait 1h0m0s"},
 		{"signed out", said("API Error: 401 authentication_error invalid x-api-key"), "again b, wait 1h0m0s"},
 		{"host offline", said("host offline"), "again b, wait 1h0m0s"},
-		{"nothing handed in", FailureSignal{NoResult: true, ErrorMessage: "agent finished without calling iteration_submit_result after 2 reminder(s)"}, "again b, rework(waiting_human_failed)"},
+		{"nothing handed in", FailureSignal{NoResult: true, ErrorMessage: "agent finished without calling iteration_submit_result"}, "rework(waiting_human_failed)"},
 		{"the agent gives up", FailureSignal{ReportedByAgent: true, ErrorMessage: "the API returns 503, connection refused"}, "rework(waiting_human_failed)"},
 		{"no git identity", said("git merge failed: Committer identity unknown"), "person(waiting_human_environment)"},
 		{"disk full", said("fatal: write error: No space left on device"), "person(waiting_human_environment)"},

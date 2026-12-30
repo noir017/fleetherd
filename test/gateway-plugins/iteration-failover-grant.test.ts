@@ -16,7 +16,7 @@ import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { openSqlite, startCrashHarness, type CrashTestHarness } from './iteration-crash-helpers.js';
-import { getRecoveryRow, getTaskRow, setupIteration } from './iteration-failover-helpers.js';
+import { comeDue, getRecoveryRow, getTaskRow, setupIteration } from './iteration-failover-helpers.js';
 import { assertBuiltIterationPlugin } from './iteration-test-helpers.js';
 import { waitFor } from './plugin-test-helpers.js';
 
@@ -168,6 +168,7 @@ describe('F3 failover, recovery, and startup grant propagation (real gateway)', 
           'f3-worker-crash',
           'T1'
         );
+        db.prepare(`UPDATE agent_health SET cooldown_until = 1, next_check_at = 1`).run();
       } finally {
         db.close();
       }
@@ -336,7 +337,7 @@ describe('F3 failover, recovery, and startup grant propagation (real gateway)', 
     // Simulate cooldown expiry and recovery tick (no human click, no manual health override).
     const db = openSqlite(h.iterationDbPath);
     try {
-      db.prepare(`UPDATE agent_health SET cooldown_until = 1, next_check_at = 1 WHERE agent_id = 'worker-a'`).run();
+      db.prepare(`UPDATE agent_health SET cooldown_until = 1, next_check_at = 1 WHERE agent_id = 'f3-all-unavail/worker-a'`).run();
     } finally {
       db.close();
     }
@@ -573,6 +574,12 @@ describe('F3 failover, recovery, and startup grant propagation (real gateway)', 
     h.setScenario({
       rules: [
         {
+          id: 'worker-a-t2-still-429',
+          agentId: 'worker-a',
+          promptIncludes: 'Task: T2',
+          action: { type: 'quota_exhausted', message: '429 quota_exhausted on worker-a' },
+        },
+        {
           id: 'worker-b-t2-ok',
           agentId: 'worker-b',
           promptIncludes: 'Task: T2',
@@ -597,11 +604,7 @@ describe('F3 failover, recovery, and startup grant propagation (real gateway)', 
         },
       ],
     });
-    await h.callIteration('iteration.recovery.health.record', {
-      agentId: 'worker-b',
-      status: 'available',
-      reason: 'quota_recovered',
-    });
+    await comeDue(h, 'f3-f4-recovery-stop', 'T2', 'waiting_candidates');
 
     await h.waitForAllAccepted('f3-f4-recovery-stop', ['T1', 'T2'], 30_000);
 

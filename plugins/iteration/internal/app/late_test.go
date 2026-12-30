@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -76,13 +77,13 @@ func TestLateNewsIsNotTakenForWhatGoesOnNow(t *testing.T) {
 			defer l.end()
 			top := l.until(who)
 			var ended []gatewayplugin.PluginEvent
-			for n := range 2 { // it forgets to hand anything in, twice
-				l.g.end(top, gatewayplugin.TopicTurnStatusDone, "", "")
+			for n := range 2 { // the gateway is restarted under it, twice
+				l.g.end(top, gatewayplugin.TopicTurnStatusFailed, "restart", "")
 				ended = append(ended, l.g.events[len(l.g.events)-1])
 				l.deliver()
 				l.sweep()
 				if top.said != n+2 || !top.sum.Busy {
-					l.fail("it was told %d things and busy is %v, want reminder %d", top.said, top.sum.Busy, n+1)
+					l.fail("it was told %d things and busy is %v, want it told again, %d", top.said, top.sum.Busy, n+1)
 				}
 			}
 			turn := top.turn.TurnID
@@ -135,11 +136,11 @@ func TestLateNewsOfTheAttemptBeforeIsNotOfTheRework(t *testing.T) {
 
 var errGoingDown = gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, "the gateway is restarting; send it again in a minute", nil)
 
-// A session is closed while its agent is at it, or while a reminder is on its way to it, or the gateway goes down then. That is no failure of the agent:
+// A session is closed while its agent is at it, or while something is on its way to it, or the gateway goes down then. That is no failure of the agent:
 // it is told its job again, with the tools that the closing took away.
 func TestASessionClosedUnderItsAgentIsToldAgain(t *testing.T) {
 	for _, who := range []string{"w", "r", "b"} {
-		for _, when := range []string{"at work", "as it is reminded", "as the gateway goes down"} {
+		for _, when := range []string{"at work", "as it is told again", "as the gateway goes down"} {
 			t.Run(who+" "+when, func(t *testing.T) {
 				l := startLife(t, 1, domain.VerifyAll, 1, true, "T1: a")
 				defer l.end()
@@ -148,12 +149,12 @@ func TestASessionClosedUnderItsAgentIsToldAgain(t *testing.T) {
 				if when == "at work" {
 					_, _ = l.g.CloseTopic(l.ctx, gatewayplugin.CloseTopicParams{TopicID: top.sum.TopicID})
 				} else {
-					l.g.end(top, gatewayplugin.TopicTurnStatusDone, "", "")
+					l.g.end(top, gatewayplugin.TopicTurnStatusFailed, "restart", "")
 					once := true
 					l.g.fault = func(call string, after bool) error {
 						if call == "send" && once {
 							once = false
-							if when == "as it is reminded" {
+							if when == "as it is told again" {
 								top.sum.Tools = nil
 								return denied("topic_closed")
 							}
@@ -171,7 +172,7 @@ func TestASessionClosedUnderItsAgentIsToldAgain(t *testing.T) {
 				if !top.sum.Busy || top.said != 2 || !slices.Equal(top.sum.Tools, tools) {
 					l.fail("busy %v, told %d things, tools %v; want it at work again with %v", top.sum.Busy, top.said, top.sum.Tools, tools)
 				}
-				if h, err := l.store().GetAgentHealth(l.ctx, top.sum.AgentID); err == nil && who != "b" && h.FailedJob != "" {
+				if h, err := l.store().GetAgentHealth(l.ctx, store.AgentIn("it", top.sum.AgentID)); err == nil && who != "b" && h.FailedJob != "" {
 					l.fail("it counts against the agent: %+v", h)
 				}
 				l.wantDone()
@@ -180,40 +181,41 @@ func TestASessionClosedUnderItsAgentIsToldAgain(t *testing.T) {
 	}
 }
 
-// The plugin is killed right after a reminder has gone out, and the turn it began is over, with nothing handed in, by the
-// time the plugin is back. That reminder counts, and the next one follows; it does not wait for an answer to it for ever.
-func TestAReminderSentAsThePluginDiedIsCounted(t *testing.T) {
-	for _, who := range []string{"w", "r", "b"} {
-		t.Run(who, func(t *testing.T) {
-			l := startLife(t, 1, domain.VerifyAll, 1, true, "T1: a")
-			defer l.end()
-			top := l.until(who)
-			l.g.end(top, gatewayplugin.TopicTurnStatusDone, "", "")
-			l.g.fault = func(call string, after bool) error {
-				if call == "send" && after {
+// An agent's turn ends with nothing handed in. It is not asked for it: a worker's try has failed and is done over, a
+// reviewer has not managed. If the plugin was restarted under that turn it does not count, and the agent is told again.
+func TestATurnThatEndsWithNothingHandedInIsAFailedTry(t *testing.T) {
+	for _, who := range []string{"w", "r"} {
+		for _, restarted := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, restarted %v", who, restarted), func(t *testing.T) {
+				l := startLife(t, 1, domain.VerifyAll, 1, true, "T1: a")
+				defer l.end()
+				top := l.until(who)
+				if restarted {
 					l.kill()
-					return context.Canceled
+					l.now = l.now.Add(time.Second)
 				}
-				return nil
-			}
-			l.deliver()
-			l.g.fault = func(string, bool) error { return nil }
-			if top.said != 2 || l.ctx.Err() == nil {
-				l.fail("told %d things, plugin gone: %v", top.said, l.ctx.Err())
-			}
-			l.now = l.now.Add(time.Second)
-			l.g.end(top, gatewayplugin.TopicTurnStatusDone, "", "")
-			l.reboot()
-			for range 3 {
-				l.now = l.now.Add(15 * time.Second)
-				l.deliver()
-				l.sweep()
-			}
-			if top.said != 3 || !top.sum.Busy {
-				l.fail("told %d things and busy is %v, want the second reminder", top.said, top.sum.Busy)
-			}
-			l.wantDone()
-		})
+				l.g.end(top, gatewayplugin.TopicTurnStatusDone, "", "")
+				if restarted {
+					l.reboot()
+				}
+				l.quietly(30 * time.Second)
+				runs := l.running()
+				if len(runs) != 1 {
+					l.fail("%d at work", len(runs))
+				}
+				attempt, reviews := l.tasks()[0].CurrentAttempt, 0
+				if all, err := l.store().ListVerificationRuns(context.Background(), "it", "T1"); err == nil {
+					reviews = len(all)
+				}
+				switch {
+				case restarted && (runs[0] != top || top.said != 2 || attempt != 1 || reviews > 1):
+					l.fail("told %d things, attempt #%d, %d reviews; want it told again", top.said, attempt, reviews)
+				case !restarted && who == "w" && attempt != 2, !restarted && who == "r" && (attempt != 1 || reviews != 2):
+					l.fail("attempt #%d, %d reviews; want another try", attempt, reviews)
+				}
+				l.wantDone()
+			})
+		}
 	}
 }
 
@@ -366,14 +368,13 @@ func (l *life) stuck() (store.PendingDecisionRow, time.Duration) {
 	return store.PendingDecisionRow{}, 0
 }
 
-// The net itself: what cannot say what it waits for is looked over again after two minutes, and put before the person
-// after two more. The other tasks go on meanwhile.
+// The net itself: what cannot say what it waits for is put before the person after two minutes. The other tasks go on.
 func TestWhatNobodySeesToIsPutBeforeThePerson(t *testing.T) {
 	l := startLife(t, 1, domain.VerifyNone, 1, false, "T1: a\nT2: b\nT3: c")
 	defer l.end()
 	l.gateKeeper().RegisterGate(noEntry("T2"))
 	row, after := l.stuck()
-	if row.TaskID != "T2" || row.WaitCode != "waiting_human_stuck_start" || after < 4*time.Minute || after > 5*time.Minute {
+	if row.TaskID != "T2" || row.WaitCode != "waiting_human_stuck_start" || after < 2*time.Minute || after > 3*time.Minute {
 		l.fail("after %s: %+v", after, row)
 	}
 	if got := l.states(); got[0] != "T1 accepted()" || got[2] != "T3 accepted()" {
@@ -395,7 +396,7 @@ func TestAnIterationNobodySeesToIsPutBeforeThePerson(t *testing.T) {
 	defer l.end()
 	l.gateKeeper().RegisterGate(noEntry(""))
 	row, after := l.stuck()
-	if row.TaskID != "" || row.WaitCode != stuckIteration || row.IterationID != "it" || !strings.Contains(l.caught(), "no_entry") || after < 4*time.Minute || after > 5*time.Minute {
+	if row.TaskID != "" || row.WaitCode != stuckIteration || row.IterationID != "it" || !strings.Contains(l.caught(), "no_entry") || after < 2*time.Minute || after > 3*time.Minute {
 		l.fail("after %s: %+v", after, row)
 	}
 	l.gateKeeper().UnregisterGate("no_entry")
@@ -404,30 +405,24 @@ func TestAnIterationNobodySeesToIsPutBeforeThePerson(t *testing.T) {
 	l.wantNobodyAsked()
 }
 
-// A task that reads as running, with nobody at it and nothing on record of who was: looking it over gets it done.
-func TestWhatWasLostIsWorkedOutAnew(t *testing.T) {
+// T1 holds the only slot, and nobody is at it or was: it is put before the person, and T2 gets the slot.
+func TestWhatNobodyIsAtHoldsNoSlot(t *testing.T) {
 	l := startLife(t, 1, domain.VerifyNone, 1, false, "T1: a\nT2: b")
 	defer l.end()
+	top := l.until("w")
+	delete(l.g.topics, top.sum.TopicID)
 	if err := l.store().WithTx(l.ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(l.ctx, `UPDATE tasks SET status='running' WHERE id='T2'`)
+		_, err := tx.ExecContext(l.ctx, `DELETE FROM attempt_sessions WHERE task_id='T1'`)
 		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
-	for range 16 {
-		l.deliver()
-		l.sweep()
-		for _, r := range l.running() {
-			l.finish(r, true)
-		}
-		l.now = l.now.Add(15 * time.Second)
+	if row, after := l.stuck(); row.TaskID != "T1" || row.WaitCode != "waiting_human_stuck_work" || after > 3*time.Minute {
+		l.fail("after %s: %+v", after, row)
 	}
-	if n := strings.Count(l.caught(), "\n") + 1; n != 1 || !strings.Contains(l.caught(), "put it from running() to queued") {
-		l.fail("the net: %s", l.caught())
+	if r := l.until("w"); !strings.Contains(r.sum.Key, "T2") {
+		l.fail("%s was begun", r.sum.Key)
 	}
-	l.wantNobodyAsked()
-	l.log.Reset()
-	l.wantDone()
 }
 
 // A review that was turned down waits for a worker, and they all rest. That is something to wait for, not a job left lying.
@@ -440,8 +435,10 @@ func TestAReworkWaitsForWorkersWhoRest(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, w := range []string{"w1", "w2"} {
-		if _, _, err := mgr.NoteAgentFailed(l.ctx, recovery.AgentFailure{AgentID: w, Job: "it/T9", Signal: recovery.FailureSignal{ErrorMessage: "fetch failed"}, Out: true}); err != nil {
-			t.Fatal(err)
+		for range 4 { // it has had its tries
+			if _, err := mgr.NoteAgentFailed(l.ctx, recovery.AgentFailure{AgentID: w, Job: "it/T9", Signal: recovery.FailureSignal{ErrorMessage: "fetch failed"}}); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	l.finishAs(top, "reject")
@@ -519,33 +516,69 @@ func TestATaskWhoseReviewWasEndedIsReviewedWhenItIsOpenedAgain(t *testing.T) {
 	}
 }
 
-// T1 is dropped: T2 does not wait for it, but for what T1 had waited for, and is told that there is nothing from T1.
-func TestWhatBuildsOnADroppedTaskIsDoneWithoutIt(t *testing.T) {
+// A person, and nobody else, may take what no verification has passed, with a reason. It says so wherever it is shown.
+func TestWhatIsAcceptedAnywaySaysSoEverywhere(t *testing.T) {
+	l := startLife(t, 1, domain.VerifyAll, 1, false, "T1: a")
+	defer l.end()
+	l.g.control(l.until("r"), "terminate", "human")
+	l.quietly(time.Minute)
+	accept := func(reason string) error {
+		return l.view("ui.iteration.task.accept", map[string]any{"iterationId": "it", "taskId": "T1", "reason": reason})
+	}
+	if accept("") == nil {
+		l.fail("it was accepted without a reason")
+	}
+	raw, _ := json.Marshal(map[string]any{"iterationId": "it", "taskId": "T1", "reason": "fine"})
+	for _, actor := range []string{"agent", "plugin", ""} {
+		if _, err := callView(t, l.reg, gatewayplugin.ViewCallRequest{Instance: "i", View: IterationsViewID, Method: "ui.iteration.task.accept", Params: raw, Context: gatewayplugin.ViewContext{Actor: actor, Operator: "x"}}); err == nil {
+			l.fail("%q may accept it", actor)
+		}
+	}
+	if err := accept("fine by me"); err != nil {
+		t.Fatal(err)
+	}
+	l.quietly(30 * time.Second)
+	show := func(method string) string {
+		raw, _ := json.Marshal(map[string]any{"iterationId": "it", "taskId": "T1"})
+		out, err := callView(t, l.reg, gatewayplugin.ViewCallRequest{Instance: "i", View: IterationsViewID, Method: method, Params: raw, Context: humanViewCtx()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		said, _ := json.Marshal(out)
+		return string(said)
+	}
+	if said := show("ui.iteration.board"); !strings.Contains(said, `"acceptedAnyway":true`) {
+		l.fail("the board: %s", said)
+	}
+	if said := show("ui.iteration.task.detail"); !strings.Contains(said, `"acceptedAnyway":true`) || !strings.Contains(said, "fine by me") {
+		l.fail("the task: %s", said)
+	}
+	if said := show("ui.iteration.outcomes"); strings.Count(said, `"acceptedAnyway":`) != 2 || !strings.Contains(said, "未通过验收，人工收下：a") {
+		l.fail("the report: %s", said)
+	}
+}
+
+// T1 is skipped: that does not satisfy T2, which waits for it until the person has it done after all.
+func TestWhatBuildsOnASkippedTaskWaitsForIt(t *testing.T) {
 	l := startLife(t, 1, domain.VerifyNone, 2, false, "T0: a\nT1: b -> T0\nT2: c -> T1")
 	defer l.end()
 	first := l.until("w")
 	if err := l.view("ui.iteration.task.skip", map[string]any{"iterationId": "it", "taskId": "T1"}); err != nil {
 		t.Fatal(err)
 	}
-	l.quietly(10 * time.Minute)
-	if r := l.running(); len(r) != 1 || r[0] != first {
-		l.fail("%d at work before T0 is done", len(r))
-	}
 	l.finish(first, true)
+	l.quietly(20 * time.Minute)
+	if n := len(l.running()); n != 0 || l.status() != domain.IterationRunning {
+		l.fail("%d at work, the iteration is %s", n, l.status())
+	}
+	if err := l.view("ui.iteration.task.reopen", map[string]any{"iterationId": "it", "taskId": "T1"}); err != nil {
+		t.Fatal(err)
+	}
 	l.quietly(30 * time.Second)
-	r := l.running()
-	if len(r) != 1 || !strings.Contains(r[0].sum.Key, "T2") {
-		l.fail("%d at work, want T2 alone", len(r))
+	if r := l.running(); len(r) != 1 || !strings.Contains(r[0].sum.Key, "T1") {
+		l.fail("%d at work, want T1 alone", len(r))
 	}
-	if !strings.Contains(r[0].text, "T1") || !strings.Contains(r[0].text, "no result of it") {
-		l.fail("it is told %s", r[0].text)
-	}
-	l.wantNobodyAsked()
-	l.finish(r[0], true)
-	l.quietly(30 * time.Second)
-	if l.status() != domain.IterationCompleted {
-		l.fail("the iteration is %s: %v", l.status(), l.states())
-	}
+	l.wantDone()
 }
 
 // Everything is paused from the main topic, for as long as the person likes. That it is over may never be told.

@@ -209,20 +209,6 @@ describe('T3 crash recovery integration — part 1 (baseline + moments 1..4)', (
               },
             },
           },
-          {
-            id: 'm2-worker-A-reminder',
-            agentId: 'worker-a',
-            promptIncludes: 'Reminder',
-            once: true,
-            action: {
-              type: 'submit_result',
-              status: 'succeeded',
-              summary: 'Implemented task A after gateway restart',
-              writeFiles: { 'a.txt': 'task A output\n' },
-              gitCommitMessage: 'feat(A): add a.txt',
-              artifacts: [{ kind: 'file', title: 'a.txt', relPath: 'a.txt' }],
-            },
-          },
         ],
       })
     );

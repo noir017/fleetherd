@@ -386,7 +386,6 @@ func (m *Manager) Wake(ctx context.Context, req WakeRequest) (WakeResult, error)
 				Platform:       cfg.Platform,
 				Channel:        cfg.Channel,
 				OperationID:    item.claim.OperationID,
-				MaxReminders:   cfg.MaxReminders,
 				MaxPromptRunes: cfg.MaxPromptRunes,
 				Actor:          actor,
 			}
@@ -697,7 +696,7 @@ func (m *Manager) selectCandidateWithGates(
 	}
 
 	for {
-		sel, err := roles.SelectOrTry(workerCandidates, states, approvedAgents)
+		sel, err := roles.SelectCandidate(workerCandidates, states, approvedAgents)
 		id := sel.Candidate.AgentID
 		if err != nil || !states[id].Trial || m.trial == nil {
 			return sel, blocked, err

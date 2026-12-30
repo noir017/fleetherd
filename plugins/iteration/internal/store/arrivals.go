@@ -10,16 +10,16 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
 )
 
-// WaitArrivedAfterStop is the wait_reason of a task that somebody else brought after the iteration was done, held until
+// WaitArrivedAfterStop is the wait_reason of a task that was brought after the iteration was done, held until
 // the person says whether it is to be done. It is in no plan until then.
 const WaitArrivedAfterStop = "waiting_human_arrived_after_stop"
 
 // ErrNotTakingTasks is what whoever brings a task to an iteration that takes none is told.
 var ErrNotTakingTasks = errors.New("this iteration takes no more tasks")
 
-// ArrivalTx says how a task that somebody other than the person brings comes in: into the queue, held for the person, or
-// not at all. For an iteration that is done it is the person's setting "new work after it stopped" that decides; what
-// the person adds does not ask it. revives says that the iteration goes on once the task is in its plan.
+// ArrivalTx says how a new task comes in, whoever brings it: into the queue, held for the person, or not at all. For an
+// iteration that is done it is the setting "new work after it stopped" that decides. revives says that the iteration
+// goes on once the task is in its plan.
 func (s *Store) ArrivalTx(ctx context.Context, tx *sql.Tx, iterationID string) (status domain.TaskStatus, waitReason string, revives bool, err error) {
 	it, err := s.GetIterationTx(ctx, tx, iterationID)
 	if err != nil {

@@ -403,7 +403,7 @@ func (a *App) SchedulerManager() (*scheduler.Manager, error) {
 			return scheduler.DenyIteration("paused_all", "everything is paused from the main topic"), nil
 		}
 		if a.leavesDirectory(ctx, st, gctx.Iteration.ID) {
-			return scheduler.DenyIteration(codeChangingDirectory, "what was begun in the directory before is being put back into the queue"), nil
+			return scheduler.DenyIteration(codeChangingDirectory, "what was begun in the directory before is being stopped"), nil
 		}
 		return scheduler.AllowDecision(), nil
 	}))
@@ -447,7 +447,7 @@ func (a *App) onTaskAttemptSucceeded(ctx context.Context, _ domain.Iteration, ev
 func (a *App) onExecutionAttemptFinished(ctx context.Context, ev execution.AttemptFinishedEvent) {
 	if ev.State == store.SessionStateSucceeded && strings.TrimSpace(ev.AgentID) != "" {
 		if rMgr, err := a.RecoveryManager(); err == nil && rMgr != nil {
-			_ = rMgr.RecordAgentSuccess(ctx, ev.AgentID)
+			_ = rMgr.RecordAgentSuccess(ctx, ev.IterationID, ev.AgentID)
 		}
 	}
 	a.nudgeTask(ev.IterationID, ev.TaskID)

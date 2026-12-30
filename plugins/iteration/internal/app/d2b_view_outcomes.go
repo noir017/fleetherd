@@ -80,6 +80,7 @@ type outcomesCompletionSummary struct {
 	NextWakeAt              int64    `json:"nextWakeAt,omitempty"`
 	NextStep                string   `json:"nextStep,omitempty"`
 	WaitingHumanItems       []string `json:"waitingHumanItems,omitempty"`
+	AcceptedAnyway          []string `json:"acceptedAnyway,omitempty"`
 	TotalTokens             int64    `json:"totalTokens"`
 	ManagerTokens           int64    `json:"managerTokens"`
 	WorkerTokens            int64    `json:"workerTokens"`
@@ -185,6 +186,7 @@ type outcomesAcceptanceView struct {
 	DecidedBy            string   `json:"decidedBy,omitempty"`
 	DecidedAt            int64    `json:"decidedAt,omitempty"`
 	Reason               string   `json:"reason,omitempty"`
+	AcceptedAnyway       bool     `json:"acceptedAnyway,omitempty"`
 	Triggers             []string `json:"triggers,omitempty"`
 	CanAccept            bool     `json:"canAccept"`
 	CanReject            bool     `json:"canReject"`
@@ -405,6 +407,7 @@ func buildOutcomesCompletionSummary(rec store.CompletionSummaryRecord) *outcomes
 			FallbackBranch     string   `json:"fallbackBranch"`
 			FallbackTargetRef  string   `json:"fallbackTargetRef"`
 			FallbackTaskIDs    []string `json:"fallbackTaskIds"`
+			AcceptedAnyway     []string `json:"acceptedAnyway"`
 			WaitingHumanTasks  []struct {
 				TaskID string `json:"taskId"`
 				Title  string `json:"title"`
@@ -415,6 +418,7 @@ func buildOutcomesCompletionSummary(rec store.CompletionSummaryRecord) *outcomes
 			out.BlockedCount = extra.BlockedCount
 			out.NextWakeAt = extra.NextWakeAt
 			out.NextStep = extra.NextStep
+			out.AcceptedAnyway = extra.AcceptedAnyway
 			out.FallbackBranch, out.FallbackTargetRef, out.FallbackTaskIDs = extra.FallbackBranch, extra.FallbackTargetRef, extra.FallbackTaskIDs
 			for _, item := range extra.WaitingHumanTasks {
 				label := strings.TrimSpace(item.Title)
@@ -695,6 +699,7 @@ func buildOutcomesAcceptanceView(
 		view.DecidedBy = rec.DecidedBy
 		view.DecidedAt = rec.DecidedAt
 		view.Reason = rec.Reason
+		view.AcceptedAnyway = rec.AcceptedAnyway()
 		if strings.TrimSpace(rec.TriggersJSON) != "" {
 			_ = json.Unmarshal([]byte(rec.TriggersJSON), &view.Triggers)
 		}

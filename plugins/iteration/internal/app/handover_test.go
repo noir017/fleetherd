@@ -152,7 +152,7 @@ func TestANewPermissionTakesThePlaceOfTheOneBefore(t *testing.T) {
 	r.begun()
 	res := r.call("ui.d2a.settings.save", map[string]any{"roles": map[string]any{"worker": []any{map[string]any{"agentId": "b"}}, "reviewer": []any{map[string]any{"agentId": "v"}}, "manager": []any{}}})
 	r.only("g2")
-	if len(res["startedOver"].([]any)) != 0 {
+	if len(res["leftBehind"].([]any)) != 0 {
 		t.Fatalf("%v", res)
 	}
 	if sess, err := r.st.GetAttemptSession(context.Background(), r.id, "T1", 1); err != nil || sess.State.IsTerminal() {
@@ -200,7 +200,7 @@ func TestAPermissionWithoutTheAgentsOfNowIsNone(t *testing.T) {
 	}
 }
 
-func TestWhatWasUnderWayInTheDirectoryBeforeIsDoneAgain(t *testing.T) {
+func TestWhatWasUnderWayInTheDirectoryBeforeIsLeftToThePerson(t *testing.T) {
 	ctx := context.Background()
 	for _, tc := range []struct {
 		status domain.TaskStatus
@@ -220,8 +220,8 @@ func TestWhatWasUnderWayInTheDirectoryBeforeIsDoneAgain(t *testing.T) {
 				t.Fatal(err)
 			}
 			res := r.call("ui.d2a.settings.save", map[string]any{"directory": "/projects/two"})
-			if over := fmt.Sprint(res["startedOver"]) == "[T1]"; over != tc.over {
-				t.Fatalf("the person is told %v", res["startedOver"])
+			if over := fmt.Sprint(res["leftBehind"]) == "[T1]"; over != tc.over {
+				t.Fatalf("the person is told %v", res["leftBehind"])
 			}
 			r.only("g2")
 			got, err := r.st.GetTask(ctx, r.id, "T1")
@@ -238,17 +238,28 @@ func TestWhatWasUnderWayInTheDirectoryBeforeIsDoneAgain(t *testing.T) {
 				}
 				return
 			}
-			if got.Status != domain.TaskQueued && got.CurrentAttempt < 2 || sess.State != store.SessionStateStopped {
-				t.Fatalf("%s (%s), session %s", got.Status, got.WaitReason, sess.State)
+			if got.Status != domain.TaskBlocked || got.WaitReason != movedAway || got.CurrentAttempt != 1 || sess.State != store.SessionStateStopped {
+				t.Fatalf("%s (%s), attempt %d, session %s", got.Status, got.WaitReason, got.CurrentAttempt, sess.State)
+			}
+			if rows, err := r.a.listPendingDecisions(ctx, r.st, r.id); err != nil || len(rows) != 1 || rows[0].TaskID != "T1" || rows[0].Summary != movedAway {
+				t.Fatalf("the person is asked %+v, %v", rows, err)
+			}
+			anyway, _ := json.Marshal(map[string]any{"iterationId": r.id, "taskId": "T1", "reason": "fine"})
+			if _, err := callView(t, r.reg, gatewayplugin.ViewCallRequest{Instance: "page", View: IterationsViewID, Method: "ui.iteration.task.accept", Params: anyway, Context: d1bHumanCtx("tok")}); err == nil {
+				t.Fatal("what is in the directory before was accepted")
 			}
 			evs, err := r.st.ListEvents(ctx, r.id, 0, 500)
 			if err != nil || !slices.ContainsFunc(evs, func(e domain.Event) bool {
-				return e.Kind == "task.started_over" && strings.Contains(e.PayloadJSON, "/projects/one") && strings.Contains(e.PayloadJSON, "/projects/two")
+				return e.Kind == "task.left_behind" && strings.Contains(e.PayloadJSON, "/projects/one") && strings.Contains(e.PayloadJSON, "/projects/two")
 			}) {
 				t.Fatalf("not in the history, %v", err)
 			}
 			if r.a.leavesDirectory(ctx, r.st, r.id) {
 				t.Fatal("nothing can be begun")
+			}
+			r.call("ui.iteration.task.reopen", map[string]any{"taskId": "T1"})
+			if got, err = r.st.GetTask(ctx, r.id, "T1"); err != nil || got.Status != domain.TaskQueued && got.CurrentAttempt < 2 {
+				t.Fatalf("opened again it is %s (%s), attempt %d, %v", got.Status, got.WaitReason, got.CurrentAttempt, err)
 			}
 		})
 	}

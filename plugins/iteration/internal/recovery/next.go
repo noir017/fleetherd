@@ -46,8 +46,8 @@ var plans = map[FailureClass]Plan{
 	ClassAgentError: {Retries: 3, Handover: true, Benched: true, Last: LastManager},
 	// That session cannot go on (too long, lost, rejected as malformed).
 	ClassSessionBroken: {Retries: 2, Soon: true, Handover: true, Last: LastManager},
-	// Said it was done and never handed anything in, reminders included.
-	ClassNoResult: {Handover: true, Last: LastRework},
+	// Its turn ended and it had handed nothing in: a failed try, done over as one that was turned down.
+	ClassNoResult: {Last: LastRework},
 	// The agent itself reports that it could not do the job.
 	ClassTaskFailed: {Last: LastRework},
 
@@ -78,7 +78,7 @@ func PlanFor(stage store.RecoveryStage, class FailureClass) Plan {
 	switch stage {
 	case store.RecoveryStageReview:
 		if class == ClassNoResult {
-			p.Retries, p.Soon = 1, true
+			p.Retries, p.Soon, p.Handover = 1, true, true
 		}
 		if p.Last == LastRework || p.Last == LastManager {
 			p.Last = LastPerson

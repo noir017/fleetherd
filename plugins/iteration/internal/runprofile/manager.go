@@ -1,6 +1,7 @@
 package runprofile
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -853,9 +854,6 @@ func (m *Manager) HandleNewTaskArrived(ctx context.Context, req NewTaskArrivedRe
 			return NewTaskDecision{}, err
 		}
 		policy := profile.Stop.OnNewTaskAfterStop
-		if req.ByPerson {
-			policy = AfterStopReopen
-		}
 		switch policy {
 		case AfterStopReject:
 			return NewTaskDecision{
@@ -1003,7 +1001,11 @@ func (m *Manager) completeIterationLocked(
 	if err != nil {
 		return EvaluateResult{}, err
 	}
-	summary := buildCompletionSummary(it.ID, profile, tasks, usageSum, m.held(ctx, it.ID), stopReason, stopDetail, 0, nowMs)
+	accepted, err := m.store.ListLatestAcceptanceBriefsByIteration(ctx, it.ID)
+	if err != nil {
+		return EvaluateResult{}, err
+	}
+	summary := buildCompletionSummary(it.ID, profile, tasks, accepted, usageSum, m.held(ctx, it.ID), stopReason, stopDetail, 0, nowMs)
 	payloadBytes, _ := json.Marshal(summary)
 
 	savedRec, alreadyCompleted, err := m.store.SaveCompletionSummaryAndComplete(ctx, store.CompletionSummaryRecord{
@@ -1064,7 +1066,11 @@ func (m *Manager) attachWrapUpReportLocked(
 	if err != nil {
 		return
 	}
-	summary := buildCompletionSummary(it.ID, profile, tasks, usageSum, m.held(ctx, it.ID), stopReason, stopDetail, nextWakeAt, nowMs)
+	accepted, err := m.store.ListLatestAcceptanceBriefsByIteration(ctx, it.ID)
+	if err != nil {
+		return
+	}
+	summary := buildCompletionSummary(it.ID, profile, tasks, accepted, usageSum, m.held(ctx, it.ID), stopReason, stopDetail, nextWakeAt, nowMs)
 	payloadBytes, _ := json.Marshal(summary)
 	savedRec, alreadyRecorded, err := m.store.SaveWrapUpSummary(ctx, store.CompletionSummaryRecord{
 		IterationID:             it.ID,
@@ -1299,6 +1305,7 @@ func buildCompletionSummary(
 	iterID string,
 	profile RunProfile,
 	tasks []domain.Task,
+	accepted map[string]store.BoardTaskAcceptanceBrief,
 	usage store.TotalUsageSummary,
 	held *store.HeldWork,
 	stopReason string,
@@ -1323,6 +1330,9 @@ func buildCompletionSummary(
 		case domain.TaskAccepted:
 			sum.SucceededCount++
 			sum.SucceededTaskIDs = append(sum.SucceededTaskIDs, t.ID)
+			if accepted[t.ID].AcceptedAnyway {
+				sum.AcceptedAnyway = append(sum.AcceptedAnyway, cmp.Or(strings.TrimSpace(t.Title), t.ID))
+			}
 		case domain.TaskFailed:
 			sum.FailedCount++
 			sum.BlockedCount++
@@ -1573,6 +1583,9 @@ func FormatSummaryTextLocale(sum CompletionSummary, locale string) string {
 			fmt.Sprintf("%s (%s): %d accepted, %d awaiting acceptance, %d blocked, %d waiting for you",
 				prefix, reasonLabel, sum.SucceededCount, sum.PendingAcceptCount, sum.BlockedCount, sum.WaitingHumanCount),
 		}
+		if len(sum.AcceptedAnyway) > 0 {
+			parts = append(parts, "Not passed by verification, accepted by you: "+strings.Join(sum.AcceptedAnyway, ", "))
+		}
 		var needsHuman []string
 		for _, item := range sum.WaitingHumanTasks {
 			if len(needsHuman) >= 3 {
@@ -1608,6 +1621,9 @@ func FormatSummaryTextLocale(sum CompletionSummary, locale string) string {
 	parts := []string{
 		fmt.Sprintf("%s（%s）：已收 %d 件，待收 %d 件，受阻 %d 件，待你定 %d 件",
 			prefix, reasonLabel, sum.SucceededCount, sum.PendingAcceptCount, sum.BlockedCount, sum.WaitingHumanCount),
+	}
+	if len(sum.AcceptedAnyway) > 0 {
+		parts = append(parts, "未通过验收，人工收下："+strings.Join(sum.AcceptedAnyway, "、"))
 	}
 	var needsHuman []string
 	for _, item := range sum.WaitingHumanTasks {

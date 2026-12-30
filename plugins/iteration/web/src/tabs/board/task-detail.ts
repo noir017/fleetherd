@@ -106,6 +106,7 @@ export function openTaskDetailDialog(
     const d = detail;
     const task = d.task;
     const downstream = d.affectedDownstream ?? [];
+    const anyway = d.acceptances.at(-1)?.acceptedAnyway ? d.acceptances.at(-1) : undefined;
     const waitingLines = dedupeWaitReasons([d.waitingSummary, d.waitingDetail], t);
     const waitingTags = extraTriggerLabels(d.waitingTriggers, '', t).filter((label) => !waitingLines.includes(label));
 
@@ -128,6 +129,9 @@ export function openTaskDetailDialog(
               ${task.needsRecheck
                 ? ui.renderTag({ label: t('board.badgeNeedsRecheck'), tone: 'warn' })
                 : ui.nothing}
+              ${anyway
+                ? ui.renderTag({ label: t('board.badgeAcceptedAnyway'), tone: 'warn' })
+                : ui.nothing}
             </div>
             <span class="iter-task-id">${task.id}</span>
           </div>
@@ -137,6 +141,7 @@ export function openTaskDetailDialog(
                 message: t('board.recheckHint', { source: task.recheckSourceTaskId }),
               })
             : ui.nothing}
+          ${anyway?.reason ? ui.html`<p class="iter-detail-text">${anyway.reason}</p>` : ui.nothing}
           ${actionErr ? ui.html`<p class="iter-error-inline">${actionErr}</p>` : ui.nothing}
         </div>
 

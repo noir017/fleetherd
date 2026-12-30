@@ -92,7 +92,7 @@ func TestC5aRecoveryRPCsAndTriggerRouting(t *testing.T) {
 		t.Fatalf("health.list RPC: %v", err)
 	}
 	healthItems := healthOut.(map[string]any)["items"].([]store.AgentHealthRecord)
-	if len(healthItems) != 1 || healthItems[0].AgentID != "agent-1" {
+	if len(healthItems) != 1 || healthItems[0].AgentID != store.AgentIn("iter-c5a", "agent-1") {
 		t.Fatalf("unexpected health items: %+v", healthItems)
 	}
 
@@ -321,7 +321,7 @@ func TestC5aVerificationFailureUsesSameClassificationAndFailover(t *testing.T) {
 	}
 
 	// reviewer-1 should be recorded in agent_health as quota_exhausted.
-	h, err := st.GetAgentHealth(ctx, "reviewer-1")
+	h, err := st.GetAgentHealth(ctx, store.AgentIn("iter-ver", "reviewer-1"))
 	if err != nil {
 		t.Fatalf("GetAgentHealth(reviewer-1): %v", err)
 	}

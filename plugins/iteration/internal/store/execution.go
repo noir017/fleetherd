@@ -65,9 +65,6 @@ type AttemptSession struct {
 	AgentSessionID       string              `json:"agentSessionId,omitempty"`
 	LastTurnID           string              `json:"lastTurnId,omitempty"`
 	LastTurnSeq          int                 `json:"lastTurnSeq,omitempty"`
-	ReminderCount        int                 `json:"reminderCount"`
-	MaxReminders         int                 `json:"maxReminders"`
-	LastRemindedTurnID   string              `json:"lastRemindedTurnId,omitempty"`
 	PromptTruncated      bool                `json:"promptTruncated,omitempty"`
 	PromptRunes          int                 `json:"promptRunes,omitempty"`
 	ReceiptID            string              `json:"receiptId,omitempty"`
@@ -102,8 +99,8 @@ const attemptSessionColumns = `
 	iteration_id, task_id, attempt_no, topic_key, topic_id, agent_id, model, thinking,
 	host, cwd, worktree_rel_path, grant_id, scope_id, purpose, parent_topic_id,
 	open_operation_id, send_operation_id, state, control_status, outcome_reason,
-	agent_session_id, last_turn_id, last_turn_seq, reminder_count, max_reminders,
-	last_reminded_turn_id, prompt_truncated, prompt_runes, receipt_id, receipt_fingerprint,
+	agent_session_id, last_turn_id, last_turn_seq,
+	prompt_truncated, prompt_runes, receipt_id, receipt_fingerprint,
 	receipt_turn, receipt_summary, receipt_artifacts_json, receipt_at,
 	created_at, updated_at, finished_at`
 
@@ -115,8 +112,8 @@ func scanAttemptSession(row rowScanner) (AttemptSession, error) {
 		&s.IterationID, &s.TaskID, &s.AttemptNo, &s.TopicKey, &s.TopicID, &s.AgentID, &s.Model, &s.Thinking,
 		&s.Host, &s.Cwd, &s.WorktreeRelPath, &s.GrantID, &s.ScopeID, &s.Purpose, &s.ParentTopicID,
 		&s.OpenOperationID, &s.SendOperationID, &state, &s.ControlStatus, &s.OutcomeReason,
-		&s.AgentSessionID, &s.LastTurnID, &s.LastTurnSeq, &s.ReminderCount, &s.MaxReminders,
-		&s.LastRemindedTurnID, &truncated, &s.PromptRunes, &s.ReceiptID, &s.ReceiptFingerprint,
+		&s.AgentSessionID, &s.LastTurnID, &s.LastTurnSeq,
+		&truncated, &s.PromptRunes, &s.ReceiptID, &s.ReceiptFingerprint,
 		&s.ReceiptTurn, &s.ReceiptSummary, &s.ReceiptArtifactsJSON, &s.ReceiptAt,
 		&s.CreatedAt, &s.UpdatedAt, &s.FinishedAt,
 	)
@@ -174,8 +171,8 @@ func (s *Store) CreateAttemptSession(ctx context.Context, sess AttemptSession) (
 				?, ?, ?, ?, ?, ?, ?, ?,
 				?, ?, ?, ?, ?, ?, ?,
 				?, ?, ?, ?, ?,
-				?, ?, ?, ?, ?,
-				?, ?, ?, ?, ?,
+				?, ?, ?,
+				?, ?, ?, ?,
 				?, ?, ?, ?,
 				?, ?, ?
 			)
@@ -183,8 +180,8 @@ func (s *Store) CreateAttemptSession(ctx context.Context, sess AttemptSession) (
 			sess.IterationID, sess.TaskID, sess.AttemptNo, sess.TopicKey, sess.TopicID, sess.AgentID, sess.Model, sess.Thinking,
 			sess.Host, sess.Cwd, sess.WorktreeRelPath, sess.GrantID, sess.ScopeID, sess.Purpose, sess.ParentTopicID,
 			sess.OpenOperationID, sess.SendOperationID, string(sess.State), sess.ControlStatus, sess.OutcomeReason,
-			sess.AgentSessionID, sess.LastTurnID, sess.LastTurnSeq, sess.ReminderCount, sess.MaxReminders,
-			sess.LastRemindedTurnID, boolToInt(sess.PromptTruncated), sess.PromptRunes, sess.ReceiptID, sess.ReceiptFingerprint,
+			sess.AgentSessionID, sess.LastTurnID, sess.LastTurnSeq,
+			boolToInt(sess.PromptTruncated), sess.PromptRunes, sess.ReceiptID, sess.ReceiptFingerprint,
 			sess.ReceiptTurn, sess.ReceiptSummary, sess.ReceiptArtifactsJSON, sess.ReceiptAt,
 			sess.CreatedAt, sess.UpdatedAt, sess.FinishedAt,
 		)
@@ -502,62 +499,6 @@ func (s *Store) RecordAttemptReceipt(
 		}
 
 		sess, err = getAttemptSessionTx(ctx, tx, in.IterationID, in.TaskID, in.AttemptNo)
-		return err
-	})
-	return sess, deduplicated, err
-}
-
-// RecordAttemptReminder increments reminder_count once per completed turnID.
-// If last_reminded_turn_id already equals endedTurnID, returns deduplicated=true without incrementing.
-func (s *Store) RecordAttemptReminder(
-	ctx context.Context,
-	iterationID, taskID string,
-	attemptNo int,
-	endedTurnID, reminderTurnID, actor string,
-) (sess AttemptSession, deduplicated bool, err error) {
-	err = s.WithTx(ctx, func(tx *sql.Tx) error {
-		cur, getErr := getAttemptSessionTx(ctx, tx, iterationID, taskID, attemptNo)
-		if getErr != nil {
-			return getErr
-		}
-		if cur.State.IsTerminal() || (endedTurnID != "" && cur.LastRemindedTurnID == endedTurnID) {
-			sess = cur
-			deduplicated = true
-			return nil
-		}
-		now := s.NowMs()
-		nextCount := cur.ReminderCount + 1
-		lastTurn := cur.LastTurnID
-		if reminderTurnID != "" {
-			lastTurn = reminderTurnID
-		}
-		if _, err := tx.ExecContext(ctx, `
-			UPDATE attempt_sessions
-			SET state = 'reminding', reminder_count = ?, last_reminded_turn_id = ?,
-			    last_turn_id = ?, updated_at = ?
-			WHERE iteration_id = ? AND task_id = ? AND attempt_no = ?
-		`, nextCount, endedTurnID, lastTurn, now, iterationID, taskID, attemptNo); err != nil {
-			return fmt.Errorf("record attempt reminder: %w", err)
-		}
-		payload, _ := json.Marshal(map[string]any{
-			"endedTurnId":    endedTurnID,
-			"reminderTurnId": reminderTurnID,
-			"reminderCount":  nextCount,
-			"maxReminders":   cur.MaxReminders,
-		})
-		eventID := fmt.Sprintf("evt-remind:%s:%s:a%d:r%d", iterationID, taskID, attemptNo, nextCount)
-		if _, err := s.AppendEventTx(ctx, tx, domain.Event{
-			EventID:     eventID,
-			IterationID: iterationID,
-			TaskID:      taskID,
-			AttemptNo:   attemptNo,
-			Kind:        "attempt.receipt_reminded",
-			Actor:       actor,
-			PayloadJSON: string(payload),
-		}); err != nil {
-			return err
-		}
-		sess, err = getAttemptSessionTx(ctx, tx, iterationID, taskID, attemptNo)
 		return err
 	})
 	return sess, deduplicated, err

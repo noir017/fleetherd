@@ -13,166 +13,91 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 )
 
-// An agent is judged by the jobs it is given, whichever iteration they are of. One job that fails with it says little: it
-// may be the job. Two in a row, and the agent rests: an hour, then two, then four, and after each rest one job finds out
-// whether it is back. Only something handed in clears what was counted. With nobody else to do the work, an agent is tried
-// after an hour however long its rest is, so that a night with everybody out is noticed to be over.
+// Whether an agent is out of quota or out of reach is the gateway's to say. It holds for every iteration, and for as long
+// as the gateway says. Any other failure of its own (it crashed, fell silent, lost the network) counts against an agent in
+// that iteration alone: there it is left alone for a while that doubles, then one job finds out whether it is back, and
+// once it has had its tries it gets one an hour. Only something handed in clears what was counted.
 
-// AgentFailure is a session that ended through the agent's own fault: it crashed, fell silent, or was out of reach or of
-// quota.
+// AgentFailure is a session that ended through the agent's own fault.
 type AgentFailure struct {
 	AgentID string
 	Job     string // "iteration/task"
 	Began   int64  // the session, or its turn; 0 when that is not known
 	Ended   int64  // told again, it is not counted twice; 0 when it is told only once
 	Signal  FailureSignal
-	Out     bool // the agent is to rest whatever was counted: whoever else could work is out as well
 }
-
-func (f AgentFailure) class(now time.Time) Classification { return classifyAt(f.Signal, now) }
 
 // jobOf names the job of a failure.
 func jobOf(req HandleFailureRequest) string { return req.IterationID + "/" + req.TaskID }
 
 // NoteAgentFailed counts a failure that recovery itself has nothing to do about. counted is false when it had been told
-// before; alone means that no other job has failed with the agent since it last did one.
-func (m *Manager) NoteAgentFailed(ctx context.Context, f AgentFailure) (counted, alone bool, err error) {
-	plan := PlanFor(store.RecoveryStageWork, f.class(m.now()).Class)
+// before.
+func (m *Manager) NoteAgentFailed(ctx context.Context, f AgentFailure) (counted bool, err error) {
+	plan := PlanFor(store.RecoveryStageWork, Classify(f.Signal).Class)
 	if !plan.Benched || f.AgentID == "" {
-		return true, true, nil
+		return true, nil
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	h, err := m.healthLocked(ctx, f.AgentID)
-	if err != nil {
-		return false, false, err
+	iterationID, _, _ := strings.Cut(f.Job, "/")
+	if h, err := m.healthLocked(ctx, store.AgentIn(iterationID, f.AgentID)); err != nil || f.Ended > 0 && f.Ended <= h.FailedAt {
+		return false, err
 	}
-	if f.Ended > 0 && f.Ended <= h.FailedAt {
-		return false, h.FailedJob == f.Job, nil
-	}
-	rest, _, err := m.countLocked(ctx, f, plan)
-	if err != nil {
-		return false, false, err
-	}
-	if rest || f.Out {
-		if err := m.benchLocked(ctx, f); err != nil {
-			return false, false, err
-		}
-	} else if f.Ended > 0 {
-		if h, err = m.healthLocked(ctx, f.AgentID); err != nil {
-			return false, false, err
-		}
-		h.FailedAt = m.now().UnixMilli()
-		_, err = m.store.UpsertAgentHealth(ctx, h)
-	}
-	if err == nil {
-		h, err = m.healthLocked(ctx, f.AgentID)
-	}
-	return true, h.FailedJob == f.Job, err
+	_, err = m.countLocked(ctx, f, plan)
+	return true, err
 }
 
-func (m *Manager) healthLocked(ctx context.Context, agentID string) (store.AgentHealthRecord, error) {
-	h, err := m.store.GetAgentHealth(ctx, agentID)
+func (m *Manager) healthLocked(ctx context.Context, key string) (store.AgentHealthRecord, error) {
+	h, err := m.store.GetAgentHealth(ctx, key)
 	if errors.Is(err, domain.ErrNotFound) {
-		return store.AgentHealthRecord{AgentID: agentID, Status: string(roles.AgentAvailable)}, nil
+		return store.AgentHealthRecord{AgentID: key, Status: string(roles.AgentAvailable)}, nil
 	}
 	return h, err
 }
 
-// countLocked counts a failure that is the agent's own. rest says whether the agent is to rest now. shared says that other
-// jobs fail with it as well, so that it is not this one. Jobs that were all at work when the first of them failed, or fail
-// before that one is tried again, have seen the same thing go wrong, which counts once: the network was away for a moment.
-func (m *Manager) countLocked(ctx context.Context, f AgentFailure, plan Plan) (rest, shared bool, err error) {
-	if f.AgentID == "" {
-		return false, false, nil
-	}
-	h, err := m.healthLocked(ctx, f.AgentID)
-	now := m.now().UnixMilli()
-	switch {
-	case err != nil:
-		return false, false, err
-	case h.Status != string(roles.AgentAvailable):
-		return true, true, nil
-	case plan.Retries == 0:
-		return true, true, nil // it says itself that it cannot work
-	case h.FailedJob == f.Job:
-		return false, false, nil
-	case h.FailedJob == "":
-		h.FailedJob, h.FailedAt = f.Job, now
-		_, err = m.store.UpsertAgentHealth(ctx, h)
-		return false, false, err
-	case f.Began > 0 && f.Began <= h.FailedAt, now-h.FailedAt < m.policy.InitialBackoff.Milliseconds():
-		return false, true, nil
-	}
-	return true, true, nil
-}
+// checkEvery is how often an agent that has had its tries gets one more.
+const checkEvery = time.Hour
 
-// soonest is how long an agent is left alone at the very least.
-const soonest = 5 * time.Minute
-
-// benchLocked takes an agent out of use for a while. A limit that names its end is waited for; when it was over and the
-// agent still could not work, the rests get longer all the same.
-func (m *Manager) benchLocked(ctx context.Context, f AgentFailure) error {
+// countLocked counts a failure that is the agent's own. enough says that the job is for somebody else now. Sessions
+// that were all at work when one of them failed have seen the same trouble: by themselves they do not use up its tries.
+func (m *Manager) countLocked(ctx context.Context, f AgentFailure, plan Plan) (enough bool, err error) {
 	if f.AgentID == "" {
-		return nil
+		return false, nil
 	}
-	h, err := m.healthLocked(ctx, f.AgentID)
+	if m.health != nil {
+		if obs, known, err := m.health.CheckAgent(ctx, f.AgentID); err == nil && known && !obs.Available {
+			_, err = m.hearLocked(ctx, obs)
+			return true, err
+		}
+	}
+	iterationID, _, _ := strings.Cut(f.Job, "/")
+	h, err := m.healthLocked(ctx, store.AgentIn(iterationID, f.AgentID))
 	if err != nil {
-		return err
+		return false, err
 	}
-	now := m.now()
-	cls := f.class(now)
-	named := cls.ResetsAtMs
-	if named == 0 && cls.RetryAfterMs > 0 {
-		named = now.UnixMilli() + cls.RetryAfterMs
+	if f.Began > 0 && f.Began <= h.FailedAt && h.CheckCount >= plan.Retries {
+		return h.CheckCount > plan.Retries, nil
 	}
-	job := f.Job
-	if h.FailedJob != "" && h.FailedJob != job {
-		job = store.ManyJobs
+	now, cls := m.now(), Classify(f.Signal)
+	h.CheckCount++
+	enough = h.CheckCount > plan.Retries
+	rest := checkEvery
+	if !enough {
+		rest = ComputeBackoff(m.policy, h.CheckCount, 0)
 	}
-	if h.Status != string(roles.AgentAvailable) && h.FailedAt > 0 && (f.Began > 0 && f.Began <= h.FailedAt || f.Began == 0 && h.CooldownUntil > now.UnixMilli()) {
-		// It rests since before this one failed, which was begun earlier still.
-		if named > h.CooldownUntil {
-			h.CooldownUntil, h.NextCheckAt = named, named
-		}
-		h.FailedJob = job
-		_, err = m.store.UpsertAgentHealth(ctx, h)
-		return err
-	}
-	rested := h.CheckCount // rests without anything handed in after them
-	until := now.Add(NextCheckInterval(m.policy, rested)).UnixMilli()
-	early := now.UnixMilli()
-	if f.Began > 0 {
-		early = f.Began
-	}
-	early = max(early+NextCheckInterval(m.policy, 0).Milliseconds(), now.Add(soonest).UnixMilli())
-	if named > now.UnixMilli() {
-		if rested == 0 {
-			until, early = named, named
-		} else {
-			until, early = max(named, now.Add(NextCheckInterval(m.policy, rested-1)).UnixMilli()), max(named, early)
-		}
-	}
-	status := roles.AgentUnavailable
+	h.Status = string(roles.AgentUnavailable)
 	if cls.Class == ClassAgentQuota {
-		status = roles.AgentQuotaExhausted
+		h.Status = string(roles.AgentQuotaExhausted)
 	}
-	_, err = m.store.UpsertAgentHealth(ctx, store.AgentHealthRecord{
-		AgentID:         f.AgentID,
-		Status:          string(status),
-		Reason:          cls.Reason,
-		FailureCategory: string(cls.Class),
-		LastError:       f.Signal.ErrorMessage,
-		CooldownUntil:   until,
-		NextCheckAt:     min(early, until),
-		CheckCount:      rested + 1,
-		FailedJob:       job,
-		FailedAt:        now.UnixMilli(),
-	})
-	return err
+	h.Reason, h.FailureCategory, h.LastError = cls.Reason, string(cls.Class), f.Signal.ErrorMessage
+	h.CooldownUntil = now.Add(rest).UnixMilli()
+	h.NextCheckAt, h.ProbeInFlightTaskID = h.CooldownUntil, ""
+	h.FailedJob, h.FailedAt = f.Job, now.UnixMilli()
+	_, err = m.store.UpsertAgentHealth(ctx, h)
+	return enough, err
 }
 
-// NobodyWorks reports whether every agent that may do the work of an iteration rests, or has failed with whatever it was
+// NobodyWorks reports whether every agent that may do the work of an iteration is out, or has failed with whatever it was
 // given last. Whoever fails then is not to be told from them.
 func (m *Manager) NobodyWorks(ctx context.Context, iterationID string) (bool, error) {
 	m.mu.Lock()
@@ -182,12 +107,14 @@ func (m *Manager) NobodyWorks(ctx context.Context, iterationID string) (bool, er
 		return false, err
 	}
 	approved := m.approvedAgents(ctx, iterationID)
+	health, err := m.store.AgentHealthIn(ctx, iterationID, m.now().UnixMilli())
+	if err != nil {
+		return false, err
+	}
 	for _, c := range candidates {
-		if _, ok := approved[c.AgentID]; !ok && approved != nil {
-			continue
-		}
-		if h, err := m.healthLocked(ctx, c.AgentID); err != nil || h.Status == string(roles.AgentAvailable) && h.FailedJob == "" {
-			return false, err
+		_, may := approved[c.AgentID]
+		if _, out := health[c.AgentID]; !out && (may || approved == nil) {
+			return false, nil
 		}
 	}
 	return len(candidates) > 0, nil
@@ -213,99 +140,60 @@ func (m *Manager) began(ctx context.Context, req HandleFailureRequest) (int64, e
 	return at, err
 }
 
-// backLocked: the agent has shown that it works. All that was counted against it is forgotten.
-func (m *Manager) backLocked(ctx context.Context, agentID, reason string) error {
-	if strings.TrimSpace(agentID) == "" {
-		return nil
-	}
-	_, err := m.store.UpsertAgentHealth(ctx, store.AgentHealthRecord{AgentID: agentID, Status: string(roles.AgentAvailable), Reason: reason})
+// backLocked forgets all that is on record under key.
+func (m *Manager) backLocked(ctx context.Context, key, reason string) error {
+	_, err := m.store.UpsertAgentHealth(ctx, store.AgentHealthRecord{AgentID: key, Status: string(roles.AgentAvailable), Reason: reason})
 	return err
-}
-
-// reasonHostOffline is limits.CodeHostOffline: the one trouble whose end the gateway sees for itself.
-const reasonHostOffline = "host_offline"
-
-// heardBackLocked takes in that the gateway calls an agent that rests available. By itself that only says that it knows
-// nothing against it, which is all it can ever say of an agent whose quota it cannot read: taken for a recovery, the rests
-// would begin anew each time, all night long. What it had said against the agent itself it may take back. Where it does
-// see the end of the trouble, a job may find out at once; what was counted stays until something is handed in.
-func (m *Manager) heardBackLocked(ctx context.Context, h store.AgentHealthRecord, obs HealthObservation) (back bool, err error) {
-	if h.FailedJob == "" && h.FailureCategory == "" {
-		return true, m.backLocked(ctx, h.AgentID, "gateway_recovered")
-	}
-	sees := h.Reason == reasonHostOffline || h.Status == string(roles.AgentQuotaExhausted) && obs.QuotaSeenAt > h.FailedAt
-	if now := m.now().UnixMilli(); sees && h.NextCheckAt > now {
-		h.CooldownUntil, h.NextCheckAt = now, now
-		_, err = m.store.UpsertAgentHealth(ctx, h)
-	}
-	return false, err
 }
 
 // HearFromGateway takes in what the gateway says about an agent by itself.
 func (m *Manager) HearFromGateway(ctx context.Context, obs HealthObservation) (store.AgentHealthRecord, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.hearLocked(ctx, obs)
+}
+
+func (m *Manager) hearLocked(ctx context.Context, obs HealthObservation) (store.AgentHealthRecord, error) {
 	h, err := m.healthLocked(ctx, obs.AgentID)
 	if err != nil {
 		return h, err
 	}
 	if obs.Available {
 		if h.Status != string(roles.AgentAvailable) {
-			if _, err := m.heardBackLocked(ctx, h, obs); err != nil {
+			if err := m.backLocked(ctx, obs.AgentID, "gateway_recovered"); err != nil {
 				return h, err
 			}
 		}
 		return m.healthLocked(ctx, obs.AgentID)
 	}
-	h.Status, h.Reason = obs.Status, obs.Reason
+	h = store.AgentHealthRecord{AgentID: obs.AgentID, Status: obs.Status, Reason: obs.Reason, CooldownUntil: obs.CooldownUntil}
 	if h.Status == "" {
 		h.Status = string(roles.AgentUnavailable)
 	}
-	until := obs.CooldownUntil
-	if now := m.now(); until <= now.UnixMilli() {
-		until = now.Add(NextCheckInterval(m.policy, 0)).UnixMilli()
+	if now := m.now(); h.CooldownUntil <= now.UnixMilli() {
+		h.CooldownUntil = now.Add(askEvery).UnixMilli()
 	}
-	h.CooldownUntil = max(h.CooldownUntil, until)
 	h.NextCheckAt = h.CooldownUntil
 	return m.store.UpsertAgentHealth(ctx, h)
 }
 
-// RecordAgentHealth updates an agent's persisted availability state (from external/gateway signals).
+// RecordAgentHealth is HearFromGateway for whoever may leave out which agent it is about.
 func (m *Manager) RecordAgentHealth(ctx context.Context, obs HealthObservation) (store.AgentHealthRecord, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
 	if strings.TrimSpace(obs.AgentID) == "" {
 		return store.AgentHealthRecord{}, fmt.Errorf("%w: agentId is required", ErrInvalidInput)
 	}
-	status := obs.Status
-	if obs.Available {
-		status = string(roles.AgentAvailable)
-	} else if status == "" {
-		status = string(roles.AgentUnavailable)
-	}
-	rec := store.AgentHealthRecord{
-		AgentID:       obs.AgentID,
-		Status:        status,
-		Reason:        obs.Reason,
-		CooldownUntil: obs.CooldownUntil,
-	}
-	if !obs.Available {
-		now := m.now()
-		if rec.CooldownUntil <= now.UnixMilli() {
-			rec.CooldownUntil = now.Add(NextCheckInterval(m.policy, 0)).UnixMilli()
-		}
-		rec.NextCheckAt = rec.CooldownUntil
-	}
-	return m.store.UpsertAgentHealth(ctx, rec)
+	return m.HearFromGateway(ctx, obs)
 }
 
-// RecordAgentSuccess marks an agent available and clears any active canary probe lock.
-func (m *Manager) RecordAgentSuccess(ctx context.Context, agentID string) error {
+// RecordAgentSuccess forgets what was counted against an agent in an iteration: it has handed something in.
+func (m *Manager) RecordAgentSuccess(ctx context.Context, iterationID, agentID string) error {
+	if strings.TrimSpace(agentID) == "" {
+		return nil
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	return m.backLocked(ctx, agentID, "turn_succeeded")
+	return m.backLocked(ctx, store.AgentIn(iterationID, agentID), "turn_succeeded")
 }
 
 // pick chooses who does rec's stage again: the agent it was with when it can, else the next one who has not had it.
@@ -344,7 +232,7 @@ func (m *Manager) firstLocked(
 	if approved == nil {
 		approved = m.approvedAgents(ctx, rec.IterationID)
 	}
-	health, err := m.availability(ctx, candidates)
+	health, err := m.availability(ctx, rec.IterationID, candidates)
 	if err != nil {
 		return domain.RoleCandidate{}, false, err
 	}
@@ -353,7 +241,7 @@ func (m *Manager) firstLocked(
 		health[id] = roles.AgentAvailability{Status: roles.AgentUnavailable, Reason: "gateway_says_out"}
 	}
 	for {
-		sel, err := roles.SelectOrTry(candidates, health, approved)
+		sel, err := roles.SelectCandidate(candidates, health, approved)
 		if errors.Is(err, roles.ErrNoAvailableCandidate) {
 			return domain.RoleCandidate{}, false, nil
 		}
@@ -371,8 +259,7 @@ func (m *Manager) firstLocked(
 	}
 }
 
-// Trial gives the job iteration/task the one try an agent has once its rest is over, whoever is to hand the job out.
-// While that job is at it nobody else gets it, and it is the agent's until something is handed in.
+// Trial gives the job iteration/task the one try an agent has there once its rest is over, whoever hands the job out. While that job is at it nobody else gets it, and it is the agent's until something is handed in.
 func (m *Manager) Trial(ctx context.Context, agentID, iterationID, taskID string) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -380,19 +267,21 @@ func (m *Manager) Trial(ctx context.Context, agentID, iterationID, taskID string
 }
 
 func (m *Manager) trialLocked(ctx context.Context, agentID, self string) (bool, error) {
-	h, err := m.store.GetAgentHealth(ctx, agentID)
-	if errors.Is(err, domain.ErrNotFound) || err == nil && h.Status == string(roles.AgentAvailable) {
-		return true, nil
-	}
-	if err != nil {
-		return false, err
+	iterationID, _, _ := strings.Cut(self, "/")
+	h, err := m.healthLocked(ctx, store.AgentIn(iterationID, agentID))
+	if err != nil || h.Status == string(roles.AgentAvailable) {
+		return err == nil, err
 	}
 	nowMs := m.now().UnixMilli()
-	if h.ProbeInFlightTaskID == self {
-		return min(h.CooldownUntil, h.NextCheckAt) <= nowMs, nil
+	since := h.CooldownUntil
+	if h.FailedJob == self && since-h.FailedAt >= checkEvery.Milliseconds() {
+		since += othersFirst.Milliseconds()
+	}
+	if h.ProbeInFlightTaskID == self || since > nowMs {
+		return since <= nowMs, nil
 	}
 	if h.ProbeInFlightTaskID != "" {
-		if busy, err := m.onTrial(ctx, h, nowMs); err != nil || busy {
+		if busy, err := m.onTrial(ctx, h, agentID, nowMs); err != nil || busy {
 			return false, err
 		}
 		h.ProbeInFlightTaskID = ""
@@ -400,8 +289,12 @@ func (m *Manager) trialLocked(ctx context.Context, agentID, self string) (bool, 
 			return false, err
 		}
 	}
-	return m.store.ClaimAgentProbeLock(ctx, agentID, self, nowMs)
+	return m.store.ClaimAgentProbeLock(ctx, h.AgentID, self, nowMs)
 }
+
+// othersFirst is for how long the job that failed last leaves the try of the hour to any other, or one that every agent
+// dies of would have them all.
+const othersFirst = time.Minute
 
 // trialBegins is how long whoever got the trial has to begin with it.
 const trialBegins = 10 * time.Second
@@ -410,7 +303,7 @@ const trialBegins = 10 * time.Second
 const asksLast = 45 * time.Minute
 
 // onTrial reports whether the job that has the agent's trial is still at it, or only just got it.
-func (m *Manager) onTrial(ctx context.Context, h store.AgentHealthRecord, nowMs int64) (bool, error) {
+func (m *Manager) onTrial(ctx context.Context, h store.AgentHealthRecord, agentID string, nowMs int64) (bool, error) {
 	if h.ProbeInFlightTaskID == "" {
 		return false, nil
 	}
@@ -425,11 +318,11 @@ func (m *Manager) onTrial(ctx context.Context, h store.AgentHealthRecord, nowMs 
 		// The main agent's session stays open while it rests: only right after it was asked does that mean it is at it.
 		if ivs, err := m.store.ListReworkInterventions(ctx, iterID, taskID); err != nil {
 			return false, err
-		} else if n := len(ivs); n > 0 && !ivs[n-1].State.IsTerminal() && ivs[n-1].AgentID == h.AgentID {
+		} else if n := len(ivs); n > 0 && !ivs[n-1].State.IsTerminal() && ivs[n-1].AgentID == agentID {
 			return true, nil
 		}
 	}
-	return m.store.AgentAtWork(ctx, h.AgentID, iterID, taskID)
+	return m.store.AgentAtWork(ctx, agentID, iterID, taskID)
 }
 
 func (m *Manager) approvedAgents(ctx context.Context, iterationID string) map[string]struct{} {
@@ -456,56 +349,45 @@ func (m *Manager) candidatesForStage(ctx context.Context, iterationID string, st
 	return slices.DeleteFunc(all, func(c domain.RoleCandidate) bool { return c.Role != role }), nil
 }
 
-// AgentStates says of every agent that is not simply well how it is: resting, or on trial. One that nobody lists is
-// available. It asks nobody but the store.
-func (m *Manager) AgentStates(ctx context.Context) (map[string]roles.AgentAvailability, error) {
+// AgentStates says of every agent that is not simply well how it is for an iteration: out, or on trial. One that nobody
+// lists is available. It asks nobody but the store.
+func (m *Manager) AgentStates(ctx context.Context, iterationID string) (map[string]roles.AgentAvailability, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.statesLocked(ctx)
+	return m.statesLocked(ctx, iterationID)
 }
 
-func (m *Manager) statesLocked(ctx context.Context) (map[string]roles.AgentAvailability, error) {
-	list, err := m.store.ListAgentHealth(ctx)
+func (m *Manager) statesLocked(ctx context.Context, iterationID string) (map[string]roles.AgentAvailability, error) {
+	health, err := m.store.AgentHealthIn(ctx, iterationID, m.now().UnixMilli())
 	if err != nil {
 		return nil, err
 	}
 	nowMs := m.now().UnixMilli()
-	out := make(map[string]roles.AgentAvailability, len(list))
-	for _, h := range list {
-		if h.Status == string(roles.AgentAvailable) || h.Status == "" {
-			continue
-		}
-		rests := h.CooldownUntil > nowMs || h.CooldownUntil == 0
+	out := make(map[string]roles.AgentAvailability, len(health))
+	for id, h := range health {
 		st := roles.AgentAvailability{Status: roles.AgentStatus(h.Status), Reason: h.Reason}
-		if rests && (h.NextCheckAt == 0 || h.NextCheckAt > nowMs) {
-			out[h.AgentID] = st
-			continue
+		if h.CooldownUntil <= nowMs {
+			busy, err := m.onTrial(ctx, h, id, nowMs)
+			if err != nil {
+				return nil, err
+			}
+			if st.Status, st.Trial = roles.AgentAvailable, true; busy {
+				st.Holder = h.ProbeInFlightTaskID
+			}
 		}
-		busy, err := m.onTrial(ctx, h, nowMs)
-		if err != nil {
-			return nil, err
-		}
-		if st.Trial = true; rests {
-			st.Early = h.NextCheckAt
-		} else {
-			st.Status = roles.AgentAvailable
-		}
-		if busy {
-			st.Holder = h.ProbeInFlightTaskID
-		}
-		out[h.AgentID] = st
+		out[id] = st
 	}
 	return out, nil
 }
 
 // availability adds what the gateway knows right now about the candidates that could work.
-func (m *Manager) availability(ctx context.Context, candidates []domain.RoleCandidate) (map[string]roles.AgentAvailability, error) {
-	out, err := m.statesLocked(ctx)
+func (m *Manager) availability(ctx context.Context, iterationID string, candidates []domain.RoleCandidate) (map[string]roles.AgentAvailability, error) {
+	out, err := m.statesLocked(ctx, iterationID)
 	if err != nil || m.health == nil {
 		return out, err
 	}
 	for _, c := range candidates {
-		if cur, ok := out[c.AgentID]; ok && cur.Status != roles.AgentAvailable && cur.Status != "" && cur.Early == 0 {
+		if cur, ok := out[c.AgentID]; ok && cur.Status != roles.AgentAvailable {
 			continue
 		}
 		obs, known, err := m.health.CheckAgent(ctx, c.AgentID)
@@ -521,23 +403,24 @@ func (m *Manager) availability(ctx context.Context, candidates []domain.RoleCand
 	return out, nil
 }
 
-// whenBackLocked is when a job that every candidate has had may be tried again: when the first of those that rest may be,
-// after an hour at the latest. all says whether every one of them rests.
-func (m *Manager) whenBackLocked(ctx context.Context, candidates []domain.RoleCandidate, approved map[string]struct{}) (at int64, all bool, err error) {
-	at, all = m.now().Add(NextCheckInterval(m.policy, 0)).UnixMilli(), true
+// whenBackLocked is when a job that every candidate has had may be tried again: when the first of those that are out may
+// be back, after an hour at the latest if there is one that is not. all says whether every one of them is out: one that has
+// failed once since it last handed something in is not.
+func (m *Manager) whenBackLocked(ctx context.Context, iterationID string, candidates []domain.RoleCandidate, approved map[string]struct{}) (at int64, all bool, err error) {
+	health, err := m.store.AgentHealthIn(ctx, iterationID, m.now().UnixMilli())
+	if err != nil {
+		return 0, false, err
+	}
+	at, all = m.now().Add(checkEvery).UnixMilli(), true
 	first := int64(0)
 	for _, c := range candidates {
 		if _, ok := approved[c.AgentID]; !ok && approved != nil {
 			continue
 		}
-		h, err := m.healthLocked(ctx, c.AgentID)
-		if err != nil {
-			return 0, false, err
-		}
-		if h.Status == string(roles.AgentAvailable) {
-			all = false
-		} else if h.NextCheckAt > 0 && (first == 0 || h.NextCheckAt < first) {
-			first = h.NextCheckAt
+		h, out := health[c.AgentID]
+		all = all && out && h.CheckCount != 1
+		if out && (first == 0 || h.CooldownUntil < first) {
+			first = h.CooldownUntil
 		}
 	}
 	if first > 0 && (all || first < at) {

@@ -118,11 +118,11 @@ func (n *night) step(ctx context.Context, tasks []string) {
 		if begun || n.running() >= n.lanes {
 			continue
 		}
-		states, err := n.mgr.AgentStates(ctx)
+		states, err := n.mgr.AgentStates(ctx, "it")
 		if err != nil {
 			n.t.Fatal(err)
 		}
-		sel, err := roles.SelectOrTry([]domain.RoleCandidate{{AgentID: "x"}, {AgentID: "y"}}, roles.For("it/"+task, states), nil)
+		sel, err := roles.SelectCandidate([]domain.RoleCandidate{{AgentID: "x"}, {AgentID: "y"}}, roles.For("it/"+task, states), nil)
 		if err != nil {
 			continue
 		}
@@ -151,32 +151,28 @@ func (n *night) queue(ctx context.Context, tasks []string) {
 	}
 }
 
-// Four jobs lose the network at the same moment, and a fifth that is only begun then does as well. That is one failure of
-// the agent, not five: each is done again at once, and the agent does not go to rest over it.
-func TestOneOutageSeenByManyJobsCountsOnce(t *testing.T) {
+// Four jobs lose the network at the same moment. Whatever they come to, they do not use up the agent's tries: it is back
+// at work within minutes, one job first and, once that has handed something in, all of them.
+func TestOneOutageSeenByManyJobsIsSoonOver(t *testing.T) {
 	ctx := context.Background()
 	tasks := []string{"T1", "T2", "T3", "T4"}
-	n := newNight(t, FailureSignal{ErrorMessage: "fetch failed"}, time.Second, append(tasks, "T5")...)
-	for round, rests := range []bool{false, true} { // when it goes on, it is no moment's trouble any more
-		for _, task := range tasks {
-			n.begin(task, "x")
-		}
-		n.now = n.now.Add(2 * time.Second)
-		for _, task := range tasks {
-			n.end(ctx, task)
-			n.now = n.now.Add(time.Second)
-		}
-		if round == 0 {
-			n.once("T5", "x")
-		}
-		states, err := n.mgr.AgentStates(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, out := states["x"]; out != rests {
-			t.Fatalf("after %d outages: resting is %v, want %v", round+1, out, rests)
-		}
-		n.now = n.now.Add(30 * time.Second)
+	n := newNight(t, FailureSignal{ErrorMessage: "fetch failed"}, time.Second, tasks...)
+	seedWorkerCandidates(t, n.st, "it", "x")
+	n.lanes = 4
+	for _, task := range tasks {
+		n.begin(task, "x")
+	}
+	n.now = n.now.Add(2 * time.Second)
+	for _, task := range tasks {
+		n.end(ctx, task)
+		n.now = n.now.Add(time.Second)
+	}
+	n.back = n.now
+	for range 12 {
+		n.step(ctx, tasks)
+	}
+	if len(n.done) != len(tasks) || n.opened["x"] != 2*len(tasks) {
+		t.Fatalf("six minutes later %d are done, after %v", len(n.done), n.asked)
 	}
 }
 
@@ -190,15 +186,19 @@ func TestANightWithEverybodyOutCostsLittle(t *testing.T) {
 		lasts time.Duration
 		most  int // sessions per agent in eight hours
 	}{
-		"no quota":   {FailureSignal{ErrorMessage: "You have hit your usage limit (429 quota_exhausted). Please try again later."}, time.Second, 13},
-		"no network": {FailureSignal{ErrorMessage: "fetch failed"}, time.Second, 13},
-		"silent":     {FailureSignal{TurnFailureReason: "hung", ErrorMessage: "no output"}, 10 * time.Minute, 13},
-		"crashing":   {FailureSignal{ErrorMessage: "process exited with code 1"}, time.Second, 13},
+		"no quota":                  {FailureSignal{ErrorMessage: "You have hit your usage limit (429 quota_exhausted). Please try again later."}, time.Second, 12},
+		"no network":                {FailureSignal{ErrorMessage: "fetch failed"}, time.Second, 12},
+		"silent":                    {FailureSignal{TurnFailureReason: "hung", ErrorMessage: "no output"}, 10 * time.Minute, 12},
+		"crashing":                  {FailureSignal{ErrorMessage: "process exited with code 1"}, time.Second, 12},
+		"crashing, three at a time": {FailureSignal{ErrorMessage: "process exited with code 1"}, time.Second, 12},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			tasks := []string{"T1", "T2", "T3", "T4", "T5", "T6"}
 			n := newNight(t, tc.sig, tc.lasts, tasks...)
+			if strings.HasSuffix(name, "three at a time") {
+				n.lanes = 3
+			}
 			n.queue(ctx, tasks)
 			night := map[string]int{}
 			for n.now.Before(n.back.Add(3 * time.Hour)) {
@@ -227,14 +227,14 @@ func TestANightWithEverybodyOutCostsLittle(t *testing.T) {
 
 // The first agent never says a word all night, the one behind it is well. Every job used to be given to the first anew, and
 // each waited for it four times: 6 jobs in eight hours, and 2 when what it hung on was a command.
-func TestASilentAgentHoldsUpTwoJobsAndNotAll(t *testing.T) {
+func TestASilentAgentHoldsUpOneJobAnHourAndNotAll(t *testing.T) {
 	ctx := context.Background()
 	for name, tc := range map[string]struct {
 		silence time.Duration // until the gateway gives up on it
 		least   int
 	}{
 		"says nothing": {10 * time.Minute, 19},
-		"in a command": {30 * time.Minute, 15},
+		"in a command": {30 * time.Minute, 14},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -255,8 +255,8 @@ func TestASilentAgentHoldsUpTwoJobsAndNotAll(t *testing.T) {
 				}
 			}
 			t.Logf("%d done, %d were given to x: %s", len(n.done), len(first), strings.Join(n.asked, ", "))
-			// Two in a row, and then one to find out after an hour, two more and four more.
-			if len(n.done) < tc.least || len(first) > 5 {
+			// Its tries, and then one an hour.
+			if len(n.done) < tc.least || len(first) > 8 {
 				t.Errorf("%d done, want %d; %d jobs were given to x first", len(n.done), tc.least, len(first))
 			}
 		})
@@ -289,7 +289,7 @@ func (n *night) end(ctx context.Context, task string) {
 		n.done[task] = n.now
 		cur, _ := n.st.GetTask(ctx, "it", task)
 		_, _ = n.st.UpdateTaskStatus(ctx, "it", task, cur.Version, domain.TaskAccepted, "", "", "test")
-		if err := n.mgr.RecordAgentSuccess(ctx, g.agent); err != nil {
+		if err := n.mgr.RecordAgentSuccess(ctx, "it", g.agent); err != nil {
 			n.t.Fatal(err)
 		}
 		return

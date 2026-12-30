@@ -56,11 +56,10 @@ type FailureSignal struct {
 	DisconnectedAfterSubmit bool               `json:"disconnectedAfterSubmit,omitempty"`
 	ExternalEffectRisk      ExternalEffectRisk `json:"externalEffectRisk,omitempty"`
 	ActionKind              string             `json:"actionKind,omitempty"`
-	ResetsAtMs              int64              `json:"resetsAtMs,omitempty"`
 	RetryAfterMs            int64              `json:"retryAfterMs,omitempty"`
 
 	ReportedByAgent bool `json:"reportedByAgent,omitempty"` // ErrorMessage is the agent's own account of the job
-	NoResult        bool `json:"noResult,omitempty"`        // it ended without handing anything in, reminders included
+	NoResult        bool `json:"noResult,omitempty"`        // it ended without handing anything in
 	NotAuthorized   bool `json:"notAuthorized,omitempty"`   // the iteration has no permission at the moment
 	Retryable       bool `json:"retryable,omitempty"`       // whoever reports it knows that trying again may help
 }
@@ -71,7 +70,6 @@ type Classification struct {
 	Reason        string       `json:"reason"`
 	SafeToRetry   bool         `json:"safeToRetry"`
 	MustReconcile bool         `json:"mustReconcile"`
-	ResetsAtMs    int64        `json:"resetsAtMs,omitempty"`
 	RetryAfterMs  int64        `json:"retryAfterMs,omitempty"`
 }
 
@@ -79,16 +77,13 @@ type Classification struct {
 type Policy struct {
 	InitialBackoff time.Duration
 	MaxBackoff     time.Duration
-	// RecoveryCheckIntervals are the rests of an agent that is out, one after the other; the last is taken from then on.
-	RecoveryCheckIntervals []time.Duration
 }
 
 // DefaultPolicy returns bounded, non-tight-polling defaults for I28/I29.
 func DefaultPolicy() Policy {
 	return Policy{
-		InitialBackoff:         30 * time.Second,
-		MaxBackoff:             15 * time.Minute,
-		RecoveryCheckIntervals: []time.Duration{time.Hour, 2 * time.Hour, 4 * time.Hour},
+		InitialBackoff: 30 * time.Second,
+		MaxBackoff:     15 * time.Minute,
 	}
 }
 
@@ -99,9 +94,6 @@ func (p Policy) normalized() Policy {
 	}
 	if p.MaxBackoff < p.InitialBackoff {
 		p.MaxBackoff = max(def.MaxBackoff, p.InitialBackoff)
-	}
-	if len(p.RecoveryCheckIntervals) == 0 {
-		p.RecoveryCheckIntervals = def.RecoveryCheckIntervals
 	}
 	return p
 }

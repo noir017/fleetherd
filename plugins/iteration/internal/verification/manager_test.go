@@ -709,60 +709,31 @@ func TestI24_RejectVerdictRemindersControlAndReconcile(t *testing.T) {
 		t.Fatalf("expected 1 completed reject event with 1 finding, got %+v", *completed)
 	}
 
-	// 2. Missing verdict reminder + deduplication + exhaustion.
-	maxRem := 1
+	// 2. A turn that ends without a verdict: that reviewer did not manage, and is not asked for it. One the plugin was
+	// restarted under does not count, and the reviewer hears the brief again.
 	start2, err := mgr.StartVerification(ctx, StartVerificationRequest{
-		IterationID:  "iter-1",
-		TaskID:       "T1",
-		AttemptNo:    1,
-		GrantID:      "grant-1",
-		OperationID:  "op-rem-1",
-		MaxReminders: &maxRem,
+		IterationID: "iter-1", TaskID: "T1", AttemptNo: 1, GrantID: "grant-1", OperationID: "op-rem-1",
 	})
 	if err != nil {
-		t.Fatalf("start reminder test: %v", err)
+		t.Fatalf("start without a verdict: %v", err)
 	}
-	turnDone1, _ := json.Marshal(gatewayplugin.TopicTurnRecord{
-		TurnID:  "turn-done-1",
-		TopicID: start2.Run.TopicID,
-		Status:  gatewayplugin.TopicTurnStatusDone,
-	})
-	topics.latestTurns[start2.Run.TopicID] = &gatewayplugin.TopicTurnRecord{TurnID: "turn-done-1", Status: gatewayplugin.TopicTurnStatusDone}
-	ev1 := gatewayplugin.PluginEvent{
-		Source: gatewayplugin.EventSourceGatewayTopics,
-		Type:   gatewayplugin.EventTopicTurnEnded,
-		Object: start2.Run.TopicID,
-		Data:   turnDone1,
+	ended := func(turnID string, startedAt int64) store.VerificationRun {
+		turn := gatewayplugin.TopicTurnRecord{TurnID: turnID, TopicID: start2.Run.TopicID, Status: gatewayplugin.TopicTurnStatusDone, StartedAt: startedAt}
+		data, _ := json.Marshal(turn)
+		topics.latestTurns[start2.Run.TopicID] = &turn
+		if err := mgr.HandleTopicEvent(ctx, gatewayplugin.PluginEvent{
+			Source: gatewayplugin.EventSourceGatewayTopics, Type: gatewayplugin.EventTopicTurnEnded, Object: start2.Run.TopicID, Data: data,
+		}); err != nil {
+			t.Fatalf("handle turn ended: %v", err)
+		}
+		run, _ := mgr.GetRun(ctx, "iter-1", "T1", start2.Run.VerificationNo)
+		return run
 	}
-	if err := mgr.HandleTopicEvent(ctx, ev1); err != nil {
-		t.Fatalf("handle turn ended 1: %v", err)
+	if run := ended("turn-done-1", st.NowMs()-1000); run.Outcome.IsTerminal() || len(topics.sendCalls) != 1 {
+		t.Fatalf("after a restart: %s, %d sent", run.Outcome, len(topics.sendCalls))
 	}
-	// Duplicate event for same turnId must NOT send a second reminder!
-	if err := mgr.HandleTopicEvent(ctx, ev1); err != nil {
-		t.Fatalf("handle duplicate turn ended 1: %v", err)
-	}
-	if len(topics.sendCalls) != 1 {
-		t.Fatalf("sendCalls = %d, want 1 (deduplicated per turnId)", len(topics.sendCalls))
-	}
-
-	// Second ended turn exhausts maxReminders=1 -> fails verification cleanly.
-	turnDone2, _ := json.Marshal(gatewayplugin.TopicTurnRecord{
-		TurnID:  "turn-done-2",
-		TopicID: start2.Run.TopicID,
-		Status:  gatewayplugin.TopicTurnStatusDone,
-	})
-	topics.latestTurns[start2.Run.TopicID] = &gatewayplugin.TopicTurnRecord{TurnID: "turn-done-2", Status: gatewayplugin.TopicTurnStatusDone}
-	if err := mgr.HandleTopicEvent(ctx, gatewayplugin.PluginEvent{
-		Source: gatewayplugin.EventSourceGatewayTopics,
-		Type:   gatewayplugin.EventTopicTurnEnded,
-		Object: start2.Run.TopicID,
-		Data:   turnDone2,
-	}); err != nil {
-		t.Fatalf("handle turn ended 2: %v", err)
-	}
-	run2, _ := mgr.GetRun(ctx, "iter-1", "T1", start2.Run.VerificationNo)
-	if run2.Outcome != store.VerificationFailed || run2.OutcomeReason != "missing_verdict_exhausted" {
-		t.Fatalf("run2 = (%s, %s), want (failed, missing_verdict_exhausted)", run2.Outcome, run2.OutcomeReason)
+	if run := ended("turn-done-2", st.NowMs()+1000); run.Outcome != store.VerificationFailed || run.OutcomeReason != "missing_verdict_exhausted" || len(topics.sendCalls) != 1 {
+		t.Fatalf("run2 = (%s, %s), want (failed, missing_verdict_exhausted), %d sent", run.Outcome, run.OutcomeReason, len(topics.sendCalls))
 	}
 
 	// 3. Restart Reconcile respects paused topic and does not re-open.
@@ -806,7 +777,6 @@ func TestReconcileGatewayRestartLostTurnAndInterruptedOpen(t *testing.T) {
 		TopicKey:        "iter:verify:missing-open",
 		OpenOperationID: "op-missing-open",
 		Outcome:         store.VerificationOpening,
-		MaxReminders:    2,
 	}, "evt-v1", "system"); err != nil {
 		t.Fatalf("CreateVerificationRun: %v", err)
 	}
@@ -853,7 +823,7 @@ func TestReconcileGatewayRestartLostTurnAndInterruptedOpen(t *testing.T) {
 	if last := topics.sendCalls[len(topics.sendCalls)-1]; !strings.Contains(last.Text, "# Independent Verification Brief") {
 		t.Fatalf("sent without the brief: %s", last.Text)
 	}
-	if run, _ := mgr.GetRun(ctx, "iter-1", "T1", start2.Run.VerificationNo); run.ReminderCount != 0 || run.LastTurnID == start2.Run.LastTurnID {
+	if run, _ := mgr.GetRun(ctx, "iter-1", "T1", start2.Run.VerificationNo); run.LastTurnID == start2.Run.LastTurnID {
 		t.Fatalf("after sending the brief again: %+v", run)
 	}
 

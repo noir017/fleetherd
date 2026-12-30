@@ -36,6 +36,7 @@ type BoardTaskAcceptanceBrief struct {
 	TriggersJSON     string
 	ChangedFilesJSON string
 	RejectedCount    int
+	AcceptedAnyway   bool
 }
 
 // UpdateTaskPriority updates a task's priority atomically and appends an audit event.
@@ -158,7 +159,7 @@ func (s *Store) ListLatestVerificationBriefsByIteration(ctx context.Context, ite
 // ListLatestAcceptanceBriefsByIteration returns the latest acceptance record and rejection count per task.
 func (s *Store) ListLatestAcceptanceBriefsByIteration(ctx context.Context, iterationID string) (map[string]BoardTaskAcceptanceBrief, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT a.task_id, a.status, a.reason, a.triggers_json, a.changed_files_json,
+		SELECT a.task_id, a.status, a.reason, a.triggers_json, a.changed_files_json, a.decision_source, a.verification_outcome,
 			(SELECT COUNT(*) FROM acceptance_records r
 			 WHERE r.iteration_id = a.iteration_id AND r.task_id = a.task_id AND r.status = 'rejected') AS rejected_cnt
 		FROM acceptance_records a
@@ -178,11 +179,12 @@ func (s *Store) ListLatestAcceptanceBriefsByIteration(ctx context.Context, itera
 	out := make(map[string]BoardTaskAcceptanceBrief)
 	for rows.Next() {
 		var b BoardTaskAcceptanceBrief
-		var status string
-		if err := rows.Scan(&b.TaskID, &status, &b.Reason, &b.TriggersJSON, &b.ChangedFilesJSON, &b.RejectedCount); err != nil {
+		var status, source, outcome string
+		if err := rows.Scan(&b.TaskID, &status, &b.Reason, &b.TriggersJSON, &b.ChangedFilesJSON, &source, &outcome, &b.RejectedCount); err != nil {
 			return nil, fmt.Errorf("scan acceptance brief: %w", err)
 		}
 		b.Status = AcceptanceStatus(status)
+		b.AcceptedAnyway = AcceptanceRecord{Status: b.Status, DecisionSource: source, VerificationOutcome: VerificationOutcome(outcome)}.AcceptedAnyway()
 		out[b.TaskID] = b
 	}
 	return out, rows.Err()

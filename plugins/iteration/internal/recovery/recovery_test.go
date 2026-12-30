@@ -287,7 +287,6 @@ func TestTransientBackoffCapAndIsolation(t *testing.T) {
 		}
 	}
 
-	now = now.Add(time.Minute) // sooner than half a minute it would be the same trouble
 	// task-b loses nothing by it, and does not begin counting anew with an agent that has just had its tries: it waits for it too.
 	rb, err := mgr.HandleFailure(ctx, HandleFailureRequest{
 		IterationID: "iter-1", TaskID: "task-b", AttemptNo: 1, AgentID: "agent-1",
@@ -296,7 +295,7 @@ func TestTransientBackoffCapAndIsolation(t *testing.T) {
 	if err != nil || rb.Action != "waiting_all_candidates_unavailable" || rb.TaskStatus != domain.TaskQueued {
 		t.Fatalf("task-b should be isolated from task-a exhaustion: err=%v res=%+v", err, rb)
 	}
-	// Two jobs in a row have failed with agent-1, so it rests for an hour, and both wait for that.
+	// agent-1 has had its tries, so it rests for an hour, and both wait for that.
 	now = now.Add(35 * time.Second)
 	if early, err := mgr.TickRecovery(ctx, "iter-1", nil); err != nil || len(early.RetriedTasks) != 0 {
 		t.Fatalf("tick while the agent rests: %+v %v", early, err)
@@ -309,7 +308,7 @@ func TestTransientBackoffCapAndIsolation(t *testing.T) {
 	if len(tick.ResumedTasks)+len(tick.RetriedTasks) != 1 || len(tick.StillWaiting) != 1 {
 		t.Fatalf("one of them finds out whether the agent is back, the other waits for that; got %+v", tick)
 	}
-	if err := mgr.RecordAgentSuccess(ctx, "agent-1"); err != nil {
+	if err := mgr.RecordAgentSuccess(ctx, "iter-1", "agent-1"); err != nil {
 		t.Fatal(err)
 	}
 	if after, err := mgr.TickRecovery(ctx, "iter-1", nil); err != nil || !slices.Equal(append(after.ResumedTasks, after.RetriedTasks...), tick.StillWaiting) {
@@ -472,7 +471,7 @@ func TestQuotaFailoverPreservesSiteAndHandsOffToNextCandidate(t *testing.T) {
 	}
 
 	// Verify agent-primary was persisted as quota_exhausted
-	h, err := st.GetAgentHealth(ctx, "agent-primary")
+	h, err := st.GetAgentHealth(ctx, store.AgentIn("iter-3", "agent-primary"))
 	if err != nil || h.Status != string(roles.AgentQuotaExhausted) {
 		t.Fatalf("expected agent-primary quota_exhausted, got err=%v h=%+v", err, h)
 	}
@@ -503,19 +502,11 @@ func TestAllCandidatesUnavailableWaitLowFrequencyAndResumeOnceAfterRestart(t *te
 	}}
 	tr := &fakeTriggers{}
 	disp := &fakeDispatcher{}
-	policy := Policy{
-		RecoveryCheckIntervals: []time.Duration{
-			5 * time.Minute,
-			15 * time.Minute,
-			30 * time.Minute,
-		},
-	}
 	mgr := NewManager(Dependencies{
 		Store:      st,
 		Health:     probe,
 		Triggers:   tr,
 		Dispatcher: disp,
-		Policy:     policy,
 		Now:        func() time.Time { return now },
 	})
 
@@ -572,7 +563,6 @@ func TestAllCandidatesUnavailableWaitLowFrequencyAndResumeOnceAfterRestart(t *te
 		Health:     probe,
 		Triggers:   tr,
 		Dispatcher: disp,
-		Policy:     policy,
 		Now:        func() time.Time { return now },
 	})
 
@@ -609,7 +599,6 @@ func TestCanaryRecoveryWithoutHealthProbePreventsStampede(t *testing.T) {
 		Store:      st,
 		Health:     nil, // no read-only gateway probe -> single-task canary mode
 		Dispatcher: disp,
-		Policy:     Policy{RecoveryCheckIntervals: []time.Duration{5 * time.Minute, 15 * time.Minute}},
 		Now:        func() time.Time { return now },
 	})
 
@@ -625,7 +614,7 @@ func TestCanaryRecoveryWithoutHealthProbePreventsStampede(t *testing.T) {
 	}
 
 	// After cooldown expires, only ONE canary task is dispatched to avoid stampede
-	now = now.Add(6 * time.Minute)
+	now = now.Add(61 * time.Minute)
 	tick1, err := mgr.TickRecovery(ctx, "iter-5", nil)
 	if err != nil {
 		t.Fatalf("canary tick 1: %v", err)
@@ -635,7 +624,7 @@ func TestCanaryRecoveryWithoutHealthProbePreventsStampede(t *testing.T) {
 	}
 
 	// Once canary succeeds, RecordAgentSuccess unlocks agent-only and the second task resumes on next tick
-	if err := mgr.RecordAgentSuccess(ctx, "agent-only"); err != nil {
+	if err := mgr.RecordAgentSuccess(ctx, "iter-5", "agent-only"); err != nil {
 		t.Fatalf("record success: %v", err)
 	}
 	tick2, err := mgr.TickRecovery(ctx, "iter-5", nil)
@@ -670,7 +659,6 @@ func TestFailoverProactivelySkipsOfflineAndLowQuotaCandidatesViaProbe(t *testing
 		Store:      st,
 		Health:     probe,
 		Dispatcher: disp,
-		Policy:     Policy{RecoveryCheckIntervals: []time.Duration{5 * time.Minute, 15 * time.Minute}},
 		Now:        func() time.Time { return now },
 	})
 

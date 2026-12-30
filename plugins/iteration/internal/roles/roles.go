@@ -125,9 +125,6 @@ type AgentAvailability struct {
 	Trial bool
 	// Holder is that job, "iteration/task", while it is at it. For any other the agent is out.
 	Holder string
-	// Early, with Trial and a Status that says it is out: it still rests, but since then it may be tried when nobody else
-	// can work (SelectOrTry).
-	Early int64
 }
 
 // SkippedCandidate records why a higher-priority candidate was passed over.
@@ -192,30 +189,4 @@ func SelectCandidate(
 		skipped = append(skipped, SkippedCandidate{AgentID: c.AgentID, Reason: reason})
 	}
 	return SelectionResult{Skipped: skipped}, ErrNoAvailableCandidate
-}
-
-// SelectOrTry is SelectCandidate for work that has to be done by somebody: with every candidate resting, the one that may
-// be tried first is taken, before its rest is over.
-func SelectOrTry(
-	candidates []domain.RoleCandidate,
-	states map[string]AgentAvailability,
-	approvedAgents map[string]struct{},
-) (SelectionResult, error) {
-	res, err := SelectCandidate(candidates, states, approvedAgents)
-	if err == nil {
-		return res, nil
-	}
-	var first domain.RoleCandidate
-	for _, c := range candidates {
-		if reason, _ := Able(c, states, approvedAgents); reason == "unapproved" || states[c.AgentID].Early == 0 {
-			continue
-		}
-		if first.AgentID == "" || states[c.AgentID].Early < states[first.AgentID].Early {
-			first = c
-		}
-	}
-	if first.AgentID == "" {
-		return res, err
-	}
-	return SelectionResult{Candidate: first, Skipped: res.Skipped}, nil
 }

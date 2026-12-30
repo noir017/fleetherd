@@ -632,7 +632,7 @@ func (m *Manager) beginHumanAccept(ctx context.Context, req *HumanAcceptRequest)
 	if req.Reason == "" {
 		return h, fmt.Errorf("%w: reason is required to override verification and accept anyway", ErrReasonRequired)
 	}
-	if task.CurrentAttempt <= 0 {
+	if task.CurrentAttempt <= 0 || task.WaitReason == "directory_changed" { // what there is of it is in the directory before
 		return h, fmt.Errorf("%w: task %s has no completed attempt to accept", ErrTaskNotReadyForAccept, task.ID)
 	}
 	if run, rErr := m.store.GetLatestVerificationRun(ctx, req.IterationID, req.TaskID); rErr == nil {

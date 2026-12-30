@@ -15,8 +15,6 @@ const (
 	// ExposedSubmitResultToolName is the full MCP tool name exposed to agents (<pluginId>_<toolName>).
 	ExposedSubmitResultToolName = "iteration_submit_result"
 
-	// DefaultMaxReminders caps how many follow-up nudges are sent when a turn finishes without calling submit_result.
-	DefaultMaxReminders = 2
 	// DefaultMaxPromptRunes caps the assembled task brief length (in UTF-8 runes).
 	DefaultMaxPromptRunes = 16_000
 	// MinPromptRunes prevents unworkably tiny prompt limits from stripping the submission contract.
@@ -78,7 +76,6 @@ type StartAttemptRequest struct {
 	Platform       string `json:"platform,omitempty"`
 	Channel        string `json:"channel,omitempty"`
 	OperationID    string `json:"operationId,omitempty"`
-	MaxReminders   *int   `json:"maxReminders,omitempty"`
 	MaxPromptRunes int    `json:"maxPromptRunes,omitempty"`
 	Actor          string `json:"actor,omitempty"`
 	// ReuseTopicID prefers continuing an existing worker topic (I30 rework); falls back to a new topic if unusable.

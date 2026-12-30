@@ -149,6 +149,12 @@ type AcceptanceRecord struct {
 	UpdatedAt            int64               `json:"updatedAt"`
 }
 
+// AcceptedAnyway: a person took the result although no verification had passed it.
+func (r AcceptanceRecord) AcceptedAnyway() bool {
+	return r.Status == AcceptanceStatusAccepted && r.DecisionSource == "human_override_accept" &&
+		r.VerificationOutcome != VerificationPassed && r.VerificationOutcome != VerificationWaived
+}
+
 func cleanStringList(items []string) []string {
 	if len(items) == 0 {
 		return nil

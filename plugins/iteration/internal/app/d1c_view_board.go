@@ -143,6 +143,7 @@ type boardTaskCard struct {
 	ActiveTopicID       string                           `json:"activeTopicId,omitempty"`
 	ReworkCount         int                              `json:"reworkCount,omitempty"`
 	VerificationOutcome string                           `json:"verificationOutcome,omitempty"`
+	AcceptedAnyway      bool                             `json:"acceptedAnyway,omitempty"`
 	ChangedFileCount    int                              `json:"changedFileCount,omitempty"`
 	UpdatedAt           int64                            `json:"updatedAt"`
 }
@@ -202,6 +203,7 @@ type acceptanceView struct {
 	Status         string                           `json:"status"`
 	PolicyMode     string                           `json:"policyMode,omitempty"`
 	DecisionSource string                           `json:"decisionSource,omitempty"`
+	AcceptedAnyway bool                             `json:"acceptedAnyway,omitempty"`
 	DecidedBy      string                           `json:"decidedBy,omitempty"`
 	Reason         string                           `json:"reason,omitempty"`
 	Triggers       []acceptance.ConfirmationTrigger `json:"triggers,omitempty"`
@@ -492,12 +494,8 @@ func (a *App) computeBoardLimits(
 			}
 		}
 		if len(workerIDs) > 0 {
-			healthList, hErr := st.ListAgentHealth(ctx)
+			healthByID, hErr := st.AgentHealthIn(ctx, summary.ID, nowMs)
 			if hErr == nil {
-				healthByID := make(map[string]store.AgentHealthRecord, len(healthList))
-				for _, h := range healthList {
-					healthByID[h.AgentID] = h
-				}
 				var quotaAgents []string
 				var unavailableAgents []string
 				var earliestQuotaResume int64
@@ -696,6 +694,7 @@ func (a *App) handleViewIterationBoard(ctx context.Context, req *gatewayplugin.V
 			ActiveAgentID:       att.AgentID,
 			ActiveTopicID:       att.TopicID,
 			ReworkCount:         ver.RejectedCount + acc.RejectedCount,
+			AcceptedAnyway:      acc.AcceptedAnyway,
 			VerificationOutcome: string(ver.Outcome),
 			ChangedFileCount:    changedCount,
 			UpdatedAt:           t.UpdatedAt,
@@ -902,6 +901,7 @@ func (a *App) handleViewTaskDetail(ctx context.Context, req *gatewayplugin.ViewC
 			Status:         string(ar.Status),
 			PolicyMode:     string(ar.PolicyMode),
 			DecisionSource: ar.DecisionSource,
+			AcceptedAnyway: ar.AcceptedAnyway(),
 			DecidedBy:      ar.DecidedBy,
 			Reason:         ar.Reason,
 			Triggers:       trigs,
@@ -1031,7 +1031,7 @@ func (a *App) handleViewTaskDetail(ctx context.Context, req *gatewayplugin.ViewC
 		"humanConfirmMarked":  ovr.HumanDecision == store.TaskAcceptHumanRequire,
 		"humanConfirmReason":  ovr.HumanReason,
 		"canAccept":           canAccept,
-		"canAcceptAnyway":     it.Status != domain.IterationTerminated && (task.Status == domain.TaskBlocked || task.Status == domain.TaskFailed) && task.CurrentAttempt > 0,
+		"canAcceptAnyway":     it.Status != domain.IterationTerminated && (task.Status == domain.TaskBlocked || task.Status == domain.TaskFailed) && task.CurrentAttempt > 0 && task.WaitReason != movedAway,
 		"canReject":           canReject,
 		"canMarkHumanConfirm": canMark,
 		"canReorder":          canReorder,

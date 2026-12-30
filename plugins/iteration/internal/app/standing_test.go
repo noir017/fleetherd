@@ -745,13 +745,13 @@ func (l *life) answers(t domain.Task, rows []store.PendingDecisionRow) string {
 	if rec, err := st.GetTaskRecovery(ctx, "it", t.ID); err == nil && rec.State.Waits() && rec.NextRetryAt > l.now.UnixMilli() {
 		return "due at a time"
 	}
-	health, _ := st.ListAgentHealth(ctx)
-	for _, h := range health {
+	health, _ := st.AgentHealthIn(ctx, "it", l.now.UnixMilli())
+	for id, h := range health {
 		role := "w"
 		if t.Status == domain.TaskVerifying {
 			role = "r"
 		}
-		if strings.HasPrefix(h.AgentID, role) && h.Status != "available" && (h.CooldownUntil > l.now.UnixMilli() || h.ProbeInFlightTaskID != "") {
+		if strings.HasPrefix(id, role) && (h.CooldownUntil > l.now.UnixMilli() || h.ProbeInFlightTaskID != "") {
 			return "an agent rests"
 		}
 	}
@@ -773,7 +773,7 @@ func (l *life) answers(t domain.Task, rows []store.PendingDecisionRow) string {
 	return ""
 }
 
-// before returns a task that is still to be done before this one, through those that were dropped.
+// before returns a task that is still to be done before this one, or that was skipped and holds it up.
 func (l *life) before(taskID string) string {
 	ctx, st := context.Background(), l.store()
 	edges, _ := st.ListEdges(ctx, "it")
@@ -785,13 +785,8 @@ func (l *life) before(taskID string) string {
 		if err != nil {
 			l.t.Fatal(err)
 		}
-		if !over(d) {
+		if d.Status != domain.TaskAccepted || d.NeedsRecheck {
 			return d.ID
-		}
-		if d.Status != domain.TaskAccepted {
-			if id := l.before(d.ID); id != "" {
-				return id
-			}
 		}
 	}
 	return ""
@@ -838,7 +833,7 @@ func (l *life) check() {
 			}
 			if since, ok := silent[t.ID]; !ok {
 				silent[t.ID] = l.now
-			} else if l.now.Sub(since) > 2*standingPatience+30*time.Second {
+			} else if l.now.Sub(since) > standingPatience+30*time.Second {
 				l.fail("%s is %s(%s) and has waited for nobody since %s", t.ID, t.Status, t.WaitReason, since.Format("15:04:05"))
 			}
 		}

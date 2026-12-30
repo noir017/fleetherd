@@ -258,14 +258,14 @@ func TestTheMainAgentWaitsAlongWithTheWorkers(t *testing.T) {
 			env := newTestEnv(t, true)
 			care := recovery.NewManager(recovery.Dependencies{Store: env.st, Now: func() time.Time { return env.now }})
 			env.mgr.agents = func() AgentCare { return care }
-			env.mgr.availability = AvailabilityFunc(func(ctx context.Context, _ string) (map[string]roles.AgentAvailability, error) {
-				return care.AgentStates(ctx)
+			env.mgr.availability = AvailabilityFunc(func(ctx context.Context, iterationID string) (map[string]roles.AgentAvailability, error) {
+				return care.AgentStates(ctx, iterationID)
 			})
 			crash := recovery.FailureSignal{ErrorMessage: "process exited with code 1"}
 			env.seedTaskWithAttempt(t, "T1")
 			if workersOut {
 				for _, id := range []string{"worker-a", "worker-b"} {
-					if _, _, err := care.NoteAgentFailed(ctx, recovery.AgentFailure{AgentID: id, Job: "iter-1/T1", Signal: crash}); err != nil {
+					if _, err := care.NoteAgentFailed(ctx, recovery.AgentFailure{AgentID: id, Job: "iter-1/T1", Signal: crash}); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -307,14 +307,14 @@ func TestTheMainAgentWaitsAlongWithTheWorkers(t *testing.T) {
 				env.now = env.now.Add(time.Minute)
 			}
 			if len(env.topics.sendCalls) != turns {
-				h, _ := env.st.GetAgentHealth(ctx, "manager-1")
+				h, _ := env.st.GetAgentHealth(ctx, store.AgentIn("iter-1", "manager-1"))
 				t.Fatalf("it was not asked again within the hour: %d turns, %d asked, %+v, now %d", turns, len(env.topics.sendCalls), h, env.now.UnixMilli())
 			}
 			if _, err := env.mgr.HandleSubmitIntervention(ctx, json.RawMessage(`{"action":"change_approach","summary":"again","approach":"another way"}`),
 				gatewayplugin.SessionActionContext{Conversation: res.TopicID, Agent: "manager-1"}); err != nil {
 				t.Fatal(err)
 			}
-			if h, _ := env.st.GetAgentHealth(ctx, "manager-1"); h.Status != "available" || h.FailedJob != "" {
+			if h, _ := env.st.GetAgentHealth(ctx, store.AgentIn("iter-1", "manager-1")); h.Status != "available" || h.FailedJob != "" {
 				t.Fatalf("it has decided, and still counts as out: %+v", h)
 			}
 		})
@@ -327,13 +327,13 @@ type fakeCare struct {
 }
 
 func (c *fakeCare) Trial(context.Context, string, string, string) (bool, error) { return true, nil }
-func (c *fakeCare) NoteAgentFailed(_ context.Context, f recovery.AgentFailure) (bool, bool, error) {
+func (c *fakeCare) NoteAgentFailed(_ context.Context, f recovery.AgentFailure) (bool, error) {
 	if f.Ended <= c.last {
-		return false, true, nil
+		return false, nil
 	}
 	c.last = f.Ended
 	c.failed(f)
-	return true, true, nil
+	return true, nil
 }
-func (c *fakeCare) RecordAgentSuccess(context.Context, string) error  { return nil }
-func (c *fakeCare) NobodyWorks(context.Context, string) (bool, error) { return false, nil }
+func (c *fakeCare) RecordAgentSuccess(context.Context, string, string) error { return nil }
+func (c *fakeCare) NobodyWorks(context.Context, string) (bool, error)        { return false, nil }

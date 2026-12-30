@@ -28,7 +28,7 @@ interface AttemptSessionView {
   readonly topicKey: string;
   readonly agentId: string;
   readonly state: string;
-  readonly reminderCount: number;
+  readonly outcomeReason?: string;
   readonly receiptId?: string;
   readonly receiptSummary?: string;
 }
@@ -392,25 +392,15 @@ describe('Iteration plugin end-to-end integration (T1)', () => {
     expect(h.platform().confirmationCards(cardsAfterStartup)).toHaveLength(0);
   });
 
-  it('exercises no_submit reminder, out-of-scope refusal, error, quota_exhausted, and crash scripted modes', async () => {
+  it('exercises no_submit, out-of-scope refusal, error, quota_exhausted, and crash scripted modes', async () => {
     const h = await bootHarness({
       agents: ['worker-a', 'worker-b'],
       initialScenario: {
         rules: [
           {
-            id: 'remind-turn-1',
-            promptIncludes: 'Task: T-REMIND',
-            turn: 1,
-            action: { type: 'no_submit', text: 'Forgot to submit on turn 1' },
-          },
-          {
-            id: 'remind-turn-2',
-            turn: 2,
-            action: {
-              type: 'submit_result',
-              status: 'succeeded',
-              summary: 'Submitted after reminder on turn 2',
-            },
+            id: 'forgets',
+            promptIncludes: 'Task: T-FORGETS',
+            action: { type: 'no_submit', text: 'Forgot to submit' },
           },
           {
             id: 'err-mode',
@@ -436,7 +426,7 @@ describe('Iteration plugin end-to-end integration (T1)', () => {
       iterationId,
       title: 'Scripted failure & refusal modes',
       tasks: [
-        { id: 'T-REMIND', title: 'Missing receipt then submit' },
+        { id: 'T-FORGETS', title: 'Missing receipt' },
         { id: 'T-DENIED', title: 'Out-of-scope agent refusal' },
         { id: 'T-ERR', title: 'Agent returns RPC error' },
         { id: 'T-QUOTA', title: 'Agent reports quota exhausted' },
@@ -453,29 +443,28 @@ describe('Iteration plugin end-to-end integration (T1)', () => {
     });
     const cardsAfterStartup = h.platform().cards.length;
 
-    // 1. no_submit on turn 1 -> automatic reminder -> submit_result on turn 2 (0 confirmation cards).
-    const startRemind = await h.callIteration<StartAttemptView>('iteration.execution.start', {
+    // 1. no_submit -> the attempt has failed, and the agent is not asked for it (0 confirmation cards).
+    const startForgets = await h.callIteration<StartAttemptView>('iteration.execution.start', {
       iterationId,
-      taskId: 'T-REMIND',
+      taskId: 'T-FORGETS',
       agentId: 'worker-a',
       cwd: h.workDir,
       grantId: grant.grantId,
       scopeId: iterationId,
       purpose: 'work',
     });
-    const remindDone = await waitFor(
+    const forgot = await waitFor(
       async () => {
         const s = await h.callIteration<AttemptSessionView>('iteration.execution.get', {
           iterationId,
-          taskId: 'T-REMIND',
-          attemptNo: startRemind.session.attemptNo,
+          taskId: 'T-FORGETS',
+          attemptNo: startForgets.session.attemptNo,
         });
-        return s.state === 'succeeded' ? s : false;
+        return s.state === 'failed' ? s : false;
       },
-      { timeoutMs: 20_000, intervalMs: 100, label: 'T-REMIND succeeded after reminder' }
+      { timeoutMs: 20_000, intervalMs: 100, label: 'T-FORGETS failed' }
     );
-    expect(remindDone.reminderCount).toBe(1);
-    expect(remindDone.receiptSummary).toBe('Submitted after reminder on turn 2');
+    expect(forgot.outcomeReason).toBe('missing_receipt_exhausted');
     expect(h.platform().confirmationCards(cardsAfterStartup)).toHaveLength(0);
 
     // 2. Out-of-scope agent (worker-b) is NOT auto-approved: gateway posts a ptp: card; human cancels -> refused.

@@ -138,7 +138,6 @@ func (d *executionDispatcher) work(ctx context.Context, req recovery.DispatchReq
 		Platform:       grant.Platform,
 		Channel:        grant.Channel,
 		ExtraBrief:     brief,
-		MaxReminders:   cfg.MaxReminders,
 		MaxPromptRunes: cfg.MaxPromptRunes,
 		OperationID:    req.OperationID,
 		Actor:          "recovery",

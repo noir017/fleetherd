@@ -382,8 +382,8 @@ func (s *Store) ListActiveAttemptSessionsByIteration(ctx context.Context, iterat
 		SELECT iteration_id, task_id, attempt_no, topic_key, topic_id, agent_id, model, thinking,
 			host, cwd, worktree_rel_path, grant_id, scope_id, purpose, parent_topic_id,
 			open_operation_id, send_operation_id, state, control_status, outcome_reason,
-			agent_session_id, last_turn_id, last_turn_seq, reminder_count, max_reminders,
-			last_reminded_turn_id, prompt_truncated, prompt_runes, receipt_id,
+			agent_session_id, last_turn_id, last_turn_seq,
+			prompt_truncated, prompt_runes, receipt_id,
 			receipt_fingerprint, receipt_turn, receipt_summary, receipt_artifacts_json,
 			receipt_at, created_at, updated_at, finished_at
 		FROM attempt_sessions
