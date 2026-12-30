@@ -142,17 +142,11 @@ function listenWithOwnerOnlyPermissions(server: net.Server, socketPath: string):
   return new Promise<void>((resolve, reject) => {
     const pipe = isNamedPipe(socketPath);
     if (!pipe) safeUnlink(socketPath);
-    const prevUmask = pipe ? undefined : process.umask(0o077);
-    const restoreUmask = (): void => {
-      if (prevUmask !== undefined) process.umask(prevUmask);
-    };
     const onError = (err: Error): void => {
-      restoreUmask();
       server.off('listening', onListening);
       reject(err);
     };
     const onListening = (): void => {
-      restoreUmask();
       server.off('error', onError);
       if (!pipe) {
         try {
@@ -167,13 +161,17 @@ function listenWithOwnerOnlyPermissions(server: net.Server, socketPath: string):
     };
     server.once('error', onError);
     server.once('listening', onListening);
+    // Security invariants 2 & 12: listen() binds synchronously under umask 0o077, then restores
+    // umask immediately so concurrent listens or other writes never inherit 0o077.
+    const prevUmask = pipe ? undefined : process.umask(0o077);
     try {
       server.listen(socketPath);
     } catch (err) {
-      restoreUmask();
       server.off('error', onError);
       server.off('listening', onListening);
       reject(err instanceof Error ? err : new Error(String(err)));
+    } finally {
+      if (prevUmask !== undefined) process.umask(prevUmask);
     }
   });
 }
