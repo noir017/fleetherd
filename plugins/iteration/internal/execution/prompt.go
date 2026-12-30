@@ -201,6 +201,18 @@ func BuildTaskBrief(in BriefInput) BuiltPrompt {
 	}
 }
 
+// WithNotSurplus adds to what a worker is told on rework that it does not delete what is not its own.
+func WithNotSurplus(extraBrief, baseCommit string) string {
+	if strings.TrimSpace(extraBrief) == "" {
+		return extraBrief
+	}
+	since := ""
+	if base := strings.TrimSpace(baseCommit); base != "" {
+		since = fmt.Sprintf(" (this task began from commit %s; `git ls-tree -r --name-only %s` lists what was there)", base, base)
+	}
+	return strings.TrimSpace(extraBrief) + "\n\nFiles that were there before this task began" + since + ", and results of other tasks that were accepted, are not surplus output of this task. Do not delete or undo them, even if a finding above asks for it, unless the task requirements themselves say that they are to be deleted."
+}
+
 func truncateRunes(s string, maxRunes int) string {
 	if maxRunes <= 0 {
 		return ""
