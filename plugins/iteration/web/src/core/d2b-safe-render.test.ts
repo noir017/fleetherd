@@ -6,7 +6,7 @@ import {
   parseDiffLines,
   parseInlineMarkdown,
   parseMarkdownBlocks,
-} from '../tabs/outcomes/safe-render.js';
+} from './safe-render.js';
 
 test('d2b safe-render allows only http and https URLs', () => {
   assert.equal(isSafeHttpUrl('https://example.com/report'), true);

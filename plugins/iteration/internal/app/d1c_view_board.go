@@ -146,6 +146,81 @@ type boardTaskCard struct {
 	AcceptedAnyway      bool                             `json:"acceptedAnyway,omitempty"`
 	ChangedFileCount    int                              `json:"changedFileCount,omitempty"`
 	UpdatedAt           int64                            `json:"updatedAt"`
+	// Facts for the row, each from its own record: the run, what the plugin received, the check, the merge.
+	LastRun       *boardRunBrief `json:"lastRun,omitempty"`
+	HeadCommit    string         `json:"headCommit,omitempty"`
+	VerifyTopicID string         `json:"verifyTopicId,omitempty"`
+	VerifyAgentID string         `json:"verifyAgentId,omitempty"`
+	VerifySummary string         `json:"verifySummary,omitempty"`
+	AcceptStatus  string         `json:"acceptStatus,omitempty"`
+	LandingStatus string         `json:"landingStatus,omitempty"`
+	DependsOn     []string       `json:"dependsOn,omitempty"` // prerequisites not accepted yet
+}
+
+// boardRunBrief is the latest work attempt of a task. Delivered is true only when the plugin received the
+// worker's result; Summary is what the worker submitted, never what it said in its conversation.
+type boardRunBrief struct {
+	AttemptNo     int    `json:"attemptNo"`
+	AgentID       string `json:"agentId,omitempty"`
+	TopicID       string `json:"topicId,omitempty"`
+	State         string `json:"state"`
+	OutcomeReason string `json:"outcomeReason,omitempty"`
+	Failure       string `json:"failure,omitempty"`
+	Delivered     bool   `json:"delivered"`
+	Summary       string `json:"summary,omitempty"`
+	FinishedAt    int64  `json:"finishedAt,omitempty"`
+}
+
+const boardTextLimit = 280
+
+func clipBoardText(s string) string {
+	s = strings.TrimSpace(s)
+	r := []rune(s)
+	if len(r) <= boardTextLimit {
+		return s
+	}
+	return string(r[:boardTextLimit-1]) + "…"
+}
+
+func boardRunOf(att store.BoardTaskAttemptBrief) *boardRunBrief {
+	if att.AttemptNo == 0 {
+		return nil
+	}
+	summary := att.ReceiptSummary
+	if summary == "" && att.ReceiptAt > 0 {
+		summary = att.AttemptSummary
+	}
+	failure := att.TurnFailureReason
+	if failure == "" {
+		failure = att.ErrorMessage
+	}
+	return &boardRunBrief{
+		AttemptNo:     att.AttemptNo,
+		AgentID:       att.AgentID,
+		TopicID:       att.TopicID,
+		State:         att.State,
+		OutcomeReason: att.OutcomeReason,
+		Failure:       clipBoardText(failure),
+		Delivered:     att.ReceiptAt > 0,
+		Summary:       clipBoardText(summary),
+		FinishedAt:    att.FinishedAt,
+	}
+}
+
+func unmetPrerequisites(edges []domain.TaskEdge, tasks []domain.Task) map[string][]string {
+	byID := make(map[string]domain.Task, len(tasks))
+	for _, t := range tasks {
+		byID[t.ID] = t
+	}
+	out := make(map[string][]string)
+	for _, e := range edges {
+		dep, ok := byID[e.DependsOnTaskID]
+		if ok && dep.Status == domain.TaskAccepted && !dep.NeedsRecheck {
+			continue
+		}
+		out[e.TaskID] = append(out[e.TaskID], e.DependsOnTaskID)
+	}
+	return out
 }
 
 type boardColumnView struct {
@@ -633,10 +708,15 @@ func (a *App) handleViewIterationBoard(ctx context.Context, req *gatewayplugin.V
 	if err != nil {
 		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, "failed to load task overrides", nil)
 	}
-	gitFiles, err := st.ListLatestGitChangedFilesByIteration(ctx, in.IterationID)
+	gitBriefs, err := st.ListLatestGitBriefsByIteration(ctx, in.IterationID)
 	if err != nil {
 		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, "failed to load git changed files", nil)
 	}
+	edges, err := st.ListEdges(ctx, in.IterationID)
+	if err != nil {
+		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, "failed to load dependencies", nil)
+	}
+	unmet := unmetPrerequisites(edges, tasks)
 
 	var lifeStatus *lifecycle.LifecycleStatus
 	if lifeMgr, lErr := a.LifecycleManager(); lErr == nil {
@@ -661,7 +741,12 @@ func (a *App) handleViewIterationBoard(ctx context.Context, req *gatewayplugin.V
 		canAccept, canReject, canMark, canReorder, canSkip, canReopen := computeTaskCapabilities(summary.Status, t)
 		wKind, wSummary, wTriggers := computeWaitingInfo(t, acc, ovr, waits)
 
-		changedCount := len(parseStringArrayJSON(gitFiles[t.ID]))
+		git := gitBriefs[t.ID]
+		changedCount := len(parseStringArrayJSON(git.ChangedFilesJSON))
+		headCommit := ""
+		if git.HeadCommit != "" && git.HeadCommit != git.BaseCommit {
+			headCommit = git.HeadCommit
+		}
 		if changedCount == 0 {
 			changedCount = len(parseStringArrayJSON(acc.ChangedFilesJSON))
 		}
@@ -698,6 +783,14 @@ func (a *App) handleViewIterationBoard(ctx context.Context, req *gatewayplugin.V
 			VerificationOutcome: string(ver.Outcome),
 			ChangedFileCount:    changedCount,
 			UpdatedAt:           t.UpdatedAt,
+			LastRun:             boardRunOf(att),
+			HeadCommit:          headCommit,
+			VerifyTopicID:       ver.TopicID,
+			VerifyAgentID:       ver.AgentID,
+			VerifySummary:       clipBoardText(ver.VerdictSummary),
+			AcceptStatus:        string(acc.Status),
+			LandingStatus:       acc.LandingStatus,
+			DependsOn:           unmet[t.ID],
 		}
 		colTasks[col] = append(colTasks[col], card)
 	}

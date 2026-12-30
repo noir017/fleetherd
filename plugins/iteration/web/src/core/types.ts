@@ -1,3 +1,5 @@
+import type { BoardResponse } from './board-state.js';
+import type { PendingDecisionItem } from './d2c-state.js';
 import type { HeldWork } from './landing-hold.js';
 import type { FleetherdUI, UiActionItem, WebviewClient } from 'fleetherd-webview-sdk';
 
@@ -19,6 +21,13 @@ export interface IterationUsageSummary {
   readonly workerDailyLimit: number;
 }
 
+export interface CurrentTask {
+  readonly id: string;
+  readonly title: string;
+  readonly status: string;
+  readonly agentId?: string;
+}
+
 export interface IterationSummary {
   readonly id: string;
   readonly title: string;
@@ -36,6 +45,8 @@ export interface IterationSummary {
   /** Done, but on a branch of its own: the target branch does not have it yet. */
   readonly landingHold?: HeldWork;
   readonly todayUsage: IterationUsageSummary;
+  /** The first tasks being done or checked, with the agent at each. */
+  readonly current?: readonly CurrentTask[];
   readonly createdAt: number;
   readonly updatedAt: number;
 }
@@ -139,6 +150,25 @@ export interface PageDef {
 export interface TabContext extends PageContext {
   readonly iterationId: string;
   readonly header: IterationSummary;
+  /** The detail page's board and to-dos, read once for the header and the task list. */
+  readonly store: DetailStore;
+  /** Switches the detail page to another of its tabs. */
+  openTab(tab: string, params?: Readonly<Record<string, string>>): void;
+  /** The end of the tab bar, for the tab's own search and buttons. */
+  readonly toolbar: HTMLElement;
+}
+
+export interface DetailStore {
+  get(): DetailData;
+  reload(): Promise<void>;
+  subscribe(listener: () => void): () => void;
+}
+
+export interface DetailData {
+  readonly board: BoardResponse | null;
+  readonly todos: readonly PendingDecisionItem[];
+  readonly loading: boolean;
+  readonly error: string | null;
 }
 
 export interface TabHandle {
