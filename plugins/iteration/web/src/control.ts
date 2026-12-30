@@ -3,27 +3,25 @@ import { failure, requestId, type Changed, type Summary } from './api.js';
 import type { Ctx } from './dom.js';
 import type { T } from './i18n.js';
 
-const CONTROLS = ['pause', 'resume', 'terminate'] as const;
-export type Control = (typeof CONTROLS)[number];
-export const CONTROL_ICON: Record<Control, string> = { pause: 'pause', resume: 'play', terminate: 'stop' };
+const SIDE_CONTROLS = ['pause', 'resume', 'terminate'] as const;
+const ICON: Record<(typeof SIDE_CONTROLS)[number], string> = { pause: 'pause', resume: 'play', terminate: 'stop' };
 
-/** What the plugin lets the person do to the whole iteration now. */
-export const controlsOf = (s: Summary): Control[] => CONTROLS.filter((c) => s.actions?.includes(c));
-
+/** Pause, resume or end, as the side bar item's menu offers them: what the plugin lets the person do now. */
 export function controlMenu(t: T, s: Summary): UiMenuEntry[] {
-  return controlsOf(s).map((c) => ({ id: c, label: t(c), title: t(`${c}Hint`), icon: CONTROL_ICON[c], ...(c === 'terminate' ? { danger: true } : {}) }));
+  return SIDE_CONTROLS.filter((c) => s.actions?.includes(c)).map((c) => ({ id: c, label: t(c), icon: ICON[c], ...(c === 'terminate' ? { danger: true } : {}) }));
 }
 
-/** Pause, resume or end an iteration. Ending asks first: nothing brings it back. */
-export async function control(ctx: Ctx, s: Summary, action: Control): Promise<Changed | undefined> {
+/** Run one of the iteration's own actions. Ending asks first: nothing brings it back. */
+export async function control(ctx: Ctx, s: Summary, action: string): Promise<Changed | undefined> {
   const { ui, t, api } = ctx;
-  if (action === 'terminate' && !(await ui.openConfirmDialog({ title: t('terminateTitle', { name: s.title || s.id }), body: t('terminateHint'), confirmLabel: t('terminate'), danger: true }))) {
+  if (action === 'terminate' && !(await ui.openConfirmDialog({ title: t('terminateTitle', { name: s.title || s.id }), body: t('terminateAsk'), confirmLabel: t('terminate'), danger: true }))) {
     return undefined;
   }
+  const method = action === 'pause_now' ? 'ui.iteration.pause' : `ui.iteration.${action}`;
   try {
-    return await api.call<Changed>(`ui.iteration.${action}`, { iteration: s.id, requestId: requestId() });
+    return await api.call<Changed>(method, { iteration: s.id, requestId: requestId(), ...(action === 'pause_now' ? { now: true } : {}) });
   } catch (err) {
-    ui.showToast(failure(err, t).message, { tone: 'err' });
+    ui.showToast(api.has(method) ? failure(err, t).message : t('notYet'), { tone: 'err' });
     return undefined;
   }
 }

@@ -13,8 +13,15 @@ extend({
     's.grant': '授权',
     's.host': '主机',
     's.root': '原仓库',
-    's.dir': '目录',
     's.branch': '目标分支',
+    's.workspace': '工作方式',
+    's.ws.worktree': '每件一个 git worktree',
+    's.ws.dir': '目录，一件接一件',
+    's.dir': '目录',
+    's.instructions': '给主 Agent 的话',
+    's.wake': '叫醒间隔',
+    's.wakeEvery': '每 {n} 分钟',
+    's.wakeNever': '只在启动和清单做完时',
     's.tag': '基线',
     's.state': '状态',
     's.gs.active': '有效',
@@ -24,11 +31,15 @@ extend({
     's.agents': 'agent',
     's.purposes': '用途',
     's.commands': '命令',
+    's.edit': '修改',
+    's.preview': '预览改动',
+    's.apply': '应用',
+    's.regrant': '补授权',
+    's.applied': '已应用',
+    's.issues': '先处理这些',
+    's.grantChange': '授权会变成',
+    's.readonly': '插件还不能在这里修改设置',
     's.none': '无',
-    's.instructions': '给主 Agent 的话',
-    's.wake': '叫醒间隔',
-    's.wakeEvery': '每 {n} 分钟',
-    's.wakeNever': '只在启动和清单做完时',
   },
   en: {
     's.roles': 'Roles',
@@ -37,8 +48,15 @@ extend({
     's.grant': 'Grant',
     's.host': 'Host',
     's.root': 'Repository',
-    's.dir': 'Folder',
     's.branch': 'Target branch',
+    's.workspace': 'Workspace',
+    's.ws.worktree': 'A git worktree per task',
+    's.ws.dir': 'A folder, one task after another',
+    's.dir': 'Folder',
+    's.instructions': 'Main agent instructions',
+    's.wake': 'Wake-up interval',
+    's.wakeEvery': 'every {n} min',
+    's.wakeNever': 'only at start and when the list is done',
     's.tag': 'Baseline',
     's.state': 'State',
     's.gs.active': 'active',
@@ -48,11 +66,15 @@ extend({
     's.agents': 'Agents',
     's.purposes': 'Purposes',
     's.commands': 'Commands',
+    's.edit': 'Edit',
+    's.preview': 'Preview changes',
+    's.apply': 'Apply',
+    's.regrant': 'Grant again',
+    's.applied': 'Applied',
+    's.issues': 'Fix these first',
+    's.grantChange': 'The grant becomes',
+    's.readonly': 'The plugin cannot change settings here yet',
     's.none': 'none',
-    's.instructions': 'Main agent instructions',
-    's.wake': 'Wake-up interval',
-    's.wakeEvery': 'every {n} min',
-    's.wakeNever': 'only at start and when the list is done',
   },
 });
 
@@ -93,11 +115,20 @@ interface Grant {
 }
 
 interface Settings {
+  readonly revision: number;
   readonly config: Config;
   readonly grant?: Grant;
 }
 
-/** The iteration's settings as it was made. Read only: settings are chosen once, on the new-iteration page. */
+interface SettingsPreview {
+  readonly previewId?: string;
+  readonly ok: boolean;
+  readonly issues?: readonly string[];
+  readonly grantChange?: { readonly after?: Grant };
+}
+
+type Patch = Partial<Record<OptionKey, string>> & { concurrency?: number; reworkLimit?: number };
+
 export function mount(env: TabEnv, host: HTMLElement): TabPart {
   const { ui, t, api } = env.ctx;
   const root = div('itp-settings');
@@ -105,68 +136,145 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
   let settings: Settings | undefined;
   let summary: Summary | undefined;
   let error = '';
+  let editing = false;
+  let patch: Patch = {};
+  let preview: SettingsPreview | undefined;
+  let busy = false;
 
+  const editable = (): boolean => api.has('ui.iteration.settings.preview') && api.has('ui.iteration.settings.apply') && !!settings;
   const cands = (c?: readonly Candidate[]): string => (c?.length ? c.map((x) => [x.agent, x.model, x.effort].filter(Boolean).join(' · ')).join(', ') : t('s.none'));
-  const info = (label: string, v: unknown) => ui.renderFieldRow({ label, control: ui.html`<span class="itp-val">${v}</span>`, inline: true });
-  const option = (k: OptionKey, v: string | undefined) => info(t(`o.${k}`), v && (OPTIONS[k] as readonly string[]).includes(v) ? t(`o.${k}.${v}`) : (v ?? '—'));
 
-  function managerBlock(m: Manager | undefined): unknown {
+  async function doPreview(p: Patch): Promise<void> {
+    if (!settings) return;
+    busy = true;
+    draw();
+    try {
+      preview = await api.call<SettingsPreview>('ui.iteration.settings.preview', { iteration: env.iteration, revision: settings.revision, patch: p });
+    } catch (err) {
+      ui.showToast(failure(err, t).message, { tone: 'err' });
+    }
+    busy = false;
+    draw();
+  }
+
+  async function doApply(): Promise<void> {
+    if (!preview?.previewId) return;
+    busy = true;
+    draw();
+    try {
+      const res = await api.call<{ iteration?: Summary }>('ui.iteration.settings.apply', { iteration: env.iteration, previewId: preview.previewId });
+      ui.showToast(t('s.applied'), { tone: 'ok' });
+      editing = false;
+      patch = {};
+      preview = undefined;
+      env.applied(res.iteration ? { iteration: res.iteration } : undefined);
+      await load();
+    } catch (err) {
+      ui.showToast(failure(err, t).message, { tone: 'err' });
+    }
+    busy = false;
+    draw();
+  }
+
+  function value(k: OptionKey): string {
+    return patch[k] ?? settings?.config[k] ?? (summary as unknown as Record<string, string> | undefined)?.[k] ?? '';
+  }
+
+  function optionRow(k: OptionKey): unknown {
+    const v = value(k);
+    const control = editing
+      ? ui.renderSelect({ value: v, options: OPTIONS[k].map((o) => ({ value: o, label: t(`o.${k}.${o}`) })), onChange: (nv) => { patch = { ...patch, [k]: nv }; preview = undefined; draw(); } })
+      : ui.html`<span>${v ? t(`o.${k}.${v}`) : '—'}</span>`;
+    return ui.renderFieldRow({ label: t(`o.${k}`), control, inline: true });
+  }
+
+  function numRow(k: 'concurrency' | 'reworkLimit', min: number, max: number): unknown {
+    const v = patch[k] ?? settings?.config[k] ?? (k === 'concurrency' ? summary?.concurrency : undefined);
+    const control = editing
+      ? ui.html`<input type="number" class="fh-input itp-num" min=${min} max=${max} .value=${String(v ?? '')} @input=${(ev: Event) => {
+          const n = Math.round(Number((ev.target as HTMLInputElement).value));
+          if (Number.isFinite(n)) patch = { ...patch, [k]: Math.min(max, Math.max(min, n)) };
+          preview = undefined;
+        }} @change=${() => draw()}>`
+      : ui.html`<span>${v ?? '—'}</span>`;
+    return ui.renderFieldRow({ label: t(`o.${k}`), control, inline: true });
+  }
+
+  const info = (label: string, v: unknown) => ui.renderFieldRow({ label, control: ui.html`<span class="itp-val">${v}</span>`, inline: true });
+
+  function managerRows(m: Manager | undefined): unknown {
     if (!m) return info(t('o.manager'), t('o.noManager'));
     return ui.html`${info(t('o.manager'), cands([m]))}
       ${info(t('s.wake'), m.wakeEveryMinutes ? t('s.wakeEvery', { n: m.wakeEveryMinutes }) : t('s.wakeNever'))}
       ${m.instructions ? ui.html`<div class="itp-sub">${t('s.instructions')}</div><div class="itp-pre-wrap">${m.instructions}</div>` : ui.nothing}`;
   }
 
-  function grantBlock(g: Grant | undefined): unknown {
+  function grantBlock(g: Grant | undefined, title: string): unknown {
     if (!g) return ui.nothing;
-    return ui.html`<section class="itp-sect"><h3 class="itp-group-title">${t('s.grant')}</h3>
+    return ui.html`<section class="itp-sect"><h3 class="itp-group-title">${title}</h3>
       ${g.state ? info(t('s.state'), t(`s.gs.${g.state}`)) : ui.nothing}
       ${g.roots?.length ? info(t('s.roots'), g.roots.join(', ')) : ui.nothing}
       ${g.agents?.length ? info(t('s.agents'), g.agents.join(', ')) : ui.nothing}
       ${g.purposes?.length ? info(t('s.purposes'), g.purposes.join(', ')) : ui.nothing}
       ${g.commands?.prepare?.length ? info(t('s.commands'), ui.html`${g.commands.prepare.map((c) => ui.html`<code class="itp-cmd">${c}</code>`)}`) : ui.nothing}
+      ${g.state && g.state !== 'active' && editable() ? ui.html`<div class="itp-acts"><button type="button" class="fh-btn fh-btn--primary" ?disabled=${busy} @click=${() => void doPreview({})}>${t('s.regrant')}</button></div>` : ui.nothing}
     </section>`;
   }
 
   function draw(): void {
-    const c = settings?.config ?? {};
+    const c = settings?.config;
     const s = summary;
-    const dir = (c.workspace ?? s?.workspace) === 'dir';
+    const workspace = c?.workspace ?? s?.workspace ?? 'worktree';
     ui.render(
       ui.html`${error ? ui.renderNotice({ tone: 'warn', message: error }) : ui.nothing}
+        ${!settings && api.missing.has('ui.iteration.settings.get') ? ui.renderNotice({ tone: 'info', message: t('s.readonly') }) : ui.nothing}
+        ${c ? ui.html`<section class="itp-sect"><h3 class="itp-group-title">${t('s.roles')}</h3>
+              ${info(t('o.workers'), cands(c.workers))}
+              ${info(t('o.reviewers'), cands(c.reviewers))}
+              ${managerRows(c.manager)}
+            </section>
+            <section class="itp-sect"><h3 class="itp-group-title">${t('o.schedules')}</h3>
+              ${c.schedules?.length
+                ? ui.html`<ul class="itp-scheds">${c.schedules.map((x) => ui.html`<li><code>${x.cron}</code><span class="itp-pre-wrap">${x.text}</span></li>`)}</ul>`
+                : ui.html`<div class="itp-muted">${t('s.none')}</div>`}
+            </section>` : ui.nothing}
+        <section class="itp-sect"><h3 class="itp-group-title">${t('s.run')}
+            ${editable() && !editing ? ui.html`<button type="button" class="fh-btn fh-btn--secondary itp-push" @click=${() => { editing = true; draw(); }}>${t('s.edit')}</button>` : ui.nothing}</h3>
+          ${numRow('concurrency', 1, 16)}
+          ${optionRow('verification')}
+          ${optionRow('acceptance')}
+          ${c ? numRow('reworkLimit', 0, 20) : ui.nothing}
+          ${c ? optionRow('planReview') : ui.nothing}
+          ${c ? optionRow('collab') : ui.nothing}
+          ${editing
+            ? ui.html`<div class="itp-acts">
+                <button type="button" class="fh-btn fh-btn--secondary" ?disabled=${busy || !Object.keys(patch).length} @click=${() => void doPreview(patch)}>${t('s.preview')}</button>
+                <button type="button" class="fh-btn fh-btn--ghost" @click=${() => { editing = false; patch = {}; preview = undefined; draw(); }}>${t('cancel')}</button>
+              </div>`
+            : ui.nothing}
+        </section>
+        ${preview
+          ? ui.html`<section class="itp-sect itp-preview">
+              ${preview.issues?.length ? ui.renderNotice({ tone: 'warn', title: t('s.issues'), message: ui.html`<ul class="itp-issues">${preview.issues.map((i) => ui.html`<li>${i}</li>`)}</ul>` }) : ui.nothing}
+              ${grantBlock(preview.grantChange?.after, t('s.grantChange'))}
+              ${preview.ok ? ui.html`<div class="itp-acts"><button type="button" class="fh-btn fh-btn--primary" ?disabled=${busy} @click=${() => void doApply()}>${t('s.apply')}</button></div>` : ui.nothing}
+            </section>`
+          : ui.nothing}
         <section class="itp-sect"><h3 class="itp-group-title">${t('s.place')}</h3>
-          ${info(t('o.workspace'), t(`o.workspace.${dir ? 'dir' : 'worktree'}`))}
-          ${info(t('s.host'), c.host ?? s?.host ?? '')}
-          ${info(dir ? t('s.dir') : t('s.root'), c.root ?? s?.root ?? '')}
-          ${dir ? ui.nothing : info(t('s.branch'), c.targetBranch ?? s?.targetBranch ?? '')}
+          ${info(t('s.host'), c?.host ?? s?.host ?? '')}
+          ${info(workspace === 'dir' ? t('s.dir') : t('s.root'), c?.root ?? s?.root ?? '')}
+          ${workspace === 'dir' ? ui.nothing : info(t('s.branch'), c?.targetBranch ?? s?.targetBranch ?? '')}
+          ${info(t('s.workspace'), t(`s.ws.${workspace}`))}
           ${s?.tag ? info(t('s.tag'), ui.html`<code>${s.tag}</code>${s.baselineOid ? ui.html` @ <code title=${s.baselineOid}>${short(s.baselineOid)}</code>` : ui.nothing}`) : ui.nothing}
         </section>
-        <section class="itp-sect"><h3 class="itp-group-title">${t('s.roles')}</h3>
-          ${info(t('o.workers'), cands(c.workers))}
-          ${info(t('o.reviewers'), cands(c.reviewers))}
-          ${settings ? managerBlock(c.manager) : ui.nothing}
-        </section>
-        <section class="itp-sect"><h3 class="itp-group-title">${t('s.run')}</h3>
-          ${info(t('o.concurrency'), c.concurrency ?? s?.concurrency ?? '—')}
-          ${option('verification', c.verification ?? s?.verification)}
-          ${option('acceptance', c.acceptance ?? s?.acceptance)}
-          ${info(t('o.reworkLimit'), c.reworkLimit ?? s?.reworkLimit ?? '—')}
-          ${c.planReview ? option('planReview', c.planReview) : ui.nothing}
-          ${c.collab ? option('collab', c.collab) : ui.nothing}
-        </section>
-        <section class="itp-sect"><h3 class="itp-group-title">${t('o.schedules')}</h3>
-          ${c.schedules?.length
-            ? ui.html`<ul class="itp-scheds">${c.schedules.map((x) => ui.html`<li><code>${x.cron}</code><span class="itp-pre-wrap">${x.text}</span></li>`)}</ul>`
-            : ui.html`<div class="itp-muted">${t('s.none')}</div>`}
-        </section>
-        ${grantBlock(settings?.grant)}`,
+        ${grantBlock(settings?.grant, t('s.grant'))}`,
       root,
     );
   }
 
   async function load(): Promise<void> {
     try {
-      settings = await api.call<Settings>('ui.iteration.settings.get', { iteration: env.iteration });
+      settings = await api.optional<Settings>('ui.iteration.settings.get', { iteration: env.iteration });
       error = '';
     } catch (err) {
       error = failure(err, t).message;
@@ -179,7 +287,7 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
   return {
     update(b) {
       summary = b.iteration;
-      draw();
+      if (!editing) draw();
     },
   };
 }

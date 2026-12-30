@@ -130,6 +130,7 @@ interface AgentOption {
 interface Meta {
   readonly agents: readonly AgentOption[];
   readonly defaults: Readonly<Record<string, unknown>>;
+  readonly roots?: readonly { host: string; path: string }[];
 }
 
 interface Grant {
@@ -314,8 +315,8 @@ export function mount(ctx: Ctx, host: HTMLElement): { refresh(): Promise<void> }
     return ui.renderFieldRow({ label, control, ...(hint ? { hint } : {}) });
   }
 
-  function text(k: 'title' | 'root' | 'targetBranch', ph: string): unknown {
-    return ui.html`<input type="text" class="fh-input" .value=${form![k]} placeholder=${ph} @input=${(ev: Event) => {
+  function text(k: 'title' | 'root' | 'targetBranch', ph: string, list?: string): unknown {
+    return ui.html`<input type="text" class="fh-input" .value=${form![k]} placeholder=${ph} list=${list ?? ui.nothing} @input=${(ev: Event) => {
       form![k] = (ev.target as HTMLInputElement).value;
       touch();
     }}>`;
@@ -436,6 +437,7 @@ export function mount(ctx: Ctx, host: HTMLElement): { refresh(): Promise<void> }
     const f = form;
     const hosts = [...new Set([f.host, ...meta.agents.map((a) => a.host)])];
     const here = meta.agents.filter((a) => a.host === f.host);
+    const roots = (meta.roots ?? []).filter((r) => r.host === f.host);
     const git = f.workspace !== 'dir';
     const stale = !!preview && previewed !== JSON.stringify(body(f));
     const canStart = !!preview?.ok && !!preview.previewId && !stale && !busy;
@@ -452,7 +454,9 @@ export function mount(ctx: Ctx, host: HTMLElement): { refresh(): Promise<void> }
           <h3>${t('c.place')}</h3>
           ${field(t('o.workspace'), seg('workspace', OPTIONS.workspace, 'o.workspace'))}
           ${field(t('c.host'), ui.renderSelect({ value: f.host, options: hosts.map((h) => ({ value: h, label: h })), onChange: (v) => set('host', v) }))}
-          ${git ? field(t('c.root'), text('root', t('c.rootPh'))) : field(t('c.dir'), text('root', t('c.dirPh')))}
+          ${git
+            ? field(t('c.root'), ui.html`${text('root', t('c.rootPh'), roots.length ? 'itp-roots' : undefined)}${roots.length ? ui.html`<datalist id="itp-roots">${roots.map((r) => ui.html`<option value=${r.path}></option>`)}</datalist>` : ui.nothing}`)
+            : field(t('c.dir'), text('root', t('c.dirPh')))}
           ${git ? field(t('c.branch'), text('targetBranch', 'main')) : ui.nothing}
           <div class="itp-muted">${git ? t('c.worktree') : t('c.dirHint')}</div>
         </section>

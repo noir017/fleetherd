@@ -9,6 +9,10 @@ extend({
     'r.history': '操作记录',
     'r.none': '还没有记录',
     'r.more': '更早的',
+    'r.usage': '用量',
+    'r.turns': '{n} 轮',
+    'r.tokens': '输入 {i} · 输出 {o}',
+    'r.unknown': '{n} 轮用量不明',
     'h.created': '创建',
     'h.granted': '授权',
     'h.baseline': '打基线 tag',
@@ -47,6 +51,10 @@ extend({
     'r.history': 'History',
     'r.none': 'Nothing recorded yet',
     'r.more': 'Older',
+    'r.usage': 'Usage',
+    'r.turns': '{n} turns',
+    'r.tokens': 'in {i} · out {o}',
+    'r.unknown': '{n} turns with unknown usage',
     'h.created': 'Created',
     'h.granted': 'Granted',
     'h.baseline': 'Baseline tag',
@@ -83,6 +91,11 @@ extend({
   },
 });
 
+interface Usage {
+  readonly rows: readonly { agent: string; role?: string; turns: number; inputTokens?: number; outputTokens?: number }[];
+  readonly unknown?: number;
+}
+
 export function mount(env: TabEnv, host: HTMLElement): TabPart {
   const { ui, t, api, locale } = env.ctx;
   const root = div('itp-records');
@@ -92,6 +105,7 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
   let seq = -1;
   let error = '';
   let loaded = false;
+  let usage: Usage | undefined;
 
   const brief = (h: HistoryItem): string => {
     if (h.text) return h.text;
@@ -103,11 +117,17 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
   };
 
   function draw(): void {
+    const has = api.has('ui.iteration.history.list');
     ui.render(
-      ui.html`<section class="itp-sect">
+      ui.html`${usage?.rows.length
+          ? ui.html`<section class="itp-sect"><h3 class="itp-group-title">${t('r.usage')}</h3><ul class="itp-usage">${usage.rows.map(
+              (r) => ui.html`<li><b>${r.agent}</b>${r.role ? ` · ${word(t, 'role', r.role)}` : ''} · ${t('r.turns', { n: r.turns })}${r.inputTokens !== undefined ? ` · ${t('r.tokens', { i: r.inputTokens, o: r.outputTokens ?? 0 })}` : ''}</li>`,
+            )}</ul>${usage.unknown ? ui.html`<div class="itp-muted">${t('r.unknown', { n: usage.unknown })}</div>` : ui.nothing}</section>`
+          : ui.nothing}
+        <section class="itp-sect">
           <h3 class="itp-group-title">${t('r.history')}</h3>
           ${error ? ui.renderNotice({ tone: 'warn', message: error }) : ui.nothing}
-          ${!loaded ? ui.html`<div class="itp-muted">${t('loading')}</div>` : items.length === 0 ? ui.html`<div class="itp-muted">${t('r.none')}</div>` : ui.nothing}
+          ${!has ? ui.html`<div class="itp-muted">${t('notYet')}</div>` : !loaded ? ui.html`<div class="itp-muted">${t('loading')}</div>` : items.length === 0 ? ui.html`<div class="itp-muted">${t('r.none')}</div>` : ui.nothing}
           <ol class="itp-history">${items.map(
             (h) => ui.html`<li>
               <span class="itp-h-time">${clock(h.at, locale)}</span>
@@ -126,15 +146,17 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
   /** The newest page, or the one before `before`; a fresh first page keeps what was already paged in below it. */
   async function page(before?: number): Promise<void> {
     try {
-      const res = await api.call<{ items: HistoryItem[]; next?: number }>('ui.iteration.history.list', { iteration: env.iteration, ...(before !== undefined ? { before } : {}), limit: 50 });
-      if (before === undefined) {
-        const seen = new Set(res.items.map((h) => h.seq));
-        const lowest = res.items.at(-1)?.seq ?? Infinity;
-        items = [...res.items, ...items.filter((h) => !seen.has(h.seq) && h.seq < lowest)];
-        if (items.length === res.items.length) next = res.next;
-      } else {
-        items = [...items, ...res.items];
-        next = res.next;
+      const res = await api.optional<{ items: HistoryItem[]; next?: number }>('ui.iteration.history.list', { iteration: env.iteration, ...(before !== undefined ? { before } : {}), limit: 50 });
+      if (res) {
+        if (before === undefined) {
+          const seen = new Set(res.items.map((h) => h.seq));
+          const lowest = res.items.at(-1)?.seq ?? Infinity;
+          items = [...res.items, ...items.filter((h) => !seen.has(h.seq) && h.seq < lowest)];
+          if (items.length === res.items.length) next = res.next;
+        } else {
+          items = [...items, ...res.items];
+          next = res.next;
+        }
       }
       error = '';
     } catch (err) {
@@ -144,8 +166,18 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
     draw();
   }
 
+  async function loadUsage(): Promise<void> {
+    try {
+      usage = await api.optional<Usage>('ui.iteration.usage', { iteration: env.iteration });
+    } catch {
+      usage = undefined;
+    }
+    draw();
+  }
+
   draw();
   void page();
+  void loadUsage();
   return {
     update(b) {
       if (b.seq !== seq) {

@@ -1,6 +1,6 @@
 import type { UiListItem, UiStatusTone } from 'fleetherd-webview-sdk';
 import { failure, type Summary } from './api.js';
-import { control, controlMenu, controlsOf } from './control.js';
+import { control, controlMenu } from './control.js';
 import { div, ic, type Ctx } from './dom.js';
 import { memo } from './memo.js';
 import { needsCount } from './model.js';
@@ -32,10 +32,7 @@ export function mountList(ctx: Ctx, host: HTMLElement): { refresh(): Promise<voi
       const s = item.data;
       if (!s) return;
       const m = ui.createMenu({ align: 'end', onClose: () => m.dispose() });
-      m.open(anchor, controlMenu(t, s), (id) => {
-        const c = controlsOf(s).find((x) => x === id);
-        if (c) void control(ctx, s, c).then((res) => res && refresh());
-      });
+      m.open(anchor, controlMenu(t, s), (id) => void control(ctx, s, id).then((res) => res && refresh()));
     },
   });
   root.append(top, notice, list.el);

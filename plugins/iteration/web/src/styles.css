@@ -122,8 +122,10 @@
 .itp-h-time{flex:none;color:var(--fh-fg-dim);font-variant-numeric:tabular-nums}
 .itp-h-kind{font-weight:600;color:var(--fh-fg-hi)}
 .itp-h-text{flex-basis:100%;color:var(--fh-fg);overflow-wrap:anywhere}
+.itp-usage{margin:0;padding-left:18px}
 .itp-settings .fh-field{margin:0}
 .itp-val{overflow-wrap:anywhere}
+.itp-push{margin-left:auto}
 
 /* ── New ── */
 .itp-create-col{max-width:760px;margin:0 auto;padding:16px 20px 32px}
@@ -167,10 +169,10 @@
   .itp-dec-list{padding:0 12px 24px}
 }
 .itp-card.is-soft{border-left-color:var(--fh-line);background:none;padding:2px 10px}
+.itp-brief summary{cursor:pointer;color:var(--fh-fg-dim);font-size:var(--fh-fs-xs)}
 .itp-itdec:empty{display:none}
 .itp-itdec{margin-top:12px}
 .itp-itdec .itp-card{margin-left:0}
-.itp-app .itp-danger{color:var(--fh-err)}
 .itp-scheds{display:flex;flex-direction:column;gap:4px;margin:0;padding:0;list-style:none}
 .itp-scheds li{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline}
 .itp-sched{display:flex;gap:6px;align-items:center}

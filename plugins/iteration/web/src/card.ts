@@ -2,7 +2,7 @@ import type { UiMenuEntry } from 'fleetherd-webview-sdk';
 import { failure, requestId, type Changed, type Output, type Run, type TaskDetail, type TaskRow } from './api.js';
 import { ic, type Ctx } from './dom.js';
 import { isCoded, say, word, type Said } from './i18n.js';
-import { actionsOf, blockers, clock, groupOf, isActiveRun, isFinished, needsPerson, reviewChip, short, standing, verdictLabel, who } from './model.js';
+import { actionsOf, blockers, clock, groupOf, isActiveRun, isFinished, moveTarget, needsPerson, reviewChip, short, standing, verdictLabel, who } from './model.js';
 
 export interface Draft {
   kind: 'reject' | 'verify';
@@ -46,6 +46,7 @@ export interface RowHost {
   redraw(iteration: string, task: string): void;
   changed(iteration: string, res: Changed | undefined): void;
   reload(iteration: string): void;
+  order?(iteration: string): readonly string[];
   byId(iteration: string): ReadonlyMap<string, TaskRow>;
 }
 
@@ -58,18 +59,35 @@ const TASK_METHOD: Record<string, string> = {
   reject: 'ui.iteration.task.reject',
   verify: 'ui.iteration.task.verify',
   retry: 'ui.iteration.task.retry',
+  skip: 'ui.iteration.task.skip',
   inspect: 'ui.iteration.task.inspect',
+  takeover: 'ui.iteration.task.takeover',
+  handback: 'ui.iteration.task.handback',
   approve: 'ui.iteration.tasks.approve',
   verification: 'ui.iteration.task.verification',
+  move: 'ui.iteration.task.move',
+  diff: 'ui.iteration.outcomes.diff',
 };
-const BUTTONS = ['accept', 'verify', 'reject', 'approve', 'retry', 'inspect', 'accept_anyway'];
+const BUTTONS = ['accept', 'verify', 'reject', 'approve', 'retry', 'inspect', 'accept_anyway', 'handback', 'skip'];
 const PRIMARY = new Set(['accept', 'approve']);
+
+export function methodOf(action: string): string | undefined {
+  return TASK_METHOD[action];
+}
+
+/** The row's actions the plugin can take now: what it offers, less what this plugin build does not have. */
+export function usable(host: RowHost, row: TaskRow): string[] {
+  return actionsOf(row).filter((a) => {
+    const m = TASK_METHOD[a];
+    return !m || host.ctx.api.has(m);
+  });
+}
 
 function params(iteration: string, row: TaskRow, action: string, extra: Record<string, unknown>): Record<string, unknown> {
   const base = { iteration, task: row.id, requestId: requestId() };
   if (action === 'approve') return { iteration, tasks: [row.id], requestId: base.requestId };
   if (action === 'verify') return { iteration, task: row.id, rev: row.outputRev, ...extra };
-  if (action === 'verification') return { ...base, ...extra };
+  if (action === 'verification' || action === 'move') return { ...base, ...extra };
   return { ...base, expectedRevision: row.revision, outputRev: row.outputRev, ...(action === 'accept_anyway' ? { anyway: true } : {}), ...extra };
 }
 
@@ -91,7 +109,7 @@ export async function act(host: RowHost, iteration: string, row: TaskRow, action
       ctx.ui.showToast(ctx.t('stale'), { tone: 'warn' });
       host.reload(iteration);
     } else {
-      ctx.ui.showToast(f.message, { tone: 'err' });
+      ctx.ui.showToast(ctx.api.has(method) ? f.message : ctx.t('notYet'), { tone: 'err' });
     }
     return false;
   } finally {
@@ -151,10 +169,38 @@ export function refreshDetail(host: RowHost, iteration: string, row: TaskRow): v
   if (!slot || slot.key !== rowKey(row)) void loadDetail(host, iteration, row, true);
 }
 
-/** The row's menu: whether this one task is reviewed. */
-function menuEntries(host: RowHost, row: TaskRow, actions: readonly string[]): UiMenuEntry[] {
-  if (!actions.includes('verification')) return [];
-  return (['require', 'waive', 'default'] as const).map((v) => ({ id: v, label: host.ctx.t(`act.${v}`), checked: (row.verify ?? 'default') === v }));
+function menuEntries(host: RowHost, iteration: string, row: TaskRow, actions: readonly string[]): UiMenuEntry[] {
+  const { t } = host.ctx;
+  const out: UiMenuEntry[] = [];
+  const order = host.order?.(iteration);
+  if (actions.includes('move') && order) {
+    for (const where of ['top', 'up', 'down', 'bottom'] as const) {
+      out.push({ id: `move:${where}`, label: t(`act.move${where[0]!.toUpperCase()}${where.slice(1)}`), icon: where === 'top' || where === 'up' ? 'arrowUp' : 'arrowDown' });
+    }
+  }
+  if (actions.includes('verification')) {
+    if (out.length) out.push({ kind: 'separator' });
+    for (const v of ['require', 'waive', 'default'] as const) out.push({ id: `verification:${v}`, label: t(`act.${v}`), checked: (row.verify ?? 'default') === v || (v === 'default' && !row.verify) });
+  }
+  for (const a of ['takeover', 'handback', 'skip'] as const) {
+    if (actions.includes(a) && !(needsPerson(row) && BUTTONS.includes(a))) out.push({ id: a, label: t(`act.${a}`), danger: a === 'skip' });
+  }
+  return out;
+}
+
+async function onMenu(host: RowHost, iteration: string, row: TaskRow, id: string): Promise<void> {
+  const [what, arg] = id.split(':') as [string, string | undefined];
+  if (what === 'move' && arg) {
+    const order = host.order?.(iteration) ?? [];
+    const target = moveTarget(order, row.id, arg as 'top' | 'up' | 'down' | 'bottom');
+    if (target) await act(host, iteration, row, 'move', target);
+    return;
+  }
+  if (what === 'verification' && arg) {
+    await act(host, iteration, row, 'verification', { verify: arg });
+    return;
+  }
+  await act(host, iteration, row, what);
 }
 
 export interface RowOptions {
@@ -169,14 +215,14 @@ export function renderRow(host: RowHost, iteration: string, row: TaskRow, opts: 
   const open = state.expanded.has(row.id);
   const busy = state.busy.has(row.id);
   const attn = needsPerson(row);
-  const actions = actionsOf(row);
+  const actions = usable(host, row);
   const chip = reviewChip(row, t);
-  const menu = menuEntries(host, row, actions);
+  const menu = menuEntries(host, iteration, row, actions);
   const tone = attn ? 'warn' : isActiveRun(row) ? 'live' : isFinished(row) ? (row.phase === 'done' ? 'ok' : 'idle') : 'idle';
   const selectable = opts.selectable && actions.includes('accept');
   const openMenu = (ev: MouseEvent): void => {
     const m = ui.createMenu({ align: 'end', onClose: () => m.dispose() });
-    m.open(ev.currentTarget as HTMLElement, menu, (id) => void act(host, iteration, row, 'verification', { verify: id }));
+    m.open(ev.currentTarget as HTMLElement, menu, (id) => void onMenu(host, iteration, row, id));
   };
   return ui.html`<div class=${`itp-row is-${groupOf(row)}${busy ? ' is-busy' : ''}`} data-task=${row.id}>
     <div class="itp-line">
@@ -193,7 +239,7 @@ export function renderRow(host: RowHost, iteration: string, row: TaskRow, opts: 
       <button type="button" class="itp-title" title=${row.workTopicId ? t('act.chat') : open ? t('collapse') : t('expand')} @click=${() => titleClick(host, iteration, row)}>${row.title}</button>
       <span class="itp-tail">
         ${row.agent ? ui.html`<span class="itp-agent">${row.agent}</span>` : ui.nothing}
-        <span class=${`itp-standing${attn ? ' is-attn' : ''}`}>${standing(row, t, host.byId(iteration))}</span>
+        <span class=${`itp-standing${attn ? ' is-attn' : ''}`}>${standing(row, t, host.byId(iteration), ctx.locale)}</span>
         ${chip
           ? ui.html`<button type="button" class=${`itp-chip is-${chip.tone}`} ?disabled=${!row.reviewTopicId} title=${row.reviewTopicId ? t('act.reviewChat') : chip.label}
               @click=${() => row.reviewTopicId && ctx.client.openTopic(row.reviewTopicId)}>${chip.label}</button>`
@@ -249,7 +295,7 @@ function renderButtons(host: RowHost, iteration: string, row: TaskRow, actions: 
     ${row.workTopicId ? ui.html`<button type="button" class="fh-btn fh-btn--secondary" @click=${() => host.ctx.client.openTopic(row.workTopicId!)}>${ic(ui, 'chat')}<span>${t('act.chat')}</span></button>` : ui.nothing}
     ${actions.includes('diff') ? ui.html`<button type="button" class="fh-btn fh-btn--secondary" @click=${() => void showDiff(host, iteration, row)}>${ic(ui, 'diff')}<span>${t('act.diff')}</span></button>` : ui.nothing}
     ${shown.map(
-      (a) => ui.html`<button type="button" class=${`fh-btn ${PRIMARY.has(a) ? 'fh-btn--primary' : 'fh-btn--secondary'}`} ?disabled=${busy}
+      (a) => ui.html`<button type="button" class=${`fh-btn ${PRIMARY.has(a) ? 'fh-btn--primary' : a === 'skip' ? 'fh-btn--ghost' : 'fh-btn--secondary'}`} ?disabled=${busy}
         @click=${() => onButton(host, iteration, row, a)}>${t(`act.${a}`)}</button>`,
     )}
   </div>`;
@@ -268,7 +314,7 @@ function renderCard(host: RowHost, iteration: string, row: TaskRow, actions: rea
   const { ui, t } = host.ctx;
   const f = facts(host, row);
   const detail = waitDetail(host, row);
-  const reason = !row.approved ? t('notApproved') : row.waitReason ? word(t, 'wait', row.waitReason) : standing(row, t, host.byId(iteration));
+  const reason = !row.approved ? t('notApproved') : row.waitReason ? word(t, 'wait', row.waitReason) : standing(row, t, host.byId(iteration), host.ctx.locale);
   return ui.html`<div class="itp-card">
     <div class="itp-reason">${reason}</div>
     ${detail ? ui.html`<div class="itp-why">${detail}</div>` : ui.nothing}
@@ -357,7 +403,7 @@ async function showDiff(host: RowHost, iteration: string, row: TaskRow, file?: s
     }
     delete diff.error;
   } catch (err) {
-    diff.error = failure(err, host.ctx.t).message;
+    diff.error = host.ctx.api.has('ui.iteration.outcomes.diff') ? failure(err, host.ctx.t).message : host.ctx.t('notYet');
   }
   host.redraw(iteration, row.id);
 }
@@ -482,7 +528,7 @@ export function renderIterationDecision(
     try {
       await api.call('ui.iteration.landing.retry', { iteration: d.iteration, requestId: requestId() });
     } catch (err) {
-      ui.showToast(failure(err, t).message, { tone: 'err' });
+      ui.showToast(api.has('ui.iteration.landing.retry') ? failure(err, t).message : t('notYet'), { tone: 'err' });
     }
     after();
   };
@@ -490,7 +536,7 @@ export function renderIterationDecision(
     <div class="itp-reason">${d.summary ?? word(t, 'wait', d.kind)}</div>
     ${d.detail ? ui.html`<div class="itp-why">${say(t, d.detail)}</div>` : ui.nothing}
     <div class="itp-acts">
-      ${d.actions.includes('retry_landing') ? ui.html`<button type="button" class="fh-btn fh-btn--primary" @click=${() => void retry()}>${t('act.retry_landing')}</button>` : ui.nothing}
+      ${d.actions.includes('retry_landing') && api.has('ui.iteration.landing.retry') ? ui.html`<button type="button" class="fh-btn fh-btn--primary" @click=${() => void retry()}>${t('act.retry_landing')}</button>` : ui.nothing}
     </div>
   </div></div>`;
 }

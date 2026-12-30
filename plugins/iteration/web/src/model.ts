@@ -6,10 +6,13 @@ export const GROUPS: readonly Group[] = ['needs', 'working', 'queued', 'done'];
 
 const ACTIVE_RUN = new Set(['preparing', 'opening', 'sending', 'working', 'collecting']);
 const FINISHED = new Set(['done', 'skipped', 'cancelled']);
+/** Waits that clear by themselves: shown with what they wait for, never counted as the person's. */
+const AUTO_WAIT = new Set(['quota', 'window', 'budget', 'waiting_agent', 'agent_unavailable', 'dependency', 'paused']);
 
 export const isActiveRun = (row: TaskRow): boolean => !!row.runState && ACTIVE_RUN.has(row.runState);
 export const isFinished = (row: TaskRow): boolean => FINISHED.has(row.phase);
-export const needsPerson = (row: TaskRow): boolean => !isFinished(row) && (!row.approved || !!row.waitReason);
+export const needsPerson = (row: TaskRow): boolean =>
+  !isFinished(row) && (!row.approved || (!!row.waitReason && !AUTO_WAIT.has(row.waitReason)));
 
 export function groupOf(row: TaskRow): Group {
   if (isFinished(row)) return 'done';
@@ -50,9 +53,12 @@ export function blockers(row: TaskRow, byId: ReadonlyMap<string, TaskRow>): stri
 }
 
 /** Where a task stands, in one short phrase. */
-export function standing(row: TaskRow, t: T, byId: ReadonlyMap<string, TaskRow>): string {
+export function standing(row: TaskRow, t: T, byId: ReadonlyMap<string, TaskRow>, locale: string): string {
   if (!row.approved && !isFinished(row)) return t('notApproved');
-  if (row.waitReason) return word(t, 'wait', row.waitReason);
+  if (row.waitReason) {
+    const until = row.waitUntil ? ` · ${t('until', { time: clock(row.waitUntil, locale) })}` : '';
+    return word(t, 'wait', row.waitReason) + until;
+  }
   if (isActiveRun(row) && row.phase === 'work') return word(t, 'run', row.runState ?? 'working');
   if (row.phase === 'work') {
     const wait = blockers(row, byId);
@@ -80,8 +86,29 @@ export function reviewChip(row: TaskRow, t: T): { label: string; tone: 'ok' | 'e
   return undefined;
 }
 
-/** The actions a row offers: the plugin says which. */
-export const actionsOf = (row: TaskRow): readonly string[] => row.actions ?? [];
+/**
+ * The actions a row offers. The plugin says which; a plugin that does not say yet gets only what the page can
+ * already do safely: a person's verdict on the current output.
+ */
+export function actionsOf(row: TaskRow): readonly string[] {
+  if (row.actions) return row.actions;
+  if (row.outputRev && (row.phase === 'review' || row.phase === 'accept') && !row.review) return ['verify'];
+  return [];
+}
 
 export const short = (oid?: string): string => (oid ? oid.slice(0, 8) : '');
 
+/** The tasks in the order the person sees them, after a move: what `move` sends as `before`. */
+export function moveTarget(order: readonly string[], id: string, where: 'top' | 'up' | 'down' | 'bottom'): { before?: string } | undefined {
+  const i = order.indexOf(id);
+  if (i < 0) return undefined;
+  const rest = order.filter((x) => x !== id);
+  let at: number;
+  if (where === 'top') at = 0;
+  else if (where === 'bottom') at = rest.length;
+  else if (where === 'up') at = Math.max(0, i - 1);
+  else at = Math.min(rest.length, i + 1);
+  if (at === i) return undefined;
+  const before = rest[at];
+  return before === undefined ? {} : { before };
+}
