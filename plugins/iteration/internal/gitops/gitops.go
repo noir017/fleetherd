@@ -83,6 +83,9 @@ func (r Repo) Open(ctx context.Context) (*Handle, error) {
 // Root is the repository root as the gateway resolved it.
 func (h *Handle) Root() string { return h.r.Root }
 
+// Ref is the gateway's handle of the open workspace.
+func (h *Handle) Ref() string { return h.ref }
+
 func (h *Handle) Close() {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

@@ -26,6 +26,9 @@ type Gateway interface {
 	GetTopicTurn(ctx context.Context, params sdk.GetTopicTurnParams, opts ...sdk.CallOptions) (sdk.GetTopicTurnResult, error)
 	RequestScopeGrant(ctx context.Context, params sdk.RequestScopeGrantParams) (sdk.RequestScopeGrantResult, error)
 	GetScopeGrant(ctx context.Context, params sdk.GetScopeGrantParams) (sdk.GetScopeGrantResult, error)
+	RevokeScopeGrant(ctx context.Context, params sdk.RevokeScopeGrantParams) (sdk.RevokeScopeGrantResult, error)
+	ControlTopic(ctx context.Context, params sdk.ControlTopicParams, opts ...sdk.CallOptions) (sdk.ControlTopicResult, error)
+	GetAgentsHealth(ctx context.Context, params sdk.GetAgentsHealthParams) (sdk.GetAgentsHealthResult, error)
 }
 
 type Options struct {
@@ -185,7 +188,7 @@ func (e *Engine) spawn(iid, key string, step func(ctx context.Context) error) {
 	e.mu.Unlock()
 	go func() {
 		defer e.wg.Done()
-		err := step(e.ctx)
+		err := e.settleErr(e.ctx, iid, step(e.ctx))
 		e.mu.Lock()
 		delete(e.busy, key)
 		retry := time.Duration(0)
@@ -204,6 +207,24 @@ func (e *Engine) spawn(iid, key string, step func(ctx context.Context) error) {
 		e.changed(iid)
 		e.Wake(iid)
 	}()
+}
+
+// settleErr deals with what the gateway said that is no failure of the step: a grant taken back stops the
+// iteration's work until a new one.
+func (e *Engine) settleErr(ctx context.Context, iid string, err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, errRevoked):
+		return nil
+	case rpcReason(err) == "grant_revoked":
+		it, gerr := e.st.Iteration(ctx, iid)
+		if gerr != nil {
+			return gerr
+		}
+		return e.markRevoked(ctx, iid, it.GrantID)
+	}
+	return err
 }
 
 func backoff(n int) time.Duration {
@@ -250,16 +271,19 @@ func (e *Engine) advance(ctx context.Context, iid string) error {
 	}
 	switch it.State {
 	case store.StateCreating:
-		if it.GrantID != "" {
+		if it.GrantID != "" && it.Control.Revoked == 0 {
 			e.spawn(iid, "baseline:"+iid, func(ctx context.Context) error { return e.baseline(ctx, iid) })
 		}
 		return nil
-	case store.StateRunning, store.StateDraining:
+	case store.StateRunning, store.StateDraining, store.StatePaused:
 	default:
 		return nil
 	}
 	if err := e.stepRuns(ctx, it); err != nil {
 		return err
+	}
+	if it.State == store.StatePaused || it.Control.Revoked != 0 {
+		return nil
 	}
 	if err := e.stepDeliveries(ctx, it); err != nil {
 		return err
@@ -267,12 +291,33 @@ func (e *Engine) advance(ctx context.Context, iid string) error {
 	if err := e.stepLanding(ctx, it); err != nil {
 		return err
 	}
-	if it.State == store.StateRunning {
-		if err := e.dispatch(ctx, it); err != nil {
-			return err
-		}
+	if it.State == store.StateDraining {
+		return e.drained(ctx, it)
+	}
+	if err := e.dispatch(ctx, it); err != nil {
+		return err
 	}
 	return e.finishIfDone(ctx, it)
+}
+
+// drained pauses an iteration whose pause waited for the sessions under way, once none of them is left.
+func (e *Engine) drained(ctx context.Context, it store.Iteration) error {
+	done := false
+	err := e.st.Tx(ctx, func(tx *store.Tx) error {
+		cur, err := tx.Iteration(ctx, it.ID)
+		if err != nil || cur.State != store.StateDraining {
+			return err
+		}
+		if n, err := busyRuns(ctx, tx, it.ID); err != nil || n > 0 {
+			return err
+		}
+		done = true
+		return tx.UpdateIteration(ctx, it.ID, store.IterationUpdate{State: store.StatePaused, Reason: str("")})
+	})
+	if done {
+		e.changed(it.ID)
+	}
+	return err
 }
 
 // permanent says whether asking again cannot help: the gateway refused, or the request itself is wrong.

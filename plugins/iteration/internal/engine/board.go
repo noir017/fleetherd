@@ -32,12 +32,18 @@ type Current struct {
 }
 
 type IterationSummary struct {
-	ID           string          `json:"id"`
-	Title        string          `json:"title"`
-	State        string          `json:"state"`
-	Reason       string          `json:"reason,omitempty"`
-	Host         string          `json:"host"`
-	Root         string          `json:"root"`
+	ID             string `json:"id"`
+	Title          string `json:"title"`
+	State          string `json:"state"`
+	Reason         string `json:"reason,omitempty"`
+	Host           string `json:"host"`
+	Root           string `json:"root"`
+	Workspace      string `json:"workspace"`
+	SharedParallel bool   `json:"sharedParallel,omitempty"`
+	// Control says who paused or ended it and how, and when its grant was taken back.
+	Control *store.Control `json:"control,omitempty"`
+	// WaitUntil is the earliest time one of its tasks that waits for a time may go on.
+	WaitUntil    int64           `json:"waitUntil,omitempty"`
 	TargetBranch string          `json:"targetBranch,omitempty"`
 	Tag          string          `json:"tag,omitempty"`
 	BaselineOID  string          `json:"baselineOid,omitempty"`
@@ -69,6 +75,14 @@ type GitSummary struct {
 	DirtyTotal int    `json:"dirtyTotal,omitempty"`
 }
 
+// FilesSummary is a directory version: how many files it changed or removed, where, and where they were saved.
+type FilesSummary struct {
+	Changed int    `json:"changed"`
+	Removed int    `json:"removed,omitempty"`
+	Dir     string `json:"dir"`
+	Place   string `json:"place,omitempty"`
+}
+
 type ReplySummary struct {
 	Status string `json:"status"`
 	Chars  int    `json:"chars"`
@@ -88,6 +102,9 @@ type TaskRow struct {
 	Phase         string            `json:"phase"`
 	WaitReason    string            `json:"waitReason,omitempty"`
 	WaitDetail    string            `json:"waitDetail,omitempty"`
+	WaitArgs      map[string]any    `json:"waitArgs,omitempty"`
+	WaitUntil     int64             `json:"waitUntil,omitempty"`
+	Held          *store.Hold       `json:"held,omitempty"`
 	Approved      bool              `json:"approved"`
 	Needs         []string          `json:"needs,omitempty"`
 	Revision      int               `json:"revision"`
@@ -107,6 +124,7 @@ type TaskRow struct {
 	Delivery      *store.Delivery   `json:"delivery,omitempty"`
 	Landing       *Landing          `json:"landing,omitempty"`
 	Git           *GitSummary       `json:"git,omitempty"`
+	Files         *FilesSummary     `json:"files,omitempty"`
 	Reply         *ReplySummary     `json:"reply,omitempty"`
 	StaleInputs   []StaleInput      `json:"staleInputs,omitempty"`
 	Source        store.ActorRef    `json:"source"`
@@ -150,6 +168,7 @@ type TaskDetail struct {
 
 // facts is what an iteration's rows are made from, read once.
 type facts struct {
+	now     int64
 	it      store.Iteration
 	tasks   []store.Task
 	runs    []store.Run
@@ -172,7 +191,7 @@ func (e *Engine) facts(ctx context.Context, it store.Iteration) (*facts, error) 
 	if err != nil {
 		return nil, err
 	}
-	f := &facts{it: it, tasks: tasks, runs: runs, outputs: map[string]store.Output{}, byID: map[string]store.Task{}}
+	f := &facts{now: e.nowMs(), it: it, tasks: tasks, runs: runs, outputs: map[string]store.Output{}, byID: map[string]store.Task{}}
 	for _, o := range outs {
 		f.outputs[outKey(o.Task, o.Rev)] = o
 	}
@@ -189,9 +208,13 @@ func (f *facts) current(t store.Task) (store.Output, bool) {
 
 // row is a task as the person sees it, with what they can do with it now.
 func (f *facts) row(t store.Task) TaskRow {
-	row := TaskRow{ID: t.ID, Title: t.Spec.Title, Phase: t.Phase, WaitReason: t.WaitReason, WaitDetail: t.WaitDetail, Approved: t.Approved,
+	row := TaskRow{ID: t.ID, Title: t.Spec.Title, Phase: t.Phase, WaitReason: t.WaitReason, WaitDetail: t.WaitDetail, WaitArgs: t.WaitArgs,
+		Held: t.Held, Approved: t.Approved,
 		Needs: t.Needs, Revision: t.Revision, Position: t.Position, Reworks: t.Reworks, Verify: t.Spec.Verify, SelfAccept: t.Spec.SelfAccept,
 		OutputRev: t.OutputRev, Source: t.Spec.Source}
+	if t.WakeAt > f.now {
+		row.WaitUntil = t.WakeAt
+	}
 	active := false
 	var lastWork *store.Run
 	for i := range f.runs {
@@ -223,6 +246,9 @@ func (f *facts) row(t store.Task) TaskRow {
 		if g := o.Manifest.Git; g != nil {
 			row.Git = &GitSummary{Head: g.Head, Commits: g.Commits, FilesTotal: g.FilesTotal, DirtyTotal: g.DirtyTotal}
 		}
+		if fl := o.Manifest.Files; fl != nil {
+			row.Files = &FilesSummary{Changed: fl.ChangedTotal, Removed: fl.RemovedTotal, Dir: fl.Dir, Place: fl.Place}
+		}
 		if d := o.Delivery; d.Pending() {
 			row.Landing = &Landing{State: "pending", Branch: d.Fallback.Branch, Reason: d.Fallback.Reason, Detail: d.Fallback.Detail}
 		}
@@ -231,7 +257,34 @@ func (f *facts) row(t store.Task) TaskRow {
 		row.StaleInputs = f.stale(lastWork.Input.Inputs)
 	}
 	row.Actions = actions(f.it.Config, t, o, ok, active)
+	if row.WorkTopicID != "" && t.Held == nil && !finished(t) {
+		row.Actions = append(row.Actions, "takeover")
+	}
+	if !finished(t) && f.it.State != store.StateTerminated {
+		row.Actions = append(row.Actions, "move")
+		if !active && t.Held == nil {
+			row.Actions = append(row.Actions, "skip")
+		}
+	}
+	if t.Held != nil {
+		row.Actions = heldActions(t, row.Actions)
+	}
 	return row
+}
+
+// heldActions are what the person can do with a task they hold: hand it back when they took it on the page, look at
+// its changes, and move it.
+func heldActions(t store.Task, all []string) []string {
+	out := []string{}
+	if t.Held.Via == HoldViaPage {
+		out = append(out, "handback")
+	}
+	for _, a := range all {
+		if a == "diff" || a == "move" {
+			out = append(out, a)
+		}
+	}
+	return out
 }
 
 // stale lists the prerequisites whose current version is not the one a run was given.
@@ -253,7 +306,7 @@ func actions(c store.Config, t store.Task, o store.Output, hasOut, active bool) 
 	if !t.Approved {
 		add("approve")
 	}
-	if hasOut && o.Manifest.Git != nil && o.Manifest.Git.Commits > 0 {
+	if hasOut && ((o.Manifest.Git != nil && o.Manifest.Git.Commits > 0) || (o.Manifest.Files != nil && o.Manifest.Files.ChangedTotal+o.Manifest.Files.RemovedTotal > 0)) {
 		add("diff")
 	}
 	if t.Phase == store.PhaseDone || t.Phase == store.PhaseSkipped || t.Phase == store.PhaseCancelled {
@@ -266,7 +319,7 @@ func actions(c store.Config, t store.Task, o store.Output, hasOut, active bool) 
 		add("verification")
 	}
 	switch t.WaitReason {
-	case WaitRunFailed, WaitReviewMissing, WaitInputs, WaitMergeBlocked, WaitMergeConflict, WaitReworkLimit:
+	case WaitRunFailed, WaitRunStopped, WaitReviewMissing, WaitInputs, WaitMergeBlocked, WaitMergeConflict, WaitReworkLimit:
 		add("retry")
 	}
 	if active || !hasOut {
@@ -304,6 +357,7 @@ func (e *Engine) summary(ctx context.Context, it store.Iteration, f *facts) (Ite
 		}
 	}
 	s := IterationSummary{ID: it.ID, Title: it.Config.Title, State: it.State, Reason: it.StateReason, Host: it.Config.Host, Root: it.Config.Root,
+		Workspace: it.Config.Workspace, SharedParallel: it.Config.SharedParallel,
 		TargetBranch: it.Config.TargetBranch, BaselineOID: it.BaselineOID, Concurrency: it.Config.Concurrency,
 		Verification: it.Config.Verification, Acceptance: it.Config.Acceptance, ReworkLimit: it.Config.ReworkLimit, Actions: []string{},
 		CreatedAt: it.CreatedAt, UpdatedAt: it.UpdatedAt}
@@ -340,10 +394,40 @@ func (e *Engine) summary(ctx context.Context, it store.Iteration, f *facts) (Ite
 	s.Landing = f.landing()
 	items := f.decisions()
 	s.Needs = len(items)
+	if c := it.Control; c.PausedBy != nil || c.EndedBy != nil || c.Revoked != 0 {
+		s.Control = &c
+	}
+	for _, t := range f.tasks {
+		if t.WakeAt > f.now && (s.WaitUntil == 0 || t.WakeAt < s.WaitUntil) {
+			s.WaitUntil = t.WakeAt
+		}
+	}
+	s.Actions = iterationActions(it)
 	if s.Landing != nil {
 		s.Actions = append(s.Actions, "retry_landing")
 	}
 	return s, nil
+}
+
+// iterationActions are what the person can do with an iteration as it stands.
+func iterationActions(it store.Iteration) []string {
+	var out []string
+	switch it.State {
+	case store.StateRunning, store.StateCompleted:
+		out = []string{"pause", "pause_now", "terminate", "settings"}
+	case store.StateDraining:
+		out = []string{"pause_now", "resume", "terminate", "settings"}
+	case store.StatePaused:
+		out = []string{"resume", "terminate", "settings"}
+	case store.StateCreating:
+		out = []string{"terminate"}
+	default:
+		return []string{}
+	}
+	if it.Control.Revoked != 0 {
+		out = append(out, "regrant")
+	}
+	return out
 }
 
 func (f *facts) landing() *LandingSummary {
@@ -362,14 +446,15 @@ func (f *facts) landing() *LandingSummary {
 
 // Decision is one thing an iteration waits for someone to decide or do.
 type Decision struct {
-	ID             string   `json:"id"`
-	Iteration      string   `json:"iteration"`
-	IterationTitle string   `json:"iterationTitle"`
-	Kind           string   `json:"kind"`
-	Since          int64    `json:"since"`
-	Detail         string   `json:"detail,omitempty"`
-	Row            *TaskRow `json:"row,omitempty"`
-	Actions        []string `json:"actions"`
+	ID             string         `json:"id"`
+	Iteration      string         `json:"iteration"`
+	IterationTitle string         `json:"iterationTitle"`
+	Kind           string         `json:"kind"`
+	Since          int64          `json:"since"`
+	Detail         string         `json:"detail,omitempty"`
+	Args           map[string]any `json:"args,omitempty"`
+	Row            *TaskRow       `json:"row,omitempty"`
+	Actions        []string       `json:"actions"`
 }
 
 // decisions lists what waits for someone: every waiting task, every task waiting for approval, and work kept on
@@ -381,12 +466,12 @@ func (f *facts) decisions() []Decision {
 		if kind == "" && !t.Approved && t.Phase == store.PhaseWork {
 			kind = "approve"
 		}
-		if kind == "" {
+		if kind == "" || selfEnding[kind] || t.Held != nil || finished(t) {
 			continue
 		}
 		row := f.row(t)
 		out = append(out, Decision{ID: f.it.ID + "/" + t.ID, Iteration: f.it.ID, IterationTitle: f.it.Config.Title, Kind: kind, Since: t.UpdatedAt,
-			Detail: t.WaitDetail, Row: &row, Actions: row.Actions})
+			Detail: t.WaitDetail, Args: t.WaitArgs, Row: &row, Actions: row.Actions})
 	}
 	if l := f.landing(); l != nil {
 		out = append(out, Decision{ID: f.it.ID + "/landing", Iteration: f.it.ID, IterationTitle: f.it.Config.Title, Kind: "landing",

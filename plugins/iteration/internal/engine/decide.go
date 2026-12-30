@@ -21,6 +21,10 @@ type DecideInput struct {
 	Reason           string   `json:"reason,omitempty"`
 	Verify           string   `json:"verify,omitempty"`
 	RequestID        string   `json:"requestId,omitempty"`
+	// Before is the task to move one in front of; "" moves it to the end.
+	Before string `json:"before,omitempty"`
+	// Now: pause at once, stopping the sessions under way, rather than letting them finish.
+	Now bool `json:"now,omitempty"`
 }
 
 // Changed is what a decision answers with: the rows it changed and how many decisions the iteration still waits for.
@@ -285,9 +289,19 @@ func (e *Engine) Inspect(ctx context.Context, a Actor, in DecideInput) (Changed,
 	if err != nil {
 		return Changed{}, err
 	}
-	t, err := e.st.Task(ctx, it.ID, in.Task)
+	return e.inspect(ctx, a, it.ID, in.Task, false)
+}
+
+// inspect reads a task's place for Inspect, and for a task handed back with no session; then, a place there is no
+// reading leaves the task as it is.
+func (e *Engine) inspect(ctx context.Context, a Actor, iid, task string, handback bool) (Changed, error) {
+	it, err := e.st.Iteration(ctx, iid)
+	if err != nil {
+		return Changed{}, err
+	}
+	t, err := e.st.Task(ctx, it.ID, task)
 	if errors.Is(err, store.ErrNotFound) {
-		return Changed{}, refuse(RefusedNotFound, "iteration %s has no task %q", it.ID, in.Task)
+		return Changed{}, refuse(RefusedNotFound, "iteration %s has no task %q", it.ID, task)
 	} else if err != nil {
 		return Changed{}, err
 	}
@@ -300,23 +314,39 @@ func (e *Engine) Inspect(ctx context.Context, a Actor, in DecideInput) (Changed,
 		if runs[i].EndedAt == 0 {
 			return Changed{}, refuse(RefusedInvalid, "a session is working on task %s; what it leaves is read when it ends", t.ID)
 		}
-		if runs[i].Role == store.RoleWork && runs[i].Input.Worktree != "" {
+		if runs[i].Role == store.RoleWork && (runs[i].Input.Worktree != "" || runs[i].Input.BaselineDone) {
 			last = &runs[i]
 		}
 	}
 	if last == nil {
-		return Changed{}, refuse(RefusedInvalid, "task %s has no worktree to read yet", t.ID)
-	}
-	g, err := e.gitFacts(ctx, it, last.Input)
-	if err != nil {
-		return Changed{}, refuse(RefusedInvalid, "the worktree of task %s cannot be read: %v", t.ID, err)
-	}
-	if t.OutputRev > 0 {
-		if cur, err := e.st.Output(ctx, it.ID, t.ID, t.OutputRev); err == nil && sameGit(cur.Manifest.Git, g) {
+		if handback {
 			return e.changedRows(ctx, it, t.ID)
 		}
+		return Changed{}, refuseCode(RefusedInvalid, "nothing_to_read", map[string]any{"task": t.ID}, fmt.Sprintf("task %s has no place to read yet", t.ID))
 	}
-	m := manifest(store.ReplyFacts{Status: "none"}, g, "")
+	var cur *store.Output
+	if t.OutputRev > 0 {
+		if o, err := e.st.Output(ctx, it.ID, t.ID, t.OutputRev); err == nil {
+			cur = &o
+		}
+	}
+	var same *store.FileFacts
+	if cur != nil {
+		same = cur.Manifest.Files
+	}
+	g, ff, gaps, err := e.leftBehind(ctx, it, t.ID, last.Input, fmt.Sprintf("inspect-%d", e.nowMs()), same)
+	switch {
+	case errors.Is(err, errUnchanged):
+		return e.changedRows(ctx, it, t.ID)
+	case err != nil:
+		return Changed{}, refuseCode(RefusedInvalid, "place_unreadable", map[string]any{"task": t.ID, "error": errText(err)},
+			fmt.Sprintf("the place of task %s cannot be read: %v", t.ID, err))
+	}
+	if cur != nil && it.Config.Workspace == WorkspaceWorktree && sameGit(cur.Manifest.Git, g) {
+		return e.changedRows(ctx, it, t.ID)
+	}
+	m := manifest(store.ReplyFacts{Status: "none"}, g, ff, "")
+	m.Gaps = append(m.Gaps, gaps...)
 	ref := a.Ref()
 	m.Inspected = &ref
 	err = e.st.Tx(ctx, func(tx *store.Tx) error {

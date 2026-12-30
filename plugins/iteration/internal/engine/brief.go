@@ -28,7 +28,24 @@ func Brief(it store.Iteration, t store.Task, run store.Run) string {
 	}
 	writeInputs(&b, run.Input.Inputs)
 	writePlace(&b, it, run)
+	writeBefore(&b, run)
 	return b.String()
+}
+
+// writeBefore says what happened to the task before this run, when it is not the first: the last attempt ended in
+// an error, or another agent had it.
+func writeBefore(b *strings.Builder, run store.Run) {
+	if p := run.Input.Prev; p != "" {
+		fmt.Fprintf(b, "\n\nAgent %s worked on this task before you; what it did is still where you are.", p)
+	}
+	if a := run.Input.After; a != "" {
+		fmt.Fprintf(b, "\n\nThe previous attempt at this task ended with an error: %s. What it did is still where you are.", clip(a, 500))
+	}
+}
+
+// ResumeNote goes to a session that was stopped by a pause, once its iteration goes on.
+func ResumeNote() string {
+	return "This task was paused while you worked on it, and goes on now. Carry on where you left off."
 }
 
 func writeTask(b *strings.Builder, t store.Task) {
@@ -43,6 +60,16 @@ func writeTask(b *strings.Builder, t store.Task) {
 
 func writePlace(b *strings.Builder, it store.Iteration, run store.Run) {
 	in := run.Input
+	switch it.Config.Workspace {
+	case WorkspaceDir:
+		fmt.Fprintf(b, "\n\nWork in %s and leave your files there: it is a directory of this task's own, and what is in it when you finish is collected as this task's result.", in.Cwd)
+		return
+	case WorkspaceShared:
+		fmt.Fprintf(b, "\n\nWork in %s: it is a directory the tasks of this iteration share, and the files you change there are collected as this task's result.", in.Cwd)
+		return
+	case WorkspaceText:
+		return
+	}
 	if in.Worktree == "" {
 		return
 	}
@@ -50,8 +77,8 @@ func writePlace(b *strings.Builder, it store.Iteration, run store.Run) {
 	if in.BaseFrom != "" && in.BaseFrom != from {
 		from = fmt.Sprintf("%s (work taken in that %s does not have yet)", in.BaseFrom, it.Config.TargetBranch)
 	}
-	fmt.Fprintf(b, "\n\nYou are in %s, a git worktree on branch %s, started from %s at %s. "+
-		"What is committed on this branch when you finish is what goes into %s.",
+	fmt.Fprintf(b, "\n\nMake your changes in %s and commit them there: it is a git worktree on branch %s, started from %s at %s. "+
+		"What is committed on that branch when you finish is what goes into %s.",
 		in.Cwd, in.Branch, from, short(in.BaseOID), it.Config.TargetBranch)
 }
 
@@ -64,6 +91,9 @@ func writeInputs(b *strings.Builder, inputs []store.InputRef) {
 		fmt.Fprintf(b, "\n- %s %q, version %d", in.Task, in.Title, in.Rev)
 		if in.Head != "" {
 			fmt.Fprintf(b, ": its commits up to %s, changing %s, are in your starting point", short(in.Head), in.Files)
+		}
+		if in.Place != "" {
+			fmt.Fprintf(b, ": its files, %s, are saved in %s", in.Files, in.Place)
 		}
 		if in.Said != "" {
 			b.WriteString(". Its executor said:\n" + indent(in.Said))
@@ -83,9 +113,11 @@ func ReworkBrief(it store.Iteration, t store.Task, run store.Run) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Version %d of this task was sent back by %s:\n\n%s\n\nThe task: ", r.Rev, who(r.By), strings.TrimSpace(r.Text))
 	writeTask(&b, t)
-	if in := run.Input; in.Worktree != "" {
-		fmt.Fprintf(&b, "\n\nYou are still in %s, on branch %s. What is committed there when you finish is what goes into %s.",
+	if in := run.Input; in.Worktree != "" && it.Config.Workspace == WorkspaceWorktree {
+		fmt.Fprintf(&b, "\n\nYour work is still in %s on branch %s: make the changes there and commit them. What is committed there when you finish is what goes into %s.",
 			in.Cwd, in.Branch, it.Config.TargetBranch)
+	} else if in.Cwd != "" && it.Config.Workspace != WorkspaceText {
+		fmt.Fprintf(&b, "\n\nYour work is still in %s: make the changes there.", in.Cwd)
 	}
 	return b.String()
 }
@@ -108,6 +140,9 @@ var gapWords = map[string]string{
 	GapNothingDelivered: "there is neither a commit nor a reply",
 	GapReplyUnavailable: "the gateway could not give the executor's reply",
 	GapReplyTruncated:   "the gateway gave only the first part of the executor's reply",
+	GapNoCommits:        "there is no commit, only the executor's reply",
+	GapFilesIncomplete:  "the directory holds more files than were looked at, so not every change may be listed",
+	GapSharedOverlap:    "another task's session worked in the shared directory at the same time; not every change listed is this task's",
 }
 
 // ReviewBrief asks a reviewer for a verdict on one version: the person's requirements, what the version is and
@@ -122,16 +157,19 @@ func ReviewBrief(it store.Iteration, t store.Task, run store.Run, out store.Outp
 	}
 	b.WriteString("\n\nWhat there is to look at:")
 	g := out.Manifest.Git
+	f := out.Manifest.Files
 	switch {
+	case f != nil && f.ChangedTotal+f.RemovedTotal > 0:
+		writeFiles(&b, f)
 	case g != nil && g.Commits > 0:
 		fmt.Fprintf(&b, "\n%d commit(s) on branch %s, from %s to %s, changing %d file(s): %s.", g.Commits, g.Branch, short(g.Base), short(g.Head),
 			g.FilesTotal, list(g.Files, g.FilesTotal, 50))
 		if run.Input.Cwd != "" {
-			fmt.Fprintf(&b, "\nThat commit is checked out, detached, at %s. What you change there goes nowhere.", run.Input.Cwd)
+			fmt.Fprintf(&b, "\nThat commit is checked out, detached, at %s to look at; what you change there goes nowhere.", run.Input.Cwd)
 		}
 	default:
 		if g != nil && run.Input.Cwd != "" {
-			fmt.Fprintf(&b, "\nNo commit: the branch is where it started, %s, checked out at %s.", short(g.Base), run.Input.Cwd)
+			fmt.Fprintf(&b, "\nNo commit: the branch is where it started, %s, checked out at %s to look at.", short(g.Base), run.Input.Cwd)
 		}
 		writeReply(&b, out, body)
 	}
@@ -146,6 +184,22 @@ func ReviewBrief(it store.Iteration, t store.Task, run store.Run, out store.Outp
 	fmt.Fprintf(&b, "\n\nGive your verdict with the verify tool: pass or reject, with its basis: what you checked and what it showed, "+
 		"or for a reject what is wrong. It is for version %d only.", out.Rev)
 	return b.String()
+}
+
+func writeFiles(b *strings.Builder, f *store.FileFacts) {
+	paths := make([]string, len(f.Changed))
+	for i, c := range f.Changed {
+		paths[i] = c.Path
+	}
+	if f.ChangedTotal > 0 {
+		fmt.Fprintf(b, "\n%d file(s) new or changed in %s, saved as they were in %s: %s.", f.ChangedTotal, f.Dir, f.Place, list(paths, f.ChangedTotal, 50))
+	}
+	if f.RemovedTotal > 0 {
+		fmt.Fprintf(b, "\nGone from %s: %s.", f.Dir, list(f.Removed, f.RemovedTotal, 20))
+	}
+	if f.Place != "" {
+		fmt.Fprintf(b, "\nLook at them in %s; what you change there goes nowhere.", f.Place)
+	}
 }
 
 func writeReply(b *strings.Builder, out store.Output, body string) {

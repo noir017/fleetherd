@@ -1,7 +1,7 @@
 {
   "id": "iteration",
   "name": "Iteration",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "apiVersion": 1,
   "entry": {
     "runtime": "exec",
@@ -184,7 +184,7 @@
     "provides": [
       {
         "id": "iteration.supervision",
-        "version": "2.1.0",
+        "version": "2.2.0",
         "title": "Iteration supervision",
         "actions": [
           {
@@ -220,6 +220,26 @@
           {
             "id": "task.retry",
             "title": "Try again the step a task waits at",
+            "effect": true
+          },
+          {
+            "id": "task.move",
+            "title": "Put a task in front of another in the order tasks are taken up",
+            "effect": true
+          },
+          {
+            "id": "task.skip",
+            "title": "Set a task aside for good",
+            "effect": true
+          },
+          {
+            "id": "iteration.pause",
+            "title": "Pause an iteration: the sessions under way finish, or with now, stop where they are",
+            "effect": true
+          },
+          {
+            "id": "iteration.resume",
+            "title": "Let a paused iteration work again, unless a person paused it",
             "effect": true
           }
         ]

@@ -47,6 +47,14 @@ const (
 	OpRetry        Op = "retry"
 	OpApprove      Op = "approve"
 	OpVerification Op = "verification"
+	OpMove         Op = "move"
+	OpSkip         Op = "skip"
+	OpPause        Op = "pause"
+	OpResume       Op = "resume"
+	OpTerminate    Op = "terminate"
+	OpTakeover     Op = "takeover"
+	OpHandback     Op = "handback"
+	OpSettings     Op = "settings"
 )
 
 // Collaboration levels a plugin caller is held to, per iteration.
@@ -60,15 +68,20 @@ const (
 var collabRank = map[string]int{CollabOff: 0, CollabObserve: 1, CollabAssist: 2, CollabManage: 3}
 
 // opRank is the collaboration level a plugin needs for an operation; personal is what only a person decides: taking
-// a version in, sending it back, approving a plan change, and whether a task is reviewed.
-var opRank = map[Op]int{OpView: 1, OpAddTasks: 2, OpVerify: 2, OpInspect: 2, OpRetry: 3}
+// a version in, sending it back, approving a plan change, whether a task is reviewed, having a task to themselves,
+// ending the iteration and changing its settings.
+var opRank = map[Op]int{OpView: 1, OpAddTasks: 2, OpVerify: 2, OpInspect: 2, OpMove: 2, OpRetry: 3, OpSkip: 3, OpPause: 3, OpResume: 3}
 
-var personal = map[Op]bool{OpAccept: true, OpReject: true, OpApprove: true, OpVerification: true}
+var personal = map[Op]bool{OpAccept: true, OpReject: true, OpApprove: true, OpVerification: true, OpTakeover: true, OpHandback: true,
+	OpTerminate: true, OpSettings: true}
 
-// Refusal is an answer for the caller, in words they can act on.
+// Refusal is an answer for the caller, in words they can act on. Code and Args, when set, say the same for a page
+// to put into its own words.
 type Refusal struct {
 	Kind string
 	Msg  string
+	Code string
+	Args map[string]any
 }
 
 const (
@@ -84,14 +97,23 @@ func refuse(kind, format string, args ...any) error {
 	return &Refusal{Kind: kind, Msg: fmt.Sprintf(format, args...)}
 }
 
+// refuseCode is a refusal with a code and its facts; msg is the same in English, for callers that read text.
+func refuseCode(kind, code string, args map[string]any, msg string) error {
+	return &Refusal{Kind: kind, Msg: msg, Code: code, Args: args}
+}
+
 // authorize is the one place that says who may do what: a person anything, an agent what is not the person's own
-// or a retry, a plugin what the iteration's collaboration level allows short of the person's own.
+// nor needs the manage level, a plugin what the iteration's collaboration level allows short of the person's own.
+// A pause a person made is lifted only by a person.
 func authorize(a Actor, it store.Iteration, op Op) error {
+	if op == OpResume && a.Kind != ActorHuman && it.Control.PausedBy != nil && it.Control.PausedBy.Kind == string(ActorHuman) {
+		return refuseCode(RefusedDenied, "paused_by_person", nil, "the person paused this iteration; only they resume it")
+	}
 	switch a.Kind {
 	case ActorHuman:
 		return nil
 	case ActorAgent:
-		if personal[op] || op == OpRetry {
+		if personal[op] || opRank[op] >= collabRank[CollabManage] {
 			return refuse(RefusedDenied, "only the person decides that, on the iteration's page")
 		}
 		return nil
@@ -476,6 +498,9 @@ func (e *Engine) Verify(ctx context.Context, a Actor, in VerifyInput) (VerifyRes
 // applyVerdict moves a task on by a verdict on its current version, while that version is not taken in.
 func applyVerdict(ctx context.Context, tx *store.Tx, it store.Iteration, t store.Task, out store.Output, v *store.Verdict) error {
 	if out.Acceptance != nil && out.Acceptance.Decision == store.Accepted {
+		return nil
+	}
+	if personOnly(it.Config, t, out) && v.By.Kind != string(ActorHuman) {
 		return nil
 	}
 	switch {

@@ -34,6 +34,16 @@ func decoded[T any](raw json.RawMessage) (T, error) {
 	return in, nil
 }
 
+func steer(fn func(*engine.Engine, context.Context, engine.Actor, engine.DecideInput) (engine.IterationChanged, error)) manageFunc {
+	return func(ctx context.Context, eng *engine.Engine, actor engine.Actor, raw json.RawMessage) (any, error) {
+		in, err := decoded[engine.DecideInput](raw)
+		if err != nil {
+			return nil, err
+		}
+		return fn(eng, ctx, actor, in)
+	}
+}
+
 func decide(fn func(*engine.Engine, context.Context, engine.Actor, engine.DecideInput) (engine.Changed, error)) manageFunc {
 	return func(ctx context.Context, eng *engine.Engine, actor engine.Actor, raw json.RawMessage) (any, error) {
 		in, err := decoded[engine.DecideInput](raw)
@@ -80,6 +90,20 @@ var operations = map[string]manageFunc{
 	"retry":        decide((*engine.Engine).Retry),
 	"approve":      decide((*engine.Engine).Approve),
 	"verification": decide((*engine.Engine).SetVerification),
+	"move":         decide((*engine.Engine).Move),
+	"skip":         decide((*engine.Engine).Skip),
+	"takeover":     decide((*engine.Engine).Takeover),
+	"handback":     decide((*engine.Engine).Handback),
+	"pause":        steer((*engine.Engine).Pause),
+	"resume":       steer((*engine.Engine).Resume),
+	"terminate":    steer((*engine.Engine).Terminate),
+	"settings.get": func(ctx context.Context, eng *engine.Engine, actor engine.Actor, raw json.RawMessage) (any, error) {
+		in, err := decoded[engine.DecideInput](raw)
+		if err != nil {
+			return nil, err
+		}
+		return eng.SettingsGet(ctx, actor, in.Iteration)
+	},
 	"landing.retry": func(ctx context.Context, eng *engine.Engine, actor engine.Actor, raw json.RawMessage) (any, error) {
 		in, err := decoded[engine.DecideInput](raw)
 		if err != nil {
@@ -148,13 +172,17 @@ func (a *App) sessionCall(ctx context.Context, raw json.RawMessage) (any, error)
 
 // Service actions of iteration.supervision, for other plugins; the caller's level is the iteration's setting.
 var serviceOps = map[string]string{
-	"iterations.list": "view",
-	"progress.get":    "view",
-	"results.get":     "view",
-	"task.add":        "tasks.add",
-	"task.verify":     "verify",
-	"task.inspect":    "inspect",
-	"task.retry":      "retry",
+	"iterations.list":  "view",
+	"progress.get":     "view",
+	"results.get":      "view",
+	"task.add":         "tasks.add",
+	"task.verify":      "verify",
+	"task.inspect":     "inspect",
+	"task.retry":       "retry",
+	"task.move":        "move",
+	"task.skip":        "skip",
+	"iteration.pause":  "pause",
+	"iteration.resume": "resume",
 }
 
 func (a *App) serviceInvoke(ctx context.Context, raw json.RawMessage) (any, error) {
@@ -167,7 +195,7 @@ func (a *App) serviceInvoke(ctx context.Context, raw json.RawMessage) (any, erro
 		return nil, sdk.NewRPCError(sdk.ErrCodeMethodNotFound, "no action "+req.Service+"/"+req.Action, nil)
 	}
 	params := req.Params
-	if (op == "tasks.add" || op == "retry") && req.Context.OperationID != "" {
+	if (op == "tasks.add" || op == "retry" || op == "skip" || op == "move" || op == "pause" || op == "resume") && req.Context.OperationID != "" {
 		params = withDefault(params, "requestId", req.Context.OperationID)
 	}
 	if req.Action == "results.get" {
@@ -203,6 +231,14 @@ var pageOps = map[string]string{
 	"ui.iteration.tasks.approve":     "approve",
 	"ui.iteration.landing.retry":     "landing.retry",
 	"ui.decisions.list":              "decisions",
+	"ui.iteration.task.move":         "move",
+	"ui.iteration.task.skip":         "skip",
+	"ui.iteration.task.takeover":     "takeover",
+	"ui.iteration.task.handback":     "handback",
+	"ui.iteration.pause":             "pause",
+	"ui.iteration.resume":            "resume",
+	"ui.iteration.terminate":         "terminate",
+	"ui.iteration.settings.get":      "settings.get",
 	"ui.iteration.history.list":      "history",
 	"ui.iteration.outcomes.diff":     "diff",
 }
@@ -238,6 +274,10 @@ func (a *App) viewCall(ctx context.Context, req sdk.ViewCallRequest) (any, error
 		return a.createPreview(ctx, actor, req.Params)
 	case "ui.create.start":
 		return a.createStart(ctx, actor, req)
+	case "ui.iteration.settings.preview":
+		return a.settings(ctx, actor, req, false)
+	case "ui.iteration.settings.apply":
+		return a.settings(ctx, actor, req, true)
 	}
 	return nil, sdk.NewRPCError(sdk.ErrCodeMethodNotFound, "no view method "+req.Method, nil)
 }

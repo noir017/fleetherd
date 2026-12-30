@@ -11,7 +11,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const schemaVersion = 1
+const schemaVersion = 2
 
 const schema = `
 CREATE TABLE iterations (
@@ -162,12 +162,27 @@ func (s *Store) migrate(ctx context.Context) error {
 		return fmt.Errorf("iteration database is version %d, this plugin knows up to %d", v, schemaVersion)
 	}
 	return s.tx(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, schema); err != nil {
-			return err
+		if v == 0 {
+			if _, err := tx.ExecContext(ctx, schema); err != nil {
+				return err
+			}
+			v = 1
+		}
+		for ; v < schemaVersion; v++ {
+			if _, err := tx.ExecContext(ctx, upgrades[v]); err != nil {
+				return fmt.Errorf("upgrade the iteration database from version %d: %w", v, err)
+			}
 		}
 		_, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", schemaVersion))
 		return err
 	})
+}
+
+// upgrades[v] takes a database from version v to v+1.
+var upgrades = map[int]string{
+	1: `ALTER TABLE iterations ADD COLUMN control TEXT;
+ALTER TABLE tasks ADD COLUMN held TEXT;
+ALTER TABLE tasks ADD COLUMN wait_args TEXT;`,
 }
 
 func (s *Store) tx(ctx context.Context, fn func(*sql.Tx) error) error {

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -16,6 +17,8 @@ const (
 	GapNothingDelivered = "nothing_delivered"
 	GapReplyUnavailable = "reply_unavailable"
 	GapReplyTruncated   = "reply_truncated"
+	// GapNoCommits: a git task nobody reviews left a reply and no commit. Only a person takes it in.
+	GapNoCommits = "no_commits"
 )
 
 const listCap = 200
@@ -27,8 +30,11 @@ func (e *Engine) collect(ctx context.Context, it store.Iteration, run store.Run)
 	if last == nil {
 		return fmt.Errorf("run %s has no ended turn to collect", run.ID)
 	}
-	if last.Status == string(sdk.TopicTurnStatusFailed) || last.Status == string(sdk.TopicTurnStatusStopped) {
-		return e.failRun(ctx, run.ID, fmt.Errorf("the turn %s: %s", last.Status, firstNonEmpty(last.Error, "no reason given")))
+	switch last.Status {
+	case string(sdk.TopicTurnStatusFailed):
+		return e.failRun(ctx, run.ID, &turnFailed{msg: "the turn failed: " + firstNonEmpty(last.Error, "no reason given")})
+	case string(sdk.TopicTurnStatusStopped):
+		return e.stopRun(ctx, run.ID, "turn_stopped")
 	}
 	if run.Role == store.RoleReview {
 		return e.collectReview(ctx, it, run)
@@ -37,11 +43,28 @@ func (e *Engine) collect(ctx context.Context, it store.Iteration, run store.Run)
 	if err != nil {
 		return err
 	}
-	g, err := e.gitFacts(ctx, it, run.Input)
+	g, ff, gaps, err := e.leftBehind(ctx, it, run.Task, run.Input, run.ID, nil)
 	if err != nil {
 		return err
 	}
-	m := manifest(facts, g, reply)
+	m := manifest(facts, g, ff, reply)
+	m.Gaps = append(m.Gaps, gaps...)
+	if g != nil && g.Commits == 0 && strings.TrimSpace(reply) != "" {
+		t, err := e.st.Task(ctx, it.ID, run.Task)
+		if err != nil {
+			return err
+		}
+		if !needsReview(it.Config, t) {
+			m.Gaps = append(m.Gaps, GapNoCommits)
+		}
+	}
+	if it.Config.Workspace == WorkspaceShared && ff != nil {
+		if all, err := e.st.IterationRuns(ctx, it.ID); err != nil {
+			return err
+		} else if overlapped(all, run, e.nowMs()) {
+			m.Gaps = append(m.Gaps, GapSharedOverlap)
+		}
+	}
 	return e.update(ctx, run.ID, store.RunCollecting, func(tx *store.Tx, r *store.Run) error {
 		r.State, r.EndedAt = store.RunCollected, tx.Now()
 		_, err := e.newOutput(ctx, tx, it, run.Task, run.ID, run.Input.SpecRev, m, reply)
@@ -49,9 +72,23 @@ func (e *Engine) collect(ctx context.Context, it store.Iteration, run store.Run)
 	})
 }
 
+// errUnchanged says a place holds nothing other than the version it is compared with.
+var errUnchanged = errors.New("nothing changed")
+
+// leftBehind reads what a run left in its place: commits in a worktree, or the files changed in a directory, saved
+// under key. With same given, a directory whose changes are those of same is reported as errUnchanged, unsaved.
+func (e *Engine) leftBehind(ctx context.Context, it store.Iteration, task string, in store.RunInput, key string, same *store.FileFacts) (*store.GitFacts, *store.FileFacts, []string, error) {
+	if it.Config.Workspace == WorkspaceWorktree {
+		g, err := e.gitFacts(ctx, it, in)
+		return g, nil, nil, err
+	}
+	ff, gaps, err := e.placeFacts(ctx, it, task, in, key, same)
+	return nil, ff, gaps, err
+}
+
 // manifest puts what a run left together, with the gaps a person or an agent has to weigh.
-func manifest(facts store.ReplyFacts, g *store.GitFacts, reply string) store.Manifest {
-	m := store.Manifest{Reply: facts, Git: g}
+func manifest(facts store.ReplyFacts, g *store.GitFacts, ff *store.FileFacts, reply string) store.Manifest {
+	m := store.Manifest{Reply: facts, Git: g, Files: ff}
 	if g != nil && g.DirtyTotal > 0 {
 		m.Gaps = append(m.Gaps, GapUncommitted)
 	}
@@ -61,7 +98,7 @@ func manifest(facts store.ReplyFacts, g *store.GitFacts, reply string) store.Man
 	case string(sdk.TopicFullReplyStatusTruncated):
 		m.Gaps = append(m.Gaps, GapReplyTruncated)
 	}
-	if strings.TrimSpace(reply) == "" && (g == nil || g.Commits == 0) && (g == nil || g.DirtyTotal == 0) {
+	if strings.TrimSpace(reply) == "" && (g == nil || g.Commits == 0) && (g == nil || g.DirtyTotal == 0) && (ff == nil || ff.ChangedTotal+ff.RemovedTotal == 0) {
 		m.Gaps = append(m.Gaps, GapNothingDelivered)
 	}
 	return m
@@ -120,6 +157,29 @@ func (e *Engine) collectReview(ctx context.Context, it store.Iteration, run stor
 			Detail: mustJSON(map[string]any{"run": run.ID, "rev": t.OutputRev})})
 		return err
 	})
+}
+
+// gapsCleared says a version's gaps were weighed by a passing verdict: anyone's, but a person's when the task is not
+// reviewed and there is no commit to it.
+func gapsCleared(c store.Config, t store.Task, o store.Output) bool {
+	if o.Review == nil || o.Review.Decision != verdictPass {
+		return false
+	}
+	return o.Review.By.Kind == string(ActorHuman) || !personOnly(c, t, o)
+}
+
+// personOnly: a version of a task nobody reviews, with no commit, is the person's alone to decide on.
+func personOnly(c store.Config, t store.Task, o store.Output) bool {
+	return hasGap(o, GapNoCommits) && !needsReview(c, t)
+}
+
+func hasGap(o store.Output, gap string) bool {
+	for _, g := range o.Manifest.Gaps {
+		if g == gap {
+			return true
+		}
+	}
+	return false
 }
 
 // needsReview: the choice made for the task, else the iteration's setting; with "pick", a task nobody chose for
@@ -240,9 +300,8 @@ func (e *Engine) accept(ctx context.Context, it store.Iteration, t store.Task) e
 		if err != nil || fresh.Revision != t.Revision {
 			return err
 		}
-		passed := out.Review != nil && out.Review.Decision == verdictPass
 		switch {
-		case len(out.Manifest.Gaps) > 0 && !passed:
+		case len(out.Manifest.Gaps) > 0 && !gapsCleared(it.Config, fresh, out):
 			return tx.UpdateTask(ctx, it.ID, t.ID, store.TaskUpdate{Wait: str(WaitNeedsDecision), Detail: str(strings.Join(out.Manifest.Gaps, ","))})
 		case t.Spec.SelfAccept || it.Config.Acceptance == "all" || (it.Config.Acceptance == "pick" && out.Review != nil && out.Review.AskPerson):
 			return tx.UpdateTask(ctx, it.ID, t.ID, store.TaskUpdate{Wait: str(WaitHumanAccept)})

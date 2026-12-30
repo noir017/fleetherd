@@ -8,20 +8,23 @@ import (
 	"strings"
 )
 
-const iterationCols = `id, create_key, state, state_reason, revision, config, grant_id, baseline_oid, wake_at, created_at, updated_at`
+const iterationCols = `id, create_key, state, state_reason, revision, config, grant_id, baseline_oid, wake_at, created_at, updated_at, control`
 
 type scanner interface{ Scan(dest ...any) error }
 
 func scanIteration(r scanner) (Iteration, error) {
 	var it Iteration
-	var reason, cfg, grant, base sql.NullString
+	var reason, cfg, grant, base, control sql.NullString
 	var wake sql.NullInt64
-	if err := r.Scan(&it.ID, &it.CreateKey, &it.State, &reason, &it.Revision, &cfg, &grant, &base, &wake, &it.CreatedAt, &it.UpdatedAt); err != nil {
+	if err := r.Scan(&it.ID, &it.CreateKey, &it.State, &reason, &it.Revision, &cfg, &grant, &base, &wake, &it.CreatedAt, &it.UpdatedAt, &control); err != nil {
 		return it, err
 	}
 	c, err := fromJSON[Config](cfg)
 	if err != nil {
 		return it, fmt.Errorf("iteration %s config: %w", it.ID, err)
+	}
+	if it.Control, err = fromJSON[Control](control); err != nil {
+		return it, fmt.Errorf("iteration %s control: %w", it.ID, err)
 	}
 	it.Config, it.StateReason, it.GrantID, it.BaselineOID, it.WakeAt = c, reason.String, grant.String, base.String, wake.Int64
 	return it, nil
@@ -80,9 +83,9 @@ func (t *Tx) InsertIteration(ctx context.Context, it Iteration) (Iteration, bool
 		return it, false, err
 	}
 	it.CreatedAt, it.UpdatedAt, it.Revision = t.now, t.now, 1
-	_, err := t.tx.ExecContext(ctx, `INSERT INTO iterations (`+iterationCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+	_, err := t.tx.ExecContext(ctx, `INSERT INTO iterations (`+iterationCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
 		it.ID, it.CreateKey, it.State, nullStr(it.StateReason), it.Revision, toJSON(it.Config), nullStr(it.GrantID),
-		nullStr(it.BaselineOID), nullInt(it.WakeAt), it.CreatedAt, it.UpdatedAt)
+		nullStr(it.BaselineOID), nullInt(it.WakeAt), it.CreatedAt, it.UpdatedAt, toJSON(it.Control))
 	return it, true, err
 }
 
@@ -94,6 +97,7 @@ type IterationUpdate struct {
 	BaselineOID *string
 	WakeAt      *int64
 	Config      *Config
+	Control     *Control
 }
 
 func (t *Tx) UpdateIteration(ctx context.Context, id string, u IterationUpdate) error {
@@ -117,6 +121,9 @@ func (t *Tx) UpdateIteration(ctx context.Context, id string, u IterationUpdate) 
 	if u.Config != nil {
 		sets, args = append(sets, "config = ?"), append(args, toJSON(*u.Config))
 	}
+	if u.Control != nil {
+		sets, args = append(sets, "control = ?"), append(args, toJSON(*u.Control))
+	}
 	res, err := t.tx.ExecContext(ctx, "UPDATE iterations SET "+strings.Join(sets, ", ")+" WHERE id = ?", append(args, id)...)
 	return mustOne(res, err)
 }
@@ -135,20 +142,26 @@ func mustOne(res sql.Result, err error) error {
 	return nil
 }
 
-const taskCols = `iid, id, seq, source_key, spec, priority, position, approved, phase, wait_reason, wait_detail, wake_at, revision, spec_rev, output_rev, reworks, created_at, updated_at`
+const taskCols = `iid, id, seq, source_key, spec, priority, position, approved, phase, wait_reason, wait_detail, wake_at, revision, spec_rev, output_rev, reworks, created_at, updated_at, held, wait_args`
 
 func scanTask(r scanner) (Task, error) {
 	var t Task
-	var spec, wait, detail sql.NullString
+	var spec, wait, detail, held, wargs sql.NullString
 	var wake, outRev sql.NullInt64
 	var approved int
 	if err := r.Scan(&t.IID, &t.ID, &t.Seq, &t.SourceKey, &spec, &t.Priority, &t.Position, &approved, &t.Phase, &wait, &detail,
-		&wake, &t.Revision, &t.SpecRev, &outRev, &t.Reworks, &t.CreatedAt, &t.UpdatedAt); err != nil {
+		&wake, &t.Revision, &t.SpecRev, &outRev, &t.Reworks, &t.CreatedAt, &t.UpdatedAt, &held, &wargs); err != nil {
 		return t, err
 	}
 	sp, err := fromJSON[TaskSpec](spec)
 	if err != nil {
 		return t, fmt.Errorf("task %s/%s spec: %w", t.IID, t.ID, err)
+	}
+	if t.Held, err = fromJSON[*Hold](held); err != nil {
+		return t, fmt.Errorf("task %s/%s hold: %w", t.IID, t.ID, err)
+	}
+	if t.WaitArgs, err = fromJSON[map[string]any](wargs); err != nil {
+		return t, fmt.Errorf("task %s/%s wait: %w", t.IID, t.ID, err)
 	}
 	t.Spec, t.Approved, t.WaitReason, t.WaitDetail, t.WakeAt, t.OutputRev = sp, approved == 1, wait.String, detail.String, wake.Int64, int(outRev.Int64)
 	return t, nil
@@ -287,15 +300,22 @@ func boolInt(b bool) int {
 	return 0
 }
 
-// TaskUpdate changes the fields that are set. Wait is always written with Phase, so a new phase never keeps an old reason.
+// TaskUpdate changes the fields that are set. Wait is always written with Phase, so a new phase never keeps an old
+// reason or an old time to wait for; Detail and Args are always written with Wait.
 type TaskUpdate struct {
 	Phase     string
 	Wait      *string
 	Detail    *string
+	Args      map[string]any
 	OutputRev *int
 	Approved  *bool
 	Reworks   *int
 	Spec      *TaskSpec
+	WakeAt    *int64
+	Position  *int
+	// Held sets the hold; Release takes it away.
+	Held    *Hold
+	Release bool
 }
 
 func (t *Tx) UpdateTask(ctx context.Context, iid, id string, u TaskUpdate) error {
@@ -307,6 +327,10 @@ func (t *Tx) UpdateTask(ctx context.Context, iid, id string, u TaskUpdate) error
 			empty := ""
 			u.Wait = &empty
 		}
+		if u.WakeAt == nil {
+			var zero int64
+			u.WakeAt = &zero
+		}
 	}
 	if u.Wait != nil {
 		sets, args = append(sets, "wait_reason = ?"), append(args, nullStr(*u.Wait))
@@ -314,6 +338,22 @@ func (t *Tx) UpdateTask(ctx context.Context, iid, id string, u TaskUpdate) error
 			empty := ""
 			u.Detail = &empty
 		}
+		wa := sql.NullString{}
+		if len(u.Args) > 0 {
+			wa = sql.NullString{String: toJSON(u.Args), Valid: true}
+		}
+		sets, args = append(sets, "wait_args = ?"), append(args, wa)
+	}
+	if u.WakeAt != nil {
+		sets, args = append(sets, "wake_at = ?"), append(args, nullInt(*u.WakeAt))
+	}
+	if u.Position != nil {
+		sets, args = append(sets, "position = ?"), append(args, *u.Position)
+	}
+	if u.Held != nil {
+		sets, args = append(sets, "held = ?"), append(args, toJSON(u.Held))
+	} else if u.Release {
+		sets = append(sets, "held = NULL")
 	}
 	if u.Detail != nil {
 		sets, args = append(sets, "wait_detail = ?"), append(args, nullStr(*u.Detail))
@@ -335,10 +375,10 @@ func (t *Tx) UpdateTask(ctx context.Context, iid, id string, u TaskUpdate) error
 }
 
 // Ready lists the approved tasks that wait for a session, in dispatch order: an executor's when every prerequisite is
-// done, a reviewer's when there is a version to look at.
+// done, a reviewer's when there is a version to look at. A task a person holds, or one that is to wait a while, is not.
 func (t *Tx) Ready(ctx context.Context, iid string) ([]Task, error) {
 	rows, err := t.tx.QueryContext(ctx, `SELECT `+prefixed("t.", taskCols)+` FROM tasks AS t
-		WHERE t.iid = ? AND t.approved = 1 AND t.wait_reason IS NULL
+		WHERE t.iid = ? AND t.approved = 1 AND t.wait_reason IS NULL AND t.held IS NULL AND (t.wake_at IS NULL OR t.wake_at <= `+fmt.Sprint(t.now)+`)
 		  AND NOT EXISTS (SELECT 1 FROM runs AS r WHERE r.iid = t.iid AND r.task = t.id AND r.ended_at IS NULL)
 		  AND ((t.phase = ? AND NOT EXISTS (SELECT 1 FROM needs AS n JOIN tasks AS p ON p.iid = n.iid AND p.id = n.parent
 		                  WHERE n.iid = t.iid AND n.task = t.id AND p.phase <> ?))
@@ -357,6 +397,24 @@ func (t *Tx) Ready(ctx context.Context, iid string) ([]Task, error) {
 		out = append(out, task)
 	}
 	return out, rows.Err()
+}
+
+// Wakeable clears the waits of the given kinds whose time has come; they end by themselves.
+func (t *Tx) Wakeable(ctx context.Context, iid string, reasons ...string) (int64, error) {
+	if len(reasons) == 0 {
+		return 0, nil
+	}
+	q := "UPDATE tasks SET wait_reason = NULL, wait_detail = NULL, wait_args = NULL, wake_at = NULL, revision = revision + 1, updated_at = ? " +
+		"WHERE iid = ? AND wake_at IS NOT NULL AND wake_at <= ? AND wait_reason IN (" + strings.TrimSuffix(strings.Repeat("?,", len(reasons)), ",") + ")"
+	args := []any{t.now, iid, t.now}
+	for _, r := range reasons {
+		args = append(args, r)
+	}
+	res, err := t.tx.ExecContext(ctx, q, args...)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }
 
 func prefixed(p, cols string) string {

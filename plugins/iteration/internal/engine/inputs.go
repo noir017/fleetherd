@@ -34,6 +34,13 @@ func (e *Engine) inputsFor(ctx context.Context, h *gitops.Handle, it store.Itera
 		if g := o.Manifest.Git; g != nil && g.Commits > 0 {
 			ref.Head, ref.Files = g.Head, fmt.Sprintf("%d file(s): %s", g.FilesTotal, list(g.Files, g.FilesTotal, 20))
 		}
+		if f := o.Manifest.Files; f != nil && f.Place != "" {
+			paths := make([]string, len(f.Changed))
+			for i, c := range f.Changed {
+				paths[i] = c.Path
+			}
+			ref.Place, ref.Files = f.Place, fmt.Sprintf("%d file(s): %s", f.ChangedTotal, list(paths, f.ChangedTotal, 20))
+		}
 		body, err := e.st.OutputBody(ctx, it.ID, p, o.Rev)
 		if err != nil {
 			return nil, err

@@ -90,7 +90,16 @@ func (a *App) start(ctx context.Context, p *sdk.Plugin) error {
 	if _, err := p.Call(ctx, sdk.MethodEventsSubscribe, map[string]any{"source": sdk.EventSourceGatewayTopics}); err != nil {
 		a.logf("subscribe to topic events: %v; sessions are checked on a timer instead", err)
 	}
-	return a.eng.Start()
+	for _, src := range []string{sdk.EventSourceGatewayGrants, sdk.EventSourceGatewayAgents} {
+		if _, err := p.Call(ctx, sdk.MethodEventsSubscribe, map[string]any{"source": src}); err != nil {
+			a.logf("subscribe to %s: %v; it is checked on a timer instead", src, err)
+		}
+	}
+	if err := a.eng.Start(); err != nil {
+		return err
+	}
+	go a.eng.CheckGrants(context.WithoutCancel(ctx))
+	return nil
 }
 
 func (a *App) Stop() {
@@ -129,23 +138,52 @@ func (a *App) eventsDeliver(ctx context.Context, raw json.RawMessage) (any, erro
 		return nil, err
 	}
 	if req.Gap != nil {
-		a.logf("topic events skipped some (%s); looking at every session", req.Gap.Reason)
+		a.logf("events skipped some (%s); looking at every session and grant", req.Gap.Reason)
 		eng.Recheck()
+		go eng.CheckGrants(context.WithoutCancel(ctx))
 	}
 	for _, ev := range req.Events {
-		if ev.Source != sdk.EventSourceGatewayTopics || ev.Type != sdk.EventTopicTurnEnded {
-			continue
-		}
-		var turn sdk.TopicTurnRecord
-		if err := json.Unmarshal(ev.Data, &turn); err != nil || turn.TopicID == "" {
-			a.logf("event %s: unreadable turn: %v", ev.ID, err)
-			continue
-		}
-		if err := eng.TurnEnded(ctx, ev.ID, turn); err != nil {
+		if err := a.event(ctx, eng, ev); err != nil {
 			return nil, err
 		}
 	}
 	return map[string]any{}, nil
+}
+
+type controlEvent struct {
+	TopicID       string `json:"topicId"`
+	Actor         string `json:"actor"`
+	ControlStatus string `json:"controlStatus"`
+}
+
+func (a *App) event(ctx context.Context, eng *engine.Engine, ev sdk.PluginEvent) error {
+	switch {
+	case ev.Source == sdk.EventSourceGatewayTopics && ev.Type == sdk.EventTopicTurnEnded:
+		var turn sdk.TopicTurnRecord
+		if err := json.Unmarshal(ev.Data, &turn); err != nil || turn.TopicID == "" {
+			a.logf("event %s: unreadable turn: %v", ev.ID, err)
+			return nil
+		}
+		return eng.TurnEnded(ctx, ev.ID, turn)
+	case ev.Source == sdk.EventSourceGatewayTopics && ev.Type == sdk.EventTopicControlChanged:
+		var c controlEvent
+		if err := json.Unmarshal(ev.Data, &c); err != nil || c.TopicID == "" {
+			a.logf("event %s: unreadable control change: %v", ev.ID, err)
+			return nil
+		}
+		return eng.TopicControl(ctx, ev.ID, c.TopicID, c.ControlStatus, c.Actor)
+	case ev.Source == sdk.EventSourceGatewayGrants && ev.Type == sdk.EventGrantRevoked:
+		var g struct {
+			Grant sdk.ScopeGrant `json:"grant"`
+		}
+		if err := json.Unmarshal(ev.Data, &g); err != nil || g.Grant.GrantID == "" {
+			return eng.GrantRevoked(ctx, ev.Object)
+		}
+		return eng.GrantRevoked(ctx, g.Grant.GrantID)
+	case ev.Source == sdk.EventSourceGatewayAgents:
+		eng.WakeAll()
+	}
+	return nil
 }
 
 // push tells open pages that an iteration changed, at most a few times a second.
@@ -167,8 +205,12 @@ func (a *App) push(iid string) {
 		a.pushMu.Unlock()
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
+		data := map[string]any{"iterations": ids}
+		if seq, err := a.st.LatestSeq(ctx); err == nil {
+			data["seq"] = seq
+		}
 		for _, view := range []string{ViewPage, ViewSide} {
-			if _, err := a.p.EmitUI(ctx, sdk.UIEmitParams{View: view, Event: "changed", Data: map[string]any{"iterations": ids}}); err != nil {
+			if _, err := a.p.EmitUI(ctx, sdk.UIEmitParams{View: view, Event: "changed", Data: data}); err != nil {
 				a.logf("tell the page: %v", err)
 			}
 		}
@@ -182,7 +224,14 @@ func (a *App) rpcError(err error) error {
 	}
 	var r *engine.Refusal
 	if errors.As(err, &r) {
-		data, _ := json.Marshal(map[string]string{"reason": r.Kind})
+		d := map[string]any{"reason": r.Kind}
+		if r.Code != "" {
+			d["code"] = r.Code
+			if len(r.Args) > 0 {
+				d["args"] = r.Args
+			}
+		}
+		data, _ := json.Marshal(d)
 		if r.Kind == engine.RefusedDenied {
 			return sdk.NewRPCError(sdk.ErrCodePermissionDenied, r.Msg, data)
 		}

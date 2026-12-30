@@ -38,6 +38,16 @@ func (e *Engine) deliver(ctx context.Context, it store.Iteration, t store.Task) 
 	if err != nil {
 		return err
 	}
+	if it.Config.Workspace != WorkspaceWorktree {
+		d := store.Delivery{Kind: "text"}
+		if f := out.Manifest.Files; f != nil && f.ChangedTotal+f.RemovedTotal > 0 {
+			d.Kind, d.Place = "files", f.Place
+			if it.Config.Workspace == WorkspaceShared {
+				d.Kind, d.Place = "in_place", f.Dir
+			}
+		}
+		return e.delivered(ctx, it, t, out.Rev, d)
+	}
 	g := out.Manifest.Git
 	if g == nil || g.Commits == 0 {
 		return e.delivered(ctx, it, t, out.Rev, store.Delivery{Kind: "text"})

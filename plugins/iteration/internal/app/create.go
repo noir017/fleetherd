@@ -63,23 +63,25 @@ func (a *App) createMeta(ctx context.Context) (any, error) {
 // createInput is the create form. CreateKey is made once by the page per form, so a second click is the same
 // request.
 type createInput struct {
-	CreateKey    string             `json:"createKey"`
-	Title        string             `json:"title"`
-	Direction    string             `json:"direction,omitempty"`
-	Method       string             `json:"method,omitempty"`
-	Host         string             `json:"host,omitempty"`
-	Root         string             `json:"root"`
-	TargetBranch string             `json:"targetBranch"`
-	Workers      []store.Candidate  `json:"workers"`
-	Reviewers    []store.Candidate  `json:"reviewers,omitempty"`
-	ReworkLimit  *int               `json:"reworkLimit,omitempty"`
-	Concurrency  int                `json:"concurrency"`
-	Verification string             `json:"verification,omitempty"`
-	Acceptance   string             `json:"acceptance,omitempty"`
-	PlanReview   string             `json:"planReview,omitempty"`
-	Collab       string             `json:"collab,omitempty"`
-	Tasks        []engine.TaskInput `json:"tasks,omitempty"`
-	TasksText    string             `json:"tasksText,omitempty"`
+	CreateKey      string             `json:"createKey"`
+	Title          string             `json:"title"`
+	Direction      string             `json:"direction,omitempty"`
+	Method         string             `json:"method,omitempty"`
+	Host           string             `json:"host,omitempty"`
+	Workspace      string             `json:"workspace,omitempty"`
+	SharedParallel bool               `json:"sharedParallel,omitempty"`
+	Root           string             `json:"root"`
+	TargetBranch   string             `json:"targetBranch"`
+	Workers        []store.Candidate  `json:"workers"`
+	Reviewers      []store.Candidate  `json:"reviewers,omitempty"`
+	ReworkLimit    *int               `json:"reworkLimit,omitempty"`
+	Concurrency    int                `json:"concurrency"`
+	Verification   string             `json:"verification,omitempty"`
+	Acceptance     string             `json:"acceptance,omitempty"`
+	PlanReview     string             `json:"planReview,omitempty"`
+	Collab         string             `json:"collab,omitempty"`
+	Tasks          []engine.TaskInput `json:"tasks,omitempty"`
+	TasksText      string             `json:"tasksText,omitempty"`
 }
 
 type preview struct {
@@ -142,16 +144,18 @@ func (p *previews) get(id string) (preview, bool) {
 }
 
 type previewResult struct {
-	PreviewID   string             `json:"previewId,omitempty"`
-	IterationID string             `json:"iterationId"`
-	OK          bool               `json:"ok"`
-	Issues      []string           `json:"issues"`
-	Repo        map[string]string  `json:"repo,omitempty"`
-	Tag         string             `json:"tag,omitempty"`
-	Worktrees   string             `json:"worktrees,omitempty"`
-	Grant       any                `json:"grant,omitempty"`
-	Tasks       []engine.TaskInput `json:"tasks"`
-	Existing    *existingRef       `json:"existing,omitempty"`
+	PreviewID   string   `json:"previewId,omitempty"`
+	IterationID string   `json:"iterationId"`
+	OK          bool     `json:"ok"`
+	Issues      []string `json:"issues"`
+	// IssueList is Issues again, each with a code and its facts where the plugin has one.
+	IssueList []issue            `json:"issueList"`
+	Repo      map[string]string  `json:"repo,omitempty"`
+	Tag       string             `json:"tag,omitempty"`
+	Worktrees string             `json:"worktrees,omitempty"`
+	Grant     any                `json:"grant,omitempty"`
+	Tasks     []engine.TaskInput `json:"tasks"`
+	Existing  *existingRef       `json:"existing,omitempty"`
 }
 
 type existingRef struct {
@@ -174,8 +178,13 @@ func (a *App) createPreview(ctx context.Context, actor engine.Actor, raw json.Ra
 }
 
 // buildPreview checks the form and reads the target branch, and writes nothing anywhere: no git, no database row.
-func (a *App) buildPreview(ctx context.Context, eng *engine.Engine, actor engine.Actor, in createInput) (previewResult, *preview) {
-	res := previewResult{Issues: []string{}, Tasks: []engine.TaskInput{}}
+func (a *App) buildPreview(ctx context.Context, eng *engine.Engine, actor engine.Actor, in createInput) (res previewResult, _ *preview) {
+	res = previewResult{Issues: []string{}, IssueList: []issue{}, Tasks: []engine.TaskInput{}}
+	defer func() {
+		for _, s := range res.Issues[len(res.IssueList):] {
+			res.IssueList = append(res.IssueList, issue{Text: s})
+		}
+	}()
 	if strings.TrimSpace(in.CreateKey) == "" {
 		res.Issues = append(res.Issues, "the page sent no create key")
 		return res, nil
@@ -186,7 +195,10 @@ func (a *App) buildPreview(ctx context.Context, eng *engine.Engine, actor engine
 	if res.IterationID == "" {
 		res.IterationID = a.previews.idFor(in.CreateKey)
 	}
-	cfg, issues := a.config(ctx, in)
+	cfg, issues, codedIssues := a.config(ctx, in)
+	for _, ci := range codedIssues {
+		res.Issues, res.IssueList = append(res.Issues, ci.Text), append(res.IssueList, ci)
+	}
 	res.Issues = append(res.Issues, issues...)
 	tasks := in.Tasks
 	if len(tasks) == 0 {
@@ -196,18 +208,34 @@ func (a *App) buildPreview(ctx context.Context, eng *engine.Engine, actor engine
 		res.Issues = append(res.Issues, err.Error())
 	}
 	res.Tasks = tasks
-	if cfg.Root == "" || len(issues) > 0 {
+	if cfg.Root == "" || len(issues)+len(codedIssues) > 0 {
 		return res, nil
 	}
-	baseline, root, err := a.readTarget(ctx, cfg)
+	var baseline, root string
+	var err error
+	if cfg.Workspace == engine.WorkspaceWorktree {
+		baseline, root, err = a.readTarget(ctx, cfg)
+	} else {
+		var ci *issue
+		root, ci = a.readPlace(ctx, cfg)
+		if ci != nil {
+			res.Issues, res.IssueList = append(res.Issues, ci.Text), append(res.IssueList, *ci)
+			return res, nil
+		}
+	}
 	if err != nil {
 		res.Issues = append(res.Issues, err.Error())
 		return res, nil
 	}
 	cfg.Root, cfg.CreatedBy = root, actor.ID
-	res.Repo = map[string]string{"host": cfg.Host, "root": cfg.Root, "targetBranch": cfg.TargetBranch, "baseline": baseline}
-	res.Tag = engine.TagName(res.IterationID)
-	res.Worktrees = ".worktrees/iter-" + res.IterationID + "-<task>"
+	res.Repo = map[string]string{"host": cfg.Host, "root": cfg.Root, "targetBranch": cfg.TargetBranch, "baseline": baseline, "workspace": cfg.Workspace}
+	switch cfg.Workspace {
+	case engine.WorkspaceWorktree:
+		res.Tag = engine.TagName(res.IterationID)
+		res.Worktrees = ".worktrees/iter-" + res.IterationID + "-<task>"
+	case engine.WorkspaceDir:
+		res.Worktrees = ".worktrees/iter-" + res.IterationID + "-<task>"
+	}
 	grant := engine.GrantRequest(res.IterationID, cfg, baseline)
 	res.Grant = map[string]any{"host": grant.Host, "roots": grant.Roots, "agents": grant.Agents, "purposes": grant.Purposes,
 		"commands": grant.Commands, "git": grant.Git}
@@ -231,11 +259,21 @@ func oneOf(v string, allowed ...string) bool {
 }
 
 // config reads the form into settings and lists what keeps it from starting.
-func (a *App) config(ctx context.Context, in createInput) (store.Config, []string) {
+func (a *App) config(ctx context.Context, in createInput) (store.Config, []string, []issue) {
 	c := store.Config{Title: strings.TrimSpace(in.Title), Direction: strings.TrimSpace(in.Direction), Method: strings.TrimSpace(in.Method),
-		Workspace: engine.WorkspaceWorktree, Host: strings.TrimSpace(in.Host), Root: strings.TrimSpace(in.Root),
+		Workspace: strings.TrimSpace(in.Workspace), Host: strings.TrimSpace(in.Host), Root: strings.TrimSpace(in.Root),
 		TargetBranch: strings.TrimSpace(in.TargetBranch), Concurrency: in.Concurrency, Verification: in.Verification,
-		Acceptance: in.Acceptance, PlanReview: in.PlanReview, Collab: in.Collab, Stop: "list", ReworkLimit: 3}
+		Acceptance: in.Acceptance, PlanReview: in.PlanReview, Collab: in.Collab, Stop: "list", ReworkLimit: 3, SharedParallel: in.SharedParallel}
+	if c.Workspace == "" {
+		c.Workspace = engine.WorkspaceWorktree
+	}
+	var codedIssues []issue
+	if !oneOf(c.Workspace, engine.WorkspaceWorktree, engine.WorkspaceDir, engine.WorkspaceShared, engine.WorkspaceText) {
+		codedIssues = append(codedIssues, coded("workspace_value", map[string]any{"workspace": c.Workspace}, "the workspace is worktree, dir, shared or text"))
+	}
+	if c.Workspace != engine.WorkspaceWorktree {
+		c.TargetBranch = ""
+	}
 	if c.Host == "" {
 		c.Host = "local"
 	}
@@ -257,7 +295,7 @@ func (a *App) config(ctx context.Context, in createInput) (store.Config, []strin
 	if c.Root == "" || !strings.HasPrefix(c.Root, "/") {
 		issues = append(issues, "say where the repository is, as an absolute path")
 	}
-	if !gitops.ValidBranch(c.TargetBranch) {
+	if c.Workspace == engine.WorkspaceWorktree && !gitops.ValidBranch(c.TargetBranch) {
 		issues = append(issues, fmt.Sprintf("%q is not a branch name this plugin takes", c.TargetBranch))
 	}
 	if c.Concurrency < 1 || c.Concurrency > 16 {
@@ -279,17 +317,33 @@ func (a *App) config(ctx context.Context, in createInput) (store.Config, []strin
 		issues = append(issues, "collaboration is off, observe, assist or manage")
 	}
 	if len(in.Workers) == 0 {
-		return c, append(issues, "choose who does the work")
+		return c, append(issues, "choose who does the work"), codedIssues
 	}
 	known, err := a.agents(ctx)
 	if err != nil {
-		return c, append(issues, "the gateway did not list its agents: "+err.Error())
+		return c, append(issues, "the gateway did not list its agents: "+err.Error()), codedIssues
 	}
 	var bad []string
 	c.Workers, bad = candidates(known, c.Host, in.Workers)
 	issues = append(issues, bad...)
 	c.Reviewers, bad = candidates(known, c.Host, in.Reviewers)
-	return c, append(issues, bad...)
+	return c, append(issues, bad...), codedIssues
+}
+
+// readPlace opens a directory for a non-git iteration without a grant and makes sure it is one.
+func (a *App) readPlace(ctx context.Context, c store.Config) (string, *issue) {
+	h, err := gitops.Repo{WS: a.p, Host: c.Host, Root: c.Root}.Open(ctx)
+	if err != nil {
+		ci := coded("root_unreachable", map[string]any{"root": c.Root, "host": c.Host, "error": err.Error()}, "cannot open %s on %s: %v", c.Root, c.Host, err)
+		return "", &ci
+	}
+	defer h.Close()
+	st, err := a.p.WorkspaceStat(ctx, sdk.WorkspaceStatParams{WorkspaceRef: h.Ref(), Host: c.Host, Path: "."})
+	if err != nil || !st.Exists || st.Dir == nil || !*st.Dir {
+		ci := coded("root_not_dir", map[string]any{"root": c.Root}, "%s is not a directory", c.Root)
+		return "", &ci
+	}
+	return h.Root(), nil
 }
 
 // candidates keeps the agents that are there and work where the repository is, and says what is wrong with the rest.

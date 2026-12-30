@@ -65,28 +65,46 @@ type Config struct {
 	Reviewers    []Candidate `json:"reviewers,omitempty"`
 	Manager      *Candidate  `json:"manager,omitempty"`
 	Concurrency  int         `json:"concurrency"`
-	Verification string      `json:"verification"`
-	Acceptance   string      `json:"acceptance"`
-	PlanReview   string      `json:"planReview"`
-	ReworkLimit  int         `json:"reworkLimit"`
-	Collab       string      `json:"collab"`
-	Stop         string      `json:"stop"`
-	Commands     Commands    `json:"commands,omitempty"`
-	CreatedBy    string      `json:"createdBy,omitempty"`
+	// SharedParallel lets several executors work at once in a shared directory; off, they take turns there.
+	SharedParallel bool     `json:"sharedParallel,omitempty"`
+	Verification   string   `json:"verification"`
+	Acceptance     string   `json:"acceptance"`
+	PlanReview     string   `json:"planReview"`
+	ReworkLimit    int      `json:"reworkLimit"`
+	Collab         string   `json:"collab"`
+	Stop           string   `json:"stop"`
+	Commands       Commands `json:"commands,omitempty"`
+	CreatedBy      string   `json:"createdBy,omitempty"`
 }
 
+// Control is how an iteration is held: paused, and how; ended, and by whom; its grant taken back.
+type Control struct {
+	PausedBy *ActorRef `json:"pausedBy,omitempty"`
+	// PauseNow: the sessions under way were stopped, not left to finish.
+	PauseNow bool      `json:"pauseNow,omitempty"`
+	PausedAt int64     `json:"pausedAt,omitempty"`
+	EndedBy  *ActorRef `json:"endedBy,omitempty"`
+	EndedAt  int64     `json:"endedAt,omitempty"`
+	// Revoked is when the grant named in RevokedGrant was taken back; nothing that needs it is done until a new one.
+	Revoked      int64  `json:"revoked,omitempty"`
+	RevokedGrant string `json:"revokedGrant,omitempty"`
+}
+
+func (c Control) Pausing() bool { return c.PausedBy != nil }
+
 type Iteration struct {
-	ID          string `json:"id"`
-	CreateKey   string `json:"-"`
-	State       string `json:"state"`
-	StateReason string `json:"stateReason,omitempty"`
-	Revision    int64  `json:"revision"`
-	Config      Config `json:"config"`
-	GrantID     string `json:"grantId,omitempty"`
-	BaselineOID string `json:"baselineOid,omitempty"`
-	WakeAt      int64  `json:"wakeAt,omitempty"`
-	CreatedAt   int64  `json:"createdAt"`
-	UpdatedAt   int64  `json:"updatedAt"`
+	ID          string  `json:"id"`
+	CreateKey   string  `json:"-"`
+	State       string  `json:"state"`
+	StateReason string  `json:"stateReason,omitempty"`
+	Revision    int64   `json:"revision"`
+	Config      Config  `json:"config"`
+	GrantID     string  `json:"grantId,omitempty"`
+	BaselineOID string  `json:"baselineOid,omitempty"`
+	WakeAt      int64   `json:"wakeAt,omitempty"`
+	CreatedAt   int64   `json:"createdAt"`
+	UpdatedAt   int64   `json:"updatedAt"`
+	Control     Control `json:"control"`
 }
 
 // ActorRef names who did something, as the gateway vouched for it.
@@ -107,6 +125,15 @@ type TaskSpec struct {
 	SelfAccept bool `json:"selfAccept,omitempty"`
 }
 
+// Hold is a person having a task to themselves: taken over on the page, or in its topic (Via "topic", with the
+// topic's control status). Nothing automatic is done for the task while it is held.
+type Hold struct {
+	By     ActorRef `json:"by"`
+	Via    string   `json:"via"`
+	Status string   `json:"status,omitempty"`
+	At     int64    `json:"at"`
+}
+
 type Task struct {
 	IID        string   `json:"-"`
 	ID         string   `json:"id"`
@@ -119,14 +146,17 @@ type Task struct {
 	Phase      string   `json:"phase"`
 	WaitReason string   `json:"waitReason,omitempty"`
 	WaitDetail string   `json:"waitDetail,omitempty"`
-	WakeAt     int64    `json:"wakeAt,omitempty"`
-	Revision   int      `json:"revision"`
-	SpecRev    int      `json:"specRev"`
-	OutputRev  int      `json:"outputRev,omitempty"`
-	Reworks    int      `json:"reworks"`
-	Needs      []string `json:"needs,omitempty"`
-	CreatedAt  int64    `json:"createdAt"`
-	UpdatedAt  int64    `json:"updatedAt"`
+	// WaitArgs are the facts of the wait, for the page to put into words.
+	WaitArgs  map[string]any `json:"waitArgs,omitempty"`
+	WakeAt    int64          `json:"wakeAt,omitempty"`
+	Held      *Hold          `json:"held,omitempty"`
+	Revision  int            `json:"revision"`
+	SpecRev   int            `json:"specRev"`
+	OutputRev int            `json:"outputRev,omitempty"`
+	Reworks   int            `json:"reworks"`
+	Needs     []string       `json:"needs,omitempty"`
+	CreatedAt int64          `json:"createdAt"`
+	UpdatedAt int64          `json:"updatedAt"`
 }
 
 // InputRef is a prerequisite's output a run was given.
@@ -140,6 +170,21 @@ type InputRef struct {
 	// Said is the start of what its executor replied; Note is where the whole reply was written when it is longer.
 	Said string `json:"said,omitempty"`
 	Note string `json:"note,omitempty"`
+	// Place is where a prerequisite's files were saved, when it left files.
+	Place string `json:"place,omitempty"`
+}
+
+// FileFact is one file of a directory: its path under that directory, size, modification time and, once copied, digest.
+type FileFact struct {
+	Path   string  `json:"path"`
+	Size   int64   `json:"size"`
+	Mtime  float64 `json:"mtime,omitempty"`
+	SHA256 string  `json:"sha256,omitempty"`
+	// Linked: too big to copy in one write, it was given a second name; it shares its bytes with the original until
+	// that is deleted or replaced.
+	Linked bool `json:"linked,omitempty"`
+	// New: it was not there when the run began.
+	New bool `json:"new,omitempty"`
 }
 
 // Return is why a task went back to its executor: the version, who sent it back, and their words as they gave them.
@@ -169,6 +214,15 @@ type RunInput struct {
 	Tools []string `json:"tools,omitempty"`
 	// Brief is where the whole message was written when it was too long to send.
 	Brief string `json:"brief,omitempty"`
+	// Baseline is what was in a directory when the run began, for telling what it changed; BaselineDone says the
+	// listing was taken, BaselineCut that it stopped short.
+	Baseline     []FileFact `json:"baseline,omitempty"`
+	BaselineDone bool       `json:"baselineDone,omitempty"`
+	BaselineCut  bool       `json:"baselineCut,omitempty"`
+	// After is the error the task's previous run ended with, when this one tries again.
+	After string `json:"after,omitempty"`
+	// Prev names the agent of the task's earlier session, when this run's agent is another.
+	Prev string `json:"prev,omitempty"`
 }
 
 type TurnFact struct {
@@ -185,6 +239,16 @@ type RunResult struct {
 	Last     *TurnFact `json:"last,omitempty"`
 	FirstSeq int       `json:"firstSeq,omitempty"`
 	Error    string    `json:"error,omitempty"`
+	// Paused: the plugin paused the session's topic; it is resumed before anything more is sent there.
+	Paused bool `json:"paused,omitempty"`
+	// Resume: its turn was cut off by a pause; once resumed, the session is told to carry on.
+	Resume bool `json:"resume,omitempty"`
+	// Recheck: handed back by a person; the topic is looked at before anything is sent.
+	Recheck bool `json:"recheck,omitempty"`
+	// Sends counts the messages sent in this run; every one after the first has an operation id of its own.
+	Sends int `json:"sends,omitempty"`
+	// Stopped says how the run ended when nobody failed: "topic_terminated", "ended", "skipped".
+	Stopped string `json:"stopped,omitempty"`
 }
 
 type Run struct {
@@ -232,7 +296,19 @@ type Manifest struct {
 	Inspected *ActorRef  `json:"inspected,omitempty"`
 	Reply     ReplyFacts `json:"reply"`
 	Git       *GitFacts  `json:"git,omitempty"`
+	Files     *FileFacts `json:"files,omitempty"`
 	Gaps      []string   `json:"gaps,omitempty"`
+}
+
+// FileFacts is what a run changed in a directory: the files new or changed since it began, saved under Place, and
+// the ones that went away. Dir is the directory they were found in.
+type FileFacts struct {
+	Dir          string     `json:"dir"`
+	Place        string     `json:"place,omitempty"`
+	Changed      []FileFact `json:"changed,omitempty"`
+	ChangedTotal int        `json:"changedTotal"`
+	Removed      []string   `json:"removed,omitempty"`
+	RemovedTotal int        `json:"removedTotal,omitempty"`
 }
 
 type Verdict struct {
@@ -279,7 +355,9 @@ type Delivery struct {
 	To       string    `json:"to,omitempty"`
 	Method   string    `json:"method,omitempty"`
 	Fallback *Fallback `json:"fallback,omitempty"`
-	At       int64     `json:"at"`
+	// Place is where a version's files are kept: the saved copies, or for a shared directory the directory itself.
+	Place string `json:"place,omitempty"`
+	At    int64  `json:"at"`
 }
 
 // Pending says the output is taken in and kept, but not on the target yet.
