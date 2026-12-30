@@ -4,8 +4,18 @@
     "noEmit": false,
     "outDir": "./.test-out",
     "rootDir": "./src",
-    "types": ["node"]
+    "types": [
+      "node"
+    ]
   },
-  "include": ["src/labels.ts", "src/labels.test.ts"],
+  "include": [
+    "src/api.ts",
+    "src/i18n.ts",
+    "src/model.ts",
+    "src/dom.ts",
+    "src/card.ts",
+    "src/tasks.ts",
+    "src/*.test.ts"
+  ],
   "exclude": []
 }

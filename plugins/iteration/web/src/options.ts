@@ -1,0 +1,63 @@
+import { extend } from './i18n.js';
+
+/** The choices a person makes for an iteration, by the value the plugin stores. */
+export const OPTIONS = {
+  verification: ['all', 'pick', 'none'],
+  acceptance: ['auto', 'pick', 'all'],
+  planReview: ['first', 'each', 'auto'],
+  collab: ['off', 'observe', 'assist', 'manage'],
+} as const;
+export type OptionKey = keyof typeof OPTIONS;
+
+extend({
+  zh: {
+    'o.concurrency': '同时做几件',
+    'o.verification': '独立验收',
+    'o.verification.none': '无需',
+    'o.verification.pick': '按需',
+    'o.verification.all': '全部',
+    'o.reviewers': '验收者',
+    'o.acceptance': '收下方式',
+    'o.acceptance.auto': '全自动',
+    'o.acceptance.pick': '按需确认',
+    'o.acceptance.all': '全部确认',
+    'o.reworkLimit': '返工上限',
+    'o.planReview': '审计划',
+    'o.planReview.first': '只审第一批',
+    'o.planReview.each': '每次都审',
+    'o.planReview.auto': '不审',
+    'o.manager': '主 Agent',
+    'o.noManager': '不用',
+    'o.collab': '其他插件可以',
+    'o.collab.off': '不能碰',
+    'o.collab.observe': '只看',
+    'o.collab.assist': '看、加任务、验收',
+    'o.collab.manage': '管理',
+    'o.workers': '执行者',
+  },
+  en: {
+    'o.concurrency': 'At a time',
+    'o.verification': 'Independent review',
+    'o.verification.none': 'None',
+    'o.verification.pick': 'Per task',
+    'o.verification.all': 'All',
+    'o.reviewers': 'Reviewers',
+    'o.acceptance': 'Accepting',
+    'o.acceptance.auto': 'Automatic',
+    'o.acceptance.pick': 'Per task',
+    'o.acceptance.all': 'Always ask me',
+    'o.reworkLimit': 'Rework limit',
+    'o.planReview': 'Plan review',
+    'o.planReview.first': 'First batch',
+    'o.planReview.each': 'Every time',
+    'o.planReview.auto': 'Never',
+    'o.manager': 'Main agent',
+    'o.noManager': 'None',
+    'o.collab': 'Other plugins may',
+    'o.collab.off': 'Not touch it',
+    'o.collab.observe': 'Look',
+    'o.collab.assist': 'Look, add, review',
+    'o.collab.manage': 'Manage',
+    'o.workers': 'Workers',
+  },
+});
