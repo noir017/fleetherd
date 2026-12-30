@@ -214,6 +214,13 @@ func TestAnIgnoredFileInThePersonsDirectoryIsInTheWay(t *testing.T) {
 
 // A result git ignores is nowhere but in the worktree, which goes once the task is accepted.
 func TestAResultGitIgnoresIsKeptBeforeItLands(t *testing.T) {
+	// An attempt that goes on in the worktree after a restart is written down as one in a shared directory.
+	for _, mode := range []store.WorkspaceMode{store.WorkspaceModeGitWorktree, store.WorkspaceModeSharedDir} {
+		t.Run(string(mode), func(t *testing.T) { keptBeforeItLands(t, mode) })
+	}
+}
+
+func keptBeforeItLands(t *testing.T, mode store.WorkspaceMode) {
 	ctx := context.Background()
 	repo, st, ws, wtMgr, m := newFaulty(t)
 	put(t, repo, ".gitignore", "output/\n")
@@ -224,10 +231,14 @@ func TestAResultGitIgnoresIsKeptBeforeItLands(t *testing.T) {
 		t.Fatal(err)
 	}
 	put(t, wt.WorktreeAbs, "output/report.csv", "an hour of work\n")
-	if _, err := st.UpsertTaskWorkspace(ctx, store.TaskWorkspace{
-		ID: "w1", IterationID: "iter-1", TaskID: "T1", AttemptNo: 1, Mode: store.WorkspaceModeGitWorktree, Host: "local",
+	rec := store.TaskWorkspace{
+		ID: "w1", IterationID: "iter-1", TaskID: "T1", AttemptNo: 1, Mode: mode, Host: "local",
 		BaseRoot: repo, WorkDirRel: wt.WorktreeRel, WorkDirAbs: wt.WorktreeAbs, Status: store.TaskWorkspaceStatusActive,
-	}); err != nil {
+	}
+	if mode == store.WorkspaceModeSharedDir {
+		rec.BaseRoot, rec.WorkDirRel = wt.WorktreeAbs, ""
+	}
+	if _, err := st.UpsertTaskWorkspace(ctx, rec); err != nil {
 		t.Fatal(err)
 	}
 	arts := map[string]string{}

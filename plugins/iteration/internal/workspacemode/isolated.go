@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path"
 	"slices"
@@ -11,6 +12,7 @@ import (
 
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
 
+	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/workspaceclient"
 )
@@ -40,12 +42,19 @@ func (m *Manager) PreserveDeliverables(
 	if err != nil {
 		return PreserveResult{}, err
 	}
-	switch wsRec.Mode {
-	case store.WorkspaceModeIsolatedDir:
-	case store.WorkspaceModeGitWorktree: // the permission may have been given anew since
+	inWorktree := wsRec.Mode != store.WorkspaceModeIsolatedDir
+	if inWorktree {
+		// The record may say shared_dir: so does one of an attempt that went on in the worktree after a restart.
+		wt, err := m.store.GetWorktreeForAttemptOrLatest(ctx, iterationID, taskID, attemptNo)
+		if errors.Is(err, domain.ErrNotFound) {
+			return PreserveResult{}, fmt.Errorf("%w: workspace mode is %s (expected isolated_dir or a git worktree)", ErrInvalidInput, wsRec.Mode)
+		}
+		if err != nil {
+			return PreserveResult{}, err
+		}
+		wsRec.Host, wsRec.BaseRoot, wsRec.WorkDirRel, wsRec.WorkDirAbs = wt.Host, wt.RepoRoot, wt.WorktreeRel, wt.WorktreeAbs
+		// The permission may have been given anew since.
 		wsRec.GrantID = m.store.ResolveIterationGrant(ctx, iterationID, "", "", "").GrantID
-	default:
-		return PreserveResult{}, fmt.Errorf("%w: workspace mode is %s (expected isolated_dir or git_worktree)", ErrInvalidInput, wsRec.Mode)
 	}
 	if wsRec.PreservedAt > 0 && wsRec.PreservedDirRel != "" {
 		var prev []PreservedArtifact
@@ -119,7 +128,7 @@ func (m *Manager) PreserveDeliverables(
 		})
 	}()
 
-	if wsRec.Mode == store.WorkspaceModeGitWorktree {
+	if inWorktree {
 		attemptArtifacts = slices.DeleteFunc(attemptArtifacts, func(art store.TaskArtifact) bool {
 			root := cmp.Or(store.NormalizeWorkspaceRoot(art.WorkspaceRoot), wsRec.WorkDirAbs)
 			rel, own := workspaceclient.RelWithin(path.Join(openedBase.Root, wsRec.WorkDirRel), path.Join(root, art.RelPath))
