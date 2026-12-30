@@ -347,7 +347,7 @@ func (m *Manager) invokeManagerLocked(
 	}
 
 	// Invariant 2: Skip calling manager when direction, tasks, and dependencies are unchanged
-	// (unless a human inbound message arrived Force is set, or there is something to ask again).
+	// (unless a human inbound message arrived, Force is set, or there is something to ask again).
 	pendingInbounds, err := m.st.ListPendingInboundMessages(ctx, req.IterationID)
 	if err != nil {
 		return res, err

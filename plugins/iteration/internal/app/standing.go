@@ -687,10 +687,11 @@ func (a *App) stuckIterations(ctx context.Context, st *store.Store, filter strin
 		rows = append(rows, r)
 	}
 	w.mu.Unlock()
-	mgr, mgrErr := a.PlannerManager()
 	for i := range rows {
-		if it, err := st.GetIteration(ctx, rows[i].IterationID); err == nil && mgrErr == nil {
-			rows[i].Detail, _ = mgr.GoalLacks(ctx, it)
+		if mgr, err := a.PlannerManager(); err == nil {
+			if it, err := st.GetIteration(ctx, rows[i].IterationID); err == nil {
+				rows[i].Detail, _ = mgr.GoalLacks(ctx, it)
+			}
 		}
 	}
 	return slices.DeleteFunc(rows, func(r store.PendingDecisionRow) bool {
