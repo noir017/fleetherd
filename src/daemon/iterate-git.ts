@@ -160,6 +160,7 @@ export class IterateCopies implements MergingSite {
   private seq = 0;
   private readonly repo: IterateRepo;
   private readonly saving = inTurn();
+  private readonly evidence = inTurn();
 
   constructor(private readonly o: CopiesOptions) {
     this.latest = o.main ?? '';
@@ -611,8 +612,10 @@ export class IterateCopies implements MergingSite {
     this.warn(await this.equip(copy, commit, main, setup, signal), copy);
     const at = (await this.git(copy, ['rev-parse', 'HEAD'])).out.trim();
     if (at !== commit) throw new Error(`${this.file(copy)} is at ${at}, not at ${commit}`);
-    await this.clearEvidence(item.n);
-    await this.repo.sh('mkdir -p "$1"', [this.evidenceDir(item.n, item.checks)], { what: 'the evidence directory could not be made' });
+    await this.evidence(async () => {
+      await this.clearEvidence(item.n);
+      await this.repo.sh('mkdir -p "$1"', [this.evidenceDir(item.n, item.checks)], { what: 'the evidence directory could not be made' });
+    });
     const from = await this.leftAt(copy, item.base ?? 'refs/iterate/main', commit);
     const log = (await this.git(copy, ['log', '--oneline', '--max-count=50', `${from}..${commit}`])).out.trim();
     const stat = (await this.git(copy, ['diff', '--stat=120', '--no-ext-diff', from, commit])).out.trimEnd();
