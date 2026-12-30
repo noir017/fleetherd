@@ -134,7 +134,7 @@ func (e *Engine) Stop() {
 }
 
 func (e *Engine) WakeAll() {
-	its, err := e.st.Iterations(e.ctx, store.StateCreating, store.StateRunning, store.StateDraining, store.StatePaused, store.StateTerminated)
+	its, err := e.st.Iterations(e.ctx)
 	if err != nil {
 		e.logf("list iterations: %v", err)
 		return
@@ -267,6 +267,8 @@ func (e *Engine) advance(ctx context.Context, iid string) error {
 	case store.StateRunning, store.StateDraining, store.StatePaused:
 	case store.StateTerminated:
 		return e.afterEnd(ctx, it)
+	case store.StateCompleted:
+		return e.stepSchedules(ctx, it)
 	default:
 		return nil
 	}

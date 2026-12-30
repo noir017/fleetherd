@@ -9,7 +9,7 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/app"
 )
 
-const version = "0.2.0"
+const version = "0.5.0"
 
 func main() {
 	a := app.New(os.Stderr)
@@ -20,10 +20,7 @@ func main() {
 	}
 	os.Exit(sdk.RunStdio(sdk.Options{
 		PluginID: "iteration", PluginVersion: version, Handlers: handlers,
-		Capabilities: sdk.Capabilities{Optional: []string{
-			"agents.health", "events.subscribe", "grants.scope", "operations.query", "services.provide", "sessions.actions",
-			"topics.manage", "ui.entries", "ui.views", "workspace.exec", "workspace.files",
-		}},
+		Capabilities:  sdk.Capabilities{Optional: app.Capabilities},
 		OnInitialized: func(ctx context.Context, p *sdk.Plugin) { a.Start(context.WithoutCancel(ctx), p) },
 		OnShutdown: func(context.Context) error {
 			a.Stop()
