@@ -168,6 +168,7 @@ async function rig() {
       };
     },
     session: () => factory.peek('discord#c1#')!,
+    left: (key = 'discord#c1#') => reg.backgroundLeft(key),
     /** Have the agent send these, and wait until the last of them has been read. */
     agent: async (...updates: unknown[]): Promise<void> => {
       const mark = `mark-${++marks}`;
@@ -367,5 +368,30 @@ describe('what ends it at once', () => {
       expect(h.edges).toEqual(['on', 'off']);
       dispose?.();
     }
+  });
+});
+
+describe('how much an agent has left between its turns (backgroundLeft)', () => {
+  it('is unknown until its harness tells of any, then counts what runs and its answer to what ended', async () => {
+    const h = await rig();
+    expect(h.left()).toBeUndefined();
+    await h.agent(started(OWN, 'turn'), ended(OWN));
+    expect(h.left()).toBe(0);
+    await h.agent(started('b1'), started('b2'));
+    expect(h.left()).toBe(2);
+    await h.agent(ended('b1'), ended('b2'), started('autonomous-turn-2', 'turn'));
+    expect(h.left()).toBe(1);
+    await h.agent(text('both are done'), ended('autonomous-turn-2'), result);
+    h.clock.advance(FOLLOW_UP_SEAL_GRACE_MS);
+    await until(() => h.left() === 0);
+  });
+
+  it('is unknown where no agent runs under this process, as after a restart, and none once its process is gone', async () => {
+    const h = await rig();
+    expect(h.left('discord#c2#')).toBeUndefined();
+    await h.agent(started('b1'));
+    expect(h.left()).toBe(1);
+    await h.agent('exit');
+    await until(() => h.left() === 0);
   });
 });

@@ -133,6 +133,30 @@
     "topicId": "web:t:main:th-101",
     "closed": true
   },
+  "waitingOnCommandResult": {
+    "topic": {
+      "topicId": "web:t:main:th-101",
+      "key": "job-42-attempt-1",
+      "role": "work",
+      "pluginId": "sample-plugin",
+      "agentId": "worker-a",
+      "busy": false,
+      "backgroundTasks": 1,
+      "createdAt": 1700000001000
+    },
+    "latestTurn": {
+      "turnId": "turn-001",
+      "topicId": "web:t:main:th-101",
+      "agentId": "worker-a",
+      "source": "plugin",
+      "status": "done",
+      "startedAt": 1700000001000,
+      "endedAt": 1700000061000,
+      "reply": "The build runs in the background; I go on when it is done.",
+      "backgroundTasks": 1
+    },
+    "pendingInbound": []
+  },
   "openWithToolsRequest": {
     "operationId": "op-open-job-43",
     "key": "job-43-attempt-1",

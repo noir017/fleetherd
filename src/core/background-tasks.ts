@@ -392,6 +392,11 @@ export class BackgroundTaskBoard {
     };
   }
 
+  /** Whether the harness ever told of one, so that it is known to tell. */
+  heardOfAny(): boolean {
+    return this.live.size > 0 || this.ended.size > 0 || this.saysOwnTurns;
+  }
+
   /** Live tasks, paused ones included. */
   running(): number {
     return this.live.size;

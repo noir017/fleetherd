@@ -160,6 +160,8 @@ export interface PluginTopicSummary {
   readonly pinned?: boolean;
   readonly visibility: ManagedTopicVisibility;
   readonly busy: boolean;
+  /** What will bring the agent back by itself between its turns. Absent when the gateway cannot tell. */
+  readonly backgroundTasks?: number;
   /** Nobody works there: `topics.open` or `topics.ensure` under its key makes it whole, in its place. */
   readonly broken?: ManagedTopicDefect;
   readonly controlStatus: ManagedTopicControlStatus;
@@ -220,6 +222,8 @@ export interface PluginTurnRecord {
   refused?: string;
   turnSeq?: number;
   usage?: TopicTurnUsage;
+  /** PluginTopicSummary.backgroundTasks as the turn ended. */
+  backgroundTasks?: number;
 }
 
 export interface WorkSessionLaunchRequest {
@@ -334,6 +338,7 @@ export interface PluginTopicManagerDeps {
   }) => Promise<{ agentId: string; generation: number; sessionId?: string }>;
   readonly controlStateFile?: string;
   readonly isBusy?: (key: ConversationId) => boolean;
+  readonly backgroundTasks?: (key: ConversationId) => number | undefined;
   readonly lastReplyFromHistory?: (
     key: ConversationId
   ) => { text: string; outcome?: PluginTurnStatus; turnSeq?: number; at?: number } | undefined;
@@ -615,6 +620,7 @@ function toPublicTurn(turn: PluginTurnRecord): Record<string, unknown> {
     ...(turn.refused !== undefined ? { refused: turn.refused } : {}),
     ...(turn.turnSeq !== undefined ? { turnSeq: turn.turnSeq } : {}),
     ...(turn.usage !== undefined ? { usage: turn.usage } : {}),
+    ...(turn.backgroundTasks !== undefined ? { backgroundTasks: turn.backgroundTasks } : {}),
   };
 }
 
@@ -772,6 +778,7 @@ export class PluginTopicManager {
     const pausedBy = controlStatus === 'paused' ? managed.control?.pausedBy : undefined;
     const pendingPermission = this.pendingPermissionByTopic.get(topicId);
     const broken = this.deps.defectOf?.(topicId);
+    const backgroundTasks = this.deps.backgroundTasks?.(topicId);
     return {
       topicId,
       ...(broken ? { broken } : {}),
@@ -783,6 +790,7 @@ export class PluginTopicManager {
       ...optionalManagedTopicFields(managed, pausedBy, pendingPermission),
       visibility: managed.visibility ?? 'visible',
       busy: this.deps.isBusy?.(topicId) ?? this.unended(topicId).length > 0,
+      ...(backgroundTasks !== undefined ? { backgroundTasks } : {}),
       controlStatus,
       pausedAll: this.pauseStore.isPaused(managed.pluginId),
       generation: record.generation ?? 0,
@@ -2001,6 +2009,7 @@ export class PluginTopicManager {
     if (begun.length === 0) begun.push(this.recordOwnTurn(topicId, record.agent));
     this.pendingPermissionByTopic.delete(topicId);
     for (const turn of begun) this.settle(turn, end);
+    begun.at(-1)!.backgroundTasks = this.deps.backgroundTasks?.(topicId);
     this.publishEvent(topicId, TOPIC_EVENT_TYPES.turnEnded, toPublicTurn(begun.at(-1)!));
   }
 

@@ -1892,6 +1892,10 @@ class AcpSession implements AgentSession {
     return this.tasks.view();
   }
 
+  reportsBackgroundTasks(): boolean {
+    return HARNESS_PROFILES[this.def.harness].reportsBackgroundTasks === true || this.tasks.heardOfAny();
+  }
+
   watchBackgroundTasks(listener: (view: BackgroundTasksView) => void): void {
     this.tasksListener = listener;
   }
