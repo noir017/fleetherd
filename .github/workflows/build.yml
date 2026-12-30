@@ -47,6 +47,13 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: Check bundled gateway plugins were built
+        run: |
+          for arch in amd64 arm64; do
+            test -x "dist/gateway-plugins/iteration/linux-$arch/bin/iteration"
+            test -f "dist/gateway-plugins/iteration/linux-$arch/fleetherd-gateway-plugin.json"
+          done
+
       # `npm pack` emits the same tarball `npm publish` would, so what gets installed
       # on the target is byte-identical to a real release build. --pack-destination
       # keeps it out of the repo root.

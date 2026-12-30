@@ -29,6 +29,15 @@ below was run as written on a 4-vCPU Linux container; the times are from there (
   `buildIsolatedEnv` / `buildConfigYaml`): a throwaway `HOME`, `FLEETHERD_CONFIG_FILE` pointing at
   a config in it, `FLEETHERD_NO_SKILL_LINK=1`, `FLEETHERD_NO_AGY_STATUSLINE=1`, a free port, and
   secrets as `${VAR}` in the config, never literal.
+- **An isolated gateway with the bundled iteration plugin.** Build the plugin first (`npm run build`
+  or `node scripts/build-plugins.mjs --native` for the local arch only) so
+  `dist/gateway-plugins/iteration/<platform>-<arch>/` exists. Add
+  `plugins: [{ id: iteration, enabled: true }]` to the isolated config, set agent `cwd` to the
+  parent directory of your demo repo, strip `FLEETHERD_*`, `TALKCODE_*` (and `CLAUDECODE*` when
+  inside Claude Code), and start `node dist/cli.js start` with `HOME`, `FLEETHERD_CONFIG_FILE`,
+  `FLEETHERD_NO_SKILL_LINK=1`, and `FLEETHERD_NO_AGY_STATUSLINE=1`. Wait for
+  `[plugin:iteration] ready` in the log. Stop with `kill -INT <pid>` (plain `SIGTERM` waits up to
+  30 min for active work) and wait for exit before removing the temp directory.
 - **A HOME per test file.** `vitest.setup.ts` gives each one its own: code under test makes
   directories under the home it finds, and the suite runs on machines whose home is live.
 - **What never runs locally**: `npm test` and `npm run test:coverage`. The full suite is heavy on
@@ -71,11 +80,25 @@ these scripts strip `FLEETHERD_*` and `TALKCODE_*` automatically and run outside
 
 npm run test:sdk-go                              # sdk/go + examples/gateway-go + examples/gateway-collab-go (CGO_ENABLED=0 vet/test/build)
 npm run test:sdk-ts                              # sdk/typescript + examples/gateway-typescript + examples/gateway-collab-typescript
+npm run test:plugins-go                          # plugins/*/web typecheck/test/build + go vet + go test -count=1 ./...
 npm run test:plugins                             # builds examples, then runs Vitest --project plugins (test/gateway-plugins/)
 npm run test:plugins -- -t "scenario 2"          # run a single integration scenario (or pass collab-integration.test.ts)
+npx vitest run --project plugins test/gateway-plugins/iteration-integration.test.ts   # single file under test/gateway-plugins/
 npx playwright test -c test/e2e/webui/playwright.config.ts gateway-plugins.spec.ts gateway-collab-plugins.spec.ts
 
 If you invoke `npx vitest run --project plugins` directly without building the examples first, run `node scripts/test-sdk.mjs build-examples` (or `npm run test:plugins`) so the example binaries/bundles exist.
+`test/gateway-plugins/ensure-artifacts.ts` rebuilds the `plugins/iteration` binary on demand when stale or missing.
+
+**Overnight iteration behaviour (fake clocks, no wall-clock sleep):**
+
+(cd plugins/iteration && CGO_ENABLED=0 go test -count=1 ./internal/recovery -run 'TestOneOutageSeenByManyJobsIsSoonOver|TestANightWithEverybodyOutCostsLittle|TestASilentAgentHoldsUpOneJobAnHourAndNotAll')
+(cd plugins/iteration && CGO_ENABLED=0 go test -count=1 ./internal/app -run TestNoFailureIsLeftLyingOvernight)
+(cd plugins/iteration && CGO_ENABLED=0 go test -count=1 ./internal/limits -run TestTimeWindowsOvernightAndDST)
+
+These exercise 8-hour outages, silent-agent recovery, quarter-hourly sweeps, overnight time
+windows, local midnight resets, and DST transitions deterministically via injected fake clocks.
+They do not cover real multi-hour LLM runs, remote-host projects, or physical mobile devices
+(unverified).
 
 **Before a release**, the gates `npm run release` itself runs, in its order:
 
@@ -155,7 +178,7 @@ Two pitfalls across all of the checks above:
 | Remote, gateway side | `src/remote/link.ts` | `remote.test.ts`, `remote.integration.test.ts` (Go) | `npx vitest run src/remote/` |
 | Remote, host side (Go) | `remote/*.go` | `remote/*_test.go` | `npm run test:remote` (see tier 1 for env and umask) |
 | History | `src/history/store.ts` | `src/history/*.test.ts` | `npx vitest run src/history/` |
-| Gateway plugins | `src/daemon/plugins/supervisor.ts`, `sdk/` | `src/daemon/plugins/*.test.ts`, `test/gateway-plugins/*.test.ts` | `npx vitest run src/daemon/plugins/` + `npm run test:sdk-go` / `test:sdk-ts` / `test:plugins` |
+| Gateway plugins | `src/daemon/plugins/supervisor.ts`, `plugins/iteration/`, `sdk/` | `src/daemon/plugins/*.test.ts`, `plugins/iteration/**/*_test.go`, `test/gateway-plugins/*.test.ts` | `npx vitest run src/daemon/plugins/` + `npm run test:plugins-go` / `test:sdk-go` / `test:sdk-ts` / `test:plugins` |
 | Release scripts | `scripts/*.mjs` | `scripts/*.test.mjs` | `npx vitest run scripts/` |
 
 ## 5. Cleanup
