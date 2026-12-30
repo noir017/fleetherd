@@ -88,7 +88,7 @@ function tryRealpath(p: string): string | undefined {
 }
 
 /**
- * Security invariant 12: reject plugin directories inside `files.roots` or any agent working
+ * Reject plugin directories inside `files.roots` or any agent working
  * directory. Checks both `path.resolve` and `fs.realpathSync` to block symlink escapes.
  * Returns the canonical realpath of `pluginDir`.
  */

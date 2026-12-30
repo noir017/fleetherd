@@ -5,6 +5,10 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- **Gateway plugin pages open as fast as built-in ones, and the Iteration plugin's list is now on the right side bar.** A plugin view no longer runs in a sandboxed iframe that was rebuilt, with a 674 KB document downloaded again, on every open: its code is an ES module loaded once by a content-hashed address the browser keeps, split into chunks loaded when needed, and run on the page with the page's own components, styles and language. Views stay as they were left when hidden, switched away from or closed and opened again. Plugins can declare a `side` view, shown in the right side bar behind a button on the right activity bar, and open their page views from it in the editor area; the Iteration plugin's entry moves there from the left bar. For plugin authors, `sdk/webview`'s `defineView((client, root) => …)` replaces `connect()` (rebuild with the SDK's build helper), and enabling a gateway plugin now also trusts its views to run as the signed-in page, as Web UI plugins already do.
+
 ## [4.3.2] - 2026-12-30
 
 ### Fixed

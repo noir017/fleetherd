@@ -1191,6 +1191,7 @@ export const enExtras = {
   'gwPlugins.viewsTitle': 'Views',
   'gwPlugins.viewPlace.page': 'Page',
   'gwPlugins.viewPlace.topic': 'Topic',
+  'gwPlugins.viewPlace.side': 'Side bar',
   'gwPlugins.viewMissingCapability': 'Grant ui.views capability to open views.',
   'gwPlugins.viewLoading': 'Loading view…',
   'gwPlugins.viewPluginStoppedTitle': 'Plugin is not running',

@@ -1,3 +1,0 @@
-/* Gateway-provided component styles for sandboxed plugin webviews (ui: 1).
-   Only .fh-* component classes and --fh-* theme variables — no host layout or global resets. */
-@import './components.css';

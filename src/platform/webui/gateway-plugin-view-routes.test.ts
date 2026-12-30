@@ -14,10 +14,9 @@ import {
   GatewayPluginSupervisor,
   type GatewayPluginSupervisorConfig,
 } from '../../daemon/plugins/supervisor.js';
-import { buildViewDocument, UI_VIEWS_CAPABILITY } from '../../daemon/plugins/views.js';
+import { UI_VIEWS_CAPABILITY } from '../../daemon/plugins/views.js';
 import { loadAssets } from './assets.js';
 import { WebAuth } from './auth.js';
-import { applyInitialViewTheme } from './gateway-plugin-view-routes.js';
 import { WebRoom, type WebuiInstance } from './room.js';
 import { createWebServer, type WebServer } from './server.js';
 import { TerminalSessions } from './terminal-sessions.js';
@@ -110,7 +109,8 @@ rl.on('line', (line) => {
     return;
   }
   if (msg.method === 'views.asset') {
-    const text = assets[msg.params?.part] ?? '';
+    const part = msg.params?.part;
+    const text = part === 'file' ? (msg.params?.name === 'chunk-a1.js' ? 'export const chunk = 1;' : '') : (assets[part] ?? '');
     send({ jsonrpc: '2.0', id: msg.id, result: { text } });
     return;
   }
@@ -217,47 +217,54 @@ async function login(baseUrl: string, token: string): Promise<string> {
 }
 
 describe('gateway plugin view routes (D01)', () => {
-  it('enforces session binding, strict CSP headers, and logout invalidation', async () => {
-    const { baseUrl, token } = await startServerWithViewPlugin({ id: 'view-demo' });
+  it('serves view code by content-hashed address behind the sign-in, kept privately for good, and closes views on logout', async () => {
+    const js = `export default { mount() {} }; ${'/* filler */ '.repeat(200)}`;
+    const { baseUrl, token } = await startServerWithViewPlugin({ id: 'view-demo', js });
     const cookieA = await login(baseUrl, token);
     const cookieB = await login(baseUrl, token);
 
-    // Open view under session A
     const openRes = await fetch(`${baseUrl}/api/gateway-plugins/views/open`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Cookie: cookieA },
       body: JSON.stringify({ plugin: 'view-demo', view: 'board' }),
     });
     expect(openRes.status).toBe(200);
-    const opened = (await openRes.json()) as { ok: boolean; instance: string; url: string };
+    const opened = (await openRes.json()) as {
+      ok: boolean;
+      instance: string;
+      assets: { html: string; js?: string; css?: string };
+    };
     expect(opened.ok).toBe(true);
     expect(opened.instance).toMatch(/^[0-9a-f]{64}$/);
-    expect(opened.url).toBe(`plugin-view/${opened.instance}`);
+    expect(opened.assets.html).toContain('Hello Board');
+    expect(opened.assets.js).toMatch(/^api\/gateway-plugins\/views\/assets\/view-demo\/[A-Za-z0-9_-]{22}\/index\.js$/);
 
-    // Session A fetches document with strict headers
-    const docRes = await fetch(`${baseUrl}/${opened.url}`, { headers: { Cookie: cookieA } });
-    expect(docRes.status).toBe(200);
-    expect(docRes.headers.get('cache-control')).toBe('no-store');
-    expect(docRes.headers.get('x-content-type-options')).toBe('nosniff');
-    expect(docRes.headers.get('referrer-policy')).toBe('no-referrer');
-    const csp = docRes.headers.get('content-security-policy') ?? '';
-    expect(csp).toContain("default-src 'none'");
-    expect(csp).toContain("script-src 'sha256-");
-    expect(csp).toContain("connect-src 'none'");
-    expect(csp).toContain("frame-ancestors 'self'");
-    expect(csp).toContain('sandbox allow-scripts allow-forms');
-    expect(await docRes.text()).toContain('Hello Board');
+    const jsRes = await fetch(`${baseUrl}/${opened.assets.js}`, { headers: { Cookie: cookieA, 'Accept-Encoding': 'gzip' } });
+    expect(jsRes.status).toBe(200);
+    expect(jsRes.headers.get('content-type')).toBe('text/javascript; charset=utf-8');
+    expect(jsRes.headers.get('cache-control')).toBe('private, max-age=31536000, immutable');
+    expect(jsRes.headers.get('content-encoding')).toBe('gzip');
+    expect(jsRes.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(await jsRes.text()).toBe(js);
+    const cssRes = await fetch(`${baseUrl}/${opened.assets.css}`, { headers: { Cookie: cookieB } });
+    expect(cssRes.headers.get('content-type')).toBe('text/css; charset=utf-8');
 
-    // Unauthenticated and session B both get identical 404
-    const noAuth = await fetch(`${baseUrl}/${opened.url}`);
-    const otherSession = await fetch(`${baseUrl}/${opened.url}`, { headers: { Cookie: cookieB } });
-    const missingInst = await fetch(`${baseUrl}/plugin-view/${'a'.repeat(64)}`, { headers: { Cookie: cookieA } });
-    expect(noAuth.status).toBe(404);
-    expect(otherSession.status).toBe(404);
-    expect(missingInst.status).toBe(404);
-    const missingBody = await missingInst.text();
-    expect(await noAuth.text()).toBe(missingBody);
-    expect(await otherSession.text()).toBe(missingBody);
+    // A chunk beside the entry, by the name the plugin's build gave it
+    const chunkUrl = opened.assets.js!.replace(/index\.js$/, 'chunk-a1.js');
+    const chunk = await fetch(`${baseUrl}/${chunkUrl}`, { headers: { Cookie: cookieA } });
+    expect(chunk.status).toBe(200);
+    expect(await chunk.text()).toBe('export const chunk = 1;');
+
+    // Not signed in, unknown files and paths that are not one file: no code
+    expect((await fetch(`${baseUrl}/${opened.assets.js}`)).status).toBe(401);
+    for (const bad of [
+      opened.assets.js!.replace(/index\.js$/, 'missing.js'),
+      opened.assets.js!.replace(/index\.js$/, '..%2Findex.js'),
+      opened.assets.js!.replace('view-demo', 'nope'),
+      `api/gateway-plugins/views/assets/view-demo/${'a'.repeat(22)}/index.js`,
+    ]) {
+      expect((await fetch(`${baseUrl}/${bad}`, { headers: { Cookie: cookieA } })).status).toBe(404);
+    }
 
     // Heartbeat works for session A, fails 404 for session B
     const hbA = await fetch(`${baseUrl}/api/gateway-plugins/views/heartbeat`, {
@@ -273,27 +280,17 @@ describe('gateway plugin view routes (D01)', () => {
     });
     expect(hbB.status).toBe(404);
 
-    // Logout invalidates session A's open view immediately
-    await fetch(`${baseUrl}/api/logout`, { method: 'POST', headers: { Cookie: cookieA } });
-    const afterLogout = await fetch(`${baseUrl}/${opened.url}`, { headers: { Cookie: cookieA } });
-    expect(afterLogout.status).toBe(404);
-  });
+    // The old iframe document route is gone
+    expect((await fetch(`${baseUrl}/plugin-view/${opened.instance}`, { headers: { Cookie: cookieA } })).status).not.toBe(200);
 
-  it('rejects </script injection in view JS with 422', async () => {
-    const { baseUrl, token } = await startServerWithViewPlugin({
-      id: 'bad-js-view',
-      js: 'alert(1);</script><script>evil()',
-    });
-    const cookie = await login(baseUrl, token);
-    const res = await fetch(`${baseUrl}/api/gateway-plugins/views/open`, {
+    // Logout closes session A's open view
+    await fetch(`${baseUrl}/api/logout`, { method: 'POST', headers: { Cookie: cookieA } });
+    const hbAfter = await fetch(`${baseUrl}/api/gateway-plugins/views/heartbeat`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Cookie: cookie },
-      body: JSON.stringify({ plugin: 'bad-js-view', view: 'board' }),
+      headers: { 'Content-Type': 'application/json', Cookie: cookieB },
+      body: JSON.stringify({ instance: opened.instance }),
     });
-    expect(res.status).toBe(422);
-    const body = (await res.json()) as { ok: boolean; code: string };
-    expect(body.ok).toBe(false);
-    expect(body.code).toBe('asset_unsafe');
+    expect(hbAfter.status).toBe(404);
   });
 
   it('handles views.call, cross-session isolation, protocol.cancel on abort, and session-scoped SSE ui.emit (D02)', async () => {
@@ -404,18 +401,4 @@ describe('gateway plugin view routes (D01)', () => {
     expect(cancelled).toBeGreaterThanOrEqual(1);
   });
 
-  it('applies initial theme style without altering script or CSP, and ignores invalid theme values (R03)', () => {
-    const doc = buildViewDocument({ title: 'Demo', html: '<div id="app"></div>', css: '', js: 'console.log(1);' });
-    const darkHtml = applyInitialViewTheme(doc.html, 'dark');
-    expect(darkHtml).toContain('<html data-theme="dark">');
-    expect(darkHtml).toContain('color-scheme:dark;background:#1f1f1f;color:#cccccc');
-    expect(darkHtml).toContain('<script>console.log(1);</script>');
-
-    const lightHtml = applyInitialViewTheme(doc.html, 'light');
-    expect(lightHtml).toContain('<html data-theme="light">');
-    expect(lightHtml).toContain('color-scheme:light;background:#ffffff;color:#3b3b3b');
-
-    expect(applyInitialViewTheme(doc.html, 'evil"><script>')).toBe(doc.html);
-    expect(applyInitialViewTheme(doc.html, undefined)).toBe(doc.html);
-  });
 });

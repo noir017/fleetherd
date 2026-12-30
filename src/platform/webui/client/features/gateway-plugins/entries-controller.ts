@@ -10,6 +10,7 @@ import { ApiError } from '../../services/api.js';
 import type { GatewayPluginsShellState } from './shell-state.js';
 import {
   GATEWAY_PLUGIN_VIEW_EDITOR_KIND,
+  pluginSideViewId,
   type GatewayPluginViewEditorInput,
   type GatewayPluginsPluginDeps,
 } from './types.js';
@@ -176,7 +177,12 @@ export class GatewayPluginEntriesController implements Disposable {
 
     let activityIdx = 0;
     let menuIdx = 0;
+    const sideViews = new Set<string>();
     for (const entry of entries) {
+      if (entry.where === 'activity' && entry.place === 'side' && entry.view) {
+        if (entry.visible) this._registerSideView(entry, activityIdx++, sideViews);
+        continue;
+      }
       if (entry.where === 'activity') {
         if (entry.visible) this._registerActivity(entry, activityIdx++);
       } else if (entry.where === 'topic-tool') {
@@ -203,6 +209,31 @@ export class GatewayPluginEntriesController implements Disposable {
         onClick: () => {
           void this._activateEntry(entry);
         },
+      }),
+    );
+  }
+
+  /** A side view: its button on the right edge reveals it in the right side bar, as a built-in one would. */
+  private _registerSideView(entry: GatewayPluginResolvedEntry, idx: number, registered: Set<string>): void {
+    const sideView = this._deps.sideView;
+    if (!sideView || !entry.view) return;
+    const viewId = pluginSideViewId(entry.pluginId, entry.view);
+    const title = truncateEntryText(entry.title, MAX_ACTIVITY_TITLE);
+    const input: GatewayPluginViewEditorInput = { plugin: entry.pluginId, view: entry.view, title };
+    if (!registered.has(viewId)) {
+      registered.add(viewId);
+      this._entrySubs.add(
+        this._ctx.views.register({ id: viewId, title, icon: entry.icon, part: 'secondary', component: () => sideView(input) }),
+      );
+    }
+    this._entrySubs.add(
+      this._ctx.activity.register({
+        id: entryKey(entry),
+        title,
+        icon: entry.icon,
+        view: viewId,
+        order: ACTIVITY_ORDER_BASE + idx,
+        badge: () => entry.badge,
       }),
     );
   }

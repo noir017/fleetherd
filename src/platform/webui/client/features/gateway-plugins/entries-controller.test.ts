@@ -15,7 +15,7 @@ import { createGatewayPluginEditor } from './editor.js';
 import { GatewayPluginEntriesController, truncateEntryText } from './entries-controller.js';
 import { GatewayPluginsShellState } from './shell-state.js';
 import { GatewayPluginsStore } from './store.js';
-import { GATEWAY_PLUGIN_VIEW_EDITOR_KIND } from './types.js';
+import { GATEWAY_PLUGIN_VIEW_EDITOR_KIND, type GatewayPluginsPluginDeps } from './types.js';
 import { CMD_GATEWAY_PLUGINS_OPEN_VIEW } from './view-placement.js';
 
 function makePlugin(overrides: Partial<GatewayPluginListItem> = {}): GatewayPluginListItem {
@@ -48,6 +48,7 @@ function makePlugin(overrides: Partial<GatewayPluginListItem> = {}): GatewayPlug
 function createHarness(apiOverrides: {
   get?: (path: string) => Promise<unknown>;
   post?: (path: string, body: unknown) => Promise<unknown>;
+  sideView?: GatewayPluginsPluginDeps['sideView'];
 } = {}) {
   const registry = new ContributionRegistry();
   const events = new WebuiEventBus();
@@ -93,6 +94,7 @@ function createHarness(apiOverrides: {
   const controller = new GatewayPluginEntriesController(ctx, shellState, {
     notify: notifySpy,
     onBadgeChange: badgeSpy,
+    ...(apiOverrides.sideView ? { sideView: apiOverrides.sideView } : {}),
   });
 
   return {
@@ -496,5 +498,43 @@ describe('GatewayPluginEntriesController (R01-1)', () => {
     expect(h.openedEditors).toHaveLength(0);
 
     h.controller.dispose();
+  });
+});
+
+describe('GatewayPluginEntriesController side views', () => {
+  it("puts a side view's activity on the right edge with its view in the right side bar, once per view", async () => {
+    const made: unknown[] = [];
+    const entry = (id: string, visible = true): GatewayPluginResolvedEntry => ({
+      pluginId: 'demo',
+      id,
+      where: 'activity',
+      title: 'Iterations',
+      icon: 'iterate',
+      show: 'always',
+      visible,
+      badge: 3,
+      view: 'list',
+      place: 'side',
+    });
+    const h = createHarness({
+      get: async () => ({ ok: true, entries: [entry('nav'), entry('nav-2'), { ...entry('hidden', false), view: 'other' }] }),
+      sideView: (input) => {
+        made.push(input);
+        return { element: document.createElement('div'), init() {}, dispose() {} };
+      },
+    });
+    h.shellState.setPlugins([makePlugin()]);
+    await new Promise((r) => setTimeout(r, 0));
+    const views = h.registry.listViews('secondary');
+    expect(views.map((v) => v.id)).toEqual(['gw-plugin-view:demo:list']);
+    expect(h.registry.listActivities().map((a) => [a.id, a.view, a.badge?.()])).toEqual([
+      ['gw-plugin-entry:demo:nav', 'gw-plugin-view:demo:list', 3],
+      ['gw-plugin-entry:demo:nav-2', 'gw-plugin-view:demo:list', 3],
+    ]);
+    expect(h.registry.listActivities()[0]!.onClick).toBeUndefined();
+    views[0]!.component();
+    expect(made).toEqual([{ plugin: 'demo', view: 'list', title: 'Iterations' }]);
+    h.controller.dispose();
+    expect(h.registry.listViews('secondary')).toHaveLength(0);
   });
 });

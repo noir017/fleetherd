@@ -16,6 +16,7 @@ import type {
   GatewayPluginSettingsView,
   GatewayPluginsPanel,
   GatewayPluginEntriesPanel,
+  GatewayPluginViewPlace,
   GatewayPluginViewsPanel,
   GatewayPluginToolsView,
 } from '../../platform/workbench.js';
@@ -268,7 +269,7 @@ function displayNameForPlugin(snapshot: GatewayPluginSnapshot, dirName: string, 
 
 function mapViewSummaries(
   views: GatewayPluginSnapshot['views']
-): { readonly views: readonly { readonly id: string; readonly title: string; readonly place: 'page' | 'topic' }[] } | Record<string, never> {
+): { readonly views: readonly { readonly id: string; readonly title: string; readonly place: GatewayPluginViewPlace }[] } | Record<string, never> {
   if (!views || views.length === 0) return {};
   return { views: views.map((v) => ({ id: v.id, title: v.title, place: v.place })) };
 }
@@ -545,8 +546,8 @@ export function buildGatewayPluginViewsPanel(
         error: sanitizePanelText(res.error, undefined, redact),
       };
     },
-    render(instance, sessionKey) {
-      return manager.render(instance, sessionKey);
+    asset(plugin, path) {
+      return manager.asset(plugin, path);
     },
     heartbeat(instance, sessionKey) {
       return manager.heartbeat(instance, sessionKey);

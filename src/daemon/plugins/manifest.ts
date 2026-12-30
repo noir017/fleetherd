@@ -22,7 +22,7 @@ export const SETTING_KEY_RE = /^[a-z][a-z0-9._-]{0,63}$/;
 export const COMMAND_ID_RE = /^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$/;
 export const SERVICE_ID_RE = /^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$/;
 export const VIEW_ID_RE = /^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$/;
-export const VIEW_PLACES = ['page', 'topic'] as const;
+export const VIEW_PLACES = ['page', 'topic', 'side'] as const;
 export const ENTRY_ID_RE = /^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$/;
 export const ENTRY_WHERES = ['activity', 'topic-tool', 'topic-menu', 'message-menu'] as const;
 export const ENTRY_SHOW_MODES = ['always', 'set'] as const;
@@ -809,14 +809,24 @@ const ContributesSchema = z
       }
     }
     if (contributes.entries && contributes.entries.length > 0) {
-      const declaredViews = new Set((contributes.views ?? []).map((v) => v.id));
+      const declaredViews = new Map((contributes.views ?? []).map((v) => [v.id, v.place]));
       for (let i = 0; i < contributes.entries.length; i++) {
         const entry = contributes.entries[i]!;
-        if (entry.view !== undefined && !declaredViews.has(entry.view)) {
+        if (entry.view === undefined) continue;
+        const place = declaredViews.get(entry.view);
+        if (place === undefined) {
           ctx.addIssue({
             code: 'custom',
             path: ['entries', i, 'view'],
             message: `entry "${entry.id}" references undeclared view "${entry.view}"`,
+          });
+          return;
+        }
+        if (place === 'side' && entry.where !== 'activity') {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['entries', i, 'where'],
+            message: `entry "${entry.id}" opens side view "${entry.view}", which only an "activity" entry can show`,
           });
           return;
         }

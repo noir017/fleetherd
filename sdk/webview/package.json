@@ -1,7 +1,7 @@
 {
   "name": "fleetherd-webview-sdk",
   "version": "0.1.0",
-  "description": "Zero-dependency browser SDK and esbuild helper for Fleetherd isolated plugin views",
+  "description": "Zero-dependency browser SDK and esbuild helper for fleetherd gateway plugin views",
   "private": true,
   "type": "module",
   "main": "./dist/index.js",
