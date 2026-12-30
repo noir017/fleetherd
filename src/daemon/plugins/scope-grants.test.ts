@@ -101,6 +101,9 @@ function makeButtonClick(buttonId: string, user = 'owner-1'): ButtonInteraction 
   };
 }
 
+const activeCleanups: Array<() => void> = [];
+const inFlightCalls: Array<Promise<unknown>> = [];
+
 function makeHarness(
   baseDir: string,
   repoRoot: string,
@@ -197,7 +200,8 @@ function makeHarness(
   registerTopicsManageCapability(registry, topics);
 
   const call = (pluginId: string, method: string, params: Record<string, unknown>, operationId?: string) =>
-    (async () => {
+    (() => {
+      const p = (async () => {
       const resolved = registry.resolveForManifest({
         capabilities: {
           required: [GRANTS_SCOPE_CAPABILITY, 'topics.manage', 'workspace.files', 'workspace.exec'],
@@ -219,6 +223,15 @@ function makeHarness(
         }
       );
     })();
+      p.catch(() => {});
+      inFlightCalls.push(p);
+      return p;
+    })();
+
+  activeCleanups.push(() => {
+    topics.dispose();
+    scopeGrants.dispose();
+  });
 
   return { clock, store, eventBus, fake, workspace, scopeGrants, topics, call, openCalls, sendCalls };
 }
@@ -226,7 +239,11 @@ function makeHarness(
 describe('I07 unified startup scope grants', () => {
   const dirs: string[] = [];
 
-  afterEach(() => {
+  afterEach(async () => {
+    for (const dispose of activeCleanups.splice(0)) {
+      dispose();
+    }
+    await Promise.allSettled(inFlightCalls.splice(0));
     for (const d of dirs.splice(0)) {
       fs.rmSync(d, { recursive: true, force: true });
     }
@@ -978,8 +995,7 @@ describe('I07 unified startup scope grants', () => {
       },
       'op-git-ok'
     );
-    await new Promise((r) => setTimeout(r, 15));
-    expect(h.fake.cards).toHaveLength(1);
+    await vi.waitFor(() => expect(h.fake.cards).toHaveLength(1));
     expect(h.fake.cards[0]!.text).toContain('Git target branches: refs/heads/main');
     expect(h.fake.cards[0]!.text).toContain('Git branch prefixes: refs/heads/iter/');
     expect(h.fake.cards[0]!.text).toContain('Git checkout update: fast-forward');
