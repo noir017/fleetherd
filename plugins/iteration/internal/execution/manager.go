@@ -346,6 +346,12 @@ func (m *Manager) startAttemptLocked(
 		return nil, err
 	}
 
+	wt, err := m.store.GetWorktreeForAttemptOrLatest(ctx, req.IterationID, req.TaskID, attempt.AttemptNo)
+	if err != nil && !errors.Is(err, domain.ErrNotFound) {
+		return nil, err
+	}
+	req.ExtraBrief = WithNotSurplus(req.ExtraBrief, wt.BaseCommit)
+
 	brief := BuildTaskBrief(BriefInput{
 		IterationID:        it.ID,
 		IterationTitle:     it.Title,

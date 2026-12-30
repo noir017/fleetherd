@@ -335,13 +335,24 @@ func (m *Manager) invokeManagerLocked(
 		}
 	}
 
+	var again *askAgain
+	if runKind == RunKindDecompose || runKind == RunKindGoalCheck && !req.Force {
+		if again, err = m.whatToAskAgain(ctx, it); err != nil {
+			return res, err
+		}
+		if again != nil {
+			runKind = RunKindDecompose
+			res.RunKind = runKind
+		}
+	}
+
 	// Invariant 2: Skip calling manager when direction, tasks, and dependencies are unchanged
-	// (unless a human inbound message arrived or Force is set).
+	// (unless a human inbound message arrived Force is set, or there is something to ask again).
 	pendingInbounds, err := m.st.ListPendingInboundMessages(ctx, req.IterationID)
 	if err != nil {
 		return res, err
 	}
-	if (runKind == RunKindDecompose || runKind == RunKindGoalCheck) && !req.Force && inbound == nil && len(pendingInbounds) == 0 {
+	if (runKind == RunKindDecompose || runKind == RunKindGoalCheck) && again == nil && !req.Force && inbound == nil && len(pendingInbounds) == 0 {
 		if it.LastPlannedFingerprint != "" && it.LastPlannedFingerprint == it.PlanFingerprint {
 			res.Skipped = true
 			res.SkipReason = "plan_unchanged"
@@ -500,6 +511,7 @@ func (m *Manager) invokeManagerLocked(
 		ExplorationHistory: expHistory,
 		ReadyCount:         len(ready),
 		Rehydrated:         rehydrated,
+		Again:              again,
 	})
 
 	grant := m.st.ResolveIterationGrant(ctx, req.IterationID, cfg.GrantID, cfg.ScopeID, cfg.Purpose)
@@ -2079,7 +2091,7 @@ func (m *Manager) Reconcile(ctx context.Context) (ReconcileReport, error) {
 	return report, nil
 }
 
-// ReconcileIteration does the same for one iteration while the plugin runs.
+// ReconcileIteration does the same for one iteration while the plugin runs, and has a plan that was sent back redone.
 func (m *Manager) ReconcileIteration(ctx context.Context, iterationID string) error {
 	if m.topics == nil {
 		return nil
@@ -2088,8 +2100,11 @@ func (m *Manager) ReconcileIteration(ctx context.Context, iterationID string) er
 	if errors.Is(err, domain.ErrNotFound) {
 		return nil
 	}
-	if err != nil || sess.ActiveTurnID == "" {
+	if err != nil {
 		return err
+	}
+	if sess.ActiveTurnID == "" {
+		return m.redoSentBackPlan(ctx, iterationID)
 	}
 	var report ReconcileReport
 	m.reconcileSession(ctx, sess, &report)
