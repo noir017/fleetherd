@@ -23,7 +23,6 @@ type promptBuildInput struct {
 	MemoryContext      string
 	ExplorationHistory []store.ExplorationHistoryRecord
 	ReadyCount         int
-	Rehydrated         bool
 	Again              *askAgain
 }
 
@@ -46,11 +45,6 @@ func buildManagerPrompt(in promptBuildInput) string {
 		case store.WorkspaceModeSharedDir:
 			b.WriteString("Workspace Rule: Tasks execute in the shared working directory; use relative paths inside the workspace.\n")
 		}
-	}
-
-	if in.Rehydrated {
-		b.WriteString("\n## Fresh Session Handoff\n")
-		b.WriteString("This primary topic was reset to a fresh session at a turn boundary. Continue seamlessly using the plan, task state, and memory below.\n")
 	}
 
 	if len(in.InboundMessages) > 0 {

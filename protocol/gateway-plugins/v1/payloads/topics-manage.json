@@ -310,5 +310,58 @@
     "scope": "once",
     "askedAt": 1700000005000,
     "resolvedAt": 1700000012000
+  },
+  "getTurnFullReplyRequest": {
+    "topicId": "web:t:main:th-101",
+    "turnSeq": 1,
+    "includeFullReply": true
+  },
+  "getTurnFullReplyCompleteResult": {
+    "turn": {
+      "turnId": "history-1",
+      "topicId": "web:t:main:th-101",
+      "agentId": "worker-a",
+      "source": "plugin",
+      "status": "done",
+      "startedAt": 1700000001000,
+      "endedAt": 1700000005000,
+      "reply": "Full reply from history.",
+      "turnSeq": 1
+    },
+    "fullReplyStatus": "complete",
+    "fullReply": "Full reply from history."
+  },
+  "getTurnFullReplyEmptyResult": {
+    "turn": {
+      "turnId": "history-2",
+      "topicId": "web:t:main:th-101",
+      "agentId": "worker-a",
+      "source": "plugin",
+      "status": "done",
+      "startedAt": 1700000010000,
+      "endedAt": 1700000011000,
+      "reply": "",
+      "turnSeq": 2
+    },
+    "fullReplyStatus": "empty",
+    "fullReply": ""
+  },
+  "getTurnFullReplyTruncatedResult": {
+    "turn": {
+      "turnId": "history-3",
+      "topicId": "web:t:main:th-101",
+      "agentId": "worker-a",
+      "source": "plugin",
+      "status": "done",
+      "startedAt": 1700000020000,
+      "endedAt": 1700000025000,
+      "reply": "Truncated prefix at 200k cap...",
+      "turnSeq": 3
+    },
+    "fullReplyStatus": "truncated",
+    "fullReply": "Truncated prefix at 200k cap..."
+  },
+  "getTurnFullReplyUnavailableResult": {
+    "fullReplyStatus": "unavailable"
   }
 }

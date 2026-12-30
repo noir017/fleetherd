@@ -175,3 +175,81 @@ func TestWhatTheGoalLacksIsPlanned(t *testing.T) {
 		t.Fatalf("what is missing: %q", got)
 	}
 }
+
+// Case 5: the main agent says the goal is reached, but the evidence does not hold. It is asked once more and told what
+// did not hold; the same assessment is not asked about at every look, and what was accepted is not done again.
+func TestAGoalClaimWhoseEvidenceFailedIsAskedAboutOnce(t *testing.T) {
+	env, ctx, id := newTestEnv(t), context.Background(), "it"
+	env.seedIteration(t, id, "write three texts and an index")
+	boss := gatewayplugin.SessionActionContext{Conversation: env.topics.topicID, Agent: "mgr-agent"}
+	for _, taskID := range []string{"A", "B", "C"} {
+		_, _, err := env.st.CreateTask(ctx, domain.Task{IterationID: id, ID: taskID, Title: "text " + taskID, Source: domain.SourceGoal, Status: domain.TaskQueued}, "ev-"+taskID, "agent:mgr-agent")
+		env.must(t, err)
+		task, err := env.st.GetTask(ctx, id, taskID)
+		env.must(t, err)
+		_, err = env.st.UpdateTaskStatus(ctx, id, taskID, task.Version, domain.TaskAccepted, "", "ev-acc-"+taskID, "plugin:iteration")
+		env.must(t, err)
+	}
+	_, err := env.mgr.EnsurePrimaryTopic(ctx, EnsureTopicRequest{IterationID: id})
+	env.must(t, err)
+	check := func() TriggerResult {
+		t.Helper()
+		res, err := env.mgr.TriggerGoalCheck(ctx, TriggerRequest{IterationID: id})
+		env.must(t, err)
+		return res
+	}
+	claim := func() AssessGoalResult {
+		t.Helper()
+		res, err := env.mgr.HandleAssessGoal(ctx, json.RawMessage(`{"achieved":true,"summary":"all done","evidence":[{"kind":"artifact","artifactRef":"art-index","summary":"the index"}]}`), boss)
+		env.must(t, err)
+		return res
+	}
+
+	if res := check(); !res.Invoked || res.RunKind != RunKindGoalCheck {
+		t.Fatalf("first look: %+v", res)
+	}
+	if res := claim(); res.Accepted || res.GoalAchieved || res.RejectionReason != "evidence_artifact_not_found:art-index" {
+		t.Fatalf("the claim was taken: %+v", res)
+	}
+	env.endTurn(t, id, gatewayplugin.TopicTurnStatusDone)
+	it, err := env.st.GetIteration(ctx, id)
+	env.must(t, err)
+	if lacks, _ := env.mgr.GoalLacks(ctx, it); !strings.Contains(lacks, "evidence_artifact_not_found:art-index") {
+		t.Fatalf("what is lacking is not shown: %q", lacks)
+	}
+
+	res := check()
+	p := env.topics.lastPrompt
+	if !res.Invoked || res.RunKind != RunKindDecompose || !strings.Contains(p, "the evidence did not hold") ||
+		!strings.Contains(p, "evidence_artifact_not_found:art-index") || !strings.Contains(p, "`iteration_assess_goal`") {
+		t.Fatalf("it was not told what did not hold: %+v\n%s", res, p)
+	}
+	claim() // it says the same again
+	env.endTurn(t, id, gatewayplugin.TopicTurnStatusDone)
+
+	calls := env.topics.sendCalls
+	for i := 0; i < 3; i++ {
+		env.advance(2 * time.Hour)
+		if res := check(); res.Invoked || res.SkipReason != "plan_unchanged" {
+			t.Fatalf("look %d asked again: %+v", i, res)
+		}
+	}
+	if env.topics.sendCalls != calls {
+		t.Fatalf("the main agent was asked %d more times", env.topics.sendCalls-calls)
+	}
+	tasks, err := env.st.ListTasks(ctx, id)
+	env.must(t, err)
+	for _, task := range tasks {
+		if task.Status != domain.TaskAccepted || task.CurrentAttempt != 0 {
+			t.Fatalf("an accepted task is done again: %+v", task)
+		}
+	}
+	if len(env.starter.started) != 0 {
+		t.Fatalf("work was started: %v", env.starter.started)
+	}
+	sess, err := env.st.GetManagerSession(ctx, id)
+	env.must(t, err)
+	if sess.GoalAchieved {
+		t.Fatal("the goal is taken as reached")
+	}
+}

@@ -433,3 +433,20 @@
 - **HTTP 路由与 SSE**：`GET /api/gateway-plugins/entries` 返回所有运行中插件解析后的入口；入口变更通过 WebUI SSE 推送 `gateway-plugin-entries-changed`。插件停止、崩溃、停用或会话结束时自动清空对应状态。
 - **托管话题人工控制**：`POST /api/topics/managed-control` 接收 `{ topic, action }`（`"pause" | "resume" | "takeover" | "handback" | "terminate" | "pause-all" | "resume-all"`），执行 B17/B18 人高于插件的状态机约束（`pause-all`/`resume-all` 仅限主话题），插件离线时同样可用，成功后立即重播话题列表。
 - **共用样例数据**：[`protocol/gateway-plugins/v1/payloads/entries.json`](../../protocol/gateway-plugins/v1/payloads/entries.json)，由网关、Go SDK（`sdk/go/entries.go`）与 TypeScript SDK（`sdk/typescript/src/entries.ts`）共同校验。
+
+## 21. 托管话题轮次查询与完整回复：`topics.turn`
+
+获得 `topics.manage` 能力的插件可通过 `topics.turn` 查询归属于本插件的托管话题的轮次记录。归属校验与其他 `topics.*` 方法一致（不属于本插件的话题返回 `-32008` `PERMISSION_DENIED`）。
+
+| 方法 | 方向 | 请求 `params` | 响应 `result` |
+| --- | --- | --- | --- |
+| `topics.turn` | 插件 → 网关 | `{ topicId, turnId?, turnSeq?, includeFullReply? }` | `{ turn?, fullReplyStatus?, fullReply? }` |
+
+- **默认行为不变（省略 `includeFullReply` 或为 `false`）**：`topic.turn.ended` 事件、`topics.get` 及默认 `topics.turn` 仍保持 `turn.reply` 上限 4,000 字符，且不返回 `fullReplyStatus` 和 `fullReply`。传入不存在的 `turnId` 或 `turnSeq` 仍返回 `-32602`（`INVALID_PARAMS`）。
+- **跨重启定位轮次**：传入 `turnSeq`（`history.db` 中从 1 开始的轮次序号，已在 `topic.turn.ended` 和 `TopicTurnRecord.turnSeq` 中返回）或 `turnId: "history-<seq>"`，在网关重启后仍可直接从 `history.db` 读到对应轮次。重启前内存生成的 `turn-<uuid>` 不做额外持久化，重启后查询时在 `includeFullReply: true` 下返回 `fullReplyStatus: "unavailable"`（默认模式返回 `-32602`）。
+- **读取完整回复（`includeFullReply: true`）**：从 `history.db` 读取该轮已保存的完整回复（上限 200,000 字符），并始终返回 `fullReplyStatus` 以区分四种结果：
+  - `"complete"`：从 history 读到非空完整回复且未触及 200k 上限，`fullReply`（及 `turn.reply`）为全文。
+  - `"empty"`：该轮在 history 中已结束且回复本来就是空的（如仅执行工具的轮次），`fullReply` 为 `""`。
+  - `"truncated"`：已存回复触及 200k 上限（按 `text.length >= 200_000` 判定），`fullReply`（及 `turn.reply`）返回最多 200,000 字符。由于按存储长度判定截断，刚好 200,000 字符的未截断回复会误报为 `"truncated"`，而在 200k 处截断后末尾空白被 `.trim()` 去掉的回复可能漏报为 `"complete"`。
+  - `"unavailable"`：找不到该轮（含重启后用旧 `turn-<uuid>` 查询）、history 中无该轮记录或轮次仍在运行且尚无输出；省略 `fullReply`（找不到该轮时同时省略 `turn`）。
+- **共用样例数据**：[`protocol/gateway-plugins/v1/payloads/topics-manage.json`](../../protocol/gateway-plugins/v1/payloads/topics-manage.json)（`getTurnFullReply*`），由网关、Go SDK（`sdk/go/topics.go`）与 TypeScript SDK（`sdk/typescript/src/topics.ts`）共同校验。

@@ -157,9 +157,9 @@ func (a *App) handleC4aSessionCall(ctx context.Context, req *gatewayplugin.Sessi
 func (a *App) handleVerificationPolicySet(ctx context.Context, raw json.RawMessage) (any, error) {
 	var in struct {
 		IterationID         string                  `json:"iterationId"`
-		Mode                domain.VerificationMode `json:"mode"`
-		AllowManagerDecide  bool                    `json:"allowManagerDecide"`
-		UnifiedRequirements string                  `json:"unifiedRequirements,omitempty"`
+		Mode                domain.VerificationMode `json:"mode,omitempty"`
+		AllowManagerDecide  *bool                   `json:"allowManagerDecide,omitempty"`
+		UnifiedRequirements *string                 `json:"unifiedRequirements,omitempty"`
 		Actor               string                  `json:"actor,omitempty"`
 		EventID             string                  `json:"eventId,omitempty"`
 	}
@@ -170,12 +170,21 @@ func (a *App) handleVerificationPolicySet(ctx context.Context, raw json.RawMessa
 	if err != nil {
 		return nil, err
 	}
-	res, err := mgr.SetPolicy(ctx, store.VerificationPolicy{
-		IterationID:         in.IterationID,
-		Mode:                in.Mode,
-		AllowManagerDecide:  in.AllowManagerDecide,
-		UnifiedRequirements: in.UnifiedRequirements,
-	}, in.Actor, in.EventID)
+	// Only the fields sent change; the manager still decides who may change them.
+	pol, err := mgr.GetPolicy(ctx, in.IterationID)
+	if err != nil {
+		return nil, mapC4aError(err)
+	}
+	if in.Mode != "" {
+		pol.Mode = in.Mode
+	}
+	if in.AllowManagerDecide != nil {
+		pol.AllowManagerDecide = *in.AllowManagerDecide
+	}
+	if in.UnifiedRequirements != nil {
+		pol.UnifiedRequirements = *in.UnifiedRequirements
+	}
+	res, err := mgr.SetPolicy(ctx, pol, in.Actor, in.EventID)
 	if err != nil {
 		return nil, mapC4aError(err)
 	}

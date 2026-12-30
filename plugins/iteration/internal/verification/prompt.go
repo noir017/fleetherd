@@ -43,14 +43,17 @@ type BuiltPrompt struct {
 }
 
 type briefSection struct {
-	name      string
-	heading   string
-	body      string
+	name    string
+	heading string
+	body    string
+	// trimOrder: background is trimmed when over budget, lowest first; 0 is never trimmed.
 	trimOrder int
 }
 
 // BuildVerificationBrief assembles a clean-session reviewer brief containing ONLY:
 // requirements, acceptance criteria, unified standards, and the actual artifact manifest.
+// Over MaxRunes only the direction is trimmed; the rest is never cut, and the brief goes out longer than MaxRunes
+// rather than without it.
 func BuildVerificationBrief(in BriefInput) BuiltPrompt {
 	limit := in.MaxRunes
 	if limit <= 0 {
@@ -90,7 +93,7 @@ func BuildVerificationBrief(in BriefInput) BuiltPrompt {
 		sections = append(sections, briefSection{name: "direction", heading: "## Iteration Direction", body: s, trimOrder: 1})
 	}
 	if s := strings.TrimSpace(in.UnifiedRequirements); s != "" {
-		sections = append(sections, briefSection{name: "unified_requirements", heading: "## Unified Verification Requirements", body: s, trimOrder: 2})
+		sections = append(sections, briefSection{name: "unified_requirements", heading: "## Unified Verification Requirements", body: s})
 	}
 	reqBody := strings.TrimSpace(in.TaskDescription)
 	if raw := strings.TrimSpace(in.RawRequest); raw != "" && raw != reqBody {
@@ -101,26 +104,25 @@ func BuildVerificationBrief(in BriefInput) BuiltPrompt {
 		}
 	}
 	if reqBody != "" {
-		sections = append(sections, briefSection{name: "requirements", heading: "## Task Requirements", body: reqBody, trimOrder: 3})
+		sections = append(sections, briefSection{name: "requirements", heading: "## Task Requirements", body: reqBody})
 	}
 	if s := strings.TrimSpace(in.AcceptanceCriteria); s != "" {
-		sections = append(sections, briefSection{name: "acceptance_criteria", heading: "## Acceptance Criteria", body: s, trimOrder: 5})
+		sections = append(sections, briefSection{name: "acceptance_criteria", heading: "## Acceptance Criteria", body: s})
 	}
 	if s := strings.TrimSpace(in.RecheckNote); s != "" {
-		sections = append(sections, briefSection{name: "recheck", heading: "## Why This Is Verified Again", body: s, trimOrder: 5})
+		sections = append(sections, briefSection{name: "recheck", heading: "## Why This Is Verified Again", body: s})
 	}
 	if s := strings.TrimSpace(in.HumanHint); s != "" {
-		sections = append(sections, briefSection{name: "human_hint", heading: store.HumanHintHeading, body: s, trimOrder: 6})
+		sections = append(sections, briefSection{name: "human_hint", heading: store.HumanHintHeading, body: s})
 	}
-	sections = append(sections, briefSection{name: "not_surplus", heading: "## What Was There Before", body: notSurplus(in.BaseCommit), trimOrder: 6})
+	sections = append(sections, briefSection{name: "not_surplus", heading: "## What Was There Before", body: notSurplus(in.BaseCommit)})
 	if s := strings.TrimSpace(in.WorkspaceChanges); s != "" {
-		sections = append(sections, briefSection{name: "workspace_changes", heading: "## Shared-Directory File Changes", body: s, trimOrder: 4})
+		sections = append(sections, briefSection{name: "workspace_changes", heading: "## Shared-Directory File Changes", body: s})
 	}
 	sections = append(sections, briefSection{
-		name:      "artifacts",
-		heading:   "## Actual Artifacts To Verify",
-		body:      formatArtifactManifest(in.Artifacts),
-		trimOrder: 4,
+		name:    "artifacts",
+		heading: "## Actual Artifacts To Verify",
+		body:    formatArtifactManifest(in.Artifacts),
 	})
 
 	render := func(secs []briefSection) string {
@@ -152,7 +154,7 @@ func BuildVerificationBrief(in BriefInput) BuiltPrompt {
 	var truncatedNames []string
 	truncatedSet := make(map[string]bool)
 
-	for order := 1; order <= 5; order++ {
+	for order := 1; order <= 1; order++ {
 		curText := render(trimmed)
 		excess := utf8.RuneCountInString(curText) - limit
 		if excess <= 0 {
@@ -187,25 +189,11 @@ func BuildVerificationBrief(in BriefInput) BuiltPrompt {
 	}
 
 	finalText := render(trimmed)
-	finalRunes := utf8.RuneCountInString(finalText)
-	if finalRunes > limit {
-		marker := fmt.Sprintf("\n\n[truncated: original %d chars, limit %d chars]\n\n", origRunes, limit)
-		avail := limit - utf8.RuneCountInString(footer) - utf8.RuneCountInString(marker)
-		if avail < 0 {
-			avail = 0
-		}
-		finalText = truncateRunes(finalText, avail) + marker + footer
-		finalRunes = utf8.RuneCountInString(finalText)
-		if len(truncatedNames) == 0 {
-			truncatedNames = append(truncatedNames, "brief")
-		}
-	}
-
 	return BuiltPrompt{
 		Text:              finalText,
-		Runes:             finalRunes,
+		Runes:             utf8.RuneCountInString(finalText),
 		OriginalRunes:     origRunes,
-		Truncated:         true,
+		Truncated:         len(truncatedNames) > 0,
 		TruncatedSections: truncatedNames,
 	}
 }

@@ -82,6 +82,7 @@ type d2aPreviewResult struct {
 	ReviewerDailyTokenLimit  int64                         `json:"reviewerDailyTokenLimit"`
 	WorkspaceAllowParallel   bool                          `json:"workspaceAllowParallel"`
 	WorkspaceAckConflictRisk bool                          `json:"workspaceAckConflictRisk"`
+	AllowManagerDecide       bool                          `json:"allowManagerDecide"`
 	ManagerRequirement       runprofile.ManagerRequirement `json:"managerRequirement"`
 	SchedulePreviews         []d2aScheduleRulePreview      `json:"schedulePreviews,omitempty"`
 	Warnings                 []string                      `json:"warnings,omitempty"`
@@ -565,6 +566,7 @@ func d2aEvaluateCreateDraft(in d2aCreateDraftInput, now time.Time) d2aPreviewRes
 		ReviewerDailyTokenLimit:  in.ReviewerDailyTokenLimit,
 		WorkspaceAllowParallel:   wsMode == d1bWorkspaceShared && in.WorkspaceAllowParallel,
 		WorkspaceAckConflictRisk: wsMode == d1bWorkspaceShared && in.WorkspaceAckConflictRisk,
+		AllowManagerDecide:       in.AllowManagerDecide != nil && *in.AllowManagerDecide,
 		ManagerRequirement:       mgrReq,
 		SchedulePreviews:         schedPreviews,
 		Warnings:                 collectUnmatchedScopeWarnings(host, dir, src.ExploreAllowedScopes, src.ExploreForbiddenScopes),
@@ -797,14 +799,8 @@ func (a *App) d2aHandleViewCreateStart(ctx context.Context, req *gatewayplugin.V
 		}
 	}
 
-	if vMgr, err := a.VerificationManager(); err == nil {
-		if _, err := vMgr.SetPolicy(ctx, store.VerificationPolicy{
-			IterationID: iterID,
-			Mode:        domain.VerificationMode(preview.Summary.VerificationMode),
-			UpdatedBy:   actor,
-		}, actor, "d2a:vpolicy:"+iterID); err != nil {
-			return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, fmt.Sprintf("set verification policy: %v", err), nil)
-		}
+	if _, err := saveVerificationPolicy(ctx, st, iterID, preview.Summary.VerificationMode, in.AllowManagerDecide, actor, "d2a:vpolicy:"+iterID); err != nil {
+		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, fmt.Sprintf("set verification policy: %v", err), nil)
 	}
 
 	if accMgr, err := a.AcceptanceManager(); err == nil {
@@ -950,14 +946,15 @@ func (a *App) d2aHandleViewCreateStart(ctx context.Context, req *gatewayplugin.V
 	})
 
 	return map[string]any{
-		"iterationId":   updated.ID,
-		"grantId":       grantRes.Grant.GrantID,
-		"status":        string(updated.Status),
-		"template":      preview.Summary.Template,
-		"taskCount":     preview.Summary.TaskCount,
-		"scheduleCount": scheduleCount,
-		"warnings":      preview.Warnings,
-		"revision":      a.viewHub().Revision(),
-		"latestSeq":     latestSeq,
+		"iterationId":        updated.ID,
+		"grantId":            grantRes.Grant.GrantID,
+		"status":             string(updated.Status),
+		"template":           preview.Summary.Template,
+		"taskCount":          preview.Summary.TaskCount,
+		"scheduleCount":      scheduleCount,
+		"allowManagerDecide": preview.AllowManagerDecide,
+		"warnings":           preview.Warnings,
+		"revision":           a.viewHub().Revision(),
+		"latestSeq":          latestSeq,
 	}, nil
 }

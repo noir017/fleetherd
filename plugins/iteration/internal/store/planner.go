@@ -12,18 +12,16 @@ import (
 )
 
 const (
-	DefaultExploreMinReadyTasks    = 2
-	DefaultExploreBatchSize        = 3
-	DefaultExploreBaseIntervalMs   = int64(5 * 60 * 1000)
-	DefaultExploreMaxIntervalMs    = int64(4 * 60 * 60 * 1000)
-	DefaultExploreBackoffMult      = 2
-	DefaultManagerSessionMaxTurns  = 20
-	DefaultManagerSessionMaxTokens = int64(120000)
-	DefaultManagerLeaseTTLMs       = int64(5 * 60 * 1000)
-	DefaultManagerMaxPromptRunes   = 20000
+	DefaultExploreMinReadyTasks  = 2
+	DefaultExploreBatchSize      = 3
+	DefaultExploreBaseIntervalMs = int64(5 * 60 * 1000)
+	DefaultExploreMaxIntervalMs  = int64(4 * 60 * 60 * 1000)
+	DefaultExploreBackoffMult    = 2
+	DefaultManagerLeaseTTLMs     = int64(5 * 60 * 1000)
+	DefaultManagerMaxPromptRunes = 20000
 )
 
-// ManagerConfig holds per-iteration manager, goal, exploration, and session-reset settings.
+// ManagerConfig holds per-iteration manager, goal and exploration settings.
 type ManagerConfig struct {
 	IterationID              string   `json:"iterationId"`
 	Platform                 string   `json:"platform,omitempty"`
@@ -43,8 +41,6 @@ type ManagerConfig struct {
 	ExploreBaseIntervalMs    int64    `json:"exploreBaseIntervalMs"`
 	ExploreMaxIntervalMs     int64    `json:"exploreMaxIntervalMs"`
 	ExploreBackoffMultiplier int      `json:"exploreBackoffMultiplier"`
-	SessionMaxTurns          int      `json:"sessionMaxTurns"`
-	SessionMaxTokens         int64    `json:"sessionMaxTokens"`
 	LeaseTTLMs               int64    `json:"leaseTtlMs"`
 	MaxPromptRunes           int      `json:"maxPromptRunes"`
 	Timezone                 string   `json:"timezone"`
@@ -63,8 +59,6 @@ func DefaultManagerConfig(iterationID string) ManagerConfig {
 		ExploreBaseIntervalMs:    DefaultExploreBaseIntervalMs,
 		ExploreMaxIntervalMs:     DefaultExploreMaxIntervalMs,
 		ExploreBackoffMultiplier: DefaultExploreBackoffMult,
-		SessionMaxTurns:          DefaultManagerSessionMaxTurns,
-		SessionMaxTokens:         DefaultManagerSessionMaxTokens,
 		LeaseTTLMs:               DefaultManagerLeaseTTLMs,
 		MaxPromptRunes:           DefaultManagerMaxPromptRunes,
 		Timezone:                 "UTC",
@@ -93,12 +87,6 @@ func normalizeManagerConfig(in ManagerConfig) ManagerConfig {
 	}
 	if in.ExploreBackoffMultiplier < 2 {
 		in.ExploreBackoffMultiplier = def.ExploreBackoffMultiplier
-	}
-	if in.SessionMaxTurns <= 0 {
-		in.SessionMaxTurns = def.SessionMaxTurns
-	}
-	if in.SessionMaxTokens <= 0 {
-		in.SessionMaxTokens = def.SessionMaxTokens
 	}
 	if in.LeaseTTLMs <= 0 {
 		in.LeaseTTLMs = def.LeaseTTLMs
@@ -217,9 +205,9 @@ func (s *Store) UpsertManagerConfig(ctx context.Context, cfg ManagerConfig) (Man
 				explore_enabled, explore_min_ready_tasks, explore_batch_size,
 				explore_direction, explore_allowed_scopes_json, explore_forbidden_scopes_json,
 				explore_base_interval_ms, explore_max_interval_ms, explore_backoff_multiplier,
-				session_max_turns, session_max_tokens, lease_ttl_ms, max_prompt_runes,
+				lease_ttl_ms, max_prompt_runes,
 				timezone, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(iteration_id) DO UPDATE SET
 				platform = excluded.platform,
 				channel = excluded.channel,
@@ -238,8 +226,6 @@ func (s *Store) UpsertManagerConfig(ctx context.Context, cfg ManagerConfig) (Man
 				explore_base_interval_ms = excluded.explore_base_interval_ms,
 				explore_max_interval_ms = excluded.explore_max_interval_ms,
 				explore_backoff_multiplier = excluded.explore_backoff_multiplier,
-				session_max_turns = excluded.session_max_turns,
-				session_max_tokens = excluded.session_max_tokens,
 				lease_ttl_ms = excluded.lease_ttl_ms,
 				max_prompt_runes = excluded.max_prompt_runes,
 				timezone = excluded.timezone,
@@ -250,7 +236,7 @@ func (s *Store) UpsertManagerConfig(ctx context.Context, cfg ManagerConfig) (Man
 			boolToInt(cfg.ExploreEnabled), cfg.ExploreMinReadyTasks, cfg.ExploreBatchSize,
 			cfg.ExploreDirection, string(allowedJSON), string(forbiddenJSON),
 			cfg.ExploreBaseIntervalMs, cfg.ExploreMaxIntervalMs, cfg.ExploreBackoffMultiplier,
-			cfg.SessionMaxTurns, cfg.SessionMaxTokens, cfg.LeaseTTLMs, cfg.MaxPromptRunes,
+			cfg.LeaseTTLMs, cfg.MaxPromptRunes,
 			cfg.Timezone, now,
 		)
 		return txErr
@@ -274,7 +260,7 @@ func (s *Store) GetManagerConfig(ctx context.Context, iterationID string) (Manag
 			explore_enabled, explore_min_ready_tasks, explore_batch_size,
 			explore_direction, explore_allowed_scopes_json, explore_forbidden_scopes_json,
 			explore_base_interval_ms, explore_max_interval_ms, explore_backoff_multiplier,
-			session_max_turns, session_max_tokens, lease_ttl_ms, max_prompt_runes,
+			lease_ttl_ms, max_prompt_runes,
 			timezone, updated_at
 		FROM iteration_manager_configs
 		WHERE iteration_id = ?
@@ -284,7 +270,7 @@ func (s *Store) GetManagerConfig(ctx context.Context, iterationID string) (Manag
 		&exploreEn, &cfg.ExploreMinReadyTasks, &cfg.ExploreBatchSize,
 		&cfg.ExploreDirection, &allowedRaw, &forbiddenRaw,
 		&cfg.ExploreBaseIntervalMs, &cfg.ExploreMaxIntervalMs, &cfg.ExploreBackoffMultiplier,
-		&cfg.SessionMaxTurns, &cfg.SessionMaxTokens, &cfg.LeaseTTLMs, &cfg.MaxPromptRunes,
+		&cfg.LeaseTTLMs, &cfg.MaxPromptRunes,
 		&cfg.Timezone, &cfg.UpdatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {

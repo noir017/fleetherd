@@ -11,7 +11,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-	"unicode/utf8"
 
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
 	"github.com/noir017/fleetherd/sdk/go/memory"
@@ -390,8 +389,8 @@ func TestBuildTaskBriefTruncationMarksExplicitlyAndKeepsSubmissionFooter(t *test
 	if !brief.Truncated {
 		t.Fatalf("expected Truncated=true")
 	}
-	if utf8.RuneCountInString(brief.Text) > 800 {
-		t.Fatalf("expected prompt <= 800 runes, got %d", utf8.RuneCountInString(brief.Text))
+	if !strings.Contains(brief.Text, strings.Repeat("requirement-", 100)) {
+		t.Fatalf("the requirement was cut:\n%s", brief.Text)
 	}
 	if !strings.Contains(brief.Text, "[truncated:") {
 		t.Fatalf("expected explicit truncation marker in prompt:\n%s", brief.Text)
