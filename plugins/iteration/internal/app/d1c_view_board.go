@@ -1035,7 +1035,7 @@ func (a *App) handleViewTaskDetail(ctx context.Context, req *gatewayplugin.ViewC
 		"humanConfirmMarked":  ovr.HumanDecision == store.TaskAcceptHumanRequire,
 		"humanConfirmReason":  ovr.HumanReason,
 		"canAccept":           canAccept,
-		"canAcceptAnyway":     it.Status != domain.IterationTerminated && (task.Status == domain.TaskBlocked || task.Status == domain.TaskFailed) && task.CurrentAttempt > 0,
+		"canAcceptAnyway":     it.Status != domain.IterationTerminated && (task.Status == domain.TaskBlocked || task.Status == domain.TaskFailed) && task.CurrentAttempt > 0 && task.WaitReason != movedAway,
 		"canReject":           canReject,
 		"canMarkHumanConfirm": canMark,
 		"canReorder":          canReorder,

@@ -64,7 +64,7 @@ const (
 	stepIntervention       // the main agent decided what to do about it
 	stepResume             // a rework, or the main agent's turn, was decided and never started
 	stepRecheck            // something before it was done over: see recheck.go
-	stepStartOver          // the iteration has moved to another directory while it was under way
+	stepLeaveBehind        // the iteration has moved to another directory while it was under way
 )
 
 const maxStepsInARow = 12
@@ -160,9 +160,9 @@ func (c *Coordinator) look(ctx context.Context, iterationID, taskID string) (tas
 	if s.task, err = c.store.GetTask(ctx, iterationID, taskID); err != nil {
 		return s, err
 	}
-	if c.startOver != nil {
+	if c.leaveBehind != nil {
 		if left, err := c.store.IsLeftBehind(ctx, iterationID, taskID); err != nil || left {
-			s.step = stepStartOver
+			s.step = stepLeaveBehind
 			return s, err
 		}
 	}
@@ -397,8 +397,8 @@ func reopenKey(s taskState) string {
 
 func (c *Coordinator) take(ctx context.Context, s taskState) error {
 	switch s.step {
-	case stepStartOver:
-		return c.startOver(ctx, s.task)
+	case stepLeaveBehind:
+		return c.leaveBehind(ctx, s.task)
 	case stepFinish:
 		return c.finishAttempt(ctx, s)
 	case stepAskReview:

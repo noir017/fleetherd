@@ -239,15 +239,15 @@ registerTab({
         const res = (await currentCtx.sdk.call('ui.d2a.settings.save', buildPayload())) as {
           readonly saved: boolean;
           readonly reauthorized: boolean;
-          readonly startedOver?: readonly string[];
+          readonly leftBehind?: readonly string[];
           readonly warnings?: readonly string[];
           readonly revision: number;
           readonly latestSeq: number;
         };
         if (disposed) return;
         currentCtx.recordCursor(res.revision, res.latestSeq);
-        if (res.startedOver && res.startedOver.length > 0) {
-          currentCtx.ui.showToast(currentCtx.t('d2a.settingsMoved', { tasks: res.startedOver.join(', ') }), { tone: 'warn' });
+        if (res.leftBehind && res.leftBehind.length > 0) {
+          currentCtx.ui.showToast(currentCtx.t('d2a.settingsMoved', { tasks: res.leftBehind.join(', ') }), { tone: 'warn' });
         } else if (res.warnings && res.warnings.length > 0) {
           currentCtx.ui.showToast(res.warnings.join('; '), { tone: 'warn' });
         } else {

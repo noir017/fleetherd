@@ -16,8 +16,8 @@ import (
 
 // A new authorization replaces the ones before it. What is under way goes on under the new one: every call names the
 // permission of now. When the iteration moves to another directory with it, what was begun in the one before cannot go
-// on, so it is called off and done again; what is just landing there is let through first. Only then is the old one
-// taken back.
+// on: it is stopped, and the person says whether it is to be done in the new one. What is just landing there is let
+// through first. Only then is the old one taken back.
 
 const (
 	movedAway = "directory_changed"
@@ -125,8 +125,8 @@ func (a *App) leaveQuietly(ctx context.Context, st *store.Store, h store.GrantHa
 	return st.HasLeft(ctx, h)
 }
 
-// startOver is reconcile.StartOver.
-func (a *App) startOver(ctx context.Context, task domain.Task) error {
+// leaveBehind is reconcile.LeaveBehind.
+func (a *App) leaveBehind(ctx context.Context, task domain.Task) error {
 	st, err := a.Store()
 	if err != nil {
 		return err
@@ -168,7 +168,7 @@ func (a *App) startOver(ctx context.Context, task domain.Task) error {
 	if err != nil {
 		return err
 	}
-	if err := st.StartTaskOver(ctx, task.IterationID, task.ID, h.FromDir, now.Cwd, movedAway, "plugin:iteration"); err != nil {
+	if err := st.LeaveTaskBehind(ctx, task.IterationID, task.ID, h.FromDir, now.Cwd, movedAway, "plugin:iteration"); err != nil {
 		return err
 	}
 	a.handOver(task.IterationID)

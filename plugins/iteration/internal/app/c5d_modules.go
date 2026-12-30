@@ -86,7 +86,7 @@ func (a *App) ReconcileCoordinator() (*reconcile.Coordinator, error) {
 		AskRecovery:  a.askRecovery,
 
 		RecheckInputs: a.recheckInputs,
-		StartOver:     a.startOver,
+		LeaveBehind:     a.leaveBehind,
 	})
 	return a.setService("c5d.reconcile", coord).(*reconcile.Coordinator), nil
 }
