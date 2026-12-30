@@ -781,6 +781,9 @@ func (m *Manager) handleTurnEndedLocked(ctx context.Context, topicID string, tur
 
 	switch turn.Status {
 	case gatewayplugin.TopicTurnStatusDone:
+		if got, err := m.topics.GetTopic(ctx, gatewayplugin.GetTopicParams{TopicID: topicID}); err != nil || got.Topic.BackgroundTasks != nil && *got.Topic.BackgroundTasks > 0 {
+			return err // it comes back by itself when what it left running ends; Reconcile looks again
+		}
 		if turn.StartedAt > 0 && turn.StartedAt < m.since {
 			return m.redeliverLocked(ctx, sess, cutOffNote) // the plugin was restarted under it, and may not have been there to hand it to
 		}

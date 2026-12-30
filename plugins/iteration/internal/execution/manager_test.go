@@ -499,6 +499,27 @@ func TestATurnThatEndsWithNothingHandedInFailsTheAttempt(t *testing.T) {
 				}
 				sent = 1
 			}
+			// With a command of its own still running it is not done: it comes back by itself when that ends.
+			left := func(n *int) {
+				topics.mu.Lock()
+				defer topics.mu.Unlock()
+				cur := topics.byID[started.Session.TopicID]
+				cur.Topic.BackgroundTasks = n
+				topics.byID[started.Session.TopicID] = cur
+			}
+			one, none := 1, 0
+			left(&one)
+			emitDone("turn-2", st.NowMs()+1000)
+			if _, err := mgr.Reconcile(ctx); err != nil {
+				t.Fatalf("reconcile: %v", err)
+			}
+			if sess, _ := mgr.GetAttemptSession(ctx, "iter-3", "t-1", 1); sess.State.IsTerminal() || len(topics.closed) != 0 || len(topics.sendCalls) != sent {
+				t.Fatalf("with a command running: session %s, closed %v, %d sent", sess.State, topics.closed, len(topics.sendCalls))
+			}
+			left(&none)
+			if restarted {
+				left(nil) // an agent that does not say
+			}
 			emitDone("turn-2", st.NowMs()+1000)
 			emitDone("turn-2", st.NowMs()+1000)
 			if len(topics.sendCalls) != sent {

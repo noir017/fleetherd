@@ -732,6 +732,21 @@ func TestI24_RejectVerdictRemindersControlAndReconcile(t *testing.T) {
 	if run := ended("turn-done-1", st.NowMs()-1000); run.Outcome.IsTerminal() || len(topics.sendCalls) != 1 {
 		t.Fatalf("after a restart: %s, %d sent", run.Outcome, len(topics.sendCalls))
 	}
+	// With a command of its own still running the reviewer is not done: it comes back by itself when that ends.
+	left := func(n int) {
+		sum := topics.topicsByID[start2.Run.TopicID]
+		sum.Busy, sum.BackgroundTasks = false, &n
+		topics.topicsByID[start2.Run.TopicID] = sum
+	}
+	left(1)
+	run := ended("turn-done-2", st.NowMs()+1000)
+	if _, err := mgr.Reconcile(ctx); err != nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+	if again, _ := mgr.GetRun(ctx, "iter-1", "T1", run.VerificationNo); again.Outcome.IsTerminal() || len(topics.sendCalls) != 1 {
+		t.Fatalf("with a command running: %s, %d sent", again.Outcome, len(topics.sendCalls))
+	}
+	left(0)
 	if run := ended("turn-done-2", st.NowMs()+1000); run.Outcome != store.VerificationFailed || run.OutcomeReason != "missing_verdict_exhausted" || len(topics.sendCalls) != 1 {
 		t.Fatalf("run2 = (%s, %s), want (failed, missing_verdict_exhausted), %d sent", run.Outcome, run.OutcomeReason, len(topics.sendCalls))
 	}
