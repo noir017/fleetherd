@@ -100,6 +100,7 @@ export async function mount(ctx: PageContext): Promise<PageHandle> {
   let currentCtx = ctx;
   let disposed = false;
   const root = document.createElement('div');
+  root.className = 'iter-page';
   ctx.container.replaceChildren(root);
 
   const loaded = loadDraft();
