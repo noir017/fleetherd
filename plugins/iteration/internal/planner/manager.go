@@ -215,6 +215,22 @@ func (m *Manager) ensurePrimaryTopicLocked(ctx context.Context, req EnsureTopicR
 	return EnsureTopicResult{Session: sess, Created: ensured.Created}, nil
 }
 
+// bindSelectedManager has the primary topic go to whom the iteration's settings choose now, before anything is sent
+// there: the person may have changed the main agent or its model since the session was made, and from then on only
+// that agent's calls are taken as the main agent's.
+func (m *Manager) bindSelectedManager(ctx context.Context, sess store.ManagerSession) (store.ManagerSession, error) {
+	sel, err := m.selectManagerCandidate(ctx, sess.IterationID)
+	if err != nil {
+		return sess, err
+	}
+	c := sel.Candidate
+	if c.AgentID == sess.AgentID && c.Model == sess.Model && c.Thinking == sess.Thinking {
+		return sess, nil
+	}
+	sess.AgentID, sess.Model, sess.Thinking = c.AgentID, c.Model, c.Thinking
+	return m.st.SaveManagerSession(ctx, sess)
+}
+
 // TriggerPlan wakes the manager to decompose a goal or re-plan when tasks/edges/direction changed.
 func (m *Manager) TriggerPlan(ctx context.Context, req TriggerRequest) (TriggerResult, error) {
 	return m.trigger(ctx, RunKindDecompose, req)
@@ -425,34 +441,11 @@ func (m *Manager) invokeManagerLocked(
 	}
 	res.LeaseToken = lease.Token
 
-	// Session length check: reset via B3 topics.reset at turn boundary without any compaction command.
-	rehydrated := false
-	if sess.TurnCount >= cfg.SessionMaxTurns || sess.SessionTokens >= cfg.SessionMaxTokens {
-		resetRes, resetErr := m.topics.ResetTopicSession(ctx, gatewayplugin.ResetTopicSessionParams{
-			OperationID: fmt.Sprintf("manager-reset:%s:g%d:%d", req.IterationID, sess.Generation, m.st.NowMs()),
-			TopicID:     sess.TopicID,
-			AgentID:     sess.AgentID,
-			Cwd:         cfg.Cwd,
-			Model:       sess.Model,
-			Effort:      sess.Thinking,
-			Reason:      "session_length_threshold",
-		})
-		if resetErr != nil {
-			_, _ = m.st.ReleasePlannerLease(ctx, req.IterationID, leaseSessionID, lease.Token)
-			return res, fmt.Errorf("reset long manager session: %w", resetErr)
-		}
-		sess.Generation = resetRes.Generation
-		if sess.Generation <= 0 {
-			sess.Generation = 1
-		}
-		sess.TurnCount = 0
-		sess.SessionTokens = 0
-		sess.ResetCount++
-		sess.LastResetAt = m.st.NowMs()
-		rehydrated = true
-		res.SessionReset = true
-		res.Generation = sess.Generation
+	if sess, err = m.bindSelectedManager(ctx, sess); err != nil {
+		_, _ = m.st.ReleasePlannerLease(ctx, req.IterationID, leaseSessionID, lease.Token)
+		return res, err
 	}
+	res.AgentID = sess.AgentID
 
 	// Ensure bound manager tools are attached on the primary topic.
 	if _, toolErr := m.topics.SetTopicTools(ctx, gatewayplugin.SetTopicToolsParams{
@@ -510,7 +503,6 @@ func (m *Manager) invokeManagerLocked(
 		MemoryContext:      memContext,
 		ExplorationHistory: expHistory,
 		ReadyCount:         len(ready),
-		Rehydrated:         rehydrated,
 		Again:              again,
 	})
 

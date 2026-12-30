@@ -31,6 +31,7 @@ type fakeTopics struct {
 	generation  int
 	lastPrompt  string
 	prompts     []string
+	sent        []gatewayplugin.SendTopicMessageParams
 	turnSeq     int
 	topicID     string
 }
@@ -63,6 +64,7 @@ func (f *fakeTopics) SendTopicMessage(_ context.Context, params gatewayplugin.Se
 	f.turnSeq++
 	f.lastPrompt = params.Text
 	f.prompts = append(f.prompts, params.Text)
+	f.sent = append(f.sent, params)
 	return gatewayplugin.SendTopicMessageResult{
 		TopicID: params.TopicID,
 		TurnID:  fmt.Sprintf("turn-%d", f.turnSeq),
@@ -875,62 +877,157 @@ func TestI12_ExplorationThresholdDedupOutOfScopeAndBackoff(t *testing.T) {
 	}
 }
 
-// Session length threshold -> reset via B3 topics.reset, rehydrate with plan + C9b memory, zero compaction commands.
-func TestSessionResetAtThreshold_RehydratesWithoutCompaction(t *testing.T) {
+// Case 6: neither many short turns nor many tokens make the plugin start the main agent's session over; the person
+// still can, and it goes on after that.
+func TestTheMainAgentsSessionIsNotStartedOverByTheClock(t *testing.T) {
 	env := newTestEnv(t)
 	ctx := context.Background()
-	env.seedIteration(t, "iter-reset", "Refactor storage engine")
-
-	if _, err := env.mgr.SaveConfig(ctx, store.ManagerConfig{
-		IterationID:      "iter-reset",
-		SessionMaxTurns:  2,
-		SessionMaxTokens: 100_000,
-	}); err != nil {
+	const id = "iter-long"
+	env.seedIteration(t, id, "Refactor storage engine")
+	var cfg store.ManagerConfig
+	if err := json.Unmarshal([]byte(`{"iterationId":"iter-long","sessionMaxTurns":2,"sessionMaxTokens":1000}`), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.mgr.SaveConfig(ctx, cfg); err != nil {
 		t.Fatalf("save config: %v", err)
 	}
 	if _, err := env.mem.Put(ctx, itermemory.PutRequest{
-		IterationID: "iter-reset",
+		IterationID: id,
 		Key:         "constraint-wal",
 		Category:    itermemory.CategoryConstraint,
 		Content:     "Always keep SQLite WAL mode enabled.",
 		Actor:       itermemory.ActorHuman,
-		Source:      memory.Source{Kind: itermemory.SourceHuman, Ref: "alice"},
+		Source:      memory.Source{Kind: itermemory.SourceHuman, Ref: "me"},
 	}); err != nil {
 		t.Fatalf("put memory: %v", err)
 	}
-
-	// Run 2 turns to hit SessionMaxTurns=2.
-	for i := 1; i <= 2; i++ {
-		r, err := env.mgr.TriggerPlan(ctx, TriggerRequest{IterationID: "iter-reset", Force: true})
+	turn := func(inTok, outTok int) TriggerResult {
+		t.Helper()
+		r, err := env.mgr.TriggerPlan(ctx, TriggerRequest{IterationID: id, Force: true})
 		if err != nil || !r.Invoked {
-			t.Fatalf("turn %d failed: %+v err=%v", i, r, err)
+			t.Fatalf("turn: %+v err=%v", r, err)
 		}
-		if r.SessionReset {
-			t.Fatalf("turn %d should not reset yet", i)
-		}
-		emitTurnEnded(t, env.mgr, r.TopicID, r.TurnID, gatewayplugin.TopicTurnStatusDone, 500, 200)
-	}
-	if env.topics.resetCalls != 0 {
-		t.Fatalf("expected 0 resets before threshold, got %d", env.topics.resetCalls)
+		emitTurnEnded(t, env.mgr, r.TopicID, r.TurnID, gatewayplugin.TopicTurnStatusDone, inTok, outTok)
+		return r
 	}
 
-	// 3rd turn hits threshold -> calls B3 ResetTopicSession, rehydrates with plan + memory, never sends /compact.
-	r3, err := env.mgr.TriggerPlan(ctx, TriggerRequest{IterationID: "iter-reset", Force: true})
-	if err != nil || !r3.Invoked {
-		t.Fatalf("turn 3 failed: %+v err=%v", r3, err)
+	var first TriggerResult
+	for i := 1; i <= 21; i++ {
+		r := turn(30, 20)
+		if i == 1 {
+			first = r
+		}
+		if r.TopicID != first.TopicID || r.Generation != first.Generation {
+			t.Fatalf("turn %d went elsewhere: %+v, first %+v", i, r, first)
+		}
 	}
-	if !r3.SessionReset || env.topics.resetCalls != 1 || r3.Generation != 2 {
-		t.Fatalf("expected B3 session reset on turn 3, got res=%+v resetCalls=%d", r3, env.topics.resetCalls)
+	for i := 0; i < 3; i++ {
+		turn(50_000, 10_000)
 	}
-	if !strings.Contains(env.topics.lastPrompt, "Fresh Session Handoff") {
-		t.Fatalf("expected Fresh Session Handoff section in prompt")
+	sess, err := env.st.GetManagerSession(ctx, id)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(env.topics.lastPrompt, "Always keep SQLite WAL mode enabled.") {
-		t.Fatalf("expected C9b memory rehydrated in fresh session prompt")
+	if env.topics.resetCalls != 0 || sess.Generation != first.Generation || sess.ResetCount != 0 {
+		t.Fatalf("the session was started over: resets=%d %+v", env.topics.resetCalls, sess)
+	}
+	if sess.TurnCount != 24 || sess.SessionTokens < 120_000 {
+		t.Fatalf("what was used is no longer counted: turns=%d tokens=%d", sess.TurnCount, sess.SessionTokens)
+	}
+
+	reset, err := env.mgr.ResetSession(ctx, id, "")
+	if err != nil {
+		t.Fatalf("reset by the person: %v", err)
+	}
+	if env.topics.resetCalls != 1 || reset.Generation != first.Generation+1 || reset.TurnCount != 0 {
+		t.Fatalf("reset: calls=%d %+v", env.topics.resetCalls, reset)
+	}
+	r := turn(10, 10)
+	if r.TopicID != first.TopicID || r.Generation != reset.Generation || !strings.Contains(env.topics.lastPrompt, "Always keep SQLite WAL mode enabled.") {
+		t.Fatalf("after the reset: %+v\n%s", r, env.topics.lastPrompt)
 	}
 	for i, p := range env.topics.prompts {
 		if strings.Contains(strings.ToLower(p), "/compact") {
 			t.Fatalf("prompt %d must never send compaction command", i)
 		}
+	}
+}
+
+// Case 4: the person changes the main agent and its model after its session was made. The next request goes to the
+// new agent with the new model, the new agent's calls are taken and the old one's are not.
+func TestTheMainAgentThePersonChoseNowIsTheOneAsked(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+	const id = "iter-swap"
+	env.seedIteration(t, id, "Ship v1")
+	plan := func() TriggerResult {
+		t.Helper()
+		r, err := env.mgr.TriggerPlan(ctx, TriggerRequest{IterationID: id, Force: true})
+		if err != nil || !r.Invoked {
+			t.Fatalf("trigger: %+v err=%v", r, err)
+		}
+		return r
+	}
+	last := func() gatewayplugin.SendTopicMessageParams {
+		t.Helper()
+		return env.topics.sent[len(env.topics.sent)-1]
+	}
+	managers := func(c ...domain.RoleCandidate) {
+		t.Helper()
+		all := []domain.RoleCandidate{{Role: domain.RoleWorker, Ordinal: 0, AgentID: "worker-agent", Model: "flash"}}
+		for i, m := range c {
+			m.Role, m.Ordinal = domain.RoleManager, i
+			all = append(all, m)
+		}
+		if err := env.st.SaveRoleCandidates(ctx, id, all); err != nil {
+			t.Fatal(err)
+		}
+	}
+	propose := func(agent string) error {
+		_, err := env.mgr.HandleProposePlan(ctx, json.RawMessage(`{"tasks":[{"id":"A","title":"a","acceptanceCriteria":"a"}]}`),
+			gatewayplugin.SessionActionContext{Conversation: env.topics.topicID, Agent: agent})
+		return err
+	}
+
+	r1 := plan()
+	if p := last(); p.AgentID != "mgr-agent" || p.Model != "pro" || p.Effort != "high" {
+		t.Fatalf("first request: %+v", p)
+	}
+	emitTurnEnded(t, env.mgr, r1.TopicID, r1.TurnID, gatewayplugin.TopicTurnStatusDone, 10, 10)
+
+	managers(domain.RoleCandidate{AgentID: "other-agent", Model: "ultra", Thinking: "low"})
+	r2 := plan()
+	if p := last(); p.AgentID != "other-agent" || p.Model != "ultra" || p.Effort != "low" || p.TopicID != r1.TopicID || r2.AgentID != "other-agent" {
+		t.Fatalf("after the change: %+v %+v", p, r2)
+	}
+	if err := propose("other-agent"); err != nil {
+		t.Fatalf("the new main agent's call was refused: %v", err)
+	}
+	if err := propose("mgr-agent"); !errors.Is(err, ErrAgentMismatch) {
+		t.Fatalf("the old main agent's call: %v", err)
+	}
+	emitTurnEnded(t, env.mgr, r2.TopicID, r2.TurnID, gatewayplugin.TopicTurnStatusDone, 10, 10)
+
+	managers(domain.RoleCandidate{AgentID: "other-agent", Model: "mega"})
+	plan()
+	if p := last(); p.AgentID != "other-agent" || p.Model != "mega" || p.Effort != "" {
+		t.Fatalf("after a change of model only: %+v", p)
+	}
+	sess, _ := env.st.GetManagerSession(ctx, id)
+	emitTurnEnded(t, env.mgr, sess.TopicID, sess.ActiveTurnID, gatewayplugin.TopicTurnStatusDone, 10, 10)
+
+	// Nobody chosen any more: nothing is sent to whoever was asked before, and the lease is not kept.
+	managers()
+	sends := env.topics.sendCalls
+	if _, err := env.mgr.TriggerPlan(ctx, TriggerRequest{IterationID: id, Force: true}); !errors.Is(err, ErrNoManagerCandidate) {
+		t.Fatalf("without a main agent: %v", err)
+	}
+	if env.topics.sendCalls != sends {
+		t.Fatalf("a request went out without a main agent")
+	}
+	managers(domain.RoleCandidate{AgentID: "third-agent"})
+	plan()
+	if p := last(); p.AgentID != "third-agent" || env.topics.ensureCalls != 1 {
+		t.Fatalf("once there is one again: %+v ensure=%d", p, env.topics.ensureCalls)
 	}
 }

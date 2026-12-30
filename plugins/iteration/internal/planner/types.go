@@ -102,7 +102,6 @@ type TriggerResult struct {
 	LeaseToken       string `json:"leaseToken,omitempty"`
 	LeaseHeldBy      string `json:"leaseHeldBy,omitempty"`
 	PlanFingerprint  string `json:"planFingerprint,omitempty"`
-	SessionReset     bool   `json:"sessionReset,omitempty"`
 	Generation       int    `json:"generation,omitempty"`
 	DailyUsageTokens int64  `json:"dailyUsageTokens,omitempty"`
 	DailyLimitTokens int64  `json:"dailyLimitTokens,omitempty"`
