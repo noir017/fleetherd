@@ -20,6 +20,7 @@
       "services.provide",
       "sessions.actions",
       "topics.manage",
+      "triggers.manage",
       "ui.entries",
       "ui.views",
       "workspace.exec",
@@ -184,7 +185,7 @@
     "provides": [
       {
         "id": "iteration.supervision",
-        "version": "2.1.0",
+        "version": "2.2.0",
         "title": "Iteration supervision",
         "actions": [
           {
@@ -220,6 +221,21 @@
           {
             "id": "task.retry",
             "title": "Try again the step a task waits at",
+            "effect": true
+          },
+          {
+            "id": "iteration.pause",
+            "title": "Stop starting new sessions; the ones under way finish and are taken in",
+            "effect": true
+          },
+          {
+            "id": "iteration.resume",
+            "title": "Let a paused iteration start sessions again",
+            "effect": true
+          },
+          {
+            "id": "iteration.terminate",
+            "title": "End an iteration for good: nothing more is started, taken in or landed",
             "effect": true
           }
         ]
