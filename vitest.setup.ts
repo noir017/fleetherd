@@ -1,7 +1,10 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll } from 'vitest';
+import { afterAll, afterEach, vi } from 'vitest';
+import { resetLocaleForTest } from './src/platform/webui/client/i18n/index.js';
+import { setUnauthorizedListener } from './src/platform/webui/client/services/api.js';
+import { resetThemeForTest } from './src/platform/webui/client/theme.js';
 
 /**
  * Every test file runs with a HOME of its own. Code under test reaches for the home directory
@@ -55,6 +58,18 @@ afterAll(() => {
     if (timer?.hasRef()) timer.close();
   }
   shared.__fileTimers?.clear();
+});
+
+/**
+ * Under `isolate: false`, module-level client state and fake timers outlive a test (and a file)
+ * if a test skips cleanup or fails mid-way. Reset them after every test so no file depends on
+ * whatever ran before it in the same worker.
+ */
+afterEach(() => {
+  vi.useRealTimers();
+  resetLocaleForTest();
+  resetThemeForTest();
+  setUnauthorizedListener(undefined);
 });
 
 /**

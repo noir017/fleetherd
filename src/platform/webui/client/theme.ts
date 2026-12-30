@@ -96,3 +96,18 @@ export function initTheme(onChange?: (theme: ThemeId, resolved: ResolvedTheme) =
   }
   return () => {};
 }
+
+export function resetThemeForTest(): void {
+  lastAppliedTheme = null;
+  themeListeners.clear();
+  try {
+    if (typeof window !== 'undefined' && typeof window.localStorage !== 'undefined' && typeof window.localStorage.removeItem === 'function') {
+      window.localStorage.removeItem(STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage access errors.
+  }
+  if (typeof document !== 'undefined' && document.documentElement) {
+    delete document.documentElement.dataset.theme;
+  }
+}
