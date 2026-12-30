@@ -56,6 +56,7 @@ type Engine struct {
 	checked   map[string]time.Time
 	repoLocks map[string]*sync.Mutex
 	begins    map[string]*sync.Mutex
+	landing   map[string]landMemo
 	wg        sync.WaitGroup
 }
 
@@ -79,6 +80,7 @@ func New(o Options) *Engine {
 		st: o.Store, gw: o.Gateway, now: o.Now, logf: o.Logf, changed: o.Changed, every: o.CheckEvery,
 		ctx: ctx, cancel: cancel, wakes: map[string]*wakeState{}, busy: map[string]bool{}, failures: map[string]int{},
 		checked: map[string]time.Time{}, repoLocks: map[string]*sync.Mutex{}, begins: map[string]*sync.Mutex{},
+		landing: map[string]landMemo{},
 	}
 }
 
@@ -262,6 +264,9 @@ func (e *Engine) advance(ctx context.Context, iid string) error {
 	if err := e.stepDeliveries(ctx, it); err != nil {
 		return err
 	}
+	if err := e.stepLanding(ctx, it); err != nil {
+		return err
+	}
 	if it.State == store.StateRunning {
 		if err := e.dispatch(ctx, it); err != nil {
 			return err
@@ -278,7 +283,8 @@ func permanent(err error) bool {
 			rpc.Code == sdk.ErrCodeCapabilityUnavailable
 	}
 	var f *gitops.Failed
-	return errors.As(err, &f)
+	var b *blocked
+	return errors.As(err, &f) || errors.As(err, &b)
 }
 
 func rpcReason(err error) string {

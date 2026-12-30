@@ -295,6 +295,7 @@ type TaskUpdate struct {
 	OutputRev *int
 	Approved  *bool
 	Reworks   *int
+	Spec      *TaskSpec
 }
 
 func (t *Tx) UpdateTask(ctx context.Context, iid, id string, u TaskUpdate) error {
@@ -326,18 +327,23 @@ func (t *Tx) UpdateTask(ctx context.Context, iid, id string, u TaskUpdate) error
 	if u.Reworks != nil {
 		sets, args = append(sets, "reworks = ?"), append(args, *u.Reworks)
 	}
+	if u.Spec != nil {
+		sets, args = append(sets, "spec = ?"), append(args, toJSON(*u.Spec))
+	}
 	res, err := t.tx.ExecContext(ctx, "UPDATE tasks SET "+strings.Join(sets, ", ")+" WHERE iid = ? AND id = ?", append(args, iid, id)...)
 	return mustOne(res, err)
 }
 
-// ReadyToWork lists approved tasks waiting for an executor whose prerequisites are all done, in dispatch order.
-func (t *Tx) ReadyToWork(ctx context.Context, iid string) ([]Task, error) {
+// Ready lists the approved tasks that wait for a session, in dispatch order: an executor's when every prerequisite is
+// done, a reviewer's when there is a version to look at.
+func (t *Tx) Ready(ctx context.Context, iid string) ([]Task, error) {
 	rows, err := t.tx.QueryContext(ctx, `SELECT `+prefixed("t.", taskCols)+` FROM tasks AS t
-		WHERE t.iid = ? AND t.approved = 1 AND t.phase = ? AND t.wait_reason IS NULL
+		WHERE t.iid = ? AND t.approved = 1 AND t.wait_reason IS NULL
 		  AND NOT EXISTS (SELECT 1 FROM runs AS r WHERE r.iid = t.iid AND r.task = t.id AND r.ended_at IS NULL)
-		  AND NOT EXISTS (SELECT 1 FROM needs AS n JOIN tasks AS p ON p.iid = n.iid AND p.id = n.parent
-		                  WHERE n.iid = t.iid AND n.task = t.id AND p.phase <> ?)
-		ORDER BY t.priority DESC, t.position, t.seq`, iid, PhaseWork, PhaseDone)
+		  AND ((t.phase = ? AND NOT EXISTS (SELECT 1 FROM needs AS n JOIN tasks AS p ON p.iid = n.iid AND p.id = n.parent
+		                  WHERE n.iid = t.iid AND n.task = t.id AND p.phase <> ?))
+		       OR (t.phase = ? AND t.output_rev IS NOT NULL))
+		ORDER BY t.priority DESC, t.position, t.seq`, iid, PhaseWork, PhaseDone, PhaseReview)
 	if err != nil {
 		return nil, err
 	}

@@ -59,6 +59,10 @@ func (s *Store) TaskRuns(ctx context.Context, iid, task string) ([]Run, error) {
 	return queryRuns(ctx, s.db, "iid = ? AND task = ?", iid, task)
 }
 
+func (t *Tx) TaskRuns(ctx context.Context, iid, task string) ([]Run, error) {
+	return queryRuns(ctx, t.tx, "iid = ? AND task = ?", iid, task)
+}
+
 func (s *Store) IterationRuns(ctx context.Context, iid string) ([]Run, error) {
 	return queryRuns(ctx, s.db, "iid = ?", iid)
 }
@@ -153,7 +157,13 @@ func (s *Store) OutputBody(ctx context.Context, iid, task string, rev int) (stri
 }
 
 func (s *Store) Outputs(ctx context.Context, iid string) ([]Output, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT "+outputCols+" FROM outputs WHERE iid = ? ORDER BY task, rev", iid)
+	return listOutputs(ctx, s.db, iid)
+}
+
+func (t *Tx) Outputs(ctx context.Context, iid string) ([]Output, error) { return listOutputs(ctx, t.tx, iid) }
+
+func listOutputs(ctx context.Context, q queryer, iid string) ([]Output, error) {
+	rows, err := q.QueryContext(ctx, "SELECT "+outputCols+" FROM outputs WHERE iid = ? ORDER BY task, rev", iid)
 	if err != nil {
 		return nil, err
 	}

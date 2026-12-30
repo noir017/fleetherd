@@ -38,9 +38,15 @@ func (a Actor) label() string { return string(a.Kind) + ":" + a.ID }
 type Op string
 
 const (
-	OpView     Op = "view"
-	OpAddTasks Op = "tasks.add"
-	OpVerify   Op = "verify"
+	OpView         Op = "view"
+	OpAddTasks     Op = "tasks.add"
+	OpVerify       Op = "verify"
+	OpInspect      Op = "inspect"
+	OpAccept       Op = "accept"
+	OpReject       Op = "reject"
+	OpRetry        Op = "retry"
+	OpApprove      Op = "approve"
+	OpVerification Op = "verification"
 )
 
 // Collaboration levels a plugin caller is held to, per iteration.
@@ -53,7 +59,11 @@ const (
 
 var collabRank = map[string]int{CollabOff: 0, CollabObserve: 1, CollabAssist: 2, CollabManage: 3}
 
-var opRank = map[Op]int{OpView: 1, OpAddTasks: 2, OpVerify: 2}
+// opRank is the collaboration level a plugin needs for an operation; personal is what only a person decides: taking
+// a version in, sending it back, approving a plan change, and whether a task is reviewed.
+var opRank = map[Op]int{OpView: 1, OpAddTasks: 2, OpVerify: 2, OpInspect: 2, OpRetry: 3}
+
+var personal = map[Op]bool{OpAccept: true, OpReject: true, OpApprove: true, OpVerification: true}
 
 // Refusal is an answer for the caller, in words they can act on.
 type Refusal struct {
@@ -74,16 +84,26 @@ func refuse(kind, format string, args ...any) error {
 	return &Refusal{Kind: kind, Msg: fmt.Sprintf(format, args...)}
 }
 
+// authorize is the one place that says who may do what: a person anything, an agent what is not the person's own
+// or a retry, a plugin what the iteration's collaboration level allows short of the person's own.
 func authorize(a Actor, it store.Iteration, op Op) error {
 	switch a.Kind {
-	case ActorHuman, ActorAgent:
+	case ActorHuman:
+		return nil
+	case ActorAgent:
+		if personal[op] || op == OpRetry {
+			return refuse(RefusedDenied, "only the person decides that, on the iteration's page")
+		}
 		return nil
 	case ActorPlugin:
+		if personal[op] {
+			return refuse(RefusedDenied, "access denied or resource unavailable")
+		}
 		level := it.Config.Collab
 		if level == "" {
 			level = CollabAssist
 		}
-		if collabRank[level] >= opRank[op] {
+		if need, ok := opRank[op]; ok && collabRank[level] >= need {
 			return nil
 		}
 		return refuse(RefusedDenied, "access denied or resource unavailable")
@@ -182,6 +202,7 @@ type AddInput struct {
 
 type AddResult struct {
 	Tasks []TaskRow `json:"tasks"`
+	Needs int       `json:"needs"`
 }
 
 const (
@@ -316,11 +337,12 @@ func (e *Engine) AddTasks(ctx context.Context, a Actor, in AddInput) (AddResult,
 	}
 	e.changed(it.ID)
 	e.Wake(it.ID)
-	rows := make([]TaskRow, len(added))
+	ids := make([]string, len(added))
 	for i, t := range added {
-		rows[i] = taskRow(t)
+		ids[i] = t.ID
 	}
-	return AddResult{Tasks: rows}, nil
+	ch, err := e.changedRows(ctx, it, ids...)
+	return AddResult{Tasks: ch.Tasks, Needs: ch.Needs}, err
 }
 
 // ParseTasks reads a plain list: each line that does not start with a space is a task, list marks taken off;
@@ -363,6 +385,7 @@ type VerifyInput struct {
 	Rev       int    `json:"rev,omitempty"`
 	Decision  string `json:"decision"`
 	Basis     string `json:"basis,omitempty"`
+	AskPerson bool   `json:"askPerson,omitempty"`
 }
 
 type VerifyResult struct {
@@ -371,10 +394,13 @@ type VerifyResult struct {
 	Rev       int    `json:"rev"`
 	Decision  string `json:"decision"`
 	Self      bool   `json:"self"`
+	Changed
 }
 
-// Verify records a verdict on one version of one task's output, with who gave it. A session the plugin opened for
-// the task need not say which; anyone else names the version they looked at, and a newer one makes theirs void.
+// Verify records a verdict on one version of one task's output, with who gave it, and moves the task on when the
+// version is the current one and not taken in yet: a pass to acceptance, a reject back to its executor. A session the
+// plugin opened for the task need not say which; anyone else names the version they looked at, and a newer one
+// makes theirs void.
 func (e *Engine) Verify(ctx context.Context, a Actor, in VerifyInput) (VerifyResult, error) {
 	b, err := e.binding(ctx, a)
 	if err != nil {
@@ -390,10 +416,10 @@ func (e *Engine) Verify(ctx context.Context, a Actor, in VerifyInput) (VerifyRes
 	switch {
 	case in.Iteration == "" || in.Task == "":
 		return VerifyResult{}, refuse(RefusedInvalid, "say which iteration and task")
-	case in.Decision != "pass" && in.Decision != "reject":
+	case in.Decision != verdictPass && in.Decision != verdictReject:
 		return VerifyResult{}, refuse(RefusedInvalid, "decision is pass or reject")
-	case in.Decision == "pass" && strings.TrimSpace(in.Basis) == "":
-		return VerifyResult{}, refuse(RefusedInvalid, "a pass needs its basis: what was checked and what it showed")
+	case strings.TrimSpace(in.Basis) == "":
+		return VerifyResult{}, refuse(RefusedInvalid, "a verdict needs its basis: what was checked and what it showed, or what is wrong")
 	case len(in.Basis) > maxText:
 		return VerifyResult{}, refuse(RefusedInvalid, "the basis is longer than %d bytes", maxText)
 	}
@@ -416,7 +442,7 @@ func (e *Engine) Verify(ctx context.Context, a Actor, in VerifyInput) (VerifyRes
 		}
 		switch {
 		case task.OutputRev == 0:
-			return refuse(RefusedInvalid, "task %s has no output to verify yet", task.ID)
+			return refuse(RefusedInvalid, "task %s has no output to verify yet; it is collected when its executor's turn ends", task.ID)
 		case rev == 0:
 			return refuse(RefusedInvalid, "say which version you verified; the current one is %d", task.OutputRev)
 		case rev > task.OutputRev || rev < 0:
@@ -432,19 +458,65 @@ func (e *Engine) Verify(ctx context.Context, a Actor, in VerifyInput) (VerifyRes
 		if err != nil {
 			return err
 		}
-		v := &store.Verdict{Decision: in.Decision, Basis: strings.TrimSpace(in.Basis), By: a.Ref(), Self: a.Kind == ActorAgent && maker.TopicID == a.ID, At: tx.Now()}
+		v := &store.Verdict{Decision: in.Decision, Basis: strings.TrimSpace(in.Basis), By: a.Ref(), Self: a.Kind == ActorAgent && maker.TopicID == a.ID,
+			AskPerson: in.AskPerson, At: tx.Now()}
 		if err := tx.UpdateOutput(ctx, it.ID, task.ID, rev, store.OutputUpdate{Review: v}); err != nil {
 			return err
 		}
 		res.Rev, res.Self = rev, v.Self
-		_, err = tx.Record(ctx, store.HistoryEntry{IID: it.ID, Task: task.ID, EventKey: fmt.Sprintf("verdict:%s:%s:%d:%s:%d", it.ID, task.ID, rev, a.label(), tx.Now()),
-			Actor: a.label(), Kind: "verdict", Detail: mustJSON(map[string]any{"rev": rev, "verdict": v})})
-		return err
+		if _, err = tx.Record(ctx, store.HistoryEntry{IID: it.ID, Task: task.ID, EventKey: fmt.Sprintf("verdict:%s:%s:%d:%s:%d", it.ID, task.ID, rev, a.label(), tx.Now()),
+			Actor: a.label(), Kind: "verdict", Detail: mustJSON(map[string]any{"rev": rev, "verdict": v})}); err != nil {
+			return err
+		}
+		return applyVerdict(ctx, tx, it, task, out, v)
 	})
 	if err != nil {
 		return VerifyResult{}, err
 	}
 	e.changed(it.ID)
 	e.Wake(it.ID)
-	return res, nil
+	res.Changed, err = e.changedRows(ctx, it, in.Task)
+	return res, err
+}
+
+// applyVerdict moves a task on by a verdict on its current version, while that version is not taken in.
+func applyVerdict(ctx context.Context, tx *store.Tx, it store.Iteration, t store.Task, out store.Output, v *store.Verdict) error {
+	if out.Acceptance != nil && out.Acceptance.Decision == store.Accepted {
+		return nil
+	}
+	switch {
+	case t.Phase == store.PhaseReview && v.Decision == verdictPass:
+		return tx.UpdateTask(ctx, it.ID, t.ID, store.TaskUpdate{Phase: store.PhaseAccept})
+	case t.Phase == store.PhaseAccept && v.Decision == verdictPass && t.WaitReason == WaitNeedsDecision:
+		return tx.UpdateTask(ctx, it.ID, t.ID, store.TaskUpdate{Wait: str("")})
+	case (t.Phase == store.PhaseReview || t.Phase == store.PhaseAccept) && v.Decision == verdictReject:
+		return sendBack(ctx, tx, it, t, out.Rev, v.By, v.Basis, true)
+	}
+	return nil
+}
+
+// sendBack returns a task to its executor. A return of a version not yet taken in counts towards the rework limit;
+// at the limit the task waits for someone instead. A return of one already taken in, because it did not land or
+// was found wanting later, does not count.
+func sendBack(ctx context.Context, tx *store.Tx, it store.Iteration, t store.Task, rev int, by store.ActorRef, text string, counts bool) error {
+	reworks := t.Reworks
+	detail := map[string]any{"rev": rev, "by": by, "text": text, "counts": counts}
+	if counts && reworks >= it.Config.ReworkLimit {
+		why := fmt.Sprintf("sent back %d time(s) already, the limit set for this iteration", reworks)
+		if err := tx.UpdateTask(ctx, it.ID, t.ID, store.TaskUpdate{Phase: store.PhaseWork, Wait: str(WaitReworkLimit), Detail: &why}); err != nil {
+			return err
+		}
+		_, err := tx.Record(ctx, store.HistoryEntry{IID: it.ID, Task: t.ID, EventKey: fmt.Sprintf("limit:%s:%s:%d", it.ID, t.ID, rev), Actor: "plugin",
+			Kind: "rework_limit", Detail: mustJSON(detail)})
+		return err
+	}
+	if counts {
+		reworks++
+	}
+	if err := tx.UpdateTask(ctx, it.ID, t.ID, store.TaskUpdate{Phase: store.PhaseWork, Reworks: &reworks}); err != nil {
+		return err
+	}
+	_, err := tx.Record(ctx, store.HistoryEntry{IID: it.ID, Task: t.ID, EventKey: fmt.Sprintf("returned:%s:%s:%d:%d", it.ID, t.ID, rev, tx.Now()),
+		Actor: fmt.Sprintf("%s:%s", by.Kind, by.ID), Kind: "returned", Detail: mustJSON(detail)})
+	return err
 }

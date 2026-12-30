@@ -57,6 +57,43 @@ func (s *Store) History(ctx context.Context, iid string, after int64, limit int)
 	return out, rows.Err()
 }
 
+// HistoryBefore pages back through an iteration's history, newest first; before 0 starts at the newest.
+func (s *Store) HistoryBefore(ctx context.Context, iid string, before int64, limit int) ([]HistoryEntry, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	if before <= 0 {
+		before = 1 << 62
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT seq, iid, task, event_key, actor, kind, detail, at FROM history
+		WHERE iid = ? AND seq < ? ORDER BY seq DESC LIMIT ?`, iid, before, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []HistoryEntry
+	for rows.Next() {
+		var e HistoryEntry
+		var iidCol, task sql.NullString
+		var detail string
+		if err := rows.Scan(&e.Seq, &iidCol, &task, &e.EventKey, &e.Actor, &e.Kind, &detail, &e.At); err != nil {
+			return nil, err
+		}
+		e.IID, e.Task, e.Detail = iidCol.String, task.String, json.RawMessage(detail)
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) Seen(ctx context.Context, eventKey string) (bool, error) {
+	var one int
+	err := s.db.QueryRowContext(ctx, "SELECT 1 FROM history WHERE event_key = ?", eventKey).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 func (s *Store) LatestSeq(ctx context.Context) (int64, error) {
 	var n int64
 	err := s.db.QueryRowContext(ctx, "SELECT COALESCE(MAX(seq),0) FROM history").Scan(&n)

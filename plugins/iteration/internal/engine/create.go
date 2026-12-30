@@ -46,7 +46,7 @@ func TagCommand(iid, oid string) string {
 
 func purposes(c store.Config) []string {
 	p := []string{store.RoleWork}
-	if len(c.Reviewers) > 0 {
+	if c.Verification != "none" || len(c.Reviewers) > 0 {
 		p = append(p, store.RoleReview)
 	}
 	if c.Manager != nil {

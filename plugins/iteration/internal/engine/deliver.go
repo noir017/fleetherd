@@ -13,17 +13,26 @@ import (
 
 var errTargetMoved = errors.New("the target branch moved meanwhile")
 
-// blocked is a delivery git or the gateway refused as things stand: it waits for someone, and nothing is retried.
+// blocked is a delivery git or the gateway refused as things stand. next is the commit the target was to move to,
+// when it got that far: the version itself, or a merge of it onto the target.
 type blocked struct {
 	reason string
 	detail string
+	files  []string
+	next   string
 }
 
 func (b *blocked) Error() string { return b.reason + ": " + b.detail }
 
+// FallbackBranch is the iteration's one branch for what was taken in while the target could not move.
+func FallbackBranch(iid string) string { return BranchPrefix(iid) + "landing" }
+
+func fallbackWorktree(iid string) string { return ".worktrees/iter-" + iid + "-landing" }
+
 // deliver lands an accepted output on the target branch: the target already has it, or fast-forwards to it, or
 // takes a merge commit made in a worktree of the plugin's own. The person's checkout only ever moves the way a
-// fast-forward pull moves it.
+// fast-forward pull moves it. When the target cannot move, the output goes onto the fallback branch, after what is
+// waiting there already; a real conflict waits for someone, and the task's branch stays as it is.
 func (e *Engine) deliver(ctx context.Context, it store.Iteration, t store.Task) error {
 	out, err := e.st.Output(ctx, it.ID, t.ID, t.OutputRev)
 	if err != nil {
@@ -41,14 +50,22 @@ func (e *Engine) deliver(ctx context.Context, it store.Iteration, t store.Task) 
 		return err
 	}
 	defer h.Close()
+	if pending, why, err := e.fallbackPending(ctx, h, it); err != nil {
+		return err
+	} else if pending {
+		return e.keepOnFallback(ctx, h, it, t, out.Rev, g.Head, why)
+	}
+	msg := fmt.Sprintf("Merge iteration %s task %s: %s", it.ID, t.ID, clip(t.Spec.Title, 100))
 	for range 3 {
-		d, err := e.land(ctx, h, it, t, g.Head)
+		d, err := e.land(ctx, h, it, g.Head, msg)
 		var b *blocked
 		switch {
 		case errors.Is(err, errTargetMoved):
 			continue
+		case errors.As(err, &b) && b.reason == WaitMergeBlocked && b.next != "":
+			return e.keepOnFallback(ctx, h, it, t, out.Rev, b.next, b)
 		case errors.As(err, &b):
-			return e.wait(ctx, it.ID, t.ID, b.reason, b.detail)
+			return e.wait(ctx, it.ID, t.ID, b.reason, conflictDetail(b))
 		case err != nil:
 			return err
 		}
@@ -57,7 +74,106 @@ func (e *Engine) deliver(ctx context.Context, it store.Iteration, t store.Task) 
 	return errTargetMoved
 }
 
-func (e *Engine) land(ctx context.Context, h *gitops.Handle, it store.Iteration, t store.Task, head string) (store.Delivery, error) {
+func conflictDetail(b *blocked) string {
+	if len(b.files) == 0 {
+		return b.detail
+	}
+	return clip("files: "+strings.Join(b.files, ", ")+"\n"+b.detail, 2000)
+}
+
+// fallbackPending tells whether the fallback branch holds work the target does not have yet, and why it is there.
+func (e *Engine) fallbackPending(ctx context.Context, h *gitops.Handle, it store.Iteration) (bool, *blocked, error) {
+	tip, err := h.RefOID(ctx, "refs/heads/"+FallbackBranch(it.ID))
+	if err != nil || tip == "" {
+		return false, nil, err
+	}
+	target, err := h.ResolveBranch(ctx, it.Config.TargetBranch)
+	if err != nil {
+		return false, nil, err
+	}
+	in, err := h.IsAncestor(ctx, tip, target)
+	if err != nil || in {
+		return false, nil, err
+	}
+	why := &blocked{reason: WaitMergeBlocked, detail: "earlier work is waiting on " + FallbackBranch(it.ID)}
+	if outs, err := e.st.Outputs(ctx, it.ID); err == nil {
+		for _, o := range outs {
+			if o.Delivery.Pending() {
+				why.reason, why.detail = o.Delivery.Fallback.Reason, o.Delivery.Fallback.Detail
+			}
+		}
+	}
+	return true, why, nil
+}
+
+// keepOnFallback puts next onto the fallback branch in the plugin's own checkout of it: a fast-forward while the
+// branch has nothing the target lacks, else a merge after what is there.
+func (e *Engine) keepOnFallback(ctx context.Context, h *gitops.Handle, it store.Iteration, t store.Task, rev int, next string, why *blocked) error {
+	branch, rel := FallbackBranch(it.ID), fallbackWorktree(it.ID)
+	if err := e.fallbackCheckout(ctx, h, it, branch, rel, next); err != nil {
+		return err
+	}
+	tip, err := h.Commit(ctx, rel, "HEAD")
+	if err != nil {
+		return err
+	}
+	if in, err := h.IsAncestor(ctx, next, tip); err != nil {
+		return err
+	} else if !in {
+		msg := fmt.Sprintf("Keep iteration %s task %s: %s", it.ID, t.ID, clip(t.Spec.Title, 100))
+		if tip, err = h.MergeInto(ctx, rel, next, msg, true); err != nil {
+			if c, ok := gitops.IsConflict(err); ok {
+				b := &blocked{reason: WaitMergeConflict, detail: clip(strings.TrimSpace(c.Stderr), 2000), files: c.Files}
+				return e.wait(ctx, it.ID, t.ID, b.reason, "on "+branch+": "+conflictDetail(b))
+			}
+			return err
+		}
+	}
+	from, err := h.ResolveBranch(ctx, it.Config.TargetBranch)
+	if err != nil {
+		return err
+	}
+	d := store.Delivery{Kind: "git", Target: it.Config.TargetBranch, From: from, Method: "fallback",
+		Fallback: &store.Fallback{Branch: branch, Tip: tip, Reason: why.reason, Detail: clip(why.detail, 2000)}}
+	return e.delivered(ctx, it, t, rev, d)
+}
+
+// fallbackCheckout makes sure the plugin's checkout of the fallback branch is there. The gateway lets a branch of
+// the iteration be checked out only as it is made, so a branch whose checkout was taken away is made again at the
+// commit it was at.
+func (e *Engine) fallbackCheckout(ctx context.Context, h *gitops.Handle, it store.Iteration, branch, rel, start string) error {
+	wts, err := h.Worktrees(ctx)
+	if err != nil {
+		return err
+	}
+	for _, wt := range wts {
+		if wt.Path == path.Join(h.Root(), rel) {
+			if wt.Branch != branch {
+				return &gitops.Failed{Args: []string{"worktree", "list"}, Stderr: fmt.Sprintf("%s is on %q, not %s; it is left as it is", rel, wt.Branch, branch)}
+			}
+			return nil
+		}
+	}
+	at, err := h.RefOID(ctx, "refs/heads/"+branch)
+	if err != nil {
+		return err
+	}
+	if at != "" {
+		for _, wt := range wts {
+			if wt.Branch == branch {
+				return &gitops.Failed{Args: []string{"worktree", "list"}, Stderr: fmt.Sprintf("%s is checked out at %s; it is left as it is", branch, wt.Path)}
+			}
+		}
+		if err := h.DeleteBranch(ctx, branch); err != nil {
+			return err
+		}
+		start = at
+	}
+	return h.AddWorktree(ctx, rel, branch, start)
+}
+
+// land moves the target to have head, or reports why it cannot.
+func (e *Engine) land(ctx context.Context, h *gitops.Handle, it store.Iteration, head, msg string) (store.Delivery, error) {
 	target := it.Config.TargetBranch
 	d := store.Delivery{Kind: "git", Target: target}
 	from, err := h.ResolveBranch(ctx, target)
@@ -77,11 +193,15 @@ func (e *Engine) land(ctx context.Context, h *gitops.Handle, it store.Iteration,
 	}
 	next := head
 	if !ff {
-		if next, err = e.mergeCommit(ctx, h, it, t, from, head); err != nil {
+		if next, err = e.mergeCommit(ctx, h, it, from, head, msg); err != nil {
 			return d, err
 		}
 	}
 	if d.Method, err = e.moveTarget(ctx, h, target, from, next); err != nil {
+		var b *blocked
+		if errors.As(err, &b) {
+			b.next = next
+		}
 		return d, err
 	}
 	to, err := h.ResolveBranch(ctx, target)
@@ -98,7 +218,7 @@ func (e *Engine) land(ctx context.Context, h *gitops.Handle, it store.Iteration,
 func mergeWorktree(iid string) string { return ".worktrees/iter-" + iid + "-merge" }
 
 // mergeCommit merges head onto base in a detached worktree of the plugin's own, and removes that worktree after.
-func (e *Engine) mergeCommit(ctx context.Context, h *gitops.Handle, it store.Iteration, t store.Task, base, head string) (string, error) {
+func (e *Engine) mergeCommit(ctx context.Context, h *gitops.Handle, it store.Iteration, base, head, msg string) (string, error) {
 	rel := mergeWorktree(it.ID)
 	wts, err := h.Worktrees(ctx)
 	if err != nil {
@@ -119,16 +239,15 @@ func (e *Engine) mergeCommit(ctx context.Context, h *gitops.Handle, it store.Ite
 			e.logf("iteration %s: remove %s: %v", it.ID, rel, err)
 		}
 	}()
-	msg := fmt.Sprintf("Merge iteration %s task %s: %s", it.ID, t.ID, clip(t.Spec.Title, 100))
-	oid, err := h.MergeInto(ctx, rel, head, msg)
-	if f, ok := gitops.IsFailed(err); ok {
-		return "", &blocked{reason: WaitMergeConflict, detail: clip(strings.TrimSpace(f.Stderr), 2000)}
+	oid, err := h.MergeInto(ctx, rel, head, msg, false)
+	if c, ok := gitops.IsConflict(err); ok {
+		return "", &blocked{reason: WaitMergeConflict, detail: clip(strings.TrimSpace(c.Stderr), 2000), files: c.Files}
 	}
 	return oid, err
 }
 
 // moveTarget moves the target branch from old to next: by a fast-forward where it is checked out, else by a
-// compare-and-swap of the ref.
+// compare-and-swap of the ref. A target a rebase is rewriting is left alone.
 func (e *Engine) moveTarget(ctx context.Context, h *gitops.Handle, target, old, next string) (string, error) {
 	wts, err := h.Worktrees(ctx)
 	if err != nil {
@@ -136,18 +255,22 @@ func (e *Engine) moveTarget(ctx context.Context, h *gitops.Handle, target, old, 
 	}
 	method, cwd := "update-ref", ""
 	for _, wt := range wts {
+		rel, inside := relTo(h.Root(), wt.Path)
+		if wt.Detached && inside {
+			if b, err := h.Rebasing(ctx, rel); err != nil {
+				return method, err
+			} else if b == target {
+				return method, &blocked{reason: WaitMergeBlocked, detail: fmt.Sprintf("a rebase of %s is under way in %s; finish or abort it", target, wt.Path)}
+			}
+		}
 		if wt.Branch != target {
 			continue
 		}
 		method = "checkout-ff"
-		switch {
-		case wt.Path == h.Root():
-			cwd = "."
-		case strings.HasPrefix(wt.Path, h.Root()+"/"):
-			cwd = strings.TrimPrefix(wt.Path, h.Root()+"/")
-		default:
+		if !inside {
 			return method, &blocked{reason: WaitMergeBlocked, detail: fmt.Sprintf("%s is checked out at %s, outside %s", target, wt.Path, h.Root())}
 		}
+		cwd = rel
 	}
 	if method == "checkout-ff" {
 		err = h.FastForwardCheckout(ctx, cwd, next)
@@ -165,6 +288,16 @@ func (e *Engine) moveTarget(ctx context.Context, h *gitops.Handle, target, old, 
 		return method, &blocked{reason: WaitMergeBlocked, detail: clip(errText(err), 2000)}
 	}
 	return method, err
+}
+
+func relTo(root, p string) (string, bool) {
+	switch {
+	case p == root:
+		return ".", true
+	case strings.HasPrefix(p, root+"/"):
+		return strings.TrimPrefix(p, root+"/"), true
+	}
+	return "", false
 }
 
 func (e *Engine) delivered(ctx context.Context, it store.Iteration, t store.Task, rev int, d store.Delivery) error {
@@ -200,35 +333,56 @@ func (e *Engine) wait(ctx context.Context, iid, task, reason, detail string) err
 	})
 }
 
-// finishIfDone ends a list iteration once every task is done, skipped or cancelled and nothing is under way.
+// finishIfDone ends a list iteration once every task is done, skipped or cancelled, nothing is under way and
+// nothing waits on the fallback branch; until then the reason says what it still waits for.
 func (e *Engine) finishIfDone(ctx context.Context, it store.Iteration) error {
 	if it.Config.Stop != "list" {
 		return nil
 	}
+	tasks, err := e.st.Tasks(ctx, it.ID)
+	if err != nil || len(tasks) == 0 {
+		return err
+	}
+	for _, t := range tasks {
+		if t.Phase != store.PhaseDone && t.Phase != store.PhaseSkipped && t.Phase != store.PhaseCancelled {
+			return nil
+		}
+	}
+	runs, err := e.st.ActiveRuns(ctx, it.ID)
+	if err != nil || len(runs) > 0 {
+		return err
+	}
+	if n, why, err := e.pendingLanding(ctx, it); err != nil || n > 0 {
+		if err == nil && why != it.StateReason {
+			err = e.st.Tx(ctx, func(tx *store.Tx) error { return tx.UpdateIteration(ctx, it.ID, store.IterationUpdate{Reason: &why}) })
+			e.changed(it.ID)
+		}
+		return err
+	}
+	e.tidyAll(ctx, it, tasks)
 	finished := false
-	err := e.st.Tx(ctx, func(tx *store.Tx) error {
-		tasks, err := tx.Tasks(ctx, it.ID)
-		if err != nil || len(tasks) == 0 {
-			return err
-		}
-		for _, t := range tasks {
-			if t.Phase != store.PhaseDone && t.Phase != store.PhaseSkipped && t.Phase != store.PhaseCancelled {
-				return nil
-			}
-		}
-		runs, err := tx.ActiveRuns(ctx, it.ID)
-		if err != nil || len(runs) > 0 {
-			return err
-		}
+	err = e.st.Tx(ctx, func(tx *store.Tx) error {
 		cur, err := tx.Iteration(ctx, it.ID)
 		if err != nil || (cur.State != store.StateRunning && cur.State != store.StateDraining) {
 			return err
+		}
+		if active, err := tx.ActiveRuns(ctx, it.ID); err != nil || len(active) > 0 {
+			return err
+		}
+		now, err := tx.Tasks(ctx, it.ID)
+		if err != nil {
+			return err
+		}
+		for _, t := range now {
+			if t.Phase != store.PhaseDone && t.Phase != store.PhaseSkipped && t.Phase != store.PhaseCancelled {
+				return nil
+			}
 		}
 		if err := tx.UpdateIteration(ctx, it.ID, store.IterationUpdate{State: store.StateCompleted, Reason: str("")}); err != nil {
 			return err
 		}
 		finished = true
-		_, err = tx.Record(ctx, store.HistoryEntry{IID: it.ID, EventKey: "completed:" + it.ID, Actor: "plugin", Kind: "completed",
+		_, err = tx.Record(ctx, store.HistoryEntry{IID: it.ID, EventKey: fmt.Sprintf("completed:%s:%d", it.ID, tx.Now()), Actor: "plugin", Kind: "completed",
 			Detail: mustJSON(map[string]int{"tasks": len(tasks)})})
 		return err
 	})

@@ -16,17 +16,17 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 )
 
-// Defaults for the create page. Review, the person's own acceptance and the manager arrive in the next step; until
-// then the page offers what runs end to end.
+// Defaults for the create page.
 var createDefaults = map[string]any{
 	"workspace":    engine.WorkspaceWorktree,
 	"host":         "local",
 	"targetBranch": "main",
 	"concurrency":  2,
-	"verification": "none",
-	"acceptance":   "auto",
+	"verification": "all",
+	"acceptance":   "pick",
 	"planReview":   "first",
 	"collab":       engine.CollabAssist,
+	"reworkLimit":  3,
 }
 
 type agentOption struct {
@@ -71,6 +71,8 @@ type createInput struct {
 	Root         string             `json:"root"`
 	TargetBranch string             `json:"targetBranch"`
 	Workers      []store.Candidate  `json:"workers"`
+	Reviewers    []store.Candidate  `json:"reviewers,omitempty"`
+	ReworkLimit  *int               `json:"reworkLimit,omitempty"`
 	Concurrency  int                `json:"concurrency"`
 	Verification string             `json:"verification,omitempty"`
 	Acceptance   string             `json:"acceptance,omitempty"`
@@ -237,7 +239,10 @@ func (a *App) config(ctx context.Context, in createInput) (store.Config, []strin
 	if c.Host == "" {
 		c.Host = "local"
 	}
-	for k, v := range map[*string]string{&c.Verification: "none", &c.Acceptance: "auto", &c.PlanReview: "first", &c.Collab: engine.CollabAssist} {
+	if in.ReworkLimit != nil {
+		c.ReworkLimit = *in.ReworkLimit
+	}
+	for k, v := range map[*string]string{&c.Verification: "all", &c.Acceptance: "pick", &c.PlanReview: "first", &c.Collab: engine.CollabAssist} {
 		if *k == "" {
 			*k = v
 		}
@@ -258,11 +263,14 @@ func (a *App) config(ctx context.Context, in createInput) (store.Config, []strin
 	if c.Concurrency < 1 || c.Concurrency > 16 {
 		issues = append(issues, "run 1 to 16 tasks at a time")
 	}
-	if c.Verification != "none" {
-		issues = append(issues, "independent review is not in this build yet: choose none")
+	if !oneOf(c.Verification, "all", "pick", "none") {
+		issues = append(issues, "review is all, pick or none")
 	}
-	if c.Acceptance != "auto" {
-		issues = append(issues, "taking work in by hand is not in this build yet: choose auto")
+	if !oneOf(c.Acceptance, "auto", "pick", "all") {
+		issues = append(issues, "taking work in is auto, pick or all")
+	}
+	if c.ReworkLimit < 0 || c.ReworkLimit > 100 {
+		issues = append(issues, "the rework limit is 0 to 100")
 	}
 	if !oneOf(c.PlanReview, "auto", "first", "each") {
 		issues = append(issues, "plan review is auto, first or each")
@@ -270,36 +278,41 @@ func (a *App) config(ctx context.Context, in createInput) (store.Config, []strin
 	if !oneOf(c.Collab, engine.CollabOff, engine.CollabObserve, engine.CollabAssist, engine.CollabManage) {
 		issues = append(issues, "collaboration is off, observe, assist or manage")
 	}
-	issues = append(issues, a.checkWorkers(ctx, &c, in.Workers)...)
-	return c, issues
-}
-
-func (a *App) checkWorkers(ctx context.Context, c *store.Config, workers []store.Candidate) []string {
-	if len(workers) == 0 {
-		return []string{"choose who does the work"}
+	if len(in.Workers) == 0 {
+		return c, append(issues, "choose who does the work")
 	}
 	known, err := a.agents(ctx)
 	if err != nil {
-		return []string{"the gateway did not list its agents: " + err.Error()}
+		return c, append(issues, "the gateway did not list its agents: "+err.Error())
 	}
+	var bad []string
+	c.Workers, bad = candidates(known, c.Host, in.Workers)
+	issues = append(issues, bad...)
+	c.Reviewers, bad = candidates(known, c.Host, in.Reviewers)
+	return c, append(issues, bad...)
+}
+
+// candidates keeps the agents that are there and work where the repository is, and says what is wrong with the rest.
+func candidates(known []agentOption, host string, list []store.Candidate) ([]store.Candidate, []string) {
 	hosts := map[string]string{}
 	for _, k := range known {
 		hosts[k.AgentID] = k.Host
 	}
+	var out []store.Candidate
 	var issues []string
-	for _, w := range workers {
-		host, ok := hosts[w.Agent]
+	for _, w := range list {
+		h, ok := hosts[w.Agent]
 		switch {
 		case !ok:
 			issues = append(issues, fmt.Sprintf("there is no agent %q", w.Agent))
-		case host != c.Host:
-			issues = append(issues, fmt.Sprintf("agent %q works on %s, not on %s where the repository is", w.Agent, host, c.Host))
+		case h != host:
+			issues = append(issues, fmt.Sprintf("agent %q works on %s, not on %s where the repository is", w.Agent, h, host))
 		default:
-			w.Host = host
-			c.Workers = append(c.Workers, w)
+			w.Host = h
+			out = append(out, w)
 		}
 	}
-	return issues
+	return out, issues
 }
 
 // readTarget opens the repository without a grant and reads where the target branch is.

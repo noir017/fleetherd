@@ -30,14 +30,27 @@ func (e *Engine) collect(ctx context.Context, it store.Iteration, run store.Run)
 	if last.Status == string(sdk.TopicTurnStatusFailed) || last.Status == string(sdk.TopicTurnStatusStopped) {
 		return e.failRun(ctx, run.ID, fmt.Errorf("the turn %s: %s", last.Status, firstNonEmpty(last.Error, "no reason given")))
 	}
+	if run.Role == store.RoleReview {
+		return e.collectReview(ctx, it, run)
+	}
 	reply, facts, err := e.readReply(ctx, run, last)
 	if err != nil {
 		return err
 	}
-	g, err := e.gitFacts(ctx, it, run)
+	g, err := e.gitFacts(ctx, it, run.Input)
 	if err != nil {
 		return err
 	}
+	m := manifest(facts, g, reply)
+	return e.update(ctx, run.ID, store.RunCollecting, func(tx *store.Tx, r *store.Run) error {
+		r.State, r.EndedAt = store.RunCollected, tx.Now()
+		_, err := e.newOutput(ctx, tx, it, run.Task, run.ID, run.Input.SpecRev, m, reply)
+		return err
+	})
+}
+
+// manifest puts what a run left together, with the gaps a person or an agent has to weigh.
+func manifest(facts store.ReplyFacts, g *store.GitFacts, reply string) store.Manifest {
 	m := store.Manifest{Reply: facts, Git: g}
 	if g != nil && g.DirtyTotal > 0 {
 		m.Gaps = append(m.Gaps, GapUncommitted)
@@ -51,33 +64,63 @@ func (e *Engine) collect(ctx context.Context, it store.Iteration, run store.Run)
 	if strings.TrimSpace(reply) == "" && (g == nil || g.Commits == 0) && (g == nil || g.DirtyTotal == 0) {
 		m.Gaps = append(m.Gaps, GapNothingDelivered)
 	}
+	return m
+}
+
+// newOutput writes the next version of a task's output and moves the task on to review or acceptance.
+func (e *Engine) newOutput(ctx context.Context, tx *store.Tx, it store.Iteration, task, runID string, specRev int, m store.Manifest, reply string) (int, error) {
+	t, err := tx.Task(ctx, it.ID, task)
+	if err != nil {
+		return 0, err
+	}
+	rev, err := tx.MaxOutputRev(ctx, it.ID, task)
+	if err != nil {
+		return 0, err
+	}
+	rev++
+	if err := tx.InsertOutput(ctx, store.Output{IID: it.ID, Task: task, Rev: rev, RunID: runID, SpecRev: specRev, Manifest: m, Body: reply}); err != nil {
+		return 0, err
+	}
+	phase := store.PhaseAccept
+	if needsReview(it.Config, t) {
+		phase = store.PhaseReview
+	}
+	if err := tx.UpdateTask(ctx, it.ID, task, store.TaskUpdate{Phase: phase, OutputRev: intp(rev)}); err != nil {
+		return 0, err
+	}
+	_, err = tx.Record(ctx, store.HistoryEntry{IID: it.ID, Task: task, EventKey: fmt.Sprintf("output:%s:%s:%d", it.ID, task, rev), Actor: "plugin", Kind: "output",
+		Detail: mustJSON(map[string]any{"rev": rev, "run": runID, "manifest": m})})
+	return rev, err
+}
+
+// collectReview ends a review run. The verdict comes by a tool, the page or plugin-call, whenever it comes; a
+// session that ended without one leaves the task waiting for it, and nothing is read from its reply.
+func (e *Engine) collectReview(ctx context.Context, it store.Iteration, run store.Run) error {
 	return e.update(ctx, run.ID, store.RunCollecting, func(tx *store.Tx, r *store.Run) error {
-		task, err := tx.Task(ctx, it.ID, run.Task)
-		if err != nil {
-			return err
-		}
-		rev, err := tx.MaxOutputRev(ctx, it.ID, run.Task)
-		if err != nil {
-			return err
-		}
-		rev++
-		if err := tx.InsertOutput(ctx, store.Output{IID: it.ID, Task: run.Task, Rev: rev, RunID: run.ID, SpecRev: run.Input.SpecRev, Manifest: m, Body: reply}); err != nil {
-			return err
-		}
 		r.State, r.EndedAt = store.RunCollected, tx.Now()
-		phase := store.PhaseAccept
-		if needsReview(it.Config, task) {
-			phase = store.PhaseReview
-		}
-		if err := tx.UpdateTask(ctx, it.ID, run.Task, store.TaskUpdate{Phase: phase, OutputRev: intp(rev)}); err != nil {
+		t, err := tx.Task(ctx, it.ID, run.Task)
+		if err != nil {
 			return err
 		}
-		_, err = tx.Record(ctx, store.HistoryEntry{IID: it.ID, Task: run.Task, EventKey: "output:" + run.ID, Actor: "plugin", Kind: "output",
-			Detail: mustJSON(map[string]any{"rev": rev, "run": run.ID, "manifest": m})})
+		if t.Phase != store.PhaseReview || t.OutputRev != run.Input.OutputRev || t.WaitReason != "" {
+			return nil
+		}
+		out, err := tx.Output(ctx, it.ID, t.ID, t.OutputRev)
+		if err != nil || out.Review != nil {
+			return err
+		}
+		if err := tx.UpdateTask(ctx, it.ID, t.ID, store.TaskUpdate{Wait: str(WaitReviewMissing),
+			Detail: str(fmt.Sprintf("the review session ended without a verdict on version %d", t.OutputRev))}); err != nil {
+			return err
+		}
+		_, err = tx.Record(ctx, store.HistoryEntry{IID: it.ID, Task: t.ID, EventKey: "noverdict:" + run.ID, Actor: "plugin", Kind: "review_missing",
+			Detail: mustJSON(map[string]any{"run": run.ID, "rev": t.OutputRev})})
 		return err
 	})
 }
 
+// needsReview: the choice made for the task, else the iteration's setting; with "pick", a task nobody chose for
+// is not reviewed.
 func needsReview(c store.Config, t store.Task) bool {
 	switch t.Spec.Verify {
 	case "require":
@@ -112,8 +155,8 @@ func (e *Engine) readReply(ctx context.Context, run store.Run, last *store.TurnF
 	return text, facts, nil
 }
 
-func (e *Engine) gitFacts(ctx context.Context, it store.Iteration, run store.Run) (*store.GitFacts, error) {
-	if run.Input.Worktree == "" {
+func (e *Engine) gitFacts(ctx context.Context, it store.Iteration, in store.RunInput) (*store.GitFacts, error) {
+	if in.Worktree == "" {
 		return nil, nil
 	}
 	h, err := gitops.Repo{WS: e.gw, Host: it.Config.Host, Root: it.Config.Root, GrantID: it.GrantID}.Open(ctx)
@@ -121,27 +164,27 @@ func (e *Engine) gitFacts(ctx context.Context, it store.Iteration, run store.Run
 		return nil, err
 	}
 	defer h.Close()
-	head, err := h.Commit(ctx, run.Input.Worktree, "HEAD")
+	head, err := h.Commit(ctx, in.Worktree, "HEAD")
 	if err != nil {
 		return nil, err
 	}
-	dirty, err := h.Status(ctx, run.Input.Worktree)
+	dirty, err := h.Status(ctx, in.Worktree)
 	if err != nil {
 		return nil, err
 	}
-	g := &store.GitFacts{Branch: run.Input.Branch, Base: run.Input.BaseOID, Head: head, DirtyTotal: len(dirty), Dirty: capList(dirty)}
-	if head == run.Input.BaseOID {
+	g := &store.GitFacts{Branch: in.Branch, Base: in.BaseOID, Head: head, DirtyTotal: len(dirty), Dirty: capList(dirty)}
+	if head == in.BaseOID {
 		return g, nil
 	}
-	if ok, err := h.IsAncestor(ctx, run.Input.BaseOID, head); err != nil {
+	if ok, err := h.IsAncestor(ctx, in.BaseOID, head); err != nil {
 		return nil, err
 	} else if !ok {
-		return nil, &gitops.Failed{Args: []string{"merge-base"}, Stderr: fmt.Sprintf("%s in %s no longer has the base %s in its history", head, run.Input.Worktree, run.Input.BaseOID)}
+		return nil, &gitops.Failed{Args: []string{"merge-base"}, Stderr: fmt.Sprintf("%s in %s no longer has the base %s in its history", head, in.Worktree, in.BaseOID)}
 	}
-	if g.Commits, err = h.CountCommits(ctx, run.Input.BaseOID, head); err != nil {
+	if g.Commits, err = h.CountCommits(ctx, in.BaseOID, head); err != nil {
 		return nil, err
 	}
-	files, err := h.ChangedFiles(ctx, run.Input.BaseOID, head)
+	files, err := h.ChangedFiles(ctx, in.BaseOID, head)
 	if err != nil {
 		return nil, err
 	}
@@ -163,6 +206,7 @@ func (e *Engine) stepDeliveries(ctx context.Context, it store.Iteration) error {
 		return err
 	}
 	for _, t := range tasks {
+		e.stepTidy(ctx, it, t)
 		if t.WaitReason != "" {
 			continue
 		}
@@ -180,36 +224,43 @@ func (e *Engine) stepDeliveries(ctx context.Context, it store.Iteration) error {
 }
 
 // accept passes an output on to delivery when nobody has to look at it first; otherwise it says what it waits for.
+// Gaps wait for a decision unless a review passed this version; the person takes it in themselves when the task
+// says so, when every version is theirs to take, or, with "pick", when the verifier asked for them.
 func (e *Engine) accept(ctx context.Context, it store.Iteration, t store.Task) error {
 	out, err := e.st.Output(ctx, it.ID, t.ID, t.OutputRev)
 	if err != nil {
 		return err
 	}
+	moved := false
 	err = e.st.Tx(ctx, func(tx *store.Tx) error {
 		fresh, err := tx.Task(ctx, it.ID, t.ID)
 		if err != nil || fresh.Revision != t.Revision {
 			return err
 		}
-		if len(out.Manifest.Gaps) > 0 {
+		passed := out.Review != nil && out.Review.Decision == verdictPass
+		switch {
+		case len(out.Manifest.Gaps) > 0 && !passed:
 			return tx.UpdateTask(ctx, it.ID, t.ID, store.TaskUpdate{Wait: str(WaitNeedsDecision), Detail: str(strings.Join(out.Manifest.Gaps, ","))})
-		}
-		if t.Spec.SelfAccept || it.Config.Acceptance == "all" {
+		case t.Spec.SelfAccept || it.Config.Acceptance == "all" || (it.Config.Acceptance == "pick" && out.Review != nil && out.Review.AskPerson):
 			return tx.UpdateTask(ctx, it.ID, t.ID, store.TaskUpdate{Wait: str(WaitHumanAccept)})
 		}
-		acc := &store.Acceptance{By: store.ActorRef{Kind: "plugin", ID: "auto"}, Auto: true, At: tx.Now()}
+		acc := &store.Acceptance{Decision: store.Accepted, By: store.ActorRef{Kind: "plugin", ID: "auto"}, Auto: true, At: tx.Now()}
 		if err := tx.UpdateOutput(ctx, it.ID, t.ID, out.Rev, store.OutputUpdate{Acceptance: acc}); err != nil {
 			return err
 		}
 		if err := tx.UpdateTask(ctx, it.ID, t.ID, store.TaskUpdate{Phase: store.PhaseDeliver}); err != nil {
 			return err
 		}
+		moved = true
 		_, err = tx.Record(ctx, store.HistoryEntry{IID: it.ID, Task: t.ID, EventKey: fmt.Sprintf("accepted:%s:%s:%d", it.ID, t.ID, out.Rev),
 			Actor: "plugin", Kind: "accepted", Detail: mustJSON(map[string]any{"rev": out.Rev, "auto": true})})
 		return err
 	})
 	if err == nil {
 		e.changed(it.ID)
-		e.Wake(it.ID)
+		if moved {
+			e.Wake(it.ID)
+		}
 	}
 	return err
 }

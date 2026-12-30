@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path"
 	"regexp"
 	"strconv"
 	"strings"
@@ -296,13 +297,87 @@ func (h *Handle) ChangedFiles(ctx context.Context, base, head string) ([]string,
 	return files, nil
 }
 
-// MergeInto merges oid into the detached worktree at cwd as a new commit and gives that commit.
-func (h *Handle) MergeInto(ctx context.Context, cwd, oid, message string) (string, error) {
-	if _, err := h.Run(ctx, cwd, "merge", "--no-ff", "--no-edit", "-m", message, oid); err != nil {
+// Conflict is a merge git could not make: the files it left unmerged, and what it said. The merge was aborted.
+type Conflict struct {
+	*Failed
+	Files []string
+}
+
+func (c *Conflict) Unwrap() error { return c.Failed }
+
+func IsConflict(err error) (*Conflict, bool) {
+	var c *Conflict
+	ok := errors.As(err, &c)
+	return c, ok
+}
+
+// MergeInto merges oid into what is checked out at cwd and gives the commit it ends at. ff lets git fast-forward
+// when it can; otherwise every merge makes a commit. A merge git cannot make is aborted and reported as a Conflict.
+func (h *Handle) MergeInto(ctx context.Context, cwd, oid, message string, ff bool) (string, error) {
+	mode := "--no-ff"
+	if ff {
+		mode = "--ff"
+	}
+	if _, err := h.Run(ctx, cwd, "merge", mode, "--no-edit", "-m", message, oid); err != nil {
+		f, ok := IsFailed(err)
+		if !ok {
+			return "", err
+		}
+		files, _ := h.Unmerged(ctx, cwd)
 		_, _ = h.Run(ctx, cwd, "merge", "--abort")
-		return "", err
+		return "", &Conflict{Failed: f, Files: files}
 	}
 	return h.Commit(ctx, cwd, "HEAD")
+}
+
+// Unmerged lists the files a merge left in conflict at cwd.
+func (h *Handle) Unmerged(ctx context.Context, cwd string) ([]string, error) {
+	out, err := h.Run(ctx, cwd, "diff", "--name-only", "-z", "--diff-filter=U")
+	if err != nil {
+		return nil, err
+	}
+	var files []string
+	for _, f := range strings.Split(out, "\x00") {
+		if f != "" {
+			files = append(files, f)
+		}
+	}
+	return files, nil
+}
+
+func (h *Handle) DeleteBranch(ctx context.Context, branch string) error {
+	_, err := h.Run(ctx, "", "branch", "-D", branch)
+	return err
+}
+
+// Rebasing names the branch a rebase under way at cwd is rewriting, "" when there is none. Such a branch looks as if
+// nobody had it checked out, and moving it then would be lost when the rebase finishes.
+func (h *Handle) Rebasing(ctx context.Context, cwd string) (string, error) {
+	out, err := h.Run(ctx, cwd, "rev-parse", "--git-path", "rebase-merge/head-name", "--git-path", "rebase-apply/head-name")
+	if err != nil {
+		return "", err
+	}
+	for _, p := range strings.Split(out, "\n") {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		if !strings.HasPrefix(p, "/") {
+			p = path.Join(h.Root(), cwd, p)
+		}
+		if ok, err := h.Exists(ctx, p); err != nil || !ok {
+			if errors.Is(err, errNoFiles) {
+				return "", err
+			}
+			continue
+		}
+		name, err := h.ReadText(ctx, p, 4096)
+		if err != nil {
+			return "", err
+		}
+		return strings.TrimPrefix(strings.TrimSpace(name), "refs/heads/"), nil
+	}
+	return "", nil
 }
 
 // UpdateBranch moves a branch nobody has checked out from old to new, only if it is still at old.

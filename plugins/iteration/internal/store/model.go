@@ -129,6 +129,26 @@ type Task struct {
 	UpdatedAt  int64    `json:"updatedAt"`
 }
 
+// InputRef is a prerequisite's output a run was given.
+type InputRef struct {
+	Task  string `json:"task"`
+	Rev   int    `json:"rev"`
+	Title string `json:"title,omitempty"`
+	// Head is the prerequisite's last commit, when it has commits; Files says what they change.
+	Head  string `json:"head,omitempty"`
+	Files string `json:"files,omitempty"`
+	// Said is the start of what its executor replied; Note is where the whole reply was written when it is longer.
+	Said string `json:"said,omitempty"`
+	Note string `json:"note,omitempty"`
+}
+
+// Return is why a task went back to its executor: the version, who sent it back, and their words as they gave them.
+type Return struct {
+	Rev  int      `json:"rev"`
+	By   ActorRef `json:"by"`
+	Text string   `json:"text"`
+}
+
 type RunInput struct {
 	SpecRev   int       `json:"specRev"`
 	Purpose   string    `json:"purpose"`
@@ -138,7 +158,17 @@ type RunInput struct {
 	Worktree  string    `json:"worktree,omitempty"`
 	Branch    string    `json:"branch,omitempty"`
 	BaseOID   string    `json:"baseOid,omitempty"`
-	OutputRev int       `json:"outputRev,omitempty"`
+	// BaseFrom names the branch the base was read from: the target, or the iteration's fallback branch.
+	BaseFrom string `json:"baseFrom,omitempty"`
+	// OutputRev is the version a review run looks at.
+	OutputRev int        `json:"outputRev,omitempty"`
+	Inputs    []InputRef `json:"inputs,omitempty"`
+	Return    *Return    `json:"return,omitempty"`
+	// Head is where a review run's checkout stands: the commit it looks at.
+	Head  string   `json:"head,omitempty"`
+	Tools []string `json:"tools,omitempty"`
+	// Brief is where the whole message was written when it was too long to send.
+	Brief string `json:"brief,omitempty"`
 }
 
 type TurnFact struct {
@@ -176,6 +206,8 @@ type Run struct {
 }
 
 type ReplyFacts struct {
+	// Status is the gateway's: complete, empty, truncated or unavailable; "none" for a version read from the place
+	// alone, with no turn.
 	Status  string `json:"status"`
 	TopicID string `json:"topicId,omitempty"`
 	TurnSeq int    `json:"turnSeq,omitempty"`
@@ -196,7 +228,9 @@ type GitFacts struct {
 // Manifest is what a run left behind: the reply and the work in its place. Gaps are facts a person or an agent
 // has to weigh before it is taken in; the plugin does not judge them.
 type Manifest struct {
-	Reply ReplyFacts `json:"reply"`
+	// Inspected names who had this version read from the task's place as it stood, rather than from a turn's end.
+	Inspected *ActorRef `json:"inspected,omitempty"`
+	Reply     ReplyFacts `json:"reply"`
 	Git   *GitFacts  `json:"git,omitempty"`
 	Gaps  []string   `json:"gaps,omitempty"`
 }
@@ -206,23 +240,50 @@ type Verdict struct {
 	Basis    string   `json:"basis,omitempty"`
 	By       ActorRef `json:"by"`
 	Self     bool     `json:"self,omitempty"`
+	// AskPerson is the verifier asking for the person to take this version in themselves.
+	AskPerson bool  `json:"askPerson,omitempty"`
+	At        int64 `json:"at"`
+}
+
+// Acceptance is a decision on one version: taken in, or sent back with the person's reason. Anyway marks a version
+// taken in although review did not pass it; that review stays as it was.
+type Acceptance struct {
+	Decision string   `json:"decision"`
+	By       ActorRef `json:"by"`
+	Auto     bool     `json:"auto,omitempty"`
+	Anyway   bool     `json:"anyway,omitempty"`
+	Reason   string   `json:"reason,omitempty"`
 	At       int64    `json:"at"`
 }
 
-type Acceptance struct {
-	By   ActorRef `json:"by"`
-	Auto bool     `json:"auto,omitempty"`
-	At   int64    `json:"at"`
+const (
+	Accepted = "accept"
+	Rejected = "reject"
+)
+
+// Fallback is an output kept on the iteration's fallback branch because the target could not take it then.
+type Fallback struct {
+	Branch string `json:"branch"`
+	Tip    string `json:"tip"`
+	Reason string `json:"reason"`
+	Detail string `json:"detail,omitempty"`
+	// LandedTo is the target commit that has it, once it got there.
+	LandedTo string `json:"landedTo,omitempty"`
+	LandedAt int64  `json:"landedAt,omitempty"`
 }
 
 type Delivery struct {
-	Kind   string `json:"kind"`
-	Target string `json:"target,omitempty"`
-	From   string `json:"from,omitempty"`
-	To     string `json:"to,omitempty"`
-	Method string `json:"method,omitempty"`
-	At     int64  `json:"at"`
+	Kind     string    `json:"kind"`
+	Target   string    `json:"target,omitempty"`
+	From     string    `json:"from,omitempty"`
+	To       string    `json:"to,omitempty"`
+	Method   string    `json:"method,omitempty"`
+	Fallback *Fallback `json:"fallback,omitempty"`
+	At       int64     `json:"at"`
 }
+
+// Pending says the output is taken in and kept, but not on the target yet.
+func (d *Delivery) Pending() bool { return d != nil && d.Fallback != nil && d.Fallback.LandedTo == "" }
 
 type Output struct {
 	IID        string      `json:"-"`

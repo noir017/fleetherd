@@ -14,13 +14,16 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 )
 
+// Why a task waits. Every one of them waits for someone: a person, or any agent that may do what is needed.
 const (
 	WaitRunFailed     = "run_failed"
 	WaitNeedsDecision = "needs_decision"
 	WaitHumanAccept   = "human_accept"
+	WaitReviewMissing = "review_missing"
+	WaitReworkLimit   = "rework_limit"
 	WaitMergeBlocked  = "merge_blocked"
 	WaitMergeConflict = "merge_conflict"
-	WaitWorkspace     = "workspace"
+	WaitInputs        = "inputs_unavailable"
 )
 
 const maxPromptUnits = 65536
@@ -33,8 +36,8 @@ func occupies(state string) bool {
 	return true
 }
 
-// dispatch fills free slots with ready tasks. Each pick is a run row written in the same transaction that counted
-// the slots, so a pass that runs again cannot hand the same task out twice.
+// dispatch fills free slots with tasks that wait for an executor or a reviewer. Each pick is a run row written in
+// the same transaction that counted the slots, so a pass that runs again cannot hand the same task out twice.
 func (e *Engine) dispatch(ctx context.Context, it store.Iteration) error {
 	if len(it.Config.Workers) == 0 {
 		return nil
@@ -55,7 +58,7 @@ func (e *Engine) dispatch(ctx context.Context, it store.Iteration) error {
 		if free <= 0 {
 			return nil
 		}
-		ready, err := tx.ReadyToWork(ctx, it.ID)
+		ready, err := tx.Ready(ctx, it.ID)
 		if err != nil {
 			return err
 		}
@@ -63,24 +66,21 @@ func (e *Engine) dispatch(ctx context.Context, it store.Iteration) error {
 			if free == 0 {
 				break
 			}
-			n, err := tx.CountRuns(ctx, it.ID, t.ID, store.RoleWork)
+			run, err := planRun(ctx, tx, it, t)
 			if err != nil {
 				return err
 			}
-			cand := it.Config.Workers[0]
-			run := store.Run{
-				ID: fmt.Sprintf("%s.%s.w%d", it.ID, t.ID, n+1), IID: it.ID, Task: t.ID, Role: store.RoleWork, Agent: cand.Agent,
-				TopicKey: fmt.Sprintf("iter:%s:%s:work", it.ID, t.ID), State: store.RunPreparing, StartedAt: tx.Now(),
-				Input: store.RunInput{SpecRev: t.SpecRev, Purpose: store.RoleWork, Candidate: cand, Host: it.Config.Host},
+			if run == nil {
+				continue
 			}
-			if err := tx.InsertRun(ctx, run); err != nil {
+			if err := tx.InsertRun(ctx, *run); err != nil {
 				return err
 			}
 			if _, err := tx.Record(ctx, store.HistoryEntry{IID: it.ID, Task: t.ID, EventKey: "run:" + run.ID, Actor: "plugin", Kind: "dispatched",
-				Detail: mustJSON(map[string]string{"run": run.ID, "agent": cand.Agent})}); err != nil {
+				Detail: mustJSON(map[string]any{"run": run.ID, "role": run.Role, "agent": run.Agent, "rev": run.Input.OutputRev})}); err != nil {
 				return err
 			}
-			started = append(started, run)
+			started = append(started, *run)
 			free--
 		}
 		return nil
@@ -95,6 +95,88 @@ func (e *Engine) dispatch(ctx context.Context, it store.Iteration) error {
 		}
 	}
 	return nil
+}
+
+// The tools a review session is given; their actions are tool.*.
+var reviewTools = []string{"view", "add_tasks", "verify"}
+
+// planRun is the next run of a ready task: an executor's, going on in the task's session and worktree when it has
+// them, or a reviewer's in a session of its own. nil when the task needs no session after all.
+func planRun(ctx context.Context, tx *store.Tx, it store.Iteration, t store.Task) (*store.Run, error) {
+	runs, err := tx.TaskRuns(ctx, it.ID, t.ID)
+	if err != nil {
+		return nil, err
+	}
+	var last *store.Run
+	n := 0
+	role := store.RoleWork
+	if t.Phase == store.PhaseReview {
+		role = store.RoleReview
+	}
+	for i := range runs {
+		if runs[i].Role == role {
+			n++
+			last = &runs[i]
+		}
+	}
+	if role == store.RoleReview {
+		return planReview(ctx, tx, it, t, n)
+	}
+	cand := it.Config.Workers[0]
+	run := &store.Run{
+		ID: fmt.Sprintf("%s.%s.w%d", it.ID, t.ID, n+1), IID: it.ID, Task: t.ID, Role: store.RoleWork, Agent: cand.Agent,
+		TopicKey: fmt.Sprintf("iter:%s:%s:work", it.ID, t.ID), State: store.RunPreparing, StartedAt: tx.Now(),
+		Input: store.RunInput{SpecRev: t.SpecRev, Purpose: store.RoleWork, Candidate: cand, Host: it.Config.Host},
+	}
+	if last != nil && last.Input.Worktree != "" {
+		in := last.Input
+		run.Agent, run.Input.Candidate = last.Agent, in.Candidate
+		run.Input.Cwd, run.Input.Worktree, run.Input.Branch, run.Input.BaseOID, run.Input.BaseFrom = in.Cwd, in.Worktree, in.Branch, in.BaseOID, in.BaseFrom
+		run.Input.Inputs = in.Inputs
+	}
+	if t.OutputRev > 0 {
+		out, err := tx.Output(ctx, it.ID, t.ID, t.OutputRev)
+		if err != nil {
+			return nil, err
+		}
+		run.Input.Return = returnOf(out)
+	}
+	return run, nil
+}
+
+// returnOf is the latest sending back of a version: the person's, else the verifier's.
+func returnOf(o store.Output) *store.Return {
+	if a := o.Acceptance; a != nil && a.Decision == store.Rejected {
+		return &store.Return{Rev: o.Rev, By: a.By, Text: a.Reason}
+	}
+	if v := o.Review; v != nil && v.Decision == verdictReject {
+		return &store.Return{Rev: o.Rev, By: v.By, Text: v.Basis}
+	}
+	return nil
+}
+
+func planReview(ctx context.Context, tx *store.Tx, it store.Iteration, t store.Task, n int) (*store.Run, error) {
+	out, err := tx.Output(ctx, it.ID, t.ID, t.OutputRev)
+	if err != nil {
+		return nil, err
+	}
+	if out.Review != nil {
+		return nil, nil
+	}
+	cand := it.Config.Workers[0]
+	if len(it.Config.Reviewers) > 0 {
+		cand = it.Config.Reviewers[0]
+	}
+	run := &store.Run{
+		ID: fmt.Sprintf("%s.%s.r%d", it.ID, t.ID, n+1), IID: it.ID, Task: t.ID, Role: store.RoleReview, Agent: cand.Agent,
+		TopicKey: fmt.Sprintf("iter:%s:%s:review:%d", it.ID, t.ID, n+1), State: store.RunPreparing, StartedAt: tx.Now(),
+		Input: store.RunInput{SpecRev: t.SpecRev, Purpose: store.RoleReview, Candidate: cand, Host: it.Config.Host, OutputRev: out.Rev,
+			Tools: reviewTools},
+	}
+	if g := out.Manifest.Git; g != nil {
+		run.Input.Head, run.Input.Branch, run.Input.BaseOID = g.Head, g.Branch, g.Base
+	}
+	return run, nil
 }
 
 // stepRuns moves every unfinished run on by what it needs next.
@@ -211,8 +293,13 @@ func (e *Engine) failRun(ctx context.Context, runID string, cause error) error {
 		if err := tx.SaveRun(ctx, run, from); err != nil {
 			return err
 		}
+		reason, detail := WaitRunFailed, errText(cause)
+		var b *blocked
+		if errors.As(cause, &b) {
+			reason, detail = b.reason, b.detail
+		}
 		if run.Task != "" {
-			if err := tx.UpdateTask(ctx, run.IID, run.Task, store.TaskUpdate{Wait: str(WaitRunFailed), Detail: str(errText(cause))}); err != nil {
+			if err := tx.UpdateTask(ctx, run.IID, run.Task, store.TaskUpdate{Wait: &reason, Detail: &detail}); err != nil {
 				return err
 			}
 		}
@@ -224,7 +311,15 @@ func (e *Engine) failRun(ctx context.Context, runID string, cause error) error {
 
 func worktreeRel(iid, task string) string { return ".worktrees/iter-" + iid + "-" + task }
 
-// prepare gives the task a worktree of its own in the person's repository, from the target branch as it is now.
+func reviewRel(iid, task string, rev int) string { return fmt.Sprintf(".worktrees/iter-%s-%s-v%d", iid, task, rev) }
+
+// notesRel is where the plugin writes what a session is to read but is too long for its message: beside the
+// worktrees, outside every one of them, so no task's output takes it in.
+func notesRel(iid, name string) string { return ".worktrees/iter-" + iid + "-notes/" + name }
+
+// prepare gets a run's place ready. An executor's first run gets a worktree of its own from the target branch as it
+// is now, or from the fallback branch when a prerequisite is only there; a later one goes on where the earlier one
+// worked. A reviewer gets a detached checkout of the version it looks at.
 func (e *Engine) prepare(ctx context.Context, it store.Iteration, run store.Run) error {
 	if it.Config.Workspace != WorkspaceWorktree {
 		return fmt.Errorf("workspace %q is not supported yet", it.Config.Workspace)
@@ -237,31 +332,95 @@ func (e *Engine) prepare(ctx context.Context, it store.Iteration, run store.Run)
 		return err
 	}
 	defer h.Close()
+	if run.Role == store.RoleReview {
+		return e.prepareReview(ctx, h, it, run)
+	}
 	in := run.Input
 	if in.BaseOID == "" {
-		base, err := h.ResolveBranch(ctx, it.Config.TargetBranch)
+		inputs, err := e.inputsFor(ctx, h, it, run.Task)
 		if err != nil {
 			return err
 		}
-		in.BaseOID, in.Worktree, in.Branch = base, worktreeRel(it.ID, run.Task), BranchPrefix(it.ID)+run.Task
+		base, from, err := e.baseFor(ctx, h, it, inputs)
+		if err != nil {
+			return err
+		}
+		in.BaseOID, in.BaseFrom, in.Inputs = base, from, inputs
+		in.Worktree, in.Branch = worktreeRel(it.ID, run.Task), BranchPrefix(it.ID)+run.Task
 		in.Cwd = path.Join(h.Root(), in.Worktree)
 		if err := e.update(ctx, run.ID, run.State, func(_ *store.Tx, r *store.Run) error { r.Input = in; return nil }); err != nil {
 			return err
 		}
-	}
-	whole, err := e.ownWorktree(ctx, h, in)
-	if err != nil {
-		return err
-	}
-	if !whole {
-		if err := h.AddWorktree(ctx, in.Worktree, in.Branch, in.BaseOID); err != nil {
+		whole, err := e.ownWorktree(ctx, h, in)
+		if err != nil {
 			return err
 		}
+		if !whole {
+			if err := h.AddWorktree(ctx, in.Worktree, in.Branch, in.BaseOID); err != nil {
+				return err
+			}
+		}
+	} else if err := e.reopenWorktree(ctx, h, in); err != nil {
+		return err
 	}
 	return e.update(ctx, run.ID, run.State, func(tx *store.Tx, r *store.Run) error {
 		r.State = store.RunOpening
 		_, err := tx.Record(ctx, store.HistoryEntry{IID: it.ID, Task: run.Task, EventKey: "worktree:" + run.ID, Actor: "plugin", Kind: "worktree",
-			Detail: mustJSON(map[string]string{"path": in.Worktree, "branch": in.Branch, "base": in.BaseOID})})
+			Detail: mustJSON(map[string]string{"path": in.Worktree, "branch": in.Branch, "base": in.BaseOID, "from": in.BaseFrom})})
+		return err
+	})
+}
+
+// reopenWorktree makes sure a task that goes on has its worktree. One that was cleaned away is made again on the
+// task's branch at the commit the branch is at; the gateway lets a branch be checked out only as it is made.
+func (e *Engine) reopenWorktree(ctx context.Context, h *gitops.Handle, in store.RunInput) error {
+	wts, err := h.Worktrees(ctx)
+	if err != nil {
+		return err
+	}
+	for _, wt := range wts {
+		if wt.Path == in.Cwd {
+			if wt.Branch != in.Branch {
+				return &gitops.Failed{Args: []string{"worktree", "list"}, Stderr: fmt.Sprintf("%s is on %q now, not %s; it is left as it is", in.Worktree, wt.Branch, in.Branch)}
+			}
+			return nil
+		}
+		if wt.Branch == in.Branch {
+			return &gitops.Failed{Args: []string{"worktree", "list"}, Stderr: fmt.Sprintf("%s is checked out at %s; it is left as it is", in.Branch, wt.Path)}
+		}
+	}
+	at, err := h.RefOID(ctx, "refs/heads/"+in.Branch)
+	if err != nil {
+		return err
+	}
+	if at == "" {
+		at = in.BaseOID
+	} else if err := h.DeleteBranch(ctx, in.Branch); err != nil {
+		return err
+	}
+	e.logf("%s was gone; making it again at %s", in.Worktree, short(at))
+	return h.AddWorktree(ctx, in.Worktree, in.Branch, at)
+}
+
+func (e *Engine) prepareReview(ctx context.Context, h *gitops.Handle, it store.Iteration, run store.Run) error {
+	in := run.Input
+	if in.Head != "" {
+		in.Worktree = reviewRel(it.ID, run.Task, in.OutputRev)
+		in.Cwd = path.Join(h.Root(), in.Worktree)
+		there, err := h.Exists(ctx, in.Worktree)
+		if err != nil {
+			return err
+		}
+		if !there {
+			if err := h.AddDetached(ctx, in.Worktree, in.Head); err != nil {
+				return err
+			}
+		}
+	}
+	return e.update(ctx, run.ID, run.State, func(tx *store.Tx, r *store.Run) error {
+		r.Input, r.State = in, store.RunOpening
+		_, err := tx.Record(ctx, store.HistoryEntry{IID: it.ID, Task: run.Task, EventKey: "checkout:" + run.ID, Actor: "plugin", Kind: "review_checkout",
+			Detail: mustJSON(map[string]any{"path": in.Worktree, "head": in.Head, "rev": in.OutputRev})})
 		return err
 	})
 }
@@ -316,6 +475,7 @@ func (e *Engine) open(ctx context.Context, it store.Iteration, run store.Run) er
 	res, err := e.gw.OpenWorkSession(ctx, sdk.OpenWorkSessionParams{
 		OperationID: "open:" + run.ID, Key: run.TopicKey, AgentID: c.Agent, Title: clip(it.Config.Title+" · "+task.Spec.Title, 120),
 		Cwd: run.Input.Cwd, Model: c.Model, Effort: c.Effort, GrantID: it.GrantID, ScopeID: it.ID, Purpose: run.Input.Purpose, Host: c.Host,
+		Tools: run.Input.Tools,
 	})
 	if err != nil && rpcReason(err) == "operation_conflict" {
 		got, gerr := e.gw.GetTopic(ctx, sdk.GetTopicParams{Key: run.TopicKey})
@@ -335,15 +495,12 @@ func (e *Engine) open(ctx context.Context, it store.Iteration, run store.Run) er
 }
 
 // send hands the task to the session. The operation id is the run's own: sent again after a restart, the gateway
-// answers with the turn it already started.
+// answers with the turn it already started. A message too long to send is written beside the worktrees, and the
+// session is told where.
 func (e *Engine) send(ctx context.Context, it store.Iteration, run store.Run) error {
-	task, err := e.st.Task(ctx, it.ID, run.Task)
+	text, err := e.message(ctx, it, run)
 	if err != nil {
 		return err
-	}
-	text := Brief(it, task, run)
-	if n := len(utf16.Encode([]rune(text))); n > maxPromptUnits {
-		return &gitops.Failed{Code: 0, Stderr: fmt.Sprintf("the task is %d UTF-16 units long, more than the %d a message can carry", n, maxPromptUnits)}
 	}
 	c := run.Input.Candidate
 	res, err := e.gw.SendTopicMessage(ctx, sdk.SendTopicMessageParams{
@@ -364,10 +521,60 @@ func (e *Engine) send(ctx context.Context, it store.Iteration, run store.Run) er
 			}
 		}
 		_, err := tx.Record(ctx, store.HistoryEntry{IID: it.ID, Task: run.Task, EventKey: "sent:" + run.ID, Actor: "plugin", Kind: "sent",
-			Detail: mustJSON(map[string]string{"run": run.ID, "turnId": res.TurnID})})
+			Detail: mustJSON(map[string]string{"run": run.ID, "turnId": res.TurnID, "brief": r.Input.Brief})})
 		return err
 	})
 }
+
+// message is what the run's session is sent, as it is to go: whole, or a pointer to where it was written.
+func (e *Engine) message(ctx context.Context, it store.Iteration, run store.Run) (string, error) {
+	task, err := e.st.Task(ctx, it.ID, run.Task)
+	if err != nil {
+		return "", err
+	}
+	var text string
+	switch {
+	case run.Role == store.RoleReview:
+		out, err := e.st.Output(ctx, it.ID, run.Task, run.Input.OutputRev)
+		if err != nil {
+			return "", err
+		}
+		body, err := e.st.OutputBody(ctx, it.ID, run.Task, run.Input.OutputRev)
+		if err != nil {
+			return "", err
+		}
+		text = ReviewBrief(it, task, run, out, body)
+	case run.Input.Return != nil:
+		text = ReworkBrief(it, task, run)
+	default:
+		text = Brief(it, task, run)
+	}
+	if units(text) <= maxPromptUnits {
+		return text, nil
+	}
+	rel := notesRel(it.ID, run.ID+".md")
+	h, err := gitops.Repo{WS: e.gw, Host: it.Config.Host, Root: it.Config.Root, GrantID: it.GrantID}.Open(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer h.Close()
+	n, err := h.WriteNote(ctx, rel, text)
+	if err != nil {
+		return "", err
+	}
+	where := path.Join(h.Root(), rel)
+	if err := e.update(ctx, run.ID, run.State, func(_ *store.Tx, r *store.Run) error { r.Input.Brief = where; return nil }); err != nil {
+		return "", err
+	}
+	note := fmt.Sprintf("%s\n\nThis task's message is %d characters, more than one message carries; it is written in full in %s. Read it there first.",
+		strings.TrimSpace(task.Spec.Title), len([]rune(text)), where)
+	if n < len(text) {
+		note += fmt.Sprintf(" Only its first %d of %d bytes fit in the file.", n, len(text))
+	}
+	return note, nil
+}
+
+func units(s string) int { return len(utf16.Encode([]rune(s))) }
 
 func settled(f *store.TurnFact) bool {
 	if f == nil || f.Status == string(sdk.TopicTurnStatusRunning) || f.Status == "" {
