@@ -209,6 +209,7 @@ func (e *Engine) accept(ctx context.Context, it store.Iteration, t store.Task) e
 	})
 	if err == nil {
 		e.changed(it.ID)
+		e.Wake(it.ID)
 	}
 	return err
 }

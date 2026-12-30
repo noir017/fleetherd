@@ -133,11 +133,13 @@ export default defineView((client, root) => {
     );
   }
 
-  const form = { createKey: crypto.randomUUID(), title: '', root: '', host: 'local', targetBranch: 'main', worker: '', concurrency: 2, tasksText: '' };
+  const blankForm = () => ({ createKey: crypto.randomUUID(), title: '', root: '', host: 'local', targetBranch: 'main', worker: '', concurrency: 2, tasksText: '' });
+  let form = blankForm();
   let preview: Preview | undefined;
   let note = '';
 
   async function createPage(tt: T): Promise<HTMLElement> {
+    client.setTitle(tt('new'));
     const meta = await call<{ agents: Agent[]; defaults: Record<string, unknown> }>('ui.create.meta');
     if (!form.worker && meta.agents[0]) form.worker = meta.agents[0].agentId;
     const field = (label: string, input: HTMLElement): HTMLElement => el('label', { className: 'iter-field' }, el('span', {}, label), input);
@@ -170,7 +172,14 @@ export default defineView((client, root) => {
       const res = await call<Started>('ui.create.start', { createKey: form.createKey, previewId: preview.previewId });
       if (res.changed && res.preview) preview = res.preview;
       note = res.reason ?? '';
-      if (res.iterationId && !res.changed) openIteration({ id: res.iterationId, title: form.title });
+      if (res.iterationId && !res.changed) {
+        openIteration({ id: res.iterationId, title: form.title });
+        if (!res.reason) {
+          const { root: keepRoot, host: keepHost, worker: keepWorker } = form;
+          form = { ...blankForm(), root: keepRoot, host: keepHost, worker: keepWorker };
+          preview = undefined;
+        }
+      }
       void draw();
     };
     const startButton = el('button', { type: 'button', disabled: !preview?.ok }, tt('start')) as HTMLButtonElement;

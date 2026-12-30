@@ -76,7 +76,7 @@ func (r *rig) start() {
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	eng := New(Options{Store: st, Gateway: r.gw, CheckEvery: 200 * time.Millisecond, Logf: r.t.Logf})
+	eng := New(Options{Store: st, Gateway: r.gw, CheckEvery: time.Hour, Logf: r.t.Logf})
 	r.mu.Lock()
 	r.eng, r.st = eng, st
 	r.mu.Unlock()
