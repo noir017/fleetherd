@@ -258,8 +258,9 @@ const CODES = /^[a-z][a-z_]*(,\s*[a-z][a-z_]*)*$/;
 
 /** The plugin's detail for a wait: codes it already lists as gaps are not said twice; text (a git error) is shown as is. */
 function waitDetail(host: RowHost, row: TaskRow): string {
-  if (isCoded(row.waitDetail)) return say(host.ctx.t, row.waitDetail);
-  const d = row.waitDetail?.trim();
+  const w = row.waitDetail;
+  if (isCoded(w) && w.code !== 'gaps') return say(host.ctx.t, w);
+  const d = (isCoded(w) ? String(w.params?.gaps ?? '') : w)?.trim();
   if (!d) return '';
   if (!CODES.test(d)) return d;
   return d
@@ -307,7 +308,7 @@ function renderLanding(host: RowHost, row: TaskRow, withDetail = true): unknown 
   const l = row.landing;
   if (l?.state !== 'pending') return ui.nothing;
   return ui.html`<div class="itp-facts is-warn">${t('landingPending')}${l.reason ? ` · ${word(t, 'landing', l.reason)}` : ''}${l.branch ? ui.html` · <code>${l.branch}</code>` : ui.nothing}</div>
-    ${withDetail && l.detail ? ui.html`<div class="itp-why">${l.detail}</div>` : ui.nothing}`;
+    ${withDetail && l.detail ? ui.html`<div class="itp-why">${say(t, l.detail)}</div>` : ui.nothing}`;
 }
 
 function renderCard(host: RowHost, iteration: string, row: TaskRow, actions: readonly string[]): unknown {

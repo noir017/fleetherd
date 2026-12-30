@@ -35,7 +35,7 @@ export interface Summary {
   readonly needs?: number;
   readonly reworkLimit?: number;
   readonly current?: { readonly task: string; readonly title: string; readonly agent?: string };
-  readonly landing?: { readonly pending: number; readonly branch: string; readonly reason?: string; readonly detail?: string };
+  readonly landing?: { readonly pending: number; readonly branch: string; readonly reason?: string; readonly detail?: Said };
   readonly mainTopicId?: string;
   readonly waitUntil?: number;
   readonly actions?: readonly string[];
@@ -65,7 +65,7 @@ export interface Delivery {
   readonly from?: string;
   readonly to?: string;
   readonly method?: string;
-  readonly fallback?: { readonly branch: string; readonly tip?: string; readonly reason?: string; readonly detail?: string; readonly landedTo?: string };
+  readonly fallback?: { readonly branch: string; readonly tip?: string; readonly reason?: string; readonly detail?: Said; readonly landedTo?: string };
   readonly at?: number;
 }
 
@@ -88,7 +88,7 @@ export interface TaskRow {
   readonly accepted?: boolean;
   readonly acceptance?: Acceptance;
   readonly delivery?: Delivery;
-  readonly landing?: { readonly state: string; readonly branch?: string; readonly reason?: string; readonly detail?: string };
+  readonly landing?: { readonly state: string; readonly branch?: string; readonly reason?: string; readonly detail?: Said };
   readonly staleInputs?: readonly { readonly task: string; readonly usedRev: number; readonly nowRev: number }[];
   readonly git?: { readonly head?: string; readonly commits?: number; readonly filesTotal?: number };
   readonly reply?: { readonly status: string; readonly chars?: number };

@@ -1,6 +1,6 @@
 import { failure, requestId } from './api.js';
 import { div, ic, type Ctx } from './dom.js';
-import { extend, say, type Said } from './i18n.js';
+import { extend, say, word, type Said } from './i18n.js';
 import { short } from './model.js';
 import { OPTIONS } from './options.js';
 
@@ -416,12 +416,12 @@ export function mount(ctx: Ctx, host: HTMLElement): { refresh(): Promise<void> }
     return ui.html`<section class="itp-preview">
       <h3>${t('c.will')}</h3>
       <dl>
-        ${row('c.repo', `${p.repo?.host && p.repo.host !== 'local' ? `${p.repo.host}:` : ''}${p.repo?.root ?? ''}`)}
-        ${row('c.from', ui.html`${p.repo?.targetBranch ?? ''} @ <code>${short(p.repo?.baseline)}</code>`)}
+        ${row(p.repo?.baseline ? 'c.repo' : 'c.dir', `${p.repo?.host && p.repo.host !== 'local' ? `${p.repo.host}:` : ''}${p.repo?.root ?? ''}`)}
+        ${p.repo?.baseline ? row('c.from', ui.html`${p.repo.targetBranch ?? ''} @ <code>${short(p.repo.baseline)}</code>`) : ui.nothing}
         ${p.tag ? row('c.tag', ui.html`<code>${p.tag}</code>`) : ui.nothing}
         ${p.worktrees ? row('c.trees', ui.html`<code>${p.worktrees}</code>`) : ui.nothing}
         ${row('c.agents', (g.agents ?? []).join(', '))}
-        ${g.purposes?.length ? row('c.purposes', g.purposes.join(', ')) : ui.nothing}
+        ${g.purposes?.length ? row('c.purposes', g.purposes.map((x) => word(t, 'role', x)).join(', ')) : ui.nothing}
         ${g.commands?.prepare?.length ? row('c.commands', ui.html`${g.commands.prepare.map((c) => ui.html`<code class="itp-cmd">${c}</code>`)}`) : ui.nothing}
         ${gitRights ? row('c.git', gitRights) : ui.nothing}
       </dl>

@@ -1,6 +1,6 @@
 import { failure, type Summary } from './api.js';
 import { div } from './dom.js';
-import { extend } from './i18n.js';
+import { extend, word } from './i18n.js';
 import type { TabEnv, TabPart } from './iteration.js';
 import { short } from './model.js';
 import { OPTIONS, type OptionKey } from './options.js';
@@ -141,7 +141,8 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
   let preview: SettingsPreview | undefined;
   let busy = false;
 
-  const editable = (): boolean => api.has('ui.iteration.settings.preview') && api.has('ui.iteration.settings.apply') && !!settings;
+  const offers = (action: string): boolean => !!summary?.actions?.includes(action);
+  const editable = (): boolean => offers('settings') && api.has('ui.iteration.settings.preview') && api.has('ui.iteration.settings.apply') && !!settings;
   const cands = (c?: readonly Candidate[]): string => (c?.length ? c.map((x) => [x.agent, x.model, x.effort].filter(Boolean).join(' · ')).join(', ') : t('s.none'));
 
   async function doPreview(p: Patch): Promise<void> {
@@ -215,9 +216,9 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
       ${g.state ? info(t('s.state'), t(`s.gs.${g.state}`)) : ui.nothing}
       ${g.roots?.length ? info(t('s.roots'), g.roots.join(', ')) : ui.nothing}
       ${g.agents?.length ? info(t('s.agents'), g.agents.join(', ')) : ui.nothing}
-      ${g.purposes?.length ? info(t('s.purposes'), g.purposes.join(', ')) : ui.nothing}
+      ${g.purposes?.length ? info(t('s.purposes'), g.purposes.map((p) => word(t, 'role', p)).join(', ')) : ui.nothing}
       ${g.commands?.prepare?.length ? info(t('s.commands'), ui.html`${g.commands.prepare.map((c) => ui.html`<code class="itp-cmd">${c}</code>`)}`) : ui.nothing}
-      ${g.state && g.state !== 'active' && editable() ? ui.html`<div class="itp-acts"><button type="button" class="fh-btn fh-btn--primary" ?disabled=${busy} @click=${() => void doPreview({})}>${t('s.regrant')}</button></div>` : ui.nothing}
+      ${g.state && g.state !== 'active' && offers('regrant') && editable() ? ui.html`<div class="itp-acts"><button type="button" class="fh-btn fh-btn--primary" ?disabled=${busy} @click=${() => void doPreview({})}>${t('s.regrant')}</button></div>` : ui.nothing}
     </section>`;
   }
 
