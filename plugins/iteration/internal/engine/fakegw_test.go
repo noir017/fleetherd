@@ -24,19 +24,19 @@ type fakeGateway struct {
 	t    *testing.T
 	root string
 
-	mu       sync.Mutex
-	ledger   map[string]any
-	topics   map[string]*fakeTopic
-	byKey    map[string]string
-	grants   map[string]sdk.ScopeGrant
-	opens    int
-	sends    int
-	live     int
-	maxLive  int
-	tags     int
-	execs    []string
-	sink     func(eventID string, turn sdk.TopicTurnRecord)
-	writes   []string
+	mu      sync.Mutex
+	ledger  map[string]any
+	topics  map[string]*fakeTopic
+	byKey   map[string]string
+	grants  map[string]sdk.ScopeGrant
+	opens   int
+	sends   int
+	live    int
+	maxLive int
+	tags    int
+	execs   []string
+	sink    func(eventID string, turn sdk.TopicTurnRecord)
+	writes  []string
 	// gitCrash, when it says so for a command, has that command run and then the connection reported lost.
 	gitCrash func(args []string) bool
 	agent    func(topic, cwd, prompt string) (string, error)
