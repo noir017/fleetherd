@@ -191,83 +191,59 @@ export function resolveDraftHost(
   draft: Pick<CreateDraft, 'roles'>,
   agents: readonly CreateMetaAgent[],
 ): ResolvedHostState {
-  const workers = draft.roles.worker;
-  if (workers.length === 0) {
-    return { kind: 'none', host: '' };
+  const { worker, reviewer, manager } = draft.roles;
+  const [first, ...others] = worker;
+  if (!first) return { kind: 'none', host: '' };
+  const host = resolveAgentHost(first.agentId, agents);
+  const hosts = new Set<string>();
+  const missing = new Set<string>();
+  if (host) hosts.add(host);
+  else missing.add(first.agentId);
+  for (const { agentId } of [...others, ...reviewer, ...manager]) {
+    const value = resolveAgentHost(agentId, agents);
+    if (value) hosts.add(value);
+    else missing.add(agentId);
   }
-  const hosts: string[] = [];
-  const missingAgents: string[] = [];
-  for (const cand of workers) {
-    const id = cand.agentId.trim();
-    if (!id) continue;
-    const h = resolveAgentHost(id, agents);
-    if (!h) {
-      if (!missingAgents.includes(id)) missingAgents.push(id);
-    } else if (!hosts.includes(h)) {
-      hosts.push(h);
-    }
-  }
-  if (hosts.length > 1) {
-    return { kind: 'conflict', host: hosts[0]!, hosts };
-  }
-  if (missingAgents.length > 0) {
-    return { kind: 'missing', host: hosts[0] ?? '', missingAgents };
-  }
-  if (hosts.length === 1) {
-    const host = hosts[0]!;
-    return { kind: 'resolved', host, isRemote: host !== 'local' };
-  }
-  return { kind: 'none', host: '' };
+  if (missing.size) return { kind: 'missing', host, missingAgents: [...missing] };
+  if (hosts.size > 1) return { kind: 'conflict', host, hosts: [...hosts] };
+  return { kind: 'resolved', host, isRemote: host !== 'local' };
 }
 
-export function findCrossHostRoleAgents(
-  targetHost: string,
-  roles: CreateDraft['roles'],
-  agents: readonly CreateMetaAgent[],
-): { readonly agentId: string; readonly host: string }[] {
-  const target = targetHost.trim();
-  if (!target) return [];
-  const out: { agentId: string; host: string }[] = [];
-  const seen = new Set<string>();
-  for (const list of [roles.worker, roles.reviewer, roles.manager]) {
-    for (const cand of list) {
-      const id = cand.agentId.trim();
-      if (!id || seen.has(id)) continue;
-      seen.add(id);
-      const h = resolveAgentHost(id, agents);
-      if (h && h !== target) {
-        out.push({ agentId: id, host: h });
-      }
+function describeHost(state: ResolvedHostState, t: PageContext['t']) {
+  switch (state.kind) {
+    case 'none':
+      return {
+        value: t('create.hostPending'), badge: null,
+        hint: t('create.hostAutoHint'), summary: t('create.summaryHostPending'),
+      };
+    case 'missing':
+      return {
+        value: t('create.hostUnknownValue'),
+        badge: { label: t('create.hostUnknownBadge'), tone: 'warn' as const },
+        hint: t('create.hostUnknownHint', { agents: state.missingAgents.join(', ') }),
+        summary: t('create.hostUnknownValue'),
+      };
+    case 'conflict': {
+      const hosts = state.hosts.join(', ');
+      return {
+        value: state.hosts.join(' / '),
+        badge: { label: t('create.hostConflictBadge'), tone: 'err' as const },
+        hint: t('create.hostConflictHint', { hosts }),
+        summary: t('create.summaryHostConflict', { hosts }),
+      };
+    }
+    case 'resolved': {
+      const label = t(state.isRemote ? 'create.hostRemoteBadge' : 'create.hostLocalBadge');
+      return {
+        value: state.host,
+        badge: { label, tone: state.isRemote ? 'accent' as const : 'neutral' as const },
+        hint: t('create.hostAutoHint'),
+        summary: `${state.host} (${label})`,
+      };
     }
   }
-  return out;
-}
-
-export function buildHostValidationIssues(
-  hostState: ResolvedHostState,
-  roles: CreateDraft['roles'],
-  agents: readonly CreateMetaAgent[],
-  metaLoaded: boolean,
-  backendIssues: readonly ValidationIssueItem[],
-  t: PageContext['t'],
-): ValidationIssueItem[] {
-  const hasBackendMismatch = backendIssues.some((iss) => iss.code === 'agent_host_mismatch');
-  const out: ValidationIssueItem[] = [];
-  if (hostState.kind === 'conflict' && !hasBackendMismatch) {
-    const msg = t('create.hostConflictIssue', { hosts: hostState.hosts.join(', ') });
-    out.push({ field: 'host', code: 'agent_host_mismatch', message: msg, messageZh: msg });
-  } else if (hostState.kind === 'missing' && metaLoaded) {
-    const msg = t('create.hostUnknownIssue', { agents: hostState.missingAgents.join(', ') });
-    out.push({ field: 'host', code: 'host_unknown', message: msg, messageZh: msg });
-  } else if (hostState.kind === 'resolved' && !hasBackendMismatch) {
-    const cross = findCrossHostRoleAgents(hostState.host, roles, agents);
-    if (cross.length > 0) {
-      const detail = cross.map((c) => `${c.agentId} (${c.host})`).join(', ');
-      const msg = t('create.crossRoleHostIssue', { agents: detail, host: hostState.host });
-      out.push({ field: 'roles', code: 'agent_host_mismatch', message: msg, messageZh: msg });
-    }
-  }
-  return out;
+  const _exhaustive: never = state;
+  return _exhaustive;
 }
 
 export function defaultDraft(): CreateDraft {
@@ -513,19 +489,6 @@ registerPage({
     const schedulePreviews: Record<number, SchedulePreviewItem | 'loading'> = {};
     let metaLoaded = false;
 
-    const syncDraftHost = (persistIfChanged = false): boolean => {
-      const resolved = resolveDraftHost(draft, meta.agents);
-      const changed = draft.host !== resolved.host;
-      draft.host = resolved.host;
-      if (persistIfChanged && changed) {
-        saveDraft(draft);
-        if (isDraftNonEmpty(draft)) {
-          void currentCtx.sdk.call('ui.create.draft.save', draft).catch(() => {});
-        }
-      }
-      return changed;
-    };
-
     const buildFullPayload = () => ({
       ...buildDraftPayload(draft, meta.agents),
       ...buildD2aPayloadFragment(extras),
@@ -560,6 +523,7 @@ registerPage({
     let previewTimer: ReturnType<typeof setTimeout> | null = null;
 
     const persistAndSchedulePreview = (immediate = false) => {
+      draft.host = resolveDraftHost(draft, meta.agents).host;
       saveDraft(draft);
       if (previewTimer) {
         clearTimeout(previewTimer);
@@ -586,6 +550,7 @@ registerPage({
     };
 
     const runPreview = async () => {
+      if (!metaLoaded) return;
       const seq = ++previewSeq;
       try {
         const res = (await currentCtx.sdk.call('ui.create.preview', buildFullPayload())) as CreatePreviewResponse;
@@ -620,9 +585,13 @@ registerPage({
             saveDraft(draft);
           }
         }
-        syncDraftHost(true);
+        const { host } = resolveDraftHost(draft, meta.agents);
         currentCtx.recordCursor(res.revision, res.latestSeq);
         renderView();
+        if (draft.host !== host && isDraftNonEmpty(draft)) {
+          persistAndSchedulePreview(true);
+          return;
+        }
       } catch {
         metaLoaded = true;
         // Fall back to default template list and manual agent input.
@@ -632,13 +601,11 @@ registerPage({
       }
     };
 
+    const mayStart = (state: ResolvedHostState) =>
+      !submitting && metaLoaded && preview?.valid && state.kind === 'resolved' && preview.summary.host === state.host;
+
     const handleStart = async () => {
-      if (submitting) return;
-      syncDraftHost();
-      const hostState = resolveDraftHost(draft, meta.agents);
-      if (hostState.kind !== 'resolved') return;
-      if ((preview?.summary.host?.trim() || '') !== hostState.host) return;
-      if (findCrossHostRoleAgents(hostState.host, draft.roles, meta.agents).length > 0) return;
+      if (!mayStart(resolveDraftHost(draft, meta.agents))) return;
       submitError = '';
       submitting = true;
       renderView();
@@ -700,7 +667,6 @@ registerPage({
                       const picked = sel.value;
                       if (!picked) return;
                       draft.roles[role] = addRoleCandidate(draft.roles[role], picked);
-                      syncDraftHost();
                       sel.value = '';
                       renderView();
                       persistAndSchedulePreview(true);
@@ -741,7 +707,6 @@ registerPage({
                         const v = manualAgentInput[role].trim();
                         if (!v) return;
                         draft.roles[role] = addRoleCandidate(draft.roles[role], v);
-                        syncDraftHost();
                         manualAgentInput[role] = '';
                         renderView();
                         persistAndSchedulePreview(true);
@@ -755,7 +720,6 @@ registerPage({
                       const v = manualAgentInput[role].trim();
                       if (!v) return;
                       draft.roles[role] = addRoleCandidate(draft.roles[role], v);
-                      syncDraftHost();
                       manualAgentInput[role] = '';
                       renderView();
                       persistAndSchedulePreview(true);
@@ -790,7 +754,6 @@ registerPage({
                             ?disabled=${idx === 0}
                             @click=${() => {
                               draft.roles[role] = moveRoleCandidate(draft.roles[role], idx, -1);
-                              syncDraftHost();
                               renderView();
                               persistAndSchedulePreview(true);
                             }}
@@ -805,7 +768,6 @@ registerPage({
                             ?disabled=${idx === selected.length - 1}
                             @click=${() => {
                               draft.roles[role] = moveRoleCandidate(draft.roles[role], idx, 1);
-                              syncDraftHost();
                               renderView();
                               persistAndSchedulePreview(true);
                             }}
@@ -819,7 +781,6 @@ registerPage({
                             title=${t('create.remove')}
                             @click=${() => {
                               draft.roles[role] = removeRoleCandidate(draft.roles[role], idx);
-                              syncDraftHost();
                               renderView();
                               persistAndSchedulePreview(true);
                             }}
@@ -846,50 +807,9 @@ registerPage({
       const summary = preview?.summary;
       const issues = preview?.issues ?? [];
       const hostState = resolveDraftHost(draft, meta.agents);
-      const clientHostIssues = buildHostValidationIssues(hostState, draft.roles, meta.agents, metaLoaded, issues, t);
-      const allIssues = [...issues, ...clientHostIssues];
-      const hostMatchesPreview =
-        hostState.kind === 'resolved' &&
-        (summary?.host?.trim() || '') === hostState.host;
-      const canStart =
-        Boolean(preview?.valid) &&
-        hostMatchesPreview &&
-        clientHostIssues.length === 0 &&
-        !submitting;
+      const canStart = mayStart(hostState);
 
-      const hostDisplayText =
-        hostState.kind === 'resolved'
-          ? hostState.host
-          : hostState.kind === 'conflict'
-            ? hostState.hosts.join(' / ')
-            : hostState.kind === 'missing'
-              ? t('create.hostUnknownValue')
-              : t('create.hostPending');
-      const hostBadge =
-        hostState.kind === 'resolved'
-          ? {
-              label: hostState.isRemote ? t('create.hostRemoteBadge') : t('create.hostLocalBadge'),
-              tone: hostState.isRemote ? ('accent' as const) : ('neutral' as const),
-            }
-          : hostState.kind === 'conflict'
-            ? { label: t('create.hostConflictBadge'), tone: 'err' as const }
-            : hostState.kind === 'missing'
-              ? { label: t('create.hostUnknownBadge'), tone: 'warn' as const }
-              : null;
-      const hostHintText =
-        hostState.kind === 'conflict'
-          ? t('create.hostConflictHint', { hosts: hostState.hosts.join(', ') })
-          : hostState.kind === 'missing'
-            ? t('create.hostUnknownHint', { agents: hostState.missingAgents.join(', ') })
-            : t('create.hostAutoHint');
-      const summaryHostText =
-        hostState.kind === 'resolved'
-          ? `${hostState.host} (${hostState.isRemote ? t('create.hostRemoteBadge') : t('create.hostLocalBadge')})`
-          : hostState.kind === 'conflict'
-            ? t('create.summaryHostConflict', { hosts: hostState.hosts.join(', ') })
-            : hostState.kind === 'missing'
-              ? t('create.hostUnknownValue')
-              : t('create.summaryHostPending');
+      const { value, badge, hint, summary: hostSummary } = describeHost(hostState, t);
 
       const formatLimit = (n: number) => (n > 0 ? n.toLocaleString() : t('create.summaryUnlimited'));
       const cmdLines: string[] = [];
@@ -1058,11 +978,11 @@ registerPage({
                     class=${`iter-host-display ${hostState.kind === 'conflict' || hostState.kind === 'missing' ? 'iter-host-display--warn' : ''}`}
                   >
                     <span class=${`iter-host-value ${hostState.kind === 'none' ? 'iter-host-value--muted' : ''}`}>
-                      ${hostDisplayText}
+                      ${value}
                     </span>
-                    ${hostBadge ? renderTag(hostBadge) : ''}
+                    ${badge ? renderTag(badge) : ''}
                   </div>
-                  <span class="iter-create-hint">${hostHintText}</span>
+                  <span class="iter-create-hint">${hint}</span>
                 </div>
 
                 <label class="iter-field">
@@ -1375,7 +1295,7 @@ registerPage({
 
                 <div class="iter-summary-item" data-testid="summary-host">
                   <span class="iter-summary-label">${t('create.summaryHost')}</span>
-                  <span class="iter-summary-val iter-summary-mono">${summaryHostText}</span>
+                  <span class="iter-summary-val iter-summary-mono">${hostSummary}</span>
                 </div>
 
                 <div class="iter-summary-item">
@@ -1451,11 +1371,15 @@ registerPage({
                 <div><strong>${t('create.reauthNoLabel')}</strong> ${t('create.reauthNoItems')}</div>
               </div>
 
-              ${allIssues.length > 0
+              ${metaLoaded && (hostState.kind === 'missing' ||
+                (hostState.kind === 'conflict' && !issues.some((issue) => issue.code === 'agent_host_mismatch')))
+                ? renderNotice({ tone: 'err', message: hint })
+                : ''}
+              ${issues.length > 0
                 ? html`
                     <ul class="iter-error-list" data-testid="validation-issues">
                       <li><strong>${t('create.validationBlocked')}</strong></li>
-                      ${allIssues.map((iss) => html`<li>${zh ? iss.messageZh : iss.message}</li>`)}
+                      ${issues.map((iss) => html`<li>${zh ? iss.messageZh : iss.message}</li>`)}
                     </ul>
                   `
                 : ''}
