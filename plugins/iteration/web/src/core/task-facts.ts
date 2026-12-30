@@ -29,7 +29,10 @@ const KNOWN_REASONS = new Set([
 
 /** Every task is in one place: what waits for the person goes first whatever else it is. */
 export function sectionOf(card: BoardTaskCard, withTodo: ReadonlySet<string>): Section {
-  if (card.column === 'waiting_human' || withTodo.has(card.id)) return 'needs';
+  if (withTodo.has(card.id)) return 'needs';
+  // A task waiting on the plan is settled by the plan's own to-do, which is listed once.
+  if (card.column === 'waiting_human' && card.status === 'pending_approval') return 'queue';
+  if (card.column === 'waiting_human') return 'needs';
   if (card.column === 'running' || card.column === 'verifying') return 'doing';
   if (card.column === 'done' || DONE.has(card.status)) return 'done';
   return 'queue';

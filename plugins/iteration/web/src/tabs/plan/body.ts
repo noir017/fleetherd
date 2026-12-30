@@ -1,5 +1,8 @@
 import type { UiBadgeTone } from 'fleetherd-webview-sdk';
 import type { TabContext, TabHandle } from '../../core/types.js';
+import '../../i18n/lazy/plan.js';
+import '../../i18n/lazy/dag.js';
+import '../../i18n/lazy/d2c.js';
 
 interface PlanDiffCounts {
   readonly added: number;

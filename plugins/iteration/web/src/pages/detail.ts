@@ -83,24 +83,31 @@ registerPage({
       const now = Date.now();
       ui.render(
         ui.html`<div class="iter-head-row">
-            ${it ? ui.renderStatusDot(statusDot(it.status)) : ui.nothing}
-            <h1 class="iter-title">${it?.title ?? iterationId}</h1>
-            ${it ? ui.renderTag({ label: t(statusKey(it.status)), tone: it.status === 'running' ? 'accent' : 'neutral' }) : ui.nothing}
-            ${it?.landingHold ? ui.renderTag({ label: heldTag(it.landingHold, t), tone: 'warn' }) : ui.nothing}
-            <span class="iter-grow"></span>
-            ${board?.mainTopicId
-              ? ui.html`<button type="button" class="fh-btn fh-btn--secondary" data-act="main-topic" @click=${() => cur.sdk.openTopic(board.mainTopicId!)}>
-                  ${iconNode(ui, 'chat')}${t('it.mainTopic')}</button>`
-              : ui.nothing}
-            ${it && life?.canResume
-              ? ui.html`<button type="button" class="fh-btn fh-btn--primary" data-act="resume" @click=${() => void resumeIteration(cur, it.id, reload)}>${t('it.resume')}</button>`
-              : it && (life?.canPauseScheduling || life?.canPauseImmediate)
-                ? ui.html`<button type="button" class="fh-btn fh-btn--secondary" data-act="pause" @click=${() => openPauseDialog(cur, it, reload)}>${t('it.pause')}</button>`
+            <div class="iter-head-name">
+              ${cur.openPage
+                ? ui.nothing
+                : ui.html`<button type="button" class="fh-btn fh-btn--ghost fh-btn--icon" data-act="back" aria-label=${t('it.back')} title=${t('it.back')}
+                    @click=${() => cur.navigate({ page: 'list' })}>${iconNode(ui, 'chevronLeft')}</button>`}
+              ${it ? ui.renderStatusDot(statusDot(it.status)) : ui.nothing}
+              <h1 class="iter-title">${it?.title ?? iterationId}</h1>
+              ${it ? ui.renderTag({ label: t(statusKey(it.status)), tone: it.status === 'running' ? 'accent' : 'neutral' }) : ui.nothing}
+              ${it?.landingHold ? ui.renderTag({ label: heldTag(it.landingHold, t), tone: 'warn' }) : ui.nothing}
+            </div>
+            <div class="iter-head-acts">
+              ${board?.mainTopicId
+                ? ui.html`<button type="button" class="fh-btn fh-btn--secondary" data-act="main-topic" @click=${() => cur.sdk.openTopic(board.mainTopicId!)}>
+                    ${iconNode(ui, 'chat')}${t('it.mainTopic')}</button>`
                 : ui.nothing}
-            ${board
-              ? ui.html`<button type="button" class="fh-btn fh-btn--ghost fh-btn--icon" aria-label=${t('it.more')} title=${t('it.more')}
-                  @click=${(e: MouseEvent) => openMenu(e.currentTarget as HTMLElement)}>${iconNode(ui, 'more')}</button>`
-              : ui.nothing}
+              ${it && life?.canResume
+                ? ui.html`<button type="button" class="fh-btn fh-btn--primary" data-act="resume" @click=${() => void resumeIteration(cur, it.id, reload)}>${t('it.resume')}</button>`
+                : it && (life?.canPauseScheduling || life?.canPauseImmediate)
+                  ? ui.html`<button type="button" class="fh-btn fh-btn--secondary" data-act="pause" @click=${() => openPauseDialog(cur, it, reload)}>${t('it.pause')}</button>`
+                  : ui.nothing}
+              ${board
+                ? ui.html`<button type="button" class="fh-btn fh-btn--ghost fh-btn--icon" aria-label=${t('it.more')} title=${t('it.more')}
+                    @click=${(e: MouseEvent) => openMenu(e.currentTarget as HTMLElement)}>${iconNode(ui, 'more')}</button>`
+                : ui.nothing}
+            </div>
           </div>
           ${it?.direction ? ui.html`<p class="iter-direction" title=${it.direction}>${it.direction}</p>` : ui.nothing}`,
         head,
@@ -113,7 +120,7 @@ registerPage({
                 actions: ui.html`<button type="button" class="fh-btn fh-btn--secondary" @click=${reload}>${t('it.retryLoad')}</button>`,
               })
             : ui.nothing}
-          ${(board?.limits ?? []).map((n) => {
+          ${(board?.limits ?? []).filter((n) => !(n.kind === 'waiting_for_grant' && store.get().todos.some((d) => d.kind === 'grant_reauth'))).map((n) => {
             const said = limitText(n, now, t);
             return said ? ui.renderNotice({ tone: said.tone, message: said.text }) : ui.nothing;
           })}

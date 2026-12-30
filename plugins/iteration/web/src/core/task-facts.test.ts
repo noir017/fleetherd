@@ -88,6 +88,7 @@ test('every task is listed once, and what waits for the person goes first', () =
   assert.equal(sectionOf(card({ status: 'accepted', column: 'done' }), new Set()), 'done');
   assert.equal(sectionOf(card({ status: 'queued', column: 'blocked', dependsOn: ['S02'] }), new Set()), 'queue');
   assert.equal(rowState(card({ dependsOn: ['S02'] }), zh).text, '等待 S02');
+  assert.equal(sectionOf(card({ status: 'pending_approval', column: 'waiting_human' }), new Set()), 'queue');
 });
 
 test('a task never run opens in place; one run without a conversation says so', () => {

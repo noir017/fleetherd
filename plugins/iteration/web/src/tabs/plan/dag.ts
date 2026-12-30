@@ -14,6 +14,7 @@ import {
 } from '../../core/d1d-dag-layout.js';
 import { listTabs } from '../../core/registry.js';
 import type { TabContext, TabHandle } from '../../core/types.js';
+import '../../i18n/lazy/dag.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 

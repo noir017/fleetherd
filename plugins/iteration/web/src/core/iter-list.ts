@@ -25,6 +25,7 @@ export function rowLine(it: IterationSummary, t: PageContext['t']): string {
   }
   switch (it.status) {
     case 'running':
+      if (it.waitingHumanCount > 0) return t('it.list.waiting', { n: it.waitingHumanCount });
       return it.queuedCount > 0 ? t('it.list.queued', { n: it.queuedCount }) : t('it.list.idle');
     case 'completed':
       return t('it.list.completed', { done: it.doneCount, total: it.totalCount });
