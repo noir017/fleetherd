@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -65,6 +64,9 @@ func (a *App) createMeta(ctx context.Context) (any, error) {
 type createInput struct {
 	CreateKey    string             `json:"createKey"`
 	Title        string             `json:"title"`
+	Workspace    string             `json:"workspace,omitempty"`
+	Manager      *store.Manager     `json:"manager,omitempty"`
+	Schedules    []store.Schedule   `json:"schedules,omitempty"`
 	Direction    string             `json:"direction,omitempty"`
 	Method       string             `json:"method,omitempty"`
 	Host         string             `json:"host,omitempty"`
@@ -145,7 +147,7 @@ type previewResult struct {
 	PreviewID   string             `json:"previewId,omitempty"`
 	IterationID string             `json:"iterationId"`
 	OK          bool               `json:"ok"`
-	Issues      []string           `json:"issues"`
+	Issues      []*store.Msg       `json:"issues"`
 	Repo        map[string]string  `json:"repo,omitempty"`
 	Tag         string             `json:"tag,omitempty"`
 	Worktrees   string             `json:"worktrees,omitempty"`
@@ -155,9 +157,9 @@ type previewResult struct {
 }
 
 type existingRef struct {
-	ID     string `json:"id"`
-	State  string `json:"state"`
-	Reason string `json:"reason,omitempty"`
+	ID     string     `json:"id"`
+	State  string     `json:"state"`
+	Reason *store.Msg `json:"reason,omitempty"`
 }
 
 func (a *App) createPreview(ctx context.Context, actor engine.Actor, raw json.RawMessage) (any, error) {
@@ -175,9 +177,9 @@ func (a *App) createPreview(ctx context.Context, actor engine.Actor, raw json.Ra
 
 // buildPreview checks the form and reads the target branch, and writes nothing anywhere: no git, no database row.
 func (a *App) buildPreview(ctx context.Context, eng *engine.Engine, actor engine.Actor, in createInput) (previewResult, *preview) {
-	res := previewResult{Issues: []string{}, Tasks: []engine.TaskInput{}}
+	res := previewResult{Issues: []*store.Msg{}, Tasks: []engine.TaskInput{}}
 	if strings.TrimSpace(in.CreateKey) == "" {
-		res.Issues = append(res.Issues, "the page sent no create key")
+		res.Issues = append(res.Issues, engine.Say("no_create_key"))
 		return res, nil
 	}
 	if it, err := eng.Store().IterationByCreateKey(ctx, in.CreateKey); err == nil {
@@ -192,25 +194,28 @@ func (a *App) buildPreview(ctx context.Context, eng *engine.Engine, actor engine
 	if len(tasks) == 0 {
 		tasks = engine.ParseTasks(in.TasksText)
 	}
-	if err := engine.CheckTasks(tasks, nil); err != nil {
-		res.Issues = append(res.Issues, err.Error())
+	if len(tasks) > 0 || cfg.Manager == nil {
+		if err := engine.CheckTasks(tasks, nil); err != nil {
+			res.Issues = append(res.Issues, engine.Said(err))
+		}
 	}
 	res.Tasks = tasks
 	if cfg.Root == "" || len(issues) > 0 {
 		return res, nil
 	}
-	baseline, root, err := a.readTarget(ctx, cfg)
-	if err != nil {
-		res.Issues = append(res.Issues, err.Error())
+	baseline, root, issue := a.readPlace(ctx, cfg)
+	if issue != nil {
+		res.Issues = append(res.Issues, issue)
 		return res, nil
 	}
 	cfg.Root, cfg.CreatedBy = root, actor.ID
-	res.Repo = map[string]string{"host": cfg.Host, "root": cfg.Root, "targetBranch": cfg.TargetBranch, "baseline": baseline}
-	res.Tag = engine.TagName(res.IterationID)
-	res.Worktrees = ".worktrees/iter-" + res.IterationID + "-<task>"
-	grant := engine.GrantRequest(res.IterationID, cfg, baseline)
-	res.Grant = map[string]any{"host": grant.Host, "roots": grant.Roots, "agents": grant.Agents, "purposes": grant.Purposes,
-		"commands": grant.Commands, "git": grant.Git}
+	res.Repo = map[string]string{"host": cfg.Host, "root": cfg.Root}
+	if cfg.Workspace == engine.WorkspaceWorktree {
+		res.Repo["targetBranch"], res.Repo["baseline"] = cfg.TargetBranch, baseline
+		res.Tag = engine.TagName(res.IterationID)
+		res.Worktrees = ".worktrees/iter-" + res.IterationID + "-<task>"
+	}
+	res.Grant = grantView(engine.GrantRequest(res.IterationID, cfg, baseline))
 	if len(res.Issues) > 0 {
 		return res, nil
 	}
@@ -219,6 +224,14 @@ func (a *App) buildPreview(ctx context.Context, eng *engine.Engine, actor engine
 	a.previews.put(pv)
 	res.PreviewID, res.OK = pv.ID, true
 	return res, &pv
+}
+
+func grantView(g sdk.RequestScopeGrantParams) map[string]any {
+	out := map[string]any{"host": g.Host, "roots": g.Roots, "agents": g.Agents, "purposes": g.Purposes, "commands": g.Commands}
+	if g.Git != nil {
+		out["git"] = g.Git
+	}
+	return out
 }
 
 func oneOf(v string, allowed ...string) bool {
@@ -231,9 +244,9 @@ func oneOf(v string, allowed ...string) bool {
 }
 
 // config reads the form into settings and lists what keeps it from starting.
-func (a *App) config(ctx context.Context, in createInput) (store.Config, []string) {
+func (a *App) config(ctx context.Context, in createInput) (store.Config, []*store.Msg) {
 	c := store.Config{Title: strings.TrimSpace(in.Title), Direction: strings.TrimSpace(in.Direction), Method: strings.TrimSpace(in.Method),
-		Workspace: engine.WorkspaceWorktree, Host: strings.TrimSpace(in.Host), Root: strings.TrimSpace(in.Root),
+		Workspace: strings.TrimSpace(in.Workspace), Host: strings.TrimSpace(in.Host), Root: strings.TrimSpace(in.Root),
 		TargetBranch: strings.TrimSpace(in.TargetBranch), Concurrency: in.Concurrency, Verification: in.Verification,
 		Acceptance: in.Acceptance, PlanReview: in.PlanReview, Collab: in.Collab, Stop: "list", ReworkLimit: 3}
 	if c.Host == "" {
@@ -242,71 +255,117 @@ func (a *App) config(ctx context.Context, in createInput) (store.Config, []strin
 	if in.ReworkLimit != nil {
 		c.ReworkLimit = *in.ReworkLimit
 	}
-	for k, v := range map[*string]string{&c.Verification: "all", &c.Acceptance: "pick", &c.PlanReview: "first", &c.Collab: engine.CollabAssist} {
+	for k, v := range map[*string]string{&c.Workspace: engine.WorkspaceWorktree, &c.Verification: "all", &c.Acceptance: "pick", &c.PlanReview: "first",
+		&c.Collab: engine.CollabAssist} {
 		if *k == "" {
 			*k = v
 		}
 	}
-	var issues []string
-	switch {
-	case c.Title == "":
-		issues = append(issues, "give the iteration a title")
-	case len([]rune(c.Title)) > 200:
-		issues = append(issues, "the title is longer than 200 characters")
-	}
-	if c.Root == "" || !strings.HasPrefix(c.Root, "/") {
-		issues = append(issues, "say where the repository is, as an absolute path")
-	}
-	if !gitops.ValidBranch(c.TargetBranch) {
-		issues = append(issues, fmt.Sprintf("%q is not a branch name this plugin takes", c.TargetBranch))
-	}
-	if c.Concurrency < 1 || c.Concurrency > 16 {
-		issues = append(issues, "run 1 to 16 tasks at a time")
-	}
-	if !oneOf(c.Verification, "all", "pick", "none") {
-		issues = append(issues, "review is all, pick or none")
-	}
-	if !oneOf(c.Acceptance, "auto", "pick", "all") {
-		issues = append(issues, "taking work in is auto, pick or all")
-	}
-	if c.ReworkLimit < 0 || c.ReworkLimit > 100 {
-		issues = append(issues, "the rework limit is 0 to 100")
-	}
-	if !oneOf(c.PlanReview, "auto", "first", "each") {
-		issues = append(issues, "plan review is auto, first or each")
-	}
-	if !oneOf(c.Collab, engine.CollabOff, engine.CollabObserve, engine.CollabAssist, engine.CollabManage) {
-		issues = append(issues, "collaboration is off, observe, assist or manage")
-	}
+	issues := formIssues(&c)
+	issues = append(issues, scheduleIssues(&c, in.Schedules)...)
 	if len(in.Workers) == 0 {
-		return c, append(issues, "choose who does the work")
+		return c, append(issues, engine.Say("need_workers"))
 	}
 	known, err := a.agents(ctx)
 	if err != nil {
-		return c, append(issues, "the gateway did not list its agents: "+err.Error())
+		return c, append(issues, engine.Say("agents_unlisted", "error", err.Error()))
 	}
-	var bad []string
+	var bad []*store.Msg
 	c.Workers, bad = candidates(known, c.Host, in.Workers)
 	issues = append(issues, bad...)
 	c.Reviewers, bad = candidates(known, c.Host, in.Reviewers)
-	return c, append(issues, bad...)
+	issues = append(issues, bad...)
+	if m := in.Manager; m != nil && strings.TrimSpace(m.Agent) != "" {
+		if m.WakeEveryMinutes < 0 {
+			issues = append(issues, engine.Say("bad_wake_every"))
+		}
+		var got []store.Candidate
+		got, bad = candidates(known, c.Host, []store.Candidate{m.Candidate})
+		issues = append(issues, bad...)
+		if len(got) == 1 {
+			c.Manager = &store.Manager{Candidate: got[0], Instructions: strings.TrimSpace(m.Instructions), WakeEveryMinutes: m.WakeEveryMinutes}
+		}
+	}
+	return c, issues
+}
+
+// formIssues checks the plain fields of the form, and fixes what the way of working decides.
+func formIssues(c *store.Config) []*store.Msg {
+	var issues []*store.Msg
+	add := func(code string, kv ...any) { issues = append(issues, engine.Say(code, kv...)) }
+	switch {
+	case c.Title == "":
+		add("need_title")
+	case len([]rune(c.Title)) > 200:
+		add("title_long", "max", 200)
+	}
+	if c.Root == "" || !strings.HasPrefix(c.Root, "/") {
+		add("need_root")
+	}
+	switch c.Workspace {
+	case engine.WorkspaceDir:
+		c.TargetBranch, c.Concurrency = "", 1
+	case engine.WorkspaceWorktree:
+		if !gitops.ValidBranch(c.TargetBranch) {
+			add("bad_branch", "branch", c.TargetBranch)
+		}
+		if c.Concurrency < 1 || c.Concurrency > 16 {
+			add("bad_concurrency", "min", 1, "max", 16)
+		}
+	default:
+		add("bad_workspace")
+	}
+	for _, ch := range []struct {
+		field, v string
+		allowed  []string
+	}{
+		{"verification", c.Verification, []string{"all", "pick", "none"}},
+		{"acceptance", c.Acceptance, []string{"auto", "pick", "all"}},
+		{"planReview", c.PlanReview, []string{"auto", "first", "each"}},
+		{"collab", c.Collab, []string{engine.CollabOff, engine.CollabObserve, engine.CollabAssist, engine.CollabManage}},
+	} {
+		if !oneOf(ch.v, ch.allowed...) {
+			add("bad_choice", "field", ch.field, "allowed", strings.Join(ch.allowed, ", "))
+		}
+	}
+	if c.ReworkLimit < 0 || c.ReworkLimit > 100 {
+		add("bad_rework_limit", "min", 0, "max", 100)
+	}
+	return issues
+}
+
+// scheduleIssues keeps the schedules that have five cron fields and a task; the gateway checks the cron itself when
+// it is registered.
+func scheduleIssues(c *store.Config, list []store.Schedule) []*store.Msg {
+	var issues []*store.Msg
+	for i, s := range list {
+		s.Cron, s.Text = strings.TrimSpace(s.Cron), strings.TrimSpace(s.Text)
+		if len(strings.Fields(s.Cron)) != 5 {
+			issues = append(issues, engine.Say("bad_cron", "n", i+1, "cron", s.Cron))
+		}
+		if s.Text == "" {
+			issues = append(issues, engine.Say("need_schedule_text", "n", i+1))
+		}
+		c.Schedules = append(c.Schedules, s)
+	}
+	return issues
 }
 
 // candidates keeps the agents that are there and work where the repository is, and says what is wrong with the rest.
-func candidates(known []agentOption, host string, list []store.Candidate) ([]store.Candidate, []string) {
+func candidates(known []agentOption, host string, list []store.Candidate) ([]store.Candidate, []*store.Msg) {
 	hosts := map[string]string{}
 	for _, k := range known {
 		hosts[k.AgentID] = k.Host
 	}
 	var out []store.Candidate
-	var issues []string
+	var issues []*store.Msg
 	for _, w := range list {
 		h, ok := hosts[w.Agent]
 		switch {
 		case !ok:
-			issues = append(issues, fmt.Sprintf("there is no agent %q", w.Agent))
+			issues = append(issues, engine.Say("no_agent", "agent", w.Agent))
 		case h != host:
-			issues = append(issues, fmt.Sprintf("agent %q works on %s, not on %s where the repository is", w.Agent, h, host))
+			issues = append(issues, engine.Say("agent_elsewhere", "agent", w.Agent, "host", h, "want", host))
 		default:
 			w.Host = h
 			out = append(out, w)
@@ -315,26 +374,30 @@ func candidates(known []agentOption, host string, list []store.Candidate) ([]sto
 	return out, issues
 }
 
-// readTarget opens the repository without a grant and reads where the target branch is.
-func (a *App) readTarget(ctx context.Context, c store.Config) (oid, root string, err error) {
+// readPlace opens where the work is to be done, without a grant: a folder is only resolved; of a repository it reads
+// where the target branch is.
+func (a *App) readPlace(ctx context.Context, c store.Config) (oid, root string, issue *store.Msg) {
 	h, err := gitops.Repo{WS: a.p, Host: c.Host, Root: c.Root}.Open(ctx)
 	if err != nil {
-		return "", "", fmt.Errorf("cannot open %s on %s: %w", c.Root, c.Host, err)
+		return "", "", engine.Say("cannot_open", "root", c.Root, "host", c.Host, "error", err.Error())
 	}
 	defer h.Close()
+	if c.Workspace == engine.WorkspaceDir {
+		return "", h.Root(), nil
+	}
 	top, err := h.TopLevel(ctx)
 	if err != nil {
-		return "", "", fmt.Errorf("%s is not a git repository: %w", c.Root, err)
+		return "", "", engine.Say("not_git", "root", c.Root, "error", err.Error())
 	}
 	if top != h.Root() {
-		return "", "", fmt.Errorf("%s is inside the repository %s; choose its root", c.Root, top)
+		return "", "", engine.Say("not_repo_root", "root", c.Root, "top", top)
 	}
 	oid, err = h.ResolveBranch(ctx, c.TargetBranch)
 	if err != nil {
 		if f, ok := gitops.IsFailed(err); ok && f.Code == 1 {
-			return "", "", fmt.Errorf("the repository has no branch %s with a commit on it; choose another", c.TargetBranch)
+			return "", "", engine.Say("no_branch", "branch", c.TargetBranch)
 		}
-		return "", "", err
+		return "", "", engine.Say("cannot_open", "root", c.Root, "host", c.Host, "error", err.Error())
 	}
 	return oid, h.Root(), nil
 }
@@ -347,7 +410,7 @@ type startInput struct {
 type startResult struct {
 	IterationID string         `json:"iterationId,omitempty"`
 	State       string         `json:"state,omitempty"`
-	Reason      string         `json:"reason,omitempty"`
+	Reason      *store.Msg     `json:"reason,omitempty"`
 	Changed     bool           `json:"changed,omitempty"`
 	Preview     *previewResult `json:"preview,omitempty"`
 }
@@ -376,15 +439,15 @@ func (a *App) createStart(ctx context.Context, actor engine.Actor, req sdk.ViewC
 	} else {
 		pv, ok := a.previews.get(in.PreviewID)
 		if !ok || pv.Plan.CreateKey != in.CreateKey || pv.Operator != actor.ID {
-			return nil, sdk.NewRPCError(sdk.ErrCodeInvalidParams, "this preview is gone; preview again", nil)
+			return nil, a.rpcError(&engine.Refusal{Kind: engine.RefusedInvalid, Msg: "this preview is gone; preview again", Said: engine.Say("preview_gone")})
 		}
-		now, _, err := a.readTarget(ctx, pv.Plan.Config)
-		if err != nil {
-			return startResult{Reason: err.Error()}, nil
+		now, _, issue := a.readPlace(ctx, pv.Plan.Config)
+		if issue != nil {
+			return startResult{Reason: issue}, nil
 		}
 		if now != pv.Plan.Baseline {
-			res := previewResult{IterationID: pv.Plan.ID, Issues: []string{fmt.Sprintf("%s moved from %s to %s since the preview; look again before starting",
-				pv.Plan.Config.TargetBranch, short(pv.Plan.Baseline), short(now))}}
+			res := previewResult{IterationID: pv.Plan.ID, Issues: []*store.Msg{engine.Say("target_moved", "branch", pv.Plan.Config.TargetBranch,
+				"from", short(pv.Plan.Baseline), "to", short(now))}}
 			return startResult{Changed: true, Preview: &res}, nil
 		}
 		plan = pv.Plan
@@ -395,7 +458,9 @@ func (a *App) createStart(ctx context.Context, actor engine.Actor, req sdk.ViewC
 		if out.IterationID == "" {
 			return nil, a.rpcError(err)
 		}
-		out.Reason = firstNonEmpty(out.Reason, err.Error())
+		if !out.Reason.Set() {
+			out.Reason = engine.Said(err)
+		}
 	}
 	return out, nil
 }

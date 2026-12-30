@@ -65,10 +65,11 @@ var opRank = map[Op]int{OpView: 1, OpAddTasks: 2, OpVerify: 2, OpInspect: 2, OpR
 
 var personal = map[Op]bool{OpAccept: true, OpReject: true, OpApprove: true, OpVerification: true}
 
-// Refusal is an answer for the caller, in words they can act on.
+// Refusal is an answer for the caller: Msg in words an agent can act on, Said as a code for the page.
 type Refusal struct {
 	Kind string
 	Msg  string
+	Said *store.Msg
 }
 
 const (
@@ -80,8 +81,39 @@ const (
 
 func (r *Refusal) Error() string { return r.Msg }
 
-func refuse(kind, format string, args ...any) error {
-	return &Refusal{Kind: kind, Msg: fmt.Sprintf(format, args...)}
+func refuse(kind string, said *store.Msg, format string, args ...any) error {
+	return &Refusal{Kind: kind, Msg: fmt.Sprintf(format, args...), Said: said}
+}
+
+// say is something said to a person: a code, and its values as name, value pairs.
+func say(code string, kv ...any) *store.Msg {
+	m := &store.Msg{Code: code}
+	for i := 0; i+1 < len(kv); i += 2 {
+		if m.Params == nil {
+			m.Params = map[string]any{}
+		}
+		m.Params[fmt.Sprint(kv[i])] = kv[i+1]
+	}
+	return m
+}
+
+// Say is say for the plugin's front door.
+func Say(code string, kv ...any) *store.Msg { return say(code, kv...) }
+
+func sameMsg(a, b *store.Msg) bool {
+	return string(mustJSON(a)) == string(mustJSON(b)) || (!a.Set() && !b.Set())
+}
+
+// unsaid clears a reason or a wait detail.
+func unsaid() *store.Msg { return &store.Msg{} }
+
+// Said is what a refusal says to a person, or a plain error said as it is.
+func Said(err error) *store.Msg {
+	var r *Refusal
+	if errors.As(err, &r) && r.Said != nil {
+		return r.Said
+	}
+	return say("error", "error", errText(err))
 }
 
 // authorize is the one place that says who may do what: a person anything, an agent what is not the person's own
@@ -92,12 +124,12 @@ func authorize(a Actor, it store.Iteration, op Op) error {
 		return nil
 	case ActorAgent:
 		if personal[op] || op == OpRetry {
-			return refuse(RefusedDenied, "only the person decides that, on the iteration's page")
+			return refuse(RefusedDenied, say("denied_person"), "only the person decides that, on the iteration's page")
 		}
 		return nil
 	case ActorPlugin:
 		if personal[op] {
-			return refuse(RefusedDenied, "access denied or resource unavailable")
+			return refuse(RefusedDenied, say("denied"), "access denied or resource unavailable")
 		}
 		level := it.Config.Collab
 		if level == "" {
@@ -106,18 +138,18 @@ func authorize(a Actor, it store.Iteration, op Op) error {
 		if need, ok := opRank[op]; ok && collabRank[level] >= need {
 			return nil
 		}
-		return refuse(RefusedDenied, "access denied or resource unavailable")
+		return refuse(RefusedDenied, say("denied"), "access denied or resource unavailable")
 	}
-	return refuse(RefusedDenied, "unknown caller")
+	return refuse(RefusedDenied, say("denied"), "unknown caller")
 }
 
 func (e *Engine) iteration(ctx context.Context, a Actor, iid string, op Op) (store.Iteration, error) {
 	it, err := e.st.Iteration(ctx, iid)
 	if errors.Is(err, store.ErrNotFound) {
 		if a.Kind == ActorPlugin {
-			return it, refuse(RefusedDenied, "access denied or resource unavailable")
+			return it, refuse(RefusedDenied, say("denied"), "access denied or resource unavailable")
 		}
-		return it, refuse(RefusedNotFound, "there is no iteration %q", iid)
+		return it, refuse(RefusedNotFound, say("no_iteration", "iteration", iid), "there is no iteration %q", iid)
 	}
 	if err != nil {
 		return it, err
@@ -215,10 +247,10 @@ const (
 // an existing task or an earlier one of the batch.
 func CheckTasks(list []TaskInput, existing []store.Task) error {
 	if len(list) == 0 {
-		return refuse(RefusedInvalid, "no tasks given")
+		return refuse(RefusedInvalid, say("no_tasks"), "no tasks given")
 	}
 	if len(list) > maxBatch {
-		return refuse(RefusedInvalid, "at most %d tasks at once", maxBatch)
+		return refuse(RefusedInvalid, say("too_many_tasks", "max", maxBatch), "at most %d tasks at once", maxBatch)
 	}
 	known := map[string]bool{}
 	for _, t := range existing {
@@ -228,22 +260,22 @@ func CheckTasks(list []TaskInput, existing []store.Task) error {
 		n := i + 1
 		switch {
 		case strings.TrimSpace(t.Title) == "":
-			return refuse(RefusedInvalid, "task %d has no title", n)
+			return refuse(RefusedInvalid, say("task_no_title", "n", n), "task %d has no title", n)
 		case len([]rune(t.Title)) > maxTitle:
-			return refuse(RefusedInvalid, "task %d: the title is longer than %d characters", n, maxTitle)
+			return refuse(RefusedInvalid, say("task_title_long", "n", n, "max", maxTitle), "task %d: the title is longer than %d characters", n, maxTitle)
 		case len(t.Body)+len(t.Criteria) > maxText:
-			return refuse(RefusedInvalid, "task %d is longer than %d bytes", n, maxText)
+			return refuse(RefusedInvalid, say("task_long", "n", n, "max", maxText), "task %d is longer than %d bytes", n, maxText)
 		case t.Verify != "" && t.Verify != "require" && t.Verify != "waive":
-			return refuse(RefusedInvalid, "task %d: verify is require, waive, or left out", n)
+			return refuse(RefusedInvalid, say("task_bad_verify", "n", n), "task %d: verify is require, waive, or left out", n)
 		}
 		for _, need := range t.Needs {
 			if !known[need] {
-				return refuse(RefusedInvalid, "task %d needs %q, which is neither a task of this iteration nor an earlier one in this batch", n, need)
+				return refuse(RefusedInvalid, say("task_bad_need", "n", n, "need", need), "task %d needs %q, which is neither a task of this iteration nor an earlier one in this batch", n, need)
 			}
 		}
 		if t.Ref != "" {
 			if known[t.Ref] {
-				return refuse(RefusedInvalid, "task %d: ref %q is used twice or names an existing task", n, t.Ref)
+				return refuse(RefusedInvalid, say("task_bad_ref", "n", n, "ref", t.Ref), "task %d: ref %q is used twice or names an existing task", n, t.Ref)
 			}
 			known[t.Ref] = true
 		}
@@ -286,14 +318,14 @@ func (e *Engine) AddTasks(ctx context.Context, a Actor, in AddInput) (AddResult,
 		in.Iteration = b.IID
 	}
 	if in.Iteration == "" {
-		return AddResult{}, refuse(RefusedInvalid, "say which iteration")
+		return AddResult{}, refuse(RefusedInvalid, say("need_iteration"), "say which iteration")
 	}
 	it, err := e.iteration(ctx, a, in.Iteration, OpAddTasks)
 	if err != nil {
 		return AddResult{}, err
 	}
 	if it.State == store.StateTerminated {
-		return AddResult{}, refuse(RefusedInvalid, "iteration %s was ended; nothing is added to it", it.ID)
+		return AddResult{}, refuse(RefusedInvalid, say("terminated", "iteration", it.ID), "iteration %s was ended; nothing is added to it", it.ID)
 	}
 	list := in.Tasks
 	if len(list) == 0 && strings.TrimSpace(in.Text) != "" {
@@ -409,13 +441,13 @@ func (e *Engine) Verify(ctx context.Context, a Actor, in VerifyInput) (VerifyRes
 	}
 	switch {
 	case in.Iteration == "" || in.Task == "":
-		return VerifyResult{}, refuse(RefusedInvalid, "say which iteration and task")
+		return VerifyResult{}, refuse(RefusedInvalid, say("need_task"), "say which iteration and task")
 	case in.Decision != verdictPass && in.Decision != verdictReject:
-		return VerifyResult{}, refuse(RefusedInvalid, "decision is pass or reject")
+		return VerifyResult{}, refuse(RefusedInvalid, say("bad_decision"), "decision is pass or reject")
 	case strings.TrimSpace(in.Basis) == "":
-		return VerifyResult{}, refuse(RefusedInvalid, "a verdict needs its basis: what was checked and what it showed, or what is wrong")
+		return VerifyResult{}, refuse(RefusedInvalid, say("need_basis"), "a verdict needs its basis: what was checked and what it showed, or what is wrong")
 	case len(in.Basis) > maxText:
-		return VerifyResult{}, refuse(RefusedInvalid, "the basis is longer than %d bytes", maxText)
+		return VerifyResult{}, refuse(RefusedInvalid, say("too_long", "max", maxText, "field", "basis"), "the basis is longer than %d bytes", maxText)
 	}
 	it, err := e.iteration(ctx, a, in.Iteration, OpVerify)
 	if err != nil {
@@ -425,7 +457,7 @@ func (e *Engine) Verify(ctx context.Context, a Actor, in VerifyInput) (VerifyRes
 	err = e.st.Tx(ctx, func(tx *store.Tx) error {
 		task, err := tx.Task(ctx, it.ID, in.Task)
 		if errors.Is(err, store.ErrNotFound) {
-			return refuse(RefusedNotFound, "iteration %s has no task %q", it.ID, in.Task)
+			return refuse(RefusedNotFound, say("no_task", "iteration", it.ID, "task", in.Task), "iteration %s has no task %q", it.ID, in.Task)
 		}
 		if err != nil {
 			return err
@@ -436,13 +468,13 @@ func (e *Engine) Verify(ctx context.Context, a Actor, in VerifyInput) (VerifyRes
 		}
 		switch {
 		case task.OutputRev == 0:
-			return refuse(RefusedInvalid, "task %s has no output to verify yet; it is collected when its executor's turn ends", task.ID)
+			return refuse(RefusedInvalid, say("no_output", "task", task.ID), "task %s has no output to verify yet; it is collected when its executor's turn ends", task.ID)
 		case rev == 0:
-			return refuse(RefusedInvalid, "say which version you verified; the current one is %d", task.OutputRev)
+			return refuse(RefusedInvalid, say("need_version", "current", task.OutputRev, "task", task.ID), "say which version you verified; the current one is %d", task.OutputRev)
 		case rev > task.OutputRev || rev < 0:
-			return refuse(RefusedInvalid, "task %s has no version %d; the current one is %d", task.ID, rev, task.OutputRev)
+			return refuse(RefusedInvalid, say("no_version", "task", task.ID, "rev", rev, "current", task.OutputRev), "task %s has no version %d; the current one is %d", task.ID, rev, task.OutputRev)
 		case rev != task.OutputRev:
-			return refuse(RefusedStale, "version %d of task %s was replaced by version %d; verify that one", rev, task.ID, task.OutputRev)
+			return refuse(RefusedStale, say("stale_version", "rev", rev, "task", task.ID, "current", task.OutputRev), "version %d of task %s was replaced by version %d; verify that one", rev, task.ID, task.OutputRev)
 		}
 		out, err := tx.Output(ctx, it.ID, task.ID, rev)
 		if err != nil {
@@ -502,8 +534,7 @@ func sendBack(ctx context.Context, tx *store.Tx, it store.Iteration, t store.Tas
 	reworks := t.Reworks
 	detail := map[string]any{"rev": rev, "by": by, "text": text, "counts": counts}
 	if counts && reworks >= it.Config.ReworkLimit {
-		why := fmt.Sprintf("sent back %d time(s) already, the limit set for this iteration", reworks)
-		if err := tx.UpdateTask(ctx, it.ID, t.ID, store.TaskUpdate{Phase: store.PhaseWork, Wait: str(WaitReworkLimit), Detail: &why}); err != nil {
+		if err := tx.UpdateTask(ctx, it.ID, t.ID, store.TaskUpdate{Phase: store.PhaseWork, Wait: str(WaitReworkLimit), Detail: say(WaitReworkLimit, "reworks", reworks)}); err != nil {
 			return err
 		}
 		_, err := tx.Record(ctx, store.HistoryEntry{IID: it.ID, Task: t.ID, EventKey: fmt.Sprintf("limit:%s:%s:%d", it.ID, t.ID, rev), Actor: "plugin",
@@ -527,5 +558,5 @@ func reopen(ctx context.Context, tx *store.Tx, iid string) error {
 	if err != nil || cur.State != store.StateCompleted {
 		return err
 	}
-	return tx.UpdateIteration(ctx, iid, store.IterationUpdate{State: store.StateRunning, Reason: str("")})
+	return tx.UpdateIteration(ctx, iid, store.IterationUpdate{State: store.StateRunning, Reason: unsaid()})
 }

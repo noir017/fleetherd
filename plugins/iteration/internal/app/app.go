@@ -182,7 +182,14 @@ func (a *App) rpcError(err error) error {
 	}
 	var r *engine.Refusal
 	if errors.As(err, &r) {
-		data, _ := json.Marshal(map[string]string{"reason": r.Kind})
+		d := map[string]any{"reason": r.Kind}
+		if r.Said != nil {
+			d["code"] = r.Said.Code
+			if len(r.Said.Params) > 0 {
+				d["params"] = r.Said.Params
+			}
+		}
+		data, _ := json.Marshal(d)
 		if r.Kind == engine.RefusedDenied {
 			return sdk.NewRPCError(sdk.ErrCodePermissionDenied, r.Msg, data)
 		}

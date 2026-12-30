@@ -19,10 +19,10 @@ type Counts struct {
 
 // LandingSummary is what waits on the iteration's fallback branch.
 type LandingSummary struct {
-	Pending int    `json:"pending"`
-	Branch  string `json:"branch"`
-	Reason  string `json:"reason,omitempty"`
-	Detail  string `json:"detail,omitempty"`
+	Pending int        `json:"pending"`
+	Branch  string     `json:"branch"`
+	Reason  string     `json:"reason,omitempty"`
+	Detail  *store.Msg `json:"detail,omitempty"`
 }
 
 type Current struct {
@@ -35,7 +35,7 @@ type IterationSummary struct {
 	ID           string          `json:"id"`
 	Title        string          `json:"title"`
 	State        string          `json:"state"`
-	Reason       string          `json:"reason,omitempty"`
+	Reason       *store.Msg      `json:"reason,omitempty"`
 	Host         string          `json:"host"`
 	Root         string          `json:"root"`
 	TargetBranch string          `json:"targetBranch,omitempty"`
@@ -56,10 +56,10 @@ type IterationSummary struct {
 
 // Landing is a task's output taken in and kept on the fallback branch, not on the target yet.
 type Landing struct {
-	State  string `json:"state"`
-	Branch string `json:"branch"`
-	Reason string `json:"reason,omitempty"`
-	Detail string `json:"detail,omitempty"`
+	State  string     `json:"state"`
+	Branch string     `json:"branch"`
+	Reason string     `json:"reason,omitempty"`
+	Detail *store.Msg `json:"detail,omitempty"`
 }
 
 type GitSummary struct {
@@ -87,7 +87,7 @@ type TaskRow struct {
 	Title         string            `json:"title"`
 	Phase         string            `json:"phase"`
 	WaitReason    string            `json:"waitReason,omitempty"`
-	WaitDetail    string            `json:"waitDetail,omitempty"`
+	WaitDetail    *store.Msg        `json:"waitDetail,omitempty"`
 	Approved      bool              `json:"approved"`
 	Needs         []string          `json:"needs,omitempty"`
 	Revision      int               `json:"revision"`
@@ -362,14 +362,14 @@ func (f *facts) landing() *LandingSummary {
 
 // Decision is one thing an iteration waits for someone to decide or do.
 type Decision struct {
-	ID             string   `json:"id"`
-	Iteration      string   `json:"iteration"`
-	IterationTitle string   `json:"iterationTitle"`
-	Kind           string   `json:"kind"`
-	Since          int64    `json:"since"`
-	Detail         string   `json:"detail,omitempty"`
-	Row            *TaskRow `json:"row,omitempty"`
-	Actions        []string `json:"actions"`
+	ID             string     `json:"id"`
+	Iteration      string     `json:"iteration"`
+	IterationTitle string     `json:"iterationTitle"`
+	Kind           string     `json:"kind"`
+	Since          int64      `json:"since"`
+	Detail         *store.Msg `json:"detail,omitempty"`
+	Row            *TaskRow   `json:"row,omitempty"`
+	Actions        []string   `json:"actions"`
 }
 
 // decisions lists what waits for someone: every waiting task, every task waiting for approval, and work kept on
@@ -466,7 +466,7 @@ func (e *Engine) TaskDetail(ctx context.Context, it store.Iteration, id string, 
 	}
 	t, ok := f.byID[id]
 	if !ok {
-		return TaskDetail{}, refuse(RefusedNotFound, "iteration %s has no task %q", it.ID, id)
+		return TaskDetail{}, refuse(RefusedNotFound, say("no_task", "iteration", it.ID, "task", id), "iteration %s has no task %q", it.ID, id)
 	}
 	d := TaskDetail{TaskRow: f.row(t), Spec: t.Spec, Outputs: []OutputView{}, Runs: []RunRow{}}
 	for _, r := range f.runs {

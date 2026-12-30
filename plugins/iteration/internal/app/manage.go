@@ -62,7 +62,8 @@ var operations = map[string]manageFunc{
 		tasks := in.Tasks
 		if len(tasks) == 0 && strings.TrimSpace(in.TasksJSON) != "" {
 			if err := json.Unmarshal([]byte(in.TasksJSON), &tasks); err != nil {
-				return nil, &engine.Refusal{Kind: engine.RefusedInvalid, Msg: "tasksJson is not a JSON array of tasks: " + err.Error()}
+				return nil, &engine.Refusal{Kind: engine.RefusedInvalid, Msg: "tasksJson is not a JSON array of tasks: " + err.Error(),
+					Said: engine.Say("bad_tasks_json", "error", err.Error())}
 			}
 		}
 		return eng.AddTasks(ctx, actor, engine.AddInput{Iteration: in.Iteration, Tasks: tasks, Text: in.Text, RequestID: in.RequestID})

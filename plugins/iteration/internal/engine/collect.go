@@ -31,9 +31,10 @@ func (e *Engine) collect(ctx context.Context, it store.Iteration, run store.Run)
 	}
 	switch last.Status {
 	case string(sdk.TopicTurnStatusFailed):
-		return e.failRun(ctx, run.ID, &sessionFailed{msg: "the turn failed: " + firstNonEmpty(last.Error, "no reason given")})
+		return e.failRun(ctx, run.ID, &sessionFailed{turnEnded("turn_failed", "the turn failed: ", last.Error)})
 	case string(sdk.TopicTurnStatusStopped):
-		return e.failRun(ctx, run.ID, fmt.Errorf("the turn stopped: %s", firstNonEmpty(last.Error, "no reason given")))
+		s := turnEnded("turn_stopped", "the turn stopped: ", last.Error)
+		return e.failRun(ctx, run.ID, &s)
 	}
 	if run.Role == store.RoleReview {
 		return e.collectReview(ctx, it, run)
@@ -127,7 +128,7 @@ func (e *Engine) collectReview(ctx context.Context, it store.Iteration, run stor
 			return err
 		}
 		if err := tx.UpdateTask(ctx, it.ID, t.ID, store.TaskUpdate{Wait: str(WaitReviewMissing),
-			Detail: str(fmt.Sprintf("the review session ended without a verdict on version %d", t.OutputRev))}); err != nil {
+			Detail: say("no_verdict", "rev", t.OutputRev)}); err != nil {
 			return err
 		}
 		_, err = tx.Record(ctx, store.HistoryEntry{IID: it.ID, Task: t.ID, EventKey: "noverdict:" + run.ID, Actor: "plugin", Kind: "review_missing",
@@ -279,7 +280,7 @@ func (e *Engine) accept(ctx context.Context, it store.Iteration, t store.Task) e
 		}
 		switch {
 		case len(out.Manifest.Gaps) > 0 && !gapsCleared(it.Config, fresh, out):
-			return tx.UpdateTask(ctx, it.ID, t.ID, store.TaskUpdate{Wait: str(WaitNeedsDecision), Detail: str(strings.Join(out.Manifest.Gaps, ","))})
+			return tx.UpdateTask(ctx, it.ID, t.ID, store.TaskUpdate{Wait: str(WaitNeedsDecision), Detail: say("gaps", "gaps", strings.Join(out.Manifest.Gaps, ","))})
 		case t.Spec.SelfAccept || it.Config.Acceptance == "all" || (it.Config.Acceptance == "pick" && out.Review != nil && out.Review.AskPerson):
 			return tx.UpdateTask(ctx, it.ID, t.ID, store.TaskUpdate{Wait: str(WaitHumanAccept)})
 		}

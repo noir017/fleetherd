@@ -19,22 +19,21 @@ type landMemo struct {
 }
 
 // pendingLanding counts the outputs kept on the fallback branch and not on the target yet, and says why.
-func (e *Engine) pendingLanding(ctx context.Context, it store.Iteration) (int, string, error) {
+func (e *Engine) pendingLanding(ctx context.Context, it store.Iteration) (int, *store.Msg, error) {
 	outs, err := e.st.Outputs(ctx, it.ID)
 	if err != nil {
-		return 0, "", err
+		return 0, nil, err
 	}
-	n, why := 0, ""
+	n := 0
 	for _, o := range outs {
 		if o.Delivery.Pending() {
 			n++
-			why = o.Delivery.Fallback.Detail
 		}
 	}
 	if n == 0 {
-		return 0, "", nil
+		return 0, nil, nil
 	}
-	return n, fmt.Sprintf("%d taken in and kept on %s, not yet in %s: %s", n, FallbackBranch(it.ID), it.Config.TargetBranch, why), nil
+	return n, say("landing_pending", "count", n, "branch", FallbackBranch(it.ID), "target", it.Config.TargetBranch), nil
 }
 
 // stepLanding tries to bring the fallback branch back into the target now and then while something waits there.
@@ -83,7 +82,7 @@ func (e *Engine) landBack(ctx context.Context, it store.Iteration) error {
 		return err
 	}
 	if tip == "" {
-		return e.notLanded(ctx, it, WaitMergeBlocked, branch+" is gone; what was kept there is still on each task's own branch")
+		return e.notLanded(ctx, it, WaitMergeBlocked, say("fallback_gone", "branch", branch))
 	}
 	e.mu.Lock()
 	last := e.landing[it.ID]
@@ -115,7 +114,7 @@ func (e *Engine) landBack(ctx context.Context, it store.Iteration) error {
 			continue
 		case errors.As(err, &b):
 			memo.conflict = b.reason == WaitMergeConflict
-			return e.notLanded(ctx, it, b.reason, conflictDetail(b))
+			return e.notLanded(ctx, it, b.reason, b.said)
 		case err != nil:
 			return err
 		}
@@ -147,7 +146,7 @@ func (e *Engine) landTip(ctx context.Context, h *gitops.Handle, it store.Iterati
 }
 
 // notLanded writes down, once per change, why what waits on the fallback branch is not in the target yet.
-func (e *Engine) notLanded(ctx context.Context, it store.Iteration, reason, detail string) error {
+func (e *Engine) notLanded(ctx context.Context, it store.Iteration, reason string, detail *store.Msg) error {
 	changed := false
 	err := e.st.Tx(ctx, func(tx *store.Tx) error {
 		outs, err := tx.Outputs(ctx, it.ID)
@@ -156,7 +155,7 @@ func (e *Engine) notLanded(ctx context.Context, it store.Iteration, reason, deta
 		}
 		for _, o := range outs {
 			d := o.Delivery
-			if !d.Pending() || (d.Fallback.Reason == reason && d.Fallback.Detail == detail) {
+			if !d.Pending() || (d.Fallback.Reason == reason && sameMsg(d.Fallback.Detail, detail)) {
 				continue
 			}
 			d.Fallback.Reason, d.Fallback.Detail = reason, detail
@@ -169,7 +168,7 @@ func (e *Engine) notLanded(ctx context.Context, it store.Iteration, reason, deta
 			return nil
 		}
 		_, err = tx.Record(ctx, store.HistoryEntry{IID: it.ID, EventKey: fmt.Sprintf("landing:%s:%d", it.ID, tx.Now()), Actor: "plugin", Kind: "landing_waits",
-			Detail: mustJSON(map[string]string{"reason": reason, "detail": detail})})
+			Detail: mustJSON(map[string]any{"reason": reason, "detail": detail})})
 		return err
 	})
 	if changed {

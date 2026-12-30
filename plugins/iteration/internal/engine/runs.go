@@ -242,7 +242,7 @@ func planRun(ctx context.Context, tx *store.Tx, it store.Iteration, t store.Task
 		for _, c := range candidates(it.Config, role) {
 			names = append(names, c.Agent)
 		}
-		return nil, tx.UpdateTask(ctx, it.ID, t.ID, store.TaskUpdate{Wait: str(WaitAgents), Detail: str(strings.Join(names, ","))})
+		return nil, tx.UpdateTask(ctx, it.ID, t.ID, store.TaskUpdate{Wait: str(WaitAgents), Detail: say(WaitAgents, "agents", strings.Join(names, ","))})
 	}
 	if role == store.RoleReview {
 		return planReview(ctx, tx, it, t, n, cand)
@@ -406,9 +406,20 @@ func (e *Engine) update(ctx context.Context, runID, from string, change func(tx 
 
 // sessionFailed is a session that did not do its turn: the turn failed, or the gateway would not open the session or
 // send to it. The next candidate is given the task.
-type sessionFailed struct{ msg string }
+type sessionFailed struct{ saidErr }
 
-func (s *sessionFailed) Error() string { return s.msg }
+// saidErr is an error with what a person is told of it.
+type saidErr struct {
+	msg  string
+	said *store.Msg
+}
+
+func (s *saidErr) Error() string { return s.msg }
+
+func turnEnded(code, prefix, why string) saidErr {
+	why = firstNonEmpty(why, "no reason given")
+	return saidErr{msg: prefix + why, said: say(code, "error", why)}
+}
 
 // failRun ends a run that cannot go on. When its session failed, the task goes to the next candidate, until each
 // candidate has failed it once in a row; anything else, a stopped turn included, waits for someone.
@@ -423,17 +434,24 @@ func (e *Engine) failRun(ctx context.Context, runID string, cause error) error {
 		if err := tx.SaveRun(ctx, run, from); err != nil {
 			return err
 		}
-		reason, detail := WaitRunFailed, errText(cause)
+		reason, detail := WaitRunFailed, say("run_error", "error", errText(cause))
 		var b *blocked
-		if errors.As(cause, &b) {
-			reason, detail = b.reason, b.detail
+		var s *saidErr
+		var sf *sessionFailed
+		switch {
+		case errors.As(cause, &b):
+			reason, detail = b.reason, b.said
+		case errors.As(cause, &sf):
+			detail = sf.said
+		case errors.As(cause, &s):
+			detail = s.said
 		}
 		if run.Task != "" {
 			it, err := tx.Iteration(ctx, run.IID)
 			if err != nil {
 				return err
 			}
-			u := store.TaskUpdate{Wait: &reason, Detail: &detail}
+			u := store.TaskUpdate{Wait: &reason, Detail: detail}
 			if sessionFailure(cause, from) {
 				n, err := failedInARow(ctx, tx, run)
 				if err != nil {

@@ -64,12 +64,12 @@ func TestABlockedTargetKeepsWorkOnTheFallbackBranch(t *testing.T) {
 	}
 	var cur store.Iteration
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
-		if cur, _ = r.st.Iteration(ctx, it.ID); cur.StateReason != "" {
+		if cur, _ = r.st.Iteration(ctx, it.ID); cur.StateReason.Set() {
 			break
 		}
 	}
-	if cur.State != store.StateRunning || !strings.Contains(cur.StateReason, "not yet in main") {
-		t.Fatalf("iteration %s: %q", cur.State, cur.StateReason)
+	if cur.State != store.StateRunning || !strings.Contains(said(cur.StateReason), `"landing_pending"`) {
+		t.Fatalf("iteration %s: %s", cur.State, said(cur.StateReason))
 	}
 	d, err := r.eng.Decisions(ctx, person, it.ID)
 	if err != nil || !strings.Contains(mustJSONText(d), `"kind":"landing"`) {
@@ -140,8 +140,8 @@ func TestARealConflictWaitsAndTheOthersGoOn(t *testing.T) {
 		for _, id := range []string{"t1", "t2"} {
 			if task, _ := r.st.Task(context.Background(), it.ID, id); task.WaitReason == WaitMergeConflict {
 				stuck = id
-				if !strings.Contains(task.WaitDetail, "shared.txt") {
-					t.Fatalf("conflict detail %q", task.WaitDetail)
+				if !strings.Contains(said(task.WaitDetail), "shared.txt") {
+					t.Fatalf("conflict detail %s", said(task.WaitDetail))
 				}
 			}
 		}
@@ -190,7 +190,7 @@ func TestATargetUnderRebaseIsNotMovedUnderIt(t *testing.T) {
 		t.Fatalf("main moved under the rebase: %s", got)
 	}
 	out, _ := r.st.Output(context.Background(), it.ID, "t1", 1)
-	if !out.Delivery.Pending() || !strings.Contains(out.Delivery.Fallback.Detail, "rebase") {
+	if !out.Delivery.Pending() || !strings.Contains(said(out.Delivery.Fallback.Detail), "rebase") {
 		t.Fatalf("delivery %s", mustJSONText(out.Delivery))
 	}
 	gitOut(t, r.root, "rebase", "--abort")
@@ -317,8 +317,8 @@ func TestAReplyTheGatewayCannotGiveIsAGapNotAnEmptyReply(t *testing.T) {
 	it := r.begin(plainSettings, titled("only task")...)
 	task := r.waitTask(it.ID, "t1", waitingFor(WaitNeedsDecision))
 	out, _ := r.st.Output(context.Background(), it.ID, "t1", 1)
-	if out.Manifest.Reply.Status != "unavailable" || !strings.Contains(task.WaitDetail, GapReplyUnavailable) || strings.Contains(task.WaitDetail, GapNothingDelivered) {
-		t.Fatalf("%s / %q", mustJSONText(out.Manifest), task.WaitDetail)
+	if out.Manifest.Reply.Status != "unavailable" || !strings.Contains(said(task.WaitDetail), GapReplyUnavailable) || strings.Contains(said(task.WaitDetail), GapNothingDelivered) {
+		t.Fatalf("%s / %s", mustJSONText(out.Manifest), said(task.WaitDetail))
 	}
 	brief := ReviewBrief(it, task, store.Run{}, out, "")
 	if !strings.Contains(brief, "could not give the executor's reply") {

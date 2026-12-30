@@ -83,7 +83,7 @@ func (e *Engine) Diff(ctx context.Context, a Actor, in DiffInput) (map[string]an
 	}
 	o, err := e.st.Output(ctx, it.ID, in.Task, in.Rev)
 	if errors.Is(err, store.ErrNotFound) {
-		return nil, refuse(RefusedNotFound, "task %q of iteration %s has no version %d", in.Task, it.ID, in.Rev)
+		return nil, refuse(RefusedNotFound, say("no_version", "task", in.Task, "iteration", it.ID, "rev", in.Rev), "task %q of iteration %s has no version %d", in.Task, it.ID, in.Rev)
 	} else if err != nil {
 		return nil, err
 	}

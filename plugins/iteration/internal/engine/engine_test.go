@@ -160,7 +160,7 @@ func (r *rig) waitState(iid, state string, within time.Duration) store.Iteration
 		if time.Now().After(deadline) {
 			tasks, _ := st.Tasks(context.Background(), iid)
 			r.t.Logf("repository:\n%s", gitOut(r.t, r.root, "log", "--all", "--graph", "--format=%h %s (%an)", "--name-status"))
-			r.t.Fatalf("iteration %s is %q (%s), not %q; tasks: %s", iid, it.State, it.StateReason, state, mustJSONText(tasks))
+			r.t.Fatalf("iteration %s is %q (%s), not %q; tasks: %s", iid, it.State, said(it.StateReason), state, mustJSONText(tasks))
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
@@ -317,3 +317,5 @@ func TestAHalfMadeWorktreeIsMadeAgain(t *testing.T) {
 		t.Fatalf("main changed by %q, want only the new file", got)
 	}
 }
+
+func said(m *store.Msg) string { return mustJSONText(m) }
