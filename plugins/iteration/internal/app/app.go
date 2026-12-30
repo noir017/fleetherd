@@ -90,6 +90,9 @@ func (a *App) start(ctx context.Context, p *sdk.Plugin) error {
 	if _, err := p.Call(ctx, sdk.MethodEventsSubscribe, map[string]any{"source": sdk.EventSourceGatewayTopics}); err != nil {
 		a.logf("subscribe to topic events: %v; sessions are checked on a timer instead", err)
 	}
+	if _, err := p.Call(ctx, sdk.MethodEventsSubscribe, map[string]any{"source": sdk.TriggersEventSource}); err != nil {
+		a.logf("subscribe to trigger events: %v; schedules add nothing", err)
+	}
 	return a.eng.Start()
 }
 
@@ -133,6 +136,12 @@ func (a *App) eventsDeliver(ctx context.Context, raw json.RawMessage) (any, erro
 		eng.Recheck()
 	}
 	for _, ev := range req.Events {
+		if ev.Source == sdk.TriggersEventSource && ev.Type == sdk.TriggerEventFired {
+			if err := a.triggerFired(ctx, eng, ev.ID, ev.Data); err != nil {
+				return nil, err
+			}
+			continue
+		}
 		if ev.Source != sdk.EventSourceGatewayTopics || ev.Type != sdk.EventTopicTurnEnded {
 			continue
 		}
@@ -146,6 +155,25 @@ func (a *App) eventsDeliver(ctx context.Context, raw json.RawMessage) (any, erro
 		}
 	}
 	return map[string]any{}, nil
+}
+
+func (a *App) triggerFired(ctx context.Context, eng *engine.Engine, id string, raw json.RawMessage) error {
+	var fired sdk.TriggerFiredEventData
+	if err := json.Unmarshal(raw, &fired); err != nil {
+		a.logf("event %s: unreadable trigger: %v", id, err)
+		return nil
+	}
+	iid, n, ok := engine.ParseTriggerKey(fired.Key)
+	if !ok {
+		a.logf("event %s: trigger %q is not an iteration's schedule", id, fired.Key)
+		return nil
+	}
+	err := eng.ScheduleFired(ctx, iid, n, fired.PlannedAt)
+	if errors.Is(err, store.ErrNotFound) {
+		a.logf("event %s: trigger %q names no iteration", id, fired.Key)
+		return nil
+	}
+	return err
 }
 
 // push tells open pages that an iteration changed, at most a few times a second.

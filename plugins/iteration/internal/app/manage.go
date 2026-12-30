@@ -94,6 +94,13 @@ var operations = map[string]manageFunc{
 	"pause":        steer((*engine.Engine).Pause),
 	"resume":       steer((*engine.Engine).Resume),
 	"terminate":    steer((*engine.Engine).Terminate),
+	"settings": func(ctx context.Context, eng *engine.Engine, actor engine.Actor, raw json.RawMessage) (any, error) {
+		in, err := decoded[engine.IterationInput](raw)
+		if err != nil {
+			return nil, err
+		}
+		return eng.Settings(ctx, actor, in)
+	},
 	"landing.retry": func(ctx context.Context, eng *engine.Engine, actor engine.Actor, raw json.RawMessage) (any, error) {
 		in, err := decoded[engine.DecideInput](raw)
 		if err != nil {
@@ -222,6 +229,7 @@ var pageOps = map[string]string{
 	"ui.iteration.pause":             "pause",
 	"ui.iteration.resume":            "resume",
 	"ui.iteration.terminate":         "terminate",
+	"ui.iteration.settings.get":      "settings",
 	"ui.decisions.list":              "decisions",
 	"ui.iteration.history.list":      "history",
 	"ui.iteration.outcomes.diff":     "diff",

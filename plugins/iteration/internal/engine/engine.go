@@ -27,6 +27,8 @@ type Gateway interface {
 	RequestScopeGrant(ctx context.Context, params sdk.RequestScopeGrantParams) (sdk.RequestScopeGrantResult, error)
 	GetScopeGrant(ctx context.Context, params sdk.GetScopeGrantParams) (sdk.GetScopeGrantResult, error)
 	GetAgentsHealth(ctx context.Context, params sdk.GetAgentsHealthParams) (sdk.GetAgentsHealthResult, error)
+	UpsertTrigger(ctx context.Context, params sdk.UpsertTriggerParams) (sdk.UpsertTriggerResult, error)
+	DeleteTrigger(ctx context.Context, params sdk.MutateTriggerParams) (sdk.DeleteTriggerResult, error)
 }
 
 type Options struct {
@@ -271,6 +273,9 @@ func (e *Engine) advance(ctx context.Context, iid string) error {
 	if err := e.stepRuns(ctx, it); err != nil {
 		return err
 	}
+	if err := e.stepSchedules(ctx, it); err != nil {
+		return err
+	}
 	if err := e.stepDeliveries(ctx, it); err != nil {
 		return err
 	}
@@ -291,7 +296,10 @@ func (e *Engine) advance(ctx context.Context, iid string) error {
 // afterEnd follows what an ended iteration still has under way: sessions sent their task before it ended, and its
 // schedules until they are taken away. Nothing new is started, taken in or landed.
 func (e *Engine) afterEnd(ctx context.Context, it store.Iteration) error {
-	return e.stepRuns(ctx, it)
+	if err := e.stepRuns(ctx, it); err != nil {
+		return err
+	}
+	return e.stepSchedules(ctx, it)
 }
 
 // permanent says whether asking again cannot help: the gateway refused, or the request itself is wrong.

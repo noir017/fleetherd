@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 
+	sdk "github.com/noir017/fleetherd/sdk/go"
+
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 )
 
@@ -152,4 +154,49 @@ func iterationActions(it store.Iteration, landing bool) []string {
 		out = append(out, "retry_landing")
 	}
 	return out
+}
+
+// SettingsView is an iteration's settings as the person chose them, and the grant they approved for it.
+type SettingsView struct {
+	Revision int64          `json:"revision"`
+	Config   map[string]any `json:"config"`
+	Grant    map[string]any `json:"grant"`
+}
+
+// Settings shows what an iteration was set up with; nothing here changes it.
+func (e *Engine) Settings(ctx context.Context, a Actor, in IterationInput) (SettingsView, error) {
+	if in.Iteration == "" {
+		return SettingsView{}, refuse(RefusedInvalid, say("need_iteration"), "say which iteration")
+	}
+	it, err := e.iteration(ctx, a, in.Iteration, OpView)
+	if err != nil {
+		return SettingsView{}, err
+	}
+	c := it.Config
+	cfg := map[string]any{"title": c.Title, "workspace": c.Workspace, "host": c.Host, "root": c.Root, "workers": c.Workers,
+		"concurrency": slots(c), "verification": c.Verification, "acceptance": c.Acceptance, "reworkLimit": c.ReworkLimit,
+		"planReview": c.PlanReview, "collab": c.Collab, "direction": c.Direction, "method": c.Method}
+	if c.TargetBranch != "" {
+		cfg["targetBranch"] = c.TargetBranch
+	}
+	if len(c.Reviewers) > 0 {
+		cfg["reviewers"] = c.Reviewers
+	}
+	if c.Manager != nil {
+		cfg["manager"] = c.Manager
+	}
+	if len(c.Schedules) > 0 {
+		cfg["schedules"] = c.Schedules
+	}
+	g := GrantRequest(it.ID, c, it.BaselineOID)
+	grant := map[string]any{"roots": g.Roots, "agents": g.Agents, "purposes": g.Purposes, "commands": g.Commands}
+	if it.GrantID == "" {
+		grant["state"] = "missing"
+	} else if got, err := e.gw.GetScopeGrant(ctx, sdk.GetScopeGrantParams{ScopeID: it.ID}); err == nil {
+		grant["state"] = "active"
+		if got.Grant.RevokedAt != 0 {
+			grant["state"] = "revoked"
+		}
+	}
+	return SettingsView{Revision: it.Revision, Config: cfg, Grant: grant}, nil
 }

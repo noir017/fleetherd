@@ -48,8 +48,41 @@ type fakeGateway struct {
 	crashed     chan string
 	holdTurn    chan struct{}
 	// down are the agents the gateway says are unavailable.
-	down map[string]bool
-	gits int
+	down     map[string]bool
+	gits     int
+	triggers map[string]sdk.UpsertTriggerParams
+}
+
+func (g *fakeGateway) UpsertTrigger(_ context.Context, p sdk.UpsertTriggerParams) (sdk.UpsertTriggerResult, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if len(strings.Fields(p.Cron)) != 5 || strings.Contains(p.Cron, "x") {
+		return sdk.UpsertTriggerResult{}, sdk.NewRPCError(sdk.ErrCodeInvalidParams, "bad cron "+p.Cron, nil)
+	}
+	if g.triggers == nil {
+		g.triggers = map[string]sdk.UpsertTriggerParams{}
+	}
+	_, had := g.triggers[p.Key]
+	g.triggers[p.Key] = p
+	return sdk.UpsertTriggerResult{Trigger: sdk.TriggerSummary{Key: p.Key, Cron: p.Cron}, Created: !had}, nil
+}
+
+func (g *fakeGateway) DeleteTrigger(_ context.Context, p sdk.MutateTriggerParams) (sdk.DeleteTriggerResult, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	_, had := g.triggers[p.Key]
+	delete(g.triggers, p.Key)
+	return sdk.DeleteTriggerResult{Deleted: had}, nil
+}
+
+func (g *fakeGateway) triggerKeys() []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	var out []string
+	for k := range g.triggers {
+		out = append(out, k)
+	}
+	return out
 }
 
 type fakeTopic struct {

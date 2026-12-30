@@ -295,10 +295,10 @@ func CheckTasks(list []TaskInput, existing []store.Task) error {
 	return nil
 }
 
-// NewTasks turns checked input into records. What a person adds is approved; what an agent or a plugin adds waits
-// for the person only when every plan change is to be reviewed.
+// NewTasks turns checked input into records. What a person adds, or a schedule they wrote, is approved; what an agent
+// or a plugin adds waits for the person only when every plan change is to be reviewed.
 func NewTasks(a Actor, c store.Config, request string, list []TaskInput) []store.NewTask {
-	approved := a.Kind == ActorHuman || c.PlanReview != "each"
+	approved := a.Kind == ActorHuman || a.Kind == ActorSchedule || c.PlanReview != "each"
 	out := make([]store.NewTask, 0, len(list))
 	for i, t := range list {
 		out = append(out, store.NewTask{
