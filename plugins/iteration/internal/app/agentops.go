@@ -56,12 +56,18 @@ type createResult struct {
 	Preview     *previewResult `json:"preview,omitempty"`
 }
 
-// create is the page's preview and start in one call. With issues it starts nothing and answers with them; the grant
-// is asked for in the call, with what the gateway gave it. The same create key again finishes the iteration it made.
+// create is the page's preview and start in one call, a field not given taking the create page's default. With issues
+// it starts nothing and answers with them; the grant is asked for in the call, with what the gateway gave it. The same
+// create key again finishes the iteration it made.
 func (a *App) create(ctx context.Context, eng *engine.Engine, c call, raw json.RawMessage) (any, error) {
 	m, err := formFields(raw)
 	if err != nil {
 		return nil, err
+	}
+	for k, v := range createDefaults {
+		if _, ok := m[k]; !ok {
+			m[k], _ = json.Marshal(v)
+		}
 	}
 	in, err := decodeForm(m)
 	if err != nil {
