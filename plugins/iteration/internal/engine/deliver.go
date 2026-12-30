@@ -17,12 +17,17 @@ var errTargetMoved = errors.New("the target branch moved meanwhile")
 // when it got that far: the version itself, or a merge of it onto the target.
 type blocked struct {
 	reason string
-	detail string
-	files  []string
+	said   *store.Msg
 	next   string
 }
 
-func (b *blocked) Error() string { return b.reason + ": " + b.detail }
+func (b *blocked) Error() string {
+	return fmt.Sprintf("%s: %s %v", b.reason, b.said.Code, b.said.Params)
+}
+
+func conflictSaid(c *gitops.Conflict) *store.Msg {
+	return say(WaitMergeConflict, "files", strings.Join(c.Files, ", "), "error", clip(strings.TrimSpace(c.Stderr), 2000))
+}
 
 // FallbackBranch is the iteration's one branch for what was taken in while the target could not move.
 func FallbackBranch(iid string) string { return BranchPrefix(iid) + "landing" }
@@ -65,20 +70,13 @@ func (e *Engine) deliver(ctx context.Context, it store.Iteration, t store.Task) 
 		case errors.As(err, &b) && b.reason == WaitMergeBlocked && b.next != "":
 			return e.keepOnFallback(ctx, h, it, t, out.Rev, b.next, b)
 		case errors.As(err, &b):
-			return e.wait(ctx, it.ID, t.ID, b.reason, conflictDetail(b))
+			return e.wait(ctx, it.ID, t.ID, b.reason, b.said)
 		case err != nil:
 			return err
 		}
 		return e.delivered(ctx, it, t, out.Rev, d)
 	}
 	return errTargetMoved
-}
-
-func conflictDetail(b *blocked) string {
-	if len(b.files) == 0 {
-		return b.detail
-	}
-	return clip("files: "+strings.Join(b.files, ", ")+"\n"+b.detail, 2000)
 }
 
 // fallbackPending tells whether the fallback branch holds work the target does not have yet, and why it is there.
@@ -95,11 +93,11 @@ func (e *Engine) fallbackPending(ctx context.Context, h *gitops.Handle, it store
 	if err != nil || in {
 		return false, nil, err
 	}
-	why := &blocked{reason: WaitMergeBlocked, detail: "earlier work is waiting on " + FallbackBranch(it.ID)}
+	why := &blocked{reason: WaitMergeBlocked, said: say("fallback_ahead", "branch", FallbackBranch(it.ID))}
 	if outs, err := e.st.Outputs(ctx, it.ID); err == nil {
 		for _, o := range outs {
 			if o.Delivery.Pending() {
-				why.reason, why.detail = o.Delivery.Fallback.Reason, o.Delivery.Fallback.Detail
+				why.reason, why.said = o.Delivery.Fallback.Reason, o.Delivery.Fallback.Detail
 			}
 		}
 	}
@@ -123,8 +121,9 @@ func (e *Engine) keepOnFallback(ctx context.Context, h *gitops.Handle, it store.
 		msg := fmt.Sprintf("Keep iteration %s task %s: %s", it.ID, t.ID, clip(t.Spec.Title, 100))
 		if tip, err = h.MergeInto(ctx, rel, next, msg, true); err != nil {
 			if c, ok := gitops.IsConflict(err); ok {
-				b := &blocked{reason: WaitMergeConflict, detail: clip(strings.TrimSpace(c.Stderr), 2000), files: c.Files}
-				return e.wait(ctx, it.ID, t.ID, b.reason, "on "+branch+": "+conflictDetail(b))
+				said := conflictSaid(c)
+				said.Params["branch"] = branch
+				return e.wait(ctx, it.ID, t.ID, WaitMergeConflict, said)
 			}
 			return err
 		}
@@ -134,7 +133,7 @@ func (e *Engine) keepOnFallback(ctx context.Context, h *gitops.Handle, it store.
 		return err
 	}
 	d := store.Delivery{Kind: "git", Target: it.Config.TargetBranch, From: from, Method: "fallback",
-		Fallback: &store.Fallback{Branch: branch, Tip: tip, Reason: why.reason, Detail: clip(why.detail, 2000)}}
+		Fallback: &store.Fallback{Branch: branch, Tip: tip, Reason: why.reason, Detail: why.said}}
 	return e.delivered(ctx, it, t, rev, d)
 }
 
@@ -241,7 +240,7 @@ func (e *Engine) mergeCommit(ctx context.Context, h *gitops.Handle, it store.Ite
 	}()
 	oid, err := h.MergeInto(ctx, rel, head, msg, false)
 	if c, ok := gitops.IsConflict(err); ok {
-		return "", &blocked{reason: WaitMergeConflict, detail: clip(strings.TrimSpace(c.Stderr), 2000), files: c.Files}
+		return "", &blocked{reason: WaitMergeConflict, said: conflictSaid(c)}
 	}
 	return oid, err
 }
@@ -260,7 +259,7 @@ func (e *Engine) moveTarget(ctx context.Context, h *gitops.Handle, target, old, 
 			if b, err := h.Rebasing(ctx, rel); err != nil {
 				return method, err
 			} else if b == target {
-				return method, &blocked{reason: WaitMergeBlocked, detail: fmt.Sprintf("a rebase of %s is under way in %s; finish or abort it", target, wt.Path)}
+				return method, &blocked{reason: WaitMergeBlocked, said: say("rebase_under_way", "branch", target, "path", wt.Path)}
 			}
 		}
 		if wt.Branch != target {
@@ -268,7 +267,7 @@ func (e *Engine) moveTarget(ctx context.Context, h *gitops.Handle, target, old, 
 		}
 		method = "checkout-ff"
 		if !inside {
-			return method, &blocked{reason: WaitMergeBlocked, detail: fmt.Sprintf("%s is checked out at %s, outside %s", target, wt.Path, h.Root())}
+			return method, &blocked{reason: WaitMergeBlocked, said: say("checked_out_outside", "branch", target, "path", wt.Path, "root", h.Root())}
 		}
 		cwd = rel
 	}
@@ -285,7 +284,7 @@ func (e *Engine) moveTarget(ctx context.Context, h *gitops.Handle, target, old, 
 		return method, errTargetMoved
 	}
 	if permanent(err) {
-		return method, &blocked{reason: WaitMergeBlocked, detail: clip(errText(err), 2000)}
+		return method, &blocked{reason: WaitMergeBlocked, said: say("git_refused", "error", clip(errText(err), 2000))}
 	}
 	return method, err
 }
@@ -322,13 +321,13 @@ func (e *Engine) delivered(ctx context.Context, it store.Iteration, t store.Task
 	})
 }
 
-func (e *Engine) wait(ctx context.Context, iid, task, reason, detail string) error {
+func (e *Engine) wait(ctx context.Context, iid, task, reason string, detail *store.Msg) error {
 	return e.st.Tx(ctx, func(tx *store.Tx) error {
-		if err := tx.UpdateTask(ctx, iid, task, store.TaskUpdate{Wait: &reason, Detail: &detail}); err != nil {
+		if err := tx.UpdateTask(ctx, iid, task, store.TaskUpdate{Wait: &reason, Detail: detail}); err != nil {
 			return err
 		}
 		_, err := tx.Record(ctx, store.HistoryEntry{IID: iid, Task: task, EventKey: fmt.Sprintf("wait:%s:%s:%s:%d", iid, task, reason, tx.Now()),
-			Actor: "plugin", Kind: "waiting", Detail: mustJSON(map[string]string{"reason": reason, "detail": detail})})
+			Actor: "plugin", Kind: "waiting", Detail: mustJSON(map[string]any{"reason": reason, "detail": detail})})
 		return err
 	})
 }
@@ -340,27 +339,23 @@ func (e *Engine) finishIfDone(ctx context.Context, it store.Iteration) error {
 		return nil
 	}
 	tasks, err := e.st.Tasks(ctx, it.ID)
-	if err != nil || len(tasks) == 0 {
+	if err != nil || (len(tasks) == 0 && it.Config.Manager == nil) || !finished(tasks) {
 		return err
-	}
-	for _, t := range tasks {
-		if t.Phase != store.PhaseDone && t.Phase != store.PhaseSkipped && t.Phase != store.PhaseCancelled {
-			return nil
-		}
 	}
 	runs, err := e.st.ActiveRuns(ctx, it.ID)
 	if err != nil || len(runs) > 0 {
 		return err
 	}
 	if n, why, err := e.pendingLanding(ctx, it); err != nil || n > 0 {
-		if err == nil && why != it.StateReason {
-			err = e.st.Tx(ctx, func(tx *store.Tx) error { return tx.UpdateIteration(ctx, it.ID, store.IterationUpdate{Reason: &why}) })
+		if err == nil && !sameMsg(why, it.StateReason) {
+			err = e.st.Tx(ctx, func(tx *store.Tx) error { return tx.UpdateIteration(ctx, it.ID, store.IterationUpdate{Reason: why}) })
 			e.changed(it.ID)
 		}
 		return err
 	}
 	e.tidyAll(ctx, it, tasks)
-	finished := false
+	ended := false
+	var woke *store.Run
 	err = e.st.Tx(ctx, func(tx *store.Tx) error {
 		cur, err := tx.Iteration(ctx, it.ID)
 		if err != nil || (cur.State != store.StateRunning && cur.State != store.StateDraining) {
@@ -370,24 +365,32 @@ func (e *Engine) finishIfDone(ctx context.Context, it store.Iteration) error {
 			return err
 		}
 		now, err := tx.Tasks(ctx, it.ID)
-		if err != nil {
+		if err != nil || !finished(now) {
 			return err
 		}
-		for _, t := range now {
-			if t.Phase != store.PhaseDone && t.Phase != store.PhaseSkipped && t.Phase != store.PhaseCancelled {
-				return nil
-			}
-		}
-		if err := tx.UpdateIteration(ctx, it.ID, store.IterationUpdate{State: store.StateCompleted, Reason: str("")}); err != nil {
+		done, run, err := listDone(ctx, tx, cur, now)
+		if err != nil || !done {
+			woke = run
 			return err
 		}
-		finished = true
+		u := store.IterationUpdate{State: store.StateCompleted}
+		if cur.StateReason.Set() && cur.StateReason.Code == "landing_pending" {
+			u.Reason = unsaid()
+		}
+		if err := tx.UpdateIteration(ctx, it.ID, u); err != nil {
+			return err
+		}
+		ended = true
 		_, err = tx.Record(ctx, store.HistoryEntry{IID: it.ID, EventKey: fmt.Sprintf("completed:%s:%d", it.ID, tx.Now()), Actor: "plugin", Kind: "completed",
 			Detail: mustJSON(map[string]int{"tasks": len(tasks)})})
 		return err
 	})
-	if finished {
+	if ended {
 		e.changed(it.ID)
+	}
+	if woke != nil {
+		e.changed(it.ID)
+		e.spawnRun(it, *woke)
 	}
 	return err
 }

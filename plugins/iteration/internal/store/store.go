@@ -220,6 +220,25 @@ func fromJSON[T any](s sql.NullString) (T, error) {
 	return out, err
 }
 
+func msgCol(m *Msg) sql.NullString {
+	if !m.Set() {
+		return sql.NullString{}
+	}
+	return sql.NullString{String: toJSON(m), Valid: true}
+}
+
+// readMsg reads back what msgCol wrote; plain text from before is said as it is.
+func readMsg(s sql.NullString) *Msg {
+	if !s.Valid || s.String == "" {
+		return nil
+	}
+	var m Msg
+	if json.Unmarshal([]byte(s.String), &m) == nil && m.Code != "" {
+		return &m
+	}
+	return &Msg{Code: "text", Params: map[string]any{"text": s.String}}
+}
+
 func nullStr(s string) sql.NullString { return sql.NullString{String: s, Valid: s != ""} }
 
 func nullInt(v int64) sql.NullInt64 { return sql.NullInt64{Int64: v, Valid: v != 0} }

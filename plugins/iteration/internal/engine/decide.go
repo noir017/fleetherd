@@ -40,7 +40,7 @@ func requestKey(it store.Iteration, a Actor, rid string) string {
 // as they saw it.
 func (e *Engine) decide(ctx context.Context, a Actor, op Op, in DecideInput, fn func(tx *store.Tx, it store.Iteration, t store.Task) error) (Changed, error) {
 	if in.Iteration == "" || in.Task == "" {
-		return Changed{}, refuse(RefusedInvalid, "say which iteration and task")
+		return Changed{}, refuse(RefusedInvalid, say("need_task"), "say which iteration and task")
 	}
 	it, err := e.iteration(ctx, a, in.Iteration, op)
 	if err != nil {
@@ -55,13 +55,13 @@ func (e *Engine) decide(ctx context.Context, a Actor, op Op, in DecideInput, fn 
 		}
 		t, err := tx.Task(ctx, it.ID, in.Task)
 		if errors.Is(err, store.ErrNotFound) {
-			return refuse(RefusedNotFound, "iteration %s has no task %q", it.ID, in.Task)
+			return refuse(RefusedNotFound, say("no_task", "iteration", it.ID, "task", in.Task), "iteration %s has no task %q", it.ID, in.Task)
 		}
 		if err != nil {
 			return err
 		}
 		if in.ExpectedRevision > 0 && in.ExpectedRevision != t.Revision {
-			return refuse(RefusedStale, "task %s changed since you looked at it; look again", t.ID)
+			return refuse(RefusedStale, say("stale_task", "task", t.ID), "task %s changed since you looked at it; look again", t.ID)
 		}
 		if err := fn(tx, it, t); err != nil {
 			return err
@@ -84,11 +84,11 @@ func (e *Engine) decide(ctx context.Context, a Actor, op Op, in DecideInput, fn 
 func current(ctx context.Context, tx *store.Tx, it store.Iteration, t store.Task, rev int) (store.Output, error) {
 	switch {
 	case t.OutputRev == 0:
-		return store.Output{}, refuse(RefusedInvalid, "task %s has no version yet", t.ID)
+		return store.Output{}, refuse(RefusedInvalid, say("no_output", "task", t.ID), "task %s has no version yet", t.ID)
 	case rev == 0:
-		return store.Output{}, refuse(RefusedInvalid, "say which version; the current one of task %s is %d", t.ID, t.OutputRev)
+		return store.Output{}, refuse(RefusedInvalid, say("need_version", "task", t.ID, "current", t.OutputRev), "say which version; the current one of task %s is %d", t.ID, t.OutputRev)
 	case rev != t.OutputRev:
-		return store.Output{}, refuse(RefusedStale, "version %d of task %s was replaced by version %d; look at that one", rev, t.ID, t.OutputRev)
+		return store.Output{}, refuse(RefusedStale, say("stale_version", "rev", rev, "task", t.ID, "current", t.OutputRev), "version %d of task %s was replaced by version %d; look at that one", rev, t.ID, t.OutputRev)
 	}
 	return tx.Output(ctx, it.ID, t.ID, rev)
 }
@@ -130,14 +130,14 @@ func (e *Engine) Accept(ctx context.Context, a Actor, in DecideInput) (Changed, 
 			return err
 		}
 		if busy, err := working(ctx, tx, it, t.ID, store.RoleWork); err != nil || busy {
-			return errors.Join(err, refuse(RefusedInvalid, "task %s is being worked on again; take in the version that comes of it", t.ID))
+			return errors.Join(err, refuse(RefusedInvalid, say("being_worked_on", "task", t.ID), "task %s is being worked on again; take in the version that comes of it", t.ID))
 		}
 		if t.Phase != store.PhaseReview && t.Phase != store.PhaseAccept && t.Phase != store.PhaseWork {
-			return refuse(RefusedInvalid, "task %s is %s; there is nothing to take in", t.ID, t.Phase)
+			return refuse(RefusedInvalid, say("nothing_to_accept", "task", t.ID, "phase", t.Phase), "task %s is %s; there is nothing to take in", t.ID, t.Phase)
 		}
 		anyway := needsAnyway(it.Config, t, out)
 		if anyway && !in.Anyway {
-			return refuse(RefusedInvalid, "version %d of task %s has not passed review; take it in anyway, or wait for a verdict", out.Rev, t.ID)
+			return refuse(RefusedInvalid, say("not_passed", "rev", out.Rev, "task", t.ID), "version %d of task %s has not passed review; take it in anyway, or wait for a verdict", out.Rev, t.ID)
 		}
 		acc := &store.Acceptance{Decision: store.Accepted, By: a.Ref(), Anyway: anyway, At: tx.Now()}
 		if err := tx.UpdateOutput(ctx, it.ID, t.ID, out.Rev, store.OutputUpdate{Acceptance: acc}); err != nil {
@@ -158,9 +158,9 @@ func (e *Engine) Reject(ctx context.Context, a Actor, in DecideInput) (Changed, 
 	reason := strings.TrimSpace(in.Reason)
 	switch {
 	case reason == "":
-		return Changed{}, refuse(RefusedInvalid, "say why it goes back; the executor is sent your words")
+		return Changed{}, refuse(RefusedInvalid, say("need_reason"), "say why it goes back; the executor is sent your words")
 	case len(reason) > maxText:
-		return Changed{}, refuse(RefusedInvalid, "the reason is longer than %d bytes", maxText)
+		return Changed{}, refuse(RefusedInvalid, say("too_long", "max", maxText, "field", "reason"), "the reason is longer than %d bytes", maxText)
 	}
 	return e.decide(ctx, a, OpReject, in, func(tx *store.Tx, it store.Iteration, t store.Task) error {
 		out, err := current(ctx, tx, it, t, in.OutputRev)
@@ -168,7 +168,7 @@ func (e *Engine) Reject(ctx context.Context, a Actor, in DecideInput) (Changed, 
 			return err
 		}
 		if busy, err := working(ctx, tx, it, t.ID, store.RoleWork); err != nil || busy {
-			return errors.Join(err, refuse(RefusedInvalid, "task %s is being worked on again", t.ID))
+			return errors.Join(err, refuse(RefusedInvalid, say("being_worked_on", "task", t.ID), "task %s is being worked on again", t.ID))
 		}
 		counts := false
 		switch {
@@ -176,9 +176,9 @@ func (e *Engine) Reject(ctx context.Context, a Actor, in DecideInput) (Changed, 
 			counts = true
 		case t.Phase == store.PhaseDone || (t.Phase == store.PhaseDeliver && t.WaitReason != ""):
 		case t.Phase == store.PhaseWork:
-			return refuse(RefusedInvalid, "version %d of task %s was sent back already", out.Rev, t.ID)
+			return refuse(RefusedInvalid, say("already_sent_back", "rev", out.Rev, "task", t.ID), "version %d of task %s was sent back already", out.Rev, t.ID)
 		default:
-			return refuse(RefusedInvalid, "task %s is %s now; send it back once that is done", t.ID, t.Phase)
+			return refuse(RefusedInvalid, say("busy_phase", "task", t.ID, "phase", t.Phase), "task %s is %s now; send it back once that is done", t.ID, t.Phase)
 		}
 		acc := &store.Acceptance{Decision: store.Rejected, By: a.Ref(), Reason: reason, At: tx.Now()}
 		if err := tx.UpdateOutput(ctx, it.ID, t.ID, out.Rev, store.OutputUpdate{Acceptance: acc}); err != nil {
@@ -198,9 +198,9 @@ func (e *Engine) Retry(ctx context.Context, a Actor, in DecideInput) (Changed, e
 		case WaitReworkLimit:
 			u.Reworks = intp(t.Reworks + 1)
 		case WaitNeedsDecision, WaitHumanAccept:
-			return refuse(RefusedInvalid, "task %s waits for a decision: take its version in or send it back", t.ID)
+			return refuse(RefusedInvalid, say("waits_decision", "task", t.ID), "task %s waits for a decision: take its version in or send it back", t.ID)
 		default:
-			return refuse(RefusedInvalid, "task %s is not waiting for anything to be tried again", t.ID)
+			return refuse(RefusedInvalid, say("nothing_to_retry", "task", t.ID), "task %s is not waiting for anything to be tried again", t.ID)
 		}
 		if err := tx.UpdateTask(ctx, it.ID, t.ID, u); err != nil {
 			return err
@@ -219,7 +219,7 @@ func (e *Engine) SetVerification(ctx context.Context, a Actor, in DecideInput) (
 		v = ""
 	}
 	if v != "" && v != "require" && v != "waive" {
-		return Changed{}, refuse(RefusedInvalid, "verify is require, waive or default")
+		return Changed{}, refuse(RefusedInvalid, say("bad_verify"), "verify is require, waive or default")
 	}
 	return e.decide(ctx, a, OpVerification, in, func(tx *store.Tx, it store.Iteration, t store.Task) error {
 		spec := t.Spec
@@ -250,7 +250,7 @@ func (e *Engine) Approve(ctx context.Context, a Actor, in DecideInput) (Changed,
 		ids = []string{in.Task}
 	}
 	if len(ids) == 0 {
-		return Changed{}, refuse(RefusedInvalid, "say which tasks")
+		return Changed{}, refuse(RefusedInvalid, say("need_tasks"), "say which tasks")
 	}
 	var out Changed
 	for i, id := range ids {
@@ -283,7 +283,7 @@ func (e *Engine) Approve(ctx context.Context, a Actor, in DecideInput) (Changed,
 // which then goes to review or acceptance like any other. Nothing new, nothing changes.
 func (e *Engine) Inspect(ctx context.Context, a Actor, in DecideInput) (Changed, error) {
 	if in.Iteration == "" || in.Task == "" {
-		return Changed{}, refuse(RefusedInvalid, "say which iteration and task")
+		return Changed{}, refuse(RefusedInvalid, say("need_task"), "say which iteration and task")
 	}
 	it, err := e.iteration(ctx, a, in.Iteration, OpInspect)
 	if err != nil {
@@ -291,7 +291,7 @@ func (e *Engine) Inspect(ctx context.Context, a Actor, in DecideInput) (Changed,
 	}
 	t, err := e.st.Task(ctx, it.ID, in.Task)
 	if errors.Is(err, store.ErrNotFound) {
-		return Changed{}, refuse(RefusedNotFound, "iteration %s has no task %q", it.ID, in.Task)
+		return Changed{}, refuse(RefusedNotFound, say("no_task", "iteration", it.ID, "task", in.Task), "iteration %s has no task %q", it.ID, in.Task)
 	} else if err != nil {
 		return Changed{}, err
 	}
@@ -302,18 +302,18 @@ func (e *Engine) Inspect(ctx context.Context, a Actor, in DecideInput) (Changed,
 	var last *store.Run
 	for i := range runs {
 		if runs[i].EndedAt == 0 {
-			return Changed{}, refuse(RefusedInvalid, "a session is working on task %s; what it leaves is read when it ends", t.ID)
+			return Changed{}, refuse(RefusedInvalid, say("session_working", "task", t.ID), "a session is working on task %s; what it leaves is read when it ends", t.ID)
 		}
 		if runs[i].Role == store.RoleWork && runs[i].Input.Worktree != "" {
 			last = &runs[i]
 		}
 	}
 	if last == nil {
-		return Changed{}, refuse(RefusedInvalid, "task %s has no worktree to read yet", t.ID)
+		return Changed{}, refuse(RefusedInvalid, say("no_worktree", "task", t.ID), "task %s has no worktree to read yet", t.ID)
 	}
 	g, err := e.gitFacts(ctx, it, last.Input)
 	if err != nil {
-		return Changed{}, refuse(RefusedInvalid, "the worktree of task %s cannot be read: %v", t.ID, err)
+		return Changed{}, refuse(RefusedInvalid, say("worktree_unreadable", "task", t.ID, "error", fmt.Sprint(err)), "the worktree of task %s cannot be read: %v", t.ID, err)
 	}
 	if t.OutputRev > 0 {
 		if cur, err := e.st.Output(ctx, it.ID, t.ID, t.OutputRev); err == nil && sameGit(cur.Manifest.Git, g) {
@@ -329,7 +329,7 @@ func (e *Engine) Inspect(ctx context.Context, a Actor, in DecideInput) (Changed,
 			return err
 		}
 		if now.Revision != t.Revision {
-			return refuse(RefusedStale, "task %s changed meanwhile; look again", t.ID)
+			return refuse(RefusedStale, say("stale_task", "task", t.ID), "task %s changed meanwhile; look again", t.ID)
 		}
 		_, err = e.newOutput(ctx, tx, it, t.ID, last.ID, t.SpecRev, m, "")
 		return err

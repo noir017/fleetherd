@@ -77,8 +77,8 @@ func (e *Engine) baseFor(ctx context.Context, h *gitops.Handle, it store.Iterati
 			missing = append(missing, fmt.Sprintf("%s at %s", in.Task, short(in.Head)))
 		}
 	}
-	return "", "", &blocked{reason: WaitInputs, detail: fmt.Sprintf("neither %s nor %s has %s", it.Config.TargetBranch, FallbackBranch(it.ID),
-		strings.Join(missing, ", "))}
+	return "", "", &blocked{reason: WaitInputs, said: say("inputs_missing", "target", it.Config.TargetBranch, "fallback", FallbackBranch(it.ID),
+		"missing", strings.Join(missing, ", "))}
 }
 
 func hasAll(ctx context.Context, h *gitops.Handle, at string, inputs []store.InputRef) (bool, error) {

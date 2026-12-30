@@ -34,16 +34,40 @@ const (
 )
 
 const (
-	RoleWork   = "work"
-	RoleReview = "review"
-	RolePlan   = "plan"
+	RoleWork    = "work"
+	RoleReview  = "review"
+	RoleManager = "manager"
 )
+
+// Msg is something said to a person, as a code and its values; the page puts it in words. Values are strings and
+// numbers only, a list joined into one string.
+type Msg struct {
+	Code   string         `json:"code"`
+	Params map[string]any `json:"params,omitempty"`
+}
+
+// Set says whether there is anything said.
+func (m *Msg) Set() bool { return m != nil && m.Code != "" }
 
 type Candidate struct {
 	Agent  string `json:"agent"`
 	Host   string `json:"host,omitempty"`
 	Model  string `json:"model,omitempty"`
 	Effort string `json:"effort,omitempty"`
+}
+
+// Manager is the iteration's main agent: who, what the person tells it each time it is woken, and how often it is
+// woken besides; 0 is never.
+type Manager struct {
+	Candidate
+	Instructions     string `json:"instructions"`
+	WakeEveryMinutes int    `json:"wakeEveryMinutes,omitempty"`
+}
+
+// Schedule adds a task, Text, each time Cron comes round.
+type Schedule struct {
+	Cron string `json:"cron"`
+	Text string `json:"text"`
 }
 
 type Commands struct {
@@ -63,7 +87,8 @@ type Config struct {
 	TargetBranch string      `json:"targetBranch,omitempty"`
 	Workers      []Candidate `json:"workers"`
 	Reviewers    []Candidate `json:"reviewers,omitempty"`
-	Manager      *Candidate  `json:"manager,omitempty"`
+	Manager      *Manager    `json:"manager,omitempty"`
+	Schedules    []Schedule  `json:"schedules,omitempty"`
 	Concurrency  int         `json:"concurrency"`
 	Verification string      `json:"verification"`
 	Acceptance   string      `json:"acceptance"`
@@ -79,7 +104,7 @@ type Iteration struct {
 	ID          string `json:"id"`
 	CreateKey   string `json:"-"`
 	State       string `json:"state"`
-	StateReason string `json:"stateReason,omitempty"`
+	StateReason *Msg   `json:"stateReason,omitempty"`
 	Revision    int64  `json:"revision"`
 	Config      Config `json:"config"`
 	GrantID     string `json:"grantId,omitempty"`
@@ -118,7 +143,7 @@ type Task struct {
 	Approved   bool     `json:"approved"`
 	Phase      string   `json:"phase"`
 	WaitReason string   `json:"waitReason,omitempty"`
-	WaitDetail string   `json:"waitDetail,omitempty"`
+	WaitDetail *Msg     `json:"waitDetail,omitempty"`
 	WakeAt     int64    `json:"wakeAt,omitempty"`
 	Revision   int      `json:"revision"`
 	SpecRev    int      `json:"specRev"`
@@ -171,6 +196,10 @@ type RunInput struct {
 	Brief string `json:"brief,omitempty"`
 	// Failed is how the task's previous session ended, when this run takes over after it failed.
 	Failed *Failed `json:"failed,omitempty"`
+	// Wake is why the main agent was woken: start, done or interval. Mark is the task list as it stood when it was
+	// woken with every task done; the list is finished once a turn ends with it still so.
+	Wake string `json:"wake,omitempty"`
+	Mark string `json:"mark,omitempty"`
 }
 
 // Failed names the agent of a session that failed a task, and what it failed with.
@@ -274,7 +303,7 @@ type Fallback struct {
 	Branch string `json:"branch"`
 	Tip    string `json:"tip"`
 	Reason string `json:"reason"`
-	Detail string `json:"detail,omitempty"`
+	Detail *Msg   `json:"detail,omitempty"`
 	// LandedTo is the target commit that has it, once it got there.
 	LandedTo string `json:"landedTo,omitempty"`
 	LandedAt int64  `json:"landedAt,omitempty"`

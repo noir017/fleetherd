@@ -27,6 +27,8 @@ type Gateway interface {
 	RequestScopeGrant(ctx context.Context, params sdk.RequestScopeGrantParams) (sdk.RequestScopeGrantResult, error)
 	GetScopeGrant(ctx context.Context, params sdk.GetScopeGrantParams) (sdk.GetScopeGrantResult, error)
 	GetAgentsHealth(ctx context.Context, params sdk.GetAgentsHealthParams) (sdk.GetAgentsHealthResult, error)
+	UpsertTrigger(ctx context.Context, params sdk.UpsertTriggerParams) (sdk.UpsertTriggerResult, error)
+	DeleteTrigger(ctx context.Context, params sdk.MutateTriggerParams) (sdk.DeleteTriggerResult, error)
 }
 
 type Options struct {
@@ -38,6 +40,8 @@ type Options struct {
 	Changed func(iid string)
 	// CheckEvery is how often a working session is looked at when no event said it ended.
 	CheckEvery time.Duration
+	// Minute is how long a minute of the main agent's wake interval is; tests make it short.
+	Minute time.Duration
 }
 
 type Engine struct {
@@ -58,6 +62,8 @@ type Engine struct {
 	repoLocks map[string]*sync.Mutex
 	begins    map[string]*sync.Mutex
 	landing   map[string]landMemo
+	alarms    map[string]time.Time
+	minute    time.Duration
 	wg        sync.WaitGroup
 }
 
@@ -76,12 +82,15 @@ func New(o Options) *Engine {
 	if o.CheckEvery <= 0 {
 		o.CheckEvery = time.Minute
 	}
+	if o.Minute <= 0 {
+		o.Minute = time.Minute
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Engine{
 		st: o.Store, gw: o.Gateway, now: o.Now, logf: o.Logf, changed: o.Changed, every: o.CheckEvery,
 		ctx: ctx, cancel: cancel, wakes: map[string]*wakeState{}, busy: map[string]bool{}, failures: map[string]int{},
 		checked: map[string]time.Time{}, repoLocks: map[string]*sync.Mutex{}, begins: map[string]*sync.Mutex{},
-		landing: map[string]landMemo{},
+		landing: map[string]landMemo{}, alarms: map[string]time.Time{}, minute: o.Minute,
 	}
 }
 
@@ -125,7 +134,7 @@ func (e *Engine) Stop() {
 }
 
 func (e *Engine) WakeAll() {
-	its, err := e.st.Iterations(e.ctx, store.StateCreating, store.StateRunning, store.StateDraining)
+	its, err := e.st.Iterations(e.ctx, store.StateCreating, store.StateRunning, store.StateDraining, store.StatePaused, store.StateTerminated)
 	if err != nil {
 		e.logf("list iterations: %v", err)
 		return
@@ -255,11 +264,16 @@ func (e *Engine) advance(ctx context.Context, iid string) error {
 			e.spawn(iid, "baseline:"+iid, func(ctx context.Context) error { return e.baseline(ctx, iid) })
 		}
 		return nil
-	case store.StateRunning, store.StateDraining:
+	case store.StateRunning, store.StateDraining, store.StatePaused:
+	case store.StateTerminated:
+		return e.afterEnd(ctx, it)
 	default:
 		return nil
 	}
 	if err := e.stepRuns(ctx, it); err != nil {
+		return err
+	}
+	if err := e.stepSchedules(ctx, it); err != nil {
 		return err
 	}
 	if err := e.stepDeliveries(ctx, it); err != nil {
@@ -272,8 +286,20 @@ func (e *Engine) advance(ctx context.Context, iid string) error {
 		if err := e.dispatch(ctx, it); err != nil {
 			return err
 		}
+		if err := e.stepManager(ctx, it); err != nil {
+			return err
+		}
 	}
 	return e.finishIfDone(ctx, it)
+}
+
+// afterEnd follows what an ended iteration still has under way: sessions sent their task before it ended, and its
+// schedules until they are taken away. Nothing new is started, taken in or landed.
+func (e *Engine) afterEnd(ctx context.Context, it store.Iteration) error {
+	if err := e.stepRuns(ctx, it); err != nil {
+		return err
+	}
+	return e.stepSchedules(ctx, it)
 }
 
 // permanent says whether asking again cannot help: the gateway refused, or the request itself is wrong.

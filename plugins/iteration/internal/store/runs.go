@@ -63,6 +63,11 @@ func (t *Tx) TaskRuns(ctx context.Context, iid, task string) ([]Run, error) {
 	return queryRuns(ctx, t.tx, "iid = ? AND task = ?", iid, task)
 }
 
+// RoleRuns lists an iteration's runs of one role that serve no task: the main agent's.
+func (t *Tx) RoleRuns(ctx context.Context, iid, role string) ([]Run, error) {
+	return queryRuns(ctx, t.tx, "iid = ? AND role = ? AND task IS NULL", iid, role)
+}
+
 func (s *Store) IterationRuns(ctx context.Context, iid string) ([]Run, error) {
 	return queryRuns(ctx, s.db, "iid = ?", iid)
 }

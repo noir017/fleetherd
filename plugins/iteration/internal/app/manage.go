@@ -44,6 +44,16 @@ func decide(fn func(*engine.Engine, context.Context, engine.Actor, engine.Decide
 	}
 }
 
+func steer(fn func(*engine.Engine, context.Context, engine.Actor, engine.IterationInput) (engine.IterationChanged, error)) manageFunc {
+	return func(ctx context.Context, eng *engine.Engine, actor engine.Actor, raw json.RawMessage) (any, error) {
+		in, err := decoded[engine.IterationInput](raw)
+		if err != nil {
+			return nil, err
+		}
+		return fn(eng, ctx, actor, in)
+	}
+}
+
 // operations is the one table of management operations; every entrance looks its operation up here, and the
 // engine's authorize says who may.
 var operations = map[string]manageFunc{
@@ -62,7 +72,8 @@ var operations = map[string]manageFunc{
 		tasks := in.Tasks
 		if len(tasks) == 0 && strings.TrimSpace(in.TasksJSON) != "" {
 			if err := json.Unmarshal([]byte(in.TasksJSON), &tasks); err != nil {
-				return nil, &engine.Refusal{Kind: engine.RefusedInvalid, Msg: "tasksJson is not a JSON array of tasks: " + err.Error()}
+				return nil, &engine.Refusal{Kind: engine.RefusedInvalid, Msg: "tasksJson is not a JSON array of tasks: " + err.Error(),
+					Said: engine.Say("bad_tasks_json", "error", err.Error())}
 			}
 		}
 		return eng.AddTasks(ctx, actor, engine.AddInput{Iteration: in.Iteration, Tasks: tasks, Text: in.Text, RequestID: in.RequestID})
@@ -80,6 +91,16 @@ var operations = map[string]manageFunc{
 	"retry":        decide((*engine.Engine).Retry),
 	"approve":      decide((*engine.Engine).Approve),
 	"verification": decide((*engine.Engine).SetVerification),
+	"pause":        steer((*engine.Engine).Pause),
+	"resume":       steer((*engine.Engine).Resume),
+	"terminate":    steer((*engine.Engine).Terminate),
+	"settings": func(ctx context.Context, eng *engine.Engine, actor engine.Actor, raw json.RawMessage) (any, error) {
+		in, err := decoded[engine.IterationInput](raw)
+		if err != nil {
+			return nil, err
+		}
+		return eng.Settings(ctx, actor, in)
+	},
 	"landing.retry": func(ctx context.Context, eng *engine.Engine, actor engine.Actor, raw json.RawMessage) (any, error) {
 		in, err := decoded[engine.DecideInput](raw)
 		if err != nil {
@@ -148,13 +169,16 @@ func (a *App) sessionCall(ctx context.Context, raw json.RawMessage) (any, error)
 
 // Service actions of iteration.supervision, for other plugins; the caller's level is the iteration's setting.
 var serviceOps = map[string]string{
-	"iterations.list": "view",
-	"progress.get":    "view",
-	"results.get":     "view",
-	"task.add":        "tasks.add",
-	"task.verify":     "verify",
-	"task.inspect":    "inspect",
-	"task.retry":      "retry",
+	"iterations.list":     "view",
+	"progress.get":        "view",
+	"results.get":         "view",
+	"task.add":            "tasks.add",
+	"task.verify":         "verify",
+	"task.inspect":        "inspect",
+	"task.retry":          "retry",
+	"iteration.pause":     "pause",
+	"iteration.resume":    "resume",
+	"iteration.terminate": "terminate",
 }
 
 func (a *App) serviceInvoke(ctx context.Context, raw json.RawMessage) (any, error) {
@@ -167,7 +191,7 @@ func (a *App) serviceInvoke(ctx context.Context, raw json.RawMessage) (any, erro
 		return nil, sdk.NewRPCError(sdk.ErrCodeMethodNotFound, "no action "+req.Service+"/"+req.Action, nil)
 	}
 	params := req.Params
-	if (op == "tasks.add" || op == "retry") && req.Context.OperationID != "" {
+	if (op == "tasks.add" || op == "retry" || op == "pause" || op == "resume" || op == "terminate") && req.Context.OperationID != "" {
 		params = withDefault(params, "requestId", req.Context.OperationID)
 	}
 	if req.Action == "results.get" {
@@ -202,6 +226,10 @@ var pageOps = map[string]string{
 	"ui.iteration.task.verification": "verification",
 	"ui.iteration.tasks.approve":     "approve",
 	"ui.iteration.landing.retry":     "landing.retry",
+	"ui.iteration.pause":             "pause",
+	"ui.iteration.resume":            "resume",
+	"ui.iteration.terminate":         "terminate",
+	"ui.iteration.settings.get":      "settings",
 	"ui.decisions.list":              "decisions",
 	"ui.iteration.history.list":      "history",
 	"ui.iteration.outcomes.diff":     "diff",

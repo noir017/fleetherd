@@ -212,3 +212,62 @@ func TestEveryEntranceLeadsToAnOperationTheManifestDeclares(t *testing.T) {
 		}
 	}
 }
+
+func TestTheFormFixesWhatAFolderDecides(t *testing.T) {
+	c := store.Config{Title: "t", Workspace: engine.WorkspaceDir, Root: "/data/notes", TargetBranch: "main", Concurrency: 4, Verification: "all",
+		Acceptance: "pick", PlanReview: "first", Collab: engine.CollabAssist}
+	if issues := formIssues(&c); len(issues) != 0 {
+		t.Fatalf("issues %s", raw(issues))
+	}
+	if c.TargetBranch != "" || c.Concurrency != 1 {
+		t.Fatalf("a folder kept branch %q and concurrency %d", c.TargetBranch, c.Concurrency)
+	}
+	c.Workspace = "elsewhere"
+	if issues := formIssues(&c); len(issues) != 1 || issues[0].Code != "bad_workspace" {
+		t.Fatalf("issues %s", raw(issues))
+	}
+	issues := scheduleIssues(&c, []store.Schedule{{Cron: "0 3 * * *", Text: " nightly "}, {Cron: "daily", Text: ""}})
+	if len(issues) != 2 || issues[0].Code != "bad_cron" || issues[0].Params["n"] != 2 || issues[1].Code != "need_schedule_text" {
+		t.Fatalf("issues %s", raw(issues))
+	}
+	if c.Schedules[0].Text != "nightly" {
+		t.Fatalf("schedules %s", raw(c.Schedules))
+	}
+}
+
+func TestARefusalCarriesItsCode(t *testing.T) {
+	a, _ := newApp(t)
+	_, err := session(a, executorTopic, "manage.verify", map[string]any{"iteration": "i1", "task": "t1", "rev": 1, "decision": "maybe", "basis": "x"})
+	var r *sdk.RPCError
+	if !errors.As(err, &r) {
+		t.Fatalf("err %v", err)
+	}
+	var data struct{ Reason, Code string }
+	if json.Unmarshal(r.Data, &data) != nil || data.Reason != engine.RefusedInvalid || data.Code != "bad_decision" {
+		t.Fatalf("data %s", r.Data)
+	}
+}
+
+func TestPausingIsThePersonsOrAManagingPlugins(t *testing.T) {
+	a, st := newApp(t)
+	if _, err := invoke(a, "super", "iteration.resume", "op1", map[string]any{"iteration": "i1"}); rpcCode(err) != sdk.ErrCodePermissionDenied {
+		t.Fatalf("an assisting plugin resumed: %v", err)
+	}
+	ctx := context.Background()
+	if err := st.Tx(ctx, func(tx *store.Tx) error {
+		it, err := tx.Iteration(ctx, "i1")
+		if err != nil {
+			return err
+		}
+		it.Config.Collab = engine.CollabManage
+		return tx.UpdateIteration(ctx, "i1", store.IterationUpdate{Config: &it.Config})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := invoke(a, "super", "iteration.terminate", "op2", map[string]any{"iteration": "i1"}); err != nil {
+		t.Fatalf("a managing plugin could not end it: %v", err)
+	}
+	if it, _ := st.Iteration(ctx, "i1"); it.State != store.StateTerminated {
+		t.Fatal(it.State)
+	}
+}

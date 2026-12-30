@@ -23,7 +23,7 @@ func scanIteration(r scanner) (Iteration, error) {
 	if err != nil {
 		return it, fmt.Errorf("iteration %s config: %w", it.ID, err)
 	}
-	it.Config, it.StateReason, it.GrantID, it.BaselineOID, it.WakeAt = c, reason.String, grant.String, base.String, wake.Int64
+	it.Config, it.StateReason, it.GrantID, it.BaselineOID, it.WakeAt = c, readMsg(reason), grant.String, base.String, wake.Int64
 	return it, nil
 }
 
@@ -81,15 +81,15 @@ func (t *Tx) InsertIteration(ctx context.Context, it Iteration) (Iteration, bool
 	}
 	it.CreatedAt, it.UpdatedAt, it.Revision = t.now, t.now, 1
 	_, err := t.tx.ExecContext(ctx, `INSERT INTO iterations (`+iterationCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
-		it.ID, it.CreateKey, it.State, nullStr(it.StateReason), it.Revision, toJSON(it.Config), nullStr(it.GrantID),
+		it.ID, it.CreateKey, it.State, msgCol(it.StateReason), it.Revision, toJSON(it.Config), nullStr(it.GrantID),
 		nullStr(it.BaselineOID), nullInt(it.WakeAt), it.CreatedAt, it.UpdatedAt)
 	return it, true, err
 }
 
-// IterationUpdate changes the fields that are set; Reason is written as given whenever State is set.
+// IterationUpdate changes the fields that are set. A Reason that says nothing clears the one there.
 type IterationUpdate struct {
 	State       string
-	Reason      *string
+	Reason      *Msg
 	GrantID     *string
 	BaselineOID *string
 	WakeAt      *int64
@@ -103,7 +103,7 @@ func (t *Tx) UpdateIteration(ctx context.Context, id string, u IterationUpdate) 
 		sets, args = append(sets, "state = ?"), append(args, u.State)
 	}
 	if u.Reason != nil {
-		sets, args = append(sets, "state_reason = ?"), append(args, nullStr(*u.Reason))
+		sets, args = append(sets, "state_reason = ?"), append(args, msgCol(u.Reason))
 	}
 	if u.GrantID != nil {
 		sets, args = append(sets, "grant_id = ?"), append(args, nullStr(*u.GrantID))
@@ -150,7 +150,7 @@ func scanTask(r scanner) (Task, error) {
 	if err != nil {
 		return t, fmt.Errorf("task %s/%s spec: %w", t.IID, t.ID, err)
 	}
-	t.Spec, t.Approved, t.WaitReason, t.WaitDetail, t.WakeAt, t.OutputRev = sp, approved == 1, wait.String, detail.String, wake.Int64, int(outRev.Int64)
+	t.Spec, t.Approved, t.WaitReason, t.WaitDetail, t.WakeAt, t.OutputRev = sp, approved == 1, wait.String, readMsg(detail), wake.Int64, int(outRev.Int64)
 	return t, nil
 }
 
@@ -291,7 +291,7 @@ func boolInt(b bool) int {
 type TaskUpdate struct {
 	Phase     string
 	Wait      *string
-	Detail    *string
+	Detail    *Msg
 	OutputRev *int
 	Approved  *bool
 	Reworks   *int
@@ -311,12 +311,11 @@ func (t *Tx) UpdateTask(ctx context.Context, iid, id string, u TaskUpdate) error
 	if u.Wait != nil {
 		sets, args = append(sets, "wait_reason = ?"), append(args, nullStr(*u.Wait))
 		if u.Detail == nil {
-			empty := ""
-			u.Detail = &empty
+			u.Detail = &Msg{}
 		}
 	}
 	if u.Detail != nil {
-		sets, args = append(sets, "wait_detail = ?"), append(args, nullStr(*u.Detail))
+		sets, args = append(sets, "wait_detail = ?"), append(args, msgCol(u.Detail))
 	}
 	if u.OutputRev != nil {
 		sets, args = append(sets, "output_rev = ?"), append(args, *u.OutputRev)

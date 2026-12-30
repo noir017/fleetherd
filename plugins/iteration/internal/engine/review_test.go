@@ -341,8 +341,8 @@ func TestAGapWaitsForADecisionUnlessAReviewPassedIt(t *testing.T) {
 	}
 	it := r.begin(func(c *store.Config) { c.Verification = "none"; c.Acceptance = "auto" }, titled("only task")...)
 	task := r.waitTask(it.ID, "t1", waitingFor(WaitNeedsDecision))
-	if !strings.Contains(task.WaitDetail, GapUncommitted) {
-		t.Fatalf("detail %q", task.WaitDetail)
+	if !strings.Contains(said(task.WaitDetail), GapUncommitted) {
+		t.Fatalf("detail %s", said(task.WaitDetail))
 	}
 }
 
@@ -363,7 +363,7 @@ func TestABrokenReviewIsTriedAgainAloneAndTheWorkIsNotRedone(t *testing.T) {
 	})
 	it := r.begin(func(c *store.Config) { c.Verification = "all"; c.Acceptance = "auto" }, titled("only task")...)
 	task := r.waitTask(it.ID, "t1", waitingFor(WaitRunFailed))
-	if task.Phase != store.PhaseReview || !strings.Contains(task.WaitDetail, "browser is gone") {
+	if task.Phase != store.PhaseReview || !strings.Contains(said(task.WaitDetail), "browser is gone") {
 		t.Fatalf("%s", mustJSONText(task))
 	}
 	if _, err := r.eng.Retry(context.Background(), person, DecideInput{Iteration: it.ID, Task: "t1"}); err != nil {

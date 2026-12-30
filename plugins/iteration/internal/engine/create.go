@@ -50,7 +50,7 @@ func purposes(c store.Config) []string {
 		p = append(p, store.RoleReview)
 	}
 	if c.Manager != nil {
-		p = append(p, store.RolePlan)
+		p = append(p, store.RoleManager)
 	}
 	return p
 }
@@ -69,7 +69,7 @@ func agents(c store.Config) []string {
 	add(c.Workers...)
 	add(c.Reviewers...)
 	if c.Manager != nil {
-		add(*c.Manager)
+		add(c.Manager.Candidate)
 	}
 	return out
 }
@@ -83,7 +83,7 @@ func GrantRequest(iid string, c store.Config, baseline string) sdk.RequestScopeG
 	p := sdk.RequestScopeGrantParams{
 		ScopeID:  iid,
 		Title:    "Iteration: " + c.Title,
-		Summary:  fmt.Sprintf("%d worker(s), up to %d at a time, in %s", len(c.Workers), c.Concurrency, c.Root),
+		Summary:  fmt.Sprintf("%d worker(s), up to %d at a time, in %s", len(c.Workers), max(c.Concurrency, 1), c.Root),
 		Host:     c.Host,
 		Roots:    []string{c.Root},
 		Agents:   agents(c),
@@ -96,7 +96,12 @@ func GrantRequest(iid string, c store.Config, baseline string) sdk.RequestScopeG
 	return p
 }
 
-const WorkspaceWorktree = "worktree"
+const (
+	WorkspaceWorktree = "worktree"
+	// WorkspaceDir: the sessions work in the person's folder itself, one task after another, and a task's output is
+	// its reply. No tag, worktree or merge.
+	WorkspaceDir = "dir"
+)
 
 // Begin records the iteration and asks the gateway for its grant with the person's one-time approval, before the
 // page's call returns. A second click with the same create key gets the iteration the first one made.
@@ -138,16 +143,19 @@ func (e *Engine) Begin(ctx context.Context, p Plan, approvalToken string) (store
 	}
 	grantID, err := e.grant(ctx, it, p.Baseline, approvalToken)
 	if err != nil {
-		reason := "grant: " + errText(err)
+		reason := say("grant_failed", "error", errText(err))
+		if errors.Is(err, errStartNeeded) {
+			reason = say("start_needed")
+		}
 		_ = e.st.Tx(ctx, func(tx *store.Tx) error {
-			return tx.UpdateIteration(ctx, it.ID, store.IterationUpdate{Reason: &reason})
+			return tx.UpdateIteration(ctx, it.ID, store.IterationUpdate{Reason: reason})
 		})
 		it.StateReason = reason
 		e.changed(it.ID)
 		return it, err
 	}
 	err = e.st.Tx(ctx, func(tx *store.Tx) error {
-		if err := tx.UpdateIteration(ctx, it.ID, store.IterationUpdate{GrantID: &grantID, Reason: str("")}); err != nil {
+		if err := tx.UpdateIteration(ctx, it.ID, store.IterationUpdate{GrantID: &grantID, Reason: unsaid()}); err != nil {
 			return err
 		}
 		_, err := tx.Record(ctx, store.HistoryEntry{IID: it.ID, EventKey: "grant:" + grantID, Actor: p.By.label(), Kind: "granted",
@@ -157,7 +165,7 @@ func (e *Engine) Begin(ctx context.Context, p Plan, approvalToken string) (store
 	if err != nil {
 		return it, err
 	}
-	it.GrantID, it.StateReason = grantID, ""
+	it.GrantID, it.StateReason = grantID, nil
 	if p.Config.Workspace != WorkspaceWorktree {
 		if err := e.st.Tx(ctx, func(tx *store.Tx) error {
 			return tx.UpdateIteration(ctx, it.ID, store.IterationUpdate{State: store.StateRunning})
@@ -171,13 +179,15 @@ func (e *Engine) Begin(ctx context.Context, p Plan, approvalToken string) (store
 	return it, nil
 }
 
+var errStartNeeded = errors.New("the person has to start it from the page")
+
 // grant reuses a grant already made for this iteration (a crash after the person approved), or asks for one.
 func (e *Engine) grant(ctx context.Context, it store.Iteration, baseline, token string) (string, error) {
 	if got, err := e.gw.GetScopeGrant(ctx, sdk.GetScopeGrantParams{ScopeID: it.ID}); err == nil && got.Grant.GrantID != "" && got.Grant.RevokedAt == 0 {
 		return got.Grant.GrantID, nil
 	}
 	if token == "" {
-		return "", errors.New("the person has to start it from the page")
+		return "", errStartNeeded
 	}
 	req := GrantRequest(it.ID, it.Config, baseline)
 	req.OperationID = "grant:" + it.ID + ":" + NewID()[1:]
@@ -242,7 +252,7 @@ func (e *Engine) baseline(ctx context.Context, iid string) error {
 				if err := tx.FinishAction(ctx, act.ID, next, map[string]string{"error": why}, 0); err != nil {
 					return err
 				}
-				return tx.UpdateIteration(ctx, iid, store.IterationUpdate{Reason: str("baseline tag: " + why)})
+				return tx.UpdateIteration(ctx, iid, store.IterationUpdate{Reason: say("baseline_failed", "error", why)})
 			}); err != nil {
 				return err
 			}
@@ -258,14 +268,14 @@ func (e *Engine) baseline(ctx context.Context, iid string) error {
 			if err := tx.FinishAction(ctx, act.ID, store.ActionFailed, map[string]string{"error": why, "found": have}, 0); err != nil {
 				return err
 			}
-			return tx.UpdateIteration(ctx, iid, store.IterationUpdate{Reason: &why})
+			return tx.UpdateIteration(ctx, iid, store.IterationUpdate{Reason: say("tag_taken", "tag", want.Tag, "found", have, "want", want.OID)})
 		})
 	}
 	return e.st.Tx(ctx, func(tx *store.Tx) error {
 		if err := tx.FinishAction(ctx, act.ID, store.ActionDone, map[string]string{"oid": have}, 0); err != nil {
 			return err
 		}
-		if err := tx.UpdateIteration(ctx, iid, store.IterationUpdate{State: store.StateRunning, Reason: str(""), BaselineOID: &have}); err != nil {
+		if err := tx.UpdateIteration(ctx, iid, store.IterationUpdate{State: store.StateRunning, Reason: unsaid(), BaselineOID: &have}); err != nil {
 			return err
 		}
 		_, err := tx.Record(ctx, store.HistoryEntry{IID: iid, EventKey: "baseline:" + iid, Actor: "plugin", Kind: "baseline",

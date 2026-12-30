@@ -64,7 +64,7 @@ func (e *Engine) dispatch(ctx context.Context, it store.Iteration) error {
 				used++
 			}
 		}
-		free := max(it.Config.Concurrency, 1) - used
+		free := slots(it.Config) - used
 		if free <= 0 {
 			return nil
 		}
@@ -105,6 +105,14 @@ func (e *Engine) dispatch(ctx context.Context, it store.Iteration) error {
 		}
 	}
 	return nil
+}
+
+// slots is how many tasks may have a session at once: one at a time in a folder.
+func slots(c store.Config) int {
+	if c.Workspace == WorkspaceDir {
+		return 1
+	}
+	return max(c.Concurrency, 1)
 }
 
 // mayDispatch says whether there is anything a pass could start: a ready task, or one waiting for its candidates.
@@ -242,7 +250,7 @@ func planRun(ctx context.Context, tx *store.Tx, it store.Iteration, t store.Task
 		for _, c := range candidates(it.Config, role) {
 			names = append(names, c.Agent)
 		}
-		return nil, tx.UpdateTask(ctx, it.ID, t.ID, store.TaskUpdate{Wait: str(WaitAgents), Detail: str(strings.Join(names, ","))})
+		return nil, tx.UpdateTask(ctx, it.ID, t.ID, store.TaskUpdate{Wait: str(WaitAgents), Detail: say(WaitAgents, "agents", strings.Join(names, ","))})
 	}
 	if role == store.RoleReview {
 		return planReview(ctx, tx, it, t, n, cand)
@@ -256,9 +264,9 @@ func planRun(ctx context.Context, tx *store.Tx, it store.Iteration, t store.Task
 		in := last.Input
 		run.Input.Cwd, run.Input.Worktree, run.Input.Branch, run.Input.BaseOID, run.Input.BaseFrom = in.Cwd, in.Worktree, in.Branch, in.BaseOID, in.BaseFrom
 		run.Input.Inputs = in.Inputs
-		if last.State == store.RunFailed {
-			run.Input.Failed = &store.Failed{Agent: last.Agent, Error: clip(firstNonEmpty(last.Result.Error, "no reason given"), 500)}
-		}
+	}
+	if last != nil && last.State == store.RunFailed {
+		run.Input.Failed = &store.Failed{Agent: last.Agent, Error: clip(firstNonEmpty(last.Result.Error, "no reason given"), 500)}
 	}
 	if t.OutputRev > 0 {
 		out, err := tx.Output(ctx, it.ID, t.ID, t.OutputRev)
@@ -406,9 +414,20 @@ func (e *Engine) update(ctx context.Context, runID, from string, change func(tx 
 
 // sessionFailed is a session that did not do its turn: the turn failed, or the gateway would not open the session or
 // send to it. The next candidate is given the task.
-type sessionFailed struct{ msg string }
+type sessionFailed struct{ saidErr }
 
-func (s *sessionFailed) Error() string { return s.msg }
+// saidErr is an error with what a person is told of it.
+type saidErr struct {
+	msg  string
+	said *store.Msg
+}
+
+func (s *saidErr) Error() string { return s.msg }
+
+func turnEnded(code, prefix, why string) saidErr {
+	why = firstNonEmpty(why, "no reason given")
+	return saidErr{msg: prefix + why, said: say(code, "error", why)}
+}
 
 // failRun ends a run that cannot go on. When its session failed, the task goes to the next candidate, until each
 // candidate has failed it once in a row; anything else, a stopped turn included, waits for someone.
@@ -423,17 +442,29 @@ func (e *Engine) failRun(ctx context.Context, runID string, cause error) error {
 		if err := tx.SaveRun(ctx, run, from); err != nil {
 			return err
 		}
-		reason, detail := WaitRunFailed, errText(cause)
+		reason, detail := WaitRunFailed, say("run_error", "error", errText(cause))
 		var b *blocked
-		if errors.As(cause, &b) {
-			reason, detail = b.reason, b.detail
+		var s *saidErr
+		var sf *sessionFailed
+		switch {
+		case errors.As(cause, &b):
+			reason, detail = b.reason, b.said
+		case errors.As(cause, &sf):
+			detail = sf.said
+		case errors.As(cause, &s):
+			detail = s.said
+		}
+		if run.Role == store.RoleManager {
+			if err := tx.UpdateIteration(ctx, run.IID, store.IterationUpdate{Reason: say("manager_failed", "error", clip(errText(cause), 500))}); err != nil {
+				return err
+			}
 		}
 		if run.Task != "" {
 			it, err := tx.Iteration(ctx, run.IID)
 			if err != nil {
 				return err
 			}
-			u := store.TaskUpdate{Wait: &reason, Detail: &detail}
+			u := store.TaskUpdate{Wait: &reason, Detail: detail}
 			if sessionFailure(cause, from) {
 				n, err := failedInARow(ctx, tx, run)
 				if err != nil {
@@ -494,8 +525,8 @@ func notesRel(iid, name string) string { return ".worktrees/iter-" + iid + "-not
 // is now, or from the fallback branch when a prerequisite is only there; a later one goes on where the earlier one
 // worked. A reviewer gets a detached checkout of the version it looks at.
 func (e *Engine) prepare(ctx context.Context, it store.Iteration, run store.Run) error {
-	if it.Config.Workspace != WorkspaceWorktree {
-		return fmt.Errorf("workspace %q is not supported yet", it.Config.Workspace)
+	if it.Config.Workspace == WorkspaceDir {
+		return e.prepareDir(ctx, it, run)
 	}
 	lock := e.repoLock(it.Config.Host, it.Config.Root)
 	lock.Lock()
@@ -547,6 +578,25 @@ func (e *Engine) prepare(ctx context.Context, it store.Iteration, run store.Run)
 		_, err := tx.Record(ctx, store.HistoryEntry{IID: it.ID, Task: run.Task, EventKey: "worktree:" + run.ID, Actor: "plugin", Kind: "worktree",
 			Detail: mustJSON(map[string]string{"path": in.Worktree, "branch": in.Branch, "base": in.BaseOID, "from": in.BaseFrom})})
 		return err
+	})
+}
+
+// prepareDir readies a run in the person's folder: nothing to make, only what an executor's prerequisites said.
+func (e *Engine) prepareDir(ctx context.Context, it store.Iteration, run store.Run) error {
+	in := run.Input
+	if run.Role == store.RoleWork {
+		h, err := gitops.Repo{WS: e.gw, Host: it.Config.Host, Root: it.Config.Root, GrantID: it.GrantID}.Open(ctx)
+		if err != nil {
+			return err
+		}
+		defer h.Close()
+		if in.Inputs, err = e.inputsFor(ctx, h, it, run.Task); err != nil {
+			return err
+		}
+	}
+	return e.update(ctx, run.ID, run.State, func(_ *store.Tx, r *store.Run) error {
+		r.Input, r.State = in, store.RunOpening
+		return nil
 	})
 }
 
@@ -665,13 +715,17 @@ func (e *Engine) ownWorktree(ctx context.Context, h *gitops.Handle, in store.Run
 // return the same session. The session works in the project's root, which outlives every worktree: its message
 // says where to work.
 func (e *Engine) open(ctx context.Context, it store.Iteration, run store.Run) error {
-	task, err := e.st.Task(ctx, it.ID, run.Task)
-	if err != nil {
-		return err
+	title := "main agent"
+	if run.Task != "" {
+		task, err := e.st.Task(ctx, it.ID, run.Task)
+		if err != nil {
+			return err
+		}
+		title = task.Spec.Title
 	}
 	c := run.Input.Candidate
 	res, err := e.gw.OpenWorkSession(ctx, sdk.OpenWorkSessionParams{
-		OperationID: "open:" + run.ID, Key: run.TopicKey, AgentID: c.Agent, Title: clip(it.Config.Title+" · "+task.Spec.Title, 120),
+		OperationID: "open:" + run.ID, Key: run.TopicKey, AgentID: c.Agent, Title: clip(it.Config.Title+" · "+title, 120),
 		Cwd: it.Config.Root, Model: c.Model, Effort: c.Effort, GrantID: it.GrantID, ScopeID: it.ID, Purpose: run.Input.Purpose, Host: c.Host,
 		Tools: run.Input.Tools,
 	})
@@ -726,6 +780,17 @@ func (e *Engine) send(ctx context.Context, it store.Iteration, run store.Run) er
 
 // message is what the run's session is sent, as it is to go: whole, or a pointer to where it was written.
 func (e *Engine) message(ctx context.Context, it store.Iteration, run store.Run) (string, error) {
+	if run.Role == store.RoleManager {
+		f, err := e.facts(ctx, it)
+		if err != nil {
+			return "", err
+		}
+		s, err := e.summary(ctx, it, f)
+		if err != nil {
+			return "", err
+		}
+		return ManagerBrief(it, run, s, f.decisions()), nil
+	}
 	task, err := e.st.Task(ctx, it.ID, run.Task)
 	if err != nil {
 		return "", err

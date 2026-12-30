@@ -47,6 +47,9 @@ const (
 	OpRetry        Op = "retry"
 	OpApprove      Op = "approve"
 	OpVerification Op = "verification"
+	OpPause        Op = "pause"
+	OpResume       Op = "resume"
+	OpTerminate    Op = "terminate"
 )
 
 // Collaboration levels a plugin caller is held to, per iteration.
@@ -61,14 +64,18 @@ var collabRank = map[string]int{CollabOff: 0, CollabObserve: 1, CollabAssist: 2,
 
 // opRank is the collaboration level a plugin needs for an operation; personal is what only a person decides: taking
 // a version in, sending it back, approving a plan change, and whether a task is reviewed.
-var opRank = map[Op]int{OpView: 1, OpAddTasks: 2, OpVerify: 2, OpInspect: 2, OpRetry: 3}
+var opRank = map[Op]int{OpView: 1, OpAddTasks: 2, OpVerify: 2, OpInspect: 2, OpRetry: 3, OpPause: 3, OpResume: 3, OpTerminate: 3}
+
+// managing is what a plugin at the manage level may do, and an agent may not.
+var managing = map[Op]bool{OpRetry: true, OpPause: true, OpResume: true, OpTerminate: true}
 
 var personal = map[Op]bool{OpAccept: true, OpReject: true, OpApprove: true, OpVerification: true}
 
-// Refusal is an answer for the caller, in words they can act on.
+// Refusal is an answer for the caller: Msg in words an agent can act on, Said as a code for the page.
 type Refusal struct {
 	Kind string
 	Msg  string
+	Said *store.Msg
 }
 
 const (
@@ -80,24 +87,55 @@ const (
 
 func (r *Refusal) Error() string { return r.Msg }
 
-func refuse(kind, format string, args ...any) error {
-	return &Refusal{Kind: kind, Msg: fmt.Sprintf(format, args...)}
+func refuse(kind string, said *store.Msg, format string, args ...any) error {
+	return &Refusal{Kind: kind, Msg: fmt.Sprintf(format, args...), Said: said}
 }
 
-// authorize is the one place that says who may do what: a person anything, an agent what is not the person's own
-// or a retry, a plugin what the iteration's collaboration level allows short of the person's own.
+// say is something said to a person: a code, and its values as name, value pairs.
+func say(code string, kv ...any) *store.Msg {
+	m := &store.Msg{Code: code}
+	for i := 0; i+1 < len(kv); i += 2 {
+		if m.Params == nil {
+			m.Params = map[string]any{}
+		}
+		m.Params[fmt.Sprint(kv[i])] = kv[i+1]
+	}
+	return m
+}
+
+// Say is say for the plugin's front door.
+func Say(code string, kv ...any) *store.Msg { return say(code, kv...) }
+
+func sameMsg(a, b *store.Msg) bool {
+	return string(mustJSON(a)) == string(mustJSON(b)) || (!a.Set() && !b.Set())
+}
+
+// unsaid clears a reason or a wait detail.
+func unsaid() *store.Msg { return &store.Msg{} }
+
+// Said is what a refusal says to a person, or a plain error said as it is.
+func Said(err error) *store.Msg {
+	var r *Refusal
+	if errors.As(err, &r) && r.Said != nil {
+		return r.Said
+	}
+	return say("error", "error", errText(err))
+}
+
+// authorize is the one place that says who may do what: a person anything, an agent what is neither the person's own
+// nor managing the iteration, a plugin what the iteration's collaboration level allows short of the person's own.
 func authorize(a Actor, it store.Iteration, op Op) error {
 	switch a.Kind {
 	case ActorHuman:
 		return nil
 	case ActorAgent:
-		if personal[op] || op == OpRetry {
-			return refuse(RefusedDenied, "only the person decides that, on the iteration's page")
+		if personal[op] || managing[op] {
+			return refuse(RefusedDenied, say("denied_person"), "only the person decides that, on the iteration's page")
 		}
 		return nil
 	case ActorPlugin:
 		if personal[op] {
-			return refuse(RefusedDenied, "access denied or resource unavailable")
+			return refuse(RefusedDenied, say("denied"), "access denied or resource unavailable")
 		}
 		level := it.Config.Collab
 		if level == "" {
@@ -106,23 +144,29 @@ func authorize(a Actor, it store.Iteration, op Op) error {
 		if need, ok := opRank[op]; ok && collabRank[level] >= need {
 			return nil
 		}
-		return refuse(RefusedDenied, "access denied or resource unavailable")
+		return refuse(RefusedDenied, say("denied"), "access denied or resource unavailable")
 	}
-	return refuse(RefusedDenied, "unknown caller")
+	return refuse(RefusedDenied, say("denied"), "unknown caller")
 }
 
 func (e *Engine) iteration(ctx context.Context, a Actor, iid string, op Op) (store.Iteration, error) {
 	it, err := e.st.Iteration(ctx, iid)
 	if errors.Is(err, store.ErrNotFound) {
 		if a.Kind == ActorPlugin {
-			return it, refuse(RefusedDenied, "access denied or resource unavailable")
+			return it, refuse(RefusedDenied, say("denied"), "access denied or resource unavailable")
 		}
-		return it, refuse(RefusedNotFound, "there is no iteration %q", iid)
+		return it, refuse(RefusedNotFound, say("no_iteration", "iteration", iid), "there is no iteration %q", iid)
 	}
 	if err != nil {
 		return it, err
 	}
-	return it, authorize(a, it, op)
+	if err := authorize(a, it, op); err != nil {
+		return it, err
+	}
+	if it.State == store.StateTerminated && op != OpView && op != OpVerify && op != OpTerminate {
+		return it, refuse(RefusedInvalid, say("terminated", "iteration", it.ID), "iteration %s was ended", it.ID)
+	}
+	return it, nil
 }
 
 // binding is the run an agent's conversation was opened for, when the plugin opened it.
@@ -215,10 +259,10 @@ const (
 // an existing task or an earlier one of the batch.
 func CheckTasks(list []TaskInput, existing []store.Task) error {
 	if len(list) == 0 {
-		return refuse(RefusedInvalid, "no tasks given")
+		return refuse(RefusedInvalid, say("no_tasks"), "no tasks given")
 	}
 	if len(list) > maxBatch {
-		return refuse(RefusedInvalid, "at most %d tasks at once", maxBatch)
+		return refuse(RefusedInvalid, say("too_many_tasks", "max", maxBatch), "at most %d tasks at once", maxBatch)
 	}
 	known := map[string]bool{}
 	for _, t := range existing {
@@ -228,22 +272,22 @@ func CheckTasks(list []TaskInput, existing []store.Task) error {
 		n := i + 1
 		switch {
 		case strings.TrimSpace(t.Title) == "":
-			return refuse(RefusedInvalid, "task %d has no title", n)
+			return refuse(RefusedInvalid, say("task_no_title", "n", n), "task %d has no title", n)
 		case len([]rune(t.Title)) > maxTitle:
-			return refuse(RefusedInvalid, "task %d: the title is longer than %d characters", n, maxTitle)
+			return refuse(RefusedInvalid, say("task_title_long", "n", n, "max", maxTitle), "task %d: the title is longer than %d characters", n, maxTitle)
 		case len(t.Body)+len(t.Criteria) > maxText:
-			return refuse(RefusedInvalid, "task %d is longer than %d bytes", n, maxText)
+			return refuse(RefusedInvalid, say("task_long", "n", n, "max", maxText), "task %d is longer than %d bytes", n, maxText)
 		case t.Verify != "" && t.Verify != "require" && t.Verify != "waive":
-			return refuse(RefusedInvalid, "task %d: verify is require, waive, or left out", n)
+			return refuse(RefusedInvalid, say("task_bad_verify", "n", n), "task %d: verify is require, waive, or left out", n)
 		}
 		for _, need := range t.Needs {
 			if !known[need] {
-				return refuse(RefusedInvalid, "task %d needs %q, which is neither a task of this iteration nor an earlier one in this batch", n, need)
+				return refuse(RefusedInvalid, say("task_bad_need", "n", n, "need", need), "task %d needs %q, which is neither a task of this iteration nor an earlier one in this batch", n, need)
 			}
 		}
 		if t.Ref != "" {
 			if known[t.Ref] {
-				return refuse(RefusedInvalid, "task %d: ref %q is used twice or names an existing task", n, t.Ref)
+				return refuse(RefusedInvalid, say("task_bad_ref", "n", n, "ref", t.Ref), "task %d: ref %q is used twice or names an existing task", n, t.Ref)
 			}
 			known[t.Ref] = true
 		}
@@ -251,10 +295,10 @@ func CheckTasks(list []TaskInput, existing []store.Task) error {
 	return nil
 }
 
-// NewTasks turns checked input into records. What a person adds is approved; what an agent or a plugin adds waits
-// for the person only when every plan change is to be reviewed.
+// NewTasks turns checked input into records. What a person adds, or a schedule they wrote, is approved; what an agent
+// or a plugin adds waits for the person only when every plan change is to be reviewed.
 func NewTasks(a Actor, c store.Config, request string, list []TaskInput) []store.NewTask {
-	approved := a.Kind == ActorHuman || c.PlanReview != "each"
+	approved := a.Kind == ActorHuman || a.Kind == ActorSchedule || c.PlanReview != "each"
 	out := make([]store.NewTask, 0, len(list))
 	for i, t := range list {
 		out = append(out, store.NewTask{
@@ -286,14 +330,11 @@ func (e *Engine) AddTasks(ctx context.Context, a Actor, in AddInput) (AddResult,
 		in.Iteration = b.IID
 	}
 	if in.Iteration == "" {
-		return AddResult{}, refuse(RefusedInvalid, "say which iteration")
+		return AddResult{}, refuse(RefusedInvalid, say("need_iteration"), "say which iteration")
 	}
 	it, err := e.iteration(ctx, a, in.Iteration, OpAddTasks)
 	if err != nil {
 		return AddResult{}, err
-	}
-	if it.State == store.StateTerminated {
-		return AddResult{}, refuse(RefusedInvalid, "iteration %s was ended; nothing is added to it", it.ID)
 	}
 	list := in.Tasks
 	if len(list) == 0 && strings.TrimSpace(in.Text) != "" {
@@ -400,7 +441,10 @@ func (e *Engine) Verify(ctx context.Context, a Actor, in VerifyInput) (VerifyRes
 	if err != nil {
 		return VerifyResult{}, err
 	}
-	bound := b != nil && b.Task != "" && (in.Iteration == "" || in.Iteration == b.IID) && (in.Task == "" || in.Task == b.Task)
+	if b != nil && in.Iteration == "" {
+		in.Iteration = b.IID
+	}
+	bound := b != nil && b.Task != "" && in.Iteration == b.IID && (in.Task == "" || in.Task == b.Task)
 	if bound {
 		in.Iteration, in.Task = b.IID, b.Task
 		if in.Rev == 0 && b.Role == store.RoleReview {
@@ -409,13 +453,13 @@ func (e *Engine) Verify(ctx context.Context, a Actor, in VerifyInput) (VerifyRes
 	}
 	switch {
 	case in.Iteration == "" || in.Task == "":
-		return VerifyResult{}, refuse(RefusedInvalid, "say which iteration and task")
+		return VerifyResult{}, refuse(RefusedInvalid, say("need_task"), "say which iteration and task")
 	case in.Decision != verdictPass && in.Decision != verdictReject:
-		return VerifyResult{}, refuse(RefusedInvalid, "decision is pass or reject")
+		return VerifyResult{}, refuse(RefusedInvalid, say("bad_decision"), "decision is pass or reject")
 	case strings.TrimSpace(in.Basis) == "":
-		return VerifyResult{}, refuse(RefusedInvalid, "a verdict needs its basis: what was checked and what it showed, or what is wrong")
+		return VerifyResult{}, refuse(RefusedInvalid, say("need_basis"), "a verdict needs its basis: what was checked and what it showed, or what is wrong")
 	case len(in.Basis) > maxText:
-		return VerifyResult{}, refuse(RefusedInvalid, "the basis is longer than %d bytes", maxText)
+		return VerifyResult{}, refuse(RefusedInvalid, say("too_long", "max", maxText, "field", "basis"), "the basis is longer than %d bytes", maxText)
 	}
 	it, err := e.iteration(ctx, a, in.Iteration, OpVerify)
 	if err != nil {
@@ -425,7 +469,7 @@ func (e *Engine) Verify(ctx context.Context, a Actor, in VerifyInput) (VerifyRes
 	err = e.st.Tx(ctx, func(tx *store.Tx) error {
 		task, err := tx.Task(ctx, it.ID, in.Task)
 		if errors.Is(err, store.ErrNotFound) {
-			return refuse(RefusedNotFound, "iteration %s has no task %q", it.ID, in.Task)
+			return refuse(RefusedNotFound, say("no_task", "iteration", it.ID, "task", in.Task), "iteration %s has no task %q", it.ID, in.Task)
 		}
 		if err != nil {
 			return err
@@ -436,13 +480,13 @@ func (e *Engine) Verify(ctx context.Context, a Actor, in VerifyInput) (VerifyRes
 		}
 		switch {
 		case task.OutputRev == 0:
-			return refuse(RefusedInvalid, "task %s has no output to verify yet; it is collected when its executor's turn ends", task.ID)
+			return refuse(RefusedInvalid, say("no_output", "task", task.ID), "task %s has no output to verify yet; it is collected when its executor's turn ends", task.ID)
 		case rev == 0:
-			return refuse(RefusedInvalid, "say which version you verified; the current one is %d", task.OutputRev)
+			return refuse(RefusedInvalid, say("need_version", "current", task.OutputRev, "task", task.ID), "say which version you verified; the current one is %d", task.OutputRev)
 		case rev > task.OutputRev || rev < 0:
-			return refuse(RefusedInvalid, "task %s has no version %d; the current one is %d", task.ID, rev, task.OutputRev)
+			return refuse(RefusedInvalid, say("no_version", "task", task.ID, "rev", rev, "current", task.OutputRev), "task %s has no version %d; the current one is %d", task.ID, rev, task.OutputRev)
 		case rev != task.OutputRev:
-			return refuse(RefusedStale, "version %d of task %s was replaced by version %d; verify that one", rev, task.ID, task.OutputRev)
+			return refuse(RefusedStale, say("stale_version", "rev", rev, "task", task.ID, "current", task.OutputRev), "version %d of task %s was replaced by version %d; verify that one", rev, task.ID, task.OutputRev)
 		}
 		out, err := tx.Output(ctx, it.ID, task.ID, rev)
 		if err != nil {
@@ -475,7 +519,7 @@ func (e *Engine) Verify(ctx context.Context, a Actor, in VerifyInput) (VerifyRes
 
 // applyVerdict moves a task on by a verdict on its current version, while that version is not taken in.
 func applyVerdict(ctx context.Context, tx *store.Tx, it store.Iteration, t store.Task, out store.Output, v *store.Verdict) error {
-	if out.Acceptance != nil && out.Acceptance.Decision == store.Accepted {
+	if (out.Acceptance != nil && out.Acceptance.Decision == store.Accepted) || it.State == store.StateTerminated {
 		return nil
 	}
 	if personOnly(it.Config, t, out) && v.By.Kind != string(ActorHuman) {
@@ -502,8 +546,7 @@ func sendBack(ctx context.Context, tx *store.Tx, it store.Iteration, t store.Tas
 	reworks := t.Reworks
 	detail := map[string]any{"rev": rev, "by": by, "text": text, "counts": counts}
 	if counts && reworks >= it.Config.ReworkLimit {
-		why := fmt.Sprintf("sent back %d time(s) already, the limit set for this iteration", reworks)
-		if err := tx.UpdateTask(ctx, it.ID, t.ID, store.TaskUpdate{Phase: store.PhaseWork, Wait: str(WaitReworkLimit), Detail: &why}); err != nil {
+		if err := tx.UpdateTask(ctx, it.ID, t.ID, store.TaskUpdate{Phase: store.PhaseWork, Wait: str(WaitReworkLimit), Detail: say(WaitReworkLimit, "reworks", reworks)}); err != nil {
 			return err
 		}
 		_, err := tx.Record(ctx, store.HistoryEntry{IID: it.ID, Task: t.ID, EventKey: fmt.Sprintf("limit:%s:%s:%d", it.ID, t.ID, rev), Actor: "plugin",
@@ -527,5 +570,5 @@ func reopen(ctx context.Context, tx *store.Tx, iid string) error {
 	if err != nil || cur.State != store.StateCompleted {
 		return err
 	}
-	return tx.UpdateIteration(ctx, iid, store.IterationUpdate{State: store.StateRunning, Reason: str("")})
+	return tx.UpdateIteration(ctx, iid, store.IterationUpdate{State: store.StateRunning, Reason: unsaid()})
 }

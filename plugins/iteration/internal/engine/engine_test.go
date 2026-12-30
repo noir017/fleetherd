@@ -23,6 +23,8 @@ type rig struct {
 	mu   sync.Mutex
 	eng  *Engine
 	st   *store.Store
+	// minute is the engine's minute, for the main agent's wake interval.
+	minute time.Duration
 }
 
 // newRig makes a repository whose checkout has the person's own unfinished work in it: a modified file, a staged
@@ -46,7 +48,13 @@ func newRig(t *testing.T) *rig {
 	mustWrite(t, filepath.Join(root, "b.txt"), "b, staged by the person\n")
 	gitOut(t, root, "add", "b.txt")
 	mustWrite(t, filepath.Join(root, "notes.txt"), "the person's untracked notes\n")
-	r := &rig{t: t, root: root, data: filepath.Join(base, "data"), gw: newFakeGateway(t, root)}
+	return newRigAt(t, root, filepath.Join(base, "data"))
+}
+
+// newRigAt runs an engine on the given place, with sessions that commit what they are asked for.
+func newRigAt(t *testing.T, root, data string) *rig {
+	t.Helper()
+	r := &rig{t: t, root: root, data: data, gw: newFakeGateway(t, root)}
 	if err := os.MkdirAll(r.data, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +98,7 @@ func (r *rig) start() {
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	eng := New(Options{Store: st, Gateway: r.gw, CheckEvery: time.Hour, Logf: r.t.Logf})
+	eng := New(Options{Store: st, Gateway: r.gw, CheckEvery: time.Hour, Logf: r.t.Logf, Minute: r.minute})
 	r.mu.Lock()
 	r.eng, r.st = eng, st
 	r.mu.Unlock()
@@ -160,7 +168,7 @@ func (r *rig) waitState(iid, state string, within time.Duration) store.Iteration
 		if time.Now().After(deadline) {
 			tasks, _ := st.Tasks(context.Background(), iid)
 			r.t.Logf("repository:\n%s", gitOut(r.t, r.root, "log", "--all", "--graph", "--format=%h %s (%an)", "--name-status"))
-			r.t.Fatalf("iteration %s is %q (%s), not %q; tasks: %s", iid, it.State, it.StateReason, state, mustJSONText(tasks))
+			r.t.Fatalf("iteration %s is %q (%s), not %q; tasks: %s", iid, it.State, said(it.StateReason), state, mustJSONText(tasks))
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
@@ -317,3 +325,5 @@ func TestAHalfMadeWorktreeIsMadeAgain(t *testing.T) {
 		t.Fatalf("main changed by %q, want only the new file", got)
 	}
 }
+
+func said(m *store.Msg) string { return mustJSONText(m) }
