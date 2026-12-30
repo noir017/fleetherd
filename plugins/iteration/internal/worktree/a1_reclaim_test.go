@@ -176,10 +176,13 @@ func TestA1ReclaimKeepsAWorktreeWithUnsavedWork(t *testing.T) {
 // What is the plugin's own in the worktree, and an uncommitted file that was kept as it is, do not hold it back.
 func TestA1ReclaimRemovesWhatIsSavedOrNobodysWork(t *testing.T) {
 	for name, do := range map[string]func(fx *reclaimFixture){
-		"clean":            func(*reclaimFixture) {},
-		"staged inputs":    func(fx *reclaimFixture) { fx.write(".fleetherd-iter/inputs/T0/in.txt", "from T0") },
-		"kept as it is":    func(fx *reclaimFixture) { fx.write("report.md", "v1"); fx.keep("report.md", "v1") },
-		"committed change": func(fx *reclaimFixture) { fx.write("app.txt", "v2\n"); runGit(fx.t, fx.wt.WorktreeAbs, "-c", "user.email=me@example.com", "-c", "user.name=me", "commit", "-qam", "v2") },
+		"clean":         func(*reclaimFixture) {},
+		"staged inputs": func(fx *reclaimFixture) { fx.write(".fleetherd-iter/inputs/T0/in.txt", "from T0") },
+		"kept as it is": func(fx *reclaimFixture) { fx.write("report.md", "v1"); fx.keep("report.md", "v1") },
+		"committed change": func(fx *reclaimFixture) {
+			fx.write("app.txt", "v2\n")
+			runGit(fx.t, fx.wt.WorktreeAbs, "-c", "user.email=me@example.com", "-c", "user.name=me", "commit", "-qam", "v2")
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			fx := newReclaimFixture(t)
