@@ -199,7 +199,9 @@ func listNeeds(ctx context.Context, q queryer, iid string) (map[string][]string,
 	return out, rows.Err()
 }
 
-func (s *Store) Tasks(ctx context.Context, iid string) ([]Task, error) { return listTasks(ctx, s.db, iid) }
+func (s *Store) Tasks(ctx context.Context, iid string) ([]Task, error) {
+	return listTasks(ctx, s.db, iid)
+}
 
 func (t *Tx) Tasks(ctx context.Context, iid string) ([]Task, error) { return listTasks(ctx, t.tx, iid) }
 
@@ -216,9 +218,13 @@ func getTask(ctx context.Context, q queryer, iid, id string) (Task, error) {
 	return t, err
 }
 
-func (s *Store) Task(ctx context.Context, iid, id string) (Task, error) { return getTask(ctx, s.db, iid, id) }
+func (s *Store) Task(ctx context.Context, iid, id string) (Task, error) {
+	return getTask(ctx, s.db, iid, id)
+}
 
-func (t *Tx) Task(ctx context.Context, iid, id string) (Task, error) { return getTask(ctx, t.tx, iid, id) }
+func (t *Tx) Task(ctx context.Context, iid, id string) (Task, error) {
+	return getTask(ctx, t.tx, iid, id)
+}
 
 // NewTask is a task to add; Needs names tasks already in the iteration, or earlier ones of the same batch by their Ref.
 type NewTask struct {

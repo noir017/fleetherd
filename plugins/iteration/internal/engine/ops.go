@@ -29,7 +29,9 @@ type Actor struct {
 	Agent string
 }
 
-func (a Actor) Ref() store.ActorRef { return store.ActorRef{Kind: string(a.Kind), ID: a.ID, Agent: a.Agent} }
+func (a Actor) Ref() store.ActorRef {
+	return store.ActorRef{Kind: string(a.Kind), ID: a.ID, Agent: a.Agent}
+}
 
 func (a Actor) label() string { return string(a.Kind) + ":" + a.ID }
 

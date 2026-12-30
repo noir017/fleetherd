@@ -1,0 +1,11 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "outDir": "./.test-out",
+    "rootDir": "./src",
+    "types": ["node"]
+  },
+  "include": ["src/labels.ts", "src/labels.test.ts"],
+  "exclude": []
+}

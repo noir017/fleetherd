@@ -1,0 +1,136 @@
+{
+  "id": "iteration",
+  "name": "Iteration",
+  "version": "0.2.0",
+  "apiVersion": 1,
+  "entry": {
+    "runtime": "exec",
+    "path": "bin/iteration"
+  },
+  "activation": [
+    "onStartup"
+  ],
+  "capabilities": {
+    "required": [],
+    "optional": [
+      "agents.health",
+      "events.subscribe",
+      "grants.scope",
+      "operations.query",
+      "services.provide",
+      "sessions.actions",
+      "topics.manage",
+      "ui.entries",
+      "ui.views",
+      "workspace.exec",
+      "workspace.files"
+    ]
+  },
+  "contributes": {
+    "entries": [
+      {
+        "id": "iterations-nav",
+        "where": "activity",
+        "title": "Iterations",
+        "icon": "iterate",
+        "show": "always",
+        "view": "iterations-side"
+      }
+    ],
+    "views": [
+      {
+        "id": "iterations",
+        "title": "Iterations",
+        "place": "page",
+        "ui": 1
+      },
+      {
+        "id": "iterations-side",
+        "title": "Iterations",
+        "place": "side",
+        "ui": 1
+      }
+    ],
+    "sessionActions": [
+      {
+        "id": "manage.view",
+        "title": "Show iterations, one iteration's tasks, or one task with its outputs and verdicts"
+      },
+      {
+        "id": "manage.tasks.add",
+        "title": "Add tasks to an iteration"
+      },
+      {
+        "id": "manage.verify",
+        "title": "Record a pass or reject verdict on one version of a task's output"
+      }
+    ],
+    "tools": [
+      {
+        "name": "view",
+        "description": "Show this session's iteration and task: the task list, or one task with its output versions and verdicts. Pass iteration or task to look elsewhere.",
+        "action": "manage.view",
+        "scope": "bound",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "iteration": { "type": "string", "description": "Iteration id; defaults to this session's." },
+            "task": { "type": "string", "description": "Task id; defaults to this session's task." },
+            "body": { "type": "boolean", "description": "Include the full reply of the current output." }
+          },
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "add_tasks",
+        "description": "Add tasks to this session's iteration. Give text with one task per line (indented lines are its details), or tasksJson.",
+        "action": "manage.tasks.add",
+        "scope": "bound",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "text": { "type": "string", "description": "One task per line; indented lines below a task are its details." },
+            "tasksJson": { "type": "string", "description": "JSON array of {title, body?, criteria?, needs?: [task ids], ref?}." },
+            "requestId": { "type": "string", "description": "Repeating a call with the same requestId adds nothing twice." },
+            "iteration": { "type": "string", "description": "Iteration id; defaults to this session's." }
+          },
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "verify",
+        "description": "Record your verdict on the current output of this session's task. A pass needs its basis: what you checked and what it showed.",
+        "action": "manage.verify",
+        "scope": "bound",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "decision": { "type": "string", "enum": ["pass", "reject"], "description": "pass or reject." },
+            "basis": { "type": "string", "description": "What you checked and what it showed; for a reject, what is wrong." },
+            "rev": { "type": "integer", "description": "Output version; defaults to the one this session was given." },
+            "iteration": { "type": "string", "description": "Iteration id; defaults to this session's." },
+            "task": { "type": "string", "description": "Task id; defaults to this session's task." }
+          },
+          "required": ["decision"],
+          "additionalProperties": false
+        }
+      }
+    ]
+  },
+  "services": {
+    "provides": [
+      {
+        "id": "iteration.supervision",
+        "version": "2.0.0",
+        "title": "Iteration supervision",
+        "actions": [
+          { "id": "iterations.list", "title": "List the iterations this caller may see", "effect": false },
+          { "id": "progress.get", "title": "One iteration's tasks and where each stands", "effect": false },
+          { "id": "results.get", "title": "One task with its output versions, verdicts and reply", "effect": false },
+          { "id": "task.add", "title": "Add tasks to an iteration", "effect": true },
+          { "id": "task.verify", "title": "Record a verdict on one version of a task's output", "effect": true }
+        ]
+      }
+    ]
+  }
+}

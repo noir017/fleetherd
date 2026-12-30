@@ -55,6 +55,7 @@ type Engine struct {
 	failures  map[string]int
 	checked   map[string]time.Time
 	repoLocks map[string]*sync.Mutex
+	begins    map[string]*sync.Mutex
 	wg        sync.WaitGroup
 }
 
@@ -77,7 +78,7 @@ func New(o Options) *Engine {
 	return &Engine{
 		st: o.Store, gw: o.Gateway, now: o.Now, logf: o.Logf, changed: o.Changed, every: o.CheckEvery,
 		ctx: ctx, cancel: cancel, wakes: map[string]*wakeState{}, busy: map[string]bool{}, failures: map[string]int{},
-		checked: map[string]time.Time{}, repoLocks: map[string]*sync.Mutex{},
+		checked: map[string]time.Time{}, repoLocks: map[string]*sync.Mutex{}, begins: map[string]*sync.Mutex{},
 	}
 }
 
@@ -223,13 +224,16 @@ func (e *Engine) later(iid string, d time.Duration) {
 }
 
 func (e *Engine) repoLock(host, root string) *sync.Mutex {
+	return e.keyLock(e.repoLocks, host+"\x00"+root)
+}
+
+func (e *Engine) keyLock(locks map[string]*sync.Mutex, key string) *sync.Mutex {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	key := host + "\x00" + root
-	m := e.repoLocks[key]
+	m := locks[key]
 	if m == nil {
 		m = &sync.Mutex{}
-		e.repoLocks[key] = m
+		locks[key] = m
 	}
 	return m
 }

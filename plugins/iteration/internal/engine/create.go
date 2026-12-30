@@ -101,6 +101,9 @@ const WorkspaceWorktree = "worktree"
 // Begin records the iteration and asks the gateway for its grant with the person's one-time approval, before the
 // page's call returns. A second click with the same create key gets the iteration the first one made.
 func (e *Engine) Begin(ctx context.Context, p Plan, approvalToken string) (store.Iteration, error) {
+	lock := e.keyLock(e.begins, p.CreateKey)
+	lock.Lock()
+	defer lock.Unlock()
 	var it store.Iteration
 	err := e.st.Tx(ctx, func(tx *store.Tx) error {
 		var created bool
