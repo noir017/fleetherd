@@ -494,12 +494,8 @@ func (a *App) computeBoardLimits(
 			}
 		}
 		if len(workerIDs) > 0 {
-			healthList, hErr := st.ListAgentHealth(ctx)
+			healthByID, hErr := st.AgentHealthIn(ctx, summary.ID, nowMs)
 			if hErr == nil {
-				healthByID := make(map[string]store.AgentHealthRecord, len(healthList))
-				for _, h := range healthList {
-					healthByID[h.AgentID] = h
-				}
 				var quotaAgents []string
 				var unavailableAgents []string
 				var earliestQuotaResume int64

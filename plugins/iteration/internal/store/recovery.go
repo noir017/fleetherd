@@ -56,13 +56,10 @@ type AgentHealthRecord struct {
 	NextCheckAt         int64  `json:"nextCheckAt,omitempty"`
 	CheckCount          int    `json:"checkCount,omitempty"`
 	ProbeInFlightTaskID string `json:"probeInFlightTaskId,omitempty"`
-	FailedJob           string `json:"failedJob,omitempty"` // the one job that failed with it since it last did one, ManyJobs for several
+	FailedJob           string `json:"failedJob,omitempty"` // the one job that failed with it since it last did one
 	FailedAt            int64  `json:"failedAt,omitempty"`
 	UpdatedAt           int64  `json:"updatedAt"`
 }
-
-// ManyJobs stands in FailedJob for more than one.
-const ManyJobs = "*"
 
 // TaskRecoveryRecord persists per-task backoff, unknown-outcome reconciliation, and handoff state.
 type TaskRecoveryRecord struct {
@@ -192,8 +189,30 @@ func (s *Store) ListAgentHealth(ctx context.Context) ([]AgentHealthRecord, error
 	return out, rows.Err()
 }
 
-// ClaimAgentProbeLock gives one job the trial of an agent that rests and may be tried by now: its rest is over, or the
-// time has come at which it is tried when nobody else is there. True only for the caller that got it.
+// AgentIn is what an agent's failures in one iteration are on record under. What the gateway says of it is under its own id.
+func AgentIn(iterationID, agentID string) string { return iterationID + "/" + agentID }
+
+// AgentHealthIn returns the agents that are not simply well for an iteration: what the gateway said of them goes before
+// what their failures there came to. Failures on record under an agent's own id are of a version before, and past.
+func (s *Store) AgentHealthIn(ctx context.Context, iterationID string, nowMs int64) (map[string]AgentHealthRecord, error) {
+	all, err := s.ListAgentHealth(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]AgentHealthRecord, len(all))
+	for _, h := range all {
+		id, here := strings.CutPrefix(h.AgentID, iterationID+"/")
+		_, said := out[id]
+		switch {
+		case h.Status == "available":
+		case here && !said, !here && !strings.Contains(id, "/") && h.FailureCategory == "" && h.CooldownUntil > nowMs:
+			out[id] = h
+		}
+	}
+	return out, nil
+}
+
+// ClaimAgentProbeLock gives one job the trial of an agent whose rest is over. True only for the caller that got it.
 func (s *Store) ClaimAgentProbeLock(ctx context.Context, agentID, taskID string, nowMs int64) (bool, error) {
 	if strings.TrimSpace(agentID) == "" || strings.TrimSpace(taskID) == "" {
 		return false, fmt.Errorf("%w: agentId and taskId are required", domain.ErrInvalidInput)
@@ -204,8 +223,8 @@ func (s *Store) ClaimAgentProbeLock(ctx context.Context, agentID, taskID string,
 		WHERE agent_id = ?
 		  AND status <> 'available'
 		  AND probe_in_flight_task_id = ''
-		  AND (cooldown_until <= ? OR next_check_at BETWEEN 1 AND ?)
-	`, taskID, nowMs, agentID, nowMs, nowMs)
+		  AND cooldown_until <= ?
+	`, taskID, nowMs, agentID, nowMs)
 	if err != nil {
 		return false, fmt.Errorf("claim agent probe lock: %w", err)
 	}

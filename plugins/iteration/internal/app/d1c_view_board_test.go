@@ -91,7 +91,7 @@ func TestD1cBoardBucketsLimitsAndScale(t *testing.T) {
 	}
 	futureMs := st.NowMs() + int64(30*time.Minute/time.Millisecond)
 	if _, err := st.UpsertAgentHealth(ctx, store.AgentHealthRecord{
-		AgentID:         "worker-a",
+		AgentID:         store.AgentIn("iter-board", "worker-a"),
 		Status:          "cooldown",
 		FailureCategory: "agent_quota",
 		Reason:          "quota exhausted",

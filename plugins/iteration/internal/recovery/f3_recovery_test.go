@@ -115,7 +115,7 @@ func TestTickRecoveryAllowsCanaryWhenHealthProbeUnknown(t *testing.T) {
 
 	// Expire cooldown and tick with unknownHealthProbe -> must dispatch canary.
 	if _, err := st.UpsertAgentHealth(ctx, store.AgentHealthRecord{
-		AgentID:       "worker-a",
+		AgentID:       store.AgentIn("iter-c", "worker-a"),
 		Status:        string(roles.AgentQuotaExhausted),
 		Reason:        "quota_exhausted",
 		CooldownUntil: now.Add(-time.Second).UnixMilli(),

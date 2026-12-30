@@ -5,7 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/roles"
 )
 
@@ -20,118 +19,81 @@ func (n *night) once(task, agent string) {
 	n.end(context.Background(), task)
 }
 
-func (n *night) state(agent string) roles.AgentAvailability {
+// rest is how long x still rests in an iteration.
+func (n *night) rest(iterationID string) time.Duration {
 	n.t.Helper()
-	states, err := n.mgr.AgentStates(context.Background())
+	health, err := n.st.AgentHealthIn(context.Background(), iterationID, n.now.UnixMilli())
 	if err != nil {
 		n.t.Fatal(err)
 	}
-	return states[agent]
-}
-
-// rest is how long x still rests.
-func (n *night) rest() time.Duration {
-	h, err := n.st.GetAgentHealth(context.Background(), "x")
-	if err != nil || h.Status == string(roles.AgentAvailable) {
-		return 0
+	if h, out := health["x"]; out {
+		return time.UnixMilli(h.CooldownUntil).Sub(n.now).Round(time.Second)
 	}
-	return time.UnixMilli(h.CooldownUntil).Sub(n.now).Round(time.Minute)
+	return 0
 }
 
-func TestAnAgentRestsAfterTwoJobsInARow(t *testing.T) {
+func (n *night) trial(agent, task string) bool {
+	n.t.Helper()
+	ok, err := n.mgr.Trial(context.Background(), agent, "it", task)
+	if err != nil {
+		n.t.Fatal(err)
+	}
+	return ok
+}
+
+func TestAFailureCountsInItsOwnIterationAlone(t *testing.T) {
 	ctx := context.Background()
-	n := newNight(t, out, time.Second, "T1", "T2", "T3", "T4", "T5", "T6")
-	for range 4 {
+	n := newNight(t, out, time.Second, "T1", "T2", "T3", "T4", "T5")
+	for i, want := range []time.Duration{30 * time.Second, time.Minute, 2 * time.Minute, time.Hour, time.Hour} {
 		n.once("T1", "x")
-		n.now = n.now.Add(time.Minute)
-	}
-	if n.rest() != 0 {
-		t.Fatal("it rests over one job, which may be the job's own doing")
-	}
-	n.once("T2", "x")
-	if n.rest() != time.Hour {
-		t.Fatalf("after a second job it rests for %s, want an hour", n.rest())
-	}
-	for i, want := range []time.Duration{2 * time.Hour, 4 * time.Hour, 4 * time.Hour} {
-		n.now = n.now.Add(n.rest())
-		// The gateway knows nothing against it. That is not a job done.
-		if _, err := n.mgr.HearFromGateway(ctx, HealthObservation{AgentID: "x", Available: true}); err != nil {
-			t.Fatal(err)
+		if n.rest("it") != want || n.rest("other") != 0 {
+			t.Fatalf("after failure %d it rests for %s, and elsewhere for %s; want %s and nothing", i+1, n.rest("it"), n.rest("other"), want)
 		}
-		if ok, err := n.mgr.Trial(ctx, "x", "it", "T3"); err != nil || !ok {
-			t.Fatalf("one job finds out: %v, %v", ok, err)
-		}
-		if ok, err := n.mgr.Trial(ctx, "x", "it", "T4"); err != nil || ok {
-			t.Fatalf("and only one: %v, %v", ok, err)
-		}
-		n.once("T3", "x")
-		if n.rest() != want {
-			t.Fatalf("rest %d is %s, want %s", i+2, n.rest(), want)
-		}
+		n.now = n.now.Add(want)
 	}
-	if err := n.mgr.RecordAgentSuccess(ctx, "x"); err != nil {
-		t.Fatal(err)
+	// Its hour is over: one job finds out, and not first the one that failed last.
+	if n.trial("x", "T1") || !n.trial("x", "T2") || n.trial("x", "T3") {
+		t.Fatal("want T2 alone to be tried")
 	}
-	n.once("T5", "x")
-	if n.rest() != 0 {
-		t.Fatal("something was handed in, and the count did not begin anew")
+	if err := n.mgr.RecordAgentSuccess(ctx, "other", "x"); err != nil || n.trial("x", "T3") {
+		t.Fatalf("something handed in elsewhere says nothing here, %v", err)
 	}
-	n.now = n.now.Add(time.Minute)
-	n.once("T6", "x")
-	if n.rest() != time.Hour {
-		t.Fatalf("the rests did not begin anew: %s", n.rest())
+	if err := n.mgr.RecordAgentSuccess(ctx, "it", "x"); err != nil || !n.trial("x", "T3") || !n.trial("x", "T4") {
+		t.Fatalf("something was handed in, and it still rests, %v", err)
+	}
+	if n.once("T5", "x"); n.rest("it") != 30*time.Second {
+		t.Fatalf("the count did not begin anew: %s", n.rest("it"))
 	}
 }
 
-// With somebody else there an agent rests for as long as it is to; with nobody, the one whose hour is over first is tried.
-func TestWithEverybodyRestingTheFirstToBeDueIsTried(t *testing.T) {
-	n := newNight(t, out, time.Second, "T1", "T2", "T3", "T4")
-	both := []domain.RoleCandidate{{AgentID: "x"}, {AgentID: "y"}}
-	n.once("T1", "x")
-	n.now = n.now.Add(time.Minute)
-	n.once("T2", "x")
-	n.now = n.now.Add(61 * time.Minute)
-	n.once("T3", "x") // its trial: two hours from here
-	n.once("T3", "y")
-	n.now = n.now.Add(65 * time.Minute)
-	pick := func() string {
-		states, err := n.mgr.AgentStates(context.Background())
-		if err != nil {
-			t.Fatal(err)
-		}
-		sel, err := roles.SelectOrTry(both, roles.For("it/T4", states), nil)
-		if err != nil {
-			return "nobody"
-		}
-		return sel.Candidate.AgentID
+// saying is a gateway that knows how x is.
+type saying struct{ obs HealthObservation }
+
+func (s *saying) CheckAgent(_ context.Context, id string) (HealthObservation, bool, error) {
+	if id != "x" {
+		return HealthObservation{AgentID: id, Available: true}, true, nil
 	}
-	if n.rest() < 50*time.Minute || n.state("x").Early == 0 {
-		t.Fatalf("x rests for %s: %+v", n.rest(), n.state("x"))
-	}
-	if got := pick(); got != "y" {
-		t.Fatalf("y is well, and %s is asked", got)
-	}
-	n.once("T4", "y") // the second in a row
-	if got := pick(); got != "x" {
-		t.Fatalf("nobody is well, x may be tried, and %s is asked", got)
-	}
+	return s.obs, true, nil
 }
 
-// "I could not do it" is an answer, but no job done: it does not count against an agent, and clears nothing either.
-func TestOnlyAJobDoneClearsWhatWasCounted(t *testing.T) {
-	n := newNight(t, out, time.Second, "T1", "T2", "T3")
+// What the gateway says holds everywhere, until the time it names, or until it takes it back.
+func TestTheGatewaySaysWhoIsOut(t *testing.T) {
+	ctx := context.Background()
+	n := newNight(t, FailureSignal{ErrorMessage: "You've hit your session limit"}, time.Second, "T1")
+	gw := &saying{HealthObservation{AgentID: "x", Status: string(roles.AgentQuotaExhausted), CooldownUntil: n.now.Add(3 * time.Hour).UnixMilli()}}
+	n.mgr.health = gw
 	n.once("T1", "x")
-	n.sig = FailureSignal{ReportedByAgent: true, ErrorMessage: "I could not do it"}
-	n.escalates = true
-	n.once("T2", "x")
-	if n.rest() != 0 {
-		t.Fatalf("it rests for %s over an answer", n.rest())
+	if n.going["T1"].agent != "y" {
+		t.Fatalf("T1 is with %s", n.going["T1"].agent)
 	}
-	n.sig = out
-	n.now = n.now.Add(time.Minute)
-	n.once("T3", "x")
-	if n.rest() != time.Hour {
-		t.Fatalf("it rests for %s, want an hour", n.rest())
+	for _, it := range []string{"it", "other"} {
+		if got := n.rest(it); got < 2*time.Hour+59*time.Minute || got > 3*time.Hour {
+			t.Fatalf("in %s it is out for %s, want until the time the gateway named", it, got)
+		}
+	}
+	gw.obs = HealthObservation{AgentID: "x", Available: true}
+	if _, err := n.mgr.HearFromGateway(ctx, gw.obs); err != nil || n.rest("it") != 0 || n.rest("other") != 0 {
+		t.Fatalf("it is back, and still out for %s, %v", n.rest("it"), err)
 	}
 }
 
@@ -152,12 +114,12 @@ func TestAJobNobodyGotDoneWaitsByItself(t *testing.T) {
 			for range 12 { // T1 goes from x to y, and T2 is done by x meanwhile
 				n.now = n.now.Add(time.Minute)
 				if n.going["T1"].agent == "y" {
-					if err := n.mgr.RecordAgentSuccess(ctx, "x"); err != nil {
+					if err := n.mgr.RecordAgentSuccess(ctx, "it", "x"); err != nil {
 						t.Fatal(err)
 					}
 				}
 				n.end(ctx, "T1")
-				if n.running() == 0 && n.going["T1"].agent == "y" && n.opened["y"] == 1+PlanFor("", classifyAt(tc.sig, n.now).Class).Retries {
+				if n.running() == 0 && n.going["T1"].agent == "y" && n.opened["y"] == 1+PlanFor("", Classify(tc.sig).Class).Retries {
 					break
 				}
 				if _, err := n.mgr.TickRecovery(ctx, "it", nil); err != nil {
@@ -202,11 +164,13 @@ func TestAJobDoesNotWaitForARestingAgentWhileAnotherIsWell(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := n.mgr.RecordAgentSuccess(ctx, "x"); err != nil {
+	if err := n.mgr.RecordAgentSuccess(ctx, "it", "x"); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := n.mgr.NoteAgentFailed(ctx, AgentFailure{AgentID: "y", Job: "it/T2", Signal: out, Out: true}); err != nil {
-		t.Fatal(err)
+	for range 4 { // y has had its tries
+		if _, err := n.mgr.NoteAgentFailed(ctx, AgentFailure{AgentID: "y", Job: "it/T2", Signal: out}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	n.now = n.now.Add(time.Minute)
 	if _, err := n.mgr.TickRecovery(ctx, "it", nil); err != nil || n.running() != 1 || n.going["T1"].agent != "x" {

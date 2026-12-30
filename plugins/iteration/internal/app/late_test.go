@@ -172,7 +172,7 @@ func TestASessionClosedUnderItsAgentIsToldAgain(t *testing.T) {
 				if !top.sum.Busy || top.said != 2 || !slices.Equal(top.sum.Tools, tools) {
 					l.fail("busy %v, told %d things, tools %v; want it at work again with %v", top.sum.Busy, top.said, top.sum.Tools, tools)
 				}
-				if h, err := l.store().GetAgentHealth(l.ctx, top.sum.AgentID); err == nil && who != "b" && h.FailedJob != "" {
+				if h, err := l.store().GetAgentHealth(l.ctx, store.AgentIn("it", top.sum.AgentID)); err == nil && who != "b" && h.FailedJob != "" {
 					l.fail("it counts against the agent: %+v", h)
 				}
 				l.wantDone()
@@ -435,8 +435,10 @@ func TestAReworkWaitsForWorkersWhoRest(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, w := range []string{"w1", "w2"} {
-		if _, _, err := mgr.NoteAgentFailed(l.ctx, recovery.AgentFailure{AgentID: w, Job: "it/T9", Signal: recovery.FailureSignal{ErrorMessage: "fetch failed"}, Out: true}); err != nil {
-			t.Fatal(err)
+		for range 4 { // it has had its tries
+			if _, err := mgr.NoteAgentFailed(l.ctx, recovery.AgentFailure{AgentID: w, Job: "it/T9", Signal: recovery.FailureSignal{ErrorMessage: "fetch failed"}}); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	l.finishAs(top, "reject")

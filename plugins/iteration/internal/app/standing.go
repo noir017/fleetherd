@@ -367,7 +367,7 @@ func (r *round) agents(ctx context.Context, taskID string, role domain.RoleName)
 	if err != nil {
 		return waitsFor{}, err
 	}
-	states, err := rec.AgentStates(ctx)
+	states, err := rec.AgentStates(ctx, r.it.ID)
 	if err != nil {
 		return waitsFor{}, err
 	}
@@ -380,7 +380,7 @@ func (r *round) agents(ctx context.Context, taskID string, role domain.RoleName)
 		if c.Role != role {
 			continue
 		}
-		if st := roles.For(r.it.ID+"/"+taskID, states)[c.AgentID]; st.Status != "" && st.Status != roles.AgentAvailable && st.Early == 0 {
+		if st := roles.For(r.it.ID+"/"+taskID, states)[c.AgentID]; st.Status != "" && st.Status != roles.AgentAvailable {
 			out = waitsFor{Kind: waitAgents, Detail: c.AgentID + ": " + st.Reason}
 			continue
 		}

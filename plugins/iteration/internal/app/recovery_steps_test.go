@@ -118,12 +118,12 @@ func role(r domain.RoleName, id string) domain.RoleCandidate {
 // the person with the reason. It never just reads "failed".
 func TestNoFailureIsLeftLyingOvernight(t *testing.T) {
 	for text, want := range map[string]string{
-		"Internal error": "waiting_human_failed",
 		"prompt is too long: 214000 tokens > 200000":                             "waiting_human_failed",
 		"fatal: unable to auto-detect email address\nCommitter identity unknown": "waiting_human_environment",
-		"API Error: 529 overloaded_error":                                        "", // waits
-		"You've hit your session limit · resets 3pm":                             "", // waits
-		"API Error: 401 authentication_error invalid x-api-key":                  "waiting_human_agent_sign_in",
+		"Internal error":                                        "", // waits
+		"API Error: 529 overloaded_error":                       "", // waits
+		"You've hit your session limit · resets 3pm":            "", // waits
+		"API Error: 401 authentication_error invalid x-api-key": "waiting_human_agent_sign_in",
 	} {
 		t.Run(text[:12], func(t *testing.T) {
 			t.Parallel()

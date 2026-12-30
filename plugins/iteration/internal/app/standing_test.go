@@ -745,13 +745,13 @@ func (l *life) answers(t domain.Task, rows []store.PendingDecisionRow) string {
 	if rec, err := st.GetTaskRecovery(ctx, "it", t.ID); err == nil && rec.State.Waits() && rec.NextRetryAt > l.now.UnixMilli() {
 		return "due at a time"
 	}
-	health, _ := st.ListAgentHealth(ctx)
-	for _, h := range health {
+	health, _ := st.AgentHealthIn(ctx, "it", l.now.UnixMilli())
+	for id, h := range health {
 		role := "w"
 		if t.Status == domain.TaskVerifying {
 			role = "r"
 		}
-		if strings.HasPrefix(h.AgentID, role) && h.Status != "available" && (h.CooldownUntil > l.now.UnixMilli() || h.ProbeInFlightTaskID != "") {
+		if strings.HasPrefix(id, role) && (h.CooldownUntil > l.now.UnixMilli() || h.ProbeInFlightTaskID != "") {
 			return "an agent rests"
 		}
 	}

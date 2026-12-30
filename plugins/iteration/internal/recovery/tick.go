@@ -1,7 +1,6 @@
 package recovery
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -153,10 +152,12 @@ func (m *Manager) dueLocked(ctx context.Context, iterationID string, approved ma
 		}
 		if !ok {
 			res.StillWaiting = append(res.StillWaiting, rec.TaskID)
+			health, err := m.store.AgentHealthIn(ctx, iterationID, nowMs)
+			if err != nil {
+				return nil, err
+			}
 			for _, c := range candidates {
-				if h, err := m.store.GetAgentHealth(ctx, c.AgentID); err == nil {
-					later(h.NextCheckAt)
-				}
+				later(health[c.AgentID].CooldownUntil)
 			}
 			continue
 		}
@@ -171,7 +172,10 @@ func (m *Manager) dueLocked(ctx context.Context, iterationID string, approved ma
 	return due, nil
 }
 
-// askAfterAgentsLocked asks the gateway about agents whose rest is over. down holds those it says are still out.
+// askEvery is how often the gateway is asked about an agent it says is out. That costs nothing.
+const askEvery = 5 * time.Minute
+
+// askAfterAgentsLocked asks the gateway about agents that were out by its own word, once that time is over. down holds those it says are still out.
 func (m *Manager) askAfterAgentsLocked(
 	ctx context.Context, iterationID string, recs []store.TaskRecoveryRecord, res *RecoveryTickResult, later func(int64),
 ) (map[string]bool, error) {
@@ -195,28 +199,24 @@ func (m *Manager) askAfterAgentsLocked(
 				continue
 			}
 			nowMs := m.now().UnixMilli()
-			if h.NextCheckAt > nowMs || h.NextCheckAt == 0 && h.CooldownUntil > nowMs {
-				later(cmp.Or(h.NextCheckAt, h.CooldownUntil))
+			if h.NextCheckAt > nowMs {
+				later(h.NextCheckAt)
 				continue
 			}
 			res.ProbeChecksRun++
 			obs, known, err := m.health.CheckAgent(ctx, c.AgentID)
 			if err != nil || !known {
-				continue // nobody knows: one task finds out (trialLocked)
-			}
-			if obs.Available {
-				back, err := m.heardBackLocked(ctx, h, obs)
-				if err != nil {
-					return nil, err
-				}
-				if back {
-					res.RecoveredAgents = append(res.RecoveredAgents, c.AgentID)
-				}
 				continue
 			}
-			// Asking costs nothing, so the rests do not grow over it.
+			if obs.Available {
+				if err := m.backLocked(ctx, h.AgentID, "gateway_recovered"); err != nil {
+					return nil, err
+				}
+				res.RecoveredAgents = append(res.RecoveredAgents, c.AgentID)
+				continue
+			}
 			down[c.AgentID] = true
-			h.NextCheckAt = max(m.now().Add(soonest).UnixMilli(), obs.CooldownUntil)
+			h.NextCheckAt = max(m.now().Add(askEvery).UnixMilli(), obs.CooldownUntil)
 			h.CooldownUntil = max(h.CooldownUntil, h.NextCheckAt)
 			if obs.Reason != "" {
 				h.Reason = obs.Reason

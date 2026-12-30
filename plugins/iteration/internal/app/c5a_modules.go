@@ -99,12 +99,12 @@ type executionDispatcher struct {
 	app *App
 }
 
-func (a *App) agentAvailabilityStates(ctx context.Context, _ string) (map[string]roles.AgentAvailability, error) {
+func (a *App) agentAvailabilityStates(ctx context.Context, iterationID string) (map[string]roles.AgentAvailability, error) {
 	mgr, err := a.RecoveryManager()
 	if err != nil {
 		return nil, err
 	}
-	return mgr.AgentStates(ctx)
+	return mgr.AgentStates(ctx, iterationID)
 }
 
 func (a *App) agentTrial(ctx context.Context, agentID, iterationID, taskID string) (bool, error) {

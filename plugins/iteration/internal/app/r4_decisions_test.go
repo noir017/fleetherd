@@ -263,7 +263,8 @@ func TestR4RecoveryPlansTableWaitingHumanInDecisions(t *testing.T) {
 	for _, stage := range stages {
 		for _, class := range classes {
 			plan := recovery.PlanFor(stage, class)
-			wantInDecisions := plan.Last != recovery.LastWait || plan.Tell
+			// An agent that is out is waited for, when nobody else is there to have it.
+			wantInDecisions := plan.Last != recovery.LastWait && !plan.Benched || plan.Tell
 
 			t.Run(fmt.Sprintf("%s/%s", stage, class), func(t *testing.T) {
 				a, st := newD2cTestApp(t)

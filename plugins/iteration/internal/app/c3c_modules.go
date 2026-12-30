@@ -447,7 +447,7 @@ func (a *App) onTaskAttemptSucceeded(ctx context.Context, _ domain.Iteration, ev
 func (a *App) onExecutionAttemptFinished(ctx context.Context, ev execution.AttemptFinishedEvent) {
 	if ev.State == store.SessionStateSucceeded && strings.TrimSpace(ev.AgentID) != "" {
 		if rMgr, err := a.RecoveryManager(); err == nil && rMgr != nil {
-			_ = rMgr.RecordAgentSuccess(ctx, ev.AgentID)
+			_ = rMgr.RecordAgentSuccess(ctx, ev.IterationID, ev.AgentID)
 		}
 	}
 	a.nudgeTask(ev.IterationID, ev.TaskID)

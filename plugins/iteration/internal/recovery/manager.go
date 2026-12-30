@@ -111,7 +111,7 @@ func (m *Manager) HandleFailure(ctx context.Context, req HandleFailureRequest) (
 	}
 
 	// Everything that asks the gateway comes first; the decision itself only reads and writes the store.
-	cls := classifyAt(req.Signal, m.now())
+	cls := Classify(req.Signal)
 	var looked *ReconcileResult
 	if cls.Class == ClassUnknownOutcome {
 		r, err := m.ReconcileUnknownOutcome(ctx, req)
@@ -201,26 +201,17 @@ func (m *Manager) decideLocked(
 		plan.Last, code = LastPerson, "waiting_human_out_of_scope"
 	}
 
-	rests := false
+	enough := false
 	if plan.Benched {
 		f := AgentFailure{AgentID: req.AgentID, Job: jobOf(req), Signal: req.Signal}
 		if f.Began, err = m.began(ctx, req); err != nil {
 			return decision{}, err
 		}
-		shared := false
-		if rests, shared, err = m.countLocked(ctx, f, plan); err != nil {
+		if enough, err = m.countLocked(ctx, f, plan); err != nil {
 			return decision{}, err
 		}
-		if rests {
-			if err := m.benchLocked(ctx, f); err != nil {
-				return decision{}, err
-			}
-		}
-		if shared && plan.Last != LastWait && !outOfScope {
-			plan.Last = LastWait // the agent fails with whatever it gets: this job has nothing to do with it, and waits
-		}
 	}
-	if rec.RetryCount < plan.Retries && !rests && !m.wentRound(ctx, rec) {
+	if rec.RetryCount < plan.Retries && !enough && !m.wentRound(ctx, rec) {
 		return m.retryLocked(ctx, task, rec, req, plan, cls, res)
 	}
 	return m.nextLocked(ctx, task, rec, req, plan, cls, code, res)
@@ -338,16 +329,19 @@ func (m *Manager) nextLocked(
 		}
 	}
 
+	approved := req.ApprovedAgents
+	if approved == nil {
+		approved = m.approvedAgents(ctx, req.IterationID)
+	}
+	at, all, err := m.whenBackLocked(ctx, req.IterationID, candidates, approved)
+	if err != nil {
+		return decision{}, err
+	}
+	if plan.Benched && all {
+		plan.Last = LastWait // nobody can do anything here at the moment: that is not this job's doing
+	}
 	switch plan.Last {
 	case LastWait:
-		approved := req.ApprovedAgents
-		if approved == nil {
-			approved = m.approvedAgents(ctx, req.IterationID)
-		}
-		at, all, err := m.whenBackLocked(ctx, candidates, approved)
-		if err != nil {
-			return decision{}, err
-		}
 		rec.TriedAgentsJSON, rec.HandoffCount = "[]", max(rec.HandoffCount, len(candidates))
 		rec.State, rec.NextRetryAt = store.RecoveryStateWaitingCandidates, at
 		if !all && plan.Retries > 0 {
@@ -665,7 +659,7 @@ func (m *Manager) PersonGoesOn(ctx context.Context, iterationID, taskID string) 
 		return false, err
 	}
 	for _, h := range all {
-		if h.Status == string(roles.AgentUnavailable) {
+		if h.Status == string(roles.AgentUnavailable) && (strings.HasPrefix(h.AgentID, iterationID+"/") || !strings.Contains(h.AgentID, "/")) {
 			if _, err := m.store.UpsertAgentHealth(ctx, store.AgentHealthRecord{AgentID: h.AgentID, Status: string(roles.AgentAvailable), Reason: "asked_again_by_person"}); err != nil {
 				return false, err
 			}

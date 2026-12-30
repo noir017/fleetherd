@@ -24,6 +24,9 @@ async function boot(agents: string[], rules: ScriptedRule[]): Promise<CrashTestH
 const T1 = [{ id: 'T1', title: 'Write T1.txt', description: 'Write T1.txt with two lines and commit it.' }];
 const row = (h: CrashTestHarness, id: string) => getTaskRow(h.iterationDbPath, id, 'T1');
 
+/** A rework is told in the same session, without the task's heading. */
+const inEachRound = { promptIncludes: 'T1' };
+
 describe('what follows a failure', () => {
   it('an error nobody has a name for is tried again with the same agent', async () => {
     const h = await boot(['worker-a', 'reviewer-a'], [steps.says('Internal error', { id: 'e1', once: true }), steps.done('T1'), steps.verdict('pass')]);
@@ -35,7 +38,7 @@ describe('what follows a failure', () => {
 
   it('one that ends its turn and has handed nothing in is not asked for it: that is a failed try, and it is reworked', async () => {
     const h = await boot(['worker-a', 'worker-b', 'reviewer-a'], [
-      { id: 'forgets', agentId: 'worker-a', once: true, action: { type: 'no_submit' } }, steps.done('T1'), steps.verdict('pass'),
+      { id: 'forgets', agentId: 'worker-a', once: true, action: { type: 'no_submit' } }, steps.done('T1', inEachRound), steps.verdict('pass'),
     ]);
     await setupIteration(h, { iterationId: 'next-silent', tasks: T1, workers: ['worker-a', 'worker-b'], reviewers: ['reviewer-a'] });
     await h.waitForAllAccepted('next-silent', ['T1'], 30_000);
@@ -81,9 +84,9 @@ describe('what follows a failure', () => {
   }, 90_000);
 
   it('a rework in a directory of its own finds what is there, and its file is accepted', async () => {
-    const h = await boot(['worker-a', 'reviewer-a'], [steps.done('T1'), steps.verdict('reject', { id: 'no', once: true }), steps.verdict('pass')]);
+    const h = await boot(['worker-a', 'reviewer-a'], []);
     fs.rmSync(path.join(h.workDir, '.git'), { recursive: true, force: true });
-    const rules = [steps.done('T1'), steps.verdict('reject', { id: 'no', once: true }), steps.verdict('pass')];
+    const rules = [steps.done('T1', inEachRound), steps.verdict('reject', { id: 'no', once: true }), steps.verdict('pass')];
     for (const r of rules) delete (r.action as Record<string, unknown>)['gitCommitMessage'];
     h.setScenario({ rules });
     await setupIteration(h, { iterationId: 'next-iso', tasks: T1, workers: ['worker-a'], reviewers: ['reviewer-a'], isolated: true });
