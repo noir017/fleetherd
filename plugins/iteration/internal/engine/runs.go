@@ -64,7 +64,7 @@ func (e *Engine) dispatch(ctx context.Context, it store.Iteration) error {
 				used++
 			}
 		}
-		free := max(it.Config.Concurrency, 1) - used
+		free := slots(it.Config) - used
 		if free <= 0 {
 			return nil
 		}
@@ -105,6 +105,14 @@ func (e *Engine) dispatch(ctx context.Context, it store.Iteration) error {
 		}
 	}
 	return nil
+}
+
+// slots is how many tasks may have a session at once: one at a time in a folder.
+func slots(c store.Config) int {
+	if c.Workspace == WorkspaceDir {
+		return 1
+	}
+	return max(c.Concurrency, 1)
 }
 
 // mayDispatch says whether there is anything a pass could start: a ready task, or one waiting for its candidates.
@@ -256,9 +264,9 @@ func planRun(ctx context.Context, tx *store.Tx, it store.Iteration, t store.Task
 		in := last.Input
 		run.Input.Cwd, run.Input.Worktree, run.Input.Branch, run.Input.BaseOID, run.Input.BaseFrom = in.Cwd, in.Worktree, in.Branch, in.BaseOID, in.BaseFrom
 		run.Input.Inputs = in.Inputs
-		if last.State == store.RunFailed {
-			run.Input.Failed = &store.Failed{Agent: last.Agent, Error: clip(firstNonEmpty(last.Result.Error, "no reason given"), 500)}
-		}
+	}
+	if last != nil && last.State == store.RunFailed {
+		run.Input.Failed = &store.Failed{Agent: last.Agent, Error: clip(firstNonEmpty(last.Result.Error, "no reason given"), 500)}
 	}
 	if t.OutputRev > 0 {
 		out, err := tx.Output(ctx, it.ID, t.ID, t.OutputRev)
@@ -512,8 +520,8 @@ func notesRel(iid, name string) string { return ".worktrees/iter-" + iid + "-not
 // is now, or from the fallback branch when a prerequisite is only there; a later one goes on where the earlier one
 // worked. A reviewer gets a detached checkout of the version it looks at.
 func (e *Engine) prepare(ctx context.Context, it store.Iteration, run store.Run) error {
-	if it.Config.Workspace != WorkspaceWorktree {
-		return fmt.Errorf("workspace %q is not supported yet", it.Config.Workspace)
+	if it.Config.Workspace == WorkspaceDir {
+		return e.prepareDir(ctx, it, run)
 	}
 	lock := e.repoLock(it.Config.Host, it.Config.Root)
 	lock.Lock()
@@ -565,6 +573,25 @@ func (e *Engine) prepare(ctx context.Context, it store.Iteration, run store.Run)
 		_, err := tx.Record(ctx, store.HistoryEntry{IID: it.ID, Task: run.Task, EventKey: "worktree:" + run.ID, Actor: "plugin", Kind: "worktree",
 			Detail: mustJSON(map[string]string{"path": in.Worktree, "branch": in.Branch, "base": in.BaseOID, "from": in.BaseFrom})})
 		return err
+	})
+}
+
+// prepareDir readies a run in the person's folder: nothing to make, only what an executor's prerequisites said.
+func (e *Engine) prepareDir(ctx context.Context, it store.Iteration, run store.Run) error {
+	in := run.Input
+	if run.Role == store.RoleWork {
+		h, err := gitops.Repo{WS: e.gw, Host: it.Config.Host, Root: it.Config.Root, GrantID: it.GrantID}.Open(ctx)
+		if err != nil {
+			return err
+		}
+		defer h.Close()
+		if in.Inputs, err = e.inputsFor(ctx, h, it, run.Task); err != nil {
+			return err
+		}
+	}
+	return e.update(ctx, run.ID, run.State, func(_ *store.Tx, r *store.Run) error {
+		r.Input, r.State = in, store.RunOpening
+		return nil
 	})
 }
 

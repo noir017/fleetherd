@@ -8,7 +8,6 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 )
 
-
 func sends(r *rig) int { _, n, _, _ := r.gw.counts(); return n }
 
 func (r *rig) tasksIn(iid string) map[string]int {

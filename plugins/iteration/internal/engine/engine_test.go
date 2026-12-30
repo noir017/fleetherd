@@ -46,7 +46,13 @@ func newRig(t *testing.T) *rig {
 	mustWrite(t, filepath.Join(root, "b.txt"), "b, staged by the person\n")
 	gitOut(t, root, "add", "b.txt")
 	mustWrite(t, filepath.Join(root, "notes.txt"), "the person's untracked notes\n")
-	r := &rig{t: t, root: root, data: filepath.Join(base, "data"), gw: newFakeGateway(t, root)}
+	return newRigAt(t, root, filepath.Join(base, "data"))
+}
+
+// newRigAt runs an engine on the given place, with sessions that commit what they are asked for.
+func newRigAt(t *testing.T, root, data string) *rig {
+	t.Helper()
+	r := &rig{t: t, root: root, data: data, gw: newFakeGateway(t, root)}
 	if err := os.MkdirAll(r.data, 0o700); err != nil {
 		t.Fatal(err)
 	}

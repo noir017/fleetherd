@@ -49,6 +49,7 @@ type fakeGateway struct {
 	holdTurn    chan struct{}
 	// down are the agents the gateway says are unavailable.
 	down map[string]bool
+	gits int
 }
 
 type fakeTopic struct {
@@ -105,6 +106,9 @@ func (g *fakeGateway) WorkspaceGit(ctx context.Context, p sdk.WorkspaceGitParams
 	if p.Args[0] == "tag" {
 		g.t.Errorf("git tag through workspace.git: %v", p.Args)
 	}
+	g.mu.Lock()
+	g.gits++
+	g.mu.Unlock()
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "user.name=fleetherd", "-c", "user.email=fleetherd@local"}, p.Args...)...)
 	cmd.Dir = filepath.Join(g.root, p.Cwd)
 	var stdout, stderr strings.Builder

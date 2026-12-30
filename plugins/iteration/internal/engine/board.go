@@ -37,6 +37,7 @@ type IterationSummary struct {
 	Title        string          `json:"title"`
 	State        string          `json:"state"`
 	Reason       *store.Msg      `json:"reason,omitempty"`
+	Workspace    string          `json:"workspace"`
 	Host         string          `json:"host"`
 	Root         string          `json:"root"`
 	TargetBranch string          `json:"targetBranch,omitempty"`
@@ -50,6 +51,7 @@ type IterationSummary struct {
 	Needs        int             `json:"needs"`
 	Current      *Current        `json:"current,omitempty"`
 	Landing      *LandingSummary `json:"landing,omitempty"`
+	MainTopicID  string          `json:"mainTopicId,omitempty"`
 	Actions      []string        `json:"actions"`
 	CreatedAt    int64           `json:"createdAt"`
 	UpdatedAt    int64           `json:"updatedAt"`
@@ -232,8 +234,11 @@ func (f *facts) row(t store.Task) TaskRow {
 		row.StaleInputs = f.stale(lastWork.Input.Inputs)
 	}
 	row.Actions = actions(f.it.Config, t, o, ok, active)
-	if f.it.State == store.StateTerminated {
+	switch {
+	case f.it.State == store.StateTerminated:
 		row.Actions = keep(row.Actions, "diff")
+	case f.it.Config.Workspace == WorkspaceDir:
+		row.Actions = slices.DeleteFunc(row.Actions, func(a string) bool { return a == "inspect" || a == "diff" })
 	}
 	return row
 }
@@ -317,7 +322,8 @@ func (e *Engine) summary(ctx context.Context, it store.Iteration, f *facts) (Ite
 			return IterationSummary{}, err
 		}
 	}
-	s := IterationSummary{ID: it.ID, Title: it.Config.Title, State: it.State, Reason: it.StateReason, Host: it.Config.Host, Root: it.Config.Root,
+	s := IterationSummary{ID: it.ID, Title: it.Config.Title, State: it.State, Reason: it.StateReason, Workspace: it.Config.Workspace,
+		Host: it.Config.Host, Root: it.Config.Root,
 		TargetBranch: it.Config.TargetBranch, BaselineOID: it.BaselineOID, Concurrency: it.Config.Concurrency,
 		Verification: it.Config.Verification, Acceptance: it.Config.Acceptance, ReworkLimit: it.Config.ReworkLimit, Actions: []string{},
 		CreatedAt: it.CreatedAt, UpdatedAt: it.UpdatedAt}
@@ -330,6 +336,11 @@ func (e *Engine) summary(ctx context.Context, it store.Iteration, f *facts) (Ite
 			if _, ok := running[r.Task]; !ok {
 				running[r.Task] = r
 			}
+		}
+	}
+	for _, r := range f.runs {
+		if r.Role == store.RoleManager && r.TopicID != "" {
+			s.MainTopicID = r.TopicID
 		}
 	}
 	var first *store.Run
