@@ -117,7 +117,6 @@ func (a *App) mergeFallback(ctx context.Context, mgr *landing.Manager, in landin
 		res, err := mgr.MergeFallback(ctx, in)
 		if err == nil && res.Merged {
 			a.reportMergedBack(ctx, in.IterationID)
-			a.nudge(in.IterationID) // what waited for it to be merged can start
 		}
 		a.viewHub().NotifyStoreChange()
 		return res, err

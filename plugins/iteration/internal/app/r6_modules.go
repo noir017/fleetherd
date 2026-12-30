@@ -43,7 +43,6 @@ func mergeFallbacksBack(ctx context.Context, a *App) error {
 		}
 		if res.Merged {
 			a.reportMergedBack(ctx, h.IterationID)
-			a.nudge(h.IterationID) // what waited for it to be merged can start
 			a.viewHub().NotifyStoreChange()
 			_, _ = a.badgeHub().SyncNow(ctx)
 		}
