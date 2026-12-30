@@ -1,6 +1,5 @@
 import crypto from 'node:crypto';
 import { z } from 'zod';
-import { loadPluginUiAssets, type PluginUiAssetBundle } from '../../platform/webui/assets.js';
 import type { PluginCapabilityRegistry } from './capabilities.js';
 import type { GatewayPluginManifest, GatewayPluginView } from './manifest.js';
 import { PROTOCOL_ERROR_CODES } from './protocol.js';
@@ -17,7 +16,7 @@ export const VIEWS_METHODS = {
   call: 'views.call',
 } as const;
 
-export const VIEW_ASSET_PARTS = ['html', 'js', 'css'] as const;
+export const VIEW_ASSET_PARTS = ['html', 'js', 'css', 'file'] as const;
 export type ViewAssetPart = (typeof VIEW_ASSET_PARTS)[number];
 
 export const MAX_VIEW_ASSET_CHUNK_BYTES = 256 * 1024;
@@ -31,11 +30,12 @@ export const MAX_VIEW_CALL_TIMEOUT_MS = 30_000;
 export const MAX_VIEW_IN_FLIGHT_CALLS = 32;
 export const MAX_VIEW_MESSAGE_BYTES = (1 << 20) - 4096;
 export const SUPPORTED_PLUGIN_UI_VERSION = 1 as const;
-
-export type PluginViewUiAssets = PluginUiAssetBundle;
-
-const FORBIDDEN_SCRIPT_CLOSE_RE = /<\/script/i;
-const FORBIDDEN_STYLE_CLOSE_RE = /<\/style/i;
+/** One file of a view's code beside its entry: a chunk its script imports, by the name the plugin's build gave it. */
+export const VIEW_ASSET_FILE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.(?:js|css)$/;
+const VIEW_ASSET_DIR_RE = /^[A-Za-z0-9_-]{22}$/;
+export const VIEW_ASSET_PATH_PREFIX = 'api/gateway-plugins/views/assets/';
+const ENTRY_JS = 'index.js';
+const ENTRY_CSS = 'index.css';
 
 const UiEmitParamsSchema = z
   .object({
@@ -65,7 +65,6 @@ export interface PluginViewRuntime {
 
 export interface PluginViewManagerOptions {
   readonly getPlugin: (pluginId: string) => PluginViewRuntime | undefined;
-  readonly getUiAssets?: (version: number) => PluginViewUiAssets | null;
   readonly now?: () => number;
   readonly rpcTimeoutMs?: number;
   readonly heartbeatTimeoutMs?: number;
@@ -87,21 +86,36 @@ export type ViewOpenErrorCode =
   | 'capability_unavailable'
   | 'unknown_view'
   | 'topic_required'
+  | 'ui_unsupported'
   | 'plugin_rejected'
   | 'asset_too_large'
-  | 'asset_unsafe'
   | 'asset_invalid'
   | 'plugin_error';
+
+export type ViewPlace = GatewayPluginView['place'];
+
+/** What the page loads to run a view: its markup inline, its script and stylesheet by content-hashed address. */
+export interface ViewAssetsDescriptor {
+  readonly html: string;
+  readonly js?: string;
+  readonly css?: string;
+}
+
+export interface ViewAssetFile {
+  readonly name: string;
+  readonly type: 'js' | 'css';
+  readonly body: Buffer;
+}
 
 export type ViewOpenResult =
   | {
       readonly ok: true;
       readonly instance: string;
-      readonly url: string;
       readonly plugin: string;
       readonly view: string;
       readonly title: string;
-      readonly place: 'page' | 'topic';
+      readonly place: ViewPlace;
+      readonly assets: ViewAssetsDescriptor;
     }
   | {
       readonly ok: false;
@@ -154,17 +168,12 @@ export interface ViewEventMessage {
 
 export type ViewEventListener = (event: ViewEventMessage) => void;
 
-export interface RenderedViewDocument {
-  readonly html: string;
-  readonly csp: string;
-}
-
 export interface ViewInstanceSnapshot {
   readonly instance: string;
   readonly pluginId: string;
   readonly viewId: string;
   readonly title: string;
-  readonly place: 'page' | 'topic';
+  readonly place: ViewPlace;
   readonly sessionKey: string;
   readonly topic?: string;
   readonly params?: Record<string, unknown>;
@@ -191,11 +200,17 @@ export interface ViewInstanceRemovedInfo {
 
 export type ViewInstanceRemovedListener = (info: ViewInstanceRemovedInfo) => void;
 
-interface CachedViewDocument {
+/** A view's code as served: entry, stylesheet and the chunks fetched so far, under one content-hashed directory. */
+interface ViewAssetDir {
+  readonly viewId: string;
+  readonly files: Map<string, ViewAssetFile>;
+  readonly pending: Map<string, Promise<ViewAssetFile | undefined>>;
+}
+
+interface CachedViewAssets {
   readonly version: string;
   readonly generation: number;
-  readonly html: string;
-  readonly csp: string;
+  readonly descriptor: ViewAssetsDescriptor;
 }
 
 interface ViewInstanceRecord {
@@ -203,7 +218,7 @@ interface ViewInstanceRecord {
   readonly pluginId: string;
   readonly viewId: string;
   readonly title: string;
-  readonly place: 'page' | 'topic';
+  readonly place: ViewPlace;
   readonly sessionKey: string;
   readonly topic?: string;
   readonly params?: Record<string, unknown>;
@@ -213,8 +228,8 @@ interface ViewInstanceRecord {
 }
 
 export class ViewAssetError extends Error {
-  readonly code: 'asset_too_large' | 'asset_unsafe' | 'asset_invalid';
-  constructor(code: 'asset_too_large' | 'asset_unsafe' | 'asset_invalid', message: string) {
+  readonly code: 'asset_too_large' | 'asset_invalid';
+  constructor(code: 'asset_too_large' | 'asset_invalid', message: string) {
     super(message);
     this.name = 'ViewAssetError';
     this.code = code;
@@ -254,14 +269,6 @@ function abortInstanceCalls(rec: ViewInstanceRecord, reason: string): void {
   }
 }
 
-function escapeHtml(text: string): string {
-  return text
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;');
-}
-
 function sameSessionKey(a: string, b: string): boolean {
   const bufA = Buffer.from(a, 'utf8');
   const bufB = Buffer.from(b, 'utf8');
@@ -269,109 +276,8 @@ function sameSessionKey(a: string, b: string): boolean {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
-const VIEW_BASE_CSP_DIRECTIVES: readonly string[] = [
-  "default-src 'none'",
-  "style-src 'unsafe-inline'",
-  'img-src data: blob:',
-  'font-src data:',
-  "connect-src 'none'",
-  "form-action 'none'",
-  "base-uri 'none'",
-  "frame-ancestors 'self'",
-  'sandbox allow-scripts allow-forms',
-];
-
-function buildViewCsp(scriptSrc: string): string {
-  return [VIEW_BASE_CSP_DIRECTIVES[0], `script-src ${scriptSrc}`, ...VIEW_BASE_CSP_DIRECTIVES.slice(1)].join('; ');
-}
-
-export function buildUnsupportedUiVersionDocument(input: {
-  readonly title: string;
-  readonly requiredVersion: number;
-  readonly supportedVersion?: number;
-}): RenderedViewDocument {
-  const supported = input.supportedVersion ?? SUPPORTED_PLUGIN_UI_VERSION;
-  const required = input.requiredVersion;
-  const css = [
-    'body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;box-sizing:border-box;font-family:system-ui,-apple-system,sans-serif;}',
-    '.fh-upgrade-card{max-width:460px;width:100%;padding:20px 22px;border-radius:8px;border:1px solid rgba(128,128,128,.35);background:rgba(128,128,128,.08);line-height:1.55;}',
-    '.fh-upgrade-title{margin:0 0 8px;font-size:16px;font-weight:600;}',
-    '.fh-upgrade-desc{margin:0 0 6px;font-size:13px;opacity:.85;}',
-    '.fh-upgrade-en{margin:0;font-size:12px;opacity:.7;}',
-  ].join('');
-  const html = `<!doctype html>
-<html>
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${escapeHtml(input.title)}</title>
-<style>${css}</style>
-</head>
-<body>
-<main class="fh-upgrade-card" role="alert">
-<h1 class="fh-upgrade-title">这个插件要的界面版本比网关新，请升级网关</h1>
-<p class="fh-upgrade-desc">需要界面版本 v${required}，当前网关最高支持 v${supported}。</p>
-<p class="fh-upgrade-en">This plugin requires UI v${required}, which is newer than this gateway (v${supported}). Please upgrade the gateway.</p>
-</main>
-</body>
-</html>`;
-  return { html, csp: buildViewCsp("'none'") };
-}
-
-export function buildViewDocument(input: {
-  readonly title: string;
-  readonly html: string;
-  readonly css: string;
-  readonly js: string;
-  readonly uiCss?: string;
-  readonly uiJs?: string;
-}): RenderedViewDocument {
-  const totalBytes =
-    Buffer.byteLength(input.html, 'utf8') +
-    Buffer.byteLength(input.css, 'utf8') +
-    Buffer.byteLength(input.js, 'utf8');
-  if (totalBytes > MAX_VIEW_TOTAL_BYTES) {
-    throw new ViewAssetError(
-      'asset_too_large',
-      `View assets exceed the ${MAX_VIEW_TOTAL_BYTES} byte (5 MiB) limit.`
-    );
-  }
-  const uiCss = input.uiCss ?? '';
-  const uiJs = input.uiJs ?? '';
-  if (FORBIDDEN_SCRIPT_CLOSE_RE.test(input.js) || FORBIDDEN_SCRIPT_CLOSE_RE.test(uiJs)) {
-    throw new ViewAssetError('asset_unsafe', 'View script must not contain "</script".');
-  }
-  if (FORBIDDEN_STYLE_CLOSE_RE.test(input.css) || FORBIDDEN_STYLE_CLOSE_RE.test(uiCss)) {
-    throw new ViewAssetError('asset_unsafe', 'View stylesheet must not contain "</style".');
-  }
-
-  const scriptHashes: string[] = [];
-  if (uiJs.length > 0) {
-    scriptHashes.push(`'sha256-${crypto.createHash('sha256').update(uiJs, 'utf8').digest('base64')}'`);
-  }
-  if (input.js.length > 0) {
-    scriptHashes.push(`'sha256-${crypto.createHash('sha256').update(input.js, 'utf8').digest('base64')}'`);
-  }
-  const scriptSrc = scriptHashes.length > 0 ? scriptHashes.join(' ') : "'none'";
-  const csp = buildViewCsp(scriptSrc);
-
-  const uiStyleTag = uiCss.length > 0 ? `\n<style>${uiCss}</style>` : '';
-  const styleTag = input.css.length > 0 ? `\n<style>${input.css}</style>` : '';
-  const uiScriptTag = uiJs.length > 0 ? `\n<script>${uiJs}</script>` : '';
-  const scriptTag = input.js.length > 0 ? `\n<script>${input.js}</script>` : '';
-  const html = `<!doctype html>
-<html>
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${escapeHtml(input.title)}</title>${uiStyleTag}${styleTag}
-</head>
-<body>
-${input.html}${uiScriptTag}${scriptTag}
-</body>
-</html>`;
-
-  return { html, csp };
+export function unsupportedUiVersionMessage(required: number, supported: number = SUPPORTED_PLUGIN_UI_VERSION): string {
+  return `这个插件要的界面版本比网关新，请升级网关（需要 v${required}，当前最高 v${supported}）。This plugin requires UI v${required}, newer than this gateway supports (v${supported}); please upgrade the gateway.`;
 }
 
 function findDeclaredView(
@@ -383,12 +289,12 @@ function findDeclaredView(
 
 export class PluginViewManager {
   private readonly getPlugin: (pluginId: string) => PluginViewRuntime | undefined;
-  private readonly getUiAssets: (version: number) => PluginViewUiAssets | null;
   private readonly now: () => number;
   private readonly rpcTimeoutMs: number;
   private readonly heartbeatTimeoutMs: number;
   private readonly onLog: ((message: string) => void) | undefined;
-  private readonly cache = new Map<string, CachedViewDocument>();
+  private readonly cache = new Map<string, CachedViewAssets>();
+  private readonly bundles = new Map<string, { readonly generation: number; readonly dirs: Map<string, ViewAssetDir> }>();
   private readonly instances = new Map<string, ViewInstanceRecord>();
   private readonly eventListeners = new Set<ViewEventListener>();
   private readonly activeApprovalTokens = new Map<string, { readonly pluginId: string; readonly instance: string }>();
@@ -397,9 +303,6 @@ export class PluginViewManager {
 
   constructor(options: PluginViewManagerOptions) {
     this.getPlugin = options.getPlugin;
-    this.getUiAssets =
-      options.getUiAssets ??
-      ((version: number) => (version === SUPPORTED_PLUGIN_UI_VERSION ? loadPluginUiAssets() : null));
     this.now = options.now ?? Date.now;
     this.rpcTimeoutMs = options.rpcTimeoutMs ?? DEFAULT_VIEW_RPC_TIMEOUT_MS;
     this.heartbeatTimeoutMs = options.heartbeatTimeoutMs ?? VIEW_HEARTBEAT_TIMEOUT_MS;
@@ -424,6 +327,7 @@ export class PluginViewManager {
     }
     this.instances.clear();
     this.cache.clear();
+    this.bundles.clear();
     this.eventListeners.clear();
     this.removedListeners.clear();
   }
@@ -463,43 +367,10 @@ export class PluginViewManager {
     if (!target.ok) return target;
     const { runtime, session, decl } = target;
 
-    const instance = crypto.randomBytes(32).toString('hex');
     if (decl.ui !== undefined && decl.ui > SUPPORTED_PLUGIN_UI_VERSION) {
-      const cacheKey = `${runtime.id}\0${decl.id}`;
-      const rendered = buildUnsupportedUiVersionDocument({
-        title: decl.title,
-        requiredVersion: decl.ui,
-      });
-      this.cache.set(cacheKey, {
-        version: runtime.version,
-        generation: runtime.generation,
-        html: rendered.html,
-        csp: rendered.csp,
-      });
-      this.instances.set(instance, {
-        instance,
-        pluginId: runtime.id,
-        viewId: decl.id,
-        title: decl.title,
-        place: decl.place,
-        sessionKey: input.sessionKey,
-        ...(input.topic !== undefined ? { topic: input.topic } : {}),
-        ...(input.params !== undefined ? { params: input.params } : {}),
-        pluginGeneration: runtime.generation,
-        lastSeenAt: this.now(),
-        inFlight: new Set(),
-      });
-      return {
-        ok: true,
-        instance,
-        url: `plugin-view/${instance}`,
-        plugin: runtime.id,
-        view: decl.id,
-        title: decl.title,
-        place: decl.place,
-      };
+      return { ok: false, status: 422, code: 'ui_unsupported', error: unsupportedUiVersionMessage(decl.ui) };
     }
-
+    const instance = crypto.randomBytes(32).toString('hex');
     const context: Record<string, unknown> = {
       operator: 'owner',
       actor: 'operator',
@@ -512,7 +383,7 @@ export class PluginViewManager {
     const opened = await this.invokePluginOpen(session, instance, decl.id, input.params, context);
     if (!opened.ok) return opened;
 
-    const loaded = await this.loadDocument(runtime, decl);
+    const loaded = await this.loadAssets(runtime, decl);
     if (!loaded.ok) {
       this.notifyClose(session, instance, decl.id, 'asset_error');
       return loaded;
@@ -540,11 +411,11 @@ export class PluginViewManager {
     return {
       ok: true,
       instance,
-      url: `plugin-view/${instance}`,
       plugin: runtime.id,
       view: decl.id,
       title: decl.title,
       place: decl.place,
+      assets: loaded.assets.descriptor,
     };
   }
 
@@ -615,12 +486,42 @@ export class PluginViewManager {
     }
   }
 
-  render(instance: string, sessionKey: string): RenderedViewDocument | undefined {
-    const rec = this.getValidInstance(instance, sessionKey);
-    if (!rec) return undefined;
-    const cached = this.cache.get(`${rec.pluginId}\0${rec.viewId}`);
-    if (!cached || cached.generation !== rec.pluginGeneration) return undefined;
-    return { html: cached.html, csp: cached.csp };
+  /**
+   * A file of a running plugin's view code, by the path `open` gave out: `<dir>/index.js`, `<dir>/index.css`,
+   * or a chunk beside them, fetched from the plugin the first time it is asked for. `<dir>` hashes the
+   * entry and stylesheet, and a chunk's name is in the entry's text, so a changed chunk is a new directory.
+   */
+  async asset(pluginId: string, path: string): Promise<ViewAssetFile | undefined> {
+    const slash = path.indexOf('/');
+    const dirName = path.slice(0, slash);
+    const name = path.slice(slash + 1);
+    if (slash <= 0 || !VIEW_ASSET_DIR_RE.test(dirName) || !VIEW_ASSET_FILE_RE.test(name)) return undefined;
+    const runtime = this.getPlugin(pluginId);
+    if (!runtime || runtime.state !== 'running' || !runtime.session) return undefined;
+    const bundle = this.bundles.get(pluginId);
+    const dir = bundle && bundle.generation === runtime.generation ? bundle.dirs.get(dirName) : undefined;
+    if (!dir) return undefined;
+    const kept = dir.files.get(name);
+    if (kept) return kept;
+    let pending = dir.pending.get(name);
+    if (!pending) {
+      pending = this.fetchChunk(runtime.session, dir.viewId, name).finally(() => dir.pending.delete(name));
+      dir.pending.set(name, pending);
+    }
+    const file = await pending;
+    if (file && this.bundles.get(pluginId) === bundle) dir.files.set(name, file);
+    return file;
+  }
+
+  private async fetchChunk(session: PluginSession, viewId: string, name: string): Promise<ViewAssetFile | undefined> {
+    try {
+      const text = await this.fetchPart(session, viewId, 'file', { remaining: MAX_VIEW_TOTAL_BYTES }, name);
+      if (text.length === 0) return undefined;
+      return { name, type: name.endsWith('.css') ? 'css' : 'js', body: Buffer.from(text, 'utf8') };
+    } catch (err) {
+      this.onLog?.(`[plugins] views.asset file ${name} for ${viewId} failed: ${err instanceof Error ? err.message : String(err)}`);
+      return undefined;
+    }
   }
 
   heartbeat(instance: string, sessionKey: string): boolean {
@@ -900,6 +801,7 @@ export class PluginViewManager {
     for (const key of [...this.cache.keys()]) {
       if (key.startsWith(`${pluginId}\0`)) this.cache.delete(key);
     }
+    this.bundles.delete(pluginId);
     let closed = 0;
     const runtime = this.getPlugin(pluginId);
     for (const [id, rec] of this.instances) {
@@ -991,14 +893,14 @@ export class PluginViewManager {
     }
   }
 
-  private async loadDocument(
+  private async loadAssets(
     runtime: PluginViewRuntime,
     decl: GatewayPluginView
-  ): Promise<{ readonly ok: true; readonly doc: CachedViewDocument } | Extract<ViewOpenResult, { ok: false }>> {
+  ): Promise<{ readonly ok: true; readonly assets: CachedViewAssets } | Extract<ViewOpenResult, { ok: false }>> {
     const cacheKey = `${runtime.id}\0${decl.id}`;
     const existing = this.cache.get(cacheKey);
     if (existing && existing.generation === runtime.generation && existing.version === runtime.version) {
-      return { ok: true, doc: existing };
+      return { ok: true, assets: existing };
     }
     const session = runtime.session;
     if (!session) {
@@ -1006,34 +908,14 @@ export class PluginViewManager {
     }
 
     try {
-      let uiCss = '';
-      let uiJs = '';
-      if (decl.ui !== undefined) {
-        const uiAssets = this.getUiAssets(decl.ui);
-        if (!uiAssets) {
-          return {
-            ok: false,
-            status: 503,
-            code: 'asset_invalid',
-            error: 'Gateway web UI component assets are not built.',
-          };
-        }
-        uiCss = uiAssets.css;
-        uiJs = uiAssets.js;
-      }
       const budget = { remaining: MAX_VIEW_TOTAL_BYTES };
       const html = await this.fetchPart(session, decl.id, 'html', budget);
       const js = await this.fetchPart(session, decl.id, 'js', budget);
       const css = await this.fetchPart(session, decl.id, 'css', budget);
-      const rendered = buildViewDocument({ title: decl.title, html, css, js, uiCss, uiJs });
-      const cached: CachedViewDocument = {
-        version: runtime.version,
-        generation: runtime.generation,
-        html: rendered.html,
-        csp: rendered.csp,
-      };
+      const descriptor = this.keepBundle(runtime, decl.id, html, js, css);
+      const cached: CachedViewAssets = { version: runtime.version, generation: runtime.generation, descriptor };
       this.cache.set(cacheKey, cached);
-      return { ok: true, doc: cached };
+      return { ok: true, assets: cached };
     } catch (err) {
       if (err instanceof ViewAssetError) {
         const status = err.code === 'asset_too_large' ? 413 : 422;
@@ -1048,11 +930,35 @@ export class PluginViewManager {
     }
   }
 
+  /** Keep a view's entry and stylesheet under a directory named by their hash; views with equal code share it. */
+  private keepBundle(runtime: PluginViewRuntime, viewId: string, html: string, js: string, css: string): ViewAssetsDescriptor {
+    let bundle = this.bundles.get(runtime.id);
+    if (!bundle || bundle.generation !== runtime.generation) {
+      bundle = { generation: runtime.generation, dirs: new Map() };
+      this.bundles.set(runtime.id, bundle);
+    }
+    const dirName = crypto.createHash('sha256').update(js).update('\0').update(css).digest('base64url').slice(0, 22);
+    let dir = bundle.dirs.get(dirName);
+    if (!dir) {
+      dir = { viewId, files: new Map(), pending: new Map() };
+      if (js.length > 0) dir.files.set(ENTRY_JS, { name: ENTRY_JS, type: 'js', body: Buffer.from(js, 'utf8') });
+      if (css.length > 0) dir.files.set(ENTRY_CSS, { name: ENTRY_CSS, type: 'css', body: Buffer.from(css, 'utf8') });
+      bundle.dirs.set(dirName, dir);
+    }
+    const base = `${VIEW_ASSET_PATH_PREFIX}${encodeURIComponent(runtime.id)}/${dirName}/`;
+    return {
+      html,
+      ...(js.length > 0 ? { js: `${base}${ENTRY_JS}` } : {}),
+      ...(css.length > 0 ? { css: `${base}${ENTRY_CSS}` } : {}),
+    };
+  }
+
   private async fetchPart(
     session: PluginSession,
     view: string,
     part: ViewAssetPart,
-    budget: { remaining: number }
+    budget: { remaining: number },
+    name?: string
   ): Promise<string> {
     const chunks: string[] = [];
     let offset = 0;
@@ -1060,7 +966,7 @@ export class PluginViewManager {
     for (;;) {
       const raw = await session.request(
         VIEWS_METHODS.asset,
-        { view, part, offset },
+        { view, part, offset, ...(name !== undefined ? { name } : {}) },
         { timeoutMs: this.rpcTimeoutMs }
       );
       const parsed = ViewAssetResponseSchema.safeParse(raw);

@@ -1,21 +1,18 @@
-import crypto from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import type { GatewayPluginManifest } from './manifest.js';
 import type { PluginSession } from './session.js';
 import {
-  buildViewDocument,
   MAX_VIEW_ASSET_CHUNK_BYTES,
   MAX_VIEW_IN_FLIGHT_CALLS,
   MAX_VIEW_MESSAGE_BYTES,
   MAX_VIEW_TOTAL_BYTES,
   PluginViewManager,
   UI_VIEWS_CAPABILITY,
-  ViewAssetError,
   VIEWS_METHODS,
   type PluginViewRuntime,
 } from './views.js';
 
-function makeManifest(views: Array<{ id: string; title: string; place: 'page' | 'topic' }>): GatewayPluginManifest {
+function makeManifest(views: Array<{ id: string; title: string; place: 'page' | 'topic' | 'side'; ui?: number }>): GatewayPluginManifest {
   return {
     apiVersion: 1,
     id: 'demo-view',
@@ -49,49 +46,8 @@ function makeFakeSession(handlers: {
   } as unknown as PluginSession;
 }
 
-describe('buildViewDocument', () => {
-  it('generates sha256 script-src hash and strict isolation CSP', () => {
-    const js = 'console.log("hello isolated view");';
-    const doc = buildViewDocument({
-      title: 'My <View>',
-      html: '<main id="root">hi</main>',
-      css: 'body { color: red; }',
-      js,
-    });
-    const expectedHash = crypto.createHash('sha256').update(js, 'utf8').digest('base64');
-    expect(doc.csp).toContain(`script-src 'sha256-${expectedHash}'`);
-    expect(doc.csp).toContain("default-src 'none'");
-    expect(doc.csp).toContain("connect-src 'none'");
-    expect(doc.csp).toContain("frame-ancestors 'self'");
-    expect(doc.csp).toContain('sandbox allow-scripts allow-forms');
-    expect(doc.html).toContain('<title>My &lt;View&gt;</title>');
-    expect(doc.html).toContain(`<script>${js}</script>`);
-    expect(doc.html).toContain('<style>body { color: red; }</style>');
-  });
-
-  it('uses script-src none when JS is empty', () => {
-    const doc = buildViewDocument({ title: 'Static', html: '<p>ok</p>', css: '', js: '' });
-    expect(doc.csp).toContain("script-src 'none'");
-    expect(doc.html).not.toContain('<script>');
-  });
-
-  it('rejects </script in JS and </style in CSS case-insensitively', () => {
-    expect(() =>
-      buildViewDocument({ title: 'Bad JS', html: '', css: '', js: 'const x = "</ScRiPt>";' })
-    ).toThrow(ViewAssetError);
-    expect(() =>
-      buildViewDocument({ title: 'Bad CSS', html: '', css: '/* </STYLE> */', js: '' })
-    ).toThrow(ViewAssetError);
-  });
-
-  it('rejects total assets exceeding 5 MiB', () => {
-    const big = 'a'.repeat(MAX_VIEW_TOTAL_BYTES + 1);
-    expect(() => buildViewDocument({ title: 'Too Big', html: big, css: '', js: '' })).toThrow(ViewAssetError);
-  });
-});
-
 describe('PluginViewManager', () => {
-  it('loads chunked assets, caches assembled document, and invalidates on plugin generation change', async () => {
+  it('loads chunked assets once, serves them by content-hashed address, and invalidates on plugin generation change', async () => {
     let assetCalls = 0;
     const notifications: Array<{ method: string; params: unknown }> = [];
     const session = makeFakeSession({
@@ -103,7 +59,7 @@ describe('PluginViewManager', () => {
             if (p.offset === 0) return { text: '<div id="a">', next: 12 };
             return { text: 'hello</div>' };
           }
-          if (p.part === 'js') return { text: 'window.__ok = 1;' };
+          if (p.part === 'js') return { text: 'export default 1;' };
           return { text: 'body{margin:0}' };
         }
         if (method === VIEWS_METHODS.open) {
@@ -120,7 +76,10 @@ describe('PluginViewManager', () => {
       state: 'running',
       generation: 1,
       capabilities: [UI_VIEWS_CAPABILITY],
-      manifest: makeManifest([{ id: 'dash', title: 'Dashboard', place: 'page' }]),
+      manifest: makeManifest([
+        { id: 'dash', title: 'Dashboard', place: 'page' },
+        { id: 'dash-side', title: 'Dashboard', place: 'side' },
+      ]),
       session,
     };
 
@@ -139,7 +98,9 @@ describe('PluginViewManager', () => {
     expect(open1.ok).toBe(true);
     if (!open1.ok) return;
     expect(open1.instance).toMatch(/^[0-9a-f]{64}$/);
-    expect(open1.url).toBe(`plugin-view/${open1.instance}`);
+    expect(open1.assets.html).toBe('<div id="a">hello</div>');
+    expect(open1.assets.js).toMatch(/^api\/gateway-plugins\/views\/assets\/demo-view\/[A-Za-z0-9_-]{22}\/index\.js$/);
+    expect(open1.assets.css).toMatch(/^api\/gateway-plugins\/views\/assets\/demo-view\/[A-Za-z0-9_-]{22}\/index\.css$/);
     expect(assetCalls).toBe(4); // 2 html chunks + 1 js + 1 css
 
     // Second open uses cache
@@ -151,20 +112,31 @@ describe('PluginViewManager', () => {
     expect(open2.ok).toBe(true);
     expect(assetCalls).toBe(4);
 
-    // Render enforces exact session ownership
-    expect(manager.render(open1.instance, 'cookie:sess-a')?.html).toContain('<div id="a">hello</div>');
-    expect(manager.render(open1.instance, 'cookie:sess-b')).toBeUndefined();
+    // Another view with the same code gets the same addresses, so the browser loads it once.
+    const side = await manager.open({ plugin: 'demo-view', view: 'dash-side', sessionKey: 'cookie:sess-a' });
+    expect(side.ok && side.place).toBe('side');
+    if (!side.ok) return;
+    expect(side.assets.js).toBe(open1.assets.js);
+    expect(assetCalls).toBe(8);
+
+    const path = open1.assets.js!.split('/demo-view/')[1]!;
+    const js = await manager.asset('demo-view', path);
+    expect(js?.type).toBe('js');
+    expect(js?.body.toString('utf8')).toBe('export default 1;');
+    expect(await manager.asset('other', path)).toBeUndefined();
+    expect(await manager.asset('demo-view', '../index.js')).toBeUndefined();
 
     // Heartbeat refreshes TTL; advancing past 10 minutes expires instance
     clock += 5 * 60_000;
     expect(manager.heartbeat(open1.instance, 'cookie:sess-a')).toBe(true);
     expect(manager.heartbeat(open1.instance, 'cookie:sess-b')).toBe(false);
     clock += 10 * 60_000 + 1;
-    expect(manager.render(open1.instance, 'cookie:sess-a')).toBeUndefined();
+    expect(manager.heartbeat(open1.instance, 'cookie:sess-a')).toBe(false);
     expect(notifications.some((n) => n.method === VIEWS_METHODS.close)).toBe(true);
 
     // Invalidation clears cache and closes remaining instances
     manager.invalidatePlugin('demo-view', 'restarted');
+    expect(await manager.asset('demo-view', path)).toBeUndefined();
     runtime = { ...runtime, generation: 2 };
     const open3 = await manager.open({
       plugin: 'demo-view',
@@ -172,7 +144,48 @@ describe('PluginViewManager', () => {
       sessionKey: 'cookie:sess-a',
     });
     expect(open3.ok).toBe(true);
-    expect(assetCalls).toBe(8);
+    expect(assetCalls).toBe(12);
+    manager.dispose();
+  });
+
+  it('fetches a chunk beside the entry from the plugin once, by name, and refuses names that are not one file', async () => {
+    const requests: Array<Record<string, unknown>> = [];
+    const session = makeFakeSession({
+      request: async (method, params) => {
+        if (method === VIEWS_METHODS.open) return { ok: true };
+        requests.push(params ?? {});
+        const p = params as { part: string; name?: string };
+        if (p.part === 'js') return { text: 'import("./chunk-ab12.js");' };
+        if (p.part === 'file' && p.name === 'chunk-ab12.js') return { text: 'export const later = 1;' };
+        return { text: '' };
+      },
+    });
+    const runtime: PluginViewRuntime = {
+      id: 'demo-view',
+      version: '1.0.0',
+      state: 'running',
+      generation: 1,
+      capabilities: [UI_VIEWS_CAPABILITY],
+      manifest: makeManifest([{ id: 'dash', title: 'Dashboard', place: 'page' }]),
+      session,
+    };
+    const manager = new PluginViewManager({ getPlugin: () => runtime, sweepIntervalMs: 0 });
+    const opened = await manager.open({ plugin: 'demo-view', view: 'dash', sessionKey: 'cookie:s' });
+    if (!opened.ok) throw new Error('open failed');
+    expect(opened.assets.css).toBeUndefined();
+    const dir = opened.assets.js!.split('/demo-view/')[1]!.split('/')[0]!;
+    const [a, b] = await Promise.all([
+      manager.asset('demo-view', `${dir}/chunk-ab12.js`),
+      manager.asset('demo-view', `${dir}/chunk-ab12.js`),
+    ]);
+    expect(a?.body.toString('utf8')).toBe('export const later = 1;');
+    expect(b).toBe(a);
+    expect(await manager.asset('demo-view', `${dir}/chunk-ab12.js`)).toBe(a);
+    expect(requests.filter((r) => r.part === 'file')).toEqual([{ view: 'dash', part: 'file', offset: 0, name: 'chunk-ab12.js' }]);
+    expect(await manager.asset('demo-view', `${dir}/missing.js`)).toBeUndefined();
+    expect(await manager.asset('demo-view', `${dir}/sub/x.js`)).toBeUndefined();
+    expect(await manager.asset('demo-view', `${dir}/x.html`)).toBeUndefined();
+    expect(await manager.asset('demo-view', `nothash/chunk-ab12.js`)).toBeUndefined();
     manager.dispose();
   });
 
@@ -408,96 +421,60 @@ describe('PluginViewManager', () => {
     manager.dispose();
   });
 
-  it('injects gateway UI bundle before plugin assets when ui: 1, omits it when unset, and shows upgrade notice for ui: 99', async () => {
-    const uiJs = 'window.__FLEETHERD_UI__={version:1};';
-    const uiCss = '.fh-btn{color:red}';
-    const pluginJs = 'console.log("plugin");';
-    const pluginCss = '.my-view{padding:8px}';
-
+  it('refuses a view that wants a newer UI version than this gateway has, in both languages, before asking the plugin', async () => {
+    const requests: string[] = [];
     const session = makeFakeSession({
-      request: async (method, params) => {
+      request: async (method) => {
+        requests.push(method);
         if (method === 'views.open') return { ok: true };
-        if (method === 'views.asset') {
-          const part = String(params?.part);
-          if (part === 'html') return { text: '<div id="app"></div>' };
-          if (part === 'js') return { text: pluginJs };
-          if (part === 'css') return { text: pluginCss };
-        }
         return { text: '' };
       },
     });
-
-    const manifest = makeManifest([
-      { id: 'with-ui', title: 'With UI', place: 'page' },
-      { id: 'plain', title: 'Plain', place: 'page' },
-      { id: 'future', title: 'Future UI', place: 'page' },
-    ]);
-    const views = manifest.contributes!.views! as Array<{ id: string; title: string; place: 'page' | 'topic'; ui?: number }>;
-    views[0]!.ui = 1;
-    views[2]!.ui = 99;
-
     const runtime: PluginViewRuntime = {
       id: 'ui-demo',
       version: '1.0.0',
       state: 'running',
       generation: 1,
       capabilities: [UI_VIEWS_CAPABILITY],
-      manifest,
+      manifest: makeManifest([
+        { id: 'with-ui', title: 'With UI', place: 'page', ui: 1 },
+        { id: 'future', title: 'Future UI', place: 'page', ui: 99 },
+      ]),
       session,
     };
-
-    const manager = new PluginViewManager({
-      getPlugin: () => runtime,
-      getUiAssets: (v) => (v === 1 ? { js: uiJs, css: uiCss } : null),
-      sweepIntervalMs: 0,
-    });
-
-    // ui: 1 -> injects gateway UI before plugin assets and adds both sha256 hashes
-    const openUi = await manager.open({ plugin: 'ui-demo', view: 'with-ui', sessionKey: 'cookie:1' });
-    expect(openUi.ok).toBe(true);
-    if (!openUi.ok) return;
-    const docUi = manager.render(openUi.instance, 'cookie:1');
-    expect(docUi).toBeDefined();
-    expect(docUi!.html.indexOf(uiCss)).toBeGreaterThan(-1);
-    expect(docUi!.html.indexOf(uiCss)).toBeLessThan(docUi!.html.indexOf(pluginCss));
-    expect(docUi!.html.indexOf(uiJs)).toBeGreaterThan(-1);
-    expect(docUi!.html.indexOf(uiJs)).toBeLessThan(docUi!.html.indexOf(pluginJs));
-    const uiHash = crypto.createHash('sha256').update(uiJs, 'utf8').digest('base64');
-    const pluginHash = crypto.createHash('sha256').update(pluginJs, 'utf8').digest('base64');
-    expect(docUi!.csp).toContain(`script-src 'sha256-${uiHash}' 'sha256-${pluginHash}'`);
-
-    // plain (no ui) -> no gateway UI injected
-    const openPlain = await manager.open({ plugin: 'ui-demo', view: 'plain', sessionKey: 'cookie:1' });
-    expect(openPlain.ok).toBe(true);
-    if (!openPlain.ok) return;
-    const docPlain = manager.render(openPlain.instance, 'cookie:1');
-    expect(docPlain!.html).not.toContain(uiJs);
-    expect(docPlain!.html).not.toContain(uiCss);
-    expect(docPlain!.csp).toContain(`script-src 'sha256-${pluginHash}'`);
-
-    // ui: 99 -> renders clear upgrade notice with script-src 'none'
-    const openFuture = await manager.open({ plugin: 'ui-demo', view: 'future', sessionKey: 'cookie:1' });
-    expect(openFuture.ok).toBe(true);
-    if (!openFuture.ok) return;
-    const docFuture = manager.render(openFuture.instance, 'cookie:1');
-    expect(docFuture!.html).toContain('这个插件要的界面版本比网关新，请升级网关');
-    expect(docFuture!.html).toContain('v99');
-    expect(docFuture!.html).not.toContain(pluginJs);
-    expect(docFuture!.csp).toContain("script-src 'none'");
-
-    manager.dispose();
-
-    // Missing built assets -> clear 503 failure
-    const managerMissing = new PluginViewManager({
-      getPlugin: () => runtime,
-      getUiAssets: () => null,
-      sweepIntervalMs: 0,
-    });
-    const missingRes = await managerMissing.open({ plugin: 'ui-demo', view: 'with-ui', sessionKey: 'cookie:1' });
-    expect(missingRes.ok).toBe(false);
-    if (!missingRes.ok) {
-      expect(missingRes.status).toBe(503);
+    const manager = new PluginViewManager({ getPlugin: () => runtime, sweepIntervalMs: 0 });
+    expect((await manager.open({ plugin: 'ui-demo', view: 'with-ui', sessionKey: 'cookie:1' })).ok).toBe(true);
+    requests.length = 0;
+    const future = await manager.open({ plugin: 'ui-demo', view: 'future', sessionKey: 'cookie:1' });
+    expect(future.ok).toBe(false);
+    if (!future.ok) {
+      expect(future.code).toBe('ui_unsupported');
+      expect(future.error).toContain('请升级网关');
+      expect(future.error).toContain('v99');
+      expect(future.error).toContain('upgrade the gateway');
     }
-    managerMissing.dispose();
+    expect(requests).toEqual([]);
+    manager.dispose();
+  });
+
+  it('caps a single view file at 5 MiB', async () => {
+    const big = 'a'.repeat(200 * 1024);
+    const session = makeFakeSession({
+      request: async (method, params) => {
+        if (method === 'views.open') return { ok: true };
+        const p = params as { part: string; offset: number };
+        if (p.part !== 'js') return { text: '' };
+        return p.offset >= MAX_VIEW_TOTAL_BYTES + big.length ? { text: '' } : { text: big, next: p.offset + big.length };
+      },
+    });
+    const runtime: PluginViewRuntime = {
+      id: 'big', version: '1.0.0', state: 'running', generation: 1,
+      capabilities: [UI_VIEWS_CAPABILITY], manifest: makeManifest([{ id: 'dash', title: 'D', place: 'page' }]), session,
+    };
+    const manager = new PluginViewManager({ getPlugin: () => runtime, sweepIntervalMs: 0 });
+    const res = await manager.open({ plugin: 'big', view: 'dash', sessionKey: 'cookie:1' });
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.code).toBe('asset_too_large');
+    manager.dispose();
   });
 });

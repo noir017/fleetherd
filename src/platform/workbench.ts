@@ -1220,10 +1220,12 @@ export interface GatewayPluginCapabilitiesView {
   granted: string[];
 }
 
+export type GatewayPluginViewPlace = 'page' | 'topic' | 'side';
+
 export interface GatewayPluginViewSummary {
   id: string;
   title: string;
-  place: 'page' | 'topic';
+  place: GatewayPluginViewPlace;
 }
 
 export type GatewayPluginEntryWhere = 'activity' | 'topic-tool' | 'topic-menu' | 'message-menu';
@@ -1522,15 +1524,22 @@ export interface GatewayPluginViewOpenInput {
   topic?: string;
 }
 
+/** A view's markup inline, and the addresses of its script and stylesheet: content-hashed, so the browser keeps them. */
+export interface GatewayPluginViewAssets {
+  html: string;
+  js?: string;
+  css?: string;
+}
+
 export type GatewayPluginViewOpenResult =
   | {
       ok: true;
       instance: string;
-      url: string;
       plugin: string;
       view: string;
       title: string;
-      place: 'page' | 'topic';
+      place: GatewayPluginViewPlace;
+      assets: GatewayPluginViewAssets;
     }
   | {
       ok: false;
@@ -1539,9 +1548,10 @@ export type GatewayPluginViewOpenResult =
       error: string;
     };
 
-export interface GatewayPluginViewDocument {
-  html: string;
-  csp: string;
+export interface GatewayPluginViewAssetFile {
+  readonly name: string;
+  readonly type: 'js' | 'css';
+  readonly body: Buffer;
 }
 
 export interface GatewayPluginViewCallInput {
@@ -1634,10 +1644,11 @@ export interface GatewayPluginViewStreamAttachment {
   close(reason: string, isError?: boolean): void;
 }
 
-/** Isolated Webview lifecycle and rendering panel for gateway plugins. */
+/** Gateway plugin views: instances the page opens, their calls and events, and the files their code is in. */
 export interface GatewayPluginViewsPanel {
   open(input: GatewayPluginViewOpenInput): Promise<GatewayPluginViewOpenResult>;
-  render(instance: string, sessionKey: string): GatewayPluginViewDocument | undefined;
+  /** `path` is what follows the plugin in an address `open` gave out: `<dir>/<file>`. */
+  asset(plugin: string, path: string): Promise<GatewayPluginViewAssetFile | undefined>;
   heartbeat(instance: string, sessionKey: string): boolean;
   close(instance: string, sessionKey: string, reason?: string): boolean;
   closeForSession(sessionKey: string, reason?: string): number;
@@ -1667,6 +1678,8 @@ export interface GatewayPluginResolvedEntry {
   readonly visible: boolean;
   readonly badge: GatewayPluginEntryBadge;
   readonly view?: string;
+  /** Where the entry's view shows: an activity entry for a `side` view sits on the right edge. */
+  readonly place?: GatewayPluginViewPlace;
   readonly action?: string;
   readonly topics?: Readonly<Record<string, GatewayPluginResolvedEntryTopicState>>;
 }
