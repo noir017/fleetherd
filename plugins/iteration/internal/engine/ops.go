@@ -318,7 +318,7 @@ func (e *Engine) AddTasks(ctx context.Context, a Actor, in AddInput) (AddResult,
 	e.Wake(it.ID)
 	rows := make([]TaskRow, len(added))
 	for i, t := range added {
-		rows[i] = TaskRow{ID: t.ID, Title: t.Spec.Title, Phase: t.Phase, Approved: t.Approved, Needs: t.Needs, Revision: t.Revision}
+		rows[i] = taskRow(t)
 	}
 	return AddResult{Tasks: rows}, nil
 }

@@ -1,0 +1,160 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"strings"
+	"testing"
+	"time"
+
+	sdk "github.com/noir017/fleetherd/sdk/go"
+
+	"github.com/noir017/fleetherd/plugins/iteration/internal/engine"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
+)
+
+const executorTopic = "web#main#exec"
+
+// newApp has one paused iteration whose task t1 has output version 1, made in executorTopic; paused, so nothing
+// asks the gateway.
+func newApp(t *testing.T) (*App, *store.Store) {
+	t.Helper()
+	st, err := store.Open(t.TempDir(), func() int64 { return time.Now().UnixMilli() })
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng := engine.New(engine.Options{Store: st})
+	a := New(io.Discard)
+	a.st, a.eng = st, eng
+	close(a.ready)
+	t.Cleanup(func() { eng.Stop(); _ = st.Close() })
+	ctx := context.Background()
+	err = st.Tx(ctx, func(tx *store.Tx) error {
+		cfg := store.Config{Title: "demo", Workspace: engine.WorkspaceWorktree, Collab: engine.CollabAssist, PlanReview: "first", Stop: "list"}
+		if _, _, err := tx.InsertIteration(ctx, store.Iteration{ID: "i1", CreateKey: "k", State: store.StatePaused, Config: cfg}); err != nil {
+			return err
+		}
+		if _, err := tx.AddTasks(ctx, "i1", []store.NewTask{{SourceKey: "s", Spec: store.TaskSpec{Title: "one"}, Approved: true}}); err != nil {
+			return err
+		}
+		if err := tx.InsertRun(ctx, store.Run{ID: "r1", IID: "i1", Task: "t1", Role: store.RoleWork, Agent: "fake", TopicKey: "k1", TopicID: executorTopic,
+			State: store.RunCollected, StartedAt: 1, EndedAt: 2}); err != nil {
+			return err
+		}
+		if err := tx.InsertOutput(ctx, store.Output{IID: "i1", Task: "t1", Rev: 1, RunID: "r1", SpecRev: 1, Body: "the reply"}); err != nil {
+			return err
+		}
+		return tx.UpdateTask(ctx, "i1", "t1", store.TaskUpdate{Phase: store.PhaseAccept, OutputRev: intp(1)})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a, st
+}
+
+func intp(n int) *int { return &n }
+
+func raw(v any) json.RawMessage {
+	b, _ := json.Marshal(v)
+	return b
+}
+
+func rpcCode(err error) int {
+	var r *sdk.RPCError
+	if errors.As(err, &r) {
+		return r.Code
+	}
+	return 0
+}
+
+func invoke(a *App, caller, action, opID string, params any) (any, error) {
+	return a.serviceInvoke(context.Background(), raw(map[string]any{"service": SupervisionService, "action": action, "params": params,
+		"context": map[string]any{"caller": caller, "chain": []string{caller}, "deadlineMs": 5000, "callToken": "tok", "operationId": opID}}))
+}
+
+func session(a *App, conversation, action string, params any) (any, error) {
+	return a.sessionCall(context.Background(), raw(map[string]any{"action": action, "params": params,
+		"context": map[string]any{"conversation": conversation, "platform": "web", "agent": "fake"}}))
+}
+
+func TestEverySessionEntranceIsTheSameOperation(t *testing.T) {
+	a, _ := newApp(t)
+	for _, action := range []string{"tool.verify", "manage.verify"} {
+		out, err := session(a, executorTopic, action, map[string]any{"decision": "pass", "basis": "re-ran it"})
+		if err != nil {
+			t.Fatalf("%s: %v", action, err)
+		}
+		if v := out.(engine.VerifyResult); !v.Self || v.Task != "t1" || v.Rev != 1 {
+			t.Fatalf("%s: %+v", action, v)
+		}
+	}
+	out, err := session(a, executorTopic, "manage.view", map[string]any{"body": true})
+	if err != nil || out.(engine.TaskDetail).Outputs[0].Body != "the reply" {
+		t.Fatalf("a bound session sees its own task: %+v %v", out, err)
+	}
+	_, err = session(a, "web#main#other", "manage.verify", map[string]any{"iteration": "i1", "task": "t1", "decision": "pass", "basis": "x"})
+	if rpcCode(err) != sdk.ErrCodeInvalidParams || !strings.Contains(err.Error(), "current one is 1") {
+		t.Fatalf("an unbound caller names no version: %v", err)
+	}
+	added, err := session(a, "web#main#other", "tool.tasks.add", map[string]any{"iteration": "i1", "tasksJson": `[{"title":"two","needs":["t1"]}]`})
+	if err != nil || added.(engine.AddResult).Tasks[0].Needs[0] != "t1" {
+		t.Fatalf("tasks as JSON text, as a tool sends them: %+v %v", added, err)
+	}
+}
+
+func TestTheSupervisionServiceGoesByTheIterationsLevel(t *testing.T) {
+	a, st := newApp(t)
+	if _, err := invoke(a, "super", "task.verify", "op1", map[string]any{"iteration": "i1", "task": "t1", "rev": 1, "decision": "reject", "basis": "no test"}); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := invoke(a, "super", "task.add", "op2", map[string]any{"iteration": "i1", "text": "from the supervisor"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tasks, _ := st.Tasks(context.Background(), "i1")
+	if len(tasks) != 2 || tasks[1].Spec.Source.Kind != "plugin" || tasks[1].Spec.Source.ID != "super" {
+		t.Fatalf("the same operation id adds once, as the plugin: %+v", tasks)
+	}
+	res, err := invoke(a, "super", "results.get", "", map[string]any{"iteration": "i1", "task": "t1"})
+	if err != nil || res.(engine.TaskDetail).Outputs[0].Body != "the reply" || res.(engine.TaskDetail).Review.By.ID != "super" {
+		t.Fatalf("%+v %v", res, err)
+	}
+	ctx := context.Background()
+	if err := st.Tx(ctx, func(tx *store.Tx) error {
+		it, _ := tx.Iteration(ctx, "i1")
+		it.Config.Collab = engine.CollabObserve
+		return tx.UpdateIteration(ctx, "i1", store.IterationUpdate{Config: &it.Config})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := invoke(a, "super", "progress.get", "", map[string]any{"iteration": "i1"}); err != nil {
+		t.Fatalf("an observer reads: %v", err)
+	}
+	_, err = invoke(a, "super", "task.add", "op3", map[string]any{"iteration": "i1", "text": "x"})
+	if rpcCode(err) != sdk.ErrCodePermissionDenied {
+		t.Fatalf("an observer adds: %v", err)
+	}
+	_, err = invoke(a, "super", "progress.get", "", map[string]any{"iteration": "missing"})
+	if rpcCode(err) != sdk.ErrCodePermissionDenied || !strings.Contains(err.Error(), "access denied or resource unavailable") {
+		t.Fatalf("a missing iteration looks like a refused one: %v", err)
+	}
+}
+
+func TestThePageNeedsAPerson(t *testing.T) {
+	a, _ := newApp(t)
+	call := func(actor string) error {
+		_, err := a.viewCallRaw(context.Background(), raw(map[string]any{"instance": "x", "view": ViewPage, "method": "ui.iteration.task.verify",
+			"params":  map[string]any{"iteration": "i1", "task": "t1", "rev": 1, "decision": "pass", "basis": "looked"},
+			"context": map[string]any{"operator": "owner", "actor": actor, "view": ViewPage}}))
+		return err
+	}
+	if rpcCode(call("plugin")) != sdk.ErrCodePermissionDenied {
+		t.Fatal("a view call not made by a person went through")
+	}
+	if err := call("operator"); err != nil {
+		t.Fatal(err)
+	}
+}

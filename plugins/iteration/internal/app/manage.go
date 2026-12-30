@@ -63,12 +63,17 @@ func (a *App) manage(ctx context.Context, op engine.Op, actor engine.Actor, raw 
 	return out, a.rpcError(err)
 }
 
-// Session actions, for `fleetherd plugin-call iteration <action>` from any agent and for the tools bound to the
-// sessions the plugin opens. The gateway vouches for the conversation; nothing in params says who is asking.
+// Session actions: manage.* for `fleetherd plugin-call iteration <action>` from any agent, tool.* for the tools bound
+// to the sessions the plugin opens. They are two ids because the gateway lets an action that only a bound tool names
+// be called only where that tool is bound; both lead to the same operation. The gateway vouches for the
+// conversation; nothing in params says who is asking.
 var sessionOps = map[string]engine.Op{
 	"manage.view":      engine.OpView,
 	"manage.tasks.add": engine.OpAddTasks,
 	"manage.verify":    engine.OpVerify,
+	"tool.view":        engine.OpView,
+	"tool.tasks.add":   engine.OpAddTasks,
+	"tool.verify":      engine.OpVerify,
 }
 
 func (a *App) sessionCall(ctx context.Context, raw json.RawMessage) (any, error) {
