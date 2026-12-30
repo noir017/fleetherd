@@ -700,8 +700,8 @@ What else holds gateway plugins at runtime:
   (`daemon/plugins/workspace.ts`, `workspace-git-policy.ts`, `workspace-paths.ts`,
   `workspace-grants.ts`):
   - `workspace.files` is confined to authorized roots (real paths checked on local and remote
-    hosts), rejects path escapes, symlinks leading outside roots, and `.git` internals (except plain
-    `.gitignore`), and enforces version-checked writes (`src/daemon/plugins/workspace.test.ts`,
+    hosts), rejects path escapes, symlinks leading outside roots, and `.git` internals (except
+    writing a plain `.git/info/exclude`), and enforces version-checked writes (`src/daemon/plugins/workspace.test.ts`,
     `workspace-paths.test.ts`, `workspace-trees.test.ts`).
   - `workspace.exec` runs only grant-authorized commands (re-approval required on change, `deploy`
     separated) with isolated env (no gateway secrets) and output redaction

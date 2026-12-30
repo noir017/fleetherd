@@ -43,10 +43,9 @@ GitHub tarballs (not npm). Formerly `agent-anywhere` (<2.0.0) and `talkcode` (<3
 | `src/history/` | the conversation library, `<configDir>/history.db` |
 | `src/remote/`, `remote/` | agents on other machines: the gateway's side, and the Go helper on the host |
 | `src/commands/`, `src/cli.ts` | CLI entry points; `start`, `setup`, `doctor` are lazy-imported because every remote agent's command runs this binary |
+| `plugins/iteration/`, `sdk/`, `protocol/` | the bundled iteration plugin (Go), plugin SDKs and wire specs; its logic never goes into `src/` |
 | `src/types.ts`, `src/legacy-name.ts` | shared data shapes, types only; what 3.x still reads under the old name |
 | `skill/`, `skill-super/` | the two skills the daemon links into every harness (`skill-setup/` is published, not linked) |
-| `plugins/iteration/` | bundled iteration plugin (Go, pure-Go SQLite, embedded webview; built into `dist/gateway-plugins/iteration/`) |
-| `sdk/`, `protocol/` | gateway plugin SDKs (Go, TypeScript, webview) and `protocol/gateway-plugins/` specs |
 | `agy-plugin/`, `examples/`, `scripts/`, `docker/`, `test/` | bundled agy hook, sample plugin, dev and release scripts, image and host wrapper, Playwright E2E |
 
 ## Layering
@@ -62,9 +61,6 @@ import, the design is wrong: move the pure part down, or inject it.
   `daemon/remote-hosts.ts`.
 - What differs by harness goes into its profile (`daemon/harness/`) or `core/harness-facts.ts`,
   never into an `if (def.harness === …)`.
-- **No domain business logic in the gateway:** domain workflows (e.g. iterations) live in plugins
-  (`plugins/iteration/`), not `src/daemon/`; when a capability is missing, add a generic gateway
-  interface and update Go and TypeScript SDKs together.
 
 ## Conventions
 
@@ -144,74 +140,96 @@ files named here (under `src/`, except `remote/*.go`).
    server answers, goes through `config/redact.ts`; redact proxy URLs before logging.
 5. **Hosts** (`remote/binaries.ts`, `daemon/remote-hosts.ts`, `daemon/pod-admin.ts`,
    `daemon/pod-peers.ts`, `daemon/schedule-service.ts`, `daemon/shell-run.ts`,
-   `daemon/iterate-git.ts`, `remote/relay.go`, `remote/proc.go`). ssh is pinned (`-F none`,
-   gateway key/known_hosts, strict host key check, host certs refused). The helper opens no
-   unsolicited port; relays bind 127.0.0.1 only, forward to named upstreams without adding
-   credentials (`daemon/relay.ts`), and `connect` agents connect only to their configured address.
-   Host agents bridge only `isBridgedCommand` (never `start`/`setup`/admin) with full token check.
-   Gateway-host scheduled commands are registered only by a person or local agent (never host agent
-   or external MCP) without gateway secrets. `pod.yaml` is never `${VAR}`-expanded; agents are
-   `<id>@<host>`; host keys are operator-supplied, never fetched; ssh mesh joins only via `peer:`.
-6. **No sub-agent starts without the person** (`daemon/delegation.ts`) unless `delegation.confirm`
-   is lowered. Start is a button (full task shown; typed replies never count); `SWITCH_DEPTH` (2)
-   still asks under `'first'`; no reverse command changes the setting; conversations act only on
-   their own children (`Delegation.child`). Built-in iteration (`daemon/iterate-service.ts`,
-   2026-12-23) is one exception: Start on its page authorizes its chosen agents; their sub-agents
-   wait on the card; external work reaches only the main topic (`IterateService.notHeard`, tap-free
-   only in a person's turn); accept/end/delete/direction/routines/`ScheduleTask.iterate` stay on
-   the page (except `delegation.confirm: false`, see §6). `daemon/iterate-asked.ts` (2026-12-25)
-   lets an asked agent new/set/start/resume (tap-free only in a person's turn; commands and
-   `verify: 'none'` need a tap; never pickers/workers/checkers/sub-agents/external callers/plugins).
-   Agent config never auto-lands; `after` runs only on person-accepted work unless `afterAuto`;
-   `needsCheck` decides unchecked jobs (pass needs evidence); `inPlace` is person-created only;
-   main agent `mayDo` add/order/pause/cross-off non-person items, only person clears main topic.
-   Plugin `grants.scope` (2026-12-29, see §6 & #12) is the other exception.
+   `daemon/iterate-git.ts`, `remote/relay.go`, `remote/proc.go`). ssh is pinned: `-F none`, the
+   gateway's own key and known_hosts, strict host key checking, host certificates refused. The
+   helper opens no port of its own accord; a relay the gateway asked for listens on 127.0.0.1 only,
+   forwards only to the upstream named, adds no credential, and is told what to change by the
+   gateway (`daemon/relay.ts`). The one connection it makes is a `connect` agent's, to the address
+   in that agent's definition. A host's agent can run back here only what `isBridgedCommand` allows,
+   never `start`, `setup` or other administration, and what it runs passes the same token check and
+   validation as a local agent's. A scheduled command on the gateway's own machine is registered only
+   by a person or an agent that runs there, never by a host's agent or an external MCP caller, and is
+   not given the gateway's secret variables. `pod.yaml` text is never `${VAR}`-expanded, and its agents are
+   always `<id>@<host>`. A host key is given by the person adding the host, never fetched. A host
+   joins the ssh mesh only by its own `peer:`; opening one host to another is never the gateway's
+   own initiative.
+6. **No sub-agent starts without the person** (`daemon/delegation.ts`) unless they lowered
+   `delegation.confirm`. The card shows the task in full. Start is a button; a typed reply is never
+   a yes, and nothing an agent says can start one. Whatever the setting, a topic two levels down
+   (`SWITCH_DEPTH`) still puts up the card. Only a person changes the setting: no reverse command
+   may reach it. A conversation acts only on the topics it opened (`Delegation.child`). An iteration
+   (`daemon/iterate-service.ts`) is the one exception, decided with the operator on 2026-12-23: Start
+   on its page is the yes for the agents chosen there, and for those only. What they propose still waits
+   on the card whatever the setting, no other agent can hand them work but by telling the main agent, in the main topic, without a tap
+   only from a turn a person is in (`IterateService.notHeard`), and only the page accepts, ends or
+   deletes, changes the direction and routines, and says which scheduled task's results go on its list (`ScheduleTask.iterate`; what
+   such a task runs is then a person's to change too). An agent they ask may set one up, start it, go on and change its settings
+   (`daemon/iterate-asked.ts`, decided 2026-12-25): at once only in a turn they wrote in, else once they tap a card, and always on
+   that card for the commands it runs and for checking nothing; never its pickers, workers, checkers, what is under them, outside
+   callers or plugins. What agents are run by never lands without a tap. The command for once work is in runs only for what the
+   person took, unless they say more. Only they have a job go in unchecked, or let the main agent say so job by job
+   (`needsCheck`); a pass without evidence is none. In place (`inPlace`) nothing
+   holds it back: only the person makes one; its sub-agents go by the setting.
+   Where it talks with the person the main agent may add, order and pause, and cross off what an
+   agent added or a scheduled task brought (`mayDo`); only the person clears that talk.
 7. **The web UI POSTs only to push services** (`platform/webui/webpush.ts`). `allowedEndpoint` holds
    a subscription to HTTPS on known push services, when it is made and again before every send.
 8. **Skills are read by every agent** (`daemon/skills-store.ts`, `daemon/review.ts`,
-   `daemon/review-run.ts`, `daemon/skills-repo.ts`). Writes go only through `createSkill`,
-   `patchSkill`, or `writeSkillFile` (validated, version-checked, committed). Auto-review uses only
-   those calls, drops/logs failures without bypassing checks, never edits `fleetherd-resident`, has
-   no write route, and never approves/prompts permission requests. agy never gets
-   `--dangerously-skip-permissions` (`AGY_NO_TOOLS` must cover every permission class). Invalid
-   `skills.repo` pulls are not delivered; repo access uses the pinned key (as in 5), no force-push.
+   `daemon/review-run.ts`, `daemon/skills-repo.ts`). Every write goes through `createSkill`,
+   `patchSkill` or `writeSkillFile`: validated, version-checked, a commit. Do not add another writer
+   without the same validation and history. The automatic review writes through those calls only,
+   and a change that fails is dropped and logged, never retried around the check; it may not change
+   `fleetherd-resident`. Do not add a reviewer route that writes, approve a review's permission
+   request or put it to anyone, or drop a switch a harness honours. agy never gets
+   `--dangerously-skip-permissions`; `AGY_NO_TOOLS` must name every permission class, so it grows
+   when agy gains one. A skill pulled from `skills.repo` that breaks the store's rules is not
+   delivered; the gateway reaches that repository with its own pinned key, as in 5, and never
+   force-pushes.
 9. **The file window** (`daemon/file-reach.ts`, `daemon/file-panel.ts`, `platform/webui/server.ts`)
-   is off by default (404 on every route). Daemon alone decides reach: `..` escape refused, roots
-   never renamed/deleted, symlinks followed on purpose. Writes/uploads go through
-   `Workspace.writeFile` with version check (overridden only by `force`, logged, not locking);
-   uploads expect no existing file and cap size before/during read; downloads are attachments. No
-   unchecked write route, raw-MIME serving, second root rule, or page-side reach check.
+   writes files where the agent runs, so it is off by default, and off means every route answers
+   404. The daemon alone decides reach; a `..` that climbs out is refused, never clamped, and a root
+   is never renamed or deleted. Symlinks are followed on purpose. Every write goes through
+   `Workspace.writeFile` with the version the page read, is logged, and is overridden only by an
+   explicit `force`. An upload is such a write that expects no file at its path, and its size is
+   capped before and while it is read; a download is always an attachment. It is a check before the
+   write: never describe it as locking. Do not add a route that writes without that check or serves a
+   file's bytes under a type of its own, a second root rule that resolves links, or a page-side path
+   check standing in for the daemon's.
 10. **The instruction editor** (`daemon/instructions-panel.ts`, `daemon/harness/index.ts`
-    `harnessSources`) is off by default. Reach is fixed by daemon: gateway files by
-    `isInstructionLayer`, host files by what that harness reads now; delivered copies are never
-    written. No free-path route, version-skipping write, or harness rule outside `harnessSources`.
+    `harnessSources`) writes what every agent reads, so it is off by default like the file window.
+    The daemon fixes the reach: the gateway's own files by plain layer name (`isInstructionLayer`),
+    and on a host only what that agent's harness reads at that moment. The delivered copies on hosts
+    are never written. Do not add a route that takes a free path, a write that skips the version
+    check, or a harness rule anywhere but `harnessSources`.
 11. **The external MCP entrance** (`daemon/external-mcp.ts`, `daemon/external-calls.ts`,
-    `ipc/external-tools.ts`) is off without `mcp:`. Per-caller env tokens (≥24 chars, distinct from
-    web UI secret, constant-time compare) and no `Origin` header. Untrusted callers only read and
-    propose sub-tasks. Proposals from caller-opened topics always wait on the card; only trusted
-    callers in hosted `agents:` topics follow `delegation.confirm`. Scope is own topics (≤
-    `MAX_TOPICS_PER_CALLER`) and `agents:`; foreign/missing topics give the same refusal; file fetch
-    is limited to files shown in web UI. No turn runs in coordination topics (`COORDINATION_WRITE_ACTIONS`
-    only). Never share web UI credentials/port or give untrusted callers write/auto-start tools.
-12. **Web UI & gateway plugins** (`platform/webui/plugins/`, `daemon/plugins/`) are unsandboxed,
-    off by default, `config.yaml`-only (`id:` bundled or `path:`; `doctor` warns; no UI/RPC/MCP
-    install/enable). Forbidden roots (`files.roots`, agent `cwd`/home, symlinks) are rejected on
-    load (bundled `id:` included, manifest `id` must match), `/reload`, and restart. Web UI plugins
-    prefix sends with `[plugin:<id>]`, serve manifest files behind login/same-origin, match
-    `/api/plugins/` last. Gateway plugins run as separate OS-account processes with minimal
-    allowlisted env (no proxy/`NODE_OPTIONS`/`${VAR}`/tokens); identity is connection-bound (minted
-    `context`, transport errors rewritten); capabilities/services follow manifest `uses` (providers
-    do per-resource auth); data in `<configDir>/plugin-data/<id>/{kv,files,log,operations}/`
-    (`0700`/`0600`, no symlinks), settings in `plugin-settings.json` (`0600`), secrets only as
-    `{"$env":...}` (redacted); 4 `GUARDED` management routes under `/api/gateway-plugins*` before
-    `/api/plugins/`, plus session-bound sandboxed views (CSP `connect-src 'none'`). `grants.scope`
-    pre-authorizes work sessions/`workspace.*` via human `gsg:` card or `views.call` single-use
-    `approvalToken` (`deploy` excluded, never overrides `permissions: ask`; out-of-scope falls back
-    to `ptp:` card; only `bound` tools auto-allow). `workspace.*` enforces real-path roots (no
-    `.git` internals), command grants, strict `GIT_OPTIONS` allowlists, and branch-grant ref writes.
-    `triggers.manage` fires only to owning `pluginId` (no gateway commands, off when disabled).
-    `topics.manage` isolates ownership, persists human takeover/pause-all (`ptc:`), and guards
-    visibility/reset; `agents.health` is read-only without account/credential leaks.
+    `ipc/external-tools.ts`) serves programs that read pages nobody vetted. It is off without an
+    `mcp:` block. Each caller has a token of its own, named by its environment variable, read on
+    every request and compared in constant time; one under 24 characters, or equal to a web UI login
+    secret, is refused, and so is a request with an `Origin` header. A caller without
+    `trusted: true` only reads and proposes sub-tasks. What is proposed from a topic a caller opened
+    always waits on the card, trusted or not and whatever `delegation.confirm` says; only a trusted
+    caller inside a conversation of an agent on its `agents:` list follows that setting. A caller
+    acts only from topics it opened (at most `MAX_TOPICS_PER_CALLER`) and from conversations of the
+    agents on that list; another caller's topic and a missing one get the same refusal, and it can
+    fetch only a file the web UI shows there, never one an agent's text merely names. No turn runs in a coordination topic, and only the gateway writes
+    there (`COORDINATION_WRITE_ACTIONS`). Do not give an untrusted caller a tool that writes, sends
+    into a running turn, or starts anything without the card; do not let the entrance share a
+    credential or a port with the web UI.
+12. **Web UI & gateway plugins** (`platform/webui/plugins/`, `daemon/plugins/`) are unsandboxed and
+    off by default; `doctor` warns on each, and only `config.yaml` can install/enable one (no route,
+    reverse command, MCP tool, skill, or UI control). Directories inside `files.roots` or any
+    agent's `cwd`/home are refused (symlinks included), re-checked on every `/reload` and restart
+    (stopping newly enclosed plugins). Web UI plugins prefix topic sends with `[plugin:<id>]`, serve
+    manifest-listed files behind login/same-origin checks, and match `/api/plugins/` last. Gateway
+    plugins run as separate OS-account child processes with an allowlisted minimal env (no proxy
+    vars, `NODE_OPTIONS`, `${VAR}` secrets, or session tokens); identity comes only from the
+    connection (gateway mints `context`, ignores self-reported `pluginId`, rewrites provider
+    transport error codes); `capabilities.available` and inter-plugin calls/subscriptions follow
+    manifest `uses` while providers enforce per-resource auth (gateway stores no grants); data lives
+    in `<configDir>/plugin-data/<id>/{kv,files,log,operations}/` (`0700`/`0600`, no symlinks) and
+    settings in `<configDir>/plugin-settings.json` (`0600`), storing secrets only as `{"$env":...}`
+    refs (no plaintext write/echo, resolved values redacted); Web UI exposes only 4 read/settings
+    routes under `/api/gateway-plugins*` before `/api/plugins/`.
 
 A change that touches one of these needs a test that fails when the rule is broken.
 

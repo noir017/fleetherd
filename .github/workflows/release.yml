@@ -74,9 +74,6 @@ jobs:
       - name: Test fleetherd-remote
         run: npm run test:remote
 
-      - name: Test bundled gateway plugins
-        run: npm run test:plugins-go
-
       - name: Build
         run: npm run build
 

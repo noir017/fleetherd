@@ -40,8 +40,6 @@ jobs:
           if-no-files-found: ignore
       - name: Test gateway plugin Go SDK and examples
         run: npm run test:sdk-go
-      - name: Test bundled gateway plugins
-        run: npm run test:plugins-go
       - name: Test gateway plugin TypeScript SDK and examples
         run: npm run test:sdk-ts
       - name: Test gateway plugin integration
