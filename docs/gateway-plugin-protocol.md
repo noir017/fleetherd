@@ -728,3 +728,20 @@ their own side-effecting operations keyed by `operationId`. Ledger records are p
  - **HTTP routes and SSE**: `GET /api/gateway-plugins/entries` returns resolved entries across running plugins; changes broadcast `gateway-plugin-entries-changed` over WebUI SSE. Entries clear automatically when a plugin stops, crashes, or is disabled, or when a conversation ends.
  - **Managed-topic human controls**: `POST /api/topics/managed-control` accepts `{ topic, action }` (`"pause" | "resume" | "takeover" | "handback" | "terminate" | "pause-all" | "resume-all"`), enforces B17/B18 human-over-plugin transition rules (`pause-all`/`resume-all` on `primary` topics only), works even when the owning plugin is offline, and re-broadcasts the updated topic list.
  - **Shared payload fixture**: [`protocol/gateway-plugins/v1/payloads/entries.json`](../protocol/gateway-plugins/v1/payloads/entries.json) is verified by the gateway, Go SDK (`sdk/go/entries.go`), and TypeScript SDK (`sdk/typescript/src/entries.ts`).
+
+## 21. Managed Topic Turn Lookup & Full Reply: `topics.turn`
+
+Plugins granted the `topics.manage` capability may query a turn of an owned managed topic via `topics.turn`. Topic ownership checks are identical to other `topics.*` methods (`-32008` `PERMISSION_DENIED` for unowned or foreign topics).
+
+| Method | Direction | Request `params` | Response `result` |
+| --- | --- | --- | --- |
+| `topics.turn` | Plugin → Gateway | `{ topicId, turnId?, turnSeq?, includeFullReply? }` | `{ turn?, fullReplyStatus?, fullReply? }` |
+
+- **Default behavior (`includeFullReply` omitted or `false`)**: Unchanged. `topic.turn.ended` events, `topics.get`, and default `topics.turn` keep `turn.reply` bounded to 4,000 characters and omit `fullReplyStatus` and `fullReply`. Passing an unknown `turnId` or `turnSeq` returns `-32602` (`INVALID_PARAMS`).
+- **Turn selection across restarts**: `turnSeq` (1-based conversation turn sequence from `history.db`, also included on `topic.turn.ended` and `TopicTurnRecord.turnSeq`) and `turnId: "history-<seq>"` resolve directly from `history.db` even after a gateway restart. Pre-restart in-memory `turn-<uuid>` IDs are not persisted across restarts; querying one after a restart returns `fullReplyStatus: "unavailable"` when `includeFullReply: true` (or `-32602` when `false`).
+- **Full reply (`includeFullReply: true`)**: Reads the turn's stored agent reply from `history.db` up to the 200,000-character capture cap (`READ_CHAR_BUDGET`) and always sets `fullReplyStatus` to distinguish all four outcomes:
+  - `"complete"`: Non-empty full reply read from history below the 200k cap; `fullReply` (and `turn.reply`) contains the full text.
+  - `"empty"`: The turn exists in history and ended with empty reply text (e.g. a tool-only turn); `fullReply` is `""`.
+  - `"truncated"`: The stored reply hit the 200k cap (`text.length >= 200_000`); `fullReply` (and `turn.reply`) contains up to 200,000 captured characters. Because truncation is inferred from stored length (`>= 200_000`), an untruncated reply of exactly 200,000 characters may be reported as `"truncated"`, and a reply truncated right before trailing whitespace removed by `.trim()` may be reported as `"complete"`.
+  - `"unavailable"`: The turn was not found (including pre-restart `turn-<uuid>` after restart), has no recorded reply in history, or is still running without output; `fullReply` is omitted (and `turn` is omitted when the turn itself is not found).
+- **Shared payload fixture**: [`protocol/gateway-plugins/v1/payloads/topics-manage.json`](../protocol/gateway-plugins/v1/payloads/topics-manage.json) (`getTurnFullReply*`) is verified by the gateway, Go SDK (`sdk/go/topics.go`), and TypeScript SDK (`sdk/typescript/src/topics.ts`).
