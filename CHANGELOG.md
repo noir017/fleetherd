@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [4.3.0] - 2026-12-30
+
 ### Added
 
 - **Enabled local gateway plugins in `config.yaml` now run automatically and hot-reload on `/reload`.** Each enabled plugin runs as a managed child process with an allowlisted environment, per-plugin persistent KV storage (`storage.kv`), a dedicated `dataDir`, redacted rotating logs (3 × 1 MiB on disk, 1,000-line memory buffer, 200 lines/min to the daemon log), `operationId` deduplication (`operations.query`), bounded event subscriptions with gap/snapshot catch-up (`events.subscribe`), and declarative runtime settings in `<configDir>/plugin-settings.json` (`0600`) with `{ "$env": "VAR" }` secret references and live `settings.changed` updates. Manifest validation now reports `apiVersion` and `engines.fleetherd` mismatches before unknown fields, and `/reload` re-checks forbidden directories (`agent.cwd` and `files.roots`) and stops any plugin that becomes enclosed.
