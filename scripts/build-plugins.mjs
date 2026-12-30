@@ -83,7 +83,7 @@ function runNpm(cwd, args) {
 
 function ensureWebviewSdk() {
   if (!fs.existsSync(path.join(sdkWebviewDir, 'package.json'))) return;
-  if (fs.existsSync(path.join(sdkWebviewDir, 'dist', 'index.js'))) return;
+  // Always rebuilt: a dist/ left from an older checkout builds the plugins against an old SDK.
   if (!fs.existsSync(path.join(sdkWebviewDir, 'node_modules'))) {
     const hasLock = fs.existsSync(path.join(sdkWebviewDir, 'package-lock.json'));
     runNpm(sdkWebviewDir, [hasLock ? 'ci' : 'install', '--no-audit', '--no-fund']);

@@ -3,13 +3,14 @@ import type {
   GatewayPluginEntryBadge,
   GatewayPluginResolvedEntry,
 } from '../../../../workbench.js';
-import { type Disposable, DisposableStore } from '../../base/lifecycle.js';
+import { type Disposable, DisposableStore, toDisposable } from '../../base/lifecycle.js';
 import { t as tr } from '../../i18n/index.js';
 import type { PluginContext, TopicInfo } from '../../plugins/api.js';
 import { ApiError } from '../../services/api.js';
 import type { GatewayPluginsShellState } from './shell-state.js';
 import {
   GATEWAY_PLUGIN_VIEW_EDITOR_KIND,
+  pluginSideViewId,
   type GatewayPluginViewEditorInput,
   type GatewayPluginsPluginDeps,
 } from './types.js';
@@ -96,6 +97,9 @@ interface ResolvedEntriesResponse {
 export class GatewayPluginEntriesController implements Disposable {
   private readonly _subs = new DisposableStore();
   private readonly _entrySubs = new DisposableStore();
+  /** Kept across refreshes: dropping a side view closes its panel, and a badge changing must not. */
+  private readonly _sideViews = new Map<string, { readonly sub: Disposable; title: string }>();
+  private _sideRenamed = false;
   private _entries: readonly GatewayPluginResolvedEntry[] = [];
   private _sig = '';
   private _seq = 0;
@@ -107,6 +111,7 @@ export class GatewayPluginEntriesController implements Disposable {
     private readonly _deps: GatewayPluginsPluginDeps = {},
   ) {
     this._subs.add(this._entrySubs);
+    this._subs.add(toDisposable(() => this._keepSideViews(new Set())));
     this._subs.add(
       this._shellState.onDidChange(() => {
         if (!this._shellState.hasDeclaredEntries()) {
@@ -164,7 +169,16 @@ export class GatewayPluginEntriesController implements Disposable {
     this._entries = [];
     this._sig = '';
     this._entrySubs.clear();
+    this._keepSideViews(new Set());
     this._deps.onBadgeChange?.();
+  }
+
+  private _keepSideViews(wanted: ReadonlySet<string>): void {
+    for (const [id, rec] of [...this._sideViews]) {
+      if (wanted.has(id)) continue;
+      this._sideViews.delete(id);
+      rec.sub.dispose();
+    }
   }
 
   private _applyEntries(entries: readonly GatewayPluginResolvedEntry[]): void {
@@ -176,7 +190,12 @@ export class GatewayPluginEntriesController implements Disposable {
 
     let activityIdx = 0;
     let menuIdx = 0;
+    const sideViews = new Set<string>();
     for (const entry of entries) {
+      if (entry.where === 'activity' && entry.place === 'side' && entry.view) {
+        if (entry.visible) this._registerSideView(entry, activityIdx++, sideViews);
+        continue;
+      }
       if (entry.where === 'activity') {
         if (entry.visible) this._registerActivity(entry, activityIdx++);
       } else if (entry.where === 'topic-tool') {
@@ -186,6 +205,11 @@ export class GatewayPluginEntriesController implements Disposable {
       } else if (entry.where === 'message-menu') {
         this._registerMessageMenu(entry, menuIdx++);
       }
+    }
+    this._keepSideViews(sideViews);
+    if (this._sideRenamed) {
+      this._sideRenamed = false;
+      this._deps.refreshViewTitles?.();
     }
     this._deps.onBadgeChange?.();
   }
@@ -203,6 +227,42 @@ export class GatewayPluginEntriesController implements Disposable {
         onClick: () => {
           void this._activateEntry(entry);
         },
+      }),
+    );
+  }
+
+  /** A side view: its button on the right edge reveals it in the right side bar, as a built-in one would. */
+  private _registerSideView(entry: GatewayPluginResolvedEntry, idx: number, registered: Set<string>): void {
+    const sideView = this._deps.sideView;
+    if (!sideView || !entry.view) return;
+    const viewId = pluginSideViewId(entry.pluginId, entry.view);
+    const title = truncateEntryText(entry.title, MAX_ACTIVITY_TITLE);
+    const input: GatewayPluginViewEditorInput = { plugin: entry.pluginId, view: entry.view, title };
+    registered.add(viewId);
+    const kept = this._sideViews.get(viewId);
+    if (kept) {
+      if (kept.title !== title) {
+        kept.title = title;
+        this._sideRenamed = true;
+      }
+    } else {
+      const sub = this._ctx.views.register({
+        id: viewId,
+        title: () => this._sideViews.get(viewId)?.title ?? title,
+        icon: entry.icon,
+        part: 'secondary',
+        component: () => sideView(input),
+      });
+      this._sideViews.set(viewId, { sub, title });
+    }
+    this._entrySubs.add(
+      this._ctx.activity.register({
+        id: entryKey(entry),
+        title,
+        icon: entry.icon,
+        view: viewId,
+        order: ACTIVITY_ORDER_BASE + idx,
+        badge: () => entry.badge,
       }),
     );
   }

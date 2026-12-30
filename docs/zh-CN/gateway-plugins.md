@@ -24,7 +24,7 @@ plugins:
 - **只能通过 `config.yaml` 变更**：`/setting plugins` 会被点名拒绝，没有网页路由、反向命令或 MCP 工具可以安装或启用插件。
 - **禁放目录**：已启用的插件若位于任意网页端实例的 `files.roots`、任意本机智能体的 `cwd` 或 `~/.fleetherd/agents/<id>` 内（含软链接绕入），一律拒绝。单个无效或不兼容条目不影响其他插件，也不阻止网关启动。
 - **重复标识**：两个已启用条目的 `id` 相同时，先写的生效，后写的被拒绝。
-- **信任意味着什么**：启用网关插件等同于信任它以运行 `fleetherd` 的操作系统账户身份执行代码；独立进程只隔离崩溃，挡不住它读写该账户的文件和访问网络。`fleetherd doctor` 会列出所有登记条目、状态与这条安全提示。
+- **信任意味着什么**：启用网关插件等同于信任它以运行 `fleetherd` 的操作系统账户身份执行代码；独立进程只隔离崩溃，挡不住它读写该账户的文件和访问网络。它的视图（`ui.views`）和网页端插件一样，以已登录会话的身份在网页里运行。`fleetherd doctor` 会列出所有登记条目、状态与这条安全提示。
 
 ## 生命周期、更新、环境变量与日志
 
@@ -238,10 +238,15 @@ plugins:
     enabled: true
 ```
 
-## 隔离插件视图（`ui.views`）
+## 插件视图（`ui.views`）
 
-插件可在 `manifest.json` 中声明 `ui.views` 能力并在 `contributes.views` 下注册沙箱网页视图。每项视图包含 `{ "id", "title", "place" }`，其中 `place` 可为 `"page"`（在插件管理页中通过按钮以独立标签页打开）或 `"topic"`（供话题侧视图使用）。
-另可声明可选正整数 `"ui"`（当前为 `1`），让网关直接向视图注入与主界面同源的 WebUI 组件运行时与样式。
+插件可在 `manifest.json` 中声明 `ui.views` 能力，并在 `contributes.views` 下注册网页视图。每项视图包含 `{ "id", "title", "place" }`，`place` 取值：
+
+- `"page"`：在网页端中间编辑区以标签页打开（来自入口、卡片、别的视图或插件管理页）；
+- `"side"`：显示在右侧栏，入口是右侧活动栏上的按钮。只有 `activity` 入口能打开它（`ui.entries`）：`view` 指向侧栏视图的 `activity` 入口，按钮放在右侧活动栏而不是左侧；手机上和内置视图一样进右侧抽屉；
+- `"topic"`：挂在话题上（从话题工具栏、话题菜单或消息菜单的入口打开，放在该话题旁边）。
+
+可选正整数 `"ui"`（当前为 `1`）写明视图需要的页面组件版本；网关支持的版本更低时拒绝打开，并提示升级网关。
 
 ```json
 {
@@ -254,49 +259,55 @@ plugins:
     "path": "index.mjs"
   },
   "capabilities": {
-    "required": ["ui.views"],
+    "required": ["ui.views", "ui.entries"],
     "optional": []
   },
   "contributes": {
     "views": [
-      { "id": "dashboard", "title": "Dashboard", "place": "page", "ui": 1 }
+      { "id": "dashboard", "title": "Dashboard", "place": "page", "ui": 1 },
+      { "id": "dashboard-list", "title": "Dashboard", "place": "side", "ui": 1 }
+    ],
+    "entries": [
+      { "id": "nav", "where": "activity", "title": "Dashboard", "icon": "plug", "show": "always", "view": "dashboard-list" }
     ]
   }
 }
 ```
 
-用户打开视图时，网关通过 `views.asset` 分块拉取插件提供的 `html`/`js`/`css`（单片上限 256 KiB，总计上限 5 MiB），拼装为不发起任何子请求的单 HTML 文档，并下发严格的 `Content-Security-Policy`（`default-src 'none'`、按脚本内容计算的 `sha256` `script-src`、`connect-src 'none'`、`sandbox allow-scripts allow-forms`），通过 `/plugin-view/<instance>` 仅向发起打开的同一登录会话返回。Go SDK（`Plugin.ServeViewsFS` / `Plugin.ServeViewsDir`）与 TypeScript SDK（`serveViewsDir`）均提供目录/内嵌资源自动分块托管辅助方法。
+**视图在网页里直接运行。** 没有 iframe：视图的代码是一个 ES 模块，网页导入后挂到视图自己的元素上，用的是网页自己的组件、样式、图标和语言。它和网页端插件一样以已登录页面的身份运行；启用插件就是信任它，而这只能在 `config.yaml` 里做。
 
-### 前端 SDK（`sdk/webview/`）与主题跟随
+视图第一次打开时，网关通过 `views.asset` 向插件取 `index.html`（挂载前放进视图元素的标记）、`index.js` 和 `index.css`（每片最多 256 KiB，单个文件最多 5 MiB），`views/open` 的应答里带上标记和脚本、样式的地址：`api/gateway-plugins/views/assets/<插件>/<哈希>/index.js`，`<哈希>` 由脚本和样式的内容算出。脚本 `import()` 的文件（`chunk-<哈希>.js`）从同一目录提供，浏览器第一次要时网关按名字向插件取（`views.asset` 的 `file` 部分）。所有文件都要登录才能取，按客户端支持压缩（gzip，brotli 准备好后用 brotli），并带 `Cache-Control: private, max-age=31536000, immutable`，所以第二次打开、刷新整页后再打开都不再下载代码。代码相同的视图（例如页面视图和侧栏视图共用一份包）共用同一个地址和同一个模块实例。
 
-`sdk/webview/` 是零运行时依赖的 TypeScript 浏览器 SDK，供运行在隔离视图里的插件界面使用：
+视图的样式表对整个网页生效。选择器指向整个文档（`html`、`body`、`:root`）或所有元素（`*`、裸标签名）的规则，网关会把它们限制在该插件的视图里（`[data-gwp-view-plugin="<id>"]`）；其余规则请统一加上自己的类名前缀。网页对每个视图只挂载一次并一直保留：隐藏、切到别的视图、或关掉（最近关掉的六个页面视图）后再打开，都和离开时一样，滚动位置也在。
 
-- `connect<Methods, Events>(options?)`：完成 `MessageChannel` 端口握手（默认 10 秒超时返回 `WebviewBridgeError('connect_timeout')`），自动把宿主下发的 `--fh-*` CSS 变量、`data-theme`、`color-scheme` 与 `lang` 应用到根元素，并通知宿主 `ready`。
-- `sdk.call(method, params?, { signal?, timeoutMs? })`：带类型检查的 `views.call` 双向调用；窗口关闭或旧端口失效后，在途和后续调用都会立刻以 `WebviewBridgeError('closed')` 失败，不会挂起。
-- `sdk.on(event, handler)`：带类型检查的 `ui.emit` 推送订阅，返回取消订阅函数。
-- `sdk.context`（`plugin`、`view`、`instance`、`topic?`、`params?`、`locale`）、`sdk.onThemeChange`、`sdk.onLocaleChange`、`sdk.onVisibilityChange`、`sdk.onMissedEvents`、`sdk.close()` 与 `sdk.openSettings()`。
-- **沙箱存储提示**：隔离视图的来源为 `null`，不能访问 `localStorage`、`sessionStorage` 或 cookie（直接访问会抛 `SecurityError`）。需要持久化的状态请通过 `sdk.call(...)` 交给插件后端存储。
-- **打包工具**：`fleetherd-webview-sdk/build`（`sdk/webview/build.mjs`）提供基于 `esbuild` 的最小打包配置，直接产出 `index.html`、`index.js`、`index.css` 三个文件，不发外部请求并拦截原始 `</script` 或 `</style`。
+Go SDK（`Plugin.ServeViewsFS` / `Plugin.ServeViewsDir`、`ReadViewAsset`）与 TypeScript SDK（`serveViewsDir`）都能提供 `<view>/index.{html,js,css}` 及旁边的分块文件，并按 UTF-8 边界安全分片；`ViewAssetOptions.Dirs` / `dirs` 可让多个视图共用一个包目录。
 
-### 网关提供 WebUI 组件（`ui: 1`）
+### 前端 SDK（`sdk/webview/`）
 
-为了让插件体积更小、界面与 Fleetherd 主界面保持一致，视图可在 `contributes.views[]` 中声明 `"ui": 1`，无需插件自己打包任何组件代码或样式：
+`sdk/webview/` 是零运行时依赖的 TypeScript SDK，供视图代码使用：
 
-- **按需注入与版本协商**：
-  - 不写 `"ui"`：网关不注入组件 JS/CSS，对自定义界面零额外开销。
-  - `"ui": 1`：网关把与主界面同源编译的组件 CSS 拼在插件 `index.css` 之前、组件运行时 JS（`window.__FLEETHERD_UI__`）拼在插件 `index.js` 之前，并将两段脚本的 SHA-256 哈希一并写入视图的 `Content-Security-Policy`。升级网关时，组件视觉与修复会自动同步到所有 `"ui": 1` 插件，无需重编插件。
-  - 声明高于网关支持的版本（例如在仅支持 `1` 的网关上声明 `"ui": 2`）：网关会在视图窗口内展示清晰的升级提示，而不是白屏或报错崩溃。
-- **通过 `sdk/webview/` 取用组件**：
-  - 从 `fleetherd-webview-sdk` 调用 `requireUI()`（或可选调用 `getUI()`）。`sdk/webview/` 仅包含类型定义与薄访问器，不会向插件里打包任何组件实现。
-  - `connect()` 会自动把宿主语言（`en` / `zh-CN`）同步到 `window.__FLEETHERD_UI__.setLocale(...)`，深浅主题由 `--fh-*` 变量自动跟随。
-- **`ui: 1` 可用组件列表**：
-  - **按钮与操作栏**：`createActionBar`、`renderActionBar`、`.fh-btn`（`--primary`、`--secondary`、`--ghost`、`--danger`）
+- `export default defineView<Methods, Events>((client, root) => { ... })`：模块的默认导出。网页每打开一个视图调用一次，传入该视图的 `client` 和用来绘制的元素 `root`（里面已放好 `index.html` 的标记）；可返回一个函数，在视图结束时执行。元素要在 `root` 里找，不要按整页唯一的 id 找：同一个视图可以同时打开多个。
+- `client.call(method, params?, { signal?, timeoutMs? })`：基于 `views.call` 的类型安全 RPC；失败时抛出 `WebviewBridgeError`（视图已关闭为 `closed`，另有 `aborted`、`timeout`，或插件返回的错误码与 `status`、`rpcCode`、`data`）。
+- `client.on(event, handler)`：订阅 `ui.emit` 推送；网页的事件流重连后会触发 `client.onMissedEvents`，届时补拉。
+- `client.context`（`plugin`、`view`、`instance`、`topic?`、`params?`、`locale`）、`client.theme`、`client.locale`、`client.visible`，以及 `onThemeChange`、`onLocaleChange`、`onVisibilityChange`、`onClose`。
+- `client.openView(view, { params?, key?, title? })`：在中间编辑区打开插件的页面视图；同一 `key`（默认按 params 区分）已打开时只把它带到前面，并把新的 params 交给它（它在 `client.onParamsChange` 和 `client.context.params` 里看到）。目标是侧栏视图时改为在侧栏显示。手机上从侧栏视图打开页面后返回，会回到侧栏视图原来的位置。
+- `client.setTitle(title)`、`client.openTopic(topicId)`、`client.openSettings()`、`client.close()`、`client.openStream(purpose, opts)`、`client.downloadFile(purpose, opts)`。
+- `requireUI()` / `getUI()`：网页的组件运行时（见下）。
+- **存储**：视图运行在网页的源上；需要在浏览器之外保留的状态，请走插件后端（`client.call` 与 `storage.*`）。
+- **打包**：`fleetherd-webview-sdk/build`（`sdk/webview/build.mjs`）输出 `<outDir>/index.js`（ES 模块，支持分块：`import()` 出来的块成为旁边的 `chunk-<哈希>.js`）、`index.css` 和 `index.html`。
+
+### 网页自带的 WebUI 组件（`requireUI()`）
+
+视图直接用网页端自己的组件，不必自带组件库：`fleetherd-webview-sdk` 的 `requireUI()`（或 `getUI()`）返回网页的组件运行时（`window.__FLEETHERD_UI__`），这些组件的样式网页本身已有。`sdk/webview/` 只包含类型和这个取用函数。插件的菜单和对话框与网页自己的层叠在一起；`ui.getLocale()` 是网页的语言，语言由网页决定（`ui.setLocale` 不做任何改动）。
+
+- **可用组件（`ui: 1`）**：
+  - **操作与按钮**：`createActionBar`、`renderActionBar`、`.fh-btn`（`--primary`、`--secondary`、`--ghost`、`--danger`）
   - **弹层与菜单**：`openDialog`、`openConfirmDialog`、`openBottomSheet`、`createMenu`、`openQuickPick`
-  - **提示与状态**：`createNotice`、`renderNotice`、`createEmptyState`、`renderEmptyState`、`showToast`、`mountBadge`/`renderBadge`、`mountTag`/`renderTag`、`mountStatusDot`/`renderStatusDot`
-  - **表单与下拉**：`renderFieldRow`、`renderTextInput`、`renderSelect`、`renderSwitch`、`renderRadioGroup`、`renderSegmentedField`、`renderGroupedList`，自定义元素 `<fh-dropdown>`、`<fh-combobox>`
-  - **导航、数据与布局**：`createTabs`/`renderTabs`、`createSegmented`/`renderSegmented`、`createFilterBar`（沙箱内默认走内存态，避免触碰 `localStorage` 报错）、`createList`、`createTree`、`createSplitter`、`.fh-card`（`.fh-card-head`、`.fh-card-body`、`.fh-card-foot`）
-  - **图标与模板**：`ui.icon(name)`（复用网关内置行内 SVG 图标集，可用名见 `ui.iconNames`）、`ui.html`、`ui.nothing`、`ui.render`
-- **不包含的组件**：`agentpicker` 与 `workdirpicker` 强耦合于网关内部的智能体列表与宿主机目录接口，不在插件组件集合中提供；插件如需这些值应通过视图 `params` 或后端 RPC 获取。
+  - **反馈与状态**：`createNotice`、`renderNotice`、`createEmptyState`、`renderEmptyState`、`showToast`、`mountBadge`/`renderBadge`、`mountTag`/`renderTag`、`mountStatusDot`/`renderStatusDot`
+  - **表单与下拉框**：`renderFieldRow`、`renderTextInput`、`renderSelect`、`renderSwitch`、`renderRadioGroup`、`renderSegmentedField`、`renderGroupedList`，以及自定义元素 `<fh-dropdown>` 和 `<fh-combobox>`
+  - **导航、数据与布局**：`createTabs`/`renderTabs`、`createSegmented`/`renderSegmented`、`createFilterBar`（默认只在内存中保存状态）、`createList`、`createTree`、`createSplitter`、`.fh-card`（`.fh-card-head`、`.fh-card-body`、`.fh-card-foot`）
+  - **图标与模板**：`ui.icon(name)`（网关自带图标集的内联 SVG；`ui.iconNames` 列出可用名称）、`ui.html`、`ui.nothing`、`ui.render`
+- **不包含**：宿主专用选择器（`agentpicker`、`workdirpicker`）与网关内部的 agent 列表和文件浏览接口耦合，因此不提供；插件需要这些值时，请通过视图 `params` 或后端 RPC 传入。
 
 ### 嵌入式 Go + TypeScript 示例插件（`examples/gateway-webview/`）
 
@@ -346,7 +357,7 @@ plugins:
 ```
 
 - **四种入口位置（`where`）**：
-  - `activity`：左侧活动栏（排在内置项之后，顺序 `>= 100`）。
+  - `activity`：左侧活动栏（排在内置项之后，顺序 `>= 100`）；`view` 指向 `side` 视图的入口改在右侧活动栏，点开后在右侧栏显示该视图。
   - `topic-tool`：话题工具栏（桌面端显示在标签栏右侧，移动端显示在话题顶栏，窄屏超出时自动收进 `...` 菜单）。
   - `topic-menu`：话题行右键菜单。
   - `message-menu`：消息右键菜单。

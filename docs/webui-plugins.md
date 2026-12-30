@@ -108,7 +108,7 @@ Use `--fh-*` CSS variables (such as `--fh-bg`, `--fh-bg-side`, `--fh-bg-widget`,
 
 ## Security Model
 
-Web UI plugins follow [Security invariant #12](../AGENTS.md#security-invariants):
+What holds Web UI plugins:
 
 1. **No sandbox.** Server plugin code executes in-process with the gateway daemon's full privileges; client plugin code executes same-origin in the browser with the signed-in session. Install only code you trust.
 2. **Config-only installation.** Plugins can only be configured in `config.yaml` (`platforms.<id>.plugins`). No HTTP route, reverse command, MCP tool, skill, or UI control can install, enable, or write plugins.

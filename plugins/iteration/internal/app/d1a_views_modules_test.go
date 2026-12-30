@@ -273,9 +273,10 @@ func TestViewHubLivePushAndReconnectCatchUp(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	mu.Lock()
-	if len(emitted) != 1 || emitted[0].View != IterationsViewID || emitted[0].Event != "state.changed" {
+	if len(emitted) != 2 || emitted[0].View != IterationsViewID || emitted[1].View != IterationsSideViewID ||
+		emitted[0].Event != "state.changed" || emitted[1].Event != "state.changed" {
 		mu.Unlock()
-		t.Fatalf("expected 1 state.changed emit, got %+v", emitted)
+		t.Fatalf("expected state.changed to the page and side views, got %+v", emitted)
 	}
 	mu.Unlock()
 
@@ -314,9 +315,42 @@ func TestViewHubLivePushAndReconnectCatchUp(t *testing.T) {
 	}
 	time.Sleep(30 * time.Millisecond)
 	mu.Lock()
-	if len(emitted) != 1 {
+	if len(emitted) != 2 {
 		mu.Unlock()
 		t.Fatalf("expected no additional emits after close, got %d", len(emitted))
 	}
 	mu.Unlock()
+}
+
+func TestViewsAssetServesOneBundleForBothViews(t *testing.T) {
+	a := New(Options{})
+	for _, view := range []string{IterationsViewID, IterationsSideViewID} {
+		raw, _ := json.Marshal(gatewayplugin.ViewAssetRequest{View: view, Part: gatewayplugin.ViewPartJS})
+		res, err := a.handleViewsAsset(context.Background(), raw)
+		if err != nil {
+			t.Fatalf("%s js: %v", view, err)
+		}
+		if _, ok := res.(gatewayplugin.ViewAssetResponse); !ok {
+			t.Fatalf("%s js: unexpected %T", view, res)
+		}
+	}
+	raw, _ := json.Marshal(gatewayplugin.ViewAssetRequest{View: "other", Part: gatewayplugin.ViewPartJS})
+	if _, err := a.handleViewsAsset(context.Background(), raw); err == nil {
+		t.Fatal("expected an unknown view to be refused")
+	}
+	raw, _ = json.Marshal(gatewayplugin.ViewAssetRequest{View: IterationsViewID, Part: gatewayplugin.ViewPartFile, Name: "../embed.go"})
+	if _, err := a.handleViewsAsset(context.Background(), raw); err == nil {
+		t.Fatal("expected a path to be refused")
+	}
+	openRaw, _ := json.Marshal(gatewayplugin.ViewOpenRequest{
+		Instance: "side-1",
+		View:     IterationsSideViewID,
+		Context:  gatewayplugin.ViewContext{Operator: "owner", Actor: "operator", View: IterationsSideViewID},
+	})
+	if _, err := a.handleViewsOpen(context.Background(), openRaw); err != nil {
+		t.Fatalf("side view open: %v", err)
+	}
+	if !a.viewHub().HasOpenInstances() {
+		t.Fatal("the side view instance should get pushes")
+	}
 }

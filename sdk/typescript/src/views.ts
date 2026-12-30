@@ -4,7 +4,7 @@ import { ERROR_CODES } from './constants.js';
 import { ProtocolError } from './error.js';
 import type { Plugin, RequestContext, RequestOptions } from './plugin.js';
 
-/** Capability name required for isolated plugin views. */
+/** Capability name required for plugin views in the web UI. */
 export const UI_VIEWS_CAPABILITY = 'ui.views' as const;
 
 /** JSON-RPC method name for loading view assets in chunks. */
@@ -25,14 +25,15 @@ export const UI_EMIT_METHOD = 'ui.emit' as const;
 /** Maximum UTF-8 byte length of one `views.asset` chunk (256 KiB). */
 export const VIEW_ASSET_CHUNK_BYTES = 256 * 1024;
 
-/** Asset part name of a declared view. */
-export type ViewAssetPart = 'html' | 'js' | 'css';
+/** Asset part name of a declared view; `file` is a chunk beside `index.js`, named by `name`. */
+export type ViewAssetPart = 'html' | 'js' | 'css' | 'file';
 
 /** Request parameters sent by the gateway for `views.asset`. */
 export interface ViewAssetRequest {
   readonly view: string;
   readonly part: ViewAssetPart;
   readonly offset: number;
+  readonly name?: string;
 }
 
 /** Response returned by a plugin for `views.asset`. */
@@ -97,18 +98,23 @@ export interface UiEmitResult {
 /** Options for {@link serveViewsDir}. */
 export interface ServeViewsOptions {
   readonly chunkBytes?: number;
+  /** The directory a view's files are in, for views that share one bundle; a view not listed uses its own id. */
+  readonly dirs?: Readonly<Record<string, string>>;
 }
 
 const VIEW_ID_RE = /^[a-z][a-z0-9-]{0,40}$/;
+/** One file name, no directory: what a bundler names a chunk. */
+const VIEW_FILE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.(?:js|css)$/;
 
-function partFileName(part: ViewAssetPart): string {
-  if (part === 'html') return 'index.html';
-  if (part === 'js') return 'index.js';
-  return 'index.css';
+function partFileName(req: ViewAssetRequest): string {
+  if (req.part === 'html') return 'index.html';
+  if (req.part === 'js') return 'index.js';
+  if (req.part === 'css') return 'index.css';
+  return req.name ?? '';
 }
 
 function isViewAssetPart(value: unknown): value is ViewAssetPart {
-  return value === 'html' || value === 'js' || value === 'css';
+  return value === 'html' || value === 'js' || value === 'css' || value === 'file';
 }
 
 /** Slices a UTF-8 buffer at a byte offset without splitting multi-byte characters. */
@@ -148,26 +154,32 @@ export function parseViewAssetRequest(raw: unknown): ViewAssetRequest {
   if (typeof rec.offset !== 'number' || !Number.isInteger(rec.offset) || rec.offset < 0) {
     throw new ProtocolError(ERROR_CODES.INVALID_PARAMS, 'offset must be a non-negative integer');
   }
+  if (rec.part === 'file') {
+    if (typeof rec.name !== 'string' || !VIEW_FILE_RE.test(rec.name)) {
+      throw new ProtocolError(ERROR_CODES.INVALID_PARAMS, 'invalid view file name');
+    }
+    return { view: rec.view, part: rec.part, offset: rec.offset, name: rec.name };
+  }
   return { view: rec.view, part: rec.part, offset: rec.offset };
 }
 
 /**
- * Registers a `views.asset` handler on `plugin` that serves `<viewId>/index.{html,js,css}`
- * from `dir`, automatically chunking responses to <= 256 KiB UTF-8 boundaries.
+ * Registers a `views.asset` handler on `plugin` that serves `<viewId>/index.{html,js,css}` and the
+ * chunks beside them from `dir`, automatically chunking responses to <= 256 KiB UTF-8 boundaries.
  */
 export function serveViewsDir(plugin: Plugin, dir: string, options: ServeViewsOptions = {}): void {
   const chunkBytes = options.chunkBytes ?? VIEW_ASSET_CHUNK_BYTES;
   plugin.handle(VIEWS_ASSET_METHOD, async (rawParams) => {
     const req = parseViewAssetRequest(rawParams);
-    const filePath = join(dir, req.view, partFileName(req.part));
+    const filePath = join(dir, options.dirs?.[req.view] ?? req.view, partFileName(req));
     try {
       const buf = await readFile(filePath);
       return sliceUtf8AssetChunk(buf, req.offset, chunkBytes);
     } catch (err) {
       const code = (err as NodeJS.ErrnoException | null)?.code;
       if (code === 'ENOENT') {
-        if (req.part !== 'html') return { text: '' };
-        throw new ProtocolError(ERROR_CODES.INVALID_PARAMS, `view "${req.view}" is missing index.html`);
+        if (req.part !== 'file') return { text: '' };
+        throw new ProtocolError(ERROR_CODES.INVALID_PARAMS, `view "${req.view}" has no file ${req.name}`);
       }
       throw new ProtocolError(
         ERROR_CODES.INTERNAL_ERROR,

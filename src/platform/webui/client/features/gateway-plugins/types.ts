@@ -5,6 +5,7 @@ import type { OverlayManager } from '../../services/overlays.js';
 import type { GatewayPluginDetail, GatewayPluginListItem } from '../../../../workbench.js';
 import type { GatewayPluginsShellState } from './shell-state.js';
 import type { PluginViewDockAdapter, PluginViewPlacementController } from './view-placement.js';
+import type { PluginViewRuntime } from './view-runtime.js';
 
 export type GatewayPluginPanelComponent = ReturnType<ViewContribution['component']>;
 export type GatewayPluginPanelInitContext = Parameters<GatewayPluginPanelComponent['init']>[1];
@@ -15,6 +16,13 @@ export const GATEWAY_PLUGINS_ACTIVITY_ID = 'gateway-plugins';
 export const GATEWAY_PLUGIN_EDITOR_KIND = 'gateway-plugin';
 export const GATEWAY_PLUGIN_VIEW_EDITOR_KIND = 'gateway-plugin-view';
 export const CMD_GATEWAY_PLUGINS_REFRESH = 'gateway-plugins.refresh';
+/** Answers a factory for a plugin's side view panel: how the light shell gets one from the lazily loaded plugin. */
+export const CMD_GATEWAY_PLUGINS_SIDE_VIEW = 'gateway-plugins.sideView';
+
+/** The workbench view a plugin's `side` view is registered as. */
+export function pluginSideViewId(plugin: string, view: string): string {
+  return `gw-plugin-view:${plugin}:${view}`;
+}
 
 export interface GatewayPluginEditorInput {
   readonly id: string;
@@ -27,6 +35,8 @@ export interface GatewayPluginViewEditorInput {
   readonly title?: string;
   readonly topic?: string;
   readonly params?: Record<string, unknown>;
+  /** Names the panel in place of the params: an open one with the same key takes new params where it is. */
+  readonly key?: string;
 }
 
 export interface GatewayPluginPageSection {
@@ -49,7 +59,14 @@ export interface GatewayPluginsPluginDeps {
   readonly heartbeatMs?: number;
   readonly dock?: PluginViewDockAdapter;
   readonly placement?: PluginViewPlacementController;
+  readonly viewRuntime?: PluginViewRuntime;
   readonly notify?: (message: string) => void;
+  /** A plugin's side view as a panel: the lazy shell's comes from the plugin once it is loaded. */
+  readonly sideView?: (input: GatewayPluginViewEditorInput) => GatewayPluginPanelComponent;
+  /** Close the right side bar, for a side view that asks to close. */
+  readonly closeSide?: () => void;
+  /** Redraws titles given as functions, as after a language change: a side view's entry was renamed. */
+  readonly refreshViewTitles?: () => void;
 }
 
 export interface GatewayPluginsListResponse {
@@ -65,23 +82,31 @@ export function parseGatewayPluginEditorInput(input: unknown): GatewayPluginEdit
   return { id: rec.id.trim(), ...(name ? { name } : {}) };
 }
 
+function trimmedField(rec: Record<string, unknown>, key: string): string | undefined {
+  const value = rec[key];
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+}
+
 export function parseGatewayPluginViewEditorInput(input: unknown): GatewayPluginViewEditorInput | null {
   if (!input || typeof input !== 'object') return null;
   const rec = input as Record<string, unknown>;
-  if (typeof rec.plugin !== 'string' || !rec.plugin.trim()) return null;
-  if (typeof rec.view !== 'string' || !rec.view.trim()) return null;
-  const title = typeof rec.title === 'string' && rec.title.trim() ? rec.title.trim() : undefined;
-  const topic = typeof rec.topic === 'string' && rec.topic.trim() ? rec.topic.trim() : undefined;
+  const plugin = trimmedField(rec, 'plugin');
+  const view = trimmedField(rec, 'view');
+  if (!plugin || !view) return null;
+  const title = trimmedField(rec, 'title');
+  const topic = trimmedField(rec, 'topic');
+  const key = trimmedField(rec, 'key')?.slice(0, 200);
   const params =
     rec.params && typeof rec.params === 'object' && !Array.isArray(rec.params)
       ? (rec.params as Record<string, unknown>)
       : undefined;
   return {
-    plugin: rec.plugin.trim(),
-    view: rec.view.trim(),
+    plugin,
+    view,
     ...(title ? { title } : {}),
     ...(topic ? { topic } : {}),
     ...(params ? { params } : {}),
+    ...(key ? { key } : {}),
   };
 }
 

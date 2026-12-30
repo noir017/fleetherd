@@ -2,7 +2,7 @@ import path from 'node:path';
 import type { Config } from '../config/schema.js';
 
 /**
- * Security invariant 12: directories a plugin (Web UI or gateway) may never live inside —
+ * Directories a plugin (Web UI or gateway) may never live inside —
  * every Web UI instance's `files.roots`, plus each local agent's `cwd` and `~/.fleetherd/agents/<id>`.
  */
 export function forbiddenPluginRoots(

@@ -3,16 +3,11 @@ package app
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io/fs"
-	"path"
-	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
-	"unicode/utf8"
 
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
 
@@ -21,13 +16,21 @@ import (
 )
 
 const (
-	IterationsViewID    = "iterations"
+	IterationsViewID     = "iterations"
+	IterationsSideViewID = "iterations-side"
+	// viewBundleDir holds the one bundle both views run (web/dist/app).
+	viewBundleDir       = "app"
 	viewHubServiceKey   = "d1a.view_hub"
 	defaultPushDebounce = 25 * time.Millisecond
 	maxSyncEventsLimit  = 200
 )
 
-var d1aViewIDRegexp = regexp.MustCompile(`^[a-z][a-z0-9-]{0,40}$`)
+// iterationViewIDs are the views whose open instances get state pushes.
+var iterationViewIDs = []string{IterationsViewID, IterationsSideViewID}
+
+var viewAssetOptions = gatewayplugin.ViewAssetOptions{
+	Dirs: map[string]string{IterationsViewID: viewBundleDir, IterationsSideViewID: viewBundleDir},
+}
 
 func init() {
 	registerModule("d1a_views", registerD1aViewsModules)
@@ -190,15 +193,19 @@ func (h *ViewHub) emit(ctx context.Context, event string, data any) (int, error)
 	if fn == nil {
 		return 0, nil
 	}
-	res, err := fn(ctx, gatewayplugin.UIEmitParams{
-		View:  IterationsViewID,
-		Event: event,
-		Data:  data,
-	})
-	if err != nil {
-		return 0, err
+	delivered := 0
+	var firstErr error
+	for _, view := range iterationViewIDs {
+		res, err := fn(ctx, gatewayplugin.UIEmitParams{View: view, Event: event, Data: data})
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		delivered += res.Delivered
 	}
-	return res.Delivered, nil
+	return delivered, firstErr
 }
 
 // Publish emits a named UI push event immediately to all open view instances.
@@ -265,7 +272,7 @@ func (a *App) handleViewsOpen(_ context.Context, raw json.RawMessage) (any, erro
 	if err := json.Unmarshal(raw, &req); err != nil {
 		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, "invalid views.open params", nil)
 	}
-	if req.View != IterationsViewID {
+	if req.View != IterationsViewID && req.View != IterationsSideViewID {
 		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, fmt.Sprintf("unknown view %q", req.View), nil)
 	}
 	if strings.TrimSpace(req.Context.Operator) == "" || req.Context.Actor != "operator" {
@@ -340,63 +347,12 @@ func (a *App) handleViewsAsset(_ context.Context, raw json.RawMessage) (any, err
 	if err := json.Unmarshal(raw, &req); err != nil {
 		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, "invalid views.asset params", nil)
 	}
+	if req.View != IterationsViewID && req.View != IterationsSideViewID {
+		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, fmt.Sprintf("unknown view %q", req.View), nil)
+	}
 	fsys, err := webassets.FS()
 	if err != nil {
 		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, "embedded web assets unavailable", nil)
 	}
-	return readEmbeddedViewAsset(fsys, req, gatewayplugin.ViewAssetChunkBytes)
-}
-
-func readEmbeddedViewAsset(fsys fs.FS, req gatewayplugin.ViewAssetRequest, chunkSize int) (gatewayplugin.ViewAssetResponse, error) {
-	if !d1aViewIDRegexp.MatchString(req.View) {
-		return gatewayplugin.ViewAssetResponse{}, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, fmt.Sprintf("invalid view id %q", req.View), nil)
-	}
-	if req.Offset < 0 {
-		return gatewayplugin.ViewAssetResponse{}, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, "offset must be >= 0", nil)
-	}
-	var fileName string
-	switch req.Part {
-	case gatewayplugin.ViewPartHTML:
-		fileName = "index.html"
-	case gatewayplugin.ViewPartJS:
-		fileName = "index.js"
-	case gatewayplugin.ViewPartCSS:
-		fileName = "index.css"
-	default:
-		return gatewayplugin.ViewAssetResponse{}, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, fmt.Sprintf("invalid view part %q", req.Part), nil)
-	}
-
-	assetPath := path.Join(req.View, fileName)
-	data, err := fs.ReadFile(fsys, assetPath)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) && req.Part != gatewayplugin.ViewPartHTML {
-			return gatewayplugin.ViewAssetResponse{Text: ""}, nil
-		}
-		if errors.Is(err, fs.ErrNotExist) {
-			return gatewayplugin.ViewAssetResponse{}, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, fmt.Sprintf("view %q asset %s not found", req.View, fileName), nil)
-		}
-		return gatewayplugin.ViewAssetResponse{}, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, fmt.Sprintf("failed to read %s: %v", assetPath, err), nil)
-	}
-	if req.Offset >= len(data) {
-		return gatewayplugin.ViewAssetResponse{Text: ""}, nil
-	}
-	end := req.Offset + chunkSize
-	if end >= len(data) {
-		return gatewayplugin.ViewAssetResponse{Text: string(data[req.Offset:])}, nil
-	}
-	for end > req.Offset && !utf8.RuneStart(data[end]) {
-		end--
-	}
-	if end == req.Offset {
-		_, size := utf8.DecodeRune(data[req.Offset:])
-		if size <= 0 {
-			size = 1
-		}
-		end = req.Offset + size
-	}
-	next := end
-	return gatewayplugin.ViewAssetResponse{
-		Text: string(data[req.Offset:end]),
-		Next: &next,
-	}, nil
+	return gatewayplugin.ReadViewAsset(fsys, req, viewAssetOptions)
 }

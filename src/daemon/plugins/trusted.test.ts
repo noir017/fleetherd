@@ -176,7 +176,7 @@ describe('daemon/plugins/trusted — config schema and trust defaults', () => {
   });
 });
 
-describe('daemon/plugins/trusted — resolution and security invariant 12', () => {
+describe('daemon/plugins/trusted — resolution and forbidden directories', () => {
   it('returns canonical realpath, entryPath, id, and manifest for valid enabled plugins', () => {
     const root = mkTempDir();
     const pluginDir = path.join(root, 'opt-plugins', 'demo');

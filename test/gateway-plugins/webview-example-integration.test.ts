@@ -71,7 +71,7 @@ describe('examples/gateway-webview integration (R03)', () => {
     ensureWebviewExample();
   }, 120_000);
 
-  it('serves embedded Go assets offline with strict CSP, handles RPC mutations, pushes ticks, and invalidates after close', async () => {
+  it('serves embedded Go assets by content-hashed address, handles RPC mutations, and invalidates after close', async () => {
     const configDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fh-webview-int-'));
     tmpDirs.push(configDir);
 
@@ -132,20 +132,27 @@ describe('examples/gateway-webview integration (R03)', () => {
       body: JSON.stringify({ plugin: 'webview-demo-go', view: 'board' }),
     });
     expect(openRes.status).toBe(200);
-    const opened = (await openRes.json()) as { ok: boolean; instance: string; url: string };
+    const opened = (await openRes.json()) as {
+      ok: boolean;
+      instance: string;
+      assets: { html: string; js?: string; css?: string };
+    };
     expect(opened.ok).toBe(true);
 
-    // Fetch isolated document with initial dark theme -> no external scripts/links, strict CSP
-    const docRes = await fetch(`${baseUrl}/${opened.url}?theme=dark`, { headers: { Cookie: cookie } });
-    expect(docRes.status).toBe(200);
-    const csp = docRes.headers.get('content-security-policy') ?? '';
-    expect(csp).toContain("connect-src 'none'");
-    expect(csp).toContain('sandbox allow-scripts allow-forms');
-    const html = await docRes.text();
-    expect(html).toContain('<html data-theme="dark">');
-    expect(html).toContain('id="list-slot"');
-    expect(html).not.toMatch(/<script[^>]+src=/i);
-    expect(html).not.toMatch(/<link[^>]+rel=["']stylesheet["']/i);
+    // The view's code: its markup inline, its module and stylesheet by content-hashed address, kept for good
+    expect(opened.assets.html).toContain('data-el="list-slot"');
+    expect(opened.assets.js).toMatch(/^api\/gateway-plugins\/views\/assets\/webview-demo-go\/[A-Za-z0-9_-]{22}\/index\.js$/);
+    const jsRes = await fetch(`${baseUrl}/${opened.assets.js}`, { headers: { Cookie: cookie } });
+    expect(jsRes.status).toBe(200);
+    expect(jsRes.headers.get('cache-control')).toBe('private, max-age=31536000, immutable');
+    const js = await jsRes.text();
+    expect(js).toContain('fleetherd.view/1');
+    expect(js).not.toContain('bridge-init');
+    const cssRes = await fetch(`${baseUrl}/${opened.assets.css}`, { headers: { Cookie: cookie } });
+    const css = await cssRes.text();
+    // Its rules for the whole document stay inside its views
+    expect(css).toContain('[data-gwp-view-plugin="webview-demo-go"]');
+    expect(css).not.toMatch(/(^|[},])\s*(html|body)\s*[,{]/);
 
     // RPC: board.state -> items.add -> items.toggle
     const stateRes = await fetch(`${baseUrl}/api/gateway-plugins/views/call`, {

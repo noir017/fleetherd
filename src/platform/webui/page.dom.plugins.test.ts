@@ -412,7 +412,7 @@ describe('page.dom.plugins: gateway plugins management page', () => {
     expect(logsSection.textContent).toContain('started plugin ok');
     expect(logsSection.querySelector('[data-gwp-log-truncated]')).not.toBeNull();
 
-    // Security invariant 12: NO install, enable, disable, or restart buttons
+    // NO install, enable, disable, or restart buttons: only config.yaml enables a plugin
     const buttonTexts = [...editor.querySelectorAll('button')].map((b) => (b.textContent ?? '').toLowerCase());
     for (const forbidden of ['install', 'enable', 'disable', 'restart', '安装', '启用', '停用', '重启']) {
       expect(buttonTexts.some((t) => t.trim() === forbidden)).toBe(false);

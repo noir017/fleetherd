@@ -54,13 +54,22 @@ test('d2a-create-helpers describes changed fields when switching templates and p
 
 test('mobile media queries keep interactive controls at least 40px tall', () => {
   const srcDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'src');
-  const stylesCss = fs.readFileSync(path.join(srcDir, 'styles.css'), 'utf8');
-  const createCss = fs.readFileSync(path.join(srcDir, 'styles', 'create.css'), 'utf8');
-  const d2aCss = fs.readFileSync(path.join(srcDir, 'styles', 'd2a.css'), 'utf8');
+  const css = fs.readFileSync(path.join(srcDir, 'styles.css'), 'utf8');
+  const mobile = css.slice(css.search(/@media\s*\(max-width:\s*640px\)/));
+  assert.match(mobile, /\.iter-page \.fh-btn\s*\{[^}]*min-height:\s*40px/);
+  assert.match(mobile, /\.iter-tabbar \.fh-tab-btn\s*\{[^}]*min-height:\s*44px/);
+  assert.match(mobile, /\.iter-small\s*\{[^}]*min-height:\s*40px/);
+  assert.match(mobile, /\.iter-fold > summary\s*\{[^}]*min-height:\s*40px/);
+  assert.match(mobile, /\.iter-check-row\s*\{[^}]*min-height:\s*40px/);
+});
 
-  assert.match(stylesCss, /@media\s*\(max-width:\s*640px\)[\s\S]*?\.iter-app \.fh-btn\s*\{[^}]*min-height:\s*40px/);
-  assert.match(stylesCss, /@media\s*\(max-width:\s*640px\)[\s\S]*?\.iter-app \.fh-tab-btn\s*\{[^}]*min-height:\s*44px/);
-  assert.match(createCss, /@media\s*\(max-width:\s*640px\)[\s\S]*?\.iter-mini-btn\s*\{[^}]*min-height:\s*40px/);
-  assert.match(createCss, /@media\s*\(max-width:\s*640px\)[\s\S]*?\.iter-advanced > summary\s*\{[^}]*min-height:\s*40px/);
-  assert.match(d2aCss, /@media\s*\(max-width:\s*760px\)[\s\S]*?\.d2a-check-row\s*\{[^}]*min-height:\s*40px/);
+test('every style rule starts from an iter- class, so the pages touch nothing else of the gateway page', () => {
+  const srcDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'src');
+  const css = fs.readFileSync(path.join(srcDir, 'styles.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const selectors = [...css.matchAll(/([^{}]+)\{/g)]
+    .map((m) => m[1]!.trim())
+    .filter((sel) => sel && !sel.startsWith('@'))
+    .flatMap((sel) => sel.split(',').map((x) => x.trim()));
+  const loose = selectors.filter((sel) => !/^(\.iter-|body:has\(> \.iter-app\))/.test(sel));
+  assert.deepEqual(loose, []);
 });

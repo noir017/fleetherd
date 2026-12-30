@@ -16,7 +16,7 @@ import type { PluginSession } from './session.js';
 function baseManifest(
   id: string,
   entries: Record<string, unknown>[],
-  views?: { id: string; title: string }[]
+  views?: { id: string; title: string; place?: 'page' | 'topic' | 'side' }[]
 ): GatewayPluginManifest {
   return GatewayPluginManifestSchema.parse({
     apiVersion: 1,
@@ -26,7 +26,7 @@ function baseManifest(
     entry: { runtime: 'node', path: 'plugin.js' },
     capabilities: { required: [UI_ENTRIES_CAPABILITY] },
     contributes: {
-      ...(views ? { views: views.map((v) => ({ ...v, place: 'page' as const })) } : {}),
+      ...(views ? { views: views.map((v) => ({ place: 'page' as const, ...v })) } : {}),
       entries,
     },
   });
@@ -83,7 +83,7 @@ describe('contributes.entries manifest validation', () => {
         version: '1.0.0',
         entry: { runtime: 'node', path: 'p.js' },
         contributes: {
-          ...(views ? { views: views.map((v) => ({ ...v, place: 'page' as const })) } : {}),
+          ...(views ? { views: views.map((v) => ({ place: 'page' as const, ...v })) } : {}),
           entries,
         },
       }).success;
@@ -161,6 +161,26 @@ describe('contributes.entries manifest validation', () => {
 });
 
 describe('PluginEntryManager', () => {
+  it("tells where an entry's view shows, so a side view's activity sits on the right edge", () => {
+    const m = baseManifest(
+      'plugin-s',
+      [
+        { id: 'nav', where: 'activity', title: 'Nav', icon: 'iterate', show: 'always', view: 'side-list' },
+        { id: 'page', where: 'activity', title: 'Page', icon: 'iterate', show: 'always', view: 'whole' },
+        { id: 'act', where: 'activity', title: 'Act', icon: 'plug', show: 'always', action: 'go' },
+      ],
+      [
+        { id: 'side-list', title: 'List', place: 'side' },
+        { id: 'whole', title: 'Whole' },
+      ]
+    );
+    const mgr = new PluginEntryManager({ getPlugin: () => fakeRuntime(m), listPlugins: () => [fakeRuntime(m)] });
+    const byId = new Map(mgr.listEntries().map((e) => [e.id, e]));
+    expect(byId.get('nav')?.place).toBe('side');
+    expect(byId.get('page')?.place).toBe('page');
+    expect(byId.get('act')?.place).toBeUndefined();
+  });
+
   it('resolves always vs set visibility, global vs conversation scopes, and config order', () => {
     const mA = baseManifest(
       'plugin-a',

@@ -25,10 +25,6 @@ export const APP_ENTRY = path.join(webui, 'client', 'main.ts');
 export const BOOT_ENTRY = path.join(webui, 'client', 'theme-boot.ts');
 /** The stylesheet's source. */
 export const STYLE_ENTRY = path.join(webui, 'client', 'styles', 'main.css');
-/** Gateway-provided component bundle for sandboxed plugin webviews (ui: 1). */
-export const PLUGIN_UI_ENTRY = path.join(webui, 'client', 'plugin-ui', 'index.ts');
-/** Gateway-provided component stylesheet for sandboxed plugin webviews (ui: 1). */
-export const PLUGIN_UI_STYLE_ENTRY = path.join(webui, 'client', 'styles', 'plugin-ui.css');
 
 const EXTRAS_SOURCE = [
   "export { createChangesPlugin } from './features/changes/index.js';",
@@ -151,41 +147,17 @@ export async function buildClient({ outdir } = {}) {
   });
   // `outdir` only because esbuild wants one to name a CSS output; nothing is written by this call.
   const style = await build({ ...common, entryPoints: [STYLE_ENTRY], outdir: path.join(root, 'dist', 'webui-assets') });
-  const pluginUiJs = await build({
-    ...common,
-    entryPoints: [PLUGIN_UI_ENTRY],
-    format: 'iife',
-    minify: true,
-    plugins: [deferExtrasMessages],
-  });
-  const pluginUiCss = await build({
-    ...common,
-    entryPoints: [PLUGIN_UI_STYLE_ENTRY],
-    minify: true,
-    outdir: path.join(root, 'dist', 'webui-assets'),
-  });
   const appText = app.outputFiles[0].text;
   const bootText = boot.outputFiles[0].text;
   const styleText = style.outputFiles[0].text;
-  const pluginUiJsText = pluginUiJs.outputFiles[0].text;
-  const pluginUiCssText = pluginUiCss.outputFiles[0].text;
   const result = {
     app: { file: hashed('app', '.js', appText), text: appText },
     boot: { file: hashed('boot', '.js', bootText), text: bootText },
     style: { file: hashed('style', '.css', styleText), text: styleText },
     extras: { file: extrasFile, text: extrasText },
-    pluginUiJs: { file: hashed('plugin-ui', '.js', pluginUiJsText), text: pluginUiJsText },
-    pluginUiCss: { file: hashed('plugin-ui', '.css', pluginUiCssText), text: pluginUiCssText },
   };
   if (outdir) {
-    for (const { file, text } of [
-      result.app,
-      result.boot,
-      result.style,
-      result.extras,
-      result.pluginUiJs,
-      result.pluginUiCss,
-    ]) {
+    for (const { file, text } of [result.app, result.boot, result.style, result.extras]) {
       fs.writeFileSync(path.join(outdir, file), text, 'utf8');
     }
   }
