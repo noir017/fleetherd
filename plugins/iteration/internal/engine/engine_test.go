@@ -145,6 +145,7 @@ func (r *rig) waitState(iid, state string, within time.Duration) store.Iteration
 		}
 		if time.Now().After(deadline) {
 			tasks, _ := st.Tasks(context.Background(), iid)
+			r.t.Logf("repository:\n%s", gitOut(r.t, r.root, "log", "--all", "--graph", "--format=%h %s (%an)", "--name-status"))
 			r.t.Fatalf("iteration %s is %q (%s), not %q; tasks: %s", iid, it.State, it.StateReason, state, mustJSONText(tasks))
 		}
 		time.Sleep(20 * time.Millisecond)
@@ -278,5 +279,22 @@ func waitFor(t *testing.T, ok func() bool) {
 			t.Fatal("timed out")
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// A "worktree add" cut off half way leaves the directory and the branch but no files; the task's executor must not
+// start in it, or its first commit deletes everything it did not write.
+func TestAHalfMadeWorktreeIsMadeAgain(t *testing.T) {
+	r := newRig(t)
+	p := r.plan("k", "only task")
+	rel := worktreeRel(p.ID, "t1")
+	gitOut(t, r.root, "worktree", "add", "--no-checkout", "-b", BranchPrefix(p.ID)+"t1", rel, p.Baseline)
+	it, err := r.eng.Begin(context.Background(), p, "approval-token-0123456789")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.waitState(it.ID, store.StateCompleted, 20*time.Second)
+	if got := gitOut(t, r.root, "diff", "--name-status", p.Baseline, "main"); got != "A\tonly-task.txt" {
+		t.Fatalf("main changed by %q, want only the new file", got)
 	}
 }

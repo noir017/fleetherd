@@ -230,10 +230,10 @@ func CheckTasks(list []TaskInput, existing []store.Task) error {
 	return nil
 }
 
-// NewTasks turns checked input into records. What a person adds is approved; what an agent or a plugin adds is
-// approved only when the iteration lets plans through without review.
+// NewTasks turns checked input into records. What a person adds is approved; what an agent or a plugin adds waits
+// for the person only when every plan change is to be reviewed.
 func NewTasks(a Actor, c store.Config, request string, list []TaskInput) []store.NewTask {
-	approved := a.Kind == ActorHuman || c.PlanReview == "auto"
+	approved := a.Kind == ActorHuman || c.PlanReview != "each"
 	out := make([]store.NewTask, 0, len(list))
 	for i, t := range list {
 		out = append(out, store.NewTask{
@@ -419,6 +419,8 @@ func (e *Engine) Verify(ctx context.Context, a Actor, in VerifyInput) (VerifyRes
 			return refuse(RefusedInvalid, "task %s has no output to verify yet", task.ID)
 		case rev == 0:
 			return refuse(RefusedInvalid, "say which version you verified; the current one is %d", task.OutputRev)
+		case rev > task.OutputRev || rev < 0:
+			return refuse(RefusedInvalid, "task %s has no version %d; the current one is %d", task.ID, rev, task.OutputRev)
 		case rev != task.OutputRev:
 			return refuse(RefusedStale, "version %d of task %s was replaced by version %d; verify that one", rev, task.ID, task.OutputRev)
 		}

@@ -113,13 +113,29 @@ func (e *Engine) spawnRun(it store.Iteration, r store.Run) {
 	if r.State == store.RunWorking && !e.dueForCheck(r.ID) {
 		return
 	}
-	e.spawn(it.ID, "run:"+r.ID, func(ctx context.Context) error {
+	key := "run:" + r.ID
+	e.spawn(it.ID, key, func(ctx context.Context) error {
 		err := e.stepRun(ctx, r.ID)
-		if err != nil && permanent(err) {
+		if err != nil && permanent(err) && (!gitRefused(err) || e.failuresOf(key) >= gitRetries) {
 			return e.failRun(ctx, r.ID, err)
 		}
 		return err
 	})
+}
+
+// gitRetries is how often git saying no is tried again before a person is asked: a lock someone else held
+// goes away by itself, and nothing here removes it.
+const gitRetries = 3
+
+func gitRefused(err error) bool {
+	_, ok := gitops.IsFailed(err)
+	return ok
+}
+
+func (e *Engine) failuresOf(key string) int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.failures[key]
 }
 
 func (e *Engine) dueForCheck(runID string) bool {
@@ -213,6 +229,9 @@ func (e *Engine) prepare(ctx context.Context, it store.Iteration, run store.Run)
 	if it.Config.Workspace != WorkspaceWorktree {
 		return fmt.Errorf("workspace %q is not supported yet", it.Config.Workspace)
 	}
+	lock := e.repoLock(it.Config.Host, it.Config.Root)
+	lock.Lock()
+	defer lock.Unlock()
 	h, err := gitops.Repo{WS: e.gw, Host: it.Config.Host, Root: it.Config.Root, GrantID: it.GrantID}.Open(ctx)
 	if err != nil {
 		return err
@@ -230,22 +249,11 @@ func (e *Engine) prepare(ctx context.Context, it store.Iteration, run store.Run)
 			return err
 		}
 	}
-	wts, err := h.Worktrees(ctx)
+	whole, err := e.ownWorktree(ctx, h, in)
 	if err != nil {
 		return err
 	}
-	found := false
-	for _, wt := range wts {
-		if wt.Path != in.Cwd {
-			continue
-		}
-		if wt.Branch != in.Branch {
-			return &gitops.Failed{Args: []string{"worktree", "list"}, Code: 0,
-				Stderr: fmt.Sprintf("%s is already a worktree on %q, not this task's; it is left as it is", in.Worktree, wt.Branch)}
-		}
-		found = true
-	}
-	if !found {
+	if !whole {
 		if err := h.AddWorktree(ctx, in.Worktree, in.Branch, in.BaseOID); err != nil {
 			return err
 		}
@@ -256,6 +264,45 @@ func (e *Engine) prepare(ctx context.Context, it store.Iteration, run store.Run)
 			Detail: mustJSON(map[string]string{"path": in.Worktree, "branch": in.Branch, "base": in.BaseOID})})
 		return err
 	})
+}
+
+// ownWorktree looks at what is at the task's worktree path before any session has worked there. A whole one, on
+// the task's branch at the base with nothing changed, is used. One that a cut-off "worktree add" left half made is
+// taken down with its branch, both the plugin's own and holding no work, so it can be made again. Anything else is
+// left as it is and reported.
+func (e *Engine) ownWorktree(ctx context.Context, h *gitops.Handle, in store.RunInput) (bool, error) {
+	wts, err := h.Worktrees(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, wt := range wts {
+		if wt.Path != in.Cwd {
+			continue
+		}
+		if wt.Branch != in.Branch || wt.Head != in.BaseOID {
+			return false, &gitops.Failed{Args: []string{"worktree", "list"},
+				Stderr: fmt.Sprintf("%s is already a worktree on %q at %s, not this task's new one; it is left as it is", in.Worktree, wt.Branch, short(wt.Head))}
+		}
+		if dirty, err := h.Status(ctx, in.Worktree); err == nil && len(dirty) == 0 {
+			return true, nil
+		}
+		e.logf("%s was left half made; making it again", in.Worktree)
+		if err := h.RemoveWorktree(ctx, in.Worktree, true); err != nil {
+			return false, err
+		}
+		break
+	}
+	if oid, err := h.RefOID(ctx, "refs/heads/"+in.Branch); err != nil {
+		return false, err
+	} else if oid != "" {
+		if oid != in.BaseOID {
+			return false, &gitops.Failed{Args: []string{"branch"}, Stderr: fmt.Sprintf("branch %s is at %s, not at the base %s; it is left as it is", in.Branch, short(oid), short(in.BaseOID))}
+		}
+		if _, err := h.Run(ctx, "", "branch", "-D", in.Branch); err != nil {
+			return false, err
+		}
+	}
+	return false, nil
 }
 
 // open opens the task's work session without a prompt; the gateway's ledger and the topic key make a repeat
