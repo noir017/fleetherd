@@ -141,10 +141,11 @@ func (e *Engine) ScheduleFired(ctx context.Context, iid string, n int, planned s
 		e.logf("iteration %s: schedule %d fired at %s; its task is not taken: %v", iid, n, planned, err)
 		return nil
 	}
-	added := false
+	added, again := false, false
 	err = e.st.Tx(ctx, func(tx *store.Tx) error {
 		fired := fmt.Sprintf("fired:%s:%d:%s", it.ID, n, planned)
 		if seen, err := tx.Seen(ctx, fired); err != nil || seen {
+			again = seen
 			return err
 		}
 		got, err := tx.AddTasks(ctx, it.ID, NewTasks(a, it.Config, planned, list))
@@ -162,6 +163,9 @@ func (e *Engine) ScheduleFired(ctx context.Context, iid string, n int, planned s
 	if err == nil && added {
 		e.changed(it.ID)
 		e.Wake(it.ID)
+	}
+	if again {
+		e.logf("iteration %s: schedule %d at %s was delivered again; its task is there already", iid, n, planned)
 	}
 	return err
 }
