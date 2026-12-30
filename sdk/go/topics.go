@@ -121,6 +121,9 @@ type TopicSummary struct {
 	Pinned        bool             `json:"pinned,omitempty"`
 	Visibility    TopicVisibility  `json:"visibility,omitempty"`
 	Busy          bool             `json:"busy"`
+	// BackgroundTasks counts what will bring the agent back by itself between its turns: commands, watchers and sub-agents it
+	// left running, and its answer to one that has just ended. nil when the gateway cannot tell: the agent does not say.
+	BackgroundTasks *int `json:"backgroundTasks,omitempty"`
 	// Broken says why nobody works in the topic (TopicBroken...), "" when it is whole. Opening it again under its key,
 	// or ensuring it, makes it whole in its place; until then a message to it is refused with reason "topic_broken".
 	Broken string `json:"broken,omitempty"`
@@ -193,6 +196,8 @@ type TopicTurnRecord struct {
 	Refused       string          `json:"refused,omitempty"`
 	TurnSeq       int             `json:"turnSeq,omitempty"`
 	Usage         *TopicTurnUsage `json:"usage,omitempty"`
+	// BackgroundTasks is TopicSummary.BackgroundTasks as the turn ended.
+	BackgroundTasks *int `json:"backgroundTasks,omitempty"`
 }
 
 type EnsureTopicParams struct {

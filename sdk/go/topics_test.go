@@ -431,3 +431,24 @@ func TestTopicsSetVisibilityFixtureAndRPC(t *testing.T) {
 		t.Fatalf("unexpected visibility result: err=%v res=%+v", gotErr, gotRes)
 	}
 }
+
+func TestTopicBackgroundTasksFixture(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "protocol", "gateway-plugins", "v1", "payloads", "topics-manage.json"))
+	if err != nil {
+		t.Fatalf("read fixture: %v", err)
+	}
+	var fix struct {
+		Waiting GetTopicResult    `json:"waitingOnCommandResult"`
+		Ensured EnsureTopicResult `json:"ensureResult"`
+	}
+	if err := json.Unmarshal(raw, &fix); err != nil {
+		t.Fatalf("unmarshal fixture: %v", err)
+	}
+	now, then := fix.Waiting.Topic.BackgroundTasks, fix.Waiting.LatestTurn.BackgroundTasks
+	if now == nil || *now != 1 || then == nil || *then != 1 {
+		t.Fatalf("background tasks of the topic %v and of its turn %v, want 1 and 1", now, then)
+	}
+	if fix.Ensured.Topic.BackgroundTasks != nil {
+		t.Fatal("a topic the gateway cannot tell about must not read as one with none")
+	}
+}

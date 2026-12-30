@@ -102,6 +102,7 @@ function makeHarness(opts: {
   const sendCalls: Array<Record<string, unknown>> = [];
   const closedKeys: ConversationId[] = [];
   const historyReplies = new Map<ConversationId, { text: string; outcome?: 'done'; turnSeq?: number }>();
+  const background: { tasks: number | undefined } = { tasks: undefined };
 
   const manager = new PluginTopicManager({
     store,
@@ -139,6 +140,7 @@ function makeHarness(opts: {
       closedKeys.push(key);
     },
     lastReplyFromHistory: (key) => historyReplies.get(key),
+    backgroundTasks: () => background.tasks,
     ...(opts.authorizer ? { authorizer: opts.authorizer } : {}),
     ...(opts.onGrantRevoked ? { onGrantRevoked: opts.onGrantRevoked } : {}),
     ...(opts.confirmTimeoutMs !== undefined ? { confirmTimeoutMs: opts.confirmTimeoutMs } : {}),
@@ -172,6 +174,7 @@ function makeHarness(opts: {
     sendCalls,
     closedKeys,
     historyReplies,
+    background,
     manager,
     callAs,
   };
@@ -648,6 +651,47 @@ describe('PluginTopicManager (B02, B03, B16 gateway half)', () => {
     const firstBatch = deliveredToAlpha[0] as { events: Array<{ type: string; data: { reply: string } }> };
     expect(firstBatch.events[0]!.type).toBe(TOPIC_EVENT_TYPES.turnEnded);
     expect(firstBatch.events[0]!.data.reply).toBe('secret result');
+  });
+
+  it('says how many background tasks an agent has left, and nothing where the gateway cannot tell', async () => {
+    const h = makeHarness({ dir: mkDir(), authorizer: () => ({ decision: 'allow' }) });
+    const { topic } = (await h.callAs('alpha', TOPICS_METHODS.open, {
+      operationId: 'op-bg-1',
+      key: 'job-bg',
+      agentId: 'worker-1',
+      prompt: 'build it',
+    })) as { topic: { topicId: string } };
+    const events: Array<Record<string, unknown>> = [];
+    await h.eventBus.subscribe(
+      {
+        pluginId: 'alpha',
+        closed: false,
+        request: async (_m, p) => {
+          events.push(...(p as { events: Array<{ type: string; data: Record<string, unknown> }> }).events.filter((e) => e.type === TOPIC_EVENT_TYPES.turnEnded).map((e) => e.data));
+          return {} as never;
+        },
+      },
+      { source: TOPICS_EVENT_SOURCE }
+    );
+    const look = async () =>
+      (await h.callAs('alpha', TOPICS_METHODS.get, { topicId: topic.topicId })) as { topic: Record<string, unknown>; latestTurn: Record<string, unknown> };
+
+    h.background.tasks = 2;
+    h.manager.onTurnEnded(topic.topicId, { kind: 'done', text: 'it runs' });
+    await vi.waitFor(() => expect(events).toHaveLength(1));
+    expect(events[0]).toMatchObject({ status: 'done', backgroundTasks: 2 });
+    // The state says what is left now, the turn what was left as it ended.
+    h.background.tasks = 0;
+    expect(await look()).toMatchObject({ topic: { busy: false, backgroundTasks: 0 }, latestTurn: { backgroundTasks: 2 } });
+
+    // An agent that does not say, or that does not run here since a restart: that is not "none".
+    h.background.tasks = undefined;
+    h.manager.onTurnEnded(topic.topicId, { kind: 'done', text: '' });
+    await vi.waitFor(() => expect(events).toHaveLength(2));
+    expect(events[1]).not.toHaveProperty('backgroundTasks');
+    const seen = await look();
+    expect(seen.topic).not.toHaveProperty('backgroundTasks');
+    expect(seen.latestTurn).not.toHaveProperty('backgroundTasks');
   });
 
   it('persists pinned flag on ensureTopic and updates it on subsequent ensure (B04)', async () => {

@@ -712,6 +712,16 @@ export class ConversationRegistry {
     return tasks.some((t) => t.holds) ? 'awaited' : tasks.length > 0 ? 'left' : undefined;
   }
 
+  /**
+   * How many things will bring the agent back by itself between its turns: what it left running, and its answer to one that
+   * has just ended. Undefined when nobody can tell: its harness does not say, or it does not run under this process.
+   */
+  backgroundLeft(key: ConversationId): number | undefined {
+    const session = this.agents.peek(key);
+    if (!session?.reportsBackgroundTasks?.()) return undefined;
+    return this.backgroundTaskCount(key) + (atWorkUnasked(session) ? 1 : 0);
+  }
+
   /** The agent is at work with no turn running, saying something or not yet: background work of its own woke it. */
   backgroundActive(key: ConversationId): boolean {
     return atWorkUnasked(this.agents.peek(key));
