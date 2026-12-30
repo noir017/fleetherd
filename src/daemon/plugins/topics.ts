@@ -1478,19 +1478,38 @@ export class PluginTopicManager {
     const historySeq = turnId !== undefined ? parseHistoryTurnId(turnId) : undefined;
     if (historySeq !== undefined && turnSeq !== undefined && historySeq !== turnSeq) return undefined;
     const list = this.turnsByTopic.get(topicId) ?? [];
-    if (turnId !== undefined) {
-      const match = list.find((t) => t.turnId === turnId);
-      if (match) {
-        if (turnSeq !== undefined && match.turnSeq !== undefined && match.turnSeq !== turnSeq) return undefined;
-        const seq = match.turnSeq ?? turnSeq;
-        const history = full && seq !== undefined ? this.deps.readTurnFromHistory?.(topicId, seq) : undefined;
-        return { turn: match, history };
-      }
-      const requestedSeq = turnSeq ?? historySeq;
-      if (requestedSeq === undefined) return undefined;
-      return this.resolveTurnBySeq(topicId, record, list, requestedSeq, full);
-    }
+    if (turnId !== undefined) return this.resolveTurnById(topicId, record, list, turnId, turnSeq, historySeq, full);
     if (turnSeq !== undefined) return this.resolveTurnBySeq(topicId, record, list, turnSeq, full);
+    return this.resolveLatestTurn(topicId, record, list, full);
+  }
+
+  private resolveTurnById(
+    topicId: ConversationId,
+    record: ConversationRecord,
+    list: readonly PluginTurnRecord[],
+    turnId: string,
+    turnSeq: number | undefined,
+    historySeq: number | undefined,
+    full: boolean
+  ): { turn: PluginTurnRecord; history?: HistoryTurnReply } | undefined {
+    const match = list.find((t) => t.turnId === turnId);
+    if (match) {
+      if (turnSeq !== undefined && match.turnSeq !== undefined && match.turnSeq !== turnSeq) return undefined;
+      const seq = match.turnSeq ?? turnSeq;
+      const history = full && seq !== undefined ? this.deps.readTurnFromHistory?.(topicId, seq) : undefined;
+      return { turn: match, history };
+    }
+    const requestedSeq = turnSeq ?? historySeq;
+    if (requestedSeq === undefined) return undefined;
+    return this.resolveTurnBySeq(topicId, record, list, requestedSeq, full);
+  }
+
+  private resolveLatestTurn(
+    topicId: ConversationId,
+    record: ConversationRecord,
+    list: readonly PluginTurnRecord[],
+    full: boolean
+  ): { turn: PluginTurnRecord; history?: HistoryTurnReply } | undefined {
     if (list.length > 0) {
       const latest = list[list.length - 1]!;
       const history =
