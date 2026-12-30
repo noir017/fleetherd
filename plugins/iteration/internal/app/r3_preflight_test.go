@@ -10,12 +10,14 @@ import (
 )
 
 type fakePreflightWS struct {
-	openErr error
-	gitFn   func(args []string) (gatewayplugin.WorkspaceGitResult, error)
-	closed  int
+	openErr   error
+	gitFn     func(args []string) (gatewayplugin.WorkspaceGitResult, error)
+	closed    int
+	openHosts []string
 }
 
 func (f *fakePreflightWS) Open(_ context.Context, params gatewayplugin.WorkspaceOpenParams) (gatewayplugin.WorkspaceOpenResult, error) {
+	f.openHosts = append(f.openHosts, params.Host)
 	if f.openErr != nil {
 		return gatewayplugin.WorkspaceOpenResult{}, f.openErr
 	}
@@ -37,32 +39,50 @@ func (f *fakePreflightWS) Git(_ context.Context, params gatewayplugin.WorkspaceG
 
 func r3IntPtr(v int) *int { return &v }
 
-func r3ValidDraft(dir, mode, branch, agentID string) map[string]any {
+func r3ValidDraftWithRoles(host, dir, mode, branch string, workers, reviewers []string) map[string]any {
+	workerList := make([]map[string]any, 0, len(workers))
+	for _, id := range workers {
+		workerList = append(workerList, map[string]any{"agentId": id})
+	}
+	reviewerList := make([]map[string]any, 0, len(reviewers))
+	for _, id := range reviewers {
+		reviewerList = append(reviewerList, map[string]any{"agentId": id})
+	}
+	verifyMode := "none"
+	if len(reviewers) > 0 {
+		verifyMode = "all"
+	}
 	return map[string]any{
-		"template":      "checklist",
-		"title":         "Preflight Check",
-		"host":          "local",
-		"directory":     dir,
-		"workspaceMode": mode,
-		"targetBranch":  branch,
-		"checklistText": "T1: do work",
-		"verificationMode": "none",
+		"template":         "checklist",
+		"title":            "Preflight Check",
+		"host":             host,
+		"directory":        dir,
+		"workspaceMode":    mode,
+		"targetBranch":     branch,
+		"checklistText":    "T1: do work",
+		"verificationMode": verifyMode,
 		"roles": map[string]any{
-			"worker":   []map[string]any{{"agentId": agentID}},
-			"reviewer": []map[string]any{},
+			"worker":   workerList,
+			"reviewer": reviewerList,
 			"manager":  []map[string]any{},
 		},
 	}
 }
 
+func r3ValidDraft(dir, mode, branch, agentID string) map[string]any {
+	return r3ValidDraftWithRoles("local", dir, mode, branch, []string{agentID}, nil)
+}
+
 func TestR3PreflightBlocksInvalidPreviewAndStart(t *testing.T) {
 	cases := []struct {
 		name      string
+		host      string
 		ws        *fakePreflightWS
 		agents    []gatewayplugin.AgentHealthRecord
 		mode      string
 		branch    string
 		agentID   string
+		reviewers []string
 		wantCode  string
 		wantValid bool
 	}{
@@ -161,6 +181,48 @@ func TestR3PreflightBlocksInvalidPreviewAndStart(t *testing.T) {
 			agentID:   "w1",
 			wantValid: true,
 		},
+		{
+			name: "happy_path_remote_same_host",
+			host: "devbox",
+			ws:   &fakePreflightWS{},
+			agents: []gatewayplugin.AgentHealthRecord{
+				{AgentID: "w-remote", Host: "devbox", HostStatus: gatewayplugin.AgentHostStatusOnline, Availability: gatewayplugin.AgentAvailabilityAvailable},
+				{AgentID: "r-remote", Host: "devbox", HostStatus: gatewayplugin.AgentHostStatusOnline, Availability: gatewayplugin.AgentAvailabilityAvailable},
+			},
+			mode:      "worktree",
+			branch:    "main",
+			agentID:   "w-remote",
+			reviewers: []string{"r-remote"},
+			wantValid: true,
+		},
+		{
+			name: "mixed_remote_worker_and_local_reviewer",
+			host: "devbox",
+			ws:   &fakePreflightWS{},
+			agents: []gatewayplugin.AgentHealthRecord{
+				{AgentID: "w-remote", Host: "devbox", HostStatus: gatewayplugin.AgentHostStatusOnline, Availability: gatewayplugin.AgentAvailabilityAvailable},
+				{AgentID: "r-local", Host: "local", HostStatus: gatewayplugin.AgentHostStatusLocal, Availability: gatewayplugin.AgentAvailabilityAvailable},
+			},
+			mode:      "worktree",
+			branch:    "main",
+			agentID:   "w-remote",
+			reviewers: []string{"r-local"},
+			wantCode:  "agent_host_mismatch",
+		},
+		{
+			name: "mixed_two_remote_hosts",
+			host: "devbox",
+			ws:   &fakePreflightWS{},
+			agents: []gatewayplugin.AgentHealthRecord{
+				{AgentID: "w-remote", Host: "devbox", HostStatus: gatewayplugin.AgentHostStatusOnline, Availability: gatewayplugin.AgentAvailabilityAvailable},
+				{AgentID: "r-other", Host: "box-b", HostStatus: gatewayplugin.AgentHostStatusOnline, Availability: gatewayplugin.AgentAvailabilityAvailable},
+			},
+			mode:      "worktree",
+			branch:    "main",
+			agentID:   "w-remote",
+			reviewers: []string{"r-other"},
+			wantCode:  "agent_host_mismatch",
+		},
 	}
 
 	for _, tc := range cases {
@@ -173,7 +235,26 @@ func TestR3PreflightBlocksInvalidPreviewAndStart(t *testing.T) {
 					return agents, true, nil
 				}))
 			}
-			params, _ := json.Marshal(r3ValidDraft("/repo", tc.mode, tc.branch, tc.agentID))
+			var capturedGrantHost string
+			a.setService(d1bScopeGrantOverrideKey, d1bScopeGrantFn(func(_ context.Context, params gatewayplugin.RequestScopeGrantParams) (gatewayplugin.RequestScopeGrantResult, error) {
+				capturedGrantHost = params.Host
+				return gatewayplugin.RequestScopeGrantResult{
+					Grant: gatewayplugin.ScopeGrant{
+						GrantID:  "grant-test",
+						PluginID: "iteration",
+						ScopeID:  params.ScopeID,
+						Host:     params.Host,
+						Roots:    params.Roots,
+						Agents:   params.Agents,
+						Purposes: params.Purposes,
+					},
+				}, nil
+			}))
+			targetHost := tc.host
+			if targetHost == "" {
+				targetHost = "local"
+			}
+			params, _ := json.Marshal(r3ValidDraftWithRoles(targetHost, "/repo", tc.mode, tc.branch, []string{tc.agentID}, tc.reviewers))
 
 			pvRaw, err := callView(t, reg, gatewayplugin.ViewCallRequest{
 				Instance: "inst-1",
@@ -216,6 +297,25 @@ func TestR3PreflightBlocksInvalidPreviewAndStart(t *testing.T) {
 				})
 				if startErr == nil {
 					t.Fatalf("expected ui.create.start to fail for %s, got nil", tc.name)
+				}
+			} else {
+				if pv.Summary.Host != targetHost {
+					t.Fatalf("preview.Summary.Host = %q, want %q", pv.Summary.Host, targetHost)
+				}
+				if len(tc.ws.openHosts) == 0 || tc.ws.openHosts[0] != targetHost {
+					t.Fatalf("workspace Open hosts = %v, want %q", tc.ws.openHosts, targetHost)
+				}
+				if _, startErr := callView(t, reg, gatewayplugin.ViewCallRequest{
+					Instance: "inst-1",
+					View:     IterationsViewID,
+					Method:   "ui.create.start",
+					Params:   params,
+					Context:  d1bHumanCtx("tok-1"),
+				}); startErr != nil {
+					t.Fatalf("expected ui.create.start to succeed for %s, got %v", tc.name, startErr)
+				}
+				if capturedGrantHost != targetHost {
+					t.Fatalf("scope grant Host = %q, want %q", capturedGrantHost, targetHost)
 				}
 			}
 		})

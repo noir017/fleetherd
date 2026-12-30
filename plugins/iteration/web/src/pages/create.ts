@@ -55,6 +55,7 @@ export interface CreateDraft {
 
 export interface CreateMetaAgent {
   readonly agentId: string;
+  readonly host?: string;
   readonly hostStatus: string;
   readonly availability: string;
   readonly quotaStatus: string;
@@ -163,12 +164,94 @@ export interface StorageLike {
 
 export type RoleKey = 'worker' | 'reviewer' | 'manager';
 
+export type ResolvedHostState =
+  | { readonly kind: 'none'; readonly host: '' }
+  | { readonly kind: 'resolved'; readonly host: string; readonly isRemote: boolean }
+  | { readonly kind: 'conflict'; readonly host: string; readonly hosts: readonly string[] }
+  | { readonly kind: 'missing'; readonly host: string; readonly missingAgents: readonly string[] };
+
+export function resolveAgentHost(agentId: string, agents: readonly CreateMetaAgent[]): string {
+  const trimmed = agentId.trim();
+  if (!trimmed) return '';
+  const found = agents.find((a) => a.agentId.trim() === trimmed);
+  if (found) {
+    const explicit = typeof found.host === 'string' ? found.host.trim() : '';
+    if (explicit) return explicit;
+    if (found.hostStatus === 'local') return 'local';
+  }
+  const atIdx = trimmed.lastIndexOf('@');
+  if (atIdx > 0 && atIdx < trimmed.length - 1) {
+    const fromId = trimmed.slice(atIdx + 1).trim();
+    if (fromId) return fromId;
+  }
+  return '';
+}
+
+export function resolveDraftHost(
+  draft: Pick<CreateDraft, 'roles'>,
+  agents: readonly CreateMetaAgent[],
+): ResolvedHostState {
+  const { worker, reviewer, manager } = draft.roles;
+  const [first, ...others] = worker;
+  if (!first) return { kind: 'none', host: '' };
+  const host = resolveAgentHost(first.agentId, agents);
+  const hosts = new Set<string>();
+  const missing = new Set<string>();
+  if (host) hosts.add(host);
+  else missing.add(first.agentId);
+  for (const { agentId } of [...others, ...reviewer, ...manager]) {
+    const value = resolveAgentHost(agentId, agents);
+    if (value) hosts.add(value);
+    else missing.add(agentId);
+  }
+  if (missing.size) return { kind: 'missing', host, missingAgents: [...missing] };
+  if (hosts.size > 1) return { kind: 'conflict', host, hosts: [...hosts] };
+  return { kind: 'resolved', host, isRemote: host !== 'local' };
+}
+
+function describeHost(state: ResolvedHostState, t: PageContext['t']) {
+  switch (state.kind) {
+    case 'none':
+      return {
+        value: t('create.hostPending'), badge: null,
+        hint: t('create.hostAutoHint'), summary: t('create.summaryHostPending'),
+      };
+    case 'missing':
+      return {
+        value: t('create.hostUnknownValue'),
+        badge: { label: t('create.hostUnknownBadge'), tone: 'warn' as const },
+        hint: t('create.hostUnknownHint', { agents: state.missingAgents.join(', ') }),
+        summary: t('create.hostUnknownValue'),
+      };
+    case 'conflict': {
+      const hosts = state.hosts.join(', ');
+      return {
+        value: state.hosts.join(' / '),
+        badge: { label: t('create.hostConflictBadge'), tone: 'err' as const },
+        hint: t('create.hostConflictHint', { hosts }),
+        summary: t('create.summaryHostConflict', { hosts }),
+      };
+    }
+    case 'resolved': {
+      const label = t(state.isRemote ? 'create.hostRemoteBadge' : 'create.hostLocalBadge');
+      return {
+        value: state.host,
+        badge: { label, tone: state.isRemote ? 'accent' as const : 'neutral' as const },
+        hint: t('create.hostAutoHint'),
+        summary: `${state.host} (${label})`,
+      };
+    }
+  }
+  const _exhaustive: never = state;
+  return _exhaustive;
+}
+
 export function defaultDraft(): CreateDraft {
   return {
     template: 'checklist',
     title: '',
     direction: '',
-    host: 'local',
+    host: '',
     directory: '',
     workspaceMode: 'worktree',
     targetBranch: 'main',
@@ -302,12 +385,13 @@ export function splitCommandLines(raw: string): string[] {
     .filter((line) => line.length > 0);
 }
 
-export function buildDraftPayload(draft: CreateDraft) {
+export function buildDraftPayload(draft: CreateDraft, agents: readonly CreateMetaAgent[] = []) {
+  const resolved = resolveDraftHost(draft, agents);
   return {
     template: draft.template,
     title: draft.title,
     direction: draft.direction,
-    host: draft.host,
+    host: resolved.host,
     directory: draft.directory,
     workspaceMode: draft.workspaceMode,
     targetBranch: draft.targetBranch,
@@ -403,9 +487,10 @@ registerPage({
     let pendingSwitchTpl: CreateTemplateOption | null = null;
     let pendingSwitchChanges: string[] = [];
     const schedulePreviews: Record<number, SchedulePreviewItem | 'loading'> = {};
+    let metaLoaded = false;
 
     const buildFullPayload = () => ({
-      ...buildDraftPayload(draft),
+      ...buildDraftPayload(draft, meta.agents),
       ...buildD2aPayloadFragment(extras),
     });
 
@@ -438,6 +523,7 @@ registerPage({
     let previewTimer: ReturnType<typeof setTimeout> | null = null;
 
     const persistAndSchedulePreview = (immediate = false) => {
+      draft.host = resolveDraftHost(draft, meta.agents).host;
       saveDraft(draft);
       if (previewTimer) {
         clearTimeout(previewTimer);
@@ -464,6 +550,7 @@ registerPage({
     };
 
     const runPreview = async () => {
+      if (!metaLoaded) return;
       const seq = ++previewSeq;
       try {
         const res = (await currentCtx.sdk.call('ui.create.preview', buildFullPayload())) as CreatePreviewResponse;
@@ -480,10 +567,12 @@ registerPage({
         const res = (await currentCtx.sdk.call('ui.create.meta')) as CreateMetaResponse;
         if (disposed) return;
         meta = res;
+        metaLoaded = true;
         if (!restoredBanner && !isDraftNonEmpty(draft) && res.draft && typeof res.draft === 'object') {
           const merged: CreateDraft = {
             ...defaultDraft(),
             ...res.draft,
+            acceptanceMode: normalizeAcceptanceMode(res.draft.acceptanceMode),
             roles: {
               worker: Array.isArray(res.draft.roles?.worker) ? res.draft.roles.worker : [],
               reviewer: Array.isArray(res.draft.roles?.reviewer) ? res.draft.roles.reviewer : [],
@@ -494,18 +583,29 @@ registerPage({
             draft = merged;
             restoredBanner = true;
             saveDraft(draft);
-            void runPreview();
           }
         }
+        const { host } = resolveDraftHost(draft, meta.agents);
         currentCtx.recordCursor(res.revision, res.latestSeq);
         renderView();
+        if (draft.host !== host && isDraftNonEmpty(draft)) {
+          persistAndSchedulePreview(true);
+          return;
+        }
       } catch {
+        metaLoaded = true;
         // Fall back to default template list and manual agent input.
+      }
+      if (!disposed) {
+        void runPreview();
       }
     };
 
+    const mayStart = (state: ResolvedHostState) =>
+      !submitting && metaLoaded && preview?.valid && state.kind === 'resolved' && preview.summary.host === state.host;
+
     const handleStart = async () => {
-      if (submitting) return;
+      if (!mayStart(resolveDraftHost(draft, meta.agents))) return;
       submitError = '';
       submitting = true;
       renderView();
@@ -574,11 +674,19 @@ registerPage({
                   >
                     <option value="">${t('create.selectAgentPlaceholder')}</option>
                     ${availableOptions.map(
-                      (ag) => html`
-                        <option value=${ag.agentId}>
-                          ${ag.agentId} (${ag.availability === 'available' ? t('create.agentAvailable') : t('create.agentUnavailable')})
-                        </option>
-                      `,
+                      (ag) => {
+                        const agHost = resolveAgentHost(ag.agentId, meta.agents);
+                        const hostLabel = agHost === 'local' ? t('create.hostLocalBadge') : agHost;
+                        const avail =
+                          ag.availability === 'available'
+                            ? t('create.agentAvailable')
+                            : t('create.agentUnavailable');
+                        return html`
+                          <option value=${ag.agentId}>
+                            ${hostLabel ? `${ag.agentId} · ${hostLabel} (${avail})` : `${ag.agentId} (${avail})`}
+                          </option>
+                        `;
+                      },
                     )}
                   </select>
                 </div>
@@ -626,11 +734,16 @@ registerPage({
             : html`
                 <ol class="iter-role-list">
                   ${selected.map(
-                    (cand, idx) => html`
+                    (cand, idx) => {
+                      const candHost = resolveAgentHost(cand.agentId, meta.agents);
+                      return html`
                       <li class="iter-role-item">
                         <span class="iter-role-item-main">
                           <span class="iter-role-rank">#${idx + 1}</span>
                           <span class="iter-role-agent" title=${cand.agentId}>${cand.agentId}</span>
+                          ${candHost
+                            ? html`<span class="iter-role-host">${candHost === 'local' ? t('create.hostLocalBadge') : candHost}</span>`
+                            : ''}
                         </span>
                         <span class="iter-role-actions">
                           <button
@@ -676,7 +789,8 @@ registerPage({
                           </button>
                         </span>
                       </li>
-                    `,
+                    `;
+                    },
                   )}
                 </ol>
               `}
@@ -692,7 +806,10 @@ registerPage({
       const parsed = preview?.parsed;
       const summary = preview?.summary;
       const issues = preview?.issues ?? [];
-      const canStart = Boolean(preview?.valid) && !submitting;
+      const hostState = resolveDraftHost(draft, meta.agents);
+      const canStart = mayStart(hostState);
+
+      const { value, badge, hint, summary: hostSummary } = describeHost(hostState, t);
 
       const formatLimit = (n: number) => (n > 0 ? n.toLocaleString() : t('create.summaryUnlimited'));
       const cmdLines: string[] = [];
@@ -854,6 +971,19 @@ registerPage({
                     }}
                   />
                 </label>
+
+                <div class="iter-field" data-testid="create-target-host">
+                  <span class="iter-field-label">${t('create.fieldHost')}</span>
+                  <div
+                    class=${`iter-host-display ${hostState.kind === 'conflict' || hostState.kind === 'missing' ? 'iter-host-display--warn' : ''}`}
+                  >
+                    <span class=${`iter-host-value ${hostState.kind === 'none' ? 'iter-host-value--muted' : ''}`}>
+                      ${value}
+                    </span>
+                    ${badge ? renderTag(badge) : ''}
+                  </div>
+                  <span class="iter-create-hint">${hint}</span>
+                </div>
 
                 <label class="iter-field">
                   <span class="iter-field-label">${t('create.fieldDirection')}</span>
@@ -1163,6 +1293,11 @@ registerPage({
                   </span>
                 </div>
 
+                <div class="iter-summary-item" data-testid="summary-host">
+                  <span class="iter-summary-label">${t('create.summaryHost')}</span>
+                  <span class="iter-summary-val iter-summary-mono">${hostSummary}</span>
+                </div>
+
                 <div class="iter-summary-item">
                   <span class="iter-summary-label">${t('create.summaryWorkspace')}</span>
                   <span class="iter-summary-val iter-summary-mono">
@@ -1236,6 +1371,10 @@ registerPage({
                 <div><strong>${t('create.reauthNoLabel')}</strong> ${t('create.reauthNoItems')}</div>
               </div>
 
+              ${metaLoaded && (hostState.kind === 'missing' ||
+                (hostState.kind === 'conflict' && !issues.some((issue) => issue.code === 'agent_host_mismatch')))
+                ? renderNotice({ tone: 'err', message: hint })
+                : ''}
               ${issues.length > 0
                 ? html`
                     <ul class="iter-error-list" data-testid="validation-issues">
@@ -1279,7 +1418,6 @@ registerPage({
 
     renderView();
     void loadMeta();
-    void runPreview();
 
     return {
       update(nextCtx) {
