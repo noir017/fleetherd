@@ -184,6 +184,10 @@ func (a *App) handleViewD2aSettingsGet(ctx context.Context, req *gatewayplugin.V
 		}
 	}
 
+	allowManagerDecide := false
+	if pol, pErr := st.GetVerificationPolicy(ctx, iterID); pErr == nil {
+		allowManagerDecide = pol.AllowManagerDecide
+	}
 	acceptMode := string(store.AcceptanceOnDemand)
 	if accMgr, aErr := a.AcceptanceManager(); aErr == nil {
 		if pol, pErr := accMgr.GetPolicy(ctx, iterID); pErr == nil && pol.Mode != "" {
@@ -242,6 +246,7 @@ func (a *App) handleViewD2aSettingsGet(ctx context.Context, req *gatewayplugin.V
 		"commands":                    baseline.Commands,
 		"maxConcurrency":              it.MaxConcurrency,
 		"verificationMode":            string(it.VerificationMode),
+		"allowManagerDecide":          allowManagerDecide,
 		"acceptanceMode":              acceptMode,
 		"planReviewMode":              planReviewMode,
 		"sessionCollapseEnabled":      collapseEnabled,
@@ -294,6 +299,11 @@ func (a *App) evaluateSettingsUpdate(ctx context.Context, st *store.Store, in d2
 		draft.ChecklistText = "existing-task: placeholder"
 	}
 	res := d2aEvaluateCreateDraft(draft, time.Now())
+	if draft.AllowManagerDecide == nil {
+		if pol, err := st.GetVerificationPolicy(ctx, iterID); err == nil {
+			res.AllowManagerDecide = pol.AllowManagerDecide
+		}
+	}
 	// Clear synthetic checklist count from preview summary for settings update.
 	res.Summary.TaskCount = 0
 	res.Summary.EdgeCount = 0
@@ -478,13 +488,7 @@ func (a *App) handleViewD2aSettingsSave(ctx context.Context, req *gatewayplugin.
 		}
 	}
 
-	if vMgr, vErr := a.VerificationManager(); vErr == nil {
-		_, _ = vMgr.SetPolicy(ctx, store.VerificationPolicy{
-			IterationID: iterID,
-			Mode:        domain.VerificationMode(preview.Summary.VerificationMode),
-			UpdatedBy:   actor,
-		}, actor, fmt.Sprintf("d2a:vpolicy:%s:%d", iterID, time.Now().UnixMilli()))
-	}
+	_, _ = saveVerificationPolicy(ctx, st, iterID, preview.Summary.VerificationMode, in.AllowManagerDecide, actor, fmt.Sprintf("d2a:vpolicy:%s:%d", iterID, time.Now().UnixMilli()))
 	if accMgr, aErr := a.AcceptanceManager(); aErr == nil {
 		_, _ = accMgr.SetPolicy(ctx, store.AcceptancePolicy{
 			IterationID: iterID,

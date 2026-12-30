@@ -278,6 +278,7 @@ type d1bCreateDraftInput struct {
 	Roles                  d1bRolesInput     `json:"roles"`
 	MaxConcurrency         int               `json:"maxConcurrency,omitempty"`
 	VerificationMode       string            `json:"verificationMode,omitempty"`
+	AllowManagerDecide     *bool             `json:"allowManagerDecide,omitempty"`
 	AcceptanceMode         string            `json:"acceptanceMode,omitempty"`
 	PlanReviewMode         string            `json:"planReviewMode,omitempty"`
 	Commands               d1bCommandsInput  `json:"commands,omitempty"`
@@ -587,14 +588,8 @@ func (a *App) handleViewCreateStartLegacy(ctx context.Context, req *gatewayplugi
 		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, fmt.Sprintf("save roles: %v", err), nil)
 	}
 
-	if vMgr, err := a.VerificationManager(); err == nil {
-		if _, err := vMgr.SetPolicy(ctx, store.VerificationPolicy{
-			IterationID: iterID,
-			Mode:        domain.VerificationMode(preview.Summary.VerificationMode),
-			UpdatedBy:   actor,
-		}, actor, "d1b:vpolicy:"+iterID); err != nil {
-			return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, fmt.Sprintf("set verification policy: %v", err), nil)
-		}
+	if _, err := saveVerificationPolicy(ctx, st, iterID, preview.Summary.VerificationMode, in.AllowManagerDecide, actor, "d1b:vpolicy:"+iterID); err != nil {
+		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, fmt.Sprintf("set verification policy: %v", err), nil)
 	}
 
 	if accMgr, err := a.AcceptanceManager(); err == nil {
