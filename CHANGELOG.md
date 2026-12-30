@@ -5,6 +5,10 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **Gateway plugins can read a turn's whole reply, also after the gateway restarts.** `topics.turn` takes `includeFullReply: true` and returns the reply as the conversation library keeps it (up to 200,000 characters) with a `fullReplyStatus` of `complete`, `empty`, `truncated` or `unavailable`, and takes `turnSeq` or a `history-<seq>` turn id to name a turn from before a restart. Until now a plugin saw only the first 4,000 characters of the last text segment, held in memory, so it could not take a result an agent wrote in its reply. Without the new parameter the answer is as before.
+
 ### Fixed
 
 - **The Iteration plugin's settings now take effect.** Saving settings no longer turns off "let the main agent decide which tasks to check" or drops the per-task check choices, so on-demand checking no longer quietly checks nothing. A changed main agent or model gets the next request instead of the old one. A goal the main agent called reached, whose evidence did not hold up, is asked about again with what was missing instead of being left alone.
