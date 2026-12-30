@@ -997,6 +997,66 @@ describe('Delegation: with confirmation off', () => {
   });
 });
 
+describe('Delegation: a plugin grant asked for inside a conversation goes as a sub-task would (invariant 6)', () => {
+  it('asks under true every time, even once the person approved the same agents', () => {
+    const r = rig();
+    r.deps.config.delegation.confirm = true;
+    expect(r.d.grantStartsAtOnce(P, ['cc'])).toBe(false);
+    r.d.grantConfirmed(P, ['cc']);
+    expect(r.d.grantStartsAtOnce(P, ['cc'])).toBe(false);
+    expect(r.d.grantStartsAtOnce(P, [])).toBe(false);
+  });
+
+  it('goes at once under false, two levels down too', () => {
+    const r = rig();
+    r.deps.config.delegation.confirm = false;
+    expect(r.d.grantStartsAtOnce(P, ['cc', 'cx'])).toBe(true);
+    const child = 'web#main#d0000000';
+    const grandchild = 'web#main#e0000000';
+    r.parents.set(child, P);
+    r.parents.set(grandchild, child);
+    expect(r.d.grantStartsAtOnce(grandchild, ['cc'])).toBe(true);
+  });
+
+  it("under 'first' asks until the person approved every agent in this tree, by a grant's card or a Start", async () => {
+    const r = rig();
+    r.deps.config.delegation.confirm = 'first';
+    expect(r.d.grantStartsAtOnce(P, ['cc'])).toBe(false);
+    r.d.grantConfirmed(P, ['cc']);
+    expect(r.d.grantStartsAtOnce(P, ['cc'])).toBe(true);
+    expect(r.d.grantStartsAtOnce(P, ['cc', 'cx'])).toBe(false);
+
+    // The same record a sub-task's Start makes: approved for a grant, the sub-task starts at once.
+    const res = (await r.d.handle(P, task('cc', 'after the grant'))) as TaskNewResult;
+    expect(res.result).toContain('running now');
+    // And the other way round: cx tapped on a sub-task card, its grant goes without one.
+    await r.d.handle(P, task('cx', 'tap me'));
+    r.clock.advance(PROPOSAL_GATHER_MS);
+    await settle();
+    await settle();
+    expect(r.d.grantStartsAtOnce(P, ['cc', 'cx'])).toBe(true);
+
+    // Under it, the tree's record holds; another conversation asks for itself.
+    const child = 'web#main#d0000000';
+    r.parents.set(child, P);
+    expect(r.d.grantStartsAtOnce(child, ['cc'])).toBe(true);
+    expect(r.d.grantStartsAtOnce('web#main#b0000000', ['cc'])).toBe(false);
+    // Two levels down it asks whatever was approved.
+    const grandchild = 'web#main#e0000000';
+    r.parents.set(grandchild, child);
+    expect(r.d.grantStartsAtOnce(grandchild, ['cc'])).toBe(false);
+    // A change of tier forgets it.
+    r.d.forgetConfirmations();
+    expect(r.d.grantStartsAtOnce(P, ['cc'])).toBe(false);
+  });
+
+  it('asks for a conversation it cannot find', () => {
+    const r = rig({ noLane: P });
+    r.deps.config.delegation.confirm = false;
+    expect(r.d.grantStartsAtOnce(P, ['cc'])).toBe(false);
+  });
+});
+
 describe('Delegation: confirming each agent only the first time', () => {
   it('asks once in a conversation, then starts that agent at once and posts the record card', async () => {
     const r = rig();

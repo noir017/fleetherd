@@ -243,6 +243,7 @@ describe('R06 PluginSessionActions core behavior', () => {
           agent: 'real-agent',
           host: 'pod-1',
           cwd: '/real/dir',
+          callToken: expect.any(String),
         },
       },
     });
@@ -302,6 +303,54 @@ describe('R06 PluginSessionActions core behavior', () => {
     expect(cancelledIds.length).toBeGreaterThanOrEqual(1);
 
     peer.close();
+  });
+
+  it('mints a callToken per call that names its conversation once, only while that call has not returned, and only to its plugin', async () => {
+    const registry = createPluginCapabilityRegistry();
+    registerSessionsActionsCapability(registry);
+    const manager = new PluginSessionActions();
+    const seen: string[] = [];
+    const inCall: Array<ReturnType<PluginSessionActions['consumeCallToken']>> = [];
+    const peer = await createSessionPeer('demo-plugin', [SESSIONS_ACTIONS_CAPABILITY], registry, (msg, p) => {
+      if (msg.method !== SESSIONS_METHODS.call) return;
+      const token = (msg.params as { context: { callToken: string } }).context.callToken;
+      seen.push(token);
+      inCall.push(manager.consumeCallToken('other-plugin', token));
+      inCall.push(manager.consumeCallToken('demo-plugin', token));
+      inCall.push(manager.consumeCallToken('demo-plugin', token));
+      p.send({ jsonrpc: '2.0', id: msg.id, result: { ok: true } });
+    });
+    manager.configure([{ id: 'demo-plugin', manifest: makeManifest('demo-plugin', [{ id: 'go', title: 'Go' }]) }]);
+    manager.attachSession('demo-plugin', peer.session);
+
+    const context = { conversation: 'web:main/conv-1', platform: 'web', agent: 'a1' };
+    expect(await manager.call({ pluginId: 'demo-plugin', action: 'go', context })).toEqual({ ok: true, result: { ok: true } });
+    expect(inCall).toEqual([undefined, context, undefined]);
+
+    // Kept until the call returns, then gone even unused.
+    inCall.length = 0;
+    const pending = new Map<string, () => void>();
+    const peer2 = await createSessionPeer('late-plugin', [SESSIONS_ACTIONS_CAPABILITY], registry, (msg, p) => {
+      if (msg.method !== SESSIONS_METHODS.call) return;
+      const token = (msg.params as { context: { callToken: string } }).context.callToken;
+      seen.push(token);
+      pending.set(token, () => p.send({ jsonrpc: '2.0', id: msg.id, result: {} }));
+    });
+    manager.configure([
+      { id: 'demo-plugin', manifest: makeManifest('demo-plugin', [{ id: 'go', title: 'Go' }]) },
+      { id: 'late-plugin', manifest: makeManifest('late-plugin', [{ id: 'go', title: 'Go' }]) },
+    ]);
+    manager.attachSession('late-plugin', peer2.session);
+    const call = manager.call({ pluginId: 'late-plugin', action: 'go', context });
+    await new Promise((r) => setTimeout(r, 30));
+    const [token, answer] = [...pending.entries()][0]!;
+    answer();
+    await call;
+    expect(manager.consumeCallToken('late-plugin', token)).toBeUndefined();
+    expect(new Set(seen).size).toBe(seen.length);
+
+    peer.close();
+    peer2.close();
   });
 
   it('delivers gateway.conversations end/delete events ONLY to plugins declaring sessionActions that interacted with that conversation', async () => {

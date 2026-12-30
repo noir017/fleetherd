@@ -341,7 +341,7 @@ export class Daemon {
         isCoolingDown: (agentId) => this.registry.coolingDown(agentId),
         getCooldownUntil: (agentId) => this.registry.cooldownUntil(agentId),
       },
-      createScopeGrants: ({ workspace, eventBus, consumeViewApprovalToken }) =>
+      createScopeGrants: ({ workspace, eventBus, consumeViewApprovalToken, consumeSessionCallToken }) =>
         new PluginScopeGrantManager({
           workspace,
           eventBus,
@@ -351,6 +351,15 @@ export class Daemon {
           isUserAllowed,
           defaultPlatform,
           consumeViewApprovalToken,
+          consumeSessionCallToken,
+          sessionGrants: {
+            where: (key) => {
+              const lane = this.registry.laneFor(key);
+              return lane && { platform: lane.platformId, address: lane.address };
+            },
+            startsAtOnce: (key, agents) => this.delegation.grantStartsAtOnce(key, agents),
+            confirmed: (key, agents) => this.delegation.grantConfirmed(key, agents),
+          },
         }),
       ...(store
         ? {

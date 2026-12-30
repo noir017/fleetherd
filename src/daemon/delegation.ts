@@ -929,7 +929,7 @@ export class Delegation {
     const reviewed = review
       ? ` Its review by ${review.agent} starts on its own whenever one of its turns ends with new commits; you are told once it passes, or when the loop stops and needs you.`
       : '';
-    if (!externalCall && this.startsAtOnce(here, item.agent) && (!review || this.startsAtOnce(here, review.agent))) {
+    if (!externalCall && this.startsAtOnce(here, review ? [item.agent, review.agent] : [item.agent])) {
       const { opened, failed } = await this.start(here, [item]);
       this.queueStartedCard(key, opened, failed, { platform: here.platformId, address: here.address });
       // The card's position, the same fact `item` carries when a confirmation card is gathering.
@@ -1096,19 +1096,20 @@ export class Delegation {
 
   /**
    * Whether this proposal starts without a card: the switch is `false`, or it is `'first'` and the
-   * person has already confirmed that agent somewhere in this tree.
+   * person has already confirmed every one of these agents somewhere in this tree.
    *
    * Never in an external caller's coordination topic (invariant 11). When `delegation.confirm` is
    * `false`, own agents start at once regardless of depth or iteration (decided 2026-12-27); under
    * `true` or `'first'`, SWITCH_DEPTH and merging iterations still wait on the card (invariant 6).
    */
-  private startsAtOnce(here: Place, agent: string): boolean {
+  private startsAtOnce(here: Place, agents: readonly string[]): boolean {
     if (this.externalOf(here)) return false;
     const over = this.iterationOver(here);
     const blocked = (over !== undefined && !this.deps.freeHand?.(over.key))
       || (over?.down ?? this.ancestors(here, SWITCH_DEPTH).length) >= SWITCH_DEPTH;
     const confirm = this.deps.config.delegation.confirm;
-    const whenOn = blocked || confirm === true || (confirm === 'first' && this.confirmedOnce.get(this.rootOf(here))?.has(agent) !== true);
+    const known = this.confirmedOnce.get(this.rootOf(here));
+    const whenOn = blocked || confirm === true || (confirm === 'first' && !agents.every((a) => known?.has(a) === true));
     return !needsConfirm(confirm, whenOn);
   }
 
@@ -1118,15 +1119,32 @@ export class Delegation {
    * everything, and the set is consulted only while the tier is `'first'`.
    */
   private rememberConfirmed(here: Place, items: Item[]): void {
+    // The reviewer was on the card too, text and all: the tap started it as much as the work.
+    this.rememberAgents(here, items.flatMap((item) => (item.review ? [item.agent, item.review.agent] : [item.agent])));
+  }
+
+  private rememberAgents(here: Place, agents: readonly string[]): void {
     if (this.deps.config.delegation.confirm !== 'first' || this.externalOf(here)) return;
     const root = this.rootOf(here);
     const known = this.confirmedOnce.get(root) ?? new Set<string>();
-    // The reviewer was on the card too, text and all: the tap started it as much as the work.
-    for (const item of items) {
-      known.add(item.agent);
-      if (item.review) known.add(item.review.agent);
-    }
+    for (const agent of agents) known.add(agent);
     this.confirmedOnce.set(root, known);
+  }
+
+  /**
+   * A plugin asks for a scope grant inside a `sessions.call` this conversation made (invariant 6):
+   * it goes without a card exactly when a sub-task for these agents would start at once here.
+   */
+  grantStartsAtOnce(key: ConversationId, agents: readonly string[]): boolean {
+    this.syncConfirmMode();
+    const here = this.place(key);
+    return here !== undefined && this.startsAtOnce(here, agents);
+  }
+
+  /** The person approved such a grant on its card: under `'first'` the same record a Start tap makes. */
+  grantConfirmed(key: ConversationId, agents: readonly string[]): void {
+    const here = this.place(key);
+    if (here) this.rememberAgents(here, agents);
   }
 
   /**
