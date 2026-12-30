@@ -31,6 +31,8 @@ type localFileOps struct {
 	mu      sync.Mutex
 	nextRef int
 	refs    map[string]string
+	removes int                                         // RemoveTree calls
+	write   func(abs string, data []byte) ([]byte, error) // when set: what is written instead, or why nothing is
 }
 
 func newLocalFileOps() *localFileOps {
@@ -163,6 +165,11 @@ func (c *localFileOps) WriteFile(_ context.Context, params gatewayplugin.Workspa
 	} else {
 		data = []byte(params.Content)
 	}
+	if c.write != nil {
+		if data, err = c.write(p, data); err != nil {
+			return gatewayplugin.WorkspaceWriteFileResult{}, err
+		}
+	}
 	if err := os.WriteFile(p, data, 0o644); err != nil {
 		return gatewayplugin.WorkspaceWriteFileResult{}, err
 	}
@@ -185,6 +192,9 @@ func (c *localFileOps) Mkdirp(_ context.Context, params gatewayplugin.WorkspaceP
 }
 
 func (c *localFileOps) RemoveTree(_ context.Context, params gatewayplugin.WorkspacePathParams) (gatewayplugin.WorkspaceRemoveTreeResult, error) {
+	c.mu.Lock()
+	c.removes++
+	c.mu.Unlock()
 	return workspaceclient.LocalRemoveTree(c.refs[params.WorkspaceRef], params)
 }
 

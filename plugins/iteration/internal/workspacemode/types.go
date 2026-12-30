@@ -30,6 +30,8 @@ var (
 	ErrCleanupNotAllowed     = errors.New("workspacemode: cleanup is only allowed for managed isolated_dir workspaces")
 	ErrDeliverableTampered   = errors.New("workspacemode: deliverable digest mismatch during preservation")
 	ErrDeliverablesUnpreserved = errors.New("workspacemode: deliverables must be preserved before cleanup")
+	// ErrCopyUnverified is a copy that does not read back as what was copied: saving is tried again, the work stands.
+	ErrCopyUnverified = errors.New("workspacemode: a kept copy does not read back as the original")
 )
 
 var safeSegmentRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
@@ -200,6 +202,9 @@ type PreserveResult struct {
 	Artifacts       []PreservedArtifact `json:"artifacts"`
 	SkippedNonFile  int                 `json:"skippedNonFile"`
 	AlreadyDone     bool                `json:"alreadyDone,omitempty"`
+	// Unsaved are files the attempt left in its directory that are kept nowhere else; nothing is marked saved then.
+	Unsaved   []string `json:"unsaved,omitempty"`
+	Unchecked bool     `json:"unchecked,omitempty"` // too many files in the directory to look at all of them
 }
 
 // CleanupInput controls safe cleanup of a managed isolated task directory.
@@ -219,6 +224,10 @@ type CleanupResult struct {
 	RemovedFiles   int                 `json:"removedFiles"`
 	RemovedDirs    int                 `json:"removedDirs"`
 	AlreadyCleaned bool                `json:"alreadyCleaned,omitempty"`
+	// KeptAt is the directory, left where it is because of Unsaved.
+	KeptAt    string   `json:"keptAt,omitempty"`
+	Unsaved   []string `json:"unsaved,omitempty"`
+	Unchecked bool     `json:"unchecked,omitempty"`
 }
 
 // ReconcileReport summarizes post-restart workspace ownership verification.

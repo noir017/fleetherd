@@ -62,6 +62,7 @@ func TestLinksLeadNowhereWhenAnIsolatedDirGoes(t *testing.T) {
 			symlink(fx.t, ".", filepath.Join(dir, "loop"))
 		},
 		"a directory of it swapped for a link": func(fx *isoFixture, dir, theirs string) {
+			fx.write(dir, "tmp/x", []byte("x"))
 			if err := os.RemoveAll(filepath.Join(dir, "tmp")); err != nil {
 				fx.t.Fatal(err)
 			}
@@ -74,7 +75,6 @@ func TestLinksLeadNowhereWhenAnIsolatedDirGoes(t *testing.T) {
 			fx.write(theirs, "a.txt", []byte("the person's"))
 			fx.write(theirs, "big.bin", big)
 			fx.write(dir, "out/a.txt", []byte("done"))
-			fx.write(dir, "tmp/x", []byte("x"))
 			fx.register(dir, store.ArtifactKindFile, "out/a.txt")
 			swap(fx, dir, theirs)
 			before := tree(t, theirs)
