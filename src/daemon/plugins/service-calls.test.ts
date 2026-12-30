@@ -37,8 +37,12 @@ import {
 import { createPluginSession, type PluginSession } from './session.js';
 
 const tempDirs: string[] = [];
+const activePeers: MockPluginPeer[] = [];
 
 afterEach(() => {
+  while (activePeers.length > 0) {
+    activePeers.pop()!.closePeer();
+  }
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop()!;
     fs.rmSync(dir, { recursive: true, force: true });
@@ -122,7 +126,7 @@ async function connectMockPlugin(options: {
   });
 
   await session.start();
-  return {
+  const peer: MockPluginPeer = {
     id: options.id,
     session,
     rpc: pluginRpc,
@@ -134,6 +138,8 @@ async function connectMockPlugin(options: {
     call: (params, timeoutMs) =>
       pluginRpc.request(SERVICES_CALL_METHOD, params, timeoutMs ? { timeoutMs } : undefined),
   };
+  activePeers.push(peer);
+  return peer;
 }
 
 function createHarness(options?: {
@@ -482,14 +488,13 @@ describe('PluginServiceCaller (A19)', () => {
 
     // Occupy the single concurrent slot on provider B
     const p1 = peerC.call({ service: 'notes.store', action: 'get', params: { block: true } });
-    // Wait a tick for p1 to reach provider
-    await new Promise((r) => setTimeout(r, 20));
-    expect(callersSeen).toEqual(['plugin-c']);
+    await vi.waitFor(() => expect(callersSeen).toEqual(['plugin-c']));
 
     // Queue one call from A and one call from C
+    const resolveSpy = vi.spyOn(h.catalog, 'resolveCallTarget');
     const p2 = peerA.call({ service: 'notes.store', action: 'get' });
     const p3 = peerC.call({ service: 'notes.store', action: 'get' });
-    await new Promise((r) => setTimeout(r, 20));
+    await vi.waitFor(() => expect(resolveSpy).toHaveBeenCalledTimes(2));
 
     // While queued: disable plugin-a via reload, and lower plugin-c's level inside provider
     h.sync([
@@ -734,6 +739,7 @@ describe('PluginServiceCaller (A19)', () => {
 
     let innerDeadlineMs = 0;
     let providerCancelled = false;
+    let leafHangCount = 0;
     const peerC = await connectMockPlugin({
       id: 'plugin-c',
       manifest: manifestC,
@@ -741,6 +747,7 @@ describe('PluginServiceCaller (A19)', () => {
       onInvoke: (req, ctx) => {
         innerDeadlineMs = req.context.deadlineMs;
         if (req.params.hang === true) {
+          leafHangCount += 1;
           return new Promise((_resolve, reject) => {
             ctx.signal.addEventListener('abort', () => {
               providerCancelled = true;
@@ -798,24 +805,23 @@ describe('PluginServiceCaller (A19)', () => {
     ).rejects.toMatchObject({
       code: PROTOCOL_ERROR_CODES.REQUEST_TIMEOUT,
     });
-    await new Promise((r) => setTimeout(r, 30));
-    expect(providerCancelled).toBe(true);
+    await vi.waitFor(() => expect(providerCancelled).toBe(true));
 
     // Explicit caller cancel propagates to provider
     providerCancelled = false;
+    const beforeCancelLeaf = leafHangCount;
     const ac = new AbortController();
     const pending = peerA.rpc.request(
       SERVICES_CALL_METHOD,
       { service: 'svc.b', action: 'run', params: { hang: true }, timeoutMs: 5_000 },
       { signal: ac.signal }
     );
-    await new Promise((r) => setTimeout(r, 30));
+    await vi.waitFor(() => expect(leafHangCount).toBe(beforeCancelLeaf + 1));
     ac.abort();
     await expect(pending).rejects.toMatchObject({
       code: PROTOCOL_ERROR_CODES.REQUEST_CANCELLED,
     });
-    await new Promise((r) => setTimeout(r, 30));
-    expect(providerCancelled).toBe(true);
+    await vi.waitFor(() => expect(providerCancelled).toBe(true));
 
     peerA.closePeer();
     peerB.closePeer();
@@ -1207,8 +1213,7 @@ describe('PluginServiceCaller (A19)', () => {
     h.sessions.set('plugin-c', peerC.session);
 
     const p1 = peerC.call({ service: 'notes.store', action: 'get', params: { block: true } });
-    await new Promise((r) => setTimeout(r, 20));
-    expect(activeTokenFromB).toBeTruthy();
+    await vi.waitFor(() => expect(activeTokenFromB).toBeTruthy());
 
     // Foreign plugin C trying to use plugin B's active callToken -> -32602
     await expect(
@@ -1219,17 +1224,18 @@ describe('PluginServiceCaller (A19)', () => {
     });
 
     // Queue a call from A, then disconnect A before slot opens
+    const resolveSpy = vi.spyOn(h.catalog, 'resolveCallTarget');
     const p2 = peerA.call({ service: 'notes.store', action: 'get' });
     p2.catch(() => {});
-    await new Promise((r) => setTimeout(r, 20));
+    await vi.waitFor(() => expect(resolveSpy).toHaveBeenCalledTimes(1));
     peerA.closePeer();
-    await new Promise((r) => setTimeout(r, 20));
+    await vi.waitFor(() => expect(peerA.session.closed).toBe(true));
 
     releaseBlocker();
     await expect(p1).resolves.toEqual({ ok: true });
-    await new Promise((r) => setTimeout(r, 20));
+    await expect(peerC.call({ service: 'notes.store', action: 'get' })).resolves.toEqual({ ok: true });
     // Provider only ever saw plugin-c's blocking call, never plugin-a's cancelled queued call
-    expect(callersSeen).toEqual(['plugin-c']);
+    expect(callersSeen).toEqual(['plugin-c', 'plugin-c']);
 
     peerB.closePeer();
     peerC.closePeer();
