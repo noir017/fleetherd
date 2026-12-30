@@ -103,9 +103,16 @@ const (
 	WorkspaceDir = "dir"
 )
 
-// Begin records the iteration and asks the gateway for its grant with the person's one-time approval, before the
-// page's call returns. A second click with the same create key gets the iteration the first one made.
-func (e *Engine) Begin(ctx context.Context, p Plan, approvalToken string) (store.Iteration, error) {
+// Approval is what a grant request carries: the one-time approval of a person who clicked Start on the page, or the
+// token of the session call an agent is making, by which the gateway goes by that conversation's delegation.confirm.
+type Approval struct {
+	ViewToken string
+	CallToken string
+}
+
+// Begin records the iteration and asks the gateway for its grant, before the caller's call returns. A second call
+// with the same create key gets the iteration the first one made.
+func (e *Engine) Begin(ctx context.Context, p Plan, approval Approval) (store.Iteration, error) {
 	lock := e.keyLock(e.begins, p.CreateKey)
 	lock.Lock()
 	defer lock.Unlock()
@@ -141,7 +148,7 @@ func (e *Engine) Begin(ctx context.Context, p Plan, approvalToken string) (store
 		e.Wake(it.ID)
 		return it, nil
 	}
-	grantID, err := e.grant(ctx, it, p.Baseline, approvalToken)
+	grantID, err := e.grant(ctx, it, p.Baseline, p.By, approval)
 	if err != nil {
 		reason := say("grant_failed", "error", errText(err))
 		if errors.Is(err, errStartNeeded) {
@@ -181,17 +188,22 @@ func (e *Engine) Begin(ctx context.Context, p Plan, approvalToken string) (store
 
 var errStartNeeded = errors.New("the person has to start it from the page")
 
-// grant reuses a grant already made for this iteration (a crash after the person approved), or asks for one.
-func (e *Engine) grant(ctx context.Context, it store.Iteration, baseline, token string) (string, error) {
+// grant reuses a grant already made for this iteration (a crash after it was approved), or asks for one. A person on
+// the page asks only with the approval their click carries; an agent asks with what it has, and without a token the
+// gateway asks the person on its card.
+func (e *Engine) grant(ctx context.Context, it store.Iteration, baseline string, by Actor, approval Approval) (string, error) {
 	if got, err := e.gw.GetScopeGrant(ctx, sdk.GetScopeGrantParams{ScopeID: it.ID}); err == nil && got.Grant.GrantID != "" && got.Grant.RevokedAt == 0 {
 		return got.Grant.GrantID, nil
 	}
-	if token == "" {
+	if by.Kind == ActorHuman && approval.ViewToken == "" {
 		return "", errStartNeeded
 	}
-	req := GrantRequest(it.ID, it.Config, baseline)
-	req.OperationID = "grant:" + it.ID + ":" + NewID()[1:]
-	req.ApprovalToken = token
+	return e.requestGrant(ctx, GrantRequest(it.ID, it.Config, baseline), approval)
+}
+
+func (e *Engine) requestGrant(ctx context.Context, req sdk.RequestScopeGrantParams, approval Approval) (string, error) {
+	req.OperationID = "grant:" + req.ScopeID + ":" + NewID()[1:]
+	req.ApprovalToken, req.SessionCallToken = approval.ViewToken, approval.CallToken
 	res, err := e.gw.RequestScopeGrant(ctx, req)
 	if err != nil {
 		return "", err

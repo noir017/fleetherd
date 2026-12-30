@@ -50,6 +50,8 @@ const (
 	OpPause        Op = "pause"
 	OpResume       Op = "resume"
 	OpTerminate    Op = "terminate"
+	OpCreate       Op = "create"
+	OpSettings     Op = "settings"
 )
 
 // Collaboration levels a plugin caller is held to, per iteration.
@@ -62,12 +64,9 @@ const (
 
 var collabRank = map[string]int{CollabOff: 0, CollabObserve: 1, CollabAssist: 2, CollabManage: 3}
 
-// opRank is the collaboration level a plugin needs for an operation; personal is what only a person decides: taking
-// a version in, sending it back, approving a plan change, and whether a task is reviewed.
+// opRank is the collaboration level a plugin needs for an operation; personal is what no plugin does: taking a
+// version in, sending it back, approving a plan change, and whether a task is reviewed.
 var opRank = map[Op]int{OpView: 1, OpAddTasks: 2, OpVerify: 2, OpInspect: 2, OpRetry: 3, OpPause: 3, OpResume: 3, OpTerminate: 3}
-
-// managing is what a plugin at the manage level may do, and an agent may not.
-var managing = map[Op]bool{OpRetry: true, OpPause: true, OpResume: true, OpTerminate: true}
 
 var personal = map[Op]bool{OpAccept: true, OpReject: true, OpApprove: true, OpVerification: true}
 
@@ -122,16 +121,11 @@ func Said(err error) *store.Msg {
 	return say("error", "error", errText(err))
 }
 
-// authorize is the one place that says who may do what: a person anything, an agent what is neither the person's own
-// nor managing the iteration, a plugin what the iteration's collaboration level allows short of the person's own.
+// authorize is the one place that says who may do what: a person or an agent anything, a plugin what the
+// iteration's collaboration level allows short of the personal decisions.
 func authorize(a Actor, it store.Iteration, op Op) error {
 	switch a.Kind {
-	case ActorHuman:
-		return nil
-	case ActorAgent:
-		if personal[op] || managing[op] {
-			return refuse(RefusedDenied, say("denied_person"), "only the person decides that, on the iteration's page")
-		}
+	case ActorHuman, ActorAgent:
 		return nil
 	case ActorPlugin:
 		if personal[op] {
@@ -179,6 +173,18 @@ func (e *Engine) binding(ctx context.Context, a Actor) (*store.Run, error) {
 		return nil, err
 	}
 	return &runs[len(runs)-1], nil
+}
+
+// bindIteration names the iteration of the caller's session when they named none.
+func (e *Engine) bindIteration(ctx context.Context, a Actor, iid *string) error {
+	if *iid != "" {
+		return nil
+	}
+	b, err := e.binding(ctx, a)
+	if b != nil {
+		*iid = b.IID
+	}
+	return err
 }
 
 type ViewInput struct {

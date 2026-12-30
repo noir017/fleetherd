@@ -41,7 +41,7 @@ func (r *rig) dirPlan(key string, titles ...string) Plan {
 
 func TestAFolderRunsOneTaskAfterAnotherWithoutGit(t *testing.T) {
 	r := newDirRig(t)
-	it, err := r.eng.Begin(context.Background(), r.dirPlan("k", "first task", "second task"), "approval-token-0123456789")
+	it, err := r.eng.Begin(context.Background(), r.dirPlan("k", "first task", "second task"), Approval{ViewToken: "approval-token-0123456789"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +102,7 @@ func TestAFolderReviewLooksAtTheReply(t *testing.T) {
 	})
 	p := r.dirPlan("k", "only task")
 	p.Config.Verification = "all"
-	it, err := r.eng.Begin(context.Background(), p, "approval-token-0123456789")
+	it, err := r.eng.Begin(context.Background(), p, Approval{ViewToken: "approval-token-0123456789"})
 	if err != nil {
 		t.Fatal(err)
 	}

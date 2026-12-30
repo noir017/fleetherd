@@ -26,8 +26,20 @@ func ParseTriggerKey(key string) (string, int, bool) {
 	return parts[1], n, err == nil && n >= 0
 }
 
-func scheduledKey(iid string, n int) string   { return fmt.Sprintf("scheduled:%s:%d", iid, n) }
-func unscheduledKey(iid string, n int) string { return fmt.Sprintf("unscheduled:%s:%d", iid, n) }
+// scheduledKey and unscheduledKey are done once for each version of the schedules; the first has no suffix.
+func scheduledKey(iid string, n, gen int) string {
+	return genKey(fmt.Sprintf("scheduled:%s:%d", iid, n), gen)
+}
+func unscheduledKey(iid string, n, gen int) string {
+	return genKey(fmt.Sprintf("unscheduled:%s:%d", iid, n), gen)
+}
+
+func genKey(key string, gen int) string {
+	if gen == 0 {
+		return key
+	}
+	return fmt.Sprintf("%s:g%d", key, gen)
+}
 
 // stepSchedules has the iteration's schedules registered with the gateway once, and taken away once it ended. The
 // two share one step, so a registration under way is never overtaken by the taking away.
@@ -38,9 +50,9 @@ func (e *Engine) stepSchedules(ctx context.Context, it store.Iteration) error {
 	ended := it.State == store.StateTerminated
 	todo := false
 	for n := range it.Config.Schedules {
-		key := scheduledKey(it.ID, n)
+		key := scheduledKey(it.ID, n, it.Config.ScheduleGen)
 		if ended {
-			key = unscheduledKey(it.ID, n)
+			key = unscheduledKey(it.ID, n, it.Config.ScheduleGen)
 		}
 		seen, err := e.st.Seen(ctx, key)
 		if err != nil {
@@ -73,7 +85,7 @@ func (e *Engine) schedules(ctx context.Context, iid string) error {
 }
 
 func (e *Engine) schedule(ctx context.Context, it store.Iteration, n int, s store.Schedule) error {
-	key := scheduledKey(it.ID, n)
+	key := scheduledKey(it.ID, n, it.Config.ScheduleGen)
 	if seen, err := e.st.Seen(ctx, key); err != nil || seen {
 		return err
 	}
@@ -96,7 +108,7 @@ func (e *Engine) schedule(ctx context.Context, it store.Iteration, n int, s stor
 }
 
 func (e *Engine) unschedule(ctx context.Context, it store.Iteration, n int) error {
-	key := unscheduledKey(it.ID, n)
+	key := unscheduledKey(it.ID, n, it.Config.ScheduleGen)
 	if seen, err := e.st.Seen(ctx, key); err != nil || seen {
 		return err
 	}

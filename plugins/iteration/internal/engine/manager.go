@@ -51,7 +51,8 @@ func wakeManager(ctx context.Context, tx *store.Tx, it store.Iteration, reason, 
 	}
 	run := store.Run{ID: fmt.Sprintf("%s.m%d", it.ID, len(runs)+1), IID: it.ID, Role: store.RoleManager, Agent: m.Agent, TopicKey: managerTopicKey(it.ID),
 		State: store.RunOpening, StartedAt: tx.Now(),
-		Input: store.RunInput{Purpose: store.RoleManager, Candidate: m.Candidate, Host: it.Config.Host, Tools: reviewTools, Wake: reason, Mark: mark}}
+		Input: store.RunInput{Purpose: store.RoleManager, Candidate: m.Candidate, Host: it.Config.Host, Tools: boundTools, Wake: reason, Mark: mark,
+			GrantID: it.GrantID}}
 	if err := tx.InsertRun(ctx, run); err != nil {
 		return nil, err
 	}

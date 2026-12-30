@@ -39,6 +39,9 @@ func requestKey(it store.Iteration, a Actor, rid string) string {
 // decide runs fn on one task in one transaction, once per request id, after checking the caller may and the task is
 // as they saw it.
 func (e *Engine) decide(ctx context.Context, a Actor, op Op, in DecideInput, fn func(tx *store.Tx, it store.Iteration, t store.Task) error) (Changed, error) {
+	if err := e.bindIteration(ctx, a, &in.Iteration); err != nil {
+		return Changed{}, err
+	}
 	if in.Iteration == "" || in.Task == "" {
 		return Changed{}, refuse(RefusedInvalid, say("need_task"), "say which iteration and task")
 	}
@@ -351,6 +354,12 @@ func sameGit(a, b *store.GitFacts) bool {
 
 // RetryLanding has the fallback branch tried against the target at once.
 func (e *Engine) RetryLanding(ctx context.Context, a Actor, iid string) (Changed, error) {
+	if err := e.bindIteration(ctx, a, &iid); err != nil {
+		return Changed{}, err
+	}
+	if iid == "" {
+		return Changed{}, refuse(RefusedInvalid, say("need_iteration"), "say which iteration")
+	}
 	it, err := e.iteration(ctx, a, iid, OpRetry)
 	if err != nil {
 		return Changed{}, err

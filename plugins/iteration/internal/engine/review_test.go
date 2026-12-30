@@ -22,7 +22,7 @@ func (r *rig) begin(set func(*store.Config), tasks ...TaskInput) store.Iteration
 	p.Config.ReworkLimit = 3
 	set(&p.Config)
 	p.Tasks = NewTasks(person, p.Config, p.CreateKey, tasks)
-	it, err := r.eng.Begin(context.Background(), p, "approval-token-0123456789")
+	it, err := r.eng.Begin(context.Background(), p, Approval{ViewToken: "approval-token-0123456789"})
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -117,7 +117,7 @@ func TestAReviewerPassesWithTheToolAndTheWorkLands(t *testing.T) {
 	}
 	for _, p := range r.gw.sent() {
 		if isReview(p) {
-			if tp := r.gw.topic(p.topic); strings.Join(tp.tools, ",") != "view,add_tasks,verify" {
+			if tp := r.gw.topic(p.topic); strings.Join(tp.tools, ",") != strings.Join(boundTools, ",") {
 				t.Fatalf("review session tools %v", tp.tools)
 			}
 		} else if tp := r.gw.topic(p.topic); len(tp.tools) != 0 {
@@ -228,11 +228,8 @@ func TestTheReworkLimitHoldsOneTaskAndTheRestGoOn(t *testing.T) {
 	if n := r.count(stubborn); n != 2 {
 		t.Fatalf("%d executor prompts for the stubborn task, want the first and one rework", n)
 	}
-	if _, err := r.eng.Retry(context.Background(), Actor{Kind: ActorAgent, ID: "x"}, DecideInput{Iteration: it.ID, Task: "t1"}); err == nil {
-		t.Fatal("an agent retried")
-	}
-	if _, err := r.eng.Retry(context.Background(), person, DecideInput{Iteration: it.ID, Task: "t1", RequestID: "again"}); err != nil {
-		t.Fatal(err)
+	if _, err := r.eng.Retry(context.Background(), Actor{Kind: ActorAgent, ID: "x"}, DecideInput{Iteration: it.ID, Task: "t1", RequestID: "again"}); err != nil {
+		t.Fatalf("an agent could not retry: %v", err)
 	}
 	r.waitTask(it.ID, "t1", func(t store.Task) bool { return t.Reworks == 2 && t.WaitReason == WaitReworkLimit })
 	if n := r.count(stubborn); n != 3 {
@@ -245,10 +242,7 @@ func TestThePersonTakesInOnlyTheVersionTheyLookedAt(t *testing.T) {
 	it := r.begin(func(c *store.Config) { c.Verification = "none"; c.Acceptance = "all" }, titled("only task")...)
 	task := r.waitTask(it.ID, "t1", waitingFor(WaitHumanAccept))
 	ctx := context.Background()
-	agent := Actor{Kind: ActorAgent, ID: "web:x", Agent: "other"}
-	_, err := r.eng.Accept(ctx, agent, DecideInput{Iteration: it.ID, Task: "t1", OutputRev: 1})
-	refusedAs(t, err, RefusedDenied, "only the person")
-	_, err = r.eng.Accept(ctx, person, DecideInput{Iteration: it.ID, Task: "t1"})
+	_, err := r.eng.Accept(ctx, person, DecideInput{Iteration: it.ID, Task: "t1"})
 	refusedAs(t, err, RefusedInvalid, "say which version")
 	_, err = r.eng.Accept(ctx, person, DecideInput{Iteration: it.ID, Task: "t1", OutputRev: 1, ExpectedRevision: task.Revision - 1})
 	refusedAs(t, err, RefusedStale, "changed since you looked")

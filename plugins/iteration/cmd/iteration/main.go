@@ -9,7 +9,7 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/app"
 )
 
-const version = "0.5.0"
+const version = "0.6.0"
 
 func main() {
 	a := app.New(os.Stderr)
