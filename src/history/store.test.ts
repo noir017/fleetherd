@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { afterEach, describe, expect, it } from 'vitest';
-import { HistoryStore } from './store.js';
+import { HistoryStore, READ_CHAR_BUDGET } from './store.js';
 import type { HistoryOutcome, HistoryTrigger } from './store.js';
 
 const dirs: string[] = [];
@@ -1458,6 +1458,48 @@ describe('HistoryStore tool calls', () => {
     raw.close();
     store.close();
     expect(() => store.count()).toThrow(/unavailable/);
+  });
+
+  it('turnReply returns full reply by seq or last, empty reply, truncation flag, and undefined when missing', () => {
+    const { store } = tempStore();
+    const at = Date.UTC(2026, 11, 30, 10, 0);
+    const sid = store.session({ key: 'web:t:main:th-turn-reply', platform: 'web', agent: 'worker-a', at })!;
+
+    // Turn 1: 10k reply with trailing code block.
+    const tailBlock = '\n```json\n{"status":"ok","commit":"abc1234"}\n```';
+    const longReply = `${'x'.repeat(10_000)}${tailBlock}`;
+    const t1 = store.startTurn(sid, { agent: 'worker-a', generation: 0, trigger: 'person', at })!;
+    store.message(sid, { ts: at + 1, role: 'agent', kind: 'normal', text: longReply, turn: t1 });
+    store.endTurn(t1, { outcome: 'done', at: at + 2 });
+
+    // Turn 2: empty reply (tool-only turn).
+    const t2 = store.startTurn(sid, { agent: 'worker-a', generation: 0, trigger: 'person', at: at + 10 })!;
+    store.message(sid, { ts: at + 11, role: 'tool', kind: 'normal', text: 'Bash: git status', turn: t2 });
+    store.endTurn(t2, { outcome: 'done', at: at + 12 });
+
+    // Turn 3: hits 200k cap.
+    const hugeReply = 'y'.repeat(READ_CHAR_BUDGET + 500);
+    const t3 = store.startTurn(sid, { agent: 'worker-a', generation: 0, trigger: 'person', at: at + 20 })!;
+    store.message(sid, { ts: at + 21, role: 'agent', kind: 'normal', text: hugeReply, turn: t3 });
+    store.endTurn(t3, { outcome: 'done', at: at + 22 });
+
+    const r1 = store.turnReply('web:t:main:th-turn-reply', 1);
+    expect(r1).toMatchObject({ turnSeq: 1, outcome: 'done', truncated: false });
+    expect(r1?.text).toBe(longReply);
+    expect(r1?.text.endsWith(tailBlock)).toBe(true);
+
+    const r2 = store.turnReply('web:t:main:th-turn-reply', 2);
+    expect(r2).toMatchObject({ turnSeq: 2, outcome: 'done', text: '', truncated: false });
+
+    const r3 = store.turnReply('web:t:main:th-turn-reply', 'last');
+    expect(r3).toMatchObject({ turnSeq: 3, outcome: 'done', truncated: true });
+    expect(r3?.text.length).toBe(READ_CHAR_BUDGET);
+
+    expect(store.turnReply('web:t:main:th-turn-reply', 99)).toBeUndefined();
+    expect(store.turnReply('web:t:main:th-turn-reply', 0)).toBeUndefined();
+    expect(store.turnReply('web:t:main:missing', 'last')).toBeUndefined();
+    store.close();
+    expect(store.turnReply('web:t:main:th-turn-reply', 1)).toBeUndefined();
   });
 });
 

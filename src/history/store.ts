@@ -378,6 +378,18 @@ export interface HistoryTurnRow {
   detail: string;
 }
 
+/** One turn's metadata and stored agent reply text, capped at `READ_CHAR_BUDGET` (200k). */
+export interface HistoryTurnReply {
+  readonly turnSeq: number;
+  readonly agent: string;
+  readonly startedAt: number;
+  readonly endedAt?: number;
+  readonly outcome?: string;
+  readonly detail: string;
+  readonly text: string;
+  readonly truncated: boolean;
+}
+
 /**
  * How `read` narrows one conversation. `around` is the old window and is refused beside the
  * filters (it defines a window of its own); the rest combine with AND.
@@ -1211,6 +1223,53 @@ export class HistoryStore {
       )
       .get(session.id) as Record<string, unknown> | undefined;
     return row && turnRow(row);
+  }
+
+  /**
+   * One turn's full stored agent reply (by 1-based `seq` or `'last'`), capped at `READ_CHAR_BUDGET`.
+   * Returns undefined when the database, conversation, or turn is absent (including rolled-back turns).
+   */
+  turnReply(key: string, which: number | 'last' = 'last'): HistoryTurnReply | undefined {
+    if (!this.db) return undefined;
+    return this.guard('turn reply', () => {
+      const session = this.findSession(key);
+      if (!session) return undefined;
+      const db = this.requireDb();
+      let row: Record<string, unknown> | undefined;
+      if (which === 'last') {
+        row = db
+          .prepare(
+            'SELECT id, seq, agent, started_at, ended_at, outcome, detail FROM turns WHERE session_id = ? AND rolled_back_at IS NULL ORDER BY seq DESC LIMIT 1'
+          )
+          .get(session.id) as Record<string, unknown> | undefined;
+      } else {
+        if (!Number.isInteger(which) || which < 1) return undefined;
+        row = db
+          .prepare(
+            'SELECT id, seq, agent, started_at, ended_at, outcome, detail FROM turns WHERE session_id = ? AND seq = ? AND rolled_back_at IS NULL'
+          )
+          .get(session.id, which) as Record<string, unknown> | undefined;
+      }
+      if (!row) return undefined;
+      const msgs = db
+        .prepare(
+          "SELECT text FROM messages WHERE session_id = ? AND turn = ? AND role = 'agent' ORDER BY ts ASC, id ASC"
+        )
+        .all(session.id, Number(row.id)) as Array<{ text: string }>;
+      const rawText = msgs.map((m) => String(m.text ?? '')).join('\n\n');
+      const truncated = rawText.length >= READ_CHAR_BUDGET;
+      const text = rawText.length > READ_CHAR_BUDGET ? rawText.slice(0, READ_CHAR_BUDGET) : rawText;
+      return {
+        turnSeq: Number(row.seq),
+        agent: String(row.agent ?? ''),
+        startedAt: Number(row.started_at ?? 0),
+        ...(row.ended_at !== null && row.ended_at !== undefined ? { endedAt: Number(row.ended_at) } : {}),
+        ...(typeof row.outcome === 'string' && row.outcome ? { outcome: row.outcome } : {}),
+        detail: String(row.detail ?? ''),
+        text,
+        truncated,
+      };
+    });
   }
 
   /**
