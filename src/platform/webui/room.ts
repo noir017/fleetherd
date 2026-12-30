@@ -1360,7 +1360,7 @@ export class WebRoom {
     return this.iteratePanel;
   }
 
-  /** Accept the daemon's gateway plugins panel (status, logs, and settings only; security invariant 12). */
+  /** Accept the daemon's gateway plugins panel (status, logs, and settings only). */
   useGatewayPlugins(panel: GatewayPluginsPanel): void {
     this.gatewayPluginsPanel = panel;
   }

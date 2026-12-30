@@ -17,11 +17,22 @@ type BoardTaskAttemptBrief struct {
 	AgentID   string
 	TopicID   string
 	State     string
+	// What came of the latest attempt, so a row can say where it stopped without a per-task request.
+	OutcomeReason     string
+	TurnFailureReason string
+	ReceiptSummary    string
+	ReceiptAt         int64
+	FinishedAt        int64
+	AttemptStatus     string
+	AttemptSummary    string
+	ErrorMessage      string
 }
 
 // BoardTaskVerificationBrief holds the latest verification verdict and rejection count for one task.
 type BoardTaskVerificationBrief struct {
 	TaskID         string
+	TopicID        string
+	AgentID        string
 	Outcome        VerificationOutcome
 	OutcomeReason  string
 	VerdictSummary string
@@ -37,6 +48,14 @@ type BoardTaskAcceptanceBrief struct {
 	ChangedFilesJSON string
 	RejectedCount    int
 	AcceptedAnyway   bool
+	LandingStatus    string
+}
+
+// BoardTaskGitBrief is the latest git record of a task: what it changed and the commit it ended on.
+type BoardTaskGitBrief struct {
+	ChangedFilesJSON string
+	BaseCommit       string
+	HeadCommit       string
 }
 
 // UpdateTaskPriority updates a task's priority atomically and appends an audit event.
@@ -97,7 +116,9 @@ func (s *Store) UpdateTaskPriority(
 // ListLatestAttemptBriefsByIteration returns the latest attempt session summary per task in one query.
 func (s *Store) ListLatestAttemptBriefsByIteration(ctx context.Context, iterationID string) (map[string]BoardTaskAttemptBrief, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT a.task_id, a.attempt_no, a.agent_id, a.topic_id, a.state
+		SELECT a.task_id, a.attempt_no, a.agent_id, a.topic_id, a.state,
+			a.outcome_reason, a.turn_failure_reason, a.receipt_summary, a.receipt_at, a.finished_at,
+			COALESCE(t.status, ''), COALESCE(t.summary, ''), COALESCE(t.error_message, '')
 		FROM attempt_sessions a
 		INNER JOIN (
 			SELECT task_id, MAX(attempt_no) AS max_no
@@ -105,6 +126,7 @@ func (s *Store) ListLatestAttemptBriefsByIteration(ctx context.Context, iteratio
 			WHERE iteration_id = ?
 			GROUP BY task_id
 		) m ON a.task_id = m.task_id AND a.attempt_no = m.max_no
+		LEFT JOIN task_attempts t ON t.iteration_id = a.iteration_id AND t.task_id = a.task_id AND t.attempt_no = a.attempt_no
 		WHERE a.iteration_id = ?
 	`, iterationID, iterationID)
 	if err != nil {
@@ -115,7 +137,9 @@ func (s *Store) ListLatestAttemptBriefsByIteration(ctx context.Context, iteratio
 	out := make(map[string]BoardTaskAttemptBrief)
 	for rows.Next() {
 		var b BoardTaskAttemptBrief
-		if err := rows.Scan(&b.TaskID, &b.AttemptNo, &b.AgentID, &b.TopicID, &b.State); err != nil {
+		if err := rows.Scan(&b.TaskID, &b.AttemptNo, &b.AgentID, &b.TopicID, &b.State,
+			&b.OutcomeReason, &b.TurnFailureReason, &b.ReceiptSummary, &b.ReceiptAt, &b.FinishedAt,
+			&b.AttemptStatus, &b.AttemptSummary, &b.ErrorMessage); err != nil {
 			return nil, fmt.Errorf("scan attempt brief: %w", err)
 		}
 		out[b.TaskID] = b
@@ -126,7 +150,7 @@ func (s *Store) ListLatestAttemptBriefsByIteration(ctx context.Context, iteratio
 // ListLatestVerificationBriefsByIteration returns the latest verification run and rejection count per task.
 func (s *Store) ListLatestVerificationBriefsByIteration(ctx context.Context, iterationID string) (map[string]BoardTaskVerificationBrief, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT v.task_id, v.outcome, v.outcome_reason, v.verdict_summary,
+		SELECT v.task_id, v.topic_id, v.agent_id, v.outcome, v.outcome_reason, v.verdict_summary,
 			(SELECT COUNT(*) FROM verification_runs r
 			 WHERE r.iteration_id = v.iteration_id AND r.task_id = v.task_id AND r.outcome IN ('rejected', 'failed')) AS rejected_cnt
 		FROM verification_runs v
@@ -147,7 +171,7 @@ func (s *Store) ListLatestVerificationBriefsByIteration(ctx context.Context, ite
 	for rows.Next() {
 		var b BoardTaskVerificationBrief
 		var outcome string
-		if err := rows.Scan(&b.TaskID, &outcome, &b.OutcomeReason, &b.VerdictSummary, &b.RejectedCount); err != nil {
+		if err := rows.Scan(&b.TaskID, &b.TopicID, &b.AgentID, &outcome, &b.OutcomeReason, &b.VerdictSummary, &b.RejectedCount); err != nil {
 			return nil, fmt.Errorf("scan verification brief: %w", err)
 		}
 		b.Outcome = VerificationOutcome(outcome)
@@ -159,7 +183,7 @@ func (s *Store) ListLatestVerificationBriefsByIteration(ctx context.Context, ite
 // ListLatestAcceptanceBriefsByIteration returns the latest acceptance record and rejection count per task.
 func (s *Store) ListLatestAcceptanceBriefsByIteration(ctx context.Context, iterationID string) (map[string]BoardTaskAcceptanceBrief, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT a.task_id, a.status, a.reason, a.triggers_json, a.changed_files_json, a.decision_source, a.verification_outcome,
+		SELECT a.task_id, a.status, a.reason, a.triggers_json, a.changed_files_json, a.decision_source, a.verification_outcome, a.landing_status,
 			(SELECT COUNT(*) FROM acceptance_records r
 			 WHERE r.iteration_id = a.iteration_id AND r.task_id = a.task_id AND r.status = 'rejected') AS rejected_cnt
 		FROM acceptance_records a
@@ -180,7 +204,7 @@ func (s *Store) ListLatestAcceptanceBriefsByIteration(ctx context.Context, itera
 	for rows.Next() {
 		var b BoardTaskAcceptanceBrief
 		var status, source, outcome string
-		if err := rows.Scan(&b.TaskID, &status, &b.Reason, &b.TriggersJSON, &b.ChangedFilesJSON, &source, &outcome, &b.RejectedCount); err != nil {
+		if err := rows.Scan(&b.TaskID, &status, &b.Reason, &b.TriggersJSON, &b.ChangedFilesJSON, &source, &outcome, &b.LandingStatus, &b.RejectedCount); err != nil {
 			return nil, fmt.Errorf("scan acceptance brief: %w", err)
 		}
 		b.Status = AcceptanceStatus(status)
@@ -226,10 +250,10 @@ func (s *Store) ListTaskAcceptanceOverridesByIteration(ctx context.Context, iter
 	return out, rows.Err()
 }
 
-// ListLatestGitChangedFilesByIteration returns the latest git changed_files_json per task in one query.
-func (s *Store) ListLatestGitChangedFilesByIteration(ctx context.Context, iterationID string) (map[string]string, error) {
+// ListLatestGitBriefsByIteration returns the latest git record of every task in one query.
+func (s *Store) ListLatestGitBriefsByIteration(ctx context.Context, iterationID string) (map[string]BoardTaskGitBrief, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT g.task_id, g.changed_files_json
+		SELECT g.task_id, g.changed_files_json, g.base_commit, g.head_commit
 		FROM task_git_records g
 		INNER JOIN (
 			SELECT task_id, MAX(attempt_no) AS max_no
@@ -240,23 +264,22 @@ func (s *Store) ListLatestGitChangedFilesByIteration(ctx context.Context, iterat
 		WHERE g.iteration_id = ?
 	`, iterationID, iterationID)
 	if err != nil {
-		return nil, fmt.Errorf("list latest git changed files: %w", err)
+		return nil, fmt.Errorf("list latest git briefs: %w", err)
 	}
 	defer rows.Close()
 
-	out := make(map[string]string)
+	out := make(map[string]BoardTaskGitBrief)
 	for rows.Next() {
-		var taskID, changedJSON string
-		if err := rows.Scan(&taskID, &changedJSON); err != nil {
-			return nil, fmt.Errorf("scan git changed files: %w", err)
+		var taskID string
+		var b BoardTaskGitBrief
+		if err := rows.Scan(&taskID, &b.ChangedFilesJSON, &b.BaseCommit, &b.HeadCommit); err != nil {
+			return nil, fmt.Errorf("scan git brief: %w", err)
 		}
-		out[taskID] = changedJSON
+		out[taskID] = b
 	}
 	return out, rows.Err()
 }
 
-// GetIterationMainTopicID returns the best known topicId associated with an iteration
-// (preferring active manager session topic, then dispatch config parent topic).
 func (s *Store) GetIterationMainTopicID(ctx context.Context, iterationID string) string {
 	var topicID string
 	err := s.db.QueryRowContext(ctx, `

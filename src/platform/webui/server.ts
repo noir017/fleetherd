@@ -55,7 +55,6 @@ import {
   gatewayPluginViewRoutes,
   handlePluginViewStreamUpgrade,
   PLUGIN_VIEW_STREAM_PATH_PREFIX,
-  servePluginViewDocument,
 } from './gateway-plugin-view-routes.js';
 import { gatewayPluginEntryRoutes } from './gateway-plugin-entry-routes.js';
 import { ICON_PNG, ICON_SVG, renderManifest } from './manifest.js';
@@ -492,17 +491,6 @@ const OPEN: Route[] = [
     only: (rest, ctx) => rest === ctx.assets.app || rest === ctx.assets.boot || rest === ctx.assets.style,
     run: ({ req, res, rest }, ctx) => asset(req, res, ctx, rest),
   },
-  // Isolated plugin view document: requires login AND the exact session that opened the instance,
-  // answering 404 identically when unauthenticated, wrong session, expired, closed, or unknown.
-  {
-    method: 'GET',
-    path: '/plugin-view/',
-    prefix: true,
-    run: async ({ req, res, url, rest }, ctx) => {
-      const key = await sessionIdentity(req, ctx);
-      servePluginViewDocument(res, ctx.room.gatewayPluginViews(), rest, key, url.searchParams.get('theme') ?? undefined);
-    },
-  },
 ];
 
 /** Everything else. */
@@ -639,14 +627,13 @@ const GUARDED: Route[] = [
   { method: 'GET', path: '/api/instructions/refs', run: instructionsRefs },
   { method: 'GET', path: '/api/instructions/read', run: instructionsRead },
   { method: 'POST', path: '/api/instructions/write', run: instructionsWrite },
-  // Gateway plugin status, logs, and settings (security invariant 12): mounted before
-  // `/api/plugins/` so external web UI plugin routes remain last in `GUARDED`.
+  // Gateway plugin status, logs, settings and views: mounted before `/api/plugins/` so external
+  // web UI plugin routes remain last in `GUARDED`.
   ...gatewayPluginRoutes({ send, readBody }),
-  ...gatewayPluginViewRoutes({ send, readBody }),
+  ...gatewayPluginViewRoutes({ send, readBody, sendAsset: sendPluginViewAsset }),
   ...gatewayPluginEntryRoutes({ send, readBody }),
   // Server-side plugin API routes: strictly namespaced under `/api/plugins/<id>/` behind
-  // GUARDED auth + same-origin checks, listed last so plugins can never shadow built-in routes
-  // (security invariant 12).
+  // GUARDED auth + same-origin checks, listed last so plugins can never shadow built-in routes.
   { method: 'GET', path: '/api/plugins/', prefix: true, run: pluginApi },
   { method: 'POST', path: '/api/plugins/', prefix: true, run: pluginApi },
 ];
@@ -1880,17 +1867,29 @@ async function asset(req: IncomingMessage, res: ServerResponse, ctx: Ctx, name: 
   if (path.dirname(file) !== dir) return send(req, res, 404, { error: 'no such asset' });
   const served = await servedAsset(ctx, file);
   if (!served) return send(req, res, 404, { error: 'no such asset' });
+  await sendHashedFile(req, res, served, name.endsWith('.css') ? 'css' : 'js', 'public');
+}
+
+/**
+ * A file whose name is its content hash, compressed as the client takes it and kept for good.
+ * `scope` is `private` for what sits behind the sign-in: a shared cache must not keep it.
+ */
+async function sendHashedFile(
+  req: IncomingMessage,
+  res: ServerResponse,
+  served: ServedAsset,
+  kind: 'js' | 'css',
+  scope: 'public' | 'private'
+): Promise<void> {
   const takesBr = accepts(req, 'br');
   if (takesBr) brotliAsset(served);
   const br = takesBr ? served.br : undefined;
   const gz = !br && served.raw.length >= MIN_COMPRESS_BYTES && acceptsGzip(req) ? await gzipAsset(served) : undefined;
   const out = br ?? gz ?? served.raw;
-  const type = name.endsWith('.css')
-    ? { 'Content-Type': 'text/css; charset=utf-8' }
-    : { 'Content-Type': 'text/javascript; charset=utf-8' };
+  const type = kind === 'css' ? { 'Content-Type': 'text/css; charset=utf-8' } : { 'Content-Type': 'text/javascript; charset=utf-8' };
   res.writeHead(200, {
     ...type,
-    'Cache-Control': 'public, max-age=31536000, immutable',
+    'Cache-Control': `${scope}, max-age=31536000, immutable`,
     'X-Content-Type-Options': 'nosniff',
     // On every answer, compressed or not: an immutable file in a shared cache is otherwise one
     // encoding for every client.
@@ -1899,6 +1898,28 @@ async function asset(req: IncomingMessage, res: ServerResponse, ctx: Ctx, name: 
     ...(br ? { 'Content-Encoding': 'br' } : gz ? { 'Content-Encoding': 'gzip' } : {}),
   });
   res.end(out);
+}
+
+/** Compressed forms of gateway plugin view files, by plugin and content hash; the oldest go past the cap. */
+const pluginViewAssets = new Map<string, ServedAsset>();
+const MAX_PLUGIN_VIEW_ASSETS = 64;
+
+function sendPluginViewAsset(
+  req: IncomingMessage,
+  res: ServerResponse,
+  key: string,
+  file: { readonly type: 'js' | 'css'; readonly body: Buffer }
+): Promise<void> {
+  let served = pluginViewAssets.get(key);
+  if (!served) {
+    served = { raw: file.body };
+    pluginViewAssets.set(key, served);
+    if (pluginViewAssets.size > MAX_PLUGIN_VIEW_ASSETS) {
+      const oldest = pluginViewAssets.keys().next().value;
+      if (oldest !== undefined) pluginViewAssets.delete(oldest);
+    }
+  }
+  return sendHashedFile(req, res, served, file.type, 'private');
 }
 
 /** A built file as served, read once; a file that cannot be read is not kept, so a 404 stays a 404. */

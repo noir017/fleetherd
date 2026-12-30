@@ -18,7 +18,7 @@ async function portFree(host: string, port: number): Promise<boolean> {
   });
 }
 
-/** Validate configured Web UI plugins against forbidden roots and format the doctor summary line (security invariant 12). */
+/** Validate configured Web UI plugins against forbidden roots and format the doctor summary line. */
 export function inspectWebuiPlugins(
   id: string,
   plugins: readonly { path: string; config?: unknown }[],

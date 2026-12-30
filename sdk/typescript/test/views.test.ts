@@ -45,6 +45,18 @@ test('parseViewAssetRequest rejects path traversal and bad parts', () => {
     () => parseViewAssetRequest({ view: 'demo', part: 'html', offset: -1 }),
     (err: unknown) => err instanceof ProtocolError && err.code === ERROR_CODES.INVALID_PARAMS,
   );
+  for (const name of ['../index.js', 'sub/chunk.js', 'chunk.html', '', '.hidden.js', undefined]) {
+    assert.throws(
+      () => parseViewAssetRequest({ view: 'demo', part: 'file', offset: 0, name }),
+      (err: unknown) => err instanceof ProtocolError && err.code === ERROR_CODES.INVALID_PARAMS,
+    );
+  }
+  assert.deepEqual(parseViewAssetRequest({ view: 'demo', part: 'file', offset: 0, name: 'chunk-AB12.js' }), {
+    view: 'demo',
+    part: 'file',
+    offset: 0,
+    name: 'chunk-AB12.js',
+  });
 });
 
 test('serveViewsDir fixture directory structure', async () => {

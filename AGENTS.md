@@ -215,21 +215,6 @@ files named here (under `src/`, except `remote/*.go`).
     there (`COORDINATION_WRITE_ACTIONS`). Do not give an untrusted caller a tool that writes, sends
     into a running turn, or starts anything without the card; do not let the entrance share a
     credential or a port with the web UI.
-12. **Web UI & gateway plugins** (`platform/webui/plugins/`, `daemon/plugins/`) are unsandboxed and
-    off by default; `doctor` warns on each, and only `config.yaml` can install/enable one (no route,
-    reverse command, MCP tool, skill, or UI control). Directories inside `files.roots` or any
-    agent's `cwd`/home are refused (symlinks included), re-checked on every `/reload` and restart
-    (stopping newly enclosed plugins). Web UI plugins prefix topic sends with `[plugin:<id>]`, serve
-    manifest-listed files behind login/same-origin checks, and match `/api/plugins/` last. Gateway
-    plugins run as separate OS-account child processes with an allowlisted minimal env (no proxy
-    vars, `NODE_OPTIONS`, `${VAR}` secrets, or session tokens); identity comes only from the
-    connection (gateway mints `context`, ignores self-reported `pluginId`, rewrites provider
-    transport error codes); `capabilities.available` and inter-plugin calls/subscriptions follow
-    manifest `uses` while providers enforce per-resource auth (gateway stores no grants); data lives
-    in `<configDir>/plugin-data/<id>/{kv,files,log,operations}/` (`0700`/`0600`, no symlinks) and
-    settings in `<configDir>/plugin-settings.json` (`0600`), storing secrets only as `{"$env":...}`
-    refs (no plaintext write/echo, resolved values redacted); Web UI exposes only 4 read/settings
-    routes under `/api/gateway-plugins*` before `/api/plugins/`.
 
 A change that touches one of these needs a test that fails when the rule is broken.
 

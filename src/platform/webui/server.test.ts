@@ -588,7 +588,7 @@ describe('webui server: the code view’s bundle', () => {
     expect(csp).not.toContain('script-src http');
   });
 
-  it('writes a JavaScript content type in two places only: the assets and the service worker', async () => {
+  it('writes a JavaScript content type in two places only: hashed built or plugin view files, and the service worker', async () => {
     // What this pins is what THIS FILE writes, and no more: a route of its own that handed a file
     // back with its own type would be the failure. It cannot speak for `/term/`, which copies the
     // upstream's headers verbatim — the test above shows a fake ttyd answering text/javascript
@@ -599,7 +599,8 @@ describe('webui server: the code view’s bundle', () => {
     /** The name of the handler each occurrence sits in. */
     const enclosing = (index: number): string | undefined =>
       [...source.slice(0, index).matchAll(/(?:async )?function (\w+)/g)].at(-1)?.[1];
-    expect(at.map((m) => enclosing(m.index ?? 0))).toEqual(['sendServiceWorker', 'asset']);
+    // `sendHashedFile` serves `/assets/` and gateway plugin view code, which config.yaml enabled; never an agent's file.
+    expect(at.map((m) => enclosing(m.index ?? 0))).toEqual(['sendServiceWorker', 'sendHashedFile']);
     // And the behavioural half: a file the agent sent is JavaScript by NAME and octet-stream by
     // type, so the CSP's 'self' never lets one run as the second.
     const { base, room } = await boot();

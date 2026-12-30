@@ -1,4 +1,4 @@
-import { connect, requireUI } from 'fleetherd-webview-sdk';
+import { defineView, requireUI } from 'fleetherd-webview-sdk';
 import type { FleetherdUI } from 'fleetherd-webview-sdk';
 import { translate } from './core/i18n.js';
 import { createPushHub } from './core/push.js';
@@ -12,7 +12,12 @@ import type {
   Route,
 } from './core/types.js';
 
-function initialRouteFromParams(params: Readonly<Record<string, unknown>> | undefined): Route {
+/** The page view in the editor area; the side bar's list is `SIDE_VIEW`. Both run this bundle. */
+export const PAGE_VIEW = 'iterations';
+export const SIDE_VIEW = 'iterations-side';
+const SIDE_PAGE = 'side-list';
+
+export function routeFromParams(params: Readonly<Record<string, unknown>> | undefined): Route {
   if (params && typeof params.iterationId === 'string' && params.iterationId.trim() !== '') {
     return {
       page: 'detail',
@@ -26,6 +31,22 @@ function initialRouteFromParams(params: Readonly<Record<string, unknown>> | unde
   return { page: 'list' };
 }
 
+/** The params and panel key a route opens the page view with: one tab per iteration, one per other page. */
+export function pageViewTarget(route: Route): { readonly key: string; readonly params: Record<string, unknown> } {
+  if (route.iterationId) {
+    return {
+      key: `detail:${route.iterationId}`,
+      params: { iterationId: route.iterationId, ...(route.tab ? { tab: route.tab } : {}) },
+    };
+  }
+  return { key: `page:${route.page}`, params: { page: route.page, ...(route.params ?? {}) } };
+}
+
+function initialRoute(sdk: IterationSDK): Route {
+  if (sdk.context.view === SIDE_VIEW) return { page: getPage(SIDE_PAGE) ? SIDE_PAGE : 'list' };
+  return routeFromParams(sdk.context.params);
+}
+
 export interface ShellMountOptions {
   readonly sdk: IterationSDK;
   readonly ui: FleetherdUI;
@@ -33,13 +54,16 @@ export interface ShellMountOptions {
   readonly globalNoticeSlot: HTMLElement;
 }
 
-export async function mountShell(opts: ShellMountOptions): Promise<void> {
+/** Draw the current route into `pageHost`; returns what ends it. */
+export async function mountShell(opts: ShellMountOptions): Promise<() => void> {
   const { sdk, ui, pageHost, globalNoticeSlot } = opts;
+  const inSide = sdk.context.view === SIDE_VIEW;
   let locale = sdk.locale;
-  let route: Route = initialRouteFromParams(sdk.context.params);
+  let route: Route = initialRoute(sdk);
   let activePageId: string | null = null;
   let activeHandle: PageHandle | null = null;
   let syncErrorVisible = false;
+  let ended = false;
 
   const t = (key: string, vars?: Record<string, string | number>): string => translate(locale, key, vars);
 
@@ -77,6 +101,14 @@ export async function mountShell(opts: ShellMountOptions): Promise<void> {
       route = nextRoute;
       void renderRoute();
     },
+    ...(inSide
+      ? {
+          openPage(target: Route) {
+            const { key, params } = pageViewTarget(target);
+            sdk.openView(PAGE_VIEW, { key, params });
+          },
+        }
+      : {}),
     onPush(handler) {
       return pushHub.subscribe(handler);
     },
@@ -86,6 +118,7 @@ export async function mountShell(opts: ShellMountOptions): Promise<void> {
   });
 
   const renderRoute = async (): Promise<void> => {
+    if (ended) return;
     const target = getPage(route.page) ?? listPages()[0];
     if (!target) return;
     const ctx = makeCtx();
@@ -97,7 +130,12 @@ export async function mountShell(opts: ShellMountOptions): Promise<void> {
     activeHandle = null;
     activePageId = target.id;
     const localeAtMount = locale;
-    activeHandle = await target.mount(ctx);
+    const handle = await target.mount(ctx);
+    if (ended) {
+      handle.dispose();
+      return;
+    }
+    activeHandle = handle;
     if (locale !== localeAtMount) {
       activeHandle.onLocaleChange?.(locale);
     }
@@ -107,7 +145,7 @@ export async function mountShell(opts: ShellMountOptions): Promise<void> {
     void sdk.call('ui.sync', { locale: nextLocale }).catch(() => {});
   };
 
-  sdk.onLocaleChange((nextLocale) => {
+  const offLocale = sdk.onLocaleChange((nextLocale) => {
     locale = nextLocale;
     syncLocaleToBackend(nextLocale);
     if (syncErrorVisible) {
@@ -116,27 +154,31 @@ export async function mountShell(opts: ShellMountOptions): Promise<void> {
     activeHandle?.onLocaleChange?.(nextLocale);
   });
 
-  sdk.onClose(() => {
-    activeHandle?.dispose();
-    pushHub.dispose();
+  // The page view was brought forward for another route (the side bar's list opened it again).
+  const offParams = sdk.onParamsChange((params) => {
+    route = routeFromParams(params);
+    void renderRoute();
   });
 
   syncLocaleToBackend(locale);
   await renderRoute();
+
+  return () => {
+    ended = true;
+    offLocale();
+    offParams();
+    activeHandle?.dispose();
+    activeHandle = null;
+    pushHub.dispose();
+  };
 }
 
-async function bootstrap(): Promise<void> {
+export default defineView<IterationViewMethods, IterationViewEvents>((sdk, root) => {
   const ui = requireUI();
-  const sdk: IterationSDK = await connect<IterationViewMethods, IterationViewEvents>();
-
-  const pageHost = document.getElementById('page-host');
-  const globalNoticeSlot = document.getElementById('global-notice-slot');
+  const pageHost = root.querySelector<HTMLElement>('.iter-page-host');
+  const globalNoticeSlot = root.querySelector<HTMLElement>('.iter-global-notice');
   if (!pageHost || !globalNoticeSlot) {
     throw new Error('iteration web: missing mount containers');
   }
-  await mountShell({ sdk, ui, pageHost, globalNoticeSlot });
-}
-
-if (typeof document !== 'undefined' && document.getElementById('page-host')) {
-  void bootstrap();
-}
+  return mountShell({ sdk, ui, pageHost, globalNoticeSlot });
+});
