@@ -10,6 +10,7 @@ import (
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/dag"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/recovery"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 )
 
@@ -132,6 +133,37 @@ func TestTurnedDownThenItIsReworkedLikeAnyOther(t *testing.T) {
 	n.settle("T2")
 	if t2 := n.want("T2", domain.TaskRunning); t2.CurrentAttempt != 2 {
 		t.Fatalf("want a rework, got attempt %d", t2.CurrentAttempt)
+	}
+}
+
+// T2 may have had an effect outside, a mail that was sent: nothing is begun with it, and the person is asked.
+func TestWhatMayHaveHadAnEffectOutsideIsLeftToThePerson(t *testing.T) {
+	ctx := context.Background()
+	n := chain(t)
+	if _, err := n.st.UpsertTaskRecovery(ctx, store.TaskRecoveryRecord{IterationID: "it", TaskID: "T2", ExternalEffectRisk: int(recovery.EffectExternalIrreversible)}); err != nil {
+		t.Fatal(err)
+	}
+	n.done("T1", "one, differently")
+	n.settle("T2")
+	n.settle("T2")
+	if t2 := n.want("T2", domain.TaskBlocked); t2.WaitReason != "unknown_external_outcome_needs_human" || len(runsOf(n, "T2")) != 1 {
+		t.Fatalf("it waits for %q, %d reviews", t2.WaitReason, len(runsOf(n, "T2")))
+	}
+	rows, err := n.st.ListPendingDecisions(ctx, "it")
+	if err != nil || len(rows) != 1 || rows[0].TaskID != "T2" {
+		t.Fatalf("the person is asked %+v, %v", rows, err)
+	}
+}
+
+// What T2 stood on was skipped instead of being done over: that is no result, and T2 waits.
+func TestASkippedPrerequisiteDoesNotEndARecheck(t *testing.T) {
+	n := chain(t)
+	t1 := n.want("T1", domain.TaskRunning)
+	if _, err := n.st.UpdateTaskStatus(context.Background(), "it", "T1", t1.Version, domain.TaskSkipped, "", "", "human"); err != nil {
+		t.Fatal(err)
+	}
+	if n.settle("T2") || !n.want("T2", domain.TaskAccepted).NeedsRecheck || n.ready("T3") {
+		t.Fatal("a skipped task counts as done")
 	}
 }
 
