@@ -6,6 +6,7 @@ import type { ConversationAddress } from '../../core/conversation.js';
 import type { ButtonSpec, PlatformAdapter } from '../../platform/adapter.js';
 import type { ButtonInteraction, ConversationId, InboundMessage, MessageRef } from '../../types.js';
 import { ConversationStore } from '../conversation-store.js';
+import { HistoryStore, READ_CHAR_BUDGET, type HistoryTurnReply } from '../../history/store.js';
 import { createPluginCapabilityRegistry } from './capabilities.js';
 import { PluginEventBus } from './events.js';
 import { PluginOperationLedger } from './operations.js';
@@ -87,6 +88,7 @@ function makeHarness(opts: {
   confirmTimeoutMs?: number;
   readyPlugins?: Set<string>;
   onGrantRevoked?: (listener: (grantId: string) => void) => () => void;
+  readTurnFromHistory?: (key: ConversationId, turnSeq?: number) => HistoryTurnReply | undefined;
 }) {
   const clock = new FakeClock();
   const storeFile = path.join(opts.dir, 'conversations.json');
@@ -140,6 +142,7 @@ function makeHarness(opts: {
       closedKeys.push(key);
     },
     lastReplyFromHistory: (key) => historyReplies.get(key),
+    ...(opts.readTurnFromHistory ? { readTurnFromHistory: opts.readTurnFromHistory } : {}),
     backgroundTasks: () => background.tasks,
     ...(opts.authorizer ? { authorizer: opts.authorizer } : {}),
     ...(opts.onGrantRevoked ? { onGrantRevoked: opts.onGrantRevoked } : {}),
@@ -797,6 +800,174 @@ describe('PluginTopicManager (B02, B03, B16 gateway half)', () => {
       expect(gotTurn2.turn.usage).toEqual({ subagents: 0 });
       expect(gotTurn2.turn.usage?.tokens).toBeUndefined();
     } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('returns full reply from history when includeFullReply is set, survives restart, distinguishes empty/unavailable/truncated, and enforces ownership', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fleetherd-topics-full-reply-'));
+    const historyFile = path.join(dir, 'history.db');
+    const history = new HistoryStore(historyFile);
+    try {
+      const h1 = makeHarness({
+        dir,
+        authorizer: () => ({ decision: 'allow' }),
+        readTurnFromHistory: (key, seq) => history.turnReply(key, seq ?? 'last'),
+      });
+      const opened = (await h1.callAs('alpha', TOPICS_METHODS.open, {
+        operationId: 'op-full-open-1',
+        key: 'task-full-1',
+        agentId: 'worker-a',
+        prompt: 'Implement feature and report.',
+      })) as { topic: { topicId: string }; turn: { turnId: string } };
+      const topicId = opened.topic.topicId;
+      const turn1Id = opened.turn.turnId;
+
+      // Record a 10,000-char reply ending in a code block in history.db, while TurnEnd keeps only 4,000 chars.
+      const tailBlock = '\n```json\n{"delivered":true,"commit":"9f8e7d6"}\n```';
+      const fullReply10k = `${'a'.repeat(10_000)}${tailBlock}`;
+      const sid = history.session({ key: topicId, platform: 'web', agent: 'worker-a', at: h1.clock.now() })!;
+      const hTurn1 = history.startTurn(sid, { agent: 'worker-a', generation: 0, trigger: 'person', at: h1.clock.now() })!;
+      history.message(sid, { ts: h1.clock.now() + 1, role: 'agent', kind: 'normal', text: fullReply10k, turn: hTurn1 });
+      history.endTurn(hTurn1, { outcome: 'done', at: h1.clock.now() + 2 });
+      const seq1 = history.turnSeq(hTurn1)!;
+      expect(seq1).toBe(1);
+
+      h1.manager.onTurnStarted(topicId);
+      h1.manager.onTurnEnded(topicId, { kind: 'done', text: fullReply10k.slice(0, 4_000), turn: seq1 });
+
+      // Default call keeps existing bounded reply and omits fullReply fields.
+      const defaultRes = (await h1.callAs('alpha', TOPICS_METHODS.getTurn, {
+        topicId,
+        turnId: turn1Id,
+      })) as { turn: { reply?: string; turnSeq?: number }; fullReplyStatus?: string; fullReply?: string };
+      expect(defaultRes.turn.reply?.length).toBe(4_000);
+      expect(defaultRes.turn.reply?.endsWith(tailBlock)).toBe(false);
+      expect(defaultRes.fullReplyStatus).toBeUndefined();
+      expect(defaultRes.fullReply).toBeUndefined();
+
+      // With includeFullReply: true, returns the full 10k reply including the trailing code block.
+      const fullRes = (await h1.callAs('alpha', TOPICS_METHODS.getTurn, {
+        topicId,
+        turnId: turn1Id,
+        includeFullReply: true,
+      })) as { turn: { reply?: string; turnSeq?: number }; fullReplyStatus?: string; fullReply?: string };
+      expect(fullRes.fullReplyStatus).toBe('complete');
+      expect(fullRes.fullReply).toBe(fullReply10k);
+      expect(fullRes.turn.reply).toBe(fullReply10k);
+      expect(fullRes.fullReply?.endsWith(tailBlock)).toBe(true);
+
+      // Turn 2: empty reply (tool-only turn, no agent message row in history).
+      const sent2 = (await h1.callAs('alpha', TOPICS_METHODS.send, {
+        operationId: 'op-full-send-2',
+        topicId,
+        text: 'Run check silently',
+      })) as { turnId: string };
+      const hTurn2 = history.startTurn(sid, { agent: 'worker-a', generation: 0, trigger: 'person', at: h1.clock.now() + 10 })!;
+      history.message(sid, { ts: h1.clock.now() + 11, role: 'tool', kind: 'normal', text: 'Bash: git status', turn: hTurn2 });
+      history.endTurn(hTurn2, { outcome: 'done', at: h1.clock.now() + 12 });
+      const seq2 = history.turnSeq(hTurn2)!;
+      h1.manager.onTurnStarted(topicId);
+      h1.manager.onTurnEnded(topicId, { kind: 'done', text: '', turn: seq2 });
+
+      const emptyRes = (await h1.callAs('alpha', TOPICS_METHODS.getTurn, {
+        topicId,
+        turnId: sent2.turnId,
+        includeFullReply: true,
+      })) as { turn?: { reply?: string }; fullReplyStatus?: string; fullReply?: string };
+      expect(emptyRes.fullReplyStatus).toBe('empty');
+      expect(emptyRes.fullReply).toBe('');
+      expect(emptyRes.turn?.reply).toBe('');
+
+      // Turn 3: exceeds 200k cap -> truncated.
+      const sent3 = (await h1.callAs('alpha', TOPICS_METHODS.send, {
+        operationId: 'op-full-send-3',
+        topicId,
+        text: 'Dump huge report',
+      })) as { turnId: string };
+      const hugeReply = 'z'.repeat(READ_CHAR_BUDGET + 250);
+      const hTurn3 = history.startTurn(sid, { agent: 'worker-a', generation: 0, trigger: 'person', at: h1.clock.now() + 20 })!;
+      history.message(sid, { ts: h1.clock.now() + 21, role: 'agent', kind: 'normal', text: hugeReply, turn: hTurn3 });
+      history.endTurn(hTurn3, { outcome: 'done', at: h1.clock.now() + 22 });
+      const seq3 = history.turnSeq(hTurn3)!;
+      h1.manager.onTurnStarted(topicId);
+      h1.manager.onTurnEnded(topicId, { kind: 'done', text: hugeReply.slice(0, 4_000), turn: seq3 });
+
+      const truncRes = (await h1.callAs('alpha', TOPICS_METHODS.getTurn, {
+        topicId,
+        turnId: sent3.turnId,
+        includeFullReply: true,
+      })) as { turn?: { reply?: string }; fullReplyStatus?: string; fullReply?: string };
+      expect(truncRes.fullReplyStatus).toBe('truncated');
+      expect(truncRes.fullReply?.length).toBe(READ_CHAR_BUDGET);
+      expect(truncRes.turn?.reply?.length).toBe(READ_CHAR_BUDGET);
+
+      // Missing turn -> unavailable (distinct from empty).
+      const missingRes = (await h1.callAs('alpha', TOPICS_METHODS.getTurn, {
+        topicId,
+        turnSeq: 99,
+        includeFullReply: true,
+      })) as { turn?: unknown; fullReplyStatus?: string; fullReply?: string };
+      expect(missingRes.fullReplyStatus).toBe('unavailable');
+      expect(missingRes.fullReply).toBeUndefined();
+      expect(missingRes.turn).toBeUndefined();
+
+      // Simulate gateway restart: fresh ConversationStore + PluginTopicManager on same dir, keeping history.db.
+      const h2 = makeHarness({
+        dir,
+        authorizer: () => ({ decision: 'allow' }),
+        readTurnFromHistory: (key, seq) => history.turnReply(key, seq ?? 'last'),
+      });
+
+      // By turnSeq after restart -> full 10k reply recovered.
+      const afterBySeq = (await h2.callAs('alpha', TOPICS_METHODS.getTurn, {
+        topicId,
+        turnSeq: seq1,
+        includeFullReply: true,
+      })) as { turn?: { turnId: string; turnSeq?: number; reply?: string }; fullReplyStatus?: string; fullReply?: string };
+      expect(afterBySeq.fullReplyStatus).toBe('complete');
+      expect(afterBySeq.fullReply).toBe(fullReply10k);
+      expect(afterBySeq.turn?.turnId).toBe('history-1');
+      expect(afterBySeq.turn?.turnSeq).toBe(1);
+
+      // By history-<seq> turnId after restart -> full 10k reply recovered.
+      const afterByHistoryId = (await h2.callAs('alpha', TOPICS_METHODS.getTurn, {
+        topicId,
+        turnId: 'history-1',
+        includeFullReply: true,
+      })) as { turn?: { turnId: string; reply?: string }; fullReplyStatus?: string; fullReply?: string };
+      expect(afterByHistoryId.fullReplyStatus).toBe('complete');
+      expect(afterByHistoryId.fullReply).toBe(fullReply10k);
+
+      // Pre-restart turn-<uuid> after restart -> unavailable (no separate persistence).
+      const afterByOldUuid = (await h2.callAs('alpha', TOPICS_METHODS.getTurn, {
+        topicId,
+        turnId: turn1Id,
+        includeFullReply: true,
+      })) as { turn?: unknown; fullReplyStatus?: string; fullReply?: string };
+      expect(afterByOldUuid.fullReplyStatus).toBe('unavailable');
+      expect(afterByOldUuid.fullReply).toBeUndefined();
+      expect(afterByOldUuid.turn).toBeUndefined();
+
+      // Default call without includeFullReply after restart still bounds reply to 4,000 chars.
+      const afterDefault = (await h2.callAs('alpha', TOPICS_METHODS.getTurn, {
+        topicId,
+        turnSeq: seq1,
+      })) as { turn?: { reply?: string }; fullReplyStatus?: string; fullReply?: string };
+      expect(afterDefault.turn?.reply?.length).toBe(4_000);
+      expect(afterDefault.fullReplyStatus).toBeUndefined();
+      expect(afterDefault.fullReply).toBeUndefined();
+
+      // Ownership check still blocks foreign plugins.
+      await expect(
+        h2.callAs('beta', TOPICS_METHODS.getTurn, {
+          topicId,
+          turnSeq: seq1,
+          includeFullReply: true,
+        })
+      ).rejects.toMatchObject({ code: PROTOCOL_ERROR_CODES.PERMISSION_DENIED });
+    } finally {
+      history.close();
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });

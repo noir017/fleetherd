@@ -393,15 +393,7 @@ export class Daemon {
                     return false;
                   }
                 },
-                lastReplyFromHistory: (key) => {
-                  const kept = this.registry.replyOf(key);
-                  if (!kept) return undefined;
-                  return {
-                    text: kept.text,
-                    outcome: 'done',
-                    ...(kept.turn !== undefined ? { turnSeq: kept.turn } : {}),
-                  };
-                },
+                readTurnFromHistory: (key, turnSeq) => this.history?.turnReply(key, turnSeq ?? 'last'),
               }),
             createCards: ({ eventBus, isPluginEnabled, isPluginReady, pluginDisplayName }) =>
               new PluginCardManager({

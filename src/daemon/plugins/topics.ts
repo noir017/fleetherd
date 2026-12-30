@@ -33,6 +33,7 @@ import type {
   ManagedTopicRole,
   ManagedTopicVisibility,
 } from '../conversation-store.js';
+import type { HistoryTurnReply } from '../../history/store.js';
 import type { TurnEnd } from '../turn-runner.js';
 import {
   defineCapabilityMethod,
@@ -91,7 +92,9 @@ const MAX_PENDING_INBOUND_PER_TOPIC = 100;
 const MAX_TURNS_PER_TOPIC = 50;
 const PROMPT_PREVIEW_CHARS = 400;
 const PERMISSION_SUMMARY_MAX_CHARS = 120;
+const DEFAULT_HISTORY_REPLY_KEEP = 4_000;
 
+export type TopicFullReplyStatus = 'complete' | 'empty' | 'truncated' | 'unavailable';
 export type TopicPermissionOutcome = 'approved' | 'denied' | 'timeout' | 'cancelled' | 'unavailable';
 export type TopicPermissionScope = 'once' | 'always';
 
@@ -342,6 +345,11 @@ export interface PluginTopicManagerDeps {
   readonly lastReplyFromHistory?: (
     key: ConversationId
   ) => { text: string; outcome?: PluginTurnStatus; turnSeq?: number; at?: number } | undefined;
+  /** Read a turn's stored reply (up to 200k) from the conversation history database. */
+  readonly readTurnFromHistory?: (
+    key: ConversationId,
+    turnSeq?: number
+  ) => HistoryTurnReply | undefined;
   readonly authorizer?: WorkSessionAuthorizer;
   readonly onGrantRevoked?: (listener: (grantId: string) => void) => () => void;
   readonly clock?: PluginTopicClock;
@@ -450,6 +458,8 @@ const GetTurnParamsSchema = z
   .object({
     topicId: z.string().min(1).max(256),
     turnId: z.string().min(1).max(128).optional(),
+    turnSeq: z.number().int().min(1).optional(),
+    includeFullReply: z.boolean().optional(),
   })
   .strict();
 
@@ -621,6 +631,79 @@ function toPublicTurn(turn: PluginTurnRecord): Record<string, unknown> {
     ...(turn.turnSeq !== undefined ? { turnSeq: turn.turnSeq } : {}),
     ...(turn.usage !== undefined ? { usage: turn.usage } : {}),
     ...(turn.backgroundTasks !== undefined ? { backgroundTasks: turn.backgroundTasks } : {}),
+  };
+}
+
+function parseHistoryTurnId(turnId: string): number | undefined {
+  const match = /^history-([1-9]\d*)$/.exec(turnId);
+  if (!match) return undefined;
+  const seq = Number(match[1]);
+  return Number.isSafeInteger(seq) && seq >= 1 ? seq : undefined;
+}
+
+function historyOutcomeToStatus(outcome: string | undefined): PluginTurnStatus {
+  switch (outcome) {
+    case 'done':
+    case 'refused':
+      return 'done';
+    case 'stopped':
+      return 'stopped';
+    case 'failed':
+    case 'restart':
+      return 'failed';
+    default:
+      return 'running';
+  }
+}
+
+function turnRecordFromHistory(
+  topicId: ConversationId,
+  record: ConversationRecord,
+  row: HistoryTurnReply,
+  fullReply: boolean
+): PluginTurnRecord {
+  const status = historyOutcomeToStatus(row.outcome);
+  const reply =
+    !fullReply && row.text.length > DEFAULT_HISTORY_REPLY_KEEP
+      ? row.text.slice(0, DEFAULT_HISTORY_REPLY_KEEP)
+      : row.text;
+  return {
+    turnId: `history-${row.turnSeq}`,
+    topicId,
+    agentId: row.agent || record.agent,
+    source: 'plugin',
+    status,
+    startedAt: row.startedAt || record.lastAt || record.managed?.createdAt || 0,
+    ...(row.endedAt !== undefined ? { endedAt: row.endedAt } : {}),
+    ...(status === 'done' ? { reply } : {}),
+    ...(row.outcome === 'refused' && row.detail ? { refused: row.detail } : {}),
+    ...((row.outcome === 'failed' || row.outcome === 'restart') && row.detail
+      ? { error: row.detail }
+      : {}),
+    turnSeq: row.turnSeq,
+  };
+}
+
+function fullReplyEnvelope(
+  turn: PluginTurnRecord,
+  historyRow: HistoryTurnReply | undefined
+): Record<string, unknown> {
+  if (!historyRow || (historyRow.text.length === 0 && historyRow.outcome === undefined)) {
+    return {
+      turn: toPublicTurn(turn),
+      fullReplyStatus: 'unavailable' satisfies TopicFullReplyStatus,
+    };
+  }
+  const fullReplyStatus: TopicFullReplyStatus = historyRow.truncated
+    ? 'truncated'
+    : historyRow.text.length > 0
+      ? 'complete'
+      : 'empty';
+  const enriched: PluginTurnRecord = { ...turn, reply: historyRow.text };
+  return {
+    turn: toPublicTurn(enriched),
+    fullReplyStatus,
+    fullReply: historyRow.text,
   };
 }
 
@@ -1373,15 +1456,70 @@ export class PluginTopicManager {
   }
 
   getTurn(pluginId: string, params: z.infer<typeof GetTurnParamsSchema>): Record<string, unknown> {
-    this.requireOwned(pluginId, params.topicId);
-    const list = this.turnsByTopic.get(params.topicId) ?? [];
-    if (params.turnId) {
-      const match = list.find((t) => t.turnId === params.turnId);
-      if (!match) invalidParams(`turn "${params.turnId}" not found for topic`);
-      return { turn: toPublicTurn(match) };
+    const { record } = this.requireOwned(pluginId, params.topicId);
+    const full = params.includeFullReply === true;
+    const resolved = this.resolveTurn(params.topicId, record, params.turnId, params.turnSeq, full);
+    if (!resolved) {
+      if (full) return { fullReplyStatus: 'unavailable' satisfies TopicFullReplyStatus };
+      if (params.turnId !== undefined) invalidParams(`turn "${params.turnId}" not found for topic`);
+      if (params.turnSeq !== undefined) invalidParams(`turn seq ${params.turnSeq} not found for topic`);
+      return {};
     }
-    const latest = this.latestTurnFor(params.topicId);
-    return { ...(latest ? { turn: toPublicTurn(latest) } : {}) };
+    return full ? fullReplyEnvelope(resolved.turn, resolved.history) : { turn: toPublicTurn(resolved.turn) };
+  }
+
+  private resolveTurn(
+    topicId: ConversationId,
+    record: ConversationRecord,
+    turnId: string | undefined,
+    turnSeq: number | undefined,
+    full: boolean
+  ): { turn: PluginTurnRecord; history?: HistoryTurnReply } | undefined {
+    const historySeq = turnId !== undefined ? parseHistoryTurnId(turnId) : undefined;
+    if (historySeq !== undefined && turnSeq !== undefined && historySeq !== turnSeq) return undefined;
+    const list = this.turnsByTopic.get(topicId) ?? [];
+    if (turnId !== undefined) {
+      const match = list.find((t) => t.turnId === turnId);
+      if (match) {
+        if (turnSeq !== undefined && match.turnSeq !== undefined && match.turnSeq !== turnSeq) return undefined;
+        const seq = match.turnSeq ?? turnSeq;
+        const history = full && seq !== undefined ? this.deps.readTurnFromHistory?.(topicId, seq) : undefined;
+        return { turn: match, history };
+      }
+      const requestedSeq = turnSeq ?? historySeq;
+      if (requestedSeq === undefined) return undefined;
+      return this.resolveTurnBySeq(topicId, record, list, requestedSeq, full);
+    }
+    if (turnSeq !== undefined) return this.resolveTurnBySeq(topicId, record, list, turnSeq, full);
+    if (list.length > 0) {
+      const latest = list[list.length - 1]!;
+      const history =
+        full && latest.turnSeq !== undefined
+          ? this.deps.readTurnFromHistory?.(topicId, latest.turnSeq)
+          : undefined;
+      return { turn: latest, history };
+    }
+    const fromHistory = this.deps.readTurnFromHistory?.(topicId);
+    if (fromHistory) return { turn: turnRecordFromHistory(topicId, record, fromHistory, full), history: fromHistory };
+    const legacy = this.latestFromLegacyHistory(topicId, record);
+    return legacy ? { turn: legacy } : undefined;
+  }
+
+  private resolveTurnBySeq(
+    topicId: ConversationId,
+    record: ConversationRecord,
+    list: readonly PluginTurnRecord[],
+    turnSeq: number,
+    full: boolean
+  ): { turn: PluginTurnRecord; history?: HistoryTurnReply } | undefined {
+    const match = list.find((t) => t.turnSeq === turnSeq);
+    if (match) {
+      const history = full ? this.deps.readTurnFromHistory?.(topicId, turnSeq) : undefined;
+      return { turn: match, history };
+    }
+    const fromHistory = this.deps.readTurnFromHistory?.(topicId, turnSeq);
+    if (!fromHistory) return undefined;
+    return { turn: turnRecordFromHistory(topicId, record, fromHistory, full), history: fromHistory };
   }
 
   closeTopic(pluginId: string, topicId: ConversationId): Record<string, unknown> {
@@ -2141,9 +2279,19 @@ export class PluginTopicManager {
   private latestTurnFor(topicId: ConversationId): PluginTurnRecord | undefined {
     const list = this.turnsByTopic.get(topicId);
     if (list && list.length > 0) return list[list.length - 1];
-    const fromHistory = this.deps.lastReplyFromHistory?.(topicId);
     const record = this.deps.store.recordOf(topicId);
-    if (!fromHistory || !record) return undefined;
+    if (!record) return undefined;
+    const fromHistory = this.deps.readTurnFromHistory?.(topicId);
+    if (fromHistory) return turnRecordFromHistory(topicId, record, fromHistory, false);
+    return this.latestFromLegacyHistory(topicId, record);
+  }
+
+  private latestFromLegacyHistory(
+    topicId: ConversationId,
+    record: ConversationRecord
+  ): PluginTurnRecord | undefined {
+    const fromHistory = this.deps.lastReplyFromHistory?.(topicId);
+    if (!fromHistory) return undefined;
     return {
       turnId: `history-${fromHistory.turnSeq ?? 0}`,
       topicId,
