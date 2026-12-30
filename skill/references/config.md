@@ -442,10 +442,11 @@ voice:                     # absent = voice notes handled as plain file attachme
 workdir:
   sort: name               # name (default) | frecency (or top-level workdirSort: frecency)
 
-plugins:                   # optional local gateway plugins (default []; each entry defaults to enabled: false)
-  - path: /opt/fleetherd-plugins/demo
+plugins:                   # optional gateway plugins (default []; each entry defaults to enabled: false; set `id` OR `path`, not both)
+  - id: iteration          # bundled official plugin (linux-amd64 / linux-arm64)
     enabled: true          # strict boolean; only config.yaml may edit (refused in /setting); enabled entries run as managed child processes
-                           # runtime settings live in <configDir>/plugin-settings.json (0600); secret values use {"$env":"VAR"} from .env; fix and /reload to recover an auto-disabled plugin
+  - path: /opt/fleetherd-plugins/demo
+    enabled: false         # runtime settings live in <configDir>/plugin-settings.json (0600); secret values use {"$env":"VAR"} from .env; fix and /reload to recover an auto-disabled plugin
 ```
 
 ## Not configurable (don't add these)
