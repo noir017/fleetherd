@@ -42,5 +42,7 @@ jobs:
         run: npm run test:sdk-go
       - name: Test gateway plugin TypeScript SDK and examples
         run: npm run test:sdk-ts
+      - name: Build web UI assets
+        run: npm run build:assets
       - name: Test gateway plugin integration
         run: npm run test:plugins

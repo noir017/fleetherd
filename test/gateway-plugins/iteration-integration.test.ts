@@ -634,6 +634,7 @@ describe('Iteration plugin end-to-end integration (T1)', () => {
         };
       };
       const db = new DatabaseSync(h.iterationDbPath);
+      db.exec('PRAGMA busy_timeout = 5000');
       try {
         db.prepare(
           `INSERT INTO iteration_roles (iteration_id, role, ordinal, agent_id, model, thinking) VALUES (?, 'worker', 1, 'worker-a', '', '')`
