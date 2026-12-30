@@ -6,7 +6,7 @@ import { HARNESS_PROFILES } from './harness/index.js';
 import type { AgentProvision, HostFiles } from './provision.js';
 import { selfInvocation } from './reverse-cli-shim.js';
 import { syncSkillCopy } from './skill-copy.js';
-import { allSkillDirs, clearWay, linkSkill, removeSkillLink, skillHomes } from './skill-link.js';
+import { allSkillDirs, linkSkill, removeSkillLink, skillHomes } from './skill-link.js';
 import { activeSkillFiles, archivedSkillNames, frontmatterFields, isResidentFor, SKILL_FILE, skillReaches, type SkillFileSet } from './skills-store.js';
 import { envOf } from '../legacy-name.js';
 
@@ -285,7 +285,6 @@ async function syncOneActiveSkill(
   const copy = `${owned}/${skill.name}`;
   try {
     if (cache.files.get(key) !== skill.version) {
-      await clearWay(host, copy, skill.files, limit);
       await Promise.all(
         [...skill.files].map(([rel, data]) =>
           limit(() => host.writeFile(`${copy}/${rel}`, data, rel.startsWith('scripts/') ? 0o555 : 0o444, { atomic: true }))
