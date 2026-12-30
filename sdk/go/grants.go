@@ -58,20 +58,21 @@ type ScopeGrant struct {
 }
 
 type RequestScopeGrantParams struct {
-	OperationID   string              `json:"operationId"`
-	ScopeID       string              `json:"scopeId"`
-	Title         string              `json:"title,omitempty"`
-	Summary       string              `json:"summary,omitempty"`
-	Host          string              `json:"host,omitempty"`
-	Roots         []string            `json:"roots,omitempty"`
-	Agents        []string            `json:"agents,omitempty"`
-	Purposes      []string            `json:"purposes,omitempty"`
-	Commands      *ScopeGrantCommands `json:"commands,omitempty"`
-	Git           *ScopeGrantGit      `json:"git,omitempty"`
-	ParentTopicID string              `json:"parentTopicId,omitempty"`
-	Platform      string              `json:"platform,omitempty"`
-	Channel       string              `json:"channel,omitempty"`
-	ApprovalToken string              `json:"approvalToken,omitempty"`
+	OperationID      string              `json:"operationId"`
+	ScopeID          string              `json:"scopeId"`
+	Title            string              `json:"title,omitempty"`
+	Summary          string              `json:"summary,omitempty"`
+	Host             string              `json:"host,omitempty"`
+	Roots            []string            `json:"roots,omitempty"`
+	Agents           []string            `json:"agents,omitempty"`
+	Purposes         []string            `json:"purposes,omitempty"`
+	Commands         *ScopeGrantCommands `json:"commands,omitempty"`
+	Git              *ScopeGrantGit      `json:"git,omitempty"`
+	ParentTopicID    string              `json:"parentTopicId,omitempty"`
+	Platform         string              `json:"platform,omitempty"`
+	Channel          string              `json:"channel,omitempty"`
+	ApprovalToken    string              `json:"approvalToken,omitempty"`
+	SessionCallToken string              `json:"sessionCallToken,omitempty"`
 }
 
 type RequestScopeGrantResult struct {
