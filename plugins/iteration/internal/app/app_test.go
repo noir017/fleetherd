@@ -287,3 +287,70 @@ func TestThePluginAsksForWhatItsManifestLists(t *testing.T) {
 		t.Fatalf("manifest %v, asked for %v", m.Capabilities.Optional, Capabilities)
 	}
 }
+
+// An agent reaches every operation a person has, through plugin-call and through the bound tools alike.
+func TestAnAgentDoesWhatThePageDoes(t *testing.T) {
+	a, st := newApp(t)
+	pageOnly := map[string]bool{"view": true, "decisions": true, "history": true, "diff": true, "settings.get": true}
+	reached := map[string]bool{}
+	for k, op := range sessionOps {
+		reached[op] = true
+		if strings.HasPrefix(k, "manage.") && sessionOps["tool."+strings.TrimPrefix(k, "manage.")] != op && op != "inspect" {
+			t.Errorf("%s has no bound tool", k)
+		}
+	}
+	for _, op := range pageOps {
+		if !reached[op] && !pageOnly[op] {
+			t.Errorf("the page does %s and an agent cannot", op)
+		}
+	}
+	if _, err := session(a, "web#main#other", "tool.reject", map[string]any{"iteration": "i1", "task": "t1", "outputRev": 1, "reason": "say more"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := session(a, "web#main#other", "manage.terminate", map[string]any{"iteration": "i1"}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if it, _ := st.Iteration(ctx, "i1"); it.State != store.StateTerminated {
+		t.Fatal(it.State)
+	}
+	if out, _ := st.Output(ctx, "i1", "t1", 1); out.Acceptance == nil || out.Acceptance.By.ID != "web#main#other" {
+		t.Fatalf("sent back by %+v", out.Acceptance)
+	}
+}
+
+func TestSettingsTakeTheFormsFieldsOnly(t *testing.T) {
+	a, _ := newApp(t)
+	_, err := session(a, executorTopic, "manage.settings", map[string]any{"iteration": "i1", "tasks": []any{map[string]any{"title": "x"}}})
+	var r *sdk.RPCError
+	var data struct{ Code string }
+	if !errors.As(err, &r) || json.Unmarshal(r.Data, &data) != nil || data.Code != "no_setting" {
+		t.Fatalf("a task list given as a setting: %v", err)
+	}
+	_, err = session(a, executorTopic, "tool.settings", map[string]any{"iteration": "i1", "workersJson": "[{"})
+	if !errors.As(err, &r) || json.Unmarshal(r.Data, &data) != nil || data.Code != "bad_json" {
+		t.Fatalf("workersJson that is not JSON: %v", err)
+	}
+}
+
+func TestAToolsJSONTextIsTheFormsList(t *testing.T) {
+	m, err := formFields(raw(map[string]any{"title": "t", "workersJson": `[{"agent":"a","model":"m"}]`, "managerJson": "null", "tasksJson": `[{"title":"one"}]`}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	in, err := decodeForm(m)
+	if err != nil || len(in.Workers) != 1 || in.Workers[0].Model != "m" || in.Manager != nil || in.Tasks[0].Title != "one" {
+		t.Fatalf("%+v %v", in, err)
+	}
+	cur := store.Config{Title: "old", Workspace: engine.WorkspaceWorktree, Host: "local", Root: "/r", TargetBranch: "main", ReworkLimit: 3,
+		Workers: []store.Candidate{{Agent: "a"}}, Manager: &store.Manager{Candidate: store.Candidate{Agent: "boss"}, Instructions: "look"},
+		Schedules: []store.Schedule{{Cron: "0 3 * * *", Text: "nightly"}}, Concurrency: 2}
+	in, err = decodeForm(mergeForm(cur, map[string]json.RawMessage{"concurrency": raw(4), "manager": raw(nil)}))
+	if err != nil || in.Concurrency != 4 || in.Manager != nil || in.Title != "old" || *in.ReworkLimit != 3 || in.Schedules[0].Text != "nightly" ||
+		in.Root != "/r" || in.Workers[0].Agent != "a" {
+		t.Fatalf("merged %+v %v", in, err)
+	}
+	if cur.Manager == nil || cur.Concurrency != 2 {
+		t.Fatal("the settings merged into were changed")
+	}
+}

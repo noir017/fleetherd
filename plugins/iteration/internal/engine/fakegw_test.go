@@ -51,6 +51,9 @@ type fakeGateway struct {
 	down     map[string]bool
 	gits     int
 	triggers map[string]sdk.UpsertTriggerParams
+	// asks are the grant requests made; strictGrants has a session refused under a grant that does not name its agent.
+	asks         []sdk.RequestScopeGrantParams
+	strictGrants bool
 }
 
 func (g *fakeGateway) UpsertTrigger(_ context.Context, p sdk.UpsertTriggerParams) (sdk.UpsertTriggerResult, error) {
@@ -94,7 +97,7 @@ type fakeTopic struct {
 	busy                       bool
 }
 
-type prompt struct{ topic, key, text string }
+type prompt struct{ topic, key, text, grant string }
 
 func newFakeGateway(t *testing.T, root string) *fakeGateway {
 	return &fakeGateway{t: t, root: root, ledger: map[string]any{}, topics: map[string]*fakeTopic{}, byKey: map[string]string{},
@@ -210,7 +213,8 @@ func slicesContains(list []string, s string) bool {
 func (g *fakeGateway) RequestScopeGrant(_ context.Context, p sdk.RequestScopeGrantParams) (sdk.RequestScopeGrantResult, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if p.ApprovalToken == "" {
+	g.asks = append(g.asks, p)
+	if p.ApprovalToken == "" && p.SessionCallToken == "" {
 		return sdk.RequestScopeGrantResult{}, sdk.NewRPCError(sdk.ErrCodePermissionDenied, "no approval", nil)
 	}
 	gr := sdk.ScopeGrant{GrantID: fmt.Sprintf("grant-%d", len(g.grants)+1), ScopeID: p.ScopeID, Host: "local", Roots: p.Roots, Agents: p.Agents,
@@ -225,8 +229,11 @@ func (g *fakeGateway) RequestScopeGrant(_ context.Context, p sdk.RequestScopeGra
 func (g *fakeGateway) GetScopeGrant(_ context.Context, p sdk.GetScopeGrantParams) (sdk.GetScopeGrantResult, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	for _, gr := range g.grants {
-		if gr.ScopeID == p.ScopeID || gr.GrantID == p.GrantID {
+	if gr, ok := g.grants[p.GrantID]; ok {
+		return sdk.GetScopeGrantResult{Grant: gr}, nil
+	}
+	for n := len(g.grants); n > 0 && p.GrantID == ""; n-- {
+		if gr := g.grants[fmt.Sprintf("grant-%d", n)]; gr.ScopeID == p.ScopeID {
 			return sdk.GetScopeGrantResult{Grant: gr}, nil
 		}
 	}
@@ -268,6 +275,10 @@ func (g *fakeGateway) SendTopicMessage(_ context.Context, p sdk.SendTopicMessage
 		g.mu.Unlock()
 		return sdk.SendTopicMessageResult{}, sdk.NewRPCError(sdk.ErrCodePermissionDenied, "not owner", nil)
 	}
+	if gr, ok := g.grants[p.GrantID]; g.strictGrants && (!ok || !slicesContains(gr.Agents, tp.agent)) {
+		g.mu.Unlock()
+		return sdk.SendTopicMessageResult{}, sdk.NewRPCError(sdk.ErrCodePermissionDenied, "grant "+p.GrantID+" does not name "+tp.agent, nil)
+	}
 	g.sends++
 	g.live++
 	g.maxLive = max(g.maxLive, g.live)
@@ -276,7 +287,7 @@ func (g *fakeGateway) SendTopicMessage(_ context.Context, p sdk.SendTopicMessage
 		Status: sdk.TopicTurnStatusRunning, StartedAt: time.Now().UnixMilli(), TurnSeq: seq}
 	tp.turns = append(tp.turns, turn)
 	tp.busy = true
-	g.prompts = append(g.prompts, prompt{topic: tp.id, key: tp.key, text: p.Text})
+	g.prompts = append(g.prompts, prompt{topic: tp.id, key: tp.key, text: p.Text, grant: p.GrantID})
 	if m := placeRe.FindStringSubmatch(p.Text); m != nil {
 		tp.place = m[1]
 	} else if tp.place == "" {
