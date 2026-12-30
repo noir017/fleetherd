@@ -311,7 +311,9 @@ func (e *Engine) failRun(ctx context.Context, runID string, cause error) error {
 
 func worktreeRel(iid, task string) string { return ".worktrees/iter-" + iid + "-" + task }
 
-func reviewRel(iid, task string, rev int) string { return fmt.Sprintf(".worktrees/iter-%s-%s-v%d", iid, task, rev) }
+func reviewRel(iid, task string, rev int) string {
+	return fmt.Sprintf(".worktrees/iter-%s-%s-v%d", iid, task, rev)
+}
 
 // notesRel is where the plugin writes what a session is to read but is too long for its message: beside the
 // worktrees, outside every one of them, so no task's output takes it in.

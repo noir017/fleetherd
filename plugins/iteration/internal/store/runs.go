@@ -160,7 +160,9 @@ func (s *Store) Outputs(ctx context.Context, iid string) ([]Output, error) {
 	return listOutputs(ctx, s.db, iid)
 }
 
-func (t *Tx) Outputs(ctx context.Context, iid string) ([]Output, error) { return listOutputs(ctx, t.tx, iid) }
+func (t *Tx) Outputs(ctx context.Context, iid string) ([]Output, error) {
+	return listOutputs(ctx, t.tx, iid)
+}
 
 func listOutputs(ctx context.Context, q queryer, iid string) ([]Output, error) {
 	rows, err := q.QueryContext(ctx, "SELECT "+outputCols+" FROM outputs WHERE iid = ? ORDER BY task, rev", iid)

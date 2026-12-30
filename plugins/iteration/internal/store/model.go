@@ -229,10 +229,10 @@ type GitFacts struct {
 // has to weigh before it is taken in; the plugin does not judge them.
 type Manifest struct {
 	// Inspected names who had this version read from the task's place as it stood, rather than from a turn's end.
-	Inspected *ActorRef `json:"inspected,omitempty"`
+	Inspected *ActorRef  `json:"inspected,omitempty"`
 	Reply     ReplyFacts `json:"reply"`
-	Git   *GitFacts  `json:"git,omitempty"`
-	Gaps  []string   `json:"gaps,omitempty"`
+	Git       *GitFacts  `json:"git,omitempty"`
+	Gaps      []string   `json:"gaps,omitempty"`
 }
 
 type Verdict struct {

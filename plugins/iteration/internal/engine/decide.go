@@ -106,7 +106,9 @@ func working(ctx context.Context, tx *store.Tx, it store.Iteration, task, role s
 	return false, nil
 }
 
-func taken(o store.Output) bool { return o.Acceptance != nil && o.Acceptance.Decision == store.Accepted }
+func taken(o store.Output) bool {
+	return o.Acceptance != nil && o.Acceptance.Decision == store.Accepted
+}
 
 // needsAnyway says a version is to be taken in against its review: it was sent back, or it had to be reviewed and
 // has not passed.

@@ -2,6 +2,8 @@ package engine
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -34,7 +36,9 @@ type fakeGateway struct {
 	tags     int
 	execs    []string
 	sink     func(eventID string, turn sdk.TopicTurnRecord)
-	agent    func(cwd, prompt string) (string, error)
+	writes   []string
+	agent    func(topic, cwd, prompt string) (string, error)
+	prompts  []prompt
 	crashOn  map[string]int
 	crashed  chan string
 	holdTurn chan struct{}
@@ -42,10 +46,13 @@ type fakeGateway struct {
 
 type fakeTopic struct {
 	id, key, agent, cwd string
+	tools               []string
 	turns               []*sdk.TopicTurnRecord
 	replies             map[int]string
 	busy                bool
 }
+
+type prompt struct{ topic, key, text string }
 
 func newFakeGateway(t *testing.T, root string) *fakeGateway {
 	return &fakeGateway{t: t, root: root, ledger: map[string]any{}, topics: map[string]*fakeTopic{}, byKey: map[string]string{},
@@ -182,7 +189,7 @@ func (g *fakeGateway) OpenWorkSession(_ context.Context, p sdk.OpenWorkSessionPa
 		res = sdk.OpenWorkSessionResult{Topic: g.summary(g.topics[id])}
 	} else {
 		g.opens++
-		tp := &fakeTopic{id: fmt.Sprintf("topic-%d", g.opens), key: p.Key, agent: p.AgentID, cwd: p.Cwd, replies: map[int]string{}}
+		tp := &fakeTopic{id: fmt.Sprintf("topic-%d", g.opens), key: p.Key, agent: p.AgentID, cwd: p.Cwd, tools: p.Tools, replies: map[int]string{}}
 		g.topics[tp.id], g.byKey[p.Key] = tp, tp.id
 		res = sdk.OpenWorkSessionResult{Topic: g.summary(tp), Created: true}
 	}
@@ -214,6 +221,7 @@ func (g *fakeGateway) SendTopicMessage(_ context.Context, p sdk.SendTopicMessage
 		Status: sdk.TopicTurnStatusRunning, StartedAt: time.Now().UnixMilli(), TurnSeq: seq}
 	tp.turns = append(tp.turns, turn)
 	tp.busy = true
+	g.prompts = append(g.prompts, prompt{topic: tp.id, key: tp.key, text: p.Text})
 	res := sdk.SendTopicMessageResult{TopicID: tp.id, TurnID: turn.TurnID, Status: "started"}
 	g.remember("send:"+p.OperationID, res)
 	crash := g.maybeCrash("send", g.sends)
@@ -223,7 +231,7 @@ func (g *fakeGateway) SendTopicMessage(_ context.Context, p sdk.SendTopicMessage
 		if hold != nil {
 			<-hold
 		}
-		reply, err := agent(tp.cwd, p.Text)
+		reply, err := agent(tp.id, tp.cwd, p.Text)
 		g.mu.Lock()
 		turn.Status, turn.EndedAt = sdk.TopicTurnStatusDone, time.Now().UnixMilli()
 		if err != nil {
@@ -295,8 +303,73 @@ func (g *fakeGateway) cwds() []string {
 	return out
 }
 
+func (g *fakeGateway) WorkspaceStat(_ context.Context, p sdk.WorkspaceStatParams, _ ...sdk.CallOptions) (sdk.WorkspaceStatResult, error) {
+	fi, err := os.Stat(g.abs(p.Path))
+	if errors.Is(err, os.ErrNotExist) {
+		return sdk.WorkspaceStatResult{}, nil
+	} else if err != nil {
+		return sdk.WorkspaceStatResult{}, err
+	}
+	dir, size := fi.IsDir(), fi.Size()
+	res := sdk.WorkspaceStatResult{Exists: true, Dir: &dir, Size: &size}
+	if p.IncludeSHA256 && !dir {
+		b, _ := os.ReadFile(g.abs(p.Path))
+		sum := sha256.Sum256(b)
+		res.SHA256 = hex.EncodeToString(sum[:])
+	}
+	return res, nil
+}
+
+func (g *fakeGateway) WorkspaceReadFile(_ context.Context, p sdk.WorkspaceReadFileParams, _ ...sdk.CallOptions) (sdk.WorkspaceReadFileResult, error) {
+	b, err := os.ReadFile(g.abs(p.Path))
+	if err != nil {
+		return sdk.WorkspaceReadFileResult{}, sdk.NewRPCError(sdk.ErrCodeInvalidParams, err.Error(), nil)
+	}
+	if p.MaxBytes > 0 && len(b) > p.MaxBytes {
+		b = b[:p.MaxBytes]
+	}
+	return sdk.WorkspaceReadFileResult{Content: string(b), Size: int64(len(b))}, nil
+}
+
+func (g *fakeGateway) WorkspaceWriteFile(_ context.Context, p sdk.WorkspaceWriteFileParams, _ ...sdk.CallOptions) (sdk.WorkspaceWriteFileResult, error) {
+	if strings.Contains(g.abs(p.Path), "/.git/") {
+		return sdk.WorkspaceWriteFileResult{}, sdk.NewRPCError(sdk.ErrCodePermissionDenied, "git dir", nil)
+	}
+	_, err := os.Stat(g.abs(p.Path))
+	if p.Expect.Missing && err == nil {
+		return sdk.WorkspaceWriteFileResult{}, sdk.NewRPCError(sdk.ErrCodeInvalidParams, "exists", nil)
+	}
+	g.mu.Lock()
+	g.writes = append(g.writes, p.Path)
+	g.mu.Unlock()
+	return sdk.WorkspaceWriteFileResult{Size: int64(len(p.Content))}, os.WriteFile(g.abs(p.Path), []byte(p.Content), 0o644)
+}
+
+func (g *fakeGateway) WorkspaceMkdirp(_ context.Context, p sdk.WorkspacePathParams, _ ...sdk.CallOptions) (sdk.WorkspaceMkdirpResult, error) {
+	return sdk.WorkspaceMkdirpResult{Created: true}, os.MkdirAll(g.abs(p.Path), 0o755)
+}
+
+func (g *fakeGateway) abs(p string) string {
+	if filepath.IsAbs(p) {
+		return p
+	}
+	return filepath.Join(g.root, p)
+}
+
+func (g *fakeGateway) sent() []prompt {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return append([]prompt(nil), g.prompts...)
+}
+
+func (g *fakeGateway) topic(id string) fakeTopic {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return *g.topics[id]
+}
+
 // committer is an executor with no tools: it writes one file in its working directory, commits it, and says so.
-func committer(cwd, prompt string) (string, error) {
+func committer(_, cwd, prompt string) (string, error) {
 	title := strings.SplitN(prompt, "\n", 2)[0]
 	name := strings.ReplaceAll(strings.ToLower(title), " ", "-") + ".txt"
 	if err := os.WriteFile(filepath.Join(cwd, name), []byte(title+"\n"), 0o644); err != nil {
