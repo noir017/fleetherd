@@ -5,6 +5,10 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+
+- **New iterations in the bundled `iteration` plugin now automatically target the selected worker agents' host instead of always submitting `local`.** When the gateway and development host are separate, the create page now resolves the project host from the selected worker agents' metadata, displays it on the form and in the pre-start authorization summary, keeps preview, start, and restored drafts in sync as candidates are added, switched, or removed, and blocks starting when selected roles span multiple hosts or lack host metadata.
+
 ## [4.3.0] - 2026-12-30
 
 ### Added

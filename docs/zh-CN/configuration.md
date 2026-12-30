@@ -102,7 +102,7 @@ plugins:
 
 - **插件参数存放位置**：声明了全局参数的网关插件，其运行参数独立保存在 `<配置目录>/plugin-settings.json`（`0600`），通过网页端「网关插件」管理页修改，不写回 `config.yaml`。秘密项只保存 `{ "$env": "VAR" }` 引用（实际值从 `<配置目录>/.env` 或守护进程环境读取，不落盘明文）。插件连续失败或遇到不可重试错误被自动停用后，排除原因并执行 `/reload`（或发 `SIGHUP`）即可清零计数并重新启动。
 - **新版迭代插件的参数与默认值**：`iteration` 插件不在 `plugin-settings.json` 中设全局参数，各迭代的配置与数据在网页端「迭代」页管理，保存在 `<配置目录>/plugin-data/iteration/files/store/iteration.db`（记忆在 `memory/memory.db`）。旧版内置 `iterate:` 照旧可用，旧数据不迁移。新建页与单迭代默认参数：
-  - 模板：默认 `checklist`（清单；另支持 `goal` 目标、`daemon` 常驻、`explore` 探索）；`host: local`，`workspaceMode: worktree`（Git 工作树；另支持 `shared` 共享目录、`isolated` 独立目录），`targetBranch: main`。
+  - 模板：默认 `checklist`（清单；另支持 `goal` 目标、`daemon` 常驻、`explore` 探索）；目标 `host` 根据所选干活智能体自动确定（`local` 或远端主机，在新建页与启动前授权摘要中明确显示，拒绝跨主机混用或缺少主机信息），`workspaceMode: worktree`（Git 工作树；另支持 `shared` 共享目录、`isolated` 独立目录），`targetBranch: main`。
   - 并发与验收：`maxConcurrency: 2`（新建表单默认值，底层下限 `1`），`verificationMode: all`（`all` | `on_demand` | `none`），`acceptanceMode: on_demand`（`auto` | `on_demand` | `all_confirm`），`planReviewMode: first_review`（`auto` | `first_review` | `every_change`）。
   - 返工与复盘：`maxReworks: 3`，`maxManagerInterventions: 1`；配置了主智能体时，自动复盘默认每完成 `10` 件任务、每 `6` 小时或 `1` 小时内异常达到 `3` 次触发（可调可关）。
   - 工作会话自动收起：默认开启，完成后延迟 `300` 秒（`5` 分钟，`0` 为立即收起）。

@@ -144,6 +144,45 @@
   min-height: 76px;
 }
 
+.iter-host-display {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 40px;
+  padding: 8px 10px;
+  border-radius: var(--fh-radius, 6px);
+  border: 1px solid var(--fh-line);
+  background: var(--fh-bg-elev, var(--fh-bg));
+  color: var(--fh-fg-hi);
+  font-size: var(--fh-fs-sm, 13px);
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.iter-host-display--warn {
+  border-color: var(--fh-danger, #d9534f);
+  background: color-mix(in srgb, var(--fh-danger, #d9534f) 6%, var(--fh-bg));
+}
+
+.iter-host-value {
+  font-family: var(--fh-font-mono, monospace);
+  font-size: var(--fh-fs-sm, 13px);
+  word-break: break-word;
+}
+
+.iter-host-value--muted {
+  font-family: inherit;
+  color: var(--fh-fg-dim);
+}
+
+.iter-role-host {
+  font-family: var(--fh-font-mono, monospace);
+  font-size: var(--fh-fs-xs, 11px);
+  color: var(--fh-fg-dim);
+  flex-shrink: 0;
+}
+
 .iter-parse-box {
   display: flex;
   flex-direction: column;
