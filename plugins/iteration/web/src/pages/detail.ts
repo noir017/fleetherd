@@ -1,374 +1,259 @@
-import type { UiActionBarController, UiTabsController } from 'fleetherd-webview-sdk';
-import { formatTokens, formatUsageBreakdown, statusDotTone, statusTagTone } from '../core/format.js';
+import type { UiMenuController, UiTabsController } from 'fleetherd-webview-sdk';
+import { createDetailStore } from '../core/detail-store.js';
 import { withLocale } from '../core/i18n.js';
 import { heldTag } from '../core/landing-hold.js';
-import { listDetailActions, listTabs, registerPage } from '../core/registry.js';
-import type { IterationStatus, IterationSummary, PageContext, PageHandle, TabContext, TabHandle } from '../core/types.js';
+import { cancelConfirmation, limitText, openEndDialog, openPauseDialog, resumeIteration } from '../core/lifecycle.js';
+import { listTabs, registerPage } from '../core/registry.js';
+import type { PageContext, PageHandle, TabContext, TabHandle } from '../core/types.js';
+import { iconNode, statusDot, statusKey } from '../core/view.js';
 
-function statusLabelKey(status: IterationStatus): string {
-  switch (status) {
-    case 'running':
-      return 'shell.statusRunning';
-    case 'paused_scheduling':
-      return 'shell.statusPausedScheduling';
-    case 'paused_immediate':
-      return 'shell.statusPausedImmediate';
-    case 'completed':
-      return 'shell.statusCompleted';
-    case 'terminated':
-      return 'shell.statusTerminated';
-    case 'draft':
-    default:
-      return 'shell.statusDraft';
-  }
+/** Tabs that were pages of their own: an old link still lands where that is now. */
+const MOVED: Readonly<Record<string, string>> = {
+  board: 'tasks',
+  outcomes: 'tasks',
+  dag: 'plan',
+  history: 'records',
+  usage: 'records',
+  memory: 'settings',
+  grants: 'settings',
+};
+
+export function tabOf(raw: string | undefined): string {
+  const tabs = listTabs();
+  const id = raw ? (MOVED[raw] ?? raw) : '';
+  return tabs.find((tb) => tb.id === id)?.id ?? tabs[0]?.id ?? '';
 }
 
 registerPage({
   id: 'detail',
   order: 20,
   mount(ctx: PageContext): PageHandle {
-    let currentCtx = ctx;
+    let cur = ctx;
     let iterationId = ctx.route.iterationId ?? '';
-    let header: IterationSummary | null = null;
-    let loading = true;
-    let loadError: string | null = null;
-    let disposed = false;
-
-    let actionBar: UiActionBarController | null = null;
-    let tabsCtrl: UiTabsController | null = null;
-    let activeTabId = ctx.route.tab ?? '';
-    let activeTabHandle: TabHandle | null = null;
+    let activeTab = tabOf(ctx.route.tab);
+    let tabParams = ctx.route.params;
+    let tabHandle: TabHandle | null = null;
+    let mountedTab = '';
+    let tabs: UiTabsController | null = null;
+    let menu: UiMenuController | null = null;
+    let store = createDetailStore(ctx.sdk, iterationId, (r, s) => cur.recordCursor(r, s));
 
     const root = document.createElement('div');
-    root.className = 'iter-page-host';
+    root.className = 'iter-page iter-detail';
+    const head = document.createElement('header');
+    head.className = 'iter-head';
+    const notices = document.createElement('div');
+    notices.className = 'iter-notices';
+    const bar = document.createElement('div');
+    bar.className = 'iter-tabbar';
+    const tabsSlot = document.createElement('div');
+    tabsSlot.className = 'iter-tabbar-tabs';
+    const toolbar = document.createElement('div');
+    toolbar.className = 'iter-tabbar-tools';
+    bar.append(tabsSlot, toolbar);
+    const body = document.createElement('div');
+    body.className = 'iter-tabbody';
+    root.append(head, notices, bar, body);
     ctx.container.replaceChildren(root);
 
-    const headerEl = document.createElement('header');
-    headerEl.className = 'iter-header';
+    const reload = (): void => void store.reload();
 
-    const headerLeft = document.createElement('div');
-    headerLeft.className = 'iter-header-left';
-    const navRow = document.createElement('div');
-    navRow.className = 'iter-title-row';
-    const titleRow = document.createElement('div');
-    titleRow.className = 'iter-title-row';
-    const subtitleEl = document.createElement('p');
-    subtitleEl.className = 'iter-subtitle';
-    headerLeft.append(navRow, titleRow, subtitleEl);
-
-    const headerActions = document.createElement('div');
-    headerActions.className = 'iter-header-actions';
-    headerEl.append(headerLeft, headerActions);
-
-    const noticeSlot = document.createElement('div');
-    const summarySlot = document.createElement('section');
-    summarySlot.className = 'iter-detail-summary';
-
-    const tabsCard = document.createElement('section');
-    tabsCard.className = 'fh-card iter-tabs-shell';
-    const tabsBarSlot = document.createElement('div');
-    const tabBodySlot = document.createElement('div');
-    tabBodySlot.className = 'iter-tab-body';
-    tabsCard.append(tabsBarSlot, tabBodySlot);
-
-    root.append(headerEl, noticeSlot, summarySlot, tabsCard);
-
-    const disposeActiveTab = (): void => {
-      activeTabHandle?.dispose();
-      activeTabHandle = null;
+    const openMenu = (anchor: HTMLElement): void => {
+      const { t } = cur;
+      const board = store.get().board;
+      if (!board) return;
+      menu ??= cur.ui.createMenu({ align: 'end' });
+      const header = board.iteration;
+      menu.open(anchor, [
+        ...(board.lifecycle.canTerminate
+          ? [{ id: 'end', label: t('it.end'), danger: true, onSelect: () => openEndDialog(cur, header, 'terminate', board.mainTopicId, reload) }]
+          : []),
+        { id: 'delete', label: t('it.delete'), danger: true, onSelect: () => openEndDialog(cur, header, 'delete', board.mainTopicId, reload) },
+        { kind: 'separator' as const },
+        { id: 'refresh', label: t('it.refresh'), onSelect: reload },
+        { id: 'copy', label: t('it.copyId', { id: header.id }), onSelect: () => void navigator.clipboard?.writeText(header.id) },
+      ]);
     };
 
-    const renderHeader = (): void => {
-      const { ui, t } = currentCtx;
+    const drawHead = (): void => {
+      const { ui, t } = cur;
+      const { board, error } = store.get();
+      const it = board?.iteration;
+      const life = board?.lifecycle;
+      const now = Date.now();
       ui.render(
-        ui.html`
-          <button
-            class="fh-btn fh-btn--ghost"
-            type="button"
-            @click=${() => currentCtx.navigate({ page: 'list' })}
-          >
-            ${t('shell.backToList')}
-          </button>
-        `,
-        navRow,
+        ui.html`<div class="iter-head-row">
+            ${it ? ui.renderStatusDot(statusDot(it.status)) : ui.nothing}
+            <h1 class="iter-title">${it?.title ?? iterationId}</h1>
+            ${it ? ui.renderTag({ label: t(statusKey(it.status)), tone: it.status === 'running' ? 'accent' : 'neutral' }) : ui.nothing}
+            ${it?.landingHold ? ui.renderTag({ label: heldTag(it.landingHold, t), tone: 'warn' }) : ui.nothing}
+            <span class="iter-grow"></span>
+            ${board?.mainTopicId
+              ? ui.html`<button type="button" class="fh-btn fh-btn--secondary" data-act="main-topic" @click=${() => cur.sdk.openTopic(board.mainTopicId!)}>
+                  ${iconNode(ui, 'chat')}${t('it.mainTopic')}</button>`
+              : ui.nothing}
+            ${it && life?.canResume
+              ? ui.html`<button type="button" class="fh-btn fh-btn--primary" data-act="resume" @click=${() => void resumeIteration(cur, it.id, reload)}>${t('it.resume')}</button>`
+              : it && (life?.canPauseScheduling || life?.canPauseImmediate)
+                ? ui.html`<button type="button" class="fh-btn fh-btn--secondary" data-act="pause" @click=${() => openPauseDialog(cur, it, reload)}>${t('it.pause')}</button>`
+                : ui.nothing}
+            ${board
+              ? ui.html`<button type="button" class="fh-btn fh-btn--ghost fh-btn--icon" aria-label=${t('it.more')} title=${t('it.more')}
+                  @click=${(e: MouseEvent) => openMenu(e.currentTarget as HTMLElement)}>${iconNode(ui, 'more')}</button>`
+              : ui.nothing}
+          </div>
+          ${it?.direction ? ui.html`<p class="iter-direction" title=${it.direction}>${it.direction}</p>` : ui.nothing}`,
+        head,
       );
-
-      if (header) {
-        const dot = statusDotTone(header.status);
-        ui.render(
-          ui.html`
-            ${ui.renderStatusDot({ status: dot.status, pulsing: dot.pulsing })}
-            <h1 class="iter-title">${header.title}</h1>
-            ${ui.renderTag({
-              label: t(statusLabelKey(header.status)),
-              tone: statusTagTone(header.status),
-            })}
-            ${header.landingHold ? ui.renderTag({ label: heldTag(header.landingHold, t), tone: 'warn' }) : ui.nothing}
-            <span class="iter-card-id">${header.id}</span>
-          `,
-          titleRow,
-        );
-        subtitleEl.textContent = header.direction;
-      } else {
-        ui.render(ui.html`<h1 class="iter-title">${iterationId || t('list.title')}</h1>`, titleRow);
-        subtitleEl.textContent = '';
-      }
-
-      actionBar?.dispose();
-      const extra = header
-        ? listDetailActions()
-            .map((def) => def.build(currentCtx, header!))
-            .filter((a): a is NonNullable<typeof a> => a !== null)
-        : [];
-      actionBar = ui.createActionBar({
-        items: [
-          ...extra,
-          {
-            id: 'refresh',
-            label: t('shell.refresh'),
-            icon: ui.icon('refresh'),
-            variant: 'ghost',
-            onClick: () => void fetchHeader(),
-          },
-        ],
-      });
-      headerActions.replaceChildren(actionBar.el);
-    };
-
-    const renderSummary = (): void => {
-      const { ui, t } = currentCtx;
-      if (!header) {
-        summarySlot.hidden = true;
-        return;
-      }
-      summarySlot.hidden = false;
-      const breakdown = formatUsageBreakdown(header.todayUsage, t);
       ui.render(
-        ui.html`
-          <article class="fh-card">
-            <div class="fh-card-body">
-              <span class="iter-metric-label">${t('detail.metricActive')}</span>
-              <div class="iter-metric-value">${header.activeCount}</div>
-              <div class="iter-metric-sub">${t('list.tasksProgress', { done: header.doneCount, total: header.totalCount })}</div>
-            </div>
-          </article>
-          <article class="fh-card">
-            <div class="fh-card-body">
-              <span class="iter-metric-label">${t('detail.metricWaitingHuman')}</span>
-              <div class=${header.waitingHumanCount > 0 ? 'iter-metric-value iter-metric-value--warn' : 'iter-metric-value'}>
-                ${header.waitingHumanCount}
-              </div>
-            </div>
-          </article>
-          <article class="fh-card">
-            <div class="fh-card-body">
-              <span class="iter-metric-label">${t('detail.metricTodayUsage')}</span>
-              <div class="iter-metric-value">${formatTokens(header.todayUsage.totalTokens)}</div>
-              ${breakdown ? ui.html`<div class="iter-metric-sub">${breakdown}</div>` : ui.nothing}
-            </div>
-          </article>
-          <article class="fh-card">
-            <div class="fh-card-body">
-              <span class="iter-metric-label">${t('detail.metricConcurrency')}</span>
-              <div class="iter-metric-value">${header.maxConcurrency}</div>
-            </div>
-          </article>
-        `,
-        summarySlot,
+        ui.html`${error && !board
+            ? ui.renderNotice({
+                tone: 'err',
+                message: t('it.loadError', { message: error }),
+                actions: ui.html`<button type="button" class="fh-btn fh-btn--secondary" @click=${reload}>${t('it.retryLoad')}</button>`,
+              })
+            : ui.nothing}
+          ${(board?.limits ?? []).map((n) => {
+            const said = limitText(n, now, t);
+            return said ? ui.renderNotice({ tone: said.tone, message: said.text }) : ui.nothing;
+          })}
+          ${(life?.pendingConfirmations ?? []).map((conf) =>
+            ui.renderNotice({
+              tone: 'info',
+              message: t(conf.action === 'delete' ? 'it.pendingDelete' : 'it.pendingEnd'),
+              actions: ui.html`${board?.mainTopicId
+                ? ui.html`<button type="button" class="fh-btn fh-btn--secondary" @click=${() => cur.sdk.openTopic(board.mainTopicId!)}>${t('it.openCard')}</button>`
+                : ui.nothing}
+                <button type="button" class="fh-btn fh-btn--ghost" @click=${() => void cancelConfirmation(cur, conf, reload)}>${t('it.cancelRequest')}</button>`,
+            }),
+          )}`,
+        notices,
       );
     };
 
-    const mountActiveTab = async (): Promise<void> => {
-      const { ui, t } = currentCtx;
-      if (!header) return;
-
-      const tabs = listTabs();
-      if (tabs.length === 0) {
-        tabsCtrl?.dispose();
-        tabsCtrl = null;
-        tabsBarSlot.replaceChildren();
-        disposeActiveTab();
-        const empty = ui.createEmptyState({
-          icon: ui.icon('workflow'),
-          title: t('detail.noTabsTitle'),
-          description: t('detail.noTabsDescription'),
-        });
-        tabBodySlot.replaceChildren(empty.el);
-        return;
-      }
-
-      const selected = tabs.find((tb) => tb.id === activeTabId) ?? tabs[0]!;
-      activeTabId = selected.id;
-
-      const tabItems = tabs.map((tb) => ({
+    const tabItems = () => {
+      const header = store.get().board?.iteration;
+      return listTabs().map((tb) => ({
         id: tb.id,
-        label: t(tb.labelKey),
-        icon: tb.icon ? ui.icon(tb.icon) : undefined,
-        badge: tb.badge ? tb.badge(header!) : undefined,
+        label: cur.t(tb.labelKey),
+        ...(tb.badge && header ? { badge: tb.badge(header) } : {}),
       }));
+    };
 
-      if (!tabsCtrl) {
-        tabsCtrl = ui.createTabs({
-          items: tabItems,
-          activeId: activeTabId,
-          ariaLabel: t('detail.tabsAriaLabel'),
-          onSelect(nextId) {
-            if (nextId === activeTabId) return;
-            activeTabId = nextId;
-            disposeActiveTab();
-            currentCtx.navigate({ page: 'detail', iterationId, tab: nextId });
-            void mountActiveTab();
-          },
+    const drawTabs = (): void => {
+      if (!tabs) {
+        tabs = cur.ui.createTabs({
+          items: tabItems(),
+          activeId: activeTab,
+          ariaLabel: cur.t('it.tabsAria'),
+          onSelect: (id) => switchTab(id),
         });
-        tabsBarSlot.replaceChildren(tabsCtrl.el);
+        tabsSlot.replaceChildren(tabs.el);
       } else {
-        tabsCtrl.update({ items: tabItems, activeId: activeTabId });
+        tabs.update({ items: tabItems(), activeId: activeTab });
       }
+    };
 
-      const tabCtx: TabContext = {
-        sdk: currentCtx.sdk,
-        ui: currentCtx.ui,
-        container: tabBodySlot,
-        route: currentCtx.route,
+    const tabCtx = (): TabContext | null => {
+      const board = store.get().board;
+      if (!board) return null;
+      return {
+        ...cur,
         get locale() {
-          return currentCtx.locale;
+          return cur.locale;
         },
-        t: currentCtx.t,
-        navigate: currentCtx.navigate,
-        onPush: currentCtx.onPush,
-        recordCursor: currentCtx.recordCursor,
+        container: body,
+        route: { page: 'detail', iterationId, tab: activeTab, ...(tabParams ? { params: tabParams } : {}) },
         iterationId,
-        header,
+        header: board.iteration,
+        store,
+        toolbar,
+        openTab: (id, params) => switchTab(id, params),
       };
-      if (activeTabHandle?.update) {
-        await activeTabHandle.update(tabCtx);
-      } else {
-        disposeActiveTab();
-        activeTabHandle = await selected.mount(tabCtx);
-      }
     };
 
-    const renderBodyState = (): void => {
-      const { ui, t } = currentCtx;
-      if (loadError) {
-        tabsCard.hidden = true;
-        summarySlot.hidden = true;
-        const empty = ui.createEmptyState({
-          icon: ui.icon('failed'),
-          title: t('detail.notFoundTitle'),
-          description: loadError,
-          action: {
-            label: t('shell.backToList'),
-            variant: 'secondary',
-            onClick: () => currentCtx.navigate({ page: 'list' }),
-          },
-        });
-        noticeSlot.replaceChildren(empty.el);
+    const mountTab = async (): Promise<void> => {
+      const tc = tabCtx();
+      if (!tc) return;
+      if (mountedTab === activeTab) {
+        await tabHandle?.update?.(tc);
         return;
       }
-      noticeSlot.replaceChildren();
-      if (loading && !header) {
-        tabsCard.hidden = false;
-        tabsBarSlot.replaceChildren();
-        const loadingEl = document.createElement('div');
-        loadingEl.className = 'iter-loading';
-        loadingEl.textContent = t('shell.loading');
-        tabBodySlot.replaceChildren(loadingEl);
-        return;
-      }
-      tabsCard.hidden = false;
-      renderSummary();
-      void mountActiveTab();
+      tabHandle?.dispose();
+      tabHandle = null;
+      toolbar.replaceChildren();
+      body.replaceChildren();
+      const id = activeTab;
+      mountedTab = id;
+      const def = listTabs().find((tb) => tb.id === id);
+      const handle = def ? await def.mount(tc) : null;
+      if (mountedTab !== id) handle?.dispose();
+      else tabHandle = handle;
     };
 
-    const fetchHeader = async (): Promise<void> => {
-      if (!iterationId) {
-        loading = false;
-        loadError = currentCtx.t('detail.notFoundDescription');
-        renderHeader();
-        renderBodyState();
+    function switchTab(id: string, params?: Readonly<Record<string, string>>): void {
+      const next = tabOf(id);
+      tabParams = params;
+      if (next === activeTab && !params) return;
+      activeTab = next;
+      if (params) mountedTab = '';
+      drawTabs();
+      cur.navigate({ page: 'detail', iterationId, tab: next, ...(params ? { params } : {}) });
+    }
+
+    const draw = (): void => {
+      drawHead();
+      const { board, loading } = store.get();
+      if (!board) {
+        if (loading) body.replaceChildren(Object.assign(document.createElement('div'), { className: 'iter-loading', textContent: cur.t('it.loading') }));
         return;
       }
-      try {
-        const res = await currentCtx.sdk.call('ui.iteration.header', { iterationId });
-        if (disposed) return;
-        header = res.iteration;
-        loadError = null;
-        loading = false;
-        currentCtx.recordCursor(res.revision, res.latestSeq);
-        renderHeader();
-        renderBodyState();
-      } catch (err) {
-        if (disposed) return;
-        header = null;
-        loading = false;
-        loadError = err instanceof Error ? err.message : currentCtx.t('detail.notFoundDescription');
-        renderHeader();
-        renderBodyState();
-      }
+      drawTabs();
+      if (mountedTab !== activeTab) void mountTab();
     };
 
-    const unsubPush = ctx.onPush(() => {
-      void fetchHeader();
-    });
+    let unsubStore = store.subscribe(draw);
+    const unsubPush = ctx.onPush(() => store.scheduleReload());
+    draw();
+    void store.reload();
 
-    renderHeader();
-    renderBodyState();
-    void fetchHeader();
+    const switchIteration = (id: string): void => {
+      unsubStore();
+      store.dispose();
+      tabHandle?.dispose();
+      tabHandle = null;
+      mountedTab = '';
+      iterationId = id;
+      store = createDetailStore(cur.sdk, id, (r, s) => cur.recordCursor(r, s));
+      unsubStore = store.subscribe(draw);
+      draw();
+      void store.reload();
+    };
 
     return {
-      update(nextCtx) {
-        currentCtx = nextCtx;
-        const nextId = nextCtx.route.iterationId ?? '';
-        const nextTab = nextCtx.route.tab ?? '';
+      update(next) {
+        cur = next;
+        const nextId = next.route.iterationId ?? '';
+        activeTab = tabOf(next.route.tab ?? activeTab);
+        tabParams = next.route.params ?? tabParams;
         if (nextId !== iterationId) {
-          iterationId = nextId;
-          header = null;
-          loading = true;
-          loadError = null;
-          activeTabId = nextTab;
-          disposeActiveTab();
-          renderHeader();
-          renderBodyState();
-          void fetchHeader();
+          switchIteration(nextId);
           return;
         }
-        if (nextTab && nextTab !== activeTabId) {
-          activeTabId = nextTab;
-          disposeActiveTab();
-          void mountActiveTab();
-        }
+        draw();
       },
       onLocaleChange(locale) {
-        currentCtx = withLocale(currentCtx, locale);
-        renderHeader();
-        if (loadError || (loading && !header)) {
-          renderBodyState();
-          return;
-        }
-        renderSummary();
-        if (header && tabsCtrl) {
-          const tabs = listTabs();
-          tabsCtrl.update({
-            items: tabs.map((tb) => ({
-              id: tb.id,
-              label: currentCtx.t(tb.labelKey),
-              icon: tb.icon ? currentCtx.ui.icon(tb.icon) : undefined,
-              badge: tb.badge ? tb.badge(header!) : undefined,
-            })),
-            activeId: activeTabId,
-          });
-        } else if (header) {
-          void mountActiveTab();
-        }
-        activeTabHandle?.onLocaleChange?.(locale);
+        cur = withLocale(cur, locale);
+        draw();
+        tabHandle?.onLocaleChange?.(locale);
       },
       dispose() {
-        disposed = true;
+        unsubStore();
         unsubPush();
-        disposeActiveTab();
-        tabsCtrl?.dispose();
-        actionBar?.dispose();
+        store.dispose();
+        tabHandle?.dispose();
+        tabs?.dispose();
+        menu?.dispose();
       },
     };
   },

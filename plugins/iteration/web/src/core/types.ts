@@ -1,3 +1,5 @@
+import type { BoardResponse } from './board-state.js';
+import type { PendingDecisionItem } from './d2c-state.js';
 import type { HeldWork } from './landing-hold.js';
 import type { FleetherdUI, UiActionItem, WebviewClient } from 'fleetherd-webview-sdk';
 
@@ -19,6 +21,13 @@ export interface IterationUsageSummary {
   readonly workerDailyLimit: number;
 }
 
+export interface CurrentTask {
+  readonly id: string;
+  readonly title: string;
+  readonly status: string;
+  readonly agentId?: string;
+}
+
 export interface IterationSummary {
   readonly id: string;
   readonly title: string;
@@ -36,6 +45,8 @@ export interface IterationSummary {
   /** Done, but on a branch of its own: the target branch does not have it yet. */
   readonly landingHold?: HeldWork;
   readonly todayUsage: IterationUsageSummary;
+  /** The first tasks being done or checked, with the agent at each. */
+  readonly current?: readonly CurrentTask[];
   readonly createdAt: number;
   readonly updatedAt: number;
 }
@@ -118,6 +129,8 @@ export interface PageContext {
   readonly locale: string;
   readonly t: (key: string, vars?: Record<string, string | number>) => string;
   navigate(route: Route): void;
+  /** Opens a route in the gateway's middle area when the page is hosted beside it (the side list). */
+  openPage?(route: Route): void;
   onPush(handler: (ev: PushEvent) => void): () => void;
   recordCursor(revision: number, latestSeq: number): void;
 }
@@ -137,6 +150,25 @@ export interface PageDef {
 export interface TabContext extends PageContext {
   readonly iterationId: string;
   readonly header: IterationSummary;
+  /** The detail page's board and to-dos, read once for the header and the task list. */
+  readonly store: DetailStore;
+  /** Switches the detail page to another of its tabs. */
+  openTab(tab: string, params?: Readonly<Record<string, string>>): void;
+  /** The end of the tab bar, for the tab's own search and buttons. */
+  readonly toolbar: HTMLElement;
+}
+
+export interface DetailStore {
+  get(): DetailData;
+  reload(): Promise<void>;
+  subscribe(listener: () => void): () => void;
+}
+
+export interface DetailData {
+  readonly board: BoardResponse | null;
+  readonly todos: readonly PendingDecisionItem[];
+  readonly loading: boolean;
+  readonly error: string | null;
 }
 
 export interface TabHandle {

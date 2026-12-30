@@ -1,4 +1,4 @@
-import '../i18n/d2c.js';
+import '../i18n/lazy/d2c.js';
 import { isZhLocale, translate } from './i18n.js';
 
 export type MemoryCategory =

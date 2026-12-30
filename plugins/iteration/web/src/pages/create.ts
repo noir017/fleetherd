@@ -646,20 +646,20 @@ registerPage({
       const availableOptions = meta.agents.filter((a) => !selected.some((s) => s.agentId === a.agentId));
 
       return html`
-        <div class="iter-role-box" data-role=${role}>
-          <div class="iter-role-head">
-            <span class="iter-role-name">${t(titleKey)}</span>
+        <div class="iter-box" data-role=${role}>
+          <div class="iter-row">
+            <span class="iter-strong">${t(titleKey)}</span>
             ${renderTag({
               label: required ? t('create.roleRequired') : t('create.roleOptional'),
               tone: required ? 'accent' : 'neutral',
             })}
           </div>
-          ${hintText ? html`<p class="iter-create-hint">${hintText}</p>` : ''}
+          ${hintText ? html`<p class="iter-dim">${hintText}</p>` : ''}
           ${meta.agents.length > 0
             ? html`
-                <div class="iter-role-picker">
+                <div class="iter-row">
                   <select
-                    class="iter-select"
+                    class="fh-select"
                     aria-label=${t(titleKey)}
                     .value=${''}
                     @change=${(e: Event) => {
@@ -692,9 +692,9 @@ registerPage({
                 </div>
               `
             : html`
-                <div class="iter-role-picker">
+                <div class="iter-row">
                   <input
-                    class="iter-input"
+                    class="fh-input"
                     type="text"
                     placeholder=${t('create.manualAgentPlaceholder')}
                     .value=${manualAgentInput[role]}
@@ -730,25 +730,25 @@ registerPage({
                 </div>
               `}
           ${selected.length === 0
-            ? html`<p class="iter-create-hint">${t('create.noRoleCandidates')}</p>`
+            ? html`<p class="iter-dim">${t('create.noRoleCandidates')}</p>`
             : html`
-                <ol class="iter-role-list">
+                <ol class="iter-stack">
                   ${selected.map(
                     (cand, idx) => {
                       const candHost = resolveAgentHost(cand.agentId, meta.agents);
                       return html`
-                      <li class="iter-role-item">
-                        <span class="iter-role-item-main">
-                          <span class="iter-role-rank">#${idx + 1}</span>
-                          <span class="iter-role-agent" title=${cand.agentId}>${cand.agentId}</span>
+                      <li class="iter-line">
+                        <span class="iter-row">
+                          <span class="iter-dim">#${idx + 1}</span>
+                          <span class="" title=${cand.agentId}>${cand.agentId}</span>
                           ${candHost
-                            ? html`<span class="iter-role-host">${candHost === 'local' ? t('create.hostLocalBadge') : candHost}</span>`
+                            ? html`<span class="iter-dim">${candHost === 'local' ? t('create.hostLocalBadge') : candHost}</span>`
                             : ''}
                         </span>
-                        <span class="iter-role-actions">
+                        <span class="iter-acts iter-role-actions">
                           <button
                             type="button"
-                            class="iter-mini-btn"
+                            class="fh-btn fh-btn--ghost iter-small"
                             aria-label=${t('create.moveUp')}
                             title=${t('create.moveUp')}
                             ?disabled=${idx === 0}
@@ -762,7 +762,7 @@ registerPage({
                           </button>
                           <button
                             type="button"
-                            class="iter-mini-btn"
+                            class="fh-btn fh-btn--ghost iter-small"
                             aria-label=${t('create.moveDown')}
                             title=${t('create.moveDown')}
                             ?disabled=${idx === selected.length - 1}
@@ -776,7 +776,7 @@ registerPage({
                           </button>
                           <button
                             type="button"
-                            class="iter-mini-btn"
+                            class="fh-btn fh-btn--ghost iter-small"
                             aria-label=${t('create.remove')}
                             title=${t('create.remove')}
                             @click=${() => {
@@ -825,22 +825,21 @@ registerPage({
 
       render(
         html`
-          <div class="iter-create">
-            <header class="iter-header">
-              <div class="iter-header-left">
-                <div class="iter-title-row">
+          <div class="iter-stack">
+            <header class="iter-head-row">
+              <div class="iter-stack">
+                <div class="iter-row">
                   <button
                     type="button"
-                    class="fh-btn"
+                    class="fh-btn fh-btn--ghost"
                     @click=${() => currentCtx.navigate({ page: 'list' })}
                   >
                     ← ${t('create.backToList')}
                   </button>
                   <h1 class="iter-title">${t('create.pageTitle')}</h1>
                 </div>
-                <p class="iter-subtitle">${t('create.pageSubtitle')}</p>
               </div>
-              <div class="iter-header-actions">
+              <div class="iter-acts">
                 <button type="button" class="fh-btn" @click=${resetForm}>
                   ${t('create.clearDraft')}
                 </button>
@@ -854,17 +853,17 @@ registerPage({
                 })
               : ''}
 
-            <section class="fh-card iter-create-section">
-              <h2 class="iter-create-section-title">${t('create.sectionTemplate')}</h2>
-              <p class="d2a-note">${t('d2a.tplNote')}</p>
-              <div class="iter-template-grid">
+            <section class="iter-box">
+              <h2 class="iter-strong">${t('create.sectionTemplate')}</h2>
+              <p class="iter-dim">${t('d2a.tplNote')}</p>
+              <div class="iter-grid">
                 ${meta.templates.map((tpl) => {
                   const keys = templateCopyKeys(tpl.id);
                   const active = draft.template === tpl.id;
                   return html`
                     <button
                       type="button"
-                      class=${`iter-template-card ${active ? 'iter-template-card--active' : ''} ${!tpl.enabled ? 'iter-template-card--disabled' : ''}`}
+                      class=${`iter-choice ${active ? 'is-on' : ''} ${!tpl.enabled ? 'is-off' : ''}`}
                       ?disabled=${!tpl.enabled}
                       data-template=${tpl.id}
                       @click=${() => {
@@ -884,28 +883,28 @@ registerPage({
                         persistAndSchedulePreview(true);
                       }}
                     >
-                      <div class="iter-template-top">
-                        <span class="iter-template-name">${t(keys.name)}</span>
+                      <div class="iter-row">
+                        <span class="iter-strong">${t(keys.name)}</span>
                         ${tpl.comingSoon
                           ? renderTag({ label: t('create.comingSoon'), tone: 'neutral' })
                           : tpl.requiresManager
                             ? renderTag({ label: t('d2a.managerRequiredBadge'), tone: 'accent' })
                           : ''}
                       </div>
-                      <p class="iter-template-desc">${t(keys.desc)}</p>
+                      <p class="iter-dim">${t(keys.desc)}</p>
                     </button>
                   `;
                 })}
               </div>
               ${pendingSwitchTpl
                 ? html`
-                    <div class="d2a-switch-banner" data-testid="template-switch-confirm">
+                    <div class="iter-warnbox" data-testid="template-switch-confirm">
                       <strong>${t('d2a.switchConfirmTitle', { name: t(templateCopyKeys(pendingSwitchTpl.id).name) })}</strong>
-                      <span class="d2a-note">${t('d2a.switchConfirmBody')}</span>
-                      <ul class="d2a-switch-list">
+                      <span class="iter-dim">${t('d2a.switchConfirmBody')}</span>
+                      <ul class="iter-stack">
                         ${pendingSwitchChanges.map((item) => html`<li>${item}</li>`)}
                       </ul>
-                      <div class="d2a-switch-actions">
+                      <div class="iter-acts">
                         <button
                           type="button"
                           class="fh-btn fh-btn--primary"
@@ -939,13 +938,13 @@ registerPage({
                 : ''}
             </section>
 
-            <section class="fh-card iter-create-section">
-              <h2 class="iter-create-section-title">${t('create.sectionBasics')}</h2>
-              <div class="iter-form-grid">
+            <section class="iter-box">
+              <h2 class="iter-strong">${t('create.sectionBasics')}</h2>
+              <div class="iter-grid">
                 <label class="iter-field">
-                  <span class="iter-field-label">${t('create.fieldTitle')}</span>
+                  <span class="iter-label">${t('create.fieldTitle')}</span>
                   <input
-                    class="iter-input"
+                    class="fh-input"
                     type="text"
                     name="title"
                     placeholder=${t('create.placeholderTitle')}
@@ -958,9 +957,9 @@ registerPage({
                 </label>
 
                 <label class="iter-field">
-                  <span class="iter-field-label">${t('create.fieldDirectory')}</span>
+                  <span class="iter-label">${t('create.fieldDirectory')}</span>
                   <input
-                    class="iter-input"
+                    class="fh-input"
                     type="text"
                     name="directory"
                     placeholder=${t('create.placeholderDirectory')}
@@ -973,22 +972,22 @@ registerPage({
                 </label>
 
                 <div class="iter-field" data-testid="create-target-host">
-                  <span class="iter-field-label">${t('create.fieldHost')}</span>
+                  <span class="iter-label">${t('create.fieldHost')}</span>
                   <div
-                    class=${`iter-host-display ${hostState.kind === 'conflict' || hostState.kind === 'missing' ? 'iter-host-display--warn' : ''}`}
+                    class=${`iter-row ${hostState.kind === 'conflict' || hostState.kind === 'missing' ? 'iter-tone-warn' : ''}`}
                   >
-                    <span class=${`iter-host-value ${hostState.kind === 'none' ? 'iter-host-value--muted' : ''}`}>
+                    <span class=${`iter-mono ${hostState.kind === 'none' ? 'iter-dim' : ''}`}>
                       ${value}
                     </span>
                     ${badge ? renderTag(badge) : ''}
                   </div>
-                  <span class="iter-create-hint">${hint}</span>
+                  <span class="iter-dim">${hint}</span>
                 </div>
 
                 <label class="iter-field">
-                  <span class="iter-field-label">${t('create.fieldDirection')}</span>
+                  <span class="iter-label">${t('create.fieldDirection')}</span>
                   <input
-                    class="iter-input"
+                    class="fh-input"
                     type="text"
                     name="direction"
                     placeholder=${t('create.placeholderDirection')}
@@ -1000,11 +999,11 @@ registerPage({
                   />
                 </label>
 
-                <label class="iter-field iter-field--full">
-                  <span class="iter-field-label">${t('create.fieldChecklist')}</span>
-                  <span class="iter-create-hint">${t('create.checklistHint')}</span>
+                <label class="iter-field iter-full">
+                  <span class="iter-label">${t('create.fieldChecklist')}</span>
+                  <span class="iter-dim">${t('create.checklistHint')}</span>
                   <textarea
-                    class="iter-textarea"
+                    class="fh-input iter-textarea"
                     name="checklistText"
                     rows="6"
                     placeholder=${t('create.placeholderChecklist')}
@@ -1017,11 +1016,11 @@ registerPage({
                 </label>
               </div>
 
-              <div class="iter-parse-box" data-testid="checklist-preview">
+              <div class="iter-box" data-testid="checklist-preview">
                 ${!parsed || (parsed.tasks.length === 0 && parsed.errors.length === 0)
-                  ? html`<p class="iter-create-hint">${t('create.parseEmpty')}</p>`
+                  ? html`<p class="iter-dim">${t('create.parseEmpty')}</p>`
                   : html`
-                      <div class="iter-field-label">
+                      <div class="iter-label">
                         <span>
                           ${t('create.parseSummary', {
                             tasks: parsed.tasks.length,
@@ -1037,7 +1036,7 @@ registerPage({
                       </div>
                       ${parsed.errors.length > 0
                         ? html`
-                            <ul class="iter-error-list">
+                            <ul class="iter-err">
                               ${parsed.errors.map(
                                 (err) => html`<li>${zh ? err.messageZh : err.message}</li>`,
                               )}
@@ -1046,15 +1045,15 @@ registerPage({
                         : ''}
                       ${parsed.tasks.length > 0
                         ? html`
-                            <ul class="iter-parse-list">
+                            <ul class="iter-stack">
                               ${parsed.tasks.map(
                                 (item) => html`
-                                  <li class="iter-parse-item">
-                                    <span class="iter-parse-id">${item.id}</span>
+                                  <li class="iter-line">
+                                    <span class="iter-mono">${item.id}</span>
                                     <span>${item.title}</span>
                                     ${item.dependsOn && item.dependsOn.length > 0
                                       ? html`
-                                          <span class="iter-parse-deps">
+                                          <span class="iter-dim">
                                             ${t('create.parseDepsLabel', { deps: item.dependsOn.join(', ') })}
                                           </span>
                                         `
@@ -1091,6 +1090,32 @@ registerPage({
               },
             })}
 
+            <section class="iter-box">
+              <h2 class="iter-strong">${t('create.sectionRoles')}</h2>
+              <p class="iter-dim">${t('create.rolesHint')}</p>
+              ${meta.agents.length === 0
+                ? html`<p class="iter-dim">${t('create.noAgentsOnline')}</p>`
+                : ''}
+              <div class="iter-grid">
+                ${renderRoleBox('worker', 'create.roleWorker', true)}
+                ${renderRoleBox(
+                  'reviewer',
+                  'create.roleReviewer',
+                  draft.verificationMode !== 'none',
+                  draft.verificationMode === 'none' ? t('create.roleReviewerOptionalHint') : undefined,
+                )}
+                ${renderRoleBox(
+                  'manager',
+                  'create.roleManager',
+                  Boolean(preview?.managerRequirement?.required),
+                  preview?.managerRequirement?.required ? t('d2a.managerRequiredHint') : t('d2a.managerOptionalHint'),
+                )}
+              </div>
+            </section>
+
+            <details class="iter-fold" data-testid="create-advanced">
+              <summary>${t('create.advancedToggle')}</summary>
+              <div class="iter-stack">
             ${renderD2aWorkspaceSection({
               ui: currentCtx.ui,
               t,
@@ -1133,36 +1158,13 @@ registerPage({
               },
             })}
 
-            <section class="fh-card iter-create-section">
-              <h2 class="iter-create-section-title">${t('create.sectionRoles')}</h2>
-              <p class="iter-create-hint">${t('create.rolesHint')}</p>
-              ${meta.agents.length === 0
-                ? html`<p class="iter-create-hint">${t('create.noAgentsOnline')}</p>`
-                : ''}
-              <div class="iter-roles-grid">
-                ${renderRoleBox('worker', 'create.roleWorker', true)}
-                ${renderRoleBox(
-                  'reviewer',
-                  'create.roleReviewer',
-                  draft.verificationMode !== 'none',
-                  draft.verificationMode === 'none' ? t('create.roleReviewerOptionalHint') : undefined,
-                )}
-                ${renderRoleBox(
-                  'manager',
-                  'create.roleManager',
-                  Boolean(preview?.managerRequirement?.required),
-                  preview?.managerRequirement?.required ? t('d2a.managerRequiredHint') : t('d2a.managerOptionalHint'),
-                )}
-              </div>
-            </section>
-
-            <section class="fh-card iter-create-section">
-              <h2 class="iter-create-section-title">${t('create.sectionSettings')}</h2>
-              <div class="iter-form-grid">
+            <div class="iter-stack">
+              <h2 class="iter-strong">${t('create.sectionSettings')}</h2>
+              <div class="iter-grid">
                 <label class="iter-field">
-                  <span class="iter-field-label">${t('create.fieldConcurrency')}</span>
+                  <span class="iter-label">${t('create.fieldConcurrency')}</span>
                   <input
-                    class="iter-input"
+                    class="fh-input"
                     type="number"
                     name="maxConcurrency"
                     min="1"
@@ -1177,9 +1179,9 @@ registerPage({
                 </label>
 
                 <label class="iter-field">
-                  <span class="iter-field-label">${t('create.fieldVerification')}</span>
+                  <span class="iter-label">${t('create.fieldVerification')}</span>
                   <select
-                    class="iter-select"
+                    class="fh-select"
                     name="verificationMode"
                     .value=${draft.verificationMode}
                     @change=${(e: Event) => {
@@ -1195,9 +1197,9 @@ registerPage({
                 </label>
 
                 <label class="iter-field">
-                  <span class="iter-field-label">${t('create.fieldAcceptance')}</span>
+                  <span class="iter-label">${t('create.fieldAcceptance')}</span>
                   <select
-                    class="iter-select"
+                    class="fh-select"
                     name="acceptanceMode"
                     .value=${draft.acceptanceMode}
                     @change=${(e: Event) => {
@@ -1212,13 +1214,12 @@ registerPage({
                 </label>
               </div>
 
-              <details class="iter-advanced">
-                <summary>${t('create.advancedToggle')}</summary>
-                <div class="iter-advanced-body">
+              <div class="iter-stack">
+                <div class="iter-stack">
                   <label class="iter-field">
-                    <span class="iter-field-label">${t('create.fieldPlanReview')}</span>
+                    <span class="iter-label">${t('create.fieldPlanReview')}</span>
                     <select
-                      class="iter-select"
+                      class="fh-select"
                       name="planReviewMode"
                       .value=${draft.planReviewMode}
                       @change=${(e: Event) => {
@@ -1232,10 +1233,10 @@ registerPage({
                     </select>
                   </label>
 
-                  <label class="iter-field iter-field--full">
-                    <span class="iter-field-label">${t('create.fieldPrepareCmds')}</span>
+                  <label class="iter-field iter-full">
+                    <span class="iter-label">${t('create.fieldPrepareCmds')}</span>
                     <textarea
-                      class="iter-textarea iter-textarea--compact"
+                      class="fh-input iter-textarea "
                       name="prepareCommands"
                       placeholder=${t('create.placeholderCmds')}
                       .value=${draft.prepareCommandsText}
@@ -1246,10 +1247,10 @@ registerPage({
                     ></textarea>
                   </label>
 
-                  <label class="iter-field iter-field--full">
-                    <span class="iter-field-label">${t('create.fieldCheckCmds')}</span>
+                  <label class="iter-field iter-full">
+                    <span class="iter-label">${t('create.fieldCheckCmds')}</span>
                     <textarea
-                      class="iter-textarea iter-textarea--compact"
+                      class="fh-input iter-textarea "
                       name="checkCommands"
                       placeholder=${t('create.placeholderCmds')}
                       .value=${draft.checkCommandsText}
@@ -1260,10 +1261,10 @@ registerPage({
                     ></textarea>
                   </label>
 
-                  <label class="iter-field iter-field--full">
-                    <span class="iter-field-label">${t('create.fieldPostCmds')}</span>
+                  <label class="iter-field iter-full">
+                    <span class="iter-label">${t('create.fieldPostCmds')}</span>
                     <textarea
-                      class="iter-textarea iter-textarea--compact"
+                      class="fh-input iter-textarea "
                       name="postCommands"
                       placeholder=${t('create.placeholderCmds')}
                       .value=${draft.postCommandsText}
@@ -1274,17 +1275,19 @@ registerPage({
                     ></textarea>
                   </label>
                 </div>
-              </details>
-            </section>
+              </div>
+            </div>
+              </div>
+            </details>
 
-            <section class="fh-card iter-create-section" data-testid="prestart-summary">
-              <h2 class="iter-create-section-title">${t('create.sectionSummary')}</h2>
-              <p class="iter-create-hint">${t('create.summaryLead')}</p>
+            <section class="iter-box" data-testid="prestart-summary">
+              <h2 class="iter-strong">${t('create.sectionSummary')}</h2>
+              <p class="iter-dim">${t('create.summaryLead')}</p>
 
-              <div class="iter-summary-grid">
-                <div class="iter-summary-item">
-                  <span class="iter-summary-label">${t('create.summaryAgents')}</span>
-                  <span class="iter-summary-val">
+              <div class="iter-grid">
+                <div class="iter-kv">
+                  <span class="iter-label">${t('create.summaryAgents')}</span>
+                  <span class="">
                     ${summary && summary.agents.length > 0
                       ? summary.agents
                           .map((a) => `${a.agentId} (${a.roles.map((r) => t(roleLabelKey(r))).join(' / ')})`)
@@ -1293,14 +1296,14 @@ registerPage({
                   </span>
                 </div>
 
-                <div class="iter-summary-item" data-testid="summary-host">
-                  <span class="iter-summary-label">${t('create.summaryHost')}</span>
-                  <span class="iter-summary-val iter-summary-mono">${hostSummary}</span>
+                <div class="iter-kv" data-testid="summary-host">
+                  <span class="iter-label">${t('create.summaryHost')}</span>
+                  <span class=" iter-mono">${hostSummary}</span>
                 </div>
 
-                <div class="iter-summary-item">
-                  <span class="iter-summary-label">${t('create.summaryWorkspace')}</span>
-                  <span class="iter-summary-val iter-summary-mono">
+                <div class="iter-kv">
+                  <span class="iter-label">${t('create.summaryWorkspace')}</span>
+                  <span class=" iter-mono">
                     ${summary?.directory || t('create.summaryNone')}
                     ${summary?.workspaceMode === 'worktree' && summary?.targetBranch
                       ? ` · ${summary.targetBranch}`
@@ -1311,9 +1314,9 @@ registerPage({
 
                 ${summary?.checkoutUpdateDir
                   ? html`
-                      <div class="iter-summary-item" data-testid="summary-checkout-update-dir">
-                        <span class="iter-summary-label">${t('create.summaryCheckoutUpdate')}</span>
-                        <span class="iter-summary-val iter-summary-mono">
+                      <div class="iter-kv" data-testid="summary-checkout-update-dir">
+                        <span class="iter-label">${t('create.summaryCheckoutUpdate')}</span>
+                        <span class=" iter-mono">
                           ${t('create.summaryCheckoutUpdateVal', {
                             dir: summary.checkoutUpdateDir,
                             branch: summary.targetBranch,
@@ -1323,16 +1326,16 @@ registerPage({
                     `
                   : ''}
 
-                <div class="iter-summary-item">
-                  <span class="iter-summary-label">${t('create.summaryCommands')}</span>
-                  <span class="iter-summary-val iter-summary-mono">
+                <div class="iter-kv">
+                  <span class="iter-label">${t('create.summaryCommands')}</span>
+                  <span class=" iter-mono">
                     ${cmdLines.length > 0 ? cmdLines.join(' | ') : t('create.summaryNone')}
                   </span>
                 </div>
 
-                <div class="iter-summary-item">
-                  <span class="iter-summary-label">${t('create.summaryLimits')}</span>
-                  <span class="iter-summary-val">
+                <div class="iter-kv">
+                  <span class="iter-label">${t('create.summaryLimits')}</span>
+                  <span class="">
                     ${t('create.summaryWorkerLimitVal', {
                       val: formatLimit(summary?.workerDailyTokenLimit ?? draft.workerDailyTokenLimit),
                     })}
@@ -1347,9 +1350,9 @@ registerPage({
                   </span>
                 </div>
 
-                <div class="iter-summary-item">
-                  <span class="iter-summary-label">${t('create.summaryRun')}</span>
-                  <span class="iter-summary-val">
+                <div class="iter-kv">
+                  <span class="iter-label">${t('create.summaryRun')}</span>
+                  <span class="">
                     ${t(verificationLabelKey(summary?.verificationMode ?? draft.verificationMode))}
                     ·
                     ${t(acceptanceLabelKey(summary?.acceptanceMode ?? draft.acceptanceMode))}
@@ -1365,19 +1368,13 @@ registerPage({
                 </div>
               </div>
 
-              <div class="iter-reauth-box">
-                <strong>${t('create.reauthRulesTitle')}</strong>
-                <div><strong>${t('create.reauthYesLabel')}</strong> ${t('create.reauthYesItems')}</div>
-                <div><strong>${t('create.reauthNoLabel')}</strong> ${t('create.reauthNoItems')}</div>
-              </div>
-
               ${metaLoaded && (hostState.kind === 'missing' ||
                 (hostState.kind === 'conflict' && !issues.some((issue) => issue.code === 'agent_host_mismatch')))
                 ? renderNotice({ tone: 'err', message: hint })
                 : ''}
               ${issues.length > 0
                 ? html`
-                    <ul class="iter-error-list" data-testid="validation-issues">
+                    <ul class="iter-err" data-testid="validation-issues">
                       <li><strong>${t('create.validationBlocked')}</strong></li>
                       ${issues.map((iss) => html`<li>${zh ? iss.messageZh : iss.message}</li>`)}
                     </ul>
@@ -1391,8 +1388,8 @@ registerPage({
                   })
                 : ''}
 
-              <div class="iter-start-bar">
-                <span class="iter-create-hint">
+              <div class="iter-acts">
+                <span class="iter-dim">
                   ${summary
                     ? summary.taskCount === 0 && draft.template !== 'checklist'
                       ? t('create.startTasksGeneratedHint')
