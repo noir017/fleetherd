@@ -2,6 +2,8 @@
 
 [English](../iteration-plugin-plan.md) | 简体中文
 
+> **已被取代。** 本文描述的是 4.4.x 及以前的迭代插件。4.5.0 起插件从零重写，规模小得多；旧实现保留在 tag `archive/iteration-plugin-v1`。
+
 **P4 新建独立 Go 插件，P5 退役旧迭代。** 本文描述计划。当前行为见[迭代](iterations.md)。目标是用户休息期间持续完成不同类型的工作，回来时只看成果、异常和待决事项。它可独立于 [Super Agent](super-agent-plan.md) 运行。见[实施计划](plugin-roadmap.md)和[任务表](super-agent-tasks.md) I 系列。
 
 ## 1. 一夜的例子

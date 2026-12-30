@@ -2,6 +2,8 @@
 
 English | [简体中文](zh-CN/iteration-plugin-plan.md)
 
+> **Superseded.** This plan describes the iteration plugin as built until 4.4.x. It was rewritten from scratch in 4.5.0 as a much smaller plugin; the old implementation is kept at tag `archive/iteration-plugin-v1`.
+
 **Build a new Go plugin in P4 and retire the legacy implementation in P5.** For current behavior see [Iterations](iterations.md). The goal is sustained unattended work across domains with results, exceptions and decisions ready on return. The plugin works independently of [Super Agent](super-agent-plan.md). See the [roadmap](plugin-roadmap.md) and I items in the [backlog](super-agent-tasks.md).
 
 ## 1. An overnight run

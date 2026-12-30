@@ -101,14 +101,11 @@ plugins:
 > 启用插件就是信任它：插件以网关同一系统账号运行代码，插件自己的页面脚本不经人点也能启动迭代。
 
 - **插件参数存放位置**：声明了全局参数的网关插件，其运行参数独立保存在 `<配置目录>/plugin-settings.json`（`0600`），通过网页端「网关插件」管理页修改，不写回 `config.yaml`。秘密项只保存 `{ "$env": "VAR" }` 引用（实际值从 `<配置目录>/.env` 或守护进程环境读取，不落盘明文）。插件连续失败或遇到不可重试错误被自动停用后，排除原因并执行 `/reload`（或发 `SIGHUP`）即可清零计数并重新启动。
-- **新版迭代插件的参数与默认值**：`iteration` 插件不在 `plugin-settings.json` 中设全局参数，各迭代的配置与数据在网页端「迭代」页管理，保存在 `<配置目录>/plugin-data/iteration/files/store/iteration.db`（记忆在 `memory/memory.db`）。旧版内置 `iterate:` 照旧可用，旧数据不迁移。新建页与单迭代默认参数：
-  - 模板：默认 `checklist`（清单；另支持 `goal` 目标、`daemon` 常驻、`explore` 探索）；目标 `host` 根据所选干活智能体自动确定（`local` 或远端主机，在新建页与启动前授权摘要中明确显示，拒绝跨主机混用或缺少主机信息），`workspaceMode: worktree`（Git 工作树；另支持 `shared` 共享目录、`isolated` 独立目录），`targetBranch: main`。
-  - 并发与验收：`maxConcurrency: 2`（新建表单默认值，底层下限 `1`），`verificationMode: all`（`all` | `on_demand` | `none`），`acceptanceMode: on_demand`（`auto` | `on_demand` | `all_confirm`），`planReviewMode: first_review`（`auto` | `first_review` | `every_change`）。
-  - 返工与复盘：`maxReworks: 3`，`maxManagerInterventions: 1`；配置了主智能体时，自动复盘默认每完成 `10` 件任务、每 `6` 小时或 `1` 小时内异常达到 `3` 次触发（可调可关）。
-  - 工作会话自动收起：默认开启，完成后延迟 `300` 秒（`5` 分钟，`0` 为立即收起）。
-  - 运行限制：`timezone: UTC`（新建页优先取浏览器时区），各角色（`manager` / `worker` / `reviewer`）每日 token 上限默认 `0`（不限），`maxTasks: 0`（不限；`explore` 模板默认 `20`），另可配运行时段与截止时间。
-  - 重新授权：修改 `agents`、`directory`、`targetBranch` 或 `commands` 需要重新授权；修改 `maxConcurrency`、每日上限、策略、来源、停止条件、定时规则或标题不需要重新授权。
-- **尚未验证**：真手机、真的远程主机、真实时间的一整夜连续运行均未实测验证。
+- **迭代插件的参数与默认值**：`iteration` 插件不在 `plugin-settings.json` 中设全局参数，每个迭代在网页端「迭代」页新建，保存在 `<配置目录>/plugin-data/iteration/files/iteration-v2.db`。4.5.0 之前建的迭代（`files/store/iteration.db`）不迁移，旧版内置 `iterate:` 照旧可用。新建页默认值：
+  - 位置：git 仓库（`targetBranch: main`；启动时在仓库里打 tag `iteration/<id>/start`，不克隆；每件任务在 `.worktrees/` 下有自己的 worktree，会话开在仓库根目录），或普通目录（任务一件接一件，回复就是成果）。目录必须在某个 agent 的工作目录里。
+  - `concurrency: 2`，验收 `all`（`all` | `pick` | `none`；结论用工具交，任何 agent 都能调，例如 `fleetherd plugin-call iteration manage.verify`），接收 `pick`（`auto` | `pick` | `all`），计划审核 `first`（`auto` | `first` | `each`），返工上限 `3`，与其他插件协作 `assist`（`off` | `observe` | `assist` | `manage`）。
+  - 可选：主 Agent（你写的指令和叫醒间隔）和定时（cron 表达式加每次触发要加的任务）。迭代启动后设置不再改。
+- **尚未验证**：真手机、真的远程主机。
 
 ## 守护进程运行时改配置
 
