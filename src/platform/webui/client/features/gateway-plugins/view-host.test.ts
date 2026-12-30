@@ -1,360 +1,286 @@
 // @vitest-environment jsdom
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ViewDefinition } from './view-bridge.js';
 import { setLocale } from '../../i18n/index.js';
+import type { PluginContext } from '../../plugins/api.js';
 import { setTheme } from '../../theme.js';
 import { PluginViewHost } from './view-host.js';
+import { PluginViewRuntime } from './view-runtime.js';
 
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  });
+// The SDK a plugin builds with (sdk/webview), loaded at run time: it lives outside this package's sources.
+const SDK_VIEW = '../../../../../../sdk/webview/src/view.js';
+const { defineView } = (await import(/* @vite-ignore */ SDK_VIEW)) as {
+  defineView: (setup: (client: WebviewClient, root: HTMLElement) => void | (() => void)) => ViewDefinition;
+};
+
+/** The part of the SDK's `WebviewClient` these tests use. */
+interface WebviewClient {
+  readonly context: { readonly plugin: string; readonly view: string; readonly instance: string; readonly params?: Readonly<Record<string, unknown>> };
+  readonly closed: boolean;
+  call(method: string, params?: unknown, options?: { readonly signal?: AbortSignal }): Promise<unknown>;
+  on(event: string, handler: (data: unknown) => void): () => void;
+  onMissedEvents(handler: () => void): () => void;
+  onThemeChange(handler: (theme: { readonly resolved: string }) => void): () => void;
+  onLocaleChange(handler: (locale: string) => void): () => void;
+  onVisibilityChange(handler: (visible: boolean) => void): () => void;
+  onParamsChange(handler: (params: unknown) => void): () => void;
+  openView(view: string, options?: unknown): void;
 }
 
-describe('PluginViewHost (D01)', () => {
-  it('mounts sandboxed iframe, transitions loading -> ready -> navigated on second load, and sends close', async () => {
-    const calls: Array<{ url: string; body: unknown }> = [];
-    const fetchFn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
-      calls.push({ url, body });
+const INSTANCE = 'a'.repeat(64);
+const JS = 'api/gateway-plugins/views/assets/demo/AAAAAAAAAAAAAAAAAAAAAA/index.js';
+const CSS = 'api/gateway-plugins/views/assets/demo/AAAAAAAAAAAAAAAAAAAAAA/index.css';
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+}
+
+interface Harness {
+  readonly host: PluginViewHost;
+  readonly calls: Array<{ url: string; body: Record<string, unknown> | undefined }>;
+  readonly imports: string[];
+  client(): WebviewClient;
+  answer: (url: string, body: Record<string, unknown> | undefined) => Response | Promise<Response>;
+  readonly cleanups: string[];
+}
+
+function harness(
+  opts: {
+    readonly topic?: string;
+    readonly params?: Record<string, unknown>;
+    readonly onOpenView?: (view: string, o: unknown) => void;
+    readonly ctx?: PluginContext;
+  } = {},
+): Harness {
+  let client: WebviewClient | null = null;
+  const cleanups: string[] = [];
+  const view = defineView((c, root) => {
+    client = c;
+    root.querySelector('.slot')!.textContent = `mounted ${c.context.view}`;
+    return () => cleanups.push(c.context.instance);
+  });
+  const imports: string[] = [];
+  const runtime = new PluginViewRuntime({
+    doc: document,
+    win: window,
+    importModule: async (url) => {
+      imports.push(url);
+      return { default: view };
+    },
+  });
+  const calls: Harness['calls'] = [];
+  const h: Harness = {
+    calls,
+    imports,
+    cleanups,
+    client: () => {
+      if (!client) throw new Error('not mounted');
+      return client;
+    },
+    answer: (url) => {
       if (url === '/api/gateway-plugins/views/open') {
-        return jsonResponse({ ok: true, instance: 'a'.repeat(64), url: `/plugin-view/${'a'.repeat(64)}`, title: 'Board' });
+        return jsonResponse({ ok: true, instance: INSTANCE, title: 'Board', assets: { html: '<div class="slot"></div>', js: JS, css: CSS } });
       }
       return jsonResponse({ ok: true });
-    });
+    },
+    host: undefined as unknown as PluginViewHost,
+  };
+  const fetchFn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : undefined;
+    calls.push({ url, body });
+    return h.answer(url, body);
+  });
+  (h as { host: PluginViewHost }).host = new PluginViewHost({
+    plugin: 'demo',
+    view: 'board',
+    ...(opts.topic ? { topic: opts.topic } : {}),
+    ...(opts.params ? { params: opts.params } : {}),
+    runtime,
+    deps: { doc: document, win: window, fetchFn, heartbeatMs: 0 },
+    ...(opts.onOpenView ? { onOpenView: opts.onOpenView } : {}),
+    ...(opts.ctx ? { ctx: opts.ctx } : {}),
+  });
+  document.body.appendChild(h.host.element);
+  return h;
+}
 
-    const host = new PluginViewHost({
-      plugin: 'demo',
-      view: 'board',
-      deps: { doc: document, fetchFn, heartbeatMs: 0 },
-    });
-    document.body.appendChild(host.element);
-    expect(host.state()).toBe('loading');
+/** The stylesheet link resolves when it loads; jsdom does not load it, so the test does. */
+function loadStyles(): void {
+  for (const link of document.querySelectorAll<HTMLLinkElement>('link[data-gwp-view-style]')) link.dispatchEvent(new Event('load'));
+}
 
-    await host.open();
-    const iframe = host.iframeElement();
-    expect(iframe).not.toBeNull();
-    expect(iframe!.getAttribute('sandbox')).toBe('allow-scripts allow-forms');
-    expect(iframe!.getAttribute('src')).toBe(`/plugin-view/${'a'.repeat(64)}?theme=dark`);
+async function openAndMount(h: Harness): Promise<void> {
+  const opening = h.host.open();
+  await vi.waitFor(() => {
+    loadStyles();
+    expect(h.host.state()).toBe('ready');
+  });
+  await opening;
+}
 
-    // First load -> ready, iframe stays in place
-    iframe!.dispatchEvent(new Event('load'));
-    expect(host.state()).toBe('ready');
-    expect(host.iframeElement()).toBe(iframe);
-
-    // Second load -> navigated, iframe torn down and close sent
-    iframe!.dispatchEvent(new Event('load'));
-    expect(host.state()).toBe('navigated');
-    expect(host.iframeElement()).toBeNull();
-    expect(calls.some((c) => c.url === '/api/gateway-plugins/views/close')).toBe(true);
-
-    host.dispose();
+describe('PluginViewHost', () => {
+  beforeEach(() => {
+    document.head.querySelectorAll('link').forEach((l) => l.remove());
   });
 
-  it('shows plugin-stopped on 503 and rejected on 403', async () => {
-    let status = 503;
-    const fetchFn = vi.fn(async () =>
-      jsonResponse({ ok: false, code: status === 503 ? 'plugin_not_running' : 'capability_denied', error: 'err' }, status),
-    );
-    const host = new PluginViewHost({
-      plugin: 'demo',
-      view: 'board',
-      deps: { doc: document, fetchFn, heartbeatMs: 0 },
-    });
+  it("runs the plugin's module on the page: markup, stylesheet, and a client with that view's context", async () => {
+    const h = harness({ params: { iterationId: 'x' } });
+    expect(h.host.state()).toBe('loading');
+    await openAndMount(h);
+    expect(h.calls[0]).toEqual({ url: '/api/gateway-plugins/views/open', body: { plugin: 'demo', view: 'board', params: { iterationId: 'x' } } });
+    expect(h.imports).toEqual([new URL(JS, document.baseURI).href]);
+    const link = document.querySelector<HTMLLinkElement>('link[data-gwp-view-style="demo"]');
+    expect(link?.href).toBe(new URL(CSS, document.baseURI).href);
+    expect(h.host.element.dataset.gwpViewPlugin).toBe('demo');
+    expect(h.host.root().querySelector('.slot')?.textContent).toBe('mounted board');
+    expect(h.client().context).toMatchObject({ plugin: 'demo', view: 'board', instance: INSTANCE, params: { iterationId: 'x' } });
+    expect(document.querySelector('iframe')).toBeNull();
+    // The page's own component runtime is there for requireUI()
+    expect((window as unknown as { __FLEETHERD_UI__?: { version: number } }).__FLEETHERD_UI__?.version).toBe(1);
 
-    await host.open();
-    expect(host.state()).toBe('plugin-stopped');
-
-    status = 403;
-    await host.open();
-    expect(host.state()).toBe('rejected');
-
-    host.dispose();
+    h.host.dispose();
+    expect(h.cleanups).toEqual([INSTANCE]);
+    expect(h.client().closed).toBe(true);
+    expect(h.calls.some((c) => c.url === '/api/gateway-plugins/views/close' && c.body?.instance === INSTANCE)).toBe(true);
   });
 
-  it('transfers MessageChannel port, validates messages, drops late results after cancel/dispose, forwards events & missedEvents, and auto-reopens once (D02)', async () => {
-    const events = new Map<string, Set<(payload: unknown) => void>>();
-    const emitEvent = (name: string, payload: unknown) => {
-      for (const fn of events.get(name) ?? []) fn(payload);
+  it('loads a module once per address however many views run it', async () => {
+    const h1 = harness();
+    await openAndMount(h1);
+    const runtime = (h1.host as unknown as { _opts: { runtime: PluginViewRuntime } })._opts.runtime;
+    const again = await runtime.module(JS);
+    expect(h1.imports).toHaveLength(1);
+    expect(again.kind).toBe('fleetherd.view/1');
+    expect(document.querySelectorAll(`link[href="${new URL(CSS, document.baseURI).href}"]`)).toHaveLength(1);
+    h1.host.dispose();
+  });
+
+  it('routes calls through the gateway with the instance, maps failures, and cancels on abort', async () => {
+    const h = harness();
+    await openAndMount(h);
+    h.answer = (url, body) => {
+      if (url !== '/api/gateway-plugins/views/call') return jsonResponse({ ok: true });
+      if (body?.method === 'echo') return jsonResponse({ ok: true, result: { got: body.params } });
+      if (body?.method === 'slow') return new Promise<Response>(() => {});
+      return jsonResponse({ ok: false, code: 'plugin_error', error: 'nope', rpcCode: -32602 }, 422);
     };
-    const openedEditors: Array<{ kind: string; input: unknown }> = [];
-    const openedTopics: string[] = [];
-    const fakeCtx = {
+    await expect(h.client().call('echo', { a: 1 })).resolves.toEqual({ got: { a: 1 } });
+    expect(h.calls.at(-1)).toEqual({ url: '/api/gateway-plugins/views/call', body: { instance: INSTANCE, method: 'echo', params: { a: 1 } } });
+    await expect(h.client().call('bad')).rejects.toMatchObject({ name: 'WebviewBridgeError', code: 'plugin_error', status: 422, rpcCode: -32602 });
+    const ac = new AbortController();
+    const slow = h.client().call('slow', undefined, { signal: ac.signal });
+    ac.abort();
+    await expect(slow).rejects.toMatchObject({ code: 'aborted' });
+    h.host.dispose();
+  });
+
+  it("delivers the plugin's pushes for its instance only, a gap as missedEvents, and theme, language and visibility", async () => {
+    const listeners = new Map<string, Set<(e: unknown) => void>>();
+    const ctx = {
       events: {
-        on: (name: string, fn: (payload: unknown) => void) => {
-          if (!events.has(name)) events.set(name, new Set());
-          events.get(name)!.add(fn);
-          return { dispose: () => events.get(name)?.delete(fn) };
+        on: (k: string, cb: (e: unknown) => void) => {
+          if (!listeners.has(k)) listeners.set(k, new Set());
+          listeners.get(k)!.add(cb);
+          return { dispose: () => listeners.get(k)!.delete(cb) };
         },
-      },
-      editors: {
-        open: (kind: string, input: unknown) => {
-          openedEditors.push({ kind, input });
-        },
-      },
-      topics: {
-        open: (topicId: string) => {
-          openedTopics.push(topicId);
-        },
-      },
-    } as unknown as import('../../plugins/api.js').PluginContext;
-
-    let pluginState = 'running';
-    const storeListeners = new Set<() => void>();
-    const fakeStore = {
-      plugins: () => [{ id: 'demo', state: pluginState }],
-      onDidChange: (fn: () => void) => {
-        storeListeners.add(fn);
-        return { dispose: () => storeListeners.delete(fn) };
-      },
-    } as unknown as import('./store.js').GatewayPluginsStore;
-
-    let openCount = 0;
-    let resolveSlow: ((res: Response) => void) | null = null;
-    const fetchFn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      if (url === '/api/gateway-plugins/views/open') {
-        openCount += 1;
-        const inst = String(openCount).padStart(64, '0');
-        return jsonResponse({ ok: true, instance: inst, url: `plugin-view/${inst}`, title: 'Board' });
-      }
-      if (url === '/api/gateway-plugins/views/call') {
-        const body = JSON.parse(String(init?.body)) as { method: string; params?: unknown };
-        if (body.method === 'slow') {
-          return await new Promise<Response>((resolve, reject) => {
-            resolveSlow = resolve;
-            init?.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
-          });
-        }
-        return jsonResponse({ ok: true, result: { okMethod: body.method } });
-      }
-      return jsonResponse({ ok: true });
-    });
-
-    const warnings: string[] = [];
-    const host = new PluginViewHost({
-      plugin: 'demo',
-      view: 'board',
-      ctx: fakeCtx,
-      store: fakeStore,
-      deps: { doc: document, win: window, fetchFn, heartbeatMs: 0 },
-      onWarn: (msg) => warnings.push(msg),
-    });
-    document.body.appendChild(host.element);
-
-    // Capture port2 transferred via iframe.contentWindow.postMessage
-    let receivedPort: MessagePort | null = null;
-    let initPayload: unknown = null;
-    await host.open();
-    const iframe = host.iframeElement()!;
-    const fakeWin = {
-      postMessage: (data: unknown, _origin: string, transfer?: Transferable[]) => {
-        initPayload = data;
-        receivedPort = (transfer?.[0] as MessagePort | undefined) ?? null;
       },
     };
-    Object.defineProperty(iframe, 'contentWindow', { value: fakeWin, configurable: true });
-    iframe.dispatchEvent(new Event('load'));
-
-    expect(initPayload).toMatchObject({ type: 'init', plugin: 'demo', view: 'board' });
-    expect(receivedPort).not.toBeNull();
-
-    const inbound: unknown[] = [];
-    receivedPort!.onmessage = (ev) => inbound.push(ev.data);
-
-    // Valid call -> callResult over MessagePort
-    receivedPort!.postMessage({ type: 'call', id: 'c1', method: 'ping' });
-    await vi.waitFor(() => expect(inbound.some((m) => (m as { id?: string }).id === 'c1')).toBe(true));
-    expect(inbound.find((m) => (m as { id?: string }).id === 'c1')).toEqual({
-      type: 'callResult',
-      id: 'c1',
-      ok: true,
-      result: { okMethod: 'ping' },
-    });
-
-    // Unknown message type dropped & logged once
-    receivedPort!.postMessage({ type: 'bogusType' });
-    receivedPort!.postMessage({ type: 'bogusType' });
-    await new Promise((r) => setTimeout(r, 20));
-    expect(warnings).toHaveLength(1);
-
-    // Cancel drops late result
-    receivedPort!.postMessage({ type: 'call', id: 'c2', method: 'slow' });
-    await vi.waitFor(() => expect(resolveSlow).not.toBeNull());
-    receivedPort!.postMessage({ type: 'cancel', id: 'c2' });
-    await new Promise((r) => setTimeout(r, 20));
-    resolveSlow!(jsonResponse({ ok: true, result: { late: true } }));
-    await new Promise((r) => setTimeout(r, 20));
-    expect(inbound.some((m) => (m as { id?: string }).id === 'c2')).toBe(false);
-
-    // openSettings opens plugin editor
-    receivedPort!.postMessage({ type: 'openSettings' });
-    await vi.waitFor(() => expect(openedEditors).toHaveLength(1));
-    expect(openedEditors[0]).toEqual({ kind: 'gateway-plugin', input: { id: 'demo' } });
-
-    // openTopic opens target topic in host workbench (normalizing canonical daemon topic IDs)
-    receivedPort!.postMessage({ type: 'openTopic', topicId: 'topic-work-1' });
-    receivedPort!.postMessage({ type: 'openTopic', topicId: 'web:main/ca000001' });
-    await vi.waitFor(() => expect(openedTopics).toEqual(['topic-work-1', 'ca000001']));
-
-    // Targeted view event forwarded only for matching instance
-    emitEvent('gatewayPlugins.viewEvent', { instance: 'wrong', plugin: 'demo', view: 'board', event: 'ignored' });
-    emitEvent('gatewayPlugins.viewEvent', { instance: host.instanceId(), plugin: 'demo', view: 'board', event: 'updated', data: { v: 1 } });
-    await vi.waitFor(() => expect(inbound.some((m) => (m as { type?: string; event?: string }).event === 'updated')).toBe(true));
-    expect(inbound.some((m) => (m as { event?: string }).event === 'ignored')).toBe(false);
-
-    // SSE reconnect sends missedEvents
-    emitEvent('stream.state', { state: 'reconnecting' });
-    emitEvent('stream.state', { state: 'open' });
-    await vi.waitFor(() => expect(inbound.some((m) => (m as { type?: string }).type === 'missedEvents')).toBe(true));
-
-    // Plugin stops -> recovers -> auto-reopens ONCE
-    pluginState = 'stopped';
-    for (const fn of storeListeners) fn();
-    expect(host.state()).toBe('plugin-stopped');
-    expect(openCount).toBe(1);
-
-    pluginState = 'running';
-    for (const fn of storeListeners) fn();
-    await vi.waitFor(() => expect(openCount).toBe(2));
-
-    // Second stop/recover without manual retry does NOT auto-reopen again
-    pluginState = 'stopped';
-    for (const fn of storeListeners) fn();
-    pluginState = 'running';
-    for (const fn of storeListeners) fn();
-    await new Promise((r) => setTimeout(r, 20));
-    expect(openCount).toBe(2);
-
-    host.dispose();
-  });
-
-  it('syncs theme, locale, visibility, and sends dispose on teardown (R03)', async () => {
-    setTheme('dark');
-    setLocale('en');
-    document.documentElement.style.setProperty('--fh-bg', '#1f1f1f');
-    document.documentElement.style.setProperty('--fh-fg', '#cccccc');
-
-    const fetchFn = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
-      if (url === '/api/gateway-plugins/views/open') {
-        return jsonResponse({ ok: true, instance: 'c'.repeat(64), url: `/plugin-view/${'c'.repeat(64)}`, title: 'Board' });
-      }
-      return jsonResponse({ ok: true });
-    });
-
-    const host = new PluginViewHost({
-      plugin: 'demo',
-      view: 'board',
-      deps: { doc: document, fetchFn, heartbeatMs: 0 },
-    });
-    document.body.appendChild(host.element);
-    await host.open();
-
-    const iframe = host.iframeElement()!;
-    expect(iframe.getAttribute('src')).toBe(`/plugin-view/${'c'.repeat(64)}?theme=dark`);
-
-    let initMsg: Record<string, unknown> | null = null;
-    let receivedPort: MessagePort | null = null;
-    const inbound: unknown[] = [];
-    Object.defineProperty(iframe, 'contentWindow', {
-      configurable: true,
-      value: {
-        postMessage: (msg: Record<string, unknown>, _origin: string, transfer?: Transferable[]) => {
-          initMsg = msg;
-          receivedPort = (transfer?.[0] as MessagePort | undefined) ?? null;
-          if (receivedPort) {
-            receivedPort.onmessage = (ev: MessageEvent) => inbound.push(ev.data);
-          }
-        },
-      },
-    });
-
-    iframe.dispatchEvent(new Event('load'));
-    expect(initMsg).not.toBeNull();
-    expect(initMsg!['locale']).toBe('en');
-    expect(initMsg!['visible']).toBe(true);
-    const initTheme = initMsg!['theme'] as { resolved: string; tokens: Record<string, string> };
-    expect(initTheme.resolved).toBe('dark');
-    expect(initTheme.tokens['--fh-bg']).toBe('#1f1f1f');
-
-    // Theme switch pushes theme update
-    document.documentElement.style.setProperty('--fh-bg', '#ffffff');
+    const fire = (k: string, e: unknown): void => listeners.get(k)?.forEach((cb) => cb(e));
+    const h = harness({ ctx: ctx as unknown as PluginContext });
+    await openAndMount(h);
+    const seen: string[] = [];
+    const c = h.client();
+    c.on('tick', (d) => seen.push(`tick:${JSON.stringify(d)}`));
+    c.onMissedEvents(() => seen.push('missed'));
+    c.onThemeChange((t) => seen.push(`theme:${t.resolved}`));
+    c.onLocaleChange((l) => seen.push(`locale:${l}`));
+    c.onVisibilityChange((v) => seen.push(`visible:${v}`));
+    fire('gatewayPlugins.viewEvent', { instance: INSTANCE, plugin: 'demo', view: 'board', event: 'tick', data: 1 });
+    fire('gatewayPlugins.viewEvent', { instance: 'b'.repeat(64), plugin: 'demo', view: 'board', event: 'tick', data: 2 });
+    fire('stream.state', { state: 'reconnecting' });
+    fire('stream.state', { state: 'open' });
     setTheme('light');
-    await vi.waitFor(() =>
-      expect(inbound.some((m) => (m as { type?: string; resolved?: string }).type === 'theme' && (m as { resolved?: string }).resolved === 'light')).toBe(true),
-    );
-
-    // Locale switch pushes locale update
+    document.documentElement.dataset.theme = 'light';
     setLocale('zh-CN');
-    await vi.waitFor(() =>
-      expect(inbound.some((m) => (m as { type?: string; locale?: string }).type === 'locale' && (m as { locale?: string }).locale === 'zh-CN')).toBe(true),
-    );
-
-    // Visibility toggle pushes visibility update
-    host.setVisible(false);
-    host.setVisible(true);
-    await vi.waitFor(() =>
-      expect(inbound.filter((m) => (m as { type?: string }).type === 'visibility')).toEqual([
-        { type: 'visibility', visible: false },
-        { type: 'visibility', visible: true },
-      ]),
-    );
-
-    // Dispose notifies port before closing
-    host.dispose();
-    await vi.waitFor(() =>
-      expect(inbound.some((m) => (m as { type?: string }).type === 'dispose')).toBe(true),
-    );
-
-    // Reset globals for subsequent tests
-    setTheme('dark');
+    h.host.setVisible(false);
+    h.host.setVisible(true);
+    await vi.waitFor(() => expect(seen).toContain('theme:light'));
+    expect(seen.filter((s) => s.startsWith('tick'))).toEqual(['tick:1']);
+    expect(seen).toContain('missed');
+    expect(seen).toContain('locale:zh-CN');
+    expect(seen).toContain('visible:false');
+    expect(seen.at(-1)).toBe('visible:true');
     setLocale('en');
+    h.host.dispose();
   });
 
-  it('shows topic-missing state on unknown_topic 404 and forwards exitFullscreen from iframe (R02)', async () => {
-    const fetchFn = vi.fn(async () =>
-      jsonResponse({ ok: false, code: 'unknown_topic', error: 'Topic not found.' }, 404),
-    );
-    const host = new PluginViewHost({
-      plugin: 'demo',
-      view: 'board',
-      topic: 'deleted-topic',
-      deps: { doc: document, fetchFn, heartbeatMs: 0 },
-    });
-    await host.open();
-    expect(host.state()).toBe('topic-missing');
-    host.dispose();
+  it('keeps the view mounted while it is parked and puts back where it was scrolled', async () => {
+    const h = harness();
+    await openAndMount(h);
+    const slot = h.host.root().querySelector<HTMLElement>('.slot')!;
+    slot.scrollTop = 120;
+    const before = h.client();
+    h.host.detachToPark();
+    expect(h.host.element.isConnected).toBe(false);
+    slot.scrollTop = 0;
+    const back = document.createElement('div');
+    document.body.appendChild(back);
+    h.host.reattachTo(back);
+    expect(slot.scrollTop).toBe(120);
+    expect(h.client()).toBe(before);
+    expect(before.closed).toBe(false);
+    expect(h.calls.filter((c) => c.url === '/api/gateway-plugins/views/open')).toHaveLength(1);
+    h.host.dispose();
+  });
 
-    let receivedPort: MessagePort | null = null;
-    const onExitFullscreen = vi.fn();
-    const okFetch = vi.fn(async (input: RequestInfo | URL) => {
-      if (String(input) === '/api/gateway-plugins/views/open') {
-        return jsonResponse({ ok: true, instance: 'd'.repeat(64), url: `plugin-view/${'d'.repeat(64)}`, title: 'Board' });
-      }
-      return jsonResponse({ ok: true });
-    });
-    const host2 = new PluginViewHost({
+  it('hands new params to the mounted view instead of opening it again, and passes openView up', async () => {
+    const opened: Array<[string, unknown]> = [];
+    const h = harness({ onOpenView: (view, o) => opened.push([view, o]) });
+    await openAndMount(h);
+    const got: unknown[] = [];
+    h.client().onParamsChange((p) => got.push(p));
+    h.host.setParams({ iterationId: 'y' });
+    expect(got).toEqual([{ iterationId: 'y' }]);
+    expect(h.client().context.params).toEqual({ iterationId: 'y' });
+    h.client().openView('board', { params: { iterationId: 'z' }, key: 'detail:z' });
+    expect(opened).toEqual([['board', { params: { iterationId: 'z' }, key: 'detail:z' }]]);
+    expect(h.calls.filter((c) => c.url === '/api/gateway-plugins/views/open')).toHaveLength(1);
+    h.host.dispose();
+  });
+
+  it('shows why it cannot open: plugin stopped, refused, topic gone, or a module without defineView', async () => {
+    const h = harness({ topic: 'gone' });
+    h.answer = () => jsonResponse({ ok: false, code: 'unknown_topic', error: 'Topic not found.' }, 404);
+    await h.host.open();
+    expect(h.host.state()).toBe('topic-missing');
+    h.answer = () => jsonResponse({ ok: false, code: 'plugin_not_running', error: 'down' }, 409);
+    await h.host.open();
+    expect(h.host.state()).toBe('plugin-stopped');
+    h.answer = () => jsonResponse({ ok: false, code: 'ui_unsupported', error: 'upgrade the gateway' }, 422);
+    await h.host.open();
+    expect(h.host.state()).toBe('rejected');
+    expect(h.host.element.textContent).toContain('upgrade the gateway');
+    h.host.dispose();
+
+    const runtime = new PluginViewRuntime({ doc: document, win: window, importModule: async () => ({ default: { nope: 1 } }) });
+    const bare = new PluginViewHost({
       plugin: 'demo',
       view: 'board',
-      onExitFullscreen,
-      deps: { doc: document, fetchFn: okFetch, heartbeatMs: 0 },
-    });
-    document.body.appendChild(host2.element);
-    await host2.open();
-    const iframe = host2.iframeElement()!;
-    Object.defineProperty(iframe, 'contentWindow', {
-      configurable: true,
-      value: {
-        postMessage: (_msg: unknown, _origin: string, transfer?: Transferable[]) => {
-          receivedPort = (transfer?.[0] as MessagePort | undefined) ?? null;
-        },
+      runtime,
+      deps: {
+        doc: document,
+        win: window,
+        heartbeatMs: 0,
+        fetchFn: async (input) =>
+          String(input).endsWith('/open')
+            ? jsonResponse({ ok: true, instance: INSTANCE, assets: { html: '', js: 'api/x/other.js' } })
+            : jsonResponse({ ok: true }),
       },
     });
-    iframe.dispatchEvent(new Event('load'));
-    receivedPort!.postMessage({ type: 'exitFullscreen' });
-    await vi.waitFor(() => expect(onExitFullscreen).toHaveBeenCalledTimes(1));
-    host2.dispose();
+    await bare.open();
+    expect(bare.state()).toBe('rejected');
+    expect(bare.element.textContent).toContain('defineView');
+    bare.dispose();
   });
 });

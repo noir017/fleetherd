@@ -56,7 +56,7 @@ import {
   type QuickPickOptions,
   type ToastOptions,
 } from '../components/index.js';
-import { getLocale, matchLocale, onLocaleChange, setLocale as setI18nLocale, type Locale } from '../i18n/index.js';
+import { getLocale, onLocaleChange, type Locale } from '../i18n/index.js';
 import { OverlayManager } from '../services/overlays.js';
 
 export const PLUGIN_UI_VERSION = 1 as const;
@@ -137,23 +137,21 @@ export interface PluginUiRuntime {
   readonly createTree: typeof createTree;
 }
 
+/**
+ * The page's own components for gateway plugin views (`requireUI()` in the SDK), sharing its overlays
+ * so a plugin's menus and dialogs stack with the page's. The page owns the language: `setLocale`
+ * answers the one in effect and changes nothing.
+ */
 export function createPluginUiRuntime(
   win: Window & typeof globalThis = window,
   doc: Document = document,
+  sharedOverlays?: OverlayManager,
 ): PluginUiRuntime {
   defineDropdownElements(win);
-  const overlays = new OverlayManager();
-  overlays.attach(doc);
+  const overlays = sharedOverlays ?? new OverlayManager();
+  if (!sharedOverlays) overlays.attach(doc);
 
-  const initialLang = doc.documentElement?.lang;
-  const matched = matchLocale(initialLang);
-  if (matched) setI18nLocale(matched);
-
-  const setLocale = (locale: string): Locale => {
-    const resolved = matchLocale(locale) ?? 'en';
-    setI18nLocale(resolved);
-    return resolved;
-  };
+  const setLocale = (_locale: string): Locale => getLocale();
 
   return Object.freeze({
     version: PLUGIN_UI_VERSION,
@@ -226,14 +224,4 @@ export function createPluginUiRuntime(
     renderTabs,
     createTree,
   });
-}
-
-declare global {
-  interface Window {
-    __FLEETHERD_UI__?: PluginUiRuntime;
-  }
-}
-
-if (typeof window !== 'undefined' && typeof document !== 'undefined') {
-  window.__FLEETHERD_UI__ = createPluginUiRuntime(window, document);
 }

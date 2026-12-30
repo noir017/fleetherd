@@ -8,6 +8,7 @@ import {
   type GatewayPluginEntryShow,
   type GatewayPluginEntryWhere,
   type GatewayPluginManifest,
+  type GatewayPluginView,
 } from './manifest.js';
 import { PROTOCOL_ERROR_CODES } from './protocol.js';
 import { PluginRpcError } from './rpc.js';
@@ -114,6 +115,7 @@ export interface ResolvedPluginEntry {
   readonly visible: boolean;
   readonly badge: EntryBadgeValue;
   readonly view?: string;
+  readonly place?: GatewayPluginView['place'];
   readonly action?: string;
   readonly topics?: Readonly<Record<string, ResolvedEntryTopicState>>;
 }
@@ -320,8 +322,10 @@ export class PluginEntryManager {
       if (!declared || declared.length === 0) continue;
       const scopes = this.dynamic.get(plugin.id);
       const globalMap = scopes?.get(GLOBAL_SCOPE);
+      const views = plugin.manifest.contributes?.views;
       for (const decl of declared) {
-        out.push(this.resolveDeclaredEntry(plugin.id, decl, globalMap?.get(decl.id), scopes, resolveTopicId));
+        const place = decl.view === undefined ? undefined : views?.find((v) => v.id === decl.view)?.place;
+        out.push(this.resolveDeclaredEntry(plugin.id, decl, globalMap?.get(decl.id), scopes, resolveTopicId, place));
       }
     }
     return out;
@@ -332,7 +336,8 @@ export class PluginEntryManager {
     decl: GatewayPluginEntry,
     globalDyn: DynamicEntryState | undefined,
     scopes: Map<string, Map<string, DynamicEntryState>> | undefined,
-    resolveTopicId?: (conversation: string) => string | undefined
+    resolveTopicId?: (conversation: string) => string | undefined,
+    place?: GatewayPluginView['place']
   ): ResolvedPluginEntry {
     const topics = this.collectTopicStates(decl.id, scopes, resolveTopicId);
     return {
@@ -345,6 +350,7 @@ export class PluginEntryManager {
       visible: globalDyn ? globalDyn.visible : decl.show === 'always',
       badge: normalizeBadge(globalDyn?.badge),
       ...(decl.view !== undefined ? { view: decl.view } : {}),
+      ...(place !== undefined ? { place } : {}),
       ...(decl.action !== undefined ? { action: decl.action } : {}),
       ...(topics ? { topics } : {}),
     };

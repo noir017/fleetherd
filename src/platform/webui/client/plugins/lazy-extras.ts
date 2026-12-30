@@ -5,7 +5,11 @@ import type { ChangesPluginDeps } from '../features/changes/types.js';
 import type { FilesPluginDeps } from '../features/files/types.js';
 import { GatewayPluginsShellState } from '../features/gateway-plugins/shell-state.js';
 import { GatewayPluginEntriesController } from '../features/gateway-plugins/entries-controller.js';
-import type { GatewayPluginsPluginDeps } from '../features/gateway-plugins/types.js';
+import {
+  CMD_GATEWAY_PLUGINS_SIDE_VIEW,
+  type GatewayPluginsPluginDeps,
+  type GatewayPluginViewEditorInput,
+} from '../features/gateway-plugins/types.js';
 import type { HistoryPluginDeps } from '../features/history/helpers.js';
 import { iterateBadge, iterateIn } from '../features/iterate/words.js';
 import type { IteratePluginDeps } from '../features/iterate/types.js';
@@ -737,6 +741,7 @@ export function createLazyGatewayPluginsPlugin(loader: ExtrasLoader, deps?: Gate
     commands: [
       { id: 'gateway-plugins.refresh', title: tr('gwPlugins.refresh') },
       { id: 'gateway-plugins.openView', title: tr('gwPlugins.viewOpen') },
+      { id: CMD_GATEWAY_PLUGINS_SIDE_VIEW },
     ],
     onActivateShell(ctx) {
       let activityHandle: Disposable | null = null;
@@ -758,7 +763,19 @@ export function createLazyGatewayPluginsPlugin(loader: ExtrasLoader, deps?: Gate
         deps?.onBadgeChange?.();
       };
       if (!deps?.shellState) ctx.subscriptions.add(shellState);
-      ctx.subscriptions.add(new GatewayPluginEntriesController(ctx, shellState, mergedDeps));
+      // A side view's button is on the page from the start; its panel waits for the plugin's code.
+      const sideView = (input: GatewayPluginViewEditorInput): PanelComponent =>
+        createLazyPanel(
+          async () => {
+            const factory = await ctx.commands.execute(CMD_GATEWAY_PLUGINS_SIDE_VIEW, input);
+            return typeof factory === 'function' ? (factory as () => PanelComponent) : null;
+          },
+          () => null,
+          loader,
+          ctx.events,
+          deps?.doc,
+        );
+      ctx.subscriptions.add(new GatewayPluginEntriesController(ctx, shellState, { ...mergedDeps, sideView }));
       ctx.subscriptions.add(shellState.onDidChange(syncActivity));
       ctx.subscriptions.add(
         toDisposable(() => {

@@ -172,7 +172,7 @@ describe('bundled plugin resolution & trust checks', () => {
     });
   });
 
-  it('enforces forbidden directories, manifest id match, and isolation from other plugins (security invariant 12)', () => {
+  it('enforces forbidden directories, manifest id match, and isolation from other plugins', () => {
     const root = mkTempDir();
     const distRoot = path.join(root, 'dist', 'gateway-plugins');
     const srcRoot = path.join(root, 'plugins');
@@ -358,8 +358,9 @@ describe('bundled iteration plugin end-to-end', () => {
       });
       expect(opened.ok).toBe(true);
       if (opened.ok) {
-        const rendered = viewsPanel.render(opened.instance, 'test-session');
-        expect(rendered?.html).toContain('<');
+        expect(opened.assets.js).toMatch(/^api\/gateway-plugins\/views\/assets\/iteration\/[A-Za-z0-9_-]{22}\/index\.js$/);
+        const js = await viewsPanel.asset('iteration', opened.assets.js!.split('/iteration/')[1]!);
+        expect(js?.body.length ?? 0).toBeGreaterThan(0);
         viewsPanel.close(opened.instance, 'test-session');
       }
 

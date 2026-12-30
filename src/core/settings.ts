@@ -380,7 +380,7 @@ const NOT_EDITABLE: Record<string, string> = {
   cleanup: 'voice transcription beyond its two switches',
   transcriber: 'voice transcription beyond its two switches',
   vocabulary: 'voice transcription beyond its two switches',
-  // Security invariant 12: only config.yaml may configure or enable plugins.
+  // Only config.yaml may configure or enable plugins.
   plugins: 'trusted plugins',
   plugin: 'trusted plugins',
 };
@@ -406,7 +406,7 @@ const REFUSAL_REASON: Record<string, string> = {
   'voice transcription beyond its two switches':
     'the transcriber is an endpoint and a key, the vocabulary is a list, and turning the feature on is a `voice:` block to add, not a value to pick (`/setting voice` and `/setting cleanup` appear once it exists)',
   'trusted plugins':
-    'enabling a plugin trusts it to execute code as the gateway OS account, so only direct edits to config.yaml may configure or enable plugins (security invariant 12)',
+    'enabling a plugin trusts it to execute code as the gateway OS account, so only direct edits to config.yaml may configure or enable plugins',
 };
 
 /** Full config paths accepted as aliases for the short keys, so both spellings work. */

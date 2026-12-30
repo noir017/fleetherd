@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	// CapabilityUIViews is the capability required for isolated plugin views.
+	// CapabilityUIViews is the capability required for plugin views in the web UI.
 	CapabilityUIViews = "ui.views"
 	// MethodViewsAsset is the gateway-to-plugin request method for loading view assets in chunks.
 	MethodViewsAsset = "views.asset"
@@ -21,7 +21,7 @@ const (
 	MethodViewsOpen = "views.open"
 	// MethodViewsClose is the gateway-to-plugin notification sent when a view instance closes.
 	MethodViewsClose = "views.close"
-	// MethodViewsCall is the gateway-to-plugin request method forwarded from a view iframe.
+	// MethodViewsCall is the gateway-to-plugin request method forwarded from a view's call().
 	MethodViewsCall = "views.call"
 	// MethodUIEmit is the plugin-to-gateway request method to push events to open views.
 	MethodUIEmit = "ui.emit"
@@ -36,15 +36,21 @@ const (
 	ViewPartHTML ViewPart = "html"
 	ViewPartJS   ViewPart = "js"
 	ViewPartCSS  ViewPart = "css"
+	// ViewPartFile is a file beside the view's index.js, named by Name: a chunk its import() loads.
+	ViewPartFile ViewPart = "file"
 )
 
 var viewIDRegexp = regexp.MustCompile(`^[a-z][a-z0-9-]{0,40}$`)
+
+// viewFileRegexp is one file name, no directory: what a bundler names a chunk.
+var viewFileRegexp = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.(?:js|css)$`)
 
 // ViewAssetRequest is the payload sent by the gateway for views.asset.
 type ViewAssetRequest struct {
 	View   string   `json:"view"`
 	Part   ViewPart `json:"part"`
 	Offset int      `json:"offset"`
+	Name   string   `json:"name,omitempty"`
 }
 
 // ViewAssetResponse is the payload returned by a plugin for views.asset.
@@ -146,51 +152,65 @@ func (p *Plugin) EmitUI(ctx context.Context, params UIEmitParams) (UIEmitResult,
 type ViewAssetOptions struct {
 	// ChunkBytes overrides the chunk size (clamped to 1..ViewAssetChunkBytes).
 	ChunkBytes int
+	// Dirs maps a view id to the directory its files are in, for views that share one bundle;
+	// a view not listed uses its own id.
+	Dirs map[string]string
 }
 
-// ServeViewsDir registers a views.asset handler serving <viewId>/index.{html,js,css} from dir.
+// ServeViewsDir registers a views.asset handler serving <viewId>/index.{html,js,css} and the chunks beside them from dir.
 func (p *Plugin) ServeViewsDir(dir string, opts ...ViewAssetOptions) error {
 	return p.ServeViewsFS(os.DirFS(dir), opts...)
 }
 
-// ServeViewsFS registers a views.asset handler serving <viewId>/index.{html,js,css} from fsys (for example embed.FS).
+// ServeViewsFS registers a views.asset handler serving <viewId>/index.{html,js,css} and the chunks beside them from fsys (for example embed.FS).
 func (p *Plugin) ServeViewsFS(fsys fs.FS, opts ...ViewAssetOptions) error {
 	if fsys == nil {
 		return errors.New("gatewayplugin: views fs must not be nil")
 	}
-	chunkSize := ViewAssetChunkBytes
-	if len(opts) > 0 && opts[0].ChunkBytes > 0 && opts[0].ChunkBytes < chunkSize {
-		chunkSize = opts[0].ChunkBytes
+	var opt ViewAssetOptions
+	if len(opts) > 0 {
+		opt = opts[0]
 	}
 	return p.Handle(MethodViewsAsset, func(_ context.Context, raw json.RawMessage) (any, error) {
 		var req ViewAssetRequest
 		if err := json.Unmarshal(raw, &req); err != nil {
 			return nil, NewRPCError(ErrCodeInvalidParams, "invalid views.asset params", nil)
 		}
-		return readViewAssetChunk(fsys, req, chunkSize)
+		return ReadViewAsset(fsys, req, opt)
 	})
 }
 
-func readViewAssetChunk(fsys fs.FS, req ViewAssetRequest, chunkSize int) (ViewAssetResponse, error) {
+// ReadViewAsset answers one views.asset request from fsys: <dir>/index.{html,js,css}, or <dir>/<Name> for
+// ViewPartFile, where <dir> is the view id or what opt.Dirs maps it to. A missing part is empty text; a
+// missing named file is an error.
+func ReadViewAsset(fsys fs.FS, req ViewAssetRequest, opt ViewAssetOptions) (ViewAssetResponse, error) {
+	chunkSize := ViewAssetChunkBytes
+	if opt.ChunkBytes > 0 && opt.ChunkBytes < chunkSize {
+		chunkSize = opt.ChunkBytes
+	}
 	if !viewIDRegexp.MatchString(req.View) {
 		return ViewAssetResponse{}, NewRPCError(ErrCodeInvalidParams, fmt.Sprintf("invalid view id %q", req.View), nil)
 	}
 	if req.Offset < 0 {
 		return ViewAssetResponse{}, NewRPCError(ErrCodeInvalidParams, "offset must be >= 0", nil)
 	}
-	fileName, ok := viewPartFileName(req.Part)
+	fileName, ok := viewPartFileName(req)
 	if !ok {
 		return ViewAssetResponse{}, NewRPCError(ErrCodeInvalidParams, fmt.Sprintf("invalid view part %q", req.Part), nil)
 	}
+	dir := req.View
+	if mapped, ok := opt.Dirs[req.View]; ok && mapped != "" {
+		dir = mapped
+	}
 
-	assetPath := path.Join(req.View, fileName)
+	assetPath := path.Join(dir, fileName)
 	data, err := fs.ReadFile(fsys, assetPath)
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) && req.Part != ViewPartHTML {
+		if errors.Is(err, fs.ErrNotExist) && req.Part != ViewPartFile {
 			return ViewAssetResponse{Text: ""}, nil
 		}
 		if errors.Is(err, fs.ErrNotExist) {
-			return ViewAssetResponse{}, NewRPCError(ErrCodeInvalidParams, fmt.Sprintf("view %q asset %s not found", req.View, fileName), nil)
+			return ViewAssetResponse{}, NewRPCError(ErrCodeInvalidParams, fmt.Sprintf("view %q has no file %s", req.View, fileName), nil)
 		}
 		return ViewAssetResponse{}, NewRPCError(ErrCodeInternalError, fmt.Sprintf("failed to read %s: %v", assetPath, err), nil)
 	}
@@ -198,14 +218,16 @@ func readViewAssetChunk(fsys fs.FS, req ViewAssetRequest, chunkSize int) (ViewAs
 	return sliceUTF8Chunk(data, req.Offset, chunkSize), nil
 }
 
-func viewPartFileName(part ViewPart) (string, bool) {
-	switch part {
+func viewPartFileName(req ViewAssetRequest) (string, bool) {
+	switch req.Part {
 	case ViewPartHTML:
 		return "index.html", true
 	case ViewPartJS:
 		return "index.js", true
 	case ViewPartCSS:
 		return "index.css", true
+	case ViewPartFile:
+		return req.Name, viewFileRegexp.MatchString(req.Name)
 	default:
 		return "", false
 	}

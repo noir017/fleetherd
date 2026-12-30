@@ -118,6 +118,26 @@ describe('parseGatewayPluginManifest', () => {
     expect(full.ok).toBe(true);
   });
 
+  it('takes a side view, shown only by an activity entry', () => {
+    const views = [
+      { id: 'list', title: 'List', place: 'side' },
+      { id: 'page', title: 'Page', place: 'page' },
+    ];
+    const ok = parseGatewayPluginManifest(
+      minimalManifest({
+        contributes: { views, entries: [{ id: 'nav', where: 'activity', title: 'Nav', icon: 'iterate', show: 'always', view: 'list' }] },
+      })
+    );
+    expect(ok.ok).toBe(true);
+    const bad = parseGatewayPluginManifest(
+      minimalManifest({
+        contributes: { views, entries: [{ id: 'nav', where: 'topic-tool', title: 'Nav', icon: 'iterate', show: 'always', view: 'list' }] },
+      })
+    );
+    expect(bad.ok).toBe(false);
+    if (!bad.ok) expect(bad.error).toContain('only an "activity" entry');
+  });
+
   it('rejects unknown fields at root and nested levels', () => {
     const cases: Array<[Record<string, unknown>, string]> = [
       [{ ...minimalManifest(), extra: 1 }, 'extra'],

@@ -5,6 +5,13 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [4.4.0] - 2026-12-30
+
+### Changed
+
+- **Gateway plugin pages open as fast as built-in ones, and the Iteration plugin's list is now on the right side bar.** A plugin view no longer runs in a sandboxed iframe that was rebuilt, with a 674 KB document downloaded again, on every open: its code is an ES module loaded once by a content-hashed address the browser keeps, split into chunks loaded when needed, and run on the page with the page's own components, styles and language. Views stay as they were left when hidden, switched away from or closed and opened again. Plugins can declare a `side` view, shown in the right side bar behind a button on the right activity bar, and open their page views from it in the editor area; the Iteration plugin's entry moves there from the left bar. For plugin authors, `sdk/webview`'s `defineView((client, root) => …)` replaces `connect()` (rebuild with the SDK's build helper), and enabling a gateway plugin now also trusts its views to run as the signed-in page, as Web UI plugins already do.
+- **The Iteration plugin's page is one task list you can act on.** What needs you comes first with its actual reason and buttons, then what is running, what is queued, and the finished ones folded away; the stat cards and the six-column board are gone. Clicking a task's title opens its latest run's conversation, its check status opens the check's conversation, and accepting, sending back, approving a plan or granting access happen in place, including the cross-iteration "waiting on me" list. A task the plugin got no delivery from says so instead of "tried several times". The nine tabs are now Tasks, Plan, Records and Settings, and the page follows the Web UI's own components and styles.
+
 ## [4.3.2] - 2026-12-30
 
 ### Fixed

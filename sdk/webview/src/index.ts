@@ -1,7 +1,7 @@
-export { connect, DEFAULT_CONNECT_TIMEOUT_MS } from './client.js';
+export { defineView, isViewDefinition, type ViewSetup } from './view.js';
 export { WebviewBridgeError, type WebviewBridgeErrorCode, type WebviewBridgeErrorOptions } from './errors.js';
-export { applyLocaleToRoot, applyThemeToRoot, normalizeTheme } from './theme.js';
-export { getUI, requireUI, syncUiLocale, WEBVIEW_UI_GLOBAL, WEBVIEW_UI_VERSION } from './ui.js';
+export { getUI, requireUI, WEBVIEW_UI_GLOBAL, WEBVIEW_UI_VERSION } from './ui.js';
+export { FLEETHERD_VIEW } from './types.js';
 export type {
   FleetherdUI,
   UiActionBarController,
@@ -70,14 +70,17 @@ export type {
   UiTreeOptions,
 } from './ui.js';
 export type {
-  ConnectOptions,
   DefaultWebviewEventMap,
   DefaultWebviewMethodMap,
-  DocumentLike,
-  MessagePortLike,
   ResolvedTheme,
-  RootElementLike,
   Unsubscribe,
+  ViewCleanup,
+  ViewDefinition,
+  ViewHostBridge,
+  ViewHostEvent,
+  ViewHostFailure,
+  ViewHostStream,
+  ViewMountResult,
   WebviewCallArgs,
   WebviewCallOptions,
   WebviewClient,
@@ -87,9 +90,9 @@ export type {
   WebviewEventMap,
   WebviewMethodMap,
   WebviewMethodSpec,
+  WebviewOpenViewOptions,
   WebviewStream,
   WebviewStreamDropPolicy,
   WebviewStreamOpenOptions,
   WebviewTheme,
-  WindowLike,
 } from './types.js';
