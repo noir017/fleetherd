@@ -249,7 +249,7 @@ export function renderRow(host: RowHost, iteration: string, row: TaskRow, opts: 
           @click=${() => toggle(host, iteration, row)}>${ic(ui, open ? 'chevronDown' : 'chevronRight')}</button>
       </span>
     </div>
-    ${opts.card || attn ? renderCard(host, iteration, row, actions) : row.landing?.state === 'pending' ? ui.html`<div class="itp-card is-soft">${renderLanding(host, row)}</div>` : ui.nothing}
+    ${opts.card || attn ? renderCard(host, iteration, row, actions) : row.landing?.state === 'pending' ? ui.html`<div class="itp-card is-soft">${renderLanding(host, row, false)}</div>` : ui.nothing}
     ${open ? renderDetail(host, iteration, row, actions, opts.card || attn) : ui.nothing}
   </div>`;
 }
@@ -300,12 +300,13 @@ function renderButtons(host: RowHost, iteration: string, row: TaskRow, actions: 
   </div>`;
 }
 
-function renderLanding(host: RowHost, row: TaskRow): unknown {
+/** Work kept on the fallback branch. The git error goes with it only where the person acts on this task. */
+function renderLanding(host: RowHost, row: TaskRow, withDetail = true): unknown {
   const { ui, t } = host.ctx;
   const l = row.landing;
   if (l?.state !== 'pending') return ui.nothing;
   return ui.html`<div class="itp-facts is-warn">${t('landingPending')}${l.reason ? ` · ${word(t, 'landing', l.reason)}` : ''}${l.branch ? ui.html` · <code>${l.branch}</code>` : ui.nothing}</div>
-    ${l.detail ? ui.html`<div class="itp-why">${l.detail}</div>` : ui.nothing}`;
+    ${withDetail && l.detail ? ui.html`<div class="itp-why">${l.detail}</div>` : ui.nothing}`;
 }
 
 function renderCard(host: RowHost, iteration: string, row: TaskRow, actions: readonly string[]): unknown {
