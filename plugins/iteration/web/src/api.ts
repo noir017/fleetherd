@@ -31,7 +31,9 @@ export interface Summary {
   readonly createdAt: number;
   readonly updatedAt: number;
   readonly needs?: number;
+  readonly reworkLimit?: number;
   readonly current?: { readonly task: string; readonly title: string; readonly agent?: string };
+  readonly landing?: { readonly pending: number; readonly branch: string; readonly reason?: string; readonly detail?: string };
   readonly mainTopicId?: string;
   readonly waitUntil?: number;
   readonly actions?: readonly string[];
@@ -79,7 +81,8 @@ export interface TaskRow {
   readonly accepted?: boolean;
   readonly acceptance?: Acceptance;
   readonly delivery?: Delivery;
-  readonly landing?: { readonly state: string; readonly branch?: string; readonly reason?: string };
+  readonly landing?: { readonly state: string; readonly branch?: string; readonly reason?: string; readonly detail?: string };
+  readonly staleInputs?: readonly { readonly task: string; readonly usedRev: number; readonly nowRev: number }[];
   readonly git?: { readonly head?: string; readonly commits?: number; readonly filesTotal?: number };
   readonly reply?: { readonly status: string; readonly chars?: number };
   readonly source?: ActorRef;
@@ -134,6 +137,7 @@ export interface Run {
   readonly baseOid?: string;
   readonly error?: string;
   readonly reason?: string;
+  readonly brief?: string;
   readonly outputRev?: number;
   readonly startedAt: number;
   readonly endedAt?: number;

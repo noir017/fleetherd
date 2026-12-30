@@ -168,3 +168,8 @@
   .itp-dec-title{padding:12px 12px 4px}
   .itp-dec-list{padding:0 12px 24px}
 }
+.itp-card.is-soft{border-left-color:var(--fh-line);background:none;padding:2px 10px}
+.itp-brief summary{cursor:pointer;color:var(--fh-fg-dim);font-size:var(--fh-fs-xs)}
+.itp-itdec:empty{display:none}
+.itp-itdec{margin-top:12px}
+.itp-itdec .itp-card{margin-left:0}

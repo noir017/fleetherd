@@ -1,6 +1,7 @@
 import { failure, requestId, type Board, type Changed, type TaskRow } from './api.js';
-import { act, refreshDetail, renderRow, RowState, type RowHost } from './card.js';
+import { act, refreshDetail, renderIterationDecision, renderRow, RowState, type RowHost } from './card.js';
 import { div, ic, Keyed, place, type Ctx } from './dom.js';
+import { word } from './i18n.js';
 import { blockers, GROUPS, grouped, matches, type Group } from './model.js';
 
 /** What the task list remembers for the life of the page, per iteration. */
@@ -41,6 +42,7 @@ export class TasksTab implements RowHost {
   private readonly toolbar = div('itp-toolbar');
   private readonly batch = div('itp-batch');
   private readonly empty = div('itp-empty');
+  private readonly itDecision = div('itp-itdec');
   private readonly sections = new Map<Group, { el: HTMLElement; head: HTMLElement; list: HTMLElement }>();
   private readonly rowEls = new Keyed(() => div('itp-row-slot'));
 
@@ -60,7 +62,7 @@ export class TasksTab implements RowHost {
       groups.append(el);
       this.sections.set(g, { el, head, list });
     }
-    host.replaceChildren(this.toolbar, this.batch, this.empty, groups);
+    host.replaceChildren(this.toolbar, this.batch, this.itDecision, this.empty, groups);
   }
 
   byId(): ReadonlyMap<string, TaskRow> {
@@ -116,6 +118,23 @@ export class TasksTab implements RowHost {
     const groups = grouped(shown);
     this.drawToolbar();
     this.drawBatch();
+    const landing = this.board?.iteration.landing;
+    ui.render(
+      landing
+        ? renderIterationDecision(
+            this.ctx,
+            {
+              iteration: this.env.iteration,
+              kind: 'landing',
+              summary: t('landingN', { n: landing.pending, branch: landing.branch }) + (landing.reason ? ` · ${word(t, 'landing', landing.reason)}` : ''),
+              ...(landing.detail ? { detail: landing.detail } : {}),
+              actions: this.board?.iteration.actions ?? [],
+            },
+            () => this.env.reload(),
+          )
+        : ui.nothing,
+      this.itDecision,
+    );
     ui.render(
       tasks.length === 0
         ? ui.renderEmptyState({ icon: 'goal', title: t('emptyTasks'), description: t('emptyTasksHint'), action: this.addable() ? { label: t('addTask'), onClick: () => this.openAdd() } : undefined })

@@ -249,7 +249,7 @@ export function renderRow(host: RowHost, iteration: string, row: TaskRow, opts: 
           @click=${() => toggle(host, iteration, row)}>${ic(ui, open ? 'chevronDown' : 'chevronRight')}</button>
       </span>
     </div>
-    ${opts.card || attn ? renderCard(host, iteration, row, actions) : ui.nothing}
+    ${opts.card || attn ? renderCard(host, iteration, row, actions) : row.landing?.state === 'pending' ? ui.html`<div class="itp-card is-soft">${renderLanding(host, row)}</div>` : ui.nothing}
     ${open ? renderDetail(host, iteration, row, actions, opts.card || attn) : ui.nothing}
   </div>`;
 }
@@ -297,6 +297,14 @@ function renderButtons(host: RowHost, iteration: string, row: TaskRow, actions: 
   </div>`;
 }
 
+function renderLanding(host: RowHost, row: TaskRow): unknown {
+  const { ui, t } = host.ctx;
+  const l = row.landing;
+  if (l?.state !== 'pending') return ui.nothing;
+  return ui.html`<div class="itp-facts is-warn">${t('landingPending')}${l.reason ? ` · ${word(t, 'landing', l.reason)}` : ''}${l.branch ? ui.html` · <code>${l.branch}</code>` : ui.nothing}</div>
+    ${l.detail ? ui.html`<div class="itp-why">${l.detail}</div>` : ui.nothing}`;
+}
+
 function renderCard(host: RowHost, iteration: string, row: TaskRow, actions: readonly string[]): unknown {
   const { ui, t } = host.ctx;
   const f = facts(host, row);
@@ -305,7 +313,8 @@ function renderCard(host: RowHost, iteration: string, row: TaskRow, actions: rea
   return ui.html`<div class="itp-card">
     <div class="itp-reason">${reason}</div>
     ${detail ? ui.html`<div class="itp-why">${detail}</div>` : ui.nothing}
-    ${row.landing?.state === 'pending' ? ui.html`<div class="itp-facts is-warn">${t('landingPending')}${row.landing.reason ? ` · ${row.landing.reason}` : ''}${row.landing.branch ? ` · ${row.landing.branch}` : ''}</div>` : ui.nothing}
+    ${renderLanding(host, row)}
+    ${(row.staleInputs ?? []).map((x) => ui.html`<div class="itp-facts is-warn">${t('staleInput', { task: x.task, used: x.usedRev, now: x.nowRev })}</div>`)}
     ${f.length ? ui.html`<div class="itp-facts">${f.join(' · ')}</div>` : ui.nothing}
     ${row.review ? ui.html`<div class="itp-basis"><b>${verdictLabel(row.review, t)}</b>${row.review.basis ? ui.html` <span>${row.review.basis}</span>` : ui.nothing}</div>` : ui.nothing}
     ${renderButtons(host, iteration, row, actions)}
@@ -414,6 +423,7 @@ function runLine(host: RowHost, run: Run): unknown {
     <span class="itp-run-head">${word(t, 'role', run.role)}${run.outputRev ? ` · ${t('rev', { n: run.outputRev })}` : ''} · ${run.agent} · ${word(t, 'run', run.state)} · ${when}</span>
     ${run.topicId ? ui.html`<button type="button" class="itp-link" @click=${() => host.ctx.client.openTopic(run.topicId!)}>${run.role === 'review' ? t('act.reviewChat') : t('act.chat')}</button>` : ui.nothing}
     ${run.reason ? ui.html`<div class="itp-why">${run.reason}</div>` : ui.nothing}
+    ${run.brief ? ui.html`<details class="itp-brief"><summary>${t('brief')}</summary><pre class="itp-pre">${run.brief}</pre></details>` : ui.nothing}
     ${run.error ? ui.html`<div class="itp-err">${t('error')}: ${run.error}</div>` : ui.nothing}
   </li>`;
 }
@@ -466,4 +476,28 @@ function renderDetail(host: RowHost, iteration: string, row: TaskRow, actions: r
       : ui.nothing}
     ${cardShown ? ui.nothing : ui.html`${renderButtons(host, iteration, row, actions)}${renderDraft(host, iteration, row)}${renderDiff(host, iteration, row)}`}
   </div>`;
+}
+
+/** A decision about the whole iteration, not one task: today, work kept on the fallback branch. */
+export function renderIterationDecision(
+  ctx: Ctx,
+  d: { iteration: string; kind: string; detail?: string; summary?: string; actions: readonly string[] },
+  after: () => void,
+): unknown {
+  const { ui, t, api } = ctx;
+  const retry = async (): Promise<void> => {
+    try {
+      await api.call('ui.iteration.landing.retry', { iteration: d.iteration, requestId: requestId() });
+    } catch (err) {
+      ui.showToast(api.has('ui.iteration.landing.retry') ? failure(err).message : t('notYet'), { tone: 'err' });
+    }
+    after();
+  };
+  return ui.html`<div class="itp-row is-needs"><div class="itp-card">
+    <div class="itp-reason">${d.summary ?? word(t, 'wait', d.kind)}</div>
+    ${d.detail ? ui.html`<div class="itp-why">${d.detail}</div>` : ui.nothing}
+    <div class="itp-acts">
+      ${d.actions.includes('retry_landing') && api.has('ui.iteration.landing.retry') ? ui.html`<button type="button" class="fh-btn fh-btn--primary" @click=${() => void retry()}>${t('act.retry_landing')}</button>` : ui.nothing}
+    </div>
+  </div></div>`;
 }

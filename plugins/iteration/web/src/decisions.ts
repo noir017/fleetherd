@@ -1,7 +1,7 @@
 import { failure, type Decision, type TaskRow } from './api.js';
-import { renderRow, RowState, type RowHost } from './card.js';
+import { renderIterationDecision, renderRow, RowState, type RowHost } from './card.js';
 import { div, ic, Keyed, place, type Ctx } from './dom.js';
-import { extend, word } from './i18n.js';
+import { extend } from './i18n.js';
 import { memo } from './memo.js';
 import { needsCount, needsPerson } from './model.js';
 
@@ -48,9 +48,7 @@ export function mount(ctx: Ctx, host: HTMLElement): { refresh(): Promise<void>; 
     ui.render(
       d.row
         ? renderRow(rowHost, d.iteration, d.row, { selectable: false, card: true })
-        : ui.html`<div class="itp-row is-needs"><div class="itp-card"><div class="itp-reason">${word(t, 'wait', d.kind)}</div>
-            ${d.detail ? ui.html`<div class="itp-facts">${d.detail}</div>` : ui.nothing}
-            <div class="itp-acts"><button type="button" class="fh-btn fh-btn--secondary" @click=${() => ctx.openIteration(d.iteration, d.iterationTitle ?? d.iteration)}>${t('d.open')}</button></div></div></div>`,
+        : renderIterationDecision(ctx, { iteration: d.iteration, kind: d.kind, ...(d.detail ? { detail: d.detail } : {}), actions: d.actions ?? [] }, () => void refresh()),
       el,
     );
     return el;
