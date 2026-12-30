@@ -24,6 +24,7 @@ type promptBuildInput struct {
 	ExplorationHistory []store.ExplorationHistoryRecord
 	ReadyCount         int
 	Rehydrated         bool
+	Again              *askAgain
 }
 
 func buildManagerPrompt(in promptBuildInput) string {
@@ -61,6 +62,10 @@ func buildManagerPrompt(in promptBuildInput) string {
 			}
 			fmt.Fprintf(&b, "- [%s] %s\n", sender, strings.TrimSpace(m.Text))
 		}
+	}
+
+	if in.Again != nil {
+		b.WriteString(in.Again.about)
 	}
 
 	b.WriteString("\n## Current Plan & Tasks\n")
@@ -127,6 +132,9 @@ func buildManagerPrompt(in promptBuildInput) string {
 	}
 
 	footer := buildToolInstructions(in.RunKind, in.Config.ExploreBatchSize)
+	if in.Again != nil {
+		footer = in.Again.instructions
+	}
 	maxRunes := in.Config.MaxPromptRunes
 	if maxRunes <= 0 {
 		maxRunes = store.DefaultManagerMaxPromptRunes

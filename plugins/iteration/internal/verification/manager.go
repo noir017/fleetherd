@@ -360,6 +360,11 @@ func (m *Manager) StartVerification(ctx context.Context, req StartVerificationRe
 		return nil, err
 	}
 
+	wt, err := m.store.GetWorktreeForAttemptOrLatest(ctx, it.ID, task.ID, attemptNo)
+	if err != nil && !errors.Is(err, domain.ErrNotFound) {
+		return nil, err
+	}
+
 	brief := BuildVerificationBrief(BriefInput{
 		IterationID:          it.ID,
 		IterationTitle:       it.Title,
@@ -375,6 +380,7 @@ func (m *Manager) StartVerification(ctx context.Context, req StartVerificationRe
 		VerificationNo:       nextVerNo,
 		WorkDir:              effectiveCwd,
 		WorkspaceChanges:     workspaceChanges,
+		BaseCommit:           wt.BaseCommit,
 		RecheckNote:          req.RecheckNote,
 		Artifacts:            snapshot,
 		ArtifactManifestHash: manifestHash,

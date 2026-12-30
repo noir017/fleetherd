@@ -25,6 +25,7 @@ type BriefInput struct {
 	VerificationNo       int
 	WorkDir              string
 	WorkspaceChanges     string
+	BaseCommit           string
 	RecheckNote          string
 	Artifacts            []ArtifactSnapshotEntry
 	ArtifactManifestHash string
@@ -111,6 +112,7 @@ func BuildVerificationBrief(in BriefInput) BuiltPrompt {
 	if s := strings.TrimSpace(in.HumanHint); s != "" {
 		sections = append(sections, briefSection{name: "human_hint", heading: store.HumanHintHeading, body: s, trimOrder: 6})
 	}
+	sections = append(sections, briefSection{name: "not_surplus", heading: "## What Was There Before", body: notSurplus(in.BaseCommit), trimOrder: 6})
 	if s := strings.TrimSpace(in.WorkspaceChanges); s != "" {
 		sections = append(sections, briefSection{name: "workspace_changes", heading: "## Shared-Directory File Changes", body: s, trimOrder: 4})
 	}
@@ -206,6 +208,15 @@ func BuildVerificationBrief(in BriefInput) BuiltPrompt {
 		Truncated:         true,
 		TruncatedSections: truncatedNames,
 	}
+}
+
+// notSurplus keeps a reviewer from having the project's own files, or what other tasks made, deleted as surplus.
+func notSurplus(baseCommit string) string {
+	since := ""
+	if base := strings.TrimSpace(baseCommit); base != "" {
+		since = fmt.Sprintf("This task began from commit %s: `git ls-tree -r --name-only %s` lists what was there, `git diff %s` shows what changed since.\n", base, base, base)
+	}
+	return since + "Files that were there before this task began, and results of other tasks that were accepted, are not surplus output of this task, whatever the criteria say about the project as a whole. Do not reject because of them and do not ask for them to be deleted or undone, unless the task requirements themselves say that they are to be deleted."
 }
 
 func formatArtifactManifest(entries []ArtifactSnapshotEntry) string {

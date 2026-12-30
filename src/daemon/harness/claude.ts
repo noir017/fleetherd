@@ -120,6 +120,7 @@ export const claudeProfile: HarnessProfile = {
       air: { version: 1, capabilities: [SESSION_FAILURE_CAPABILITY, NATIVE_SUBAGENT_SESSIONS, ASYNC_TASKS_CAPABILITY] },
     },
   }),
+  reportsBackgroundTasks: true,
   quota: {
     read: readClaudeQuota,
     // Per agent: the relay and key it probes with are its own environment's.

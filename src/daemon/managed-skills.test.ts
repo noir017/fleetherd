@@ -6,6 +6,7 @@ import type { AgentDef } from '../config/schema.js';
 import type { Welcome } from '../remote/connection.js';
 import type { HostFiles } from './provision.js';
 import { applyManagedSkills, createManagedSkillsProvision, managedSkillsHome, placeManagedSkills } from './managed-skills.js';
+import { listTree } from './skill-copy.js';
 import { archiveSkill, createSkill, patchSkill, removeSkillFile, setResident, setResidentAgents, showSkill, skillDir, writeSkillFile } from './skills-store.js';
 
 /**
@@ -151,6 +152,38 @@ describe('applyManagedSkills', () => {
   it('does nothing from a test worker, which is not the CLI', () => {
     expect(placeManagedSkills(claude, home)).toEqual([]);
     expect(fs.existsSync(managedSkillsHome(home))).toBe(false);
+  });
+
+  it('replaces symlinks inside the copy instead of writing through them outside the copy', () => {
+    applyManagedSkills(claude, home, dir);
+    const outside = path.join(home, 'outside');
+    const outsideFile = path.join(outside, 'secret.txt');
+    const outsideDir = path.join(outside, 'dir');
+    fs.mkdirSync(outsideDir, { recursive: true });
+    fs.writeFileSync(outsideFile, 'outside-file');
+    fs.writeFileSync(path.join(outsideDir, 'keep.txt'), 'outside-dir');
+
+    fs.rmSync(path.join(copy(), 'SKILL.md'), { force: true });
+    fs.symlinkSync(outsideFile, path.join(copy(), 'SKILL.md'));
+    fs.rmSync(path.join(copy(), 'references'), { recursive: true, force: true });
+    fs.symlinkSync(outsideDir, path.join(copy(), 'references'));
+
+    const shown = showSkill('deploy-check', undefined, dir);
+    patchSkill({ name: 'deploy-check', version: shown.version, content: residentMd('updated', 'updated'), now: T0 + 2 }, dir);
+    writeSkillFile({ name: 'deploy-check', file: 'references/api.md', content: 'API-v2', now: T0 + 3 }, dir);
+
+    applyManagedSkills(claude, home, dir);
+
+    expect(fs.readdirSync(outside).sort()).toEqual(['dir', 'secret.txt']);
+    expect(fs.readFileSync(outsideFile, 'utf8')).toBe('outside-file');
+    expect(fs.readdirSync(outsideDir)).toEqual(['keep.txt']);
+    expect(fs.readFileSync(path.join(outsideDir, 'keep.txt'), 'utf8')).toBe('outside-dir');
+
+    expect(fs.lstatSync(path.join(copy(), 'SKILL.md')).isFile()).toBe(true);
+    expect(fs.readFileSync(path.join(copy(), 'SKILL.md'), 'utf8')).toContain('updated');
+    expect(fs.lstatSync(path.join(copy(), 'references')).isDirectory()).toBe(true);
+    expect(fs.lstatSync(path.join(copy(), 'references', 'api.md')).isFile()).toBe(true);
+    expect(fs.readFileSync(path.join(copy(), 'references', 'api.md'), 'utf8')).toBe('API-v2');
   });
 });
 
@@ -549,5 +582,69 @@ describe('placeManagedSkills on a remote host', () => {
     expect(provision.meta?.(museLaptop)).toEqual({
       skills: [{ name: 'deploy-check', description: 'Use when checking a deployment' }],
     });
+  });
+
+  it('clears symlinks inside a remote copy before writing, leaving outside targets untouched', async () => {
+    const remoteHome = path.join(home, 'remote-home');
+    const outside = path.join(home, 'remote-outside');
+    const outsideFile = path.join(outside, 'secret.txt');
+    const outsideDir = path.join(outside, 'dir');
+    fs.mkdirSync(remoteHome, { recursive: true });
+    fs.mkdirSync(outsideDir, { recursive: true });
+    fs.writeFileSync(outsideFile, 'outside-file');
+    fs.writeFileSync(path.join(outsideDir, 'keep.txt'), 'outside-dir');
+
+    const host: HostFiles = {
+      id: 'h1',
+      async writeFile(p: string, data: Uint8Array, mode = 0o444): Promise<void> {
+        fs.mkdirSync(path.dirname(p), { recursive: true, mode: 0o700 });
+        const tmp = path.join(path.dirname(p), `.${path.basename(p)}.tmp-${process.pid}`);
+        fs.rmSync(tmp, { force: true });
+        fs.writeFileSync(tmp, data, { mode });
+        fs.renameSync(tmp, p);
+      },
+      async listFiles(dirPath: string): Promise<string[]> {
+        return listTree(dirPath);
+      },
+      async removePath(p: string): Promise<{ removed: boolean; path: string }> {
+        fs.rmSync(p, { recursive: true, force: true });
+        return { removed: true, path: p };
+      },
+      async ensureLink(_t: string, link: string): Promise<{ outcome: string; link: string }> {
+        return { outcome: 'linked', link };
+      },
+      async removeLink(link: string): Promise<{ outcome: string; link: string }> {
+        return { outcome: 'removed', link };
+      },
+      async sweepSkillLinks(): Promise<string[]> {
+        return [];
+      },
+    };
+
+    const provision = createManagedSkillsProvision(dir);
+    await provision.remote(host, claude, remoteHome, welcome('i1'));
+
+    const remoteCopy = path.join(remoteHome, '.fleetherd', 'skills', 'deploy-check');
+    fs.rmSync(path.join(remoteCopy, 'SKILL.md'), { force: true });
+    fs.symlinkSync(outsideFile, path.join(remoteCopy, 'SKILL.md'));
+    fs.rmSync(path.join(remoteCopy, 'references'), { recursive: true, force: true });
+    fs.symlinkSync(outsideDir, path.join(remoteCopy, 'references'));
+
+    const shown = showSkill('deploy-check', undefined, dir);
+    patchSkill({ name: 'deploy-check', version: shown.version, content: residentMd('updated', 'updated'), now: T0 + 2 }, dir);
+    writeSkillFile({ name: 'deploy-check', file: 'references/api.md', content: 'API-v2', now: T0 + 3 }, dir);
+
+    await provision.remote(host, claude, remoteHome, welcome('i1'));
+
+    expect(fs.readdirSync(outside).sort()).toEqual(['dir', 'secret.txt']);
+    expect(fs.readFileSync(outsideFile, 'utf8')).toBe('outside-file');
+    expect(fs.readdirSync(outsideDir)).toEqual(['keep.txt']);
+    expect(fs.readFileSync(path.join(outsideDir, 'keep.txt'), 'utf8')).toBe('outside-dir');
+
+    expect(fs.lstatSync(path.join(remoteCopy, 'SKILL.md')).isFile()).toBe(true);
+    expect(fs.readFileSync(path.join(remoteCopy, 'SKILL.md'), 'utf8')).toContain('updated');
+    expect(fs.lstatSync(path.join(remoteCopy, 'references')).isDirectory()).toBe(true);
+    expect(fs.lstatSync(path.join(remoteCopy, 'references', 'api.md')).isFile()).toBe(true);
+    expect(fs.readFileSync(path.join(remoteCopy, 'references', 'api.md'), 'utf8')).toBe('API-v2');
   });
 });

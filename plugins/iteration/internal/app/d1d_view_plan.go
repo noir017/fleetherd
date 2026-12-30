@@ -240,6 +240,7 @@ func (a *App) handleViewPlanReject(ctx context.Context, req *gatewayplugin.ViewC
 	}); err != nil {
 		return nil, mapC3aError(err)
 	}
+	a.triggerAutoWake(in.IterationID, "plan_sent_back") // the main agent's turn: planner.ReconcileIteration
 	return a.buildPlanView(ctx, in.IterationID, in.VersionNo)
 }
 

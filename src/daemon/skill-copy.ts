@@ -21,6 +21,10 @@ export function syncSkillCopy(copy: string, files: ReadonlyMap<string, Buffer>):
     } catch {
       // not there yet
     }
+    for (const rel of listTree(copy)) {
+      // A link where the skill has a directory: what is written there would be written behind it.
+      if (inTheWay(rel, files)) fs.rmSync(path.join(copy, ...rel.split('/')), { force: true });
+    }
     for (const [rel, data] of files) {
       const dest = path.join(copy, ...rel.split('/'));
       try {
@@ -40,6 +44,11 @@ export function syncSkillCopy(copy: string, files: ReadonlyMap<string, Buffer>):
   } catch (e) {
     return { outcome: 'failed', detail: e instanceof Error ? e.message : String(e) };
   }
+}
+
+/** Whether something that is no directory (a link to one is listed as a file) is where `files` has one. */
+export function inTheWay(rel: string, files: ReadonlyMap<string, unknown>): boolean {
+  return [...files.keys()].some((f) => f.startsWith(`${rel}/`));
 }
 
 /** Every file under `dir`, as relative `/` paths; none for a directory that does not exist. */

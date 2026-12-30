@@ -85,6 +85,11 @@ export interface TopicSummary {
   readonly visibility?: TopicVisibility;
   readonly busy: boolean;
   /**
+   * What will bring the agent back by itself between its turns: commands, watchers and sub-agents it left running, and its
+   * answer to one that has just ended. Absent when the gateway cannot tell: the agent does not say.
+   */
+  readonly backgroundTasks?: number;
+  /**
    * Why nobody works in the topic, absent when it is whole. Opening it again under its key, or ensuring it, makes it
    * whole in its place; until then a message to it is refused with reason `topic_broken`.
    */
@@ -146,6 +151,8 @@ export interface TopicTurnRecord {
   readonly refused?: string;
   readonly turnSeq?: number;
   readonly usage?: TopicTurnUsage;
+  /** TopicSummary.backgroundTasks as the turn ended. */
+  readonly backgroundTasks?: number;
 }
 
 export interface EnsureTopicParams {
