@@ -1,5 +1,0 @@
-method views.stream
-viewmethod ui.iteration.outcomes
-viewmethod ui.iteration.outcomes.accept-batch
-viewmethod ui.iteration.outcomes.diff
-viewmethod ui.iteration.outcomes.preview

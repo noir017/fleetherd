@@ -1,9 +1,0 @@
-method iteration.limits.check-manager
-method iteration.limits.get
-method iteration.limits.set
-method iteration.limits.status
-method iteration.limits.usage.bind-topic
-method iteration.limits.usage.record
-source gateway.agents
-cap agents.health
-startup 250 c7a.limits.register-gates

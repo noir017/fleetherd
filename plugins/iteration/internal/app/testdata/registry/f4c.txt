@@ -1,1 +1,0 @@
-startup 320 f4c.artifacts.init
