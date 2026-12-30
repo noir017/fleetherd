@@ -52,10 +52,10 @@ type fakeGateway struct {
 type fakeTopic struct {
 	// cwd is where the session was opened; place is where its last message said to work.
 	id, key, agent, cwd, place string
-	tools               []string
-	turns               []*sdk.TopicTurnRecord
-	replies             map[int]string
-	busy                bool
+	tools                      []string
+	turns                      []*sdk.TopicTurnRecord
+	replies                    map[int]string
+	busy                       bool
 }
 
 type prompt struct{ topic, key, text string }
