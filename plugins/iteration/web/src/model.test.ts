@@ -15,13 +15,14 @@ test('each task lands in exactly one group, and what waits on a person goes firs
     row({ id: 'a', phase: 'accept', waitReason: 'human_accept' }),
     row({ id: 'p', approved: false }),
     row({ id: 'quota', waitReason: 'quota' }),
+    row({ id: 'down', waitReason: 'agents_unavailable' }),
     row({ id: 'd', phase: 'done' }),
     row({ id: 's', phase: 'skipped', approved: false }),
   ];
   const g = grouped(rows);
   assert.deepEqual(g.needs.map((r) => r.id), ['a', 'p']);
   assert.deepEqual(g.working.map((r) => r.id), ['w', 'r']);
-  assert.deepEqual(g.queued.map((r) => r.id), ['q', 'quota']);
+  assert.deepEqual(g.queued.map((r) => r.id), ['q', 'quota', 'down']);
   assert.deepEqual(g.done.map((r) => r.id), ['d', 's']);
   assert.equal(Object.values(g).flat().length, rows.length);
 });
