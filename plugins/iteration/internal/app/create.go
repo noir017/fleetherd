@@ -90,10 +90,15 @@ type preview struct {
 type previews struct {
 	mu   sync.Mutex
 	byID map[string]preview
-	ids  map[string]string
+	ids  map[string]keyedID
 }
 
-func newPreviews() *previews { return &previews{byID: map[string]preview{}, ids: map[string]string{}} }
+type keyedID struct {
+	id string
+	at time.Time
+}
+
+func newPreviews() *previews { return &previews{byID: map[string]preview{}, ids: map[string]keyedID{}} }
 
 const previewLife = 2 * time.Hour
 
@@ -102,11 +107,12 @@ const previewLife = 2 * time.Hour
 func (p *previews) idFor(createKey string) string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if id, ok := p.ids[createKey]; ok {
-		return id
+	if k, ok := p.ids[createKey]; ok {
+		p.ids[createKey] = keyedID{id: k.id, at: time.Now()}
+		return k.id
 	}
 	id := engine.NewID()
-	p.ids[createKey] = id
+	p.ids[createKey] = keyedID{id: id, at: time.Now()}
 	return id
 }
 
@@ -116,6 +122,11 @@ func (p *previews) put(pv preview) {
 	for id, old := range p.byID {
 		if time.Since(old.At) > previewLife {
 			delete(p.byID, id)
+		}
+	}
+	for key, k := range p.ids {
+		if time.Since(k.at) > previewLife {
+			delete(p.ids, key)
 		}
 	}
 	p.byID[pv.ID] = pv
