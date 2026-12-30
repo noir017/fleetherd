@@ -2536,6 +2536,7 @@ function buildGatewayPluginsDock(shell: WorkbenchShell): PluginViewDockAdapter {
     getMaximizedGroup: () => shell.dock.getMaximizedGroup(),
     closeMobileDrawers: () => shell.closeMobileDrawers(),
     openEditor: (kind, input, opts) => shell.editors.open(kind, input, opts),
+    revealView: (id) => shell.views.reveal(id) !== undefined,
     onDidLayoutChange: shell.dock.onDidLayoutChange,
   };
 }
@@ -2548,6 +2549,7 @@ function buildGatewayPluginsDeps(rt: AppRuntime): BuiltinPluginsDeps['gatewayPlu
     isDesktop: () => rt.shell.getMode() === 'desktop',
     dock: buildGatewayPluginsDock(rt.shell),
     notify: (msg) => rt.shell.notify(msg),
+    closeSide: () => rt.shell.setPartVisible('secondary', false),
   };
 }
 

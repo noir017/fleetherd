@@ -36,7 +36,7 @@
         "title": "Iterations",
         "icon": "iterate",
         "show": "always",
-        "view": "iterations"
+        "view": "iterations-side"
       }
     ],
     "views": [
@@ -44,6 +44,12 @@
         "id": "iterations",
         "title": "Iterations",
         "place": "page",
+        "ui": 1
+      },
+      {
+        "id": "iterations-side",
+        "title": "Iterations",
+        "place": "side",
         "ui": 1
       }
     ],

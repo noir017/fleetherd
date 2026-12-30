@@ -118,6 +118,8 @@ export interface PageContext {
   readonly locale: string;
   readonly t: (key: string, vars?: Record<string, string | number>) => string;
   navigate(route: Route): void;
+  /** Open (or bring forward) the full page for this route in the editor area. Only the side bar list has it. */
+  openPage?(route: Route): void;
   onPush(handler: (ev: PushEvent) => void): () => void;
   recordCursor(revision: number, latestSeq: number): void;
 }

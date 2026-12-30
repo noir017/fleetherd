@@ -44,44 +44,6 @@ export type WebviewCallArgs<Spec extends WebviewMethodSpec> = undefined extends 
   ? [params?: Spec['params'], options?: WebviewCallOptions]
   : [params: Spec['params'], options?: WebviewCallOptions];
 
-export interface ConnectOptions {
-  /** Max time to wait for host MessageChannel port handoff. Defaults to 10_000 ms. */
-  readonly timeoutMs?: number;
-  /** Apply theme tokens, data-theme, color-scheme, and lang to documentElement automatically. Defaults to true. */
-  readonly autoApplyTheme?: boolean;
-  /** Override global window (primarily for testing). */
-  readonly targetWindow?: WindowLike;
-  /** Override document root (primarily for testing). */
-  readonly rootDocument?: DocumentLike;
-}
-
-export interface MessagePortLike {
-  onmessage: ((ev: MessageEvent) => unknown) | null;
-  postMessage(message: unknown, transfer?: Transferable[]): void;
-  close(): void;
-  start?(): void;
-}
-
-export interface WindowLike {
-  readonly parent?: { postMessage(message: unknown, targetOrigin: string): void } | null;
-  addEventListener(type: string, listener: (ev: Event) => void): void;
-  removeEventListener(type: string, listener: (ev: Event) => void): void;
-}
-
-export interface RootElementLike {
-  lang?: string;
-  dataset?: Record<string, string | undefined>;
-  style?: {
-    colorScheme?: string;
-    setProperty(name: string, value: string): void;
-  };
-  setAttribute?(name: string, value: string): void;
-}
-
-export interface DocumentLike {
-  readonly documentElement?: RootElementLike | null;
-}
-
 export type Unsubscribe = () => void;
 
 export type WebviewStreamDropPolicy = 'none' | 'drop-oldest';
@@ -140,11 +102,87 @@ export interface WebviewClient<
   onMissedEvents(handler: () => void): Unsubscribe;
   onClose(handler: (reason: string) => void): Unsubscribe;
 
+  /** The view's params changed: an `openView` of this panel's key brought it forward with new ones. */
+  onParamsChange(handler: (params: Readonly<Record<string, unknown>>) => void): Unsubscribe;
+
   openStream(purpose: string, options?: WebviewStreamOpenOptions): Promise<WebviewStream>;
   downloadFile(purpose: string, options?: WebviewDownloadOptions): Promise<WebviewDownloadResult>;
 
+  /** Close this view (its tab, or its side bar). */
   close(): void;
   openSettings(): void;
   openTopic(topicId: string): void;
+  /**
+   * Open one of this plugin's page views in the editor area, or bring forward the one already open
+   * under the same key (by default, the same params) and hand it these params. A side view is shown
+   * in the side bar instead.
+   */
+  openView(view: string, options?: WebviewOpenViewOptions): void;
+  /** The title of this view's tab. */
+  setTitle(title: string): void;
   dispose(): void;
+}
+
+export interface WebviewOpenViewOptions {
+  readonly params?: Readonly<Record<string, unknown>>;
+  /** Names the panel: an open one with the same key is brought forward. Defaults to the params. */
+  readonly key?: string;
+  readonly title?: string;
+}
+
+/** What the gateway's page hands a mounted view. `defineView` turns it into a `WebviewClient`. */
+export interface ViewHostBridge {
+  readonly version: 1;
+  readonly context: WebviewContext;
+  theme(): WebviewTheme;
+  locale(): string;
+  visible(): boolean;
+  /** Rejects with a `ViewHostFailure`. */
+  call(method: string, params: unknown, options: { readonly signal?: AbortSignal; readonly timeoutMs?: number }): Promise<unknown>;
+  openStream(purpose: string, options: WebviewStreamOpenOptions): Promise<ViewHostStream>;
+  downloadFile(purpose: string, options: WebviewDownloadOptions): Promise<WebviewDownloadResult>;
+  openTopic(topicId: string): void;
+  openSettings(): void;
+  openView(view: string, options: WebviewOpenViewOptions): void;
+  setTitle(title: string): void;
+  close(): void;
+  listen(listener: (event: ViewHostEvent) => void): Unsubscribe;
+}
+
+export interface ViewHostFailure {
+  readonly code: string;
+  readonly message: string;
+  readonly status?: number;
+  readonly rpcCode?: number;
+  readonly data?: unknown;
+}
+
+export interface ViewHostStream {
+  readonly id: string;
+  readonly maxBytes?: number;
+  readonly maxFrameBytes: number;
+  send(data: Uint8Array): void;
+  onData(handler: (data: Uint8Array) => void): Unsubscribe;
+  onClose(handler: (reason: string) => void): Unsubscribe;
+  close(reason: string): void;
+}
+
+export type ViewHostEvent =
+  | { readonly type: 'event'; readonly event: string; readonly data?: unknown }
+  | { readonly type: 'theme'; readonly theme: WebviewTheme }
+  | { readonly type: 'locale'; readonly locale: string }
+  | { readonly type: 'visibility'; readonly visible: boolean }
+  | { readonly type: 'missedEvents' }
+  | { readonly type: 'params'; readonly params: Readonly<Record<string, unknown>> }
+  | { readonly type: 'dispose'; readonly reason: string };
+
+export type ViewCleanup = () => void;
+export type ViewMountResult = void | ViewCleanup | Promise<void | ViewCleanup>;
+
+export const FLEETHERD_VIEW = 'fleetherd.view/1' as const;
+
+/** A plugin's view module's default export: the page mounts it once per open view. */
+export interface ViewDefinition {
+  readonly kind: typeof FLEETHERD_VIEW;
+  mount(bridge: ViewHostBridge, root: HTMLElement): ViewMountResult;
 }

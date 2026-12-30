@@ -1,5 +1,5 @@
 import {
-  connect,
+  defineView,
   requireUI,
   type FleetherdUI,
   type UiListItem,
@@ -27,7 +27,7 @@ type BoardEvents = {
 const COPY = {
   en: {
     title: 'Live Task Board',
-    subtitle: 'Isolated plugin view powered by gateway WebUI components',
+    subtitle: 'Plugin view built from the gateway WebUI components',
     newItem: 'New item',
     more: 'Actions',
     settings: 'Settings',
@@ -92,7 +92,7 @@ const COPY = {
   },
   'zh-CN': {
     title: '实时任务看板',
-    subtitle: '由网关内置 WebUI 组件驱动的隔离插件视图',
+    subtitle: '用网关自带的 WebUI 组件搭的插件视图',
     newItem: '新建条目',
     more: '更多操作',
     settings: '插件设置',
@@ -163,13 +163,13 @@ function pickCopy(locale: string) {
   return locale.toLowerCase().startsWith('zh') ? COPY['zh-CN'] : COPY.en;
 }
 
-function el<T extends HTMLElement>(id: string): T {
-  const node = document.getElementById(id);
-  if (!node) throw new Error(`Missing #${id}`);
-  return node as T;
-}
-
-async function main(): Promise<void> {
+async function mountBoard(sdk: WebviewClient<BoardMethods, BoardEvents>, root: HTMLElement): Promise<void> {
+  // Elements are found inside this view only: the page may show the same view more than once.
+  const el = <T extends HTMLElement>(name: string): T => {
+    const node = root.querySelector<T>(`[data-el="${name}"]`);
+    if (!node) throw new Error(`Missing [data-el="${name}"]`);
+    return node;
+  };
   const ui: FleetherdUI = requireUI();
   const titleEl = el<HTMLElement>('title');
   const subtitleEl = el<HTMLElement>('subtitle');
@@ -201,17 +201,6 @@ async function main(): Promise<void> {
   });
   noticeSlot.appendChild(notice.el);
 
-  let sdk: WebviewClient<BoardMethods, BoardEvents>;
-  try {
-    sdk = await connect<BoardMethods, BoardEvents>();
-  } catch (err) {
-    notice.update({
-      tone: 'err',
-      message: err instanceof Error ? err.message : String(err),
-      role: 'alert',
-    });
-    return;
-  }
 
   let items: BoardItem[] = [];
   let tick = 0;
@@ -799,4 +788,4 @@ async function main(): Promise<void> {
   await loadState();
 }
 
-void main();
+export default defineView<BoardMethods, BoardEvents>((sdk, root) => mountBoard(sdk, root));

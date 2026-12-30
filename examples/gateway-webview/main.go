@@ -1,4 +1,4 @@
-// Webview Demo (Go + TypeScript) — complete isolated plugin view example.
+// Webview Demo (Go + TypeScript) — a complete plugin view example, run inside the web UI.
 //
 // Build & run:
 //  1. Build the frontend bundle into web/dist/board/:
@@ -59,7 +59,7 @@ func newBoardStore() *boardStore {
 		nextID:        4,
 		openInstances: make(map[string]struct{}),
 		items: []boardItem{
-			{ID: "item-1", Title: "Inspect isolated webview", Done: true},
+			{ID: "item-1", Title: "Inspect the plugin view", Done: true},
 			{ID: "item-2", Title: "Switch light / dark theme", Done: false},
 			{ID: "item-3", Title: "Test live backend push", Done: false},
 		},

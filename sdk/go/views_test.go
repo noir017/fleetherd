@@ -21,13 +21,13 @@ func TestReadViewAssetChunkingAndUTF8(t *testing.T) {
 	offset := 0
 	chunks := 0
 	for {
-		res, err := readViewAssetChunk(fsys, ViewAssetRequest{
+		res, err := ReadViewAsset(fsys, ViewAssetRequest{
 			View:   "demo",
 			Part:   ViewPartHTML,
 			Offset: offset,
-		}, 50)
+		}, ViewAssetOptions{ChunkBytes: 50})
 		if err != nil {
-			t.Fatalf("readViewAssetChunk offset=%d: %v", offset, err)
+			t.Fatalf("ReadViewAsset offset=%d: %v", offset, err)
 		}
 		if len(res.Text) > 50 {
 			t.Fatalf("chunk byte length %d exceeded 50", len(res.Text))
@@ -50,7 +50,7 @@ func TestReadViewAssetChunkingAndUTF8(t *testing.T) {
 	}
 
 	// Optional CSS missing returns empty string without error.
-	cssRes, err := readViewAssetChunk(fsys, ViewAssetRequest{View: "demo", Part: ViewPartCSS, Offset: 0}, 256)
+	cssRes, err := ReadViewAsset(fsys, ViewAssetRequest{View: "demo", Part: ViewPartCSS, Offset: 0}, ViewAssetOptions{})
 	if err != nil {
 		t.Fatalf("missing css should not fail: %v", err)
 	}
@@ -58,16 +58,45 @@ func TestReadViewAssetChunkingAndUTF8(t *testing.T) {
 		t.Fatalf("expected empty css response, got %+v", cssRes)
 	}
 
-	// Missing HTML fails with INVALID_PARAMS.
-	_, err = readViewAssetChunk(fsys, ViewAssetRequest{View: "missing", Part: ViewPartHTML, Offset: 0}, 256)
-	if err == nil {
-		t.Fatalf("expected error for missing view html")
+	// A view without markup starts from an empty element.
+	htmlRes, err := ReadViewAsset(fsys, ViewAssetRequest{View: "missing", Part: ViewPartHTML, Offset: 0}, ViewAssetOptions{})
+	if err != nil || htmlRes.Text != "" {
+		t.Fatalf("missing html should be empty, got %+v, %v", htmlRes, err)
 	}
 
 	// Path traversal rejected.
-	_, err = readViewAssetChunk(fsys, ViewAssetRequest{View: "../etc", Part: ViewPartHTML, Offset: 0}, 256)
+	_, err = ReadViewAsset(fsys, ViewAssetRequest{View: "../etc", Part: ViewPartHTML, Offset: 0}, ViewAssetOptions{})
 	if err == nil {
 		t.Fatalf("expected error for path traversal view id")
+	}
+}
+
+func TestReadViewAssetChunksAndSharedDirs(t *testing.T) {
+	fsys := fstest.MapFS{
+		"app/index.js":       {Data: []byte(`import("./chunk-AB12.js")`)},
+		"app/chunk-AB12.js":  {Data: []byte("export const later = 1;")},
+		"secret.js":          {Data: []byte("nope")},
+		"side-list/index.js": {Data: []byte("own")},
+	}
+	opt := ViewAssetOptions{Dirs: map[string]string{"board": "app", "board-side": "app"}}
+	for _, view := range []string{"board", "board-side"} {
+		res, err := ReadViewAsset(fsys, ViewAssetRequest{View: view, Part: ViewPartJS}, opt)
+		if err != nil || res.Text != `import("./chunk-AB12.js")` {
+			t.Fatalf("%s entry: %+v, %v", view, res, err)
+		}
+	}
+	chunk, err := ReadViewAsset(fsys, ViewAssetRequest{View: "board-side", Part: ViewPartFile, Name: "chunk-AB12.js"}, opt)
+	if err != nil || chunk.Text != "export const later = 1;" {
+		t.Fatalf("chunk: %+v, %v", chunk, err)
+	}
+	own, err := ReadViewAsset(fsys, ViewAssetRequest{View: "side-list", Part: ViewPartJS}, opt)
+	if err != nil || own.Text != "own" {
+		t.Fatalf("unmapped view reads its own dir: %+v, %v", own, err)
+	}
+	for _, name := range []string{"../secret.js", "sub/x.js", "x.html", "", ".hidden.js", "chunk-missing.js"} {
+		if _, err := ReadViewAsset(fsys, ViewAssetRequest{View: "board", Part: ViewPartFile, Name: name}, opt); err == nil {
+			t.Fatalf("expected %q to be refused", name)
+		}
 	}
 }
 
