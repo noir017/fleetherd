@@ -1,6 +1,7 @@
 package workspacemode
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -28,6 +29,7 @@ func (m *Manager) fileOpsClient() (workspaceclient.FileOpsClient, error) {
 // PreserveDeliverables copies all file/directory artifacts produced in an isolated task directory
 // into a managed preservation directory and relocates their stable task_artifacts records so that
 // downstream readers and verifiers continue resolving every refId after temporary cleanup.
+// Of a git worktree it takes only what the branch does not have; the rest lands.
 func (m *Manager) PreserveDeliverables(
 	ctx context.Context,
 	iterationID, taskID string,
@@ -38,8 +40,12 @@ func (m *Manager) PreserveDeliverables(
 	if err != nil {
 		return PreserveResult{}, err
 	}
-	if wsRec.Mode != store.WorkspaceModeIsolatedDir {
-		return PreserveResult{}, fmt.Errorf("%w: workspace mode is %s (expected isolated_dir)", ErrInvalidInput, wsRec.Mode)
+	switch wsRec.Mode {
+	case store.WorkspaceModeIsolatedDir:
+	case store.WorkspaceModeGitWorktree: // the permission may have been given anew since
+		wsRec.GrantID = m.store.ResolveIterationGrant(ctx, iterationID, "", "", "").GrantID
+	default:
+		return PreserveResult{}, fmt.Errorf("%w: workspace mode is %s (expected isolated_dir or git_worktree)", ErrInvalidInput, wsRec.Mode)
 	}
 	if wsRec.PreservedAt > 0 && wsRec.PreservedDirRel != "" {
 		var prev []PreservedArtifact
@@ -113,6 +119,17 @@ func (m *Manager) PreserveDeliverables(
 		})
 	}()
 
+	if wsRec.Mode == store.WorkspaceModeGitWorktree {
+		attemptArtifacts = slices.DeleteFunc(attemptArtifacts, func(art store.TaskArtifact) bool {
+			root := cmp.Or(store.NormalizeWorkspaceRoot(art.WorkspaceRoot), wsRec.WorkDirAbs)
+			rel, own := workspaceclient.RelWithin(path.Join(openedBase.Root, wsRec.WorkDirRel), path.Join(root, art.RelPath))
+			return !own || committed(ctx, fc, openedBase, wsRec.WorkDirRel, "./"+rel)
+		})
+		if len(attemptArtifacts) == 0 {
+			return PreserveResult{Workspace: wsRec, SkippedNonFile: skippedNonFile}, nil
+		}
+	}
+
 	if _, err := fc.Mkdirp(ctx, gatewayplugin.WorkspacePathParams{
 		WorkspaceRef: openedBase.WorkspaceRef,
 		Host:         openedBase.Host,
@@ -168,6 +185,22 @@ func (m *Manager) PreserveDeliverables(
 		Artifacts:       preserved,
 		SkippedNonFile:  skippedNonFile,
 	}, nil
+}
+
+// committed says whether git has all of rel, a path in the worktree dir, as it is there now. A link or a repository in it
+// is not: git has only where it points. Neither is what git cannot be asked about.
+func committed(ctx context.Context, fc workspaceclient.Client, base gatewayplugin.WorkspaceOpenResult, dir, rel string) bool {
+	ask := func(args ...string) (string, bool) {
+		res, err := fc.Git(ctx, gatewayplugin.WorkspaceGitParams{WorkspaceRef: base.WorkspaceRef, Host: base.Host, Cwd: dir, Args: append(args, "--", rel)})
+		return res.Stdout, err == nil && res.ExitCode != nil && *res.ExitCode == 0
+	}
+	files, ok := ask("ls-files", "-s")
+	files = "\n" + files
+	if !ok || files == "\n" || strings.Contains(files, "\n120000 ") || strings.Contains(files, "\n160000 ") {
+		return false
+	}
+	loose, ok := ask("status", "--porcelain=v1", "--ignored", "-unormal")
+	return ok && loose == ""
 }
 
 // CleanupIsolatedDir safely removes a managed isolated task directory without ever touching

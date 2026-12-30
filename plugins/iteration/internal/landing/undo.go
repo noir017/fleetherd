@@ -33,7 +33,8 @@ func (m *Manager) fastForward(
 	if err := m.store.SaveCheckoutUndo(ctx, u); err != nil {
 		return gatewayplugin.WorkspaceGitResult{}, err
 	}
-	res, err := m.gitIn(ctx, opened, u.CheckoutDir, grantID, "merge", "--ff-only", u.MergedCommit)
+	// Git takes a file it ignores for one nobody needs, and writes over it.
+	res, err := m.gitIn(ctx, opened, u.CheckoutDir, grantID, "merge", "--ff-only", "--no-overwrite-ignore", u.MergedCommit)
 	if isPermissionDeniedErr(err) || err == nil && res.ExitCode != nil && *res.ExitCode == 0 {
 		_ = m.store.DropCheckoutUndo(ctx, u)
 		return res, err

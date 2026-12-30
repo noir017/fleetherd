@@ -986,6 +986,10 @@ describe('PluginWorkspaceService (I15 & I16)', () => {
       ['merge', '--no-ff', newSha],
       ['merge', '--ff-only', 'main'],
       ['merge', '--ff-only', newSha, '--no-edit'],
+      ['merge', '--ff-only', '--overwrite-ignore', newSha],
+      ['merge', '--no-overwrite-ignore', newSha],
+      ['merge', '--ff-only', '--no-overwrite-ignore', 'main'],
+      ['merge', '--ff-only', '--no-overwrite-ignore', newSha, '--no-edit'],
       ['merge', '--ff-only', '0000000000000000000000000000000000000000'],
     ]) {
       await expect(
@@ -1035,6 +1039,17 @@ describe('PluginWorkspaceService (I15 & I16)', () => {
     expect(overlapRes.exitCode).not.toBe(0);
     expect(git(['rev-parse', 'HEAD'])).toBe(baseSha);
     expect(fs.readFileSync(path.join(repoDir, 'c.txt'), 'utf8')).toBe('human-c\n');
+    // The same when git ignores c.txt, which it would otherwise overwrite without a word.
+    fs.appendFileSync(path.join(repoDir, '.git/info/exclude'), 'c.txt\n');
+    const ignoredRes = await service.git('iteration', {
+      workspaceRef: openedFF.workspaceRef,
+      cwd: '.',
+      args: ['merge', '--ff-only', '--no-overwrite-ignore', newSha],
+    });
+    expect(ignoredRes.exitCode).not.toBe(0);
+    expect(ignoredRes.stderr).toContain('c.txt');
+    expect(git(['rev-parse', 'HEAD'])).toBe(baseSha);
+    expect(fs.readFileSync(path.join(repoDir, 'c.txt'), 'utf8')).toBe('human-c\n');
     fs.unlinkSync(path.join(repoDir, 'c.txt'));
 
     // Unrelated unstaged + staged + untracked files are preserved byte-for-byte while HEAD/index/files advance.
@@ -1046,7 +1061,7 @@ describe('PluginWorkspaceService (I15 & I16)', () => {
     const okRes = await service.git('iteration', {
       workspaceRef: openedFF.workspaceRef,
       cwd: '.',
-      args: ['merge', '--ff-only', newSha],
+      args: ['merge', '--ff-only', '--no-overwrite-ignore', newSha],
     });
     expect(okRes.exitCode).toBe(0);
     expect(git(['rev-parse', 'HEAD'])).toBe(newSha);

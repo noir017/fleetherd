@@ -1537,8 +1537,8 @@ export class PluginWorkspaceService {
   }
 
   private isStrictCheckoutFastForward(rest: readonly string[]): boolean {
-    if (rest.length !== 2 || rest[0] !== '--ff-only') return false;
-    const oid = rest[1]!;
+    if (rest[0] !== '--ff-only' || rest.length !== (rest[1] === '--no-overwrite-ignore' ? 3 : 2)) return false;
+    const oid = rest.at(-1)!;
     return GIT_OID_RE.test(oid) && !ZERO_GIT_OID_RE.test(oid);
   }
 
@@ -1724,7 +1724,7 @@ export class PluginWorkspaceService {
   ): Promise<string[]> {
     if (cwd === handle.root) {
       if (this.isStrictCheckoutFastForward(rest)) {
-        await this.validateCheckoutFastForward(handle, ws, cwd, rest[1]!, grantId);
+        await this.validateCheckoutFastForward(handle, ws, cwd, rest.at(-1)!, grantId);
         return ['merge', ...rest];
       }
       this.grantStore.assertGitWriteAllowed({
@@ -1743,7 +1743,7 @@ export class PluginWorkspaceService {
     const checkedOut = await this.getCheckedOutBranch(handle, ws, cwd);
     if (checkedOut !== null) {
       if (this.isStrictCheckoutFastForward(rest)) {
-        await this.validateCheckoutFastForward(handle, ws, cwd, rest[1]!, grantId);
+        await this.validateCheckoutFastForward(handle, ws, cwd, rest.at(-1)!, grantId);
         return ['merge', ...rest];
       }
       if (rest.length === 1 && (rest[0] === '--abort' || rest[0] === '--quit')) {
