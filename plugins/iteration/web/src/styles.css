@@ -87,7 +87,7 @@
 .itp-card,.itp-more{margin:4px 0 4px 28px}
 .itp-card{padding:6px 10px 8px;border-left:3px solid var(--fh-warn);border-radius:0 var(--fh-radius-ctrl) var(--fh-radius-ctrl) 0;background:var(--fh-card)}
 .itp-reason{color:var(--fh-fg-hi)}
-.itp-why{color:var(--fh-fg-dim);font-size:var(--fh-fs-sm);overflow-wrap:anywhere}
+.itp-why{color:var(--fh-fg-dim);font-size:var(--fh-fs-sm);white-space:pre-wrap;overflow-wrap:anywhere;max-height:9em;overflow-y:auto}
 .itp-facts{color:var(--fh-fg);font-size:var(--fh-fs-sm);overflow-wrap:anywhere}
 .itp-facts.is-warn{color:var(--fh-warn)}
 .itp-basis{font-size:var(--fh-fs-sm);overflow-wrap:anywhere}

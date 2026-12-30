@@ -51,7 +51,7 @@ export interface RowHost {
 }
 
 const slotKey = (iteration: string, task: string): string => `${iteration}\u0000${task}`;
-const rowKey = (row: TaskRow): string => [row.revision, row.outputRev ?? 0, row.runState ?? '', row.phase, row.waitReason ?? ''].join(':');
+const rowKey = (row: TaskRow): string => [row.revision, row.outputRev ?? 0, row.runState ?? '', row.phase, row.waitReason ?? '', row.review?.at ?? 0, row.delivery?.to ?? ''].join(':');
 
 const TASK_METHOD: Record<string, string> = {
   accept: 'ui.iteration.task.accept',
@@ -254,6 +254,21 @@ export function renderRow(host: RowHost, iteration: string, row: TaskRow, opts: 
   </div>`;
 }
 
+const CODES = /^[a-z][a-z_]*(,\s*[a-z][a-z_]*)*$/;
+
+/** The plugin's detail for a wait: codes it already lists as gaps are not said twice; text (a git error) is shown as is. */
+function waitDetail(host: RowHost, row: TaskRow): string {
+  const d = row.waitDetail?.trim();
+  if (!d) return '';
+  if (!CODES.test(d)) return d;
+  return d
+    .split(',')
+    .map((c) => c.trim())
+    .filter((c) => !(row.gaps ?? []).includes(c))
+    .map((c) => word(host.ctx.t, 'gap', c))
+    .join(' · ');
+}
+
 function facts(host: RowHost, row: TaskRow): string[] {
   const { t } = host.ctx;
   const out: string[] = [];
@@ -285,9 +300,11 @@ function renderButtons(host: RowHost, iteration: string, row: TaskRow, actions: 
 function renderCard(host: RowHost, iteration: string, row: TaskRow, actions: readonly string[]): unknown {
   const { ui, t } = host.ctx;
   const f = facts(host, row);
+  const detail = waitDetail(host, row);
   const reason = !row.approved ? t('notApproved') : row.waitReason ? word(t, 'wait', row.waitReason) : standing(row, t, host.byId(iteration), host.ctx.locale);
   return ui.html`<div class="itp-card">
-    <div class="itp-reason">${reason}${row.waitDetail ? ui.html` <span class="itp-why">${row.waitDetail}</span>` : ui.nothing}</div>
+    <div class="itp-reason">${reason}</div>
+    ${detail ? ui.html`<div class="itp-why">${detail}</div>` : ui.nothing}
     ${row.landing?.state === 'pending' ? ui.html`<div class="itp-facts is-warn">${t('landingPending')}${row.landing.reason ? ` · ${row.landing.reason}` : ''}${row.landing.branch ? ` · ${row.landing.branch}` : ''}</div>` : ui.nothing}
     ${f.length ? ui.html`<div class="itp-facts">${f.join(' · ')}</div>` : ui.nothing}
     ${row.review ? ui.html`<div class="itp-basis"><b>${verdictLabel(row.review, t)}</b>${row.review.basis ? ui.html` <span>${row.review.basis}</span>` : ui.nothing}</div>` : ui.nothing}
@@ -313,7 +330,7 @@ function renderDraft(host: RowHost, iteration: string, row: TaskRow): unknown {
     ${draft.kind === 'verify'
       ? ui.renderSegmentedField({
           value: draft.decision,
-          options: [{ value: 'pass', label: t('pass') }, { value: 'reject', label: t('verdict.reject') }],
+          options: [{ value: 'pass', label: t('pass') }, { value: 'reject', label: t('rejectIt') }],
           onChange: (v) => {
             draft.decision = v === 'reject' ? 'reject' : 'pass';
             host.redraw(iteration, row.id);
@@ -436,7 +453,7 @@ function renderDetail(host: RowHost, iteration: string, row: TaskRow, actions: r
   const wait = blockers(row, byId);
   return ui.html`<div class="itp-more">
     <section><h4>${t('requirement')}</h4><div class="itp-pre-wrap">${d.spec.body || d.spec.title}</div>
-      ${d.spec.source ? ui.html`<div class="itp-muted">${t('source', { who: who(d.spec.source, false, t) })}</div>` : ui.nothing}</section>
+      ${d.spec.source && d.spec.source.kind !== 'human' ? ui.html`<div class="itp-muted">${t('source', { who: who(d.spec.source, false, t) })}</div>` : ui.nothing}</section>
     ${d.spec.criteria ? ui.html`<section><h4>${t('criteria')}</h4><div class="itp-pre-wrap">${d.spec.criteria}</div></section>` : ui.nothing}
     ${(row.needs ?? []).length
       ? ui.html`<section><h4>${t('needsList')}</h4><div>${(row.needs ?? []).map((id) => ui.html`<span class=${`itp-need${wait.includes(id) ? ' is-open' : ''}`}>${id} ${byId.get(id)?.title ?? ''}</span>`)}</div></section>`

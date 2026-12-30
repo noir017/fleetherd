@@ -375,11 +375,13 @@ export function mount(ctx: Ctx, host: HTMLElement): { refresh(): Promise<void> }
           <h3>${t('c.place')}</h3>
           ${field(t('c.host'), ui.renderSelect({ value: f.host, options: hosts.map((h) => ({ value: h, label: h })), onChange: (v) => set('host', v) }))}
           ${field(t('c.root'), ui.html`${text('root', t('c.rootPh'), roots.length ? 'itp-roots' : undefined)}${roots.length ? ui.html`<datalist id="itp-roots">${roots.map((r) => ui.html`<option value=${r.path}></option>`)}</datalist>` : ui.nothing}`)}
-          ${field(t('c.branch'), text('targetBranch', 'main'), t('c.worktree'))}
+          ${field(t('c.branch'), text('targetBranch', 'main'))}
+          <div class="itp-muted">${t('c.worktree')}</div>
         </section>
         <section class="itp-form">
           <h3>${t('c.workers')}</h3>
-          ${field('', picks('workers', here), t('c.workersHint'))}
+          ${picks('workers', here)}
+          <div class="itp-muted">${t('c.workersHint')}</div>
         </section>
         <section class="itp-form">
           <button type="button" class="itp-group-toggle" aria-expanded=${f.more ? 'true' : 'false'} @click=${() => set('more', !f.more)}>${ic(ui, f.more ? 'chevronDown' : 'chevronRight')}<span>${t('c.more')}</span></button>

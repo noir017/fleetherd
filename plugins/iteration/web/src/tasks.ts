@@ -127,7 +127,8 @@ export class TasksTab implements RowHost {
     for (const g of GROUPS) {
       const sec = this.sections.get(g)!;
       const rows = groups[g];
-      const folded = g === 'done' && !this.s.doneOpen && !this.s.q;
+      const onlyDone = groups.needs.length + groups.working.length + groups.queued.length === 0;
+      const folded = g === 'done' && !this.s.doneOpen && !this.s.q && !onlyDone;
       sec.el.hidden = rows.length === 0;
       ui.render(
         g === 'done'
