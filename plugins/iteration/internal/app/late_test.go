@@ -366,14 +366,13 @@ func (l *life) stuck() (store.PendingDecisionRow, time.Duration) {
 	return store.PendingDecisionRow{}, 0
 }
 
-// The net itself: what cannot say what it waits for is looked over again after two minutes, and put before the person
-// after two more. The other tasks go on meanwhile.
+// The net itself: what cannot say what it waits for is put before the person after two minutes. The other tasks go on.
 func TestWhatNobodySeesToIsPutBeforeThePerson(t *testing.T) {
 	l := startLife(t, 1, domain.VerifyNone, 1, false, "T1: a\nT2: b\nT3: c")
 	defer l.end()
 	l.gateKeeper().RegisterGate(noEntry("T2"))
 	row, after := l.stuck()
-	if row.TaskID != "T2" || row.WaitCode != "waiting_human_stuck_start" || after < 4*time.Minute || after > 5*time.Minute {
+	if row.TaskID != "T2" || row.WaitCode != "waiting_human_stuck_start" || after < 2*time.Minute || after > 3*time.Minute {
 		l.fail("after %s: %+v", after, row)
 	}
 	if got := l.states(); got[0] != "T1 accepted()" || got[2] != "T3 accepted()" {
@@ -395,7 +394,7 @@ func TestAnIterationNobodySeesToIsPutBeforeThePerson(t *testing.T) {
 	defer l.end()
 	l.gateKeeper().RegisterGate(noEntry(""))
 	row, after := l.stuck()
-	if row.TaskID != "" || row.WaitCode != stuckIteration || row.IterationID != "it" || !strings.Contains(l.caught(), "no_entry") || after < 4*time.Minute || after > 5*time.Minute {
+	if row.TaskID != "" || row.WaitCode != stuckIteration || row.IterationID != "it" || !strings.Contains(l.caught(), "no_entry") || after < 2*time.Minute || after > 3*time.Minute {
 		l.fail("after %s: %+v", after, row)
 	}
 	l.gateKeeper().UnregisterGate("no_entry")
@@ -404,30 +403,24 @@ func TestAnIterationNobodySeesToIsPutBeforeThePerson(t *testing.T) {
 	l.wantNobodyAsked()
 }
 
-// A task that reads as running, with nobody at it and nothing on record of who was: looking it over gets it done.
-func TestWhatWasLostIsWorkedOutAnew(t *testing.T) {
+// T1 holds the only slot, and nobody is at it or was: it is put before the person, and T2 gets the slot.
+func TestWhatNobodyIsAtHoldsNoSlot(t *testing.T) {
 	l := startLife(t, 1, domain.VerifyNone, 1, false, "T1: a\nT2: b")
 	defer l.end()
+	top := l.until("w")
+	delete(l.g.topics, top.sum.TopicID)
 	if err := l.store().WithTx(l.ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(l.ctx, `UPDATE tasks SET status='running' WHERE id='T2'`)
+		_, err := tx.ExecContext(l.ctx, `DELETE FROM attempt_sessions WHERE task_id='T1'`)
 		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
-	for range 16 {
-		l.deliver()
-		l.sweep()
-		for _, r := range l.running() {
-			l.finish(r, true)
-		}
-		l.now = l.now.Add(15 * time.Second)
+	if row, after := l.stuck(); row.TaskID != "T1" || row.WaitCode != "waiting_human_stuck_work" || after > 3*time.Minute {
+		l.fail("after %s: %+v", after, row)
 	}
-	if n := strings.Count(l.caught(), "\n") + 1; n != 1 || !strings.Contains(l.caught(), "put it from running() to queued") {
-		l.fail("the net: %s", l.caught())
+	if r := l.until("w"); !strings.Contains(r.sum.Key, "T2") {
+		l.fail("%s was begun", r.sum.Key)
 	}
-	l.wantNobodyAsked()
-	l.log.Reset()
-	l.wantDone()
 }
 
 // A review that was turned down waits for a worker, and they all rest. That is something to wait for, not a job left lying.

@@ -833,7 +833,7 @@ func (l *life) check() {
 			}
 			if since, ok := silent[t.ID]; !ok {
 				silent[t.ID] = l.now
-			} else if l.now.Sub(since) > 2*standingPatience+30*time.Second {
+			} else if l.now.Sub(since) > standingPatience+30*time.Second {
 				l.fail("%s is %s(%s) and has waited for nobody since %s", t.ID, t.Status, t.WaitReason, since.Format("15:04:05"))
 			}
 		}
