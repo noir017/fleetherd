@@ -54,6 +54,7 @@ func (a *App) Handlers() (map[string]sdk.Handler, error) {
 		return nil, err
 	}
 	return map[string]sdk.Handler{
+		sdk.MethodViewsOpen:      func(context.Context, json.RawMessage) (any, error) { return map[string]any{"ok": true}, nil },
 		sdk.MethodViewsCall:      a.viewCallRaw,
 		sdk.MethodViewsAsset:     assets,
 		sdk.MethodEventsDeliver:  a.eventsDeliver,
