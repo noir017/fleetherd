@@ -2,7 +2,7 @@ import { extend } from './i18n.js';
 
 /** The choices a person makes for an iteration, by the value the plugin stores. */
 export const OPTIONS = {
-  workspace: ['git', 'dir'],
+  workspace: ['worktree', 'dir'],
   verification: ['all', 'pick', 'none'],
   acceptance: ['auto', 'pick', 'all'],
   planReview: ['first', 'each', 'auto'],
@@ -13,7 +13,7 @@ export type OptionKey = keyof typeof OPTIONS;
 extend({
   zh: {
     'o.workspace': '工作方式',
-    'o.workspace.git': 'git 仓库',
+    'o.workspace.worktree': 'git 仓库',
     'o.workspace.dir': '目录',
     'o.schedules': '定时',
     'o.concurrency': '同时做几件',
@@ -42,7 +42,7 @@ extend({
   },
   en: {
     'o.workspace': 'Works in',
-    'o.workspace.git': 'A git repository',
+    'o.workspace.worktree': 'A git repository',
     'o.workspace.dir': 'A folder',
     'o.schedules': 'Schedules',
     'o.concurrency': 'At a time',

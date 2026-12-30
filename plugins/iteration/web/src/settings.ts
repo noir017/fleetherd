@@ -135,7 +135,7 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
     ui.render(
       ui.html`${error ? ui.renderNotice({ tone: 'warn', message: error }) : ui.nothing}
         <section class="itp-sect"><h3 class="itp-group-title">${t('s.place')}</h3>
-          ${info(t('o.workspace'), t(`o.workspace.${dir ? 'dir' : 'git'}`))}
+          ${info(t('o.workspace'), t(`o.workspace.${dir ? 'dir' : 'worktree'}`))}
           ${info(t('s.host'), c.host ?? s?.host ?? '')}
           ${info(dir ? t('s.dir') : t('s.root'), c.root ?? s?.root ?? '')}
           ${dir ? ui.nothing : info(t('s.branch'), c.targetBranch ?? s?.targetBranch ?? '')}

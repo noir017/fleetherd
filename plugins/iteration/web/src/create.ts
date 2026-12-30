@@ -22,6 +22,20 @@ extend({
     'c.rootPh': '/path/to/repo',
     'c.branch': '目标分支',
     'c.worktree': '每件任务在原仓库 .worktrees/ 下用自己的 git worktree 和分支，不克隆仓库',
+    'c.dir': '目录',
+    'c.dirPh': '/path/to/folder',
+    'c.dirHint': '会话直接在这个目录里工作，任务一件接一件地跑，成果就是回复；不打 tag、不建 worktree、不合并',
+    'c.manager': '主 Agent',
+    'c.managerHint': '启动时、清单做完时叫醒它，设了间隔还按间隔叫醒；它用管理工具看清单、加任务、验收',
+    'c.instructions': '给它的话',
+    'c.instructionsPh': '比如：清单做完后看一遍测试覆盖，缺的补成任务',
+    'c.wake': '每隔几分钟叫醒（可不填）',
+    'c.schedules': '定时',
+    'c.schedulesHint': '每次到点加一件任务',
+    'c.addSchedule': '添加定时',
+    'c.cronPh': '0 9 * * 1-5',
+    'c.textPh': '到点要加的任务',
+    'c.remove': '删掉',
     'c.workers': '执行者',
     'c.workersHint': '按勾选顺序排候选，首选忙或不可用时顺延',
     'c.noAgents': '这台主机上没有 agent',
@@ -65,6 +79,20 @@ extend({
     'c.rootPh': '/path/to/repo',
     'c.branch': 'Target branch',
     'c.worktree': 'Each task gets its own git worktree and branch under the repository’s .worktrees/; nothing is cloned',
+    'c.dir': 'Folder',
+    'c.dirPh': '/path/to/folder',
+    'c.dirHint': 'Sessions work right in this folder, one task after another, and the reply is the output: no tag, no worktree, no merge',
+    'c.manager': 'Main agent',
+    'c.managerHint': 'Woken at the start, when the list is done, and on the interval if one is set; it reads the list, adds tasks and reviews with the management tools',
+    'c.instructions': 'Instructions',
+    'c.instructionsPh': 'e.g. When the list is done, look over test coverage and add tasks for the gaps',
+    'c.wake': 'Wake every N minutes (optional)',
+    'c.schedules': 'Schedules',
+    'c.schedulesHint': 'Each time it comes round, one task is added',
+    'c.addSchedule': 'Add a schedule',
+    'c.cronPh': '0 9 * * 1-5',
+    'c.textPh': 'The task to add',
+    'c.remove': 'Remove',
     'c.workers': 'Workers',
     'c.workersHint': 'Tried in the order ticked; the next one takes over when one is busy or down',
     'c.noAgents': 'No agent on this host',
@@ -134,10 +162,20 @@ interface Started {
   readonly preview?: Preview;
 }
 
+interface Schedule {
+  cron: string;
+  text: string;
+}
+
 interface Form {
   createKey: string;
   title: string;
   mode: 'list' | 'goal';
+  workspace: string;
+  manager: string;
+  instructions: string;
+  wakeEveryMinutes: number | undefined;
+  schedules: Schedule[];
   tasksText: string;
   direction: string;
   method: string;
@@ -159,6 +197,11 @@ const blank = (d: Readonly<Record<string, unknown>> = {}, keep?: Form): Form => 
   createKey: requestId(),
   title: '',
   mode: 'list',
+  workspace: keep?.workspace ?? String(d.workspace ?? 'worktree'),
+  manager: '',
+  instructions: '',
+  wakeEveryMinutes: undefined,
+  schedules: [],
   tasksText: '',
   direction: '',
   method: '',
@@ -183,14 +226,18 @@ let previewed = '';
 
 function body(f: Form): Record<string, unknown> {
   const cand = (ids: readonly string[]) => ids.map((agent) => ({ agent }));
+  const git = f.workspace !== 'dir';
+  const schedules = f.schedules.map((x) => ({ cron: x.cron.trim(), text: x.text.trim() })).filter((x) => x.cron || x.text);
   return {
     createKey: f.createKey,
     title: f.title.trim(),
+    workspace: f.workspace,
     host: f.host,
     root: f.root.trim(),
-    targetBranch: f.targetBranch.trim(),
+    ...(git ? { targetBranch: f.targetBranch.trim(), concurrency: f.concurrency } : {}),
     workers: cand(f.workers),
-    concurrency: f.concurrency,
+    ...(f.manager ? { manager: { agent: f.manager, instructions: f.instructions.trim(), ...(f.wakeEveryMinutes ? { wakeEveryMinutes: f.wakeEveryMinutes } : {}) } } : {}),
+    ...(schedules.length ? { schedules } : {}),
     tasksText: f.mode === 'list' ? f.tasksText : '',
     ...(f.direction.trim() ? { direction: f.direction.trim() } : {}),
     ...(f.method.trim() ? { method: f.method.trim() } : {}),
@@ -267,21 +314,21 @@ export function mount(ctx: Ctx, host: HTMLElement): { refresh(): Promise<void> }
     return ui.renderFieldRow({ label, control, ...(hint ? { hint } : {}) });
   }
 
-  function text(k: 'title' | 'root' | 'targetBranch', ph = ''): unknown {
+  function text(k: 'title' | 'root' | 'targetBranch', ph: string): unknown {
     return ui.html`<input type="text" class="fh-input" .value=${form![k]} placeholder=${ph} @input=${(ev: Event) => {
       form![k] = (ev.target as HTMLInputElement).value;
       touch();
     }}>`;
   }
 
-  function area(k: 'tasksText' | 'direction' | 'method', ph: string, rows: number): unknown {
+  function area(k: 'tasksText' | 'direction' | 'method' | 'instructions', ph: string, rows: number): unknown {
     return ui.html`<textarea class="fh-input itp-text" rows=${rows} placeholder=${ph} .value=${form![k]} @input=${(ev: Event) => {
       form![k] = (ev.target as HTMLTextAreaElement).value;
       touch();
     }}></textarea>`;
   }
 
-  function seg(k: 'verification' | 'acceptance' | 'planReview' | 'mode', values: readonly string[], prefix: string): unknown {
+  function seg(k: 'verification' | 'acceptance' | 'planReview' | 'mode' | 'workspace', values: readonly string[], prefix: string): unknown {
     return ui.renderSegmentedField({ value: String(form![k]), options: values.map((v) => ({ value: v, label: t(`${prefix}.${v}`) })), onChange: (v) => set(k, v as never) });
   }
 
@@ -291,6 +338,44 @@ export function mount(ctx: Ctx, host: HTMLElement): { refresh(): Promise<void> }
       if (Number.isFinite(n)) form![k] = Math.min(max, Math.max(min, n));
       touch();
     }}>`;
+  }
+
+  function managerBlock(agents: readonly AgentOption[]): unknown {
+    const f = form!;
+    const options = [{ value: '', label: t('o.noManager') }, ...agents.map((a) => ({ value: a.agentId, label: a.agentId }))];
+    return ui.html`<section class="itp-form">
+      <h3>${t('c.manager')}</h3>
+      ${ui.renderSelect({ value: f.manager, options, onChange: (v) => set('manager', v) })}
+      ${f.manager
+        ? ui.html`${field(t('c.instructions'), area('instructions', t('c.instructionsPh'), 4))}
+            ${field(t('c.wake'), ui.html`<input type="number" class="fh-input itp-num" min="1" .value=${f.wakeEveryMinutes ? String(f.wakeEveryMinutes) : ''} @input=${(ev: Event) => {
+              const n = Math.round(Number((ev.target as HTMLInputElement).value));
+              f.wakeEveryMinutes = Number.isFinite(n) && n > 0 ? n : undefined;
+              touch();
+            }}>`)}`
+        : ui.nothing}
+      <div class="itp-muted">${t('c.managerHint')}</div>
+    </section>`;
+  }
+
+  function schedulesBlock(): unknown {
+    const f = form!;
+    const edit = (i: number, k: keyof Schedule) => (ev: Event) => {
+      f.schedules[i]![k] = (ev.target as HTMLInputElement).value;
+      touch();
+    };
+    return ui.html`<section class="itp-form">
+      <h3>${t('c.schedules')}</h3>
+      ${f.schedules.map(
+        (x, i) => ui.html`<div class="itp-sched">
+          <input type="text" class="fh-input itp-cron" .value=${x.cron} placeholder=${t('c.cronPh')} aria-label="cron" @input=${edit(i, 'cron')}>
+          <input type="text" class="fh-input" .value=${x.text} placeholder=${t('c.textPh')} aria-label=${t('c.textPh')} @input=${edit(i, 'text')}>
+          <button type="button" class="itp-icbtn" title=${t('c.remove')} aria-label=${t('c.remove')} @click=${() => set('schedules', f.schedules.filter((_, j) => j !== i))}>${ic(ui, 'cross')}</button>
+        </div>`,
+      )}
+      <div><button type="button" class="fh-btn fh-btn--secondary" @click=${() => set('schedules', [...f.schedules, { cron: '', text: '' }])}>${ic(ui, 'plus')}<span>${t('c.addSchedule')}</span></button></div>
+      <div class="itp-muted">${t('c.schedulesHint')}</div>
+    </section>`;
   }
 
   function picks(k: 'workers' | 'reviewers', agents: readonly AgentOption[]): unknown {
@@ -355,6 +440,7 @@ export function mount(ctx: Ctx, host: HTMLElement): { refresh(): Promise<void> }
     const f = form;
     const hosts = [...new Set([f.host, ...meta.agents.map((a) => a.host)])];
     const here = meta.agents.filter((a) => a.host === f.host);
+    const git = f.workspace !== 'dir';
     const stale = !!preview && previewed !== JSON.stringify(body(f));
     const canStart = !!preview?.ok && !!preview.previewId && !stale && !busy;
     ui.render(
@@ -368,10 +454,11 @@ export function mount(ctx: Ctx, host: HTMLElement): { refresh(): Promise<void> }
         </section>
         <section class="itp-form">
           <h3>${t('c.place')}</h3>
+          ${field(t('o.workspace'), seg('workspace', OPTIONS.workspace, 'o.workspace'))}
           ${field(t('c.host'), ui.renderSelect({ value: f.host, options: hosts.map((h) => ({ value: h, label: h })), onChange: (v) => set('host', v) }))}
-          ${field(t('c.root'), text('root', t('c.rootPh')))}
-          ${field(t('c.branch'), text('targetBranch', 'main'))}
-          <div class="itp-muted">${t('c.worktree')}</div>
+          ${git ? field(t('c.root'), text('root', t('c.rootPh'))) : field(t('c.dir'), text('root', t('c.dirPh')))}
+          ${git ? field(t('c.branch'), text('targetBranch', 'main')) : ui.nothing}
+          <div class="itp-muted">${git ? t('c.worktree') : t('c.dirHint')}</div>
         </section>
         <section class="itp-form">
           <h3>${t('c.workers')}</h3>
@@ -380,11 +467,13 @@ export function mount(ctx: Ctx, host: HTMLElement): { refresh(): Promise<void> }
           ${field(t('o.verification'), seg('verification', OPTIONS.verification, 'o.verification'))}
           ${f.verification !== 'none' ? field(t('o.reviewers'), picks('reviewers', here)) : ui.nothing}
         </section>
+        ${managerBlock(here)}
+        ${schedulesBlock()}
         <section class="itp-form">
           <button type="button" class="itp-group-toggle" aria-expanded=${f.more ? 'true' : 'false'} @click=${() => set('more', !f.more)}>${ic(ui, f.more ? 'chevronDown' : 'chevronRight')}<span>${t('c.more')}</span></button>
           ${f.more
             ? ui.html`
-              ${field(t('o.concurrency'), num('concurrency', 1, 16))}
+              ${git ? field(t('o.concurrency'), num('concurrency', 1, 16)) : ui.nothing}
               ${field(t('o.acceptance'), seg('acceptance', OPTIONS.acceptance, 'o.acceptance'))}
               ${field(t('o.reworkLimit'), num('reworkLimit', 0, 20))}
               ${field(t('o.planReview'), seg('planReview', OPTIONS.planReview, 'o.planReview'))}
