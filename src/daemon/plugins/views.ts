@@ -5,6 +5,7 @@ import type { GatewayPluginManifest, GatewayPluginView } from './manifest.js';
 import { PROTOCOL_ERROR_CODES } from './protocol.js';
 import { PluginRpcError } from './rpc.js';
 import type { PluginSession } from './session.js';
+import { confineGlobalSelectors, viewScope } from './view-css.js';
 
 export const UI_VIEWS_CAPABILITY = 'ui.views';
 export const UI_EMIT_METHOD = 'ui.emit';
@@ -505,7 +506,7 @@ export class PluginViewManager {
     if (kept) return kept;
     let pending = dir.pending.get(name);
     if (!pending) {
-      pending = this.fetchChunk(runtime.session, dir.viewId, name).finally(() => dir.pending.delete(name));
+      pending = this.fetchChunk(runtime.session, pluginId, dir.viewId, name).finally(() => dir.pending.delete(name));
       dir.pending.set(name, pending);
     }
     const file = await pending;
@@ -513,11 +514,13 @@ export class PluginViewManager {
     return file;
   }
 
-  private async fetchChunk(session: PluginSession, viewId: string, name: string): Promise<ViewAssetFile | undefined> {
+  private async fetchChunk(session: PluginSession, pluginId: string, viewId: string, name: string): Promise<ViewAssetFile | undefined> {
     try {
       const text = await this.fetchPart(session, viewId, 'file', { remaining: MAX_VIEW_TOTAL_BYTES }, name);
       if (text.length === 0) return undefined;
-      return { name, type: name.endsWith('.css') ? 'css' : 'js', body: Buffer.from(text, 'utf8') };
+      const type = name.endsWith('.css') ? 'css' : 'js';
+      const body = type === 'css' ? confineGlobalSelectors(text, viewScope(pluginId)) : text;
+      return { name, type, body: Buffer.from(body, 'utf8') };
     } catch (err) {
       this.onLog?.(`[plugins] views.asset file ${name} for ${viewId} failed: ${err instanceof Error ? err.message : String(err)}`);
       return undefined;
@@ -942,7 +945,10 @@ export class PluginViewManager {
     if (!dir) {
       dir = { viewId, files: new Map(), pending: new Map() };
       if (js.length > 0) dir.files.set(ENTRY_JS, { name: ENTRY_JS, type: 'js', body: Buffer.from(js, 'utf8') });
-      if (css.length > 0) dir.files.set(ENTRY_CSS, { name: ENTRY_CSS, type: 'css', body: Buffer.from(css, 'utf8') });
+      if (css.length > 0) {
+        const confined = confineGlobalSelectors(css, viewScope(runtime.id));
+        dir.files.set(ENTRY_CSS, { name: ENTRY_CSS, type: 'css', body: Buffer.from(confined, 'utf8') });
+      }
       bundle.dirs.set(dirName, dir);
     }
     const base = `${VIEW_ASSET_PATH_PREFIX}${encodeURIComponent(runtime.id)}/${dirName}/`;

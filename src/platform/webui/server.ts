@@ -1886,8 +1886,9 @@ async function sendHashedFile(
   const br = takesBr ? served.br : undefined;
   const gz = !br && served.raw.length >= MIN_COMPRESS_BYTES && acceptsGzip(req) ? await gzipAsset(served) : undefined;
   const out = br ?? gz ?? served.raw;
+  const type = kind === 'css' ? { 'Content-Type': 'text/css; charset=utf-8' } : { 'Content-Type': 'text/javascript; charset=utf-8' };
   res.writeHead(200, {
-    'Content-Type': kind === 'css' ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8',
+    ...type,
     'Cache-Control': `${scope}, max-age=31536000, immutable`,
     'X-Content-Type-Options': 'nosniff',
     // On every answer, compressed or not: an immutable file in a shared cache is otherwise one

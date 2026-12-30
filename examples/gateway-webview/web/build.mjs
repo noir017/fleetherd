@@ -8,7 +8,6 @@ const result = await buildWebview({
   html: path.join(here, 'index.html'),
   css: path.join(here, 'src', 'styles.css'),
   outDir: path.join(here, 'dist', 'board'),
-  plugin: 'webview-demo-go',
 });
 console.log(
   `[webview-demo-go] built board: html=${result.htmlBytes}B js=${result.jsBytes}B css=${result.cssBytes}B`,

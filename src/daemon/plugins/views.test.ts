@@ -124,6 +124,9 @@ describe('PluginViewManager', () => {
     expect(js?.type).toBe('js');
     expect(js?.body.toString('utf8')).toBe('export default 1;');
     expect(await manager.asset('other', path)).toBeUndefined();
+    // The stylesheet's rules for the whole page are confined to the plugin's views.
+    const css = await manager.asset('demo-view', open1.assets.css!.split('/demo-view/')[1]!);
+    expect(css?.body.toString('utf8')).toBe('[data-gwp-view-plugin="demo-view"]{margin:0}');
     expect(await manager.asset('demo-view', '../index.js')).toBeUndefined();
 
     // Heartbeat refreshes TTL; advancing past 10 minutes expires instance

@@ -39,7 +39,6 @@ try {
     html: path.join(here, 'index.html'),
     css: path.join(here, 'src', 'styles.css'),
     outDir: path.join(here, 'dist', 'app'),
-    plugin: 'iteration',
   });
   const chunkBytes = result.chunks.reduce((n, c) => n + c.bytes, 0);
   console.log(

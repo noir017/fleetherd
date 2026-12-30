@@ -3,8 +3,6 @@ export interface BuildWebviewOptions {
   readonly outDir: string;
   readonly html?: string;
   readonly css?: string;
-  /** The plugin's id: rules for the whole document or every element are confined to its views. */
-  readonly plugin?: string;
   readonly minify?: boolean;
   readonly define?: Readonly<Record<string, string>>;
 }
@@ -18,5 +16,3 @@ export interface BuildWebviewResult {
 }
 
 export function buildWebview(options: BuildWebviewOptions): Promise<BuildWebviewResult>;
-export function confineGlobalSelectors(css: string, scope: string): string;
-export function viewScope(pluginId: string): string;

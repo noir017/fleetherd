@@ -1506,7 +1506,7 @@ export type GatewayPluginSettingsUpdateResult =
     };
 
 /**
- * Gateway plugin status, logs, and settings panel (security invariant 12).
+ * Gateway plugin status, logs, and settings panel.
  * Strictly four methods only — never add install, enable, disable, restart, or replace methods here.
  */
 export interface GatewayPluginsPanel {
@@ -1802,7 +1802,7 @@ export interface WorkbenchHost {
   useTopicDeleted?: (deleted: (ref: ConversationRef) => void) => void;
   useSchedulePanel: (panel: SchedulePanel) => void;
   useIteratePanel?: (panel: IteratePanel) => void;
-  /** Gateway plugin status, logs, and settings panel (security invariant 12). */
+  /** Gateway plugin status, logs, and settings panel. */
   useGatewayPlugins?: (panel: GatewayPluginsPanel) => void;
   /** Isolated Webview panel for gateway plugins. */
   useGatewayPluginViews?: (panel: GatewayPluginViewsPanel) => void;
