@@ -13,9 +13,9 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/workspaceclient"
 )
 
-// carrier copies files from one directory of a workspace to another. What is over workspaceclient.MaxFileBytes cannot be
-// written there and goes to large. A file that is only at its destination was brought there before. Links are followed
-// where they are read, as far as within goes, and never where anything is written.
+// carrier copies files from one directory of a workspace to another, and reads each copy back. What is over
+// workspaceclient.MaxFileBytes cannot be written there and goes to large. A file that is only at its destination was
+// brought there before. Links are followed where they are read, as far as within goes, and never where anything is written.
 type carrier struct {
 	fc       workspaceclient.FileOpsClient
 	src, dst gatewayplugin.WorkspaceOpenResult
@@ -76,6 +76,26 @@ func (c carrier) file(ctx context.Context, srcRel, dstRel, digest string) error 
 		Expect: gatewayplugin.WorkspaceWriteExpect{Force: true},
 	}); err != nil {
 		return fmt.Errorf("write %q: %w", dstRel, err)
+	}
+	return readsBack(ctx, c.fc, c.dst, dstRel, read.SHA256, read.Size)
+}
+
+// readsBack makes sure a copy is there and reads as its original: that a write returned does not say so. Where the gateway
+// gives no digest, the size is compared.
+func readsBack(ctx context.Context, fc workspaceclient.Client, in gatewayplugin.WorkspaceOpenResult, rel, digest string, size int64) error {
+	st, err := fc.Stat(ctx, gatewayplugin.WorkspaceStatParams{WorkspaceRef: in.WorkspaceRef, Host: in.Host, Path: rel, IncludeSHA256: digest != ""})
+	if err != nil {
+		return fmt.Errorf("%w: stat %q: %w", ErrCopyUnverified, rel, err)
+	}
+	switch {
+	case !st.Exists:
+		return fmt.Errorf("%w: %s is not there", ErrCopyUnverified, rel)
+	case digest != "" && st.SHA256 != "":
+		if st.SHA256 != digest {
+			return fmt.Errorf("%w: %s reads %s, not %s", ErrCopyUnverified, rel, st.SHA256, digest)
+		}
+	case st.Size == nil || *st.Size != size:
+		return fmt.Errorf("%w: %s is not the size of its original", ErrCopyUnverified, rel)
 	}
 	return nil
 }
@@ -174,7 +194,11 @@ func (m *Manager) keepDeliverables(
 			if _, err := fc.LinkFile(ctx, gatewayplugin.WorkspaceLinkFileParams{WorkspaceRef: base.WorkspaceRef, Host: base.Host, From: from, To: to}); err != nil {
 				return fmt.Errorf("keep %q as %q: %w", from, to, err)
 			}
-			return nil
+			orig, err := fc.Stat(ctx, gatewayplugin.WorkspaceStatParams{WorkspaceRef: base.WorkspaceRef, Host: base.Host, Path: from})
+			if err != nil || orig.Size == nil {
+				return fmt.Errorf("%w: stat %q: %v", ErrCopyUnverified, from, err)
+			}
+			return readsBack(ctx, fc, base, to, "", *orig.Size)
 		}
 		if err := c.artifact(ctx, art.Kind, srcRel, path.Join(artRel, art.RelPath), art.Digest); err != nil {
 			return nil, fmt.Errorf("preserve %s artifact %s: %w", art.Kind, art.RefID, err)

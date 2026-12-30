@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -404,7 +405,7 @@ func (m *Manager) inspectCheckoutForMerge(
 		Host:         opened.Host,
 		Cwd:          wt.RelPath,
 		GrantID:      grantID,
-		Args:         []string{"status", "--porcelain=v1", "-uall"},
+		Args:         []string{"status", "--porcelain=v1", "-uall", "--ignored=matching"},
 	})
 	if err != nil {
 		return checkoutInspection{}, err
@@ -412,8 +413,14 @@ func (m *Manager) inspectCheckoutForMerge(
 	if statusRes.ExitCode == nil || *statusRes.ExitCode != 0 {
 		return checkoutInspection{}, fmt.Errorf("git status: %s", strings.TrimSpace(statusRes.Stderr))
 	}
-	dirtyFiles := parsePorcelainPaths(statusRes.Stdout)
-	overlaps := findOverlappingPaths(incomingFiles, dirtyFiles)
+	dirty, ignored := splitIgnored(statusRes.Stdout)
+	overlaps := findOverlappingPaths(incomingFiles, parsePorcelainPaths(dirty))
+	for _, f := range m.ignoredInTheWay(ctx, opened, wt.RelPath, incomingFiles, ignored) {
+		if !slices.Contains(overlaps, f) {
+			overlaps = append(overlaps, f)
+		}
+	}
+	sort.Strings(overlaps)
 	if len(overlaps) > 0 {
 		return checkoutInspection{
 			CanFastForward: false,
@@ -438,6 +445,49 @@ func formatOverlapDetail(dir string, files []string) string {
 		dir,
 		strings.Join(files, ", "),
 	)
+}
+
+// splitIgnored takes the files git ignores out of its status: an ignored directory ends in "/".
+func splitIgnored(stdout string) (dirty string, ignored []string) {
+	var keep []string
+	for _, line := range strings.Split(stdout, "\n") {
+		if rest, ok := strings.CutPrefix(strings.TrimRight(line, "\r"), "!! "); ok {
+			if p := strings.TrimSpace(rest); len(p) >= 2 && p[0] == '"' && p[len(p)-1] == '"' {
+				dir := strings.HasSuffix(p, "/\"")
+				if p = unquoteGitPath(p); dir {
+					p += "/"
+				}
+				ignored = append(ignored, p)
+			} else {
+				ignored = append(ignored, strings.ReplaceAll(p, "\\", "/"))
+			}
+			continue
+		}
+		keep = append(keep, line)
+	}
+	return strings.Join(keep, "\n"), ignored
+}
+
+// ignoredInTheWay lists the incoming files that would replace a file the person has and git ignores. Git takes such a
+// file for one nobody needs; it is somebody's all the same. In an ignored directory only a file that is there counts.
+func (m *Manager) ignoredInTheWay(ctx context.Context, opened gatewayplugin.WorkspaceOpenResult, dir string, incoming, ignored []string) []string {
+	var out []string
+	for _, inc := range incoming {
+		for _, ig := range ignored {
+			name := strings.TrimSuffix(ig, "/")
+			if strings.HasSuffix(ig, "/") && strings.HasPrefix(inc, name+"/") {
+				st, err := m.ws.Stat(ctx, gatewayplugin.WorkspaceStatParams{WorkspaceRef: opened.WorkspaceRef, Host: opened.Host, Path: path.Join(dir, inc)})
+				if err == nil && !st.Exists {
+					continue
+				}
+			} else if !pathsCollide(inc, name) {
+				continue
+			}
+			out = append(out, inc)
+			break
+		}
+	}
+	return out
 }
 
 func parseNameLines(stdout string) []string {
@@ -738,7 +788,7 @@ func (m *Manager) landOnFallbackBranchLocked(
 		return LandResult{}, err
 	}
 	res.FallbackBranch = hold.FallbackBranch
-	res.Detail = fmt.Sprintf("landed %s onto fallback branch %s (%s blocked in %s)", shortSHA(landedFallbackSHA), hold.FallbackBranch, run.TargetRef, insp.CheckoutDir)
+	res.Detail = fmt.Sprintf("landed %s onto fallback branch %s, pending merge into %s (blocked in %s)", shortSHA(landedFallbackSHA), hold.FallbackBranch, run.TargetRef, insp.CheckoutDir)
 	return res, nil
 }
 

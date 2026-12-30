@@ -31,7 +31,8 @@ func (m *Manager) fileOpsClient() (workspaceclient.FileOpsClient, error) {
 // PreserveDeliverables copies all file/directory artifacts produced in an isolated task directory
 // into a managed preservation directory and relocates their stable task_artifacts records so that
 // downstream readers and verifiers continue resolving every refId after temporary cleanup.
-// Of a git worktree it takes only what the branch does not have; the rest lands.
+// Of a git worktree it takes only what the branch does not have; the rest lands. With nothing registered and new files in
+// an isolated directory nothing is marked saved: Unsaved names them, and they stay where they are.
 func (m *Manager) PreserveDeliverables(
 	ctx context.Context,
 	iterationID, taskID string,
@@ -137,6 +138,15 @@ func (m *Manager) PreserveDeliverables(
 		if len(attemptArtifacts) == 0 {
 			return PreserveResult{Workspace: wsRec, SkippedNonFile: skippedNonFile}, nil
 		}
+	} else if len(attemptArtifacts) == 0 {
+		// Nothing handed in by name: what the attempt wrote is its only copy, and it stays where it is.
+		left, err := m.leftovers(ctx, fc, openedBase, wsRec, nil)
+		if err != nil {
+			return PreserveResult{}, err
+		}
+		if left.any() {
+			return PreserveResult{Workspace: wsRec, SkippedNonFile: skippedNonFile, Unsaved: left.files, Unchecked: left.unchecked}, nil
+		}
 	}
 
 	if _, err := fc.Mkdirp(ctx, gatewayplugin.WorkspacePathParams{
@@ -214,6 +224,7 @@ func committed(ctx context.Context, fc workspaceclient.Client, base gatewayplugi
 
 // CleanupIsolatedDir safely removes a managed isolated task directory without ever touching
 // user directories or sibling tasks. Unpreserved deliverables are preserved first by default.
+// A directory with a file in it that is saved nowhere else stays where it is (KeptAt).
 func (m *Manager) CleanupIsolatedDir(ctx context.Context, in CleanupInput) (CleanupResult, error) {
 	wsRec, err := m.store.GetTaskWorkspace(ctx, in.IterationID, in.TaskID, in.AttemptNo)
 	if err != nil {
@@ -288,6 +299,29 @@ func (m *Manager) CleanupIsolatedDir(ctx context.Context, in CleanupInput) (Clea
 			Host:         openedBase.Host,
 		})
 	}()
+
+	// What is kept is looked at again right before: a copy may have gone, a file may have come or changed since.
+	var kept []PreservedArtifact
+	if wsRec.PreservedAt > 0 {
+		_ = json.Unmarshal([]byte(wsRec.PreservedArtifactsJSON), &kept)
+	}
+	left, err := m.leftovers(ctx, fc, openedBase, wsRec, kept)
+	if err != nil {
+		return CleanupResult{}, fmt.Errorf("before removing %q: %w", wsRec.WorkDirRel, err)
+	}
+	if left.any() {
+		_, _ = m.store.AppendEvent(ctx, m.newEvent(
+			in.IterationID, in.TaskID, in.AttemptNo,
+			"workspace.isolated_kept", in.Actor,
+			map[string]any{
+				"workDirAbs": wsRec.WorkDirAbs,
+				"files":      left.files[:min(len(left.files), maxListedLeftovers)],
+				"fileCount":  len(left.files),
+				"unchecked":  left.unchecked,
+			},
+		))
+		return CleanupResult{Workspace: wsRec, Preserved: preserveRes, KeptAt: wsRec.WorkDirAbs, Unsaved: left.files, Unchecked: left.unchecked}, nil
+	}
 
 	gone, err := fc.RemoveTree(ctx, gatewayplugin.WorkspacePathParams{WorkspaceRef: openedBase.WorkspaceRef, Host: openedBase.Host, Path: wsRec.WorkDirRel})
 	if err != nil {

@@ -423,7 +423,7 @@ func (m *Manager) prepareIsolatedDir(
 		}
 	}
 
-	saved, err := m.store.UpsertTaskWorkspace(ctx, store.TaskWorkspace{
+	rec := store.TaskWorkspace{
 		ID:            recID,
 		IterationID:   in.IterationID,
 		TaskID:        in.TaskID,
@@ -436,7 +436,17 @@ func (m *Manager) prepareIsolatedDir(
 		GrantID:       strings.TrimSpace(in.GrantID),
 		Status:        store.TaskWorkspaceStatusActive,
 		InPlaceNotice: notice,
-	})
+	}
+	// What is in the directory before the work begins: the rest is the task's own. One that goes on is compared with what
+	// it held when it was made, else what the attempts before left in it would pass for the user's.
+	if kept {
+		rec.BaselineSnapshotJSON, rec.BaselineCapturedAt, rec.BaselineTruncated = before.BaselineSnapshotJSON, before.BaselineCapturedAt, before.BaselineTruncated
+	} else if snap, err := CaptureDirectorySnapshot(ctx, fc, opened.Host, workDirAbs, rec.GrantID, m.now().UnixMilli()); err != nil {
+		log.Printf("[iteration] no baseline of %s; all in it counts as the task's: %v", workDirAbs, err)
+	} else if raw, err := json.Marshal(snap); err == nil {
+		rec.BaselineSnapshotJSON, rec.BaselineCapturedAt, rec.BaselineTruncated = string(raw), snap.CapturedAt, snap.Truncated
+	}
+	saved, err := m.store.UpsertTaskWorkspace(ctx, rec)
 	if err != nil {
 		return nil, err
 	}

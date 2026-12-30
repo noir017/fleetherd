@@ -246,6 +246,8 @@ func (m *Manager) removeWorktreeDir(ctx context.Context, opened gatewayplugin.Wo
 	return nil
 }
 
+// Reclaim removes the worktree of an attempt and its branch. One with something in it that git does not have and that
+// was not kept stays, with its branch, and ErrUnsavedWork says where it is.
 func (m *Manager) Reclaim(ctx context.Context, in ReclaimInput) (store.TaskWorktree, error) {
 	wt, err := m.store.GetWorktreeByAttempt(ctx, in.IterationID, in.TaskID, in.AttemptNo)
 	if err != nil {
@@ -285,6 +287,16 @@ func (m *Manager) Reclaim(ctx context.Context, in ReclaimInput) (store.TaskWorkt
 	swapped := topicsclient.Reason(err) == "path_outside_workspace"
 	if err != nil && !swapped {
 		return store.TaskWorktree{}, fmt.Errorf("stat worktree: %w", err)
+	}
+	if st.Exists && !swapped {
+		left, err := m.unsaved(ctx, opened, wt)
+		if err != nil {
+			return store.TaskWorktree{}, err
+		}
+		if len(left) > 0 {
+			m.noteKept(ctx, wt, left)
+			return wt, fmt.Errorf("%w: %s (branch %s) keeps %s", ErrUnsavedWork, wt.WorktreeAbs, wt.Branch, listedUnsaved(left))
+		}
 	}
 	if st.Exists || swapped {
 		if err := m.removeWorktreeDir(ctx, opened, wt.WorktreeRel); err != nil {

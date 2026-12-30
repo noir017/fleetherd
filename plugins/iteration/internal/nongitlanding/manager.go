@@ -228,6 +228,9 @@ func (m *Manager) beforeAccept(ctx context.Context, req acceptance.PreAcceptRequ
 		run.PreservedDirRel = preserved.PreservedDirRel
 		run.PreservedCount = len(preserved.Artifacts)
 		detail := fmt.Sprintf("isolated_dir preserved %d deliverable(s) to %s", run.PreservedCount, run.PreservedDirRel)
+		if note := preserved.Note(); note != "" {
+			detail = "isolated_dir: " + note
+		}
 
 		if cfg.AutoCleanupIsolated {
 			autoPreserve := false
@@ -240,6 +243,10 @@ func (m *Manager) beforeAccept(ctx context.Context, req acceptance.PreAcceptRequ
 			})
 			if cerr != nil {
 				detail += fmt.Sprintf(" (cleanup warning: %v)", cerr)
+			} else if cleanRes.KeptAt != "" {
+				if preserved.Note() == "" {
+					detail += "; " + cleanRes.Note()
+				}
 			} else if cleanRes.Workspace.Status == store.TaskWorkspaceStatusCleaned || cleanRes.AlreadyCleaned {
 				run.CleanedIsolated = true
 				detail += "; isolated temp dir cleaned"
