@@ -28,6 +28,9 @@ func Brief(it store.Iteration, t store.Task, run store.Run) string {
 	}
 	writeInputs(&b, run.Input.Inputs)
 	writePlace(&b, it, run)
+	if f := run.Input.Failed; f != nil {
+		fmt.Fprintf(&b, "\n\nAn earlier session of agent %s on this task ended with an error: %s. What it did is still in %s.", f.Agent, f.Error, run.Input.Cwd)
+	}
 	return b.String()
 }
 
@@ -42,16 +45,32 @@ func writeTask(b *strings.Builder, t store.Task) {
 }
 
 func writePlace(b *strings.Builder, it store.Iteration, run store.Run) {
+	if s := placeLine(it, run); s != "" {
+		b.WriteString("\n\n" + s)
+	}
+}
+
+// placeLine says where a session is to work, or to look: it runs in the project's root, so every message to it,
+// a pointer to a message written to a file included, names the place.
+func placeLine(it store.Iteration, run store.Run) string {
 	in := run.Input
-	if in.Worktree == "" {
-		return
+	switch {
+	case in.Cwd == "":
+		return ""
+	case run.Role == store.RoleReview:
+		return fmt.Sprintf("The version to review is checked out, detached, at %s to look at; what you change there goes nowhere.", in.Cwd)
+	case in.Worktree == "":
+		return ""
+	case in.Return != nil:
+		return fmt.Sprintf("Your work is still in %s on branch %s: make the changes there and commit them. What is committed there when you finish is what goes into %s.",
+			in.Cwd, in.Branch, it.Config.TargetBranch)
 	}
 	from := it.Config.TargetBranch
 	if in.BaseFrom != "" && in.BaseFrom != from {
 		from = fmt.Sprintf("%s (work taken in that %s does not have yet)", in.BaseFrom, it.Config.TargetBranch)
 	}
-	fmt.Fprintf(b, "\n\nYou are in %s, a git worktree on branch %s, started from %s at %s. "+
-		"What is committed on this branch when you finish is what goes into %s.",
+	return fmt.Sprintf("Make your changes in %s and commit them there: it is a git worktree on branch %s, started from %s at %s. "+
+		"What is committed on that branch when you finish is what goes into %s.",
 		in.Cwd, in.Branch, from, short(in.BaseOID), it.Config.TargetBranch)
 }
 
@@ -83,10 +102,7 @@ func ReworkBrief(it store.Iteration, t store.Task, run store.Run) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Version %d of this task was sent back by %s:\n\n%s\n\nThe task: ", r.Rev, who(r.By), strings.TrimSpace(r.Text))
 	writeTask(&b, t)
-	if in := run.Input; in.Worktree != "" {
-		fmt.Fprintf(&b, "\n\nYou are still in %s, on branch %s. What is committed there when you finish is what goes into %s.",
-			in.Cwd, in.Branch, it.Config.TargetBranch)
-	}
+	writePlace(&b, it, run)
 	return b.String()
 }
 
@@ -108,6 +124,7 @@ var gapWords = map[string]string{
 	GapNothingDelivered: "there is neither a commit nor a reply",
 	GapReplyUnavailable: "the gateway could not give the executor's reply",
 	GapReplyTruncated:   "the gateway gave only the first part of the executor's reply",
+	GapNoCommits:        "there is no commit, only the executor's reply",
 }
 
 // ReviewBrief asks a reviewer for a verdict on one version: the person's requirements, what the version is and
@@ -127,11 +144,11 @@ func ReviewBrief(it store.Iteration, t store.Task, run store.Run, out store.Outp
 		fmt.Fprintf(&b, "\n%d commit(s) on branch %s, from %s to %s, changing %d file(s): %s.", g.Commits, g.Branch, short(g.Base), short(g.Head),
 			g.FilesTotal, list(g.Files, g.FilesTotal, 50))
 		if run.Input.Cwd != "" {
-			fmt.Fprintf(&b, "\nThat commit is checked out, detached, at %s. What you change there goes nowhere.", run.Input.Cwd)
+			fmt.Fprintf(&b, "\nThat commit is checked out, detached, at %s to look at; what you change there goes nowhere.", run.Input.Cwd)
 		}
 	default:
 		if g != nil && run.Input.Cwd != "" {
-			fmt.Fprintf(&b, "\nNo commit: the branch is where it started, %s, checked out at %s.", short(g.Base), run.Input.Cwd)
+			fmt.Fprintf(&b, "\nNo commit: the branch is where it started, %s, checked out at %s to look at.", short(g.Base), run.Input.Cwd)
 		}
 		writeReply(&b, out, body)
 	}

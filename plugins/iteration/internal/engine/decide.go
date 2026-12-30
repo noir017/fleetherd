@@ -113,8 +113,12 @@ func taken(o store.Output) bool {
 // needsAnyway says a version is to be taken in against its review: it was sent back, or it had to be reviewed and
 // has not passed.
 func needsAnyway(c store.Config, t store.Task, o store.Output) bool {
-	passed := o.Review != nil && o.Review.Decision == verdictPass
-	return t.Phase == store.PhaseWork || (o.Review != nil && !passed) || (needsReview(c, t) && !passed)
+	v := o.Review
+	if v != nil && v.By.Kind != string(ActorHuman) && personOnly(c, t, o) {
+		v = nil
+	}
+	passed := v != nil && v.Decision == verdictPass
+	return t.Phase == store.PhaseWork || (v != nil && !passed) || (needsReview(c, t) && !passed)
 }
 
 // Accept is the person taking one version in. A version review did not pass is taken in only "anyway", and the

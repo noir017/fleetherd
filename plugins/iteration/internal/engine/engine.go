@@ -26,6 +26,7 @@ type Gateway interface {
 	GetTopicTurn(ctx context.Context, params sdk.GetTopicTurnParams, opts ...sdk.CallOptions) (sdk.GetTopicTurnResult, error)
 	RequestScopeGrant(ctx context.Context, params sdk.RequestScopeGrantParams) (sdk.RequestScopeGrantResult, error)
 	GetScopeGrant(ctx context.Context, params sdk.GetScopeGrantParams) (sdk.GetScopeGrantResult, error)
+	GetAgentsHealth(ctx context.Context, params sdk.GetAgentsHealthParams) (sdk.GetAgentsHealthResult, error)
 }
 
 type Options struct {

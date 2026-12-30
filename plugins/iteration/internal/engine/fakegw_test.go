@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -46,14 +47,17 @@ type fakeGateway struct {
 	crashOn     map[string]int
 	crashed     chan string
 	holdTurn    chan struct{}
+	// down are the agents the gateway says are unavailable.
+	down map[string]bool
 }
 
 type fakeTopic struct {
-	id, key, agent, cwd string
-	tools               []string
-	turns               []*sdk.TopicTurnRecord
-	replies             map[int]string
-	busy                bool
+	// cwd is where the session was opened; place is where its last message said to work.
+	id, key, agent, cwd, place string
+	tools                      []string
+	turns                      []*sdk.TopicTurnRecord
+	replies                    map[int]string
+	busy                       bool
 }
 
 type prompt struct{ topic, key, text string }
@@ -236,6 +240,12 @@ func (g *fakeGateway) SendTopicMessage(_ context.Context, p sdk.SendTopicMessage
 	tp.turns = append(tp.turns, turn)
 	tp.busy = true
 	g.prompts = append(g.prompts, prompt{topic: tp.id, key: tp.key, text: p.Text})
+	if m := placeRe.FindStringSubmatch(p.Text); m != nil {
+		tp.place = m[1]
+	} else if tp.place == "" {
+		tp.place = tp.cwd
+	}
+	place := tp.place
 	res := sdk.SendTopicMessageResult{TopicID: tp.id, TurnID: turn.TurnID, Status: "started"}
 	g.remember("send:"+p.OperationID, res)
 	crash := g.maybeCrash("send", g.sends)
@@ -245,7 +255,7 @@ func (g *fakeGateway) SendTopicMessage(_ context.Context, p sdk.SendTopicMessage
 		if hold != nil {
 			<-hold
 		}
-		reply, err := agent(tp.id, tp.cwd, p.Text)
+		reply, err := agent(tp.id, place, p.Text)
 		g.mu.Lock()
 		turn.Status, turn.EndedAt = sdk.TopicTurnStatusDone, time.Now().UnixMilli()
 		if err != nil {
@@ -304,20 +314,52 @@ func (g *fakeGateway) GetTopicTurn(_ context.Context, p sdk.GetTopicTurnParams, 
 	return sdk.GetTopicTurnResult{Turn: &turn, FullReplyStatus: status, FullReply: &reply}, nil
 }
 
+func (g *fakeGateway) GetAgentsHealth(_ context.Context, p sdk.GetAgentsHealthParams) (sdk.GetAgentsHealthResult, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	var out sdk.GetAgentsHealthResult
+	for _, id := range p.AgentIDs {
+		a := sdk.AgentAvailabilityAvailable
+		if g.down[id] {
+			a = sdk.AgentAvailabilityUnavailable
+		}
+		out.Agents = append(out.Agents, sdk.AgentHealthRecord{AgentID: id, Availability: a})
+	}
+	return out, nil
+}
+
+func (g *fakeGateway) setDown(agents ...string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.down = map[string]bool{}
+	for _, a := range agents {
+		g.down[a] = true
+	}
+}
+
+func (g *fakeGateway) agentOf(topic string) string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.topics[topic].agent
+}
+
 func (g *fakeGateway) counts() (opens, sends, maxLive, tags int) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return g.opens, g.sends, g.maxLive, g.tags
 }
 
-func (g *fakeGateway) cwds() []string {
+// placeRe finds where a message says to work: the place a scripted session works in, as an agent reading it would.
+var placeRe = regexp.MustCompile(`(?:Make your changes in|Your work is still in|checked out, detached, at|checked out at) (\S+) `)
+
+// cwds are where the sessions were opened; places, where their messages said to work.
+func (g *fakeGateway) cwds() (cwds, places []string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	var out []string
 	for _, tp := range g.topics {
-		out = append(out, tp.cwd)
+		cwds, places = append(cwds, tp.cwd), append(places, tp.place)
 	}
-	return out
+	return cwds, places
 }
 
 func (g *fakeGateway) WorkspaceStat(_ context.Context, p sdk.WorkspaceStatParams, _ ...sdk.CallOptions) (sdk.WorkspaceStatResult, error) {

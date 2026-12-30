@@ -381,7 +381,7 @@ func (f *facts) decisions() []Decision {
 		if kind == "" && !t.Approved && t.Phase == store.PhaseWork {
 			kind = "approve"
 		}
-		if kind == "" {
+		if kind == "" || kind == WaitAgents {
 			continue
 		}
 		row := f.row(t)

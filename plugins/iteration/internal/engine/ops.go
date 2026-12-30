@@ -478,6 +478,9 @@ func applyVerdict(ctx context.Context, tx *store.Tx, it store.Iteration, t store
 	if out.Acceptance != nil && out.Acceptance.Decision == store.Accepted {
 		return nil
 	}
+	if personOnly(it.Config, t, out) && v.By.Kind != string(ActorHuman) {
+		return nil
+	}
 	switch {
 	case t.Phase == store.PhaseReview && v.Decision == verdictPass:
 		return tx.UpdateTask(ctx, it.ID, t.ID, store.TaskUpdate{Phase: store.PhaseAccept})
