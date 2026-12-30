@@ -3,7 +3,9 @@ package engine
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -82,6 +84,7 @@ const (
 	RefusedInvalid  = "invalid"
 	RefusedNotFound = "not_found"
 	RefusedStale    = "stale"
+	RefusedConflict = "conflict"
 )
 
 func (r *Refusal) Error() string { return r.Msg }
@@ -161,6 +164,12 @@ func (e *Engine) iteration(ctx context.Context, a Actor, iid string, op Op) (sto
 		return it, refuse(RefusedInvalid, say("terminated", "iteration", it.ID), "iteration %s was ended", it.ID)
 	}
 	return it, nil
+}
+
+// CanObserve reports whether the caller may read or subscribe to events of the iteration.
+func (e *Engine) CanObserve(ctx context.Context, a Actor, iid string) bool {
+	_, err := e.iteration(ctx, a, iid, OpView)
+	return err == nil
 }
 
 // binding is the run an agent's conversation was opened for, when the plugin opened it.
@@ -251,8 +260,9 @@ type AddInput struct {
 }
 
 type AddResult struct {
-	Tasks []TaskRow `json:"tasks"`
-	Needs int       `json:"needs"`
+	Tasks        []TaskRow `json:"tasks"`
+	Needs        int       `json:"needs"`
+	Deduplicated bool      `json:"deduplicated,omitempty"`
 }
 
 const (
@@ -302,9 +312,35 @@ func CheckTasks(list []TaskInput, existing []store.Task) error {
 }
 
 // NewTasks turns checked input into records. What a person adds, or a schedule they wrote, is approved; what an agent
-// or a plugin adds waits for the person only when every plan change is to be reviewed.
+// or a plugin adds waits for the person according to planReview (each always waits; first waits until any task is approved).
 func NewTasks(a Actor, c store.Config, request string, list []TaskInput) []store.NewTask {
-	approved := a.Kind == ActorHuman || a.Kind == ActorSchedule || c.PlanReview != "each"
+	return newTasks(a, c, nil, request, list)
+}
+
+func tasksApproved(a Actor, c store.Config, existing []store.Task) bool {
+	if a.Kind == ActorHuman || a.Kind == ActorSchedule {
+		return true
+	}
+	switch c.PlanReview {
+	case "each":
+		return false
+	case "first":
+		if a.Kind == ActorAgent {
+			return true
+		}
+		for _, t := range existing {
+			if t.Approved {
+				return true
+			}
+		}
+		return false
+	default:
+		return true
+	}
+}
+
+func newTasks(a Actor, c store.Config, existing []store.Task, request string, list []TaskInput) []store.NewTask {
+	approved := tasksApproved(a, c, existing)
 	out := make([]store.NewTask, 0, len(list))
 	for i, t := range list {
 		out = append(out, store.NewTask{
@@ -328,7 +364,40 @@ func randomRequest() string {
 	return hex.EncodeToString(b[:])
 }
 
-// AddTasks adds tasks to an iteration. The same request id from the same caller adds them once.
+func tasksDigest(list []TaskInput) string {
+	type norm struct {
+		Ref        string   `json:"ref,omitempty"`
+		Title      string   `json:"title"`
+		Body       string   `json:"body,omitempty"`
+		Criteria   string   `json:"criteria,omitempty"`
+		Needs      []string `json:"needs,omitempty"`
+		Verify     string   `json:"verify,omitempty"`
+		SelfAccept bool     `json:"selfAccept,omitempty"`
+		Priority   int      `json:"priority,omitempty"`
+	}
+	items := make([]norm, len(list))
+	for i, t := range list {
+		needs := t.Needs
+		if len(needs) == 0 {
+			needs = nil
+		}
+		items[i] = norm{
+			Ref:        t.Ref,
+			Title:      strings.TrimSpace(t.Title),
+			Body:       strings.TrimSpace(t.Body),
+			Criteria:   strings.TrimSpace(t.Criteria),
+			Needs:      needs,
+			Verify:     t.Verify,
+			SelfAccept: t.SelfAccept,
+			Priority:   t.Priority,
+		}
+	}
+	sum := sha256.Sum256(mustJSON(items))
+	return hex.EncodeToString(sum[:])
+}
+
+// AddTasks adds tasks to an iteration. The same request id from the same caller with the same tasks returns the
+// original result; different tasks under the same request id are refused as a conflict.
 func (e *Engine) AddTasks(ctx context.Context, a Actor, in AddInput) (AddResult, error) {
 	if b, err := e.binding(ctx, a); err != nil {
 		return AddResult{}, err
@@ -346,12 +415,37 @@ func (e *Engine) AddTasks(ctx context.Context, a Actor, in AddInput) (AddResult,
 	if len(list) == 0 && strings.TrimSpace(in.Text) != "" {
 		list = ParseTasks(in.Text)
 	}
-	request := strings.TrimSpace(in.RequestID)
+	explicit := strings.TrimSpace(in.RequestID)
+	request := explicit
 	if request == "" {
 		request = randomRequest()
 	}
-	var added []store.Task
+	digest := tasksDigest(list)
+	eventKey := fmt.Sprintf("added:%s:%s:%s", it.ID, a.label(), request)
+	var ids []string
+	var replayed bool
 	err = e.st.Tx(ctx, func(tx *store.Tx) error {
+		if explicit != "" {
+			prev, err := tx.HistoryByKey(ctx, eventKey)
+			if err == nil {
+				var detail struct {
+					Tasks  []string `json:"tasks"`
+					Digest string   `json:"digest"`
+				}
+				if err := json.Unmarshal(prev.Detail, &detail); err != nil {
+					return err
+				}
+				if detail.Digest != "" && detail.Digest != digest {
+					return refuse(RefusedConflict, say("delivery_conflict", "requestId", request),
+						"request %q was already used with different tasks", request)
+				}
+				ids, replayed = detail.Tasks, true
+				return nil
+			}
+			if !errors.Is(err, store.ErrNotFound) {
+				return err
+			}
+		}
 		existing, err := tx.Tasks(ctx, it.ID)
 		if err != nil {
 			return err
@@ -359,31 +453,30 @@ func (e *Engine) AddTasks(ctx context.Context, a Actor, in AddInput) (AddResult,
 		if err := CheckTasks(list, existing); err != nil {
 			return err
 		}
-		if added, err = tx.AddTasks(ctx, it.ID, NewTasks(a, it.Config, request, list)); err != nil {
+		added, err := tx.AddTasks(ctx, it.ID, newTasks(a, it.Config, existing, request, list))
+		if err != nil {
 			return err
 		}
 		if err := reopen(ctx, tx, it.ID); err != nil {
 			return err
 		}
-		ids := make([]string, len(added))
+		ids = make([]string, len(added))
 		for i, t := range added {
 			ids[i] = t.ID
 		}
-		_, err = tx.Record(ctx, store.HistoryEntry{IID: it.ID, EventKey: fmt.Sprintf("added:%s:%s:%s", it.ID, a.label(), request), Actor: a.label(),
-			Kind: "tasks_added", Detail: mustJSON(map[string]any{"tasks": ids})})
+		_, err = tx.Record(ctx, store.HistoryEntry{IID: it.ID, EventKey: eventKey, Actor: a.label(),
+			Kind: "tasks_added", Detail: mustJSON(map[string]any{"tasks": ids, "digest": digest})})
 		return err
 	})
 	if err != nil {
 		return AddResult{}, err
 	}
-	e.changed(it.ID)
-	e.Wake(it.ID)
-	ids := make([]string, len(added))
-	for i, t := range added {
-		ids[i] = t.ID
+	if !replayed {
+		e.changed(it.ID)
+		e.Wake(it.ID)
 	}
 	ch, err := e.changedRows(ctx, it, ids...)
-	return AddResult{Tasks: ch.Tasks, Needs: ch.Needs}, err
+	return AddResult{Tasks: ch.Tasks, Needs: ch.Needs, Deduplicated: replayed}, err
 }
 
 // ParseTasks reads a plain list: each line that does not start with a space is a task, list marks taken off;

@@ -75,6 +75,11 @@ func invoke(a *App, caller, action, opID string, params any) (any, error) {
 		"context": map[string]any{"caller": caller, "chain": []string{caller}, "deadlineMs": 5000, "callToken": "tok", "operationId": opID}}))
 }
 
+func invokeService(a *App, service, caller, action, opID string, params any) (any, error) {
+	return a.serviceInvoke(context.Background(), raw(map[string]any{"service": service, "action": action, "params": params,
+		"context": map[string]any{"caller": caller, "chain": []string{caller}, "deadlineMs": 5000, "callToken": "tok", "operationId": opID}}))
+}
+
 func session(a *App, conversation, action string, params any) (any, error) {
 	return a.sessionCall(context.Background(), raw(map[string]any{"action": action, "params": params,
 		"context": map[string]any{"conversation": conversation, "platform": "web", "agent": "fake"}}))
@@ -182,6 +187,7 @@ func TestEveryEntranceLeadsToAnOperationTheManifestDeclares(t *testing.T) {
 			Provides []struct {
 				ID      string
 				Actions []struct{ ID string }
+				Events  []struct{ ID string }
 			}
 		}
 	}
@@ -202,14 +208,28 @@ func TestEveryEntranceLeadsToAnOperationTheManifestDeclares(t *testing.T) {
 			t.Errorf("tool action %s is answered by nothing", tool.Action)
 		}
 	}
-	served := map[string]bool{}
-	for _, a := range m.Services.Provides[0].Actions {
-		served[a.ID] = true
+	byService := map[string]map[string]bool{}
+	eventsByService := map[string]map[string]bool{}
+	for _, svc := range m.Services.Provides {
+		byService[svc.ID] = map[string]bool{}
+		for _, a := range svc.Actions {
+			byService[svc.ID][a.ID] = true
+		}
+		eventsByService[svc.ID] = map[string]bool{}
+		for _, ev := range svc.Events {
+			eventsByService[svc.ID][ev.ID] = true
+		}
 	}
 	for k := range serviceOps {
-		if !served[k] {
+		if !byService[SupervisionService][k] {
 			t.Errorf("service action %s is not in the manifest", k)
 		}
+	}
+	if !byService[TasksService]["submit"] {
+		t.Errorf("service action %s/submit is not in the manifest", TasksService)
+	}
+	if !eventsByService[TasksService][EventTaskSubmitted] {
+		t.Errorf("service event %s/%s is not in the manifest", TasksService, EventTaskSubmitted)
 	}
 }
 
@@ -352,5 +372,164 @@ func TestAToolsJSONTextIsTheFormsList(t *testing.T) {
 	}
 	if cur.Manager == nil || cur.Concurrency != 2 {
 		t.Fatal("the settings merged into were changed")
+	}
+}
+
+func TestTasksSubmitDeliveryDedupConflictAuthAndEvents(t *testing.T) {
+	a, st := newApp(t)
+	var published []sdk.ServicePublishParams
+	a.publish = func(_ context.Context, params sdk.ServicePublishParams) error {
+		published = append(published, params)
+		return nil
+	}
+
+	// Submit two tasks with needs/ref and spoofed source fields: caller identity must come from gateway context.
+	params := map[string]any{
+		"iteration":  "i1",
+		"deliveryId": "del-1",
+		"source":     map[string]any{"kind": "human", "id": "spoofed"},
+		"caller":     "spoofed-plugin",
+		"actor":      "human:owner",
+		"tasks": []map[string]any{
+			{"ref": "a", "title": "First delivered", "body": "details", "criteria": "passes"},
+			{"title": "Second delivered", "needs": []string{"a"}},
+		},
+	}
+	res1, err := invokeService(a, TasksService, "feeder", "submit", "op-1", params)
+	if err != nil {
+		t.Fatalf("first submit: %v", err)
+	}
+	add1 := res1.(engine.AddResult)
+	if len(add1.Tasks) != 2 || add1.Deduplicated {
+		t.Fatalf("first submit result: %+v", add1)
+	}
+	if add1.Tasks[0].Source.Kind != "plugin" || add1.Tasks[0].Source.ID != "feeder" {
+		t.Fatalf("caller identity not taken from gateway: %+v", add1.Tasks[0].Source)
+	}
+	if len(add1.Tasks[1].Needs) != 1 || add1.Tasks[1].Needs[0] != add1.Tasks[0].ID {
+		t.Fatalf("needs ref not resolved: %+v", add1.Tasks[1].Needs)
+	}
+	if len(published) != 1 || published[0].Service != TasksService || published[0].Event != EventTaskSubmitted || published[0].Object != "i1" {
+		t.Fatalf("published events: %+v", published)
+	}
+	evData := published[0].Data.(map[string]any)
+	if evData["iteration"] != "i1" || evData["deliveryId"] != "del-1" || evData["caller"] != "feeder" {
+		t.Fatalf("event data: %+v", evData)
+	}
+
+	// Same caller + same deliveryId + same content: deduplicated, returns original tasks, no second event.
+	res2, err := invokeService(a, TasksService, "feeder", "submit", "op-2", params)
+	if err != nil {
+		t.Fatalf("duplicate submit: %v", err)
+	}
+	add2 := res2.(engine.AddResult)
+	if !add2.Deduplicated || len(add2.Tasks) != 2 || add2.Tasks[0].ID != add1.Tasks[0].ID || add2.Tasks[1].ID != add1.Tasks[1].ID {
+		t.Fatalf("duplicate submit mismatch: %+v", add2)
+	}
+	if len(published) != 1 {
+		t.Fatalf("duplicate submit emitted another event: %+v", published)
+	}
+
+	// Same caller + same deliveryId + different content: conflict error.
+	conflictParams := map[string]any{
+		"iteration":  "i1",
+		"deliveryId": "del-1",
+		"tasks":      []map[string]any{{"title": "Different title"}},
+	}
+	_, err = invokeService(a, TasksService, "feeder", "submit", "op-3", conflictParams)
+	var rpcErr *sdk.RPCError
+	var errData struct{ Reason, Code string }
+	if !errors.As(err, &rpcErr) || rpcErr.Code != sdk.ErrCodeInvalidParams || json.Unmarshal(rpcErr.Data, &errData) != nil || errData.Reason != engine.RefusedConflict {
+		t.Fatalf("expected conflict refusal, got: %v", err)
+	}
+
+	// Different caller + same deliveryId: independent namespace, succeeds.
+	res3, err := invokeService(a, TasksService, "other-feeder", "submit", "op-4", conflictParams)
+	if err != nil {
+		t.Fatalf("other caller same deliveryId: %v", err)
+	}
+	if add3 := res3.(engine.AddResult); len(add3.Tasks) != 1 || add3.Tasks[0].Source.ID != "other-feeder" {
+		t.Fatalf("other caller result: %+v", add3)
+	}
+
+	// Collaboration off / observe must reject submit; authorize allows observe and rejects off/missing.
+	ctx := context.Background()
+	for _, level := range []string{engine.CollabObserve, engine.CollabOff} {
+		if err := st.Tx(ctx, func(tx *store.Tx) error {
+			it, _ := tx.Iteration(ctx, "i1")
+			it.Config.Collab = level
+			return tx.UpdateIteration(ctx, "i1", store.IterationUpdate{Config: &it.Config})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		_, err := invokeService(a, TasksService, "feeder", "submit", "op-5", map[string]any{
+			"iteration": "i1", "deliveryId": "del-" + level, "tasks": []map[string]any{{"title": "blocked"}},
+		})
+		if rpcCode(err) != sdk.ErrCodePermissionDenied {
+			t.Fatalf("collab=%s should deny submit, got: %v", level, err)
+		}
+		authRaw, err := a.serviceAuthorize(ctx, raw(map[string]any{
+			"service": TasksService, "event": EventTaskSubmitted, "object": "i1",
+			"context": map[string]any{"caller": "feeder", "chain": []string{"feeder"}, "deadlineMs": 5000, "callToken": "tok"},
+		}))
+		if err != nil {
+			t.Fatalf("authorize collab=%s: %v", level, err)
+		}
+		wantAllow := level == engine.CollabObserve
+		if authRaw.(map[string]any)["allow"] != wantAllow {
+			t.Fatalf("authorize collab=%s: got %+v, want allow=%v", level, authRaw, wantAllow)
+		}
+	}
+}
+
+func TestTasksSubmitRespectsPlanReviewFirstAndEach(t *testing.T) {
+	a, st := newApp(t)
+	ctx := context.Background()
+	// Create two fresh empty iterations: one with planReview=first, one with planReview=each.
+	if err := st.Tx(ctx, func(tx *store.Tx) error {
+		for _, tc := range []struct{ id, pr string }{{"ifirst", "first"}, {"ieach", "each"}} {
+			cfg := store.Config{Title: tc.id, Workspace: engine.WorkspaceWorktree, Collab: engine.CollabAssist, PlanReview: tc.pr, Stop: "list"}
+			if _, _, err := tx.InsertIteration(ctx, store.Iteration{ID: tc.id, CreateKey: "ck-" + tc.id, State: store.StatePaused, Config: cfg}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Under planReview=first with no approved tasks yet, plugin-submitted tasks wait for approval.
+	rFirst, err := invokeService(a, TasksService, "feeder", "submit", "", map[string]any{
+		"iteration": "ifirst", "deliveryId": "f1", "tasks": []map[string]any{{"title": "first batch"}},
+	})
+	if err != nil || rFirst.(engine.AddResult).Tasks[0].Approved {
+		t.Fatalf("planReview=first initial batch must wait for approval: %+v %v", rFirst, err)
+	}
+	// Once a task is approved, subsequent submissions under planReview=first are approved automatically.
+	yes := true
+	if err := st.Tx(ctx, func(tx *store.Tx) error {
+		return tx.UpdateTask(ctx, "ifirst", rFirst.(engine.AddResult).Tasks[0].ID, store.TaskUpdate{Approved: &yes})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rFirst2, err := invokeService(a, TasksService, "feeder", "submit", "", map[string]any{
+		"iteration": "ifirst", "deliveryId": "f2", "tasks": []map[string]any{{"title": "second batch"}},
+	})
+	if err != nil || !rFirst2.(engine.AddResult).Tasks[0].Approved {
+		t.Fatalf("planReview=first after approval should be approved: %+v %v", rFirst2, err)
+	}
+
+	// Under planReview=each, submitted tasks wait for approval even after an approved task exists.
+	if err := st.Tx(ctx, func(tx *store.Tx) error {
+		_, err := tx.AddTasks(ctx, "ieach", []store.NewTask{{SourceKey: "human:1", Spec: store.TaskSpec{Title: "seed"}, Approved: true}})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rEach, err := invokeService(a, TasksService, "feeder", "submit", "", map[string]any{
+		"iteration": "ieach", "deliveryId": "e1", "tasks": []map[string]any{{"title": "each batch"}},
+	})
+	if err != nil || rEach.(engine.AddResult).Tasks[0].Approved {
+		t.Fatalf("planReview=each must wait for approval: %+v %v", rEach, err)
 	}
 }

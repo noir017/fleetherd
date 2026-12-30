@@ -33,6 +33,22 @@ func (t *Tx) Seen(ctx context.Context, eventKey string) (bool, error) {
 	return err == nil, err
 }
 
+func (t *Tx) HistoryByKey(ctx context.Context, eventKey string) (HistoryEntry, error) {
+	var e HistoryEntry
+	var iidCol, task sql.NullString
+	var detail string
+	err := t.tx.QueryRowContext(ctx, `SELECT seq, iid, task, event_key, actor, kind, detail, at FROM history WHERE event_key = ?`, eventKey).
+		Scan(&e.Seq, &iidCol, &task, &e.EventKey, &e.Actor, &e.Kind, &detail, &e.At)
+	if errors.Is(err, sql.ErrNoRows) {
+		return e, ErrNotFound
+	}
+	if err != nil {
+		return e, err
+	}
+	e.IID, e.Task, e.Detail = iidCol.String, task.String, json.RawMessage(detail)
+	return e, nil
+}
+
 func (s *Store) History(ctx context.Context, iid string, after int64, limit int) ([]HistoryEntry, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 200

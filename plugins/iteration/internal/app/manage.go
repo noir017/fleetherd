@@ -2,7 +2,9 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"strings"
 
 	sdk "github.com/noir017/fleetherd/sdk/go"
@@ -10,16 +12,21 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/engine"
 )
 
-const SupervisionService = "iteration.supervision"
+const (
+	SupervisionService = "iteration.supervision"
+	TasksService       = "iteration.tasks"
+	EventTaskSubmitted = "task.submitted"
+)
 
 // addInput is a task list as any entrance may send it. Tools can carry only plain values, so they send it as
 // tasksJson; the other entrances may send it as tasks.
 type addInput struct {
-	Iteration string             `json:"iteration,omitempty"`
-	Tasks     []engine.TaskInput `json:"tasks,omitempty"`
-	TasksJSON string             `json:"tasksJson,omitempty"`
-	Text      string             `json:"text,omitempty"`
-	RequestID string             `json:"requestId,omitempty"`
+	Iteration  string             `json:"iteration,omitempty"`
+	Tasks      []engine.TaskInput `json:"tasks,omitempty"`
+	TasksJSON  string             `json:"tasksJson,omitempty"`
+	Text       string             `json:"text,omitempty"`
+	RequestID  string             `json:"requestId,omitempty"`
+	DeliveryID string             `json:"deliveryId,omitempty"`
 }
 
 // call is one management operation as it came in: who asks, and what the gateway gave the call to ask for a grant
@@ -83,12 +90,9 @@ var operations = map[string]manageFunc{
 		if err != nil {
 			return nil, err
 		}
-		tasks := in.Tasks
-		if len(tasks) == 0 && strings.TrimSpace(in.TasksJSON) != "" {
-			if err := json.Unmarshal([]byte(in.TasksJSON), &tasks); err != nil {
-				return nil, &engine.Refusal{Kind: engine.RefusedInvalid, Msg: "tasksJson is not a JSON array of tasks: " + err.Error(),
-					Said: engine.Say("bad_tasks_json", "error", err.Error())}
-			}
+		tasks, err := decodeTaskList(in)
+		if err != nil {
+			return nil, err
 		}
 		return eng.AddTasks(ctx, c.actor, engine.AddInput{Iteration: in.Iteration, Tasks: tasks, Text: in.Text, RequestID: in.RequestID})
 	},
@@ -201,6 +205,9 @@ func (a *App) serviceInvoke(ctx context.Context, raw json.RawMessage) (any, erro
 	if err != nil {
 		return nil, sdk.NewRPCError(sdk.ErrCodeInvalidParams, err.Error(), nil)
 	}
+	if req.Service == TasksService && req.Action == "submit" {
+		return a.submitTasks(ctx, req)
+	}
 	op, ok := serviceOps[req.Action]
 	if req.Service != SupervisionService || !ok {
 		return nil, sdk.NewRPCError(sdk.ErrCodeMethodNotFound, "no action "+req.Service+"/"+req.Action, nil)
@@ -213,6 +220,116 @@ func (a *App) serviceInvoke(ctx context.Context, raw json.RawMessage) (any, erro
 		params = withDefault(params, "body", true)
 	}
 	return a.manage(ctx, op, call{actor: engine.Actor{Kind: engine.ActorPlugin, ID: req.Context.Caller}}, params)
+}
+
+func decodeTaskList(in addInput) ([]engine.TaskInput, error) {
+	tasks := in.Tasks
+	if len(tasks) == 0 && strings.TrimSpace(in.TasksJSON) != "" {
+		if err := json.Unmarshal([]byte(in.TasksJSON), &tasks); err != nil {
+			return nil, &engine.Refusal{Kind: engine.RefusedInvalid, Msg: "tasksJson is not a JSON array of tasks: " + err.Error(),
+				Said: engine.Say("bad_tasks_json", "error", err.Error())}
+		}
+	}
+	return tasks, nil
+}
+
+func (a *App) submitTasks(ctx context.Context, req sdk.ServiceInvokeRequest) (any, error) {
+	eng, err := a.engine(ctx)
+	if err != nil {
+		return nil, err
+	}
+	in, err := decoded[addInput](req.Params)
+	if err != nil {
+		return nil, err
+	}
+	tasks, err := decodeTaskList(in)
+	if err != nil {
+		return nil, a.rpcError(err)
+	}
+	deliveryID := strings.TrimSpace(in.DeliveryID)
+	if deliveryID == "" {
+		deliveryID = strings.TrimSpace(in.RequestID)
+	}
+	if deliveryID == "" {
+		deliveryID = strings.TrimSpace(req.Context.OperationID)
+	}
+	actor := engine.Actor{Kind: engine.ActorPlugin, ID: req.Context.Caller}
+	res, err := eng.AddTasks(ctx, actor, engine.AddInput{
+		Iteration: in.Iteration,
+		Tasks:     tasks,
+		Text:      in.Text,
+		RequestID: deliveryID,
+	})
+	if err != nil {
+		return nil, a.rpcError(err)
+	}
+	if !res.Deduplicated {
+		ids := make([]string, len(res.Tasks))
+		for i, t := range res.Tasks {
+			ids[i] = t.ID
+		}
+		a.publishEvent(ctx, sdk.ServicePublishParams{
+			Service: TasksService,
+			Event:   EventTaskSubmitted,
+			Object:  in.Iteration,
+			ID:      submittedEventID(in.Iteration, req.Context.Caller, deliveryID, ids),
+			Data: map[string]any{
+				"iteration":  in.Iteration,
+				"tasks":      ids,
+				"deliveryId": deliveryID,
+				"caller":     req.Context.Caller,
+			},
+		})
+	}
+	return res, nil
+}
+
+func submittedEventID(iid, caller, deliveryID string, taskIDs []string) string {
+	key := deliveryID
+	if key == "" {
+		key = strings.Join(taskIDs, ",")
+	}
+	raw := fmt.Sprintf("task.submitted:%s:%s:%s", iid, caller, key)
+	if len(raw) <= 128 {
+		return raw
+	}
+	sum := sha256.Sum256([]byte(raw))
+	return fmt.Sprintf("task.submitted:%x", sum)
+}
+
+func (a *App) serviceAuthorize(ctx context.Context, raw json.RawMessage) (any, error) {
+	req, err := sdk.ParseServiceAuthorizeRequest(raw)
+	if err != nil {
+		return nil, sdk.NewRPCError(sdk.ErrCodeInvalidParams, err.Error(), nil)
+	}
+	if req.Service != TasksService || (req.Event != EventTaskSubmitted && req.Event != "*") {
+		return map[string]any{"allow": false}, nil
+	}
+	eng, err := a.engine(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ok := eng.CanObserve(ctx, engine.Actor{Kind: engine.ActorPlugin, ID: req.Context.Caller}, req.Object)
+	return map[string]any{"allow": ok}, nil
+}
+
+func (a *App) serviceSnapshot(ctx context.Context, raw json.RawMessage) (any, error) {
+	req, err := sdk.ParseServiceSnapshotRequest(raw)
+	if err != nil {
+		return nil, sdk.NewRPCError(sdk.ErrCodeInvalidParams, err.Error(), nil)
+	}
+	if req.Service != TasksService {
+		return nil, sdk.NewPermissionDeniedError(sdk.UniformAccessDeniedMessage, nil)
+	}
+	eng, err := a.engine(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out, err := eng.View(ctx, engine.Actor{Kind: engine.ActorPlugin, ID: req.Context.Caller}, engine.ViewInput{Iteration: req.Object})
+	if err != nil {
+		return nil, a.rpcError(err)
+	}
+	return map[string]any{"data": out}, nil
 }
 
 func withDefault(raw json.RawMessage, key string, value any) json.RawMessage {

@@ -5,6 +5,10 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **Other gateway plugins can deliver tasks to an iteration through the `iteration.tasks` service (`submit` action and `task.submitted` event).** Calls accept `iteration`, `tasks` (or `text`/`tasksJson` using the same parser as `add_tasks`), and `deliveryId`, deduplicating by the gateway-authenticated caller plugin plus `deliveryId` (returning the original tasks on identical retries and refusing conflicting payloads), applying the iteration's collaboration level and plan-review settings on the same `AddTasks` path, and publishing `task.submitted` to authorized subscribers.
+
 ## [4.6.0] - 2026-12-31
 
 ### Changed

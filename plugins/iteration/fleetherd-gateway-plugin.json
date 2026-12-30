@@ -803,6 +803,24 @@
             "effect": true
           }
         ]
+      },
+      {
+        "id": "iteration.tasks",
+        "version": "1.0.0",
+        "title": "Iteration Task Delivery",
+        "actions": [
+          {
+            "id": "submit",
+            "title": "Submit external task",
+            "effect": true
+          }
+        ],
+        "events": [
+          {
+            "id": "task.submitted",
+            "title": "External task submitted"
+          }
+        ]
       }
     ]
   }

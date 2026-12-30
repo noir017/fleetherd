@@ -39,6 +39,7 @@ type App struct {
 	err   error
 
 	previews *previews
+	publish  func(ctx context.Context, params sdk.ServicePublishParams) error
 
 	pushMu  sync.Mutex
 	pending map[string]bool
@@ -66,6 +67,8 @@ func (a *App) Handlers() (map[string]sdk.Handler, error) {
 		sdk.MethodEventsDeliver:  a.eventsDeliver,
 		sdk.MethodSessionsCall:   a.sessionCall,
 		sdk.MethodServicesInvoke: a.serviceInvoke,
+		sdk.MethodServicesAuthorize: a.serviceAuthorize,
+		sdk.MethodServicesSnapshot:  a.serviceSnapshot,
 	}, nil
 }
 
@@ -207,6 +210,21 @@ func (a *App) push(iid string) {
 			}
 		}
 	})
+}
+
+func (a *App) publishEvent(ctx context.Context, params sdk.ServicePublishParams) {
+	var err error
+	switch {
+	case a.publish != nil:
+		err = a.publish(ctx, params)
+	case a.p != nil:
+		_, err = a.p.PublishServiceEvent(ctx, params)
+	default:
+		return
+	}
+	if err != nil {
+		a.logf("publish %s/%s: %v", params.Service, params.Event, err)
+	}
 }
 
 // rpcError turns an engine refusal into what the caller is told; anything else is logged and kept vague.
