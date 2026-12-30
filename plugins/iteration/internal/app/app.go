@@ -22,6 +22,12 @@ const (
 	ViewSide = "iterations-side"
 )
 
+// Capabilities are what the plugin asks the gateway for when it starts; the manifest lists the same.
+var Capabilities = []string{
+	"agents.health", "events.subscribe", "grants.scope", "operations.query", "services.provide", "sessions.actions",
+	"topics.manage", "triggers.manage", "ui.entries", "ui.views", "workspace.exec", "workspace.files",
+}
+
 type App struct {
 	log io.Writer
 

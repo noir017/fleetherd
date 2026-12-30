@@ -271,3 +271,19 @@ func TestPausingIsThePersonsOrAManagingPlugins(t *testing.T) {
 		t.Fatal(it.State)
 	}
 }
+
+func TestThePluginAsksForWhatItsManifestLists(t *testing.T) {
+	raw, err := os.ReadFile("../../fleetherd-gateway-plugin.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m struct {
+		Capabilities struct{ Optional []string } `json:"capabilities"`
+	}
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(m.Capabilities.Optional, ",") != strings.Join(Capabilities, ",") {
+		t.Fatalf("manifest %v, asked for %v", m.Capabilities.Optional, Capabilities)
+	}
+}

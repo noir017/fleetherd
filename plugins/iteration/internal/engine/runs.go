@@ -425,7 +425,9 @@ type saidErr struct {
 func (s *saidErr) Error() string { return s.msg }
 
 func turnEnded(code, prefix, why string) saidErr {
-	why = firstNonEmpty(why, "no reason given")
+	if strings.TrimSpace(why) == "" {
+		return saidErr{msg: prefix + "no reason given", said: say(code)}
+	}
 	return saidErr{msg: prefix + why, said: say(code, "error", why)}
 }
 
