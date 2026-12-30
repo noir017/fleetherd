@@ -453,6 +453,8 @@ export interface AgentSession {
    * child goes. Undefined for a runtime whose harness reports none.
    */
   backgroundTasks?(): BackgroundTasksView | undefined;
+  /** Whether its harness says what it leaves running, so that none in backgroundTasks() means that there is none. */
+  reportsBackgroundTasks?(): boolean;
   /**
    * Be told whenever backgroundTasks() changes, with the new view. Re-installed every turn, like
    * setFollowUpSink, and the last one installed is the one called. Never called with a turn's
