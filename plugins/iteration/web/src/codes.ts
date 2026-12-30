@@ -92,6 +92,8 @@ export const CODES: { zh: Record<string, string>; en: Record<string, string> } =
     'msg.task_bad_verify': '第 {n} 件：验收只能是要验收、免验，或不写',
     'msg.task_bad_need': '第 {n} 件依赖「{need}」，它既不是这个迭代的任务，也不是这一批里更早的一件',
     'msg.task_bad_ref': '第 {n} 件：ref「{ref}」重复了，或和已有任务同名',
+    'msg.bad_tasks_json': 'tasksJson 不是任务组成的 JSON 数组：{error}',
+    'msg.error': '{error}',
 
     'pv.phase.work': '执行中',
     'pv.phase.review': '验收中',
@@ -201,5 +203,7 @@ export const CODES: { zh: Record<string, string>; en: Record<string, string> } =
     'msg.task_bad_verify': 'Task {n}: verify is require, waive, or left out',
     'msg.task_bad_need': 'Task {n} needs "{need}", which is neither a task of this iteration nor an earlier one in this batch',
     'msg.task_bad_ref': 'Task {n}: ref "{ref}" is used twice or names an existing task',
+    'msg.bad_tasks_json': 'tasksJson is not a JSON array of tasks: {error}',
+    'msg.error': '{error}',
   },
 };
