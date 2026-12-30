@@ -5,6 +5,15 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+
+- **The Iteration plugin's settings now take effect.** Saving settings no longer turns off "let the main agent decide which tasks to check" or drops the per-task check choices, so on-demand checking no longer quietly checks nothing. A changed main agent or model gets the next request instead of the old one. A goal the main agent called reached, whose evidence did not hold up, is asked about again with what was missing instead of being left alone.
+- **The Iteration plugin no longer cuts what you asked for out of a brief.** When a worker's or checker's brief is long, only background such as memory and earlier tasks is shortened; your requirements and acceptance criteria are always sent whole.
+
+### Removed
+
+- **The Iteration plugin no longer restarts the main agent's session after 20 turns or 120,000 tokens.** Total usage says nothing about how full a session is; the agent and its harness manage their own context. Resetting it yourself still works.
+
 ## [4.4.0] - 2026-12-30
 
 ### Changed
