@@ -881,6 +881,46 @@ func TestNoJobIsEverLeftLying(t *testing.T) {
 	}
 }
 
+// A worker, and then a reviewer, whose turn is over while a command of its own still runs is at work for as long as that
+// takes, and hands in when it is done.
+func TestACommandLeftRunningIsWorkGoingOn(t *testing.T) {
+	l := startLife(t, 1, domain.VerifyAll, 1, false, "T1: a")
+	defer l.end()
+	for _, role := range []string{"w", "r"} {
+		for range 20 {
+			l.deliver()
+			l.sweep()
+			if len(l.running()) > 0 {
+				break
+			}
+			l.now = l.now.Add(15 * time.Second)
+		}
+		now := l.running()
+		if len(now) != 1 || now[0].sum.AgentID[:1] != role {
+			l.fail("nobody of %q is at it: %v", role, now)
+		}
+		one, none := 1, 0
+		at := now[0]
+		at.sum.BackgroundTasks = &one
+		l.finishAs(at, "nothing")
+		for range 12 * 4 {
+			l.deliver()
+			l.sweep()
+			l.now = l.now.Add(15 * time.Second)
+		}
+		if l.caught() != "" || len(l.running()) > 0 || at.said != 1 || l.g.closed[at.sum.TopicID] > 0 {
+			l.fail("12 minutes of a command in %s: caught %q, closed %d times, told %d times", at.sum.Key, l.caught(), l.g.closed[at.sum.TopicID], at.said)
+		}
+		l.finishAs(at, "good")
+		at.sum.BackgroundTasks = &none
+	}
+	l.deliver()
+	l.sweep()
+	if got := l.tasks()[0]; got.Status != domain.TaskAccepted || got.CurrentAttempt != 1 {
+		l.fail("T1 is %s after attempt %d", got.Status, got.CurrentAttempt)
+	}
+}
+
 // caught returns what only the net got going again. Each is a defect of whoever was to see to it.
 func (l *life) caught() string {
 	var out []string
