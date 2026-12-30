@@ -134,7 +134,7 @@ registerMessages('wait', {
     'waiting_human_stuck_accept': '做完也验收过了，却一直没合进去。重开或者跳过，别的任务照常。',
     'waiting_human_stuck_iteration': '没有谁在做事，也没有到点要做的事。打开看板看看还剩什么。',
     'waiting_human_authorization': '不在启动授权的范围里，重新授权后继续。',
-    'waiting_human_arrived_after_stop': '迭代做完以后别处投进来的，要不要做由你定。',
+    'waiting_human_arrived_after_stop': '迭代做完以后才来的，要不要做由你定。',
     'unknown_external_outcome_needs_human': '不确定它对外面有没有产生影响，先查清楚再决定要不要重做。',
 
     // Acceptance confirmation trigger & wait codes

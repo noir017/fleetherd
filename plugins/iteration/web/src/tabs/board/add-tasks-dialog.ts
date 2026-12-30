@@ -25,15 +25,19 @@ interface AddTasksResponse {
   readonly requiresHuman: boolean;
   readonly iterationStatus?: string;
   readonly needsReauth?: boolean;
+  /** The iteration is done, and its setting for new work turns this away, or holds it for the person's yes. */
+  readonly refused?: boolean;
+  readonly held?: boolean;
   readonly revision: number;
   readonly latestSeq: number;
 }
 
 /** What becomes of the tasks: "added" alone is said only when they are going to be done. */
-export function addedTasksNotice(res: Pick<AddTasksResponse, 'requiresHuman' | 'needsReauth' | 'iterationStatus'>): {
+export function addedTasksNotice(res: Pick<AddTasksResponse, 'requiresHuman' | 'needsReauth' | 'iterationStatus' | 'held'>): {
   readonly key: string;
   readonly tone: 'ok' | 'warn';
 } {
+  if (res.held) return { key: 'board.addTasksHeld', tone: 'warn' };
   if (res.needsReauth) return { key: 'board.addTasksNeedsReauth', tone: 'warn' };
   if (res.requiresHuman) return { key: 'board.addTasksPendingApproval', tone: 'warn' };
   if (res.iterationStatus?.startsWith('paused')) return { key: 'board.addTasksPaused', tone: 'warn' };
@@ -98,6 +102,7 @@ export function openAddTasksDialog(
         text,
       })) as AddTasksResponse;
       if (closed) return;
+      if (res.refused) throw new Error(t('board.addTasksRefused'));
       ctx.recordCursor(res.revision, res.latestSeq);
       const said = addedTasksNotice(res);
       ui.showToast(t(said.key, { count: String(res.addedCount) }), { tone: said.tone });

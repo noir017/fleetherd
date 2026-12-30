@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/ingest"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/planreview"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/runprofile"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 )
 
 // parseChecklistTextWithExisting parses checklist text in the context of an existing
@@ -387,6 +389,18 @@ func (a *App) handleViewTasksAdd(ctx context.Context, req *gatewayplugin.ViewCal
 		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, msg, errData)
 	}
 
+	var status domain.TaskStatus
+	var held string
+	err = st.WithTx(ctx, func(tx *sql.Tx) (err error) {
+		status, held, _, err = st.ArrivalTx(ctx, tx, iterID)
+		return err
+	})
+	if errors.Is(err, store.ErrNotTakingTasks) {
+		return map[string]any{"addedCount": 0, "refused": true}, nil
+	} else if err != nil {
+		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, err.Error(), nil)
+	}
+
 	nowMs := time.Now().UnixMilli()
 	taskInputs := make([]ingest.TaskInput, 0, len(parsed.Tasks))
 	addedIDs := make([]string, 0, len(parsed.Tasks))
@@ -402,7 +416,8 @@ func (a *App) handleViewTasksAdd(ctx context.Context, req *gatewayplugin.ViewCal
 			Source:             domain.SourceManual,
 			Priority:           tk.Priority,
 			Originator:         actor,
-			Status:             domain.TaskQueued,
+			Status:             status,
+			WaitReason:         held,
 		})
 	}
 	if _, err := ingest.BatchImport(ctx, st, ingest.ImportRequest{
@@ -422,9 +437,11 @@ func (a *App) handleViewTasksAdd(ctx context.Context, req *gatewayplugin.ViewCal
 		}
 	}
 
-	taken, err := a.takeUpPersonsTasks(ctx, iterID, addedIDs, actor, fmt.Sprintf("r7:add:plan:%s:%d", iterID, nowMs))
-	if err != nil {
-		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, err.Error(), nil)
+	taken := takenUp{IterationStatus: it.Status}
+	if held == "" {
+		if taken, err = a.takeUpPersonsTasks(ctx, iterID, addedIDs, actor, fmt.Sprintf("r7:add:plan:%s:%d", iterID, nowMs)); err != nil {
+			return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, err.Error(), nil)
+		}
 	}
 
 	a.viewHub().NotifyStoreChange()
@@ -436,6 +453,7 @@ func (a *App) handleViewTasksAdd(ctx context.Context, req *gatewayplugin.ViewCal
 		"requiresHuman":   taken.RequiresHuman,
 		"iterationStatus": taken.IterationStatus,
 		"needsReauth":     taken.NeedsReauth,
+		"held":            held != "",
 		"revision":        a.viewHub().Revision(),
 		"latestSeq":       latestSeq,
 	}, nil
@@ -449,8 +467,7 @@ type takenUp struct {
 	NeedsReauth     bool // nothing starts until the person has authorized the iteration again
 }
 
-// takeUpPersonsTasks has the iteration go on with tasks the person added themselves, or let in. One that was done runs
-// again whatever "new work after it stopped" says: that setting is for what others bring.
+// takeUpPersonsTasks has the iteration go on with tasks the person added themselves, or let in.
 func (a *App) takeUpPersonsTasks(ctx context.Context, iterID string, taskIDs []string, actor, eventID string) (takenUp, error) {
 	var out takenUp
 	st, err := a.Store()
@@ -472,7 +489,7 @@ func (a *App) takeUpPersonsTasks(ctx context.Context, iterID string, taskIDs []s
 			return out, err
 		}
 		if _, err := profMgr.HandleNewTaskArrived(ctx, runprofile.NewTaskArrivedRequest{
-			IterationID: iterID, Source: domain.SourceManual, TaskID: taskIDs[0], Actor: actor, ByPerson: true,
+			IterationID: iterID, Source: domain.SourceManual, TaskID: taskIDs[0], Actor: actor,
 		}); err != nil {
 			return out, err
 		}
@@ -494,7 +511,7 @@ type uiDecideTaskParams struct {
 	Reason      string `json:"reason,omitempty"`
 }
 
-// handleUIDecisionsTaskDecide is the person's yes or no to a task somebody else brought after the iteration was done.
+// handleUIDecisionsTaskDecide is the person's yes or no to a task that was brought after the iteration was done.
 func (a *App) handleUIDecisionsTaskDecide(ctx context.Context, req *gatewayplugin.ViewCallRequest) (any, error) {
 	actor, err := RequireHumanViewActor(req)
 	if err != nil {
@@ -516,7 +533,12 @@ func (a *App) handleUIDecisionsTaskDecide(ctx context.Context, req *gatewayplugi
 	}
 	var taken takenUp
 	if take {
-		if taken, err = a.takeUpPersonsTasks(ctx, in.IterationID, []string{in.TaskID}, actor, eventID+":plan"); err != nil {
+		taken, err = a.takeUpPersonsTasks(ctx, in.IterationID, []string{in.TaskID}, actor, eventID+":plan")
+		if err == nil && !taken.RequiresHuman && taken.IterationStatus == domain.IterationCompleted {
+			_, err = st.ReopenCompletedIteration(ctx, in.IterationID, actor, "let_in")
+			a.triggerAutoWake(in.IterationID, "let_in")
+		}
+		if err != nil {
 			return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, err.Error(), nil)
 		}
 	}

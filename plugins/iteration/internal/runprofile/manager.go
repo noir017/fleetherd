@@ -853,9 +853,6 @@ func (m *Manager) HandleNewTaskArrived(ctx context.Context, req NewTaskArrivedRe
 			return NewTaskDecision{}, err
 		}
 		policy := profile.Stop.OnNewTaskAfterStop
-		if req.ByPerson {
-			policy = AfterStopReopen
-		}
 		switch policy {
 		case AfterStopReject:
 			return NewTaskDecision{

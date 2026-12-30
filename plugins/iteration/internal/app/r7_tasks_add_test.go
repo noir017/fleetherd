@@ -228,23 +228,30 @@ func finishedIteration(t *testing.T, a *App, id, afterStop string) *store.Store 
 	return st
 }
 
-// What the person adds after the end is done, whatever "new work after it stopped" says.
-func TestWhatThePersonAddsAfterTheEndIsDone(t *testing.T) {
+// What the person adds after the end goes by "new work after it stopped", as what others bring does, and they are told.
+func TestWhatThePersonAddsAfterTheEndGoesByTheSetting(t *testing.T) {
 	ctx := context.Background()
-	for _, setting := range []string{"reject", "queue_pending", "reopen"} {
+	for setting, want := range map[string]struct {
+		it            domain.IterationStatus
+		task          domain.TaskStatus
+		refused, held any
+	}{
+		"reject":        {domain.IterationCompleted, "", true, nil},
+		"queue_pending": {domain.IterationCompleted, domain.TaskPendingApproval, nil, true},
+		"reopen":        {domain.IterationRunning, domain.TaskQueued, nil, false},
+	} {
 		t.Run(setting, func(t *testing.T) {
 			a, reg := newTestViewApp(t)
 			st := finishedIteration(t, a, "it", setting)
 			out := addTasks(t, reg, "it", "T2: later\nT3: after that [after: T2]")
-			if out["iterationStatus"] != domain.IterationRunning || out["requiresHuman"] != false || out["needsReauth"] != false {
-				t.Fatalf("want it running again, got %v", out)
+			it, _ := st.GetIteration(ctx, "it")
+			tk, _ := st.GetTask(ctx, "it", "T2")
+			if it.Status != want.it || tk.Status != want.task || out["refused"] != want.refused || out["held"] != want.held {
+				t.Fatalf("the iteration is %s, T2 is %q, and it is said %v", it.Status, tk.Status, out)
 			}
 			pr, _ := a.planReviewManager()
-			if ok, why, err := pr.CanDispatchTask(ctx, "it", "T2"); !ok || err != nil {
-				t.Fatalf("T2 cannot begin: %s, %v", why, err)
-			}
-			if tk, _ := st.GetTask(ctx, "it", "T2"); tk.Status != domain.TaskQueued {
-				t.Fatalf("T2 is %s", tk.Status)
+			if ok, why, err := pr.CanDispatchTask(ctx, "it", "T2"); err != nil && want.task != "" || ok != (setting == "reopen") {
+				t.Fatalf("T2 may begin: %v (%s, %v)", ok, why, err)
 			}
 		})
 	}
@@ -253,7 +260,7 @@ func TestWhatThePersonAddsAfterTheEndIsDone(t *testing.T) {
 // Without an authorization nothing would begin: that is what the person is told, not that all is well.
 func TestAddingWithoutAuthorizationSaysSo(t *testing.T) {
 	a, reg := newTestViewApp(t)
-	finishedIteration(t, a, "it", "reject")
+	finishedIteration(t, a, "it", "reopen")
 	a.setService(c3cScopeGetterKey, c3cScopeGrantGetter(func(context.Context, gatewayplugin.GetScopeGrantParams) (gatewayplugin.GetScopeGrantResult, error) {
 		return gatewayplugin.GetScopeGrantResult{Grant: gatewayplugin.ScopeGrant{RevokedAt: 1}}, nil
 	}))
@@ -339,21 +346,6 @@ func TestWhatOthersBringAfterTheEndGoesByTheSetting(t *testing.T) {
 			}
 		})
 	}
-	// The person's own addition has the iteration run again, and does not let in what is held.
-	t.Run("held while the person adds", func(t *testing.T) {
-		a, reg := newTestViewApp(t)
-		st := finishedIteration(t, a, "it", "queue_pending")
-		if err := bring(t, a, "x"); err != nil {
-			t.Fatal(err)
-		}
-		addTasks(t, reg, "it", "T3: mine")
-		pr, _ := a.planReviewManager()
-		held, _, _ := pr.CanDispatchTask(ctx, "it", "T2")
-		mine, _, _ := pr.CanDispatchTask(ctx, "it", "T3")
-		if it, tk := status(st); it != domain.IterationRunning || tk != domain.TaskPendingApproval || held || !mine {
-			t.Fatalf("%s, held %s (may begin: %v), mine may begin: %v", it, tk, held, mine)
-		}
-	})
 }
 
 // A task that comes in the moment the iteration is found to be done is not left in a finished one.
