@@ -56,7 +56,7 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
       chosen.clear();
       env.reload();
     } catch (err) {
-      ui.showToast(failure(err).message, { tone: 'err' });
+      ui.showToast(failure(err, t).message, { tone: 'err' });
     }
   }
 

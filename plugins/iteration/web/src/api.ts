@@ -1,4 +1,5 @@
 import type { WebviewClient } from 'fleetherd-webview-sdk';
+import { isCoded, say, type Said, type T } from './i18n.js';
 
 export interface ActorRef {
   readonly kind: string;
@@ -18,7 +19,7 @@ export interface Summary {
   readonly id: string;
   readonly title: string;
   readonly state: string;
-  readonly reason?: string;
+  readonly reason?: Said;
   readonly host: string;
   readonly root: string;
   readonly workspace?: string;
@@ -72,7 +73,7 @@ export interface TaskRow {
   readonly title: string;
   readonly phase: string;
   readonly waitReason?: string;
-  readonly waitDetail?: string;
+  readonly waitDetail?: Said;
   readonly approved: boolean;
   readonly needs?: readonly string[];
   readonly revision: number;
@@ -140,7 +141,7 @@ export interface Run {
   readonly cwd?: string;
   readonly branch?: string;
   readonly baseOid?: string;
-  readonly error?: string;
+  readonly error?: Said;
   readonly reason?: string;
   readonly brief?: string;
   readonly outputRev?: number;
@@ -160,7 +161,7 @@ export interface Decision {
   readonly iterationTitle?: string;
   readonly kind: string;
   readonly since?: number;
-  readonly detail?: string;
+  readonly detail?: Said;
   readonly row?: TaskRow;
   readonly actions?: readonly string[];
 }
@@ -195,13 +196,13 @@ export interface Failure {
   readonly reason?: string;
 }
 
-/** A failed call as the page shows it: the plugin's sentence, and whether the version moved under the person. */
-export function failure(err: unknown): Failure {
+/** A failed call as the page shows it: the plugin's sentence in the page's language, and whether the version moved under the person. */
+export function failure(err: unknown, t: T): Failure {
   if (err && typeof err === 'object') {
     const e = err as { message?: unknown; data?: unknown };
     const data = e.data && typeof e.data === 'object' ? (e.data as { reason?: unknown }) : undefined;
     return {
-      message: typeof e.message === 'string' ? e.message : String(err),
+      message: isCoded(data) ? say(t, data) : typeof e.message === 'string' ? e.message : String(err),
       ...(typeof data?.reason === 'string' ? { reason: data.reason } : {}),
     };
   }

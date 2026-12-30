@@ -88,7 +88,7 @@ export function mountList(ctx: Ctx, host: HTMLElement): { refresh(): Promise<voi
       error = '';
       draw(iterations);
     } catch (err) {
-      error = failure(err).message;
+      error = failure(err, t).message;
       draw(memo.list);
     }
   }

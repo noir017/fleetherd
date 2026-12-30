@@ -169,7 +169,7 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
       settings = await api.call<Settings>('ui.iteration.settings.get', { iteration: env.iteration });
       error = '';
     } catch (err) {
-      error = failure(err).message;
+      error = failure(err, t).message;
     }
     draw();
   }

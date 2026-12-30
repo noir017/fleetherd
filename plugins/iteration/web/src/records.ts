@@ -138,7 +138,7 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
       }
       error = '';
     } catch (err) {
-      error = failure(err).message;
+      error = failure(err, t).message;
     }
     loaded = true;
     draw();

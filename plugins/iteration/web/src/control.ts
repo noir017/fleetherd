@@ -23,7 +23,7 @@ export async function control(ctx: Ctx, s: Summary, action: Control): Promise<Ch
   try {
     return await api.call<Changed>(`ui.iteration.${action}`, { iteration: s.id, requestId: requestId() });
   } catch (err) {
-    ui.showToast(failure(err).message, { tone: 'err' });
+    ui.showToast(failure(err, t).message, { tone: 'err' });
     return undefined;
   }
 }

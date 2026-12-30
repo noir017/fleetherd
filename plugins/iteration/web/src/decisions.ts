@@ -94,7 +94,7 @@ export function mount(ctx: Ctx, host: HTMLElement): { refresh(): Promise<void>; 
       kept = items;
       error = '';
     } catch (err) {
-      error = failure(err).message;
+      error = failure(err, t).message;
     }
     draw();
   }

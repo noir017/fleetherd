@@ -1,6 +1,7 @@
 import { failure, type Board, type Changed, type Summary } from './api.js';
 import { control, CONTROL_ICON, controlsOf, type Control } from './control.js';
 import { div, ic, type Ctx } from './dom.js';
+import { say } from './i18n.js';
 import { memo } from './memo.js';
 import { needsCount, short } from './model.js';
 import { TasksTab } from './tasks.js';
@@ -101,7 +102,7 @@ export class IterationPage {
       })
       .catch((err: unknown) => {
         this.parts.delete(tab);
-        this.ctx.ui.render(this.ctx.ui.renderNotice({ tone: 'err', message: failure(err).message }), host);
+        this.ctx.ui.render(this.ctx.ui.renderNotice({ tone: 'err', message: failure(err, this.ctx.t).message }), host);
         return undefined;
       });
     this.parts.set(tab, loading);
@@ -121,7 +122,7 @@ export class IterationPage {
           this.error = '';
           this.apply(b);
         } catch (err) {
-          this.error = failure(err).message;
+          this.error = failure(err, this.ctx.t).message;
           this.drawNotice();
         }
       } while (this.again);
@@ -194,7 +195,7 @@ export class IterationPage {
             <span>${place}</span>${s.targetBranch ? ui.html`<span>${ic(ui, 'git')}${s.targetBranch}</span>` : ui.nothing}
             ${s.tag ? ui.html`<span title=${s.baselineOid ?? ''}>${ic(ui, 'tag')}${s.tag}${s.baselineOid ? ` @ ${short(s.baselineOid)}` : ''}</span>` : ui.nothing}
           </div>
-          ${s.reason ? ui.html`<div class="itp-head-reason">${s.reason}</div>` : ui.nothing}
+          ${s.reason ? ui.html`<div class="itp-head-reason">${say(t, s.reason)}</div>` : ui.nothing}
         </div>
         <div class="itp-head-acts">
           ${s.mainTopicId ? ui.html`<button type="button" class="fh-btn fh-btn--secondary" @click=${() => this.ctx.client.openTopic(s.mainTopicId!)}>${ic(ui, 'chat')}<span>${t('mainTopic')}</span></button>` : ui.nothing}

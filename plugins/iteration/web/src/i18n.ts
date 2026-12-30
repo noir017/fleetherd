@@ -363,3 +363,23 @@ export function word(t: T, prefix: string, code: string): string {
   const s = t(key);
   return s === key ? code.replaceAll('_', ' ') : s;
 }
+
+/** A sentence the plugin sends as a code and its values, for the page to put in words. */
+export interface Coded {
+  readonly code: string;
+  readonly params?: Readonly<Record<string, string | number>>;
+}
+export type Said = string | Coded;
+
+export const isCoded = (v: unknown): v is Coded => !!v && typeof v === 'object' && typeof (v as { code?: unknown }).code === 'string';
+
+/** The plugin's sentence in the page's language. Plain text (a git error, a person's words) is shown as it is. */
+export function say(t: T, v: Said | undefined): string {
+  if (v === undefined) return '';
+  if (!isCoded(v)) return v;
+  const key = `msg.${v.code}`;
+  const s = t(key, v.params);
+  if (s !== key) return s;
+  const vals = Object.entries(v.params ?? {}).map(([k, x]) => `${k}: ${x}`);
+  return vals.length ? `${word(t, 'msg', v.code)} (${vals.join(', ')})` : word(t, 'msg', v.code);
+}

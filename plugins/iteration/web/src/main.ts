@@ -59,7 +59,7 @@ function mountRoute(ctx: Ctx, host: HTMLElement, route: Route): Mounted {
           page = new mod.IterationPage(ctx, host, route.id, tab);
           void page.refresh();
         },
-        (err: unknown) => ctx.ui.render(ctx.ui.renderNotice({ tone: 'err', message: failure(err).message }), host),
+        (err: unknown) => ctx.ui.render(ctx.ui.renderNotice({ tone: 'err', message: failure(err, ctx.t).message }), host),
       );
       return {
         route,
@@ -81,7 +81,7 @@ function mountRoute(ctx: Ctx, host: HTMLElement, route: Route): Mounted {
         (mod) => {
           part = mod.mount(ctx, host);
         },
-        (err: unknown) => ctx.ui.render(ctx.ui.renderNotice({ tone: 'err', message: failure(err).message }), host),
+        (err: unknown) => ctx.ui.render(ctx.ui.renderNotice({ tone: 'err', message: failure(err, ctx.t).message }), host),
       );
       return {
         route,

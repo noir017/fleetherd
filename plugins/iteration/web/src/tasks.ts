@@ -175,7 +175,7 @@ export class TasksTab implements RowHost {
       this.s.addKey = requestId();
       this.env.reload();
     } catch (err) {
-      this.ctx.ui.showToast(failure(err).message, { tone: 'err' });
+      this.ctx.ui.showToast(failure(err, this.ctx.t).message, { tone: 'err' });
     }
     this.drawToolbar();
   }

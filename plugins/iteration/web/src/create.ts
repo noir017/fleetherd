@@ -1,6 +1,6 @@
 import { failure, requestId } from './api.js';
 import { div, ic, type Ctx } from './dom.js';
-import { extend } from './i18n.js';
+import { extend, say, type Said } from './i18n.js';
 import { short } from './model.js';
 import { OPTIONS } from './options.js';
 
@@ -145,19 +145,19 @@ interface Preview {
   readonly previewId?: string;
   readonly iterationId: string;
   readonly ok: boolean;
-  readonly issues: readonly (string | { code?: string; text?: string })[];
+  readonly issues: readonly Said[];
   readonly repo?: Readonly<Record<string, string>>;
   readonly tag?: string;
   readonly worktrees?: string;
   readonly grant?: Grant;
   readonly tasks: readonly { title: string }[];
-  readonly existing?: { id: string; state: string; reason?: string };
+  readonly existing?: { id: string; state: string; reason?: Said };
 }
 
 interface Started {
   readonly iterationId?: string;
   readonly state?: string;
-  readonly reason?: string;
+  readonly reason?: Said;
   readonly changed?: boolean;
   readonly preview?: Preview;
 }
@@ -277,7 +277,7 @@ export function mount(ctx: Ctx, host: HTMLElement): { refresh(): Promise<void> }
       preview = await api.call<Preview>('ui.create.preview', sent);
       previewed = JSON.stringify(sent);
     } catch (err) {
-      note = failure(err).message;
+      note = failure(err, t).message;
     }
     busy = false;
     draw();
@@ -295,7 +295,7 @@ export function mount(ctx: Ctx, host: HTMLElement): { refresh(): Promise<void> }
         if (res.preview) preview = { ...preview, ...res.preview, ok: false };
       } else if (res.iterationId) {
         const title = form.title || res.iterationId;
-        note = res.reason ?? '';
+        note = say(t, res.reason);
         if (!res.reason) {
           form = blank(meta?.defaults, form);
           preview = undefined;
@@ -304,7 +304,7 @@ export function mount(ctx: Ctx, host: HTMLElement): { refresh(): Promise<void> }
         ctx.openIteration(res.iterationId, title);
       }
     } catch (err) {
-      note = failure(err).message;
+      note = failure(err, t).message;
     }
     busy = false;
     draw();
@@ -396,10 +396,6 @@ export function mount(ctx: Ctx, host: HTMLElement): { refresh(): Promise<void> }
     })}</div>`;
   }
 
-  function issueText(i: Preview['issues'][number]): string {
-    return typeof i === 'string' ? i : (i.text ?? i.code ?? '');
-  }
-
   function previewBlock(): unknown {
     if (!preview) return ui.nothing;
     const p = preview;
@@ -411,7 +407,7 @@ export function mount(ctx: Ctx, host: HTMLElement): { refresh(): Promise<void> }
       });
     }
     if (p.issues.length) {
-      return ui.renderNotice({ tone: 'warn', title: t('c.issues'), message: ui.html`<ul class="itp-issues">${p.issues.map((i) => ui.html`<li>${issueText(i)}</li>`)}</ul>` });
+      return ui.renderNotice({ tone: 'warn', title: t('c.issues'), message: ui.html`<ul class="itp-issues">${p.issues.map((i) => ui.html`<li>${say(t, i)}</li>`)}</ul>` });
     }
     const g = p.grant ?? {};
     const row = (k: string, v: unknown) => ui.html`<dt>${t(k)}</dt><dd>${v}</dd>`;
@@ -506,7 +502,7 @@ export function mount(ctx: Ctx, host: HTMLElement): { refresh(): Promise<void> }
       }
       note = '';
     } catch (err) {
-      note = failure(err).message;
+      note = failure(err, t).message;
     }
     draw();
   }
