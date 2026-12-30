@@ -80,6 +80,18 @@ export interface PublicScopeGrant {
   readonly revokedAt?: number;
 }
 
+/**
+ * A grant asked for inside an agent's `sessions.call` (`sessionCallToken`) goes as a sub-task of
+ * that conversation would (invariant 6): at once with a record, or on a card there.
+ */
+export interface SessionGrantGate {
+  readonly where: (conversation: string) => { platform: string; address: ConversationAddress } | undefined;
+  readonly startsAtOnce: (conversation: string, agents: readonly string[]) => boolean;
+  readonly confirmed: (conversation: string, agents: readonly string[]) => void;
+}
+
+type GrantTarget = { platform: string; address: ConversationAddress };
+
 export interface PluginScopeGrantManagerDeps {
   readonly workspace: PluginWorkspaceService;
   readonly eventBus: PluginEventBus;
@@ -88,6 +100,8 @@ export interface PluginScopeGrantManagerDeps {
   readonly isUserAllowed?: (platform: string, userId: string) => boolean;
   readonly defaultPlatform?: () => { platform: string; channel: string; thread?: string } | undefined;
   readonly consumeViewApprovalToken?: (pluginId: string, token: string) => boolean;
+  readonly consumeSessionCallToken?: (pluginId: string, token: string) => { readonly conversation: string } | undefined;
+  readonly sessionGrants?: SessionGrantGate;
   readonly clock?: PluginScopeGrantClock;
   readonly confirmTimeoutMs?: number;
 }
@@ -136,6 +150,7 @@ const RequestGrantParamsSchema = z
     platform: NonEmptyShort.optional(),
     channel: NonEmptyShort.optional(),
     approvalToken: z.string().min(16).max(128).optional(),
+    sessionCallToken: z.string().min(16).max(128).optional(),
   })
   .strict();
 
@@ -299,7 +314,7 @@ export class PluginScopeGrantManager {
   private resolveTarget(
     pluginId: string,
     params: z.infer<typeof RequestGrantParamsSchema>
-  ): { platform: string; address: ConversationAddress } {
+  ): GrantTarget {
     const lane = params.parentTopicId ? this.resolveParentLane(pluginId, params.parentTopicId) : undefined;
     if (lane) {
       return {
@@ -375,20 +390,53 @@ export class PluginScopeGrantManager {
     params: z.infer<typeof RequestGrantParamsSchema>
   ): Promise<{ readonly grant: PublicScopeGrant }> {
     this.validateRequestScope(params);
+    let record: GrantTarget | undefined;
     if (params.approvalToken !== undefined) {
       const verified = this.deps.consumeViewApprovalToken?.(pluginId, params.approvalToken) ?? false;
       if (!verified) {
         deny('invalid or expired view approval token', { reason: 'invalid_approval_token' });
       }
     } else {
-      await this.confirmGrantViaCard(pluginId, params);
+      const asker = params.sessionCallToken !== undefined
+        ? this.deps.consumeSessionCallToken?.(pluginId, params.sessionCallToken)
+        : undefined;
+      if (asker && this.deps.sessionGrants) {
+        record = await this.confirmForSession(pluginId, params, this.deps.sessionGrants, asker.conversation);
+      } else {
+        await this.confirmGrantViaCard(pluginId, params);
+      }
     }
     const input = this.buildGrantInput(pluginId, params);
     // As they are on that machine, links followed: what works in them later is compared the same way.
     // A host that does not answer now does not undo what the person just said.
     const roots = input.roots && (await this.deps.workspace.realPaths(input.host ?? 'local', input.roots).catch(() => input.roots));
     const grant = this.approveByHuman({ ...input, ...(roots ? { roots } : {}) });
+    if (record) this.postRecord(record, pluginId, params);
     return { grant: toPublicScopeGrant(grant) };
+  }
+
+  /** Invariant 6: at once (where to post the record) when a sub-task for these agents would start there, else its card there. */
+  private async confirmForSession(
+    pluginId: string,
+    params: z.infer<typeof RequestGrantParamsSchema>,
+    gate: SessionGrantGate,
+    conversation: string
+  ): Promise<GrantTarget | undefined> {
+    const agents = params.agents ?? [];
+    const where = gate.where(conversation);
+    if (gate.startsAtOnce(conversation, agents)) return where;
+    await this.confirmGrantViaCard(pluginId, params, where);
+    gate.confirmed(conversation, agents);
+    return undefined;
+  }
+
+  private postRecord(target: GrantTarget, pluginId: string, params: z.infer<typeof RequestGrantParamsSchema>): void {
+    const adapter = this.deps.platforms?.get(target.platform);
+    if (!adapter) return;
+    const text = `${formatGrantCard(pluginId, params)}\n\n✓ Approved without asking (delegation.confirm)`;
+    void adapter
+      .sendMessage(target.address, text, { kind: 'dispatch' })
+      .catch((e) => console.warn('[plugins] could not post the grant record:', e instanceof Error ? e.message : e));
   }
 
   private buildGrantInput(
@@ -409,9 +457,10 @@ export class PluginScopeGrantManager {
 
   private async confirmGrantViaCard(
     pluginId: string,
-    params: z.infer<typeof RequestGrantParamsSchema>
+    params: z.infer<typeof RequestGrantParamsSchema>,
+    at?: GrantTarget
   ): Promise<void> {
-    const target = this.resolveTarget(pluginId, params);
+    const target = at ?? this.resolveTarget(pluginId, params);
     const adapter = this.deps.platforms?.get(target.platform);
     if (!adapter?.capabilities.buttons) {
       deny('human confirmation is required but no interactive channel is available', {

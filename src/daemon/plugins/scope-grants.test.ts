@@ -20,6 +20,7 @@ import {
   PluginScopeGrantManager,
   SCOPE_GRANT_CONFIRM_PREFIX,
   registerGrantsScopeCapability,
+  type SessionGrantGate,
 } from './scope-grants.js';
 import {
   PLUGIN_TOPIC_CONFIRM_PREFIX,
@@ -118,6 +119,8 @@ function makeHarness(
     ) => { ok: true; tools: string[] } | { ok: false; error: string };
     onSend?: (sendOpts: Record<string, unknown>) => void;
     consumeViewApprovalToken?: (pluginId: string, token: string) => boolean;
+    consumeSessionCallToken?: (pluginId: string, token: string) => { conversation: string } | undefined;
+    sessionGrants?: SessionGrantGate;
     defaultPlatform?: () => { platform: string; channel: string; thread?: string } | undefined;
   } = {}
 ) {
@@ -157,6 +160,8 @@ function makeHarness(
     isUserAllowed: (_platform, userId) => userId === 'owner-1',
     defaultPlatform: opts.defaultPlatform ?? (() => ({ platform: 'web', channel: 'main' })),
     ...(opts.consumeViewApprovalToken ? { consumeViewApprovalToken: opts.consumeViewApprovalToken } : {}),
+    ...(opts.consumeSessionCallToken ? { consumeSessionCallToken: opts.consumeSessionCallToken } : {}),
+    ...(opts.sessionGrants ? { sessionGrants: opts.sessionGrants } : {}),
   });
 
   const topics = new PluginTopicManager({
@@ -1113,5 +1118,98 @@ describe('I07 unified startup scope grants', () => {
     h.topics.dispose();
     h.scopeGrants.dispose();
     await refused;
+  });
+});
+
+describe("a grant asked for inside an agent's sessions.call goes by delegation.confirm (invariant 6)", () => {
+  const dirs: string[] = [];
+  const CONV = 'web:t:main:th-9';
+  const AT = { channel: 'main', thread: 'th-9' };
+
+  afterEach(async () => {
+    for (const dispose of activeCleanups.splice(0)) dispose();
+    await Promise.allSettled(inFlightCalls.splice(0));
+    for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
+  });
+
+  /** The call tokens in flight, as session-actions keeps them: one use, its own plugin only. */
+  function setup(atOnce: boolean) {
+    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fleetherd-grant-confirm-'));
+    const repoRoot = path.join(baseDir, 'repo');
+    fs.mkdirSync(repoRoot, { recursive: true });
+    dirs.push(baseDir);
+    const tokens = new Map<string, { pluginId: string; conversation: string }>();
+    const gate = {
+      where: vi.fn((key: string) => (key === CONV ? { platform: 'web', address: AT } : undefined)),
+      startsAtOnce: vi.fn((_key: string, _agents: readonly string[]) => atOnce),
+      confirmed: vi.fn((_key: string, _agents: readonly string[]) => {}),
+    };
+    const h = makeHarness(baseDir, repoRoot, {
+      consumeSessionCallToken: (pluginId, token) => {
+        const e = tokens.get(token);
+        if (!e || e.pluginId !== pluginId) return undefined;
+        tokens.delete(token);
+        return { conversation: e.conversation };
+      },
+      sessionGrants: gate,
+    });
+    const mint = (pluginId = 'alpha'): string => {
+      const token = `call-token-${tokens.size}-0123456789`;
+      tokens.set(token, { pluginId, conversation: CONV });
+      return token;
+    };
+    const request = (extra: Record<string, unknown>, op: string) =>
+      h.call('alpha', GRANTS_METHODS.request, { scopeId: 's', roots: [repoRoot], agents: ['coder-a'], purposes: ['work'], ...extra }, op);
+    const records = () =>
+      (h.fake.adapter.sendMessage as unknown as { mock: { calls: Array<[ConversationAddress, string]> } }).mock.calls;
+    return { h, gate, mint, request, records };
+  }
+
+  it('puts its card up in that conversation when a sub-task there would wait, token or not; approving is recorded, cancelling is not', async () => {
+    const { h, gate, mint, request, records } = setup(false);
+    const asked = request({ sessionCallToken: mint() }, 'op-1');
+    await vi.waitFor(() => expect(h.fake.cards).toHaveLength(1));
+    expect(h.fake.cards[0]!.address).toEqual(AT);
+    expect(gate.startsAtOnce).toHaveBeenCalledWith(CONV, ['coder-a']);
+    expect(gate.confirmed).not.toHaveBeenCalled();
+    h.scopeGrants.onButton(makeButtonClick(h.fake.cards[0]!.buttons.find((b) => b.id.endsWith(':approve'))!.id));
+    await asked;
+    expect(gate.confirmed).toHaveBeenCalledWith(CONV, ['coder-a']);
+    expect(records()).toHaveLength(0);
+
+    const cancelled = request({ sessionCallToken: mint() }, 'op-2');
+    await vi.waitFor(() => expect(h.fake.cards).toHaveLength(2));
+    h.scopeGrants.onButton(makeButtonClick(h.fake.cards[1]!.buttons.find((b) => b.id.endsWith(':deny'))!.id));
+    await expect(cancelled).rejects.toMatchObject({ data: { reason: 'confirmation_declined' } });
+    expect(gate.confirmed).toHaveBeenCalledTimes(1);
+    expect(h.scopeGrants.listGrants('alpha', {})).toHaveLength(1);
+  });
+
+  it('approves without a card when a sub-task there would start at once, and posts the record there without buttons', async () => {
+    const { h, mint, request, records } = setup(true);
+    const { grant } = (await request({ sessionCallToken: mint() }, 'op-1')) as { grant: { grantId: string } };
+    expect(h.fake.cards).toHaveLength(0);
+    expect(h.scopeGrants.listGrants('alpha', {}).map((g) => g.grantId)).toEqual([grant.grantId]);
+    expect(records()).toHaveLength(1);
+    expect(records()[0]![0]).toEqual(AT);
+    expect(records()[0]![1]).toContain('coder-a');
+    expect(records()[0]![1]).toContain('Approved without asking');
+  });
+
+  it('is the card as before, the gate unasked, without a token or with one spent, of another plugin or unknown', async () => {
+    const { h, gate, mint, request } = setup(true);
+    const spent = mint();
+    await request({ sessionCallToken: spent }, 'op-0');
+    gate.startsAtOnce.mockClear();
+    const tries: Array<Record<string, unknown>> = [{}, { sessionCallToken: spent }, { sessionCallToken: mint('beta') }, { sessionCallToken: 'never-minted-0123456789' }];
+    for (const [i, extra] of tries.entries()) {
+      const asked = request(extra, `op-${i + 1}`);
+      await vi.waitFor(() => expect(h.fake.cards).toHaveLength(i + 1));
+      expect(h.fake.cards[i]!.address).toEqual({ channel: 'main' });
+      h.scopeGrants.onButton(makeButtonClick(h.fake.cards[i]!.buttons.find((b) => b.id.endsWith(':deny'))!.id));
+      await expect(asked).rejects.toMatchObject({ data: { reason: 'confirmation_declined' } });
+    }
+    expect(gate.startsAtOnce).not.toHaveBeenCalled();
+    expect(gate.confirmed).not.toHaveBeenCalled();
   });
 });

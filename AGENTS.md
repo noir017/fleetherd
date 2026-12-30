@@ -171,7 +171,9 @@ files named here (under `src/`, except `remote/*.go`).
    (`needsCheck`); a pass without evidence is none. In place (`inPlace`) nothing
    holds it back: only the person makes one; its sub-agents go by the setting.
    Where it talks with the person the main agent may add, order and pause, and cross off what an
-   agent added or a scheduled task brought (`mayDo`); only the person clears that talk.
+   agent added or a scheduled task brought (`mayDo`); only the person clears that talk. A plugin's
+   grant asked for inside an agent's `sessions.call` (`sessionCallToken`) goes by `delegation.confirm`
+   like a sub-agent of that conversation (`daemon/plugins/scope-grants.ts`).
 7. **The web UI POSTs only to push services** (`platform/webui/webpush.ts`). `allowedEndpoint` holds
    a subscription to HTTPS on known push services, when it is made and again before every send.
 8. **Skills are read by every agent** (`daemon/skills-store.ts`, `daemon/review.ts`,

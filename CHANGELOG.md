@@ -5,6 +5,10 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- **When an agent asks a gateway plugin for something that needs your authorization, `delegation.confirm` decides whether you are asked, as it does for sub-agents; with it off, the authorization goes through and a record is posted in that conversation.** Each `sessions.call` now carries a `callToken` the gateway mints for that call alone; a plugin that passes it to `grants.request` as `sessionCallToken` gets the decision of the conversation that called it: `false` approves at once and posts a card without buttons, `'first'` asks only for agents you have not yet approved in that tree of topics (a sub-agent's Start counts too), and `true` always puts the card up, now in that conversation instead of the default one. Until now every such request waited for a tap on a card, even where you had turned confirmation off for sub-agents, so an agent could not set up or change an iteration for you. A plugin's own request without the token asks as before.
+
 ## [4.5.0] - 2026-12-30
 
 ### Added

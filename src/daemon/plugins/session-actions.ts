@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { secrets } from '../../config/redact.js';
 import type { PluginMcpToolDescriptor } from '../../ipc/plugin-tool-schema.js';
 import type { PluginCallResult } from '../../ipc/protocol.js';
@@ -73,11 +74,12 @@ export function registerSessionsActionsCapability(registry: PluginCapabilityRegi
   registry.register(createSessionsActionsCapability());
 }
 
-function buildWireContext(ctx: SessionActionContext): Record<string, string | number> {
+function buildWireContext(ctx: SessionActionContext, callToken: string): Record<string, string | number> {
   const wire: Record<string, string | number> = {
     conversation: ctx.conversation,
     platform: ctx.platform,
     agent: ctx.agent,
+    callToken,
   };
   if (ctx.topic !== undefined) wire.topic = ctx.topic;
   if (ctx.host !== undefined) wire.host = ctx.host;
@@ -127,6 +129,7 @@ export class PluginSessionActions {
   private readonly interactedByPlugin = new Map<string, Set<string>>();
   private readonly pluginsByConversation = new Map<string, Set<string>>();
   private readonly endedAudiences = new Map<string, Set<string>>();
+  private readonly activeCallTokens = new Map<string, { readonly pluginId: string; readonly context: SessionActionContext }>();
 
   constructor(options: PluginSessionActionsOptions = {}) {
     this.eventBus = options.eventBus;
@@ -281,9 +284,11 @@ export class PluginSessionActions {
 
     // Context is always constructed from gateway session identity,
     // never merged from or overridden by caller-supplied params.
-    const wireContext = buildWireContext(input.context);
+    const callToken = randomUUID();
+    const wireContext = buildWireContext(input.context, callToken);
     const timeoutMs = clampTimeoutMs(input.timeoutMs);
 
+    this.activeCallTokens.set(callToken, { pluginId: input.pluginId, context: input.context });
     try {
       const result = await session.request(
         SESSIONS_METHODS.call,
@@ -300,7 +305,20 @@ export class PluginSessionActions {
       return { ok: true, result };
     } catch (err) {
       return this.mapCallError(input.pluginId, input.action, err, input.signal);
+    } finally {
+      this.activeCallTokens.delete(callToken);
     }
+  }
+
+  /**
+   * Who made the `sessions.call` this token was minted for, while it has not returned; single use.
+   * A grant asked for with it is decided by that conversation's `delegation.confirm` (invariant 6).
+   */
+  consumeCallToken(pluginId: string, token: string): SessionActionContext | undefined {
+    const entry = this.activeCallTokens.get(token);
+    if (!entry || entry.pluginId !== pluginId) return undefined;
+    this.activeCallTokens.delete(token);
+    return entry.context;
   }
 
   notifyConversationEnded(conversationId: string, reason: ConversationEndReason): void {

@@ -384,9 +384,10 @@
 
 | 方法 | 方向 | 请求 `params` | 响应 `result` |
 | --- | --- | --- | --- |
-| `sessions.call` | 网关 → 插件 | `{ action: string, params: object, context: { conversation, platform, agent, topic?, host?, cwd? } }` | `unknown`（任意 JSON 值） |
+| `sessions.call` | 网关 → 插件 | `{ action: string, params: object, context: { conversation, platform, agent, topic?, host?, cwd?, callToken } }` | `unknown`（任意 JSON 值） |
 
 - **可信 `context`**：`context` 仅由网关依据已验签的会话令牌构造，绝不与调用方 `params` 合并。外部 MCP 调用方一律拒绝（包括 `hosted: true` 话题）。
+- **`callToken`**：网关为这次调用生成，调用返回前有效，只能用一次。`grants.request` 把它作为 `sessionCallToken` 传入时，按发起这次调用的对话的 `delegation.confirm` 处理，和在那里开子代理一样：`false` 直接批准，并在那个对话贴一张没有按钮的记录卡；`'first'` 在那个对话所在的话题树里所申请的 agent 都已被人点过时同样直接批准，否则在那个对话弹卡；`true` 一律在那个对话弹卡。不带或已失效时照旧弹卡。
 - **限额与取消**：`params` 须为 JSON 对象且不超过 `64 KiB`（`65_536` 字节）；默认超时 `5_000` ms（上限 `30_000` ms），超时或调用方断开会向插件转发 `protocol.cancel`。
 - **会话结束事件（`gateway.conversations`）**：声明了 `sessionActions` 的插件可订阅 `source: "gateway.conversations"`（`conversation.ended` / `conversation.deleted`），且仅会收到曾调用过自己的会话事件。
 - **可选 MCP 工具（`contributes.tools`）**：每条 `{ name, description, action, inputSchema }` 必须绑定已声明的 `sessionActions`（`name` 匹配 `/^[a-z][a-z0-9_]{0,63}$/`，`description` ≤ 500 字符，`inputSchema` 仅允许顶层 `object` 与基础类型属性）。`fleetherd mcp` 在 `tools/list` 时以 `3_000` ms 超时查询运行中插件工具、以 `<plugin>_<tool>` 暴露且不加 `_meta["anthropic/alwaysLoad"]`，调用时校验参数并走 `sessions.call`，文本结果上限 `64 KiB` UTF-8。

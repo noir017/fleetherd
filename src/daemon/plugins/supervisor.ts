@@ -223,6 +223,7 @@ export interface GatewayPluginSupervisorOptions {
     readonly workspace: PluginWorkspaceService;
     readonly eventBus: PluginEventBus;
     readonly consumeViewApprovalToken: (pluginId: string, token: string) => boolean;
+    readonly consumeSessionCallToken: (pluginId: string, token: string) => { readonly conversation: string } | undefined;
   }) => PluginScopeGrantManager;
   readonly topics?: PluginTopicManager;
   readonly getTopicBinding?: (conversationId: string) => TopicToolBinding | undefined;
@@ -787,11 +788,13 @@ export class GatewayPluginSupervisor {
         workspace: this.workspaceService,
         eventBus: this.eventBus,
         consumeViewApprovalToken: (pluginId, token) => this.viewManager.consumeApprovalToken(pluginId, token),
+        consumeSessionCallToken: (pluginId, token) => this.sessionActionsManager.consumeCallToken(pluginId, token),
       }) ??
       new PluginScopeGrantManager({
         workspace: this.workspaceService,
         eventBus: this.eventBus,
         consumeViewApprovalToken: (pluginId, token) => this.viewManager.consumeApprovalToken(pluginId, token),
+        consumeSessionCallToken: (pluginId, token) => this.sessionActionsManager.consumeCallToken(pluginId, token),
         clock: {
           now: () => this.clock.now(),
           schedule: (fn, ms) => {

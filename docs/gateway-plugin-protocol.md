@@ -667,11 +667,18 @@ their own side-effecting operations keyed by `operationId`. Ledger records are p
 
  | Method | Direction | Request `params` | Response `result` |
  | --- | --- | --- | --- |
- | `sessions.call` | Gateway → Plugin | `{ action: string, params: object, context: { conversation, platform, agent, topic?, host?, cwd? } }` | `unknown` (JSON value) |
+ | `sessions.call` | Gateway → Plugin | `{ action: string, params: object, context: { conversation, platform, agent, topic?, host?, cwd?, callToken } }` | `unknown` (JSON value) |
 
  - **Trusted `context`**: The gateway constructs `context` solely from the verified IPC session turn
    token and never merges caller-supplied `params` into `context`. External MCP callers are always
    rejected (even on `hosted: true` topics).
+ - **`callToken`**: minted by the gateway for this call, valid until the call returns, and good for
+   one use. A `grants.request` that passes it as `sessionCallToken` is decided by the calling
+   conversation's `delegation.confirm`, as a sub-task proposed there would be: `false` approves and
+   posts a record card without buttons in that conversation; `'first'` does the same once the person
+   has approved every requested agent in that conversation's tree, and otherwise puts the card up
+   there; `true` always puts the card up there. Without it, or with a spent one, `grants.request`
+   asks as before.
  - **Limits and cancellation**: `params` must be a JSON object of at most `64 KiB` (`65_536` bytes).
    Default timeout is `5_000` ms (max `30_000` ms); timeout or caller disconnect propagates
    `protocol.cancel` to the plugin.
