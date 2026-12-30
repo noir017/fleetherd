@@ -37,6 +37,8 @@ type fakeGateway struct {
 	execs    []string
 	sink     func(eventID string, turn sdk.TopicTurnRecord)
 	writes   []string
+	// gitCrash, when it says so for a command, has that command run and then the connection reported lost.
+	gitCrash func(args []string) bool
 	agent    func(topic, cwd, prompt string) (string, error)
 	prompts  []prompt
 	crashOn  map[string]int
@@ -108,6 +110,16 @@ func (g *fakeGateway) WorkspaceGit(ctx context.Context, p sdk.WorkspaceGitParams
 		code = exit.ExitCode()
 	} else if err != nil {
 		return sdk.WorkspaceGitResult{}, err
+	}
+	g.mu.Lock()
+	crash := g.gitCrash
+	g.mu.Unlock()
+	if crash != nil && code == 0 && crash(p.Args) {
+		g.mu.Lock()
+		g.gitCrash = nil
+		g.mu.Unlock()
+		g.crashed <- strings.Join(p.Args, " ")
+		return sdk.WorkspaceGitResult{}, errConnClosed
 	}
 	return sdk.WorkspaceGitResult{ExitCode: &code, Stdout: stdout.String(), Stderr: stderr.String()}, nil
 }

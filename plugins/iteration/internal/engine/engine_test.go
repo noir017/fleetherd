@@ -60,8 +60,22 @@ func newRig(t *testing.T) *rig {
 		}
 	}
 	r.start()
-	t.Cleanup(r.stop)
+	t.Cleanup(func() { r.drain(); r.stop() })
 	return r
+}
+
+// drain waits for the scripted sessions still at work, so none of them calls an engine that is gone.
+func (r *rig) drain() {
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		r.gw.mu.Lock()
+		live := r.gw.live
+		r.gw.mu.Unlock()
+		if live == 0 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 func mustWrite(t *testing.T, p, body string) {
