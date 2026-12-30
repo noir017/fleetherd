@@ -375,6 +375,13 @@ func (a *App) SchedulerManager() (*scheduler.Manager, error) {
 	if wm, wmErr := a.WorkspaceModeManager(); wmErr == nil {
 		mgr.RegisterGate(wm.BuildSharedDirGate())
 	}
+	mgr.RegisterGate(scheduler.NewGateFunc("landing_pending_merge", func(ctx context.Context, gctx scheduler.DispatchGateContext) (scheduler.GateDecision, error) {
+		lm, err := a.LandingManager()
+		if err != nil || lm == nil {
+			return scheduler.AllowDecision(), nil // nothing has landed anywhere without it
+		}
+		return lm.CheckPendingMerge(ctx, gctx)
+	}))
 	mgr.RegisterGate(scheduler.NewGateFunc("dispatch_config", func(ctx context.Context, gctx scheduler.DispatchGateContext) (scheduler.GateDecision, error) {
 		if gctx.Task != nil {
 			return scheduler.AllowDecision(), nil

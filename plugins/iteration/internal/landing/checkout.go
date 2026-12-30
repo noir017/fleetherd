@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/scheduler"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 )
 
@@ -110,6 +112,97 @@ type MergeFallbackResult struct {
 	Reason         string            `json:"reason,omitempty"`
 	Detail         string            `json:"detail,omitempty"`
 	Hold           *FallbackHoldView `json:"hold,omitempty"`
+}
+
+// CodePendingMerge is why a task that needs another one's work waits while that work is on the fallback branch only.
+const CodePendingMerge = "pending_merge"
+
+// PendingMerge is an accepted task whose landing went to the fallback branch and is not in its target branch yet.
+type PendingMerge struct {
+	TaskID         string `json:"taskId"`
+	FallbackBranch string `json:"fallbackBranch"`
+	TargetRef      string `json:"targetRef"`
+	Commit         string `json:"commit"`
+	Unknown        string `json:"unknown,omitempty"` // why git could not be asked: it counts as not merged
+}
+
+func (p PendingMerge) String() string {
+	s := fmt.Sprintf("%s is on %s, pending merge into %s", p.TaskID, p.FallbackBranch, p.TargetRef)
+	if p.Unknown != "" {
+		s += " (cannot tell: " + p.Unknown + ")"
+	}
+	return s
+}
+
+// PendingMerge says whether what an accepted task landed waits on the fallback branch, not yet in its target branch.
+// Only a landing that ended while the active hold was there can: before it, landing went to the target branch, and a
+// hold is resolved once the target branch has all of its branch. Of that one, git is asked.
+func (m *Manager) PendingMerge(ctx context.Context, iterationID, taskID string) (PendingMerge, bool) {
+	task, err := m.store.GetTask(ctx, iterationID, taskID)
+	if err != nil || task.Status != domain.TaskAccepted {
+		return PendingMerge{}, false
+	}
+	run, err := m.store.GetLatestLandingRun(ctx, iterationID, taskID, task.CurrentAttempt)
+	if err != nil || run.State != store.LandingStateLanded {
+		return PendingMerge{}, false
+	}
+	hold, ok, err := m.store.GetActiveLandingFallbackHold(ctx, iterationID)
+	if err == nil && (!ok || hold.TargetRef != run.TargetRef || run.FinishedAt < hold.CreatedAt) {
+		return PendingMerge{}, false
+	}
+	p := PendingMerge{TaskID: taskID, FallbackBranch: hold.FallbackBranch, TargetRef: firstNonEmpty(hold.TargetRef, run.TargetRef), Commit: firstNonEmpty(run.TaskHeadCommit, run.LandedCommit)}
+	if err != nil {
+		p.Unknown = err.Error()
+		return p, true
+	}
+	in, err := m.inTarget(ctx, hold, run, p.Commit)
+	if err != nil {
+		p.Unknown = err.Error()
+	}
+	return p, !in
+}
+
+func (m *Manager) inTarget(ctx context.Context, hold store.LandingFallbackHold, run store.LandingRun, commit string) (bool, error) {
+	if m.ws == nil {
+		return false, ErrWorkspaceUnavailable
+	}
+	cfg, err := m.resolveEffectiveConfig(ctx, run.IterationID, run.TaskID, run.AttemptNo, "")
+	if err != nil {
+		return false, err
+	}
+	opened, err := m.ws.Open(ctx, gatewayplugin.WorkspaceOpenParams{Host: hold.Host, Root: hold.RepoRoot, GrantID: cfg.GrantID})
+	if err != nil {
+		return false, err
+	}
+	defer func() {
+		_, _ = m.ws.Close(ctx, gatewayplugin.WorkspaceCloseParams{WorkspaceRef: opened.WorkspaceRef, Host: opened.Host})
+	}()
+	return m.isAncestor(ctx, opened, commit, "refs/heads/"+hold.TargetRef, cfg.GrantID)
+}
+
+// CheckPendingMerge is a dispatch gate: it holds back a task while work it needs is on the fallback branch only, and
+// lets it through once the target branch has that work. Tasks that need none of it go on.
+func (m *Manager) CheckPendingMerge(ctx context.Context, gctx scheduler.DispatchGateContext) (scheduler.GateDecision, error) {
+	if gctx.Task == nil || gctx.Candidate != nil {
+		return scheduler.AllowDecision(), nil
+	}
+	edges, err := m.store.ListEdges(ctx, gctx.Iteration.ID)
+	if err != nil {
+		return scheduler.GateDecision{}, err
+	}
+	var waits []string
+	for _, e := range edges {
+		if e.TaskID != gctx.Task.ID {
+			continue
+		}
+		if p, pending := m.PendingMerge(ctx, gctx.Iteration.ID, e.DependsOnTaskID); pending {
+			waits = append(waits, p.String())
+		}
+	}
+	if len(waits) > 0 {
+		return scheduler.DenyTask(CodePendingMerge, "waiting for work it needs to reach the target branch: "+strings.Join(waits, "; ")), nil
+	}
+	return scheduler.AllowDecision(), nil
 }
 
 func fallbackHoldFromStore(h store.LandingFallbackHold) FallbackHoldView {
@@ -404,7 +497,7 @@ func (m *Manager) inspectCheckoutForMerge(
 		Host:         opened.Host,
 		Cwd:          wt.RelPath,
 		GrantID:      grantID,
-		Args:         []string{"status", "--porcelain=v1", "-uall"},
+		Args:         []string{"status", "--porcelain=v1", "-uall", "--ignored=matching"},
 	})
 	if err != nil {
 		return checkoutInspection{}, err
@@ -412,8 +505,14 @@ func (m *Manager) inspectCheckoutForMerge(
 	if statusRes.ExitCode == nil || *statusRes.ExitCode != 0 {
 		return checkoutInspection{}, fmt.Errorf("git status: %s", strings.TrimSpace(statusRes.Stderr))
 	}
-	dirtyFiles := parsePorcelainPaths(statusRes.Stdout)
-	overlaps := findOverlappingPaths(incomingFiles, dirtyFiles)
+	dirty, ignored := splitIgnored(statusRes.Stdout)
+	overlaps := findOverlappingPaths(incomingFiles, parsePorcelainPaths(dirty))
+	for _, f := range m.ignoredInTheWay(ctx, opened, wt.RelPath, incomingFiles, ignored) {
+		if !slices.Contains(overlaps, f) {
+			overlaps = append(overlaps, f)
+		}
+	}
+	sort.Strings(overlaps)
 	if len(overlaps) > 0 {
 		return checkoutInspection{
 			CanFastForward: false,
@@ -438,6 +537,49 @@ func formatOverlapDetail(dir string, files []string) string {
 		dir,
 		strings.Join(files, ", "),
 	)
+}
+
+// splitIgnored takes the files git ignores out of its status: an ignored directory ends in "/".
+func splitIgnored(stdout string) (dirty string, ignored []string) {
+	var keep []string
+	for _, line := range strings.Split(stdout, "\n") {
+		if rest, ok := strings.CutPrefix(strings.TrimRight(line, "\r"), "!! "); ok {
+			if p := strings.TrimSpace(rest); len(p) >= 2 && p[0] == '"' && p[len(p)-1] == '"' {
+				dir := strings.HasSuffix(p, "/\"")
+				if p = unquoteGitPath(p); dir {
+					p += "/"
+				}
+				ignored = append(ignored, p)
+			} else {
+				ignored = append(ignored, strings.ReplaceAll(p, "\\", "/"))
+			}
+			continue
+		}
+		keep = append(keep, line)
+	}
+	return strings.Join(keep, "\n"), ignored
+}
+
+// ignoredInTheWay lists the incoming files that would replace a file the person has and git ignores. Git takes such a
+// file for one nobody needs; it is somebody's all the same. In an ignored directory only a file that is there counts.
+func (m *Manager) ignoredInTheWay(ctx context.Context, opened gatewayplugin.WorkspaceOpenResult, dir string, incoming, ignored []string) []string {
+	var out []string
+	for _, inc := range incoming {
+		for _, ig := range ignored {
+			name := strings.TrimSuffix(ig, "/")
+			if strings.HasSuffix(ig, "/") && strings.HasPrefix(inc, name+"/") {
+				st, err := m.ws.Stat(ctx, gatewayplugin.WorkspaceStatParams{WorkspaceRef: opened.WorkspaceRef, Host: opened.Host, Path: path.Join(dir, inc)})
+				if err == nil && !st.Exists {
+					continue
+				}
+			} else if !pathsCollide(inc, name) {
+				continue
+			}
+			out = append(out, inc)
+			break
+		}
+	}
+	return out
 }
 
 func parseNameLines(stdout string) []string {
@@ -738,7 +880,7 @@ func (m *Manager) landOnFallbackBranchLocked(
 		return LandResult{}, err
 	}
 	res.FallbackBranch = hold.FallbackBranch
-	res.Detail = fmt.Sprintf("landed %s onto fallback branch %s (%s blocked in %s)", shortSHA(landedFallbackSHA), hold.FallbackBranch, run.TargetRef, insp.CheckoutDir)
+	res.Detail = fmt.Sprintf("landed %s onto fallback branch %s, pending merge into %s (blocked in %s); tasks that need it wait until then", shortSHA(landedFallbackSHA), hold.FallbackBranch, run.TargetRef, insp.CheckoutDir)
 	return res, nil
 }
 
