@@ -3,7 +3,7 @@ import type {
   GatewayPluginEntryBadge,
   GatewayPluginResolvedEntry,
 } from '../../../../workbench.js';
-import { type Disposable, DisposableStore } from '../../base/lifecycle.js';
+import { type Disposable, DisposableStore, toDisposable } from '../../base/lifecycle.js';
 import { t as tr } from '../../i18n/index.js';
 import type { PluginContext, TopicInfo } from '../../plugins/api.js';
 import { ApiError } from '../../services/api.js';
@@ -97,6 +97,9 @@ interface ResolvedEntriesResponse {
 export class GatewayPluginEntriesController implements Disposable {
   private readonly _subs = new DisposableStore();
   private readonly _entrySubs = new DisposableStore();
+  /** Kept across refreshes: dropping a side view closes its panel, and a badge changing must not. */
+  private readonly _sideViews = new Map<string, { readonly sub: Disposable; title: string }>();
+  private _sideRenamed = false;
   private _entries: readonly GatewayPluginResolvedEntry[] = [];
   private _sig = '';
   private _seq = 0;
@@ -108,6 +111,7 @@ export class GatewayPluginEntriesController implements Disposable {
     private readonly _deps: GatewayPluginsPluginDeps = {},
   ) {
     this._subs.add(this._entrySubs);
+    this._subs.add(toDisposable(() => this._keepSideViews(new Set())));
     this._subs.add(
       this._shellState.onDidChange(() => {
         if (!this._shellState.hasDeclaredEntries()) {
@@ -165,7 +169,16 @@ export class GatewayPluginEntriesController implements Disposable {
     this._entries = [];
     this._sig = '';
     this._entrySubs.clear();
+    this._keepSideViews(new Set());
     this._deps.onBadgeChange?.();
+  }
+
+  private _keepSideViews(wanted: ReadonlySet<string>): void {
+    for (const [id, rec] of [...this._sideViews]) {
+      if (wanted.has(id)) continue;
+      this._sideViews.delete(id);
+      rec.sub.dispose();
+    }
   }
 
   private _applyEntries(entries: readonly GatewayPluginResolvedEntry[]): void {
@@ -192,6 +205,11 @@ export class GatewayPluginEntriesController implements Disposable {
       } else if (entry.where === 'message-menu') {
         this._registerMessageMenu(entry, menuIdx++);
       }
+    }
+    this._keepSideViews(sideViews);
+    if (this._sideRenamed) {
+      this._sideRenamed = false;
+      this._deps.refreshViewTitles?.();
     }
     this._deps.onBadgeChange?.();
   }
@@ -220,11 +238,22 @@ export class GatewayPluginEntriesController implements Disposable {
     const viewId = pluginSideViewId(entry.pluginId, entry.view);
     const title = truncateEntryText(entry.title, MAX_ACTIVITY_TITLE);
     const input: GatewayPluginViewEditorInput = { plugin: entry.pluginId, view: entry.view, title };
-    if (!registered.has(viewId)) {
-      registered.add(viewId);
-      this._entrySubs.add(
-        this._ctx.views.register({ id: viewId, title, icon: entry.icon, part: 'secondary', component: () => sideView(input) }),
-      );
+    registered.add(viewId);
+    const kept = this._sideViews.get(viewId);
+    if (kept) {
+      if (kept.title !== title) {
+        kept.title = title;
+        this._sideRenamed = true;
+      }
+    } else {
+      const sub = this._ctx.views.register({
+        id: viewId,
+        title: () => this._sideViews.get(viewId)?.title ?? title,
+        icon: entry.icon,
+        part: 'secondary',
+        component: () => sideView(input),
+      });
+      this._sideViews.set(viewId, { sub, title });
     }
     this._entrySubs.add(
       this._ctx.activity.register({

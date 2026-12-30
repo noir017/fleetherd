@@ -38,6 +38,32 @@ function makePanel(tag: string): PanelComponent {
 }
 
 describe('workbench/shell', () => {
+  it('keeps open view panels when a view is registered, re-registered or removed later', () => {
+    document.body.innerHTML = '<div id="workbench-root"></div>';
+    const registry = new ContributionRegistry();
+    const shell = mountWorkbench(document, { storage: makeMemoryStorage(), registry, initialWidth: 1400, initialHeight: 900 })!;
+    registry.registerView({ id: 'topics', title: 'Topics', part: 'sidebar', component: () => makePanel('topics-view') });
+    shell.views.reveal('topics');
+    expect(shell.dock.getPanel('topics')).toBeDefined();
+
+    const side = { id: 'plugin-side', title: 'Side', part: 'secondary' as const, component: () => makePanel('side-view') };
+    let sub = registry.registerView(side);
+    shell.views.reveal('plugin-side');
+    expect(shell.dock.getPanel('topics')).toBeDefined();
+    expect(shell.sidebar.element.textContent).toContain('topics-view');
+
+    sub.dispose();
+    sub = registry.registerView({ ...side });
+    expect(shell.dock.getPanel('topics')).toBeDefined();
+    expect(shell.dock.getPanel('plugin-side')).toBeUndefined();
+
+    shell.views.reveal('plugin-side');
+    registry.registerView({ id: 'another', title: 'Another', part: 'secondary', component: () => makePanel('x') });
+    expect(shell.dock.getPanel('plugin-side')).toBeDefined();
+    sub.dispose();
+    shell.dispose();
+  });
+
   it('resolves three width breakpoints accurately', () => {
     expect(resolveShellMode(1440)).toBe('desktop');
     expect(resolveShellMode(1024)).toBe('desktop');

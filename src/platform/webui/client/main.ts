@@ -2550,6 +2550,7 @@ function buildGatewayPluginsDeps(rt: AppRuntime): BuiltinPluginsDeps['gatewayPlu
     dock: buildGatewayPluginsDock(rt.shell),
     notify: (msg) => rt.shell.notify(msg),
     closeSide: () => rt.shell.setPartVisible('secondary', false),
+    refreshViewTitles: () => rt.shell.refreshViewTitles(),
   };
 }
 

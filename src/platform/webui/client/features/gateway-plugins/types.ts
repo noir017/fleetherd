@@ -65,6 +65,8 @@ export interface GatewayPluginsPluginDeps {
   readonly sideView?: (input: GatewayPluginViewEditorInput) => GatewayPluginPanelComponent;
   /** Close the right side bar, for a side view that asks to close. */
   readonly closeSide?: () => void;
+  /** Redraws titles given as functions, as after a language change: a side view's entry was renamed. */
+  readonly refreshViewTitles?: () => void;
 }
 
 export interface GatewayPluginsListResponse {

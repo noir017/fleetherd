@@ -537,4 +537,30 @@ describe('GatewayPluginEntriesController side views', () => {
     h.controller.dispose();
     expect(h.registry.listViews('secondary')).toHaveLength(0);
   });
+  it('keeps the side view registered while its entry changes, and drops it once the entry is gone', async () => {
+    const side: GatewayPluginResolvedEntry = {
+      pluginId: 'demo', id: 'nav', where: 'activity', title: 'Iterations', icon: 'iterate', show: 'always', visible: true, badge: 1, view: 'list', place: 'side',
+    };
+    let entries: GatewayPluginResolvedEntry[] = [side];
+    const h = createHarness({
+      get: async () => ({ ok: true, entries }),
+      sideView: () => ({ element: document.createElement('div'), init() {}, dispose() {} }),
+    });
+    h.shellState.setPlugins([makePlugin()]);
+    await new Promise((r) => setTimeout(r, 0));
+    const first = h.registry.listViews('secondary')[0];
+    expect(first?.id).toBe('gw-plugin-view:demo:list');
+
+    entries = [{ ...side, badge: 4, title: '迭代' }];
+    await h.controller.refresh();
+    expect(h.registry.listViews('secondary')[0]).toBe(first);
+    expect(h.registry.listActivities()[0]?.badge?.()).toBe(4);
+    const title = first!.title;
+    expect(typeof title === 'function' ? title() : title).toBe('迭代');
+
+    entries = [];
+    await h.controller.refresh();
+    expect(h.registry.listViews('secondary')).toHaveLength(0);
+    h.controller.dispose();
+  });
 });
