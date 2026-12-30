@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [4.3.1] - 2026-12-30
+
 ### Fixed
 
 - **New iterations now use the selected workers’ host.** The form and authorization summary show where the project will run. Mixed or unknown hosts block startup.
