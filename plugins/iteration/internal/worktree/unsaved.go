@@ -34,7 +34,8 @@ type keptFile struct {
 	PreservedRelPath string `json:"preservedRelPath"`
 }
 
-// unsaved lists what is in the worktree that git has not got, ignored files too, and that no kept copy reads the same as.
+// unsaved lists what is in the worktree that git has not got, modified, staged or untracked, and that no kept copy reads
+// the same as. What git ignores is cache, not work, and does not count.
 // The plugin's own directories in it are nobody's work. A worktree git does not know any more is not looked into: what
 // is done with it is as before.
 func (m *Manager) unsaved(ctx context.Context, opened gatewayplugin.WorkspaceOpenResult, wt store.TaskWorktree) ([]string, error) {
@@ -53,7 +54,7 @@ func (m *Manager) unsaved(ctx context.Context, opened gatewayplugin.WorkspaceOpe
 	if err != nil || !ok || !strings.HasSuffix(strings.TrimSpace(top), "/"+wt.WorktreeRel) {
 		return nil, nil
 	}
-	out, ok, err := git("status", "--porcelain=v1", "-z", "--ignored", "-unormal")
+	out, ok, err := git("status", "--porcelain=v1", "-z", "-unormal")
 	if err != nil {
 		return nil, fmt.Errorf("git status in %s: %w", wt.WorktreeRel, err)
 	}

@@ -127,17 +127,20 @@ func (fx *reclaimFixture) keep(rel, body string) {
 	}
 }
 
-// Work git does not have and nobody kept, ignored files included, keeps the worktree and its branch where they are; the
+// Work git does not have and nobody kept keeps the worktree and its branch where they are; the
 // event that says so is written once for the same files however often it is tried.
 func TestA1ReclaimKeepsAWorktreeWithUnsavedWork(t *testing.T) {
 	for name, tc := range map[string]struct {
 		do   func(fx *reclaimFixture)
 		want string
 	}{
-		"untracked":         {func(fx *reclaimFixture) { fx.write("notes.md", "draft") }, "notes.md"},
-		"ignored":           {func(fx *reclaimFixture) { fx.write("debug.log", "trace") }, "debug.log"},
-		"ignored directory": {func(fx *reclaimFixture) { fx.write("build/out.bin", "bin") }, "build/"},
-		"modified":          {func(fx *reclaimFixture) { fx.write("app.txt", "v2\n") }, "app.txt"},
+		"untracked":           {func(fx *reclaimFixture) { fx.write("notes.md", "draft") }, "notes.md"},
+		"untracked directory": {func(fx *reclaimFixture) { fx.write("out/new.txt", "new") }, "out/"},
+		"untracked next to cache": {func(fx *reclaimFixture) {
+			fx.write("build/out.bin", "bin")
+			fx.write("notes.md", "draft")
+		}, "notes.md"},
+		"modified": {func(fx *reclaimFixture) { fx.write("app.txt", "v2\n") }, "app.txt"},
 		"staged": {func(fx *reclaimFixture) {
 			fx.write("staged.txt", "s")
 			runGit(fx.t, fx.wt.WorktreeAbs, "add", "staged.txt")
@@ -173,11 +176,17 @@ func TestA1ReclaimKeepsAWorktreeWithUnsavedWork(t *testing.T) {
 	}
 }
 
-// What is the plugin's own in the worktree, and an uncommitted file that was kept as it is, do not hold it back.
+// What is the plugin's own in the worktree, what git ignores (cache), and an uncommitted file that was kept as it is, do
+// not hold it back.
 func TestA1ReclaimRemovesWhatIsSavedOrNobodysWork(t *testing.T) {
 	for name, do := range map[string]func(fx *reclaimFixture){
 		"clean":         func(*reclaimFixture) {},
 		"staged inputs": func(fx *reclaimFixture) { fx.write(".fleetherd-iter/inputs/T0/in.txt", "from T0") },
+		"ignored file":  func(fx *reclaimFixture) { fx.write("debug.log", "trace") },
+		"ignored directory": func(fx *reclaimFixture) {
+			fx.write("build/out.bin", "bin")
+			fx.write("build/deep/x.o", "obj")
+		},
 		"kept as it is": func(fx *reclaimFixture) { fx.write("report.md", "v1"); fx.keep("report.md", "v1") },
 		"committed change": func(fx *reclaimFixture) {
 			fx.write("app.txt", "v2\n")
