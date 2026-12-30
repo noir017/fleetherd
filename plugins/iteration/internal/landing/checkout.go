@@ -1198,6 +1198,12 @@ func (m *Manager) waitForHumanLandingLocked(
 	fallbackBranch string,
 	authReason string,
 ) LandResult {
+	// The permission was taken back while it was at it. Nobody has to clear anything: once it is given again, recovery
+	// lands the task again.
+	if strings.Contains(authReason, "has been revoked") {
+		res, _ := m.failRunError(ctx, run, "not_authorized", errors.New(authReason))
+		return res
+	}
 	baseDetail := strings.TrimSpace(insp.Detail)
 	if baseDetail == "" {
 		baseDetail = fmt.Sprintf("target branch %s could not be fast-forwarded in %s (%s)", run.TargetRef, insp.CheckoutDir, insp.Reason)

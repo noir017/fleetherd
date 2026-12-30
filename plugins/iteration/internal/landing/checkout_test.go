@@ -6,11 +6,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
 
+	"github.com/noir017/fleetherd/plugins/iteration/internal/recovery"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 )
 
@@ -489,5 +491,55 @@ func TestLegacyGrantPermissionDeniedOnFallbackRPCWaitsForHuman(t *testing.T) {
 	}
 	if res.Landed || !res.WaitingHuman || res.NeedsRework || res.Run.State != store.LandingStateWaitingHuman {
 		t.Fatalf("expected waiting_human on PERMISSION_DENIED fallback, got %+v", res)
+	}
+}
+
+// takenBackWS is a gateway whose person takes the permission g1 back just before the first git command with that word.
+type takenBackWS struct {
+	WorkspaceClient
+	before string
+	grants *fakeGrantReader
+}
+
+func (w *takenBackWS) Git(ctx context.Context, p gatewayplugin.WorkspaceGitParams) (gatewayplugin.WorkspaceGitResult, error) {
+	g := w.grants.grants["g1"]
+	if slices.Contains(p.Args, w.before) {
+		g.RevokedAt = 1
+		w.grants.grants["g1"] = g
+	}
+	if p.GrantID == "g1" && g.RevokedAt > 0 {
+		return gatewayplugin.WorkspaceGitResult{}, gatewayplugin.NewRPCError(gatewayplugin.ErrCodePermissionDenied, `workspace grant "g1" has been revoked`, nil)
+	}
+	return w.WorkspaceClient.Git(ctx, p)
+}
+
+// Nobody has to clear anything then: it waits for the permission like any other step, and lands under the new one.
+func TestAPermissionTakenBackDuringTheLastStepsIsWaitedFor(t *testing.T) {
+	for _, tc := range []struct{ before, theirs string }{{"--ff-only", ""}, {"branch", "being written\n"}} {
+		t.Run(tc.before, func(t *testing.T) {
+			repo, st, ws, wtMgr, gitMgr := setupTestRepoAndStore(t)
+			git := &gatewayplugin.ScopeGrantGit{TargetBranches: []string{"main", NewManager(Dependencies{Store: st}).resolveFallbackBranchName(context.Background(), "iter-1")}}
+			grants := &fakeGrantReader{grants: map[string]gatewayplugin.ScopeGrant{"g1": {GrantID: "g1", Git: git}, "g2": {GrantID: "g2", Git: git}}}
+			m := NewManager(Dependencies{Store: st, Workspace: &takenBackWS{ws, tc.before, grants}, GitRecord: gitMgr, Worktree: wtMgr, Grants: grants})
+			createTaskWithCommit(t, st, wtMgr, repo, "T1", "shared.txt", "one\n")
+			if tc.theirs != "" { // in the way, so that it goes to the fallback branch
+				put(t, repo, "shared.txt", tc.theirs)
+			}
+			land := func(grant string) LandResult {
+				res, err := m.Land(context.Background(), LandInput{IterationID: "iter-1", TaskID: "T1", AttemptNo: 1, GrantID: grant})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return res
+			}
+			res := land("g1")
+			if res.Landed || res.WaitingHuman || res.NeedsRework || res.Run.State != store.LandingStateFailedError ||
+				classifyErr(errors.New(res.Detail)).Class != recovery.ClassNotAuthorized {
+				t.Fatalf("taken back before %s: %+v", tc.before, res)
+			}
+			if res = land("g2"); !res.Landed || (res.FallbackBranch != "") != (tc.theirs != "") {
+				t.Fatalf("given again: %+v", res)
+			}
+		})
 	}
 }

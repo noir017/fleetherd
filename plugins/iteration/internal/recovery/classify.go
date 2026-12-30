@@ -132,7 +132,6 @@ var (
 		"network is unreachable",
 		"dns",
 		"stream closed",
-		".lock': file exists", // git: another one is at work in the repository
 	}
 	// Also an error nobody listed here, ClassAgentError being what is left; these are written down to have a name.
 	crashPatterns = []string{
@@ -164,6 +163,12 @@ var (
 		"webhook",
 		"notify",
 	}
+)
+
+// lockedPattern is git's word for a lock that another git holds, or left behind, in the repository.
+const (
+	lockedPattern = ".lock': file exists"
+	reasonLocked  = "git_locked"
 )
 
 // rpcCodeInText finds the code in what gatewayplugin.RPCError prints: all that is left of an error once it is on record.
@@ -263,6 +268,8 @@ func classifyText(sig FailureSignal, text string) (FailureClass, string) {
 		return ClassSessionBroken, "session_broken"
 	case containsAny(text, unavailablePatterns):
 		return ClassAgentUnavailable, "agent_unavailable"
+	case strings.Contains(text, lockedPattern):
+		return ClassTransient, reasonLocked
 	case sig.Retryable, containsAny(text, transientPatterns),
 		sig.RPCCode == gatewayplugin.ErrCodeRequestTimeout,
 		sig.RPCCode == gatewayplugin.ErrCodeRateLimited,

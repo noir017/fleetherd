@@ -199,6 +199,7 @@ func TestWhereEveryFailureLeads(t *testing.T) {
 		{"permission declined", FailureSignal{TurnFailureReason: "permission_denied"}, "person(permission_denied)"},
 		{"permission taken back", FailureSignal{NotAuthorized: true}, "wait for permission"},
 		{"taken back while it was at it, and given again since", said("git worktree add: workspace grant for git write has been revoked"), "wait for permission"},
+		{"the same, in the session's words", said("open_failed: session: the iteration has no permission to work at the moment"), "wait for permission"},
 		{"taken off the iteration", said("open work session: agent_not_granted: a is no longer among the agents this iteration may use"), "again b, wait 1h0m0s"},
 		{"outside what was allowed", said("failed to post confirmation card"), "person(waiting_human_out_of_scope)"},
 	} {
@@ -413,5 +414,43 @@ func TestNothingIsStartedBeforeTheTryBeforeHasEnded(t *testing.T) {
 				t.Fatalf("after its end: %q, want one try", got)
 			}
 		})
+	}
+}
+
+const mergeLocked = "another git is at work in the directory: '.git/index.lock': File exists"
+
+// Whoever holds the lock lets go of it, in time. Nothing else is tried for as long as that.
+func TestAMergeThatMeetsALockIsTriedForAnHour(t *testing.T) {
+	locked, reset := FailureSignal{ErrorMessage: mergeLocked, Retryable: true}, FailureSignal{ErrorMessage: "socket hang up"}
+	const person = "person(waiting_human_landing_failed)"
+
+	w := newWorld(t, store.RecoveryStageLand, "a", "")
+	began := w.now
+	got := w.play(locked)
+	if want := "rest 30s, again, rest 1m0s, again, rest 2m0s, again, rest 4m0s, again" + strings.Repeat(", rest 5m0s, again", 11) + ", " + person; got != want {
+		t.Errorf("held for good:\n got %s\nwant %s", got, want)
+	}
+	if took := w.now.Sub(began); took < time.Hour || took > 65*time.Minute {
+		t.Errorf("left to the person after %s", took)
+	}
+
+	const three = "rest 30s, again, rest 1m0s, again, rest 2m0s, again, " + person
+	if got := newWorld(t, store.RecoveryStageLand, "a", "").play(reset); got != three {
+		t.Errorf("the network: %s", got)
+	}
+	// The plugin goes away and comes back while it waits, the lock is gone, and then it is the network after all.
+	w = newWorld(t, store.RecoveryStageLand, "a", "")
+	for i := 0; i < 8; i++ {
+		res := w.fail(locked)
+		if res.Action != "scheduled_backoff_retry" || res.Recovery.LastError != mergeLocked {
+			t.Fatalf("try %d: %+v", i, res)
+		}
+		w.restart()
+		w.now = time.UnixMilli(res.NextRetryAt).UTC()
+		w.tick()
+	}
+	w.steps = nil
+	if got := w.play(reset); got != three {
+		t.Errorf("the network after the lock: %s", got)
 	}
 }

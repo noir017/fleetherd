@@ -2,6 +2,7 @@ package recovery
 
 import (
 	"sort"
+	"time"
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 )
@@ -30,7 +31,8 @@ type Plan struct {
 	Handover bool // the next candidate who has not had this job yet, in the same directory
 	Benched  bool // the agent is out for other jobs too, until its cooldown is over
 	Last     Last
-	Tell     bool // while it waits, the person sees it as well: only they can mend it
+	Tell     bool          // while it waits, the person sees it as well: only they can mend it
+	Rest     time.Duration // the longest wait between retries, when it is not the policy's
 }
 
 // plans is the one place that says what a failure leads to.
@@ -87,6 +89,13 @@ func PlanFor(stage store.RecoveryStage, class FailureClass) Plan {
 			p.Last = LastPerson
 		}
 	}
+	return p
+}
+
+// untilUnlocked is the plan for a merge that meets another git's lock: that one lets go by itself, sooner or later. It is
+// tried for an hour (30 s, 1, 2 and 4 minutes, then every 5), and then left to the person like any other.
+func (p Plan) untilUnlocked() Plan {
+	p.Retries, p.Rest = 15, 5*time.Minute
 	return p
 }
 

@@ -447,11 +447,11 @@ func (m *Manager) StartVerification(ctx context.Context, req StartVerificationRe
 		Tools:         []string{SubmitVerificationToolName},
 	})
 	res := &StartVerificationResult{Evaluation: eval, Run: &run, PromptTruncated: brief.Truncated, PromptRunes: brief.Runes}
-	if errors.Is(openErr, session.ErrUnsure) {
+	if errors.Is(openErr, session.ErrUnsure) || errors.Is(openErr, session.ErrNotAuthorized) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		return res, nil // still `opening`: Reconcile finishes it
+		return res, nil // still `opening`: Reconcile finishes it, once there is a permission
 	}
 	if openErr != nil {
 		if err := m.failOpening(ctx, run, openErr, actor); err != nil {
