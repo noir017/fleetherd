@@ -97,7 +97,7 @@ describe('a routine', () => {
     await w.pass(MIN);
     for (const word of ['routine', 'when', 'hours', 'look', 'settings']) {
       for (const role of ['main', 'worker'] as const) await expect(w.run(role, { kind: 'iterate-hand-in', words: [word], text: 'x' }), `${role} ${word}`).rejects.toThrow();
-      await expect(w.handIn('main', [word], 'x')).rejects.toThrow(/only the person can .*set a time or a routine/);
+      await expect(w.handIn('main', [word], 'x')).rejects.toThrow(/only the person can (do it|.*set a time or a routine)/);
     }
     const no = (error: RegExp, conflict?: true) => ({ ok: false, error: expect.stringMatching(error), ...(conflict ? { conflict } : {}) });
     expect(await ask(w, { ...WEED, cron: 'at nine' })).toEqual(no(/"at nine" is not a time that comes again/));

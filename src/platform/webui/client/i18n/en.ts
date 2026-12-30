@@ -513,6 +513,8 @@ export const en = {
   'iter.out.unneeded': 'Not needed',
   'iter.out.declined': 'Ruled out',
   'iter.out.waiting': 'Waiting for you',
+  'iter.out.picked': 'Picked several',
+  'iter.out.none': 'Found nothing',
   'iter.out.undeliveredBlocked': 'Not delivered, needs you',
   'iter.out.unverifiedBlocked': 'Not verified, needs you',
   'iter.out.bypassedUndelivered': 'Manually bypassed (not delivered)',

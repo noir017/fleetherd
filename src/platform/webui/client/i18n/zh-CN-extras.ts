@@ -651,8 +651,6 @@ export const zhCNExtras = {
   'iterate.deleteLeft': '已删除，但有些文件没删掉',
   'iterate.deleteTaken': '还有 {count} 件收了但还没进 {branch}，也会一起删掉。',
   'iterate.start': '开始',
-  'iter.out.picked': '一次挑了几件',
-  'iter.out.none': '没找到活',
   'iterate.tab.list': '清单',
   'iterate.doneToday': '今天做完 {count} 件',
   'iterate.needs': '要你处理',

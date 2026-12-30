@@ -514,6 +514,8 @@ export const zhCN = {
   'iter.out.unneeded': '不用改',
   'iter.out.declined': '不做',
   'iter.out.waiting': '等你收',
+  'iter.out.picked': '一次挑了几件',
+  'iter.out.none': '没找到活',
   'iter.out.undeliveredBlocked': '未交付，待处理',
   'iter.out.unverifiedBlocked': '未验收通过，待处理',
   'iter.out.bypassedUndelivered': '人工放行（未交付）',

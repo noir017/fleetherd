@@ -192,7 +192,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
         const item = over && d.shelf.find((i) => i.n === over.n);
         if (item) {
           d.shelf = d.shelf.filter((i) => i !== item);
-          page.panel.older.get('abc123').unshift({ key: String(item.n), at: Date.now(), outcome: over.outcome, title: item.title, topics: item.topics });
+          page.panel.older.get('abc123').unshift({ key: String(item.n), at: Date.now(), outcome: over.outcome, title: item.title, topics: item.topics, ...(over.outcome === 'landed' ? { commit: 'c'.repeat(40), landed: 'd'.repeat(40) } : {}) });
         }
       });
       for (const id of drop ?? []) void page.drop(id);
