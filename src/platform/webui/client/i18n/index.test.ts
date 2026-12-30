@@ -179,3 +179,22 @@ describe('webui client i18n', () => {
     expect(inp.getAttribute('placeholder')).toBe(zhCN['composer.placeholder']);
   });
 });
+
+describe('webui client i18n setup reset', () => {
+  const leaked = vi.fn();
+
+  it('leaves a dirty locale and listener behind', () => {
+    const before = leaked.mock.calls.length;
+    onLocaleChange(leaked);
+    setLocale('zh-CN');
+    expect(getLocale()).toBe('zh-CN');
+    expect(leaked).toHaveBeenCalledTimes(before + 1);
+  });
+
+  it('starts the next test back in en without firing the previous test\'s listener', () => {
+    const before = leaked.mock.calls.length;
+    expect(getLocale()).toBe('en');
+    setLocale('zh-CN');
+    expect(leaked).toHaveBeenCalledTimes(before);
+  });
+});

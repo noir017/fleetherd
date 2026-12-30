@@ -125,6 +125,21 @@ export function onLocaleChange(cb: (locale: Locale) => void): () => void {
   };
 }
 
+export function resetLocaleForTest(): void {
+  currentLocale = 'en';
+  listeners.clear();
+  try {
+    if (typeof localStorage !== 'undefined' && typeof localStorage.removeItem === 'function') {
+      localStorage.removeItem(STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage access errors.
+  }
+  if (typeof document !== 'undefined' && document.documentElement) {
+    document.documentElement.lang = '';
+  }
+}
+
 export function t(key: MessageKey, params?: Record<string, string | number>): string {
   const raw = DICTS[currentLocale][key] || DICTS.en[key] || key;
   if (!params) return raw;
