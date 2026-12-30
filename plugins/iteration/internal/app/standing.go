@@ -189,7 +189,8 @@ func (r *round) topic(ctx context.Context, topicID, what string, since int64) (w
 		return waitsFor{Kind: waitPerson, Detail: what + " is held by the person"}, nil
 	case got.Topic.PendingPermission != nil:
 		return waitsFor{Kind: waitPerson, Detail: what + " asks for a permission"}, nil
-	case got.Topic.Busy, got.LatestTurn != nil && got.LatestTurn.Status == gatewayplugin.TopicTurnStatusRunning:
+	case got.Topic.Busy, got.LatestTurn != nil && got.LatestTurn.Status == gatewayplugin.TopicTurnStatusRunning,
+		got.Topic.BackgroundTasks != nil && *got.Topic.BackgroundTasks > 0:
 		return waitsFor{Kind: waitTurn, Detail: what}, nil
 	}
 	return waitsFor{}, nil
