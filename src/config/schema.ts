@@ -1337,7 +1337,7 @@ export const ConfigSchema = z
      * Local gateway plugins (separate processes speaking stdio JSON-RPC, each directory containing
      * `fleetherd-gateway-plugin.json`). Empty by default; each entry defaults to `enabled: false`.
      * Enabling a plugin trusts it to execute code as the gateway OS account — only `config.yaml`
-     * may configure or enable plugins (security invariant 12).
+     * may configure or enable plugins.
      */
     plugins: z
       .array(

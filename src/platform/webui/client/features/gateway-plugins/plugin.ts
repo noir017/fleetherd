@@ -6,6 +6,7 @@ import { GatewayPluginsShellState } from './shell-state.js';
 import { GatewayPluginsStore } from './store.js';
 import {
   CMD_GATEWAY_PLUGINS_REFRESH,
+  CMD_GATEWAY_PLUGINS_SIDE_VIEW,
   GATEWAY_PLUGIN_EDITOR_KIND,
   GATEWAY_PLUGIN_VIEW_EDITOR_KIND,
   GATEWAY_PLUGINS_ACTIVITY_ID,
@@ -13,16 +14,18 @@ import {
   GATEWAY_PLUGINS_VIEW_ID,
   parseGatewayPluginEditorInput,
   parseGatewayPluginViewEditorInput,
+  type GatewayPluginViewEditorInput,
   type GatewayPluginsPluginDeps,
 } from './types.js';
 import { createGatewayPluginsView } from './view.js';
-import { createGatewayPluginViewEditor } from './view-host.js';
+import { createGatewayPluginViewEditor, GatewayPluginSideView } from './view-host.js';
 import {
   CMD_GATEWAY_PLUGINS_OPEN_VIEW,
   PluginViewPlacementController,
   pluginViewPanelId,
   type OpenPluginViewRequest,
 } from './view-placement.js';
+import { PluginViewRuntime } from './view-runtime.js';
 
 export function createGatewayPluginsPlugin(deps: GatewayPluginsPluginDeps = {}): WebuiPlugin {
   return definePlugin({
@@ -32,12 +35,16 @@ export function createGatewayPluginsPlugin(deps: GatewayPluginsPluginDeps = {}):
       ctx.subscriptions.add(store);
       const doc = deps.doc ?? document;
       const win = deps.win ?? window;
-      const ownedPlacement = !deps.placement && deps.dock ? new PluginViewPlacementController(deps.dock, doc, win) : null;
+      const placeOf = (plugin: string, view: string) =>
+        store.plugins().find((p) => p.id === plugin)?.views?.find((v) => v.id === view)?.place;
+      const ownedPlacement =
+        !deps.placement && deps.dock ? new PluginViewPlacementController(deps.dock, doc, win, { placeOf }) : null;
       const placement = deps.placement ?? ownedPlacement ?? undefined;
       if (ownedPlacement) ctx.subscriptions.add(ownedPlacement);
       if (placement && deps.overlays) {
         ctx.subscriptions.add(deps.overlays.registerFallback(() => placement.exitFullscreen()));
       }
+      const runtime = deps.viewRuntime ?? new PluginViewRuntime({ doc, win, ...(deps.overlays ? { overlays: deps.overlays } : {}) });
       if (placement) {
         ctx.subscriptions.add(
           ctx.events.on('topic.active', ({ id }) => {
@@ -45,7 +52,9 @@ export function createGatewayPluginsPlugin(deps: GatewayPluginsPluginDeps = {}):
           }),
         );
       }
-      const effectiveDeps: GatewayPluginsPluginDeps = placement ? { ...deps, placement } : deps;
+      const baseDeps: GatewayPluginsPluginDeps = { ...deps, viewRuntime: runtime, ...(placement ? { placement } : {}) };
+      const sideView = (input: GatewayPluginViewEditorInput) => new GatewayPluginSideView(input, ctx, store, runtime, baseDeps);
+      const effectiveDeps: GatewayPluginsPluginDeps = { ...baseDeps, sideView };
 
       ctx.views.register({
         id: GATEWAY_PLUGINS_VIEW_ID,
@@ -103,7 +112,12 @@ export function createGatewayPluginsPlugin(deps: GatewayPluginsPluginDeps = {}):
           const parsed = parseGatewayPluginViewEditorInput(input);
           return parsed?.title ?? parsed?.view ?? tr('gwPlugins.title');
         },
-        component: () => createGatewayPluginViewEditor(ctx, store, effectiveDeps),
+        component: () => createGatewayPluginViewEditor(ctx, store, runtime, effectiveDeps),
+      });
+
+      ctx.commands.register(CMD_GATEWAY_PLUGINS_SIDE_VIEW, (raw: unknown) => {
+        const parsed = parseGatewayPluginViewEditorInput(raw);
+        return parsed ? () => sideView(parsed) : undefined;
       });
 
       ctx.commands.register(

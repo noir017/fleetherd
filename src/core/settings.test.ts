@@ -774,7 +774,7 @@ describe('resolving what the user typed', () => {
     }
   });
 
-  it('refuses plugins BY NAME and never exposes plugins as an editable setting (security invariant 12)', () => {
+  it('refuses plugins BY NAME and never exposes plugins as an editable setting', () => {
     const rows = settingsRows(cfg, undefined, undefined, 'en');
     expect(rows.some((r) => r.id.toLowerCase().includes('plugin') || r.label.toLowerCase().includes('plugin'))).toBe(false);
     for (const key of ['plugins', 'plugins.0.enabled', 'plugin']) {

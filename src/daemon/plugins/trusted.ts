@@ -87,7 +87,7 @@ function rejectEntry(
 }
 
 /**
- * Security invariant 12: decide which configured `plugins:` entries are trusted and safe to start.
+ * Decide which configured `plugins:` entries are trusted and safe to start.
  * Never spawns processes. Disabled entries are skipped without touching the filesystem or claiming
  * plugin IDs. Enabled entries must pass `assertSafePluginDir` (against all Web UI `files.roots` and
  * local agent directories) and `validateGatewayPluginDir` (manifest, version range, entry file, and
@@ -210,7 +210,7 @@ function formatServiceDiagnostic(diag: ServiceDiagnostic, locale: Locale): strin
   }
 }
 
-/** Doctor check for top-level `plugins:` entries (security invariant 12). Never spawns processes. */
+/** Doctor check for top-level `plugins:` entries. Never spawns processes. */
 export function checkGatewayPlugins(
   cfg: Pick<Config, 'agents' | 'platforms' | 'plugins'> | null,
   locale: Locale,

@@ -36,9 +36,20 @@ type IterationSummary struct {
 	TotalCount        int                     `json:"totalCount"`
 	LandingHold       *HeldWork               `json:"landingHold,omitempty"` // done, but not in the target branch yet
 	TodayUsage        IterationUsageSummary   `json:"todayUsage"`
+	Current           []CurrentTask           `json:"current,omitempty"` // first few tasks being done or checked
 	CreatedAt         int64                   `json:"createdAt"`
 	UpdatedAt         int64                   `json:"updatedAt"`
 }
+
+// CurrentTask is a task being done or checked, with the agent at it, for the list of iterations.
+type CurrentTask struct {
+	ID      string            `json:"id"`
+	Title   string            `json:"title"`
+	Status  domain.TaskStatus `json:"status"`
+	AgentID string            `json:"agentId,omitempty"`
+}
+
+const maxCurrentTasks = 3
 
 type taskCounts struct {
 	active       int
@@ -115,8 +126,13 @@ func (s *Store) ListIterationSummaries(ctx context.Context, dayKey string) ([]It
 	if err != nil {
 		return nil, err
 	}
+	current, err := s.queryCurrentTasks(ctx, "")
+	if err != nil {
+		return nil, err
+	}
 	for i := range summaries {
 		applySummaryMetrics(&summaries[i], countsByIter[summaries[i].ID], usageByIter[summaries[i].ID])
+		summaries[i].Current = current[summaries[i].ID]
 	}
 	return summaries, nil
 }
@@ -155,6 +171,11 @@ func (s *Store) GetIterationSummary(ctx context.Context, id, dayKey string) (Ite
 		return IterationSummary{}, err
 	}
 	applySummaryMetrics(&item, countsByIter[id], usageByIter[id])
+	current, err := s.queryCurrentTasks(ctx, id)
+	if err != nil {
+		return IterationSummary{}, err
+	}
+	item.Current = current[id]
 	return item, nil
 }
 
@@ -234,6 +255,42 @@ func (s *Store) queryTaskCounts(ctx context.Context, iterationID string) (map[st
 		out[id] = c
 	}
 	return out, holds.Err()
+}
+
+// queryCurrentTasks returns, per iteration, the first tasks being done or checked and the agent at each:
+// the worker of the latest attempt while it runs, the reviewer of the latest check while it is checked.
+func (s *Store) queryCurrentTasks(ctx context.Context, iterationID string) (map[string][]CurrentTask, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT t.iteration_id, t.id, t.title, t.status,
+			CASE t.status
+				WHEN 'verifying' THEN COALESCE((SELECT v.agent_id FROM verification_runs v
+					WHERE v.iteration_id = t.iteration_id AND v.task_id = t.id ORDER BY v.verification_no DESC LIMIT 1), '')
+				ELSE COALESCE((SELECT a.agent_id FROM attempt_sessions a
+					WHERE a.iteration_id = t.iteration_id AND a.task_id = t.id ORDER BY a.attempt_no DESC LIMIT 1), '')
+			END
+		FROM tasks t
+		WHERE t.status IN ('running', 'verifying') AND (? = '' OR t.iteration_id = ?)
+		ORDER BY t.iteration_id ASC, t.priority DESC, t.seq ASC
+	`, iterationID, iterationID)
+	if err != nil {
+		return nil, fmt.Errorf("list current tasks: %w", err)
+	}
+	defer rows.Close()
+
+	out := make(map[string][]CurrentTask)
+	for rows.Next() {
+		var iterID, status string
+		var c CurrentTask
+		if err := rows.Scan(&iterID, &c.ID, &c.Title, &status, &c.AgentID); err != nil {
+			return nil, fmt.Errorf("scan current task: %w", err)
+		}
+		if len(out[iterID]) >= maxCurrentTasks {
+			continue
+		}
+		c.Status = domain.TaskStatus(status)
+		out[iterID] = append(out[iterID], c)
+	}
+	return out, rows.Err()
 }
 
 func (s *Store) queryDailyUsageByIteration(ctx context.Context, iterationID, dayKey string) (map[string]usageTotals, error) {

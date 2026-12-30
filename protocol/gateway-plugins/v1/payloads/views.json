@@ -4,6 +4,12 @@
     "part": "html",
     "offset": 0
   },
+  "assetFileRequest": {
+    "view": "dashboard",
+    "part": "file",
+    "offset": 0,
+    "name": "chunk-4KQ2ZJ7M.js"
+  },
   "assetResponseChunk": {
     "text": "<main id=\"app\">Loading...</main>",
     "next": 32

@@ -1,5 +1,3 @@
-import type { WindowLike } from './types.js';
-
 export const WEBVIEW_UI_VERSION = 1 as const;
 export const WEBVIEW_UI_GLOBAL = '__FLEETHERD_UI__' as const;
 
@@ -534,6 +532,7 @@ export interface FleetherdUI {
   readonly icon: (name: string, extra?: string) => string;
   readonly iconNames: readonly string[];
   readonly getLocale: () => string;
+  /** The page owns its language: this answers the language in effect and changes nothing. */
   readonly setLocale: (locale: string) => string;
   readonly onLocaleChange: (cb: (locale: string) => void) => () => void;
 
@@ -581,25 +580,21 @@ export interface FleetherdUI {
   readonly createTree: <T = unknown>(opts: UiTreeOptions<T>, doc?: Document) => UiTreeController<T>;
 }
 
-/** Return the gateway-injected WebUI component runtime (`ui: 1`), or `null` if unavailable. */
-export function getUI(win?: WindowLike): FleetherdUI | null {
-  const host = (win ?? (typeof globalThis !== 'undefined' ? globalThis : undefined)) as
-    | Record<string, unknown>
-    | undefined;
-  const candidate = host?.[WEBVIEW_UI_GLOBAL];
+/** The page's WebUI component runtime, which the gateway puts on the page before it loads a view, or `null`. */
+export function getUI(scope?: object): FleetherdUI | null {
+  const host = (scope ?? globalThis) as Record<string, unknown>;
+  const candidate = host[WEBVIEW_UI_GLOBAL];
   if (!candidate || typeof candidate !== 'object') return null;
   const version = (candidate as { version?: unknown }).version;
   if (typeof version !== 'number' || !Number.isInteger(version) || version < 1) return null;
   return candidate as FleetherdUI;
 }
 
-/** Return the gateway-injected WebUI component runtime or throw if missing or older than `minVersion`. */
-export function requireUI(minVersion: number = WEBVIEW_UI_VERSION, win?: WindowLike): FleetherdUI {
-  const ui = getUI(win);
+/** The page's WebUI component runtime, or throw if it is missing or older than `minVersion`. */
+export function requireUI(minVersion: number = WEBVIEW_UI_VERSION, scope?: object): FleetherdUI {
+  const ui = getUI(scope);
   if (!ui) {
-    throw new Error(
-      `Gateway WebUI components are not loaded. Add "ui": ${minVersion} to contributes.views in your plugin manifest.`
-    );
+    throw new Error('Gateway WebUI components are not on this page: views run inside the fleetherd web UI.');
   }
   if (ui.version < minVersion) {
     throw new Error(
@@ -607,12 +602,4 @@ export function requireUI(minVersion: number = WEBVIEW_UI_VERSION, win?: WindowL
     );
   }
   return ui;
-}
-
-/** Forward host locale changes into the gateway-injected UI runtime when present. */
-export function syncUiLocale(locale: string, win?: WindowLike): void {
-  const ui = getUI(win);
-  if (ui && typeof ui.setLocale === 'function') {
-    ui.setLocale(locale);
-  }
 }

@@ -3,12 +3,15 @@ import type { Disposable } from '../../base/lifecycle.js';
 import type { PluginContext } from '../../plugins/api.js';
 import {
   GATEWAY_PLUGIN_VIEW_EDITOR_KIND,
+  pluginSideViewId,
   type GatewayPluginViewEditorInput,
 } from './types.js';
 import { openPluginViewNewTab } from './view-solo.js';
 
 export const CMD_GATEWAY_PLUGINS_OPEN_VIEW = 'gateway-plugins.openView';
 export const MIN_PLUGIN_VIEW_SPLIT_WIDTH = 680;
+/** Closed page views kept mounted, newest last: one opened again comes back as it was left. */
+export const MAX_KEPT_PLUGIN_VIEWS = 6;
 
 export type PluginViewPlacementMode = 'right' | 'fullscreen' | 'new-tab';
 export type PluginViewShellMode = 'desktop' | 'tablet' | 'mobile';
@@ -26,6 +29,8 @@ export interface PluginViewPanelRef {
 
 export interface OpenPluginViewRequest extends GatewayPluginViewEditorInput {
   readonly mode?: PluginViewPlacementMode;
+  /** The side view this was opened from: on a phone, going back shows it again. */
+  readonly fromSide?: string;
 }
 
 export interface DockGroupLike {
@@ -53,6 +58,8 @@ export interface PluginViewDockAdapter {
     input: unknown,
     opts?: { readonly id?: string; readonly position?: PluginViewPanelPosition; readonly activate?: boolean },
   ): PluginViewPanelRef | undefined;
+  /** Show a view of a side bar (opening the bar); false when there is no such view. */
+  revealView?(viewId: string): boolean;
   onDidLayoutChange: Event<void>;
 }
 
@@ -110,9 +117,11 @@ export function pluginViewPanelId(input: {
   readonly view: string;
   readonly topic?: string;
   readonly params?: Record<string, unknown>;
+  readonly key?: string;
 }): string {
   let id = `${GATEWAY_PLUGIN_VIEW_EDITOR_KIND}:${input.plugin}:${input.view}`;
   if (input.topic) id += `:t=${input.topic}`;
+  if (input.key) return `${id}:k=${input.key.length <= 64 ? input.key : fnv1aHex(input.key)}`;
   const encodedParams = canonicalPluginViewParams(input.params);
   if (encodedParams) {
     id += encodedParams.length <= 64 ? `:p=${encodedParams}` : `:ph=${fnv1aHex(encodedParams)}`;
@@ -155,7 +164,7 @@ export function resolvePluginViewPosition(dock: PluginViewDockAdapter): PluginVi
 }
 
 function capturePanelScroll(doc: Document): { scrollTop: number; selector: string } | null {
-  const selectors = ['.wb-topic-editor:not([hidden]) .log', '.wb-topic-editor:not([hidden]) .wb-topic-log', '.fh-gwp-editor:not([hidden])'];
+  const selectors = ['.wb-topic-editor:not([hidden]) .log', '.wb-topic-editor:not([hidden]) .wb-topic-log'];
   for (const selector of selectors) {
     const el = doc.querySelector<HTMLElement>(selector);
     if (el && el.scrollTop > 0) {
@@ -173,11 +182,21 @@ function isPluginViewHistoryState(state: unknown): state is { readonly wbPluginV
   );
 }
 
+export interface PluginViewPlacementOptions {
+  /** Where a plugin's view shows, from its manifest; unknown views are taken for page views. */
+  readonly placeOf?: (plugin: string, view: string) => 'page' | 'topic' | 'side' | undefined;
+}
+
 export class PluginViewPlacementController implements Disposable {
   private readonly _dock: PluginViewDockAdapter;
   private readonly _doc: Document;
   private readonly _win: Window;
+  private readonly _opts: PluginViewPlacementOptions;
+  /** Topic views of a topic that is not in front: brought back when it is. */
   private readonly _parked = new Map<string, ParkedViewRecord>();
+  /** Closed page views, oldest first (`MAX_KEPT_PLUGIN_VIEWS`). */
+  private readonly _kept = new Map<string, ParkedViewRecord>();
+  private readonly _fromSide = new Map<string, string>();
   private readonly _parkingIds = new Set<string>();
   private readonly _liveHosts = new Map<string, { input: GatewayPluginViewEditorInput; host: LivePluginViewHostHandle }>();
   private readonly _mobileReturn = new Map<string, MobileReturnState>();
@@ -188,10 +207,11 @@ export class PluginViewPlacementController implements Disposable {
   private _disposed = false;
   private readonly _onPopState: () => void;
 
-  constructor(dock: PluginViewDockAdapter, doc: Document, win: Window) {
+  constructor(dock: PluginViewDockAdapter, doc: Document, win: Window, opts: PluginViewPlacementOptions = {}) {
     this._dock = dock;
     this._doc = doc;
     this._win = win;
+    this._opts = opts;
     this._onPopState = () => {
       if (this._disposed) return;
       if (this._ignoringPopstate) {
@@ -215,27 +235,22 @@ export class PluginViewPlacementController implements Disposable {
       ...(req.title ? { title: req.title } : {}),
       ...(req.topic ? { topic: req.topic } : {}),
       ...(req.params ? { params: req.params } : {}),
+      ...(req.key ? { key: req.key } : {}),
     };
+    if (this._opts.placeOf?.(req.plugin, req.view) === 'side') {
+      this._dock.revealView?.(pluginSideViewId(req.plugin, req.view));
+      return undefined;
+    }
     if (req.mode === 'new-tab') {
       openPluginViewNewTab(this._win, input);
       return undefined;
     }
 
     const id = pluginViewPanelId(input);
+    if (req.fromSide) this._fromSide.set(id, req.fromSide);
+    else this._fromSide.delete(id);
     const existing = this._dock.getPanel(id);
-    if (existing) {
-      this._recordMobileReturnIfNeeded(id);
-      existing.focus();
-      if (typeof existing.group === 'string') {
-        this._dock.setActiveGroup(existing.group);
-        if (req.mode === 'fullscreen' && !this._dock.isSolo() && this._dock.getMode() !== 'mobile') {
-          this._dock.maximizeGroup(existing.group);
-        }
-      }
-      this._dock.closeMobileDrawers();
-      this._pushMobileHistoryIfNeeded(id);
-      return existing;
-    }
+    if (existing) return this._bringForward(id, existing, input, req.mode);
 
     this._recordMobileReturnIfNeeded(id);
     const position = resolvePluginViewPosition(this._dock);
@@ -243,6 +258,29 @@ export class PluginViewPlacementController implements Disposable {
     if (ref && req.mode === 'fullscreen' && !this._dock.isSolo() && this._dock.getMode() !== 'mobile') {
       if (typeof ref.group === 'string') this._dock.maximizeGroup(ref.group);
     }
+    this._pushMobileHistoryIfNeeded(id);
+    return ref;
+  }
+
+  /** An open panel comes forward; with other params it takes them where it is (the editor tells its view). */
+  private _bringForward(
+    id: string,
+    existing: PluginViewPanelRef,
+    input: GatewayPluginViewEditorInput,
+    mode: PluginViewPlacementMode | undefined,
+  ): PluginViewPanelRef {
+    this._recordMobileReturnIfNeeded(id);
+    const live = this._liveHosts.get(id);
+    const paramsChanged = canonicalPluginViewParams(live?.input.params) !== canonicalPluginViewParams(input.params);
+    const ref = paramsChanged ? (this._dock.openEditor(GATEWAY_PLUGIN_VIEW_EDITOR_KIND, input, { id }) ?? existing) : existing;
+    if (!paramsChanged) existing.focus();
+    if (typeof ref.group === 'string') {
+      this._dock.setActiveGroup(ref.group);
+      if (mode === 'fullscreen' && !this._dock.isSolo() && this._dock.getMode() !== 'mobile') {
+        this._dock.maximizeGroup(ref.group);
+      }
+    }
+    this._dock.closeMobileDrawers();
     this._pushMobileHistoryIfNeeded(id);
     return ref;
   }
@@ -288,40 +326,44 @@ export class PluginViewPlacementController implements Disposable {
     }
     const mobileReturn = this._mobileReturn.get(panelId);
     this._mobileReturn.delete(panelId);
+    const fromSide = this._fromSide.get(panelId);
+    this._fromSide.delete(panelId);
+    this._leaveHistory(panelId, opts?.fromPopstate === true);
+    if (this._dock.getPanel(panelId)) this._dock.removePanel(panelId);
+    if (this._dock.getMode() !== 'mobile' || this._dock.isSolo()) return;
+    if (fromSide) {
+      const plugin = panelId.split(':')[1] ?? '';
+      if (this._dock.revealView?.(pluginSideViewId(plugin, fromSide))) return;
+    }
+    if (mobileReturn?.prevPanelId) this._returnTo(mobileReturn);
+  }
 
+  private _leaveHistory(panelId: string, fromPopstate: boolean): void {
     if (this._historyTimer !== null) {
       clearTimeout(this._historyTimer);
       this._historyTimer = null;
     }
-    if (!opts?.fromPopstate && this._historyPanelId === panelId) {
-      this._historyPanelId = null;
-      if (isPluginViewHistoryState(this._win.history?.state) && this._win.history.state.wbPluginView === panelId) {
-        this._ignoringPopstate = true;
-        this._win.history.back();
-      }
+    if (fromPopstate || this._historyPanelId !== panelId) return;
+    this._historyPanelId = null;
+    if (isPluginViewHistoryState(this._win.history?.state) && this._win.history.state.wbPluginView === panelId) {
+      this._ignoringPopstate = true;
+      this._win.history.back();
     }
+  }
 
-    if (this._dock.getPanel(panelId)) {
-      this._dock.removePanel(panelId);
-    }
-
-    if (mobileReturn?.prevPanelId && this._dock.getMode() === 'mobile') {
-      const prev = this._dock.getPanel(mobileReturn.prevPanelId);
-      if (prev) {
-        prev.focus();
-        if (mobileReturn.scrollSelector && mobileReturn.prevScrollTop) {
-          const restore = (): void => {
-            const el = this._doc.querySelector<HTMLElement>(mobileReturn.scrollSelector!);
-            if (el) el.scrollTop = mobileReturn.prevScrollTop!;
-          };
-          if (typeof this._win.requestAnimationFrame === 'function') {
-            this._win.requestAnimationFrame(restore);
-          } else {
-            restore();
-          }
-        }
-      }
-    }
+  /** On a phone, back from a view lands on the panel it was opened from, scrolled where it was. */
+  private _returnTo(mobileReturn: MobileReturnState): void {
+    const prev = mobileReturn.prevPanelId ? this._dock.getPanel(mobileReturn.prevPanelId) : undefined;
+    if (!prev) return;
+    prev.focus();
+    const { scrollSelector, prevScrollTop } = mobileReturn;
+    if (!scrollSelector || !prevScrollTop) return;
+    const restore = (): void => {
+      const el = this._doc.querySelector<HTMLElement>(scrollSelector);
+      if (el) el.scrollTop = prevScrollTop;
+    };
+    if (typeof this._win.requestAnimationFrame === 'function') this._win.requestAnimationFrame(restore);
+    else restore();
   }
 
   registerLiveHost(panelId: string, input: GatewayPluginViewEditorInput, host: LivePluginViewHostHandle): void {
@@ -335,10 +377,42 @@ export class PluginViewPlacementController implements Disposable {
   }
 
   adoptParkedHost(panelId: string): LivePluginViewHostHandle | null {
-    const rec = this._parked.get(panelId);
+    const rec = this._parked.get(panelId) ?? this._kept.get(panelId);
     if (!rec) return null;
     this._parked.delete(panelId);
+    this._kept.delete(panelId);
     return rec.host;
+  }
+
+  /**
+   * A view's panel went away: a topic view whose topic left the front is parked until it is back, any
+   * other is kept mounted, off screen, so opening it again shows it as it was; past
+   * `MAX_KEPT_PLUGIN_VIEWS` the oldest is ended.
+   */
+  release(panelId: string, input: GatewayPluginViewEditorInput, host: LivePluginViewHostHandle): void {
+    this.unregisterLiveHost(panelId, host);
+    if (this._disposed) {
+      host.dispose();
+      return;
+    }
+    host.setVisible(false);
+    host.detachToPark();
+    if (this._parkingIds.has(panelId)) {
+      this._parked.set(panelId, { panelId, input, host });
+      return;
+    }
+    this._kept.get(panelId)?.host.dispose();
+    this._kept.delete(panelId);
+    this._kept.set(panelId, { panelId, input, host });
+    while (this._kept.size > MAX_KEPT_PLUGIN_VIEWS) {
+      const [oldest, rec] = this._kept.entries().next().value as [string, ParkedViewRecord];
+      this._kept.delete(oldest);
+      rec.host.dispose();
+    }
+  }
+
+  keptCount(): number {
+    return this._kept.size;
   }
 
   isParking(panelId: string): boolean {
@@ -354,17 +428,19 @@ export class PluginViewPlacementController implements Disposable {
     if (this._activeTopicId === topicId) return;
     this._activeTopicId = topicId;
 
-    // 1. Park any open topic-scoped plugin views belonging to other topics (without reloading their iframes).
+    // 1. Park the open views of other topics: their panels go, the views stay mounted (`release`).
     for (const [panelId, entry] of [...this._liveHosts.entries()]) {
       const viewTopic = entry.input.topic;
       if (!viewTopic || viewTopic === topicId) continue;
       if (!this._dock.getPanel(panelId)) continue;
       this._parkingIds.add(panelId);
       try {
-        entry.host.setVisible(false);
-        entry.host.detachToPark();
-        this._parked.set(panelId, { panelId, input: entry.input, host: entry.host });
         this._dock.removePanel(panelId);
+        if (!this._parked.has(panelId)) {
+          entry.host.setVisible(false);
+          entry.host.detachToPark();
+          this._parked.set(panelId, { panelId, input: entry.input, host: entry.host });
+        }
       } finally {
         this._parkingIds.delete(panelId);
       }
@@ -406,10 +482,12 @@ export class PluginViewPlacementController implements Disposable {
       this._historyTimer = null;
     }
     this._win.removeEventListener('popstate', this._onPopState);
-    for (const rec of this._parked.values()) {
+    for (const rec of [...this._parked.values(), ...this._kept.values()]) {
       rec.host.dispose();
     }
     this._parked.clear();
+    this._kept.clear();
+    this._fromSide.clear();
     this._liveHosts.clear();
     this._parkingIds.clear();
     this._mobileReturn.clear();

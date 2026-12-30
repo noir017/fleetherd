@@ -4,14 +4,18 @@ export { GatewayPluginsShellState } from './shell-state.js';
 export { GatewayPluginsStore } from './store.js';
 export {
   DEFAULT_PLUGIN_VIEW_HEARTBEAT_MS,
+  GatewayPluginSideView,
   GatewayPluginViewEditor,
   PluginViewHost,
   createGatewayPluginViewEditor,
   type PluginViewHostOptions,
   type PluginViewHostState,
 } from './view-host.js';
+export { PluginViewRuntime } from './view-runtime.js';
 export {
   CMD_GATEWAY_PLUGINS_REFRESH,
+  CMD_GATEWAY_PLUGINS_SIDE_VIEW,
+  pluginSideViewId,
   GATEWAY_PLUGIN_EDITOR_KIND,
   GATEWAY_PLUGIN_VIEW_EDITOR_KIND,
   GATEWAY_PLUGINS_ACTIVITY_ID,
@@ -24,6 +28,7 @@ export {
 } from './types.js';
 export {
   CMD_GATEWAY_PLUGINS_OPEN_VIEW,
+  MAX_KEPT_PLUGIN_VIEWS,
   MIN_PLUGIN_VIEW_SPLIT_WIDTH,
   PluginViewPlacementController,
   canonicalPluginViewParams,
@@ -36,11 +41,6 @@ export {
   type PluginViewDockAdapter,
   type PluginViewPlacementMode,
 } from './view-placement.js';
-export {
-  PluginViewPortalLayer,
-  getPluginViewPortalLayer,
-  type PortalAttachment,
-} from './view-portal.js';
 export {
   PLUGIN_VIEW_SOLO_PARAMS_PARAM,
   PLUGIN_VIEW_SOLO_PLUGIN_PARAM,

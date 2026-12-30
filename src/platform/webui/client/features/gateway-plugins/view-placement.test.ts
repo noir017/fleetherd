@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { Emitter } from '../../base/event.js';
 import { GATEWAY_PLUGIN_VIEW_EDITOR_KIND } from './types.js';
 import {
+  MAX_KEPT_PLUGIN_VIEWS,
   PluginViewPlacementController,
   pluginViewPanelId,
   resolvePluginViewPosition,
@@ -119,6 +120,8 @@ function makeFakeDock(opts?: { mode?: PluginViewShellMode; solo?: boolean; width
     openEditor: (kind, _input, o) => {
       dock.lastOpenPosition = o?.position;
       const id = o?.id ?? `auto:${panels.size}`;
+      const open = panels.get(id);
+      if (open) return open.ref;
       let targetGroup = activeGroupId ?? 'main';
       if (o?.position && 'direction' in o.position) {
         if (o.position.direction === 'within') {
@@ -224,6 +227,75 @@ describe('PluginViewPlacementController (R02)', () => {
     expect(ctrl.adoptParkedHost(refA.id)).toBe(hostA);
     expect(disposedCount).toBe(0);
 
+    ctrl.dispose();
+  });
+
+  it('keeps a closed page view mounted and gives it back when it is opened again; the oldest past the cap is ended', () => {
+    const dock = makeFakeDock({ mode: 'desktop', width: 1200 });
+    const ctrl = new PluginViewPlacementController(dock, document, window);
+    const made: Array<{ id: string; disposed: number; parked: number }> = [];
+    const hostFor = (id: string): LivePluginViewHostHandle => {
+      const rec = { id, disposed: 0, parked: 0 };
+      made.push(rec);
+      return { setVisible: () => {}, detachToPark: () => (rec.parked += 1), dispose: () => (rec.disposed += 1) };
+    };
+    const first = ctrl.openView({ plugin: 'demo', view: 'board', params: { iterationId: 'a' } })!;
+    const firstHost = hostFor('a');
+    ctrl.registerLiveHost(first.id, { plugin: 'demo', view: 'board', params: { iterationId: 'a' } }, firstHost);
+    ctrl.release(first.id, { plugin: 'demo', view: 'board', params: { iterationId: 'a' } }, firstHost);
+    expect(made[0]).toMatchObject({ parked: 1, disposed: 0 });
+    expect(ctrl.keptCount()).toBe(1);
+    expect(ctrl.adoptParkedHost(first.id)).toBe(firstHost);
+    expect(ctrl.keptCount()).toBe(0);
+
+    for (let i = 0; i <= MAX_KEPT_PLUGIN_VIEWS; i += 1) {
+      const input = { plugin: 'demo', view: 'board', params: { iterationId: `x${i}` } };
+      ctrl.release(pluginViewPanelId(input), input, hostFor(`x${i}`));
+    }
+    expect(ctrl.keptCount()).toBe(MAX_KEPT_PLUGIN_VIEWS);
+    expect(made.find((m) => m.id === 'x0')?.disposed).toBe(1);
+    expect(made.find((m) => m.id === `x${MAX_KEPT_PLUGIN_VIEWS}`)?.disposed).toBe(0);
+    ctrl.dispose();
+    expect(made.every((m) => m.id === 'a' || m.disposed === 1)).toBe(true);
+  });
+
+  it('names a panel by its key, and opening that key again with other params hands them to the open one', () => {
+    const dock = makeFakeDock({ mode: 'desktop', width: 1200 });
+    const opened = vi.spyOn(dock, 'openEditor');
+    const ctrl = new PluginViewPlacementController(dock, document, window);
+    const ref = ctrl.openView({ plugin: 'demo', view: 'board', key: 'detail:a', params: { iterationId: 'a' } })!;
+    expect(ref.id).toBe('gateway-plugin-view:demo:board:k=detail:a');
+    ctrl.registerLiveHost(ref.id, { plugin: 'demo', view: 'board', key: 'detail:a', params: { iterationId: 'a' } }, {
+      setVisible() {},
+      detachToPark() {},
+      dispose() {},
+    });
+    ctrl.openView({ plugin: 'demo', view: 'board', key: 'detail:a', params: { iterationId: 'a' } });
+    expect(opened).toHaveBeenCalledTimes(1);
+    ctrl.openView({ plugin: 'demo', view: 'board', key: 'detail:a', params: { iterationId: 'a', tab: 'plan' } });
+    expect(opened).toHaveBeenCalledTimes(2);
+    expect(opened.mock.calls[1]?.[1]).toMatchObject({ params: { iterationId: 'a', tab: 'plan' } });
+    expect(opened.mock.calls[1]?.[2]).toMatchObject({ id: ref.id });
+    expect(dock.getGroups()[0]?.getPanels().filter((p) => p.componentName === 'editor:gateway-plugin-view')).toHaveLength(1);
+    ctrl.dispose();
+  });
+
+  it('shows a side view in its side bar, and on a phone going back from a page opened there shows the side view again', () => {
+    const dock = makeFakeDock({ mode: 'mobile', width: 390 });
+    const revealed: string[] = [];
+    dock.revealView = (id: string) => {
+      revealed.push(id);
+      return true;
+    };
+    dock.addRawPanel('main', 'topic:main', 'editor:topic');
+    const ctrl = new PluginViewPlacementController(dock, document, window, {
+      placeOf: (plugin, view) => (plugin === 'demo' && view === 'list' ? 'side' : 'page'),
+    });
+    expect(ctrl.openView({ plugin: 'demo', view: 'list' })).toBeUndefined();
+    expect(revealed).toEqual(['gw-plugin-view:demo:list']);
+    const ref = ctrl.openView({ plugin: 'demo', view: 'board', params: { iterationId: 'a' }, fromSide: 'list' })!;
+    ctrl.closeView(ref.id);
+    expect(revealed).toEqual(['gw-plugin-view:demo:list', 'gw-plugin-view:demo:list']);
     ctrl.dispose();
   });
 

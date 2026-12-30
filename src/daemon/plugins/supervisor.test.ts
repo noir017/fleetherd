@@ -296,7 +296,7 @@ describe('GatewayPluginSupervisor', () => {
     expect(sup.list().find((s) => s.id === 'steady')!.pid).toBe(steadyPid);
   });
 
-  it('stops a running plugin when a newly added agent cwd or files.roots encloses its directory (invariant 12)', async () => {
+  it('stops a running plugin when a newly added agent cwd or files.roots encloses its directory', async () => {
     const root = makeTempDir();
     const p1 = writePluginDir(root, 'p1', { id: 'enclosed' });
     const sup = trackSupervisor(

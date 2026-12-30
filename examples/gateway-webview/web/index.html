@@ -1,56 +1,56 @@
-<div class="board-shell" id="app">
+<div class="board-shell" data-el="app">
   <header class="board-header">
     <div class="board-title-group">
       <div class="board-title-row">
-        <h1 class="board-title" id="title">Live Task Board</h1>
-        <span id="status-dot-slot"></span>
-        <span id="open-badge-slot"></span>
+        <h1 class="board-title" data-el="title">Live Task Board</h1>
+        <span data-el="status-dot-slot"></span>
+        <span data-el="open-badge-slot"></span>
       </div>
-      <p class="board-subtitle" id="subtitle">Isolated plugin view powered by gateway WebUI components</p>
+      <p class="board-subtitle" data-el="subtitle">Plugin view built from the gateway WebUI components</p>
     </div>
     <div class="board-header-right">
-      <span id="meta-tag-slot"></span>
-      <div id="action-bar-slot"></div>
+      <span data-el="meta-tag-slot"></span>
+      <div data-el="action-bar-slot"></div>
     </div>
   </header>
 
-  <div id="notice-slot"></div>
+  <div data-el="notice-slot"></div>
 
   <section class="board-metrics" aria-label="Live metrics">
     <article class="fh-card">
       <div class="fh-card-head">
-        <span class="fh-card-title" id="tick-label">Backend push counter</span>
+        <span class="fh-card-title" data-el="tick-label">Backend push counter</span>
       </div>
       <div class="fh-card-body">
-        <strong class="board-metric-value" id="tick-value">0</strong>
-        <span class="board-metric-hint" id="tick-hint">Waiting for push…</span>
+        <strong class="board-metric-value" data-el="tick-value">0</strong>
+        <span class="board-metric-hint" data-el="tick-hint">Waiting for push…</span>
       </div>
     </article>
     <article class="fh-card">
       <div class="fh-card-head">
-        <span class="fh-card-title" id="progress-label">Completed</span>
+        <span class="fh-card-title" data-el="progress-label">Completed</span>
       </div>
       <div class="fh-card-body">
-        <strong class="board-metric-value" id="progress-value">0 / 0</strong>
-        <span class="board-metric-hint" id="vis-hint">Visible</span>
+        <strong class="board-metric-value" data-el="progress-value">0 / 0</strong>
+        <span class="board-metric-hint" data-el="vis-hint">Visible</span>
       </div>
     </article>
   </section>
 
   <section class="fh-card board-workspace">
-    <div id="tabs-slot"></div>
-    <div class="board-tab-panel" id="panel-tasks">
+    <div data-el="tabs-slot"></div>
+    <div class="board-tab-panel" data-el="panel-tasks">
       <div class="board-toolbar">
-        <div id="filter-bar-slot" class="board-filter-grow"></div>
-        <div id="segmented-slot"></div>
+        <div data-el="filter-bar-slot" class="board-filter-grow"></div>
+        <div data-el="segmented-slot"></div>
       </div>
-      <div id="list-slot"></div>
+      <div data-el="list-slot"></div>
     </div>
-    <div class="board-tab-panel" id="panel-tree" hidden>
-      <div id="tree-slot"></div>
+    <div class="board-tab-panel" data-el="panel-tree" hidden>
+      <div data-el="tree-slot"></div>
     </div>
-    <div class="board-tab-panel" id="panel-form" hidden>
-      <div id="form-slot"></div>
+    <div class="board-tab-panel" data-el="panel-form" hidden>
+      <div data-el="form-slot"></div>
     </div>
   </section>
 </div>

@@ -1,6 +1,4 @@
 import type { LandingHold } from './landing-hold.js';
-import '../i18n/board.js';
-import { translate } from './i18n.js';
 import type { IterationSummary } from './types.js';
 
 export type BoardColumnId =
@@ -10,17 +8,6 @@ export type BoardColumnId =
   | 'queued'
   | 'blocked'
   | 'done';
-
-export const BOARD_COLUMN_ORDER: readonly BoardColumnId[] = [
-  'waiting_human',
-  'running',
-  'verifying',
-  'queued',
-  'blocked',
-  'done',
-];
-
-export const DEFAULT_COLUMN_PAGE_SIZE = 24;
 
 export interface ConfirmationTrigger {
   readonly code: string;
@@ -116,6 +103,29 @@ export interface BoardTaskCard {
   readonly acceptedAnyway?: boolean;
   readonly changedFileCount?: number;
   readonly updatedAt: number;
+  readonly lastRun?: RunBrief;
+  /** The commit the task's worktree ended on, when it moved past its base. */
+  readonly headCommit?: string;
+  readonly verifyTopicId?: string;
+  readonly verifyAgentId?: string;
+  readonly verifySummary?: string;
+  readonly acceptStatus?: string;
+  readonly landingStatus?: string;
+  /** Prerequisites not accepted yet. */
+  readonly dependsOn?: readonly string[];
+}
+
+/** The latest work attempt. `delivered`: the plugin received the worker's result; `summary` is what it submitted. */
+export interface RunBrief {
+  readonly attemptNo: number;
+  readonly agentId?: string;
+  readonly topicId?: string;
+  readonly state: string;
+  readonly outcomeReason?: string;
+  readonly failure?: string;
+  readonly delivered: boolean;
+  readonly summary?: string;
+  readonly finishedAt?: number;
 }
 
 export interface BoardColumnView {
@@ -248,20 +258,6 @@ export interface TaskDetailResponse {
 
 export type BoardFilterMode = 'all' | 'needs_recheck' | 'human_marked';
 
-export interface ColumnSlice<T> {
-  readonly visible: readonly T[];
-  readonly hiddenCount: number;
-  readonly total: number;
-}
-
-export function orderBoardColumns(columns: readonly BoardColumnView[]): BoardColumnView[] {
-  const byId = new Map<BoardColumnId, BoardColumnView>();
-  for (const col of columns) {
-    byId.set(col.id, col);
-  }
-  return BOARD_COLUMN_ORDER.map((id) => byId.get(id) ?? { id, count: 0, tasks: [] });
-}
-
 export function matchesTaskFilter(
   card: BoardTaskCard,
   query: string,
@@ -282,63 +278,6 @@ export function matchesTaskFilter(
     .join('\n')
     .toLowerCase();
   return hay.includes(q);
-}
-
-export function filterBoardColumns(
-  columns: readonly BoardColumnView[],
-  query: string,
-  filterMode: BoardFilterMode,
-  focusColumn: BoardColumnId | 'all' = 'all',
-): BoardColumnView[] {
-  const ordered = orderBoardColumns(columns);
-  const scoped = focusColumn === 'all' ? ordered : ordered.filter((c) => c.id === focusColumn);
-  return scoped.map((col) => {
-    const tasks = col.tasks.filter((card) => matchesTaskFilter(card, query, filterMode));
-    return { id: col.id, count: tasks.length, tasks };
-  });
-}
-
-export function sliceColumnTasks<T>(tasks: readonly T[], limit: number): ColumnSlice<T> {
-  const safeLimit = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : DEFAULT_COLUMN_PAGE_SIZE;
-  if (tasks.length <= safeLimit) {
-    return { visible: tasks, hiddenCount: 0, total: tasks.length };
-  }
-  return {
-    visible: tasks.slice(0, safeLimit),
-    hiddenCount: tasks.length - safeLimit,
-    total: tasks.length,
-  };
-}
-
-export function nextColumnLimit(current: number, step: number = DEFAULT_COLUMN_PAGE_SIZE): number {
-  const base = Number.isFinite(current) && current > 0 ? Math.floor(current) : DEFAULT_COLUMN_PAGE_SIZE;
-  const inc = Number.isFinite(step) && step > 0 ? Math.floor(step) : DEFAULT_COLUMN_PAGE_SIZE;
-  return base + inc;
-}
-
-export function formatResumeTime(resumeAtMs: number, nowMs: number, locale: string): string {
-  if (!Number.isFinite(resumeAtMs) || resumeAtMs <= 0) return '';
-  const diffMin = Math.max(1, Math.round((resumeAtMs - nowMs) / 60_000));
-  const date = new Date(resumeAtMs);
-  const hh = String(date.getHours()).padStart(2, '0');
-  const mm = String(date.getMinutes()).padStart(2, '0');
-  const clock = `${hh}:${mm}`;
-  if (resumeAtMs <= nowMs) {
-    return translate(locale, 'board.resumeShortly');
-  }
-  if (diffMin < 60) {
-    return translate(locale, 'board.resumeInMinutes', { min: diffMin, clock });
-  }
-  const hrs = Math.floor(diffMin / 60);
-  const rem = diffMin % 60;
-  if (hrs < 24) {
-    return rem > 0
-      ? translate(locale, 'board.resumeInHoursMinutes', { hrs, min: rem, clock })
-      : translate(locale, 'board.resumeInHours', { hrs, clock });
-  }
-  const mo = String(date.getMonth() + 1).padStart(2, '0');
-  const da = String(date.getDate()).padStart(2, '0');
-  return `${mo}-${da} ${clock}`;
 }
 
 export function normalizePriority(raw: string, fallback: number): number {

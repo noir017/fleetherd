@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { getPage, listListActions } from '../core/registry.js';
+import { getPage } from '../core/registry.js';
 import {
   DRAFT_STORAGE_KEY,
   addRoleCandidate,
@@ -32,13 +32,8 @@ function createMemoryStorage(): StorageLike {
   };
 }
 
-test('create module self-registers page and list action', () => {
+test('create module registers its page without loading the form', () => {
   assert.ok(getPage('create'), 'expected create page registered');
-  const actions = listListActions();
-  assert.ok(
-    actions.some((a) => a.id === 'new-iteration'),
-    'expected new-iteration list action registered',
-  );
 });
 
 test('draft persistence saves, restores, and clears cleanly', () => {
