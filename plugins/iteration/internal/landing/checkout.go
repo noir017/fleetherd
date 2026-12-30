@@ -518,7 +518,7 @@ func parseOverwriteFilesFromStderr(stderr string) []string {
 	inBlock := false
 	for _, raw := range strings.Split(stderr, "\n") {
 		line := strings.TrimRight(raw, "\r")
-		if strings.Contains(line, "would be overwritten by merge") {
+		if strings.Contains(line, "would be overwritten by merge") || strings.Contains(line, "would lose untracked files in them") {
 			inBlock = true
 			continue
 		}
@@ -548,14 +548,21 @@ func (m *Manager) resolveFallbackBranchName(ctx context.Context, iterationID str
 	return FallbackBranchName(title, iterationID)
 }
 
+// cleanupFallbackBranchAfterMerge deletes the fallback branch once target has all that is on it. When that cannot be
+// told, the branch and the hold stay for the next sweep.
 func (m *Manager) cleanupFallbackBranchAfterMerge(
 	ctx context.Context,
 	opened gatewayplugin.WorkspaceOpenResult,
-	iterationID string,
-	fallbackBranch string,
-	grantID string,
+	iterationID, fallbackBranch, target, grantID string,
 ) {
-	if fallbackBranch != "" {
+	tip, err := m.resolveRefCommit(ctx, opened, "refs/heads/"+fallbackBranch, grantID)
+	if err != nil && !errors.Is(err, errRefGone) {
+		return
+	}
+	if err == nil {
+		if in, aerr := m.isAncestor(ctx, opened, tip, target, grantID); aerr != nil || !in {
+			return
+		}
 		_, _ = m.ws.Git(ctx, gatewayplugin.WorkspaceGitParams{
 			WorkspaceRef: opened.WorkspaceRef,
 			Host:         opened.Host,
@@ -809,13 +816,16 @@ func (m *Manager) MergeFallback(ctx context.Context, in MergeFallbackInput) (Mer
 			return MergeFallbackResult{}, err
 		}
 		fbTip, err := m.resolveRefCommit(ctx, opened, fullFallback, cfg.GrantID)
+		if err != nil && !errors.Is(err, errRefGone) {
+			return MergeFallbackResult{}, err
+		}
 		if err != nil {
 			// Fallback branch already removed; resolve hold.
 			_ = m.store.ResolveLandingFallbackHold(ctx, iterID)
 			return MergeFallbackResult{Merged: true, LandedCommit: baseTarget, TargetRef: hold.TargetRef, FallbackBranch: hold.FallbackBranch}, nil
 		}
 		if isAnc, aerr := m.isAncestor(ctx, opened, fbTip, baseTarget, cfg.GrantID); aerr == nil && isAnc {
-			m.cleanupFallbackBranchAfterMerge(ctx, opened, iterID, hold.FallbackBranch, cfg.GrantID)
+			m.cleanupFallbackBranchAfterMerge(ctx, opened, iterID, hold.FallbackBranch, baseTarget, cfg.GrantID)
 			return MergeFallbackResult{Merged: true, LandedCommit: baseTarget, TargetRef: hold.TargetRef, FallbackBranch: hold.FallbackBranch}, nil
 		}
 
@@ -962,7 +972,7 @@ func (m *Manager) MergeFallback(ctx context.Context, in MergeFallbackInput) (Mer
 		}
 
 		if advErr == nil && advExit != nil && *advExit == 0 {
-			m.cleanupFallbackBranchAfterMerge(ctx, opened, iterID, hold.FallbackBranch, cfg.GrantID)
+			m.cleanupFallbackBranchAfterMerge(ctx, opened, iterID, hold.FallbackBranch, mergedSHA, cfg.GrantID)
 			rawPayload, _ := json.Marshal(map[string]any{
 				"targetRef":      hold.TargetRef,
 				"fallbackBranch": hold.FallbackBranch,
@@ -1088,8 +1098,11 @@ func (m *Manager) fallbackClear(ctx context.Context, hold store.LandingFallbackH
 		return "", false, err
 	}
 	fallback, err := m.resolveRefCommit(ctx, opened, "refs/heads/"+hold.FallbackBranch, cfg.GrantID)
-	if err != nil {
+	if errors.Is(err, errRefGone) {
 		return target, true, nil // removed by the person: MergeFallback closes the hold
+	}
+	if err != nil {
+		return "", false, err
 	}
 	tips = target + " " + fallback
 	wt, err := m.findTargetBranchCheckout(ctx, opened, hold.TargetRef, cfg.GrantID)

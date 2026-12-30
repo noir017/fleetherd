@@ -18,6 +18,7 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/keylock"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/recovery"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/workspacemode"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/worktree"
 )
 
@@ -391,7 +392,26 @@ func (m *Manager) Land(ctx context.Context, in LandInput) (LandResult, error) {
 		}, nil
 	}
 
+	if err := m.keepUncommitted(ctx, run, in.Actor); err != nil {
+		res, rErr := m.failRunError(ctx, run, "preserve_failed", err)
+		res.NeedsRework = errors.Is(err, workspacemode.ErrDeliverableTampered)
+		return res, rErr
+	}
+
 	return m.executeLandingLocked(ctx, run, cfg, verRes.Record)
+}
+
+// keepUncommitted saves what the attempt handed in and did not commit: once it is accepted its worktree is removed.
+func (m *Manager) keepUncommitted(ctx context.Context, run store.LandingRun, actor string) error {
+	if m.worktrees == nil {
+		return nil
+	}
+	keep := workspacemode.NewManager(workspacemode.Dependencies{Store: m.store, WS: m.worktrees.Client()})
+	_, err := keep.PreserveDeliverables(ctx, run.IterationID, run.TaskID, run.AttemptNo, actor)
+	if errors.Is(err, domain.ErrNotFound) { // not a worktree an agent was given to work in
+		return nil
+	}
+	return err
 }
 
 func (m *Manager) executeLandingLocked(
@@ -471,7 +491,13 @@ func (m *Manager) executeLandingLocked(
 
 		// Merge task's commit inside the isolated merge worktree (never touching user's checkout).
 		if activeHold != nil && activeHold.FallbackBranch != "" {
-			if fbTip, fberr := m.resolveRefCommit(ctx, opened, "refs/heads/"+activeHold.FallbackBranch, run.GrantID); fberr == nil && fbTip != "" {
+			fbTip, fberr := m.resolveRefCommit(ctx, opened, "refs/heads/"+activeHold.FallbackBranch, run.GrantID)
+			if fberr != nil && !errors.Is(fberr, errRefGone) {
+				m.cleanupMergeWorktree(ctx, opened, mergeRel, run.GrantID)
+				run.WorktreeCleaned = true
+				return m.failRunError(ctx, run, "fallback_ref_unreadable", fberr)
+			}
+			if fberr == nil && fbTip != "" {
 				fbInTarget, _ := m.isAncestor(ctx, opened, fbTip, baseTarget, run.GrantID)
 				fbInTask, _ := m.isAncestor(ctx, opened, fbTip, run.TaskHeadCommit, run.GrantID)
 				if !fbInTarget && !fbInTask {
@@ -577,7 +603,7 @@ func (m *Manager) executeLandingLocked(
 			}
 			if updRes.ExitCode != nil && *updRes.ExitCode == 0 {
 				if activeHold != nil {
-					m.cleanupFallbackBranchAfterMerge(ctx, opened, run.IterationID, activeHold.FallbackBranch, run.GrantID)
+					m.cleanupFallbackBranchAfterMerge(ctx, opened, run.IterationID, activeHold.FallbackBranch, mergedSHA, run.GrantID)
 				}
 				run.LandedCommit = mergedSHA
 				run.State = store.LandingStatePostRunning
@@ -658,7 +684,7 @@ func (m *Manager) executeLandingLocked(
 
 		if ffErr == nil && ffRes.ExitCode != nil && *ffRes.ExitCode == 0 {
 			if activeHold != nil {
-				m.cleanupFallbackBranchAfterMerge(ctx, opened, run.IterationID, activeHold.FallbackBranch, run.GrantID)
+				m.cleanupFallbackBranchAfterMerge(ctx, opened, run.IterationID, activeHold.FallbackBranch, mergedSHA, run.GrantID)
 			}
 			run.LandedCommit = mergedSHA
 			run.State = store.LandingStatePostRunning
@@ -1047,7 +1073,7 @@ func (m *Manager) recoverOneLocked(ctx context.Context, run store.LandingRun, re
 		} else if hold, ok, _ := m.store.GetActiveLandingFallbackHold(ctx, run.IterationID); ok && hold.TargetRef == run.TargetRef {
 			if hold.FallbackCommit != "" {
 				if isAnc, aerr := m.isAncestor(ctx, opened, hold.FallbackCommit, currentTarget, run.GrantID); aerr == nil && isAnc {
-					m.cleanupFallbackBranchAfterMerge(ctx, opened, run.IterationID, hold.FallbackBranch, run.GrantID)
+					m.cleanupFallbackBranchAfterMerge(ctx, opened, run.IterationID, hold.FallbackBranch, currentTarget, run.GrantID)
 				}
 			}
 		}
@@ -1305,6 +1331,9 @@ func (m *Manager) resolveRepoDefaultBranch(ctx context.Context, host, repoRoot, 
 	return normalizeBranchShort(res.Stdout), nil
 }
 
+// errRefGone is git saying outright that a ref does not exist. Any other failure to read one says nothing about it.
+var errRefGone = errors.New("no such ref")
+
 func (m *Manager) resolveRefCommit(ctx context.Context, opened gatewayplugin.WorkspaceOpenResult, fullRef, grantID string) (string, error) {
 	res, err := m.ws.Git(ctx, gatewayplugin.WorkspaceGitParams{
 		WorkspaceRef: opened.WorkspaceRef,
@@ -1316,7 +1345,16 @@ func (m *Manager) resolveRefCommit(ctx context.Context, opened gatewayplugin.Wor
 		return "", err
 	}
 	if res.ExitCode == nil || *res.ExitCode != 0 {
-		return "", fmt.Errorf("rev-parse %s: %s", fullRef, strings.TrimSpace(res.Stderr))
+		err := fmt.Errorf("rev-parse %s: %s", fullRef, strings.TrimSpace(res.Stderr))
+		// rev-parse says the same of a ref it cannot read; this one warns.
+		list, lErr := m.gitIn(ctx, opened, "", grantID, "for-each-ref", "--format=%(refname)", fullRef)
+		switch {
+		case lErr != nil || list.ExitCode == nil || *list.ExitCode != 0 || list.Stderr != "":
+			return "", err
+		case list.Stdout == "":
+			return "", fmt.Errorf("%w: %w", errRefGone, err)
+		}
+		return "", fmt.Errorf("git could not read %s, which is there", fullRef)
 	}
 	return strings.TrimSpace(res.Stdout), nil
 }

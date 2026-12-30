@@ -50,6 +50,9 @@ func NewManager(st *store.Store, ws workspaceclient.Client) *Manager {
 	return &Manager{store: st, ws: ws}
 }
 
+// Client is what the worktrees are made with.
+func (m *Manager) Client() workspaceclient.Client { return m.ws }
+
 func sanitizeSegment(s string) (string, error) {
 	trimmed := strings.TrimSpace(s)
 	if !safeSegmentRe.MatchString(trimmed) || strings.Contains(trimmed, "..") {

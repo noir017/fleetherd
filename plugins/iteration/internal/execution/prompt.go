@@ -70,7 +70,7 @@ func BuildTaskBrief(in BriefInput) BuiltPrompt {
 	fmt.Fprintf(&header, "\nTask: %s — %s (attempt #%d)", in.TaskID, strings.TrimSpace(in.TaskTitle), in.AttemptNo)
 	if strings.TrimSpace(in.WorkDir) != "" {
 		fmt.Fprintf(&header, "\nWorking directory: %s", strings.TrimSpace(in.WorkDir))
-		header.WriteString("\nIMPORTANT: Write all files and deliverables ONLY inside this working directory (never write to parent or external directories). Declare submitted artifacts using relative paths inside this working directory.")
+		header.WriteString("\nIMPORTANT: Write all files and deliverables ONLY inside this working directory (never write to parent or external directories). Declare submitted artifacts using relative paths inside this working directory. Only files that are committed or declared as artifacts are kept: anything else may be deleted once the task is accepted.")
 	}
 
 	footer := fmt.Sprintf(
