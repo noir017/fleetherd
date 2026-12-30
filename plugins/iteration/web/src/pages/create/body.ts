@@ -17,15 +17,14 @@ import {
   renderD2aTemplatePanels,
   renderD2aWorkspaceSection,
   type D2aExtrasState,
-  type D2aTemplateMeta,
   type SchedulePreviewItem,
 } from '../../core/d2a-create-helpers.js';
 
 import {
   addRoleCandidate, buildDraftPayload, clearDraft, defaultDraft, isDraftNonEmpty, loadDraft, moveRoleCandidate,
-  removeRoleCandidate, resolveAgentHost, resolveDraftHost, saveDraft, splitCommandLines,
-  type CreateDraft, type CreateMetaAgent, type CreateMetaResponse, type CreatePreviewResponse, type CreateStartResponse,
-  type ParseChecklistResponse, type ResolvedHostState, type RoleKey, type ValidationIssueItem, type PreviewSummary, type CreateTemplateOption,
+  removeRoleCandidate, resolveAgentHost, resolveDraftHost, saveDraft,
+  type CreateDraft, type CreateMetaResponse, type CreatePreviewResponse, type CreateStartResponse,
+  type ResolvedHostState, type RoleKey, type CreateTemplateOption,
 } from '../../core/create-draft.js';
 import '../../i18n/lazy/create.js';
 import '../../i18n/lazy/d2a.js';

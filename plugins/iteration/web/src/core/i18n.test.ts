@@ -140,6 +140,7 @@ test('mountShell keeps ctx.locale live and notifies active page on locale switch
     onVisibilityChange: () => () => {},
     onMissedEvents: () => () => {},
     onClose: () => () => {},
+    onParamsChange: () => () => {},
     call: async () => ({}),
   } as unknown as IterationSDK;
 
