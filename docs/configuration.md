@@ -90,7 +90,30 @@ UI's `terminal:` and `sso:` in [Web UI](web-ui.md), `title:` in [Topic names](to
 [Sub-agents](sub-agents.md), `iterate:` in [Iterations](iterations.md), `mcp:` in [Callers from outside](external-mcp.md), and `plugins:` (default off) in [Gateway plugins](gateway-plugins.md). A handful of fields can also be changed from chat, without a
 restart — see [Settings from chat](settings.md).
 
-Gateway plugin runtime settings are stored separately from `config.yaml` in `<configDir>/plugin-settings.json` (`0600`) and edited from the Web UI's Gateway Plugins page. Secret settings store only `{ "$env": "VAR" }` references (resolved from `<configDir>/.env` or the daemon environment, never plaintext). When a plugin is auto-disabled after repeated crashes or a non-retryable failure, fix the cause and run `/reload` (or `SIGHUP`) to reset its failure count and start it again.
+## Gateway plugins and the iteration plugin
+
+Gateway plugins are **off by default** and can only be added or enabled in `config.yaml` (`/setting plugins` is refused); apply changes with `/reload` (or `fleetherd reload` / `SIGHUP`). Each entry sets either `id` (a bundled official plugin, `linux-amd64` / `linux-arm64`) or `path` (a local plugin directory), not both, plus boolean `enabled: true`:
+
+```yaml
+plugins:
+  - id: iteration             # bundled iteration plugin
+    enabled: true
+  # - path: /opt/fleetherd-plugins/demo
+  #   enabled: true
+```
+
+> [!WARNING]
+> Enabling a plugin means trusting it: it runs code as the gateway OS account, and a plugin's own page script can start an iteration without a human click.
+
+- **Where plugin settings live**: runtime settings for gateway plugins that declare them are stored separately from `config.yaml` in `<configDir>/plugin-settings.json` (`0600`) and edited from the Web UI's Gateway Plugins page. Secret settings store only `{ "$env": "VAR" }` references (resolved from `<configDir>/.env` or the daemon environment, never plaintext). When a plugin is auto-disabled after repeated crashes or a non-retryable failure, fix the cause and run `/reload` (or `SIGHUP`) to reset its failure count and start it again.
+- **Iteration plugin settings and defaults**: the bundled `iteration` plugin declares no global entries in `plugin-settings.json`; its per-iteration settings and data are edited on the Web UI's **Iterations** page and stored in `<configDir>/plugin-data/iteration/files/store/iteration.db` (memory in `memory/memory.db`). Built-in `iterate:` keeps working as before, and old iteration data is not migrated. Defaults on the create form and per-iteration settings:
+  - Template: `checklist` (also `goal`, `daemon`, `explore`); `host: local`, `workspaceMode: worktree` (also `shared`, `isolated`), `targetBranch: main`.
+  - Concurrency & review: `maxConcurrency: 2` (store floor `1`), `verificationMode: all` (`all` | `on_demand` | `none`), `acceptanceMode: on_demand` (`auto` | `on_demand` | `all_confirm`), `planReviewMode: first_review` (`auto` | `first_review` | `every_change`).
+  - Rework & retrospective: `maxReworks: 3`, `maxManagerInterventions: 1`; when a manager agent is configured, automatic retrospectives run every `10` completed tasks, every `6` hours, or after `3` anomalies within `1` hour (configurable or off).
+  - Work-session sidebar collapse: enabled, `300` seconds (`5` min; `0` = immediate).
+  - Limits: `timezone: UTC` (the create form defaults to the browser timezone when available), daily token limits `0` (unlimited) per role (`manager` / `worker` / `reviewer`), `maxTasks: 0` (unlimited; `explore` template sets `20`), plus optional active windows and deadline.
+  - Re-authorization: changing `agents`, `directory`, `targetBranch`, or `commands` requires re-authorizing; changing `maxConcurrency`, daily limits, policies, sources, stop conditions, schedules, or title does not.
+- **Not yet verified**: real mobile phones, real remote hosts, and real-time overnight runs.
 
 ## Changing it while the daemon runs
 

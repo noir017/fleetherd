@@ -85,7 +85,30 @@ workdir:                      # 可选；目录选择菜单（/cd、/new）
 [子代理](sub-agents.md)，`iterate:` 见[迭代](iterations.md)，`mcp:` 见[外部调用方](external-mcp.md)，`plugins:`（默认关闭）见[网关插件](gateway-plugins.md)。
 其中几项也能在聊天里直接改、不用重启——见[在聊天里改配置](settings.md)。
 
-网关插件的运行参数独立保存在 `<配置目录>/plugin-settings.json`（`0600`），通过网页端「网关插件」管理页修改，不写回 `config.yaml`。秘密项只保存 `{ "$env": "VAR" }` 引用（实际值从 `<配置目录>/.env` 或守护进程环境读取，不落盘明文）。插件连续失败或遇到不可重试错误被自动停用后，排除原因并执行 `/reload`（或发 `SIGHUP`）即可清零计数并重新启动。
+## 网关插件与新版迭代插件
+
+网关插件**默认关闭**，只能在 `config.yaml` 中添加或启用（`/setting plugins` 会被拒绝），改完后执行 `/reload`（或 `fleetherd reload` / `SIGHUP`）生效。每项在 `id`（随包官方插件，支持 `linux-amd64` / `linux-arm64`）与 `path`（本地插件目录）中二选一，并设置布尔值 `enabled: true`：
+
+```yaml
+plugins:
+  - id: iteration             # 随包新版迭代插件
+    enabled: true
+  # - path: /opt/fleetherd-plugins/demo
+  #   enabled: true
+```
+
+> [!WARNING]
+> 启用插件就是信任它：插件以网关同一系统账号运行代码，插件自己的页面脚本不经人点也能启动迭代。
+
+- **插件参数存放位置**：声明了全局参数的网关插件，其运行参数独立保存在 `<配置目录>/plugin-settings.json`（`0600`），通过网页端「网关插件」管理页修改，不写回 `config.yaml`。秘密项只保存 `{ "$env": "VAR" }` 引用（实际值从 `<配置目录>/.env` 或守护进程环境读取，不落盘明文）。插件连续失败或遇到不可重试错误被自动停用后，排除原因并执行 `/reload`（或发 `SIGHUP`）即可清零计数并重新启动。
+- **新版迭代插件的参数与默认值**：`iteration` 插件不在 `plugin-settings.json` 中设全局参数，各迭代的配置与数据在网页端「迭代」页管理，保存在 `<配置目录>/plugin-data/iteration/files/store/iteration.db`（记忆在 `memory/memory.db`）。旧版内置 `iterate:` 照旧可用，旧数据不迁移。新建页与单迭代默认参数：
+  - 模板：默认 `checklist`（清单；另支持 `goal` 目标、`daemon` 常驻、`explore` 探索）；`host: local`，`workspaceMode: worktree`（Git 工作树；另支持 `shared` 共享目录、`isolated` 独立目录），`targetBranch: main`。
+  - 并发与验收：`maxConcurrency: 2`（新建表单默认值，底层下限 `1`），`verificationMode: all`（`all` | `on_demand` | `none`），`acceptanceMode: on_demand`（`auto` | `on_demand` | `all_confirm`），`planReviewMode: first_review`（`auto` | `first_review` | `every_change`）。
+  - 返工与复盘：`maxReworks: 3`，`maxManagerInterventions: 1`；配置了主智能体时，自动复盘默认每完成 `10` 件任务、每 `6` 小时或 `1` 小时内异常达到 `3` 次触发（可调可关）。
+  - 工作会话自动收起：默认开启，完成后延迟 `300` 秒（`5` 分钟，`0` 为立即收起）。
+  - 运行限制：`timezone: UTC`（新建页优先取浏览器时区），各角色（`manager` / `worker` / `reviewer`）每日 token 上限默认 `0`（不限），`maxTasks: 0`（不限；`explore` 模板默认 `20`），另可配运行时段与截止时间。
+  - 重新授权：修改 `agents`、`directory`、`targetBranch` 或 `commands` 需要重新授权；修改 `maxConcurrency`、每日上限、策略、来源、停止条件、定时规则或标题不需要重新授权。
+- **尚未验证**：真手机、真的远程主机、真实时间的一整夜连续运行均未实测验证。
 
 ## 守护进程运行时改配置
 
