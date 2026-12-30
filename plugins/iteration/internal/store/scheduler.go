@@ -73,7 +73,6 @@ type DispatchConfig struct {
 	Channel           string   `json:"channel,omitempty"`
 	ApprovedAgents    []string `json:"approvedAgents,omitempty"`
 	HasApprovedAgents bool     `json:"hasApprovedAgents,omitempty"`
-	MaxReminders      *int     `json:"maxReminders,omitempty"`
 	MaxPromptRunes    int      `json:"maxPromptRunes,omitempty"`
 	UpdatedAt         int64    `json:"updatedAt,omitempty"`
 }
@@ -315,13 +314,6 @@ func (s *Store) SaveDispatchConfig(ctx context.Context, cfg DispatchConfig) (Dis
 	if strings.TrimSpace(cfg.Purpose) == "" {
 		cfg.Purpose = "work"
 	}
-	maxReminders := -1
-	if cfg.MaxReminders != nil {
-		if *cfg.MaxReminders < 0 {
-			return DispatchConfig{}, fmt.Errorf("%w: maxReminders must be non-negative", domain.ErrInvalidInput)
-		}
-		maxReminders = *cfg.MaxReminders
-	}
 	if cfg.MaxPromptRunes < 0 {
 		return DispatchConfig{}, fmt.Errorf("%w: maxPromptRunes must be non-negative", domain.ErrInvalidInput)
 	}
@@ -350,8 +342,8 @@ func (s *Store) SaveDispatchConfig(ctx context.Context, cfg DispatchConfig) (Dis
 			INSERT INTO iteration_dispatch_configs (
 				iteration_id, host, cwd, repo_root, base_ref, use_worktree,
 				grant_id, scope_id, purpose, parent_topic_id, platform, channel,
-				approved_agents_json, max_reminders, max_prompt_runes, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				approved_agents_json, max_prompt_runes, updated_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(iteration_id) DO UPDATE SET
 				host = excluded.host,
 				cwd = excluded.cwd,
@@ -365,13 +357,12 @@ func (s *Store) SaveDispatchConfig(ctx context.Context, cfg DispatchConfig) (Dis
 				platform = excluded.platform,
 				channel = excluded.channel,
 				approved_agents_json = excluded.approved_agents_json,
-				max_reminders = excluded.max_reminders,
 				max_prompt_runes = excluded.max_prompt_runes,
 				updated_at = excluded.updated_at
 		`,
 			cfg.IterationID, cfg.Host, cfg.Cwd, cfg.RepoRoot, cfg.BaseRef, boolToInt(cfg.UseWorktree),
 			cfg.GrantID, cfg.ScopeID, cfg.Purpose, cfg.ParentTopicID, cfg.Platform, cfg.Channel,
-			approvedJSON, maxReminders, cfg.MaxPromptRunes, now,
+			approvedJSON, cfg.MaxPromptRunes, now,
 		)
 		if err != nil {
 			return fmt.Errorf("save dispatch config: %w", err)
@@ -386,17 +377,16 @@ func (s *Store) GetDispatchConfig(ctx context.Context, iterationID string) (Disp
 	var cfg DispatchConfig
 	var useWT int
 	var approvedJSON string
-	var maxRem int
 	err := s.db.QueryRowContext(ctx, `
 		SELECT iteration_id, host, cwd, repo_root, base_ref, use_worktree,
 			grant_id, scope_id, purpose, parent_topic_id, platform, channel,
-			approved_agents_json, max_reminders, max_prompt_runes, updated_at
+			approved_agents_json, max_prompt_runes, updated_at
 		FROM iteration_dispatch_configs
 		WHERE iteration_id = ?
 	`, iterationID).Scan(
 		&cfg.IterationID, &cfg.Host, &cfg.Cwd, &cfg.RepoRoot, &cfg.BaseRef, &useWT,
 		&cfg.GrantID, &cfg.ScopeID, &cfg.Purpose, &cfg.ParentTopicID, &cfg.Platform, &cfg.Channel,
-		&approvedJSON, &maxRem, &cfg.MaxPromptRunes, &cfg.UpdatedAt,
+		&approvedJSON, &cfg.MaxPromptRunes, &cfg.UpdatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return DispatchConfig{IterationID: iterationID, Host: "local", Purpose: "work"}, false, nil
@@ -405,10 +395,6 @@ func (s *Store) GetDispatchConfig(ctx context.Context, iterationID string) (Disp
 		return DispatchConfig{}, false, fmt.Errorf("get dispatch config: %w", err)
 	}
 	cfg.UseWorktree = useWT != 0
-	if maxRem >= 0 {
-		v := maxRem
-		cfg.MaxReminders = &v
-	}
 	if approvedJSON != "" {
 		cfg.HasApprovedAgents = true
 		if err := json.Unmarshal([]byte(approvedJSON), &cfg.ApprovedAgents); err != nil {

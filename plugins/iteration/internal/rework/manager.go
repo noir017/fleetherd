@@ -2009,7 +2009,6 @@ func buildStartAttemptReq(
 			host = prevSess.Host
 		}
 	}
-	maxRem := cfg.MaxReminders
 	return execution.StartAttemptRequest{
 		IterationID:    iterID,
 		TaskID:         taskID,
@@ -2028,7 +2027,6 @@ func buildStartAttemptReq(
 		Platform:       cfg.Platform,
 		Channel:        cfg.Channel,
 		OperationID:    opID,
-		MaxReminders:   maxRem,
 		MaxPromptRunes: cfg.MaxPromptRunes,
 		Actor:          actor,
 		ReuseTopicID:   reuseTopicID,

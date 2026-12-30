@@ -203,20 +203,6 @@ describe('T3 crash recovery integration — part 2 (moments 5..8)', () => {
               },
             },
           },
-          {
-            id: 'm7-worker-A-rework-reminder',
-            agentId: 'worker-a',
-            promptIncludes: 'Reminder',
-            once: true,
-            action: {
-              type: 'submit_result',
-              status: 'succeeded',
-              summary: 'Fixed task A after gateway restart during rework',
-              writeFiles: { 'a.txt': 'task A output\n' },
-              gitCommitMessage: 'feat(A): add a.txt',
-              artifacts: [{ kind: 'file', title: 'a.txt', relPath: 'a.txt' }],
-            },
-          },
         ],
       })
     );

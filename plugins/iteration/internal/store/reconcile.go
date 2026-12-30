@@ -316,8 +316,8 @@ func (s *Store) IsTurnFromPriorAttempt(ctx context.Context, topicID string, curr
 		FROM attempt_sessions
 		WHERE topic_id = ?
 		  AND attempt_no < ?
-		  AND (last_turn_id = ? OR last_reminded_turn_id = ?)
-	`, topicID, currentAttemptNo, turnID, turnID).Scan(&count)
+		  AND last_turn_id = ?
+	`, topicID, currentAttemptNo, turnID).Scan(&count)
 	if err != nil {
 		return false, fmt.Errorf("check prior attempt turn: %w", err)
 	}

@@ -33,14 +33,14 @@ describe('what follows a failure', () => {
     expect([row(h, 'next-again')?.['current_attempt'], row(h, 'next-again')?.['rework_count']]).toEqual([2, 0]);
   }, 60_000);
 
-  it('one that says it is done and never hands anything in is replaced by the next', async () => {
+  it('one that ends its turn and has handed nothing in is not asked for it: that is a failed try, and it is reworked', async () => {
     const h = await boot(['worker-a', 'worker-b', 'reviewer-a'], [
-      { agentId: 'worker-a', action: { type: 'no_submit' } }, steps.done('T1', { agentId: 'worker-b' }), steps.verdict('pass'),
+      { id: 'forgets', agentId: 'worker-a', once: true, action: { type: 'no_submit' } }, steps.done('T1'), steps.verdict('pass'),
     ]);
     await setupIteration(h, { iterationId: 'next-silent', tasks: T1, workers: ['worker-a', 'worker-b'], reviewers: ['reviewer-a'] });
     await h.waitForAllAccepted('next-silent', ['T1'], 30_000);
-    expect(row(h, 'next-silent')?.['current_attempt']).toBe(2);
-    expect(prompts(h, 'worker-a').length).toBeGreaterThan(1); // it was reminded first
+    expect([row(h, 'next-silent')?.['current_attempt'], row(h, 'next-silent')?.['rework_count']]).toEqual([2, 1]);
+    expect([prompts(h, 'worker-a').length, prompts(h, 'worker-b').length]).toEqual([2, 0]);
   }, 60_000);
 
   it('a reviewer without quota verifies when it is back, and nobody does the work again', async () => {

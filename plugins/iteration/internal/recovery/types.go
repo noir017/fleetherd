@@ -60,7 +60,7 @@ type FailureSignal struct {
 	RetryAfterMs            int64              `json:"retryAfterMs,omitempty"`
 
 	ReportedByAgent bool `json:"reportedByAgent,omitempty"` // ErrorMessage is the agent's own account of the job
-	NoResult        bool `json:"noResult,omitempty"`        // it ended without handing anything in, reminders included
+	NoResult        bool `json:"noResult,omitempty"`        // it ended without handing anything in
 	NotAuthorized   bool `json:"notAuthorized,omitempty"`   // the iteration has no permission at the moment
 	Retryable       bool `json:"retryable,omitempty"`       // whoever reports it knows that trying again may help
 }

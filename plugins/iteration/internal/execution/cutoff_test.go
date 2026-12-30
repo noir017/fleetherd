@@ -85,7 +85,7 @@ func TestASessionTheGatewayDiedOpeningIsOpenedAgain(t *testing.T) {
 	}
 }
 
-func TestAWorkerCutOffByARestartGetsItsWholeBriefAndNoReminderCounted(t *testing.T) {
+func TestAWorkerCutOffByARestartGetsItsWholeBrief(t *testing.T) {
 	history := &gatewayplugin.TopicTurnRecord{TurnID: "history-3", Status: gatewayplugin.TopicTurnStatusDone}
 	for name, cut := range map[string]func(*testing.T, *fakeTopicsClient, *execution.Manager, store.AttemptSession){
 		"turns forgotten": func(t *testing.T, topics *fakeTopicsClient, mgr *execution.Manager, s store.AttemptSession) {
@@ -106,7 +106,7 @@ func TestAWorkerCutOffByARestartGetsItsWholeBriefAndNoReminderCounted(t *testing
 			st, _, topics, mgr, finished := openTestEnv(t)
 			seedIterationAndTasks(t, st, "it", domain.Task{ID: "t", Title: "T", Description: theWork})
 			sess := startOne(t, mgr, "it").Session
-			for range 3 { // more often than there are reminders
+			for range 3 {
 				cut(t, topics, mgr, sess)
 			}
 			if len(topics.sendCalls) != 3 {
@@ -118,8 +118,8 @@ func TestAWorkerCutOffByARestartGetsItsWholeBriefAndNoReminderCounted(t *testing
 				}
 			}
 			got, _ := mgr.GetAttemptSession(context.Background(), "it", "t", 1)
-			if got.State != store.SessionStateRunning || got.ReminderCount != 0 || len(*finished) != 0 {
-				t.Fatalf("want it running with no reminder counted, got %+v, finished %+v", got, *finished)
+			if got.State != store.SessionStateRunning || len(*finished) != 0 {
+				t.Fatalf("want it running, got %+v, finished %+v", got, *finished)
 			}
 		})
 	}

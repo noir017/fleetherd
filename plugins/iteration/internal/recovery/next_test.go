@@ -192,7 +192,7 @@ func TestWhereEveryFailureLeads(t *testing.T) {
 		{"quota", said("You have hit your usage limit (429 quota_exhausted). Please try again later."), "again b, wait 1h0m0s"},
 		{"signed out", said("API Error: 401 authentication_error invalid x-api-key"), "again b, wait 1h0m0s"},
 		{"host offline", said("host offline"), "again b, wait 1h0m0s"},
-		{"nothing handed in", FailureSignal{NoResult: true, ErrorMessage: "agent finished without calling iteration_submit_result after 2 reminder(s)"}, "again b, rework(waiting_human_failed)"},
+		{"nothing handed in", FailureSignal{NoResult: true, ErrorMessage: "agent finished without calling iteration_submit_result"}, "rework(waiting_human_failed)"},
 		{"the agent gives up", FailureSignal{ReportedByAgent: true, ErrorMessage: "the API returns 503, connection refused"}, "rework(waiting_human_failed)"},
 		{"no git identity", said("git merge failed: Committer identity unknown"), "person(waiting_human_environment)"},
 		{"disk full", said("fatal: write error: No space left on device"), "person(waiting_human_environment)"},

@@ -63,7 +63,7 @@ func TestC3bWireExecutionLifecycle(t *testing.T) {
 		sendCalls     []map[string]any
 		updateCalls   []map[string]any
 		subscribedCh  = make(chan struct{}, 1)
-		reminderCh    = make(chan struct{}, 4)
+		toldAgainCh    = make(chan struct{}, 4)
 		updateCh      = make(chan struct{}, 4)
 	)
 
@@ -128,11 +128,11 @@ func TestC3bWireExecutionLifecycle(t *testing.T) {
 					}
 				case gatewayplugin.MethodTopicsGet:
 					gwMu.Lock()
-					status := map[bool]string{false: "done", true: "running"}[len(sendCalls) > 0]
+					status := map[bool]string{false: "failed", true: "running"}[len(sendCalls) > 0]
 					gwMu.Unlock()
 					result = map[string]any{
 						"topic":      map[string]any{"topicId": "web:main/topic-1", "controlStatus": "active"},
-						"latestTurn": map[string]any{"turnId": "turn-1", "topicId": "web:main/topic-1", "status": status},
+						"latestTurn": map[string]any{"turnId": "turn-1", "topicId": "web:main/topic-1", "status": status, "failureReason": "restart"},
 					}
 				case gatewayplugin.MethodTopicsSend:
 					gwMu.Lock()
@@ -140,7 +140,7 @@ func TestC3bWireExecutionLifecycle(t *testing.T) {
 					n := len(sendCalls)
 					gwMu.Unlock()
 					select {
-					case reminderCh <- struct{}{}:
+					case toldAgainCh <- struct{}{}:
 					default:
 					}
 					result = map[string]any{
@@ -304,7 +304,7 @@ func TestC3bWireExecutionLifecycle(t *testing.T) {
 	}
 	gwMu.Unlock()
 
-	// 4. Deliver topic.turn.ended without receipt → triggers reminder send
+	// 4. The turn was cut off by a restart of the gateway → the brief is sent again
 	deliverResp := callPlugin(gatewayplugin.MethodEventsDeliver, map[string]any{
 		"subscriptionId": "sub-1",
 		"events": []map[string]any{
@@ -318,7 +318,7 @@ func TestC3bWireExecutionLifecycle(t *testing.T) {
 				"data": map[string]any{
 					"topicId": "web:main/topic-1",
 					"turnId":  "turn-1",
-					"status":  "done",
+					"status":  "failed", "failureReason": "restart",
 				},
 			},
 		},
@@ -327,9 +327,9 @@ func TestC3bWireExecutionLifecycle(t *testing.T) {
 		t.Fatalf("events.deliver error: %+v", deliverResp["error"])
 	}
 	select {
-	case <-reminderCh:
+	case <-toldAgainCh:
 	case <-time.After(3 * time.Second):
-		t.Fatalf("expected missing-receipt reminder to be sent")
+		t.Fatalf("expected the brief to be sent again")
 	}
 
 	// 5. Submit result via sessions.call (twice to verify idempotent dedup)
@@ -381,9 +381,6 @@ func TestC3bWireExecutionLifecycle(t *testing.T) {
 	sessObj := getResp["result"].(map[string]any)
 	if sessObj["state"] != "succeeded" {
 		t.Fatalf("session state = %v, want succeeded", sessObj["state"])
-	}
-	if rc, _ := sessObj["reminderCount"].(float64); int(rc) != 1 {
-		t.Fatalf("reminderCount = %v, want 1", sessObj["reminderCount"])
 	}
 
 	listResp := callPlugin("iteration.execution.list", map[string]any{"iterationId": "iter-wire-1"})

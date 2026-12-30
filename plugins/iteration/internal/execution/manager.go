@@ -41,9 +41,10 @@ type Dependencies struct {
 }
 
 // Manager coordinates isolated work sessions, prompt assembly, bound result receipts,
-// bounded missing-receipt reminders, human control transitions, and restart recovery (I08).
+// human control transitions, and restart recovery (I08).
 type Manager struct {
 	store      *store.Store
+	since      int64 // when this process began
 	topics     topicsclient.Client
 	handoff    *handoff.Manager
 	memory     *itermemory.Manager
@@ -86,6 +87,7 @@ func NewManager(deps Dependencies) *Manager {
 		sessions:   sessions,
 		onOpened:   deps.OnOpened,
 		store:      deps.Store,
+		since:      deps.Store.NowMs(),
 		topics:     deps.Topics,
 		handoff:    deps.Handoff,
 		memory:     deps.Memory,
@@ -155,13 +157,6 @@ func (m *Manager) StartAttempt(ctx context.Context, req StartAttemptRequest) (*S
 	if strings.TrimSpace(req.Channel) == "" {
 		req.Channel = grant.Channel
 	}
-	maxReminders := DefaultMaxReminders
-	if req.MaxReminders != nil {
-		if *req.MaxReminders < 0 {
-			return nil, fmt.Errorf("%w: maxReminders must be non-negative", ErrInvalidInput)
-		}
-		maxReminders = *req.MaxReminders
-	}
 	actor := strings.TrimSpace(req.Actor)
 	if actor == "" {
 		actor = "plugin:iteration"
@@ -193,13 +188,13 @@ func (m *Manager) StartAttempt(ctx context.Context, req StartAttemptRequest) (*S
 		}
 	}
 
-	res, err := m.startAttemptLocked(ctx, req, it, task, attempt, host, purpose, maxReminders, actor)
+	res, err := m.startAttemptLocked(ctx, req, it, task, attempt, host, purpose, actor)
 	if err != nil {
 		// Cut off is not failed: with its context gone nothing is written, and the same operation id takes it up again.
 		if ctx.Err() != nil {
 			return nil, err
 		}
-		sess, fErr := m.failStartLocked(ctx, req, attempt, host, maxReminders, err)
+		sess, fErr := m.failStartLocked(ctx, req, attempt, host, err)
 		if fErr != nil {
 			return nil, errors.Join(err, fErr)
 		}
@@ -209,7 +204,7 @@ func (m *Manager) StartAttempt(ctx context.Context, req StartAttemptRequest) (*S
 }
 
 // failStartLocked writes down an attempt that ended before it had a session.
-func (m *Manager) failStartLocked(ctx context.Context, req StartAttemptRequest, attempt domain.TaskAttempt, host string, maxReminders int, startErr error) (store.AttemptSession, error) {
+func (m *Manager) failStartLocked(ctx context.Context, req StartAttemptRequest, attempt domain.TaskAttempt, host string, startErr error) (store.AttemptSession, error) {
 	sess, _, err := m.store.CreateAttemptSession(ctx, store.AttemptSession{
 		IterationID:     req.IterationID,
 		TaskID:          req.TaskID,
@@ -221,7 +216,6 @@ func (m *Manager) failStartLocked(ctx context.Context, req StartAttemptRequest, 
 		Host:            host,
 		OpenOperationID: openOperationID(req.IterationID, req.TaskID, attempt.AttemptNo),
 		State:           store.SessionStateOpening,
-		MaxReminders:    maxReminders,
 	})
 	if err != nil {
 		return sess, err
@@ -239,7 +233,7 @@ func openOperationID(iterationID, taskID string, attemptNo int) string {
 }
 
 func (m *Manager) startAttemptLocked(
-	ctx context.Context, req StartAttemptRequest, it domain.Iteration, task domain.Task, attempt domain.TaskAttempt, host, purpose string, maxReminders int, actor string,
+	ctx context.Context, req StartAttemptRequest, it domain.Iteration, task domain.Task, attempt domain.TaskAttempt, host, purpose string, actor string,
 ) (*StartAttemptResult, error) {
 	cwd := strings.TrimSpace(req.Cwd)
 	worktreeRel := ""
@@ -406,7 +400,6 @@ func (m *Manager) startAttemptLocked(
 		OpenOperationID: openOpID,
 		State:           store.SessionStateOpening,
 		ControlStatus:   string(gatewayplugin.TopicControlStatusActive),
-		MaxReminders:    maxReminders,
 		PromptTruncated: brief.Truncated,
 		PromptRunes:     brief.Runes,
 	})
@@ -744,7 +737,7 @@ func (m *Manager) handleTurnEndedLocked(ctx context.Context, topicID string, tur
 	}
 
 	// If this attempt had a blocking permission outcome (denied/timeout/unavailable/interrupted),
-	// finish cleanly without sending a missing-receipt reminder (never re-ask the same permission).
+	// finish cleanly (never re-ask the same permission).
 	if perm, hasBlocking, pErr := m.store.GetLatestBlockingPermissionForAttempt(
 		ctx, sess.IterationID, sess.TaskID, sess.AttemptNo,
 	); pErr == nil && hasBlocking {
@@ -782,7 +775,10 @@ func (m *Manager) handleTurnEndedLocked(ctx context.Context, topicID string, tur
 
 	switch turn.Status {
 	case gatewayplugin.TopicTurnStatusDone:
-		return m.handleMissingReceiptLocked(ctx, sess, turn.TurnID)
+		if turn.StartedAt > 0 && turn.StartedAt < m.since {
+			return m.redeliverLocked(ctx, sess, cutOffNote) // the plugin was restarted under it, and may not have been there to hand it to
+		}
+		return m.noReceiptLocked(ctx, sess, turn.TurnID)
 
 	case gatewayplugin.TopicTurnStatusFailed:
 		if topicsclient.CutOff(turn) {
@@ -872,93 +868,34 @@ func (m *Manager) stoppedForPause(ctx context.Context, sess store.AttemptSession
 	return m.store.StoppedByPause(ctx, sess.IterationID, sess.TopicID, turn.StartedAt, turn.EndedAt)
 }
 
-func (m *Manager) handleMissingReceiptLocked(ctx context.Context, sess store.AttemptSession, endedTurnID string) error {
-	if endedTurnID != "" && sess.LastRemindedTurnID == endedTurnID {
-		return nil
-	}
-	if sess.ReminderCount >= sess.MaxReminders {
-		errMsg := fmt.Sprintf("agent finished without calling %s after %d reminder(s)", ExposedSubmitResultToolName, sess.ReminderCount)
-		updated, changed, err := m.store.FinishAttemptSession(
-			ctx, sess.IterationID, sess.TaskID, sess.AttemptNo,
-			store.SessionStateFailed, domain.AttemptFailed,
-			"missing_receipt_exhausted", errMsg,
-			fmt.Sprintf("evt-no-receipt:%s:%s:a%d", sess.IterationID, sess.TaskID, sess.AttemptNo),
-			"plugin:iteration",
-		)
-		if err != nil {
-			return err
-		}
-		m.revokeBoundToolsBestEffort(ctx, updated)
-		m.closeTopicBestEffort(ctx, updated, endedTurnID)
-		if changed {
-			m.notifyFinished(ctx, AttemptFinishedEvent{
-				IterationID:   updated.IterationID,
-				TaskID:        updated.TaskID,
-				AttemptNo:     updated.AttemptNo,
-				TopicID:       updated.TopicID,
-				AgentID:       updated.AgentID,
-				State:         updated.State,
-				OutcomeReason: updated.OutcomeReason,
-				ErrorMessage:  errMsg,
-			})
-		}
-		return nil
-	}
-
-	if m.topics == nil {
-		return ErrTopicsUnavailable
-	}
-	nextReminder := sess.ReminderCount + 1
-	reminderText := fmt.Sprintf(
-		"Reminder %d/%d: your turn ended without submitting a result receipt. Please call `%s` with `summary` and optional `artifactsJson` now so this task attempt can be recorded.",
-		nextReminder, sess.MaxReminders, ExposedSubmitResultToolName,
-	)
-	// The last one has the whole brief with it, for a session that no longer knows what it was asked.
-	if brief := m.sessions.Brief(ctx, sess.TopicKey); nextReminder == sess.MaxReminders && brief != "" {
-		reminderText += "\n\nThis is what you were asked to do:\n\n" + brief
-	}
-	if !m.sessions.Allowed(ctx, sess.IterationID) {
-		return nil // Reconcile finds the turn that ended once the permission is back
-	}
-	// The permission of now, which may not be the one the session was opened under.
-	grant := m.store.ResolveIterationGrant(ctx, sess.IterationID, "", sess.ScopeID, sess.Purpose)
-	if grant.GrantID == "" {
-		grant.GrantID, grant.ScopeID = sess.GrantID, sess.ScopeID
-	}
-	if grant.Purpose == "" {
-		grant.Purpose = "work"
-	}
-	sent, err := m.topics.SendTopicMessage(ctx, gatewayplugin.SendTopicMessageParams{
-		OperationID: fmt.Sprintf("iter-remind:%s:%s:a%d:r%d", sess.IterationID, sess.TaskID, sess.AttemptNo, nextReminder),
-		TopicID:     sess.TopicID,
-		Text:        reminderText,
-		GrantID:     grant.GrantID,
-		ScopeID:     grant.ScopeID,
-		Purpose:     grant.Purpose,
-	})
-	if errors.Is(err, topicsclient.ErrAgentRemoved) {
-		return m.failLocked(ctx, sess, "agent_removed", err.Error(), &ReconcileReport{})
-	}
-	if err != nil && !topicsclient.IsUnsure(err) && ctx.Err() == nil {
-		// Under this operation id the gateway repeats its refusal for days. The brief has a new one each time.
-		return m.redeliverLocked(ctx, sess, cutOffNote)
-	}
-	if err != nil {
-		return fmt.Errorf("send missing-receipt reminder: %w", err)
-	}
-	if endedTurnID != "" && sent.TurnID == endedTurnID {
-		// Sent before the plugin went away and could write it down: the turn that has ended is the answer to it.
-		sess, _, err = m.store.RecordAttemptReminder(ctx, sess.IterationID, sess.TaskID, sess.AttemptNo, "", sent.TurnID, "plugin:iteration")
-		if err != nil || sess.State.IsTerminal() {
-			return err
-		}
-		return m.handleMissingReceiptLocked(ctx, sess, endedTurnID)
-	}
-	_, _, err = m.store.RecordAttemptReminder(
+// noReceiptLocked ends an attempt whose turn ended without anything being handed in.
+func (m *Manager) noReceiptLocked(ctx context.Context, sess store.AttemptSession, endedTurnID string) error {
+	errMsg := fmt.Sprintf("agent finished without calling %s", ExposedSubmitResultToolName)
+	updated, changed, err := m.store.FinishAttemptSession(
 		ctx, sess.IterationID, sess.TaskID, sess.AttemptNo,
-		endedTurnID, sent.TurnID, "plugin:iteration",
+		store.SessionStateFailed, domain.AttemptFailed,
+		"missing_receipt_exhausted", errMsg,
+		fmt.Sprintf("evt-no-receipt:%s:%s:a%d", sess.IterationID, sess.TaskID, sess.AttemptNo),
+		"plugin:iteration",
 	)
-	return err
+	if err != nil {
+		return err
+	}
+	m.revokeBoundToolsBestEffort(ctx, updated)
+	m.closeTopicBestEffort(ctx, updated, endedTurnID)
+	if changed {
+		m.notifyFinished(ctx, AttemptFinishedEvent{
+			IterationID:   updated.IterationID,
+			TaskID:        updated.TaskID,
+			AttemptNo:     updated.AttemptNo,
+			TopicID:       updated.TopicID,
+			AgentID:       updated.AgentID,
+			State:         updated.State,
+			OutcomeReason: updated.OutcomeReason,
+			ErrorMessage:  errMsg,
+		})
+	}
+	return nil
 }
 
 func (m *Manager) handleControlChangedLocked(ctx context.Context, change topicsclient.ControlChange) error {
@@ -987,11 +924,7 @@ func (m *Manager) handleControlChangedLocked(ctx context.Context, change topicsc
 			outcomeReason = "terminated:" + change.Reason
 		}
 	case gatewayplugin.TopicControlStatusActive:
-		if sess.ReminderCount > 0 {
-			nextState = store.SessionStateReminding
-		} else {
-			nextState = store.SessionStateRunning
-		}
+		nextState = store.SessionStateRunning
 	default:
 		return nil
 	}
@@ -1222,7 +1155,6 @@ func (m *Manager) reconcileOneLocked(ctx context.Context, sess store.AttemptSess
 		return nil
 	}
 
-	beforeReminders := sess.ReminderCount
 	if err := m.handleTurnEndedLocked(ctx, sess.TopicID, *turn); err != nil {
 		return err
 	}
@@ -1232,7 +1164,7 @@ func (m *Manager) reconcileOneLocked(ctx context.Context, sess store.AttemptSess
 	}
 	if after.State.IsTerminal() {
 		report.Finished++
-	} else if after.ReminderCount > beforeReminders {
+	} else if after.LastTurnID != sess.LastTurnID {
 		report.Reminded++
 	} else {
 		report.StillRunning++

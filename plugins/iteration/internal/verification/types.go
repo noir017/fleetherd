@@ -17,8 +17,6 @@ const (
 
 	// DefaultVerificationPurpose is the startup scope grant purpose used for clean reviewer sessions.
 	DefaultVerificationPurpose = "review"
-	// DefaultMaxReminders caps follow-up nudges if a reviewer turn ends without calling submit_verification.
-	DefaultMaxReminders = 2
 	// DefaultMaxPromptRunes caps the assembled verification brief length (in UTF-8 runes).
 	DefaultMaxPromptRunes = 16_000
 	// MinPromptRunes prevents tiny prompt limits from stripping the verdict submission contract.
@@ -106,7 +104,6 @@ type StartVerificationRequest struct {
 	Platform       string   `json:"platform,omitempty"`
 	Channel        string   `json:"channel,omitempty"`
 	OperationID    string   `json:"operationId,omitempty"`
-	MaxReminders   *int     `json:"maxReminders,omitempty"`
 	MaxPromptRunes int      `json:"maxPromptRunes,omitempty"`
 	Actor          string   `json:"actor,omitempty"`
 	// RecheckNote is for a result that was accepted before and is looked at again: why, and what is new. What was handed

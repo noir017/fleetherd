@@ -560,7 +560,7 @@ func reasonInWords(e Escalation) string {
 		ClassSilent:         "keeps falling silent",
 		ClassAgentError:     "keeps ending in an error, with every agent that may do it",
 		ClassSessionBroken:  "cannot go on in a session, not in a new one either",
-		ClassNoResult:       "ended without anything being handed in, reminders included",
+		ClassNoResult:       "ended without anything being handed in",
 		ClassTaskFailed:     "was reported as not possible by the agent itself",
 		ClassEnvironment:    "cannot go on until something on the machine is put right; no agent can do that",
 		ClassPermission:     "needs something that was not allowed",

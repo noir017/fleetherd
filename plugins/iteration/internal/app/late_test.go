@@ -77,13 +77,13 @@ func TestLateNewsIsNotTakenForWhatGoesOnNow(t *testing.T) {
 			defer l.end()
 			top := l.until(who)
 			var ended []gatewayplugin.PluginEvent
-			for n := range 2 { // it forgets to hand anything in, twice
-				l.g.end(top, gatewayplugin.TopicTurnStatusDone, "", "")
+			for n := range 2 { // the gateway is restarted under it, twice
+				l.g.end(top, gatewayplugin.TopicTurnStatusFailed, "restart", "")
 				ended = append(ended, l.g.events[len(l.g.events)-1])
 				l.deliver()
 				l.sweep()
 				if top.said != n+2 || !top.sum.Busy {
-					l.fail("it was told %d things and busy is %v, want reminder %d", top.said, top.sum.Busy, n+1)
+					l.fail("it was told %d things and busy is %v, want it told again, %d", top.said, top.sum.Busy, n+1)
 				}
 			}
 			turn := top.turn.TurnID
@@ -136,11 +136,11 @@ func TestLateNewsOfTheAttemptBeforeIsNotOfTheRework(t *testing.T) {
 
 var errGoingDown = gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInvalidParams, "the gateway is restarting; send it again in a minute", nil)
 
-// A session is closed while its agent is at it, or while a reminder is on its way to it, or the gateway goes down then. That is no failure of the agent:
+// A session is closed while its agent is at it, or while something is on its way to it, or the gateway goes down then. That is no failure of the agent:
 // it is told its job again, with the tools that the closing took away.
 func TestASessionClosedUnderItsAgentIsToldAgain(t *testing.T) {
 	for _, who := range []string{"w", "r", "b"} {
-		for _, when := range []string{"at work", "as it is reminded", "as the gateway goes down"} {
+		for _, when := range []string{"at work", "as it is told again", "as the gateway goes down"} {
 			t.Run(who+" "+when, func(t *testing.T) {
 				l := startLife(t, 1, domain.VerifyAll, 1, true, "T1: a")
 				defer l.end()
@@ -149,12 +149,12 @@ func TestASessionClosedUnderItsAgentIsToldAgain(t *testing.T) {
 				if when == "at work" {
 					_, _ = l.g.CloseTopic(l.ctx, gatewayplugin.CloseTopicParams{TopicID: top.sum.TopicID})
 				} else {
-					l.g.end(top, gatewayplugin.TopicTurnStatusDone, "", "")
+					l.g.end(top, gatewayplugin.TopicTurnStatusFailed, "restart", "")
 					once := true
 					l.g.fault = func(call string, after bool) error {
 						if call == "send" && once {
 							once = false
-							if when == "as it is reminded" {
+							if when == "as it is told again" {
 								top.sum.Tools = nil
 								return denied("topic_closed")
 							}
@@ -181,40 +181,41 @@ func TestASessionClosedUnderItsAgentIsToldAgain(t *testing.T) {
 	}
 }
 
-// The plugin is killed right after a reminder has gone out, and the turn it began is over, with nothing handed in, by the
-// time the plugin is back. That reminder counts, and the next one follows; it does not wait for an answer to it for ever.
-func TestAReminderSentAsThePluginDiedIsCounted(t *testing.T) {
-	for _, who := range []string{"w", "r", "b"} {
-		t.Run(who, func(t *testing.T) {
-			l := startLife(t, 1, domain.VerifyAll, 1, true, "T1: a")
-			defer l.end()
-			top := l.until(who)
-			l.g.end(top, gatewayplugin.TopicTurnStatusDone, "", "")
-			l.g.fault = func(call string, after bool) error {
-				if call == "send" && after {
+// An agent's turn ends with nothing handed in. It is not asked for it: a worker's try has failed and is done over, a
+// reviewer has not managed. If the plugin was restarted under that turn it does not count, and the agent is told again.
+func TestATurnThatEndsWithNothingHandedInIsAFailedTry(t *testing.T) {
+	for _, who := range []string{"w", "r"} {
+		for _, restarted := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, restarted %v", who, restarted), func(t *testing.T) {
+				l := startLife(t, 1, domain.VerifyAll, 1, true, "T1: a")
+				defer l.end()
+				top := l.until(who)
+				if restarted {
 					l.kill()
-					return context.Canceled
+					l.now = l.now.Add(time.Second)
 				}
-				return nil
-			}
-			l.deliver()
-			l.g.fault = func(string, bool) error { return nil }
-			if top.said != 2 || l.ctx.Err() == nil {
-				l.fail("told %d things, plugin gone: %v", top.said, l.ctx.Err())
-			}
-			l.now = l.now.Add(time.Second)
-			l.g.end(top, gatewayplugin.TopicTurnStatusDone, "", "")
-			l.reboot()
-			for range 3 {
-				l.now = l.now.Add(15 * time.Second)
-				l.deliver()
-				l.sweep()
-			}
-			if top.said != 3 || !top.sum.Busy {
-				l.fail("told %d things and busy is %v, want the second reminder", top.said, top.sum.Busy)
-			}
-			l.wantDone()
-		})
+				l.g.end(top, gatewayplugin.TopicTurnStatusDone, "", "")
+				if restarted {
+					l.reboot()
+				}
+				l.quietly(30 * time.Second)
+				runs := l.running()
+				if len(runs) != 1 {
+					l.fail("%d at work", len(runs))
+				}
+				attempt, reviews := l.tasks()[0].CurrentAttempt, 0
+				if all, err := l.store().ListVerificationRuns(context.Background(), "it", "T1"); err == nil {
+					reviews = len(all)
+				}
+				switch {
+				case restarted && (runs[0] != top || top.said != 2 || attempt != 1 || reviews > 1):
+					l.fail("told %d things, attempt #%d, %d reviews; want it told again", top.said, attempt, reviews)
+				case !restarted && who == "w" && attempt != 2, !restarted && who == "r" && (attempt != 1 || reviews != 2):
+					l.fail("attempt #%d, %d reviews; want another try", attempt, reviews)
+				}
+				l.wantDone()
+			})
+		}
 	}
 }
 

@@ -386,7 +386,6 @@ func (m *Manager) Wake(ctx context.Context, req WakeRequest) (WakeResult, error)
 				Platform:       cfg.Platform,
 				Channel:        cfg.Channel,
 				OperationID:    item.claim.OperationID,
-				MaxReminders:   cfg.MaxReminders,
 				MaxPromptRunes: cfg.MaxPromptRunes,
 				Actor:          actor,
 			}

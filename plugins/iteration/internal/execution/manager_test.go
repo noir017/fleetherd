@@ -465,65 +465,53 @@ func TestSubmitResultIdempotentAndIdentityVerified(t *testing.T) {
 	}
 }
 
-func TestMissingReceiptReminderCapAndExhaustion(t *testing.T) {
+// A turn that ends with nothing handed in is a failed try, and the agent is not asked for it. One the plugin was restarted
+// under is not: the agent may have had nobody to hand it to, and hears its brief again.
+func TestATurnThatEndsWithNothingHandedInFailsTheAttempt(t *testing.T) {
 	ctx := context.Background()
-	st, _, topics, mgr, finished := openTestEnv(t)
-	seedIterationAndTasks(t, st, "iter-3", domain.Task{ID: "t-1", Title: "Forgetful Worker"})
-
-	maxRem := 2
-	started, err := mgr.StartAttempt(ctx, execution.StartAttemptRequest{
-		IterationID: "iter-3", TaskID: "t-1", AgentID: "worker-a",
-		GrantID: "g-1", ScopeID: "iter-3", Purpose: "work",
-		MaxReminders: &maxRem, OperationID: "op-rem-1",
-	})
-	if err != nil {
-		t.Fatalf("start: %v", err)
-	}
-
-	emitDone := func(turnID string) {
-		data, _ := json.Marshal(gatewayplugin.TopicTurnRecord{
-			TurnID: turnID, TopicID: started.Session.TopicID, AgentID: "worker-a", Status: gatewayplugin.TopicTurnStatusDone, Reply: "done in text",
+	for _, restarted := range []bool{false, true} {
+		t.Run(fmt.Sprintf("restarted %v", restarted), func(t *testing.T) {
+			st, _, topics, mgr, finished := openTestEnv(t)
+			seedIterationAndTasks(t, st, "iter-3", domain.Task{ID: "t-1", Title: "Forgetful Worker"})
+			started, err := mgr.StartAttempt(ctx, execution.StartAttemptRequest{
+				IterationID: "iter-3", TaskID: "t-1", AgentID: "worker-a", GrantID: "g-1", ScopeID: "iter-3", Purpose: "work", OperationID: "op-rem-1",
+			})
+			if err != nil {
+				t.Fatalf("start: %v", err)
+			}
+			emitDone := func(turnID string, startedAt int64) {
+				data, _ := json.Marshal(gatewayplugin.TopicTurnRecord{
+					TurnID: turnID, TopicID: started.Session.TopicID, AgentID: "worker-a", Status: gatewayplugin.TopicTurnStatusDone, Reply: "done in text", StartedAt: startedAt,
+				})
+				topics.ended(data)
+				if err := mgr.HandleTopicEvent(ctx, gatewayplugin.PluginEvent{
+					Source: gatewayplugin.EventSourceGatewayTopics, Object: started.Session.TopicID,
+					Type: gatewayplugin.EventTopicTurnEnded, Data: data,
+				}); err != nil {
+					t.Fatalf("handle turn ended %s: %v", turnID, err)
+				}
+			}
+			sent := 0
+			if restarted {
+				emitDone("turn-1", st.NowMs()-1000)
+				if sess, _ := mgr.GetAttemptSession(ctx, "iter-3", "t-1", 1); len(topics.sendCalls) != 1 || !strings.Contains(topics.sendCalls[0].Text, "Forgetful Worker") || sess.State.IsTerminal() {
+					t.Fatalf("want its brief sent again, got %+v, session %s", topics.sendCalls, sess.State)
+				}
+				sent = 1
+			}
+			emitDone("turn-2", st.NowMs()+1000)
+			emitDone("turn-2", st.NowMs()+1000)
+			if len(topics.sendCalls) != sent {
+				t.Fatalf("it was asked for: %+v", topics.sendCalls)
+			}
+			sess, err := mgr.GetAttemptSession(ctx, "iter-3", "t-1", 1)
+			if err != nil || sess.State != store.SessionStateFailed || sess.OutcomeReason != "missing_receipt_exhausted" {
+				t.Fatalf("expected failed/missing_receipt_exhausted, got %s/%s, %v", sess.State, sess.OutcomeReason, err)
+			}
+			if len(*finished) != 1 || (*finished)[0].OutcomeReason != "missing_receipt_exhausted" {
+				t.Fatalf("expected 1 finish event, got %+v", *finished)
+			}
 		})
-		topics.ended(data)
-		if err := mgr.HandleTopicEvent(ctx, gatewayplugin.PluginEvent{
-			Source: gatewayplugin.EventSourceGatewayTopics, Object: started.Session.TopicID,
-			Type: gatewayplugin.EventTopicTurnEnded, Data: data,
-		}); err != nil {
-			t.Fatalf("handle turn ended %s: %v", turnID, err)
-		}
-	}
-
-	// Turn 1 ends without receipt -> reminder 1 sent.
-	emitDone("turn-1")
-	// Duplicate event for turn-1 must NOT send another reminder.
-	emitDone("turn-1")
-	if len(topics.sendCalls) != 1 {
-		t.Fatalf("expected 1 reminder after turn-1 (deduped), got %d", len(topics.sendCalls))
-	}
-	if topics.sendCalls[0].GrantID != "g-1" {
-		t.Fatalf("expected reminder to carry grantId, got %+v", topics.sendCalls[0])
-	}
-
-	// Turn 2 ends without receipt -> reminder 2 sent.
-	emitDone("turn-2")
-	if len(topics.sendCalls) != 2 {
-		t.Fatalf("expected 2 reminders after turn-2, got %d", len(topics.sendCalls))
-	}
-
-	// Turn 3 ends without receipt -> cap reached, attempt marked failed without sending a 3rd reminder.
-	emitDone("turn-3")
-	if len(topics.sendCalls) != 2 {
-		t.Fatalf("must stop sending reminders at cap, got %d", len(topics.sendCalls))
-	}
-	sess, err := mgr.GetAttemptSession(ctx, "iter-3", "t-1", 1)
-	if err != nil {
-		t.Fatalf("get session: %v", err)
-	}
-	if sess.State != store.SessionStateFailed || sess.OutcomeReason != "missing_receipt_exhausted" {
-		t.Fatalf("expected failed/missing_receipt_exhausted, got %s/%s", sess.State, sess.OutcomeReason)
-	}
-	if len(*finished) != 1 || (*finished)[0].OutcomeReason != "missing_receipt_exhausted" {
-		t.Fatalf("expected 1 finish event, got %+v", *finished)
 	}
 }
 
@@ -640,7 +628,7 @@ func TestRestartReconcileDoesNotReopenOrDuplicateDispatch(t *testing.T) {
 	if _, _, err := st.CreateAttemptSession(ctx, store.AttemptSession{
 		IterationID: "iter-5", TaskID: "t-crash-open", AttemptNo: attCrash.AttemptNo,
 		TopicKey: crashKey, AgentID: "worker-a", OpenOperationID: "iter-open:iter-5:t-crash-open:a1",
-		State: store.SessionStateOpening, MaxReminders: 2,
+		State: store.SessionStateOpening,
 	}); err != nil {
 		t.Fatalf("create opening session: %v", err)
 	}
@@ -657,7 +645,7 @@ func TestRestartReconcileDoesNotReopenOrDuplicateDispatch(t *testing.T) {
 		t.Fatalf("start t-missed-done: %v", err)
 	}
 	topics.setLiveState(sMissed.Session.TopicID, gatewayplugin.TopicControlStatusActive, &gatewayplugin.TopicTurnRecord{
-		TurnID: "turn-missed", TopicID: sMissed.Session.TopicID, AgentID: "worker-a", Status: gatewayplugin.TopicTurnStatusDone,
+		TurnID: "turn-missed", TopicID: sMissed.Session.TopicID, AgentID: "worker-a", Status: gatewayplugin.TopicTurnStatusDone, StartedAt: st.NowMs() - 1000,
 	})
 
 	openCallsBefore := len(topics.openCalls)
@@ -685,16 +673,13 @@ func TestRestartReconcileDoesNotReopenOrDuplicateDispatch(t *testing.T) {
 	if stillRun.TopicID != sRun.Session.TopicID || stillRun.State != store.SessionStateRunning {
 		t.Fatalf("expected t-running intact, got %+v", stillRun)
 	}
-	// Missed-done session got exactly 1 reminder; running Reconcile again must NOT send a 2nd reminder.
+	// The missed-done session got its brief again, once.
 	if len(topics.sendCalls) != 1 {
-		t.Fatalf("expected 1 reminder sent for missed-done, got %d", len(topics.sendCalls))
+		t.Fatalf("expected its brief sent once for missed-done, got %d", len(topics.sendCalls))
 	}
-	topics.setLiveState(sMissed.Session.TopicID, gatewayplugin.TopicControlStatusActive, &gatewayplugin.TopicTurnRecord{
-		TurnID: "turn-missed", TopicID: sMissed.Session.TopicID, AgentID: "worker-a", Status: gatewayplugin.TopicTurnStatusDone,
-	})
 	_, _ = mgrAfterRestart.Reconcile(ctx)
 	if len(topics.sendCalls) != 1 {
-		t.Fatalf("second reconcile on same ended turn must not duplicate reminder, got %d", len(topics.sendCalls))
+		t.Fatalf("the second reconcile sent it once more, got %d", len(topics.sendCalls))
 	}
 }
 

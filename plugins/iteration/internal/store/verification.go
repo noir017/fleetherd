@@ -107,9 +107,6 @@ type VerificationRun struct {
 	OpenOperationID      string                  `json:"openOperationId,omitempty"`
 	AgentSessionID       string                  `json:"agentSessionId,omitempty"`
 	LastTurnID           string                  `json:"lastTurnId,omitempty"`
-	ReminderCount        int                     `json:"reminderCount"`
-	MaxReminders         int                     `json:"maxReminders"`
-	LastRemindedTurnID   string                  `json:"lastRemindedTurnId,omitempty"`
 	PromptTruncated      bool                    `json:"promptTruncated,omitempty"`
 	PromptRunes          int                     `json:"promptRunes,omitempty"`
 	ArtifactSnapshotJSON string                  `json:"artifactSnapshotJson"`
@@ -477,7 +474,7 @@ func (s *Store) CreateVerificationRun(
 				outcome, control_status, outcome_reason,
 				topic_key, topic_id, agent_id, model, thinking,
 				host, cwd, grant_id, scope_id, purpose, parent_topic_id, open_operation_id,
-				agent_session_id, last_turn_id, reminder_count, max_reminders, last_reminded_turn_id,
+				agent_session_id, last_turn_id,
 				prompt_truncated, prompt_runes,
 				artifact_snapshot_json, artifact_manifest_hash,
 				verdict_id, verdict_summary, evidence_json, findings_json,
@@ -490,7 +487,7 @@ func (s *Store) CreateVerificationRun(
 				?, ?, ?,
 				?, ?, ?, ?, ?,
 				?, ?, ?, ?, ?, ?, ?,
-				?, ?, ?, ?, ?,
+				?, ?,
 				?, ?,
 				?, ?,
 				?, ?, ?, ?,
@@ -504,7 +501,7 @@ func (s *Store) CreateVerificationRun(
 			string(run.Outcome), run.ControlStatus, run.OutcomeReason,
 			run.TopicKey, run.TopicID, run.AgentID, run.Model, run.Thinking,
 			run.Host, run.Cwd, run.GrantID, run.ScopeID, run.Purpose, run.ParentTopicID, run.OpenOperationID,
-			run.AgentSessionID, run.LastTurnID, run.ReminderCount, run.MaxReminders, run.LastRemindedTurnID,
+			run.AgentSessionID, run.LastTurnID,
 			boolToInt(run.PromptTruncated), run.PromptRunes,
 			run.ArtifactSnapshotJSON, run.ArtifactManifestHash,
 			run.VerdictID, run.VerdictSummary, run.EvidenceJSON, run.FindingsJSON,
@@ -707,60 +704,6 @@ func (s *Store) RecordVerificationVerdict(
 	return out, dedup, err
 }
 
-// RecordVerificationReminder increments reminder_count once per ended turnId.
-func (s *Store) RecordVerificationReminder(
-	ctx context.Context,
-	iterationID, taskID string,
-	verificationNo int,
-	endedTurnID, newTurnID, actor string,
-) (VerificationRun, bool, error) {
-	now := s.NowMs()
-	var out VerificationRun
-	var incremented bool
-	err := s.WithTx(ctx, func(tx *sql.Tx) error {
-		cur, err := getVerificationRunTx(ctx, tx, iterationID, taskID, verificationNo)
-		if err != nil {
-			return err
-		}
-		if endedTurnID != "" && cur.LastRemindedTurnID == endedTurnID {
-			out = cur
-			return nil
-		}
-		if _, err := tx.ExecContext(ctx, `
-			UPDATE verification_runs
-			SET reminder_count = reminder_count + 1,
-			    last_reminded_turn_id = ?,
-			    last_turn_id = CASE WHEN ? <> '' THEN ? ELSE last_turn_id END,
-			    updated_at = ?
-			WHERE iteration_id = ? AND task_id = ? AND verification_no = ?
-		`, endedTurnID, newTurnID, newTurnID, now, iterationID, taskID, verificationNo); err != nil {
-			return fmt.Errorf("record verification reminder: %w", err)
-		}
-		incremented = true
-		out, err = getVerificationRunTx(ctx, tx, iterationID, taskID, verificationNo)
-		if err != nil {
-			return err
-		}
-		payload, _ := json.Marshal(map[string]any{
-			"verificationNo": verificationNo,
-			"reminderCount":  out.ReminderCount,
-			"endedTurnId":    endedTurnID,
-		})
-		_, err = s.AppendEventTx(ctx, tx, domain.Event{
-			EventID:     fmt.Sprintf("evt-verify-remind:%s:%s:v%d:r%d", iterationID, taskID, verificationNo, out.ReminderCount),
-			IterationID: iterationID,
-			TaskID:      taskID,
-			AttemptNo:   out.AttemptNo,
-			Kind:        "verification.reminder.sent",
-			Actor:       actor,
-			PayloadJSON: string(payload),
-			CreatedAt:   now,
-		})
-		return err
-	})
-	return out, incremented, err
-}
-
 // UpdateVerificationControl applies topic.control.changed transitions.
 func (s *Store) UpdateVerificationControl(
 	ctx context.Context,
@@ -947,7 +890,7 @@ const verificationRunSelectCols = `
 	outcome, control_status, outcome_reason,
 	topic_key, topic_id, agent_id, model, thinking,
 	host, cwd, grant_id, scope_id, purpose, parent_topic_id, open_operation_id,
-	agent_session_id, last_turn_id, reminder_count, max_reminders, last_reminded_turn_id,
+	agent_session_id, last_turn_id,
 	prompt_truncated, prompt_runes,
 	artifact_snapshot_json, artifact_manifest_hash,
 	verdict_id, verdict_summary, evidence_json, findings_json,
@@ -1058,7 +1001,7 @@ func scanVerificationRun(sc rowScanner) (VerificationRun, error) {
 		&outcome, &r.ControlStatus, &r.OutcomeReason,
 		&r.TopicKey, &r.TopicID, &r.AgentID, &r.Model, &r.Thinking,
 		&r.Host, &r.Cwd, &r.GrantID, &r.ScopeID, &r.Purpose, &r.ParentTopicID, &r.OpenOperationID,
-		&r.AgentSessionID, &r.LastTurnID, &r.ReminderCount, &r.MaxReminders, &r.LastRemindedTurnID,
+		&r.AgentSessionID, &r.LastTurnID,
 		&promptTrunc, &r.PromptRunes,
 		&r.ArtifactSnapshotJSON, &r.ArtifactManifestHash,
 		&r.VerdictID, &r.VerdictSummary, &r.EvidenceJSON, &r.FindingsJSON,
