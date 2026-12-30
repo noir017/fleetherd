@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [4.5.0] - 2026-12-30
+
 ### Added
 
 - **Gateway plugins can read a turn's whole reply, also after the gateway restarts.** `topics.turn` takes `includeFullReply: true` and returns the reply as the conversation library keeps it (up to 200,000 characters) with a `fullReplyStatus` of `complete`, `empty`, `truncated` or `unavailable`, and takes `turnSeq` or a `history-<seq>` turn id to name a turn from before a restart. Until now a plugin saw only the first 4,000 characters of the last text segment, held in memory, so it could not take a result an agent wrote in its reply. Without the new parameter the answer is as before.
