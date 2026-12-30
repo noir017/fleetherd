@@ -72,6 +72,56 @@ describe('a job on one line while others go in', () => {
     await r.c.check(two, r.main!, undefined, never, 2);
     expect(fs.readdirSync(theirs)).toEqual(['mine.txt']);
   });
+
+  it('does not wipe another line’s evidence directory when two checks overlap', async () => {
+    let delayed = false;
+    let enteredClear!: () => void;
+    let secondReady!: () => void;
+    let secondDone!: () => void;
+    const clearing = new Promise<void>((resolve) => {
+      enteredClear = resolve;
+    });
+    const readyForRace = new Promise<void>((resolve) => {
+      secondReady = resolve;
+    });
+    const doneSecond = new Promise<void>((resolve) => {
+      secondDone = resolve;
+    });
+    const r = rig({
+      ws: (ws) => ({
+        ...ws,
+        run: async (argv, opts) => {
+          // Hold job 1's clearEvidence removal open until job 2 reaches clearEvidence (and finishes if unserialized).
+          if (!delayed && argv.includes('sh') && argv.some((a) => a.endsWith('/evidence'))) {
+            delayed = true;
+            enteredClear();
+            await readyForRace;
+            await Promise.race([doneSecond, new Promise((resolve) => setTimeout(resolve, 150))]);
+          }
+          const res = await ws.run(argv, opts);
+          if (delayed && argv.includes('rev-parse') && argv.includes('HEAD') && argv.some((a) => a.endsWith('/check-2'))) {
+            secondReady();
+          }
+          return res;
+        },
+      }),
+    });
+    const [one, two] = [await begun(r, 1, 1), await begun(r, 2, 2)];
+    one.commit = commit(r.c.dir('work'), { 'src/one.ts': '1\n' }, 'job 1');
+    two.commit = commit(r.c.dir('work', 2), { 'src/two.ts': '2\n' }, 'job 2');
+    // Job 1 enters check alone first (kept = []), then job 2 enters check while job 1 is clearing evidence/.
+    r.jobs = [{ n: 1, check: 1 }];
+    const first = r.c.check(one, r.main!, undefined, never, 1);
+    await clearing;
+    r.jobs = [{ n: 1, check: 1 }, { n: 2, check: 1 }];
+    const second = r.c.check(two, r.main!, undefined, never, 2).then(() => {
+      fs.writeFileSync(path.join(r.c.evidenceDir(2, 1), 'seen.txt'), 'it works\n');
+      secondDone();
+    });
+    await Promise.all([first, second]);
+    expect(fs.readdirSync(path.join(r.home, 'evidence')).sort()).toEqual(['1-1', '2-1']);
+    expect(fs.existsSync(path.join(r.c.evidenceDir(2, 1), 'seen.txt'))).toBe(true);
+  });
 });
 
 describe('whether what waits still goes onto the project', () => {
