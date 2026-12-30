@@ -7,7 +7,7 @@ import type { PendingDecisionItem } from './d2c-state.js';
 import { translate } from './i18n.js';
 import { formatResumeTime } from './lifecycle.js';
 import { matchesTaskFilter, normalizePriority } from './board-state.js';
-import { rowState, sectionOf, stageFacts, titleTarget } from './task-facts.js';
+import { needsLines, rowState, sectionOf, stageFacts, titleTarget } from './task-facts.js';
 import { todoWhy } from './todo.js';
 
 const zh = (k: string, v?: Record<string, string | number>) => translate('zh-CN', k, v);
@@ -55,6 +55,23 @@ test('a run whose result never came is not delivered, checked or merged, whateve
   assert.ok(!facts.some((f) => f.includes('验收') || f.includes('合并')));
   assert.equal(rowState(s01, zh).text, '交付受阻');
   assert.deepEqual(titleTarget(s01), { topicId: 'c40885d3' });
+});
+
+test('a row that needs the person leads with the specific reason, not the generic one, and says it once', () => {
+  const stuck = card({ ...s01, lastRun: { ...s01.lastRun!, attemptNo: 4 }, waitingSummary: 'waiting_human_failed' });
+  const lines = needsLines(stuck, zh);
+  assert.equal(lines.headline, '插件没有收到交付 · 催过交付，仍然没有收到');
+  assert.deepEqual(lines.facts.map((f) => f.text), ['第 4 次执行', '工作区停在 7c6c01c6 · 改动 4 个文件']);
+  assert.ok(!lines.facts.some((f) => f.text.includes('没有收到')));
+  assert.equal(lines.note, '试了几次都没做成，重开或者跳过。');
+  // Only a generic reason known: no headline, the known facts only.
+  const vague = needsLines(card({ status: 'blocked', column: 'waiting_human', waitingSummary: 'waiting_human_failed' }), zh);
+  assert.equal(vague.headline, '');
+  assert.equal(vague.note, '试了几次都没做成，重开或者跳过。');
+  // A reason that does say why stays first.
+  const noManager = needsLines(card({ status: 'blocked', column: 'waiting_human', waitingSummary: 'waiting_human_no_manager' }), zh);
+  assert.match(noManager.headline, /返工次数用完了/);
+  assert.equal(noManager.note, '');
 });
 
 test('a reason the plugin does not know is not turned into a stage', () => {

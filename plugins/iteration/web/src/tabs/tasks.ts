@@ -5,11 +5,10 @@ import type { PendingDecisionItem } from '../core/d2c-state.js';
 import { withLocale } from '../core/i18n.js';
 import { renderKeyed } from '../core/keyed.js';
 import { registerTab } from '../core/registry.js';
-import { agentOf, rowState, sectionOf, stageFacts, titleTarget, type Section } from '../core/task-facts.js';
+import { agentOf, needsLines, rowState, sectionOf, titleTarget, type Section } from '../core/task-facts.js';
 import { errorText, renderTodo, todoActions } from '../core/todo.js';
 import type { TabContext, TabHandle } from '../core/types.js';
 import { iconNode } from '../core/view.js';
-import { waitReasonText } from '../core/wait-reason.js';
 
 const SECTIONS: readonly Section[] = ['needs', 'doing', 'queue', 'done'];
 const TASK_TODO_KINDS = new Set(['permission', 'held_session', 'plan_review']);
@@ -220,8 +219,9 @@ registerTab({
       const target = titleTarget(card);
       const verifyTopic = card.verifyTopicId;
       const stateText = [agent, state.text].filter(Boolean).join(' · ');
-      const facts = section === 'needs' ? stageFacts(card, t) : [];
-      const reason = section === 'needs' && card.waitingSummary ? waitReasonText(card.waitingSummary, t) : '';
+      const lines = section === 'needs' ? needsLines(card, t) : null;
+      const facts = lines?.facts ?? [];
+      const reason = lines?.headline ?? '';
       return ui.html`<div class=${`iter-task${section === 'needs' ? ' is-needs' : ''}`} data-task=${card.id}>
         <div class="iter-task-line">
           ${batch && card.canAccept

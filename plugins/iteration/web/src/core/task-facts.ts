@@ -1,4 +1,5 @@
 import type { BoardTaskCard, RunBrief } from './board-state.js';
+import { waitReasonText } from './wait-reason.js';
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
 
@@ -94,6 +95,34 @@ export function stageFacts(card: BoardTaskCard, t: T): Fact[] {
   const m = mergeFact(card, t);
   if (m) out.push(m);
   return out;
+}
+
+/** Reasons that say only that the person is needed, not why: kept out of the first line. */
+const GENERIC_WAITS = new Set(['waiting_human_failed', 'waiting_human']);
+
+/**
+ * What a row that needs the person says: the most specific known reason first, the other facts after it
+ * without repeating it, and the plugin's generic reason only as a note for the open row.
+ */
+export function needsLines(card: BoardTaskCard, t: T): { readonly headline: string; readonly facts: Fact[]; readonly note: string } {
+  const run = card.lastRun;
+  const work = workFacts(card, t);
+  const verify = verifyFact(card, t);
+  const merge = mergeFact(card, t);
+  const waitText = card.waitingSummary ? waitReasonText(card.waitingSummary, t) : '';
+  const generic = !card.waitingSummary || GENERIC_WAITS.has(card.waitingSummary.trim().split(/[:\s]/)[0] ?? '');
+  const rest = (...xs: (Fact | null)[]) => xs.filter((x): x is Fact => x !== null);
+  if (run && runOver(run) && !run.delivered) {
+    const code = run.outcomeReason ?? '';
+    return {
+      headline: [t('it.fact.noResult'), ...(KNOWN_REASONS.has(code) ? [t(`it.reason.${code}`)] : [])].join(' · '),
+      facts: [{ key: 'run', text: t('it.fact.attempt', { n: run.attemptNo }) }, ...work, ...rest(verify, merge)],
+      note: waitText,
+    };
+  }
+  if (merge && merge.tone !== 'ok') return { headline: merge.text, facts: [...runFacts(run, t), ...work, ...rest(verify)], note: waitText };
+  if (verify?.tone === 'err') return { headline: verify.text, facts: [...runFacts(run, t), ...work], note: waitText };
+  return { headline: generic ? '' : waitText, facts: stageFacts(card, t), note: generic ? waitText : '' };
 }
 
 /** The few words at the end of a row. */

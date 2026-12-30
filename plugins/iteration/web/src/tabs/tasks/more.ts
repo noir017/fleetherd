@@ -1,6 +1,7 @@
 import type { UiTemplate } from 'fleetherd-webview-sdk';
 import { normalizePriority, type BoardTaskCard, type TaskDetailResponse } from '../../core/board-state.js';
 import { formatBytes, shortHash } from '../../core/safe-render.js';
+import { needsLines } from '../../core/task-facts.js';
 import { errorText } from '../../core/todo.js';
 import type { TabContext } from '../../core/types.js';
 import { dedupeWaitReasons } from '../../core/wait-reason.js';
@@ -70,6 +71,7 @@ export function renderMore(ctx: TabContext, card: BoardTaskCard, ops: MoreOps): 
   const topicOf = (id?: string) =>
     id ? ui.html`<button type="button" class="fh-btn fh-btn--ghost iter-small" @click=${() => ctx.sdk.openTopic(id)}>${t('itm.conversation')}</button>` : ui.nothing;
   const downstream = d.affectedDownstream ?? [];
+  const note = needsLines(card, t).note;
   return ui.html`<div class="iter-more">
     ${!run?.topicId && (run || card.currentAttempt > 0)
       ? ui.html`<div class="iter-warn">${t('itm.noTopic')}
@@ -82,6 +84,7 @@ export function renderMore(ctx: TabContext, card: BoardTaskCard, ops: MoreOps): 
           ${card.dependsOn?.length ? t('itm.waitsFor', { ids: card.dependsOn.join(', ') }) : ''}
           ${downstream.length ? t('itm.blocks', { ids: downstream.join(', ') }) : ''}</div>`
       : ui.nothing}
+    ${note ? ui.html`<div><div class="iter-label">${t('itm.waitNote')}</div><div class="iter-dim">${note}</div></div>` : ui.nothing}
     ${run?.failure ? ui.html`<div><div class="iter-label">${t('itm.rawError')}</div><pre class="iter-pre">${run.failure}</pre></div>` : ui.nothing}
     ${d.attempts.length
       ? ui.html`<div><div class="iter-label">${t('itm.runs')}</div>
