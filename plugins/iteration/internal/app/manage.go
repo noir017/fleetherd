@@ -41,8 +41,8 @@ func decoded[T any](raw json.RawMessage) (T, error) {
 	return in, nil
 }
 
-// read is an operation that takes its input as decoded and answers on the caller's behalf.
-func read[T any, R any](fn func(*engine.Engine, context.Context, engine.Actor, T) (R, error)) manageFunc {
+// typed is an operation that takes its input decoded as T.
+func typed[T any, R any](fn func(*engine.Engine, context.Context, engine.Actor, T) (R, error)) manageFunc {
 	return func(_ *App, ctx context.Context, eng *engine.Engine, c call, raw json.RawMessage) (any, error) {
 		in, err := decoded[T](raw)
 		if err != nil {
@@ -77,7 +77,7 @@ func decide(fn func(*engine.Engine, context.Context, engine.Actor, engine.Decide
 // operations is the one table of management operations; every entrance looks its operation up here, and the
 // engine's authorize says who may.
 var operations = map[string]manageFunc{
-	"view": read((*engine.Engine).View),
+	"view": typed((*engine.Engine).View),
 	"tasks.add": func(_ *App, ctx context.Context, eng *engine.Engine, c call, raw json.RawMessage) (any, error) {
 		in, err := decoded[addInput](raw)
 		if err != nil {
@@ -92,19 +92,19 @@ var operations = map[string]manageFunc{
 		}
 		return eng.AddTasks(ctx, c.actor, engine.AddInput{Iteration: in.Iteration, Tasks: tasks, Text: in.Text, RequestID: in.RequestID})
 	},
-	"verify":       read((*engine.Engine).Verify),
+	"verify":       typed((*engine.Engine).Verify),
 	"inspect":      decide((*engine.Engine).Inspect),
 	"accept":       decide((*engine.Engine).Accept),
 	"reject":       decide((*engine.Engine).Reject),
 	"retry":        decide((*engine.Engine).Retry),
 	"approve":      decide((*engine.Engine).Approve),
 	"verification": decide((*engine.Engine).SetVerification),
-	"pause":        read((*engine.Engine).Pause),
-	"resume":       read((*engine.Engine).Resume),
-	"terminate":    read((*engine.Engine).Terminate),
+	"pause":        typed((*engine.Engine).Pause),
+	"resume":       typed((*engine.Engine).Resume),
+	"terminate":    typed((*engine.Engine).Terminate),
 	"create":       (*App).create,
 	"settings":     (*App).settings,
-	"settings.get": read((*engine.Engine).Settings),
+	"settings.get": typed((*engine.Engine).Settings),
 	"landing.retry": func(_ *App, ctx context.Context, eng *engine.Engine, c call, raw json.RawMessage) (any, error) {
 		in, err := decoded[engine.DecideInput](raw)
 		if err != nil {
@@ -119,8 +119,8 @@ var operations = map[string]manageFunc{
 		}
 		return eng.Decisions(ctx, c.actor, in.Iteration)
 	},
-	"history": read((*engine.Engine).History),
-	"diff":    read((*engine.Engine).Diff),
+	"history": typed((*engine.Engine).History),
+	"diff":    typed((*engine.Engine).Diff),
 }
 
 func (a *App) manage(ctx context.Context, op string, c call, raw json.RawMessage) (any, error) {
