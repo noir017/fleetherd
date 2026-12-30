@@ -192,12 +192,17 @@ func TestPlainRepliesFinishTheList(t *testing.T) {
 	if maxLive > 2 {
 		t.Fatalf("%d sessions worked at once, more than the 2 allowed", maxLive)
 	}
-	cwds := r.gw.cwds()
-	sort.Strings(cwds)
-	seen := map[string]bool{}
+	cwds, places := r.gw.cwds()
 	for _, c := range cwds {
+		if c != r.root {
+			t.Fatalf("sessions opened in %v; each should be in the project's root %s", cwds, r.root)
+		}
+	}
+	sort.Strings(places)
+	seen := map[string]bool{}
+	for _, c := range places {
 		if seen[c] || !strings.HasPrefix(c, r.root+"/.worktrees/") {
-			t.Fatalf("working directories %v are not separate worktrees of %s", cwds, r.root)
+			t.Fatalf("the places the messages named, %v, are not separate worktrees of %s", places, r.root)
 		}
 		seen[c] = true
 	}

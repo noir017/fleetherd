@@ -467,7 +467,8 @@ func (e *Engine) ownWorktree(ctx context.Context, h *gitops.Handle, in store.Run
 }
 
 // open opens the task's work session without a prompt; the gateway's ledger and the topic key make a repeat
-// return the same session.
+// return the same session. The session works in the project's root, which outlives every worktree: its message
+// says where to work.
 func (e *Engine) open(ctx context.Context, it store.Iteration, run store.Run) error {
 	task, err := e.st.Task(ctx, it.ID, run.Task)
 	if err != nil {
@@ -476,7 +477,7 @@ func (e *Engine) open(ctx context.Context, it store.Iteration, run store.Run) er
 	c := run.Input.Candidate
 	res, err := e.gw.OpenWorkSession(ctx, sdk.OpenWorkSessionParams{
 		OperationID: "open:" + run.ID, Key: run.TopicKey, AgentID: c.Agent, Title: clip(it.Config.Title+" · "+task.Spec.Title, 120),
-		Cwd: run.Input.Cwd, Model: c.Model, Effort: c.Effort, GrantID: it.GrantID, ScopeID: it.ID, Purpose: run.Input.Purpose, Host: c.Host,
+		Cwd: it.Config.Root, Model: c.Model, Effort: c.Effort, GrantID: it.GrantID, ScopeID: it.ID, Purpose: run.Input.Purpose, Host: c.Host,
 		Tools: run.Input.Tools,
 	})
 	if err != nil && rpcReason(err) == "operation_conflict" {
