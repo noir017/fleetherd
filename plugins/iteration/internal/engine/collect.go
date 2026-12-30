@@ -29,8 +29,11 @@ func (e *Engine) collect(ctx context.Context, it store.Iteration, run store.Run)
 	if last == nil {
 		return fmt.Errorf("run %s has no ended turn to collect", run.ID)
 	}
-	if last.Status == string(sdk.TopicTurnStatusFailed) || last.Status == string(sdk.TopicTurnStatusStopped) {
-		return e.failRun(ctx, run.ID, fmt.Errorf("the turn %s: %s", last.Status, firstNonEmpty(last.Error, "no reason given")))
+	switch last.Status {
+	case string(sdk.TopicTurnStatusFailed):
+		return e.failRun(ctx, run.ID, &sessionFailed{msg: "the turn failed: " + firstNonEmpty(last.Error, "no reason given")})
+	case string(sdk.TopicTurnStatusStopped):
+		return e.failRun(ctx, run.ID, fmt.Errorf("the turn stopped: %s", firstNonEmpty(last.Error, "no reason given")))
 	}
 	if run.Role == store.RoleReview {
 		return e.collectReview(ctx, it, run)

@@ -47,6 +47,8 @@ type fakeGateway struct {
 	crashOn     map[string]int
 	crashed     chan string
 	holdTurn    chan struct{}
+	// down are the agents the gateway says are unavailable.
+	down map[string]bool
 }
 
 type fakeTopic struct {
@@ -310,6 +312,35 @@ func (g *fakeGateway) GetTopicTurn(_ context.Context, p sdk.GetTopicTurnParams, 
 		status = sdk.TopicFullReplyStatusEmpty
 	}
 	return sdk.GetTopicTurnResult{Turn: &turn, FullReplyStatus: status, FullReply: &reply}, nil
+}
+
+func (g *fakeGateway) GetAgentsHealth(_ context.Context, p sdk.GetAgentsHealthParams) (sdk.GetAgentsHealthResult, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	var out sdk.GetAgentsHealthResult
+	for _, id := range p.AgentIDs {
+		a := sdk.AgentAvailabilityAvailable
+		if g.down[id] {
+			a = sdk.AgentAvailabilityUnavailable
+		}
+		out.Agents = append(out.Agents, sdk.AgentHealthRecord{AgentID: id, Availability: a})
+	}
+	return out, nil
+}
+
+func (g *fakeGateway) setDown(agents ...string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.down = map[string]bool{}
+	for _, a := range agents {
+		g.down[a] = true
+	}
+}
+
+func (g *fakeGateway) agentOf(topic string) string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.topics[topic].agent
 }
 
 func (g *fakeGateway) counts() (opens, sends, maxLive, tags int) {

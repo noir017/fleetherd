@@ -169,6 +169,14 @@ type RunInput struct {
 	Tools []string `json:"tools,omitempty"`
 	// Brief is where the whole message was written when it was too long to send.
 	Brief string `json:"brief,omitempty"`
+	// Failed is how the task's previous session ended, when this run takes over after it failed.
+	Failed *Failed `json:"failed,omitempty"`
+}
+
+// Failed names the agent of a session that failed a task, and what it failed with.
+type Failed struct {
+	Agent string `json:"agent"`
+	Error string `json:"error"`
 }
 
 type TurnFact struct {

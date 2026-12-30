@@ -24,6 +24,9 @@ const (
 	WaitMergeBlocked  = "merge_blocked"
 	WaitMergeConflict = "merge_conflict"
 	WaitInputs        = "inputs_unavailable"
+	// WaitAgents: every candidate for the task's next session is unavailable. It ends by itself when one is back,
+	// waits for nobody and holds no slot.
+	WaitAgents = "agents_unavailable"
 )
 
 const maxPromptUnits = 65536
@@ -42,8 +45,15 @@ func (e *Engine) dispatch(ctx context.Context, it store.Iteration) error {
 	if len(it.Config.Workers) == 0 {
 		return nil
 	}
+	if more, err := e.mayDispatch(ctx, it.ID); err != nil || !more {
+		return err
+	}
+	down := e.unavailable(ctx, it)
 	var started []store.Run
 	err := e.st.Tx(ctx, func(tx *store.Tx) error {
+		if err := agentsBack(ctx, tx, it, down); err != nil {
+			return err
+		}
 		active, err := tx.ActiveRuns(ctx, it.ID)
 		if err != nil {
 			return err
@@ -66,7 +76,7 @@ func (e *Engine) dispatch(ctx context.Context, it store.Iteration) error {
 			if free == 0 {
 				break
 			}
-			run, err := planRun(ctx, tx, it, t)
+			run, err := planRun(ctx, tx, it, t, down)
 			if err != nil {
 				return err
 			}
@@ -97,12 +107,116 @@ func (e *Engine) dispatch(ctx context.Context, it store.Iteration) error {
 	return nil
 }
 
+// mayDispatch says whether there is anything a pass could start: a ready task, or one waiting for its candidates.
+func (e *Engine) mayDispatch(ctx context.Context, iid string) (bool, error) {
+	more := false
+	err := e.st.Tx(ctx, func(tx *store.Tx) error {
+		ready, err := tx.Ready(ctx, iid)
+		if err != nil || len(ready) > 0 {
+			more = len(ready) > 0
+			return err
+		}
+		tasks, err := tx.Tasks(ctx, iid)
+		for _, t := range tasks {
+			more = more || t.WaitReason == WaitAgents
+		}
+		return err
+	})
+	return more, err
+}
+
+// unavailable asks the gateway, once a pass, which of the iteration's candidates it knows to be unavailable. One it
+// cannot tell about, or every one when it does not answer, counts as available.
+func (e *Engine) unavailable(ctx context.Context, it store.Iteration) map[string]bool {
+	down := map[string]bool{}
+	res, err := e.gw.GetAgentsHealth(ctx, sdk.GetAgentsHealthParams{AgentIDs: agents(it.Config)})
+	if err != nil {
+		e.logf("iteration %s: agents health: %v; every candidate counts as available", it.ID, err)
+		return down
+	}
+	for _, a := range res.Agents {
+		if a.Availability == sdk.AgentAvailabilityUnavailable {
+			down[a.AgentID] = true
+		}
+	}
+	return down
+}
+
+// candidates are who may take a task's sessions of a role, in the person's order.
+func candidates(c store.Config, role string) []store.Candidate {
+	if role == store.RoleReview && len(c.Reviewers) > 0 {
+		return c.Reviewers
+	}
+	return c.Workers
+}
+
+// agentsBack lets the tasks that waited for their candidates be picked again once one of them is available.
+func agentsBack(ctx context.Context, tx *store.Tx, it store.Iteration, down map[string]bool) error {
+	tasks, err := tx.Tasks(ctx, it.ID)
+	if err != nil {
+		return err
+	}
+	for _, t := range tasks {
+		if t.WaitReason != WaitAgents {
+			continue
+		}
+		role := store.RoleWork
+		if t.Phase == store.PhaseReview {
+			role = store.RoleReview
+		}
+		for _, c := range candidates(it.Config, role) {
+			if !down[c.Agent] {
+				if err := tx.UpdateTask(ctx, it.ID, t.ID, store.TaskUpdate{Wait: str("")}); err != nil {
+					return err
+				}
+				break
+			}
+		}
+	}
+	return nil
+}
+
+// pick chooses who takes a task's next session of a role: after a failure the candidate after the one that failed,
+// else the one that worked on it before, else the first; and from there the first one not known to be unavailable.
+// ok is false when every candidate is unavailable.
+func pick(cands []store.Candidate, last *store.Run, down map[string]bool) (store.Candidate, bool) {
+	start := 0
+	if last != nil {
+		for i, c := range cands {
+			if c.Agent == last.Agent {
+				start = i
+				if last.State == store.RunFailed {
+					start = i + 1
+				}
+			}
+		}
+	}
+	for i := range cands {
+		c := cands[(start+i)%len(cands)]
+		if !down[c.Agent] {
+			return c, true
+		}
+	}
+	return store.Candidate{}, false
+}
+
+// workTopicKey is the topic an executor works in: the task's own for the first candidate, one of its own for each
+// other, since a topic stays with the agent it was opened for.
+func workTopicKey(it store.Iteration, task, agent string) string {
+	key := fmt.Sprintf("iter:%s:%s:work", it.ID, task)
+	if len(it.Config.Workers) > 0 && agent != it.Config.Workers[0].Agent {
+		key += ":" + agent
+	}
+	return key
+}
+
 // The tools a review session is given; their actions are tool.*.
 var reviewTools = []string{"view", "add_tasks", "verify"}
 
-// planRun is the next run of a ready task: an executor's, going on in the task's session and worktree when it has
-// them, or a reviewer's in a session of its own. nil when the task needs no session after all.
-func planRun(ctx context.Context, tx *store.Tx, it store.Iteration, t store.Task) (*store.Run, error) {
+// planRun is the next run of a ready task: an executor's, going on in the task's worktree when it has one, or a
+// reviewer's in a session of its own. nil when the task needs no session after all, or when every candidate is
+// unavailable; then the task waits for one, and the others go on.
+func planRun(ctx context.Context, tx *store.Tx, it store.Iteration, t store.Task, down map[string]bool) (*store.Run, error) {
 	runs, err := tx.TaskRuns(ctx, it.ID, t.ID)
 	if err != nil {
 		return nil, err
@@ -119,20 +233,32 @@ func planRun(ctx context.Context, tx *store.Tx, it store.Iteration, t store.Task
 			last = &runs[i]
 		}
 	}
-	if role == store.RoleReview {
-		return planReview(ctx, tx, it, t, n)
+	if role == store.RoleReview && last != nil && last.Input.OutputRev != t.OutputRev {
+		last = nil
 	}
-	cand := it.Config.Workers[0]
+	cand, ok := pick(candidates(it.Config, role), last, down)
+	if !ok {
+		names := []string{}
+		for _, c := range candidates(it.Config, role) {
+			names = append(names, c.Agent)
+		}
+		return nil, tx.UpdateTask(ctx, it.ID, t.ID, store.TaskUpdate{Wait: str(WaitAgents), Detail: str(strings.Join(names, ","))})
+	}
+	if role == store.RoleReview {
+		return planReview(ctx, tx, it, t, n, cand)
+	}
 	run := &store.Run{
 		ID: fmt.Sprintf("%s.%s.w%d", it.ID, t.ID, n+1), IID: it.ID, Task: t.ID, Role: store.RoleWork, Agent: cand.Agent,
-		TopicKey: fmt.Sprintf("iter:%s:%s:work", it.ID, t.ID), State: store.RunPreparing, StartedAt: tx.Now(),
+		TopicKey: workTopicKey(it, t.ID, cand.Agent), State: store.RunPreparing, StartedAt: tx.Now(),
 		Input: store.RunInput{SpecRev: t.SpecRev, Purpose: store.RoleWork, Candidate: cand, Host: it.Config.Host},
 	}
 	if last != nil && last.Input.Worktree != "" {
 		in := last.Input
-		run.Agent, run.Input.Candidate = last.Agent, in.Candidate
 		run.Input.Cwd, run.Input.Worktree, run.Input.Branch, run.Input.BaseOID, run.Input.BaseFrom = in.Cwd, in.Worktree, in.Branch, in.BaseOID, in.BaseFrom
 		run.Input.Inputs = in.Inputs
+		if last.State == store.RunFailed {
+			run.Input.Failed = &store.Failed{Agent: last.Agent, Error: clip(firstNonEmpty(last.Result.Error, "no reason given"), 500)}
+		}
 	}
 	if t.OutputRev > 0 {
 		out, err := tx.Output(ctx, it.ID, t.ID, t.OutputRev)
@@ -155,17 +281,13 @@ func returnOf(o store.Output) *store.Return {
 	return nil
 }
 
-func planReview(ctx context.Context, tx *store.Tx, it store.Iteration, t store.Task, n int) (*store.Run, error) {
+func planReview(ctx context.Context, tx *store.Tx, it store.Iteration, t store.Task, n int, cand store.Candidate) (*store.Run, error) {
 	out, err := tx.Output(ctx, it.ID, t.ID, t.OutputRev)
 	if err != nil {
 		return nil, err
 	}
 	if out.Review != nil {
 		return nil, nil
-	}
-	cand := it.Config.Workers[0]
-	if len(it.Config.Reviewers) > 0 {
-		cand = it.Config.Reviewers[0]
 	}
 	run := &store.Run{
 		ID: fmt.Sprintf("%s.%s.r%d", it.ID, t.ID, n+1), IID: it.ID, Task: t.ID, Role: store.RoleReview, Agent: cand.Agent,
@@ -282,6 +404,14 @@ func (e *Engine) update(ctx context.Context, runID, from string, change func(tx 
 	})
 }
 
+// sessionFailed is a session that did not do its turn: the turn failed, or the gateway would not open the session or
+// send to it. The next candidate is given the task.
+type sessionFailed struct{ msg string }
+
+func (s *sessionFailed) Error() string { return s.msg }
+
+// failRun ends a run that cannot go on. When its session failed, the task goes to the next candidate, until each
+// candidate has failed it once in a row; anything else, a stopped turn included, waits for someone.
 func (e *Engine) failRun(ctx context.Context, runID string, cause error) error {
 	return e.st.Tx(ctx, func(tx *store.Tx) error {
 		run, err := tx.Run(ctx, runID)
@@ -299,7 +429,21 @@ func (e *Engine) failRun(ctx context.Context, runID string, cause error) error {
 			reason, detail = b.reason, b.detail
 		}
 		if run.Task != "" {
-			if err := tx.UpdateTask(ctx, run.IID, run.Task, store.TaskUpdate{Wait: &reason, Detail: &detail}); err != nil {
+			it, err := tx.Iteration(ctx, run.IID)
+			if err != nil {
+				return err
+			}
+			u := store.TaskUpdate{Wait: &reason, Detail: &detail}
+			if sessionFailure(cause, from) {
+				n, err := failedInARow(ctx, tx, run)
+				if err != nil {
+					return err
+				}
+				if n < len(candidates(it.Config, run.Role)) {
+					u = store.TaskUpdate{Wait: str("")}
+				}
+			}
+			if err := tx.UpdateTask(ctx, run.IID, run.Task, u); err != nil {
 				return err
 			}
 		}
@@ -307,6 +451,33 @@ func (e *Engine) failRun(ctx context.Context, runID string, cause error) error {
 			Detail: mustJSON(map[string]string{"run": run.ID, "state": from, "error": errText(cause)})})
 		return err
 	})
+}
+
+func sessionFailure(cause error, state string) bool {
+	var sf *sessionFailed
+	var rpc *sdk.RPCError
+	return errors.As(cause, &sf) || ((state == store.RunOpening || state == store.RunSending) && errors.As(cause, &rpc))
+}
+
+// failedInARow counts the task's latest runs of the run's role that failed, newest first; for a review, only those
+// on the version it looked at.
+func failedInARow(ctx context.Context, tx *store.Tx, run store.Run) (int, error) {
+	runs, err := tx.TaskRuns(ctx, run.IID, run.Task)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for i := len(runs) - 1; i >= 0; i-- {
+		r := runs[i]
+		if r.Role != run.Role || (r.Role == store.RoleReview && r.Input.OutputRev != run.Input.OutputRev) {
+			continue
+		}
+		if r.State != store.RunFailed {
+			break
+		}
+		n++
+	}
+	return n, nil
 }
 
 func worktreeRel(iid, task string) string { return ".worktrees/iter-" + iid + "-" + task }
@@ -338,6 +509,10 @@ func (e *Engine) prepare(ctx context.Context, it store.Iteration, run store.Run)
 		return e.prepareReview(ctx, h, it, run)
 	}
 	in := run.Input
+	first, err := e.firstPlace(ctx, run)
+	if err != nil {
+		return err
+	}
 	if in.BaseOID == "" {
 		inputs, err := e.inputsFor(ctx, h, it, run.Task)
 		if err != nil {
@@ -353,6 +528,8 @@ func (e *Engine) prepare(ctx context.Context, it store.Iteration, run store.Run)
 		if err := e.update(ctx, run.ID, run.State, func(_ *store.Tx, r *store.Run) error { r.Input = in; return nil }); err != nil {
 			return err
 		}
+	}
+	if first {
 		whole, err := e.ownWorktree(ctx, h, in)
 		if err != nil {
 			return err
@@ -371,6 +548,24 @@ func (e *Engine) prepare(ctx context.Context, it store.Iteration, run store.Run)
 			Detail: mustJSON(map[string]string{"path": in.Worktree, "branch": in.Branch, "base": in.BaseOID, "from": in.BaseFrom})})
 		return err
 	})
+}
+
+// firstPlace says whether a run is the first to work in its task's worktree: then the worktree is the run's to make,
+// and one found there half made, after a restart cut "worktree add" off, is made again rather than worked in.
+func (e *Engine) firstPlace(ctx context.Context, run store.Run) (bool, error) {
+	if run.Input.BaseOID == "" {
+		return true, nil
+	}
+	runs, err := e.st.TaskRuns(ctx, run.IID, run.Task)
+	if err != nil {
+		return false, err
+	}
+	for _, r := range runs {
+		if r.ID != run.ID && r.Role == store.RoleWork && r.Input.Worktree == run.Input.Worktree && r.StartedAt <= run.StartedAt {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 // reopenWorktree makes sure a task that goes on has its worktree. One that was cleaned away is made again on the
@@ -448,7 +643,7 @@ func (e *Engine) ownWorktree(ctx context.Context, h *gitops.Handle, in store.Run
 			return true, nil
 		}
 		e.logf("%s was left half made; making it again", in.Worktree)
-		if err := h.RemoveWorktree(ctx, in.Worktree, true); err != nil {
+		if _, err := h.Run(ctx, "", "worktree", "remove", "-f", "-f", in.Worktree); err != nil {
 			return false, err
 		}
 		break

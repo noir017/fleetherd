@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -86,7 +87,9 @@ func TestAReplyWithNoCommitWaitsForThePerson(t *testing.T) {
 	if now, _ := r.st.Task(context.Background(), it.ID, "t1"); now.Phase != store.PhaseAccept || now.WaitReason != WaitNeedsDecision || now.Reworks != 0 {
 		t.Fatalf("an agent's verdict moved it: %s", mustJSONText(now))
 	}
-	if n := r.count(func(p prompt) bool { return strings.HasPrefix(p.text, "just talk") || strings.Contains(p.text, "sent back") }); n != 1 {
+	if n := r.count(func(p prompt) bool {
+		return strings.HasPrefix(p.text, "just talk") || strings.Contains(p.text, "sent back")
+	}); n != 1 {
 		t.Fatalf("%d messages to the executor of t1; an agent's reject must not send it back", n)
 	}
 	got, _ := r.eng.Decisions(context.Background(), person, it.ID)
@@ -96,5 +99,75 @@ func TestAReplyWithNoCommitWaitsForThePerson(t *testing.T) {
 	if _, err := r.eng.Accept(context.Background(), person, DecideInput{Iteration: it.ID, Task: "t1", OutputRev: talk.OutputRev}); err != nil {
 		t.Fatal(err)
 	}
+	r.waitState(it.ID, store.StateCompleted, 20*time.Second)
+}
+
+func twoWorkers(c *store.Config) {
+	plainSettings(c)
+	c.Workers = []store.Candidate{{Agent: "fake"}, {Agent: "other"}}
+}
+
+// A session that fails gives the task to the next candidate, in the same worktree and told what happened; once each
+// candidate has failed it in a row, it waits for someone.
+func TestAFailedSessionGoesToTheNextCandidate(t *testing.T) {
+	r := newRig(t)
+	r.gw.agent = func(topic, cwd, prompt string) (string, error) {
+		if r.gw.agentOf(topic) == "fake" || strings.HasPrefix(prompt, "always fails") {
+			return "", errors.New("the agent crashed")
+		}
+		return committer(topic, cwd, prompt)
+	}
+	it := r.begin(twoWorkers, titled("fails once", "always fails")...)
+	r.waitTask(it.ID, "t1", func(t store.Task) bool { return t.Phase == store.PhaseDone })
+	r.waitTask(it.ID, "t2", waitingFor(WaitRunFailed))
+	runs, _ := r.st.TaskRuns(context.Background(), it.ID, "t1")
+	if len(runs) != 2 || runs[0].Agent != "fake" || runs[1].Agent != "other" || runs[0].Input.Worktree != runs[1].Input.Worktree ||
+		runs[1].TopicKey != runs[0].TopicKey+":other" {
+		t.Fatalf("runs of t1: %s", mustJSONText(runs))
+	}
+	var second string
+	for _, p := range r.gw.sent() {
+		if p.topic == runs[1].TopicID {
+			second = p.text
+		}
+	}
+	if !strings.Contains(second, "An earlier session of agent fake on this task ended with an error: the turn failed: the agent crashed. What it did is still in "+runs[0].Input.Cwd) {
+		t.Fatalf("the second candidate was told:\n%s", second)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if all, _ := r.st.TaskRuns(context.Background(), it.ID, "t2"); len(all) != 2 {
+		t.Fatalf("t2 had %d sessions; each of the two candidates once, then it waits", len(all))
+	}
+}
+
+// A task whose every candidate the gateway says is unavailable waits, holding no slot and asking nobody; the others
+// go on, and it goes on when one is back.
+func TestUnavailableCandidatesAreSkippedOrWaitedFor(t *testing.T) {
+	r := newRig(t)
+	r.gw.setDown("fake")
+	r.roles(committer, func(topic, cwd, prompt string) (string, error) {
+		r.toolVerdict(topic, "pass", "the file is there")
+		return "verdict given", nil
+	})
+	it := r.begin(func(c *store.Config) {
+		twoWorkers(c)
+		c.Verification, c.Reviewers = "pick", []store.Candidate{{Agent: "fake"}}
+	}, TaskInput{Title: "reviewed", Verify: "require"}, TaskInput{Title: "not reviewed"})
+	r.waitTask(it.ID, "t2", func(t store.Task) bool { return t.Phase == store.PhaseDone })
+	waiting := r.waitTask(it.ID, "t1", waitingFor(WaitAgents))
+	if waiting.Phase != store.PhaseReview {
+		t.Fatalf("t1: %s", mustJSONText(waiting))
+	}
+	for _, id := range []string{"t1", "t2"} {
+		if runs, _ := r.st.TaskRuns(context.Background(), it.ID, id); runs[0].Agent != "other" {
+			t.Fatalf("%s was worked on by %s, an unavailable candidate", id, runs[0].Agent)
+		}
+	}
+	got, _ := r.eng.Decisions(context.Background(), person, it.ID)
+	if items := got["items"].([]Decision); len(items) != 0 {
+		t.Fatalf("waiting for an agent is nobody's decision: %s", mustJSONText(items))
+	}
+	r.gw.setDown()
+	r.eng.WakeAll()
 	r.waitState(it.ID, store.StateCompleted, 20*time.Second)
 }
