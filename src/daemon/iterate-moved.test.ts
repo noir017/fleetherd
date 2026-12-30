@@ -132,7 +132,7 @@ describe('an iteration of before', () => {
     fs.appendFileSync(path.join(r.home, 'main', '.git', 'config'), '[\n');
     git(path.join(r.home, 'work'), 'branch', '-q', '-f', 'keep', waiting.commit!);
     // Nowhere any more: said, and no reason to keep the others.
-    fs.rmSync(path.join(r.home, 'work', '.git', 'objects', lost.commit!.slice(0, 2)), { recursive: true });
+    fs.rmSync(path.join(r.home, 'work', '.git', 'objects', lost.commit!.slice(0, 2), lost.commit!.slice(2)));
     await quietly(async (said) => {
       expect(await r.merge(await r.job(3, { 'src/e.ts': 'x\n' }))).toMatchObject({ kind: 'landed' });
       expect(said()).toMatch(/job 4 .*in none of the copies/);
