@@ -46,4 +46,6 @@ test('an optional value picks its own wording; lists of codes and known values a
   assert.equal(say(zh, { code: 'busy_phase', params: { task: 't2', phase: 'review' } }), '任务 t2 正处于「验收中」，这一步结束后再退回');
   assert.equal(say(en, { code: 'busy_phase', params: { task: 't2', phase: 'review' } }), 'Task t2 is review now; send it back once that is done');
   assert.equal(say(zh, { code: 'git_refused', params: { error: 'fatal: bad object' } }), 'git 或网关拒绝了：fatal: bad object');
+  assert.equal(say(zh, { code: 'turn_failed' }), '这一轮失败了');
+  assert.equal(say(en, { code: 'turn_failed', params: { error: 'quota exceeded' } }), 'The turn failed: quota exceeded');
 });

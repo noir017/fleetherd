@@ -175,7 +175,7 @@ function menuEntries(host: RowHost, iteration: string, row: TaskRow, actions: re
   const order = host.order?.(iteration);
   if (actions.includes('move') && order) {
     for (const where of ['top', 'up', 'down', 'bottom'] as const) {
-      out.push({ id: `move:${where}`, label: t(`act.move${where[0]!.toUpperCase()}${where.slice(1)}`), icon: where === 'top' || where === 'up' ? 'arrowUp' : 'arrowDown' });
+      out.push({ id: `move:${where}`, label: t(`act.move${where[0]!.toUpperCase()}${where.slice(1)}`), icon: host.ctx.ui.icon(where === 'top' || where === 'up' ? 'arrowUp' : 'arrowDown') });
     }
   }
   if (actions.includes('verification')) {

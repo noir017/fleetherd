@@ -137,7 +137,7 @@ export class TasksTab implements RowHost {
     );
     ui.render(
       tasks.length === 0
-        ? ui.renderEmptyState({ icon: 'goal', title: t('emptyTasks'), description: t('emptyTasksHint'), action: this.addable() ? { label: t('addTask'), onClick: () => this.openAdd() } : undefined })
+        ? ui.renderEmptyState({ icon: ui.icon('goal'), title: t('emptyTasks'), description: t('emptyTasksHint'), action: this.addable() ? { label: t('addTask'), onClick: () => this.openAdd() } : undefined })
         : shown.length === 0
           ? ui.html`<div class="itp-muted itp-pad">${t('noMatch')}</div>`
           : ui.nothing,

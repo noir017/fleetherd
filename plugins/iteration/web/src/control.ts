@@ -1,4 +1,4 @@
-import type { UiMenuEntry } from 'fleetherd-webview-sdk';
+import type { FleetherdUI, UiMenuEntry } from 'fleetherd-webview-sdk';
 import { failure, requestId, type Changed, type Summary } from './api.js';
 import type { Ctx } from './dom.js';
 import type { T } from './i18n.js';
@@ -7,8 +7,8 @@ const SIDE_CONTROLS = ['pause', 'resume', 'terminate'] as const;
 const ICON: Record<(typeof SIDE_CONTROLS)[number], string> = { pause: 'pause', resume: 'play', terminate: 'stop' };
 
 /** Pause, resume or end, as the side bar item's menu offers them: what the plugin lets the person do now. */
-export function controlMenu(t: T, s: Summary): UiMenuEntry[] {
-  return SIDE_CONTROLS.filter((c) => s.actions?.includes(c)).map((c) => ({ id: c, label: t(c), icon: ICON[c], ...(c === 'terminate' ? { danger: true } : {}) }));
+export function controlMenu(ui: FleetherdUI, t: T, s: Summary): UiMenuEntry[] {
+  return SIDE_CONTROLS.filter((c) => s.actions?.includes(c)).map((c) => ({ id: c, label: t(c), icon: ui.icon(ICON[c]), ...(c === 'terminate' ? { danger: true } : {}) }));
 }
 
 /** Run one of the iteration's own actions. Ending asks first: nothing brings it back. */

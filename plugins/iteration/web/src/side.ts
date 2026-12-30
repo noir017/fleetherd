@@ -24,15 +24,15 @@ export function mountList(ctx: Ctx, host: HTMLElement): { refresh(): Promise<voi
   const list = ui.createList<Summary>({
     groups: [],
     ariaLabel: t('iterations'),
-    empty: { icon: 'iterate', title: t('none'), description: t('noneHint'), action: { label: t('new'), onClick: () => ctx.openCreate() } },
+    empty: { icon: ui.icon('iterate'), title: t('none'), description: t('noneHint'), action: { label: t('new'), onClick: () => ctx.openCreate() } },
     className: 'itp-side-list',
-    menuIcon: 'more',
+    menuIcon: ui.icon('more'),
     onActivate: (item) => open(item),
     onItemMenu: (item, anchor) => {
       const s = item.data;
       if (!s) return;
       const m = ui.createMenu({ align: 'end', onClose: () => m.dispose() });
-      m.open(anchor, controlMenu(t, s), (id) => void control(ctx, s, id).then((res) => res && refresh()));
+      m.open(anchor, controlMenu(ui, t, s), (id) => void control(ctx, s, id).then((res) => res && refresh()));
     },
   });
   root.append(top, notice, list.el);
@@ -53,7 +53,7 @@ export function mountList(ctx: Ctx, host: HTMLElement): { refresh(): Promise<voi
       leading: ui.renderStatusDot({ status: tone(s), pulsing: s.state === 'running' && s.counts.working > 0 }),
       meta: ui.html`<span class="itp-side-meta">${t(`state.${s.state}`)} · ${t('doneOf', { done: s.counts.done, total: s.counts.total })}</span>${now}`,
       trailing: n > 0 ? ui.renderBadge({ count: n, tone: 'warn', title: t('needsN', { n }) }) : undefined,
-      hasMenu: controlMenu(t, s).length > 0,
+      hasMenu: controlMenu(ui, t, s).length > 0,
       menuTitle: t('more'),
       data: s,
     };

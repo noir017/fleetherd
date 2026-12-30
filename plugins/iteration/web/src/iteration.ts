@@ -189,8 +189,8 @@ export class IterationPage {
     if (!s) return;
     const acts = s.actions ?? [];
     const menu: UiMenuEntry[] = [];
-    if (acts.includes('pause_now')) menu.push({ id: 'pause_now', label: t('pauseNow'), icon: 'pauseAll' });
-    if (acts.includes('terminate')) menu.push({ id: 'terminate', label: t('terminate'), icon: 'stop', danger: true });
+    if (acts.includes('pause_now')) menu.push({ id: 'pause_now', label: t('pauseNow'), icon: ui.icon('pauseAll') });
+    if (acts.includes('terminate')) menu.push({ id: 'terminate', label: t('terminate'), icon: ui.icon('stop'), danger: true });
     const openMenu = (ev: MouseEvent): void => {
       const m = ui.createMenu({ align: 'end', onClose: () => m.dispose() });
       m.open(ev.currentTarget as HTMLElement, menu, (id) => void this.control(id));
