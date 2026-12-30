@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [4.3.2] - 2026-12-30
+
 ### Fixed
 
 - **Files the gateway writes keep their usual permissions when several gateway plugins start at once.** Starting two or more plugins together could leave the gateway's umask at 077 for good, so every file it wrote afterwards, such as a file saved in the file window, was readable by its owner only.
