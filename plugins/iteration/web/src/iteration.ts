@@ -1,6 +1,8 @@
 import type { UiMenuEntry } from 'fleetherd-webview-sdk';
-import { failure, requestId, type Board, type Changed, type Summary } from './api.js';
+import { failure, type Board, type Changed, type Summary } from './api.js';
+import { control } from './control.js';
 import { div, ic, type Ctx } from './dom.js';
+import { say } from './i18n.js';
 import { memo } from './memo.js';
 import { clock, needsCount, short } from './model.js';
 import { TasksTab } from './tasks.js';
@@ -101,7 +103,7 @@ export class IterationPage {
       })
       .catch((err: unknown) => {
         this.parts.delete(tab);
-        this.ctx.ui.render(this.ctx.ui.renderNotice({ tone: 'err', message: failure(err).message }), host);
+        this.ctx.ui.render(this.ctx.ui.renderNotice({ tone: 'err', message: failure(err, this.ctx.t).message }), host);
         return undefined;
       });
     this.parts.set(tab, loading);
@@ -121,7 +123,7 @@ export class IterationPage {
           this.error = '';
           this.apply(b);
         } catch (err) {
-          this.error = failure(err).message;
+          this.error = failure(err, this.ctx.t).message;
           this.drawNotice();
         }
       } while (this.again);
@@ -175,15 +177,10 @@ export class IterationPage {
   }
 
   private async control(action: string): Promise<void> {
-    const { ui, t, api } = this.ctx;
-    if (action === 'terminate' && !(await ui.openConfirmDialog({ title: t('terminate'), body: t('terminateAsk'), confirmLabel: t('terminate'), danger: true }))) return;
-    const method = action === 'pause_now' ? 'ui.iteration.pause' : `ui.iteration.${action}`;
-    try {
-      const res = await api.call<Changed>(method, { iteration: this.id, requestId: requestId(), ...(action === 'pause_now' ? { now: true } : {}) });
-      this.applied(res);
-    } catch (err) {
-      ui.showToast(api.has(method) ? failure(err).message : t('notYet'), { tone: 'err' });
-    }
+    const s = this.board?.iteration;
+    if (!s) return;
+    const res = await control(this.ctx, s, action);
+    if (res) this.applied(res);
   }
 
   private drawHead(): void {
@@ -192,8 +189,8 @@ export class IterationPage {
     if (!s) return;
     const acts = s.actions ?? [];
     const menu: UiMenuEntry[] = [];
-    if (acts.includes('pause_now')) menu.push({ id: 'pause_now', label: t('pauseNow'), icon: 'pauseAll' });
-    if (acts.includes('terminate')) menu.push({ id: 'terminate', label: t('terminate'), icon: 'stop', danger: true });
+    if (acts.includes('pause_now')) menu.push({ id: 'pause_now', label: t('pauseNow'), icon: ui.icon('pauseAll') });
+    if (acts.includes('terminate')) menu.push({ id: 'terminate', label: t('terminate'), icon: ui.icon('stop'), danger: true });
     const openMenu = (ev: MouseEvent): void => {
       const m = ui.createMenu({ align: 'end', onClose: () => m.dispose() });
       m.open(ev.currentTarget as HTMLElement, menu, (id) => void this.control(id));
@@ -208,7 +205,7 @@ export class IterationPage {
             <span>${place}</span>${s.targetBranch ? ui.html`<span>${ic(ui, 'git')}${s.targetBranch}</span>` : ui.nothing}
             ${s.tag ? ui.html`<span title=${s.baselineOid ?? ''}>${ic(ui, 'tag')}${s.tag}${s.baselineOid ? ` @ ${short(s.baselineOid)}` : ''}</span>` : ui.nothing}
           </div>
-          ${s.reason ? ui.html`<div class="itp-head-reason">${s.reason}</div>` : ui.nothing}
+          ${s.reason ? ui.html`<div class="itp-head-reason">${say(t, s.reason)}</div>` : ui.nothing}
         </div>
         <div class="itp-head-acts">
           ${s.mainTopicId ? ui.html`<button type="button" class="fh-btn fh-btn--secondary" @click=${() => this.ctx.client.openTopic(s.mainTopicId!)}>${ic(ui, 'chat')}<span>${t('mainTopic')}</span></button>` : ui.nothing}

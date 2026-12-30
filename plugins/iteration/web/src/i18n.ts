@@ -1,3 +1,5 @@
+import { CODES } from './codes.js';
+
 type Table = Record<string, string>;
 
 const zh: Table = {
@@ -23,7 +25,8 @@ const zh: Table = {
   pauseNow: '立即暂停',
   resume: '继续',
   terminate: '终止',
-  terminateAsk: '终止后这个迭代不再派工，定时器和重启都不会让它恢复。在途的会话保留现场。确定终止？',
+  terminateAsk: '终止后不再派新任务。在途的会话照常跑完，结果照记，但不再收下或合入；重启和定时都不会让它再跑。',
+  terminateTitle: '终止「{name}」？',
   more: '更多',
   baseline: '基线',
   search: '搜索任务',
@@ -74,7 +77,8 @@ const zh: Table = {
   'run.cancelled': '已取消',
   'role.work': '执行',
   'role.review': '验收',
-  'role.plan': '计划',
+  'role.plan': '主 Agent',
+  'role.manager': '主 Agent',
 
   'wait.run_failed': '执行没成功',
   'wait.needs_decision': '成果要你看一下',
@@ -88,6 +92,7 @@ const zh: Table = {
   'wait.quota': '等额度',
   'wait.window': '等工作时段',
   'wait.waiting_agent': '等候选可用',
+  'wait.agents_unavailable': '候选都不可用，等恢复',
   'wait.taken_over': '你接管了',
   'wait.inputs_unavailable': '前置成果读不到',
   'wait.approve': '计划待批',
@@ -123,6 +128,7 @@ const zh: Table = {
   'by.agent': '其他 agent',
   'by.plugin': '插件',
   'by.auto': '自动',
+  'by.schedule': '定时',
   reviewing: '验收中',
   reviewWaiting: '待验收',
 
@@ -203,7 +209,8 @@ const en: Table = {
   pauseNow: 'Pause now',
   resume: 'Resume',
   terminate: 'End',
-  terminateAsk: 'Once ended, the iteration hands out no more work, and neither a timer nor a restart brings it back. Sessions under way keep what they have. End it?',
+  terminateAsk: 'No new tasks are handed out. Sessions under way finish and their results are recorded, but nothing more is accepted or landed; neither a restart nor a schedule brings it back.',
+  terminateTitle: 'End “{name}”?',
   more: 'More',
   baseline: 'Baseline',
   search: 'Search tasks',
@@ -254,7 +261,8 @@ const en: Table = {
   'run.cancelled': 'Cancelled',
   'role.work': 'Work',
   'role.review': 'Review',
-  'role.plan': 'Plan',
+  'role.plan': 'Main agent',
+  'role.manager': 'Main agent',
 
   'wait.run_failed': 'The run did not succeed',
   'wait.needs_decision': 'The output needs a look',
@@ -268,6 +276,7 @@ const en: Table = {
   'wait.quota': 'Waiting for quota',
   'wait.window': 'Waiting for working hours',
   'wait.waiting_agent': 'Waiting for an agent',
+  'wait.agents_unavailable': 'No candidate is available; waiting',
   'wait.taken_over': 'You took it over',
   'wait.inputs_unavailable': 'Inputs unreadable',
   'wait.approve': 'Plan to approve',
@@ -303,6 +312,7 @@ const en: Table = {
   'by.agent': 'another agent',
   'by.plugin': 'plugin',
   'by.auto': 'automatically',
+  'by.schedule': 'a schedule',
   reviewing: 'Reviewing',
   reviewWaiting: 'To review',
 
@@ -362,12 +372,12 @@ const en: Table = {
 
 export type T = (key: string, vars?: Record<string, string | number>) => string;
 
-const tables = { zh, en };
+const tables = { zh: { ...CODES.zh, ...zh }, en: { ...CODES.en, ...en } };
 
 /** A page part loaded later brings its own words. */
 export function extend(more: { zh: Table; en: Table }): void {
-  Object.assign(zh, more.zh);
-  Object.assign(en, more.en);
+  Object.assign(tables.zh, more.zh);
+  Object.assign(tables.en, more.en);
 }
 
 export function isZh(locale: string): boolean {
@@ -388,4 +398,37 @@ export function word(t: T, prefix: string, code: string): string {
   const key = `${prefix}.${code}`;
   const s = t(key);
   return s === key ? code.replaceAll('_', ' ') : s;
+}
+
+/** A sentence the plugin sends as a code and its values, for the page to put in words. */
+export interface Coded {
+  readonly code: string;
+  readonly params?: Readonly<Record<string, string | number>>;
+}
+export type Said = string | Coded;
+
+export const isCoded = (v: unknown): v is Coded => !!v && typeof v === 'object' && typeof (v as { code?: unknown }).code === 'string';
+
+/** Values that are lists of codes, each put in words under its prefix. */
+const LISTS: Record<string, string> = { gaps: 'gap' };
+
+function value(t: T, name: string, v: string | number): string | number {
+  const list = LISTS[name];
+  if (list) return String(v).split(',').map((c) => c.trim()).filter(Boolean).map((c) => word(t, list, c)).join(t('sep'));
+  const key = `pv.${name}.${v}`;
+  const s = t(key);
+  return s === key ? v : s;
+}
+
+/** The plugin's sentence in the page's language. Plain text (a git error, a person's words) is shown as it is. */
+export function say(t: T, v: Said | undefined): string {
+  if (v === undefined) return '';
+  if (!isCoded(v)) return v;
+  const params = Object.fromEntries(Object.entries(v.params ?? {}).map(([k, x]) => [k, value(t, k, x)]));
+  for (const key of [...Object.keys(params).map((k) => `msg.${v.code}+${k}`), `msg.${v.code}`]) {
+    const s = t(key, params);
+    if (s !== key) return s;
+  }
+  const vals = Object.entries(params).map(([k, x]) => `${k}: ${x}`);
+  return vals.length ? `${word(t, 'msg', v.code)} (${vals.join(', ')})` : word(t, 'msg', v.code);
 }

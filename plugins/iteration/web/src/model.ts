@@ -7,7 +7,7 @@ export const GROUPS: readonly Group[] = ['needs', 'working', 'queued', 'done'];
 const ACTIVE_RUN = new Set(['preparing', 'opening', 'sending', 'working', 'collecting']);
 const FINISHED = new Set(['done', 'skipped', 'cancelled']);
 /** Waits that clear by themselves: shown with what they wait for, never counted as the person's. */
-const AUTO_WAIT = new Set(['quota', 'window', 'budget', 'waiting_agent', 'agent_unavailable', 'dependency', 'paused']);
+const AUTO_WAIT = new Set(['quota', 'window', 'budget', 'waiting_agent', 'agent_unavailable', 'agents_unavailable', 'dependency', 'paused']);
 
 export const isActiveRun = (row: TaskRow): boolean => !!row.runState && ACTIVE_RUN.has(row.runState);
 export const isFinished = (row: TaskRow): boolean => FINISHED.has(row.phase);

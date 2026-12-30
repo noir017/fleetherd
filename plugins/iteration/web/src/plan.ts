@@ -1,6 +1,6 @@
 import { failure, requestId, type Board, type TaskRow } from './api.js';
 import { div, type Ctx } from './dom.js';
-import { extend } from './i18n.js';
+import { extend, word } from './i18n.js';
 import type { TabEnv, TabPart } from './iteration.js';
 import { isFinished } from './model.js';
 
@@ -56,7 +56,7 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
       chosen.clear();
       env.reload();
     } catch (err) {
-      ui.showToast(api.has('ui.iteration.tasks.approve') ? failure(err).message : t('notYet'), { tone: 'err' });
+      ui.showToast(api.has('ui.iteration.tasks.approve') ? failure(err, t).message : t('notYet'), { tone: 'err' });
     }
   }
 
@@ -87,7 +87,7 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
                     draw();
                   }}>` : ui.nothing}
                   <span class="itp-id">${r.id}</span><span>${r.title}</span>
-                  ${r.source ? ui.html`<span class="itp-muted">${t('p.from', { who: r.source.agent ?? r.source.kind })}</span>` : ui.nothing}
+                  ${r.source ? ui.html`<span class="itp-muted">${t('p.from', { who: r.source.agent ?? word(t, 'by', r.source.kind) })}</span>` : ui.nothing}
                 </label>`,
               )}
               ${canApprove ? ui.html`<div class="itp-acts"><button type="button" class="fh-btn fh-btn--primary" ?disabled=${!chosen.size} @click=${() => void approve(pending.filter((r) => chosen.has(r.id)))}>${t('p.approve')}</button></div>` : ui.nothing}`

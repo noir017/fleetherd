@@ -62,7 +62,7 @@ export function mount(ctx: Ctx, host: HTMLElement): { refresh(): Promise<void>; 
         : !kept
           ? ui.html`<div class="itp-muted itp-pad">${t('loading')}</div>`
           : items.length === 0
-            ? ui.renderEmptyState({ icon: 'check', title: t('d.none'), description: t('d.noneHint') })
+            ? ui.renderEmptyState({ icon: ui.icon('check'), title: t('d.none'), description: t('d.noneHint') })
             : ui.nothing,
       notice,
     );
@@ -109,7 +109,7 @@ export function mount(ctx: Ctx, host: HTMLElement): { refresh(): Promise<void>; 
       kept = items;
       error = '';
     } catch (err) {
-      error = failure(err).message;
+      error = failure(err, t).message;
     }
     draw();
   }

@@ -1,7 +1,7 @@
 import type { UiMenuEntry } from 'fleetherd-webview-sdk';
 import { failure, requestId, type Changed, type Output, type Run, type TaskDetail, type TaskRow } from './api.js';
 import { ic, type Ctx } from './dom.js';
-import { word } from './i18n.js';
+import { isCoded, say, word, type Said } from './i18n.js';
 import { actionsOf, blockers, clock, groupOf, isActiveRun, isFinished, moveTarget, needsPerson, reviewChip, short, standing, verdictLabel, who } from './model.js';
 
 export interface Draft {
@@ -104,7 +104,7 @@ export async function act(host: RowHost, iteration: string, row: TaskRow, action
     host.changed(iteration, res);
     return true;
   } catch (err) {
-    const f = failure(err);
+    const f = failure(err, ctx.t);
     if (f.reason === 'stale') {
       ctx.ui.showToast(ctx.t('stale'), { tone: 'warn' });
       host.reload(iteration);
@@ -157,7 +157,7 @@ async function loadDetail(host: RowHost, iteration: string, row: TaskRow, force 
     slot.data = await host.ctx.api.task(iteration, row.id);
     delete slot.error;
   } catch (err) {
-    slot.error = failure(err).message;
+    slot.error = failure(err, host.ctx.t).message;
   }
   host.redraw(iteration, row.id);
 }
@@ -175,7 +175,7 @@ function menuEntries(host: RowHost, iteration: string, row: TaskRow, actions: re
   const order = host.order?.(iteration);
   if (actions.includes('move') && order) {
     for (const where of ['top', 'up', 'down', 'bottom'] as const) {
-      out.push({ id: `move:${where}`, label: t(`act.move${where[0]!.toUpperCase()}${where.slice(1)}`), icon: where === 'top' || where === 'up' ? 'arrowUp' : 'arrowDown' });
+      out.push({ id: `move:${where}`, label: t(`act.move${where[0]!.toUpperCase()}${where.slice(1)}`), icon: host.ctx.ui.icon(where === 'top' || where === 'up' ? 'arrowUp' : 'arrowDown') });
     }
   }
   if (actions.includes('verification')) {
@@ -258,7 +258,9 @@ const CODES = /^[a-z][a-z_]*(,\s*[a-z][a-z_]*)*$/;
 
 /** The plugin's detail for a wait: codes it already lists as gaps are not said twice; text (a git error) is shown as is. */
 function waitDetail(host: RowHost, row: TaskRow): string {
-  const d = row.waitDetail?.trim();
+  const w = row.waitDetail;
+  if (isCoded(w) && w.code !== 'gaps') return say(host.ctx.t, w);
+  const d = (isCoded(w) ? String(w.params?.gaps ?? '') : w)?.trim();
   if (!d) return '';
   if (!CODES.test(d)) return d;
   return d
@@ -306,7 +308,7 @@ function renderLanding(host: RowHost, row: TaskRow, withDetail = true): unknown 
   const l = row.landing;
   if (l?.state !== 'pending') return ui.nothing;
   return ui.html`<div class="itp-facts is-warn">${t('landingPending')}${l.reason ? ` · ${word(t, 'landing', l.reason)}` : ''}${l.branch ? ui.html` · <code>${l.branch}</code>` : ui.nothing}</div>
-    ${withDetail && l.detail ? ui.html`<div class="itp-why">${l.detail}</div>` : ui.nothing}`;
+    ${withDetail && l.detail ? ui.html`<div class="itp-why">${say(t, l.detail)}</div>` : ui.nothing}`;
 }
 
 function renderCard(host: RowHost, iteration: string, row: TaskRow, actions: readonly string[]): unknown {
@@ -402,7 +404,7 @@ async function showDiff(host: RowHost, iteration: string, row: TaskRow, file?: s
     }
     delete diff.error;
   } catch (err) {
-    diff.error = host.ctx.api.has('ui.iteration.outcomes.diff') ? failure(err).message : host.ctx.t('notYet');
+    diff.error = host.ctx.api.has('ui.iteration.outcomes.diff') ? failure(err, host.ctx.t).message : host.ctx.t('notYet');
   }
   host.redraw(iteration, row.id);
 }
@@ -431,7 +433,7 @@ async function readBody(host: RowHost, iteration: string, row: TaskRow): Promise
     slot.body = d.outputs.at(-1)?.body ?? '';
     delete slot.bodyError;
   } catch (err) {
-    slot.bodyError = failure(err).message;
+    slot.bodyError = failure(err, host.ctx.t).message;
   }
   host.redraw(iteration, row.id);
 }
@@ -444,7 +446,7 @@ function runLine(host: RowHost, run: Run): unknown {
     ${run.topicId ? ui.html`<button type="button" class="itp-link" @click=${() => host.ctx.client.openTopic(run.topicId!)}>${run.role === 'review' ? t('act.reviewChat') : t('act.chat')}</button>` : ui.nothing}
     ${run.reason ? ui.html`<div class="itp-why">${run.reason}</div>` : ui.nothing}
     ${run.brief ? ui.html`<div class="itp-why">${t('briefAt', { path: run.brief })}</div>` : ui.nothing}
-    ${run.error ? ui.html`<div class="itp-err">${t('error')}: ${run.error}</div>` : ui.nothing}
+    ${run.error ? ui.html`<div class="itp-err">${t('error')}: ${say(t, run.error)}</div>` : ui.nothing}
   </li>`;
 }
 
@@ -519,7 +521,7 @@ function renderDetail(host: RowHost, iteration: string, row: TaskRow, actions: r
 /** A decision about the whole iteration, not one task: today, work kept on the fallback branch. */
 export function renderIterationDecision(
   ctx: Ctx,
-  d: { iteration: string; kind: string; detail?: string; summary?: string; actions: readonly string[] },
+  d: { iteration: string; kind: string; detail?: Said; summary?: string; actions: readonly string[] },
   after: () => void,
 ): unknown {
   const { ui, t, api } = ctx;
@@ -527,13 +529,13 @@ export function renderIterationDecision(
     try {
       await api.call('ui.iteration.landing.retry', { iteration: d.iteration, requestId: requestId() });
     } catch (err) {
-      ui.showToast(api.has('ui.iteration.landing.retry') ? failure(err).message : t('notYet'), { tone: 'err' });
+      ui.showToast(api.has('ui.iteration.landing.retry') ? failure(err, t).message : t('notYet'), { tone: 'err' });
     }
     after();
   };
   return ui.html`<div class="itp-row is-needs"><div class="itp-card">
     <div class="itp-reason">${d.summary ?? word(t, 'wait', d.kind)}</div>
-    ${d.detail ? ui.html`<div class="itp-why">${d.detail}</div>` : ui.nothing}
+    ${d.detail ? ui.html`<div class="itp-why">${say(t, d.detail)}</div>` : ui.nothing}
     <div class="itp-acts">
       ${d.actions.includes('retry_landing') && api.has('ui.iteration.landing.retry') ? ui.html`<button type="button" class="fh-btn fh-btn--primary" @click=${() => void retry()}>${t('act.retry_landing')}</button>` : ui.nothing}
     </div>

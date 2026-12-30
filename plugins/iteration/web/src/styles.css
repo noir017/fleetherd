@@ -173,3 +173,8 @@
 .itp-itdec:empty{display:none}
 .itp-itdec{margin-top:12px}
 .itp-itdec .itp-card{margin-left:0}
+.itp-scheds{display:flex;flex-direction:column;gap:4px;margin:0;padding:0;list-style:none}
+.itp-scheds li{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline}
+.itp-sched{display:flex;gap:6px;align-items:center}
+.itp-sched .fh-input{flex:1;min-width:0}
+.itp-sched .itp-cron{flex:0 1 9.5em;font-family:var(--fh-font-mono)}

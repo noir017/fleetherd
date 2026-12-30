@@ -1,6 +1,6 @@
 import { failure, type Summary } from './api.js';
 import { div } from './dom.js';
-import { extend } from './i18n.js';
+import { extend, word } from './i18n.js';
 import type { TabEnv, TabPart } from './iteration.js';
 import { short } from './model.js';
 import { OPTIONS, type OptionKey } from './options.js';
@@ -16,6 +16,12 @@ extend({
     's.branch': '目标分支',
     's.workspace': '工作方式',
     's.ws.worktree': '每件一个 git worktree',
+    's.ws.dir': '目录，一件接一件',
+    's.dir': '目录',
+    's.instructions': '给主 Agent 的话',
+    's.wake': '叫醒间隔',
+    's.wakeEvery': '每 {n} 分钟',
+    's.wakeNever': '只在启动和清单做完时',
     's.tag': '基线',
     's.state': '状态',
     's.gs.active': '有效',
@@ -45,6 +51,12 @@ extend({
     's.branch': 'Target branch',
     's.workspace': 'Workspace',
     's.ws.worktree': 'A git worktree per task',
+    's.ws.dir': 'A folder, one task after another',
+    's.dir': 'Folder',
+    's.instructions': 'Main agent instructions',
+    's.wake': 'Wake-up interval',
+    's.wakeEvery': 'every {n} min',
+    's.wakeNever': 'only at start and when the list is done',
     's.tag': 'Baseline',
     's.state': 'State',
     's.gs.active': 'active',
@@ -72,10 +84,16 @@ interface Candidate {
   readonly effort?: string;
 }
 
+interface Manager extends Candidate {
+  readonly instructions?: string;
+  readonly wakeEveryMinutes?: number;
+}
+
 interface Config {
   readonly workers?: readonly Candidate[];
   readonly reviewers?: readonly Candidate[];
-  readonly manager?: Candidate;
+  readonly manager?: Manager;
+  readonly schedules?: readonly { readonly cron: string; readonly text: string }[];
   readonly concurrency?: number;
   readonly verification?: string;
   readonly acceptance?: string;
@@ -123,7 +141,8 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
   let preview: SettingsPreview | undefined;
   let busy = false;
 
-  const editable = (): boolean => api.has('ui.iteration.settings.preview') && api.has('ui.iteration.settings.apply') && !!settings;
+  const offers = (action: string): boolean => !!summary?.actions?.includes(action);
+  const editable = (): boolean => offers('settings') && api.has('ui.iteration.settings.preview') && api.has('ui.iteration.settings.apply') && !!settings;
   const cands = (c?: readonly Candidate[]): string => (c?.length ? c.map((x) => [x.agent, x.model, x.effort].filter(Boolean).join(' · ')).join(', ') : t('s.none'));
 
   async function doPreview(p: Patch): Promise<void> {
@@ -133,7 +152,7 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
     try {
       preview = await api.call<SettingsPreview>('ui.iteration.settings.preview', { iteration: env.iteration, revision: settings.revision, patch: p });
     } catch (err) {
-      ui.showToast(failure(err).message, { tone: 'err' });
+      ui.showToast(failure(err, t).message, { tone: 'err' });
     }
     busy = false;
     draw();
@@ -152,7 +171,7 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
       env.applied(res.iteration ? { iteration: res.iteration } : undefined);
       await load();
     } catch (err) {
-      ui.showToast(failure(err).message, { tone: 'err' });
+      ui.showToast(failure(err, t).message, { tone: 'err' });
     }
     busy = false;
     draw();
@@ -184,28 +203,41 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
 
   const info = (label: string, v: unknown) => ui.renderFieldRow({ label, control: ui.html`<span class="itp-val">${v}</span>`, inline: true });
 
+  function managerRows(m: Manager | undefined): unknown {
+    if (!m) return info(t('o.manager'), t('o.noManager'));
+    return ui.html`${info(t('o.manager'), cands([m]))}
+      ${info(t('s.wake'), m.wakeEveryMinutes ? t('s.wakeEvery', { n: m.wakeEveryMinutes }) : t('s.wakeNever'))}
+      ${m.instructions ? ui.html`<div class="itp-sub">${t('s.instructions')}</div><div class="itp-pre-wrap">${m.instructions}</div>` : ui.nothing}`;
+  }
+
   function grantBlock(g: Grant | undefined, title: string): unknown {
     if (!g) return ui.nothing;
     return ui.html`<section class="itp-sect"><h3 class="itp-group-title">${title}</h3>
       ${g.state ? info(t('s.state'), t(`s.gs.${g.state}`)) : ui.nothing}
       ${g.roots?.length ? info(t('s.roots'), g.roots.join(', ')) : ui.nothing}
       ${g.agents?.length ? info(t('s.agents'), g.agents.join(', ')) : ui.nothing}
-      ${g.purposes?.length ? info(t('s.purposes'), g.purposes.join(', ')) : ui.nothing}
+      ${g.purposes?.length ? info(t('s.purposes'), g.purposes.map((p) => word(t, 'role', p)).join(', ')) : ui.nothing}
       ${g.commands?.prepare?.length ? info(t('s.commands'), ui.html`${g.commands.prepare.map((c) => ui.html`<code class="itp-cmd">${c}</code>`)}`) : ui.nothing}
-      ${g.state && g.state !== 'active' && editable() ? ui.html`<div class="itp-acts"><button type="button" class="fh-btn fh-btn--primary" ?disabled=${busy} @click=${() => void doPreview({})}>${t('s.regrant')}</button></div>` : ui.nothing}
+      ${g.state && g.state !== 'active' && offers('regrant') && editable() ? ui.html`<div class="itp-acts"><button type="button" class="fh-btn fh-btn--primary" ?disabled=${busy} @click=${() => void doPreview({})}>${t('s.regrant')}</button></div>` : ui.nothing}
     </section>`;
   }
 
   function draw(): void {
     const c = settings?.config;
     const s = summary;
+    const workspace = c?.workspace ?? s?.workspace ?? 'worktree';
     ui.render(
       ui.html`${error ? ui.renderNotice({ tone: 'warn', message: error }) : ui.nothing}
         ${!settings && api.missing.has('ui.iteration.settings.get') ? ui.renderNotice({ tone: 'info', message: t('s.readonly') }) : ui.nothing}
         ${c ? ui.html`<section class="itp-sect"><h3 class="itp-group-title">${t('s.roles')}</h3>
               ${info(t('o.workers'), cands(c.workers))}
               ${info(t('o.reviewers'), cands(c.reviewers))}
-              ${info(t('o.manager'), c.manager ? cands([c.manager]) : t('o.noManager'))}
+              ${managerRows(c.manager)}
+            </section>
+            <section class="itp-sect"><h3 class="itp-group-title">${t('o.schedules')}</h3>
+              ${c.schedules?.length
+                ? ui.html`<ul class="itp-scheds">${c.schedules.map((x) => ui.html`<li><code>${x.cron}</code><span class="itp-pre-wrap">${x.text}</span></li>`)}</ul>`
+                : ui.html`<div class="itp-muted">${t('s.none')}</div>`}
             </section>` : ui.nothing}
         <section class="itp-sect"><h3 class="itp-group-title">${t('s.run')}
             ${editable() && !editing ? ui.html`<button type="button" class="fh-btn fh-btn--secondary itp-push" @click=${() => { editing = true; draw(); }}>${t('s.edit')}</button>` : ui.nothing}</h3>
@@ -231,9 +263,9 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
           : ui.nothing}
         <section class="itp-sect"><h3 class="itp-group-title">${t('s.place')}</h3>
           ${info(t('s.host'), c?.host ?? s?.host ?? '')}
-          ${info(t('s.root'), c?.root ?? s?.root ?? '')}
-          ${info(t('s.branch'), c?.targetBranch ?? s?.targetBranch ?? '')}
-          ${info(t('s.workspace'), t(`s.ws.${c?.workspace ?? 'worktree'}`))}
+          ${info(workspace === 'dir' ? t('s.dir') : t('s.root'), c?.root ?? s?.root ?? '')}
+          ${workspace === 'dir' ? ui.nothing : info(t('s.branch'), c?.targetBranch ?? s?.targetBranch ?? '')}
+          ${info(t('s.workspace'), t(`s.ws.${workspace}`))}
           ${s?.tag ? info(t('s.tag'), ui.html`<code>${s.tag}</code>${s.baselineOid ? ui.html` @ <code title=${s.baselineOid}>${short(s.baselineOid)}</code>` : ui.nothing}`) : ui.nothing}
         </section>
         ${grantBlock(settings?.grant, t('s.grant'))}`,
@@ -246,7 +278,7 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
       settings = await api.optional<Settings>('ui.iteration.settings.get', { iteration: env.iteration });
       error = '';
     } catch (err) {
-      error = failure(err).message;
+      error = failure(err, t).message;
     }
     draw();
   }

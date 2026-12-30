@@ -1,4 +1,5 @@
 import type { WebviewClient } from 'fleetherd-webview-sdk';
+import { isCoded, say, type Said, type T } from './i18n.js';
 
 export interface ActorRef {
   readonly kind: string;
@@ -18,9 +19,10 @@ export interface Summary {
   readonly id: string;
   readonly title: string;
   readonly state: string;
-  readonly reason?: string;
+  readonly reason?: Said;
   readonly host: string;
   readonly root: string;
+  readonly workspace?: string;
   readonly targetBranch?: string;
   readonly tag?: string;
   readonly baselineOid?: string;
@@ -33,7 +35,7 @@ export interface Summary {
   readonly needs?: number;
   readonly reworkLimit?: number;
   readonly current?: { readonly task: string; readonly title: string; readonly agent?: string };
-  readonly landing?: { readonly pending: number; readonly branch: string; readonly reason?: string; readonly detail?: string };
+  readonly landing?: { readonly pending: number; readonly branch: string; readonly reason?: string; readonly detail?: Said };
   readonly mainTopicId?: string;
   readonly waitUntil?: number;
   readonly actions?: readonly string[];
@@ -63,7 +65,7 @@ export interface Delivery {
   readonly from?: string;
   readonly to?: string;
   readonly method?: string;
-  readonly fallback?: { readonly branch: string; readonly tip?: string; readonly reason?: string; readonly detail?: string; readonly landedTo?: string };
+  readonly fallback?: { readonly branch: string; readonly tip?: string; readonly reason?: string; readonly detail?: Said; readonly landedTo?: string };
   readonly at?: number;
 }
 
@@ -72,7 +74,7 @@ export interface TaskRow {
   readonly title: string;
   readonly phase: string;
   readonly waitReason?: string;
-  readonly waitDetail?: string;
+  readonly waitDetail?: Said;
   readonly approved: boolean;
   readonly needs?: readonly string[];
   readonly revision: number;
@@ -86,7 +88,7 @@ export interface TaskRow {
   readonly accepted?: boolean;
   readonly acceptance?: Acceptance;
   readonly delivery?: Delivery;
-  readonly landing?: { readonly state: string; readonly branch?: string; readonly reason?: string; readonly detail?: string };
+  readonly landing?: { readonly state: string; readonly branch?: string; readonly reason?: string; readonly detail?: Said };
   readonly staleInputs?: readonly { readonly task: string; readonly usedRev: number; readonly nowRev: number }[];
   readonly git?: { readonly head?: string; readonly commits?: number; readonly filesTotal?: number };
   readonly reply?: { readonly status: string; readonly chars?: number };
@@ -141,7 +143,7 @@ export interface Run {
   readonly cwd?: string;
   readonly branch?: string;
   readonly baseOid?: string;
-  readonly error?: string;
+  readonly error?: Said;
   readonly reason?: string;
   readonly brief?: string;
   readonly outputRev?: number;
@@ -161,7 +163,7 @@ export interface Decision {
   readonly iterationTitle?: string;
   readonly kind: string;
   readonly since?: number;
-  readonly detail?: string;
+  readonly detail?: Said;
   readonly row?: TaskRow;
   readonly actions?: readonly string[];
 }
@@ -198,15 +200,16 @@ export interface Failure {
 }
 
 const METHOD_NOT_FOUND = -32601;
+const rpcCodeOf = (err: unknown): unknown => (err && typeof err === 'object' ? (err as { rpcCode?: unknown }).rpcCode : undefined);
 
-/** A failed call as the page shows it: the plugin's sentence, and whether the version moved under the person. */
-export function failure(err: unknown): Failure {
+/** A failed call as the page shows it: the plugin's sentence in the page's language, and whether the version moved under the person. */
+export function failure(err: unknown, t: T): Failure {
   if (err && typeof err === 'object') {
-    const e = err as { message?: unknown; rpcCode?: unknown; data?: unknown };
+    const e = err as { message?: unknown; data?: unknown };
     const data = e.data && typeof e.data === 'object' ? (e.data as { reason?: unknown }) : undefined;
     return {
-      message: typeof e.message === 'string' ? e.message : String(err),
-      ...(typeof e.rpcCode === 'number' ? { rpcCode: e.rpcCode } : {}),
+      message: isCoded(data) ? say(t, data) : typeof e.message === 'string' ? e.message : String(err),
+      ...(typeof rpcCodeOf(err) === 'number' ? { rpcCode: rpcCodeOf(err) as number } : {}),
       ...(typeof data?.reason === 'string' ? { reason: data.reason } : {}),
     };
   }
@@ -230,7 +233,7 @@ export class Api {
     try {
       return (await this.client.call(method, params)) as R;
     } catch (err) {
-      if (failure(err).rpcCode === METHOD_NOT_FOUND) this.missing.add(method);
+      if (rpcCodeOf(err) === METHOD_NOT_FOUND) this.missing.add(method);
       throw err;
     }
   }
