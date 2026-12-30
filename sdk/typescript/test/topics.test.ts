@@ -188,3 +188,46 @@ test('topics-manage tells how many background tasks an agent has left', async ()
   assert.equal(got.topic.backgroundTasks, 1);
   assert.equal(got.latestTurn?.backgroundTasks, 1);
 });
+
+test('topics-manage full reply fixtures and getTopicTurn parameters', async () => {
+  const fixture = JSON.parse(fs.readFileSync(FIXTURE_PATH, 'utf8')) as Record<string, unknown>;
+  const calls: Array<{ method: string; params?: Record<string, unknown> }> = [];
+  const results = [
+    fixture.getTurnFullReplyCompleteResult,
+    fixture.getTurnFullReplyEmptyResult,
+    fixture.getTurnFullReplyTruncatedResult,
+    fixture.getTurnFullReplyUnavailableResult,
+  ];
+  let idx = 0;
+  const caller: TopicRpcCaller = {
+    async request<TResult>(method: string, params?: Record<string, unknown>): Promise<TResult> {
+      calls.push({ method, ...(params ? { params } : {}) });
+      return results[idx++] as TResult;
+    },
+  };
+
+  const complete = await getTopicTurn(
+    caller,
+    fixture.getTurnFullReplyRequest as Parameters<typeof getTopicTurn>[1]
+  );
+  assert.equal(complete.fullReplyStatus, 'complete');
+  assert.equal(complete.fullReply, 'Full reply from history.');
+  assert.deepEqual(calls[0]?.params, {
+    topicId: 'web:t:main:th-101',
+    turnSeq: 1,
+    includeFullReply: true,
+  });
+
+  const empty = await getTopicTurn(caller, { topicId: 'web:t:main:th-101', turnSeq: 2, includeFullReply: true });
+  assert.equal(empty.fullReplyStatus, 'empty');
+  assert.equal(empty.fullReply, '');
+
+  const truncated = await getTopicTurn(caller, { topicId: 'web:t:main:th-101', turnSeq: 3, includeFullReply: true });
+  assert.equal(truncated.fullReplyStatus, 'truncated');
+  assert.equal(typeof truncated.fullReply, 'string');
+
+  const unavailable = await getTopicTurn(caller, { topicId: 'web:t:main:th-101', turnId: 'turn-old', includeFullReply: true });
+  assert.equal(unavailable.fullReplyStatus, 'unavailable');
+  assert.equal(unavailable.fullReply, undefined);
+  assert.equal(unavailable.turn, undefined);
+});

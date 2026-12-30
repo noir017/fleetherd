@@ -243,13 +243,19 @@ export interface ListTopicsResult {
   readonly topics: readonly TopicSummary[];
 }
 
+export type TopicFullReplyStatus = 'complete' | 'empty' | 'truncated' | 'unavailable';
+
 export interface GetTopicTurnParams {
   readonly topicId: string;
   readonly turnId?: string;
+  readonly turnSeq?: number;
+  readonly includeFullReply?: boolean;
 }
 
 export interface GetTopicTurnResult {
   readonly turn?: TopicTurnRecord;
+  readonly fullReplyStatus?: TopicFullReplyStatus;
+  readonly fullReply?: string;
 }
 
 export interface CloseTopicParams {

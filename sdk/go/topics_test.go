@@ -452,3 +452,35 @@ func TestTopicBackgroundTasksFixture(t *testing.T) {
 		t.Fatal("a topic the gateway cannot tell about must not read as one with none")
 	}
 }
+
+func TestTopicTurnFullReplyFixture(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "protocol", "gateway-plugins", "v1", "payloads", "topics-manage.json"))
+	if err != nil {
+		t.Fatalf("read fixture: %v", err)
+	}
+	var fix struct {
+		Req         GetTopicTurnParams `json:"getTurnFullReplyRequest"`
+		Complete    GetTopicTurnResult `json:"getTurnFullReplyCompleteResult"`
+		Empty       GetTopicTurnResult `json:"getTurnFullReplyEmptyResult"`
+		Truncated   GetTopicTurnResult `json:"getTurnFullReplyTruncatedResult"`
+		Unavailable GetTopicTurnResult `json:"getTurnFullReplyUnavailableResult"`
+	}
+	if err := json.Unmarshal(raw, &fix); err != nil {
+		t.Fatalf("unmarshal fixture: %v", err)
+	}
+	if !fix.Req.IncludeFullReply || fix.Req.TurnSeq == nil || *fix.Req.TurnSeq != 1 {
+		t.Fatalf("unexpected request fixture: %+v", fix.Req)
+	}
+	if fix.Complete.FullReplyStatus != TopicFullReplyStatusComplete || fix.Complete.FullReply == nil || *fix.Complete.FullReply != "Full reply from history." {
+		t.Fatalf("unexpected complete result: %+v", fix.Complete)
+	}
+	if fix.Empty.FullReplyStatus != TopicFullReplyStatusEmpty || fix.Empty.FullReply == nil || *fix.Empty.FullReply != "" {
+		t.Fatalf("unexpected empty result: %+v", fix.Empty)
+	}
+	if fix.Truncated.FullReplyStatus != TopicFullReplyStatusTruncated || fix.Truncated.FullReply == nil || *fix.Truncated.FullReply == "" {
+		t.Fatalf("unexpected truncated result: %+v", fix.Truncated)
+	}
+	if fix.Unavailable.FullReplyStatus != TopicFullReplyStatusUnavailable || fix.Unavailable.FullReply != nil || fix.Unavailable.Turn != nil {
+		t.Fatalf("unexpected unavailable result: %+v", fix.Unavailable)
+	}
+}

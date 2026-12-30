@@ -288,13 +288,27 @@ type ListTopicsResult struct {
 	Topics []TopicSummary `json:"topics"`
 }
 
+// TopicFullReplyStatus distinguishes full-reply read outcomes when IncludeFullReply is set.
+type TopicFullReplyStatus string
+
+const (
+	TopicFullReplyStatusComplete    TopicFullReplyStatus = "complete"
+	TopicFullReplyStatusEmpty       TopicFullReplyStatus = "empty"
+	TopicFullReplyStatusTruncated   TopicFullReplyStatus = "truncated"
+	TopicFullReplyStatusUnavailable TopicFullReplyStatus = "unavailable"
+)
+
 type GetTopicTurnParams struct {
-	TopicID string `json:"topicId"`
-	TurnID  string `json:"turnId,omitempty"`
+	TopicID          string `json:"topicId"`
+	TurnID           string `json:"turnId,omitempty"`
+	TurnSeq          *int   `json:"turnSeq,omitempty"`
+	IncludeFullReply bool   `json:"includeFullReply,omitempty"`
 }
 
 type GetTopicTurnResult struct {
-	Turn *TopicTurnRecord `json:"turn,omitempty"`
+	Turn            *TopicTurnRecord     `json:"turn,omitempty"`
+	FullReplyStatus TopicFullReplyStatus `json:"fullReplyStatus,omitempty"`
+	FullReply       *string              `json:"fullReply,omitempty"`
 }
 
 type CloseTopicParams struct {
