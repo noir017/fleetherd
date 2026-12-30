@@ -87,6 +87,10 @@ jobs:
           test -f dist/webui-assets/manifest.json
           test -f dist/webui-assets/licenses.txt
           node -e "const fs=require('fs');const m=JSON.parse(fs.readFileSync('dist/webui-assets/manifest.json','utf8'));for(const k of ['app','style','codeview']){if(!m[k])throw new Error('manifest.json names no '+k);fs.accessSync('dist/webui-assets/'+m[k]);}"
+          for arch in amd64 arm64; do
+            test -x "dist/gateway-plugins/iteration/linux-$arch/bin/iteration"
+            test -f "dist/gateway-plugins/iteration/linux-$arch/fleetherd-gateway-plugin.json"
+          done
 
       # `npm pack` emits the same tarball `npm publish` would, so what a user
       # installs from the Release is byte-identical to a real release build.

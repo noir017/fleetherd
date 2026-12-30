@@ -43,6 +43,7 @@ GitHub tarballs (not npm). Formerly `agent-anywhere` (<2.0.0) and `talkcode` (<3
 | `src/history/` | the conversation library, `<configDir>/history.db` |
 | `src/remote/`, `remote/` | agents on other machines: the gateway's side, and the Go helper on the host |
 | `src/commands/`, `src/cli.ts` | CLI entry points; `start`, `setup`, `doctor` are lazy-imported because every remote agent's command runs this binary |
+| `plugins/iteration/`, `sdk/`, `protocol/` | the bundled iteration plugin (Go), plugin SDKs and wire specs; its logic never goes into `src/` |
 | `src/types.ts`, `src/legacy-name.ts` | shared data shapes, types only; what 3.x still reads under the old name |
 | `skill/`, `skill-super/` | the two skills the daemon links into every harness (`skill-setup/` is published, not linked) |
 | `agy-plugin/`, `examples/`, `scripts/`, `docker/`, `test/` | bundled agy hook, sample plugin, dev and release scripts, image and host wrapper, Playwright E2E |

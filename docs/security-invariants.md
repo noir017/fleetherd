@@ -350,6 +350,25 @@ its own iteration, the files are there to be read. Tell
 the operator so where they start one ([docs/iterations.md](iterations.md#what-it-does-not-stop)); do
 not describe any of it as isolation.
 
+**Plugin-managed work sessions and startup scope grants (`grants.scope`, decided with the operator on
+2026-12-29)** (`daemon/plugins/topics.ts`, `daemon/plugins/scope-grants.ts`, `daemon/plugins/views.ts`).
+By default, a gateway plugin's `topics.open` does not bypass human confirmation: the gateway posts a
+`ptp:` Start/Cancel button card, and cancel, timeout, an unauthorized click, or a channel without
+buttons refuses (`confirmation_unavailable` — a failure to ask never becomes yes;
+`src/daemon/plugins/topics.test.ts`). A single startup scope grant (`grants.scope`) is the one
+pre-authorized exception: a gateway-verified human approval — either a click on a `gsg:` grant card
+or a single-use `approvalToken` minted by the gateway during an authenticated `views.call` — lets
+that plugin run work sessions (`topics.open`/`topics.send`) and authorized `workspace.*` calls
+within its declared `(scopeId, host, roots, agents, purposes, commands, git)` across restarts
+without per-call cards. Because `views.call` mints `approvalToken` for any authenticated view call,
+an enabled plugin's own page script can start an iteration without a separate card click (enabling a
+plugin is trusting it; invariant 12). Hard boundaries: plugins cannot self-approve via forged flags
+(`approved`/`approvedBy`/`skipConfirm`) or forged/replayed tokens; `deploy` commands are excluded
+from startup scope grants; no reverse command exposes or mutates grants; any out-of-scope agent,
+root escape, impersonated purpose, re-binding, or post-revocation call fails closed back to the
+per-call `ptp:` card; revoking a grant cancels sessions, workspace access, commands, and pending
+queued launches together (`src/daemon/plugins/scope-grants.test.ts`).
+
 ## 7. Push endpoints
 
 **The web UI POSTs only to push services.** A push subscription's endpoint is a URL a browser chose,
@@ -612,16 +631,18 @@ last so plugins can never shadow built-in routes. Do not add an in-UI installer,
 directory/manifest allowlist checks, or strip the `[plugin:<id>]` prefix.
 
 **Gateway plugins (`plugins:` at the top level of `config.yaml`) follow the same trust boundary.**
-They are off by default (`[]`, each entry `enabled: false`) and can only be registered or enabled by
-editing `config.yaml` directly (`/setting plugins` is refused by name in `core/settings.ts`, and no
-web route, reverse command, or MCP tool may write `plugins`). Enabling a gateway plugin trusts it to
+They are off by default (`[]`, each entry `enabled: false`) and accept either `id:` (bundled under
+`dist/gateway-plugins/<id>/<platform>-<arch>/`, `daemon/plugins/bundled.ts`) or `path:`, mutually
+exclusive; disabled entries do not touch disk. They can only be registered or enabled by editing
+`config.yaml` directly (`/setting plugins` is refused by name in `core/settings.ts`, and no web
+route, reverse command, or MCP tool may write `plugins`). Enabling a gateway plugin trusts it to
 execute code as the gateway OS account — running in a separate process only isolates crashes and
-does not prevent file or network access as that account. Enabled directories are checked against the
-same shared forbidden roots (`core/plugin-roots.ts` `forbiddenPluginRoots`: every Web UI instance's
-`files.roots`, plus every local agent's `cwd` and `~/.fleetherd/agents/<id>`) via
-`assertSafePluginDir` before manifest validation (`daemon/plugins/trusted.ts`
-`resolveTrustedGatewayPlugins`), and `doctor` lists every registered entry with the OS-account
-execution warning.
+does not prevent file or network access as that account. Enabled directories (bundled `id:` entries
+included) are checked against the same shared forbidden roots (`core/plugin-roots.ts`
+`forbiddenPluginRoots`: every Web UI instance's `files.roots`, plus every local agent's `cwd` and
+`~/.fleetherd/agents/<id>`) via `assertSafePluginDir` before manifest validation, and bundled
+entries must match their manifest `id` (`daemon/plugins/trusted.ts`, `src/daemon/plugins/bundled.test.ts`);
+`doctor` lists every registered entry with the OS-account execution warning.
 
 What else holds gateway plugins at runtime:
 - **Separate process with minimal allowlisted environment** (`daemon/plugins/launcher.ts`
@@ -660,7 +681,55 @@ What else holds gateway plugins at runtime:
   resolved values are registered with `secrets` redaction immediately, and the Web UI panel exposes
   only `secretSet`, `secretState`, and `envVar`.
 - **Bounded Web UI management surface** (`platform/webui/gateway-plugin-routes.ts`,
-  `daemon/plugins/panel.ts`): the Web UI exposes only four `GUARDED` routes mounted before
-  `/api/plugins/` (`GET /api/gateway-plugins`, `GET /api/gateway-plugins/detail`,
+  `platform/webui/gateway-plugin-view-routes.ts`, `daemon/plugins/panel.ts`, `views.ts`): the Web UI
+  exposes only four `GUARDED` management routes mounted before `/api/plugins/`
+  (`GET /api/gateway-plugins`, `GET /api/gateway-plugins/detail`,
   `GET /api/gateway-plugins/logs`, `POST /api/gateway-plugins/settings` with a 64 KiB body cap) and
-  no install, enable, disable, or restart controls.
+  no install, enable, disable, or restart controls. Plugin views run behind session-bound `GUARDED`
+  view/stream routes in sandboxed iframes (`sandbox allow-scripts allow-forms`,
+  `script-src 'sha256-...'`, `connect-src 'none'`; `src/daemon/plugins/views.test.ts`).
+- **Startup scope grants and tool-permission separation (`grants.scope`)**
+  (`daemon/plugins/scope-grants.ts`, `topics-permission.ts`, `bound-tools.ts`): see section 6 for
+  startup grant boundaries (`src/daemon/plugins/scope-grants.test.ts`). Startup grants never
+  override tool permissions (`permissions: ask`): plugins receive only redacted, read-only
+  `topic.permission.waiting`/`resolved` events and `pendingPermission` summaries, with no approval
+  RPC (`src/daemon/plugins/topics-permission.test.ts`). Only `scope: 'bound'` tools explicitly bound
+  to a plugin-managed topic via `topics.open`/`topics.set-tools` auto-allow under `permissions: ask`
+  and revert immediately on revoke or close (`src/daemon/plugins/bound-tools.test.ts`).
+- **`workspace.*` allowlists (`workspace.files`, `workspace.exec`, `workspace.git`)**
+  (`daemon/plugins/workspace.ts`, `workspace-git-policy.ts`, `workspace-paths.ts`,
+  `workspace-grants.ts`):
+  - `workspace.files` is confined to authorized roots (real paths checked on local and remote
+    hosts), rejects path escapes, symlinks leading outside roots, and `.git` internals (except
+    writing a plain `.git/info/exclude`), and enforces version-checked writes (`src/daemon/plugins/workspace.test.ts`,
+    `workspace-paths.test.ts`, `workspace-trees.test.ts`).
+  - `workspace.exec` runs only grant-authorized commands (re-approval required on change, `deploy`
+    separated) with isolated env (no gateway secrets) and output redaction
+    (`src/daemon/plugins/workspace.test.ts`).
+  - `workspace.git` read subcommands enforce strict per-subcommand option allowlists (`GIT_OPTIONS`
+    in `workspace-git-policy.ts`, values bound inside options so a value cannot be parsed as a flag
+    like `--output`) and reject out-of-repo pathspecs; ref-mutating subcommands (`branch`,
+    `worktree add -b`, `merge`, `update-ref`, `push`) require an active scope grant covering
+    `git.targetBranches` or `git.branchPrefixes` (no force push or history rewrite; checked-out
+    fast-forward only as `merge --ff-only <sha>` when `git.allowCheckoutFastForward: true`;
+    `src/daemon/plugins/workspace-git-options.test.ts`, `src/daemon/plugins/workspace.test.ts`).
+- **Plugin triggers (`triggers.manage` / `gateway.triggers`)** (`daemon/plugins/triggers.ts`):
+  cron and one-shot triggers fire events only to the owning `pluginId`, reject arbitrary gateway
+  command fields, and never fire for disabled or uninstalled plugins
+  (`src/daemon/plugins/triggers.test.ts`).
+- **Managed topic ownership, human control, and visibility (`topics.manage`)**
+  (`daemon/plugins/topics.ts`, `topics-control.ts`, `topics-visibility.ts`):
+  - Ownership is bound to `pluginId` across restarts; cross-plugin access and claiming ordinary user
+    topics are rejected (`src/daemon/plugins/topics.test.ts`).
+  - Human control (`ptc:` buttons: pause, resume, takeover, handback, terminate, pause-all,
+    resume-all) works while the plugin is offline, rejects unauthorized users, and persists in
+    `<configDir>/plugin-topics-control.json`. Normal interjection does not trigger takeover;
+    explicit takeover blocks plugin auto-dispatch (pre-queued automated turns execute 0 times);
+    `terminate` never revives; `topics.reset` refuses while busy/paused/taken over/terminated
+    without sending compaction commands (`src/daemon/plugins/topics-control.test.ts`).
+  - `topics.set-visibility` collapses only the calling plugin's `work` sessions (never `primary` or
+    foreign topics), refuses running/waiting-for-human/pending-permission/failed/taken-over
+    sessions, and restores immediately on human interaction with a hold window
+    (`src/daemon/plugins/topics-visibility.test.ts`).
+  - `agents.health` (`daemon/plugins/agent-health.ts`) is read-only and aggregates availability and
+    quota without exposing account identifiers or credentials (`src/daemon/plugins/agent-health.test.ts`).
