@@ -345,3 +345,32 @@ func TestAGapWaitsForADecisionUnlessAReviewPassedIt(t *testing.T) {
 		t.Fatalf("detail %q", task.WaitDetail)
 	}
 }
+
+func TestABrokenReviewIsTriedAgainAloneAndTheWorkIsNotRedone(t *testing.T) {
+	r := newRig(t)
+	var mu sync.Mutex
+	tries := 0
+	r.roles(committer, func(topic, _, _ string) (string, error) {
+		mu.Lock()
+		tries++
+		n := tries
+		mu.Unlock()
+		if n == 1 {
+			return "", fmt.Errorf("the reviewer's browser is gone")
+		}
+		r.toolVerdict(topic, "pass", "checked it with the browser back")
+		return "ok", nil
+	})
+	it := r.begin(func(c *store.Config) { c.Verification = "all"; c.Acceptance = "auto" }, titled("only task")...)
+	task := r.waitTask(it.ID, "t1", waitingFor(WaitRunFailed))
+	if task.Phase != store.PhaseReview || !strings.Contains(task.WaitDetail, "browser is gone") {
+		t.Fatalf("%s", mustJSONText(task))
+	}
+	if _, err := r.eng.Retry(context.Background(), person, DecideInput{Iteration: it.ID, Task: "t1"}); err != nil {
+		t.Fatal(err)
+	}
+	r.waitState(it.ID, store.StateCompleted, 20*time.Second)
+	if w, v := r.count(isWork), r.count(isReview); w != 1 || v != 2 {
+		t.Fatalf("%d executor and %d review prompts, want 1 and 2", w, v)
+	}
+}
