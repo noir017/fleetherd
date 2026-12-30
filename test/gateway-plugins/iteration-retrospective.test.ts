@@ -65,6 +65,7 @@ function seedRoles(
   roles: readonly { role: string; ordinal: number; agentId: string }[]
 ): void {
   const db = new DatabaseSync(dbPath);
+  db.exec('PRAGMA busy_timeout = 5000');
   try {
     const ins = db.prepare(
       `INSERT INTO iteration_roles (iteration_id, role, ordinal, agent_id, model, thinking)
@@ -88,6 +89,7 @@ function insertTask(
   seq: number
 ): void {
   const db = new DatabaseSync(dbPath);
+  db.exec('PRAGMA busy_timeout = 5000');
   const now = Date.now();
   try {
     db.prepare(
