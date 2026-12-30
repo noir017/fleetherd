@@ -339,13 +339,8 @@ func (e *Engine) finishIfDone(ctx context.Context, it store.Iteration) error {
 		return nil
 	}
 	tasks, err := e.st.Tasks(ctx, it.ID)
-	if err != nil || len(tasks) == 0 {
+	if err != nil || (len(tasks) == 0 && it.Config.Manager == nil) || !finished(tasks) {
 		return err
-	}
-	for _, t := range tasks {
-		if t.Phase != store.PhaseDone && t.Phase != store.PhaseSkipped && t.Phase != store.PhaseCancelled {
-			return nil
-		}
 	}
 	runs, err := e.st.ActiveRuns(ctx, it.ID)
 	if err != nil || len(runs) > 0 {
@@ -359,7 +354,8 @@ func (e *Engine) finishIfDone(ctx context.Context, it store.Iteration) error {
 		return err
 	}
 	e.tidyAll(ctx, it, tasks)
-	finished := false
+	ended := false
+	var woke *store.Run
 	err = e.st.Tx(ctx, func(tx *store.Tx) error {
 		cur, err := tx.Iteration(ctx, it.ID)
 		if err != nil || (cur.State != store.StateRunning && cur.State != store.StateDraining) {
@@ -369,24 +365,32 @@ func (e *Engine) finishIfDone(ctx context.Context, it store.Iteration) error {
 			return err
 		}
 		now, err := tx.Tasks(ctx, it.ID)
-		if err != nil {
+		if err != nil || !finished(now) {
 			return err
 		}
-		for _, t := range now {
-			if t.Phase != store.PhaseDone && t.Phase != store.PhaseSkipped && t.Phase != store.PhaseCancelled {
-				return nil
-			}
-		}
-		if err := tx.UpdateIteration(ctx, it.ID, store.IterationUpdate{State: store.StateCompleted, Reason: unsaid()}); err != nil {
+		done, run, err := listDone(ctx, tx, cur, now)
+		if err != nil || !done {
+			woke = run
 			return err
 		}
-		finished = true
+		u := store.IterationUpdate{State: store.StateCompleted}
+		if cur.StateReason.Set() && cur.StateReason.Code == "landing_pending" {
+			u.Reason = unsaid()
+		}
+		if err := tx.UpdateIteration(ctx, it.ID, u); err != nil {
+			return err
+		}
+		ended = true
 		_, err = tx.Record(ctx, store.HistoryEntry{IID: it.ID, EventKey: fmt.Sprintf("completed:%s:%d", it.ID, tx.Now()), Actor: "plugin", Kind: "completed",
 			Detail: mustJSON(map[string]int{"tasks": len(tasks)})})
 		return err
 	})
-	if finished {
+	if ended {
 		e.changed(it.ID)
+	}
+	if woke != nil {
+		e.changed(it.ID)
+		e.spawnRun(it, *woke)
 	}
 	return err
 }

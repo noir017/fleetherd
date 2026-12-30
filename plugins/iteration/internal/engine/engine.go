@@ -38,6 +38,8 @@ type Options struct {
 	Changed func(iid string)
 	// CheckEvery is how often a working session is looked at when no event said it ended.
 	CheckEvery time.Duration
+	// Minute is how long a minute of the main agent's wake interval is; tests make it short.
+	Minute time.Duration
 }
 
 type Engine struct {
@@ -58,6 +60,8 @@ type Engine struct {
 	repoLocks map[string]*sync.Mutex
 	begins    map[string]*sync.Mutex
 	landing   map[string]landMemo
+	alarms    map[string]time.Time
+	minute    time.Duration
 	wg        sync.WaitGroup
 }
 
@@ -76,12 +80,15 @@ func New(o Options) *Engine {
 	if o.CheckEvery <= 0 {
 		o.CheckEvery = time.Minute
 	}
+	if o.Minute <= 0 {
+		o.Minute = time.Minute
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Engine{
 		st: o.Store, gw: o.Gateway, now: o.Now, logf: o.Logf, changed: o.Changed, every: o.CheckEvery,
 		ctx: ctx, cancel: cancel, wakes: map[string]*wakeState{}, busy: map[string]bool{}, failures: map[string]int{},
 		checked: map[string]time.Time{}, repoLocks: map[string]*sync.Mutex{}, begins: map[string]*sync.Mutex{},
-		landing: map[string]landMemo{},
+		landing: map[string]landMemo{}, alarms: map[string]time.Time{}, minute: o.Minute,
 	}
 }
 
@@ -272,6 +279,9 @@ func (e *Engine) advance(ctx context.Context, iid string) error {
 	}
 	if it.State == store.StateRunning {
 		if err := e.dispatch(ctx, it); err != nil {
+			return err
+		}
+		if err := e.stepManager(ctx, it); err != nil {
 			return err
 		}
 	}

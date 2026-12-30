@@ -23,6 +23,8 @@ type rig struct {
 	mu   sync.Mutex
 	eng  *Engine
 	st   *store.Store
+	// minute is the engine's minute, for the main agent's wake interval.
+	minute time.Duration
 }
 
 // newRig makes a repository whose checkout has the person's own unfinished work in it: a modified file, a staged
@@ -96,7 +98,7 @@ func (r *rig) start() {
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	eng := New(Options{Store: st, Gateway: r.gw, CheckEvery: time.Hour, Logf: r.t.Logf})
+	eng := New(Options{Store: st, Gateway: r.gw, CheckEvery: time.Hour, Logf: r.t.Logf, Minute: r.minute})
 	r.mu.Lock()
 	r.eng, r.st = eng, st
 	r.mu.Unlock()

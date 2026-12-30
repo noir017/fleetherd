@@ -196,6 +196,10 @@ type RunInput struct {
 	Brief string `json:"brief,omitempty"`
 	// Failed is how the task's previous session ended, when this run takes over after it failed.
 	Failed *Failed `json:"failed,omitempty"`
+	// Wake is why the main agent was woken: start, done or interval. Mark is the task list as it stood when it was
+	// woken with every task done; the list is finished once a turn ends with it still so.
+	Wake string `json:"wake,omitempty"`
+	Mark string `json:"mark,omitempty"`
 }
 
 // Failed names the agent of a session that failed a task, and what it failed with.

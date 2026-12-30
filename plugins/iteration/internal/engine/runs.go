@@ -454,6 +454,11 @@ func (e *Engine) failRun(ctx context.Context, runID string, cause error) error {
 		case errors.As(cause, &s):
 			detail = s.said
 		}
+		if run.Role == store.RoleManager {
+			if err := tx.UpdateIteration(ctx, run.IID, store.IterationUpdate{Reason: say("manager_failed", "error", clip(errText(cause), 500))}); err != nil {
+				return err
+			}
+		}
 		if run.Task != "" {
 			it, err := tx.Iteration(ctx, run.IID)
 			if err != nil {
@@ -710,13 +715,17 @@ func (e *Engine) ownWorktree(ctx context.Context, h *gitops.Handle, in store.Run
 // return the same session. The session works in the project's root, which outlives every worktree: its message
 // says where to work.
 func (e *Engine) open(ctx context.Context, it store.Iteration, run store.Run) error {
-	task, err := e.st.Task(ctx, it.ID, run.Task)
-	if err != nil {
-		return err
+	title := "main agent"
+	if run.Task != "" {
+		task, err := e.st.Task(ctx, it.ID, run.Task)
+		if err != nil {
+			return err
+		}
+		title = task.Spec.Title
 	}
 	c := run.Input.Candidate
 	res, err := e.gw.OpenWorkSession(ctx, sdk.OpenWorkSessionParams{
-		OperationID: "open:" + run.ID, Key: run.TopicKey, AgentID: c.Agent, Title: clip(it.Config.Title+" · "+task.Spec.Title, 120),
+		OperationID: "open:" + run.ID, Key: run.TopicKey, AgentID: c.Agent, Title: clip(it.Config.Title+" · "+title, 120),
 		Cwd: it.Config.Root, Model: c.Model, Effort: c.Effort, GrantID: it.GrantID, ScopeID: it.ID, Purpose: run.Input.Purpose, Host: c.Host,
 		Tools: run.Input.Tools,
 	})
@@ -771,6 +780,17 @@ func (e *Engine) send(ctx context.Context, it store.Iteration, run store.Run) er
 
 // message is what the run's session is sent, as it is to go: whole, or a pointer to where it was written.
 func (e *Engine) message(ctx context.Context, it store.Iteration, run store.Run) (string, error) {
+	if run.Role == store.RoleManager {
+		f, err := e.facts(ctx, it)
+		if err != nil {
+			return "", err
+		}
+		s, err := e.summary(ctx, it, f)
+		if err != nil {
+			return "", err
+		}
+		return ManagerBrief(it, run, s, f.decisions()), nil
+	}
 	task, err := e.st.Task(ctx, it.ID, run.Task)
 	if err != nil {
 		return "", err

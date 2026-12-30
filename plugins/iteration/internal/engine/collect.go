@@ -36,8 +36,11 @@ func (e *Engine) collect(ctx context.Context, it store.Iteration, run store.Run)
 		s := turnEnded("turn_stopped", "the turn stopped: ", last.Error)
 		return e.failRun(ctx, run.ID, &s)
 	}
-	if run.Role == store.RoleReview {
+	switch run.Role {
+	case store.RoleReview:
 		return e.collectReview(ctx, it, run)
+	case store.RoleManager:
+		return e.collectManager(ctx, it, run)
 	}
 	reply, facts, err := e.readReply(ctx, run, last)
 	if err != nil {

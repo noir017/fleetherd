@@ -441,7 +441,10 @@ func (e *Engine) Verify(ctx context.Context, a Actor, in VerifyInput) (VerifyRes
 	if err != nil {
 		return VerifyResult{}, err
 	}
-	bound := b != nil && b.Task != "" && (in.Iteration == "" || in.Iteration == b.IID) && (in.Task == "" || in.Task == b.Task)
+	if b != nil && in.Iteration == "" {
+		in.Iteration = b.IID
+	}
+	bound := b != nil && b.Task != "" && in.Iteration == b.IID && (in.Task == "" || in.Task == b.Task)
 	if bound {
 		in.Iteration, in.Task = b.IID, b.Task
 		if in.Rev == 0 && b.Role == store.RoleReview {
