@@ -87,16 +87,24 @@ func (m *Manager) dayKey(tzName string) string {
 	return now.Format("2006-01-02")
 }
 
-func (m *Manager) selectManagerCandidate(ctx context.Context, iterationID string) (roles.SelectionResult, error) {
-	allCandidates, err := m.st.ListRoleCandidates(ctx, iterationID)
+func (m *Manager) managerCandidates(ctx context.Context, iterationID string) ([]domain.RoleCandidate, error) {
+	all, err := m.st.ListRoleCandidates(ctx, iterationID)
 	if err != nil {
-		return roles.SelectionResult{}, err
+		return nil, err
 	}
 	var candidates []domain.RoleCandidate
-	for _, c := range allCandidates {
+	for _, c := range all {
 		if c.Role == domain.RoleManager {
 			candidates = append(candidates, c)
 		}
+	}
+	return candidates, nil
+}
+
+func (m *Manager) selectManagerCandidate(ctx context.Context, iterationID string) (roles.SelectionResult, error) {
+	candidates, err := m.managerCandidates(ctx, iterationID)
+	if err != nil {
+		return roles.SelectionResult{}, err
 	}
 	if len(candidates) == 0 {
 		return roles.SelectionResult{}, fmt.Errorf("%w: no manager role configured for iteration %q", ErrNoManagerCandidate, iterationID)
@@ -110,7 +118,7 @@ func (m *Manager) selectManagerCandidate(ctx context.Context, iterationID string
 	}
 	sel, err := roles.SelectCandidate(candidates, states, nil)
 	if err != nil {
-		return roles.SelectionResult{}, fmt.Errorf("%w: %v", ErrNoManagerCandidate, err)
+		return roles.SelectionResult{}, fmt.Errorf("%w: %w", ErrNoManagerCandidate, err)
 	}
 	return sel, nil
 }
@@ -213,6 +221,44 @@ func (m *Manager) ensurePrimaryTopicLocked(ctx context.Context, req EnsureTopicR
 		}
 	}
 	return EnsureTopicResult{Session: sess, Created: ensured.Created}, nil
+}
+
+// bindSelectedManager has the primary topic go to whom the iteration's settings choose now, before anything is sent
+// there: the person may have changed the main agent or its model since the session was made, and from then on only
+// that agent's calls are taken as the main agent's.
+func (m *Manager) bindSelectedManager(ctx context.Context, sess store.ManagerSession) (store.ManagerSession, error) {
+	sel, err := m.selectManagerCandidate(ctx, sess.IterationID)
+	c := sel.Candidate
+	if errors.Is(err, roles.ErrNoAvailableCandidate) {
+		// Nobody it may ask is free: it is asked all the same, as before, and a turn that comes to nothing is tried again
+		// with the backoff of retry_backoff, instead of the planning stopping until somebody looks.
+		c, err = m.boundOrFirstManager(ctx, sess)
+	}
+	if err != nil {
+		return sess, err
+	}
+	if c.AgentID == sess.AgentID && c.Model == sess.Model && c.Thinking == sess.Thinking {
+		return sess, nil
+	}
+	sess.AgentID, sess.Model, sess.Thinking = c.AgentID, c.Model, c.Thinking
+	return m.st.SaveManagerSession(ctx, sess)
+}
+
+// boundOrFirstManager is the candidate the primary topic is bound to, as the person has it now, or else their first.
+func (m *Manager) boundOrFirstManager(ctx context.Context, sess store.ManagerSession) (domain.RoleCandidate, error) {
+	candidates, err := m.managerCandidates(ctx, sess.IterationID)
+	if err != nil {
+		return domain.RoleCandidate{}, err
+	}
+	if len(candidates) == 0 {
+		return domain.RoleCandidate{}, fmt.Errorf("%w: no manager role configured for iteration %q", ErrNoManagerCandidate, sess.IterationID)
+	}
+	for _, c := range candidates {
+		if c.AgentID == sess.AgentID {
+			return c, nil
+		}
+	}
+	return candidates[0], nil
 }
 
 // TriggerPlan wakes the manager to decompose a goal or re-plan when tasks/edges/direction changed.
@@ -425,34 +471,11 @@ func (m *Manager) invokeManagerLocked(
 	}
 	res.LeaseToken = lease.Token
 
-	// Session length check: reset via B3 topics.reset at turn boundary without any compaction command.
-	rehydrated := false
-	if sess.TurnCount >= cfg.SessionMaxTurns || sess.SessionTokens >= cfg.SessionMaxTokens {
-		resetRes, resetErr := m.topics.ResetTopicSession(ctx, gatewayplugin.ResetTopicSessionParams{
-			OperationID: fmt.Sprintf("manager-reset:%s:g%d:%d", req.IterationID, sess.Generation, m.st.NowMs()),
-			TopicID:     sess.TopicID,
-			AgentID:     sess.AgentID,
-			Cwd:         cfg.Cwd,
-			Model:       sess.Model,
-			Effort:      sess.Thinking,
-			Reason:      "session_length_threshold",
-		})
-		if resetErr != nil {
-			_, _ = m.st.ReleasePlannerLease(ctx, req.IterationID, leaseSessionID, lease.Token)
-			return res, fmt.Errorf("reset long manager session: %w", resetErr)
-		}
-		sess.Generation = resetRes.Generation
-		if sess.Generation <= 0 {
-			sess.Generation = 1
-		}
-		sess.TurnCount = 0
-		sess.SessionTokens = 0
-		sess.ResetCount++
-		sess.LastResetAt = m.st.NowMs()
-		rehydrated = true
-		res.SessionReset = true
-		res.Generation = sess.Generation
+	if sess, err = m.bindSelectedManager(ctx, sess); err != nil {
+		_, _ = m.st.ReleasePlannerLease(ctx, req.IterationID, leaseSessionID, lease.Token)
+		return res, err
 	}
+	res.AgentID = sess.AgentID
 
 	// Ensure bound manager tools are attached on the primary topic.
 	if _, toolErr := m.topics.SetTopicTools(ctx, gatewayplugin.SetTopicToolsParams{
@@ -510,7 +533,6 @@ func (m *Manager) invokeManagerLocked(
 		MemoryContext:      memContext,
 		ExplorationHistory: expHistory,
 		ReadyCount:         len(ready),
-		Rehydrated:         rehydrated,
 		Again:              again,
 	})
 

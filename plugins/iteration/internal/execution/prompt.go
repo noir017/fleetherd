@@ -42,12 +42,13 @@ type briefSection struct {
 	name    string
 	heading string
 	body    string
-	// trimOrder determines which sections are trimmed first when over budget (lower = trimmed first).
+	// trimOrder: background is trimmed when over budget, lowest first; 0 is never trimmed.
 	trimOrder int
 }
 
-// BuildTaskBrief programmatically assembles a deterministic task brief within MaxRunes,
-// marking any truncation explicitly and always preserving the result-submission contract.
+// BuildTaskBrief assembles a deterministic task brief. Over MaxRunes only background (memory, prerequisites, direction)
+// is trimmed, each cut marked; what the person asked for and the criteria are never cut, and the brief goes out longer
+// than MaxRunes rather than without them.
 func BuildTaskBrief(in BriefInput) BuiltPrompt {
 	limit := in.MaxRunes
 	if limit <= 0 {
@@ -91,13 +92,13 @@ func BuildTaskBrief(in BriefInput) BuiltPrompt {
 		}
 	}
 	if reqBody != "" {
-		sections = append(sections, briefSection{name: "requirements", heading: "## Task Requirements", body: reqBody, trimOrder: 4})
+		sections = append(sections, briefSection{name: "requirements", heading: "## Task Requirements", body: reqBody})
 	}
 	if s := strings.TrimSpace(in.AcceptanceCriteria); s != "" {
-		sections = append(sections, briefSection{name: "acceptance_criteria", heading: "## Acceptance Criteria", body: s, trimOrder: 5})
+		sections = append(sections, briefSection{name: "acceptance_criteria", heading: "## Acceptance Criteria", body: s})
 	}
 	if s := strings.TrimSpace(in.WorkspaceNotice); s != "" {
-		sections = append(sections, briefSection{name: "workspace_rules", heading: "## Workspace Rules", body: s, trimOrder: 5})
+		sections = append(sections, briefSection{name: "workspace_rules", heading: "## Workspace Rules", body: s})
 	}
 	if s := strings.TrimSpace(in.PrereqBlock); s != "" {
 		sections = append(sections, briefSection{name: "prerequisites", heading: "## Prerequisite Outputs", body: s, trimOrder: 2})
@@ -106,10 +107,10 @@ func BuildTaskBrief(in BriefInput) BuiltPrompt {
 		sections = append(sections, briefSection{name: "memory", heading: "## Iteration Memory", body: s, trimOrder: 1})
 	}
 	if s := strings.TrimSpace(in.HumanHint); s != "" {
-		sections = append(sections, briefSection{name: "human_hint", heading: store.HumanHintHeading, body: s, trimOrder: 6})
+		sections = append(sections, briefSection{name: "human_hint", heading: store.HumanHintHeading, body: s})
 	}
 	if s := strings.TrimSpace(in.ExtraBrief); s != "" {
-		sections = append(sections, briefSection{name: "rework", heading: "## Rework Feedback & Guidance", body: s, trimOrder: 6})
+		sections = append(sections, briefSection{name: "rework", heading: "## Rework Feedback & Guidance", body: s})
 	}
 
 	render := func(secs []briefSection) string {
@@ -136,13 +137,13 @@ func BuildTaskBrief(in BriefInput) BuiltPrompt {
 		}
 	}
 
-	// Trim sections in ascending trimOrder until within budget.
+	// Trim background in ascending trimOrder until within budget.
 	trimmed := make([]briefSection, len(sections))
 	copy(trimmed, sections)
 	var truncatedNames []string
 	truncatedSet := make(map[string]bool)
 
-	for order := 1; order <= 5; order++ {
+	for order := 1; order <= 3; order++ {
 		curText := render(trimmed)
 		excess := utf8.RuneCountInString(curText) - limit
 		if excess <= 0 {
@@ -177,26 +178,11 @@ func BuildTaskBrief(in BriefInput) BuiltPrompt {
 	}
 
 	finalText := render(trimmed)
-	finalRunes := utf8.RuneCountInString(finalText)
-	if finalRunes > limit {
-		// Last-resort hard cap while keeping the footer visible.
-		marker := fmt.Sprintf("\n\n[truncated: original %d chars, limit %d chars]\n\n", origRunes, limit)
-		avail := limit - utf8.RuneCountInString(footer) - utf8.RuneCountInString(marker)
-		if avail < 0 {
-			avail = 0
-		}
-		finalText = truncateRunes(finalText, avail) + marker + footer
-		finalRunes = utf8.RuneCountInString(finalText)
-		if len(truncatedNames) == 0 {
-			truncatedNames = append(truncatedNames, "brief")
-		}
-	}
-
 	return BuiltPrompt{
 		Text:              finalText,
-		Runes:             finalRunes,
+		Runes:             utf8.RuneCountInString(finalText),
 		OriginalRunes:     origRunes,
-		Truncated:         true,
+		Truncated:         len(truncatedNames) > 0,
 		TruncatedSections: truncatedNames,
 	}
 }

@@ -142,6 +142,14 @@ type RecordVerificationVerdictInput struct {
 	Actor              string
 }
 
+// VerificationPolicyPatch carries only what a person changed; a nil field keeps what is stored.
+type VerificationPolicyPatch struct {
+	Mode                *domain.VerificationMode
+	AllowManagerDecide  *bool
+	UnifiedRequirements *string
+	UpdatedBy           string
+}
+
 // SetVerificationPolicy persists the iteration verification policy and syncs iterations.verification_mode.
 func (s *Store) SetVerificationPolicy(
 	ctx context.Context,
@@ -151,6 +159,87 @@ func (s *Store) SetVerificationPolicy(
 	if strings.TrimSpace(policy.IterationID) == "" {
 		return VerificationPolicy{}, fmt.Errorf("%w: iterationId is required", domain.ErrInvalidInput)
 	}
+	err := s.WithTx(ctx, func(tx *sql.Tx) error {
+		if _, err := s.GetIterationTx(ctx, tx, policy.IterationID); err != nil {
+			return err
+		}
+		var err error
+		policy, err = s.writeVerificationPolicyTx(ctx, tx, policy, eventID)
+		return err
+	})
+	if err != nil {
+		return VerificationPolicy{}, err
+	}
+	return policy, nil
+}
+
+// PatchVerificationPolicy changes only the fields the patch names, in one transaction with reading the rest.
+func (s *Store) PatchVerificationPolicy(
+	ctx context.Context,
+	iterationID string,
+	patch VerificationPolicyPatch,
+	eventID string,
+) (VerificationPolicy, error) {
+	if strings.TrimSpace(iterationID) == "" {
+		return VerificationPolicy{}, fmt.Errorf("%w: iterationId is required", domain.ErrInvalidInput)
+	}
+	var out VerificationPolicy
+	err := s.WithTx(ctx, func(tx *sql.Tx) error {
+		it, err := s.GetIterationTx(ctx, tx, iterationID)
+		if err != nil {
+			return err
+		}
+		cur, err := getVerificationPolicyTx(ctx, tx, it)
+		if err != nil {
+			return err
+		}
+		if patch.Mode != nil {
+			cur.Mode = *patch.Mode
+		}
+		if patch.AllowManagerDecide != nil {
+			cur.AllowManagerDecide = *patch.AllowManagerDecide
+		}
+		if patch.UnifiedRequirements != nil {
+			cur.UnifiedRequirements = *patch.UnifiedRequirements
+		}
+		cur.UpdatedBy = patch.UpdatedBy
+		out, err = s.writeVerificationPolicyTx(ctx, tx, cur, eventID)
+		return err
+	})
+	if err != nil {
+		return VerificationPolicy{}, err
+	}
+	return out, nil
+}
+
+func getVerificationPolicyTx(ctx context.Context, tx *sql.Tx, it domain.Iteration) (VerificationPolicy, error) {
+	p := VerificationPolicy{IterationID: it.ID}
+	var mode string
+	var allowMgr int
+	err := tx.QueryRowContext(ctx, `
+		SELECT mode, allow_manager_decide, unified_requirements, updated_by, updated_at
+		FROM verification_policies
+		WHERE iteration_id = ?
+	`, it.ID).Scan(&mode, &allowMgr, &p.UnifiedRequirements, &p.UpdatedBy, &p.UpdatedAt)
+	switch {
+	case err == nil:
+		p.Mode = domain.VerificationMode(mode)
+		p.AllowManagerDecide = allowMgr != 0
+		return p, nil
+	case errors.Is(err, sql.ErrNoRows):
+		p.Mode = it.VerificationMode
+		return p, nil
+	default:
+		return VerificationPolicy{}, fmt.Errorf("get verification_policy: %w", err)
+	}
+}
+
+func (s *Store) writeVerificationPolicyTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	policy VerificationPolicy,
+	eventID string,
+) (VerificationPolicy, error) {
 	if policy.Mode == "" {
 		policy.Mode = domain.VerifyAll
 	}
@@ -162,47 +251,39 @@ func (s *Store) SetVerificationPolicy(
 	if eventID == "" {
 		eventID = fmt.Sprintf("evt-verify-policy:%s:%d", policy.IterationID, now)
 	}
-
-	err := s.WithTx(ctx, func(tx *sql.Tx) error {
-		if _, err := s.GetIterationTx(ctx, tx, policy.IterationID); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO verification_policies (
-				iteration_id, mode, allow_manager_decide, unified_requirements, updated_by, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?)
-			ON CONFLICT (iteration_id) DO UPDATE SET
-				mode = excluded.mode,
-				allow_manager_decide = excluded.allow_manager_decide,
-				unified_requirements = excluded.unified_requirements,
-				updated_by = excluded.updated_by,
-				updated_at = excluded.updated_at
-		`, policy.IterationID, string(policy.Mode), boolToInt(policy.AllowManagerDecide),
-			policy.UnifiedRequirements, policy.UpdatedBy, now); err != nil {
-			return fmt.Errorf("upsert verification_policy: %w", err)
-		}
-		if _, err := tx.ExecContext(ctx, `
-			UPDATE iterations
-			SET verification_mode = ?, version = version + 1, updated_at = ?
-			WHERE id = ?
-		`, string(policy.Mode), now, policy.IterationID); err != nil {
-			return fmt.Errorf("sync iterations.verification_mode: %w", err)
-		}
-		payload, _ := json.Marshal(map[string]any{
-			"mode":               policy.Mode,
-			"allowManagerDecide": policy.AllowManagerDecide,
-		})
-		_, err := s.AppendEventTx(ctx, tx, domain.Event{
-			EventID:     eventID,
-			IterationID: policy.IterationID,
-			Kind:        "verification.policy.updated",
-			Actor:       policy.UpdatedBy,
-			PayloadJSON: string(payload),
-			CreatedAt:   now,
-		})
-		return err
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO verification_policies (
+			iteration_id, mode, allow_manager_decide, unified_requirements, updated_by, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT (iteration_id) DO UPDATE SET
+			mode = excluded.mode,
+			allow_manager_decide = excluded.allow_manager_decide,
+			unified_requirements = excluded.unified_requirements,
+			updated_by = excluded.updated_by,
+			updated_at = excluded.updated_at
+	`, policy.IterationID, string(policy.Mode), boolToInt(policy.AllowManagerDecide),
+		policy.UnifiedRequirements, policy.UpdatedBy, now); err != nil {
+		return VerificationPolicy{}, fmt.Errorf("upsert verification_policy: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE iterations
+		SET verification_mode = ?, version = version + 1, updated_at = ?
+		WHERE id = ?
+	`, string(policy.Mode), now, policy.IterationID); err != nil {
+		return VerificationPolicy{}, fmt.Errorf("sync iterations.verification_mode: %w", err)
+	}
+	payload, _ := json.Marshal(map[string]any{
+		"mode":               policy.Mode,
+		"allowManagerDecide": policy.AllowManagerDecide,
 	})
-	if err != nil {
+	if _, err := s.AppendEventTx(ctx, tx, domain.Event{
+		EventID:     eventID,
+		IterationID: policy.IterationID,
+		Kind:        "verification.policy.updated",
+		Actor:       policy.UpdatedBy,
+		PayloadJSON: string(payload),
+		CreatedAt:   now,
+	}); err != nil {
 		return VerificationPolicy{}, err
 	}
 	return policy, nil

@@ -28,6 +28,7 @@ var decidesOnWork = map[string]bool{
 	"ui.iteration.task.reject":                true,
 	"ui.iteration.task.reopen":                true,
 	"ui.iteration.task.skip":                  true,
+	"ui.iteration.task.verification":          true,
 	"ui.iteration.tasks.add":                  true,
 	"ui.iteration.lifecycle.pause-immediate":  true,
 	"ui.iteration.lifecycle.pause-scheduling": true,
