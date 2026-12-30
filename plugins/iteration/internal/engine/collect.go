@@ -69,6 +69,9 @@ func manifest(facts store.ReplyFacts, g *store.GitFacts, reply string) store.Man
 
 // newOutput writes the next version of a task's output and moves the task on to review or acceptance.
 func (e *Engine) newOutput(ctx context.Context, tx *store.Tx, it store.Iteration, task, runID string, specRev int, m store.Manifest, reply string) (int, error) {
+	if err := reopen(ctx, tx, it.ID); err != nil {
+		return 0, err
+	}
 	t, err := tx.Task(ctx, it.ID, task)
 	if err != nil {
 		return 0, err

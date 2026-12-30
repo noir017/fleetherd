@@ -39,11 +39,13 @@ type fakeGateway struct {
 	writes  []string
 	// gitCrash, when it says so for a command, has that command run and then the connection reported lost.
 	gitCrash func(args []string) bool
-	agent    func(topic, cwd, prompt string) (string, error)
-	prompts  []prompt
-	crashOn  map[string]int
-	crashed  chan string
-	holdTurn chan struct{}
+	// unavailable has the gateway say it cannot give any turn's reply.
+	unavailable bool
+	agent       func(topic, cwd, prompt string) (string, error)
+	prompts     []prompt
+	crashOn     map[string]int
+	crashed     chan string
+	holdTurn    chan struct{}
 }
 
 type fakeTopic struct {
@@ -292,6 +294,9 @@ func (g *fakeGateway) GetTopicTurn(_ context.Context, p sdk.GetTopicTurnParams, 
 	}
 	turn := *tp.turns[*p.TurnSeq-1]
 	reply := tp.replies[turn.TurnSeq]
+	if g.unavailable {
+		return sdk.GetTopicTurnResult{Turn: &turn, FullReplyStatus: sdk.TopicFullReplyStatusUnavailable}, nil
+	}
 	status := sdk.TopicFullReplyStatusComplete
 	if reply == "" {
 		status = sdk.TopicFullReplyStatusEmpty

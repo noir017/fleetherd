@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -156,5 +157,58 @@ func TestThePageNeedsAPerson(t *testing.T) {
 	}
 	if err := call("operator"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Every entrance names an operation there is, and the manifest declares what the gateway routes to the plugin.
+func TestEveryEntranceLeadsToAnOperationTheManifestDeclares(t *testing.T) {
+	for name, table := range map[string]map[string]string{"page": pageOps, "session": sessionOps, "service": serviceOps} {
+		for k, op := range table {
+			if operations[op] == nil {
+				t.Errorf("%s %s leads to %q, which is no operation", name, k, op)
+			}
+		}
+	}
+	raw, err := os.ReadFile("../../fleetherd-gateway-plugin.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m struct {
+		Contributes struct {
+			SessionActions []struct{ ID string } `json:"sessionActions"`
+			Tools          []struct{ Action string }
+		}
+		Services struct {
+			Provides []struct {
+				ID      string
+				Actions []struct{ ID string }
+			}
+		}
+	}
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err)
+	}
+	declared := map[string]bool{}
+	for _, a := range m.Contributes.SessionActions {
+		declared[a.ID] = true
+	}
+	for k := range sessionOps {
+		if !declared[k] {
+			t.Errorf("session action %s is not in the manifest", k)
+		}
+	}
+	for _, tool := range m.Contributes.Tools {
+		if _, ok := sessionOps[tool.Action]; !ok {
+			t.Errorf("tool action %s is answered by nothing", tool.Action)
+		}
+	}
+	served := map[string]bool{}
+	for _, a := range m.Services.Provides[0].Actions {
+		served[a.ID] = true
+	}
+	for k := range serviceOps {
+		if !served[k] {
+			t.Errorf("service action %s is not in the manifest", k)
+		}
 	}
 }

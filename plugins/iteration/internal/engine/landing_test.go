@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -304,4 +305,73 @@ func TestRestartsAfterAVerdictAndAfterLandingRepeatNothing(t *testing.T) {
 			t.Fatalf("deliveries %v: the one cut off is found landed", methods)
 		}
 	})
+}
+
+func TestAReplyTheGatewayCannotGiveIsAGapNotAnEmptyReply(t *testing.T) {
+	r := newRig(t)
+	r.gw.unavailable = true
+	it := r.begin(plainSettings, titled("only task")...)
+	task := r.waitTask(it.ID, "t1", waitingFor(WaitNeedsDecision))
+	out, _ := r.st.Output(context.Background(), it.ID, "t1", 1)
+	if out.Manifest.Reply.Status != "unavailable" || !strings.Contains(task.WaitDetail, GapReplyUnavailable) || strings.Contains(task.WaitDetail, GapNothingDelivered) {
+		t.Fatalf("%s / %q", mustJSONText(out.Manifest), task.WaitDetail)
+	}
+	brief := ReviewBrief(it, task, store.Run{}, out, "")
+	if !strings.Contains(brief, "could not give the executor's reply") {
+		t.Fatalf("review brief:\n%s", brief)
+	}
+}
+
+func TestReopeningAnUpstreamTaskMarksOnlyWhatUsedIt(t *testing.T) {
+	r := newRig(t)
+	tasks := []TaskInput{{Title: "base", Ref: "b"}, {Title: "built on it", Needs: []string{"b"}}, {Title: "unrelated"}}
+	it := r.begin(plainSettings, tasks...)
+	r.waitState(it.ID, store.StateCompleted, 20*time.Second)
+	ctx := context.Background()
+	if _, err := r.eng.Reject(ctx, person, DecideInput{Iteration: it.ID, Task: "t1", OutputRev: 1, Reason: "base needs another line"}); err != nil {
+		t.Fatal(err)
+	}
+	r.waitTask(it.ID, "t1", func(t store.Task) bool { return t.OutputRev == 2 && t.Phase == store.PhaseDone })
+	r.waitState(it.ID, store.StateCompleted, 20*time.Second)
+	cur, _ := r.st.Iteration(ctx, it.ID)
+	board, _ := r.eng.Board(ctx, cur)
+	rows := map[string]TaskRow{}
+	for _, row := range board.Tasks {
+		rows[row.ID] = row
+	}
+	if rows["t1"].OutputRev != 2 || rows["t1"].Reworks != 0 {
+		t.Fatalf("t1 %s: reopening a taken-in version does not count as a rework", mustJSONText(rows["t1"]))
+	}
+	if s := rows["t2"].StaleInputs; len(s) != 1 || s[0].Task != "t1" || s[0].UsedRev != 1 || s[0].NowRev != 2 {
+		t.Fatalf("t2 stale inputs %s", mustJSONText(s))
+	}
+	if len(rows["t3"].StaleInputs) != 0 || r.count(func(p prompt) bool { return strings.HasPrefix(p.text, "built on it") }) != 1 {
+		t.Fatal("something was run again besides the reopened task")
+	}
+}
+
+func TestInspectTakesWhatAFailedTurnLeft(t *testing.T) {
+	r := newRig(t)
+	r.gw.agent = func(topic, cwd, prompt string) (string, error) {
+		if _, err := committer(topic, cwd, prompt); err != nil {
+			return "", err
+		}
+		return "", fmt.Errorf("the connection to the model dropped")
+	}
+	it := r.begin(plainSettings, titled("only task")...)
+	r.waitTask(it.ID, "t1", waitingFor(WaitRunFailed))
+	ctx := context.Background()
+	ch, err := r.eng.Inspect(ctx, Actor{Kind: ActorAgent, ID: "web:x", Agent: "other"}, DecideInput{Iteration: it.ID, Task: "t1"})
+	if err != nil || len(ch.Tasks) != 1 || ch.Tasks[0].OutputRev != 1 {
+		t.Fatalf("%s %v", mustJSONText(ch), err)
+	}
+	r.waitState(it.ID, store.StateCompleted, 20*time.Second)
+	gitOut(t, r.root, "cat-file", "-e", "main:only-task.txt")
+	out, _ := r.st.Output(ctx, it.ID, "t1", 1)
+	if out.Manifest.Inspected == nil || out.Manifest.Inspected.Agent != "other" || out.Manifest.Reply.Status != "none" {
+		t.Fatalf("%s", mustJSONText(out.Manifest))
+	}
+	if n := r.count(isWork); n != 1 {
+		t.Fatalf("%d executor prompts; inspecting opens no session", n)
+	}
 }

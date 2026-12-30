@@ -315,14 +315,8 @@ func (e *Engine) AddTasks(ctx context.Context, a Actor, in AddInput) (AddResult,
 		if added, err = tx.AddTasks(ctx, it.ID, NewTasks(a, it.Config, request, list)); err != nil {
 			return err
 		}
-		cur, err := tx.Iteration(ctx, it.ID)
-		if err != nil {
+		if err := reopen(ctx, tx, it.ID); err != nil {
 			return err
-		}
-		if cur.State == store.StateCompleted {
-			if err := tx.UpdateIteration(ctx, it.ID, store.IterationUpdate{State: store.StateRunning, Reason: str("")}); err != nil {
-				return err
-			}
 		}
 		ids := make([]string, len(added))
 		for i, t := range added {
@@ -499,6 +493,9 @@ func applyVerdict(ctx context.Context, tx *store.Tx, it store.Iteration, t store
 // at the limit the task waits for someone instead. A return of one already taken in, because it did not land or
 // was found wanting later, does not count.
 func sendBack(ctx context.Context, tx *store.Tx, it store.Iteration, t store.Task, rev int, by store.ActorRef, text string, counts bool) error {
+	if err := reopen(ctx, tx, it.ID); err != nil {
+		return err
+	}
 	reworks := t.Reworks
 	detail := map[string]any{"rev": rev, "by": by, "text": text, "counts": counts}
 	if counts && reworks >= it.Config.ReworkLimit {
@@ -519,4 +516,13 @@ func sendBack(ctx context.Context, tx *store.Tx, it store.Iteration, t store.Tas
 	_, err := tx.Record(ctx, store.HistoryEntry{IID: it.ID, Task: t.ID, EventKey: fmt.Sprintf("returned:%s:%s:%d:%d", it.ID, t.ID, rev, tx.Now()),
 		Actor: fmt.Sprintf("%s:%s", by.Kind, by.ID), Kind: "returned", Detail: mustJSON(detail)})
 	return err
+}
+
+// reopen puts a finished iteration back to work when something new is to be done in it.
+func reopen(ctx context.Context, tx *store.Tx, iid string) error {
+	cur, err := tx.Iteration(ctx, iid)
+	if err != nil || cur.State != store.StateCompleted {
+		return err
+	}
+	return tx.UpdateIteration(ctx, iid, store.IterationUpdate{State: store.StateRunning, Reason: str("")})
 }
