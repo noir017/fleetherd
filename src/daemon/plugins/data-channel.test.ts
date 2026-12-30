@@ -203,4 +203,36 @@ describe('PluginDataChannelServer (R10)', () => {
     expect(oversized.response).toEqual({ ok: false, error: 'handshake_too_large' });
     oversized.socket.destroy();
   });
+
+  it('restores process umask synchronously across concurrent binds while keeping sockets 0600', async () => {
+    if (process.platform === 'win32') return;
+    const baseDir = mkTemp();
+    const srv = new PluginDataChannelServer({ dataBaseDir: baseDir });
+    servers.push(srv);
+
+    const savedUmask = process.umask(0o022);
+    try {
+      const sockA = srv.startPluginSocket('plugin-a');
+      expect(process.umask()).toBe(0o022);
+      expect(fs.statSync(sockA).mode & 0o077).toBe(0);
+
+      const sockB = srv.startPluginSocket('plugin-b');
+      expect(process.umask()).toBe(0o022);
+      expect(fs.statSync(sockB).mode & 0o077).toBe(0);
+
+      await Promise.all([
+        srv.ensurePluginSocket('plugin-a'),
+        srv.ensurePluginSocket('plugin-b'),
+      ]);
+      expect(process.umask()).toBe(0o022);
+      expect(fs.statSync(sockA).mode & 0o777).toBe(0o600);
+      expect(fs.statSync(sockB).mode & 0o777).toBe(0o600);
+
+      const probe = path.join(baseDir, 'probe.txt');
+      fs.writeFileSync(probe, 'ok\n', { mode: 0o444 });
+      expect(fs.statSync(probe).mode & 0o777).toBe(0o444);
+    } finally {
+      process.umask(savedUmask);
+    }
+  });
 });
