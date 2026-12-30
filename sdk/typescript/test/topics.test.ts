@@ -176,3 +176,15 @@ test('topics-manage visibility fixtures and setTopicVisibility wrapper', async (
     [TOPICS_METHODS.setVisibility]
   );
 });
+
+test('topics-manage tells how many background tasks an agent has left', async () => {
+  const fixture = JSON.parse(fs.readFileSync(FIXTURE_PATH, 'utf8')) as Record<string, unknown>;
+  const caller: TopicRpcCaller = {
+    async request<TResult>(): Promise<TResult> {
+      return fixture.waitingOnCommandResult as TResult;
+    },
+  };
+  const got = await getTopic(caller, { topicId: 'web:t:main:th-101' });
+  assert.equal(got.topic.backgroundTasks, 1);
+  assert.equal(got.latestTurn?.backgroundTasks, 1);
+});

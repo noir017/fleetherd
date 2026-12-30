@@ -384,6 +384,7 @@ export class Daemon {
                 replaceManagedSession: (opts) => this.registry.replaceManagedSession(opts),
                 controlStateFile: path.join(configDir(), 'plugin-topics-control.json'),
                 isBusy: (key) => this.registry.isBusy(key),
+                backgroundTasks: (key) => this.registry.backgroundLeft(key),
                 isWaitingForHuman: (key) => this.menus.hasPendingWork(key),
                 isTopicFailed: (key) => {
                   try {
