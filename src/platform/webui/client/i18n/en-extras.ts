@@ -651,8 +651,6 @@ export const enExtras = {
   'iterate.deleteLeft': 'Deleted, but not all of its files',
   'iterate.deleteTaken': '{count} accepted and not in {branch} yet, deleted too.',
   'iterate.start': 'Start',
-  'iter.out.picked': 'Picked several',
-  'iter.out.none': 'Found nothing',
   'iterate.tab.list': 'Jobs',
   'iterate.doneToday': '{count} done today',
   'iterate.needs': 'Needs you',
