@@ -68,15 +68,9 @@ func (e *Engine) Reconfigure(ctx context.Context, a Actor, iid string, approval 
 func (e *Engine) reconfigure(ctx context.Context, a Actor, it store.Iteration, next store.Config, changed []string, approval Approval) error {
 	grantID := it.GrantID
 	if it.GrantID != "" {
-		want := GrantRequest(it.ID, next, e.baselineOf(ctx, it))
-		ok, err := e.covers(ctx, it.GrantID, want)
-		if err != nil {
+		var err error
+		if grantID, err = e.grantFor(ctx, it, GrantRequest(it.ID, next, e.baselineOf(ctx, it)), approval); err != nil {
 			return err
-		}
-		if !ok {
-			if grantID, err = e.requestGrant(ctx, want, approval); err != nil {
-				return err
-			}
 		}
 	}
 	err := e.st.Tx(ctx, func(tx *store.Tx) error {
@@ -123,20 +117,23 @@ func (e *Engine) baselineOf(ctx context.Context, it store.Iteration) string {
 	return want.OID
 }
 
+// grantFor is a grant that covers what the settings need: the iteration's, else the latest one made for it (approved
+// after a call that did not wait for it), else a new one asked for now.
+func (e *Engine) grantFor(ctx context.Context, it store.Iteration, want sdk.RequestScopeGrantParams, approval Approval) (string, error) {
+	for _, q := range []sdk.GetScopeGrantParams{{GrantID: it.GrantID}, {ScopeID: it.ID}} {
+		if got, err := e.gw.GetScopeGrant(ctx, q); err == nil && covers(got.Grant, want) {
+			return got.Grant.GrantID, nil
+		}
+	}
+	return e.requestGrant(ctx, want, approval)
+}
+
 // covers says whether a grant names every agent, purpose and target branch a request asks for.
-func (e *Engine) covers(ctx context.Context, grantID string, want sdk.RequestScopeGrantParams) (bool, error) {
-	got, err := e.gw.GetScopeGrant(ctx, sdk.GetScopeGrantParams{GrantID: grantID})
-	if err != nil {
-		return false, err
+func covers(g sdk.ScopeGrant, want sdk.RequestScopeGrantParams) bool {
+	if g.GrantID == "" || g.RevokedAt != 0 || !subset(want.Agents, g.Agents) || !subset(want.Purposes, g.Purposes) {
+		return false
 	}
-	g := got.Grant
-	if g.RevokedAt != 0 || !subset(want.Agents, g.Agents) || !subset(want.Purposes, g.Purposes) {
-		return false, nil
-	}
-	if want.Git == nil {
-		return true, nil
-	}
-	return g.Git != nil && subset(want.Git.TargetBranches, g.Git.TargetBranches), nil
+	return want.Git == nil || (g.Git != nil && subset(want.Git.TargetBranches, g.Git.TargetBranches))
 }
 
 func subset(want, have []string) bool {

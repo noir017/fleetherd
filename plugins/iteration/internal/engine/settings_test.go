@@ -206,3 +206,28 @@ func TestAnAgentTakesInWhatWaitsForThePerson(t *testing.T) {
 		t.Fatalf("taken in by %+v", out.Acceptance)
 	}
 }
+
+// A grant approved after the call that asked for it had given up is the one a second try goes under.
+func TestSettingsTakeAGrantApprovedAfterTheCallGaveUp(t *testing.T) {
+	r := newRig(t)
+	it := r.finished("one")
+	want := it.Config
+	want.Workers = append(slices.Clone(want.Workers), store.Candidate{Agent: "other", Host: "local"})
+	late, err := r.gw.RequestScopeGrant(context.Background(), GrantRequest(it.ID, want, it.BaselineOID))
+	if err == nil {
+		t.Fatal("the fake approved a request with no token")
+	}
+	req := GrantRequest(it.ID, want, it.BaselineOID)
+	req.SessionCallToken = callToken
+	if late, err = r.gw.RequestScopeGrant(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	asked := r.asks()
+	if _, err := r.eng.Reconfigure(context.Background(), agentActor, it.ID, Approval{}, set(func(c *store.Config) { c.Workers = want.Workers })); err != nil {
+		t.Fatal(err)
+	}
+	now, _ := r.st.Iteration(context.Background(), it.ID)
+	if r.asks() != asked || now.GrantID != late.Grant.GrantID {
+		t.Fatalf("asked %d more times; the iteration is under %s, not %s", r.asks()-asked, now.GrantID, late.Grant.GrantID)
+	}
+}
