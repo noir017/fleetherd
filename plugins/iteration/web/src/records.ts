@@ -111,8 +111,8 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
     if (h.text) return h.text;
     if (!h.data || typeof h.data !== 'object') return '';
     return Object.entries(h.data as Record<string, unknown>)
-      .filter(([, v]) => v !== null && v !== undefined && typeof v !== 'object')
-      .map(([k, v]) => `${k} ${String(v)}`)
+      .filter(([, v]) => v !== null && v !== undefined && v !== false && v !== '' && typeof v !== 'object')
+      .map(([k, v]) => (v === true ? k : `${k} ${String(v)}`))
       .join(' · ');
   };
 

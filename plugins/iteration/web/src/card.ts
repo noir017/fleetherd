@@ -368,6 +368,11 @@ async function showDiff(host: RowHost, iteration: string, row: TaskRow, file?: s
   const k = slotKey(iteration, row.id);
   const slot = host.state.slots.get(k) ?? { key: rowKey(row) };
   host.state.slots.set(k, slot);
+  if (!file && slot.diff) {
+    delete slot.diff;
+    host.redraw(iteration, row.id);
+    return;
+  }
   const diff: DiffState = slot.diff ?? {};
   slot.diff = diff;
   try {

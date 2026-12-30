@@ -82,7 +82,7 @@ export function verdictLabel(v: Verdict, t: T): string {
 /** What the review chip says, or nothing when the task has no review to speak of. */
 export function reviewChip(row: TaskRow, t: T): { label: string; tone: 'ok' | 'err' | 'neutral' } | undefined {
   if (row.review) return { label: verdictLabel(row.review, t), tone: row.review.decision === 'pass' ? 'ok' : 'err' };
-  if (row.phase === 'review') return { label: isActiveRun(row) || row.reviewTopicId ? t('reviewing') : t('reviewWaiting'), tone: 'neutral' };
+  if (row.phase === 'review') return { label: isActiveRun(row) ? t('reviewing') : t('reviewWaiting'), tone: 'neutral' };
   return undefined;
 }
 

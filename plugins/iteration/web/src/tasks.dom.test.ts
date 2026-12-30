@@ -1,0 +1,165 @@
+import assert from 'node:assert/strict';
+import { before, test } from 'node:test';
+import type { FleetherdUI, WebviewClient } from 'fleetherd-webview-sdk';
+import type { Board, TaskRow } from './api.js';
+
+// lit-html reads `document` when it loads, so the DOM goes up before anything that imports it.
+let tasks: typeof import('./tasks.js');
+let api: typeof import('./api.js');
+let i18n: typeof import('./i18n.js');
+let lit: typeof import('lit-html');
+before(async () => {
+  const { JSDOM } = await import('jsdom');
+  const dom = new JSDOM('<!doctype html><body></body>');
+  const g = globalThis as Record<string, unknown>;
+  for (const k of ['window', 'document', 'Node', 'HTMLElement', 'HTMLInputElement', 'HTMLTextAreaElement', 'Event', 'MouseEvent', 'DocumentFragment', 'Element', 'Comment', 'Text']) {
+    g[k] = k === 'window' ? dom.window : (dom.window as unknown as Record<string, unknown>)[k];
+  }
+  lit = await import('lit-html');
+  api = await import('./api.js');
+  i18n = await import('./i18n.js');
+  tasks = await import('./tasks.js');
+});
+
+function fakeUi(toasts: string[]): FleetherdUI {
+  const { html, nothing, render } = lit;
+  return {
+    html,
+    nothing,
+    render,
+    icon: () => '<svg></svg>',
+    renderStatusDot: (o: { status: string }) => html`<span class=${`fh-dot fh-dot--${o.status}`}></span>`,
+    renderEmptyState: (o: { title: string }) => html`<div class="fh-empty">${o.title}</div>`,
+    renderNotice: (o: { message: unknown }) => html`<div class="fh-notice">${o.message}</div>`,
+    renderSegmentedField: (o: { options: { value: string; label: string }[]; onChange: (v: string) => void }) =>
+      html`<div>${o.options.map((x) => html`<button data-seg-value=${x.value} @click=${() => o.onChange(x.value)}>${x.label}</button>`)}</div>`,
+    createMenu: () => ({ open() {}, close() {}, dispose() {}, isOpen: () => false, el: document.createElement('div') }),
+    showToast: (m: string) => {
+      toasts.push(m);
+      return { el: document.createElement('div'), dismiss() {}, dispose() {} };
+    },
+  } as unknown as FleetherdUI;
+}
+
+const row = (over: Partial<TaskRow> & { id: string }): TaskRow => ({ title: `task ${over.id}`, phase: 'work', approved: true, revision: 1, actions: [], ...over });
+
+function board(rows: TaskRow[], seq = 1): Board {
+  return {
+    seq,
+    tasks: rows,
+    iteration: { id: 'i1', title: 'It', state: 'running', host: 'local', root: '/r', concurrency: 2, verification: 'none', acceptance: 'all', counts: { total: rows.length, working: 0, waiting: 0, queued: 0, done: 0 }, createdAt: 0, updatedAt: 0 },
+  };
+}
+
+function mount() {
+  const toasts: string[] = [];
+  const opened: string[] = [];
+  const calls: { method: string; params: unknown }[] = [];
+  const client = {
+    call: async (method: string, params: unknown) => {
+      calls.push({ method, params });
+      if (method === 'ui.iteration.task') {
+        const id = (params as { task: string }).task;
+        return { ...row({ id }), spec: { title: `task ${id}`, body: `what ${id} is about` }, outputs: [], runs: [] };
+      }
+      return {};
+    },
+    openTopic: (id: string) => opened.push(id),
+  } as unknown as WebviewClient;
+  const ctx = { client, ui: fakeUi(toasts), api: new api.Api(client), t: i18n.translator('en'), locale: 'en', openIteration() {}, openCreate() {}, openDecisions() {} };
+  const host = document.createElement('div');
+  document.body.replaceChildren(host);
+  let reloads = 0;
+  const tab = new tasks.TasksTab({ ctx, iteration: `i${Math.random()}`, reload: () => reloads++, applied: () => {} }, host);
+  return { tab, host, opened, calls, toasts, reloads: () => reloads };
+}
+
+const settle = () => new Promise((r) => setTimeout(r, 0));
+const q = <E extends Element>(root: Element, sel: string): E => {
+  const el = root.querySelector<E>(sel);
+  assert.ok(el, `missing ${sel}`);
+  return el;
+};
+const buttonNamed = (root: Element, text: string): HTMLButtonElement => {
+  const b = [...root.querySelectorAll('button')].find((x) => x.textContent?.trim() === text);
+  assert.ok(b, `no button "${text}"`);
+  return b;
+};
+
+const first = [
+  row({ id: 't1', phase: 'accept', waitReason: 'human_accept', outputRev: 1, workTopicId: 'topic-w1', reviewTopicId: 'topic-r1', review: { decision: 'pass', by: { kind: 'agent', id: 'c', agent: 'cx' }, at: 1 }, actions: ['accept', 'reject'] }),
+  row({ id: 't2', runState: 'working', workTopicId: 'topic-w2' }),
+  row({ id: 't3' }),
+];
+
+test('a push leaves a draft, an open row and a tick where they were', async () => {
+  const m = mount();
+  m.tab.update(board(first));
+  const t1 = () => q(m.host, '.itp-row-slot .itp-row[data-task="t1"]').parentElement!;
+  buttonNamed(t1(), 'Send back').click();
+  const area = q<HTMLTextAreaElement>(t1(), 'textarea');
+  area.value = 'the endpoint list is missing';
+  area.dispatchEvent(new Event('input'));
+  q<HTMLInputElement>(t1(), 'input.itp-check').click();
+  const t2 = q(m.host, '.itp-row[data-task="t2"]');
+  q<HTMLButtonElement>(t2, 'button[aria-expanded]').click();
+  await settle();
+  assert.match(q(m.host, '.itp-row[data-task="t2"] .itp-more').textContent ?? '', /what t2 is about/);
+
+  const moved = [{ ...first[0]!, revision: 2, outputRev: 2 }, first[1]!, row({ id: 't4' }), first[2]!];
+  m.tab.update(board(moved, 2));
+  await settle();
+
+  assert.equal(q<HTMLTextAreaElement>(t1(), 'textarea'), area, 'the same textarea, so focus and caret stay');
+  assert.equal(area.value, 'the endpoint list is missing');
+  assert.match(t1().textContent ?? '', /just changed; what you wrote is kept/);
+  assert.equal(q<HTMLInputElement>(t1(), 'input.itp-check').checked, true);
+  assert.match(q(m.host, '.itp-batchbar').textContent ?? '', /1 selected/);
+  assert.equal(q(m.host, '.itp-row[data-task="t2"] button[aria-expanded]').getAttribute('aria-expanded'), 'true');
+  const queued = [...m.host.querySelectorAll('.itp-group.is-queued .itp-row')].map((e) => e.getAttribute('data-task'));
+  assert.deepEqual(queued, ['t4', 't3']);
+});
+
+test('the title opens the work chat, the verdict opens the review chat, an unstarted title opens in place', async () => {
+  const m = mount();
+  m.tab.update(board(first));
+  q<HTMLButtonElement>(m.host, '.itp-row[data-task="t1"] .itp-title').click();
+  q<HTMLButtonElement>(m.host, '.itp-row[data-task="t1"] .itp-chip').click();
+  assert.deepEqual(m.opened, ['topic-w1', 'topic-r1']);
+  assert.match(q(m.host, '.itp-row[data-task="t1"] .itp-chip').textContent ?? '', /Passed · another agent cx/);
+  q<HTMLButtonElement>(m.host, '.itp-row[data-task="t3"] .itp-title').click();
+  await settle();
+  assert.equal(q(m.host, '.itp-row[data-task="t3"] button[aria-expanded]').getAttribute('aria-expanded'), 'true');
+  assert.match(q(m.host, '.itp-row[data-task="t3"] .itp-more').textContent ?? '', /what t3 is about/);
+  assert.deepEqual(m.opened, ['topic-w1', 'topic-r1']);
+});
+
+test('sending back carries the task and output version the person saw, and the reason as written', async () => {
+  const m = mount();
+  m.tab.update(board(first));
+  const t1 = q(m.host, '.itp-row[data-task="t1"]').parentElement!;
+  buttonNamed(t1, 'Send back').click();
+  const area = q<HTMLTextAreaElement>(t1, 'textarea');
+  area.value = '  list the deprecated endpoints  ';
+  area.dispatchEvent(new Event('input'));
+  buttonNamed(q(t1, '.itp-draft'), 'Send back').click();
+  await settle();
+  const sent = m.calls.find((c) => c.method === 'ui.iteration.task.reject');
+  assert.ok(sent);
+  const p = sent.params as Record<string, unknown>;
+  assert.equal(p.task, 't1');
+  assert.ok(p.iteration);
+  assert.equal(p.expectedRevision, 1);
+  assert.equal(p.outputRev, 1);
+  assert.equal(p.reason, 'list the deprecated endpoints');
+  assert.equal(typeof p.requestId, 'string');
+});
+
+test('only the actions the plugin offers are buttons', () => {
+  const m = mount();
+  m.tab.update(board([row({ id: 't1', phase: 'accept', waitReason: 'human_accept', outputRev: 1, actions: ['reject'] })]));
+  const card = q(m.host, '.itp-row[data-task="t1"] .itp-card');
+  const names = [...card.querySelectorAll('.itp-acts button')].map((b) => b.textContent?.trim());
+  assert.deepEqual(names, ['Send back']);
+  assert.equal(m.host.querySelector('input.itp-check'), null, 'nothing to accept, nothing to tick');
+});
