@@ -488,7 +488,9 @@ func (a *App) handleViewD2aSettingsSave(ctx context.Context, req *gatewayplugin.
 		}
 	}
 
-	_, _ = saveVerificationPolicy(ctx, st, iterID, preview.Summary.VerificationMode, in.AllowManagerDecide, actor, fmt.Sprintf("d2a:vpolicy:%s:%d", iterID, time.Now().UnixMilli()))
+	if _, err := saveVerificationPolicy(ctx, st, iterID, preview.Summary.VerificationMode, in.AllowManagerDecide, actor, fmt.Sprintf("d2a:vpolicy:%s:%d", iterID, time.Now().UnixMilli())); err != nil {
+		return nil, gatewayplugin.NewRPCError(gatewayplugin.ErrCodeInternalError, fmt.Sprintf("save verification policy: %v", err), nil)
+	}
 	if accMgr, aErr := a.AcceptanceManager(); aErr == nil {
 		_, _ = accMgr.SetPolicy(ctx, store.AcceptancePolicy{
 			IterationID: iterID,

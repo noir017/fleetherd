@@ -2,7 +2,9 @@ package app
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
@@ -200,5 +202,112 @@ func TestPatchVerificationPolicyKeepsWhatItDoesNotName(t *testing.T) {
 	}
 	if pol2, _ := st.GetVerificationPolicy(ctx, "it"); pol2.Mode != domain.VerifyAll {
 		t.Fatalf("a refused save changed the policy: %+v", pol2)
+	}
+}
+
+func TestTaskVerificationChoiceIsRefusedOnATerminatedIteration(t *testing.T) {
+	ctx := context.Background()
+	a, reg := newTestViewApp(t)
+	st, err := a.Store()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateIteration(ctx, domain.Iteration{ID: "it-over", Title: "x", Status: domain.IterationTerminated, VerificationMode: domain.VerifyAll}, "ev", "human:me"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.CreateTask(ctx, domain.Task{IterationID: "it-over", ID: "T1", Title: "one", Source: domain.SourceManual}, "ev-t1", "human:me"); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(map[string]any{"iterationId": "it-over", "taskId": "T1", "decision": "waive"})
+	_, err = callView(t, reg, gatewayplugin.ViewCallRequest{Instance: "inst-a2", View: IterationsViewID, Method: "ui.iteration.task.verification", Params: raw, Context: d1bHumanCtx("")})
+	if err == nil || !strings.Contains(err.Error(), "terminated") {
+		t.Fatalf("a terminated iteration took a verification choice: %v", err)
+	}
+	if ov, _ := st.GetTaskVerificationOverride(ctx, "it-over", "T1"); ov.HumanDecision != store.TaskVerifyUnset {
+		t.Fatalf("the choice was written: %+v", ov)
+	}
+}
+
+func TestVerificationPolicyRPCChangesOnlyWhatItIsSent(t *testing.T) {
+	ctx := context.Background()
+	a, reg := newTestViewApp(t)
+	st, err := a.Store()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateIteration(ctx, domain.Iteration{ID: "it-rpc", Title: "x", Status: domain.IterationRunning, VerificationMode: domain.VerifyAll}, "ev", "human:me"); err != nil {
+		t.Fatal(err)
+	}
+	set := reg.Handlers()["iteration.verification.policy.set"]
+	call := func(params string) error {
+		t.Helper()
+		_, err := set(ctx, json.RawMessage(params))
+		return err
+	}
+	policy := func() store.VerificationPolicy {
+		t.Helper()
+		p, err := st.GetVerificationPolicy(ctx, "it-rpc")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	if err := call(`{"iterationId":"it-rpc","mode":"on_demand","allowManagerDecide":true,"unifiedRequirements":"run the tests","actor":"human:me"}`); err != nil {
+		t.Fatal(err)
+	}
+	if err := call(`{"iterationId":"it-rpc","mode":"all","actor":"human:me"}`); err != nil {
+		t.Fatal(err)
+	}
+	if p := policy(); p.Mode != domain.VerifyAll || !p.AllowManagerDecide || p.UnifiedRequirements != "run the tests" {
+		t.Fatalf("setting the mode changed the rest: %+v", p)
+	}
+	if err := call(`{"iterationId":"it-rpc","allowManagerDecide":false,"actor":"human:me"}`); err != nil {
+		t.Fatal(err)
+	}
+	if p := policy(); p.Mode != domain.VerifyAll || p.AllowManagerDecide || p.UnifiedRequirements != "run the tests" {
+		t.Fatalf("turning the main agent's say off: %+v", p)
+	}
+	if err := call(`{"iterationId":"it-rpc","mode":"none","actor":"agent:mgr"}`); err == nil {
+		t.Fatal("an agent changed the policy")
+	}
+	if p := policy(); p.Mode != domain.VerifyAll {
+		t.Fatalf("a refused call changed the policy: %+v", p)
+	}
+}
+
+func TestSettingsSaveReportsAPolicyThatCouldNotBeWritten(t *testing.T) {
+	ctx := context.Background()
+	a, reg := newTestViewApp(t)
+	a.setService(d1bScopeGrantOverrideKey, d1bScopeGrantFn(func(_ context.Context, p gatewayplugin.RequestScopeGrantParams) (gatewayplugin.RequestScopeGrantResult, error) {
+		return gatewayplugin.RequestScopeGrantResult{Grant: gatewayplugin.ScopeGrant{GrantID: "grant-" + p.ScopeID, ScopeID: p.ScopeID}}, nil
+	}))
+	st, err := a.Store()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	raw, _ := json.Marshal(onDemandDraft(dir, nil))
+	started, err := callView(t, reg, gatewayplugin.ViewCallRequest{Instance: "inst-a2", View: IterationsViewID, Method: "ui.create.start", Params: raw, Context: d1bHumanCtx("tok-start")})
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	iterID := started.(map[string]any)["iterationId"].(string)
+	if err := st.WithTx(ctx, func(tx *sql.Tx) error {
+		for _, ev := range []string{"INSERT", "UPDATE"} {
+			if _, err := tx.ExecContext(ctx, "CREATE TRIGGER refuse_policy_"+ev+" BEFORE "+ev+" ON verification_policies BEGIN SELECT RAISE(ABORT, 'policy write refused'); END"); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	save := onDemandDraft(dir, nil)
+	save.ChecklistText = ""
+	save.VerificationMode = "all"
+	raw, _ = json.Marshal(d2aSettingsUpdateInput{IterationID: iterID, d2aCreateDraftInput: save})
+	_, err = callView(t, reg, gatewayplugin.ViewCallRequest{Instance: "inst-a2", View: IterationsViewID, Method: "ui.d2a.settings.save", Params: raw, Context: d1bHumanCtx("")})
+	if err == nil || !strings.Contains(err.Error(), "policy write refused") {
+		t.Fatalf("settings.save swallowed the failed policy write: %v", err)
 	}
 }
