@@ -1,6 +1,7 @@
 package recovery
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/domain"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/roles"
+	"github.com/noir017/fleetherd/plugins/iteration/internal/session"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/topicsclient"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/workspaceclient"
@@ -123,7 +125,8 @@ func (m *Manager) HandleFailure(ctx context.Context, req HandleFailureRequest) (
 	// Refused with the permission in hand: it asks for more than was allowed. Refused because that permission had been
 	// taken back is not that, though the person may have given a new one by now.
 	outOfScope := cls.Class == ClassNotAuthorized && !req.Signal.NotAuthorized &&
-		!strings.Contains(req.Signal.ErrorMessage, "revoked") && m.authorized(ctx, req.IterationID)
+		!strings.Contains(req.Signal.ErrorMessage, "revoked") &&
+		!strings.Contains(req.Signal.ErrorMessage, session.ErrNotAuthorized.Error()) && m.authorized(ctx, req.IterationID)
 	var snap SiteSnapshot
 	if req.Stage == store.RecoveryStageWork {
 		snap = m.InspectSite(ctx, req)
@@ -172,6 +175,10 @@ func (m *Manager) decideLocked(
 	if !continues(rec, req) {
 		rec.RetryCount, rec.HandoffCount, rec.TriedAgentsJSON = 0, 0, "[]"
 	}
+	mergeLocked := req.Stage == store.RecoveryStageLand && cls.Reason == reasonLocked
+	if req.Stage == store.RecoveryStageLand && mergeLocked != (rec.FailureReason == reasonLocked) {
+		rec.RetryCount = 0 // the hour for a lock and the tries for anything else are not at each other's cost
+	}
 	rec.Stage = req.Stage
 	if req.AttemptNo > 0 {
 		rec.LastAttemptNo = req.AttemptNo
@@ -196,6 +203,9 @@ func (m *Manager) decideLocked(
 		class = ClassTransient // looked into: it did not happen, so it is done again
 	}
 	plan := PlanFor(req.Stage, class)
+	if mergeLocked {
+		plan = plan.untilUnlocked()
+	}
 	code := ""
 	if outOfScope {
 		plan.Last, code = LastPerson, "waiting_human_out_of_scope"
@@ -286,7 +296,9 @@ func (m *Manager) retryLocked(
 	rec.MaxRetries = plan.Retries
 	at := m.now()
 	if !plan.Soon {
-		at = at.Add(ComputeBackoff(m.policy, rec.RetryCount, cls.RetryAfterMs))
+		policy := m.policy
+		policy.MaxBackoff = cmp.Or(plan.Rest, policy.MaxBackoff)
+		at = at.Add(ComputeBackoff(policy, rec.RetryCount, cls.RetryAfterMs))
 	}
 	rec.State, rec.NextRetryAt = store.RecoveryStateBackoffWaiting, at.UnixMilli()
 	saved, err := m.store.UpsertTaskRecovery(ctx, rec)

@@ -7,6 +7,7 @@ import (
 
 	gatewayplugin "github.com/noir017/fleetherd/sdk/go"
 
+	"github.com/noir017/fleetherd/plugins/iteration/internal/session"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 )
 
@@ -89,5 +90,40 @@ func TestAReviewGivenBackGoesOn(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// The permission is taken back between the look at it and the opening, and given again: the review goes on by itself,
+// and nobody has failed.
+func TestAReviewWhosePermissionWasTakenBackWhileItOpenedGoesOn(t *testing.T) {
+	ctx := context.Background()
+	st, topics, _, arts, _, completed := setupTestEnv(t)
+	looks, back := 0, false
+	mgr := NewManager(Dependencies{
+		Store: st, Topics: topics, Artifacts: arts,
+		Sessions:    session.NewOpener(st, topics, func(context.Context, string) bool { looks++; return looks == 1 || back }),
+		OnCompleted: func(_ context.Context, ev VerificationCompletedEvent) { *completed = append(*completed, ev) },
+	})
+	res, err := mgr.StartVerification(ctx, StartVerificationRequest{IterationID: "iter-1", TaskID: "T1", AttemptNo: 1, GrantID: "g", OperationID: "op"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	look := func() store.VerificationRun {
+		t.Helper()
+		if _, err := mgr.Reconcile(ctx); err != nil {
+			t.Fatal(err)
+		}
+		run, err := mgr.GetRun(ctx, "iter-1", "T1", res.Run.VerificationNo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return run
+	}
+	if run := look(); run.Outcome != store.VerificationOpening || len(topics.openCalls) != 0 || len(*completed) != 0 {
+		t.Fatalf("without permission: %+v, opened %d, ended %+v", run, len(topics.openCalls), *completed)
+	}
+	back = true
+	if run := look(); run.Outcome != store.VerificationRunning || run.TopicID == "" {
+		t.Fatalf("given again: %+v", run)
 	}
 }
