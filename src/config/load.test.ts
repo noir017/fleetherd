@@ -261,6 +261,73 @@ describe('loadConfig unknown config fields', () => {
     expect(warns.join('\n')).not.toContain('value-never-shown');
   });
 
+  it('starts cleanly with a legacy review: block and logs a single removal notice without leaking secrets', () => {
+    makeCfgDir(
+      [
+        'version: 1',
+        'review:',
+        '  agent: cc',
+        '  model: some-model',
+        '  api:',
+        '    url: http://example.invalid/v1',
+        '    key: super-secret-review-key',
+        '    model: some-api-model',
+        'platforms:',
+        '  web:',
+        '    type: webui',
+        '    token: test-token',
+        'agents:',
+        '  - id: cc',
+        '    harness: claude',
+        'routing:',
+        '  default: cc',
+        'access:',
+        '  allowFrom: ["web:owner"]',
+      ].join('\n')
+    );
+
+    const warns: string[] = [];
+    vi.spyOn(console, 'warn').mockImplementation((msg: string) => {
+      warns.push(String(msg));
+    });
+
+    const cfg = loadConfig();
+    expect(cfg.routing.default).toBe('cc');
+    expect(warns).toHaveLength(1);
+    expect(warns[0]).toContain('review');
+    expect(warns[0]).toContain('removed');
+    expect(warns[0]).not.toContain('super-secret-review-key');
+
+    // Also verify zh-CN notice.
+    makeCfgDir(
+      [
+        'version: 1',
+        'locale: zh-CN',
+        'review:',
+        '  agent: cc',
+        'platforms:',
+        '  web:',
+        '    type: webui',
+        '    token: test-token',
+        'agents:',
+        '  - id: cc',
+        '    harness: claude',
+        'routing:',
+        '  default: cc',
+        'access:',
+        '  allowFrom: ["web:owner"]',
+      ].join('\n')
+    );
+    const zhWarns: string[] = [];
+    vi.spyOn(console, 'warn').mockImplementation((msg: string) => {
+      zhWarns.push(String(msg));
+    });
+    loadConfig();
+    expect(zhWarns).toHaveLength(1);
+    expect(zhWarns[0]).toContain('review');
+    expect(zhWarns[0]).toContain('已移除');
+  });
+
   it('does not false-positive on dynamic keys, defaults, migrated v0 configs, or merged pods', () => {
     // 1. Dynamic keys + merged pod agents
     makeCfgDir(

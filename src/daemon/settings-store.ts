@@ -1,6 +1,5 @@
-import { ConfigSchema, findAgent, REVIEW_ARGS_HARNESSES, type Config, type Locale, type SessionScope } from '../config/schema.js';
-import { configDir, configPath, readRawConfigIfExists, saveConfigPatch } from '../config/load.js';
-import { readPods, mergePodAgents } from '../config/pods.js';
+import { ConfigSchema, findAgent, type Config, type Locale, type SessionScope } from '../config/schema.js';
+import { configPath, readRawConfigIfExists, saveConfigPatch } from '../config/load.js';
 import { POD_FILE } from './pods.js';
 import { parseLevel } from '../core/permission-levels.js';
 import {
@@ -101,19 +100,13 @@ export class SettingsStore {
       };
     }
 
-    // The next start reads the FILE, which may already disagree with the running config: an agent
-    // deleted by hand (no `/reload` yet), or a pod that stopped declaring one when pods.json was
-    // rewritten by a reload whose second read failed. The candidate check above only sees the
-    // running config, so writing the reviewer it still knows would leave a config.yaml the next
-    // start refuses (`review.agent references a non-existent agent id`). See writeTarget.
-    const target = this.writeTarget(row, parsed.value);
+    const target = this.writeTarget(row);
     if ('reason' in target) return { kind: 'failed', row, reason: target.reason };
     const path = target.path;
 
     try {
       saveConfigPatch([
         emptied(path, parsed.value, this.config) ?? { path, value: parsed.value },
-        ...reviewCompanions(row, parsed.value, this.config),
         ...iterateCompanions(row, parsed.value, this.config),
       ]);
     } catch (e) {
@@ -150,15 +143,11 @@ export class SettingsStore {
 
   /**
    * The path to patch, or the sentence explaining why there is none. A model row's path can be
-   * missing because the file no longer has that agent; `review.agent` asks the same question of the
-   * file's and the pods' agents (see staleReviewAgent) before it is used.
+   * missing because the file no longer has that agent.
    */
   private writeTarget(
-    row: SettingRow,
-    value: string | number | boolean | undefined
+    row: SettingRow
   ): { path: Array<string | number> } | { reason: string } {
-    const stale = this.staleReviewAgent(row, value);
-    if (stale) return { reason: stale };
     const path = this.diskPath(row);
     if (path) return { path };
     // A pod's agent is written to `podModels` (settingLocation) — reaching here means its row was
@@ -190,30 +179,6 @@ export class SettingsStore {
       (a) => typeof a === 'object' && a !== null && (a as { id?: unknown }).id === location.agentId
     );
     return index < 0 ? null : ['agents', index, location.key];
-  }
-
-  /**
-   * Why `review.agent` cannot be written, when the file no longer backs the running config — the
-   * same guard diskPath gives a model row, asked of config.yaml plus every host's pod.yaml.
-   *
-   * `review.agent` is a plain path (`review.agent`), so it never went through diskPath: the running
-   * config was the only thing checked, and it can be ahead of the file. The rewrite of pods.json
-   * before a reload's second read is the case that makes this more than a hand-edit: pods.json is
-   * already the new one, the running config still holds the agent, and a write here would name an
-   * agent no host declares any more.
-   */
-  private staleReviewAgent(
-    row: SettingRow,
-    value: string | number | boolean | undefined
-  ): string | undefined {
-    if (row.id !== 'review.agent' || typeof value !== 'string') return undefined;
-    const merged = mergePodAgents(readRawConfigIfExists() ?? {}, readPods(configDir())).raw;
-    const agents = Array.isArray(merged['agents']) ? (merged['agents'] as unknown[]) : [];
-    const def = agents.find((a) => typeof a === 'object' && a !== null && (a as { id?: unknown }).id === value);
-    if (!def) {
-      return `no \`agents:\` entry with id "${value}" in ${configPath()} or any host's pod.yaml — the files have changed since the daemon started; /reload, then pick again`;
-    }
-    return undefined;
   }
 }
 
@@ -273,12 +238,6 @@ function applyToConfig(cfg: Config, row: SettingRow, value: string | number | bo
       // Live, for the same reason: read when each voice note's transcription request is built.
       if (cfg.voice) cfg.voice.cleanup = Boolean(value);
       return;
-    case 'review.agent':
-      applyReviewAgent(cfg, value);
-      return;
-    case 'review.model':
-      applyReviewModel(cfg, value);
-      return;
     case 'locale':
       cfg.locale = value as Locale;
       return;
@@ -287,36 +246,6 @@ function applyToConfig(cfg: Config, row: SettingRow, value: string | number | bo
       throw new Error(`no config location for setting ${String(_exhaustive)}`);
     }
   }
-}
-
-/**
- * A `review.agent` write. Live: ReviewService.reviewer() re-reads `review` at the start of every
- * sweep (every minute), and the sweep in flight re-reads it before each candidate — so this lands
- * on the next pass, not on a restart. Off deletes the whole block because the schema requires a
- * reviewer whenever `review:` exists (the patch's `emptied` does the same to the file). An agent
- * replaces an endpoint, and sheds the args only another kind of harness reads — the same two keys
- * reviewCompanions deletes from the file.
- */
-function applyReviewAgent(cfg: Config, value: string | number | boolean | undefined): void {
-  if (value === undefined) {
-    delete cfg.review;
-    return;
-  }
-  const next = { ...cfg.review, agent: String(value) };
-  delete next.api;
-  if (!reviewTakesArgs(cfg, String(value))) delete next.args;
-  cfg.review = next;
-}
-
-/**
- * A `review.model` write. Live for the same reason: runOne reads it per review, so a review that
- * starts after this write uses it. parseSettingValue refuses this when no reviewer is set, so the
- * block exists; an undefined value deletes only the optional key, keeping the reviewer.
- */
-function applyReviewModel(cfg: Config, value: string | number | boolean | undefined): void {
-  if (!cfg.review) return;
-  if (value === undefined) delete cfg.review.model;
-  else cfg.review = { ...cfg.review, model: String(value) };
 }
 
 /**
@@ -367,7 +296,6 @@ function candidateOf(config: Config): Config {
     delegation: { ...config.delegation },
     schedule: { ...config.schedule },
     agents: config.agents.map((a) => ({ ...a })),
-    ...(config.review ? { review: { ...config.review } } : {}),
     ...(config.podModels ? { podModels: { ...config.podModels } } : {}),
     ...(config.podPermissions ? { podPermissions: { ...config.podPermissions } } : {}),
   };
@@ -409,35 +337,9 @@ function applyPermissions(cfg: Config, row: SettingRow, value: string | number |
 }
 
 /**
- * What else a `review.agent` write removes from the file, as patches beside its own: a review has
- * one reviewer, so naming an agent drops a `review.api` endpoint, and `review.args` goes when the
- * new reviewer is a harness that does not read them (the schema refuses them there). Without these
- * the candidate check would pass in memory and the file would keep both — a config the next start
- * refuses. Empty for every other write.
- */
-function reviewCompanions(
-  row: SettingRow,
-  value: unknown,
-  cfg: Config
-): Array<{ path: Array<string | number>; value: undefined }> {
-  if (row.id !== 'review.agent' || typeof value !== 'string' || !cfg.review) return [];
-  return [
-    ...(cfg.review.api ? [{ path: ['review', 'api'], value: undefined }] : []),
-    ...(cfg.review.args && !reviewTakesArgs(cfg, value) ? [{ path: ['review', 'args'], value: undefined }] : []),
-  ];
-}
-
-/** Whether this agent, as a reviewer, reads `review.args` (config/schema.ts REVIEW_ARGS_HARNESSES). */
-function reviewTakesArgs(cfg: Config, agentId: string): boolean {
-  const def = findAgent(cfg, agentId);
-  return def !== undefined && REVIEW_ARGS_HARNESSES.has(def.harness);
-}
-
-/**
- * A patch that has to replace the row's own path. Three cases: clearing the last `podModels` entry
+ * A patch that has to replace the row's own path. Two cases: clearing the last `podModels` entry
  * writes the whole map rather than its one key, so a file is not left holding `podModels: {}`; and
- * turning auto review off deletes `review:` whole, because `review.agent` is required whenever the
- * block exists and a file left with a lone `review.model` would not load; and a role of an iteration
+ * a role of an iteration
  * with no agent goes whole, for the same reason, with `iterate:` after the last one. Undefined for
  * every other write.
  */
@@ -447,9 +349,6 @@ function emptied(
   cfg: Config
 ): { path: Array<string | number>; value: undefined } | undefined {
   if (value !== undefined) return undefined;
-  if (path.length === 2 && path[0] === 'review' && path[1] === 'agent') {
-    return { path: ['review'], value: undefined };
-  }
   if (path[0] === 'iterate' && path[2] === 'agent') {
     const others = Object.keys(cfg.iterate ?? {}).filter((role) => role !== path[1]);
     return { path: others.length > 0 ? path.slice(0, 2) : ['iterate'], value: undefined };

@@ -99,8 +99,6 @@ describe('the settings screen', () => {
       'keep-context',
       'scope',
       'stream',
-      'review.agent',
-      'review.model',
       'locale',
       'iterate.main.agent',
       'iterate.worker.agent',
@@ -120,9 +118,6 @@ describe('the settings screen', () => {
     expect(values.get('scope')).toBe('per_thread');
     // A boolean reads as the same word the parser takes back, so a value can be typed as shown.
     expect(values.get('stream')).toBe('off');
-    // Auto review is off until a reviewer is named, and its model says whose it would follow.
-    expect(values.get('review.agent')).toBe('off');
-    expect(values.get('review.model')).toBe('off');
     expect(values.get('locale')).toBe('English');
   });
 
@@ -166,8 +161,6 @@ describe('the settings screen', () => {
       ['Scheduled prompts: new session past', undefined, 'Conversations'],
       ['Conversation scope', undefined, 'Conversations'],
       ['Live streaming', undefined, 'Replies'],
-      ['Auto review', undefined, 'Reviews'],
-      ['Review model', undefined, 'Reviews'],
       ['Main agent', undefined, 'Iterations'],
       ['Worker', undefined, 'Iterations'],
       ['Reviewer', undefined, 'Iterations'],
@@ -179,7 +172,6 @@ describe('the settings screen', () => {
       'Sub-agents',
       'Conversations',
       'Replies',
-      'Reviews',
       'Iterations',
       'General',
       'More',
@@ -297,9 +289,9 @@ describe('the settings screen', () => {
     if (view.screen?.level !== 'list') throw new Error('no list screen');
     expect(view.buttons.filter((b) => b.id.startsWith('stg:'))).toHaveLength(20);
     // Each of the 24 agents is one row now (model and permission merged), plus the default agent
-    // the eight global rows and an iteration's three roles — every row, past the chat menu's
+    // the six global rows and an iteration's three roles — every row, past the chat menu's
     // 20-button cap.
-    expect(view.screen.rows).toHaveLength(1 + 24 + 8 + 3);
+    expect(view.screen.rows).toHaveLength(1 + 24 + 6 + 3);
     expect(view.screen.rows.at(-2)?.buttonId).toBe(`stg:r9:${settingsRows(many).length - 1}`);
   });
 
@@ -1248,8 +1240,8 @@ describe('the voice-confirmation switch', () => {
     expect(settingsRows(cfg).some((r) => r.id === 'cleanup')).toBe(false);
     const rows = settingsRows(withVoice);
     // After the always-present rows, so every row above them keeps its menu index whether or not
-    // the feature is on (the two review rows, locale and an iteration's roles follow).
-    expect(rows.slice(-8, -6)).toMatchObject([
+    // the feature is on (locale and an iteration's roles follow).
+    expect(rows.slice(-6, -4)).toMatchObject([
       { id: 'voice', value: 'on', effect: 'live' },
       { id: 'cleanup', value: 'on', effect: 'live' },
     ]);
@@ -1425,166 +1417,7 @@ describe('who does what in an iteration', () => {
   });
 });
 
-describe('auto review', () => {
-  const reviewCfg: Config = parseConfig({
-    platforms: { tg: { type: 'telegram', token: 't' } },
-    agents: [
-      { id: 'cc', harness: 'claude' },
-      { id: 'ag', harness: 'agy' },
-      { id: 'ag2', harness: 'agy', model: 'gemini-2.5-pro' },
-    ],
-    routing: { default: 'cc' },
-    review: { agent: 'ag' },
-  });
-  const AGY_MODELS = [
-    { value: 'gemini-3.8-flash-high', name: 'Gemini 3.8 Flash High' },
-    { value: 'gemini-3.8-pro', name: 'Gemini 3.8 Pro' },
-  ];
-  const reviewCtx: SettingsContext = {
-    boundAgent: 'cc',
-    models: [],
-    lists: (id) => (id === 'ag' ? { kind: 'list', options: AGY_MODELS } : undefined),
-  };
-  const reviewRow = (key: string, cfg: Config = reviewCfg, ctx: SettingsContext = reviewCtx): SettingRow => {
-    const resolved = resolveSettingKey(key, cfg, ctx);
-    if (resolved.kind !== 'row') throw new Error(`${key} did not resolve to a row: ${resolved.kind}`);
-    return resolved.row;
-  };
-
-  it('offers off and every agent — any harness can review', () => {
-    const r = reviewRow('review.agent');
-    expect(settingOptions(r, reviewCfg, reviewCtx).map((o) => [o.raw, o.title])).toEqual([
-      ['off', 'off'],
-      ['cc', undefined],
-      ['ag', undefined],
-      ['ag2', undefined],
-    ]);
-    expect(parseSettingValue(r, 'cc', reviewCfg, reviewCtx)).toMatchObject({ kind: 'value', value: 'cc' });
-    // An unknown id names the agents there are.
-    const unknown = parseSettingValue(r, 'nope', reviewCfg, reviewCtx);
-    if (unknown.kind !== 'invalid') throw new Error('expected a refusal');
-    expect(unknown.reason).toContain('cc, ag, ag2');
-  });
-
-  const apiCfg: Config = parseConfig({
-    platforms: { tg: { type: 'telegram', token: 't' } },
-    agents: [
-      { id: 'cc', harness: 'claude' },
-      { id: 'cur', harness: 'custom', command: 'x' },
-    ],
-    routing: { default: 'cc' },
-    review: { api: { url: 'http://newapi:3000/v1', key: 'k', model: 'gemini-3.8-flash' } },
-  });
-
-  it('shows an endpoint reviewer, and says naming an agent replaces it', () => {
-    const values = new Map(settingsRows(apiCfg).map((r) => [settingKeyOf(r), r]));
-    expect(values.get('review.agent')?.value).toBe('api · gemini-3.8-flash');
-    expect(values.get('review.model')?.value).toBe('gemini-3.8-flash (review.api)');
-    const r = reviewRow('review.agent', apiCfg);
-    const parsed = parseSettingValue(r, 'cc', apiCfg, reviewCtx);
-    expect(parsed).toMatchObject({ kind: 'value', value: 'cc', note: expect.stringContaining('review.api') });
-    expect(parseSettingValue(r, 'off', apiCfg, reviewCtx)).toMatchObject({ value: undefined, note: expect.stringContaining('endpoint') });
-    expect(readSettingValue(r, apiCfg)).toBe('review.api');
-  });
-
-  it('leaves an endpoint’s model to config.yaml', () => {
-    const r = reviewRow('review.model', apiCfg);
-    expect(settingOptions(r, apiCfg, reviewCtx)).toEqual([]);
-    const parsed = parseSettingValue(r, 'gemini-3.8-pro', apiCfg, reviewCtx);
-    expect(parsed.kind).toBe('invalid');
-    if (parsed.kind === 'invalid') expect(parsed.reason).toContain('review.api.model');
-    expect(settingTypedOnlyHint(r, apiCfg, reviewCtx)).toContain('review.api.model');
-  });
-
-  it('says review.args go when the new reviewer would not read them', () => {
-    const withArgs: Config = parseConfig({
-      platforms: { tg: { type: 'telegram', token: 't' } },
-      agents: [
-        { id: 'cc', harness: 'claude' },
-        { id: 'cur', harness: 'custom', command: 'x' },
-        { id: 'cur2', harness: 'custom', command: 'y' },
-      ],
-      routing: { default: 'cc' },
-      review: { agent: 'cur', args: ['--mode', 'ask'] },
-    });
-    const r = reviewRow('review.agent', withArgs);
-    expect(parseSettingValue(r, 'cc', withArgs, reviewCtx)).toMatchObject({ note: expect.stringContaining('review.args') });
-    const kept = parseSettingValue(r, 'cur2', withArgs, reviewCtx);
-    expect(kept.kind === 'value' ? kept.note : 'refused').toBeUndefined();
-  });
-
-  it('turns off by deleting the whole block, and says the model goes with it', () => {
-    const withModel = parseConfig({
-      platforms: { tg: { type: 'telegram', token: 't' } },
-      agents: [{ id: 'ag', harness: 'agy' }],
-      routing: { default: 'ag' },
-      review: { agent: 'ag', model: 'gemini-3.8-pro' },
-    });
-    const r = reviewRow('review.agent', withModel);
-    expect(parseSettingValue(r, 'off', withModel, reviewCtx)).toMatchObject({
-      kind: 'value',
-      value: undefined,
-      display: 'off',
-      note: expect.stringContaining('review model'),
-    });
-    expect(settingLocation(r)).toEqual({ kind: 'path', path: ['review', 'agent'] });
-  });
-
-  it('names the reviewer by id and harness, and follows its own model until one is set', () => {
-    const values = new Map(settingsRows(reviewCfg).map((r) => [settingKeyOf(r), r]));
-    expect(values.get('review.agent')?.value).toBe('ag · agy');
-    expect(values.get('review.model')?.value).toBe("agent's own");
-    expect(values.get('review.agent')?.effect).toBe('live');
-    expect(values.get('review.model')?.effect).toBe('live');
-    expect(settingLocation(values.get('review.model')!)).toEqual({
-      kind: 'path',
-      path: ['review', 'model'],
-    });
-  });
-
-  it('takes a model from the reviewer list, refuses an ambiguous one, and clears back to the agent', () => {
-    const r = reviewRow('review.model');
-    expect(settingOptions(r, reviewCfg, reviewCtx).map((o) => o.raw)).toEqual(AGY_MODELS.map((m) => m.value));
-    expect(parseSettingValue(r, 'flash-high', reviewCfg, reviewCtx)).toMatchObject({
-      kind: 'value',
-      value: 'gemini-3.8-flash-high',
-    });
-    expect(parseSettingValue(r, 'gemini', reviewCfg, reviewCtx).kind).toBe('invalid');
-    const cleared = parseSettingValue(r, '-', reviewCfg, reviewCtx);
-    expect(cleared).toMatchObject({ kind: 'value', value: undefined, display: 'follow ag (its own model)' });
-  });
-
-  it('refuses a model while review is off, and says how to turn it on', () => {
-    const offCfg: Config = parseConfig({
-      platforms: { tg: { type: 'telegram', token: 't' } },
-      agents: [{ id: 'cc', harness: 'claude' }, { id: 'ag', harness: 'agy' }],
-      routing: { default: 'cc' },
-    });
-    const r = reviewRow('review.model', offCfg);
-    expect(settingOptions(r, offCfg, reviewCtx)).toEqual([]);
-    const parsed = parseSettingValue(r, 'gemini-3.8-pro', offCfg, reviewCtx);
-    expect(parsed.kind).toBe('invalid');
-    if (parsed.kind === 'invalid') expect(parsed.reason).toContain('/setting review.agent');
-    expect(settingTypedOnlyHint(r, offCfg, reviewCtx)).toContain('/setting review.agent');
-    // And it reads as off, not as a model nobody chose.
-    expect(settingsRows(offCfg).find((x) => x.id === 'review.model')?.value).toBe('off');
-  });
-
-  it('accepts a typed name when the reviewer offers no list, saying it was not advertised', () => {
-    const r = reviewRow('review.model');
-    const noList: SettingsContext = { boundAgent: 'cc', models: [] };
-    const parsed = parseSettingValue(r, 'some-model', reviewCfg, noList);
-    expect(parsed).toMatchObject({ kind: 'value', value: 'some-model' });
-    if (parsed.kind === 'value') expect(parsed.note).toContain('did not offer its model list');
-  });
-
-  it('resolves `review` to the reviewer and both dotted keys to their rows', () => {
-    expect(settingKeyOf(reviewRow('review'))).toBe('review.agent');
-    expect(settingKeyOf(reviewRow('reviewer'))).toBe('review.agent');
-    expect(settingKeyOf(reviewRow('review.model'))).toBe('review.model');
-  });
-
-  describe('settings i18n & locale setting (zh-CN)', () => {
+describe('settings i18n & locale setting (zh-CN)', () => {
     it('provides locale setting row and parses supported locales', () => {
       const rows = settingsRows(cfg);
       const locRow = rows.find((r) => r.id === 'locale')!;
@@ -1668,5 +1501,4 @@ describe('auto review', () => {
       expect(view.screen.head.effect).toContain('自 cc 下次会话生效');
       expect(view.screen.typed?.placeholder).toBe('或直接输入模型名称');
     });
-  });
 });
