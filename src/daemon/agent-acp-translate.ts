@@ -209,7 +209,6 @@ export function decidePermission(req: RequestPermissionRequest): RequestPermissi
 }
 
 /**
-/**
  * The MCP server name the gateway's native tools are filed under (`fh`, short for fleetherd) —
  * Claude Code shows `mcp__fh__send_file`, agy shows `mcp_fh_send_file`.
  */

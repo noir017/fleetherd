@@ -407,7 +407,7 @@ agents:
   **在哪儿压缩**，不是窗口，这个数远小于窗口：Gemini 3.8 Flash 256k（窗口 1M，1.5.8 自己报的就是这个
   1M）、Claude Sonnet/Opus 4.6 160k、GPT-OSS 120B 80k。这些之外的模型用 agy 自己报的窗口，没报就不显示。
 - **只有 stdio MCP server 会进它的工具表。** `agy acp` 接收 `session/new` 里的 server——网关自己的
-  `chat` 就是其中之一——并把 stdio 的那些给模型看。同样方式传进去的 HTTP 或 SSE server 会被接受，然后
+  `fh` 就是其中之一——并把 stdio 的那些给模型看。同样方式传进去的 HTTP 或 SSE server 会被接受，然后
   被忽略：agy 根本不去连它，它的 `initialize` 也完全没有声明 `mcpCapabilities`（2026-11-13 在 1.5.7 上
   实测）。agy 自己的配置里可以放 HTTP server，通用的 `call_mcp_tool` 能按名字调到它，但它不会出现在模型
   的列表里——所以非用它不可的智能体，得在指令里写明 server 和工具的名字。

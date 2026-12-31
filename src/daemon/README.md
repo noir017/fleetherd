@@ -2363,7 +2363,6 @@ path.
 
 What replaced it:
 
-- **Native tools**, ACP only. `acpMcpServers` lists `fleetherd mcp` — named `chat`, so Claude
 - **Native tools**, ACP only. `acpMcpServers` lists `fleetherd mcp` — named `fh`, so Claude
   Code shows `mcp__fh__send_file` — in `session/new` *and* `session/load`, as a stdio server the
   harness starts per session (for an agent on a remote host the gateway serves that session
