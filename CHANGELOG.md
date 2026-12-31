@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [4.10.0] - 2026-12-31
+
 ### Added
 
 - **Iteration plugin supports an optional per-candidate follow-up prefix (`followUpPrefix`) for `workers` and `reviewers`.** Editable on the Create and Settings pages and via `manage.create` / `manage.settings` / `create_iteration` / `settings` (default empty; not available for the main agent), it is prepended verbatim at index 0 whenever the plugin sends a follow-up message to an existing session (rework, merge conflict, pre-merge check failure, resume after immediate pause, same-session retry, subsequent landing run on the same session, and long-message file pointers), while new sessions never include it and empty prefixes leave messages byte-for-byte unchanged. Candidate switches and per-task pinned executors use the matching candidate's prefix, and existing iteration databases upgrade cleanly.
