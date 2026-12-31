@@ -1,11 +1,13 @@
-import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
+import { Writable } from 'node:stream';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { remoteBinary } from './binaries.js';
-import { hasGo, localHosts, type LocalHosts } from './local-host.test-helpers.js';
+import type { Transport } from './connection.js';
+import { hasGo, localHosts, nativeArch, type LocalHosts } from './local-host.test-helpers.js';
 import { RemoteHost, type CliBridge, type HostHandover, type RemoteChild } from './host.js';
 
 /**
@@ -34,14 +36,14 @@ const newHome = (): string => local.newHome();
 
 function makeHost(
   home: string,
-  opts: { epoch?: string; version?: string; cli?: CliBridge; ns?: string; handover?: HostHandover } = {}
+  opts: { epoch?: string; version?: string; cli?: CliBridge; ns?: string; handover?: HostHandover; transport?: Transport } = {}
 ): RemoteHost {
   const host = new RemoteHost({
     id: 'testhost',
     ns: opts.ns ?? 'gw1',
     epoch: opts.epoch ?? 'E1',
     ...(opts.handover ? { handover: opts.handover } : {}),
-    transport: local.transport(home),
+    transport: opts.transport ?? local.transport(home),
     binary: (arch) => {
       const b = remoteBinary(arch, local.binDir);
       return b && opts.version ? { ...b, version: opts.version } : b;
@@ -514,5 +516,123 @@ describe.skipIf(!hasGo)('fleetherd-remote, end to end', () => {
     } finally {
       upstream.close();
     }
+  }, 30_000);
+
+  it('rejects a truncated upload without leaving a partial binary in place, and installs cleanly on the next connection', async () => {
+    const home = newHome();
+    const bin = remoteBinary(nativeArch, local.binDir)!;
+    const full = readFileSync(bin.path);
+    const cutAt = Math.floor(full.length / 2);
+    const base = local.transport(home);
+    const truncatingTransport: Transport = (script) => {
+      const proc = base(script);
+      if (!script.includes('TCR-UPLOADED') || !proc.stdin) return proc;
+      const realStdin = proc.stdin;
+      let sent = 0;
+      const cut = new Writable({
+        write(chunk: Buffer, _enc, cb) {
+          if (sent >= cutAt) {
+            cb();
+            return;
+          }
+          const slice = chunk.subarray(0, cutAt - sent);
+          sent += slice.length;
+          realStdin.write(slice, () => {
+            if (sent >= cutAt) realStdin.end();
+            cb();
+          });
+        },
+        final(cb) {
+          realStdin.end();
+          cb();
+        },
+      });
+      return new Proxy(proc, {
+        get(target, prop, receiver) {
+          if (prop === 'stdin') return cut;
+          const v = Reflect.get(target, prop, receiver);
+          return typeof v === 'function' ? v.bind(target) : v;
+        },
+      }) as ChildProcess;
+    };
+
+    const first = makeHost(home, { transport: truncatingTransport });
+    await expect(first.ready()).rejects.toThrow(/upload/);
+    first.close();
+
+    const dir = join(home, '.fleetherd/remote', bin.version);
+    expect(existsSync(join(dir, 'fleetherd-remote'))).toBe(false);
+    expect(readdirSync(dir).filter((f) => f.startsWith('.upload.'))).toEqual([]);
+
+    const second = makeHost(home);
+    const w = await second.ready();
+    expect(w.version).toBe(bin.version);
+    expect(readFileSync(join(dir, 'fleetherd-remote'))).toEqual(full);
+  }, 30_000);
+
+  it('reinstalls automatically when the installed binary is already truncated, and caps repeated reinstalls', async () => {
+    const bin = remoteBinary(nativeArch, local.binDir)!;
+    const full = readFileSync(bin.path);
+    const half = full.subarray(0, Math.floor(full.length / 2));
+
+    // 1. Existing truncated binary at the final path recovers on the next connection.
+    const home = newHome();
+    const dir = join(home, '.fleetherd/remote', bin.version);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'fleetherd-remote'), half);
+    chmodSync(join(dir, 'fleetherd-remote'), 0o700);
+
+    let uploads = 0;
+    const base = local.transport(home);
+    const countingTransport: Transport = (script) => {
+      if (script.includes('TCR-UPLOADED')) uploads += 1;
+      return base(script);
+    };
+    const host = makeHost(home, { transport: countingTransport });
+    const w = await host.ready();
+    expect(w.version).toBe(bin.version);
+    expect(uploads).toBe(1);
+    expect(readFileSync(join(dir, 'fleetherd-remote'))).toEqual(full);
+
+    // 2. A host whose installed binary keeps getting corrupted stops after the reinstall cap with a clear error.
+    const brokenHome = newHome();
+    const brokenDir = join(brokenHome, '.fleetherd/remote', bin.version);
+    mkdirSync(brokenDir, { recursive: true });
+    writeFileSync(join(brokenDir, 'fleetherd-remote'), half);
+    chmodSync(join(brokenDir, 'fleetherd-remote'), 0o700);
+
+    let brokenUploads = 0;
+    const brokenBase = local.transport(brokenHome);
+    const corruptingTransport: Transport = (script) => {
+      if (script.includes('TCR-UPLOADED')) {
+        brokenUploads += 1;
+        return brokenBase(script);
+      }
+      // Re-corrupt before every bootstrap attempt so reinstalls never stick.
+      writeFileSync(join(brokenDir, 'fleetherd-remote'), half);
+      chmodSync(join(brokenDir, 'fleetherd-remote'), 0o700);
+      return brokenBase(script);
+    };
+    const broken = makeHost(brokenHome, { transport: corruptingTransport });
+    await expect(broken.ready()).rejects.toThrow(/failed to start after 2 install attempts/);
+    expect(brokenUploads).toBe(2);
+  }, 30_000);
+
+  it('does not re-upload a complete binary on subsequent connections', async () => {
+    const home = newHome();
+    const first = makeHost(home);
+    await first.ready();
+    first.close();
+
+    let uploads = 0;
+    const base = local.transport(home);
+    const second = makeHost(home, {
+      transport: (script) => {
+        if (script.includes('TCR-UPLOADED')) uploads += 1;
+        return base(script);
+      },
+    });
+    await second.ready();
+    expect(uploads).toBe(0);
   }, 30_000);
 });
