@@ -6,9 +6,7 @@
  * A bookmark is only a label. Opening one is an ordinary request to that machine and goes through
  * the daemon's reach check like a typed path (security invariant 9); nothing here grants anything.
  */
-import fs from 'node:fs';
-import path from 'node:path';
-
+import { StateFile } from '../state-file.js';
 import type { FilesPanelBookmark, FilesPanelBookmarksResult } from '../workbench.js';
 
 export const MAX_BOOKMARKS = 200;
@@ -32,19 +30,29 @@ export interface BookmarkOp {
 
 export class BookmarkStore {
   private bookmarks: FilesPanelBookmark[] = [];
+  private readonly stateFile: StateFile | undefined;
 
   /** `file` absent: kept in memory only (a room nobody gave a directory, as in a test). */
-  constructor(private readonly file?: string) {
+  constructor(file?: string) {
     if (!file) return;
-    try {
-      const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as { v?: unknown; bookmarks?: unknown };
-      if (raw.v !== 1 || !Array.isArray(raw.bookmarks)) return;
-      for (const entry of raw.bookmarks) {
-        const b = toBookmark(entry);
-        if (b && !this.find(b.host, b.path) && this.bookmarks.length < MAX_BOOKMARKS) this.bookmarks.push(b);
-      }
-    } catch {
-      /* first run, or a file that is not ours to trust: start empty */
+    this.stateFile = new StateFile(file, {
+      tag: 'webui',
+      unsaved: 'file bookmark changes will not be saved',
+      lost: 'File bookmarks started empty.',
+    });
+    const res = this.stateFile.read();
+    if ('missing' in res) return;
+    if ('damage' in res) {
+      this.stateFile.recover(res.damage, () => this.save());
+      return;
+    }
+    if (res.data.v !== 1 || !Array.isArray(res.data.bookmarks)) {
+      this.stateFile.recover('it is not a version-1 bookmark list', () => this.save());
+      return;
+    }
+    for (const entry of res.data.bookmarks) {
+      const b = toBookmark(entry);
+      if (b && !this.find(b.host, b.path) && this.bookmarks.length < MAX_BOOKMARKS) this.bookmarks.push(b);
     }
   }
 
@@ -98,14 +106,10 @@ export class BookmarkStore {
 
   /** Whole-file replace through a temporary, so a daemon killed mid-write leaves the old list. */
   private save(): void {
-    if (!this.file) return;
-    const tmp = `${this.file}.tmp-${process.pid}`;
+    if (!this.stateFile) return;
     try {
-      fs.mkdirSync(path.dirname(this.file), { recursive: true });
-      fs.writeFileSync(tmp, JSON.stringify({ v: 1, bookmarks: this.bookmarks }, null, 2), { mode: 0o600 });
-      fs.renameSync(tmp, this.file);
+      this.stateFile.write(JSON.stringify({ v: 1, bookmarks: this.bookmarks }, null, 2));
     } catch (e) {
-      fs.rmSync(tmp, { force: true });
       console.warn('[webui] could not save the file bookmarks:', e instanceof Error ? e.message : e);
     }
   }

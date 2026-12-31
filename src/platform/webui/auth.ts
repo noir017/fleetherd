@@ -17,7 +17,7 @@
  * and the expiry are testable without waiting real seconds or touching a disk.
  */
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
-import fs from 'node:fs';
+import { StateFile } from '../state-file.js';
 
 /** Cookie the session id travels in. Prefixed so it cannot collide on a shared origin. */
 export const SESSION_COOKIE = 'aa_webui';
@@ -299,34 +299,29 @@ export function sessionCookie(sessionId: string, secure: boolean): string {
  * because a disk is full, and a daemon must not refuse to start over an unreadable file.
  */
 export function fileSessionStore(file: string): SessionStore {
-  return {
+  const stateFile = new StateFile(file, {
+    tag: 'webui',
+    unsaved: 'signed-in sessions will not be saved',
+    lost: 'Saved sessions started empty; signed-in devices will need to sign in again.',
+  });
+  const store: SessionStore = {
     load() {
-      let raw: string;
-      try {
-        raw = fs.readFileSync(file, 'utf8');
-      } catch (e) {
-        if ((e as NodeJS.ErrnoException).code !== 'ENOENT') {
-          console.warn('[webui] could not read saved sessions:', e instanceof Error ? e.message : e);
-        }
+      const res = stateFile.read();
+      if ('missing' in res) return {};
+      if ('damage' in res) {
+        stateFile.recover(res.damage, () => store.save({}));
         return {};
       }
-      try {
-        const parsed: unknown = JSON.parse(raw);
-        // Entries are validated one by one in `WebAuth.restore`; this only rules out a non-object.
-        return typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, number>) : {};
-      } catch {
-        console.warn('[webui] saved sessions are not valid JSON; starting with none');
-        return {};
-      }
+      // Entries are validated one by one in `WebAuth.restore`.
+      return res.data as Record<string, number>;
     },
     save(sessions) {
-      const tmp = `${file}.tmp`;
       try {
-        fs.writeFileSync(tmp, JSON.stringify(sessions), { mode: 0o600 });
-        fs.renameSync(tmp, file);
+        stateFile.write(JSON.stringify(sessions));
       } catch (e) {
         console.warn('[webui] could not save sessions:', e instanceof Error ? e.message : e);
       }
     },
   };
+  return store;
 }

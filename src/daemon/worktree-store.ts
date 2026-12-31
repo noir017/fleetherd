@@ -1,5 +1,4 @@
-import fs from 'node:fs';
-import path from 'node:path';
+import { StateFile } from '../platform/state-file.js';
 import type { ConversationId } from '../types.js';
 
 /** One git worktree created by `task-new --worktree`, persisted for automatic cleanup and `tasks`. */
@@ -31,11 +30,18 @@ const VERSION = 1;
 
 export class WorktreeStore {
   private readonly items = new Map<ConversationId, ManagedWorktree>();
+  private readonly stateFile: StateFile;
 
   constructor(
     private readonly file: string,
     private readonly log: (line: string) => void = (l) => console.warn(l)
   ) {
+    this.stateFile = new StateFile(file, {
+      tag: 'delegation',
+      unsaved: 'managed worktree changes will not be saved',
+      lost: 'Managed worktrees started empty.',
+      log: this.log,
+    });
     for (const wt of this.read()) this.items.set(wt.topicKey, wt);
   }
 
@@ -66,28 +72,23 @@ export class WorktreeStore {
   }
 
   private read(): ManagedWorktree[] {
-    try {
-      const parsed = JSON.parse(fs.readFileSync(this.file, 'utf8')) as { version?: unknown; worktrees?: unknown };
-      if (!Array.isArray(parsed.worktrees)) {
-        this.log(`[delegation] ${this.file} has no worktrees list; starting empty`);
-        return [];
-      }
-      return parsed.worktrees.filter(isManagedWorktree);
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') {
-        this.log(`[delegation] could not read ${this.file}: ${e instanceof Error ? e.message : e}`);
-      }
+    const res = this.stateFile.read();
+    if ('missing' in res) return [];
+    if ('damage' in res) {
+      this.stateFile.recover(res.damage, () => this.write());
       return [];
     }
+    if (!Array.isArray(res.data.worktrees)) {
+      this.stateFile.recover('it has no worktrees list', () => this.write());
+      return [];
+    }
+    return res.data.worktrees.filter(isManagedWorktree);
   }
 
   private write(): void {
     const data: WorktreesFile = { version: VERSION, worktrees: [...this.items.values()] };
     try {
-      fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
-      const tmp = `${this.file}.tmp-${process.pid}`;
-      fs.writeFileSync(tmp, `${JSON.stringify(data, null, 2)}\n`, { mode: 0o600 });
-      fs.renameSync(tmp, this.file);
+      this.stateFile.write(`${JSON.stringify(data, null, 2)}\n`);
     } catch (e) {
       this.log(`[delegation] could not write ${this.file}: ${e instanceof Error ? e.message : e}`);
     }

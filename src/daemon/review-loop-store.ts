@@ -1,7 +1,6 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import type { ConversationAddress } from '../core/conversation.js';
 import type { TaskVerdict } from '../ipc/protocol.js';
+import { StateFile } from '../platform/state-file.js';
 import type { ConversationId } from '../types.js';
 
 /** `task-new --review-by`: who reviews the work, what it is told, and how often it may send it back. */
@@ -52,34 +51,38 @@ interface ReviewLoopsFile {
 const VERSION = 1;
 
 export class ReviewLoopStore {
+  private readonly stateFile: StateFile;
+
   constructor(
     private readonly file: string,
     private readonly log: (line: string) => void = (l) => console.warn(l)
-  ) {}
+  ) {
+    this.stateFile = new StateFile(file, {
+      tag: 'delegation',
+      unsaved: 'review loop changes will not be saved',
+      lost: 'Review loops started empty.',
+      log: this.log,
+    });
+  }
 
   load(): ReviewLoop[] {
-    try {
-      const parsed = JSON.parse(fs.readFileSync(this.file, 'utf8')) as { version?: unknown; loops?: unknown };
-      if (!Array.isArray(parsed.loops)) {
-        this.log(`[delegation] ${this.file} has no loops list; starting empty`);
-        return [];
-      }
-      return parsed.loops.filter(isReviewLoop);
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') {
-        this.log(`[delegation] could not read ${this.file}: ${e instanceof Error ? e.message : e}`);
-      }
+    const res = this.stateFile.read();
+    if ('missing' in res) return [];
+    if ('damage' in res) {
+      this.stateFile.recover(res.damage, () => this.save([]));
       return [];
     }
+    if (!Array.isArray(res.data.loops)) {
+      this.stateFile.recover('it has no loops list', () => this.save([]));
+      return [];
+    }
+    return res.data.loops.filter(isReviewLoop);
   }
 
   save(loops: Iterable<ReviewLoop>): void {
     const data: ReviewLoopsFile = { version: VERSION, loops: [...loops] };
     try {
-      fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
-      const tmp = `${this.file}.tmp-${process.pid}`;
-      fs.writeFileSync(tmp, `${JSON.stringify(data, null, 2)}\n`, { mode: 0o600 });
-      fs.renameSync(tmp, this.file);
+      this.stateFile.write(`${JSON.stringify(data, null, 2)}\n`);
     } catch (e) {
       this.log(`[delegation] could not write ${this.file}: ${e instanceof Error ? e.message : e}`);
     }

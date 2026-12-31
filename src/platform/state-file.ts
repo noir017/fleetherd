@@ -1,9 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+/** Maximum number of `.damaged-*` copies retained per state file; oldest are pruned after each set-aside. */
+export const MAX_DAMAGED_COPIES = 5;
+
 /**
- * A JSON file the gateway reads once, at start, and replaces whole on every change: conversations.json,
- * schedules.json and the web UI's webui-downloads-<id>.json. What could not be read is never written
+ * A JSON file the gateway reads once, at start, and replaces whole on every change. What could not be read is never written
  * over: the original is set aside first, as `<file>.damaged-<time>`, and while it cannot be, nothing is
  * written. What is logged says which file and why, and quotes nothing it holds: that is what people
  * wrote, and commands.
@@ -21,16 +23,23 @@ export class StateFile {
       unsaved: string;
       /** What it means that not all of it could be read, and where repairing it is described. */
       lost: string;
+      /** Where to write log lines; defaults to `console.error`. */
+      log?: (line: string) => void;
     }
   ) {}
 
-  /** The object in the file, or why there is none. A missing file is a first start. */
-  read(): { data: Record<string, unknown> } | { damage: string } | { missing: true } {
+  private log(line: string): void {
+    if (this.says.log) this.says.log(line);
+    else console.error(line);
+  }
+
+  private readJson(): { raw: unknown } | { damage: string; code?: string } | { missing: true } {
     let text: string;
     try {
       text = fs.readFileSync(this.file, 'utf8');
     } catch (e) {
-      return (e as NodeJS.ErrnoException).code === 'ENOENT' ? { missing: true } : { damage: message(e) };
+      const code = (e as NodeJS.ErrnoException).code;
+      return code === 'ENOENT' ? { missing: true } : { damage: message(e), ...(code ? { code } : {}) };
     }
     let raw: unknown;
     try {
@@ -39,8 +48,23 @@ export class StateFile {
       // Never V8's own message: it quotes the text around the error.
       return { damage: text === '' ? 'it is empty' : 'it is not valid JSON' };
     }
-    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return { damage: 'it is not a JSON object' };
-    return { data: raw as Record<string, unknown> };
+    return { raw };
+  }
+
+  /** The object in the file, or why there is none. A missing file is a first start. */
+  read(): { data: Record<string, unknown> } | { damage: string; code?: string } | { missing: true } {
+    const res = this.readJson();
+    if (!('raw' in res)) return res;
+    if (typeof res.raw !== 'object' || res.raw === null || Array.isArray(res.raw)) return { damage: 'it is not a JSON object' };
+    return { data: res.raw as Record<string, unknown> };
+  }
+
+  /** The array in the file, or why there is none. A missing file is a first start. */
+  readArray(): { data: unknown[] } | { damage: string; code?: string } | { missing: true } {
+    const res = this.readJson();
+    if (!('raw' in res)) return res;
+    if (!Array.isArray(res.raw)) return { damage: 'it is not a JSON array' };
+    return { data: res.raw };
   }
 
   /**
@@ -51,7 +75,7 @@ export class StateFile {
     this.damage = damage;
     save();
     if (this.damage === undefined) return;
-    console.error(
+    this.log(
       `[${this.says.tag}] could not read ${this.file} (${damage}), nor set it aside (the line above says why): it is left as it is, ` +
         `and ${this.says.unsaved} until it can be moved`
     );
@@ -91,7 +115,7 @@ export class StateFile {
 
   /** Move the file that could not be read out of the way of the write under way. Throws when it stays. */
   private setAside(damage: string): void {
-    const kept = `${this.file}${DAMAGED}${new Date().toISOString().replace(/[:.]/g, '-')}`;
+    const kept = uniqueDamagedPath(this.file);
     try {
       fs.renameSync(this.file, kept);
     } catch (e) {
@@ -107,12 +131,44 @@ export class StateFile {
     } catch (e) {
       open = ` Others may be able to read it, and its mode could not be changed: ${message(e)}.`;
     }
-    console.error(`[${this.says.tag}] could not read ${this.file} (${damage}); kept it as ${kept}.${open} ${this.says.lost}`);
+    this.log(`[${this.says.tag}] could not read ${this.file} (${damage}); kept it as ${kept}.${open} ${this.says.lost}`);
+    pruneDamagedCopies(this.file);
   }
 }
 
 const DAMAGED = '.damaged-';
 
+function uniqueDamagedPath(file: string): string {
+  const base = `${file}${DAMAGED}${new Date().toISOString().replace(/[:.]/g, '-')}`;
+  if (!fs.existsSync(base)) return base;
+  for (let i = 1; ; i++) {
+    const candidate = `${base}-${String(i).padStart(3, '0')}`;
+    if (!fs.existsSync(candidate)) return candidate;
+  }
+}
+
+/** Remove the oldest `.damaged-*` copies for `file` when more than `max` exist. Best-effort. */
+export function pruneDamagedCopies(file: string, max = MAX_DAMAGED_COPIES): void {
+  const dir = path.dirname(file);
+  const prefix = `${path.basename(file)}${DAMAGED}`;
+  let copies: string[];
+  try {
+    copies = fs
+      .readdirSync(dir)
+      .filter((name) => name.startsWith(prefix))
+      .sort();
+  } catch {
+    return;
+  }
+  if (copies.length <= max) return;
+  for (const name of copies.slice(0, copies.length - max)) {
+    try {
+      fs.rmSync(path.join(dir, name), { force: true });
+    } catch {
+      /* best-effort cleanup */
+    }
+  }
+}
 /** At most 0600. Another user's file cannot be chmodded, but one we can read can be replaced by a copy of our own. */
 function ownerOnly(file: string): void {
   const mode = fs.statSync(file).mode & 0o777;

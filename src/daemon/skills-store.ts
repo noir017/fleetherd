@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { configDir } from '../config/load.js';
 import { LEGACY_SKILL_LINK, metaKeys } from '../legacy-name.js';
+import { StateFile } from '../platform/state-file.js';
 import {
   commitPaths,
   filesAt,
@@ -565,20 +566,43 @@ function emptyUsage(): UsageFile {
   return { version: 1, skills: {} };
 }
 
-function readUsage(dir = configDir()): UsageFile {
-  try {
-    const parsed = JSON.parse(fs.readFileSync(usagePath(dir), 'utf8')) as Partial<UsageFile>;
-    if (parsed.version !== 1 || !parsed.skills || typeof parsed.skills !== 'object') {
-      console.warn(`[skills] ${usagePath(dir)} is not a version-1 usage file; starting its records over`);
-      return emptyUsage();
-    }
-    return { version: 1, skills: parsed.skills };
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') {
-      console.warn(`[skills] could not read ${usagePath(dir)}: ${e instanceof Error ? e.message : e}`);
-    }
-    return emptyUsage();
+const usageStateFiles = new Map<string, StateFile>();
+
+function usageStateFile(dir: string): StateFile {
+  const file = usagePath(dir);
+  let sf = usageStateFiles.get(file);
+  if (!sf) {
+    sf = new StateFile(file, {
+      tag: 'skills',
+      unsaved: 'skill usage updates will not be saved',
+      lost: 'Skill usage records started empty.',
+    });
+    usageStateFiles.set(file, sf);
   }
+  return sf;
+}
+
+function readUsage(dir = configDir()): UsageFile {
+  const sf = usageStateFile(dir);
+  const res = sf.read();
+  if ('missing' in res) return emptyUsage();
+  const recover = (damage: string): UsageFile => {
+    const empty = emptyUsage();
+    sf.recover(damage, () => {
+      try {
+        writeUsage(empty, dir);
+      } catch (e) {
+        console.warn(`[skills] could not write ${usagePath(dir)}: ${e instanceof Error ? e.message : e}`);
+      }
+    });
+    return empty;
+  };
+  if ('damage' in res) return recover(res.damage);
+  const parsed = res.data as Partial<UsageFile>;
+  if (parsed.version !== 1 || !parsed.skills || typeof parsed.skills !== 'object' || Array.isArray(parsed.skills)) {
+    return recover('it is not a version-1 usage file');
+  }
+  return { version: 1, skills: parsed.skills };
 }
 
 /** How each skill has been used so far, archived ones included. */
@@ -595,7 +619,7 @@ function writeAtomic(file: string, data: string | Buffer, mode: number): void {
 }
 
 function writeUsage(usage: UsageFile, dir = configDir()): void {
-  writeAtomic(usagePath(dir), `${JSON.stringify(usage, null, 2)}\n`, 0o600);
+  usageStateFile(dir).write(`${JSON.stringify(usage, null, 2)}\n`);
 }
 
 /** Every file a skill is made of: SKILL.md and the three directories. Nothing else is delivered. */
