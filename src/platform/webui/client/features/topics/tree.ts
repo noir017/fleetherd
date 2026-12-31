@@ -2,6 +2,7 @@ import { t as tr, type MessageKey } from '../../i18n/index.js';
 import { text } from '../../services/api.js';
 import { iterateJobs, iterateOnLine, iterateRowOf } from '../iterate/words.js';
 import { lastActive, subtreeRun } from './age.js';
+import { displayParents } from './group.js';
 import type {
   DraftTopic,
   FilterBarGroup,
@@ -94,9 +95,10 @@ export function topicTree(list: readonly Topic[]): TopicTree {
   const kids: Record<string, Topic[]> = {};
   const forks: Record<string, Topic[]> = {};
   const roots: Topic[] = [];
+  const parentOf = displayParents(list);
   for (const item of list) byId[item.id] = item;
   for (const item of list) {
-    const p = item.parent;
+    const p = parentOf.get(item.id);
     const f = item.forkOf;
     if (p && p !== item.id && byId[p]) {
       (kids[p] ??= []).push(item);
@@ -106,11 +108,16 @@ export function topicTree(list: readonly Topic[]): TopicTree {
       roots.push(item);
     }
   }
-  return { visible: [...list], byId, kids, forks, roots };
+  return { visible: [...list], byId, kids, forks, roots, parentOf };
 }
 
-export function hangsOff(t: Topic, byId: Readonly<Record<string, Topic>>): string | null {
-  if (t.parent && byId[t.parent]) return t.parent;
+export function hangsOff(
+  t: Topic,
+  byId: Readonly<Record<string, Topic>>,
+  parentOf?: ReadonlyMap<string, string>,
+): string | null {
+  const p = parentOf ? parentOf.get(t.id) : t.parent;
+  if (p && byId[p]) return p;
   if (t.forkOf && byId[t.forkOf]) return t.forkOf;
   return null;
 }
@@ -142,13 +149,15 @@ function highestUnderState(
 function collectForcedOpen(
   activeTopicId: string,
   byId: Readonly<Record<string, Topic>>,
+  parentOf?: ReadonlyMap<string, string>,
 ): Record<string, boolean> {
   const open: Record<string, boolean> = {};
   let up: Topic | undefined = byId[activeTopicId];
   let hops = 0;
   let next: string | null = null;
-  while (up && (next = hangsOff(up, byId)) && hops++ < 32) {
-    if (up.parent === next) open[next] = true;
+  while (up && (next = hangsOff(up, byId, parentOf)) && hops++ < 32) {
+    const p = parentOf ? parentOf.get(up.id) : up.parent;
+    if (p === next) open[next] = true;
     up = byId[next];
   }
   return open;
@@ -162,9 +171,9 @@ export function createTreeWalker(
   hidden: readonly string[] = [],
   filtering = false,
 ): TreeWalker {
-  const { byId, kids } = tree;
+  const { byId, kids, parentOf } = tree;
   const forks = tree.forks ?? {};
-  const open = collectForcedOpen(activeTopicId, byId);
+  const open = collectForcedOpen(activeTopicId, byId, parentOf);
   const rows: TreeRow[] = [];
   const seen: Record<string, boolean> = {};
   const veiled = new Set(hidden);
@@ -196,8 +205,9 @@ export function createTreeWalker(
       let ancestor: Topic | undefined = item;
       let n = 0;
       let by: string | null = null;
-      while (ancestor && (by = hangsOff(ancestor, byId)) && n++ < 32) {
-        if (ancestor.parent === by && seen[by] && (folded[by] !== false || veiled.has(by)) && !open[by]) {
+      while (ancestor && (by = hangsOff(ancestor, byId, parentOf)) && n++ < 32) {
+        const p: string | undefined = parentOf ? parentOf.get(ancestor.id) : ancestor.parent;
+        if (p === by && seen[by] && (folded[by] !== false || veiled.has(by)) && !open[by]) {
           under = true;
           break;
         }
@@ -216,7 +226,7 @@ export function busyBelow(id: string, topics: readonly Topic[]): boolean {
 
 /** A turn running below: unlike `busyBelow`, not background work, which Stop does not reach. */
 export function turnsBelow(id: string, topics: readonly RunRow[]): boolean {
-  return subtreeRun(id, topics).turns;
+  return subtreeRun(id, topics, false).turns;
 }
 
 /**
@@ -269,7 +279,7 @@ export function isManagedCollapsed(t: Topic): boolean {
 export function needsGroup(t: Topic, view: ListView): NeedsGroup | null {
   const group = t.stage ? NEEDS_GROUP[t.stage] : undefined;
   if (!group) return null;
-  if (t.parent) return t.stage === 'answer' ? group : null;
+  if (t.parent || displayParents(view.topics).has(t.id)) return t.stage === 'answer' ? group : null;
   if (group === 'decide') return group;
   if (view.onScreen.includes(t.id)) return null;
   return group === 'review' && !t.iterate && busyBelow(t.id, view.topics) ? null : group;
@@ -473,6 +483,7 @@ export function buildTabForest(full: TopicForest, tab: string): TopicForest {
     roots: full.roots.filter((t) => Boolean(keepId[t.id])),
     kids: full.kids,
     forks: full.forks,
+    ...(full.parentOf ? { parentOf: full.parentOf } : {}),
     convs,
     convOrder,
   };
@@ -607,10 +618,15 @@ function filterForestConversations(
 }
 
 /** Drawn under the topic that opened it, or after one that is: it stands in no section of its own. */
-function isNested(t: Topic, byId: Readonly<Record<string, Topic>>): boolean {
+function isNested(
+  t: Topic,
+  byId: Readonly<Record<string, Topic>>,
+  parentOf?: ReadonlyMap<string, string>,
+): boolean {
   let cur: Topic | undefined = t;
   for (let hops = 0; cur && hops < 32; hops++) {
-    if (cur.parent && byId[cur.parent]) return true;
+    const p = parentOf ? parentOf.get(cur.id) : cur.parent;
+    if (p && byId[p]) return true;
     cur = cur.forkOf ? byId[cur.forkOf] : undefined;
   }
   return false;
@@ -632,7 +648,7 @@ function releaseForks(forest: TopicForest, pinned: readonly Topic[], view: ListV
   };
   for (const source of pinned) letGo(source, () => true);
   for (const source of forest.visible) {
-    if (!forks[source.id]?.length || isNested(source, forest.byId)) continue;
+    if (!forks[source.id]?.length || isNested(source, forest.byId, forest.parentOf)) continue;
     const section = listSection(source, view);
     letGo(source, (fork) => listSection(fork, view) !== section || starredFirst(fork, source) !== 0);
   }
@@ -668,13 +684,17 @@ function unfoldMatchedCollapsedParents(
   folded: Readonly<Record<string, boolean>>,
   filterState: FilterBarState | null,
   filtering: boolean,
+  parentOf?: ReadonlyMap<string, string>,
 ): Readonly<Record<string, boolean>> {
   const q = filtering ? filterState?.q.trim() : '';
   if (!q) return folded;
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
   const parents = visible
-    .filter((t) => isManagedCollapsed(t) && t.parent && words.every((w) => topicHay(t).includes(w)))
-    .map((t) => t.parent!);
+    .filter((t) => {
+      const p = parentOf ? parentOf.get(t.id) : t.parent;
+      return isManagedCollapsed(t) && Boolean(p) && words.every((w) => topicHay(t).includes(w));
+    })
+    .map((t) => (parentOf ? parentOf.get(t.id)! : t.parent!));
   if (!parents.length) return folded;
   const nextFolded: Record<string, boolean> = { ...folded };
   for (const pid of parents) nextFolded[pid] = false;
@@ -702,7 +722,7 @@ export function buildTopicRows(
   const collapsedManagedIds = filtering
     ? []
     : forest.visible.filter((t) => isManagedCollapsed(t) && t.id !== view.activeTopicId).map((t) => t.id);
-  const effectiveFolded = unfoldMatchedCollapsedParents(forest.visible, folded, filterState, filtering);
+  const effectiveFolded = unfoldMatchedCollapsedParents(forest.visible, folded, filterState, filtering, forest.parentOf);
   const hidden = [
     ...(open ? [] : olderIds.filter((id) => id !== view.activeTopicId)),
     ...collapsedManagedIds,

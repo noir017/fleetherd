@@ -149,10 +149,15 @@ function wireGatewayPlugins(wb: WorkbenchHost, deps: WorkbenchWiringDeps): void 
   wb.useManagedTopicLookup?.((ref) => {
     const managed = deps.registry.managedForRef(ref);
     if (!managed) return undefined;
+    const group = managed.scopeId ? `${managed.pluginId}:${managed.scopeId}` : undefined;
+    const groupRoot = group !== undefined && (managed.role === 'primary' || managed.purpose === 'manager');
     return {
       pluginId: managed.pluginId,
       key: managed.key,
       role: managed.role,
+      ...(group ? { group } : {}),
+      ...(groupRoot ? { groupRoot: true } : {}),
+      ...(managed.createdAt ? { createdAt: managed.createdAt } : {}),
       ...(managed.pinned ? { pinned: true } : {}),
       visibility: managed.visibility ?? 'visible',
       pluginActive: deps.plugins?.isPluginReady(managed.pluginId) ?? false,

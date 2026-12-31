@@ -5,8 +5,10 @@ import { isCoded, say, word, type Said } from './i18n.js';
 import { actionsOf, blockers, clock, groupOf, isActiveRun, isFinished, moveTarget, needsPerson, reviewChip, short, standing, verdictLabel, who } from './model.js';
 
 export interface Draft {
-  kind: 'reject' | 'verify';
+  kind: 'reject' | 'verify' | 'edit';
   text: string;
+  body?: string;
+  criteria?: string;
   decision: 'pass' | 'reject';
   /** The task's revision and output the person is writing about: sent with the decision, so a newer output refuses it. */
   revision: number;
@@ -58,6 +60,7 @@ const TASK_METHOD: Record<string, string> = {
   accept_anyway: 'ui.iteration.task.accept',
   reject: 'ui.iteration.task.reject',
   verify: 'ui.iteration.task.verify',
+  edit: 'ui.iteration.task.edit',
   retry: 'ui.iteration.task.retry',
   skip: 'ui.iteration.task.skip',
   inspect: 'ui.iteration.task.inspect',
@@ -87,6 +90,7 @@ function params(iteration: string, row: TaskRow, action: string, extra: Record<s
   const base = { iteration, task: row.id, requestId: requestId() };
   if (action === 'approve') return { iteration, tasks: [row.id], requestId: base.requestId };
   if (action === 'verify') return { iteration, task: row.id, rev: row.outputRev, ...extra };
+  if (action === 'edit') return { ...base, expectedRevision: row.revision, ...extra };
   if (action === 'verification' || action === 'move') return { ...base, ...extra };
   return { ...base, expectedRevision: row.revision, outputRev: row.outputRev, ...(action === 'accept_anyway' ? { anyway: true } : {}), ...extra };
 }
@@ -120,6 +124,15 @@ export async function act(host: RowHost, iteration: string, row: TaskRow, action
 
 function openDraft(host: RowHost, iteration: string, row: TaskRow, kind: Draft['kind']): void {
   host.state.drafts.set(row.id, { kind, text: '', decision: kind === 'verify' ? 'pass' : 'reject', revision: row.revision, ...(row.outputRev ? { outputRev: row.outputRev } : {}) });
+  host.redraw(iteration, row.id);
+}
+
+async function openEditDraft(host: RowHost, iteration: string, row: TaskRow): Promise<void> {
+  host.state.expanded.add(row.id);
+  await loadDetail(host, iteration, row);
+  const d = host.state.slots.get(slotKey(iteration, row.id))?.data;
+  if (!d) return;
+  host.state.drafts.set(row.id, { kind: 'edit', text: '', body: d.spec.body ?? '', criteria: d.spec.criteria ?? '', decision: 'pass', revision: d.revision });
   host.redraw(iteration, row.id);
 }
 
@@ -172,6 +185,7 @@ export function refreshDetail(host: RowHost, iteration: string, row: TaskRow): v
 function menuEntries(host: RowHost, iteration: string, row: TaskRow, actions: readonly string[]): UiMenuEntry[] {
   const { t } = host.ctx;
   const out: UiMenuEntry[] = [];
+  if (actions.includes('edit')) out.push({ id: 'edit', label: t('act.edit') });
   const order = host.order?.(iteration);
   if (actions.includes('move') && order) {
     for (const where of ['top', 'up', 'down', 'bottom'] as const) {
@@ -190,6 +204,10 @@ function menuEntries(host: RowHost, iteration: string, row: TaskRow, actions: re
 
 async function onMenu(host: RowHost, iteration: string, row: TaskRow, id: string): Promise<void> {
   const [what, arg] = id.split(':') as [string, string | undefined];
+  if (what === 'edit') {
+    await openEditDraft(host, iteration, row);
+    return;
+  }
   if (what === 'move' && arg) {
     const order = host.order?.(iteration) ?? [];
     const target = moveTarget(order, row.id, arg as 'top' | 'up' | 'down' | 'bottom');
@@ -360,6 +378,39 @@ function renderDraft(host: RowHost, iteration: string, row: TaskRow): unknown {
   const draft = host.state.drafts.get(row.id);
   if (!draft) return ui.nothing;
   const busy = host.state.busy.has(row.id);
+  if (draft.kind === 'edit') {
+    const moved = draft.revision !== row.revision;
+    const submit = (): void => {
+      void act(host, iteration, row, 'edit', { body: draft.body ?? '', criteria: draft.criteria ?? '', expectedRevision: draft.revision });
+    };
+    return ui.html`<div class="itp-draft">
+      <textarea class="fh-input itp-text" rows="4" data-field="body" placeholder=${t('editBody')} .value=${draft.body ?? ''}
+        @input=${(ev: Event) => {
+          draft.body = (ev.target as HTMLTextAreaElement).value;
+        }}></textarea>
+      <textarea class="fh-input itp-text" rows="3" data-field="criteria" placeholder=${t('editCriteria')} .value=${draft.criteria ?? ''}
+        @input=${(ev: Event) => {
+          draft.criteria = (ev.target as HTMLTextAreaElement).value;
+        }}></textarea>
+      ${moved
+        ? ui.renderNotice({
+            tone: 'warn',
+            message: t('draftKept'),
+            actions: ui.html`<button type="button" class="fh-btn fh-btn--secondary" @click=${() => {
+              draft.revision = row.revision;
+              host.redraw(iteration, row.id);
+            }}>${t('rebindTask')}</button>`,
+          })
+        : ui.nothing}
+      <div class="itp-acts">
+        <button type="button" class="fh-btn fh-btn--primary" ?disabled=${busy} @click=${submit}>${t('save')}</button>
+        <button type="button" class="fh-btn fh-btn--ghost" @click=${() => {
+          host.state.drafts.delete(row.id);
+          host.redraw(iteration, row.id);
+        }}>${t('cancel')}</button>
+      </div>
+    </div>`;
+  }
   const moved = draft.revision !== row.revision || draft.outputRev !== row.outputRev;
   const submit = (): void => {
     const text = draft.text.trim();

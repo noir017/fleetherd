@@ -43,6 +43,7 @@ const (
 	OpView         Op = "view"
 	OpAddTasks     Op = "tasks.add"
 	OpDeliverTasks Op = "tasks.deliver"
+	OpEditTask     Op = "task.edit"
 	OpVerify       Op = "verify"
 	OpInspect      Op = "inspect"
 	OpAccept       Op = "accept"
@@ -470,6 +471,119 @@ func (e *Engine) AddTasks(ctx context.Context, a Actor, in AddInput) (AddResult,
 	}
 	ch, err := e.changedRows(ctx, it, ids...)
 	return AddResult{Tasks: ch.Tasks, Needs: ch.Needs, Deduplicated: replayed}, err
+}
+
+type EditTaskInput struct {
+	Iteration        string  `json:"iteration,omitempty"`
+	Task             string  `json:"task,omitempty"`
+	Body             *string `json:"body,omitempty"`
+	Criteria         *string `json:"criteria,omitempty"`
+	ExpectedRevision int     `json:"expectedRevision,omitempty"`
+	RequestID        string  `json:"requestId,omitempty"`
+}
+
+type EditTaskResult struct {
+	Iteration string         `json:"iteration"`
+	Task      string         `json:"task"`
+	Revision  int            `json:"revision"`
+	SpecRev   int            `json:"specRev"`
+	Spec      store.TaskSpec `json:"spec"`
+	Changed
+}
+
+// EditTask updates a task's body and/or acceptance criteria in place, leaving unset fields, id, source, dependencies,
+// order, approval, outputs, phase and rework count untouched.
+func (e *Engine) EditTask(ctx context.Context, a Actor, in EditTaskInput) (EditTaskResult, error) {
+	if err := e.bindIteration(ctx, a, &in.Iteration); err != nil {
+		return EditTaskResult{}, err
+	}
+	if in.Iteration == "" || in.Task == "" {
+		return EditTaskResult{}, refuse(RefusedInvalid, say("need_task"), "say which iteration and task")
+	}
+	if in.Body == nil && in.Criteria == nil {
+		return EditTaskResult{}, refuse(RefusedInvalid, say("nothing_to_edit"), "give body, criteria, or both to update")
+	}
+	it, err := e.iteration(ctx, a, in.Iteration, OpEditTask)
+	if err != nil {
+		return EditTaskResult{}, err
+	}
+	key := requestKey(it, a, in.RequestID)
+	res := EditTaskResult{Iteration: it.ID, Task: in.Task}
+	var updated bool
+	err = e.st.Tx(ctx, func(tx *store.Tx) error {
+		if key != "" {
+			if seen, err := tx.Seen(ctx, key); err != nil {
+				return err
+			} else if seen {
+				t, err := tx.Task(ctx, it.ID, in.Task)
+				if err != nil {
+					return err
+				}
+				res.Revision, res.SpecRev, res.Spec = t.Revision, t.SpecRev, t.Spec
+				return nil
+			}
+		}
+		t, err := tx.Task(ctx, it.ID, in.Task)
+		if errors.Is(err, store.ErrNotFound) {
+			return refuse(RefusedNotFound, say("no_task", "iteration", it.ID, "task", in.Task), "iteration %s has no task %q", it.ID, in.Task)
+		}
+		if err != nil {
+			return err
+		}
+		if in.ExpectedRevision > 0 && in.ExpectedRevision != t.Revision {
+			return refuse(RefusedStale, say("stale_task", "task", t.ID), "task %s changed since you looked at it; look again", t.ID)
+		}
+		spec := t.Spec
+		var fields []string
+		if in.Body != nil {
+			if body := strings.TrimSpace(*in.Body); body != spec.Body {
+				spec.Body = body
+				fields = append(fields, "body")
+			}
+		}
+		if in.Criteria != nil {
+			if crit := strings.TrimSpace(*in.Criteria); crit != spec.Criteria {
+				spec.Criteria = crit
+				fields = append(fields, "criteria")
+			}
+		}
+		if len(spec.Body)+len(spec.Criteria) > maxText {
+			return refuse(RefusedInvalid, say("task_edit_long", "task", t.ID, "max", maxText), "task %s body and criteria are longer than %d bytes", t.ID, maxText)
+		}
+		if len(fields) > 0 {
+			if err := tx.UpdateTask(ctx, it.ID, t.ID, store.TaskUpdate{Spec: &spec, BumpSpecRev: true}); err != nil {
+				return err
+			}
+			nextRev, nextSpecRev := t.Revision+1, t.SpecRev+1
+			if _, err := tx.Record(ctx, store.HistoryEntry{
+				IID:      it.ID,
+				Task:     t.ID,
+				EventKey: fmt.Sprintf("task_edited:%s:%s:%d", it.ID, t.ID, nextRev),
+				Actor:    a.label(),
+				Kind:     "task_edited",
+				Detail:   mustJSON(map[string]any{"fields": strings.Join(fields, ","), "revision": nextRev, "specRev": nextSpecRev}),
+			}); err != nil {
+				return err
+			}
+			res.Revision, res.SpecRev, res.Spec = nextRev, nextSpecRev, spec
+			updated = true
+		} else {
+			res.Revision, res.SpecRev, res.Spec = t.Revision, t.SpecRev, t.Spec
+		}
+		if key == "" {
+			return nil
+		}
+		_, err = tx.Record(ctx, store.HistoryEntry{IID: it.ID, Task: t.ID, EventKey: key, Actor: a.label(), Kind: "request", Detail: mustJSON(map[string]string{"op": string(OpEditTask)})})
+		return err
+	})
+	if err != nil {
+		return EditTaskResult{}, err
+	}
+	if updated {
+		e.changed(it.ID)
+	}
+	res.Changed, err = e.changedRows(ctx, it, in.Task)
+	return res, err
 }
 
 // ParseTasks reads a plain list: each line that does not start with a space is a task, list marks taken off;

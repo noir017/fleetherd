@@ -375,4 +375,98 @@ describe('wb2 topics alignment', () => {
     view.dispose();
     h.cleanup();
   });
+
+  it('collapses grouped plugin topics under one entry per iteration and expands to open each original session', async () => {
+    const topics: Topic[] = [
+      makeTopic({
+        id: 'iter-mgr',
+        title: 'Alpha · main agent',
+        live: true,
+        managed: {
+          pluginId: 'iteration',
+          key: 'iter:alpha:manager',
+          role: 'work',
+          group: 'iteration:alpha',
+          groupRoot: true,
+          createdAt: 1000,
+          pluginActive: true,
+        },
+      }),
+      makeTopic({
+        id: 'iter-w1',
+        title: 'Alpha · task 1',
+        managed: {
+          pluginId: 'iteration',
+          key: 'iter:alpha:t1:work',
+          role: 'work',
+          group: 'iteration:alpha',
+          createdAt: 2000,
+          pluginActive: true,
+        },
+      }),
+      makeTopic({
+        id: 'iter-r1',
+        title: 'Alpha · task 1 review',
+        managed: {
+          pluginId: 'iteration',
+          key: 'iter:alpha:t1:review:1',
+          role: 'work',
+          group: 'iteration:alpha',
+          createdAt: 3000,
+          pluginActive: true,
+        },
+      }),
+      makeTopic({
+        id: 'nomgr-w1',
+        title: 'Beta · task 1',
+        managed: {
+          pluginId: 'iteration',
+          key: 'iter:beta:t1:work',
+          role: 'work',
+          group: 'iteration:beta',
+          createdAt: 4000,
+          pluginActive: true,
+        },
+      }),
+      makeTopic({
+        id: 'nomgr-w2',
+        title: 'Beta · task 2',
+        managed: {
+          pluginId: 'iteration',
+          key: 'iter:beta:t2:work',
+          role: 'work',
+          group: 'iteration:beta',
+          createdAt: 5000,
+          pluginActive: true,
+        },
+      }),
+    ];
+    const h = setupWorkbenchTopics(topics, '');
+    const view = await h.mountView();
+    const mount = view.element;
+
+    // Collapsed by default: 1 top-level row per iteration
+    const initialIds = Array.from(mount.querySelectorAll<HTMLElement>('.wb-topic-row')).map((el) =>
+      el.getAttribute('data-topic'),
+    );
+    expect(initialIds).toEqual(['iter-mgr', 'nomgr-w1']);
+    expect(mount.querySelector<HTMLElement>('[data-fold="iter-mgr"]')?.textContent?.trim()).toContain('2');
+    expect(mount.querySelector<HTMLElement>('[data-fold="nomgr-w1"]')?.textContent?.trim()).toContain('1');
+
+    // Expand both groups and open a child session by its original topic ID
+    mount.querySelector<HTMLButtonElement>('[data-fold="iter-mgr"]')!.click();
+    mount.querySelector<HTMLButtonElement>('[data-fold="nomgr-w1"]')!.click();
+    const expandedIds = Array.from(mount.querySelectorAll<HTMLElement>('.wb-topic-row')).map((el) =>
+      el.getAttribute('data-topic'),
+    );
+    expect(expandedIds).toEqual(['iter-mgr', 'iter-w1', 'iter-r1', 'nomgr-w1', 'nomgr-w2']);
+    expect(mount.querySelector<HTMLElement>('[data-topic="iter-w1"]')?.classList.contains('sub')).toBe(true);
+    expect(mount.querySelector<HTMLElement>('[data-topic="nomgr-w2"]')?.classList.contains('sub')).toBe(true);
+
+    mount.querySelector<HTMLElement>('[data-topic="nomgr-w2"]')!.click();
+    expect(h.openTopic).toHaveBeenCalledWith('nomgr-w2');
+
+    view.dispose();
+    h.cleanup();
+  });
 });
