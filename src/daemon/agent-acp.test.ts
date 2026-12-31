@@ -1109,6 +1109,19 @@ describe('codex harness preset', () => {
       args: ['--foo'],
     });
   });
+
+  it('resolveHarness explains that fleetherd api-agent was removed while keeping ordinary custom commands', () => {
+    expect(() =>
+      resolveHarness(def({ id: 'agapi', harness: 'custom', command: 'fleetherd', args: ['api-agent', 'antigravity'] }))
+    ).toThrow(/api-agent.*removed/i);
+    expect(() =>
+      resolveHarness(def({ id: 'mb', harness: 'custom', command: '/usr/local/bin/talkcode', args: ['api-agent', 'mailbox'] }))
+    ).toThrow(/api-agent.*removed/i);
+    expect(resolveHarness(def({ id: 'other', harness: 'custom', command: 'my-acp', args: ['api-agent'] }))).toEqual({
+      command: 'my-acp',
+      args: ['api-agent'],
+    });
+  });
 });
 
 describe('dsh harness preset', () => {

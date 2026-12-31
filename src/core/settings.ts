@@ -28,12 +28,9 @@ import { ROLES, type Role } from './iterate.js';
 import { matchModels, type ModelOption } from './model-menu.js';
 import { pageCount, pageOf, pageSlice, truncateLabel, wrapPage } from './paging.js';
 import {
-  apiAgentDetail,
-  isApiAgent,
   levelDetail,
   levelMode,
   offeredLevels,
-  offeredLevelsFor,
   parseLevel,
   unsetLevel,
   type UnsetLevelSource,
@@ -1228,8 +1225,8 @@ function knownModes(row: SettingRow, ctx: SettingsContext): SessionModeSelector[
 
 /**
  * The levels a permission row offers: those its agent's harness has a mode for (offeredLevels),
- * each saying which of the harness's modes it means; `ask` too where it reports none, and `auto`
- * alone for the API agent (offeredLevelsFor). Empty while the modes are not known — the row then
+ * each saying which of the harness's modes it means, and `ask` too where it reports none. Empty
+ * while the modes are not known — the row then
  * opens a screen of its own, which asks for them (settingControl). The value set now is kept even
  * where it is not offered, so a screen never hides what is in force — but a value merely inferred
  * from an unset level's mode (row.unset) is not: tapping it would write something the harness
@@ -1242,19 +1239,12 @@ function permissionOptions(
   locale: Locale = 'en'
 ): SettingOption[] {
   const def = row.target ? findAgent(cfg, row.target) : undefined;
-  // The API agent never asks, so no other level has anything to decide — and its modes need not be
-  // known first, since the answer does not depend on them. A value hand-written into config.yaml is
-  // not offered back; picking `auto` is how it gets put right.
-  if (def && isApiAgent(def)) {
-    const detail = apiAgentDetail(locale);
-    return [{ raw: 'auto', label: `auto — ${detail}`, title: 'auto', detail }];
-  }
   const modes = knownModes(row, ctx);
   // agy's modes are left out in code (agent-acp.ts modesLeftOut), not because the harness cannot
   // report them — so a probe that failed, its login expired, must not take `ask` off the screen.
   const ids = def && HARNESS_FACTS[def.harness].ignoresSessionModes ? [] : modes?.map((m) => m.value);
   if (!ids) return [];
-  const offered = def ? offeredLevelsFor(def, ids) : offeredLevels(ids);
+  const offered = offeredLevels(ids);
   const pinned = def?.options['mode'];
   // A harness with no mode the gateway can set: `ask` there is the gateway's half alone.
   const withoutMode =
@@ -1593,16 +1583,6 @@ function parsePermissionsValue(
     return { kind: 'invalid', reason: `\`${input}\` is not a permission level. One of: ${PERMISSION_LEVELS.join(', ')}.` };
   }
   const def = row.target ? findAgent(cfg, row.target) : undefined;
-  if (def && isApiAgent(def)) {
-    if (level === 'auto') return { kind: 'value', value: level, display: level };
-    return {
-      kind: 'invalid',
-      reason:
-        `${row.target} is a fleetherd api-agent: it only calls a cloud API, runs nothing on this ` +
-        'machine and never asks for permission, so there is nothing for another level to decide. ' +
-        '`auto` is the only level for it.',
-    };
-  }
   const modes = knownModes(row, ctx);
   // agy's modes are left out whatever a probe says, so the same two levels are accepted for it
   // even while it cannot be asked (permissionOptions).
@@ -1615,7 +1595,7 @@ function parsePermissionsValue(
       note: `${row.target}'s modes are not known yet. If its harness has none for \`${level}\`, its mode stays as it is and only the answer to its requests changes.`,
     };
   }
-  const offered = def ? offeredLevelsFor(def, ids) : offeredLevels(ids);
+  const offered = offeredLevels(ids);
   if (!offered.includes(level) && (row.unset === true || level !== row.value)) {
     return {
       kind: 'invalid',
@@ -1990,10 +1970,6 @@ function permissionsHint(row: SettingRow, cfg: Config, ctx: SettingsContext): st
   const agentId = row.target;
   if (!agentId) return undefined;
   const def = findAgent(cfg, agentId);
-  // Before the catalog: the API agent's answer does not depend on any mode being known.
-  if (def && isApiAgent(def)) {
-    return `${agentId} is a fleetherd api-agent: it calls a cloud API and never asks for permission, so \`auto\` is the only level it has.`;
-  }
   if (!ctx.modes) return undefined;
   const typed = `\`/setting ${settingKeyOf(row)} <level>\``;
   const known = ctx.modes(agentId);

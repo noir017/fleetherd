@@ -1605,3 +1605,18 @@ export function privateAgentWarnings(cfg: Pick<UserConfig, 'agents'>): string[] 
         'the MCP servers, hooks and skills installed in the home it shares (docs/agents.md#private-agents)'
     );
 }
+
+export function isRemovedApiAgent(def: Pick<AgentDef, 'command' | 'args'>): boolean {
+  if (!def.command) return false;
+  const name = def.command.split(/[\\/]/).at(-1)?.replace(/\.(cmd|exe|bat)$/i, '').toLowerCase();
+  return (name === 'fleetherd' || name === 'talkcode') && def.args[0] === 'api-agent';
+}
+
+export function removedApiAgentWarnings(cfg: Pick<UserConfig, 'agents'>): string[] {
+  return cfg.agents
+    .filter(isRemovedApiAgent)
+    .map(
+      (a) =>
+        `[config] ⚠️  agent "${a.id}" uses \`fleetherd api-agent\`, which has been removed; you can remove it from config.yaml`
+    );
+}

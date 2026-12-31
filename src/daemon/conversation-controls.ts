@@ -28,7 +28,7 @@ import {
   type ModelChoiceResult,
 } from '../core/model-menu.js';
 import { shortModelName } from '../core/runtime-footer.js';
-import { offeredLevelsFor, unsetLevel } from '../core/permission-levels.js';
+import { offeredLevels, unsetLevel } from '../core/permission-levels.js';
 import { fallbackTitle, generateTitle } from '../core/title-namer.js';
 import {
   matchWorkdirs,
@@ -943,7 +943,7 @@ export class ConversationControls {
     return {
       level,
       ...(unset ? { unset: true } : {}),
-      offered: offeredLevelsFor(def, modeIds),
+      offered: offeredLevels(modeIds),
     };
   }
 
