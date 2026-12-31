@@ -233,6 +233,7 @@ export interface DelegationRegistry {
     opts?: { queue?: boolean; forward?: { heading: string; text: string } }
   ) => Promise<'started' | 'joined' | 'queued'>;
   isBusy: (key: ConversationId) => boolean;
+  backgroundActive?: (key: ConversationId) => boolean;
   isAsking: (key: ConversationId) => boolean;
   workdirChoices: (agentId: string) => { root: string; dirs: string[] } | undefined;
   listChannels: (opts: { platform?: string; query?: string; limit: number; currentKey?: ConversationId }) => ListChannelsResult;
@@ -534,10 +535,10 @@ export class Delegation {
   /**
    * Sub-agent topics whose turn the parent is told about when it ends: one the parent handed them
    * (task-new, task-send), one the person started or joined by writing there (personWrote), one an
-   * update card woke (tell), or one the sub-agent's own one-shot background command woke (carryOn).
+   * update card woke (tell), one the sub-agent's own one-shot background command woke (carryOn), or
+   * a follow-up burst its harness's own background task woke (followUpEnded).
    * Kept while a question holds the turn open, and dropped once the end is on a card. Any other turn
-   * there — a scheduled prompt, a recurring task's wake, a burst of background output — is nobody's
-   * news.
+   * there — a scheduled prompt or a recurring task's wake — is nobody's news.
    *
    * Until 2026-11-06 only handed-out turns counted, on the view that a turn the person starts in a
    * sub-agent's topic is theirs and telling the parent would wake an agent to read a conversation it
@@ -1585,7 +1586,7 @@ export class Delegation {
     // error lives, and what the update card points at when it cuts the error it quotes.
     const record = a.turn !== undefined ? history.turnRecord(c.key, a.turn, current) : undefined;
     // Only while nothing runs there: a turn still going was read only up to where it had got.
-    if (!this.deps.registry.isBusy(c.key)) {
+    if (!this.deps.registry.isBusy(c.key) && this.deps.registry.backgroundActive?.(c.key) !== true) {
       const turns = shaped.slice(from).flatMap((m) => (m.role === 'agent' && typeof m.turn === 'number' ? [m.turn] : []));
       this.markRead(c.key, record ? [...turns, record.turn] : turns);
     }
@@ -1993,7 +1994,7 @@ export class Delegation {
     const activity = this.deps.registry.activityOf(c.key);
     const outcome = activity?.outcome;
     return topicStage({
-      running: this.deps.registry.isBusy(c.key),
+      running: this.deps.registry.isBusy(c.key) || this.deps.registry.backgroundActive?.(c.key) === true,
       asking: this.deps.registry.isAsking(c.key),
       activity,
       // Only over an ordinary end: a failure or a refusal is the parent's news at once.
@@ -2297,6 +2298,23 @@ export class Delegation {
     console.log(`[delegation] ${id}: woken by its own background command; its parent is told when the turn ends`);
   }
 
+  /** Whether `id` is a sub-agent topic whose parent still exists. */
+  hasParent(id: ConversationId): boolean {
+    return this.parentOf(id) !== undefined;
+  }
+
+  /**
+   * A sub-agent's out-of-turn follow-up burst (woken by its harness's own background task) finished:
+   * mark it owed so even after a BACKGROUND_HOLD_MS "still running" card the final result reaches
+   * its parent, then notify like any other turn end.
+   */
+  followUpEnded(id: ConversationId): void {
+    if (!this.parentOf(id)) return;
+    this.owed.add(id);
+    console.log(`[delegation] ${id}: background follow-up ended; its parent is told`);
+    this.childChanged(id);
+  }
+
   /** The conversation that opened this one, while both are still there. */
   private parentOf(id: ConversationId): Place | undefined {
     const lane = this.deps.registry.laneFor(id);
@@ -2536,7 +2554,7 @@ export class Delegation {
 
   private recordWorktreeTurnEnd(id: ConversationId): void {
     if (!this.getWorktree(id)) return;
-    if (this.deps.registry.isBusy(id) || this.deps.registry.isAsking(id)) return;
+    if (this.deps.registry.isBusy(id) || this.deps.registry.backgroundActive?.(id) === true || this.deps.registry.isAsking(id)) return;
     const endedAt = this.deps.registry.activityOf(id)?.outcome?.at;
     if (endedAt !== undefined) this.touchWorktreeEnded(id, endedAt);
   }

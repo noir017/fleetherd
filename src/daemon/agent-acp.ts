@@ -1291,7 +1291,13 @@ class AcpSession implements AgentSession {
     if (!this.releaseRunning || left === Infinity) return;
     this.cancelRunningLimit = this.clock.schedule(() => {
       if (this.tasks.inOwnTurn() && this.ownTurnLeft() > 0) this.holdRunning();
-      else this.letGoRunning();
+      else {
+        this.wakeBy = 0;
+        this.letGoRunning();
+        if (!this.turnState && !this.burstRendering && this.tasks.view().tasks.length === 0) {
+          this.tasksChanged();
+        }
+      }
     }, left);
   }
 
@@ -1423,8 +1429,12 @@ class AcpSession implements AgentSession {
     const wasInOwnTurn = this.tasks.inOwnTurn();
     const changed = this.tasks.apply(ev, Date.now(), command);
     if (this.tasks.inOwnTurn() !== wasInOwnTurn) {
-      if (wasInOwnTurn) this.letGoRunning();
-      else this.holdRunning();
+      if (wasInOwnTurn) {
+        this.letGoRunning();
+        if (!this.turnState && !this.burstRendering && this.tasks.view().tasks.length === 0) {
+          this.tasksChanged();
+        }
+      } else this.holdRunning();
     }
     if (!changed) return;
     if (wakes && !this.turnState) {
@@ -1734,7 +1744,8 @@ class AcpSession implements AgentSession {
       this.turnTimeoutMs,
       state,
       () => this.awaitingUser > 0,
-      () => this.tasks.agents() > 0
+      () => this.tasks.agents() > 0,
+      (fn, ms) => this.clock.schedule(fn, ms)
     );
     const stopWatch = this.watchStop(state, handlers, watchdog.trigger);
 

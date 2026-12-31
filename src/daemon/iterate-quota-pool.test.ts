@@ -106,7 +106,7 @@ describe('quota pool coordination across lines and iterations (R3 step 2)', () =
     const line2Before = getIt(w, id).lines.find((l) => l.n === 2)!;
     expect(line1Before.limit?.tries).toBe(1);
     expect(line2Before.limit?.tries).toBe(1);
-    const firstDue = Math.max(line1Before.notBefore!, line2Before.notBefore!);
+    const firstDue = Math.min(line1Before.notBefore!, line2Before.notBefore!);
     const countBeforeProbe = workerCalls.length;
 
     // Advance to due time with probe failing again: ONLY 1 probe is sent, both defer to same until, waiter tries stays 1.
@@ -181,7 +181,7 @@ describe('quota pool coordination across lines and iterations (R3 step 2)', () =
     await w.until(() => getIt(w, id).lines.length === 2 && getIt(w, id).lines.every((l) => l.limit?.why === 'quota') && w.running.size === 0, 'both hit quota');
 
     fail = false;
-    const due = Math.max(...getIt(w, id).lines.map((l) => l.notBefore!));
+    const due = Math.min(...getIt(w, id).lines.map((l) => l.notBefore!));
     await w.tick(due - w.now + 2_000);
     await w.until(() => runningWorkers(w).length >= 1 && calls.length >= 3, 'probe started');
     expect(runningWorkers(w)).toHaveLength(1);
@@ -340,7 +340,7 @@ describe('quota pool coordination across lines and iterations (R3 step 2)', () =
       await w.until(() => getIt(w, id).lines.length === 2 && getIt(w, id).lines.every((l) => l.limit?.why === 'quota') && w.running.size === 0, 'both hit quota');
 
       phase = 'probe';
-      const due = Math.max(...getIt(w, id).lines.map((l) => l.notBefore!));
+      const due = Math.min(...getIt(w, id).lines.map((l) => l.notBefore!));
       await w.tick(due - w.now + 2_000);
       await w.until(() => runningWorkers(w).length >= 1 && calls.length >= 3, 'probe running');
       expect(runningWorkers(w)).toHaveLength(1);
@@ -384,7 +384,7 @@ describe('quota pool coordination across lines and iterations (R3 step 2)', () =
       );
 
       phase = 'probe';
-      const due = Math.max(getIt(w, a.id).lines[0]!.notBefore!, getIt(w, b.id).lines[0]!.notBefore!);
+      const due = Math.min(getIt(w, a.id).lines[0]!.notBefore!, getIt(w, b.id).lines[0]!.notBefore!);
       await w.tick(due - w.now + 2_000);
       await w.until(() => runningWorkers(w).length >= 1 && calls.length >= 3, 'one probe running');
       expect(runningWorkers(w)).toHaveLength(1);
@@ -425,7 +425,7 @@ describe('quota pool coordination across lines and iterations (R3 step 2)', () =
     // 1) Restart BEFORE dispatch
     w.boot();
     phase = 'hang-probe';
-    const due = Math.max(...getIt(w, id).lines.map((l) => l.notBefore!));
+    const due = Math.min(...getIt(w, id).lines.map((l) => l.notBefore!));
     await w.tick(due - w.now + 2_000);
     await w.until(() => runningWorkers(w).length >= 1 && calls.length >= 3, 'single probe started after pre-dispatch restart');
     expect(runningWorkers(w)).toHaveLength(1);
