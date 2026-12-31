@@ -28,7 +28,7 @@ agents:                       # at least one; routing picks by id
   - id: codex
     harness: codex
   - id: ag
-    harness: agy               # also reviews quiet conversations (see below)
+    harness: agy
   - id: claude-devbox
     harness: claude
     host: devbox              # runs on another machine — see Remote hosts
@@ -58,10 +58,6 @@ schedule:                     # optional
 access:
   allowFrom: ["discord-main:123456"]   # <instanceId>:userId; empty = anyone
 
-review:                       # optional; off unless a reviewer is named
-  agent: ag                   # any agent; or api: {url, key, model} for an OpenAI-compatible endpoint
-  model: gemini-3.8-flash-high
-
 iterate:                      # optional; who does what in an iteration that names no agent of its own
   worker: { agent: codex }    # main | worker | reviewer; left out: routing.default
   reviewer: { agent: ag, model: gemini-3.8-flash-high, effort: high }
@@ -86,7 +82,7 @@ The rest is described where it is used: each harness's options in [Agents](agent
 UI's `terminal:` and `sso:` in [Web UI](web-ui.md), `title:` in [Topic names](topic-names.md),
 `voice:` in [Voice messages](voice.md), `hosts:` with `agents[].host` in
 [Remote hosts](remote-hosts.md), `agents[].hooks` in [Agents](agents.md#pre-launch-hook),
-`review:` and `skills:` in [Skills](skills.md), `delegation:` in
+`skills:` in [Skills](skills.md), `delegation:` in
 [Sub-agents](sub-agents.md), `iterate:` in [Iterations](iterations.md), `mcp:` in [Callers from outside](external-mcp.md), and `plugins:` (default off) in [Gateway plugins](gateway-plugins.md). A handful of fields can also be changed from chat, without a
 restart — see [Settings from chat](settings.md).
 

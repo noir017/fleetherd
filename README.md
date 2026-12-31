@@ -21,7 +21,7 @@ It began as a fork of [l0ng-ai/agent-anywhere](https://github.com/l0ng-ai/agent-
 
 | Git Changes & Inline Diff Review | Light Theme & Side Tasks Panel |
 | :---: | :---: |
-| ![Built-in Git Changes viewer with CodeMirror diff, branch/commit modes, and remote file editing](docs/images/webui-changes.png) | ![Light theme with the docked Side Tasks panel for scheduled jobs, sessions, and auto-reviews](docs/images/webui-light-panel.png) |
+| ![Built-in Git Changes viewer with CodeMirror diff, branch/commit modes, and remote file editing](docs/images/webui-changes.png) | ![Light theme with the docked Side Tasks panel for scheduled jobs and sessions](docs/images/webui-light-panel.png) |
 
 ```text
 Web UI · Discord · Telegram · Slack · Lark · QQ · LINE · WeCom · DingTalk   External MCP
@@ -62,7 +62,7 @@ Web UI · Discord · Telegram · Slack · Lark · QQ · LINE · WeCom · DingTal
 
 ### Shared memory & automation
 
-- **Self-evolving skill library** — agents create, version, and revert shared skills synced to every host and harness (with optional Git repo sync); an optional reviewer agent automatically distills quiet conversations into skill updates and preference suggestions. [→](docs/skills.md)
+- **Self-evolving skill library** — agents create, version, and revert shared skills synced to every host and harness (with optional Git repo sync). [→](docs/skills.md)
 - **Unified standing instructions** — write global rules (`common.md`) and per-agent layers once; delivered to every host and editable from the Web UI settings page. [→](docs/instructions.md)
 - **Scheduled tasks** — cron or one-shot agent prompts and cross-host bash commands that survive restarts, managed from chat or the Side tasks panel. [→](docs/scheduled-tasks.md)
 - **Searchable conversation archive** — every turn is indexed in local SQLite (FTS5); search via `fleetherd sessions`, 8-character short topic IDs, or one-click reference copy in the Web UI. [→](docs/conversation-history.md)
@@ -140,7 +140,7 @@ Then open `http://<host>:8787`. See [Configuration](docs/configuration.md) for m
 | [Callers from outside](docs/external-mcp.md) | external HTTP MCP entrance, `sessions`, `agents:`, `trusted` mode |
 | [Running in a container](docs/docker.md) | gateway-only Docker image (`ghcr.io/noir017/fleetherd`) & host wrapper |
 | **Shared & automated** | |
-| [Skills the gateway keeps](docs/skills.md) | shared skill library, Git sync, versioning, auto-review |
+| [Skills the gateway keeps](docs/skills.md) | shared skill library, Git sync, versioning |
 | [Your instructions](docs/instructions.md) | global & per-agent standing instructions and Web UI editor |
 | [Scheduled tasks](docs/scheduled-tasks.md) | cron/one-shot prompts & bash jobs across hosts |
 | [Past conversations](docs/conversation-history.md) | SQLite FTS5 archive, `fleetherd sessions`, short IDs |

@@ -27,7 +27,7 @@ agents:                       # 至少一个；路由按 id 选取
   - id: codex
     harness: codex
   - id: ag
-    harness: agy               # 也用它来复盘闲置对话（见下文）
+    harness: agy
   - id: claude-devbox
     harness: claude
     host: devbox              # 跑在另一台机器上，见远程主机
@@ -57,10 +57,6 @@ schedule:                     # 可选
 access:
   allowFrom: ["discord-main:123456"]   # <实例id>:userId；留空 = 任何人
 
-review:                       # 可选；不指定复盘者就是关闭
-  agent: ag                   # 任意智能体；或者 api: {url, key, model} 用 OpenAI 兼容接口
-  model: gemini-3.8-flash-high
-
 iterate:                      # 可选；迭代里没单独指定智能体时，由谁做什么
   worker: { agent: codex }    # main | worker | reviewer；不写就用 routing.default
   reviewer: { agent: ag, model: gemini-3.8-flash-high, effort: high }
@@ -81,7 +77,7 @@ workdir:                      # 可选；目录选择菜单（/cd、/new）
 其余配置在用到它的地方讲：各 harness 的选项见[智能体](agents.md)，网页端的 `terminal:`、`sso:`
 见[网页端](web-ui.md)，`title:` 见[话题命名](topic-names.md)，`voice:` 见[语音消息](voice.md)，`hosts:` 和
 `agents[].host` 见[远程主机](remote-hosts.md)，`agents[].hooks` 见
-[智能体](agents.md#启动前钩子)，`review:` 和 `skills:` 见[技能](skills.md)，`delegation:` 见
+[智能体](agents.md#启动前钩子)，`skills:` 见[技能](skills.md)，`delegation:` 见
 [子代理](sub-agents.md)，`iterate:` 见[迭代](iterations.md)，`mcp:` 见[外部调用方](external-mcp.md)，`plugins:`（默认关闭）见[网关插件](gateway-plugins.md)。
 其中几项也能在聊天里直接改、不用重启——见[在聊天里改配置](settings.md)。
 

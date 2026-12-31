@@ -408,44 +408,14 @@ answerable: names, paths and `SKILL.md` are validated before anything is written
 the version `show` printed, so a stale edit is refused rather than silently undoing a newer one; the
 web UI's page saves a file beside `SKILL.md` with that file's own version (`expected` in
 `writeSkillFile`), and without one only where there is no file, so it never replaces what the person
-has not read (`fleetherd skills write-file` replaces what is there, and the review checks before it
-calls); every change is a commit in the skills repository and `revert` puts the files before it
+has not read (`fleetherd skills write-file` replaces what is there); every change is a commit in the
+skills repository and `revert` puts the files before it
 back; an archived skill is taken off every host; and the conversation that created a skill is told
 when it is archived. `access.allowFrom` remains the only gate on who can talk to the bot, so it is
 also the gate on who can write a skill — keep it to people you trust, and do not add another writer
 without the same validation and history.
 
-**The second writer is the automatic review** (`daemon/review.ts`, `docs/skills.md#auto-review`). It
-is not a person and has no conversation to be trusted in, so it is held to the same rules plus two
-of its own. It writes through the same `createSkill` / `patchSkill` / `writeSkillFile` calls — never
-a file edit — so every validation, version check and history entry above applies unchanged; a change
-that fails one is dropped and logged, never retried around it. And the reviewer itself cannot write:
-whoever reviews (`review.agent`, any agent; or `review.api`, an endpoint), its answer is text the
-gateway applies. What holds the reviewer, by route (`daemon/review-run.ts`, measured 2026-11-07;
-decided by the operator the same day):
-- **Tools off wherever the harness can turn them off.** An endpoint has none. claude runs with
-  `_meta.claudeCode.options` `{tools: [], settingSources: [], strictMcpConfig: true}`; opencode with
-  inline config `{"permission":"deny"}`; codex with its shell features off (`shell_tool`,
-  `unified_exec`), which also takes away every read. agy stays on `agy -p` with `--settings` denying
-  every permission class (`AGY_NO_TOOLS`), never `--dangerously-skip-permissions`: print mode
-  without the flag still auto-approves file writes, `deny: ["*"]` denies NOTHING (`"*"` names a
-  class literally, agy 1.5.0), and `agy acp` reads no settings at all (1.5.2) — so the list must
-  name every class, and must grow when the CLI gains one. A `custom`, `gemini` or `dsh` reviewer has
-  no switch the gateway knows; `review.args` is the operator's way to give it one.
-- **What cannot be turned off, writes and commands are held by refusal.** Every review runs as a
-  session of its own in an empty temporary directory, with no MCP servers, and every
-  `session/request_permission` is refused — never approved, never put to anyone. That is what stops
-  codex's apply_patch (mode `read-only` makes it ask; the refusal cancels the turn, which is then a
-  failed review). It holds only for a harness that asks: opencode and codex in full access ask for
-  nothing, which is why their switches above are not optional.
-- **Reading outside that directory is accepted** where a harness keeps a read tool the gateway
-  cannot remove. The reviewer is already given the conversation and every skill it needs; what it
-  could read beyond that is the operator's machine, read by an agent the operator configured.
-
-Do not add a reviewer route that writes, approve a review's permission request, or drop a switch a
-harness honours.
-
-**The third writer is whoever can push to `skills.repo`** (`daemon/skills-repo.ts`,
+**The second writer is whoever can push to `skills.repo`** (`daemon/skills-repo.ts`,
 `docs/skills.md#the-repository`, since 2.42.0). With a shared repository configured, a person's
 commit reaches every agent the same way an agent's `patch` does, so write access to that repository
 is a gate on what every agent reads, beside `access.allowFrom`. It is held to the store's rules
@@ -456,13 +426,6 @@ and a pulled change can be told apart (its author is not `fleetherd*`, nor `talk
 (invariant 5): its own key and known_hosts, `-F none`, strict host key checking — it never learns
 the repository's key, and it never force-pushes: when both sides changed one file the repository's
 version wins and the gateway's commits are kept on a branch.
-
-**Automatic review cannot promote or demote resident skills.** A skill is resident — linked into
-every harness's skill directory — when its frontmatter says `fleetherd-resident: "true"` (or
-`talkcode-resident`, read as the same key). Agents (including `trusted: true` external MCP callers)
-and people may set or clear it, subject to the short description cap (`assertResidentDescription`),
-while unattended automatic review (`by.kind === 'review'`) is still refused
-(`daemon/skills-store.ts` assertResidentUnchanged).
 
 ## 9. The file window
 

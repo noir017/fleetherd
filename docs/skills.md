@@ -74,8 +74,8 @@ skills:
 - **Fetched** every five minutes and before every write, so a `patch` is checked against the
   newest version — a person's commit refuses a stale edit exactly as another agent's would.
 - **Pushed** after every write, while the turn that made it is still waiting. The author says who
-  wrote it: `fleetherd` for an agent, `fleetherd-review` for the [automatic review](#auto-review),
-  `fleetherd-web` for the web UI's page. The commit's trailers name the agent and the conversation.
+  wrote it: `fleetherd` for an agent, `fleetherd-web` for the web UI's page. The commit's trailers
+  name the agent and the conversation.
 - **Edited by hand** like any repository: commit and push, and the gateway picks it up within five
   minutes. A hand-written skill that breaks the rules below is not delivered; `list` says why.
 - **Unreachable**: a write still lands locally and is pushed later; the log says once when the
@@ -114,16 +114,16 @@ metadata:
 - **Resident** skills are linked into every harness's skill directory, so every agent sees their
   name and description on every request. That is why the description is held to **120
   characters** — written as "Use when …" — and why only a person makes a skill resident: the web
-  UI's **Resident** / **Library** switch, or a commit. A `patch` from an agent or from the
-  review that changes `fleetherd-resident` is refused.
+  UI's **Resident** / **Library** switch, or a commit. A `patch` from an agent that changes
+  `fleetherd-resident` is refused.
 - **Agent-scoped resident (`fleetherd-resident-agents`)** makes a library skill resident only for
   the listed agents while keeping it in the library for everyone else. Each entry matches either
   an exact agent id (such as `gwt@laptop`, targeting one pod) or a bare id without `@host` (such
-  as `gwt`, targeting every pod's `gwt`). The same 120-character description limit and automatic
-  review protection apply, and the web UI skill editor exposes it under **Resident for**.
+  as `gwt`, targeting every pod's `gwt`). The same 120-character description limit applies, and the
+  web UI skill editor exposes it under **Resident for**.
 - **Library** skills are everything else. They are delivered to every host like a resident one but
   linked nowhere, so they cost no context until an agent looks one up with the `skills` tool. A
-  skill an agent or the review creates starts here.
+  skill an agent creates starts here.
 - **Category** groups skills on the web UI's page and in `categories`. The `skills` tool's
   description ends with the library skills that reach that agent, the most used first (`In the
   library: deploy-check, siyuan-notes, email-reader.`), which is what tells an agent there is
@@ -169,9 +169,7 @@ A skill created after an agent started is searchable and readable at once; its f
 agent's machine at the agent's next start.
 
 **Searches that found nothing** are where the library falls short. The web UI's **Notifications**,
-on the right side, lists them, and the searches whose hits nobody opened (the descriptions did not say "this is the one");
-the [automatic review](#auto-review) is shown the ones from the conversation it reviews, as a hint
-for a skill worth writing. They are kept in `<config dir>/skills-queries.jsonl`.
+on the right side, lists them, and the searches whose hits nobody opened (the descriptions did not say "this is the one"). They are kept in `<config dir>/skills-queries.jsonl`.
 
 ## From the web UI
 
@@ -196,7 +194,7 @@ opens the skill for editing, with the same two switches beside **Pin**:
 - **Edit** changes `SKILL.md` or any file under `references/`, `templates/` or `scripts/`;
   **New file** adds one. Saving `SKILL.md` carries the version the page read, so the same
   read-before-write rule as `patch` applies, and a refusal says the current version. Saving any
-  other file carries that file's own version: if an agent, the automatic review or a commit changed
+  other file carries that file's own version: if an agent or a commit changed
   or removed it since you opened it, the save is refused, what you typed stays in the editor and
   what they wrote stays in the skill. A change to the rest of the skill does not get in the way.
   **New file** is refused at a path that already has a file.
@@ -259,7 +257,7 @@ A turn counts a skill once however many times it appears through the first three
 
 ## Expiry and archive
 
-Once a day the gateway checks every skill an agent or the review created: **14 days** without a
+Once a day the gateway checks every skill an agent created: **14 days** without a
 use marks it expired, **30 days** moves it into `archive/` and takes it off every agent at its next
 start. A pinned skill is left alone, and so is every skill a person wrote — committed by hand or
 made on the web UI's page — because the gateway cannot see it read from a terminal. An archived skill is never deleted; `restore` brings it back with its clock reset, and the
@@ -276,133 +274,3 @@ writing instructions the others will follow. The guards are the validation above
 `revert`, the archive notice, and the 30-day archive. Keep the access list to people you trust —
 and, with `skills.repo` set, the repository's write access too: whoever can push to it is writing
 into every agent's skills as well.
-
-## Auto review
-
-A conversation that goes quiet can teach the library something: a step that was missing, a
-mistake the person corrected, a technique worth keeping. Turn it on by naming the reviewer — any
-agent, on any host:
-
-```yaml
-review:
-  agent: ag@buildbox             # off unless a reviewer is named
-  model: gemini-3.8-flash-high   # optional; the agent's own model otherwise
-```
-
-or an OpenAI-compatible endpoint (newapi, CLIProxyAPI and the like), instead of an agent:
-
-```yaml
-review:
-  api:
-    url: http://newapi:3000/v1   # the base, up to and including the version; /chat/completions is added
-    key: ${NEWAPI_API_KEY}       # ${VAR} is expanded like anywhere in config.yaml
-    model: gemini-3.8-flash
-```
-
-The reviewer only answers; the gateway makes the changes. How each kind is kept from changing
-anything itself:
-
-| reviewer | how a review runs | what it can do there |
-|---|---|---|
-| `api` | one request, the review as one message | nothing — no tools exist |
-| `agy` | one `agy -p` with every permission class denied | nothing |
-| `claude` | a session with no built-in tools and none of your settings, skills or MCP servers | nothing |
-| `opencode` | a session with every permission denied | nothing |
-| `codex` | a session with its shell off, in read-only mode | no reads or commands; a write it tries is refused, which ends that review as a failed attempt |
-| `custom`, `gemini`, `dsh` | your command with `review.args` added | whatever `review.args` leaves it — a write or command that asks first is refused |
-
-An agent reviewer runs on that agent's machine, in an empty temporary directory removed
-afterwards, with no MCP servers, and every permission request is refused, never shown to anyone.
-A harness whose read tool cannot be turned off may still read a file outside that directory; that
-is accepted. `review.args` exists for the harnesses the gateway knows no switch for: it is added
-to the command for reviews only, and is refused for any other harness. A review is not a
-conversation: it opens no topic, and it is filed only as the `review` session described below.
-
-`review.agent` and `review.model` are also [settings from chat](settings.md):
-`/setting review.agent ag@buildbox` turns it on, `/setting review.agent off` turns it off, and
-`/setting review.model` chooses a model for reviews alone. The row offers every agent; naming one
-replaces a `review.api` endpoint, which itself is set only in config.yaml, beside its key. A
-change is read at the start of the next sweep, within a minute, without a restart.
-
-A review runs when a conversation has been idle for an hour, nothing is running there, and the
-person has sent at least three messages since the last review. In practice it fires the moment
-[idle reclaim](chat-commands.md) stops the agent process; `/kill` and `/new` are
-reviewed an hour later, a gateway restart backfills whatever went quiet while it was down, and a
-conversation whose agent can never be reclaimed (reclaim off, or a harness that cannot resume a
-session) is reviewed with its process still up. Scheduled tasks, sub-agents and reviews themselves
-are never reviewed.
-
-The reviewer gets the conversation without its tool calls — every message you sent, then the
-agent's replies newest first up to the cap — the skill list with versions and the categories in
-use, the full text of the skills that conversation used (a skill it read or wrote through
-`fleetherd skills` or the `skills` tool counts) and of up to three more whose description best
-matches what you wrote, with the reference files of those skills that best match it quoted in
-full — so it extends the reference that already covers a subject instead of writing a second one
-beside it — the skill files that conversation already
-wrote, with what they hold now (so it neither creates a second copy of a skill you just had written
-nor adds a rule the agent already put in a reference), and every file of your
-[instructions for agents](instructions.md) (so it does not suggest a preference you already
-set). It answers with a JSON list of changes, each with a reason, plus any preferences it
-noticed:
-
-- `edit` — exact replacements in `SKILL.md` or one of its files: each quoted original must occur
-  exactly once, against the version the reviewer was given, or the change is refused. A review
-  never retypes a whole file.
-- `write-file` — a new reference, template or script; one that already exists is refused, and so
-  is one its `SKILL.md` does not point to — the same answer has to add that line with an `edit`
-  (or carry it in a `create`'s body), because an agent reads the rest of a skill only where
-  `SKILL.md` sends it.
-- `create` — a new skill, in the library, under a category.
-- `archive` — a skill to archive, usually with the skill its useful part was just moved into.
-  Never applied by the gateway: it waits for you on the Reviews tab.
-
-It is told to record only what the conversation actually did and verified — not a plan nobody
-ran, a guess, or something later overturned — and to say each thing in one place. Preferences are
-held to what you said yourself and would want in any project. The gateway applies the changes
-through the same rules as `fleetherd skills`, and a change that fails is dropped and logged. The
-reviewer itself never touches a file.
-
-When something changed, one line appears in the conversation that was reviewed:
-
-```text
-📝 复盘：更新技能 `deploy-check`（回滚 `fleetherd skills revert deploy-check c4f06d73eaad`）。偏好建议：回答先给结论
-```
-
-No change, no line. One review runs at a time, and one gets up to 30 minutes: a provider that
-queues a request for minutes, or that the reviewer is already retrying, is waited out rather than
-cut off.
-A conversation this feature has never seen is reviewed only when its newest message is under 24
-hours old — so turning this on for the first time reads the recent tail, not months of history;
-once it has a record (reviewed or failed), its watermark and the retry schedule decide. A failed
-review waits six hours before it is tried again, and the same batch of messages gets at most three
-attempts; after the third failure the review gives up, moves past that batch, and waits for three
-new messages. The exception is the provider having no capacity for the model — `No capacity
-available`, or `UNAVAILABLE` with a `503`, in what the reviewer answered — or a run that reaches the
-30-minute limit: agy retries a 503 itself, has no give-up limit, and can still be waiting when the
-review is killed, leaving nothing to read. That is not counted as an attempt and is retried in an
-hour. A failure that fails at once — no such host, a spawn failure, ssh refused — never reaches the
-limit and stays an ordinary, counted failure. The exemption stops after twelve capacity failures in a
-row (about 18 hours: each is an hour's wait plus up to 30 minutes); from then on they count, and
-the batch can be given up on like any other. A conversation waiting on capacity goes behind fresh
-ones, and a sweep stops starting new reviews after 40 minutes — the one already running may take
-up to 30 more — so a run of starved batches cannot make one pass endless. There is no daily cap,
-because each conversation's watermark already stops it being reviewed twice. Reviews are filed in
-the conversation library as `review` sessions, which search and `list` leave out.
-
-**Where the results are.** The web UI's side panel has a **Reviews** tab: every review, including
-the ones that changed nothing and posted no line. Above them, **Suggestions** gathers what no one
-has dealt with: one entry per wording, with how many reviews made it and which conversations they
-came from. None of them is in force anywhere. A preference: **Adopt** it and a new topic opens with
-a draft asking an agent to add it to your instructions (edit it, switch agent first, or throw it
-away; the suggestion leaves the list when a message that still carries it is sent there, or once
-your instructions contain it word for word). A skill to archive: **Archive** does what the Skills
-tab's switch does — Restore there brings it back — and the suggestion leaves once the skill is no
-longer active, however it was archived. **Dismiss** the rest; a dismissed suggestion does not come
-back. A row is the reviewed conversation, when, and
-what happened — a skill created or updated, only suggestions, a change the store
-refused, nothing found, or a failed run. Opening it shows each change with the reviewer's reason,
-whether it actually took effect (and the store's sentence when it did not), the preference
-suggestions in full, and the `fleetherd skills revert` / `archive` command that undoes a change.
-A row whose reviewed conversation is still in the topic list links back to it. Reviews recorded
-before results were kept show only what the raw answer proposed, marked **inferred**: nothing in
-the library says whether those changes were applied.

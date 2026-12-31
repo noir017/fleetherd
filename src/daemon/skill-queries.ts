@@ -6,9 +6,8 @@ import path from 'node:path';
  * where the library falls short.
  *
  * Two signals, both cheap to read off this log:
- *  - a search that found nothing: the library has no skill for something an agent needed. The
- *    automatic review is shown the ones from the conversation it reviews, as a hint for a skill to
- *    write; the web UI's page lists them for a person.
+ *  - a search that found nothing: the library has no skill for something an agent needed; the web
+ *    UI's page lists them for a person.
  *  - a search whose hits nobody opened: the descriptions did not say "this is the one", or the
  *    ranking put the wrong one first. A person reads these on the page.
  *

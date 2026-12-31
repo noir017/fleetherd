@@ -93,8 +93,8 @@ agents:
   for it, its `skills` tool is left out, and `fleetherd skills` refuses it.
 - **It gets its own instructions alone.** No `common.md`: only its layer — the harness's
   (`claude.md`), or the one `instructions.layer` names, which is how it gets a layer of its own.
-- **Nothing shared reads it.** Its sub-tasks, and their reviewers, must be private agents too; the
-  [automatic review](skills.md#auto-review) skips its conversations; and `fleetherd sessions` hides
+- **Nothing shared reads it.** Its sub-tasks, and their reviewers, must be private agents too;
+  and `fleetherd sessions` hides
   them from every agent that is not private, and from [external callers](external-mcp.md).
 
 What its harness reads by itself is not the gateway's to withhold: the MCP servers, hooks and skills
@@ -109,7 +109,7 @@ instructions it has whatever its own service gives it, so say in its layer what 
 
 This keeps things from being handed to the agent; it is not a sandbox. The agent still runs as your
 user, and with a shell it can read your home and reach any service you can. Keep private work in a
-topic of its own, too: the review and `sessions` judge a conversation by the agent that last
+topic of its own, too: `sessions` judges a conversation by the agent that last
 answered in it, so switching one topic between a private agent and another mixes the two.
 
 ## An agent that is already running (`connect`)

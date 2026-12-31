@@ -176,16 +176,11 @@ files named here (under `src/`, except `remote/*.go`).
    like a sub-agent of that conversation (`daemon/plugins/scope-grants.ts`).
 7. **The web UI POSTs only to push services** (`platform/webui/webpush.ts`). `allowedEndpoint` holds
    a subscription to HTTPS on known push services, when it is made and again before every send.
-8. **Skills are read by every agent** (`daemon/skills-store.ts`, `daemon/review.ts`,
-   `daemon/review-run.ts`, `daemon/skills-repo.ts`). Every write goes through `createSkill`,
-   `patchSkill` or `writeSkillFile`: validated, version-checked, a commit. Do not add another writer
-   without the same validation and history. The automatic review writes through those calls only,
-   and a change that fails is dropped and logged, never retried around the check; it may not change
-   `fleetherd-resident`. Do not add a reviewer route that writes, approve a review's permission
-   request or put it to anyone, or drop a switch a harness honours. agy never gets
-   `--dangerously-skip-permissions`; `AGY_NO_TOOLS` must name every permission class, so it grows
-   when agy gains one. A skill pulled from `skills.repo` that breaks the store's rules is not
-   delivered; the gateway reaches that repository with its own pinned key, as in 5, and never
+8. **Skills are read by every agent** (`daemon/skills-store.ts`, `daemon/skills-panel.ts`,
+   `daemon/skills-repo.ts`). Every write goes through `createSkill`, `patchSkill` or
+   `writeSkillFile`: validated, version-checked, a commit. Do not add another writer without the
+   same validation and history. A skill pulled from `skills.repo` that breaks the store's rules is
+   not delivered; the gateway reaches that repository with its own pinned key, as in 5, and never
    force-pushes.
 9. **The file window** (`daemon/file-reach.ts`, `daemon/file-panel.ts`, `platform/webui/server.ts`)
    writes files where the agent runs, so it is off by default, and off means every route answers
@@ -225,7 +220,7 @@ A change that touches one of these needs a test that fails when the rule is brok
 | | start at |
 |---|---|
 | a platform | `config/platform-schemas.ts`, `platform/profiles/<name>.ts`, one line in `platform/platform-factory.ts`; [src/platform/README.md](src/platform/README.md) |
-| a harness | `Harness`, `HARNESSES`, then `daemon/harness/<name>.ts`, `HARNESS_FACTS`, `harnessKind`, and `REVIEW_ARGS_HARNESSES` when its `reviewIsolation` is `'operator-args'`; [src/daemon/README.md](src/daemon/README.md) |
+| a harness | `Harness`, `HARNESSES`, then `daemon/harness/<name>.ts`, `HARNESS_FACTS`, `harnessKind`; [src/daemon/README.md](src/daemon/README.md) |
 | a reverse command | an arm in `IpcAction` and an entry in `REVERSE_COMMANDS`; not a native tool by default, because its schema rides in every request; [src/ipc/README.md](src/ipc/README.md) |
 | a config field | `config/schema.ts`, `skill/references/config.md`, `docs/configuration.md` and its translation; ask first whether it belongs in the frozen `EXPERIENCE` block; [src/config/README.md](src/config/README.md) |
 | a `/setting` entry | the table in `core/settings.ts` and an arm in `applyToConfig`; only what is safe to change from chat |
