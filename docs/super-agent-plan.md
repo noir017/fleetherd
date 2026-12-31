@@ -127,9 +127,10 @@ The Go plugin tracks the last checked position per topic and supplies new messag
 The duty agent considers the original request, current progress and behavior instructions to decide whether and how to intervene. The following examples illustrate choices the user can adjust through those instructions.
 
 - If testing or pushing changes was missed, ask the original agent to complete the missing steps in its topic and verify the result later.
-- If the original agent runs out of quota, another agent can take over the remaining work.
 - After repeated failures, assign a worker to investigate independently or intervene directly.
 - If progress depends on an unresolved business decision, bring the question and evidence to the main chat and wait for the user’s decision on that part of the work.
+
+**When an agent runs out of quota, Super Agent only records and reports it by default.** Leave the original topic and agent binding intact. The gateway applies its configured cooldown and continuation rules, and the iteration plugin manages its own fallback candidates. Even repeated quota failures do not trigger reminders, retries, reassignment or a new topic from Super Agent. Arrange a handoff only at the user’s explicit request and follow their instructions. This requires no capability labels or candidate rankings.
 
 Work the user explicitly stopped stays stopped across reminders, retries and reassignments. Respect each iteration’s involvement level. The Go plugin records the reason, target, action and outcome of each intervention for later batches and enforces reminder intervals and loop prevention.
 
