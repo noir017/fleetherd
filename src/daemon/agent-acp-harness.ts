@@ -48,6 +48,7 @@ import {
   autonomousResultOrigin,
   hasOpenToolCall,
   isRenderableUpdate,
+  NATIVE_TOOLS_SERVER,
   type TurnState,
 } from './agent-acp-translate.js';
 
@@ -92,12 +93,7 @@ export function promptBlocks(
   return blocks;
 }
 
-/**
- * The name the agent's tools are filed under — Claude Code shows `mcp__chat__send_file`. Neutral on
- * purpose: the name is part of what the model reads, and "this is how you send the user a file"
- * says everything it needs, where the gateway's own name would only say where it is running.
- */
-export const NATIVE_TOOLS_SERVER = 'chat';
+export { NATIVE_TOOLS_SERVER };
 
 /**
  * MCP servers handed to the agent in `session/new` and `session/load`: `fleetherd mcp`, which

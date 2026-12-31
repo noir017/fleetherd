@@ -492,7 +492,7 @@ harnesses. What differs:
   reports), 160k for Claude Sonnet/Opus 4.6, 80k for GPT-OSS 120B. A model outside those is shown
   against the window agy reports, and with no numbers where it reports none.
 - **Only stdio MCP servers reach its tool list.** `agy acp` takes the servers in `session/new` —
-  the gateway's own `chat` among them — and shows the model the stdio ones. An HTTP or SSE server
+  the gateway's own `fh` among them — and shows the model the stdio ones. An HTTP or SSE server
   sent the same way is accepted and then ignored: agy never connects to it, and its `initialize`
   declares no `mcpCapabilities` at all (probed 2026-11-13 on 1.5.7). agy's own config can hold an
   HTTP server, and its generic `call_mcp_tool` reaches that by name, but the server never appears
