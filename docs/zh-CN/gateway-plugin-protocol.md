@@ -380,7 +380,7 @@
 
 ## 18. 会话鉴权动作与 MCP 工具：`sessions.call`
 
-插件在清单中声明 `capabilities.required: ["sessions.actions"]` 与 `contributes.sessionActions` 后，可接收来自网关驱动智能体会话的 `fleetherd plugin-call` 或（可选）`fleetherd mcp` 工具调用。`sessionActions` 每项为 `{ id, title, params? }`，`params`（最多 1000 字符）说明这个动作收什么样的 JSON 对象。`fleetherd plugin-actions [plugin]` 按运行中的插件列出调用它的会话能调的动作（只被 `bound` 工具引用的动作只在绑定了该工具的会话里列出），带 `title` 和 `params`。
+插件在清单中声明 `capabilities.required: ["sessions.actions"]` 与 `contributes.sessionActions` 后，可接收来自网关驱动智能体会话的 `fleetherd plugin-call` 或（可选）`fleetherd mcp` 工具调用。`sessionActions` 每项为 `{ id, title, params? }`，`params` 说明这个动作收什么样的 JSON 对象。`fleetherd plugin-actions [plugin]` 按运行中的插件列出调用它的会话能调的动作（只被 `bound` 工具引用的动作只在绑定了该工具的会话里列出），带 `title` 和 `params`。
 
 | 方法 | 方向 | 请求 `params` | 响应 `result` |
 | --- | --- | --- | --- |

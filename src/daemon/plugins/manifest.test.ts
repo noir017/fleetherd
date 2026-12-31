@@ -843,3 +843,12 @@ describe('gateway plugin documentation examples', () => {
     });
   }
 });
+
+describe('bundled plugin manifests', () => {
+  it('validates plugins/iteration/fleetherd-gateway-plugin.json directly from source', () => {
+    const manifestPath = path.join(REPO_ROOT, 'plugins', 'iteration', GATEWAY_PLUGIN_MANIFEST_FILENAME);
+    const raw: unknown = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    const parsed = parseGatewayPluginManifest(raw);
+    expect(parsed.ok, parsed.ok ? '' : parsed.error).toBe(true);
+  });
+});
