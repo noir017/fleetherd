@@ -319,6 +319,44 @@ describe('features/schedules plugin', () => {
     registry.dispose();
   });
 
+  it('leaves Enter and Space on the row menu button to that button while keeping row keyboard activation', async () => {
+    const { registry, events, manager, openEditor } = makeHarness();
+    manager.register(createSchedulesPlugin({ now: () => 1700000100000 }), { builtin: true });
+    await manager.activateAll();
+
+    const view = registry.getView('schedules')!.component();
+    document.body.appendChild(view.element);
+    view.init(undefined, makePanelInitContext('schedules').ctx);
+    await flushMicrotasks();
+
+    const row = view.element.querySelector<HTMLElement>('.sched-row')!;
+    const moreBtn = view.element.querySelector<HTMLButtonElement>('[data-task-menu="task-1"]')!;
+
+    for (const key of ['Enter', ' ']) {
+      const press = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+      moreBtn.dispatchEvent(press);
+      expect(press.defaultPrevented).toBe(false);
+    }
+    expect(openEditor).not.toHaveBeenCalled();
+
+    for (const key of ['Enter', ' ']) {
+      const press = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+      row.dispatchEvent(press);
+      expect(press.defaultPrevented).toBe(true);
+    }
+    expect(openEditor).toHaveBeenCalledTimes(2);
+    expect(openEditor).toHaveBeenLastCalledWith(
+      'schedule',
+      { id: 'task-1', mode: 'view', title: 'nightly-ci-report' },
+      { id: 'schedule:task-1' },
+    );
+
+    view.dispose();
+    manager.dispose();
+    events.dispose();
+    registry.dispose();
+  });
+
   it('renders schedule editor in view, edit, and new modes and supports session jump & form save', async () => {
     const { registry, events, manager, openTopic, postJson } = makeHarness();
     manager.register(createSchedulesPlugin({ now: () => 1700000100000 }), { builtin: true });

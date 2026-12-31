@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { html } from '../../base/html.js';
 import { attachListNavigation, createList, type ListGroup } from './index.js';
 
 const GROUPS: ListGroup<string>[] = [
@@ -219,6 +220,121 @@ describe('components/list', () => {
     // Enter activates focused row
     rows[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     expect(onActivate).toHaveBeenCalledWith('a', rows[0], expect.any(KeyboardEvent));
+
+    nav.dispose();
+  });
+
+  it('leaves Enter and Space on an inline button to that button while keeping row activation, nav, multi-select, and context menu', () => {
+    const onSelect = vi.fn();
+    const onActivate = vi.fn();
+    const onItemMenu = vi.fn();
+    const onCopy = vi.fn();
+    const list = createList({
+      groups: GROUPS,
+      selectedId: 't1',
+      renderItem: (item) =>
+        html`<span class="lbl">${item.label}</span><button
+            type="button"
+            class="inline-act"
+            @click=${(ev: MouseEvent) => {
+              ev.stopPropagation();
+              onCopy(item.id);
+            }}
+          >Copy</button>`,
+      onSelect,
+      onActivate,
+      onItemMenu,
+    });
+    document.body.appendChild(list.el);
+
+    const row1 = list.el.querySelector<HTMLElement>('[data-list-id="t1"]')!;
+    const inlineBtn = row1.querySelector<HTMLButtonElement>('.inline-act')!;
+    const menuBtn = row1.querySelector<HTMLButtonElement>('.fh-list-menu-btn')!;
+
+    for (const btn of [inlineBtn, menuBtn]) {
+      for (const key of ['Enter', ' ']) {
+        const press = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+        btn.dispatchEvent(press);
+        expect(press.defaultPrevented).toBe(false);
+      }
+    }
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(onActivate).not.toHaveBeenCalled();
+
+    // Context menu keys on the row still open the item menu.
+    for (const init of [{ key: 'ContextMenu' }, { key: 'F10', shiftKey: true }]) {
+      const ev = new KeyboardEvent('keydown', { ...init, bubbles: true, cancelable: true });
+      row1.dispatchEvent(ev);
+      expect(ev.defaultPrevented).toBe(true);
+    }
+    expect(onItemMenu).toHaveBeenCalledTimes(2);
+
+    // Arrow navigation still moves selection.
+    row1.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+    expect(list.getSelected()).toBe('t3');
+
+    // Enter and Space on the row itself still activate it.
+    const row3 = list.el.querySelector<HTMLElement>('[data-list-id="t3"]')!;
+    for (const key of ['Enter', ' ']) {
+      const press = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+      row3.dispatchEvent(press);
+      expect(press.defaultPrevented).toBe(true);
+    }
+    expect(onActivate).toHaveBeenCalledTimes(2);
+
+    // In multi-select mode, Space on an inline button does not toggle row selection, while Space on the row does.
+    list.setMultiSelect(true);
+    const row3Multi = list.el.querySelector<HTMLElement>('[data-list-id="t3"]')!;
+    const btnMulti = row3Multi.querySelector<HTMLButtonElement>('.inline-act')!;
+    const spaceOnBtn = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true });
+    btnMulti.dispatchEvent(spaceOnBtn);
+    expect(spaceOnBtn.defaultPrevented).toBe(false);
+    expect(list.getSelectedIds().size).toBe(0);
+
+    const spaceOnRow = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true });
+    row3Multi.dispatchEvent(spaceOnRow);
+    expect(spaceOnRow.defaultPrevented).toBe(true);
+    expect(Array.from(list.getSelectedIds())).toEqual(['t3']);
+
+    list.dispose();
+  });
+
+  it('attachListNavigation leaves Enter and Space on an inner button to that button', () => {
+    const container = document.createElement('div');
+    container.innerHTML = [
+      '<div class="row" data-id="a" tabindex="0">A <button type="button" class="act">Act</button></div>',
+      '<div class="row" data-id="b" tabindex="0">B</div>',
+    ].join('');
+    document.body.appendChild(container);
+
+    const onActivate = vi.fn();
+    const nav = attachListNavigation({
+      container,
+      rowSelector: '.row',
+      getRowId: (el) => el.getAttribute('data-id'),
+      onActivate,
+    });
+
+    const rowA = container.querySelector<HTMLElement>('[data-id="a"]')!;
+    const btn = rowA.querySelector<HTMLButtonElement>('.act')!;
+    for (const key of ['Enter', ' ']) {
+      const press = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+      btn.dispatchEvent(press);
+      expect(press.defaultPrevented).toBe(false);
+    }
+    expect(onActivate).not.toHaveBeenCalled();
+    expect(nav.getSelectedIds().size).toBe(0);
+
+    // Row itself still activates on Enter and toggles selection on Space.
+    const rowEnter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+    rowA.dispatchEvent(rowEnter);
+    expect(rowEnter.defaultPrevented).toBe(true);
+    expect(onActivate).toHaveBeenCalledWith('a', rowA, expect.any(KeyboardEvent));
+
+    const rowSpace = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true });
+    rowA.dispatchEvent(rowSpace);
+    expect(rowSpace.defaultPrevented).toBe(true);
+    expect(Array.from(nav.getSelectedIds())).toEqual(['a']);
 
     nav.dispose();
   });
