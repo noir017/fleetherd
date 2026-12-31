@@ -105,7 +105,7 @@ program
 program.helpCommand(false);
 program
   .command('help [topic] [command]')
-  .description('fleetherd commands by topic (schedule, channels, …); `help <topic> <command>` for one command')
+  .description('fh (fleetherd) commands by topic (schedule, channels, …); `help <topic> <command>` for one command')
   .action((topic?: string, command?: string) => {
     if (!topic) {
       console.log(renderHelpIndex());
@@ -122,7 +122,7 @@ program
         encode(
           words.length
             ? { error: `no command or action "${command}" on help topic "${topic}"`, help: `It has: ${words.join(', ')}.` }
-            : { error: `no help topic "${topic}"`, help: 'Run `fleetherd help` for the topic list.' }
+            : { error: `no help topic "${topic}"`, help: 'Run `fh help` for the topic list.' }
         )
       );
       process.exitCode = 1;
@@ -144,7 +144,7 @@ program
       console.log(cmd.helpInformation());
       return;
     }
-    console.log(encode({ error: `no help topic or command "${topic}"`, help: 'Run `fleetherd help` for the topic list.' }));
+    console.log(encode({ error: `no help topic or command "${topic}"`, help: 'Run `fh help` for the topic list.' }));
     process.exitCode = 1;
   });
 

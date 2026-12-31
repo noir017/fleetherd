@@ -52,9 +52,9 @@ CLI 给你弹按钮，模型通过内置 skill 找到它；再不行就用纯文
   守护进程把内置的 [skill](../../skill/SKILL.md) 软链到各 harness 读 skill 的地方——Claude Code 是
   `~/.claude/skills`，Codex 和 OpenCode 是 `~/.agents/skills`，Antigravity 是 `~/.gemini/config/skills`
   ——只给在这台机器上跑过的 harness。
-  用到之前，它只占每个 skill 都占的那一行描述，描述末尾列着这个智能体能用的库内技能（[怎么做的](skills.md#怎么到达智能体)）；正文指向 `fleetherd help <主题>`——`files`、
+  用到之前，它只占每个 skill 都占的那一行描述，描述末尾列着这个智能体能用的库内技能（[怎么做的](skills.md#怎么到达智能体)）；正文指向 `fh help <主题>`（`fh` 是 `fleetherd` 的简写，两者完全等价）——`files`、
   `schedule`、`channels`、`history`、`messages`、`threads`、`ask`、`voice`、`sessions`、`tasks`、`iterate`——打印该主题的命令
-  和规则，篇幅长的主题开头先给几行最常用命令的速查；`fleetherd help <主题> <命令>`（如 `help schedule add`、
+  和规则，篇幅长的主题开头先给几行最常用命令的速查；`fh help <主题> <命令>`（如 `help schedule add`、
   `help tasks task-read`）只打印一个命令的选项和与它相关的说明。其中 `sessions` 除了检索历史对话，也支持向另一个会话的智能体单向投递消息（`sessions send <目标> <内容>`，见[以前的对话](conversation-history.md#向另一个会话投递消息)）。旁边还链着第二个 skill `super`：你发 `/super` 时，它告诉智能体怎样把活拆给[子代理](sub-agents.md)。`iterate list` 和 `iterate show` 查看[迭代](iterations.md)进行得怎么样；你要求时，`iterate set`、`new`、`start`、`resume` [替你改一个迭代](iterations.md#让-agent-来改)；`iterate` 的其余几个是迭代里三个智能体交活用的。
 
 Antigravity（`agy`）改用 `agy acp` 运行，所以也有这些工具。为什么正好是这几个工具、被它替换掉的提示词注入

@@ -9,8 +9,8 @@ description: >-
 
 # /super — hand the parts of a job to sub-agents
 
-You coordinate; the sub-agents do the work. Their commands are `fleetherd task-*` (all common
-commands and flags are covered below; run `fleetherd help tasks` only when you need an uncommon
+You coordinate; the sub-agents do the work. Their commands are `fh task-*` (all common
+commands and flags are covered below; run `fh help tasks` only when you need an uncommon
 option). Sub-agents open as topics nested under this one in the web UI; by default the person
 confirms every start, and can talk to any of them directly.
 
@@ -37,17 +37,18 @@ confirms every start, and can talk to any of them directly.
 
 - Unless the person named an agent, every part goes to the agent answering this conversation —
   you: leave `--agent` out. When they named one, or a part needs another machine (a repository or
-  a tool that only exists there), `fleetherd task-agents` lists the agents and where each runs.
+  a tool that only exists there), `fh task-agents` lists the agents and where each runs.
   Prefer `here=true` — your own machine, with the same checkouts and tools — and say why on the
   card's title when a part goes elsewhere.
-- `fleetherd task-agents <id>` is one agent in full: its models, every setting with its values and
+- `fh task-agents <id>` is one agent in full: its models, every setting with its values and
   the agent's note on each (an account's quota, say), its permission level, how many turns are
   running on it now and whether it is cooling down from a usage limit. It starts that agent to ask,
   so run it for the agent you mean to use when a part needs `--model` or `--option`, or when you
   want to know whether it is free — not for every row of the list.
 - One `fleetherd task-new [--agent <id>] [--cwd <dir>] [--worktree [name]] --title "<short name>" "<text>"` per part.
+- One `fh task-new [--agent <id>] [--cwd <dir>] [--worktree [name]] --title "<short name>" "<text>"` per part.
   Pass `-` for `<text>` to read long prompts from stdin via heredoc
-  (`fleetherd task-new --title "<short name>" - <<'EOF'`), avoiding temp files and shell quoting.
+  (`fh task-new --title "<short name>" - <<'EOF'`), avoiding temp files and shell quoting.
   When proposing multiple independent parts, dispatch them in parallel in the same turn (or chain
   multiple `task-new` commands in one shell call) instead of spending a separate model turn per
   `task-new`. `--cwd` is a path on the machine that runs the part: a directory name from `task-agents`, or an
@@ -90,7 +91,8 @@ after the first); a failure, a question or the person writing in a topic comes a
 already read with `task-read` is left off the card.
 
 - **While it works**, `fleetherd tasks` shows what each one is running now: the tool, the step it is
-  on, how long the turn has gone and its context. `fleetherd task-status <topic>` is one topic in
+- **While it works**, `fh tasks` shows what each one is running now: the tool, the step it is
+  on, how long the turn has gone and its context. `fh task-status <topic>` is one topic in
   detail, with its last three tool calls. `task-read <topic>` reads its messages from the
   conversation library (newest 10 by default, `--limit <n>` for more), cut at 1500 characters each;
   `--reply` the last finished reply whole, `--tail 20` the last 20 lines of each message, `--full`
@@ -113,7 +115,7 @@ already read with `task-read` is left off the card.
   line.
 - **Going the wrong way**: `task-send` alone only reaches the turn on a harness that takes input
   mid-turn; the answer says whether it joined or is waiting behind it. To stop it now,
-  `fleetherd task-send <topic> --interrupt "<what to do instead>"` — that ends the turn and sends
+  `fh task-send <topic> --interrupt "<what to do instead>"` — that ends the turn and sends
   your correction as the next one, with its context kept.
 - **Anything the person has to decide** — scope, merging, releasing, deleting, spending — say it
   in one line here and stop. Do not decide it for them.
@@ -127,6 +129,6 @@ already read with `task-read` is left off the card.
 
 When every part is done: one short summary — what changed and where, how you verified it, and
 what is left for the person. Link each topic as `[title](<link>)`, with the `link` the updates and
-`fleetherd tasks` give (`?t=…`): that is what opens it in place.
+`fh tasks` give (`?t=…`): that is what opens it in place.
 
 Do not do a sub-agent's part yourself, and do not quietly redo or discard its work.
