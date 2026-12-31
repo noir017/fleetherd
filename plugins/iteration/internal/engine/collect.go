@@ -102,6 +102,9 @@ func (e *Engine) newOutput(ctx context.Context, tx *store.Tx, it store.Iteration
 	if err != nil {
 		return 0, err
 	}
+	if t.Phase == store.PhaseCancelled || t.Phase == store.PhaseSkipped {
+		return 0, nil
+	}
 	rev, err := tx.MaxOutputRev(ctx, it.ID, task)
 	if err != nil {
 		return 0, err
@@ -250,9 +253,15 @@ func (e *Engine) gitFacts(ctx context.Context, it store.Iteration, in store.RunI
 	if ok, err := h.IsAncestor(ctx, base, head); err != nil {
 		return nil, err
 	} else if !ok {
+		targetAt := ""
 		if in.Conflict != nil && in.Conflict.TargetAt != "" {
-			if ok2, err2 := h.IsAncestor(ctx, in.Conflict.TargetAt, head); err2 == nil && ok2 {
-				base = in.Conflict.TargetAt
+			targetAt = in.Conflict.TargetAt
+		} else if in.CheckFailure != nil && in.CheckFailure.TargetAt != "" {
+			targetAt = in.CheckFailure.TargetAt
+		}
+		if targetAt != "" {
+			if ok2, err2 := h.IsAncestor(ctx, targetAt, head); err2 == nil && ok2 {
+				base = targetAt
 				g.Base = base
 			} else {
 				return nil, &gitops.Failed{Args: []string{"merge-base"}, Stderr: fmt.Sprintf("%s in %s no longer has the base %s in its history", head, in.Worktree, in.BaseOID)}

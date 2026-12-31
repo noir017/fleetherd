@@ -29,6 +29,11 @@ type addInput struct {
 	DeliveryID string             `json:"deliveryId,omitempty"`
 }
 
+type editTaskInput struct {
+	engine.EditTaskInput
+	NeedsJSON *string `json:"needsJson,omitempty"`
+}
+
 // call is one management operation as it came in: who asks, and what the gateway gave the call to ask for a grant
 // with.
 type call struct {
@@ -96,7 +101,26 @@ var operations = map[string]manageFunc{
 		}
 		return eng.AddTasks(ctx, c.actor, engine.AddInput{Iteration: in.Iteration, Tasks: tasks, Text: in.Text, RequestID: in.RequestID})
 	},
-	"task.edit":    typed((*engine.Engine).EditTask),
+	"task.edit": func(_ *App, ctx context.Context, eng *engine.Engine, c call, raw json.RawMessage) (any, error) {
+		in, err := decoded[editTaskInput](raw)
+		if err != nil {
+			return nil, err
+		}
+		if in.Needs == nil && in.NeedsJSON != nil && strings.TrimSpace(*in.NeedsJSON) != "" {
+			var needs []string
+			if err := json.Unmarshal([]byte(*in.NeedsJSON), &needs); err != nil {
+				return nil, &engine.Refusal{Kind: engine.RefusedInvalid, Msg: "needsJson is not a JSON array of task ids: " + err.Error(),
+					Said: engine.Say("bad_needs_json", "error", err.Error())}
+			}
+			if needs == nil {
+				needs = []string{}
+			}
+			in.Needs = &needs
+		}
+		return eng.EditTask(ctx, c.actor, in.EditTaskInput)
+	},
+	"task.move":    typed((*engine.Engine).MoveTask),
+	"task.cancel":  typed((*engine.Engine).CancelTask),
 	"verify":       typed((*engine.Engine).Verify),
 	"inspect":      decide((*engine.Engine).Inspect),
 	"accept":       decide((*engine.Engine).Accept),
@@ -145,6 +169,8 @@ var sessionOps = map[string]string{
 	"manage.view":          "view",
 	"manage.tasks.add":     "tasks.add",
 	"manage.task.edit":     "task.edit",
+	"manage.task.move":     "task.move",
+	"manage.task.cancel":   "task.cancel",
 	"manage.verify":        "verify",
 	"manage.inspect":       "inspect",
 	"manage.accept":        "accept",
@@ -161,6 +187,8 @@ var sessionOps = map[string]string{
 	"tool.view":            "view",
 	"tool.tasks.add":       "tasks.add",
 	"tool.task.edit":       "task.edit",
+	"tool.task.move":       "task.move",
+	"tool.task.cancel":     "task.cancel",
 	"tool.verify":          "verify",
 	"tool.accept":          "accept",
 	"tool.reject":          "reject",
@@ -196,6 +224,8 @@ var serviceOps = map[string]string{
 	"results.get":         "view",
 	"task.add":            "tasks.add",
 	"task.edit":           "task.edit",
+	"task.move":           "task.move",
+	"task.cancel":         "task.cancel",
 	"task.verify":         "verify",
 	"task.inspect":        "inspect",
 	"task.retry":          "retry",
@@ -211,7 +241,7 @@ var serviceOps = map[string]string{
 }
 
 // requestKeyed are the operations a repeated requestId does once; a service call's operation id is that key.
-var requestKeyed = map[string]bool{"tasks.add": true, "task.edit": true, "retry": true, "pause": true, "resume": true, "terminate": true,
+var requestKeyed = map[string]bool{"tasks.add": true, "task.edit": true, "task.move": true, "task.cancel": true, "retry": true, "pause": true, "resume": true, "terminate": true,
 	"accept": true, "reject": true, "approve": true, "verification": true}
 
 func (a *App) serviceInvoke(ctx context.Context, raw json.RawMessage) (any, error) {
@@ -366,6 +396,8 @@ var pageOps = map[string]string{
 	"ui.iteration.task":              "view",
 	"ui.iteration.tasks.add":         "tasks.add",
 	"ui.iteration.task.edit":         "task.edit",
+	"ui.iteration.task.move":         "task.move",
+	"ui.iteration.task.cancel":       "task.cancel",
 	"ui.iteration.task.verify":       "verify",
 	"ui.iteration.task.accept":       "accept",
 	"ui.iteration.task.reject":       "reject",
@@ -378,6 +410,7 @@ var pageOps = map[string]string{
 	"ui.iteration.resume":            "resume",
 	"ui.iteration.terminate":         "terminate",
 	"ui.iteration.settings.get":      "settings.get",
+	"ui.iteration.settings":          "settings",
 	"ui.decisions.list":              "decisions",
 	"ui.iteration.history.list":      "history",
 	"ui.iteration.outcomes.diff":     "diff",

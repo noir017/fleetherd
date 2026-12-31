@@ -88,6 +88,28 @@ export interface Conflict {
   readonly fallback?: boolean;
 }
 
+export interface CheckFailure {
+  readonly target: string;
+  readonly targetAt?: string;
+  readonly source?: string;
+  readonly sourceAt?: string;
+  readonly candidate?: string;
+  readonly worktree?: string;
+  readonly goal?: string;
+  readonly command: string;
+  readonly status?: string;
+  readonly exitCode?: number;
+  readonly output?: string;
+  readonly truncated?: boolean;
+  readonly execId?: string;
+  readonly fallback?: boolean;
+}
+
+export interface CheckSummary {
+  readonly candidate: string;
+  readonly count: number;
+}
+
 export interface Delivery {
   readonly kind: string;
   readonly target?: string;
@@ -96,6 +118,8 @@ export interface Delivery {
   readonly method?: string;
   readonly fallback?: { readonly branch: string; readonly tip?: string; readonly reason?: string; readonly detail?: Said; readonly landedTo?: string };
   readonly conflict?: Conflict;
+  readonly checkFailure?: CheckFailure;
+  readonly check?: CheckSummary;
   readonly at?: number;
 }
 
@@ -131,6 +155,7 @@ export interface TaskRow {
   readonly actions?: readonly string[];
   readonly waitUntil?: number;
   readonly reworks?: number;
+  readonly priority?: number;
   readonly position?: number;
   readonly verify?: string;
 }

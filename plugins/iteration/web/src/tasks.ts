@@ -2,7 +2,7 @@ import { failure, requestId, type Board, type Changed, type Summary, type TaskIn
 import { act, refreshDetail, renderIterationDecision, renderRow, RowState, type RowHost } from './card.js';
 import { div, ic, Keyed, place, type Ctx } from './dom.js';
 import { say, word } from './i18n.js';
-import { blockers, GROUPS, grouped, matches, type Group } from './model.js';
+import { blockers, GROUPS, grouped, isActiveRun, matches, type Group } from './model.js';
 
 /** What the task list remembers for the life of the page, per iteration. */
 export class TasksState {
@@ -73,7 +73,7 @@ export class TasksTab implements RowHost {
   }
 
   order(): readonly string[] {
-    return (this.board?.tasks ?? []).filter((r) => r.phase === 'work' && !r.runState).map((r) => r.id);
+    return (this.board?.tasks ?? []).filter((r) => r.phase === 'work' && !isActiveRun(r)).map((r) => r.id);
   }
 
   iterationSummary(): Summary | undefined {
@@ -128,9 +128,15 @@ export class TasksTab implements RowHost {
     const landing = this.board?.iteration.landing;
     ui.render(
       landing
-        ? landing.resolving || landing.reason === 'merge_conflict'
+        ? landing.resolving || landing.reason === 'merge_conflict' || landing.reason === 'check_failed'
           ? ui.html`<div class="itp-row is-working"><div class="itp-card is-soft">
-              <div class="itp-reason">${landing.agent ? t('landingResolving', { n: landing.pending, branch: landing.branch, agent: landing.agent }) : t('landingResolvingNoAgent', { n: landing.pending, branch: landing.branch })}</div>
+              <div class="itp-reason">${landing.reason === 'check_failed'
+                ? landing.agent
+                  ? t('landingFixingCheck', { n: landing.pending, branch: landing.branch, agent: landing.agent })
+                  : t('landingFixingCheckNoAgent', { n: landing.pending, branch: landing.branch })
+                : landing.agent
+                  ? t('landingResolving', { n: landing.pending, branch: landing.branch, agent: landing.agent })
+                  : t('landingResolvingNoAgent', { n: landing.pending, branch: landing.branch })}</div>
               ${landing.detail ? ui.html`<div class="itp-why">${say(t, landing.detail)}</div>` : ui.nothing}
               ${landing.topicId ? ui.html`<div class="itp-acts"><button type="button" class="fh-btn fh-btn--secondary" @click=${() => this.ctx.client.openTopic(landing.topicId!)}>${ic(ui, 'chat')}<span>${t('act.chat')}</span></button></div>` : ui.nothing}
             </div></div>`

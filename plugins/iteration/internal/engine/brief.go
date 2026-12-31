@@ -190,6 +190,72 @@ func writeConflictDetails(b *strings.Builder, c *store.Conflict, run store.Run) 
 	}
 }
 
+// CheckFailedBrief tells an executor that its accepted version failed a pre-merge check command on the actual
+// candidate commit and gives it the command, exit code, output, branches and worktree to fix it.
+func CheckFailedBrief(it store.Iteration, t store.Task, run store.Run) string {
+	cf := run.Input.CheckFailure
+	var b strings.Builder
+	if cf.Fallback {
+		fmt.Fprintf(&b, "Version %d of this task failed a pre-merge check when merging onto the iteration's fallback branch %s (at %s).",
+			t.OutputRev, cf.Target, short(cf.TargetAt))
+	} else {
+		fmt.Fprintf(&b, "Version %d of this task failed a pre-merge check on the candidate commit for %s (at %s).",
+			t.OutputRev, cf.Target, short(cf.TargetAt))
+	}
+	writeCheckFailureDetails(&b, cf, run)
+	wt := firstNonEmpty(cf.Worktree, run.Input.Cwd)
+	br := firstNonEmpty(cf.Source, run.Input.Branch)
+	fmt.Fprintf(&b, "\n\nFix the issue in %s on branch %s (syncing with %s if needed) and commit the fix so the pre-merge check passes on the merged result.", wt, br, cf.Target)
+	if f := run.Input.Failed; f != nil {
+		fmt.Fprintf(&b, "\n\nAn earlier session of agent %s on this task ended with an error: %s.", f.Agent, f.Error)
+	}
+	b.WriteString("\n\nThe task:\n")
+	writeTask(&b, t)
+	return b.String()
+}
+
+// LandingCheckFailedBrief asks an executor to fix a pre-merge check failure when bringing the iteration's fallback
+// branch back into the target branch.
+func LandingCheckFailedBrief(it store.Iteration, run store.Run) string {
+	cf := run.Input.CheckFailure
+	var b strings.Builder
+	fmt.Fprintf(&b, "The iteration's fallback branch %s (at %s) failed a pre-merge check when merging back into %s (at %s).",
+		cf.Source, short(cf.SourceAt), cf.Target, short(cf.TargetAt))
+	writeCheckFailureDetails(&b, cf, run)
+	wt := firstNonEmpty(cf.Worktree, run.Input.Cwd)
+	fmt.Fprintf(&b, "\n\nFix the issue in %s on branch %s and commit the result so %s passes the pre-merge check when merged into %s. Leave the repository's main checkout untouched.",
+		wt, cf.Source, cf.Source, cf.Target)
+	if f := run.Input.Failed; f != nil {
+		fmt.Fprintf(&b, "\n\nAn earlier session of agent %s ended with an error: %s.", f.Agent, f.Error)
+	}
+	return b.String()
+}
+
+func writeCheckFailureDetails(b *strings.Builder, cf *store.CheckFailure, run store.Run) {
+	b.WriteString("\n\nPre-merge check failure details:")
+	fmt.Fprintf(b, "\n- Command: %s", cf.Command)
+	if cf.ExitCode != nil {
+		fmt.Fprintf(b, "\n- Exit code: %d", *cf.ExitCode)
+	}
+	if cf.Candidate != "" {
+		fmt.Fprintf(b, "\n- Candidate commit: %s", short(cf.Candidate))
+	}
+	fmt.Fprintf(b, "\n- Source branch: %s (commit %s)", firstNonEmpty(cf.Source, run.Input.Branch), short(cf.SourceAt))
+	fmt.Fprintf(b, "\n- Target branch: %s (commit %s)", cf.Target, short(cf.TargetAt))
+	if cf.Goal != "" && cf.Goal != cf.Target {
+		fmt.Fprintf(b, "\n- Delivery goal: %s", cf.Goal)
+	}
+	if wt := firstNonEmpty(cf.Worktree, run.Input.Cwd); wt != "" {
+		fmt.Fprintf(b, "\n- Worktree: %s", wt)
+	}
+	if strings.TrimSpace(cf.Output) != "" {
+		note := ""
+		if cf.Truncated {
+			note = " (truncated)"
+		}
+		fmt.Fprintf(b, "\n- Check output%s:\n%s", note, indent(cf.Output))
+	}
+}
 func who(a store.ActorRef) string {
 	switch a.Kind {
 	case string(ActorHuman):

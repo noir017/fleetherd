@@ -5,13 +5,15 @@ import { isCoded, say, word, type Said } from './i18n.js';
 import { actionsOf, blockers, clock, groupOf, isActiveRun, isFinished, moveTarget, needsPerson, reviewChip, short, standing, verdictLabel, who } from './model.js';
 
 export interface Draft {
-  kind: 'reject' | 'verify' | 'edit';
+  kind: 'reject' | 'verify' | 'edit' | 'cancel';
   text: string;
   body?: string;
   criteria?: string;
   agent?: string;
   model?: string;
   method?: string;
+  needs?: string;
+  priority?: string;
   decision: 'pass' | 'reject';
   /** The task's revision and output the person is writing about: sent with the decision, so a newer output refuses it. */
   revision: number;
@@ -73,6 +75,7 @@ const TASK_METHOD: Record<string, string> = {
   approve: 'ui.iteration.tasks.approve',
   verification: 'ui.iteration.task.verification',
   move: 'ui.iteration.task.move',
+  cancel: 'ui.iteration.task.cancel',
   diff: 'ui.iteration.outcomes.diff',
 };
 const BUTTONS = ['accept', 'verify', 'reject', 'approve', 'retry', 'inspect', 'accept_anyway', 'handback', 'skip'];
@@ -94,8 +97,8 @@ function params(iteration: string, row: TaskRow, action: string, extra: Record<s
   const base = { iteration, task: row.id, requestId: requestId() };
   if (action === 'approve') return { iteration, tasks: [row.id], requestId: base.requestId };
   if (action === 'verify') return { iteration, task: row.id, rev: row.outputRev, ...extra };
-  if (action === 'edit') return { ...base, expectedRevision: row.revision, ...extra };
-  if (action === 'verification' || action === 'move') return { ...base, ...extra };
+  if (action === 'edit' || action === 'move' || action === 'cancel') return { ...base, expectedRevision: row.revision, ...extra };
+  if (action === 'verification') return { ...base, ...extra };
   return { ...base, expectedRevision: row.revision, outputRev: row.outputRev, ...(action === 'accept_anyway' ? { anyway: true } : {}), ...extra };
 }
 
@@ -144,10 +147,19 @@ async function openEditDraft(host: RowHost, iteration: string, row: TaskRow): Pr
     agent: d.spec.agent ?? '',
     model: d.spec.model ?? '',
     method: d.spec.method ?? '',
+    needs: (d.needs ?? []).join(', '),
+    priority: String(d.priority ?? 0),
     decision: 'pass',
     revision: d.revision,
   });
   host.redraw(iteration, row.id);
+}
+
+function openCancelDraft(host: RowHost, iteration: string, row: TaskRow): void {
+  host.state.expanded.add(row.id);
+  host.state.drafts.set(row.id, { kind: 'cancel', text: '', decision: 'reject', revision: row.revision });
+  host.redraw(iteration, row.id);
+  void loadDetail(host, iteration, row);
 }
 
 function onButton(host: RowHost, iteration: string, row: TaskRow, action: string): void {
@@ -213,6 +225,10 @@ function menuEntries(host: RowHost, iteration: string, row: TaskRow, actions: re
   for (const a of ['takeover', 'handback', 'skip'] as const) {
     if (actions.includes(a) && !(needsPerson(row) && BUTTONS.includes(a))) out.push({ id: a, label: t(`act.${a}`), danger: a === 'skip' });
   }
+  if (actions.includes('cancel')) {
+    if (out.length) out.push({ kind: 'separator' });
+    out.push({ id: 'cancel', label: t('act.cancel'), danger: true });
+  }
   return out;
 }
 
@@ -220,6 +236,10 @@ async function onMenu(host: RowHost, iteration: string, row: TaskRow, id: string
   const [what, arg] = id.split(':') as [string, string | undefined];
   if (what === 'edit') {
     await openEditDraft(host, iteration, row);
+    return;
+  }
+  if (what === 'cancel') {
+    openCancelDraft(host, iteration, row);
     return;
   }
   if (what === 'move' && arg) {
@@ -270,6 +290,7 @@ export function renderRow(host: RowHost, iteration: string, row: TaskRow, opts: 
       <span class="itp-id">${row.id}</span>
       <button type="button" class="itp-title" title=${row.workTopicId ? t('act.chat') : open ? t('collapse') : t('expand')} @click=${() => titleClick(host, iteration, row)}>${row.title}</button>
       <span class="itp-tail">
+        ${row.priority ? ui.html`<span class="itp-chip">${t('priorityBadge', { n: row.priority })}</span>` : ui.nothing}
         ${renderExecBadge(host, row)}
         <span class=${`itp-standing${attn ? ' is-attn' : ''}`}>${standing(row, t, host.byId(iteration), ctx.locale)}</span>
         ${chip
@@ -285,6 +306,8 @@ export function renderRow(host: RowHost, iteration: string, row: TaskRow, opts: 
       ? renderCard(host, iteration, row, actions)
       : row.phase === 'work' && row.delivery?.kind === 'conflict'
         ? ui.html`<div class="itp-card is-soft">${renderConflict(host, row)}</div>`
+        : row.phase === 'work' && row.delivery?.kind === 'check_failed'
+          ? ui.html`<div class="itp-card is-soft">${renderCheckFailure(host, row)}</div>`
         : row.landing?.state === 'pending'
           ? ui.html`<div class="itp-card is-soft">${renderLanding(host, row, false)}</div>`
           : ui.nothing}
@@ -358,6 +381,15 @@ function renderConflict(host: RowHost, row: TaskRow): unknown {
   return ui.html`<div class="itp-facts">${text}</div>`;
 }
 
+function renderCheckFailure(host: RowHost, row: TaskRow): unknown {
+  const { ui, t } = host.ctx;
+  const cf = row.delivery?.checkFailure;
+  const target = cf?.target ?? row.delivery?.target ?? '';
+  const command = cf?.command ?? '';
+  const text = t('deliveryCheckFailed', { target, command });
+  return ui.html`<div class="itp-facts">${text}</div>`;
+}
+
 function renderCard(host: RowHost, iteration: string, row: TaskRow, actions: readonly string[]): unknown {
   const { ui, t } = host.ctx;
   const f = facts(host, row);
@@ -383,6 +415,36 @@ function renderDraft(host: RowHost, iteration: string, row: TaskRow): unknown {
   const busy = host.state.busy.has(row.id);
   if (draft.kind === 'edit') {
     return renderEditDraft(host, iteration, row, draft, busy);
+  }
+  if (draft.kind === 'cancel') {
+    const moved = draft.revision !== row.revision;
+    const submit = (): void => {
+      const reason = draft.text.trim();
+      void act(host, iteration, row, 'cancel', { ...(reason ? { reason } : {}), expectedRevision: draft.revision });
+    };
+    return ui.html`<div class="itp-draft">
+      <input type="text" class="fh-input" data-field="reason" placeholder=${t('cancelReason')} .value=${draft.text}
+        @input=${(ev: Event) => {
+          draft.text = (ev.target as HTMLInputElement).value;
+        }}>
+      ${moved
+        ? ui.renderNotice({
+            tone: 'warn',
+            message: t('draftKept'),
+            actions: ui.html`<button type="button" class="fh-btn fh-btn--secondary" @click=${() => {
+              draft.revision = row.revision;
+              host.redraw(iteration, row.id);
+            }}>${t('rebindTask')}</button>`,
+          })
+        : ui.nothing}
+      <div class="itp-acts">
+        <button type="button" class="fh-btn fh-btn--danger" ?disabled=${busy} @click=${submit}>${t('cancelConfirm')}</button>
+        <button type="button" class="fh-btn fh-btn--ghost" @click=${() => {
+          host.state.drafts.delete(row.id);
+          host.redraw(iteration, row.id);
+        }}>${t('cancel')}</button>
+      </div>
+    </div>`;
   }
   const moved = draft.revision !== row.revision || draft.outputRev !== row.outputRev;
   const submit = (): void => {
@@ -518,6 +580,11 @@ function deliveryText(host: RowHost, o: Output): string {
     const target = d.conflict?.target ?? d.target ?? '';
     return files ? t('deliveryConflict', { target, files }) : t('deliveryConflictNoFiles', { target });
   }
+  if (d.kind === 'check_failed') {
+    const target = d.checkFailure?.target ?? d.target ?? '';
+    const command = d.checkFailure?.command ?? '';
+    return t('deliveryCheckFailed', { target, command });
+  }
   if (d.fallback && !d.fallback.landedTo) return t('onFallback', { branch: d.fallback.branch });
   const to = d.fallback?.landedTo ?? d.to;
   if (d.kind === 'text') return t('textOutput');
@@ -554,7 +621,7 @@ function renderDetail(host: RowHost, iteration: string, row: TaskRow, actions: r
   const slot = host.state.slots.get(slotKey(iteration, row.id));
   const d = slot?.data;
   if (!d) {
-    return ui.html`<div class="itp-more">${slot?.error ? ui.renderNotice({ tone: 'warn', message: slot.error }) : ui.html`<div class="itp-muted">${t('loading')}</div>`}</div>`;
+    return ui.html`<div class="itp-more">${slot?.error ? ui.renderNotice({ tone: 'warn', message: slot.error }) : ui.html`<div class="itp-muted">${t('loading')}</div>`}${cardShown ? ui.nothing : renderDraft(host, iteration, row)}</div>`;
   }
   const byId = host.byId(iteration);
   const wait = blockers(row, byId);
@@ -564,7 +631,11 @@ function renderDetail(host: RowHost, iteration: string, row: TaskRow, actions: r
     ${d.spec.criteria ? ui.html`<section><h4>${t('criteria')}</h4><div class="itp-pre-wrap">${d.spec.criteria}</div></section>` : ui.nothing}
     ${renderExecDetail(host, d)}
     ${(row.needs ?? []).length
-      ? ui.html`<section><h4>${t('needsList')}</h4><div>${(row.needs ?? []).map((id) => ui.html`<span class=${`itp-need${wait.includes(id) ? ' is-open' : ''}`}>${id} ${byId.get(id)?.title ?? ''}</span>`)}</div></section>`
+      ? ui.html`<section><h4>${t('needsList')}</h4><div>${(row.needs ?? []).map((id) => {
+          const dep = byId.get(id);
+          const suffix = dep?.phase === 'cancelled' ? ` (${t('phase.cancelled')})` : '';
+          return ui.html`<span class=${`itp-need${wait.includes(id) ? ' is-open' : ''}`}>${id} ${dep?.title ?? ''}${suffix}</span>`;
+        })}</div></section>`
       : ui.nothing}
     ${d.runs.length
       ? ui.html`<section><h4>${t('runs')}</h4>${row.workTopicId ? ui.nothing : ui.html`<div class="itp-muted">${t('noTopic')}</div>`}<ul class="itp-runs">${d.runs.map((r) => runLine(host, r))}</ul></section>`
@@ -628,18 +699,31 @@ function renderExecDetail(host: RowHost, d: TaskDetail): unknown {
 function renderEditDraft(host: RowHost, iteration: string, row: TaskRow, draft: Draft, busy: boolean): unknown {
   const { ui, t } = host.ctx;
   const moved = draft.revision !== row.revision;
+  const canEditPriority = !isFinished(row);
+  const canEditNeeds = row.phase === 'work' && !isActiveRun(row);
   const workers = host.iterationSummary?.(iteration)?.workers ?? [];
   const workerIds = workers.map((w) => w.agent);
   const options = draft.agent && !workerIds.includes(draft.agent) ? [...workerIds, draft.agent] : workerIds;
   const submit = (): void => {
-    void act(host, iteration, row, 'edit', {
+    const payload: Record<string, unknown> = {
       body: draft.body ?? '',
       criteria: draft.criteria ?? '',
       agent: draft.agent ?? '',
       model: draft.model ?? '',
       method: draft.method ?? '',
       expectedRevision: draft.revision,
-    });
+    };
+    if (canEditPriority && draft.priority !== undefined && draft.priority.trim() !== '') {
+      const p = Number.parseInt(draft.priority.trim(), 10);
+      if (!Number.isNaN(p)) payload.priority = p;
+    }
+    if (canEditNeeds && draft.needs !== undefined) {
+      payload.needs = draft.needs
+        .split(/[\s,]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+    }
+    void act(host, iteration, row, 'edit', payload);
   };
   return ui.html`<div class="itp-draft">
     <textarea class="fh-input itp-text" rows="4" data-field="body" placeholder=${t('editBody')} .value=${draft.body ?? ''}
@@ -667,6 +751,18 @@ function renderEditDraft(host: RowHost, iteration: string, row: TaskRow, draft: 
       @input=${(ev: Event) => {
         draft.method = (ev.target as HTMLTextAreaElement).value;
       }}></textarea>
+    ${canEditNeeds
+      ? ui.html`<input type="text" class="fh-input" data-field="needs" placeholder=${t('editNeeds')} .value=${draft.needs ?? ''}
+          @input=${(ev: Event) => {
+            draft.needs = (ev.target as HTMLInputElement).value;
+          }}>`
+      : ui.nothing}
+    ${canEditPriority
+      ? ui.html`<input type="number" class="fh-input" data-field="priority" min="-1000" max="1000" placeholder=${t('editPriority')} .value=${draft.priority ?? '0'}
+          @input=${(ev: Event) => {
+            draft.priority = (ev.target as HTMLInputElement).value;
+          }}>`
+      : ui.nothing}
     ${moved
       ? ui.renderNotice({
           tone: 'warn',

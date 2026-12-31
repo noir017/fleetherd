@@ -457,6 +457,189 @@ func TestFallbackToTargetConflictDispatchesExecutorAndLands(t *testing.T) {
 	}
 }
 
+// landingConflict runs the tasks while the person's notes.txt keeps them on the fallback branch, then has main change
+// shared.txt as well and asks for the landing again. Each session sent to resolve that is given to resolve, counted
+// from 1, with the fallback branch's checkout.
+func landingConflict(r *rig, work, resolve func(n int, wt string) error, titles ...string) store.Iteration {
+	t := r.t
+	t.Helper()
+	var mu sync.Mutex
+	worked, landings := 0, 0
+	r.gw.agent = func(_, cwd, prompt string) (string, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if !strings.Contains(prompt, "could not be merged back into") {
+			worked++
+			return "worked", work(worked, cwd)
+		}
+		landings++
+		_, wt, _ := strings.Cut(prompt, "- Worktree: ")
+		wt, _, _ = strings.Cut(wt, "\n")
+		return "done", resolve(landings, wt)
+	}
+	it := r.begin(func(c *store.Config) { plainSettings(c); c.Concurrency = 1 }, titled(titles...)...)
+	waitUntil(t, "the iteration to wait for its landing", func() bool {
+		cur, _ := r.st.Iteration(context.Background(), it.ID)
+		return cur.StateReason.Set()
+	})
+	lock := r.eng.repoLock(it.Config.Host, it.Config.Root)
+	lock.Lock()
+	defer lock.Unlock()
+	if err := os.Remove(filepath.Join(r.root, "notes.txt")); err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, filepath.Join(r.root, "shared.txt"), "main line\n")
+	gitOut(t, r.root, "add", "shared.txt")
+	gitOut(t, r.root, "-c", "user.name=p", "-c", "user.email=p@local", "commit", "-qm", "main shared")
+	if _, err := r.eng.RetryLanding(context.Background(), person, it.ID); err != nil {
+		t.Fatal(err)
+	}
+	return it
+}
+
+func waitUntil(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(20 * time.Second); !ok(); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+	}
+}
+
+func agentGit(cwd string, args ...string) error {
+	cmd := exec.Command("git", append([]string{"-c", "user.name=agent", "-c", "user.email=agent@local", "-c", "core.editor=true"}, args...)...)
+	cmd.Dir = cwd
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("git %v: %w: %s", args, err, out)
+	}
+	return nil
+}
+
+func commitFiles(cwd, msg string, files map[string]string) error {
+	for name, body := range files {
+		if err := os.WriteFile(filepath.Join(cwd, name), []byte(body), 0o644); err != nil {
+			return err
+		}
+		if err := agentGit(cwd, "add", name); err != nil {
+			return err
+		}
+	}
+	return agentGit(cwd, "commit", "-qm", msg)
+}
+
+func landingDecision(r *rig, iid string) *Decision {
+	r.t.Helper()
+	d, err := r.eng.Decisions(context.Background(), person, iid)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	for _, item := range d["items"].([]Decision) {
+		if item.Kind == "landing" {
+			return &item
+		}
+	}
+	return nil
+}
+
+func TestALandingConflictLeftUnresolvedWaitsForSomeoneAndIsRetried(t *testing.T) {
+	for name, first := range map[string]func(wt string) error{
+		"nothing done": func(string) error { return nil },
+		"a rebase left half done": func(wt string) error {
+			if agentGit(wt, "rebase", "main") == nil {
+				return fmt.Errorf("the rebase did not stop")
+			}
+			return nil
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			work := func(_ int, cwd string) error {
+				return commitFiles(cwd, "task on fallback", map[string]string{"notes.txt": "agent notes\n", "shared.txt": "agent line\n"})
+			}
+			it := landingConflict(r, work, func(n int, wt string) error {
+				if n == 1 {
+					return first(wt)
+				}
+				_ = agentGit(wt, "rebase", "main")
+				if err := os.WriteFile(filepath.Join(wt, "shared.txt"), []byte("main line\nagent line\n"), 0o644); err != nil {
+					return err
+				}
+				if err := agentGit(wt, "add", "shared.txt"); err != nil {
+					return err
+				}
+				return agentGit(wt, "rebase", "--continue")
+			}, "first task")
+			isLanding := func(p prompt) bool { return strings.Contains(p.text, "could not be merged back into") }
+
+			waitUntil(t, "the unresolved conflict to be shown", func() bool {
+				d := landingDecision(r, it.ID)
+				return d != nil && strings.Contains(mustJSONText(d), "shared.txt") && slicesContains(d.Actions, "retry_landing")
+			})
+
+			r.restart()
+			waitUntil(t, "the landing to be tried after the restart", func() bool {
+				r.eng.mu.Lock()
+				defer r.eng.mu.Unlock()
+				return r.eng.landing[it.ID].conflict
+			})
+			if n := r.count(isLanding); n != 1 || landingDecision(r, it.ID) == nil {
+				t.Fatalf("%d sessions sent without anyone asking again, decision %s", n, mustJSONText(landingDecision(r, it.ID)))
+			}
+
+			if _, err := r.eng.RetryLanding(context.Background(), person, it.ID); err != nil {
+				t.Fatal(err)
+			}
+			r.waitState(it.ID, store.StateCompleted, 20*time.Second)
+			if n := r.count(isLanding); n != 2 {
+				t.Fatalf("%d sessions sent, want one more for the retry", n)
+			}
+			if got := gitOut(t, r.root, "show", "main:shared.txt"); !strings.Contains(got, "agent line") {
+				t.Fatalf("main:shared.txt %q", got)
+			}
+		})
+	}
+}
+
+func TestAnOutputDroppedWhileResolvingIsNotMarkedLanded(t *testing.T) {
+	r := newRig(t)
+	work := func(n int, cwd string) error {
+		if n == 1 {
+			return commitFiles(cwd, "dropped later", map[string]string{"notes.txt": "agent notes\n", "shared.txt": "agent line\n"})
+		}
+		return commitFiles(cwd, "kept", map[string]string{"kept.txt": "kept\n"})
+	}
+	it := landingConflict(r, work, func(_ int, wt string) error {
+		if agentGit(wt, "rebase", "main") == nil {
+			return fmt.Errorf("the rebase did not stop")
+		}
+		return agentGit(wt, "rebase", "--skip")
+	}, "first task", "second task")
+
+	ctx := context.Background()
+	pending := func(task string) bool {
+		o, err := r.st.Output(ctx, it.ID, task, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return o.Delivery.Pending()
+	}
+	waitUntil(t, "the kept output to be marked landed", func() bool { return !pending("t2") })
+	gitOut(t, r.root, "cat-file", "-e", "main:kept.txt")
+	if !pending("t1") {
+		t.Fatal("t1 is marked landed, and main does not have it")
+	}
+	waitUntil(t, "the dropped output to be shown", func() bool {
+		d := landingDecision(r, it.ID)
+		return d != nil && strings.Contains(mustJSONText(d), "t1 at ")
+	})
+
+	gitOut(t, r.root, "-c", "user.name=p", "-c", "user.email=p@local", "merge", "-q", "-X", "theirs", "-m", "bring t1 in", BranchPrefix(it.ID)+"t1")
+	if _, err := r.eng.RetryLanding(ctx, person, it.ID); err != nil {
+		t.Fatal(err)
+	}
+	r.waitState(it.ID, store.StateCompleted, 20*time.Second)
+}
+
 func TestConflictPluginRestartDoesNotDispatchTwice(t *testing.T) {
 	r := newRig(t)
 	var mu sync.Mutex

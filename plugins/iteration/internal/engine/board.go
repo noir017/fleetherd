@@ -100,6 +100,7 @@ type TaskRow struct {
 	Needs         []string          `json:"needs,omitempty"`
 	Revision      int               `json:"revision"`
 	SpecRev       int               `json:"specRev,omitempty"`
+	Priority      int               `json:"priority"`
 	Position      int               `json:"position"`
 	Reworks       int               `json:"reworks"`
 	Verify        string            `json:"verify,omitempty"`
@@ -205,7 +206,7 @@ func (f *facts) current(t store.Task) (store.Output, bool) {
 // row is a task as the person sees it, with what they can do with it now.
 func (f *facts) row(t store.Task) TaskRow {
 	row := TaskRow{ID: t.ID, Title: t.Spec.Title, Phase: t.Phase, WaitReason: t.WaitReason, WaitDetail: t.WaitDetail, Approved: t.Approved,
-		Needs: t.Needs, Revision: t.Revision, SpecRev: t.SpecRev, Position: t.Position, Reworks: t.Reworks, Verify: t.Spec.Verify, SelfAccept: t.Spec.SelfAccept,
+		Needs: t.Needs, Revision: t.Revision, SpecRev: t.SpecRev, Priority: t.Priority, Position: t.Position, Reworks: t.Reworks, Verify: t.Spec.Verify, SelfAccept: t.Spec.SelfAccept,
 		OutputRev: t.OutputRev, Source: t.Spec.Source}
 	if cands := workCandidates(f.it.Config, t); len(cands) > 0 {
 		row.EffectiveAgent, row.EffectiveModel = cands[0].Agent, cands[0].Model
@@ -310,8 +311,14 @@ func actions(c store.Config, t store.Task, o store.Output, hasOut, active bool) 
 	if !taken(o) {
 		add("verification")
 	}
+	if t.Phase == store.PhaseWork && !active {
+		add("move")
+	}
+	if !(t.Phase == store.PhaseDeliver && t.WaitReason == "") {
+		add("cancel")
+	}
 	switch t.WaitReason {
-	case WaitRunFailed, WaitReviewMissing, WaitInputs, WaitMergeBlocked, WaitMergeConflict, WaitReworkLimit:
+	case WaitRunFailed, WaitReviewMissing, WaitInputs, WaitMergeBlocked, WaitMergeConflict, WaitCheckEnv, WaitCheckDenied, WaitReworkLimit:
 		add("retry")
 	}
 	if active || !hasOut {
@@ -457,7 +464,7 @@ func (f *facts) decisions() []Decision {
 			Detail: t.WaitDetail, Row: &row, Actions: row.Actions})
 	}
 	if l := f.landing(); l != nil {
-		if !l.Resolving && l.Reason != WaitMergeConflict {
+		if !l.Resolving && l.Reason != WaitMergeConflict && l.Reason != WaitCheckFailed {
 			out = append(out, Decision{ID: f.it.ID + "/landing", Iteration: f.it.ID, IterationTitle: f.it.Config.Title, Kind: "landing",
 				Since: f.it.UpdatedAt, Detail: l.Detail, Actions: []string{"retry_landing"}})
 		}
