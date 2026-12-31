@@ -13,6 +13,7 @@ import {
 } from './form-parts.js';
 import { extend, word, type Said } from './i18n.js';
 import type { TabEnv, TabPart } from './iteration.js';
+import { bindApi, fetchCreateMetaOptional, fetchSettings, memo } from './memo.js';
 import { mountMemory } from './memory.js';
 import { short } from './model.js';
 import { OPTIONS, type OptionKey } from './options.js';
@@ -303,11 +304,15 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
   root.append(main, memHost);
   host.replaceChildren(root);
   const mem = mountMemory(env, memHost);
+  bindApi(api);
+  const cachedSettings = memo.settings.get(env.iteration);
+  const cachedMeta = memo.createMeta as { agents?: readonly AgentOption[] } | undefined;
 
-  let settings: Settings | undefined;
-  let summary: Summary | undefined;
-  let agents: AgentOption[] = [];
-  let agentsLoaded = false;
+  let settings: Settings | undefined = cachedSettings?.data as Settings | undefined;
+  let summary: Summary | undefined = env.board()?.iteration;
+  let loadedSeq = cachedSettings?.seq ?? -1;
+  let agents: AgentOption[] = cachedMeta?.agents ? [...cachedMeta.agents] : [];
+  let agentsLoaded = !!cachedMeta?.agents;
   let loadError = '';
   let activeSheet: SettingSheet | null = null;
 
@@ -368,6 +373,8 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
         const got = await api.optional<Settings>('ui.iteration.settings.get', { iteration: env.iteration });
         if (!got) return { ok: false, error: t('s.readonly') };
         settings = got;
+        loadedSeq = env.board()?.seq ?? loadedSeq;
+        memo.settings.set(env.iteration, { seq: loadedSeq, data: got });
         draw();
         return { ok: true, state: got };
       } catch (err) {
@@ -386,6 +393,8 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
         }
         const next: Settings = { revision: res.revision, config: res.config, ...(res.grant ? { grant: res.grant } : {}) };
         settings = next;
+        loadedSeq = env.board()?.seq ?? loadedSeq;
+        memo.settings.set(env.iteration, { seq: loadedSeq, data: next });
         draw();
         env.applied(undefined);
         return { ok: true, state: next };
@@ -1025,13 +1034,15 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
     );
   }
 
-  async function load(): Promise<void> {
+  async function load(force = false): Promise<void> {
+    const seq = env.board()?.seq ?? 0;
     try {
       const [got, meta] = await Promise.all([
-        api.optional<Settings>('ui.iteration.settings.get', { iteration: env.iteration }),
-        api.optional<{ agents?: readonly AgentOption[] }>('ui.create.meta', {}),
+        fetchSettings<Settings>(api, env.iteration, seq, force),
+        fetchCreateMetaOptional<{ agents?: readonly AgentOption[] }>(api, force),
       ]);
       settings = got;
+      loadedSeq = seq;
       if (meta?.agents) {
         agents = [...meta.agents];
         agentsLoaded = true;
@@ -1055,9 +1066,11 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
       }
       draw();
       mem.update(b.iteration, b.seq);
+      if (b.seq !== loadedSeq) void load();
     },
     shown() {
-      if (!activeSheet) void load();
+      const curSeq = env.board()?.seq ?? loadedSeq;
+      if (!activeSheet && (!settings || memo.settings.get(env.iteration)?.seq !== curSeq)) void load();
       mem.shown();
     },
   };

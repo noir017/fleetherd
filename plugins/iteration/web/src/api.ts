@@ -168,9 +168,39 @@ export interface TaskRow {
 export interface Board {
   readonly iteration: Summary;
   readonly tasks: readonly TaskRow[];
+  readonly taskOrder?: readonly string[];
   readonly seq: number;
+  readonly incremental?: boolean;
+  readonly unchanged?: boolean;
 }
 
+/** Merge an incremental or unchanged board response into the previous full board. */
+export function mergeBoard(prev: Board | undefined, incoming: Board): Board {
+  if (incoming.unchanged && prev) {
+    return incoming.seq > prev.seq ? { ...prev, seq: incoming.seq } : prev;
+  }
+  if (incoming.incremental && prev) {
+    const byId = new Map(prev.tasks.map((r) => [r.id, r]));
+    for (const r of incoming.tasks) byId.set(r.id, r);
+    let tasks: TaskRow[];
+    if (incoming.taskOrder?.length) {
+      tasks = [];
+      for (const id of incoming.taskOrder) {
+        const row = byId.get(id);
+        if (row) tasks.push(row);
+      }
+    } else {
+      const seen = new Set<string>();
+      tasks = prev.tasks.map((r) => {
+        seen.add(r.id);
+        return byId.get(r.id) ?? r;
+      });
+      for (const r of incoming.tasks) if (!seen.has(r.id)) tasks.push(r);
+    }
+    return { iteration: incoming.iteration, tasks, seq: incoming.seq };
+  }
+  return incoming;
+}
 export interface GitFacts {
   readonly branch: string;
   readonly base: string;
@@ -414,8 +444,8 @@ export class Api {
     return this.call('ui.iterations.list');
   }
 
-  board(iteration: string): Promise<Board> {
-    return this.call('ui.iteration.board', { iteration });
+  board(iteration: string, sinceSeq?: number): Promise<Board> {
+    return this.call('ui.iteration.board', sinceSeq && sinceSeq > 0 ? { iteration, sinceSeq } : { iteration });
   }
 
   task(iteration: string, task: string, body = false): Promise<TaskDetail> {

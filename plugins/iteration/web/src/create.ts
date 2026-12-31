@@ -2,6 +2,7 @@ import { failure, requestId } from './api.js';
 import { div, ic, type Ctx } from './dom.js';
 import { renderScheduleRows, type AgentOption, type Schedule } from './form-parts.js';
 import { extend, say, word, type Said } from './i18n.js';
+import { fetchCreateMeta, memo } from './memo.js';
 import { short } from './model.js';
 import { OPTIONS } from './options.js';
 
@@ -292,12 +293,21 @@ function body(f: Form): Record<string, unknown> {
 
 export function mount(ctx: Ctx, host: HTMLElement): { refresh(): Promise<void> } {
   const { ui, t, api } = ctx;
-  let meta: Meta | undefined;
+  let meta: Meta | undefined = memo.createMeta as Meta | undefined;
   let note = '';
   let busy = false;
   const root = div('itp-create');
   host.replaceChildren(root);
   ctx.client.setTitle(t('c.title'));
+  const initForm = (m: Meta): void => {
+    if (form) return;
+    form = blank(m.defaults);
+    const here = m.agents.filter((a) => a.host === form!.host);
+    if (here[0]) form.workers = [here[0].agentId];
+    const other = here.find((a) => a.agentId !== here[0]?.agentId) ?? here[0];
+    if (other) form.reviewers = [other.agentId];
+  };
+  if (meta) initForm(meta);
 
   const touch = (): void => {
     draw();
@@ -545,14 +555,8 @@ export function mount(ctx: Ctx, host: HTMLElement): { refresh(): Promise<void> }
 
   async function refresh(): Promise<void> {
     try {
-      meta = await api.call<Meta>('ui.create.meta');
-      if (!form) {
-        form = blank(meta.defaults);
-        const here = meta.agents.filter((a) => a.host === form!.host);
-        if (here[0]) form.workers = [here[0].agentId];
-        const other = here.find((a) => a.agentId !== here[0]?.agentId) ?? here[0];
-        if (other) form.reviewers = [other.agentId];
-      }
+      meta = await fetchCreateMeta<Meta>(api);
+      initForm(meta);
       note = '';
     } catch (err) {
       note = failure(err, t).message;
@@ -561,6 +565,6 @@ export function mount(ctx: Ctx, host: HTMLElement): { refresh(): Promise<void> }
   }
 
   draw();
-  void refresh();
+  if (!meta || Date.now() - memo.createMetaAt >= 1000) void refresh();
   return { refresh };
 }

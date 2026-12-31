@@ -2,7 +2,7 @@ import { failure, type Decision, type TaskRow } from './api.js';
 import { renderIterationDecision, renderRow, RowState, type RowHost } from './card.js';
 import { div, ic, Keyed, place, type Ctx } from './dom.js';
 import { extend } from './i18n.js';
-import { memo } from './memo.js';
+import { fetchDecisions, memo } from './memo.js';
 import { needsCount, needsPerson } from './model.js';
 
 extend({
@@ -19,6 +19,7 @@ const FALLBACK_BOARDS = 8;
 export function mount(ctx: Ctx, host: HTMLElement): { refresh(): Promise<void>; pushed(ids: readonly string[]): void } {
   const { ui, t, api } = ctx;
   let error = '';
+  if (!kept && memo.decisions) kept = memo.decisions;
   let items: Decision[] = kept ?? [];
   const head = div('itp-dec-head');
   const notice = div('itp-noticebar');
@@ -104,9 +105,10 @@ export function mount(ctx: Ctx, host: HTMLElement): { refresh(): Promise<void>; 
 
   async function refresh(): Promise<void> {
     try {
-      const res = await api.decisions();
+      const res = await fetchDecisions(api);
       items = res ? res.items : await fallback();
       kept = items;
+      memo.decisions = items;
       error = '';
     } catch (err) {
       error = failure(err, t).message;
@@ -115,6 +117,6 @@ export function mount(ctx: Ctx, host: HTMLElement): { refresh(): Promise<void>; 
   }
 
   draw();
-  void refresh();
+  if (!kept || Date.now() - memo.decisionsAt >= 1000) void refresh();
   return { refresh, pushed: () => void refresh() };
 }
