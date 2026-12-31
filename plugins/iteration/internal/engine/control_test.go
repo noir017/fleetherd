@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -458,4 +459,209 @@ func TestCollectStoppedByPauseVsExternalStop(t *testing.T) {
 		t.Fatalf("externally-stopped task waitReason=%q, want %q", tk2.WaitReason, WaitRunFailed)
 	}
 	close(r.gw.holdTurn)
+}
+
+func TestTakeoverOnlyPausesTargetSessionAndSurvivesPauseRestartTimersAndLateReplies(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	r.gw.holdTurn = make(chan struct{})
+	r.gw.agent = func(topic, cwd, prompt string) (string, error) {
+		if strings.Contains(prompt, "first") || strings.Contains(prompt, "Continue t1") {
+			return writes("first", "one.txt", "from t1\n")(topic, cwd, "first")
+		}
+		return writes("second", "two.txt", "from t2\n")(topic, cwd, prompt)
+	}
+	it := r.begin(func(c *store.Config) {
+		plainSettings(c)
+		c.Concurrency = 2
+	}, titled("first", "second")...)
+	// Wait until both t1 and t2 have topics and are working.
+	waitFor(t, func() bool {
+		r1, _ := r.st.TaskRuns(ctx, it.ID, "t1")
+		r2, _ := r.st.TaskRuns(ctx, it.ID, "t2")
+		return len(r1) == 1 && r1[0].TopicID != "" && r1[0].State == store.RunWorking &&
+			len(r2) == 1 && r2[0].TopicID != "" && r2[0].State == store.RunWorking
+	})
+
+	// Human takes over t1; t2 must continue and complete on its own.
+	taken, err := r.eng.Takeover(ctx, person, SessionInput{Iteration: it.ID, Task: "t1", Reason: "inspecting manually", RequestID: "tk-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if taken.TakenOver == nil || taken.TakenOver.By.Kind != string(ActorHuman) || !taken.TakenOver.TopicSynced {
+		t.Fatalf("unexpected takeover result: %+v", taken)
+	}
+	close(r.gw.holdTurn)
+	r.waitTask(it.ID, "t2", func(tk store.Task) bool { return tk.Phase == store.PhaseDone })
+
+	// Board and decisions reflect takeover on t1.
+	board, err := r.eng.Board(ctx, it)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var row1 *TaskRow
+	for i := range board.Tasks {
+		if board.Tasks[i].ID == "t1" {
+			row1 = &board.Tasks[i]
+		}
+	}
+	if row1 == nil || row1.WaitReason != WaitTakenOver || row1.TakenOver == nil || !slices.Contains(row1.Actions, "handback") || slices.Contains(row1.Actions, "takeover") {
+		t.Fatalf("unexpected t1 row during takeover: %+v", row1)
+	}
+
+	// Late reply during takeover must be ignored and must not lift takeover or collect output.
+	if err := r.eng.TurnEnded(ctx, "late-evt-1", sdk.TopicTurnRecord{
+		TopicID: taken.TopicID, TurnID: "late-turn", TurnSeq: 99, Status: sdk.TopicTurnStatusDone, StartedAt: r.eng.nowMs(), EndedAt: r.eng.nowMs(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Iteration graceful pause, pause-now, restart, periodic recheck, and resume must NOT lift takeover.
+	if _, err := r.eng.Pause(ctx, person, PauseInput{IterationInput: IterationInput{Iteration: it.ID, RequestID: "p-graceful"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.eng.Pause(ctx, person, PauseInput{IterationInput: IterationInput{Iteration: it.ID, RequestID: "p-now"}, Now: true}); err != nil {
+		t.Fatal(err)
+	}
+	r.restart()
+	r.eng.Recheck()
+	r.eng.Wake(it.ID)
+	if _, err := r.eng.Resume(ctx, person, IterationInput{Iteration: it.ID, RequestID: "r-after-takeover"}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(150 * time.Millisecond)
+
+	run1, err := r.st.Run(ctx, taken.RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run1.Result.Takeover == nil || run1.EndedAt != 0 {
+		t.Fatalf("takeover was unexpectedly lifted: %+v", run1)
+	}
+	// Gateway must never have received pause/resume for the taken-over topic.
+	for _, c := range r.gw.controlCalls() {
+		if c.TopicID == taken.TopicID && (c.Action == sdk.TopicControlActionPause || c.Action == sdk.TopicControlActionResume) {
+			t.Fatalf("unexpected gateway %s on taken-over topic: %+v", c.Action, c)
+		}
+	}
+
+	// Agent hands back human-taken-over session -> resumes in same session and completes.
+	hb, err := r.eng.Handback(ctx, agentActor, SessionInput{Iteration: it.ID, TopicID: taken.TopicID, Reason: "agent handback", RequestID: "hb-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hb.TakenOver != nil || hb.Outcome == "" {
+		t.Fatalf("unexpected handback result: %+v", hb)
+	}
+	r.waitState(it.ID, store.StateCompleted, 20*time.Second)
+
+	// Verify history records preserve both actors.
+	hist, err := r.st.History(ctx, it.ID, 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sawTaken, sawHanded := false, false
+	for _, h := range hist {
+		if h.Kind == "session_taken_over" && strings.HasPrefix(h.Actor, "human:") {
+			sawTaken = true
+		}
+		if h.Kind == "session_handed_back" && strings.HasPrefix(h.Actor, "agent:") {
+			sawHanded = true
+		}
+	}
+	if !sawTaken || !sawHanded {
+		t.Fatalf("missing history entries: sawTaken=%v sawHanded=%v", sawTaken, sawHanded)
+	}
+}
+
+func TestTakeoverHandbackCrossActorAndToolbarEvents(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	r.gw.holdTurn = make(chan struct{})
+	it := r.begin(func(c *store.Config) { plainSettings(c) }, titled("only")...)
+	waitFor(t, func() bool {
+		runs, _ := r.st.TaskRuns(ctx, it.ID, "t1")
+		return len(runs) == 1 && runs[0].TopicID != "" && runs[0].State == store.RunWorking
+	})
+	runs, _ := r.st.TaskRuns(ctx, it.ID, "t1")
+	topicID := runs[0].TopicID
+
+	// Agent takes over via tool/manage, then human hands back via gateway toolbar event (topic.control.changed).
+	tk, err := r.eng.Takeover(ctx, agentActor, SessionInput{Iteration: it.ID, Task: "t1", Reason: "agent debugging"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tk.TakenOver == nil || tk.TakenOver.By.Kind != string(ActorAgent) {
+		t.Fatalf("expected agent takeover, got %+v", tk)
+	}
+	// Simulate gateway human handback on topic toolbar.
+	if _, err := r.gw.ControlTopic(ctx, sdk.ControlTopicParams{OperationID: "toolbar-hb", TopicID: topicID, Action: sdk.TopicControlActionHandback}); err != nil {
+		t.Fatal(err)
+	}
+	close(r.gw.holdTurn)
+	if err := r.eng.ControlChanged(ctx, ControlEvent{
+		TopicID: topicID, Action: string(sdk.TopicControlActionHandback), Actor: sdk.TopicControlActorHuman, ControlStatus: sdk.TopicControlStatusActive,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	r.waitState(it.ID, store.StateCompleted, 20*time.Second)
+}
+
+func TestHandbackReconcilesProgressWithoutDuplicateExecutionAndRespectsPausedIteration(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	r.gw.holdTurn = make(chan struct{})
+	it := r.begin(func(c *store.Config) {
+		plainSettings(c)
+		c.Concurrency = 1
+	}, titled("first", "second")...)
+	waitFor(t, func() bool {
+		runs, _ := r.st.TaskRuns(ctx, it.ID, "t1")
+		return len(runs) == 1 && runs[0].TopicID != "" && runs[0].State == store.RunWorking
+	})
+	runs, _ := r.st.TaskRuns(ctx, it.ID, "t1")
+	run1 := runs[0]
+	sendsBefore := len(r.gw.sent())
+
+	// Take over t1 and pause the whole iteration.
+	if _, err := r.eng.Takeover(ctx, person, SessionInput{Iteration: it.ID, Task: "t1", Reason: "manual fix"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.eng.Pause(ctx, person, PauseInput{IterationInput: IterationInput{Iteration: it.ID}}); err != nil {
+		t.Fatal(err)
+	}
+	// Human commits directly inside t1's worktree while taken over (no done turn).
+	if _, err := writes("first", "manual.txt", "committed by human during takeover\n")(run1.TopicID, run1.Input.Cwd, "first"); err != nil {
+		t.Fatal(err)
+	}
+	close(r.gw.holdTurn)
+
+	// Hand back while iteration is paused: must collect the existing commit without re-executing, and must NOT start t2!
+	hb, err := r.eng.Handback(ctx, person, SessionInput{Iteration: it.ID, Task: "t1", Reason: "done manually"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hb.Outcome != "collected" {
+		t.Fatalf("expected outcome=collected, got %q", hb.Outcome)
+	}
+	r.waitTask(it.ID, "t1", func(tk store.Task) bool { return tk.Phase == store.PhaseDone })
+	time.Sleep(150 * time.Millisecond)
+
+	// Zero extra prompts sent to t1, and t2 has not been dispatched while iteration is paused.
+	if got := len(r.gw.sent()); got != sendsBefore {
+		t.Fatalf("expected no duplicate prompts (sends=%d, want %d)", got, sendsBefore)
+	}
+	t2Runs, _ := r.st.TaskRuns(ctx, it.ID, "t2")
+	if len(t2Runs) != 0 {
+		t.Fatalf("t2 started while iteration was paused: %+v", t2Runs)
+	}
+	if tree := gitOut(t, r.root, "ls-tree", "--name-only", "main"); !strings.Contains(tree, "manual.txt") {
+		t.Fatalf("manual commit lost on main: %s", tree)
+	}
+
+	// Resuming the iteration now dispatches and completes t2.
+	if _, err := r.eng.Resume(ctx, person, IterationInput{Iteration: it.ID}); err != nil {
+		t.Fatal(err)
+	}
+	r.waitState(it.ID, store.StateCompleted, 20*time.Second)
 }

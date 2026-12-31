@@ -119,6 +119,16 @@
         "params": "{iteration, requestId?}"
       },
       {
+        "id": "manage.takeover",
+        "title": "Take over one active session: pauses automated operations on that session while human chat stays open",
+        "params": "{iteration?, task?, topicId?, role?, reason?, requestId?}"
+      },
+      {
+        "id": "manage.handback",
+        "title": "Hand back a taken-over session after reconciling its progress and existing outputs",
+        "params": "{iteration?, task?, topicId?, role?, reason?, requestId?}"
+      },
+      {
         "id": "manage.create",
         "title": "Create and start an iteration, with the settings of the create page and its tasks",
         "params": "{title, root, workspace?: \"worktree\" | \"dir\", host?, targetBranch?, workers: [{agent, model?, effort?}] in order of preference, reviewers?: [{agent, model?, effort?}], manager?: {agent, model?, effort?, instructions, wakeEveryMinutes?} or null, schedules?: [{cron, text}], direction?, method?, concurrency?: 1-16, verification?: \"all\" | \"pick\" | \"none\", acceptance?: \"auto\" | \"pick\" | \"all\", planReview?: \"auto\" | \"first\" | \"each\", reworkLimit?: 0-100, collab?: \"off\" | \"observe\" | \"assist\" | \"manage\", tasks?: [{title, body?, criteria?, needs?: [task ids], ref?}] or tasksText?, createKey?}: root is an absolute path on host (local if left out); the same createKey again finishes the iteration it made."
@@ -175,6 +185,14 @@
       {
         "id": "tool.terminate",
         "title": "The terminate tool of a session the iteration opened"
+      },
+      {
+        "id": "tool.takeover",
+        "title": "The takeover tool of a session the iteration opened"
+      },
+      {
+        "id": "tool.handback",
+        "title": "The handback tool of a session the iteration opened"
       },
       {
         "id": "tool.create",
@@ -532,6 +550,78 @@
         }
       },
       {
+        "name": "takeover",
+        "description": "Take over one active session (by task, role, or topicId): stops automated operations on that session while keeping human chat open; independent of iteration pause.",
+        "action": "tool.takeover",
+        "scope": "bound",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "iteration": {
+              "type": "string",
+              "description": "Iteration id; defaults to this session's."
+            },
+            "task": {
+              "type": "string",
+              "description": "Task id whose active session to take over."
+            },
+            "topicId": {
+              "type": "string",
+              "description": "Gateway topic id of the session to take over."
+            },
+            "role": {
+              "type": "string",
+              "description": "Optional session role (work, review, manager, landing)."
+            },
+            "reason": {
+              "type": "string",
+              "description": "Optional reason recorded in history."
+            },
+            "requestId": {
+              "type": "string",
+              "description": "Repeating a call with the same requestId does it once."
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "handback",
+        "description": "Hand back a taken-over session (by task, role, or topicId) after reconciling current progress and outputs without duplicating work.",
+        "action": "tool.handback",
+        "scope": "bound",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "iteration": {
+              "type": "string",
+              "description": "Iteration id; defaults to this session's."
+            },
+            "task": {
+              "type": "string",
+              "description": "Task id whose session to hand back."
+            },
+            "topicId": {
+              "type": "string",
+              "description": "Gateway topic id of the session to hand back."
+            },
+            "role": {
+              "type": "string",
+              "description": "Optional session role (work, review, manager, landing)."
+            },
+            "reason": {
+              "type": "string",
+              "description": "Optional reason recorded in history."
+            },
+            "requestId": {
+              "type": "string",
+              "description": "Repeating a call with the same requestId does it once."
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      {
         "name": "create_iteration",
         "description": "Create and start an iteration with the settings of the create page. With issues nothing starts and they are answered; its grant is asked for in this call.",
         "action": "tool.create",
@@ -819,6 +909,16 @@
           {
             "id": "iteration.terminate",
             "title": "End an iteration for good: nothing more is started, taken in or landed",
+            "effect": true
+          },
+          {
+            "id": "session.takeover",
+            "title": "Take over one active session while leaving other sessions and iteration pause untouched",
+            "effect": true
+          },
+          {
+            "id": "session.handback",
+            "title": "Hand back a taken-over session after reconciling progress and outputs",
             "effect": true
           },
           {

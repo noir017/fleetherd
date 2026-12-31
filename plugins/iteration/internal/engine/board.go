@@ -106,6 +106,7 @@ type TaskRow struct {
 	WorkTopicID   string            `json:"workTopicId,omitempty"`
 	ReviewTopicID string            `json:"reviewTopicId,omitempty"`
 	RunState      string            `json:"runState,omitempty"`
+	TakenOver     *store.Takeover   `json:"takenOver,omitempty"`
 	Gaps          []string          `json:"gaps,omitempty"`
 	Review        *store.Verdict    `json:"review,omitempty"`
 	Accepted      bool              `json:"accepted,omitempty"`
@@ -138,6 +139,7 @@ type RunRow struct {
 	Reason    string `json:"reason,omitempty"`
 	Brief     string `json:"brief,omitempty"`
 	Error     string `json:"error,omitempty"`
+	TakenOver *store.Takeover `json:"takenOver,omitempty"`
 	StartedAt int64  `json:"startedAt"`
 	EndedAt   int64  `json:"endedAt,omitempty"`
 }
@@ -200,6 +202,7 @@ func (f *facts) row(t store.Task) TaskRow {
 		OutputRev: t.OutputRev, Source: t.Spec.Source}
 	active := false
 	var lastWork *store.Run
+	var activeRun *store.Run
 	for i := range f.runs {
 		r := f.runs[i]
 		if r.Task != t.ID {
@@ -207,6 +210,7 @@ func (f *facts) row(t store.Task) TaskRow {
 		}
 		if r.EndedAt == 0 {
 			active, row.RunState = true, r.State
+			activeRun = &f.runs[i]
 		}
 		switch r.Role {
 		case store.RoleWork:
@@ -236,7 +240,18 @@ func (f *facts) row(t store.Task) TaskRow {
 	if lastWork != nil {
 		row.StaleInputs = f.stale(lastWork.Input.Inputs)
 	}
+	if activeRun != nil && activeRun.Result.Takeover != nil {
+		row.WaitReason = WaitTakenOver
+		row.TakenOver = activeRun.Result.Takeover
+	}
 	row.Actions = actions(f.it.Config, t, o, ok, active)
+	if activeRun != nil && activeRun.TopicID != "" && f.it.State != store.StateTerminated {
+		if activeRun.Result.Takeover != nil {
+			row.Actions = append(row.Actions, "handback")
+		} else {
+			row.Actions = append(row.Actions, "takeover")
+		}
+	}
 	switch {
 	case f.it.State == store.StateTerminated:
 		row.Actions = keep(row.Actions, "diff")
@@ -355,7 +370,7 @@ func (e *Engine) summary(ctx context.Context, it store.Iteration, f *facts) (Ite
 		switch {
 		case t.Phase == store.PhaseDone || t.Phase == store.PhaseSkipped || t.Phase == store.PhaseCancelled:
 			s.Counts.Done++
-		case t.WaitReason != "" || !t.Approved:
+		case t.WaitReason != "" || !t.Approved || (busy && r.Result.Takeover != nil):
 			s.Counts.Waiting++
 		case busy || t.Phase != store.PhaseWork:
 			s.Counts.Working++
@@ -422,6 +437,13 @@ func (f *facts) decisions() []Decision {
 	var out []Decision
 	for _, t := range f.tasks {
 		kind := t.WaitReason
+		since := t.UpdatedAt
+		if r := f.takenOverRun(t.ID); r != nil {
+			kind = WaitTakenOver
+			if r.Result.Takeover.At > 0 {
+				since = r.Result.Takeover.At
+			}
+		}
 		if kind == "" && !t.Approved && t.Phase == store.PhaseWork {
 			kind = "approve"
 		}
@@ -429,7 +451,7 @@ func (f *facts) decisions() []Decision {
 			continue
 		}
 		row := f.row(t)
-		out = append(out, Decision{ID: f.it.ID + "/" + t.ID, Iteration: f.it.ID, IterationTitle: f.it.Config.Title, Kind: kind, Since: t.UpdatedAt,
+		out = append(out, Decision{ID: f.it.ID + "/" + t.ID, Iteration: f.it.ID, IterationTitle: f.it.Config.Title, Kind: kind, Since: since,
 			Detail: t.WaitDetail, Row: &row, Actions: row.Actions})
 	}
 	if l := f.landing(); l != nil {
@@ -439,6 +461,16 @@ func (f *facts) decisions() []Decision {
 		}
 	}
 	return out
+}
+
+func (f *facts) takenOverRun(taskID string) *store.Run {
+	for i := range f.runs {
+		r := &f.runs[i]
+		if r.EndedAt == 0 && r.Task == taskID && r.Result.Takeover != nil {
+			return r
+		}
+	}
+	return nil
 }
 
 // Decisions lists what waits for someone in one iteration, or in every one the caller may see.
@@ -520,7 +552,7 @@ func (e *Engine) TaskDetail(ctx context.Context, it store.Iteration, id string, 
 			continue
 		}
 		row := RunRow{ID: r.ID, Role: r.Role, Agent: r.Agent, TopicID: r.TopicID, State: r.State, Cwd: r.Input.Cwd, Branch: r.Input.Branch,
-			BaseOID: r.Input.BaseOID, OutputRev: r.Input.OutputRev, Brief: r.Input.Brief, Error: r.Result.Error, StartedAt: r.StartedAt, EndedAt: r.EndedAt}
+			BaseOID: r.Input.BaseOID, OutputRev: r.Input.OutputRev, Brief: r.Input.Brief, Error: r.Result.Error, TakenOver: r.Result.Takeover, StartedAt: r.StartedAt, EndedAt: r.EndedAt}
 		if ret := r.Input.Return; ret != nil {
 			row.OutputRev, row.Reason = ret.Rev, ret.Text
 		}

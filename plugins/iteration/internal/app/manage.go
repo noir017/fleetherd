@@ -106,6 +106,8 @@ var operations = map[string]manageFunc{
 	"pause":        typed((*engine.Engine).Pause),
 	"resume":       typed((*engine.Engine).Resume),
 	"terminate":    typed((*engine.Engine).Terminate),
+	"takeover":     typed((*engine.Engine).Takeover),
+	"handback":     typed((*engine.Engine).Handback),
 	"create":       (*App).create,
 	"settings":     (*App).settings,
 	"settings.get": typed((*engine.Engine).Settings),
@@ -154,6 +156,8 @@ var sessionOps = map[string]string{
 	"manage.pause":         "pause",
 	"manage.resume":        "resume",
 	"manage.terminate":     "terminate",
+	"manage.takeover":      "takeover",
+	"manage.handback":      "handback",
 	"manage.create":        "create",
 	"manage.settings":      "settings",
 	"tool.view":            "view",
@@ -168,6 +172,8 @@ var sessionOps = map[string]string{
 	"tool.pause":           "pause",
 	"tool.resume":          "resume",
 	"tool.terminate":       "terminate",
+	"tool.takeover":        "takeover",
+	"tool.handback":        "handback",
 	"tool.create":          "create",
 	"tool.settings":        "settings",
 }
@@ -198,6 +204,8 @@ var serviceOps = map[string]string{
 	"iteration.pause":     "pause",
 	"iteration.resume":    "resume",
 	"iteration.terminate": "terminate",
+	"session.takeover":    "takeover",
+	"session.handback":    "handback",
 	"task.accept":         "accept",
 	"task.reject":         "reject",
 	"tasks.approve":       "approve",
@@ -208,7 +216,7 @@ var serviceOps = map[string]string{
 
 // requestKeyed are the operations a repeated requestId does once; a service call's operation id is that key.
 var requestKeyed = map[string]bool{"tasks.add": true, "retry": true, "pause": true, "resume": true, "terminate": true,
-	"accept": true, "reject": true, "approve": true, "verification": true}
+	"takeover": true, "handback": true, "accept": true, "reject": true, "approve": true, "verification": true}
 
 func (a *App) serviceInvoke(ctx context.Context, raw json.RawMessage) (any, error) {
 	req, err := sdk.ParseServiceInvokeRequest(raw)
@@ -366,6 +374,8 @@ var pageOps = map[string]string{
 	"ui.iteration.task.reject":       "reject",
 	"ui.iteration.task.retry":        "retry",
 	"ui.iteration.task.inspect":      "inspect",
+	"ui.iteration.task.takeover":     "takeover",
+	"ui.iteration.task.handback":     "handback",
 	"ui.iteration.task.verification": "verification",
 	"ui.iteration.tasks.approve":     "approve",
 	"ui.iteration.landing.retry":     "landing.retry",

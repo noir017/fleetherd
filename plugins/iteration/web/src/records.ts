@@ -48,6 +48,8 @@ extend({
     'h.paused': '暂停',
     'h.resumed': '继续',
     'h.terminated': '终止',
+    'h.session_taken_over': '接管会话',
+    'h.session_handed_back': '交还会话',
     'h.failed': '失败',
   },
   en: {
@@ -93,6 +95,8 @@ extend({
     'h.paused': 'Paused',
     'h.resumed': 'Resumed',
     'h.terminated': 'Ended',
+    'h.session_taken_over': 'Session taken over',
+    'h.session_handed_back': 'Session handed back',
     'h.failed': 'Failed',
   },
 });
