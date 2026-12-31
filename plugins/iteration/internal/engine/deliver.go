@@ -201,10 +201,10 @@ func (e *Engine) keepOnFallback(ctx context.Context, h *gitops.Handle, it store.
 			if err := e.fallbackCheckout(ctx, h, it, branch, rel, tip); err != nil {
 				return err
 			}
-			if err := h.FastForwardCheckout(ctx, rel, candidate); err != nil {
+			tip, err = h.MergeInto(ctx, rel, candidate, msg, true)
+			if err != nil {
 				return err
 			}
-			tip = candidate
 		} else if err := e.fallbackCheckout(ctx, h, it, branch, rel, tip); err != nil {
 			return err
 		}
