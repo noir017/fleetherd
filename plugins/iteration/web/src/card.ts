@@ -70,15 +70,13 @@ const TASK_METHOD: Record<string, string> = {
   retry: 'ui.iteration.task.retry',
   skip: 'ui.iteration.task.skip',
   inspect: 'ui.iteration.task.inspect',
-  takeover: 'ui.iteration.task.takeover',
-  handback: 'ui.iteration.task.handback',
   approve: 'ui.iteration.tasks.approve',
   verification: 'ui.iteration.task.verification',
   move: 'ui.iteration.task.move',
   cancel: 'ui.iteration.task.cancel',
   diff: 'ui.iteration.outcomes.diff',
 };
-const BUTTONS = ['accept', 'verify', 'reject', 'approve', 'retry', 'inspect', 'accept_anyway', 'handback', 'skip'];
+const BUTTONS = ['accept', 'verify', 'reject', 'approve', 'retry', 'inspect', 'accept_anyway', 'skip'];
 const PRIMARY = new Set(['accept', 'approve']);
 
 export function methodOf(action: string): string | undefined {
@@ -222,8 +220,8 @@ function menuEntries(host: RowHost, iteration: string, row: TaskRow, actions: re
     if (out.length) out.push({ kind: 'separator' });
     for (const v of ['require', 'waive', 'default'] as const) out.push({ id: `verification:${v}`, label: t(`act.${v}`), checked: (row.verify ?? 'default') === v || (v === 'default' && !row.verify) });
   }
-  for (const a of ['takeover', 'handback', 'skip'] as const) {
-    if (actions.includes(a) && !(needsPerson(row) && BUTTONS.includes(a))) out.push({ id: a, label: t(`act.${a}`), danger: a === 'skip' });
+  if (actions.includes('skip') && !(needsPerson(row) && BUTTONS.includes('skip'))) {
+    out.push({ id: 'skip', label: t('act.skip'), danger: true });
   }
   if (actions.includes('cancel')) {
     if (out.length) out.push({ kind: 'separator' });

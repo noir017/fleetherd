@@ -56,8 +56,6 @@ const (
 	OpResume       Op = "resume"
 	OpComplete     Op = "complete"
 	OpTerminate    Op = "terminate"
-	OpTakeover     Op = "takeover"
-	OpHandback     Op = "handback"
 	OpCreate       Op = "create"
 	OpSettings     Op = "settings"
 )

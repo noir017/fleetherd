@@ -736,7 +736,7 @@ func TestManagerCoalescesSimultaneousReasonsAndIncludesStuckContext(t *testing.T
 	}
 }
 
-func TestManagerRetroOffNormalTasksAndTakeoverPreserved(t *testing.T) {
+func TestManagerRetroOffNormalTasks(t *testing.T) {
 	r := newRig(t)
 	clk := newFakeClock(time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC))
 	r.now = clk.Now
@@ -764,51 +764,4 @@ func TestManagerRetroOffNormalTasksAndTakeoverPreserved(t *testing.T) {
 	if got := w.list(); strings.Join(got, ",") != "start,done" {
 		t.Fatalf("expected only start,done with retro disabled on normal tasks, got %v", got)
 	}
-
-	// Verify session Takeover on a manager run is not lifted by advancing clock / triggers.
-	holdMgr := make(chan struct{})
-	entered := make(chan string, 1)
-	r.gw.agent = func(topic, cwd, prompt string) (string, error) {
-		if strings.Contains(r.gw.topic(topic).key, ":manager:") {
-			select {
-			case entered <- topic:
-			default:
-			}
-			<-holdMgr
-			return "ok", nil
-		}
-		return committer(topic, cwd, prompt)
-	}
-	p2 := r.plan("takeover-mgr", "task one")
-	p2.Config.Manager = &store.Manager{
-		Candidate:        store.Candidate{Agent: "boss", Host: "local"},
-		Instructions:     "Watch.",
-		WakeEveryMinutes: 5,
-		ReviewEveryTasks: 1,
-	}
-	it2, err := r.eng.Begin(ctx, p2, Approval{ViewToken: "approval-token-0123456789"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	mgrTopic := <-entered
-	if _, err := r.eng.Takeover(ctx, person, SessionInput{Iteration: it2.ID, TopicID: mgrTopic, Reason: "inspecting"}); err != nil {
-		t.Fatal(err)
-	}
-	r.waitTask(it2.ID, "t1", func(t store.Task) bool { return t.Phase == store.PhaseDone })
-	clk.Advance(30 * time.Minute)
-	r.eng.Wake(it2.ID)
-	time.Sleep(150 * time.Millisecond)
-	var runs []store.Run
-	_ = r.st.Tx(ctx, func(tx *store.Tx) error {
-		runs, err = tx.RoleRuns(ctx, it2.ID, store.RoleManager)
-		return err
-	})
-	if len(runs) != 1 || runs[0].Result.Takeover == nil {
-		t.Fatalf("expected single taken-over manager run preserved, got %+v", runs)
-	}
-	close(holdMgr)
-	if _, err := r.eng.Handback(ctx, person, SessionInput{Iteration: it2.ID, TopicID: mgrTopic}); err != nil {
-		t.Fatal(err)
-	}
-	r.waitState(it2.ID, store.StateCompleted, 20*time.Second)
 }
