@@ -122,13 +122,13 @@
 | B07 | 没做 | R25 | §4 开放分页历史查询和按消息位置读取增量 | 造长对话验证翻页不漏不重、内容限量、无历史库时报错，沿用现有访问规则 | `src/daemon/plugins/`, `src/history/` |
 | B08 | 没做 | R25 | §3 开放定时任务状态、近期结果与变化事件 | 模拟失败、恢复和任务删除，快照与事件一致，结果截断有标记，接口无修改权限 | `src/daemon/plugins/`, `src/daemon/schedule-service.ts` |
 | B09 | 没做 | R25, B01 | §3 通过公开服务读取模拟迭代进度、等待原因和事件 | 模拟待决、阻塞和结束，缺服务时降级，拒绝观察级写入 | `plugins/super-agent/`, `test/gateway-plugins/` |
-| B10 | 没做 | B02, A13 | §4 接入带来源的跨会话投递，支持聊天确认并沿用排队机制 | 验证忙时排队、重复请求、防循环及确认取消，拒绝私有、外部协调和迭代受限目标，排队不算完成 | `src/daemon/plugins/`, `src/daemon/cross-session.ts`, `docs/security-invariants.md` |
+| B10 | 没做 | B02, A13 | §4 支持 Super Agent 自主跨会话投递，保留来源和排队机制 | 普通 Agent 仍需确认时验证自主投递，覆盖排队、重复、防循环、受限目标和回执 | `src/daemon/plugins/`, `src/daemon/cross-session.ts`, `docs/security-invariants.md` |
 | B11 | 没做 | B01 | §5 用 modernc.org/sqlite 建立插件独立数据库、迁移与事务测试 | 禁用 CGO 在两种架构编译，验证空库、重复迁移、事务中断和重开，数据库未触碰会话库 | `plugins/super-agent/` |
 | B12 | 没做 | B11 | §5 持久化原始消息引用、跟进状态、事件游标和投递回执 | 同事件重放两次，模拟写入前后断电，游标不超前且未知回执不能触发重发 | `plugins/super-agent/` |
 | B13 | 没做 | B11 | §5 实现 Markdown 核心笔记、分项读写、搜索和归档 | 测试并发旧版本冲突、写入中断、路径逃逸、归档重开，记忆不能改行为指令 | `plugins/super-agent/` |
 | B14 | 完成 | B02, R21 | §3 将会话工具扩展至托管话题，按绑定撤销 | 用假工具测试重名、跨会话、插件退出后调用及外部 MCP 同等调用，不向其他会话额外挂载 | `src/daemon/plugins/`, `src/ipc/`, `src/daemon/agent-acp.ts` |
 | B15 | 没做 | B05, B13, B14 | §5 把 Markdown 操作接成主与工作会话可发现的记忆工具 | 本地和模拟远端会话均能读写同一笔记，换绑后过期调用失效，普通话题无权调用 | `plugins/super-agent/`, `src/daemon/plugins/` |
-| B16 | 完成（网关部分） | B05, B12, B04 | §4 按用户要求启动临时工作会话，显示为子话题并回传结果 | 验证角色选择、聊天确认启动、实时工具流和结果链接，取消确认不启动，结束释放资源 | `src/daemon/plugins/`, `src/daemon/delegation.ts`, `plugins/super-agent/` |
+| B16 | 完成（网关部分） | B05, B12, B04 | §4 按用户要求启动临时工作会话，显示为子话题并回传结果 | 验证自主启动、角色选择、实时工具流和结果链接，暂停后不再启动，结束释放资源 | `src/daemon/plugins/`, `src/daemon/delegation.ts`, `plugins/super-agent/` |
 | B17 | 完成 | B16 | §4 实现单会话暂停、恢复、显式接管、交还和终止的状态转换 | 用状态表覆盖插话不接管、重启保留、人工可写、自动调度被拒、终止后迟到事件无效 | `src/core/`, `src/daemon/plugins/` |
 | B18 | 完成 | B17 | §4 在入队和实际执行两处落实控制权检查，增加全部暂停 | 先排队再接管或全停，验证无自动唤醒，恢复仍保留单独暂停，停止不留后台任务 | `src/daemon/plugins/`, `src/daemon/conversation-turns.ts` |
 | B19 | 完成 | B18, B04 | §4 把人工控制接到普通话题工具栏，插件离线仍能停止和接管 | 桌面和窄屏实测插话、暂停、接管、交还及全部暂停，刷新后按钮和实际权属一致 | `src/platform/webui/`, `src/platform/workbench.ts` |
@@ -152,11 +152,11 @@
 | C02 | 没做 | C01 | §6 接入 WebUI 限频活动信号，保护登录和来源校验 | 模拟点击、键盘、触摸、滚动及空闲前台，检查无输入内容上报，心跳不续期，跨源请求被拒 | `src/platform/webui/`, `src/platform/workbench.ts` |
 | C03 | 没做 | C01 | §6 从网关真人入口接入 IM 活动，排除程序来源 | 同一身份从 IM 发话会刷新时间，机器人回声、定时、插件、外部工具和子任务不刷新 | `src/daemon/plugins/`, `src/daemon/daemon.ts` |
 | C04 | 没做 | C02, C03 | §6 实现可调离线阈值和在线、值班切换事件 | 用假时钟覆盖 30 分钟、1 小时、已离线、改阈值和跨设备回归，每次只产生一次切换 | `src/daemon/plugins/`, `src/core/` |
-| C05 | 没做 | B35 | §6 网关保存一次性后台启动授权，限定插件、工作类型和工作 Agent | 无授权、换绑定、冒充用途及开发任务回到原确认路径，撤销后排队工作不启动，保留反例 | `src/daemon/plugins/`, `src/daemon/delegation.ts`, `AGENTS.md`, `docs/security-invariants.md` |
-| C06 | 没做 | C05 | §6 通过 Agent 和 WebUI 预览、授予和撤销后台启动权限 | 在聊天中核对工作 Agent 和工具范围，测试四种用途、拒绝和撤销，核对页面状态 | `src/daemon/plugins/`, `src/platform/webui/`, `src/platform/workbench.ts` |
+| C05 | 没做 | B35 | §6 启用 Super Agent 即可自主派工，无需另授后台启动权限 | 普通 Agent 仍需确认时，验证巡检、开发派工和更换工作 Agent 均无需额外授权，停用后不再派工 | `src/daemon/plugins/`, `src/daemon/delegation.ts`, `AGENTS.md`, `docs/security-invariants.md` |
+| C06 | 没做 | C05 | §6 通过 Agent 和 WebUI 查看和控制自动调度 | 验证暂停、恢复、接管和交还，核对页面与 Agent 所见状态一致，无单独授权步骤 | `src/daemon/plugins/`, `src/platform/webui/`, `src/platform/workbench.ts` |
 | C07 | 完成 | B35 | §3 提供插件定时触发接口，保留来源、恢复与取消语义 | 假时钟验证重启跨触发点不重复，卸载后不执行，不能借插件注册网关任意命令 | `src/daemon/plugins/`, `src/daemon/schedule-service.ts` |
 | C08 | 没做 | B35 | §7 实现自动工作并发、同问题重试和每话题催办冷却 | 用 3 并发、3 次额外重试和 30 分钟冷却测试临界点、重启和配置更新，人工聊天不占额 | `plugins/super-agent/` |
-| C09 | 没做 | C06, C07, C08 | §6 接通事件与定时巡检，合并重复异常并落实自动启动授权 | 重放同一失败和补偿轮询，只有一次分析，空变化零模型调用，暂停和撤权后不唤醒 | `plugins/super-agent/` |
+| C09 | 没做 | C06, C07, C08 | §6 接通事件与定时巡检，合并重复异常 | 重放同一失败和补偿轮询，只有一次分析，空变化零模型调用，暂停和停用后不唤醒 | `plugins/super-agent/` |
 | C10 | 没做 | C04, C09 | §6 接通值班跟进、非关键问题转交和聊天确认 | 模拟依赖停滞、人工接管和待决请求，验证 Agent 可按用户答复执行，不能冒充用户 | `plugins/super-agent/`, `src/daemon/plugins/` |
 | C11 | 没做 | C09 | §6 按普通、重要、紧急分级记录和通知，合并同一问题 | 重复异常仅一条未读，普通只记账，紧急走现有推送，无订阅仍有页面提示 | `plugins/super-agent/`, `src/platform/webui/` |
 | C12 | 没做 | C10, C11 | §6 按计划生成简报，在本人回归时交付值班报告 | 连续切换设备只交接一次，区分已处理与待决定事项并链接原话题，定时简报遵守授权 | `plugins/super-agent/` |
