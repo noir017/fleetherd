@@ -101,9 +101,26 @@ Use `modernc.org/sqlite`. Verify Linux amd64 and arm64 builds with `CGO_ENABLED=
 
 ## 6. Duty and delegated permissions
 
+### Default event subscriptions
+
+Agents can inspect and change the monitoring scope and subscribe or unsubscribe by event type through tools. The Web UI shows the same settings. The table shows which events enter the duty queue by default. The next section explains when the duty agent wakes.
+
+| Event | Ordinary monitoring | Close follow-up |
+| --- | --- | --- |
+| User sends a message | No | Yes |
+| Agent finishes a turn normally | No | Yes |
+| Agent execution fails | Yes | Yes |
+| Tool permission request | Follow delegation settings | Follow delegation settings |
+| Tool invocation | No | No |
+| Scheduled task fails | Yes | Yes |
+| Iteration stalls or fails | Yes | Yes |
+| Iteration task finishes normally | No | Yes |
+
+The Go plugin matches subscriptions by source, monitoring scope and event type without interpreting message text. Periodic checks also catch stalls without explicit errors. For example, if a tracked topic shows no progress by its next check after a normal turn, the duty agent can read the conversation and decide whether to follow up.
+
 ### One queue for duty work
 
-The Go plugin queues new events and deduplicates them by event ID. Periodic checks add missed items to the same queue. The duty agent judges urgency and decides whether and how to intervene. No priority classification or separate model call precedes wake-up.
+The Go plugin queues matching events and deduplicates them by event ID. Periodic checks add missed items to the same queue. The duty agent judges urgency and decides whether and how to intervene. No priority classification or separate model call precedes wake-up.
 
 - Wake an idle duty agent immediately when work arrives.
 - While a batch runs, queue arrivals without interrupting the batch or starting a second duty session in parallel.
@@ -150,7 +167,7 @@ Limit only Super Agent automation concurrency, retries and follow-up frequency. 
 
 ## 7. Configuration and open details
 
-Generate Web UI settings from the manifest. Group main, duty and worker selection, monitoring and alerts, presence and duty, permission delegation, concurrency and retries, archiving, instructions, memory and logs. Validate settings before hot reload. Agent and UI actions follow the same validation and authorization rules. Even before activation or after shutdown, an agent in an ordinary topic can use gateway administration to enable or restore the plugin.
+Generate Web UI settings from the manifest. Group main, duty and worker selection, event subscriptions, monitoring and alerts, presence and duty, permission delegation, concurrency and retries, archiving, instructions, memory and logs. Validate settings before hot reload. Agent and UI actions follow the same validation and authorization rules. Even before activation or after shutdown, an agent in an ordinary topic can use gateway administration to enable or restore the plugin.
 
 | Setting | Suggested initial value | Meaning |
 | --- | --- | --- |
