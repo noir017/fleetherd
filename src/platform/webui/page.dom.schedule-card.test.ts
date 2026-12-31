@@ -94,7 +94,7 @@ describe('webui page: a scheduled task\'s card', () => {
   it('draws the card again from the transcript cache after a reload', async () => {
     const first = await open({ url: at });
     await first.emit(sync(T, [card('m1', prompt(LONG))], [T]));
-    await saved();
+    await saved(first, T);
     first.window.close();
 
     const again = await open({ url: at, idb: first.idb });

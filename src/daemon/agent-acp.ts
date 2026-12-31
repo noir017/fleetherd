@@ -1734,7 +1734,8 @@ class AcpSession implements AgentSession {
       this.turnTimeoutMs,
       state,
       () => this.awaitingUser > 0,
-      () => this.tasks.agents() > 0
+      () => this.tasks.agents() > 0,
+      (fn, ms) => this.clock.schedule(fn, ms)
     );
     const stopWatch = this.watchStop(state, handlers, watchdog.trigger);
 
