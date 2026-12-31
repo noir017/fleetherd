@@ -88,6 +88,7 @@ type createInput struct {
 	PlanReview   string             `json:"planReview,omitempty"`
 	Collab       string             `json:"collab,omitempty"`
 	Commands     *store.Commands    `json:"commands,omitempty"`
+	Limits       *store.Limits      `json:"limits,omitempty"`
 	Tasks        []engine.TaskInput `json:"tasks,omitempty"`
 	TasksText    string             `json:"tasksText,omitempty"`
 }
@@ -274,6 +275,9 @@ func (a *App) config(ctx context.Context, in createInput) (store.Config, []*stor
 	issues := formIssues(&c)
 	issues = append(issues, scheduleIssues(&c, in.Schedules)...)
 	normalizeCommands(&c, in.Commands)
+	lim, limIssues := engine.NormalizeLimits(in.Limits)
+	c.Limits = lim
+	issues = append(issues, limIssues...)
 	if len(in.Workers) == 0 {
 		return c, append(issues, engine.Say("need_workers"))
 	}

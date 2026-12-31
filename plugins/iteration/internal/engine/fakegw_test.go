@@ -41,6 +41,8 @@ type fakeGateway struct {
 	execHook   func(p sdk.WorkspaceExecParams) (sdk.WorkspaceExecReceipt, error, bool)
 	receiptHit chan string
 	sink    func(eventID string, turn sdk.TopicTurnRecord)
+	now     func() time.Time
+	usage   func(topic, agent string, seq int) *sdk.TopicTurnUsage
 	writes  []string
 	// gitCrash, when it says so for a command, has that command run and then the connection reported lost.
 	gitCrash func(args []string) bool
@@ -513,8 +515,12 @@ func (g *fakeGateway) SendTopicMessage(_ context.Context, p sdk.SendTopicMessage
 	g.live++
 	g.maxLive = max(g.maxLive, g.live)
 	seq := len(tp.turns) + 1
+	nowFn := g.now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
 	turn := &sdk.TopicTurnRecord{TurnID: fmt.Sprintf("turn-%s-%d", tp.id, seq), TopicID: tp.id, AgentID: tp.agent, Source: source,
-		Status: sdk.TopicTurnStatusRunning, StartedAt: time.Now().UnixMilli(), TurnSeq: seq}
+		Status: sdk.TopicTurnStatusRunning, StartedAt: nowFn().UnixMilli(), TurnSeq: seq}
 	tp.turns = append(tp.turns, turn)
 	tp.busy = true
 	stopCh := make(chan struct{})
@@ -550,9 +556,9 @@ func (g *fakeGateway) SendTopicMessage(_ context.Context, p sdk.SendTopicMessage
 			tp.stopCh = nil
 		}
 		if stopped {
-			turn.Status, turn.EndedAt, turn.Error = sdk.TopicTurnStatusStopped, time.Now().UnixMilli(), "paused by plugin"
+			turn.Status, turn.EndedAt, turn.Error = sdk.TopicTurnStatusStopped, nowFn().UnixMilli(), "paused by plugin"
 		} else {
-			turn.Status, turn.EndedAt = sdk.TopicTurnStatusDone, time.Now().UnixMilli()
+			turn.Status, turn.EndedAt = sdk.TopicTurnStatusDone, nowFn().UnixMilli()
 			if err != nil {
 				turn.Status, turn.Error = sdk.TopicTurnStatusFailed, err.Error()
 				var te *turnErr
@@ -560,6 +566,9 @@ func (g *fakeGateway) SendTopicMessage(_ context.Context, p sdk.SendTopicMessage
 					turn.FailureReason = te.reason
 				}
 			}
+		}
+		if g.usage != nil {
+			turn.Usage = g.usage(tp.id, tp.agent, turn.TurnSeq)
 		}
 		zero := 0
 		turn.BackgroundTasks = &zero

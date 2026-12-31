@@ -22,6 +22,40 @@ export interface Candidate {
   readonly effort?: string;
 }
 
+export interface TimeWindow {
+  readonly start: string;
+  readonly end: string;
+}
+
+export interface LimitsConfig {
+  readonly timezone?: string;
+  readonly window?: TimeWindow;
+  readonly deadline?: number;
+  readonly maxTasks?: number;
+  readonly dailyTokenLimit?: number;
+  readonly quotaReservePct?: number;
+}
+
+export interface AgentQuotaInfo {
+  readonly agent: string;
+  readonly status: 'ok' | 'below_reserve' | 'unknown';
+  readonly remainingPct?: number;
+  readonly resetsAt?: number;
+}
+
+export interface LimitsStatus {
+  readonly active: boolean;
+  readonly blockedBy?: 'window' | 'daily_tokens' | 'deadline' | 'max_tasks' | 'quota_reserve';
+  readonly resumeAt?: number;
+  readonly timezone?: string;
+  readonly todayTokens: number;
+  readonly todayTurns: number;
+  readonly unknownTurns?: number;
+  readonly tasksDone: number;
+  readonly quotaStatus?: 'ok' | 'below_reserve' | 'unknown';
+  readonly quotaAgents?: readonly AgentQuotaInfo[];
+}
+
 export interface Summary {
   readonly id: string;
   readonly title: string;
@@ -58,6 +92,7 @@ export interface Summary {
     readonly waitUntil?: number;
   };
   readonly mainTopicId?: string;
+  readonly limits?: LimitsStatus;
   readonly waitUntil?: number;
   readonly actions?: readonly string[];
 }

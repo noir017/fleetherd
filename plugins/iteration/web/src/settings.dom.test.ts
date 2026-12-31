@@ -514,3 +514,40 @@ test('terminated iteration is read-only with notice; completed iteration remains
   assert.equal(rowEl(term.host, 'title').tagName, 'DIV');
   assert.match(term.host.textContent ?? '', /terminated; settings are read-only/i);
 });
+
+test('running limits group renders status, usage, unknown quota, and saves edits', async () => {
+  const { host, calls, overlays } = setup({
+    configPatch: {
+      limits: {
+        window: { start: '23:00', end: '07:00' },
+        dailyTokenLimit: 100000,
+        quotaReservePct: 20,
+        timezone: 'Asia/Shanghai',
+      },
+    },
+  });
+  await flush();
+
+  assert.equal(rowEl(host, 'limitsWindow').querySelector('.fh-mgroup-val')?.textContent, '23:00–07:00 (overnight)');
+  assert.match(rowEl(host, 'limitsDailyTokens').querySelector('.fh-mgroup-val')?.textContent ?? '', /100,000 tokens/);
+  assert.equal(rowEl(host, 'limitsQuotaReserve').querySelector('.fh-mgroup-val')?.textContent, 'Hold below 20%');
+  assert.equal(rowEl(host, 'limitsTimezone').querySelector('.fh-mgroup-val')?.textContent, 'Asia/Shanghai');
+
+  // Open window sheet and update start/end
+  rowEl(host, 'limitsWindow').click();
+  assert.equal(overlays.length, 1);
+  const startIn = overlays[0]!.el.querySelector<HTMLInputElement>('input[name="limitWindowStart"]')!;
+  const endIn = overlays[0]!.el.querySelector<HTMLInputElement>('input[name="limitWindowEnd"]')!;
+  setInput(startIn, '09:00');
+  setInput(endIn, '18:00');
+  overlays[0]!.el.querySelector<HTMLButtonElement>('[data-itp-act="save"]')!.click();
+  await flush();
+
+  assert.equal(overlays.length, 0);
+  const saveCall = calls.find((c) => c.method === 'ui.iteration.settings');
+  assert.ok(saveCall);
+  const savedLimits = saveCall!.params.limits as Record<string, unknown>;
+  assert.deepEqual(savedLimits.window, { start: '09:00', end: '18:00' });
+  assert.equal(savedLimits.dailyTokenLimit, 100000);
+  assert.equal(rowEl(host, 'limitsWindow').querySelector('.fh-mgroup-val')?.textContent, '09:00–18:00');
+});

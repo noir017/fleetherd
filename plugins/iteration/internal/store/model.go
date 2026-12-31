@@ -85,6 +85,32 @@ type Commands struct {
 	Post    []string `json:"post,omitempty"`
 }
 
+// TimeWindow is a daily allowed operating window in local time ("HH:MM").
+// Cross-midnight windows (Start > End, e.g. 23:00–07:00) are supported.
+type TimeWindow struct {
+	Start string `json:"start"`
+	End   string `json:"end"`
+}
+
+// Limits constrains when and how much an iteration may dispatch new work.
+// All fields are optional; zero/nil means unlimited.
+type Limits struct {
+	Timezone        string      `json:"timezone,omitempty"`
+	Window          *TimeWindow `json:"window,omitempty"`
+	Deadline        int64       `json:"deadline,omitempty"`
+	MaxTasks        int         `json:"maxTasks,omitempty"`
+	DailyTokenLimit int64       `json:"dailyTokenLimit,omitempty"`
+	QuotaReservePct int         `json:"quotaReservePct,omitempty"`
+}
+
+// Active reports whether any running limit is enabled.
+func (l *Limits) Active() bool {
+	if l == nil {
+		return false
+	}
+	return l.Window != nil || l.Deadline > 0 || l.MaxTasks > 0 || l.DailyTokenLimit > 0 || l.QuotaReservePct > 0
+}
+
 // Config is what a person chose for an iteration. Credentials and workspace handles never go in it.
 type Config struct {
 	Title        string      `json:"title"`
@@ -108,6 +134,7 @@ type Config struct {
 	Collab       string      `json:"collab"`
 	Stop         string      `json:"stop"`
 	Commands     Commands    `json:"commands,omitempty"`
+	Limits       *Limits     `json:"limits,omitempty"`
 	CreatedBy    string      `json:"createdBy,omitempty"`
 	// ScheduleGen counts the changes to Schedules, so each change has them registered again.
 	ScheduleGen int `json:"scheduleGen,omitempty"`
@@ -285,6 +312,32 @@ type TurnFact struct {
 	EndedAt       int64  `json:"endedAt,omitempty"`
 	Error         string `json:"error,omitempty"`
 	FailureReason string `json:"failureReason,omitempty"`
+	Tokens        *int64 `json:"tokens,omitempty"`
+	TokensShort   bool   `json:"tokensShort,omitempty"`
+}
+
+// TurnUsageRecord is one deduplicated per-turn token usage record for an iteration.
+// Tokens == nil means the gateway did not report token usage for this turn (unknown).
+type TurnUsageRecord struct {
+	IID         string
+	TurnKey     string
+	RunID       string
+	TopicID     string
+	TurnID      string
+	TurnSeq     int
+	Agent       string
+	Role        string
+	Tokens      *int64
+	TokensShort bool
+	At          int64
+}
+
+// UsageSummary aggregates deduplicated per-turn token usage over a time range.
+type UsageSummary struct {
+	KnownTokens  int64 `json:"knownTokens"`
+	KnownTurns   int   `json:"knownTurns"`
+	UnknownTurns int   `json:"unknownTurns"`
+	TotalTurns   int   `json:"totalTurns"`
 }
 
 // Takeover records that a person or an agent has taken over one run's session. Stored independently of iteration pause

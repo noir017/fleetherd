@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -18,7 +19,7 @@ func isAgentWait(reason string) bool {
 }
 
 func isManagerWaitCode(code string) bool {
-	return code == "manager_quota" || code == "manager_agents_unavailable"
+	return code == "manager_quota" || code == "manager_quota_reserve" || code == "manager_agents_unavailable"
 }
 
 func managerWaitMsg(waitReason, agent string) *store.Msg {
@@ -28,12 +29,23 @@ func managerWaitMsg(waitReason, agent string) *store.Msg {
 	return say("manager_agents_unavailable", "agents", agent)
 }
 
+func (h healthMap) managerWaitMsg(waitReason, agent string) *store.Msg {
+	if st := h[agent]; st.ReserveBlocked {
+		return say("manager_quota_reserve", "agents", agent, "pct", st.ReservePct)
+	}
+	return managerWaitMsg(waitReason, agent)
+}
+
 func int64p(n int64) *int64 { return &n }
 
 type agentStatus struct {
-	Unavailable bool
-	Reasons     []sdk.AgentUnavailableReason
-	Until       int64 // epoch ms, 0 if unknown
+	Unavailable    bool
+	Reasons        []sdk.AgentUnavailableReason
+	Until          int64 // epoch ms, 0 if unknown
+	ReserveBlocked bool
+	ReservePct     int
+	QuotaUnknown   bool
+	RemainingPct   *int
 }
 
 type healthMap map[string]agentStatus
@@ -53,6 +65,8 @@ func (h healthMap) waitFor(cands []store.Candidate, forceQuota bool) (reason str
 	names := make([]string, 0, len(cands))
 	seen := make(map[string]bool, len(cands))
 	quota := forceQuota
+	reserveBlocked := false
+	reservePct := 0
 	var earliest int64
 	for _, c := range cands {
 		if c.Agent == "" || seen[c.Agent] {
@@ -64,6 +78,13 @@ func (h healthMap) waitFor(cands []store.Candidate, forceQuota bool) (reason str
 		if h.hasQuotaReason(c.Agent) {
 			quota = true
 		}
+		if st.ReserveBlocked {
+			quota = true
+			reserveBlocked = true
+			if st.ReservePct > reservePct {
+				reservePct = st.ReservePct
+			}
+		}
 		if st.Until > 0 && (earliest == 0 || st.Until < earliest) {
 			earliest = st.Until
 		}
@@ -72,17 +93,81 @@ func (h healthMap) waitFor(cands []store.Candidate, forceQuota bool) (reason str
 	if quota {
 		reason = WaitQuota
 	}
-	detail = say(reason, "agents", strings.Join(names, ","))
+	if reserveBlocked {
+		detail = say("quota_reserve", "agents", strings.Join(names, ","), "pct", reservePct)
+	} else {
+		detail = say(reason, "agents", strings.Join(names, ","))
+	}
 	return reason, detail, earliest
 }
 
-func statusOf(a sdk.AgentHealthRecord) agentStatus {
+func evalQuotaReserve(a sdk.AgentHealthRecord, reservePct int) (unknown bool, blocked bool, remainingPct *int, resetAt int64) {
+	if a.QuotaStatus != sdk.AgentQuotaStatusKnown || len(a.Quota) == 0 {
+		return true, false, nil, 0
+	}
+	type fam struct {
+		minRem  float64
+		blocked bool
+		unknown bool
+		latest  int64
+	}
+	thresh := float64(reservePct) / 100.0
+	byFam := map[string]*fam{}
+	for _, p := range a.Quota {
+		k := poolFamily(p.ID)
+		f := byFam[k]
+		if f == nil {
+			f = &fam{minRem: p.Remaining}
+			byFam[k] = f
+		} else if p.Remaining < f.minRem {
+			f.minRem = p.Remaining
+		}
+		if reservePct > 0 && p.Remaining < thresh {
+			f.blocked = true
+			if p.ResetsAt == nil || *p.ResetsAt <= 0 {
+				f.unknown = true
+			} else if *p.ResetsAt > f.latest {
+				f.latest = *p.ResetsAt
+			}
+		}
+	}
+	bestMin := -1.0
+	anyUsable := false
+	var earliest int64
+	for _, f := range byFam {
+		if f.minRem > bestMin {
+			bestMin = f.minRem
+		}
+		if !f.blocked {
+			anyUsable = true
+		} else if !f.unknown && f.latest > 0 && (earliest == 0 || f.latest < earliest) {
+			earliest = f.latest
+		}
+	}
+	pct := int(math.Round(bestMin * 100))
+	if reservePct > 0 && !anyUsable {
+		return false, true, &pct, earliest
+	}
+	return false, false, &pct, 0
+}
+
+func statusOf(a sdk.AgentHealthRecord, reservePct int) agentStatus {
+	unknown, reserveBlocked, remPct, reserveUntil := evalQuotaReserve(a, reservePct)
 	if a.Availability != sdk.AgentAvailabilityUnavailable {
-		return agentStatus{}
+		st := agentStatus{QuotaUnknown: unknown, RemainingPct: remPct}
+		if reserveBlocked {
+			st.Unavailable = true
+			st.ReserveBlocked = true
+			st.ReservePct = reservePct
+			st.Until = reserveUntil
+		}
+		return st
 	}
 	st := agentStatus{
-		Unavailable: true,
-		Reasons:     slices.Clone(a.UnavailableReasons),
+		Unavailable:  true,
+		Reasons:      slices.Clone(a.UnavailableReasons),
+		QuotaUnknown: unknown,
+		RemainingPct: remPct,
 	}
 	if slices.Contains(a.UnavailableReasons, sdk.AgentUnavailableHostOffline) {
 		return st
@@ -171,14 +256,41 @@ func (e *Engine) health(ctx context.Context, it store.Iteration) healthMap {
 	if len(ids) == 0 {
 		return hm
 	}
+	reservePct := 0
+	if it.Config.Limits != nil && it.Config.Limits.QuotaReservePct > 0 {
+		reservePct = it.Config.Limits.QuotaReservePct
+	}
+	if e.gw == nil {
+		if reservePct > 0 {
+			for _, id := range ids {
+				hm[id] = agentStatus{QuotaUnknown: true}
+			}
+		}
+		return hm
+	}
 	res, err := e.gw.GetAgentsHealth(ctx, sdk.GetAgentsHealthParams{AgentIDs: ids})
 	if err != nil {
 		e.logf("iteration %s: agents health: %v; every candidate counts as available", it.ID, err)
+		if reservePct > 0 {
+			for _, id := range ids {
+				hm[id] = agentStatus{QuotaUnknown: true}
+			}
+		}
 		return hm
 	}
+	seen := make(map[string]bool, len(res.Agents))
 	for _, a := range res.Agents {
-		if st := statusOf(a); st.Unavailable {
+		seen[a.AgentID] = true
+		st := statusOf(a, reservePct)
+		if st.Unavailable || reservePct > 0 {
 			hm[a.AgentID] = st
+		}
+	}
+	if reservePct > 0 {
+		for _, id := range ids {
+			if !seen[id] {
+				hm[id] = agentStatus{QuotaUnknown: true}
+			}
 		}
 	}
 	return hm
@@ -194,7 +306,7 @@ func (e *Engine) agentStatusOne(ctx context.Context, agentID string) agentStatus
 	}
 	for _, a := range res.Agents {
 		if a.AgentID == agentID {
-			return statusOf(a)
+			return statusOf(a, 0)
 		}
 	}
 	return agentStatus{}

@@ -31,6 +31,7 @@ const LAZY: Record<Exclude<Tab, 'tasks'>, () => Promise<{ mount(env: TabEnv, hos
 };
 
 function stateTone(s: Summary): 'accent' | 'neutral' | 'ok' | 'warn' | 'err' {
+  if ((s.state === 'running' || s.state === 'draining') && s.limits?.blockedBy) return 'warn';
   if (s.state === 'running' || s.state === 'creating' || s.state === 'draining') return 'accent';
   if (s.state === 'completed') return 'ok';
   if (s.state === 'terminated') return 'err';
@@ -200,8 +201,26 @@ export class IterationPage {
       m.open(ev.currentTarget as HTMLElement, pauseEntries, (id) => void this.control(id));
     };
     const place = `${s.host && s.host !== 'local' ? `${s.host}:` : ''}${s.root}`;
-    const mgrWait = isCoded(s.reason) && (s.reason.code === 'manager_quota' || s.reason.code === 'manager_agents_unavailable');
-    const wait = s.waitUntil ? ` · ${t('until', { time: clock(s.waitUntil, locale) })}` : mgrWait ? ` · ${t('untilUnknown')}` : '';
+    const mgrWait = isCoded(s.reason) && (s.reason.code === 'manager_quota' || s.reason.code === 'manager_quota_reserve' || s.reason.code === 'manager_agents_unavailable');
+    const resumeTs = s.waitUntil || s.limits?.resumeAt || 0;
+    const wait = resumeTs ? ` · ${t('until', { time: clock(resumeTs, locale) })}` : mgrWait || s.limits?.blockedBy === 'quota_reserve' ? ` · ${t('untilUnknown')}` : '';
+    const limParts: string[] = [];
+    if (s.limits?.active) {
+      const u = s.limits;
+      if (u.unknownTurns && u.todayTokens === 0) {
+        limParts.push(t('limit.todayUnknownOnly', { unknown: u.unknownTurns }));
+      } else if (u.unknownTurns) {
+        limParts.push(t('limit.todayUsedUnknown', { used: u.todayTokens.toLocaleString(locale), unknown: u.unknownTurns }));
+      } else {
+        limParts.push(t('limit.todayUsed', { used: u.todayTokens.toLocaleString(locale) }));
+      }
+      if (u.quotaStatus === 'unknown') {
+        limParts.push(t('limit.quotaUnknown'));
+      } else if (u.quotaStatus === 'below_reserve') {
+        const blockedAgents = (u.quotaAgents ?? []).filter((a) => a.status === 'below_reserve').map((a) => a.agent);
+        if (blockedAgents.length) limParts.push(t('limit.quotaBlocked', { agents: blockedAgents.join(', ') }));
+      }
+    }
     ui.render(
       ui.html`<header class="itp-head">
         <div class="itp-head-main">
@@ -211,6 +230,7 @@ export class IterationPage {
             ${s.tag ? ui.html`<span title=${s.baselineOid ?? ''}>${ic(ui, 'tag')}${s.tag}${s.baselineOid ? ` @ ${short(s.baselineOid)}` : ''}</span>` : ui.nothing}
           </div>
           ${s.reason ? ui.html`<div class="itp-head-reason">${say(t, s.reason)}</div>` : ui.nothing}
+          ${limParts.length ? ui.html`<div class="itp-head-limits">${limParts.join(' · ')}</div>` : ui.nothing}
         </div>
         <div class="itp-head-acts">
           ${s.mainTopicId ? ui.html`<button type="button" class="fh-btn fh-btn--secondary" @click=${() => this.ctx.client.openTopic(s.mainTopicId!)}>${ic(ui, 'chat')}<span>${t('mainTopic')}</span></button>` : ui.nothing}

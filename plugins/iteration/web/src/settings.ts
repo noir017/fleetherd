@@ -1,5 +1,5 @@
 import type { UiGroupedListItem } from 'fleetherd-webview-sdk';
-import { failure, type Summary } from './api.js';
+import { failure, type LimitsConfig, type LimitsStatus, type Summary } from './api.js';
 import { div } from './dom.js';
 import {
   cleanCandidate,
@@ -14,7 +14,7 @@ import {
 import { extend, word, type Said } from './i18n.js';
 import type { TabEnv, TabPart } from './iteration.js';
 import { mountMemory } from './memory.js';
-import { short } from './model.js';
+import { clock, short } from './model.js';
 import { OPTIONS, type OptionKey } from './options.js';
 import { openSettingSheet, type SettingItem, type SettingSheet, type SettingSheetHost, type SheetSaveResult } from './setting-sheet.js';
 
@@ -22,6 +22,40 @@ extend({
   zh: {
     's.grp.roles': '谁来做',
     's.grp.rules': '节奏与规则',
+    's.grp.limits': '运行限制',
+    's.lim.unlimited': '不限',
+    's.lim.window': '允许时段',
+    's.lim.windowCross': '{start}–{end}（跨日）',
+    's.lim.windowRange': '{start}–{end}',
+    's.lim.windowStart': '开始时间',
+    's.lim.windowEnd': '结束时间',
+    's.lim.windowHint': '每天允许派发新任务的时段（支持跨日，如 23:00–07:00）；留空表示不限',
+    's.lim.windowBad': '请填写有效的 HH:MM 开始和结束时间，且两者不能相同',
+    's.lim.deadline': '截止时间',
+    's.lim.deadlineHint': '到达截止时间后停止派新任务并收尾；留空表示不限',
+    's.lim.deadlineBad': '请选择有效的截止时间',
+    's.lim.maxTasks': '最多做多少件',
+    's.lim.maxTasksVal': '{n} 件',
+    's.lim.maxTasksHint': '已完成任务数达到上限后停止派新任务并收尾（0 或留空表示不限）',
+    's.lim.maxTasksProgress': '已完成 {done} / {limit} 件',
+    's.lim.dailyTokens': '每日 Token 上限',
+    's.lim.dailyTokensVal': '{n} tokens',
+    's.lim.dailyTokensHint': '按统计时区每日零点重置；达到上限后停派新任务，次日零点自动恢复（0 或留空表示不限）',
+    's.lim.quotaReserve': '额度保护',
+    's.lim.quotaReserveVal': '低于 {pct}% 停派',
+    's.lim.quotaReserveHint': 'Agent 剩余额度低于该百分比时不再向其派单（1–99，0 或留空表示不限）；网关拿不到额度时会标明未知',
+    's.lim.quotaReserveBad': '请输入 0 到 99 之间的整数',
+    's.lim.quotaUnknown': '剩余额度未知（网关未上报）',
+    's.lim.quotaAgentOk': '{agent} {pct}%',
+    's.lim.quotaAgentLow': '{agent} {pct}%（已拦）',
+    's.lim.quotaAgentUnknown': '{agent} 未知',
+    's.lim.timezone': '统计时区',
+    's.lim.timezoneDefault': '默认（{tz}）',
+    's.lim.timezoneHint': '用于计算每日允许时段和零点重置的 IANA 时区（如 Asia/Shanghai、America/New_York），留空使用主机本地时区',
+    's.lim.clear': '设为不限',
+    's.lim.nonNegBad': '请输入大于等于 0 的整数',
+    's.lim.blockedBanner': '当前被「{reason}」拦住，暂停派发新任务',
+    's.lim.blockedResume': '预计 {time} 恢复',
     's.grp.about': '方向与做法',
     's.grp.place': '位置与命令',
     's.grp.other': '其他',
@@ -115,6 +149,40 @@ extend({
   en: {
     's.grp.roles': 'Who does it',
     's.grp.rules': 'Pace & rules',
+    's.grp.limits': 'Running limits',
+    's.lim.unlimited': 'Unlimited',
+    's.lim.window': 'Allowed window',
+    's.lim.windowCross': '{start}–{end} (overnight)',
+    's.lim.windowRange': '{start}–{end}',
+    's.lim.windowStart': 'Start',
+    's.lim.windowEnd': 'End',
+    's.lim.windowHint': 'Daily window for dispatching new work (supports overnight, e.g. 23:00–07:00); leave empty for unlimited',
+    's.lim.windowBad': 'Enter valid HH:MM start and end times that are not identical',
+    's.lim.deadline': 'Deadline',
+    's.lim.deadlineHint': 'Stop dispatching new tasks and wind down after this time; leave empty for unlimited',
+    's.lim.deadlineBad': 'Choose a valid deadline',
+    's.lim.maxTasks': 'Max tasks',
+    's.lim.maxTasksVal': '{n} tasks',
+    's.lim.maxTasksHint': 'Wind down once this many tasks complete (0 or empty for unlimited)',
+    's.lim.maxTasksProgress': 'Completed {done} / {limit}',
+    's.lim.dailyTokens': 'Daily token limit',
+    's.lim.dailyTokensVal': '{n} tokens',
+    's.lim.dailyTokensHint': 'Resets at 00:00 in the configured timezone and auto-resumes next day (0 or empty for unlimited)',
+    's.lim.quotaReserve': 'Quota reserve',
+    's.lim.quotaReserveVal': 'Hold below {pct}%',
+    's.lim.quotaReserveHint': 'Stop dispatching to an agent when remaining quota drops below this % (1–99; 0 or empty disables)',
+    's.lim.quotaReserveBad': 'Enter a whole number between 0 and 99',
+    's.lim.quotaUnknown': 'Remaining quota unknown (not reported by gateway)',
+    's.lim.quotaAgentOk': '{agent} {pct}%',
+    's.lim.quotaAgentLow': '{agent} {pct}% (held)',
+    's.lim.quotaAgentUnknown': '{agent} unknown',
+    's.lim.timezone': 'Timezone',
+    's.lim.timezoneDefault': 'Default ({tz})',
+    's.lim.timezoneHint': 'IANA timezone for daily window and midnight reset (e.g. Asia/Shanghai, America/New_York); empty uses host local time',
+    's.lim.clear': 'Clear limit',
+    's.lim.nonNegBad': 'Enter a whole number 0 or greater',
+    's.lim.blockedBanner': 'Blocked by "{reason}"; new dispatch paused',
+    's.lim.blockedResume': 'Resumes ~{time}',
     's.grp.about': 'Direction & method',
     's.grp.place': 'Where & commands',
     's.grp.other': 'Other',
@@ -240,6 +308,7 @@ interface Config {
     readonly check?: readonly string[];
     readonly post?: readonly string[];
   };
+  readonly limits?: LimitsConfig;
 }
 
 interface Grant {
@@ -258,6 +327,7 @@ interface Settings {
   readonly revision: number;
   readonly config: Config;
   readonly grant?: Grant;
+  readonly limitsStatus?: LimitsStatus;
 }
 
 interface SettingsSaveResult extends Settings {
@@ -395,7 +465,12 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
         if (!res.ok) {
           return { ok: false, issues: res.issues ?? [] };
         }
-        const next: Settings = { revision: res.revision, config: res.config, ...(res.grant ? { grant: res.grant } : {}) };
+        const next: Settings = {
+          revision: res.revision,
+          config: res.config,
+          ...(res.grant ? { grant: res.grant } : {}),
+          ...(res.limitsStatus ? { limitsStatus: res.limitsStatus } : {}),
+        };
         settings = next;
         draw();
         env.applied(undefined);
@@ -406,6 +481,173 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
       }
     },
   };
+
+  function limitsPayload(c: Config, override: Partial<Omit<LimitsConfig, 'window'>> & { window?: { start: string; end: string } | null }): LimitsConfig | null {
+    const cur = c.limits ?? {};
+    const tz = (override.timezone !== undefined ? override.timezone : cur.timezone ?? '').trim();
+    const rawWin = override.window !== undefined ? override.window : cur.window ?? null;
+    const win = rawWin && rawWin.start.trim() && rawWin.end.trim() ? { start: rawWin.start.trim(), end: rawWin.end.trim() } : undefined;
+    const deadline = override.deadline !== undefined ? override.deadline : cur.deadline ?? 0;
+    const maxTasks = override.maxTasks !== undefined ? override.maxTasks : cur.maxTasks ?? 0;
+    const dailyTokenLimit = override.dailyTokenLimit !== undefined ? override.dailyTokenLimit : cur.dailyTokenLimit ?? 0;
+    const quotaReservePct = override.quotaReservePct !== undefined ? override.quotaReservePct : cur.quotaReservePct ?? 0;
+    const out: LimitsConfig = {
+      ...(tz ? { timezone: tz } : {}),
+      ...(win ? { window: win } : {}),
+      ...(deadline > 0 ? { deadline } : {}),
+      ...(maxTasks > 0 ? { maxTasks } : {}),
+      ...(dailyTokenLimit > 0 ? { dailyTokenLimit } : {}),
+      ...(quotaReservePct > 0 ? { quotaReservePct } : {}),
+    };
+    return Object.keys(out).length ? out : null;
+  }
+
+  function toLocalInputValue(ms?: number): string {
+    if (!ms || ms <= 0) return '';
+    const d = new Date(ms);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+
+  function formatDeadline(ms?: number): string {
+    if (!ms || ms <= 0) return t('s.lim.unlimited');
+    return new Intl.DateTimeFormat(env.ctx.locale, {
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).format(new Date(ms));
+  }
+
+  function limitsWindowItem(): SettingItem<Settings, { readonly start: string; readonly end: string }> {
+    return {
+      id: 'limitsWindow',
+      label: t('s.lim.window'),
+      read: (s) => ({ start: s.config.limits?.window?.start ?? '', end: s.config.limits?.window?.end ?? '' }),
+      same: (a, b) => a.start.trim() === b.start.trim() && a.end.trim() === b.end.trim(),
+      whole: (s) => {
+        const w = s.config.limits?.window;
+        if (!w) return t('s.lim.unlimited');
+        return w.start > w.end ? t('s.lim.windowCross', { start: w.start, end: w.end }) : t('s.lim.windowRange', { start: w.start, end: w.end });
+      },
+      fields: ({ draft, busy, update }) => ui.html`
+        <div class="itp-lim-row">
+          ${ui.renderFieldRow({
+            label: t('s.lim.windowStart'),
+            control: ui.html`<input type="time" class="fh-input" name="limitWindowStart" ?disabled=${busy} .value=${draft.start} @input=${(ev: Event) => update({ ...draft, start: (ev.target as HTMLInputElement).value })}>`,
+          })}
+          ${ui.renderFieldRow({
+            label: t('s.lim.windowEnd'),
+            control: ui.html`<input type="time" class="fh-input" name="limitWindowEnd" ?disabled=${busy} .value=${draft.end} @input=${(ev: Event) => update({ ...draft, end: (ev.target as HTMLInputElement).value })}>`,
+          })}
+        </div>
+        ${draft.start || draft.end
+          ? ui.html`<div class="itp-acts"><button type="button" class="fh-btn fh-btn--secondary" ?disabled=${busy} @click=${() => update({ start: '', end: '' })}>${t('s.lim.clear')}</button></div>`
+          : ui.nothing}
+      `,
+      foot: () => t('s.lim.windowHint'),
+      validate: (draft) => {
+        const s = draft.start.trim();
+        const e = draft.end.trim();
+        if (!s && !e) return undefined;
+        const re = /^([01]\d|2[0-3]):[0-5]\d$/;
+        if (!re.test(s) || !re.test(e) || s === e) return t('s.lim.windowBad');
+        return undefined;
+      },
+      patch: (draft, s) => ({
+        limits: limitsPayload(s.config, { window: draft.start.trim() && draft.end.trim() ? { start: draft.start.trim(), end: draft.end.trim() } : null }),
+      }),
+    };
+  }
+
+  function limitsDeadlineItem(): SettingItem<Settings, string> {
+    return {
+      id: 'limitsDeadline',
+      label: t('s.lim.deadline'),
+      read: (s) => toLocalInputValue(s.config.limits?.deadline),
+      same: (a, b) => a.trim() === b.trim(),
+      whole: (s) => formatDeadline(s.config.limits?.deadline),
+      fields: ({ draft, busy, update }) => ui.html`
+        <input type="datetime-local" class="fh-input" name="limitDeadline" ?disabled=${busy} .value=${draft} @input=${(ev: Event) => update((ev.target as HTMLInputElement).value)}>
+        ${draft ? ui.html`<div class="itp-acts"><button type="button" class="fh-btn fh-btn--secondary" ?disabled=${busy} @click=${() => update('')}>${t('s.lim.clear')}</button></div>` : ui.nothing}
+      `,
+      foot: () => t('s.lim.deadlineHint'),
+      validate: (draft) => {
+        const v = draft.trim();
+        if (!v) return undefined;
+        const ms = Date.parse(v);
+        return Number.isFinite(ms) && ms > 0 ? undefined : t('s.lim.deadlineBad');
+      },
+      patch: (draft, s) => {
+        const v = draft.trim();
+        return { limits: limitsPayload(s.config, { deadline: v ? Date.parse(v) : 0 }) };
+      },
+    };
+  }
+
+  function limitsIntItem(opts: {
+    id: string;
+    field: 'maxTasks' | 'dailyTokenLimit' | 'quotaReservePct';
+    label: string;
+    hint: string;
+    max?: number;
+    badMsg: string;
+    format: (n: number) => string;
+  }): SettingItem<Settings, string> {
+    return {
+      id: opts.id,
+      label: opts.label,
+      read: (s) => {
+        const v = s.config.limits?.[opts.field];
+        return v && v > 0 ? String(v) : '';
+      },
+      same: (a, b) => (Number(a.trim() || '0') || 0) === (Number(b.trim() || '0') || 0),
+      whole: (s) => {
+        const v = s.config.limits?.[opts.field];
+        return v && v > 0 ? opts.format(v) : t('s.lim.unlimited');
+      },
+      fields: ({ draft, busy, update }) => ui.html`
+        <input type="number" class="fh-input itp-num" name=${opts.id} min="0" ${opts.max ? `max=${opts.max}` : ''} step="1" ?disabled=${busy} .value=${draft} @input=${(ev: Event) => update((ev.target as HTMLInputElement).value)}>
+      `,
+      foot: () => opts.hint,
+      validate: (draft) => {
+        const trimmed = draft.trim();
+        if (!trimmed) return undefined;
+        const n = Number(trimmed);
+        if (!Number.isInteger(n) || n < 0 || (opts.max !== undefined && n > opts.max)) return opts.badMsg;
+        return undefined;
+      },
+      patch: (draft, s) => {
+        const n = draft.trim() ? Math.trunc(Number(draft.trim())) : 0;
+        return { limits: limitsPayload(s.config, { [opts.field]: n }) };
+      },
+    };
+  }
+
+  function limitsTimezoneItem(): SettingItem<Settings, string> {
+    return {
+      id: 'limitsTimezone',
+      label: t('s.lim.timezone'),
+      read: (s) => s.config.limits?.timezone ?? '',
+      same: (a, b) => a.trim() === b.trim(),
+      whole: (s) => s.config.limits?.timezone || t('s.lim.timezoneDefault', { tz: s.limitsStatus?.timezone || 'Local' }),
+      fields: ({ draft, busy, update }) => ui.html`
+        <input type="text" class="fh-input" name="limitTimezone" list="itp-tz-presets" placeholder="Asia/Shanghai" ?disabled=${busy} .value=${draft} @input=${(ev: Event) => update((ev.target as HTMLInputElement).value)}>
+        <datalist id="itp-tz-presets">
+          <option value="Asia/Shanghai"></option>
+          <option value="UTC"></option>
+          <option value="America/New_York"></option>
+          <option value="America/Los_Angeles"></option>
+          <option value="Europe/London"></option>
+          <option value="Asia/Tokyo"></option>
+        </datalist>
+      `,
+      foot: () => t('s.lim.timezoneHint'),
+      patch: (draft, s) => ({ limits: limitsPayload(s.config, { timezone: draft.trim() }) }),
+    };
+  }
 
   function openItem<TDraft>(item: SettingItem<Settings, TDraft>): void {
     if (!canEdit() || activeSheet) return;
@@ -925,6 +1167,143 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
       ],
     });
 
+    const limCfg = c?.limits;
+    const limSt = settings?.limitsStatus ?? s?.limits;
+    const winVal = limCfg?.window
+      ? limCfg.window.start > limCfg.window.end
+        ? t('s.lim.windowCross', { start: limCfg.window.start, end: limCfg.window.end })
+        : t('s.lim.windowRange', { start: limCfg.window.start, end: limCfg.window.end })
+      : t('s.lim.unlimited');
+    const todayUsageNote = (() => {
+      if (!limSt || (limSt.todayTurns === 0 && !limCfg?.dailyTokenLimit)) return undefined;
+      const usedText = limSt.unknownTurns && limSt.todayTokens === 0
+        ? t('limit.todayUnknownOnly', { unknown: limSt.unknownTurns })
+        : limSt.unknownTurns
+          ? t('limit.todayUsedUnknown', { used: limSt.todayTokens.toLocaleString(env.ctx.locale), unknown: limSt.unknownTurns })
+          : t('limit.todayUsed', { used: limSt.todayTokens.toLocaleString(env.ctx.locale) });
+      return { tone: limSt.blockedBy === 'daily_tokens' ? ('warn' as const) : ('info' as const), text: usedText };
+    })();
+    const quotaNote = (() => {
+      if (!limCfg?.quotaReservePct) return undefined;
+      const agentsInfo = limSt?.quotaAgents ?? [];
+      if (!agentsInfo.length || limSt?.quotaStatus === 'unknown') {
+        const parts = agentsInfo.map((a) =>
+          a.status === 'unknown'
+            ? t('s.lim.quotaAgentUnknown', { agent: a.agent })
+            : a.status === 'below_reserve'
+              ? t('s.lim.quotaAgentLow', { agent: a.agent, pct: a.remainingPct ?? 0 })
+              : t('s.lim.quotaAgentOk', { agent: a.agent, pct: a.remainingPct ?? 0 }),
+        );
+        return { tone: 'info' as const, text: parts.length ? parts.join(' · ') : t('s.lim.quotaUnknown') };
+      }
+      const parts = agentsInfo.map((a) =>
+        a.status === 'unknown'
+          ? t('s.lim.quotaAgentUnknown', { agent: a.agent })
+          : a.status === 'below_reserve'
+            ? t('s.lim.quotaAgentLow', { agent: a.agent, pct: a.remainingPct ?? 0 })
+            : t('s.lim.quotaAgentOk', { agent: a.agent, pct: a.remainingPct ?? 0 }),
+      );
+      return { tone: limSt?.quotaStatus === 'below_reserve' ? ('warn' as const) : ('info' as const), text: parts.join(' · ') };
+    })();
+    const limBanner = limSt?.blockedBy
+      ? ui.renderNotice({
+          tone: 'warn',
+          message:
+            t('s.lim.blockedBanner', { reason: t(`limit.blockedBy.${limSt.blockedBy}`) }) +
+            (limSt.resumeAt ? ` · ${t('s.lim.blockedResume', { time: clock(limSt.resumeAt, env.ctx.locale) })}` : ''),
+        })
+      : ui.nothing;
+    const limitsGroup = c
+      ? ui.renderGroupedList({
+          header: t('s.grp.limits'),
+          items: [
+            row({
+              id: 'limitsWindow',
+              label: t('s.lim.window'),
+              value: winVal,
+              own: !!limCfg?.window,
+              note: limSt?.blockedBy === 'window' && limSt.resumeAt ? { tone: 'warn', text: t('s.lim.blockedResume', { time: clock(limSt.resumeAt, env.ctx.locale) }) } : undefined,
+              onOpen: () => openItem(limitsWindowItem()),
+            }),
+            row({
+              id: 'limitsDeadline',
+              label: t('s.lim.deadline'),
+              value: formatDeadline(limCfg?.deadline),
+              own: !!(limCfg?.deadline && limCfg.deadline > 0),
+              note: limSt?.blockedBy === 'deadline' ? { tone: 'warn', text: t('limit.blockedBy.deadline') } : undefined,
+              onOpen: () => openItem(limitsDeadlineItem()),
+            }),
+            row({
+              id: 'limitsMaxTasks',
+              label: t('s.lim.maxTasks'),
+              value: limCfg?.maxTasks ? t('s.lim.maxTasksVal', { n: limCfg.maxTasks }) : t('s.lim.unlimited'),
+              own: !!(limCfg?.maxTasks && limCfg.maxTasks > 0),
+              note: limCfg?.maxTasks
+                ? {
+                    tone: limSt?.blockedBy === 'max_tasks' ? 'warn' : 'info',
+                    text: t('s.lim.maxTasksProgress', { done: limSt?.tasksDone ?? s?.counts.done ?? 0, limit: limCfg.maxTasks }),
+                  }
+                : undefined,
+              onOpen: () =>
+                openItem(
+                  limitsIntItem({
+                    id: 'limitsMaxTasks',
+                    field: 'maxTasks',
+                    label: t('s.lim.maxTasks'),
+                    hint: t('s.lim.maxTasksHint'),
+                    badMsg: t('s.lim.nonNegBad'),
+                    format: (n) => t('s.lim.maxTasksVal', { n }),
+                  }),
+                ),
+            }),
+            row({
+              id: 'limitsDailyTokens',
+              label: t('s.lim.dailyTokens'),
+              value: limCfg?.dailyTokenLimit ? t('s.lim.dailyTokensVal', { n: limCfg.dailyTokenLimit.toLocaleString(env.ctx.locale) }) : t('s.lim.unlimited'),
+              own: !!(limCfg?.dailyTokenLimit && limCfg.dailyTokenLimit > 0),
+              note: todayUsageNote,
+              onOpen: () =>
+                openItem(
+                  limitsIntItem({
+                    id: 'limitsDailyTokens',
+                    field: 'dailyTokenLimit',
+                    label: t('s.lim.dailyTokens'),
+                    hint: t('s.lim.dailyTokensHint'),
+                    badMsg: t('s.lim.nonNegBad'),
+                    format: (n) => t('s.lim.dailyTokensVal', { n: n.toLocaleString(env.ctx.locale) }),
+                  }),
+                ),
+            }),
+            row({
+              id: 'limitsQuotaReserve',
+              label: t('s.lim.quotaReserve'),
+              value: limCfg?.quotaReservePct ? t('s.lim.quotaReserveVal', { pct: limCfg.quotaReservePct }) : t('s.lim.unlimited'),
+              own: !!(limCfg?.quotaReservePct && limCfg.quotaReservePct > 0),
+              note: quotaNote,
+              onOpen: () =>
+                openItem(
+                  limitsIntItem({
+                    id: 'limitsQuotaReserve',
+                    field: 'quotaReservePct',
+                    label: t('s.lim.quotaReserve'),
+                    hint: t('s.lim.quotaReserveHint'),
+                    max: 99,
+                    badMsg: t('s.lim.quotaReserveBad'),
+                    format: (n) => t('s.lim.quotaReserveVal', { pct: n }),
+                  }),
+                ),
+            }),
+            row({
+              id: 'limitsTimezone',
+              label: t('s.lim.timezone'),
+              value: limCfg?.timezone || t('s.lim.timezoneDefault', { tz: limSt?.timezone || 'Local' }),
+              own: !!limCfg?.timezone,
+              onOpen: () => openItem(limitsTimezoneItem()),
+            }),
+          ],
+        })
+      : ui.nothing;
+
     const aboutGroup = c
       ? ui.renderGroupedList({
           header: t('s.grp.about'),
@@ -1052,6 +1431,8 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
         ${!settings && api.missing.has('ui.iteration.settings.get') ? ui.renderNotice({ tone: 'info', message: t('s.readonly') }) : ui.nothing}
         ${rolesGroup}
         ${rulesGroup}
+        ${limBanner}
+        ${limitsGroup}
         ${aboutGroup}
         ${placeGroup}
         ${otherGroup}

@@ -61,6 +61,7 @@ type IterationSummary struct {
 	Needs        int             `json:"needs"`
 	Current      *Current        `json:"current,omitempty"`
 	Landing      *LandingSummary `json:"landing,omitempty"`
+	Limits       *LimitsStatus   `json:"limits,omitempty"`
 	MainTopicID  string          `json:"mainTopicId,omitempty"`
 	Actions      []string        `json:"actions"`
 	CreatedAt    int64           `json:"createdAt"`
@@ -428,6 +429,7 @@ func (e *Engine) summary(ctx context.Context, it store.Iteration, f *facts) (Ite
 		}
 	}
 	s.Landing = f.landing()
+	s.Limits = e.limitsStatus(ctx, it, f.tasks, false)
 	items := f.decisions()
 	s.Needs = len(items)
 	s.Actions = iterationActions(it, s.Landing != nil)
