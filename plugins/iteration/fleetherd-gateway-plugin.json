@@ -65,8 +65,18 @@
       },
       {
         "id": "manage.task.edit",
-        "title": "Update a task's body and/or acceptance criteria in place",
-        "params": "{iteration, task, body?, criteria?, expectedRevision?, requestId?}: updates only the given fields (pass body: \"\" or criteria: \"\" to clear); keeps id, source, needs, order, approval, outputs and history; expectedRevision refuses stale concurrent writes."
+        "title": "Update a task's body, acceptance criteria, prerequisites, and/or priority in place",
+        "params": "{iteration, task, body?, criteria?, needs?: [task ids], priority?, expectedRevision?, requestId?}: updates only the given fields (pass body: \"\", criteria: \"\", or needs: [] to clear); priority is -1000..1000 (higher runs first); needs cannot be changed on finished or in-flight tasks; keeps id, source, approval, outputs and history; expectedRevision refuses stale concurrent writes."
+      },
+      {
+        "id": "manage.task.move",
+        "title": "Reorder a queued task in the dispatch queue",
+        "params": "{iteration, task, before?, expectedRevision?, requestId?}: moves a queued work-phase task before the named task (or to the end when before is omitted/empty); adjusts priority if needed so the queue order holds; expectedRevision refuses stale concurrent writes."
+      },
+      {
+        "id": "manage.task.cancel",
+        "title": "Cancel a task without satisfying downstream dependencies",
+        "params": "{iteration, task, reason?, expectedRevision?, requestId?}: cancels a queued or in-flight task (stopping active runs), keeps outputs and history, lets unrelated work continue, and does not satisfy downstream needs; expectedRevision refuses stale concurrent writes."
       },
       {
         "id": "manage.verify",
@@ -136,12 +146,12 @@
       {
         "id": "manage.create",
         "title": "Create and start an iteration, with the settings of the create page and its tasks",
-        "params": "{title, root, workspace?: \"worktree\" | \"dir\", host?, targetBranch?, workers: [{agent, model?, effort?}] in order of preference, reviewers?: [{agent, model?, effort?}], manager?: {agent, model?, effort?, instructions, wakeEveryMinutes?} or null, schedules?: [{cron, text}], direction?, method?, concurrency?: 1-16, verification?: \"all\" | \"pick\" | \"none\", acceptance?: \"auto\" | \"pick\" | \"all\", planReview?: \"auto\" | \"first\" | \"each\", reworkLimit?: 0-100, collab?: \"off\" | \"observe\" | \"assist\" | \"manage\", tasks?: [{title, body?, criteria?, needs?: [task ids], ref?}] or tasksText?, createKey?}: root is an absolute path on host (local if left out); the same createKey again finishes the iteration it made."
+        "params": "{title, root, workspace?: \"worktree\" | \"dir\", host?, targetBranch?, workers: [{agent, model?, effort?}] in order of preference, reviewers?: [{agent, model?, effort?}], manager?: {agent, model?, effort?, instructions, wakeEveryMinutes?} or null, schedules?: [{cron, text}], commands?: {check?: [string]}, direction?, method?, concurrency?: 1-16, verification?: \"all\" | \"pick\" | \"none\", acceptance?: \"auto\" | \"pick\" | \"all\", planReview?: \"auto\" | \"first\" | \"each\", reworkLimit?: 0-100, collab?: \"off\" | \"observe\" | \"assist\" | \"manage\", tasks?: [{title, body?, criteria?, needs?: [task ids], ref?}] or tasksText?, createKey?}: root is an absolute path on host (local if left out); the same createKey again finishes the iteration it made."
       },
       {
         "id": "manage.settings",
         "title": "Change an iteration's settings, or show them; changes apply from the next session on",
-        "params": "{iteration, title?, root?, workspace?: \"worktree\" | \"dir\", host?, targetBranch?, workers?: [{agent, model?, effort?}] in order of preference, reviewers?: [{agent, model?, effort?}], manager?: {agent, model?, effort?, instructions, wakeEveryMinutes?} or null, schedules?: [{cron, text}], direction?, method?, concurrency?: 1-16, verification?: \"all\" | \"pick\" | \"none\", acceptance?: \"auto\" | \"pick\" | \"all\", planReview?: \"auto\" | \"first\" | \"each\", reworkLimit?: 0-100, collab?: \"off\" | \"observe\" | \"assist\" | \"manage\"}: only what is given changes, from the next session on; with nothing else it shows them."
+        "params": "{iteration, title?, root?, workspace?: \"worktree\" | \"dir\", host?, targetBranch?, workers?: [{agent, model?, effort?}] in order of preference, reviewers?: [{agent, model?, effort?}], manager?: {agent, model?, effort?, instructions, wakeEveryMinutes?} or null, schedules?: [{cron, text}], commands?: {check?: [string]}, direction?, method?, concurrency?: 1-16, verification?: \"all\" | \"pick\" | \"none\", acceptance?: \"auto\" | \"pick\" | \"all\", planReview?: \"auto\" | \"first\" | \"each\", reworkLimit?: 0-100, collab?: \"off\" | \"observe\" | \"assist\" | \"manage\"}: only what is given changes, from the next session on; with nothing else it shows them."
       },
       {
         "id": "tool.view",
@@ -154,6 +164,14 @@
       {
         "id": "tool.task.edit",
         "title": "The edit_task tool of a session the iteration opened"
+      },
+      {
+        "id": "tool.task.move",
+        "title": "The move_task tool of a session the iteration opened"
+      },
+      {
+        "id": "tool.task.cancel",
+        "title": "The cancel_task tool of a session the iteration opened"
       },
       {
         "id": "tool.verify",
@@ -267,7 +285,7 @@
       },
       {
         "name": "edit_task",
-        "description": "Update a task's body and/or acceptance criteria in place. Unset fields keep their current value; pass an empty string to clear. Does not trigger rework or rewrite past outputs.",
+        "description": "Update a task's body, acceptance criteria, prerequisites, and/or priority in place. Unset fields keep their current value; pass an empty string or \"[]\" to clear. Changing needs or priority recalculates dispatch without rewriting past outputs.",
         "action": "tool.task.edit",
         "scope": "bound",
         "inputSchema": {
@@ -288,6 +306,84 @@
             "criteria": {
               "type": "string",
               "description": "New acceptance criteria; omit to keep current, pass empty string to clear."
+            },
+            "needsJson": {
+              "type": "string",
+              "description": "JSON array of prerequisite task ids (e.g. [\"t1\",\"t2\"], or \"[]\" to clear); omit to keep current. Only allowed on queued tasks."
+            },
+            "priority": {
+              "type": "integer",
+              "description": "Scheduling priority (-1000..1000, higher runs first); omit to keep current."
+            },
+            "expectedRevision": {
+              "type": "integer",
+              "description": "The task's revision as you saw it; a newer one refuses."
+            },
+            "requestId": {
+              "type": "string",
+              "description": "Repeating a call with the same requestId does it once."
+            }
+          },
+          "required": [
+            "task"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "move_task",
+        "description": "Move a queued task before another task (or to the end when before is omitted). Adjusts priority if needed so the new order holds.",
+        "action": "tool.task.move",
+        "scope": "bound",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "iteration": {
+              "type": "string",
+              "description": "Iteration id; defaults to this session's."
+            },
+            "task": {
+              "type": "string",
+              "description": "Task id to move."
+            },
+            "before": {
+              "type": "string",
+              "description": "Task id to place before; omit or pass empty string to move to the end."
+            },
+            "expectedRevision": {
+              "type": "integer",
+              "description": "The task's revision as you saw it; a newer one refuses."
+            },
+            "requestId": {
+              "type": "string",
+              "description": "Repeating a call with the same requestId does it once."
+            }
+          },
+          "required": [
+            "task"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "cancel_task",
+        "description": "Cancel a queued or in-flight task. Stops active runs, preserves outputs and history, lets unrelated work continue, and does not satisfy downstream prerequisites.",
+        "action": "tool.task.cancel",
+        "scope": "bound",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "iteration": {
+              "type": "string",
+              "description": "Iteration id; defaults to this session's."
+            },
+            "task": {
+              "type": "string",
+              "description": "Task id to cancel."
+            },
+            "reason": {
+              "type": "string",
+              "description": "Optional reason recorded in history."
             },
             "expectedRevision": {
               "type": "integer",
@@ -717,6 +813,10 @@
               "type": "string",
               "description": "JSON array of schedules, each adding a task: [{cron, text}]."
             },
+            "commandsJson": {
+              "type": "string",
+              "description": "JSON object of workspace commands, e.g. {\"check\": [\"npm test\"]}."
+            },
             "direction": {
               "type": "string",
               "description": "Direction."
@@ -843,6 +943,10 @@
               "type": "string",
               "description": "JSON array of schedules, each adding a task: [{cron, text}]."
             },
+            "commandsJson": {
+              "type": "string",
+              "description": "JSON object of workspace commands, e.g. {\"check\": [\"npm test\"]}."
+            },
             "direction": {
               "type": "string",
               "description": "Direction."
@@ -906,7 +1010,7 @@
     "provides": [
       {
         "id": "iteration.supervision",
-        "version": "2.4.0",
+        "version": "2.5.0",
         "title": "Iteration supervision",
         "actions": [
           {
@@ -931,7 +1035,17 @@
           },
           {
             "id": "task.edit",
-            "title": "Update a task's body and/or acceptance criteria in place",
+            "title": "Update a task's body, acceptance criteria, prerequisites, and/or priority in place",
+            "effect": true
+          },
+          {
+            "id": "task.move",
+            "title": "Reorder a queued task in the dispatch queue",
+            "effect": true
+          },
+          {
+            "id": "task.cancel",
+            "title": "Cancel a task without satisfying downstream dependencies",
             "effect": true
           },
           {

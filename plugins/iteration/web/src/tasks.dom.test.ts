@@ -268,3 +268,89 @@ test('conflict resolution for a task or fallback branch shows progress without e
   buttonNamed(landingCard, 'Work chat').click();
   assert.deepEqual(m.opened, ['topic-land']);
 });
+
+test('pre-merge check failure on task or fallback branch shows soft progress card without entering Needs you', () => {
+  const m = mount();
+  const b = board([
+    row({
+      id: 't1',
+      phase: 'work',
+      runState: 'working',
+      workTopicId: 'topic-w1',
+      delivery: { kind: 'check_failed', target: 'main', checkFailure: { target: 'main', command: 'go test ./...', exitCode: 1, output: 'FAIL TestMerge' } },
+    }),
+  ]);
+  m.tab.update({
+    ...b,
+    iteration: {
+      ...b.iteration,
+      landing: { pending: 1, branch: 'iter/i1/landing', reason: 'check_failed', resolving: true, agent: 'cx', topicId: 'topic-land' },
+    },
+  });
+  assert.equal(m.host.querySelectorAll('.itp-group.is-needs .itp-row').length, 0);
+  assert.equal(m.host.querySelectorAll('.itp-group.is-working .itp-row').length, 1);
+  assert.match(q(m.host, '.itp-row[data-task="t1"] .itp-standing').textContent ?? '', /Fixing pre-merge check failure/);
+  assert.match(q(m.host, '.itp-row[data-task="t1"] .itp-card.is-soft').textContent ?? '', /go test \.\/\.\.\./);
+  const landingCard = q(m.host, '.itp-itdec .itp-row.is-working');
+  assert.equal(m.host.querySelector('.itp-itdec .itp-row.is-needs'), null);
+  assert.match(landingCard.textContent ?? '', /cx fixing pre-merge check failure/);
+  buttonNamed(landingCard, 'Work chat').click();
+  assert.deepEqual(m.opened, ['topic-land']);
+});
+
+test('editing needs and priority, moving a queued task, and cancelling a task send expected payloads', async () => {
+  const m = mount();
+  m.tab.update(
+    board([
+      row({ id: 't1', phase: 'work', priority: 0, actions: ['edit', 'move', 'cancel'] }),
+      row({ id: 't2', phase: 'work', priority: 0, revision: 3, actions: ['edit', 'move', 'cancel'] }),
+    ]),
+  );
+  const t2 = () => q(m.host, '.itp-row[data-task="t2"]');
+
+  // 1. Move t2 to top via menu -> ui.iteration.task.move with before: 't1' and expectedRevision: 3.
+  q<HTMLButtonElement>(t2(), 'button[aria-haspopup="menu"]').click();
+  const mvMenu = m.menu();
+  assert.ok(mvMenu && mvMenu.entries.some((e) => e.id === 'move:top'));
+  mvMenu.select('move:top');
+  await settle();
+  const mvCall = m.calls.find((c) => c.method === 'ui.iteration.task.move');
+  assert.ok(mvCall);
+  assert.equal((mvCall.params as Record<string, unknown>).task, 't2');
+  assert.equal((mvCall.params as Record<string, unknown>).before, 't1');
+  assert.equal((mvCall.params as Record<string, unknown>).expectedRevision, 3);
+
+  // 2. Edit needs and priority on t2 -> ui.iteration.task.edit includes needs & priority.
+  q<HTMLButtonElement>(t2(), 'button[aria-haspopup="menu"]').click();
+  m.menu()!.select('edit');
+  await settle();
+  const needsInput = q<HTMLInputElement>(t2(), 'input[data-field="needs"]');
+  const prioInput = q<HTMLInputElement>(t2(), 'input[data-field="priority"]');
+  needsInput.value = 't1';
+  needsInput.dispatchEvent(new Event('input'));
+  prioInput.value = '15';
+  prioInput.dispatchEvent(new Event('input'));
+  buttonNamed(q(t2(), '.itp-draft'), 'Save').click();
+  await settle();
+  const editCall = m.calls.find((c) => c.method === 'ui.iteration.task.edit');
+  assert.ok(editCall);
+  assert.deepEqual((editCall.params as Record<string, unknown>).needs, ['t1']);
+  assert.equal((editCall.params as Record<string, unknown>).priority, 15);
+
+  // 3. Cancel t2 via menu with reason -> ui.iteration.task.cancel with reason & expectedRevision.
+  q<HTMLButtonElement>(t2(), 'button[aria-haspopup="menu"]').click();
+  const canMenu = m.menu();
+  assert.ok(canMenu && canMenu.entries.some((e) => e.id === 'cancel'));
+  canMenu.select('cancel');
+  await settle();
+  const reasonInput = q<HTMLInputElement>(t2(), 'input[data-field="reason"]');
+  reasonInput.value = 'superseded';
+  reasonInput.dispatchEvent(new Event('input'));
+  buttonNamed(q(t2(), '.itp-draft'), 'Cancel task').click();
+  await settle();
+  const canCall = m.calls.find((c) => c.method === 'ui.iteration.task.cancel');
+  assert.ok(canCall);
+  assert.equal((canCall.params as Record<string, unknown>).task, 't2');
+  assert.equal((canCall.params as Record<string, unknown>).reason, 'superseded');
+  assert.equal((canCall.params as Record<string, unknown>).expectedRevision, 3);
+});

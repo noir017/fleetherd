@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
@@ -44,6 +45,8 @@ const (
 	OpAddTasks     Op = "tasks.add"
 	OpDeliverTasks Op = "tasks.deliver"
 	OpEditTask     Op = "task.edit"
+	OpMoveTask     Op = "task.move"
+	OpCancelTask   Op = "task.cancel"
 	OpVerify       Op = "verify"
 	OpInspect      Op = "inspect"
 	OpAccept       Op = "accept"
@@ -287,6 +290,8 @@ const (
 	maxTitle = 300
 	maxText  = 60000
 	maxBatch = 200
+	minPriority = -1000
+	maxPriority = 1000
 )
 
 // CheckTasks validates a batch against the tasks already there: titles, sizes, choices, and that every need names
@@ -313,8 +318,18 @@ func CheckTasks(list []TaskInput, existing []store.Task) error {
 			return refuse(RefusedInvalid, say("task_long", "n", n, "max", maxText), "task %d is longer than %d bytes", n, maxText)
 		case t.Verify != "" && t.Verify != "require" && t.Verify != "waive":
 			return refuse(RefusedInvalid, say("task_bad_verify", "n", n), "task %d: verify is require, waive, or left out", n)
+		case t.Priority < minPriority || t.Priority > maxPriority:
+			return refuse(RefusedInvalid, say("bad_priority", "min", minPriority, "max", maxPriority), "task %d: priority must be between %d and %d", n, minPriority, maxPriority)
 		}
+		seenNeed := map[string]bool{}
 		for _, need := range t.Needs {
+			if t.Ref != "" && need == t.Ref {
+				return refuse(RefusedInvalid, say("self_need", "task", t.Ref), "task %d cannot depend on itself (%q)", n, need)
+			}
+			if seenNeed[need] {
+				return refuse(RefusedInvalid, say("duplicate_need", "task", fmt.Sprintf("#%d", n), "need", need), "task %d lists prerequisite %q more than once", n, need)
+			}
+			seenNeed[need] = true
 			if !known[need] {
 				return refuse(RefusedInvalid, say("task_bad_need", "n", n, "need", need), "task %d needs %q, which is neither a task of this iteration nor an earlier one in this batch", n, need)
 			}
@@ -476,12 +491,14 @@ func (e *Engine) AddTasks(ctx context.Context, a Actor, in AddInput) (AddResult,
 }
 
 type EditTaskInput struct {
-	Iteration        string  `json:"iteration,omitempty"`
-	Task             string  `json:"task,omitempty"`
-	Body             *string `json:"body,omitempty"`
-	Criteria         *string `json:"criteria,omitempty"`
-	ExpectedRevision int     `json:"expectedRevision,omitempty"`
-	RequestID        string  `json:"requestId,omitempty"`
+	Iteration        string    `json:"iteration,omitempty"`
+	Task             string    `json:"task,omitempty"`
+	Body             *string   `json:"body,omitempty"`
+	Criteria         *string   `json:"criteria,omitempty"`
+	Needs            *[]string `json:"needs,omitempty"`
+	Priority         *int      `json:"priority,omitempty"`
+	ExpectedRevision int       `json:"expectedRevision,omitempty"`
+	RequestID        string    `json:"requestId,omitempty"`
 }
 
 type EditTaskResult struct {
@@ -490,11 +507,14 @@ type EditTaskResult struct {
 	Revision  int            `json:"revision"`
 	SpecRev   int            `json:"specRev"`
 	Spec      store.TaskSpec `json:"spec"`
+	Needs     []string       `json:"needs,omitempty"`
+	Priority  int            `json:"priority"`
+	Position  int            `json:"position"`
 	Changed
 }
 
-// EditTask updates a task's body and/or acceptance criteria in place, leaving unset fields, id, source, dependencies,
-// order, approval, outputs, phase and rework count untouched.
+// EditTask updates a task's body, acceptance criteria, prerequisites and/or priority in place, leaving unset fields,
+// id, source, approval, outputs, phase and rework count untouched.
 func (e *Engine) EditTask(ctx context.Context, a Actor, in EditTaskInput) (EditTaskResult, error) {
 	if err := e.bindIteration(ctx, a, &in.Iteration); err != nil {
 		return EditTaskResult{}, err
@@ -502,8 +522,11 @@ func (e *Engine) EditTask(ctx context.Context, a Actor, in EditTaskInput) (EditT
 	if in.Iteration == "" || in.Task == "" {
 		return EditTaskResult{}, refuse(RefusedInvalid, say("need_task"), "say which iteration and task")
 	}
-	if in.Body == nil && in.Criteria == nil {
-		return EditTaskResult{}, refuse(RefusedInvalid, say("nothing_to_edit"), "give body, criteria, or both to update")
+	if in.Body == nil && in.Criteria == nil && in.Needs == nil && in.Priority == nil {
+		return EditTaskResult{}, refuse(RefusedInvalid, say("nothing_to_edit"), "give body, criteria, needs, or priority to update")
+	}
+	if in.Priority != nil && (*in.Priority < minPriority || *in.Priority > maxPriority) {
+		return EditTaskResult{}, refuse(RefusedInvalid, say("bad_priority", "min", minPriority, "max", maxPriority), "priority must be between %d and %d", minPriority, maxPriority)
 	}
 	it, err := e.iteration(ctx, a, in.Iteration, OpEditTask)
 	if err != nil {
@@ -512,6 +535,7 @@ func (e *Engine) EditTask(ctx context.Context, a Actor, in EditTaskInput) (EditT
 	key := requestKey(it, a, in.RequestID)
 	res := EditTaskResult{Iteration: it.ID, Task: in.Task}
 	var updated bool
+	var scheduleChanged bool
 	err = e.st.Tx(ctx, func(tx *store.Tx) error {
 		if key != "" {
 			if seen, err := tx.Seen(ctx, key); err != nil {
@@ -521,7 +545,7 @@ func (e *Engine) EditTask(ctx context.Context, a Actor, in EditTaskInput) (EditT
 				if err != nil {
 					return err
 				}
-				res.Revision, res.SpecRev, res.Spec = t.Revision, t.SpecRev, t.Spec
+				res.Revision, res.SpecRev, res.Spec, res.Needs, res.Priority, res.Position = t.Revision, t.SpecRev, t.Spec, t.Needs, t.Priority, t.Position
 				return nil
 			}
 		}
@@ -536,41 +560,110 @@ func (e *Engine) EditTask(ctx context.Context, a Actor, in EditTaskInput) (EditT
 			return refuse(RefusedStale, say("stale_task", "task", t.ID), "task %s changed since you looked at it; look again", t.ID)
 		}
 		spec := t.Spec
+		specChanged := false
 		var fields []string
 		if in.Body != nil {
 			if body := strings.TrimSpace(*in.Body); body != spec.Body {
 				spec.Body = body
 				fields = append(fields, "body")
+				specChanged = true
 			}
 		}
 		if in.Criteria != nil {
 			if crit := strings.TrimSpace(*in.Criteria); crit != spec.Criteria {
 				spec.Criteria = crit
 				fields = append(fields, "criteria")
+				specChanged = true
 			}
 		}
 		if len(spec.Body)+len(spec.Criteria) > maxText {
 			return refuse(RefusedInvalid, say("task_edit_long", "task", t.ID, "max", maxText), "task %s body and criteria are longer than %d bytes", t.ID, maxText)
 		}
-		if len(fields) > 0 {
-			if err := tx.UpdateTask(ctx, it.ID, t.ID, store.TaskUpdate{Spec: &spec, BumpSpecRev: true}); err != nil {
+		newNeeds := t.Needs
+		needsChanged := false
+		if in.Needs != nil {
+			if isFinishedPhase(t.Phase) {
+				return refuse(RefusedInvalid, say("task_finished", "task", t.ID, "phase", t.Phase), "task %s is already %s; its dependencies cannot be changed", t.ID, t.Phase)
+			}
+			if t.Phase != store.PhaseWork {
+				return refuse(RefusedInvalid, say("task_in_flight", "task", t.ID, "phase", t.Phase), "task %s is in %s; its dependencies cannot be changed while in flight", t.ID, t.Phase)
+			}
+			if busy, err := working(ctx, tx, it, t.ID, ""); err != nil {
+				return err
+			} else if busy {
+				return refuse(RefusedInvalid, say("task_in_flight", "task", t.ID, "phase", t.Phase), "task %s has an active session; its dependencies cannot be changed while in flight", t.ID)
+			}
+			all, err := tx.Tasks(ctx, it.ID)
+			if err != nil {
 				return err
 			}
-			nextRev, nextSpecRev := t.Revision+1, t.SpecRev+1
+			validated, err := validateNeeds(t.ID, *in.Needs, all)
+			if err != nil {
+				return err
+			}
+			if !slices.Equal(validated, t.Needs) {
+				newNeeds = validated
+				needsChanged = true
+				fields = append(fields, "needs")
+			}
+		}
+		newPriority := t.Priority
+		priorityChanged := false
+		if in.Priority != nil {
+			if isFinishedPhase(t.Phase) {
+				return refuse(RefusedInvalid, say("task_finished", "task", t.ID, "phase", t.Phase), "task %s is already %s; its priority cannot be changed", t.ID, t.Phase)
+			}
+			if *in.Priority != t.Priority {
+				newPriority = *in.Priority
+				priorityChanged = true
+				fields = append(fields, "priority")
+			}
+		}
+		if len(fields) > 0 {
+			if needsChanged {
+				if err := tx.ReplaceNeeds(ctx, it.ID, t.ID, newNeeds); err != nil {
+					return err
+				}
+			}
+			u := store.TaskUpdate{}
+			if specChanged {
+				u.Spec = &spec
+			}
+			if specChanged || needsChanged {
+				u.BumpSpecRev = true
+			}
+			if priorityChanged {
+				u.Priority = &newPriority
+			}
+			if err := tx.UpdateTask(ctx, it.ID, t.ID, u); err != nil {
+				return err
+			}
+			nextRev, nextSpecRev := t.Revision+1, t.SpecRev
+			if u.BumpSpecRev {
+				nextSpecRev++
+			}
+			detail := map[string]any{"fields": strings.Join(fields, ","), "revision": nextRev, "specRev": nextSpecRev}
+			if needsChanged {
+				detail["needs"] = strings.Join(newNeeds, ",")
+			}
+			if priorityChanged {
+				detail["priority"] = newPriority
+			}
 			if _, err := tx.Record(ctx, store.HistoryEntry{
 				IID:      it.ID,
 				Task:     t.ID,
 				EventKey: fmt.Sprintf("task_edited:%s:%s:%d", it.ID, t.ID, nextRev),
 				Actor:    a.label(),
 				Kind:     "task_edited",
-				Detail:   mustJSON(map[string]any{"fields": strings.Join(fields, ","), "revision": nextRev, "specRev": nextSpecRev}),
+				Detail:   mustJSON(detail),
 			}); err != nil {
 				return err
 			}
-			res.Revision, res.SpecRev, res.Spec = nextRev, nextSpecRev, spec
+			res.Revision, res.SpecRev, res.Spec, res.Needs, res.Priority, res.Position = nextRev, nextSpecRev, spec, newNeeds, newPriority, t.Position
 			updated = true
+			scheduleChanged = needsChanged || priorityChanged
 		} else {
-			res.Revision, res.SpecRev, res.Spec = t.Revision, t.SpecRev, t.Spec
+			res.Revision, res.SpecRev, res.Spec, res.Needs, res.Priority, res.Position = t.Revision, t.SpecRev, t.Spec, t.Needs, t.Priority, t.Position
 		}
 		if key == "" {
 			return nil
@@ -583,6 +676,9 @@ func (e *Engine) EditTask(ctx context.Context, a Actor, in EditTaskInput) (EditT
 	}
 	if updated {
 		e.changed(it.ID)
+		if scheduleChanged {
+			e.Wake(it.ID)
+		}
 	}
 	res.Changed, err = e.changedRows(ctx, it, in.Task)
 	return res, err
@@ -727,7 +823,7 @@ func (e *Engine) Verify(ctx context.Context, a Actor, in VerifyInput) (VerifyRes
 
 // applyVerdict moves a task on by a verdict on its current version, while that version is not taken in.
 func applyVerdict(ctx context.Context, tx *store.Tx, it store.Iteration, t store.Task, out store.Output, v *store.Verdict) error {
-	if (out.Acceptance != nil && out.Acceptance.Decision == store.Accepted) || it.State == store.StateTerminated {
+	if (out.Acceptance != nil && out.Acceptance.Decision == store.Accepted) || it.State == store.StateTerminated || t.Phase == store.PhaseCancelled || t.Phase == store.PhaseSkipped {
 		return nil
 	}
 	if personOnly(it.Config, t, out) && v.By.Kind != string(ActorHuman) {
