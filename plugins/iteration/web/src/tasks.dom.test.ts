@@ -181,3 +181,32 @@ test('only the actions the plugin offers are buttons', () => {
   assert.deepEqual(names, ['Send back']);
   assert.equal(m.host.querySelector('input.itp-check'), null, 'nothing to accept, nothing to tick');
 });
+
+test('conflict resolution for a task or fallback branch shows progress without entering Needs you', () => {
+  const m = mount();
+  const b = board([
+    row({
+      id: 't1',
+      phase: 'work',
+      runState: 'working',
+      workTopicId: 'topic-w1',
+      delivery: { kind: 'conflict', target: 'main', conflict: { target: 'main', files: ['shared.txt'] } },
+    }),
+  ]);
+  m.tab.update({
+    ...b,
+    iteration: {
+      ...b.iteration,
+      landing: { pending: 1, branch: 'iter/i1/landing', reason: 'merge_conflict', resolving: true, agent: 'cx', topicId: 'topic-land' },
+    },
+  });
+  assert.equal(m.host.querySelectorAll('.itp-group.is-needs .itp-row').length, 0);
+  assert.equal(m.host.querySelectorAll('.itp-group.is-working .itp-row').length, 1);
+  assert.match(q(m.host, '.itp-row[data-task="t1"] .itp-standing').textContent ?? '', /Resolving merge conflict/);
+  assert.match(q(m.host, '.itp-row[data-task="t1"] .itp-card.is-soft').textContent ?? '', /shared\.txt/);
+  const landingCard = q(m.host, '.itp-itdec .itp-row.is-working');
+  assert.equal(m.host.querySelector('.itp-itdec .itp-row.is-needs'), null);
+  assert.match(landingCard.textContent ?? '', /cx resolving merge conflict/);
+  buttonNamed(landingCard, 'Work chat').click();
+  assert.deepEqual(m.opened, ['topic-land']);
+});

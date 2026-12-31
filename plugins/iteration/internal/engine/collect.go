@@ -47,6 +47,8 @@ func (e *Engine) collect(ctx context.Context, it store.Iteration, run store.Run)
 		return e.collectReview(ctx, it, run)
 	case store.RoleManager:
 		return e.collectManager(ctx, it, run)
+	case store.RoleLanding:
+		return e.collectLanding(ctx, it, run)
 	}
 	reply, facts, err := e.readReply(ctx, run, last)
 	if err != nil {
@@ -146,6 +148,24 @@ func (e *Engine) collectReview(ctx context.Context, it store.Iteration, run stor
 	})
 }
 
+// collectLanding ends a fallback-branch conflict-resolution session and immediately retries landing onto target.
+func (e *Engine) collectLanding(ctx context.Context, it store.Iteration, run store.Run) error {
+	err := e.update(ctx, run.ID, store.RunCollecting, func(tx *store.Tx, r *store.Run) error {
+		r.State, r.EndedAt = store.RunCollected, tx.Now()
+		_, err := tx.Record(ctx, store.HistoryEntry{
+			IID: it.ID, EventKey: "landing_done:" + run.ID, Actor: "plugin", Kind: "landing_resolved",
+			Detail: mustJSON(map[string]string{"run": run.ID}),
+		})
+		return err
+	})
+	if err == nil {
+		e.retryLanding(it.ID)
+		e.changed(it.ID)
+		e.Wake(it.ID)
+	}
+	return err
+}
+
 // gapsCleared says a version's gaps were weighed by a passing verdict: anyone's, but a person's when the task is not
 // reviewed and there is no commit to it.
 func gapsCleared(c store.Config, t store.Task, o store.Output) bool {
@@ -226,15 +246,25 @@ func (e *Engine) gitFacts(ctx context.Context, it store.Iteration, in store.RunI
 	if head == in.BaseOID {
 		return g, nil
 	}
-	if ok, err := h.IsAncestor(ctx, in.BaseOID, head); err != nil {
+	base := in.BaseOID
+	if ok, err := h.IsAncestor(ctx, base, head); err != nil {
 		return nil, err
 	} else if !ok {
-		return nil, &gitops.Failed{Args: []string{"merge-base"}, Stderr: fmt.Sprintf("%s in %s no longer has the base %s in its history", head, in.Worktree, in.BaseOID)}
+		if in.Conflict != nil && in.Conflict.TargetAt != "" {
+			if ok2, err2 := h.IsAncestor(ctx, in.Conflict.TargetAt, head); err2 == nil && ok2 {
+				base = in.Conflict.TargetAt
+				g.Base = base
+			} else {
+				return nil, &gitops.Failed{Args: []string{"merge-base"}, Stderr: fmt.Sprintf("%s in %s no longer has the base %s in its history", head, in.Worktree, in.BaseOID)}
+			}
+		} else {
+			return nil, &gitops.Failed{Args: []string{"merge-base"}, Stderr: fmt.Sprintf("%s in %s no longer has the base %s in its history", head, in.Worktree, in.BaseOID)}
+		}
 	}
-	if g.Commits, err = h.CountCommits(ctx, in.BaseOID, head); err != nil {
+	if g.Commits, err = h.CountCommits(ctx, base, head); err != nil {
 		return nil, err
 	}
-	files, err := h.ChangedFiles(ctx, in.BaseOID, head)
+	files, err := h.ChangedFiles(ctx, base, head)
 	if err != nil {
 		return nil, err
 	}

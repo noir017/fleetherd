@@ -274,7 +274,11 @@ func planRun(ctx context.Context, tx *store.Tx, it store.Iteration, t store.Task
 		if err != nil {
 			return nil, err
 		}
-		run.Input.Return = returnOf(out)
+		if out.Delivery != nil && out.Delivery.Conflict != nil {
+			run.Input.Conflict = out.Delivery.Conflict
+		} else {
+			run.Input.Return = returnOf(out)
+		}
 	}
 	return run, nil
 }
@@ -476,6 +480,8 @@ func resumeMessage(it store.Iteration, run store.Run) string {
 	switch run.Role {
 	case store.RoleManager:
 		return "The iteration has resumed; continue from where you left off."
+	case store.RoleLanding:
+		return fmt.Sprintf("Continue resolving the merge conflict on branch %s in %s.", run.Input.Branch, run.Input.Cwd)
 	case store.RoleReview:
 		msg := fmt.Sprintf("Continue reviewing %s version %d from where you left off.", run.Task, run.Input.OutputRev)
 		if run.Input.Cwd != "" {
@@ -531,7 +537,9 @@ func turnEnded(code, prefix, why string) saidErr {
 // failRun ends a run that cannot go on. When its session failed, the task goes to the next candidate, until each
 // candidate has failed it once in a row; anything else, a stopped turn included, waits for someone.
 func (e *Engine) failRun(ctx context.Context, runID string, cause error) error {
-	return e.st.Tx(ctx, func(tx *store.Tx) error {
+	retryLanding := false
+	var landingIID string
+	err := e.st.Tx(ctx, func(tx *store.Tx) error {
 		run, err := tx.Run(ctx, runID)
 		if err != nil || run.EndedAt != 0 || run.State == store.RunPaused {
 			return err
@@ -558,6 +566,37 @@ func (e *Engine) failRun(ctx context.Context, runID string, cause error) error {
 				return err
 			}
 		}
+		if run.Role == store.RoleLanding {
+			it, err := tx.Iteration(ctx, run.IID)
+			if err != nil {
+				return err
+			}
+			if sessionFailure(cause, from) {
+				n, err := landingFailedInARow(ctx, tx, run)
+				if err != nil {
+					return err
+				}
+				if n < len(candidates(it.Config, store.RoleWork)) {
+					retryLanding, landingIID = true, run.IID
+				}
+			}
+			if !retryLanding {
+				outs, err := tx.Outputs(ctx, run.IID)
+				if err != nil {
+					return err
+				}
+				for _, o := range outs {
+					d := o.Delivery
+					if !d.Pending() {
+						continue
+					}
+					d.Fallback.Reason, d.Fallback.Detail = WaitMergeBlocked, detail
+					if err := tx.UpdateOutput(ctx, run.IID, o.Task, o.Rev, store.OutputUpdate{Delivery: d}); err != nil {
+						return err
+					}
+				}
+			}
+		}
 		if run.Task != "" {
 			it, err := tx.Iteration(ctx, run.IID)
 			if err != nil {
@@ -581,6 +620,34 @@ func (e *Engine) failRun(ctx context.Context, runID string, cause error) error {
 			Detail: mustJSON(map[string]string{"run": run.ID, "state": from, "error": errText(cause)})})
 		return err
 	})
+	if err == nil && retryLanding {
+		e.retryLanding(landingIID)
+		e.Wake(landingIID)
+	}
+	return err
+}
+
+func landingFailedInARow(ctx context.Context, tx *store.Tx, run store.Run) (int, error) {
+	runs, err := tx.RoleRuns(ctx, run.IID, store.RoleLanding)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for i := len(runs) - 1; i >= 0; i-- {
+		r := runs[i]
+		if r.Role != store.RoleLanding {
+			continue
+		}
+		if r.State != store.RunFailed {
+			break
+		}
+		if run.Input.Conflict != nil && (r.Input.Conflict == nil ||
+			r.Input.Conflict.TargetAt != run.Input.Conflict.TargetAt || r.Input.Conflict.SourceAt != run.Input.Conflict.SourceAt) {
+			break
+		}
+		n++
+	}
+	return n, nil
 }
 
 func sessionFailure(cause error, state string) bool {
@@ -821,7 +888,10 @@ func runGrant(it store.Iteration, run store.Run) string {
 // says where to work.
 func (e *Engine) open(ctx context.Context, it store.Iteration, run store.Run) error {
 	title := "main agent"
-	if run.Task != "" {
+	switch {
+	case run.Role == store.RoleLanding:
+		title = "landing conflict"
+	case run.Task != "":
 		task, err := e.st.Task(ctx, it.ID, run.Task)
 		if err != nil {
 			return err
@@ -896,6 +966,9 @@ func (e *Engine) message(ctx context.Context, it store.Iteration, run store.Run)
 		}
 		return ManagerBrief(it, run, s, f.decisions()), nil
 	}
+	if run.Role == store.RoleLanding {
+		return LandingConflictBrief(it, run), nil
+	}
 	task, err := e.st.Task(ctx, it.ID, run.Task)
 	if err != nil {
 		return "", err
@@ -912,6 +985,8 @@ func (e *Engine) message(ctx context.Context, it store.Iteration, run store.Run)
 			return "", err
 		}
 		text = ReviewBrief(it, task, run, out, body)
+	case run.Input.Conflict != nil:
+		text = ConflictBrief(it, task, run)
 	case run.Input.Return != nil:
 		text = ReworkBrief(it, task, run)
 	default:

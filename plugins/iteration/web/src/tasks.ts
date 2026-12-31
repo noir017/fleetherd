@@ -1,7 +1,7 @@
 import { failure, requestId, type Board, type Changed, type TaskRow } from './api.js';
 import { act, refreshDetail, renderIterationDecision, renderRow, RowState, type RowHost } from './card.js';
 import { div, ic, Keyed, place, type Ctx } from './dom.js';
-import { word } from './i18n.js';
+import { say, word } from './i18n.js';
 import { blockers, GROUPS, grouped, matches, type Group } from './model.js';
 
 /** What the task list remembers for the life of the page, per iteration. */
@@ -121,17 +121,23 @@ export class TasksTab implements RowHost {
     const landing = this.board?.iteration.landing;
     ui.render(
       landing
-        ? renderIterationDecision(
-            this.ctx,
-            {
-              iteration: this.env.iteration,
-              kind: 'landing',
-              summary: t('landingN', { n: landing.pending, branch: landing.branch }) + (landing.reason ? ` · ${word(t, 'landing', landing.reason)}` : ''),
-              ...(landing.detail ? { detail: landing.detail } : {}),
-              actions: this.board?.iteration.actions ?? [],
-            },
-            () => this.env.reload(),
-          )
+        ? landing.resolving || landing.reason === 'merge_conflict'
+          ? ui.html`<div class="itp-row is-working"><div class="itp-card is-soft">
+              <div class="itp-reason">${landing.agent ? t('landingResolving', { n: landing.pending, branch: landing.branch, agent: landing.agent }) : t('landingResolvingNoAgent', { n: landing.pending, branch: landing.branch })}</div>
+              ${landing.detail ? ui.html`<div class="itp-why">${say(t, landing.detail)}</div>` : ui.nothing}
+              ${landing.topicId ? ui.html`<div class="itp-acts"><button type="button" class="fh-btn fh-btn--secondary" @click=${() => this.ctx.client.openTopic(landing.topicId!)}>${ic(ui, 'chat')}<span>${t('act.chat')}</span></button></div>` : ui.nothing}
+            </div></div>`
+          : renderIterationDecision(
+              this.ctx,
+              {
+                iteration: this.env.iteration,
+                kind: 'landing',
+                summary: t('landingN', { n: landing.pending, branch: landing.branch }) + (landing.reason ? ` · ${word(t, 'landing', landing.reason)}` : ''),
+                ...(landing.detail ? { detail: landing.detail } : {}),
+                actions: this.board?.iteration.actions ?? [],
+              },
+              () => this.env.reload(),
+            )
         : ui.nothing,
       this.itDecision,
     );

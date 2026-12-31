@@ -35,7 +35,15 @@ export interface Summary {
   readonly needs?: number;
   readonly reworkLimit?: number;
   readonly current?: { readonly task: string; readonly title: string; readonly agent?: string };
-  readonly landing?: { readonly pending: number; readonly branch: string; readonly reason?: string; readonly detail?: Said };
+  readonly landing?: {
+    readonly pending: number;
+    readonly branch: string;
+    readonly reason?: string;
+    readonly detail?: Said;
+    readonly resolving?: boolean;
+    readonly agent?: string;
+    readonly topicId?: string;
+  };
   readonly mainTopicId?: string;
   readonly waitUntil?: number;
   readonly actions?: readonly string[];
@@ -59,6 +67,18 @@ export interface Acceptance {
   readonly at: number;
 }
 
+export interface Conflict {
+  readonly target: string;
+  readonly targetAt?: string;
+  readonly source?: string;
+  readonly sourceAt?: string;
+  readonly worktree?: string;
+  readonly goal?: string;
+  readonly files?: readonly string[];
+  readonly error?: string;
+  readonly fallback?: boolean;
+}
+
 export interface Delivery {
   readonly kind: string;
   readonly target?: string;
@@ -66,6 +86,7 @@ export interface Delivery {
   readonly to?: string;
   readonly method?: string;
   readonly fallback?: { readonly branch: string; readonly tip?: string; readonly reason?: string; readonly detail?: Said; readonly landedTo?: string };
+  readonly conflict?: Conflict;
   readonly at?: number;
 }
 

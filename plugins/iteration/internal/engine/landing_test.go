@@ -107,14 +107,23 @@ func TestABlockedTargetKeepsWorkOnTheFallbackBranch(t *testing.T) {
 	gitOut(t, r.root, "rev-parse", "--verify", "refs/heads/"+fb)
 }
 
-func TestARealConflictWaitsAndTheOthersGoOn(t *testing.T) {
+func TestARealConflictReturnsToExecutorAndLands(t *testing.T) {
 	r := newRig(t)
+	before := r.personsWork()
 	var mu sync.Mutex
 	started := 0
 	both := make(chan struct{})
+	topics := map[string]string{}
+	var conflictPrompt string
+	var conflictTopic string
+	conflictHit := make(chan struct{})
+	releaseConflict := make(chan struct{})
+	var conflictOnce sync.Once
+
 	shared := func(title string) func(topic, cwd, prompt string) (string, error) {
 		return func(topic, cwd, prompt string) (string, error) {
 			mu.Lock()
+			topics[title] = topic
 			started++
 			if started == 2 {
 				close(both)
@@ -124,7 +133,30 @@ func TestARealConflictWaitsAndTheOthersGoOn(t *testing.T) {
 			return writes(title, "shared.txt", title+" wrote this\n")(topic, cwd, prompt)
 		}
 	}
-	r.gw.agent = func(topic, cwd, prompt string) (string, error) {
+	workAgent := func(topic, cwd, prompt string) (string, error) {
+		if strings.Contains(prompt, "could not be merged") {
+			mu.Lock()
+			conflictPrompt = prompt
+			conflictTopic = topic
+			mu.Unlock()
+			conflictOnce.Do(func() { close(conflictHit) })
+			<-releaseConflict
+			// Resolve the conflict by merging main and keeping both lines.
+			cmd := exec.Command("git", "merge", "--no-commit", "--no-ff", "main")
+			cmd.Dir = cwd
+			_, _ = cmd.CombinedOutput()
+			if err := os.WriteFile(filepath.Join(cwd, "shared.txt"), []byte("one wrote this\ntwo wrote this\n"), 0o644); err != nil {
+				return "", err
+			}
+			for _, args := range [][]string{{"add", "shared.txt"}, {"-c", "user.name=agent", "-c", "user.email=agent@local", "commit", "-qm", "resolve conflict"}} {
+				c := exec.Command("git", args...)
+				c.Dir = cwd
+				if out, err := c.CombinedOutput(); err != nil {
+					return "", &os.PathError{Op: string(out), Path: cwd, Err: err}
+				}
+			}
+			return "resolved shared.txt conflict", nil
+		}
 		switch {
 		case strings.HasPrefix(prompt, "one"):
 			return shared("one")(topic, cwd, prompt)
@@ -133,31 +165,356 @@ func TestARealConflictWaitsAndTheOthersGoOn(t *testing.T) {
 		}
 		return committer(topic, cwd, prompt)
 	}
-	it := r.begin(func(c *store.Config) { plainSettings(c); c.Concurrency = 3 }, titled("one", "two", "three")...)
-	var stuck string
-	deadline := time.Now().Add(20 * time.Second)
-	for stuck == "" && time.Now().Before(deadline) {
-		for _, id := range []string{"t1", "t2"} {
-			if task, _ := r.st.Task(context.Background(), it.ID, id); task.WaitReason == WaitMergeConflict {
-				stuck = id
-				if !strings.Contains(said(task.WaitDetail), "shared.txt") {
-					t.Fatalf("conflict detail %s", said(task.WaitDetail))
-				}
-			}
-		}
-		time.Sleep(20 * time.Millisecond)
+	reviews := 0
+	r.roles(workAgent, func(topic, _, _ string) (string, error) {
+		mu.Lock()
+		reviews++
+		mu.Unlock()
+		r.toolVerdict(topic, "pass", "verified")
+		return "passed", nil
+	})
+	it := r.begin(func(c *store.Config) {
+		c.Verification = "all"
+		c.Acceptance = "auto"
+		c.Concurrency = 3
+	}, titled("one", "two", "three")...)
+
+	select {
+	case <-conflictHit:
+	case <-time.After(20 * time.Second):
+		t.Fatal("conflict was never returned to executor")
 	}
-	if stuck == "" {
-		t.Fatal("no task waits on its conflict")
-	}
+
+	// Other ready task continues undisturbed and lands on main.
 	r.waitTask(it.ID, "t3", func(t store.Task) bool { return t.Phase == store.PhaseDone })
 	gitOut(t, r.root, "cat-file", "-e", "main:three.txt")
-	if _, err := os.Stat(filepath.Join(r.root, worktreeRel(it.ID, stuck), "shared.txt")); err != nil {
+
+	ctx := context.Background()
+	cur, err := r.st.Iteration(ctx, it.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	board, err := r.eng.Board(ctx, cur)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if board.Iteration.Needs != 0 {
+		t.Fatalf("expected Needs == 0 during conflict resolution, got %d", board.Iteration.Needs)
+	}
+
+	// Find which task hit the conflict and verify its state & session reuse.
+	var conflictTask store.Task
+	for _, id := range []string{"t1", "t2"} {
+		tk, _ := r.st.Task(ctx, it.ID, id)
+		if tk.Phase == store.PhaseWork {
+			conflictTask = tk
+		}
+	}
+	if conflictTask.ID == "" {
+		t.Fatal("expected one of t1/t2 to be in PhaseWork for conflict resolution")
+	}
+	if conflictTask.Reworks != 0 {
+		t.Fatalf("expected Reworks == 0, got %d", conflictTask.Reworks)
+	}
+	if conflictTask.WaitReason != "" {
+		t.Fatalf("expected empty WaitReason during conflict resolution, got %q", conflictTask.WaitReason)
+	}
+	mu.Lock()
+	origTopic := topics[conflictTask.Spec.Title]
+	gotTopic := conflictTopic
+	gotPrompt := conflictPrompt
+	mu.Unlock()
+	if gotTopic != origTopic {
+		t.Fatalf("expected conflict to reuse original work topic %q, got %q", origTopic, gotTopic)
+	}
+	for _, want := range []string{"main", BranchPrefix(it.ID) + conflictTask.ID, worktreeRel(it.ID, conflictTask.ID), "shared.txt"} {
+		if !strings.Contains(gotPrompt, want) {
+			t.Fatalf("conflict prompt missing %q:\n%s", want, gotPrompt)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(r.root, worktreeRel(it.ID, conflictTask.ID), "shared.txt")); err != nil {
 		t.Fatalf("the conflicting task's worktree is gone: %v", err)
 	}
-	gitOut(t, r.root, "rev-parse", "--verify", "refs/heads/"+BranchPrefix(it.ID)+stuck)
 	if s := gitOut(t, r.root, "status", "--porcelain", "--untracked-files=no"); strings.Contains(s, "UU") {
 		t.Fatalf("a conflict was left in the person's checkout: %s", s)
+	}
+
+	// Let executor resolve the conflict; it must go through normal review -> accept -> deliver.
+	close(releaseConflict)
+	r.waitState(it.ID, store.StateCompleted, 20*time.Second)
+
+	got := gitOut(t, r.root, "show", "main:shared.txt")
+	if !strings.Contains(got, "one wrote this") || !strings.Contains(got, "two wrote this") {
+		t.Fatalf("main:shared.txt missing merged content: %q", got)
+	}
+	finalTask, _ := r.st.Task(ctx, it.ID, conflictTask.ID)
+	if finalTask.Reworks != 0 {
+		t.Fatalf("expected final Reworks == 0, got %d", finalTask.Reworks)
+	}
+	mu.Lock()
+	gotReviews := reviews
+	mu.Unlock()
+	if gotReviews < 4 {
+		t.Fatalf("expected conflict resolution output to go through review (at least 4 reviews for 3 tasks + 1 conflict rev), got %d", gotReviews)
+	}
+	if after := r.personsWork(); after != before {
+		t.Fatalf("the person's work changed:\n%s\n%s", before, after)
+	}
+}
+
+func TestFallbackMergeConflictReturnsToExecutor(t *testing.T) {
+	r := newRig(t)
+	var mu sync.Mutex
+	started := 0
+	both := make(chan struct{})
+	var conflictPrompt string
+
+	r.gw.agent = func(topic, cwd, prompt string) (string, error) {
+		if strings.Contains(prompt, "could not be merged") {
+			mu.Lock()
+			conflictPrompt = prompt
+			mu.Unlock()
+			// Merge the fallback branch and resolve shared.txt.
+			fb := ""
+			for _, line := range strings.Split(prompt, "\n") {
+				if strings.HasPrefix(line, "- Target branch: ") {
+					fb = strings.Fields(strings.TrimPrefix(line, "- Target branch: "))[0]
+				}
+			}
+			cmd := exec.Command("git", "merge", "--no-commit", "--no-ff", fb)
+			cmd.Dir = cwd
+			_, _ = cmd.CombinedOutput()
+			if err := os.WriteFile(filepath.Join(cwd, "shared.txt"), []byte("one on fb\ntwo on fb\n"), 0o644); err != nil {
+				return "", err
+			}
+			for _, args := range [][]string{{"add", "shared.txt"}, {"-c", "user.name=agent", "-c", "user.email=agent@local", "commit", "-qm", "resolve fallback conflict"}} {
+				c := exec.Command("git", args...)
+				c.Dir = cwd
+				if out, err := c.CombinedOutput(); err != nil {
+					return "", &os.PathError{Op: string(out), Path: cwd, Err: err}
+				}
+			}
+			return "resolved fallback conflict", nil
+		}
+		mu.Lock()
+		started++
+		if started == 2 {
+			close(both)
+		}
+		mu.Unlock()
+		<-both
+		// Both tasks write notes.txt (which is untracked in person's checkout, forcing fallback) and conflicting shared.txt.
+		if err := os.WriteFile(filepath.Join(cwd, "notes.txt"), []byte("agent notes\n"), 0o644); err != nil {
+			return "", err
+		}
+		title := strings.SplitN(prompt, "\n", 2)[0]
+		if err := os.WriteFile(filepath.Join(cwd, "shared.txt"), []byte(title+" on fb\n"), 0o644); err != nil {
+			return "", err
+		}
+		for _, args := range [][]string{{"add", "notes.txt", "shared.txt"}, {"-c", "user.name=agent", "-c", "user.email=agent@local", "commit", "-qm", title}} {
+			c := exec.Command("git", args...)
+			c.Dir = cwd
+			if out, err := c.CombinedOutput(); err != nil {
+				return "", &os.PathError{Op: string(out), Path: cwd, Err: err}
+			}
+		}
+		return "committed " + title, nil
+	}
+
+	it := r.begin(func(c *store.Config) { plainSettings(c); c.Concurrency = 2 }, titled("one", "two")...)
+	for _, id := range []string{"t1", "t2"} {
+		r.waitTask(it.ID, id, func(tk store.Task) bool { return tk.Phase == store.PhaseDone })
+	}
+	fb := FallbackBranch(it.ID)
+	mu.Lock()
+	gotPrompt := conflictPrompt
+	mu.Unlock()
+	for _, want := range []string{fb, "shared.txt"} {
+		if !strings.Contains(gotPrompt, want) {
+			t.Fatalf("fallback conflict prompt missing %q:\n%s", want, gotPrompt)
+		}
+	}
+	got := gitOut(t, r.root, "show", fb+":shared.txt")
+	if !strings.Contains(got, "one on fb") || !strings.Contains(got, "two on fb") {
+		t.Fatalf("%s:shared.txt missing merged content: %q", fb, got)
+	}
+	for _, id := range []string{"t1", "t2"} {
+		tk, _ := r.st.Task(context.Background(), it.ID, id)
+		if tk.Reworks != 0 {
+			t.Fatalf("task %s Reworks == %d, want 0", id, tk.Reworks)
+		}
+	}
+}
+
+func TestFallbackToTargetConflictDispatchesExecutorAndLands(t *testing.T) {
+	r := newRig(t)
+	var mu sync.Mutex
+	var landingPrompt string
+	landingHit := make(chan struct{})
+	releaseLanding := make(chan struct{})
+	var once sync.Once
+
+	r.gw.agent = func(topic, cwd, prompt string) (string, error) {
+		if strings.Contains(prompt, "could not be merged back into") {
+			mu.Lock()
+			landingPrompt = prompt
+			mu.Unlock()
+			once.Do(func() { close(landingHit) })
+			<-releaseLanding
+			wt := cwd
+			for _, line := range strings.Split(prompt, "\n") {
+				if strings.HasPrefix(line, "- Worktree: ") {
+					wt = strings.TrimSpace(strings.TrimPrefix(line, "- Worktree: "))
+				}
+			}
+			// Resolve by rebasing fallback branch onto main (tests rebase + markLanded).
+			cmd := exec.Command("git", "-c", "user.name=agent", "-c", "user.email=agent@local", "rebase", "main")
+			cmd.Dir = wt
+			_, _ = cmd.CombinedOutput()
+			if err := os.WriteFile(filepath.Join(wt, "shared.txt"), []byte("main line\nagent line\n"), 0o644); err != nil {
+				return "", err
+			}
+			for _, args := range [][]string{{"add", "shared.txt"}, {"-c", "user.name=agent", "-c", "user.email=agent@local", "-c", "core.editor=true", "rebase", "--continue"}} {
+				c := exec.Command("git", args...)
+				c.Dir = wt
+				if out, err := c.CombinedOutput(); err != nil {
+					return "", &os.PathError{Op: string(out), Path: wt, Err: err}
+				}
+			}
+			return "rebased fallback branch onto main", nil
+		}
+		if err := os.WriteFile(filepath.Join(cwd, "notes.txt"), []byte("agent notes\n"), 0o644); err != nil {
+			return "", err
+		}
+		if err := os.WriteFile(filepath.Join(cwd, "shared.txt"), []byte("agent line\n"), 0o644); err != nil {
+			return "", err
+		}
+		for _, args := range [][]string{{"add", "notes.txt", "shared.txt"}, {"-c", "user.name=agent", "-c", "user.email=agent@local", "commit", "-qm", "task on fallback"}} {
+			c := exec.Command("git", args...)
+			c.Dir = cwd
+			if out, err := c.CombinedOutput(); err != nil {
+				return "", &os.PathError{Op: string(out), Path: cwd, Err: err}
+			}
+		}
+		return "committed on fallback", nil
+	}
+
+	it := r.begin(plainSettings, titled("first task")...)
+	r.waitTask(it.ID, "t1", func(tk store.Task) bool { return tk.Phase == store.PhaseDone })
+
+	// Wait until landing_pending is recorded, then lock repo while simulating user's commit on main.
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if cur, _ := r.st.Iteration(context.Background(), it.ID); cur.StateReason.Set() {
+			break
+		}
+	}
+	lock := r.eng.repoLock(it.Config.Host, it.Config.Root)
+	lock.Lock()
+	if err := os.Remove(filepath.Join(r.root, "notes.txt")); err != nil {
+		lock.Unlock()
+		t.Fatal(err)
+	}
+	mustWrite(t, filepath.Join(r.root, "shared.txt"), "main line\n")
+	gitOut(t, r.root, "add", "shared.txt")
+	gitOut(t, r.root, "-c", "user.name=p", "-c", "user.email=p@local", "commit", "-qm", "main shared")
+	lock.Unlock()
+
+	if _, err := r.eng.RetryLanding(context.Background(), person, it.ID); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-landingHit:
+	case <-time.After(20 * time.Second):
+		t.Fatal("fallback-to-target conflict was never dispatched to executor")
+	}
+
+	ctx := context.Background()
+	cur, _ := r.st.Iteration(ctx, it.ID)
+	board, err := r.eng.Board(ctx, cur)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if board.Iteration.Landing == nil || !board.Iteration.Landing.Resolving {
+		t.Fatalf("expected Landing.Resolving == true, got %s", mustJSONText(board.Iteration.Landing))
+	}
+	if board.Iteration.Needs != 0 {
+		t.Fatalf("expected Needs == 0 while resolving fallback conflict, got %d", board.Iteration.Needs)
+	}
+	mu.Lock()
+	gotPrompt := landingPrompt
+	mu.Unlock()
+	for _, want := range []string{"main", FallbackBranch(it.ID), fallbackWorktree(it.ID), "shared.txt"} {
+		if !strings.Contains(gotPrompt, want) {
+			t.Fatalf("landing conflict prompt missing %q:\n%s", want, gotPrompt)
+		}
+	}
+
+	close(releaseLanding)
+	r.waitState(it.ID, store.StateCompleted, 20*time.Second)
+	got := gitOut(t, r.root, "show", "main:shared.txt")
+	if !strings.Contains(got, "main line") || !strings.Contains(got, "agent line") {
+		t.Fatalf("main:shared.txt missing resolved content: %q", got)
+	}
+}
+
+func TestConflictPluginRestartDoesNotDispatchTwice(t *testing.T) {
+	r := newRig(t)
+	var mu sync.Mutex
+	started := 0
+	both := make(chan struct{})
+	conflictCalls := 0
+	conflictHit := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+
+	r.gw.agent = func(topic, cwd, prompt string) (string, error) {
+		if strings.Contains(prompt, "could not be merged") {
+			mu.Lock()
+			conflictCalls++
+			mu.Unlock()
+			once.Do(func() { close(conflictHit) })
+			<-release
+			cmd := exec.Command("git", "merge", "--no-commit", "--no-ff", "main")
+			cmd.Dir = cwd
+			_, _ = cmd.CombinedOutput()
+			if err := os.WriteFile(filepath.Join(cwd, "shared.txt"), []byte("one\ntwo\n"), 0o644); err != nil {
+				return "", err
+			}
+			for _, args := range [][]string{{"add", "shared.txt"}, {"-c", "user.name=agent", "-c", "user.email=agent@local", "commit", "-qm", "resolve"}} {
+				c := exec.Command("git", args...)
+				c.Dir = cwd
+				if out, err := c.CombinedOutput(); err != nil {
+					return "", &os.PathError{Op: string(out), Path: cwd, Err: err}
+				}
+			}
+			return "resolved", nil
+		}
+		mu.Lock()
+		started++
+		if started == 2 {
+			close(both)
+		}
+		mu.Unlock()
+		<-both
+		title := strings.SplitN(prompt, "\n", 2)[0]
+		return writes(title, "shared.txt", title+"\n")(topic, cwd, prompt)
+	}
+
+	it := r.begin(func(c *store.Config) { plainSettings(c); c.Concurrency = 2 }, titled("one", "two")...)
+	select {
+	case <-conflictHit:
+	case <-time.After(20 * time.Second):
+		t.Fatal("conflict was never dispatched")
+	}
+	r.restart()
+	r.restart()
+	close(release)
+	r.waitState(it.ID, store.StateCompleted, 20*time.Second)
+	mu.Lock()
+	gotCalls := conflictCalls
+	mu.Unlock()
+	if gotCalls != 1 {
+		t.Fatalf("expected conflict resolution to be dispatched once across restarts, got %d", gotCalls)
 	}
 }
 
