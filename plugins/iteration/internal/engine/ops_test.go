@@ -157,9 +157,9 @@ func TestEditTaskPartialUpdateConcurrencyAndPersistence(t *testing.T) {
 	agent := Actor{Kind: ActorAgent, ID: "web:editor", Agent: "cc"}
 	human := Actor{Kind: ActorHuman, ID: "owner"}
 
-	// Neither body nor criteria is refused.
+	// Neither body, criteria, needs, nor priority is refused.
 	_, err = eng.EditTask(ctx, agent, EditTaskInput{Iteration: "i1", Task: "t2"})
-	refusedAs(t, err, RefusedInvalid, "give body, criteria, or both")
+	refusedAs(t, err, RefusedInvalid, "give body, criteria, needs, or priority")
 
 	// Oversized body+criteria is refused.
 	huge := strings.Repeat("x", maxText+1)

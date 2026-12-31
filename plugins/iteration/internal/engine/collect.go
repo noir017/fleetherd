@@ -102,6 +102,9 @@ func (e *Engine) newOutput(ctx context.Context, tx *store.Tx, it store.Iteration
 	if err != nil {
 		return 0, err
 	}
+	if t.Phase == store.PhaseCancelled || t.Phase == store.PhaseSkipped {
+		return 0, nil
+	}
 	rev, err := tx.MaxOutputRev(ctx, it.ID, task)
 	if err != nil {
 		return 0, err
