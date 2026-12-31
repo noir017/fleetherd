@@ -103,6 +103,14 @@
 
 ## 文档与体验
 
+- [ ] **网关命令简写为 `fh`，插件直接用 `browser`、`iterations` 等独立命令**（2026-12-31 浏览器插件设计讨论）
+
+  浏览器插件要让 Agent 用同一套操作访问不同的浏览器后端。打开网页、读取快照、点击、输入会反复调用。每个动作都注册为 MCP 工具会撑大工具列表，逐次写 `fleetherd plugin-call <插件> <动作> '<JSON>'` 又长，还要处理 shell 引号。用技能按需介绍命令，其他插件也能复用这套机制。
+
+  - 网关命令可写成 `fh sessions search "关键词"`。插件命令直接写 `browser open https://example.com`、`browser click e12`、`iterations list`、`iterations pause demo`，省去网关前缀。保留 `fleetherd` 和 `plugin-call` 供已有脚本使用。
+  - 建议由插件清单声明命令名、子命令和参数映射，网关统一生成入口和 `--help`。现有 `sessionActions.params` 是说明文字，无法可靠解析为位置参数。例如 `iterations pause demo` 应调用 `iteration` 的 `manage.pause`，传入 `{"iteration":"demo"}`，沿用会话身份和权限检查，无需新增 MCP 工具。
+  - 验收时覆盖本地和远程 Agent，验证插件启停、同名命令冲突和旧脚本兼容。快捷命令不能覆盖或遮蔽已有命令。
+
 - [x] **AGENTS.md 对齐代码**（P2），要改的地方：
   - Node 版本改成 ≥22（`package.json:98`）。
   - 测试数改成约 6,700 个用例、417 个文件。
