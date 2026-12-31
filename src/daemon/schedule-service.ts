@@ -26,11 +26,9 @@ import {
   runView,
   sameDailyTopicScope,
   sameWork,
-  ScheduleRefusalError,
   shouldNotifyBash,
   shouldWake,
   targetId,
-  taskExpiredText,
   taskWakeCapText,
   runningText,
   taskView,
@@ -41,7 +39,6 @@ import {
   type HostAway,
   type NewTaskContext,
   type NewTaskInput,
-  type ScheduleBuildRefusal,
   type ScheduleDaySession,
   type ScheduleGoing,
   type ScheduleRunRecord,
@@ -216,11 +213,6 @@ export class ScheduleService {
     const executor: ScheduleExecutor = {
       run: (task, planned, signal) => this.run(task, planned, signal),
       notify: (task, notice) => {
-        const locale = localeOf(this.config);
-        if (notice.event === 'expired') {
-          void this.outbox.send(task, destinationOf(task), { kind: 'notice', what: 'expiry notice', text: taskExpiredText(task, locale) });
-          return;
-        }
         if (notice.event === 'wake-cap') {
           this.sayWakeCap(task);
           return;
@@ -300,7 +292,7 @@ export class ScheduleService {
     };
     const notifyTargets = this.resolveNotifyTargets(input.notifyChannels, target.platform);
     const built = buildTask(input, this.newContext(from, target, platform, 'person', notifyTargets));
-    if (!built.ok) throw refusalError(built);
+    if (!built.ok) throw new Error(built.error);
     const hostProblem = this.hostProblem(input.host, built.task);
     if (hostProblem) throw new Error(hostProblem);
     const dirProblem = await this.panelDirProblem(undefined, built.task, input.cwd);
@@ -575,7 +567,7 @@ export class ScheduleService {
     const task = this.editableTask(id);
     this.assertOpenIteration(iterate, task.iterate);
     const built = editTask(task, input, this.editContext(task, target, 'person', input.notifyChannels));
-    if (!built.ok) throw refusalError(built);
+    if (!built.ok) throw new Error(built.error);
     const hostProblem = this.hostProblem(input.host, built.task);
     if (hostProblem) throw new Error(hostProblem);
     const dirProblem = await this.panelDirProblem(task, built.task, input.cwd);
@@ -2527,15 +2519,6 @@ function formatCliLogBody(base: ScheduleLogResult, log: string, content: Buffer,
   return { ...base, log, bytes, content: content.toString('utf8') };
 }
 
-function refusalError(built: { error: string; refusal?: ScheduleBuildRefusal }): Error {
-  return built.refusal ? new ScheduleRefusalError(built.error, built.refusal) : new Error(built.error);
-}
-
 function isMissedPausedOneShot(task: ScheduleTask, now: number): boolean {
-  return (
-    task.state === 'paused' &&
-    'at' in task.when &&
-    task.when.at <= now &&
-    (task.expiresAt === undefined || now < task.expiresAt)
-  );
+  return task.state === 'paused' && 'at' in task.when && task.when.at <= now;
 }

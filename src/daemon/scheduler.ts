@@ -1,5 +1,5 @@
 import { decide, nextRunOf, withRun, type ScheduleRunRecord, type ScheduleRunStatus, type ScheduleTask } from '../core/schedule.js';
-import { closedWhilePaused, dueForArchive } from '../core/schedule-archive.js';
+import { dueForArchive } from '../core/schedule-archive.js';
 import type { ScheduleArchive } from './schedule-archive.js';
 import type { ScheduleStore } from './schedule-store.js';
 
@@ -48,7 +48,7 @@ export interface ScheduleRunResult {
  * — the run that never was. `error` is what the task's record says, so both read the same.
  */
 export interface ScheduleNotice {
-  event: 'expired' | 'wake-cap' | 'failed' | 'skipped' | 'missed';
+  event: 'wake-cap' | 'failed' | 'skipped' | 'missed';
   /** When it was recorded. */
   at: number;
   /** The time it was due, when the notice is about a run — what the chat says instead of `at`. */
@@ -221,13 +221,12 @@ export class Scheduler {
 
   /**
    * Pause or resume. Resuming does not replay what was skipped while paused — the next run is the
-   * first planned time from now — and a fixed-session task whose window closed meanwhile comes back
-   * expired rather than active. Returns the task, or a sentence saying why nothing changed.
+   * first planned time from now. Returns the task, or a sentence saying why nothing changed.
    */
   setPaused(id: string, paused: boolean): ScheduleTask | string {
     const task = this.store.get(id);
     if (!task) return this.missing(id);
-    if (task.state === 'expired') return `#${id} has expired (fixed-session tasks live 24h); register a new one instead`;
+    if (task.state === 'expired') return `#${id} has expired; register a new one instead`;
     if (task.state === 'done') {
       if (task.run.kind === 'bash' && task.run.wake?.max !== undefined && (task.wakes ?? 0) >= task.run.wake.max) {
         return `#${id} reached its wake limit (${task.run.wake.max}) and has ended`;
@@ -240,7 +239,7 @@ export class Scheduler {
       ? { ...task, state: 'paused' }
       : {
           ...task,
-          state: task.expiresAt !== undefined && now >= task.expiresAt ? 'expired' : 'active',
+          state: 'active',
           lastPlannedAt: Math.max(task.lastPlannedAt ?? -Infinity, now),
         };
     this.store.put(next);
@@ -287,10 +286,7 @@ export class Scheduler {
       let moved = 0;
       for (const task of this.store.list()) {
         if (this.running.has(task.id)) continue;
-        if (closedWhilePaused(task, now)) {
-          this.store.put({ ...task, state: 'expired' });
-          console.log(`[schedule] #${task.id} expired while paused`);
-        } else if (dueForArchive(task, now)) {
+        if (dueForArchive(task, now)) {
           // Archived first: a crash between the two leaves it in both, and the next tidy finishes the move.
           this.archive.put(task);
           this.store.remove(task.id);
@@ -330,13 +326,6 @@ export class Scheduler {
         console.warn(`[schedule] #${task.id} missed its ${new Date(decision.planned).toISOString()} run (the daemon was not running)`);
         this.record(task, decision.planned, { at: now, status: 'missed', error });
         this.executor.notify?.(task, { event: 'missed', at: now, planned: decision.planned, error });
-        return undefined;
-      }
-      case 'expire': {
-        const expired: ScheduleTask = { ...task, state: 'expired' };
-        this.store.put(expired);
-        console.log(`[schedule] #${task.id} expired`);
-        this.executor.notify?.(expired, { event: 'expired', at: now });
         return undefined;
       }
       case 'done':

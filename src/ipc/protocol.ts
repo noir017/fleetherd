@@ -915,7 +915,6 @@ export interface ScheduleTaskView {
   iterate: string;
   last: string;
   count: number;
-  expires: string;
   here: boolean;
   /** On the answer to a change: the conversations its card was posted in. Empty when nobody was shown one. */
   carded?: string[];

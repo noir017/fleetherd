@@ -92,7 +92,8 @@ describe('help topics', () => {
     expect(page).toContain('-c, --channel <id>');
     // The rule that makes the whole feature worth having must be on the page the agent reads.
     expect(page).toMatch(/rather than a scheduling tool built into your own harness/);
-    expect(page).toMatch(/lives 24h/);
+    expect(page).toMatch(/--prompt with --session fixed/);
+    expect(page).not.toMatch(/lives 24h/);
     // Where the accepted models are listed, so nobody passes a wrong one to read the refusal's list.
     expect(page).toMatch(/--model <id>\s+add\/edit: .*`fleetherd task-agents <agent>`/);
   });
@@ -144,7 +145,8 @@ describe('help topics', () => {
     expect(add).toContain('--cron <expr>');
     expect(add).not.toContain('--run <n>');
     expect(add).not.toContain('--wait [duration]');
-    expect(add).toMatch(/lives 24h/);
+    expect(add).toMatch(/--prompt with --session fixed/);
+    expect(add).not.toMatch(/lives 24h/);
     expect(add).toMatch(/^Examples:\n {2}fleetherd schedule add /m);
 
     // `sessions read` is typed two ways; the shared read filters are read's alone.

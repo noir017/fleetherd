@@ -5,7 +5,6 @@ import {
   describeWhen,
   nextSuffix,
   runNoticeText,
-  taskExpiredText,
   taskListText,
   type ScheduleTask,
 } from '../schedule.js';
@@ -84,10 +83,6 @@ describe('core/i18n/workflows', () => {
     const notice = runNoticeText(task, 1000, 'zh-CN');
     expect(notice).toContain('⏰ 定时任务 `#t1` **Morning report**');
 
-    const expired = taskExpiredText(task, 'zh-CN');
-    expect(expired).toContain('⌛ 定时任务 `#t1` **Morning report** 已过期');
-    expect(expired).toContain('共运行了 2 次');
-
     expect(describeLastRun({ ...task, lastRun: undefined }, 'zh-CN')).toBe('尚未运行');
     expect(nextSuffix({ ...task, when: { at: 1000, tz: 'UTC' } }, 500, 'zh-CN')).toBe('');
   });
@@ -128,12 +123,10 @@ describe('core/i18n/workflows', () => {
       'schedule.nextSuffix',
       'schedule.card.title',
       'schedule.card.row',
-      'schedule.card.until',
       'schedule.card.postsToNew',
       'schedule.card.postsToDaily',
       'schedule.line.last',
       'schedule.runNotice',
-      'schedule.expired',
       'schedule.bash.timedOut',
       'schedule.bash.attachedNote',
       'schedule.menu.entryLabel',

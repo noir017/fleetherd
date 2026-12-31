@@ -100,7 +100,6 @@ export function panelTask(task: ScheduleTask, now: number, running: boolean, ins
     kind: run.kind,
     ...(run.kind === 'agent' ? { agent: run.agent } : {}),
     ...(run.cwd ? { cwd: run.cwd } : {}),
-    ...(task.expiresAt !== undefined ? { expires: formatInZone(task.expiresAt, task.when.tz) } : {}),
     recent,
     failStreak: failStreakOf(recent),
     ...rawShapeOf(task),
@@ -130,7 +129,6 @@ function rawShapeOf(task: ScheduleTask): Partial<SchedulePanelTask> {
     ...when,
     tz: task.when.tz,
     ...shape,
-    ...(task.expiresAt !== undefined ? { expiresAt: task.expiresAt } : {}),
     ...(task.keepContext !== undefined ? { keepContext: task.keepContext } : {}),
   };
 }

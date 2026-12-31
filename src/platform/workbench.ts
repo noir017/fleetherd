@@ -28,7 +28,6 @@ import type { IterateSubagentCounts, IterateSubagentItem, IterateSubagentPage } 
 import type { DailyTokenUsage, Tally, TotalSpent } from '../core/iterate-tally.js';
 
 export type { IterateSubagentCounts, IterateSubagentItem, IterateSubagentPage };
-import type { ScheduleBuildRefusal } from '../core/schedule.js';
 import type {
   AgentCatalog,
   AgentCatalogGroup,
@@ -166,14 +165,13 @@ export interface SchedulePanelTask {
   kind: 'agent' | 'bash';
   agent?: string;
   cwd?: string;
-  expires?: string;
   /** Most recent run statuses, newest first (up to 20). */
   recent?: SchedulePanelRunStatus[];
   /** Consecutive `failed` runs from the most recent run; stops at any non-failed status. */
   failStreak?: number;
   /**
    * The schedule and run shape as data, so the page can say them in its own language: `when` and
-   * `run` above are core/schedule.ts's chat sentences, in English. `at` and `expiresAt` are epochs.
+   * `run` above are core/schedule.ts's chat sentences, in English. `at` is an epoch.
    */
   cron?: string;
   at?: number;
@@ -185,7 +183,6 @@ export interface SchedulePanelTask {
   wakeOn?: string;
   wakeMax?: number;
   wakes?: number;
-  expiresAt?: number;
   /** Why a fixed-session prompt runs in its conversation although it comes long after (`--keep-context`). */
   keepContext?: string;
 }
@@ -527,11 +524,9 @@ export interface SchedulePanelEdit {
 
 export type SchedulePanelNew = Omit<SchedulePanelEdit, 'target'> & { target: string };
 
-export type SchedulePanelRefusal = ScheduleBuildRefusal;
-
 export type SchedulePanelDetailResult =
   | { ok: true; detail: SchedulePanelTaskDetail; tasks: SchedulePanelTask[] }
-  | { ok: false; error: string; refusal?: SchedulePanelRefusal };
+  | { ok: false; error: string };
 
 export interface SkillPanelEntry {
   name: string;

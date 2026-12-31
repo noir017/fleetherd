@@ -20,11 +20,6 @@ export function dueForArchive(task: ScheduleTask, now: number): boolean {
   return ended !== undefined && now - ended >= ARCHIVE_AFTER_MS;
 }
 
-/** A paused fixed-session task whose window closed: it can never run again, so it is over. */
-export function closedWhilePaused(task: ScheduleTask, now: number): boolean {
-  return task.state === 'paused' && task.expiresAt !== undefined && now >= task.expiresAt;
-}
-
 export interface ArchivedSize {
   id: string;
   endedAt: number;

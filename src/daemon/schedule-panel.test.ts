@@ -73,8 +73,9 @@ describe('the web UI task panel', () => {
     expect(bash.model).toBeUndefined();
 
     const fixed = panelTask(task({ cron: '0 8 * * *', prompt: 'x' }), NOW, false, 'web');
-    // A fixed-session task's 24-hour window, as an epoch beside the old formatted `expires`.
-    expect(fixed).toMatchObject({ session: 'fixed', expiresAt: NOW + 24 * 3_600_000 });
+    expect(fixed).toMatchObject({ session: 'fixed' });
+    expect(fixed).not.toHaveProperty('expires');
+    expect(fixed).not.toHaveProperty('expiresAt');
   });
 
   it('hands the page the tags and the registration time, for its Tags filter and Created sort', () => {

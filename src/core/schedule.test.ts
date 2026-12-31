@@ -9,7 +9,6 @@ import {
   countsAsFailure,
   decide,
   editTask,
-  FIXED_SESSION_WINDOW_MS,
   KEEP_CONTEXT_MAX,
   formatDay,
   formatInZone,
@@ -141,31 +140,14 @@ describe('buildTask', () => {
     const t = built({ cron: '*/30 * * * *', prompt: 'check CI' });
     expect(t.run).toEqual({ kind: 'agent', agent: 'cc', prompt: 'check CI', session: 'fixed' });
     expect(t.conversation).toBe('web#main#t1');
-    expect(t.expiresAt).toBe(NOW + FIXED_SESSION_WINDOW_MS);
+    expect(t.expiresAt).toBeUndefined();
     expect(t.target).toEqual({ platform: 'web', channel: 'main', thread: 't1' });
   });
 
-  it('refuses a fixed-session one-shot beyond the 24-hour window, naming the way out', () => {
-    expect(refusal({ at: '+25h', prompt: 'x' })).toMatch(/only lives 24h.*--session new/);
-    expect(built({ at: '+23h', prompt: 'x' }).expiresAt).toBe(NOW + FIXED_SESSION_WINDOW_MS);
-  });
-
-  it('refuses a fixed-session cron with no run inside the window', () => {
-    // The 5th of the month is days away; the window is 24h.
-    expect(refusal({ cron: '0 8 5 * *', prompt: 'x' })).toMatch(/no run before then/);
-  });
-
-  it('attaches structured fixed-window refusal metadata for prompt and waking bash tasks', () => {
-    const promptRes = buildTask({ cron: '0 8 5 * *', prompt: 'x', session: 'fixed' }, ctx());
-    expect(promptRes).toMatchObject({
-      ok: false,
-      refusal: { code: 'fixed-window', kind: 'agent', edited: false, expiresAt: NOW + FIXED_SESSION_WINDOW_MS, tz: 'Asia/Shanghai' },
-    });
-    const bashRes = buildTask({ at: '+48h', bash: 'ls', wake: true }, ctx());
-    expect(bashRes).toMatchObject({
-      ok: false,
-      refusal: { code: 'fixed-window', kind: 'bash', edited: false, expiresAt: NOW + FIXED_SESSION_WINDOW_MS, tz: 'Asia/Shanghai' },
-    });
+  it('accepts a fixed-session one-shot or cron whose first run is more than 24h away', () => {
+    expect(built({ at: '+25h', prompt: 'x' }).expiresAt).toBeUndefined();
+    expect(built({ cron: '0 8 5 * *', prompt: 'x' }).expiresAt).toBeUndefined();
+    expect(built({ at: '+48h', bash: 'ls', wake: true }).expiresAt).toBeUndefined();
   });
 
   it('refuses a fixed-session task for an agent the topic is not answered by', () => {
@@ -422,26 +404,14 @@ describe('editTask', () => {
     expect(after.when).toEqual(before.when);
   });
 
-  it('keeps a fixed task\'s window, and refuses a schedule with no run left inside it', () => {
-    const fixed = built({ cron: '0 8 * * *', prompt: 'x' }); // registered 10:00 on the 30th, ends 10:00 on the 1st
+  it('keeps a fixed task in its conversation without expiry, including schedules past 24h', () => {
+    const fixed = built({ cron: '0 8 * * *', prompt: 'x' });
     const kept = edited(fixed, { name: 'renamed' });
-    expect(kept.expiresAt).toBe(NOW + FIXED_SESSION_WINDOW_MS);
+    expect(kept.expiresAt).toBeUndefined();
     expect(kept.conversation).toBe('web#main#t1');
-    // Edited at 22:00 that night, "18:00 daily" would first run at 18:00 on the 1st — inside the
-    // 24h a NEW task would get, but past this task's own window.
     const later = editCtx({ now: NOW + 12 * HOUR });
-    expect(refused(fixed, { cron: '0 18 * * *' }, later)).toMatch(
-      /lives until .*24h from registration.*schedule rm a1b2c3.*--session new/
-    );
-    expect(editTask(fixed, { cron: '0 18 * * *' }, later)).toMatchObject({
-      ok: false,
-      refusal: { code: 'fixed-window', kind: 'agent', edited: true, expiresAt: NOW + FIXED_SESSION_WINDOW_MS, tz: 'Asia/Shanghai' },
-    });
-    // Also when the new schedule is beyond 24h from `now` itself: keeps the task's own expiresAt.
-    expect(editTask(fixed, { cron: '0 8 5 * *' }, later)).toMatchObject({
-      ok: false,
-      refusal: { code: 'fixed-window', kind: 'agent', edited: true, expiresAt: NOW + FIXED_SESSION_WINDOW_MS, tz: 'Asia/Shanghai' },
-    });
+    expect(edited(fixed, { cron: '0 18 * * *' }, later).expiresAt).toBeUndefined();
+    expect(edited(fixed, { cron: '0 8 5 * *' }, later).expiresAt).toBeUndefined();
   });
 
   it('a bash task can change its command and timeout, and keeps its host', () => {
@@ -578,13 +548,13 @@ describe('editTask: kind, session and target', () => {
     expect(after).not.toHaveProperty('expiresAt');
   });
 
-  it('a bash task becomes a prompt task with add\'s defaults: a fixed session in the target conversation, 24h from the edit', () => {
+  it('a bash task becomes a prompt task with add\'s defaults: a fixed session in the target conversation', () => {
     const bash = lived(built({ cron: '0 * * * *', bash: 'du -sh /data', timeoutMs: 60_000 }));
     const after = edited(bash, { prompt: 'check the disk' }, editCtx({ now: LATER }));
     // The directory has no place in a fixed session (it is its topic's), and the timeout none in a prompt task.
     expect(after.run).toEqual({ kind: 'agent', agent: 'cc', prompt: 'check the disk', session: 'fixed' });
     expect(after.conversation).toBe('web#main#t1');
-    expect(after.expiresAt).toBe(LATER + FIXED_SESSION_WINDOW_MS);
+    expect(after).not.toHaveProperty('expiresAt');
     expect(identity(after)).toEqual(identity(bash));
 
     // With a session that keeps a directory, the one it had carries over; the agent is the one named.
@@ -594,12 +564,12 @@ describe('editTask: kind, session and target', () => {
     expect(refused(bash, { prompt: 'x', session: 'new', timeoutMs: 5_000 })).toMatch(/--timeout is for --bash/);
   });
 
-  it('a new-session task turned fixed starts its window now and leaves its directory and model behind', () => {
+  it('a new-session task turned fixed leaves its directory and model behind', () => {
     const before = lived(built({ cron: '0 * * * *', prompt: 'x', session: 'new', model: 'm1' }));
     const after = edited(before, { session: 'fixed' }, editCtx({ now: LATER }));
     expect(after.run).toEqual({ kind: 'agent', agent: 'cc', prompt: 'x', session: 'fixed' });
     expect(after.conversation).toBe('web#main#t1');
-    expect(after.expiresAt).toBe(LATER + FIXED_SESSION_WINDOW_MS);
+    expect(after).not.toHaveProperty('expiresAt');
     expect(identity(after)).toEqual(identity(before));
     // Named anyway, they are refused as add refuses them.
     expect(refused(before, { session: 'fixed', model: 'm2' })).toMatch(/fixed-session.*\/model there/s);
@@ -612,8 +582,7 @@ describe('editTask: kind, session and target', () => {
     expect(fresh.run).toEqual({ kind: 'agent', agent: 'cc', prompt: 'x', session: 'new' });
     expect(fresh).not.toHaveProperty('conversation');
     expect(fresh).not.toHaveProperty('expiresAt');
-    // Naming the session it already has is not a new registration.
-    expect(edited(fixed, { session: 'fixed' }, editCtx({ now: LATER })).expiresAt).toBe(NOW + FIXED_SESSION_WINDOW_MS);
+    expect(edited(fixed, { session: 'fixed' }, editCtx({ now: LATER }))).not.toHaveProperty('expiresAt');
   });
 
   it('new ↔ daily keeps the directory and model; daily drops today\'s topic when it stops being daily', () => {
@@ -633,7 +602,7 @@ describe('editTask: kind, session and target', () => {
     const moved = edited(fixed, {}, elsewhere());
     expect(moved.target).toEqual({ platform: 'web', channel: 'main', thread: 't2' });
     expect(moved.conversation).toBe('web#main#t2');
-    expect(moved.expiresAt).toBe(LATER + FIXED_SESSION_WINDOW_MS);
+    expect(moved).not.toHaveProperty('expiresAt');
     // A change of place is not a change of time: the run planned at 08:00 was handled.
     expect(identity(moved)).toEqual(identity(fixed));
     // A topic there answered by another agent is refused, as add refuses it.
@@ -790,12 +759,16 @@ describe('decide', () => {
     expect(decide(t, NOW + HOUR + 1)).toEqual({ kind: 'done' });
   });
 
-  it('a fixed-session task stops at its window: waits for the end, then expires', () => {
-    const t = built({ cron: '0 */6 * * *', prompt: 'x' }); // 12:00, 18:00, 00:00, 06:00 inside the window
+  it('a fixed-session task continues past 24h and 3 days without expiring', () => {
+    const t = built({ cron: '0 */6 * * *', prompt: 'x' });
     t.lastPlannedAt = Date.UTC(2026, 8, 30, 22, 0); // 06:00 next day handled
-    expect(decide(t, t.lastPlannedAt + 1)).toEqual({ kind: 'wait', at: t.expiresAt });
-    expect(decide(t, t.expiresAt!)).toEqual({ kind: 'expire' });
-    expect(nextRunOf(t, t.lastPlannedAt + 1)).toBeUndefined();
+    const nextSlot = Date.UTC(2026, 9, 1, 4, 0); // 12:00 next day Shanghai (26h after registration)
+    expect(decide(t, t.lastPlannedAt + 1)).toEqual({ kind: 'wait', at: nextSlot });
+    expect(decide(t, nextSlot)).toEqual({ kind: 'run', planned: nextSlot });
+    expect(nextRunOf(t, t.lastPlannedAt + 1)).toBe(nextSlot);
+    // Legacy task with expiresAt still runs past its old expiresAt.
+    const legacy = { ...t, expiresAt: NOW + 24 * HOUR };
+    expect(decide(legacy, nextSlot)).toEqual({ kind: 'run', planned: nextSlot });
   });
 });
 
@@ -810,8 +783,10 @@ describe('taskCardText', () => {
     expect(card).toContain('/setting schedule');
   });
 
-  it('shows a fixed-session task\'s end', () => {
-    expect(taskCardText(built({ cron: '0 * * * *', prompt: 'x' }), 'registered', NOW)).toContain('until 2026-10-01 10:00');
+  it('does not show an expiry on a fixed-session task card, even with a legacy expiresAt', () => {
+    const fixed = built({ cron: '0 * * * *', prompt: 'x' });
+    expect(taskCardText(fixed, 'registered', NOW)).not.toContain('until ');
+    expect(taskCardText({ ...fixed, expiresAt: NOW + 24 * HOUR }, 'registered', NOW)).not.toContain('until ');
   });
 
   it('does not repeat a one-shot\'s time as its "next" run', () => {
@@ -1144,11 +1119,11 @@ describe('waking bash tasks', () => {
     expect(cut).toBe(`↳ Scheduled task "watch PR #42" · exit 1 · 2.0s\n\n${'x'.repeat(3_000)}`);
   });
 
-  it('builds a waking bash task with 24h lifetime, conversation binding, and default cap 3', () => {
+  it('builds a waking bash task with conversation binding, default cap 3, and no expiry', () => {
     const t = built({ cron: '*/5 * * * *', bash: 'check', wake: true });
     expect(t.run).toMatchObject({ kind: 'bash', wake: { on: 'any', max: 3 } });
     expect(t.conversation).toBe('web#main#t1');
-    expect(t.expiresAt).toBe(NOW + FIXED_SESSION_WINDOW_MS);
+    expect(t.expiresAt).toBeUndefined();
 
     const byRule = built({ cron: '*/5 * * * *', bash: 'check', wakeOn: 'nonzero', wakeMax: 5 });
     expect(byRule.run).toMatchObject({ kind: 'bash', wake: { on: 'nonzero', max: 5 } });
@@ -1164,7 +1139,6 @@ describe('waking bash tasks', () => {
     expect(refusal({ cron: '0 8 * * *', bash: 'ls', wake: true, wakeOn: 'off' })).toMatch(/contradict/);
     expect(refusal({ cron: '0 8 * * *', bash: 'ls', wake: true, wakeMax: 0 })).toMatch(/between 1 and 100/);
     expect(refusal({ cron: '0 8 * * *', bash: 'ls', wake: true }, ctx({ targetConversation: undefined }))).toMatch(/needs one conversation/);
-    expect(refusal({ at: '+48h', bash: 'ls', wake: true })).toMatch(/only lives 24h/);
   });
 
   it('keeps wake fields across unrelated edits, updates them, and clears on --wake-on off', () => {
@@ -1174,7 +1148,7 @@ describe('waking bash tasks', () => {
     if (renamed.ok) {
       expect(renamed.task.run).toMatchObject({ kind: 'bash', wake: { on: 'nonzero', max: 4 } });
       expect(renamed.task.wakes).toBe(2);
-      expect(renamed.task.expiresAt).toBe(t.expiresAt);
+      expect(renamed.task.expiresAt).toBeUndefined();
     }
 
     const tooLow = editTask(t, { wakeMax: 2 }, ctx());
@@ -1345,11 +1319,11 @@ describe('a prompt that comes back to a conversation long after', () => {
   const under = (over: Partial<LongGap> = {}, more: Partial<NewTaskContext> = {}): NewTaskContext => ctx({ longGap: { limitMs: LIMIT, asker: 'agent', ...over }, ...more });
   const p = { prompt: 'look again' };
 
-  it('is one whose first run, or two of whose runs in its 24 hours, are further apart than the limit', () => {
+  it('is one whose first run, or two of whose runs, are further apart than the limit', () => {
     const near = [{ at: '+30m' }, { at: '+50m' }, { cron: '*/30 * * * *' }, { cron: '* * * * *' }, { cron: '*/50 * * * *' }];
-    // From 10:00: the last run is at 11:30, and the next after it only once the task has expired.
-    near.push({ cron: '30 10 * * *; 0 11 * * *; 30 11 * * *' });
     for (const when of near) expect(buildTask({ ...p, ...when }, under()), JSON.stringify(when)).toMatchObject({ ok: true });
+    // From 10:00: 10:30, 11:00, 11:30, then 23h until tomorrow's 10:30.
+    expect(refusal({ ...p, cron: '30 10 * * *; 0 11 * * *; 30 11 * * *' }, under())).toMatch(/two of its runs are 23h apart/);
 
     expect(refusal({ ...p, at: '+3h' }, under())).toMatch(/^not registered: its first run is 3h away, over the 50m set here/);
     expect(refusal({ ...p, at: '+51m' }, under())).toMatch(/its first run is 51m away/);
@@ -1368,7 +1342,7 @@ describe('a prompt that comes back to a conversation long after', () => {
         const task = built({ ...p, cron });
         let from = NOW;
         let over = false;
-        for (let at = nextRunOf(task, NOW); at !== undefined && !over; at = nextRunOf(task, at)) {
+        for (let at = nextRunOf(task, NOW); at !== undefined && from < NOW + 24 * HOUR && !over; at = nextRunOf(task, at)) {
           over = at - from > limitMs;
           from = at;
         }
