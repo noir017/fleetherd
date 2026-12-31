@@ -35,6 +35,9 @@ type agentOption struct {
 }
 
 func (a *App) agents(ctx context.Context) ([]agentOption, error) {
+	if a.listAgents != nil {
+		return a.listAgents(ctx)
+	}
 	res, err := a.p.GetAgentsHealth(ctx, sdk.GetAgentsHealthParams{})
 	if err != nil {
 		return nil, err
@@ -383,6 +386,8 @@ func candidates(known []agentOption, host string, list []store.Candidate) ([]sto
 			issues = append(issues, engine.Say("agent_elsewhere", "agent", w.Agent, "host", h, "want", host))
 		default:
 			w.Host = h
+			w.Model = strings.TrimSpace(w.Model)
+			w.Effort = strings.TrimSpace(w.Effort)
 			out = append(out, w)
 		}
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 
 	sdk "github.com/noir017/fleetherd/sdk/go"
@@ -134,6 +135,13 @@ func (a *App) settings(ctx context.Context, eng *engine.Engine, c call, raw json
 		}
 		delete(m, "iteration")
 	}
+	var expectedRev int64
+	if v, ok := m["expectedRevision"]; ok {
+		if err := json.Unmarshal(v, &expectedRev); err != nil || expectedRev < 0 {
+			return nil, sdk.NewRPCError(sdk.ErrCodeInvalidParams, "expectedRevision is a non-negative integer", nil)
+		}
+		delete(m, "expectedRevision")
+	}
 	for k := range m {
 		if !settingsFields[k] {
 			return nil, &engine.Refusal{Kind: engine.RefusedInvalid, Msg: "there is no setting " + k + "; tasks are added with tasks.add",
@@ -142,6 +150,13 @@ func (a *App) settings(ctx context.Context, eng *engine.Engine, c call, raw json
 	}
 	var formErr error
 	res, err := eng.Reconfigure(ctx, c.actor, iid, c.approval, func(it store.Iteration) (store.Config, []*store.Msg) {
+		if expectedRev > 0 && it.Revision != expectedRev {
+			said := engine.Say("stale_settings", "iteration", it.ID)
+			formErr = &engine.Refusal{Kind: engine.RefusedStale,
+				Msg:  fmt.Sprintf("settings of iteration %s changed since loaded (expected revision %d, now %d)", it.ID, expectedRev, it.Revision),
+				Said: said}
+			return it.Config, []*store.Msg{said}
+		}
 		in, err := decodeForm(mergeForm(it.Config, m))
 		if err != nil {
 			formErr = err

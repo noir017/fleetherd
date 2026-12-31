@@ -143,3 +143,66 @@ func TestTheMainAgentIsWokenEveryInterval(t *testing.T) {
 		t.Fatalf("woken %v", got)
 	}
 }
+
+func TestSwitchingManagerAgentOpensNewTopic(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	hold := make(chan struct{})
+	var mu sync.Mutex
+	var managerTopics []struct{ agent, key string }
+	startSeen := make(chan struct{}, 1)
+	r.gw.agent = func(topic, cwd, prompt string) (string, error) {
+		tp := r.gw.topic(topic)
+		if strings.Contains(tp.key, ":manager") {
+			mu.Lock()
+			managerTopics = append(managerTopics, struct{ agent, key string }{tp.agent, tp.key})
+			mu.Unlock()
+			if wakeOf(prompt) == WakeStart {
+				select {
+				case startSeen <- struct{}{}:
+				default:
+				}
+			}
+			return "ok", nil
+		}
+		<-hold
+		return committer(topic, cwd, prompt)
+	}
+	p := r.withManager(r.plan("k", "only task"), 0)
+	it, err := r.eng.Begin(ctx, p, Approval{ViewToken: "approval-token-0123456789"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-startSeen
+	// Wait for the initial manager run to finish.
+	waitFor(t, func() bool {
+		runs, _ := r.st.IterationRuns(ctx, it.ID)
+		for _, run := range runs {
+			if run.Role == store.RoleManager && run.EndedAt > 0 {
+				return true
+			}
+		}
+		return false
+	})
+	// Switch manager agent to boss2 before the task finishes.
+	if _, err := r.eng.Reconfigure(ctx, person, it.ID, Approval{ViewToken: "approval-token-0123456789"}, set(func(c *store.Config) {
+		m := *c.Manager
+		m.Agent = "boss2"
+		c.Manager = &m
+	})); err != nil {
+		t.Fatalf("reconfigure manager: %v", err)
+	}
+	close(hold)
+	r.waitState(it.ID, store.StateCompleted, 20*time.Second)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(managerTopics) != 2 {
+		t.Fatalf("expected 2 manager wakes, got %+v", managerTopics)
+	}
+	if managerTopics[0].agent != "boss" || managerTopics[1].agent != "boss2" {
+		t.Fatalf("manager agents = %+v, want boss then boss2", managerTopics)
+	}
+	if managerTopics[0].key == managerTopics[1].key || !strings.HasSuffix(managerTopics[1].key, ":manager:boss2") {
+		t.Fatalf("expected distinct topic key for boss2, got %+v", managerTopics)
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -229,5 +230,71 @@ func TestSettingsTakeAGrantApprovedAfterTheCallGaveUp(t *testing.T) {
 	now, _ := r.st.Iteration(context.Background(), it.ID)
 	if r.asks() != asked || now.GrantID != late.Grant.GrantID {
 		t.Fatalf("asked %d more times; the iteration is under %s, not %s", r.asks()-asked, now.GrantID, late.Grant.GrantID)
+	}
+}
+
+func TestLoweringConcurrencyAndSwitchingWorkersKeepInFlightRunning(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	started := make(chan string, 4)
+	release := make(chan struct{})
+	var mu sync.Mutex
+	byTask := map[string]string{}
+	r.gw.agent = func(topic, cwd, prompt string) (string, error) {
+		tp := r.gw.topic(topic)
+		// topic key is iter:<id>:<tid>:work
+		parts := strings.Split(tp.key, ":")
+		tid := ""
+		if len(parts) >= 3 {
+			tid = parts[2]
+		}
+		mu.Lock()
+		byTask[tid] = tp.agent
+		mu.Unlock()
+		if tid == "t1" || tid == "t2" {
+			started <- tid
+			<-release
+		}
+		return committer(topic, cwd, prompt)
+	}
+	it := r.begin(func(c *store.Config) {
+		c.Concurrency = 2
+		c.Verification = "none"
+	}, titled("one", "two", "three")...)
+	<-started
+	<-started
+	// While t1 and t2 are running under "worker", lower concurrency to 1 and switch workers to "other".
+	if _, err := r.eng.Reconfigure(ctx, person, it.ID, Approval{ViewToken: "approval-token-0123456789"}, set(func(c *store.Config) {
+		c.Concurrency = 1
+		c.Workers = []store.Candidate{{Agent: "other", Host: "local"}}
+	})); err != nil {
+		t.Fatalf("reconfigure: %v", err)
+	}
+	// Both in-flight runs must remain running (not cancelled).
+	active, _ := r.st.ActiveRuns(ctx, it.ID)
+	if len(active) != 2 {
+		t.Fatalf("expected 2 in-flight runs kept alive, got %d", len(active))
+	}
+	close(release)
+	r.waitState(it.ID, store.StateCompleted, 20*time.Second)
+	mu.Lock()
+	defer mu.Unlock()
+	if byTask["t1"] != "fake" || byTask["t2"] != "fake" {
+		t.Fatalf("in-flight tasks should finish on original worker, got %v", byTask)
+	}
+	if byTask["t3"] != "other" {
+		t.Fatalf("next dispatched task t3 should use new worker 'other', got %v", byTask)
+	}
+}
+
+func TestIterationActionsIncludeSettingsExceptTerminated(t *testing.T) {
+	for _, st := range []string{store.StateRunning, store.StateDraining, store.StatePaused, store.StateCompleted} {
+		got := iterationActions(store.Iteration{State: st}, false)
+		if !slices.Contains(got, "settings") {
+			t.Fatalf("state %s actions %v should include settings", st, got)
+		}
+	}
+	if got := iterationActions(store.Iteration{State: store.StateTerminated}, false); len(got) != 0 {
+		t.Fatalf("terminated actions should be empty, got %v", got)
 	}
 }

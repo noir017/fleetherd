@@ -16,7 +16,17 @@ const (
 	WakeInterval = "interval"
 )
 
-func managerTopicKey(iid string) string { return "iter:" + iid + ":manager" }
+func managerTopicKey(iid, agent string, runs []store.Run) string {
+	for i := len(runs) - 1; i >= 0; i-- {
+		if runs[i].Agent == agent && runs[i].TopicKey != "" {
+			return runs[i].TopicKey
+		}
+	}
+	if len(runs) == 0 {
+		return "iter:" + iid + ":manager"
+	}
+	return "iter:" + iid + ":manager:" + agent
+}
 
 func finished(tasks []store.Task) bool {
 	for _, t := range tasks {
@@ -49,7 +59,7 @@ func wakeManager(ctx context.Context, tx *store.Tx, it store.Iteration, reason, 
 			return nil, nil
 		}
 	}
-	run := store.Run{ID: fmt.Sprintf("%s.m%d", it.ID, len(runs)+1), IID: it.ID, Role: store.RoleManager, Agent: m.Agent, TopicKey: managerTopicKey(it.ID),
+	run := store.Run{ID: fmt.Sprintf("%s.m%d", it.ID, len(runs)+1), IID: it.ID, Role: store.RoleManager, Agent: m.Agent, TopicKey: managerTopicKey(it.ID, m.Agent, runs),
 		State: store.RunOpening, StartedAt: tx.Now(),
 		Input: store.RunInput{Purpose: store.RoleManager, Candidate: m.Candidate, Host: it.Config.Host, Tools: boundTools, Wake: reason, Mark: mark,
 			GrantID: it.GrantID}}

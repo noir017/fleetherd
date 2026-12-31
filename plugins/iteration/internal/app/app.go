@@ -42,6 +42,7 @@ type App struct {
 
 	previews *previews
 	publish  func(ctx context.Context, params sdk.ServicePublishParams) error
+	listAgents func(ctx context.Context) ([]agentOption, error)
 
 	pushMu  sync.Mutex
 	pending map[string]bool

@@ -946,3 +946,85 @@ func TestMemoryAndRequirementsAcrossEntrances(t *testing.T) {
 		t.Fatalf("observe memory.put should be denied, got %v", err)
 	}
 }
+
+func TestSettingsExpectedRevisionAndPageRoundTrip(t *testing.T) {
+	a, st := newApp(t)
+	ctx := context.Background()
+	a.listAgents = func(context.Context) ([]agentOption, error) {
+		return []agentOption{
+			{AgentID: "worker", Host: "local", Availability: "online"},
+			{AgentID: "reviewer", Host: "local", Availability: "online"},
+		}, nil
+	}
+	if err := st.Tx(ctx, func(tx *store.Tx) error {
+		it, err := tx.Iteration(ctx, "i1")
+		if err != nil {
+			return err
+		}
+		it.Config.Workspace = engine.WorkspaceDir
+		it.Config.Host = "local"
+		it.Config.Root = t.TempDir()
+		it.Config.Workers = []store.Candidate{{Agent: "worker", Host: "local"}}
+		it.Config.Verification = "none"
+		it.Config.Acceptance = "auto"
+		it.Config.Concurrency = 1
+		return tx.UpdateIteration(ctx, "i1", store.IterationUpdate{Config: &it.Config})
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Read current settings via ui.iteration.settings.
+	readOut, err := a.viewCallRaw(ctx, raw(map[string]any{
+		"instance": "x", "view": ViewPage, "method": "ui.iteration.settings",
+		"params":  map[string]any{"iteration": "i1"},
+		"context": map[string]any{"operator": "owner", "actor": "operator", "view": ViewPage},
+	}))
+	if err != nil {
+		t.Fatalf("read settings: %v", err)
+	}
+	got := readOut.(engine.SettingsResult)
+	if !got.OK || got.Revision < 1 {
+		t.Fatalf("unexpected initial settings: %+v", got)
+	}
+	rev1 := got.Revision
+
+	// 2. Save with matching expectedRevision succeeds and bumps revision.
+	updOut, err := a.viewCallRaw(ctx, raw(map[string]any{
+		"instance": "x", "view": ViewPage, "method": "ui.iteration.settings",
+		"params": map[string]any{
+			"iteration": "i1", "expectedRevision": rev1,
+			"title": "Renamed", "direction": "New goal", "reworkLimit": 7, "verification": "none",
+		},
+		"context": map[string]any{"operator": "owner", "actor": "operator", "view": ViewPage, "approvalToken": "approval-token-0123456789"},
+	}))
+	if err != nil {
+		t.Fatalf("update settings: %v", err)
+	}
+	upd := updOut.(engine.SettingsResult)
+	if !upd.OK || upd.Revision != rev1+1 || upd.Config["title"] != "Renamed" || upd.Config["direction"] != "New goal" {
+		t.Fatalf("unexpected updated settings: %+v", upd)
+	}
+
+	// 3. Stale expectedRevision is refused without modifying settings.
+	if _, err := a.viewCallRaw(ctx, raw(map[string]any{
+		"instance": "x", "view": ViewPage, "method": "ui.iteration.settings",
+		"params": map[string]any{
+			"iteration": "i1", "expectedRevision": rev1, "title": "Stale overwrite",
+		},
+		"context": map[string]any{"operator": "owner", "actor": "operator", "view": ViewPage},
+	})); err == nil {
+		t.Fatal("expected stale revision refusal")
+	} else if !strings.Contains(err.Error(), "changed since loaded") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	// 4. Agent manage.settings reads the exact same saved settings.
+	agentOut, err := session(a, "web#main#other", "manage.settings", map[string]any{"iteration": "i1"})
+	if err != nil {
+		t.Fatalf("manage.settings read: %v", err)
+	}
+	agentRes := agentOut.(engine.SettingsResult)
+	if agentRes.Revision != upd.Revision || agentRes.Config["title"] != "Renamed" || agentRes.Config["direction"] != "New goal" || agentRes.Config["verification"] != "none" {
+		t.Fatalf("manage.settings mismatch: %+v", agentRes)
+	}
+}
