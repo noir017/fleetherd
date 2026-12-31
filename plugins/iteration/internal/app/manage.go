@@ -29,6 +29,11 @@ type addInput struct {
 	DeliveryID string             `json:"deliveryId,omitempty"`
 }
 
+type completeInput struct {
+	engine.CompleteInput
+	EvidenceJSON string `json:"evidenceJson,omitempty"`
+}
+
 type editTaskInput struct {
 	engine.EditTaskInput
 	NeedsJSON *string `json:"needsJson,omitempty"`
@@ -141,6 +146,21 @@ var operations = map[string]manageFunc{
 	"verification": decide((*engine.Engine).SetVerification),
 	"pause":        typed((*engine.Engine).Pause),
 	"resume":       typed((*engine.Engine).Resume),
+	"complete": func(_ *App, ctx context.Context, eng *engine.Engine, c call, raw json.RawMessage) (any, error) {
+		in, err := decoded[completeInput](raw)
+		if err != nil {
+			return nil, err
+		}
+		if len(in.Evidence) == 0 && strings.TrimSpace(in.EvidenceJSON) != "" {
+			var ev []string
+			if err := json.Unmarshal([]byte(in.EvidenceJSON), &ev); err != nil {
+				return nil, &engine.Refusal{Kind: engine.RefusedInvalid, Msg: "evidenceJson is not a JSON array of task ids: " + err.Error(),
+					Said: engine.Say("bad_needs_json", "error", err.Error())}
+			}
+			in.Evidence = ev
+		}
+		return eng.Complete(ctx, c.actor, in.CompleteInput)
+	},
 	"terminate":    typed((*engine.Engine).Terminate),
 	"takeover":     typed((*engine.Engine).Takeover),
 	"handback":     typed((*engine.Engine).Handback),
@@ -234,6 +254,7 @@ var sessionOps = map[string]string{
 	"manage.landing.retry": "landing.retry",
 	"manage.pause":         "pause",
 	"manage.resume":        "resume",
+	"manage.complete":      "complete",
 	"manage.terminate":     "terminate",
 	"manage.takeover":      "takeover",
 	"manage.handback":      "handback",
@@ -257,6 +278,7 @@ var sessionOps = map[string]string{
 	"tool.landing.retry":   "landing.retry",
 	"tool.pause":           "pause",
 	"tool.resume":          "resume",
+	"tool.complete":        "complete",
 	"tool.terminate":       "terminate",
 	"tool.takeover":        "takeover",
 	"tool.handback":        "handback",
@@ -296,6 +318,7 @@ var serviceOps = map[string]string{
 	"task.retry":          "retry",
 	"iteration.pause":     "pause",
 	"iteration.resume":    "resume",
+	"iteration.complete":  "complete",
 	"iteration.terminate": "terminate",
 	"session.takeover":    "takeover",
 	"session.handback":    "handback",
@@ -313,6 +336,7 @@ var serviceOps = map[string]string{
 
 // requestKeyed are the operations a repeated requestId does once; a service call's operation id is that key.
 var requestKeyed = map[string]bool{"tasks.add": true, "task.edit": true, "task.move": true, "task.cancel": true, "retry": true, "pause": true, "resume": true, "terminate": true,
+	"complete": true,
 	"takeover": true, "handback": true, "accept": true, "reject": true, "approve": true, "verification": true, "memory.put": true, "memory.delete": true}
 
 func (a *App) serviceInvoke(ctx context.Context, raw json.RawMessage) (any, error) {
@@ -481,6 +505,7 @@ var pageOps = map[string]string{
 	"ui.iteration.landing.retry":     "landing.retry",
 	"ui.iteration.pause":             "pause",
 	"ui.iteration.resume":            "resume",
+	"ui.iteration.complete":          "complete",
 	"ui.iteration.terminate":         "terminate",
 	"ui.iteration.settings.get":      "settings.get",
 	"ui.iteration.settings":          "settings",

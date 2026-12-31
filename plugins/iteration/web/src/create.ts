@@ -1,5 +1,6 @@
 import { failure, requestId } from './api.js';
 import { div, ic, type Ctx } from './dom.js';
+import { renderScheduleRows, type AgentOption, type Schedule } from './form-parts.js';
 import { extend, say, word, type Said } from './i18n.js';
 import { fetchCreateMeta, memo } from './memo.js';
 import { short } from './model.js';
@@ -13,10 +14,17 @@ extend({
     'c.namePh': '比如：清理配置加载',
     'c.mode.list': '导入清单',
     'c.mode.goal': '只写目标',
+    'c.mode.explore': '持续探索',
     'c.tasks': '任务清单',
     'c.tasksPh': '每行一件，缩进的行是上一件的说明',
-    'c.goal': '目标和完成条件',
-    'c.goalPh': '想要什么结果、做到什么程度算完成',
+    'c.goal': '目标',
+    'c.goalPh': '想要达成什么结果',
+    'c.goalCriteria': '完成条件',
+    'c.goalCriteriaPh': '做到什么程度算达成（主 Agent 会据此核对实际成果）',
+    'c.exploreDir': '探索方向',
+    'c.exploreDirPh': '围绕什么方向持续发现、验证与改进',
+    'c.constraints': '约束与边界',
+    'c.constraintsPh': '范围限制、禁止事项或资源约束（可选）',
     'c.place': '位置',
     'c.host': '主机',
     'c.root': '原仓库目录',
@@ -74,10 +82,17 @@ extend({
     'c.namePh': 'e.g. Clean up config loading',
     'c.mode.list': 'Import a list',
     'c.mode.goal': 'Just a goal',
+    'c.mode.explore': 'Continuous exploration',
     'c.tasks': 'Tasks',
     'c.tasksPh': 'One per line; indented lines describe the one above',
-    'c.goal': 'Goal and when it is done',
-    'c.goalPh': 'What you want, and how far is far enough',
+    'c.goal': 'Goal',
+    'c.goalPh': 'What outcome you want to reach',
+    'c.goalCriteria': 'Completion criteria',
+    'c.goalCriteriaPh': 'How the main agent verifies the goal is met against actual outcomes',
+    'c.exploreDir': 'Exploration direction',
+    'c.exploreDirPh': 'What direction to keep exploring and improving',
+    'c.constraints': 'Constraints',
+    'c.constraintsPh': 'Scope limits, boundaries, or guardrails (optional)',
     'c.place': 'Where',
     'c.host': 'Host',
     'c.root': 'Repository',
@@ -130,12 +145,6 @@ extend({
   },
 });
 
-interface AgentOption {
-  readonly agentId: string;
-  readonly host: string;
-  readonly availability?: string;
-}
-
 interface Meta {
   readonly agents: readonly AgentOption[];
   readonly defaults: Readonly<Record<string, unknown>>;
@@ -172,15 +181,10 @@ interface Started {
   readonly preview?: Preview;
 }
 
-interface Schedule {
-  cron: string;
-  text: string;
-}
-
 interface Form {
   createKey: string;
   title: string;
-  mode: 'list' | 'goal';
+  mode: 'list' | 'goal' | 'explore';
   workspace: string;
   manager: string;
   instructions: string;
@@ -190,6 +194,8 @@ interface Form {
   schedules: Schedule[];
   tasksText: string;
   direction: string;
+  goalCriteria: string;
+  constraints: string;
   method: string;
   checkCommands: string;
   host: string;
@@ -219,6 +225,8 @@ const blank = (d: Readonly<Record<string, unknown>> = {}, keep?: Form): Form => 
   schedules: [],
   tasksText: '',
   direction: '',
+  goalCriteria: '',
+  constraints: '',
   method: '',
   checkCommands: '',
   host: keep?.host ?? String(d.host ?? 'local'),
@@ -271,7 +279,10 @@ function body(f: Form): Record<string, unknown> {
       : {}),
     ...(schedules.length ? { schedules } : {}),
     tasksText: f.mode === 'list' ? f.tasksText : '',
+    stop: f.mode,
     ...(f.direction.trim() ? { direction: f.direction.trim() } : {}),
+    ...(f.mode === 'goal' && f.goalCriteria.trim() ? { goalCriteria: f.goalCriteria.trim() } : {}),
+    ...(f.mode !== 'list' && f.constraints.trim() ? { constraints: f.constraints.trim() } : {}),
     ...(f.method.trim() ? { method: f.method.trim() } : {}),
     ...(check.length ? { commands: { check } } : {}),
     verification: f.verification,
@@ -363,7 +374,7 @@ export function mount(ctx: Ctx, host: HTMLElement): { refresh(): Promise<void> }
     }}>`;
   }
 
-  function area(k: 'tasksText' | 'direction' | 'method' | 'instructions' | 'checkCommands', ph: string, rows: number): unknown {
+  function area(k: 'tasksText' | 'direction' | 'goalCriteria' | 'constraints' | 'method' | 'instructions' | 'checkCommands', ph: string, rows: number): unknown {
     return ui.html`<textarea class="fh-input itp-text" rows=${rows} placeholder=${ph} .value=${form![k]} @input=${(ev: Event) => {
       form![k] = (ev.target as HTMLTextAreaElement).value;
       touch();
@@ -411,20 +422,9 @@ export function mount(ctx: Ctx, host: HTMLElement): { refresh(): Promise<void> }
 
   function schedulesBlock(): unknown {
     const f = form!;
-    const edit = (i: number, k: keyof Schedule) => (ev: Event) => {
-      f.schedules[i]![k] = (ev.target as HTMLInputElement).value;
-      touch();
-    };
     return ui.html`<section class="itp-form">
       <h3>${t('c.schedules')}</h3>
-      ${f.schedules.map(
-        (x, i) => ui.html`<div class="itp-sched">
-          <input type="text" class="fh-input itp-cron" .value=${x.cron} placeholder=${t('c.cronPh')} aria-label="cron" @input=${edit(i, 'cron')}>
-          <input type="text" class="fh-input" .value=${x.text} placeholder=${t('c.textPh')} aria-label=${t('c.textPh')} @input=${edit(i, 'text')}>
-          <button type="button" class="itp-icbtn" title=${t('c.remove')} aria-label=${t('c.remove')} @click=${() => set('schedules', f.schedules.filter((_, j) => j !== i))}>${ic(ui, 'cross')}</button>
-        </div>`,
-      )}
-      <div><button type="button" class="fh-btn fh-btn--secondary" @click=${() => set('schedules', [...f.schedules, { cron: '', text: '' }])}>${ic(ui, 'plus')}<span>${t('c.addSchedule')}</span></button></div>
+      ${renderScheduleRows(ui, t, f.schedules, (next) => set('schedules', next))}
       <div class="itp-muted">${t('c.schedulesHint')}</div>
     </section>`;
   }
@@ -502,8 +502,15 @@ export function mount(ctx: Ctx, host: HTMLElement): { refresh(): Promise<void> }
         <section class="itp-form">
           <h3>${t('c.work')}</h3>
           ${field(t('c.name'), text('title', t('c.namePh')))}
-          ${seg('mode', ['list', 'goal'], 'c.mode')}
-          ${f.mode === 'list' ? field(t('c.tasks'), area('tasksText', t('c.tasksPh'), 8)) : field(t('c.goal'), area('direction', t('c.goalPh'), 5))}
+          ${seg('mode', ['list', 'goal', 'explore'], 'c.mode')}
+          ${f.mode === 'list'
+            ? field(t('c.tasks'), area('tasksText', t('c.tasksPh'), 8))
+            : f.mode === 'goal'
+              ? ui.html`${field(t('c.goal'), area('direction', t('c.goalPh'), 4))}
+                  ${field(t('c.goalCriteria'), area('goalCriteria', t('c.goalCriteriaPh'), 3))}
+                  ${field(t('c.constraints'), area('constraints', t('c.constraintsPh'), 2))}`
+              : ui.html`${field(t('c.exploreDir'), area('direction', t('c.exploreDirPh'), 4))}
+                  ${field(t('c.constraints'), area('constraints', t('c.constraintsPh'), 3))}`}
         </section>
         <section class="itp-form">
           <h3>${t('c.place')}</h3>

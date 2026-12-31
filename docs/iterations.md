@@ -140,6 +140,7 @@ Dim is as it is by default, bright is what you changed.
 - **A line under a row means that something is up**: an agent that cannot work, or that asks before it acts; nothing
   checked while something may go in by itself; other iterations on the project while this one may change all of it.
 - A changed agent starts with the next job.
+- **Iteration plugin Settings tab**: Uses the same grouped one-row-per-setting layout as the built-in iteration Settings page (label on the left, current value on the right, dim for defaults, bright for modified values, single-line summaries for long text, and inline row notes when an agent is unavailable or review is off with automatic acceptance). On any running, paused, or completed iteration, click a row to edit that single setting in a centered dialog on desktop or a bottom sheet on mobile: radio choices include per-option descriptions and save immediately on tap, while text, candidates, main agent, schedules, numeric limits, target branch, and pre-merge check commands save on **Save** and ask before discarding unsaved edits. Saves carry `expectedRevision`—if the setting changed elsewhere while open, the sheet shows the current value first and overwrites only on a second press, preserving your input across validation errors, conflicts, and failures. Host, path, and workspace mode stay fixed at creation; terminated iterations are read-only with an explicit notice; saved changes apply from the next dispatch or wake without interrupting in-flight tasks.
 
 ### Defaults for the three agents
 

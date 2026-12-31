@@ -40,6 +40,9 @@ type IterationSummary struct {
 	Title        string          `json:"title"`
 	State        string          `json:"state"`
 	Reason       *store.Msg      `json:"reason,omitempty"`
+	Stop         string          `json:"stop,omitempty"`
+	GoalCriteria string          `json:"goalCriteria,omitempty"`
+	Constraints  string          `json:"constraints,omitempty"`
 	Workspace    string          `json:"workspace"`
 	Host         string          `json:"host"`
 	Root         string          `json:"root"`
@@ -387,7 +390,8 @@ func (e *Engine) summary(ctx context.Context, it store.Iteration, f *facts) (Ite
 			return IterationSummary{}, err
 		}
 	}
-	s := IterationSummary{ID: it.ID, Title: it.Config.Title, State: it.State, Reason: it.StateReason, Workspace: it.Config.Workspace,
+	s := IterationSummary{ID: it.ID, Title: it.Config.Title, State: it.State, Reason: it.StateReason,
+		Stop: it.Config.Stop, GoalCriteria: it.Config.GoalCriteria, Constraints: it.Config.Constraints, Workspace: it.Config.Workspace,
 		Host: it.Config.Host, Root: it.Config.Root,
 		TargetBranch: it.Config.TargetBranch, BaselineOID: it.BaselineOID, Concurrency: it.Config.Concurrency,
 		Verification: it.Config.Verification, Acceptance: it.Config.Acceptance, ReworkLimit: it.Config.ReworkLimit,

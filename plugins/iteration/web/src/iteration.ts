@@ -3,7 +3,7 @@ import { failure, type Board, type Changed, type Summary } from './api.js';
 import { control, pauseMenu } from './control.js';
 import { div, ic, type Ctx } from './dom.js';
 import { say } from './i18n.js';
-import { fetchBoard, fetchHistoryFirst, fetchMemoryDefault, fetchSettings, fetchUsage, memo } from './memo.js';
+import { fetchBoard, fetchCreateMetaOptional, fetchHistoryFirst, fetchMemoryDefault, fetchSettings, fetchUsage, memo } from './memo.js';
 import { clock, needsCount, short } from './model.js';
 import { mount as mountPlan } from './plan.js';
 import { mount as mountRecords } from './records.js';
@@ -142,10 +142,13 @@ export class IterationPage {
     if (this.warmed) return;
     this.warmed = true;
     const { api } = this.ctx;
-    void fetchSettings(api, this.id, seq).catch(() => undefined);
-    void fetchHistoryFirst(api, this.id, seq).catch(() => undefined);
-    void fetchUsage(api, this.id, seq).catch(() => undefined);
-    void fetchMemoryDefault(api, this.id, seq).catch(() => undefined);
+    setTimeout(() => {
+      void fetchSettings(api, this.id, seq).catch(() => undefined);
+      void fetchCreateMetaOptional(api).catch(() => undefined);
+      void fetchHistoryFirst(api, this.id, seq).catch(() => undefined);
+      void fetchUsage(api, this.id, seq).catch(() => undefined);
+      void fetchMemoryDefault(api, this.id, seq).catch(() => undefined);
+    }, 120);
   }
 
   applied(res: Changed | undefined): void {

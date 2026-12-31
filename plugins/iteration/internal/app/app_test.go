@@ -987,3 +987,182 @@ func TestMemoryAndRequirementsAcrossEntrances(t *testing.T) {
 		t.Fatalf("observe memory.put should be denied, got %v", err)
 	}
 }
+
+func TestSettingsExpectedRevisionAndPageRoundTrip(t *testing.T) {
+	a, st := newApp(t)
+	ctx := context.Background()
+	a.listAgents = func(context.Context) ([]agentOption, error) {
+		return []agentOption{
+			{AgentID: "worker", Host: "local", Availability: "online"},
+			{AgentID: "reviewer", Host: "local", Availability: "online"},
+		}, nil
+	}
+	if err := st.Tx(ctx, func(tx *store.Tx) error {
+		it, err := tx.Iteration(ctx, "i1")
+		if err != nil {
+			return err
+		}
+		it.Config.Workspace = engine.WorkspaceDir
+		it.Config.Host = "local"
+		it.Config.Root = t.TempDir()
+		it.Config.Workers = []store.Candidate{{Agent: "worker", Host: "local"}}
+		it.Config.Verification = "none"
+		it.Config.Acceptance = "auto"
+		it.Config.Concurrency = 1
+		return tx.UpdateIteration(ctx, "i1", store.IterationUpdate{Config: &it.Config})
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Read current settings via ui.iteration.settings.
+	readOut, err := a.viewCallRaw(ctx, raw(map[string]any{
+		"instance": "x", "view": ViewPage, "method": "ui.iteration.settings",
+		"params":  map[string]any{"iteration": "i1"},
+		"context": map[string]any{"operator": "owner", "actor": "operator", "view": ViewPage},
+	}))
+	if err != nil {
+		t.Fatalf("read settings: %v", err)
+	}
+	got := readOut.(engine.SettingsResult)
+	if !got.OK || got.Revision < 1 {
+		t.Fatalf("unexpected initial settings: %+v", got)
+	}
+	rev1 := got.Revision
+
+	// 2. Save with matching expectedRevision succeeds and bumps revision.
+	updOut, err := a.viewCallRaw(ctx, raw(map[string]any{
+		"instance": "x", "view": ViewPage, "method": "ui.iteration.settings",
+		"params": map[string]any{
+			"iteration": "i1", "expectedRevision": rev1,
+			"title": "Renamed", "direction": "New goal", "reworkLimit": 7, "verification": "none",
+		},
+		"context": map[string]any{"operator": "owner", "actor": "operator", "view": ViewPage, "approvalToken": "approval-token-0123456789"},
+	}))
+	if err != nil {
+		t.Fatalf("update settings: %v", err)
+	}
+	upd := updOut.(engine.SettingsResult)
+	if !upd.OK || upd.Revision != rev1+1 || upd.Config["title"] != "Renamed" || upd.Config["direction"] != "New goal" {
+		t.Fatalf("unexpected updated settings: %+v", upd)
+	}
+
+	// 3. Stale expectedRevision is refused without modifying settings.
+	if _, err := a.viewCallRaw(ctx, raw(map[string]any{
+		"instance": "x", "view": ViewPage, "method": "ui.iteration.settings",
+		"params": map[string]any{
+			"iteration": "i1", "expectedRevision": rev1, "title": "Stale overwrite",
+		},
+		"context": map[string]any{"operator": "owner", "actor": "operator", "view": ViewPage},
+	})); err == nil {
+		t.Fatal("expected stale revision refusal")
+	} else if !strings.Contains(err.Error(), "changed since revision") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	// 4. Agent manage.settings reads the exact same saved settings.
+	agentOut, err := session(a, "web#main#other", "manage.settings", map[string]any{"iteration": "i1"})
+	if err != nil {
+		t.Fatalf("manage.settings read: %v", err)
+	}
+	agentRes := agentOut.(engine.SettingsResult)
+	if agentRes.Revision != upd.Revision || agentRes.Config["title"] != "Renamed" || agentRes.Config["direction"] != "New goal" || agentRes.Config["verification"] != "none" {
+		t.Fatalf("manage.settings mismatch: %+v", agentRes)
+	}
+}
+
+func TestGoalAndExploreConfigAndCompleteOp(t *testing.T) {
+	// 1. Create form validation for stop values.
+	baseCfg := store.Config{
+		Title: "Goal run", Workspace: engine.WorkspaceDir, Host: "local", Root: "/r",
+		Workers: []store.Candidate{{Agent: "worker"}}, Stop: engine.StopGoal,
+		Concurrency: 1, Verification: "none", Acceptance: "auto",
+		PlanReview: "auto", Collab: engine.CollabAssist, ReworkLimit: 3,
+		Direction: "Deliver feature X", GoalCriteria: "All tests green", Constraints: "No breaking changes",
+	}
+	if got := formIssues(&baseCfg); len(got) != 0 {
+		t.Fatalf("valid goal form should have no issues, got %+v", got)
+	}
+	exploreCfg := baseCfg
+	exploreCfg.Stop = engine.StopExplore
+	if got := formIssues(&exploreCfg); len(got) != 0 {
+		t.Fatalf("valid explore form should have no issues, got %+v", got)
+	}
+	badStop := baseCfg
+	badStop.Stop = "bogus"
+	if got := formIssues(&badStop); len(got) == 0 || got[0].Code != "bad_choice" {
+		t.Fatalf("invalid stop mode should report bad_choice, got %+v", got)
+	}
+
+	// 2. App-level complete operation across session/tool/service/page entrances.
+	a, st := newApp(t)
+	ctx := context.Background()
+	if err := st.Tx(ctx, func(tx *store.Tx) error {
+		it, _ := tx.Iteration(ctx, "i1")
+		it.Config.Workspace = engine.WorkspaceDir
+		it.Config.Stop = engine.StopGoal
+		it.Config.Direction = "Ship feature X"
+		it.Config.GoalCriteria = "At least one accepted deliverable"
+		it.Config.Constraints = "Keep API backwards-compatible"
+		it.Config.Collab = engine.CollabManage
+		return tx.UpdateIteration(ctx, "i1", store.IterationUpdate{State: store.StateRunning, Config: &it.Config})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := session(a, "web#main#other", "manage.accept", map[string]any{"iteration": "i1", "task": "t1", "outputRev": 1}); err != nil {
+		t.Fatalf("manage.accept: %v", err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		tk, err := st.Task(ctx, "i1", "t1")
+		if err != nil {
+			t.Fatalf("read task t1: %v", err)
+		}
+		if tk.Phase == store.PhaseDone {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("t1 did not reach done after accept (phase=%s)", tk.Phase)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// Bad evidenceJson is rejected with InvalidParams.
+	if _, err := session(a, executorTopic, "tool.complete", map[string]any{
+		"basis": "done", "evidenceJson": "not-json",
+	}); rpcCode(err) != sdk.ErrCodeInvalidParams {
+		t.Fatalf("bad evidenceJson should fail with InvalidParams, got %v", err)
+	}
+
+	// Non-human complete without evidence is refused.
+	if _, err := session(a, "web#main#other", "manage.complete", map[string]any{
+		"iteration": "i1", "basis": "done without evidence",
+	}); rpcCode(err) != sdk.ErrCodeInvalidParams {
+		t.Fatalf("manage.complete without evidence should fail, got %v", err)
+	}
+
+	// Settings and requirements expose stop, goalCriteria, constraints.
+	reqOut, err := session(a, "web#main#other", "manage.requirements", map[string]any{"iteration": "i1"})
+	if err != nil {
+		t.Fatalf("manage.requirements: %v", err)
+	}
+	req := reqOut.(engine.RequirementsView)
+	if req.Direction.Stop != engine.StopGoal || req.Direction.GoalCriteria != "At least one accepted deliverable" || req.Direction.Constraints != "Keep API backwards-compatible" {
+		t.Fatalf("unexpected requirements direction: %+v", req.Direction)
+	}
+
+	// Complete succeeds with valid evidenceJson via tool.complete.
+	compOut, err := session(a, executorTopic, "tool.complete", map[string]any{
+		"basis":        "Feature X verified and accepted",
+		"evidenceJson": `["t1@v1"]`,
+	})
+	if err != nil {
+		t.Fatalf("tool.complete: %v", err)
+	}
+	comp := compOut.(engine.IterationChanged)
+	if comp.Iteration.State != store.StateCompleted {
+		t.Fatalf("unexpected complete result: %+v", comp)
+	}
+	if pageOps["ui.iteration.complete"] != "complete" {
+		t.Fatalf("ui.iteration.complete not mapped in pageOps")
+	}
+}

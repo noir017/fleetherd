@@ -227,11 +227,15 @@ export interface UiRadioOption {
   readonly value: string;
   readonly label: string;
   readonly hint?: string;
+  readonly description?: string;
+  readonly tone?: 'warn' | 'err';
   readonly disabled?: boolean;
 }
 
 export interface UiRadioGroupOptions {
-  readonly name: string;
+  readonly name?: string;
+  readonly ariaLabel?: string;
+  readonly className?: string;
   readonly value: string;
   readonly options: readonly UiRadioOption[];
   readonly disabled?: boolean;
@@ -258,15 +262,25 @@ export interface UiSegmentedFieldOptions {
 export interface UiGroupedListItem {
   readonly id: string;
   readonly label: string;
+  readonly subtitle?: string;
   readonly detail?: string;
+  readonly value?: string;
   readonly icon?: UiIconInput;
   readonly trailing?: UiTemplate;
+  readonly chevron?: boolean;
+  readonly dialog?: boolean;
+  readonly note?: { readonly tone: 'warn' | 'err' | 'info' | 'ok'; readonly text: string };
+  readonly disabled?: boolean;
+  readonly danger?: boolean;
+  readonly link?: boolean;
+  readonly className?: string;
   readonly onClick?: () => void;
 }
 
 export interface UiGroupedListOptions {
   readonly header?: string;
   readonly footer?: string;
+  readonly className?: string;
   readonly items: readonly UiGroupedListItem[];
 }
 
@@ -434,6 +448,7 @@ export interface UiBottomSheetOptions {
   readonly closeOnEscape?: boolean;
   readonly className?: string;
   readonly onSelect?: (id: string, action: UiBottomSheetAction) => void;
+  readonly mayClose?: () => boolean;
   readonly onClose?: () => void;
 }
 
