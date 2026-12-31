@@ -59,6 +59,8 @@ type fakeGateway struct {
 	asks         []sdk.RequestScopeGrantParams
 	strictGrants bool
 	controls     []sdk.ControlTopicParams
+	visCalls     []sdk.SetTopicVisibilityParams
+	visErr       func(p sdk.SetTopicVisibilityParams) error
 }
 
 func (g *fakeGateway) UpsertTrigger(_ context.Context, p sdk.UpsertTriggerParams) (sdk.UpsertTriggerResult, error) {
@@ -98,6 +100,8 @@ type fakeTopic struct {
 	id, key, agent, cwd, place string
 	role                       sdk.ManagedTopicRole
 	scopeID                    string
+	visibility                 sdk.TopicVisibility
+	finished                   *sdk.TopicFinishedSummary
 	tools                      []string
 	turns                      []*sdk.TopicTurnRecord
 	replies                    map[int]string
@@ -621,6 +625,35 @@ func (g *fakeGateway) ControlTopic(_ context.Context, p sdk.ControlTopicParams, 
 	}
 	res := sdk.ControlTopicResult{Changed: changed, Topic: g.summary(tp)}
 	g.remember("control:"+p.OperationID, res)
+	return res, nil
+}
+
+func (g *fakeGateway) SetTopicVisibility(_ context.Context, p sdk.SetTopicVisibilityParams, _ ...sdk.CallOptions) (sdk.SetTopicVisibilityResult, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if old, ok := g.ledger["vis:"+p.OperationID]; ok {
+		return old.(sdk.SetTopicVisibilityResult), nil
+	}
+	tp := g.topics[p.TopicID]
+	if tp == nil {
+		return sdk.SetTopicVisibilityResult{}, sdk.NewRPCError(sdk.ErrCodeInvalidParams, "no such topic", json.RawMessage(`{"reason":"topic_not_found"}`))
+	}
+	if g.visErr != nil {
+		if err := g.visErr(p); err != nil {
+			return sdk.SetTopicVisibilityResult{}, err
+		}
+	}
+	g.visCalls = append(g.visCalls, p)
+	changed := tp.visibility != p.Visibility
+	tp.visibility = p.Visibility
+	if p.Visibility == sdk.TopicVisibilityCollapsed && p.Finished != nil {
+		fin := *p.Finished
+		tp.finished = &fin
+	} else if p.Visibility == sdk.TopicVisibilityVisible {
+		tp.finished = nil
+	}
+	res := sdk.SetTopicVisibilityResult{TopicID: p.TopicID, Visibility: p.Visibility, Changed: changed}
+	g.ledger["vis:"+p.OperationID] = res
 	return res, nil
 }
 

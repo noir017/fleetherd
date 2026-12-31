@@ -9,6 +9,9 @@ function compareAnchor(a: GroupableTopic, b: GroupableTopic): number {
   if (primaryDiff !== 0) return primaryDiff;
   const rootDiff = Number(Boolean(b.managed?.groupRoot)) - Number(Boolean(a.managed?.groupRoot));
   if (rootDiff !== 0) return rootDiff;
+  const visDiff =
+    Number(a.managed?.visibility === 'collapsed') - Number(b.managed?.visibility === 'collapsed');
+  if (visDiff !== 0) return visDiff;
   const aAt = a.managed?.createdAt ?? Number.MAX_SAFE_INTEGER;
   const bAt = b.managed?.createdAt ?? Number.MAX_SAFE_INTEGER;
   if (aAt !== bAt) return aAt - bAt;

@@ -27,6 +27,44 @@ const ROLE_LABEL: Record<IterateSubagentItem['role'], MessageKey> = {
   reviewer: 'topics.iterRoleCheck',
 };
 
+export interface CompactFinishedRowOpts {
+  readonly badgeLabel: string;
+  readonly badgeTone?: string;
+  readonly title: string;
+  readonly finishedAt?: number | undefined;
+  readonly depth: number;
+  readonly now: number;
+  readonly hint: string;
+  readonly attrs: string;
+  readonly active?: boolean;
+}
+
+export function managedFinishedBadge(badge: string | undefined): { readonly label: string; readonly tone: string } {
+  const key = badge?.trim().toLowerCase() ?? '';
+  if (!key) return { label: '', tone: '' };
+  if (key === 'work' || key === 'worker') return { label: tr('topics.iterRoleWork'), tone: 'worker' };
+  if (key === 'review' || key === 'reviewer') return { label: tr('topics.iterRoleCheck'), tone: 'reviewer' };
+  if (key === 'pick') return { label: tr('topics.iterRolePick'), tone: 'pick' };
+  if (key === 'manager') return { label: tr('topics.managedRoleManager'), tone: 'manager' };
+  if (key === 'landing') return { label: tr('topics.managedRoleLanding'), tone: 'pick' };
+  return { label: badge!.trim(), tone: '' };
+}
+
+export function renderCompactFinishedRowHtml(opts: CompactFinishedRowOpts): string {
+  const when = opts.finishedAt ? ageText(Math.max(0, opts.now - opts.finishedAt), true) : '';
+  const badgeClass = opts.badgeTone ? `wb-iter-role is-${text(opts.badgeTone)}` : 'wb-iter-role';
+  const badgeHtml = opts.badgeLabel ? `<span class="${badgeClass}">${text(opts.badgeLabel)}</span>` : '';
+  const activeCls = opts.active ? ' on' : '';
+  return (
+    `<button type="button" class="wb-iter-finished-row${activeCls}" ${opts.attrs}` +
+    ` style="--depth:${opts.depth}" title="${text(opts.hint)}">` +
+    `${badgeHtml}` +
+    `<span class="wb-iter-finished-title">${text(opts.title)}</span>` +
+    `${when ? `<span class="wb-iter-finished-age">${text(when)}</span>` : ''}` +
+    `</button>`
+  );
+}
+
 function emptyState(): FinishedSubagentState {
   return {
     open: false,
@@ -243,16 +281,17 @@ function finishedRowHtml(
 ): string {
   const roleLabel = tr(ROLE_LABEL[item.role]);
   const titleText = subagentRowTitle(item);
-  const when = item.finishedAt ? ageText(Math.max(0, now - item.finishedAt), true) : '';
   const hint = isLive ? `${roleLabel} · ${titleText}` : `${roleLabel} · ${titleText} · ${tr('topics.iterSubagentReadOnly')}`;
-  return (
-    `<button type="button" class="wb-iter-finished-row" data-iter-subagent="${text(item.id)}"` +
-    ` data-iter-subagent-title="${text(titleText)}" style="--depth:${depth}" title="${text(hint)}">` +
-    `<span class="wb-iter-role is-${text(item.role)}">${text(roleLabel)}</span>` +
-    `<span class="wb-iter-finished-title">${text(titleText)}</span>` +
-    `${when ? `<span class="wb-iter-finished-age">${text(when)}</span>` : ''}` +
-    `</button>`
-  );
+  return renderCompactFinishedRowHtml({
+    badgeLabel: roleLabel,
+    badgeTone: item.role,
+    title: titleText,
+    finishedAt: item.finishedAt,
+    depth,
+    now,
+    hint,
+    attrs: `data-iter-subagent="${text(item.id)}" data-iter-subagent-title="${text(titleText)}"`,
+  });
 }
 
 export function renderFinishedSubagentRows(opts: RenderFinishedOpts): { readonly html: string }[] {

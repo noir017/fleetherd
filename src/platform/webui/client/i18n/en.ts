@@ -671,6 +671,8 @@ export const en = {
   'topics.iterRolePick': 'Pick',
   'topics.iterRoleWork': 'Work',
   'topics.iterRoleCheck': 'Check',
+  'topics.managedRoleManager': 'Main Agent',
+  'topics.managedRoleLanding': 'Land',
   'topics.iterHistoryDisabled': 'History is disabled on this gateway, so this retired conversation cannot be opened.',
   'topics.iterHistoryUnavailable': 'No saved history was found for this retired conversation.',
   'topics.approveLine': 'Approve: {command}',

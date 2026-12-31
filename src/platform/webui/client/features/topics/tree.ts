@@ -270,6 +270,11 @@ export function isManagedCollapsed(t: Topic): boolean {
   return Boolean(t.managed && t.managed.role === 'work' && t.managed.visibility === 'collapsed');
 }
 
+/** A collapsed managed work session carrying finished-row metadata (rendered inside the Finished group). */
+export function isManagedFinished(t: Topic): boolean {
+  return isManagedCollapsed(t) && Boolean(t.managed?.finished);
+}
+
 /**
  * The section a topic needs the person in, or null. A question and a proposal wait wherever the
  * person is, the topic in front of them included. A result does not: one on screen is being read, and
@@ -723,7 +728,15 @@ export function buildTopicRows(
   const open = olderOpen || filtering;
   const collapsedManagedIds = filtering
     ? []
-    : forest.visible.filter((t) => isManagedCollapsed(t) && t.id !== view.activeTopicId).map((t) => t.id);
+    : forest.visible
+        .filter((t) => {
+          if (!isManagedCollapsed(t)) return false;
+          const parentId = forest.parentOf?.get(t.id) ?? t.parent;
+          if (!parentId || !forest.byId[parentId]) return false;
+          if (!isManagedFinished(t) && t.id === view.activeTopicId) return false;
+          return true;
+        })
+        .map((t) => t.id);
   const effectiveFolded = unfoldMatchedCollapsedParents(forest.visible, folded, filterState, filtering, forest.parentOf);
   const hidden = [
     ...(open ? [] : olderIds.filter((id) => id !== view.activeTopicId)),

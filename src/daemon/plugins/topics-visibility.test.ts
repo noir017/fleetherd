@@ -438,4 +438,58 @@ describe('topics.set-visibility (G2)', () => {
     expect(collapsed.visibility).toBe('collapsed');
     expect(collapsed.changed).toBe(true);
   });
+
+  it('persists finished summary metadata across reload and restores visibility on plugin rework dispatch', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fleetherd-vis-finished-'));
+    const rig = makeRig(dir);
+    cleanups.push(() => {
+      rig.cleanup();
+      fs.rmSync(dir, { recursive: true, force: true });
+    });
+
+    const primary = await rig.manager.ensureTopic('plugin-a', {
+      key: 'main',
+      agentId: 'assistant',
+      title: 'Primary',
+    });
+    const work = await rig.manager.openWorkSession('plugin-a', {
+      key: 'work-fin',
+      agentId: 'worker',
+      parentTopicId: topicIdOf(primary),
+      title: 'Work Finished',
+    });
+    const topicId = topicIdOf(work);
+
+    const fin1 = { badge: 'work', title: 't1 Implement auth', finishedAt: 1_700_000_000_000 };
+    const res1 = rig.manager.setTopicVisibility('plugin-a', {
+      topicId,
+      visibility: 'collapsed',
+      reason: 'work_finished',
+      finished: fin1,
+    });
+    expect(res1.visibility).toBe('collapsed');
+    expect(res1.changed).toBe(true);
+    expect(rig.store.managedOf(topicId)?.finished).toEqual(fin1);
+
+    // Updating finished metadata on an already-collapsed topic persists and reports changed=true
+    const fin2 = { badge: 'review', title: 't1 Implement auth', finishedAt: 1_700_000_060_000 };
+    const res2 = rig.manager.setTopicVisibility('plugin-a', {
+      topicId,
+      visibility: 'collapsed',
+      reason: 'work_finished',
+      finished: fin2,
+    });
+    expect(res2.changed).toBe(true);
+    expect(rig.store.managedOf(topicId)?.finished).toEqual(fin2);
+
+    // Reload store from disk to verify persistence across daemon restart
+    const reloaded = new ConversationStore(path.join(dir, 'conversations.json'));
+    expect(reloaded.managedOf(topicId)?.visibility).toBe('collapsed');
+    expect(reloaded.managedOf(topicId)?.finished).toEqual(fin2);
+
+    // Dispatching a rework message via topics.send automatically restores visibility and clears finished
+    await rig.manager.dispatchMessage('plugin-a', topicId, { topicId, text: 'rework please' });
+    expect(rig.store.managedOf(topicId)?.visibility).toBe('visible');
+    expect(rig.store.managedOf(topicId)?.finished).toBeUndefined();
+  });
 });
