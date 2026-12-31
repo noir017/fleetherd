@@ -38,15 +38,15 @@ Super Agent runs independently of [Browser](browser-plugin-plan.md) and [Iterati
 
 Follow the [gateway architecture](gateway-plugin-plan.md) and [v1 wire contract](gateway-plugin-protocol.md). The Go plugin uses public SDKs to manage topics, subscribe, query history and scheduled results, and declare briefing commands, menus and session tools. It defaults off. Scope global reads to authorized data. P3 uses a simulated provider and preserves legacy permissions. P4 connects the real service.
 
-| Per-iteration grant | Allowed actions |
+| Super Agent involvement | What Super Agent does |
 | --- | --- |
 | Observe | Read progress, blockers and result references, analyze and report |
 | Assist (default) | Also add tasks, reprioritize and suggest solutions |
-| Manage | Also pause and resume authorized iterations, change dependencies, reassign and retry failed tasks |
+| Manage | Also pause and resume iterations, change dependencies, reassign and retry failed tasks |
 
-Once both plugins are enabled, the default Assist level applies; each iteration can raise, lower, or turn it off individually. New iterations start as drafts requiring an operator start grant. Resume respects operator holds, takeover and revoked authority. Deletion, expanded grants, changes to user limits and acceptance policy need personal confirmation. Collaboration grants no delegated approval rights. Cross-topic messages and legacy commands cannot bypass service checks.
+**Super Agent stores and applies these levels.** Assist is the default. The operator can change or disable involvement per iteration. Super Agent checks its level before acting. When it only observes, other agents can still edit the queue directly. The [iteration plugin](iteration-plugin-plan.md) exposes shared operations independently of these settings. Gateway tool permission requests follow global settings.
 
-After three reworks the iteration manager investigates first. On prolonged stalls Super Agent compares related iterations and suggests or performs authorized changes. On return, distinguish handled work, pending acceptance and outstanding decisions with links to tasks and evidence. Timestamp stale snapshots when the service is unavailable.
+For a stalled iteration, Super Agent reports, suggests a change or acts according to its level. The return briefing separates completed work, pending acceptance and outstanding decisions with links to tasks and evidence. Timestamp stale snapshots when the service is unavailable.
 
 ## 4. Managed topics and operator controls
 
@@ -71,7 +71,7 @@ Keep failed, waiting, paused and manually controlled topics visible. Restore con
 
 Support direct questions, periodic checks, event wake-ups and continuing follow-up on named topics. Inspect changes first and call the model for anomalies or judgments. Reuse incremental [sessions reads](../src/ipc/commands.ts) and [cross-session delivery](../src/daemon/cross-session.ts). Attribute messages, queue behind running turns and preserve confirmation, loop and rate limits. A delivery receipt only describes dispatch. Check the target topic later for the outcome.
 
-Existing boundaries qualify which conversations are reachable. Do not send directly to private agents, external coordination topics, iteration workers or checkers. Messages to iterations take the permitted path to the main topic, with existing confirmations. Separate iteration list commands allow eligible agents in other topics to act on the list directly. Gateway plugins cannot use those legacy commands or write to iterations through the existing Web UI plugin interface. Show the reason and a link to the original topic on refusal.
+Edit the iteration queue directly through its management tools. For discussion, contact the manager, worker or reviewer. Preserve message provenance. If delivery fails, show the reason and link to the original topic.
 
 ## 5. Long-term memory and context
 

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { secrets } from '../../config/redact.js';
 import type { PluginMcpToolDescriptor } from '../../ipc/plugin-tool-schema.js';
-import type { PluginCallResult } from '../../ipc/protocol.js';
+import type { PluginActionsEntry, PluginCallResult } from '../../ipc/protocol.js';
 import type { PluginCapabilityRegistry, PluginCapabilitySpec } from './capabilities.js';
 import type { PluginEvent, PluginEventBus } from './events.js';
 import type { GatewayPluginManifest } from './manifest.js';
@@ -204,9 +204,28 @@ export class PluginSessionActions {
     return session !== undefined && !session.closed;
   }
 
+  private servesActions(pluginId: string): boolean {
+    const session = this.sessions.get(pluginId);
+    return session !== undefined && !session.closed && session.grantedCapabilities.includes(SESSIONS_ACTIONS_CAPABILITY);
+  }
+
   listMcpTools(conversationId?: string): PluginMcpToolDescriptor[] {
     const binding = conversationId ? this.getTopicBinding?.(conversationId) : undefined;
     return resolveActivePluginMcpTools(this.buildToolSources(), binding);
+  }
+
+  /** The actions `plugin-call` would take from this conversation, per running plugin, in manifest order. */
+  listActions(conversationId: string, pluginId?: string): PluginActionsEntry[] {
+    const out: PluginActionsEntry[] = [];
+    for (const plugin of this.configuredPlugins) {
+      if (pluginId !== undefined && plugin.id !== pluginId) continue;
+      if (!this.servesActions(plugin.id)) continue;
+      const actions = (plugin.manifest.contributes?.sessionActions ?? [])
+        .filter((a) => this.isActionAllowedForConversation(plugin.id, a.id, conversationId))
+        .map((a) => ({ id: a.id, title: a.title, ...(a.params ? { params: a.params } : {}) }));
+      if (actions.length > 0) out.push({ plugin: plugin.id, actions });
+    }
+    return out;
   }
 
   validateDeclaredTools(
@@ -239,11 +258,7 @@ export class PluginSessionActions {
 
   private buildToolSources(): PluginToolSource[] {
     return this.configuredPlugins.map((plugin) => {
-      const session = this.sessions.get(plugin.id);
-      const runningWithCapability =
-        session !== undefined &&
-        !session.closed &&
-        session.grantedCapabilities.includes(SESSIONS_ACTIONS_CAPABILITY);
+      const runningWithCapability = this.servesActions(plugin.id);
       return { id: plugin.id, manifest: plugin.manifest, runningWithCapability };
     });
   }

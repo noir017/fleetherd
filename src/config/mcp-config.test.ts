@@ -65,10 +65,10 @@ describe('mcp config', () => {
   });
 
   it('requires trusted: true for write/admin tools, and accepts every tool when trusted', () => {
-    for (const tool of ['schedule', 'send_file', 'messages', 'gateway', 'iterate']) {
+    for (const tool of ['schedule', 'send_file', 'messages', 'gateway', 'iterate', 'plugins']) {
       expect(() => cfg({ callers: [{ name: 'g', tokenEnv: 'A', tools: [tool] }] })).toThrow(/requires trusted: true/);
     }
-    const all = ['skills', 'tasks', 'sessions', 'fetch_file', 'schedule', 'send_file', 'messages', 'gateway', 'iterate'];
+    const all = ['skills', 'tasks', 'sessions', 'fetch_file', 'schedule', 'send_file', 'messages', 'gateway', 'iterate', 'plugins'];
     const c = cfg({ callers: [{ name: 'gwt', tokenEnv: 'A', trusted: true, tools: all }] });
     expect(c.mcp?.callers[0]).toEqual({ name: 'gwt', tokenEnv: 'A', trusted: true, tools: all });
   });

@@ -130,7 +130,7 @@ describe('externalAction: tasks', () => {
   it('says the action is missing, and what the call carried instead, when a model leaves it out', () => {
     // The shape a web agent sent on 2026-11-27: every field of new but the action.
     expect(() => externalAction('tasks', { agent: 'cc', cwd: 'repo', text: 'do it', title: '', topic: 'c1000000' }, { trusted: true })).toThrow(
-      'tasks: action is required — one of open, agents, new, send, list, status, read, stop; this call carried only agent, cwd, text, topic'
+      'tasks: action is required — one of open, agents, new, send, list, status, read, stop, verdict; this call carried only agent, cwd, text, topic'
     );
     for (const action of [undefined, null, '']) {
       expect(() => externalAction('tasks', { action })).toThrow(/^tasks: action is required — one of open, agents, new, list, status, read, stop$/);
@@ -322,6 +322,16 @@ describe('externalToolDefinition', () => {
       kind: 'task',
       action: { kind: 'task-read', topic: 'c1000000', role: 'agent', turns: 2, grep: 'ok' },
     });
+    for (const verdict of ['pass', 'nits', 'changes'] as const) {
+      expect(externalAction('tasks', { action: 'verdict', topic: 'web:main/aaaaaaaa', verdict }, trusted)).toEqual({
+        kind: 'task',
+        in: 'web:main/aaaaaaaa',
+        action: { kind: 'task-verdict', verdict },
+      });
+    }
+    expect(() => externalAction('tasks', { action: 'verdict', verdict: 'pass' }, trusted)).toThrow(/verdict needs topic/);
+    expect(() => externalAction('tasks', { action: 'verdict', topic: 'web:main/aaaaaaaa', verdict: 'maybe' }, trusted)).toThrow(/pass, nits, or changes/);
+    expect(() => externalAction('tasks', { action: 'verdict', topic: 'web:main/aaaaaaaa', verdict: 'pass' })).toThrow(/action must be one of/);
     const topic = (externalToolDefinition('schedule', trusted).inputSchema as { properties: { topic: { description: string } } }).properties.topic;
     expect(topic.description).toMatch(/Pass it with every background, add, edit, pause, resume and rm, also when channel is given/);
     expect(externalAction('schedule', { topic: 'web:main/aaaaaaaa', action: 'list' }, trusted)).toEqual({
@@ -363,7 +373,7 @@ describe('externalToolDefinition', () => {
     expect(() => externalAction('sessions', { action: 'send', session: '#12', text: '   ' }, trusted)).toThrow(/non-empty text/);
     expect((externalToolDefinition('sessions', trusted).annotations as { readOnlyHint?: boolean }).readOnlyHint).toBe(false);
     expect((externalToolDefinition('sessions').annotations as { readOnlyHint?: boolean }).readOnlyHint).toBe(true);
-    for (const tool of ['schedule', 'send_file', 'messages', 'gateway', 'iterate'] as const) {
+    for (const tool of ['schedule', 'send_file', 'messages', 'gateway', 'iterate', 'plugins'] as const) {
       expect(() => externalAction(tool, { action: 'list' })).toThrow(/requires a trusted caller/);
     }
   });
@@ -373,7 +383,7 @@ describe('externalAction: iterate', () => {
   const trusted = { trusted: true };
   const topic = 'web:main/aaaaaaaa';
 
-  it('derives schema and description from REVERSE_COMMANDS without listing blocked hand-in actions', () => {
+  it('derives schema and description from REVERSE_COMMANDS including hand-in actions', () => {
     const def = externalToolDefinition('iterate', trusted) as {
       description: string;
       inputSchema: { required: string[]; properties: Record<string, { type?: string; description?: string; items?: { type?: string } }> };
@@ -388,14 +398,15 @@ describe('externalAction: iterate', () => {
     expect(def.inputSchema.properties.each?.type).toBe('boolean');
     expect(def.inputSchema.properties.all?.type).toBe('boolean');
     expect(def.inputSchema.properties.inPlace?.type).toBe('boolean');
-    // Description lists non-blocked actions (including move with inner pipes intact) and excludes all 6 hand-ins.
+    // Description lists all actions (including move with inner pipes intact and all 6 hand-ins).
     expect(def.description).toContain('move <n> (first | last | before <m>)');
     expect(def.description).toContain('accept <n…>');
     expect(def.description).toMatch(/clear/i);
-    for (const blocked of ['next [n]', 'ask <text>', 'none <text>', 'done <text>', 'unneeded <text>', 'verdict (pass']) {
-      expect(def.description).not.toContain(blocked);
+    for (const handIn of ['next [n]', 'ask <text>', 'none <text>', 'done <text>', 'unneeded <text>', 'verdict (pass']) {
+      expect(def.description).toContain(handIn);
     }
-    expect(def.description).not.toContain('redo | drop');
+    expect(def.description).not.toMatch(/Hand-in actions are not offered/i);
+    expect(def.description).toContain('verdict (pass | redo | drop)');
   });
 
   it('requires trusted caller and non-empty topic', () => {
@@ -404,10 +415,38 @@ describe('externalAction: iterate', () => {
     expect(() => externalAction('iterate', { topic: '   ', action: 'list' }, trusted)).toThrow(/topic is required/);
   });
 
-  it('blocks all six hand-in actions in any casing or spacing and points to reply code blocks', () => {
-    for (const raw of ['next', 'NEXT', 'Next', ' none ', 'ASK', 'Done', 'UnNeeded', 'verdict', 'VERDICT', 'Verdict', 'verdict pass', 'next 12']) {
-      expect(() => externalAction('iterate', { topic, action: raw, args: ['text'] }, trusted)).toThrow(/code block/i);
-    }
+  it('builds all six hand-in actions for trusted callers and refuses untrusted callers', () => {
+    expect(externalAction('iterate', { topic, action: 'next', args: ['Job text'] }, trusted)).toEqual({
+      kind: 'iterate',
+      topic,
+      action: { kind: 'iterate-hand-in', words: ['next'], text: 'Job text' },
+    });
+    expect(externalAction('iterate', { topic, action: 'none', args: ['Nothing to do'] }, trusted)).toEqual({
+      kind: 'iterate',
+      topic,
+      action: { kind: 'iterate-hand-in', words: ['none'], text: 'Nothing to do' },
+    });
+    expect(externalAction('iterate', { topic, action: 'ask', args: ['Need clarification'] }, trusted)).toEqual({
+      kind: 'iterate',
+      topic,
+      action: { kind: 'iterate-hand-in', words: ['ask'], text: 'Need clarification' },
+    });
+    expect(externalAction('iterate', { topic, action: 'done', args: ['Finished'] }, trusted)).toEqual({
+      kind: 'iterate',
+      topic,
+      action: { kind: 'iterate-hand-in', words: ['done'], text: 'Finished' },
+    });
+    expect(externalAction('iterate', { topic, action: 'unneeded', args: ['Already fixed'] }, trusted)).toEqual({
+      kind: 'iterate',
+      topic,
+      action: { kind: 'iterate-hand-in', words: ['unneeded'], text: 'Already fixed' },
+    });
+    expect(externalAction('iterate', { topic, action: 'verdict', args: ['pass', 'Looks good'] }, trusted)).toEqual({
+      kind: 'iterate',
+      topic,
+      action: { kind: 'iterate-hand-in', words: ['verdict', 'pass'], text: 'Looks good' },
+    });
+    expect(() => externalAction('iterate', { topic, action: 'verdict', args: ['pass', 'ok'] })).toThrow(/requires a trusted caller/);
   });
 
   it('builds every non-hand-in action identically to the CLI, including multi-arg arrays and omitted id', () => {
@@ -579,5 +618,57 @@ describe('externalAction: iterate', () => {
     expect(def.description).not.toContain('--id');
     expect(def.description).toContain('future <text>');
     expect(def.description).toContain('/future');
+  });
+});
+
+describe('externalAction: plugins', () => {
+  const trusted = { trusted: true };
+  const topic = 'web:main/aaaaaaaa';
+
+  it('describes topic, tools, and call for callers without CLI context', () => {
+    const def = externalToolDefinition('plugins', trusted) as {
+      description: string;
+      inputSchema: { required: string[]; properties: Record<string, { type?: string; enum?: string[]; description?: string }> };
+    };
+    expect(def.description).toContain('answering');
+    expect(def.inputSchema.required).toEqual(['op', 'topic']);
+    expect(def.inputSchema.properties.op?.enum).toEqual(['tools', 'actions', 'call']);
+    expect(def.description).toMatch(/call it yourself/);
+    expect(def.inputSchema.properties.topic?.description).toContain('answering');
+    expect(def.inputSchema.properties.params?.type).toBe('object');
+  });
+
+  it('builds plugin-tools and plugin-call actions and validates arguments', () => {
+    expect(() => externalAction('plugins', { op: 'tools', topic })).toThrow(/requires a trusted caller/);
+    expect(() => externalAction('plugins', { op: 'tools' }, trusted)).toThrow(/topic is required/);
+    expect(() => externalAction('plugins', { op: 'bogus', topic }, trusted)).toThrow(/op must be "tools", "actions" or "call"/);
+    expect(() => externalAction('plugins', { op: 'tools', topic, plugin: 'demo' }, trusted)).toThrow(/plugin does not apply to tools/);
+    expect(() => externalAction('plugins', { op: 'call', topic }, trusted)).toThrow(/call needs plugin/);
+    expect(() => externalAction('plugins', { op: 'call', topic, plugin: 'demo' }, trusted)).toThrow(/call needs action/);
+    expect(() => externalAction('plugins', { op: 'call', topic, plugin: 'demo', action: 'run', params: [1, 2] }, trusted)).toThrow(/JSON object/);
+    expect(() => externalAction('plugins', { op: 'call', topic, plugin: 'demo', action: 'run', extra: 1 }, trusted)).toThrow(/unknown parameter/);
+
+    expect(externalAction('plugins', { op: 'tools', topic: ` ${topic} ` }, trusted)).toEqual({
+      kind: 'plugin',
+      topic,
+      action: { kind: 'plugin-tools' },
+    });
+    expect(externalAction('plugins', { op: 'actions', topic }, trusted)).toEqual({ kind: 'plugin', topic, action: { kind: 'plugin-actions' } });
+    expect(externalAction('plugins', { op: 'actions', topic, plugin: ' iteration ' }, trusted)).toEqual({
+      kind: 'plugin',
+      topic,
+      action: { kind: 'plugin-actions', plugin: 'iteration' },
+    });
+    expect(() => externalAction('plugins', { op: 'actions', topic, action: 'x' }, trusted)).toThrow(/action does not apply to actions/);
+    expect(externalAction('plugins', { op: 'call', topic, plugin: 'demo', action: 'run' }, trusted)).toEqual({
+      kind: 'plugin',
+      topic,
+      action: { kind: 'plugin-call', plugin: 'demo', action: 'run' },
+    });
+    expect(externalAction('plugins', { op: 'call', topic, plugin: 'demo', action: 'run', params: { x: 1 } }, trusted)).toEqual({
+      kind: 'plugin',
+      topic,
+      action: { kind: 'plugin-call', plugin: 'demo', action: 'run', params: { x: 1 } },
+    });
   });
 });

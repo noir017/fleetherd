@@ -80,7 +80,7 @@ import {
 } from './service-events.js';
 import type { PluginSession } from './session.js';
 import type { PluginMcpToolDescriptor } from '../../ipc/plugin-tool-schema.js';
-import type { PluginCallResult } from '../../ipc/protocol.js';
+import type { PluginActionsEntry, PluginCallResult } from '../../ipc/protocol.js';
 import { PluginDataChannelServer } from './data-channel.js';
 import { PluginHostForwardManager } from './host-forward.js';
 import { PLUGIN_DATA_DIR_NAME } from './storage.js';
@@ -1014,6 +1014,10 @@ export class GatewayPluginSupervisor {
 
   listMcpTools(conversationId?: string): PluginMcpToolDescriptor[] {
     return this.sessionActionsManager.listMcpTools(conversationId);
+  }
+
+  listSessionActions(conversationId: string, pluginId?: string): PluginActionsEntry[] {
+    return this.sessionActionsManager.listActions(conversationId, pluginId);
   }
 
   viewTools(pluginId: string): PluginToolsView | undefined {

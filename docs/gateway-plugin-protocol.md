@@ -663,15 +663,21 @@ their own side-effecting operations keyed by `operationId`. Ledger records are p
 
  Plugins that declare `capabilities.required: ["sessions.actions"]` and `contributes.sessionActions`
  receive authenticated calls from gateway-driven agent sessions via `fleetherd plugin-call` or
- (optionally) `contributes.tools` over `fleetherd mcp`.
+ (optionally) `contributes.tools` over `fleetherd mcp`. Each `sessionActions` entry is
+ `{ id, title, params? }`; `params` (at most 1000 characters) says what JSON object the action takes.
+ `fleetherd plugin-actions [plugin]` lists, per running plugin, the actions the calling session may
+ call (one only a `bound` tool references is listed only in a session bound to it), with `title`
+ and `params`.
 
  | Method | Direction | Request `params` | Response `result` |
  | --- | --- | --- | --- |
  | `sessions.call` | Gateway → Plugin | `{ action: string, params: object, context: { conversation, platform, agent, topic?, host?, cwd?, callToken } }` | `unknown` (JSON value) |
 
  - **Trusted `context`**: The gateway constructs `context` solely from the verified IPC session turn
-   token and never merges caller-supplied `params` into `context`. External MCP callers are always
-   rejected (even on `hosted: true` topics).
+   token (or, for a `trusted: true` external MCP caller acting from a `hosted` topic matching its
+   `agents:` list, from that topic's bound agent, host, and cwd) and never merges caller-supplied
+   `params` into `context`. Untrusted external MCP callers, coordination topics, and non-hosted
+   topics are rejected.
  - **`callToken`**: minted by the gateway for this call, valid until the call returns, and good for
    one use. A `grants.request` that passes it as `sessionCallToken` is decided by the calling
    conversation's `delegation.confirm`, as a sub-task proposed there would be: `false` approves and

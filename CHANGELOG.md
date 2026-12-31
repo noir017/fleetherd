@@ -9,6 +9,18 @@ All notable changes to this project are documented here. The format is based on
 
 - **Iteration plugin supports immediate pause (`now: true`) alongside graceful pause.** Calling `ui.iteration.pause`, `manage.pause`, `tool.pause`, or `iteration.supervision`'s `iteration.pause` with `now: true` immediately marks the iteration paused and stops active work, review, and main-agent sessions via `topics.control` without treating the interruption as a failure (no candidate switch, rework count, todo, or partial output) while keeping worktrees, topics, and commits intact. Resuming lifts topic pause and sends a short continuation message in the same topic and worktree; paused state survives plugin and gateway restarts. The Web UI sidebar menu and iteration header pause button both offer "Pause after current" and "Pause now".
 
+## [4.8.0] - 2026-12-31
+
+### Changed
+
+- **Trusted external MCP callers acting from their own hosted topics can now call gateway plugins, submit review-loop verdicts, and use all built-in iteration hand-in actions, matching a local agent in that topic; managing plugins in the Iteration plugin can also run all operations.** A new trusted-only `plugins` external MCP tool (`tools` / `actions` / `call`) exposes active plugin tools, `plugin-actions` and `plugin-call` for `hosted` topics (with `grants.request` carrying `sessionCallToken` following that conversation's `delegation.confirm`), `tasks` adds `verdict` (`pass` / `nits` / `changes`) for review loops, `iterate` no longer blocks hand-in actions (`next`, `none`, `ask`, `done`, `unneeded`, `verdict`), and the Iteration plugin's `manage` collaboration level now permits every operation including `accept`, `reject`, `approve`, `verification`, and `settings`, which its `iteration.supervision` service (2.3.0) now offers as `task.accept`, `task.reject`, `tasks.approve`, `task.verification`, `landing.retry` and `iteration.settings` (while `observe` and `assist` stay unchanged). Untrusted callers, coordination topics, and non-hosted topics remain refused as before.
+
+## [4.7.0] - 2026-12-31
+
+### Added
+
+- **Agents can see what a gateway plugin lets them do and do it themselves: `fleetherd plugin-actions [plugin]` lists, for the asking conversation, each running plugin's actions with what they do and the JSON they take.** A plugin's `contributes.sessionActions` entries take an optional `params` text (at most 1000 characters) for that, and the iteration plugin fills it in for every `manage.*` action. The skill every agent reads and `fleetherd help plugins` now say to make such a call yourself rather than asking an agent that works for the plugin, and the `iterate` pages say they are about the built-in iteration only. Until now nothing an agent reads mentioned plugins: it had to find an action's name and fields in the plugin's manifest or code, and the only advice it had, written for the built-in iteration, sent it to the iteration's main agent, which spent a turn of that agent on a call it could have made itself.
+
 ## [4.6.0] - 2026-12-31
 
 ### Changed
