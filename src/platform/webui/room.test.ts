@@ -741,6 +741,19 @@ describe('WebRoom: held edits', () => {
     expect(seen.length).toBeGreaterThan(1);
   });
 
+  it('materializes held edits on read (htmlOf / sync) and emits once when flushed', () => {
+    vi.useFakeTimers();
+    const { room, topic, seen } = attached();
+    const msg = room.post(topic, { own: false, html: '' }, '');
+    seen.length = 0;
+    for (let i = 1; i <= 20; i += 1) room.revise(topic, msg.id, `**step ${i}**`);
+    expect(seen).toHaveLength(0);
+    expect(room.htmlOf(topic, msg.id)).toBe('<p><strong>step 20</strong></p>');
+    vi.advanceTimersByTime(1_600);
+    expect(seen).toHaveLength(1);
+    expect(last(seen)).toMatchObject({ t: 'msg', msg: { id: msg.id, html: '<p><strong>step 20</strong></p>' } });
+  });
+
   it('sends what is held when the daemon shuts down', () => {
     vi.useFakeTimers();
     const { room, topic, seen } = attached();

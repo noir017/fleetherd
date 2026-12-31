@@ -143,12 +143,12 @@ which `parseAddress` splits on `/` and refuses to see twice — so an id with on
 break `--channel` and the `chat.channels` allowlist far from here. `protocol.ts` rejects the
 wrong shape at the request boundary.
 
-**Message ids are global and never reused**, not per topic. The outbound pacer coalesces edits
-into `edit:<channel>:<messageId>` and every topic shares the one channel, so an id restarting
-per topic would let one topic's edits supersede another's. They used to share one rate-limit budget
-for the same reason — the pacer keys on the channel, as it must for a Telegram forum — and that is
-what made a menu tap in a quiet topic wait 1–7 s while other topics streamed. `paceByLane` (2.14.0)
-gives each topic its own; nothing at this end counts writes, so the lane is the right unit here.
+**Message ids are global and never reused**, not per topic. They used to share one outbound
+pacer budget across every topic, and then one budget per topic (`paceByLane`, 2.14.0), which still
+made back-to-back turns in the same topic wait on Telegram's 1 write/s token bucket once a burst
+ran out. Nothing at this end counts writes, so the web UI now declares `unpaced`: `paced-adapter.ts`
+passes its writes straight through, and `WebRoom`'s hold queue coalesces streaming edits (and defers
+Markdown rendering until a held edit is actually flushed or read).
 
 **The topic list is persisted, and so is each topic's transcript.** Losing the
 list is not "the page looks empty": `conversations.json` still holds the agent binding and session
@@ -1276,7 +1276,7 @@ never a permission prompt nobody asked for.
 | `forms` | ✓ | The only platform that declares it: a form an agent asks to have filled in is one card, sent back whole (see [A form to fill in](#a-form-to-fill-in)). A chat platform is asked one field at a time |
 | `menuPageSize` | 24 | Core's ceiling, twice the chat platforms' 12. The page draws a menu as a grid (`menu()` in `page.ts`), so 24 is fewer rows here than 12 is on Telegram, and a page of long model ids is still one phone screen |
 | `workdirPageSize` | 61 | `/cd` gets the whole scan on one page: 61 is `daemon/workdir-scan.ts`'s cap plus the root it always prepends, so this menu never pages here. `menuPageSize` stays 24 because that number is about long model ids fitting a phone screen; a list of short directory names has no such cost, and the transcript scrolls |
-| `paceByLane` | ✓ | The only platform that declares it: each topic gets its own outbound budget instead of queueing behind every other topic's streaming |
+| `unpaced` | ✓ | The only platform that declares it: no remote write rate limit, so `paced-adapter.ts` bypasses `OutboundPacer`; `WebRoom`'s hold queue coalesces streaming edits and defers HTML rendering until flush/read |
 | `slashCommands` | ✓ | *Received*, as ordinary text, exactly like Telegram — `registerCommands` only feeds the page's autocomplete |
 | `slashNeedsAck` | – | There is no interaction to close out |
 | `maxMessageLength` | 20000 | Not a platform limit. A ceiling so one runaway reply does not become an unbounded DOM node redrawn several times a second |
@@ -1879,7 +1879,7 @@ its own id. `page.dom.test.ts` pins both.
 
 A tapped cell is lit and disabled at once and stays so until the repaint that answers it. That
 round trip used to include the outbound pacer's queue — every topic shared one budget, so a tap
-waited behind other topics' streaming — which is what `paceByLane` removed (see [Topics](#topics)).
+waited behind other topics' streaming — which `unpaced` removes completely (see [Topics](#topics)).
 
 Layout was measured in Chromium at 1280 and 390 px on 2026-10-31: a page of 24 model ids is
 620 px tall on a phone, inside the 716 px the chat log has there, with the question above it.
