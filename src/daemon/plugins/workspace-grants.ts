@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { StateFile } from '../../platform/state-file.js';
 import { inside } from '../file-reach.js';
 import { PROTOCOL_ERROR_CODES } from './protocol.js';
 import { PluginRpcError } from './rpc.js';
@@ -243,6 +244,7 @@ function coversRoot(
 
 export class PluginWorkspaceGrantStore {
   private readonly filePath: string;
+  private readonly stateFile: StateFile;
   private readonly clock: () => number;
   private readonly scopes = new Map<string, WorkspaceScopeGrant>();
   private readonly deploys = new Map<string, WorkspaceDeployGrant>();
@@ -251,6 +253,11 @@ export class PluginWorkspaceGrantStore {
   constructor(opts: { readonly baseDir: string; readonly clock: () => number }) {
     this.filePath = path.join(opts.baseDir, 'plugin-data', '_workspace', 'grants.json');
     this.clock = opts.clock;
+    this.stateFile = new StateFile(this.filePath, {
+      tag: 'plugin-workspace',
+      unsaved: 'workspace grant changes will not be saved',
+      lost: 'Workspace grants started empty.',
+    });
     this.loadFromDisk();
   }
 
@@ -853,21 +860,20 @@ export class PluginWorkspaceGrantStore {
   }
 
   private loadFromDisk(): void {
-    let raw: string;
-    try {
-      raw = fs.readFileSync(this.filePath, 'utf8');
-    } catch {
+    const res = this.stateFile.read();
+    if ('missing' in res) return;
+    if ('damage' in res) {
+      this.stateFile.recover(res.damage, () => this.saveToDisk());
       return;
     }
-    try {
-      const parsed = JSON.parse(raw) as Partial<PersistedGrantsFile>;
-      if (parsed.version !== 1) return;
-      this.restoreScopes(parsed.scopes ?? []);
-      for (const d of parsed.deploys ?? []) {
-        if (d?.grantId && d.pluginId && d.host) this.deploys.set(d.grantId, d);
-      }
-    } catch {
-      // Corrupt grant file fails closed (empty grants) rather than crashing daemon startup.
+    const parsed = res.data as Partial<PersistedGrantsFile>;
+    if (parsed.version !== 1) {
+      this.stateFile.recover('it is not a version-1 workspace grants file', () => this.saveToDisk());
+      return;
+    }
+    this.restoreScopes(parsed.scopes ?? []);
+    for (const d of parsed.deploys ?? []) {
+      if (d?.grantId && d.pluginId && d.host) this.deploys.set(d.grantId, d);
     }
   }
 
@@ -894,15 +900,15 @@ export class PluginWorkspaceGrantStore {
   }
 
   private saveToDisk(): void {
-    const dir = path.dirname(this.filePath);
-    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     const payload: PersistedGrantsFile = {
       version: 1,
       scopes: [...this.scopes.values()],
       deploys: [...this.deploys.values()],
     };
-    const tmp = `${this.filePath}.${randomUUID()}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(payload, null, 2), { mode: 0o600 });
-    fs.renameSync(tmp, this.filePath);
+    try {
+      this.stateFile.write(JSON.stringify(payload, null, 2));
+    } catch (e) {
+      console.warn(`[plugin-workspace] could not save ${this.filePath}:`, e instanceof Error ? e.message : e);
+    }
   }
 }
