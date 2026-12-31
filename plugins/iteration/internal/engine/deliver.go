@@ -35,6 +35,10 @@ func conflictMsg(c store.Conflict) *store.Msg {
 	return say(WaitMergeConflict, "files", strings.Join(c.Files, ", "), "error", c.Error)
 }
 
+func conflictUnchangedMsg(c store.Conflict) *store.Msg {
+	return say(WaitMergeConflict, "files", strings.Join(c.Files, ", "), "error", c.Error, "unchanged", 1)
+}
+
 // FallbackBranch is the iteration's one branch for what was taken in while the target could not move.
 func FallbackBranch(iid string) string { return BranchPrefix(iid) + "landing" }
 
@@ -365,8 +369,10 @@ func (e *Engine) delivered(ctx context.Context, it store.Iteration, t store.Task
 }
 
 // returnConflict sends a task back to work to resolve a git merge conflict without spending a quality rework.
+// If the previous work run was already sent to resolve a conflict on the same commit and produced no new commit,
+// it stops in "Needs you" instead of looping.
 func (e *Engine) returnConflict(ctx context.Context, it store.Iteration, t store.Task, rev int, c store.Conflict) error {
-	moved := false
+	moved, waited := false, false
 	err := e.st.Tx(ctx, func(tx *store.Tx) error {
 		cur, err := tx.Task(ctx, it.ID, t.ID)
 		if err != nil {
@@ -375,9 +381,17 @@ func (e *Engine) returnConflict(ctx context.Context, it store.Iteration, t store
 		if cur.Phase != store.PhaseDeliver || cur.OutputRev != rev {
 			return nil
 		}
+		var lastWork *store.Run
 		if runs, err := tx.TaskRuns(ctx, it.ID, t.ID); err == nil {
 			for i := len(runs) - 1; i >= 0; i-- {
-				if runs[i].Role == store.RoleWork && runs[i].Input.Cwd != "" {
+				if runs[i].Role != store.RoleWork {
+					continue
+				}
+				if lastWork == nil {
+					r := runs[i]
+					lastWork = &r
+				}
+				if runs[i].Input.Cwd != "" {
 					c.Worktree = runs[i].Input.Cwd
 					break
 				}
@@ -385,6 +399,17 @@ func (e *Engine) returnConflict(ctx context.Context, it store.Iteration, t store
 		}
 		d := store.Delivery{Kind: "conflict", Target: c.Target, From: c.TargetAt, Conflict: &c, At: tx.Now()}
 		if err := tx.UpdateOutput(ctx, it.ID, t.ID, rev, store.OutputUpdate{Delivery: &d}); err != nil {
+			return err
+		}
+		if lastWork != nil && lastWork.State == store.RunCollected &&
+			lastWork.Input.Conflict != nil && lastWork.Input.Conflict.SourceAt == c.SourceAt {
+			detail := conflictUnchangedMsg(c)
+			if err := tx.UpdateTask(ctx, it.ID, t.ID, store.TaskUpdate{Wait: str(WaitMergeConflict), Detail: detail}); err != nil {
+				return err
+			}
+			waited = true
+			_, err = tx.Record(ctx, store.HistoryEntry{IID: it.ID, Task: t.ID, EventKey: fmt.Sprintf("wait:%s:%s:%s:%d", it.ID, t.ID, WaitMergeConflict, tx.Now()),
+				Actor: "plugin", Kind: "waiting", Detail: mustJSON(map[string]any{"reason": WaitMergeConflict, "detail": detail})})
 			return err
 		}
 		if err := tx.UpdateTask(ctx, it.ID, t.ID, store.TaskUpdate{Phase: store.PhaseWork}); err != nil {
@@ -395,9 +420,11 @@ func (e *Engine) returnConflict(ctx context.Context, it store.Iteration, t store
 			Actor: "plugin", Kind: "merge_conflict", Detail: mustJSON(map[string]any{"rev": rev, "conflict": c})})
 		return err
 	})
-	if err == nil && moved {
+	if err == nil && (moved || waited) {
 		e.changed(it.ID)
-		e.Wake(it.ID)
+		if moved {
+			e.Wake(it.ID)
+		}
 	}
 	return err
 }
