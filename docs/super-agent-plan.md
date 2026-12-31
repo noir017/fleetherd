@@ -65,7 +65,9 @@ When the user assigns a distinct task in the main chat, Super Agent opens an ord
 
 Follow the [manual topic setup rules](../src/daemon/conversation.ts). Use the agent the user names or the default for a new ordinary topic. Super Agent selects the working directory on that agent's host from the folder the user specified or the project identified by context. Ask in chat if the project is ambiguous. Set the directory before sending the assignment as the first message and identify its origin.
 
-Return the topic link in the main chat. The user can add instructions, see results and continue the conversation there. The topic has the same lifetime as a manually created topic and remains available when the plugin stops or releases background workers.
+**Super Agent follows topics it opens for the user closely by default.** It returns a link in the main chat and checks progress against the assignment after each turn. Once it verifies completion, it reports the result with links to evidence in the main chat and automatically ends close follow-up for that assignment.
+
+The user can add instructions, see results and continue the conversation there. The topic has the same lifetime as a manually created topic and remains available when the plugin stops or releases background workers.
 
 ### Background sessions managed by the plugin
 
