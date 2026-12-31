@@ -63,6 +63,14 @@ func checkFailedMsg(cf store.CheckFailure) *store.Msg {
 	return say(WaitCheckFailed, "command", cf.Command, "exit", exit, "output", clip(strings.TrimSpace(cf.Output), 2000))
 }
 
+func checkFailedUnchangedMsg(cf store.CheckFailure) *store.Msg {
+	exit := -1
+	if cf.ExitCode != nil {
+		exit = *cf.ExitCode
+	}
+	return say(WaitCheckFailed, "command", cf.Command, "exit", exit, "output", clip(strings.TrimSpace(cf.Output), 2000), "unchanged", 1)
+}
+
 func checkEnvMsg(cmd string, status sdk.WorkspaceExecStatus, exitCode *int, output string) *store.Msg {
 	exit := -1
 	if exitCode != nil {
@@ -435,8 +443,10 @@ func isCheckEnvFailure(status sdk.WorkspaceExecStatus, exitCode *int) bool {
 }
 
 // returnCheckFailed sends a task back to work to fix a pre-merge check failure without spending a quality rework.
+// If the previous work run was already sent to fix a check failure on the same commit and produced no new commit,
+// it stops in "Needs you" instead of looping.
 func (e *Engine) returnCheckFailed(ctx context.Context, it store.Iteration, t store.Task, rev int, cf store.CheckFailure) error {
-	moved := false
+	moved, waited := false, false
 	err := e.st.Tx(ctx, func(tx *store.Tx) error {
 		cur, err := tx.Task(ctx, it.ID, t.ID)
 		if err != nil {
@@ -445,9 +455,17 @@ func (e *Engine) returnCheckFailed(ctx context.Context, it store.Iteration, t st
 		if cur.Phase != store.PhaseDeliver || cur.OutputRev != rev {
 			return nil
 		}
+		var lastWork *store.Run
 		if runs, err := tx.TaskRuns(ctx, it.ID, t.ID); err == nil {
 			for i := len(runs) - 1; i >= 0; i-- {
-				if runs[i].Role == store.RoleWork && runs[i].Input.Cwd != "" {
+				if runs[i].Role != store.RoleWork {
+					continue
+				}
+				if lastWork == nil {
+					r := runs[i]
+					lastWork = &r
+				}
+				if runs[i].Input.Cwd != "" {
 					cf.Worktree = runs[i].Input.Cwd
 					break
 				}
@@ -455,6 +473,19 @@ func (e *Engine) returnCheckFailed(ctx context.Context, it store.Iteration, t st
 		}
 		d := store.Delivery{Kind: "check_failed", Target: cf.Target, From: cf.TargetAt, CheckFailure: &cf, At: tx.Now()}
 		if err := tx.UpdateOutput(ctx, it.ID, t.ID, rev, store.OutputUpdate{Delivery: &d}); err != nil {
+			return err
+		}
+		if lastWork != nil && lastWork.State == store.RunCollected &&
+			lastWork.Input.CheckFailure != nil && lastWork.Input.CheckFailure.SourceAt == cf.SourceAt {
+			detail := checkFailedUnchangedMsg(cf)
+			if err := tx.UpdateTask(ctx, it.ID, t.ID, store.TaskUpdate{Wait: str(WaitCheckFailed), Detail: detail}); err != nil {
+				return err
+			}
+			waited = true
+			_, err = tx.Record(ctx, store.HistoryEntry{
+				IID: it.ID, Task: t.ID, EventKey: fmt.Sprintf("wait:%s:%s:%s:%d", it.ID, t.ID, WaitCheckFailed, tx.Now()),
+				Actor: "plugin", Kind: "waiting", Detail: mustJSON(map[string]any{"reason": WaitCheckFailed, "detail": detail}),
+			})
 			return err
 		}
 		if err := tx.UpdateTask(ctx, it.ID, t.ID, store.TaskUpdate{Phase: store.PhaseWork}); err != nil {
@@ -467,9 +498,11 @@ func (e *Engine) returnCheckFailed(ctx context.Context, it store.Iteration, t st
 		})
 		return err
 	})
-	if err == nil && moved {
+	if err == nil && (moved || waited) {
 		e.changed(it.ID)
-		e.Wake(it.ID)
+		if moved {
+			e.Wake(it.ID)
+		}
 	}
 	return err
 }

@@ -1,5 +1,5 @@
 import type { UiMenuEntry } from 'fleetherd-webview-sdk';
-import { failure, requestId, type Changed, type Output, type Run, type TaskDetail, type TaskRow } from './api.js';
+import { failure, requestId, type Changed, type Output, type Run, type Summary, type TaskDetail, type TaskRow } from './api.js';
 import { ic, type Ctx } from './dom.js';
 import { isCoded, say, word, type Said } from './i18n.js';
 import { actionsOf, blockers, clock, groupOf, isActiveRun, isFinished, moveTarget, needsPerson, reviewChip, short, standing, verdictLabel, who } from './model.js';
@@ -9,6 +9,9 @@ export interface Draft {
   text: string;
   body?: string;
   criteria?: string;
+  agent?: string;
+  model?: string;
+  method?: string;
   needs?: string;
   priority?: string;
   decision: 'pass' | 'reject';
@@ -51,6 +54,7 @@ export interface RowHost {
   changed(iteration: string, res: Changed | undefined): void;
   reload(iteration: string): void;
   order?(iteration: string): readonly string[];
+  iterationSummary?(iteration: string): Summary | undefined;
   byId(iteration: string): ReadonlyMap<string, TaskRow>;
 }
 
@@ -140,6 +144,9 @@ async function openEditDraft(host: RowHost, iteration: string, row: TaskRow): Pr
     text: '',
     body: d.spec.body ?? '',
     criteria: d.spec.criteria ?? '',
+    agent: d.spec.agent ?? '',
+    model: d.spec.model ?? '',
+    method: d.spec.method ?? '',
     needs: (d.needs ?? []).join(', '),
     priority: String(d.priority ?? 0),
     decision: 'pass',
@@ -284,7 +291,7 @@ export function renderRow(host: RowHost, iteration: string, row: TaskRow, opts: 
       <button type="button" class="itp-title" title=${row.workTopicId ? t('act.chat') : open ? t('collapse') : t('expand')} @click=${() => titleClick(host, iteration, row)}>${row.title}</button>
       <span class="itp-tail">
         ${row.priority ? ui.html`<span class="itp-chip">${t('priorityBadge', { n: row.priority })}</span>` : ui.nothing}
-        ${row.agent ? ui.html`<span class="itp-agent">${row.agent}</span>` : ui.nothing}
+        ${renderExecBadge(host, row)}
         <span class=${`itp-standing${attn ? ' is-attn' : ''}`}>${standing(row, t, host.byId(iteration), ctx.locale)}</span>
         ${chip
           ? ui.html`<button type="button" class=${`itp-chip is-${chip.tone}`} ?disabled=${!row.reviewTopicId} title=${row.reviewTopicId ? t('act.reviewChat') : chip.label}
@@ -407,66 +414,7 @@ function renderDraft(host: RowHost, iteration: string, row: TaskRow): unknown {
   if (!draft) return ui.nothing;
   const busy = host.state.busy.has(row.id);
   if (draft.kind === 'edit') {
-    const moved = draft.revision !== row.revision;
-    const canEditPriority = !isFinished(row);
-    const canEditNeeds = row.phase === 'work' && !isActiveRun(row);
-    const submit = (): void => {
-      const payload: Record<string, unknown> = {
-        body: draft.body ?? '',
-        criteria: draft.criteria ?? '',
-        expectedRevision: draft.revision,
-      };
-      if (canEditPriority && draft.priority !== undefined && draft.priority.trim() !== '') {
-        const p = Number.parseInt(draft.priority.trim(), 10);
-        if (!Number.isNaN(p)) payload.priority = p;
-      }
-      if (canEditNeeds && draft.needs !== undefined) {
-        payload.needs = draft.needs
-          .split(/[\s,]+/)
-          .map((s) => s.trim())
-          .filter(Boolean);
-      }
-      void act(host, iteration, row, 'edit', payload);
-    };
-    return ui.html`<div class="itp-draft">
-      <textarea class="fh-input itp-text" rows="4" data-field="body" placeholder=${t('editBody')} .value=${draft.body ?? ''}
-        @input=${(ev: Event) => {
-          draft.body = (ev.target as HTMLTextAreaElement).value;
-        }}></textarea>
-      <textarea class="fh-input itp-text" rows="3" data-field="criteria" placeholder=${t('editCriteria')} .value=${draft.criteria ?? ''}
-        @input=${(ev: Event) => {
-          draft.criteria = (ev.target as HTMLTextAreaElement).value;
-        }}></textarea>
-      ${canEditNeeds
-        ? ui.html`<input type="text" class="fh-input" data-field="needs" placeholder=${t('editNeeds')} .value=${draft.needs ?? ''}
-            @input=${(ev: Event) => {
-              draft.needs = (ev.target as HTMLInputElement).value;
-            }}>`
-        : ui.nothing}
-      ${canEditPriority
-        ? ui.html`<input type="number" class="fh-input" data-field="priority" min="-1000" max="1000" placeholder=${t('editPriority')} .value=${draft.priority ?? '0'}
-            @input=${(ev: Event) => {
-              draft.priority = (ev.target as HTMLInputElement).value;
-            }}>`
-        : ui.nothing}
-      ${moved
-        ? ui.renderNotice({
-            tone: 'warn',
-            message: t('draftKept'),
-            actions: ui.html`<button type="button" class="fh-btn fh-btn--secondary" @click=${() => {
-              draft.revision = row.revision;
-              host.redraw(iteration, row.id);
-            }}>${t('rebindTask')}</button>`,
-          })
-        : ui.nothing}
-      <div class="itp-acts">
-        <button type="button" class="fh-btn fh-btn--primary" ?disabled=${busy} @click=${submit}>${t('save')}</button>
-        <button type="button" class="fh-btn fh-btn--ghost" @click=${() => {
-          host.state.drafts.delete(row.id);
-          host.redraw(iteration, row.id);
-        }}>${t('cancel')}</button>
-      </div>
-    </div>`;
+    return renderEditDraft(host, iteration, row, draft, busy);
   }
   if (draft.kind === 'cancel') {
     const moved = draft.revision !== row.revision;
@@ -605,10 +553,12 @@ async function readBody(host: RowHost, iteration: string, row: TaskRow): Promise
 function runLine(host: RowHost, run: Run): unknown {
   const { ui, t, locale } = host.ctx;
   const when = clock(run.endedAt ?? run.startedAt, locale);
+  const whoModel = run.model ? `${run.agent} (${run.model})` : run.agent;
   return ui.html`<li class="itp-run">
-    <span class="itp-run-head">${word(t, 'role', run.role)}${run.outputRev ? ` · ${t('rev', { n: run.outputRev })}` : ''} · ${run.agent} · ${word(t, 'run', run.state)} · ${when}</span>
+    <span class="itp-run-head">${word(t, 'role', run.role)}${run.outputRev ? ` · ${t('rev', { n: run.outputRev })}` : ''} · ${whoModel} · ${word(t, 'run', run.state)} · ${when}</span>
     ${run.topicId ? ui.html`<button type="button" class="itp-link" @click=${() => host.ctx.client.openTopic(run.topicId!)}>${run.role === 'review' ? t('act.reviewChat') : t('act.chat')}</button>` : ui.nothing}
     ${run.reason ? ui.html`<div class="itp-why">${run.reason}</div>` : ui.nothing}
+    ${run.method ? ui.html`<div class="itp-why">${t('execMethod')}: ${run.method}</div>` : ui.nothing}
     ${run.brief ? ui.html`<div class="itp-why">${t('briefAt', { path: run.brief })}</div>` : ui.nothing}
     ${run.error ? ui.html`<div class="itp-err">${t('error')}: ${say(t, run.error)}</div>` : ui.nothing}
   </li>`;
@@ -679,6 +629,7 @@ function renderDetail(host: RowHost, iteration: string, row: TaskRow, actions: r
     <section><h4>${t('requirement')}</h4><div class="itp-pre-wrap">${d.spec.body || d.spec.title}</div>
       ${d.spec.source && d.spec.source.kind !== 'human' ? ui.html`<div class="itp-muted">${t('source', { who: who(d.spec.source, false, t) })}</div>` : ui.nothing}</section>
     ${d.spec.criteria ? ui.html`<section><h4>${t('criteria')}</h4><div class="itp-pre-wrap">${d.spec.criteria}</div></section>` : ui.nothing}
+    ${renderExecDetail(host, d)}
     ${(row.needs ?? []).length
       ? ui.html`<section><h4>${t('needsList')}</h4><div>${(row.needs ?? []).map((id) => {
           const dep = byId.get(id);
@@ -718,4 +669,116 @@ export function renderIterationDecision(
       ${d.actions.includes('retry_landing') && api.has('ui.iteration.landing.retry') ? ui.html`<button type="button" class="fh-btn fh-btn--primary" @click=${() => void retry()}>${t('act.retry_landing')}</button>` : ui.nothing}
     </div>
   </div></div>`;
+}
+
+function renderExecBadge(host: RowHost, row: TaskRow): unknown {
+  const { ui, t } = host.ctx;
+  const overridden = (row.overrides?.length ?? 0) > 0;
+  const agent = row.agent || (overridden ? row.effectiveAgent : '');
+  const model = overridden && row.overrides?.includes('model') ? row.effectiveModel : '';
+  const label = [agent, model].filter(Boolean).join(' / ');
+  if (!label && !overridden) return ui.nothing;
+  const text = label || t('overrideTag');
+  return ui.html`<span class=${`itp-agent${overridden ? ' is-override' : ''}`} title=${overridden ? t('overrideTag') : ''}>${text}</span>`;
+}
+
+function renderExecDetail(host: RowHost, d: TaskDetail): unknown {
+  const { ui, t } = host.ctx;
+  const agent = d.effectiveAgent ?? d.spec.agent;
+  const model = d.effectiveModel ?? d.spec.model;
+  const method = d.effectiveMethod ?? d.spec.method;
+  if (!agent && !model && !method) return ui.nothing;
+  const tag = (custom: boolean): string => (custom ? t('overrideTag') : t('defaultTag'));
+  return ui.html`<section><h4>${t('execConfig')}</h4><div class="itp-exec-list">
+    ${agent ? ui.html`<div class="itp-exec-item"><span class="itp-exec-k">${t('execAgent')}</span><code>${agent}</code><span class="itp-exec-badge">(${tag(!!d.spec.agent)})</span></div>` : ui.nothing}
+    ${model ? ui.html`<div class="itp-exec-item"><span class="itp-exec-k">${t('execModel')}</span><code>${model}</code><span class="itp-exec-badge">(${tag(!!d.spec.model)})</span></div>` : ui.nothing}
+    ${method ? ui.html`<div class="itp-exec-item"><span class="itp-exec-k">${t('execMethod')}</span><span class="itp-pre-wrap">${method}</span><span class="itp-exec-badge">(${tag(!!d.spec.method)})</span></div>` : ui.nothing}
+  </div></section>`;
+}
+
+function renderEditDraft(host: RowHost, iteration: string, row: TaskRow, draft: Draft, busy: boolean): unknown {
+  const { ui, t } = host.ctx;
+  const moved = draft.revision !== row.revision;
+  const canEditPriority = !isFinished(row);
+  const canEditNeeds = row.phase === 'work' && !isActiveRun(row);
+  const workers = host.iterationSummary?.(iteration)?.workers ?? [];
+  const workerIds = workers.map((w) => w.agent);
+  const options = draft.agent && !workerIds.includes(draft.agent) ? [...workerIds, draft.agent] : workerIds;
+  const submit = (): void => {
+    const payload: Record<string, unknown> = {
+      body: draft.body ?? '',
+      criteria: draft.criteria ?? '',
+      agent: draft.agent ?? '',
+      model: draft.model ?? '',
+      method: draft.method ?? '',
+      expectedRevision: draft.revision,
+    };
+    if (canEditPriority && draft.priority !== undefined && draft.priority.trim() !== '') {
+      const p = Number.parseInt(draft.priority.trim(), 10);
+      if (!Number.isNaN(p)) payload.priority = p;
+    }
+    if (canEditNeeds && draft.needs !== undefined) {
+      payload.needs = draft.needs
+        .split(/[\s,]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+    }
+    void act(host, iteration, row, 'edit', payload);
+  };
+  return ui.html`<div class="itp-draft">
+    <textarea class="fh-input itp-text" rows="4" data-field="body" placeholder=${t('editBody')} .value=${draft.body ?? ''}
+      @input=${(ev: Event) => {
+        draft.body = (ev.target as HTMLTextAreaElement).value;
+      }}></textarea>
+    <textarea class="fh-input itp-text" rows="3" data-field="criteria" placeholder=${t('editCriteria')} .value=${draft.criteria ?? ''}
+      @input=${(ev: Event) => {
+        draft.criteria = (ev.target as HTMLTextAreaElement).value;
+      }}></textarea>
+    <div class="itp-override-row">
+      <select class="fh-input" data-field="agent" aria-label=${t('editAgent')} .value=${draft.agent ?? ''}
+        @change=${(ev: Event) => {
+          draft.agent = (ev.target as HTMLSelectElement).value;
+        }}>
+        <option value="">${t('useDefault')}${workers[0] ? ` (${workers[0].agent})` : ''}</option>
+        ${options.map((a) => ui.html`<option value=${a} ?selected=${draft.agent === a}>${a}</option>`)}
+      </select>
+      <input type="text" class="fh-input" data-field="model" placeholder=${t('editModel')} .value=${draft.model ?? ''}
+        @input=${(ev: Event) => {
+          draft.model = (ev.target as HTMLInputElement).value;
+        }}>
+    </div>
+    <textarea class="fh-input itp-text" rows="2" data-field="method" placeholder=${t('editMethod')} .value=${draft.method ?? ''}
+      @input=${(ev: Event) => {
+        draft.method = (ev.target as HTMLTextAreaElement).value;
+      }}></textarea>
+    ${canEditNeeds
+      ? ui.html`<input type="text" class="fh-input" data-field="needs" placeholder=${t('editNeeds')} .value=${draft.needs ?? ''}
+          @input=${(ev: Event) => {
+            draft.needs = (ev.target as HTMLInputElement).value;
+          }}>`
+      : ui.nothing}
+    ${canEditPriority
+      ? ui.html`<input type="number" class="fh-input" data-field="priority" min="-1000" max="1000" placeholder=${t('editPriority')} .value=${draft.priority ?? '0'}
+          @input=${(ev: Event) => {
+            draft.priority = (ev.target as HTMLInputElement).value;
+          }}>`
+      : ui.nothing}
+    ${moved
+      ? ui.renderNotice({
+          tone: 'warn',
+          message: t('draftKept'),
+          actions: ui.html`<button type="button" class="fh-btn fh-btn--secondary" @click=${() => {
+            draft.revision = row.revision;
+            host.redraw(iteration, row.id);
+          }}>${t('rebindTask')}</button>`,
+        })
+      : ui.nothing}
+    <div class="itp-acts">
+      <button type="button" class="fh-btn fh-btn--primary" ?disabled=${busy} @click=${submit}>${t('save')}</button>
+      <button type="button" class="fh-btn fh-btn--ghost" @click=${() => {
+        host.state.drafts.delete(row.id);
+        host.redraw(iteration, row.id);
+      }}>${t('cancel')}</button>
+    </div>
+  </div>`;
 }

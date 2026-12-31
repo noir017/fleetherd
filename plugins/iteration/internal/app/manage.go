@@ -34,6 +34,17 @@ type editTaskInput struct {
 	NeedsJSON *string `json:"needsJson,omitempty"`
 }
 
+type memoryPutInput struct {
+	engine.MemoryPutInput
+	TagsJSON string `json:"tagsJson,omitempty"`
+}
+
+type requirementsInput struct {
+	engine.RequirementsInput
+	CategoriesJSON string `json:"categoriesJson,omitempty"`
+	TagsJSON       string `json:"tagsJson,omitempty"`
+}
+
 // call is one management operation as it came in: who asks, and what the gateway gave the call to ask for a grant
 // with.
 type call struct {
@@ -152,6 +163,46 @@ var operations = map[string]manageFunc{
 	},
 	"history": typed((*engine.Engine).History),
 	"diff":    typed((*engine.Engine).Diff),
+	"memory.list": typed((*engine.Engine).MemoryList),
+	"memory.put": func(_ *App, ctx context.Context, eng *engine.Engine, c call, raw json.RawMessage) (any, error) {
+		in, err := decoded[memoryPutInput](raw)
+		if err != nil {
+			return nil, err
+		}
+		if len(in.Tags) == 0 && strings.TrimSpace(in.TagsJSON) != "" {
+			var tags []string
+			if err := json.Unmarshal([]byte(in.TagsJSON), &tags); err != nil {
+				return nil, &engine.Refusal{Kind: engine.RefusedInvalid, Msg: "tagsJson is not a JSON array of strings: " + err.Error(),
+					Said: engine.Say("bad_tags_json", "error", err.Error())}
+			}
+			in.Tags = tags
+		}
+		return eng.MemoryPut(ctx, c.actor, in.MemoryPutInput)
+	},
+	"memory.delete": typed((*engine.Engine).MemoryDelete),
+	"requirements": func(_ *App, ctx context.Context, eng *engine.Engine, c call, raw json.RawMessage) (any, error) {
+		in, err := decoded[requirementsInput](raw)
+		if err != nil {
+			return nil, err
+		}
+		if len(in.Categories) == 0 && strings.TrimSpace(in.CategoriesJSON) != "" {
+			var cats []string
+			if err := json.Unmarshal([]byte(in.CategoriesJSON), &cats); err != nil {
+				return nil, &engine.Refusal{Kind: engine.RefusedInvalid, Msg: "categoriesJson is not a JSON array of strings: " + err.Error(),
+					Said: engine.Say("bad_tags_json", "error", err.Error())}
+			}
+			in.Categories = cats
+		}
+		if len(in.Tags) == 0 && strings.TrimSpace(in.TagsJSON) != "" {
+			var tags []string
+			if err := json.Unmarshal([]byte(in.TagsJSON), &tags); err != nil {
+				return nil, &engine.Refusal{Kind: engine.RefusedInvalid, Msg: "tagsJson is not a JSON array of strings: " + err.Error(),
+					Said: engine.Say("bad_tags_json", "error", err.Error())}
+			}
+			in.Tags = tags
+		}
+		return eng.Requirements(ctx, c.actor, in.RequirementsInput)
+	},
 }
 
 func (a *App) manage(ctx context.Context, op string, c call, raw json.RawMessage) (any, error) {
@@ -188,6 +239,10 @@ var sessionOps = map[string]string{
 	"manage.handback":      "handback",
 	"manage.create":        "create",
 	"manage.settings":      "settings",
+	"manage.memory.list":   "memory.list",
+	"manage.memory.put":    "memory.put",
+	"manage.memory.delete": "memory.delete",
+	"manage.requirements":  "requirements",
 	"tool.view":            "view",
 	"tool.tasks.add":       "tasks.add",
 	"tool.task.edit":       "task.edit",
@@ -207,6 +262,10 @@ var sessionOps = map[string]string{
 	"tool.handback":        "handback",
 	"tool.create":          "create",
 	"tool.settings":        "settings",
+	"tool.memory.list":     "memory.list",
+	"tool.memory.put":      "memory.put",
+	"tool.memory.delete":   "memory.delete",
+	"tool.requirements":    "requirements",
 }
 
 func (a *App) sessionCall(ctx context.Context, raw json.RawMessage) (any, error) {
@@ -246,11 +305,15 @@ var serviceOps = map[string]string{
 	"task.verification":   "verification",
 	"landing.retry":       "landing.retry",
 	"iteration.settings":  "settings",
+	"memory.list":         "memory.list",
+	"memory.put":          "memory.put",
+	"memory.delete":       "memory.delete",
+	"iteration.requirements": "requirements",
 }
 
 // requestKeyed are the operations a repeated requestId does once; a service call's operation id is that key.
 var requestKeyed = map[string]bool{"tasks.add": true, "task.edit": true, "task.move": true, "task.cancel": true, "retry": true, "pause": true, "resume": true, "terminate": true,
-	"takeover": true, "handback": true, "accept": true, "reject": true, "approve": true, "verification": true}
+	"takeover": true, "handback": true, "accept": true, "reject": true, "approve": true, "verification": true, "memory.put": true, "memory.delete": true}
 
 func (a *App) serviceInvoke(ctx context.Context, raw json.RawMessage) (any, error) {
 	req, err := sdk.ParseServiceInvokeRequest(raw)
@@ -424,6 +487,10 @@ var pageOps = map[string]string{
 	"ui.decisions.list":              "decisions",
 	"ui.iteration.history.list":      "history",
 	"ui.iteration.outcomes.diff":     "diff",
+	"ui.iteration.memory.list":       "memory.list",
+	"ui.iteration.memory.put":        "memory.put",
+	"ui.iteration.memory.delete":     "memory.delete",
+	"ui.iteration.requirements":      "requirements",
 }
 
 func human(req sdk.ViewCallRequest) (engine.Actor, error) {

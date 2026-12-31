@@ -2,6 +2,7 @@ import { failure, type Summary } from './api.js';
 import { div } from './dom.js';
 import { extend, word } from './i18n.js';
 import type { TabEnv, TabPart } from './iteration.js';
+import { mountMemory } from './memory.js';
 import { short } from './model.js';
 import { OPTIONS, type OptionKey } from './options.js';
 
@@ -139,7 +140,11 @@ type Patch = Partial<Record<OptionKey, string>> & { concurrency?: number; rework
 export function mount(env: TabEnv, host: HTMLElement): TabPart {
   const { ui, t, api } = env.ctx;
   const root = div('itp-settings');
+  const main = div('itp-settings-main');
+  const memHost = div('itp-settings-mem');
+  root.append(main, memHost);
   host.replaceChildren(root);
+  const mem = mountMemory(env, memHost);
   let settings: Settings | undefined;
   let summary: Summary | undefined;
   let error = '';
@@ -324,7 +329,7 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
             </section>`
           : ui.nothing}
         ${grantBlock(settings?.grant, t('s.grant'))}`,
-      root,
+      main,
     );
   }
 
@@ -344,6 +349,10 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
     update(b) {
       summary = b.iteration;
       if (!editing) draw();
+      mem.update(b.iteration, b.seq);
+    },
+    shown() {
+      mem.shown();
     },
   };
 }

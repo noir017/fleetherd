@@ -61,12 +61,12 @@
       {
         "id": "manage.tasks.add",
         "title": "Add tasks to an iteration",
-        "params": "{iteration, tasks: [{title, body?, criteria?, needs?: [task ids], ref?}]}, or {iteration, text} with one task a line and its details indented under it; requestId? makes a repeat add nothing twice."
+        "params": "{iteration, tasks: [{title, body?, criteria?, agent?, model?, method?, needs?: [task ids], ref?}]}, or {iteration, text} with one task a line and its details indented under it; agent/model/method override the iteration defaults for that task; requestId? makes a repeat add nothing twice."
       },
       {
         "id": "manage.task.edit",
-        "title": "Update a task's body, acceptance criteria, prerequisites, and/or priority in place",
-        "params": "{iteration, task, body?, criteria?, needs?: [task ids], priority?, expectedRevision?, requestId?}: updates only the given fields (pass body: \"\", criteria: \"\", or needs: [] to clear); priority is -1000..1000 (higher runs first); needs cannot be changed on finished or in-flight tasks; keeps id, source, approval, outputs and history; expectedRevision refuses stale concurrent writes."
+        "title": "Update a task's body, acceptance criteria, execution overrides, prerequisites, and/or priority in place",
+        "params": "{iteration, task, body?, criteria?, agent?, model?, method?, needs?: [task ids], priority?, expectedRevision?, requestId?}: updates only the given fields (pass \"\" or needs: [] to clear; empty agent/model/method fall back to iteration defaults); priority is -1000..1000 (higher runs first); needs cannot be changed on finished or in-flight tasks; keeps id, source, approval, in-flight runs, outputs and history; expectedRevision refuses stale concurrent writes."
       },
       {
         "id": "manage.task.move",
@@ -154,6 +154,26 @@
         "params": "{iteration, title?, root?, workspace?: \"worktree\" | \"dir\", host?, targetBranch?, workers?: [{agent, model?, effort?}] in order of preference, reviewers?: [{agent, model?, effort?}], manager?: {agent, model?, effort?, instructions, wakeEveryMinutes?} or null, schedules?: [{cron, text}], commands?: {check?: [string]}, direction?, method?, concurrency?: 1-16, verification?: \"all\" | \"pick\" | \"none\", acceptance?: \"auto\" | \"pick\" | \"all\", planReview?: \"auto\" | \"first\" | \"each\", reworkLimit?: 0-100, collab?: \"off\" | \"observe\" | \"assist\" | \"manage\"}: only what is given changes, from the next session on; with nothing else it shows them."
       },
       {
+        "id": "manage.memory.list",
+        "title": "List, search, or read one memory note (with revisions) in an iteration's isolated memory space",
+        "params": "{iteration?, key?, query?, category?, tag?, pinnedOnly?, includeArchived?, limit?, offset?, revisionsLimit?}: omit key to list or search notes; pass key to read one note and its revision history."
+      },
+      {
+        "id": "manage.memory.put",
+        "title": "Save or update an experience or decision note in an iteration's isolated memory space",
+        "params": "{iteration?, key, title?, category?, tags?: [string] or tagsJson?, content, pinned?, priority?, source?: {kind, ref?, note?}, sourceKind?, sourceRef?, sourceNote?, expectedVersion?, requestId?}: preserves provenance and never alters iteration direction, settings, or task dispatch."
+      },
+      {
+        "id": "manage.memory.delete",
+        "title": "Archive, restore, or delete a memory note in an iteration's isolated memory space",
+        "params": "{iteration?, key, mode?: \"delete\" | \"archive\" | \"restore\", source?: {kind, ref?, note?}, sourceKind?, sourceRef?, sourceNote?, expectedVersion?, requestId?}: defaults to delete; never alters iteration direction, settings, or task dispatch."
+      },
+      {
+        "id": "manage.requirements",
+        "title": "Read an iteration's confirmed direction, task requirements, relevant memory, outcome references, and recent records",
+        "params": "{iteration?, memoryBytes?, memoryItems?, categories?: [string] or categoriesJson?, tags?: [string] or tagsJson?, historyLimit?}: reads directly from authoritative iteration records without duplicating state or copying full chat history."
+      },
+      {
         "id": "tool.view",
         "title": "The view tool of a session the iteration opened"
       },
@@ -228,6 +248,22 @@
       {
         "id": "tool.settings",
         "title": "The settings tool of a session the iteration opened"
+      },
+      {
+        "id": "tool.memory.list",
+        "title": "The memory_list tool of a session the iteration opened"
+      },
+      {
+        "id": "tool.memory.put",
+        "title": "The memory_put tool of a session the iteration opened"
+      },
+      {
+        "id": "tool.memory.delete",
+        "title": "The memory_delete tool of a session the iteration opened"
+      },
+      {
+        "id": "tool.requirements",
+        "title": "The requirements tool of a session the iteration opened"
       }
     ],
     "tools": [
@@ -269,7 +305,7 @@
             },
             "tasksJson": {
               "type": "string",
-              "description": "JSON array of {title, body?, criteria?, needs?: [task ids], ref?}."
+              "description": "JSON array of {title, body?, criteria?, agent?, model?, method?, needs?: [task ids], ref?}."
             },
             "requestId": {
               "type": "string",
@@ -285,7 +321,7 @@
       },
       {
         "name": "edit_task",
-        "description": "Update a task's body, acceptance criteria, prerequisites, and/or priority in place. Unset fields keep their current value; pass an empty string or \"[]\" to clear. Changing needs or priority recalculates dispatch without rewriting past outputs.",
+        "description": "Update a task's body, acceptance criteria, execution overrides (agent, model, method), prerequisites, and/or priority in place. Unset fields keep their current value; pass an empty string or \"[]\" to clear (empty agent/model/method fall back to iteration defaults). Does not replace in-flight sessions or rewrite past outputs; changing needs, priority, or an unavailable agent recalculates dispatch.",
         "action": "tool.task.edit",
         "scope": "bound",
         "inputSchema": {
@@ -306,6 +342,18 @@
             "criteria": {
               "type": "string",
               "description": "New acceptance criteria; omit to keep current, pass empty string to clear."
+            },
+            "agent": {
+              "type": "string",
+              "description": "Worker agent override (must be among the iteration's worker candidates); omit to keep current, pass empty string to clear and use iteration default."
+            },
+            "model": {
+              "type": "string",
+              "description": "Model override for this task; omit to keep current, pass empty string to clear and use iteration default."
+            },
+            "method": {
+              "type": "string",
+              "description": "Work method override for this task; omit to keep current, pass empty string to clear and use iteration default."
             },
             "needsJson": {
               "type": "string",
@@ -1003,6 +1051,214 @@
           },
           "additionalProperties": false
         }
+      },
+      {
+        "name": "memory_list",
+        "description": "List, search, or fetch one memory note (with revision history) in this iteration's isolated memory space.",
+        "action": "tool.memory.list",
+        "scope": "bound",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "iteration": {
+              "type": "string",
+              "description": "Iteration id; defaults to this session's."
+            },
+            "key": {
+              "type": "string",
+              "description": "Fetch a single note and its revisions by key."
+            },
+            "query": {
+              "type": "string",
+              "description": "Keyword search query within this iteration's memory."
+            },
+            "category": {
+              "type": "string",
+              "description": "Filter by category (e.g. experience, decision, constraint)."
+            },
+            "tag": {
+              "type": "string",
+              "description": "Filter by tag."
+            },
+            "pinnedOnly": {
+              "type": "boolean",
+              "description": "Only return pinned notes."
+            },
+            "includeArchived": {
+              "type": "boolean",
+              "description": "Include archived notes."
+            },
+            "limit": {
+              "type": "integer",
+              "description": "Maximum number of notes to return."
+            },
+            "offset": {
+              "type": "integer",
+              "description": "Pagination offset."
+            },
+            "revisionsLimit": {
+              "type": "integer",
+              "description": "Maximum revisions to include when key is specified."
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "memory_put",
+        "description": "Create or update an experience or decision note in this iteration's isolated memory space. Preserves provenance and never changes iteration direction, settings, or task dispatch.",
+        "action": "tool.memory.put",
+        "scope": "bound",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "iteration": {
+              "type": "string",
+              "description": "Iteration id; defaults to this session's."
+            },
+            "key": {
+              "type": "string",
+              "description": "Stable note key within this iteration."
+            },
+            "title": {
+              "type": "string",
+              "description": "Short note title."
+            },
+            "category": {
+              "type": "string",
+              "description": "Category such as experience, decision, or constraint."
+            },
+            "tagsJson": {
+              "type": "string",
+              "description": "JSON array of tags, e.g. [\"build\",\"git\"]."
+            },
+            "content": {
+              "type": "string",
+              "description": "Markdown content of the memory note."
+            },
+            "pinned": {
+              "type": "boolean",
+              "description": "Pin note for higher priority in context selection."
+            },
+            "priority": {
+              "type": "integer",
+              "description": "Optional integer priority."
+            },
+            "sourceKind": {
+              "type": "string",
+              "description": "Provenance kind (defaults to caller kind)."
+            },
+            "sourceRef": {
+              "type": "string",
+              "description": "Provenance reference such as task id, run id, or topic."
+            },
+            "sourceNote": {
+              "type": "string",
+              "description": "Short provenance note explaining where this memory came from."
+            },
+            "expectedVersion": {
+              "type": "integer",
+              "description": "Expected current version (0 for create-only) to guard against stale overwrites."
+            },
+            "requestId": {
+              "type": "string",
+              "description": "Idempotency key so retries do not duplicate writes."
+            }
+          },
+          "required": [
+            "key",
+            "content"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "memory_delete",
+        "description": "Archive, restore, or delete a memory note in this iteration's isolated memory space without changing direction, settings, or task dispatch.",
+        "action": "tool.memory.delete",
+        "scope": "bound",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "iteration": {
+              "type": "string",
+              "description": "Iteration id; defaults to this session's."
+            },
+            "key": {
+              "type": "string",
+              "description": "Note key to archive, restore, or delete."
+            },
+            "mode": {
+              "type": "string",
+              "description": "Operation mode: delete (default), archive, or restore.",
+              "enum": [
+                "delete",
+                "archive",
+                "restore"
+              ]
+            },
+            "sourceKind": {
+              "type": "string",
+              "description": "Provenance kind (defaults to caller kind)."
+            },
+            "sourceRef": {
+              "type": "string",
+              "description": "Provenance reference."
+            },
+            "sourceNote": {
+              "type": "string",
+              "description": "Provenance note explaining why it was changed."
+            },
+            "expectedVersion": {
+              "type": "integer",
+              "description": "Expected current version to guard against stale updates."
+            },
+            "requestId": {
+              "type": "string",
+              "description": "Idempotency key."
+            }
+          },
+          "required": [
+            "key"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "requirements",
+        "description": "Read this iteration's confirmed direction, task requirements, budget-bounded memory notes, current outcome references, and recent execution records.",
+        "action": "tool.requirements",
+        "scope": "bound",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "iteration": {
+              "type": "string",
+              "description": "Iteration id; defaults to this session's."
+            },
+            "memoryBytes": {
+              "type": "integer",
+              "description": "Maximum bytes of memory notes to include."
+            },
+            "memoryItems": {
+              "type": "integer",
+              "description": "Maximum number of memory notes to include."
+            },
+            "categoriesJson": {
+              "type": "string",
+              "description": "Optional JSON array of memory categories to filter."
+            },
+            "tagsJson": {
+              "type": "string",
+              "description": "Optional JSON array of memory tags to filter."
+            },
+            "historyLimit": {
+              "type": "integer",
+              "description": "Maximum number of recent execution records to include."
+            }
+          },
+          "additionalProperties": false
+        }
       }
     ]
   },
@@ -1035,7 +1291,7 @@
           },
           {
             "id": "task.edit",
-            "title": "Update a task's body, acceptance criteria, prerequisites, and/or priority in place",
+            "title": "Update a task's body, acceptance criteria, execution overrides, prerequisites, and/or priority in place",
             "effect": true
           },
           {
@@ -1117,6 +1373,26 @@
             "id": "iteration.settings",
             "title": "Change an iteration's settings, or show them",
             "effect": true
+          },
+          {
+            "id": "memory.list",
+            "title": "List, search, or fetch memory notes in an iteration's isolated space",
+            "effect": false
+          },
+          {
+            "id": "memory.put",
+            "title": "Save or update an experience or decision note in an iteration's isolated space",
+            "effect": true
+          },
+          {
+            "id": "memory.delete",
+            "title": "Archive, restore, or delete a memory note in an iteration's isolated space",
+            "effect": true
+          },
+          {
+            "id": "iteration.requirements",
+            "title": "Read an iteration's confirmed direction, task requirements, relevant memory, outcome references, and recent records",
+            "effect": false
           }
         ]
       },

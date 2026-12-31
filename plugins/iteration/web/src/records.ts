@@ -57,6 +57,10 @@ extend({
     'h.session_taken_over': '接管会话',
     'h.session_handed_back': '交还会话',
     'h.failed': '失败',
+    'h.memory_put': '记录记忆',
+    'h.memory_archived': '归档记忆',
+    'h.memory_restored': '恢复记忆',
+    'h.memory_deleted': '删除记忆',
   },
   en: {
     'r.history': 'History',
@@ -110,6 +114,10 @@ extend({
     'h.session_taken_over': 'Session taken over',
     'h.session_handed_back': 'Session handed back',
     'h.failed': 'Failed',
+    'h.memory_put': 'Memory saved',
+    'h.memory_archived': 'Memory archived',
+    'h.memory_restored': 'Memory restored',
+    'h.memory_deleted': 'Memory deleted',
   },
 });
 

@@ -159,7 +159,7 @@ func TestEditTaskPartialUpdateConcurrencyAndPersistence(t *testing.T) {
 
 	// Neither body, criteria, needs, nor priority is refused.
 	_, err = eng.EditTask(ctx, agent, EditTaskInput{Iteration: "i1", Task: "t2"})
-	refusedAs(t, err, RefusedInvalid, "give body, criteria, needs, or priority")
+	refusedAs(t, err, RefusedInvalid, "give body, criteria, agent, model, method, needs, or priority")
 
 	// Oversized body+criteria is refused.
 	huge := strings.Repeat("x", maxText+1)
@@ -347,5 +347,198 @@ func TestEditTaskFeedsDispatchReworkAndReviewWithoutMutatingHistory(t *testing.T
 	revMsgs2 := sentFor(lastReview.TopicID)
 	if len(revMsgs2) != 1 || !strings.Contains(revMsgs2[0], "rework body v3") || !strings.Contains(revMsgs2[0], "rework criteria v3") {
 		t.Fatalf("second review brief missed updated spec: %q", revMsgs2)
+	}
+}
+
+func TestTaskExecutionOverridesDispatchEditClearAndRestart(t *testing.T) {
+	r := newRig(t)
+	p := r.plan("override-mix", "default task")
+	p.Config.Workers = []store.Candidate{
+		{Agent: "w1", Host: "local", Model: "model-w1", Effort: "low"},
+		{Agent: "w2", Host: "local", Model: "model-w2", Effort: "high"},
+	}
+	p.Config.Method = "global-method-step"
+	p.Config.Verification = "none"
+	p.Config.Acceptance = "auto"
+	p.Config.Concurrency = 3
+	p.Tasks[0].Approved = true
+
+	ctx := context.Background()
+	human := Actor{Kind: ActorHuman, ID: "owner"}
+	it, err := r.eng.Begin(ctx, p, Approval{ViewToken: "approval-token-0123456789"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Adding a task with an agent outside iteration workers is refused.
+	_, err = r.eng.AddTasks(ctx, human, AddInput{
+		Iteration: it.ID,
+		Tasks:     []TaskInput{{Title: "bad agent", Agent: "unknown-worker"}},
+	})
+	refusedAs(t, err, RefusedInvalid, "not among this iteration's worker candidates")
+
+	// Add two overridden tasks: t2 pins agent+model+method, t3 overrides only model (keeps default candidate order).
+	added, err := r.eng.AddTasks(ctx, human, AddInput{
+		Iteration: it.ID,
+		Tasks: []TaskInput{
+			{Title: "pinned task", Agent: "w2", Model: "model-custom-2", Method: "custom-method-2"},
+			{Title: "model-only task", Model: "model-custom-3"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("add overridden tasks: %v", err)
+	}
+	if len(added.Tasks) != 2 {
+		t.Fatalf("added %d tasks, want 2", len(added.Tasks))
+	}
+	if added.Tasks[0].EffectiveAgent != "w2" || added.Tasks[0].EffectiveModel != "model-custom-2" || added.Tasks[0].EffectiveMethod != "custom-method-2" {
+		t.Fatalf("t2 effective row = %+v", added.Tasks[0])
+	}
+	if added.Tasks[1].EffectiveAgent != "w1" || added.Tasks[1].EffectiveModel != "model-custom-3" || added.Tasks[1].EffectiveMethod != "global-method-step" {
+		t.Fatalf("t3 effective row = %+v", added.Tasks[1])
+	}
+
+	for _, tid := range []string{"t1", "t2", "t3"} {
+		r.waitTask(it.ID, tid, func(tk store.Task) bool { return tk.Phase == store.PhaseDone })
+	}
+
+	// Verify actual dispatched agent, model, and method brief per task.
+	promptFor := func(taskID string) prompt {
+		runs, _ := r.st.TaskRuns(ctx, it.ID, taskID)
+		for _, pr := range r.gw.sent() {
+			if len(runs) > 0 && pr.topic == runs[0].TopicID {
+				return pr
+			}
+		}
+		t.Fatalf("no prompt recorded for %s", taskID)
+		return prompt{}
+	}
+	p1, p2, p3 := promptFor("t1"), promptFor("t2"), promptFor("t3")
+	if p1.agent != "w1" || p1.model != "model-w1" || !strings.Contains(p1.text, "global-method-step") {
+		t.Fatalf("t1 dispatched wrong: %+v", p1)
+	}
+	if p2.agent != "w2" || p2.model != "model-custom-2" || !strings.Contains(p2.text, "custom-method-2") || strings.Contains(p2.text, "global-method-step") {
+		t.Fatalf("t2 dispatched wrong: %+v", p2)
+	}
+	if p3.agent != "w1" || p3.model != "model-custom-3" || !strings.Contains(p3.text, "global-method-step") {
+		t.Fatalf("t3 dispatched wrong: %+v", p3)
+	}
+
+	// Verify TaskDetail run history records model & method.
+	detail2, err := r.eng.TaskDetail(ctx, it, "t2", false)
+	if err != nil || len(detail2.Runs) == 0 || detail2.Runs[0].Agent != "w2" || detail2.Runs[0].Model != "model-custom-2" || detail2.Runs[0].Method != "custom-method-2" {
+		t.Fatalf("t2 detail runs = %+v err=%v", detail2.Runs, err)
+	}
+
+	// Pause, edit t2 to clear overrides, restart engine, verify cleared overrides persist and fall back to defaults.
+	if _, err := r.eng.Pause(ctx, human, PauseInput{IterationInput: IterationInput{Iteration: it.ID}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.eng.EditTask(ctx, human, EditTaskInput{
+		Iteration: it.ID, Task: "t2", Agent: str(""), Model: str(""), Method: str(""),
+	}); err != nil {
+		t.Fatalf("clear overrides: %v", err)
+	}
+	r.restart()
+	it2, err := r.st.Iteration(ctx, it.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	detailAfter, err := r.eng.TaskDetail(ctx, it2, "t2", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detailAfter.Spec.Agent != "" || detailAfter.Spec.Model != "" || detailAfter.Spec.Method != "" {
+		t.Fatalf("cleared overrides did not persist across restart: %+v", detailAfter.Spec)
+	}
+	if detailAfter.EffectiveAgent != "w1" || detailAfter.EffectiveModel != "model-w1" || detailAfter.EffectiveMethod != "global-method-step" || len(detailAfter.Overrides) != 0 {
+		t.Fatalf("after clear effective config wrong: %+v", detailAfter.TaskRow)
+	}
+}
+
+func TestTaskOverrideInFlightNotReplacedAndUnavailableInspectable(t *testing.T) {
+	r := newRig(t)
+	p := r.plan("override-inflight", "in-flight task")
+	p.Config.Workers = []store.Candidate{
+		{Agent: "w1", Host: "local", Model: "m1"},
+		{Agent: "w2", Host: "local", Model: "m2"},
+	}
+	p.Config.Method = "default-method"
+	p.Config.Verification = "none"
+	p.Config.Acceptance = "all"
+	p.Config.ReworkLimit = 3
+
+	hold := make(chan struct{})
+	r.gw.holdTurn = hold
+
+	ctx := context.Background()
+	human := Actor{Kind: ActorHuman, ID: "owner"}
+	it, err := r.eng.Begin(ctx, p, Approval{ViewToken: "approval-token-0123456789"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		runs, _ := r.st.TaskRuns(ctx, it.ID, "t1")
+		if len(runs) > 0 && runs[0].State == store.RunWorking {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	runsBefore, _ := r.st.TaskRuns(ctx, it.ID, "t1")
+	if len(runsBefore) != 1 || runsBefore[0].State != store.RunWorking || runsBefore[0].Agent != "w1" {
+		t.Fatalf("expected 1 working run on w1, got %+v", runsBefore)
+	}
+
+	// Edit overrides while run is in flight -> in-flight run is untouched!
+	if _, err := r.eng.EditTask(ctx, human, EditTaskInput{
+		Iteration: it.ID, Task: "t1", Agent: str("w2"), Model: str("m2-next"), Method: str("method-next"),
+	}); err != nil {
+		t.Fatalf("edit in-flight task: %v", err)
+	}
+	runsMid, _ := r.st.TaskRuns(ctx, it.ID, "t1")
+	if len(runsMid) != 1 || runsMid[0].ID != runsBefore[0].ID || runsMid[0].Agent != "w1" || runsMid[0].Input.Candidate.Model != "m1" || runsMid[0].Input.Method != "default-method" {
+		t.Fatalf("in-flight run was mutated or replaced: %+v", runsMid)
+	}
+
+	// Mark w2 unavailable BEFORE releasing the first run, then reject so rework wants w2.
+	r.gw.setDown("w2")
+	close(hold)
+	r.waitTask(it.ID, "t1", func(tk store.Task) bool { return tk.Phase == store.PhaseAccept && tk.WaitReason == WaitHumanAccept })
+
+	if _, err := r.eng.Reject(ctx, human, DecideInput{Iteration: it.ID, Task: "t1", OutputRev: 1, Reason: "try w2"}); err != nil {
+		t.Fatal(err)
+	}
+	// Because t1 pins w2 and w2 is unavailable, t1 MUST wait with WaitAgents naming w2 (not fall back to w1!).
+	r.waitTask(it.ID, "t1", func(tk store.Task) bool { return tk.WaitReason == WaitAgents })
+	tkWait, _ := r.st.Task(ctx, it.ID, "t1")
+	if tkWait.WaitDetail == nil || tkWait.WaitDetail.Code != WaitAgents || tkWait.WaitDetail.Params["agents"] != "w2" {
+		t.Fatalf("unexpected WaitDetail for unavailable pinned candidate: %+v", tkWait.WaitDetail)
+	}
+
+	// Bring w2 back -> rework runs on w2 with m2-next and method-next.
+	r.gw.setDown()
+	r.gw.mu.Lock()
+	r.gw.holdTurn = nil
+	r.gw.mu.Unlock()
+	r.eng.Wake(it.ID)
+	r.waitTask(it.ID, "t1", func(tk store.Task) bool { return tk.OutputRev == 2 && tk.Phase == store.PhaseAccept })
+
+	runsAfter, _ := r.st.TaskRuns(ctx, it.ID, "t1")
+	if len(runsAfter) != 2 {
+		t.Fatalf("expected 2 runs, got %d", len(runsAfter))
+	}
+	r2 := runsAfter[1]
+	if r2.Agent != "w2" || r2.Input.Candidate.Model != "m2-next" || r2.Input.Method != "method-next" {
+		t.Fatalf("rework run did not use new overrides: %+v", r2.Input)
+	}
+	var foundRework bool
+	for _, pr := range r.gw.sent() {
+		if pr.topic == r2.TopicID && pr.agent == "w2" && pr.model == "m2-next" && strings.Contains(pr.text, "method-next") {
+			foundRework = true
+		}
+	}
+	if !foundRework {
+		t.Fatalf("rework prompt did not carry w2 / m2-next / method-next: %+v", r.gw.sent())
 	}
 }

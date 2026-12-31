@@ -58,6 +58,19 @@ func (e *Engine) collect(ctx context.Context, it store.Iteration, run store.Run)
 	if err != nil {
 		return err
 	}
+	if unchangedFix(run.Input, g) {
+		return e.update(ctx, run.ID, store.RunCollecting, func(tx *store.Tx, r *store.Run) error {
+			r.State, r.EndedAt = store.RunCollected, tx.Now()
+			if err := reopen(ctx, tx, it.ID); err != nil {
+				return err
+			}
+			t, err := tx.Task(ctx, it.ID, run.Task)
+			if err != nil || t.Phase == store.PhaseCancelled || t.Phase == store.PhaseSkipped {
+				return err
+			}
+			return tx.UpdateTask(ctx, it.ID, run.Task, store.TaskUpdate{Phase: store.PhaseDeliver})
+		})
+	}
 	m := manifest(facts, g, reply)
 	if g != nil && g.Commits == 0 && strings.TrimSpace(reply) != "" {
 		t, err := e.st.Task(ctx, it.ID, run.Task)
@@ -73,6 +86,20 @@ func (e *Engine) collect(ctx context.Context, it store.Iteration, run store.Run)
 		_, err := e.newOutput(ctx, tx, it, run.Task, run.ID, run.Input.SpecRev, m, reply)
 		return err
 	})
+}
+
+// unchangedFix reports whether a conflict or pre-merge check fix run ended without any new commit or worktree change.
+func unchangedFix(in store.RunInput, g *store.GitFacts) bool {
+if g == nil || g.DirtyTotal > 0 {
+		return false
+}
+if in.Conflict != nil && in.Conflict.SourceAt != "" && g.Head == in.Conflict.SourceAt {
+		return true
+}
+if in.CheckFailure != nil && in.CheckFailure.SourceAt != "" && g.Head == in.CheckFailure.SourceAt {
+		return true
+}
+return false
 }
 
 // manifest puts what a run left together, with the gaps a person or an agent has to weigh.

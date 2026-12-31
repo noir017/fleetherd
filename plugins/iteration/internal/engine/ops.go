@@ -61,6 +61,7 @@ const (
 	OpHandback     Op = "handback"
 	OpCreate       Op = "create"
 	OpSettings     Op = "settings"
+	OpMemoryWrite  Op = "memory.write"
 )
 
 // Collaboration levels a plugin caller is held to, per iteration.
@@ -75,7 +76,7 @@ var collabRank = map[string]int{CollabOff: 0, CollabObserve: 1, CollabAssist: 2,
 
 // opRank is the collaboration level a plugin needs for an operation below manage; at manage a plugin may do
 // anything a person or agent can.
-var opRank = map[Op]int{OpView: 1, OpAddTasks: 2, OpVerify: 2, OpInspect: 2}
+var opRank = map[Op]int{OpView: 1, OpAddTasks: 2, OpVerify: 2, OpInspect: 2, OpMemoryWrite: 2}
 
 // Refusal is an answer for the caller: Msg in words an agent can act on, Said as a code for the page.
 type Refusal struct {
@@ -266,6 +267,9 @@ type TaskInput struct {
 	Title      string   `json:"title"`
 	Body       string   `json:"body,omitempty"`
 	Criteria   string   `json:"criteria,omitempty"`
+	Agent      string   `json:"agent,omitempty"`
+	Model      string   `json:"model,omitempty"`
+	Method     string   `json:"method,omitempty"`
 	Needs      []string `json:"needs,omitempty"`
 	Verify     string   `json:"verify,omitempty"`
 	SelfAccept bool     `json:"selfAccept,omitempty"`
@@ -288,15 +292,35 @@ type AddResult struct {
 
 const (
 	maxTitle = 300
+	maxModel = 200
 	maxText  = 60000
 	maxBatch = 200
 	minPriority = -1000
 	maxPriority = 1000
 )
 
+func hasWorker(workers []store.Candidate, agent string) bool {
+	for _, w := range workers {
+		if w.Agent == agent {
+			return true
+		}
+	}
+	return false
+}
+
+func workerNames(workers []store.Candidate) string {
+	names := make([]string, 0, len(workers))
+	for _, w := range workers {
+		if !slices.Contains(names, w.Agent) {
+			names = append(names, w.Agent)
+		}
+	}
+	return strings.Join(names, ", ")
+}
+
 // CheckTasks validates a batch against the tasks already there: titles, sizes, choices, and that every need names
 // an existing task or an earlier one of the batch.
-func CheckTasks(list []TaskInput, existing []store.Task) error {
+func CheckTasks(list []TaskInput, existing []store.Task, workers ...store.Candidate) error {
 	if len(list) == 0 {
 		return refuse(RefusedInvalid, say("no_tasks"), "no tasks given")
 	}
@@ -314,12 +338,18 @@ func CheckTasks(list []TaskInput, existing []store.Task) error {
 			return refuse(RefusedInvalid, say("task_no_title", "n", n), "task %d has no title", n)
 		case len([]rune(t.Title)) > maxTitle:
 			return refuse(RefusedInvalid, say("task_title_long", "n", n, "max", maxTitle), "task %d: the title is longer than %d characters", n, maxTitle)
-		case len(t.Body)+len(t.Criteria) > maxText:
+		case len([]rune(strings.TrimSpace(t.Model))) > maxModel:
+			return refuse(RefusedInvalid, say("too_long", "max", maxModel, "field", "model"), "task %d: the model is longer than %d characters", n, maxModel)
+		case len(t.Body)+len(t.Criteria)+len(t.Method) > maxText:
 			return refuse(RefusedInvalid, say("task_long", "n", n, "max", maxText), "task %d is longer than %d bytes", n, maxText)
 		case t.Verify != "" && t.Verify != "require" && t.Verify != "waive":
 			return refuse(RefusedInvalid, say("task_bad_verify", "n", n), "task %d: verify is require, waive, or left out", n)
 		case t.Priority < minPriority || t.Priority > maxPriority:
 			return refuse(RefusedInvalid, say("bad_priority", "min", minPriority, "max", maxPriority), "task %d: priority must be between %d and %d", n, minPriority, maxPriority)
+		}
+		if agent := strings.TrimSpace(t.Agent); agent != "" && len(workers) > 0 && !hasWorker(workers, agent) {
+			return refuse(RefusedInvalid, say("task_bad_agent", "agent", agent, "workers", workerNames(workers)),
+				"task %d: agent %q is not among this iteration's worker candidates (%s)", n, agent, workerNames(workers))
 		}
 		seenNeed := map[string]bool{}
 		for _, need := range t.Needs {
@@ -354,6 +384,7 @@ func NewTasks(a Actor, c store.Config, request string, list []TaskInput) []store
 			SourceKey: fmt.Sprintf("%s:%s:%d", a.label(), request, i),
 			Ref:       t.Ref,
 			Spec: store.TaskSpec{Title: strings.TrimSpace(t.Title), Body: strings.TrimSpace(t.Body), Criteria: strings.TrimSpace(t.Criteria),
+				Agent: strings.TrimSpace(t.Agent), Model: strings.TrimSpace(t.Model), Method: strings.TrimSpace(t.Method),
 				Source: a.Ref(), Verify: t.Verify, SelfAccept: t.SelfAccept},
 			Priority: t.Priority,
 			Approved: approved,
@@ -377,6 +408,9 @@ func tasksDigest(list []TaskInput) string {
 		Title      string   `json:"title"`
 		Body       string   `json:"body,omitempty"`
 		Criteria   string   `json:"criteria,omitempty"`
+		Agent      string   `json:"agent,omitempty"`
+		Model      string   `json:"model,omitempty"`
+		Method     string   `json:"method,omitempty"`
 		Needs      []string `json:"needs,omitempty"`
 		Verify     string   `json:"verify,omitempty"`
 		SelfAccept bool     `json:"selfAccept,omitempty"`
@@ -393,6 +427,9 @@ func tasksDigest(list []TaskInput) string {
 			Title:      strings.TrimSpace(t.Title),
 			Body:       strings.TrimSpace(t.Body),
 			Criteria:   strings.TrimSpace(t.Criteria),
+			Agent:      strings.TrimSpace(t.Agent),
+			Model:      strings.TrimSpace(t.Model),
+			Method:     strings.TrimSpace(t.Method),
 			Needs:      needs,
 			Verify:     t.Verify,
 			SelfAccept: t.SelfAccept,
@@ -461,7 +498,7 @@ func (e *Engine) AddTasks(ctx context.Context, a Actor, in AddInput) (AddResult,
 		if err != nil {
 			return err
 		}
-		if err := CheckTasks(list, existing); err != nil {
+		if err := CheckTasks(list, existing, it.Config.Workers...); err != nil {
 			return err
 		}
 		added, err := tx.AddTasks(ctx, it.ID, NewTasks(a, it.Config, request, list))
@@ -495,6 +532,9 @@ type EditTaskInput struct {
 	Task             string    `json:"task,omitempty"`
 	Body             *string   `json:"body,omitempty"`
 	Criteria         *string   `json:"criteria,omitempty"`
+	Agent            *string   `json:"agent,omitempty"`
+	Model            *string   `json:"model,omitempty"`
+	Method           *string   `json:"method,omitempty"`
 	Needs            *[]string `json:"needs,omitempty"`
 	Priority         *int      `json:"priority,omitempty"`
 	ExpectedRevision int       `json:"expectedRevision,omitempty"`
@@ -522,8 +562,8 @@ func (e *Engine) EditTask(ctx context.Context, a Actor, in EditTaskInput) (EditT
 	if in.Iteration == "" || in.Task == "" {
 		return EditTaskResult{}, refuse(RefusedInvalid, say("need_task"), "say which iteration and task")
 	}
-	if in.Body == nil && in.Criteria == nil && in.Needs == nil && in.Priority == nil {
-		return EditTaskResult{}, refuse(RefusedInvalid, say("nothing_to_edit"), "give body, criteria, needs, or priority to update")
+	if in.Body == nil && in.Criteria == nil && in.Agent == nil && in.Model == nil && in.Method == nil && in.Needs == nil && in.Priority == nil {
+		return EditTaskResult{}, refuse(RefusedInvalid, say("nothing_to_edit"), "give body, criteria, agent, model, method, needs, or priority to update")
 	}
 	if in.Priority != nil && (*in.Priority < minPriority || *in.Priority > maxPriority) {
 		return EditTaskResult{}, refuse(RefusedInvalid, say("bad_priority", "min", minPriority, "max", maxPriority), "priority must be between %d and %d", minPriority, maxPriority)
@@ -535,6 +575,7 @@ func (e *Engine) EditTask(ctx context.Context, a Actor, in EditTaskInput) (EditT
 	key := requestKey(it, a, in.RequestID)
 	res := EditTaskResult{Iteration: it.ID, Task: in.Task}
 	var updated bool
+	var wake bool
 	var scheduleChanged bool
 	err = e.st.Tx(ctx, func(tx *store.Tx) error {
 		if key != "" {
@@ -576,8 +617,38 @@ func (e *Engine) EditTask(ctx context.Context, a Actor, in EditTaskInput) (EditT
 				specChanged = true
 			}
 		}
-		if len(spec.Body)+len(spec.Criteria) > maxText {
-			return refuse(RefusedInvalid, say("task_edit_long", "task", t.ID, "max", maxText), "task %s body and criteria are longer than %d bytes", t.ID, maxText)
+		if in.Agent != nil {
+			agent := strings.TrimSpace(*in.Agent)
+			if agent != "" && !hasWorker(it.Config.Workers, agent) {
+				return refuse(RefusedInvalid, say("task_bad_agent", "agent", agent, "workers", workerNames(it.Config.Workers)),
+					"agent %q is not among this iteration's worker candidates (%s)", agent, workerNames(it.Config.Workers))
+			}
+			if agent != spec.Agent {
+				spec.Agent = agent
+				fields = append(fields, "agent")
+				specChanged = true
+			}
+		}
+		if in.Model != nil {
+			model := strings.TrimSpace(*in.Model)
+			if len([]rune(model)) > maxModel {
+				return refuse(RefusedInvalid, say("too_long", "max", maxModel, "field", "model"), "the model is longer than %d characters", maxModel)
+			}
+			if model != spec.Model {
+				spec.Model = model
+				fields = append(fields, "model")
+				specChanged = true
+			}
+		}
+		if in.Method != nil {
+			if method := strings.TrimSpace(*in.Method); method != spec.Method {
+				spec.Method = method
+				fields = append(fields, "method")
+				specChanged = true
+			}
+		}
+		if len(spec.Body)+len(spec.Criteria)+len(spec.Method) > maxText {
+			return refuse(RefusedInvalid, say("task_edit_long", "task", t.ID, "max", maxText), "task %s text is longer than %d bytes", t.ID, maxText)
 		}
 		newNeeds := t.Needs
 		needsChanged := false
@@ -635,6 +706,10 @@ func (e *Engine) EditTask(ctx context.Context, a Actor, in EditTaskInput) (EditT
 			if priorityChanged {
 				u.Priority = &newPriority
 			}
+			if t.WaitReason == WaitAgents && slices.Contains(fields, "agent") {
+				u.Wait = str("")
+				wake = true
+			}
 			if err := tx.UpdateTask(ctx, it.ID, t.ID, u); err != nil {
 				return err
 			}
@@ -676,7 +751,7 @@ func (e *Engine) EditTask(ctx context.Context, a Actor, in EditTaskInput) (EditT
 	}
 	if updated {
 		e.changed(it.ID)
-		if scheduleChanged {
+		if wake || scheduleChanged {
 			e.Wake(it.ID)
 		}
 	}

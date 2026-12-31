@@ -129,6 +129,9 @@ type TaskSpec struct {
 	Title    string   `json:"title"`
 	Body     string   `json:"body,omitempty"`
 	Criteria string   `json:"criteria,omitempty"`
+	Agent    string   `json:"agent,omitempty"`
+	Model    string   `json:"model,omitempty"`
+	Method   string   `json:"method,omitempty"`
 	Source   ActorRef `json:"source"`
 	// Verify is the person's or the manager's choice for this task: require, waive, or "" to go by the setting.
 	Verify string `json:"verify,omitempty"`
@@ -220,6 +223,7 @@ type RunInput struct {
 	SpecRev   int       `json:"specRev"`
 	Purpose   string    `json:"purpose"`
 	Candidate Candidate `json:"candidate"`
+	Method    string    `json:"method,omitempty"`
 	Host      string    `json:"host"`
 	Cwd       string    `json:"cwd,omitempty"`
 	Worktree  string    `json:"worktree,omitempty"`

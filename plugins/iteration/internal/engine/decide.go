@@ -197,7 +197,14 @@ func (e *Engine) Retry(ctx context.Context, a Actor, in DecideInput) (Changed, e
 	return e.decide(ctx, a, OpRetry, in, func(tx *store.Tx, it store.Iteration, t store.Task) error {
 		u := store.TaskUpdate{Wait: str("")}
 		switch t.WaitReason {
-		case WaitRunFailed, WaitReviewMissing, WaitInputs, WaitMergeBlocked, WaitMergeConflict, WaitCheckEnv, WaitCheckDenied:
+		case WaitRunFailed, WaitReviewMissing, WaitInputs, WaitMergeBlocked, WaitCheckEnv, WaitCheckDenied:
+		case WaitMergeConflict, WaitCheckFailed:
+			if t.Phase == store.PhaseDeliver && t.OutputRev > 0 {
+				if out, err := tx.Output(ctx, it.ID, t.ID, t.OutputRev); err == nil && out.Delivery != nil &&
+					(out.Delivery.Conflict != nil || out.Delivery.CheckFailure != nil) {
+					u.Phase = store.PhaseWork
+				}
+			}
 		case WaitReworkLimit:
 			u.Reworks = intp(t.Reworks + 1)
 		case WaitNeedsDecision, WaitHumanAccept:
