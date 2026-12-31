@@ -144,8 +144,8 @@ opening a library skill by name fell from 25% to 1%. The rewrite is parsed back 
 unless only the description changed.
 
 The skill documents these as CLI commands as well, and an agent that does not see the tools up
-front takes that route: in the 2026-10-09 end-to-end run, Claude Code called `mcp__chat__send_file`
-and `mcp__chat__schedule`, OpenCode called `tools.chat.send_file`, and Codex — whose tool list
+front takes that route: in the 2026-10-09 end-to-end run, Claude Code called `mcp__fh__send_file`
+and `mcp__fh__schedule`, OpenCode called `tools.fh.send_file`, and Codex — whose tool list
 starts without them — read the skill and ran `fleetherd send-file`. Same command, same result.
 
 The rest stay CLI commands behind the skill:

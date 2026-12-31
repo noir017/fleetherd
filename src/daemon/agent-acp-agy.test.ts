@@ -114,7 +114,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       const sub = { toolCallId: 'c1', name: 'invoke_subagent', kind: 'other', title: 'Run invoke_subagent', rawInput: { Prompt: 'echo SUB-OK' } };
       update(sid, { sessionUpdate: 'tool_call', status: 'in_progress', ...sub });
       update(sid, { sessionUpdate: 'tool_call_update', status: 'completed', ...sub });
-      const mcp = { toolCallId: 'c2', name: 'mcp_chat_send_file', kind: 'other', title: 'Run mcp_chat_send_file', rawInput: { path: 'a.png' } };
+      const mcp = { toolCallId: 'c2', name: 'mcp_fh_send_file', kind: 'other', title: 'Run mcp_fh_send_file', rawInput: { path: 'a.png' } };
       update(sid, { sessionUpdate: 'tool_call', status: 'in_progress', ...mcp });
       update(sid, { sessionUpdate: 'tool_call_update', status: 'completed', ...mcp });
       if (p === 'tool') call(sid, 2801, 9176);
