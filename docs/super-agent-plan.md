@@ -122,6 +122,17 @@ The table controls which events enter the queue directly. By default, each turn 
 
 The Go plugin tracks the last checked position per topic and supplies new messages, current activity and any available background task information. The duty agent compares the user's request with results and evidence to identify omissions, unsupported completion claims and unfinished work. For example, when an agent promises to wait for CI, the duty agent can check for a background task or a scheduled follow-up. The Go plugin needs no phrase matching.
 
+### Acting on unfinished work
+
+The duty agent considers the original request, current progress and behavior instructions to decide whether and how to intervene. The following examples illustrate choices the user can adjust through those instructions.
+
+- If testing or pushing changes was missed, ask the original agent to complete the missing steps in its topic and verify the result later.
+- If the original agent runs out of quota, another agent can take over the remaining work.
+- After repeated failures, assign a worker to investigate independently or intervene directly.
+- If progress depends on an unresolved business decision, bring the question and evidence to the main chat and wait for the user’s decision on that part of the work.
+
+Work the user explicitly stopped stays stopped across reminders, retries and reassignments. Respect each iteration’s involvement level. The Go plugin records the reason, target, action and outcome of each intervention for later batches and enforces reminder intervals and loop prevention.
+
 ### One queue for duty work
 
 The Go plugin queues matching events and deduplicates them by event ID. Periodic checks add missed items to the same queue. The duty agent judges urgency and decides whether and how to intervene. No priority classification or separate model call precedes wake-up.
