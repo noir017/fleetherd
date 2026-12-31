@@ -226,4 +226,51 @@ describe('managed-topic toolbar controls', () => {
     expect(h.notify).toHaveBeenCalledWith('Topic control failed: Topic is already terminated.');
     h.overlays.dispose();
   });
+
+  it('does not auto-uncollapse finished managed work sessions when opened, while still revealing plain collapsed ones', () => {
+    const handlers: Array<(ev: { topic?: TopicInfo }) => void> = [];
+    const post = vi.fn(async () => ({ ok: true }));
+    const overlays = new OverlayManager();
+    const tools = new Map<string, TopicToolContribution>();
+    registerManagedTopicControls({
+      topicTools: {
+        register: (tool: TopicToolContribution) => {
+          tools.set(tool.id, tool);
+          return { dispose: () => tools.delete(tool.id) };
+        },
+      },
+      api: { post },
+      events: {
+        on: (ev: string, fn: (payload: { topic?: TopicInfo }) => void) => {
+          if (ev === 'topic.active') handlers.push(fn);
+          return { dispose: () => {} };
+        },
+      },
+    } as unknown as Parameters<typeof registerManagedTopicControls>[0], { overlays, notify: vi.fn(), doc: document });
+
+    const finishedTopic = makeTopic('w-fin', {
+      pluginId: 'iteration',
+      key: 'iter:i1:t1:work',
+      role: 'work',
+      visibility: 'collapsed',
+      finished: { badge: 'work', title: 't1 Task', finishedAt: 1000 },
+      pluginActive: true,
+    });
+    for (const fn of handlers) fn({ topic: finishedTopic });
+    expect(post).not.toHaveBeenCalled();
+
+    const plainCollapsed = makeTopic('w-plain', {
+      pluginId: 'demo',
+      key: 'job-plain',
+      role: 'work',
+      visibility: 'collapsed',
+      pluginActive: true,
+    });
+    for (const fn of handlers) fn({ topic: plainCollapsed });
+    expect(post).toHaveBeenCalledWith('/api/topics/managed-visibility', {
+      topic: 'w-plain',
+      visibility: 'visible',
+    });
+    overlays.dispose();
+  });
 });

@@ -502,11 +502,20 @@ const ResetParamsSchema = z
   })
   .strict();
 
+const ManagedTopicFinishedSchema = z
+  .object({
+    badge: z.string().min(1).max(32).optional(),
+    title: z.string().min(1).max(200).optional(),
+    finishedAt: z.number().int().nonnegative().optional(),
+  })
+  .strict();
+
 const SetVisibilityParamsSchema = z
   .object({
     topicId: z.string().min(1).max(256),
     visibility: z.enum(['visible', 'collapsed']),
     reason: OptionalShortString,
+    finished: ManagedTopicFinishedSchema.optional(),
   })
   .strict();
 
@@ -1379,6 +1388,7 @@ export class PluginTopicManager {
         },
       });
       this.sending.delete(turnRecord);
+      this.restoreVisibilityOnResume(topicId);
     } catch (err) {
       this.sending.delete(turnRecord);
       if (inboundItem) {
@@ -1400,6 +1410,21 @@ export class PluginTopicManager {
       agentId: targetAgentId,
       deduplicated: false,
     };
+  }
+
+  private restoreVisibilityOnResume(topicId: string): void {
+    const latestManaged = this.deps.store.managedOf(topicId);
+    if (latestManaged?.role !== 'work') return;
+    if (latestManaged.visibility !== 'collapsed' && !latestManaged.finished) return;
+    this.deps.store.setManagedVisibility(topicId, 'visible');
+    this.publishEvent(topicId, TOPIC_EVENT_TYPES.visibilityChanged, {
+      topicId,
+      visibility: 'visible',
+      actor: 'plugin',
+      reason: 'work_resumed',
+      at: this.clock.now(),
+    });
+    this.notifyControlListeners();
   }
 
   private assertCanSchedule(
@@ -1626,9 +1651,20 @@ export class PluginTopicManager {
     if (params.visibility === 'collapsed') {
       this.assertCanCollapseTopic(params.topicId, managed);
     }
-    const changed = prev !== params.visibility;
+    const nextFinished =
+      params.visibility === 'collapsed' && params.finished && Object.keys(params.finished).length > 0
+        ? params.finished
+        : undefined;
+    const finishedChanged =
+      params.visibility === 'visible'
+        ? managed.finished !== undefined
+        : nextFinished !== undefined &&
+          (managed.finished?.badge !== nextFinished.badge ||
+            managed.finished?.title !== nextFinished.title ||
+            managed.finished?.finishedAt !== nextFinished.finishedAt);
+    const changed = prev !== params.visibility || finishedChanged;
     if (changed) {
-      this.deps.store.setManagedVisibility(params.topicId, params.visibility);
+      this.deps.store.setManagedVisibility(params.topicId, params.visibility, undefined, nextFinished);
       const now = this.clock.now();
       this.publishEvent(params.topicId, TOPIC_EVENT_TYPES.visibilityChanged, {
         topicId: params.topicId,
