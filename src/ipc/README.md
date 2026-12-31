@@ -179,7 +179,7 @@ hold, and who may give it now, is `core/iterate-hand-in.ts` (`parseHandIn`, `ref
 cannot run commands ends its reply with a block holding the same words and text. The messages those
 agents are sent show the command (`core/i18n/iterate.ts`); `commands/reverse-cli.test.ts` parses every
 one of them, so the two cannot drift. Not a native tool: only the agents of an iteration need it, and each is told in the
-message that starts its turn. Offered to the external entrance only for `trusted: true` callers granted `iterate` on a `hosted` topic, excluding the six hand-in actions (`next`, `none`, `ask`, `done`, `unneeded`, `verdict`).
+message that starts its turn. Offered to the external entrance only for `trusted: true` callers granted `iterate` on a `hosted` topic, acting as that topic's agent (including hand-in actions `next`, `none`, `ask`, `done`, `unneeded`, `verdict`).
 
 A number after `next` or `decline` is the entry it is about, and only where a text follows it. `move` has all it
 says in its words, so `words` holds up to four, and `pause` may come without a text. In a block the same line is read by
@@ -206,8 +206,10 @@ check is to go by, and a record says how its job is checked. It keeps that agent
 Whether it is done at once, waits for a tap or is refused is `daemon/iterate-asked.ts`'s to say. They are commands alone: the same
 words in a block are refused, since a block is read when the turn is over and nobody can tell any more who asked.
 
-There is no action that accepts, turns down, ends, clears or deletes one, or changes its direction or its routines, and none may be added
-(AGENTS.md security invariant 6). `pause` is for the main agent where the person talks to it, and only stops what they started.
+Under `delegation.confirm: false`, `iterate accept|refuse|back|skip|go|after|when|routine|verify` and `set --daily-tokens` run the
+matching panel operations via `daemon/iterate-asked.ts` (refused without a card under `true`/`'first'` or in external coordination
+topics). There is no action that changes an existing direction, answers asks, clears the main topic, ends, or deletes an iteration
+(AGENTS.md security invariant 6). `pause` only stops starting new jobs.
 
 ### The external entrance: the same commands, a third door
 

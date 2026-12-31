@@ -78,9 +78,10 @@ import { WorktreeStore, type ManagedWorktree } from './worktree-store.js';
  * `delegation.confirm: 'first'`, only an agent's first sub-task in a conversation goes on that
  * card; once the person has confirmed it there, later ones start at once. With
  * `delegation.confirm: false`, `task-new` opens each sub-task at once and a card — the same list,
- * without buttons — is posted for the record. Both relaxed tiers reach the person's own conversation
- * and the parts it opened, not further (SWITCH_DEPTH), and under `'first'` a confirmation holds for
- * the whole tree. A conversation acts only on topics it opened; a
+ * without buttons — is posted for the record — at any depth (including inside iterations). Under
+ * `'first'`, a confirmation holds for the whole tree up to SWITCH_DEPTH (the person's own
+ * conversation and the parts it opened; deeper down still waits on a card). A conversation acts
+ * only on topics it opened; a
  * sub-agent's topic is an ordinary topic the person can walk into; and the relation is the
  * platform's own record (`TopicTree.parentOf`), so deleting a topic ends it. The switch is a
  * person's decision only: `/setting delegation` writes it, and no reverse command reaches it.
@@ -163,9 +164,10 @@ export const BATCH_HOLD_MS = 30 * 60_000;
 export const BACKGROUND_HOLD_MS = 30 * 60_000;
 
 /**
- * How far below the person's own conversation `delegation.confirm` reaches: proposals made there and
- * in the parts it opened follow the tier; a part deeper down proposes on a card whatever the tier, so
- * a chain of agents still stops at a tap (AGENTS.md invariant 6, decided with the operator 2026-12-15).
+ * How far below the person's own conversation `delegation.confirm: 'first'` reaches: proposals made
+ * there and in the parts it opened skip the card once that agent is confirmed; a part deeper down
+ * still proposes on a card under `'first'`. Under `delegation.confirm: false`, own agents start at
+ * any depth (AGENTS.md invariant 6, decided with the operator 2026-12-15 and relaxed 2026-12-27).
  */
 export const SWITCH_DEPTH = 2;
 

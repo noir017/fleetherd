@@ -1,6 +1,6 @@
 # Security invariants, in full
 
-The reasons, measurements and edge cases behind the twelve rules in
+The reasons, measurements and edge cases behind the eleven rules in
 [AGENTS.md](../AGENTS.md#security-invariants), which holds what must not be done. The numbers are the
 same, are cited all over the source, and do not change. Read one section, not the page:
 
@@ -11,6 +11,13 @@ sed -n '/^## 9\./,/^## 10\./p' docs/security-invariants.md
 Do not weaken one of these without saying so explicitly to the operator, and in the PR when there is
 one. `src/docs.test.ts` holds the numbers together: the item in AGENTS.md, the section here, and the
 comment beside each guard. Paths are relative to `src/`, except `docs/` and `remote/*.go`.
+
+**General principle (interface boundaries vs. intent).** Agents run with a shell as the same OS user,
+so gateway command restrictions on the user's own agents guard against mistakes and misconfiguration
+rather than adversarial intent. Before adding a new limit on an own agent, ask whether the agent can
+already do the same thing another way (e.g., via shell or editing files): keep hard boundaries for
+untrusted callers, credential/secret handling, private-agent isolation, and preventing accidental
+self-approval or irreversible mistakes — not friction that blocks an operator who turned confirmation off.
 
 ## 1. Permission requests
 
@@ -122,9 +129,11 @@ proxy variables: `PLAIN_ENV`) stays even where the config refers to it, and so d
 the operator exported. It keeps secrets out of output and logs; it is not a wall around them, since a
 command running as the gateway's user can still read its files.
 
-**Both hold for an iteration's own commands** (`daemon/iterate-git.ts`): the project's checks and the
-command that sets up a fresh copy. They are written on the iteration's page and nowhere else, so by a
-person; the agent that drafts the direction only lists the ones it found in its reply. On the gateway's
+**Both hold for an iteration's own commands** (`daemon/iterate-git.ts`): the project's checks, the
+command that sets up a fresh copy, and `after`. They are set on the iteration's page or via
+`iterate set` (waiting for a confirmation card under `delegation.confirm: true` or `'first'`, or
+applying at once with a main-topic record under `false`; the agent that drafts the direction only
+lists the ones it found in its reply). On the gateway's
 machine they run through `commandEnv` like a scheduled command, never through `Workspace.run`, which
 would hand them the gateway's environment, since what they print reaches a topic and an agent.
 
@@ -162,12 +171,14 @@ all of it: pressing Start on its page. That covers the agents chosen for its thr
 else, and only the person can change who they are: on the page, as the default in `/setting`, or by an agent they ask
 for it, as below. What keeps it that narrow:
 
-- Accepting, sending back, turning down, running the command for once work is in again, ending, clearing and deleting, the direction of one that is there and its routines come from the page's routes only
-  (`IteratePanel`, `platform/webui/iterate-routes.ts`). The reverse commands hand in a result
-  (`iterate next | ask | none | unneeded | verdict`), read (`list | show | page | records | jobs`), or write the
-  page of what was found out, the main agent's own notes, which nothing but itself goes by: `iterate page` with a
-  text is taken from the main agent alone, always for its own iteration. A tool that did more would be an agent saying yes for
-  the person, but for the four below.
+- Changing the direction of an iteration that is there, answering asks, clearing the main topic, ending,
+  and deleting come from the page's routes only (`IteratePanel`, `platform/webui/iterate-routes.ts`).
+  Under `delegation.confirm: true` or `'first'`, accepting, sending back, turning down, skipping, going on,
+  re-running `after`, scheduling a job (`when`), routines, and toggling per-job `verify` also stay on the
+  page alone; under `delegation.confirm: false`, an eligible own agent may run those panel operations via
+  CLI (`daemon/iterate-asked.ts`, detailed below). The hand-in and read reverse commands hand in a result
+  (`iterate next | ask | none | done | unneeded | verdict`), read (`list | show | page | records | jobs`),
+  or write the main agent's own status page (`iterate page <text>`, main agent alone for its own iteration).
 - An agent sets one up, changes its settings, starts it and goes on with it **for the person** (`iterate new | set | start | resume`,
   `daemon/iterate-asked.ts`; decided with the operator on 2026-12-25, who did not want to do each by hand on the page). Who may:
 
@@ -280,8 +291,10 @@ for it, as below. What keeps it that narrow:
     waits for a tap whoever asks (`iterate-asked.ts` `planNew`), and under `false` applies with a main-topic record. The kind is in no change of the settings, and one that
     merges cannot be told to let everything in (`settingsFor`, `notThere`: `merge: 'all'` is refused there).
   - A check may pass without evidence, and is off unless they turn it on. What nobody checked is marked as ever.
-  None of the person's commands is run for one (`setup`, `checks`, `after`): it has none of these settings. Accepting, sending back, turning down, the
-  direction, routines, ending and deleting are the page's alone here too.
+  None of the person's commands is run for one (`setup`, `checks`, `after`): it has none of these settings.
+  Panel operations (`accept`/`refuse`/`back`/`skip`/`go`/`when`/`routine`/`verify`) follow the same
+  `delegation.confirm: false` rule as code-project iterations, while changing direction, answering asks,
+  clearing, ending, and deleting remain on the web UI alone.
 - `Delegation.child` refuses an iteration's topics as a target, and so does `daemon/cross-session.ts` but for the main one (above):
   the one jobs are picked in, new each time (2026-12-25), and the two each job has. Words passed to whoever
   picks would be another agent choosing what is done. What they ask, `IterateService.roleOf`, knows every topic
@@ -315,7 +328,8 @@ for it, as below. What keeps it that narrow:
   and once more against what a merge comes to, which does not go in without the person if it is anywhere else. It bounds
   what is committed, not what an agent can write to: do not describe it as a sandbox.
 - The command that runs once work is in (`settings.after`, 2026-12-24) is written and switched on for what goes in
-  by itself (`afterAuto`, off by default) on the page, or by `iterate set` once the person tapped a card that shows it whole, and run again on the page alone. No hand-in or block has a field for it,
+  by itself (`afterAuto`, off by default) on the page, or by `iterate set` (waiting for a card under `true`/`'first'`,
+  or at once with a main-topic record under `false`), and re-run on the page or via `iterate after` under `false`. No hand-in or block has a field for it,
   and a direction the person agrees to is text (`core/iterate-after.test.ts`, `daemon/iterate-after.test.ts` "who gets
   at the command"). It runs on the project's machine as the user the agents run as, so it reaches whatever that user does: git and ssh
   credentials, other directories, running services. It is given no secret variable of the gateway's (`commandRunner`, as the
@@ -323,7 +337,7 @@ for it, as below. What keeps it that narrow:
   unless they say so, for nothing else: do not turn that round, and do not run it for a job nobody looked at, which is one that
 was not checked and went in by itself, `afterAuto` or not (`owesAfter`). It is started once. `Iteration.after.ran` is on the disk before
   that, and a gateway that finds it without a result calls the run failed and starts nothing.
-- Whether a job is checked is the person's to say (2026-12-25): for all of them (`settings.verify`; by `iterate set` too, and none of them only with a tap), for one (`EntryBase.check`), or by
+- Whether a job is checked is the person's to say (2026-12-25): for all of them (`settings.verify`; by `iterate set` too — waiting for a tap on `none` under `true`/`'first'`, or at once with a record under `false`), for one (`EntryBase.check`; on the page, or via `iterate verify <n> on|off` under `false`), or by
   letting the main agent say it of a simple job it hands in, with its reason (`verify: 'some'`). `needsCheck`
   (`core/iterate-check.ts`) is the one place that decides, and what the main agent said counts only while they let it. The
   worker, the checker and everybody under them have no way to it: no command, block or hand-in, and nothing that is said of a job which is

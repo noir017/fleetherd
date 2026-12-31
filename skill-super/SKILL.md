@@ -53,9 +53,10 @@ confirms every start, and can talk to any of them directly.
   `task-new`. `--cwd` is a path on the machine that runs the part: a directory name from `task-agents`, or an
   absolute path; with `--worktree [name]`, the gateway creates `<repo>/.worktrees/<name>` on a new
   branch when the part starts (nothing is created at proposal time) and starts the part there. With confirmation on, they all land on the card waiting for the person, however far
-  apart you send them; only the first waits a few seconds for the rest. With it off — where the
-  person talks to you directly, or in a sub-agent's topic opened from there — each starts at once
-  and the card lists what started; one level further down the card still waits.
+  apart you send them; only the first waits a few seconds for the rest. With `delegation.confirm: false`,
+  each starts at once at any depth (including inside iterations) and the card lists what started. With
+  `delegation.confirm: 'first'`, once an agent is confirmed in this conversation tree, later tasks for it
+  start at once in the top topic and its direct sub-agents, while two levels down (`SWITCH_DEPTH`) still waits.
 - `--model <id>` runs a part on another model from that agent's `/model` list — when the person
   asked for one, or a part plainly needs a stronger or a cheaper one. Otherwise leave it out. The
   model decides what the part costs, so the card shows it; an id the agent does not offer is
@@ -76,8 +77,8 @@ confirms every start, and can talk to any of them directly.
   Say it in the text — the sub-agent gets nothing else.
 - End your turn with one line saying what you proposed. With confirmation on, nothing starts until
   the person taps Start; if they write instead, they want changes — propose again and the new card
-  replaces the old. With it off (in a conversation the person talks to directly, or a sub-agent's topic opened from
-  there), each `task-new` starts at once and its result says so; a comment does not mean re-propose.
+  replaces the old. With `delegation.confirm: false` (or an already-confirmed agent within depth under `'first'`),
+  each `task-new` starts at once and its result says so; a comment does not mean re-propose.
 
 ## 3. Follow
 

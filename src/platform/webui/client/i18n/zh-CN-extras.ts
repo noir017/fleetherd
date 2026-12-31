@@ -259,7 +259,7 @@ export const zhCNExtras = {
   'taskPage.iterate': '结果送到迭代',
   'taskPage.iterateShort': '送到迭代',
   'taskPage.iterateNone': '不送',
-  'taskPage.iterateHint': '每次运行的结果（命令的输出，或 agent 最后的回复）另外送一份进这个迭代的清单，挑活时再补全。没有内容就不送。接上以后，任务跑什么只有你能改。',
+  'taskPage.iterateHint': '每次运行的结果（命令的输出，或 agent 最后的回复）另外送一份进这个迭代的清单，挑活时再补全。没有内容就不送。接上以后，除非关闭确认（delegation.confirm 设为 off），任务跑什么只有你能改。',
   'taskPage.iterateOver': '结果不再送过去',
   'taskPage.targetOtherAria': '其他聊天（fleetherd channels 列出的 ID）',
   'taskPage.tagsHint': '逗号分隔：最多 5 个，支持字母、数字及 - _ . /',
