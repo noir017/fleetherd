@@ -16,7 +16,6 @@ import (
 	_ "modernc.org/sqlite"
 
 	sdk "github.com/noir017/fleetherd/sdk/go"
-	"github.com/noir017/fleetherd/sdk/go/memory"
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/engine"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
@@ -33,15 +32,11 @@ func newApp(t *testing.T) (*App, *store.Store) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mem, err := memory.Open(context.Background(), dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	eng := engine.New(engine.Options{Store: st, Memory: mem})
+	eng := engine.New(engine.Options{Store: st})
 	a := New(io.Discard)
-	a.st, a.mem, a.eng = st, mem, eng
+	a.st, a.eng = st, eng
 	close(a.ready)
-	t.Cleanup(func() { eng.Stop(); _ = st.Close(); _ = mem.Close() })
+	t.Cleanup(func() { eng.Stop(); _ = st.Close() })
 	ctx := context.Background()
 	err = st.Tx(ctx, func(tx *store.Tx) error {
 		cfg := store.Config{Title: "demo", Workspace: engine.WorkspaceWorktree, PlanReview: "first", Stop: "list"}
@@ -580,58 +575,89 @@ func TestPersistentMainTopicBindingAndSettingsExpectedRevision(t *testing.T) {
 	}
 }
 
-func TestMemoryAndRequirementsAcrossEntrances(t *testing.T) {
-	a, _ := newApp(t)
+func TestRemovedMemoryAndRequirementsAreRejectedAndLegacyHistoryLoads(t *testing.T) {
+	a, st := newApp(t)
 	ctx := context.Background()
 
-	// 1. Page puts a memory note.
-	putOut, err := a.viewCallRaw(ctx, raw(map[string]any{
-		"instance": "x", "view": ViewPage, "method": "ui.iteration.memory.put",
-		"params": map[string]any{
-			"iteration": "i1", "key": "env-rule", "title": "Env rule", "category": "experience",
-			"tags": []string{"build"}, "content": "Always run --check first", "pinned": true,
-			"sourceNote": "Recorded from page",
-		},
+	for _, method := range []string{
+		"ui.iteration.memory.list",
+		"ui.iteration.memory.put",
+		"ui.iteration.memory.delete",
+		"ui.iteration.requirements",
+	} {
+		if _, err := a.viewCallRaw(ctx, raw(map[string]any{
+			"instance": "x", "view": ViewPage, "method": method,
+			"params":  map[string]any{"iteration": "i1"},
+			"context": map[string]any{"operator": "owner", "actor": "operator", "view": ViewPage},
+		})); rpcCode(err) != sdk.ErrCodeMethodNotFound {
+			t.Fatalf("view method %s should be removed, got %v", method, err)
+		}
+	}
+
+	for _, action := range []string{
+		"manage.memory.list",
+		"manage.memory.put",
+		"manage.memory.delete",
+		"manage.requirements",
+		"tool.memory.list",
+		"tool.memory.put",
+		"tool.memory.delete",
+		"tool.requirements",
+	} {
+		if _, err := a.sessionCall(ctx, raw(map[string]any{
+			"action":  action,
+			"params":  map[string]any{"iteration": "i1"},
+			"context": map[string]any{"platform": "web", "conversation": executorTopic, "agent": "worker"},
+		})); rpcCode(err) != sdk.ErrCodeMethodNotFound {
+			t.Fatalf("session action %s should be removed, got %v", action, err)
+		}
+	}
+
+	// Legacy memory history entries remain readable through ui.iteration.history.list.
+	if err := st.Tx(ctx, func(tx *store.Tx) error {
+		for _, kind := range []string{"memory_put", "memory_archived", "memory_restored", "memory_deleted"} {
+			if _, err := tx.Record(ctx, store.HistoryEntry{
+				IID:      "i1",
+				EventKey: "legacy:" + kind,
+				Actor:    "human:owner",
+				Kind:     kind,
+				Detail:   json.RawMessage(`{"key":"old-note","version":1}`),
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	histOut, err := a.viewCallRaw(ctx, raw(map[string]any{
+		"instance": "x", "view": ViewPage, "method": "ui.iteration.history.list",
+		"params":  map[string]any{"iteration": "i1", "limit": 20},
 		"context": map[string]any{"operator": "owner", "actor": "operator", "view": ViewPage},
 	}))
 	if err != nil {
-		t.Fatalf("ui.iteration.memory.put: %v", err)
+		t.Fatalf("ui.iteration.history.list with legacy memory entries: %v", err)
 	}
-	put := putOut.(engine.MemoryPutResult)
-	if !put.Created || put.Note.Version != 1 || put.Note.Source.Note != "Recorded from page" {
-		t.Fatalf("unexpected put: %+v", put)
+	var hist struct {
+		Items []struct {
+			Kind string `json:"kind"`
+		} `json:"items"`
 	}
-
-	// 2. Agent updates via bound tool (using tagsJson) and reads via manage.requirements.
-	updOut, err := a.sessionCall(ctx, raw(map[string]any{
-		"action": "tool.memory.put",
-		"params": map[string]any{
-			"key": "env-rule", "title": "Env rule", "category": "experience",
-			"tagsJson": `["build","ci"]`, "content": "Always run --check and --native",
-			"sourceKind": "task", "sourceRef": "t1", "sourceNote": "Verified by executor",
-			"expectedVersion": 1,
-		},
-		"context": map[string]any{"platform": "web", "conversation": executorTopic, "agent": "worker"},
-	}))
+	b, err := json.Marshal(histOut)
 	if err != nil {
-		t.Fatalf("tool.memory.put: %v", err)
+		t.Fatal(err)
 	}
-	upd := updOut.(engine.MemoryPutResult)
-	if upd.Note.Version != 2 || len(upd.Note.Tags) != 2 {
-		t.Fatalf("unexpected tool.memory.put: %+v", upd)
+	if err := json.Unmarshal(b, &hist); err != nil {
+		t.Fatal(err)
 	}
-
-	reqOut, err := a.sessionCall(ctx, raw(map[string]any{
-		"action":  "manage.requirements",
-		"params":  map[string]any{"iteration": "i1", "tagsJson": `["ci"]`},
-		"context": map[string]any{"platform": "web", "conversation": "web#main#other", "agent": "helper"},
-	}))
-	if err != nil {
-		t.Fatalf("manage.requirements: %v", err)
+	found := map[string]bool{}
+	for _, item := range hist.Items {
+		found[item.Kind] = true
 	}
-	req := reqOut.(engine.RequirementsView)
-	if req.Iteration != "i1" || len(req.Tasks) != 1 || len(req.Outcomes) != 1 || req.Memory == nil || len(req.Memory.Notes) != 1 {
-		t.Fatalf("unexpected manage.requirements: %+v", req)
+	for _, kind := range []string{"memory_put", "memory_archived", "memory_restored", "memory_deleted"} {
+		if !found[kind] {
+			t.Fatalf("legacy history kind %s missing from %+v", kind, hist.Items)
+		}
 	}
 }
 
@@ -786,14 +812,18 @@ func TestGoalAndExploreConfigAndCompleteOp(t *testing.T) {
 		t.Fatalf("manage.complete without evidence should fail, got %v", err)
 	}
 
-	// Settings and requirements expose stop, goalCriteria, constraints.
-	reqOut, err := session(a, "web#main#other", "manage.requirements", map[string]any{"iteration": "i1"})
+	// Settings expose stop, goalCriteria, constraints.
+	setOut, err := a.viewCallRaw(ctx, raw(map[string]any{
+		"instance": "x", "view": ViewPage, "method": "ui.iteration.settings.get",
+		"params":  map[string]any{"iteration": "i1"},
+		"context": map[string]any{"operator": "owner", "actor": "operator", "view": ViewPage},
+	}))
 	if err != nil {
-		t.Fatalf("manage.requirements: %v", err)
+		t.Fatalf("ui.iteration.settings.get: %v", err)
 	}
-	req := reqOut.(engine.RequirementsView)
-	if req.Direction.Stop != engine.StopGoal || req.Direction.GoalCriteria != "At least one accepted deliverable" || req.Direction.Constraints != "Keep API backwards-compatible" {
-		t.Fatalf("unexpected requirements direction: %+v", req.Direction)
+	setCfg := setOut.(engine.SettingsView).Config
+	if setCfg["stop"] != engine.StopGoal || setCfg["goalCriteria"] != "At least one accepted deliverable" || setCfg["constraints"] != "Keep API backwards-compatible" {
+		t.Fatalf("unexpected settings config: %+v", setCfg)
 	}
 
 	// Complete succeeds with valid evidenceJson via tool.complete.
@@ -935,15 +965,11 @@ func TestLegacyStoredCollabValuesBehaveIdenticallyToAgentCalls(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mem, err := memory.Open(context.Background(), dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	eng := engine.New(engine.Options{Store: st, Memory: mem})
+	eng := engine.New(engine.Options{Store: st})
 	a := New(io.Discard)
-	a.st, a.mem, a.eng = st, mem, eng
+	a.st, a.eng = st, eng
 	close(a.ready)
-	t.Cleanup(func() { eng.Stop(); _ = st.Close(); _ = mem.Close() })
+	t.Cleanup(func() { eng.Stop(); _ = st.Close() })
 
 	ctx := context.Background()
 	rawDB, err := sql.Open("sqlite", filepath.Join(dir, "iteration-v2.db"))
@@ -1016,10 +1042,6 @@ func TestLegacyStoredCollabValuesBehaveIdenticallyToAgentCalls(t *testing.T) {
 	if err != nil {
 		t.Fatalf("agent manage.verify: %v", err)
 	}
-	agentMem, err := session(a, "web#main#agent", "manage.memory.put", map[string]any{"iteration": "i-agent", "key": "k1", "content": "note"})
-	if err != nil {
-		t.Fatalf("agent manage.memory.put: %v", err)
-	}
 	agentSettings, err := session(a, "web#main#agent", "manage.settings", map[string]any{"iteration": "i-agent", "collab": "off"})
 	if err != nil {
 		t.Fatalf("agent manage.settings with legacy collab param should ignore it: %v", err)
@@ -1055,13 +1077,6 @@ func TestLegacyStoredCollabValuesBehaveIdenticallyToAgentCalls(t *testing.T) {
 		}
 		if pVerified.(engine.VerifyResult).Rev != agentVerified.(engine.VerifyResult).Rev {
 			t.Fatalf("collab=%s manage.verify mismatch: %+v", level, pVerified)
-		}
-		pMem, err := session(a, "web#main#agent", "manage.memory.put", map[string]any{"iteration": iid, "key": "k1", "content": "note"})
-		if err != nil {
-			t.Fatalf("collab=%s manage.memory.put: %v", level, err)
-		}
-		if pMem.(engine.MemoryPutResult).Note.Content != agentMem.(engine.MemoryPutResult).Note.Content {
-			t.Fatalf("collab=%s manage.memory.put mismatch: %+v", level, pMem)
 		}
 		pSettings, err := session(a, "web#main#agent", "manage.settings", map[string]any{"iteration": iid, "collab": "manage"})
 		if err != nil {

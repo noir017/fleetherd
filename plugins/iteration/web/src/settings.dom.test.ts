@@ -230,9 +230,6 @@ function setup(opts: {
           defaults: {},
         };
       }
-      if (method === 'ui.iteration.memory.list') {
-        return { iteration: 'i1', space: 'iter:i1', notes: [], total: 0, hasMore: false };
-      }
       if (method === 'ui.iteration.settings') {
         if (opts.saveHandler) return opts.saveHandler(params, box);
         const cfg = box.current.config as Record<string, unknown>;
@@ -604,4 +601,9 @@ test('running limits group renders status, usage, unknown quota, and saves edits
   await flush();
   assert.equal(overlays.length, 0);
   assert.equal(rowEl(host, 'limitsQuotaReserve').querySelector('.fh-mgroup-val')?.textContent, 'Hold below 25%');
+  assert.equal(host.querySelector('.itp-settings-mem'), null);
+  assert.equal(
+    calls.some((c) => c.method.startsWith('ui.iteration.memory.') || c.method === 'ui.iteration.requirements'),
+    false,
+  );
 });

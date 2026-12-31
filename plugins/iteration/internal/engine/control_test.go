@@ -123,7 +123,7 @@ func TestTerminateRecordsWhatRunsAndNothingAfter(t *testing.T) {
 func TestAnAgentDoesWhatThePersonDoes(t *testing.T) {
 	it := store.Iteration{}
 	allOps := []Op{OpView, OpAddTasks, OpEditTask, OpMoveTask, OpCancelTask, OpVerify, OpInspect, OpAccept, OpReject, OpRetry,
-		OpApprove, OpVerification, OpPause, OpResume, OpComplete, OpTerminate, OpTakeover, OpHandback, OpCreate, OpSettings, OpMemoryWrite}
+		OpApprove, OpVerification, OpPause, OpResume, OpComplete, OpTerminate, OpTakeover, OpHandback, OpCreate, OpSettings}
 	for _, op := range allOps {
 		if err := authorize(Actor{Kind: ActorAgent, ID: "topic"}, it, op); err != nil {
 			t.Errorf("an agent may not %s: %v", op, err)
@@ -141,7 +141,7 @@ func TestUnauthenticatedCallersAreRefused(t *testing.T) {
 		{Kind: ActorKind("plugin"), ID: ""},
 		{Kind: "", ID: "someone"},
 	} {
-		for _, op := range []Op{OpView, OpAddTasks, OpVerify, OpAccept, OpSettings, OpMemoryWrite} {
+		for _, op := range []Op{OpView, OpAddTasks, OpVerify, OpAccept, OpSettings} {
 			if err := authorize(bad, it, op); err == nil {
 				t.Fatalf("unauthenticated actor %+v was allowed to %s", bad, op)
 			}

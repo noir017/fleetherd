@@ -11,7 +11,6 @@ import (
 	"time"
 
 	sdk "github.com/noir017/fleetherd/sdk/go"
-	"github.com/noir017/fleetherd/sdk/go/memory"
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 )
@@ -27,8 +26,6 @@ const (
 )
 
 const (
-	managerBriefMemoryBytes = 4 * 1024
-	managerBriefMemoryItems = 10
 	managerBriefOutcomesCap = 10
 	managerBriefSummaryCap  = 1000
 )
@@ -210,10 +207,10 @@ func listMark(tasks []store.Task) string {
 	return fmt.Sprintf("%d:%d", len(tasks), sum)
 }
 
-// factMark tracks task-list state, iteration config revision, and external memory writes for goal/explore modes.
-func factMark(it store.Iteration, tasks []store.Task, extMemSeq int64) string {
+// factMark tracks task-list state and iteration direction/criteria/constraints/method for goal/explore modes.
+func factMark(it store.Iteration, tasks []store.Task) string {
 	h := sha256.Sum256([]byte(it.Config.Direction + "\x00" + it.Config.GoalCriteria + "\x00" + it.Config.Constraints + "\x00" + it.Config.Method))
-	return fmt.Sprintf("l=%s;c=%s;m=%d", listMark(tasks), hex.EncodeToString(h[:6]), extMemSeq)
+	return fmt.Sprintf("l=%s;c=%s", listMark(tasks), hex.EncodeToString(h[:6]))
 }
 
 func markListPart(mark string) string {
@@ -358,19 +355,7 @@ func (e *Engine) stepManager(ctx context.Context, it store.Iteration) error {
 		if err != nil {
 			return err
 		}
-		var extMemSeq int64
-		if cur.Config.Stop == StopGoal || cur.Config.Stop == StopExplore {
-			mgrActors := make(map[string]bool, len(runs))
-			for _, r := range runs {
-				if r.TopicID != "" {
-					mgrActors["agent:"+r.TopicID] = true
-				}
-			}
-			if extMemSeq, err = tx.LatestExternalMemorySeq(ctx, it.ID, mgrActors); err != nil {
-				return err
-			}
-		}
-		reasons, mark, stuck, doneCount, nextDue := e.managerReasons(cur, cfg, tasks, runs, activeRuns, pendingLand, extMemSeq)
+		reasons, mark, stuck, doneCount, nextDue := e.managerReasons(cur, cfg, tasks, runs, activeRuns, pendingLand)
 		due = nextDue
 		if len(reasons) == 0 {
 			if cur.StateReason.Set() && isManagerWaitCode(cur.StateReason.Code) {
@@ -400,7 +385,7 @@ func (e *Engine) stepManager(ctx context.Context, it store.Iteration) error {
 						stateUpdated = true
 					}
 					if cur.Config.Stop == StopExplore {
-						fm := factMark(cur, tasks, extMemSeq)
+						fm := factMark(cur, tasks)
 						_, err = tx.Record(ctx, store.HistoryEntry{
 							IID:      it.ID,
 							EventKey: "explore-sleep:" + it.ID + ":" + fm,
@@ -459,7 +444,7 @@ func (e *Engine) stepManager(ctx context.Context, it store.Iteration) error {
 	return nil
 }
 
-func (e *Engine) managerReasons(it store.Iteration, m *store.Manager, tasks []store.Task, runs, activeRuns []store.Run, pendingLand int, extMemSeq int64) (reasons []string, mark string, stuck []string, doneCount int, due time.Time) {
+func (e *Engine) managerReasons(it store.Iteration, m *store.Manager, tasks []store.Task, runs, activeRuns []store.Run, pendingLand int) (reasons []string, mark string, stuck []string, doneCount int, due time.Time) {
 	doneCount = countDone(tasks)
 	var settled []store.Run
 	handledMark := map[string]bool{}
@@ -505,7 +490,7 @@ func (e *Engine) managerReasons(it store.Iteration, m *store.Manager, tasks []st
 		reasons = append(reasons, WakeStart)
 		if finished(tasks) && len(activeRuns) == 0 && pendingLand == 0 {
 			if it.Config.Stop == StopGoal || it.Config.Stop == StopExplore {
-				mark = factMark(it, tasks, extMemSeq)
+				mark = factMark(it, tasks)
 			} else if it.Config.Stop == StopList {
 				mark = listMark(tasks)
 			}
@@ -526,7 +511,7 @@ func (e *Engine) managerReasons(it store.Iteration, m *store.Manager, tasks []st
 				mark = lm
 			}
 		case StopGoal, StopExplore:
-			fm := factMark(it, tasks, extMemSeq)
+			fm := factMark(it, tasks)
 			if !handledMark[fm] {
 				if lastHandledMark == "" || markListPart(lastHandledMark) != listMark(tasks) {
 					reasons = append(reasons, WakeDone)
@@ -690,11 +675,23 @@ type StuckContext struct {
 }
 
 // ManagerContext bundles the on-demand context sent to a fresh temporary management session.
+type OutcomeRef struct {
+	Task       string `json:"task"`
+	Rev        int    `json:"rev"`
+	Phase      string `json:"phase"`
+	Accepted   bool   `json:"accepted,omitempty"`
+	Review     string `json:"review,omitempty"`
+	Delivery   string `json:"delivery,omitempty"`
+	GitHead    string `json:"gitHead,omitempty"`
+	GitBranch  string `json:"gitBranch,omitempty"`
+	ReplyChars int    `json:"replyChars,omitempty"`
+	CreatedAt  int64  `json:"createdAt"`
+}
+
 type ManagerContext struct {
 	Summary   IterationSummary
 	Decisions []Decision
 	Stuck     []StuckContext
-	Memory    []memory.Note
 	Outcomes  []OutcomeRef
 }
 
@@ -740,15 +737,6 @@ func (e *Engine) managerMessage(ctx context.Context, it store.Iteration, run sto
 	if len(mc.Outcomes) > managerBriefOutcomesCap {
 		mc.Outcomes = mc.Outcomes[len(mc.Outcomes)-managerBriefOutcomesCap:]
 	}
-	if e.mem != nil {
-		if sel, merr := e.mem.SelectForContext(ctx, memory.ContextOptions{
-			Space:    memorySpace(it.ID),
-			MaxBytes: managerBriefMemoryBytes,
-			MaxItems: managerBriefMemoryItems,
-		}); merr == nil && sel != nil {
-			mc.Memory = sel.Notes
-		}
-	}
 	return ManagerBrief(it, run, mc), nil
 }
 
@@ -778,7 +766,7 @@ func stuckContextOf(f *facts, t store.Task) StuckContext {
 }
 
 // ManagerBrief is what a fresh temporary management session is sent: the person's instructions, latest confirmed
-// requirements, coalesced wake reasons, stuck-task context, relevant memory, progress, and evidence entry points.
+// direction/criteria/constraints/method, coalesced wake reasons, stuck-task context, progress, and evidence entry points.
 func ManagerBrief(it store.Iteration, run store.Run, mc ManagerContext) string {
 	var b strings.Builder
 	if m := it.Config.Manager; m != nil && strings.TrimSpace(m.Instructions) != "" {
@@ -815,14 +803,14 @@ func ManagerBrief(it store.Iteration, run store.Run, mc ManagerContext) string {
 		case WakeDone:
 			switch stopMode {
 			case StopGoal:
-				b.WriteString("\n- Every task on the current list is finished. Inspect the actual outcomes (view / requirements). If the goal is not yet met or evidence is insufficient, add the next batch of tasks with add_tasks. Only call the complete tool (with basis and evidence task IDs) once every goal criterion is verified against completed, accepted outcomes; ending your reply alone will not complete the goal.")
+				b.WriteString("\n- Every task on the current list is finished. Inspect the actual outcomes with view. If the goal is not yet met or evidence is insufficient, add the next batch of tasks with add_tasks. Only call the complete tool (with basis and evidence task IDs) once every goal criterion is verified against completed, accepted outcomes; ending your reply alone will not complete the goal.")
 			case StopExplore:
 				b.WriteString("\n- Every task on the current list is finished. Review the outcomes against the direction and constraints. Add follow-up tasks if worthwhile; otherwise end your reply without adding tasks to sleep until new facts arrive.")
 			default:
 				b.WriteString("\n- Every task on its list is done. If no task is added before this turn ends, the iteration is finished.")
 			}
 		case WakeFacts:
-			b.WriteString("\n- New facts arrived (updated direction/constraints/settings or new external memory notes) while waiting/sleeping. Re-evaluate and add tasks (or call complete in goal mode if verified), or end your reply without adding tasks to remain idle.")
+			b.WriteString("\n- New facts arrived (updated direction, criteria, constraints, or method) while waiting/sleeping. Re-evaluate and add tasks (or call complete in goal mode if verified), or end your reply without adding tasks to remain idle.")
 		case WakeStuck:
 			b.WriteString("\n- One or more tasks reached the rework limit and still need judgement.")
 		case WakeRetroTasks:
@@ -835,9 +823,9 @@ func ManagerBrief(it store.Iteration, run store.Run, mc ManagerContext) string {
 	fmt.Fprintf(&b, "\n- Tasks: %d in all, %d being worked on, %d queued, %d waiting, %d done.", c.Total, c.Working, c.Queued, c.Waiting, c.Done)
 	fmt.Fprintf(&b, "\n- This is a fresh temporary management session; when updating settings pass expectedRevision=%d so newer user changes are not overwritten.", it.Revision)
 	if stopMode == StopGoal {
-		b.WriteString("\n- Your reply is saved as a record only and will not automatically change user direction, add tasks, or complete the goal; use the management tools (view, requirements, memory_list, memory_put, add_tasks, edit_task, complete, retry, etc.) for any action or memory you decide to take.")
+		b.WriteString("\n- Your reply is saved as a record only and will not automatically change user direction, add tasks, or complete the goal; use the management tools (view, add_tasks, edit_task, complete, retry, etc.) for any action you decide to take.")
 	} else {
-		b.WriteString("\n- Your reply is saved as a record only and will not automatically change user direction or add tasks; use the management tools (view, requirements, memory_list, memory_put, add_tasks, edit_task, retry, etc.) for any action or memory you decide to take.")
+		b.WriteString("\n- Your reply is saved as a record only and will not automatically change user direction or add tasks; use the management tools (view, add_tasks, edit_task, retry, etc.) for any action you decide to take.")
 	}
 	if len(mc.Stuck) > 0 {
 		b.WriteString("\n- Tasks at rework limit (context and evidence):")
@@ -858,24 +846,8 @@ func ManagerBrief(it store.Iteration, run store.Run, mc ManagerContext) string {
 			}
 		}
 	}
-	if len(mc.Memory) > 0 {
-		fmt.Fprintf(&b, "\n- Iteration memory (%d note(s); read full notes via memory_list or requirements):", len(mc.Memory))
-		for _, n := range mc.Memory {
-			line := fmt.Sprintf("[%s]", n.Key)
-			if n.Title != "" {
-				line += " " + n.Title
-			}
-			if n.Source.Kind != "" || n.Source.Ref != "" {
-				line += fmt.Sprintf(" (source: %s:%s)", n.Source.Kind, n.Source.Ref)
-			}
-			if text := strings.TrimSpace(n.Content); text != "" {
-				line += ": " + clip(text, 240)
-			}
-			b.WriteString("\n  - " + line)
-		}
-	}
 	if len(mc.Outcomes) > 0 {
-		fmt.Fprintf(&b, "\n- Recent outcomes (inspect details/diff via view or requirements):")
+		fmt.Fprintf(&b, "\n- Recent outcomes (inspect details/diff via view):")
 		for _, o := range mc.Outcomes {
 			fmt.Fprintf(&b, "\n  - task %s v%d (%s", o.Task, o.Rev, o.Phase)
 			if o.Review != "" {

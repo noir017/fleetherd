@@ -1015,6 +1015,23 @@ describe('bundled plugin manifests', () => {
       expect(parsed.manifest.services).toBeUndefined();
       expect(parsed.manifest.capabilities?.optional ?? []).not.toContain('services.provide');
       expect(parsed.manifest.capabilities?.required ?? []).not.toContain('services.provide');
+      const actionIds = (parsed.manifest.contributes?.sessionActions ?? []).map((a) => a.id);
+      for (const removed of [
+        'manage.memory.list',
+        'manage.memory.put',
+        'manage.memory.delete',
+        'manage.requirements',
+        'tool.memory.list',
+        'tool.memory.put',
+        'tool.memory.delete',
+        'tool.requirements',
+      ]) {
+        expect(actionIds).not.toContain(removed);
+      }
+      const toolNames = (parsed.manifest.contributes?.tools ?? []).map((t) => t.name);
+      for (const removed of ['memory_list', 'memory_put', 'memory_delete', 'requirements']) {
+        expect(toolNames).not.toContain(removed);
+      }
     }
   });
 });

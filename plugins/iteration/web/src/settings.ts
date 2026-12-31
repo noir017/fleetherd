@@ -14,7 +14,6 @@ import {
 import { extend, word, type Said } from './i18n.js';
 import type { TabEnv, TabPart } from './iteration.js';
 import { bindApi, fetchCreateMetaOptional, fetchSettings, memo } from './memo.js';
-import { mountMemory } from './memory.js';
 import { clock, short } from './model.js';
 import { OPTIONS, type OptionKey } from './options.js';
 import { openSettingSheet, type SettingItem, type SettingSheet, type SettingSheetHost, type SheetSaveResult } from './setting-sheet.js';
@@ -370,10 +369,8 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
   const { ui, t, api } = env.ctx;
   const root = div('itp-settings');
   const main = div('itp-settings-list');
-  const memHost = div('itp-settings-mem');
-  root.append(main, memHost);
+  root.append(main);
   host.replaceChildren(root);
-  const mem = mountMemory(env, memHost);
   bindApi(api);
   const cachedSettings = memo.settings.get(env.iteration);
   const cachedMeta = memo.createMeta as { agents?: readonly AgentOption[] } | undefined;
@@ -1452,13 +1449,11 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
         activeSheet = null;
       }
       draw();
-      mem.update(b.iteration, b.seq);
       if (b.seq !== loadedSeq) void load();
     },
     shown() {
       const curSeq = env.board()?.seq ?? loadedSeq;
       if (!activeSheet && (!settings || memo.settings.get(env.iteration)?.seq !== curSeq)) void load();
-      mem.shown();
     },
   };
 }
