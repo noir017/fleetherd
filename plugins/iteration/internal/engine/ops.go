@@ -67,11 +67,9 @@ const (
 
 var collabRank = map[string]int{CollabOff: 0, CollabObserve: 1, CollabAssist: 2, CollabManage: 3}
 
-// opRank is the collaboration level a plugin needs for an operation; personal is what no plugin does: taking a
-// version in, sending it back, approving a plan change, and whether a task is reviewed.
-var opRank = map[Op]int{OpView: 1, OpAddTasks: 2, OpVerify: 2, OpInspect: 2, OpRetry: 3, OpPause: 3, OpResume: 3, OpTerminate: 3}
-
-var personal = map[Op]bool{OpAccept: true, OpReject: true, OpApprove: true, OpVerification: true}
+// opRank is the collaboration level a plugin needs for an operation below manage; at manage a plugin may do
+// anything a person or agent can.
+var opRank = map[Op]int{OpView: 1, OpAddTasks: 2, OpVerify: 2, OpInspect: 2}
 
 // Refusal is an answer for the caller: Msg in words an agent can act on, Said as a code for the page.
 type Refusal struct {
@@ -126,7 +124,7 @@ func Said(err error) *store.Msg {
 }
 
 // authorize is the one place that says who may do what: a person or an agent anything, a plugin what the
-// iteration's collaboration level allows short of the personal decisions.
+// iteration's collaboration level allows (at manage, all operations).
 func authorize(a Actor, it store.Iteration, op Op) error {
 	switch a.Kind {
 	case ActorHuman, ActorAgent:
@@ -135,12 +133,12 @@ func authorize(a Actor, it store.Iteration, op Op) error {
 		if op == OpDeliverTasks {
 			return nil
 		}
-		if personal[op] {
-			return refuse(RefusedDenied, say("denied"), "access denied or resource unavailable")
-		}
 		level := it.Config.Collab
 		if level == "" {
 			level = CollabAssist
+		}
+		if level == CollabManage {
+			return nil
 		}
 		if need, ok := opRank[op]; ok && collabRank[level] >= need {
 			return nil

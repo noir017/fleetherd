@@ -97,7 +97,7 @@ Each section identifies the design for § references. Include focused tests and 
 | R18 | Not done | R12, R14 | §4 Upload selected files in chunks | Verify integrity, cancellation, size cap, cleanup and path refusal | `plugins/browser/` |
 | R19 | Not done | R12, R14 | §4 Deliver downloads as scoped attachments | Reject unsafe names and expired access, clean up and verify downloads | `plugins/browser/` |
 | R20 | Not done | R07, R08, R14 | §1 Bind topic controls and multiple browser choices | Register without opening, remove on revoke and preserve topic on switch | `plugins/browser/web/`, `plugins/browser/` |
-| R21 | Done | R06 | §1 Provide session-scoped tool registration primitives | Allow opted-in sessions, reject spoofing and external MCP, revoke on exit | `src/ipc/`, `src/daemon/plugins/` |
+| R21 | Done | R06 | §1 Provide session-scoped tool registration primitives | Historical milestone. For the rewrite compare tool discovery and calls locally, remotely and over external MCP, checking provenance and cleanup on exit | `src/ipc/`, `src/daemon/plugins/` |
 | R22 | Not done | R20, R21 | §1 Add scoped assistance tool and message card | Open correct view, reject stale or foreign references and keep agent running | `src/ipc/`, `src/daemon/plugins/` |
 | R23 | Not done | R14, R11 | §1 List sources, bindings and active pages with manual connection management | Open without a topic, distinguish admin and view grants, label sharing | `plugins/browser/web/`, `plugins/browser/` |
 | R24 | Not done | R07, R08, R11 | §2 Supply runnable adapters and integration steps for both sources | Register, switch and detach with isolated wrapper and ACP peers, document tool-side wiring | `plugins/browser/` |
@@ -122,7 +122,7 @@ Each section identifies the design for § references. Include focused tests and 
 | B11 | Not done | B01 | §5 Add plugin-local SQLite using modernc.org/sqlite with transactional migrations | Build both targets without CGO, test initialization, repeat migration, interruption and reopen without touching gateway history | `plugins/super-agent/` |
 | B12 | Not done | B11 | §5 Persist source references, follow-up state, cursors and receipts | Replay events and interrupt commits, check cursor order and no resends on unknown receipts | `plugins/super-agent/` |
 | B13 | Not done | B11 | §5 Manage core notes and itemized Markdown read, write, search and archival | Test stale writes, interrupted saves, path escape, archive recovery and protected instructions | `plugins/super-agent/` |
-| B14 | Done | B02, R21 | §3 Extend scoped tools to managed topics with revocation on rebind | Check collisions, foreign sessions, plugin exit and external MCP isolation without global tool injection | `src/daemon/plugins/`, `src/ipc/`, `src/daemon/agent-acp.ts` |
+| B14 | Done | B02, R21 | §3 Extend scoped tools to managed topics with revocation on rebind | Check collisions, foreign sessions, plugin exit and equivalent external MCP access without global tool injection | `src/daemon/plugins/`, `src/ipc/`, `src/daemon/agent-acp.ts` |
 | B15 | Not done | B05, B13, B14 | §5 Expose memory tools to managed main and worker sessions | Use local and simulated remote agents, verify shared notes, expired bindings and denied ordinary sessions | `plugins/super-agent/`, `src/daemon/plugins/` |
 | B16 | Done (gateway part) | B05, B12, B04 | §4 Start a manual temporary worker as a child topic and return its result | Verify agent choice, ordinary consent, streaming, result link and reclamation, with no launch on cancellation | `src/daemon/plugins/`, `src/daemon/delegation.ts`, `plugins/super-agent/` |
 | B17 | Done | B16 | §4 Define pause, resume, explicit takeover, handback and termination per session | Check interjection, persisted control, manual input, blocked automation and late events after termination | `src/core/`, `src/daemon/plugins/` |
@@ -166,7 +166,7 @@ Each section identifies the design for § references. Include focused tests and 
 
 ## P4 Iteration plugin (46)
 
-[Design](iteration-plugin-plan.md) · Phase acceptance I46
+> **Historical record.** The statuses and acceptance scenarios below cover the archived plugin. Use the [design goals for iteration controls](iteration-plugin-plan.md) for the rewrite. Retire the separate approval requirements in I07, I14, I16, I36, I40, I42 and I45. I46 covered the archived version.
 
 | ID | Status | Requires | Deliverable and design section | Acceptance scenario | Likely paths |
 | --- | --- | --- | --- | --- | --- |
@@ -210,7 +210,7 @@ Each section identifies the design for § references. Include focused tests and 
 | I38 | Done | I37, I06 | §7 Store editable per-iteration memory and provenance | Reject stale edits and keep grants and direction independent | `plugins/iteration/` |
 | I39 | Done | I38, I33, I30 | §7 Coalesce review triggers and report plan suggestions | Combine 10 tasks, 6 hours, anomaly and manual triggers, disable automatic calls | `plugins/iteration/` |
 | I40 | Done | I14, I34, I35 | §7 Publish progress, events and three collaboration grants | Check reads, writes, drafts, resume and revocation, enforce operator restrictions | `plugins/iteration/` |
-| I41 | Not done | I40, I39 | §7 Connect Super Agent to the real iteration provider | Compare two grants and evidence links, keep operating without provider | `plugins/super-agent/`, `plugins/iteration/` |
+| I41 | Not done | I40, I39 | §7 Connect Super Agent to the real iteration provider | In Observe, Super Agent leaves the queue unchanged while an ordinary agent can add a task. Switching levels affects only Super Agent. Iteration runs independently when it is off | `plugins/super-agent/`, `plugins/iteration/` |
 | I42 | Done | I33, I07, I09 | §2 Build preset, role and start grant previews | Edit four presets, validate optional manager and refuse unapproved starts | `plugins/iteration/web/` |
 | I43 | Done | I42, I05, I34 | §3 Render board, graph, review diffs and pause actions | Inspect blocking chain on mobile, reject cycles and stale decisions, reload | `plugins/iteration/web/` |
 | I44 | Done | I27, I26 | §4 Expose artifact preview, download, evidence and acceptance | Reject stale downloads, distinguish exempt and missing work, hold pending results | `plugins/iteration/web/` |

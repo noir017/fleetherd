@@ -1,5 +1,5 @@
 import { REVERSE_COMMANDS, type ReverseCommandSpec, type ReverseOption } from './commands.js';
-import { publishedFileToken, type IpcAction } from './protocol.js';
+import { PLUGIN_CALL_MAX_PARAMS_BYTES, publishedFileToken, type IpcAction } from './protocol.js';
 import type { McpTool, McpToolAnnotations } from './mcp-rpc.js';
 import { findNativeTool, isSwitch, optionKey, SKILLS_TOOL_ACTIONS, toolAction, toolInputSchema, type NativeTool } from './tools.js';
 
@@ -32,7 +32,7 @@ import { findNativeTool, isSwitch, optionKey, SKILLS_TOOL_ACTIONS, toolAction, t
 /** The sub-agent commands the `tasks` tool fronts. */
 export type TaskCommand = Extract<
   IpcAction,
-  { kind: 'task-agents' | 'task-list' | 'task-new' | 'task-send' | 'task-read' | 'task-status' | 'task-stop' }
+  { kind: 'task-agents' | 'task-list' | 'task-new' | 'task-send' | 'task-read' | 'task-status' | 'task-stop' | 'task-verdict' }
 >;
 
 /** The read-only conversation-library commands the `sessions` tool fronts. */
@@ -44,6 +44,9 @@ export type SessionsCommand = Extract<
 /** Reverse commands offered to `trusted: true` external callers through `schedule`, `send_file`, `messages`, `gateway`. */
 /** `iterate` reverse commands offered to `trusted: true` external callers on hosted topics. */
 export type IterateExternalCommand = Extract<IpcAction, { kind: `iterate-${string}` }>;
+/** `plugin-tools` / `plugin-actions` / `plugin-call` commands offered to `trusted: true` external callers on hosted topics. */
+export type PluginExternalCommand = Extract<IpcAction, { kind: 'plugin-tools' | 'plugin-actions' | 'plugin-call' }>;
+
 
 /** Reverse commands offered to `trusted: true` external callers through `schedule`, `send_file`, `messages`, `gateway`. */
 export type ReverseExternalCommand = Extract<
@@ -84,10 +87,12 @@ export type ExternalAction =
   | { kind: 'reverse'; topic?: string; action: ReverseExternalCommand }
   /** An `iterate` command run on behalf of a trusted external caller from a hosted `topic`. */
   | { kind: 'iterate'; topic: string; action: IterateExternalCommand }
+  /** A plugin command (`plugin-tools`, `plugin-actions` or `plugin-call`) run on behalf of a trusted external caller from a hosted `topic`. */
+  | { kind: 'plugin'; topic: string; action: PluginExternalCommand }
   /** A file the web UI shows (`file` is its token), read from `topic` — one the caller may act from. */
   | { kind: 'file'; topic: string; file: string };
 
-export type ExternalToolName = 'skills' | 'tasks' | 'sessions' | 'fetch_file' | 'schedule' | 'send_file' | 'messages' | 'gateway' | 'iterate';
+export type ExternalToolName = 'skills' | 'tasks' | 'sessions' | 'fetch_file' | 'schedule' | 'send_file' | 'messages' | 'gateway' | 'iterate' | 'plugins';
 export const EXTERNAL_TOOL_NAMES: readonly ExternalToolName[] = [
   'skills',
   'tasks',
@@ -98,37 +103,14 @@ export const EXTERNAL_TOOL_NAMES: readonly ExternalToolName[] = [
   'messages',
   'gateway',
   'iterate',
+  'plugins',
 ];
 
 /** The tools only a `trusted: true` caller may list (config/schema.ts checkMcp) or call. */
-const TRUSTED_ONLY_TOOLS: ReadonlySet<ExternalToolName> = new Set(['schedule', 'send_file', 'messages', 'gateway', 'iterate']);
+const TRUSTED_ONLY_TOOLS: ReadonlySet<ExternalToolName> = new Set(['schedule', 'send_file', 'messages', 'gateway', 'iterate', 'plugins']);
 
 export function isTrustedOnlyExternalTool(name: ExternalToolName): boolean {
   return TRUSTED_ONLY_TOOLS.has(name);
-}
-
-/**
- * Hand-in actions excluded from the external `iterate` tool (security invariant 11):
- * agents behind one caller share its token, so one could name another's topic to hand in or pass a verdict.
- */
-export const ITERATE_BLOCKED_ACTIONS: ReadonlySet<string> = new Set([
-  'next',
-  'none',
-  'ask',
-  'done',
-  'unneeded',
-  'verdict',
-]);
-
-export function blockedIterateAction(raw: string): string | undefined {
-  const head = raw.trim().toLowerCase().split(/\s+/)[0] ?? '';
-  return ITERATE_BLOCKED_ACTIONS.has(head) ? head : undefined;
-}
-
-export function blockedIterateError(verb: string): Error {
-  return new Error(
-    `iterate: "${verb}" is not available through the MCP tool; end your reply with a fenced code block starting with \`iterate ${verb}\` instead`
-  );
 }
 
 export interface ExternalToolOptions {
@@ -166,6 +148,7 @@ const TRUSTED_TASKS_ACTIONS = {
     params: ['topic', 'reply', 'turn', 'turns', 'role', 'since', 'grep', 'full', 'tail', 'limit'],
   },
   stop: { command: 'task-stop', params: ['topic'] },
+  verdict: { command: 'task-verdict', params: ['topic', 'verdict'] },
 } as const satisfies Record<string, TasksAction>;
 
 type TasksActionName = keyof typeof TRUSTED_TASKS_ACTIONS;
@@ -181,11 +164,11 @@ const TASKS_PARAMS: Record<string, ParamSpec> = {
     description:
       'open: a topic of your own in the web UI to propose sub-tasks in (returns its topic id). agents: who can take a sub-task; with agent, that one in full. ' +
       'new: propose/start one sub-task under your topic. send (trusted): follow up on an existing sub-task. list: with topic, its sub-tasks; without, your topics and the one you are in. ' +
-      'status / read / stop: one sub-task, by the topic id list printed.',
+      'status / read / stop: one sub-task, by the topic id list printed. verdict (trusted): record a review-loop verdict (pass, nits, or changes) from the hosted reviewer topic you are in.',
   },
   topic: {
     description:
-      'new, list: the topic you are in (list without a topic shows it), or the id open returned. send, status, read, stop: a sub-task\'s topic id, as list prints it (web:main/3a9f0c12).',
+      'new, list, verdict: the topic you are in (list without a topic shows it), or (for new/list) the id open returned. send, status, read, stop: a sub-task\'s topic id, as list prints it (web:main/3a9f0c12).',
   },
   text: { description: 'new: the whole task (the agent sees nothing else). send: the follow-up message to send to that sub-task.' },
   agent: {
@@ -213,6 +196,10 @@ const TASKS_PARAMS: Record<string, ParamSpec> = {
   grep: { description: 'read (trusted): only rows containing this text.' },
   full: { description: 'read: raise the per-message cut from 1500 to 20000 characters.', type: 'boolean' },
   tail: { description: 'read: the last n lines of each returned message (use limit to pick how many newest messages).' },
+  verdict: {
+    description: 'verdict (trusted): review outcome for the review loop running in this hosted topic.',
+    enum: ['pass', 'nits', 'changes'],
+  },
 };
 
 const TASKS_DESCRIPTION =
@@ -225,7 +212,7 @@ const TASKS_DESCRIPTION =
 const TRUSTED_TASKS_DESCRIPTION =
   'Hand work to the agents behind this gateway, each in a topic of its own in its web UI, and follow or steer it. ' +
   'Pass the topic you are in to new/list (list without a topic shows it when you do not know it), or open one when you are in none; use send to continue, interrupt, or forward a review to an existing sub-task; ' +
-  'use reviewBy/review on new for automatic review loops. Check progress with list/status and read results with read (reply: true).';
+  'use reviewBy/review on new for automatic review loops, and verdict from a hosted reviewer topic to hand in pass/nits/changes. Check progress with list/status and read results with read (reply: true).';
 
 const MESSAGES_ACTIONS = {
   channels: { command: 'channels', params: ['platform', 'query', 'limit'] },
@@ -299,6 +286,45 @@ const FETCH_FILE_SCHEMA = {
     file: { type: 'string', description: 'the file: an f/<id> link as shown, the page URL ending in it, or the 32-character id.' },
   },
   required: ['topic', 'file'],
+  additionalProperties: false,
+};
+
+const PLUGINS_DESCRIPTION =
+  'List and invoke gateway plugin tools available in the hosted topic you are answering in. ' +
+  'Pass topic (the topic you are answering in; tasks list without a topic lists it under answering). ' +
+  'Use op "tools" to see the plugin tools available in this topic (same list a local agent gets), ' +
+  'op "actions" for every plugin action you may call here with the JSON it takes (plugin narrows it to one plugin), ' +
+  'and op "call" with plugin, action, and optional params (JSON object) to invoke one. ' +
+  'Asked to change something a plugin runs, call it yourself rather than asking an agent that works for it.';
+
+const PLUGINS_SCHEMA = {
+  type: 'object',
+  properties: {
+    op: {
+      type: 'string',
+      enum: ['tools', 'actions', 'call'],
+      description: 'tools: list plugin tools available in this topic. actions: list the plugin actions you may call, with their params. call: invoke a plugin action.',
+    },
+    topic: {
+      type: 'string',
+      description:
+        'The hosted topic you are answering in (e.g. web:main/3a9f0c12); required. When you do not know it, tasks list without a topic lists it under answering.',
+    },
+    plugin: {
+      type: 'string',
+      description: 'call: plugin id (e.g. plugin from op "actions"). actions: optional, to list one plugin\'s.',
+    },
+    action: {
+      type: 'string',
+      description: 'call: declared plugin action id (e.g. id from op "actions", or action from op "tools").',
+    },
+    params: {
+      type: 'object',
+      additionalProperties: true,
+      description: 'call: optional JSON object of arguments for the plugin action.',
+    },
+  },
+  required: ['op', 'topic'],
   additionalProperties: false,
 };
 
@@ -477,22 +503,34 @@ const TASKS_ANNOTATIONS: McpToolAnnotations = {
   openWorldHint: false,
 };
 
+function skillsToolDefinition(trusted: boolean): McpTool {
+  if (trusted) {
+    return {
+      name: 'skills',
+      description: TRUSTED_SKILLS_TOOL.description,
+      inputSchema: toolInputSchema(TRUSTED_SKILLS_TOOL),
+      annotations: TASKS_ANNOTATIONS,
+    };
+  }
+  return { name: 'skills', description: SKILLS_DESCRIPTION_FOR_CALLERS, inputSchema: toolInputSchema(skillsTool()), annotations: READ_ONLY_ANNOTATIONS };
+}
+
+function skillsExternalAction(args: unknown, trusted: boolean): ExternalAction {
+  const action = toolAction(trusted ? TRUSTED_SKILLS_TOOL : skillsTool(), args);
+  // The tool's enum already holds `action` to search and show; this is the second lock, so a
+  // change to the native tool cannot quietly hand a caller from outside the writes.
+  if (action.kind !== 'skills' || (!trusted && action.action !== 'search' && action.action !== 'show')) {
+    throw new Error('skills: only search and show are offered here');
+  }
+  return { kind: 'skills', action };
+}
+
 /** One tool as `tools/list` carries it; the `skills` description is extended by the caller. */
 export function externalToolDefinition(name: ExternalToolName, opts?: ExternalToolOptions): McpTool {
   const trusted = opts?.trusted === true;
   switch (name) {
-    case 'skills': {
-      if (trusted) {
-        return {
-          name,
-          description: TRUSTED_SKILLS_TOOL.description,
-          inputSchema: toolInputSchema(TRUSTED_SKILLS_TOOL),
-          annotations: TASKS_ANNOTATIONS,
-        };
-      }
-      const tool = skillsTool();
-      return { name, description: SKILLS_DESCRIPTION_FOR_CALLERS, inputSchema: toolInputSchema(tool), annotations: READ_ONLY_ANNOTATIONS };
-    }
+    case 'skills':
+      return skillsToolDefinition(trusted);
     case 'sessions':
       return {
         name,
@@ -552,6 +590,13 @@ export function externalToolDefinition(name: ExternalToolName, opts?: ExternalTo
       };
     case 'iterate':
       return iterateToolDefinition();
+    case 'plugins':
+      return {
+        name,
+        description: PLUGINS_DESCRIPTION,
+        inputSchema: PLUGINS_SCHEMA,
+        annotations: TASKS_ANNOTATIONS,
+      };
     default: {
       const _exhaustive: never = name;
       throw new Error(`unknown external tool ${String(_exhaustive)}`);
@@ -568,15 +613,8 @@ export function externalAction(name: ExternalToolName, args: unknown, opts?: Ext
   const trusted = opts?.trusted === true;
   if (!trusted && TRUSTED_ONLY_TOOLS.has(name)) throw new Error(`${name}: requires a trusted caller`);
   switch (name) {
-    case 'skills': {
-      const action = toolAction(trusted ? TRUSTED_SKILLS_TOOL : skillsTool(), args);
-      // The tool's enum already holds `action` to search and show; this is the second lock, so a
-      // change to the native tool cannot quietly hand a caller from outside the writes.
-      if (action.kind !== 'skills' || (!trusted && action.action !== 'search' && action.action !== 'show')) {
-        throw new Error('skills: only search and show are offered here');
-      }
-      return { kind: 'skills', action };
-    }
+    case 'skills':
+      return skillsExternalAction(args, trusted);
     case 'sessions':
       return sessionsAction(args, trusted);
     case 'tasks':
@@ -593,6 +631,8 @@ export function externalAction(name: ExternalToolName, args: unknown, opts?: Ext
       return gatewayAction(args);
     case 'iterate':
       return iterateActionFor(args);
+    case 'plugins':
+      return pluginsAction(args);
     default: {
       const _exhaustive: never = name;
       throw new Error(`unknown external tool ${String(_exhaustive)}`);
@@ -689,11 +729,26 @@ function tasksAction(args: unknown, trusted: boolean): ExternalAction {
     case 'read':
     case 'stop':
       return { kind: 'task', action: build(spec, given) };
+    case 'verdict':
+      return taskVerdictAction(given, trusted);
     default: {
       const _exhaustive: never = which;
       throw new Error(`tasks: unknown action ${String(_exhaustive)}`);
     }
   }
+}
+
+function taskVerdictAction(given: Record<string, unknown>, trusted: boolean): ExternalAction {
+  if (!trusted) throw new Error('tasks: verdict requires a trusted caller');
+  const topic = given.topic === undefined ? undefined : String(given.topic);
+  if (topic === undefined) {
+    throw new Error('tasks: verdict needs topic — the hosted topic you are reviewing in (list without a topic shows it)');
+  }
+  const verdict = given.verdict === undefined ? undefined : String(given.verdict);
+  if (verdict !== 'pass' && verdict !== 'nits' && verdict !== 'changes') {
+    throw new Error(`tasks: verdict must be pass, nits, or changes, got ${givenValue(given.verdict)}`);
+  }
+  return { kind: 'task', in: topic, action: { kind: 'task-verdict', verdict } };
 }
 
 /** `fetch_file`'s arguments: a topic as the caller names it, and the file's token in whatever it was given. */
@@ -710,6 +765,66 @@ function fileAction(args: unknown): ExternalAction {
   const token = publishedFileToken(file);
   if (!token) throw new Error(`fetch_file: file takes a web UI file link (…/f/<32 hex characters>) or its id, got ${givenValue(file)}`);
   return { kind: 'file', topic: topic.trim(), file: token };
+}
+
+function parsePluginParams(raw: unknown): Record<string, unknown> | undefined {
+  if (raw === undefined || raw === null || raw === '') return undefined;
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error('plugins: params must be a JSON object');
+  }
+  const bytes = Buffer.byteLength(JSON.stringify(raw), 'utf8');
+  if (bytes > PLUGIN_CALL_MAX_PARAMS_BYTES) {
+    throw new Error(`plugins: params exceed the ${PLUGIN_CALL_MAX_PARAMS_BYTES} byte limit`);
+  }
+  return raw as Record<string, unknown>;
+}
+
+/** The keys of `raw` among `keys` that were given a value. */
+function givenKeys(raw: Record<string, unknown>, keys: readonly string[]): string[] {
+  return keys.filter((k) => raw[k] !== undefined && raw[k] !== null && raw[k] !== '');
+}
+
+function refuseExtra(op: string, raw: Record<string, unknown>, keys: readonly string[], takes: string): void {
+  const extra = givenKeys(raw, keys);
+  if (extra.length) throw new Error(`plugins: ${extra.join(', ')} ${extra.length === 1 ? 'does' : 'do'} not apply to ${op}; it takes ${takes}`);
+}
+
+function pluginsAction(args: unknown): Extract<ExternalAction, { kind: 'plugin' }> {
+  const raw = args ?? {};
+  if (typeof raw !== 'object' || Array.isArray(raw)) throw new Error('plugins: arguments must be an object');
+  const fields = raw as Record<string, unknown>;
+  const { op, topic, plugin, action, params, ...rest } = fields;
+  const stray = givenKeys(rest, Object.keys(rest));
+  if (stray.length) throw new Error(`plugins: unknown parameter(s) ${stray.join(', ')}`);
+  if (op !== 'tools' && op !== 'actions' && op !== 'call') {
+    throw new Error(`plugins: op must be "tools", "actions" or "call", got ${givenValue(op)}`);
+  }
+  if (typeof topic !== 'string' || !topic.trim()) {
+    throw new Error('plugins: topic is required — pass the hosted topic you are answering in (tasks list without a topic lists it under answering)');
+  }
+  const at = topic.trim();
+  if (op === 'tools') {
+    refuseExtra('tools', fields, ['plugin', 'action', 'params'], 'op and topic');
+    return { kind: 'plugin', topic: at, action: { kind: 'plugin-tools' } };
+  }
+  if (op === 'actions') {
+    refuseExtra('actions', fields, ['action', 'params'], 'op, topic and plugin');
+    const one = typeof plugin === 'string' && plugin.trim() ? plugin.trim() : undefined;
+    return { kind: 'plugin', topic: at, action: one ? { kind: 'plugin-actions', plugin: one } : { kind: 'plugin-actions' } };
+  }
+  return { kind: 'plugin', topic: at, action: pluginCall(plugin, action, params) };
+}
+
+function pluginCall(plugin: unknown, action: unknown, params: unknown): Extract<IpcAction, { kind: 'plugin-call' }> {
+  if (typeof plugin !== 'string' || !plugin.trim()) throw new Error('plugins: call needs plugin');
+  if (typeof action !== 'string' || !action.trim()) throw new Error('plugins: call needs action');
+  const parsedParams = parsePluginParams(params);
+  return {
+    kind: 'plugin-call',
+    plugin: plugin.trim(),
+    action: action.trim(),
+    ...(parsedParams !== undefined ? { params: parsedParams } : {}),
+  };
 }
 
 function nativeReverseAction(name: 'schedule' | 'send_file', args: unknown): ExternalAction {
@@ -837,7 +952,6 @@ function iterateDescription(raw: string): string {
   const actions =
     colon >= 0
       ? splitTopLevelPipes(raw.slice(colon + 2))
-          .filter((part) => !blockedIterateAction(part))
           .map((part) => stripActionFlags(part, flagActions))
       : [];
   const summary = actions.length ? `${head}: ${actions.join(' | ')}` : head;
@@ -848,8 +962,7 @@ function iterateDescription(raw: string): string {
     `${summary}. ` +
     'Pass topic (the hosted topic you are in; tasks list without a topic shows it) and positional arguments after action in args as a string array. ' +
     flagSummary +
-    'To clear a setting on set (such as only, workRules, checkRules, setup, checks, after), list its name in clear; empty strings on other parameters are ignored. ' +
-    'Hand-in actions are not offered here; end your reply with a fenced code block instead.'
+    'To clear a setting on set (such as only, workRules, checkRules, setup, checks, after), list its name in clear; empty strings on other parameters are ignored.'
   );
 }
 
@@ -973,8 +1086,6 @@ export function iterateActionFor(args: unknown, spec: ReverseCommandSpec = itera
   const topic = given.topic.trim();
 
   if (typeof given.action !== 'string' || !given.action.trim()) throw new Error('iterate: action is required');
-  const blocked = blockedIterateAction(given.action);
-  if (blocked) throw blockedIterateError(blocked);
   const verb = given.action.trim();
 
   const clearList = parseIterateClear(given.clear, optionByKey);
@@ -983,10 +1094,6 @@ export function iterateActionFor(args: unknown, spec: ReverseCommandSpec = itera
   const extraArgs = parseIterateArgs(given.args);
   const opts = readIterateOptions(given, options, clearList);
   const built = spec.build([verb, ...extraArgs], opts);
-  if (built.kind === 'iterate-hand-in') {
-    const b = blockedIterateAction(built.words[0] ?? '');
-    if (b) throw blockedIterateError(b);
-  }
   return { kind: 'iterate', topic, action: built as IterateExternalCommand };
 }
 

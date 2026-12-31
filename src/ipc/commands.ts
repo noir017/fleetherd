@@ -109,7 +109,8 @@ export type HelpTopicName =
   | 'pods'
   | 'skills'
   | 'tasks'
-  | 'iterate';
+  | 'iterate'
+  | 'plugins';
 
 export interface HelpTopic {
   name: HelpTopicName;
@@ -215,8 +216,7 @@ export const HELP_TOPICS: HelpTopic[] = [
       'search "<words>" returns the conversation id, the message id, the title, the agent and a matching excerpt. Quote a multi-word query — it is one argument. Two-character Chinese words work; a single character falls back to a substring match. Scheduled-task output sorts after ordinary conversations. Tool calls are left out; --tools searches them too, arguments included.',
       'read <session> prints the whole conversation (up to 500 messages), each run of tool calls folded into one line; --around <message> --window <n> shows n messages on each side of a hit, calls included. Adding --role, --turn (last | done | n), --turns (at most 100), --since (in write order; its note names the id to continue from; not with --turn/--turns/--tail; with --limit <n>, the first n after it — a page), --grep, --tail or --limit selects rows instead, and each row then prints its turn number, that turn\'s outcome (done | stopped | failed | restart | running) and the agent. --tail <n> (like --limit <n>) keeps the newest n matching messages, oldest first (with --role tool, the newest n tool calls). --role tool lists the calls with their arguments. --full is accepted for task-read\'s sake and changes nothing. list [--days <n>] [--limit <n>] is the recent conversations; a full page says how to continue with --before <id>.',
       'read takes a session id (#12 or 12), the topic id other commands print (web:main/c962cd3f), or an unambiguous 8-char short topic id (c962cd3f). `sessions list` prints both id and key.',
-      'send <session> <text> delivers a one-way message to another conversation\'s agent (starts a turn when idle, queues behind a running turn, never interrupts). Accepts web:main/xxxxxxxx, an 8-char short topic id, or #sessionId. Pass `-` for <text> to read from stdin. Subject to confirmation gating (`delegation.confirm`), private-agent isolation, and anti-loop limits. Of an iteration only the main agent takes one, in its main topic: that is how a job gets on its list, or first on it, when the person asks you for that (`iterate list` has the topic).',
-      'plugin-call <plugin> <action> [json] invokes an action declared by an enabled gateway plugin on behalf of this session (pass `-` for [json] to read a JSON object up to 64 KiB from stdin). The gateway attaches your verified session identity; concurrent calls within one session have no ordering guarantee. Exit codes: 0 ok, 1 auth/IPC error, 2 invalid/oversized params, 3 plugin not enabled or not running, 4 undeclared action, 5 plugin rejected, 6 timeout (5 s default).',
+      'send <session> <text> delivers a one-way message to another conversation\'s agent (starts a turn when idle, queues behind a running turn, never interrupts). Accepts web:main/xxxxxxxx, an 8-char short topic id, or #sessionId. Pass `-` for <text> to read from stdin. Subject to confirmation gating (`delegation.confirm`), private-agent isolation, and anti-loop limits. Of an iteration made with `iterate new` only the main agent takes one, in its main topic: that is how a job gets on its list, or first on it, when the person asks you for that (`iterate list` has the topic). An iteration a plugin runs is not reached this way: call the plugin yourself (`fleetherd help plugins`).',
     ],
   },
   {
@@ -344,7 +344,7 @@ export const HELP_TOPICS: HelpTopic[] = [
       'In an iteration set up with `new <dir> --in-place` the jobs are done in that directory itself, whatever is in it: no copies, no commits, nothing to merge, one job at a time. The agent doing one hands it in with `done`, saying what it did and where to look at it. A job there needs no more than `what:`, `add` queues it as it stands, and a verdict needs no evidence. One that gets no further waits for the person, and so do all after it. --lines, --only, --setup, --checks, --after and paths in --merge say nothing there; `--merge ask` has each job wait for the person, `--merge all` none.',
       'Everywhere else the agent doing the job hands in by committing with git; the one command it has is `unneeded`, for when nothing needs changing, and that is refused once there is a commit. One that cannot run commands ends its reply with a code block instead: `iterate next` (or ask, none, decline 12, verdict pass, page) on the first line in it, the same text under it, and a block for each when there are several.',
       '`jobs` lists what is not over, in the order it is done in, with where each stands; `jobs 12` prints one whole, with what the person wrote. Like the records, it is not shown to the agent doing a job.',
-      'Any other agent has a job put on the list by telling the main agent in words, when the person asks for it: `fleetherd sessions send <topic> <text>`, with the topic from `iterate list`. Say what is wrong, where you saw it and how soon it is wanted; it answers in its own topic.',
+      'Any other agent has a job put on the list of an iteration made here by telling the main agent in words, when the person asks for it: `fleetherd sessions send <topic> <text>`, with the topic from `iterate list`. Say what is wrong, where you saw it and how soon it is wanted; it answers in its own topic. This page is only about iterations made with `iterate new`; one a plugin runs (the iteration plugin\'s, on its own page) you operate yourself with `plugin-call`, never through its agents (`fleetherd help plugins`).',
       '`set`, `new`, `start` and `resume` are for when the person asks you for it. In a turn they wrote something in it is done at once; in any other (a scheduled run, a sub-agent, a turn another agent began) they get a card in this conversation and it is done once they tap it: a card that is cancelled, that nobody taps for an hour or that cannot be shown is a no, and nothing is done. What the machine is made to run (`--setup`, `--checks`, `--after`, `--after-auto`) and `--verify none` always wait for that card, and whatever is given with them waits too. Each change is told in the iteration\'s main topic, with who made it. The command answers only then, so give it time or run it in the background.',
       '`set <id>` changes what you give and leaves the rest; `show <id>` prints all of it the way `set` takes it. An option takes the whole new value: for one more directory in --merge give the ones that are there too. An option given `""` is taken away where it may be absent. A long text comes on stdin, one option at a time: `fleetherd iterate set a1b2c3 --work-rules - <<\'EOF\'`. It counts from the next job, or the next message to that agent.',
       '`new <dir>` sets one up for the git project in that directory, absolute on its machine: the one your agent runs on, or --host (`gateway` for the gateway\'s own). It takes every option of `set` too, and --direction, what it is to work towards; without that its main agent drafts one. Nothing runs until `start <id>`, and that is the person\'s yes for its three agents: every job from then on is done without asking them. `resume <id>` goes on with one that is paused or over.',
@@ -352,6 +352,20 @@ export const HELP_TOPICS: HelpTopic[] = [
       'Of an iteration\'s own agents the main one alone may do this, where it talks with the person, with its own iteration and without giving the id. Whoever picks, does or checks a job, and any sub-agent of theirs, is refused.',
       '`accept <n…>`, `refuse <n> <reason>`, `back <n> <text>`, `skip [n] [reason]`, `go [n]`, `after`, `when <n> <time>|now`, `routine add|edit|drop|list`, `verify <n> on|off` and `set --daily-tokens <n>|none` run the same panel operations as the web UI when `delegation.confirm` is `false` (otherwise refused without a card). Pass `--id <id>` from outside the iteration\'s main topic; `-` reads the reason or instructions from stdin for `refuse`, `back` and `skip`, and `--what -`, `--done -` or `--verify -` for `routine add|edit`. `iterate verify <n> on|off` toggles checking on one job (unlike `iterate set --verify all|some|none`, which sets the iteration-wide rule). Worker, reviewer, picker, their sub-agents and external coordination topics are always refused.',
       'Only the person changes the direction of an iteration that is there, answers questions, clears its conversation, ends or deletes it, on the web UI. No command does any of that: say what you would do, and leave it to them.',
+    ],
+  },
+  {
+    name: 'plugins',
+    summary: 'What the gateway\'s plugins run (an iteration of the iteration plugin, say): what you may call, and calling it yourself',
+    quick: [
+      ['fleetherd plugin-actions', 'every running plugin\'s actions you may call, with the JSON each takes'],
+      ['fleetherd plugin-actions iteration', 'one plugin\'s actions'],
+      ['fleetherd plugin-call iteration manage.view', 'call one; a JSON object after it is its params'],
+    ],
+    notes: [
+      'When the person asks for something a plugin runs to change — work added to it, a decision on it, its settings — make the call yourself. Do not ask an agent that works for the plugin to do it for you: that spends a turn of its on the same call.',
+      '`plugin-actions [plugin]` lists, for each running plugin, the actions this conversation may call: the id, what it does, and the JSON object it takes where the plugin says. An action reached only through a tool bound to a plugin\'s own sessions is listed only there.',
+      '`plugin-call <plugin> <action> [json]` invokes one on behalf of this session (pass `-` for [json] to read a JSON object up to 64 KiB from stdin). The gateway attaches your verified session identity; concurrent calls within one session have no ordering guarantee. Exit codes: 0 ok, 1 auth/IPC error, 2 invalid/oversized params, 3 plugin not enabled or not running, 4 undeclared action, 5 plugin rejected, 6 timeout (5 s default).',
     ],
   },
   {
@@ -2550,8 +2564,21 @@ export const REVERSE_COMMANDS: ReverseCommandSpec[] = [
     },
   },
   {
+    usage: 'plugin-actions [plugin]',
+    topic: 'plugins',
+    channel: false,
+    description: 'List the actions of running gateway plugins that this conversation may call, with the JSON params each takes',
+    options: [],
+    build: (positionals, opts) => {
+      if (str(opts.channel) !== undefined) throw new Error('plugin-actions lists what this session may call; --channel does not apply');
+      if (positionals.length > 1) throw new Error('plugin-actions takes at most 1 argument: [plugin]');
+      const plugin = positionals[0]?.trim();
+      return plugin ? { kind: 'plugin-actions', plugin } : { kind: 'plugin-actions' };
+    },
+  },
+  {
     usage: 'plugin-call <plugin> <action> [json]',
-    topic: 'sessions',
+    topic: 'plugins',
     channel: false,
     description: 'Call a session action declared by an enabled gateway plugin; [json] is an optional JSON object (or `-` to read up to 64 KiB from stdin)',
     stdin: [

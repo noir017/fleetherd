@@ -8,7 +8,7 @@ import {
   type ConversationAddress,
 } from '../core/conversation.js';
 import { DEFAULT_LIST_LIMIT, DEFAULT_SEARCH_LIMIT, type HistoryStore } from '../history/store.js';
-import type { FetchFileResult, IpcAction, IterateAskedAction, IterateListAskedAction, PluginCallResult, PluginToolsResult, ScheduleOpResult, ScheduleTaskView, VoiceLogResult } from '../ipc/protocol.js';
+import type { FetchFileResult, IpcAction, IterateAskedAction, IterateListAskedAction, PluginActionsResult, PluginCallResult, PluginToolsResult, ScheduleOpResult, ScheduleTaskView, VoiceLogResult } from '../ipc/protocol.js';
 import { PRIVATE_NO_SKILLS } from '../ipc/tools.js';
 import {
   DEFAULT_ASK_TIMEOUT_MS as PROTOCOL_DEFAULT_ASK_TIMEOUT_MS,
@@ -92,8 +92,9 @@ export type SessionsQuery = Extract<IpcAction, { kind: keyof typeof SESSIONS_QUE
 type SessionsAction = SessionsQuery | Extract<IpcAction, { kind: 'sessions-send' }>;
 const isSessionsAction = (a: IpcAction): a is SessionsAction => a.kind in SESSIONS_QUERY_KINDS || a.kind === 'sessions-send';
 
-type PluginAction = Extract<IpcAction, { kind: 'plugin-call' | 'plugin-tools' }>;
-const isPluginAction = (a: IpcAction): a is PluginAction => a.kind === 'plugin-call' || a.kind === 'plugin-tools';
+type PluginAction = Extract<IpcAction, { kind: 'plugin-call' | 'plugin-tools' | 'plugin-actions' }>;
+const isPluginAction = (a: IpcAction): a is PluginAction =>
+  a.kind === 'plugin-call' || a.kind === 'plugin-tools' || a.kind === 'plugin-actions';
 
 type TaskAction = Extract<IpcAction, { kind: `task-${string}` }>;
 type IterateAction = Extract<IpcAction, { kind: `iterate-${string}` }>;
@@ -179,9 +180,6 @@ export class DaemonReverse {
     action: IpcAction,
     target: { conversationId?: ConversationId; platformId: string; address: ConversationAddress; hosted?: boolean }
   ): Promise<unknown> {
-    if (isPluginAction(action)) {
-      throw new Error(`${action.kind} is only available to agent sessions driven by the gateway, not external MCP callers`);
-    }
     this.setResolved(target.conversationId, target.platformId, !target.hosted);
     return this.handleReverse(action, target.address);
   }
@@ -316,9 +314,12 @@ export class DaemonReverse {
       external: boolean;
     },
     signal?: AbortSignal
-  ): Promise<PluginCallResult | PluginToolsResult> {
+  ): Promise<PluginCallResult | PluginToolsResult | PluginActionsResult> {
     if (action.kind === 'plugin-tools') {
       return this.handlePluginTools(source.conversationId, source.external);
+    }
+    if (action.kind === 'plugin-actions') {
+      return this.handlePluginActions(source.conversationId, source.external, action.plugin);
     }
     return this.handlePluginCall(
       action,
@@ -341,6 +342,17 @@ export class DaemonReverse {
     const plugins = this.ctx.plugins;
     if (!plugins) return { tools: [] };
     return { tools: plugins.listMcpTools(conversation) };
+  }
+
+  private handlePluginActions(
+    conversation: ConversationId | undefined,
+    external: boolean,
+    plugin: string | undefined
+  ): PluginActionsResult {
+    if (external || !conversation) {
+      throw new Error('plugin-actions requires an active gateway agent session');
+    }
+    return { plugins: this.ctx.plugins?.listSessionActions(conversation, plugin) ?? [] };
   }
 
   private async handlePluginCall(

@@ -611,10 +611,12 @@ describe('ExternalCalls: sessions', () => {
       r.calls.call(untrusted, { kind: 'iterate', topic: 'web:main/aaaaaaaa', action: { kind: 'iterate-list' } })
     ).rejects.toThrow(/requires a trusted caller/);
 
-    // Blocked hand-in actions are refused even if constructed directly.
-    await expect(
-      r.calls.call(caller, { kind: 'iterate', topic: 'web:main/aaaaaaaa', action: { kind: 'iterate-hand-in', words: ['verdict', 'pass'], text: 'ok' } })
-    ).rejects.toThrow(/code block/i);
+    // Hand-in actions succeed on hosted topics for trusted callers.
+    await r.calls.call(caller, { kind: 'iterate', topic: 'web:main/aaaaaaaa', action: { kind: 'iterate-hand-in', words: ['verdict', 'pass'], text: 'ok' } });
+    expect(seen).toEqual([
+      { kind: 'iterate-list', hosted: true, thread: 'aaaaaaaa' },
+      { kind: 'iterate-hand-in', hosted: true, thread: 'aaaaaaaa' },
+    ]);
 
     // Someone else's topic, coordination topic, and non-existent topic all get the exact same refusal shape and never reach reverse.
     const normalize = (msg: string, t: string) => msg.replaceAll(t, '<TOPIC>');
@@ -630,6 +632,53 @@ describe('ExternalCalls: sessions', () => {
     expect(errOther).toBeTruthy();
     expect(errCoord).toBe(errOther);
     expect(errMissing).toBe(errOther);
-    expect(seen).toHaveLength(1);
+    expect(seen).toHaveLength(2);
+  });
+
+  it('routes plugins only for trusted callers on hosted topics, with identical refusal for non-hosted topics', async () => {
+    const seen: Array<{ kind: string; hosted?: boolean; thread?: string }> = [];
+    const r = rig({
+      boundAgents: { aaaaaaaa: 'gemini-task', bbbbbbbb: 'cc' },
+      reverse: async (action, target) => {
+        seen.push({ kind: action.kind, hosted: target.hosted, thread: target.address.thread });
+        if (action.kind === 'plugin-tools') return { tools: [{ name: 'demo_ping', pluginId: 'demo', toolName: 'ping', action: 'ping', description: 'Ping', inputSchema: { type: 'object' } }] };
+        return { ok: true, result: { pong: true } };
+      },
+    });
+    r.threads.add('aaaaaaaa').add('bbbbbbbb');
+    const caller: ExternalCaller = { name: 'gwt', tools: ['tasks', 'plugins'], agents: ['gemini-task'], trusted: true };
+    const untrusted: ExternalCaller = { name: 'gem', tools: ['tasks'], agents: ['gemini-task'] };
+    await r.calls.call(caller, { kind: 'open', title: 'coord' });
+    const coord = r.topics.of('gwt')[0]!.address.thread!;
+
+    await r.calls.call(caller, { kind: 'plugin', topic: 'web:main/aaaaaaaa', action: { kind: 'plugin-tools' } });
+    await r.calls.call(caller, { kind: 'plugin', topic: 'web:main/aaaaaaaa', action: { kind: 'plugin-call', plugin: 'demo', action: 'ping', params: {} } });
+    await r.calls.call(caller, { kind: 'plugin', topic: 'web:main/aaaaaaaa', action: { kind: 'plugin-actions', plugin: 'demo' } });
+    expect(seen).toEqual([
+      { kind: 'plugin-tools', hosted: true, thread: 'aaaaaaaa' },
+      { kind: 'plugin-call', hosted: true, thread: 'aaaaaaaa' },
+      { kind: 'plugin-actions', hosted: true, thread: 'aaaaaaaa' },
+    ]);
+
+    // Untrusted caller is refused.
+    await expect(
+      r.calls.call(untrusted, { kind: 'plugin', topic: 'web:main/aaaaaaaa', action: { kind: 'plugin-tools' } })
+    ).rejects.toThrow(/requires a trusted caller/);
+
+    // Non-hosted topic, coordination topic, and missing topic get the exact same refusal and never reach reverse.
+    const normalize = (msg: string, t: string) => msg.replaceAll(t, '<TOPIC>');
+    const errOther = await r.calls
+      .call(caller, { kind: 'plugin', topic: 'web:main/bbbbbbbb', action: { kind: 'plugin-tools' } })
+      .then(() => '', (e: Error) => normalize(e.message, 'web:main/bbbbbbbb'));
+    const errCoord = await r.calls
+      .call(caller, { kind: 'plugin', topic: `web:main/${coord}`, action: { kind: 'plugin-tools' } })
+      .then(() => '', (e: Error) => normalize(e.message, `web:main/${coord}`));
+    const errMissing = await r.calls
+      .call(caller, { kind: 'plugin', topic: 'web:main/deadbeef', action: { kind: 'plugin-tools' } })
+      .then(() => '', (e: Error) => normalize(e.message, 'web:main/deadbeef'));
+    expect(errOther).toBeTruthy();
+    expect(errCoord).toBe(errOther);
+    expect(errMissing).toBe(errOther);
+    expect(seen).toHaveLength(3);
   });
 });

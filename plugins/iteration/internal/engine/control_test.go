@@ -117,39 +117,65 @@ func TestTerminateRecordsWhatRunsAndNothingAfter(t *testing.T) {
 	}
 }
 
-// An agent does whatever a person does; a plugin only what the iteration's collaboration level lets it, and never a
-// personal decision.
+// An agent does whatever a person does; a managing plugin does too, while lower collaboration levels stay bounded.
 func TestAnAgentDoesWhatThePersonDoes(t *testing.T) {
 	it := store.Iteration{Config: store.Config{Collab: CollabManage}}
-	for _, op := range []Op{OpView, OpAddTasks, OpVerify, OpInspect, OpAccept, OpReject, OpRetry, OpApprove, OpVerification, OpPause, OpResume,
-		OpTerminate, OpCreate, OpSettings} {
+	allOps := []Op{OpView, OpAddTasks, OpVerify, OpInspect, OpAccept, OpReject, OpRetry, OpApprove, OpVerification, OpPause, OpResume,
+		OpTerminate, OpCreate, OpSettings}
+	for _, op := range allOps {
 		if err := authorize(Actor{Kind: ActorAgent, ID: "topic"}, it, op); err != nil {
 			t.Errorf("an agent may not %s: %v", op, err)
 		}
 		if err := authorize(person, it, op); err != nil {
 			t.Errorf("the person may not %s: %v", op, err)
 		}
-	}
-	for _, op := range []Op{OpAccept, OpReject, OpApprove, OpVerification, OpCreate, OpSettings} {
-		if err := authorize(Actor{Kind: ActorPlugin, ID: "super"}, it, op); err == nil {
-			t.Errorf("a managing plugin may %s", op)
+		if err := authorize(Actor{Kind: ActorPlugin, ID: "super"}, it, op); err != nil {
+			t.Errorf("a managing plugin may not %s: %v", op, err)
 		}
 	}
 }
 
 func TestOnlyManagingPluginsSteer(t *testing.T) {
-	it := store.Iteration{Config: store.Config{Collab: CollabAssist}}
-	for _, op := range []Op{OpPause, OpResume, OpTerminate} {
-		if err := authorize(Actor{Kind: ActorPlugin, ID: "super"}, it, op); err == nil {
+	plugin := Actor{Kind: ActorPlugin, ID: "super"}
+	off := store.Iteration{Config: store.Config{Collab: CollabOff}}
+	for _, op := range []Op{OpView, OpAddTasks, OpVerify, OpInspect, OpAccept, OpReject, OpRetry, OpApprove, OpVerification, OpPause, OpResume,
+		OpTerminate, OpCreate, OpSettings} {
+		if err := authorize(plugin, off, op); err == nil {
+			t.Fatalf("an off plugin may %s", op)
+		}
+	}
+
+	observe := store.Iteration{Config: store.Config{Collab: CollabObserve}}
+	if err := authorize(plugin, observe, OpView); err != nil {
+		t.Fatalf("an observing plugin may not view: %v", err)
+	}
+	for _, op := range []Op{OpAddTasks, OpVerify, OpInspect, OpAccept, OpReject, OpRetry, OpApprove, OpVerification, OpPause, OpResume,
+		OpTerminate, OpCreate, OpSettings} {
+		if err := authorize(plugin, observe, op); err == nil {
+			t.Fatalf("an observing plugin may %s", op)
+		}
+	}
+
+	assist := store.Iteration{Config: store.Config{Collab: CollabAssist}}
+	for _, op := range []Op{OpView, OpAddTasks, OpVerify, OpInspect} {
+		if err := authorize(plugin, assist, op); err != nil {
+			t.Fatalf("an assisting plugin may not %s: %v", op, err)
+		}
+	}
+	for _, op := range []Op{OpAccept, OpReject, OpRetry, OpApprove, OpVerification, OpPause, OpResume, OpTerminate, OpCreate, OpSettings} {
+		if err := authorize(plugin, assist, op); err == nil {
 			t.Fatalf("an assisting plugin may %s", op)
 		}
-		if err := authorize(person, it, op); err != nil {
+		if err := authorize(person, assist, op); err != nil {
 			t.Fatalf("the person may not %s: %v", op, err)
 		}
 	}
-	it.Config.Collab = CollabManage
-	if err := authorize(Actor{Kind: ActorPlugin, ID: "super"}, it, OpPause); err != nil {
-		t.Fatalf("a managing plugin may not pause: %v", err)
+
+	manage := store.Iteration{Config: store.Config{Collab: CollabManage}}
+	for _, op := range []Op{OpAccept, OpReject, OpApprove, OpVerification, OpSettings, OpPause} {
+		if err := authorize(plugin, manage, op); err != nil {
+			t.Fatalf("a managing plugin may not %s: %v", op, err)
+		}
 	}
 }
 

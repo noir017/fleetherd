@@ -446,13 +446,18 @@ describe('R21 MCP end-to-end (real plugin process, IPC server, DaemonReverse, se
       } as unknown as DaemonContext;
       const reverse = new DaemonReverse(ctx);
 
-      // External MCP callers are refused from plugin-tools (even hosted: true)
+      // Hosted external MCP callers receive the topic's plugin tools; non-hosted callers are refused.
+      const hostedTools = (await reverse.handleExternalReverse(
+        { kind: 'plugin-tools' },
+        { conversationId: 'web:main/t1', platformId: 'web', address: { channel: 'main', thread: 't1' }, hosted: true }
+      )) as { tools: Array<{ name: string }> };
+      expect(hostedTools.tools.map((t) => t.name)).toContain('my_helper_echo_msg');
       await expect(
         reverse.handleExternalReverse(
           { kind: 'plugin-tools' },
-          { conversationId: 'web:main/t1', platformId: 'web', address: { channel: 'main', thread: 't1' }, hosted: true }
+          { conversationId: 'web:main/t1', platformId: 'web', address: { channel: 'main', thread: 't1' }, hosted: false }
         )
-      ).rejects.toThrow(/external MCP callers/);
+      ).rejects.toThrow(/active gateway agent session/);
 
       // Spin up a real IPC server backed by DaemonReverse
       const sock = path.join(root, 'ipc.sock');

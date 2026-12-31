@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -165,6 +166,32 @@ func TestThePageNeedsAPerson(t *testing.T) {
 	}
 }
 
+// At manage another plugin takes a version in through the service as a person would; below it, it is refused.
+func TestAPluginAtManageTakesAVersionInThroughTheService(t *testing.T) {
+	a, st := newApp(t)
+	accept := func() error {
+		_, err := invoke(a, "super", "task.accept", "acc1", map[string]any{"iteration": "i1", "task": "t1", "outputRev": 1, "anyway": true})
+		return err
+	}
+	if rpcCode(accept()) == 0 {
+		t.Fatal("a plugin at assist took a version in")
+	}
+	ctx := context.Background()
+	if err := st.Tx(ctx, func(tx *store.Tx) error {
+		it, _ := tx.Iteration(ctx, "i1")
+		it.Config.Collab = engine.CollabManage
+		return tx.UpdateIteration(ctx, "i1", store.IterationUpdate{Config: &it.Config})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := accept(); err != nil {
+		t.Fatalf("a plugin at manage could not take a version in: %v", err)
+	}
+	if _, err := invoke(a, "super", "iteration.settings", "", map[string]any{"iteration": "i1"}); err != nil {
+		t.Fatalf("a plugin at manage could not read the settings: %v", err)
+	}
+}
+
 // Every entrance names an operation there is, and the manifest declares what the gateway routes to the plugin.
 func TestEveryEntranceLeadsToAnOperationTheManifestDeclares(t *testing.T) {
 	for name, table := range map[string]map[string]string{"page": pageOps, "session": sessionOps, "service": serviceOps} {
@@ -289,6 +316,50 @@ func TestPausingIsThePersonsOrAManagingPlugins(t *testing.T) {
 	}
 	if it, _ := st.Iteration(ctx, "i1"); it.State != store.StateTerminated {
 		t.Fatal(it.State)
+	}
+}
+
+// What a manage action says it takes names every field its tool takes, so plugin-actions does not fall behind the tools.
+func TestManageActionsSayEveryFieldTheirToolTakes(t *testing.T) {
+	raw, err := os.ReadFile("../../fleetherd-gateway-plugin.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m struct {
+		Contributes struct {
+			SessionActions []struct{ ID, Params string } `json:"sessionActions"`
+			Tools          []struct {
+				Action      string
+				InputSchema struct {
+					Properties map[string]json.RawMessage
+				} `json:"inputSchema"`
+			}
+		}
+	}
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err)
+	}
+	params := map[string]string{}
+	for _, a := range m.Contributes.SessionActions {
+		if strings.HasPrefix(a.ID, "manage.") {
+			if a.Params == "" {
+				t.Errorf("%s says nothing of what it takes", a.ID)
+			}
+			params[a.ID] = a.Params
+		}
+	}
+	word := regexp.MustCompile(`[A-Za-z]+`)
+	for _, tool := range m.Contributes.Tools {
+		id := "manage." + strings.TrimPrefix(tool.Action, "tool.")
+		said := map[string]bool{}
+		for _, w := range word.FindAllString(params[id], -1) {
+			said[w] = true
+		}
+		for field := range tool.InputSchema.Properties {
+			if name := strings.TrimSuffix(field, "Json"); !said[name] {
+				t.Errorf("%s does not say it takes %s, which %s takes", id, name, tool.Action)
+			}
+		}
 	}
 }
 

@@ -1,7 +1,7 @@
 {
   "id": "iteration",
   "name": "Iteration",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "apiVersion": 1,
   "entry": {
     "runtime": "exec",
@@ -55,63 +55,78 @@
     "sessionActions": [
       {
         "id": "manage.view",
-        "title": "Show iterations, one iteration's tasks, or one task with its outputs and verdicts"
+        "title": "Show iterations, one iteration's tasks, or one task with its outputs and verdicts",
+        "params": "{iteration?, task?, body?}: no iteration lists them all, an iteration its tasks, a task that task with its outputs and verdicts; body: true adds the current output's whole reply."
       },
       {
         "id": "manage.tasks.add",
-        "title": "Add tasks to an iteration"
+        "title": "Add tasks to an iteration",
+        "params": "{iteration, tasks: [{title, body?, criteria?, needs?: [task ids], ref?}]}, or {iteration, text} with one task a line and its details indented under it; requestId? makes a repeat add nothing twice."
       },
       {
         "id": "manage.verify",
-        "title": "Record a pass or reject verdict, with its basis, on one version of a task's output"
+        "title": "Record a pass or reject verdict, with its basis, on one version of a task's output",
+        "params": "{iteration, task, decision: \"pass\" | \"reject\", basis, rev?, askPerson?}: basis is what you checked and what it showed, for a reject what is wrong; rev is the output version (the current one if left out); askPerson: true has the person take it in."
       },
       {
         "id": "manage.inspect",
-        "title": "Read a task's worktree as it stands and make what is new there its next version"
+        "title": "Read a task's worktree as it stands and make what is new there its next version",
+        "params": "{iteration, task}"
       },
       {
         "id": "manage.accept",
-        "title": "Take one version of a task's output in"
+        "title": "Take one version of a task's output in",
+        "params": "{iteration, task, outputRev, anyway?, expectedRevision?, requestId?}: outputRev is the version you looked at; anyway: true takes it in although its review did not pass."
       },
       {
         "id": "manage.reject",
-        "title": "Send one version of a task's output back to its executor with the reason"
+        "title": "Send one version of a task's output back to its executor with the reason",
+        "params": "{iteration, task, outputRev, reason, requestId?}: the executor is sent reason as written."
       },
       {
         "id": "manage.approve",
-        "title": "Approve added tasks that wait under plan review"
+        "title": "Approve added tasks that wait under plan review",
+        "params": "{iteration, task, requestId?}, or taskList: \"t3,t4\" for several."
       },
       {
         "id": "manage.verification",
-        "title": "Choose whether one task is reviewed"
+        "title": "Choose whether one task is reviewed",
+        "params": "{iteration, task, verify: \"require\" | \"waive\" | \"default\", requestId?}"
       },
       {
         "id": "manage.retry",
-        "title": "Try again the step a task waits at"
+        "title": "Try again the step a task waits at",
+        "params": "{iteration, task, requestId?}"
       },
       {
         "id": "manage.landing.retry",
-        "title": "Try the iteration's fallback branch against its target again"
+        "title": "Try the iteration's fallback branch against its target again",
+        "params": "{iteration}"
       },
       {
         "id": "manage.pause",
-        "title": "Pause the iteration; with now=true, also stop sessions under way without failing them"
+        "title": "Pause the iteration; with now=true, also stop sessions under way without failing them",
+        "params": "{iteration, now?, requestId?}"
       },
       {
         "id": "manage.resume",
-        "title": "Let a paused iteration start sessions again"
+        "title": "Let a paused iteration start sessions again",
+        "params": "{iteration, requestId?}"
       },
       {
         "id": "manage.terminate",
-        "title": "End an iteration for good: nothing more is started, taken in or landed"
+        "title": "End an iteration for good: nothing more is started, taken in or landed",
+        "params": "{iteration, requestId?}"
       },
       {
         "id": "manage.create",
-        "title": "Create and start an iteration, with the settings of the create page and its tasks"
+        "title": "Create and start an iteration, with the settings of the create page and its tasks",
+        "params": "{title, root, workspace?: \"worktree\" | \"dir\", host?, targetBranch?, workers: [{agent, model?, effort?}] in order of preference, reviewers?: [{agent, model?, effort?}], manager?: {agent, model?, effort?, instructions, wakeEveryMinutes?} or null, schedules?: [{cron, text}], direction?, method?, concurrency?: 1-16, verification?: \"all\" | \"pick\" | \"none\", acceptance?: \"auto\" | \"pick\" | \"all\", planReview?: \"auto\" | \"first\" | \"each\", reworkLimit?: 0-100, collab?: \"off\" | \"observe\" | \"assist\" | \"manage\", tasks?: [{title, body?, criteria?, needs?: [task ids], ref?}] or tasksText?, createKey?}: root is an absolute path on host (local if left out); the same createKey again finishes the iteration it made."
       },
       {
         "id": "manage.settings",
-        "title": "Change an iteration's settings, or show them; changes apply from the next session on"
+        "title": "Change an iteration's settings, or show them; changes apply from the next session on",
+        "params": "{iteration, title?, root?, workspace?: \"worktree\" | \"dir\", host?, targetBranch?, workers?: [{agent, model?, effort?}] in order of preference, reviewers?: [{agent, model?, effort?}], manager?: {agent, model?, effort?, instructions, wakeEveryMinutes?} or null, schedules?: [{cron, text}], direction?, method?, concurrency?: 1-16, verification?: \"all\" | \"pick\" | \"none\", acceptance?: \"auto\" | \"pick\" | \"all\", planReview?: \"auto\" | \"first\" | \"each\", reworkLimit?: 0-100, collab?: \"off\" | \"observe\" | \"assist\" | \"manage\"}: only what is given changes, from the next session on; with nothing else it shows them."
       },
       {
         "id": "tool.view",
@@ -753,7 +768,7 @@
     "provides": [
       {
         "id": "iteration.supervision",
-        "version": "2.2.0",
+        "version": "2.3.0",
         "title": "Iteration supervision",
         "actions": [
           {
@@ -804,6 +819,36 @@
           {
             "id": "iteration.terminate",
             "title": "End an iteration for good: nothing more is started, taken in or landed",
+            "effect": true
+          },
+          {
+            "id": "task.accept",
+            "title": "Take one version of a task's output in",
+            "effect": true
+          },
+          {
+            "id": "task.reject",
+            "title": "Send one version of a task's output back to its executor with the reason",
+            "effect": true
+          },
+          {
+            "id": "tasks.approve",
+            "title": "Approve added tasks that wait under plan review",
+            "effect": true
+          },
+          {
+            "id": "task.verification",
+            "title": "Choose whether one task is reviewed",
+            "effect": true
+          },
+          {
+            "id": "landing.retry",
+            "title": "Try the iteration's fallback branch against its target again",
+            "effect": true
+          },
+          {
+            "id": "iteration.settings",
+            "title": "Change an iteration's settings, or show them",
             "effect": true
           }
         ]
