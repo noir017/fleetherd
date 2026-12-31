@@ -511,19 +511,71 @@ describe('R06 CLI, IPC, exit codes, remote bridge, and external MCP isolation', 
     );
   });
 
-  it('refuses external MCP callers even in hosted topics', async () => {
-    const reverse = new DaemonReverse({} as ReverseDeps);
+  it('allows hosted external MCP callers with full SessionActionContext + callToken, and refuses non-hosted callers', async () => {
+    const registry = createPluginCapabilityRegistry();
+    registerSessionsActionsCapability(registry);
+    const actions = new PluginSessionActions();
+    const manifest = makeManifest('demo', [{ id: 'open', title: 'Open item' }]);
+    const peer = await createSessionPeer('demo', [SESSIONS_ACTIONS_CAPABILITY], registry, (msg) => {
+      if (msg.method === SESSIONS_METHODS.call && msg.id !== undefined) {
+        const params = msg.params as { action: string; context: Record<string, unknown> };
+        const consumed = actions.consumeCallToken('demo', String(params.context.callToken));
+        peer.send({
+          jsonrpc: '2.0',
+          id: msg.id,
+          result: { context: params.context, consumedConversation: consumed?.conversation },
+        });
+      }
+    });
+    actions.configure([{ id: 'demo', manifest }]);
+    actions.attachSession('demo', peer.session);
+    const reverse = new DaemonReverse({
+      config: { routing: { default: 'cc' }, agents: [{ id: 'cc', harness: 'claude' }] },
+      platforms: new Map([['web', { platformType: 'webui' }]]),
+      registry: {
+        platformFor: () => 'web',
+        touch: () => {},
+        boundAgentOf: () => 'cc',
+        workdirOf: () => '/srv/work',
+      },
+      plugins: {
+        callSessionAction: (input: Parameters<PluginSessionActions['call']>[0]) => actions.call(input),
+        listMcpTools: () => [],
+      },
+    } as unknown as ReverseDeps);
+
+    // Non-hosted (and hosted without conversationId) are refused.
     await expect(
       reverse.handleExternalReverse(
         { kind: 'plugin-call', plugin: 'demo', action: 'open' },
-        { platformId: 'web', address: { channel: 'main', thread: 't1' }, hosted: false }
+        { conversationId: 'web:main/t1', platformId: 'web', address: { channel: 'main', thread: 't1' }, hosted: false }
       )
-    ).rejects.toThrow(/external MCP/i);
+    ).rejects.toThrow(/active gateway agent session/);
     await expect(
       reverse.handleExternalReverse(
         { kind: 'plugin-call', plugin: 'demo', action: 'open' },
-        { conversationId: 'web:main/t1', platformId: 'web', address: { channel: 'main', thread: 't1' }, hosted: true }
+        { platformId: 'web', address: { channel: 'main', thread: 't1' }, hosted: true }
       )
-    ).rejects.toThrow(/external MCP/i);
+    ).rejects.toThrow(/active gateway agent session/);
+
+    // Hosted call runs as that topic's agent with agent, host, cwd, topic, and a consumable callToken.
+    const res = (await reverse.handleExternalReverse(
+      { kind: 'plugin-call', plugin: 'demo', action: 'open', params: { ok: true } },
+      { conversationId: 'web:main/t1', platformId: 'web', address: { channel: 'main', thread: 't1' }, hosted: true }
+    )) as PluginCallResult;
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      const out = res.result as { context: Record<string, unknown>; consumedConversation: string };
+      expect(out.context).toMatchObject({
+        conversation: 'web:main/t1',
+        platform: 'web',
+        agent: 'cc',
+        cwd: '/srv/work',
+        topic: 't1',
+      });
+      expect(typeof out.context.callToken).toBe('string');
+      expect(out.consumedConversation).toBe('web:main/t1');
+    }
+    peer.close();
   });
 });

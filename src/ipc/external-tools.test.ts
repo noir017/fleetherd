@@ -363,7 +363,7 @@ describe('externalToolDefinition', () => {
     expect(() => externalAction('sessions', { action: 'send', session: '#12', text: '   ' }, trusted)).toThrow(/non-empty text/);
     expect((externalToolDefinition('sessions', trusted).annotations as { readOnlyHint?: boolean }).readOnlyHint).toBe(false);
     expect((externalToolDefinition('sessions').annotations as { readOnlyHint?: boolean }).readOnlyHint).toBe(true);
-    for (const tool of ['schedule', 'send_file', 'messages', 'gateway', 'iterate'] as const) {
+    for (const tool of ['schedule', 'send_file', 'messages', 'gateway', 'iterate', 'plugins'] as const) {
       expect(() => externalAction(tool, { action: 'list' })).toThrow(/requires a trusted caller/);
     }
   });
@@ -579,5 +579,49 @@ describe('externalAction: iterate', () => {
     expect(def.description).not.toContain('--id');
     expect(def.description).toContain('future <text>');
     expect(def.description).toContain('/future');
+  });
+});
+
+describe('externalAction: plugins', () => {
+  const trusted = { trusted: true };
+  const topic = 'web:main/aaaaaaaa';
+
+  it('describes topic, tools, and call for callers without CLI context', () => {
+    const def = externalToolDefinition('plugins', trusted) as {
+      description: string;
+      inputSchema: { required: string[]; properties: Record<string, { type?: string; enum?: string[]; description?: string }> };
+    };
+    expect(def.description).toContain('answering');
+    expect(def.inputSchema.required).toEqual(['op', 'topic']);
+    expect(def.inputSchema.properties.op?.enum).toEqual(['tools', 'call']);
+    expect(def.inputSchema.properties.topic?.description).toContain('answering');
+    expect(def.inputSchema.properties.params?.type).toBe('object');
+  });
+
+  it('builds plugin-tools and plugin-call actions and validates arguments', () => {
+    expect(() => externalAction('plugins', { op: 'tools', topic })).toThrow(/requires a trusted caller/);
+    expect(() => externalAction('plugins', { op: 'tools' }, trusted)).toThrow(/topic is required/);
+    expect(() => externalAction('plugins', { op: 'bogus', topic }, trusted)).toThrow(/op must be "tools" or "call"/);
+    expect(() => externalAction('plugins', { op: 'tools', topic, plugin: 'demo' }, trusted)).toThrow(/plugin does not apply to tools/);
+    expect(() => externalAction('plugins', { op: 'call', topic }, trusted)).toThrow(/call needs plugin/);
+    expect(() => externalAction('plugins', { op: 'call', topic, plugin: 'demo' }, trusted)).toThrow(/call needs action/);
+    expect(() => externalAction('plugins', { op: 'call', topic, plugin: 'demo', action: 'run', params: [1, 2] }, trusted)).toThrow(/JSON object/);
+    expect(() => externalAction('plugins', { op: 'call', topic, plugin: 'demo', action: 'run', extra: 1 }, trusted)).toThrow(/unknown parameter/);
+
+    expect(externalAction('plugins', { op: 'tools', topic: ` ${topic} ` }, trusted)).toEqual({
+      kind: 'plugin',
+      topic,
+      action: { kind: 'plugin-tools' },
+    });
+    expect(externalAction('plugins', { op: 'call', topic, plugin: 'demo', action: 'run' }, trusted)).toEqual({
+      kind: 'plugin',
+      topic,
+      action: { kind: 'plugin-call', plugin: 'demo', action: 'run' },
+    });
+    expect(externalAction('plugins', { op: 'call', topic, plugin: 'demo', action: 'run', params: { x: 1 } }, trusted)).toEqual({
+      kind: 'plugin',
+      topic,
+      action: { kind: 'plugin-call', plugin: 'demo', action: 'run', params: { x: 1 } },
+    });
   });
 });

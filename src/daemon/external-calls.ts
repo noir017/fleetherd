@@ -5,9 +5,9 @@ import { addressOf, formatAddress, parseTarget, type ConversationAddress } from 
 import { localeOf } from '../core/i18n/index.js';
 import { tMenus } from '../core/i18n/menus.js';
 import { oneLine } from '../core/schedule.js';
-import { blockedIterateAction, blockedIterateError, type ExternalAction, type IterateExternalCommand, type SessionsCommand } from '../ipc/external-tools.js';
+import { blockedIterateAction, blockedIterateError, type ExternalAction, type IterateExternalCommand, type PluginExternalCommand, type SessionsCommand } from '../ipc/external-tools.js';
 import type { McpToolText } from '../ipc/mcp-rpc.js';
-import type { IpcAction, TaskAgentDetail, TaskAgentsResult, TaskListResult } from '../ipc/protocol.js';
+import type { IpcAction, PluginCallResult, TaskAgentDetail, TaskAgentsResult, TaskListResult } from '../ipc/protocol.js';
 import { libraryLine } from '../ipc/tools.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
 import type { ConversationId, InboundMessage } from '../types.js';
@@ -87,13 +87,8 @@ export class ExternalCalls {
   /** One call, answered with the text the model reads. Throws a message for the model. */
   async call(caller: ExternalCaller, action: Exclude<ExternalAction, { kind: 'file' }>): Promise<string> {
     switch (action.kind) {
-      case 'skills': {
-        if (action.action.action === 'search' || action.action.action === 'show') {
-          return this.deps.render(action.action, this.readSkills(caller, action.action));
-        }
-        if (!caller.trusted) throw new Error('skills: only search and show are offered here');
-        return this.runReverse(caller, action.action, undefined);
-      }
+      case 'skills':
+        return this.callSkills(caller, action.action);
       case 'sessions': {
         if (!this.deps.sessions) throw new Error('the conversation history is not enabled in this daemon');
         return this.deps.render(action.action, this.deps.sessions(action.action));
@@ -102,13 +97,11 @@ export class ExternalCalls {
         if (!caller.trusted) throw new Error(`${action.action.kind}: requires a trusted caller`);
         return this.runReverse(caller, action.action, action.topic);
       }
-      case 'iterate': {
-        if (!caller.trusted) throw new Error('iterate: requires a trusted caller');
-        if (action.action.kind === 'iterate-hand-in') {
-          const blocked = blockedIterateAction(action.action.words[0] ?? '');
-          if (blocked) throw blockedIterateError(blocked);
-        }
-        return this.runIterate(caller, action.action, action.topic);
+      case 'iterate':
+        return this.callIterate(caller, action.action, action.topic);
+      case 'plugin': {
+        if (!caller.trusted) throw new Error('plugins: requires a trusted caller');
+        return this.runPlugin(caller, action.action, action.topic);
       }
       case 'open':
         return this.open(caller, action.title);
@@ -146,6 +139,23 @@ export class ExternalCalls {
    * is logged like any other, under `external:<caller>`, so a miss shows up where the Reviews page
    * counts them.
    */
+  private callSkills(caller: ExternalCaller, a: Extract<IpcAction, { kind: 'skills' }>): Promise<string> {
+    if (a.action === 'search' || a.action === 'show') {
+      return Promise.resolve(this.deps.render(a, this.readSkills(caller, a)));
+    }
+    if (!caller.trusted) throw new Error('skills: only search and show are offered here');
+    return this.runReverse(caller, a, undefined);
+  }
+
+  private callIterate(caller: ExternalCaller, action: IterateExternalCommand, topic: string): Promise<string> {
+    if (!caller.trusted) throw new Error('iterate: requires a trusted caller');
+    if (action.kind === 'iterate-hand-in') {
+      const blocked = blockedIterateAction(action.words[0] ?? '');
+      if (blocked) throw blockedIterateError(blocked);
+    }
+    return this.runIterate(caller, action, topic);
+  }
+
   private readSkills(caller: ExternalCaller, a: Extract<IpcAction, { kind: 'skills' }>): unknown {
     const asker: LibraryAsker = { agent: `external:${caller.name}`, host: EXTERNAL_PLACE, harness: EXTERNAL_PLACE, external: true };
     if (a.action === 'search') return this.deps.skills.search(a.query ?? '', asker);
@@ -267,8 +277,7 @@ export class ExternalCalls {
     return this.deps.render(action, data);
   }
 
-  private async runIterate(caller: ExternalCaller, action: IterateExternalCommand, topic: string): Promise<string> {
-    if (!this.deps.reverse) throw new Error('reverse commands are not enabled for external callers in this daemon');
+  private ownedHosted(caller: ExternalCaller, topic: string): { key: ConversationId; at: TopicAt } {
     let own: { key: ConversationId; at: TopicAt; hosted: boolean };
     try {
       own = this.owned(caller, topic);
@@ -276,12 +285,34 @@ export class ExternalCalls {
       throw notHosted(topic);
     }
     if (!own.hosted) throw notHosted(topic);
+    return own;
+  }
+
+  private async runIterate(caller: ExternalCaller, action: IterateExternalCommand, topic: string): Promise<string> {
+    if (!this.deps.reverse) throw new Error('reverse commands are not enabled for external callers in this daemon');
+    const own = this.ownedHosted(caller, topic);
     const data = await this.deps.reverse(action, {
       conversationId: own.key,
       platformId: own.at.platform,
       address: own.at.address,
       hosted: true,
     });
+    return this.deps.render(action, data);
+  }
+
+  private async runPlugin(caller: ExternalCaller, action: PluginExternalCommand, topic: string): Promise<string> {
+    if (!this.deps.reverse) throw new Error('reverse commands are not enabled for external callers in this daemon');
+    const own = this.ownedHosted(caller, topic);
+    const data = await this.deps.reverse(action, {
+      conversationId: own.key,
+      platformId: own.at.platform,
+      address: own.at.address,
+      hosted: true,
+    });
+    if (action.kind === 'plugin-call' && data && typeof data === 'object' && 'ok' in data && (data as PluginCallResult).ok === false) {
+      const err = data as Extract<PluginCallResult, { ok: false }>;
+      throw new Error(`${err.code}: ${err.error}`);
+    }
     return this.deps.render(action, data);
   }
 

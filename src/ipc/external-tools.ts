@@ -1,5 +1,5 @@
 import { REVERSE_COMMANDS, type ReverseCommandSpec, type ReverseOption } from './commands.js';
-import { publishedFileToken, type IpcAction } from './protocol.js';
+import { PLUGIN_CALL_MAX_PARAMS_BYTES, publishedFileToken, type IpcAction } from './protocol.js';
 import type { McpTool, McpToolAnnotations } from './mcp-rpc.js';
 import { findNativeTool, isSwitch, optionKey, SKILLS_TOOL_ACTIONS, toolAction, toolInputSchema, type NativeTool } from './tools.js';
 
@@ -44,6 +44,9 @@ export type SessionsCommand = Extract<
 /** Reverse commands offered to `trusted: true` external callers through `schedule`, `send_file`, `messages`, `gateway`. */
 /** `iterate` reverse commands offered to `trusted: true` external callers on hosted topics. */
 export type IterateExternalCommand = Extract<IpcAction, { kind: `iterate-${string}` }>;
+/** `plugin-tools` / `plugin-call` commands offered to `trusted: true` external callers on hosted topics. */
+export type PluginExternalCommand = Extract<IpcAction, { kind: 'plugin-tools' | 'plugin-call' }>;
+
 
 /** Reverse commands offered to `trusted: true` external callers through `schedule`, `send_file`, `messages`, `gateway`. */
 export type ReverseExternalCommand = Extract<
@@ -84,10 +87,12 @@ export type ExternalAction =
   | { kind: 'reverse'; topic?: string; action: ReverseExternalCommand }
   /** An `iterate` command run on behalf of a trusted external caller from a hosted `topic`. */
   | { kind: 'iterate'; topic: string; action: IterateExternalCommand }
+  /** A plugin command (`plugin-tools` or `plugin-call`) run on behalf of a trusted external caller from a hosted `topic`. */
+  | { kind: 'plugin'; topic: string; action: PluginExternalCommand }
   /** A file the web UI shows (`file` is its token), read from `topic` — one the caller may act from. */
   | { kind: 'file'; topic: string; file: string };
 
-export type ExternalToolName = 'skills' | 'tasks' | 'sessions' | 'fetch_file' | 'schedule' | 'send_file' | 'messages' | 'gateway' | 'iterate';
+export type ExternalToolName = 'skills' | 'tasks' | 'sessions' | 'fetch_file' | 'schedule' | 'send_file' | 'messages' | 'gateway' | 'iterate' | 'plugins';
 export const EXTERNAL_TOOL_NAMES: readonly ExternalToolName[] = [
   'skills',
   'tasks',
@@ -98,10 +103,11 @@ export const EXTERNAL_TOOL_NAMES: readonly ExternalToolName[] = [
   'messages',
   'gateway',
   'iterate',
+  'plugins',
 ];
 
 /** The tools only a `trusted: true` caller may list (config/schema.ts checkMcp) or call. */
-const TRUSTED_ONLY_TOOLS: ReadonlySet<ExternalToolName> = new Set(['schedule', 'send_file', 'messages', 'gateway', 'iterate']);
+const TRUSTED_ONLY_TOOLS: ReadonlySet<ExternalToolName> = new Set(['schedule', 'send_file', 'messages', 'gateway', 'iterate', 'plugins']);
 
 export function isTrustedOnlyExternalTool(name: ExternalToolName): boolean {
   return TRUSTED_ONLY_TOOLS.has(name);
@@ -302,6 +308,43 @@ const FETCH_FILE_SCHEMA = {
   additionalProperties: false,
 };
 
+const PLUGINS_DESCRIPTION =
+  'List and invoke gateway plugin tools available in the hosted topic you are answering in. ' +
+  'Pass topic (the topic you are answering in; tasks list without a topic lists it under answering). ' +
+  'Use op "tools" to see the plugin tools available in this topic (same list a local agent gets), ' +
+  'and op "call" with plugin, action, and optional params (JSON object) to invoke one.';
+
+const PLUGINS_SCHEMA = {
+  type: 'object',
+  properties: {
+    op: {
+      type: 'string',
+      enum: ['tools', 'call'],
+      description: 'tools: list plugin tools available in this topic. call: invoke a plugin action.',
+    },
+    topic: {
+      type: 'string',
+      description:
+        'The hosted topic you are answering in (e.g. web:main/3a9f0c12); required. When you do not know it, tasks list without a topic lists it under answering.',
+    },
+    plugin: {
+      type: 'string',
+      description: 'call: plugin id (e.g. pluginId from op "tools").',
+    },
+    action: {
+      type: 'string',
+      description: 'call: declared plugin action name (e.g. action from op "tools").',
+    },
+    params: {
+      type: 'object',
+      additionalProperties: true,
+      description: 'call: optional JSON object of arguments for the plugin action.',
+    },
+  },
+  required: ['op', 'topic'],
+  additionalProperties: false,
+};
+
 const TRUSTED_SKILLS_TOOL: NativeTool = {
   name: 'skills',
   command: 'skills',
@@ -477,22 +520,34 @@ const TASKS_ANNOTATIONS: McpToolAnnotations = {
   openWorldHint: false,
 };
 
+function skillsToolDefinition(trusted: boolean): McpTool {
+  if (trusted) {
+    return {
+      name: 'skills',
+      description: TRUSTED_SKILLS_TOOL.description,
+      inputSchema: toolInputSchema(TRUSTED_SKILLS_TOOL),
+      annotations: TASKS_ANNOTATIONS,
+    };
+  }
+  return { name: 'skills', description: SKILLS_DESCRIPTION_FOR_CALLERS, inputSchema: toolInputSchema(skillsTool()), annotations: READ_ONLY_ANNOTATIONS };
+}
+
+function skillsExternalAction(args: unknown, trusted: boolean): ExternalAction {
+  const action = toolAction(trusted ? TRUSTED_SKILLS_TOOL : skillsTool(), args);
+  // The tool's enum already holds `action` to search and show; this is the second lock, so a
+  // change to the native tool cannot quietly hand a caller from outside the writes.
+  if (action.kind !== 'skills' || (!trusted && action.action !== 'search' && action.action !== 'show')) {
+    throw new Error('skills: only search and show are offered here');
+  }
+  return { kind: 'skills', action };
+}
+
 /** One tool as `tools/list` carries it; the `skills` description is extended by the caller. */
 export function externalToolDefinition(name: ExternalToolName, opts?: ExternalToolOptions): McpTool {
   const trusted = opts?.trusted === true;
   switch (name) {
-    case 'skills': {
-      if (trusted) {
-        return {
-          name,
-          description: TRUSTED_SKILLS_TOOL.description,
-          inputSchema: toolInputSchema(TRUSTED_SKILLS_TOOL),
-          annotations: TASKS_ANNOTATIONS,
-        };
-      }
-      const tool = skillsTool();
-      return { name, description: SKILLS_DESCRIPTION_FOR_CALLERS, inputSchema: toolInputSchema(tool), annotations: READ_ONLY_ANNOTATIONS };
-    }
+    case 'skills':
+      return skillsToolDefinition(trusted);
     case 'sessions':
       return {
         name,
@@ -552,6 +607,13 @@ export function externalToolDefinition(name: ExternalToolName, opts?: ExternalTo
       };
     case 'iterate':
       return iterateToolDefinition();
+    case 'plugins':
+      return {
+        name,
+        description: PLUGINS_DESCRIPTION,
+        inputSchema: PLUGINS_SCHEMA,
+        annotations: TASKS_ANNOTATIONS,
+      };
     default: {
       const _exhaustive: never = name;
       throw new Error(`unknown external tool ${String(_exhaustive)}`);
@@ -568,15 +630,8 @@ export function externalAction(name: ExternalToolName, args: unknown, opts?: Ext
   const trusted = opts?.trusted === true;
   if (!trusted && TRUSTED_ONLY_TOOLS.has(name)) throw new Error(`${name}: requires a trusted caller`);
   switch (name) {
-    case 'skills': {
-      const action = toolAction(trusted ? TRUSTED_SKILLS_TOOL : skillsTool(), args);
-      // The tool's enum already holds `action` to search and show; this is the second lock, so a
-      // change to the native tool cannot quietly hand a caller from outside the writes.
-      if (action.kind !== 'skills' || (!trusted && action.action !== 'search' && action.action !== 'show')) {
-        throw new Error('skills: only search and show are offered here');
-      }
-      return { kind: 'skills', action };
-    }
+    case 'skills':
+      return skillsExternalAction(args, trusted);
     case 'sessions':
       return sessionsAction(args, trusted);
     case 'tasks':
@@ -593,6 +648,8 @@ export function externalAction(name: ExternalToolName, args: unknown, opts?: Ext
       return gatewayAction(args);
     case 'iterate':
       return iterateActionFor(args);
+    case 'plugins':
+      return pluginsAction(args);
     default: {
       const _exhaustive: never = name;
       throw new Error(`unknown external tool ${String(_exhaustive)}`);
@@ -710,6 +767,53 @@ function fileAction(args: unknown): ExternalAction {
   const token = publishedFileToken(file);
   if (!token) throw new Error(`fetch_file: file takes a web UI file link (…/f/<32 hex characters>) or its id, got ${givenValue(file)}`);
   return { kind: 'file', topic: topic.trim(), file: token };
+}
+
+function parsePluginParams(raw: unknown): Record<string, unknown> | undefined {
+  if (raw === undefined || raw === null || raw === '') return undefined;
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error('plugins: params must be a JSON object');
+  }
+  const bytes = Buffer.byteLength(JSON.stringify(raw), 'utf8');
+  if (bytes > PLUGIN_CALL_MAX_PARAMS_BYTES) {
+    throw new Error(`plugins: params exceed the ${PLUGIN_CALL_MAX_PARAMS_BYTES} byte limit`);
+  }
+  return raw as Record<string, unknown>;
+}
+
+function pluginsAction(args: unknown): Extract<ExternalAction, { kind: 'plugin' }> {
+  const raw = args ?? {};
+  if (typeof raw !== 'object' || Array.isArray(raw)) throw new Error('plugins: arguments must be an object');
+  const { op, topic, plugin, action, params, ...rest } = raw as Record<string, unknown>;
+  const stray = Object.keys(rest).filter((k) => rest[k] !== undefined && rest[k] !== null && rest[k] !== '');
+  if (stray.length) throw new Error(`plugins: unknown parameter(s) ${stray.join(', ')}`);
+  if (op !== 'tools' && op !== 'call') {
+    throw new Error(`plugins: op must be "tools" or "call", got ${givenValue(op)}`);
+  }
+  if (typeof topic !== 'string' || !topic.trim()) {
+    throw new Error('plugins: topic is required — pass the hosted topic you are answering in (tasks list without a topic lists it under answering)');
+  }
+  const trimmedTopic = topic.trim();
+  if (op === 'tools') {
+    const extra = (['plugin', 'action', 'params'] as const).filter(
+      (k) => (raw as Record<string, unknown>)[k] !== undefined && (raw as Record<string, unknown>)[k] !== null && (raw as Record<string, unknown>)[k] !== ''
+    );
+    if (extra.length) throw new Error(`plugins: ${extra.join(', ')} ${extra.length === 1 ? 'does' : 'do'} not apply to tools; it takes op and topic`);
+    return { kind: 'plugin', topic: trimmedTopic, action: { kind: 'plugin-tools' } };
+  }
+  if (typeof plugin !== 'string' || !plugin.trim()) throw new Error('plugins: call needs plugin');
+  if (typeof action !== 'string' || !action.trim()) throw new Error('plugins: call needs action');
+  const parsedParams = parsePluginParams(params);
+  return {
+    kind: 'plugin',
+    topic: trimmedTopic,
+    action: {
+      kind: 'plugin-call',
+      plugin: plugin.trim(),
+      action: action.trim(),
+      ...(parsedParams !== undefined ? { params: parsedParams } : {}),
+    },
+  };
 }
 
 function nativeReverseAction(name: 'schedule' | 'send_file', args: unknown): ExternalAction {
