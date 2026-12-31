@@ -24,6 +24,7 @@ import { splitIntoChunks } from '../core/stream-buffer.js';
 import { formatEmptyCatalog, formatSkillCatalog } from '../core/skills-catalog.js';
 import { expandRemoteHome, remoteAgentEnv, remoteAgentHome, resolveConversationCwd } from './agent-common.js';
 import { gatewayNamespace, remoteHosts } from './remote-hosts.js';
+import { isMcpCli } from '../remote/host.js';
 import { HANDOVER_WAIT_MS, writeHandover, type CarriedConversation, type CarriedRun, type HandedOverConversation } from './handover.js';
 import { knownHostsFileOf } from './ssh-identity.js';
 import { hostsWithConfiguredAgents, refreshPods } from './pods.js';
@@ -940,10 +941,10 @@ export class Daemon {
 
   private async stopCommands(): Promise<void> {
     // First, since the IPC server waits for every connection, and a command's stays open until its question ends.
-    const cutOff = this.menus.stopCommandAsks();
+    this.menus.stopCommandAsks();
     await this.ipc.stop();
-    // One of an agent on a host that is still open at the handover is run again by the next process: it would ask once more.
-    if (cutOff) await remoteHosts.commandsOver(COMMANDS_OVER_MS);
+    // Let finished one-shot commands on hosts flush their output and exit before handover cuts off anything still open.
+    await remoteHosts.commandsOver(COMMANDS_OVER_MS);
   }
 
   private async letGoOfAgents(): Promise<{ handed: HandedOverConversation[]; runs: CarriedRun[] }> {
@@ -967,7 +968,7 @@ export class Daemon {
     const hosts = await remoteHosts.handOverAll(
       (hostId) => ({
         child: (id) => handed.some((h) => h.agent.hostId === hostId && h.agent.childId === id),
-        cli: (token) => tokens.has(token),
+        cli: (token, argv) => tokens.has(token) && isMcpCli(argv),
         run: (rid) => runs.some((r) => r.host === hostId && r.rid === rid),
       }),
       HANDOVER_WAIT_MS
