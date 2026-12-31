@@ -289,7 +289,7 @@ describe('PluginTopicManager read-only permission events (C7c / Security Invaria
 
     // Bound plugin tool still auto-allows (B4b).
     const bound = await askSession.answerPermission(
-      mkReq({ toolCallId: 't-bound', kind: 'other', title: 'mcp__chat__iteration_submit_result' }),
+      mkReq({ toolCallId: 't-bound', kind: 'other', title: 'mcp__fh__iteration_submit_result' }),
       sig
     );
     expect(bound.outcome).toEqual({ outcome: 'selected', optionId: 'allow-1' });

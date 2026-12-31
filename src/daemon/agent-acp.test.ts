@@ -9,6 +9,7 @@ import {
   isResultUsage,
   parseFormElicitation,
   promptBlocks,
+  remoteMcpServers,
   resolveHarness,
   translateUpdate,
   type TurnState,
@@ -1458,13 +1459,28 @@ describe('what the agent is given', () => {
     const self = { command: '/usr/bin/node', args: ['--import', 'tsx', '/srv/aa/dist/cli.js'] };
     expect(acpMcpServers('tok-1', '/run/aa.sock', '/work/p', self)).toEqual([
       {
-        name: 'chat',
+        name: 'fh',
         command: '/usr/bin/node',
         args: ['--import', 'tsx', '/srv/aa/dist/cli.js', 'mcp'],
         env: [
           { name: 'FLEETHERD_TURN_TOKEN', value: 'tok-1' },
           { name: 'FLEETHERD_SOCKET', value: '/run/aa.sock' },
           { name: 'FLEETHERD_CWD', value: '/work/p' },
+        ],
+      },
+    ]);
+  });
+
+  it('hands remote sessions the same fh tool server over the host shim', () => {
+    expect(remoteMcpServers('tok-2', { shim: '/opt/fh/bin/fleetherd', socket: '/run/remote.sock' }, '/srv/repo')).toEqual([
+      {
+        name: 'fh',
+        command: '/opt/fh/bin/fleetherd',
+        args: ['mcp'],
+        env: [
+          { name: 'FLEETHERD_TURN_TOKEN', value: 'tok-2' },
+          { name: 'FLEETHERD_REMOTE_SOCK', value: '/run/remote.sock' },
+          { name: 'FLEETHERD_CWD', value: '/srv/repo' },
         ],
       },
     ]);
@@ -1479,13 +1495,13 @@ describe('what the agent is given', () => {
 
 describe('codex MCP calls', () => {
   // codex-acp 2.18.0's own frames (McpToolReporter), 2026-12-27; names changed.
-  const input = { server: 'chat', tool: 'send_file', arguments: { path: '/srv/plan.pdf' } };
+  const input = { server: 'fh', tool: 'send_file', arguments: { path: '/srv/plan.pdf' } };
 
   it('names the tool, with the server and its arguments as the preview, not `Bash`', () => {
     const { st, events } = recorder();
-    feed(st, { sessionUpdate: 'tool_call', toolCallId: 't1', title: 'chat: send_file', kind: 'execute', rawInput: input, status: 'in_progress' });
-    feed(st, { sessionUpdate: 'tool_call_update', toolCallId: 't1', title: 'chat: send_file', rawInput: input, status: 'completed' });
-    expect(events).toEqual(['start:MCP send_file|chat /srv/plan.pdf', 'finish:MCP send_file|true']);
+    feed(st, { sessionUpdate: 'tool_call', toolCallId: 't1', title: 'fh: send_file', kind: 'execute', rawInput: input, status: 'in_progress' });
+    feed(st, { sessionUpdate: 'tool_call_update', toolCallId: 't1', title: 'fh: send_file', rawInput: input, status: 'completed' });
+    expect(events).toEqual(['start:MCP send_file|fh /srv/plan.pdf', 'finish:MCP send_file|true']);
   });
 
   it('leaves a shell command, and a call that only looks alike, as they were', () => {
@@ -1498,10 +1514,10 @@ describe('codex MCP calls', () => {
 
 describe('toolLabel', () => {
   it('names an MCP tool by its own name instead of the bare "Tool" every one would share', () => {
-    expect(toolLabel('other', 'mcp__chat__schedule')).toBe('schedule');
+    expect(toolLabel('other', 'mcp__fh__schedule')).toBe('schedule');
     expect(toolLabel(undefined, 'mcp__tackle_twist__send_file')).toBe('send_file');
     expect(toolLabel('other', 'something else')).toBe('Tool');
-    expect(toolLabel('execute', 'mcp__chat__x')).toBe('Bash');
+    expect(toolLabel('execute', 'mcp__fh__x')).toBe('Bash');
   });
 
   it('takes a bare identifier in the title as the tool name under kind "other"', () => {
