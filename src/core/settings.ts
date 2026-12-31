@@ -1,5 +1,5 @@
 import type { AgentDef, Config, PermissionLevel, SessionScope } from '../config/schema.js';
-import { agentDisplayName, findAgent, PERMISSION_LEVELS, REVIEW_ARGS_HARNESSES } from '../config/schema.js';
+import { agentDisplayName, findAgent, PERMISSION_LEVELS } from '../config/schema.js';
 import type {
   EffortSelector,
   SessionModeSelector,
@@ -66,20 +66,6 @@ import {
  * model.<agent>` writes the persisted default. The override outranks the default (see
  * agent-acp.ts applyModelPreference), so an ack says so when one is in the way.
  *
- * ── Why auto review is in this table ──────────────────────────────────────────
- * `review.agent` and `review.model` are the same kind of Tuesday decision as the rest: which agent
- * reviews a quiet conversation — and, when its own model is the wrong trade for the job, which
- * model reviews use — is a judgement about cost and quality, not deployment plumbing. Leaving it
- * to a file edit meant the feature could only be turned on by someone with a shell, on the machine
- * that runs the daemon. Two things make it safe enough for chat. Any agent can review, because
- * what a reviewer may do is the gateway's to decide, not the agent's: its tools are switched off
- * where the harness allows it and every permission it asks for is refused (AGENTS.md invariant 8,
- * daemon/review-run.ts) — so the row offers every agent. And the sweep re-reads `review` from the
- * live Config at the start of every pass (daemon/review.ts `reviewer()`), so a change lands on the
- * next sweep, within a minute, without restarting anything. The other kind of reviewer,
- * `review.api`, carries a URL and a key and stays in config.yaml: picking an agent here replaces
- * it, but nothing here writes one.
- *
  * ── Why an agent's permission level is in this table ──────────────────────────
  * `agents[].permissions` is the one field of an agent definition besides its model that is here,
  * though the rest of the definition is refused by name. How an agent is launched is a definition;
@@ -114,8 +100,6 @@ export type SettingId =
   | 'stream'
   | 'voice'
   | 'cleanup'
-  | 'review.agent'
-  | 'review.model'
   | 'iterate.agent'
   | 'iterate.model'
   | 'iterate.effort'
@@ -323,13 +307,6 @@ const MAX_DURATION_MS = 30 * 24 * 3_600_000;
 const CLEAR_TOKENS = new Set(['-', 'default', 'unset', 'clear', 'none']);
 
 /**
- * Tokens that turn auto review off. `off` is the word both surfaces print, and the rest are the
- * clearing vocabulary this table already uses, so `/setting review -` does what it says everywhere
- * else rather than looking for an agent literally named "-".
- */
-const REVIEW_OFF = new Set(['off', ...CLEAR_TOKENS]);
-
-/**
  * Most options a text answer lists before it stops being scannable on a phone. Past this the answer
  * is a narrower query (or the menu), not a longer message — the same cap MODEL_MATCH_MAX sets.
  */
@@ -435,13 +412,6 @@ const KEY_ALIASES: Record<string, SettingId> = {
   'voice.cleanup': 'cleanup',
   voicecleanup: 'cleanup',
   'voice-cleanup': 'cleanup',
-  // `review` alone is the reviewer: the model is the optional half, and the one a bare word would
-  // surprise someone into setting ("/setting review off" must turn the feature off, not clear a
-  // model that is following its agent).
-  review: 'review.agent',
-  'review.agent': 'review.agent',
-  reviewer: 'review.agent',
-  'review.model': 'review.model',
   locale: 'locale',
   'config.locale': 'locale',
   lang: 'locale',
@@ -474,26 +444,6 @@ export function delegationValue(confirm: Config['delegation']['confirm']): 'on' 
 
 /** What an unset `agents[].model` means: the harness picks. */
 const MODEL_UNSET = '(harness default)';
-
-/**
- * What an unset `review.model` means: the reviewer's own `model`, or the harness default when the
- * agent has none either. Deliberately not MODEL_UNSET — a review does not fall back to the harness
- * before it falls back to the agent.
- */
-const REVIEW_MODEL_UNSET = "agent's own";
-
-/** The reviewer's row value: off, the agent, the endpoint — never a stale id dressed up as a name. */
-function reviewAgentValue(cfg: Config): string {
-  if (cfg.review?.api) return `api · ${cfg.review.api.model}`;
-  return cfg.review?.agent ? agentLabel(cfg, cfg.review.agent) : 'off';
-}
-
-/** The review model's row value, with the inherited case said rather than left blank. */
-function reviewModelValue(cfg: Config): string {
-  if (!cfg.review) return 'off';
-  if (cfg.review.api) return `${cfg.review.api.model} (review.api)`;
-  return cfg.review.model ?? REVIEW_MODEL_UNSET;
-}
 
 /**
  * Every row of the settings screen, in a stable order.
@@ -583,22 +533,7 @@ export function settingsRows(
       }
     );
   }
-  // Last, so every row above keeps the index a menu frozen earlier may still carry. Both are shown
-  // even when review is off: the model row is where "follow the reviewer's own model" is read, and
-  // hiding it would leave the screen unable to say what turning review on would use.
   rows.push(
-    {
-      id: 'review.agent',
-      label: tSettings(locale, 'row.reviewAgent.label'),
-      value: reviewAgentValue(cfg),
-      effect: 'live',
-    },
-    {
-      id: 'review.model',
-      label: tSettings(locale, 'row.reviewModel.label'),
-      value: reviewModelValue(cfg),
-      effect: 'live',
-    },
     {
       id: 'locale',
       label: tSettings(locale, 'row.locale.label'),
@@ -715,10 +650,6 @@ export function settingDescription(row: SettingRow, locale: Locale = 'en'): stri
       return tSettings(locale, 'desc.voice');
     case 'cleanup':
       return tSettings(locale, 'desc.cleanup');
-    case 'review.agent':
-      return tSettings(locale, 'desc.reviewAgent');
-    case 'review.model':
-      return tSettings(locale, 'desc.reviewModel');
     case 'locale':
       return tSettings(locale, 'desc.locale');
     default: {
@@ -809,9 +740,6 @@ function settingGroup(row: SettingRow, locale: Locale = 'en'): string {
     case 'voice':
     case 'cleanup':
       return tSettings(locale, 'group.voice');
-    case 'review.agent':
-    case 'review.model':
-      return tSettings(locale, 'group.reviews');
     case 'iterate.agent':
     case 'iterate.model':
     case 'iterate.effort':
@@ -832,9 +760,6 @@ function settingGroupNote(row: SettingRow, locale: Locale = 'en'): string | unde
   // spelling them out here ran to nine lines on a phone (2026-11-18).
   if (row.id === 'agent') {
     return tSettings(locale, 'group.note.agents');
-  }
-  if (row.id === 'review.agent') {
-    return tSettings(locale, 'group.note.reviews');
   }
   if (row.id === 'iterate.agent') {
     return tSettings(locale, 'group.note.iterate');
@@ -870,10 +795,6 @@ function settingHint(row: SettingRow, locale: Locale = 'en'): string | undefined
       return tSettings(locale, 'hint.voice');
     case 'cleanup':
       return tSettings(locale, 'hint.cleanup');
-    case 'review.agent':
-      return tSettings(locale, 'hint.reviewAgent');
-    case 'review.model':
-      return tSettings(locale, 'hint.reviewModel');
     case 'locale':
       return tSettings(locale, 'hint.locale');
     default: {
@@ -906,12 +827,10 @@ export function settingControl(row: SettingRow): 'switch' | 'choice' | 'list' {
     case 'idle':
     case 'keep-context':
     case 'scope':
-    case 'review.agent':
     case 'iterate.agent':
     case 'locale':
       return 'choice';
     case 'model':
-    case 'review.model':
     case 'iterate.model':
     // Not a choice, though its list is short: the levels are the model's, and a role may name another.
     case 'iterate.effort':
@@ -1035,21 +954,6 @@ function modelOption(m: { value: string; name: string }): SettingOption {
   return { raw: m.value, label: name || m.value, ...(name && name !== m.value ? { title: m.value, detail: name } : {}) };
 }
 
-function reviewModelOptions(
-  row: SettingRow,
-  cfg: Config,
-  ctx: SettingsContext,
-  locale: Locale
-): SettingOption[] {
-  if (!cfg.review?.agent) return [];
-  return [
-    ...modelList(row, cfg, ctx).map(modelOption),
-    ...(cfg.review.model !== undefined
-      ? [{ raw: '-', label: clearedReviewModelLabel(cfg, locale) }]
-      : []),
-  ];
-}
-
 function iterateOptions(row: SettingRow, cfg: Config, ctx: SettingsContext, locale: Locale): SettingOption[] {
   if (row.id === 'iterate.agent') {
     return [{ raw: '-', label: iterateFallback(cfg, locale) }, ...cfg.agents.map((a) => ({ raw: a.id, label: agentLabel(cfg, a.id) }))];
@@ -1119,21 +1023,6 @@ export function settingOptions(
       ];
     case 'permissions':
       return permissionOptions(row, cfg, ctx, locale);
-    case 'review.agent': {
-      // Every agent: the review's switches and refusals are the gateway's (daemon/review-run.ts).
-      const off = {
-        raw: 'off',
-        label: tSettings(locale, 'option.review.off'),
-        title: 'off',
-        detail: tSettings(locale, 'option.review.offDetail'),
-      };
-      return [
-        off,
-        ...cfg.agents.map((a) => ({ raw: a.id, label: agentLabel(cfg, a.id) })),
-      ];
-    }
-    case 'review.model':
-      return reviewModelOptions(row, cfg, ctx, locale);
     case 'idle':
       return durationOptions(IDLE_PRESETS, tSettings(locale, 'option.idle.never'), tSettings(locale, 'option.idle.neverDetail'));
     case 'keep-context':
@@ -1263,9 +1152,7 @@ function cfgModel(cfg: Config, agentId: string | undefined): string | undefined 
 }
 
 /**
- * The agent whose model list a row offers. A per-agent model row names it in `target`; the review
- * model is the reviewer's list, because that is the model a review would actually pass to
- * `agy --model` (and the one "follow the reviewer" means).
+ * The agent whose model list a row offers. A per-agent model row names it in `target`.
  *
  * Exported because the daemon has to ask the SAME agent for a cold list — see conversation.ts
  * settingOptionsFor, which warms the catalog before the screen is drawn.
@@ -1273,7 +1160,6 @@ function cfgModel(cfg: Config, agentId: string | undefined): string | undefined 
 export function modelListAgent(row: SettingRow, cfg: Config): string | undefined {
   // A permission row's levels come from the same session as the model list — its modes.
   if (row.id === 'model' || row.id === 'permissions') return row.target;
-  if (row.id === 'review.model') return cfg.review?.agent;
   const iterate = iterateSetting(row);
   return iterate && iterate.field !== 'agent' ? cfg.iterate?.[iterate.role]?.agent : undefined;
 }
@@ -1294,14 +1180,6 @@ function modelList(row: SettingRow, cfg: Config, ctx: SettingsContext): readonly
 function clearedModelLabel(row: SettingRow, locale: Locale = 'en'): string {
   if (row.pod?.model) return `${row.pod.model} (pod.yaml)`;
   return locale === 'zh-CN' ? '宿主默认' : MODEL_UNSET;
-}
-
-/** What a review model falls back to: the reviewer's own model, named so the choice is explicit. */
-function clearedReviewModelLabel(cfg: Config, locale: Locale = 'en'): string {
-  if (cfg.review?.agent) {
-    return locale === 'zh-CN' ? `跟随 ${cfg.review.agent} (其自身模型)` : `follow ${cfg.review.agent} (its own model)`;
-  }
-  return locale === 'zh-CN' ? '代理自身模型' : REVIEW_MODEL_UNSET;
 }
 
 /**
@@ -1375,10 +1253,6 @@ export function parseSettingValue(
       return parseModelValue(input, row, cfg, ctx, locale);
     case 'permissions':
       return parsePermissionsValue(input, row, cfg, ctx);
-    case 'review.agent':
-      return parseReviewAgentValue(input, cfg);
-    case 'review.model':
-      return parseReviewModelValue(input, row, cfg, ctx, locale);
     case 'delegation':
       return parseDelegationValue(input);
     case 'idle':
@@ -1469,44 +1343,6 @@ function parseModelName(
   };
 }
 
-/**
- * The reviewer: `off`, or any agent. What it gives up is said in the note — a review model or an
- * endpoint set before, extra arguments the new reviewer would not read — because the writer drops
- * them with this value (daemon/settings-store.ts reviewCompanions), not silently.
- */
-function parseReviewAgentValue(input: string, cfg: Config): ParsedSettingValue {
-  if (REVIEW_OFF.has(input.toLowerCase())) {
-    const gone = [cfg.review?.model ? 'review model' : '', cfg.review?.api ? '`review.api` endpoint' : '']
-      .filter(Boolean)
-      .join(' and ');
-    return {
-      kind: 'value',
-      value: undefined,
-      display: 'off',
-      ...(gone ? { note: `The ${gone} set here ${gone.includes(' and ') ? 'are' : 'is'} removed with it.` } : {}),
-    };
-  }
-  const match = cfg.agents.find((a) => a.id.toLowerCase() === input.toLowerCase());
-  if (!match) {
-    return {
-      kind: 'invalid',
-      reason: `No agent named \`${input}\`. Configured: ${cfg.agents.map((a) => a.id).join(', ')}.`,
-    };
-  }
-  const notes = [
-    cfg.review?.api ? `Reviews went to the \`review.api\` endpoint (${cfg.review.api.model}); that is removed, a review has one reviewer.` : '',
-    cfg.review?.args && !REVIEW_ARGS_HARNESSES.has(match.harness)
-      ? `\`review.args\` is removed: it is for a custom, gemini or dsh reviewer, and ${match.id} is ${match.harness}.`
-      : '',
-  ].filter(Boolean);
-  return {
-    kind: 'value',
-    value: match.id,
-    display: agentLabel(cfg, match.id),
-    ...(notes.length ? { note: notes.join(' ') } : {}),
-  };
-}
-
 /** A role's agent, model or effort. A new agent takes the model and effort with it (daemon/settings-store.ts). */
 function parseIterateValue(
   input: string,
@@ -1534,35 +1370,6 @@ function parseIterateValue(
   const level = listed.find((o) => o.value.toLowerCase() === wanted) ?? listed.find((o) => o.name.toLowerCase() === wanted);
   if (level) return { kind: 'value', value: level.value, display: level.value };
   return { kind: 'value', value: input, display: input, note: tSettings(locale, 'iterate.effortTyped', { agent: own.agent }) };
-}
-
-/** Why the review model is not set here when reviews go to an endpoint. */
-const REVIEW_API_MODEL =
-  'Reviews go to the `review.api` endpoint, whose model is `review.api.model` in config.yaml, beside its URL and key.';
-
-/** A review model: only meaningful with an agent reviewer, and following it until one is named. */
-function parseReviewModelValue(
-  input: string,
-  row: SettingRow,
-  cfg: Config,
-  ctx: SettingsContext,
-  locale: Locale = 'en'
-): ParsedSettingValue {
-  if (cfg.review?.api) return { kind: 'invalid', reason: REVIEW_API_MODEL };
-  const reviewer = cfg.review?.agent;
-  if (!reviewer) {
-    return {
-      kind: 'invalid',
-      reason: 'Turn auto review on first: `/setting review.agent <agent>`.',
-    };
-  }
-  return parseModelName(
-    input,
-    modelList(row, cfg, ctx),
-    reviewer,
-    clearedReviewModelLabel(cfg, locale),
-    `${reviewer} did not offer its model list here — saved as typed, so check it is a name that agent accepts.`
-  );
 }
 
 /**
@@ -1657,13 +1464,6 @@ export function settingLocation(row: SettingRow): SettingLocation {
       return { kind: 'path', path: ['voice', 'confirm'] };
     case 'cleanup':
       return { kind: 'path', path: ['voice', 'cleanup'] };
-    case 'review.agent':
-      // Clearing this deletes the whole `review:` block — `agent` is required whenever the block
-      // exists, so a lone `review.model` would be a config the next start refuses. See the
-      // `emptied` substitution in daemon/settings-store.ts.
-      return { kind: 'path', path: ['review', 'agent'] };
-    case 'review.model':
-      return { kind: 'path', path: ['review', 'model'] };
     case 'locale':
       return { kind: 'path', path: ['locale'] };
     default: {
@@ -1699,15 +1499,6 @@ function parseBooleanValue(input: string): ParsedSettingValue {
   if (on.has(norm)) return { kind: 'value', value: true, display: 'on' };
   if (off.has(norm)) return { kind: 'value', value: false, display: 'off' };
   return { kind: 'invalid', reason: `\`${input}\` is not on or off.` };
-}
-
-/**
- * The stored reviewer. An endpoint is a reviewer too: reading it as unset would answer "already
- * off" to `off` and keep it. Its path, not an id, so no agent's id can be mistaken for it.
- */
-function storedReviewer(cfg: Config): string | undefined {
-  if (cfg.review?.agent) return cfg.review.agent;
-  return cfg.review?.api ? 'review.api' : undefined;
 }
 
 function storedModel(row: SettingRow, cfg: Config): string | undefined {
@@ -1757,10 +1548,6 @@ export function readSettingValue(row: SettingRow, cfg: Config): string | number 
     case 'voice':
     case 'cleanup':
       return readVoiceSetting(id, cfg);
-    case 'review.agent':
-      return storedReviewer(cfg);
-    case 'review.model':
-      return cfg.review ? cfg.review.model : undefined;
     case 'locale':
       return cfg.locale ?? 'en';
     default: {
@@ -1904,12 +1691,6 @@ export function settingTypedOnlyHint(
   if (row.id === 'model' || row.id === 'iterate.model') return modelListHint(row, cfg, ctx);
   if (row.id === 'iterate.effort') return effortHint(row, cfg, ctx, locale);
   if (row.id === 'permissions') return permissionsHint(row, cfg, ctx);
-  if (row.id === 'review.model') {
-    if (cfg.review?.api) return REVIEW_API_MODEL;
-    return cfg.review
-      ? modelListHint(row, cfg, ctx)
-      : 'Turn auto review on first: `/setting review.agent <agent>`.';
-  }
   return settingOptions(row, cfg, ctx).length > 0 ? undefined : 'Type a value instead.';
 }
 
@@ -1917,7 +1698,7 @@ export function settingTypedOnlyHint(
  * The model row's sentence: nothing when there is a list, else why there is none and what to type.
  * Each reason is its own sentence because each is a different problem: one is a moment's wait, one
  * is the harness, one is an agent that would not start. The agent is the row's list owner
- * (modelListAgent), so the review model speaks about the reviewer rather than about itself.
+ * (modelListAgent).
  */
 function modelListHint(row: SettingRow, cfg: Config, ctx: SettingsContext): string | undefined {
   if (modelList(row, cfg, ctx).length > 0) return undefined;
@@ -2575,7 +2356,7 @@ export function buildSettingValueMenu(menu: {
 /** A model is taken by any name the harness accepts, listed or not (parseModelValue), and an effort by any level. */
 function typedControl(reqId: string, row: SettingRow, locale: Locale): { typed?: SettingsScreenTyped } {
   const effort = row.id === 'iterate.effort';
-  if (!effort && row.id !== 'model' && row.id !== 'review.model' && row.id !== 'iterate.model') return {};
+  if (!effort && row.id !== 'model' && row.id !== 'iterate.model') return {};
   const placeholder = tSettings(locale, effort ? 'menu.typeEffortPlaceholder' : 'menu.typeModelPlaceholder');
   return { typed: { buttonId: settingTypeButtonId(reqId), placeholder } };
 }
@@ -2612,8 +2393,6 @@ function settingsValueScreen(
   const def = row.target && !iterateSetting(row) ? findAgent(extra.cfg, row.target) : undefined;
   const unset = rowUnset(row);
   const source = valueSource(row, extra.cfg, locale);
-  // The review model's list is the reviewer's, so the header names that agent the way a per-agent
-  // row names its own — otherwise "Now: agent's own" would leave the agent implicit.
   const listAgent = modelListAgent(row, extra.cfg);
   const listDef = listAgent && listAgent !== row.target ? findAgent(extra.cfg, listAgent) : def;
   return {
@@ -2677,13 +2456,8 @@ export function settingCurrentRaw(row: SettingRow): string {
   switch (row.id) {
     case 'agent':
       return row.value.split(' · ')[0] ?? row.value;
-    case 'review.agent':
-      // `off` has no harness suffix to strip; an agent's label does (`ag · agy`).
-      return row.value === 'off' ? 'off' : (row.value.split(' · ')[0] ?? row.value);
     case 'model':
       return row.value === MODEL_UNSET || row.value === '宿主默认' ? '-' : row.value;
-    case 'review.model':
-      return row.value === REVIEW_MODEL_UNSET || row.value === '代理自身模型' ? '-' : row.value;
     case 'locale': {
       const match = SUPPORTED_LOCALES.find((l) => l.label === row.value || l.code === row.value);
       return match ? match.code : row.value;

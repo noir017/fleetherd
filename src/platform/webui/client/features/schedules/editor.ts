@@ -764,8 +764,6 @@ export function formatEditorSubline(task: SchedulePanelTask | null, nowMs: numbe
     bits.push(tr('sched.runningNow'));
   } else if (taskState === 'active' && task.nextAt) {
     bits.push(tr('sched.nextFull', { when: formatStamp(task.nextAt, nowMs, task.tz), left: formatDueIn(task.nextAt, nowMs) }));
-  } else if (taskState === 'expired' && task.expiresAt !== undefined) {
-    bits.push(tr('taskPage.until', { when: formatStamp(task.expiresAt, nowMs, task.tz) }));
   }
   const last = formatLastRunShort(task, nowMs);
   if (last) bits.push(last);
@@ -971,7 +969,7 @@ class ScheduleEditor implements ScheduleEditorController {
   private _comesBackLate(detail: TaskPageDetail, values: TaskFormValues, topics: readonly TopicInfo[], nowMs: number): boolean {
     const { kind, session, whenMode, cron, at, tz, targetKind, targetOther } = values;
     const minute = Math.floor(nowMs / 60_000);
-    const asked = JSON.stringify([detail.keepContextMs, detail.task?.expiresAt, kind, session, whenMode, cron, at, tz, targetKind, targetOther, minute]);
+    const asked = JSON.stringify([detail.keepContextMs, kind, session, whenMode, cron, at, tz, targetKind, targetOther, minute]);
     if (this._late?.asked !== asked) this._late = { asked, late: comesBackLate(detail, values, topics, nowMs) };
     return this._late.late;
   }

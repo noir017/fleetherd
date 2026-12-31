@@ -121,7 +121,6 @@ describe('PluginManifestSchema', () => {
       'topic',
       'history',
       'schedules',
-      'reviews',
       'skills',
       'notifications',
       'settings',

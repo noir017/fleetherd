@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { archiveOverflow, ARCHIVE_AFTER_MS, closedWhilePaused, dueForArchive, endedAt } from './schedule-archive.js';
+import { archiveOverflow, ARCHIVE_AFTER_MS, dueForArchive, endedAt } from './schedule-archive.js';
 import type { ScheduleTask } from './schedule.js';
 
 const T = Date.UTC(2026, 10, 1);
@@ -42,12 +42,6 @@ describe('what is over, and since when', () => {
   it('is due a day after it ended', () => {
     expect(dueForArchive(task({}), T + ARCHIVE_AFTER_MS - 1)).toBe(false);
     expect(dueForArchive(task({}), T + ARCHIVE_AFTER_MS)).toBe(true);
-  });
-
-  it('sees a paused task whose window closed, and leaves one that has none', () => {
-    expect(closedWhilePaused(task({ state: 'paused', expiresAt: T + HOUR }), T + HOUR)).toBe(true);
-    expect(closedWhilePaused(task({ state: 'paused', expiresAt: T + HOUR }), T)).toBe(false);
-    expect(closedWhilePaused(task({ state: 'paused' }), T + 9999 * HOUR)).toBe(false);
   });
 });
 

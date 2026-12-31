@@ -202,7 +202,7 @@ Common chat platform blocks (add under `platforms:` and add `<instance-id>:<user
     protocol: ws
 ```
 
-For QQ, LINE, WeCom, DingTalk, `routing.pipeline`, `hosts`, `voice`, `review`, `skills`, or `mcp`, consult `skill/references/config.md`.
+For QQ, LINE, WeCom, DingTalk, `routing.pipeline`, `hosts`, `voice`, `skills`, or `mcp`, consult `skill/references/config.md`.
 
 ---
 

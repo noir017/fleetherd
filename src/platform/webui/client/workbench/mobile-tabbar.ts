@@ -30,9 +30,8 @@ export interface MobileMoreExtraItem {
 }
 
 export interface MobileMoreState {
-  readonly prefsBadge?: string;
   readonly extraItems?: readonly MobileMoreExtraItem[];
-  /** Fixed rows (reviews, history, settings) left out because the bottom bar already has them. */
+  /** Fixed rows (history, settings) left out because the bottom bar already has them. */
   readonly hiddenItems?: readonly string[];
   readonly notificationsEnabled?: boolean;
   readonly lowAttention?: boolean;
@@ -42,8 +41,6 @@ export interface MobileMoreState {
   readonly version?: string;
   readonly runningCount?: number;
   readonly idleCount?: number;
-  readonly onOpenPrefs?: () => void;
-  readonly onOpenReviews?: () => void;
   readonly onOpenHistory?: () => void;
   readonly onOpenSettings?: () => void;
   readonly onOpenExtra?: (viewId: string) => void;
@@ -204,23 +201,6 @@ function buildMoreNavItems(
   iconTpl: (name: string) => TemplateResult | undefined,
 ): GroupedListItem[] {
   const items: GroupedListItem[] = [
-    {
-      id: 'review-prefs',
-      label: tr('mobile.prefs'),
-      icon: iconTpl('bulb'),
-      iconBox: true,
-      value: state.prefsBadge,
-      chevron: true,
-      onClick: () => state.onOpenPrefs?.(),
-    },
-    {
-      id: 'reviews',
-      label: tr('mobile.reviews'),
-      icon: iconTpl('eye'),
-      iconBox: true,
-      chevron: true,
-      onClick: () => state.onOpenReviews?.(),
-    },
     {
       id: 'history',
       label: tr('mobile.history'),

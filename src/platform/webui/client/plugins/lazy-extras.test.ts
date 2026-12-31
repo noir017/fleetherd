@@ -18,7 +18,6 @@ import {
   createLazyIteratePlugin,
   createLazyPalettePlugin,
   createLazyPanel,
-  createLazyReviewsPlugin,
   createLazySchedulesPlugin,
   createLazySettingsPlugin,
   createLazySkillsPlugin,
@@ -94,7 +93,6 @@ function dummyExtras(overrides: Partial<WorkbenchExtrasModule> = {}): WorkbenchE
     createIteratePlugin: () => noop('iterate'),
     createPalettePlugin: () => noop('palette'),
     createReaderPlugin: () => noop('reader'),
-    createReviewsPlugin: () => noop('reviews'),
     createSchedulesPlugin: () => noop('schedules'),
     createSettingsPlugin: () => noop('settings'),
     createSkillsPlugin: () => noop('skills'),
@@ -391,12 +389,11 @@ describe('lazy-extras', () => {
     registry.dispose();
   });
 
-  it('registers lazy sidebar activities in order: schedules(20), schedule-sessions(21), skills(30), reviews(40), history(50), settings(100)', async () => {
+  it('registers lazy sidebar activities in order: schedules(20), schedule-sessions(21), skills(30), history(50), settings(100)', async () => {
     const { registry, events, manager } = makeHarness();
     const loader = createExtrasLoader({ bundleUrl: null });
     manager.register(createLazyHistoryPlugin(loader), { builtin: true });
     manager.register(createLazySchedulesPlugin(loader), { builtin: true });
-    manager.register(createLazyReviewsPlugin(loader), { builtin: true });
     manager.register(createLazySkillsPlugin(loader), { builtin: true });
     manager.register(
       createLazySettingsPlugin(loader, { instrOk: false, listDeviceSections: () => [] }),
@@ -408,7 +405,6 @@ describe('lazy-extras', () => {
       ['schedules', 20],
       ['schedule-sessions', 21],
       ['skills', 30],
-      ['reviews', 40],
       ['history', 50],
       ['settings', 100],
     ]);

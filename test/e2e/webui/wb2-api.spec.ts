@@ -15,37 +15,6 @@ const ACTIVE_TOPIC = 'API workbench topic';
 const NEW_TOPIC = 'Fresh setup topic';
 const MOBILE_NEW_TOPIC = 'Fresh mobile topic';
 
-const MOCK_REVIEW_LIST = {
-  enabled: true,
-  running: true,
-  pending: [],
-  reviews: [
-    {
-      id: 'review:web#main#11111111:1',
-      title: 'Deploy notes for 3.39',
-      at: Date.UTC(2026, 10, 25, 9, 40),
-      outcome: 'changed',
-      summary: '1 skill change',
-      reviewer: 'ag@buildbox',
-      model: 'gemini-3.8-flash',
-      messagesRead: 18,
-      durationMs: 130_000,
-      changes: [
-        {
-          action: 'patch',
-          name: 'deploy-check',
-          reason: 'Add git fetch before tagging',
-          applied: true,
-          revertId: 'abcdef1',
-          diff: 'diff --git a/skills/deploy-check/SKILL.md b/skills/deploy-check/SKILL.md\n@@ -1,2 +1,3 @@\n # Deploy\n+1. Run git fetch first\n 2. Run tests',
-        },
-      ],
-      preferences: [],
-      invalid: [],
-    },
-  ],
-};
-
 test.beforeAll(async () => {
   gateway = await startGateway();
   fs.mkdirSync(path.join(gateway.workDir, 'sub-a', 'nested'), { recursive: true });
@@ -177,43 +146,7 @@ test.describe('wb2-api: desktop workbench integrations', () => {
   });
 });
 
-test.describe('wb2-api: reviews and mobile workbench integrations', () => {
-
-  test('desktop: review detail shows reviewer/model/messages/duration, inline diff, and confirmed revert', async ({ page }) => {
-    await page.setViewportSize({ width: 1440, height: 900 });
-    let revertedBody: Record<string, unknown> | null = null;
-    await page.route('**/api/reviews', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(MOCK_REVIEW_LIST) }));
-    await page.route('**/api/reviews/op', async (route) => {
-      revertedBody = route.request().postDataJSON() as Record<string, unknown>;
-      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(MOCK_REVIEW_LIST) });
-    });
-
-    await loginViaUi(page, gateway.baseUrl, gateway.secret);
-    await page.locator('[data-activity-id="reviews"]').first().click();
-    const revRow = page.locator('.fh-reviews-view [data-rev]').first();
-    await expect(revRow).toBeVisible();
-    await revRow.click();
-
-    const meta = page.locator('.fh-review-editor [data-rev-meta]');
-    await expect(meta).toContainText('ag@buildbox');
-    await expect(meta).toContainText('gemini-3.8-flash');
-    await expect(meta).toContainText('18');
-    await expect(meta).toContainText('2m 10s');
-
-    const diffEl = page.locator('.fh-review-editor [data-rev-diff]');
-    await expect(diffEl).toBeVisible();
-    await expect(diffEl).toContainText('+1. Run git fetch first');
-
-    const revertBtn = page.locator('.fh-review-editor [data-rev-revert="abcdef1"]');
-    await expect(revertBtn).toBeVisible();
-    await revertBtn.click();
-
-    const confirmBtn = page.locator('.fh-dialog .fh-btn--danger, .fh-dialog [data-dialog-confirm]').first();
-    await expect(confirmBtn).toBeVisible();
-    await confirmBtn.click();
-    await expect.poll(() => revertedBody).toEqual({ action: 'revert', name: 'deploy-check', id: 'abcdef1' });
-  });
-
+test.describe('wb2-api: mobile workbench integrations', () => {
   test('mobile: inline new topic agent + folder picker and status permission chip render cleanly', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await loginViaUi(page, gateway.baseUrl, gateway.secret);

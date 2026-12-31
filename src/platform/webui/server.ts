@@ -90,7 +90,6 @@ import {
   OptionChooseRequestSchema,
   SeenRequestSchema,
   SkillOpRequestSchema,
-  ReviewOpRequestSchema,
   FilesWriteRequestSchema,
   FilesCreateRequestSchema,
   FilesRenameRequestSchema,
@@ -560,9 +559,6 @@ const GUARDED: Route[] = [
   { method: 'GET', path: '/api/skills', run: skillsList },
   { method: 'GET', path: '/api/skills/searches', run: skillSearches },
   { method: 'POST', path: '/api/skills/op', run: skillsOp },
-  { method: 'GET', path: '/api/reviews', run: reviewsList },
-  // Dismissing a preference suggestion — the Reviews tab's only write, to reviews.json alone.
-  { method: 'POST', path: '/api/reviews/op', run: reviewsOp },
   // The git window: the change list for one comparison, one file's two sides and patch, the
   // branches a base may name, and the repository's history — one page of commits, one commit and
   // one of its files. Read-only — there is no stage, commit or discard route here, and nothing in
@@ -1600,26 +1596,6 @@ async function skillsOp({ req, res }: Req, ctx: Ctx): Promise<void> {
   if (!parsed) return;
   const result = await ctx.room.skillOp(parsed);
   send(req, res, result.ok ? 200 : 400, result);
-}
-
-/**
- * Every recorded automatic review, for the panel's Reviews tab, with the preference suggestions
- * still pending.
- *
- * A review is written by the sweep through the skill store's own rules, and the only way to undo
- * one is the `fleetherd skills revert` / `archive` command the row names. Nothing the page posts
- * changes a review or a skill — see `useReviewPanel`.
- */
-function reviewsList({ req, res }: Req, ctx: Ctx): void {
-  send(req, res, 200, ctx.room.reviews());
-}
-
-/** Dismiss a pending suggestion or revert an applied skill change, answering with the fresh list. */
-async function reviewsOp({ req, res }: Req, ctx: Ctx): Promise<void> {
-  const parsed = await readBody(req, res, ReviewOpRequestSchema);
-  if (!parsed) return;
-  const result = await ctx.room.reviewOp(parsed);
-  send(req, res, result.ok ? 200 : 400, result.ok ? result.list : { error: result.error });
 }
 
 /**

@@ -81,7 +81,6 @@ naming it, and they are all of them:
 | `client/features/history/` | Built-in `history` plugin (`plugin.ts`, `view.ts`, `editor.ts`, `helpers.ts`): conversation library sidebar view and read-only transcript editor |
 | `client/features/schedules/` | Built-in `schedules` plugin (`plugin.ts`, `store.ts`, `view.ts`, `editor.ts`, `helpers.ts`, `types.ts`): scheduled Tasks/Sessions sidebar view and task detail/edit/create editor |
 | `client/features/iterate/` | Built-in `iterate` plugin (`plugin.ts`, `store.ts`, `view.ts`, `actions.ts`, `editor.ts`, `form.ts`, `list.ts`, `needs.ts`, `doing.ts`, `queue.ts`, `done.ts`, `sorting.ts`, `wholes.ts`, `check.ts`, `evidence.ts`, `pages.ts`, `record-list.ts`, `job-record.ts`, `took.ts`, `project-dirs.ts`, `words.ts`, `types.ts`): the list on the right side and an iteration's page. `words.ts` is in `app-*.js` too, for the topic rows and the strip — see [Iterations](#iterations) |
-| `client/features/reviews/` | Built-in `reviews` plugin (`plugin.ts`, `store.ts`, `view.ts`, `editor.ts`, `types.ts`): auto-review sidebar view, review detail editor (`review`), and pending preference suggestions editor (`review-prefs`) with Adopt/Dismiss |
 | `client/features/skills/` | Built-in `skills` plugin (`plugin.ts`, `store.ts`, `view.ts`, `editor.ts`, `filtering.ts`, `new-dialog.ts`, `types.ts`): managed skills sidebar view and `SKILL.md` / file / history editor; `searches-source.ts` hands the library's missed and unread searches (`/api/skills/searches`) to the notifications view |
 | `client/features/gateway-plugins/` | Built-in `gateway-plugins` plugin (`plugin.ts`, `shell-state.ts`, `store.ts`, `view.ts`, `editor.ts`, `settings-form.ts`, `logs-section.ts`, `types.ts` + `styles/gateway-plugins.css`): lazy-loaded management page for out-of-process gateway plugins (distinct from browser Web UI plugins); hides its activity-bar entry when no gateway plugins are configured, shows an attention badge for rejected/auto-disabled plugins without loading the extras chunk, renders grouped schema-driven settings (`{ "$env": "VAR" }` for secrets, 409 conflict diff/retry) and redacted logs with SSE refreshes, and exposes no install/enable/restart controls. Plugin views (`ui.views`) run on the page, not in iframes: `view-runtime.ts` imports each view module and links each stylesheet once per content-hashed address and puts the page's component runtime (`plugin-ui/`) where `requireUI()` looks; `view-host.ts` mounts a view into an element of its own with a bridge for calls, pushes, theme, language and visibility (`view-bridge.ts` mirrors `sdk/webview`'s side of it); `view-placement.ts` keeps views mounted when hidden, parked with their topic, or closed (`MAX_KEPT_PLUGIN_VIEWS`), and shows `side` views in the right side bar through `entries-controller.ts` |
 | `client/features/notifications/` | Built-in `notifications` plugin (`plugin.ts`, `store.ts`, `view.ts`, `types.ts`), loaded eagerly so its badge counts from the first paint: a right-side view of the groups its `NotificationSource`s answer (wired in `main.ts`), polled while the page is in front, with a per-device seen set and a `quietBadge` that stays off the hidden-bar toggle |
@@ -93,9 +92,9 @@ naming it, and they are all of them:
 | `client/features/status/` | Built-in `status` plugin (`plugin.ts`, `device-settings.ts`, `idle-dialog.ts`, `notify-bridge.ts`, `topics-stats.ts`, `i18n.ts`, `icons.ts`, `types.ts`): status bar items (connection, running/idle agents, plugin errors, notifications, low attention, language, theme, version) |
 | `client/features/notify/index.ts` | Web Push subscription controller (`createNotifyController`), VAPID key decoding, permission/toggle flow, and Service Worker `message` listener (`cached` → `cacheService.noteVersion`, `goto` → topic switch) |
 | `client/features/palette/` | Built-in `palette` plugin (`plugin.ts`, `format.ts`, `keybindings-dialog.ts`): `Mod+K` topic quick-open, `Mod+Shift+P` command palette, and `Mod+/` keyboard shortcuts overview |
-| `client/plugins/lazy-extras.ts` | On-demand ESM loader (`workbench-extras-<hash>.js`) and lightweight shells for lower-frequency built-in plugins (`history`, `schedules`, `iterate`, `reviews`, `skills`, `gateway-plugins`, `settings`, `changes`, `files`, `reader`, `palette`) to keep `app-*.js` gzip under 160 KiB |
+| `client/plugins/lazy-extras.ts` | On-demand ESM loader (`workbench-extras-<hash>.js`) and lightweight shells for lower-frequency built-in plugins (`history`, `schedules`, `iterate`, `skills`, `gateway-plugins`, `settings`, `changes`, `files`, `reader`, `palette`) to keep `app-*.js` gzip under 160 KiB |
 | `client/i18n/` | `t()`, locale detection and `applyDomI18n` (`index.ts`). `en.ts` / `zh-CN.ts` hold the strings `app-*.js` itself shows; `en-extras.ts` / `zh-CN-extras.ts` the ones only the extras chunk shows. `app-*.js` is built with the extras pair emptied (`scripts/webui-client.mjs`) and receives them from the chunk when it loads (`extrasMessages` → `extendMessages`, which `ctx.i18n` falls back to). A new string goes in `en-extras.ts` unless something in `app-*.js` names it; `page.test.ts` fails when the page script names an extras key, and `test/e2e/webui/i18n-extras.spec.ts` opens every lazily loaded view in both locales looking for a bare key |
-| `client/styles/main.css` | Stylesheet entrypoint importing `tokens.css` (default VS Code Dark Modern / Light Modern `--fh-*` semantic tokens and legacy aliases), modular CSS files (`components`, `base`, `layout`, `topics`, `terminal`, `schedules`, `reviews`, `git`, `history`, `skills`, `transcript`, `pickers`, `settings`, `composer`, `overlays`, `status`, `files`, `iterate`, `responsive`, `workbench`), and `workbench-theme.css` (global §4.2 control/shape/typography/scrollbar rules) in cascade order, bundled into `dist/webui-assets/style-<hash>.css` |
+| `client/styles/main.css` | Stylesheet entrypoint importing `tokens.css` (default VS Code Dark Modern / Light Modern `--fh-*` semantic tokens and legacy aliases), modular CSS files (`components`, `base`, `layout`, `topics`, `terminal`, `schedules`, `git`, `history`, `skills`, `transcript`, `pickers`, `settings`, `composer`, `overlays`, `status`, `files`, `iterate`, `responsive`, `workbench`), and `workbench-theme.css` (global §4.2 control/shape/typography/scrollbar rules) in cascade order, bundled into `dist/webui-assets/style-<hash>.css` |
 | `manifest.ts` | The web app manifest and the icon, as strings, for the same reason `page.ts` is a module |
 | `icons.ts` | The page's icons, hand-drawn inline SVG, and which emoji each one replaces — see [Icons](#icons) |
 | `webpush.ts` | Web Push, server half: the VAPID key, the subscribed devices, RFC 8291 encryption, the endpoint allowlist |
@@ -859,11 +858,8 @@ none, and a new-session task makes one per run — and the sidebar is the conver
 panel is also the only place on this page where a task can be managed, so its toggle is always in
 the header, unlike the terminal's.
 
-**Two tabs at the foot of the panel, with Scheduled subdivided into Tasks and Sessions.**
-The footer row — literally the same `.panel-foot` the sidebar keeps its menus in — chooses
-between the two main domains of background work: **Scheduled** background tasks and automatic
-**Reviews**, so the two columns end together.
-Within **Scheduled**, a sub-nav bar under the panel header separates **Tasks** (the definitions
+**Scheduled is subdivided into Tasks and Sessions.**
+A sub-nav bar under the panel header separates **Tasks** (the definitions
 and their controls, default) from **Sessions** (the topics a new-session run opened,
 `Topic.scheduled`). Grouping them keeps the footer clean while preserving the distinction between
 a task definition and a run instance. The switcher leaves session topics out (`buildTopicForest`), but
@@ -912,7 +908,7 @@ Above the cards sits a `makeFilterBar` instance of its own, mounted outside `#sc
 because that list is redrawn with innerHTML on every poll. Its search covers the name, the prompt
 or command and the target; its sort is Status, Next run, Last run or Created, either direction,
 with a row that has no value for the field kept last. The keyword, selection and sort persist in
-the browser. Only the Tasks sub-tab shows it — Sessions and Reviews do not.
+the browser. Only the Tasks sub-tab shows it — Sessions does not.
 
 **A task's page** (`#task-page`, `openTaskPage`) is a window like Skills', at z-index 21 because it
 is opened from the panel, which on a phone is a drawer at 20 later in the document. It replaced a
@@ -965,41 +961,6 @@ chip's `title` and `aria-label`, because four words do not fit; above that the s
 A pinned chip never lights the Filter dot: that dot says the panel holds a choice you cannot see.
 Tags (every tag in use, plus Untagged) stay in the panel.
 
-**Reviews** is the automatic review of quiet conversations (`daemon/review.ts`). A review that
-changed nothing posts no line in any chat, so this is the only place it can be read. Nothing on the
-tab changes a review or a skill: undoing a change is the `fleetherd skills revert` / `archive`
-command the detail shows, not a button. Its writes are **Adopt**, which opens a topic with a draft
-through the same `POST api/topics` the + makes, and **Dismiss** on the pending list described
-below, which touches `reviews.json` alone. A row is the
-reviewed topic, how long ago, and what happened (`changed`, `preferences`, `refused`, `proposed`,
-`nothing`, `failed`); opening it lists each change with its reason, whether the store applied it or
-refused it and why, the undo command, the preference suggestions, and — only while the topic is
-still in `topics` — a button that opens the reviewed topic. There is no quota line: the sweep has
-no daily limit, so the list is the whole story.
-
-Above the rows, **Suggested preferences** is `ReviewPanelList.pending`: every review's preference
-suggestions (the newest 200 reviews, not just the 50 rows shown), one entry per wording —
-`preferenceKey` in `daemon/review-state.ts` ignores spacing and trailing punctuation — with how
-many reviews made it and up to three conversations it came from, less the ones dismissed. A
-suggestion lived only inside its review before, so the same rule from three reviews was three rows
-to open. The block says nothing on it is in force: a suggestion only takes effect when the person
-has it added to their instructions.
-
-**Adopt** starts that. It opens a new topic whose composer holds a short draft asking an agent to
-add the suggestion to the person's instructions — the gateway's `instructions/common.md`, or the
-file for the agent's own harness ([docs/instructions.md](../../../docs/instructions.md)) — with
-the suggestion quoted at the end. Nothing is sent: the person can edit the draft, run `/agent`
-first, or throw it away. The suggestion stays on the list until a message that still carries its
-text is accepted by the daemon in that topic, and is then dismissed through the same
-`POST api/reviews/op` the button sends. The link is by topic and in memory only: a reload forgets
-it and the suggestion stays pending, which is the direction a lost link has to fail in. A topic
-that cannot be opened — every one starred or in use — says why and leaves the suggestion alone.
-
-A review recorded before results were kept has only its raw answer in the library. `review-panel.ts`
-parses that with `parseReviewOutput`, marks the entry `inferred` and leaves every change's `applied`
-absent: the row says *unknown* rather than guessing. That is why `HistoryReviewChange.applied` is
-three-state.
-
 **Data.** `WorkbenchHost.useSchedulePanel` (`../workbench.ts`) hands the room the task list and the five
 operations (pause, resume, run, remove and `tags`); the daemon builds it in
 `daemon/schedule-panel.ts` from `ScheduleService`, the same
@@ -1014,21 +975,13 @@ read as an absolute path on the machine the task runs on and checked there, and 
 the conversation the task posts to (and, for a move, to the one it left). The task list pulls when the panel opens, after every action, and on a
 timer while visible (5s while a run is in flight, 30s otherwise) — the daemon has no event for a
 run finishing. The task carries its schedule and run shape as data (`cron` or `at`, `tz`, `session`,
-`model`, `host`, `timeoutMs`, the wake rule, `expiresAt`) beside core's English `when` / `run`
+`model`, `host`, `timeoutMs`, the wake rule) beside core's English `when` / `run`
 sentences, and `client/features/schedules/describe.ts` says them in the page's language: *Daily at
 08:00* for a cron it recognises (the form's quick presets, weekdays, hourly; anything else stays the
 raw cron), every time as one stamp shape read in the task's zone, the zone named only when it is not
 the browser's, and countdowns from `nextAt`. A run's topic title (`⏰ <task> · <date>`) is shown as
 written everywhere but the run lists, with the clock drawn as `icons.ts`' clock; Sessions, already
 grouped by day, shows the task name and the run's time (`TreeRowOpts.runs`, `topics/title.ts`).
-
-Reviews travel the same way and on the same timer: `useReviewPanel` hands the room `list()`,
-`dismiss(text)`, and `revert(name, id)`, `daemon/review-panel.ts` builds them from `history.db`
-and `reviews.json` (including reviewer/model/message-count/duration metadata and inline diffs), and
-the routes are `GET api/reviews` and `POST api/reviews/op` — the latter accepts
-`{action:'dismiss', text}` or `{action:'revert', name, id}` (`ReviewOpRequestSchema`), and
-answers with the fresh list. There is still no verb that starts or edits a review sweep. The list is
-pulled when the tab is selected and on the panel's timer while it is the visible one.
 
 **Creating tasks.** The page used not to create tasks, on the reasoning that a page POSTing a
 prompt or a command would put a bash surface behind the login form. The edit route already took a
@@ -1188,8 +1141,7 @@ The sidebar's header is two tabs, **Topics** and **History** (since 2026-11-11; 
 same library as a window opened from a button there). History lists the conversation library: every
 conversation the gateway recorded, whichever agent and platform it ran on. It is the same
 `history.db` `fleetherd sessions list/search/read` reads, and it is read-only — a list, a keyword
-search, and one conversation opened where a topic is read. A review's own session is not a
-conversation and is left out (`HistoryStore.list`); those are read on the Reviews tab.
+search, and one conversation opened where a topic is read.
 
 **Why a tab and not the window it was.** The window put a second, plainer transcript renderer over
 the page — role labels and preformatted text — so a conversation read there looked nothing like the
@@ -1232,7 +1184,7 @@ opened is parked rather than left painted over it — see
 - **Not remembered.** Neither the tab nor the open conversation is stored or put in the address:
   `?t=` is what links and notifications open, and a reload that reopened a read-only view over the
   topic they named would hide it. Entering the tab reads the list again (or the search still in the
-  field), as the Reviews tab is pulled on selection; the rows already there stay until the answer.
+  field); the rows already there stay until the answer.
 
 **The header at a narrow sidebar.** Two words, the clear control, the + and the × fit from a 225px
 sidebar at 12.5px; under 232px (210px of header content — a container query measures the content
@@ -3549,8 +3501,7 @@ page is driven there too: the list, an editor save carrying the version the deta
 form, a revert, the two-tap archive, the copy mark on a row and on a skill's page (with and without
 `navigator.clipboard`), the cached open and its silent refresh (drawn once when the answer is the
 same, redrawn when it changed, quiet when it failed), the manual refresh over unsaved text, a list
-answer a switch made stale (dropped and asked again), an archive suggestion in Reviews doing the
-same with the window shut, a show re-opened after a switch interrupted it, two shows racing, a
+answer a switch made stale (dropped and asked again), a show re-opened after a switch interrupted it, two shows racing, a
 refresh held behind a switch, the refresh button turning a silent request into a manual one, a
 cache of the wrong shape or a malformed row, a daemon with no store keeping no cache, and a reload
 that starts from `aa_skills`. So is the task form — **+** opening it from the daemon's defaults and Add sending `schedule add`'s
@@ -3559,14 +3510,7 @@ a change of kind sending what the new kind runs with, and "Posts to" moving a ta
 or an id typed in. So is the settings page — the menu's quiet request, a
 typed `/setting`, a row tap, a retired screen, and every way out — and the scheduled panel's
 drawer is asserted by slicing the `@media(max-width:1023px)` block, since jsdom cannot evaluate
-it. The Reviews tab is driven there too: the list (and the absence of a quota line), a review
-opened for its changes
-and undo command, the link back to a topic that exists and its absence when the topic is gone, the
-inferred old record, all three empty states, and the pending suggestions: a Dismiss that posts
-the suggestion and redraws from the answer, an Adopt that opens a topic with the draft and sends
-nothing, the dismissal that follows a message carrying the draft, a draft replaced before sending
-that leaves the suggestion alone, and a refused topic that says why. The two side panels are
-driven as one component
+it. The two side panels are driven as one component
 there (`one panel component on both edges`):
 both close with the same ×, both go inert while shut, Escape puts away the right and then the
 left, each keeps its own width and clears it on a double-click, and the footer's two menus are

@@ -28,7 +28,6 @@ import type { IterateSubagentCounts, IterateSubagentItem, IterateSubagentPage } 
 import type { DailyTokenUsage, Tally, TotalSpent } from '../core/iterate-tally.js';
 
 export type { IterateSubagentCounts, IterateSubagentItem, IterateSubagentPage };
-import type { ScheduleBuildRefusal } from '../core/schedule.js';
 import type {
   AgentCatalog,
   AgentCatalogGroup,
@@ -166,14 +165,13 @@ export interface SchedulePanelTask {
   kind: 'agent' | 'bash';
   agent?: string;
   cwd?: string;
-  expires?: string;
   /** Most recent run statuses, newest first (up to 20). */
   recent?: SchedulePanelRunStatus[];
   /** Consecutive `failed` runs from the most recent run; stops at any non-failed status. */
   failStreak?: number;
   /**
    * The schedule and run shape as data, so the page can say them in its own language: `when` and
-   * `run` above are core/schedule.ts's chat sentences, in English. `at` and `expiresAt` are epochs.
+   * `run` above are core/schedule.ts's chat sentences, in English. `at` is an epoch.
    */
   cron?: string;
   at?: number;
@@ -185,7 +183,6 @@ export interface SchedulePanelTask {
   wakeOn?: string;
   wakeMax?: number;
   wakes?: number;
-  expiresAt?: number;
   /** Why a fixed-session prompt runs in its conversation although it comes long after (`--keep-context`). */
   keepContext?: string;
 }
@@ -527,11 +524,9 @@ export interface SchedulePanelEdit {
 
 export type SchedulePanelNew = Omit<SchedulePanelEdit, 'target'> & { target: string };
 
-export type SchedulePanelRefusal = ScheduleBuildRefusal;
-
 export type SchedulePanelDetailResult =
   | { ok: true; detail: SchedulePanelTaskDetail; tasks: SchedulePanelTask[] }
-  | { ok: false; error: string; refusal?: SchedulePanelRefusal };
+  | { ok: false; error: string };
 
 export interface SkillPanelEntry {
   name: string;
@@ -615,64 +610,6 @@ export interface SkillsPanel {
   searches?(): SkillPanelSearches;
   agents?(): string[];
   op(op: SkillPanelOp): Promise<SkillPanelResult>;
-}
-
-export type ReviewPanelOutcome = 'changed' | 'preferences' | 'refused' | 'proposed' | 'nothing' | 'failed';
-
-export interface ReviewPanelChange {
-  action: 'create' | 'patch' | 'write-file' | 'archive';
-  name: string;
-  file?: string;
-  into?: string;
-  reason?: string;
-  applied?: boolean;
-  suggested?: boolean;
-  error?: string;
-  undo?: string;
-  command?: string;
-  revertId?: string;
-  diff?: string;
-}
-
-export interface ReviewPanelEntry {
-  id: string;
-  title: string;
-  at: number;
-  outcome: ReviewPanelOutcome;
-  summary: string;
-  changes: ReviewPanelChange[];
-  preferences: string[];
-  invalid: string[];
-  error?: string;
-  topic?: string;
-  inferred?: boolean;
-  reviewer?: string;
-  model?: string;
-  messagesRead?: number;
-  durationMs?: number;
-}
-
-export interface ReviewPanelList {
-  enabled: boolean;
-  running: boolean;
-  reviews: ReviewPanelEntry[];
-  pending: ReviewPanelPreference[];
-}
-
-export interface ReviewPanelPreference {
-  text: string;
-  archive?: { name: string; into?: string };
-  reason?: string;
-  count: number;
-  at: number;
-  from: Array<{ title: string; topic?: string }>;
-}
-
-export interface ReviewPanel {
-  list(): ReviewPanelList;
-  dismiss(text: string): ReviewPanelList;
-  /** Revert one applied skill change through skills-store (security invariant 8). */
-  revert?(name: string, id: string): Promise<{ ok: true; list: ReviewPanelList } | { ok: false; error: string }>;
 }
 
 export interface HistoryPanel {
@@ -1833,9 +1770,7 @@ export interface WorkbenchHost {
   /** A gateway plugin's state changed: notify open pages to re-fetch. */
   gatewayPluginsChanged?: () => void;
   useSkillsPanel: (panel: SkillsPanel) => void;
-  /** No write of its own: never runs or edits reviews; only dismisses pending suggestions (`reviews.json`) or reverts applied skill changes via `skills-store` (security invariant 8). */
-  useReviewPanel: (panel: ReviewPanel) => void;
-  /** Read-only by construction; lists recorded conversations and excludes background review sessions. */
+  /** Read-only by construction; lists recorded conversations. */
   useHistoryPanel: (panel: HistoryPanel) => void;
   /** Opt-in write panel: only wired when `platforms.<id>.files.enabled` is true (security invariant 9). */
   useFilesPanel: (panel: FilesPanel) => void;

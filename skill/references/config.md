@@ -56,7 +56,7 @@ access:
                     # a full-tool-access agent — fill this in shared deployments
 
 Optional top-level sections (all omitted = off / defaults): `hosts`, `podModels`,
-`podPermissions`, `review`, `skills`, `delegation`, `iterate`, `mcp`, `stream`, `display`, `title`,
+`podPermissions`, `skills`, `delegation`, `iterate`, `mcp`, `stream`, `display`, `title`,
 `voice`, `workdir` (or shorthand `workdirSort`), `plugins`.
 ```
 
@@ -379,15 +379,6 @@ iterate:                   # who does what in an iteration that names no agent o
   worker: { agent: codex, model: <model-id>, effort: high }
   # reviewer left out: routing.default. Also /setting iterate.<role>.<agent|model|effort>;
   # read whenever a role starts a conversation. An id no agent has pauses the iteration, not the gateway
-
-review:                    # automatic skill review of quiet conversations (set agent OR api)
-  agent: ag                # any configured agent id
-  model: <model-id>        # optional model override (agent reviewer only)
-  args: []                 # optional extra args (custom / gemini / dsh reviewers only)
-  # api:                   # alternative to agent: OpenAI-compatible /chat/completions
-  #   url: https://api.example.com/v1
-  #   key: ${REVIEW_API_KEY}
-  #   model: <model-id>
 
 skills:                    # optional shared Git repository for managed skills
   repo: ssh://git@git.example.com:22/you/agent-skills.git

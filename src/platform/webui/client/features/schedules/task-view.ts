@@ -179,9 +179,6 @@ function summaryRows(o: TaskViewOptions): KvRow[] {
     label: tr('taskPage.directory'),
     value: f.cwd ? html`<span class="tp-mono">${f.cwd}</span>` : html`<span class="tp-kv-none">${tr('taskPage.dirDefault')}</span>`,
   });
-  if (t.expiresAt !== undefined) {
-    rows.push({ key: 'until', label: tr('taskPage.validUntil'), value: formatStamp(t.expiresAt, o.nowMs, t.tz) });
-  }
   rows.push({ key: 'priority', label: tr('sched.priority'), value: String(t.priority ?? 0) });
   rows.push({ key: 'tags', label: tr('sched.tags'), value: renderTagEditor(o), cls: 'is-wide' });
   const idBits = [

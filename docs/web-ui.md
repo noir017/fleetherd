@@ -28,13 +28,13 @@ every other platform gets: streaming replies, tool bubbles, the `/model`, `/effo
 and `/cd` button menus, `ask` questions, file upload and download. Menus are
 laid out as a grid with the current choice lit, and hold 24 to a page where chat apps hold 12.
 
-**Workbench layout.** The page is assembled as a plugin-driven workbench (14 built-in plugins:
-Topics, Topic editor, History, Scheduled, Iterations, Reviews, Skills, Notifications, Settings,
+**Workbench layout.** The page is assembled as a plugin-driven workbench (13 built-in plugins:
+Topics, Topic editor, History, Scheduled, Iterations, Skills, Notifications, Settings,
 Changes, Files, Terminal, Reader, and Status):
 
 - **Activity bars** (a rail at each edge, mirror images of each other): the left one switches the
   primary sidebar between **Topics**, **Files** (when the [file window](#files) is on), **Skills**,
-  **Reviews**, **History**, and **Settings** (pinned at the bottom); the right one holds **Changes**,
+  **History**, and **Settings** (pinned at the bottom); the right one holds **Changes**,
   **Scheduled**, **Iterations** and **Notifications**, each opening and closing the secondary sidebar, so the topic list stays beside
   them. The right rail and the secondary sidebar show and hide together, never one without the
   other. They start closed; the button at the top-right corner of the editor area, at the end of the
@@ -64,7 +64,7 @@ Changes, Files, Terminal, Reader, and Status):
   Tablet (`640–1023px`) turns sidebars into slide-over drawers, one at a time; mobile (`< 640px`)
   keeps the topic view as the main screen and slides the sidebar drawer in over it via the header
   menu button or a swipe from the left edge, with a bottom tab bar of the left rail's first four
-  (**Topics**, **Files** when it is on, **Skills**, **Reviews**, **History**) and **More** for the
+  (**Topics**, **Files** when it is on, **Skills**, **History**) and **More** for the
   rest, **Settings**, device preferences, and gateway status. **Changes**, **Scheduled**, **Iterations** and
   **Notifications** slide in from the right instead, from the same toggle the desktop has at the right end of the topic header —
   or of the tab strip, when more than one tab is open — into a drawer on the view it last showed,
@@ -335,18 +335,6 @@ group and the one holding the topic on screen start open, and a folded header st
 replies are unread and whether a run is working or waiting on an answer. **Mark all read**, the
 check icon in the panel's title while Sessions is open, clears every run's unread badge at once and
 tells the daemon the replies it had not seen have been read.
-**Reviews**, in the activity bar, lists the automatic reviews of
-quiet conversations (see [skills](skills.md#auto-review)): what each one changed, what the store
-refused and why, the preferences it noticed, and the command that undoes each change. Opening a
-review shows its reviewer, model, message count, duration, and inline diffs for applied skill edits,
-with a **Revert** button (behind confirmation) to roll back an applied skill commit directly from
-the detail view. A review that changed nothing posts no line anywhere else, so this tab is its only
-home. Above the reviews,
-**Suggested preferences** lists the preference suggestions still pending, merged across reviews,
-each with **Adopt** and **Dismiss**. Adopt opens a new topic with a draft that asks an agent to add
-the suggestion to your instructions; nothing is sent, so you can edit it, switch agent with
-`/agent` first, or throw it away. The suggestion leaves the list only once a message that still
-carries it goes out from that topic. Dismiss takes it off the list without doing anything else.
 A run — or a sub-agent under one — waiting on an answer puts an amber dot on the Sessions button (in the
 right activity bar, and on the button that opens it while it is hidden — on a phone, in the topic header), beside
 its row at the top of the topic list. A running task puts no dot anywhere: its row already pulses and says
@@ -783,8 +771,7 @@ be refused there.
 
 The topic list has two tabs at its top: **Topics** and **History**. History lists every
 conversation the gateway has recorded — whichever agent and platform it ran on. It is the same
-library `fleetherd sessions list/search/read` reads. A review's own session is left out; those are
-read on the Reviews tab. Each row (and the header while viewing a topic or a History conversation) also offers a copy button that copies `<title> (#<id>)` — or `<title> (<instance>:main/<id>)` for an active topic — so you can hand any conversation straight to an agent.
+library `fleetherd sessions list/search/read` reads. Each row (and the header while viewing a topic or a History conversation) also offers a copy button that copies `<title> (#<id>)` — or `<title> (<instance>:main/<id>)` for an active topic — so you can hand any conversation straight to an agent.
 
 A row says the title, the agent, the platform, when it was last active and how many messages it
 holds. **Load older conversations** pages further back — as far as the gateway has been recording.

@@ -15,7 +15,6 @@ import { iterateBadge, iterateIn } from '../features/iterate/words.js';
 import type { IteratePluginDeps } from '../features/iterate/types.js';
 import type { PalettePluginDeps } from '../features/palette/types.js';
 import type { ReaderPluginDeps } from '../features/reader/plugin.js';
-import type { ReviewsPluginDeps } from '../features/reviews/types.js';
 import { createFoldPrefSection } from '../features/schedules/fold-pref.js';
 import { sessionsBadge } from '../features/schedules/sessions-badge.js';
 import { SCHEDULE_SESSIONS_VIEW_ID, type SchedulesPluginDeps } from '../features/schedules/types.js';
@@ -47,7 +46,6 @@ export interface WorkbenchExtrasModule {
   readonly createIteratePlugin: (deps?: IteratePluginDeps) => WebuiPlugin;
   readonly createPalettePlugin: (deps?: PalettePluginDeps) => WebuiPlugin;
   readonly createReaderPlugin: (deps?: ReaderPluginDeps) => WebuiPlugin;
-  readonly createReviewsPlugin: (deps?: ReviewsPluginDeps) => WebuiPlugin;
   readonly createSchedulesPlugin: (deps?: SchedulesPluginDeps) => WebuiPlugin;
   readonly createSettingsPlugin: (deps: SettingsPluginDeps) => WebuiPlugin;
   readonly createSkillsPlugin: (deps?: SkillsPluginDeps) => WebuiPlugin;
@@ -620,31 +618,6 @@ export function createLazyIteratePlugin(loader: ExtrasLoader, deps?: IteratePlug
       { id: 'iterate.clear' },
       { id: 'iterate.menu' },
     ],
-  });
-}
-
-export function createLazyReviewsPlugin(loader: ExtrasLoader, deps?: ReviewsPluginDeps): WebuiPlugin {
-  return createLazyPluginShell(loader, {
-    id: 'reviews',
-    loadPlugin: async () => (await loader())?.createReviewsPlugin(deps) ?? null,
-    activities: [
-      { id: 'reviews', title: () => tr('sideTasks.tabReviews'), icon: 'eye', view: 'reviews', order: 40, hasBadge: true },
-    ],
-    views: [{ id: 'reviews', title: () => tr('sideTasks.tabReviews'), icon: 'eye', part: 'sidebar' }],
-    editors: [
-      {
-        kind: 'review',
-        title: (input) => {
-          const title = stringField(input, 'title');
-          return title ? `${tr('sideTasks.tabReviews')} · ${title}` : tr('sideTasks.tabReviews');
-        },
-      },
-      {
-        kind: 'review-prefs',
-        title: () => (getLocale() === 'zh-CN' ? '偏好建议' : 'Preference suggestions'),
-      },
-    ],
-    commands: [{ id: 'reviews.refresh', title: tr('common.refresh') }],
   });
 }
 

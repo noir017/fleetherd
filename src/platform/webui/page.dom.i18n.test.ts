@@ -12,7 +12,6 @@ describe('webui page: i18n switching', () => {
     const h = await open({
       replies: {
         'api/schedules': { enabled: true, tasks: [] },
-        'api/reviews': { enabled: true, reviews: [], pending: [] },
         'api/skills': { enabled: true, skills: [], misses: { empty: [], unread: [] } },
       },
     });
@@ -89,7 +88,6 @@ describe('webui page: the title over a view', () => {
   /** The built-in views: where each is kept here, and whether it was moved there from the left. */
   const VIEWS = [
     { view: 'starred', key: 'sidebar.starred', part: 'sidebar' },
-    { view: 'skills', key: 'skills.title', part: 'sidebar' },
     { view: 'settings', key: 'settings.title', part: 'sidebar' },
     { view: 'topics', key: 'sidebar.topics', part: 'sidebar' },
     { view: 'schedules', key: 'sideTasks.tabScheduled', part: 'secondary' },
@@ -97,7 +95,7 @@ describe('webui page: the title over a view', () => {
     { view: 'iterate', key: 'iter.title', part: 'secondary' },
     { view: 'notifications', key: 'notifications.title', part: 'secondary' },
     { view: 'changes', key: 'git.title', part: 'secondary' },
-    { view: 'reviews', key: 'sideTasks.tabReviews', part: 'secondary', moved: 'Secondary' },
+    { view: 'skills', key: 'skills.title', part: 'secondary', moved: 'Secondary' },
     { view: 'history', key: 'sidebar.history', part: 'panel', moved: 'Panel' },
     { view: 'files', key: 'files.title', part: 'panel', moved: 'Panel' },
   ] as const;
@@ -110,7 +108,6 @@ describe('webui page: the title over a view', () => {
       width: 1600,
       replies: {
         'api/schedules': { enabled: true, tasks: [] },
-        'api/reviews': { enabled: true, reviews: [], pending: [] },
         'api/skills': { enabled: true, skills: [], misses: { empty: [], unread: [] } },
       },
     });
@@ -169,7 +166,7 @@ describe('webui page: the title over a view', () => {
     // What is on screen changes by itself, before any view is opened again.
     expect(['sidebar', 'secondary', 'panel'].map((part) => title(h, part))).toEqual([
       DICT[to]['sidebar.topics'],
-      DICT[to]['sideTasks.tabReviews'],
+      DICT[to]['skills.title'],
       DICT[to]['files.title'],
     ]);
     expect(rest(h)).toEqual(before);
@@ -214,7 +211,6 @@ describe('webui page: the names on the icons and buttons', () => {
     starred: 'sidebar.starred',
     files: 'files.title',
     skills: 'skills.title',
-    reviews: 'sideTasks.tabReviews',
     history: 'sidebar.history',
     settings: 'settings.title',
   } as const;
@@ -241,7 +237,6 @@ describe('webui page: the names on the icons and buttons', () => {
       mic: { types: ['audio/webm'] },
       replies: {
         'api/schedules': { enabled: true, tasks: [] },
-        'api/reviews': { enabled: true, reviews: [], pending: [] },
         'api/skills': { enabled: true, skills: [], misses: { empty: [], unread: [] } },
       },
     });
@@ -333,7 +328,7 @@ describe('webui page: the names on the icons and buttons', () => {
     expect(h.doc.querySelector('.wb-sidebar .wb-stack-tab.is-active')?.getAttribute('data-tab-id')).toBe('more');
     await h.click('.wb-stack-subback');
     const extra = [...h.doc.querySelectorAll('.wb-stack-more [data-group-item]')].map((el) => el.textContent?.trim());
-    for (const key of ['mobile.reviews', 'mobile.history', 'mobile.settings'] as const) expect(extra).toContain(DICT[to][key]);
+    for (const key of ['mobile.history', 'mobile.settings'] as const) expect(extra).toContain(DICT[to][key]);
     const reloaded = await start(stored(h), 390);
     expect(everyName(h).filter((n) => !n.includes('wb-topic-secondary-btn'))).toEqual(everyName(reloaded).filter((n) => !n.includes('wb-topic-secondary-btn')));
 

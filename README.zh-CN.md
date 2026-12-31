@@ -21,7 +21,7 @@
 
 | Git 变更对比与行内评论 | 浅色主题与侧边任务面板 |
 | :---: | :---: |
-| ![内置 Git 变更视图：CodeMirror 对比、分支/提交切换与远程文件编辑](docs/images/webui-changes.png) | ![浅色主题与右侧停靠的侧边任务面板：定时任务、会话与自动复盘](docs/images/webui-light-panel.png) |
+| ![内置 Git 变更视图：CodeMirror 对比、分支/提交切换与远程文件编辑](docs/images/webui-changes.png) | ![浅色主题与右侧停靠的侧边任务面板：定时任务与会话](docs/images/webui-light-panel.png) |
 
 ```text
 网页端 · Discord · Telegram · Slack · 飞书 · QQ · LINE · 企业微信 · 钉钉     外部 MCP
@@ -62,7 +62,7 @@
 
 ### 共享记忆与自动化
 
-- **会自我进化的技能库** —— 智能体可随时创建、更新、回滚共享技能并自动下发到每台主机的所有 harness（支持绑定共享 Git 仓库）；配置复盘智能体后，静默对话会自动提炼为技能更新与偏好建议。[→](docs/zh-CN/skills.md)
+- **会自我进化的技能库** —— 智能体可随时创建、更新、回滚共享技能并自动下发到每台主机的所有 harness（支持绑定共享 Git 仓库）。[→](docs/zh-CN/skills.md)
 - **跨主机统一工作偏好** —— 一次编写全局规则（`common.md`）与单智能体专属规则，自动分发到各主机并可在网页端设置页直接编辑。[→](docs/zh-CN/instructions.md)
 - **定时任务** —— 支持 Cron 与一次性任务，可定时触发智能体提示词或跨主机 Bash 命令，重启不丢，在聊天或侧边任务面板均可管理。[→](docs/zh-CN/scheduled-tasks.md)
 - **可检索的对话归档** —— 每轮对话自动写入本地 SQLite（FTS5 全文索引），支持 `fleetherd sessions` 检索、8 位短话题 ID 读取以及网页端一键复制会话引用。[→](docs/zh-CN/conversation-history.md)
@@ -139,7 +139,7 @@ access:
 | [外部调用方](docs/zh-CN/external-mcp.md) | 外部 HTTP MCP 入口、`sessions`、`agents:` 与 `trusted` 模式 |
 | [在容器里运行](docs/zh-CN/docker.md) | 纯网关镜像（`ghcr.io/noir017/fleetherd`）与宿主机包装脚本 |
 | **共享与自动化** | |
-| [网关自己维护的技能](docs/zh-CN/skills.md) | 共享技能库、Git 同步、版本回滚与自动复盘 |
+| [网关自己维护的技能](docs/zh-CN/skills.md) | 共享技能库、Git 同步与版本回滚 |
 | [工作偏好](docs/zh-CN/instructions.md) | 全局与单智能体工作偏好及网页端编辑器 |
 | [定时任务](docs/zh-CN/scheduled-tasks.md) | 跨主机 Cron 与一次性提示词/命令任务 |
 | [以前的对话](docs/zh-CN/conversation-history.md) | SQLite FTS5 归档、`fleetherd sessions` 与短 ID 检索 |

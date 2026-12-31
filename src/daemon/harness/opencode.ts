@@ -4,7 +4,7 @@ import { instructionsHome } from '../../config/instructions.js';
 import type { RemoteHost } from '../../remote/host.js';
 import { expandHome } from '../agent-common.js';
 import { opencodeInstructions, stripJsonc } from '../instruction-imports.js';
-import { parseEnvJsonObject, type HarnessLogEvent, type HarnessProfile, type SkillHome } from './profile.js';
+import type { HarnessLogEvent, HarnessProfile, SkillHome } from './profile.js';
 
 const OC_TIMESTAMP = /(?:^|\s)timestamp=(\S+)/;
 const OC_SESSION = /(?:^|\s)session\.id=(\S+)/;
@@ -87,14 +87,6 @@ function opencodeSkillHomes(home: string): SkillHome[] {
 export const opencodeProfile: HarnessProfile = {
   id: 'opencode',
   launch: (def) => ({ command: 'opencode', args: ['acp', ...def.args] }),
-  reviewIsolation: {
-    kind: 'acp',
-    build: (def, base) => {
-      // OPENCODE_CONFIG_CONTENT overrides every config file; `permission: "deny"` denies all tools including MCP (AGENTS.md invariant 8).
-      const own = parseEnvJsonObject(def.env['OPENCODE_CONFIG_CONTENT']);
-      return { ...base, env: { OPENCODE_CONFIG_CONTENT: JSON.stringify({ ...own, permission: 'deny' }) } };
-    },
-  },
   doctor: {
     command: () => 'opencode',
   },
