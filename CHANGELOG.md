@@ -9,6 +9,10 @@ All notable changes to this project are documented here. The format is based on
 
 - **Iteration plugin supports immediate pause (`now: true`) alongside graceful pause.** Calling `ui.iteration.pause`, `manage.pause`, `tool.pause`, or `iteration.supervision`'s `iteration.pause` with `now: true` immediately marks the iteration paused and stops active work, review, and main-agent sessions via `topics.control` without treating the interruption as a failure (no candidate switch, rework count, todo, or partial output) while keeping worktrees, topics, and commits intact. Resuming lifts topic pause and sends a short continuation message in the same topic and worktree; paused state survives plugin and gateway restarts. The Web UI sidebar menu and iteration header pause button both offer "Pause after current" and "Pause now".
 
+### Changed
+
+- **Gateway plugin page views now open as a tab in the active editor group instead of splitting a column beside the topic.** Views with `place: "page"` behave like built-in pages (such as the built-in Iterations page) and use the full main editor area; dragging a plugin tab into another split group keeps it there when reopened, `place: "topic"` views still open beside the topic on wide desktops, and explicit `fullscreen` and `new-tab` modes work as before.
+
 ## [4.6.0] - 2026-12-31
 
 ### Changed

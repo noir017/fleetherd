@@ -10,6 +10,7 @@ import type {
 import { html } from './client/base/html.js';
 import { icon, type IconName } from './icons.js';
 import { createGatewayPluginsPlugin } from './client/features/gateway-plugins/plugin.js';
+import type { PluginViewDockAdapter } from './client/features/gateway-plugins/view-placement.js';
 import { setLocale } from './client/i18n/index.js';
 import { PluginManager } from './client/plugins/host.js';
 import {
@@ -140,9 +141,13 @@ interface MockBackend {
   logs: Map<string, GatewayPluginLogsResult>;
   postHandler: (body: Record<string, unknown>) => Promise<{ status: number; body: unknown }>;
   postCalls: Record<string, unknown>[];
+  entries?: unknown[];
 }
 
-function makeHarness(backend: MockBackend, opts: { lazy?: boolean; now?: () => number; extraSections?: boolean } = {}) {
+function makeHarness(
+  backend: MockBackend,
+  opts: { lazy?: boolean; now?: () => number; extraSections?: boolean; withDock?: boolean } = {},
+) {
   document.body.innerHTML = '<div id="workbench-root"></div>';
   const registry = new ContributionRegistry();
   const events = new WebuiEventBus();
@@ -173,6 +178,9 @@ function makeHarness(backend: MockBackend, opts: { lazy?: boolean; now?: () => n
       if (path === '/api/gateway-plugins') {
         return { ok: true, plugins: backend.list } as unknown as T;
       }
+      if (path === '/api/gateway-plugins/entries') {
+        return { ok: true, entries: backend.entries ?? [] } as unknown as T;
+      }
       if (path.startsWith('/api/gateway-plugins/detail?')) {
         const id = new URL(path, 'http://localhost/').searchParams.get('id') ?? '';
         const found = backend.details.get(id);
@@ -195,6 +203,25 @@ function makeHarness(backend: MockBackend, opts: { lazy?: boolean; now?: () => n
 
   const fetchFn: typeof fetch = vi.fn(async (input, init) => {
     const url = String(input);
+    if (url === '/api/gateway-plugins/views/open' && init?.method === 'POST') {
+      const parsed = JSON.parse(String(init.body ?? '{}')) as { view?: string };
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          instance: 'inst-page-1',
+          title: parsed.view ?? 'Board',
+          place: 'page',
+          assets: { html: '<div class="demo-page-view">Board content</div>' },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    if (url === '/api/gateway-plugins/views/close' && init?.method === 'POST') {
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
     if (url === '/api/gateway-plugins/settings' && init?.method === 'POST') {
       const parsed = JSON.parse(String(init.body ?? '{}')) as Record<string, unknown>;
       backend.postCalls.push(parsed);
@@ -217,6 +244,27 @@ function makeHarness(backend: MockBackend, opts: { lazy?: boolean; now?: () => n
   const manager = new PluginManager({ registry, events, storage, api, topics });
   let extrasImportCount = 0;
 
+  const dockAdapter: PluginViewDockAdapter | undefined = opts.withDock
+    ? {
+        getMode: () => shell.getMode(),
+        isSolo: () => shell.isSolo(),
+        getEditorWidth: () => 1000,
+        getActiveGroupId: () => shell.dock.getActiveGroupId(),
+        getActiveGroupPanel: () => shell.dock.getActiveGroupPanel(),
+        getGroups: () => shell.dock.getGroups(),
+        getPanel: (id) => shell.dock.getPanel(id),
+        setActiveGroup: (groupId) => shell.dock.setActiveGroup(groupId),
+        removePanel: (id) => shell.dock.removePanel(id),
+        maximizeGroup: (groupId) => shell.dock.maximizeGroup(groupId),
+        exitMaximized: () => shell.dock.exitMaximized(),
+        getMaximizedGroup: () => shell.dock.getMaximizedGroup(),
+        closeMobileDrawers: () => shell.closeMobileDrawers(),
+        openEditor: (kind, input, o) => shell.editors.open(kind, input, o),
+        revealView: (id) => shell.views.reveal(id) !== undefined,
+        onDidLayoutChange: shell.dock.onDidLayoutChange,
+      }
+    : undefined;
+
   const pluginDeps = {
     doc: document,
     win: window,
@@ -224,6 +272,7 @@ function makeHarness(backend: MockBackend, opts: { lazy?: boolean; now?: () => n
     now: opts.now,
     onBadgeChange: () => registry.refreshActivityBadges(),
     isDesktop: () => true,
+    ...(dockAdapter ? { dock: dockAdapter } : {}),
     ...(opts.extraSections
       ? {
           sections: [
@@ -843,6 +892,91 @@ describe('page.dom.plugins: gateway plugins management page', () => {
     const lastPost = backend.postCalls[backend.postCalls.length - 1] as { set?: Record<string, unknown> };
     expect(lastPost.set?.connections).toEqual([{ name: 'second-conn', url: 'http://127.0.0.1:9229' }]);
     expect(editor.textContent).toContain('Saved and applied.');
+    h.dispose();
+  });
+
+  it('opens a page plugin view from the sidebar in the active editor group without creating a split column', async () => {
+    const plugin = sampleListItem({
+      id: 'demo.views',
+      dirName: 'demo-views',
+      name: 'Demo Views',
+      hasSettings: false,
+      views: [{ id: 'board', title: 'Board', place: 'page' }],
+      entries: [
+        {
+          id: 'open-board',
+          where: 'activity',
+          title: 'Board',
+          icon: 'plug',
+          resolvedIcon: 'plug',
+          iconFallback: false,
+          show: 'always',
+          view: 'board',
+        },
+      ],
+    });
+    const backend: MockBackend = {
+      list: [plugin],
+      details: new Map(),
+      logs: new Map(),
+      entries: [
+        {
+          pluginId: 'demo.views',
+          id: 'open-board',
+          where: 'activity',
+          title: 'Board',
+          icon: 'plug',
+          show: 'always',
+          visible: true,
+          place: 'page',
+          view: 'board',
+        },
+      ],
+      postHandler: async () => ({ status: 200, body: { ok: true } }),
+      postCalls: [],
+    };
+
+    const h = makeHarness(backend, { withDock: true });
+    h.registry.registerEditor({
+      kind: 'topic',
+      title: () => 'Main Topic',
+      component: () => ({ element: document.createElement('div'), init() {}, dispose() {} }),
+    });
+    await h.manager.activateAll();
+    h.shell.editors.open('topic', { id: 't1' }, { id: 'topic:t1' });
+    h.events.emit('stream.state', { state: 'open' });
+    await flush();
+    await flush();
+
+    expect(h.shell.dock.getGroups()).toHaveLength(1);
+
+    const btn = document.querySelector<HTMLButtonElement>(
+      '.wb-activity-item[data-activity-id="gw-plugin-entry:demo.views:open-board"]',
+    );
+    expect(btn).not.toBeNull();
+    btn!.click();
+    await flush();
+    await flush();
+
+    // Group count stays 1: topic tab and plugin page tab share the main editor group
+    expect(h.shell.dock.getGroups()).toHaveLength(1);
+    const panels = h.shell.dock.getGroups()[0]!.getPanels();
+    expect(panels.map((p) => p.componentName)).toEqual(['editor:topic', 'editor:gateway-plugin-view']);
+    const viewPanelId = panels[1]!.id;
+
+    // If the user drags/moves the plugin page tab to a split group, clicking the entry again returns to that group
+    h.shell.dock.movePanel(viewPanelId, { group: h.shell.dock.getGroups()[0]!.id, direction: 'right' });
+    expect(h.shell.dock.getGroups()).toHaveLength(2);
+    const splitGroupId = h.shell.dock.getPanel(viewPanelId)!.group;
+    expect(splitGroupId).not.toBe(h.shell.dock.getGroups()[0]!.id);
+    h.shell.dock.setActiveGroup(h.shell.dock.getGroups()[0]!.id);
+
+    btn!.click();
+    await flush();
+    expect(h.shell.dock.getGroups()).toHaveLength(2);
+    expect(h.shell.dock.getPanel(viewPanelId)!.group).toBe(splitGroupId);
+    expect(h.shell.dock.getActiveGroupId()).toBe(splitGroupId);
+
     h.dispose();
   });
 });

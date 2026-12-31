@@ -61,6 +61,7 @@ function makeFakeDock(opts?: { mode?: PluginViewShellMode; solo?: boolean; width
 
   const dock: PluginViewDockAdapter & {
     addRawPanel: typeof addRawPanel;
+    movePanelToGroup: (id: string, groupId: string) => void;
     setMode: (m: PluginViewShellMode) => void;
     setWidth: (w: number) => void;
     drawerClosedCount: () => number;
@@ -68,6 +69,18 @@ function makeFakeDock(opts?: { mode?: PluginViewShellMode; solo?: boolean; width
   } = {
     lastOpenPosition: undefined,
     addRawPanel,
+    movePanelToGroup: (id, groupId) => {
+      const p = panels.get(id);
+      if (!p) return;
+      const oldList = groups.get(p.group);
+      if (oldList) {
+        const idx = oldList.indexOf(p);
+        if (idx >= 0) oldList.splice(idx, 1);
+      }
+      if (!groups.has(groupId)) groups.set(groupId, []);
+      p.group = groupId;
+      groups.get(groupId)!.push(p);
+    },
     setMode: (m) => {
       mode = m;
     },
@@ -150,33 +163,108 @@ describe('PluginViewPlacementController (R02)', () => {
     expect(pluginViewPanelId({ plugin: 'demo', view: 'board', topic: 't2', params: { a: 1, b: 2 } })).not.toBe(a);
   });
 
-  it('places right beside chat on desktop, reuses existing right group, and deduplicates existing view', () => {
+  it('opens page views in the active group on desktop without splitting, and keeps user-dragged splits on reopen', () => {
     const dock = makeFakeDock({ mode: 'desktop', width: 1200 });
     dock.addRawPanel('main', 'topic:main', 'editor:topic');
-    const ctrl = new PluginViewPlacementController(dock, document, window);
+    const ctrl = new PluginViewPlacementController(dock, document, window, {
+      placeOf: (_plugin, view) => (view === 'inspector' ? 'topic' : 'page'),
+    });
 
-    // First view splits right of main chat group
-    const ref1 = ctrl.openView({ plugin: 'demo', view: 'board', topic: 't1' });
+    // Page view opens as a tab in the active group beside the topic tab, without creating a split column
+    const ref1 = ctrl.openView({ plugin: 'demo', view: 'board', key: 'iter:1' });
     expect(ref1).toBeDefined();
-    expect(dock.lastOpenPosition).toEqual({ referencePanel: 'topic:main', direction: 'right' });
+    expect(dock.lastOpenPosition).toEqual({ group: 'main', direction: 'within' });
+    expect(dock.getGroups()).toHaveLength(1);
+    expect(ref1!.group).toBe('main');
 
-    // Opening same (plugin, view, topic) focuses existing panel without creating a duplicate
-    const ref1Again = ctrl.openView({ plugin: 'demo', view: 'board', topic: 't1' });
+    // Opening the same key focuses the existing panel without creating a duplicate
+    const ref1Again = ctrl.openView({ plugin: 'demo', view: 'board', key: 'iter:1' });
     expect(ref1Again?.id).toBe(ref1!.id);
-    expect(dock.getGroups()).toHaveLength(2);
+    expect(dock.getGroups()).toHaveLength(1);
 
-    // Second different view reuses the existing right group instead of creating a third split
-    const ref2 = ctrl.openView({ plugin: 'demo', view: 'logs', topic: 't1' });
+    // Second page view also opens in the active group without splitting
+    const ref2 = ctrl.openView({ plugin: 'demo', view: 'logs', key: 'iter:2' });
     expect(ref2).toBeDefined();
-    expect(dock.getGroups()).toHaveLength(2);
-    expect(ref2!.group).toBe(ref1!.group);
+    expect(dock.getGroups()).toHaveLength(1);
+    expect(ref2!.group).toBe('main');
 
-    // Narrow width falls back to within active group instead of splitting
+    // If the user drags a page view into a split group, reopening brings it forward in that group
+    dock.movePanelToGroup(ref1!.id, 'user-right');
+    dock.setActiveGroup('main');
+    const ref1Reopened = ctrl.openView({ plugin: 'demo', view: 'board', key: 'iter:1' });
+    expect(ref1Reopened?.id).toBe(ref1!.id);
+    expect(ref1Reopened?.group).toBe('user-right');
+    expect(dock.getActiveGroupId()).toBe('user-right');
+
+    // Topic-attached views still split right beside chat on wide desktop, and fall back when narrow
+    const topicDock = makeFakeDock({ mode: 'desktop', width: 1200 });
+    topicDock.addRawPanel('main', 'topic:main', 'editor:topic');
+    expect(resolvePluginViewPosition(topicDock)).toEqual({ group: 'main', direction: 'within' });
+    expect(resolvePluginViewPosition(topicDock, { place: 'topic' })).toEqual({
+      referencePanel: 'topic:main',
+      direction: 'right',
+    });
+    const topicCtrl = new PluginViewPlacementController(topicDock, document, window, {
+      placeOf: (_plugin, view) => (view === 'inspector' ? 'topic' : 'page'),
+    });
+    const insp = topicCtrl.openView({ plugin: 'demo', view: 'inspector', topic: 't1' });
+    expect(insp).toBeDefined();
+    expect(topicDock.getGroups()).toHaveLength(2);
+    topicCtrl.dispose();
+
     const narrowDock = makeFakeDock({ mode: 'desktop', width: 500 });
     narrowDock.addRawPanel('main', 'topic:main', 'editor:topic');
-    expect(resolvePluginViewPosition(narrowDock)).toEqual({ group: 'main', direction: 'within' });
+    expect(resolvePluginViewPosition(narrowDock, { place: 'topic' })).toEqual({
+      group: 'main',
+      direction: 'within',
+    });
 
     ctrl.dispose();
+  });
+
+  it('supports explicit fullscreen and new-tab modes without splitting', () => {
+    const dock = makeFakeDock({ mode: 'desktop', width: 1200 });
+    dock.addRawPanel('main', 'topic:main', 'editor:topic');
+    const openSpy = vi.spyOn(window, 'open').mockReturnValue({} as Window);
+    const ctrl = new PluginViewPlacementController(dock, document, window);
+
+    // new-tab delegates to window.open without creating an editor panel
+    expect(ctrl.openView({ plugin: 'demo', view: 'board', mode: 'new-tab' })).toBeUndefined();
+    expect(openSpy).toHaveBeenCalledTimes(1);
+    expect(dock.getGroups()).toHaveLength(1);
+    expect(dock.getGroups()[0]?.getPanels()).toHaveLength(1);
+
+    // fullscreen opens in active group and maximizes it
+    const ref = ctrl.openView({ plugin: 'demo', view: 'board', mode: 'fullscreen' })!;
+    expect(dock.getGroups()).toHaveLength(1);
+    expect(ref.group).toBe('main');
+    expect(ctrl.isFullscreen(ref.id)).toBe(true);
+    expect(ctrl.exitFullscreen()).toBe(true);
+    expect(ctrl.isFullscreen(ref.id)).toBe(false);
+
+    openSpy.mockRestore();
+    ctrl.dispose();
+  });
+
+  it('preserves existing group count for explicit right mode on desktop and falls back on tablet/solo', () => {
+    const dock = makeFakeDock({ mode: 'desktop', width: 1200 });
+    dock.addRawPanel('main', 'topic:main', 'editor:topic');
+    expect(resolvePluginViewPosition(dock, { mode: 'right' })).toEqual({
+      referencePanel: 'topic:main',
+      direction: 'right',
+    });
+    const tabletDock = makeFakeDock({ mode: 'tablet', width: 900 });
+    tabletDock.addRawPanel('main', 'topic:main', 'editor:topic');
+    expect(resolvePluginViewPosition(tabletDock, { mode: 'right' })).toEqual({
+      group: 'main',
+      direction: 'within',
+    });
+    const soloDock = makeFakeDock({ mode: 'desktop', solo: true, width: 1200 });
+    soloDock.addRawPanel('main', 'topic:main', 'editor:topic');
+    expect(resolvePluginViewPosition(soloDock, { mode: 'right' })).toEqual({
+      group: 'main',
+      direction: 'within',
+    });
   });
 
   it('toggles fullscreen and exits via exitFullscreen', () => {

@@ -140,21 +140,31 @@ function findTopicPanel(groups: readonly DockGroupLike[]): { panelId: string; gr
   return null;
 }
 
-export function resolvePluginViewPosition(dock: PluginViewDockAdapter): PluginViewPanelPosition | undefined {
-  if (dock.isSolo() || dock.getMode() !== 'desktop') {
-    const activeGroup = dock.getActiveGroupId();
-    return activeGroup ? { group: activeGroup, direction: 'within' } : undefined;
+export interface ResolvePluginViewPositionOptions {
+  readonly place?: 'page' | 'topic';
+  readonly mode?: PluginViewPlacementMode;
+}
+
+export function resolvePluginViewPosition(
+  dock: PluginViewDockAdapter,
+  opts?: ResolvePluginViewPositionOptions,
+): PluginViewPanelPosition | undefined {
+  const activeGroup = dock.getActiveGroupId();
+  const inActiveGroup: PluginViewPanelPosition | undefined = activeGroup
+    ? { group: activeGroup, direction: 'within' }
+    : undefined;
+  const splitRight = opts?.place === 'topic' || opts?.mode === 'right';
+  if (!splitRight || dock.isSolo() || dock.getMode() !== 'desktop') {
+    return inActiveGroup;
   }
   const editorWidth = dock.getEditorWidth();
   if (editorWidth > 0 && editorWidth < MIN_PLUGIN_VIEW_SPLIT_WIDTH) {
-    const activeGroup = dock.getActiveGroupId();
-    return activeGroup ? { group: activeGroup, direction: 'within' } : undefined;
+    return inActiveGroup;
   }
   const groups = dock.getGroups();
   const topic = findTopicPanel(groups);
   if (!topic) {
-    const activeGroup = dock.getActiveGroupId();
-    return activeGroup ? { group: activeGroup, direction: 'within' } : undefined;
+    return inActiveGroup;
   }
   const rightGroup = groups.find((g) => g.id !== topic.groupId);
   if (rightGroup) {
@@ -180,6 +190,17 @@ function isPluginViewHistoryState(state: unknown): state is { readonly wbPluginV
       typeof state === 'object' &&
       typeof (state as { readonly wbPluginView?: unknown }).wbPluginView === 'string',
   );
+}
+
+function toEditorInput(req: OpenPluginViewRequest): GatewayPluginViewEditorInput {
+  return {
+    plugin: req.plugin,
+    view: req.view,
+    ...(req.title ? { title: req.title } : {}),
+    ...(req.topic ? { topic: req.topic } : {}),
+    ...(req.params ? { params: req.params } : {}),
+    ...(req.key ? { key: req.key } : {}),
+  };
 }
 
 export interface PluginViewPlacementOptions {
@@ -229,15 +250,9 @@ export class PluginViewPlacementController implements Disposable {
 
   openView(req: OpenPluginViewRequest): PluginViewPanelRef | undefined {
     if (this._disposed) return undefined;
-    const input: GatewayPluginViewEditorInput = {
-      plugin: req.plugin,
-      view: req.view,
-      ...(req.title ? { title: req.title } : {}),
-      ...(req.topic ? { topic: req.topic } : {}),
-      ...(req.params ? { params: req.params } : {}),
-      ...(req.key ? { key: req.key } : {}),
-    };
-    if (this._opts.placeOf?.(req.plugin, req.view) === 'side') {
+    const input = toEditorInput(req);
+    const place = this._opts.placeOf?.(req.plugin, req.view);
+    if (place === 'side') {
       this._dock.revealView?.(pluginSideViewId(req.plugin, req.view));
       return undefined;
     }
@@ -253,7 +268,10 @@ export class PluginViewPlacementController implements Disposable {
     if (existing) return this._bringForward(id, existing, input, req.mode);
 
     this._recordMobileReturnIfNeeded(id);
-    const position = resolvePluginViewPosition(this._dock);
+    const position = resolvePluginViewPosition(this._dock, {
+      place: place === 'topic' ? 'topic' : 'page',
+      ...(req.mode ? { mode: req.mode } : {}),
+    });
     const ref = this._dock.openEditor(GATEWAY_PLUGIN_VIEW_EDITOR_KIND, input, { id, position });
     if (ref && req.mode === 'fullscreen' && !this._dock.isSolo() && this._dock.getMode() !== 'mobile') {
       if (typeof ref.group === 'string') this._dock.maximizeGroup(ref.group);

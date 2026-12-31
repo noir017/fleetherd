@@ -242,7 +242,7 @@ plugins:
 
 Plugins can declare web views in `manifest.json` under `contributes.views` alongside the `ui.views` capability. Each view entry declares `{ "id", "title", "place" }`, where `place` is:
 
-- `"page"`: opened in an editor tab of the Web UI (from an entry, a card, another view, or the plugin management page);
+- `"page"`: opened as a tab in the active editor group of the Web UI without splitting a new column (from an entry, a card, another view, or the plugin management page);
 - `"side"`: shown in the right side bar, behind a button on the right activity bar. Only an `activity` entry can show it (`ui.entries`): an `activity` entry whose `view` is a side view gets its button on the right edge instead of the left, and on a phone the view is in the right drawer like the built-in ones;
 - `"topic"`: attached to a topic (opened from a topic tool, topic menu or message menu entry, beside that topic).
 
