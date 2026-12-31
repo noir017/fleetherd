@@ -82,10 +82,11 @@ import {
 } from './service-events.js';
 import type { PluginSession } from './session.js';
 import type { PluginMcpToolDescriptor } from '../../ipc/plugin-tool-schema.js';
-import type { PluginActionsEntry, PluginCallResult } from '../../ipc/protocol.js';
+import type { PluginActionsEntry, PluginCallResult, PluginCliSpecResult } from '../../ipc/protocol.js';
 import { PluginDataChannelServer } from './data-channel.js';
 import { PluginHostForwardManager } from './host-forward.js';
 import { PLUGIN_DATA_DIR_NAME } from './storage.js';
+import type { PluginCliEntry, PluginCliManagerOptions } from './plugin-cli-manager.js';
 import type { PluginToolsView, TopicToolBinding } from './plugin-tools.js';
 import {
   CONVERSATIONS_EVENT_SOURCE,
@@ -209,6 +210,7 @@ export interface GatewayPluginSupervisorOptions {
   readonly sourceDir?: string;
   readonly arch?: string;
   readonly configDir?: string;
+  readonly cli?: PluginCliManagerOptions;
   readonly registry?: PluginCapabilityRegistry;
   readonly kvStore?: PluginKvStore;
   readonly logStore?: PluginLogStore;
@@ -763,6 +765,7 @@ export class GatewayPluginSupervisor {
         eventBus: this.eventBus,
         redact: this.redact,
         ...(options.getTopicBinding ? { getTopicBinding: options.getTopicBinding } : {}),
+        ...(options.cli ? { cli: options.cli } : {}),
       });
     const topics =
       options.topics ??
@@ -1027,6 +1030,26 @@ export class GatewayPluginSupervisor {
 
   viewTools(pluginId: string): PluginToolsView | undefined {
     return this.sessionActionsManager.viewTools(pluginId);
+  }
+
+  lookupCliSpec(command: string): PluginCliSpecResult {
+    return this.sessionActionsManager.lookupCliSpec(command);
+  }
+
+  viewCli(pluginId: string): PluginCliEntry | undefined {
+    return this.sessionActionsManager.viewCli(pluginId);
+  }
+
+  activeCliCommands(): string[] {
+    return this.sessionActionsManager.activeCliCommands();
+  }
+
+  recordRemoteCliSkips(hostId: string, skipped: ReadonlyArray<{ name: string; path: string }>): void {
+    this.sessionActionsManager.recordRemoteCliSkips(hostId, skipped);
+  }
+
+  clearRemoteCliSkips(hostId: string): void {
+    this.sessionActionsManager.clearRemoteCliSkips(hostId);
   }
 
   notifyConversationEnded(conversation: string, reason: ConversationEndReason = 'ended'): void {

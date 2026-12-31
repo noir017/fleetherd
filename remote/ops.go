@@ -96,12 +96,111 @@ func (d *daemon) op(ctx context.Context, h *Header, body []byte) (any, []byte, e
 		return opListFiles(path)
 	case "sweepSkillLinks":
 		return opSweepSkillLinks(path)
+	case "syncPluginCli":
+		return d.opSyncPluginCli(h.Argv)
 	case "run":
 		return d.opRun(ctx, h, body)
 	case "relay":
 		return d.opRelay(h)
 	}
 	return nil, nil, fmt.Errorf("unknown operation %q", h.Op)
+}
+
+const pluginCliShimMarker = "# fleetherd-plugin-cli"
+
+func normalizeDirPath(p string) string {
+	if resolved, err := filepath.EvalSymlinks(p); err == nil {
+		return filepath.Clean(resolved)
+	}
+	return filepath.Clean(p)
+}
+
+func lookPathExcluding(name, pathEnv string, exclude []string) string {
+	excluded := make(map[string]bool, len(exclude))
+	for _, d := range exclude {
+		if d != "" {
+			excluded[normalizeDirPath(d)] = true
+		}
+	}
+	for _, dir := range filepath.SplitList(pathEnv) {
+		if dir == "" {
+			continue
+		}
+		if excluded[normalizeDirPath(dir)] {
+			continue
+		}
+		if p := filepath.Join(dir, name); isExecutable(p) {
+			return p
+		}
+	}
+	return ""
+}
+
+func isOwnPluginCliShim(p string) bool {
+	st, err := os.Lstat(p)
+	if err != nil || !st.Mode().IsRegular() {
+		return false
+	}
+	data, err := os.ReadFile(p)
+	if err != nil {
+		return false
+	}
+	return strings.HasPrefix(string(data), "#!/bin/sh\n"+pluginCliShimMarker+"\n")
+}
+
+func (d *daemon) opSyncPluginCli(names []string) (any, []byte, error) {
+	if err := d.ensurePluginCliEnv(); err != nil {
+		return nil, nil, err
+	}
+	loginPath := envGet(d.env.get(), "PATH")
+	exclude := []string{d.binDir, d.pluginBinDir}
+
+	active := make([]string, 0, len(names))
+	activeSet := make(map[string]bool, len(names))
+	skipped := make([]map[string]string, 0)
+
+	for _, name := range names {
+		if !pluginCliNameRe.MatchString(name) || reservedPluginCliNames[name] {
+			return nil, nil, fmt.Errorf("invalid or reserved plugin CLI command name %q", name)
+		}
+		if activeSet[name] {
+			continue
+		}
+		if existing := lookPathExcluding(name, loginPath, exclude); existing != "" {
+			skipped = append(skipped, map[string]string{"name": name, "path": existing})
+			continue
+		}
+		shimPath := filepath.Join(d.pluginBinDir, name)
+		fallbackCli := filepath.Join(d.binDir, "fleetherd")
+		script := "#!/bin/sh\n" +
+			pluginCliShimMarker + "\n" +
+			"exec \"${FLEETHERD_REMOTE_CLI:-" + fallbackCli + "}\" plugin-cli " + shellQuote(name) + " \"$@\"\n"
+		if _, err := os.Lstat(shimPath); err == nil && !isOwnPluginCliShim(shimPath) {
+			skipped = append(skipped, map[string]string{"name": name, "path": shimPath})
+			continue
+		}
+		if existing, err := os.ReadFile(shimPath); err != nil || string(existing) != script {
+			if err := os.WriteFile(shimPath, []byte(script), 0o700); err != nil {
+				return nil, nil, err
+			}
+		}
+		activeSet[name] = true
+		active = append(active, name)
+	}
+
+	if entries, err := os.ReadDir(d.pluginBinDir); err == nil {
+		for _, e := range entries {
+			if activeSet[e.Name()] {
+				continue
+			}
+			full := filepath.Join(d.pluginBinDir, e.Name())
+			if isOwnPluginCliShim(full) {
+				_ = os.Remove(full)
+			}
+		}
+	}
+
+	return map[string]any{"active": active, "skipped": skipped}, nil, nil
 }
 
 func opStat(path string) (any, []byte, error) {

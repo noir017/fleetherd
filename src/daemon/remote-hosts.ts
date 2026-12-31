@@ -76,6 +76,8 @@ export class RemoteHosts {
   private mcp: InProcessMcp | undefined;
   /** The commands of agents on hosts running here (runCli). */
   private readonly commands = new Set<ChildProcess>();
+  private activePluginCliNames: string[] = [];
+  private pluginCliSkipListener?: (hostId: string, skipped: Array<{ name: string; path: string }>) => void;
   /** How a host is reached and what is installed there: ssh and this package's builds, but in tests. */
   private reach: HostReach = {
     transport: (def) =>
@@ -139,7 +141,10 @@ export class RemoteHosts {
       this.hosts.set(id, { key: hostKey(def), host });
       // Through a field rather than the listener itself, so one set after configure() still hears
       // the hosts configured before it.
-      host.on('up', () => this.connectionListener?.(id, true));
+      host.on('up', () => {
+        this.connectionListener?.(id, true);
+        this.syncPluginCliToHost(id, host);
+      });
       host.on('down', () => this.connectionListener?.(id, false));
       // Reached once now rather than on the first message: a host whose last gateway died without
       // stopping its agents (a crash, a kill -9) sees this gateway's new epoch and stops them at
@@ -160,6 +165,30 @@ export class RemoteHosts {
 
   ids(): string[] {
     return [...this.hosts.keys()];
+  }
+
+  /** Push active plugin CLI command names to all connected hosts (and remember for reconnects). */
+  syncPluginCli(
+    names: readonly string[],
+    onSkips?: (hostId: string, skipped: Array<{ name: string; path: string }>) => void
+  ): void {
+    this.activePluginCliNames = [...names];
+    if (onSkips) this.pluginCliSkipListener = onSkips;
+    for (const [id, entry] of this.hosts) {
+      if (entry.host.isUp) this.syncPluginCliToHost(id, entry.host);
+    }
+  }
+
+  private syncPluginCliToHost(id: string, host: RemoteHost): void {
+    const names = [...this.activePluginCliNames];
+    host
+      .syncPluginCli(names)
+      .then((res) => {
+        this.pluginCliSkipListener?.(id, res.skipped);
+      })
+      .catch((e: Error) => {
+        if (names.length > 0) console.warn(`[remote] ${id}: syncPluginCli failed: ${e.message}`);
+      });
   }
 
   /** Wait (bounded) until every host has delivered what is queued for it. */

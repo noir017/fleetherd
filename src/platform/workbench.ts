@@ -1383,11 +1383,26 @@ export interface GatewayPluginToolsView {
   notices: string[];
 }
 
+export interface GatewayPluginCliSubcommandView {
+  name: string;
+  action: string;
+  description?: string;
+}
+
+export interface GatewayPluginCliView {
+  name: string;
+  description?: string;
+  status: 'active' | 'inactive' | 'shadowed';
+  subcommands: GatewayPluginCliSubcommandView[];
+  notices: string[];
+}
+
 export interface GatewayPluginDetail {
   plugin: GatewayPluginListItem;
   settings?: GatewayPluginSettingsView;
   services?: GatewayPluginServicesView;
   tools?: GatewayPluginToolsView;
+  cli?: GatewayPluginCliView;
 }
 
 export interface GatewayPluginLogEntry {

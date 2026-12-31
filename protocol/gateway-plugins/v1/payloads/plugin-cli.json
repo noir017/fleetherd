@@ -1,0 +1,69 @@
+{
+  "description": "Manifest contributes.cli declaration mapping standalone CLI subcommands to declared sessionActions",
+  "manifestContribution": {
+    "sessionActions": [
+      {
+        "id": "manage.pause",
+        "title": "Pause an item"
+      },
+      {
+        "id": "manage.status",
+        "title": "Show current status"
+      }
+    ],
+    "cli": {
+      "name": "demo",
+      "description": "Manage demo items",
+      "subcommands": [
+        {
+          "name": "pause",
+          "action": "manage.pause",
+          "description": "Pause an item",
+          "args": [
+            {
+              "name": "item",
+              "type": "string",
+              "required": true,
+              "description": "Item ID"
+            }
+          ],
+          "options": [
+            {
+              "name": "now",
+              "short": "n",
+              "type": "boolean",
+              "description": "Pause immediately"
+            },
+            {
+              "name": "reason",
+              "short": "r",
+              "type": "string",
+              "description": "Pause reason"
+            },
+            {
+              "name": "tags",
+              "type": "string[]",
+              "description": "Repeatable tag filter"
+            }
+          ]
+        },
+        {
+          "name": "status",
+          "action": "manage.status",
+          "description": "Show current status"
+        }
+      ]
+    }
+  },
+  "invocationExample": {
+    "argv": ["pause", "abc", "--now", "--reason", "maintenance"],
+    "sessionsCall": {
+      "action": "manage.pause",
+      "params": {
+        "item": "abc",
+        "now": true,
+        "reason": "maintenance"
+      }
+    }
+  }
+}

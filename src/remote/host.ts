@@ -564,6 +564,15 @@ export class RemoteHost extends EventEmitter {
     return (res as { removed?: string[] }).removed ?? [];
   }
 
+  /** Synchronize per-gateway plugin CLI shims in `run/<ns>/bin` on this host. */
+  async syncPluginCli(
+    names: readonly string[]
+  ): Promise<{ active: string[]; skipped: Array<{ name: string; path: string }> }> {
+    const { res } = await this.rpc('syncPluginCli', { argv: [...names] });
+    const r = res as { active?: string[]; skipped?: Array<{ name: string; path: string }> } | undefined;
+    return { active: r?.active ?? [], skipped: r?.skipped ?? [] };
+  }
+
   /**
    * `onSent` is told the request's id once it is on the link: from then on a restart can leave it
    * running for the next process (handOver `keep.run`), which claims its answer with takeBackRun.

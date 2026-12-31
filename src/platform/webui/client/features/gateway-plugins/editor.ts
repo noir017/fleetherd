@@ -1,6 +1,7 @@
 import { unsafeHTML } from 'lit-html/directives/unsafe-html.js';
 import { resolveLocalizedText, type LocalizedText } from '../../../../../core/localized-text.js';
 import type {
+  GatewayPluginCliView,
   GatewayPluginDetail,
   GatewayPluginEntrySummary,
   GatewayPluginListFieldView,
@@ -53,6 +54,38 @@ function serviceStatusTone(
   if (status === 'available') return 'ok';
   if (status === 'unavailable') return 'warn';
   return 'err';
+}
+
+function cliStatusTone(status: 'active' | 'inactive' | 'shadowed'): 'ok' | 'warn' | 'err' {
+  if (status === 'active') return 'ok';
+  if (status === 'inactive') return 'warn';
+  return 'err';
+}
+
+function renderCliSection(cli: GatewayPluginCliView | undefined): TemplateResult | typeof nothing {
+  if (!cli) return nothing;
+  const statusLabel = tr(`gwPlugins.cliStatus.${cli.status}`);
+  return html`<section class="fh-gwp-block" data-gwp-section="cli">
+    <h3 class="fh-gwp-section-title">${tr('gwPlugins.cliTitle')}</h3>
+    ${cli.notices.length > 0
+      ? html`<div class="fh-gwp-banner" data-gwp-cli-diagnostics>
+          ${renderNotice({
+            tone: 'warn',
+            title: tr('gwPlugins.cliDiagnostics'),
+            message: html`<ul class="fh-gwp-service-diag-list">
+              ${cli.notices.map((n) => html`<li>${n}</li>`)}
+            </ul>`,
+          })}
+        </div>`
+      : nothing}
+    <div class="fh-gwp-cap-row">
+      <span class="fh-gwp-cap-label"><code>${cli.name}</code></span>
+      <span class="fh-gwp-cap-tags">
+        ${renderTag({ label: statusLabel, tone: cliStatusTone(cli.status) })}
+        ${cli.subcommands.map((sub) => renderTag({ label: sub.name, tone: 'neutral' }))}
+      </span>
+    </div>
+  </section>`;
 }
 
 function renderServicesSection(services: GatewayPluginServicesView | undefined): TemplateResult | typeof nothing {
@@ -633,6 +666,7 @@ export class GatewayPluginEditor implements GatewayPluginPanelComponent {
         ${renderViewsSection(detail.plugin, (v) => this._handleOpenView(v))}
         ${renderEntriesSection(detail.plugin)}
         ${renderServicesSection(detail.services)}
+        ${renderCliSection(detail.cli)}
         ${renderSettingsSection(this._pluginId, this._model, this._saving, {
           onInput: (item, val) => this._handleInput(item, val),
           onRestoreDefault: (item) => this._handleRestoreDefault(item),

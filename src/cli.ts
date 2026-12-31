@@ -97,6 +97,17 @@ program
   .description('MCP server giving an agent session send_file and schedule as tools (started by the daemon)')
   .action(() => import('./commands/mcp.js').then((m) => m.runMcp(version)));
 
+// Standalone CLI shims generated for plugins with `contributes.cli` invoke this hidden entrypoint
+// so all parsing, help, and permissioned dispatch go through the gateway's own CLI.
+program
+  .command('plugin-cli', { hidden: true })
+  .description('Execute a plugin-declared standalone CLI command')
+  .helpOption(false)
+  .allowUnknownOption(true)
+  .allowExcessArguments(true)
+  .passThroughOptions()
+  .action((_opts, cmd: { args: string[] }) => import('./commands/plugin-cli.js').then((m) => m.runPluginCli(cmd.args)));
+
 // `help [topic]` replaces commander's implicit `help [command]`: it is where the bundled skill sends an
 // agent (see HELP_TOPICS), so it answers by TOPIC — `help schedule` — and `help schedule add` with
 // one part of that page. A reverse command's name alone (`help task-read`) is that part of its

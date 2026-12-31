@@ -697,6 +697,14 @@ their own side-effecting operations keyed by `operationId`. Ledger records are p
    plugin tools with a `3_000` ms timeout fallback, exposes them as `<plugin>_<tool>` without
    `_meta["anthropic/alwaysLoad"]`, validates arguments, routes through `sessions.call`, and caps
    text output at `64 KiB` UTF-8.
+ - **Standalone CLI commands (`contributes.cli`)**: Optional object `{ name, description?, subcommands: [{ name, action, description?, args?, options? }] }`
+   where `name` and subcommand/option names match `/^[a-z][a-z0-9-]{0,63}$/` (`help` and `json` option
+   names and `-h` are reserved), and every `subcommands[].action` references a declared
+   `sessionActions` ID. The gateway generates the shim and `--help`, parses typed args/options plus
+   `--json <json|->` (64 KiB cap), derives `plugin-actions` param docs when `sessionActions[].params`
+   is omitted, skips colliding names (existing `PATH` commands, gateway commands, or earlier plugins),
+   and dispatches through `sessions.call` with identical identity, permissions, timeout, and exit codes.
+   Fixture: [`protocol/gateway-plugins/v1/payloads/plugin-cli.json`](../protocol/gateway-plugins/v1/payloads/plugin-cli.json).
  - **Shared payload fixture**: [`protocol/gateway-plugins/v1/payloads/sessions-call.json`](../protocol/gateway-plugins/v1/payloads/sessions-call.json)
    is verified by the gateway, Go SDK, and TypeScript SDK.
 

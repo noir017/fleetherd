@@ -282,6 +282,15 @@ export {
   type TopicVisibilityChangedEvent,
 } from './topics.js';
 
+export type {
+  CliArgSpec,
+  CliArgType,
+  CliContribution,
+  CliOptionSpec,
+  CliOptionType,
+  CliSubcommandSpec,
+} from './cli.js';
+
 export {
   GRANTS_EVENT_SOURCE,
   GRANTS_METHODS,

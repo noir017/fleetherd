@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { InboundMessage, IterateTyped } from '../types.js';
+import type { PluginCliSpec } from './plugin-cli.js';
 import type { PluginMcpToolDescriptor } from './plugin-tool-schema.js';
 
 /**
@@ -140,12 +141,19 @@ export interface PluginToolsResult {
 /** One running plugin's session actions this conversation may call, as its manifest declares them. */
 export interface PluginActionsEntry {
   plugin: string;
-  actions: Array<{ id: string; title: string; params?: string }>;
+  /** Active standalone CLI command name when the plugin declares `contributes.cli` without collision. */
+  command?: string;
+  actions: Array<{ id: string; title: string; params?: string; cli?: string }>;
 }
 
 export interface PluginActionsResult {
   plugins: PluginActionsEntry[];
 }
+
+/** Response for `plugin-cli-spec`: resolves a standalone plugin CLI command name to its live spec. */
+export type PluginCliSpecResult =
+  | { found: true; plugin: string; cli: PluginCliSpec }
+  | { found: false; error: string };
 
 /**
  * Zod schema per action kind. Each arm maps one-to-one to the IpcAction union below;
@@ -609,6 +617,12 @@ const IpcActionSchema = z.discriminatedUnion('kind', [
       plugin: z.string().min(1).max(64).optional(),
     })
     .strict(),
+  z
+    .object({
+      kind: z.literal('plugin-cli-spec'),
+      command: z.string().min(1).max(64),
+    })
+    .strict(),
 ]);
 
 const IpcRequestSchema = z
@@ -787,7 +801,8 @@ export type IpcAction =
   | { kind: 'sessions-send'; session: string; text: string }
   | { kind: 'plugin-call'; plugin: string; action: string; params?: Record<string, unknown>; timeoutMs?: number }
   | { kind: 'plugin-tools' }
-  | { kind: 'plugin-actions'; plugin?: string };
+  | { kind: 'plugin-actions'; plugin?: string }
+  | { kind: 'plugin-cli-spec'; command: string };
 
 // Compile-time alignment: the zod-inferred type must equal the hand-written union;
 // if either side drifts, this type errors.

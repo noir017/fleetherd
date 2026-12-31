@@ -1,10 +1,20 @@
 import { randomUUID } from 'node:crypto';
 import { secrets } from '../../config/redact.js';
+import {
+  formatPluginCliActionParams,
+  formatPluginCliActionUsage,
+  type PluginCliSubcommandSpec,
+} from '../../ipc/plugin-cli.js';
 import type { PluginMcpToolDescriptor } from '../../ipc/plugin-tool-schema.js';
-import type { PluginActionsEntry, PluginCallResult } from '../../ipc/protocol.js';
+import type { PluginActionsEntry, PluginCallResult, PluginCliSpecResult } from '../../ipc/protocol.js';
 import type { PluginCapabilityRegistry, PluginCapabilitySpec } from './capabilities.js';
 import type { PluginEvent, PluginEventBus } from './events.js';
 import type { GatewayPluginManifest } from './manifest.js';
+import {
+  PluginCliManager,
+  type PluginCliEntry,
+  type PluginCliManagerOptions,
+} from './plugin-cli-manager.js';
 import {
   buildPluginToolsView,
   resolveActivePluginMcpTools,
@@ -61,6 +71,7 @@ export interface PluginSessionActionsOptions {
   readonly eventBus?: PluginEventBus;
   readonly redact?: (text: string) => string;
   readonly getTopicBinding?: (conversationId: string) => TopicToolBinding | undefined;
+  readonly cli?: PluginCliManagerOptions;
 }
 
 export function createSessionsActionsCapability(): PluginCapabilitySpec {
@@ -123,6 +134,7 @@ export class PluginSessionActions {
   private readonly eventBus: PluginEventBus | undefined;
   private readonly redact: (text: string) => string;
   private readonly getTopicBinding: ((conversationId: string) => TopicToolBinding | undefined) | undefined;
+  private readonly cliManager: PluginCliManager;
   private configuredPlugins: SessionActionPluginDecl[] = [];
   private readonly declaredActions = new Map<string, ReadonlySet<string>>();
   private readonly sessions = new Map<string, PluginSession>();
@@ -135,6 +147,7 @@ export class PluginSessionActions {
     this.eventBus = options.eventBus;
     this.redact = options.redact ?? secrets.redact;
     this.getTopicBinding = options.getTopicBinding;
+    this.cliManager = new PluginCliManager(options.cli);
     if (this.eventBus) {
       this.eventBus.registerSource({
         name: CONVERSATIONS_EVENT_SOURCE,
@@ -160,6 +173,7 @@ export class PluginSessionActions {
         this.sessions.delete(pluginId);
       }
     }
+    this.syncCli();
   }
 
   updatePluginManifest(decl: SessionActionPluginDecl): void {
@@ -175,6 +189,7 @@ export class PluginSessionActions {
     } else {
       this.declaredActions.delete(decl.id);
     }
+    this.syncCli();
   }
 
   attachSession(pluginId: string, session: PluginSession): void {
@@ -183,14 +198,17 @@ export class PluginSessionActions {
       session.onClosed(() => {
         if (this.sessions.get(pluginId) === session) {
           this.sessions.delete(pluginId);
+          this.syncCli();
         }
       });
     }
+    this.syncCli();
   }
 
   detachSession(pluginId: string, session?: PluginSession): void {
     if (!session || this.sessions.get(pluginId) === session) {
       this.sessions.delete(pluginId);
+      this.syncCli();
     }
   }
 
@@ -220,12 +238,65 @@ export class PluginSessionActions {
     for (const plugin of this.configuredPlugins) {
       if (pluginId !== undefined && plugin.id !== pluginId) continue;
       if (!this.servesActions(plugin.id)) continue;
+      const cliDecl = plugin.manifest.contributes?.cli;
+      const activeCli = this.cliManager.activeEntryForPlugin(plugin.id);
+      const subByAction = new Map<string, PluginCliSubcommandSpec>();
+      for (const sub of cliDecl?.subcommands ?? []) {
+        if (!subByAction.has(sub.action)) subByAction.set(sub.action, sub);
+      }
       const actions = (plugin.manifest.contributes?.sessionActions ?? [])
         .filter((a) => this.isActionAllowedForConversation(plugin.id, a.id, conversationId))
-        .map((a) => ({ id: a.id, title: a.title, ...(a.params ? { params: a.params } : {}) }));
-      if (actions.length > 0) out.push({ plugin: plugin.id, actions });
+        .map((a) => {
+          const sub = subByAction.get(a.id);
+          const params = a.params ?? (sub ? formatPluginCliActionParams(sub) : undefined);
+          const cli = activeCli && sub ? formatPluginCliActionUsage(activeCli.name, sub) : undefined;
+          return {
+            id: a.id,
+            title: a.title,
+            ...(params ? { params } : {}),
+            ...(cli ? { cli } : {}),
+          };
+        });
+      if (actions.length > 0) {
+        out.push({
+          plugin: plugin.id,
+          ...(activeCli ? { command: activeCli.name } : {}),
+          actions,
+        });
+      }
     }
     return out;
+  }
+
+  lookupCliSpec(command: string): PluginCliSpecResult {
+    const entry = this.cliManager.lookupActiveByCommand(command);
+    if (!entry) {
+      return {
+        found: false,
+        error: `plugin CLI command "${command}" is not enabled or not available`,
+      };
+    }
+    return { found: true, plugin: entry.pluginId, cli: entry.cli };
+  }
+
+  viewCli(pluginId: string): PluginCliEntry | undefined {
+    return this.cliManager.viewForPlugin(pluginId);
+  }
+
+  activeCliCommands(): string[] {
+    return this.cliManager.activeCommandNames();
+  }
+
+  recordRemoteCliSkips(hostId: string, skipped: ReadonlyArray<{ name: string; path: string }>): void {
+    this.cliManager.recordRemoteSkips(hostId, skipped);
+  }
+
+  clearRemoteCliSkips(hostId: string): void {
+    this.cliManager.clearRemoteSkips(hostId);
+  }
+
+  private syncCli(): void {
+    this.cliManager.sync(this.buildToolSources());
   }
 
   validateDeclaredTools(

@@ -325,11 +325,20 @@ function renderPluginActions(data: unknown, action: IpcAction): string {
         : 'no running plugin has an action this conversation may call',
     });
   }
-  const actions = plugins.flatMap((p) => p.actions.map((a) => ({ plugin: p.plugin, id: a.id, does: a.title, params: a.params ?? '' })));
+  const hasCli = plugins.some((p) => p.actions.some((a) => a.cli));
+  const actions = plugins.flatMap((p) =>
+    p.actions.map((a) =>
+      hasCli
+        ? { plugin: p.plugin, id: a.id, cli: a.cli ?? '', does: a.title, params: a.params ?? '' }
+        : { plugin: p.plugin, id: a.id, does: a.title, params: a.params ?? '' }
+    )
+  );
   return toon({
     count: actions.length,
     actions,
-    help: "Call one with `fleetherd plugin-call <plugin> <id> '<json>'`, or `-` for the JSON and it on stdin.",
+    help: hasCli
+      ? "Run a listed `cli` command directly (pass `--help` for details), or call any action with `fleetherd plugin-call <plugin> <id> '<json>'`."
+      : "Call one with `fleetherd plugin-call <plugin> <id> '<json>'`, or `-` for the JSON and it on stdin.",
   });
 }
 

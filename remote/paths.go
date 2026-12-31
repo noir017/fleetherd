@@ -38,6 +38,22 @@ func runDirFor(ns string) string   { return filepath.Join(rootDir(), "run", ns) 
 func binDirFor(v string) string    { return filepath.Join(versionDir(v), "bin") }
 func sockPathFor(ns string) string { return filepath.Join(runDirFor(ns), "daemon.sock") }
 
+// Per-gateway plugin CLI shim dir and BASH_ENV script: live under run/<ns>/ so two gateways
+// sharing a host never interfere with each other's plugin commands.
+func pluginBinDirFor(ns string) string { return filepath.Join(runDirFor(ns), "bin") }
+func envFileFor(ns string) string      { return filepath.Join(runDirFor(ns), "env.sh") }
+
+var pluginCliNameRe = regexp.MustCompile(`^[a-z][a-z0-9-]{0,63}$`)
+
+var reservedPluginCliNames = map[string]bool{
+	"fleetherd": true,
+	"fh":        true,
+	legacyName:  true,
+	"start":     true,
+	"setup":     true,
+	"doctor":    true,
+}
+
 // expandHome resolves a leading `~` against this host's home: the gateway names remote paths the
 // way an operator would type them, and only this side knows what `~` is here.
 func expandHome(p string) string {

@@ -391,6 +391,7 @@
 - **限额与取消**：`params` 须为 JSON 对象且不超过 `64 KiB`（`65_536` 字节）；默认超时 `5_000` ms（上限 `30_000` ms），超时或调用方断开会向插件转发 `protocol.cancel`。
 - **会话结束事件（`gateway.conversations`）**：声明了 `sessionActions` 的插件可订阅 `source: "gateway.conversations"`（`conversation.ended` / `conversation.deleted`），且仅会收到曾调用过自己的会话事件。
 - **可选 MCP 工具（`contributes.tools`）**：每条 `{ name, description, action, inputSchema }` 必须绑定已声明的 `sessionActions`（`name` 匹配 `/^[a-z][a-z0-9_]{0,63}$/`，`description` ≤ 500 字符，`inputSchema` 仅允许顶层 `object` 与基础类型属性）。`fleetherd mcp` 在 `tools/list` 时以 `3_000` ms 超时查询运行中插件工具、以 `<plugin>_<tool>` 暴露且不加 `_meta["anthropic/alwaysLoad"]`，调用时校验参数并走 `sessions.call`，文本结果上限 `64 KiB` UTF-8。
+- **独立 CLI 命令（`contributes.cli`）**：可选对象 `{ name, description?, subcommands: [{ name, action, description?, args?, options? }] }`，`name`、子命令与选项名匹配 `/^[a-z][a-z0-9-]{0,63}$/`（保留 `--help`、`--json`、`-h`），每条 `action` 必须指向已声明的 `sessionActions` ID。网关自动生成 shim 与 `--help`，校验参数类型并支持 `--json <json|->`（上限 `64 KiB`），在 `sessionActions[].params` 省略时自动生成 `plugin-actions` 参数说明，遇到 `PATH`/网关命令/更早插件同名冲突时跳过并记录诊断，调用完全走 `sessions.call` 通道与相同退出码。样例见 [`protocol/gateway-plugins/v1/payloads/plugin-cli.json`](../../protocol/gateway-plugins/v1/payloads/plugin-cli.json)。
 - **共用样例数据**：[`protocol/gateway-plugins/v1/payloads/sessions-call.json`](../../protocol/gateway-plugins/v1/payloads/sessions-call.json) 供网关、Go SDK 与 TypeScript SDK 共用校验。
 
 ## 19. 视图：`views.asset`、`views.open`、`views.close`、`views.call` 与 `ui.emit`

@@ -317,6 +317,13 @@ export class Daemon {
       gatewayVersion: packageVersion(),
       configDir: configDir(),
       getRemoteHost: (id) => remoteHosts.get(id),
+      cli: {
+        onActiveChanged: (names) => {
+          remoteHosts.syncPluginCli(names, (hostId, skipped) => {
+            this.plugins?.recordRemoteCliSkips(hostId, skipped);
+          });
+        },
+      },
       onTreeRemoved: (ws, root) => this.registry.workTreeRemoved(ws, root),
       agentHealthDeps: {
         getQuota: () => this.registry.quotaReadout(),
@@ -743,7 +750,14 @@ export class Daemon {
   }
 
   private watchHosts(): void {
-    remoteHosts.onConnection((id, up) => (up ? this.availability.connected(id) : this.availability.dropped(id)));
+    remoteHosts.onConnection((id, up) => {
+      if (up) {
+        this.availability.connected(id);
+      } else {
+        this.availability.dropped(id);
+        this.plugins?.clearRemoteCliSkips(id);
+      }
+    });
     this.availability.configure(this.config.hosts ?? {});
   }
 

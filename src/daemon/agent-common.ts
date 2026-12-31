@@ -8,7 +8,11 @@ import type { RemoteHost } from '../remote/host.js';
 import { TurnFailure, type AgentStreamHandlers } from './agent.js';
 import { remoteHosts } from './remote-hosts.js';
 import type { AgentProvision } from './provision.js';
-import { ensureReverseCliShim } from './reverse-cli-shim.js';
+import {
+  ensurePluginCliBinDir,
+  ensureReverseCliEnvFile,
+  ensureReverseCliShim,
+} from './reverse-cli-shim.js';
 import { withLegacyNames } from '../legacy-name.js';
 import type { Locale } from '../core/i18n/index.js';
 import { tRuntime } from '../core/i18n/runtime.js';
@@ -154,8 +158,17 @@ export function buildAgentEnv(
   withLegacyNames(env);
   // Guarantee the reverse CLI the skill promises: prepend the self-provisioned shim dir so
   // `fleetherd` resolves to THIS daemon's own entry regardless of launch mode (see reverse-cli-shim).
+  const pluginBinDir = ensurePluginCliBinDir();
+  if (pluginBinDir) prependPath(env, pluginBinDir);
   const shimDir = ensureReverseCliShim();
   if (shimDir) prependPath(env, shimDir);
+  const envFile = ensureReverseCliEnvFile(shimDir, pluginBinDir);
+  if (envFile) {
+    if (env.BASH_ENV && env.BASH_ENV !== envFile) {
+      env.FLEETHERD_ORIG_BASH_ENV = env.BASH_ENV;
+    }
+    env.BASH_ENV = envFile;
+  }
   // Provisions go under the home THIS agent runs as — an `env.HOME` override included.
   const home = env.HOME || env.USERPROFILE || homedir();
   for (const p of provisions) p.local(def, home);

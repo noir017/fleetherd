@@ -363,7 +363,8 @@ export const HELP_TOPICS: HelpTopic[] = [
     ],
     notes: [
       'When the person asks for something a plugin runs to change — work added to it, a decision on it, its settings — make the call yourself. Do not ask an agent that works for the plugin to do it for you: that spends a turn of its on the same call.',
-      '`plugin-actions [plugin]` lists, for each running plugin, the actions this conversation may call: the id, what it does, and the JSON object it takes where the plugin says. An action reached only through a tool bound to a plugin\'s own sessions is listed only there.',
+      '`plugin-actions [plugin]` lists, for each running plugin, the actions this conversation may call: the id, what it does, its standalone CLI command (when the plugin declares one), and the JSON object it takes. An action reached only through a tool bound to a plugin\'s own sessions is listed only there.',
+      'When a plugin declares a standalone CLI command (shown in `plugin-actions`), call `<command> <subcommand> [args] [options]` directly in your shell — run `<command> --help` or `<command> <subcommand> --help` for arguments and flags, and pass `--json <json|->` for large/complex payloads (reading from stdin with `-`). It runs through the same permission checks, session identity, timeout and exit codes as `plugin-call`.',
       '`plugin-call <plugin> <action> [json]` invokes one on behalf of this session (pass `-` for [json] to read a JSON object up to 64 KiB from stdin). The gateway attaches your verified session identity; concurrent calls within one session have no ordering guarantee. Exit codes: 0 ok, 1 auth/IPC error, 2 invalid/oversized params, 3 plugin not enabled or not running, 4 undeclared action, 5 plugin rejected, 6 timeout (5 s default).',
     ],
   },
@@ -2596,7 +2597,7 @@ export const REVERSE_COMMANDS: ReverseCommandSpec[] = [
  * host itself, which refuses before forwarding (commands/remote-cli.ts). One list, so a command added
  * to REVERSE_COMMANDS is allowed by both.
  */
-const BRIDGED = new Set([...REVERSE_COMMANDS.map((s) => s.usage.split(' ')[0]!), 'mcp', 'help', '--help', '-h', '--version', '-V']);
+const BRIDGED = new Set([...REVERSE_COMMANDS.map((s) => s.usage.split(' ')[0]!), 'mcp', 'plugin-cli', 'help', '--help', '-h', '--version', '-V']);
 
 export function isBridgedCommand(argv: string[]): boolean {
   return argv.length > 0 && BRIDGED.has(argv[0]!);

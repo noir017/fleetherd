@@ -10,6 +10,15 @@ import {
 } from '../../core/localized-text.js';
 
 import {
+  PLUGIN_CLI_ARG_NAME_RE,
+  PLUGIN_CLI_ARG_TYPES,
+  PLUGIN_CLI_NAME_RE,
+  PLUGIN_CLI_OPTION_TYPES,
+  PLUGIN_CLI_SHORT_RE,
+  RESERVED_PLUGIN_CLI_OPTION_NAMES,
+  RESERVED_PLUGIN_CLI_SHORTS,
+} from '../../ipc/plugin-cli.js';
+import {
   PLUGIN_TOOL_DESCRIPTION_MAX_CHARS,
   PLUGIN_TOOL_NAME_RE,
 } from '../../ipc/plugin-tool-schema.js';
@@ -757,6 +766,182 @@ export const GatewayPluginToolSchema = z
   })
   .strict();
 
+const PluginCliEnumValueSchema = z.union([z.string(), z.number().finite(), z.boolean()]);
+
+function checkCliEnumMatchesType(
+  values: readonly (string | number | boolean)[] | undefined,
+  type: string,
+  ctx: z.RefinementCtx
+): void {
+  if (!values) return;
+  const baseType = type.endsWith('[]') ? type.slice(0, -2) : type;
+  const seen = new Set<string>();
+  for (let i = 0; i < values.length; i++) {
+    const v = values[i]!;
+    const key = `${typeof v}:${String(v)}`;
+    if (seen.has(key)) {
+      ctx.addIssue({ code: 'custom', path: ['enum', i], message: `duplicate enum value ${String(v)}` });
+      return;
+    }
+    seen.add(key);
+    const ok =
+      baseType === 'string'
+        ? typeof v === 'string'
+        : baseType === 'number'
+          ? typeof v === 'number' && Number.isFinite(v)
+          : baseType === 'integer'
+            ? typeof v === 'number' && Number.isInteger(v)
+            : baseType === 'boolean'
+              ? typeof v === 'boolean'
+              : true;
+    if (!ok) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['enum', i],
+        message: `enum value ${JSON.stringify(v)} does not match type "${type}"`,
+      });
+      return;
+    }
+  }
+}
+
+export const GatewayPluginCliArgSchema = z
+  .object({
+    name: z
+      .string()
+      .regex(PLUGIN_CLI_ARG_NAME_RE, 'CLI arg name must match /^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/'),
+    param: z
+      .string()
+      .regex(PLUGIN_CLI_ARG_NAME_RE, 'CLI arg param must match /^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/')
+      .optional(),
+    type: z.enum(PLUGIN_CLI_ARG_TYPES).optional(),
+    required: z.boolean().optional(),
+    description: z.string().min(1).optional(),
+    enum: z.array(PluginCliEnumValueSchema).min(1).optional(),
+  })
+  .strict()
+  .superRefine((arg, ctx) => {
+    checkCliEnumMatchesType(arg.enum, arg.type ?? 'string', ctx);
+  });
+
+export const GatewayPluginCliOptionSchema = z
+  .object({
+    name: z
+      .string()
+      .regex(PLUGIN_CLI_NAME_RE, 'CLI option name must match /^[a-z][a-z0-9-]{0,63}$/')
+      .refine(
+        (n) => !RESERVED_PLUGIN_CLI_OPTION_NAMES.has(n),
+        'CLI option name is reserved (--help and --json are built in)'
+      ),
+    short: z
+      .string()
+      .regex(PLUGIN_CLI_SHORT_RE, 'CLI short option must be a single ASCII letter')
+      .refine((s) => !RESERVED_PLUGIN_CLI_SHORTS.has(s), 'CLI short option -h is reserved for help')
+      .optional(),
+    param: z
+      .string()
+      .regex(PLUGIN_CLI_ARG_NAME_RE, 'CLI option param must match /^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/')
+      .optional(),
+    type: z.enum(PLUGIN_CLI_OPTION_TYPES).optional(),
+    required: z.boolean().optional(),
+    description: z.string().min(1).optional(),
+    enum: z.array(PluginCliEnumValueSchema).min(1).optional(),
+  })
+  .strict()
+  .superRefine((opt, ctx) => {
+    checkCliEnumMatchesType(opt.enum, opt.type ?? 'string', ctx);
+  });
+
+export const GatewayPluginCliSubcommandSchema = z
+  .object({
+    name: z
+      .string()
+      .regex(PLUGIN_CLI_NAME_RE, 'CLI subcommand name must match /^[a-z][a-z0-9-]{0,63}$/')
+      .refine((n) => n !== 'help', 'CLI subcommand name "help" is reserved'),
+    action: SessionActionIdSchema,
+    description: z.string().min(1).optional(),
+    args: z.array(GatewayPluginCliArgSchema).optional(),
+    options: z.array(GatewayPluginCliOptionSchema).optional(),
+  })
+  .strict()
+  .superRefine((sub, ctx) => {
+    const seenArgNames = new Set<string>();
+    const seenParamKeys = new Set<string>();
+    let sawOptional = false;
+    for (let i = 0; i < (sub.args ?? []).length; i++) {
+      const a = sub.args![i]!;
+      if (seenArgNames.has(a.name)) {
+        ctx.addIssue({ code: 'custom', path: ['args', i, 'name'], message: `duplicate CLI arg "${a.name}"` });
+        return;
+      }
+      seenArgNames.add(a.name);
+      const req = a.required !== false;
+      if (!req) {
+        sawOptional = true;
+      } else if (sawOptional) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['args', i, 'required'],
+          message: `required positional argument "${a.name}" cannot follow an optional argument`,
+        });
+        return;
+      }
+      const key = a.param ?? a.name;
+      if (seenParamKeys.has(key)) {
+        ctx.addIssue({ code: 'custom', path: ['args', i], message: `duplicate param key "${key}"` });
+        return;
+      }
+      seenParamKeys.add(key);
+    }
+
+    const seenOptNames = new Set<string>();
+    const seenShorts = new Set<string>();
+    for (let i = 0; i < (sub.options ?? []).length; i++) {
+      const o = sub.options![i]!;
+      if (seenOptNames.has(o.name)) {
+        ctx.addIssue({ code: 'custom', path: ['options', i, 'name'], message: `duplicate CLI option "--${o.name}"` });
+        return;
+      }
+      seenOptNames.add(o.name);
+      if (o.short) {
+        if (seenShorts.has(o.short)) {
+          ctx.addIssue({ code: 'custom', path: ['options', i, 'short'], message: `duplicate short option "-${o.short}"` });
+          return;
+        }
+        seenShorts.add(o.short);
+      }
+      const key = o.param ?? o.name;
+      if (seenParamKeys.has(key)) {
+        ctx.addIssue({ code: 'custom', path: ['options', i], message: `duplicate param key "${key}"` });
+        return;
+      }
+      seenParamKeys.add(key);
+    }
+  });
+
+export const GatewayPluginCliSchema = z
+  .object({
+    name: z
+      .string()
+      .regex(PLUGIN_CLI_NAME_RE, 'CLI command name must match /^[a-z][a-z0-9-]{0,63}$/'),
+    description: z.string().min(1).optional(),
+    subcommands: z
+      .array(GatewayPluginCliSubcommandSchema)
+      .min(1, 'CLI must declare at least one subcommand')
+      .superRefine((items, ctx) => {
+        const seen = new Set<string>();
+        for (let i = 0; i < items.length; i++) {
+          const name = items[i]!.name;
+          if (seen.has(name)) {
+            ctx.addIssue({ code: 'custom', path: [i, 'name'], message: `duplicate CLI subcommand "${name}"` });
+            return;
+          }
+          seen.add(name);
+        }
+      }),
+  })
+  .strict();
+
 export const GatewayPluginServiceEventSchema = z
   .object({
     id: ServiceIdSchema,
@@ -865,12 +1050,13 @@ const ContributesSchema = z
         }
       })
       .optional(),
+    cli: GatewayPluginCliSchema.optional(),
     topicSection: z.enum(MANAGED_TOPIC_SECTIONS).optional(),
   })
   .strict()
   .superRefine((contributes, ctx) => {
+    const declaredActions = new Set((contributes.sessionActions ?? []).map((a) => a.id));
     if (contributes.tools && contributes.tools.length > 0) {
-      const declaredActions = new Set((contributes.sessionActions ?? []).map((a) => a.id));
       for (let i = 0; i < contributes.tools.length; i++) {
         const tool = contributes.tools[i]!;
         if (!declaredActions.has(tool.action)) {
@@ -878,6 +1064,19 @@ const ContributesSchema = z
             code: 'custom',
             path: ['tools', i, 'action'],
             message: `tool "${tool.name}" references undeclared session action "${tool.action}"`,
+          });
+          return;
+        }
+      }
+    }
+    if (contributes.cli) {
+      for (let i = 0; i < contributes.cli.subcommands.length; i++) {
+        const sub = contributes.cli.subcommands[i]!;
+        if (!declaredActions.has(sub.action)) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['cli', 'subcommands', i, 'action'],
+            message: `CLI subcommand "${sub.name}" references undeclared session action "${sub.action}"`,
           });
           return;
         }
@@ -953,6 +1152,10 @@ export type GatewayPluginEntryWhere = (typeof ENTRY_WHERES)[number];
 export type GatewayPluginEntryShow = (typeof ENTRY_SHOW_MODES)[number];
 export type GatewayPluginSessionAction = z.infer<typeof GatewayPluginSessionActionSchema>;
 export type GatewayPluginTool = z.infer<typeof GatewayPluginToolSchema>;
+export type GatewayPluginCliArg = z.infer<typeof GatewayPluginCliArgSchema>;
+export type GatewayPluginCliOption = z.infer<typeof GatewayPluginCliOptionSchema>;
+export type GatewayPluginCliSubcommand = z.infer<typeof GatewayPluginCliSubcommandSchema>;
+export type GatewayPluginCli = z.infer<typeof GatewayPluginCliSchema>;
 export type GatewayPluginServiceAction = z.infer<typeof GatewayPluginServiceActionSchema>;
 export type GatewayPluginServiceEvent = z.infer<typeof GatewayPluginServiceEventSchema>;
 export type GatewayPluginServiceProvide = z.infer<typeof GatewayPluginServiceProvideSchema>;
