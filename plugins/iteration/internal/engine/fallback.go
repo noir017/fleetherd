@@ -18,6 +18,8 @@ type landMemo struct {
 	target, tip, next, cmdsHash string
 	conflict                    bool
 	at                          time.Time
+	// asked is set while someone's retry waits to be carried out; only that sends the same conflict out again.
+	asked bool
 }
 
 // pendingLanding counts the outputs kept on the fallback branch and not on the target yet, and says why.
@@ -80,10 +82,17 @@ func (e *Engine) landBack(ctx context.Context, it store.Iteration) error {
 	defer h.Close()
 	branch := FallbackBranch(it.ID)
 	curHash := commandsHash(it.Config.Commands.Check)
+	e.mu.Lock()
+	last := e.landing[it.ID]
+	delete(e.landing, it.ID)
+	e.mu.Unlock()
+	asked := last.asked
 	memo := landMemo{at: e.now(), cmdsHash: curHash}
 	defer func() {
 		e.mu.Lock()
-		e.landing[it.ID] = memo
+		if !e.landing[it.ID].asked {
+			e.landing[it.ID] = memo
+		}
 		e.mu.Unlock()
 	}()
 	tip, err := h.RefOID(ctx, "refs/heads/"+branch)
@@ -93,9 +102,6 @@ func (e *Engine) landBack(ctx context.Context, it store.Iteration) error {
 	if tip == "" {
 		return e.notLanded(ctx, it, WaitMergeBlocked, say("fallback_gone", "branch", branch))
 	}
-	e.mu.Lock()
-	last := e.landing[it.ID]
-	e.mu.Unlock()
 	for range 3 {
 		target, err := h.ResolveBranch(ctx, it.Config.TargetBranch)
 		if err != nil {
@@ -124,7 +130,10 @@ func (e *Engine) landBack(ctx context.Context, it store.Iteration) error {
 		case errors.As(err, &b) && b.reason == WaitMergeConflict && b.conflict != nil:
 			rel := fallbackWorktree(it.ID)
 			if cerr := e.fallbackCheckout(ctx, h, it, branch, rel, tip); cerr != nil {
-				return cerr
+				// A session may have left its rebase half done there; that is still the conflict to resolve.
+				if on, rerr := h.Rebasing(ctx, rel); rerr != nil || on != branch {
+					return cerr
+				}
 			}
 			c := *b.conflict
 			c.Target = it.Config.TargetBranch
@@ -135,7 +144,7 @@ func (e *Engine) landBack(ctx context.Context, it store.Iteration) error {
 			c.Goal = fmt.Sprintf("land fallback branch %s onto %s", branch, it.Config.TargetBranch)
 			c.Fallback = true
 			memo.conflict = true
-			_, derr := e.dispatchLandingFix(ctx, it, &c, nil)
+			_, derr := e.dispatchLandingFix(ctx, it, &c, nil, asked)
 			return derr
 		case errors.As(err, &b) && b.reason == WaitCheckFailed && b.checkFailure != nil:
 			rel := fallbackWorktree(it.ID)
@@ -151,7 +160,7 @@ func (e *Engine) landBack(ctx context.Context, it store.Iteration) error {
 			cf.Goal = fmt.Sprintf("land fallback branch %s onto %s", branch, it.Config.TargetBranch)
 			cf.Fallback = true
 			memo.conflict = true
-			_, derr := e.dispatchLandingFix(ctx, it, nil, &cf)
+			_, derr := e.dispatchLandingFix(ctx, it, nil, &cf, asked)
 			return derr
 		case errors.As(err, &b):
 			memo.conflict = b.reason == WaitMergeConflict || b.reason == WaitCheckFailed || b.reason == WaitCheckEnv || b.reason == WaitCheckDenied
@@ -219,22 +228,40 @@ func (e *Engine) notLanded(ctx context.Context, it store.Iteration, reason strin
 	return err
 }
 
-// markLanded records, for every output kept on the fallback branch, that the target has it now.
-func (e *Engine) markLanded(ctx context.Context, h *gitops.Handle, it store.Iteration, to string) error {
+// markLanded records, for every output kept on the fallback branch, that the target has it now. One that cannot be
+// found there, as it is or rebased, waits for someone.
+func (e *Engine) markLanded(ctx context.Context, h *gitops.Handle, it store.Iteration, to string) (err error) {
 	outs, err := e.st.Outputs(ctx, it.ID)
 	if err != nil {
 		return err
 	}
 	var landed []store.Output
+	var missing []string
 	for _, o := range outs {
 		if !o.Delivery.Pending() || o.Manifest.Git == nil {
 			continue
 		}
-		if in, err := h.IsAncestor(ctx, o.Manifest.Git.Head, to); err != nil {
-			return err
-		} else if in || o.Delivery.Fallback.Branch == FallbackBranch(it.ID) {
-			landed = append(landed, o)
+		g := o.Manifest.Git
+		in, err := h.IsAncestor(ctx, g.Head, to)
+		if err == nil && !in {
+			in, err = h.Rebased(ctx, g.Base, g.Head, to)
 		}
+		if err != nil {
+			return err
+		}
+		if in {
+			landed = append(landed, o)
+		} else {
+			missing = append(missing, fmt.Sprintf("%s at %s", o.Task, short(g.Head)))
+		}
+	}
+	if len(missing) > 0 {
+		defer func() {
+			if err == nil {
+				err = e.notLanded(ctx, it, WaitMergeBlocked, say("inputs_missing", "target", it.Config.TargetBranch,
+					"fallback", FallbackBranch(it.ID), "missing", strings.Join(missing, ", ")))
+			}
+		}()
 	}
 	if len(landed) == 0 {
 		return nil
@@ -285,8 +312,9 @@ func landingTopicKey(it store.Iteration, agent string) string {
 
 // dispatchLandingFix hands a fallback-branch-to-target merge conflict or pre-merge check failure to an executor
 // agent working in the fallback worktree. Idempotent per failure scene: plugin restarts and duplicate notifications
-// do not dispatch a second run for the same scene.
-func (e *Engine) dispatchLandingFix(ctx context.Context, it store.Iteration, c *store.Conflict, cf *store.CheckFailure) (bool, error) {
+// do not dispatch a second run for the same scene. A session that ended without resolving it leaves it to someone,
+// whose retry (asked) sends it out once more.
+func (e *Engine) dispatchLandingFix(ctx context.Context, it store.Iteration, c *store.Conflict, cf *store.CheckFailure, asked bool) (bool, error) {
 	reason, detail, worktree, sourceAt := WaitMergeConflict, (*store.Msg)(nil), "", ""
 	histKind := "landing_conflict"
 	if c != nil {
@@ -301,6 +329,7 @@ func (e *Engine) dispatchLandingFix(ctx context.Context, it store.Iteration, c *
 	down := e.unavailable(ctx, it)
 	var started *store.Run
 	var noAgent *store.Msg
+	unresolved := false
 	sameScene := func(in store.RunInput) bool {
 		if c != nil {
 			return in.Conflict != nil && in.Conflict.TargetAt == c.TargetAt && in.Conflict.SourceAt == c.SourceAt
@@ -333,7 +362,8 @@ func (e *Engine) dispatchLandingFix(ctx context.Context, it store.Iteration, c *
 			last = &runs[i]
 		}
 		if last != nil && sameScene(last.Input) {
-			if last.State == store.RunCollected {
+			if last.State == store.RunCollected && !asked {
+				unresolved = true
 				return nil
 			}
 			failedSame := 0
@@ -408,6 +438,9 @@ func (e *Engine) dispatchLandingFix(ctx context.Context, it store.Iteration, c *
 	})
 	if err != nil {
 		return false, err
+	}
+	if unresolved {
+		return false, e.notLanded(ctx, it, WaitMergeBlocked, detail)
 	}
 	if noAgent != nil {
 		return false, e.notLanded(ctx, it, WaitAgents, noAgent)
