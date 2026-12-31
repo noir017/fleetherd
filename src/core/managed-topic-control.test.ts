@@ -67,10 +67,7 @@ describe('managed-topic-control state machine (B17 / B18)', () => {
     expect(blocked).toMatchObject({ ok: false, code: 'FORBIDDEN' });
   });
 
-  it('enforces explicit takeover and handback as human-only and blocks plugin mutations & idle reclaim', () => {
-    const pluginTakeover = transitionManagedTopicControl(undefined, 'takeover', 'plugin', 100);
-    expect(pluginTakeover).toMatchObject({ ok: false, code: 'FORBIDDEN' });
-
+  it('supports human and plugin takeover/handback, cross-actor transitions, and blocks non-handback plugin mutations & idle reclaim', () => {
     const taken = transitionManagedTopicControl(undefined, 'takeover', 'human', 100);
     expect(taken.ok).toBe(true);
     if (!taken.ok) return;
@@ -81,24 +78,48 @@ describe('managed-topic-control state machine (B17 / B18)', () => {
     expect(interceptsForPlugin(taken.state, undefined)).toBe(false);
     expect(blocksIdleReclaim(taken.state)).toBe(true);
 
-    for (const action of ['pause', 'resume', 'handback', 'terminate'] as const) {
+    for (const action of ['pause', 'resume', 'terminate'] as const) {
       expect(transitionManagedTopicControl(taken.state, action, 'plugin', 150)).toMatchObject({
         ok: false,
         code: 'FORBIDDEN',
       });
     }
 
+    // Idempotent plugin takeover on already taken-over topic.
+    expect(transitionManagedTopicControl(taken.state, 'takeover', 'plugin', 155)).toMatchObject({
+      ok: true,
+      changed: false,
+    });
+
     expect(transitionManagedTopicControl(taken.state, 'resume', 'human', 160)).toMatchObject({
       ok: false,
       code: 'INVALID_TRANSITION',
     });
 
-    const handed = transitionManagedTopicControl(taken.state, 'handback', 'human', 200);
+    // Cross-actor: plugin hands back a human-taken-over topic.
+    const handed = transitionManagedTopicControl(taken.state, 'handback', 'plugin', 200);
     expect(handed.ok).toBe(true);
     if (!handed.ok) return;
     expect(handed.state.status).toBe('active');
+    expect(handed.state.updatedBy).toBe('plugin');
     expect(blocksIdleReclaim(handed.state)).toBe(false);
     expect(canPluginSchedule(handed.state, undefined)).toEqual({ allowed: true });
+
+    // Cross-actor: plugin takes over, human hands back.
+    const pluginTaken = transitionManagedTopicControl(handed.state, 'takeover', 'plugin', 250, 'agent takeover');
+    expect(pluginTaken.ok).toBe(true);
+    if (!pluginTaken.ok) return;
+    expect(pluginTaken.state.status).toBe('taken_over');
+    expect(pluginTaken.state.updatedBy).toBe('plugin');
+    expect(canPluginSchedule(pluginTaken.state, undefined).allowed).toBe(false);
+    expect(canHumanWrite(pluginTaken.state)).toBe(true);
+    expect(blocksIdleReclaim(pluginTaken.state)).toBe(true);
+
+    const humanHanded = transitionManagedTopicControl(pluginTaken.state, 'handback', 'human', 300);
+    expect(humanHanded.ok).toBe(true);
+    if (!humanHanded.ok) return;
+    expect(humanHanded.state.status).toBe('active');
+    expect(humanHanded.state.updatedBy).toBe('human');
   });
 
   it('makes terminate irreversible and ignores late events', () => {

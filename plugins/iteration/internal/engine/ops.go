@@ -57,6 +57,8 @@ const (
 	OpPause        Op = "pause"
 	OpResume       Op = "resume"
 	OpTerminate    Op = "terminate"
+	OpTakeover     Op = "takeover"
+	OpHandback     Op = "handback"
 	OpCreate       Op = "create"
 	OpSettings     Op = "settings"
 	OpMemoryWrite  Op = "memory.write"

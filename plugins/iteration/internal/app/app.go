@@ -184,6 +184,15 @@ func (a *App) eventsDeliver(ctx context.Context, raw json.RawMessage) (any, erro
 			if err := eng.TurnEnded(ctx, ev.ID, turn); err != nil {
 				return nil, err
 			}
+		case sdk.EventTopicControlChanged:
+			var cev engine.ControlEvent
+			if err := json.Unmarshal(ev.Data, &cev); err != nil || cev.TopicID == "" {
+				a.logf("event %s: unreadable control event: %v", ev.ID, err)
+				continue
+			}
+			if err := eng.ControlChanged(ctx, cev); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return map[string]any{}, nil

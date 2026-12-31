@@ -104,6 +104,7 @@ type fakeTopic struct {
 	pending                    []sdk.TopicInboundMessage
 	busy                       bool
 	paused                     bool
+	takenOver                  bool
 	stopCh                     chan struct{}
 }
 
@@ -452,7 +453,13 @@ func (g *fakeGateway) summary(tp *fakeTopic) sdk.TopicSummary {
 	if role == "" {
 		role = sdk.ManagedTopicRoleWork
 	}
-	return sdk.TopicSummary{TopicID: tp.id, Key: tp.key, Role: role, AgentID: tp.agent, Cwd: tp.cwd, Busy: tp.busy, BackgroundTasks: &zero}
+	status := sdk.TopicControlStatusActive
+	if tp.takenOver {
+		status = sdk.TopicControlStatusTakenOver
+	} else if tp.paused {
+		status = sdk.TopicControlStatusPaused
+	}
+	return sdk.TopicSummary{TopicID: tp.id, Key: tp.key, Role: role, AgentID: tp.agent, Cwd: tp.cwd, Busy: tp.busy, BackgroundTasks: &zero, ControlStatus: status}
 }
 
 func (g *fakeGateway) SendTopicMessage(_ context.Context, p sdk.SendTopicMessageParams, _ ...sdk.CallOptions) (sdk.SendTopicMessageResult, error) {
@@ -574,6 +581,9 @@ func (g *fakeGateway) ControlTopic(_ context.Context, p sdk.ControlTopicParams, 
 	changed := false
 	switch p.Action {
 	case sdk.TopicControlActionPause:
+		if tp.takenOver {
+			return sdk.ControlTopicResult{}, sdk.NewRPCError(sdk.ErrCodePermissionDenied, "topic is taken over", nil)
+		}
 		if !tp.paused {
 			tp.paused = true
 			changed = true
@@ -583,10 +593,29 @@ func (g *fakeGateway) ControlTopic(_ context.Context, p sdk.ControlTopicParams, 
 			tp.stopCh = nil
 		}
 	case sdk.TopicControlActionResume:
+		if tp.takenOver {
+			return sdk.ControlTopicResult{}, sdk.NewRPCError(sdk.ErrCodePermissionDenied, "topic is taken over", nil)
+		}
 		if tp.paused {
 			tp.paused = false
 			changed = true
 		}
+	case sdk.TopicControlActionTakeover:
+		if !tp.takenOver {
+			tp.takenOver = true
+			tp.paused = false
+			changed = true
+		}
+		if tp.stopCh != nil {
+			close(tp.stopCh)
+			tp.stopCh = nil
+		}
+	case sdk.TopicControlActionHandback:
+		if !tp.takenOver {
+			return sdk.ControlTopicResult{}, sdk.NewRPCError(sdk.ErrCodeInvalidParams, "not taken over", mustJSON(map[string]any{"reason": "invalid_transition"}))
+		}
+		tp.takenOver = false
+		changed = true
 	default:
 		return sdk.ControlTopicResult{}, sdk.NewRPCError(sdk.ErrCodeInvalidParams, "unknown action", nil)
 	}
