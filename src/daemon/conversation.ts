@@ -1269,6 +1269,10 @@ export class ConversationRegistry {
     return this.turns.outcomes.failureOf(id);
   }
 
+  recordBackgroundReply(id: ConversationId, end: { text: string; turn?: number }): void {
+    this.turns.outcomes.recordBackgroundReply(id, end);
+  }
+
   // ───────────────────────────── scheduled runs and sub-agents ─────────────────────────────
 
   runScheduledPrompt(opts: {

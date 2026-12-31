@@ -174,6 +174,8 @@ export interface ConversationHooks {
   onTurnStopped?(id: ConversationId): void;
   /** The agent's own background tasks here have all ended (a sub-agent's held end may be news now). */
   onBackgroundSettled?(id: ConversationId): void;
+  /** An out-of-turn follow-up burst finished normally on this conversation. */
+  onFollowUpEnd?(id: ConversationId, end: { text: string; turn?: number }): void;
   onPersonWords?(id: ConversationId, words: PersonWords): void;
   /** What a person or another agent says here goes to the agent with something before it (an iteration's main topic that was cleared). The library and the chat keep their own words. */
   introduce?(id: ConversationId, says: string, of: WordsOf): Introduction | undefined;

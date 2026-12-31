@@ -1429,9 +1429,12 @@ of it: the daemon keeps none, so deleting a topic on the page is what ends it. T
 - A conversation acts only on topics it opened (`Delegation.child` checks `parentOf`).
 - Updates come back through `childChanged` — TurnOutcomes' `onNeedsPerson`, and a sub-agent's ask —
   for turns the parent is owed (`owed`, in memory): one it handed out (task-new, task-send), one
-  the person started or joined by writing in the sub-agent's topic, or one an update card about the
+  the person started or joined by writing in the sub-agent's topic, one an update card about the
   sub-agent's own sub-agents woke in it (`tell` marks it; since 2026-12-15 — without it a part
-  carrying its parent's job through parts of its own ended without the parent hearing). The second kind was added on
+  carrying its parent's job through parts of its own ended without the parent hearing), a one-shot
+  background command wake (`carryOn`), or a harness background task's out-of-turn follow-up burst
+  (`onFollowUpEnd` → `recordBackgroundReply` + `followUpEnded`, which also reports a late result
+  after the 30-minute "still running" card). The second kind was added on
   2026-11-06; before that a person's turn there was theirs alone, and the parent kept acting on a
   reply the person had since corrected. TurnRunner reports the person's own messages of a batch —
   never a gateway sender's — through `recordPersonWords` at turn start, and again when `steer`

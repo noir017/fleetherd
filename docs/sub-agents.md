@@ -52,15 +52,17 @@ in parallel, and come back with one report — so you follow one topic instead o
    one summary with a link to each topic. A sub-agent that opened sub-agents of its own reports the
    same way: each turn their news wakes it into ends with its own parent told, so the top hears when
    the part underneath is done, not only that it started. So does a sub-agent that put the rest of
-   its job behind a background command (`fleetherd schedule background`, or a one-shot
-   `schedule add --at … --bash … --wake` in its own topic): the turn that command wakes it into ends
-   with its parent told. A recurring task's wakes are the sub-agent's own and are not reported.
+   its job behind background work (`fleetherd schedule background`, a one-shot
+   `schedule add --at … --bash … --wake` in its own topic, or its harness's own background tasks):
+   when that work wakes the sub-agent and the woken turn or follow-up reply finishes, its parent is
+   told. A recurring task's wakes are the sub-agent's own and are not reported.
    While a sub-agent waits on background work, the topic that opened it shows as running in the
    web UI's list, and its parent is not told about that turn's end yet: a turn that ends with its
    background work still running (a command it put in the background, or its harness's own
-   background tasks) is held until that work wakes it and the woken turn ends, or until the work
+   background tasks) is held until that work wakes it and the woken turn or follow-up ends, or until the work
    ends without waking it. After 30 minutes the end is sent anyway, saying the work is still
-   running; the card's first line counts such sub-agents as waiting on their own background work.
+   running (if the background work finishes later and wakes the sub-agent with the result, that
+   final result is still sent to the parent); the card's first line counts such sub-agents as waiting on their own background work.
 
 Parts started within a minute of each other (the parts on one card, or parts proposed back to back
 with confirmation off) are one batch. A part whose turn ends normally is held until none of its
