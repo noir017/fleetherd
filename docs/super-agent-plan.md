@@ -33,17 +33,17 @@ Super Agent runs independently of [Browser](browser-plugin-plan.md) and [Iterati
 | Component | Owns |
 | --- | --- |
 | Gateway | Identities and message origins, processes, sessions, grants, delivery, pausing, final permission decisions and audit records. Exposes the capabilities available on each platform |
-| Super Agent plugin | Pinned topic, work scheduling, incremental reads, deduplication, limits, memory storage and recovery. Runs with the browser closed |
+| Super Agent plugin | Pinned topic, work scheduling, incremental reads, deduplication, limits and progress recovery. Runs with the browser closed |
 | Main chat agent | Talks to the user, clarifies goals, adjusts direction, checks progress and reports results |
 | Duty agent | Assesses anomalies, assigns work and coordinates progress in a separate session. Handles eligible tool requests while the user is away |
-| Temporary worker | Reads shared memory as needed for inspections, investigations or briefings. Returns findings and evidence through the work record and releases runtime resources |
+| Temporary worker | Runs inspections, investigations or briefings. Returns findings and evidence through the work record and releases runtime resources |
 | Web UI | Renders declared contributions and settings. Reuses ordinary topic transcripts, tool details and manual controls |
 
 **The topic and follow-up state persist.** The operator can change agents and the plugin can replace an underlying session. Progress belongs to the plugin. History and control stay with the gateway. The existing `/super` skill continues to split work from the current topic.
 
 ## 3. Gateway plugin protocol and collaboration
 
-Follow the [gateway architecture](gateway-plugin-plan.md) and [v1 wire contract](gateway-plugin-protocol.md). The Go plugin uses public SDKs to manage topics, subscribe, query history and scheduled results, and declare briefing commands, menus and session tools. It defaults off. Scope global reads to authorized data. P3 uses a simulated provider and preserves legacy permissions. P4 connects the real service.
+Follow the [gateway architecture](gateway-plugin-plan.md) and [v1 wire contract](gateway-plugin-protocol.md). The Go plugin uses public SDKs to manage topics, subscribe, query history and scheduled results, and declare briefing commands, menus and session tools. Reuse existing commands. Add a clearly named tool only for a missing operation. The plugin defaults off. Scope global reads to authorized data. P3 uses a simulated provider and preserves legacy permissions. P4 connects the real service.
 
 | Super Agent involvement | What Super Agent does |
 | --- | --- |
@@ -73,7 +73,7 @@ The user can add instructions, see results and continue the conversation there. 
 
 The main chat agent works directly with the user. The duty agent handles events automatically. If their work overlaps or instructions conflict, they message each other through the gateway and agree on how to proceed. The plugin provides communication and shared records while leaving agents free to divide the work.
 
-The duty session inherits the main chat agent and model by default. Both can be configured separately for duty. Even with identical settings, the two sessions keep separate contexts and coordinate through shared behavior instructions and work records. Background workers for inspections and investigations inherit the main selection by default and can use different agents. Rebinding preserves the topic, messages and work records. Report capability gaps such as missing history or memory tools and explain their effect. Changing workers requires no new background grant.
+The duty session inherits the main chat agent and model by default. Both can be configured separately for duty. Even with identical settings, the two sessions keep separate contexts and coordinate through shared behavior instructions and work records. Background workers for inspections and investigations inherit the main selection by default and can use different agents. Rebinding preserves the topic, messages and work records. Report capability gaps such as missing history access and explain their effect. Changing workers requires no new background grant.
 
 Show the duty and worker sessions under the same pinned topic with live responses, tool calls, context usage where available and an ordinary composer. Record each assignment's origin, related topics, status, latest progress and result links.
 
@@ -98,25 +98,21 @@ Users can flag topics for closer attention. Super Agent can also select them bas
 
 Edit the iteration queue directly through its management tools. For discussion, contact the manager, worker or reviewer. Preserve message provenance. If delivery fails, show the reason and link to the original topic.
 
-## 5. Long-term memory and context
+## 5. Work records and context recovery
 
 | Store | Contents | Maintenance |
 | --- | --- | --- |
-| Plugin SQLite database | Work records, task state, pending decisions, message references, events, read positions, receipts and consolidation progress | The Go plugin records and deduplicates by stable ID. Consult work records for current progress |
-| `MEMORY.md` | User preferences, long-term goals, project context and lessons learned | The main chat and duty agents maintain this one file. Workers have read-only access on demand |
+| Plugin SQLite database | Work records, task state, pending decisions, message references, events, read positions and receipts | The Go plugin records and deduplicates by stable ID. Consult work records for current progress |
 | Gateway conversation history | Original conversations, tool calls and execution evidence | The gateway stores the originals. Sessions follow references to consult them |
 | Versioned instructions | Reporting preferences, priorities and working rules | Agents propose changes with reasons and show the diff. After confirmation in chat, an agent can apply, edit and apply, reject or roll back a change. The Web UI offers the same actions |
 
-The plugin keeps a single `MEMORY.md` file at the gateway. Local and remote agents access it through the existing plugin channel. The main chat and duty agents retain lasting information from work records, merge duplicates and remove outdated material. On concurrent edits, reread and merge before saving.
+Agents can use their existing knowledge bases for long-term memory. The plugin provides no memory tools and requires no knowledge base.
 
-The proposed limit is 8,000 characters. If a write exceeds the limit, the plugin rejects it, preserves the original and reports the submitted length and the limit. The agent must shorten the document and resubmit it. Consolidation completes only after a successful save.
+Use `modernc.org/sqlite`. Verify Linux amd64 and arm64 builds with `CGO_ENABLED=0`, without a C compiler or system SQLite library. The gateway owns active instructions and grants. Check the base version and the change the user confirmed. Even on duty, an agent's proposal alone cannot count as user approval.
 
-Use `modernc.org/sqlite`. Verify Linux amd64 and arm64 builds with `CGO_ENABLED=0`, without a C compiler or system SQLite library. The gateway owns active instructions and grants. Memory cannot grant authority. Check the base version and the change the user confirmed. Even on duty, an agent's proposal alone cannot count as user approval.
-
-1. Record recoverable progress as events arrive. Query state, changes since the last position and necessary source excerpts. Skip consolidation when nothing changed.
-2. The main chat or duty agent consolidates new records when the main session is idle, before planned replacement of the main session and after abnormal exits. Process each batch once. Advance the checkpoint after a successful write. Retain unfinished ranges and deduplicate during recovery.
-3. Reuse the main session and its cache where possible. The harness controls native compaction. For agents without reliable compaction, replace the underlying session at a safe turn boundary. The new session uses tools to read `MEMORY.md`, open work and relevant history. The pinned topic stays in place.
-4. Bound model input and split extensive history across temporary work sessions. Test with a roughly 256K window and with an agent that reports no usage. Cache expiration and context exhaustion are separate events. No universal exact replacement threshold is assumed.
+1. Record recoverable progress as events arrive. Query state, changes since the last position and necessary source excerpts.
+2. Reuse the main session and its cache where possible. The harness controls native compaction. For agents without reliable compaction, replace the underlying session at a safe turn boundary. The new session uses tools to read open items and their work records, consulting relevant history as needed. The pinned topic stays in place.
+3. Bound model input and split extensive history across temporary work sessions. Test with a roughly 256K window and with an agent that reports no usage. Cache expiration and context exhaustion are separate events. No universal exact replacement threshold is assumed.
 
 ## 6. Duty and delegated permissions
 
@@ -177,7 +173,7 @@ The Go plugin queues matching events and deduplicates them by event ID. Periodic
 
 **Each time the duty agent wakes, it handles one batch of pending work in a fresh session.** Even two batches about the same issue seconds apart start with separate contexts. The plugin needs no reuse rules based on elapsed time, relatedness, turn count, cache status or token usage. A check that finds nothing to assess skips the model call.
 
-Keep the duty topic and its history. Before the next batch, replace the underlying session at a turn boundary using [ResetTopicSession](../sdk/go/topics.go). The main chat and active workers continue uninterrupted. The fresh session uses tools to read the active instructions, current batch and relevant work records, consulting original sources as needed. The duty agent records decisions, evidence and open items as it works. The next batch can continue from those records without replaying the previous conversation or running a separate memory consolidation step for every batch.
+Keep the duty topic and its history. Before the next batch, replace the underlying session at a turn boundary using [ResetTopicSession](../sdk/go/topics.go). The main chat and active workers continue uninterrupted. The fresh session uses tools to read the active instructions, current batch and relevant work records, consulting original sources as needed. The duty agent records decisions, evidence and open items as it works. The next batch can continue from those records without replaying the previous conversation.
 
 ### Presence
 
@@ -216,7 +212,7 @@ Limit only Super Agent automation concurrency, retries and follow-up frequency. 
 
 ## 7. Configuration and open details
 
-Generate Web UI settings from the manifest. Group main, duty and worker selection, event subscriptions, monitoring and alerts, presence and duty, permission delegation, concurrency and retries, archiving, instructions, memory and logs. Validate settings before hot reload. Agent and UI actions follow the same validation and authorization rules. Even before activation or after shutdown, an agent in an ordinary topic can use gateway administration to enable or restore the plugin.
+Generate Web UI settings from the manifest. Group main, duty and worker selection, event subscriptions, monitoring and alerts, presence and duty, permission delegation, concurrency and retries, archiving, instructions and logs. Validate settings before hot reload. Agent and UI actions follow the same validation and authorization rules. Even before activation or after shutdown, an agent in an ordinary topic can use gateway administration to enable or restore the plugin.
 
 | Setting | Suggested initial value | Meaning |
 | --- | --- | --- |
@@ -237,4 +233,4 @@ Generate Web UI settings from the manifest. Group main, duty and worker selectio
 
 With the Web UI closed, ask an agent in an ordinary topic to enable the plugin. Assign a project task in the main chat and check the new ordinary topic, agent, working directory, first message and returned link. Verify that Super Agent dispatches work and follows up autonomously. Then ask the agent to configure delegated decisions, apply a change to instructions confirmed in chat, resolve a pending request, turn off delegation and disable the plugin. Continue the conversation in the new ordinary topic after shutdown. Check the outcome and record for each step without opening the UI.
 
-B35 exercises dispatch, pause, takeover, restart and archive reopening and records idle and inspection memory. C19 replays section 1 with a fake clock, duplicate receipts, cross-device return, expiry, duty work during a busy main chat, a busy duty agent, self-review and revocation. P4 checks all three collaboration levels. Disable delegated approval and automatic dispatch first, return valid cards to the operator, then disable the plugin. Retain work records, memory, instruction versions and history. See [verification](verification.md).
+B35 exercises dispatch, pause, takeover, restart and archive reopening and records idle and inspection memory. C19 replays section 1 with a fake clock, duplicate receipts, cross-device return, expiry, duty work during a busy main chat, a busy duty agent, self-review and revocation. P4 checks all three collaboration levels. Disable delegated approval and automatic dispatch first, return valid cards to the operator, then disable the plugin. Retain work records, instruction versions and history. See [verification](verification.md).

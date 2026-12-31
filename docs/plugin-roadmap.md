@@ -2,7 +2,7 @@
 
 English | [简体中文](zh-CN/plugin-roadmap.md)
 
-**Start here.** This plan organizes development and acceptance. It grants no authority to launch live work, migrate data or release. See [Web UI plugins](webui-plugins.md) and [Iterations](iterations.md) for current behavior. The [actionable backlog](super-agent-tasks.md) retains its path and 80 IDs, adding 85 for a total of 165. A01 and A02 have protocol and manifest baselines. Verify progress against main and tests.
+**Start here.** This plan organizes development and acceptance. It grants no authority to launch live work, migrate data or release. See [Web UI plugins](webui-plugins.md) and [Iterations](iterations.md) for current behavior. The [actionable backlog](super-agent-tasks.md) covers 160 items with stable IDs. A01 and A02 have protocol and manifest baselines. Verify progress against main and tests.
 
 ## 1. Reading order
 
@@ -11,7 +11,7 @@ English | [简体中文](zh-CN/plugin-roadmap.md)
 | [Gateway architecture](gateway-plugin-plan.md) | Ownership, protocol, grants, SDKs, UI and distribution |
 | [Iteration](iteration-plugin-plan.md) | Unattended dispatch, dependencies, artifacts, workspaces, recovery and acceptance |
 | [Browser](browser-plugin-plan.md) | One context model, shared input, direct and forwarded routes, adapters |
-| [Super Agent](super-agent-plan.md) | Global follow-up, memory, duty transitions, delegated permissions and collaboration |
+| [Super Agent](super-agent-plan.md) | Global follow-up, duty transitions, delegated permissions and collaboration |
 
 All three plugins run as independent Go processes. Phase order governs development and verification only: Iteration moved ahead of Browser and Super Agent, while operators can enable Iteration alone and defer Super Agent collaboration (`I41`) until Super Agent is built. Demonstrate new host interfaces with examples independent of official application logic.
 
@@ -24,7 +24,7 @@ The table below reflects the current delivery order (Iteration before Browser an
 | P1 Infrastructure | 21 | Done | [Wire contract](gateway-plugin-protocol.md) and [manifest](gateway-plugins.md) | A17 verifies both SDKs and isolated recovery. A21 verifies discovery, calls, events, revocation and reconciliation |
 | Iteration (originally P4) | 46 | Code landed (`I01`–`I40`, `I42`–`I45` done; `I41` not done; `I46` failed, issues fixed, not re-verified independently) | A21 plus shared host/Webview items (`D01`–`D02`, `R01`–`R03`, `R06`, `R10`, `R12`, `R21`, `B02`–`B04`, `B14`, `B16`–`B19`, `B28`, `C07`) | I46 runs overnight work, blocked branches, handoff, permissions and manual acceptance with and without Super Agent |
 | Browser (originally P2) | 27 | Shared host/Webview items done (`D01`–`D02`, `R01`–`R03`, `R06`, `R10`, `R12`, `R21`); browser plugin not done | A21 | Complete isolated Webviews in D01 and D02 before connecting the live UI. R25 verifies two routes, shared and separate contexts, both tools, concurrent input, mobile and files |
-| Super Agent (originally P3) | 54 | Shared managed-topic/schedule items done (`B02`–`B04`, `B14`, `B16` gateway part, `B17`–`B19`, `B28`, `C07`); rest not done | A21 (and Iteration for `I41`) | B35 checks managed sessions, memory, controls and recovery. C19 verifies duty, delegation, handoff and rollback. Simulate the iteration service |
+| Super Agent (originally P3) | 49 | Shared managed-topic/schedule items done (`B02`–`B04`, `B14`, `B16` gateway part, `B17`–`B19`, `B28`, `C07`); rest not done | A21 (and Iteration for `I41`) | B35 checks managed sessions, controls and recovery. C19 verifies duty, delegation, handoff and rollback. Simulate the iteration service |
 | P5 Retirement and ecosystem | 17 | Not done | I46 independently verified and an independent executor | F02 rehearses handoff, F10 checks combinations and slim builds, D09 covers installation, upgrades, diagnostics, rollback and bilingual operations |
 
 Use reproducible evidence. Retain commit, steps, output, negative cases and relevant screenshots. Use isolated gateways, fake agents, fake clocks and temporary data. Choose focused tests from [verification](verification.md). Update guards and refusal tests for affected [security invariants](security-invariants.md). Record simulation and real-tool integration separately. Leave unverified checks outstanding.

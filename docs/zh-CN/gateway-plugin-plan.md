@@ -10,7 +10,7 @@
 | --- | --- |
 | 网关 | 识别真人、Agent、插件和外部来源。持有会话、历史、主机连接、授权、审批与操作回执。执行已授权的动作 |
 | [浏览器](browser-plugin-plan.md) | 管理连接配置、话题与 Context 关联、实时查看与共同操作 |
-| [Super Agent](super-agent-plan.md) | 持有全局跟进记录和记忆，协调、值班、交接 |
+| [Super Agent](super-agent-plan.md) | 持有全局跟进记录，协调、值班、交接 |
 | [迭代](iteration-plugin-plan.md) | 持有任务图和局部记忆，决定派工、工作目录、验收、返工、合并与接收 |
 | SDK | 封装公开契约。Go 提供可选的记忆、产物和 Git 辅助库，各插件自管数据和版本。宿主负责检查权限 |
 
