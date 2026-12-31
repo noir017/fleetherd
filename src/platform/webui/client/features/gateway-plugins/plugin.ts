@@ -21,6 +21,7 @@ import { createGatewayPluginsView } from './view.js';
 import { createGatewayPluginViewEditor, GatewayPluginSideView } from './view-host.js';
 import {
   CMD_GATEWAY_PLUGINS_OPEN_VIEW,
+  parsePluginViewPlacementMode,
   PluginViewPlacementController,
   pluginViewPanelId,
   type OpenPluginViewRequest,
@@ -132,8 +133,8 @@ export function createGatewayPluginsPlugin(deps: GatewayPluginsPluginDeps = {}):
           const parsed = parseGatewayPluginViewEditorInput(raw);
           if (!parsed) return undefined;
           const mode =
-            raw && typeof raw === 'object' && typeof (raw as { mode?: unknown }).mode === 'string'
-              ? ((raw as { mode: OpenPluginViewRequest['mode'] }).mode)
+            raw && typeof raw === 'object'
+              ? parsePluginViewPlacementMode((raw as { mode?: unknown }).mode)
               : undefined;
           const req: OpenPluginViewRequest = { ...parsed, ...(mode ? { mode } : {}) };
           if (placement) return placement.openView(req);

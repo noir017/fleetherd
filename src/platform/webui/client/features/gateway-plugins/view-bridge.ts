@@ -19,7 +19,7 @@ export interface ViewContextInfo {
   readonly locale: string;
 }
 
-export type ViewOpenViewMode = 'right' | 'fullscreen' | 'new-tab';
+export type ViewOpenViewMode = 'right' | 'tab' | 'fullscreen' | 'new-tab';
 
 export interface ViewOpenViewOptions {
   readonly params?: Readonly<Record<string, unknown>>;

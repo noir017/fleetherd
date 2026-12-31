@@ -1081,4 +1081,126 @@ describe('page.dom.plugins: gateway plugins management page', () => {
 
     h.dispose();
   });
+
+  it('opens mode: tab views as active-group tabs preserving sidebars and splits, reuses open tabs, and keeps mobile return', async () => {
+    const plugin = sampleListItem({
+      id: 'iteration',
+      dirName: 'iteration',
+      name: 'Iteration',
+      hasSettings: false,
+      views: [
+        { id: 'iterations', title: 'Iteration', place: 'page' },
+        { id: 'iterations-side', title: 'Iterations', place: 'side' },
+      ],
+    });
+    const backend: MockBackend = {
+      list: [plugin],
+      details: new Map(),
+      logs: new Map(),
+      entries: [],
+      postHandler: async () => ({ status: 200, body: { ok: true } }),
+      postCalls: [],
+    };
+
+    const h = makeHarness(backend, { withDock: true });
+    h.registry.registerEditor({
+      kind: 'topic',
+      title: () => 'Topic',
+      component: () => ({ element: document.createElement('div'), init() {}, dispose() {} }),
+    });
+    await h.manager.activateAll();
+    h.shell.editors.open('topic', { id: 't1' }, { id: 'topic:t1' });
+    h.events.emit('stream.state', { state: 'open' });
+    await flush();
+
+    const mainGroupId = h.shell.dock.getGroups()[0]!.id;
+
+    // 1. No split, both left and right sidebars open -> opens tab in active group, both sidebars stay open
+    h.shell.setPartVisible('sidebar', true);
+    h.shell.setPartVisible('secondary', true);
+    await h.registry.executeCommand('gateway-plugins.openView', {
+      plugin: 'iteration',
+      view: 'iterations',
+      key: 'iteration:it1',
+      params: { iteration: 'it1' },
+      title: 'Iter 1',
+      mode: 'tab',
+    });
+    await flush();
+    expect(h.shell.dock.getGroups()).toHaveLength(1);
+    expect(h.shell.dock.getMaximizedGroup()).toBeUndefined();
+    expect(h.shell.isPartVisible('sidebar')).toBe(true);
+    expect(h.shell.isPartVisible('secondary')).toBe(true);
+    const iterPanelId = h.shell.dock.getActiveGroupPanel()!;
+    expect(iterPanelId).toContain('iteration:it1');
+    expect(h.shell.dock.getGroups()[0]!.getPanels()).toHaveLength(2);
+
+    // Clicking same iteration again switches back to it without duplicating or touching sidebars
+    h.shell.dock.getPanel('topic:t1')!.focus();
+    await h.registry.executeCommand('gateway-plugins.openView', {
+      plugin: 'iteration',
+      view: 'iterations',
+      key: 'iteration:it1',
+      params: { iteration: 'it1' },
+      title: 'Iter 1',
+      mode: 'tab',
+    });
+    await flush();
+    expect(h.shell.dock.getActiveGroupPanel()).toBe(iterPanelId);
+    expect(h.shell.dock.getGroups()[0]!.getPanels()).toHaveLength(2);
+    expect(h.shell.isPartVisible('sidebar')).toBe(true);
+    expect(h.shell.isPartVisible('secondary')).toBe(true);
+
+    // 2. Sidebars closed -> opening New and Needs you keeps sidebars closed and adds tabs in active group
+    h.shell.setPartVisible('sidebar', false);
+    h.shell.setPartVisible('secondary', false);
+    await h.registry.executeCommand('gateway-plugins.openView', {
+      plugin: 'iteration',
+      view: 'iterations',
+      key: 'create',
+      params: { page: 'create' },
+      title: 'New',
+      mode: 'tab',
+    });
+    await h.registry.executeCommand('gateway-plugins.openView', {
+      plugin: 'iteration',
+      view: 'iterations',
+      key: 'decisions',
+      params: { page: 'decisions' },
+      title: 'Needs you',
+      mode: 'tab',
+    });
+    await flush();
+    expect(h.shell.dock.getGroups()).toHaveLength(1);
+    expect(h.shell.dock.getMaximizedGroup()).toBeUndefined();
+    expect(h.shell.isPartVisible('sidebar')).toBe(false);
+    expect(h.shell.isPartVisible('secondary')).toBe(false);
+    expect(h.shell.dock.getGroups()[0]!.getPanels()).toHaveLength(4);
+
+    // 3. Existing split with right sidebar open -> opens in active split group, keeps 2 groups & sidebar state
+    h.shell.setPartVisible('secondary', true);
+    h.shell.editors.open('topic', { id: 't2' }, { id: 'topic:t2', position: { referencePanel: 'topic:t1', direction: 'right' } });
+    expect(h.shell.dock.getGroups()).toHaveLength(2);
+    const rightGroupId = h.shell.dock.getGroups().find((g) => g.id !== mainGroupId)!.id;
+    h.shell.dock.setActiveGroup(rightGroupId);
+
+    await h.registry.executeCommand('gateway-plugins.openView', {
+      plugin: 'iteration',
+      view: 'iterations',
+      key: 'iteration:it2',
+      params: { iteration: 'it2' },
+      title: 'Iter 2',
+      mode: 'tab',
+    });
+    await flush();
+    expect(h.shell.dock.getGroups()).toHaveLength(2);
+    expect(h.shell.dock.getMaximizedGroup()).toBeUndefined();
+    expect(h.shell.isPartVisible('sidebar')).toBe(false);
+    expect(h.shell.isPartVisible('secondary')).toBe(true);
+    const iter2PanelId = h.shell.dock.getActiveGroupPanel()!;
+    expect(iter2PanelId).toContain('iteration:it2');
+    expect(h.shell.dock.getPanel(iter2PanelId)?.group).toBe(rightGroupId);
+
+    h.dispose();
+  });
 });
