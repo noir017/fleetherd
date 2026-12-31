@@ -24,7 +24,6 @@ extend({
     's.grp.rules': '节奏与规则',
     's.grp.about': '方向与做法',
     's.grp.place': '位置与命令',
-    's.grp.other': '其他',
     's.mode': '运行模式',
     's.mode.list': '固定清单',
     's.mode.goal': '目标驱动',
@@ -68,10 +67,6 @@ extend({
     's.plan.firstHint': '仅第一批计划等你确认，后续自动推进',
     's.plan.eachHint': '主 Agent 每次提出新计划都先等你确认',
     's.plan.autoHint': '主 Agent 排好计划后直接开始执行',
-    's.collab.offHint': '不允许其他插件读取或操作这个迭代',
-    's.collab.observeHint': '只允许查看状态和记录',
-    's.collab.assistHint': '可以查看、添加任务和参与验收',
-    's.collab.manageHint': '允许修改设置和控制启停',
     's.idle': '用不到',
     's.instructions': '给主 Agent 的话',
     's.instructionsPh': '比如：清单做完后看一遍测试覆盖，缺的补成任务',
@@ -117,7 +112,6 @@ extend({
     's.grp.rules': 'Pace & rules',
     's.grp.about': 'Direction & method',
     's.grp.place': 'Where & commands',
-    's.grp.other': 'Other',
     's.mode': 'Mode',
     's.mode.list': 'Fixed list',
     's.mode.goal': 'Goal-driven',
@@ -161,10 +155,6 @@ extend({
     's.plan.firstHint': 'Ask your approval on the first batch only',
     's.plan.eachHint': 'Ask your approval every time the main agent proposes a plan',
     's.plan.autoHint': 'Start executing plans without waiting for approval',
-    's.collab.offHint': 'Other plugins cannot read or act on this iteration',
-    's.collab.observeHint': 'Read-only access to status and records',
-    's.collab.assistHint': 'Can view, add tasks, and participate in review',
-    's.collab.manageHint': 'Can change settings and control run state',
     's.idle': 'Not used',
     's.instructions': 'Main agent instructions',
     's.instructionsPh': 'e.g. When the list is done, look over test coverage and add tasks for the gaps',
@@ -227,7 +217,6 @@ interface Config {
   readonly acceptance?: string;
   readonly reworkLimit?: number;
   readonly planReview?: string;
-  readonly collab?: string;
   readonly stop?: string;
   readonly goalCriteria?: string;
   readonly constraints?: string;
@@ -750,7 +739,6 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
     const verification = c?.verification ?? s?.verification ?? 'all';
     const acceptance = c?.acceptance ?? s?.acceptance ?? 'auto';
     const planReview = c?.planReview ?? 'first';
-    const collab = c?.collab ?? 'assist';
     const concurrency = c?.concurrency ?? s?.concurrency ?? 1;
     const reworkLimit = c?.reworkLimit ?? s?.reworkLimit ?? 3;
 
@@ -1022,29 +1010,6 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
       items: placeItems,
     });
 
-    const otherGroup = c
-      ? ui.renderGroupedList({
-          header: t('s.grp.other'),
-          items: [
-            row({
-              id: 'collab',
-              label: t('o.collab'),
-              value: t(`o.collab.${collab}`),
-              own: collab !== 'assist',
-              onOpen: () =>
-                openItem(
-                  radioOptionItem('collab', {
-                    off: 's.collab.offHint',
-                    observe: 's.collab.observeHint',
-                    assist: 's.collab.assistHint',
-                    manage: 's.collab.manageHint',
-                  }),
-                ),
-            }),
-          ],
-        })
-      : ui.nothing;
-
     ui.render(
       ui.html`
         ${loadError ? ui.renderNotice({ tone: 'warn', message: loadError }) : ui.nothing}
@@ -1054,7 +1019,6 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
         ${rulesGroup}
         ${aboutGroup}
         ${placeGroup}
-        ${otherGroup}
         ${grantGroup(settings?.grant)}
       `,
       main,

@@ -137,7 +137,6 @@ func TestGoalModeDecompositionTwoBatchesPlanReviewAndCompletion(t *testing.T) {
 	p.Config.GoalCriteria = "All endpoints have tests and pass review"
 	p.Config.Constraints = "Do not break existing callers"
 	p.Config.PlanReview = "first"
-	p.Config.Collab = CollabOff // Super Agent disabled
 	p.Tasks = nil
 
 	it, err := r.eng.Begin(ctx, p, Approval{ViewToken: "approval-token-0123456789"})
@@ -232,7 +231,6 @@ func TestGoalModeGuardsNoFalseCompletionAndPlanReviewEach(t *testing.T) {
 	p.Config.Direction = "Reach target quality"
 	p.Config.Acceptance = "all" // requires explicit acceptance
 	p.Config.PlanReview = "each"
-	p.Config.Collab = CollabOff
 	p.Tasks = nil
 
 	it, err := r.eng.Begin(ctx, p, Approval{ViewToken: "approval-token-0123456789"})
@@ -325,7 +323,6 @@ func TestExploreModeSleepsWithoutSpinAndResumesOnNewFactsAcrossRestart(t *testin
 	p.Config.Direction = "Continuously discover reliability gaps"
 	p.Config.Constraints = "Read-only investigation unless clear bug found"
 	p.Config.PlanReview = "auto"
-	p.Config.Collab = CollabOff // Super Agent disabled
 	p.Tasks = nil
 
 	it, err := r.eng.Begin(ctx, p, Approval{ViewToken: "approval-token-0123456789"})

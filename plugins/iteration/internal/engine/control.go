@@ -372,7 +372,7 @@ func (e *Engine) Settings(ctx context.Context, a Actor, in IterationInput) (Sett
 	c := it.Config
 	cfg := map[string]any{"title": c.Title, "workspace": c.Workspace, "host": c.Host, "root": c.Root, "workers": c.Workers,
 		"concurrency": slots(c), "verification": c.Verification, "acceptance": c.Acceptance, "reworkLimit": c.ReworkLimit,
-		"planReview": c.PlanReview, "collab": c.Collab, "stop": c.Stop, "direction": c.Direction, "method": c.Method}
+		"planReview": c.PlanReview, "stop": c.Stop, "direction": c.Direction, "method": c.Method}
 	if c.GoalCriteria != "" {
 		cfg["goalCriteria"] = c.GoalCriteria
 	}

@@ -304,7 +304,7 @@ func (a *App) sessionCall(ctx context.Context, raw json.RawMessage) (any, error)
 		approval: engine.Approval{CallToken: s.CallToken}}, req.Params)
 }
 
-// Service actions of iteration.supervision, for other plugins; the caller's level is the iteration's setting.
+// Service actions of iteration.supervision, for other plugins.
 var serviceOps = map[string]string{
 	"iterations.list":     "view",
 	"progress.get":        "view",

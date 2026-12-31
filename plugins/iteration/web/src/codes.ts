@@ -157,7 +157,6 @@ export const CODES: { zh: Record<string, string>; en: Record<string, string> } =
     'pv.field.verification': '独立验收',
     'pv.field.acceptance': '收下方式',
     'pv.field.planReview': '审计划',
-    'pv.field.collab': '其他插件的权限',
     'pv.field.stop': '运行模式',
     'pv.field.reason': '退回理由',
     'pv.field.basis': '依据',
