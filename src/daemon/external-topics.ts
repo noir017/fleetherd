@@ -1,6 +1,5 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import { formatTarget, type ConversationAddress } from '../core/conversation.js';
+import { StateFile } from '../platform/state-file.js';
 
 /**
  * Which coordination topics an external caller opened (`<configDir>/external-topics.json`): the
@@ -49,11 +48,18 @@ const VERSION = 2;
 
 export class ExternalTopics {
   private readonly topics = new Map<string, ExternalTopic>();
+  private readonly stateFile: StateFile;
 
   constructor(
     private readonly file: string,
     private readonly log: (line: string) => void = (l) => console.warn(l)
   ) {
+    this.stateFile = new StateFile(file, {
+      tag: 'external-mcp',
+      unsaved: 'external topic changes will not be saved',
+      lost: 'External topics started empty.',
+      log: this.log,
+    });
     const { topics, migrated } = this.read();
     for (const t of topics) this.topics.set(t.key, t);
     if (migrated) this.write();
@@ -90,36 +96,31 @@ export class ExternalTopics {
    * stable form (`migrated`).
    */
   private read(): { topics: ExternalTopic[]; migrated: boolean } {
-    try {
-      const parsed = JSON.parse(fs.readFileSync(this.file, 'utf8')) as { version?: unknown; topics?: unknown };
-      if (!Array.isArray(parsed.topics)) {
-        this.log(`[external-mcp] ${this.file} has no topics list; starting it over`);
-        return { topics: [], migrated: false };
-      }
-      const topics: ExternalTopic[] = [];
-      let migrated = parsed.version !== VERSION;
-      for (const raw of parsed.topics) {
-        if (!isTopic(raw)) continue;
-        const key = formatTarget(raw.platform, raw.address);
-        if (raw.key !== key) migrated = true;
-        topics.push({ ...raw, key });
-      }
-      return { topics, migrated };
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') {
-        this.log(`[external-mcp] could not read ${this.file}: ${e instanceof Error ? e.message : e}`);
-      }
+    const res = this.stateFile.read();
+    if ('missing' in res) return { topics: [], migrated: false };
+    if ('damage' in res) {
+      this.stateFile.recover(res.damage, () => this.write());
       return { topics: [], migrated: false };
     }
+    if (!Array.isArray(res.data.topics)) {
+      this.stateFile.recover('it has no topics list', () => this.write());
+      return { topics: [], migrated: false };
+    }
+    const topics: ExternalTopic[] = [];
+    let migrated = res.data.version !== VERSION;
+    for (const raw of res.data.topics) {
+      if (!isTopic(raw)) continue;
+      const key = formatTarget(raw.platform, raw.address);
+      if (raw.key !== key) migrated = true;
+      topics.push({ ...raw, key });
+    }
+    return { topics, migrated };
   }
 
   private write(): void {
     const data: ExternalTopicsFile = { version: VERSION, topics: [...this.topics.values()] };
     try {
-      fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
-      const tmp = `${this.file}.tmp-${process.pid}`;
-      fs.writeFileSync(tmp, `${JSON.stringify(data, null, 2)}\n`, { mode: 0o600 });
-      fs.renameSync(tmp, this.file);
+      this.stateFile.write(`${JSON.stringify(data, null, 2)}\n`);
     } catch (e) {
       // Kept in memory for this process: the caller can go on using the topic until a restart.
       this.log(`[external-mcp] could not write ${this.file}: ${e instanceof Error ? e.message : e}`);

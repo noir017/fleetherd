@@ -66,9 +66,16 @@ export class PluginPauseStore {
       lost: 'plugin pause-all state fell back to active',
     });
     const loaded = this.file.read();
-    if (!('data' in loaded)) return;
+    if ('missing' in loaded) return;
+    if ('damage' in loaded) {
+      this.file.recover(loaded.damage, () => this.flush());
+      return;
+    }
     const rawPlugins = loaded.data.plugins;
-    if (!rawPlugins || typeof rawPlugins !== 'object' || Array.isArray(rawPlugins)) return;
+    if (!rawPlugins || typeof rawPlugins !== 'object' || Array.isArray(rawPlugins)) {
+      this.file.recover('it has no plugins map', () => this.flush());
+      return;
+    }
     for (const [pluginId, raw] of Object.entries(rawPlugins as Record<string, unknown>)) {
       if (!pluginId) continue;
       const valid = validatePauseState(raw);
@@ -96,7 +103,11 @@ export class PluginPauseStore {
       plugins[pluginId] = state;
     }
     const payload: PauseStoreFile = { version: 1, plugins };
-    this.file.write(`${JSON.stringify(payload, null, 2)}\n`);
+    try {
+      this.file.write(`${JSON.stringify(payload, null, 2)}\n`);
+    } catch (e) {
+      console.warn('[plugin-topics-control] could not save pause state:', e instanceof Error ? e.message : e);
+    }
   }
 }
 

@@ -1,6 +1,5 @@
-import { randomUUID } from 'node:crypto';
-import fs from 'node:fs';
 import path from 'node:path';
+import { StateFile } from '../../platform/state-file.js';
 
 interface OwnDir {
   readonly pluginId: string;
@@ -15,17 +14,29 @@ interface OwnDir {
  */
 export class PluginOwnDirs {
   private readonly file: string;
+  private readonly stateFile: StateFile;
   private dirs: OwnDir[] = [];
 
   constructor(baseDir: string) {
     this.file = path.join(baseDir, 'plugin-data', '_workspace', 'own-dirs.json');
-    try {
-      const kept = JSON.parse(fs.readFileSync(this.file, 'utf8')) as { version?: number; dirs?: OwnDir[] };
-      const whole = (d: OwnDir): boolean => [d?.pluginId, d?.host, d?.path, d?.inode].every((v) => typeof v === 'string');
-      if (kept.version === 1 && Array.isArray(kept.dirs)) this.dirs = kept.dirs.filter(whole);
-    } catch {
-      // None yet. One that cannot be read owns nothing: what is in there is then not deleted.
+    this.stateFile = new StateFile(this.file, {
+      tag: 'plugin-workspace',
+      unsaved: 'plugin-owned directory records will not be saved',
+      lost: 'Plugin-owned directory records started empty.',
+    });
+    const res = this.stateFile.read();
+    if ('missing' in res) return;
+    if ('damage' in res) {
+      this.stateFile.recover(res.damage, () => this.save());
+      return;
     }
+    const kept = res.data as { version?: number; dirs?: OwnDir[] };
+    if (kept.version !== 1 || !Array.isArray(kept.dirs)) {
+      this.stateFile.recover('it is not a version-1 own-dirs file', () => this.save());
+      return;
+    }
+    const whole = (d: OwnDir): boolean => [d?.pluginId, d?.host, d?.path, d?.inode].every((v) => typeof v === 'string');
+    this.dirs = kept.dirs.filter(whole);
   }
 
   inodeOf(pluginId: string, host: string, dir: string): string | undefined {
@@ -51,9 +62,10 @@ export class PluginOwnDirs {
   }
 
   private save(): void {
-    fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
-    const tmp = `${this.file}.${randomUUID()}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify({ version: 1, dirs: this.dirs }, null, 2), { mode: 0o600 });
-    fs.renameSync(tmp, this.file);
+    try {
+      this.stateFile.write(JSON.stringify({ version: 1, dirs: this.dirs }, null, 2));
+    } catch (e) {
+      console.warn(`[plugin-workspace] could not save ${this.file}:`, e instanceof Error ? e.message : e);
+    }
   }
 }

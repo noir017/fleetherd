@@ -1,9 +1,9 @@
 import { randomBytes } from 'node:crypto';
-import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { CATCH_UP_GRACE_MS } from '../../core/schedule.js';
 import { parseWhen, plannedAfter, type ScheduleWhen } from '../../core/schedule-time.js';
+import { StateFile } from '../../platform/state-file.js';
 import {
   defineCapabilityMethod,
   type PluginCapabilityRegistry,
@@ -272,6 +272,7 @@ function defaultGraceMsForWhen(when: ScheduleWhen, refNow: number): number {
 
 export class PluginTriggerManager {
   private readonly filePath: string;
+  private readonly stateFile: StateFile;
   private readonly eventBus: PluginEventBus;
   private readonly isPluginEnabled: (pluginId: string) => boolean;
   private readonly isPluginReady: (pluginId: string) => boolean;
@@ -290,6 +291,12 @@ export class PluginTriggerManager {
     this.clock = options.clock ?? DEFAULT_CLOCK;
     this.defaultTz = options.defaultTz ?? (Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC');
     this.onLog = options.onLog ?? ((msg) => console.log(msg));
+    this.stateFile = new StateFile(this.filePath, {
+      tag: 'plugins:triggers',
+      unsaved: 'plugin trigger changes will not be saved',
+      lost: 'Plugin triggers started empty.',
+      log: this.onLog,
+    });
     this.load();
     this.registerEventSource();
   }
@@ -320,26 +327,29 @@ export class PluginTriggerManager {
   }
 
   private load(): void {
-    if (!fs.existsSync(this.filePath)) return;
-    try {
-      const raw = JSON.parse(fs.readFileSync(this.filePath, 'utf8')) as { triggers?: unknown };
-      if (!Array.isArray(raw?.triggers)) return;
-      for (const item of raw.triggers) {
-        const parsed = parseStoredRecord(item);
-        if (parsed) this.records.set(parsed.triggerId, parsed);
-      }
-    } catch (err) {
-      this.onLog(`[plugins:triggers] failed to load ${this.filePath}: ${err instanceof Error ? err.message : String(err)}`);
+    const res = this.stateFile.read();
+    if ('missing' in res) return;
+    if ('damage' in res) {
+      this.stateFile.recover(res.damage, () => this.save());
+      return;
+    }
+    if (!Array.isArray(res.data.triggers)) {
+      this.stateFile.recover('it has no triggers list', () => this.save());
+      return;
+    }
+    for (const item of res.data.triggers) {
+      const parsed = parseStoredRecord(item);
+      if (parsed) this.records.set(parsed.triggerId, parsed);
     }
   }
 
   private save(): void {
-    const dir = path.dirname(this.filePath);
-    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const tmp = `${this.filePath}.tmp.${process.pid}.${randomBytes(4).toString('hex')}`;
     const body = JSON.stringify({ version: STORE_VERSION, triggers: [...this.records.values()] }, null, 2);
-    fs.writeFileSync(tmp, body, { mode: 0o600 });
-    fs.renameSync(tmp, this.filePath);
+    try {
+      this.stateFile.write(body);
+    } catch (err) {
+      this.onLog(`[plugins:triggers] failed to save ${this.filePath}: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
 
   start(): void {

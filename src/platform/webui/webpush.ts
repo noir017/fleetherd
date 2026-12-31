@@ -1,6 +1,7 @@
 import { createECDH, createHmac, createCipheriv, generateKeyPairSync, createPrivateKey, randomBytes, sign, type KeyObject } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { StateFile } from '../state-file.js';
 
 /**
  * Web Push, server half: the VAPID key, the devices that asked to be notified, and the encrypted
@@ -175,6 +176,7 @@ export class WebPush {
   /** The public key, uncompressed point, base64url — what the page hands `pushManager.subscribe`. */
   readonly publicKey: string;
   private subs: PushSubscriptionRecord[] = [];
+  private readonly subsFile: StateFile;
 
   constructor(
     private readonly dir: string,
@@ -186,37 +188,60 @@ export class WebPush {
       throw new WebPushStorageError(dir, e);
     }
     const keyFile = path.join(dir, 'vapid.json');
-    let rawKey: string | undefined;
-    try {
-      rawKey = fs.readFileSync(keyFile, 'utf8');
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw new WebPushStorageError(keyFile, e);
+    const keyStateFile = new StateFile(keyFile, {
+      tag: 'webui',
+      unsaved: 'the Web Push key could not be saved',
+      lost: 'Generated a new Web Push key; subscribed browsers will need to re-subscribe.',
+    });
+    const readKey = keyStateFile.read();
+    if ('damage' in readKey && readKey.code) {
+      throw new WebPushStorageError(keyFile, new Error(readKey.damage));
     }
-    let jwk: { kty: string; crv: string; x: string; y: string; d: string } | undefined;
-    if (rawKey !== undefined) {
-      try {
-        jwk = JSON.parse(rawKey) as typeof jwk;
-      } catch {
-        jwk = undefined;
+    type VapidJwk = { kty: string; crv: string; x: string; y: string; d: string };
+    let jwk: VapidJwk | undefined;
+    let keyDamage: string | undefined = 'damage' in readKey ? readKey.damage : undefined;
+    let privateKey: KeyObject | undefined;
+    if ('data' in readKey) {
+      const candidate = readKey.data as Partial<VapidJwk>;
+      if (typeof candidate.d === 'string' && typeof candidate.x === 'string' && typeof candidate.y === 'string') {
+        try {
+          privateKey = createPrivateKey({ key: candidate as never, format: 'jwk' });
+          jwk = candidate as VapidJwk;
+        } catch {
+          keyDamage = 'it is not a valid VAPID key';
+        }
+      } else {
+        keyDamage = 'it is not a valid VAPID key';
       }
     }
-    if (!jwk?.d) {
+    if (!jwk || !privateKey) {
       const pair = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
-      jwk = pair.privateKey.export({ format: 'jwk' }) as typeof jwk;
-      try {
-        fs.writeFileSync(keyFile, JSON.stringify(jwk), { mode: 0o600 });
-      } catch (e) {
-        throw new WebPushStorageError(keyFile, e);
-      }
+      jwk = pair.privateKey.export({ format: 'jwk' }) as VapidJwk;
+      privateKey = createPrivateKey({ key: jwk as never, format: 'jwk' });
+      const writeKey = (): void => {
+        try {
+          keyStateFile.write(JSON.stringify(jwk));
+        } catch (e) {
+          throw new WebPushStorageError(keyFile, e);
+        }
+      };
+      if (keyDamage !== undefined) keyStateFile.recover(keyDamage, writeKey);
+      else writeKey();
       console.log(`[webui] made a Web Push key in ${keyFile}`);
     }
-    this.privateKey = createPrivateKey({ key: jwk as never, format: 'jwk' });
-    this.publicKey = b64url(Buffer.concat([Buffer.from([4]), fromB64url(jwk!.x), fromB64url(jwk!.y)]));
-    try {
-      const raw: unknown = JSON.parse(fs.readFileSync(path.join(dir, 'subscriptions.json'), 'utf8'));
-      this.subs = Array.isArray(raw) ? raw.filter(isRecord) : [];
-    } catch {
+    this.privateKey = privateKey;
+    this.publicKey = b64url(Buffer.concat([Buffer.from([4]), fromB64url(jwk.x), fromB64url(jwk.y)]));
+    this.subsFile = new StateFile(path.join(dir, 'subscriptions.json'), {
+      tag: 'webui',
+      unsaved: 'push subscription changes will not be saved',
+      lost: 'Push subscriptions started empty.',
+    });
+    const readSubs = this.subsFile.readArray();
+    if ('damage' in readSubs) {
       this.subs = [];
+      this.subsFile.recover(readSubs.damage, () => this.save());
+    } else if ('data' in readSubs) {
+      this.subs = readSubs.data.filter(isRecord);
     }
   }
 
@@ -287,9 +312,7 @@ export class WebPush {
 
   private save(): void {
     try {
-      const file = path.join(this.dir, 'subscriptions.json');
-      fs.writeFileSync(`${file}.tmp`, JSON.stringify(this.subs), { mode: 0o600 });
-      fs.renameSync(`${file}.tmp`, file);
+      this.subsFile.write(JSON.stringify(this.subs));
     } catch (e) {
       console.warn('[webui] could not save the push subscriptions:', e instanceof Error ? e.message : e);
     }

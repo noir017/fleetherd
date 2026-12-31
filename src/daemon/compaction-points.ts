@@ -1,5 +1,4 @@
-import fs from 'node:fs';
-import path from 'node:path';
+import { StateFile } from '../platform/state-file.js';
 
 /** How far past the recorded point a context may get before the record is taken to be out of date. */
 const PASSED = 1.1;
@@ -13,18 +12,25 @@ const PASSED = 1.1;
  */
 export class CompactionPoints {
   private readonly points = new Map<string, Map<string, number>>();
+  private readonly stateFile: StateFile;
 
-  constructor(private readonly file: string) {
-    try {
-      const raw = JSON.parse(fs.readFileSync(this.file, 'utf8')) as Record<string, unknown>;
-      for (const [agent, models] of Object.entries(raw)) {
-        if (!models || typeof models !== 'object') continue;
-        for (const [model, tokens] of Object.entries(models)) {
-          if (typeof tokens === 'number' && Number.isFinite(tokens) && tokens > 0) this.set(agent, model, tokens);
-        }
+  constructor(file: string) {
+    this.stateFile = new StateFile(file, {
+      tag: 'status',
+      unsaved: 'compaction point updates will not be saved',
+      lost: 'Recorded compaction points started empty.',
+    });
+    const res = this.stateFile.read();
+    if ('missing' in res) return;
+    if ('damage' in res) {
+      this.stateFile.recover(res.damage, () => this.flush());
+      return;
+    }
+    for (const [agent, models] of Object.entries(res.data)) {
+      if (!models || typeof models !== 'object' || Array.isArray(models)) continue;
+      for (const [model, tokens] of Object.entries(models)) {
+        if (typeof tokens === 'number' && Number.isFinite(tokens) && tokens > 0) this.set(agent, model, tokens);
       }
-    } catch {
-      /* first run or corrupt file */
     }
   }
 
@@ -55,9 +61,8 @@ export class CompactionPoints {
 
   private flush(): void {
     try {
-      fs.mkdirSync(path.dirname(this.file), { recursive: true });
       const plain = Object.fromEntries([...this.points].map(([agent, models]) => [agent, Object.fromEntries(models)]));
-      fs.writeFileSync(this.file, JSON.stringify(plain, null, 2) + '\n');
+      this.stateFile.write(JSON.stringify(plain, null, 2) + '\n');
     } catch (e) {
       console.warn('[status] failed to persist a compaction point:', e instanceof Error ? e.message : e);
     }
