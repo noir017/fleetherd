@@ -46,6 +46,9 @@
 .itp-head-sub{display:flex;flex-wrap:wrap;gap:2px 12px;margin-top:3px;color:var(--fh-fg-dim);font-size:var(--fh-fs-sm);overflow-wrap:anywhere}
 .itp-head-sub>span{display:inline-flex;align-items:center;gap:4px}
 .itp-head-reason{margin-top:4px;color:var(--fh-warn);font-size:var(--fh-fs-sm)}
+.itp-head-limits{margin-top:3px;color:var(--fh-fg-dim);font-size:var(--fh-fs-xs);font-variant-numeric:tabular-nums}
+.itp-lim-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.itp-lim-row .fh-input{flex:1 1 8em;min-width:0}
 .itp-head-acts{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 .itp-head-acts .fh-btn{gap:5px}
 .itp-tabs{padding:0 12px;border-bottom:1px solid var(--fh-line);overflow-x:auto;scrollbar-width:none}

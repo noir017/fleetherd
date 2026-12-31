@@ -134,7 +134,11 @@ func (e *Engine) Pause(ctx context.Context, a Actor, in PauseInput) (IterationCh
 			}
 		}
 		if it.State != store.StatePaused {
-			if err := tx.UpdateIteration(ctx, it.ID, store.IterationUpdate{State: store.StatePaused}); err != nil {
+			u := store.IterationUpdate{State: store.StatePaused, WakeAt: int64p(0)}
+			if it.StateReason.Set() && isTempLimitReasonCode(it.StateReason.Code) {
+				u.Reason = unsaid()
+			}
+			if err := tx.UpdateIteration(ctx, it.ID, u); err != nil {
 				return err
 			}
 		}
@@ -352,9 +356,10 @@ func iterationActions(it store.Iteration, landing bool) []string {
 
 // SettingsView is an iteration's settings as the person chose them, and the grant they approved for it.
 type SettingsView struct {
-	Revision int64          `json:"revision"`
-	Config   map[string]any `json:"config"`
-	Grant    map[string]any `json:"grant"`
+	Revision     int64          `json:"revision"`
+	Config       map[string]any `json:"config"`
+	Grant        map[string]any `json:"grant"`
+	LimitsStatus *LimitsStatus  `json:"limitsStatus,omitempty"`
 }
 
 // Settings shows what an iteration was set up with; nothing here changes it.
@@ -394,6 +399,9 @@ func (e *Engine) Settings(ctx context.Context, a Actor, in IterationInput) (Sett
 	if len(c.Commands.Prepare) > 0 || len(c.Commands.Check) > 0 || len(c.Commands.Post) > 0 {
 		cfg["commands"] = c.Commands
 	}
+	if c.Limits != nil && (c.Limits.Active() || c.Limits.Timezone != "") {
+		cfg["limits"] = c.Limits
+	}
 	g := GrantRequest(it.ID, c, it.BaselineOID)
 	grant := map[string]any{"roots": g.Roots, "agents": g.Agents, "purposes": g.Purposes, "commands": g.Commands}
 	if it.GrantID == "" {
@@ -404,7 +412,8 @@ func (e *Engine) Settings(ctx context.Context, a Actor, in IterationInput) (Sett
 			grant["state"] = "revoked"
 		}
 	}
-	return SettingsView{Revision: it.Revision, Config: cfg, Grant: grant}, nil
+	tasks, _ := e.st.Tasks(ctx, it.ID)
+	return SettingsView{Revision: it.Revision, Config: cfg, Grant: grant, LimitsStatus: e.limitsStatus(ctx, it, tasks, true)}, nil
 }
 
 // SessionInput identifies one active session to take over or hand back: by task, topicId, or role.
@@ -783,10 +792,19 @@ func (e *Engine) reconcileHandback(ctx context.Context, it store.Iteration, runI
 			if got.Topic.BackgroundTasks != nil {
 				bg = got.Topic.BackgroundTasks
 			}
+			tokens, tokensShort := turnTokens(lt.Usage)
 			f := store.TurnFact{TurnID: lt.TurnID, TurnSeq: lt.TurnSeq, Status: string(lt.Status), Background: bg,
-				StartedAt: lt.StartedAt, EndedAt: lt.EndedAt, Error: firstNonEmpty(lt.Error, lt.FailureReason, lt.Refused)}
+				StartedAt: lt.StartedAt, EndedAt: lt.EndedAt, Error: firstNonEmpty(lt.Error, lt.FailureReason, lt.Refused),
+				Tokens: tokens, TokensShort: tokensShort}
 			if belongs(r, f) && settled(&f) {
 				doneFact = &f
+				if err := tx.RecordTurnUsage(ctx, store.TurnUsageRecord{
+					IID: curIt.ID, TurnKey: turnUsageKey(r.TopicID, r.ID, f), RunID: r.ID, TopicID: r.TopicID,
+					TurnID: f.TurnID, TurnSeq: f.TurnSeq, Agent: r.Agent, Role: r.Role,
+					Tokens: f.Tokens, TokensShort: f.TokensShort, At: f.EndedAt,
+				}); err != nil {
+					return err
+				}
 			}
 		}
 

@@ -422,7 +422,7 @@ func (e *Engine) stepManager(ctx context.Context, it store.Iteration) error {
 		if hm.isDown(cfg.Agent) {
 			reason, _, wakeAt := hm.waitFor([]store.Candidate{cfg.Candidate}, false)
 			waitWakeAt = wakeAt
-			mgrReason := managerWaitMsg(reason, cfg.Agent)
+			mgrReason := hm.managerWaitMsg(reason, cfg.Agent)
 			if !sameMsg(mgrReason, cur.StateReason) || cur.WakeAt != wakeAt {
 				if err := tx.UpdateIteration(ctx, it.ID, store.IterationUpdate{Reason: mgrReason, WakeAt: int64p(wakeAt)}); err != nil {
 					return err
@@ -608,7 +608,7 @@ func listDone(ctx context.Context, tx *store.Tx, it store.Iteration, tasks []sto
 	}
 	if hm.isDown(it.Config.Manager.Agent) {
 		reason, _, wakeAt := hm.waitFor([]store.Candidate{it.Config.Manager.Candidate}, false)
-		mgrReason := managerWaitMsg(reason, it.Config.Manager.Agent)
+		mgrReason := hm.managerWaitMsg(reason, it.Config.Manager.Agent)
 		updated := false
 		if !sameMsg(mgrReason, it.StateReason) || it.WakeAt != wakeAt {
 			if err := tx.UpdateIteration(ctx, it.ID, store.IterationUpdate{Reason: mgrReason, WakeAt: int64p(wakeAt)}); err != nil {

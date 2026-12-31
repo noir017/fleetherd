@@ -553,3 +553,55 @@ test('settings edits and clears candidate followUpPrefix for workers and reviewe
   rowEl(host, 'manager').click();
   assert.equal(overlays[0]!.el.querySelector('input[name="followUpPrefix"]'), null, 'manager must not have followUpPrefix');
 });
+
+test('running limits group renders status, usage, unknown quota, and saves edits', async () => {
+  const { host, calls, overlays } = setup({
+    configPatch: {
+      limits: {
+        window: { start: '23:00', end: '07:00' },
+        dailyTokenLimit: 100000,
+        quotaReservePct: 20,
+        timezone: 'Asia/Shanghai',
+      },
+    },
+  });
+  await flush();
+
+  assert.equal(rowEl(host, 'limitsWindow').querySelector('.fh-mgroup-val')?.textContent, '23:00–07:00 (overnight)');
+  assert.match(rowEl(host, 'limitsDailyTokens').querySelector('.fh-mgroup-val')?.textContent ?? '', /100,000 tokens/);
+  assert.equal(rowEl(host, 'limitsQuotaReserve').querySelector('.fh-mgroup-val')?.textContent, 'Hold below 20%');
+  assert.equal(rowEl(host, 'limitsTimezone').querySelector('.fh-mgroup-val')?.textContent, 'Asia/Shanghai');
+
+  // Open window sheet and update start/end
+  rowEl(host, 'limitsWindow').click();
+  assert.equal(overlays.length, 1);
+  const startIn = overlays[0]!.el.querySelector<HTMLInputElement>('input[name="limitWindowStart"]')!;
+  const endIn = overlays[0]!.el.querySelector<HTMLInputElement>('input[name="limitWindowEnd"]')!;
+  setInput(startIn, '09:00');
+  setInput(endIn, '18:00');
+  overlays[0]!.el.querySelector<HTMLButtonElement>('[data-itp-act="save"]')!.click();
+  await flush();
+
+  assert.equal(overlays.length, 0);
+  const saveCall = calls.find((c) => c.method === 'ui.iteration.settings');
+  assert.ok(saveCall);
+  const savedLimits = saveCall!.params.limits as Record<string, unknown>;
+  assert.deepEqual(savedLimits.window, { start: '09:00', end: '18:00' });
+  assert.equal(savedLimits.dailyTokenLimit, 100000);
+  assert.equal(rowEl(host, 'limitsWindow').querySelector('.fh-mgroup-val')?.textContent, '09:00–18:00');
+
+  // Open quota reserve sheet: verify valid max="99" attribute binding, validation, and save
+  rowEl(host, 'limitsQuotaReserve').click();
+  assert.equal(overlays.length, 1);
+  const quotaIn = overlays[0]!.el.querySelector<HTMLInputElement>('input[name="limitsQuotaReserve"]')!;
+  assert.equal(quotaIn.getAttribute('max'), '99');
+  setInput(quotaIn, '100');
+  overlays[0]!.el.querySelector<HTMLButtonElement>('[data-itp-act="save"]')!.click();
+  await flush();
+  assert.equal(overlays.length, 1); // rejected out-of-range
+  setInput(quotaIn, '25');
+  overlays[0]!.el.querySelector<HTMLButtonElement>('[data-itp-act="save"]')!.click();
+  await flush();
+  assert.equal(overlays.length, 0);
+  assert.equal(rowEl(host, 'limitsQuotaReserve').querySelector('.fh-mgroup-val')?.textContent, 'Hold below 25%');
+});

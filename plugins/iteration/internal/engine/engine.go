@@ -306,11 +306,27 @@ func (e *Engine) advance(ctx context.Context, iid string) error {
 	if err := e.stepLanding(ctx, it); err != nil {
 		return err
 	}
+	lim, err := e.stepLimits(ctx, &it)
+	if err != nil {
+		return err
+	}
 	if it.State == store.StateRunning {
-		if err := e.dispatch(ctx, it); err != nil {
-			return err
+		if !lim.TempWait && !lim.HardStop {
+			if err := e.dispatch(ctx, it, false); err != nil {
+				return err
+			}
+			if err := e.stepManager(ctx, it); err != nil {
+				return err
+			}
+		} else {
+			// Limit hit: only finish in-flight task reviews; do not dispatch new work or wake manager.
+			if err := e.dispatch(ctx, it, true); err != nil {
+				return err
+			}
 		}
-		if err := e.stepManager(ctx, it); err != nil {
+	} else if it.State == store.StateDraining {
+		// Draining: allow in-flight tasks that finished work to be reviewed and landed.
+		if err := e.dispatch(ctx, it, true); err != nil {
 			return err
 		}
 	}

@@ -1112,6 +1112,120 @@ func TestGoalAndExploreConfigAndCompleteOp(t *testing.T) {
 	}
 }
 
+func TestLimitsSettingsAndValidation(t *testing.T) {
+	a, st := newApp(t)
+	ctx := context.Background()
+	a.listAgents = func(context.Context) ([]agentOption, error) {
+		return []agentOption{
+			{AgentID: "worker", Host: "local", Availability: "online"},
+		}, nil
+	}
+	if err := st.Tx(ctx, func(tx *store.Tx) error {
+		it, err := tx.Iteration(ctx, "i1")
+		if err != nil {
+			return err
+		}
+		it.Config.Workspace = engine.WorkspaceDir
+		it.Config.Host = "local"
+		it.Config.Root = t.TempDir()
+		it.Config.Workers = []store.Candidate{{Agent: "worker", Host: "local"}}
+		it.Config.Verification = "none"
+		it.Config.Acceptance = "auto"
+		it.Config.Concurrency = 1
+		return tx.UpdateIteration(ctx, "i1", store.IterationUpdate{Config: &it.Config})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	pageCall := func(method string, params map[string]any) (any, error) {
+		return a.viewCallRaw(ctx, raw(map[string]any{
+			"instance": "x", "view": ViewPage, "method": method, "params": params,
+			"context": map[string]any{"operator": "owner", "actor": "operator", "view": ViewPage},
+		}))
+	}
+
+	// 1. Page UI updates limits and gets back limitsStatus.
+	out, err := pageCall("ui.iteration.settings", map[string]any{
+		"iteration": "i1",
+		"limits": map[string]any{
+			"window":          map[string]any{"start": "23:00", "end": "07:00"},
+			"maxTasks":        5,
+			"dailyTokenLimit": 200000,
+			"quotaReservePct": 15,
+			"timezone":        "America/New_York",
+		},
+	})
+	if err != nil {
+		t.Fatalf("ui.iteration.settings limits: %v", err)
+	}
+	res := out.(engine.SettingsResult)
+	if !res.OK || len(res.Issues) != 0 {
+		t.Fatalf("expected ok, got %+v", res)
+	}
+	if res.LimitsStatus == nil || res.LimitsStatus.Timezone != "America/New_York" {
+		t.Fatalf("expected LimitsStatus with America/New_York, got %+v", res.LimitsStatus)
+	}
+
+	// 2. Agent manage.settings reads and updates limits; tool.settings accepts limitsJson.
+	agentOut, err := session(a, "web#main#other", "manage.settings", map[string]any{"iteration": "i1"})
+	if err != nil {
+		t.Fatalf("manage.settings read: %v", err)
+	}
+	agentRes := agentOut.(engine.SettingsResult)
+	if agentRes.Config["limits"] == nil || agentRes.LimitsStatus == nil {
+		t.Fatalf("expected limits in manage.settings: %+v", agentRes)
+	}
+	toolOut, err := session(a, executorTopic, "tool.settings", map[string]any{
+		"limitsJson": `{"maxTasks":3,"dailyTokenLimit":100000,"timezone":"Asia/Shanghai"}`,
+	})
+	if err != nil {
+		t.Fatalf("tool.settings limitsJson: %v", err)
+	}
+	toolRes := toolOut.(engine.SettingsResult)
+	if !toolRes.OK || toolRes.LimitsStatus == nil || toolRes.LimitsStatus.Timezone != "Asia/Shanghai" {
+		t.Fatalf("unexpected tool.settings result: %+v", toolRes)
+	}
+
+	// 3. Invalid limits are rejected with structured codes.
+	badCases := []struct {
+		name   string
+		limits map[string]any
+		code   string
+	}{
+		{"bad window", map[string]any{"window": map[string]any{"start": "09:00", "end": "09:00"}}, "bad_limit_window"},
+		{"bad timezone", map[string]any{"timezone": "Mars/Phobos"}, "bad_limit_timezone"},
+		{"bad quota", map[string]any{"quotaReservePct": 100}, "bad_limit_quota_reserve"},
+		{"bad maxTasks", map[string]any{"maxTasks": -1}, "bad_limit_max_tasks"},
+		{"bad dailyTokenLimit", map[string]any{"dailyTokenLimit": -5}, "bad_limit_daily_tokens"},
+		{"bad deadline", map[string]any{"deadline": -10}, "bad_limit_deadline"},
+	}
+	for _, tc := range badCases {
+		badOut, err := pageCall("ui.iteration.settings", map[string]any{
+			"iteration": "i1",
+			"limits":    tc.limits,
+		})
+		if err != nil {
+			t.Fatalf("%s: unexpected rpc err: %v", tc.name, err)
+		}
+		badRes := badOut.(engine.SettingsResult)
+		if badRes.OK || len(badRes.Issues) == 0 || badRes.Issues[0].Code != tc.code {
+			t.Fatalf("%s: want issue %s, got %+v", tc.name, tc.code, badRes.Issues)
+		}
+	}
+
+	// 4. Clearing limits with null restores unlimited state.
+	clrOut, err := pageCall("ui.iteration.settings", map[string]any{
+		"iteration": "i1",
+		"limits":    nil,
+	})
+	if err != nil {
+		t.Fatalf("clear limits: %v", err)
+	}
+	clrRes := clrOut.(engine.SettingsResult)
+	if !clrRes.OK || clrRes.Config["limits"] != nil {
+		t.Fatalf("expected cleared limits, got %+v", clrRes.Config["limits"])
+	}
+}
+
 // Legacy iterations storing collab=off/observe/assist/manage in SQLite all behave identically for plugin calls,
 // matching regular agent calls, while recording the plugin caller identity and silently ignoring collab params.
 func TestLegacyStoredCollabValuesBehaveIdenticallyToAgentCalls(t *testing.T) {

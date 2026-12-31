@@ -152,12 +152,12 @@
       {
         "id": "manage.create",
         "title": "Create and start an iteration, with the settings of the create page and its tasks",
-        "params": "{title, root, workspace?: \"worktree\" | \"dir\", stop?: \"list\" | \"goal\" | \"explore\", host?, targetBranch?, workers: [{agent, model?, effort?, followUpPrefix?}] in order of preference, reviewers?: [{agent, model?, effort?, followUpPrefix?}], manager?: {agent, model?, effort?, instructions, wakeEveryMinutes?, reviewEveryTasks?, wakeOnStuck?} or null, schedules?: [{cron, text}], commands?: {check?: [string]}, direction?, goalCriteria?, constraints?, method?, concurrency?: 1-16, verification?: \"all\" | \"pick\" | \"none\", acceptance?: \"auto\" | \"pick\" | \"all\", planReview?: \"auto\" | \"first\" | \"each\", reworkLimit?: 0-100, tasks?: [{title, body?, criteria?, needs?: [task ids], ref?}] or tasksText?, createKey?}: root is an absolute path on host (local if left out); followUpPrefix (optional) is prepended verbatim to follow-up messages sent to that candidate's existing session (omitted on new sessions); the same createKey again finishes the iteration it made."
+        "params": "{title, root, workspace?: \"worktree\" | \"dir\", stop?: \"list\" | \"goal\" | \"explore\", host?, targetBranch?, workers: [{agent, model?, effort?, followUpPrefix?}] in order of preference, reviewers?: [{agent, model?, effort?, followUpPrefix?}], manager?: {agent, model?, effort?, instructions, wakeEveryMinutes?, reviewEveryTasks?, wakeOnStuck?} or null, schedules?: [{cron, text}], commands?: {check?: [string]}, limits?: {timezone?, window?: {start, end}, deadline?, maxTasks?, dailyTokenLimit?, quotaReservePct?} or null, direction?, goalCriteria?, constraints?, method?, concurrency?: 1-16, verification?: \"all\" | \"pick\" | \"none\", acceptance?: \"auto\" | \"pick\" | \"all\", planReview?: \"auto\" | \"first\" | \"each\", reworkLimit?: 0-100, tasks?: [{title, body?, criteria?, needs?: [task ids], ref?}] or tasksText?, createKey?}: root is an absolute path on host (local if left out); followUpPrefix (optional) is prepended verbatim to follow-up messages sent to that candidate's existing session (omitted on new sessions); the same createKey again finishes the iteration it made."
       },
       {
         "id": "manage.settings",
         "title": "Change an iteration's settings, or show them; changes apply from the next session on",
-        "params": "{iteration, expectedRevision?, title?, root?, workspace?: \"worktree\" | \"dir\", host?, targetBranch?, workers?: [{agent, model?, effort?, followUpPrefix?}] in order of preference, reviewers?: [{agent, model?, effort?, followUpPrefix?}], manager?: {agent, model?, effort?, instructions, wakeEveryMinutes?, reviewEveryTasks?, wakeOnStuck?} or null, schedules?: [{cron, text}], commands?: {check?: [string]}, direction?, goalCriteria?, constraints?, method?, concurrency?: 1-16, verification?: \"all\" | \"pick\" | \"none\", acceptance?: \"auto\" | \"pick\" | \"all\", planReview?: \"auto\" | \"first\" | \"each\", reworkLimit?: 0-100}: only what is given changes, from the next session on; followUpPrefix (optional) is prepended verbatim to follow-up messages sent to that candidate's existing session (omitted on new sessions); with nothing else it shows them; expectedRevision refuses stale updates."
+        "params": "{iteration, expectedRevision?, title?, root?, workspace?: \"worktree\" | \"dir\", host?, targetBranch?, workers?: [{agent, model?, effort?, followUpPrefix?}] in order of preference, reviewers?: [{agent, model?, effort?, followUpPrefix?}], manager?: {agent, model?, effort?, instructions, wakeEveryMinutes?, reviewEveryTasks?, wakeOnStuck?} or null, schedules?: [{cron, text}], commands?: {check?: [string]}, limits?: {timezone?, window?: {start, end}, deadline?, maxTasks?, dailyTokenLimit?, quotaReservePct?} or null, direction?, goalCriteria?, constraints?, method?, concurrency?: 1-16, verification?: \"all\" | \"pick\" | \"none\", acceptance?: \"auto\" | \"pick\" | \"all\", planReview?: \"auto\" | \"first\" | \"each\", reworkLimit?: 0-100}: only what is given changes, from the next session on; followUpPrefix (optional) is prepended verbatim to follow-up messages sent to that candidate's existing session (omitted on new sessions); with nothing else it shows them; expectedRevision refuses stale updates."
       },
       {
         "id": "manage.memory.list",
@@ -906,6 +906,10 @@
               "type": "string",
               "description": "JSON object of workspace commands, e.g. {\"check\": [\"npm test\"]}."
             },
+            "limitsJson": {
+              "type": "string",
+              "description": "JSON object of running limits, e.g. {\"timezone\":\"Asia/Shanghai\",\"window\":{\"start\":\"09:00\",\"end\":\"18:00\"},\"deadline\":1798761600000,\"maxTasks\":10,\"dailyTokenLimit\":200000,\"quotaReservePct\":20}."
+            },
             "direction": {
               "type": "string",
               "description": "Direction."
@@ -1046,6 +1050,10 @@
             "commandsJson": {
               "type": "string",
               "description": "JSON object of workspace commands, e.g. {\"check\": [\"npm test\"]}."
+            },
+            "limitsJson": {
+              "type": "string",
+              "description": "JSON object of running limits (null or {} clears all), e.g. {\"timezone\":\"Asia/Shanghai\",\"window\":{\"start\":\"23:00\",\"end\":\"07:00\"},\"deadline\":1798761600000,\"maxTasks\":5,\"dailyTokenLimit\":100000,\"quotaReservePct\":20}."
             },
             "direction": {
               "type": "string",

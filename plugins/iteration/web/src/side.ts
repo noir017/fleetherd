@@ -3,10 +3,11 @@ import { failure, type Summary } from './api.js';
 import { control, controlMenu } from './control.js';
 import { div, ic, type Ctx } from './dom.js';
 import { fetchBoard, fetchCreateMeta, fetchDecisions, memo } from './memo.js';
-import { needsCount } from './model.js';
+import { isLimitCompleted, needsCount } from './model.js';
 
 function tone(s: Summary): UiStatusTone {
-  if (needsCount(s) > 0) return 'warn';
+  if (needsCount(s) > 0 || isLimitCompleted(s)) return 'warn';
+  if ((s.state === 'running' || s.state === 'draining') && s.limits?.blockedBy) return 'warn';
   if (s.state === 'running' || s.state === 'creating' || s.state === 'draining') return 'live';
   if (s.state === 'terminated') return 'err';
   if (s.state === 'completed') return 'ok';
@@ -61,7 +62,7 @@ export function mountList(ctx: Ctx, host: HTMLElement): { refresh(): Promise<voi
       id: s.id,
       label: s.title || s.id,
       leading: ui.renderStatusDot({ status: tone(s), pulsing: s.state === 'running' && s.counts.working > 0 }),
-      meta: ui.html`<span class="itp-side-meta">${t(`state.${s.state}`)} · ${t('doneOf', { done: s.counts.done, total: s.counts.total })}</span>${now}`,
+      meta: ui.html`<span class="itp-side-meta">${t(isLimitCompleted(s) ? 'state.limit_reached' : `state.${s.state}`)} · ${t('doneOf', { done: s.counts.done, total: s.counts.total })}</span>${now}`,
       trailing: n > 0 ? ui.renderBadge({ count: n, tone: 'warn', title: t('needsN', { n }) }) : undefined,
       hasMenu: controlMenu(ui, t, s).length > 0,
       menuTitle: t('more'),

@@ -1,5 +1,11 @@
 import type { ActorRef, Summary, TaskRow, Verdict } from './api.js';
-import { word, type T } from './i18n.js';
+import { isCoded, word, type T } from './i18n.js';
+
+export function isLimitCompleted(s: Summary): boolean {
+  if (s.state !== 'completed') return false;
+  const code = isCoded(s.reason) ? s.reason.code : '';
+  return code === 'limit_deadline' || code === 'limit_max_tasks' || s.limits?.blockedBy === 'deadline' || s.limits?.blockedBy === 'max_tasks';
+}
 
 export type Group = 'needs' | 'working' | 'queued' | 'done';
 export const GROUPS: readonly Group[] = ['needs', 'working', 'queued', 'done'];

@@ -48,11 +48,11 @@ func occupies(state string) bool {
 
 // dispatch fills free slots with tasks that wait for an executor or a reviewer. Each pick is a run row written in
 // the same transaction that counted the slots, so a pass that runs again cannot hand the same task out twice.
-func (e *Engine) dispatch(ctx context.Context, it store.Iteration) error {
+func (e *Engine) dispatch(ctx context.Context, it store.Iteration, inFlightOnly bool) error {
 	if len(it.Config.Workers) == 0 {
 		return nil
 	}
-	if more, err := e.mayDispatch(ctx, it.ID); err != nil || !more {
+	if more, err := e.mayDispatch(ctx, it.ID, inFlightOnly); err != nil || !more {
 		return err
 	}
 	hm := e.health(ctx, it)
@@ -85,6 +85,32 @@ func (e *Engine) dispatch(ctx context.Context, it store.Iteration) error {
 		if free <= 0 {
 			return nil
 		}
+		newTaskBudget := -1
+		if !inFlightOnly && it.Config.Limits != nil && it.Config.Limits.MaxTasks > 0 {
+			allTasks, err := tx.Tasks(ctx, it.ID)
+			if err != nil {
+				return err
+			}
+			activeByTask := make(map[string]bool, len(active))
+			for _, r := range active {
+				if r.Task != "" && occupies(r.State) {
+					activeByTask[r.Task] = true
+				}
+			}
+			doneOrInFlight := 0
+			for _, t := range allTasks {
+				switch t.Phase {
+				case store.PhaseDone:
+					doneOrInFlight++
+				case store.PhaseSkipped, store.PhaseCancelled:
+				default:
+					if activeByTask[t.ID] || t.OutputRev > 0 {
+						doneOrInFlight++
+					}
+				}
+			}
+			newTaskBudget = max(it.Config.Limits.MaxTasks-doneOrInFlight, 0)
+		}
 		ready, err := tx.Ready(ctx, it.ID)
 		if err != nil {
 			return err
@@ -92,6 +118,13 @@ func (e *Engine) dispatch(ctx context.Context, it store.Iteration) error {
 		for _, t := range ready {
 			if free == 0 {
 				break
+			}
+			if inFlightOnly && t.Phase != store.PhaseReview {
+				continue
+			}
+			isNewWork := t.Phase == store.PhaseWork && t.OutputRev == 0
+			if isNewWork && newTaskBudget == 0 {
+				continue
 			}
 			run, wakeAt, err := planRun(ctx, tx, it, t, hm)
 			if err != nil {
@@ -115,6 +148,9 @@ func (e *Engine) dispatch(ctx context.Context, it store.Iteration) error {
 			}
 			started = append(started, *run)
 			free--
+			if isNewWork && newTaskBudget > 0 {
+				newTaskBudget--
+			}
 		}
 		return nil
 	})
@@ -144,17 +180,24 @@ func slots(c store.Config) int {
 }
 
 // mayDispatch says whether there is anything a pass could start: a ready task, or one waiting for its candidates.
-func (e *Engine) mayDispatch(ctx context.Context, iid string) (bool, error) {
+func (e *Engine) mayDispatch(ctx context.Context, iid string, inFlightOnly bool) (bool, error) {
 	more := false
 	err := e.st.Tx(ctx, func(tx *store.Tx) error {
 		ready, err := tx.Ready(ctx, iid)
-		if err != nil || len(ready) > 0 {
-			more = len(ready) > 0
+		if err != nil {
 			return err
+		}
+		for _, t := range ready {
+			if !inFlightOnly || t.Phase == store.PhaseReview {
+				more = true
+				return nil
+			}
 		}
 		tasks, err := tx.Tasks(ctx, iid)
 		for _, t := range tasks {
-			more = more || isAgentWait(t.WaitReason)
+			if isAgentWait(t.WaitReason) && (!inFlightOnly || t.Phase == store.PhaseReview) {
+				more = true
+			}
 		}
 		return err
 	})
@@ -761,7 +804,7 @@ func (e *Engine) failRunUnavailable(ctx context.Context, it store.Iteration, run
 				waitReason, waitUntil = reason, wakeAt
 				alarmAt = wakeAt
 				if err := tx.UpdateIteration(ctx, r.IID, store.IterationUpdate{
-					Reason: managerWaitMsg(reason, curIt.Config.Manager.Agent),
+					Reason: hm.managerWaitMsg(reason, curIt.Config.Manager.Agent),
 					WakeAt: int64p(wakeAt),
 				}); err != nil {
 					return err
@@ -1343,10 +1386,36 @@ func belongs(run store.Run, f store.TurnFact) bool {
 
 const sendSlackMs = 5000
 
+func turnTokens(u *sdk.TopicTurnUsage) (*int64, bool) {
+	if u == nil || u.Tokens == nil {
+		return nil, false
+	}
+	total := int64(u.Tokens.Total)
+	if total == 0 {
+		sum := int64(u.Tokens.Input + u.Tokens.Output + u.Tokens.CacheRead + u.Tokens.CacheWrite)
+		if sum > 0 {
+			total = sum
+		}
+	}
+	return &total, u.TokensShort
+}
+
+func turnUsageKey(topicID, runID string, fact store.TurnFact) string {
+	if fact.TurnID != "" {
+		return topicID + ":id:" + fact.TurnID
+	}
+	if fact.TurnSeq > 0 {
+		return fmt.Sprintf("%s:seq:%d", topicID, fact.TurnSeq)
+	}
+	return fmt.Sprintf("run:%s:end:%d", runID, fact.EndedAt)
+}
+
 // TurnEnded takes a topic.turn.ended fact for one of the plugin's topics. A repeat of the same event does nothing.
 func (e *Engine) TurnEnded(ctx context.Context, eventID string, turn sdk.TopicTurnRecord) error {
+	tokens, tokensShort := turnTokens(turn.Usage)
 	fact := store.TurnFact{TurnID: turn.TurnID, TurnSeq: turn.TurnSeq, Status: string(turn.Status), Background: turn.BackgroundTasks,
-		StartedAt: turn.StartedAt, EndedAt: turn.EndedAt, Error: firstNonEmpty(turn.Error, turn.FailureReason, turn.Refused), FailureReason: turn.FailureReason}
+		StartedAt: turn.StartedAt, EndedAt: turn.EndedAt, Error: firstNonEmpty(turn.Error, turn.FailureReason, turn.Refused), FailureReason: turn.FailureReason,
+		Tokens: tokens, TokensShort: tokensShort}
 	return e.noteTurn(ctx, "evt:"+eventID, turn.TopicID, fact)
 }
 
@@ -1359,8 +1428,18 @@ func (e *Engine) noteTurn(ctx context.Context, key, topicID string, fact store.T
 	noted := false
 	err = e.st.Tx(ctx, func(tx *store.Tx) error {
 		r, err := tx.Run(ctx, run.ID)
-		if err != nil || r.EndedAt != 0 || r.Result.Takeover != nil || (r.State != store.RunSending && r.State != store.RunWorking) || !belongs(r, fact) {
+		if err != nil || !belongs(r, fact) {
 			return err
+		}
+		if err := tx.RecordTurnUsage(ctx, store.TurnUsageRecord{
+			IID: r.IID, TurnKey: turnUsageKey(topicID, r.ID, fact), RunID: r.ID, TopicID: topicID,
+			TurnID: fact.TurnID, TurnSeq: fact.TurnSeq, Agent: r.Agent, Role: r.Role,
+			Tokens: fact.Tokens, TokensShort: fact.TokensShort, At: fact.EndedAt,
+		}); err != nil {
+			return err
+		}
+		if r.EndedAt != 0 || r.Result.Takeover != nil || (r.State != store.RunSending && r.State != store.RunWorking) {
+			return nil
 		}
 		if last := r.Result.Last; last != nil && last.TurnSeq > fact.TurnSeq && fact.TurnSeq > 0 {
 			return nil
@@ -1410,8 +1489,10 @@ func (e *Engine) check(ctx context.Context, run store.Run) error {
 	if got.Topic.BackgroundTasks != nil {
 		bg = got.Topic.BackgroundTasks
 	}
+	tokens, tokensShort := turnTokens(lt.Usage)
 	fact := store.TurnFact{TurnID: lt.TurnID, TurnSeq: lt.TurnSeq, Status: string(lt.Status), Background: bg, StartedAt: lt.StartedAt,
-		EndedAt: lt.EndedAt, Error: firstNonEmpty(lt.Error, lt.FailureReason, lt.Refused), FailureReason: lt.FailureReason}
+		EndedAt: lt.EndedAt, Error: firstNonEmpty(lt.Error, lt.FailureReason, lt.Refused), FailureReason: lt.FailureReason,
+		Tokens: tokens, TokensShort: tokensShort}
 	return e.noteTurn(ctx, fmt.Sprintf("check:%s:%d:%s", run.ID, lt.TurnSeq, lt.TurnID), run.TopicID, fact)
 }
 
