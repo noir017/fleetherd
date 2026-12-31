@@ -53,7 +53,7 @@
 
 ### 多台机器，多个智能体
 
-- **任意 ACP、轮询或 `connect` 智能体** —— 支持 Claude Code、Codex、OpenCode、Antigravity、`custom` 命令、轮询信箱中继（[→](docs/zh-CN/mailbox.md)）以及直连常驻 TCP 服务的 `connect` 智能体（断线自动重连、支持续接/重发）；按平台、频道、用户或命令路由。[→](docs/zh-CN/agents.md)
+- **任意 ACP 或 `connect` 智能体** —— 支持 Claude Code、Codex、OpenCode、Antigravity、`custom` 命令以及直连常驻 TCP 服务的 `connect` 智能体（断线自动重连、支持续接/重发）；按平台、频道、用户或命令路由。[→](docs/zh-CN/agents.md)
 - **精细权限与状态观测** —— 每个智能体可独立设置权限档位（`plan` / `ask` / `edits` / `auto` / `full`）并在聊天或网页端实时修改；支持自定义 `quotaCommand` 配额查询与 `/usage`、状态栏智能体自有选项切换（如账号/推理强度）、上下文与花费显示，以及回复内嵌图片。[→](docs/zh-CN/agents.md)
 - **经 SSH 调度远程主机** —— 通过固定密钥的 SSH 隧道在任意 Linux 主机上跑智能体，支持主机用 `pod.yaml` 自主声明智能体、可选 pod 间 SSH 互联、断网不中断执行，`/agent` 按机器分组切换。[→](docs/zh-CN/remote-hosts.md)
 - **子代理并行编排与自主 Review** —— `/super <任务>` 将任务拆解到挂在当前话题下的多个子话题并行执行（支持三档确认策略、`--model`/`--option` 选配、`task-send --forward` 转发），并支持 `--review-by` 自主完成“执行 ↔ 评审”闭环，无需反复唤醒主控。[→](docs/zh-CN/sub-agents.md)
@@ -133,7 +133,6 @@ access:
 | [语音消息](docs/zh-CN/voice.md) | OpenAI/Gemini 转写、文本整理与网页端听写 |
 | **多台机器，多个智能体** | |
 | [智能体](docs/zh-CN/agents.md) | 各 harness、TCP `connect` 智能体、权限档位、`quotaCommand` 与钩子 |
-| [只能轮询的智能体](docs/zh-CN/mailbox.md) | 轮询型智能体的信箱中继接入 |
 | [远程主机](docs/zh-CN/remote-hosts.md) | SSH 远程主机、`pod.yaml`、pod 互联与断网容错 |
 | [子代理](docs/zh-CN/sub-agents.md) | `/super` 并行子话题、`--review-by` 自主评审闭环与确认档位 |
 | [迭代](docs/zh-CN/iterations.md) | 让项目一件一件持续变好：挑活、干活、带证据的验收、收成果 |

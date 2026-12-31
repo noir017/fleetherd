@@ -38,7 +38,6 @@ GitHub tarballs (not npm). Formerly `agent-anywhere` (<2.0.0) and `talkcode` (<3
 | `src/core/` | platform-agnostic pure logic: gating, merging, streaming, menus, commands, footer |
 | `src/platform/` | IM adapters and markdown renderers; `webui/` is the browser UI, server and client |
 | `src/daemon/` | the running system: routing, conversations, turns, agent runtimes (all ACP), sub-agents, iterations, schedules |
-| `src/api-agent/` | an ACP agent over an HTTP API, spawned for `harness: custom` |
 | `src/ipc/` | reverse commands over a unix socket (agent → daemon → chat), and the native and external MCP tools made from them |
 | `src/history/` | the conversation library, `<configDir>/history.db` |
 | `src/remote/`, `remote/` | agents on other machines: the gateway's side, and the Go helper on the host |

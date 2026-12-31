@@ -603,25 +603,6 @@ describe("an agent's permission level", () => {
     expect(parseSettingValue(r, 'plan', agyCfg, failed)).toMatchObject({ kind: 'invalid' });
   });
 
-  it('gives the API agent auto alone, and refuses anything else with the reason', () => {
-    const apiCfg = parseConfig({
-      platforms: { tg: { type: 'telegram', token: 't' } },
-      agents: [{ id: 'agapi', harness: 'custom', command: 'fleetherd', args: ['api-agent', 'antigravity'] }],
-      routing: { default: 'agapi' },
-    });
-    const apiCtx: SettingsContext = { boundAgent: 'agapi', models: [], modes: () => ({ kind: 'none' }) };
-    const r = settingsRows(apiCfg).find((x) => x.id === 'permissions')!;
-    expect(r).toMatchObject({ value: 'auto', unset: true, valueNote: 'not set' });
-    expect(settingOptions(r, apiCfg, apiCtx).map((o) => o.raw)).toEqual(['auto']);
-    expect(parseSettingValue(r, 'ask', apiCfg, apiCtx)).toMatchObject({
-      kind: 'invalid',
-      reason: expect.stringContaining('api-agent'),
-    });
-    expect(parseSettingValue(r, 'auto', apiCfg, apiCtx)).toEqual({ kind: 'value', value: 'auto', display: 'auto' });
-    // The reason is given even before any modes are known: this agent's answer does not use them.
-    expect(settingTypedOnlyHint(r, apiCfg, { boundAgent: 'agapi', models: [] })).toContain('api-agent');
-  });
-
   it('does not offer back a level merely inferred from an unset full-access mode', () => {
     const pinned = parseConfig({
       platforms: { tg: { type: 'telegram', token: 't' } },

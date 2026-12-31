@@ -432,4 +432,46 @@ describe('loadConfig unknown config fields', () => {
 
     expect(() => loadConfig()).toThrow(/config validation failed/);
   });
+
+  it('keeps loading when an old config still lists fleetherd api-agent, and logs one warning per entry', () => {
+    makeCfgDir(
+      [
+        'version: 1',
+        'platforms:',
+        '  web:',
+        '    type: webui',
+        '    token: test-token',
+        'agents:',
+        '  - id: agapi',
+        '    harness: custom',
+        '    command: fleetherd',
+        '    args: [api-agent, antigravity]',
+        '  - id: legacy-mb',
+        '    harness: custom',
+        '    command: /usr/local/bin/talkcode',
+        '    args: [api-agent, mailbox]',
+        '  - id: custom-ok',
+        '    harness: custom',
+        '    command: my-acp-agent',
+        '    args: [api-agent]',
+        'routing:',
+        '  default: custom-ok',
+        'access:',
+        '  allowFrom: ["web:user"]',
+      ].join('\n')
+    );
+
+    const warns: string[] = [];
+    vi.spyOn(console, 'warn').mockImplementation((msg: string) => {
+      warns.push(String(msg));
+    });
+
+    const cfg = loadConfig();
+    expect(cfg.agents.map((a) => a.id)).toEqual(['agapi', 'legacy-mb', 'custom-ok']);
+    expect(warns).toHaveLength(2);
+    expect(warns[0]).toContain('agapi');
+    expect(warns[0]).toContain('removed');
+    expect(warns[1]).toContain('legacy-mb');
+    expect(warns[1]).toContain('removed');
+  });
 });
