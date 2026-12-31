@@ -60,7 +60,6 @@ const (
 	OpHandback     Op = "handback"
 	OpCreate       Op = "create"
 	OpSettings     Op = "settings"
-	OpMemoryWrite  Op = "memory.write"
 )
 
 // Stop modes: how an iteration decides when it is done.

@@ -156,9 +156,6 @@ test('settings tab renders mode, goalCriteria, and constraints', async () => {
           },
         };
       }
-      if (method === 'ui.iteration.memory.list') {
-        return { notes: [] };
-      }
       return {};
     },
   } as unknown as WebviewClient;

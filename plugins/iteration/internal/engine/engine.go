@@ -12,7 +12,6 @@ import (
 	"time"
 
 	sdk "github.com/noir017/fleetherd/sdk/go"
-	"github.com/noir017/fleetherd/sdk/go/memory"
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/gitops"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
@@ -37,7 +36,6 @@ type Gateway interface {
 
 type Options struct {
 	Store   *store.Store
-	Memory  *memory.Store
 	Gateway Gateway
 	Now     func() time.Time
 	Logf    func(format string, args ...any)
@@ -51,7 +49,6 @@ type Options struct {
 
 type Engine struct {
 	st      *store.Store
-	mem     *memory.Store
 	gw      Gateway
 	now     func() time.Time
 	logf    func(format string, args ...any)
@@ -95,7 +92,7 @@ func New(o Options) *Engine {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Engine{
-		st: o.Store, mem: o.Memory, gw: o.Gateway, now: o.Now, logf: o.Logf, changed: o.Changed, every: o.CheckEvery,
+		st: o.Store, gw: o.Gateway, now: o.Now, logf: o.Logf, changed: o.Changed, every: o.CheckEvery,
 		ctx: ctx, cancel: cancel, wakes: map[string]*wakeState{}, busy: map[string]bool{}, failures: map[string]int{},
 		checked: map[string]time.Time{}, repoLocks: map[string]*sync.Mutex{}, begins: map[string]*sync.Mutex{},
 		landing: map[string]landMemo{}, alarms: map[string]time.Time{}, mainSync: map[string]string{},
@@ -104,7 +101,6 @@ func New(o Options) *Engine {
 }
 
 func (e *Engine) Store() *store.Store { return e.st }
-func (e *Engine) Memory() *memory.Store { return e.mem }
 
 // Start puts back actions that were under way and wakes every iteration that is not finished. Call it once the
 // gateway can be asked, after subscribing to its events.

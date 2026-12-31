@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -12,7 +11,6 @@ import (
 	"time"
 
 	sdk "github.com/noir017/fleetherd/sdk/go"
-	"github.com/noir017/fleetherd/sdk/go/memory"
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 )
@@ -529,16 +527,10 @@ func (c *fakeClock) Advance(d time.Duration) {
 	c.mu.Unlock()
 }
 
-func TestManagerCoalescesSimultaneousReasonsAndIncludesMemoryAndStuckContext(t *testing.T) {
+func TestManagerCoalescesSimultaneousReasonsAndIncludesStuckContext(t *testing.T) {
 	r := newRig(t)
 	clk := newFakeClock(time.Date(2026, 12, 31, 10, 0, 0, 0, time.UTC))
-	mem, err := memory.Open(context.Background(), filepath.Join(r.data, "memory", "memory.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = mem.Close() })
 	r.now = clk.Now
-	r.mem = mem
 	r.restart()
 
 	ctx := context.Background()
@@ -583,6 +575,9 @@ func TestManagerCoalescesSimultaneousReasonsAndIncludesMemoryAndStuckContext(t *
 
 	p := r.plan("coalesce", "good one", "good two", "stubborn three")
 	p.Config.Direction = "Keep Go plugin minimal"
+	p.Config.GoalCriteria = "All tasks verified"
+	p.Config.Constraints = "No extra tools"
+	p.Config.Method = "Small focused commits"
 	p.Config.Verification = "all"
 	p.Config.Acceptance = "auto"
 	p.Config.Concurrency = 3
@@ -597,17 +592,6 @@ func TestManagerCoalescesSimultaneousReasonsAndIncludesMemoryAndStuckContext(t *
 
 	it, err := r.eng.Begin(ctx, p, Approval{ViewToken: "approval-token-0123456789"})
 	if err != nil {
-		t.Fatal(err)
-	}
-	// Seed an iteration memory note from t12.
-	if _, err := r.eng.MemoryPut(ctx, person, MemoryPutInput{
-		Iteration: it.ID,
-		Key:       "decision-arch",
-		Title:     "Architecture constraint",
-		Category:  "decision",
-		Content:   "Always keep state in SQLite without duplicating tables.",
-		Source:    &memory.Source{Kind: "human", Ref: "alice"},
-	}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -689,14 +673,21 @@ func TestManagerCoalescesSimultaneousReasonsAndIncludesMemoryAndStuckContext(t *
 	m2Prompt := mgrPrompts[1]
 	mgrMu.Unlock()
 	for _, want := range []string{
+		"Keep Go plugin minimal",
+		"All tasks verified",
+		"No extra tools",
+		"Small focused commits",
 		"still missing edge test",
-		"decision-arch",
-		"human:alice",
 		"Recent outcomes",
 		"will not automatically change user direction or add tasks",
 	} {
 		if !strings.Contains(m2Prompt, want) {
 			t.Fatalf("m2 prompt missing %q:\n%s", want, m2Prompt)
+		}
+	}
+	for _, forbidden := range []string{"memory_list", "memory_put", "Iteration memory", "requirements"} {
+		if strings.Contains(strings.ToLower(m2Prompt), strings.ToLower(forbidden)) {
+			t.Fatalf("m2 prompt should not mention %q:\n%s", forbidden, m2Prompt)
 		}
 	}
 

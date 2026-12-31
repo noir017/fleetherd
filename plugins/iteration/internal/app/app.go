@@ -12,7 +12,6 @@ import (
 	"time"
 
 	sdk "github.com/noir017/fleetherd/sdk/go"
-	"github.com/noir017/fleetherd/sdk/go/memory"
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/engine"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
@@ -37,7 +36,6 @@ type App struct {
 	p     *sdk.Plugin
 	eng   *engine.Engine
 	st    *store.Store
-	mem   *memory.Store
 	err   error
 
 	previews *previews
@@ -93,14 +91,8 @@ func (a *App) start(ctx context.Context, p *sdk.Plugin) error {
 	if err != nil {
 		return err
 	}
-	mem, err := memory.Open(ctx, dir)
-	if err != nil {
-		_ = st.Close()
-		return err
-	}
 	a.st = st
-	a.mem = mem
-	a.eng = engine.New(engine.Options{Store: st, Memory: mem, Gateway: p, Logf: a.logf, Changed: a.push})
+	a.eng = engine.New(engine.Options{Store: st, Gateway: p, Logf: a.logf, Changed: a.push})
 	if _, err := p.Call(ctx, sdk.MethodEventsSubscribe, map[string]any{"source": sdk.EventSourceGatewayTopics}); err != nil {
 		a.logf("subscribe to topic events: %v; sessions are checked on a timer instead", err)
 	}
@@ -124,9 +116,6 @@ func (a *App) Stop() {
 	}
 	if a.st != nil {
 		_ = a.st.Close()
-	}
-	if a.mem != nil {
-		_ = a.mem.Close()
 	}
 }
 

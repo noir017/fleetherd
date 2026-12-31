@@ -1,4 +1,4 @@
-import { mergeBoard, type Api, type Board, type Decision, type HistoryItem, type MemoryListResult, type Summary } from './api.js';
+import { mergeBoard, type Api, type Board, type Decision, type HistoryItem, type Summary } from './api.js';
 
 export interface HistoryCache {
   readonly seq: number;
@@ -23,7 +23,6 @@ export function bindApi(api: Api): void {
     memo.settings.clear();
     memo.history.clear();
     memo.usage.clear();
-    memo.memory.clear();
     memo.createMeta = undefined;
     memo.createMetaAt = 0;
     memo.decisions = undefined;
@@ -54,7 +53,6 @@ export const memo = {
   settings: new Map<string, TimedEntry<unknown>>(),
   history: new Map<string, HistoryCache>(),
   usage: new Map<string, TimedEntry<unknown>>(),
-  memory: new Map<string, TimedEntry<MemoryListResult>>(),
   createMeta: undefined as unknown,
   createMetaAt: 0,
   decisions: undefined as Decision[] | undefined,
@@ -105,17 +103,6 @@ export function fetchUsage<T>(api: Api, id: string, seq: number, force = false):
   return dedup(`usage:${id}`, async () => {
     const data = await api.optional<T>('ui.iteration.usage', { iteration: id });
     if (data !== undefined) memo.usage.set(id, { seq, data });
-    return data;
-  });
-}
-
-export function fetchMemoryDefault(api: Api, id: string, seq: number, force = false): Promise<MemoryListResult | undefined> {
-  bindApi(api);
-  const hit = memo.memory.get(id);
-  if (!force && hit && hit.seq === seq) return Promise.resolve(hit.data);
-  return dedup(`memory:${id}`, async () => {
-    const data = await api.optional<MemoryListResult>('ui.iteration.memory.list', { iteration: id });
-    if (data !== undefined) memo.memory.set(id, { seq, data });
     return data;
   });
 }
