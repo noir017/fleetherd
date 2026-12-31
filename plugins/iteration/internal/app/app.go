@@ -42,6 +42,7 @@ type App struct {
 
 	previews *previews
 	publish  func(ctx context.Context, params sdk.ServicePublishParams) error
+	listAgents func(ctx context.Context) ([]agentOption, error)
 
 	pushMu  sync.Mutex
 	pending map[string]bool
@@ -110,6 +111,9 @@ func (a *App) start(ctx context.Context, p *sdk.Plugin) error {
 	if _, err := p.Call(ctx, sdk.MethodEventsSubscribe, map[string]any{"source": sdk.TriggersEventSource}); err != nil {
 		a.logf("subscribe to trigger events: %v; schedules add nothing", err)
 	}
+	if _, err := p.Call(ctx, sdk.MethodEventsSubscribe, map[string]any{"source": sdk.EventSourceGatewayAgents}); err != nil {
+		a.logf("subscribe to agent health events: %v; recovery relies on alarms", err)
+	}
 	return a.eng.Start()
 }
 
@@ -154,6 +158,7 @@ func (a *App) eventsDeliver(ctx context.Context, raw json.RawMessage) (any, erro
 	if req.Gap != nil {
 		a.logf("topic events skipped some (%s); looking at every session", req.Gap.Reason)
 		eng.Recheck()
+		eng.AgentHealthChanged(ctx, "")
 	}
 	for _, ev := range req.Events {
 		if ev.Source == sdk.TriggersEventSource && ev.Type == sdk.TriggerEventFired {
@@ -162,16 +167,56 @@ func (a *App) eventsDeliver(ctx context.Context, raw json.RawMessage) (any, erro
 			}
 			continue
 		}
-		if ev.Source != sdk.EventSourceGatewayTopics || ev.Type != sdk.EventTopicTurnEnded {
+		if ev.Source == sdk.EventSourceGatewayAgents {
+			switch ev.Type {
+			case sdk.EventAgentAvailabilityChanged:
+				var data sdk.AgentAvailabilityChangedEventData
+				if err := json.Unmarshal(ev.Data, &data); err == nil && data.AgentID != "" {
+					eng.AgentHealthChanged(ctx, data.AgentID)
+				} else {
+					eng.AgentHealthChanged(ctx, ev.Object)
+				}
+			case sdk.EventAgentQuotaChanged:
+				var data sdk.AgentQuotaChangedEventData
+				if err := json.Unmarshal(ev.Data, &data); err == nil && data.AgentID != "" {
+					eng.AgentHealthChanged(ctx, data.AgentID)
+				} else {
+					eng.AgentHealthChanged(ctx, ev.Object)
+				}
+			}
 			continue
 		}
-		var turn sdk.TopicTurnRecord
-		if err := json.Unmarshal(ev.Data, &turn); err != nil || turn.TopicID == "" {
-			a.logf("event %s: unreadable turn: %v", ev.ID, err)
+		if ev.Source != sdk.EventSourceGatewayTopics {
 			continue
 		}
-		if err := eng.TurnEnded(ctx, ev.ID, turn); err != nil {
-			return nil, err
+		switch ev.Type {
+		case sdk.EventTopicInbound:
+			var inb sdk.TopicInboundMessage
+			if err := json.Unmarshal(ev.Data, &inb); err != nil || inb.TopicID == "" || inb.InboundID == "" {
+				a.logf("event %s: unreadable inbound: %v", ev.ID, err)
+				continue
+			}
+			if err := eng.TopicInbound(ctx, ev.ID, inb); err != nil {
+				return nil, err
+			}
+		case sdk.EventTopicTurnEnded:
+			var turn sdk.TopicTurnRecord
+			if err := json.Unmarshal(ev.Data, &turn); err != nil || turn.TopicID == "" {
+				a.logf("event %s: unreadable turn: %v", ev.ID, err)
+				continue
+			}
+			if err := eng.TurnEnded(ctx, ev.ID, turn); err != nil {
+				return nil, err
+			}
+		case sdk.EventTopicControlChanged:
+			var cev engine.ControlEvent
+			if err := json.Unmarshal(ev.Data, &cev); err != nil || cev.TopicID == "" {
+				a.logf("event %s: unreadable control event: %v", ev.ID, err)
+				continue
+			}
+			if err := eng.ControlChanged(ctx, cev); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return map[string]any{}, nil
@@ -215,8 +260,14 @@ func (a *App) push(iid string) {
 		a.pushMu.Unlock()
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
+		payload := map[string]any{"iterations": ids}
+		if a.st != nil {
+			if seq, err := a.st.LatestSeq(ctx); err == nil {
+				payload["seq"] = seq
+			}
+		}
 		for _, view := range []string{ViewPage, ViewSide} {
-			if _, err := a.p.EmitUI(ctx, sdk.UIEmitParams{View: view, Event: "changed", Data: map[string]any{"iterations": ids}}); err != nil {
+			if _, err := a.p.EmitUI(ctx, sdk.UIEmitParams{View: view, Event: "changed", Data: payload}); err != nil {
 				a.logf("tell the page: %v", err)
 			}
 		}

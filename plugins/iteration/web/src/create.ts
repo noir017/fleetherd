@@ -1,6 +1,8 @@
 import { failure, requestId } from './api.js';
 import { div, ic, type Ctx } from './dom.js';
+import { renderScheduleRows, type AgentOption, type Schedule } from './form-parts.js';
 import { extend, say, word, type Said } from './i18n.js';
+import { fetchCreateMeta, memo } from './memo.js';
 import { short } from './model.js';
 import { OPTIONS } from './options.js';
 
@@ -12,10 +14,17 @@ extend({
     'c.namePh': '比如：清理配置加载',
     'c.mode.list': '导入清单',
     'c.mode.goal': '只写目标',
+    'c.mode.explore': '持续探索',
     'c.tasks': '任务清单',
     'c.tasksPh': '每行一件，缩进的行是上一件的说明',
-    'c.goal': '目标和完成条件',
-    'c.goalPh': '想要什么结果、做到什么程度算完成',
+    'c.goal': '目标',
+    'c.goalPh': '想要达成什么结果',
+    'c.goalCriteria': '完成条件',
+    'c.goalCriteriaPh': '做到什么程度算达成（主 Agent 会据此核对实际成果）',
+    'c.exploreDir': '探索方向',
+    'c.exploreDirPh': '围绕什么方向持续发现、验证与改进',
+    'c.constraints': '约束与边界',
+    'c.constraintsPh': '范围限制、禁止事项或资源约束（可选）',
     'c.place': '位置',
     'c.host': '主机',
     'c.root': '原仓库目录',
@@ -26,10 +35,12 @@ extend({
     'c.dirPh': '/path/to/folder',
     'c.dirHint': '会话直接在这个目录里工作，任务一件接一件地跑，成果就是回复；不打 tag、不建 worktree、不合并',
     'c.manager': '主 Agent',
-    'c.managerHint': '启动时、清单做完时叫醒它，设了间隔还按间隔叫醒；它用管理工具看清单、加任务、验收',
+    'c.managerHint': '启动时、清单做完、返工达上限或达到复盘条件时用临时会话叫醒它；常驻主会话留给用户对话',
     'c.instructions': '给它的话',
     'c.instructionsPh': '比如：清单做完后看一遍测试覆盖，缺的补成任务',
-    'c.wake': '每隔几分钟叫醒（可不填）',
+    'c.wake': '按时间复盘：每隔几分钟（留空或 0 关闭，建议 360）',
+    'c.reviewTasks': '按进度复盘：每完成几件任务（留空或 0 关闭，建议 10）',
+    'c.wakeStuck': '多次返工达上限时唤醒主 Agent 介入判断',
     'c.schedules': '定时',
     'c.schedulesHint': '每次到点加一件任务',
     'c.addSchedule': '添加定时',
@@ -71,10 +82,17 @@ extend({
     'c.namePh': 'e.g. Clean up config loading',
     'c.mode.list': 'Import a list',
     'c.mode.goal': 'Just a goal',
+    'c.mode.explore': 'Continuous exploration',
     'c.tasks': 'Tasks',
     'c.tasksPh': 'One per line; indented lines describe the one above',
-    'c.goal': 'Goal and when it is done',
-    'c.goalPh': 'What you want, and how far is far enough',
+    'c.goal': 'Goal',
+    'c.goalPh': 'What outcome you want to reach',
+    'c.goalCriteria': 'Completion criteria',
+    'c.goalCriteriaPh': 'How the main agent verifies the goal is met against actual outcomes',
+    'c.exploreDir': 'Exploration direction',
+    'c.exploreDirPh': 'What direction to keep exploring and improving',
+    'c.constraints': 'Constraints',
+    'c.constraintsPh': 'Scope limits, boundaries, or guardrails (optional)',
     'c.place': 'Where',
     'c.host': 'Host',
     'c.root': 'Repository',
@@ -85,10 +103,12 @@ extend({
     'c.dirPh': '/path/to/folder',
     'c.dirHint': 'Sessions work right in this folder, one task after another, and the reply is the output: no tag, no worktree, no merge',
     'c.manager': 'Main agent',
-    'c.managerHint': 'Woken at the start, when the list is done, and on the interval if one is set; it reads the list, adds tasks and reviews with the management tools',
+    'c.managerHint': 'Woken in a fresh temporary session at start, when the list is done, when a task hits the rework limit, or when retrospective conditions are met; the persistent main chat stays open for user conversation',
     'c.instructions': 'Instructions',
     'c.instructionsPh': 'e.g. When the list is done, look over test coverage and add tasks for the gaps',
-    'c.wake': 'Wake every N minutes (optional)',
+    'c.wake': 'Time retrospective: every N minutes (empty or 0 to disable, e.g. 360)',
+    'c.reviewTasks': 'Task retrospective: every N completed tasks (empty or 0 to disable, e.g. 10)',
+    'c.wakeStuck': 'Wake main agent when a task hits the rework limit',
     'c.schedules': 'Schedules',
     'c.schedulesHint': 'Each time it comes round, one task is added',
     'c.addSchedule': 'Add a schedule',
@@ -124,12 +144,6 @@ extend({
     'c.open': 'Open',
   },
 });
-
-interface AgentOption {
-  readonly agentId: string;
-  readonly host: string;
-  readonly availability?: string;
-}
 
 interface Meta {
   readonly agents: readonly AgentOption[];
@@ -167,22 +181,21 @@ interface Started {
   readonly preview?: Preview;
 }
 
-interface Schedule {
-  cron: string;
-  text: string;
-}
-
 interface Form {
   createKey: string;
   title: string;
-  mode: 'list' | 'goal';
+  mode: 'list' | 'goal' | 'explore';
   workspace: string;
   manager: string;
   instructions: string;
   wakeEveryMinutes: number | undefined;
+  reviewEveryTasks: number | undefined;
+  wakeOnStuck: boolean;
   schedules: Schedule[];
   tasksText: string;
   direction: string;
+  goalCriteria: string;
+  constraints: string;
   method: string;
   checkCommands: string;
   host: string;
@@ -190,12 +203,13 @@ interface Form {
   targetBranch: string;
   workers: string[];
   reviewers: string[];
+  workerPrefixes: Record<string, string>;
+  reviewerPrefixes: Record<string, string>;
   concurrency: number;
   verification: string;
   acceptance: string;
   reworkLimit: number;
   planReview: string;
-  collab: string;
   more: boolean;
 }
 
@@ -207,9 +221,13 @@ const blank = (d: Readonly<Record<string, unknown>> = {}, keep?: Form): Form => 
   manager: '',
   instructions: '',
   wakeEveryMinutes: undefined,
+  reviewEveryTasks: undefined,
+  wakeOnStuck: true,
   schedules: [],
   tasksText: '',
   direction: '',
+  goalCriteria: '',
+  constraints: '',
   method: '',
   checkCommands: '',
   host: keep?.host ?? String(d.host ?? 'local'),
@@ -217,12 +235,13 @@ const blank = (d: Readonly<Record<string, unknown>> = {}, keep?: Form): Form => 
   targetBranch: keep?.targetBranch ?? String(d.targetBranch ?? 'main'),
   workers: keep?.workers ?? [],
   reviewers: keep?.reviewers ?? [],
+  workerPrefixes: keep?.workerPrefixes ? { ...keep.workerPrefixes } : {},
+  reviewerPrefixes: keep?.reviewerPrefixes ? { ...keep.reviewerPrefixes } : {},
   concurrency: Number(d.concurrency ?? 2),
   verification: String(d.verification ?? 'none'),
   acceptance: String(d.acceptance ?? 'auto'),
   reworkLimit: Number(d.reworkLimit ?? 3),
   planReview: String(d.planReview ?? 'first'),
-  collab: String(d.collab ?? 'assist'),
   more: false,
 });
 
@@ -232,7 +251,11 @@ let preview: Preview | undefined;
 let previewed = '';
 
 function body(f: Form): Record<string, unknown> {
-  const cand = (ids: readonly string[]) => ids.map((agent) => ({ agent }));
+  const cand = (ids: readonly string[], prefixes: Readonly<Record<string, string>>) =>
+    ids.map((agent) => {
+      const followUpPrefix = prefixes[agent]?.trim();
+      return { agent, ...(followUpPrefix ? { followUpPrefix } : {}) };
+    });
   const git = f.workspace !== 'dir';
   const schedules = f.schedules.map((x) => ({ cron: x.cron.trim(), text: x.text.trim() })).filter((x) => x.cron || x.text);
   const check = git
@@ -248,30 +271,51 @@ function body(f: Form): Record<string, unknown> {
     host: f.host,
     root: f.root.trim(),
     ...(git ? { targetBranch: f.targetBranch.trim(), concurrency: f.concurrency } : {}),
-    workers: cand(f.workers),
-    ...(f.manager ? { manager: { agent: f.manager, instructions: f.instructions.trim(), ...(f.wakeEveryMinutes ? { wakeEveryMinutes: f.wakeEveryMinutes } : {}) } } : {}),
+    workers: cand(f.workers, f.workerPrefixes),
+    ...(f.manager
+      ? {
+          manager: {
+            agent: f.manager,
+            instructions: f.instructions.trim(),
+            ...(f.wakeEveryMinutes ? { wakeEveryMinutes: f.wakeEveryMinutes } : {}),
+            ...(f.reviewEveryTasks ? { reviewEveryTasks: f.reviewEveryTasks } : {}),
+            ...(!f.wakeOnStuck ? { wakeOnStuck: false } : {}),
+          },
+        }
+      : {}),
     ...(schedules.length ? { schedules } : {}),
     tasksText: f.mode === 'list' ? f.tasksText : '',
+    stop: f.mode,
     ...(f.direction.trim() ? { direction: f.direction.trim() } : {}),
+    ...(f.mode === 'goal' && f.goalCriteria.trim() ? { goalCriteria: f.goalCriteria.trim() } : {}),
+    ...(f.mode !== 'list' && f.constraints.trim() ? { constraints: f.constraints.trim() } : {}),
     ...(f.method.trim() ? { method: f.method.trim() } : {}),
     ...(check.length ? { commands: { check } } : {}),
     verification: f.verification,
     acceptance: f.acceptance,
     planReview: f.planReview,
-    collab: f.collab,
     reworkLimit: f.reworkLimit,
-    ...(f.verification !== 'none' && f.reviewers.length ? { reviewers: cand(f.reviewers) } : {}),
+    ...(f.verification !== 'none' && f.reviewers.length ? { reviewers: cand(f.reviewers, f.reviewerPrefixes) } : {}),
   };
 }
 
 export function mount(ctx: Ctx, host: HTMLElement): { refresh(): Promise<void> } {
   const { ui, t, api } = ctx;
-  let meta: Meta | undefined;
+  let meta: Meta | undefined = memo.createMeta as Meta | undefined;
   let note = '';
   let busy = false;
   const root = div('itp-create');
   host.replaceChildren(root);
   ctx.client.setTitle(t('c.title'));
+  const initForm = (m: Meta): void => {
+    if (form) return;
+    form = blank(m.defaults);
+    const here = m.agents.filter((a) => a.host === form!.host);
+    if (here[0]) form.workers = [here[0].agentId];
+    const other = here.find((a) => a.agentId !== here[0]?.agentId) ?? here[0];
+    if (other) form.reviewers = [other.agentId];
+  };
+  if (meta) initForm(meta);
 
   const touch = (): void => {
     draw();
@@ -335,7 +379,7 @@ export function mount(ctx: Ctx, host: HTMLElement): { refresh(): Promise<void> }
     }}>`;
   }
 
-  function area(k: 'tasksText' | 'direction' | 'method' | 'instructions' | 'checkCommands', ph: string, rows: number): unknown {
+  function area(k: 'tasksText' | 'direction' | 'goalCriteria' | 'constraints' | 'method' | 'instructions' | 'checkCommands', ph: string, rows: number): unknown {
     return ui.html`<textarea class="fh-input itp-text" rows=${rows} placeholder=${ph} .value=${form![k]} @input=${(ev: Event) => {
       form![k] = (ev.target as HTMLTextAreaElement).value;
       touch();
@@ -366,7 +410,16 @@ export function mount(ctx: Ctx, host: HTMLElement): { refresh(): Promise<void> }
               const n = Math.round(Number((ev.target as HTMLInputElement).value));
               f.wakeEveryMinutes = Number.isFinite(n) && n > 0 ? n : undefined;
               touch();
-            }}>`)}`
+            }}>`)}
+            ${field(t('c.reviewTasks'), ui.html`<input type="number" class="fh-input itp-num" min="1" .value=${f.reviewEveryTasks ? String(f.reviewEveryTasks) : ''} @input=${(ev: Event) => {
+              const n = Math.round(Number((ev.target as HTMLInputElement).value));
+              f.reviewEveryTasks = Number.isFinite(n) && n > 0 ? n : undefined;
+              touch();
+            }}>`)}
+            ${field('', ui.html`<label class="itp-check"><input type="checkbox" .checked=${f.wakeOnStuck} @change=${(ev: Event) => {
+              f.wakeOnStuck = (ev.target as HTMLInputElement).checked;
+              touch();
+            }}><span>${t('c.wakeStuck')}</span></label>`)}`
         : ui.nothing}
       <div class="itp-muted">${t('c.managerHint')}</div>
     </section>`;
@@ -374,20 +427,9 @@ export function mount(ctx: Ctx, host: HTMLElement): { refresh(): Promise<void> }
 
   function schedulesBlock(): unknown {
     const f = form!;
-    const edit = (i: number, k: keyof Schedule) => (ev: Event) => {
-      f.schedules[i]![k] = (ev.target as HTMLInputElement).value;
-      touch();
-    };
     return ui.html`<section class="itp-form">
       <h3>${t('c.schedules')}</h3>
-      ${f.schedules.map(
-        (x, i) => ui.html`<div class="itp-sched">
-          <input type="text" class="fh-input itp-cron" .value=${x.cron} placeholder=${t('c.cronPh')} aria-label="cron" @input=${edit(i, 'cron')}>
-          <input type="text" class="fh-input" .value=${x.text} placeholder=${t('c.textPh')} aria-label=${t('c.textPh')} @input=${edit(i, 'text')}>
-          <button type="button" class="itp-icbtn" title=${t('c.remove')} aria-label=${t('c.remove')} @click=${() => set('schedules', f.schedules.filter((_, j) => j !== i))}>${ic(ui, 'cross')}</button>
-        </div>`,
-      )}
-      <div><button type="button" class="fh-btn fh-btn--secondary" @click=${() => set('schedules', [...f.schedules, { cron: '', text: '' }])}>${ic(ui, 'plus')}<span>${t('c.addSchedule')}</span></button></div>
+      ${renderScheduleRows(ui, t, f.schedules, (next) => set('schedules', next))}
       <div class="itp-muted">${t('c.schedulesHint')}</div>
     </section>`;
   }
@@ -395,6 +437,7 @@ export function mount(ctx: Ctx, host: HTMLElement): { refresh(): Promise<void> }
   function picks(k: 'workers' | 'reviewers', agents: readonly AgentOption[]): unknown {
     if (!agents.length) return ui.html`<div class="itp-muted">${t('c.noAgents')}</div>`;
     const chosen = form![k];
+    const prefixes = k === 'workers' ? form!.workerPrefixes : form!.reviewerPrefixes;
     return ui.html`<div class="itp-picks">${agents.map((a) => {
       const at = chosen.indexOf(a.agentId);
       return ui.html`<label class=${`itp-pick${at >= 0 ? ' is-on' : ''}`}>
@@ -407,7 +450,20 @@ export function mount(ctx: Ctx, host: HTMLElement): { refresh(): Promise<void> }
         <span>${a.agentId}</span>
         ${a.availability && a.availability !== 'available' ? ui.html`<span class="itp-muted">${a.availability}</span>` : ui.nothing}
       </label>`;
-    })}</div>`;
+    })}</div>${chosen.length
+      ? ui.html`<div class="itp-pick-prefixes" data-role=${k}>
+          ${chosen.map(
+            (agentId) => ui.html`<div class="itp-pick-prefix-row">
+              <span class="itp-pick-prefix-agent">${agentId}</span>
+              <input type="text" class="fh-input itp-pick-prefix" data-role=${k} data-agent=${agentId} .value=${prefixes[agentId] ?? ''} placeholder=${t('fp.followUpPrefixPh')} aria-label=${`${agentId} ${t('fp.followUpPrefixPh')}`} @input=${(ev: Event) => {
+                prefixes[agentId] = (ev.target as HTMLInputElement).value;
+                touch();
+              }}>
+            </div>`,
+          )}
+          <div class="itp-muted">${t('fp.followUpPrefixHint')}</div>
+        </div>`
+      : ui.nothing}`;
   }
 
   function previewBlock(): unknown {
@@ -465,8 +521,15 @@ export function mount(ctx: Ctx, host: HTMLElement): { refresh(): Promise<void> }
         <section class="itp-form">
           <h3>${t('c.work')}</h3>
           ${field(t('c.name'), text('title', t('c.namePh')))}
-          ${seg('mode', ['list', 'goal'], 'c.mode')}
-          ${f.mode === 'list' ? field(t('c.tasks'), area('tasksText', t('c.tasksPh'), 8)) : field(t('c.goal'), area('direction', t('c.goalPh'), 5))}
+          ${seg('mode', ['list', 'goal', 'explore'], 'c.mode')}
+          ${f.mode === 'list'
+            ? field(t('c.tasks'), area('tasksText', t('c.tasksPh'), 8))
+            : f.mode === 'goal'
+              ? ui.html`${field(t('c.goal'), area('direction', t('c.goalPh'), 4))}
+                  ${field(t('c.goalCriteria'), area('goalCriteria', t('c.goalCriteriaPh'), 3))}
+                  ${field(t('c.constraints'), area('constraints', t('c.constraintsPh'), 2))}`
+              : ui.html`${field(t('c.exploreDir'), area('direction', t('c.exploreDirPh'), 4))}
+                  ${field(t('c.constraints'), area('constraints', t('c.constraintsPh'), 3))}`}
         </section>
         <section class="itp-form">
           <h3>${t('c.place')}</h3>
@@ -495,7 +558,6 @@ export function mount(ctx: Ctx, host: HTMLElement): { refresh(): Promise<void> }
               ${field(t('o.acceptance'), seg('acceptance', OPTIONS.acceptance, 'o.acceptance'))}
               ${field(t('o.reworkLimit'), num('reworkLimit', 0, 20))}
               ${field(t('o.planReview'), seg('planReview', OPTIONS.planReview, 'o.planReview'))}
-              ${field(t('o.collab'), ui.renderSelect({ value: f.collab, options: OPTIONS.collab.map((v) => ({ value: v, label: t(`o.collab.${v}`) })), onChange: (v) => set('collab', v) }))}
               ${f.mode === 'list' ? field(t('c.direction'), area('direction', '', 3)) : ui.nothing}
               ${field(t('c.method'), area('method', t('c.methodPh'), 3))}
               ${git ? field(t('c.checkCommands'), area('checkCommands', t('c.checkCommandsPh'), 3)) : ui.nothing}`
@@ -515,14 +577,8 @@ export function mount(ctx: Ctx, host: HTMLElement): { refresh(): Promise<void> }
 
   async function refresh(): Promise<void> {
     try {
-      meta = await api.call<Meta>('ui.create.meta');
-      if (!form) {
-        form = blank(meta.defaults);
-        const here = meta.agents.filter((a) => a.host === form!.host);
-        if (here[0]) form.workers = [here[0].agentId];
-        const other = here.find((a) => a.agentId !== here[0]?.agentId) ?? here[0];
-        if (other) form.reviewers = [other.agentId];
-      }
+      meta = await fetchCreateMeta<Meta>(api);
+      initForm(meta);
       note = '';
     } catch (err) {
       note = failure(err, t).message;
@@ -531,6 +587,6 @@ export function mount(ctx: Ctx, host: HTMLElement): { refresh(): Promise<void> }
   }
 
   draw();
-  void refresh();
+  if (!meta || Date.now() - memo.createMetaAt >= 1000) void refresh();
   return { refresh };
 }

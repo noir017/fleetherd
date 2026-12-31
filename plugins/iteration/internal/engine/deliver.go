@@ -443,6 +443,9 @@ func (e *Engine) wait(ctx context.Context, iid, task, reason string, detail *sto
 // finishIfDone ends a list iteration once every task is done, skipped or cancelled, nothing is under way and
 // nothing waits on the fallback branch; until then the reason says what it still waits for.
 func (e *Engine) finishIfDone(ctx context.Context, it store.Iteration) error {
+	if it.State == store.StateDraining && it.StateReason.Set() && isHardLimitReasonCode(it.StateReason.Code) {
+		return e.finishDrainingLimit(ctx, it)
+	}
 	if it.Config.Stop != "list" {
 		return nil
 	}
@@ -462,7 +465,13 @@ func (e *Engine) finishIfDone(ctx context.Context, it store.Iteration) error {
 		return err
 	}
 	e.tidyAll(ctx, it, tasks)
+	var hm healthMap
+	if it.Config.Manager != nil && it.State == store.StateRunning {
+		hm = e.health(ctx, it)
+	}
 	ended := false
+	stateUpdated := false
+	var waitWakeAt int64
 	var woke *store.Run
 	err = e.st.Tx(ctx, func(tx *store.Tx) error {
 		cur, err := tx.Iteration(ctx, it.ID)
@@ -476,12 +485,14 @@ func (e *Engine) finishIfDone(ctx context.Context, it store.Iteration) error {
 		if err != nil || !finished(now) {
 			return err
 		}
-		done, run, err := listDone(ctx, tx, cur, now)
+		done, run, wakeAt, updated, err := listDone(ctx, tx, cur, now, hm)
 		if err != nil || !done {
 			woke = run
+			waitWakeAt = wakeAt
+			stateUpdated = updated
 			return err
 		}
-		u := store.IterationUpdate{State: store.StateCompleted}
+		u := store.IterationUpdate{State: store.StateCompleted, WakeAt: int64p(0)}
 		if cur.StateReason.Set() && cur.StateReason.Code == "landing_pending" {
 			u.Reason = unsaid()
 		}
@@ -493,12 +504,66 @@ func (e *Engine) finishIfDone(ctx context.Context, it store.Iteration) error {
 			Detail: mustJSON(map[string]int{"tasks": len(tasks)})})
 		return err
 	})
-	if ended {
+	if waitWakeAt > 0 {
+		e.armWake(it.ID, waitWakeAt)
+	}
+	if ended || stateUpdated {
 		e.changed(it.ID)
 	}
 	if woke != nil {
 		e.changed(it.ID)
 		e.spawnRun(it, *woke)
+	}
+	return err
+}
+
+// finishDrainingLimit winds down a draining iteration after a hard limit (deadline or max_tasks)
+// once all in-flight runs, pending reviews/deliveries, and fallback landings have settled.
+func (e *Engine) finishDrainingLimit(ctx context.Context, it store.Iteration) error {
+	runs, err := e.st.ActiveRuns(ctx, it.ID)
+	if err != nil || len(runs) > 0 {
+		return err
+	}
+	tasks, err := e.st.Tasks(ctx, it.ID)
+	if err != nil {
+		return err
+	}
+	for _, t := range tasks {
+		if t.Phase == store.PhaseReview || t.Phase == store.PhaseAccept || t.Phase == store.PhaseDeliver {
+			return nil
+		}
+	}
+	if n, _, err := e.pendingLanding(ctx, it); err != nil || n > 0 {
+		return err
+	}
+	e.tidyAll(ctx, it, tasks)
+	ended := false
+	err = e.st.Tx(ctx, func(tx *store.Tx) error {
+		cur, err := tx.Iteration(ctx, it.ID)
+		if err != nil || cur.State != store.StateDraining || !cur.StateReason.Set() || !isHardLimitReasonCode(cur.StateReason.Code) {
+			return err
+		}
+		if active, err := tx.ActiveRuns(ctx, it.ID); err != nil || len(active) > 0 {
+			return err
+		}
+		if err := tx.UpdateIteration(ctx, it.ID, store.IterationUpdate{
+			State:  store.StateCompleted,
+			WakeAt: int64p(0),
+		}); err != nil {
+			return err
+		}
+		ended = true
+		_, err = tx.Record(ctx, store.HistoryEntry{
+			IID:      it.ID,
+			EventKey: fmt.Sprintf("limit-reached:%s:%d", it.ID, tx.Now()),
+			Actor:    "plugin",
+			Kind:     "limit_reached",
+			Detail:   mustJSON(map[string]any{"reason": cur.StateReason.Code, "done": countDone(tasks), "tasks": len(tasks)}),
+		})
+		return err
+	})
+	if ended {
+		e.changed(it.ID)
 	}
 	return err
 }

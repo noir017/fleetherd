@@ -130,7 +130,7 @@ export function registerManagedTopicControls(ctx: PluginContext, deps: ManagedTo
   let lastRevealedId = '';
   ctx.events?.on('topic.active', (ev) => {
     const topic = ev.topic;
-    if (!topic?.managed || topic.managed.role !== 'work') {
+    if (!topic?.managed || topic.managed.role !== 'work' || topic.managed.finished) {
       lastRevealedId = '';
       return;
     }

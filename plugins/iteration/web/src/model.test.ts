@@ -31,7 +31,7 @@ test('a wait that clears by itself is not the person’s, and says what it waits
   const t = translator('zh-CN');
   const r = row({ waitReason: 'quota' });
   assert.equal(needsPerson(r), false);
-  assert.equal(standing(r, t, index([r]), 'zh-CN'), '等额度');
+  assert.equal(standing(r, t, index([r]), 'zh-CN'), '等额度 · 恢复时间未知');
   const later = row({ waitReason: 'window', waitUntil: Date.now() + 3_600_000 });
   assert.match(standing(later, translator('en'), index([later]), 'en'), /^Waiting for working hours · back around /);
 });
@@ -115,4 +115,24 @@ test('a task returned for pre-merge check failure stays out of Needs you, while 
   assert.equal(standing(queued, translator('en'), new Map(), 'en'), 'Queued to fix pre-merge check');
   assert.equal(standing(envErr, translator('en'), new Map(), 'en'), 'Pre-merge check environment error');
   assert.equal(standing(denied, translator('en'), new Map(), 'en'), 'Check command not authorized');
+});
+
+test('quota and agent unavailability waits stay out of Needs you and show recovery time or unknown in zh and en', () => {
+  const ts = Date.UTC(2026, 5, 1, 14, 30);
+  const withTime = row({ id: 'q1', phase: 'work', waitReason: 'quota', waitUntil: ts });
+  const noTime = row({ id: 'q2', phase: 'review', waitReason: 'quota' });
+  const unavail = row({ id: 'q3', phase: 'work', waitReason: 'agents_unavailable' });
+  assert.equal(needsPerson(withTime), false);
+  assert.equal(needsPerson(noTime), false);
+  assert.equal(needsPerson(unavail), false);
+  const g = grouped([withTime, noTime, unavail]);
+  assert.equal(g.needs.length, 0);
+
+  assert.match(standing(withTime, translator('zh-CN'), new Map(), 'zh-CN'), /^等额度 · 约 /);
+  assert.equal(standing(noTime, translator('zh-CN'), new Map(), 'zh-CN'), '等额度 · 恢复时间未知');
+  assert.equal(standing(unavail, translator('zh-CN'), new Map(), 'zh-CN'), '候选都不可用，等恢复 · 恢复时间未知');
+
+  assert.match(standing(withTime, translator('en'), new Map(), 'en'), /^Waiting for quota · back around /);
+  assert.equal(standing(noTime, translator('en'), new Map(), 'en'), 'Waiting for quota · recovery time unknown');
+  assert.equal(standing(unavail, translator('en'), new Map(), 'en'), 'No candidate is available; waiting · recovery time unknown');
 });

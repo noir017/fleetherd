@@ -41,6 +41,8 @@ type fakeGateway struct {
 	execHook   func(p sdk.WorkspaceExecParams) (sdk.WorkspaceExecReceipt, error, bool)
 	receiptHit chan string
 	sink    func(eventID string, turn sdk.TopicTurnRecord)
+	now     func() time.Time
+	usage   func(topic, agent string, seq int) *sdk.TopicTurnUsage
 	writes  []string
 	// gitCrash, when it says so for a command, has that command run and then the connection reported lost.
 	gitCrash func(args []string) bool
@@ -52,13 +54,16 @@ type fakeGateway struct {
 	crashed     chan string
 	holdTurn    chan struct{}
 	// down are the agents the gateway says are unavailable.
-	down     map[string]bool
+	down      map[string]bool
+	healthRec map[string]sdk.AgentHealthRecord
 	gits     int
 	triggers map[string]sdk.UpsertTriggerParams
 	// asks are the grant requests made; strictGrants has a session refused under a grant that does not name its agent.
 	asks         []sdk.RequestScopeGrantParams
 	strictGrants bool
 	controls     []sdk.ControlTopicParams
+	visCalls     []sdk.SetTopicVisibilityParams
+	visErr       func(p sdk.SetTopicVisibilityParams) error
 }
 
 func (g *fakeGateway) UpsertTrigger(_ context.Context, p sdk.UpsertTriggerParams) (sdk.UpsertTriggerResult, error) {
@@ -96,11 +101,17 @@ func (g *fakeGateway) triggerKeys() []string {
 type fakeTopic struct {
 	// cwd is where the session was opened; place is where its last message said to work.
 	id, key, agent, cwd, place string
+	role                       sdk.ManagedTopicRole
+	scopeID                    string
+	visibility                 sdk.TopicVisibility
+	finished                   *sdk.TopicFinishedSummary
 	tools                      []string
 	turns                      []*sdk.TopicTurnRecord
 	replies                    map[int]string
+	pending                    []sdk.TopicInboundMessage
 	busy                       bool
 	paused                     bool
+	takenOver                  bool
 	stopCh                     chan struct{}
 }
 
@@ -384,7 +395,8 @@ func (g *fakeGateway) OpenWorkSession(_ context.Context, p sdk.OpenWorkSessionPa
 		res = sdk.OpenWorkSessionResult{Topic: g.summary(g.topics[id])}
 	} else {
 		g.opens++
-		tp := &fakeTopic{id: fmt.Sprintf("topic-%d", g.opens), key: p.Key, agent: p.AgentID, cwd: p.Cwd, tools: p.Tools, replies: map[int]string{}}
+		tp := &fakeTopic{id: fmt.Sprintf("topic-%d", g.opens), key: p.Key, role: sdk.ManagedTopicRoleWork, scopeID: p.ScopeID,
+			agent: p.AgentID, cwd: p.Cwd, tools: p.Tools, replies: map[int]string{}}
 		g.topics[tp.id], g.byKey[p.Key] = tp, tp.id
 		res = sdk.OpenWorkSessionResult{Topic: g.summary(tp), Created: true}
 	}
@@ -392,9 +404,69 @@ func (g *fakeGateway) OpenWorkSession(_ context.Context, p sdk.OpenWorkSessionPa
 	return res, g.maybeCrash("open", g.opens)
 }
 
+func (g *fakeGateway) EnsureTopic(_ context.Context, p sdk.EnsureTopicParams, _ ...sdk.CallOptions) (sdk.EnsureTopicResult, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if old, ok := g.ledger["ensure:"+p.OperationID]; ok {
+		return old.(sdk.EnsureTopicResult), nil
+	}
+	var res sdk.EnsureTopicResult
+	if id, ok := g.byKey[p.Key]; ok {
+		tp := g.topics[id]
+		if tp.role != sdk.ManagedTopicRolePrimary {
+			return sdk.EnsureTopicResult{}, sdk.NewRPCError(sdk.ErrCodeInvalidParams, fmt.Sprintf("key %q is already bound to a work session", p.Key), nil)
+		}
+		tp.agent = p.AgentID
+		if p.Tools != nil {
+			tp.tools = p.Tools
+		}
+		if p.ScopeID != "" {
+			tp.scopeID = p.ScopeID
+		}
+		res = sdk.EnsureTopicResult{Topic: g.summary(tp), Created: false}
+	} else {
+		g.opens++
+		tp := &fakeTopic{id: fmt.Sprintf("topic-%d", g.opens), key: p.Key, role: sdk.ManagedTopicRolePrimary, scopeID: p.ScopeID,
+			agent: p.AgentID, cwd: p.Cwd, tools: p.Tools, replies: map[int]string{}}
+		g.topics[tp.id], g.byKey[p.Key] = tp, tp.id
+		res = sdk.EnsureTopicResult{Topic: g.summary(tp), Created: true}
+	}
+	g.remember("ensure:"+p.OperationID, res)
+	return res, g.maybeCrash("ensure", g.opens)
+}
+
+func (g *fakeGateway) pushInbound(topicID, sender, text string) sdk.TopicInboundMessage {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	tp := g.topics[topicID]
+	inb := sdk.TopicInboundMessage{
+		InboundID: fmt.Sprintf("inb-%d", len(tp.pending)+1),
+		TopicID:   topicID,
+		Text:      text,
+		Sender:    sender,
+		Platform:  "web",
+		Channel:   "main",
+		MessageID: fmt.Sprintf("msg-%d", len(tp.pending)+1),
+		At:        time.Now().UnixMilli(),
+		Source:    "user",
+	}
+	tp.pending = append(tp.pending, inb)
+	return inb
+}
+
 func (g *fakeGateway) summary(tp *fakeTopic) sdk.TopicSummary {
 	zero := 0
-	return sdk.TopicSummary{TopicID: tp.id, Key: tp.key, Role: sdk.ManagedTopicRoleWork, AgentID: tp.agent, Cwd: tp.cwd, Busy: tp.busy, BackgroundTasks: &zero}
+	role := tp.role
+	if role == "" {
+		role = sdk.ManagedTopicRoleWork
+	}
+	status := sdk.TopicControlStatusActive
+	if tp.takenOver {
+		status = sdk.TopicControlStatusTakenOver
+	} else if tp.paused {
+		status = sdk.TopicControlStatusPaused
+	}
+	return sdk.TopicSummary{TopicID: tp.id, Key: tp.key, Role: role, AgentID: tp.agent, Cwd: tp.cwd, Busy: tp.busy, BackgroundTasks: &zero, ControlStatus: status}
 }
 
 func (g *fakeGateway) SendTopicMessage(_ context.Context, p sdk.SendTopicMessageParams, _ ...sdk.CallOptions) (sdk.SendTopicMessageResult, error) {
@@ -412,22 +484,49 @@ func (g *fakeGateway) SendTopicMessage(_ context.Context, p sdk.SendTopicMessage
 		g.mu.Unlock()
 		return sdk.SendTopicMessageResult{}, sdk.NewRPCError(sdk.ErrCodePermissionDenied, "topic is paused", json.RawMessage(`{"reason":"control_blocked"}`))
 	}
-	if gr, ok := g.grants[p.GrantID]; g.strictGrants && (!ok || !slicesContains(gr.Agents, tp.agent)) {
+	if gr, ok := g.grants[p.GrantID]; g.strictGrants && p.InboundID == "" && (!ok || !slicesContains(gr.Agents, tp.agent)) {
 		g.mu.Unlock()
 		return sdk.SendTopicMessageResult{}, sdk.NewRPCError(sdk.ErrCodePermissionDenied, "grant "+p.GrantID+" does not name "+tp.agent, nil)
+	}
+	text := p.Text
+	source := "plugin"
+	if p.InboundID != "" {
+		found := false
+		for i := range tp.pending {
+			if tp.pending[i].InboundID == p.InboundID {
+				found = true
+				if tp.pending[i].Consumed {
+					res := sdk.SendTopicMessageResult{TopicID: tp.id, TurnID: "dedup-" + p.InboundID, Status: "deduplicated", Deduplicated: true}
+					g.mu.Unlock()
+					return res, nil
+				}
+				tp.pending[i].Consumed = true
+				text = tp.pending[i].Text
+				source = "user"
+				break
+			}
+		}
+		if !found {
+			g.mu.Unlock()
+			return sdk.SendTopicMessageResult{}, sdk.NewRPCError(sdk.ErrCodeInvalidParams, "unknown inboundId "+p.InboundID, nil)
+		}
 	}
 	g.sends++
 	g.live++
 	g.maxLive = max(g.maxLive, g.live)
 	seq := len(tp.turns) + 1
-	turn := &sdk.TopicTurnRecord{TurnID: fmt.Sprintf("turn-%s-%d", tp.id, seq), TopicID: tp.id, AgentID: tp.agent, Source: "plugin",
-		Status: sdk.TopicTurnStatusRunning, StartedAt: time.Now().UnixMilli(), TurnSeq: seq}
+	nowFn := g.now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	turn := &sdk.TopicTurnRecord{TurnID: fmt.Sprintf("turn-%s-%d", tp.id, seq), TopicID: tp.id, AgentID: tp.agent, Source: source,
+		Status: sdk.TopicTurnStatusRunning, StartedAt: nowFn().UnixMilli(), TurnSeq: seq}
 	tp.turns = append(tp.turns, turn)
 	tp.busy = true
 	stopCh := make(chan struct{})
 	tp.stopCh = stopCh
-	g.prompts = append(g.prompts, prompt{topic: tp.id, key: tp.key, agent: p.AgentID, model: p.Model, text: p.Text, grant: p.GrantID})
-	if m := placeRe.FindStringSubmatch(p.Text); m != nil {
+	g.prompts = append(g.prompts, prompt{topic: tp.id, key: tp.key, agent: p.AgentID, model: p.Model, text: text, grant: p.GrantID})
+	if m := placeRe.FindStringSubmatch(text); m != nil {
 		tp.place = m[1]
 	} else if tp.place == "" {
 		tp.place = tp.cwd
@@ -450,19 +549,26 @@ func (g *fakeGateway) SendTopicMessage(_ context.Context, p sdk.SendTopicMessage
 		var reply string
 		var err error
 		if !stopped {
-			reply, err = agent(tp.id, place, p.Text)
+			reply, err = agent(tp.id, place, text)
 		}
 		g.mu.Lock()
 		if tp.stopCh == stopCh {
 			tp.stopCh = nil
 		}
 		if stopped {
-			turn.Status, turn.EndedAt, turn.Error = sdk.TopicTurnStatusStopped, time.Now().UnixMilli(), "paused by plugin"
+			turn.Status, turn.EndedAt, turn.Error = sdk.TopicTurnStatusStopped, nowFn().UnixMilli(), "paused by plugin"
 		} else {
-			turn.Status, turn.EndedAt = sdk.TopicTurnStatusDone, time.Now().UnixMilli()
+			turn.Status, turn.EndedAt = sdk.TopicTurnStatusDone, nowFn().UnixMilli()
 			if err != nil {
 				turn.Status, turn.Error = sdk.TopicTurnStatusFailed, err.Error()
+				var te *turnErr
+				if errors.As(err, &te) && te.reason != "" {
+					turn.FailureReason = te.reason
+				}
 			}
+		}
+		if g.usage != nil {
+			turn.Usage = g.usage(tp.id, tp.agent, turn.TurnSeq)
 		}
 		zero := 0
 		turn.BackgroundTasks = &zero
@@ -493,6 +599,9 @@ func (g *fakeGateway) ControlTopic(_ context.Context, p sdk.ControlTopicParams, 
 	changed := false
 	switch p.Action {
 	case sdk.TopicControlActionPause:
+		if tp.takenOver {
+			return sdk.ControlTopicResult{}, sdk.NewRPCError(sdk.ErrCodePermissionDenied, "topic is taken over", nil)
+		}
 		if !tp.paused {
 			tp.paused = true
 			changed = true
@@ -502,15 +611,63 @@ func (g *fakeGateway) ControlTopic(_ context.Context, p sdk.ControlTopicParams, 
 			tp.stopCh = nil
 		}
 	case sdk.TopicControlActionResume:
+		if tp.takenOver {
+			return sdk.ControlTopicResult{}, sdk.NewRPCError(sdk.ErrCodePermissionDenied, "topic is taken over", nil)
+		}
 		if tp.paused {
 			tp.paused = false
 			changed = true
 		}
+	case sdk.TopicControlActionTakeover:
+		if !tp.takenOver {
+			tp.takenOver = true
+			tp.paused = false
+			changed = true
+		}
+		if tp.stopCh != nil {
+			close(tp.stopCh)
+			tp.stopCh = nil
+		}
+	case sdk.TopicControlActionHandback:
+		if !tp.takenOver {
+			return sdk.ControlTopicResult{}, sdk.NewRPCError(sdk.ErrCodeInvalidParams, "not taken over", mustJSON(map[string]any{"reason": "invalid_transition"}))
+		}
+		tp.takenOver = false
+		changed = true
 	default:
 		return sdk.ControlTopicResult{}, sdk.NewRPCError(sdk.ErrCodeInvalidParams, "unknown action", nil)
 	}
 	res := sdk.ControlTopicResult{Changed: changed, Topic: g.summary(tp)}
 	g.remember("control:"+p.OperationID, res)
+	return res, nil
+}
+
+func (g *fakeGateway) SetTopicVisibility(_ context.Context, p sdk.SetTopicVisibilityParams, _ ...sdk.CallOptions) (sdk.SetTopicVisibilityResult, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if old, ok := g.ledger["vis:"+p.OperationID]; ok {
+		return old.(sdk.SetTopicVisibilityResult), nil
+	}
+	tp := g.topics[p.TopicID]
+	if tp == nil {
+		return sdk.SetTopicVisibilityResult{}, sdk.NewRPCError(sdk.ErrCodeInvalidParams, "no such topic", json.RawMessage(`{"reason":"topic_not_found"}`))
+	}
+	if g.visErr != nil {
+		if err := g.visErr(p); err != nil {
+			return sdk.SetTopicVisibilityResult{}, err
+		}
+	}
+	g.visCalls = append(g.visCalls, p)
+	changed := tp.visibility != p.Visibility
+	tp.visibility = p.Visibility
+	if p.Visibility == sdk.TopicVisibilityCollapsed && p.Finished != nil {
+		fin := *p.Finished
+		tp.finished = &fin
+	} else if p.Visibility == sdk.TopicVisibilityVisible {
+		tp.finished = nil
+	}
+	res := sdk.SetTopicVisibilityResult{TopicID: p.TopicID, Visibility: p.Visibility, Changed: changed}
+	g.ledger["vis:"+p.OperationID] = res
 	return res, nil
 }
 
@@ -535,6 +692,11 @@ func (g *fakeGateway) GetTopic(_ context.Context, p sdk.GetTopicParams, _ ...sdk
 	if n := len(tp.turns); n > 0 {
 		last := *tp.turns[n-1]
 		res.LatestTurn = &last
+	}
+	for _, inb := range tp.pending {
+		if !inb.Consumed {
+			res.PendingInbound = append(res.PendingInbound, inb)
+		}
 	}
 	return res, nil
 }
@@ -563,6 +725,11 @@ func (g *fakeGateway) GetAgentsHealth(_ context.Context, p sdk.GetAgentsHealthPa
 	defer g.mu.Unlock()
 	var out sdk.GetAgentsHealthResult
 	for _, id := range p.AgentIDs {
+		if rec, ok := g.healthRec[id]; ok {
+			rec.AgentID = id
+			out.Agents = append(out.Agents, rec)
+			continue
+		}
 		a := sdk.AgentAvailabilityAvailable
 		if g.down[id] {
 			a = sdk.AgentAvailabilityUnavailable
@@ -570,6 +737,36 @@ func (g *fakeGateway) GetAgentsHealth(_ context.Context, p sdk.GetAgentsHealthPa
 		out.Agents = append(out.Agents, sdk.AgentHealthRecord{AgentID: id, Availability: a})
 	}
 	return out, nil
+}
+
+type turnErr struct {
+	reason string
+	msg    string
+}
+
+func (e *turnErr) Error() string { return e.msg }
+
+func (g *fakeGateway) setHealth(recs ...sdk.AgentHealthRecord) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.healthRec == nil {
+		g.healthRec = map[string]sdk.AgentHealthRecord{}
+	}
+	for _, r := range recs {
+		g.healthRec[r.AgentID] = r
+	}
+}
+
+func (g *fakeGateway) clearHealth(ids ...string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if len(ids) == 0 {
+		g.healthRec = nil
+		return
+	}
+	for _, id := range ids {
+		delete(g.healthRec, id)
+	}
 }
 
 func (g *fakeGateway) setDown(agents ...string) {

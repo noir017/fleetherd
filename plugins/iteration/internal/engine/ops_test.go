@@ -66,17 +66,13 @@ func TestVerifyIsTiedToOneVersionAndSaysWhoGaveIt(t *testing.T) {
 	}
 
 	watcher := Actor{Kind: ActorPlugin, ID: "super"}
-	if err := r.st.Tx(ctx, func(tx *store.Tx) error {
-		c := it.Config
-		c.Collab = CollabObserve
-		return tx.UpdateIteration(ctx, it.ID, store.IterationUpdate{Config: &c})
-	}); err != nil {
-		t.Fatal(err)
-	}
 	if _, err := r.eng.View(ctx, watcher, ViewInput{Iteration: it.ID}); err != nil {
-		t.Fatalf("an observing plugin reads: %v", err)
+		t.Fatalf("an authenticated plugin reads: %v", err)
 	}
-	_, err = r.eng.Verify(ctx, watcher, VerifyInput{Iteration: it.ID, Task: "t1", Rev: 1, Decision: "pass", Basis: "ok"})
+	if _, err := r.eng.Verify(ctx, watcher, VerifyInput{Iteration: it.ID, Task: "t1", Rev: 1, Decision: "pass", Basis: "ok"}); err != nil {
+		t.Fatalf("an authenticated plugin verifies: %v", err)
+	}
+	_, err = r.eng.Verify(ctx, Actor{Kind: ActorPlugin, ID: ""}, VerifyInput{Iteration: it.ID, Task: "t1", Rev: 1, Decision: "pass", Basis: "ok"})
 	refusedAs(t, err, RefusedDenied, "access denied")
 	_, err = r.eng.View(ctx, watcher, ViewInput{Iteration: "nothing-here"})
 	refusedAs(t, err, RefusedDenied, "access denied")
@@ -141,7 +137,7 @@ func TestEditTaskPartialUpdateConcurrencyAndPersistence(t *testing.T) {
 	eng := New(Options{Store: st})
 	ctx := context.Background()
 	if err := st.Tx(ctx, func(tx *store.Tx) error {
-		cfg := store.Config{Title: "edit-demo", Workspace: WorkspaceDir, Collab: CollabAssist, PlanReview: "each", Stop: "list"}
+		cfg := store.Config{Title: "edit-demo", Workspace: WorkspaceDir, PlanReview: "each", Stop: "list"}
 		if _, _, err := tx.InsertIteration(ctx, store.Iteration{ID: "i1", CreateKey: "k1", State: store.StatePaused, Config: cfg}); err != nil {
 			return err
 		}

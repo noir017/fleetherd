@@ -31,7 +31,6 @@ func seedPlanIteration(t *testing.T, st *store.Store, state string, tasks []stor
 		cfg := store.Config{
 			Title:        "plan-ops",
 			Workspace:    WorkspaceDir,
-			Collab:       CollabManage,
 			PlanReview:   "auto",
 			Verification: "none",
 			Acceptance:   "auto",

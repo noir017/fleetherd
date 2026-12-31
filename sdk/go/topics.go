@@ -212,6 +212,7 @@ type EnsureTopicParams struct {
 	Model       string           `json:"model,omitempty"`
 	Effort      string           `json:"effort,omitempty"`
 	Tools       []string         `json:"tools,omitempty"`
+	ScopeID     string           `json:"scopeId,omitempty"`
 	Pinned      *bool            `json:"pinned,omitempty"`
 }
 
@@ -492,11 +493,18 @@ const (
 	TopicVisibilityCollapsed TopicVisibility = "collapsed"
 )
 
+type TopicFinishedSummary struct {
+	Badge      string `json:"badge,omitempty"`
+	Title      string `json:"title,omitempty"`
+	FinishedAt int64  `json:"finishedAt,omitempty"`
+}
+
 type SetTopicVisibilityParams struct {
-	OperationID string          `json:"operationId"`
-	TopicID     string          `json:"topicId"`
-	Visibility  TopicVisibility `json:"visibility"`
-	Reason      string          `json:"reason,omitempty"`
+	OperationID string                `json:"operationId"`
+	TopicID     string                `json:"topicId"`
+	Visibility  TopicVisibility       `json:"visibility"`
+	Reason      string                `json:"reason,omitempty"`
+	Finished    *TopicFinishedSummary `json:"finished,omitempty"`
 }
 
 type SetTopicVisibilityResult struct {

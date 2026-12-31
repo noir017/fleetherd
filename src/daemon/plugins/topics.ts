@@ -398,6 +398,7 @@ const EnsureParamsSchema = z
     model: OptionalShortString,
     effort: OptionalShortString,
     tools: z.array(z.string().min(1).max(64)).max(64).optional(),
+    scopeId: z.string().min(1).max(128).optional(),
     pinned: z.boolean().optional(),
   })
   .strict();
@@ -501,11 +502,20 @@ const ResetParamsSchema = z
   })
   .strict();
 
+const ManagedTopicFinishedSchema = z
+  .object({
+    badge: z.string().min(1).max(32).optional(),
+    title: z.string().min(1).max(200).optional(),
+    finishedAt: z.number().int().nonnegative().optional(),
+  })
+  .strict();
+
 const SetVisibilityParamsSchema = z
   .object({
     topicId: z.string().min(1).max(256),
     visibility: z.enum(['visible', 'collapsed']),
     reason: OptionalShortString,
+    finished: ManagedTopicFinishedSchema.optional(),
   })
   .strict();
 
@@ -969,6 +979,26 @@ export class PluginTopicManager {
     return this.createPrimaryTopic(pluginId, params, validatedTools);
   }
 
+  private buildUpdatedPrimaryManaged(
+    cur: ManagedTopicRecord,
+    desiredPinned: boolean | undefined,
+    desiredScopeId: string | undefined
+  ): ManagedTopicRecord {
+    const next: ManagedTopicRecord = {
+      pluginId: cur.pluginId,
+      key: cur.key,
+      role: cur.role,
+      createdAt: cur.createdAt,
+      ...(cur.parentTopicId ? { parentTopicId: cur.parentTopicId } : {}),
+      ...(desiredScopeId ? { scopeId: desiredScopeId } : {}),
+      ...(cur.purpose ? { purpose: cur.purpose } : {}),
+      ...(desiredPinned ? { pinned: true } : {}),
+      ...(cur.tools?.length ? { tools: cur.tools } : {}),
+      ...(cur.control ? { control: cur.control } : {}),
+    };
+    return next;
+  }
+
   private updateExistingPrimaryTopic(
     existing: { conversationId: ConversationId; record: ConversationRecord },
     params: z.infer<typeof EnsureParamsSchema>,
@@ -982,17 +1012,9 @@ export class PluginTopicManager {
       deny('topic is terminated', { reason: 'control_blocked', controlStatus: 'terminated' });
     }
     const desiredPinned = params.pinned ?? cur.pinned;
-    if (Boolean(desiredPinned) !== Boolean(cur.pinned)) {
-      const nextManaged: ManagedTopicRecord = {
-        pluginId: cur.pluginId,
-        key: cur.key,
-        role: cur.role,
-        ...(cur.parentTopicId ? { parentTopicId: cur.parentTopicId } : {}),
-        ...(desiredPinned ? { pinned: true } : {}),
-        createdAt: cur.createdAt,
-        ...(cur.tools?.length ? { tools: cur.tools } : {}),
-        ...(cur.control ? { control: cur.control } : {}),
-      };
+    const desiredScopeId = params.scopeId ?? cur.scopeId;
+    if (Boolean(desiredPinned) !== Boolean(cur.pinned) || desiredScopeId !== cur.scopeId) {
+      const nextManaged = this.buildUpdatedPrimaryManaged(cur, desiredPinned, desiredScopeId);
       this.deps.store.setManaged(existing.conversationId, params.agentId, nextManaged, existing.record.lane);
       const lane = existing.record.lane;
       if (lane) {
@@ -1024,6 +1046,7 @@ export class PluginTopicManager {
       pluginId,
       key: params.key,
       role: 'primary',
+      ...(params.scopeId ? { scopeId: params.scopeId } : {}),
       ...(params.pinned ? { pinned: true } : {}),
       createdAt: this.clock.now(),
       ...(validatedTools && validatedTools.length > 0 ? { tools: validatedTools } : {}),
@@ -1365,6 +1388,7 @@ export class PluginTopicManager {
         },
       });
       this.sending.delete(turnRecord);
+      this.restoreVisibilityOnResume(topicId);
     } catch (err) {
       this.sending.delete(turnRecord);
       if (inboundItem) {
@@ -1386,6 +1410,21 @@ export class PluginTopicManager {
       agentId: targetAgentId,
       deduplicated: false,
     };
+  }
+
+  private restoreVisibilityOnResume(topicId: string): void {
+    const latestManaged = this.deps.store.managedOf(topicId);
+    if (latestManaged?.role !== 'work') return;
+    if (latestManaged.visibility !== 'collapsed' && !latestManaged.finished) return;
+    this.deps.store.setManagedVisibility(topicId, 'visible');
+    this.publishEvent(topicId, TOPIC_EVENT_TYPES.visibilityChanged, {
+      topicId,
+      visibility: 'visible',
+      actor: 'plugin',
+      reason: 'work_resumed',
+      at: this.clock.now(),
+    });
+    this.notifyControlListeners();
   }
 
   private assertCanSchedule(
@@ -1612,9 +1651,20 @@ export class PluginTopicManager {
     if (params.visibility === 'collapsed') {
       this.assertCanCollapseTopic(params.topicId, managed);
     }
-    const changed = prev !== params.visibility;
+    const nextFinished =
+      params.visibility === 'collapsed' && params.finished && Object.keys(params.finished).length > 0
+        ? params.finished
+        : undefined;
+    const finishedChanged =
+      params.visibility === 'visible'
+        ? managed.finished !== undefined
+        : nextFinished !== undefined &&
+          (managed.finished?.badge !== nextFinished.badge ||
+            managed.finished?.title !== nextFinished.title ||
+            managed.finished?.finishedAt !== nextFinished.finishedAt);
+    const changed = prev !== params.visibility || finishedChanged;
     if (changed) {
-      this.deps.store.setManagedVisibility(params.topicId, params.visibility);
+      this.deps.store.setManagedVisibility(params.topicId, params.visibility, undefined, nextFinished);
       const now = this.clock.now();
       this.publishEvent(params.topicId, TOPIC_EVENT_TYPES.visibilityChanged, {
         topicId: params.topicId,

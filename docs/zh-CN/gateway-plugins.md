@@ -158,6 +158,7 @@ plugins:
 | `capabilities.optional` | 否 | 同格式的可选能力名数组，无重复，且不能与 `required` 中的能力重叠。 |
 | `contributes.settings` | 否 | 声明式设置数组，每项 `key`（`^[a-z][a-z0-9._-]{0,63}$`）须唯一，详见下表。 |
 | `contributes.commands` | 否 | 命令声明数组，每项包含唯一 `id`（`^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$`）、必填 `title` 和可选 `description`。 |
+| `contributes.topicSection` | 否 | 可选的侧边栏话题栏目声明，目前支持 `"iterate"`，使该插件的托管会话归入带计数的「迭代」栏目并与内置迭代并列显示。 |
 | `services.provides` | 否 | 插件对外提供的服务数组，每项包含唯一 `id`（小写点分段，不允许大写或空格）、完整 SemVer `version`、非空 `title`，以及可选的 `actions`（唯一 `id`、`title`、布尔值 `effect` 表示是否有副作用）和 `events`（唯一 `id`、`title`）。 |
 | `services.uses` | 否 | 插件要发现和使用的服务数组，每项包含唯一 `id`、版本范围 `version`（同 `engines.fleetherd` 语法）、可选布尔值 `optional`，以及可选的唯一 `actions` / `events` 标识列表。在 `config.yaml` 中启用插件即信任其清单声明：写明的才可见可用，没写的一律不可见。 |
 
@@ -198,7 +199,7 @@ plugins:
 
 插件可以直接向网关驱动的智能体会话（本地与远端主机均支持）暴露动作，启用插件即信任，不弹人工确认卡片：
 
-- **CLI 入口（`fleetherd plugin-call`）**：在清单中声明 `capabilities.required: ["sessions.actions"]` 与 `contributes.sessionActions: [{ id, title, params? }]`，`params`（最多 1000 字符）说明这个动作收什么样的 JSON 对象。`fleetherd plugin-actions [plugin]` 列出运行它的会话能调的动作及其标题和 `params`，智能体不用翻清单就能直接调。智能体通过自身会话令牌执行 `fleetherd plugin-call <plugin> <action> [<json> | -]`，网关在发往插件的 `sessions.call` 中自动注入真实会话身份（`conversation`、`platform`、`agent` 及可选 `topic`、`host`、`cwd`），绝不信任调用方传入的上下文。受信的外部 MCP 调用方（`trusted: true`）在 `agents:` 命中的 `hosted` 话题下可通过 `plugins` 工具（`tools` / `actions` / `call`）调用同类动作；不受信调用方、协调话题与非托管话题一律拒绝。
+- **CLI 入口（`fleetherd plugin-call`）**：在清单中声明 `capabilities.required: ["sessions.actions"]` 与 `contributes.sessionActions: [{ id, title, params? }]`，`params` 说明这个动作收什么样的 JSON 对象。`fleetherd plugin-actions [plugin]` 列出运行它的会话能调的动作及其标题和 `params`，智能体不用翻清单就能直接调。智能体通过自身会话令牌执行 `fleetherd plugin-call <plugin> <action> [<json> | -]`，网关在发往插件的 `sessions.call` 中自动注入真实会话身份（`conversation`、`platform`、`agent` 及可选 `topic`、`host`、`cwd`），绝不信任调用方传入的上下文。受信的外部 MCP 调用方（`trusted: true`）在 `agents:` 命中的 `hosted` 话题下可通过 `plugins` 工具（`tools` / `actions` / `call`）调用同类动作；不受信调用方、协调话题与非托管话题一律拒绝。
 - **可选 MCP 工具暴露（`contributes.tools`）**：插件还可声明 `contributes.tools[]`（`{ name, description, action, inputSchema }`），其中 `action` 必须指向 `contributes.sessionActions` 中已声明的 ID，`inputSchema` 须符合严格 JSON Schema 子集（顶层 `type: "object"`，属性仅支持 `string`/`number`/`integer`/`boolean` 及可选 `enum`、`required`、`additionalProperties`；`array`、嵌套 `object`、`null`、`$ref`、`oneOf`/`anyOf`/`allOf`、`patternProperties` 在加载清单时直接拒绝）。
 - **命名与重名规则**：已启用且运行中的插件工具会出现在 `fleetherd mcp` 的 `tools/list` 中，命名为 `<plugin>_<tool>`（`<plugin>` 中的 `-` 转为 `_`）。内置原生工具（`send_file`、`schedule`、`skills`）永远优先；插件之间按 `config.yaml` 排列顺序，先声明者优先，后声明的重名工具会被省略并在插件详情视图给出提示。
 - **上下文开销与延迟加载**：插件工具刻意不加 `_meta["anthropic/alwaysLoad"]`（仅 3 个原生工具保留），让 Claude Code / Codex 等 harness 按需延迟加载。基于真实 `fleetherd mcp` `tools/list` 实测：增加 1 个典型的双参数插件工具约增加 **267 字节**（约 70 tokens）；无插件暴露工具时，`tools/list` 输出与之前逐字节一致。
@@ -290,7 +291,7 @@ Go SDK（`Plugin.ServeViewsFS` / `Plugin.ServeViewsDir`、`ReadViewAsset`）与 
 - `client.call(method, params?, { signal?, timeoutMs? })`：基于 `views.call` 的类型安全 RPC；失败时抛出 `WebviewBridgeError`（视图已关闭为 `closed`，另有 `aborted`、`timeout`，或插件返回的错误码与 `status`、`rpcCode`、`data`）。
 - `client.on(event, handler)`：订阅 `ui.emit` 推送；网页的事件流重连后会触发 `client.onMissedEvents`，届时补拉。
 - `client.context`（`plugin`、`view`、`instance`、`topic?`、`params?`、`locale`）、`client.theme`、`client.locale`、`client.visible`，以及 `onThemeChange`、`onLocaleChange`、`onVisibilityChange`、`onClose`。
-- `client.openView(view, { params?, key?, title?, mode? })`：在中间编辑区打开插件的页面视图；同一 `key`（默认按 params 区分）已打开时只把它带到前面，并把新的 params 交给它（它在 `client.onParamsChange` 和 `client.context.params` 里看到）。可选 `mode` 指定打开方式：`'fullscreen'`（在当前编辑组打开而不新建分栏，并最大化占满主区域，退出或关闭后恢复原布局）、`'right'`（桌面宽屏开在话题右侧）或 `'new-tab'`（独立浏览器标签页）。目标是侧栏视图时改为在侧栏显示。手机上从侧栏视图打开页面后返回，会回到侧栏视图原来的位置。
+- `client.openView(view, { params?, key?, title?, mode? })`：在中间编辑区打开插件的页面视图；同一 `key`（默认按 params 区分）已打开时只把它带到前面，并把新的 params 交给它（它在 `client.onParamsChange` 和 `client.context.params` 里看到）。可选 `mode` 指定打开方式：`'tab'`（在当前编辑区新开标签，不分出新栏也不最大化，保持左右侧栏和已有分栏不变）、`'fullscreen'`（在当前编辑组打开而不新建分栏，并最大化占满主区域，退出或关闭后恢复原布局）、`'right'`（桌面宽屏开在话题右侧）或 `'new-tab'`（独立浏览器标签页）。目标是侧栏视图时改为在侧栏显示。手机上从侧栏视图打开页面后返回，会回到侧栏视图原来的位置。
 - `client.setTitle(title)`、`client.openTopic(topicId)`、`client.openSettings()`、`client.close()`、`client.openStream(purpose, opts)`、`client.downloadFile(purpose, opts)`。
 - `requireUI()` / `getUI()`：网页的组件运行时（见下）。
 - **存储**：视图运行在网页的源上；需要在浏览器之外保留的状态，请走插件后端（`client.call` 与 `storage.*`）。
@@ -379,7 +380,9 @@ Go SDK（`Plugin.ServeViewsFS` / `Plugin.ServeViewsDir`、`ReadViewAsset`）与 
 
 ## 同作用域托管会话的侧边栏分组折叠
 
-同一网关插件使用相同 `scopeId` 打开的多个工作会话（例如迭代插件中属于同一迭代的所有会话），会在 WebUI 话题列表中按作用域归并为一个可折叠的顶层条目，交互与子智能体折叠一致：
+同一网关插件使用相同 `scopeId` 创建或确保（`topics.open` / `topics.ensure`）的多个托管会话（例如迭代插件中属于同一迭代的所有会话），会在 WebUI 话题列表中按作用域归并为一个可折叠的顶层条目，交互与子智能体折叠一致：
 
-- **顶层入口选择**：当该作用域存在主入口会话（`role: "primary"` 或 `purpose: "manager"`，如迭代的主智能体）时，以主入口会话作为顶层条目且只出现一次；当没有主智能体时，以该作用域内最早创建的会话作为稳定的顶层入口，其余会话折叠在其下方，展开后均可直接打开各自原会话。
+- **顶层入口选择**：当该作用域存在常驻主会话（`role: "primary"`，如迭代的常驻主聊）时，由它作为顶层入口，临时管理会话（`role: "work"`、`purpose: "manager"`）与任务/验收会话折叠在其下方；若不存在常驻主会话（如历史遗留的单一管理会话），则由 `purpose: "manager"` 作为顶层入口；若无主智能体，则以该作用域内最早创建的会话作为稳定的顶层入口。
+- **已结束会话收起（`topics.set-visibility`）**：插件可通过 `topics.set-visibility` 将已结束的工作会话设为 `visibility: "collapsed"` 并附带持久化摘要 `finished: { badge, title, finishedAt }`。WebUI 侧边栏会把这类会话按结束时间倒序收进所属分组下方的可折叠「已结束（数量）」行（每页 20 条，支持「加载更多已结束记录」），每行展示角色标签、标题与相对结束时间；点击即可打开原会话查看消息，不会把它拽回进行中列表；当插件通过 `topics.send` 复工或显式恢复可见时，会话自动回到进行中列表。
 - **展示层级与委派层级分离**：分组仅在展示层由持久化托管元数据（`pluginId`、`scopeId`、`purpose`、`createdAt`）推导，升级前已有的平铺会话与新会话重启后均生效；不会修改真实的 `Topic.parent` 委派关系、委派深度检查或子会话结束通知，也不会额外启动任何智能体。各会话内真实派出的子智能体仍保留在对应会话下方。
+- **归入指定侧栏栏目（`contributes.topicSection`）**：插件可在清单中声明 `contributes.topicSection`（如迭代插件声明 `"iterate"`），使所属托管会话在运行、空闲、暂停或全部完成时都稳定留在对应带计数栏目（无论有无主智能体，升级前已有会话及重启后均生效）；需要用户处理、失败或常驻主聊有未读回复时，按与内置迭代一致的规则上浮提示。

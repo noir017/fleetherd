@@ -672,6 +672,8 @@ export const zhCN = {
   'topics.iterRolePick': '挑活',
   'topics.iterRoleWork': '干活',
   'topics.iterRoleCheck': '验收',
+  'topics.managedRoleManager': '主 Agent',
+  'topics.managedRoleLanding': '合入',
   'topics.iterHistoryDisabled': '当前网关未开启历史记录，无法查看已收走的会话。',
   'topics.iterHistoryUnavailable': '未找到该已收走会话的历史记录。',
   'topics.approveLine': '要批准：{command}',

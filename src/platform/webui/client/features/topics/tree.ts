@@ -270,6 +270,11 @@ export function isManagedCollapsed(t: Topic): boolean {
   return Boolean(t.managed && t.managed.role === 'work' && t.managed.visibility === 'collapsed');
 }
 
+/** A collapsed managed work session carrying finished-row metadata (rendered inside the Finished group). */
+export function isManagedFinished(t: Topic): boolean {
+  return isManagedCollapsed(t) && Boolean(t.managed?.finished);
+}
+
 /**
  * The section a topic needs the person in, or null. A question and a proposal wait wherever the
  * person is, the topic in front of them included. A result does not: one on screen is being read, and
@@ -282,7 +287,8 @@ export function needsGroup(t: Topic, view: ListView): NeedsGroup | null {
   if (t.parent || displayParents(view.topics).has(t.id)) return t.stage === 'answer' ? group : null;
   if (group === 'decide') return group;
   if (view.onScreen.includes(t.id)) return null;
-  return group === 'review' && !t.iterate && busyBelow(t.id, view.topics) ? null : group;
+  if (group === 'review' && t.managed?.section && t.managed.role === 'work') return null;
+  return group === 'review' && !t.iterate && !t.managed?.section && busyBelow(t.id, view.topics) ? null : group;
 }
 
 export function needsYou(t: Topic, view: ListView): boolean {
@@ -347,6 +353,7 @@ export function listSection(t: Topic, view: ListView): ListSection {
   const needs = needsGroup(t, view);
   if (needs) return needs;
   if (!t.title) return 'new';
+  if (t.managed?.section) return t.managed.section;
   const rank = stateRank(t, view);
   if (rank === 1) return iterateOn(t, view.topics) ? 'iterate' : 'running';
   return rank === 2 ? 'idle' : 'stopped';
@@ -721,7 +728,15 @@ export function buildTopicRows(
   const open = olderOpen || filtering;
   const collapsedManagedIds = filtering
     ? []
-    : forest.visible.filter((t) => isManagedCollapsed(t) && t.id !== view.activeTopicId).map((t) => t.id);
+    : forest.visible
+        .filter((t) => {
+          if (!isManagedCollapsed(t)) return false;
+          const parentId = forest.parentOf?.get(t.id) ?? t.parent;
+          if (!parentId || !forest.byId[parentId]) return false;
+          if (!isManagedFinished(t) && t.id === view.activeTopicId) return false;
+          return true;
+        })
+        .map((t) => t.id);
   const effectiveFolded = unfoldMatchedCollapsedParents(forest.visible, folded, filterState, filtering, forest.parentOf);
   const hidden = [
     ...(open ? [] : olderIds.filter((id) => id !== view.activeTopicId)),

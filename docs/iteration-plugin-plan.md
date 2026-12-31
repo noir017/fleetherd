@@ -63,7 +63,7 @@ One queue accepts five sources. Retain provenance, original requirements, initia
 - A **worker** is required. Give each new task a fresh session. Require **reviewer** candidates whenever verification may run. Use existing sub-agent controls and confirmations for experts.
 - Configure ordered candidates, model and effort per role per iteration. Use priority alone. A busy first choice can run concurrent sessions for work or verification. Fall back on unavailability or quota exhaustion. Every candidate needs operator authorization. Switching agents cannot transfer extra grants.
 - Limit active tasks by iteration concurrency. Rework and handoff retain task identity. Persist ID, dependencies, version, priority, state, attempt and wait reason. Atomically reject missing, self, duplicate and cyclic edges on insert or batch edit. Show prerequisites, dependents and blocking chains.
-- Dispatch only approved tasks with all prerequisites accepted. Claim ready work in stable priority order. Failures block descendants alone. Skipped, discarded and unaccepted work cannot implicitly satisfy dependencies. Reopening accepted output flags affected descendants for reconciliation before any repeated external action.
+- Dispatch only approved tasks with all prerequisites accepted. Claim ready work in stable priority order, dispatching tasks waiting for review ahead of tasks waiting to start at the same priority. Failures block descendants alone. Skipped, discarded and unaccepted work cannot implicitly satisfy dependencies. Reopening accepted output flags affected descendants for reconciliation before any repeated external action.
 
 ## 4. Workspaces and artifacts
 
@@ -107,7 +107,7 @@ Separate operator direction, long-term memory, artifacts and execution records. 
 
 Reviews can be disabled or tuned. Suggested triggers are every 10 completions, 6 hours of runtime, clustered anomalies or operator request. Coalesce simultaneous triggers. The manager checks duplication, drift, failure causes and plan value, updates memory and writes a short report. Cancelling explicit operator tasks or changing direction needs personal approval. Without a manager keep programmatic records only.
 
-Expose observation, assistance (default) and management separately per iteration through [public services](gateway-plugin-plan.md). See the [collaboration table](super-agent-plan.md). Global supervision leaves local review with the manager. Each plugin retains independent functions when the other is disabled. Managed topics show sources and work records. The Webview provides presets, plan diffs, board, graph, artifacts, history, memory and pending decisions.
+Expose iteration operations through [public services](gateway-plugin-plan.md) to gateway-authenticated plugins with the same capabilities as regular agents, without per-iteration collaboration tiers; Super Agent decides on its own whether to observe, assist, or manage. Global supervision leaves local review with the manager. Each plugin retains independent functions when the other is disabled. Managed topics show sources and work records. The Webview provides presets, plan diffs, board, graph, artifacts, history, memory and pending decisions.
 
 ## 8. Handoff checks
 

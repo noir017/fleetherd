@@ -762,4 +762,134 @@ describe('topics/tree', () => {
     const activeRows = buildTopicRows(buildTopicForest(activeView), activeView, { m1: false }, null);
     expect(activeRows.rows.map((r) => r.t.id)).toEqual(['m1', 'w-vis', 'w-col']);
   });
+
+  it('routes managed topics declaring section "iterate" into iterate across states while preserving built-in, ordinary, and other plugin sections', () => {
+    // Plugin iteration WITH main agent (primary): running child, idle, paused, all completed
+    const withMainRunning = makeTopic({
+      id: 'p-main-run',
+      title: 'Plugin Iter Run · main',
+      lastAt: 900,
+      live: true,
+      managed: { pluginId: 'iteration', key: 'iter:r1:main', role: 'primary', group: 'iteration:r1', groupRoot: true, section: 'iterate', createdAt: 100, pluginActive: true },
+    });
+    const withMainChild = makeTopic({
+      id: 'p-main-run-w1',
+      title: 'Plugin Iter Run · t1',
+      lastAt: 910,
+      live: true,
+      running: true,
+      managed: { pluginId: 'iteration', key: 'iter:r1:t1', role: 'work', group: 'iteration:r1', section: 'iterate', createdAt: 110, pluginActive: true },
+    });
+    const withMainPaused = makeTopic({
+      id: 'p-main-paused',
+      title: 'Plugin Iter Paused · main',
+      lastAt: 800,
+      live: false,
+      managed: { pluginId: 'iteration', key: 'iter:p1:main', role: 'primary', group: 'iteration:p1', groupRoot: true, section: 'iterate', createdAt: 200, pluginActive: true, controlStatus: 'paused' },
+    });
+
+    // Plugin iteration WITHOUT main agent (work-anchored): idle/paused/all-completed with unread done (stage: 'review')
+    const noMainDone = makeTopic({
+      id: 'p-nomain-done',
+      title: 'Plugin Iter Done · t1',
+      lastAt: 700,
+      live: false,
+      stage: 'review',
+      managed: { pluginId: 'iteration', key: 'iter:d1:t1', role: 'work', group: 'iteration:d1', section: 'iterate', createdAt: 300, pluginActive: true },
+    });
+    const noMainDoneChild = makeTopic({
+      id: 'p-nomain-done-w2',
+      title: 'Plugin Iter Done · t2',
+      lastAt: 710,
+      live: false,
+      stage: 'review',
+      managed: { pluginId: 'iteration', key: 'iter:d1:t2', role: 'work', group: 'iteration:d1', section: 'iterate', createdAt: 310, pluginActive: true },
+    });
+
+    // Needs attention: asking, failed, and primary unread reply (review) even while child runs
+    const needsAnswer = makeTopic({
+      id: 'p-ask',
+      title: 'Plugin Iter Ask · t1',
+      lastAt: 650,
+      live: true,
+      asking: true,
+      stage: 'answer',
+      managed: { pluginId: 'iteration', key: 'iter:a1:t1', role: 'work', group: 'iteration:a1', section: 'iterate', createdAt: 400, pluginActive: true },
+    });
+    const needsFailed = makeTopic({
+      id: 'p-fail',
+      title: 'Plugin Iter Fail · main',
+      lastAt: 640,
+      live: false,
+      stage: 'failed',
+      managed: { pluginId: 'iteration', key: 'iter:f1:main', role: 'primary', group: 'iteration:f1', groupRoot: true, section: 'iterate', createdAt: 410, pluginActive: true },
+    });
+    const primaryReply = makeTopic({
+      id: 'p-reply',
+      title: 'Plugin Iter Reply · main',
+      lastAt: 630,
+      live: true,
+      stage: 'review',
+      managed: { pluginId: 'iteration', key: 'iter:u1:main', role: 'primary', group: 'iteration:u1', groupRoot: true, section: 'iterate', createdAt: 420, pluginActive: true },
+    });
+    const primaryReplyChild = makeTopic({
+      id: 'p-reply-w1',
+      title: 'Plugin Iter Reply · t1',
+      lastAt: 635,
+      live: true,
+      running: true,
+      managed: { pluginId: 'iteration', key: 'iter:u1:t1', role: 'work', group: 'iteration:u1', section: 'iterate', createdAt: 425, pluginActive: true },
+    });
+
+    // Ordinary topic + other plugin without section
+    const ordinaryRunning = makeTopic({ id: 'ord-run', title: 'Ordinary running', lastAt: 500, live: true, running: true });
+    const otherPluginIdle = makeTopic({
+      id: 'other-plug',
+      title: 'Other plugin work',
+      lastAt: 490,
+      live: true,
+      managed: { pluginId: 'other-plugin', key: 'job:1', role: 'work', group: 'other-plugin:s1', createdAt: 500, pluginActive: true },
+    });
+
+    const topics = [
+      withMainRunning,
+      withMainChild,
+      withMainPaused,
+      noMainDone,
+      noMainDoneChild,
+      needsAnswer,
+      needsFailed,
+      primaryReply,
+      primaryReplyChild,
+      ordinaryRunning,
+      otherPluginIdle,
+    ];
+    const view = viewOf(topics);
+
+    expect(listSection(withMainRunning, view)).toBe('iterate');
+    expect(listSection(withMainPaused, view)).toBe('iterate');
+    expect(listSection(noMainDone, view)).toBe('iterate');
+    expect(listSection(needsAnswer, view)).toBe('decide');
+    expect(listSection(needsFailed, view)).toBe('failed');
+    expect(listSection(primaryReply, view)).toBe('review');
+    expect(listSection(ordinaryRunning, view)).toBe('running');
+    expect(listSection(otherPluginIdle, view)).toBe('idle');
+
+    const built = buildTopicRows(buildTopicForest(view), view, {}, null);
+    const topIds = built.rows.filter((r) => r.depth === 0).map((r) => r.t.id);
+    // Each iteration/topic appears exactly once at top level, with grouped children folded underneath
+    expect(new Set(topIds).size).toBe(topIds.length);
+    expect(topIds).toEqual([
+      'p-ask',
+      'p-fail',
+      'p-reply',
+      'ord-run',
+      'other-plug',
+      'p-main-run',
+      'p-main-paused',
+      'p-nomain-done',
+    ]);
+    expect(built.rows.find((r) => r.t.id === 'p-main-run')?.kids).toBe(1);
+    expect(built.rows.find((r) => r.t.id === 'p-nomain-done')?.kids).toBe(1);
+  });
 });

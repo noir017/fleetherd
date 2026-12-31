@@ -2,7 +2,7 @@ import { failure, requestId, type Board, type Changed, type Summary, type TaskIn
 import { act, refreshDetail, renderIterationDecision, renderRow, RowState, type RowHost } from './card.js';
 import { div, ic, Keyed, place, type Ctx } from './dom.js';
 import { say, word } from './i18n.js';
-import { blockers, GROUPS, grouped, isActiveRun, matches, type Group } from './model.js';
+import { blockers, clock, GROUPS, grouped, isActiveRun, isAgentWait, matches, type Group } from './model.js';
 
 /** What the task list remembers for the life of the page, per iteration. */
 export class TasksState {
@@ -119,7 +119,7 @@ export class TasksTab implements RowHost {
   }
 
   private draw(): void {
-    const { ui, t } = this.ctx;
+    const { ui, t, locale } = this.ctx;
     const tasks = this.board?.tasks ?? [];
     const shown = tasks.filter((r) => matches(r, this.s.q));
     const groups = grouped(shown);
@@ -128,7 +128,12 @@ export class TasksTab implements RowHost {
     const landing = this.board?.iteration.landing;
     ui.render(
       landing
-        ? landing.resolving || landing.reason === 'merge_conflict' || landing.reason === 'check_failed'
+        ? isAgentWait(landing.reason)
+          ? ui.html`<div class="itp-row is-working"><div class="itp-card is-soft">
+              <div class="itp-reason">${t('landingN', { n: landing.pending, branch: landing.branch })} · ${word(t, 'landing', landing.reason!)}${landing.waitUntil ? ` · ${t('until', { time: clock(landing.waitUntil, locale) })}` : ` · ${t('untilUnknown')}`}</div>
+              ${landing.detail ? ui.html`<div class="itp-why">${say(t, landing.detail)}</div>` : ui.nothing}
+            </div></div>`
+          : landing.resolving || landing.reason === 'merge_conflict' || landing.reason === 'check_failed'
           ? ui.html`<div class="itp-row is-working"><div class="itp-card is-soft">
               <div class="itp-reason">${landing.reason === 'check_failed'
                 ? landing.agent

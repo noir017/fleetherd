@@ -43,7 +43,6 @@ type Op string
 const (
 	OpView         Op = "view"
 	OpAddTasks     Op = "tasks.add"
-	OpDeliverTasks Op = "tasks.deliver"
 	OpEditTask     Op = "task.edit"
 	OpMoveTask     Op = "task.move"
 	OpCancelTask   Op = "task.cancel"
@@ -56,25 +55,21 @@ const (
 	OpVerification Op = "verification"
 	OpPause        Op = "pause"
 	OpResume       Op = "resume"
+	OpComplete     Op = "complete"
 	OpTerminate    Op = "terminate"
+	OpTakeover     Op = "takeover"
+	OpHandback     Op = "handback"
 	OpCreate       Op = "create"
 	OpSettings     Op = "settings"
 	OpMemoryWrite  Op = "memory.write"
 )
 
-// Collaboration levels a plugin caller is held to, per iteration.
+// Stop modes: how an iteration decides when it is done.
 const (
-	CollabOff     = "off"
-	CollabObserve = "observe"
-	CollabAssist  = "assist"
-	CollabManage  = "manage"
+	StopList    = "list"
+	StopGoal    = "goal"
+	StopExplore = "explore"
 )
-
-var collabRank = map[string]int{CollabOff: 0, CollabObserve: 1, CollabAssist: 2, CollabManage: 3}
-
-// opRank is the collaboration level a plugin needs for an operation below manage; at manage a plugin may do
-// anything a person or agent can.
-var opRank = map[Op]int{OpView: 1, OpAddTasks: 2, OpVerify: 2, OpInspect: 2, OpMemoryWrite: 2}
 
 // Refusal is an answer for the caller: Msg in words an agent can act on, Said as a code for the page.
 type Refusal struct {
@@ -128,27 +123,17 @@ func Said(err error) *store.Msg {
 	return say("error", "error", errText(err))
 }
 
-// authorize is the one place that says who may do what: a person or an agent anything, a plugin what the
-// iteration's collaboration level allows (at manage, all operations).
-func authorize(a Actor, it store.Iteration, op Op) error {
+// authorize checks that the caller is an authenticated actor: people, agents, and gateway-authenticated plugins
+// share the same set of operations without per-iteration collaboration tiers.
+func authorize(a Actor, _ store.Iteration, _ Op) error {
 	switch a.Kind {
 	case ActorHuman, ActorAgent:
 		return nil
 	case ActorPlugin:
-		if op == OpDeliverTasks {
-			return nil
+		if strings.TrimSpace(a.ID) == "" {
+			return refuse(RefusedDenied, say("denied"), "access denied or resource unavailable")
 		}
-		level := it.Config.Collab
-		if level == "" {
-			level = CollabAssist
-		}
-		if level == CollabManage {
-			return nil
-		}
-		if need, ok := opRank[op]; ok && collabRank[level] >= need {
-			return nil
-		}
-		return refuse(RefusedDenied, say("denied"), "access denied or resource unavailable")
+		return nil
 	}
 	return refuse(RefusedDenied, say("denied"), "unknown caller")
 }
@@ -179,7 +164,7 @@ func (e *Engine) HasIteration(ctx context.Context, iid string) bool {
 	return err == nil
 }
 
-// DeliverySnapshot returns an iteration's board for service event subscribers regardless of legacy collab settings.
+// DeliverySnapshot returns an iteration's board for service event subscribers.
 func (e *Engine) DeliverySnapshot(ctx context.Context, iid string) (any, error) {
 	it, err := e.st.Iteration(ctx, iid)
 	if errors.Is(err, store.ErrNotFound) {
@@ -197,10 +182,20 @@ func (e *Engine) binding(ctx context.Context, a Actor) (*store.Run, error) {
 		return nil, nil
 	}
 	runs, err := e.st.RunsByTopic(ctx, a.ID)
-	if err != nil || len(runs) == 0 {
+	if err != nil {
 		return nil, err
 	}
-	return &runs[len(runs)-1], nil
+	if len(runs) > 0 {
+		return &runs[len(runs)-1], nil
+	}
+	it, err := e.st.IterationByMainTopic(ctx, a.ID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &store.Run{IID: it.ID, Role: store.RoleManager, TopicID: a.ID}, nil
 }
 
 // bindIteration names the iteration of the caller's session when they named none.
@@ -219,6 +214,7 @@ type ViewInput struct {
 	Iteration string `json:"iteration,omitempty"`
 	Task      string `json:"task,omitempty"`
 	Body      bool   `json:"body,omitempty"`
+	SinceSeq  int64  `json:"sinceSeq,omitempty"`
 }
 
 // View answers with the iterations the caller may see, one iteration's board, or one task in full.
@@ -236,6 +232,9 @@ func (e *Engine) View(ctx context.Context, a Actor, in ViewInput) (any, error) {
 		return nil, err
 	}
 	if in.Task == "" {
+		if in.SinceSeq > 0 {
+			return e.BoardSince(ctx, it, in.SinceSeq)
+		}
 		return e.Board(ctx, it)
 	}
 	return e.TaskDetail(ctx, it, in.Task, in.Body)
@@ -375,7 +374,37 @@ func CheckTasks(list []TaskInput, existing []store.Task, workers ...store.Candid
 // NewTasks turns checked input into records. What a person adds, or a schedule they wrote, is approved; what an agent
 // or a plugin adds waits for the person only when every plan change is to be reviewed.
 func NewTasks(a Actor, c store.Config, request string, list []TaskInput) []store.NewTask {
-	approved := a.Kind == ActorHuman || a.Kind == ActorSchedule || c.PlanReview != "each"
+	return NewTasksFor(a, c, request, list, nil)
+}
+
+// tasksApproved reports whether a batch added by a is auto-approved under c.PlanReview.
+// In goal/explore mode with planReview="first", agent/plugin batches wait for approval until at least one task
+// has been approved; subsequent batches are auto-approved.
+func tasksApproved(a Actor, c store.Config, existing []store.Task) bool {
+	if a.Kind == ActorHuman || a.Kind == ActorSchedule {
+		return true
+	}
+	switch c.PlanReview {
+	case "each":
+		return false
+	case "first":
+		if c.Stop == StopGoal || c.Stop == StopExplore {
+			for _, t := range existing {
+				if t.Approved {
+					return true
+				}
+			}
+			return false
+		}
+		return true
+	default:
+		return true
+	}
+}
+
+// NewTasksFor turns checked input into records, taking existing tasks into account for planReview="first".
+func NewTasksFor(a Actor, c store.Config, request string, list []TaskInput, existing []store.Task) []store.NewTask {
+	approved := tasksApproved(a, c, existing)
 	out := make([]store.NewTask, 0, len(list))
 	for i, t := range list {
 		out = append(out, store.NewTask{
@@ -449,11 +478,7 @@ func (e *Engine) AddTasks(ctx context.Context, a Actor, in AddInput) (AddResult,
 	if in.Iteration == "" {
 		return AddResult{}, refuse(RefusedInvalid, say("need_iteration"), "say which iteration")
 	}
-	op := OpAddTasks
-	if in.Delivery {
-		op = OpDeliverTasks
-	}
-	it, err := e.iteration(ctx, a, in.Iteration, op)
+	it, err := e.iteration(ctx, a, in.Iteration, OpAddTasks)
 	if err != nil {
 		return AddResult{}, err
 	}
@@ -499,12 +524,18 @@ func (e *Engine) AddTasks(ctx context.Context, a Actor, in AddInput) (AddResult,
 		if err := CheckTasks(list, existing, it.Config.Workers...); err != nil {
 			return err
 		}
-		added, err := tx.AddTasks(ctx, it.ID, NewTasks(a, it.Config, request, list))
+		added, err := tx.AddTasks(ctx, it.ID, NewTasksFor(a, it.Config, request, list, existing))
 		if err != nil {
 			return err
 		}
 		if err := reopen(ctx, tx, it.ID); err != nil {
 			return err
+		}
+		if cur, cerr := tx.Iteration(ctx, it.ID); cerr == nil && cur.StateReason.Set() &&
+			(cur.StateReason.Code == "explore_sleeping" || cur.StateReason.Code == "goal_waiting") {
+			if err := tx.UpdateIteration(ctx, it.ID, store.IterationUpdate{Reason: unsaid()}); err != nil {
+				return err
+			}
 		}
 		ids = make([]string, len(added))
 		for i, t := range added {
@@ -704,7 +735,7 @@ func (e *Engine) EditTask(ctx context.Context, a Actor, in EditTaskInput) (EditT
 			if priorityChanged {
 				u.Priority = &newPriority
 			}
-			if t.WaitReason == WaitAgents && slices.Contains(fields, "agent") {
+			if isAgentWait(t.WaitReason) && slices.Contains(fields, "agent") {
 				u.Wait = str("")
 				wake = true
 			}

@@ -172,19 +172,11 @@ export function transitionManagedTopicControl(
     };
   }
 
-  if (actor === 'plugin' && (action === 'takeover' || action === 'handback')) {
+  if (actor === 'plugin' && status === 'taken_over' && action !== 'takeover' && action !== 'handback') {
     return {
       ok: false,
       code: 'FORBIDDEN',
-      message: `only a human can perform "${action}" on a managed topic`,
-    };
-  }
-
-  if (actor === 'plugin' && status === 'taken_over') {
-    return {
-      ok: false,
-      code: 'FORBIDDEN',
-      message: `topic is taken over by a human; plugin cannot perform "${action}"`,
+      message: `topic is taken over; plugin cannot perform "${action}"`,
     };
   }
 

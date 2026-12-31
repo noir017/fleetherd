@@ -58,6 +58,20 @@ export interface ConversationWorkdir {
   agent?: { id: string; harness: string; canFork?: boolean };
 }
 
+/** Dedicated sidebar topic sections a gateway plugin manifest may claim via `contributes.topicSection`. */
+export const MANAGED_TOPIC_SECTIONS = ['iterate'] as const;
+export type ManagedTopicSection = (typeof MANAGED_TOPIC_SECTIONS)[number];
+
+/** Optional finished-session metadata for a collapsed managed work session. */
+export interface ManagedTopicFinished {
+  /** Short role/kind badge (standard tokens like `work`, `review`, `manager`, `landing` localize in WebUI; others show verbatim). */
+  readonly badge?: string;
+  /** Compact title shown in the finished list; falls back to the topic's title. */
+  readonly title?: string;
+  /** Epoch ms when the session finished; falls back to `lastAt`. */
+  readonly finishedAt?: number;
+}
+
 /** Gateway-plugin ownership metadata exposed to the workbench (`WorkbenchHost.useManagedTopicLookup`). */
 export interface ManagedTopicMeta {
   readonly pluginId: string;
@@ -67,11 +81,15 @@ export interface ManagedTopicMeta {
   readonly group?: string;
   /** True when this topic is the designated group entry (e.g. primary or manager session within its `group`). */
   readonly groupRoot?: boolean;
+  /** Optional dedicated sidebar section declared by the owning plugin manifest (`contributes.topicSection`). */
+  readonly section?: ManagedTopicSection;
   /** Creation timestamp (ms) used to pick a stable group entry when no `groupRoot` exists. */
   readonly createdAt?: number;
   readonly pinned?: boolean;
   /** Sidebar visibility for managed work sessions (`visible` when omitted). */
   readonly visibility?: 'visible' | 'collapsed';
+  /** Optional finished-session summary shown when collapsed into the finished group. */
+  readonly finished?: ManagedTopicFinished;
   /** False when the owning plugin is disabled, stopped, or unavailable; the topic and its history remain readable. */
   readonly pluginActive: boolean;
   /** Per-topic control state from B17/B18 (`active` when omitted). */

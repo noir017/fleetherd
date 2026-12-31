@@ -2,14 +2,18 @@ package app
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
+
+	_ "modernc.org/sqlite"
 
 	sdk "github.com/noir017/fleetherd/sdk/go"
 	"github.com/noir017/fleetherd/sdk/go/memory"
@@ -40,7 +44,7 @@ func newApp(t *testing.T) (*App, *store.Store) {
 	t.Cleanup(func() { eng.Stop(); _ = st.Close(); _ = mem.Close() })
 	ctx := context.Background()
 	err = st.Tx(ctx, func(tx *store.Tx) error {
-		cfg := store.Config{Title: "demo", Workspace: engine.WorkspaceWorktree, Collab: engine.CollabAssist, PlanReview: "first", Stop: "list"}
+		cfg := store.Config{Title: "demo", Workspace: engine.WorkspaceWorktree, PlanReview: "first", Stop: "list"}
 		if _, _, err := tx.InsertIteration(ctx, store.Iteration{ID: "i1", CreateKey: "k", State: store.StatePaused, Config: cfg}); err != nil {
 			return err
 		}
@@ -117,7 +121,7 @@ func TestEverySessionEntranceIsTheSameOperation(t *testing.T) {
 	}
 }
 
-func TestTheSupervisionServiceGoesByTheIterationsLevel(t *testing.T) {
+func TestTheSupervisionServiceRecordsPluginActorAndRejectsUnauthenticated(t *testing.T) {
 	a, st := newApp(t)
 	if _, err := invoke(a, "super", "task.verify", "op1", map[string]any{"iteration": "i1", "task": "t1", "rev": 1, "decision": "reject", "basis": "no test"}); err != nil {
 		t.Fatal(err)
@@ -135,20 +139,24 @@ func TestTheSupervisionServiceGoesByTheIterationsLevel(t *testing.T) {
 	if err != nil || res.(engine.TaskDetail).Outputs[0].Body != "the reply" || res.(engine.TaskDetail).Review.By.ID != "super" {
 		t.Fatalf("%+v %v", res, err)
 	}
-	ctx := context.Background()
-	if err := st.Tx(ctx, func(tx *store.Tx) error {
-		it, _ := tx.Iteration(ctx, "i1")
-		it.Config.Collab = engine.CollabObserve
-		return tx.UpdateIteration(ctx, "i1", store.IterationUpdate{Config: &it.Config})
-	}); err != nil {
-		t.Fatal(err)
-	}
 	if _, err := invoke(a, "super", "progress.get", "", map[string]any{"iteration": "i1"}); err != nil {
-		t.Fatalf("an observer reads: %v", err)
+		t.Fatalf("a plugin reads: %v", err)
 	}
-	_, err = invoke(a, "super", "task.add", "op3", map[string]any{"iteration": "i1", "text": "x"})
-	if rpcCode(err) != sdk.ErrCodePermissionDenied {
-		t.Fatalf("an observer adds: %v", err)
+	if _, err := invoke(a, "super", "task.add", "op3", map[string]any{"iteration": "i1", "text": "x"}); err != nil {
+		t.Fatalf("a plugin adds: %v", err)
+	}
+	// Missing caller or callToken is refused before entering the engine.
+	if _, err := a.serviceInvoke(context.Background(), raw(map[string]any{
+		"service": SupervisionService, "action": "progress.get", "params": map[string]any{"iteration": "i1"},
+		"context": map[string]any{"caller": "", "chain": []string{}, "deadlineMs": 5000, "callToken": "tok"},
+	})); err == nil {
+		t.Fatal("empty caller should be refused")
+	}
+	if _, err := a.serviceInvoke(context.Background(), raw(map[string]any{
+		"service": SupervisionService, "action": "progress.get", "params": map[string]any{"iteration": "i1"},
+		"context": map[string]any{"caller": "super", "chain": []string{"super"}, "deadlineMs": 5000, "callToken": ""},
+	})); err == nil {
+		t.Fatal("missing callToken should be refused")
 	}
 	_, err = invoke(a, "super", "progress.get", "", map[string]any{"iteration": "missing"})
 	if rpcCode(err) != sdk.ErrCodePermissionDenied || !strings.Contains(err.Error(), "access denied or resource unavailable") {
@@ -172,29 +180,21 @@ func TestThePageNeedsAPerson(t *testing.T) {
 	}
 }
 
-// At manage another plugin takes a version in through the service as a person would; below it, it is refused.
-func TestAPluginAtManageTakesAVersionInThroughTheService(t *testing.T) {
+// Any gateway-authenticated plugin can accept versions and read settings through the supervision service.
+func TestAuthenticatedPluginAcceptsAndReadsSettingsThroughTheService(t *testing.T) {
 	a, st := newApp(t)
-	accept := func() error {
-		_, err := invoke(a, "super", "task.accept", "acc1", map[string]any{"iteration": "i1", "task": "t1", "outputRev": 1, "anyway": true})
-		return err
+	if _, err := invoke(a, "super", "task.accept", "acc1", map[string]any{"iteration": "i1", "task": "t1", "outputRev": 1, "anyway": true}); err != nil {
+		t.Fatalf("authenticated plugin could not take a version in: %v", err)
 	}
-	if rpcCode(accept()) == 0 {
-		t.Fatal("a plugin at assist took a version in")
+	if out, _ := st.Output(context.Background(), "i1", "t1", 1); out.Acceptance == nil || out.Acceptance.By.Kind != "plugin" || out.Acceptance.By.ID != "super" {
+		t.Fatalf("acceptance actor not recorded: %+v", out.Acceptance)
 	}
-	ctx := context.Background()
-	if err := st.Tx(ctx, func(tx *store.Tx) error {
-		it, _ := tx.Iteration(ctx, "i1")
-		it.Config.Collab = engine.CollabManage
-		return tx.UpdateIteration(ctx, "i1", store.IterationUpdate{Config: &it.Config})
-	}); err != nil {
-		t.Fatal(err)
+	res, err := invoke(a, "super", "iteration.settings", "", map[string]any{"iteration": "i1"})
+	if err != nil {
+		t.Fatalf("authenticated plugin could not read the settings: %v", err)
 	}
-	if err := accept(); err != nil {
-		t.Fatalf("a plugin at manage could not take a version in: %v", err)
-	}
-	if _, err := invoke(a, "super", "iteration.settings", "", map[string]any{"iteration": "i1"}); err != nil {
-		t.Fatalf("a plugin at manage could not read the settings: %v", err)
+	if _, hasCollab := res.(engine.SettingsResult).Config["collab"]; hasCollab {
+		t.Fatalf("settings config should not include collab: %+v", res.(engine.SettingsResult).Config)
 	}
 }
 
@@ -268,7 +268,7 @@ func TestEveryEntranceLeadsToAnOperationTheManifestDeclares(t *testing.T) {
 
 func TestTheFormFixesWhatAFolderDecides(t *testing.T) {
 	c := store.Config{Title: "t", Workspace: engine.WorkspaceDir, Root: "/data/notes", TargetBranch: "main", Concurrency: 4, Verification: "all",
-		Acceptance: "pick", PlanReview: "first", Collab: engine.CollabAssist}
+		Acceptance: "pick", PlanReview: "first"}
 	if issues := formIssues(&c); len(issues) != 0 {
 		t.Fatalf("issues %s", raw(issues))
 	}
@@ -301,24 +301,11 @@ func TestARefusalCarriesItsCode(t *testing.T) {
 	}
 }
 
-func TestPausingIsThePersonsOrAManagingPlugins(t *testing.T) {
+func TestAuthenticatedPluginCanTerminateIteration(t *testing.T) {
 	a, st := newApp(t)
-	if _, err := invoke(a, "super", "iteration.resume", "op1", map[string]any{"iteration": "i1"}); rpcCode(err) != sdk.ErrCodePermissionDenied {
-		t.Fatalf("an assisting plugin resumed: %v", err)
-	}
 	ctx := context.Background()
-	if err := st.Tx(ctx, func(tx *store.Tx) error {
-		it, err := tx.Iteration(ctx, "i1")
-		if err != nil {
-			return err
-		}
-		it.Config.Collab = engine.CollabManage
-		return tx.UpdateIteration(ctx, "i1", store.IterationUpdate{Config: &it.Config})
-	}); err != nil {
-		t.Fatal(err)
-	}
 	if _, err := invoke(a, "super", "iteration.terminate", "op2", map[string]any{"iteration": "i1"}); err != nil {
-		t.Fatalf("a managing plugin could not end it: %v", err)
+		t.Fatalf("authenticated plugin could not end it: %v", err)
 	}
 	if it, _ := st.Iteration(ctx, "i1"); it.State != store.StateTerminated {
 		t.Fatal(it.State)
@@ -423,22 +410,12 @@ func TestEditTaskThroughAllEntrances(t *testing.T) {
 		t.Fatalf("ui.iteration.task.edit result: %+v", r3)
 	}
 
-	// 5. Supervision service: refused at assist, allowed at manage.
-	if _, err := invoke(a, "super", "task.edit", "op-edit-1", map[string]any{"iteration": "i1", "task": "t1", "body": "denied"}); rpcCode(err) != sdk.ErrCodePermissionDenied {
-		t.Fatalf("plugin at assist should be refused, got: %v", err)
-	}
-	if err := st.Tx(ctx, func(tx *store.Tx) error {
-		it, _ := tx.Iteration(ctx, "i1")
-		it.Config.Collab = engine.CollabManage
-		return tx.UpdateIteration(ctx, "i1", store.IterationUpdate{Config: &it.Config})
-	}); err != nil {
-		t.Fatal(err)
-	}
+	// 5. Supervision service: authenticated plugin edits directly.
 	out4, err := invoke(a, "super", "task.edit", "op-edit-2", map[string]any{
 		"iteration": "i1", "task": "t1", "body": "plugin body", "expectedRevision": r3.Revision,
 	})
 	if err != nil || out4.(engine.EditTaskResult).Spec.Body != "plugin body" {
-		t.Fatalf("plugin at manage task.edit: %+v %v", out4, err)
+		t.Fatalf("plugin task.edit: %+v %v", out4, err)
 	}
 
 	// 6. Per-task agent/model/method overrides via add + edit (agent & human viewCall) and clearing back to defaults.
@@ -558,10 +535,17 @@ func TestAToolsJSONTextIsTheFormsList(t *testing.T) {
 	if cur.Manager == nil || cur.Concurrency != 2 {
 		t.Fatal("the settings merged into were changed")
 	}
+	// Manager retrospective and stuck-wake fields round-trip cleanly through settings merge.
+	in2, err := decodeForm(mergeForm(cur, map[string]json.RawMessage{
+		"manager": raw(map[string]any{"agent": "boss", "instructions": "retro", "wakeEveryMinutes": 360, "reviewEveryTasks": 10, "wakeOnStuck": false}),
+	}))
+	if err != nil || in2.Manager == nil || in2.Manager.WakeEveryMinutes != 360 || in2.Manager.ReviewEveryTasks != 10 || in2.Manager.WakesOnStuck() {
+		t.Fatalf("merged manager settings %+v %v", in2.Manager, err)
+	}
 }
 
 func TestTasksSubmitDeliveryDedupConflictAuthAndEvents(t *testing.T) {
-	a, st := newApp(t)
+	a, _ := newApp(t)
 	var published []sdk.ServicePublishParams
 	a.publish = func(_ context.Context, params sdk.ServicePublishParams) error {
 		published = append(published, params)
@@ -637,32 +621,17 @@ func TestTasksSubmitDeliveryDedupConflictAuthAndEvents(t *testing.T) {
 		t.Fatalf("other caller result: %+v", add3)
 	}
 
-	// Legacy collab values (off, observe, assist, manage, empty) must not block submit or event subscription.
+	// Event subscription authorization allows existing iterations.
 	ctx := context.Background()
-	for _, level := range []string{engine.CollabOff, engine.CollabObserve, engine.CollabAssist, engine.CollabManage, ""} {
-		if err := st.Tx(ctx, func(tx *store.Tx) error {
-			it, _ := tx.Iteration(ctx, "i1")
-			it.Config.Collab = level
-			return tx.UpdateIteration(ctx, "i1", store.IterationUpdate{Config: &it.Config})
-		}); err != nil {
-			t.Fatal(err)
-		}
-		res, err := invokeService(a, TasksService, "feeder", "submit", "op-"+level, map[string]any{
-			"iteration": "i1", "deliveryId": "del-" + level, "tasks": []map[string]any{{"title": "allowed-" + level}},
-		})
-		if err != nil || len(res.(engine.AddResult).Tasks) != 1 {
-			t.Fatalf("collab=%q should allow submit, got: %+v %v", level, res, err)
-		}
-		authRaw, err := a.serviceAuthorize(ctx, raw(map[string]any{
-			"service": TasksService, "event": EventTaskSubmitted, "object": "i1",
-			"context": map[string]any{"caller": "feeder", "chain": []string{"feeder"}, "deadlineMs": 5000, "callToken": "tok"},
-		}))
-		if err != nil {
-			t.Fatalf("authorize collab=%q: %v", level, err)
-		}
-		if authRaw.(map[string]any)["allow"] != true {
-			t.Fatalf("authorize collab=%q: got %+v, want allow=true", level, authRaw)
-		}
+	authRaw, err := a.serviceAuthorize(ctx, raw(map[string]any{
+		"service": TasksService, "event": EventTaskSubmitted, "object": "i1",
+		"context": map[string]any{"caller": "feeder", "chain": []string{"feeder"}, "deadlineMs": 5000, "callToken": "tok"},
+	}))
+	if err != nil {
+		t.Fatalf("authorize: %v", err)
+	}
+	if authRaw.(map[string]any)["allow"] != true {
+		t.Fatalf("authorize: got %+v, want allow=true", authRaw)
 	}
 	// Missing iteration is still refused by submit and authorize.
 	if _, err := invokeService(a, TasksService, "feeder", "submit", "op-missing", map[string]any{
@@ -721,7 +690,7 @@ func TestTasksSubmitMatchesAgentPlanReview(t *testing.T) {
 		pluginIID := "i-plugin-" + tc.mode
 		if err := st.Tx(ctx, func(tx *store.Tx) error {
 			for _, id := range []string{agentIID, pluginIID} {
-				cfg := store.Config{Title: id, Workspace: engine.WorkspaceWorktree, Collab: engine.CollabOff, PlanReview: tc.mode, Stop: "list"}
+				cfg := store.Config{Title: id, Workspace: engine.WorkspaceWorktree, PlanReview: tc.mode, Stop: "list"}
 				if _, _, err := tx.InsertIteration(ctx, store.Iteration{ID: id, CreateKey: "ck-" + id, State: store.StatePaused, Config: cfg}); err != nil {
 					return err
 				}
@@ -839,24 +808,11 @@ func TestPlanAdjustmentsThroughAllEntrances(t *testing.T) {
 	}
 	mv2 := mv2Out.(engine.MoveTaskResult)
 
-	// 4. Supervision service: refused at assist, allowed at manage for task.move & task.cancel.
-	if _, err := invoke(a, "super", "task.move", "op-mv-1", map[string]any{"iteration": "i1", "task": "t3", "before": "t2"}); rpcCode(err) != sdk.ErrCodePermissionDenied {
-		t.Fatalf("plugin at assist task.move should be refused, got: %v", err)
-	}
-	if _, err := invoke(a, "super", "task.cancel", "op-can-1", map[string]any{"iteration": "i1", "task": "t2"}); rpcCode(err) != sdk.ErrCodePermissionDenied {
-		t.Fatalf("plugin at assist task.cancel should be refused, got: %v", err)
-	}
-	if err := st.Tx(ctx, func(tx *store.Tx) error {
-		it, _ := tx.Iteration(ctx, "i1")
-		it.Config.Collab = engine.CollabManage
-		return tx.UpdateIteration(ctx, "i1", store.IterationUpdate{Config: &it.Config})
-	}); err != nil {
-		t.Fatal(err)
-	}
+	// 4. Supervision service: authenticated plugin moves task directly.
 	if _, err := invoke(a, "super", "task.move", "op-mv-2", map[string]any{
 		"iteration": "i1", "task": "t3", "before": "t2", "expectedRevision": mv2.Revision,
 	}); err != nil {
-		t.Fatalf("plugin at manage task.move: %v", err)
+		t.Fatalf("plugin task.move: %v", err)
 	}
 
 	// 5. Human ui.iteration.task.cancel cancels t2 and reports downstream t3.
@@ -874,8 +830,42 @@ func TestPlanAdjustmentsThroughAllEntrances(t *testing.T) {
 	}
 }
 
-func TestMemoryAndRequirementsAcrossEntrances(t *testing.T) {
+func TestPersistentMainTopicBindingAndSettingsExpectedRevision(t *testing.T) {
 	a, st := newApp(t)
+	ctx := context.Background()
+	const mainTopic = "web#main#persistent"
+	if err := st.SetMainTopicID(ctx, "i1", mainTopic); err != nil {
+		t.Fatal(err)
+	}
+
+	// Bound main topic can call tool.view without naming iteration.
+	out, err := session(a, mainTopic, "tool.view", map[string]any{})
+	if err != nil {
+		t.Fatalf("tool.view from main topic: %v", err)
+	}
+	board := out.(engine.Board)
+	if board.Iteration.ID != "i1" || board.Iteration.MainTopicID != mainTopic {
+		t.Fatalf("unexpected board from main topic: %+v", board.Iteration)
+	}
+
+	// Settings read from main topic returns current revision.
+	it, _ := st.Iteration(ctx, "i1")
+	// Stale expectedRevision is refused before touching config.
+	_, err = session(a, mainTopic, "tool.settings", map[string]any{
+		"expectedRevision": it.Revision + 99,
+		"direction":        "should fail",
+	})
+	if rpcCode(err) != sdk.ErrCodeInvalidParams || !strings.Contains(err.Error(), "changed since revision") {
+		t.Fatalf("expected stale revision refusal, got: %v", err)
+	}
+	after, _ := st.Iteration(ctx, "i1")
+	if after.Config.Direction != "" {
+		t.Fatalf("stale settings call mutated direction: %q", after.Config.Direction)
+	}
+}
+
+func TestMemoryAndRequirementsAcrossEntrances(t *testing.T) {
+	a, _ := newApp(t)
 	ctx := context.Background()
 
 	// 1. Page puts a memory note.
@@ -928,21 +918,548 @@ func TestMemoryAndRequirementsAcrossEntrances(t *testing.T) {
 		t.Fatalf("unexpected manage.requirements: %+v", req)
 	}
 
-	// 3. Supervision service: observe can read memory/requirements, cannot write; assist can write.
+	// 3. Supervision service: authenticated plugin can read and write memory/requirements.
+	if _, err := invoke(a, "super", "memory.list", "op-ml-1", map[string]any{"iteration": "i1"}); err != nil {
+		t.Fatalf("plugin memory.list: %v", err)
+	}
+	if _, err := invoke(a, "super", "iteration.requirements", "op-rq-1", map[string]any{"iteration": "i1"}); err != nil {
+		t.Fatalf("plugin iteration.requirements: %v", err)
+	}
+	putPlugin, err := invoke(a, "super", "memory.put", "op-mp-1", map[string]any{"iteration": "i1", "key": "k2", "content": "from plugin"})
+	if err != nil {
+		t.Fatalf("plugin memory.put: %v", err)
+	}
+	if note := putPlugin.(engine.MemoryPutResult).Note; note.Source.Kind != "plugin" || note.Source.Ref != "super" {
+		t.Fatalf("plugin memory source not recorded: %+v", note.Source)
+	}
+}
+
+func TestSettingsExpectedRevisionAndPageRoundTrip(t *testing.T) {
+	a, st := newApp(t)
+	ctx := context.Background()
+	a.listAgents = func(context.Context) ([]agentOption, error) {
+		return []agentOption{
+			{AgentID: "worker", Host: "local", Availability: "online"},
+			{AgentID: "reviewer", Host: "local", Availability: "online"},
+		}, nil
+	}
 	if err := st.Tx(ctx, func(tx *store.Tx) error {
-		it, _ := tx.Iteration(ctx, "i1")
-		it.Config.Collab = engine.CollabObserve
+		it, err := tx.Iteration(ctx, "i1")
+		if err != nil {
+			return err
+		}
+		it.Config.Workspace = engine.WorkspaceDir
+		it.Config.Host = "local"
+		it.Config.Root = t.TempDir()
+		it.Config.Workers = []store.Candidate{{Agent: "worker", Host: "local"}}
+		it.Config.Verification = "none"
+		it.Config.Acceptance = "auto"
+		it.Config.Concurrency = 1
 		return tx.UpdateIteration(ctx, "i1", store.IterationUpdate{Config: &it.Config})
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := invoke(a, "super", "memory.list", "op-ml-1", map[string]any{"iteration": "i1"}); err != nil {
-		t.Fatalf("observe memory.list: %v", err)
+
+	// 1. Read current settings via ui.iteration.settings.
+	readOut, err := a.viewCallRaw(ctx, raw(map[string]any{
+		"instance": "x", "view": ViewPage, "method": "ui.iteration.settings",
+		"params":  map[string]any{"iteration": "i1"},
+		"context": map[string]any{"operator": "owner", "actor": "operator", "view": ViewPage},
+	}))
+	if err != nil {
+		t.Fatalf("read settings: %v", err)
 	}
-	if _, err := invoke(a, "super", "iteration.requirements", "op-rq-1", map[string]any{"iteration": "i1"}); err != nil {
-		t.Fatalf("observe iteration.requirements: %v", err)
+	got := readOut.(engine.SettingsResult)
+	if !got.OK || got.Revision < 1 {
+		t.Fatalf("unexpected initial settings: %+v", got)
 	}
-	if _, err := invoke(a, "super", "memory.put", "op-mp-1", map[string]any{"iteration": "i1", "key": "k2", "content": "nope"}); rpcCode(err) != sdk.ErrCodePermissionDenied {
-		t.Fatalf("observe memory.put should be denied, got %v", err)
+	rev1 := got.Revision
+
+	// 2. Save with matching expectedRevision succeeds and bumps revision.
+	updOut, err := a.viewCallRaw(ctx, raw(map[string]any{
+		"instance": "x", "view": ViewPage, "method": "ui.iteration.settings",
+		"params": map[string]any{
+			"iteration": "i1", "expectedRevision": rev1,
+			"title": "Renamed", "direction": "New goal", "reworkLimit": 7, "verification": "none",
+		},
+		"context": map[string]any{"operator": "owner", "actor": "operator", "view": ViewPage, "approvalToken": "approval-token-0123456789"},
+	}))
+	if err != nil {
+		t.Fatalf("update settings: %v", err)
+	}
+	upd := updOut.(engine.SettingsResult)
+	if !upd.OK || upd.Revision != rev1+1 || upd.Config["title"] != "Renamed" || upd.Config["direction"] != "New goal" {
+		t.Fatalf("unexpected updated settings: %+v", upd)
+	}
+
+	// 3. Stale expectedRevision is refused without modifying settings.
+	if _, err := a.viewCallRaw(ctx, raw(map[string]any{
+		"instance": "x", "view": ViewPage, "method": "ui.iteration.settings",
+		"params": map[string]any{
+			"iteration": "i1", "expectedRevision": rev1, "title": "Stale overwrite",
+		},
+		"context": map[string]any{"operator": "owner", "actor": "operator", "view": ViewPage},
+	})); err == nil {
+		t.Fatal("expected stale revision refusal")
+	} else if !strings.Contains(err.Error(), "changed since revision") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	// 4. Agent manage.settings reads the exact same saved settings.
+	agentOut, err := session(a, "web#main#other", "manage.settings", map[string]any{"iteration": "i1"})
+	if err != nil {
+		t.Fatalf("manage.settings read: %v", err)
+	}
+	agentRes := agentOut.(engine.SettingsResult)
+	if agentRes.Revision != upd.Revision || agentRes.Config["title"] != "Renamed" || agentRes.Config["direction"] != "New goal" || agentRes.Config["verification"] != "none" {
+		t.Fatalf("manage.settings mismatch: %+v", agentRes)
+	}
+}
+
+func TestGoalAndExploreConfigAndCompleteOp(t *testing.T) {
+	// 1. Create form validation for stop values.
+	baseCfg := store.Config{
+		Title: "Goal run", Workspace: engine.WorkspaceDir, Host: "local", Root: "/r",
+		Workers: []store.Candidate{{Agent: "worker"}}, Stop: engine.StopGoal,
+		Concurrency: 1, Verification: "none", Acceptance: "auto",
+		PlanReview: "auto", ReworkLimit: 3,
+		Direction: "Deliver feature X", GoalCriteria: "All tests green", Constraints: "No breaking changes",
+	}
+	if got := formIssues(&baseCfg); len(got) != 0 {
+		t.Fatalf("valid goal form should have no issues, got %+v", got)
+	}
+	exploreCfg := baseCfg
+	exploreCfg.Stop = engine.StopExplore
+	if got := formIssues(&exploreCfg); len(got) != 0 {
+		t.Fatalf("valid explore form should have no issues, got %+v", got)
+	}
+	badStop := baseCfg
+	badStop.Stop = "bogus"
+	if got := formIssues(&badStop); len(got) == 0 || got[0].Code != "bad_choice" {
+		t.Fatalf("invalid stop mode should report bad_choice, got %+v", got)
+	}
+
+	// 2. App-level complete operation across session/tool/service/page entrances.
+	a, st := newApp(t)
+	ctx := context.Background()
+	if err := st.Tx(ctx, func(tx *store.Tx) error {
+		it, _ := tx.Iteration(ctx, "i1")
+		it.Config.Workspace = engine.WorkspaceDir
+		it.Config.Stop = engine.StopGoal
+		it.Config.Direction = "Ship feature X"
+		it.Config.GoalCriteria = "At least one accepted deliverable"
+		it.Config.Constraints = "Keep API backwards-compatible"
+		return tx.UpdateIteration(ctx, "i1", store.IterationUpdate{State: store.StateRunning, Config: &it.Config})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := session(a, "web#main#other", "manage.accept", map[string]any{"iteration": "i1", "task": "t1", "outputRev": 1}); err != nil {
+		t.Fatalf("manage.accept: %v", err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		tk, err := st.Task(ctx, "i1", "t1")
+		if err != nil {
+			t.Fatalf("read task t1: %v", err)
+		}
+		if tk.Phase == store.PhaseDone {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("t1 did not reach done after accept (phase=%s)", tk.Phase)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// Bad evidenceJson is rejected with InvalidParams.
+	if _, err := session(a, executorTopic, "tool.complete", map[string]any{
+		"basis": "done", "evidenceJson": "not-json",
+	}); rpcCode(err) != sdk.ErrCodeInvalidParams {
+		t.Fatalf("bad evidenceJson should fail with InvalidParams, got %v", err)
+	}
+
+	// Non-human complete without evidence is refused.
+	if _, err := session(a, "web#main#other", "manage.complete", map[string]any{
+		"iteration": "i1", "basis": "done without evidence",
+	}); rpcCode(err) != sdk.ErrCodeInvalidParams {
+		t.Fatalf("manage.complete without evidence should fail, got %v", err)
+	}
+
+	// Settings and requirements expose stop, goalCriteria, constraints.
+	reqOut, err := session(a, "web#main#other", "manage.requirements", map[string]any{"iteration": "i1"})
+	if err != nil {
+		t.Fatalf("manage.requirements: %v", err)
+	}
+	req := reqOut.(engine.RequirementsView)
+	if req.Direction.Stop != engine.StopGoal || req.Direction.GoalCriteria != "At least one accepted deliverable" || req.Direction.Constraints != "Keep API backwards-compatible" {
+		t.Fatalf("unexpected requirements direction: %+v", req.Direction)
+	}
+
+	// Complete succeeds with valid evidenceJson via tool.complete.
+	compOut, err := session(a, executorTopic, "tool.complete", map[string]any{
+		"basis":        "Feature X verified and accepted",
+		"evidenceJson": `["t1@v1"]`,
+	})
+	if err != nil {
+		t.Fatalf("tool.complete: %v", err)
+	}
+	comp := compOut.(engine.IterationChanged)
+	if comp.Iteration.State != store.StateCompleted {
+		t.Fatalf("unexpected complete result: %+v", comp)
+	}
+	if pageOps["ui.iteration.complete"] != "complete" {
+		t.Fatalf("ui.iteration.complete not mapped in pageOps")
+	}
+}
+
+func TestLimitsSettingsAndValidation(t *testing.T) {
+	a, st := newApp(t)
+	ctx := context.Background()
+	a.listAgents = func(context.Context) ([]agentOption, error) {
+		return []agentOption{
+			{AgentID: "worker", Host: "local", Availability: "online"},
+		}, nil
+	}
+	if err := st.Tx(ctx, func(tx *store.Tx) error {
+		it, err := tx.Iteration(ctx, "i1")
+		if err != nil {
+			return err
+		}
+		it.Config.Workspace = engine.WorkspaceDir
+		it.Config.Host = "local"
+		it.Config.Root = t.TempDir()
+		it.Config.Workers = []store.Candidate{{Agent: "worker", Host: "local"}}
+		it.Config.Verification = "none"
+		it.Config.Acceptance = "auto"
+		it.Config.Concurrency = 1
+		return tx.UpdateIteration(ctx, "i1", store.IterationUpdate{Config: &it.Config})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	pageCall := func(method string, params map[string]any) (any, error) {
+		return a.viewCallRaw(ctx, raw(map[string]any{
+			"instance": "x", "view": ViewPage, "method": method, "params": params,
+			"context": map[string]any{"operator": "owner", "actor": "operator", "view": ViewPage},
+		}))
+	}
+
+	// 1. Page UI updates limits and gets back limitsStatus.
+	out, err := pageCall("ui.iteration.settings", map[string]any{
+		"iteration": "i1",
+		"limits": map[string]any{
+			"window":          map[string]any{"start": "23:00", "end": "07:00"},
+			"maxTasks":        5,
+			"dailyTokenLimit": 200000,
+			"quotaReservePct": 15,
+			"timezone":        "America/New_York",
+		},
+	})
+	if err != nil {
+		t.Fatalf("ui.iteration.settings limits: %v", err)
+	}
+	res := out.(engine.SettingsResult)
+	if !res.OK || len(res.Issues) != 0 {
+		t.Fatalf("expected ok, got %+v", res)
+	}
+	if res.LimitsStatus == nil || res.LimitsStatus.Timezone != "America/New_York" {
+		t.Fatalf("expected LimitsStatus with America/New_York, got %+v", res.LimitsStatus)
+	}
+
+	// 2. Agent manage.settings reads and updates limits; tool.settings accepts limitsJson.
+	agentOut, err := session(a, "web#main#other", "manage.settings", map[string]any{"iteration": "i1"})
+	if err != nil {
+		t.Fatalf("manage.settings read: %v", err)
+	}
+	agentRes := agentOut.(engine.SettingsResult)
+	if agentRes.Config["limits"] == nil || agentRes.LimitsStatus == nil {
+		t.Fatalf("expected limits in manage.settings: %+v", agentRes)
+	}
+	toolOut, err := session(a, executorTopic, "tool.settings", map[string]any{
+		"limitsJson": `{"maxTasks":3,"dailyTokenLimit":100000,"timezone":"Asia/Shanghai"}`,
+	})
+	if err != nil {
+		t.Fatalf("tool.settings limitsJson: %v", err)
+	}
+	toolRes := toolOut.(engine.SettingsResult)
+	if !toolRes.OK || toolRes.LimitsStatus == nil || toolRes.LimitsStatus.Timezone != "Asia/Shanghai" {
+		t.Fatalf("unexpected tool.settings result: %+v", toolRes)
+	}
+
+	// 3. Invalid limits are rejected with structured codes.
+	badCases := []struct {
+		name   string
+		limits map[string]any
+		code   string
+	}{
+		{"bad window", map[string]any{"window": map[string]any{"start": "09:00", "end": "09:00"}}, "bad_limit_window"},
+		{"bad timezone", map[string]any{"timezone": "Mars/Phobos"}, "bad_limit_timezone"},
+		{"bad quota", map[string]any{"quotaReservePct": 100}, "bad_limit_quota_reserve"},
+		{"bad maxTasks", map[string]any{"maxTasks": -1}, "bad_limit_max_tasks"},
+		{"bad dailyTokenLimit", map[string]any{"dailyTokenLimit": -5}, "bad_limit_daily_tokens"},
+		{"bad deadline", map[string]any{"deadline": -10}, "bad_limit_deadline"},
+	}
+	for _, tc := range badCases {
+		badOut, err := pageCall("ui.iteration.settings", map[string]any{
+			"iteration": "i1",
+			"limits":    tc.limits,
+		})
+		if err != nil {
+			t.Fatalf("%s: unexpected rpc err: %v", tc.name, err)
+		}
+		badRes := badOut.(engine.SettingsResult)
+		if badRes.OK || len(badRes.Issues) == 0 || badRes.Issues[0].Code != tc.code {
+			t.Fatalf("%s: want issue %s, got %+v", tc.name, tc.code, badRes.Issues)
+		}
+	}
+
+	// 4. Clearing limits with null restores unlimited state.
+	clrOut, err := pageCall("ui.iteration.settings", map[string]any{
+		"iteration": "i1",
+		"limits":    nil,
+	})
+	if err != nil {
+		t.Fatalf("clear limits: %v", err)
+	}
+	clrRes := clrOut.(engine.SettingsResult)
+	if !clrRes.OK || clrRes.Config["limits"] != nil {
+		t.Fatalf("expected cleared limits, got %+v", clrRes.Config["limits"])
+	}
+}
+
+// Legacy iterations storing collab=off/observe/assist/manage in SQLite all behave identically for plugin calls,
+// matching regular agent calls, while recording the plugin caller identity and silently ignoring collab params.
+func TestLegacyStoredCollabValuesBehaveIdenticallyToAgentCalls(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(dir, func() int64 { return time.Now().UnixMilli() })
+	if err != nil {
+		t.Fatal(err)
+	}
+	mem, err := memory.Open(context.Background(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng := engine.New(engine.Options{Store: st, Memory: mem})
+	a := New(io.Discard)
+	a.st, a.mem, a.eng = st, mem, eng
+	close(a.ready)
+	t.Cleanup(func() { eng.Stop(); _ = st.Close(); _ = mem.Close() })
+
+	ctx := context.Background()
+	rawDB, err := sql.Open("sqlite", filepath.Join(dir, "iteration-v2.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = rawDB.Close() })
+
+	levels := []string{"off", "observe", "assist", "manage"}
+	// Create one iteration per legacy collab value plus one baseline for a regular agent call.
+	ids := make([]string, 0, len(levels)+1)
+	for _, level := range levels {
+		ids = append(ids, "i-"+level)
+	}
+	ids = append(ids, "i-agent")
+
+	if err := st.Tx(ctx, func(tx *store.Tx) error {
+		for _, id := range ids {
+			cfg := store.Config{Title: id, Workspace: engine.WorkspaceDir, Host: "local", Root: dir, PlanReview: "first", Stop: "list"}
+			if _, _, err := tx.InsertIteration(ctx, store.Iteration{ID: id, CreateKey: "ck-" + id, State: store.StatePaused, Config: cfg}); err != nil {
+				return err
+			}
+			if _, err := tx.AddTasks(ctx, id, []store.NewTask{{SourceKey: "s1", Spec: store.TaskSpec{Title: "first"}, Approved: true}}); err != nil {
+				return err
+			}
+			if err := tx.InsertRun(ctx, store.Run{ID: "r-" + id, IID: id, Task: "t1", Role: store.RoleWork, Agent: "fake", TopicKey: "k-" + id, TopicID: "t-" + id,
+				State: store.RunCollected, StartedAt: 1, EndedAt: 2}); err != nil {
+				return err
+			}
+			if err := tx.InsertOutput(ctx, store.Output{IID: id, Task: "t1", Rev: 1, RunID: "r-" + id, SpecRev: 1, Body: "output"}); err != nil {
+				return err
+			}
+			if err := tx.UpdateTask(ctx, id, "t1", store.TaskUpdate{Phase: store.PhaseAccept, OutputRev: intp(1)}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Inject legacy "collab" JSON fields directly into SQLite config rows.
+	for _, level := range levels {
+		iid := "i-" + level
+		var cfgJSON string
+		if err := rawDB.QueryRowContext(ctx, `SELECT config FROM iterations WHERE id = ?`, iid).Scan(&cfgJSON); err != nil {
+			t.Fatalf("read raw config %s: %v", iid, err)
+		}
+		var m map[string]any
+		if err := json.Unmarshal([]byte(cfgJSON), &m); err != nil {
+			t.Fatal(err)
+		}
+		m["collab"] = level
+		patched, _ := json.Marshal(m)
+		if _, err := rawDB.ExecContext(ctx, `UPDATE iterations SET config = ? WHERE id = ?`, string(patched), iid); err != nil {
+			t.Fatalf("inject legacy collab=%s: %v", level, err)
+		}
+	}
+
+	// Run the same sequence of operations via a regular agent on i-agent.
+	agentAdded, err := session(a, "web#main#agent", "manage.tasks.add", map[string]any{"iteration": "i-agent", "text": "added"})
+	if err != nil {
+		t.Fatalf("agent manage.tasks.add: %v", err)
+	}
+	agentEdited, err := session(a, "web#main#agent", "manage.task.edit", map[string]any{"iteration": "i-agent", "task": "t2", "body": "edited"})
+	if err != nil {
+		t.Fatalf("agent manage.task.edit: %v", err)
+	}
+	agentVerified, err := session(a, "web#main#agent", "manage.verify", map[string]any{"iteration": "i-agent", "task": "t1", "rev": 1, "decision": "pass", "basis": "ok"})
+	if err != nil {
+		t.Fatalf("agent manage.verify: %v", err)
+	}
+	agentMem, err := session(a, "web#main#agent", "manage.memory.put", map[string]any{"iteration": "i-agent", "key": "k1", "content": "note"})
+	if err != nil {
+		t.Fatalf("agent manage.memory.put: %v", err)
+	}
+	agentSettings, err := session(a, "web#main#agent", "manage.settings", map[string]any{"iteration": "i-agent", "collab": "off"})
+	if err != nil {
+		t.Fatalf("agent manage.settings with legacy collab param should ignore it: %v", err)
+	}
+	if _, hasCollab := agentSettings.(engine.SettingsResult).Config["collab"]; hasCollab {
+		t.Fatalf("agent settings should omit collab: %+v", agentSettings.(engine.SettingsResult).Config)
+	}
+
+	// Run the exact same operations via an authenticated plugin across all 4 legacy stored collab values.
+	for _, level := range levels {
+		iid := "i-" + level
+		if _, err := invoke(a, "super-plugin", "progress.get", "", map[string]any{"iteration": iid}); err != nil {
+			t.Fatalf("collab=%s progress.get: %v", level, err)
+		}
+		pAdded, err := invoke(a, "super-plugin", "task.add", "op-add-"+level, map[string]any{"iteration": iid, "text": "added"})
+		if err != nil {
+			t.Fatalf("collab=%s task.add: %v", level, err)
+		}
+		if len(pAdded.(engine.AddResult).Tasks) != len(agentAdded.(engine.AddResult).Tasks) ||
+			pAdded.(engine.AddResult).Tasks[0].Approved != agentAdded.(engine.AddResult).Tasks[0].Approved ||
+			pAdded.(engine.AddResult).Tasks[0].Source.Kind != "plugin" || pAdded.(engine.AddResult).Tasks[0].Source.ID != "super-plugin" {
+			t.Fatalf("collab=%s task.add mismatch: %+v", level, pAdded)
+		}
+		pEdited, err := invoke(a, "super-plugin", "task.edit", "op-edit-"+level, map[string]any{"iteration": iid, "task": "t2", "body": "edited"})
+		if err != nil {
+			t.Fatalf("collab=%s task.edit: %v", level, err)
+		}
+		if pEdited.(engine.EditTaskResult).Spec.Body != agentEdited.(engine.EditTaskResult).Spec.Body {
+			t.Fatalf("collab=%s task.edit mismatch: %+v", level, pEdited)
+		}
+		pVerified, err := invoke(a, "super-plugin", "task.verify", "op-ver-"+level, map[string]any{"iteration": iid, "task": "t1", "rev": 1, "decision": "pass", "basis": "ok"})
+		if err != nil {
+			t.Fatalf("collab=%s task.verify: %v", level, err)
+		}
+		if pVerified.(engine.VerifyResult).Rev != agentVerified.(engine.VerifyResult).Rev {
+			t.Fatalf("collab=%s task.verify mismatch: %+v", level, pVerified)
+		}
+		pMem, err := invoke(a, "super-plugin", "memory.put", "op-mem-"+level, map[string]any{"iteration": iid, "key": "k1", "content": "note"})
+		if err != nil {
+			t.Fatalf("collab=%s memory.put: %v", level, err)
+		}
+		if pMem.(engine.MemoryPutResult).Note.Content != agentMem.(engine.MemoryPutResult).Note.Content ||
+			pMem.(engine.MemoryPutResult).Note.Source.Kind != "plugin" || pMem.(engine.MemoryPutResult).Note.Source.Ref != "super-plugin" {
+			t.Fatalf("collab=%s memory.put mismatch: %+v", level, pMem)
+		}
+		pSettings, err := invoke(a, "super-plugin", "iteration.settings", "op-set-"+level, map[string]any{"iteration": iid, "collab": "manage"})
+		if err != nil {
+			t.Fatalf("collab=%s iteration.settings with legacy collab param: %v", level, err)
+		}
+		if _, hasCollab := pSettings.(engine.SettingsResult).Config["collab"]; hasCollab {
+			t.Fatalf("collab=%s settings should omit collab: %+v", level, pSettings.(engine.SettingsResult).Config)
+		}
+		pSub, err := invokeService(a, TasksService, "feeder-plugin", "submit", "op-sub-"+level, map[string]any{
+			"iteration": iid, "deliveryId": "del-" + level, "tasks": []map[string]any{{"title": "delivered"}},
+		})
+		if err != nil || len(pSub.(engine.AddResult).Tasks) != 1 || pSub.(engine.AddResult).Tasks[0].Source.ID != "feeder-plugin" {
+			t.Fatalf("collab=%s iteration.tasks submit: %+v %v", level, pSub, err)
+		}
+		if _, err := invoke(a, "super-plugin", "task.cancel", "op-can-"+level, map[string]any{"iteration": iid, "task": "t2"}); err != nil {
+			t.Fatalf("collab=%s task.cancel: %v", level, err)
+		}
+		if _, err := invoke(a, "super-plugin", "task.accept", "op-acc-"+level, map[string]any{"iteration": iid, "task": "t1", "outputRev": 1}); err != nil {
+			t.Fatalf("collab=%s task.accept: %v", level, err)
+		}
+		if _, err := invoke(a, "super-plugin", "iteration.terminate", "op-term-"+level, map[string]any{"iteration": iid}); err != nil {
+			t.Fatalf("collab=%s iteration.terminate: %v", level, err)
+		}
+	}
+
+	// Passing collab in create form JSON is also silently ignored.
+	createFields, err := formFields(raw(map[string]any{"title": "legacy", "collab": "off"}))
+	if err != nil {
+		t.Fatalf("formFields with legacy collab: %v", err)
+	}
+	if _, err := decodeForm(createFields); err != nil {
+		t.Fatalf("decodeForm with legacy collab: %v", err)
+	}
+}
+
+func TestFollowUpPrefixConfigValidationAndManagerStrip(t *testing.T) {
+	known := []agentOption{
+		{AgentID: "w1", Host: "local"},
+		{AgentID: "r1", Host: "local"},
+		{AgentID: "mgr", Host: "local"},
+	}
+	workers, issues := candidates(known, "local", []store.Candidate{{Agent: "w1", FollowUpPrefix: "  [worker-prefix]  "}})
+	if len(issues) != 0 {
+		t.Fatalf("unexpected issues: %+v", issues)
+	}
+	if workers[0].FollowUpPrefix != "[worker-prefix]" {
+		t.Fatalf("worker prefix = %q, want %q", workers[0].FollowUpPrefix, "[worker-prefix]")
+	}
+	reviewers, issues := candidates(known, "local", []store.Candidate{{Agent: "r1", FollowUpPrefix: " [reviewer-prefix] "}})
+	if len(issues) != 0 {
+		t.Fatalf("unexpected reviewer issues: %+v", issues)
+	}
+	if reviewers[0].FollowUpPrefix != "[reviewer-prefix]" {
+		t.Fatalf("reviewer prefix = %q, want %q", reviewers[0].FollowUpPrefix, "[reviewer-prefix]")
+	}
+
+	cfg := store.Config{
+		Title:        "prefix test",
+		Workspace:    engine.WorkspaceDir,
+		Host:         "local",
+		Root:         "/tmp/repo",
+		Workers:      workers,
+		Reviewers:    reviewers,
+		Verification: "all",
+		Acceptance:   "auto",
+		PlanReview:   "auto",
+		ReworkLimit:  2,
+		Stop:         engine.StopList,
+	}
+
+	// Setting and clearing prefix via mergeForm round-trips cleanly.
+	fields, err := formFields(raw(map[string]any{
+		"workers":   []map[string]any{{"agent": "w1", "followUpPrefix": ""}},
+		"reviewers": []map[string]any{{"agent": "r1"}},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	merged, err := decodeForm(mergeForm(cfg, fields))
+	if err != nil {
+		t.Fatal(err)
+	}
+	clearedW, _ := candidates(known, "local", merged.Workers)
+	clearedR, _ := candidates(known, "local", merged.Reviewers)
+	if clearedW[0].FollowUpPrefix != "" || clearedR[0].FollowUpPrefix != "" {
+		t.Fatalf("expected cleared prefixes, got workers=%+v reviewers=%+v", clearedW, clearedR)
+	}
+	// Unrelated settings update preserves existing followUpPrefix.
+	titleOnly, err := formFields(raw(map[string]any{"title": "renamed"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept, err := decodeForm(mergeForm(cfg, titleOnly))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kept.Workers[0].FollowUpPrefix != "[worker-prefix]" || kept.Reviewers[0].FollowUpPrefix != "[reviewer-prefix]" {
+		t.Fatalf("expected preserved prefixes, got workers=%+v reviewers=%+v", kept.Workers, kept.Reviewers)
 	}
 }

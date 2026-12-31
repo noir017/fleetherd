@@ -799,6 +799,31 @@ describe('validateGatewayPluginDir and validateGatewayPluginDirs', () => {
       expect(bad.ok).toBe(false);
     }
   });
+
+  it('accepts valid contributes.topicSection and rejects unknown section names', () => {
+    const ok = parseGatewayPluginManifest(
+      minimalManifest({
+        contributes: {
+          topicSection: 'iterate',
+        },
+      })
+    );
+    expect(ok.ok).toBe(true);
+    if (ok.ok) {
+      expect(ok.manifest.contributes?.topicSection).toBe('iterate');
+    }
+
+    for (const badSection of ['running', 'idle', 'custom', '', 123]) {
+      const bad = parseGatewayPluginManifest(
+        minimalManifest({
+          contributes: {
+            topicSection: badSection,
+          },
+        })
+      );
+      expect(bad.ok).toBe(false);
+    }
+  });
 });
 
 describe('gateway plugin documentation examples', () => {
@@ -817,4 +842,13 @@ describe('gateway plugin documentation examples', () => {
       }
     });
   }
+});
+
+describe('bundled plugin manifests', () => {
+  it('validates plugins/iteration/fleetherd-gateway-plugin.json directly from source', () => {
+    const manifestPath = path.join(REPO_ROOT, 'plugins', 'iteration', GATEWAY_PLUGIN_MANIFEST_FILENAME);
+    const raw: unknown = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    const parsed = parseGatewayPluginManifest(raw);
+    expect(parsed.ok, parsed.ok ? '' : parsed.error).toBe(true);
+  });
 });

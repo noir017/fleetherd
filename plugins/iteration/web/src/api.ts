@@ -20,6 +20,41 @@ export interface Candidate {
   readonly host?: string;
   readonly model?: string;
   readonly effort?: string;
+  readonly followUpPrefix?: string;
+}
+
+export interface TimeWindow {
+  readonly start: string;
+  readonly end: string;
+}
+
+export interface LimitsConfig {
+  readonly timezone?: string;
+  readonly window?: TimeWindow;
+  readonly deadline?: number;
+  readonly maxTasks?: number;
+  readonly dailyTokenLimit?: number;
+  readonly quotaReservePct?: number;
+}
+
+export interface AgentQuotaInfo {
+  readonly agent: string;
+  readonly status: 'ok' | 'below_reserve' | 'unknown';
+  readonly remainingPct?: number;
+  readonly resetsAt?: number;
+}
+
+export interface LimitsStatus {
+  readonly active: boolean;
+  readonly blockedBy?: 'window' | 'daily_tokens' | 'deadline' | 'max_tasks' | 'quota_reserve';
+  readonly resumeAt?: number;
+  readonly timezone?: string;
+  readonly todayTokens: number;
+  readonly todayTurns: number;
+  readonly unknownTurns?: number;
+  readonly tasksDone: number;
+  readonly quotaStatus?: 'ok' | 'below_reserve' | 'unknown';
+  readonly quotaAgents?: readonly AgentQuotaInfo[];
 }
 
 export interface Summary {
@@ -27,6 +62,9 @@ export interface Summary {
   readonly title: string;
   readonly state: string;
   readonly reason?: Said;
+  readonly stop?: string;
+  readonly goalCriteria?: string;
+  readonly constraints?: string;
   readonly host: string;
   readonly root: string;
   readonly workspace?: string;
@@ -52,8 +90,10 @@ export interface Summary {
     readonly resolving?: boolean;
     readonly agent?: string;
     readonly topicId?: string;
+    readonly waitUntil?: number;
   };
   readonly mainTopicId?: string;
+  readonly limits?: LimitsStatus;
   readonly waitUntil?: number;
   readonly actions?: readonly string[];
 }
@@ -142,12 +182,13 @@ export interface TaskRow {
   readonly workTopicId?: string;
   readonly reviewTopicId?: string;
   readonly runState?: string;
+  readonly takenOver?: { readonly by: ActorRef; readonly at: number; readonly reason?: string };
   readonly gaps?: readonly string[];
   readonly review?: Verdict;
   readonly accepted?: boolean;
   readonly acceptance?: Acceptance;
   readonly delivery?: Delivery;
-  readonly landing?: { readonly state: string; readonly branch?: string; readonly reason?: string; readonly detail?: Said };
+  readonly landing?: { readonly state: string; readonly branch?: string; readonly reason?: string; readonly detail?: Said; readonly waitUntil?: number };
   readonly staleInputs?: readonly { readonly task: string; readonly usedRev: number; readonly nowRev: number }[];
   readonly git?: { readonly head?: string; readonly commits?: number; readonly filesTotal?: number };
   readonly reply?: { readonly status: string; readonly chars?: number };
@@ -163,9 +204,39 @@ export interface TaskRow {
 export interface Board {
   readonly iteration: Summary;
   readonly tasks: readonly TaskRow[];
+  readonly taskOrder?: readonly string[];
   readonly seq: number;
+  readonly incremental?: boolean;
+  readonly unchanged?: boolean;
 }
 
+/** Merge an incremental or unchanged board response into the previous full board. */
+export function mergeBoard(prev: Board | undefined, incoming: Board): Board {
+  if (incoming.unchanged && prev) {
+    return incoming.seq > prev.seq ? { ...prev, seq: incoming.seq } : prev;
+  }
+  if (incoming.incremental && prev) {
+    const byId = new Map(prev.tasks.map((r) => [r.id, r]));
+    for (const r of incoming.tasks) byId.set(r.id, r);
+    let tasks: TaskRow[];
+    if (incoming.taskOrder?.length) {
+      tasks = [];
+      for (const id of incoming.taskOrder) {
+        const row = byId.get(id);
+        if (row) tasks.push(row);
+      }
+    } else {
+      const seen = new Set<string>();
+      tasks = prev.tasks.map((r) => {
+        seen.add(r.id);
+        return byId.get(r.id) ?? r;
+      });
+      for (const r of incoming.tasks) if (!seen.has(r.id)) tasks.push(r);
+    }
+    return { iteration: incoming.iteration, tasks, seq: incoming.seq };
+  }
+  return incoming;
+}
 export interface GitFacts {
   readonly branch: string;
   readonly base: string;
@@ -208,6 +279,7 @@ export interface Run {
   readonly error?: Said;
   readonly reason?: string;
   readonly brief?: string;
+  readonly takenOver?: { readonly by: ActorRef; readonly at: number; readonly reason?: string };
   readonly outputRev?: number;
   readonly startedAt: number;
   readonly endedAt?: number;
@@ -408,8 +480,8 @@ export class Api {
     return this.call('ui.iterations.list');
   }
 
-  board(iteration: string): Promise<Board> {
-    return this.call('ui.iteration.board', { iteration });
+  board(iteration: string, sinceSeq?: number): Promise<Board> {
+    return this.call('ui.iteration.board', sinceSeq && sinceSeq > 0 ? { iteration, sinceSeq } : { iteration });
   }
 
   task(iteration: string, task: string, body = false): Promise<TaskDetail> {

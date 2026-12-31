@@ -24,6 +24,7 @@ type LandingSummary struct {
 	Branch    string     `json:"branch"`
 	Reason    string     `json:"reason,omitempty"`
 	Detail    *store.Msg `json:"detail,omitempty"`
+	WaitUntil int64      `json:"waitUntil,omitempty"`
 	Resolving bool       `json:"resolving,omitempty"`
 	Agent     string     `json:"agent,omitempty"`
 	TopicID   string     `json:"topicId,omitempty"`
@@ -40,6 +41,10 @@ type IterationSummary struct {
 	Title        string          `json:"title"`
 	State        string          `json:"state"`
 	Reason       *store.Msg      `json:"reason,omitempty"`
+	WaitUntil    int64           `json:"waitUntil,omitempty"`
+	Stop         string          `json:"stop,omitempty"`
+	GoalCriteria string          `json:"goalCriteria,omitempty"`
+	Constraints  string          `json:"constraints,omitempty"`
 	Workspace    string          `json:"workspace"`
 	Host         string          `json:"host"`
 	Root         string          `json:"root"`
@@ -56,6 +61,7 @@ type IterationSummary struct {
 	Needs        int             `json:"needs"`
 	Current      *Current        `json:"current,omitempty"`
 	Landing      *LandingSummary `json:"landing,omitempty"`
+	Limits       *LimitsStatus   `json:"limits,omitempty"`
 	MainTopicID  string          `json:"mainTopicId,omitempty"`
 	Actions      []string        `json:"actions"`
 	CreatedAt    int64           `json:"createdAt"`
@@ -96,6 +102,7 @@ type TaskRow struct {
 	Phase         string            `json:"phase"`
 	WaitReason    string            `json:"waitReason,omitempty"`
 	WaitDetail    *store.Msg        `json:"waitDetail,omitempty"`
+	WaitUntil     int64             `json:"waitUntil,omitempty"`
 	Approved      bool              `json:"approved"`
 	Needs         []string          `json:"needs,omitempty"`
 	Revision      int               `json:"revision"`
@@ -114,6 +121,7 @@ type TaskRow struct {
 	WorkTopicID   string            `json:"workTopicId,omitempty"`
 	ReviewTopicID string            `json:"reviewTopicId,omitempty"`
 	RunState      string            `json:"runState,omitempty"`
+	TakenOver     *store.Takeover   `json:"takenOver,omitempty"`
 	Gaps          []string          `json:"gaps,omitempty"`
 	Review        *store.Verdict    `json:"review,omitempty"`
 	Accepted      bool              `json:"accepted,omitempty"`
@@ -128,9 +136,12 @@ type TaskRow struct {
 }
 
 type Board struct {
-	Iteration IterationSummary `json:"iteration"`
-	Tasks     []TaskRow        `json:"tasks"`
-	Seq       int64            `json:"seq"`
+	Iteration   IterationSummary `json:"iteration"`
+	Tasks       []TaskRow        `json:"tasks"`
+	TaskOrder   []string         `json:"taskOrder,omitempty"`
+	Seq         int64            `json:"seq"`
+	Incremental bool             `json:"incremental,omitempty"`
+	Unchanged   bool             `json:"unchanged,omitempty"`
 }
 
 type RunRow struct {
@@ -148,6 +159,7 @@ type RunRow struct {
 	Reason    string `json:"reason,omitempty"`
 	Brief     string `json:"brief,omitempty"`
 	Error     string `json:"error,omitempty"`
+	TakenOver *store.Takeover `json:"takenOver,omitempty"`
 	StartedAt int64  `json:"startedAt"`
 	EndedAt   int64  `json:"endedAt,omitempty"`
 }
@@ -208,6 +220,9 @@ func (f *facts) row(t store.Task) TaskRow {
 	row := TaskRow{ID: t.ID, Title: t.Spec.Title, Phase: t.Phase, WaitReason: t.WaitReason, WaitDetail: t.WaitDetail, Approved: t.Approved,
 		Needs: t.Needs, Revision: t.Revision, SpecRev: t.SpecRev, Priority: t.Priority, Position: t.Position, Reworks: t.Reworks, Verify: t.Spec.Verify, SelfAccept: t.Spec.SelfAccept,
 		OutputRev: t.OutputRev, Source: t.Spec.Source}
+	if isAgentWait(t.WaitReason) && t.WakeAt > 0 {
+		row.WaitUntil = t.WakeAt
+	}
 	if cands := workCandidates(f.it.Config, t); len(cands) > 0 {
 		row.EffectiveAgent, row.EffectiveModel = cands[0].Agent, cands[0].Model
 	}
@@ -223,6 +238,7 @@ func (f *facts) row(t store.Task) TaskRow {
 	}
 	active := false
 	var lastWork *store.Run
+	var activeRun *store.Run
 	for i := range f.runs {
 		r := f.runs[i]
 		if r.Task != t.ID {
@@ -230,6 +246,7 @@ func (f *facts) row(t store.Task) TaskRow {
 		}
 		if r.EndedAt == 0 {
 			active, row.RunState = true, r.State
+			activeRun = &f.runs[i]
 		}
 		switch r.Role {
 		case store.RoleWork:
@@ -259,12 +276,35 @@ func (f *facts) row(t store.Task) TaskRow {
 	if lastWork != nil {
 		row.StaleInputs = f.stale(lastWork.Input.Inputs)
 	}
+	if activeRun != nil && activeRun.Result.Takeover != nil {
+		row.WaitReason = WaitTakenOver
+		row.TakenOver = activeRun.Result.Takeover
+	}
 	row.Actions = actions(f.it.Config, t, o, ok, active)
+	if activeRun != nil && activeRun.TopicID != "" && f.it.State != store.StateTerminated {
+		if activeRun.Result.Takeover != nil {
+			row.Actions = append(row.Actions, "handback")
+		} else {
+			row.Actions = append(row.Actions, "takeover")
+		}
+	}
 	switch {
 	case f.it.State == store.StateTerminated:
 		row.Actions = keep(row.Actions, "diff")
 	case f.it.Config.Workspace == WorkspaceDir:
 		row.Actions = slices.DeleteFunc(row.Actions, func(a string) bool { return a == "inspect" || a == "diff" })
+	}
+	return row
+}
+
+// listRow omits fields repeated across every row or long review prose; expanding a task reads them via TaskDetail.
+func (f *facts) listRow(t store.Task) TaskRow {
+	row := f.row(t)
+	row.EffectiveMethod = ""
+	if row.Review != nil && row.Review.Basis != "" {
+		v := *row.Review
+		v.Basis = ""
+		row.Review = &v
 	}
 	return row
 }
@@ -357,7 +397,9 @@ func (e *Engine) summary(ctx context.Context, it store.Iteration, f *facts) (Ite
 			return IterationSummary{}, err
 		}
 	}
-	s := IterationSummary{ID: it.ID, Title: it.Config.Title, State: it.State, Reason: it.StateReason, Workspace: it.Config.Workspace,
+	s := IterationSummary{ID: it.ID, Title: it.Config.Title, State: it.State, Reason: it.StateReason,
+		WaitUntil: it.WakeAt,
+		Stop: it.Config.Stop, GoalCriteria: it.Config.GoalCriteria, Constraints: it.Config.Constraints, Workspace: it.Config.Workspace,
 		Host: it.Config.Host, Root: it.Config.Root,
 		TargetBranch: it.Config.TargetBranch, BaselineOID: it.BaselineOID, Concurrency: it.Config.Concurrency,
 		Verification: it.Config.Verification, Acceptance: it.Config.Acceptance, ReworkLimit: it.Config.ReworkLimit,
@@ -375,9 +417,12 @@ func (e *Engine) summary(ctx context.Context, it store.Iteration, f *facts) (Ite
 		}
 	}
 	for _, r := range f.runs {
-		if r.Role == store.RoleManager && r.TopicID != "" {
+		if r.Role == store.RoleManager && r.TopicKey == legacyManagerTopicKey(it.ID) && r.TopicID != "" {
 			s.MainTopicID = r.TopicID
 		}
+	}
+	if it.MainTopicID != "" {
+		s.MainTopicID = it.MainTopicID
 	}
 	var first *store.Run
 	for _, t := range f.tasks {
@@ -386,7 +431,7 @@ func (e *Engine) summary(ctx context.Context, it store.Iteration, f *facts) (Ite
 		switch {
 		case t.Phase == store.PhaseDone || t.Phase == store.PhaseSkipped || t.Phase == store.PhaseCancelled:
 			s.Counts.Done++
-		case t.WaitReason != "" || !t.Approved:
+		case t.WaitReason != "" || !t.Approved || (busy && r.Result.Takeover != nil):
 			s.Counts.Waiting++
 		case busy || t.Phase != store.PhaseWork:
 			s.Counts.Working++
@@ -399,6 +444,7 @@ func (e *Engine) summary(ctx context.Context, it store.Iteration, f *facts) (Ite
 		}
 	}
 	s.Landing = f.landing()
+	s.Limits = e.limitsStatus(ctx, it, f.tasks, false)
 	items := f.decisions()
 	s.Needs = len(items)
 	s.Actions = iterationActions(it, s.Landing != nil)
@@ -414,6 +460,9 @@ func (f *facts) landing() *LandingSummary {
 			}
 			l.Pending++
 			l.Reason, l.Detail = d.Fallback.Reason, d.Fallback.Detail
+			if isAgentWait(l.Reason) && f.it.WakeAt > 0 {
+				l.WaitUntil = f.it.WakeAt
+			}
 		}
 	}
 	if l != nil {
@@ -453,23 +502,40 @@ func (f *facts) decisions() []Decision {
 	var out []Decision
 	for _, t := range f.tasks {
 		kind := t.WaitReason
+		since := t.UpdatedAt
+		if r := f.takenOverRun(t.ID); r != nil {
+			kind = WaitTakenOver
+			if r.Result.Takeover.At > 0 {
+				since = r.Result.Takeover.At
+			}
+		}
 		if kind == "" && !t.Approved && t.Phase == store.PhaseWork {
 			kind = "approve"
 		}
-		if kind == "" || kind == WaitAgents {
+		if kind == "" || isAgentWait(kind) {
 			continue
 		}
 		row := f.row(t)
-		out = append(out, Decision{ID: f.it.ID + "/" + t.ID, Iteration: f.it.ID, IterationTitle: f.it.Config.Title, Kind: kind, Since: t.UpdatedAt,
+		out = append(out, Decision{ID: f.it.ID + "/" + t.ID, Iteration: f.it.ID, IterationTitle: f.it.Config.Title, Kind: kind, Since: since,
 			Detail: t.WaitDetail, Row: &row, Actions: row.Actions})
 	}
 	if l := f.landing(); l != nil {
-		if !l.Resolving && l.Reason != WaitMergeConflict && l.Reason != WaitCheckFailed {
+		if !l.Resolving && l.Reason != WaitMergeConflict && l.Reason != WaitCheckFailed && !isAgentWait(l.Reason) {
 			out = append(out, Decision{ID: f.it.ID + "/landing", Iteration: f.it.ID, IterationTitle: f.it.Config.Title, Kind: "landing",
 				Since: f.it.UpdatedAt, Detail: l.Detail, Actions: []string{"retry_landing"}})
 		}
 	}
 	return out
+}
+
+func (f *facts) takenOverRun(taskID string) *store.Run {
+	for i := range f.runs {
+		r := &f.runs[i]
+		if r.EndedAt == 0 && r.Task == taskID && r.Result.Takeover != nil {
+			return r
+		}
+	}
+	return nil
 }
 
 // Decisions lists what waits for someone in one iteration, or in every one the caller may see.
@@ -515,10 +581,81 @@ func (e *Engine) Board(ctx context.Context, it store.Iteration) (Board, error) {
 	}
 	b := Board{Iteration: sum, Tasks: make([]TaskRow, 0, len(f.tasks))}
 	for _, t := range f.tasks {
-		b.Tasks = append(b.Tasks, f.row(t))
+		b.Tasks = append(b.Tasks, f.listRow(t))
 	}
 	b.Seq, err = e.st.LatestSeq(ctx)
 	return b, err
+}
+
+// BoardSince returns only the tasks that changed since sinceSeq when the delta is small, or falls back to a full Board.
+func (e *Engine) BoardSince(ctx context.Context, it store.Iteration, sinceSeq int64) (Board, error) {
+	if sinceSeq <= 0 {
+		return e.Board(ctx, it)
+	}
+	latest, err := e.st.LatestSeq(ctx)
+	if err != nil {
+		return Board{}, err
+	}
+	if latest <= sinceSeq {
+		return Board{Seq: latest, Unchanged: true}, nil
+	}
+	entries, err := e.st.History(ctx, it.ID, sinceSeq, 201)
+	if err != nil {
+		return Board{}, err
+	}
+	if len(entries) == 0 {
+		return Board{Seq: latest, Unchanged: true}, nil
+	}
+	full := len(entries) > 200
+	changed := map[string]bool{}
+	if !full {
+		for _, ent := range entries {
+			if ent.Kind == "settings" || ent.Kind == "terminated" {
+				full = true
+				break
+			}
+			if ent.Task != "" {
+				changed[ent.Task] = true
+			}
+		}
+	}
+	f, err := e.facts(ctx, it)
+	if err != nil {
+		return Board{}, err
+	}
+	sum, err := e.summary(ctx, it, f)
+	if err != nil {
+		return Board{}, err
+	}
+	if !full && len(changed) > 0 {
+		for _, t := range f.tasks {
+			if changed[t.ID] {
+				continue
+			}
+			for _, dep := range t.Needs {
+				if changed[dep] {
+					changed[t.ID] = true
+					break
+				}
+			}
+		}
+	}
+	if full || len(changed) > 25 || (len(f.tasks) > 0 && len(changed)*2 > len(f.tasks)) {
+		b := Board{Iteration: sum, Tasks: make([]TaskRow, 0, len(f.tasks)), Seq: latest}
+		for _, t := range f.tasks {
+			b.Tasks = append(b.Tasks, f.listRow(t))
+		}
+		return b, nil
+	}
+	order := make([]string, len(f.tasks))
+	rows := make([]TaskRow, 0, len(changed))
+	for i, t := range f.tasks {
+		order[i] = t.ID
+		if changed[t.ID] {
+			rows = append(rows, f.listRow(t))
+		}
+	}
+	return Board{Iteration: sum, Tasks: rows, TaskOrder: order, Seq: latest, Incremental: true}, nil
 }
 
 // changedRows answers a write with the rows it changed and what the iteration still waits for.
@@ -551,7 +688,7 @@ func (e *Engine) TaskDetail(ctx context.Context, it store.Iteration, id string, 
 			continue
 		}
 		row := RunRow{ID: r.ID, Role: r.Role, Agent: r.Agent, Model: r.Input.Candidate.Model, Method: r.Input.Method, TopicID: r.TopicID, State: r.State, Cwd: r.Input.Cwd, Branch: r.Input.Branch,
-			BaseOID: r.Input.BaseOID, OutputRev: r.Input.OutputRev, Brief: r.Input.Brief, Error: r.Result.Error, StartedAt: r.StartedAt, EndedAt: r.EndedAt}
+			BaseOID: r.Input.BaseOID, OutputRev: r.Input.OutputRev, Brief: r.Input.Brief, Error: r.Result.Error, TakenOver: r.Result.Takeover, StartedAt: r.StartedAt, EndedAt: r.EndedAt}
 		if ret := r.Input.Return; ret != nil {
 			row.OutputRev, row.Reason = ret.Rev, ret.Text
 		}

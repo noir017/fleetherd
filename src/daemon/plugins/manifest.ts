@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { MANAGED_TOPIC_SECTIONS } from '../../platform/workbench.js';
 import { z } from 'zod';
 
 import {
@@ -28,7 +29,6 @@ export const ENTRY_WHERES = ['activity', 'topic-tool', 'topic-menu', 'message-me
 export const ENTRY_SHOW_MODES = ['always', 'set'] as const;
 export const ENTRY_ICON_NAME_RE = /^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/;
 export const SESSION_ACTION_ID_RE = /^[a-z][a-z0-9_-]*(\.[a-z][a-z0-9_-]*)*$/;
-export const MAX_SESSION_ACTION_PARAMS_TEXT = 1000;
 export const SETTING_GROUP_MAX_LENGTH = 40;
 export const DEFAULT_SETTING_GROUP = '基础设置';
 
@@ -560,7 +560,7 @@ export const GatewayPluginSessionActionSchema = z
   .object({
     id: SessionActionIdSchema,
     title: z.string().min(1),
-    params: z.string().min(1).max(MAX_SESSION_ACTION_PARAMS_TEXT).optional(),
+    params: z.string().min(1).optional(),
   })
   .strict();
 
@@ -793,6 +793,7 @@ const ContributesSchema = z
         }
       })
       .optional(),
+    topicSection: z.enum(MANAGED_TOPIC_SECTIONS).optional(),
   })
   .strict()
   .superRefine((contributes, ctx) => {

@@ -33,7 +33,15 @@ import { text } from '../../services/api.js';
 import type { OverlayManager } from '../../services/overlays.js';
 import { StarredFiles, type StarredFilesDeps } from './starred-files.js';
 import { displayParents } from './group.js';
-import { effectiveFinishedCount, FINISHED_INLINE_MAX, IterateSubagentsStore, renderFinishedSubagentRows } from './iterate-subagents.js';
+import {
+  effectiveFinishedCount,
+  FINISHED_INLINE_MAX,
+  IterateSubagentsStore,
+  managedFinishedBadge,
+  renderCompactFinishedRowHtml,
+  renderFinishedSubagentRows,
+  SUBAGENTS_PAGE_SIZE,
+} from './iterate-subagents.js';
 import { createTopicPrefetcher, type TopicPrefetchDeps, type TopicPrefetcher } from './prefetch.js';
 import {
   createTopicRowInteraction,
@@ -50,6 +58,7 @@ import {
   countWaiting,
   isDraftTopic,
   isManagedCollapsed,
+  isManagedFinished,
   isOlderProposal,
   listSection,
   NEEDS_WHAT,
@@ -179,6 +188,7 @@ interface TopicsRuntime {
   getFullForest(): TopicForest;
   olderOpen: boolean;
   managedCollapsedOpen: Record<string, boolean>;
+  managedCollapsedLimit: Record<string, number>;
   readonly iterSubagents: IterateSubagentsStore;
   toggleFold(topicId: string): void;
   paintAll(): void;
@@ -400,9 +410,48 @@ function appendMainFinishedSubagents(
   return end;
 }
 
+function renderManagedCollapsedChildHtml(
+  child: Topic,
+  depth: number,
+  ctx: Parameters<typeof wbTopicRowHtml>[2],
+): string {
+  if (isManagedFinished(child)) {
+    const fin = child.managed!.finished!;
+    const badge = managedFinishedBadge(fin.badge);
+    const titleText = fin.title?.trim() || child.title || child.id;
+    const hint = badge.label ? `${badge.label} · ${titleText}` : titleText;
+    return renderCompactFinishedRowHtml({
+      badgeLabel: badge.label,
+      badgeTone: badge.tone,
+      title: titleText,
+      finishedAt: fin.finishedAt ?? child.lastAt,
+      depth,
+      now: ctx.now ?? Date.now(),
+      hint,
+      attrs: `data-managed-finished-topic="${text(child.id)}"`,
+      active: child.id === ctx.activeTopicId,
+    });
+  }
+  return wbTopicRowHtml(
+    { t: child, depth, kids: 0, shut: false, under: '' },
+    {
+      attr: 'data-topic',
+      menu: 'topic',
+      cls: ' is-managed-collapsed',
+      tail: '',
+      attrs: '',
+      moreTitle: tr('topic.topicActions'),
+      needs: false,
+      scheduled: false,
+    },
+    ctx,
+  );
+}
+
 function appendManagedCollapsedTopics(
   rt: TopicsRuntime,
   painted: ReturnType<typeof buildTopicRows>,
+  tabForest: TopicForest,
   mainIdx: number,
   pushTopicRow: (idx: number) => void,
   items: RenderedTopicItem[],
@@ -412,17 +461,28 @@ function appendManagedCollapsedTopics(
 ): number {
   const row = painted.rows[mainIdx]!;
   const t = row.t;
-  if (painted.filtering || (t.managed?.role !== 'primary' && !t.managed?.groupRoot) || row.shut) return mainIdx;
+  if (painted.filtering || row.shut) return mainIdx;
   const parents = displayParents(allTopics);
   const collapsed = allTopics
-    .filter((child) => (child.parent === t.id || parents.get(child.id) === t.id) && isManagedCollapsed(child) && child.id !== ctx.activeTopicId)
-    .sort((a, b) => (b.lastAt ?? 0) - (a.lastAt ?? 0));
+    .filter((child) => {
+      if (!tabForest.byId[child.id] || !isManagedCollapsed(child)) return false;
+      const pid = parents.get(child.id) ?? child.parent;
+      if (pid !== t.id) return false;
+      return isManagedFinished(child) || child.id !== ctx.activeTopicId;
+    })
+    .sort((a, b) => {
+      const bAt = b.managed?.finished?.finishedAt ?? b.lastAt ?? 0;
+      const aAt = a.managed?.finished?.finishedAt ?? a.lastAt ?? 0;
+      if (bAt !== aAt) return bAt - aAt;
+      return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+    });
   if (collapsed.length === 0) return mainIdx;
   const { end } = collectShownChildren(painted.rows, mainIdx, row.depth, pushTopicRow);
   const isOpen = Boolean(rt.managedCollapsedOpen[t.id]);
   const count = collapsed.length;
+  const hasFinished = collapsed.some((child) => isManagedFinished(child));
   const titleKey = isOpen ? 'topic.managedCollapsedHide' : 'topic.managedCollapsedShow';
-  const label = tr('topic.managedCollapsed', { count });
+  const label = hasFinished ? tr('topics.iterFinishedToggle', { count }) : tr('topic.managedCollapsed', { count });
   const depth = row.depth + 1;
   items.push({
     html:
@@ -431,22 +491,16 @@ function appendManagedCollapsedTopics(
       `${isOpen ? icons.chevronDown : icons.chevronRight}<span>${text(label)}</span></button>`,
   });
   if (isOpen) {
-    for (const child of collapsed) {
+    const limit = hasFinished ? (rt.managedCollapsedLimit[t.id] ?? SUBAGENTS_PAGE_SIZE) : collapsed.length;
+    const visibleCollapsed = collapsed.slice(0, limit);
+    for (const child of visibleCollapsed) {
+      items.push({ html: renderManagedCollapsedChildHtml(child, depth, ctx) });
+    }
+    if (hasFinished && collapsed.length > visibleCollapsed.length) {
       items.push({
-        html: wbTopicRowHtml(
-          { t: child, depth, kids: 0, shut: false, under: '' },
-          {
-            attr: 'data-topic',
-            menu: 'topic',
-            cls: ' is-managed-collapsed',
-            tail: '',
-            attrs: '',
-            moreTitle: tr('topic.topicActions'),
-            needs: false,
-            scheduled: false,
-          },
-          ctx,
-        ),
+        html:
+          `<button type="button" class="wb-iter-finished-more" data-managed-collapsed-more="${text(t.id)}"` +
+          ` style="--depth:${depth}">${text(tr('topics.iterSubagentsMore'))}</button>`,
       });
     }
   }
@@ -529,7 +583,7 @@ function renderTopicRowsHtml(
     if (row.depth === 0) head(listSection(t, view));
     pushTopicRow(i);
     i = appendMainFinishedSubagents(rt, painted, i, pushTopicRow, items, liveTopicIds, icons, view.now);
-    i = appendManagedCollapsedTopics(rt, painted, i, pushTopicRow, items, topics, ctx, icons);
+    i = appendManagedCollapsedTopics(rt, painted, tabForest, i, pushTopicRow, items, topics, ctx, icons);
   }
   olderAt(painted.rows.length);
   return {
@@ -770,7 +824,7 @@ class TopicsViewPanel implements TopicsViewInstance {
       batchBarHost: this.batchBarHost,
       rowSelector: '[data-topic]',
       getRowId: (row) => row.getAttribute('data-topic'),
-      ignoreSelector: '[data-rm],[data-fold],[data-older],[data-filter-clear],[data-swipe-act],[data-iter-finished-toggle],[data-iter-finished-more],[data-iter-subagent],[data-managed-collapsed-toggle]',
+      ignoreSelector: '[data-rm],[data-fold],[data-older],[data-filter-clear],[data-swipe-act],[data-iter-finished-toggle],[data-iter-finished-more],[data-iter-subagent],[data-managed-collapsed-toggle],[data-managed-collapsed-more],[data-managed-finished-topic]',
       ctrlSelect: false,
       getBatchActions: (ids) => buildTopicsBatchActions(this.rt, ids, () => this.listNav.clearSelection()),
       onActivate: (id) => {
@@ -807,6 +861,24 @@ class TopicsViewPanel implements TopicsViewInstance {
         this.rt.managedCollapsedOpen[parentId] = !this.rt.managedCollapsedOpen[parentId];
         this.rt.paintAll();
       }
+      return;
+    }
+    const collapsedMore = el.closest<HTMLElement>('[data-managed-collapsed-more]');
+    if (collapsedMore) {
+      e.stopPropagation();
+      const parentId = collapsedMore.getAttribute('data-managed-collapsed-more');
+      if (parentId) {
+        this.rt.managedCollapsedLimit[parentId] =
+          (this.rt.managedCollapsedLimit[parentId] ?? SUBAGENTS_PAGE_SIZE) + SUBAGENTS_PAGE_SIZE;
+        this.rt.paintAll();
+      }
+      return;
+    }
+    const finishedTopic = el.closest<HTMLElement>('[data-managed-finished-topic]');
+    if (finishedTopic) {
+      e.stopPropagation();
+      const topicId = finishedTopic.getAttribute('data-managed-finished-topic');
+      if (topicId) this.rt.openTopic(topicId);
       return;
     }
     this.handleIterSubagentClick(e, el);
@@ -1360,6 +1432,7 @@ export function createTopicsPlugin(deps: TopicsPluginDeps = {}): WebuiPlugin {
         getFullForest: () => buildTopicForest(rt.view()),
         olderOpen: false,
         managedCollapsedOpen: {},
+        managedCollapsedLimit: {},
         iterSubagents: new IterateSubagentsStore(
           (path) => ctx.api.get(path),
           () => rt.paintAll(),

@@ -56,14 +56,24 @@ type Candidate struct {
 	Host   string `json:"host,omitempty"`
 	Model  string `json:"model,omitempty"`
 	Effort string `json:"effort,omitempty"`
+	// FollowUpPrefix is prepended verbatim to follow-up messages sent to an existing session for this candidate
+	// (workers and reviewers only; ignored for the main agent).
+	FollowUpPrefix string `json:"followUpPrefix,omitempty"`
 }
 
-// Manager is the iteration's main agent: who, what the person tells it each time it is woken, and how often it is
-// woken besides; 0 is never.
+// Manager is the iteration's main agent: who, what the person tells it each time it is woken, and when stage
+// retrospectives or stuck-task wakes happen; 0 disables a periodic trigger.
 type Manager struct {
 	Candidate
 	Instructions     string `json:"instructions"`
 	WakeEveryMinutes int    `json:"wakeEveryMinutes,omitempty"`
+	ReviewEveryTasks int    `json:"reviewEveryTasks,omitempty"`
+	WakeOnStuck      *bool  `json:"wakeOnStuck,omitempty"`
+}
+
+// WakesOnStuck reports whether reaching the rework limit wakes the main agent (default true).
+func (m *Manager) WakesOnStuck() bool {
+	return m != nil && (m.WakeOnStuck == nil || *m.WakeOnStuck)
 }
 
 // Schedule adds a task, Text, each time Cron comes round.
@@ -78,10 +88,38 @@ type Commands struct {
 	Post    []string `json:"post,omitempty"`
 }
 
+// TimeWindow is a daily allowed operating window in local time ("HH:MM").
+// Cross-midnight windows (Start > End, e.g. 23:00–07:00) are supported.
+type TimeWindow struct {
+	Start string `json:"start"`
+	End   string `json:"end"`
+}
+
+// Limits constrains when and how much an iteration may dispatch new work.
+// All fields are optional; zero/nil means unlimited.
+type Limits struct {
+	Timezone        string      `json:"timezone,omitempty"`
+	Window          *TimeWindow `json:"window,omitempty"`
+	Deadline        int64       `json:"deadline,omitempty"`
+	MaxTasks        int         `json:"maxTasks,omitempty"`
+	DailyTokenLimit int64       `json:"dailyTokenLimit,omitempty"`
+	QuotaReservePct int         `json:"quotaReservePct,omitempty"`
+}
+
+// Active reports whether any running limit is enabled.
+func (l *Limits) Active() bool {
+	if l == nil {
+		return false
+	}
+	return l.Window != nil || l.Deadline > 0 || l.MaxTasks > 0 || l.DailyTokenLimit > 0 || l.QuotaReservePct > 0
+}
+
 // Config is what a person chose for an iteration. Credentials and workspace handles never go in it.
 type Config struct {
 	Title        string      `json:"title"`
 	Direction    string      `json:"direction,omitempty"`
+	GoalCriteria string      `json:"goalCriteria,omitempty"`
+	Constraints  string      `json:"constraints,omitempty"`
 	Method       string      `json:"method,omitempty"`
 	Workspace    string      `json:"workspace"`
 	Host         string      `json:"host"`
@@ -96,9 +134,9 @@ type Config struct {
 	Acceptance   string      `json:"acceptance"`
 	PlanReview   string      `json:"planReview"`
 	ReworkLimit  int         `json:"reworkLimit"`
-	Collab       string      `json:"collab"`
 	Stop         string      `json:"stop"`
 	Commands     Commands    `json:"commands,omitempty"`
+	Limits       *Limits     `json:"limits,omitempty"`
 	CreatedBy    string      `json:"createdBy,omitempty"`
 	// ScheduleGen counts the changes to Schedules, so each change has them registered again.
 	ScheduleGen int `json:"scheduleGen,omitempty"`
@@ -113,6 +151,7 @@ type Iteration struct {
 	Config      Config `json:"config"`
 	GrantID     string `json:"grantId,omitempty"`
 	BaselineOID string `json:"baselineOid,omitempty"`
+	MainTopicID string `json:"mainTopicId,omitempty"`
 	WakeAt      int64  `json:"wakeAt,omitempty"`
 	CreatedAt   int64  `json:"createdAt"`
 	UpdatedAt   int64  `json:"updatedAt"`
@@ -246,39 +285,87 @@ type RunInput struct {
 	Brief string `json:"brief,omitempty"`
 	// Failed is how the task's previous session ended, when this run takes over after it failed.
 	Failed *Failed `json:"failed,omitempty"`
-	// Wake is why the main agent was woken: start, done or interval. Mark is the task list as it stood when it was
-	// woken with every task done; the list is finished once a turn ends with it still so.
-	Wake string `json:"wake,omitempty"`
-	Mark string `json:"mark,omitempty"`
+	// Wake is the primary reason the main agent was woken (start, done, stuck, retro_tasks or interval), and
+	// WakeReasons lists all coalesced reasons when several triggers arrived together. Mark is the task list as it
+	// stood when woken with every task done; Stuck lists rework-limit watermarks covered by this run; DoneCount is
+	// the completed-task count when the run was created.
+	Wake        string   `json:"wake,omitempty"`
+	WakeReasons []string `json:"wakeReasons,omitempty"`
+	Mark        string   `json:"mark,omitempty"`
+	Stuck       []string `json:"stuck,omitempty"`
+	DoneCount   int      `json:"doneCount,omitempty"`
 	// GrantID is the grant the run was planned under; a change of settings that asks for a new one leaves it be.
 	GrantID string `json:"grantId,omitempty"`
 }
 
 // Failed names the agent of a session that failed a task, and what it failed with.
 type Failed struct {
-	Agent string `json:"agent"`
-	Error string `json:"error"`
+	Agent       string `json:"agent"`
+	Error       string `json:"error"`
+	Unavailable bool   `json:"unavailable,omitempty"`
 }
 
 type TurnFact struct {
-	TurnID     string `json:"turnId,omitempty"`
-	TurnSeq    int    `json:"turnSeq,omitempty"`
-	Status     string `json:"status"`
-	Background *int   `json:"background,omitempty"`
-	StartedAt  int64  `json:"startedAt,omitempty"`
-	EndedAt    int64  `json:"endedAt,omitempty"`
-	Error      string `json:"error,omitempty"`
+	TurnID        string `json:"turnId,omitempty"`
+	TurnSeq       int    `json:"turnSeq,omitempty"`
+	Status        string `json:"status"`
+	Background    *int   `json:"background,omitempty"`
+	StartedAt     int64  `json:"startedAt,omitempty"`
+	EndedAt       int64  `json:"endedAt,omitempty"`
+	Error         string `json:"error,omitempty"`
+	FailureReason string `json:"failureReason,omitempty"`
+	Tokens        *int64 `json:"tokens,omitempty"`
+	TokensShort   bool   `json:"tokensShort,omitempty"`
+}
+
+// TurnUsageRecord is one deduplicated per-turn token usage record for an iteration.
+// Tokens == nil means the gateway did not report token usage for this turn (unknown).
+type TurnUsageRecord struct {
+	IID         string
+	TurnKey     string
+	RunID       string
+	TopicID     string
+	TurnID      string
+	TurnSeq     int
+	Agent       string
+	Role        string
+	Tokens      *int64
+	TokensShort bool
+	At          int64
+}
+
+// UsageSummary aggregates deduplicated per-turn token usage over a time range.
+type UsageSummary struct {
+	KnownTokens  int64 `json:"knownTokens"`
+	KnownTurns   int   `json:"knownTurns"`
+	UnknownTurns int   `json:"unknownTurns"`
+	TotalTurns   int   `json:"totalTurns"`
+}
+
+// Takeover records that a person or an agent has taken over one run's session. Stored independently of iteration pause
+// and pause-now so only an explicit handback lifts it.
+type Takeover struct {
+	By          ActorRef `json:"by"`
+	At          int64    `json:"at"`
+	Reason      string   `json:"reason,omitempty"`
+	TopicSynced bool     `json:"topicSynced,omitempty"`
+	PriorTurnID string   `json:"priorTurnId,omitempty"`
 }
 
 type RunResult struct {
-	Last     *TurnFact `json:"last,omitempty"`
-	FirstSeq int       `json:"firstSeq,omitempty"`
-	Error    string    `json:"error,omitempty"`
+	Last        *TurnFact `json:"last,omitempty"`
+	FirstSeq    int       `json:"firstSeq,omitempty"`
+	Error       string    `json:"error,omitempty"`
+	Unavailable bool      `json:"unavailable,omitempty"`
 	// PausedAt is set while the run is paused by pause-now; Resumes counts how many times it has been resumed,
 	// giving each pause/resume call its own operation id.
 	PausedAt    int64 `json:"pausedAt,omitempty"`
 	Resumes     int   `json:"resumes,omitempty"`
 	TopicPaused bool  `json:"topicPaused,omitempty"`
+	// Takeover is non-nil while this run's session is taken over; Takeovers counts how many times it has been taken
+	// over, giving each takeover/handback gateway call its own operation id.
+	Takeover  *Takeover `json:"takeover,omitempty"`
+	Takeovers int       `json:"takeovers,omitempty"`
 }
 
 type Run struct {

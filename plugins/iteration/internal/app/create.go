@@ -24,7 +24,7 @@ var createDefaults = map[string]any{
 	"verification": "all",
 	"acceptance":   "pick",
 	"planReview":   "first",
-	"collab":       engine.CollabAssist,
+	"stop":         engine.StopList,
 	"reworkLimit":  3,
 }
 
@@ -35,6 +35,9 @@ type agentOption struct {
 }
 
 func (a *App) agents(ctx context.Context) ([]agentOption, error) {
+	if a.listAgents != nil {
+		return a.listAgents(ctx)
+	}
 	res, err := a.p.GetAgentsHealth(ctx, sdk.GetAgentsHealthParams{})
 	if err != nil {
 		return nil, err
@@ -68,7 +71,10 @@ type createInput struct {
 	Manager      *store.Manager     `json:"manager,omitempty"`
 	Schedules    []store.Schedule   `json:"schedules,omitempty"`
 	Direction    string             `json:"direction,omitempty"`
+	GoalCriteria string             `json:"goalCriteria,omitempty"`
+	Constraints  string             `json:"constraints,omitempty"`
 	Method       string             `json:"method,omitempty"`
+	Stop         string             `json:"stop,omitempty"`
 	Host         string             `json:"host,omitempty"`
 	Root         string             `json:"root"`
 	TargetBranch string             `json:"targetBranch"`
@@ -79,8 +85,8 @@ type createInput struct {
 	Verification string             `json:"verification,omitempty"`
 	Acceptance   string             `json:"acceptance,omitempty"`
 	PlanReview   string             `json:"planReview,omitempty"`
-	Collab       string             `json:"collab,omitempty"`
 	Commands     *store.Commands    `json:"commands,omitempty"`
+	Limits       *store.Limits      `json:"limits,omitempty"`
 	Tasks        []engine.TaskInput `json:"tasks,omitempty"`
 	TasksText    string             `json:"tasksText,omitempty"`
 }
@@ -195,7 +201,7 @@ func (a *App) buildPreview(ctx context.Context, eng *engine.Engine, actor engine
 	if len(tasks) == 0 {
 		tasks = engine.ParseTasks(in.TasksText)
 	}
-	if len(tasks) > 0 || cfg.Manager == nil {
+	if len(tasks) > 0 || (cfg.Stop == engine.StopList && cfg.Manager == nil) {
 		if err := engine.CheckTasks(tasks, nil, cfg.Workers...); err != nil {
 			res.Issues = append(res.Issues, engine.Said(err))
 		}
@@ -246,10 +252,12 @@ func oneOf(v string, allowed ...string) bool {
 
 // config reads the form into settings and lists what keeps it from starting.
 func (a *App) config(ctx context.Context, in createInput) (store.Config, []*store.Msg) {
-	c := store.Config{Title: strings.TrimSpace(in.Title), Direction: strings.TrimSpace(in.Direction), Method: strings.TrimSpace(in.Method),
+	c := store.Config{Title: strings.TrimSpace(in.Title), Direction: strings.TrimSpace(in.Direction),
+		GoalCriteria: strings.TrimSpace(in.GoalCriteria), Constraints: strings.TrimSpace(in.Constraints),
+		Method: strings.TrimSpace(in.Method),
 		Workspace: strings.TrimSpace(in.Workspace), Host: strings.TrimSpace(in.Host), Root: strings.TrimSpace(in.Root),
 		TargetBranch: strings.TrimSpace(in.TargetBranch), Concurrency: in.Concurrency, Verification: in.Verification,
-		Acceptance: in.Acceptance, PlanReview: in.PlanReview, Collab: in.Collab, Stop: "list", ReworkLimit: 3}
+		Acceptance: in.Acceptance, PlanReview: in.PlanReview, Stop: strings.TrimSpace(in.Stop), ReworkLimit: 3}
 	if c.Host == "" {
 		c.Host = "local"
 	}
@@ -257,7 +265,7 @@ func (a *App) config(ctx context.Context, in createInput) (store.Config, []*stor
 		c.ReworkLimit = *in.ReworkLimit
 	}
 	for k, v := range map[*string]string{&c.Workspace: engine.WorkspaceWorktree, &c.Verification: "all", &c.Acceptance: "pick", &c.PlanReview: "first",
-		&c.Collab: engine.CollabAssist} {
+		&c.Stop: engine.StopList} {
 		if *k == "" {
 			*k = v
 		}
@@ -265,6 +273,9 @@ func (a *App) config(ctx context.Context, in createInput) (store.Config, []*stor
 	issues := formIssues(&c)
 	issues = append(issues, scheduleIssues(&c, in.Schedules)...)
 	normalizeCommands(&c, in.Commands)
+	lim, limIssues := engine.NormalizeLimits(in.Limits)
+	c.Limits = lim
+	issues = append(issues, limIssues...)
 	if len(in.Workers) == 0 {
 		return c, append(issues, engine.Say("need_workers"))
 	}
@@ -281,11 +292,38 @@ func (a *App) config(ctx context.Context, in createInput) (store.Config, []*stor
 		if m.WakeEveryMinutes < 0 {
 			issues = append(issues, engine.Say("bad_wake_every"))
 		}
+		if m.ReviewEveryTasks < 0 {
+			issues = append(issues, engine.Say("bad_review_every_tasks"))
+		}
 		var got []store.Candidate
 		got, bad = candidates(known, c.Host, []store.Candidate{m.Candidate})
 		issues = append(issues, bad...)
 		if len(got) == 1 {
-			c.Manager = &store.Manager{Candidate: got[0], Instructions: strings.TrimSpace(m.Instructions), WakeEveryMinutes: m.WakeEveryMinutes}
+			var wakeOnStuck *bool
+			if m.WakeOnStuck != nil {
+				v := *m.WakeOnStuck
+				wakeOnStuck = &v
+			}
+			got[0].FollowUpPrefix = ""
+			c.Manager = &store.Manager{
+				Candidate:        got[0],
+				Instructions:     strings.TrimSpace(m.Instructions),
+				WakeEveryMinutes: m.WakeEveryMinutes,
+				ReviewEveryTasks: m.ReviewEveryTasks,
+				WakeOnStuck:      wakeOnStuck,
+			}
+		}
+	}
+	if c.Stop == engine.StopGoal || c.Stop == engine.StopExplore {
+		if c.Manager == nil {
+			issues = append(issues, engine.Say("need_manager"))
+		}
+		if c.Direction == "" {
+			if c.Stop == engine.StopGoal {
+				issues = append(issues, engine.Say("need_goal"))
+			} else {
+				issues = append(issues, engine.Say("need_direction"))
+			}
 		}
 	}
 	return c, issues
@@ -317,6 +355,9 @@ func formIssues(c *store.Config) []*store.Msg {
 	default:
 		add("bad_workspace")
 	}
+	if c.Stop == "" {
+		c.Stop = engine.StopList
+	}
 	for _, ch := range []struct {
 		field, v string
 		allowed  []string
@@ -324,7 +365,7 @@ func formIssues(c *store.Config) []*store.Msg {
 		{"verification", c.Verification, []string{"all", "pick", "none"}},
 		{"acceptance", c.Acceptance, []string{"auto", "pick", "all"}},
 		{"planReview", c.PlanReview, []string{"auto", "first", "each"}},
-		{"collab", c.Collab, []string{engine.CollabOff, engine.CollabObserve, engine.CollabAssist, engine.CollabManage}},
+		{"stop", c.Stop, []string{engine.StopList, engine.StopGoal, engine.StopExplore}},
 	} {
 		if !oneOf(ch.v, ch.allowed...) {
 			add("bad_choice", "field", ch.field, "allowed", strings.Join(ch.allowed, ", "))
@@ -383,6 +424,9 @@ func candidates(known []agentOption, host string, list []store.Candidate) ([]sto
 			issues = append(issues, engine.Say("agent_elsewhere", "agent", w.Agent, "host", h, "want", host))
 		default:
 			w.Host = h
+			w.Model = strings.TrimSpace(w.Model)
+			w.Effort = strings.TrimSpace(w.Effort)
+			w.FollowUpPrefix = strings.TrimSpace(w.FollowUpPrefix)
 			out = append(out, w)
 		}
 	}

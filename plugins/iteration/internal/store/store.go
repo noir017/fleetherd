@@ -11,7 +11,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const schemaVersion = 2
+const schemaVersion = 4
 
 const schema = `
 CREATE TABLE iterations (
@@ -23,10 +23,12 @@ CREATE TABLE iterations (
   config TEXT NOT NULL,
   grant_id TEXT,
   baseline_oid TEXT,
+  main_topic_id TEXT,
   wake_at INTEGER,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
+CREATE INDEX main_topic ON iterations(main_topic_id) WHERE main_topic_id IS NOT NULL;
 CREATE TABLE tasks (
   iid TEXT NOT NULL REFERENCES iterations(id),
   id TEXT NOT NULL,
@@ -123,6 +125,21 @@ CREATE INDEX downstream ON needs(iid, parent);
 CREATE INDEX topic_runs ON runs(topic_id, turn_seq);
 CREATE INDEX pending_actions ON actions(state, due_at);
 CREATE INDEX timeline ON history(iid, seq);
+CREATE TABLE turn_usage (
+  iid TEXT NOT NULL REFERENCES iterations(id) ON DELETE CASCADE,
+  turn_key TEXT NOT NULL,
+  run_id TEXT NOT NULL,
+  topic_id TEXT NOT NULL,
+  turn_id TEXT,
+  turn_seq INTEGER NOT NULL,
+  agent TEXT NOT NULL,
+  role TEXT NOT NULL,
+  tokens INTEGER,
+  tokens_short INTEGER NOT NULL DEFAULT 0,
+  at INTEGER NOT NULL,
+  PRIMARY KEY (iid, turn_key)
+);
+CREATE INDEX turn_usage_at ON turn_usage(iid, at);
 `
 
 var ErrNotFound = errors.New("not found")
@@ -160,9 +177,33 @@ func (s *Store) migrate(ctx context.Context) error {
 		return nil
 	case v > schemaVersion:
 		return fmt.Errorf("iteration database is version %d, this plugin knows up to %d", v, schemaVersion)
-	case v == 1:
+	case v == 1, v == 2, v == 3:
 		return s.tx(ctx, func(tx *sql.Tx) error {
-			if _, err := tx.ExecContext(ctx, `DROP INDEX IF EXISTS one_manager_run; CREATE UNIQUE INDEX one_role_run ON runs(iid, role) WHERE ended_at IS NULL AND task IS NULL;`); err != nil {
+			if v == 1 {
+				if _, err := tx.ExecContext(ctx, `DROP INDEX IF EXISTS one_manager_run; CREATE UNIQUE INDEX one_role_run ON runs(iid, role) WHERE ended_at IS NULL AND task IS NULL;`); err != nil {
+					return err
+				}
+			}
+			if v < 3 {
+				if _, err := tx.ExecContext(ctx, `ALTER TABLE iterations ADD COLUMN main_topic_id TEXT; CREATE INDEX IF NOT EXISTS main_topic ON iterations(main_topic_id) WHERE main_topic_id IS NOT NULL;`); err != nil {
+					return err
+				}
+			}
+			if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS turn_usage (
+  iid TEXT NOT NULL REFERENCES iterations(id) ON DELETE CASCADE,
+  turn_key TEXT NOT NULL,
+  run_id TEXT NOT NULL,
+  topic_id TEXT NOT NULL,
+  turn_id TEXT,
+  turn_seq INTEGER NOT NULL,
+  agent TEXT NOT NULL,
+  role TEXT NOT NULL,
+  tokens INTEGER,
+  tokens_short INTEGER NOT NULL DEFAULT 0,
+  at INTEGER NOT NULL,
+  PRIMARY KEY (iid, turn_key)
+);
+CREATE INDEX IF NOT EXISTS turn_usage_at ON turn_usage(iid, at);`); err != nil {
 				return err
 			}
 			_, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", schemaVersion))

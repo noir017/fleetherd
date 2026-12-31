@@ -2,6 +2,7 @@ import { failure, type HistoryItem } from './api.js';
 import { div } from './dom.js';
 import { extend, word } from './i18n.js';
 import type { TabEnv, TabPart } from './iteration.js';
+import { fetchHistoryFirst, fetchUsage, memo } from './memo.js';
 import { clock, who } from './model.js';
 
 extend({
@@ -24,6 +25,10 @@ extend({
     'h.dispatched': '派工',
     'h.worktree': '建工作树',
     'h.session': '开会话',
+    'h.main_topic': '常驻主会话',
+    'h.main_inbound': '常驻会话消息',
+    'h.manager_woken': '唤醒主 Agent',
+    'h.manager_completed': '主 Agent 完成判断',
     'h.sent': '发出任务',
     'h.turn_ended': '一轮结束',
     'h.output': '收到成果',
@@ -50,10 +55,15 @@ extend({
     'h.delivered': '已交付',
     'h.tidy': '清理',
     'h.completed': '完成',
+    'h.limit_reached': '达到运行限制',
+    'h.goal_completed': '目标达成',
+    'h.explore_sleeping': '探索休眠',
     'h.plugin': '插件',
     'h.paused': '暂停',
     'h.resumed': '继续',
     'h.terminated': '终止',
+    'h.session_taken_over': '接管会话',
+    'h.session_handed_back': '交还会话',
     'h.failed': '失败',
     'h.memory_put': '记录记忆',
     'h.memory_archived': '归档记忆',
@@ -79,6 +89,10 @@ extend({
     'h.dispatched': 'Dispatched',
     'h.worktree': 'Worktree made',
     'h.session': 'Session opened',
+    'h.main_topic': 'Main chat topic',
+    'h.main_inbound': 'Main chat message',
+    'h.manager_woken': 'Main agent woken',
+    'h.manager_completed': 'Main agent completed',
     'h.sent': 'Task sent',
     'h.turn_ended': 'Turn ended',
     'h.output': 'Output received',
@@ -105,10 +119,15 @@ extend({
     'h.delivered': 'Delivered',
     'h.tidy': 'Tidied',
     'h.completed': 'Completed',
+    'h.limit_reached': 'Limit reached',
+    'h.goal_completed': 'Goal completed',
+    'h.explore_sleeping': 'Exploration sleeping',
     'h.plugin': 'Plugin',
     'h.paused': 'Paused',
     'h.resumed': 'Resumed',
     'h.terminated': 'Ended',
+    'h.session_taken_over': 'Session taken over',
+    'h.session_handed_back': 'Session handed back',
     'h.failed': 'Failed',
     'h.memory_put': 'Memory saved',
     'h.memory_archived': 'Memory archived',
@@ -126,12 +145,14 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
   const { ui, t, api, locale } = env.ctx;
   const root = div('itp-records');
   host.replaceChildren(root);
-  let items: HistoryItem[] = [];
-  let next: number | undefined;
-  let seq = -1;
+  const cachedHist = memo.history.get(env.iteration);
+  const cachedUsage = memo.usage.get(env.iteration);
+  let items: HistoryItem[] = cachedHist ? [...cachedHist.items] : [];
+  let next: number | undefined = cachedHist?.next;
+  let seq = cachedHist?.seq ?? -1;
   let error = '';
-  let loaded = false;
-  let usage: Usage | undefined;
+  let loaded = !!cachedHist;
+  let usage: Usage | undefined = cachedUsage?.data as Usage | undefined;
 
   const brief = (h: HistoryItem): string => {
     if (h.text) return h.text;
@@ -172,7 +193,11 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
   /** The newest page, or the one before `before`; a fresh first page keeps what was already paged in below it. */
   async function page(before?: number): Promise<void> {
     try {
-      const res = await api.optional<{ items: HistoryItem[]; next?: number }>('ui.iteration.history.list', { iteration: env.iteration, ...(before !== undefined ? { before } : {}), limit: 50 });
+      const curSeq = env.board()?.seq ?? (seq >= 0 ? seq : 0);
+      const res =
+        before === undefined
+          ? await fetchHistoryFirst(api, env.iteration, curSeq)
+          : await api.optional<{ items: HistoryItem[]; next?: number }>('ui.iteration.history.list', { iteration: env.iteration, before, limit: 50 });
       if (res) {
         if (before === undefined) {
           const seen = new Set(res.items.map((h) => h.seq));
@@ -194,9 +219,10 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
 
   async function loadUsage(): Promise<void> {
     try {
-      usage = await api.optional<Usage>('ui.iteration.usage', { iteration: env.iteration });
+      const curSeq = env.board()?.seq ?? (seq >= 0 ? seq : 0);
+      usage = await fetchUsage<Usage>(api, env.iteration, curSeq);
     } catch {
-      usage = undefined;
+      if (!usage) usage = undefined;
     }
     draw();
   }
@@ -209,11 +235,15 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
       if (b.seq !== seq) {
         const first = seq === -1;
         seq = b.seq;
-        if (!first) void page();
+        if (!first) {
+          void page();
+          void loadUsage();
+        }
       }
     },
     shown() {
-      void page();
+      const curSeq = env.board()?.seq ?? seq;
+      if (!loaded || memo.history.get(env.iteration)?.seq !== curSeq) void page();
     },
   };
 }

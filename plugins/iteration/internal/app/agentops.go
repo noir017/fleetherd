@@ -14,7 +14,7 @@ import (
 
 // jsonFields are the form's lists and objects. A tool carries only plain values, so it sends one as JSON text under
 // its name with Json after it.
-var jsonFields = []string{"workers", "reviewers", "manager", "schedules", "commands", "tasks"}
+var jsonFields = []string{"workers", "reviewers", "manager", "schedules", "commands", "limits", "tasks"}
 
 func formFields(raw json.RawMessage) (map[string]json.RawMessage, error) {
 	m := map[string]json.RawMessage{}
@@ -118,7 +118,7 @@ func (a *App) planOf(ctx context.Context, eng *engine.Engine, it store.Iteration
 // tasks.add.
 var settingsFields = map[string]bool{"title": true, "workspace": true, "host": true, "root": true, "targetBranch": true, "workers": true,
 	"reviewers": true, "manager": true, "schedules": true, "concurrency": true, "verification": true, "acceptance": true, "planReview": true,
-	"reworkLimit": true, "collab": true, "direction": true, "method": true, "commands": true}
+	"reworkLimit": true, "direction": true, "goalCriteria": true, "constraints": true, "method": true, "commands": true, "limits": true}
 
 // settings changes the settings named and keeps the rest; the new settings are checked as the create form is. Named
 // with nothing to change, it answers with the settings as they are.
@@ -134,6 +134,14 @@ func (a *App) settings(ctx context.Context, eng *engine.Engine, c call, raw json
 		}
 		delete(m, "iteration")
 	}
+	var expectedRevision int64
+	if v, ok := m["expectedRevision"]; ok {
+		if err := json.Unmarshal(v, &expectedRevision); err != nil || expectedRevision < 0 {
+			return nil, sdk.NewRPCError(sdk.ErrCodeInvalidParams, "expectedRevision is a non-negative integer", nil)
+		}
+		delete(m, "expectedRevision")
+	}
+	delete(m, "collab")
 	for k := range m {
 		if !settingsFields[k] {
 			return nil, &engine.Refusal{Kind: engine.RefusedInvalid, Msg: "there is no setting " + k + "; tasks are added with tasks.add",
@@ -141,7 +149,7 @@ func (a *App) settings(ctx context.Context, eng *engine.Engine, c call, raw json
 		}
 	}
 	var formErr error
-	res, err := eng.Reconfigure(ctx, c.actor, iid, c.approval, func(it store.Iteration) (store.Config, []*store.Msg) {
+	res, err := eng.ReconfigureWithRevision(ctx, c.actor, iid, expectedRevision, c.approval, func(it store.Iteration) (store.Config, []*store.Msg) {
 		in, err := decodeForm(mergeForm(it.Config, m))
 		if err != nil {
 			formErr = err
@@ -164,9 +172,10 @@ func (a *App) settings(ctx context.Context, eng *engine.Engine, c call, raw json
 // mergeForm is the create form filled with an iteration's settings, the fields given put over it.
 func mergeForm(c store.Config, given map[string]json.RawMessage) map[string]json.RawMessage {
 	limit := c.ReworkLimit
-	form := createInput{Title: c.Title, Workspace: c.Workspace, Direction: c.Direction, Method: c.Method, Host: c.Host, Root: c.Root,
+	form := createInput{Title: c.Title, Workspace: c.Workspace, Direction: c.Direction, GoalCriteria: c.GoalCriteria, Constraints: c.Constraints,
+		Method: c.Method, Stop: c.Stop, Host: c.Host, Root: c.Root,
 		TargetBranch: c.TargetBranch, Workers: c.Workers, Reviewers: c.Reviewers, ReworkLimit: &limit, Concurrency: c.Concurrency,
-		Verification: c.Verification, Acceptance: c.Acceptance, PlanReview: c.PlanReview, Collab: c.Collab, Schedules: c.Schedules}
+		Verification: c.Verification, Acceptance: c.Acceptance, PlanReview: c.PlanReview, Schedules: c.Schedules}
 	if c.Manager != nil {
 		m := *c.Manager
 		form.Manager = &m
@@ -174,6 +183,14 @@ func mergeForm(c store.Config, given map[string]json.RawMessage) map[string]json
 	if len(c.Commands.Prepare) > 0 || len(c.Commands.Check) > 0 || len(c.Commands.Post) > 0 {
 		cmds := c.Commands
 		form.Commands = &cmds
+	}
+	if c.Limits != nil && (c.Limits.Active() || c.Limits.Timezone != "") {
+		lim := *c.Limits
+		if c.Limits.Window != nil {
+			w := *c.Limits.Window
+			lim.Window = &w
+		}
+		form.Limits = &lim
 	}
 	m := map[string]json.RawMessage{}
 	b, _ := json.Marshal(form)

@@ -167,6 +167,7 @@ export interface EnsureTopicParams {
   readonly model?: string;
   readonly effort?: string;
   readonly tools?: readonly string[];
+  readonly scopeId?: string;
   readonly pinned?: boolean;
 }
 

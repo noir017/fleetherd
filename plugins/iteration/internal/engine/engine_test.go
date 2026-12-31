@@ -11,6 +11,7 @@ import (
 	"time"
 
 	sdk "github.com/noir017/fleetherd/sdk/go"
+	"github.com/noir017/fleetherd/sdk/go/memory"
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 )
@@ -23,6 +24,8 @@ type rig struct {
 	mu   sync.Mutex
 	eng  *Engine
 	st   *store.Store
+	mem  *memory.Store
+	now  func() time.Time
 	// minute is the engine's minute, for the main agent's wake interval.
 	minute time.Duration
 }
@@ -94,11 +97,15 @@ func mustWrite(t *testing.T, p, body string) {
 }
 
 func (r *rig) start() {
-	st, err := store.Open(r.data, func() int64 { return time.Now().UnixMilli() })
+	nowFn := r.now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	st, err := store.Open(r.data, func() int64 { return nowFn().UnixMilli() })
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	eng := New(Options{Store: st, Gateway: r.gw, CheckEvery: time.Hour, Logf: r.t.Logf, Minute: r.minute})
+	eng := New(Options{Store: st, Memory: r.mem, Gateway: r.gw, Now: nowFn, CheckEvery: time.Hour, Logf: r.t.Logf, Minute: r.minute})
 	r.mu.Lock()
 	r.eng, r.st = eng, st
 	r.mu.Unlock()
@@ -148,7 +155,7 @@ func (r *rig) plan(key string, titles ...string) Plan {
 	}
 	cfg := store.Config{Title: "demo", Workspace: WorkspaceWorktree, Host: "local", Root: r.root, TargetBranch: "main",
 		Workers: []store.Candidate{{Agent: "fake", Host: "local"}}, Concurrency: 2, Verification: "none", Acceptance: "auto",
-		PlanReview: "auto", Collab: CollabAssist, Stop: "list"}
+		PlanReview: "auto", Stop: "list"}
 	person := Actor{Kind: ActorHuman, ID: "owner"}
 	return Plan{ID: NewID(), CreateKey: key, Config: cfg, Tasks: NewTasks(person, cfg, key, tasks),
 		Baseline: gitOut(r.t, r.root, "rev-parse", "main"), By: person}

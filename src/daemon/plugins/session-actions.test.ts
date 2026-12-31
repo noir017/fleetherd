@@ -16,7 +16,7 @@ import {
 import { DaemonReverse, type ReverseDeps } from '../daemon-reverse.js';
 import { createPluginCapabilityRegistry, type PluginCapabilityRegistry } from './capabilities.js';
 import { EVENTS_METHODS, EVENTS_SUBSCRIBE_CAPABILITY, PluginEventBus, registerEventsSubscribeCapability } from './events.js';
-import { GatewayPluginManifestSchema, MAX_SESSION_ACTION_PARAMS_TEXT } from './manifest.js';
+import { GatewayPluginManifestSchema } from './manifest.js';
 import { PROTOCOL_ERROR_CODES, PROTOCOL_METHODS } from './protocol.js';
 import { createPluginSession, type PluginSession } from './session.js';
 import {
@@ -204,7 +204,7 @@ describe('plugin-actions: what this conversation may call', () => {
     }
   });
 
-  it('takes params text on a session action up to its cap', () => {
+  it('takes non-empty params text on a session action without a length cap', () => {
     const withParams = (params: string) =>
       GatewayPluginManifestSchema.safeParse({
         id: 'demo-plugin',
@@ -215,8 +215,7 @@ describe('plugin-actions: what this conversation may call', () => {
         contributes: { sessionActions: [{ id: 'open', title: 'Open', params }] },
       }).success;
     expect(withParams('{url}')).toBe(true);
-    expect(withParams('x'.repeat(MAX_SESSION_ACTION_PARAMS_TEXT))).toBe(true);
-    expect(withParams('x'.repeat(MAX_SESSION_ACTION_PARAMS_TEXT + 1))).toBe(false);
+    expect(withParams('x'.repeat(2000))).toBe(true);
     expect(withParams('')).toBe(false);
   });
 

@@ -27,6 +27,13 @@ type SettingsResult struct {
 // the next session on.
 func (e *Engine) Reconfigure(ctx context.Context, a Actor, iid string, approval Approval,
 	edit func(it store.Iteration) (store.Config, []*store.Msg)) (SettingsResult, error) {
+	return e.ReconfigureWithRevision(ctx, a, iid, 0, approval, edit)
+}
+
+// ReconfigureWithRevision is Reconfigure with an optional optimistic concurrency check: when expectedRevision > 0
+// and the iteration's revision has moved on, the change is refused as stale.
+func (e *Engine) ReconfigureWithRevision(ctx context.Context, a Actor, iid string, expectedRevision int64, approval Approval,
+	edit func(it store.Iteration) (store.Config, []*store.Msg)) (SettingsResult, error) {
 	if err := e.bindIteration(ctx, a, &iid); err != nil {
 		return SettingsResult{}, err
 	}
@@ -42,6 +49,10 @@ func (e *Engine) Reconfigure(ctx context.Context, a Actor, iid string, approval 
 	it, err := e.iteration(ctx, a, iid, OpSettings)
 	if err != nil {
 		return SettingsResult{}, err
+	}
+	if expectedRevision > 0 && it.Revision != expectedRevision {
+		return SettingsResult{}, refuse(RefusedStale, say("stale_iteration", "iteration", it.ID, "expected", expectedRevision, "actual", it.Revision),
+			"iteration %s changed since revision %d (current revision is %d); read settings again", it.ID, expectedRevision, it.Revision)
 	}
 	next, issues := edit(it)
 	if len(issues) > 0 {

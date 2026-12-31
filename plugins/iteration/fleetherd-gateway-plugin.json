@@ -28,6 +28,7 @@
     ]
   },
   "contributes": {
+    "topicSection": "iterate",
     "entries": [
       {
         "id": "iterations-nav",
@@ -129,19 +130,34 @@
         "params": "{iteration, requestId?}"
       },
       {
+        "id": "manage.complete",
+        "title": "Mark a goal-driven iteration completed once all tasks are settled and verifiable outcomes meet the goal",
+        "params": "{iteration?, basis, evidence?: [task ids] or evidenceJson?, requestId?}"
+      },
+      {
         "id": "manage.terminate",
         "title": "End an iteration for good: nothing more is started, taken in or landed",
         "params": "{iteration, requestId?}"
       },
       {
+        "id": "manage.takeover",
+        "title": "Take over one active session: pauses automated operations on that session while human chat stays open",
+        "params": "{iteration?, task?, topicId?, role?, reason?, requestId?}"
+      },
+      {
+        "id": "manage.handback",
+        "title": "Hand back a taken-over session after reconciling its progress and existing outputs",
+        "params": "{iteration?, task?, topicId?, role?, reason?, requestId?}"
+      },
+      {
         "id": "manage.create",
         "title": "Create and start an iteration, with the settings of the create page and its tasks",
-        "params": "{title, root, workspace?: \"worktree\" | \"dir\", host?, targetBranch?, workers: [{agent, model?, effort?}] in order of preference, reviewers?: [{agent, model?, effort?}], manager?: {agent, model?, effort?, instructions, wakeEveryMinutes?} or null, schedules?: [{cron, text}], commands?: {check?: [string]}, direction?, method?, concurrency?: 1-16, verification?: \"all\" | \"pick\" | \"none\", acceptance?: \"auto\" | \"pick\" | \"all\", planReview?: \"auto\" | \"first\" | \"each\", reworkLimit?: 0-100, collab?: \"off\" | \"observe\" | \"assist\" | \"manage\", tasks?: [{title, body?, criteria?, needs?: [task ids], ref?}] or tasksText?, createKey?}: root is an absolute path on host (local if left out); the same createKey again finishes the iteration it made."
+        "params": "{title, root, workspace?: \"worktree\" | \"dir\", stop?: \"list\" | \"goal\" | \"explore\", host?, targetBranch?, workers: [{agent, model?, effort?, followUpPrefix?}] in order of preference, reviewers?: [{agent, model?, effort?, followUpPrefix?}], manager?: {agent, model?, effort?, instructions, wakeEveryMinutes?, reviewEveryTasks?, wakeOnStuck?} or null, schedules?: [{cron, text}], commands?: {check?: [string]}, limits?: {timezone?, window?: {start, end}, deadline?, maxTasks?, dailyTokenLimit?, quotaReservePct?} or null, direction?, goalCriteria?, constraints?, method?, concurrency?: 1-16, verification?: \"all\" | \"pick\" | \"none\", acceptance?: \"auto\" | \"pick\" | \"all\", planReview?: \"auto\" | \"first\" | \"each\", reworkLimit?: 0-100, tasks?: [{title, body?, criteria?, needs?: [task ids], ref?}] or tasksText?, createKey?}: root is an absolute path on host (local if left out); followUpPrefix (optional) is prepended verbatim to follow-up messages sent to that candidate's existing session (omitted on new sessions); the same createKey again finishes the iteration it made."
       },
       {
         "id": "manage.settings",
         "title": "Change an iteration's settings, or show them; changes apply from the next session on",
-        "params": "{iteration, title?, root?, workspace?: \"worktree\" | \"dir\", host?, targetBranch?, workers?: [{agent, model?, effort?}] in order of preference, reviewers?: [{agent, model?, effort?}], manager?: {agent, model?, effort?, instructions, wakeEveryMinutes?} or null, schedules?: [{cron, text}], commands?: {check?: [string]}, direction?, method?, concurrency?: 1-16, verification?: \"all\" | \"pick\" | \"none\", acceptance?: \"auto\" | \"pick\" | \"all\", planReview?: \"auto\" | \"first\" | \"each\", reworkLimit?: 0-100, collab?: \"off\" | \"observe\" | \"assist\" | \"manage\"}: only what is given changes, from the next session on; with nothing else it shows them."
+        "params": "{iteration, expectedRevision?, title?, root?, workspace?: \"worktree\" | \"dir\", host?, targetBranch?, workers?: [{agent, model?, effort?, followUpPrefix?}] in order of preference, reviewers?: [{agent, model?, effort?, followUpPrefix?}], manager?: {agent, model?, effort?, instructions, wakeEveryMinutes?, reviewEveryTasks?, wakeOnStuck?} or null, schedules?: [{cron, text}], commands?: {check?: [string]}, limits?: {timezone?, window?: {start, end}, deadline?, maxTasks?, dailyTokenLimit?, quotaReservePct?} or null, direction?, goalCriteria?, constraints?, method?, concurrency?: 1-16, verification?: \"all\" | \"pick\" | \"none\", acceptance?: \"auto\" | \"pick\" | \"all\", planReview?: \"auto\" | \"first\" | \"each\", reworkLimit?: 0-100}: only what is given changes, from the next session on; followUpPrefix (optional) is prepended verbatim to follow-up messages sent to that candidate's existing session (omitted on new sessions); with nothing else it shows them; expectedRevision refuses stale updates."
       },
       {
         "id": "manage.memory.list",
@@ -220,8 +236,20 @@
         "title": "The resume tool of a session the iteration opened"
       },
       {
+        "id": "tool.complete",
+        "title": "The complete tool of a session the iteration opened"
+      },
+      {
         "id": "tool.terminate",
         "title": "The terminate tool of a session the iteration opened"
+      },
+      {
+        "id": "tool.takeover",
+        "title": "The takeover tool of a session the iteration opened"
+      },
+      {
+        "id": "tool.handback",
+        "title": "The handback tool of a session the iteration opened"
       },
       {
         "id": "tool.create",
@@ -704,6 +732,37 @@
         }
       },
       {
+        "name": "complete",
+        "description": "Mark a goal-driven iteration completed once every task is settled, accepted and landed, citing the basis and verified outcome task IDs.",
+        "action": "tool.complete",
+        "scope": "bound",
+        "inputSchema": {
+          "type": "object",
+          "required": [
+            "basis"
+          ],
+          "properties": {
+            "iteration": {
+              "type": "string",
+              "description": "Iteration id; defaults to this session's."
+            },
+            "basis": {
+              "type": "string",
+              "description": "Why the verified outcomes satisfy the goal completion criteria."
+            },
+            "evidenceJson": {
+              "type": "string",
+              "description": "JSON array of completed, accepted task IDs (or taskId@vN) supporting completion, e.g. [\"t1\",\"t2\"]."
+            },
+            "requestId": {
+              "type": "string",
+              "description": "Repeating a call with the same requestId does it once."
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      {
         "name": "terminate",
         "description": "End the iteration for good: nothing more is started, taken in or landed.",
         "action": "tool.terminate",
@@ -714,6 +773,78 @@
             "iteration": {
               "type": "string",
               "description": "Iteration id; defaults to this session's."
+            },
+            "requestId": {
+              "type": "string",
+              "description": "Repeating a call with the same requestId does it once."
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "takeover",
+        "description": "Take over one active session (by task, role, or topicId): stops automated operations on that session while keeping human chat open; independent of iteration pause.",
+        "action": "tool.takeover",
+        "scope": "bound",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "iteration": {
+              "type": "string",
+              "description": "Iteration id; defaults to this session's."
+            },
+            "task": {
+              "type": "string",
+              "description": "Task id whose active session to take over."
+            },
+            "topicId": {
+              "type": "string",
+              "description": "Gateway topic id of the session to take over."
+            },
+            "role": {
+              "type": "string",
+              "description": "Optional session role (work, review, manager, landing)."
+            },
+            "reason": {
+              "type": "string",
+              "description": "Optional reason recorded in history."
+            },
+            "requestId": {
+              "type": "string",
+              "description": "Repeating a call with the same requestId does it once."
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "handback",
+        "description": "Hand back a taken-over session (by task, role, or topicId) after reconciling current progress and outputs without duplicating work.",
+        "action": "tool.handback",
+        "scope": "bound",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "iteration": {
+              "type": "string",
+              "description": "Iteration id; defaults to this session's."
+            },
+            "task": {
+              "type": "string",
+              "description": "Task id whose session to hand back."
+            },
+            "topicId": {
+              "type": "string",
+              "description": "Gateway topic id of the session to hand back."
+            },
+            "role": {
+              "type": "string",
+              "description": "Optional session role (work, review, manager, landing)."
+            },
+            "reason": {
+              "type": "string",
+              "description": "Optional reason recorded in history."
             },
             "requestId": {
               "type": "string",
@@ -757,15 +888,15 @@
             },
             "workersJson": {
               "type": "string",
-              "description": "JSON array of executors in order of preference: [{agent, model?, effort?}]."
+              "description": "JSON array of executors in order of preference: [{agent, model?, effort?, followUpPrefix?}]. Optional followUpPrefix is prepended verbatim to follow-up messages sent to an existing session (omitted on new sessions)."
             },
             "reviewersJson": {
               "type": "string",
-              "description": "JSON array of reviewers: [{agent, model?, effort?}]."
+              "description": "JSON array of reviewers: [{agent, model?, effort?, followUpPrefix?}]. Optional followUpPrefix is prepended verbatim to follow-up messages sent to an existing session (omitted on new sessions)."
             },
             "managerJson": {
               "type": "string",
-              "description": "JSON object of the main agent: {agent, model?, effort?, instructions, wakeEveryMinutes?}; null for none."
+              "description": "JSON object of the main agent: {agent, model?, effort?, instructions, wakeEveryMinutes?, reviewEveryTasks?, wakeOnStuck?}; null for none."
             },
             "schedulesJson": {
               "type": "string",
@@ -775,9 +906,30 @@
               "type": "string",
               "description": "JSON object of workspace commands, e.g. {\"check\": [\"npm test\"]}."
             },
+            "limitsJson": {
+              "type": "string",
+              "description": "JSON object of running limits, e.g. {\"timezone\":\"Asia/Shanghai\",\"window\":{\"start\":\"09:00\",\"end\":\"18:00\"},\"deadline\":1798761600000,\"maxTasks\":10,\"dailyTokenLimit\":200000,\"quotaReservePct\":20}."
+            },
             "direction": {
               "type": "string",
               "description": "Direction."
+            },
+            "stop": {
+              "type": "string",
+              "description": "How the iteration decides when it is done: list (fixed list), goal (goal-driven), or explore (continuous exploration).",
+              "enum": [
+                "list",
+                "goal",
+                "explore"
+              ]
+            },
+            "goalCriteria": {
+              "type": "string",
+              "description": "Completion criteria for goal-driven mode."
+            },
+            "constraints": {
+              "type": "string",
+              "description": "Boundaries and constraints for exploration or goal-driven mode."
             },
             "method": {
               "type": "string",
@@ -817,16 +969,6 @@
             "reworkLimit": {
               "type": "integer",
               "description": "Times an output may be sent back before the task waits, 0-100."
-            },
-            "collab": {
-              "type": "string",
-              "description": "What other plugins may do with it.",
-              "enum": [
-                "off",
-                "observe",
-                "assist",
-                "manage"
-              ]
             },
             "tasksText": {
               "type": "string",
@@ -861,6 +1003,10 @@
               "type": "string",
               "description": "Iteration id; defaults to this session's."
             },
+            "expectedRevision": {
+              "type": "integer",
+              "description": "When changing settings, refuse the update if the iteration's settings revision has moved on."
+            },
             "title": {
               "type": "string",
               "description": "Name."
@@ -887,15 +1033,15 @@
             },
             "workersJson": {
               "type": "string",
-              "description": "JSON array of executors in order of preference: [{agent, model?, effort?}]."
+              "description": "JSON array of executors in order of preference: [{agent, model?, effort?, followUpPrefix?}]. Optional followUpPrefix is prepended verbatim to follow-up messages sent to an existing session (omitted on new sessions)."
             },
             "reviewersJson": {
               "type": "string",
-              "description": "JSON array of reviewers: [{agent, model?, effort?}]."
+              "description": "JSON array of reviewers: [{agent, model?, effort?, followUpPrefix?}]. Optional followUpPrefix is prepended verbatim to follow-up messages sent to an existing session (omitted on new sessions)."
             },
             "managerJson": {
               "type": "string",
-              "description": "JSON object of the main agent: {agent, model?, effort?, instructions, wakeEveryMinutes?}; null for none."
+              "description": "JSON object of the main agent: {agent, model?, effort?, instructions, wakeEveryMinutes?, reviewEveryTasks?, wakeOnStuck?}; null for none."
             },
             "schedulesJson": {
               "type": "string",
@@ -905,9 +1051,21 @@
               "type": "string",
               "description": "JSON object of workspace commands, e.g. {\"check\": [\"npm test\"]}."
             },
+            "limitsJson": {
+              "type": "string",
+              "description": "JSON object of running limits (null or {} clears all), e.g. {\"timezone\":\"Asia/Shanghai\",\"window\":{\"start\":\"23:00\",\"end\":\"07:00\"},\"deadline\":1798761600000,\"maxTasks\":5,\"dailyTokenLimit\":100000,\"quotaReservePct\":20}."
+            },
             "direction": {
               "type": "string",
               "description": "Direction."
+            },
+            "goalCriteria": {
+              "type": "string",
+              "description": "Completion criteria for goal-driven mode."
+            },
+            "constraints": {
+              "type": "string",
+              "description": "Boundaries and constraints for exploration or goal-driven mode."
             },
             "method": {
               "type": "string",
@@ -947,16 +1105,6 @@
             "reworkLimit": {
               "type": "integer",
               "description": "Times an output may be sent back before the task waits, 0-100."
-            },
-            "collab": {
-              "type": "string",
-              "description": "What other plugins may do with it.",
-              "enum": [
-                "off",
-                "observe",
-                "assist",
-                "manage"
-              ]
             }
           },
           "additionalProperties": false
@@ -1240,8 +1388,23 @@
             "effect": true
           },
           {
+            "id": "iteration.complete",
+            "title": "Mark a goal-driven iteration completed once all tasks are settled and verifiable outcomes meet the goal",
+            "effect": true
+          },
+          {
             "id": "iteration.terminate",
             "title": "End an iteration for good: nothing more is started, taken in or landed",
+            "effect": true
+          },
+          {
+            "id": "session.takeover",
+            "title": "Take over one active session while leaving other sessions and iteration pause untouched",
+            "effect": true
+          },
+          {
+            "id": "session.handback",
+            "title": "Hand back a taken-over session after reconciling progress and outputs",
             "effect": true
           },
           {
