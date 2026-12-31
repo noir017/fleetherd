@@ -9,8 +9,10 @@ extend({
   zh: {
     'p.goal': '目标与做法',
     'p.direction': '方向',
+    'p.goalCriteria': '完成条件',
+    'p.constraints': '约束与边界',
     'p.method': '做法',
-    'p.noGoal': '创建时没写方向和做法',
+    'p.noGoal': '创建时没写方向、完成条件、约束或做法',
     'p.pending': '等你批准的任务',
     'p.noPending': '没有等批准的任务',
     'p.approve': '批准所选',
@@ -22,8 +24,10 @@ extend({
   en: {
     'p.goal': 'Goal and method',
     'p.direction': 'Direction',
+    'p.goalCriteria': 'Completion criteria',
+    'p.constraints': 'Constraints',
     'p.method': 'Method',
-    'p.noGoal': 'No direction or method was given',
+    'p.noGoal': 'No direction, completion criteria, constraints, or method was given',
     'p.pending': 'Tasks waiting for your approval',
     'p.noPending': 'Nothing waits for approval',
     'p.approve': 'Approve selected',
@@ -35,7 +39,12 @@ extend({
 });
 
 interface Settings {
-  readonly config?: { readonly direction?: string; readonly method?: string };
+  readonly config?: {
+    readonly direction?: string;
+    readonly goalCriteria?: string;
+    readonly constraints?: string;
+    readonly method?: string;
+  };
 }
 
 const picked = new Map<string, Set<string>>();
@@ -69,13 +78,22 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
     for (const id of [...chosen]) if (!pending.some((r) => r.id === id)) chosen.delete(id);
     const deps = tasks.filter((r) => (r.needs ?? []).length);
     const cfg = settings?.config;
+    const goalItems = (
+      [
+        ['p.direction', cfg?.direction],
+        ['p.goalCriteria', cfg?.goalCriteria],
+        ['p.constraints', cfg?.constraints],
+        ['p.method', cfg?.method],
+      ] as const
+    ).flatMap(([key, raw]) => (raw?.trim() ? [{ label: t(key), value: raw }] : []));
     const canApprove = api.has('ui.iteration.tasks.approve');
     ui.render(
       ui.html`<section class="itp-sect">
           <h3 class="itp-group-title">${t('p.goal')}</h3>
-          ${cfg?.direction || cfg?.method
-            ? ui.html`${cfg.direction ? ui.html`<div class="itp-sub">${t('p.direction')}</div><div class="itp-pre-wrap">${cfg.direction}</div>` : ui.nothing}
-                ${cfg.method ? ui.html`<div class="itp-sub">${t('p.method')}</div><div class="itp-pre-wrap">${cfg.method}</div>` : ui.nothing}`
+          ${goalItems.length
+            ? ui.html`${goalItems.map(
+                (item) => ui.html`<div class="itp-sub">${item.label}</div><div class="itp-pre-wrap">${item.value}</div>`,
+              )}`
             : ui.html`<div class="itp-muted">${settings ? t('p.noGoal') : api.has('ui.iteration.settings.get') ? t('loading') : t('notYet')}</div>`}
         </section>
         <section class="itp-sect">
