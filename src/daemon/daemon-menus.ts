@@ -581,15 +581,17 @@ export class DaemonMenus {
             ...(!acceptsText ? { acceptsText: false } : {}),
           }
         : undefined;
-    return platform.sendButtons(
-      address,
-      selected ? `${prompt}\n\n${hint}` : prompt,
-      buttons,
-      undefined,
-      sendOpts
-    ).then(
-      (ref) =>
-        new Promise<AskSettled | null>((resolve) => {
+    const body = selected ? `${prompt}\n\n${hint}` : prompt;
+    const posted =
+      opts.existingRef && platform.capabilities.editButtons
+        ? platform
+            .editButtons(opts.existingRef, body, buttons, undefined, sendOpts)
+            .then(() => opts.existingRef!)
+            .catch(() => platform.sendButtons(address, body, buttons, undefined, sendOpts))
+        : platform.sendButtons(address, body, buttons, undefined, sendOpts);
+    return posted.then((ref) => {
+      opts.onPosted?.(ref);
+      return new Promise<AskSettled | null>((resolve) => {
           const timeoutNote = opts.timeoutNote ?? tMenus(locale, 'ask_outcome_timeout');
           const timer = setTimeout(() => {
             if (this.settleAsk(reqId, { kind: 'timeout' }, timeoutNote)) {
@@ -645,8 +647,8 @@ export class DaemonMenus {
             this.settleFromGap(reqId, conversationId, acceptsText);
             if (this.pendingAsks.has(reqId)) this.ctx.delegation.childChanged(conversationId);
           }
-        })
-    );
+        });
+    });
   }
 
   private settleAsk(
