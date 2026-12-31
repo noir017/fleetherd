@@ -2,7 +2,7 @@
 
 English | [简体中文](zh-CN/super-agent-plan.md)
 
-**Draft for review. Implementation is pending.** A single pinned topic follows work across the gateway. On returning, the operator can see what happened, what was handled and what still needs a decision. For shipping features see [Web UI plugins](webui-plugins.md), [conversation history](conversation-history.md) and [settings](settings.md).
+**Draft for review. Implementation is pending.** Super Agent watches for exceptions, coordinates work and reports results through one pinned topic. It performs in-depth project reviews only when the user asks. On returning, the operator can see what happened, what was handled and what still needs a decision. For shipping features see [Web UI plugins](webui-plugins.md), [conversation history](conversation-history.md) and [settings](settings.md).
 
 P3 of the [roadmap](plugin-roadmap.md) covers this plugin. See groups B and C in the [backlog](super-agent-tasks.md). P4 connects the new iteration service.
 
@@ -26,7 +26,7 @@ With delegation off, inactivity alone never approves anything. A request receive
 
 ## 2. Ownership
 
-Super Agent runs independently of [Browser](browser-plugin-plan.md) and [Iteration](iteration-plugin-plan.md). Super Agent supervises work across iterations, coordinates them and reports their results. Each iteration manager oversees its own execution and retrospectives.
+Super Agent runs independently of [Browser](browser-plugin-plan.md) and [Iteration](iteration-plugin-plan.md). Super Agent watches for issues across iterations, coordinates work between them and reports results. Each iteration manager oversees its own execution and retrospectives.
 
 **One pinned topic can coordinate multiple agents at once.** The main agent stays available for conversation while workers handle different tasks in parallel in separate sessions. For example, one worker follows a topic, another investigates a failed schedule and a third diagnoses a blocked iteration. Track the assigned agent, progress and result per task and summarize results in the main topic. Pausing one task leaves the others running.
 
@@ -63,13 +63,15 @@ Pin the main topic at the top of the Web UI. The gateway identifies the origin o
 
 When the user assigns a distinct task in the main chat, Super Agent opens an ordinary topic on their behalf. For example, “Research this project and fix a few issues along the way” runs in one new topic. Discussion and progress queries stay in the main chat.
 
-Follow the [manual topic setup rules](../src/daemon/conversation.ts). Use the agent the user names or the default for a new ordinary topic. Super Agent selects the working directory on that agent's host from the folder the user specified or the project identified by context. Ask in chat if the project is ambiguous. Set the directory before sending the assignment as the first message and identify its origin.
+Follow the [manual topic setup rules](../src/daemon/conversation.ts). Use the agent the user names or the default for a new ordinary topic. Honor the user's choice of server or folder. If the user omits the server, look for the project directly in the default working directory on Fleetherd’s default server. Agents can use their existing knowledge bases to locate the project. Select the project folder before sending the assignment as the first message and identify its origin.
 
-**Super Agent follows topics it opens for the user closely by default.** It returns a link in the main chat and checks progress against the assignment after each turn. Once it verifies completion, it reports the result with links to evidence in the main chat and automatically ends close follow-up for that assignment.
+**Super Agent follows topics it opens for the user closely by default.** It returns a link in the main chat and watches for failures and blockers after each turn. When the executing agent’s final report indicates completion, Super Agent summarizes the result in the main chat, links to the report and automatically ends close follow-up for that assignment.
 
 The user can add instructions, see results and continue the conversation there. The topic has the same lifetime as a manually created topic and remains available when the plugin stops or releases background workers.
 
 ### Background sessions managed by the plugin
+
+The main chat agent works directly with the user. The duty agent handles events automatically. If their work overlaps or instructions conflict, they message each other through the gateway and agree on how to proceed. The plugin provides communication and shared records while leaving agents free to divide the work.
 
 The duty session inherits the main chat agent and model by default. Both can be configured separately for duty. Even with identical settings, the two sessions keep separate contexts and coordinate through shared behavior instructions and work records. Background workers for inspections and investigations inherit the main selection by default and can use different agents. Rebinding preserves the topic, messages and work records. Report capability gaps such as missing history or memory tools and explain their effect. Changing workers requires no new background grant.
 
@@ -90,7 +92,7 @@ Keep failed, waiting, paused and manually controlled topics visible. Restore con
 
 **Monitor globally and follow selected topics closely.** The Go plugin uses events and periodic checks to detect changes in visible topics, failed schedules and blocked iterations. Checks that find no new work skip the model call. Users can ask for updates at any time.
 
-Users can flag topics for closer attention. Super Agent can also select them based on the conversation. Record the goal and follow progress until completion or cancellation.
+Users can flag topics for closer attention. Super Agent can also select them based on the conversation. Record the goal and watch for problems until completion or cancellation.
 
  Reuse incremental [sessions reads](../src/ipc/commands.ts) and [cross-session delivery](../src/daemon/cross-session.ts). Attribute messages, queue behind running turns and preserve loop and rate limits. Consult the user when the behavior instructions call for it. A delivery receipt only describes dispatch. Check the target topic later for the outcome.
 
@@ -137,7 +139,9 @@ Agents can inspect and change the monitoring scope and subscribe or unsubscribe 
 
 The table controls which events enter the queue directly. By default, each turn ending in a closely followed topic queues a check immediately. For ordinary topics, periodic checks cover normal turn endings only in topics with new messages since the last check. Skip content already reviewed through an event. A topic with no new messages incurs no model call for this check.
 
-The Go plugin tracks the last checked position per topic and supplies new messages, current activity and any available background task information. The duty agent compares the user's request with results and evidence to identify omissions, unsupported completion claims and unfinished work. For example, when an agent promises to wait for CI, the duty agent can check for a background task or a scheduled follow-up. The Go plugin needs no phrase matching.
+The Go plugin tracks the last checked position per topic and supplies new messages, current activity and any available background task information. The duty agent watches for exceptions. For example, if an agent says it is waiting for CI but ends its turn with no follow-up arranged, the duty agent can ask for an update in that topic.
+
+**By default, use only the executing agent’s final report to judge completion.** This also applies to closely followed topics. A report of completion is enough to relay the outcome. Only inspect tool logs for proof, review code, rerun tests or assign an independent reviewer when the user requests deeper verification.
 
 ### Acting on unfinished work
 
@@ -145,7 +149,7 @@ While processing the current batch, the duty agent uses the original request, re
 
 Presence controls duty transitions and tool approval routing. A recent message or an absence alone cannot determine whether to follow up. Explicit pauses, takeovers and stops remain in force as described in section 4. The following examples illustrate choices the user can adjust through behavior instructions.
 
-- If testing or pushing changes was missed, ask the original agent to complete the missing steps in its topic and verify the result later.
+- If the report explicitly says required tests or a push are still pending, the duty agent can remind the original agent to continue.
 - After repeated failures, assign a worker to investigate independently or intervene directly.
 - If progress depends on an unresolved business decision, bring the question and evidence to the main chat and wait for the user’s decision on that part of the work.
 
