@@ -42,11 +42,20 @@ export interface CardRow {
   readonly value: string;
 }
 
+/** One of the plugin's own declared views. A view already open under the same `key` is brought forward with the new `params`. */
+export interface CardOpenView {
+  readonly view: string;
+  readonly params?: Readonly<Record<string, unknown>>;
+  readonly key?: string;
+}
+
 export interface CardAction {
   readonly id: string;
   readonly label: string;
   readonly style?: CardActionStyle;
   readonly disabled?: boolean;
+  /** The Web UI opens this view itself; no `card.action` event is delivered. */
+  readonly openView?: CardOpenView;
 }
 
 export interface CardChoiceOption {

@@ -76,6 +76,8 @@ export interface LogEventsDeps {
   readonly onToggleMessageActions?: (msgEl: HTMLElement | null) => void;
   readonly onHandoff?: (key: string, btn: HTMLButtonElement) => void;
   readonly postButton?: (btn: HTMLButtonElement, topicId: string) => void;
+  /** A plugin card's button that opens one of the plugin's views. */
+  readonly onCardView?: (msgId: string, actionId: string) => void;
   readonly onLoadOlder?: () => void;
   readonly onJumpToMessage?: (msgId: string) => void;
 }
@@ -210,6 +212,11 @@ function handleActionClick(target: Element, deps: LogEventsDeps): void {
     return;
   }
   if (handleTurnAndHandoffClick(target, deps)) return;
+  const view = target.closest('button[data-card-view]');
+  if (view) {
+    deps.onCardView?.(view.getAttribute('data-msg') ?? '', view.getAttribute('data-card-view') ?? '');
+    return;
+  }
   const btn = target.closest('button[data-btn]');
   if (btn) {
     const runPost = deps.postButton ?? ((el, t) => postButton(el, t));

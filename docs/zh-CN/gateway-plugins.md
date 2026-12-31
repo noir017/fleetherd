@@ -327,6 +327,15 @@ Go SDK（`Plugin.ServeViewsFS` / `Plugin.ServeViewsDir`、`ReadViewAsset`）与 
 
 如需将 `examples/gateway-webview/` 整个目录复制到仓库外独立编译，只需把 `go.mod` 里的 `replace github.com/noir017/fleetherd/sdk/go` 和 `web/package.json` 里的 `"fleetherd-webview-sdk"` 指向本地 `fleetherd/sdk/go` 与 `fleetherd/sdk/webview` 路径，按第 2、3 步编译后在 `config.yaml` 的 `gatewayPlugins.plugins` 中启用，即可在插件管理页打开 **Live Task Board**。
 
+## 话题卡片（`ui.cards`）
+
+获得 `ui.cards` 能力的插件用 `cards.post` 发卡片，用 `cards.update`、`cards.close` 修改。报文样例见 [`ui-cards.json`](../../protocol/gateway-plugins/v1/payloads/ui-cards.json)。
+
+- **能发到哪里**：插件自己托管的话题，以及有 Agent 调用过它的[会话动作](#会话动作与-mcp-工具暴露)的其他话题。后一种在会话结束或网关重启后失效，但已经发出的卡片仍可更新。其余话题返回 `-32008`（`not_topic_owner`）。
+- **重复发同一张**：`cardKey` 与该话题里一张未关闭的卡片相同时，更新原卡片。
+- **普通按钮**：点击后通过 `gateway.cards` 事件源发送 `card.action`。这类按钮还在时，话题显示为等你处理。
+- **打开视图的按钮**：给动作加上 `openView: { view, params?, key? }`，`view` 是插件在 `contributes.views` 里声明的视图，`params` 不超过 4 KiB。网页在话题旁边打开它，手机上占满整页。相同 `key` 的视图已经打开时，会切到前面并收到新的 `params`。这类按钮不发事件，不受 `closeOnAction` 影响，也不会让话题显示为等你处理。其他平台会显示一行提示，让人到网页里打开。
+
 ## 声明式网页入口（`ui.entries`）
 
 获得 `ui.entries` 能力的插件可在 `manifest.json` 的 `contributes.entries` 中声明网页入口，无需编写自定义前端代码即可接入工作台：

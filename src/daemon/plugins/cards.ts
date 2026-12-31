@@ -59,6 +59,7 @@ const MAX_LABEL_CHARS = 120;
 const MAX_VALUE_CHARS = 500;
 const MAX_ROWS = 20;
 const MAX_ACTIONS = 8;
+export const MAX_OPEN_VIEW_PARAMS_BYTES = 4 * 1024;
 const MAX_FIELDS = 16;
 const MAX_OPTIONS = 50;
 const ACTION_ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
@@ -84,12 +85,26 @@ const CardRowSchema = z
   })
   .strict();
 
+const CardOpenViewSchema = z
+  .object({
+    view: z.string().min(1).max(64),
+    params: z
+      .record(z.string(), z.unknown())
+      .refine((value) => Buffer.byteLength(JSON.stringify(value), 'utf8') <= MAX_OPEN_VIEW_PARAMS_BYTES, {
+        message: `openView params must be at most ${MAX_OPEN_VIEW_PARAMS_BYTES} bytes of JSON`,
+      })
+      .optional(),
+    key: z.string().trim().min(1).max(200).optional(),
+  })
+  .strict();
+
 const CardActionSchema = z
   .object({
     id: z.string().regex(ACTION_ID_RE, 'action id must match ^[a-z0-9][a-z0-9._-]{0,63}$'),
     label: safeString(MAX_LABEL_CHARS, 1),
     style: z.enum(['primary', 'secondary', 'danger']).optional(),
     disabled: z.boolean().optional(),
+    openView: CardOpenViewSchema.optional(),
   })
   .strict();
 
@@ -268,6 +283,9 @@ export interface PluginCardManagerOptions {
   readonly isPluginEnabled?: (pluginId: string) => boolean;
   readonly isPluginReady?: (pluginId: string) => boolean;
   readonly pluginDisplayName?: (pluginId: string) => string | undefined;
+  /** Whether an agent in this conversation has called the plugin: it may then post there, as with `ui.set-entries`. */
+  readonly hasCalledPlugin?: (pluginId: string, conversation: string) => boolean;
+  readonly declaresView?: (pluginId: string, viewId: string) => boolean;
   readonly isUserAllowed?: (platform: string, userId: string) => boolean;
   readonly clock?: { readonly now: () => number };
   readonly onLog?: (message: string) => void;
@@ -339,7 +357,7 @@ function buildButtonsForCard(card: PluginCard): ButtonSpec[] {
     });
   }
   for (const action of card.actions ?? []) {
-    if (action.disabled) continue;
+    if (action.disabled || action.openView) continue;
     out.push({
       id: cardActionButtonId(card.cardId, action.id),
       label: action.label,
@@ -349,7 +367,13 @@ function buildButtonsForCard(card: PluginCard): ButtonSpec[] {
   return out;
 }
 
-function formatFallbackText(card: PluginCard): string {
+function webOnlyActions(card: PluginCard): string[] {
+  if (card.state !== 'open') return [];
+  const labels = (card.actions ?? []).filter((a) => a.openView && !a.disabled).map((a) => a.label);
+  return labels.length > 0 ? ['', `Open this topic in the web UI for: ${labels.join(', ')}`] : [];
+}
+
+function formatFallbackText(card: PluginCard, platformType: string): string {
   const lines: string[] = [];
   const prefix = card.pluginName ? `[${card.pluginName}] ` : `[${card.pluginId}] `;
   lines.push(`${prefix}**${card.title}**${card.badge ? ` (${card.badge})` : ''}`);
@@ -368,6 +392,7 @@ function formatFallbackText(card: PluginCard): string {
   }
   if (card.form?.problem) lines.push('', `! ${card.form.problem}`);
   if (card.statusText) lines.push('', card.statusText);
+  if (platformType !== 'webui') lines.push(...webOnlyActions(card));
   return lines.join('\n');
 }
 
@@ -455,6 +480,7 @@ function mapActions(actions: readonly PluginCardAction[] | undefined): PluginCar
     label: a.label,
     ...(a.style ? { style: a.style } : {}),
     ...(a.disabled ? { disabled: true } : {}),
+    ...(a.openView ? { openView: a.openView } : {}),
   }));
 }
 
@@ -614,10 +640,11 @@ export class PluginCardManager {
     fs.renameSync(tmp, this.deps.stateFile);
   }
 
-  private requireOwnedTopic(pluginId: string, topicId: string): { platform: string; address: ConversationAddress } {
+  private requireCardTopic(pluginId: string, topicId: string): { platform: string; address: ConversationAddress } {
     const rec = this.deps.store.recordOf(topicId);
-    if (!rec?.managed || rec.managed.pluginId !== pluginId) {
-      deny('topic is not owned by this plugin', { reason: 'not_topic_owner' });
+    const allowed = rec?.managed?.pluginId === pluginId || this.deps.hasCalledPlugin?.(pluginId, topicId) === true;
+    if (!rec || !allowed) {
+      deny('topic is not owned by this plugin, and no agent in it has called the plugin', { reason: 'not_topic_owner' });
     }
     if (!rec.lane) {
       unavailable('topic has no platform address', { reason: 'missing_topic_lane' });
@@ -626,6 +653,18 @@ export class PluginCardManager {
       ? { channel: rec.lane.channel, thread: rec.lane.thread }
       : { channel: rec.lane.channel };
     return { platform: rec.lane.platform, address };
+  }
+
+  private requireDeclaredViews(pluginId: string, actions: readonly PluginCardAction[] | null | undefined): void {
+    for (const { id, openView } of actions ?? []) {
+      if (openView && this.deps.declaresView?.(pluginId, openView.view) !== true) {
+        throw new PluginRpcError(
+          PROTOCOL_ERROR_CODES.INVALID_PARAMS,
+          `action "${id}" opens view "${openView.view}", which the plugin does not declare in contributes.views`,
+          { reason: 'unknown_view' }
+        );
+      }
+    }
   }
 
   private requireOwnedCard(pluginId: string, cardId: string): StoredPluginCard {
@@ -667,7 +706,7 @@ export class PluginCardManager {
     const adapter = this.deps.platforms.get(rec.platform);
     if (!adapter || !adapter.capabilities.editButtons) return;
     const buttons = buildButtonsForCard(rec.card);
-    const text = formatFallbackText(rec.card);
+    const text = formatFallbackText(rec.card, adapter.platformType);
     await adapter.editButtons(
       { address: this.addressOf(rec), messageId: rec.messageId },
       text,
@@ -678,7 +717,8 @@ export class PluginCardManager {
   }
 
   async postCard(pluginId: string, params: CardPostParams): Promise<{ card: PluginCardSummary }> {
-    const { platform, address } = this.requireOwnedTopic(pluginId, params.topicId);
+    const { platform, address } = this.requireCardTopic(pluginId, params.topicId);
+    this.requireDeclaredViews(pluginId, params.actions);
     const adapter = this.deps.platforms.get(platform);
     if (!adapter) {
       unavailable(`platform "${platform}" is not available`, { reason: 'platform_unavailable' });
@@ -705,7 +745,7 @@ export class PluginCardManager {
     const card = buildNewCard(cardId, pluginId, this.deps.pluginDisplayName?.(pluginId), params);
 
     const buttons = buildButtonsForCard(card);
-    const fallback = formatFallbackText(card);
+    const fallback = formatFallbackText(card, adapter.platformType);
     const sent = await adapter.sendButtons(address, fallback, buttons, undefined, {
       pluginCard: card,
       acceptsText: false,
@@ -739,6 +779,7 @@ export class PluginCardManager {
 
   async updateCard(pluginId: string, params: CardUpdateParams): Promise<{ card: PluginCardSummary }> {
     const existing = this.requireOwnedCard(pluginId, params.cardId);
+    this.requireDeclaredViews(pluginId, params.actions);
     const nextCard = mergeCardUpdate(existing.card, params);
     const updated: StoredPluginCard = {
       ...existing,
@@ -885,7 +926,7 @@ export class PluginCardManager {
   }
 
   private handleActionClick(rec: StoredPluginCard, actionId: string, ev: ButtonInteraction): void {
-    const action = rec.card.actions?.find((a) => a.id === actionId && !a.disabled);
+    const action = rec.card.actions?.find((a) => a.id === actionId && !a.disabled && !a.openView);
     if (!action) return;
 
     const now = this.now();

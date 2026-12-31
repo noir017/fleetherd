@@ -71,6 +71,8 @@ Each section identifies the design for § references. Include focused tests and 
 
 ## P2 Webviews and Browser (27)
 
+**The items still not done here are superseded** by [fleetherd-browsermux](https://github.com/noir017/fleetherd-browsermux) (2026-12-31).
+
 [Design](browser-plugin-plan.md) · Phase acceptance R25
 
 | ID | Status | Requires | Deliverable and design section | Acceptance scenario | Likely paths |

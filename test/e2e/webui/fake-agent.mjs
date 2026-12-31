@@ -107,16 +107,18 @@ function handlePrompt(msg, mode) {
     withdrawWhenTold(requestId, waitingForms);
     return;
   }
-  if (mode === 'relay') {
-    // Sends what follows the first line to the topic that line names, and says what the command answered.
-    const [to, ...message] = prompt.split('\n');
+  if (mode === 'relay' || mode === 'plugin-call') {
+    // relay: sends what follows the first line to the topic that line names. plugin-call: calls the plugin
+    // action on the first line with the JSON after it. Either says what the command answered.
+    const [first, ...rest] = prompt.split('\n');
+    const args = mode === 'relay' ? ['sessions', 'send', first, '-'] : ['plugin-call', ...first.split(' '), '-'];
     const cli = fileURLToPath(new URL('../../../src/cli.ts', import.meta.url));
-    const run = spawn(process.execPath, ['--import', 'tsx', cli, 'sessions', 'send', to, '-'], { cwd: fileURLToPath(new URL('../../..', import.meta.url)) });
+    const run = spawn(process.execPath, ['--import', 'tsx', cli, ...args], { cwd: fileURLToPath(new URL('../../..', import.meta.url)) });
     let said = '';
     for (const out of [run.stdout, run.stderr]) out.on('data', (chunk) => (said += chunk));
-    run.stdin.end(message.join('\n'));
+    run.stdin.end(rest.join('\n'));
     run.on('close', (code) => {
-      emitUpdate(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `relay (${code}): ${said.trim()}` } });
+      emitUpdate(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `${mode} (${code}): ${said.trim()}` } });
       reply(msg.id, { stopReason: 'end_turn' });
     });
     return;

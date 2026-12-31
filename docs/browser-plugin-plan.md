@@ -2,7 +2,9 @@
 
 English | [简体中文](zh-CN/browser-plugin-plan.md)
 
-**Planned for P2.** Open the browser an agent is using directly from a topic, complete a login or check progress, then return to chat. The [gateway architecture](gateway-plugin-plan.md) supplies identity, UI containers and host channels. See D01, D02 and the R items in the [backlog](super-agent-tasks.md).
+**Superseded on 2026-12-31.** The browser plugin supports BrowserMux only and has a repository of its own, [fleetherd-browsermux](https://github.com/noir017/fleetherd-browsermux), whose `docs/design.md` is the current design. The BrowserContext registry, the tool adapters and the `plugins/browser/` items below will not be built here. This page is kept for the record.
+
+Open the browser an agent is using directly from a topic, complete a login or check progress, then return to chat. The [gateway architecture](gateway-plugin-plan.md) supplies identity, UI containers and host channels. See D01, D02 and the R items in the [backlog](super-agent-tasks.md).
 
 ## 1. Entry points and concurrent input
 

@@ -404,7 +404,7 @@ export class Daemon {
                 },
                 readTurnFromHistory: (key, turnSeq) => this.history?.turnReply(key, turnSeq ?? 'last'),
               }),
-            createCards: ({ eventBus, isPluginEnabled, isPluginReady, pluginDisplayName }) =>
+            createCards: ({ eventBus, isPluginEnabled, isPluginReady, pluginDisplayName, hasCalledPlugin, declaresView }) =>
               new PluginCardManager({
                 stateFile: path.join(configDir(), 'plugin-cards.json'),
                 store,
@@ -413,6 +413,8 @@ export class Daemon {
                 isPluginEnabled,
                 isPluginReady,
                 pluginDisplayName,
+                hasCalledPlugin,
+                declaresView,
                 clock,
                 isUserAllowed,
                 onLog: (line) => console.log(line),

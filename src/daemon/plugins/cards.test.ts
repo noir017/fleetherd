@@ -12,6 +12,7 @@ import {
   CARD_EVENT_TYPES,
   type CardPostParams,
   MAX_CARDS_PER_PLUGIN,
+  MAX_OPEN_VIEW_PARAMS_BYTES,
   PluginCardManager,
   UI_CARDS_CAPABILITY,
   cardActionButtonId,
@@ -24,6 +25,7 @@ import { PluginEventBus, type PluginEvent, type PluginEventSession } from './eve
 import { PluginOperationLedger } from './operations.js';
 import { PROTOCOL_ERROR_CODES } from './protocol.js';
 import { PluginRpcError } from './rpc.js';
+import { GatewayPluginSupervisor } from './supervisor.js';
 
 function makeFakeSession(pluginId: string): {
   session: PluginEventSession;
@@ -110,6 +112,8 @@ function makeEnv(opts: {
   enabled?: (id: string) => boolean;
   ready?: (id: string) => boolean;
   allowed?: (platform: string, user: string) => boolean;
+  called?: (id: string, conversation: string) => boolean;
+  platformType?: string;
 } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fh-cards-'));
   tempDirs.push(dir);
@@ -119,6 +123,7 @@ function makeEnv(opts: {
   store.recordLane('web:main/normal', 'claude', 'web', { channel: 'main', thread: 'normal' }, 1000);
 
   const { adapter, messages, edits } = makeFakeAdapter();
+  if (opts.platformType) Object.assign(adapter, { platformType: opts.platformType });
   const platforms = new Map<string, PlatformAdapter>([['web', adapter]]);
   const eventBus = new PluginEventBus();
   const operations = new PluginOperationLedger({ baseDir: path.join(dir, 'plugin-data') });
@@ -133,6 +138,8 @@ function makeEnv(opts: {
     isPluginEnabled: opts.enabled ?? (() => true),
     isPluginReady: opts.ready ?? (() => true),
     pluginDisplayName: (id) => (id === 'iter' ? 'Iteration' : id),
+    ...(opts.called ? { hasCalledPlugin: opts.called } : {}),
+    declaresView: (id, view) => id === 'iter' && view === 'viewer',
     isUserAllowed: opts.allowed ?? ((_p, u) => u === 'operator'),
     clock: { now: () => now },
   });
@@ -538,6 +545,81 @@ describe('PluginCardManager (R01)', () => {
     expect(closed.card.state).toBe('dismissed');
   });
 
+  it('posts into an ordinary topic only once an agent there has called this plugin', async () => {
+    const called = new Set<string>();
+    const env = makeEnv({ called: (id, conversation) => called.has(`${id} ${conversation}`) });
+    const post = (operationId: string, topicId: string, pluginId = 'iter') =>
+      env.call(CARDS_METHODS.post, { operationId, topicId, title: 'Page' }, pluginId);
+
+    await expect(post('op-before', 'web:main/normal')).rejects.toMatchObject({
+      code: PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
+    });
+    called.add('iter web:main/normal');
+    called.add('iter web:main/missing');
+    await expect(post('op-after', 'web:main/normal')).resolves.toMatchObject({ card: { topicId: 'web:main/normal' } });
+    for (const refused of [
+      () => post('op-other-plugin', 'web:main/normal', 'other'),
+      () => post('op-other-topic', 'web:main/t2'),
+      () => post('op-no-topic', 'web:main/missing'),
+    ]) {
+      await expect(refused()).rejects.toMatchObject({ code: PROTOCOL_ERROR_CODES.PERMISSION_DENIED });
+    }
+  });
+
+  it('an action that opens a view is left to the page: no button to wait on, no card.action, kept on update', async () => {
+    const env = makeEnv();
+    const events = env.subscribe('iter');
+    const openView = { view: 'viewer', params: { page: 'p1' }, key: 'p1' };
+    const actions = [{ id: 'open', label: 'Open', openView }];
+    const res = (await env.call(CARDS_METHODS.post, {
+      operationId: 'op-view',
+      topicId: 'web:main/t1',
+      title: 'Page',
+      actions,
+      closeOnAction: true,
+    })) as { card: { cardId: string; messageId: string } };
+    const sent = () => env.messages.get(res.card.messageId)!;
+    expect(sent().buttons).toEqual([]);
+    expect(sent().pluginCard?.actions).toEqual(actions);
+    expect(sent().text).not.toContain('web UI');
+
+    env.manager.onButton(makeButtonEvent(res.card.messageId, cardActionButtonId(res.card.cardId, 'open')));
+    await flushMicrotasks();
+    expect(events).toHaveLength(0);
+    expect(env.manager.getCard('iter', res.card.cardId).card.state).toBe('open');
+
+    await env.call(CARDS_METHODS.update, { operationId: 'op-view-2', cardId: res.card.cardId, statusText: 'Loaded' });
+    expect(sent().pluginCard?.actions).toEqual(actions);
+
+    const bad = (operationId: string, view: Record<string, unknown>) =>
+      env.call(CARDS_METHODS.update, {
+        operationId,
+        cardId: res.card.cardId,
+        actions: [{ id: 'open', label: 'Open', openView: view }],
+      });
+    await expect(bad('op-undeclared', { view: 'nope' })).rejects.toMatchObject({ data: { reason: 'unknown_view' } });
+    await expect(
+      bad('op-large', { view: 'viewer', params: { x: 'a'.repeat(MAX_OPEN_VIEW_PARAMS_BYTES) } })
+    ).rejects.toThrow(PluginRpcError);
+    expect(sent().pluginCard?.actions).toEqual(actions);
+  });
+
+  it('says where to open the view on a platform that has no page for it', async () => {
+    const env = makeEnv({ platformType: 'telegram' });
+    const res = (await env.call(CARDS_METHODS.post, {
+      operationId: 'op-tg',
+      topicId: 'web:main/t1',
+      title: 'Page',
+      actions: [
+        { id: 'open', label: 'Open', openView: { view: 'viewer' } },
+        { id: 'skip', label: 'Skip' },
+      ],
+    })) as { card: { messageId: string } };
+    const sent = env.messages.get(res.card.messageId)!;
+    expect(sent.text).toContain('Open this topic in the web UI for: Open');
+    expect(sent.buttons.map((b) => b.label)).toEqual(['Skip']);
+  });
+
   describe('past the limit', () => {
     /** Posts one after the other, a second apart; `ask` puts a button on it. */
     const poster = (env: ReturnType<typeof makeEnv>) => {
@@ -627,5 +709,88 @@ describe('PluginCardManager (R01)', () => {
       expect((await kept(env)).slice(0, -3)).toEqual(before.slice(3));
       expect(new Set((await kept(env)).slice(-3))).toEqual(new Set(more));
     });
+  });
+});
+
+describe('cards in an ordinary topic, with a real plugin process', () => {
+  it('a session action may post a card that opens a view where it was called, and nowhere else', async () => {
+    const env = makeEnv();
+    env.store.recordLane('web:main/quiet', 'claude', 'web', { channel: 'main', thread: 'quiet' }, 1000);
+    const pluginDir = path.join(env.dir, 'plugin');
+    fs.mkdirSync(pluginDir);
+    fs.writeFileSync(
+      path.join(pluginDir, 'fleetherd-gateway-plugin.json'),
+      JSON.stringify({
+        id: 'demo-card',
+        name: 'Demo Card',
+        version: '1.0.0',
+        apiVersion: 1,
+        entry: { runtime: 'node', path: 'index.mjs' },
+        capabilities: { required: ['sessions.actions', 'ui.cards', 'ui.views'] },
+        contributes: {
+          sessionActions: [{ id: 'show', title: 'Show a page' }],
+          views: [{ id: 'viewer', title: 'Viewer', place: 'topic' }],
+        },
+      })
+    );
+    fs.writeFileSync(
+      path.join(pluginDir, 'index.mjs'),
+      `import readline from 'node:readline';
+const send = (msg) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...msg }) + '\\n');
+const calls = new Map();
+readline.createInterface({ input: process.stdin }).on('line', (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === 'protocol.initialize') {
+    const { apiVersion, pluginId, capabilities } = msg.params;
+    send({ id: msg.id, result: { apiVersion, pluginId, pluginVersion: '1.0.0', capabilities: { required: capabilities.available, optional: [] } } });
+  } else if (msg.method === 'sessions.call') {
+    const id = 'post-' + msg.id;
+    calls.set(id, msg.id);
+    send({ id, method: 'cards.post', params: {
+      operationId: 'op-' + msg.id, topicId: msg.params.params.topic ?? msg.params.context.conversation, title: 'Page',
+      actions: [{ id: 'open', label: 'Open', openView: { view: msg.params.params.view ?? 'viewer' } }],
+    } });
+  } else if (calls.has(msg.id)) {
+    send({ id: calls.get(msg.id), result: { posted: msg.result?.card?.topicId ?? null, code: msg.error?.code ?? null, reason: msg.error?.data?.reason ?? null } });
+  } else if (msg.method === 'protocol.shutdown') {
+    send({ id: msg.id, result: {} });
+  } else if (msg.method === 'protocol.exit') {
+    process.exit(0);
+  } else if (msg.method && msg.id !== undefined) {
+    send({ id: msg.id, result: {} });
+  }
+});
+`
+    );
+    const supervisor = new GatewayPluginSupervisor({
+      configDir: path.join(env.dir, 'cfg'),
+      gatewayVersion: '4.10.0',
+      onLog: () => {},
+      createCards: (ctx) =>
+        new PluginCardManager({ ...ctx, stateFile: path.join(env.dir, 'live-cards.json'), store: env.store, platforms: env.platforms }),
+    });
+    try {
+      supervisor.configure({ platforms: {}, agents: [], plugins: [{ path: pluginDir, enabled: true }] });
+      await supervisor.whenIdle();
+      await vi.waitFor(() => expect(supervisor.list().find((p) => p.id === 'demo-card')?.state).toBe('running'), 5_000);
+      const show = (params: Record<string, unknown>) =>
+        supervisor.callSessionAction({
+          pluginId: 'demo-card',
+          action: 'show',
+          params,
+          context: { conversation: 'web:main/normal', platform: 'web', agent: 'claude' },
+        });
+
+      expect(await show({})).toEqual({ ok: true, result: { posted: 'web:main/normal', code: null, reason: null } });
+      expect([...env.messages.values()].at(-1)?.pluginCard).toMatchObject({
+        pluginName: 'Demo Card',
+        actions: [{ id: 'open', label: 'Open', openView: { view: 'viewer' } }],
+      });
+      expect(await show({ topic: 'web:main/quiet' })).toMatchObject({ result: { posted: null, reason: 'not_topic_owner' } });
+      expect(await show({ view: 'missing' })).toMatchObject({ result: { posted: null, reason: 'unknown_view' } });
+      expect(env.messages.size).toBe(1);
+    } finally {
+      await supervisor.stop();
+    }
   });
 });
