@@ -51,7 +51,7 @@ These are planned capabilities. Extend the strict manifest or negotiated methods
 
 Providers declare versioned services and events. The gateway derives caller, original source, resource and grants from the connection. Bound recursion, fan-out and deadlines, preventing callers from lending their grants. Providers recheck resource version and authorization at execution. Correlate calls, results and redacted audit entries by operation ID. Apply scope to queries and subscriptions too.
 
-For example, Super Agent may inspect an iteration's blockers. Assistance allows submitting a follow-up task. Observation denies writes. Revocation invalidates queued work. Hide absent services, show unavailable ones and reconcile snapshots after recovery. No fallback through shared databases, legacy commands or simulated user messages. See the [collaboration table](super-agent-plan.md).
+For example, Super Agent applies its own involvement level. It inspects blockers when observing and can also submit follow-up tasks when assisting. If the level drops, Super Agent cancels queued actions outside the new scope before dispatch. The iteration plugin has no need to check that level. Hide absent services, show unavailable ones and reconcile snapshots after recovery. No fallback through shared databases, legacy commands or simulated user messages. See the [collaboration table](super-agent-plan.md).
 
 ## 6. UI and bulk data
 

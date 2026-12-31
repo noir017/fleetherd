@@ -8,7 +8,7 @@ P3 of the [roadmap](plugin-roadmap.md) covers this plugin. See groups B and C in
 
 **Users can delegate every operation to an agent.** From chat they can ask an agent to enable or disable the plugin, change settings and grants, manage sessions and iterations, and handle pending requests. When a decision is required, the user can confirm the specific action in chat. The agent carries it out and reports the result. No additional button press, Web UI visit or manual configuration edit is required. The Web UI remains available.
 
-**Enabling Super Agent grants access to all management operations available to the user.** It can query activity, send messages across topics, start workers and manage iterations directly. Behavior instructions specify when to consult the user. Make every operation discoverable and callable by agents and return a verifiable result. No separate permission table or per-task grants are needed.
+**Enabling Super Agent grants access to all management operations available to the user.** It can query activity, send messages across topics, start workers, and create and manage iterations directly. Behavior instructions specify when to consult the user. Make every operation discoverable and callable by agents and return a verifiable result. No separate permission table or per-task grants are needed.
 
 ## 1. A handoff from the operator and back
 
@@ -26,7 +26,7 @@ With delegation off, inactivity alone never approves anything. A request receive
 
 ## 2. Ownership
 
-Super Agent runs independently of [Browser](browser-plugin-plan.md) and [Iteration](iteration-plugin-plan.md). Super Agent supervises globally. Each iteration manager handles its own work.
+Super Agent runs independently of [Browser](browser-plugin-plan.md) and [Iteration](iteration-plugin-plan.md). Super Agent supervises work across iterations, coordinates them and reports their results. Each iteration manager oversees its own execution and retrospectives.
 
 **One pinned topic can coordinate multiple agents at once.** The main agent stays available for conversation while workers handle different tasks in parallel in separate sessions. For example, one worker follows a topic, another investigates a failed schedule and a third diagnoses a blocked iteration. Track the assigned agent, progress and result per task and summarize results in the main topic. Pausing one task leaves the others running.
 
@@ -179,14 +179,16 @@ Keep the duty topic and its history. Before the next batch, replace the underlyi
 
 Existing [read reports](../src/platform/webui/client/services/reads.ts) cover selected topic states and SSE heartbeats indicate connectivity. Track the last real interaction at the gateway. Combine the same user's clicks, keys, touches, scrolling, topic actions and personal IM messages across devices. Throttle activity signals and timestamp them on the server without recording typed content. Page visibility alone, refreshes, plugins and agents do not reset the clock.
 
-Start duty after configurable inactivity. Following its behavior instructions, the duty agent follows up, answers routine questions, coordinates dependencies and investigates anomalies. On renewed activity, end duty and summarize actions, evidence, results and decisions still needed. Prefer manual review when presence is unknown after restart.
+**The duty agent can follow up on work while the user is online.** The user decides tool requests during that time. After the configured period of inactivity, the duty agent takes over pending, valid requests within the configured scope. Following its behavior instructions, the duty agent follows up, answers routine questions, coordinates dependencies and investigates anomalies. On renewed activity, end duty and summarize actions, evidence, results and decisions still needed. Prefer manual review when presence is unknown after restart.
 
 ### Autonomous scheduling and delegated tool decisions
 
 **Current [security invariants 1 and 6](security-invariants.md) remain in force.** Implementation must explicitly extend the rules for tool decisions, dispatch and message delivery. Update the invariants, enforcement points and regression tests together.
 
 - Super Agent can dispatch work and send messages autonomously even when `delegation.confirm` requires confirmation for ordinary agents. Preserve attribution, records, pause, takeover and loop prevention. Ordinary agents keep their confirmation settings and tool permissions.
-- Delegation of tool decisions is off by default. Its settings govern when the duty agent takes over ACP tool requests that would otherwise ask the operator. Default scope covers this plugin's workers. Alternatives are named agents or global coverage with exclusions. While active, the operator decides and an agent can submit the answer given in chat. While the operator is away, the duty agent may independently allow once, deny or refer to the operator. There are no additional risk tiers. Handle the request in the duty session while the main chat remains available.
+- Delegation of tool decisions is off by default. Its settings govern when the duty agent takes over ACP tool requests that would otherwise ask the operator. Once enabled, the default scope covers the plugin’s background workers. Alternatives are named agents or global coverage with exclusions. While the operator is active, an agent can submit the operator’s decision from chat. During an absence, the duty agent uses the task context and behavior instructions to allow once, deny or refer to the operator. There are no additional risk tiers or command allowlists. Handle the request in the duty session while the main chat remains available.
+
+**Close follow-up determines when to check progress. Delegation settings determine who can answer tool requests.** Ordinary topics follow the same delegation settings whether opened manually or by Super Agent. Starting or ending close follow-up leaves that scope unchanged. Iteration tool requests follow the same settings. Plan review and acceptance of results remain separate decisions.
 
 | Condition | Handling |
 | --- | --- |
@@ -204,7 +206,7 @@ Current [permission cards](../src/daemon/daemon-menus.ts) use a [one-hour defaul
 
 ### Notifications and cost
 
-The duty agent selects how to notify the user after assessing an item. Record routine progress silently. Important exceptions create unread messages in the main topic. Urgent items also use Web Push with a visible fallback. Group repeat alerts for the same issue. Support scheduled briefings and link outstanding items in the handoff report.
+The duty agent selects how to notify the user after assessing an item. Record routine progress silently. Report completed user assignments in the main chat as described in section 4. Important exceptions create unread messages in the main topic. Urgent items also use Web Push with a visible fallback. Group repeat alerts for the same issue. Support scheduled briefings and link outstanding items in the handoff report.
 
 Limit only Super Agent automation concurrency, retries and follow-up frequency. Direct user conversations, subsequent work in contacted topics, existing schedules and iterations do not count. The first version omits global cost, call and token budgets.
 
