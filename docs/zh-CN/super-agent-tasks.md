@@ -125,9 +125,9 @@
 | B10 | 没做 | B02, A13 | §4 支持 Super Agent 自主跨会话投递，保留来源和排队机制 | 普通 Agent 仍需确认时验证自主投递，覆盖排队、重复、防循环、受限目标和回执 | `src/daemon/plugins/`, `src/daemon/cross-session.ts`, `docs/security-invariants.md` |
 | B11 | 没做 | B01 | §5 用 modernc.org/sqlite 建立插件独立数据库、迁移与事务测试 | 禁用 CGO 在两种架构编译，验证空库、重复迁移、事务中断和重开，数据库未触碰会话库 | `plugins/super-agent/` |
 | B12 | 没做 | B11 | §5 持久化原始消息引用、跟进状态、事件游标和投递回执 | 同事件重放两次，模拟写入前后断电，游标不超前且未知回执不能触发重发 | `plugins/super-agent/` |
-| B13 | 没做 | B11 | §5 实现 Markdown 核心笔记、分项读写、搜索和归档 | 测试并发旧版本冲突、写入中断、路径逃逸、归档重开，记忆不能改行为指令 | `plugins/super-agent/` |
+| B13 | 没做 | B11 | §5 复用 `sdk/go/memory` 在独立 SQLite 空间保存 Markdown 核心笔记和分项笔记 | 验证分层键、非法路径、搜索、来源、历史版本、旧版本冲突、写入中断、归档恢复和删除。迭代同名笔记互不影响，记忆不能改行为指令 | `plugins/super-agent/` |
 | B14 | 完成 | B02, R21 | §3 将会话工具扩展至托管话题，按绑定撤销 | 用假工具测试重名、跨会话、插件退出后调用及外部 MCP 同等调用，不向其他会话额外挂载 | `src/daemon/plugins/`, `src/ipc/`, `src/daemon/agent-acp.ts` |
-| B15 | 没做 | B05, B13, B14 | §5 三个角色共用 Markdown 记忆工具，主对话和值班可读写，工作会话按需读取 | 验证本地和模拟远端会话读到同一笔记，工作会话不能直接修改或归档，换绑后旧调用失效，普通话题无权调用 | `plugins/super-agent/`, `src/daemon/plugins/` |
+| B15 | 没做 | B05, B13, B14 | §5 为绑定会话提供 `memory_list`、`memory_put`、`memory_delete`，主对话和值班可读写，工作会话只读 | 本地和模拟远端通过工具与 `plugin-call` 读到同一笔记。两种入口都拒绝工作会话写入、归档、恢复或删除，换绑后旧调用失效，普通话题看不到也不能调用 | `plugins/super-agent/`, `src/daemon/plugins/` |
 | B16 | 完成（网关部分） | B05, B12, B04 | §4 支持不同 Agent 在独立工作会话并行处理各自任务 | 自主派两项任务给不同 Agent，核对各自子话题的工具流、进度和结果链接。暂停一项时不再启动该任务，另一项和主对话继续，完成后释放资源 | `src/daemon/plugins/`, `src/daemon/delegation.ts`, `plugins/super-agent/` |
 | B17 | 完成 | B16 | §4 实现单会话暂停、恢复、显式接管、交还和终止的状态转换 | 用状态表覆盖插话不接管、重启保留、人工可写、自动调度被拒、终止后迟到事件无效 | `src/core/`, `src/daemon/plugins/` |
 | B18 | 完成 | B17 | §4 在入队和实际执行两处落实控制权检查，增加全部暂停 | 先排队再接管或全停，验证无自动唤醒，恢复仍保留单独暂停，停止不留后台任务 | `src/daemon/plugins/`, `src/daemon/conversation-turns.ts` |

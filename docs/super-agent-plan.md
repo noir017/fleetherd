@@ -89,13 +89,23 @@ Edit the iteration queue directly through its management tools. For discussion, 
 | Store | Contents | Maintenance |
 | --- | --- | --- |
 | Plugin SQLite database | Work records, task state, pending decisions, message references, events, read positions, receipts and consolidation progress | The Go plugin records and deduplicates by stable ID. Consult work records for current progress |
-| Shared Markdown | User preferences, long-term goals, project context and lessons learned | The main chat and duty agents maintain concise notes with source references |
+| Shared Markdown notes in SQLite | User preferences, long-term goals, project context and lessons learned | The main chat and duty agents maintain concise notes with source references |
 | Gateway conversation history | Original conversations, tool calls and execution evidence | The gateway stores the originals. Sessions follow references to consult them |
 | Versioned instructions | Reporting preferences, priorities and working rules | Agents propose changes with reasons and show the diff. After confirmation in chat, an agent can apply, edit and apply, reject or roll back a change. The Web UI offers the same actions |
 
+The plugin uses the [Go memory SDK](../sdk/go/memory/) to store Markdown content, revisions and sources in SQLite at the gateway. Super Agent keeps its own memory space separate from the iteration plugin. Agents organize notes with hierarchical keys such as `projects/demo/decisions` without a shared directory or a separate memory service.
+
+Only sessions bound to Super Agent load these tools (`scope: "bound"`). Local and remote agents can also invoke the corresponding actions through the existing `fleetherd plugin-call` command. Both routes check the session binding and role.
+
+| Tool | Plugin action | Purpose |
+| --- | --- | --- |
+| `memory_list` | `tool.memory.list` | List or search notes, or read a note and its revisions by key |
+| `memory_put` | `tool.memory.put` | Create or update a note and record its source |
+| `memory_delete` | `tool.memory.delete` | Archive, restore or delete a note |
+
 All three roles share one long-term memory. Workers read it on demand and submit results and suggestions through their own work records. Only the main chat and duty agents edit shared notes. They select lasting information from the records and check the note version on each update. On conflict, reread and merge to preserve both changes.
 
-Use `modernc.org/sqlite`. Verify Linux amd64 and arm64 builds with `CGO_ENABLED=0`, without a C compiler or system SQLite library. Storage resides with the plugin at the gateway. Remote agents access it through tools. The gateway owns active instructions and grants. Memory cannot grant authority. Check the base version and the change the user confirmed. Even on duty, an agent's proposal alone cannot count as user approval.
+Use `modernc.org/sqlite`. Verify Linux amd64 and arm64 builds with `CGO_ENABLED=0`, without a C compiler or system SQLite library. The gateway owns active instructions and grants. Memory cannot grant authority. Check the base version and the change the user confirmed. Even on duty, an agent's proposal alone cannot count as user approval.
 
 1. Record recoverable progress as events arrive. Query state, changes since the last position and necessary source excerpts. Skip consolidation when nothing changed.
 2. The main chat or duty agent consolidates new records when the main session is idle, before planned replacement of the main session and after abnormal exits. Process each batch once. Advance the checkpoint after a successful write. Retain unfinished ranges and deduplicate during recovery.
