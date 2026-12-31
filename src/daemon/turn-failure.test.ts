@@ -388,4 +388,79 @@ describe('a turn stopped before the agent was asked', () => {
     expect(asked).toBe(0);
     expect(ended.map((e) => e.outcome)).toEqual(['stopped']);
   });
+
+  it('reports a completed follow-up burst through recordFollowUpEnd, and ignores stopped or empty bursts', async () => {
+    const followUps: Array<{ id: string; text: string; turn?: number }> = [];
+    let seq = 0;
+    const platform = {
+      id: 'discord',
+      capabilities: {
+        maxMessageLength: 2000,
+        supportsEdit: true,
+        supportsDelete: true,
+        supportsTyping: true,
+        supportsThreads: false,
+        supportsStreaming: true,
+        editRateLimitMs: 0,
+      },
+      sendMessage: async () => 'm1',
+      editMessage: async () => {},
+      deleteMessage: async () => {},
+      startTyping: async () => {},
+      stopTyping: async () => {},
+    } as unknown as PlatformAdapter;
+    const factory: AgentFactory = {
+      getOrCreate: (conversationId): AgentSession => ({
+        conversationId,
+        runTurn: async () => {},
+        abort: () => {},
+        dispose: () => {},
+      }),
+      peek: () => undefined,
+      dispose: () => {},
+    };
+    const cfg = parseConfig({
+      platforms: { discord: { type: 'discord', token: 't' } },
+      agents: [{ id: 'cc', harness: 'claude' }],
+      routing: { default: 'cc', pipeline: [] },
+    });
+    const runner = new TurnRunner(
+      cfg,
+      new Map([['discord', platform]]),
+      factory,
+      { now: () => 1_000, schedule: () => () => {} },
+      {
+        tokenFor: () => 'tok',
+        agentIdOf: () => 'cc',
+        getModelOverride: () => undefined,
+        setLane: () => {},
+        followUpTarget: () => ({ platformId: 'discord', address: { channel: 'c1' } }),
+        beginHistoryTurn: () => {
+          seq += 1;
+          return { id: seq, seq };
+        },
+        endHistoryTurn: () => {},
+        recordFollowUpEnd: (id, end) => followUps.push({ id, text: end.text, turn: end.turn }),
+      }
+    );
+
+    const sink = runner.followUpSink('discord#c1');
+
+    // Metadata-only burst opens no message and emits no follow-up end.
+    sink.handlers();
+    await sink.close('done');
+    expect(followUps).toEqual([]);
+
+    // Completed burst with text reports its final text and history turn seq.
+    const h1 = sink.handlers();
+    h1.onText('FINAL: build failed');
+    await sink.close('done');
+    expect(followUps).toEqual([{ id: 'discord#c1', text: 'FINAL: build failed', turn: 1 }]);
+
+    // Stopped burst does not report as a completed follow-up.
+    const h2 = sink.handlers();
+    h2.onText('partial output');
+    await sink.close('stopped');
+    expect(followUps).toHaveLength(1);
+  });
 });

@@ -156,6 +156,8 @@ function rig(
   const replies = new Map<string, string>();
   const asking = new Set<string>();
   const busy = new Set<string>();
+  /** Topics running an out-of-turn background follow-up (registry.backgroundActive). */
+  const bgActive = new Set<string>();
   /** Topics whose background work is still going (DelegationDeps.waitingOnBackground). */
   const waiting = new Set<string>();
   /** Agents over their usage limit (TurnOutcomes' cooldown), as the registry reports them. */
@@ -212,6 +214,7 @@ function rig(
       return handResult;
     },
     isBusy: (k: string) => busy.has(k),
+    backgroundActive: (k: string) => bgActive.has(k),
     isAsking: (k: string) => asking.has(k),
     progressOf: (k: string) => progress.get(k),
     runningSince: (k: string) => (busy.has(k) ? 1_000 : undefined),
@@ -344,6 +347,7 @@ function rig(
     asking,
     history,
     busy,
+    bgActive,
     waiting,
     cooling,
     calls,
@@ -2553,6 +2557,107 @@ describe('Delegation: an end held while the sub-agent\'s background work runs', 
     r.waiting.add('web#main#bbbbbbbb');
     r.d.backgroundSettled('web#main#bbbbbbbb');
     r.clock.advance(BACKGROUND_HOLD_MS + CARD_DELAY_MS);
+    expect(prompts(r)).toEqual([]);
+  });
+
+  it('holds while a harness background task wakes a follow-up, then reports the final result once', async () => {
+    const r = rig();
+    await started(r, ['a']);
+    ends(r, C1, 'Started the build in the background; I will report the result when it ends.', true);
+    expect(prompts(r)).toEqual([]);
+
+    // Background task finishes and immediately wakes the agent (backgroundActive becomes true as tasks hit 0).
+    r.waiting.delete(C1);
+    r.bgActive.add(C1);
+    r.d.backgroundSettled(C1);
+    r.clock.advance(CARD_DELAY_MS + 1_000);
+    // Must NOT prematurely report the old "Started the build" reply while the follow-up is running.
+    expect(prompts(r)).toEqual([]);
+
+    // Follow-up burst finishes with the real result.
+    r.bgActive.delete(C1);
+    r.replies.set(C1, 'FINAL: the build FAILED, 3 type errors');
+    r.activity.set(C1, { outcome: { kind: 'done', at: r.clock.now(), line: 'FINAL: the build FAILED, 3 type errors' } });
+    r.d.followUpEnded(C1);
+    r.clock.advance(CARD_DELAY_MS);
+    expect(prompts(r)).toHaveLength(1);
+    expect(prompts(r)[0]).toContain('reply: FINAL: the build FAILED, 3 type errors');
+    expect(prompts(r)[0]).not.toContain('Started the build');
+
+    // Same result is never reported twice.
+    r.d.backgroundSettled(C1);
+    r.clock.advance(BACKGROUND_HOLD_MS + CARD_DELAY_MS);
+    expect(prompts(r)).toHaveLength(1);
+  });
+
+  it('reports the final follow-up result even after the 30-minute "still running" card was already sent', async () => {
+    const r = rig();
+    await started(r, ['a']);
+    ends(r, C1, 'Training in the background.', true);
+
+    // At 30 minutes, parent gets the "still running" card.
+    r.clock.advance(BACKGROUND_HOLD_MS);
+    r.clock.advance(CARD_DELAY_MS);
+    expect(prompts(r)).toHaveLength(1);
+    expect(prompts(r)[0]).toContain('turn ended 30 min ago; its background tasks are still running');
+    expect(prompts(r)[0]).toContain('reply: Training in the background.');
+
+    // 10 minutes later, the background task finishes and wakes the sub-agent.
+    r.clock.advance(10 * 60_000);
+    r.waiting.delete(C1);
+    r.bgActive.add(C1);
+    r.d.backgroundSettled(C1);
+    r.clock.advance(CARD_DELAY_MS);
+    expect(prompts(r)).toHaveLength(1);
+
+    // Sub-agent finishes its follow-up with the real result.
+    r.bgActive.delete(C1);
+    r.replies.set(C1, 'Training finished: loss=0.04.');
+    r.activity.set(C1, { outcome: { kind: 'done', at: r.clock.now(), line: 'Training finished: loss=0.04.' } });
+    r.d.followUpEnded(C1);
+    r.clock.advance(CARD_DELAY_MS);
+    expect(prompts(r)).toHaveLength(2);
+    expect(prompts(r)[1]).toContain('· turn ended');
+    expect(prompts(r)[1]).toContain('reply: Training finished: loss=0.04.');
+
+    // No duplicate cards over the next 4 hours.
+    r.clock.advance(4 * 60 * 60_000);
+    expect(prompts(r)).toHaveLength(2);
+  });
+
+  it('keeps a batch waiting while a member is rendering its background follow-up', async () => {
+    const r = rig();
+    await started(r, ['a', 'b']);
+    r.busy.add(C2);
+    ends(r, C1, 'Started in background.', true);
+    ends(r, C2, 'B done.', false);
+    expect(prompts(r)).toEqual([]);
+
+    r.waiting.delete(C1);
+    r.bgActive.add(C1);
+    r.d.backgroundSettled(C1);
+    r.clock.advance(CARD_DELAY_MS);
+    expect(prompts(r)).toEqual([]);
+
+    r.bgActive.delete(C1);
+    r.replies.set(C1, 'A final result.');
+    r.activity.set(C1, { outcome: { kind: 'done', at: r.clock.now(), line: 'A final result.' } });
+    r.d.followUpEnded(C1);
+    r.clock.advance(CARD_DELAY_MS);
+    expect(prompts(r)).toHaveLength(1);
+    expect(prompts(r)[0]).toContain('reply: A final result.');
+    expect(prompts(r)[0]).toContain('reply: B done.');
+  });
+
+  it('ignores follow-up completion for an ordinary topic with no parent', () => {
+    const r = rig();
+    const plain = 'web#main#bbbbbbbb';
+    r.bound.set(plain, 'cc');
+    r.replies.set(plain, 'Background finished.');
+    r.activity.set(plain, { outcome: { kind: 'done', at: r.clock.now(), line: 'Background finished.' } });
+    expect(r.d.hasParent(plain)).toBe(false);
+    r.d.followUpEnded(plain);
+    r.clock.advance(CARD_DELAY_MS);
     expect(prompts(r)).toEqual([]);
   });
 });
