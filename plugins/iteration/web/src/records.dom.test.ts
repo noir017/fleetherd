@@ -60,6 +60,8 @@ test('records tab renders legacy memory history entries cleanly alongside normal
             { id: 3, at: 1700000002000, kind: 'memory_archived', text: 'archived note alpha' },
             { id: 4, at: 1700000003000, kind: 'memory_restored', text: 'restored note alpha' },
             { id: 5, at: 1700000004000, kind: 'memory_deleted', text: 'deleted note alpha' },
+            { id: 6, at: 1700000005000, kind: 'session_taken_over', text: 'manual check' },
+            { id: 7, at: 1700000006000, kind: 'session_handed_back', text: 'back to auto' },
           ],
         };
       }
@@ -99,6 +101,10 @@ test('records tab renders legacy memory history entries cleanly alongside normal
   assert.match(text, /Memory archived/);
   assert.match(text, /Memory restored/);
   assert.match(text, /Memory deleted/);
+  assert.match(text, /Session taken over/);
+  assert.match(text, /Session handed back/);
   assert.match(text, /saved note alpha/);
   assert.match(text, /deleted note alpha/);
+  assert.match(text, /manual check/);
+  assert.match(text, /back to auto/);
 });
