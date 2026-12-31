@@ -327,8 +327,21 @@ func workTopicKey(it store.Iteration, task, agent string) string {
 }
 
 // The tools a review session and the main agent are given; their actions are tool.*.
-var boundTools = []string{"view", "add_tasks", "edit_task", "move_task", "cancel_task", "verify", "accept", "reject", "approve", "set_verification", "retry", "retry_landing", "pause",
-	"resume", "complete", "terminate", "create_iteration", "settings"}
+var (
+	managerTools = []string{"view", "add_tasks", "edit_task", "verify", "accept", "reject"}
+	reviewTools  = []string{"view", "verify"}
+)
+
+func toolsForRole(role string) []string {
+	switch role {
+	case store.RoleManager:
+		return managerTools
+	case store.RoleReview:
+		return reviewTools
+	default:
+		return nil
+	}
+}
 
 // planRun is the next run of a ready task: an executor's, going on in the task's worktree when it has one, or a
 // reviewer's in a session of its own. nil when the task needs no session after all, or when every candidate is
@@ -419,7 +432,7 @@ func planReview(ctx context.Context, tx *store.Tx, it store.Iteration, t store.T
 		ID: fmt.Sprintf("%s.%s.r%d", it.ID, t.ID, n+1), IID: it.ID, Task: t.ID, Role: store.RoleReview, Agent: cand.Agent,
 		TopicKey: topicKey, State: store.RunPreparing, StartedAt: tx.Now(),
 		Input: store.RunInput{SpecRev: t.SpecRev, Purpose: store.RoleReview, Candidate: cand, Host: it.Config.Host, OutputRev: out.Rev,
-			Tools: boundTools, GrantID: it.GrantID},
+			Tools: reviewTools, GrantID: it.GrantID},
 	}
 	if g := out.Manifest.Git; g != nil {
 		run.Input.Head, run.Input.Branch, run.Input.BaseOID = g.Head, g.Branch, g.Base
@@ -1192,7 +1205,7 @@ func (e *Engine) open(ctx context.Context, it store.Iteration, run store.Run) er
 	res, err := e.gw.OpenWorkSession(ctx, sdk.OpenWorkSessionParams{
 		OperationID: "open:" + run.ID, Key: run.TopicKey, AgentID: c.Agent, Title: clip(it.Config.Title+" · "+title, 120),
 		Cwd: it.Config.Root, ChangesDir: run.Input.Cwd, Model: c.Model, Effort: c.Effort, GrantID: runGrant(it, run), ScopeID: it.ID, Purpose: run.Input.Purpose, Host: c.Host,
-		Tools: run.Input.Tools,
+		Tools: toolsForRole(run.Role),
 	})
 	if err != nil && rpcReason(err) == "operation_conflict" {
 		got, gerr := e.gw.GetTopic(ctx, sdk.GetTopicParams{Key: run.TopicKey})

@@ -380,8 +380,8 @@ func TestAnAgentDoesWhatThePageDoes(t *testing.T) {
 	reached := map[string]bool{}
 	for k, op := range sessionOps {
 		reached[op] = true
-		if strings.HasPrefix(k, "manage.") && sessionOps["tool."+strings.TrimPrefix(k, "manage.")] != op && op != "inspect" {
-			t.Errorf("%s has no bound tool", k)
+		if strings.HasPrefix(k, "tool.") && sessionOps["manage."+strings.TrimPrefix(k, "tool.")] != op {
+			t.Errorf("%s has no manage.* counterpart", k)
 		}
 	}
 	for _, op := range pageOps {
@@ -412,7 +412,7 @@ func TestSettingsTakeTheFormsFieldsOnly(t *testing.T) {
 	if !errors.As(err, &r) || json.Unmarshal(r.Data, &data) != nil || data.Code != "no_setting" {
 		t.Fatalf("a task list given as a setting: %v", err)
 	}
-	_, err = session(a, executorTopic, "tool.settings", map[string]any{"iteration": "i1", "workersJson": "[{"})
+	_, err = session(a, executorTopic, "manage.settings", map[string]any{"iteration": "i1", "workersJson": "[{"})
 	if !errors.As(err, &r) || json.Unmarshal(r.Data, &data) != nil || data.Code != "bad_json" {
 		t.Fatalf("workersJson that is not JSON: %v", err)
 	}
@@ -562,7 +562,7 @@ func TestPersistentMainTopicBindingAndSettingsExpectedRevision(t *testing.T) {
 	// Settings read from main topic returns current revision.
 	it, _ := st.Iteration(ctx, "i1")
 	// Stale expectedRevision is refused before touching config.
-	_, err = session(a, mainTopic, "tool.settings", map[string]any{
+	_, err = session(a, mainTopic, "manage.settings", map[string]any{
 		"expectedRevision": it.Revision + 99,
 		"direction":        "should fail",
 	})
@@ -799,7 +799,7 @@ func TestGoalAndExploreConfigAndCompleteOp(t *testing.T) {
 	}
 
 	// Bad evidenceJson is rejected with InvalidParams.
-	if _, err := session(a, executorTopic, "tool.complete", map[string]any{
+	if _, err := session(a, executorTopic, "manage.complete", map[string]any{
 		"basis": "done", "evidenceJson": "not-json",
 	}); rpcCode(err) != sdk.ErrCodeInvalidParams {
 		t.Fatalf("bad evidenceJson should fail with InvalidParams, got %v", err)
@@ -826,13 +826,13 @@ func TestGoalAndExploreConfigAndCompleteOp(t *testing.T) {
 		t.Fatalf("unexpected settings config: %+v", setCfg)
 	}
 
-	// Complete succeeds with valid evidenceJson via tool.complete.
-	compOut, err := session(a, executorTopic, "tool.complete", map[string]any{
+	// Complete succeeds with valid evidenceJson via manage.complete.
+	compOut, err := session(a, executorTopic, "manage.complete", map[string]any{
 		"basis":        "Feature X verified and accepted",
 		"evidenceJson": `["t1@v1"]`,
 	})
 	if err != nil {
-		t.Fatalf("tool.complete: %v", err)
+		t.Fatalf("manage.complete: %v", err)
 	}
 	comp := compOut.(engine.IterationChanged)
 	if comp.Iteration.State != store.StateCompleted {
@@ -905,15 +905,15 @@ func TestLimitsSettingsAndValidation(t *testing.T) {
 	if agentRes.Config["limits"] == nil || agentRes.LimitsStatus == nil {
 		t.Fatalf("expected limits in manage.settings: %+v", agentRes)
 	}
-	toolOut, err := session(a, executorTopic, "tool.settings", map[string]any{
+	toolOut, err := session(a, executorTopic, "manage.settings", map[string]any{
 		"limitsJson": `{"maxTasks":3,"dailyTokenLimit":100000,"timezone":"Asia/Shanghai"}`,
 	})
 	if err != nil {
-		t.Fatalf("tool.settings limitsJson: %v", err)
+		t.Fatalf("manage.settings limitsJson: %v", err)
 	}
 	toolRes := toolOut.(engine.SettingsResult)
 	if !toolRes.OK || toolRes.LimitsStatus == nil || toolRes.LimitsStatus.Timezone != "Asia/Shanghai" {
-		t.Fatalf("unexpected tool.settings result: %+v", toolRes)
+		t.Fatalf("unexpected manage.settings result: %+v", toolRes)
 	}
 
 	// 3. Invalid limits are rejected with structured codes.
@@ -1335,5 +1335,80 @@ func TestLegacyCommandsPrepareAndPostIgnoredOnUpgrade(t *testing.T) {
 	boardJSON, _ := json.Marshal(boardOut)
 	if !strings.Contains(string(boardJSON), `"id":"t1"`) || !strings.Contains(string(boardJSON), `"phase":"skipped"`) {
 		t.Fatalf("legacy skipped task missing from board: %s", boardJSON)
+	}
+}
+
+func TestManifestBoundToolsAndNoOrphanToolActions(t *testing.T) {
+	rawManifest, err := os.ReadFile("../../fleetherd-gateway-plugin.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m struct {
+		Contributes struct {
+			SessionActions []struct{ ID string } `json:"sessionActions"`
+			Tools          []struct {
+				Name   string `json:"name"`
+				Action string `json:"action"`
+				Scope  string `json:"scope"`
+			} `json:"tools"`
+		} `json:"contributes"`
+	}
+	if err := json.Unmarshal(rawManifest, &m); err != nil {
+		t.Fatal(err)
+	}
+
+	wantTools := []string{"view", "add_tasks", "edit_task", "verify", "accept", "reject"}
+	gotTools := make([]string, 0, len(m.Contributes.Tools))
+	toolActions := map[string]bool{}
+	for _, tool := range m.Contributes.Tools {
+		gotTools = append(gotTools, tool.Name)
+		toolActions[tool.Action] = true
+		if tool.Scope != "bound" {
+			t.Errorf("tool %s has scope %q, want bound", tool.Name, tool.Scope)
+		}
+	}
+	if strings.Join(gotTools, ",") != strings.Join(wantTools, ",") {
+		t.Fatalf("manifest tools = %v, want %v", gotTools, wantTools)
+	}
+
+	for _, sa := range m.Contributes.SessionActions {
+		if strings.HasPrefix(sa.ID, "tool.") && !toolActions[sa.ID] {
+			t.Errorf("orphan tool action %s in manifest does not match any declared tool", sa.ID)
+		}
+	}
+	for k := range sessionOps {
+		if strings.HasPrefix(k, "tool.") && !toolActions[k] {
+			t.Errorf("orphan tool action %s in sessionOps does not match any declared tool", k)
+		}
+	}
+
+	a, _ := newApp(t)
+	ctx := context.Background()
+	removedTools := []string{
+		"tool.task.move",
+		"tool.task.cancel",
+		"tool.approve",
+		"tool.verification",
+		"tool.retry",
+		"tool.landing.retry",
+		"tool.pause",
+		"tool.resume",
+		"tool.complete",
+		"tool.terminate",
+		"tool.create",
+		"tool.settings",
+	}
+	for _, action := range removedTools {
+		if _, err := a.sessionCall(ctx, raw(map[string]any{
+			"action":  action,
+			"params":  map[string]any{"iteration": "i1"},
+			"context": map[string]any{"platform": "web", "conversation": executorTopic, "agent": "worker"},
+		})); rpcCode(err) != sdk.ErrCodeMethodNotFound {
+			t.Errorf("removed action %s should return MethodNotFound, got %v", action, err)
+		}
+		manageAction := "manage." + strings.TrimPrefix(action, "tool.")
+		if _, ok := sessionOps[manageAction]; !ok {
+			t.Errorf("manage action %s must remain in sessionOps", manageAction)
+		}
 	}
 }

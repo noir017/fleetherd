@@ -199,21 +199,9 @@ var sessionOps = map[string]string{
 	"tool.view":            "view",
 	"tool.tasks.add":       "tasks.add",
 	"tool.task.edit":       "task.edit",
-	"tool.task.move":       "task.move",
-	"tool.task.cancel":     "task.cancel",
 	"tool.verify":          "verify",
 	"tool.accept":          "accept",
 	"tool.reject":          "reject",
-	"tool.approve":         "approve",
-	"tool.verification":    "verification",
-	"tool.retry":           "retry",
-	"tool.landing.retry":   "landing.retry",
-	"tool.pause":           "pause",
-	"tool.resume":          "resume",
-	"tool.complete":        "complete",
-	"tool.terminate":       "terminate",
-	"tool.create":          "create",
-	"tool.settings":        "settings",
 }
 
 func (a *App) sessionCall(ctx context.Context, raw json.RawMessage) (any, error) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -763,5 +764,181 @@ func TestManagerRetroOffNormalTasks(t *testing.T) {
 	r.waitState(it.ID, store.StateCompleted, 20*time.Second)
 	if got := w.list(); strings.Join(got, ",") != "start,done" {
 		t.Fatalf("expected only start,done with retro disabled on normal tasks, got %v", got)
+	}
+}
+
+func TestSessionBoundToolsByRole(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	r.gw.agent = func(topic, cwd, text string) (string, error) {
+		switch {
+		case strings.Contains(r.gw.topic(topic).key, ":manager:"):
+			return "ok", nil
+		case isReview(prompt{text: text}):
+			r.toolVerdict(topic, "pass", "verified")
+			return "ok", nil
+		default:
+			return committer(topic, cwd, text)
+		}
+	}
+
+	p := r.plan("tools-by-role", "task one")
+	p.Config.Verification = "all"
+	p.Config.Acceptance = "auto"
+	p.Config.Reviewers = []store.Candidate{{Agent: "checker", Host: "local"}}
+	p.Config.Manager = &store.Manager{
+		Candidate:    store.Candidate{Agent: "boss", Host: "local"},
+		Instructions: "Oversee iteration.",
+	}
+	it, err := r.eng.Begin(ctx, p, Approval{ViewToken: "approval-token-0123456789"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.waitState(it.ID, store.StateCompleted, 20*time.Second)
+
+	wantManager := "view,add_tasks,edit_task,verify,accept,reject"
+	wantReview := "view,verify"
+
+	updated, err := r.st.Iteration(ctx, it.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.MainTopicID == "" {
+		t.Fatal("expected persistent main topic to be created")
+	}
+	if got := strings.Join(r.gw.topic(updated.MainTopicID).tools, ","); got != wantManager {
+		t.Fatalf("persistent main topic tools = %q, want %q", got, wantManager)
+	}
+
+	var sawManager, sawReview, sawWork bool
+	for _, pr := range r.gw.sent() {
+		tp := r.gw.topic(pr.topic)
+		switch {
+		case strings.Contains(tp.key, ":manager:"):
+			sawManager = true
+			if got := strings.Join(tp.tools, ","); got != wantManager {
+				t.Fatalf("temporary manager session tools = %q, want %q", got, wantManager)
+			}
+		case isReview(pr):
+			sawReview = true
+			if got := strings.Join(tp.tools, ","); got != wantReview {
+				t.Fatalf("review session tools = %q, want %q", got, wantReview)
+			}
+		case isWork(pr):
+			sawWork = true
+			if len(tp.tools) != 0 {
+				t.Fatalf("executor session should have no tools, got %v", tp.tools)
+			}
+		}
+	}
+	if !sawManager || !sawReview || !sawWork {
+		t.Fatalf("expected all 3 session roles, saw manager=%v review=%v work=%v", sawManager, sawReview, sawWork)
+	}
+}
+
+func TestManagerBriefDoesNotMentionUnboundTools(t *testing.T) {
+	for _, stop := range []string{StopList, StopGoal, StopExplore} {
+		for _, wake := range []string{WakeStart, WakeDone, WakeFacts, WakeStuck} {
+			it := store.Iteration{
+				ID:       "i1",
+				Revision: 2,
+				Config: store.Config{
+					Title:        "demo",
+					Stop:         stop,
+					Direction:    "ship feature",
+					GoalCriteria: "tests pass",
+					Manager:      &store.Manager{Instructions: "manage"},
+				},
+			}
+			run := store.Run{ID: "i1.m1", Role: store.RoleManager, Input: store.RunInput{Wake: wake, WakeReasons: []string{wake}}}
+			brief := ManagerBrief(it, run, ManagerContext{})
+			for _, forbidden := range []string{
+				"complete tool",
+				"move_task",
+				"cancel_task",
+				"set_verification",
+				"retry_landing",
+				"create_iteration",
+				"(view, add_tasks, edit_task, complete, retry",
+				"(view, add_tasks, edit_task, retry",
+			} {
+				if strings.Contains(brief, forbidden) {
+					t.Errorf("ManagerBrief(%s, %s) mentions unbound tool %q:\n%s", stop, wake, forbidden, brief)
+				}
+			}
+			if stop == StopGoal && (wake == WakeDone || wake == WakeFacts) {
+				if !strings.Contains(brief, "manage.complete") {
+					t.Errorf("ManagerBrief(goal, %s) should guide manager to manage.complete:\n%s", wake, brief)
+				}
+			}
+		}
+	}
+}
+
+func TestLegacyPreUpgradeRunAndMainTopicContinueWithoutError(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	legacyTools := []string{
+		"view", "add_tasks", "edit_task", "move_task", "cancel_task", "verify", "accept", "reject",
+		"approve", "set_verification", "retry", "retry_landing", "pause", "resume", "complete",
+		"terminate", "create_iteration", "settings",
+	}
+	r.gw.agent = func(topic, cwd, text string) (string, error) {
+		switch {
+		case strings.Contains(r.gw.topic(topic).key, ":manager:"):
+			return "ok", nil
+		case isReview(prompt{text: text}):
+			r.toolVerdict(topic, "pass", "legacy review ok")
+			return "ok", nil
+		default:
+			return committer(topic, cwd, text)
+		}
+	}
+
+	r.gw.allowedTools = map[string]bool{
+		"view": true, "add_tasks": true, "edit_task": true,
+		"verify": true, "accept": true, "reject": true,
+	}
+
+	it := r.begin(func(c *store.Config) {
+		c.Verification = "all"
+		c.Acceptance = "auto"
+		c.Reviewers = []store.Candidate{{Agent: "checker", Host: "local"}}
+		c.Manager = &store.Manager{Candidate: store.Candidate{Agent: "boss", Host: "local"}, Instructions: "manage"}
+	}, titled("task one")...)
+	r.waitState(it.ID, store.StateCompleted, 20*time.Second)
+
+	legacyRun := store.Run{
+		ID:        it.ID + ".t1.r99",
+		IID:       it.ID,
+		Task:      "t1",
+		Role:      store.RoleReview,
+		Agent:     "checker",
+		TopicKey:  fmt.Sprintf("iter:%s:t1:review:99", it.ID),
+		State:     store.RunOpening,
+		StartedAt: time.Now().UnixMilli(),
+		Input: store.RunInput{
+			Purpose:   store.RoleReview,
+			Candidate: store.Candidate{Agent: "checker", Host: "local"},
+			Host:      "local",
+			OutputRev: 1,
+			Tools:     legacyTools,
+			GrantID:   it.GrantID,
+		},
+	}
+	if err := r.st.Tx(ctx, func(tx *store.Tx) error {
+		return tx.InsertRun(ctx, legacyRun)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.eng.open(ctx, it, legacyRun); err != nil {
+		t.Fatalf("opening legacy pre-upgrade review run failed: %v", err)
+	}
+	opened, err := r.st.Run(ctx, legacyRun.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(r.gw.topic(opened.TopicID).tools, ","); got != "view,verify" {
+		t.Fatalf("opened legacy review run tools = %q, want view,verify", got)
 	}
 }

@@ -86,7 +86,7 @@ func (e *Engine) ensureMainTopic(ctx context.Context, iid string) error {
 		Cwd:         it.Config.Root,
 		Model:       m.Model,
 		Effort:      m.Effort,
-		Tools:       boundTools,
+		Tools:       managerTools,
 		ScopeID:     it.ID,
 	})
 	if err != nil && rpcReason(err) == "operation_conflict" {
@@ -298,7 +298,7 @@ func wakeManager(ctx context.Context, tx *store.Tx, it store.Iteration, reasons 
 	primary := reasons[0]
 	run := store.Run{ID: runID, IID: it.ID, Role: store.RoleManager, Agent: m.Agent, TopicKey: topicKey,
 		State: store.RunOpening, StartedAt: tx.Now(),
-		Input: store.RunInput{Purpose: store.RoleManager, Candidate: m.Candidate, Host: it.Config.Host, Tools: boundTools,
+		Input: store.RunInput{Purpose: store.RoleManager, Candidate: m.Candidate, Host: it.Config.Host, Tools: managerTools,
 			Wake: primary, WakeReasons: slices.Clone(reasons), Mark: mark, Stuck: slices.Clone(stuck), DoneCount: doneCount,
 			GrantID: it.GrantID}}
 	if err := tx.InsertRun(ctx, run); err != nil {
@@ -803,14 +803,14 @@ func ManagerBrief(it store.Iteration, run store.Run, mc ManagerContext) string {
 		case WakeDone:
 			switch stopMode {
 			case StopGoal:
-				b.WriteString("\n- Every task on the current list is finished. Inspect the actual outcomes with view. If the goal is not yet met or evidence is insufficient, add the next batch of tasks with add_tasks. Only call the complete tool (with basis and evidence task IDs) once every goal criterion is verified against completed, accepted outcomes; ending your reply alone will not complete the goal.")
+				b.WriteString("\n- Every task on the current list is finished. Inspect the actual outcomes with view. If the goal is not yet met or evidence is insufficient, add the next batch of tasks with add_tasks. Only run `fleetherd plugin-call iteration manage.complete` (with basis and evidence task IDs) once every goal criterion is verified against completed, accepted outcomes; ending your reply alone will not complete the goal.")
 			case StopExplore:
 				b.WriteString("\n- Every task on the current list is finished. Review the outcomes against the direction and constraints. Add follow-up tasks if worthwhile; otherwise end your reply without adding tasks to sleep until new facts arrive.")
 			default:
 				b.WriteString("\n- Every task on its list is done. If no task is added before this turn ends, the iteration is finished.")
 			}
 		case WakeFacts:
-			b.WriteString("\n- New facts arrived (updated direction, criteria, constraints, or method) while waiting/sleeping. Re-evaluate and add tasks (or call complete in goal mode if verified), or end your reply without adding tasks to remain idle.")
+			b.WriteString("\n- New facts arrived (updated direction, criteria, constraints, or method) while waiting/sleeping. Re-evaluate and add tasks (or run `fleetherd plugin-call iteration manage.complete` in goal mode if verified), or end your reply without adding tasks to remain idle.")
 		case WakeStuck:
 			b.WriteString("\n- One or more tasks reached the rework limit and still need judgement.")
 		case WakeRetroTasks:
@@ -823,9 +823,9 @@ func ManagerBrief(it store.Iteration, run store.Run, mc ManagerContext) string {
 	fmt.Fprintf(&b, "\n- Tasks: %d in all, %d being worked on, %d queued, %d waiting, %d done.", c.Total, c.Working, c.Queued, c.Waiting, c.Done)
 	fmt.Fprintf(&b, "\n- This is a fresh temporary management session; when updating settings pass expectedRevision=%d so newer user changes are not overwritten.", it.Revision)
 	if stopMode == StopGoal {
-		b.WriteString("\n- Your reply is saved as a record only and will not automatically change user direction, add tasks, or complete the goal; use the management tools (view, add_tasks, edit_task, complete, retry, etc.) for any action you decide to take.")
+		b.WriteString("\n- Your reply is saved as a record only and will not automatically change user direction, add tasks, or complete the goal; use the bound tools (view, add_tasks, edit_task, verify, accept, reject) or `fleetherd plugin-call iteration manage.*` (e.g. manage.complete, manage.retry) for any action you decide to take.")
 	} else {
-		b.WriteString("\n- Your reply is saved as a record only and will not automatically change user direction or add tasks; use the management tools (view, add_tasks, edit_task, retry, etc.) for any action you decide to take.")
+		b.WriteString("\n- Your reply is saved as a record only and will not automatically change user direction or add tasks; use the bound tools (view, add_tasks, edit_task, verify, accept, reject) or `fleetherd plugin-call iteration manage.*` (e.g. manage.retry) for any action you decide to take.")
 	}
 	if len(mc.Stuck) > 0 {
 		b.WriteString("\n- Tasks at rework limit (context and evidence):")

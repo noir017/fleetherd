@@ -61,6 +61,7 @@ type fakeGateway struct {
 	// asks are the grant requests made; strictGrants has a session refused under a grant that does not name its agent.
 	asks         []sdk.RequestScopeGrantParams
 	strictGrants bool
+	allowedTools map[string]bool
 	controls     []sdk.ControlTopicParams
 	visCalls     []sdk.SetTopicVisibilityParams
 	visErr       func(p sdk.SetTopicVisibilityParams) error
@@ -390,6 +391,13 @@ func (g *fakeGateway) OpenWorkSession(_ context.Context, p sdk.OpenWorkSessionPa
 	if old, ok := g.ledger["open:"+p.OperationID]; ok {
 		return old.(sdk.OpenWorkSessionResult), nil
 	}
+	if len(g.allowedTools) > 0 {
+		for _, name := range p.Tools {
+			if !g.allowedTools[name] {
+				return sdk.OpenWorkSessionResult{}, sdk.NewRPCError(sdk.ErrCodeInvalidParams, "undeclared bound tool "+name, nil)
+			}
+		}
+	}
 	var res sdk.OpenWorkSessionResult
 	if id, ok := g.byKey[p.Key]; ok {
 		if p.ChangesDir != "" {
@@ -412,6 +420,13 @@ func (g *fakeGateway) EnsureTopic(_ context.Context, p sdk.EnsureTopicParams, _ 
 	defer g.mu.Unlock()
 	if old, ok := g.ledger["ensure:"+p.OperationID]; ok {
 		return old.(sdk.EnsureTopicResult), nil
+	}
+	if len(g.allowedTools) > 0 {
+		for _, name := range p.Tools {
+			if !g.allowedTools[name] {
+				return sdk.EnsureTopicResult{}, sdk.NewRPCError(sdk.ErrCodeInvalidParams, "undeclared bound tool "+name, nil)
+			}
+		}
 	}
 	var res sdk.EnsureTopicResult
 	if id, ok := g.byKey[p.Key]; ok {

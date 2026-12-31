@@ -173,14 +173,6 @@
         "title": "The edit_task tool of a session the iteration opened"
       },
       {
-        "id": "tool.task.move",
-        "title": "The move_task tool of a session the iteration opened"
-      },
-      {
-        "id": "tool.task.cancel",
-        "title": "The cancel_task tool of a session the iteration opened"
-      },
-      {
         "id": "tool.verify",
         "title": "The verify tool of a session the iteration opened"
       },
@@ -191,52 +183,12 @@
       {
         "id": "tool.reject",
         "title": "The reject tool of a session the iteration opened"
-      },
-      {
-        "id": "tool.approve",
-        "title": "The approve tool of a session the iteration opened"
-      },
-      {
-        "id": "tool.verification",
-        "title": "The set_verification tool of a session the iteration opened"
-      },
-      {
-        "id": "tool.retry",
-        "title": "The retry tool of a session the iteration opened"
-      },
-      {
-        "id": "tool.landing.retry",
-        "title": "The retry_landing tool of a session the iteration opened"
-      },
-      {
-        "id": "tool.pause",
-        "title": "The pause tool of a session the iteration opened"
-      },
-      {
-        "id": "tool.resume",
-        "title": "The resume tool of a session the iteration opened"
-      },
-      {
-        "id": "tool.complete",
-        "title": "The complete tool of a session the iteration opened"
-      },
-      {
-        "id": "tool.terminate",
-        "title": "The terminate tool of a session the iteration opened"
-      },
-      {
-        "id": "tool.create",
-        "title": "The create_iteration tool of a session the iteration opened"
-      },
-      {
-        "id": "tool.settings",
-        "title": "The settings tool of a session the iteration opened"
       }
     ],
     "tools": [
       {
         "name": "view",
-        "description": "Show this session's iteration and task: the task list, or one task with its output versions and verdicts. Pass iteration or task to look elsewhere.",
+        "description": "Show iteration task list, or one task's outputs and verdicts.",
         "action": "tool.view",
         "scope": "bound",
         "inputSchema": {
@@ -244,15 +196,15 @@
           "properties": {
             "iteration": {
               "type": "string",
-              "description": "Iteration id; defaults to this session's."
+              "description": "Iteration ID (default: current)."
             },
             "task": {
               "type": "string",
-              "description": "Task id; defaults to this session's task."
+              "description": "Task ID (default: current)."
             },
             "body": {
               "type": "boolean",
-              "description": "Include the full reply of the current output."
+              "description": "Include full reply of current output."
             }
           },
           "additionalProperties": false
@@ -260,7 +212,7 @@
       },
       {
         "name": "add_tasks",
-        "description": "Add tasks to this session's iteration. Give text with one task per line (indented lines are its details), or tasksJson.",
+        "description": "Add tasks via text (one per line, indented details) or tasksJson.",
         "action": "tool.tasks.add",
         "scope": "bound",
         "inputSchema": {
@@ -268,19 +220,19 @@
           "properties": {
             "text": {
               "type": "string",
-              "description": "One task per line; indented lines below a task are its details."
+              "description": "One task per line; indented lines are details."
             },
             "tasksJson": {
               "type": "string",
-              "description": "JSON array of {title, body?, criteria?, agent?, model?, method?, needs?: [task ids], ref?}."
+              "description": "JSON array of {title, body?, criteria?, agent?, model?, method?, needs?: [ids], ref?}."
             },
             "requestId": {
               "type": "string",
-              "description": "Repeating a call with the same requestId adds nothing twice."
+              "description": "Idempotency key."
             },
             "iteration": {
               "type": "string",
-              "description": "Iteration id; defaults to this session's."
+              "description": "Iteration ID (default: current)."
             }
           },
           "additionalProperties": false
@@ -288,7 +240,7 @@
       },
       {
         "name": "edit_task",
-        "description": "Update a task's body, acceptance criteria, execution overrides (agent, model, method), prerequisites, and/or priority in place. Unset fields keep their current value; pass an empty string or \"[]\" to clear (empty agent/model/method fall back to iteration defaults). Does not replace in-flight sessions or rewrite past outputs; changing needs, priority, or an unavailable agent recalculates dispatch.",
+        "description": "Edit a task in place (omit to keep, \"\" or \"[]\" to clear; does not replace active runs).",
         "action": "tool.task.edit",
         "scope": "bound",
         "inputSchema": {
@@ -296,117 +248,47 @@
           "properties": {
             "iteration": {
               "type": "string",
-              "description": "Iteration id; defaults to this session's."
+              "description": "Iteration ID (default: current)."
             },
             "task": {
               "type": "string",
-              "description": "Task id."
+              "description": "Task ID."
             },
             "body": {
               "type": "string",
-              "description": "New task body; omit to keep current, pass empty string to clear."
+              "description": "Task body (\"\" clears)."
             },
             "criteria": {
               "type": "string",
-              "description": "New acceptance criteria; omit to keep current, pass empty string to clear."
+              "description": "Acceptance criteria (\"\" clears)."
             },
             "agent": {
               "type": "string",
-              "description": "Worker agent override (must be among the iteration's worker candidates); omit to keep current, pass empty string to clear and use iteration default."
+              "description": "Worker override from iteration workers (\"\" clears to default)."
             },
             "model": {
               "type": "string",
-              "description": "Model override for this task; omit to keep current, pass empty string to clear and use iteration default."
+              "description": "Model override (\"\" clears to default)."
             },
             "method": {
               "type": "string",
-              "description": "Work method override for this task; omit to keep current, pass empty string to clear and use iteration default."
+              "description": "Work method override (\"\" clears to default)."
             },
             "needsJson": {
               "type": "string",
-              "description": "JSON array of prerequisite task ids (e.g. [\"t1\",\"t2\"], or \"[]\" to clear); omit to keep current. Only allowed on queued tasks."
+              "description": "Prerequisite task IDs JSON array (queued tasks only; \"[]\" clears)."
             },
             "priority": {
               "type": "integer",
-              "description": "Scheduling priority (-1000..1000, higher runs first); omit to keep current."
+              "description": "Priority (-1000..1000, higher runs first)."
             },
             "expectedRevision": {
               "type": "integer",
-              "description": "The task's revision as you saw it; a newer one refuses."
+              "description": "Expected task revision; refuses if stale."
             },
             "requestId": {
               "type": "string",
-              "description": "Repeating a call with the same requestId does it once."
-            }
-          },
-          "required": [
-            "task"
-          ],
-          "additionalProperties": false
-        }
-      },
-      {
-        "name": "move_task",
-        "description": "Move a queued task before another task (or to the end when before is omitted). Adjusts priority if needed so the new order holds.",
-        "action": "tool.task.move",
-        "scope": "bound",
-        "inputSchema": {
-          "type": "object",
-          "properties": {
-            "iteration": {
-              "type": "string",
-              "description": "Iteration id; defaults to this session's."
-            },
-            "task": {
-              "type": "string",
-              "description": "Task id to move."
-            },
-            "before": {
-              "type": "string",
-              "description": "Task id to place before; omit or pass empty string to move to the end."
-            },
-            "expectedRevision": {
-              "type": "integer",
-              "description": "The task's revision as you saw it; a newer one refuses."
-            },
-            "requestId": {
-              "type": "string",
-              "description": "Repeating a call with the same requestId does it once."
-            }
-          },
-          "required": [
-            "task"
-          ],
-          "additionalProperties": false
-        }
-      },
-      {
-        "name": "cancel_task",
-        "description": "Cancel a queued or in-flight task. Stops active runs, preserves outputs and history, lets unrelated work continue, and does not satisfy downstream prerequisites.",
-        "action": "tool.task.cancel",
-        "scope": "bound",
-        "inputSchema": {
-          "type": "object",
-          "properties": {
-            "iteration": {
-              "type": "string",
-              "description": "Iteration id; defaults to this session's."
-            },
-            "task": {
-              "type": "string",
-              "description": "Task id to cancel."
-            },
-            "reason": {
-              "type": "string",
-              "description": "Optional reason recorded in history."
-            },
-            "expectedRevision": {
-              "type": "integer",
-              "description": "The task's revision as you saw it; a newer one refuses."
-            },
-            "requestId": {
-              "type": "string",
-              "description": "Repeating a call with the same requestId does it once."
+              "description": "Idempotency key."
             }
           },
           "required": [
@@ -417,7 +299,7 @@
       },
       {
         "name": "verify",
-        "description": "Record your verdict on the version of this session's task you were given. Both a pass and a reject need their basis: what you checked and what it showed, or what is wrong.",
+        "description": "Record review verdict (pass or reject) with basis on a task output.",
         "action": "tool.verify",
         "scope": "bound",
         "inputSchema": {
@@ -433,23 +315,23 @@
             },
             "basis": {
               "type": "string",
-              "description": "What you checked and what it showed; for a reject, what is wrong. It is passed on as you write it."
+              "description": "Evidence checked or rejection reason (passed verbatim)."
             },
             "rev": {
               "type": "integer",
-              "description": "Output version; defaults to the one this session was given."
+              "description": "Output version (default: current)."
             },
             "iteration": {
               "type": "string",
-              "description": "Iteration id; defaults to this session's."
+              "description": "Iteration ID (default: current)."
             },
             "task": {
               "type": "string",
-              "description": "Task id; defaults to this session's task."
+              "description": "Task ID (default: current)."
             },
             "askPerson": {
               "type": "boolean",
-              "description": "Ask for the person to take this version in themselves."
+              "description": "Escalate acceptance to a person."
             }
           },
           "required": [
@@ -461,7 +343,7 @@
       },
       {
         "name": "accept",
-        "description": "Take in the named version of a task's output. A version whose review did not pass needs anyway.",
+        "description": "Accept a task output version (set anyway=true if review did not pass).",
         "action": "tool.accept",
         "scope": "bound",
         "inputSchema": {
@@ -469,27 +351,27 @@
           "properties": {
             "iteration": {
               "type": "string",
-              "description": "Iteration id; defaults to this session's."
+              "description": "Iteration ID (default: current)."
             },
             "task": {
               "type": "string",
-              "description": "Task id."
+              "description": "Task ID."
             },
             "outputRev": {
               "type": "integer",
-              "description": "The version you looked at."
+              "description": "Output version to accept."
             },
             "anyway": {
               "type": "boolean",
-              "description": "Take it in although its review did not pass."
+              "description": "Accept even if review did not pass."
             },
             "expectedRevision": {
               "type": "integer",
-              "description": "The task's revision as you saw it; a newer one refuses."
+              "description": "Expected task revision; refuses if stale."
             },
             "requestId": {
               "type": "string",
-              "description": "Repeating a call with the same requestId does it once."
+              "description": "Idempotency key."
             }
           },
           "required": [
@@ -501,7 +383,7 @@
       },
       {
         "name": "reject",
-        "description": "Send the named version of a task's output back to its executor; the reason is sent as you write it.",
+        "description": "Reject a task output version and send reason verbatim to its executor.",
         "action": "tool.reject",
         "scope": "bound",
         "inputSchema": {
@@ -509,23 +391,23 @@
           "properties": {
             "iteration": {
               "type": "string",
-              "description": "Iteration id; defaults to this session's."
+              "description": "Iteration ID (default: current)."
             },
             "task": {
               "type": "string",
-              "description": "Task id."
+              "description": "Task ID."
             },
             "outputRev": {
               "type": "integer",
-              "description": "The version you looked at."
+              "description": "Output version to reject."
             },
             "reason": {
               "type": "string",
-              "description": "What is wrong."
+              "description": "Rejection reason sent to executor."
             },
             "requestId": {
               "type": "string",
-              "description": "Repeating a call with the same requestId does it once."
+              "description": "Idempotency key."
             }
           },
           "required": [
@@ -533,465 +415,6 @@
             "outputRev",
             "reason"
           ],
-          "additionalProperties": false
-        }
-      },
-      {
-        "name": "approve",
-        "description": "Let tasks that wait under plan review be worked on.",
-        "action": "tool.approve",
-        "scope": "bound",
-        "inputSchema": {
-          "type": "object",
-          "properties": {
-            "iteration": {
-              "type": "string",
-              "description": "Iteration id; defaults to this session's."
-            },
-            "task": {
-              "type": "string",
-              "description": "Task id."
-            },
-            "taskList": {
-              "type": "string",
-              "description": "Several task ids, comma-separated."
-            },
-            "requestId": {
-              "type": "string",
-              "description": "Repeating a call with the same requestId does it once."
-            }
-          },
-          "additionalProperties": false
-        }
-      },
-      {
-        "name": "set_verification",
-        "description": "Choose whether one task's output is reviewed: require, waive, or default to the iteration's setting.",
-        "action": "tool.verification",
-        "scope": "bound",
-        "inputSchema": {
-          "type": "object",
-          "properties": {
-            "iteration": {
-              "type": "string",
-              "description": "Iteration id; defaults to this session's."
-            },
-            "task": {
-              "type": "string",
-              "description": "Task id."
-            },
-            "verify": {
-              "type": "string",
-              "description": "require, waive or default.",
-              "enum": [
-                "require",
-                "waive",
-                "default"
-              ]
-            },
-            "requestId": {
-              "type": "string",
-              "description": "Repeating a call with the same requestId does it once."
-            }
-          },
-          "required": [
-            "task",
-            "verify"
-          ],
-          "additionalProperties": false
-        }
-      },
-      {
-        "name": "retry",
-        "description": "Try again the step a task waits at: its session, its review or its landing.",
-        "action": "tool.retry",
-        "scope": "bound",
-        "inputSchema": {
-          "type": "object",
-          "properties": {
-            "iteration": {
-              "type": "string",
-              "description": "Iteration id; defaults to this session's."
-            },
-            "task": {
-              "type": "string",
-              "description": "Task id."
-            },
-            "requestId": {
-              "type": "string",
-              "description": "Repeating a call with the same requestId does it once."
-            }
-          },
-          "required": [
-            "task"
-          ],
-          "additionalProperties": false
-        }
-      },
-      {
-        "name": "retry_landing",
-        "description": "Try the iteration's fallback branch against its target branch again, now.",
-        "action": "tool.landing.retry",
-        "scope": "bound",
-        "inputSchema": {
-          "type": "object",
-          "properties": {
-            "iteration": {
-              "type": "string",
-              "description": "Iteration id; defaults to this session's."
-            }
-          },
-          "additionalProperties": false
-        }
-      },
-      {
-        "name": "pause",
-        "description": "Pause the iteration: no new sessions; by default sessions under way finish and are taken in, or with now=true they are stopped where they stand and continue on resume.",
-        "action": "tool.pause",
-        "scope": "bound",
-        "inputSchema": {
-          "type": "object",
-          "properties": {
-            "iteration": {
-              "type": "string",
-              "description": "Iteration id; defaults to this session's."
-            },
-            "now": {
-              "type": "boolean",
-              "description": "Stop sessions under way immediately instead of waiting for them to finish."
-            },
-            "requestId": {
-              "type": "string",
-              "description": "Repeating a call with the same requestId does it once."
-            }
-          },
-          "additionalProperties": false
-        }
-      },
-      {
-        "name": "resume",
-        "description": "Let a paused iteration start sessions again.",
-        "action": "tool.resume",
-        "scope": "bound",
-        "inputSchema": {
-          "type": "object",
-          "properties": {
-            "iteration": {
-              "type": "string",
-              "description": "Iteration id; defaults to this session's."
-            },
-            "requestId": {
-              "type": "string",
-              "description": "Repeating a call with the same requestId does it once."
-            }
-          },
-          "additionalProperties": false
-        }
-      },
-      {
-        "name": "complete",
-        "description": "Mark a goal-driven iteration completed once every task is settled, accepted and landed, citing the basis and verified outcome task IDs.",
-        "action": "tool.complete",
-        "scope": "bound",
-        "inputSchema": {
-          "type": "object",
-          "required": [
-            "basis"
-          ],
-          "properties": {
-            "iteration": {
-              "type": "string",
-              "description": "Iteration id; defaults to this session's."
-            },
-            "basis": {
-              "type": "string",
-              "description": "Why the verified outcomes satisfy the goal completion criteria."
-            },
-            "evidenceJson": {
-              "type": "string",
-              "description": "JSON array of completed, accepted task IDs (or taskId@vN) supporting completion, e.g. [\"t1\",\"t2\"]."
-            },
-            "requestId": {
-              "type": "string",
-              "description": "Repeating a call with the same requestId does it once."
-            }
-          },
-          "additionalProperties": false
-        }
-      },
-      {
-        "name": "terminate",
-        "description": "End the iteration for good: nothing more is started, taken in or landed.",
-        "action": "tool.terminate",
-        "scope": "bound",
-        "inputSchema": {
-          "type": "object",
-          "properties": {
-            "iteration": {
-              "type": "string",
-              "description": "Iteration id; defaults to this session's."
-            },
-            "requestId": {
-              "type": "string",
-              "description": "Repeating a call with the same requestId does it once."
-            }
-          },
-          "additionalProperties": false
-        }
-      },
-      {
-        "name": "create_iteration",
-        "description": "Create and start an iteration with the settings of the create page. With issues nothing starts and they are answered; its grant is asked for in this call.",
-        "action": "tool.create",
-        "scope": "bound",
-        "inputSchema": {
-          "type": "object",
-          "properties": {
-            "title": {
-              "type": "string",
-              "description": "Name."
-            },
-            "workspace": {
-              "type": "string",
-              "description": "worktree: each task in its own git worktree of the repository at root; dir: the sessions work in the folder itself, one task at a time.",
-              "enum": [
-                "worktree",
-                "dir"
-              ]
-            },
-            "host": {
-              "type": "string",
-              "description": "Host of root; local by default."
-            },
-            "root": {
-              "type": "string",
-              "description": "Absolute path of the repository, or of the folder for dir."
-            },
-            "targetBranch": {
-              "type": "string",
-              "description": "Branch the work lands on (worktree)."
-            },
-            "workersJson": {
-              "type": "string",
-              "description": "JSON array of executors in order of preference: [{agent, model?, effort?, followUpPrefix?}]. Optional followUpPrefix is prepended verbatim to follow-up messages sent to an existing session (omitted on new sessions)."
-            },
-            "reviewersJson": {
-              "type": "string",
-              "description": "JSON array of reviewers: [{agent, model?, effort?, followUpPrefix?}]. Optional followUpPrefix is prepended verbatim to follow-up messages sent to an existing session (omitted on new sessions)."
-            },
-            "managerJson": {
-              "type": "string",
-              "description": "JSON object of the main agent: {agent, model?, effort?, instructions, wakeEveryMinutes?, reviewEveryTasks?, wakeOnStuck?}; null for none."
-            },
-            "schedulesJson": {
-              "type": "string",
-              "description": "JSON array of schedules, each adding a task: [{cron, text}]."
-            },
-            "commandsJson": {
-              "type": "string",
-              "description": "JSON object of workspace commands, e.g. {\"check\": [\"npm test\"]}."
-            },
-            "limitsJson": {
-              "type": "string",
-              "description": "JSON object of running limits, e.g. {\"timezone\":\"Asia/Shanghai\",\"window\":{\"start\":\"09:00\",\"end\":\"18:00\"},\"deadline\":1798761600000,\"maxTasks\":10,\"dailyTokenLimit\":200000,\"quotaReservePct\":20}."
-            },
-            "direction": {
-              "type": "string",
-              "description": "Direction."
-            },
-            "stop": {
-              "type": "string",
-              "description": "How the iteration decides when it is done: list (fixed list), goal (goal-driven), or explore (continuous exploration).",
-              "enum": [
-                "list",
-                "goal",
-                "explore"
-              ]
-            },
-            "goalCriteria": {
-              "type": "string",
-              "description": "Completion criteria for goal-driven mode."
-            },
-            "constraints": {
-              "type": "string",
-              "description": "Boundaries and constraints for exploration or goal-driven mode."
-            },
-            "method": {
-              "type": "string",
-              "description": "How to go about it."
-            },
-            "concurrency": {
-              "type": "integer",
-              "description": "Tasks worked on at once (worktree), 1-16."
-            },
-            "verification": {
-              "type": "string",
-              "description": "Which outputs are reviewed.",
-              "enum": [
-                "all",
-                "pick",
-                "none"
-              ]
-            },
-            "acceptance": {
-              "type": "string",
-              "description": "Which outputs are taken in without a decision.",
-              "enum": [
-                "auto",
-                "pick",
-                "all"
-              ]
-            },
-            "planReview": {
-              "type": "string",
-              "description": "Which added tasks wait to be approved.",
-              "enum": [
-                "auto",
-                "first",
-                "each"
-              ]
-            },
-            "reworkLimit": {
-              "type": "integer",
-              "description": "Times an output may be sent back before the task waits, 0-100."
-            },
-            "tasksText": {
-              "type": "string",
-              "description": "One task per line; indented lines below a task are its details."
-            },
-            "tasksJson": {
-              "type": "string",
-              "description": "JSON array of {title, body?, criteria?, needs?, ref?}."
-            },
-            "createKey": {
-              "type": "string",
-              "description": "Repeating a call with the same createKey finishes the iteration it made instead of making another."
-            }
-          },
-          "required": [
-            "title",
-            "root",
-            "workersJson"
-          ],
-          "additionalProperties": false
-        }
-      },
-      {
-        "name": "settings",
-        "description": "Change the settings given and keep the rest; given none, show them. Changes apply from the next session on; a wider grant is asked for in this call.",
-        "action": "tool.settings",
-        "scope": "bound",
-        "inputSchema": {
-          "type": "object",
-          "properties": {
-            "iteration": {
-              "type": "string",
-              "description": "Iteration id; defaults to this session's."
-            },
-            "expectedRevision": {
-              "type": "integer",
-              "description": "When changing settings, refuse the update if the iteration's settings revision has moved on."
-            },
-            "title": {
-              "type": "string",
-              "description": "Name."
-            },
-            "workspace": {
-              "type": "string",
-              "description": "worktree: each task in its own git worktree of the repository at root; dir: the sessions work in the folder itself, one task at a time.",
-              "enum": [
-                "worktree",
-                "dir"
-              ]
-            },
-            "host": {
-              "type": "string",
-              "description": "Host of root; local by default."
-            },
-            "root": {
-              "type": "string",
-              "description": "Absolute path of the repository, or of the folder for dir."
-            },
-            "targetBranch": {
-              "type": "string",
-              "description": "Branch the work lands on (worktree)."
-            },
-            "workersJson": {
-              "type": "string",
-              "description": "JSON array of executors in order of preference: [{agent, model?, effort?, followUpPrefix?}]. Optional followUpPrefix is prepended verbatim to follow-up messages sent to an existing session (omitted on new sessions)."
-            },
-            "reviewersJson": {
-              "type": "string",
-              "description": "JSON array of reviewers: [{agent, model?, effort?, followUpPrefix?}]. Optional followUpPrefix is prepended verbatim to follow-up messages sent to an existing session (omitted on new sessions)."
-            },
-            "managerJson": {
-              "type": "string",
-              "description": "JSON object of the main agent: {agent, model?, effort?, instructions, wakeEveryMinutes?, reviewEveryTasks?, wakeOnStuck?}; null for none."
-            },
-            "schedulesJson": {
-              "type": "string",
-              "description": "JSON array of schedules, each adding a task: [{cron, text}]."
-            },
-            "commandsJson": {
-              "type": "string",
-              "description": "JSON object of workspace commands, e.g. {\"check\": [\"npm test\"]}."
-            },
-            "limitsJson": {
-              "type": "string",
-              "description": "JSON object of running limits (null or {} clears all), e.g. {\"timezone\":\"Asia/Shanghai\",\"window\":{\"start\":\"23:00\",\"end\":\"07:00\"},\"deadline\":1798761600000,\"maxTasks\":5,\"dailyTokenLimit\":100000,\"quotaReservePct\":20}."
-            },
-            "direction": {
-              "type": "string",
-              "description": "Direction."
-            },
-            "goalCriteria": {
-              "type": "string",
-              "description": "Completion criteria for goal-driven mode."
-            },
-            "constraints": {
-              "type": "string",
-              "description": "Boundaries and constraints for exploration or goal-driven mode."
-            },
-            "method": {
-              "type": "string",
-              "description": "How to go about it."
-            },
-            "concurrency": {
-              "type": "integer",
-              "description": "Tasks worked on at once (worktree), 1-16."
-            },
-            "verification": {
-              "type": "string",
-              "description": "Which outputs are reviewed.",
-              "enum": [
-                "all",
-                "pick",
-                "none"
-              ]
-            },
-            "acceptance": {
-              "type": "string",
-              "description": "Which outputs are taken in without a decision.",
-              "enum": [
-                "auto",
-                "pick",
-                "all"
-              ]
-            },
-            "planReview": {
-              "type": "string",
-              "description": "Which added tasks wait to be approved.",
-              "enum": [
-                "auto",
-                "first",
-                "each"
-              ]
-            },
-            "reworkLimit": {
-              "type": "integer",
-              "description": "Times an output may be sent back before the task waits, 0-100."
-            }
-          },
           "additionalProperties": false
         }
       }

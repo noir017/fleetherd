@@ -117,7 +117,7 @@ func TestAReviewerPassesWithTheToolAndTheWorkLands(t *testing.T) {
 	}
 	for _, p := range r.gw.sent() {
 		if isReview(p) {
-			if tp := r.gw.topic(p.topic); strings.Join(tp.tools, ",") != strings.Join(boundTools, ",") {
+			if tp := r.gw.topic(p.topic); strings.Join(tp.tools, ",") != strings.Join(reviewTools, ",") {
 				t.Fatalf("review session tools %v", tp.tools)
 			}
 		} else if tp := r.gw.topic(p.topic); len(tp.tools) != 0 {
