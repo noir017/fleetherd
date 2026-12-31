@@ -620,3 +620,39 @@ test('incremental push preserves expanded row and draft while skipping stale seq
   assert.equal((fullCall?.params as Record<string, unknown>).sinceSeq, undefined);
   assert.equal(q<HTMLTextAreaElement>(host, '.itp-draft textarea').value, 'keep my draft');
 });
+
+test('quota wait task and landing show waited agents and recovery time or unknown without entering Needs you', () => {
+  const m = mount();
+  const resetAt = Date.UTC(2026, 5, 1, 14, 30);
+  const b = board([
+    row({
+      id: 't1',
+      phase: 'work',
+      waitReason: 'quota',
+      waitDetail: { code: 'quota', params: { agents: 'fake' } },
+      waitUntil: resetAt,
+    }),
+    row({
+      id: 't2',
+      phase: 'review',
+      waitReason: 'quota',
+      waitDetail: { code: 'quota', params: { agents: 'rev' } },
+    }),
+  ]);
+  m.tab.update({
+    ...b,
+    iteration: {
+      ...b.iteration,
+      landing: { pending: 1, branch: 'iter/i1/landing', reason: 'quota', detail: { code: 'quota', params: { agents: 'fake' } } },
+    },
+  });
+  assert.equal(m.host.querySelectorAll('.itp-group.is-needs .itp-row').length, 0);
+  assert.match(q(m.host, '.itp-row[data-task="t1"] .itp-standing').textContent ?? '', /Waiting for quota · back around /);
+  assert.match(q(m.host, '.itp-row[data-task="t1"] .itp-card.is-soft').textContent ?? '', /Waiting for quota: fake/);
+  assert.match(q(m.host, '.itp-row[data-task="t2"] .itp-standing').textContent ?? '', /Waiting for quota · recovery time unknown/);
+  assert.match(q(m.host, '.itp-row[data-task="t2"] .itp-card.is-soft').textContent ?? '', /Waiting for quota: rev/);
+  const landingCard = q(m.host, '.itp-itdec .itp-row.is-working');
+  assert.equal(m.host.querySelector('.itp-itdec .itp-row.is-needs'), null);
+  assert.match(landingCard.textContent ?? '', /waiting for quota · recovery time unknown/);
+  assert.match(landingCard.textContent ?? '', /Waiting for quota: fake/);
+});

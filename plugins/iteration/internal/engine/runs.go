@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"path"
-	"slices"
 	"strings"
 	"unicode/utf16"
 
@@ -32,6 +31,9 @@ const (
 	// WaitAgents: every candidate for the task's next session is unavailable. It ends by itself when one is back,
 	// waits for nobody and holds no slot.
 	WaitAgents = "agents_unavailable"
+	// WaitQuota: every candidate for the task's next session is unavailable due to quota exhaustion or cooldown.
+	// Like WaitAgents, it clears automatically on recovery, enters no decision queue, and holds no slot.
+	WaitQuota = "quota"
 )
 
 const maxPromptUnits = 65536
@@ -53,12 +55,22 @@ func (e *Engine) dispatch(ctx context.Context, it store.Iteration) error {
 	if more, err := e.mayDispatch(ctx, it.ID); err != nil || !more {
 		return err
 	}
-	down := e.unavailable(ctx, it)
+	hm := e.health(ctx, it)
 	var started []store.Run
+	var earliestWake int64
+	var waitUpdated bool
+	noteWake := func(at int64) {
+		if at > 0 && (earliestWake == 0 || at < earliestWake) {
+			earliestWake = at
+		}
+	}
 	err := e.st.Tx(ctx, func(tx *store.Tx) error {
-		if err := agentsBack(ctx, tx, it, down); err != nil {
+		wake, updated, err := agentsBack(ctx, tx, it, hm)
+		if err != nil {
 			return err
 		}
+		noteWake(wake)
+		waitUpdated = waitUpdated || updated
 		active, err := tx.ActiveRuns(ctx, it.ID)
 		if err != nil {
 			return err
@@ -81,11 +93,13 @@ func (e *Engine) dispatch(ctx context.Context, it store.Iteration) error {
 			if free == 0 {
 				break
 			}
-			run, err := planRun(ctx, tx, it, t, down)
+			run, wakeAt, err := planRun(ctx, tx, it, t, hm)
 			if err != nil {
 				return err
 			}
+			noteWake(wakeAt)
 			if run == nil {
+				waitUpdated = true
 				continue
 			}
 			if err := tx.InsertRun(ctx, *run); err != nil {
@@ -107,8 +121,13 @@ func (e *Engine) dispatch(ctx context.Context, it store.Iteration) error {
 	if err != nil {
 		return err
 	}
-	if len(started) > 0 {
+	if earliestWake > 0 {
+		e.armWake(it.ID, earliestWake)
+	}
+	if len(started) > 0 || waitUpdated {
 		e.changed(it.ID)
+	}
+	if len(started) > 0 {
 		for _, r := range started {
 			e.spawnRun(it, r)
 		}
@@ -135,36 +154,11 @@ func (e *Engine) mayDispatch(ctx context.Context, iid string) (bool, error) {
 		}
 		tasks, err := tx.Tasks(ctx, iid)
 		for _, t := range tasks {
-			more = more || t.WaitReason == WaitAgents
+			more = more || isAgentWait(t.WaitReason)
 		}
 		return err
 	})
 	return more, err
-}
-
-// unavailable asks the gateway, once a pass, which of the iteration's candidates it knows to be unavailable. One it
-// cannot tell about, or every one when it does not answer, counts as available.
-func (e *Engine) unavailable(ctx context.Context, it store.Iteration) map[string]bool {
-	down := map[string]bool{}
-	ids := agents(it.Config)
-	if tasks, err := e.st.Tasks(ctx, it.ID); err == nil {
-		for _, t := range tasks {
-			if a := strings.TrimSpace(t.Spec.Agent); a != "" && !slices.Contains(ids, a) {
-				ids = append(ids, a)
-			}
-		}
-	}
-	res, err := e.gw.GetAgentsHealth(ctx, sdk.GetAgentsHealthParams{AgentIDs: ids})
-	if err != nil {
-		e.logf("iteration %s: agents health: %v; every candidate counts as available", it.ID, err)
-		return down
-	}
-	for _, a := range res.Agents {
-		if a.Availability == sdk.AgentAvailabilityUnavailable {
-			down[a.AgentID] = true
-		}
-	}
-	return down
 }
 
 // candidates are who may take a task's sessions of a role, in the person's order.
@@ -210,42 +204,62 @@ func taskCandidates(c store.Config, t store.Task, role string) []store.Candidate
 	return workCandidates(c, t)
 }
 
-// agentsBack lets the tasks that waited for their candidates be picked again once one of them is available.
-func agentsBack(ctx context.Context, tx *store.Tx, it store.Iteration, down map[string]bool) error {
+// agentsBack lets the tasks that waited for their candidates be picked again once one of them is available,
+// and keeps recovery timestamps fresh for those still waiting.
+func agentsBack(ctx context.Context, tx *store.Tx, it store.Iteration, hm healthMap) (int64, bool, error) {
 	tasks, err := tx.Tasks(ctx, it.ID)
 	if err != nil {
-		return err
+		return 0, false, err
 	}
+	var earliest int64
+	updated := false
 	for _, t := range tasks {
-		if t.WaitReason != WaitAgents {
+		if !isAgentWait(t.WaitReason) {
 			continue
 		}
 		role := store.RoleWork
 		if t.Phase == store.PhaseReview {
 			role = store.RoleReview
 		}
-		for _, c := range taskCandidates(it.Config, t, role) {
-			if !down[c.Agent] {
+		cands := taskCandidates(it.Config, t, role)
+		anyUp := false
+		for _, c := range cands {
+			if !hm.isDown(c.Agent) {
+				anyUp = true
 				if err := tx.UpdateTask(ctx, it.ID, t.ID, store.TaskUpdate{Wait: str("")}); err != nil {
-					return err
+					return 0, false, err
 				}
+				updated = true
 				break
 			}
 		}
+		if !anyUp {
+			reason, detail, wakeAt := hm.waitFor(cands, t.WaitReason == WaitQuota)
+			if wakeAt > 0 && (earliest == 0 || wakeAt < earliest) {
+				earliest = wakeAt
+			}
+			if reason != t.WaitReason || wakeAt != t.WakeAt || !sameMsg(detail, t.WaitDetail) {
+				if err := tx.UpdateTask(ctx, it.ID, t.ID, store.TaskUpdate{Wait: str(reason), Detail: detail, WakeAt: int64p(wakeAt)}); err != nil {
+					return 0, false, err
+				}
+				updated = true
+			}
+		}
 	}
-	return nil
+	return earliest, updated, nil
 }
 
-// pick chooses who takes a task's next session of a role: after a failure the candidate after the one that failed,
-// else the one that worked on it before, else the first; and from there the first one not known to be unavailable.
-// ok is false when every candidate is unavailable.
-func pick(cands []store.Candidate, last *store.Run, down map[string]bool) (store.Candidate, bool) {
+// pick chooses who takes a task's next session of a role: after a genuine failure the candidate after the one that
+// failed, after a quota/unavailability interruption (or normal run) preferring the same candidate if it recovered,
+// else the first; and from there the first one not known to be unavailable. ok is false when every candidate is
+// unavailable.
+func pick(cands []store.Candidate, last *store.Run, hm healthMap) (store.Candidate, bool) {
 	start := 0
 	if last != nil {
 		for i, c := range cands {
 			if c.Agent == last.Agent {
 				start = i
-				if last.State == store.RunFailed {
+				if last.State == store.RunFailed && !last.Result.Unavailable {
 					start = i + 1
 				}
 			}
@@ -253,7 +267,7 @@ func pick(cands []store.Candidate, last *store.Run, down map[string]bool) (store
 	}
 	for i := range cands {
 		c := cands[(start+i)%len(cands)]
-		if !down[c.Agent] {
+		if !hm.isDown(c.Agent) {
 			return c, true
 		}
 	}
@@ -277,10 +291,10 @@ var boundTools = []string{"view", "add_tasks", "edit_task", "move_task", "cancel
 // planRun is the next run of a ready task: an executor's, going on in the task's worktree when it has one, or a
 // reviewer's in a session of its own. nil when the task needs no session after all, or when every candidate is
 // unavailable; then the task waits for one, and the others go on.
-func planRun(ctx context.Context, tx *store.Tx, it store.Iteration, t store.Task, down map[string]bool) (*store.Run, error) {
+func planRun(ctx context.Context, tx *store.Tx, it store.Iteration, t store.Task, hm healthMap) (*store.Run, int64, error) {
 	runs, err := tx.TaskRuns(ctx, it.ID, t.ID)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	var last *store.Run
 	n := 0
@@ -298,16 +312,14 @@ func planRun(ctx context.Context, tx *store.Tx, it store.Iteration, t store.Task
 		last = nil
 	}
 	cands := taskCandidates(it.Config, t, role)
-	cand, ok := pick(cands, last, down)
+	cand, ok := pick(cands, last, hm)
 	if !ok {
-		names := []string{}
-		for _, c := range cands {
-			names = append(names, c.Agent)
-		}
-		return nil, tx.UpdateTask(ctx, it.ID, t.ID, store.TaskUpdate{Wait: str(WaitAgents), Detail: say(WaitAgents, "agents", strings.Join(names, ","))})
+		reason, detail, wakeAt := hm.waitFor(cands, false)
+		return nil, wakeAt, tx.UpdateTask(ctx, it.ID, t.ID, store.TaskUpdate{Wait: str(reason), Detail: detail, WakeAt: int64p(wakeAt)})
 	}
 	if role == store.RoleReview {
-		return planReview(ctx, tx, it, t, n, cand)
+		r, err := planReview(ctx, tx, it, t, n, last, cand)
+		return r, 0, err
 	}
 	run := &store.Run{
 		ID: fmt.Sprintf("%s.%s.w%d", it.ID, t.ID, n+1), IID: it.ID, Task: t.ID, Role: store.RoleWork, Agent: cand.Agent,
@@ -320,12 +332,12 @@ func planRun(ctx context.Context, tx *store.Tx, it store.Iteration, t store.Task
 		run.Input.Inputs = in.Inputs
 	}
 	if last != nil && last.State == store.RunFailed {
-		run.Input.Failed = &store.Failed{Agent: last.Agent, Error: clip(firstNonEmpty(last.Result.Error, "no reason given"), 500)}
+		run.Input.Failed = &store.Failed{Agent: last.Agent, Error: clip(firstNonEmpty(last.Result.Error, "no reason given"), 500), Unavailable: last.Result.Unavailable}
 	}
 	if t.OutputRev > 0 {
 		out, err := tx.Output(ctx, it.ID, t.ID, t.OutputRev)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		if out.Delivery != nil && out.Delivery.Conflict != nil {
 			run.Input.Conflict = out.Delivery.Conflict
@@ -335,7 +347,7 @@ func planRun(ctx context.Context, tx *store.Tx, it store.Iteration, t store.Task
 			run.Input.Return = returnOf(out)
 		}
 	}
-	return run, nil
+	return run, 0, nil
 }
 
 // returnOf is the latest sending back of a version: the person's, else the verifier's.
@@ -349,7 +361,7 @@ func returnOf(o store.Output) *store.Return {
 	return nil
 }
 
-func planReview(ctx context.Context, tx *store.Tx, it store.Iteration, t store.Task, n int, cand store.Candidate) (*store.Run, error) {
+func planReview(ctx context.Context, tx *store.Tx, it store.Iteration, t store.Task, n int, last *store.Run, cand store.Candidate) (*store.Run, error) {
 	out, err := tx.Output(ctx, it.ID, t.ID, t.OutputRev)
 	if err != nil {
 		return nil, err
@@ -357,9 +369,13 @@ func planReview(ctx context.Context, tx *store.Tx, it store.Iteration, t store.T
 	if out.Review != nil {
 		return nil, nil
 	}
+	topicKey := fmt.Sprintf("iter:%s:%s:review:%d", it.ID, t.ID, n+1)
+	if last != nil && last.State == store.RunFailed && last.Result.Unavailable && last.Agent == cand.Agent && last.TopicKey != "" {
+		topicKey = last.TopicKey
+	}
 	run := &store.Run{
 		ID: fmt.Sprintf("%s.%s.r%d", it.ID, t.ID, n+1), IID: it.ID, Task: t.ID, Role: store.RoleReview, Agent: cand.Agent,
-		TopicKey: fmt.Sprintf("iter:%s:%s:review:%d", it.ID, t.ID, n+1), State: store.RunPreparing, StartedAt: tx.Now(),
+		TopicKey: topicKey, State: store.RunPreparing, StartedAt: tx.Now(),
 		Input: store.RunInput{SpecRev: t.SpecRev, Purpose: store.RoleReview, Candidate: cand, Host: it.Config.Host, OutputRev: out.Rev,
 			Tools: boundTools, GrantID: it.GrantID},
 	}
@@ -398,6 +414,9 @@ func (e *Engine) spawnRun(it store.Iteration, r store.Run) {
 	e.spawn(it.ID, key, func(ctx context.Context) error {
 		err := e.stepRun(ctx, r.ID)
 		if err != nil && permanent(err) && (!gitRefused(err) || e.failuresOf(key) >= gitRetries) {
+			if st := e.agentStatusOne(ctx, r.Agent); st.Unavailable {
+				return e.failRunUnavailable(ctx, it, r, err.Error(), false)
+			}
 			return e.failRun(ctx, r.ID, err)
 		}
 		return err
@@ -701,6 +720,150 @@ func (e *Engine) failRun(ctx context.Context, runID string, cause error) error {
 	return err
 }
 
+// failRunUnavailable ends a run interrupted by quota exhaustion or temporary agent unavailability.
+// Unlike failRun, it never counts toward genuine failure limits or rework counts, never enters human decisions,
+// and immediately fails over to another available candidate (or waits with recovery time and auto-resumes).
+func (e *Engine) failRunUnavailable(ctx context.Context, it store.Iteration, run store.Run, errMsg string, hitLimit bool) error {
+	hm := e.health(ctx, it)
+	if hitLimit && !hm.isDown(run.Agent) {
+		hm[run.Agent] = agentStatus{
+			Unavailable: true,
+			Reasons:     []sdk.AgentUnavailableReason{sdk.AgentUnavailableQuotaExhausted},
+		}
+	}
+	retryLanding := false
+	var alarmAt int64
+	var wakeNow bool
+	err := e.st.Tx(ctx, func(tx *store.Tx) error {
+		r, err := tx.Run(ctx, run.ID)
+		if err != nil || r.EndedAt != 0 || r.State == store.RunPaused || r.Result.Takeover != nil {
+			return err
+		}
+		from := r.State
+		r.State, r.EndedAt, r.Result.Error, r.Result.Unavailable = store.RunFailed, tx.Now(), errMsg, true
+		if err := tx.SaveRun(ctx, r, from); err != nil {
+			return err
+		}
+		curIt, err := tx.Iteration(ctx, r.IID)
+		if err != nil {
+			return err
+		}
+		var waitReason string
+		var waitUntil int64
+		switch r.Role {
+		case store.RoleManager:
+			if curIt.Config.Manager != nil {
+				cands := []store.Candidate{curIt.Config.Manager.Candidate}
+				reason, _, wakeAt := hm.waitFor(cands, hitLimit)
+				waitReason, waitUntil = reason, wakeAt
+				alarmAt = wakeAt
+				if err := tx.UpdateIteration(ctx, r.IID, store.IterationUpdate{
+					Reason: managerWaitMsg(reason, curIt.Config.Manager.Agent),
+					WakeAt: int64p(wakeAt),
+				}); err != nil {
+					return err
+				}
+			}
+		case store.RoleLanding:
+			cands := candidates(curIt.Config, store.RoleWork)
+			anyUp := false
+			for _, c := range cands {
+				if !hm.isDown(c.Agent) {
+					anyUp = true
+					break
+				}
+			}
+			if anyUp {
+				retryLanding = true
+				wakeNow = true
+			} else {
+				reason, detail, wakeAt := hm.waitFor(cands, hitLimit)
+				waitReason, waitUntil = reason, wakeAt
+				alarmAt = wakeAt
+				outs, err := tx.Outputs(ctx, r.IID)
+				if err != nil {
+					return err
+				}
+				for _, o := range outs {
+					d := o.Delivery
+					if !d.Pending() {
+						continue
+					}
+					d.Fallback.Reason, d.Fallback.Detail = reason, detail
+					if err := tx.UpdateOutput(ctx, r.IID, o.Task, o.Rev, store.OutputUpdate{Delivery: d}); err != nil {
+						return err
+					}
+				}
+				if err := tx.UpdateIteration(ctx, r.IID, store.IterationUpdate{WakeAt: int64p(wakeAt)}); err != nil {
+					return err
+				}
+			}
+		default:
+			if r.Task != "" {
+				task, err := tx.Task(ctx, r.IID, r.Task)
+				if err != nil {
+					return err
+				}
+				cands := taskCandidates(curIt.Config, task, r.Role)
+				anyUp := false
+				for _, c := range cands {
+					if !hm.isDown(c.Agent) {
+						anyUp = true
+						break
+					}
+				}
+				if anyUp {
+					if err := tx.UpdateTask(ctx, r.IID, r.Task, store.TaskUpdate{Wait: str("")}); err != nil {
+						return err
+					}
+					wakeNow = true
+				} else {
+					reason, detail, wakeAt := hm.waitFor(cands, hitLimit)
+					waitReason, waitUntil = reason, wakeAt
+					alarmAt = wakeAt
+					if err := tx.UpdateTask(ctx, r.IID, r.Task, store.TaskUpdate{
+						Wait:   str(reason),
+						Detail: detail,
+						WakeAt: int64p(wakeAt),
+					}); err != nil {
+						return err
+					}
+				}
+			}
+		}
+		hist := map[string]any{"run": r.ID, "role": r.Role, "agent": r.Agent, "state": from, "error": errMsg}
+		if waitReason != "" {
+			hist["waitReason"] = waitReason
+		}
+		if waitUntil > 0 {
+			hist["waitUntil"] = waitUntil
+		}
+		_, err = tx.Record(ctx, store.HistoryEntry{
+			IID:      r.IID,
+			Task:     r.Task,
+			EventKey: "unavailable:" + r.ID,
+			Actor:    "plugin",
+			Kind:     "run_unavailable",
+			Detail:   mustJSON(hist),
+		})
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	if alarmAt > 0 {
+		e.armWake(it.ID, alarmAt)
+	}
+	if retryLanding {
+		e.retryLanding(it.ID)
+	}
+	e.changed(it.ID)
+	if wakeNow {
+		e.Wake(it.ID)
+	}
+	return nil
+}
+
 func landingFailedInARow(ctx context.Context, tx *store.Tx, run store.Run) (int, error) {
 	runs, err := tx.RoleRuns(ctx, run.IID, store.RoleLanding)
 	if err != nil {
@@ -714,6 +877,9 @@ func landingFailedInARow(ctx context.Context, tx *store.Tx, run store.Run) (int,
 		}
 		if r.State != store.RunFailed {
 			break
+		}
+		if r.Result.Unavailable {
+			continue
 		}
 		if run.Input.Conflict != nil && (r.Input.Conflict == nil ||
 			r.Input.Conflict.TargetAt != run.Input.Conflict.TargetAt || r.Input.Conflict.SourceAt != run.Input.Conflict.SourceAt) {
@@ -751,6 +917,9 @@ func failedInARow(ctx context.Context, tx *store.Tx, run store.Run) (int, error)
 		}
 		if r.State != store.RunFailed {
 			break
+		}
+		if r.Result.Unavailable {
+			continue
 		}
 		n++
 	}
@@ -1134,7 +1303,7 @@ const sendSlackMs = 5000
 // TurnEnded takes a topic.turn.ended fact for one of the plugin's topics. A repeat of the same event does nothing.
 func (e *Engine) TurnEnded(ctx context.Context, eventID string, turn sdk.TopicTurnRecord) error {
 	fact := store.TurnFact{TurnID: turn.TurnID, TurnSeq: turn.TurnSeq, Status: string(turn.Status), Background: turn.BackgroundTasks,
-		StartedAt: turn.StartedAt, EndedAt: turn.EndedAt, Error: firstNonEmpty(turn.Error, turn.FailureReason, turn.Refused)}
+		StartedAt: turn.StartedAt, EndedAt: turn.EndedAt, Error: firstNonEmpty(turn.Error, turn.FailureReason, turn.Refused), FailureReason: turn.FailureReason}
 	return e.noteTurn(ctx, "evt:"+eventID, turn.TopicID, fact)
 }
 
@@ -1199,7 +1368,7 @@ func (e *Engine) check(ctx context.Context, run store.Run) error {
 		bg = got.Topic.BackgroundTasks
 	}
 	fact := store.TurnFact{TurnID: lt.TurnID, TurnSeq: lt.TurnSeq, Status: string(lt.Status), Background: bg, StartedAt: lt.StartedAt,
-		EndedAt: lt.EndedAt, Error: firstNonEmpty(lt.Error, lt.FailureReason, lt.Refused)}
+		EndedAt: lt.EndedAt, Error: firstNonEmpty(lt.Error, lt.FailureReason, lt.Refused), FailureReason: lt.FailureReason}
 	return e.noteTurn(ctx, fmt.Sprintf("check:%s:%d:%s", run.ID, lt.TurnSeq, lt.TurnID), run.TopicID, fact)
 }
 

@@ -55,7 +55,7 @@ test('create form switches across list, goal, and explore modes and sends stop, 
       if (method === 'ui.create.meta') {
         return {
           agents: [{ agentId: 'lead', host: 'local' }, { agentId: 'worker', host: 'local' }],
-          defaults: { workspace: 'dir', concurrency: 2, verification: 'all', acceptance: 'pick', planReview: 'first', collab: 'assist', reworkLimit: 3 },
+          defaults: { workspace: 'dir', concurrency: 2, verification: 'all', acceptance: 'pick', planReview: 'first', reworkLimit: 3 },
           roots: [{ host: 'local', path: '/repo' }],
         };
       }
@@ -110,6 +110,8 @@ test('create form switches across list, goal, and explore modes and sends stop, 
   assert.equal(goalPreview.params.goalCriteria, 'All acceptance tests pass');
   assert.equal(goalPreview.params.constraints, 'Do not touch main branch');
   assert.equal(goalPreview.params.tasksText, '');
+  assert.equal('collab' in goalPreview.params, false, 'create preview must not send collab');
+  assert.doesNotMatch(host.textContent ?? '', /Other plugins may|其他插件可以/);
 
   // Switch to Explore mode
   const exploreBtn = host.querySelector<HTMLButtonElement>('button[data-seg-value="explore"]');
@@ -150,7 +152,6 @@ test('settings tab renders mode, goalCriteria, and constraints', async () => {
             verification: 'all',
             acceptance: 'pick',
             planReview: 'first',
-            collab: 'assist',
             reworkLimit: 3,
           },
         };

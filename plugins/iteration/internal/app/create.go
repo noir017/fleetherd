@@ -24,7 +24,6 @@ var createDefaults = map[string]any{
 	"verification": "all",
 	"acceptance":   "pick",
 	"planReview":   "first",
-	"collab":       engine.CollabAssist,
 	"stop":         engine.StopList,
 	"reworkLimit":  3,
 }
@@ -86,7 +85,6 @@ type createInput struct {
 	Verification string             `json:"verification,omitempty"`
 	Acceptance   string             `json:"acceptance,omitempty"`
 	PlanReview   string             `json:"planReview,omitempty"`
-	Collab       string             `json:"collab,omitempty"`
 	Commands     *store.Commands    `json:"commands,omitempty"`
 	Tasks        []engine.TaskInput `json:"tasks,omitempty"`
 	TasksText    string             `json:"tasksText,omitempty"`
@@ -258,7 +256,7 @@ func (a *App) config(ctx context.Context, in createInput) (store.Config, []*stor
 		Method: strings.TrimSpace(in.Method),
 		Workspace: strings.TrimSpace(in.Workspace), Host: strings.TrimSpace(in.Host), Root: strings.TrimSpace(in.Root),
 		TargetBranch: strings.TrimSpace(in.TargetBranch), Concurrency: in.Concurrency, Verification: in.Verification,
-		Acceptance: in.Acceptance, PlanReview: in.PlanReview, Collab: in.Collab, Stop: strings.TrimSpace(in.Stop), ReworkLimit: 3}
+		Acceptance: in.Acceptance, PlanReview: in.PlanReview, Stop: strings.TrimSpace(in.Stop), ReworkLimit: 3}
 	if c.Host == "" {
 		c.Host = "local"
 	}
@@ -266,7 +264,7 @@ func (a *App) config(ctx context.Context, in createInput) (store.Config, []*stor
 		c.ReworkLimit = *in.ReworkLimit
 	}
 	for k, v := range map[*string]string{&c.Workspace: engine.WorkspaceWorktree, &c.Verification: "all", &c.Acceptance: "pick", &c.PlanReview: "first",
-		&c.Collab: engine.CollabAssist, &c.Stop: engine.StopList} {
+		&c.Stop: engine.StopList} {
 		if *k == "" {
 			*k = v
 		}
@@ -362,7 +360,6 @@ func formIssues(c *store.Config) []*store.Msg {
 		{"verification", c.Verification, []string{"all", "pick", "none"}},
 		{"acceptance", c.Acceptance, []string{"auto", "pick", "all"}},
 		{"planReview", c.PlanReview, []string{"auto", "first", "each"}},
-		{"collab", c.Collab, []string{engine.CollabOff, engine.CollabObserve, engine.CollabAssist, engine.CollabManage}},
 		{"stop", c.Stop, []string{engine.StopList, engine.StopGoal, engine.StopExplore}},
 	} {
 		if !oneOf(ch.v, ch.allowed...) {

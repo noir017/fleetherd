@@ -43,7 +43,6 @@ type Op string
 const (
 	OpView         Op = "view"
 	OpAddTasks     Op = "tasks.add"
-	OpDeliverTasks Op = "tasks.deliver"
 	OpEditTask     Op = "task.edit"
 	OpMoveTask     Op = "task.move"
 	OpCancelTask   Op = "task.cancel"
@@ -71,20 +70,6 @@ const (
 	StopGoal    = "goal"
 	StopExplore = "explore"
 )
-
-// Collaboration levels a plugin caller is held to, per iteration.
-const (
-	CollabOff     = "off"
-	CollabObserve = "observe"
-	CollabAssist  = "assist"
-	CollabManage  = "manage"
-)
-
-var collabRank = map[string]int{CollabOff: 0, CollabObserve: 1, CollabAssist: 2, CollabManage: 3}
-
-// opRank is the collaboration level a plugin needs for an operation below manage; at manage a plugin may do
-// anything a person or agent can.
-var opRank = map[Op]int{OpView: 1, OpAddTasks: 2, OpVerify: 2, OpInspect: 2, OpMemoryWrite: 2}
 
 // Refusal is an answer for the caller: Msg in words an agent can act on, Said as a code for the page.
 type Refusal struct {
@@ -138,27 +123,17 @@ func Said(err error) *store.Msg {
 	return say("error", "error", errText(err))
 }
 
-// authorize is the one place that says who may do what: a person or an agent anything, a plugin what the
-// iteration's collaboration level allows (at manage, all operations).
-func authorize(a Actor, it store.Iteration, op Op) error {
+// authorize checks that the caller is an authenticated actor: people, agents, and gateway-authenticated plugins
+// share the same set of operations without per-iteration collaboration tiers.
+func authorize(a Actor, _ store.Iteration, _ Op) error {
 	switch a.Kind {
 	case ActorHuman, ActorAgent:
 		return nil
 	case ActorPlugin:
-		if op == OpDeliverTasks {
-			return nil
+		if strings.TrimSpace(a.ID) == "" {
+			return refuse(RefusedDenied, say("denied"), "access denied or resource unavailable")
 		}
-		level := it.Config.Collab
-		if level == "" {
-			level = CollabAssist
-		}
-		if level == CollabManage {
-			return nil
-		}
-		if need, ok := opRank[op]; ok && collabRank[level] >= need {
-			return nil
-		}
-		return refuse(RefusedDenied, say("denied"), "access denied or resource unavailable")
+		return nil
 	}
 	return refuse(RefusedDenied, say("denied"), "unknown caller")
 }
@@ -189,7 +164,7 @@ func (e *Engine) HasIteration(ctx context.Context, iid string) bool {
 	return err == nil
 }
 
-// DeliverySnapshot returns an iteration's board for service event subscribers regardless of legacy collab settings.
+// DeliverySnapshot returns an iteration's board for service event subscribers.
 func (e *Engine) DeliverySnapshot(ctx context.Context, iid string) (any, error) {
 	it, err := e.st.Iteration(ctx, iid)
 	if errors.Is(err, store.ErrNotFound) {
@@ -503,11 +478,7 @@ func (e *Engine) AddTasks(ctx context.Context, a Actor, in AddInput) (AddResult,
 	if in.Iteration == "" {
 		return AddResult{}, refuse(RefusedInvalid, say("need_iteration"), "say which iteration")
 	}
-	op := OpAddTasks
-	if in.Delivery {
-		op = OpDeliverTasks
-	}
-	it, err := e.iteration(ctx, a, in.Iteration, op)
+	it, err := e.iteration(ctx, a, in.Iteration, OpAddTasks)
 	if err != nil {
 		return AddResult{}, err
 	}
@@ -764,7 +735,7 @@ func (e *Engine) EditTask(ctx context.Context, a Actor, in EditTaskInput) (EditT
 			if priorityChanged {
 				u.Priority = &newPriority
 			}
-			if t.WaitReason == WaitAgents && slices.Contains(fields, "agent") {
+			if isAgentWait(t.WaitReason) && slices.Contains(fields, "agent") {
 				u.Wait = str("")
 				wake = true
 			}

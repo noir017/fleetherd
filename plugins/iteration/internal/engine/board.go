@@ -24,6 +24,7 @@ type LandingSummary struct {
 	Branch    string     `json:"branch"`
 	Reason    string     `json:"reason,omitempty"`
 	Detail    *store.Msg `json:"detail,omitempty"`
+	WaitUntil int64      `json:"waitUntil,omitempty"`
 	Resolving bool       `json:"resolving,omitempty"`
 	Agent     string     `json:"agent,omitempty"`
 	TopicID   string     `json:"topicId,omitempty"`
@@ -40,6 +41,7 @@ type IterationSummary struct {
 	Title        string          `json:"title"`
 	State        string          `json:"state"`
 	Reason       *store.Msg      `json:"reason,omitempty"`
+	WaitUntil    int64           `json:"waitUntil,omitempty"`
 	Stop         string          `json:"stop,omitempty"`
 	GoalCriteria string          `json:"goalCriteria,omitempty"`
 	Constraints  string          `json:"constraints,omitempty"`
@@ -99,6 +101,7 @@ type TaskRow struct {
 	Phase         string            `json:"phase"`
 	WaitReason    string            `json:"waitReason,omitempty"`
 	WaitDetail    *store.Msg        `json:"waitDetail,omitempty"`
+	WaitUntil     int64             `json:"waitUntil,omitempty"`
 	Approved      bool              `json:"approved"`
 	Needs         []string          `json:"needs,omitempty"`
 	Revision      int               `json:"revision"`
@@ -216,6 +219,9 @@ func (f *facts) row(t store.Task) TaskRow {
 	row := TaskRow{ID: t.ID, Title: t.Spec.Title, Phase: t.Phase, WaitReason: t.WaitReason, WaitDetail: t.WaitDetail, Approved: t.Approved,
 		Needs: t.Needs, Revision: t.Revision, SpecRev: t.SpecRev, Priority: t.Priority, Position: t.Position, Reworks: t.Reworks, Verify: t.Spec.Verify, SelfAccept: t.Spec.SelfAccept,
 		OutputRev: t.OutputRev, Source: t.Spec.Source}
+	if isAgentWait(t.WaitReason) && t.WakeAt > 0 {
+		row.WaitUntil = t.WakeAt
+	}
 	if cands := workCandidates(f.it.Config, t); len(cands) > 0 {
 		row.EffectiveAgent, row.EffectiveModel = cands[0].Agent, cands[0].Model
 	}
@@ -391,6 +397,7 @@ func (e *Engine) summary(ctx context.Context, it store.Iteration, f *facts) (Ite
 		}
 	}
 	s := IterationSummary{ID: it.ID, Title: it.Config.Title, State: it.State, Reason: it.StateReason,
+		WaitUntil: it.WakeAt,
 		Stop: it.Config.Stop, GoalCriteria: it.Config.GoalCriteria, Constraints: it.Config.Constraints, Workspace: it.Config.Workspace,
 		Host: it.Config.Host, Root: it.Config.Root,
 		TargetBranch: it.Config.TargetBranch, BaselineOID: it.BaselineOID, Concurrency: it.Config.Concurrency,
@@ -451,6 +458,9 @@ func (f *facts) landing() *LandingSummary {
 			}
 			l.Pending++
 			l.Reason, l.Detail = d.Fallback.Reason, d.Fallback.Detail
+			if isAgentWait(l.Reason) && f.it.WakeAt > 0 {
+				l.WaitUntil = f.it.WakeAt
+			}
 		}
 	}
 	if l != nil {
@@ -500,7 +510,7 @@ func (f *facts) decisions() []Decision {
 		if kind == "" && !t.Approved && t.Phase == store.PhaseWork {
 			kind = "approve"
 		}
-		if kind == "" || kind == WaitAgents {
+		if kind == "" || isAgentWait(kind) {
 			continue
 		}
 		row := f.row(t)
@@ -508,7 +518,7 @@ func (f *facts) decisions() []Decision {
 			Detail: t.WaitDetail, Row: &row, Actions: row.Actions})
 	}
 	if l := f.landing(); l != nil {
-		if !l.Resolving && l.Reason != WaitMergeConflict && l.Reason != WaitCheckFailed {
+		if !l.Resolving && l.Reason != WaitMergeConflict && l.Reason != WaitCheckFailed && !isAgentWait(l.Reason) {
 			out = append(out, Decision{ID: f.it.ID + "/landing", Iteration: f.it.ID, IterationTitle: f.it.Config.Title, Kind: "landing",
 				Since: f.it.UpdatedAt, Detail: l.Detail, Actions: []string{"retry_landing"}})
 		}

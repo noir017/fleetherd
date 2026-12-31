@@ -301,6 +301,7 @@ type TaskUpdate struct {
 	Phase     string
 	Wait      *string
 	Detail    *Msg
+	WakeAt    *int64
 	OutputRev *int
 	Approved  *bool
 	Reworks   *int
@@ -325,9 +326,16 @@ func (t *Tx) UpdateTask(ctx context.Context, iid, id string, u TaskUpdate) error
 		if u.Detail == nil {
 			u.Detail = &Msg{}
 		}
+		if u.WakeAt == nil {
+			var zero int64
+			u.WakeAt = &zero
+		}
 	}
 	if u.Detail != nil {
 		sets, args = append(sets, "wait_detail = ?"), append(args, msgCol(u.Detail))
+	}
+	if u.WakeAt != nil {
+		sets, args = append(sets, "wake_at = ?"), append(args, nullInt(*u.WakeAt))
 	}
 	if u.OutputRev != nil {
 		sets, args = append(sets, "output_rev = ?"), append(args, *u.OutputRev)

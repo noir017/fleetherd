@@ -208,7 +208,6 @@ interface Form {
   acceptance: string;
   reworkLimit: number;
   planReview: string;
-  collab: string;
   more: boolean;
 }
 
@@ -239,7 +238,6 @@ const blank = (d: Readonly<Record<string, unknown>> = {}, keep?: Form): Form => 
   acceptance: String(d.acceptance ?? 'auto'),
   reworkLimit: Number(d.reworkLimit ?? 3),
   planReview: String(d.planReview ?? 'first'),
-  collab: String(d.collab ?? 'assist'),
   more: false,
 });
 
@@ -288,7 +286,6 @@ function body(f: Form): Record<string, unknown> {
     verification: f.verification,
     acceptance: f.acceptance,
     planReview: f.planReview,
-    collab: f.collab,
     reworkLimit: f.reworkLimit,
     ...(f.verification !== 'none' && f.reviewers.length ? { reviewers: cand(f.reviewers) } : {}),
   };
@@ -539,7 +536,6 @@ export function mount(ctx: Ctx, host: HTMLElement): { refresh(): Promise<void> }
               ${field(t('o.acceptance'), seg('acceptance', OPTIONS.acceptance, 'o.acceptance'))}
               ${field(t('o.reworkLimit'), num('reworkLimit', 0, 20))}
               ${field(t('o.planReview'), seg('planReview', OPTIONS.planReview, 'o.planReview'))}
-              ${field(t('o.collab'), ui.renderSelect({ value: f.collab, options: OPTIONS.collab.map((v) => ({ value: v, label: t(`o.collab.${v}`) })), onChange: (v) => set('collab', v) }))}
               ${f.mode === 'list' ? field(t('c.direction'), area('direction', '', 3)) : ui.nothing}
               ${field(t('c.method'), area('method', t('c.methodPh'), 3))}
               ${git ? field(t('c.checkCommands'), area('checkCommands', t('c.checkCommandsPh'), 3)) : ui.nothing}`
