@@ -55,11 +55,21 @@ Follow the [gateway architecture](gateway-plugin-plan.md) and [v1 wire contract]
 
 For a stalled iteration, Super Agent reports, suggests a change or acts according to its level. The return briefing separates completed work, pending acceptance and outstanding decisions with links to tasks and evidence. Timestamp stale snapshots when the service is unavailable.
 
-## 4. Managed topics and operator controls
+## 4. Opening ordinary topics and managing sessions
 
 Pin the main topic at the top of the Web UI. The gateway identifies the origin of user messages. Deliver them unchanged to the main session without waiting for the duty agent to finish. Attribute plugin messages visibly and keep automatic events distinct from human input. Supply extra context through explicit tools or a visible assignment.
 
-The duty session inherits the main chat agent and model by default. Both can be configured separately for duty. Even with identical settings, the two sessions keep separate contexts and coordinate through shared behavior instructions and work records. Workers inherit the main selection by default and can use different agents. Rebinding preserves the topic, messages and work records. Report capability gaps such as missing history or memory tools and explain their effect. Changing workers requires no new background grant.
+### New tasks from the user
+
+When the user assigns a distinct task in the main chat, Super Agent opens an ordinary topic on their behalf. For example, “Research this project and fix a few issues along the way” runs in one new topic. Discussion and progress queries stay in the main chat.
+
+Follow the [manual topic setup rules](../src/daemon/conversation.ts). Use the agent the user names or the default for a new ordinary topic. Super Agent selects the working directory on that agent's host from the folder the user specified or the project identified by context. Ask in chat if the project is ambiguous. Set the directory before sending the assignment as the first message and identify its origin.
+
+Return the topic link in the main chat. The user can add instructions, see results and continue the conversation there. The topic has the same lifetime as a manually created topic and remains available when the plugin stops or releases background workers.
+
+### Background sessions managed by the plugin
+
+The duty session inherits the main chat agent and model by default. Both can be configured separately for duty. Even with identical settings, the two sessions keep separate contexts and coordinate through shared behavior instructions and work records. Background workers for inspections and investigations inherit the main selection by default and can use different agents. Rebinding preserves the topic, messages and work records. Report capability gaps such as missing history or memory tools and explain their effect. Changing workers requires no new background grant.
 
 Show the duty and worker sessions under the same pinned topic with live responses, tool calls, context usage where available and an ordinary composer. Record each assignment's origin, related topics, status, latest progress and result links.
 
@@ -217,6 +227,6 @@ Generate Web UI settings from the manifest. Group main, duty and worker selectio
 
 ## 8. Acceptance and rollback
 
-With the Web UI closed, ask an agent in an ordinary topic to enable the plugin. Verify that Super Agent dispatches work and follows up autonomously. Then ask the agent to configure delegated decisions, apply a change to instructions confirmed in chat, resolve a pending request, turn off delegation and disable the plugin. Check the outcome and record for each step without opening the UI.
+With the Web UI closed, ask an agent in an ordinary topic to enable the plugin. Assign a project task in the main chat and check the new ordinary topic, agent, working directory, first message and returned link. Verify that Super Agent dispatches work and follows up autonomously. Then ask the agent to configure delegated decisions, apply a change to instructions confirmed in chat, resolve a pending request, turn off delegation and disable the plugin. Continue the conversation in the new ordinary topic after shutdown. Check the outcome and record for each step without opening the UI.
 
 B35 exercises dispatch, pause, takeover, restart and archive reopening and records idle and inspection memory. C19 replays section 1 with a fake clock, duplicate receipts, cross-device return, expiry, duty work during a busy main chat, a busy duty agent, self-review and revocation. P4 checks all three collaboration levels. Disable delegated approval and automatic dispatch first, return valid cards to the operator, then disable the plugin. Retain work records, memory, instruction versions and history. See [verification](verification.md).

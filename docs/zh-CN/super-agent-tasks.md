@@ -122,7 +122,7 @@
 | B07 | 没做 | R25 | §4 开放分页历史查询和按消息位置读取增量 | 造长对话验证翻页不漏不重、内容限量、无历史库时报错，沿用现有访问规则 | `src/daemon/plugins/`, `src/history/` |
 | B08 | 没做 | R25 | §3 开放定时任务状态、近期结果与变化事件 | 模拟失败、恢复和任务删除，快照与事件一致，结果截断有标记，接口无修改权限 | `src/daemon/plugins/`, `src/daemon/schedule-service.ts` |
 | B09 | 没做 | R25, B01 | §3 通过公开服务读取模拟迭代进度、等待原因和事件 | 模拟待决、阻塞和结束，缺服务时降级，拒绝观察级写入 | `plugins/super-agent/`, `test/gateway-plugins/` |
-| B10 | 没做 | B02, A13 | §4 支持 Super Agent 自主跨会话投递，保留来源和排队机制 | 普通 Agent 仍需确认时验证自主投递，覆盖排队、重复、防循环、受限目标和回执 | `src/daemon/plugins/`, `src/daemon/cross-session.ts`, `docs/security-invariants.md` |
+| B10 | 没做 | B02, A13 | §4 支持代用户新建普通话题并投递任务，保留跨会话投递来源和排队机制 | 让主 Agent 与普通话题默认 Agent 不同，验证指定和未指定 Agent 两种情况。先设项目目录再投递一次，返回话题链接。保留普通 Agent 的确认规则，覆盖排队、去重、防循环、受限目标和回执 | `plugins/super-agent/`, `src/daemon/plugins/`, `src/daemon/conversation.ts`, `src/daemon/cross-session.ts`, `docs/security-invariants.md` |
 | B11 | 没做 | B01 | §5 用 modernc.org/sqlite 建立插件独立数据库、迁移与事务测试 | 禁用 CGO 在两种架构编译，验证空库、重复迁移、事务中断和重开，数据库未触碰会话库 | `plugins/super-agent/` |
 | B12 | 没做 | B11 | §5 持久化原始消息引用、跟进状态、事件游标和投递回执 | 同事件重放两次，模拟写入前后断电，游标不超前且未知回执不能触发重发 | `plugins/super-agent/` |
 | B13 | 没做 | B11 | §5 在网关侧保存唯一的 `MEMORY.md` 并强制校验长度 | 刚好达到上限可保存，多一个字符则保留原文并返回长度和上限。验证中文计数、写入中断和并发冲突 | `plugins/super-agent/` |
@@ -147,7 +147,7 @@
 | B32 | 没做 | B15 | §7 在插件管理页显示 `MEMORY.md` | 验证空文件和正文显示，Markdown 不能注入脚本或覆盖行为指令 | `plugins/super-agent/`, `src/platform/webui/client/`, `src/daemon/plugins/` |
 | B33 | 没做 | B12, B18, B20 | §4 插件重启时按稳定任务 ID 对账、重连在途会话，无法确认的操作标为待核对 | 分别在启动前、启动后回执前和完成后模拟掉线，检查无重复工作、无误重启及接管状态保留 | `plugins/super-agent/`, `src/daemon/plugins/` |
 | B34 | 没做 | B16, B24 | §5 把超量历史分析拆为有界分页临时工作，主会话只接收结论和证据位置 | 用超出单次输入预算的历史测试分页、取消和失败重做，核对原文定位与主会话输入量 | `plugins/super-agent/` |
-| B35 | 没做 | B19, B21, B23, B29, B31, B32, B33, B34 | §8 补齐主话题到工作会话的重启回归和内存测量入口 | 从普通话题委托 Agent 启停插件、派工、接管、交还和重开归档。验证重启恢复，记录空闲与巡检内存和复现命令 | `test/gateway-plugins/`, `test/e2e/webui/`, `docs/` |
+| B35 | 没做 | B19, B21, B23, B29, B31, B32, B33, B34 | §8 验证用户交办的普通话题和后台托管会话，测量内存 | 从主话题交办项目任务，与手动新建对照 Agent、目录和首条任务。停用后普通话题仍可续聊。验证后台派工、接管、交还、重启和重开归档，记录空闲与巡检内存和复现命令 | `test/gateway-plugins/`, `test/e2e/webui/`, `docs/` |
 | C01 | 没做 | B35 | §6 建立按本人身份聚合的最后活动时间，定义跨设备映射和未知状态 | 多账号、同人多设备和重启无记录时不串人，按服务端时钟计算，未知保留人工 | `src/core/`, `src/daemon/plugins/` |
 | C02 | 没做 | C01 | §6 接入 WebUI 限频活动信号，保护登录和来源校验 | 模拟点击、键盘、触摸、滚动及空闲前台，检查无输入内容上报，心跳不续期，跨源请求被拒 | `src/platform/webui/`, `src/platform/workbench.ts` |
 | C03 | 没做 | C01 | §6 从网关真人入口接入 IM 活动，排除程序来源 | 同一身份从 IM 发话会刷新时间，机器人回声、定时、插件、外部工具和子任务不刷新 | `src/daemon/plugins/`, `src/daemon/daemon.ts` |
