@@ -16,6 +16,8 @@ import {
 } from '../core/command-translate.js';
 import { parsePickButtonId } from '../core/button-id.js';
 import { offlinePlaces } from '../core/agent-menu.js';
+import { localeOf } from '../core/i18n/index.js';
+import { tWorkflows } from '../core/i18n/workflows.js';
 import { canReach } from '../remote/reachable.js';
 import { HostAvailability } from './host-availability.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
@@ -577,14 +579,18 @@ export class Daemon {
       waitingOnBackground: ({ key, platform, address }) =>
         this.registry.backgroundTaskCount(key) > 0 || (this.schedules?.runsIn(platform, address) ?? 0) > 0,
       worktreesFile: path.join(configDir(), 'worktrees.json'),
+      proposalsFile: path.join(configDir(), 'delegation-proposals.json'),
       // Buttons only (security invariant 6): a typed reply is the user's next message to the agent, never a start confirmation.
-      confirm: async ({ adapter, address, conversation, text, labels, timeoutMs, signal }) => {
+      confirm: async ({ adapter, address, conversation, text, labels, timeoutMs, signal, existingRef, onPosted }) => {
         const outcome = await this.menus.askButtons(adapter, address, text, labels, timeoutMs, conversation, {
           acceptsText: false,
-          timeoutNote: '(expired — nothing was started)',
+          timeoutNote: tWorkflows(localeOf(this.config), 'delegation.confirm.expired'),
           signal,
           kind: 'dispatch',
+          ...(existingRef ? { existingRef } : {}),
+          ...(onPosted ? { onPosted } : {}),
         });
+        if (outcome?.kind === 'timeout') return { kind: 'timeout' };
         return outcome?.kind === 'option' ? (outcome.labels[0] ?? null) : null;
       },
     });
@@ -700,6 +706,7 @@ export class Daemon {
       this.delegation.restore(this.carriedDelegation);
       this.carriedDelegation = undefined;
     }
+    this.delegation.restoreProposals();
     // After platforms and IPC are up: notices need adapters, and scheduled continues need working reverse commands.
     const interrupted = this.registry.recoverInterruptedTurns();
     if (interrupted > 0) console.log(`[daemon] ${interrupted} turn(s) were cut off by the last shutdown`);

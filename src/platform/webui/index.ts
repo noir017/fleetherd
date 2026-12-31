@@ -1219,6 +1219,7 @@ function outbound(room: WebRoom, topicOf: TopicResolver): Outbound {
         ...(opts?.handoff ? { handoff: opts.handoff } : {}),
         ...(opts?.ask ? { ask: opts.ask } : {}),
         ...(opts?.pluginCard ? { pluginCard: opts.pluginCard } : {}),
+        ...(opts?.acceptsText === false ? { buttonsOnly: true } : {}),
       });
     },
     async addReaction(r, emoji) {

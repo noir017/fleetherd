@@ -29,6 +29,7 @@ import type {
   AgentStatus,
   ConversationId,
   InboundMessage,
+  MessageRef,
   ModelSelector,
   SessionOption,
   TopicActivity,
@@ -54,6 +55,7 @@ import {
   type WorktreePlan,
 } from './worktree-git.js';
 import { WorktreeStore, type ManagedWorktree } from './worktree-store.js';
+import { ProposalStore, type PendingProposal, type ProposedItem } from './proposal-store.js';
 
 /**
  * Sub-agents: an agent in one conversation hands parts of its job to other agents, each in a topic
@@ -312,11 +314,14 @@ export interface DelegationDeps {
   freeHand?(key: ConversationId): boolean;
   /** Path to `<configDir>/worktrees.json` for persisting gateway-created worktrees; in-memory when omitted. */
   worktreesFile?: string;
+  /** Path to `<configDir>/delegation-proposals.json` for persisting pending confirmation cards across restarts; in-memory when omitted. */
+  proposalsFile?: string;
   /** Workspace factory for git worktree operations on local or remote machines (defaults to `workspaceFor`). */
   workspaceFor?(def: AgentDef, root: string): Workspace;
   /**
    * Put the card up as a question with buttons, in the conversation that proposed it, and resolve
-   * with the label tapped — null when it was called off (`signal`, `/stop`, `/new`) or ran out of time.
+   * with the label tapped, `{ kind: 'timeout' }` when it ran out of time, or null when called off
+   * (`signal`, `/stop`, `/new`, or gateway shutdown).
    */
   confirm(opts: {
     adapter: PlatformAdapter;
@@ -326,7 +331,9 @@ export interface DelegationDeps {
     labels: string[];
     timeoutMs: number;
     signal: AbortSignal;
-  }): Promise<string | null>;
+    existingRef?: MessageRef;
+    onPosted?: (ref: MessageRef) => void;
+  }): Promise<string | { kind: 'timeout' } | null>;
 }
 
 /** A conversation where it lives, with its platform. */
@@ -366,17 +373,7 @@ function topicIdOf(p: Place): string {
 }
 
 /** One proposed sub-task. */
-interface Item {
-  agent: string;
-  text: string;
-  cwd?: string;
-  title?: string;
-  model?: string;
-  /** `--option`: the agent's own settings, shown after the model on both cards. */
-  options?: Record<string, string>;
-  /** `--worktree [name]`: resolved at proposal time (read-only); created only when the part starts. */
-  worktree?: WorktreePlan;
-}
+type Item = ProposedItem;
 
 /** What `task-send --forward` attaches: a reply under the heading naming it. */
 interface Forward {
@@ -493,7 +490,10 @@ export class Delegation {
    * answers: a `task-new` arriving while the card is up joins this list and re-renders the card,
    * rather than starting a second one that would replace the first.
    */
-  private readonly gathering = new Map<ConversationId, { items: Item[]; cancel: () => void; card?: AbortController; at: TopicAt }>();
+  private readonly gathering = new Map<
+    ConversationId,
+    { items: Item[]; cancel: () => void; card?: AbortController; at: TopicAt; expiresAt: number; messageId?: string }
+  >();
   /** The card on screen per proposing conversation: a newer one replaces it. */
   private readonly onScreen = new Map<ConversationId, AbortController>();
   /**
@@ -575,6 +575,8 @@ export class Delegation {
   /** Persisted worktrees created by `task-new --worktree`, or an in-memory map when no file is given. */
   private readonly worktreesStore?: WorktreeStore;
   private readonly worktreesMem = new Map<ConversationId, ManagedWorktree>();
+  /** Persisted pending confirmation cards, or absent when no file is given (tests). */
+  private readonly proposalsStore?: ProposalStore;
   /** Why the last sweep kept a worktree that was otherwise due, for `tasks`. */
   private readonly worktreeKept = new Map<ConversationId, string>();
   private worktreeSweepCancel?: () => void;
@@ -584,6 +586,9 @@ export class Delegation {
   constructor(private readonly deps: DelegationDeps) {
     if (deps.worktreesFile) {
       this.worktreesStore = new WorktreeStore(deps.worktreesFile);
+    }
+    if (deps.proposalsFile) {
+      this.proposalsStore = new ProposalStore(deps.proposalsFile);
     }
   }
 
@@ -644,6 +649,44 @@ export class Delegation {
     console.log(
       `[handover] sub-agent reports: ${c.owed.length} turn(s) owed to a parent, ${c.updates.length} card(s) to send, ${c.batches.length} batch(es) kept`
     );
+  }
+
+  /**
+   * Re-attach persisted confirmation cards after a restart. Cards still within their window get
+   * live buttons back (in place where the platform supports editing buttons); cards that expired
+   * while the gateway was down are marked expired and their proposing agent is told once.
+   */
+  restoreProposals(): void {
+    if (!this.proposalsStore || this.disposed) return;
+    const now = this.deps.clock.now();
+    let live = 0;
+    let expired = 0;
+    for (const p of this.proposalsStore.all()) {
+      const here = this.place(p.key, p.at);
+      if (!here || p.items.length === 0) {
+        this.proposalsStore.remove(p.key);
+        continue;
+      }
+      if (p.expiresAt <= now) {
+        expired++;
+        this.proposalsStore.remove(p.key);
+        this.retireExpiredProposal(here, p);
+        this.notifyNotStarted(here, p.items.length, 'expired');
+        continue;
+      }
+      live++;
+      this.gathering.set(p.key, {
+        items: p.items.slice(),
+        cancel: () => undefined,
+        at: p.at,
+        expiresAt: p.expiresAt,
+        ...(p.messageId ? { messageId: p.messageId } : {}),
+      });
+      void this.putUp(p.key, { reuseMessage: true });
+    }
+    if (live > 0 || expired > 0) {
+      console.log(`[delegation] restored ${live} pending confirmation card(s), expired ${expired}`);
+    }
   }
 
   /** Shutdown: drop what is gathering, and take every card off the screen. */
@@ -864,15 +907,21 @@ export class Delegation {
       items: [],
       cancel: () => undefined,
       at: { platform: here.platformId, address: here.address },
+      expiresAt: this.deps.clock.now() + PROPOSAL_TIMEOUT_MS,
     };
     g.cancel();
     g.items.push(item);
     g.at = { platform: here.platformId, address: here.address };
+    g.expiresAt = this.deps.clock.now() + PROPOSAL_TIMEOUT_MS;
     this.gathering.set(key, g);
     if (this.onScreen.has(key)) {
       // A card is up and unanswered: re-render it now, so it shows every item proposed so far.
+      // The old card will be retired by aborting onScreen, so clear its messageId until the new one posts.
+      g.messageId = undefined;
+      this.saveProposal(key, g);
       void this.putUp(key);
     } else {
+      this.saveProposal(key, g);
       g.cancel = this.deps.clock.schedule(() => void this.putUp(key), PROPOSAL_GATHER_MS);
     }
     if (ext) {
@@ -1055,7 +1104,7 @@ export class Delegation {
    * two identity checks after the await. Items proposed while this card was up are not on it: they go
    * on the next card, so a tap can never start something the person did not see.
    */
-  private async putUp(key: ConversationId): Promise<void> {
+  private async putUp(key: ConversationId, opts?: { reuseMessage?: boolean }): Promise<void> {
     // A tier change while the card waited still invalidates the old confirmations before this tap
     // is recorded.
     this.syncConfirmMode();
@@ -1075,7 +1124,12 @@ export class Delegation {
         ? tWorkflows(locale, 'delegation.confirm.startOne')
         : tWorkflows(locale, 'delegation.confirm.startAll', { count: n });
     const cancel = tWorkflows(locale, 'delegation.confirm.cancel');
-    let picked: string | null = null;
+    const remainingMs = Math.max(1, g.expiresAt - this.deps.clock.now());
+    const existingRef =
+      opts?.reuseMessage && g.messageId
+        ? { address: here.address, messageId: g.messageId }
+        : undefined;
+    let picked: string | { kind: 'timeout' } | null = null;
     try {
       picked = await this.deps.confirm({
         adapter: here.adapter,
@@ -1083,8 +1137,14 @@ export class Delegation {
         conversation: key,
         text: this.cardText(here, items, locale),
         labels: [start, cancel],
-        timeoutMs: PROPOSAL_TIMEOUT_MS,
+        timeoutMs: remainingMs,
         signal: abort.signal,
+        ...(existingRef ? { existingRef } : {}),
+        onPosted: (ref) => {
+          if (this.gathering.get(key) !== g || g.card !== abort) return;
+          g.messageId = ref.messageId;
+          this.saveProposal(key, g);
+        },
       });
     } catch (e) {
       console.warn(`[delegation] ${key}: could not put the sub-agents up for confirmation:`, e instanceof Error ? e.message : e);
@@ -1095,14 +1155,21 @@ export class Delegation {
     if (this.gathering.get(key) !== g || g.card !== abort) return;
     if (picked !== start) {
       this.gathering.delete(key);
-      console.log(`[delegation] ${key}: ${n} sub-agent(s) not started (${picked ?? 'called off'})`);
+      this.deleteProposal(key);
+      this.onProposalNotStarted(here, n, picked, cancel);
       return;
     }
     // Confirmed. Anything proposed while this card was up was not on it, so it gets its own card.
     this.rememberConfirmed(here, items);
     g.items = g.items.filter((item) => !items.includes(item));
-    if (g.items.length) void this.putUp(key);
-    else this.gathering.delete(key);
+    if (g.items.length) {
+      g.messageId = undefined;
+      this.saveProposal(key, g);
+      void this.putUp(key);
+    } else {
+      this.gathering.delete(key);
+      this.deleteProposal(key);
+    }
     const { opened, failed } = await this.start(here, items);
     await this.announceStarted(here, items.length, opened, failed);
   }
@@ -1120,9 +1187,58 @@ export class Delegation {
     const g = this.gathering.get(key);
     if (!g) return;
     this.gathering.delete(key);
+    this.deleteProposal(key);
     g.cancel();
     this.onScreen.get(key)?.abort();
     console.log(`[delegation] ${key}: ${g.items.length} sub-agent(s) not started (the person wrote instead)`);
+  }
+
+  private saveProposal(key: ConversationId, g: { items: Item[]; at: TopicAt; expiresAt: number; messageId?: string }): void {
+    if (!this.proposalsStore) return;
+    if (!g.items.length) {
+      this.proposalsStore.remove(key);
+      return;
+    }
+    this.proposalsStore.set({
+      key,
+      at: g.at,
+      items: g.items,
+      expiresAt: g.expiresAt,
+      ...(g.messageId ? { messageId: g.messageId } : {}),
+    });
+  }
+
+  private deleteProposal(key: ConversationId): void {
+    this.proposalsStore?.remove(key);
+  }
+
+  private retireExpiredProposal(here: Place, p: PendingProposal): void {
+    if (!p.messageId) return;
+    const locale = localeOf(this.deps.config);
+    const body = `${this.cardText(here, p.items, locale)}\n\n${tWorkflows(locale, 'delegation.confirm.expired')}`;
+    const ref: MessageRef = { address: here.address, messageId: p.messageId };
+    const edit = here.adapter.capabilities.editButtons
+      ? here.adapter.editButtons(ref, body, [])
+      : here.adapter.editMessage(ref, body);
+    void edit.catch(() => undefined);
+  }
+
+  private notifyNotStarted(here: Place, count: number, reason: 'cancelled' | 'expired'): void {
+    const what = count === 1 ? 'The proposed sub-agent was' : `The ${count} proposed sub-agents were`;
+    const line =
+      reason === 'cancelled'
+        ? `[sub-agent updates] ${what} not started (cancelled by the person).`
+        : `[sub-agent updates] ${what} not started (the confirmation card expired).`;
+    this.tell(here, [line], [], count);
+  }
+
+  private onProposalNotStarted(here: Place, count: number, picked: string | { kind: 'timeout' } | null, cancelLabel: string): void {
+    const expired = typeof picked === 'object' && picked !== null && picked.kind === 'timeout';
+    const why = expired ? 'expired' : (typeof picked === 'string' ? picked : 'called off');
+    console.log(`[delegation] ${here.key}: ${count} sub-agent(s) not started (${why})`);
+    if (expired || picked === cancelLabel) {
+      this.notifyNotStarted(here, count, expired ? 'expired' : 'cancelled');
+    }
   }
 
   /**
@@ -1705,6 +1821,13 @@ export class Delegation {
     for (const key of recipients) {
       // A batch's hold timer would queue a card for it too.
       for (const b of [...(this.batches.get(key) ?? [])]) this.dissolve(b);
+      const g = this.gathering.get(key);
+      if (g) {
+        g.cancel();
+        this.gathering.delete(key);
+        this.onScreen.get(key)?.abort();
+      }
+      this.deleteProposal(key);
       const u = this.updates.get(key);
       if (!u) continue;
       u.cancel();

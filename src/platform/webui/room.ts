@@ -3118,9 +3118,9 @@ export class WebRoom {
     text: string,
     buttons?: ButtonSpec[],
     screen?: SettingsScreen,
-    more: { workdir?: WorkdirScreen; handoff?: AgentHandoffAction; ask?: AskCard; pluginCard?: PluginCard } = {}
+    more: { workdir?: WorkdirScreen; handoff?: AgentHandoffAction; ask?: AskCard; pluginCard?: PluginCard; buttonsOnly?: boolean } = {}
   ): void {
-    const { workdir, handoff, ask, pluginCard } = more;
+    const { workdir, handoff, ask, pluginCard, buttonsOnly } = more;
     const room = this.roomOf(topicId);
     const rec = this.mustFind(room, id, 'edit');
     rec.text = text;
@@ -3161,6 +3161,7 @@ export class WebRoom {
     } else {
       delete rec.msg.pluginCard;
     }
+    if (buttonsOnly) rec.buttonsOnly = true;
     room.stored.set(id, rec);
     this.enqueue(room, topicId, id);
     this.keep(topicId);
