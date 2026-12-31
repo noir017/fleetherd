@@ -303,6 +303,7 @@
 .topic-iter-subagents.is-running{color:var(--fh-running);font-weight:500}
 .wb-iter-finished-toggle,.wb-iter-finished-more,.wb-iter-finished-row{flex:none;display:flex;align-items:center;gap:6px;width:100%;padding:5px 14px 5px calc(14px + var(--depth,1) * 14px);border:0;background:none;color:var(--fh-fg-dim);font:inherit;font-size:var(--fh-fs-xs);text-align:left;cursor:pointer;min-width:0}
 .wb-iter-finished-toggle:hover,.wb-iter-finished-more:hover,.wb-iter-finished-row:hover{background:var(--fh-hover);color:var(--fh-fg)}
+.wb-iter-finished-row.on{background:var(--fh-selected);color:var(--fh-fg)}
 .wb-iter-finished-toggle svg{width:12px;height:12px;flex:none}
 .wb-iter-finished-more{color:var(--fh-accent)}
 .wb-iter-finished-more:disabled{opacity:.6;cursor:default}
@@ -310,6 +311,7 @@
 .wb-iter-role{flex:none;padding:0 5px;border:1px solid var(--fh-line);border-radius:9px;font-size:var(--fh-fs-2xs);line-height:1.4;color:var(--fh-fg-dim)}
 .wb-iter-role.is-worker{color:var(--fh-fg)}
 .wb-iter-role.is-reviewer{color:var(--fh-accent);border-color:color-mix(in srgb,var(--fh-accent) 40%,transparent)}
+.wb-iter-role.is-manager{color:var(--fh-accent);border-color:color-mix(in srgb,var(--fh-accent) 40%,transparent)}
 .wb-iter-finished-title{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--fh-fg)}
 .wb-iter-finished-age{flex:none;margin-left:auto;font-size:var(--fh-fs-2xs);color:var(--fh-fg-dim);font-variant-numeric:tabular-nums;white-space:nowrap}
 .topic-item.is-managed-collapsed{opacity:.78}

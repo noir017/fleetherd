@@ -383,5 +383,6 @@ Go SDK（`Plugin.ServeViewsFS` / `Plugin.ServeViewsDir`、`ReadViewAsset`）与 
 同一网关插件使用相同 `scopeId` 创建或确保（`topics.open` / `topics.ensure`）的多个托管会话（例如迭代插件中属于同一迭代的所有会话），会在 WebUI 话题列表中按作用域归并为一个可折叠的顶层条目，交互与子智能体折叠一致：
 
 - **顶层入口选择**：当该作用域存在常驻主会话（`role: "primary"`，如迭代的常驻主聊）时，由它作为顶层入口，临时管理会话（`role: "work"`、`purpose: "manager"`）与任务/验收会话折叠在其下方；若不存在常驻主会话（如历史遗留的单一管理会话），则由 `purpose: "manager"` 作为顶层入口；若无主智能体，则以该作用域内最早创建的会话作为稳定的顶层入口。
+- **已结束会话收起（`topics.set-visibility`）**：插件可通过 `topics.set-visibility` 将已结束的工作会话设为 `visibility: "collapsed"` 并附带持久化摘要 `finished: { badge, title, finishedAt }`。WebUI 侧边栏会把这类会话按结束时间倒序收进所属分组下方的可折叠「已结束（数量）」行（每页 20 条，支持「加载更多已结束记录」），每行展示角色标签、标题与相对结束时间；点击即可打开原会话查看消息，不会把它拽回进行中列表；当插件通过 `topics.send` 复工或显式恢复可见时，会话自动回到进行中列表。
 - **展示层级与委派层级分离**：分组仅在展示层由持久化托管元数据（`pluginId`、`scopeId`、`purpose`、`createdAt`）推导，升级前已有的平铺会话与新会话重启后均生效；不会修改真实的 `Topic.parent` 委派关系、委派深度检查或子会话结束通知，也不会额外启动任何智能体。各会话内真实派出的子智能体仍保留在对应会话下方。
 - **归入指定侧栏栏目（`contributes.topicSection`）**：插件可在清单中声明 `contributes.topicSection`（如迭代插件声明 `"iterate"`），使所属托管会话在运行、空闲、暂停或全部完成时都稳定留在对应带计数栏目（无论有无主智能体，升级前已有会话及重启后均生效）；需要用户处理、失败或常驻主聊有未读回复时，按与内置迭代一致的规则上浮提示。

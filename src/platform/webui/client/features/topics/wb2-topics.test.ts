@@ -545,4 +545,131 @@ describe('wb2 topics alignment', () => {
     zh.dispose();
     h.cleanup();
   });
+
+  it('folds finished plugin iteration sessions into Finished (N) with role badges, pagination, and click-to-open without yanking out', async () => {
+    setLocale('zh-CN');
+    const now = Date.now();
+    const primary = makeTopic({
+      id: 'iter-main',
+      title: 'Plugin Iter · main chat',
+      lastAt: now - 10_000,
+      live: true,
+      managed: {
+        pluginId: 'iteration',
+        key: 'iter:i1:main',
+        role: 'primary',
+        group: 'iteration:i1',
+        groupRoot: true,
+        topicSection: 'iterate',
+        pluginActive: true,
+        createdAt: 100,
+      },
+    });
+    const activeWork = makeTopic({
+      id: 'iter-active',
+      title: 't26 Active work',
+      lastAt: now - 5_000,
+      live: true,
+      running: true,
+      managed: {
+        pluginId: 'iteration',
+        key: 'iter:i1:t26:work',
+        role: 'work',
+        group: 'iteration:i1',
+        topicSection: 'iterate',
+        visibility: 'visible',
+        pluginActive: true,
+        createdAt: 200,
+      },
+    });
+    const badges = ['work', 'review', 'manager', 'landing'] as const;
+    const finishedTopics: Topic[] = Array.from({ length: 25 }, (_, idx) => {
+      const n = idx + 1;
+      const badge = badges[idx % badges.length]!;
+      return makeTopic({
+        id: `iter-fin-${n}`,
+        title: `t${n} Session ${n}`,
+        lastAt: now - (30 - n) * 60_000,
+        live: false,
+        managed: {
+          pluginId: 'iteration',
+          key: `iter:i1:t${n}:${badge}`,
+          role: 'work',
+          group: 'iteration:i1',
+          topicSection: 'iterate',
+          visibility: 'collapsed',
+          finished: {
+            badge,
+            title: `t${n} Task ${n}`,
+            finishedAt: now - (30 - n) * 60_000,
+          },
+          pluginActive: true,
+          createdAt: 200 + n,
+        },
+      });
+    });
+
+    // No-main-agent iteration where all sessions are finished: anchor stays visible, remaining fold into 已结束（2）
+    const noMainFinished: Topic[] = [1, 2, 3].map((n) =>
+      makeTopic({
+        id: `nomain-fin-${n}`,
+        title: `NoMain t${n}`,
+        lastAt: now - n * 60_000,
+        live: false,
+        managed: {
+          pluginId: 'iteration',
+          key: `iter:i2:t${n}:work`,
+          role: 'work',
+          group: 'iteration:i2',
+          topicSection: 'iterate',
+          visibility: 'collapsed',
+          finished: { badge: 'work', title: `t${n} NoMain`, finishedAt: now - n * 60_000 },
+          pluginActive: true,
+          createdAt: 500 + n,
+        },
+      }),
+    );
+
+    const topics = [primary, activeWork, ...finishedTopics, ...noMainFinished];
+    const h = setupWorkbenchTopics(topics, '');
+    const view = await h.mountView();
+
+    // Expand primary iteration
+    view.element.querySelector<HTMLElement>('[data-fold="iter-main"]')?.click();
+    // Active work session is shown as a normal topic row, finished toggle shows 已结束（25）
+    expect(view.element.querySelector('[data-topic="iter-active"]')).not.toBeNull();
+    const toggle = view.element.querySelector<HTMLButtonElement>('[data-managed-collapsed-toggle="iter-main"]');
+    expect(toggle?.textContent?.trim()).toBe('已结束（25）');
+
+    // Expand Finished (25) -> first page renders 20 rows + load more button
+    toggle!.click();
+    expect(view.element.querySelectorAll('[data-managed-finished-topic]').length).toBe(20);
+    const moreBtn = view.element.querySelector<HTMLButtonElement>('[data-managed-collapsed-more="iter-main"]');
+    expect(moreBtn).not.toBeNull();
+    moreBtn!.click();
+    const allFinishedRows = Array.from(view.element.querySelectorAll<HTMLButtonElement>('[data-managed-finished-topic]'));
+    expect(allFinishedRows.length).toBe(25);
+    // Verify role badges appear (干活 / 验收 / 主 Agent / 合入)
+    const roleTexts = new Set(Array.from(view.element.querySelectorAll('.wb-iter-role'), (r) => r.textContent?.trim()));
+    expect(roleTexts.has('干活')).toBe(true);
+    expect(roleTexts.has('验收')).toBe(true);
+    expect(roleTexts.has('主 Agent')).toBe(true);
+    expect(roleTexts.has('合入')).toBe(true);
+
+    // Clicking a finished row opens the original topic and keeps it inside Finished (does not jump out to active)
+    const firstFinBtn = allFinishedRows[0]!;
+    const firstFinId = firstFinBtn.getAttribute('data-managed-finished-topic')!;
+    firstFinBtn.click();
+    expect(h.openTopic).toHaveBeenCalledWith(firstFinId);
+    expect(view.element.querySelector(`[data-topic="${firstFinId}"]`)).toBeNull();
+
+    // No-main-agent all-finished iteration stays visible via anchor nomain-fin-1 and folds the other 2
+    expect(view.element.querySelector('[data-topic="nomain-fin-1"]')).not.toBeNull();
+    view.element.querySelector<HTMLElement>('[data-fold="nomain-fin-1"]')?.click();
+    const noMainToggle = view.element.querySelector<HTMLButtonElement>('[data-managed-collapsed-toggle="nomain-fin-1"]');
+    expect(noMainToggle?.textContent?.trim()).toBe('已结束（2）');
+
+    view.dispose();
+    h.cleanup();
+  });
 });

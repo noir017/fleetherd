@@ -87,6 +87,12 @@ function writeOnExit(store: ConversationStore): void {
 export type ManagedTopicRole = 'primary' | 'work';
 export type ManagedTopicVisibility = 'visible' | 'collapsed';
 
+export interface ManagedTopicFinishedRecord {
+  readonly badge?: string;
+  readonly title?: string;
+  readonly finishedAt?: number;
+}
+
 /** Ownership metadata for a conversation managed by a gateway plugin (B02). */
 export interface ManagedTopicRecord {
   readonly pluginId: string;
@@ -103,6 +109,7 @@ export interface ManagedTopicRecord {
   readonly control?: ManagedTopicControlState;
   readonly visibility?: ManagedTopicVisibility;
   readonly humanRevealedAt?: number;
+  readonly finished?: ManagedTopicFinishedRecord;
 }
 
 /**
@@ -555,14 +562,25 @@ export class ConversationStore {
   setManagedVisibility(
     key: string,
     visibility: ManagedTopicVisibility,
-    humanRevealedAt?: number
+    humanRevealedAt?: number,
+    finished?: ManagedTopicFinishedRecord | null
   ): boolean {
     const existing = this.map.get(key);
     if (!existing?.managed) return false;
+    const { finished: prevFinished, ...rest } = existing.managed;
+    const nextFinished =
+      visibility === 'visible'
+        ? undefined
+        : finished === null
+          ? undefined
+          : finished !== undefined
+            ? finished
+            : prevFinished;
     const next: ManagedTopicRecord = {
-      ...existing.managed,
+      ...rest,
       visibility,
       ...(humanRevealedAt !== undefined ? { humanRevealedAt } : {}),
+      ...(nextFinished ? { finished: nextFinished } : {}),
     };
     existing.managed = next;
     this.write();
@@ -724,15 +742,33 @@ function optStr(v: unknown): string | undefined {
 
 function managedVisibilityFields(
   visibilityRaw: unknown,
-  humanRevealedAtRaw: unknown
-): Pick<ManagedTopicRecord, 'visibility' | 'humanRevealedAt'> {
+  humanRevealedAtRaw: unknown,
+  finishedRaw?: unknown
+): Pick<ManagedTopicRecord, 'visibility' | 'humanRevealedAt' | 'finished'> {
   const visibility: ManagedTopicVisibility | undefined =
     visibilityRaw === 'visible' || visibilityRaw === 'collapsed' ? visibilityRaw : undefined;
   const humanRevealedAt =
     typeof humanRevealedAtRaw === 'number' && Number.isFinite(humanRevealedAtRaw) ? humanRevealedAtRaw : undefined;
+  const finished = managedFinishedField(finishedRaw);
   return {
     ...(visibility !== undefined ? { visibility } : {}),
     ...(humanRevealedAt !== undefined ? { humanRevealedAt } : {}),
+    ...(finished !== undefined ? { finished } : {}),
+  };
+}
+
+function managedFinishedField(raw: unknown): ManagedTopicFinishedRecord | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const o = raw as { badge?: unknown; title?: unknown; finishedAt?: unknown };
+  const badge = optStr(o.badge);
+  const title = optStr(o.title);
+  const finishedAt =
+    typeof o.finishedAt === 'number' && Number.isFinite(o.finishedAt) && o.finishedAt >= 0 ? o.finishedAt : undefined;
+  if (badge === undefined && title === undefined && finishedAt === undefined) return undefined;
+  return {
+    ...(badge !== undefined ? { badge } : {}),
+    ...(title !== undefined ? { title } : {}),
+    ...(finishedAt !== undefined ? { finishedAt } : {}),
   };
 }
 
@@ -753,6 +789,7 @@ function managedField(v: unknown): Pick<ConversationRecord, 'managed'> {
     control?: unknown;
     visibility?: unknown;
     humanRevealedAt?: unknown;
+    finished?: unknown;
   };
   if (typeof o.pluginId !== 'string' || !o.pluginId) return {};
   if (typeof o.key !== 'string' || !o.key) return {};
@@ -770,7 +807,7 @@ function managedField(v: unknown): Pick<ConversationRecord, 'managed'> {
       createdAt: o.createdAt,
       ...(tools.length > 0 ? { tools } : {}),
       ...(control ? { control } : {}),
-      ...managedVisibilityFields(o.visibility, o.humanRevealedAt),
+      ...managedVisibilityFields(o.visibility, o.humanRevealedAt, o.finished),
     },
   };
 }
