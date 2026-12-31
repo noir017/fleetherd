@@ -116,14 +116,3 @@ export function summarizeQueries(events: QueryEvent[], now: number, limit = 20):
   }
   return { misses, unread };
 }
-
-/** The searches one conversation made since `sinceMs` that found nothing — for the review. */
-export function missesOf(events: QueryEvent[], conversation: string, sinceMs: number): string[] {
-  const out: string[] = [];
-  for (const e of events) {
-    if (e.kind !== 'search' || e.conversation !== conversation || e.hits.length > 0) continue;
-    if ((Date.parse(e.at) || 0) < sinceMs) continue;
-    if (!out.includes(e.query)) out.push(e.query);
-  }
-  return out;
-}

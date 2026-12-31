@@ -2,7 +2,7 @@ import { configDir } from '../config/load.js';
 import { libraryLine } from '../ipc/tools.js';
 import { skillOrder } from './skill-order.js';
 import { SkillIndex, skillBody, type SearchableSkill } from './skill-index.js';
-import { missesOf, readQueryEvents, recordQueryEvent } from './skill-queries.js';
+import { readQueryEvents, recordQueryEvent } from './skill-queries.js';
 import {
   SKILL_FILE,
   activeSkillFiles,
@@ -242,11 +242,6 @@ export class SkillLibrary {
     const map = this.shown.get(seenKey) ?? new Map<string, string>();
     map.set(fileKey, version);
     this.shown.set(seenKey, map);
-  }
-
-  /** The misses of one conversation since a time — what the review is shown as a hint. */
-  missesOf(conversation: string, sinceMs: number): string[] {
-    return missesOf(readQueryEvents(this.dir()), conversation, sinceMs);
   }
 }
 

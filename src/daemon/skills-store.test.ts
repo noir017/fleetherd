@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { conversationCommitPaths, gitSync } from './skills-git.js';
+import { gitSync } from './skills-git.js';
 import {
   MAX_SKILL_BYTES,
   SkillFileConflictError,
@@ -10,7 +10,6 @@ import {
   applyReplacements,
   archiveSkill,
   archivedSkillNames,
-  conversationSkillFiles,
   createSkill,
   isResidentFor,
   listSkills,
@@ -216,7 +215,7 @@ describe('a file written from what was read', () => {
   const write = (content: string, expected?: string | null) =>
     writeSkillFile({ name: 'deploy-check', file, content, ...(expected !== undefined ? { expected } : {}) }, dir);
 
-  it('is written whatever is there without one, as `write-file` and the review do', () => {
+  it('is written whatever is there without one, as `write-file` does', () => {
     create();
     write('one');
     write('two');
@@ -352,34 +351,6 @@ describe('a skill changed by hand in the repository', () => {
   });
 });
 
-describe('conversationSkillFiles', () => {
-  const by = (conversation: string) => ({ kind: 'agent' as const, agent: 'cc', conversation });
-
-  it('is the files one conversation\'s commits changed since a time, newest first, still there', () => {
-    create('server-ops');
-    create('mail');
-    writeSkillFile({ name: 'server-ops', file: 'references/old.md', content: 'before the window', now: T0 + 1_000, by: by('telegram#1') }, dir);
-    writeSkillFile({ name: 'server-ops', file: 'references/grant.md', content: 'a', now: T0 + 10_000, by: by('telegram#1') }, dir);
-    writeSkillFile({ name: 'mail', file: 'references/api.md', content: 'b', now: T0 + 11_000, by: by('telegram#1') }, dir);
-    writeSkillFile({ name: 'mail', file: 'references/gone.md', content: 'c', now: T0 + 12_000, by: by('telegram#1') }, dir);
-    removeSkillFile({ name: 'mail', file: 'references/gone.md', now: T0 + 13_000 }, dir);
-    // `telegram#12` starts with `telegram#1`: --grep would match it, the trailer comparison does not.
-    writeSkillFile({ name: 'mail', file: 'references/other.md', content: 'd', now: T0 + 14_000, by: by('telegram#12') }, dir);
-    expect(conversationSkillFiles('telegram#1', T0 + 5_000, dir)).toEqual([
-      { name: 'mail', file: 'references/api.md' },
-      { name: 'server-ops', file: 'references/grant.md' },
-    ]);
-  });
-
-  it('leaves out an archived skill, and is empty with no repository', () => {
-    expect(conversationSkillFiles('telegram#1', 0, dir)).toEqual([]);
-    create('server-ops');
-    writeSkillFile({ name: 'server-ops', file: 'references/a.md', content: 'a', now: T0 + 1_000, by: by('telegram#1') }, dir);
-    archiveSkill('server-ops', dir, T0 + 2_000);
-    expect(conversationSkillFiles('telegram#1', 0, dir)).toEqual([]);
-  });
-});
-
 describe('resident and library', () => {
   const md = (meta: string, description = 'Use when checking a deployment'): string =>
     `---\nname: deploy-check\ndescription: "${description}"\n${meta}---\n\nbody\n`;
@@ -420,22 +391,6 @@ describe('resident and library', () => {
     expect(listSkills(dir)[0]).toMatchObject({ resident: false, category: '运维' });
   });
 
-  it('refuses automatic review changing the tier, while allowing agents and a person', () => {
-    const skill = create();
-    const promote = md('metadata:\n  fleetherd-resident: "true"\n');
-    expect(() =>
-      patchSkill({ name: skill.name, version: skill.version, content: promote, by: { kind: 'review', agent: 'ag' }, now: T0 + 1 }, dir)
-    ).toThrow(/automatic review cannot change it/);
-    expect(patchSkill({ name: skill.name, version: skill.version, content: promote, now: T0 + 1 }, dir).resident).toBe(true);
-    const v = showSkill(skill.name, undefined, dir).version;
-    expect(() =>
-      patchSkill({ name: skill.name, version: v, content: md(''), by: { kind: 'review', agent: 'ag' }, now: T0 + 2 }, dir)
-    ).toThrow(/automatic review cannot change it/);
-    expect(patchSkill({ name: skill.name, version: v, content: md(''), now: T0 + 2 }, dir).resident).toBe(false);
-    const v2 = showSkill(skill.name, undefined, dir).version;
-    expect(patchSkill({ name: skill.name, version: v2, content: promote, by: { kind: 'person' }, now: T0 + 3 }, dir).resident).toBe(true);
-  });
-
   it('holds a resident description to one short line, and says so about a hand-made one', () => {
     const skill = create('deploy-check', { description: 'x'.repeat(121) });
     expect(() => setResident(skill.name, true, dir, T0 + 1)).toThrow(/at most 120 characters, this one is 121/);
@@ -471,34 +426,6 @@ describe('the metadata keys under their names before 3.0.0', () => {
       category: 'new',
       hosts: ['b'],
     });
-  });
-
-  it('refuses automatic review promoting a skill with the old spelling, as with the new', () => {
-    const skill = create();
-    for (const promote of ['  talkcode-resident: "true"\n', '  fleetherd-resident: "true"\n', '  fleetherd-resident: "false"\n  talkcode-resident: "true"\n']) {
-      expect(() =>
-        patchSkill({ name: skill.name, version: skill.version, content: md(`metadata:\n${promote}`), by: { kind: 'review', agent: 'ag' }, now: T0 + 1 }, dir)
-      ).toThrow(/automatic review cannot change it/);
-    }
-    expect(listSkills(dir)[0]!.resident).toBe(false);
-  });
-
-  it('refuses automatic review demoting a talkcode-resident skill by rewriting or contradicting the key', () => {
-    const skill = create();
-    patchSkill({ name: skill.name, version: skill.version, content: md('metadata:\n  talkcode-resident: "true"\n'), by: { kind: 'person' }, now: T0 + 1 }, dir);
-    const v = showSkill(skill.name, undefined, dir).version;
-    expect(listSkills(dir)[0]!.resident).toBe(true);
-    // Dropping the line, or turning it off under the other spelling, is a change of tier.
-    expect(() =>
-      patchSkill({ name: skill.name, version: v, content: md(''), by: { kind: 'review', agent: 'ag' }, now: T0 + 2 }, dir)
-    ).toThrow(/automatic review cannot change it/);
-    expect(() =>
-      patchSkill({ name: skill.name, version: v, content: md('metadata:\n  fleetherd-resident: "false"\n'), by: { kind: 'review', agent: 'ag' }, now: T0 + 2 }, dir)
-    ).toThrow(/automatic review cannot change it/);
-    // Renaming the key to the new spelling changes nothing, and is allowed.
-    expect(
-      patchSkill({ name: skill.name, version: v, content: md('metadata:\n  fleetherd-resident: "true"\n'), by: { kind: 'review', agent: 'ag' }, now: T0 + 2 }, dir).resident
-    ).toBe(true);
   });
 
   it('writes only the current spelling when a person sets the tier, dropping the old line', () => {
@@ -537,7 +464,6 @@ describe('the metadata keys under their names before 3.0.0', () => {
       GIT_COMMITTER_DATE: new Date(T0 + 1_000).toISOString(),
     });
     expect(skillHistory(skill.name, dir)[0]).toMatchObject({ action: 'patch', author: 'talkcode', beforeVersion: 'v1', afterVersion: 'v2' });
-    expect(conversationCommitPaths(repoRoot(dir), 'web:main/c1', 0).some((p) => p.endsWith('deploy-check/SKILL.md'))).toBe(true);
   });
 
   it('keeps the bundled skill’s old name reserved, since a link by that name is taken back', () => {
@@ -576,7 +502,7 @@ describe('the metadata keys under their names before 3.0.0', () => {
     expect(() => setCategory(skill.name, 'bad:cat', dir, T0 + 6)).toThrow(/may not contain/);
   });
 
-  it('matches residentAgents by exact id and bare id, validates writes, and blocks automatic review changes', () => {
+  it('matches residentAgents by exact id and bare id and validates writes', () => {
     const skill = create();
     const updated = setResidentAgents(skill.name, ['gwt@laptop', 'cc', 'gwt@laptop'], dir, T0 + 1);
     expect(updated.resident).toBe(false);
@@ -590,21 +516,6 @@ describe('the metadata keys under their names before 3.0.0', () => {
     expect(isResidentFor(meta, 'cc@uniagent')).toBe(true);
     expect(isResidentFor(meta, 'gwt-private@laptop')).toBe(false);
     expect(isResidentFor(meta, undefined)).toBe(false);
-
-    // Automatic review cannot alter fleetherd-resident-agents.
-    const v = showSkill(skill.name, undefined, dir).version;
-    expect(() =>
-      patchSkill(
-        {
-          name: skill.name,
-          version: v,
-          content: md('metadata:\n  fleetherd-resident-agents: "gwt@uniagent"\n'),
-          by: { kind: 'review' },
-          now: T0 + 2,
-        },
-        dir
-      )
-    ).toThrow(/fleetherd-resident-agents/);
 
     // Rejects invalid agent ids and descriptions over the resident limit.
     expect(() => setResidentAgents(skill.name, ['bad agent'], dir, T0 + 3)).toThrow(/invalid resident agent id/);

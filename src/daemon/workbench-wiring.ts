@@ -11,7 +11,6 @@ import type {
   HistoryPanel,
   ManagedTopicControlActionName,
   ManagedTopicControlResult,
-  ReviewPanel,
   SchedulePanel,
   SchedulePanelDetailResult,
   SchedulePanelFormContext,
@@ -26,7 +25,6 @@ import type { ConversationRegistry } from './conversation.js';
 import { buildFilesPanel, type FilesMachine } from './file-panel.js';
 import { buildGitPanel } from './git-panel.js';
 import { buildHistoryPanel } from './history-panel.js';
-import { standingInstructions } from './instructions.js';
 import { buildInstructionsPanel } from './instructions-panel.js';
 import { buildIteratePanel } from './iterate-panel.js';
 import type { IterateService } from './iterate-service.js';
@@ -36,15 +34,12 @@ import {
   buildGatewayPluginViewsPanel,
 } from './plugins/panel.js';
 import type { GatewayPluginSupervisor } from './plugins/supervisor.js';
-import type { ReviewService } from './review.js';
 import { remoteHosts } from './remote-hosts.js';
-import { buildReviewPanel } from './review-panel.js';
-import type { ReviewStateStore } from './review-state.js';
 import { panelEditInput, panelForm, panelNewInput, panelTarget, panelTask, panelTaskDetail, panelTasks, type IterationOf } from './schedule-panel.js';
 import type { ScheduleService } from './schedule-service.js';
 import { buildSkillsPanel } from './skills-panel.js';
 import type { SkillsRepo } from './skills-repo.js';
-import { activeSkillNames, type SkillRecord } from './skills-store.js';
+import type { SkillRecord } from './skills-store.js';
 import type { VoiceIntake } from './voice.js';
 import { workspaceOn } from './workspace.js';
 
@@ -60,8 +55,6 @@ export interface WorkbenchWiringDeps {
   readonly iterates?: IterateService;
   readonly plugins?: GatewayPluginSupervisor;
   readonly history: HistoryStore | undefined;
-  readonly reviews: ReviewService | undefined;
-  readonly reviewState: ReviewStateStore | undefined;
   readonly skillsRepo: SkillsRepo;
   readonly voice: VoiceIntake;
   readonly killTopicTree: (ref: ConversationRef, confirmed: ReadonlySet<string>) => TopicKillResult[];
@@ -104,8 +97,6 @@ export function attachWorkbench(wb: WorkbenchHost, deps: WorkbenchWiringDeps): v
       agents: () => deps.config().agents.filter((a) => !a.private).map((a) => a.id),
     })
   );
-  const reviewPanel = buildReviewPanelFor(deps);
-  if (reviewPanel) wb.useReviewPanel(reviewPanel);
   const historyPanel = buildHistoryPanelFor(deps);
   if (historyPanel) wb.useHistoryPanel(historyPanel);
   wb.useAgentCatalog((ref) => deps.registry.agentCatalogForRef(ref));
@@ -354,21 +345,6 @@ function buildSchedulePanel(deps: WorkbenchWiringDeps): SchedulePanel | undefine
       },
     },
   };
-}
-
-function buildReviewPanelFor(deps: WorkbenchWiringDeps): ReviewPanel | undefined {
-  const { history, reviews, reviewState, instance } = deps;
-  if (!history || !reviews) return undefined;
-  return buildReviewPanel({
-    history,
-    instance,
-    enabled: () => reviews.enabled(),
-    dismissed: () => reviewState?.dismissedPreferences() ?? new Set<string>(),
-    dismiss: (text) => reviewState?.dismissPreference(text),
-    standing: () => standingInstructions(),
-    activeSkills: () => new Set(activeSkillNames()),
-    writeSkills: (fn) => deps.skillsRepo.write(fn),
-  });
 }
 
 function buildHistoryPanelFor(deps: WorkbenchWiringDeps): HistoryPanel | undefined {

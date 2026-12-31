@@ -74,7 +74,6 @@ import { SessionTokenRegistry } from './conversation-token-registry.js';
 import type { CarriedConversation, HandedOverConversation } from './handover.js';
 import { ConversationTurns, type KillOutcome, type StopOutcome, type StopResult } from './conversation-turns.js';
 import { ModelCatalog } from './model-catalog.js';
-import type { ReviewFacts } from './review.js';
 import { resolveAgent, resolveScope, routeInputFromMessage, routeInputFromRef, type AgentChoice } from './routing.js';
 import { StatusBoard, type StatusQuota } from './status-board.js';
 import { TurnChanges } from './turn-changes.js';
@@ -1230,10 +1229,6 @@ export class ConversationRegistry {
   /** Aborts when this conversation's live agent child process ends (for reverse commands tied to it). */
   processSignal(id: ConversationId): AbortSignal | undefined {
     return this.agents.peek(id)?.processSignal?.();
-  }
-
-  reviewFacts(now = this.clock.now()): ReviewFacts[] {
-    return this.turns.reviewFacts(now);
   }
 
   retryTurn(opts: { retryId: string; user: string; agentId?: string; reconnect?: boolean }): Promise<{ done: boolean; text: string }> {

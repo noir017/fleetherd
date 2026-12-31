@@ -739,7 +739,7 @@ describe('the button menu', () => {
     await r.click(r.ids('stg:')[8]!);
     await r.click(r.ids('stb:')[0]!);
     expect(r.screen().text).toContain('saved to config.yaml');
-    expect(r.ids('stg:')).toHaveLength(16);
+    expect(r.ids('stg:')).toHaveLength(14);
     expect(text()).toBe(before);
   });
 

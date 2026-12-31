@@ -64,9 +64,6 @@ import { CompactionPoints } from './compaction-points.js';
 import type { WorkdirUsageStore } from './workdir-usage.js';
 import { IpcServer } from '../ipc/server.js';
 import { startSkillSweep } from './skill-lifecycle.js';
-import { ReviewService, reviewCandidatesFrom, type ReviewCandidate, type ReviewLane } from './review.js';
-import { ReviewStateStore } from './review-state.js';
-import { standingInstructions } from './instructions.js';
 import { selfInvocation } from './reverse-cli-shim.js';
 import type { SkillRecord } from './skills-store.js';
 import { DEFAULT_ASK_TIMEOUT_MS, type IpcAction } from '../ipc/protocol.js';
@@ -199,8 +196,6 @@ export class Daemon {
   private readonly voice: VoiceIntake;
   private readonly schedules?: ScheduleService;
   private readonly iterates?: IterateService;
-  private readonly reviews?: ReviewService;
-  private readonly reviewState?: ReviewStateStore;
   private readonly socketPath: string;
   private podsRead: Promise<unknown> = Promise.resolve();
   private readonly podReads = new Map<string, { at: Date; note?: string }>();
@@ -277,20 +272,6 @@ export class Daemon {
       );
     }
     if (iterateStore) this.iterates = this.buildIterates(iterateStore, clock);
-    if (history) {
-      this.reviewState = new ReviewStateStore(path.join(configDir(), 'reviews.json'));
-      this.reviews = new ReviewService({
-        config,
-        history,
-        state: this.reviewState,
-        clock,
-        candidates: () => this.reviewCandidates(),
-        notify: (lane, text) => this.notifyReview(lane, text),
-        writeSkills: (fn) => this.skillsRepo.write(fn),
-        standing: () => standingInstructions(),
-        searchMisses: (conversation, since) => this.skillLibrary.missesOf(conversation, since),
-      });
-    }
 
     const ctx = this.buildContext();
     this.menus = new DaemonMenus(ctx);
@@ -697,8 +678,6 @@ export class Daemon {
           iterates: this.iterates,
           plugins: this.plugins,
           history: this.history,
-          reviews: this.reviews,
-          reviewState: this.reviewState,
           skillsRepo: this.skillsRepo,
           voice: this.voice,
           killTopicTree: (ref, confirmed) => this.killTopicTree(ref, confirmed),
@@ -743,7 +722,6 @@ export class Daemon {
     this.schedules?.resumeCarried();
     this.schedules?.scheduler.start();
     this.iterates?.start();
-    this.reviews?.start();
     // Skip the daily managed-skill sweep in test workers (non-CLI entrypoints must not touch the operator's config dir).
     if (selfInvocation() && !envOf('NO_SKILL_LINK')) {
       this.skillSweepStop = startSkillSweep((skill, reason) => this.notifySkillArchived(skill, reason));
@@ -892,9 +870,8 @@ export class Daemon {
     this.skillSweepStop = undefined;
     this.skillsSyncStop?.();
     this.skillsSyncStop = undefined;
-    // Stop reviews and scheduler first so no new work starts or posts to platforms about to shut down.
+    // Stop iterates and scheduler first so no new work starts or posts to platforms about to shut down.
     // A bash run on a host is left going when handing over (letGoOfRuns): the next process gets its answer.
-    this.reviews?.stop();
     this.iterates?.stop();
     const schedules = this.schedules;
     schedules?.scheduler.stop(this.handOverOnStop ? (id) => schedules.crossesRestart(id) : undefined);
@@ -1170,20 +1147,6 @@ export class Daemon {
       };
     });
     return { gatewayKey: gatewayKeyLine(), pods: rows };
-  }
-
-  private reviewCandidates(): ReviewCandidate[] {
-    const now = Date.now();
-    const live = this.registry.reviewFacts(now);
-    return reviewCandidatesFrom(this.store?.entries() ?? [], live, (key) => this.history?.sessionOf(key), now)
-      // Its agents are told what to do by the gateway, one job after another: there is no person's way of working to learn from.
-      .filter((c) => this.iterates?.roleOf(c.key) === undefined);
-  }
-
-  private async notifyReview(lane: ReviewLane, text: string): Promise<void> {
-    const adapter = this.platforms.get(lane.platform);
-    if (!adapter) throw new Error(`platform "${lane.platform}" is not configured any more`);
-    await adapter.sendMessage(lane.thread ? { channel: lane.channel, thread: lane.thread } : { channel: lane.channel }, text);
   }
 
   private onButton(ev: ButtonInteraction): void {

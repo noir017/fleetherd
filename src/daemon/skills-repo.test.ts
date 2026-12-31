@@ -184,14 +184,14 @@ describe('SkillsRepo with a remote', () => {
     const fresh = showSkill('server-ops', undefined, dir).version;
     await r.write(() =>
       patchSkill(
-        { name: 'server-ops', version: fresh, content: skillMd('server-ops', 'Use when operating a server', 'by an agent'), by: { kind: 'review', agent: 'ag' } },
+        { name: 'server-ops', version: fresh, content: skillMd('server-ops', 'Use when operating a server', 'by an agent'), by: { kind: 'agent', agent: 'ag' } },
         dir
       )
     );
-    expect(remoteLog()[0]).toBe('fleetherd-review|skills: patch server-ops');
+    expect(remoteLog()[0]).toBe('fleetherd|skills: patch server-ops');
     const body = gitSync(bare, ['log', '-1', '--format=%b', 'main']);
     expect(body).toMatch(/Fleetherd-Action: patch/);
-    expect(body).toMatch(/Fleetherd-By: review ag/);
+    expect(body).toMatch(/Fleetherd-By: agent ag/);
   });
 
   it('lets the repository win when both sides changed one file, and keeps the gateway\'s on a branch', async () => {

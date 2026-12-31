@@ -21,32 +21,6 @@ export function agyQuota(local: AgyCliRunner = runAgyCliCommand): HarnessQuota {
   };
 }
 
-/**
- * Every permission class the CLI knows, denied. `"*"` is NOT a wildcard here — measured on agy
- * 1.5.0, `deny: ["*"]` matched nothing and `write_file` still wrote a file — so each class is
- * named. The reviewer reads nothing and writes nothing: everything it needs is in the prompt.
- *
- * An unknown class in this list is ignored by the CLI (it logs "ignoring invalid deny entry"), so
- * adding one costs nothing; a NEW tool class in a future agy is not covered, which is why the
- * security note in AGENTS.md calls this list part of the contract. On agy 1.5.2 (2026-11-07)
- * `list_dir`, `search`, `url` and `browser` are such unknown entries: listing, searching and
- * fetching all went through `run_command` and `read_file` instead, and were denied there.
- */
-export const AGY_NO_TOOLS = JSON.stringify({
-  permissions: {
-    deny: [
-      'write_file(*)',
-      'read_file(*)',
-      'list_dir(*)',
-      'search(*)',
-      'command(*)',
-      'url(*)',
-      'browser(*)',
-      'mcp(*)',
-    ],
-  },
-});
-
 function agySkillHomes(home: string): SkillHome[] {
   // Probed 2026-10-09 on agy 1.3.2: `~/.gemini/config/skills` is what agy reads, not `antigravity-cli/skills`.
   return [{ dir: path.join(home, '.gemini', 'config', 'skills'), requires: path.join(home, '.gemini', 'antigravity-cli') }];
@@ -57,7 +31,6 @@ export const agyProfile: HarnessProfile = {
   // agy >= 1.5 native ACP server; permissions arrive via session/request_permission (never --dangerously-skip-permissions).
   launch: (def) => ({ command: AGY_COMMAND, args: ['acp', ...def.args] }),
   startupHint: ' (`agy acp` needs agy 1.5 or later — check `agy --version` on that machine and upgrade it)',
-  reviewIsolation: { kind: 'agy-print', settingsJson: AGY_NO_TOOLS },
   doctor: {
     command: () => AGY_COMMAND,
     authNote: (def, locale) =>

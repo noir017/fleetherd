@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { conversationCommitPaths, gitSync, hasHead, initRepo } from './skills-git.js';
+import { gitSync, hasHead, initRepo } from './skills-git.js';
 
 /** A throwaway repository; nothing here touches the live gateway's store. */
 
@@ -49,29 +49,5 @@ describe('hasHead', () => {
   it('throws when git cannot answer, rather than reporting an empty history', () => {
     // Not a repository at all: git exits 128, which is not "no commit yet".
     expect(() => hasHead(plain)).toThrow(/not a git repository/);
-  });
-});
-
-describe('conversationCommitPaths', () => {
-  // `--since` is git's approxidate, not a timestamp: "@0" is read as *now* and "@1" as the 1st of
-  // this month. A since of 0 therefore cut the log off at the moment it ran, and a commit made in
-  // an earlier second was dropped — the flake this test pins down (2026-11-20).
-  it('reads every commit when asked for everything since 0', () => {
-    commit('skills/deploy-check/SKILL.md', 'skills: patch deploy-check\n\nTalkcode-Conversation: web:main/c1', T0);
-    expect(conversationCommitPaths(root, 'web:main/c1', 0)).toEqual(['skills/deploy-check/SKILL.md']);
-  });
-
-  it('takes a commit made at the moment asked for, and leaves out an older one', () => {
-    commit('skills/one/SKILL.md', 'skills: create one\n\nFleetherd-Conversation: web:main/c1', T0);
-    commit('skills/two/SKILL.md', 'skills: create two\n\nFleetherd-Conversation: web:main/c1', T1);
-    expect(conversationCommitPaths(root, 'web:main/c1', Date.parse(T0))).toEqual(['skills/two/SKILL.md', 'skills/one/SKILL.md']);
-    expect(conversationCommitPaths(root, 'web:main/c1', Date.parse(T1))).toEqual(['skills/two/SKILL.md']);
-    expect(conversationCommitPaths(root, 'web:main/c1', Date.parse(T1) + 1000)).toEqual([]);
-  });
-
-  it('is empty for a conversation no commit names, and for a repository with no commits', () => {
-    expect(conversationCommitPaths(root, 'web:main/c1', 0)).toEqual([]);
-    commit('skills/one/SKILL.md', 'skills: create one\n\nFleetherd-Conversation: web:main/c2', T0);
-    expect(conversationCommitPaths(root, 'web:main/c1', 0)).toEqual([]);
   });
 });
