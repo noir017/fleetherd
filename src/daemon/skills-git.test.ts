@@ -37,7 +37,6 @@ const commit = (file: string, message: string, at: string): void => {
 };
 
 const T0 = '2026-11-01T00:00:00Z';
-const T1 = '2026-11-01T00:01:00Z';
 
 describe('hasHead', () => {
   it('is false before the first commit, and true after it', () => {

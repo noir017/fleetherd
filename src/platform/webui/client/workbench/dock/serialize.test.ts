@@ -79,13 +79,13 @@ describe('workbench/dock/serialize (pure node)', () => {
       parts: {
         sidebar: { visible: true, size: 264, panels: ['view:topics', 'view:schedules'], activePanel: 'view:schedules' },
         secondary: { ...v2.parts.secondary, panels: ['tool:changes', 'view:history', 'tool:files'], activePanel: 'view:history' },
-        panel: { visible: true, size: 220, panels: ['view:reviews'], activePanel: 'view:reviews' },
+        panel: { visible: true, size: 220, panels: ['view:skills'], activePanel: 'view:skills' },
       },
       panels: {
         ...v2.panels,
         'view:schedules': { id: 'view:schedules', component: 'view:schedules', title: 'Scheduled' },
         'view:history': { id: 'view:history', component: 'view:history', title: 'History' },
-        'view:reviews': { id: 'view:reviews', component: 'view:reviews', title: 'Reviews' },
+        'view:skills': { id: 'view:skills', component: 'view:skills', title: 'Skills' },
       },
     };
     const migrated = migrateLayoutState(v1);

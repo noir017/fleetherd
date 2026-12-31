@@ -2,7 +2,7 @@ import { configDir } from '../config/load.js';
 import { libraryLine } from '../ipc/tools.js';
 import { skillOrder } from './skill-order.js';
 import { SkillIndex, skillBody, type SearchableSkill } from './skill-index.js';
-import { readQueryEvents, recordQueryEvent } from './skill-queries.js';
+import { recordQueryEvent } from './skill-queries.js';
 import {
   SKILL_FILE,
   activeSkillFiles,

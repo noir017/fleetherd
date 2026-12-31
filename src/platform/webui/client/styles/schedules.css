@@ -21,10 +21,8 @@
    and a flex:1 title inside a column would grow down over the summary instead. */
 .sched-heading .panel-title{flex:none}
 .sched-summary{font-size:var(--fh-fs-xs);color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-/* Two top-level tabs, one panel: Scheduled background work and automatic Reviews.
-   Inside Scheduled, Tasks (definitions) and Sessions (run topics) form sub-tabs so that a run
-   is not confused with a task definition, while keeping the footer clean with two tabs that
-   match the sidebar's footer row. */
+/* Scheduled background work: Tasks (definitions) and Sessions (run topics) form sub-tabs so that
+   a run is not confused with a task definition. */
 .panel-foot>.sched-tab{flex:1;min-width:0;text-align:center;padding-left:6px;padding-right:6px;font-size:var(--fh-fs-sm);overflow:hidden;text-overflow:ellipsis;display:inline-flex;align-items:center;justify-content:center}
 .sched-count{font-weight:500;color:var(--fg-slate);margin-left:2px}
 .sched-tab.on .sched-count{color:var(--fg-mid)}

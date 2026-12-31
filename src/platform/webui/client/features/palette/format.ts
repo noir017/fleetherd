@@ -27,7 +27,6 @@ const CATEGORY_ALIASES: Readonly<Record<string, string>> = {
   topic: 'Topic',
   history: 'History',
   schedules: 'Schedules',
-  reviews: 'Reviews',
   skills: 'Skills',
   settings: 'Settings',
   changes: 'Changes',

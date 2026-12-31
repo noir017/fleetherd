@@ -21,7 +21,7 @@ async function expectPhoneTaskPage(page: Page): Promise<void> {
   expect(pageFit).toEqual({ columns: 1, overflow: false });
 }
 
-test.describe('wb2-sched schedules, history, and reviews alignment', () => {
+test.describe('wb2-sched schedules and history alignment', () => {
   test.beforeAll(async () => {
     gateway = await startGateway({ title: 'fleetherd-wb2-sched-e2e' });
     const seeded = await seedTopics(gateway, [
@@ -53,7 +53,7 @@ test.describe('wb2-sched schedules, history, and reviews alignment', () => {
     await gateway.stop();
   });
 
-  test('desktop renders schedules detail/edit/sessions, grouped history + read-only footer, and reviews', async ({
+  test('desktop renders schedules detail/edit/sessions and grouped history + read-only footer', async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -105,13 +105,6 @@ test.describe('wb2-sched schedules, history, and reviews alignment', () => {
     await page.locator('.wb-history-view .hist-item').first().click();
     await expect(page.locator('.wb-history-editor .wb-history-head')).toBeVisible();
     await expect(page.locator('.wb-history-editor .wb-history-foot')).toBeVisible();
-
-    // Reviews view loads cleanly
-    await page.locator('.wb-activity-item[data-activity-id="reviews"]').click();
-    await expect(page.locator('.fh-reviews-view')).toBeVisible();
-    await expect(page.locator('.fh-reviews-header')).toHaveCount(0);
-    await expect(page.locator('.wb-sidebar-head > .wb-part-actions [data-action-id]')).toHaveCount(1);
-    await expect(page.locator('.wb-sidebar-head > .wb-part-actions [data-action-id="reviews.refresh"]')).toBeVisible();
   });
 
   test('marks every scheduled session read from the Sessions view title bar', async ({ page }) => {

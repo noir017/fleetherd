@@ -384,8 +384,8 @@ describe('HistoryStore', () => {
       store.close();
 
       const check = new Sqlite(file);
-      const reviewCount = check.prepare('SELECT COUNT(*) AS n FROM reviews').get() as { n: number };
-      expect(reviewCount.n).toBe(1);
+      const reviewRows = check.prepare('SELECT COUNT(*) AS n FROM reviews').all() as Array<{ n: number }>;
+      expect(reviewRows[0]?.n).toBe(1);
       check.close();
     });
   });

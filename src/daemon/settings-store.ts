@@ -1,5 +1,6 @@
 import { ConfigSchema, findAgent, type Config, type Locale, type SessionScope } from '../config/schema.js';
-import { configPath, readRawConfigIfExists, saveConfigPatch } from '../config/load.js';
+import { configDir, configPath, readRawConfigIfExists, saveConfigPatch } from '../config/load.js';
+import { readPods } from '../config/pods.js';
 import { POD_FILE } from './pods.js';
 import { parseLevel } from '../core/permission-levels.js';
 import {

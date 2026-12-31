@@ -76,7 +76,7 @@ describe('webui page: workbench responsive layout (desktop, tablet, mobile)', ()
       el.getAttribute('data-tab-id'),
     );
     // Changes and scheduled tasks open in the right-hand drawer, so their way in is the topic header.
-    expect(tabIds).toEqual(['topics', 'starred', 'skills', 'reviews', 'more']);
+    expect(tabIds).toEqual(['topics', 'starred', 'skills', 'history', 'more']);
     expect((h.doc.querySelector('.wb-activity-bar') as HTMLElement).inert).toBe(true);
     expect((h.doc.querySelector('.wb-activity-bar--secondary') as HTMLElement).inert).toBe(true);
 
@@ -91,8 +91,8 @@ describe('webui page: workbench responsive layout (desktop, tablet, mobile)', ()
     const moreNav = Array.from(
       h.doc.querySelectorAll<HTMLElement>('.wb-stack-more .fh-mgroup:first-of-type [data-group-item]'),
     ).map((el) => el.dataset.groupItem);
-    // Reviews is a tab of the bar, so More does not list it a second time; history did not fit.
-    expect(moreNav).toEqual(['review-prefs', 'history', 'settings']);
+    // History is a tab of the bar, so More does not list it a second time.
+    expect(moreNav).toEqual(['settings']);
     await h.click('.wb-stack-tab[data-tab-id="topics"]');
 
     await h.click('.wb-sidebar [data-topic="b2c3d4e5"]');
@@ -109,7 +109,6 @@ describe('webui page: workbench responsive layout (desktop, tablet, mobile)', ()
     for (const row of [
       '.wb-root[data-wb-mode="mobile"] .wb-topics-list .wb-topic-row.on',
       '.wb-history-view .hist-item.on',
-      '.fh-reviews-view .rev-item.on',
       '.fh-schedules-view .sched-row.on',
     ]) {
       const rules = STYLE_SOURCE.split(row + '{').slice(1).map((rest) => rest.slice(0, rest.indexOf('}')));
@@ -209,7 +208,6 @@ describe('webui page: workbench activity bar and built-in views', () => {
       replies: {
         'api/history': { enabled: true, sessions: [], more: false },
         'api/schedules': { enabled: true, tasks: [] },
-        'api/reviews': { enabled: true, reviews: [], pending: [] },
         'api/skills': { enabled: true, skills: [] },
       },
     });
@@ -222,7 +220,6 @@ describe('webui page: workbench activity bar and built-in views', () => {
       'topics',
       'starred',
       'skills',
-      'reviews',
       'history',
       'settings',
     ]);
