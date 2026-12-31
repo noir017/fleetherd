@@ -28,12 +28,14 @@ With delegation off, inactivity alone never approves anything. A request receive
 
 Super Agent runs independently of [Browser](browser-plugin-plan.md) and [Iteration](iteration-plugin-plan.md). Its main agent supervises globally. Each iteration manager handles its own work.
 
+**One pinned topic can coordinate multiple agents at once.** The main agent stays available for conversation while workers handle different tasks in parallel in separate sessions. For example, one worker follows a topic, another investigates a failed schedule and a third diagnoses a blocked iteration. Track the assigned agent, progress and result per task and summarize results in the main topic. Pausing one task leaves the others running.
+
 | Component | Owns |
 | --- | --- |
 | Gateway | Identities and message origins, processes, sessions, grants, delivery, pausing, final permission decisions and audit records. Exposes the capabilities available on each platform |
 | Super Agent plugin | Pinned topic, work scheduling, incremental reads, deduplication, limits, memory maintenance and recovery. Runs with the browser closed |
 | Main agent | Conversation, prioritization and coordination. Answers questions and handles eligible requests on duty |
-| Temporary worker | Inspections, investigation, memory maintenance and briefings. Returns results and releases runtime resources |
+| Temporary worker | Handles a specific assignment such as inspection, investigation, memory maintenance or a briefing. Returns results and releases runtime resources |
 | Web UI | Renders declared contributions and settings. Reuses ordinary topic transcripts, tool details and manual controls |
 
 **The topic and follow-up state persist.** The operator can change agents and the plugin can replace an underlying session. Progress belongs to the plugin. History and control stay with the gateway. The existing `/super` skill continues to split work from the current topic.
@@ -56,7 +58,7 @@ For a stalled iteration, Super Agent reports, suggests a change or acts accordin
 
 Pin the main topic at the top of the Web UI. The gateway identifies the message origin, then the plugin selects the underlying session. Preserve the operator's words. Attribute plugin messages visibly and keep automatic events distinct from human input. Supply extra context through explicit tools or a visible assignment.
 
-Both roles accept configured agents. Workers inherit the main selection by default. Rebinding preserves the topic, messages and work records. Report capability gaps such as missing history or memory tools and explain their effect. Changing workers requires no new background grant.
+The main session and each worker session can use different configured agents. Workers inherit the main selection by default. Rebinding preserves the topic, messages and work records. Report capability gaps such as missing history or memory tools and explain their effect. Changing workers requires no new background grant.
 
 Show workers as child topics with live responses, tool calls, context usage where available and an ordinary composer. Record each assignment's origin, related topics, status, latest progress and result links.
 
@@ -73,7 +75,11 @@ Keep failed, waiting, paused and manually controlled topics visible. Restore con
 
 ### Follow-up and delivery
 
-Support direct questions, periodic checks, event wake-ups and continuing follow-up on named topics. Inspect changes first and call the model for anomalies or judgments. Reuse incremental [sessions reads](../src/ipc/commands.ts) and [cross-session delivery](../src/daemon/cross-session.ts). Attribute messages, queue behind running turns and preserve loop and rate limits. Consult the user when the behavior instructions call for it. A delivery receipt only describes dispatch. Check the target topic later for the outcome.
+**Monitor globally and follow selected topics closely.** The Go plugin uses events and periodic checks to detect changes in visible topics, failed schedules and blocked iterations. Call the model only for anomalies or decisions. Unchanged idle topics consume no tokens. Users can ask for updates at any time.
+
+Users can flag topics for closer attention. Super Agent can also select them based on the conversation. Record the goal and follow progress until completion or cancellation.
+
+ Reuse incremental [sessions reads](../src/ipc/commands.ts) and [cross-session delivery](../src/daemon/cross-session.ts). Attribute messages, queue behind running turns and preserve loop and rate limits. Consult the user when the behavior instructions call for it. A delivery receipt only describes dispatch. Check the target topic later for the outcome.
 
 Edit the iteration queue directly through its management tools. For discussion, contact the manager, worker or reviewer. Preserve message provenance. If delivery fails, show the reason and link to the original topic.
 

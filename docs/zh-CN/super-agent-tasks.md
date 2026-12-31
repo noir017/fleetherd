@@ -128,7 +128,7 @@
 | B13 | 没做 | B11 | §5 实现 Markdown 核心笔记、分项读写、搜索和归档 | 测试并发旧版本冲突、写入中断、路径逃逸、归档重开，记忆不能改行为指令 | `plugins/super-agent/` |
 | B14 | 完成 | B02, R21 | §3 将会话工具扩展至托管话题，按绑定撤销 | 用假工具测试重名、跨会话、插件退出后调用及外部 MCP 同等调用，不向其他会话额外挂载 | `src/daemon/plugins/`, `src/ipc/`, `src/daemon/agent-acp.ts` |
 | B15 | 没做 | B05, B13, B14 | §5 把 Markdown 操作接成主与工作会话可发现的记忆工具 | 本地和模拟远端会话均能读写同一笔记，换绑后过期调用失效，普通话题无权调用 | `plugins/super-agent/`, `src/daemon/plugins/` |
-| B16 | 完成（网关部分） | B05, B12, B04 | §4 按用户要求启动临时工作会话，显示为子话题并回传结果 | 验证自主启动、角色选择、实时工具流和结果链接，暂停后不再启动，结束释放资源 | `src/daemon/plugins/`, `src/daemon/delegation.ts`, `plugins/super-agent/` |
+| B16 | 完成（网关部分） | B05, B12, B04 | §4 支持不同 Agent 在独立工作会话并行处理各自任务 | 自主派两项任务给不同 Agent，核对各自子话题的工具流、进度和结果链接。暂停一项时不再启动该任务，另一项和主对话继续，完成后释放资源 | `src/daemon/plugins/`, `src/daemon/delegation.ts`, `plugins/super-agent/` |
 | B17 | 完成 | B16 | §4 实现单会话暂停、恢复、显式接管、交还和终止的状态转换 | 用状态表覆盖插话不接管、重启保留、人工可写、自动调度被拒、终止后迟到事件无效 | `src/core/`, `src/daemon/plugins/` |
 | B18 | 完成 | B17 | §4 在入队和实际执行两处落实控制权检查，增加全部暂停 | 先排队再接管或全停，验证无自动唤醒，恢复仍保留单独暂停，停止不留后台任务 | `src/daemon/plugins/`, `src/daemon/conversation-turns.ts` |
 | B19 | 完成 | B18, B04 | §4 把人工控制接到普通话题工具栏，插件离线仍能停止和接管 | 桌面和窄屏实测插话、暂停、接管、交还及全部暂停，刷新后按钮和实际权属一致 | `src/platform/webui/`, `src/platform/workbench.ts` |
@@ -137,7 +137,7 @@
 | B22 | 没做 | B05, A14 | §5 为行为指令实现版本、提案、聊天确认和回滚 | 核对用户确认的变更，拒绝过期或未经确认的提案，重启和回滚后只交付生效版本 | `src/daemon/plugins/`, `src/daemon/instructions-panel.ts`, `docs/security-invariants.md` |
 | B23 | 没做 | B22, B14 | §5 通过 Agent 工具和 WebUI 查看差异、编辑和应用指令 | 在聊天中提交理由、拒绝、接受、编辑后确认和回滚，验证版本与页面一致 | `plugins/super-agent/`, `src/platform/webui/`, `src/platform/workbench.ts` |
 | B24 | 没做 | B06, B07, B08, B09, B12 | §4 实现全局增量概览，按状态筛选并限制单次输入 | 假数据覆盖 100 个话题、多项定时和迭代，只取变化和必要原文，断档回补，截断有提示 | `plugins/super-agent/` |
-| B25 | 没做 | B24, B05, B10 | §4 接通按需报告与指定话题持续跟进，保留用户原始要求 | 从主话题指派目标，模拟重启、排队、目标真正完成及取消，报告含证据链接且不误报 | `plugins/super-agent/` |
+| B25 | 没做 | B24, B05, B10 | §4 接通按需报告和重点话题跟进，保留目标与来源 | 覆盖用户指定和 Super Agent 主动选定，验证重启、排队、完成和取消，报告附证据链接 | `plugins/super-agent/` |
 | B26 | 没做 | B15, B16, B24 | §5 让临时工作会话增量整理记忆，写成功再提交整理位置 | 空增量零调用，中途失败和重复返回不漏项、不复制笔记，不新设第三个 Agent | `plugins/super-agent/` |
 | B27 | 没做 | B26, B18 | §5 接入空闲、计划换会话前和异常恢复后的整理触发 | 假时钟验证三个触发并发时只整理一次，接管或暂停时延后，失败可补齐 | `plugins/super-agent/` |
 | B28 | 完成 | B03, B17 | §5 网关提供回合边界重建底层会话的接口，保留置顶话题身份 | 忙碌、接管时拒绝替换，创建失败保留旧绑定，成功后旧消息仍可查，不发压缩命令 | `src/daemon/plugins/`, `src/daemon/conversation-controls.ts` |
@@ -156,7 +156,7 @@
 | C06 | 没做 | C05 | §6 通过 Agent 和 WebUI 查看和控制自动调度 | 验证暂停、恢复、接管和交还，核对页面与 Agent 所见状态一致，无单独授权步骤 | `src/daemon/plugins/`, `src/platform/webui/`, `src/platform/workbench.ts` |
 | C07 | 完成 | B35 | §3 提供插件定时触发接口，保留来源、恢复与取消语义 | 假时钟验证重启跨触发点不重复，卸载后不执行，不能借插件注册网关任意命令 | `src/daemon/plugins/`, `src/daemon/schedule-service.ts` |
 | C08 | 没做 | B35 | §7 实现自动工作并发、同问题重试和每话题催办冷却 | 用 3 并发、3 次额外重试和 30 分钟冷却测试临界点、重启和配置更新，人工聊天不占额 | `plugins/super-agent/` |
-| C09 | 没做 | C06, C07, C08 | §6 接通事件与定时巡检，合并重复异常 | 重放同一失败和补偿轮询，只有一次分析，空变化零模型调用，暂停和停用后不唤醒 | `plugins/super-agent/` |
+| C09 | 没做 | C06, C07, C08 | §6 通过事件和定时巡检监控话题、定时任务和迭代 | 重复上报同一异常只分析一次，闲置话题无变化时零模型调用，暂停和停用后不唤醒 | `plugins/super-agent/` |
 | C10 | 没做 | C04, C09 | §6 接通值班跟进、非关键问题转交和聊天确认 | 模拟依赖停滞、人工接管和待决请求，验证 Agent 可按用户答复执行，不能冒充用户 | `plugins/super-agent/`, `src/daemon/plugins/` |
 | C11 | 没做 | C09 | §6 按普通、重要、紧急分级记录和通知，合并同一问题 | 重复异常仅一条未读，普通只记账，紧急走现有推送，无订阅仍有页面提示 | `plugins/super-agent/`, `src/platform/webui/` |
 | C12 | 没做 | C10, C11 | §6 按计划生成简报，在本人回归时交付值班报告 | 连续切换设备只交接一次，区分已处理与待决定事项并链接原话题，定时简报遵守授权 | `plugins/super-agent/` |
