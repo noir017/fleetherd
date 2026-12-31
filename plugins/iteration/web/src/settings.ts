@@ -11,7 +11,7 @@ import {
   type Candidate,
   type Schedule,
 } from './form-parts.js';
-import { extend, say, word, type Said } from './i18n.js';
+import { extend, word, type Said } from './i18n.js';
 import type { TabEnv, TabPart } from './iteration.js';
 import { mountMemory } from './memory.js';
 import { short } from './model.js';
@@ -76,6 +76,15 @@ extend({
     's.wakeBad': '请输入大于等于 0 的整数',
     's.model': '模型',
     's.effort': '思考强度',
+    's.reviewTasks': '按件复盘',
+    's.reviewTasksEvery': '每完成 {n} 件',
+    's.reviewTasksInput': '每完成多少件任务唤醒主 Agent 复盘（0 或留空表示关闭）',
+    's.reviewOff': '已关闭',
+    's.wakeStuck': '返工疑难唤醒',
+    's.wakeStuckOnHint': '任务达到返工上限卡住时唤醒主 Agent 介入',
+    's.wakeStuckOffHint': '任务卡住时不自动唤醒主 Agent',
+    's.on': '开启',
+    's.off': '关闭',
     's.tag': '基线',
     's.state': '状态',
     's.gs.active': '有效',
@@ -154,6 +163,15 @@ extend({
     's.wakeBad': 'Enter a whole number 0 or greater',
     's.model': 'Model',
     's.effort': 'Effort',
+    's.reviewTasks': 'Task retrospective',
+    's.reviewTasksEvery': 'every {n} completed tasks',
+    's.reviewTasksInput': 'Wake main agent for a retrospective every N completed tasks (0 or empty to disable)',
+    's.reviewOff': 'disabled',
+    's.wakeStuck': 'Wake on rework limit',
+    's.wakeStuckOnHint': 'Wake the main agent when a task hits its rework limit',
+    's.wakeStuckOffHint': 'Do not automatically wake the main agent when a task gets stuck',
+    's.on': 'on',
+    's.off': 'off',
     's.tag': 'Baseline',
     's.state': 'State',
     's.gs.active': 'active',
@@ -178,8 +196,10 @@ extend({
 });
 
 interface Manager extends Candidate {
-  instructions?: string;
-  wakeEveryMinutes?: number;
+  readonly instructions?: string;
+  readonly wakeEveryMinutes?: number;
+  readonly reviewEveryTasks?: number;
+  readonly wakeOnStuck?: boolean;
 }
 
 interface Config {
@@ -234,8 +254,14 @@ interface SettingsSaveResult extends Settings {
 function isStaleError(err: unknown): boolean {
   if (!err || typeof err !== 'object') return false;
   const e = err as { rpcCode?: unknown; code?: unknown; data?: unknown };
-  const data = e.data && typeof e.data === 'object' ? (e.data as { code?: unknown }) : undefined;
-  return data?.code === 'stale_settings' || e.rpcCode === -32004 || e.code === -32004;
+  const data = e.data && typeof e.data === 'object' ? (e.data as { reason?: unknown; code?: unknown }) : undefined;
+  return (
+    data?.reason === 'stale' ||
+    data?.code === 'stale_settings' ||
+    data?.code === 'stale_iteration' ||
+    e.rpcCode === -32004 ||
+    e.code === -32004
+  );
 }
 
 function firstLine(text: string | undefined, empty: string): string {
@@ -317,12 +343,16 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
     const effort = (override.effort ?? c.manager?.effort ?? '').trim();
     const instructions = (override.instructions ?? c.manager?.instructions ?? '').trim();
     const wake = override.wakeEveryMinutes ?? c.manager?.wakeEveryMinutes ?? 0;
+    const reviewTasks = override.reviewEveryTasks ?? c.manager?.reviewEveryTasks ?? 0;
+    const wakeOnStuck = override.wakeOnStuck ?? c.manager?.wakeOnStuck;
     return {
       agent,
       ...(model ? { model } : {}),
       ...(effort ? { effort } : {}),
       instructions,
       wakeEveryMinutes: wake,
+      ...(reviewTasks ? { reviewEveryTasks: reviewTasks } : { reviewEveryTasks: 0 }),
+      ...(wakeOnStuck !== undefined ? { wakeOnStuck } : {}),
     };
   }
 
@@ -458,6 +488,46 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
         const n = draft.trim() ? Math.trunc(Number(draft.trim())) : 0;
         return { manager: managerPayload(s.config, { wakeEveryMinutes: n }) };
       },
+    };
+  }
+
+  function managerReviewTasksItem(): SettingItem<Settings, string> {
+    return {
+      id: 'managerReviewTasks',
+      label: t('s.reviewTasks'),
+      read: (s) => (s.config.manager?.reviewEveryTasks ? String(s.config.manager.reviewEveryTasks) : ''),
+      same: (a, b) => (Number(a.trim() || '0') || 0) === (Number(b.trim() || '0') || 0),
+      whole: (s) => (s.config.manager?.reviewEveryTasks ? t('s.reviewTasksEvery', { n: s.config.manager.reviewEveryTasks }) : t('s.reviewOff')),
+      fields: ({ draft, busy, update }) =>
+        ui.html`<input type="number" class="fh-input itp-num" name="managerReviewTasks" min="0" step="1" ?disabled=${busy} .value=${draft} @input=${(ev: Event) => update((ev.target as HTMLInputElement).value)}>`,
+      foot: () => t('s.reviewTasksInput'),
+      validate: (draft) => {
+        const trimmed = draft.trim();
+        if (!trimmed) return undefined;
+        const n = Number(trimmed);
+        return Number.isInteger(n) && n >= 0 ? undefined : t('s.wakeBad');
+      },
+      patch: (draft, s) => {
+        const n = draft.trim() ? Math.trunc(Number(draft.trim())) : 0;
+        return { manager: managerPayload(s.config, { reviewEveryTasks: n }) };
+      },
+    };
+  }
+
+  function managerWakeStuckItem(): SettingItem<Settings, string> {
+    return {
+      id: 'managerWakeStuck',
+      label: t('s.wakeStuck'),
+      read: (s) => (s.config.manager?.wakeOnStuck === false ? 'off' : 'on'),
+      same: (a, b) => a === b,
+      whole: (s) => (s.config.manager?.wakeOnStuck === false ? t('s.off') : t('s.on')),
+      choices: () => [
+        { id: 'on', label: t('s.on'), hint: t('s.wakeStuckOnHint'), apply: () => 'on' },
+        { id: 'off', label: t('s.off'), hint: t('s.wakeStuckOffHint'), apply: () => 'off' },
+      ],
+      chosen: (draft) => draft,
+      foot: () => t('s.nextEffect'),
+      patch: (draft, s) => ({ manager: managerPayload(s.config, { wakeOnStuck: draft !== 'off' }) }),
     };
   }
 
@@ -720,6 +790,26 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
               idle: !hasMgr,
               onOpen: () => openItem(managerWakeItem()),
             }),
+            ...(hasMgr
+              ? [
+                  row({
+                    id: 'managerReviewTasks',
+                    label: t('s.reviewTasks'),
+                    value: c.manager?.reviewEveryTasks
+                      ? t('s.reviewTasksEvery', { n: c.manager.reviewEveryTasks })
+                      : t('s.reviewOff'),
+                    own: !!c.manager?.reviewEveryTasks,
+                    onOpen: () => openItem(managerReviewTasksItem()),
+                  }),
+                  row({
+                    id: 'managerWakeStuck',
+                    label: t('s.wakeStuck'),
+                    value: c.manager?.wakeOnStuck === false ? t('s.off') : t('s.on'),
+                    own: c.manager?.wakeOnStuck === false,
+                    onOpen: () => openItem(managerWakeStuckItem()),
+                  }),
+                ]
+              : []),
             row({
               id: 'workers',
               label: t('o.workers'),

@@ -728,6 +728,39 @@ describe('PluginTopicManager (B02, B03, B16 gateway half)', () => {
     }
   });
 
+  it('persists scopeId on ensureTopic and preserves it across subsequent ensures', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fleetherd-ensure-scope-'));
+    try {
+      const h = makeHarness({ dir });
+      const created = (await h.callAs('alpha', TOPICS_METHODS.ensure, {
+        operationId: 'op-ensure-scope-1',
+        key: 'iter:i1:main',
+        role: 'primary',
+        agentId: 'assistant-a',
+        scopeId: 'i1',
+      })) as { topic: { topicId: string }; created: boolean };
+      expect(created.created).toBe(true);
+      expect(h.store.managedOf(created.topic.topicId)?.scopeId).toBe('i1');
+
+      const reloaded = new ConversationStore(h.storeFile);
+      expect(reloaded.managedOf(created.topic.topicId)?.scopeId).toBe('i1');
+
+      const updated = (await h.callAs('alpha', TOPICS_METHODS.ensure, {
+        operationId: 'op-ensure-scope-2',
+        key: 'iter:i1:main',
+        role: 'primary',
+        agentId: 'assistant-a',
+        pinned: true,
+      })) as { topic: { topicId: string; pinned?: boolean }; created: boolean };
+      expect(updated.created).toBe(false);
+      expect(updated.topic.topicId).toBe(created.topic.topicId);
+      expect(h.store.managedOf(created.topic.topicId)?.scopeId).toBe('i1');
+      expect(h.store.managedOf(created.topic.topicId)?.pinned).toBe(true);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('records read-only per-turn token and cost usage on topic turns and turn.ended events (G1)', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fleetherd-g1-usage-'));
     try {

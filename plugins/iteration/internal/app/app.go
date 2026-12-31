@@ -167,6 +167,15 @@ func (a *App) eventsDeliver(ctx context.Context, raw json.RawMessage) (any, erro
 			continue
 		}
 		switch ev.Type {
+		case sdk.EventTopicInbound:
+			var inb sdk.TopicInboundMessage
+			if err := json.Unmarshal(ev.Data, &inb); err != nil || inb.TopicID == "" || inb.InboundID == "" {
+				a.logf("event %s: unreadable inbound: %v", ev.ID, err)
+				continue
+			}
+			if err := eng.TopicInbound(ctx, ev.ID, inb); err != nil {
+				return nil, err
+			}
 		case sdk.EventTopicTurnEnded:
 			var turn sdk.TopicTurnRecord
 			if err := json.Unmarshal(ev.Data, &turn); err != nil || turn.TopicID == "" {

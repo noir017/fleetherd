@@ -967,7 +967,12 @@ func runGrant(it store.Iteration, run store.Run) string {
 // return the same session. The session works in the project's root, which outlives every worktree: its message
 // says where to work.
 func (e *Engine) open(ctx context.Context, it store.Iteration, run store.Run) error {
-	title := "main agent"
+	title := "management"
+	if run.Role == store.RoleManager {
+		if reasons := effectiveWakeReasons(run.Input); len(reasons) > 0 {
+			title = "management · " + strings.Join(reasons, "+")
+		}
+	}
 	switch {
 	case run.Role == store.RoleLanding:
 		title = "landing conflict"
@@ -1039,15 +1044,7 @@ func (e *Engine) send(ctx context.Context, it store.Iteration, run store.Run) er
 // message is what the run's session is sent, as it is to go: whole, or a pointer to where it was written.
 func (e *Engine) message(ctx context.Context, it store.Iteration, run store.Run) (string, error) {
 	if run.Role == store.RoleManager {
-		f, err := e.facts(ctx, it)
-		if err != nil {
-			return "", err
-		}
-		s, err := e.summary(ctx, it, f)
-		if err != nil {
-			return "", err
-		}
-		return ManagerBrief(it, run, s, f.decisions()), nil
+		return e.managerMessage(ctx, it, run)
 	}
 	if run.Role == store.RoleLanding {
 		if run.Input.CheckFailure != nil {

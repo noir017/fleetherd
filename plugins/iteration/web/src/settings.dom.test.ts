@@ -237,7 +237,9 @@ function setup(opts: {
       if (method === 'ui.iteration.settings') {
         if (opts.saveHandler) return opts.saveHandler(params, box);
         const cfg = box.current.config as Record<string, unknown>;
-        const { iteration: _i, expectedRevision: _r, ...patch } = params;
+        const patch = { ...params };
+        delete patch.iteration;
+        delete patch.expectedRevision;
         const nextCfg = { ...cfg, ...patch };
         if (patch.manager === null) delete nextCfg.manager;
         box.current = { ...box.current, revision: (box.current.revision as number) + 1, config: nextCfg };

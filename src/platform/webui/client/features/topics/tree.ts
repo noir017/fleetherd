@@ -282,7 +282,8 @@ export function needsGroup(t: Topic, view: ListView): NeedsGroup | null {
   if (t.parent || displayParents(view.topics).has(t.id)) return t.stage === 'answer' ? group : null;
   if (group === 'decide') return group;
   if (view.onScreen.includes(t.id)) return null;
-  return group === 'review' && !t.iterate && busyBelow(t.id, view.topics) ? null : group;
+  if (group === 'review' && t.managed?.section && t.managed.role === 'work') return null;
+  return group === 'review' && !t.iterate && !t.managed?.section && busyBelow(t.id, view.topics) ? null : group;
 }
 
 export function needsYou(t: Topic, view: ListView): boolean {
@@ -347,6 +348,7 @@ export function listSection(t: Topic, view: ListView): ListSection {
   const needs = needsGroup(t, view);
   if (needs) return needs;
   if (!t.title) return 'new';
+  if (t.managed?.section) return t.managed.section;
   const rank = stateRank(t, view);
   if (rank === 1) return iterateOn(t, view.topics) ? 'iterate' : 'running';
   return rank === 2 ? 'idle' : 'stopped';

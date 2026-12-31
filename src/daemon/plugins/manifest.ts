@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { MANAGED_TOPIC_SECTIONS } from '../../platform/workbench.js';
 import { z } from 'zod';
 
 import {
@@ -793,6 +794,7 @@ const ContributesSchema = z
         }
       })
       .optional(),
+    topicSection: z.enum(MANAGED_TOPIC_SECTIONS).optional(),
   })
   .strict()
   .superRefine((contributes, ctx) => {

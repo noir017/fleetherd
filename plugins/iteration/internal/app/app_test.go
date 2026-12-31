@@ -558,6 +558,13 @@ func TestAToolsJSONTextIsTheFormsList(t *testing.T) {
 	if cur.Manager == nil || cur.Concurrency != 2 {
 		t.Fatal("the settings merged into were changed")
 	}
+	// Manager retrospective and stuck-wake fields round-trip cleanly through settings merge.
+	in2, err := decodeForm(mergeForm(cur, map[string]json.RawMessage{
+		"manager": raw(map[string]any{"agent": "boss", "instructions": "retro", "wakeEveryMinutes": 360, "reviewEveryTasks": 10, "wakeOnStuck": false}),
+	}))
+	if err != nil || in2.Manager == nil || in2.Manager.WakeEveryMinutes != 360 || in2.Manager.ReviewEveryTasks != 10 || in2.Manager.WakesOnStuck() {
+		t.Fatalf("merged manager settings %+v %v", in2.Manager, err)
+	}
 }
 
 func TestTasksSubmitDeliveryDedupConflictAuthAndEvents(t *testing.T) {
@@ -874,6 +881,40 @@ func TestPlanAdjustmentsThroughAllEntrances(t *testing.T) {
 	}
 }
 
+func TestPersistentMainTopicBindingAndSettingsExpectedRevision(t *testing.T) {
+	a, st := newApp(t)
+	ctx := context.Background()
+	const mainTopic = "web#main#persistent"
+	if err := st.SetMainTopicID(ctx, "i1", mainTopic); err != nil {
+		t.Fatal(err)
+	}
+
+	// Bound main topic can call tool.view without naming iteration.
+	out, err := session(a, mainTopic, "tool.view", map[string]any{})
+	if err != nil {
+		t.Fatalf("tool.view from main topic: %v", err)
+	}
+	board := out.(engine.Board)
+	if board.Iteration.ID != "i1" || board.Iteration.MainTopicID != mainTopic {
+		t.Fatalf("unexpected board from main topic: %+v", board.Iteration)
+	}
+
+	// Settings read from main topic returns current revision.
+	it, _ := st.Iteration(ctx, "i1")
+	// Stale expectedRevision is refused before touching config.
+	_, err = session(a, mainTopic, "tool.settings", map[string]any{
+		"expectedRevision": it.Revision + 99,
+		"direction":        "should fail",
+	})
+	if rpcCode(err) != sdk.ErrCodeInvalidParams || !strings.Contains(err.Error(), "changed since revision") {
+		t.Fatalf("expected stale revision refusal, got: %v", err)
+	}
+	after, _ := st.Iteration(ctx, "i1")
+	if after.Config.Direction != "" {
+		t.Fatalf("stale settings call mutated direction: %q", after.Config.Direction)
+	}
+}
+
 func TestMemoryAndRequirementsAcrossEntrances(t *testing.T) {
 	a, st := newApp(t)
 	ctx := context.Background()
@@ -1014,7 +1055,7 @@ func TestSettingsExpectedRevisionAndPageRoundTrip(t *testing.T) {
 		"context": map[string]any{"operator": "owner", "actor": "operator", "view": ViewPage},
 	})); err == nil {
 		t.Fatal("expected stale revision refusal")
-	} else if !strings.Contains(err.Error(), "changed since loaded") {
+	} else if !strings.Contains(err.Error(), "changed since revision") {
 		t.Fatalf("unexpected error: %v", err)
 	}
 

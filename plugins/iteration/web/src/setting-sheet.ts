@@ -130,8 +130,6 @@ export function openSettingSheet<TState, TDraft>(
   let issues: readonly Said[] = [];
   let theirs: SaidOnTry | null = null;
 
-  let ctl: UiDialogController | UiBottomSheetController;
-
   const unsaved = (): boolean => !closed && !item.same(draft, read);
 
   function gone(): void {
@@ -397,7 +395,9 @@ export function openSettingSheet<TState, TDraft>(
     mayClose,
     onClose: gone,
   };
-  ctl = narrow ? ui.openBottomSheet(common) : ui.openDialog({ ...common, showFoot: false, closeIcon: ui.icon('cross') });
+  const ctl: UiDialogController | UiBottomSheetController = narrow
+    ? ui.openBottomSheet(common)
+    : ui.openDialog({ ...common, showFoot: false, closeIcon: ui.icon('cross') });
 
   return {
     get el() {

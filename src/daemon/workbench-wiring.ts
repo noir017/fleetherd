@@ -151,12 +151,14 @@ function wireGatewayPlugins(wb: WorkbenchHost, deps: WorkbenchWiringDeps): void 
     if (!managed) return undefined;
     const group = managed.scopeId ? `${managed.pluginId}:${managed.scopeId}` : undefined;
     const groupRoot = group !== undefined && (managed.role === 'primary' || managed.purpose === 'manager');
+    const section = deps.plugins?.topicSectionOf?.(managed.pluginId);
     return {
       pluginId: managed.pluginId,
       key: managed.key,
       role: managed.role,
       ...(group ? { group } : {}),
       ...(groupRoot ? { groupRoot: true } : {}),
+      ...(section ? { section } : {}),
       ...(managed.createdAt ? { createdAt: managed.createdAt } : {}),
       ...(managed.pinned ? { pinned: true } : {}),
       visibility: managed.visibility ?? 'visible',

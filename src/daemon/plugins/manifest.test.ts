@@ -799,6 +799,31 @@ describe('validateGatewayPluginDir and validateGatewayPluginDirs', () => {
       expect(bad.ok).toBe(false);
     }
   });
+
+  it('accepts valid contributes.topicSection and rejects unknown section names', () => {
+    const ok = parseGatewayPluginManifest(
+      minimalManifest({
+        contributes: {
+          topicSection: 'iterate',
+        },
+      })
+    );
+    expect(ok.ok).toBe(true);
+    if (ok.ok) {
+      expect(ok.manifest.contributes?.topicSection).toBe('iterate');
+    }
+
+    for (const badSection of ['running', 'idle', 'custom', '', 123]) {
+      const bad = parseGatewayPluginManifest(
+        minimalManifest({
+          contributes: {
+            topicSection: badSection,
+          },
+        })
+      );
+      expect(bad.ok).toBe(false);
+    }
+  });
 });
 
 describe('gateway plugin documentation examples', () => {

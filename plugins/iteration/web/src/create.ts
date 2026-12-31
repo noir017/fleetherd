@@ -27,10 +27,12 @@ extend({
     'c.dirPh': '/path/to/folder',
     'c.dirHint': '会话直接在这个目录里工作，任务一件接一件地跑，成果就是回复；不打 tag、不建 worktree、不合并',
     'c.manager': '主 Agent',
-    'c.managerHint': '启动时、清单做完时叫醒它，设了间隔还按间隔叫醒；它用管理工具看清单、加任务、验收',
+    'c.managerHint': '启动时、清单做完、返工达上限或达到复盘条件时用临时会话叫醒它；常驻主会话留给用户对话',
     'c.instructions': '给它的话',
     'c.instructionsPh': '比如：清单做完后看一遍测试覆盖，缺的补成任务',
-    'c.wake': '每隔几分钟叫醒（可不填）',
+    'c.wake': '按时间复盘：每隔几分钟（留空或 0 关闭，建议 360）',
+    'c.reviewTasks': '按进度复盘：每完成几件任务（留空或 0 关闭，建议 10）',
+    'c.wakeStuck': '多次返工达上限时唤醒主 Agent 介入判断',
     'c.schedules': '定时',
     'c.schedulesHint': '每次到点加一件任务',
     'c.addSchedule': '添加定时',
@@ -86,10 +88,12 @@ extend({
     'c.dirPh': '/path/to/folder',
     'c.dirHint': 'Sessions work right in this folder, one task after another, and the reply is the output: no tag, no worktree, no merge',
     'c.manager': 'Main agent',
-    'c.managerHint': 'Woken at the start, when the list is done, and on the interval if one is set; it reads the list, adds tasks and reviews with the management tools',
+    'c.managerHint': 'Woken in a fresh temporary session at start, when the list is done, when a task hits the rework limit, or when retrospective conditions are met; the persistent main chat stays open for user conversation',
     'c.instructions': 'Instructions',
     'c.instructionsPh': 'e.g. When the list is done, look over test coverage and add tasks for the gaps',
-    'c.wake': 'Wake every N minutes (optional)',
+    'c.wake': 'Time retrospective: every N minutes (empty or 0 to disable, e.g. 360)',
+    'c.reviewTasks': 'Task retrospective: every N completed tasks (empty or 0 to disable, e.g. 10)',
+    'c.wakeStuck': 'Wake main agent when a task hits the rework limit',
     'c.schedules': 'Schedules',
     'c.schedulesHint': 'Each time it comes round, one task is added',
     'c.addSchedule': 'Add a schedule',
@@ -170,6 +174,8 @@ interface Form {
   manager: string;
   instructions: string;
   wakeEveryMinutes: number | undefined;
+  reviewEveryTasks: number | undefined;
+  wakeOnStuck: boolean;
   schedules: Schedule[];
   tasksText: string;
   direction: string;
@@ -197,6 +203,8 @@ const blank = (d: Readonly<Record<string, unknown>> = {}, keep?: Form): Form => 
   manager: '',
   instructions: '',
   wakeEveryMinutes: undefined,
+  reviewEveryTasks: undefined,
+  wakeOnStuck: true,
   schedules: [],
   tasksText: '',
   direction: '',
@@ -239,7 +247,17 @@ function body(f: Form): Record<string, unknown> {
     root: f.root.trim(),
     ...(git ? { targetBranch: f.targetBranch.trim(), concurrency: f.concurrency } : {}),
     workers: cand(f.workers),
-    ...(f.manager ? { manager: { agent: f.manager, instructions: f.instructions.trim(), ...(f.wakeEveryMinutes ? { wakeEveryMinutes: f.wakeEveryMinutes } : {}) } } : {}),
+    ...(f.manager
+      ? {
+          manager: {
+            agent: f.manager,
+            instructions: f.instructions.trim(),
+            ...(f.wakeEveryMinutes ? { wakeEveryMinutes: f.wakeEveryMinutes } : {}),
+            ...(f.reviewEveryTasks ? { reviewEveryTasks: f.reviewEveryTasks } : {}),
+            ...(!f.wakeOnStuck ? { wakeOnStuck: false } : {}),
+          },
+        }
+      : {}),
     ...(schedules.length ? { schedules } : {}),
     tasksText: f.mode === 'list' ? f.tasksText : '',
     ...(f.direction.trim() ? { direction: f.direction.trim() } : {}),
@@ -356,7 +374,16 @@ export function mount(ctx: Ctx, host: HTMLElement): { refresh(): Promise<void> }
               const n = Math.round(Number((ev.target as HTMLInputElement).value));
               f.wakeEveryMinutes = Number.isFinite(n) && n > 0 ? n : undefined;
               touch();
-            }}>`)}`
+            }}>`)}
+            ${field(t('c.reviewTasks'), ui.html`<input type="number" class="fh-input itp-num" min="1" .value=${f.reviewEveryTasks ? String(f.reviewEveryTasks) : ''} @input=${(ev: Event) => {
+              const n = Math.round(Number((ev.target as HTMLInputElement).value));
+              f.reviewEveryTasks = Number.isFinite(n) && n > 0 ? n : undefined;
+              touch();
+            }}>`)}
+            ${field('', ui.html`<label class="itp-check"><input type="checkbox" .checked=${f.wakeOnStuck} @change=${(ev: Event) => {
+              f.wakeOnStuck = (ev.target as HTMLInputElement).checked;
+              touch();
+            }}><span>${t('c.wakeStuck')}</span></label>`)}`
         : ui.nothing}
       <div class="itp-muted">${t('c.managerHint')}</div>
     </section>`;

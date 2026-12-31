@@ -390,9 +390,12 @@ func (e *Engine) summary(ctx context.Context, it store.Iteration, f *facts) (Ite
 		}
 	}
 	for _, r := range f.runs {
-		if r.Role == store.RoleManager && r.TopicID != "" {
+		if r.Role == store.RoleManager && r.TopicKey == legacyManagerTopicKey(it.ID) && r.TopicID != "" {
 			s.MainTopicID = r.TopicID
 		}
+	}
+	if it.MainTopicID != "" {
+		s.MainTopicID = it.MainTopicID
 	}
 	var first *store.Run
 	for _, t := range f.tasks {
