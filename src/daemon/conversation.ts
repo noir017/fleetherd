@@ -147,7 +147,7 @@ export class ConversationRegistry {
   ) {
     this.progress = new TurnProgressBoard(this.clock);
     this.modelCatalog = this.makeModelCatalog();
-    this.turnChanges = new TurnChanges({ dir: configDir(), clock: this.clock, workspaceFor: (ref) => this.workspaceForRef(ref), isPlugins: (id) => this.store?.managedOf?.(id) !== undefined });
+    this.turnChanges = new TurnChanges({ dir: configDir(), clock: this.clock, workspaceFor: (ref) => this.turnChangesWorkspaceForRef(ref), isPlugins: (id) => this.store?.managedOf?.(id) !== undefined });
     this.status = new StatusBoard({
       laneOf: (id) => this.laneOf(id),
       platforms: this.platforms,
@@ -1044,6 +1044,15 @@ export class ConversationRegistry {
     const id = this.idForRef(ref);
     const def = findAgent(this.config, this.boundAgentFor(id, resolveAgent(this.config, routeInputFromRef(ref)).agentId));
     return def ? workspaceFor(def, resolveConversationCwd(def, id, this.store)) : undefined;
+  }
+
+  /** Where turn changes snapshot for an address: the plugin's marked directory when set, otherwise the session's cwd. */
+  private turnChangesWorkspaceForRef(ref: ConversationRef): Workspace | undefined {
+    const id = this.idForRef(ref);
+    const def = findAgent(this.config, this.boundAgentFor(id, resolveAgent(this.config, routeInputFromRef(ref)).agentId));
+    if (!def) return undefined;
+    const changesDir = this.store?.managedOf?.(id)?.changesDir;
+    return workspaceFor(def, changesDir ? taskDirectory(def, changesDir) : resolveConversationCwd(def, id, this.store));
   }
 
   turnChangesStatusForRef(ref: ConversationRef, turn: number): Promise<TurnChangeStatusResult> {

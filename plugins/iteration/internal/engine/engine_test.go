@@ -221,6 +221,11 @@ func TestPlainRepliesFinishTheList(t *testing.T) {
 		}
 		seen[c] = true
 	}
+	for _, pair := range r.gw.changesDirs() {
+		if pair[0] != pair[1] {
+			t.Fatalf("session changesDir = %q, want worktree %q", pair[0], pair[1])
+		}
+	}
 	board, err := r.eng.Board(context.Background(), r.waitState(it.ID, store.StateCompleted, time.Second))
 	if err != nil {
 		t.Fatal(err)

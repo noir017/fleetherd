@@ -78,6 +78,7 @@ export interface TopicSummary {
   readonly parentTopicId?: string;
   readonly title?: string;
   readonly cwd?: string;
+  readonly changesDir?: string;
   readonly model?: string;
   readonly effort?: string;
   readonly tools?: readonly string[];
@@ -164,6 +165,7 @@ export interface EnsureTopicParams {
   readonly channel?: string;
   readonly title?: string;
   readonly cwd?: string;
+  readonly changesDir?: string;
   readonly model?: string;
   readonly effort?: string;
   readonly tools?: readonly string[];
@@ -185,6 +187,7 @@ export interface OpenWorkSessionParams {
   readonly channel?: string;
   readonly title?: string;
   readonly cwd?: string;
+  readonly changesDir?: string;
   readonly model?: string;
   readonly effort?: string;
   readonly prompt?: string;
@@ -219,6 +222,7 @@ export interface SendTopicMessageParams {
   readonly model?: string;
   readonly effort?: string;
   readonly queue?: boolean;
+  readonly changesDir?: string;
   readonly grantId?: string;
   readonly scopeId?: string;
   readonly purpose?: string;

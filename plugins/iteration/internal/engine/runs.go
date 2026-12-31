@@ -592,7 +592,7 @@ func (e *Engine) resumeRun(ctx context.Context, it store.Iteration, run store.Ru
 	res, err := e.gw.SendTopicMessage(ctx, sdk.SendTopicMessageParams{
 		OperationID: fmt.Sprintf("resume-send:%s:%d", run.ID, n),
 		TopicID:     run.TopicID, Text: text, AgentID: c.Agent, Model: c.Model, Effort: c.Effort,
-		GrantID: runGrant(it, run), ScopeID: it.ID, Purpose: run.Input.Purpose,
+		ChangesDir: run.Input.Cwd, GrantID: runGrant(it, run), ScopeID: it.ID, Purpose: run.Input.Purpose,
 	})
 	if err != nil {
 		return err
@@ -1204,7 +1204,7 @@ func (e *Engine) open(ctx context.Context, it store.Iteration, run store.Run) er
 	c := run.Input.Candidate
 	res, err := e.gw.OpenWorkSession(ctx, sdk.OpenWorkSessionParams{
 		OperationID: "open:" + run.ID, Key: run.TopicKey, AgentID: c.Agent, Title: clip(it.Config.Title+" · "+title, 120),
-		Cwd: it.Config.Root, Model: c.Model, Effort: c.Effort, GrantID: runGrant(it, run), ScopeID: it.ID, Purpose: run.Input.Purpose, Host: c.Host,
+		Cwd: it.Config.Root, ChangesDir: run.Input.Cwd, Model: c.Model, Effort: c.Effort, GrantID: runGrant(it, run), ScopeID: it.ID, Purpose: run.Input.Purpose, Host: c.Host,
 		Tools: run.Input.Tools,
 	})
 	if err != nil && rpcReason(err) == "operation_conflict" {
@@ -1235,7 +1235,7 @@ func (e *Engine) send(ctx context.Context, it store.Iteration, run store.Run) er
 	c := run.Input.Candidate
 	res, err := e.gw.SendTopicMessage(ctx, sdk.SendTopicMessageParams{
 		OperationID: "send:" + run.ID, TopicID: run.TopicID, Text: text, AgentID: c.Agent, Model: c.Model, Effort: c.Effort,
-		GrantID: runGrant(it, run), ScopeID: it.ID, Purpose: run.Input.Purpose,
+		ChangesDir: run.Input.Cwd, GrantID: runGrant(it, run), ScopeID: it.ID, Purpose: run.Input.Purpose,
 	})
 	if err != nil {
 		return err

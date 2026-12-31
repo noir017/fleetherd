@@ -100,7 +100,7 @@ func (g *fakeGateway) triggerKeys() []string {
 
 type fakeTopic struct {
 	// cwd is where the session was opened; place is where its last message said to work.
-	id, key, agent, cwd, place string
+	id, key, agent, cwd, changesDir, place string
 	role                       sdk.ManagedTopicRole
 	scopeID                    string
 	visibility                 sdk.TopicVisibility
@@ -392,11 +392,14 @@ func (g *fakeGateway) OpenWorkSession(_ context.Context, p sdk.OpenWorkSessionPa
 	}
 	var res sdk.OpenWorkSessionResult
 	if id, ok := g.byKey[p.Key]; ok {
+		if p.ChangesDir != "" {
+			g.topics[id].changesDir = p.ChangesDir
+		}
 		res = sdk.OpenWorkSessionResult{Topic: g.summary(g.topics[id])}
 	} else {
 		g.opens++
 		tp := &fakeTopic{id: fmt.Sprintf("topic-%d", g.opens), key: p.Key, role: sdk.ManagedTopicRoleWork, scopeID: p.ScopeID,
-			agent: p.AgentID, cwd: p.Cwd, tools: p.Tools, replies: map[int]string{}}
+			agent: p.AgentID, cwd: p.Cwd, changesDir: p.ChangesDir, tools: p.Tools, replies: map[int]string{}}
 		g.topics[tp.id], g.byKey[p.Key] = tp, tp.id
 		res = sdk.OpenWorkSessionResult{Topic: g.summary(tp), Created: true}
 	}
@@ -525,6 +528,9 @@ func (g *fakeGateway) SendTopicMessage(_ context.Context, p sdk.SendTopicMessage
 	tp.busy = true
 	stopCh := make(chan struct{})
 	tp.stopCh = stopCh
+	if p.ChangesDir != "" {
+		tp.changesDir = p.ChangesDir
+	}
 	g.prompts = append(g.prompts, prompt{topic: tp.id, key: tp.key, agent: p.AgentID, model: p.Model, text: text, grant: p.GrantID})
 	if m := placeRe.FindStringSubmatch(text); m != nil {
 		tp.place = m[1]
@@ -801,6 +807,17 @@ func (g *fakeGateway) cwds() (cwds, places []string) {
 		cwds, places = append(cwds, tp.cwd), append(places, tp.place)
 	}
 	return cwds, places
+}
+
+// changesDirs returns each topic's (changesDir, place) pair for verifying turn-changes directory marking.
+func (g *fakeGateway) changesDirs() [][2]string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	var out [][2]string
+	for _, tp := range g.topics {
+		out = append(out, [2]string{tp.changesDir, tp.place})
+	}
+	return out
 }
 
 func (g *fakeGateway) WorkspaceStat(_ context.Context, p sdk.WorkspaceStatParams, _ ...sdk.CallOptions) (sdk.WorkspaceStatResult, error) {

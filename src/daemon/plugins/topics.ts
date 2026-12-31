@@ -158,6 +158,7 @@ export interface PluginTopicSummary {
   readonly parentTopicId?: string;
   readonly title?: string;
   readonly cwd?: string;
+  readonly changesDir?: string;
   readonly model?: string;
   readonly effort?: string;
   readonly pinned?: boolean;
@@ -395,6 +396,7 @@ const EnsureParamsSchema = z
     channel: OptionalShortString,
     title: OptionalShortString,
     cwd: z.string().min(1).max(1024).optional(),
+    changesDir: z.string().min(1).max(1024).optional(),
     model: OptionalShortString,
     effort: OptionalShortString,
     tools: z.array(z.string().min(1).max(64)).max(64).optional(),
@@ -412,6 +414,7 @@ const OpenParamsSchema = z
     channel: OptionalShortString,
     title: OptionalShortString,
     cwd: z.string().min(1).max(1024).optional(),
+    changesDir: z.string().min(1).max(1024).optional(),
     model: OptionalShortString,
     effort: OptionalShortString,
     prompt: z.string().min(1).max(65_536).optional(),
@@ -432,6 +435,7 @@ const SendParamsSchema = z
     model: OptionalShortString,
     effort: OptionalShortString,
     queue: z.boolean().optional(),
+    changesDir: z.string().min(1).max(1024).optional(),
     grantId: z.string().min(1).max(128).optional(),
     scopeId: z.string().min(1).max(128).optional(),
     purpose: z.string().min(1).max(128).optional(),
@@ -553,6 +557,7 @@ function buildWorkManagedRecord(
     ...(authVia === 'grant' ? pickGrantMeta(params) : {}),
     ...(params.scopeId ? { scopeId: params.scopeId } : {}),
     ...(params.purpose ? { purpose: params.purpose } : {}),
+    ...(params.changesDir ? { changesDir: params.changesDir } : {}),
     createdAt,
     ...(validatedTools && validatedTools.length > 0 ? { tools: validatedTools } : {}),
   };
@@ -776,6 +781,7 @@ function optionalManagedTopicFields(
 ): Partial<PluginTopicSummary> {
   return {
     ...(managed.parentTopicId ? { parentTopicId: managed.parentTopicId } : {}),
+    ...(managed.changesDir ? { changesDir: managed.changesDir } : {}),
     ...(managed.pinned ? { pinned: true } : {}),
     ...(pausedBy ? { pausedBy } : {}),
     ...(managed.tools && managed.tools.length > 0 ? { tools: [...managed.tools] } : {}),
@@ -982,7 +988,8 @@ export class PluginTopicManager {
   private buildUpdatedPrimaryManaged(
     cur: ManagedTopicRecord,
     desiredPinned: boolean | undefined,
-    desiredScopeId: string | undefined
+    desiredScopeId: string | undefined,
+    desiredChangesDir: string | undefined
   ): ManagedTopicRecord {
     const next: ManagedTopicRecord = {
       pluginId: cur.pluginId,
@@ -992,6 +999,7 @@ export class PluginTopicManager {
       ...(cur.parentTopicId ? { parentTopicId: cur.parentTopicId } : {}),
       ...(desiredScopeId ? { scopeId: desiredScopeId } : {}),
       ...(cur.purpose ? { purpose: cur.purpose } : {}),
+      ...(desiredChangesDir ? { changesDir: desiredChangesDir } : {}),
       ...(desiredPinned ? { pinned: true } : {}),
       ...(cur.tools?.length ? { tools: cur.tools } : {}),
       ...(cur.control ? { control: cur.control } : {}),
@@ -1013,8 +1021,13 @@ export class PluginTopicManager {
     }
     const desiredPinned = params.pinned ?? cur.pinned;
     const desiredScopeId = params.scopeId ?? cur.scopeId;
-    if (Boolean(desiredPinned) !== Boolean(cur.pinned) || desiredScopeId !== cur.scopeId) {
-      const nextManaged = this.buildUpdatedPrimaryManaged(cur, desiredPinned, desiredScopeId);
+    const desiredChangesDir = params.changesDir ?? cur.changesDir;
+    if (
+      Boolean(desiredPinned) !== Boolean(cur.pinned) ||
+      desiredScopeId !== cur.scopeId ||
+      desiredChangesDir !== cur.changesDir
+    ) {
+      const nextManaged = this.buildUpdatedPrimaryManaged(cur, desiredPinned, desiredScopeId, desiredChangesDir);
       this.deps.store.setManaged(existing.conversationId, params.agentId, nextManaged, existing.record.lane);
       const lane = existing.record.lane;
       if (lane) {
@@ -1047,6 +1060,7 @@ export class PluginTopicManager {
       key: params.key,
       role: 'primary',
       ...(params.scopeId ? { scopeId: params.scopeId } : {}),
+      ...(params.changesDir ? { changesDir: params.changesDir } : {}),
       ...(params.pinned ? { pinned: true } : {}),
       createdAt: this.clock.now(),
       ...(validatedTools && validatedTools.length > 0 ? { tools: validatedTools } : {}),
@@ -1077,7 +1091,13 @@ export class PluginTopicManager {
     const broken = existing !== undefined && this.deps.defectOf?.(existing.conversationId) !== undefined;
     if (existing) {
       const found = this.existingWorkSessionResult(existing, params.key);
-      if (!broken) return found;
+      if (!broken) {
+        if (this.maybeUpdateChangesDir(existing.conversationId, pluginId, existing.record.managed, params.changesDir)) {
+          const updated = this.deps.store.recordOf(existing.conversationId) ?? existing.record;
+          return { ...found, topic: this.describeTopic(existing.conversationId, updated) };
+        }
+        return found;
+      }
     }
     if (this.pauseStore.isPaused(pluginId)) {
       deny('plugin automation is paused', { reason: 'control_blocked', pausedAll: true });
@@ -1348,6 +1368,8 @@ export class PluginTopicManager {
     const grantId = await this.maybeAuthorizeWorkSend(opts?.alreadyAuthorized, pluginId, record, managed, params, targetAgentId, text!, address);
     assertOpen();
 
+    this.maybeUpdateChangesDir(topicId, pluginId, managed, params.changesDir);
+
     const turnId = `turn-${randomUUID().slice(0, 12)}`;
     const turnRecord: PluginTurnRecord = {
       turnId,
@@ -1410,6 +1432,16 @@ export class PluginTopicManager {
       agentId: targetAgentId,
       deduplicated: false,
     };
+  }
+
+  private maybeUpdateChangesDir(
+    topicId: ConversationId,
+    pluginId: string,
+    managed: ManagedTopicRecord | undefined,
+    changesDir: string | undefined
+  ): boolean {
+    if (changesDir === undefined || managed?.changesDir === changesDir) return false;
+    return this.deps.store.setManagedChangesDir(topicId, pluginId, changesDir);
   }
 
   private restoreVisibilityOnResume(topicId: string): void {

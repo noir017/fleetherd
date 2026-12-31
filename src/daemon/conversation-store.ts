@@ -103,6 +103,8 @@ export interface ManagedTopicRecord {
   readonly scopeId?: string;
   readonly purpose?: string;
   readonly host?: string;
+  /** Directory whose git changes belong to this topic's turns when work runs outside the session cwd (e.g. a worktree). */
+  readonly changesDir?: string;
   readonly pinned?: boolean;
   readonly createdAt: number;
   readonly tools?: readonly string[];
@@ -526,6 +528,18 @@ export class ConversationStore {
     return true;
   }
 
+  /** Set or clear the turn-changes working directory on a managed conversation owned by `pluginId`. */
+  setManagedChangesDir(key: string, pluginId: string, changesDir: string | undefined): boolean {
+    const existing = this.map.get(key);
+    if (!existing?.managed || existing.managed.pluginId !== pluginId) {
+      return false;
+    }
+    const { changesDir: _prev, ...rest } = existing.managed;
+    existing.managed = changesDir ? { ...rest, changesDir } : rest;
+    this.write();
+    return true;
+  }
+
   findManaged(
     pluginId: string,
     managedKey: string
@@ -818,18 +832,21 @@ function managedMetaFields(o: {
   scopeId?: unknown;
   purpose?: unknown;
   host?: unknown;
-}): Pick<ManagedTopicRecord, 'parentTopicId' | 'grantId' | 'scopeId' | 'purpose' | 'host'> {
+  changesDir?: unknown;
+}): Pick<ManagedTopicRecord, 'parentTopicId' | 'grantId' | 'scopeId' | 'purpose' | 'host' | 'changesDir'> {
   const parentTopicId = optStr(o.parentTopicId);
   const grantId = optStr(o.grantId);
   const scopeId = optStr(o.scopeId);
   const purpose = optStr(o.purpose);
   const host = optStr(o.host);
+  const changesDir = optStr(o.changesDir);
   return {
     ...(parentTopicId ? { parentTopicId } : {}),
     ...(grantId ? { grantId } : {}),
     ...(scopeId ? { scopeId } : {}),
     ...(purpose ? { purpose } : {}),
     ...(host ? { host } : {}),
+    ...(changesDir ? { changesDir } : {}),
   };
 }
 

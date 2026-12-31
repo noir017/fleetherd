@@ -115,6 +115,7 @@ type TopicSummary struct {
 	ParentTopicID string           `json:"parentTopicId,omitempty"`
 	Title         string           `json:"title,omitempty"`
 	Cwd           string           `json:"cwd,omitempty"`
+	ChangesDir    string           `json:"changesDir,omitempty"`
 	Model         string           `json:"model,omitempty"`
 	Effort        string           `json:"effort,omitempty"`
 	Tools         []string         `json:"tools,omitempty"`
@@ -209,6 +210,7 @@ type EnsureTopicParams struct {
 	Channel     string           `json:"channel,omitempty"`
 	Title       string           `json:"title,omitempty"`
 	Cwd         string           `json:"cwd,omitempty"`
+	ChangesDir  string           `json:"changesDir,omitempty"`
 	Model       string           `json:"model,omitempty"`
 	Effort      string           `json:"effort,omitempty"`
 	Tools       []string         `json:"tools,omitempty"`
@@ -230,6 +232,7 @@ type OpenWorkSessionParams struct {
 	Channel       string `json:"channel,omitempty"`
 	Title         string `json:"title,omitempty"`
 	Cwd           string `json:"cwd,omitempty"`
+	ChangesDir    string `json:"changesDir,omitempty"`
 	Model         string `json:"model,omitempty"`
 	Effort        string `json:"effort,omitempty"`
 	Prompt        string `json:"prompt,omitempty"`
@@ -264,6 +267,7 @@ type SendTopicMessageParams struct {
 	Model       string `json:"model,omitempty"`
 	Effort      string `json:"effort,omitempty"`
 	Queue       bool   `json:"queue,omitempty"`
+	ChangesDir  string `json:"changesDir,omitempty"`
 	GrantID     string `json:"grantId,omitempty"`
 	ScopeID     string `json:"scopeId,omitempty"`
 	Purpose     string `json:"purpose,omitempty"`

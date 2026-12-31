@@ -1038,4 +1038,47 @@ describe('PluginTopicManager (B02, B03, B16 gateway half)', () => {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('records, updates, and persists changesDir on topics.open and topics.send', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fleetherd-plugin-topics-changesdir-'));
+    try {
+      const h1 = makeHarness({ dir, authorizer: () => ({ decision: 'allow' }) });
+      const opened = (await h1.callAs('demo', TOPICS_METHODS.open, {
+        operationId: 'op-cd-open-1',
+        key: 'job:1',
+        agentId: 'worker-1',
+        cwd: '/tmp/repo',
+        changesDir: '/tmp/repo/.worktrees/t1',
+      })) as { topic: { topicId: string; cwd?: string; changesDir?: string }; created: boolean };
+      expect(opened.created).toBe(true);
+      expect(opened.topic.cwd).toBe('/tmp/repo');
+      expect(opened.topic.changesDir).toBe('/tmp/repo/.worktrees/t1');
+
+      // Re-opening existing key with a new changesDir updates it in place
+      const reopened = (await h1.callAs('demo', TOPICS_METHODS.open, {
+        operationId: 'op-cd-open-2',
+        key: 'job:1',
+        agentId: 'worker-1',
+        cwd: '/tmp/repo',
+        changesDir: '/tmp/repo/.worktrees/t2',
+      })) as { topic: { topicId: string; changesDir?: string }; created: boolean };
+      expect(reopened.created).toBe(false);
+      expect(reopened.topic.changesDir).toBe('/tmp/repo/.worktrees/t2');
+
+      // topics.send with a new changesDir updates it before dispatching the turn
+      await h1.callAs('demo', TOPICS_METHODS.send, {
+        operationId: 'op-cd-send-1',
+        topicId: opened.topic.topicId,
+        text: 'do work',
+        changesDir: '/tmp/repo/.worktrees/t3',
+      });
+      expect(h1.store.managedOf(opened.topic.topicId)?.changesDir).toBe('/tmp/repo/.worktrees/t3');
+
+      // Persists across restart
+      const h2 = makeHarness({ dir, authorizer: () => ({ decision: 'allow' }) });
+      expect(h2.store.managedOf(opened.topic.topicId)?.changesDir).toBe('/tmp/repo/.worktrees/t3');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
