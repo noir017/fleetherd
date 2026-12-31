@@ -154,7 +154,12 @@ coordination topics (`externalOf` / `externalTopics`) and unhosted external call
 command reaches it. That is an interface boundary, not code enforcement: an agent on the gateway's
 own machine as the same user can edit config.yaml, which is invariant 1's existing trust boundary.
 Either way a conversation acts only on the topics it opened (`Delegation.child`), so one agent
-cannot steer or stop another's.
+cannot steer or stop another's. For a review loop, a trusted external MCP caller acting from a
+`hosted` topic (`agents:`, section 11; decided with the operator on 2026-12-31) may also submit
+`task-verdict` as that topic's agent; untrusted callers, coordination topics, and non-hosted topics
+remain refused. Agents behind one caller share its token and could name another hosted topic, but
+this grants no new privilege beyond what the iteration plugin already allows any agent to do (at
+worst wrong actor attribution in the record), and the same applies to built-in `iterate` hand-ins.
 
 **An iteration is the one exception** (`daemon/iterate-service.ts`, decided with the operator on
 2026-12-23). It starts turns of its three agents for days with no card, so the yes is given once, for
@@ -558,16 +563,24 @@ the web UI. What holds it:
   `fetch_file` (a file the web UI shows in a topic the caller may act from, never one only an
   agent's own text names — `WebRoom.publishedIn`), and `tasks` minus `task-send` / automatic review
   loops, with every sub-task waiting on the Start card; write/admin tools (`schedule`, `send_file`,
-  `messages`, `gateway`, `iterate`) are refused at config load and at call time. When the operator explicitly
+  `messages`, `gateway`, `iterate`, `plugins`) are refused at config load and at call time. When the operator explicitly
   sets `trusted: true` on a caller (e.g. a hosted web agent behind a private MCP proxy), `skills`
   unlocks full CRUD/history/revert, `tasks` unlocks `send` (`interrupt`/`forward`), `new` review
-  loops (`reviewBy`/`review`/`rounds`), full `read` filters, and `/setting delegation` on `hosted`
-  (`agents:`) topics, and the caller may also be granted `schedule`, `send_file`, `messages`, and
-  `gateway`, plus `iterate` (decided with the operator on 2026-12-27): `iterate` is derived from
-  `REVERSE_COMMANDS`, requires a `hosted` topic matching `agents:` (non-hosted, coordination, other
-  agents', and missing topics are refused with the same error before reaching `DaemonReverse`), and
-  excludes the six hand-in actions (`next`, `none`, `ask`, `done`, `unneeded`, `verdict`) because
-  agents behind one caller share its token and must not hand in or pass verdicts for another topic.
+  loops (`reviewBy`/`review`/`rounds`), `verdict` (`task-verdict` on a `hosted` topic), full `read`
+  filters, and `/setting delegation` on `hosted` (`agents:`) topics, and the caller may also be
+  granted `schedule`, `send_file`, `messages`, `gateway`, `iterate` (decided with the operator on
+  2026-12-27), and `plugins` (decided with the operator on 2026-12-31). Both `iterate` and `plugins`
+  require a `hosted` topic matching `agents:` (non-hosted, coordination, other agents', and missing
+  topics are refused with the same error before reaching `DaemonReverse`). Decided with the operator
+  on 2026-12-31, a trusted caller acting from a `hosted` topic can do everything a local agent in
+  that topic can do — including `plugins` (`plugin-tools` and `plugin-call`, with `grants.request`
+  carrying `sessionCallToken` following that conversation's `delegation.confirm`), review-loop
+  `task-verdict`, and all built-in `iterate` actions including hand-ins (`next`, `none`, `ask`,
+  `done`, `unneeded`, `verdict`). Rationale: agents behind one caller share its token, so one can
+  name another hosted topic to hand in work or verdicts, but the iteration plugin already allows any
+  agent to verify and accept — so this grants no new privilege, and at worst records the wrong actor
+  in history; the same holds for built-in `iterate` and review loops. Non-hosted topics,
+  coordination topics, and untrusted callers remain refused as before.
 - **Every sub-task proposed from a caller's own coordination topic waits on the card**, trusted or
   not and whatever `delegation.confirm` says (`Delegation.startsAtOnce`): invariant 6's lowered
   tiers are about agents the person talks to, not a caller from outside. Only a trusted caller
@@ -576,7 +589,8 @@ the web UI. What holds it:
   (decided with the operator on 2026-12-27; `DaemonReverse.handleExternalReverse`): any reverse
   command from a trusted caller in a `hosted` topic goes as that topic's agent — local if that agent
   runs on the gateway, on its host if it runs on a host — including `sessions send`, `schedule`
-  (such as `schedule background` in an iteration's worker or reviewer topic), and `iterate` reads.
+  (such as `schedule background` in an iteration's worker or reviewer topic), `iterate`, and
+  `plugin-tools` / `plugin-call`.
   From anywhere else — no topic, a coordination topic, a topic not bound to `agents:`, or a topic
   named only through `channel` — it stays an external caller (`sessions send` waits for a tap
   whatever is set, gateway bash commands and iteration topics are refused). The same bypass-free

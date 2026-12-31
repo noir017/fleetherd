@@ -5,6 +5,10 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- **Trusted external MCP callers acting from their own hosted topics can now call gateway plugins, submit review-loop verdicts, and use all built-in iteration hand-in actions, matching a local agent in that topic; managing plugins in the Iteration plugin can also run all operations.** A new trusted-only `plugins` external MCP tool (`tools` / `call`) exposes active plugin tools and `plugin-call` for `hosted` topics (with `grants.request` carrying `sessionCallToken` following that conversation's `delegation.confirm`), `tasks` adds `verdict` (`pass` / `nits` / `changes`) for review loops, `iterate` no longer blocks hand-in actions (`next`, `none`, `ask`, `done`, `unneeded`, `verdict`), and the Iteration plugin's `manage` collaboration level now permits every operation including `accept`, `reject`, `approve`, `verification`, and `settings` (while `observe` and `assist` stay unchanged). Untrusted callers, coordination topics, and non-hosted topics remain refused as before.
+
 ## [4.6.0] - 2026-12-31
 
 ### Changed

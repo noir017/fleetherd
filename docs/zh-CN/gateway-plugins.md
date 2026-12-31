@@ -198,7 +198,7 @@ plugins:
 
 插件可以直接向网关驱动的智能体会话（本地与远端主机均支持）暴露动作，启用插件即信任，不弹人工确认卡片：
 
-- **CLI 入口（`fleetherd plugin-call`）**：在清单中声明 `capabilities.required: ["sessions.actions"]` 与 `contributes.sessionActions: [{ id, title }]`。智能体通过自身会话令牌执行 `fleetherd plugin-call <plugin> <action> [<json> | -]`，网关在发往插件的 `sessions.call` 中自动注入真实会话身份（`conversation`、`platform`、`agent` 及可选 `topic`、`host`、`cwd`），绝不信任调用方传入的上下文。外部 MCP 调用方禁止调用 `plugin-call`。
+- **CLI 入口（`fleetherd plugin-call`）**：在清单中声明 `capabilities.required: ["sessions.actions"]` 与 `contributes.sessionActions: [{ id, title }]`。智能体通过自身会话令牌执行 `fleetherd plugin-call <plugin> <action> [<json> | -]`，网关在发往插件的 `sessions.call` 中自动注入真实会话身份（`conversation`、`platform`、`agent` 及可选 `topic`、`host`、`cwd`），绝不信任调用方传入的上下文。受信的外部 MCP 调用方（`trusted: true`）在 `agents:` 命中的 `hosted` 话题下可通过 `plugins` 工具（`tools` / `call`）调用同类动作；不受信调用方、协调话题与非托管话题一律拒绝。
 - **可选 MCP 工具暴露（`contributes.tools`）**：插件还可声明 `contributes.tools[]`（`{ name, description, action, inputSchema }`），其中 `action` 必须指向 `contributes.sessionActions` 中已声明的 ID，`inputSchema` 须符合严格 JSON Schema 子集（顶层 `type: "object"`，属性仅支持 `string`/`number`/`integer`/`boolean` 及可选 `enum`、`required`、`additionalProperties`；`array`、嵌套 `object`、`null`、`$ref`、`oneOf`/`anyOf`/`allOf`、`patternProperties` 在加载清单时直接拒绝）。
 - **命名与重名规则**：已启用且运行中的插件工具会出现在 `fleetherd mcp` 的 `tools/list` 中，命名为 `<plugin>_<tool>`（`<plugin>` 中的 `-` 转为 `_`）。内置原生工具（`send_file`、`schedule`、`skills`）永远优先；插件之间按 `config.yaml` 排列顺序，先声明者优先，后声明的重名工具会被省略并在插件详情视图给出提示。
 - **上下文开销与延迟加载**：插件工具刻意不加 `_meta["anthropic/alwaysLoad"]`（仅 3 个原生工具保留），让 Claude Code / Codex 等 harness 按需延迟加载。基于真实 `fleetherd mcp` `tools/list` 实测：增加 1 个典型的双参数插件工具约增加 **267 字节**（约 70 tokens）；无插件暴露工具时，`tools/list` 输出与之前逐字节一致。
