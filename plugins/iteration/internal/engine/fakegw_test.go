@@ -152,11 +152,15 @@ func (g *fakeGateway) WorkspaceGit(ctx context.Context, p sdk.WorkspaceGitParams
 	if p.Args[0] == "tag" {
 		g.t.Errorf("git tag through workspace.git: %v", p.Args)
 	}
+	dir := filepath.Join(g.root, p.Cwd)
+	if err := g.checkGitMergeGrant(ctx, p, dir); err != nil {
+		return sdk.WorkspaceGitResult{}, err
+	}
 	g.mu.Lock()
 	g.gits++
 	g.mu.Unlock()
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "user.name=fleetherd", "-c", "user.email=fleetherd@local"}, p.Args...)...)
-	cmd.Dir = filepath.Join(g.root, p.Cwd)
+	cmd.Dir = dir
 	var stdout, stderr strings.Builder
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()
@@ -178,6 +182,58 @@ func (g *fakeGateway) WorkspaceGit(ctx context.Context, p sdk.WorkspaceGitParams
 		return sdk.WorkspaceGitResult{}, errConnClosed
 	}
 	return sdk.WorkspaceGitResult{ExitCode: &code, Stdout: stdout.String(), Stderr: stderr.String()}, nil
+}
+
+// checkGitMergeGrant mirrors the gateway's mergeArgv branch authorization rules:
+//   - git merge --ff-only requires AllowCheckoutFastForward and a checked-out branch in TargetBranches (not BranchPrefixes).
+//   - non-ff-only merges are forbidden at repo root and, when on a branch, require BranchPrefixes.
+func (g *fakeGateway) checkGitMergeGrant(ctx context.Context, p sdk.WorkspaceGitParams, dir string) error {
+	if len(p.Args) < 2 || p.Args[0] != "merge" || p.GrantID == "" {
+		return nil
+	}
+	g.mu.Lock()
+	gr, ok := g.grants[p.GrantID]
+	g.mu.Unlock()
+	if !ok || gr.Git == nil {
+		return nil
+	}
+	isRoot := p.Cwd == "" || p.Cwd == "."
+	isFFOnly := p.Args[1] == "--ff-only"
+	symCmd := exec.CommandContext(ctx, "git", "symbolic-ref", "--short", "HEAD")
+	symCmd.Dir = dir
+	symOut, symErr := symCmd.Output()
+	checkedOut := ""
+	if symErr == nil {
+		checkedOut = strings.TrimSpace(string(symOut))
+	}
+	if isFFOnly {
+		if !gr.Git.AllowCheckoutFastForward {
+			return sdk.NewRPCError(sdk.ErrCodePermissionDenied, "git checkout fast-forward is not authorized in grant", mustJSON(map[string]any{"reason": "git_checkout_ff_not_granted"}))
+		}
+		if checkedOut == "" {
+			return sdk.NewRPCError(sdk.ErrCodePermissionDenied, "git checkout fast-forward requires a checked-out branch", mustJSON(map[string]any{"reason": "git_checkout_not_on_branch"}))
+		}
+		if !slicesContains(gr.Git.TargetBranches, checkedOut) {
+			return sdk.NewRPCError(sdk.ErrCodePermissionDenied, fmt.Sprintf("git target branch %q is not authorized in grant", checkedOut), mustJSON(map[string]any{"reason": "git_ref_not_granted", "branch": checkedOut}))
+		}
+		return nil
+	}
+	if isRoot {
+		return sdk.NewRPCError(sdk.ErrCodePermissionDenied, "git merge must run inside an isolated worktree, not the repository root", mustJSON(map[string]any{"reason": "git_merge_root_forbidden"}))
+	}
+	if checkedOut != "" && p.Args[1] != "--abort" && p.Args[1] != "--quit" {
+		matched := false
+		for _, pref := range gr.Git.BranchPrefixes {
+			if strings.HasPrefix(checkedOut, pref) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return sdk.NewRPCError(sdk.ErrCodePermissionDenied, fmt.Sprintf("git branch %q is not authorized under branchPrefixes", checkedOut), mustJSON(map[string]any{"reason": "git_ref_not_granted", "branch": checkedOut}))
+		}
+	}
+	return nil
 }
 
 func (g *fakeGateway) WorkspaceExec(ctx context.Context, p sdk.WorkspaceExecParams, _ ...sdk.CallOptions) (sdk.WorkspaceExecReceipt, error) {

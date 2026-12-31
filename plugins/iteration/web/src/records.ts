@@ -58,6 +58,10 @@ extend({
     'h.resumed': '继续',
     'h.terminated': '终止',
     'h.failed': '失败',
+    'h.memory_put': '记录记忆',
+    'h.memory_archived': '归档记忆',
+    'h.memory_restored': '恢复记忆',
+    'h.memory_deleted': '删除记忆',
   },
   en: {
     'r.history': 'History',
@@ -112,6 +116,10 @@ extend({
     'h.resumed': 'Resumed',
     'h.terminated': 'Ended',
     'h.failed': 'Failed',
+    'h.memory_put': 'Memory saved',
+    'h.memory_archived': 'Memory archived',
+    'h.memory_restored': 'Memory restored',
+    'h.memory_deleted': 'Memory deleted',
   },
 });
 

@@ -318,7 +318,7 @@ func actions(c store.Config, t store.Task, o store.Output, hasOut, active bool) 
 		add("cancel")
 	}
 	switch t.WaitReason {
-	case WaitRunFailed, WaitReviewMissing, WaitInputs, WaitMergeBlocked, WaitMergeConflict, WaitCheckEnv, WaitCheckDenied, WaitReworkLimit:
+	case WaitRunFailed, WaitReviewMissing, WaitInputs, WaitMergeBlocked, WaitMergeConflict, WaitCheckFailed, WaitCheckEnv, WaitCheckDenied, WaitReworkLimit:
 		add("retry")
 	}
 	if active || !hasOut {

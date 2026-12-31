@@ -440,6 +440,11 @@ func (e *Engine) dispatchLandingFix(ctx context.Context, it store.Iteration, c *
 		return false, err
 	}
 	if unresolved {
+		if c != nil {
+			detail = conflictUnchangedMsg(*c)
+		} else if cf != nil {
+			detail = checkFailedUnchangedMsg(*cf)
+		}
 		return false, e.notLanded(ctx, it, WaitMergeBlocked, detail)
 	}
 	if noAgent != nil {

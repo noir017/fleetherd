@@ -42,6 +42,8 @@ test('an optional value picks its own wording; lists of codes and known values a
   assert.equal(say(zh, { code: 'no_version', params: { task: 't1', rev: 3 } }), '任务 t1 没有第 3 版');
   assert.equal(say(zh, { code: 'no_version', params: { task: 't1', rev: 3, current: 2 } }), '任务 t1 没有第 3 版，当前是第 2 版');
   assert.equal(say(en, { code: 'merge_conflict', params: { files: 'a.txt', error: 'CONFLICT', branch: 'iter/x/landing' } }), 'Merging onto the fallback branch iter/x/landing conflicts in a.txt: CONFLICT');
+  assert.equal(say(zh, { code: 'merge_conflict', params: { files: 'a.txt', error: 'CONFLICT', unchanged: 1 } }), '执行者没有新提交，合并时 a.txt 仍有冲突：CONFLICT');
+  assert.equal(say(en, { code: 'check_failed', params: { command: 'npm test', exit: 1, output: 'FAIL', unchanged: 1 } }), 'Worker left no new commits; pre-merge check "npm test" still failed (exit 1): FAIL');
   assert.equal(say(zh, { code: 'gaps', params: { gaps: 'no_commits,uncommitted_changes' } }), '要你定：没有新提交、工作树有没提交的改动');
   assert.equal(say(zh, { code: 'busy_phase', params: { task: 't2', phase: 'review' } }), '任务 t2 正处于「验收中」，这一步结束后再退回');
   assert.equal(say(en, { code: 'busy_phase', params: { task: 't2', phase: 'review' } }), 'Task t2 is review now; send it back once that is done');

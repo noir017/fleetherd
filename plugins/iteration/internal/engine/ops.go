@@ -59,6 +59,7 @@ const (
 	OpTerminate    Op = "terminate"
 	OpCreate       Op = "create"
 	OpSettings     Op = "settings"
+	OpMemoryWrite  Op = "memory.write"
 )
 
 // Collaboration levels a plugin caller is held to, per iteration.
@@ -73,7 +74,7 @@ var collabRank = map[string]int{CollabOff: 0, CollabObserve: 1, CollabAssist: 2,
 
 // opRank is the collaboration level a plugin needs for an operation below manage; at manage a plugin may do
 // anything a person or agent can.
-var opRank = map[Op]int{OpView: 1, OpAddTasks: 2, OpVerify: 2, OpInspect: 2}
+var opRank = map[Op]int{OpView: 1, OpAddTasks: 2, OpVerify: 2, OpInspect: 2, OpMemoryWrite: 2}
 
 // Refusal is an answer for the caller: Msg in words an agent can act on, Said as a code for the page.
 type Refusal struct {
