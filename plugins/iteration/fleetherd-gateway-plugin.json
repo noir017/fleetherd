@@ -1052,10 +1052,6 @@
                 "assist",
                 "manage"
               ]
-            },
-            "expectedRevision": {
-              "type": "integer",
-              "description": "Optional iteration revision for optimistic concurrency; refuses with stale if settings changed since loaded."
             }
           },
           "additionalProperties": false
