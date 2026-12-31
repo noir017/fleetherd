@@ -33,9 +33,12 @@ import {
  *  - its own bearer token, per caller, named in config by the environment variable that holds it
  *    and compared in constant time; never the web UI's login secret, which a token equal to it is
  *    refused for (a caller holding that would also hold the web UI);
- *  - the tools listed for it, and only two exist: `skills` reads, and `tasks` ends on a card a
- *    person has to tap (daemon/delegation.ts handleExternal, ipc/external-tools.ts);
- *  - the topics it opened: it sees and stops only sub-tasks under those (daemon.ts, external-topics.ts).
+ *  - the tools listed for it, gated by `trusted` (default `false`): untrusted callers are held to
+ *    read-only tools (`skills` search/show, `sessions` read-only, `fetch_file`) and `tasks` without
+ *    `send`, where sub-tasks wait on a card a person has to tap; write/admin tools and actions
+ *    require opt-in `trusted: true` (daemon/delegation.ts handleExternal, ipc/external-tools.ts);
+ *  - the topics it may act from (the coordination topics it opened, plus any hosted topics bound to
+ *    its `agents:`): it sees and stops only sub-tasks under those (external-calls.ts, external-topics.ts).
  *
  * ── Streamable HTTP, the small part of it ────────────────────────────────────────────────────────
  * POST /mcp with one JSON-RPC message or a batch; the answer is `application/json`, or 202 with no
