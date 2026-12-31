@@ -117,8 +117,7 @@ session id, agy's conversation id). One conversation holds one session *per agen
 | `harness-log.ts` | Reading a harness's own log for the reason a silent turn failed (opencode's rate-limit retries), during the turn and on timeout — see [TurnRunner](#turnrunner) |
 | `turn-outcomes.ts` | What each turn left for the person (pushed to a platform that lists conversations), `hooks.turnFailed` (automatic continue, the alert command), the per-agent usage-limit cooldown, and turns a restart cut off — see [What needs the person](#what-needs-the-person-outcomes-and-sub-agents) |
 | `failed-input.ts` | A failed turn's input: held for the next turn when the agent never received it, and kept for the ❌ notice's Retry buttons — see [Failed turns: held input and Retry](#failed-turns-held-input-and-retry) |
-| `delegation.ts` | Sub-agents: the task commands (acting only on the topics the asking conversation opened), the confirmation card every start waits on by default (or once per agent in the `first` tier, or the record card when it is off), the `[sub-agent updates]` card, and the review loop (`task-new --review-by`, `task-verdict`). An external caller's coordination topic (`externalOf`) always gets the card, and its updates are shown, never sent to an agent |
-| `git-head.ts` | The commit a working directory is on (`readHead`, one `git rev-parse` through a `Workspace`) — what the review loop compares to tell whether a turn committed anything |
+| `delegation.ts` | Sub-agents: the task commands (acting only on the topics the asking conversation opened), the confirmation card every start waits on by default (or once per agent in the `first` tier, or the record card when it is off), and the `[sub-agent updates]` card. An external caller's coordination topic (`externalOf`) always gets the card, and its updates are shown, never sent to an agent |
 | `external-mcp.ts` | The external MCP entrance: MCP over HTTP (POST `/mcp`, JSON only), a bearer token per caller compared in constant time, each caller's tool list — security invariant 11 |
 | `external-calls.ts` | What an external caller's calls do: skills search/show as from no host and outside the gateway (no path, no resident note), `tasks open`, ownership of coordination topics (a sub-task reached only through its parent), the hosted topics answering now for an agent that lost its own, and the answer to the person typing in such a topic |
 | `external-topics.ts` | `<configDir>/external-topics.json`: which coordination topics each caller opened — the one record of ownership, keyed by the topic's own id rather than the scope-dependent conversation id |
@@ -1423,19 +1422,6 @@ of it: the daemon keeps none, so deleting a topic on the page is what ends it. T
   after it are passed over), posts it first as a `report`
   bubble — line-based, so the page folds it — and appends it, under a heading naming the topic and
   turn, to what the agent reads. Both topics must be ones this conversation opened.
-- The review loop (`task-new --review-by`, `ReviewLoop` in delegation.ts) takes over the ends of
-  turns it is waiting for in `sendUpdates` (`takenByLoop`) before they become update cards — not in
-  `childChanged`, which runs before the turn has unwound and before the library has closed it: a turn
-  of the work that ended normally — compared by `headOf` (git-head.ts, through the topic's
-  `Workspace`) with the commit last reviewed — or a turn of its reviewer, whose `task-verdict` was
-  recorded during it. New commits open the reviewer (`openTask` with `forward`) or hand it the
-  increment (`handTo` with no text, only the forward); the verdict goes back the same way. The parent
-  is told through the ordinary `queueUpdates` — once at the end, about both topics, or with a `note`
-  when the loop holds (no commit, no reply in the turn that ended — `forwardable`'s `latest`: the
-  last round's words never go out as this round's). `personWrote`, `task-stop`, `/stop` and "End agent"
-  disarm it. Persisted atomically (0600) in `<configDir>/review-loops.json` (`review-loop-store.ts`)
-  and restored at startup (dropping loops whose topics no longer exist, and re-arming `owed` for
-  active loops so post-restart turns still advance the loop).
 - A conversation acts only on topics it opened (`Delegation.child` checks `parentOf`).
 - Updates come back through `childChanged` — TurnOutcomes' `onNeedsPerson`, and a sub-agent's ask —
   for turns the parent is owed (`owed`, in memory): one it handed out (task-new, task-send), one
@@ -1467,12 +1453,9 @@ of it: the daemon keeps none, so deleting a topic on the page is what ends it. T
   **Batches** (since 2026-11-28, decided with the operator): parts `start` opens within
   `BATCH_WINDOW_MS` of a batch's first are one `Batch`, and everything one card starts is one batch
   however long the opens take. `release` holds an ordinary end (`review`, not `urgent`) in its batch
-  until no member is `atWork` (a turn running or retrying, a question open, or a review loop with no
-  outcome; a reviewer counts under its work), or `BATCH_HOLD_MS` passes. Anything else that goes
+  until no member is `atWork` (a turn running or retrying, or a question open), or `BATCH_HOLD_MS` passes. Anything else that goes
   wakes the parent anyway, so it carries what the batch holds. A stop tells nobody, so TurnOutcomes'
-  `onStopped` → `childStopped` re-checks the batch after `CARD_DELAY_MS`. A loop that finishes inside
-  `takeLoopEnds` reports synchronously, and that report is folded into the same card, or the batch
-  would be read as done without it. Batches are memory only, and a coordination topic gets none.
+  `onStopped` → `childStopped` re-checks the batch after `CARD_DELAY_MS`. Batches are memory only, and a coordination topic gets none.
   **While the parent is busy** `sendUpdates` re-queues instead of writing: a card is a solo turn that
   waits behind the running one, so writing it early queued one card per end, and each was stale by
   the time it ran. **Read dedupe**: `task-read` records the newest finished turn it returned
@@ -2404,9 +2387,9 @@ text the gateway puts in front of the work tells the model what kind of job this
 the job, and no wording avoids that. A change that adds text to what an agent receives needs to say
 why the harness could not carry it.
 
-#### The nine things the person did not type
+#### The eight things the person did not type
 
-Each was decided with the operator and is kept to the one place it is for. A tenth is the
+Each was decided with the operator and is kept to the one place it is for. A ninth is the
 operator's decision, not yours.
 
 1. **What its sub-agents did** (`delegation.ts`, 2026-11-02), in a `[sub-agent updates]` card, because
@@ -2425,18 +2408,13 @@ operator's decision, not yours.
 3. **`task-send --forward`**: the reply it carries into a topic arrives under a
    `↳ Forwarded from … · turn N` heading, a source label, because those words are another agent's
    verdict and without it the agent would take them for the person's instruction.
-4. **The review loop** (`task-new --review-by`, `delegation.ts`, 2026-11-20): the same forward, sent by
-   the gateway instead of a coordinator — a part's reply to its reviewer, the reviewer's reply back to
-   the part — under that heading with the commit range or the verdict added to it, and no words of the
-   gateway's around it. It replaced the hops coordinators only relayed (126 of the 218 turns update
-   cards woke them into, in a week); the reviewer and its text are on the card the person confirms.
-5. **A waking scheduled bash task** (`schedule add --bash … --wake`, `schedule-service.ts`, 2026-11-27):
+4. **A waking scheduled bash task** (`schedule add --bash … --wake`, `schedule-service.ts`, 2026-11-27):
    when a run matches its `--wake-on` rule, the run's output tail arrives in the conversation it was
    registered in under a one-line `↳ Scheduled task "<name>" · exit <code> · <duration>` source label
    (a run that came to no exit code has the reason there: `interrupted: …` for one cut off with the gateway)
    and nothing else from the gateway — no instructions, no explanation — because the agent itself asked
    to be told that command's result.
-6. **Cross-session delivery** (`fleetherd sessions send`, `cross-session.ts`): a one-way message from
+5. **Cross-session delivery** (`fleetherd sessions send`, `cross-session.ts`): a one-way message from
    another conversation arrives under a one-line
    `↳ Message from <sourceTitle> (<sourceTopicId> · <agentId>)` source label and nothing else from the
    gateway. It is gated by `delegation.confirm` (buttons only, `acceptsText: false`), private-agent
@@ -2445,14 +2423,14 @@ operator's decision, not yours.
    queueing (never interrupts, never parses slash commands), and `CrossSessionGuard` rate/hop limits.
    The web UI gets the confirmation as a card (`relayCard`), drawn once more through the outcome's `redraw` when the
    message is delivered or was refused after the tap; a chat platform gets the same text and buttons without one.
-7. **A `connect` agent's project context** (`project-context.ts`, 2026-12-01), in the session's
+6. **A `connect` agent's project context** (`project-context.ts`, 2026-12-01), in the session's
    `_meta.fleetherd`, not in a turn: its harness is a service that does not read the directory it works
    in, so the gateway reads what a local harness would — `projectInstructions` files from the git root
    down to the working directory, and the skills they name. The section headings are the gateway's, and
    two sentences: that a file over 32 KiB was left out and where it is, and which MCP servers a
    `.mcp.json` defines. Facts only; how to reach them is the operator's instructions' to say.
 
-8. **An iteration's messages to its three agents** (`iterate-service.ts` `deliver`, 2026-12-23): the
+7. **An iteration's messages to its three agents** (`iterate-service.ts` `deliver`, 2026-12-23): the
    gateway drives that loop, so each message is the whole of what an agent there goes by — what its
    part is, the job, how to hand in, the commands there are, the list and the page when jobs are picked. All of the words are in
    `core/i18n/iterate.ts` and nowhere else. The first one of each conversation says at its top which
@@ -2460,13 +2438,13 @@ operator's decision, not yours.
    `cd` there before every command; it stands outside `reviewer.body`, whose wording was tried out.
    Each goes out through `handTo`, so the topic shows it whole, under a header the agent is not sent.
    No other conversation gets any of it.
-9. **What stands before the first words in an iteration's main topic once that was cleared**
+8. **What stands before the first words in an iteration's main topic once that was cleared**
    (`iterate-service.ts` `introduce`, `core/iterate-pick.ts` `chatMessage`, 2026-12-24): the list of jobs, the
    direction, what the person said lately, the questions still open and the commands there are, under a one-line
    `↳ Iteration "<name>" · …` source label. Their own words come last and as they are, under a label of their own.
    Clearing costs nothing then: what was decided is on the list or on the direction page, and an agent that has just
    been cleared sees both. `TurnRunner` asks for it (`ConversationHooks.introduce`) before a turn, or a message joined
-   into one, that a person wrote or another agent sent (6; under `chat.passed` then, 2026-12-25); never before a command, which an agent runs only as the first thing in a prompt. It
+   into one, that a person wrote or another agent sent (5; under `chat.passed` then, 2026-12-25); never before a command, which an agent runs only as the first thing in a prompt. It
    counts as told once the prompt is with the agent (`onPrompted`), and no longer when it turns out not to be. The
    library and the person's bubble keep their words alone; the topic shows the rest under them, folded, under a header
    the agent is not sent.

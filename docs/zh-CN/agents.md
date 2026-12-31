@@ -82,7 +82,7 @@ agents:
   `fleetherd skills` 也拒绝它。
 - **只给它自己的指令。** 不给 `common.md`，只给它那一层：harness 的那层（`claude.md`），或者
   `instructions.layer` 指定的那层——想让它有自己的一层就这么设。
-- **共用的东西都读不到它。** 它派的子任务和审核者也必须是私有智能体；
+- **共用的东西都读不到它。** 它派的子任务也必须是私有智能体；
   `fleetherd sessions` 对所有不是私有的智能体、以及[外部调用方](external-mcp.md)隐藏它的会话。
 
 它的 harness 自己读的东西不归网关管：装在它所在 home 里的 MCP 服务、钩子和技能——比如以钩子加 MCP
@@ -123,7 +123,7 @@ agents:
 `fleetherd: { token, host, instructions }`——`tokenFile` 的内容、智能体所在机器的名字，以及给它的
 [常驻指令](instructions.md)（common.md + `<id>.md`，id 不带 pod 的 `@host`），也就是 harness 本来会从
 自己的文件里读到的内容。所以 `command`、`args`、`env` 和 `instructions` 不适用；`cwd`、`permissions`、
-`quotaCommand` 等照常。connect 智能体不能做[评审](sub-agents.md)，评审需要一个属于它自己的进程。
+`quotaCommand` 等照常。
 
 它能用到的网关工具只有经[外部 MCP 入口](external-mcp.md)这一条路，所以也只告诉它这些：常驻技能（`skills`，
 网页智能体用入口的 `skills` 工具读）和它所在的话题（`topic`，传给 `tasks` 用）只在某个 `mcp.callers[]`
