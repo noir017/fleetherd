@@ -79,14 +79,24 @@ function isRowNested(row: TreeRow): boolean {
   return row.depth > 0 || Boolean(row.t.parent);
 }
 
+function canShowReviewDot(t: Topic, nested: boolean): boolean {
+  if (nested || t.stage !== 'review') return false;
+  return !(t.managed?.section && t.managed.role === 'work');
+}
+
+function isPriorityReviewDot(t: Topic): boolean {
+  return t.iterate?.role === 'main' || Boolean(t.managed?.section && t.managed.role === 'primary');
+}
+
 function dotClassFor(t: Topic, isRunning: boolean, nested: boolean): string {
   if (t.asking || t.stage === 'answer') return 'topic-dot asking';
-  if (t.stage === 'review' && !nested && t.iterate?.role === 'main') return 'topic-dot review';
+  const reviewable = canShowReviewDot(t, nested);
+  if (reviewable && isPriorityReviewDot(t)) return 'topic-dot review';
   if (isRunning) return 'topic-dot running';
   if (t.stage === 'decide') return 'topic-dot decide';
   if (isMonitoring(t)) return 'topic-dot monitoring';
   if (t.stage === 'failed') return 'topic-dot failed';
-  if (t.stage === 'review' && !nested) return 'topic-dot review';
+  if (reviewable) return 'topic-dot review';
   if (t.live) return 'topic-dot live';
   return 'topic-dot';
 }

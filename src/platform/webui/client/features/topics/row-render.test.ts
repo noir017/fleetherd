@@ -690,4 +690,45 @@ describe('topics/row-render', () => {
     expect(htmlInactive).toContain('is-plugin-offline');
     expect(htmlInactive).toContain('Plugin inactive (demo-plugin)');
   });
+
+  it('matches built-in iteration review dot rules for managed topics with a declared section', () => {
+    const primaryReply = makeTopic({
+      id: 'pm-reply',
+      title: 'Plugin iter · main',
+      live: true,
+      stage: 'review',
+      managed: { pluginId: 'iteration', key: 'iter:i1:main', role: 'primary', section: 'iterate', pluginActive: true },
+    });
+    const workDone = makeTopic({
+      id: 'pw-done',
+      title: 'Plugin iter · task 1',
+      live: false,
+      stage: 'review',
+      managed: { pluginId: 'iteration', key: 'iter:i2:t1', role: 'work', section: 'iterate', pluginActive: true },
+    });
+    const baseCtx: TreeRowRenderContext = {
+      activeTopicId: '',
+      topics: [primaryReply, workDone],
+      rowMenuKey: null,
+      icons: ICONS,
+      unreadOf: () => 0,
+      topicById: (id) => ([primaryReply, workDone].find((t) => t.id === id) ?? null),
+      offSince: () => 0,
+      offTitle: () => '',
+    };
+
+    const htmlPrimary = wbTopicRowHtml(
+      { t: primaryReply, depth: 0, kids: 1, shut: true, under: 'running' },
+      { attr: 'data-topic', menu: 'topic' },
+      baseCtx,
+    );
+    expect(htmlPrimary).toContain('topic-dot review');
+
+    const htmlWork = wbTopicRowHtml(
+      { t: workDone, depth: 0, kids: 0, shut: false, under: '' },
+      { attr: 'data-topic', menu: 'topic' },
+      baseCtx,
+    );
+    expect(htmlWork).not.toContain('topic-dot review');
+  });
 });

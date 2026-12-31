@@ -469,4 +469,80 @@ describe('wb2 topics alignment', () => {
     view.dispose();
     h.cleanup();
   });
+
+  it('places plugin iterations alongside built-in iterations in the counted Iterations section and leaves other plugins untouched', async () => {
+    const builtinIter = makeTopic({
+      id: 'builtin-1',
+      title: 'Built-in iter',
+      live: true,
+      iterate: {
+        id: 'b1',
+        role: 'main',
+        row: { topics: {}, asks: [], waiting: 0, project: { dir: '/w', branch: 'main' }, status: 'running', phase: 'work', wait: { why: 'turn', role: 'worker' } },
+      } as unknown as Topic['iterate'],
+    });
+    const pluginWithMain = makeTopic({
+      id: 'plug-main',
+      title: 'Plugin iter · main',
+      live: true,
+      managed: { pluginId: 'iteration', key: 'iter:p1:main', role: 'primary', group: 'iteration:p1', groupRoot: true, section: 'iterate', createdAt: 1000, pluginActive: true },
+    });
+    const pluginWithMainChild = makeTopic({
+      id: 'plug-main-w1',
+      title: 'Plugin iter · task 1',
+      live: true,
+      running: true,
+      managed: { pluginId: 'iteration', key: 'iter:p1:t1', role: 'work', group: 'iteration:p1', section: 'iterate', createdAt: 1100, pluginActive: true },
+    });
+    const pluginNoMainPaused = makeTopic({
+      id: 'plug-nomain',
+      title: 'Checklist iter · task 1',
+      live: false,
+      stage: 'review',
+      managed: { pluginId: 'iteration', key: 'iter:p2:t1', role: 'work', group: 'iteration:p2', section: 'iterate', createdAt: 2000, pluginActive: true, controlStatus: 'paused' },
+    });
+    const pluginNeedsAttention = makeTopic({
+      id: 'plug-ask',
+      title: 'Needs user · task 1',
+      live: true,
+      asking: true,
+      stage: 'answer',
+      managed: { pluginId: 'iteration', key: 'iter:p3:t1', role: 'work', group: 'iteration:p3', section: 'iterate', createdAt: 3000, pluginActive: true },
+    });
+    const otherPlugin = makeTopic({
+      id: 'other-plug',
+      title: 'Other plugin',
+      live: true,
+      running: true,
+      managed: { pluginId: 'monitor', key: 'm:1', role: 'work', createdAt: 4000, pluginActive: true },
+    });
+    const ordinary = makeTopic({ id: 'ord-1', title: 'Regular chat', live: true });
+
+    const topics = [
+      builtinIter,
+      pluginWithMain,
+      pluginWithMainChild,
+      pluginNoMainPaused,
+      pluginNeedsAttention,
+      otherPlugin,
+      ordinary,
+    ];
+    const heads = (el: HTMLElement): (string | null)[] => Array.from(el.querySelectorAll('.wb-topics-grp'), (g) => g.textContent);
+    const h = setupWorkbenchTopics(topics, '');
+    const view = await h.mountView();
+    expect(heads(view.element)).toEqual(['Needs your decision 1', 'Running 1', 'Idle', 'Iterations 3']);
+    const ids = Array.from(view.element.querySelectorAll<HTMLElement>('.wb-topic-row'), (r) => r.dataset.topic);
+    expect(ids).toEqual(['plug-ask', 'other-plug', 'ord-1', 'builtin-1', 'plug-main', 'plug-nomain']);
+    // Fold badge preserved on plugin iteration with main agent
+    expect(view.element.querySelector<HTMLElement>('[data-fold="plug-main"]')?.textContent?.trim()).toContain('1');
+    view.dispose();
+
+    setLocale('zh-CN');
+    const zh = h.registry.getView('topics')!.component();
+    document.getElementById('mount')!.appendChild(zh.element);
+    zh.init(undefined, makePanelInitCtx('topics'));
+    expect(heads(zh.element)).toEqual(['等你拍板 1', '进行中 1', '空闲', '迭代 3']);
+    zh.dispose();
+    h.cleanup();
+  });
 });
