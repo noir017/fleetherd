@@ -22,9 +22,6 @@ import (
 
 const legacyName = "talkcode"
 
-// cliNames are the names under which this binary is the reverse CLI.
-var cliNames = []string{"fleetherd", legacyName}
-
 // getenv reads FLEETHERD_<name>, or TALKCODE_<name> when that is unset.
 func getenv(name string) (string, bool) {
 	if v, ok := os.LookupEnv("FLEETHERD_" + name); ok {

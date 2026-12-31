@@ -10,7 +10,7 @@ import (
 )
 
 func main() {
-	// Invoked through the `fleetherd` link (or `talkcode`, legacy.go): be the reverse CLI.
+	// Invoked through the `fleetherd`, `fh`, or `talkcode` (legacy.go) link: be the reverse CLI.
 	if slices.Contains(cliNames, filepath.Base(os.Args[0])) {
 		os.Exit(runShim(os.Args[1:]))
 	}

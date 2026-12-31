@@ -12,6 +12,7 @@ import (
 //
 //	~/.fleetherd/remote/<version>/fleetherd-remote   this binary, one directory per version
 //	~/.fleetherd/remote/<version>/bin/fleetherd      symlink to it: the reverse CLI agents call
+//	~/.fleetherd/remote/<version>/bin/fh             short alias symlink to the same binary
 //	~/.fleetherd/remote/run/<ns>/daemon.sock        the resident daemon of one gateway
 //	~/.fleetherd/remote/run/<ns>/daemon.{pid,lock,log}
 //
@@ -20,6 +21,9 @@ import (
 // plus the binary's hash, so a rebuild with an unchanged version number is still a new version.
 
 var safeName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,79}$`)
+
+// cliNames are the names under which this binary is the reverse CLI.
+var cliNames = []string{"fleetherd", "fh", legacyName}
 
 func homeDir() string {
 	if h, err := os.UserHomeDir(); err == nil && h != "" {

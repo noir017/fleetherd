@@ -35,9 +35,9 @@ export function ensureReverseCliShim(platform: NodeJS.Platform = process.platfor
     // One shim under each of the CLI's names: `talkcode` is the one an agent learned before 3.0.0
     // (legacy-name.ts), and an older skill copy or a scheduled bash task may still call it.
     for (const name of CLI_NAMES) {
-      writeShimFile(path.join(dir, name), posixScript, platform !== 'win32');
+      writeShimFile(path.join(dir, name), posixScript, platform !== 'win32', false);
       if (cmdScript !== undefined) {
-        writeShimFile(path.join(dir, `${name}.cmd`), cmdScript, false);
+        writeShimFile(path.join(dir, `${name}.cmd`), cmdScript, false, true);
       }
     }
     return dir;
@@ -47,7 +47,9 @@ export function ensureReverseCliShim(platform: NodeJS.Platform = process.platfor
   }
 }
 
-function writeShimFile(shim: string, content: string, executable: boolean): void {
+function writeShimFile(shim: string, content: string, executable: boolean, isCmd: boolean): void {
+  // Never overwrite a pre-existing foreign file or symlink (e.g. another `fh` command).
+  if (!isOwnOrMissingShim(shim, content, isCmd)) return;
   // Idempotent: rewrite only when the content drifts (entry moved, node upgraded).
   if (!fs.existsSync(shim) || fs.readFileSync(shim, 'utf8') !== content) {
     fs.mkdirSync(path.dirname(shim), { recursive: true });
@@ -55,6 +57,31 @@ function writeShimFile(shim: string, content: string, executable: boolean): void
   } else if (executable) {
     fs.chmodSync(shim, 0o755);
   }
+}
+
+function isOwnOrMissingShim(shim: string, content: string, isCmd: boolean): boolean {
+  let st: fs.Stats;
+  try {
+    st = fs.lstatSync(shim);
+  } catch {
+    return true;
+  }
+  if (!st.isFile()) return false;
+  let existing: string;
+  try {
+    existing = fs.readFileSync(shim, 'utf8');
+  } catch {
+    return false;
+  }
+  if (existing === content) return true;
+  if (isCmd) {
+    if (!existing.startsWith('@echo off\r\n') || !existing.endsWith(' %*\r\n')) return false;
+    const tokens = [...existing.matchAll(/"([^"\r\n]+)"/g)].map((m) => m[1]!.replaceAll('""', '"').replaceAll('%%', '%'));
+    return tokens.length >= 2 && isCliEntry(tokens[tokens.length - 1]!);
+  }
+  if (!existing.startsWith('#!/bin/sh\nexec ') || !existing.endsWith(' "$@"\n')) return false;
+  const tokens = [...existing.matchAll(/'((?:[^'\n]|'\\'')*)'/g)].map((m) => m[1]!.replaceAll("'\\''", "'"));
+  return tokens.length >= 2 && isCliEntry(tokens[tokens.length - 1]!);
 }
 
 /**

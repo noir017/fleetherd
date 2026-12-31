@@ -14,13 +14,18 @@ import path from 'node:path';
 export const LEGACY_NAME = 'talkcode';
 
 /** The CLI's names: the bin entries, the reverse-CLI shim, the host-side link. */
-export const CLI_NAMES = ['fleetherd', LEGACY_NAME] as const;
+export const CLI_NAMES = ['fleetherd', 'fh', LEGACY_NAME] as const;
 
 /**
- * The CLI's names and the per-host directory's, as a regex alternation: what an agent ran, or the
- * path it touched, reads either way in a transcript (`talkcode skills show x`, `~/.talkcode/skills/x`).
+ * The per-host directory's names as a regex alternation (`~/.fleetherd/skills/x`, `~/.talkcode/skills/x`).
  */
-export const NAME_PATTERN = `(?:${CLI_NAMES.join('|')})`;
+export const NAME_PATTERN = `(?:fleetherd|${LEGACY_NAME})`;
+
+/**
+ * The CLI's names as a regex alternation: what an agent ran in a transcript (`fleetherd skills`,
+ * `fh skills`, `talkcode skills`).
+ */
+export const CLI_NAME_PATTERN = `(?:${CLI_NAMES.join('|')})`;
 
 type Env = Record<string, string | undefined>;
 
