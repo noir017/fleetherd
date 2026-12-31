@@ -194,7 +194,17 @@ var serviceOps = map[string]string{
 	"iteration.pause":     "pause",
 	"iteration.resume":    "resume",
 	"iteration.terminate": "terminate",
+	"task.accept":         "accept",
+	"task.reject":         "reject",
+	"tasks.approve":       "approve",
+	"task.verification":   "verification",
+	"landing.retry":       "landing.retry",
+	"iteration.settings":  "settings",
 }
+
+// requestKeyed are the operations a repeated requestId does once; a service call's operation id is that key.
+var requestKeyed = map[string]bool{"tasks.add": true, "retry": true, "pause": true, "resume": true, "terminate": true,
+	"accept": true, "reject": true, "approve": true, "verification": true}
 
 func (a *App) serviceInvoke(ctx context.Context, raw json.RawMessage) (any, error) {
 	req, err := sdk.ParseServiceInvokeRequest(raw)
@@ -206,7 +216,7 @@ func (a *App) serviceInvoke(ctx context.Context, raw json.RawMessage) (any, erro
 		return nil, sdk.NewRPCError(sdk.ErrCodeMethodNotFound, "no action "+req.Service+"/"+req.Action, nil)
 	}
 	params := req.Params
-	if (op == "tasks.add" || op == "retry" || op == "pause" || op == "resume" || op == "terminate") && req.Context.OperationID != "" {
+	if requestKeyed[op] && req.Context.OperationID != "" {
 		params = withDefault(params, "requestId", req.Context.OperationID)
 	}
 	if req.Action == "results.get" {

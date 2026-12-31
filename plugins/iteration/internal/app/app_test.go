@@ -161,6 +161,32 @@ func TestThePageNeedsAPerson(t *testing.T) {
 	}
 }
 
+// At manage another plugin takes a version in through the service as a person would; below it, it is refused.
+func TestAPluginAtManageTakesAVersionInThroughTheService(t *testing.T) {
+	a, st := newApp(t)
+	accept := func() error {
+		_, err := invoke(a, "super", "task.accept", "acc1", map[string]any{"iteration": "i1", "task": "t1", "outputRev": 1, "anyway": true})
+		return err
+	}
+	if rpcCode(accept()) == 0 {
+		t.Fatal("a plugin at assist took a version in")
+	}
+	ctx := context.Background()
+	if err := st.Tx(ctx, func(tx *store.Tx) error {
+		it, _ := tx.Iteration(ctx, "i1")
+		it.Config.Collab = engine.CollabManage
+		return tx.UpdateIteration(ctx, "i1", store.IterationUpdate{Config: &it.Config})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := accept(); err != nil {
+		t.Fatalf("a plugin at manage could not take a version in: %v", err)
+	}
+	if _, err := invoke(a, "super", "iteration.settings", "", map[string]any{"iteration": "i1"}); err != nil {
+		t.Fatalf("a plugin at manage could not read the settings: %v", err)
+	}
+}
+
 // Every entrance names an operation there is, and the manifest declares what the gateway routes to the plugin.
 func TestEveryEntranceLeadsToAnOperationTheManifestDeclares(t *testing.T) {
 	for name, table := range map[string]map[string]string{"page": pageOps, "session": sessionOps, "service": serviceOps} {

@@ -180,9 +180,6 @@ export class DaemonReverse {
     action: IpcAction,
     target: { conversationId?: ConversationId; platformId: string; address: ConversationAddress; hosted?: boolean }
   ): Promise<unknown> {
-    if (isPluginAction(action)) {
-      throw new Error(`${action.kind} is only available to agent sessions driven by the gateway, not external MCP callers`);
-    }
     this.setResolved(target.conversationId, target.platformId, !target.hosted);
     return this.handleReverse(action, target.address);
   }

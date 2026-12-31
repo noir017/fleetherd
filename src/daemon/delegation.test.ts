@@ -3603,6 +3603,29 @@ describe('Delegation: the review loop (task-new --review-by)', () => {
       /an automatic review is not offered to an external caller/
     );
     await expect(r.d.handleExternal(E, { kind: 'task-verdict', verdict: 'pass' }, at)).rejects.toThrow(/task-verdict is not offered/);
+    // Trusted caller in a coordination topic (hosted: false) is still refused.
+    await expect(
+      r.d.handleExternal(E, { kind: 'task-verdict', verdict: 'pass' }, at, { trusted: true, hosted: false })
+    ).rejects.toThrow(/task-verdict is not offered/);
+  });
+
+  it('accepts task-verdict from a trusted external caller on a hosted reviewer topic, and refuses untrusted callers', async () => {
+    const { r, heads } = await loopRig();
+    heads.set(W, sha('b'));
+    await ends(r, W, 'Built.');
+    const at = { platform: 'web', address: addrOf(R) };
+    // Untrusted caller even on the hosted reviewer topic is refused.
+    await expect(
+      r.d.handleExternal(R, { kind: 'task-verdict', verdict: 'pass' }, at, { hosted: true, trusted: false })
+    ).rejects.toThrow(/task-verdict is not offered/);
+    // Trusted caller on the hosted reviewer topic succeeds.
+    const res = (await r.d.handleExternal(
+      R,
+      { kind: 'task-verdict', verdict: 'pass' },
+      at,
+      { hosted: true, trusted: true }
+    )) as TaskActionResult;
+    expect(res.result).toMatch(/recorded|pass/i);
   });
 });
 

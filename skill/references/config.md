@@ -403,8 +403,8 @@ mcp:                       # external HTTP MCP entrance (absent = disabled)
     - name: web-agent      # 1-32 chars [a-z0-9_-], starts alphanumeric
       tokenEnv: MCP_TOKEN  # env var NAME (>=24 chars, must differ from webui token)
       tools: [skills, sessions, tasks]
-      # trusted: true      # opt-in (default false): unlocks skills writes, tasks send/review,
-                           # and tools: schedule | send_file | messages | gateway
+      # trusted: true      # opt-in (default false): unlocks skills writes, tasks send/review/verdict,
+                           # and tools: schedule | send_file | messages | gateway | iterate | plugins
       # agents: [claude]   # optional: propose sub-tasks directly in these agents' topics
 
 display:

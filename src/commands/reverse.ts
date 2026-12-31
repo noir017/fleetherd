@@ -174,6 +174,11 @@ function renderPluginCall(data: unknown): ReverseOutput {
   };
 }
 
+function renderPluginTools(data: unknown): ReverseOutput {
+  const tools = (data as { tools?: unknown[] } | undefined)?.tools ?? [];
+  return { stdout: JSON.stringify({ tools }) };
+}
+
 export function renderResult(action: IpcAction, data: unknown): ReverseOutput {
   // Commands whose answer depends only on the data, not on the options that asked for it.
   const tabular = DATA_PRINTERS[action.kind];
@@ -183,6 +188,8 @@ export function renderResult(action: IpcAction, data: unknown): ReverseOutput {
       return renderSkills(action, data);
     case 'plugin-call':
       return renderPluginCall(data);
+    case 'plugin-tools':
+      return renderPluginTools(data);
     case 'ask':
       return renderAsk(action, data);
     case 'fetch-messages':

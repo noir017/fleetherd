@@ -1,7 +1,7 @@
 {
   "id": "iteration",
   "name": "Iteration",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "apiVersion": 1,
   "entry": {
     "runtime": "exec",
@@ -764,7 +764,7 @@
     "provides": [
       {
         "id": "iteration.supervision",
-        "version": "2.2.0",
+        "version": "2.3.0",
         "title": "Iteration supervision",
         "actions": [
           {
@@ -815,6 +815,36 @@
           {
             "id": "iteration.terminate",
             "title": "End an iteration for good: nothing more is started, taken in or landed",
+            "effect": true
+          },
+          {
+            "id": "task.accept",
+            "title": "Take one version of a task's output in",
+            "effect": true
+          },
+          {
+            "id": "task.reject",
+            "title": "Send one version of a task's output back to its executor with the reason",
+            "effect": true
+          },
+          {
+            "id": "tasks.approve",
+            "title": "Approve added tasks that wait under plan review",
+            "effect": true
+          },
+          {
+            "id": "task.verification",
+            "title": "Choose whether one task is reviewed",
+            "effect": true
+          },
+          {
+            "id": "landing.retry",
+            "title": "Try the iteration's fallback branch against its target again",
+            "effect": true
+          },
+          {
+            "id": "iteration.settings",
+            "title": "Change an iteration's settings, or show them",
             "effect": true
           }
         ]

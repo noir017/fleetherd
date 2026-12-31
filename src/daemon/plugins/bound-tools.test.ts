@@ -539,7 +539,7 @@ describe('B14: bound session tools on plugin-managed topics', () => {
     });
     expect(delivered.params.value).toBe('real-arg');
 
-    // 3. External MCP caller cannot call plugin-tools or plugin-call.
+    // 3. Non-hosted external MCP caller cannot call plugin-tools or plugin-call; hosted caller can.
     await expect(
       reverse.handleExternalReverse(
         {
@@ -550,13 +550,18 @@ describe('B14: bound session tools on plugin-managed topics', () => {
         },
         { conversationId: topicId, platformId: 'web', address: managedAddr }
       )
-    ).rejects.toThrow(/only available to agent sessions/);
+    ).rejects.toThrow(/active gateway agent session/);
     await expect(
       reverse.handleExternalReverse(
         { kind: 'plugin-tools' },
         { conversationId: topicId, platformId: 'web', address: managedAddr }
       )
-    ).rejects.toThrow(/only available to agent sessions/);
+    ).rejects.toThrow(/active gateway agent session/);
+    const hostedTools = (await reverse.handleExternalReverse(
+      { kind: 'plugin-tools' },
+      { conversationId: topicId, platformId: 'web', address: managedAddr, hosted: true }
+    )) as { tools: Array<{ name: string }> };
+    expect(hostedTools.tools.map((t) => t.name)).toContain('alpha_submit_result');
   });
 
   it('extracts native MCP tool names across Claude/CodeBuddy/Codex/Agy permission shapes and rejects Bash or foreign MCP servers', () => {
