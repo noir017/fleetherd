@@ -21,7 +21,7 @@ before(async () => {
   tasks = await import('./tasks.js');
 });
 
-function fakeUi(toasts: string[]): FleetherdUI {
+function fakeUi(toasts: string[], onMenuOpen?: (entries: readonly { id?: string }[], select: (id: string) => void) => void): FleetherdUI {
   const { html, nothing, render } = lit;
   return {
     html,
@@ -33,7 +33,15 @@ function fakeUi(toasts: string[]): FleetherdUI {
     renderNotice: (o: { message: unknown; actions?: unknown }) => html`<div class="fh-notice">${o.message}${o.actions ?? nothing}</div>`,
     renderSegmentedField: (o: { options: { value: string; label: string }[]; onChange: (v: string) => void }) =>
       html`<div>${o.options.map((x) => html`<button data-seg-value=${x.value} @click=${() => o.onChange(x.value)}>${x.label}</button>`)}</div>`,
-    createMenu: () => ({ open() {}, close() {}, dispose() {}, isOpen: () => false, el: document.createElement('div') }),
+    createMenu: () => ({
+      open(_anchor: HTMLElement, entries: readonly { id?: string }[], select: (id: string) => void) {
+        onMenuOpen?.(entries, select);
+      },
+      close() {},
+      dispose() {},
+      isOpen: () => false,
+      el: document.createElement('div'),
+    }),
     showToast: (m: string) => {
       toasts.push(m);
       return { el: document.createElement('div'), dismiss() {}, dispose() {} };
@@ -56,6 +64,7 @@ function mount(current: Record<string, number> = {}) {
   const toasts: string[] = [];
   const opened: string[] = [];
   const calls: { method: string; params: unknown }[] = [];
+  let lastMenu: { entries: readonly { id?: string }[]; select: (id: string) => void } | undefined;
   const client = {
     call: async (method: string, params: unknown) => {
       calls.push({ method, params });
@@ -65,18 +74,29 @@ function mount(current: Record<string, number> = {}) {
       }
       if (method === 'ui.iteration.task') {
         const id = (params as { task: string }).task;
-        return { ...row({ id }), spec: { title: `task ${id}`, body: `what ${id} is about` }, outputs: [], runs: [] };
+        return { ...row({ id }), spec: { title: `task ${id}`, body: `what ${id} is about`, criteria: `done when ${id}` }, outputs: [], runs: [] };
       }
       return {};
     },
     openTopic: (id: string) => opened.push(id),
   } as unknown as WebviewClient;
-  const ctx = { client, ui: fakeUi(toasts), api: new api.Api(client), t: i18n.translator('en'), locale: 'en', openIteration() {}, openCreate() {}, openDecisions() {} };
+  const ctx = {
+    client,
+    ui: fakeUi(toasts, (entries, select) => {
+      lastMenu = { entries, select };
+    }),
+    api: new api.Api(client),
+    t: i18n.translator('en'),
+    locale: 'en',
+    openIteration() {},
+    openCreate() {},
+    openDecisions() {},
+  };
   const host = document.createElement('div');
   document.body.replaceChildren(host);
   let reloads = 0;
   const tab = new tasks.TasksTab({ ctx, iteration: `i${Math.random()}`, reload: () => reloads++, applied: () => {} }, host);
-  return { tab, host, opened, calls, toasts, reloads: () => reloads };
+  return { tab, host, opened, calls, toasts, reloads: () => reloads, menu: () => lastMenu };
 }
 
 const settle = () => new Promise((r) => setTimeout(r, 0));
@@ -180,4 +200,42 @@ test('only the actions the plugin offers are buttons', () => {
   const names = [...card.querySelectorAll('.itp-acts button')].map((b) => b.textContent?.trim());
   assert.deepEqual(names, ['Send back']);
   assert.equal(m.host.querySelector('input.itp-check'), null, 'nothing to accept, nothing to tick');
+});
+
+test('editing a task card from the menu pre-fills body and criteria and sends ui.iteration.task.edit', async () => {
+  const m = mount();
+  m.tab.update(board([row({ id: 't3', actions: ['edit'] })]));
+  const t3 = () => q(m.host, '.itp-row[data-task="t3"]');
+  q<HTMLButtonElement>(t3(), 'button[aria-haspopup="menu"]').click();
+  const menu = m.menu();
+  assert.ok(menu && menu.entries.some((e) => e.id === 'edit'), 'menu includes edit');
+  menu.select('edit');
+  await settle();
+
+  const bodyArea = q<HTMLTextAreaElement>(t3(), 'textarea[data-field="body"]');
+  const critArea = q<HTMLTextAreaElement>(t3(), 'textarea[data-field="criteria"]');
+  assert.equal(bodyArea.value, 'what t3 is about');
+  assert.equal(critArea.value, 'done when t3');
+
+  bodyArea.value = '';
+  bodyArea.dispatchEvent(new Event('input'));
+  critArea.value = 'new acceptance criteria';
+  critArea.dispatchEvent(new Event('input'));
+
+  // Revision moves while editing -> notice shown, user rebinds, then saves.
+  m.tab.update(board([row({ id: 't3', revision: 2, actions: ['edit'] })], 2));
+  await settle();
+  assert.match(t3().textContent ?? '', /just changed; what you wrote is kept/);
+  buttonNamed(t3(), 'Use latest revision').click();
+  buttonNamed(q(t3(), '.itp-draft'), 'Save').click();
+  await settle();
+
+  const sent = m.calls.find((c) => c.method === 'ui.iteration.task.edit');
+  assert.ok(sent);
+  const p = sent.params as Record<string, unknown>;
+  assert.equal(p.task, 't3');
+  assert.equal(p.body, '');
+  assert.equal(p.criteria, 'new acceptance criteria');
+  assert.equal(p.expectedRevision, 2);
+  assert.equal(typeof p.requestId, 'string');
 });

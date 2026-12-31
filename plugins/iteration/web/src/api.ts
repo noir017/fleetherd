@@ -78,6 +78,7 @@ export interface TaskRow {
   readonly approved: boolean;
   readonly needs?: readonly string[];
   readonly revision: number;
+  readonly specRev?: number;
   readonly outputRev?: number;
   readonly agent?: string;
   readonly workTopicId?: string;

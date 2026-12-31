@@ -96,6 +96,7 @@ var operations = map[string]manageFunc{
 		}
 		return eng.AddTasks(ctx, c.actor, engine.AddInput{Iteration: in.Iteration, Tasks: tasks, Text: in.Text, RequestID: in.RequestID})
 	},
+	"task.edit":    typed((*engine.Engine).EditTask),
 	"verify":       typed((*engine.Engine).Verify),
 	"inspect":      decide((*engine.Engine).Inspect),
 	"accept":       decide((*engine.Engine).Accept),
@@ -143,6 +144,7 @@ func (a *App) manage(ctx context.Context, op string, c call, raw json.RawMessage
 var sessionOps = map[string]string{
 	"manage.view":          "view",
 	"manage.tasks.add":     "tasks.add",
+	"manage.task.edit":     "task.edit",
 	"manage.verify":        "verify",
 	"manage.inspect":       "inspect",
 	"manage.accept":        "accept",
@@ -158,6 +160,7 @@ var sessionOps = map[string]string{
 	"manage.settings":      "settings",
 	"tool.view":            "view",
 	"tool.tasks.add":       "tasks.add",
+	"tool.task.edit":       "task.edit",
 	"tool.verify":          "verify",
 	"tool.accept":          "accept",
 	"tool.reject":          "reject",
@@ -192,6 +195,7 @@ var serviceOps = map[string]string{
 	"progress.get":        "view",
 	"results.get":         "view",
 	"task.add":            "tasks.add",
+	"task.edit":           "task.edit",
 	"task.verify":         "verify",
 	"task.inspect":        "inspect",
 	"task.retry":          "retry",
@@ -207,7 +211,7 @@ var serviceOps = map[string]string{
 }
 
 // requestKeyed are the operations a repeated requestId does once; a service call's operation id is that key.
-var requestKeyed = map[string]bool{"tasks.add": true, "retry": true, "pause": true, "resume": true, "terminate": true,
+var requestKeyed = map[string]bool{"tasks.add": true, "task.edit": true, "retry": true, "pause": true, "resume": true, "terminate": true,
 	"accept": true, "reject": true, "approve": true, "verification": true}
 
 func (a *App) serviceInvoke(ctx context.Context, raw json.RawMessage) (any, error) {
@@ -361,6 +365,7 @@ var pageOps = map[string]string{
 	"ui.iteration.board":             "view",
 	"ui.iteration.task":              "view",
 	"ui.iteration.tasks.add":         "tasks.add",
+	"ui.iteration.task.edit":         "task.edit",
 	"ui.iteration.task.verify":       "verify",
 	"ui.iteration.task.accept":       "accept",
 	"ui.iteration.task.reject":       "reject",

@@ -64,6 +64,11 @@
         "params": "{iteration, tasks: [{title, body?, criteria?, needs?: [task ids], ref?}]}, or {iteration, text} with one task a line and its details indented under it; requestId? makes a repeat add nothing twice."
       },
       {
+        "id": "manage.task.edit",
+        "title": "Update a task's body and/or acceptance criteria in place",
+        "params": "{iteration, task, body?, criteria?, expectedRevision?, requestId?}: updates only the given fields (pass body: \"\" or criteria: \"\" to clear); keeps id, source, needs, order, approval, outputs and history; expectedRevision refuses stale concurrent writes."
+      },
+      {
         "id": "manage.verify",
         "title": "Record a pass or reject verdict, with its basis, on one version of a task's output",
         "params": "{iteration, task, decision: \"pass\" | \"reject\", basis, rev?, askPerson?}: basis is what you checked and what it showed, for a reject what is wrong; rev is the output version (the current one if left out); askPerson: true has the person take it in."
@@ -135,6 +140,10 @@
       {
         "id": "tool.tasks.add",
         "title": "The add_tasks tool of a session the iteration opened"
+      },
+      {
+        "id": "tool.task.edit",
+        "title": "The edit_task tool of a session the iteration opened"
       },
       {
         "id": "tool.verify",
@@ -235,6 +244,45 @@
               "description": "Iteration id; defaults to this session's."
             }
           },
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "edit_task",
+        "description": "Update a task's body and/or acceptance criteria in place. Unset fields keep their current value; pass an empty string to clear. Does not trigger rework or rewrite past outputs.",
+        "action": "tool.task.edit",
+        "scope": "bound",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "iteration": {
+              "type": "string",
+              "description": "Iteration id; defaults to this session's."
+            },
+            "task": {
+              "type": "string",
+              "description": "Task id."
+            },
+            "body": {
+              "type": "string",
+              "description": "New task body; omit to keep current, pass empty string to clear."
+            },
+            "criteria": {
+              "type": "string",
+              "description": "New acceptance criteria; omit to keep current, pass empty string to clear."
+            },
+            "expectedRevision": {
+              "type": "integer",
+              "description": "The task's revision as you saw it; a newer one refuses."
+            },
+            "requestId": {
+              "type": "string",
+              "description": "Repeating a call with the same requestId does it once."
+            }
+          },
+          "required": [
+            "task"
+          ],
           "additionalProperties": false
         }
       },
@@ -768,7 +816,7 @@
     "provides": [
       {
         "id": "iteration.supervision",
-        "version": "2.3.0",
+        "version": "2.4.0",
         "title": "Iteration supervision",
         "actions": [
           {
@@ -789,6 +837,11 @@
           {
             "id": "task.add",
             "title": "Add tasks to an iteration",
+            "effect": true
+          },
+          {
+            "id": "task.edit",
+            "title": "Update a task's body and/or acceptance criteria in place",
             "effect": true
           },
           {
