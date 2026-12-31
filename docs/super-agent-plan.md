@@ -124,7 +124,9 @@ The Go plugin tracks the last checked position per topic and supplies new messag
 
 ### Acting on unfinished work
 
-The duty agent considers the original request, current progress and behavior instructions to decide whether and how to intervene. The following examples illustrate choices the user can adjust through those instructions.
+While processing the current batch, the duty agent uses the original request, recent conversation and behavior instructions to decide whether, when and how to intervene. The Go plugin supplies the user's last interaction time, the time of their last message in the topic, current activity, available background task information and pause and takeover status. It neither classifies user participation nor makes a separate model call to decide when to intervene.
+
+Presence controls duty transitions and tool approval routing. A recent message or an absence alone cannot determine whether to follow up. Explicit pauses, takeovers and stops remain in force as described in section 4. The following examples illustrate choices the user can adjust through behavior instructions.
 
 - If testing or pushing changes was missed, ask the original agent to complete the missing steps in its topic and verify the result later.
 - After repeated failures, assign a worker to investigate independently or intervene directly.
