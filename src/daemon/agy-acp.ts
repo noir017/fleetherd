@@ -32,7 +32,7 @@ import { agyBudget } from './agy-relay.js';
  *     compacts — see AgyTurnWatch.usage.
  *   - **No quota over ACP**, so it is still a one-shot `agy -p=/usage` (quota-meter.ts).
  *   - **Tool names in the title.** `kind` is good for the common tools; the rest are `other`, titled
- *     `Run <tool name>` (`Run invoke_subagent`, `Run mcp_chat_send_file`). See agyAcpToolLabel.
+ *     `Run <tool name>` (`Run invoke_subagent`, `Run mcp_fh_send_file`). See agyAcpToolLabel.
  *
  * ⚠️ HYRUM'S LAW: the warning chunk's shape, the summed usage and the `Run <name>` title are agy's
  * behaviour, not ACP's. agy-acp.test.ts replays the captured frames, so a change shows there; each
@@ -307,8 +307,8 @@ export function agyToolLabel(name: string): string | undefined {
  *
  * Needed for the calls `agy acp` files as `kind: "other"`, whose title is `Run <tool name>`: a
  * subagent (`Run invoke_subagent`, which the stream-json runtime showed as a Task) and every MCP
- * tool, the gateway's own `send_file` among them (`Run mcp_chat_send_file` — agy joins server and
- * tool with single underscores, where the generic rule expects Claude Code's `mcp__chat__send_file`).
+ * tool, the gateway's own `send_file` among them (`Run mcp_fh_send_file` — agy joins server and
+ * tool with single underscores, where the generic rule expects Claude Code's `mcp__fh__send_file`).
  * Read off the title because that is in the schema: agy also sends the bare name as a `name` field,
  * but the SDK's validation strips a field ACP does not define before the gateway sees the update.
  */

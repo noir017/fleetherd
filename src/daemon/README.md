@@ -2248,7 +2248,7 @@ and writes land in cwd (so `--add-dir` is unneeded). What `agy acp` 1.5.1 does i
   strip, not the turn's footer. (A 5 s wait at the turn's end, which dropped a later reading, lost
   the quota on the first turn after a restart on a remote host, measured 2026-11-06.)
 - **Tool labels.** Calls of kind `other` are titled `Run <tool>`; `agyAcpToolLabel` reads the tool
-  from there (`invoke_subagent` → Task, `mcp_chat_send_file` → `send_file`). agy also sends a `name`
+  from there (`invoke_subagent` → Task, `mcp_fh_send_file` → `send_file`). agy also sends a `name`
   field, but the SDK's validation strips it. Its generic `call_mcp_tool` is the exception: kind
   `execute`, title `Bash`, and the server and tool only in the input — `agyMcpCall` reads those and
   labels the row `MCP <tool>` with the server as the preview. The same name heads the permission
@@ -2364,7 +2364,8 @@ path.
 What replaced it:
 
 - **Native tools**, ACP only. `acpMcpServers` lists `fleetherd mcp` — named `chat`, so Claude
-  Code shows `mcp__chat__send_file` — in `session/new` *and* `session/load`, as a stdio server the
+- **Native tools**, ACP only. `acpMcpServers` lists `fleetherd mcp` — named `fh`, so Claude
+  Code shows `mcp__fh__send_file` — in `session/new` *and* `session/load`, as a stdio server the
   harness starts per session (for an agent on a remote host the gateway serves that session
   in-process instead: `remote-hosts.ts` runCli). Stdio because every ACP agent must support it (2026-10-09: cc, cx and
   oc also advertise http, which would mean a listening port where there is only a 0600 socket).
@@ -2385,7 +2386,7 @@ What replaced it:
   `FLEETHERD_NO_SKILL_LINK=1` turns it off — set it on a test daemon run from a checkout, or
   it repoints the live daemon's link at the checkout until the live one next spawns an agent.
 - **agy gets the tools over ACP** like the others — `agy acp` takes stdio MCP servers in
-  `session/new` and names them `mcp_chat_send_file` (probed 2026-11-06).
+  `session/new` and names them `mcp_fh_send_file` (probed 2026-11-06).
 
 #### Why nothing of the gateway's is in the prompt
 

@@ -209,10 +209,17 @@ export function decidePermission(req: RequestPermissionRequest): RequestPermissi
 }
 
 /**
+/**
+ * The MCP server name the gateway's native tools are filed under (`fh`, short for fleetherd) —
+ * Claude Code shows `mcp__fh__send_file`, agy shows `mcp_fh_send_file`.
+ */
+export const NATIVE_TOOLS_SERVER = 'fh';
+
+/**
  * Extracts the bare tool name when a permission request targets the gateway's native MCP server
  * (`NATIVE_TOOLS_SERVER`). Returns `undefined` for non-MCP calls, other MCP servers, or shell executions.
  */
-export function nativeMcpToolOf(req: RequestPermissionRequest, serverName = 'chat'): string | undefined {
+export function nativeMcpToolOf(req: RequestPermissionRequest, serverName = NATIVE_TOOLS_SERVER): string | undefined {
   const tc = req.toolCall;
   if (tc.kind === 'execute') return undefined;
   const agy = agyMcpCall(tc.rawInput);
