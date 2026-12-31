@@ -156,15 +156,15 @@
 | C06 | 没做 | C05 | §6 通过 Agent 和 WebUI 查看和控制自动调度 | 验证暂停、恢复、接管和交还，核对页面与 Agent 所见状态一致，无单独授权步骤 | `src/daemon/plugins/`, `src/platform/webui/`, `src/platform/workbench.ts` |
 | C07 | 完成 | B35 | §3 提供插件定时触发接口，保留来源、恢复与取消语义 | 假时钟验证重启跨触发点不重复，卸载后不执行，不能借插件注册网关任意命令 | `src/daemon/plugins/`, `src/daemon/schedule-service.ts` |
 | C08 | 没做 | B35 | §7 实现自动工作并发、同问题重试和每话题催办冷却 | 用 3 并发、3 次额外重试和 30 分钟冷却测试临界点、重启和配置更新，人工聊天不占额 | `plugins/super-agent/` |
-| C09 | 没做 | C06, C07, C08 | §6 通过事件和定时巡检监控话题、定时任务和迭代 | 重复上报同一异常只分析一次，闲置话题无变化时零模型调用，暂停和停用后不唤醒 | `plugins/super-agent/` |
+| C09 | 没做 | C06, C07, C08 | §6 话题、定时任务和迭代的事件与巡检共用去重队列，无需分类模型 | 空闲立即唤醒，忙时只排队，批次结束立即处理余项。同一事件只处理一次，空巡检零调用，暂停、接管和停用时不唤醒 | `plugins/super-agent/` |
 | C10 | 没做 | B28, C04, C09 | §6 每批新建值班会话，按工作记录接续跟进、非关键问题转交和聊天确认 | 同一问题连续唤醒两次，验证话题不变、会话代次更新、上批对话不进入新上下文，主对话和工作会话不受影响。覆盖接管和按用户答复执行，保留真实来源 | `plugins/super-agent/`, `src/daemon/plugins/` |
-| C11 | 没做 | C09 | §6 按普通、重要、紧急分级记录和通知，合并同一问题 | 重复异常仅一条未读，普通只记账，紧急走现有推送，无订阅仍有页面提示 | `plugins/super-agent/`, `src/platform/webui/` |
+| C11 | 没做 | C09 | §6 根据值班 Agent 的判断分级通知，合并同一问题 | 普通进展只记账，重要异常仅一条未读，紧急事项走推送，无订阅仍有页面提示。通知等级不影响唤醒 | `plugins/super-agent/`, `src/platform/webui/` |
 | C12 | 没做 | C10, C11 | §6 按计划生成简报，在本人回归时交付值班报告 | 连续切换设备只交接一次，区分已处理与待决定事项并链接原话题，定时简报遵守授权 | `plugins/super-agent/` |
 | C13 | 没做 | B35 | §6 保存代审配置并判断范围，默认关闭 | 覆盖仅工作会话、指定 Agent、全局排除、值班 Agent 自审、人工接管、强制拒绝路径及撤销 | `src/core/`, `src/daemon/plugins/` |
 | C14 | 没做 | C13 | §6 通过 Agent 和 WebUI 调整代审设置和预览范围 | 从默认关闭开始，让 Agent 启用代审、调整范围与排除名单、收紧和关闭，核对页面状态 | `src/daemon/plugins/`, `src/platform/webui/`, `src/platform/workbench.ts` |
 | C15 | 没做 | C13, C04 | §6 实现单个权限请求的归属状态机，沿用原始截止时间 | 假时钟复现第 1 节，覆盖到期同刻、已经离线、撤回、回归、跨设备抢答，最多一个有效决定 | `src/core/`, `src/daemon/plugins/` |
 | C16 | 没做 | C15, C14 | §6 在 ACP 入口核对归属，支持聊天答复和卡片，失败不放行 | 以假 ACP 验证永久允许不可代选、无可用选项转人、超时拒绝、撤回失效，自动审查器不变 | `src/daemon/agent-acp.ts`, `src/daemon/daemon-menus.ts`, `src/daemon/plugins/`, `AGENTS.md`, `docs/security-invariants.md` |
-| C17 | 没做 | C16, C10 | §6 区分 Agent 转交用户决定和值班 Agent 自主代审，答复绑定单次请求 | 验证 Agent 能提交用户在聊天中的决定。拒绝错配、过期、重复、冒充和自审，忙碌或失败转交用户，不另派审批 Agent | `src/daemon/plugins/`, `plugins/super-agent/` |
+| C17 | 没做 | C16, C10 | §6 区分 Agent 转交用户决定和值班 Agent 自主代审，答复绑定单次请求 | 核对聊天决定和代审来源。忙时排队，出队前复查，失败转用户。拒绝错配、过期、重复、冒充和自审，不另派审批 Agent | `src/daemon/plugins/`, `plugins/super-agent/` |
 | C18 | 没做 | C17 | §6 为代审落审计记录并同步原请求卡与值班记录 | 模拟审批前回归和提交后回归，核对决定者、理由、时间、脱敏、最终状态与迟到回复 | `src/daemon/plugins/`, `src/platform/webui/`, `plugins/super-agent/` |
 | C19 | 没做 | C12, C18 | §8 验证跨设备离线转审、回归和全程聊天操作 | 重放第 1 节，验证值班代审不阻塞主对话，用户回来后迟到决定失效，覆盖重启与无推送。关闭 WebUI 跑通第 8 节委托流程，核对卡片、工具执行次数、执行者和报告链接 | `test/e2e/webui/`, `test/gateway-plugins/`, `docs/` |
 

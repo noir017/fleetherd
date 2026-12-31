@@ -18,7 +18,7 @@ Suppose the operator sets a 30-minute inactivity threshold, enables duty mode an
 | --- | --- | --- |
 | 09:00 | Last user interaction | The gateway records the time. Leaving the page open does not refresh it |
 | 09:10 | A worker asks to use a tool once | The operator gets the usual permission card first |
-| 09:30 | All devices have been quiet for 30 minutes | Duty starts. The duty agent receives the still-valid request immediately |
+| 09:30 | All devices have been quiet for 30 minutes | Duty starts. The still-valid request enters the queue immediately. An idle duty agent starts work at once |
 | 09:31 | The operator sends a message on another device before the duty agent answers | Control returns to the operator. A late agent decision has no effect. The request can be resolved only once |
 | 09:32 | The operator opens the pinned topic | A handoff report links to the original request, related work and outstanding decisions |
 
@@ -76,7 +76,7 @@ Keep failed, waiting, paused and manually controlled topics visible. Restore con
 
 ### Follow-up and delivery
 
-**Monitor globally and follow selected topics closely.** The Go plugin uses events and periodic checks to detect changes in visible topics, failed schedules and blocked iterations. Call the model only for anomalies or decisions. Unchanged idle topics consume no tokens. Users can ask for updates at any time.
+**Monitor globally and follow selected topics closely.** The Go plugin uses events and periodic checks to detect changes in visible topics, failed schedules and blocked iterations. Checks that find no new work skip the model call. Users can ask for updates at any time.
 
 Users can flag topics for closer attention. Super Agent can also select them based on the conversation. Record the goal and follow progress until completion or cancellation.
 
@@ -101,6 +101,14 @@ Use `modernc.org/sqlite`. Verify Linux amd64 and arm64 builds with `CGO_ENABLED=
 
 ## 6. Duty and delegated permissions
 
+### One queue for duty work
+
+The Go plugin queues new events and deduplicates them by event ID. Periodic checks add missed items to the same queue. The duty agent judges urgency and decides whether and how to intervene. No priority classification or separate model call precedes wake-up.
+
+- Wake an idle duty agent immediately when work arrives.
+- While a batch runs, queue arrivals without interrupting the batch or starting a second duty session in parallel.
+- When the batch ends, start the next one immediately if valid items remain. Stop when the queue is empty. Respect pause, takeover and deactivation throughout.
+
 ### A fresh session for each batch
 
 **Each time the duty agent wakes, it handles one batch of pending work in a fresh session.** Even two batches about the same issue seconds apart start with separate contexts. The plugin needs no reuse rules based on elapsed time, relatedness, turn count, cache status or token usage. A check that finds nothing to assess skips the model call.
@@ -123,7 +131,8 @@ Start duty after configurable inactivity. Following its behavior instructions, t
 | Condition | Handling |
 | --- | --- |
 | Duty agent's own request, manual takeover, delegation disabled or outside scope | Ask the user for a decision and accept a reply in chat. Preserve mandatory denial for automatic reviewers and other restricted flows |
-| Duty agent busy, refers, fails or cannot decide | Keep both chat and card responses available. Silence never grants permission |
+| Duty agent busy | Queue the request and keep chat and card responses available. Recheck eligibility before the next batch. Queuing preserves the original deadline |
+| Duty agent refers, fails or cannot decide | Keep both chat and card responses available. Silence never grants permission |
 | Withdrawal, session termination or expiry | Close the request and ignore late replies. Decline unanswered requests as today |
 | User returns, disables delegation, narrows scope or answers first | Revoke outstanding delegated authority and recheck at settlement. Completed actions stand |
 
@@ -135,7 +144,7 @@ Current [permission cards](../src/daemon/daemon-menus.ts) use a [one-hour defaul
 
 ### Notifications and cost
 
-Record routine progress silently. Important exceptions create unread messages in the main topic. Urgent items also use Web Push with a visible fallback. Group repeat alerts for the same issue. Support scheduled briefings and link outstanding items in the handoff report.
+The duty agent selects how to notify the user after assessing an item. Record routine progress silently. Important exceptions create unread messages in the main topic. Urgent items also use Web Push with a visible fallback. Group repeat alerts for the same issue. Support scheduled briefings and link outstanding items in the handoff report.
 
 Limit only Super Agent automation concurrency, retries and follow-up frequency. Direct user conversations, subsequent work in contacted topics, existing schedules and iterations do not count. The first version omits global cost, call and token budgets.
 
@@ -154,7 +163,7 @@ Generate Web UI settings from the manifest. Group main, duty and worker selectio
 **Choices to verify during implementation**
 
 - In P3 test missing usage, session replacement, recovery, input budgets and tool discovery on real harnesses. Avoid hidden per-turn instructions.
-- In P3 check cross-platform identity for multiple operators, queue limits while the duty agent is busy, expiry precedence and actual worker tools. Task names alone cannot establish read-only execution.
+- In P3 check cross-platform identity for multiple operators, expiry and withdrawal while queued, expiry precedence and actual worker tools. Task names alone cannot establish read-only execution.
 - In P4 verify that lowering involvement cancels queued actions beyond the new level and that queries protect restricted artifacts.
 
 ## 8. Acceptance and rollback
