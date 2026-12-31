@@ -95,11 +95,17 @@ Edit the iteration queue directly through its management tools. For discussion, 
 Use `modernc.org/sqlite`. Verify Linux amd64 and arm64 builds with `CGO_ENABLED=0`, without a C compiler or system SQLite library. Storage resides with the plugin at the gateway. Remote agents access it through tools. The gateway owns active instructions and grants. Memory cannot grant authority. Check the base version and the change the user confirmed. Even on duty, an agent's proposal alone cannot count as user approval.
 
 1. Record recoverable progress as events arrive. Query state, changes since the last position and necessary source excerpts. Skip consolidation when nothing changed.
-2. Use the same temporary worker role for consolidation during idle time, before planned session replacement and after abnormal exits. Advance the checkpoint after a successful write. Retain unfinished ranges and deduplicate during recovery.
+2. Use a temporary worker for consolidation when the main session is idle, before planned replacement of the main session and after abnormal exits. Advance the checkpoint after a successful write. Retain unfinished ranges and deduplicate during recovery.
 3. Reuse the main session and its cache where possible. The harness controls native compaction. For agents without reliable compaction, replace the underlying session at a safe turn boundary. The new session uses tools to read core notes, open work and relevant history. The pinned topic stays in place.
 4. Bound model input and split extensive history across temporary work sessions. Test with a roughly 256K window and with an agent that reports no usage. Cache expiration and context exhaustion are separate events. No universal exact replacement threshold is assumed.
 
 ## 6. Duty and delegated permissions
+
+### A fresh session for each batch
+
+**Each time the duty agent wakes, it handles one batch of pending work in a fresh session.** Even two batches about the same issue seconds apart start with separate contexts. The plugin needs no reuse rules based on elapsed time, relatedness, turn count, cache status or token usage. A check that finds nothing to assess skips the model call.
+
+Keep the duty topic and its history. Before the next batch, replace the underlying session at a turn boundary using [ResetTopicSession](../sdk/go/topics.go). The main chat and active workers continue uninterrupted. The fresh session uses tools to read the active instructions, current batch and relevant work records, consulting original sources as needed. The duty agent records decisions, evidence and open items as it works. The next batch can continue from those records without replaying the previous conversation or running a separate memory consolidation step for every batch.
 
 ### Presence
 
