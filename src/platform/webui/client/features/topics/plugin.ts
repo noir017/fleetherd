@@ -32,6 +32,7 @@ import type { ContributionRegistry, ResolvedMenuItem } from '../../plugins/regis
 import { text } from '../../services/api.js';
 import type { OverlayManager } from '../../services/overlays.js';
 import { StarredFiles, type StarredFilesDeps } from './starred-files.js';
+import { displayParents } from './group.js';
 import { effectiveFinishedCount, FINISHED_INLINE_MAX, IterateSubagentsStore, renderFinishedSubagentRows } from './iterate-subagents.js';
 import { createTopicPrefetcher, type TopicPrefetchDeps, type TopicPrefetcher } from './prefetch.js';
 import {
@@ -411,9 +412,10 @@ function appendManagedCollapsedTopics(
 ): number {
   const row = painted.rows[mainIdx]!;
   const t = row.t;
-  if (painted.filtering || t.managed?.role !== 'primary' || row.shut) return mainIdx;
+  if (painted.filtering || (t.managed?.role !== 'primary' && !t.managed?.groupRoot) || row.shut) return mainIdx;
+  const parents = displayParents(allTopics);
   const collapsed = allTopics
-    .filter((child) => child.parent === t.id && isManagedCollapsed(child) && child.id !== ctx.activeTopicId)
+    .filter((child) => (child.parent === t.id || parents.get(child.id) === t.id) && isManagedCollapsed(child) && child.id !== ctx.activeTopicId)
     .sort((a, b) => (b.lastAt ?? 0) - (a.lastAt ?? 0));
   if (collapsed.length === 0) return mainIdx;
   const { end } = collectShownChildren(painted.rows, mainIdx, row.depth, pushTopicRow);

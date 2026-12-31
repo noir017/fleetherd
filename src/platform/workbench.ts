@@ -63,6 +63,12 @@ export interface ManagedTopicMeta {
   readonly pluginId: string;
   readonly key: string;
   readonly role: 'primary' | 'work';
+  /** Shared display group derived from `pluginId:scopeId` for collapsible sidebar grouping (separate from delegation `parent`). */
+  readonly group?: string;
+  /** True when this topic is the designated group entry (e.g. primary or manager session within its `group`). */
+  readonly groupRoot?: boolean;
+  /** Creation timestamp (ms) used to pick a stable group entry when no `groupRoot` exists. */
+  readonly createdAt?: number;
   readonly pinned?: boolean;
   /** Sidebar visibility for managed work sessions (`visible` when omitted). */
   readonly visibility?: 'visible' | 'collapsed';

@@ -35,7 +35,7 @@ export interface TopicIcons {
 }
 
 /** What a walk below a topic reads of each row. */
-export type RunRow = Pick<Topic, 'id' | 'parent' | 'running' | 'runningSince' | 'bg'>;
+export type RunRow = Pick<Topic, 'id' | 'parent' | 'running' | 'runningSince' | 'bg' | 'managed'>;
 
 export interface SubtreeRunInfo {
   /** A turn running below, or background work a topic below is waiting on (its `bg`). */
@@ -94,6 +94,7 @@ export interface TopicTree {
   kids: Record<string, Topic[]>;
   forks: Record<string, Topic[]>;
   roots: Topic[];
+  parentOf?: ReadonlyMap<string, string>;
 }
 
 export interface TopicConversation {

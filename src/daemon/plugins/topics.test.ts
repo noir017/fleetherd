@@ -971,4 +971,38 @@ describe('PluginTopicManager (B02, B03, B16 gateway half)', () => {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('persists scopeId and purpose across restart without setting parentTopicId for display grouping', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fleetherd-plugin-topics-group-'));
+    try {
+      const h1 = makeHarness({ dir, authorizer: () => ({ decision: 'allow' }) });
+      const mgr = (await h1.callAs('iteration', TOPICS_METHODS.open, {
+        operationId: 'op-group-mgr-1',
+        key: 'iter:it-1:manager',
+        agentId: 'cc',
+        scopeId: 'it-1',
+        purpose: 'manager',
+        title: 'Demo · main agent',
+      })) as { topic: { topicId: string } };
+      const work = (await h1.callAs('iteration', TOPICS_METHODS.open, {
+        operationId: 'op-group-work-1',
+        key: 'iter:it-1:t1:work',
+        agentId: 'cc',
+        scopeId: 'it-1',
+        purpose: 'work',
+        title: 'Demo · task 1',
+      })) as { topic: { topicId: string } };
+
+      // Reload fresh ConversationStore from disk to simulate restart
+      const h2 = makeHarness({ dir, authorizer: () => ({ decision: 'allow' }) });
+      const mgrRec = h2.store.recordOf(mgr.topic.topicId)?.managed;
+      const workRec = h2.store.recordOf(work.topic.topicId)?.managed;
+      expect(mgrRec).toMatchObject({ pluginId: 'iteration', scopeId: 'it-1', purpose: 'manager' });
+      expect(workRec).toMatchObject({ pluginId: 'iteration', scopeId: 'it-1', purpose: 'work' });
+      expect(mgrRec?.parentTopicId).toBeUndefined();
+      expect(workRec?.parentTopicId).toBeUndefined();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
