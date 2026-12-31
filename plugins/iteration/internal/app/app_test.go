@@ -12,6 +12,7 @@ import (
 	"time"
 
 	sdk "github.com/noir017/fleetherd/sdk/go"
+	"github.com/noir017/fleetherd/sdk/go/memory"
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/engine"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
@@ -23,15 +24,20 @@ const executorTopic = "web#main#exec"
 // asks the gateway.
 func newApp(t *testing.T) (*App, *store.Store) {
 	t.Helper()
-	st, err := store.Open(t.TempDir(), func() int64 { return time.Now().UnixMilli() })
+	dir := t.TempDir()
+	st, err := store.Open(dir, func() int64 { return time.Now().UnixMilli() })
 	if err != nil {
 		t.Fatal(err)
 	}
-	eng := engine.New(engine.Options{Store: st})
+	mem, err := memory.Open(context.Background(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng := engine.New(engine.Options{Store: st, Memory: mem})
 	a := New(io.Discard)
-	a.st, a.eng = st, eng
+	a.st, a.mem, a.eng = st, mem, eng
 	close(a.ready)
-	t.Cleanup(func() { eng.Stop(); _ = st.Close() })
+	t.Cleanup(func() { eng.Stop(); _ = st.Close(); _ = mem.Close() })
 	ctx := context.Background()
 	err = st.Tx(ctx, func(tx *store.Tx) error {
 		cfg := store.Config{Title: "demo", Workspace: engine.WorkspaceWorktree, Collab: engine.CollabAssist, PlanReview: "first", Stop: "list"}
@@ -73,6 +79,11 @@ func rpcCode(err error) int {
 
 func invoke(a *App, caller, action, opID string, params any) (any, error) {
 	return a.serviceInvoke(context.Background(), raw(map[string]any{"service": SupervisionService, "action": action, "params": params,
+		"context": map[string]any{"caller": caller, "chain": []string{caller}, "deadlineMs": 5000, "callToken": "tok", "operationId": opID}}))
+}
+
+func invokeService(a *App, service, caller, action, opID string, params any) (any, error) {
+	return a.serviceInvoke(context.Background(), raw(map[string]any{"service": service, "action": action, "params": params,
 		"context": map[string]any{"caller": caller, "chain": []string{caller}, "deadlineMs": 5000, "callToken": "tok", "operationId": opID}}))
 }
 
@@ -209,6 +220,7 @@ func TestEveryEntranceLeadsToAnOperationTheManifestDeclares(t *testing.T) {
 			Provides []struct {
 				ID      string
 				Actions []struct{ ID string }
+				Events  []struct{ ID string }
 			}
 		}
 	}
@@ -229,14 +241,28 @@ func TestEveryEntranceLeadsToAnOperationTheManifestDeclares(t *testing.T) {
 			t.Errorf("tool action %s is answered by nothing", tool.Action)
 		}
 	}
-	served := map[string]bool{}
-	for _, a := range m.Services.Provides[0].Actions {
-		served[a.ID] = true
+	byService := map[string]map[string]bool{}
+	eventsByService := map[string]map[string]bool{}
+	for _, svc := range m.Services.Provides {
+		byService[svc.ID] = map[string]bool{}
+		for _, a := range svc.Actions {
+			byService[svc.ID][a.ID] = true
+		}
+		eventsByService[svc.ID] = map[string]bool{}
+		for _, ev := range svc.Events {
+			eventsByService[svc.ID][ev.ID] = true
+		}
 	}
 	for k := range serviceOps {
-		if !served[k] {
+		if !byService[SupervisionService][k] {
 			t.Errorf("service action %s is not in the manifest", k)
 		}
+	}
+	if !byService[TasksService]["submit"] {
+		t.Errorf("service action %s/submit is not in the manifest", TasksService)
+	}
+	if !eventsByService[TasksService][EventTaskSubmitted] {
+		t.Errorf("service event %s/%s is not in the manifest", TasksService, EventTaskSubmitted)
 	}
 }
 
@@ -343,6 +369,114 @@ func TestManageActionsSayEveryFieldTheirToolTakes(t *testing.T) {
 	}
 }
 
+func TestEditTaskThroughAllEntrances(t *testing.T) {
+	a, st := newApp(t)
+	ctx := context.Background()
+
+	// 1. Agent via manage.task.edit
+	out1, err := session(a, "web#main#other", "manage.task.edit", map[string]any{
+		"iteration": "i1", "task": "t1", "body": "agent body", "criteria": "agent criteria",
+	})
+	if err != nil {
+		t.Fatalf("manage.task.edit: %v", err)
+	}
+	r1 := out1.(engine.EditTaskResult)
+	if r1.Spec.Body != "agent body" || r1.Spec.Criteria != "agent criteria" || r1.SpecRev != 2 {
+		t.Fatalf("manage.task.edit result: %+v", r1)
+	}
+
+	// 2. Bound session via tool.task.edit (iteration omitted, bound from session)
+	out2, err := session(a, executorTopic, "tool.task.edit", map[string]any{
+		"task": "t1", "body": "", "expectedRevision": r1.Revision,
+	})
+	if err != nil {
+		t.Fatalf("tool.task.edit: %v", err)
+	}
+	r2 := out2.(engine.EditTaskResult)
+	if r2.Spec.Body != "" || r2.Spec.Criteria != "agent criteria" || r2.SpecRev != 3 {
+		t.Fatalf("tool.task.edit result: %+v", r2)
+	}
+
+	// 3. Stale expectedRevision via viewCall
+	_, err = a.viewCallRaw(ctx, raw(map[string]any{
+		"instance": "x", "view": ViewPage, "method": "ui.iteration.task.edit",
+		"params":  map[string]any{"iteration": "i1", "task": "t1", "criteria": "stale", "expectedRevision": r1.Revision},
+		"context": map[string]any{"operator": "owner", "actor": "operator", "view": ViewPage},
+	}))
+	var rpcErr *sdk.RPCError
+	var errData struct{ Reason, Code string }
+	if !errors.As(err, &rpcErr) || rpcErr.Code != sdk.ErrCodeInvalidParams || json.Unmarshal(rpcErr.Data, &errData) != nil || errData.Reason != engine.RefusedStale {
+		t.Fatalf("expected stale refusal, got: %v", err)
+	}
+
+	// 4. Human via ui.iteration.task.edit with fresh expectedRevision
+	out3, err := a.viewCallRaw(ctx, raw(map[string]any{
+		"instance": "x", "view": ViewPage, "method": "ui.iteration.task.edit",
+		"params":  map[string]any{"iteration": "i1", "task": "t1", "criteria": "human criteria", "expectedRevision": r2.Revision},
+		"context": map[string]any{"operator": "owner", "actor": "operator", "view": ViewPage},
+	}))
+	if err != nil {
+		t.Fatalf("ui.iteration.task.edit: %v", err)
+	}
+	r3 := out3.(engine.EditTaskResult)
+	if r3.Spec.Body != "" || r3.Spec.Criteria != "human criteria" {
+		t.Fatalf("ui.iteration.task.edit result: %+v", r3)
+	}
+
+	// 5. Supervision service: refused at assist, allowed at manage.
+	if _, err := invoke(a, "super", "task.edit", "op-edit-1", map[string]any{"iteration": "i1", "task": "t1", "body": "denied"}); rpcCode(err) != sdk.ErrCodePermissionDenied {
+		t.Fatalf("plugin at assist should be refused, got: %v", err)
+	}
+	if err := st.Tx(ctx, func(tx *store.Tx) error {
+		it, _ := tx.Iteration(ctx, "i1")
+		it.Config.Collab = engine.CollabManage
+		return tx.UpdateIteration(ctx, "i1", store.IterationUpdate{Config: &it.Config})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	out4, err := invoke(a, "super", "task.edit", "op-edit-2", map[string]any{
+		"iteration": "i1", "task": "t1", "body": "plugin body", "expectedRevision": r3.Revision,
+	})
+	if err != nil || out4.(engine.EditTaskResult).Spec.Body != "plugin body" {
+		t.Fatalf("plugin at manage task.edit: %+v %v", out4, err)
+	}
+
+	// 6. Per-task agent/model/method overrides via add + edit (agent & human viewCall) and clearing back to defaults.
+	if err := st.Tx(ctx, func(tx *store.Tx) error {
+		it, _ := tx.Iteration(ctx, "i1")
+		it.Config.Workers = []store.Candidate{{Agent: "cc", Model: "m-cc"}, {Agent: "cx", Model: "m-cx"}}
+		it.Config.Method = "iter-default-method"
+		return tx.UpdateIteration(ctx, "i1", store.IterationUpdate{Config: &it.Config})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	addOut, err := session(a, "web#main#other", "manage.tasks.add", map[string]any{
+		"iteration": "i1",
+		"tasks":     []map[string]any{{"title": "override task", "agent": "cx", "model": "m-override", "method": "task-method"}},
+	})
+	if err != nil {
+		t.Fatalf("manage.tasks.add override: %v", err)
+	}
+	addedRes := addOut.(engine.AddResult)
+	if len(addedRes.Tasks) != 1 || addedRes.Tasks[0].EffectiveAgent != "cx" || addedRes.Tasks[0].EffectiveModel != "m-override" || addedRes.Tasks[0].EffectiveMethod != "task-method" {
+		t.Fatalf("added override task row: %+v", addedRes.Tasks)
+	}
+	tid := addedRes.Tasks[0].ID
+	clearOut, err := a.viewCallRaw(ctx, raw(map[string]any{
+		"instance": "x", "view": ViewPage, "method": "ui.iteration.task.edit",
+		"params":  map[string]any{"iteration": "i1", "task": tid, "agent": "", "model": "", "method": ""},
+		"context": map[string]any{"operator": "owner", "actor": "operator", "view": ViewPage},
+	}))
+	if err != nil {
+		t.Fatalf("ui.iteration.task.edit clear overrides: %v", err)
+	}
+	cleared := clearOut.(engine.EditTaskResult)
+	if cleared.Spec.Agent != "" || cleared.Spec.Model != "" || cleared.Spec.Method != "" ||
+		len(cleared.Tasks) != 1 || cleared.Tasks[0].EffectiveAgent != "cc" || cleared.Tasks[0].EffectiveModel != "m-cc" || cleared.Tasks[0].EffectiveMethod != "iter-default-method" {
+		t.Fatalf("cleared overrides result: %+v", cleared)
+	}
+}
+
 func TestThePluginAsksForWhatItsManifestLists(t *testing.T) {
 	raw, err := os.ReadFile("../../fleetherd-gateway-plugin.json")
 	if err != nil {
@@ -423,5 +557,392 @@ func TestAToolsJSONTextIsTheFormsList(t *testing.T) {
 	}
 	if cur.Manager == nil || cur.Concurrency != 2 {
 		t.Fatal("the settings merged into were changed")
+	}
+}
+
+func TestTasksSubmitDeliveryDedupConflictAuthAndEvents(t *testing.T) {
+	a, st := newApp(t)
+	var published []sdk.ServicePublishParams
+	a.publish = func(_ context.Context, params sdk.ServicePublishParams) error {
+		published = append(published, params)
+		return nil
+	}
+
+	// Submit two tasks with needs/ref and spoofed source fields: caller identity must come from gateway context.
+	params := map[string]any{
+		"iteration":  "i1",
+		"deliveryId": "del-1",
+		"source":     map[string]any{"kind": "human", "id": "spoofed"},
+		"caller":     "spoofed-plugin",
+		"actor":      "human:owner",
+		"tasks": []map[string]any{
+			{"ref": "a", "title": "First delivered", "body": "details", "criteria": "passes"},
+			{"title": "Second delivered", "needs": []string{"a"}},
+		},
+	}
+	res1, err := invokeService(a, TasksService, "feeder", "submit", "op-1", params)
+	if err != nil {
+		t.Fatalf("first submit: %v", err)
+	}
+	add1 := res1.(engine.AddResult)
+	if len(add1.Tasks) != 2 || add1.Deduplicated {
+		t.Fatalf("first submit result: %+v", add1)
+	}
+	if add1.Tasks[0].Source.Kind != "plugin" || add1.Tasks[0].Source.ID != "feeder" {
+		t.Fatalf("caller identity not taken from gateway: %+v", add1.Tasks[0].Source)
+	}
+	if len(add1.Tasks[1].Needs) != 1 || add1.Tasks[1].Needs[0] != add1.Tasks[0].ID {
+		t.Fatalf("needs ref not resolved: %+v", add1.Tasks[1].Needs)
+	}
+	if len(published) != 1 || published[0].Service != TasksService || published[0].Event != EventTaskSubmitted || published[0].Object != "i1" {
+		t.Fatalf("published events: %+v", published)
+	}
+	evData := published[0].Data.(map[string]any)
+	if evData["iteration"] != "i1" || evData["deliveryId"] != "del-1" || evData["caller"] != "feeder" {
+		t.Fatalf("event data: %+v", evData)
+	}
+
+	// Same caller + same deliveryId + same content: deduplicated, returns original tasks, no second event.
+	res2, err := invokeService(a, TasksService, "feeder", "submit", "op-2", params)
+	if err != nil {
+		t.Fatalf("duplicate submit: %v", err)
+	}
+	add2 := res2.(engine.AddResult)
+	if !add2.Deduplicated || len(add2.Tasks) != 2 || add2.Tasks[0].ID != add1.Tasks[0].ID || add2.Tasks[1].ID != add1.Tasks[1].ID {
+		t.Fatalf("duplicate submit mismatch: %+v", add2)
+	}
+	if len(published) != 1 {
+		t.Fatalf("duplicate submit emitted another event: %+v", published)
+	}
+
+	// Same caller + same deliveryId + different content: conflict error.
+	conflictParams := map[string]any{
+		"iteration":  "i1",
+		"deliveryId": "del-1",
+		"tasks":      []map[string]any{{"title": "Different title"}},
+	}
+	_, err = invokeService(a, TasksService, "feeder", "submit", "op-3", conflictParams)
+	var rpcErr *sdk.RPCError
+	var errData struct{ Reason, Code string }
+	if !errors.As(err, &rpcErr) || rpcErr.Code != sdk.ErrCodeInvalidParams || json.Unmarshal(rpcErr.Data, &errData) != nil || errData.Reason != engine.RefusedConflict {
+		t.Fatalf("expected conflict refusal, got: %v", err)
+	}
+
+	// Different caller + same deliveryId: independent namespace, succeeds.
+	res3, err := invokeService(a, TasksService, "other-feeder", "submit", "op-4", conflictParams)
+	if err != nil {
+		t.Fatalf("other caller same deliveryId: %v", err)
+	}
+	if add3 := res3.(engine.AddResult); len(add3.Tasks) != 1 || add3.Tasks[0].Source.ID != "other-feeder" {
+		t.Fatalf("other caller result: %+v", add3)
+	}
+
+	// Legacy collab values (off, observe, assist, manage, empty) must not block submit or event subscription.
+	ctx := context.Background()
+	for _, level := range []string{engine.CollabOff, engine.CollabObserve, engine.CollabAssist, engine.CollabManage, ""} {
+		if err := st.Tx(ctx, func(tx *store.Tx) error {
+			it, _ := tx.Iteration(ctx, "i1")
+			it.Config.Collab = level
+			return tx.UpdateIteration(ctx, "i1", store.IterationUpdate{Config: &it.Config})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		res, err := invokeService(a, TasksService, "feeder", "submit", "op-"+level, map[string]any{
+			"iteration": "i1", "deliveryId": "del-" + level, "tasks": []map[string]any{{"title": "allowed-" + level}},
+		})
+		if err != nil || len(res.(engine.AddResult).Tasks) != 1 {
+			t.Fatalf("collab=%q should allow submit, got: %+v %v", level, res, err)
+		}
+		authRaw, err := a.serviceAuthorize(ctx, raw(map[string]any{
+			"service": TasksService, "event": EventTaskSubmitted, "object": "i1",
+			"context": map[string]any{"caller": "feeder", "chain": []string{"feeder"}, "deadlineMs": 5000, "callToken": "tok"},
+		}))
+		if err != nil {
+			t.Fatalf("authorize collab=%q: %v", level, err)
+		}
+		if authRaw.(map[string]any)["allow"] != true {
+			t.Fatalf("authorize collab=%q: got %+v, want allow=true", level, authRaw)
+		}
+	}
+	// Missing iteration is still refused by submit and authorize.
+	if _, err := invokeService(a, TasksService, "feeder", "submit", "op-missing", map[string]any{
+		"iteration": "no-such-iter", "deliveryId": "del-missing", "tasks": []map[string]any{{"title": "nope"}},
+	}); rpcCode(err) != sdk.ErrCodePermissionDenied {
+		t.Fatalf("missing iteration should deny submit, got: %v", err)
+	}
+	if authMissing, err := a.serviceAuthorize(ctx, raw(map[string]any{
+		"service": TasksService, "event": EventTaskSubmitted, "object": "no-such-iter",
+		"context": map[string]any{"caller": "feeder", "chain": []string{"feeder"}, "deadlineMs": 5000, "callToken": "tok"},
+	})); err != nil || authMissing.(map[string]any)["allow"] != false {
+		t.Fatalf("authorize missing iteration: got %+v %v, want allow=false", authMissing, err)
+	}
+}
+
+func TestTasksSubmitMatchesAgentPlanReview(t *testing.T) {
+	a, st := newApp(t)
+	ctx := context.Background()
+	agentAdd := func(iid, title string) engine.AddResult {
+		t.Helper()
+		out, err := a.sessionCall(ctx, raw(map[string]any{
+			"action": "manage.tasks.add",
+			"params": map[string]any{"iteration": iid, "tasks": []map[string]any{{"title": title}}},
+			"context": map[string]any{
+				"platform":     "web",
+				"conversation": "web#main#agent1",
+				"agent":        "other",
+				"callToken":    "tok",
+			},
+		}))
+		if err != nil {
+			t.Fatalf("agent add (%s): %v", iid, err)
+		}
+		return out.(engine.AddResult)
+	}
+	pluginAdd := func(iid, deliveryID, title string) engine.AddResult {
+		t.Helper()
+		out, err := invokeService(a, TasksService, "feeder", "submit", "", map[string]any{
+			"iteration": iid, "deliveryId": deliveryID, "tasks": []map[string]any{{"title": title}},
+		})
+		if err != nil {
+			t.Fatalf("plugin submit (%s): %v", iid, err)
+		}
+		return out.(engine.AddResult)
+	}
+
+	for _, tc := range []struct {
+		mode         string
+		wantApproved bool
+	}{
+		{"auto", true},
+		{"first", true},
+		{"each", false},
+	} {
+		agentIID := "i-agent-" + tc.mode
+		pluginIID := "i-plugin-" + tc.mode
+		if err := st.Tx(ctx, func(tx *store.Tx) error {
+			for _, id := range []string{agentIID, pluginIID} {
+				cfg := store.Config{Title: id, Workspace: engine.WorkspaceWorktree, Collab: engine.CollabOff, PlanReview: tc.mode, Stop: "list"}
+				if _, _, err := tx.InsertIteration(ctx, store.Iteration{ID: id, CreateKey: "ck-" + id, State: store.StatePaused, Config: cfg}); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		// 1. Empty-list initial batch: agent and plugin must produce identical approval state.
+		a1 := agentAdd(agentIID, "initial")
+		p1 := pluginAdd(pluginIID, "init-"+tc.mode, "initial")
+		if a1.Tasks[0].Approved != tc.wantApproved || p1.Tasks[0].Approved != a1.Tasks[0].Approved {
+			t.Fatalf("mode=%s empty initial batch: agent=%v plugin=%v want=%v",
+				tc.mode, a1.Tasks[0].Approved, p1.Tasks[0].Approved, tc.wantApproved)
+		}
+
+		// Ensure an approved task exists before testing subsequent additions.
+		yes := true
+		if err := st.Tx(ctx, func(tx *store.Tx) error {
+			if err := tx.UpdateTask(ctx, agentIID, a1.Tasks[0].ID, store.TaskUpdate{Approved: &yes}); err != nil {
+				return err
+			}
+			return tx.UpdateTask(ctx, pluginIID, p1.Tasks[0].ID, store.TaskUpdate{Approved: &yes})
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		// 2. Subsequent addition: agent and plugin must still produce identical approval state.
+		a2 := agentAdd(agentIID, "followup")
+		p2 := pluginAdd(pluginIID, "follow-"+tc.mode, "followup")
+		if a2.Tasks[0].Approved != tc.wantApproved || p2.Tasks[0].Approved != a2.Tasks[0].Approved {
+			t.Fatalf("mode=%s subsequent add: agent=%v plugin=%v want=%v",
+				tc.mode, a2.Tasks[0].Approved, p2.Tasks[0].Approved, tc.wantApproved)
+		}
+	}
+}
+
+func TestCommandsCheckSettingsFromPageAndAgent(t *testing.T) {
+	m, err := formFields(raw(map[string]any{"title": "t", "commandsJson": `{"check":["go test ./...","  ","npm run lint"]}`}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	in, err := decodeForm(m)
+	if err != nil || in.Commands == nil || len(in.Commands.Check) != 3 {
+		t.Fatalf("decoded commands: %+v %v", in.Commands, err)
+	}
+	cfg := store.Config{Workspace: engine.WorkspaceWorktree}
+	normalizeCommands(&cfg, in.Commands)
+	if len(cfg.Commands.Check) != 2 || cfg.Commands.Check[0] != "go test ./..." || cfg.Commands.Check[1] != "npm run lint" {
+		t.Fatalf("normalized commands: %+v", cfg.Commands)
+	}
+	dirCfg := store.Config{Workspace: engine.WorkspaceDir}
+	normalizeCommands(&dirCfg, in.Commands)
+	if len(dirCfg.Commands.Check) != 0 {
+		t.Fatalf("dir mode must ignore check commands: %+v", dirCfg.Commands)
+	}
+	if pageOps["ui.iteration.settings"] != "settings" {
+		t.Fatalf("ui.iteration.settings not mapped in pageOps")
+	}
+}
+
+func TestPlanAdjustmentsThroughAllEntrances(t *testing.T) {
+	a, st := newApp(t)
+	ctx := context.Background()
+	// Add two more queued tasks t2, t3 in i1.
+	if err := st.Tx(ctx, func(tx *store.Tx) error {
+		_, err := tx.AddTasks(ctx, "i1", []store.NewTask{
+			{SourceKey: "s2", Spec: store.TaskSpec{Title: "second"}, Approved: true},
+			{SourceKey: "s3", Spec: store.TaskSpec{Title: "third"}, Approved: true},
+		})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Bound tool edit_task with needsJson & priority.
+	out1, err := session(a, executorTopic, "tool.task.edit", map[string]any{
+		"task": "t3", "needsJson": `["t2"]`, "priority": 7, "expectedRevision": 1,
+	})
+	if err != nil {
+		t.Fatalf("tool.task.edit needsJson: %v", err)
+	}
+	r1 := out1.(engine.EditTaskResult)
+	if len(r1.Needs) != 1 || r1.Needs[0] != "t2" || r1.Priority != 7 {
+		t.Fatalf("tool.task.edit result: %+v", r1)
+	}
+	// Bad needsJson is refused cleanly.
+	if _, err := session(a, executorTopic, "tool.task.edit", map[string]any{
+		"task": "t3", "needsJson": "not-json",
+	}); rpcCode(err) != sdk.ErrCodeInvalidParams {
+		t.Fatalf("bad needsJson should fail with InvalidParams, got: %v", err)
+	}
+
+	// 2. Agent manage.task.move reorders t3 before t2.
+	mvOut, err := session(a, "web#main#other", "manage.task.move", map[string]any{
+		"iteration": "i1", "task": "t3", "before": "t2", "expectedRevision": r1.Revision,
+	})
+	if err != nil {
+		t.Fatalf("manage.task.move: %v", err)
+	}
+	mv := mvOut.(engine.MoveTaskResult)
+	if mv.Task != "t3" || mv.Revision != r1.Revision+1 {
+		t.Fatalf("manage.task.move result: %+v", mv)
+	}
+
+	// 3. Human ui.iteration.task.move moves t3 to end.
+	mv2Out, err := a.viewCallRaw(ctx, raw(map[string]any{
+		"instance": "x", "view": ViewPage, "method": "ui.iteration.task.move",
+		"params":  map[string]any{"iteration": "i1", "task": "t3", "before": "", "expectedRevision": mv.Revision},
+		"context": map[string]any{"operator": "owner", "actor": "operator", "view": ViewPage},
+	}))
+	if err != nil {
+		t.Fatalf("ui.iteration.task.move: %v", err)
+	}
+	mv2 := mv2Out.(engine.MoveTaskResult)
+
+	// 4. Supervision service: refused at assist, allowed at manage for task.move & task.cancel.
+	if _, err := invoke(a, "super", "task.move", "op-mv-1", map[string]any{"iteration": "i1", "task": "t3", "before": "t2"}); rpcCode(err) != sdk.ErrCodePermissionDenied {
+		t.Fatalf("plugin at assist task.move should be refused, got: %v", err)
+	}
+	if _, err := invoke(a, "super", "task.cancel", "op-can-1", map[string]any{"iteration": "i1", "task": "t2"}); rpcCode(err) != sdk.ErrCodePermissionDenied {
+		t.Fatalf("plugin at assist task.cancel should be refused, got: %v", err)
+	}
+	if err := st.Tx(ctx, func(tx *store.Tx) error {
+		it, _ := tx.Iteration(ctx, "i1")
+		it.Config.Collab = engine.CollabManage
+		return tx.UpdateIteration(ctx, "i1", store.IterationUpdate{Config: &it.Config})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := invoke(a, "super", "task.move", "op-mv-2", map[string]any{
+		"iteration": "i1", "task": "t3", "before": "t2", "expectedRevision": mv2.Revision,
+	}); err != nil {
+		t.Fatalf("plugin at manage task.move: %v", err)
+	}
+
+	// 5. Human ui.iteration.task.cancel cancels t2 and reports downstream t3.
+	canOut, err := a.viewCallRaw(ctx, raw(map[string]any{
+		"instance": "x", "view": ViewPage, "method": "ui.iteration.task.cancel",
+		"params":  map[string]any{"iteration": "i1", "task": "t2", "reason": "dropped", "expectedRevision": 1},
+		"context": map[string]any{"operator": "owner", "actor": "operator", "view": ViewPage},
+	}))
+	if err != nil {
+		t.Fatalf("ui.iteration.task.cancel: %v", err)
+	}
+	can := canOut.(engine.CancelTaskResult)
+	if can.Phase != store.PhaseCancelled || len(can.Downstream) != 1 || can.Downstream[0] != "t3" {
+		t.Fatalf("ui.iteration.task.cancel result: %+v", can)
+	}
+}
+
+func TestMemoryAndRequirementsAcrossEntrances(t *testing.T) {
+	a, st := newApp(t)
+	ctx := context.Background()
+
+	// 1. Page puts a memory note.
+	putOut, err := a.viewCallRaw(ctx, raw(map[string]any{
+		"instance": "x", "view": ViewPage, "method": "ui.iteration.memory.put",
+		"params": map[string]any{
+			"iteration": "i1", "key": "env-rule", "title": "Env rule", "category": "experience",
+			"tags": []string{"build"}, "content": "Always run --check first", "pinned": true,
+			"sourceNote": "Recorded from page",
+		},
+		"context": map[string]any{"operator": "owner", "actor": "operator", "view": ViewPage},
+	}))
+	if err != nil {
+		t.Fatalf("ui.iteration.memory.put: %v", err)
+	}
+	put := putOut.(engine.MemoryPutResult)
+	if !put.Created || put.Note.Version != 1 || put.Note.Source.Note != "Recorded from page" {
+		t.Fatalf("unexpected put: %+v", put)
+	}
+
+	// 2. Agent updates via bound tool (using tagsJson) and reads via manage.requirements.
+	updOut, err := a.sessionCall(ctx, raw(map[string]any{
+		"action": "tool.memory.put",
+		"params": map[string]any{
+			"key": "env-rule", "title": "Env rule", "category": "experience",
+			"tagsJson": `["build","ci"]`, "content": "Always run --check and --native",
+			"sourceKind": "task", "sourceRef": "t1", "sourceNote": "Verified by executor",
+			"expectedVersion": 1,
+		},
+		"context": map[string]any{"platform": "web", "conversation": executorTopic, "agent": "worker"},
+	}))
+	if err != nil {
+		t.Fatalf("tool.memory.put: %v", err)
+	}
+	upd := updOut.(engine.MemoryPutResult)
+	if upd.Note.Version != 2 || len(upd.Note.Tags) != 2 {
+		t.Fatalf("unexpected tool.memory.put: %+v", upd)
+	}
+
+	reqOut, err := a.sessionCall(ctx, raw(map[string]any{
+		"action":  "manage.requirements",
+		"params":  map[string]any{"iteration": "i1", "tagsJson": `["ci"]`},
+		"context": map[string]any{"platform": "web", "conversation": "web#main#other", "agent": "helper"},
+	}))
+	if err != nil {
+		t.Fatalf("manage.requirements: %v", err)
+	}
+	req := reqOut.(engine.RequirementsView)
+	if req.Iteration != "i1" || len(req.Tasks) != 1 || len(req.Outcomes) != 1 || req.Memory == nil || len(req.Memory.Notes) != 1 {
+		t.Fatalf("unexpected manage.requirements: %+v", req)
+	}
+
+	// 3. Supervision service: observe can read memory/requirements, cannot write; assist can write.
+	if err := st.Tx(ctx, func(tx *store.Tx) error {
+		it, _ := tx.Iteration(ctx, "i1")
+		it.Config.Collab = engine.CollabObserve
+		return tx.UpdateIteration(ctx, "i1", store.IterationUpdate{Config: &it.Config})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := invoke(a, "super", "memory.list", "op-ml-1", map[string]any{"iteration": "i1"}); err != nil {
+		t.Fatalf("observe memory.list: %v", err)
+	}
+	if _, err := invoke(a, "super", "iteration.requirements", "op-rq-1", map[string]any{"iteration": "i1"}); err != nil {
+		t.Fatalf("observe iteration.requirements: %v", err)
+	}
+	if _, err := invoke(a, "super", "memory.put", "op-mp-1", map[string]any{"iteration": "i1", "key": "k2", "content": "nope"}); rpcCode(err) != sdk.ErrCodePermissionDenied {
+		t.Fatalf("observe memory.put should be denied, got %v", err)
 	}
 }

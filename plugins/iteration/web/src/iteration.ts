@@ -1,6 +1,6 @@
 import type { UiMenuEntry } from 'fleetherd-webview-sdk';
 import { failure, type Board, type Changed, type Summary } from './api.js';
-import { control } from './control.js';
+import { control, pauseMenu } from './control.js';
 import { div, ic, type Ctx } from './dom.js';
 import { say } from './i18n.js';
 import { memo } from './memo.js';
@@ -189,11 +189,15 @@ export class IterationPage {
     if (!s) return;
     const acts = s.actions ?? [];
     const menu: UiMenuEntry[] = [];
-    if (acts.includes('pause_now')) menu.push({ id: 'pause_now', label: t('pauseNow'), icon: ui.icon('pauseAll') });
     if (acts.includes('terminate')) menu.push({ id: 'terminate', label: t('terminate'), icon: ui.icon('stop'), danger: true });
     const openMenu = (ev: MouseEvent): void => {
       const m = ui.createMenu({ align: 'end', onClose: () => m.dispose() });
       m.open(ev.currentTarget as HTMLElement, menu, (id) => void this.control(id));
+    };
+    const pauseEntries = pauseMenu(ui, t, s);
+    const openPauseMenu = (ev: MouseEvent): void => {
+      const m = ui.createMenu({ align: 'end', onClose: () => m.dispose() });
+      m.open(ev.currentTarget as HTMLElement, pauseEntries, (id) => void this.control(id));
     };
     const place = `${s.host && s.host !== 'local' ? `${s.host}:` : ''}${s.root}`;
     const wait = s.waitUntil ? ` · ${t('until', { time: clock(s.waitUntil, locale) })}` : '';
@@ -210,7 +214,9 @@ export class IterationPage {
         <div class="itp-head-acts">
           ${s.mainTopicId ? ui.html`<button type="button" class="fh-btn fh-btn--secondary" @click=${() => this.ctx.client.openTopic(s.mainTopicId!)}>${ic(ui, 'chat')}<span>${t('mainTopic')}</span></button>` : ui.nothing}
           ${acts.includes('pause')
-            ? ui.html`<button type="button" class="fh-btn fh-btn--secondary" @click=${() => void this.control('pause')}>${ic(ui, 'pause')}<span>${t('pause')}</span></button>`
+            ? pauseEntries.length > 1
+              ? ui.html`<button type="button" class="fh-btn fh-btn--secondary" aria-haspopup="menu" @click=${openPauseMenu}>${ic(ui, 'pause')}<span>${t('pause')}</span></button>`
+              : ui.html`<button type="button" class="fh-btn fh-btn--secondary" @click=${() => void this.control('pause')}>${ic(ui, 'pause')}<span>${t('pause')}</span></button>`
             : acts.includes('resume')
               ? ui.html`<button type="button" class="fh-btn fh-btn--primary" @click=${() => void this.control('resume')}>${ic(ui, 'play')}<span>${t('resume')}</span></button>`
               : ui.nothing}

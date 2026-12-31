@@ -12,6 +12,7 @@ import (
 	"time"
 
 	sdk "github.com/noir017/fleetherd/sdk/go"
+	"github.com/noir017/fleetherd/sdk/go/memory"
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/engine"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
@@ -36,9 +37,11 @@ type App struct {
 	p     *sdk.Plugin
 	eng   *engine.Engine
 	st    *store.Store
+	mem   *memory.Store
 	err   error
 
 	previews *previews
+	publish  func(ctx context.Context, params sdk.ServicePublishParams) error
 
 	pushMu  sync.Mutex
 	pending map[string]bool
@@ -66,6 +69,8 @@ func (a *App) Handlers() (map[string]sdk.Handler, error) {
 		sdk.MethodEventsDeliver:  a.eventsDeliver,
 		sdk.MethodSessionsCall:   a.sessionCall,
 		sdk.MethodServicesInvoke: a.serviceInvoke,
+		sdk.MethodServicesAuthorize: a.serviceAuthorize,
+		sdk.MethodServicesSnapshot:  a.serviceSnapshot,
 	}, nil
 }
 
@@ -91,8 +96,14 @@ func (a *App) start(ctx context.Context, p *sdk.Plugin) error {
 	if err != nil {
 		return err
 	}
+	mem, err := memory.Open(ctx, dir)
+	if err != nil {
+		_ = st.Close()
+		return err
+	}
 	a.st = st
-	a.eng = engine.New(engine.Options{Store: st, Gateway: p, Logf: a.logf, Changed: a.push})
+	a.mem = mem
+	a.eng = engine.New(engine.Options{Store: st, Memory: mem, Gateway: p, Logf: a.logf, Changed: a.push})
 	if _, err := p.Call(ctx, sdk.MethodEventsSubscribe, map[string]any{"source": sdk.EventSourceGatewayTopics}); err != nil {
 		a.logf("subscribe to topic events: %v; sessions are checked on a timer instead", err)
 	}
@@ -113,6 +124,9 @@ func (a *App) Stop() {
 	}
 	if a.st != nil {
 		_ = a.st.Close()
+	}
+	if a.mem != nil {
+		_ = a.mem.Close()
 	}
 }
 
@@ -207,6 +221,21 @@ func (a *App) push(iid string) {
 			}
 		}
 	})
+}
+
+func (a *App) publishEvent(ctx context.Context, params sdk.ServicePublishParams) {
+	var err error
+	switch {
+	case a.publish != nil:
+		err = a.publish(ctx, params)
+	case a.p != nil:
+		_, err = a.p.PublishServiceEvent(ctx, params)
+	default:
+		return
+	}
+	if err != nil {
+		a.logf("publish %s/%s: %v", params.Service, params.Event, err)
+	}
 }
 
 // rpcError turns an engine refusal into what the caller is told; anything else is logged and kept vague.

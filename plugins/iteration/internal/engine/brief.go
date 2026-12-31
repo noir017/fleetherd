@@ -15,6 +15,22 @@ const (
 // inlineReply is how much of a reply a message carries itself; the rest is read from where it was written.
 const inlineReply = 2000
 
+// effectiveMethod returns the task's method override when set, otherwise the iteration's default method.
+func effectiveMethod(c store.Config, t store.Task) string {
+	if m := strings.TrimSpace(t.Spec.Method); m != "" {
+		return m
+	}
+	return strings.TrimSpace(c.Method)
+}
+
+// runMethod returns the method frozen on a planned run, falling back to effectiveMethod for unplanned/legacy runs.
+func runMethod(it store.Iteration, t store.Task, run store.Run) string {
+	if run.ID != "" {
+		return strings.TrimSpace(run.Input.Method)
+	}
+	return effectiveMethod(it.Config, t)
+}
+
 // Brief is the message that hands a task to its executor: what the person asked for, in their words, what its
 // prerequisites delivered, and where the work is collected from. It names no tool and asks for no format.
 func Brief(it store.Iteration, t store.Task, run store.Run) string {
@@ -23,7 +39,7 @@ func Brief(it store.Iteration, t store.Task, run store.Run) string {
 	if d := strings.TrimSpace(it.Config.Direction); d != "" {
 		b.WriteString("\n\nThe iteration's direction:\n" + d)
 	}
-	if m := strings.TrimSpace(it.Config.Method); m != "" {
+	if m := runMethod(it, t, run); m != "" {
 		b.WriteString("\n\nHow the person wants it done:\n" + m)
 	}
 	writeInputs(&b, run.Input.Inputs)
@@ -64,6 +80,9 @@ func placeLine(it store.Iteration, run store.Run) string {
 		return fmt.Sprintf("The version to review is checked out, detached, at %s to look at; what you change there goes nowhere.", in.Cwd)
 	case in.Worktree == "":
 		return ""
+	case in.Conflict != nil:
+		return fmt.Sprintf("Resolve the merge conflict in %s on branch %s and commit the result so it merges cleanly into %s.",
+			in.Cwd, in.Branch, in.Conflict.Target)
 	case in.Return != nil:
 		return fmt.Sprintf("Your work is still in %s on branch %s: make the changes there and commit them. What is committed there when you finish is what goes into %s.",
 			in.Cwd, in.Branch, it.Config.TargetBranch)
@@ -105,10 +124,138 @@ func ReworkBrief(it store.Iteration, t store.Task, run store.Run) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Version %d of this task was sent back by %s:\n\n%s\n\nThe task: ", r.Rev, who(r.By), strings.TrimSpace(r.Text))
 	writeTask(&b, t)
+	if m := runMethod(it, t, run); m != "" {
+		b.WriteString("\n\nHow the person wants it done:\n" + m)
+	}
 	writePlace(&b, it, run)
 	return b.String()
 }
 
+// ConflictBrief tells an executor that its accepted version hit a merge conflict and gives it the branches,
+// commits, worktree, conflicting files and delivery target so it can resolve the conflict as it sees fit.
+func ConflictBrief(it store.Iteration, t store.Task, run store.Run) string {
+	c := run.Input.Conflict
+	var b strings.Builder
+	if c.Fallback {
+		fmt.Fprintf(&b, "Version %d of this task could not be merged onto the iteration's fallback branch %s (at %s) because of a merge conflict.",
+			t.OutputRev, c.Target, short(c.TargetAt))
+	} else {
+		fmt.Fprintf(&b, "Version %d of this task could not be merged into %s (at %s) because of a merge conflict.",
+			t.OutputRev, c.Target, short(c.TargetAt))
+	}
+	writeConflictDetails(&b, c, run)
+	wt := firstNonEmpty(c.Worktree, run.Input.Cwd)
+	br := firstNonEmpty(c.Source, run.Input.Branch)
+	fmt.Fprintf(&b, "\n\nResolve the conflict in %s on branch %s and commit the result so it merges cleanly into %s.", wt, br, c.Target)
+	if f := run.Input.Failed; f != nil {
+		fmt.Fprintf(&b, "\n\nAn earlier session of agent %s on this task ended with an error: %s.", f.Agent, f.Error)
+	}
+	b.WriteString("\n\nThe task:\n")
+	writeTask(&b, t)
+	return b.String()
+}
+
+// LandingConflictBrief asks an executor to resolve a merge conflict when bringing the iteration's fallback branch
+// back into the target branch.
+func LandingConflictBrief(it store.Iteration, run store.Run) string {
+	c := run.Input.Conflict
+	var b strings.Builder
+	fmt.Fprintf(&b, "The iteration's fallback branch %s (at %s) could not be merged back into %s (at %s) because of a merge conflict.",
+		c.Source, short(c.SourceAt), c.Target, short(c.TargetAt))
+	writeConflictDetails(&b, c, run)
+	wt := firstNonEmpty(c.Worktree, run.Input.Cwd)
+	fmt.Fprintf(&b, "\n\nResolve the conflict in %s on branch %s and commit the result so %s can merge cleanly into %s. Leave the repository's main checkout untouched.",
+		wt, c.Source, c.Source, c.Target)
+	if f := run.Input.Failed; f != nil {
+		fmt.Fprintf(&b, "\n\nAn earlier session of agent %s ended with an error: %s.", f.Agent, f.Error)
+	}
+	return b.String()
+}
+
+func writeConflictDetails(b *strings.Builder, c *store.Conflict, run store.Run) {
+	b.WriteString("\n\nMerge conflict details:")
+	fmt.Fprintf(b, "\n- Source branch: %s (commit %s)", firstNonEmpty(c.Source, run.Input.Branch), short(c.SourceAt))
+	fmt.Fprintf(b, "\n- Target branch: %s (commit %s)", c.Target, short(c.TargetAt))
+	if c.Goal != "" && c.Goal != c.Target {
+		fmt.Fprintf(b, "\n- Delivery goal: %s", c.Goal)
+	}
+	if wt := firstNonEmpty(c.Worktree, run.Input.Cwd); wt != "" {
+		fmt.Fprintf(b, "\n- Worktree: %s", wt)
+	}
+	if len(c.Files) > 0 {
+		fmt.Fprintf(b, "\n- Conflicting files: %s", strings.Join(c.Files, ", "))
+	}
+	if strings.TrimSpace(c.Error) != "" {
+		fmt.Fprintf(b, "\n- Git output:\n%s", indent(c.Error))
+	}
+}
+
+// CheckFailedBrief tells an executor that its accepted version failed a pre-merge check command on the actual
+// candidate commit and gives it the command, exit code, output, branches and worktree to fix it.
+func CheckFailedBrief(it store.Iteration, t store.Task, run store.Run) string {
+	cf := run.Input.CheckFailure
+	var b strings.Builder
+	if cf.Fallback {
+		fmt.Fprintf(&b, "Version %d of this task failed a pre-merge check when merging onto the iteration's fallback branch %s (at %s).",
+			t.OutputRev, cf.Target, short(cf.TargetAt))
+	} else {
+		fmt.Fprintf(&b, "Version %d of this task failed a pre-merge check on the candidate commit for %s (at %s).",
+			t.OutputRev, cf.Target, short(cf.TargetAt))
+	}
+	writeCheckFailureDetails(&b, cf, run)
+	wt := firstNonEmpty(cf.Worktree, run.Input.Cwd)
+	br := firstNonEmpty(cf.Source, run.Input.Branch)
+	fmt.Fprintf(&b, "\n\nFix the issue in %s on branch %s (syncing with %s if needed) and commit the fix so the pre-merge check passes on the merged result.", wt, br, cf.Target)
+	if f := run.Input.Failed; f != nil {
+		fmt.Fprintf(&b, "\n\nAn earlier session of agent %s on this task ended with an error: %s.", f.Agent, f.Error)
+	}
+	b.WriteString("\n\nThe task:\n")
+	writeTask(&b, t)
+	return b.String()
+}
+
+// LandingCheckFailedBrief asks an executor to fix a pre-merge check failure when bringing the iteration's fallback
+// branch back into the target branch.
+func LandingCheckFailedBrief(it store.Iteration, run store.Run) string {
+	cf := run.Input.CheckFailure
+	var b strings.Builder
+	fmt.Fprintf(&b, "The iteration's fallback branch %s (at %s) failed a pre-merge check when merging back into %s (at %s).",
+		cf.Source, short(cf.SourceAt), cf.Target, short(cf.TargetAt))
+	writeCheckFailureDetails(&b, cf, run)
+	wt := firstNonEmpty(cf.Worktree, run.Input.Cwd)
+	fmt.Fprintf(&b, "\n\nFix the issue in %s on branch %s and commit the result so %s passes the pre-merge check when merged into %s. Leave the repository's main checkout untouched.",
+		wt, cf.Source, cf.Source, cf.Target)
+	if f := run.Input.Failed; f != nil {
+		fmt.Fprintf(&b, "\n\nAn earlier session of agent %s ended with an error: %s.", f.Agent, f.Error)
+	}
+	return b.String()
+}
+
+func writeCheckFailureDetails(b *strings.Builder, cf *store.CheckFailure, run store.Run) {
+	b.WriteString("\n\nPre-merge check failure details:")
+	fmt.Fprintf(b, "\n- Command: %s", cf.Command)
+	if cf.ExitCode != nil {
+		fmt.Fprintf(b, "\n- Exit code: %d", *cf.ExitCode)
+	}
+	if cf.Candidate != "" {
+		fmt.Fprintf(b, "\n- Candidate commit: %s", short(cf.Candidate))
+	}
+	fmt.Fprintf(b, "\n- Source branch: %s (commit %s)", firstNonEmpty(cf.Source, run.Input.Branch), short(cf.SourceAt))
+	fmt.Fprintf(b, "\n- Target branch: %s (commit %s)", cf.Target, short(cf.TargetAt))
+	if cf.Goal != "" && cf.Goal != cf.Target {
+		fmt.Fprintf(b, "\n- Delivery goal: %s", cf.Goal)
+	}
+	if wt := firstNonEmpty(cf.Worktree, run.Input.Cwd); wt != "" {
+		fmt.Fprintf(b, "\n- Worktree: %s", wt)
+	}
+	if strings.TrimSpace(cf.Output) != "" {
+		note := ""
+		if cf.Truncated {
+			note = " (truncated)"
+		}
+		fmt.Fprintf(b, "\n- Check output%s:\n%s", note, indent(cf.Output))
+	}
+}
 func who(a store.ActorRef) string {
 	switch a.Kind {
 	case string(ActorHuman):

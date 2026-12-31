@@ -33,6 +33,12 @@ func (e *Engine) collect(ctx context.Context, it store.Iteration, run store.Run)
 	case string(sdk.TopicTurnStatusFailed):
 		return e.failRun(ctx, run.ID, &sessionFailed{turnEnded("turn_failed", "the turn failed: ", last.Error)})
 	case string(sdk.TopicTurnStatusStopped):
+		if run.Result.PausedAt != 0 {
+			return e.update(ctx, run.ID, store.RunCollecting, func(_ *store.Tx, r *store.Run) error {
+				r.State = store.RunPaused
+				return nil
+			})
+		}
 		s := turnEnded("turn_stopped", "the turn stopped: ", last.Error)
 		return e.failRun(ctx, run.ID, &s)
 	}
@@ -41,6 +47,8 @@ func (e *Engine) collect(ctx context.Context, it store.Iteration, run store.Run)
 		return e.collectReview(ctx, it, run)
 	case store.RoleManager:
 		return e.collectManager(ctx, it, run)
+	case store.RoleLanding:
+		return e.collectLanding(ctx, it, run)
 	}
 	reply, facts, err := e.readReply(ctx, run, last)
 	if err != nil {
@@ -49,6 +57,19 @@ func (e *Engine) collect(ctx context.Context, it store.Iteration, run store.Run)
 	g, err := e.gitFacts(ctx, it, run.Input)
 	if err != nil {
 		return err
+	}
+	if unchangedFix(run.Input, g) {
+		return e.update(ctx, run.ID, store.RunCollecting, func(tx *store.Tx, r *store.Run) error {
+			r.State, r.EndedAt = store.RunCollected, tx.Now()
+			if err := reopen(ctx, tx, it.ID); err != nil {
+				return err
+			}
+			t, err := tx.Task(ctx, it.ID, run.Task)
+			if err != nil || t.Phase == store.PhaseCancelled || t.Phase == store.PhaseSkipped {
+				return err
+			}
+			return tx.UpdateTask(ctx, it.ID, run.Task, store.TaskUpdate{Phase: store.PhaseDeliver})
+		})
 	}
 	m := manifest(facts, g, reply)
 	if g != nil && g.Commits == 0 && strings.TrimSpace(reply) != "" {
@@ -65,6 +86,20 @@ func (e *Engine) collect(ctx context.Context, it store.Iteration, run store.Run)
 		_, err := e.newOutput(ctx, tx, it, run.Task, run.ID, run.Input.SpecRev, m, reply)
 		return err
 	})
+}
+
+// unchangedFix reports whether a conflict or pre-merge check fix run ended without any new commit or worktree change.
+func unchangedFix(in store.RunInput, g *store.GitFacts) bool {
+if g == nil || g.DirtyTotal > 0 {
+		return false
+}
+if in.Conflict != nil && in.Conflict.SourceAt != "" && g.Head == in.Conflict.SourceAt {
+		return true
+}
+if in.CheckFailure != nil && in.CheckFailure.SourceAt != "" && g.Head == in.CheckFailure.SourceAt {
+		return true
+}
+return false
 }
 
 // manifest puts what a run left together, with the gaps a person or an agent has to weigh.
@@ -93,6 +128,9 @@ func (e *Engine) newOutput(ctx context.Context, tx *store.Tx, it store.Iteration
 	t, err := tx.Task(ctx, it.ID, task)
 	if err != nil {
 		return 0, err
+	}
+	if t.Phase == store.PhaseCancelled || t.Phase == store.PhaseSkipped {
+		return 0, nil
 	}
 	rev, err := tx.MaxOutputRev(ctx, it.ID, task)
 	if err != nil {
@@ -138,6 +176,24 @@ func (e *Engine) collectReview(ctx context.Context, it store.Iteration, run stor
 			Detail: mustJSON(map[string]any{"run": run.ID, "rev": t.OutputRev})})
 		return err
 	})
+}
+
+// collectLanding ends a fallback-branch conflict-resolution session and immediately retries landing onto target.
+func (e *Engine) collectLanding(ctx context.Context, it store.Iteration, run store.Run) error {
+	err := e.update(ctx, run.ID, store.RunCollecting, func(tx *store.Tx, r *store.Run) error {
+		r.State, r.EndedAt = store.RunCollected, tx.Now()
+		_, err := tx.Record(ctx, store.HistoryEntry{
+			IID: it.ID, EventKey: "landing_done:" + run.ID, Actor: "plugin", Kind: "landing_resolved",
+			Detail: mustJSON(map[string]string{"run": run.ID}),
+		})
+		return err
+	})
+	if err == nil {
+		e.retryLanding(it.ID)
+		e.changed(it.ID)
+		e.Wake(it.ID)
+	}
+	return err
 }
 
 // gapsCleared says a version's gaps were weighed by a passing verdict: anyone's, but a person's when the task is not
@@ -220,15 +276,31 @@ func (e *Engine) gitFacts(ctx context.Context, it store.Iteration, in store.RunI
 	if head == in.BaseOID {
 		return g, nil
 	}
-	if ok, err := h.IsAncestor(ctx, in.BaseOID, head); err != nil {
+	base := in.BaseOID
+	if ok, err := h.IsAncestor(ctx, base, head); err != nil {
 		return nil, err
 	} else if !ok {
-		return nil, &gitops.Failed{Args: []string{"merge-base"}, Stderr: fmt.Sprintf("%s in %s no longer has the base %s in its history", head, in.Worktree, in.BaseOID)}
+		targetAt := ""
+		if in.Conflict != nil && in.Conflict.TargetAt != "" {
+			targetAt = in.Conflict.TargetAt
+		} else if in.CheckFailure != nil && in.CheckFailure.TargetAt != "" {
+			targetAt = in.CheckFailure.TargetAt
+		}
+		if targetAt != "" {
+			if ok2, err2 := h.IsAncestor(ctx, targetAt, head); err2 == nil && ok2 {
+				base = targetAt
+				g.Base = base
+			} else {
+				return nil, &gitops.Failed{Args: []string{"merge-base"}, Stderr: fmt.Sprintf("%s in %s no longer has the base %s in its history", head, in.Worktree, in.BaseOID)}
+			}
+		} else {
+			return nil, &gitops.Failed{Args: []string{"merge-base"}, Stderr: fmt.Sprintf("%s in %s no longer has the base %s in its history", head, in.Worktree, in.BaseOID)}
+		}
 	}
-	if g.Commits, err = h.CountCommits(ctx, in.BaseOID, head); err != nil {
+	if g.Commits, err = h.CountCommits(ctx, base, head); err != nil {
 		return nil, err
 	}
-	files, err := h.ChangedFiles(ctx, in.BaseOID, head)
+	files, err := h.ChangedFiles(ctx, base, head)
 	if err != nil {
 		return nil, err
 	}

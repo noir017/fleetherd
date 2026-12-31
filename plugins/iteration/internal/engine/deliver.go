@@ -16,9 +16,11 @@ var errTargetMoved = errors.New("the target branch moved meanwhile")
 // blocked is a delivery git or the gateway refused as things stand. next is the commit the target was to move to,
 // when it got that far: the version itself, or a merge of it onto the target.
 type blocked struct {
-	reason string
-	said   *store.Msg
-	next   string
+	reason       string
+	said         *store.Msg
+	next         string
+	conflict     *store.Conflict
+	checkFailure *store.CheckFailure
 }
 
 func (b *blocked) Error() string {
@@ -27,6 +29,14 @@ func (b *blocked) Error() string {
 
 func conflictSaid(c *gitops.Conflict) *store.Msg {
 	return say(WaitMergeConflict, "files", strings.Join(c.Files, ", "), "error", clip(strings.TrimSpace(c.Stderr), 2000))
+}
+
+func conflictMsg(c store.Conflict) *store.Msg {
+	return say(WaitMergeConflict, "files", strings.Join(c.Files, ", "), "error", c.Error)
+}
+
+func conflictUnchangedMsg(c store.Conflict) *store.Msg {
+	return say(WaitMergeConflict, "files", strings.Join(c.Files, ", "), "error", c.Error, "unchanged", 1)
 }
 
 // FallbackBranch is the iteration's one branch for what was taken in while the target could not move.
@@ -47,6 +57,9 @@ func (e *Engine) deliver(ctx context.Context, it store.Iteration, t store.Task) 
 	if g == nil || g.Commits == 0 {
 		return e.delivered(ctx, it, t, out.Rev, store.Delivery{Kind: "text"})
 	}
+	if e.landingBusy(ctx, it.ID) {
+		return nil
+	}
 	lock := e.repoLock(it.Config.Host, it.Config.Root)
 	lock.Lock()
 	defer lock.Unlock()
@@ -58,17 +71,33 @@ func (e *Engine) deliver(ctx context.Context, it store.Iteration, t store.Task) 
 	if pending, why, err := e.fallbackPending(ctx, h, it); err != nil {
 		return err
 	} else if pending {
-		return e.keepOnFallback(ctx, h, it, t, out.Rev, g.Head, why)
+		return e.keepOnFallback(ctx, h, it, t, out.Rev, g, g.Head, why)
 	}
 	msg := fmt.Sprintf("Merge iteration %s task %s: %s", it.ID, t.ID, clip(t.Spec.Title, 100))
 	for range 3 {
-		d, err := e.land(ctx, h, it, g.Head, msg)
+		d, err := e.land(ctx, h, it, t.ID, g.Head, msg)
 		var b *blocked
 		switch {
 		case errors.Is(err, errTargetMoved):
 			continue
+		case errors.As(err, &b) && b.reason == WaitMergeConflict && b.conflict != nil:
+			c := *b.conflict
+			c.Target = it.Config.TargetBranch
+			c.Source = g.Branch
+			c.SourceAt = g.Head
+			c.Worktree = path.Join(h.Root(), worktreeRel(it.ID, t.ID))
+			c.Goal = fmt.Sprintf("land task %s onto %s", t.ID, it.Config.TargetBranch)
+			return e.returnConflict(ctx, it, t, out.Rev, c)
+		case errors.As(err, &b) && b.reason == WaitCheckFailed && b.checkFailure != nil:
+			cf := *b.checkFailure
+			cf.Target = it.Config.TargetBranch
+			cf.Source = g.Branch
+			cf.SourceAt = g.Head
+			cf.Worktree = path.Join(h.Root(), worktreeRel(it.ID, t.ID))
+			cf.Goal = fmt.Sprintf("land task %s onto %s", t.ID, it.Config.TargetBranch)
+			return e.returnCheckFailed(ctx, it, t, out.Rev, cf)
 		case errors.As(err, &b) && b.reason == WaitMergeBlocked && b.next != "":
-			return e.keepOnFallback(ctx, h, it, t, out.Rev, b.next, b)
+			return e.keepOnFallback(ctx, h, it, t, out.Rev, g, b.next, b)
 		case errors.As(err, &b):
 			return e.wait(ctx, it.ID, t.ID, b.reason, b.said)
 		case err != nil:
@@ -106,34 +135,86 @@ func (e *Engine) fallbackPending(ctx context.Context, h *gitops.Handle, it store
 
 // keepOnFallback puts next onto the fallback branch in the plugin's own checkout of it: a fast-forward while the
 // branch has nothing the target lacks, else a merge after what is there.
-func (e *Engine) keepOnFallback(ctx context.Context, h *gitops.Handle, it store.Iteration, t store.Task, rev int, next string, why *blocked) error {
+func (e *Engine) keepOnFallback(ctx context.Context, h *gitops.Handle, it store.Iteration, t store.Task, rev int, g *store.GitFacts, next string, why *blocked) error {
 	branch, rel := FallbackBranch(it.ID), fallbackWorktree(it.ID)
-	if err := e.fallbackCheckout(ctx, h, it, branch, rel, next); err != nil {
-		return err
-	}
-	tip, err := h.Commit(ctx, rel, "HEAD")
+	tip, err := h.RefOID(ctx, "refs/heads/"+branch)
 	if err != nil {
 		return err
-	}
-	if in, err := h.IsAncestor(ctx, next, tip); err != nil {
-		return err
-	} else if !in {
-		msg := fmt.Sprintf("Keep iteration %s task %s: %s", it.ID, t.ID, clip(t.Spec.Title, 100))
-		if tip, err = h.MergeInto(ctx, rel, next, msg, true); err != nil {
-			if c, ok := gitops.IsConflict(err); ok {
-				said := conflictSaid(c)
-				said.Params["branch"] = branch
-				return e.wait(ctx, it.ID, t.ID, WaitMergeConflict, said)
-			}
-			return err
-		}
 	}
 	from, err := h.ResolveBranch(ctx, it.Config.TargetBranch)
 	if err != nil {
 		return err
 	}
+	var checkSum *store.CheckSummary
+	handleBlocked := func(targetAt string, err error) (bool, error) {
+		var b *blocked
+		if !errors.As(err, &b) {
+			return false, err
+		}
+		switch {
+		case b.reason == WaitMergeConflict && b.conflict != nil:
+			cf := *b.conflict
+			cf.Target = branch
+			cf.TargetAt = targetAt
+			cf.Source = g.Branch
+			cf.SourceAt = g.Head
+			cf.Worktree = path.Join(h.Root(), worktreeRel(it.ID, t.ID))
+			cf.Goal = fmt.Sprintf("merge task %s onto fallback branch %s (target %s cannot move right now)", t.ID, branch, it.Config.TargetBranch)
+			cf.Fallback = true
+			return true, e.returnConflict(ctx, it, t, rev, cf)
+		case b.reason == WaitCheckFailed && b.checkFailure != nil:
+			cf := *b.checkFailure
+			cf.Target = branch
+			cf.TargetAt = targetAt
+			cf.Source = g.Branch
+			cf.SourceAt = g.Head
+			cf.Worktree = path.Join(h.Root(), worktreeRel(it.ID, t.ID))
+			cf.Goal = fmt.Sprintf("merge task %s onto fallback branch %s (target %s cannot move right now)", t.ID, branch, it.Config.TargetBranch)
+			cf.Fallback = true
+			return true, e.returnCheckFailed(ctx, it, t, rev, cf)
+		default:
+			return true, e.wait(ctx, it.ID, t.ID, b.reason, b.said)
+		}
+	}
+	if tip == "" {
+		candidate, sum, err := e.prepareCandidate(ctx, h, it, t.ID, next, next, "", true)
+		if err != nil {
+			if handled, herr := handleBlocked(from, err); handled {
+				return herr
+			}
+			return err
+		}
+		checkSum = sum
+		if err := e.fallbackCheckout(ctx, h, it, branch, rel, candidate); err != nil {
+			return err
+		}
+		tip = candidate
+	} else {
+		if in, err := h.IsAncestor(ctx, next, tip); err != nil {
+			return err
+		} else if !in {
+			msg := fmt.Sprintf("Keep iteration %s task %s: %s", it.ID, t.ID, clip(t.Spec.Title, 100))
+			candidate, sum, err := e.prepareCandidate(ctx, h, it, t.ID, tip, next, msg, true)
+			if err != nil {
+				if handled, herr := handleBlocked(tip, err); handled {
+					return herr
+				}
+				return err
+			}
+			checkSum = sum
+			if err := e.fallbackCheckout(ctx, h, it, branch, rel, tip); err != nil {
+				return err
+			}
+			tip, err = h.MergeInto(ctx, rel, candidate, msg, true)
+			if err != nil {
+				return err
+			}
+		} else if err := e.fallbackCheckout(ctx, h, it, branch, rel, tip); err != nil {
+			return err
+		}
+	}
 	d := store.Delivery{Kind: "git", Target: it.Config.TargetBranch, From: from, Method: "fallback",
-		Fallback: &store.Fallback{Branch: branch, Tip: tip, Reason: why.reason, Detail: why.said}}
+		Fallback: &store.Fallback{Branch: branch, Tip: tip, Reason: why.reason, Detail: why.said}, Check: checkSum}
 	return e.delivered(ctx, it, t, rev, d)
 }
 
@@ -172,7 +253,7 @@ func (e *Engine) fallbackCheckout(ctx context.Context, h *gitops.Handle, it stor
 }
 
 // land moves the target to have head, or reports why it cannot.
-func (e *Engine) land(ctx context.Context, h *gitops.Handle, it store.Iteration, head, msg string) (store.Delivery, error) {
+func (e *Engine) land(ctx context.Context, h *gitops.Handle, it store.Iteration, taskID, head, msg string) (store.Delivery, error) {
 	target := it.Config.TargetBranch
 	d := store.Delivery{Kind: "git", Target: target}
 	from, err := h.ResolveBranch(ctx, target)
@@ -186,16 +267,11 @@ func (e *Engine) land(ctx context.Context, h *gitops.Handle, it store.Iteration,
 		d.To, d.Method = from, "already"
 		return d, nil
 	}
-	ff, err := h.IsAncestor(ctx, from, head)
+	next, checkSum, err := e.prepareCandidate(ctx, h, it, taskID, from, head, msg, true)
 	if err != nil {
 		return d, err
 	}
-	next := head
-	if !ff {
-		if next, err = e.mergeCommit(ctx, h, it, from, head, msg); err != nil {
-			return d, err
-		}
-	}
+	d.Check = checkSum
 	if d.Method, err = e.moveTarget(ctx, h, target, from, next); err != nil {
 		var b *blocked
 		if errors.As(err, &b) {
@@ -215,35 +291,6 @@ func (e *Engine) land(ctx context.Context, h *gitops.Handle, it store.Iteration,
 }
 
 func mergeWorktree(iid string) string { return ".worktrees/iter-" + iid + "-merge" }
-
-// mergeCommit merges head onto base in a detached worktree of the plugin's own, and removes that worktree after.
-func (e *Engine) mergeCommit(ctx context.Context, h *gitops.Handle, it store.Iteration, base, head, msg string) (string, error) {
-	rel := mergeWorktree(it.ID)
-	wts, err := h.Worktrees(ctx)
-	if err != nil {
-		return "", err
-	}
-	for _, wt := range wts {
-		if wt.Path == path.Join(h.Root(), rel) {
-			if err := h.RemoveWorktree(ctx, rel, true); err != nil {
-				return "", err
-			}
-		}
-	}
-	if err := h.AddDetached(ctx, rel, base); err != nil {
-		return "", err
-	}
-	defer func() {
-		if err := h.RemoveWorktree(context.WithoutCancel(ctx), rel, true); err != nil {
-			e.logf("iteration %s: remove %s: %v", it.ID, rel, err)
-		}
-	}()
-	oid, err := h.MergeInto(ctx, rel, head, msg, false)
-	if c, ok := gitops.IsConflict(err); ok {
-		return "", &blocked{reason: WaitMergeConflict, said: conflictSaid(c)}
-	}
-	return oid, err
-}
 
 // moveTarget moves the target branch from old to next: by a fast-forward where it is checked out, else by a
 // compare-and-swap of the ref. A target a rebase is rewriting is left alone.
@@ -319,6 +366,67 @@ func (e *Engine) delivered(ctx context.Context, it store.Iteration, t store.Task
 			Actor: "plugin", Kind: "delivered", Detail: mustJSON(map[string]any{"rev": rev, "delivery": d})})
 		return err
 	})
+}
+
+// returnConflict sends a task back to work to resolve a git merge conflict without spending a quality rework.
+// If the previous work run was already sent to resolve a conflict on the same commit and produced no new commit,
+// it stops in "Needs you" instead of looping.
+func (e *Engine) returnConflict(ctx context.Context, it store.Iteration, t store.Task, rev int, c store.Conflict) error {
+	moved, waited := false, false
+	err := e.st.Tx(ctx, func(tx *store.Tx) error {
+		cur, err := tx.Task(ctx, it.ID, t.ID)
+		if err != nil {
+			return err
+		}
+		if cur.Phase != store.PhaseDeliver || cur.OutputRev != rev {
+			return nil
+		}
+		var lastWork *store.Run
+		if runs, err := tx.TaskRuns(ctx, it.ID, t.ID); err == nil {
+			for i := len(runs) - 1; i >= 0; i-- {
+				if runs[i].Role != store.RoleWork {
+					continue
+				}
+				if lastWork == nil {
+					r := runs[i]
+					lastWork = &r
+				}
+				if runs[i].Input.Cwd != "" {
+					c.Worktree = runs[i].Input.Cwd
+					break
+				}
+			}
+		}
+		d := store.Delivery{Kind: "conflict", Target: c.Target, From: c.TargetAt, Conflict: &c, At: tx.Now()}
+		if err := tx.UpdateOutput(ctx, it.ID, t.ID, rev, store.OutputUpdate{Delivery: &d}); err != nil {
+			return err
+		}
+		if lastWork != nil && lastWork.State == store.RunCollected &&
+			lastWork.Input.Conflict != nil && lastWork.Input.Conflict.SourceAt == c.SourceAt {
+			detail := conflictUnchangedMsg(c)
+			if err := tx.UpdateTask(ctx, it.ID, t.ID, store.TaskUpdate{Wait: str(WaitMergeConflict), Detail: detail}); err != nil {
+				return err
+			}
+			waited = true
+			_, err = tx.Record(ctx, store.HistoryEntry{IID: it.ID, Task: t.ID, EventKey: fmt.Sprintf("wait:%s:%s:%s:%d", it.ID, t.ID, WaitMergeConflict, tx.Now()),
+				Actor: "plugin", Kind: "waiting", Detail: mustJSON(map[string]any{"reason": WaitMergeConflict, "detail": detail})})
+			return err
+		}
+		if err := tx.UpdateTask(ctx, it.ID, t.ID, store.TaskUpdate{Phase: store.PhaseWork}); err != nil {
+			return err
+		}
+		moved = true
+		_, err = tx.Record(ctx, store.HistoryEntry{IID: it.ID, Task: t.ID, EventKey: fmt.Sprintf("conflict:%s:%s:%d", it.ID, t.ID, rev),
+			Actor: "plugin", Kind: "merge_conflict", Detail: mustJSON(map[string]any{"rev": rev, "conflict": c})})
+		return err
+	})
+	if err == nil && (moved || waited) {
+		e.changed(it.ID)
+		if moved {
+			e.Wake(it.ID)
+		}
+	}
+	return err
 }
 
 func (e *Engine) wait(ctx context.Context, iid, task, reason string, detail *store.Msg) error {

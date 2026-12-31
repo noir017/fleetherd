@@ -20,10 +20,13 @@ type Counts struct {
 
 // LandingSummary is what waits on the iteration's fallback branch.
 type LandingSummary struct {
-	Pending int        `json:"pending"`
-	Branch  string     `json:"branch"`
-	Reason  string     `json:"reason,omitempty"`
-	Detail  *store.Msg `json:"detail,omitempty"`
+	Pending   int        `json:"pending"`
+	Branch    string     `json:"branch"`
+	Reason    string     `json:"reason,omitempty"`
+	Detail    *store.Msg `json:"detail,omitempty"`
+	Resolving bool       `json:"resolving,omitempty"`
+	Agent     string     `json:"agent,omitempty"`
+	TopicID   string     `json:"topicId,omitempty"`
 }
 
 type Current struct {
@@ -47,6 +50,8 @@ type IterationSummary struct {
 	Verification string          `json:"verification"`
 	Acceptance   string          `json:"acceptance"`
 	ReworkLimit  int             `json:"reworkLimit"`
+	Workers      []store.Candidate `json:"workers,omitempty"`
+	Method       string          `json:"method,omitempty"`
 	Counts       Counts          `json:"counts"`
 	Needs        int             `json:"needs"`
 	Current      *Current        `json:"current,omitempty"`
@@ -94,12 +99,18 @@ type TaskRow struct {
 	Approved      bool              `json:"approved"`
 	Needs         []string          `json:"needs,omitempty"`
 	Revision      int               `json:"revision"`
+	SpecRev       int               `json:"specRev,omitempty"`
+	Priority      int               `json:"priority"`
 	Position      int               `json:"position"`
 	Reworks       int               `json:"reworks"`
 	Verify        string            `json:"verify,omitempty"`
 	SelfAccept    bool              `json:"selfAccept,omitempty"`
 	OutputRev     int               `json:"outputRev,omitempty"`
 	Agent         string            `json:"agent,omitempty"`
+	EffectiveAgent  string          `json:"effectiveAgent,omitempty"`
+	EffectiveModel  string          `json:"effectiveModel,omitempty"`
+	EffectiveMethod string          `json:"effectiveMethod,omitempty"`
+	Overrides       []string        `json:"overrides,omitempty"`
 	WorkTopicID   string            `json:"workTopicId,omitempty"`
 	ReviewTopicID string            `json:"reviewTopicId,omitempty"`
 	RunState      string            `json:"runState,omitempty"`
@@ -126,6 +137,8 @@ type RunRow struct {
 	ID        string `json:"id"`
 	Role      string `json:"role"`
 	Agent     string `json:"agent"`
+	Model     string `json:"model,omitempty"`
+	Method    string `json:"method,omitempty"`
 	TopicID   string `json:"topicId,omitempty"`
 	State     string `json:"state"`
 	Cwd       string `json:"cwd,omitempty"`
@@ -193,8 +206,21 @@ func (f *facts) current(t store.Task) (store.Output, bool) {
 // row is a task as the person sees it, with what they can do with it now.
 func (f *facts) row(t store.Task) TaskRow {
 	row := TaskRow{ID: t.ID, Title: t.Spec.Title, Phase: t.Phase, WaitReason: t.WaitReason, WaitDetail: t.WaitDetail, Approved: t.Approved,
-		Needs: t.Needs, Revision: t.Revision, Position: t.Position, Reworks: t.Reworks, Verify: t.Spec.Verify, SelfAccept: t.Spec.SelfAccept,
+		Needs: t.Needs, Revision: t.Revision, SpecRev: t.SpecRev, Priority: t.Priority, Position: t.Position, Reworks: t.Reworks, Verify: t.Spec.Verify, SelfAccept: t.Spec.SelfAccept,
 		OutputRev: t.OutputRev, Source: t.Spec.Source}
+	if cands := workCandidates(f.it.Config, t); len(cands) > 0 {
+		row.EffectiveAgent, row.EffectiveModel = cands[0].Agent, cands[0].Model
+	}
+	row.EffectiveMethod = effectiveMethod(f.it.Config, t)
+	if strings.TrimSpace(t.Spec.Agent) != "" {
+		row.Overrides = append(row.Overrides, "agent")
+	}
+	if strings.TrimSpace(t.Spec.Model) != "" {
+		row.Overrides = append(row.Overrides, "model")
+	}
+	if strings.TrimSpace(t.Spec.Method) != "" {
+		row.Overrides = append(row.Overrides, "method")
+	}
 	active := false
 	var lastWork *store.Run
 	for i := range f.runs {
@@ -269,6 +295,7 @@ func (f *facts) stale(inputs []store.InputRef) []StaleInput {
 func actions(c store.Config, t store.Task, o store.Output, hasOut, active bool) []string {
 	out := []string{}
 	add := func(a ...string) { out = append(out, a...) }
+	add("edit")
 	if !t.Approved {
 		add("approve")
 	}
@@ -284,8 +311,14 @@ func actions(c store.Config, t store.Task, o store.Output, hasOut, active bool) 
 	if !taken(o) {
 		add("verification")
 	}
+	if t.Phase == store.PhaseWork && !active {
+		add("move")
+	}
+	if !(t.Phase == store.PhaseDeliver && t.WaitReason == "") {
+		add("cancel")
+	}
 	switch t.WaitReason {
-	case WaitRunFailed, WaitReviewMissing, WaitInputs, WaitMergeBlocked, WaitMergeConflict, WaitReworkLimit:
+	case WaitRunFailed, WaitReviewMissing, WaitInputs, WaitMergeBlocked, WaitMergeConflict, WaitCheckFailed, WaitCheckEnv, WaitCheckDenied, WaitReworkLimit:
 		add("retry")
 	}
 	if active || !hasOut {
@@ -306,7 +339,9 @@ func actions(c store.Config, t store.Task, o store.Output, hasOut, active bool) 
 		}
 		add("reject")
 	case store.PhaseWork:
-		add("accept_anyway")
+		if !taken(o) {
+			add("accept_anyway")
+		}
 	case store.PhaseDeliver:
 		if t.WaitReason != "" {
 			add("reject")
@@ -325,7 +360,8 @@ func (e *Engine) summary(ctx context.Context, it store.Iteration, f *facts) (Ite
 	s := IterationSummary{ID: it.ID, Title: it.Config.Title, State: it.State, Reason: it.StateReason, Workspace: it.Config.Workspace,
 		Host: it.Config.Host, Root: it.Config.Root,
 		TargetBranch: it.Config.TargetBranch, BaselineOID: it.BaselineOID, Concurrency: it.Config.Concurrency,
-		Verification: it.Config.Verification, Acceptance: it.Config.Acceptance, ReworkLimit: it.Config.ReworkLimit, Actions: []string{},
+		Verification: it.Config.Verification, Acceptance: it.Config.Acceptance, ReworkLimit: it.Config.ReworkLimit,
+		Workers: it.Config.Workers, Method: it.Config.Method, Actions: []string{},
 		CreatedAt: it.CreatedAt, UpdatedAt: it.UpdatedAt}
 	if it.Config.Workspace == WorkspaceWorktree {
 		s.Tag = TagName(it.ID)
@@ -380,6 +416,22 @@ func (f *facts) landing() *LandingSummary {
 			l.Reason, l.Detail = d.Fallback.Reason, d.Fallback.Detail
 		}
 	}
+	if l != nil {
+		for _, r := range f.runs {
+			if r.Role != store.RoleLanding {
+				continue
+			}
+			if r.EndedAt == 0 {
+				l.Resolving = true
+				l.Agent = r.Agent
+				if r.TopicID != "" {
+					l.TopicID = r.TopicID
+				}
+			} else if !l.Resolving && r.TopicID != "" {
+				l.TopicID = r.TopicID
+			}
+		}
+	}
 	return l
 }
 
@@ -412,8 +464,10 @@ func (f *facts) decisions() []Decision {
 			Detail: t.WaitDetail, Row: &row, Actions: row.Actions})
 	}
 	if l := f.landing(); l != nil {
-		out = append(out, Decision{ID: f.it.ID + "/landing", Iteration: f.it.ID, IterationTitle: f.it.Config.Title, Kind: "landing",
-			Since: f.it.UpdatedAt, Detail: l.Detail, Actions: []string{"retry_landing"}})
+		if !l.Resolving && l.Reason != WaitMergeConflict && l.Reason != WaitCheckFailed {
+			out = append(out, Decision{ID: f.it.ID + "/landing", Iteration: f.it.ID, IterationTitle: f.it.Config.Title, Kind: "landing",
+				Since: f.it.UpdatedAt, Detail: l.Detail, Actions: []string{"retry_landing"}})
+		}
 	}
 	return out
 }
@@ -496,7 +550,7 @@ func (e *Engine) TaskDetail(ctx context.Context, it store.Iteration, id string, 
 		if r.Task != id {
 			continue
 		}
-		row := RunRow{ID: r.ID, Role: r.Role, Agent: r.Agent, TopicID: r.TopicID, State: r.State, Cwd: r.Input.Cwd, Branch: r.Input.Branch,
+		row := RunRow{ID: r.ID, Role: r.Role, Agent: r.Agent, Model: r.Input.Candidate.Model, Method: r.Input.Method, TopicID: r.TopicID, State: r.State, Cwd: r.Input.Cwd, Branch: r.Input.Branch,
 			BaseOID: r.Input.BaseOID, OutputRev: r.Input.OutputRev, Brief: r.Input.Brief, Error: r.Result.Error, StartedAt: r.StartedAt, EndedAt: r.EndedAt}
 		if ret := r.Input.Return; ret != nil {
 			row.OutputRev, row.Reason = ret.Rev, ret.Text

@@ -59,6 +59,12 @@ export function standing(row: TaskRow, t: T, byId: ReadonlyMap<string, TaskRow>,
     const until = row.waitUntil ? ` · ${t('until', { time: clock(row.waitUntil, locale) })}` : '';
     return word(t, 'wait', row.waitReason) + until;
   }
+  if (row.phase === 'work' && row.delivery?.kind === 'conflict') {
+    return isActiveRun(row) ? t('resolvingConflict') : t('conflictQueued');
+  }
+  if (row.phase === 'work' && row.delivery?.kind === 'check_failed') {
+    return isActiveRun(row) ? t('fixingCheck') : t('checkQueued');
+  }
   if (isActiveRun(row) && row.phase === 'work') return word(t, 'run', row.runState ?? 'working');
   if (row.phase === 'work') {
     const wait = blockers(row, byId);

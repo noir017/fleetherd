@@ -36,6 +36,10 @@ type fakeGateway struct {
 	maxLive int
 	tags    int
 	execs   []string
+	checkExecs []sdk.WorkspaceExecParams
+	receipts   map[string]sdk.WorkspaceExecReceipt
+	execHook   func(p sdk.WorkspaceExecParams) (sdk.WorkspaceExecReceipt, error, bool)
+	receiptHit chan string
 	sink    func(eventID string, turn sdk.TopicTurnRecord)
 	writes  []string
 	// gitCrash, when it says so for a command, has that command run and then the connection reported lost.
@@ -54,6 +58,7 @@ type fakeGateway struct {
 	// asks are the grant requests made; strictGrants has a session refused under a grant that does not name its agent.
 	asks         []sdk.RequestScopeGrantParams
 	strictGrants bool
+	controls     []sdk.ControlTopicParams
 }
 
 func (g *fakeGateway) UpsertTrigger(_ context.Context, p sdk.UpsertTriggerParams) (sdk.UpsertTriggerResult, error) {
@@ -95,13 +100,15 @@ type fakeTopic struct {
 	turns                      []*sdk.TopicTurnRecord
 	replies                    map[int]string
 	busy                       bool
+	paused                     bool
+	stopCh                     chan struct{}
 }
 
-type prompt struct{ topic, key, text, grant string }
+type prompt struct{ topic, key, agent, model, text, grant string }
 
 func newFakeGateway(t *testing.T, root string) *fakeGateway {
 	return &fakeGateway{t: t, root: root, ledger: map[string]any{}, topics: map[string]*fakeTopic{}, byKey: map[string]string{},
-		grants: map[string]sdk.ScopeGrant{}, crashOn: map[string]int{}, crashed: make(chan string, 8)}
+		grants: map[string]sdk.ScopeGrant{}, receipts: map[string]sdk.WorkspaceExecReceipt{}, crashOn: map[string]int{}, crashed: make(chan string, 8)}
 }
 
 var errConnClosed = sdk.NewRPCError(sdk.ErrCodeConnectionClosed, "connection closed", nil)
@@ -142,11 +149,15 @@ func (g *fakeGateway) WorkspaceGit(ctx context.Context, p sdk.WorkspaceGitParams
 	if p.Args[0] == "tag" {
 		g.t.Errorf("git tag through workspace.git: %v", p.Args)
 	}
+	dir := filepath.Join(g.root, p.Cwd)
+	if err := g.checkGitMergeGrant(ctx, p, dir); err != nil {
+		return sdk.WorkspaceGitResult{}, err
+	}
 	g.mu.Lock()
 	g.gits++
 	g.mu.Unlock()
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "user.name=fleetherd", "-c", "user.email=fleetherd@local"}, p.Args...)...)
-	cmd.Dir = filepath.Join(g.root, p.Cwd)
+	cmd.Dir = dir
 	var stdout, stderr strings.Builder
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()
@@ -170,35 +181,155 @@ func (g *fakeGateway) WorkspaceGit(ctx context.Context, p sdk.WorkspaceGitParams
 	return sdk.WorkspaceGitResult{ExitCode: &code, Stdout: stdout.String(), Stderr: stderr.String()}, nil
 }
 
+// checkGitMergeGrant mirrors the gateway's mergeArgv branch authorization rules:
+//   - git merge --ff-only requires AllowCheckoutFastForward and a checked-out branch in TargetBranches (not BranchPrefixes).
+//   - non-ff-only merges are forbidden at repo root and, when on a branch, require BranchPrefixes.
+func (g *fakeGateway) checkGitMergeGrant(ctx context.Context, p sdk.WorkspaceGitParams, dir string) error {
+	if len(p.Args) < 2 || p.Args[0] != "merge" || p.GrantID == "" {
+		return nil
+	}
+	g.mu.Lock()
+	gr, ok := g.grants[p.GrantID]
+	g.mu.Unlock()
+	if !ok || gr.Git == nil {
+		return nil
+	}
+	isRoot := p.Cwd == "" || p.Cwd == "."
+	isFFOnly := p.Args[1] == "--ff-only"
+	symCmd := exec.CommandContext(ctx, "git", "symbolic-ref", "--short", "HEAD")
+	symCmd.Dir = dir
+	symOut, symErr := symCmd.Output()
+	checkedOut := ""
+	if symErr == nil {
+		checkedOut = strings.TrimSpace(string(symOut))
+	}
+	if isFFOnly {
+		if !gr.Git.AllowCheckoutFastForward {
+			return sdk.NewRPCError(sdk.ErrCodePermissionDenied, "git checkout fast-forward is not authorized in grant", mustJSON(map[string]any{"reason": "git_checkout_ff_not_granted"}))
+		}
+		if checkedOut == "" {
+			return sdk.NewRPCError(sdk.ErrCodePermissionDenied, "git checkout fast-forward requires a checked-out branch", mustJSON(map[string]any{"reason": "git_checkout_not_on_branch"}))
+		}
+		if !slicesContains(gr.Git.TargetBranches, checkedOut) {
+			return sdk.NewRPCError(sdk.ErrCodePermissionDenied, fmt.Sprintf("git target branch %q is not authorized in grant", checkedOut), mustJSON(map[string]any{"reason": "git_ref_not_granted", "branch": checkedOut}))
+		}
+		return nil
+	}
+	if isRoot {
+		return sdk.NewRPCError(sdk.ErrCodePermissionDenied, "git merge must run inside an isolated worktree, not the repository root", mustJSON(map[string]any{"reason": "git_merge_root_forbidden"}))
+	}
+	if checkedOut != "" && p.Args[1] != "--abort" && p.Args[1] != "--quit" {
+		matched := false
+		for _, pref := range gr.Git.BranchPrefixes {
+			if strings.HasPrefix(checkedOut, pref) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return sdk.NewRPCError(sdk.ErrCodePermissionDenied, fmt.Sprintf("git branch %q is not authorized under branchPrefixes", checkedOut), mustJSON(map[string]any{"reason": "git_ref_not_granted", "branch": checkedOut}))
+		}
+	}
+	return nil
+}
+
 func (g *fakeGateway) WorkspaceExec(ctx context.Context, p sdk.WorkspaceExecParams, _ ...sdk.CallOptions) (sdk.WorkspaceExecReceipt, error) {
+	h := hashCommand(p.Command)
 	g.mu.Lock()
 	allowed := false
 	for _, gr := range g.grants {
-		if gr.GrantID == p.GrantID && gr.RevokedAt == 0 && slicesContains(gr.CommandHashes.Prepare, p.Command) {
-			allowed = true
+		if gr.GrantID != p.GrantID || gr.RevokedAt != 0 {
+			continue
+		}
+		switch p.Kind {
+		case sdk.WorkspaceExecPrepare:
+			allowed = slicesContains(gr.CommandHashes.Prepare, h)
+		case sdk.WorkspaceExecCheck:
+			allowed = slicesContains(gr.CommandHashes.Check, h)
+		case sdk.WorkspaceExecPost:
+			allowed = slicesContains(gr.CommandHashes.Post, h)
+		}
+	}
+	if p.ExecID != "" {
+		if _, dup := g.receipts[p.ExecID]; dup {
+			g.mu.Unlock()
+			return sdk.WorkspaceExecReceipt{}, sdk.NewRPCError(sdk.ErrCodeInvalidParams, "duplicate execId", mustJSON(map[string]any{"reason": "duplicate_exec_id"}))
 		}
 	}
 	g.execs = append(g.execs, p.Command)
+	if p.Kind == sdk.WorkspaceExecCheck {
+		g.checkExecs = append(g.checkExecs, p)
+	}
 	if strings.Contains(p.Command, " tag ") {
 		g.tags++
 	}
+	hook := g.execHook
 	g.mu.Unlock()
 	if !allowed {
-		return sdk.WorkspaceExecReceipt{}, sdk.NewRPCError(sdk.ErrCodePermissionDenied, "command not approved", nil)
+		return sdk.WorkspaceExecReceipt{}, sdk.NewRPCError(sdk.ErrCodePermissionDenied, "command not approved", mustJSON(map[string]any{"reason": "command_not_granted"}))
+	}
+	if hook != nil {
+		if rec, err, handled := hook(p); handled {
+			if p.ExecID != "" && rec.ExecID != "" {
+				g.mu.Lock()
+				g.receipts[p.ExecID] = rec
+				g.mu.Unlock()
+			}
+			return rec, err
+		}
 	}
 	cmd := exec.CommandContext(ctx, "sh", "-c", p.Command)
 	cmd.Dir = filepath.Join(g.root, p.Cwd)
 	out, err := cmd.CombinedOutput()
 	code := 0
+	status := sdk.WorkspaceExecStatusCompleted
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
 		code = exit.ExitCode()
+		status = sdk.WorkspaceExecStatusFailed
+	} else if err != nil {
+		status = sdk.WorkspaceExecStatusSpawnError
+		rec := sdk.WorkspaceExecReceipt{ExecID: p.ExecID, Kind: p.Kind, CommandHash: h, Status: status, SpawnError: err.Error()}
+		if p.ExecID != "" {
+			g.mu.Lock()
+			g.receipts[p.ExecID] = rec
+			g.mu.Unlock()
+		}
+		return rec, nil
 	}
-	return sdk.WorkspaceExecReceipt{ExecID: p.ExecID, Status: sdk.WorkspaceExecStatusCompleted, ExitCode: &code, Tail: string(out)}, nil
+	rec := sdk.WorkspaceExecReceipt{ExecID: p.ExecID, Kind: p.Kind, CommandHash: h, Status: status, ExitCode: &code, Tail: string(out), Bytes: int64(len(out))}
+	if p.ExecID != "" {
+		g.mu.Lock()
+		g.receipts[p.ExecID] = rec
+		g.mu.Unlock()
+	}
+	return rec, nil
 }
 
-func (g *fakeGateway) WorkspaceExecReceipt(context.Context, sdk.WorkspaceExecReceiptParams, ...sdk.CallOptions) (sdk.WorkspaceExecReceipt, error) {
-	return sdk.WorkspaceExecReceipt{}, sdk.NewRPCError(sdk.ErrCodeInvalidParams, "exec_not_found", nil)
+func (g *fakeGateway) WorkspaceExecReceipt(_ context.Context, p sdk.WorkspaceExecReceiptParams, _ ...sdk.CallOptions) (sdk.WorkspaceExecReceipt, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.receiptHit != nil {
+		select {
+		case g.receiptHit <- p.ExecID:
+		default:
+		}
+	}
+	if rec, ok := g.receipts[p.ExecID]; ok {
+		return rec, nil
+	}
+	return sdk.WorkspaceExecReceipt{}, sdk.NewRPCError(sdk.ErrCodeInvalidParams, "exec not found", mustJSON(map[string]any{"reason": "exec_not_found"}))
+}
+
+func hashList(cmds []string) []string {
+	if len(cmds) == 0 {
+		return nil
+	}
+	out := make([]string, len(cmds))
+	for i, c := range cmds {
+		out[i] = hashCommand(c)
+	}
+	return out
 }
 
 func slicesContains(list []string, s string) bool {
@@ -220,7 +351,9 @@ func (g *fakeGateway) RequestScopeGrant(_ context.Context, p sdk.RequestScopeGra
 	gr := sdk.ScopeGrant{GrantID: fmt.Sprintf("grant-%d", len(g.grants)+1), ScopeID: p.ScopeID, Host: "local", Roots: p.Roots, Agents: p.Agents,
 		Purposes: p.Purposes, Git: p.Git}
 	if p.Commands != nil {
-		gr.CommandHashes.Prepare = p.Commands.Prepare
+		gr.CommandHashes.Prepare = hashList(p.Commands.Prepare)
+		gr.CommandHashes.Check = hashList(p.Commands.Check)
+		gr.CommandHashes.Post = hashList(p.Commands.Post)
 	}
 	g.grants[gr.GrantID] = gr
 	return sdk.RequestScopeGrantResult{Grant: gr}, nil
@@ -275,6 +408,10 @@ func (g *fakeGateway) SendTopicMessage(_ context.Context, p sdk.SendTopicMessage
 		g.mu.Unlock()
 		return sdk.SendTopicMessageResult{}, sdk.NewRPCError(sdk.ErrCodePermissionDenied, "not owner", nil)
 	}
+	if tp.paused {
+		g.mu.Unlock()
+		return sdk.SendTopicMessageResult{}, sdk.NewRPCError(sdk.ErrCodePermissionDenied, "topic is paused", json.RawMessage(`{"reason":"control_blocked"}`))
+	}
 	if gr, ok := g.grants[p.GrantID]; g.strictGrants && (!ok || !slicesContains(gr.Agents, tp.agent)) {
 		g.mu.Unlock()
 		return sdk.SendTopicMessageResult{}, sdk.NewRPCError(sdk.ErrCodePermissionDenied, "grant "+p.GrantID+" does not name "+tp.agent, nil)
@@ -287,7 +424,9 @@ func (g *fakeGateway) SendTopicMessage(_ context.Context, p sdk.SendTopicMessage
 		Status: sdk.TopicTurnStatusRunning, StartedAt: time.Now().UnixMilli(), TurnSeq: seq}
 	tp.turns = append(tp.turns, turn)
 	tp.busy = true
-	g.prompts = append(g.prompts, prompt{topic: tp.id, key: tp.key, text: p.Text, grant: p.GrantID})
+	stopCh := make(chan struct{})
+	tp.stopCh = stopCh
+	g.prompts = append(g.prompts, prompt{topic: tp.id, key: tp.key, agent: p.AgentID, model: p.Model, text: p.Text, grant: p.GrantID})
 	if m := placeRe.FindStringSubmatch(p.Text); m != nil {
 		tp.place = m[1]
 	} else if tp.place == "" {
@@ -300,14 +439,30 @@ func (g *fakeGateway) SendTopicMessage(_ context.Context, p sdk.SendTopicMessage
 	agent, hold := g.agent, g.holdTurn
 	g.mu.Unlock()
 	go func() {
+		stopped := false
 		if hold != nil {
-			<-hold
+			select {
+			case <-hold:
+			case <-stopCh:
+				stopped = true
+			}
 		}
-		reply, err := agent(tp.id, place, p.Text)
+		var reply string
+		var err error
+		if !stopped {
+			reply, err = agent(tp.id, place, p.Text)
+		}
 		g.mu.Lock()
-		turn.Status, turn.EndedAt = sdk.TopicTurnStatusDone, time.Now().UnixMilli()
-		if err != nil {
-			turn.Status, turn.Error = sdk.TopicTurnStatusFailed, err.Error()
+		if tp.stopCh == stopCh {
+			tp.stopCh = nil
+		}
+		if stopped {
+			turn.Status, turn.EndedAt, turn.Error = sdk.TopicTurnStatusStopped, time.Now().UnixMilli(), "paused by plugin"
+		} else {
+			turn.Status, turn.EndedAt = sdk.TopicTurnStatusDone, time.Now().UnixMilli()
+			if err != nil {
+				turn.Status, turn.Error = sdk.TopicTurnStatusFailed, err.Error()
+			}
 		}
 		zero := 0
 		turn.BackgroundTasks = &zero
@@ -322,6 +477,47 @@ func (g *fakeGateway) SendTopicMessage(_ context.Context, p sdk.SendTopicMessage
 		}
 	}()
 	return res, crash
+}
+
+func (g *fakeGateway) ControlTopic(_ context.Context, p sdk.ControlTopicParams, _ ...sdk.CallOptions) (sdk.ControlTopicResult, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if old, ok := g.ledger["control:"+p.OperationID]; ok {
+		return old.(sdk.ControlTopicResult), nil
+	}
+	tp := g.topics[p.TopicID]
+	if tp == nil {
+		return sdk.ControlTopicResult{}, sdk.NewRPCError(sdk.ErrCodeInvalidParams, "no such topic", nil)
+	}
+	g.controls = append(g.controls, p)
+	changed := false
+	switch p.Action {
+	case sdk.TopicControlActionPause:
+		if !tp.paused {
+			tp.paused = true
+			changed = true
+		}
+		if tp.stopCh != nil {
+			close(tp.stopCh)
+			tp.stopCh = nil
+		}
+	case sdk.TopicControlActionResume:
+		if tp.paused {
+			tp.paused = false
+			changed = true
+		}
+	default:
+		return sdk.ControlTopicResult{}, sdk.NewRPCError(sdk.ErrCodeInvalidParams, "unknown action", nil)
+	}
+	res := sdk.ControlTopicResult{Changed: changed, Topic: g.summary(tp)}
+	g.remember("control:"+p.OperationID, res)
+	return res, nil
+}
+
+func (g *fakeGateway) controlCalls() []sdk.ControlTopicParams {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return append([]sdk.ControlTopicParams(nil), g.controls...)
 }
 
 func (g *fakeGateway) GetTopic(_ context.Context, p sdk.GetTopicParams, _ ...sdk.CallOptions) (sdk.GetTopicResult, error) {

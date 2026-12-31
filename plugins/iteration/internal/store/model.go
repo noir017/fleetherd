@@ -27,6 +27,7 @@ const (
 	RunOpening    = "opening"
 	RunSending    = "sending"
 	RunWorking    = "working"
+	RunPaused     = "paused"
 	RunCollecting = "collecting"
 	RunCollected  = "collected"
 	RunFailed     = "failed"
@@ -37,6 +38,7 @@ const (
 	RoleWork    = "work"
 	RoleReview  = "review"
 	RoleManager = "manager"
+	RoleLanding = "landing"
 )
 
 // Msg is something said to a person, as a code and its values; the page puts it in words. Values are strings and
@@ -127,6 +129,9 @@ type TaskSpec struct {
 	Title    string   `json:"title"`
 	Body     string   `json:"body,omitempty"`
 	Criteria string   `json:"criteria,omitempty"`
+	Agent    string   `json:"agent,omitempty"`
+	Model    string   `json:"model,omitempty"`
+	Method   string   `json:"method,omitempty"`
 	Source   ActorRef `json:"source"`
 	// Verify is the person's or the manager's choice for this task: require, waive, or "" to go by the setting.
 	Verify string `json:"verify,omitempty"`
@@ -176,10 +181,49 @@ type Return struct {
 	Text string   `json:"text"`
 }
 
+// Conflict is a merge git could not make, recorded so an executor can resolve it without losing the scene.
+type Conflict struct {
+	Target   string   `json:"target"`
+	TargetAt string   `json:"targetAt,omitempty"`
+	Source   string   `json:"source,omitempty"`
+	SourceAt string   `json:"sourceAt,omitempty"`
+	Worktree string   `json:"worktree,omitempty"`
+	Goal     string   `json:"goal,omitempty"`
+	Files    []string `json:"files,omitempty"`
+	Error    string   `json:"error,omitempty"`
+	Fallback bool     `json:"fallback,omitempty"`
+}
+
+// CheckFailure records a pre-merge check command failure on a candidate commit, so an executor can fix the
+// product defect without losing context.
+type CheckFailure struct {
+	Target    string `json:"target"`
+	TargetAt  string `json:"targetAt,omitempty"`
+	Source    string `json:"source,omitempty"`
+	SourceAt  string `json:"sourceAt,omitempty"`
+	Candidate string `json:"candidate,omitempty"`
+	Worktree  string `json:"worktree,omitempty"`
+	Goal      string `json:"goal,omitempty"`
+	Command   string `json:"command"`
+	Status    string `json:"status,omitempty"`
+	ExitCode  *int   `json:"exitCode,omitempty"`
+	Output    string `json:"output,omitempty"`
+	Truncated bool   `json:"truncated,omitempty"`
+	ExecID    string `json:"execId,omitempty"`
+	Fallback  bool   `json:"fallback,omitempty"`
+}
+
+// CheckSummary records that pre-merge check commands passed on a candidate commit.
+type CheckSummary struct {
+	Candidate string `json:"candidate"`
+	Count     int    `json:"count"`
+}
+
 type RunInput struct {
 	SpecRev   int       `json:"specRev"`
 	Purpose   string    `json:"purpose"`
 	Candidate Candidate `json:"candidate"`
+	Method    string    `json:"method,omitempty"`
 	Host      string    `json:"host"`
 	Cwd       string    `json:"cwd,omitempty"`
 	Worktree  string    `json:"worktree,omitempty"`
@@ -191,6 +235,10 @@ type RunInput struct {
 	OutputRev int        `json:"outputRev,omitempty"`
 	Inputs    []InputRef `json:"inputs,omitempty"`
 	Return    *Return    `json:"return,omitempty"`
+	// Conflict is the merge conflict this run is asked to resolve.
+	Conflict *Conflict `json:"conflict,omitempty"`
+	// CheckFailure is the pre-merge check failure this run is asked to fix.
+	CheckFailure *CheckFailure `json:"checkFailure,omitempty"`
 	// Head is where a review run's checkout stands: the commit it looks at.
 	Head  string   `json:"head,omitempty"`
 	Tools []string `json:"tools,omitempty"`
@@ -226,6 +274,11 @@ type RunResult struct {
 	Last     *TurnFact `json:"last,omitempty"`
 	FirstSeq int       `json:"firstSeq,omitempty"`
 	Error    string    `json:"error,omitempty"`
+	// PausedAt is set while the run is paused by pause-now; Resumes counts how many times it has been resumed,
+	// giving each pause/resume call its own operation id.
+	PausedAt    int64 `json:"pausedAt,omitempty"`
+	Resumes     int   `json:"resumes,omitempty"`
+	TopicPaused bool  `json:"topicPaused,omitempty"`
 }
 
 type Run struct {
@@ -320,6 +373,9 @@ type Delivery struct {
 	To       string    `json:"to,omitempty"`
 	Method   string    `json:"method,omitempty"`
 	Fallback *Fallback `json:"fallback,omitempty"`
+	Conflict *Conflict `json:"conflict,omitempty"`
+	CheckFailure *CheckFailure `json:"checkFailure,omitempty"`
+	Check        *CheckSummary `json:"check,omitempty"`
 	At       int64     `json:"at"`
 }
 

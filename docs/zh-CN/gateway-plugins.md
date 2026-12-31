@@ -290,7 +290,7 @@ Go SDK（`Plugin.ServeViewsFS` / `Plugin.ServeViewsDir`、`ReadViewAsset`）与 
 - `client.call(method, params?, { signal?, timeoutMs? })`：基于 `views.call` 的类型安全 RPC；失败时抛出 `WebviewBridgeError`（视图已关闭为 `closed`，另有 `aborted`、`timeout`，或插件返回的错误码与 `status`、`rpcCode`、`data`）。
 - `client.on(event, handler)`：订阅 `ui.emit` 推送；网页的事件流重连后会触发 `client.onMissedEvents`，届时补拉。
 - `client.context`（`plugin`、`view`、`instance`、`topic?`、`params?`、`locale`）、`client.theme`、`client.locale`、`client.visible`，以及 `onThemeChange`、`onLocaleChange`、`onVisibilityChange`、`onClose`。
-- `client.openView(view, { params?, key?, title? })`：在中间编辑区打开插件的页面视图；同一 `key`（默认按 params 区分）已打开时只把它带到前面，并把新的 params 交给它（它在 `client.onParamsChange` 和 `client.context.params` 里看到）。目标是侧栏视图时改为在侧栏显示。手机上从侧栏视图打开页面后返回，会回到侧栏视图原来的位置。
+- `client.openView(view, { params?, key?, title?, mode? })`：在中间编辑区打开插件的页面视图；同一 `key`（默认按 params 区分）已打开时只把它带到前面，并把新的 params 交给它（它在 `client.onParamsChange` 和 `client.context.params` 里看到）。可选 `mode` 指定打开方式：`'fullscreen'`（在当前编辑组打开而不新建分栏，并最大化占满主区域，退出或关闭后恢复原布局）、`'right'`（桌面宽屏开在话题右侧）或 `'new-tab'`（独立浏览器标签页）。目标是侧栏视图时改为在侧栏显示。手机上从侧栏视图打开页面后返回，会回到侧栏视图原来的位置。
 - `client.setTitle(title)`、`client.openTopic(topicId)`、`client.openSettings()`、`client.close()`、`client.openStream(purpose, opts)`、`client.downloadFile(purpose, opts)`。
 - `requireUI()` / `getUI()`：网页的组件运行时（见下）。
 - **存储**：视图运行在网页的源上；需要在浏览器之外保留的状态，请走插件后端（`client.call` 与 `storage.*`）。
@@ -376,3 +376,10 @@ Go SDK（`Plugin.ServeViewsFS` / `Plugin.ServeViewsDir`、`ReadViewAsset`）与 
 - **插件级控制（仅主话题）**：**全部暂停** / **全部恢复**。
 - **按状态显示**：仅显示当前控制状态（`active` / `paused` / `taken_over` / `terminated`）及全局 `pausedAll` 状态下可点击的按钮；话题处于 `terminated` 终态时不显示任何控制按钮。
 - **确认与离线可用**：点击**终止**前会弹出一次确认框，其余按钮点击后立即调用 `POST /api/topics/managed-control` 生效。即使所属插件已停用或停止，这些按钮仍可正常操作；普通话题的工具栏不受影响。
+
+## 同作用域托管会话的侧边栏分组折叠
+
+同一网关插件使用相同 `scopeId` 打开的多个工作会话（例如迭代插件中属于同一迭代的所有会话），会在 WebUI 话题列表中按作用域归并为一个可折叠的顶层条目，交互与子智能体折叠一致：
+
+- **顶层入口选择**：当该作用域存在主入口会话（`role: "primary"` 或 `purpose: "manager"`，如迭代的主智能体）时，以主入口会话作为顶层条目且只出现一次；当没有主智能体时，以该作用域内最早创建的会话作为稳定的顶层入口，其余会话折叠在其下方，展开后均可直接打开各自原会话。
+- **展示层级与委派层级分离**：分组仅在展示层由持久化托管元数据（`pluginId`、`scopeId`、`purpose`、`createdAt`）推导，升级前已有的平铺会话与新会话重启后均生效；不会修改真实的 `Topic.parent` 委派关系、委派深度检查或子会话结束通知，也不会额外启动任何智能体。各会话内真实派出的子智能体仍保留在对应会话下方。

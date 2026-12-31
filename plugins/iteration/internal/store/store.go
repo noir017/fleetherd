@@ -11,7 +11,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const schemaVersion = 1
+const schemaVersion = 2
 
 const schema = `
 CREATE TABLE iterations (
@@ -78,7 +78,7 @@ CREATE TABLE runs (
   FOREIGN KEY (iid, task) REFERENCES tasks(iid, id)
 );
 CREATE UNIQUE INDEX one_task_run ON runs(iid, task, role) WHERE ended_at IS NULL AND task IS NOT NULL;
-CREATE UNIQUE INDEX one_manager_run ON runs(iid) WHERE ended_at IS NULL AND task IS NULL;
+CREATE UNIQUE INDEX one_role_run ON runs(iid, role) WHERE ended_at IS NULL AND task IS NULL;
 CREATE TABLE outputs (
   iid TEXT NOT NULL,
   task TEXT NOT NULL,
@@ -160,6 +160,14 @@ func (s *Store) migrate(ctx context.Context) error {
 		return nil
 	case v > schemaVersion:
 		return fmt.Errorf("iteration database is version %d, this plugin knows up to %d", v, schemaVersion)
+	case v == 1:
+		return s.tx(ctx, func(tx *sql.Tx) error {
+			if _, err := tx.ExecContext(ctx, `DROP INDEX IF EXISTS one_manager_run; CREATE UNIQUE INDEX one_role_run ON runs(iid, role) WHERE ended_at IS NULL AND task IS NULL;`); err != nil {
+				return err
+			}
+			_, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", schemaVersion))
+			return err
+		})
 	}
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, schema); err != nil {

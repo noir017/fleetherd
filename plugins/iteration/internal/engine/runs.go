@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"slices"
 	"strings"
 	"unicode/utf16"
 
@@ -23,6 +24,9 @@ const (
 	WaitReworkLimit   = "rework_limit"
 	WaitMergeBlocked  = "merge_blocked"
 	WaitMergeConflict = "merge_conflict"
+	WaitCheckFailed   = "check_failed"
+	WaitCheckEnv      = "check_env"
+	WaitCheckDenied   = "check_denied"
 	WaitInputs        = "inputs_unavailable"
 	// WaitAgents: every candidate for the task's next session is unavailable. It ends by itself when one is back,
 	// waits for nobody and holds no slot.
@@ -86,8 +90,12 @@ func (e *Engine) dispatch(ctx context.Context, it store.Iteration) error {
 			if err := tx.InsertRun(ctx, *run); err != nil {
 				return err
 			}
+			detail := map[string]any{"run": run.ID, "role": run.Role, "agent": run.Agent, "rev": run.Input.OutputRev}
+			if run.Input.Candidate.Model != "" {
+				detail["model"] = run.Input.Candidate.Model
+			}
 			if _, err := tx.Record(ctx, store.HistoryEntry{IID: it.ID, Task: t.ID, EventKey: "run:" + run.ID, Actor: "plugin", Kind: "dispatched",
-				Detail: mustJSON(map[string]any{"run": run.ID, "role": run.Role, "agent": run.Agent, "rev": run.Input.OutputRev})}); err != nil {
+				Detail: mustJSON(detail)}); err != nil {
 				return err
 			}
 			started = append(started, *run)
@@ -137,7 +145,15 @@ func (e *Engine) mayDispatch(ctx context.Context, iid string) (bool, error) {
 // cannot tell about, or every one when it does not answer, counts as available.
 func (e *Engine) unavailable(ctx context.Context, it store.Iteration) map[string]bool {
 	down := map[string]bool{}
-	res, err := e.gw.GetAgentsHealth(ctx, sdk.GetAgentsHealthParams{AgentIDs: agents(it.Config)})
+	ids := agents(it.Config)
+	if tasks, err := e.st.Tasks(ctx, it.ID); err == nil {
+		for _, t := range tasks {
+			if a := strings.TrimSpace(t.Spec.Agent); a != "" && !slices.Contains(ids, a) {
+				ids = append(ids, a)
+			}
+		}
+	}
+	res, err := e.gw.GetAgentsHealth(ctx, sdk.GetAgentsHealthParams{AgentIDs: ids})
 	if err != nil {
 		e.logf("iteration %s: agents health: %v; every candidate counts as available", it.ID, err)
 		return down
@@ -158,6 +174,41 @@ func candidates(c store.Config, role string) []store.Candidate {
 	return c.Workers
 }
 
+// workCandidates resolves the ordered worker candidates for a single task: a task-pinned agent restricts execution
+// to that candidate (inheriting its host/model/effort from iteration workers); a task-level model override applies
+// to every returned candidate while preserving order and fallback.
+func workCandidates(c store.Config, t store.Task) []store.Candidate {
+	var list []store.Candidate
+	if agent := strings.TrimSpace(t.Spec.Agent); agent != "" {
+		found := false
+		for _, w := range c.Workers {
+			if w.Agent == agent {
+				list = append(list, w)
+				found = true
+				break
+			}
+		}
+		if !found {
+			list = append(list, store.Candidate{Agent: agent, Host: c.Host})
+		}
+	} else {
+		list = append(list, c.Workers...)
+	}
+	if model := strings.TrimSpace(t.Spec.Model); model != "" {
+		for i := range list {
+			list[i].Model = model
+		}
+	}
+	return list
+}
+
+func taskCandidates(c store.Config, t store.Task, role string) []store.Candidate {
+	if role == store.RoleReview {
+		return candidates(c, role)
+	}
+	return workCandidates(c, t)
+}
+
 // agentsBack lets the tasks that waited for their candidates be picked again once one of them is available.
 func agentsBack(ctx context.Context, tx *store.Tx, it store.Iteration, down map[string]bool) error {
 	tasks, err := tx.Tasks(ctx, it.ID)
@@ -172,7 +223,7 @@ func agentsBack(ctx context.Context, tx *store.Tx, it store.Iteration, down map[
 		if t.Phase == store.PhaseReview {
 			role = store.RoleReview
 		}
-		for _, c := range candidates(it.Config, role) {
+		for _, c := range taskCandidates(it.Config, t, role) {
 			if !down[c.Agent] {
 				if err := tx.UpdateTask(ctx, it.ID, t.ID, store.TaskUpdate{Wait: str("")}); err != nil {
 					return err
@@ -219,8 +270,8 @@ func workTopicKey(it store.Iteration, task, agent string) string {
 }
 
 // The tools a review session and the main agent are given; their actions are tool.*.
-var boundTools = []string{"view", "add_tasks", "verify", "accept", "reject", "approve", "set_verification", "retry", "retry_landing", "pause",
-	"resume", "terminate", "create_iteration", "settings"}
+var boundTools = []string{"view", "add_tasks", "edit_task", "move_task", "cancel_task", "verify", "accept", "reject", "approve", "set_verification", "retry", "retry_landing", "pause",
+	"resume", "terminate", "create_iteration", "settings", "memory_list", "memory_put", "memory_delete", "requirements"}
 
 // planRun is the next run of a ready task: an executor's, going on in the task's worktree when it has one, or a
 // reviewer's in a session of its own. nil when the task needs no session after all, or when every candidate is
@@ -245,10 +296,11 @@ func planRun(ctx context.Context, tx *store.Tx, it store.Iteration, t store.Task
 	if role == store.RoleReview && last != nil && last.Input.OutputRev != t.OutputRev {
 		last = nil
 	}
-	cand, ok := pick(candidates(it.Config, role), last, down)
+	cands := taskCandidates(it.Config, t, role)
+	cand, ok := pick(cands, last, down)
 	if !ok {
 		names := []string{}
-		for _, c := range candidates(it.Config, role) {
+		for _, c := range cands {
 			names = append(names, c.Agent)
 		}
 		return nil, tx.UpdateTask(ctx, it.ID, t.ID, store.TaskUpdate{Wait: str(WaitAgents), Detail: say(WaitAgents, "agents", strings.Join(names, ","))})
@@ -259,7 +311,7 @@ func planRun(ctx context.Context, tx *store.Tx, it store.Iteration, t store.Task
 	run := &store.Run{
 		ID: fmt.Sprintf("%s.%s.w%d", it.ID, t.ID, n+1), IID: it.ID, Task: t.ID, Role: store.RoleWork, Agent: cand.Agent,
 		TopicKey: workTopicKey(it, t.ID, cand.Agent), State: store.RunPreparing, StartedAt: tx.Now(),
-		Input: store.RunInput{SpecRev: t.SpecRev, Purpose: store.RoleWork, Candidate: cand, Host: it.Config.Host, GrantID: it.GrantID},
+		Input: store.RunInput{SpecRev: t.SpecRev, Purpose: store.RoleWork, Candidate: cand, Method: effectiveMethod(it.Config, t), Host: it.Config.Host, GrantID: it.GrantID},
 	}
 	if last != nil && last.Input.Worktree != "" {
 		in := last.Input
@@ -274,7 +326,13 @@ func planRun(ctx context.Context, tx *store.Tx, it store.Iteration, t store.Task
 		if err != nil {
 			return nil, err
 		}
-		run.Input.Return = returnOf(out)
+		if out.Delivery != nil && out.Delivery.Conflict != nil {
+			run.Input.Conflict = out.Delivery.Conflict
+		} else if out.Delivery != nil && out.Delivery.CheckFailure != nil {
+			run.Input.CheckFailure = out.Delivery.CheckFailure
+		} else {
+			run.Input.Return = returnOf(out)
+		}
 	}
 	return run, nil
 }
@@ -323,6 +381,9 @@ func (e *Engine) stepRuns(ctx context.Context, it store.Iteration) error {
 }
 
 func (e *Engine) spawnRun(it store.Iteration, r store.Run) {
+	if r.State == store.RunPaused && it.State == store.StatePaused && r.Result.TopicPaused {
+		return
+	}
 	if r.State == store.RunWorking && !e.dueForCheck(r.ID) {
 		return
 	}
@@ -364,6 +425,12 @@ func (e *Engine) markChecked(runID string) {
 	e.mu.Unlock()
 }
 
+func (e *Engine) clearChecked(runID string) {
+	e.mu.Lock()
+	delete(e.checked, runID)
+	e.mu.Unlock()
+}
+
 func (e *Engine) stepRun(ctx context.Context, runID string) error {
 	var run store.Run
 	var it store.Iteration
@@ -389,10 +456,102 @@ func (e *Engine) stepRun(ctx context.Context, runID string) error {
 		return e.send(ctx, it, run)
 	case store.RunWorking:
 		return e.check(ctx, run)
+	case store.RunPaused:
+		if it.State == store.StatePaused {
+			if !run.Result.TopicPaused && run.TopicID != "" {
+				return e.pauseTopic(ctx, run)
+			}
+			return nil
+		}
+		if it.State == store.StateRunning {
+			return e.resumeRun(ctx, it, run)
+		}
+		return nil
 	case store.RunCollecting:
 		return e.collect(ctx, it, run)
 	}
 	return nil
+}
+
+func (e *Engine) pauseTopic(ctx context.Context, run store.Run) error {
+	if run.TopicID == "" {
+		return nil
+	}
+	if _, err := e.gw.ControlTopic(ctx, sdk.ControlTopicParams{
+		OperationID: fmt.Sprintf("pause:%s:%d", run.ID, run.Result.Resumes),
+		TopicID:     run.TopicID,
+		Action:      sdk.TopicControlActionPause,
+		Reason:      "iteration paused",
+	}); err != nil {
+		return err
+	}
+	return e.update(ctx, run.ID, store.RunPaused, func(_ *store.Tx, r *store.Run) error {
+		r.Result.TopicPaused = true
+		return nil
+	})
+}
+
+func (e *Engine) resumeRun(ctx context.Context, it store.Iteration, run store.Run) error {
+	n := run.Result.Resumes + 1
+	if _, err := e.gw.ControlTopic(ctx, sdk.ControlTopicParams{
+		OperationID: fmt.Sprintf("resume:%s:%d", run.ID, n),
+		TopicID:     run.TopicID,
+		Action:      sdk.TopicControlActionResume,
+		Reason:      "iteration resumed",
+	}); err != nil {
+		return err
+	}
+	var text string
+	if run.SentAt == 0 {
+		var err error
+		if text, err = e.message(ctx, it, run); err != nil {
+			return err
+		}
+	} else {
+		text = resumeMessage(it, run)
+	}
+	c := run.Input.Candidate
+	res, err := e.gw.SendTopicMessage(ctx, sdk.SendTopicMessageParams{
+		OperationID: fmt.Sprintf("resume-send:%s:%d", run.ID, n),
+		TopicID:     run.TopicID, Text: text, AgentID: c.Agent, Model: c.Model, Effort: c.Effort,
+		GrantID: runGrant(it, run), ScopeID: it.ID, Purpose: run.Input.Purpose,
+	})
+	if err != nil {
+		return err
+	}
+	e.clearChecked(run.ID)
+	return e.update(ctx, run.ID, store.RunPaused, func(tx *store.Tx, r *store.Run) error {
+		r.TurnID, r.TurnSeq, r.SentAt, r.State = res.TurnID, 0, tx.Now(), store.RunWorking
+		r.Result.Last, r.Result.PausedAt, r.Result.TopicPaused, r.Result.Resumes = nil, 0, false, n
+		_, err := tx.Record(ctx, store.HistoryEntry{IID: it.ID, Task: run.Task,
+			EventKey: fmt.Sprintf("resumed:%s:%d", run.ID, n), Actor: "plugin", Kind: "sent",
+			Detail: mustJSON(map[string]string{"run": run.ID, "turnId": res.TurnID})})
+		return err
+	})
+}
+
+func resumeMessage(it store.Iteration, run store.Run) string {
+	switch run.Role {
+	case store.RoleManager:
+		return "The iteration has resumed; continue from where you left off."
+	case store.RoleLanding:
+		if run.Input.CheckFailure != nil {
+			return fmt.Sprintf("Continue fixing the pre-merge check failure on branch %s in %s.", run.Input.Branch, run.Input.Cwd)
+		}
+		return fmt.Sprintf("Continue resolving the merge conflict on branch %s in %s.", run.Input.Branch, run.Input.Cwd)
+	case store.RoleReview:
+		msg := fmt.Sprintf("Continue reviewing %s version %d from where you left off.", run.Task, run.Input.OutputRev)
+		if run.Input.Cwd != "" {
+			msg += fmt.Sprintf("\n\nThe version to review is checked out, detached, at %s to look at.", run.Input.Cwd)
+		}
+		return msg
+	default:
+		msg := fmt.Sprintf("Continue %s from where you left off.", run.Task)
+		if it.Config.Workspace != WorkspaceDir && run.Input.Cwd != "" {
+			msg += fmt.Sprintf("\n\nYour work is still in %s on branch %s.", run.Input.Cwd, run.Input.Branch)
+		}
+		return msg
+	}
 }
 
 // update changes a run as it is in the store now, provided it is still in state from, together with whatever
@@ -435,9 +594,11 @@ func turnEnded(code, prefix, why string) saidErr {
 // failRun ends a run that cannot go on. When its session failed, the task goes to the next candidate, until each
 // candidate has failed it once in a row; anything else, a stopped turn included, waits for someone.
 func (e *Engine) failRun(ctx context.Context, runID string, cause error) error {
-	return e.st.Tx(ctx, func(tx *store.Tx) error {
+	retryLanding := false
+	var landingIID string
+	err := e.st.Tx(ctx, func(tx *store.Tx) error {
 		run, err := tx.Run(ctx, runID)
-		if err != nil || run.EndedAt != 0 {
+		if err != nil || run.EndedAt != 0 || run.State == store.RunPaused {
 			return err
 		}
 		from := run.State
@@ -462,8 +623,43 @@ func (e *Engine) failRun(ctx context.Context, runID string, cause error) error {
 				return err
 			}
 		}
+		if run.Role == store.RoleLanding {
+			it, err := tx.Iteration(ctx, run.IID)
+			if err != nil {
+				return err
+			}
+			if sessionFailure(cause, from) {
+				n, err := landingFailedInARow(ctx, tx, run)
+				if err != nil {
+					return err
+				}
+				if n < len(candidates(it.Config, store.RoleWork)) {
+					retryLanding, landingIID = true, run.IID
+				}
+			}
+			if !retryLanding {
+				outs, err := tx.Outputs(ctx, run.IID)
+				if err != nil {
+					return err
+				}
+				for _, o := range outs {
+					d := o.Delivery
+					if !d.Pending() {
+						continue
+					}
+					d.Fallback.Reason, d.Fallback.Detail = WaitMergeBlocked, detail
+					if err := tx.UpdateOutput(ctx, run.IID, o.Task, o.Rev, store.OutputUpdate{Delivery: d}); err != nil {
+						return err
+					}
+				}
+			}
+		}
 		if run.Task != "" {
 			it, err := tx.Iteration(ctx, run.IID)
+			if err != nil {
+				return err
+			}
+			task, err := tx.Task(ctx, run.IID, run.Task)
 			if err != nil {
 				return err
 			}
@@ -473,7 +669,7 @@ func (e *Engine) failRun(ctx context.Context, runID string, cause error) error {
 				if err != nil {
 					return err
 				}
-				if n < len(candidates(it.Config, run.Role)) {
+				if n < len(taskCandidates(it.Config, task, run.Role)) {
 					u = store.TaskUpdate{Wait: str("")}
 				}
 			}
@@ -485,6 +681,40 @@ func (e *Engine) failRun(ctx context.Context, runID string, cause error) error {
 			Detail: mustJSON(map[string]string{"run": run.ID, "state": from, "error": errText(cause)})})
 		return err
 	})
+	if err == nil && retryLanding {
+		e.retryLanding(landingIID)
+		e.Wake(landingIID)
+	}
+	return err
+}
+
+func landingFailedInARow(ctx context.Context, tx *store.Tx, run store.Run) (int, error) {
+	runs, err := tx.RoleRuns(ctx, run.IID, store.RoleLanding)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for i := len(runs) - 1; i >= 0; i-- {
+		r := runs[i]
+		if r.Role != store.RoleLanding {
+			continue
+		}
+		if r.State != store.RunFailed {
+			break
+		}
+		if run.Input.Conflict != nil && (r.Input.Conflict == nil ||
+			r.Input.Conflict.TargetAt != run.Input.Conflict.TargetAt || r.Input.Conflict.SourceAt != run.Input.Conflict.SourceAt) {
+			break
+		}
+		if run.Input.CheckFailure != nil && (r.Input.CheckFailure == nil ||
+			r.Input.CheckFailure.TargetAt != run.Input.CheckFailure.TargetAt ||
+			r.Input.CheckFailure.SourceAt != run.Input.CheckFailure.SourceAt ||
+			r.Input.CheckFailure.Command != run.Input.CheckFailure.Command) {
+			break
+		}
+		n++
+	}
+	return n, nil
 }
 
 func sessionFailure(cause error, state string) bool {
@@ -725,7 +955,13 @@ func runGrant(it store.Iteration, run store.Run) string {
 // says where to work.
 func (e *Engine) open(ctx context.Context, it store.Iteration, run store.Run) error {
 	title := "main agent"
-	if run.Task != "" {
+	switch {
+	case run.Role == store.RoleLanding:
+		title = "landing conflict"
+		if run.Input.CheckFailure != nil {
+			title = "landing check failure"
+		}
+	case run.Task != "":
 		task, err := e.st.Task(ctx, it.ID, run.Task)
 		if err != nil {
 			return err
@@ -800,6 +1036,12 @@ func (e *Engine) message(ctx context.Context, it store.Iteration, run store.Run)
 		}
 		return ManagerBrief(it, run, s, f.decisions()), nil
 	}
+	if run.Role == store.RoleLanding {
+		if run.Input.CheckFailure != nil {
+			return LandingCheckFailedBrief(it, run), nil
+		}
+		return LandingConflictBrief(it, run), nil
+	}
 	task, err := e.st.Task(ctx, it.ID, run.Task)
 	if err != nil {
 		return "", err
@@ -816,6 +1058,10 @@ func (e *Engine) message(ctx context.Context, it store.Iteration, run store.Run)
 			return "", err
 		}
 		text = ReviewBrief(it, task, run, out, body)
+	case run.Input.Conflict != nil:
+		text = ConflictBrief(it, task, run)
+	case run.Input.CheckFailure != nil:
+		text = CheckFailedBrief(it, task, run)
 	case run.Input.Return != nil:
 		text = ReworkBrief(it, task, run)
 	default:

@@ -2,6 +2,7 @@ import { failure, type Summary } from './api.js';
 import { div } from './dom.js';
 import { extend, word } from './i18n.js';
 import type { TabEnv, TabPart } from './iteration.js';
+import { mountMemory } from './memory.js';
 import { short } from './model.js';
 import { OPTIONS, type OptionKey } from './options.js';
 
@@ -31,6 +32,9 @@ extend({
     's.agents': 'agent',
     's.purposes': '用途',
     's.commands': '命令',
+    's.checkCommands': '合并前检查命令',
+    's.checkCommandsPh': '每行一条，合并前在隔离工作树对候选版本执行（留空表示不跑检查）',
+    's.save': '保存',
     's.edit': '修改',
     's.preview': '预览改动',
     's.apply': '应用',
@@ -66,6 +70,9 @@ extend({
     's.agents': 'Agents',
     's.purposes': 'Purposes',
     's.commands': 'Commands',
+    's.checkCommands': 'Pre-merge check commands',
+    's.checkCommandsPh': 'One command per line; runs on the merged candidate in an isolated worktree (leave empty to disable)',
+    's.save': 'Save',
     's.edit': 'Edit',
     's.preview': 'Preview changes',
     's.apply': 'Apply',
@@ -104,6 +111,7 @@ interface Config {
   readonly host?: string;
   readonly root?: string;
   readonly targetBranch?: string;
+  readonly commands?: { readonly prepare?: readonly string[]; readonly check?: readonly string[]; readonly post?: readonly string[] };
 }
 
 interface Grant {
@@ -111,7 +119,7 @@ interface Grant {
   readonly roots?: readonly string[];
   readonly agents?: readonly string[];
   readonly purposes?: readonly string[];
-  readonly commands?: { readonly prepare?: readonly string[] };
+  readonly commands?: { readonly prepare?: readonly string[]; readonly check?: readonly string[]; readonly post?: readonly string[] };
 }
 
 interface Settings {
@@ -132,18 +140,52 @@ type Patch = Partial<Record<OptionKey, string>> & { concurrency?: number; rework
 export function mount(env: TabEnv, host: HTMLElement): TabPart {
   const { ui, t, api } = env.ctx;
   const root = div('itp-settings');
+  const main = div('itp-settings-main');
+  const memHost = div('itp-settings-mem');
+  root.append(main, memHost);
   host.replaceChildren(root);
+  const mem = mountMemory(env, memHost);
   let settings: Settings | undefined;
   let summary: Summary | undefined;
   let error = '';
   let editing = false;
+  let editingChecks = false;
+  let checksDraft = '';
   let patch: Patch = {};
   let preview: SettingsPreview | undefined;
   let busy = false;
 
   const offers = (action: string): boolean => !!summary?.actions?.includes(action);
   const editable = (): boolean => offers('settings') && api.has('ui.iteration.settings.preview') && api.has('ui.iteration.settings.apply') && !!settings;
+  const checksEditable = (): boolean => !!settings && summary?.state !== 'terminated' && !api.missing.has('ui.iteration.settings');
   const cands = (c?: readonly Candidate[]): string => (c?.length ? c.map((x) => [x.agent, x.model, x.effort].filter(Boolean).join(' · ')).join(', ') : t('s.none'));
+
+  async function saveChecks(): Promise<void> {
+    if (!settings) return;
+    busy = true;
+    draw();
+    const check = checksDraft
+      .split('\n')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    try {
+      const res = await api.call<{ ok: boolean; issues?: readonly { code: string }[] }>('ui.iteration.settings', {
+        iteration: env.iteration,
+        commands: { check },
+      });
+      if (!res.ok) {
+        ui.showToast(t('s.issues'), { tone: 'err' });
+      } else {
+        ui.showToast(t('s.applied'), { tone: 'ok' });
+        editingChecks = false;
+        await load();
+      }
+    } catch (err) {
+      ui.showToast(failure(err, t).message, { tone: 'err' });
+    }
+    busy = false;
+    draw();
+  }
 
   async function doPreview(p: Patch): Promise<void> {
     if (!settings) return;
@@ -217,7 +259,9 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
       ${g.roots?.length ? info(t('s.roots'), g.roots.join(', ')) : ui.nothing}
       ${g.agents?.length ? info(t('s.agents'), g.agents.join(', ')) : ui.nothing}
       ${g.purposes?.length ? info(t('s.purposes'), g.purposes.map((p) => word(t, 'role', p)).join(', ')) : ui.nothing}
-      ${g.commands?.prepare?.length ? info(t('s.commands'), ui.html`${g.commands.prepare.map((c) => ui.html`<code class="itp-cmd">${c}</code>`)}`) : ui.nothing}
+      ${g.commands?.prepare?.length || g.commands?.check?.length
+        ? info(t('s.commands'), ui.html`${[...(g.commands?.prepare ?? []), ...(g.commands?.check ?? [])].map((c) => ui.html`<code class="itp-cmd">${c}</code>`)}`)
+        : ui.nothing}
       ${g.state && g.state !== 'active' && offers('regrant') && editable() ? ui.html`<div class="itp-acts"><button type="button" class="fh-btn fh-btn--primary" ?disabled=${busy} @click=${() => void doPreview({})}>${t('s.regrant')}</button></div>` : ui.nothing}
     </section>`;
   }
@@ -268,8 +312,24 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
           ${info(t('s.workspace'), t(`s.ws.${workspace}`))}
           ${s?.tag ? info(t('s.tag'), ui.html`<code>${s.tag}</code>${s.baselineOid ? ui.html` @ <code title=${s.baselineOid}>${short(s.baselineOid)}</code>` : ui.nothing}`) : ui.nothing}
         </section>
+        ${workspace !== 'dir' && c
+          ? ui.html`<section class="itp-sect"><h3 class="itp-group-title">${t('s.checkCommands')}
+              ${checksEditable() && !editingChecks
+                ? ui.html`<button type="button" class="fh-btn fh-btn--secondary itp-push" @click=${() => { editingChecks = true; checksDraft = (c.commands?.check ?? []).join('\n'); draw(); }}>${t('s.edit')}</button>`
+                : ui.nothing}</h3>
+              ${editingChecks
+                ? ui.html`<textarea class="fh-textarea" rows="3" placeholder=${t('s.checkCommandsPh')} .value=${checksDraft} @input=${(ev: Event) => { checksDraft = (ev.target as HTMLTextAreaElement).value; }}></textarea>
+                  <div class="itp-acts">
+                    <button type="button" class="fh-btn fh-btn--primary" ?disabled=${busy} @click=${() => void saveChecks()}>${t('s.save')}</button>
+                    <button type="button" class="fh-btn fh-btn--ghost" ?disabled=${busy} @click=${() => { editingChecks = false; draw(); }}>${t('cancel')}</button>
+                  </div>`
+                : c.commands?.check?.length
+                  ? ui.html`<ul class="itp-scheds">${c.commands.check.map((cmd) => ui.html`<li><code class="itp-cmd">${cmd}</code></li>`)}</ul>`
+                  : ui.html`<div class="itp-muted">${t('s.none')}</div>`}
+            </section>`
+          : ui.nothing}
         ${grantBlock(settings?.grant, t('s.grant'))}`,
-      root,
+      main,
     );
   }
 
@@ -289,6 +349,10 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
     update(b) {
       summary = b.iteration;
       if (!editing) draw();
+      mem.update(b.iteration, b.seq);
+    },
+    shown() {
+      mem.shown();
     },
   };
 }

@@ -15,6 +15,13 @@ export interface Counts {
   readonly done: number;
 }
 
+export interface Candidate {
+  readonly agent: string;
+  readonly host?: string;
+  readonly model?: string;
+  readonly effort?: string;
+}
+
 export interface Summary {
   readonly id: string;
   readonly title: string;
@@ -29,13 +36,23 @@ export interface Summary {
   readonly concurrency: number;
   readonly verification: string;
   readonly acceptance: string;
+  readonly workers?: readonly Candidate[];
+  readonly method?: string;
   readonly counts: Counts;
   readonly createdAt: number;
   readonly updatedAt: number;
   readonly needs?: number;
   readonly reworkLimit?: number;
   readonly current?: { readonly task: string; readonly title: string; readonly agent?: string };
-  readonly landing?: { readonly pending: number; readonly branch: string; readonly reason?: string; readonly detail?: Said };
+  readonly landing?: {
+    readonly pending: number;
+    readonly branch: string;
+    readonly reason?: string;
+    readonly detail?: Said;
+    readonly resolving?: boolean;
+    readonly agent?: string;
+    readonly topicId?: string;
+  };
   readonly mainTopicId?: string;
   readonly waitUntil?: number;
   readonly actions?: readonly string[];
@@ -59,6 +76,40 @@ export interface Acceptance {
   readonly at: number;
 }
 
+export interface Conflict {
+  readonly target: string;
+  readonly targetAt?: string;
+  readonly source?: string;
+  readonly sourceAt?: string;
+  readonly worktree?: string;
+  readonly goal?: string;
+  readonly files?: readonly string[];
+  readonly error?: string;
+  readonly fallback?: boolean;
+}
+
+export interface CheckFailure {
+  readonly target: string;
+  readonly targetAt?: string;
+  readonly source?: string;
+  readonly sourceAt?: string;
+  readonly candidate?: string;
+  readonly worktree?: string;
+  readonly goal?: string;
+  readonly command: string;
+  readonly status?: string;
+  readonly exitCode?: number;
+  readonly output?: string;
+  readonly truncated?: boolean;
+  readonly execId?: string;
+  readonly fallback?: boolean;
+}
+
+export interface CheckSummary {
+  readonly candidate: string;
+  readonly count: number;
+}
+
 export interface Delivery {
   readonly kind: string;
   readonly target?: string;
@@ -66,6 +117,9 @@ export interface Delivery {
   readonly to?: string;
   readonly method?: string;
   readonly fallback?: { readonly branch: string; readonly tip?: string; readonly reason?: string; readonly detail?: Said; readonly landedTo?: string };
+  readonly conflict?: Conflict;
+  readonly checkFailure?: CheckFailure;
+  readonly check?: CheckSummary;
   readonly at?: number;
 }
 
@@ -78,8 +132,13 @@ export interface TaskRow {
   readonly approved: boolean;
   readonly needs?: readonly string[];
   readonly revision: number;
+  readonly specRev?: number;
   readonly outputRev?: number;
   readonly agent?: string;
+  readonly effectiveAgent?: string;
+  readonly effectiveModel?: string;
+  readonly effectiveMethod?: string;
+  readonly overrides?: readonly string[];
   readonly workTopicId?: string;
   readonly reviewTopicId?: string;
   readonly runState?: string;
@@ -96,6 +155,7 @@ export interface TaskRow {
   readonly actions?: readonly string[];
   readonly waitUntil?: number;
   readonly reworks?: number;
+  readonly priority?: number;
   readonly position?: number;
   readonly verify?: string;
 }
@@ -138,6 +198,8 @@ export interface Run {
   readonly id: string;
   readonly role: string;
   readonly agent: string;
+  readonly model?: string;
+  readonly method?: string;
   readonly topicId?: string;
   readonly state: string;
   readonly cwd?: string;
@@ -152,7 +214,17 @@ export interface Run {
 }
 
 export interface TaskDetail extends TaskRow {
-  readonly spec: { readonly title: string; readonly body?: string; readonly criteria?: string; readonly source?: ActorRef; readonly verify?: string; readonly selfAccept?: boolean };
+  readonly spec: {
+    readonly title: string;
+    readonly body?: string;
+    readonly criteria?: string;
+    readonly agent?: string;
+    readonly model?: string;
+    readonly method?: string;
+    readonly source?: ActorRef;
+    readonly verify?: string;
+    readonly selfAccept?: boolean;
+  };
   readonly outputs: readonly Output[];
   readonly runs: readonly Run[];
 }
@@ -172,6 +244,9 @@ export interface TaskInput {
   readonly title: string;
   readonly body?: string;
   readonly criteria?: string;
+  readonly agent?: string;
+  readonly model?: string;
+  readonly method?: string;
   readonly needs?: readonly string[];
   readonly ref?: string;
   readonly verify?: string;
@@ -191,6 +266,86 @@ export interface HistoryItem {
   readonly actor?: ActorRef;
   readonly text?: string;
   readonly data?: unknown;
+}
+
+export interface MemorySource {
+  readonly kind: string;
+  readonly ref?: string;
+  readonly note?: string;
+}
+
+export interface MemoryNote {
+  readonly space: string;
+  readonly key: string;
+  readonly title?: string;
+  readonly category?: string;
+  readonly tags?: readonly string[];
+  readonly content: string;
+  readonly pinned: boolean;
+  readonly priority: number;
+  readonly archived: boolean;
+  readonly version: number;
+  readonly createdBy: string;
+  readonly createdById?: string;
+  readonly updatedBy: string;
+  readonly updatedById?: string;
+  readonly humanProtected: boolean;
+  readonly source: MemorySource;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+  readonly archivedAt?: number;
+}
+
+export interface MemoryRevision {
+  readonly id: number;
+  readonly space: string;
+  readonly key: string;
+  readonly version: number;
+  readonly op: string;
+  readonly title?: string;
+  readonly category?: string;
+  readonly tags?: readonly string[];
+  readonly content: string;
+  readonly pinned: boolean;
+  readonly priority: number;
+  readonly archived: boolean;
+  readonly author: string;
+  readonly authorId?: string;
+  readonly source: MemorySource;
+  readonly createdAt: number;
+}
+
+export interface MemoryListResult {
+  readonly iteration: string;
+  readonly space: string;
+  readonly notes: readonly MemoryNote[];
+  readonly total: number;
+  readonly hasMore: boolean;
+}
+
+export interface MemoryNoteResult {
+  readonly iteration: string;
+  readonly space: string;
+  readonly note: MemoryNote;
+  readonly revisions?: readonly MemoryRevision[];
+}
+
+export interface MemoryPutResult {
+  readonly iteration: string;
+  readonly space: string;
+  readonly note: MemoryNote;
+  readonly created?: boolean;
+  readonly deduplicated?: boolean;
+}
+
+export interface MemoryDeleteResult {
+  readonly iteration: string;
+  readonly space: string;
+  readonly key: string;
+  readonly mode: string;
+  readonly version: number;
+  readonly note?: MemoryNote;
+  readonly deduplicated?: boolean;
 }
 
 export interface Failure {

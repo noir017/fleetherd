@@ -51,7 +51,8 @@ func (e *Engine) Reconfigure(ctx context.Context, a Actor, iid string, approval 
 		return SettingsResult{}, refuse(RefusedInvalid, say("place_fixed", "iteration", it.ID),
 			"iteration %s works where it was created; start another iteration to work elsewhere", it.ID)
 	}
-	next.Commands, next.CreatedBy, next.Stop, next.ScheduleGen = it.Config.Commands, it.Config.CreatedBy, it.Config.Stop, it.Config.ScheduleGen
+	next.Commands.Prepare, next.Commands.Post = it.Config.Commands.Prepare, it.Config.Commands.Post
+	next.CreatedBy, next.Stop, next.ScheduleGen = it.Config.CreatedBy, it.Config.Stop, it.Config.ScheduleGen
 	if !slices.Equal(next.Schedules, it.Config.Schedules) {
 		next.ScheduleGen++
 	}
@@ -81,6 +82,17 @@ func (e *Engine) reconfigure(ctx context.Context, a Actor, it store.Iteration, n
 		if err := tx.UpdateIteration(ctx, it.ID, u); err != nil {
 			return err
 		}
+		if grantID != it.GrantID || slices.Contains(changed, "commands") {
+			if tasks, terr := tx.Tasks(ctx, it.ID); terr == nil {
+				for _, t := range tasks {
+					if t.Phase == store.PhaseDeliver && (t.WaitReason == WaitCheckDenied || t.WaitReason == WaitCheckEnv) {
+						if err := tx.UpdateTask(ctx, it.ID, t.ID, store.TaskUpdate{Wait: str("")}); err != nil {
+							return err
+						}
+					}
+				}
+			}
+		}
 		detail := map[string]any{"changed": changed}
 		if grantID != it.GrantID {
 			detail["grantId"] = grantID
@@ -97,6 +109,9 @@ func (e *Engine) reconfigure(ctx context.Context, a Actor, it store.Iteration, n
 		if _, err := e.gw.DeleteTrigger(ctx, sdk.MutateTriggerParams{OperationID: key, Key: triggerKey(it.ID, n)}); err != nil {
 			e.logf("iteration %s: take away schedule %d: %v", it.ID, n, err)
 		}
+	}
+	if grantID != it.GrantID || slices.Contains(changed, "commands") {
+		e.retryLanding(it.ID)
 	}
 	e.changed(it.ID)
 	e.Wake(it.ID)
@@ -133,7 +148,26 @@ func covers(g sdk.ScopeGrant, want sdk.RequestScopeGrantParams) bool {
 	if g.GrantID == "" || g.RevokedAt != 0 || !subset(want.Agents, g.Agents) || !subset(want.Purposes, g.Purposes) {
 		return false
 	}
-	return want.Git == nil || (g.Git != nil && subset(want.Git.TargetBranches, g.Git.TargetBranches))
+	if want.Git != nil && (g.Git == nil || !subset(want.Git.TargetBranches, g.Git.TargetBranches)) {
+		return false
+	}
+	if want.Commands != nil {
+		if !commandHashesCover(want.Commands.Prepare, g.CommandHashes.Prepare) ||
+			!commandHashesCover(want.Commands.Check, g.CommandHashes.Check) ||
+			!commandHashesCover(want.Commands.Post, g.CommandHashes.Post) {
+			return false
+		}
+	}
+	return true
+}
+
+func commandHashesCover(wantCmds, haveHashes []string) bool {
+	for _, cmd := range wantCmds {
+		if !slices.Contains(haveHashes, hashCommand(cmd)) {
+			return false
+		}
+	}
+	return true
 }
 
 func subset(want, have []string) bool {

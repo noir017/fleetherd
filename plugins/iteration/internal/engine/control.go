@@ -15,6 +15,12 @@ type IterationInput struct {
 	RequestID string `json:"requestId,omitempty"`
 }
 
+// PauseInput is Pause's input: Now stops sessions under way instead of waiting for them to finish.
+type PauseInput struct {
+	IterationInput
+	Now bool `json:"now,omitempty"`
+}
+
 // IterationChanged answers an operation on a whole iteration: where it stands now.
 type IterationChanged struct {
 	Iteration IterationSummary `json:"iteration"`
@@ -76,22 +82,66 @@ func (e *Engine) recordControl(ctx context.Context, tx *store.Tx, a Actor, it st
 	return err
 }
 
-// Pause stops new sessions. The ones under way finish, and what they leave is taken in and landed as usual; nothing
-// but Resume lifts it, a restart included.
-func (e *Engine) Pause(ctx context.Context, a Actor, in IterationInput) (IterationChanged, error) {
-	return e.steer(ctx, a, OpPause, in, func(tx *store.Tx, it store.Iteration) error {
+// Pause stops new sessions. Without Now, sessions under way finish and are taken in as usual; with Now, they are
+// stopped where they stand without failing their tasks and continue in the same sessions on Resume. Nothing but
+// Resume lifts it, a restart included.
+func (e *Engine) Pause(ctx context.Context, a Actor, in PauseInput) (IterationChanged, error) {
+	var toPause []store.Run
+	res, err := e.steer(ctx, a, OpPause, in.IterationInput, func(tx *store.Tx, it store.Iteration) error {
 		switch it.State {
 		case store.StatePaused:
-			return nil
+			if !in.Now {
+				return nil
+			}
 		case store.StateRunning, store.StateDraining:
 		default:
 			return refuse(RefusedInvalid, say("not_running", "iteration", it.ID, "state", it.State), "iteration %s is %s; there is nothing to pause", it.ID, it.State)
 		}
-		if err := tx.UpdateIteration(ctx, it.ID, store.IterationUpdate{State: store.StatePaused}); err != nil {
-			return err
+		if in.Now {
+			runs, err := tx.ActiveRuns(ctx, it.ID)
+			if err != nil {
+				return err
+			}
+			for _, r := range runs {
+				switch r.State {
+				case store.RunPreparing, store.RunOpening:
+					from := r.State
+					r.State, r.EndedAt, r.Result.Error = store.RunCancelled, tx.Now(), "the iteration was paused before the session was sent its task"
+					if err := tx.SaveRun(ctx, r, from); err != nil {
+						return err
+					}
+				case store.RunSending, store.RunWorking:
+					from := r.State
+					r.State, r.Result.PausedAt, r.Result.TopicPaused = store.RunPaused, tx.Now(), false
+					if err := tx.SaveRun(ctx, r, from); err != nil {
+						return err
+					}
+					toPause = append(toPause, r)
+				}
+			}
 		}
-		return e.recordControl(ctx, tx, a, it, "paused")
+		if it.State != store.StatePaused {
+			if err := tx.UpdateIteration(ctx, it.ID, store.IterationUpdate{State: store.StatePaused}); err != nil {
+				return err
+			}
+		}
+		prefix := "paused"
+		if in.Now {
+			prefix = "paused-now"
+		}
+		_, err := tx.Record(ctx, store.HistoryEntry{IID: it.ID, EventKey: fmt.Sprintf("%s:%s:%d", prefix, it.ID, tx.Now()), Actor: a.label(), Kind: "paused",
+			Detail: mustJSON(map[string]any{"from": it.State, "now": in.Now})})
+		return err
 	})
+	if err != nil {
+		return res, err
+	}
+	for _, r := range toPause {
+		if err := e.pauseTopic(ctx, r); err != nil {
+			e.logf("iteration %s: pause topic %s: %v", r.IID, r.TopicID, err)
+		}
+	}
+	return res, nil
 }
 
 // Resume lets a paused iteration start sessions again.
@@ -124,7 +174,7 @@ func (e *Engine) Terminate(ctx context.Context, a Actor, in IterationInput) (Ite
 			return err
 		}
 		for _, r := range runs {
-			if r.State != store.RunPreparing && r.State != store.RunOpening {
+			if r.State != store.RunPreparing && r.State != store.RunOpening && r.State != store.RunPaused {
 				continue
 			}
 			from := r.State
@@ -145,7 +195,7 @@ func iterationActions(it store.Iteration, landing bool) []string {
 	out := []string{}
 	switch it.State {
 	case store.StateRunning, store.StateDraining:
-		out = append(out, "pause", "terminate")
+		out = append(out, "pause", "pause_now", "terminate")
 	case store.StatePaused:
 		out = append(out, "resume", "terminate")
 	case store.StateTerminated:
@@ -190,6 +240,9 @@ func (e *Engine) Settings(ctx context.Context, a Actor, in IterationInput) (Sett
 	}
 	if len(c.Schedules) > 0 {
 		cfg["schedules"] = c.Schedules
+	}
+	if len(c.Commands.Prepare) > 0 || len(c.Commands.Check) > 0 || len(c.Commands.Post) > 0 {
+		cfg["commands"] = c.Commands
 	}
 	g := GrantRequest(it.ID, c, it.BaselineOID)
 	grant := map[string]any{"roots": g.Roots, "agents": g.Agents, "purposes": g.Purposes, "commands": g.Commands}

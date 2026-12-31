@@ -123,11 +123,15 @@ export interface WebviewClient<
   dispose(): void;
 }
 
+export type WebviewOpenViewMode = 'right' | 'fullscreen' | 'new-tab';
+
 export interface WebviewOpenViewOptions {
   readonly params?: Readonly<Record<string, unknown>>;
   /** Names the panel: an open one with the same key is brought forward. Defaults to the params. */
   readonly key?: string;
   readonly title?: string;
+  /** Optional placement mode: `'fullscreen'` maximizes without splitting, `'right'` splits beside the topic, `'new-tab'` opens in a new browser tab. */
+  readonly mode?: WebviewOpenViewMode;
 }
 
 /** What the gateway's page hands a mounted view. `defineView` turns it into a `WebviewClient`. */

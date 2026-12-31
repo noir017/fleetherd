@@ -1,12 +1,19 @@
 import type { UiMenuEntry } from 'fleetherd-webview-sdk';
-import { failure, requestId, type Changed, type Output, type Run, type TaskDetail, type TaskRow } from './api.js';
+import { failure, requestId, type Changed, type Output, type Run, type Summary, type TaskDetail, type TaskRow } from './api.js';
 import { ic, type Ctx } from './dom.js';
 import { isCoded, say, word, type Said } from './i18n.js';
 import { actionsOf, blockers, clock, groupOf, isActiveRun, isFinished, moveTarget, needsPerson, reviewChip, short, standing, verdictLabel, who } from './model.js';
 
 export interface Draft {
-  kind: 'reject' | 'verify';
+  kind: 'reject' | 'verify' | 'edit' | 'cancel';
   text: string;
+  body?: string;
+  criteria?: string;
+  agent?: string;
+  model?: string;
+  method?: string;
+  needs?: string;
+  priority?: string;
   decision: 'pass' | 'reject';
   /** The task's revision and output the person is writing about: sent with the decision, so a newer output refuses it. */
   revision: number;
@@ -47,17 +54,19 @@ export interface RowHost {
   changed(iteration: string, res: Changed | undefined): void;
   reload(iteration: string): void;
   order?(iteration: string): readonly string[];
+  iterationSummary?(iteration: string): Summary | undefined;
   byId(iteration: string): ReadonlyMap<string, TaskRow>;
 }
 
 const slotKey = (iteration: string, task: string): string => `${iteration}\u0000${task}`;
-const rowKey = (row: TaskRow): string => [row.revision, row.outputRev ?? 0, row.runState ?? '', row.phase, row.waitReason ?? '', row.review?.at ?? 0, row.delivery?.to ?? ''].join(':');
+const rowKey = (row: TaskRow): string => [row.revision, row.outputRev ?? 0, row.runState ?? '', row.phase, row.waitReason ?? '', row.review?.at ?? 0, row.delivery?.kind ?? '', row.delivery?.to ?? ''].join(':');
 
 const TASK_METHOD: Record<string, string> = {
   accept: 'ui.iteration.task.accept',
   accept_anyway: 'ui.iteration.task.accept',
   reject: 'ui.iteration.task.reject',
   verify: 'ui.iteration.task.verify',
+  edit: 'ui.iteration.task.edit',
   retry: 'ui.iteration.task.retry',
   skip: 'ui.iteration.task.skip',
   inspect: 'ui.iteration.task.inspect',
@@ -66,6 +75,7 @@ const TASK_METHOD: Record<string, string> = {
   approve: 'ui.iteration.tasks.approve',
   verification: 'ui.iteration.task.verification',
   move: 'ui.iteration.task.move',
+  cancel: 'ui.iteration.task.cancel',
   diff: 'ui.iteration.outcomes.diff',
 };
 const BUTTONS = ['accept', 'verify', 'reject', 'approve', 'retry', 'inspect', 'accept_anyway', 'handback', 'skip'];
@@ -87,7 +97,8 @@ function params(iteration: string, row: TaskRow, action: string, extra: Record<s
   const base = { iteration, task: row.id, requestId: requestId() };
   if (action === 'approve') return { iteration, tasks: [row.id], requestId: base.requestId };
   if (action === 'verify') return { iteration, task: row.id, rev: row.outputRev, ...extra };
-  if (action === 'verification' || action === 'move') return { ...base, ...extra };
+  if (action === 'edit' || action === 'move' || action === 'cancel') return { ...base, expectedRevision: row.revision, ...extra };
+  if (action === 'verification') return { ...base, ...extra };
   return { ...base, expectedRevision: row.revision, outputRev: row.outputRev, ...(action === 'accept_anyway' ? { anyway: true } : {}), ...extra };
 }
 
@@ -121,6 +132,34 @@ export async function act(host: RowHost, iteration: string, row: TaskRow, action
 function openDraft(host: RowHost, iteration: string, row: TaskRow, kind: Draft['kind']): void {
   host.state.drafts.set(row.id, { kind, text: '', decision: kind === 'verify' ? 'pass' : 'reject', revision: row.revision, ...(row.outputRev ? { outputRev: row.outputRev } : {}) });
   host.redraw(iteration, row.id);
+}
+
+async function openEditDraft(host: RowHost, iteration: string, row: TaskRow): Promise<void> {
+  host.state.expanded.add(row.id);
+  await loadDetail(host, iteration, row);
+  const d = host.state.slots.get(slotKey(iteration, row.id))?.data;
+  if (!d) return;
+  host.state.drafts.set(row.id, {
+    kind: 'edit',
+    text: '',
+    body: d.spec.body ?? '',
+    criteria: d.spec.criteria ?? '',
+    agent: d.spec.agent ?? '',
+    model: d.spec.model ?? '',
+    method: d.spec.method ?? '',
+    needs: (d.needs ?? []).join(', '),
+    priority: String(d.priority ?? 0),
+    decision: 'pass',
+    revision: d.revision,
+  });
+  host.redraw(iteration, row.id);
+}
+
+function openCancelDraft(host: RowHost, iteration: string, row: TaskRow): void {
+  host.state.expanded.add(row.id);
+  host.state.drafts.set(row.id, { kind: 'cancel', text: '', decision: 'reject', revision: row.revision });
+  host.redraw(iteration, row.id);
+  void loadDetail(host, iteration, row);
 }
 
 function onButton(host: RowHost, iteration: string, row: TaskRow, action: string): void {
@@ -172,6 +211,7 @@ export function refreshDetail(host: RowHost, iteration: string, row: TaskRow): v
 function menuEntries(host: RowHost, iteration: string, row: TaskRow, actions: readonly string[]): UiMenuEntry[] {
   const { t } = host.ctx;
   const out: UiMenuEntry[] = [];
+  if (actions.includes('edit')) out.push({ id: 'edit', label: t('act.edit') });
   const order = host.order?.(iteration);
   if (actions.includes('move') && order) {
     for (const where of ['top', 'up', 'down', 'bottom'] as const) {
@@ -185,11 +225,23 @@ function menuEntries(host: RowHost, iteration: string, row: TaskRow, actions: re
   for (const a of ['takeover', 'handback', 'skip'] as const) {
     if (actions.includes(a) && !(needsPerson(row) && BUTTONS.includes(a))) out.push({ id: a, label: t(`act.${a}`), danger: a === 'skip' });
   }
+  if (actions.includes('cancel')) {
+    if (out.length) out.push({ kind: 'separator' });
+    out.push({ id: 'cancel', label: t('act.cancel'), danger: true });
+  }
   return out;
 }
 
 async function onMenu(host: RowHost, iteration: string, row: TaskRow, id: string): Promise<void> {
   const [what, arg] = id.split(':') as [string, string | undefined];
+  if (what === 'edit') {
+    await openEditDraft(host, iteration, row);
+    return;
+  }
+  if (what === 'cancel') {
+    openCancelDraft(host, iteration, row);
+    return;
+  }
   if (what === 'move' && arg) {
     const order = host.order?.(iteration) ?? [];
     const target = moveTarget(order, row.id, arg as 'top' | 'up' | 'down' | 'bottom');
@@ -238,7 +290,8 @@ export function renderRow(host: RowHost, iteration: string, row: TaskRow, opts: 
       <span class="itp-id">${row.id}</span>
       <button type="button" class="itp-title" title=${row.workTopicId ? t('act.chat') : open ? t('collapse') : t('expand')} @click=${() => titleClick(host, iteration, row)}>${row.title}</button>
       <span class="itp-tail">
-        ${row.agent ? ui.html`<span class="itp-agent">${row.agent}</span>` : ui.nothing}
+        ${row.priority ? ui.html`<span class="itp-chip">${t('priorityBadge', { n: row.priority })}</span>` : ui.nothing}
+        ${renderExecBadge(host, row)}
         <span class=${`itp-standing${attn ? ' is-attn' : ''}`}>${standing(row, t, host.byId(iteration), ctx.locale)}</span>
         ${chip
           ? ui.html`<button type="button" class=${`itp-chip is-${chip.tone}`} ?disabled=${!row.reviewTopicId} title=${row.reviewTopicId ? t('act.reviewChat') : chip.label}
@@ -249,7 +302,15 @@ export function renderRow(host: RowHost, iteration: string, row: TaskRow, opts: 
           @click=${() => toggle(host, iteration, row)}>${ic(ui, open ? 'chevronDown' : 'chevronRight')}</button>
       </span>
     </div>
-    ${opts.card || attn ? renderCard(host, iteration, row, actions) : row.landing?.state === 'pending' ? ui.html`<div class="itp-card is-soft">${renderLanding(host, row, false)}</div>` : ui.nothing}
+    ${opts.card || attn
+      ? renderCard(host, iteration, row, actions)
+      : row.phase === 'work' && row.delivery?.kind === 'conflict'
+        ? ui.html`<div class="itp-card is-soft">${renderConflict(host, row)}</div>`
+        : row.phase === 'work' && row.delivery?.kind === 'check_failed'
+          ? ui.html`<div class="itp-card is-soft">${renderCheckFailure(host, row)}</div>`
+        : row.landing?.state === 'pending'
+          ? ui.html`<div class="itp-card is-soft">${renderLanding(host, row, false)}</div>`
+          : ui.nothing}
     ${open ? renderDetail(host, iteration, row, actions, opts.card || attn) : ui.nothing}
   </div>`;
 }
@@ -311,6 +372,24 @@ function renderLanding(host: RowHost, row: TaskRow, withDetail = true): unknown 
     ${withDetail && l.detail ? ui.html`<div class="itp-why">${say(t, l.detail)}</div>` : ui.nothing}`;
 }
 
+function renderConflict(host: RowHost, row: TaskRow): unknown {
+  const { ui, t } = host.ctx;
+  const c = row.delivery?.conflict;
+  const target = c?.target ?? row.delivery?.target ?? '';
+  const files = c?.files?.join(', ');
+  const text = files ? t('deliveryConflict', { target, files }) : t('deliveryConflictNoFiles', { target });
+  return ui.html`<div class="itp-facts">${text}</div>`;
+}
+
+function renderCheckFailure(host: RowHost, row: TaskRow): unknown {
+  const { ui, t } = host.ctx;
+  const cf = row.delivery?.checkFailure;
+  const target = cf?.target ?? row.delivery?.target ?? '';
+  const command = cf?.command ?? '';
+  const text = t('deliveryCheckFailed', { target, command });
+  return ui.html`<div class="itp-facts">${text}</div>`;
+}
+
 function renderCard(host: RowHost, iteration: string, row: TaskRow, actions: readonly string[]): unknown {
   const { ui, t } = host.ctx;
   const f = facts(host, row);
@@ -334,6 +413,39 @@ function renderDraft(host: RowHost, iteration: string, row: TaskRow): unknown {
   const draft = host.state.drafts.get(row.id);
   if (!draft) return ui.nothing;
   const busy = host.state.busy.has(row.id);
+  if (draft.kind === 'edit') {
+    return renderEditDraft(host, iteration, row, draft, busy);
+  }
+  if (draft.kind === 'cancel') {
+    const moved = draft.revision !== row.revision;
+    const submit = (): void => {
+      const reason = draft.text.trim();
+      void act(host, iteration, row, 'cancel', { ...(reason ? { reason } : {}), expectedRevision: draft.revision });
+    };
+    return ui.html`<div class="itp-draft">
+      <input type="text" class="fh-input" data-field="reason" placeholder=${t('cancelReason')} .value=${draft.text}
+        @input=${(ev: Event) => {
+          draft.text = (ev.target as HTMLInputElement).value;
+        }}>
+      ${moved
+        ? ui.renderNotice({
+            tone: 'warn',
+            message: t('draftKept'),
+            actions: ui.html`<button type="button" class="fh-btn fh-btn--secondary" @click=${() => {
+              draft.revision = row.revision;
+              host.redraw(iteration, row.id);
+            }}>${t('rebindTask')}</button>`,
+          })
+        : ui.nothing}
+      <div class="itp-acts">
+        <button type="button" class="fh-btn fh-btn--danger" ?disabled=${busy} @click=${submit}>${t('cancelConfirm')}</button>
+        <button type="button" class="fh-btn fh-btn--ghost" @click=${() => {
+          host.state.drafts.delete(row.id);
+          host.redraw(iteration, row.id);
+        }}>${t('cancel')}</button>
+      </div>
+    </div>`;
+  }
   const moved = draft.revision !== row.revision || draft.outputRev !== row.outputRev;
   const submit = (): void => {
     const text = draft.text.trim();
@@ -441,10 +553,12 @@ async function readBody(host: RowHost, iteration: string, row: TaskRow): Promise
 function runLine(host: RowHost, run: Run): unknown {
   const { ui, t, locale } = host.ctx;
   const when = clock(run.endedAt ?? run.startedAt, locale);
+  const whoModel = run.model ? `${run.agent} (${run.model})` : run.agent;
   return ui.html`<li class="itp-run">
-    <span class="itp-run-head">${word(t, 'role', run.role)}${run.outputRev ? ` · ${t('rev', { n: run.outputRev })}` : ''} · ${run.agent} · ${word(t, 'run', run.state)} · ${when}</span>
+    <span class="itp-run-head">${word(t, 'role', run.role)}${run.outputRev ? ` · ${t('rev', { n: run.outputRev })}` : ''} · ${whoModel} · ${word(t, 'run', run.state)} · ${when}</span>
     ${run.topicId ? ui.html`<button type="button" class="itp-link" @click=${() => host.ctx.client.openTopic(run.topicId!)}>${run.role === 'review' ? t('act.reviewChat') : t('act.chat')}</button>` : ui.nothing}
     ${run.reason ? ui.html`<div class="itp-why">${run.reason}</div>` : ui.nothing}
+    ${run.method ? ui.html`<div class="itp-why">${t('execMethod')}: ${run.method}</div>` : ui.nothing}
     ${run.brief ? ui.html`<div class="itp-why">${t('briefAt', { path: run.brief })}</div>` : ui.nothing}
     ${run.error ? ui.html`<div class="itp-err">${t('error')}: ${say(t, run.error)}</div>` : ui.nothing}
   </li>`;
@@ -461,6 +575,16 @@ function acceptanceLine(host: RowHost, o: Output): unknown {
 function deliveryText(host: RowHost, o: Output): string {
   const { t } = host.ctx;
   const d = o.delivery!;
+  if (d.kind === 'conflict') {
+    const files = d.conflict?.files?.join(', ');
+    const target = d.conflict?.target ?? d.target ?? '';
+    return files ? t('deliveryConflict', { target, files }) : t('deliveryConflictNoFiles', { target });
+  }
+  if (d.kind === 'check_failed') {
+    const target = d.checkFailure?.target ?? d.target ?? '';
+    const command = d.checkFailure?.command ?? '';
+    return t('deliveryCheckFailed', { target, command });
+  }
   if (d.fallback && !d.fallback.landedTo) return t('onFallback', { branch: d.fallback.branch });
   const to = d.fallback?.landedTo ?? d.to;
   if (d.kind === 'text') return t('textOutput');
@@ -497,7 +621,7 @@ function renderDetail(host: RowHost, iteration: string, row: TaskRow, actions: r
   const slot = host.state.slots.get(slotKey(iteration, row.id));
   const d = slot?.data;
   if (!d) {
-    return ui.html`<div class="itp-more">${slot?.error ? ui.renderNotice({ tone: 'warn', message: slot.error }) : ui.html`<div class="itp-muted">${t('loading')}</div>`}</div>`;
+    return ui.html`<div class="itp-more">${slot?.error ? ui.renderNotice({ tone: 'warn', message: slot.error }) : ui.html`<div class="itp-muted">${t('loading')}</div>`}${cardShown ? ui.nothing : renderDraft(host, iteration, row)}</div>`;
   }
   const byId = host.byId(iteration);
   const wait = blockers(row, byId);
@@ -505,8 +629,13 @@ function renderDetail(host: RowHost, iteration: string, row: TaskRow, actions: r
     <section><h4>${t('requirement')}</h4><div class="itp-pre-wrap">${d.spec.body || d.spec.title}</div>
       ${d.spec.source && d.spec.source.kind !== 'human' ? ui.html`<div class="itp-muted">${t('source', { who: who(d.spec.source, false, t) })}</div>` : ui.nothing}</section>
     ${d.spec.criteria ? ui.html`<section><h4>${t('criteria')}</h4><div class="itp-pre-wrap">${d.spec.criteria}</div></section>` : ui.nothing}
+    ${renderExecDetail(host, d)}
     ${(row.needs ?? []).length
-      ? ui.html`<section><h4>${t('needsList')}</h4><div>${(row.needs ?? []).map((id) => ui.html`<span class=${`itp-need${wait.includes(id) ? ' is-open' : ''}`}>${id} ${byId.get(id)?.title ?? ''}</span>`)}</div></section>`
+      ? ui.html`<section><h4>${t('needsList')}</h4><div>${(row.needs ?? []).map((id) => {
+          const dep = byId.get(id);
+          const suffix = dep?.phase === 'cancelled' ? ` (${t('phase.cancelled')})` : '';
+          return ui.html`<span class=${`itp-need${wait.includes(id) ? ' is-open' : ''}`}>${id} ${dep?.title ?? ''}${suffix}</span>`;
+        })}</div></section>`
       : ui.nothing}
     ${d.runs.length
       ? ui.html`<section><h4>${t('runs')}</h4>${row.workTopicId ? ui.nothing : ui.html`<div class="itp-muted">${t('noTopic')}</div>`}<ul class="itp-runs">${d.runs.map((r) => runLine(host, r))}</ul></section>`
@@ -540,4 +669,116 @@ export function renderIterationDecision(
       ${d.actions.includes('retry_landing') && api.has('ui.iteration.landing.retry') ? ui.html`<button type="button" class="fh-btn fh-btn--primary" @click=${() => void retry()}>${t('act.retry_landing')}</button>` : ui.nothing}
     </div>
   </div></div>`;
+}
+
+function renderExecBadge(host: RowHost, row: TaskRow): unknown {
+  const { ui, t } = host.ctx;
+  const overridden = (row.overrides?.length ?? 0) > 0;
+  const agent = row.agent || (overridden ? row.effectiveAgent : '');
+  const model = overridden && row.overrides?.includes('model') ? row.effectiveModel : '';
+  const label = [agent, model].filter(Boolean).join(' / ');
+  if (!label && !overridden) return ui.nothing;
+  const text = label || t('overrideTag');
+  return ui.html`<span class=${`itp-agent${overridden ? ' is-override' : ''}`} title=${overridden ? t('overrideTag') : ''}>${text}</span>`;
+}
+
+function renderExecDetail(host: RowHost, d: TaskDetail): unknown {
+  const { ui, t } = host.ctx;
+  const agent = d.effectiveAgent ?? d.spec.agent;
+  const model = d.effectiveModel ?? d.spec.model;
+  const method = d.effectiveMethod ?? d.spec.method;
+  if (!agent && !model && !method) return ui.nothing;
+  const tag = (custom: boolean): string => (custom ? t('overrideTag') : t('defaultTag'));
+  return ui.html`<section><h4>${t('execConfig')}</h4><div class="itp-exec-list">
+    ${agent ? ui.html`<div class="itp-exec-item"><span class="itp-exec-k">${t('execAgent')}</span><code>${agent}</code><span class="itp-exec-badge">(${tag(!!d.spec.agent)})</span></div>` : ui.nothing}
+    ${model ? ui.html`<div class="itp-exec-item"><span class="itp-exec-k">${t('execModel')}</span><code>${model}</code><span class="itp-exec-badge">(${tag(!!d.spec.model)})</span></div>` : ui.nothing}
+    ${method ? ui.html`<div class="itp-exec-item"><span class="itp-exec-k">${t('execMethod')}</span><span class="itp-pre-wrap">${method}</span><span class="itp-exec-badge">(${tag(!!d.spec.method)})</span></div>` : ui.nothing}
+  </div></section>`;
+}
+
+function renderEditDraft(host: RowHost, iteration: string, row: TaskRow, draft: Draft, busy: boolean): unknown {
+  const { ui, t } = host.ctx;
+  const moved = draft.revision !== row.revision;
+  const canEditPriority = !isFinished(row);
+  const canEditNeeds = row.phase === 'work' && !isActiveRun(row);
+  const workers = host.iterationSummary?.(iteration)?.workers ?? [];
+  const workerIds = workers.map((w) => w.agent);
+  const options = draft.agent && !workerIds.includes(draft.agent) ? [...workerIds, draft.agent] : workerIds;
+  const submit = (): void => {
+    const payload: Record<string, unknown> = {
+      body: draft.body ?? '',
+      criteria: draft.criteria ?? '',
+      agent: draft.agent ?? '',
+      model: draft.model ?? '',
+      method: draft.method ?? '',
+      expectedRevision: draft.revision,
+    };
+    if (canEditPriority && draft.priority !== undefined && draft.priority.trim() !== '') {
+      const p = Number.parseInt(draft.priority.trim(), 10);
+      if (!Number.isNaN(p)) payload.priority = p;
+    }
+    if (canEditNeeds && draft.needs !== undefined) {
+      payload.needs = draft.needs
+        .split(/[\s,]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+    }
+    void act(host, iteration, row, 'edit', payload);
+  };
+  return ui.html`<div class="itp-draft">
+    <textarea class="fh-input itp-text" rows="4" data-field="body" placeholder=${t('editBody')} .value=${draft.body ?? ''}
+      @input=${(ev: Event) => {
+        draft.body = (ev.target as HTMLTextAreaElement).value;
+      }}></textarea>
+    <textarea class="fh-input itp-text" rows="3" data-field="criteria" placeholder=${t('editCriteria')} .value=${draft.criteria ?? ''}
+      @input=${(ev: Event) => {
+        draft.criteria = (ev.target as HTMLTextAreaElement).value;
+      }}></textarea>
+    <div class="itp-override-row">
+      <select class="fh-input" data-field="agent" aria-label=${t('editAgent')} .value=${draft.agent ?? ''}
+        @change=${(ev: Event) => {
+          draft.agent = (ev.target as HTMLSelectElement).value;
+        }}>
+        <option value="">${t('useDefault')}${workers[0] ? ` (${workers[0].agent})` : ''}</option>
+        ${options.map((a) => ui.html`<option value=${a} ?selected=${draft.agent === a}>${a}</option>`)}
+      </select>
+      <input type="text" class="fh-input" data-field="model" placeholder=${t('editModel')} .value=${draft.model ?? ''}
+        @input=${(ev: Event) => {
+          draft.model = (ev.target as HTMLInputElement).value;
+        }}>
+    </div>
+    <textarea class="fh-input itp-text" rows="2" data-field="method" placeholder=${t('editMethod')} .value=${draft.method ?? ''}
+      @input=${(ev: Event) => {
+        draft.method = (ev.target as HTMLTextAreaElement).value;
+      }}></textarea>
+    ${canEditNeeds
+      ? ui.html`<input type="text" class="fh-input" data-field="needs" placeholder=${t('editNeeds')} .value=${draft.needs ?? ''}
+          @input=${(ev: Event) => {
+            draft.needs = (ev.target as HTMLInputElement).value;
+          }}>`
+      : ui.nothing}
+    ${canEditPriority
+      ? ui.html`<input type="number" class="fh-input" data-field="priority" min="-1000" max="1000" placeholder=${t('editPriority')} .value=${draft.priority ?? '0'}
+          @input=${(ev: Event) => {
+            draft.priority = (ev.target as HTMLInputElement).value;
+          }}>`
+      : ui.nothing}
+    ${moved
+      ? ui.renderNotice({
+          tone: 'warn',
+          message: t('draftKept'),
+          actions: ui.html`<button type="button" class="fh-btn fh-btn--secondary" @click=${() => {
+            draft.revision = row.revision;
+            host.redraw(iteration, row.id);
+          }}>${t('rebindTask')}</button>`,
+        })
+      : ui.nothing}
+    <div class="itp-acts">
+      <button type="button" class="fh-btn fh-btn--primary" ?disabled=${busy} @click=${submit}>${t('save')}</button>
+      <button type="button" class="fh-btn fh-btn--ghost" @click=${() => {
+        host.state.drafts.delete(row.id);
+        host.redraw(iteration, row.id);
+      }}>${t('cancel')}</button>
+    </div>
+  </div>`;
 }

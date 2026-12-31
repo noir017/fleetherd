@@ -80,6 +80,7 @@ type createInput struct {
 	Acceptance   string             `json:"acceptance,omitempty"`
 	PlanReview   string             `json:"planReview,omitempty"`
 	Collab       string             `json:"collab,omitempty"`
+	Commands     *store.Commands    `json:"commands,omitempty"`
 	Tasks        []engine.TaskInput `json:"tasks,omitempty"`
 	TasksText    string             `json:"tasksText,omitempty"`
 }
@@ -195,7 +196,7 @@ func (a *App) buildPreview(ctx context.Context, eng *engine.Engine, actor engine
 		tasks = engine.ParseTasks(in.TasksText)
 	}
 	if len(tasks) > 0 || cfg.Manager == nil {
-		if err := engine.CheckTasks(tasks, nil); err != nil {
+		if err := engine.CheckTasks(tasks, nil, cfg.Workers...); err != nil {
 			res.Issues = append(res.Issues, engine.Said(err))
 		}
 	}
@@ -263,6 +264,7 @@ func (a *App) config(ctx context.Context, in createInput) (store.Config, []*stor
 	}
 	issues := formIssues(&c)
 	issues = append(issues, scheduleIssues(&c, in.Schedules)...)
+	normalizeCommands(&c, in.Commands)
 	if len(in.Workers) == 0 {
 		return c, append(issues, engine.Say("need_workers"))
 	}
@@ -332,6 +334,19 @@ func formIssues(c *store.Config) []*store.Msg {
 		add("bad_rework_limit", "min", 0, "max", 100)
 	}
 	return issues
+}
+
+func normalizeCommands(c *store.Config, in *store.Commands) {
+	if in == nil || c.Workspace != engine.WorkspaceWorktree {
+		return
+	}
+	var check []string
+	for _, raw := range in.Check {
+		if s := strings.TrimSpace(raw); s != "" {
+			check = append(check, s)
+		}
+	}
+	c.Commands.Check = check
 }
 
 // scheduleIssues keeps the schedules that have five cron fields and a task; the gateway checks the cron itself when

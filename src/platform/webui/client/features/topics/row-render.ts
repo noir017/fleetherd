@@ -2,6 +2,7 @@ import { t as tr } from '../../i18n/index.js';
 import { text } from '../../services/api.js';
 import { type IterateHere, iterateHere, iterateJob, iterateLine, iterateNeeds, iterateState, iterateStateHere } from '../iterate/words.js';
 import { ageHtml } from './age.js';
+import { displayParents } from './group.js';
 import { activeIterTopicIds, isFinishedCacheCurrent, isTopicInFinishedHistory, type FinishedSubagentState } from './iterate-subagents.js';
 import { clockTitleHtml, runTitleParts } from './title.js';
 import { agentOf, agentTagHtml, isDraftTopic, rowRunning, splitTitle, subtreeOf } from './tree.js';
@@ -74,14 +75,18 @@ export interface TreeRowRenderContext {
   readonly iterFinishedState?: (iterId: string) => FinishedSubagentState | undefined;
 }
 
-function dotClassFor(t: Topic, isRunning: boolean): string {
+function isRowNested(row: TreeRow): boolean {
+  return row.depth > 0 || Boolean(row.t.parent);
+}
+
+function dotClassFor(t: Topic, isRunning: boolean, nested: boolean): string {
   if (t.asking || t.stage === 'answer') return 'topic-dot asking';
-  if (t.stage === 'review' && !t.parent && t.iterate?.role === 'main') return 'topic-dot review';
+  if (t.stage === 'review' && !nested && t.iterate?.role === 'main') return 'topic-dot review';
   if (isRunning) return 'topic-dot running';
   if (t.stage === 'decide') return 'topic-dot decide';
   if (isMonitoring(t)) return 'topic-dot monitoring';
   if (t.stage === 'failed') return 'topic-dot failed';
-  if (t.stage === 'review' && !t.parent) return 'topic-dot review';
+  if (t.stage === 'review' && !nested) return 'topic-dot review';
   if (t.live) return 'topic-dot live';
   return 'topic-dot';
 }
@@ -102,15 +107,20 @@ function monitoringDot(t: Topic, icons: TopicIcons): { inner: string; title: str
 }
 
 /** The dot for rowHtml: its class, and for `monitoring` what it holds and its title. */
-function dotOpts(t: Topic, isRunning: boolean, icons: TopicIcons): Pick<RowHtmlOpts, 'dot' | 'dotInner' | 'dotTitle'> {
-  const dot = dotClassFor(t, isRunning);
+function dotOpts(
+  t: Topic,
+  isRunning: boolean,
+  icons: TopicIcons,
+  nested: boolean,
+): Pick<RowHtmlOpts, 'dot' | 'dotInner' | 'dotTitle'> {
+  const dot = dotClassFor(t, isRunning, nested);
   const mon = dot === 'topic-dot monitoring' ? monitoringDot(t, icons) : undefined;
   return mon ? { dot, dotInner: mon.inner, dotTitle: mon.title } : { dot };
 }
 
 /** The dot as markup: a dot, or for `monitoring` its glyph and count with a title saying what they are. */
-function dotHtmlFor(t: Topic, isRunning: boolean, icons: TopicIcons): string {
-  const cls = dotClassFor(t, isRunning);
+function dotHtmlFor(t: Topic, isRunning: boolean, icons: TopicIcons, nested: boolean): string {
+  const cls = dotClassFor(t, isRunning, nested);
   const mon = cls === 'topic-dot monitoring' ? monitoringDot(t, icons) : undefined;
   if (!mon) return `<span class="${cls}"></span>`;
   return `<span class="${cls}" title="${text(mon.title)}" aria-label="${text(mon.title)}">${mon.inner}</span>`;
@@ -199,7 +209,7 @@ export function treeRowHtml(row: TreeRow, o: TreeRowOpts, ctx: TreeRowRenderCont
       attrs: ` ${o.attr}="${text(t.id)}" role="button" tabindex="0"${o.attrs || ''}`,
       key: `${o.menu}:${t.id}`,
       legend: agentTagHtml(t),
-      ...dotOpts(t, isRunning, ctx.icons),
+      ...dotOpts(t, isRunning, ctx.icons, isRowNested(row)),
       title,
       sub: fold ? `<span class="topic-line">${fold}${line}</span>` : line,
       time: o.time !== undefined ? o.time : shown.time ?? ageHtml(t, ctx.topics, ctx.now),
@@ -247,7 +257,7 @@ function outcomeDetailHtml(t: Topic, o: NonNullable<TreeRowOpts['outcome']>): st
 }
 
 export function topicDotHtml(t: Topic, topics: readonly Topic[], icons: TopicIcons): string {
-  return dotHtmlFor(t, rowRunning(t, topics), icons);
+  return dotHtmlFor(t, rowRunning(t, topics), icons, Boolean(t.parent) || displayParents(topics).has(t.id));
 }
 
 /** The second line's text when nothing more specific is given: a state worth saying, else where it works. */
@@ -385,7 +395,7 @@ export function wbTopicRowHtml(row: TreeRow, o: TreeRowOpts, ctx: TreeRowRenderC
   const meta = wbMetaHtml(row, o, ctx, untitled);
   const rowMarkup =
     `<div class="topic-item wb-topic-row ${cls}" ${o.attr}="${text(t.id)}" role="button" tabindex="0"${o.attrs || ''}>` +
-    `${isDraftTopic(t) && t.draft === 'failed' ? '<span class="topic-dot failed"></span>' : dotHtmlFor(t, isRunning, ctx.icons)}` +
+    `${isDraftTopic(t) && t.draft === 'failed' ? '<span class="topic-dot failed"></span>' : dotHtmlFor(t, isRunning, ctx.icons, isRowNested(row))}` +
     `${title}` +
     `<span class="topic-tail">${term}${badge}${pinMark}${starMark}${age}</span>` +
     `${meta}` +

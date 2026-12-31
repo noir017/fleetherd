@@ -14,7 +14,7 @@ import (
 
 // jsonFields are the form's lists and objects. A tool carries only plain values, so it sends one as JSON text under
 // its name with Json after it.
-var jsonFields = []string{"workers", "reviewers", "manager", "schedules", "tasks"}
+var jsonFields = []string{"workers", "reviewers", "manager", "schedules", "commands", "tasks"}
 
 func formFields(raw json.RawMessage) (map[string]json.RawMessage, error) {
 	m := map[string]json.RawMessage{}
@@ -118,7 +118,7 @@ func (a *App) planOf(ctx context.Context, eng *engine.Engine, it store.Iteration
 // tasks.add.
 var settingsFields = map[string]bool{"title": true, "workspace": true, "host": true, "root": true, "targetBranch": true, "workers": true,
 	"reviewers": true, "manager": true, "schedules": true, "concurrency": true, "verification": true, "acceptance": true, "planReview": true,
-	"reworkLimit": true, "collab": true, "direction": true, "method": true}
+	"reworkLimit": true, "collab": true, "direction": true, "method": true, "commands": true}
 
 // settings changes the settings named and keeps the rest; the new settings are checked as the create form is. Named
 // with nothing to change, it answers with the settings as they are.
@@ -170,6 +170,10 @@ func mergeForm(c store.Config, given map[string]json.RawMessage) map[string]json
 	if c.Manager != nil {
 		m := *c.Manager
 		form.Manager = &m
+	}
+	if len(c.Commands.Prepare) > 0 || len(c.Commands.Check) > 0 || len(c.Commands.Post) > 0 {
+		cmds := c.Commands
+		form.Commands = &cmds
 	}
 	m := map[string]json.RawMessage{}
 	b, _ := json.Marshal(form)

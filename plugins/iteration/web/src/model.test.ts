@@ -80,3 +80,39 @@ test('a move is sent as the task it goes before, or none for the end', () => {
   assert.equal(moveTarget(order, 'd', 'bottom'), undefined);
   assert.equal(moveTarget(order, 'zz', 'top'), undefined);
 });
+
+test('a task returned for a merge conflict is not Needs you and shows conflict resolution standing', () => {
+  const active = row({ id: 'c1', phase: 'work', runState: 'working', delivery: { kind: 'conflict', target: 'main', conflict: { target: 'main', files: ['shared.txt'] } } });
+  const queued = row({ id: 'c2', phase: 'work', delivery: { kind: 'conflict', target: 'main', conflict: { target: 'main', files: ['shared.txt'] } } });
+  assert.equal(needsPerson(active), false);
+  assert.equal(needsPerson(queued), false);
+  const g = grouped([active, queued]);
+  assert.deepEqual(g.needs, []);
+  assert.deepEqual(g.working.map((r) => r.id), ['c1']);
+  assert.deepEqual(g.queued.map((r) => r.id), ['c2']);
+  assert.equal(standing(active, translator('zh-CN'), new Map(), 'zh-CN'), '解决合入冲突中');
+  assert.equal(standing(queued, translator('zh-CN'), new Map(), 'zh-CN'), '待解决合入冲突');
+  assert.equal(standing(active, translator('en'), new Map(), 'en'), 'Resolving merge conflict');
+  assert.equal(standing(queued, translator('en'), new Map(), 'en'), 'Queued to resolve conflict');
+});
+
+test('a task returned for pre-merge check failure stays out of Needs you, while check_env and check_denied enter Needs you', () => {
+  const active = row({ id: 'ck1', phase: 'work', runState: 'working', delivery: { kind: 'check_failed', target: 'main', checkFailure: { target: 'main', command: 'npm test', exitCode: 1 } } });
+  const queued = row({ id: 'ck2', phase: 'work', delivery: { kind: 'check_failed', target: 'main', checkFailure: { target: 'main', command: 'npm test', exitCode: 1 } } });
+  const envErr = row({ id: 'ck3', phase: 'deliver', waitReason: 'check_env' });
+  const denied = row({ id: 'ck4', phase: 'deliver', waitReason: 'check_denied' });
+  assert.equal(needsPerson(active), false);
+  assert.equal(needsPerson(queued), false);
+  assert.equal(needsPerson(envErr), true);
+  assert.equal(needsPerson(denied), true);
+  const g = grouped([active, queued, envErr, denied]);
+  assert.deepEqual(g.needs.map((r) => r.id), ['ck3', 'ck4']);
+  assert.deepEqual(g.working.map((r) => r.id), ['ck1']);
+  assert.deepEqual(g.queued.map((r) => r.id), ['ck2']);
+  assert.equal(standing(active, translator('zh-CN'), new Map(), 'zh-CN'), '修复合入前检查失败中');
+  assert.equal(standing(queued, translator('zh-CN'), new Map(), 'zh-CN'), '待修复合入前检查');
+  assert.equal(standing(active, translator('en'), new Map(), 'en'), 'Fixing pre-merge check failure');
+  assert.equal(standing(queued, translator('en'), new Map(), 'en'), 'Queued to fix pre-merge check');
+  assert.equal(standing(envErr, translator('en'), new Map(), 'en'), 'Pre-merge check environment error');
+  assert.equal(standing(denied, translator('en'), new Map(), 'en'), 'Check command not authorized');
+});
