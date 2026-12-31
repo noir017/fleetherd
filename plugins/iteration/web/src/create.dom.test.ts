@@ -195,3 +195,77 @@ test('settings tab renders mode, goalCriteria, and constraints', async () => {
   assert.match(text, /10 consecutive green runs/);
   assert.match(text, /No skipped tests/);
 });
+
+test('create form edits per-candidate followUpPrefix for workers and reviewers with hint', async () => {
+  const { memo } = await import('./memo.js');
+  memo.createMeta = undefined;
+  const calls: { method: string; params: Record<string, unknown> }[] = [];
+  const client = {
+    setTitle() {},
+    call: async (method: string, params: unknown) => {
+      calls.push({ method, params: (params ?? {}) as Record<string, unknown> });
+      if (method === 'ui.create.meta') {
+        return {
+          agents: [{ agentId: 'lead', host: 'local' }, { agentId: 'worker', host: 'local' }],
+          defaults: { workspace: 'dir', concurrency: 2, verification: 'all', acceptance: 'pick', planReview: 'first', reworkLimit: 3 },
+          roots: [{ host: 'local', path: '/repo' }],
+        };
+      }
+      if (method === 'ui.create.preview') {
+        return { ok: true, iterationId: 'i-new', previewId: 'p1', issues: [], tasks: [] };
+      }
+      return {};
+    },
+  } as unknown as WebviewClient;
+
+  const ctx = {
+    client,
+    ui: fakeUi(),
+    api: new api.Api(client),
+    t: i18n.translator('en'),
+    locale: 'en',
+    openIteration() {},
+    openCreate() {},
+    openDecisions() {},
+  };
+
+  const host = document.createElement('div');
+  document.body.replaceChildren(host);
+  const view = createMod.mount(ctx, host);
+  await view.refresh();
+  await flush();
+
+  // Expand "More settings" to see reviewers
+  const moreSummary = host.querySelector<HTMLElement>('details summary');
+  if (moreSummary) moreSummary.click();
+  await flush();
+
+  const workerPrefix = host.querySelector<HTMLInputElement>('input.itp-pick-prefix[data-role="workers"]');
+  const reviewerPrefix = host.querySelector<HTMLInputElement>('input.itp-pick-prefix[data-role="reviewers"]');
+  assert.ok(workerPrefix, 'expected worker followUpPrefix input');
+  assert.ok(reviewerPrefix, 'expected reviewer followUpPrefix input');
+  assert.match(host.textContent ?? '', /existing session/i, 'expected one-sentence follow-up prefix explanation');
+
+  workerPrefix.value = '  [w-prefix]  ';
+  workerPrefix.dispatchEvent(new Event('input', { bubbles: true }));
+  reviewerPrefix.value = '[r-prefix]';
+  reviewerPrefix.dispatchEvent(new Event('input', { bubbles: true }));
+  await flush();
+
+  const previewBtn = [...host.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === 'Preview')!;
+  previewBtn.click();
+  await flush();
+
+  const sent = calls.filter((c) => c.method === 'ui.create.preview').at(-1)!.params;
+  assert.deepEqual(sent.workers, [{ agent: 'lead', followUpPrefix: '[w-prefix]' }]);
+  assert.deepEqual(sent.reviewers, [{ agent: 'worker', followUpPrefix: '[r-prefix]' }]);
+
+  // Clearing the prefix omits followUpPrefix
+  workerPrefix.value = '   ';
+  workerPrefix.dispatchEvent(new Event('input', { bubbles: true }));
+  await flush();
+  previewBtn.click();
+  await flush();
+  const cleared = calls.filter((c) => c.method === 'ui.create.preview').at(-1)!.params;
+  assert.deepEqual(cleared.workers, [{ agent: 'lead' }]);
+});

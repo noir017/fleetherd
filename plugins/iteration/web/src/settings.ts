@@ -548,7 +548,13 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
     return {
       id: key,
       label: t(`o.${key}`),
-      read: (s) => (s.config[key] ?? []).map((x) => ({ agent: x.agent, ...(x.model ? { model: x.model } : {}), ...(x.effort ? { effort: x.effort } : {}) })),
+      read: (s) =>
+        (s.config[key] ?? []).map((x) => ({
+          agent: x.agent,
+          ...(x.model ? { model: x.model } : {}),
+          ...(x.effort ? { effort: x.effort } : {}),
+          ...(x.followUpPrefix ? { followUpPrefix: x.followUpPrefix } : {}),
+        })),
       same: (a, b) => sameJson(a.map(cleanCandidate), b.map(cleanCandidate)),
       whole: (s) => formatCandidates(s.config[key], t('s.none')),
       fields: ({ draft, busy, update }) =>

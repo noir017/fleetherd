@@ -20,6 +20,7 @@ export interface Candidate {
   readonly host?: string;
   readonly model?: string;
   readonly effort?: string;
+  readonly followUpPrefix?: string;
 }
 
 export interface Summary {

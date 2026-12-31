@@ -541,6 +541,9 @@ func (e *Engine) resumeRun(ctx context.Context, it store.Iteration, run store.Ru
 		}
 	} else {
 		text = resumeMessage(it, run)
+		if run.Role != store.RoleManager {
+			text = prependFollowUpPrefix(run.Input.Candidate.FollowUpPrefix, text)
+		}
 	}
 	c := run.Input.Candidate
 	res, err := e.gw.SendTopicMessage(ctx, sdk.SendTopicMessageParams{
@@ -1215,39 +1218,52 @@ func (e *Engine) message(ctx context.Context, it store.Iteration, run store.Run)
 	if run.Role == store.RoleManager {
 		return e.managerMessage(ctx, it, run)
 	}
-	if run.Role == store.RoleLanding {
-		if run.Input.CheckFailure != nil {
-			return LandingCheckFailedBrief(it, run), nil
-		}
-		return LandingConflictBrief(it, run), nil
-	}
-	task, err := e.st.Task(ctx, it.ID, run.Task)
+	existing, err := e.isExistingSession(ctx, run)
 	if err != nil {
 		return "", err
 	}
-	var text string
-	switch {
-	case run.Role == store.RoleReview:
-		out, err := e.st.Output(ctx, it.ID, run.Task, run.Input.OutputRev)
-		if err != nil {
-			return "", err
-		}
-		body, err := e.st.OutputBody(ctx, it.ID, run.Task, run.Input.OutputRev)
-		if err != nil {
-			return "", err
-		}
-		text = ReviewBrief(it, task, run, out, body)
-	case run.Input.Conflict != nil:
-		text = ConflictBrief(it, task, run)
-	case run.Input.CheckFailure != nil:
-		text = CheckFailedBrief(it, task, run)
-	case run.Input.Return != nil:
-		text = ReworkBrief(it, task, run)
-	default:
-		text = Brief(it, task, run)
+	var prefix string
+	if existing {
+		prefix = strings.TrimSpace(run.Input.Candidate.FollowUpPrefix)
 	}
-	if units(text) <= maxPromptUnits {
-		return text, nil
+	var title string
+	var text string
+	if run.Role == store.RoleLanding {
+		title = fmt.Sprintf("Land %s onto %s", run.Input.Branch, it.Config.TargetBranch)
+		if run.Input.CheckFailure != nil {
+			text = LandingCheckFailedBrief(it, run)
+		} else {
+			text = LandingConflictBrief(it, run)
+		}
+	} else {
+		task, err := e.st.Task(ctx, it.ID, run.Task)
+		if err != nil {
+			return "", err
+		}
+		title = strings.TrimSpace(task.Spec.Title)
+		switch {
+		case run.Role == store.RoleReview:
+			out, err := e.st.Output(ctx, it.ID, run.Task, run.Input.OutputRev)
+			if err != nil {
+				return "", err
+			}
+			body, err := e.st.OutputBody(ctx, it.ID, run.Task, run.Input.OutputRev)
+			if err != nil {
+				return "", err
+			}
+			text = ReviewBrief(it, task, run, out, body)
+		case run.Input.Conflict != nil:
+			text = ConflictBrief(it, task, run)
+		case run.Input.CheckFailure != nil:
+			text = CheckFailedBrief(it, task, run)
+		case run.Input.Return != nil:
+			text = ReworkBrief(it, task, run)
+		default:
+			text = Brief(it, task, run)
+		}
+	}
+	if full := prependFollowUpPrefix(prefix, text); units(full) <= maxPromptUnits {
+		return full, nil
 	}
 	rel := notesRel(it.ID, run.ID+".md")
 	h, err := gitops.Repo{WS: e.gw, Host: it.Config.Host, Root: it.Config.Root, GrantID: it.GrantID}.Open(ctx)
@@ -1264,14 +1280,41 @@ func (e *Engine) message(ctx context.Context, it store.Iteration, run store.Run)
 		return "", err
 	}
 	note := fmt.Sprintf("%s\n\nThis task's message is %d characters, more than one message carries; it is written in full in %s. Read it there first.",
-		strings.TrimSpace(task.Spec.Title), len([]rune(text)), where)
+		title, len([]rune(text)), where)
 	if n < len(text) {
 		note += fmt.Sprintf(" Only its first %d of %d bytes fit in the file.", n, len(text))
 	}
 	if s := placeLine(it, run); s != "" {
 		note += "\n\n" + s
 	}
-	return note, nil
+	return prependFollowUpPrefix(prefix, note), nil
+}
+
+func (e *Engine) isExistingSession(ctx context.Context, run store.Run) (bool, error) {
+	if run.SentAt != 0 {
+		return true, nil
+	}
+	if run.TopicID == "" {
+		return false, nil
+	}
+	prior, err := e.st.RunsByTopic(ctx, run.TopicID)
+	if err != nil {
+		return false, err
+	}
+	for _, r := range prior {
+		if r.ID != run.ID && r.SentAt != 0 {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func prependFollowUpPrefix(prefix, text string) string {
+	p := strings.TrimSpace(prefix)
+	if p == "" {
+		return text
+	}
+	return p + "\n\n" + text
 }
 
 func units(s string) int { return len(utf16.Encode([]rune(s))) }

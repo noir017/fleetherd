@@ -1283,3 +1283,69 @@ func TestLegacyStoredCollabValuesBehaveIdenticallyToAgentCalls(t *testing.T) {
 		t.Fatalf("decodeForm with legacy collab: %v", err)
 	}
 }
+
+func TestFollowUpPrefixConfigValidationAndManagerStrip(t *testing.T) {
+	known := []agentOption{
+		{AgentID: "w1", Host: "local"},
+		{AgentID: "r1", Host: "local"},
+		{AgentID: "mgr", Host: "local"},
+	}
+	workers, issues := candidates(known, "local", []store.Candidate{{Agent: "w1", FollowUpPrefix: "  [worker-prefix]  "}})
+	if len(issues) != 0 {
+		t.Fatalf("unexpected issues: %+v", issues)
+	}
+	if workers[0].FollowUpPrefix != "[worker-prefix]" {
+		t.Fatalf("worker prefix = %q, want %q", workers[0].FollowUpPrefix, "[worker-prefix]")
+	}
+	reviewers, issues := candidates(known, "local", []store.Candidate{{Agent: "r1", FollowUpPrefix: " [reviewer-prefix] "}})
+	if len(issues) != 0 {
+		t.Fatalf("unexpected reviewer issues: %+v", issues)
+	}
+	if reviewers[0].FollowUpPrefix != "[reviewer-prefix]" {
+		t.Fatalf("reviewer prefix = %q, want %q", reviewers[0].FollowUpPrefix, "[reviewer-prefix]")
+	}
+
+	cfg := store.Config{
+		Title:        "prefix test",
+		Workspace:    engine.WorkspaceDir,
+		Host:         "local",
+		Root:         "/tmp/repo",
+		Workers:      workers,
+		Reviewers:    reviewers,
+		Verification: "all",
+		Acceptance:   "auto",
+		PlanReview:   "auto",
+		ReworkLimit:  2,
+		Stop:         engine.StopList,
+	}
+
+	// Setting and clearing prefix via mergeForm round-trips cleanly.
+	fields, err := formFields(raw(map[string]any{
+		"workers":   []map[string]any{{"agent": "w1", "followUpPrefix": ""}},
+		"reviewers": []map[string]any{{"agent": "r1"}},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	merged, err := decodeForm(mergeForm(cfg, fields))
+	if err != nil {
+		t.Fatal(err)
+	}
+	clearedW, _ := candidates(known, "local", merged.Workers)
+	clearedR, _ := candidates(known, "local", merged.Reviewers)
+	if clearedW[0].FollowUpPrefix != "" || clearedR[0].FollowUpPrefix != "" {
+		t.Fatalf("expected cleared prefixes, got workers=%+v reviewers=%+v", clearedW, clearedR)
+	}
+	// Unrelated settings update preserves existing followUpPrefix.
+	titleOnly, err := formFields(raw(map[string]any{"title": "renamed"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept, err := decodeForm(mergeForm(cfg, titleOnly))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kept.Workers[0].FollowUpPrefix != "[worker-prefix]" || kept.Reviewers[0].FollowUpPrefix != "[reviewer-prefix]" {
+		t.Fatalf("expected preserved prefixes, got workers=%+v reviewers=%+v", kept.Workers, kept.Reviewers)
+	}
+}

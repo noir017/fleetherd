@@ -145,6 +145,10 @@
 .itp-pick.is-on{border-color:var(--fh-accent);background:var(--fh-act-hover)}
 .itp-pick input{margin:0}
 .itp-pick-n{min-width:1ch;color:var(--fh-accent);font-weight:600;font-variant-numeric:tabular-nums}
+.itp-pick-prefixes{display:flex;flex-direction:column;gap:6px;margin-top:8px}
+.itp-pick-prefix-row{display:flex;align-items:center;gap:8px}
+.itp-pick-prefix-agent{min-width:6em;font-size:var(--fh-fs-sm);color:var(--fh-fg-dim)}
+.itp-pick-prefix{flex:1 1 auto;min-width:0}
 .itp-create-acts{margin:4px 0 12px}
 .itp-preview{margin-top:12px;padding:12px 14px;border:1px solid var(--fh-line);border-radius:var(--fh-radius-card);background:var(--fh-card)}
 .itp-preview h3{margin:0 0 8px;font-size:var(--fh-fs-sm)}
@@ -238,6 +242,7 @@
 .itp-cand-agent{flex:1 1 10em;min-width:8em}
 .itp-cand-opt{flex:1 1 8em;min-width:6.5em}
 .itp-cand-btns{display:inline-flex;align-items:center;gap:2px;flex:none}
+.itp-cand-prefix{flex:1 0 calc(100% - 2em);margin-left:1.8em;min-width:0}
 .itp-mgr-opts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 @media (max-width:639px){
   .itp-settings-list .fh-mgroup-head{padding-top:14px}
@@ -250,5 +255,6 @@
   .itp-cand-agent{flex:1 1 calc(100% - 2.2em)}
   .itp-cand-opt{flex:1 1 calc(50% - 4px)}
   .itp-cand-btns{margin-left:auto}
+  .itp-cand-prefix{flex:1 0 100%;margin-left:0}
   .itp-mgr-opts{grid-template-columns:1fr}
 }

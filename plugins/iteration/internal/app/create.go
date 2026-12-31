@@ -300,6 +300,7 @@ func (a *App) config(ctx context.Context, in createInput) (store.Config, []*stor
 				v := *m.WakeOnStuck
 				wakeOnStuck = &v
 			}
+			got[0].FollowUpPrefix = ""
 			c.Manager = &store.Manager{
 				Candidate:        got[0],
 				Instructions:     strings.TrimSpace(m.Instructions),
@@ -421,6 +422,7 @@ func candidates(known []agentOption, host string, list []store.Candidate) ([]sto
 			w.Host = h
 			w.Model = strings.TrimSpace(w.Model)
 			w.Effort = strings.TrimSpace(w.Effort)
+			w.FollowUpPrefix = strings.TrimSpace(w.FollowUpPrefix)
 			out = append(out, w)
 		}
 	}

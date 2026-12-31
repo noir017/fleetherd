@@ -56,6 +56,9 @@ type Candidate struct {
 	Host   string `json:"host,omitempty"`
 	Model  string `json:"model,omitempty"`
 	Effort string `json:"effort,omitempty"`
+	// FollowUpPrefix is prepended verbatim to follow-up messages sent to an existing session for this candidate
+	// (workers and reviewers only; ignored for the main agent).
+	FollowUpPrefix string `json:"followUpPrefix,omitempty"`
 }
 
 // Manager is the iteration's main agent: who, what the person tells it each time it is woken, and when stage

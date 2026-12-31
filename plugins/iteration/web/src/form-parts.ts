@@ -12,6 +12,8 @@ extend({
     'fp.moveDown': '下移',
     'fp.modelPh': '模型（可选）',
     'fp.effortPh': '思考强度（可选）',
+    'fp.followUpPrefixPh': '续聊开头语（可选）',
+    'fp.followUpPrefixHint': '给该候选的已有会话发后续消息（如返工、解冲突、重跑或恢复）时，原样加在消息最前面；新会话不加',
     'fp.addCandidate': '添加候选',
     'fp.noAgents': '这台主机上没有可选 agent',
   },
@@ -24,6 +26,8 @@ extend({
     'fp.moveDown': 'Move down',
     'fp.modelPh': 'Model (optional)',
     'fp.effortPh': 'Effort (optional)',
+    'fp.followUpPrefixPh': 'Follow-up prefix (optional)',
+    'fp.followUpPrefixHint': 'Prepended verbatim to follow-up messages sent to this candidate’s existing session (rework, conflict, retry, resume); omitted on new sessions',
     'fp.addCandidate': 'Add candidate',
     'fp.noAgents': 'No agents available on this host',
   },
@@ -39,6 +43,7 @@ export interface Candidate {
   agent: string;
   model?: string;
   effort?: string;
+  followUpPrefix?: string;
 }
 
 export interface Schedule {
@@ -65,16 +70,18 @@ export function mergeHostAgents(
 
 export function formatCandidates(c: readonly Candidate[] | undefined, emptyLabel: string): string {
   if (!c?.length) return emptyLabel;
-  return c.map((x) => [x.agent, x.model, x.effort].filter(Boolean).join(' · ')).join(', ');
+  return c.map((x) => [x.agent, x.model, x.effort, x.followUpPrefix].filter(Boolean).join(' · ')).join(', ');
 }
 
 export function cleanCandidate(c: Candidate): Candidate {
   const model = c.model?.trim();
   const effort = c.effort?.trim();
+  const followUpPrefix = c.followUpPrefix?.trim();
   return {
     agent: c.agent.trim(),
     ...(model ? { model } : {}),
     ...(effort ? { effort } : {}),
+    ...(followUpPrefix ? { followUpPrefix } : {}),
   };
 }
 
@@ -155,8 +162,10 @@ export function renderCandidateEditor(
           <button type="button" class="itp-icbtn" ?disabled=${disabled || i === list.length - 1} title=${t('fp.moveDown')} aria-label=${t('fp.moveDown')} @click=${() => move(i, 1)}>${ic(ui, 'arrowDown')}</button>
           <button type="button" class="itp-icbtn" ?disabled=${disabled} title=${t('fp.remove')} aria-label=${t('fp.remove')} @click=${() => onChange(list.filter((_, j) => j !== i))}>${ic(ui, 'cross')}</button>
         </div>
+        <input type="text" class="fh-input itp-cand-prefix" name="followUpPrefix" ?disabled=${disabled} .value=${c.followUpPrefix ?? ''} placeholder=${t('fp.followUpPrefixPh')} aria-label=${t('fp.followUpPrefixPh')} @input=${(ev: Event) => update(i, { followUpPrefix: (ev.target as HTMLInputElement).value })}>
       </div>`,
     )}
+    <div class="itp-muted">${t('fp.followUpPrefixHint')}</div>
     ${agents.length
       ? ui.html`<div><button type="button" class="fh-btn fh-btn--secondary" ?disabled=${disabled} @click=${addDefault}>${ic(ui, 'plus')}<span>${t('fp.addCandidate')}</span></button></div>`
       : ui.html`<div class="itp-muted">${t('fp.noAgents')}</div>`}

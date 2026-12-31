@@ -203,6 +203,8 @@ interface Form {
   targetBranch: string;
   workers: string[];
   reviewers: string[];
+  workerPrefixes: Record<string, string>;
+  reviewerPrefixes: Record<string, string>;
   concurrency: number;
   verification: string;
   acceptance: string;
@@ -233,6 +235,8 @@ const blank = (d: Readonly<Record<string, unknown>> = {}, keep?: Form): Form => 
   targetBranch: keep?.targetBranch ?? String(d.targetBranch ?? 'main'),
   workers: keep?.workers ?? [],
   reviewers: keep?.reviewers ?? [],
+  workerPrefixes: keep?.workerPrefixes ? { ...keep.workerPrefixes } : {},
+  reviewerPrefixes: keep?.reviewerPrefixes ? { ...keep.reviewerPrefixes } : {},
   concurrency: Number(d.concurrency ?? 2),
   verification: String(d.verification ?? 'none'),
   acceptance: String(d.acceptance ?? 'auto'),
@@ -247,7 +251,11 @@ let preview: Preview | undefined;
 let previewed = '';
 
 function body(f: Form): Record<string, unknown> {
-  const cand = (ids: readonly string[]) => ids.map((agent) => ({ agent }));
+  const cand = (ids: readonly string[], prefixes: Readonly<Record<string, string>>) =>
+    ids.map((agent) => {
+      const followUpPrefix = prefixes[agent]?.trim();
+      return { agent, ...(followUpPrefix ? { followUpPrefix } : {}) };
+    });
   const git = f.workspace !== 'dir';
   const schedules = f.schedules.map((x) => ({ cron: x.cron.trim(), text: x.text.trim() })).filter((x) => x.cron || x.text);
   const check = git
@@ -263,7 +271,7 @@ function body(f: Form): Record<string, unknown> {
     host: f.host,
     root: f.root.trim(),
     ...(git ? { targetBranch: f.targetBranch.trim(), concurrency: f.concurrency } : {}),
-    workers: cand(f.workers),
+    workers: cand(f.workers, f.workerPrefixes),
     ...(f.manager
       ? {
           manager: {
@@ -287,7 +295,7 @@ function body(f: Form): Record<string, unknown> {
     acceptance: f.acceptance,
     planReview: f.planReview,
     reworkLimit: f.reworkLimit,
-    ...(f.verification !== 'none' && f.reviewers.length ? { reviewers: cand(f.reviewers) } : {}),
+    ...(f.verification !== 'none' && f.reviewers.length ? { reviewers: cand(f.reviewers, f.reviewerPrefixes) } : {}),
   };
 }
 
@@ -429,6 +437,7 @@ export function mount(ctx: Ctx, host: HTMLElement): { refresh(): Promise<void> }
   function picks(k: 'workers' | 'reviewers', agents: readonly AgentOption[]): unknown {
     if (!agents.length) return ui.html`<div class="itp-muted">${t('c.noAgents')}</div>`;
     const chosen = form![k];
+    const prefixes = k === 'workers' ? form!.workerPrefixes : form!.reviewerPrefixes;
     return ui.html`<div class="itp-picks">${agents.map((a) => {
       const at = chosen.indexOf(a.agentId);
       return ui.html`<label class=${`itp-pick${at >= 0 ? ' is-on' : ''}`}>
@@ -441,7 +450,20 @@ export function mount(ctx: Ctx, host: HTMLElement): { refresh(): Promise<void> }
         <span>${a.agentId}</span>
         ${a.availability && a.availability !== 'available' ? ui.html`<span class="itp-muted">${a.availability}</span>` : ui.nothing}
       </label>`;
-    })}</div>`;
+    })}</div>${chosen.length
+      ? ui.html`<div class="itp-pick-prefixes" data-role=${k}>
+          ${chosen.map(
+            (agentId) => ui.html`<div class="itp-pick-prefix-row">
+              <span class="itp-pick-prefix-agent">${agentId}</span>
+              <input type="text" class="fh-input itp-pick-prefix" data-role=${k} data-agent=${agentId} .value=${prefixes[agentId] ?? ''} placeholder=${t('fp.followUpPrefixPh')} aria-label=${`${agentId} ${t('fp.followUpPrefixPh')}`} @input=${(ev: Event) => {
+                prefixes[agentId] = (ev.target as HTMLInputElement).value;
+                touch();
+              }}>
+            </div>`,
+          )}
+          <div class="itp-muted">${t('fp.followUpPrefixHint')}</div>
+        </div>`
+      : ui.nothing}`;
   }
 
   function previewBlock(): unknown {

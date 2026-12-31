@@ -517,3 +517,39 @@ test('terminated iteration is read-only with notice; completed iteration remains
   assert.equal(rowEl(term.host, 'title').tagName, 'DIV');
   assert.match(term.host.textContent ?? '', /terminated; settings are read-only/i);
 });
+
+test('settings edits and clears candidate followUpPrefix for workers and reviewers, not manager', async () => {
+  const { host, calls, overlays } = setup();
+  await flush();
+
+  // Open workers editor: has followUpPrefix input + one-sentence hint
+  rowEl(host, 'workers').click();
+  assert.equal(overlays.length, 1);
+  const wInput = overlays[0]!.el.querySelector<HTMLInputElement>('input[name="followUpPrefix"]');
+  assert.ok(wInput, 'workers editor should have followUpPrefix input');
+  assert.match(overlays[0]!.el.textContent ?? '', /existing session/i);
+
+  setInput(wInput, '[worker-followup]');
+  await flush();
+  overlays[0]!.el.querySelector<HTMLButtonElement>('[data-itp-act="save"]')!.click();
+  await flush();
+
+  const setCall = calls.filter((c) => c.method === 'ui.iteration.settings').at(-1)!;
+  assert.deepEqual(setCall.params.workers, [{ agent: 'worker-a', model: 'm1', effort: 'high', followUpPrefix: '[worker-followup]' }]);
+
+  // Re-open workers editor and clear followUpPrefix
+  rowEl(host, 'workers').click();
+  const wInput2 = overlays[0]!.el.querySelector<HTMLInputElement>('input[name="followUpPrefix"]')!;
+  assert.equal(wInput2.value, '[worker-followup]');
+  setInput(wInput2, '');
+  await flush();
+  overlays[0]!.el.querySelector<HTMLButtonElement>('[data-itp-act="save"]')!.click();
+  await flush();
+
+  const clearCall = calls.filter((c) => c.method === 'ui.iteration.settings').at(-1)!;
+  assert.deepEqual(clearCall.params.workers, [{ agent: 'worker-a', model: 'm1', effort: 'high' }]);
+
+  // Manager editor must NOT have followUpPrefix
+  rowEl(host, 'manager').click();
+  assert.equal(overlays[0]!.el.querySelector('input[name="followUpPrefix"]'), null, 'manager must not have followUpPrefix');
+});
