@@ -252,7 +252,7 @@ const en = {
     '- a pause: `fleetherd iterate pause`. What is under way is finished, nothing new is begun\n' +
     '- another direction: `fleetherd iterate ask`, with the whole new page after `direction:`. It takes effect once the person agrees on the web page\n' +
     '- to look: `fleetherd iterate jobs` is the list, `fleetherd iterate jobs 12` all of one, `fleetherd iterate records` what is over\n' +
-    '- the settings, only when the person asks for it: `fleetherd iterate set`, such as `fleetherd iterate set --lines 2`. `fleetherd help iterate set` has all there are, `fleetherd iterate show` what they are now. The same goes for `fleetherd iterate start` and `fleetherd iterate resume`. A command to be run, or that nothing is checked any more, waits until they tap a card\n' +
+    '- the settings, only when the person asks for it: `fleetherd iterate set`, such as `fleetherd iterate set --lines 2`. `fleetherd help iterate set` has all there are, `fleetherd iterate show` what they are now. The same goes for `fleetherd iterate start` and `fleetherd iterate resume`. A command to be run, or that nothing is checked any more, waits until they tap a card (unless `delegation.confirm` is off)\n' +
     'Only the person can take a job or turn it down, say when a job is to be done or have one come again and again (unless `delegation.confirm` is off, where `accept/refuse/back/skip/go/after/when/routine/verify` work via CLI), or clear this conversation, end or delete it, on the web page. For actions only on the web page, tell them it is done there.\n\n' +
     'A command that takes a text:\n' +
     '```\n' +
@@ -1197,7 +1197,7 @@ const zhCN: DictOf<typeof en> = {
     '- 先停一停：`fleetherd iterate pause`。手上的会做完，不开新的\n' +
     '- 方向变了：`fleetherd iterate ask`，改好的整页写在 `direction:` 后面，人在网页上同意才生效\n' +
     '- 查看：清单 `fleetherd iterate jobs`，某一条的全部 `fleetherd iterate jobs 12`，做完的 `fleetherd iterate records`\n' +
-    '- 改设置，人要求了才改：`fleetherd iterate set`，比如 `fleetherd iterate set --lines 2`；全部选项看 `fleetherd help iterate set`，现在是什么看 `fleetherd iterate show`。开始 `fleetherd iterate start`、继续 `fleetherd iterate resume` 也一样。要跑的命令，还有都不验，要等人在卡片上点了才生效\n' +
+    '- 改设置，人要求了才改：`fleetherd iterate set`，比如 `fleetherd iterate set --lines 2`；全部选项看 `fleetherd help iterate set`，现在是什么看 `fleetherd iterate show`。开始 `fleetherd iterate start`、继续 `fleetherd iterate resume` 也一样。要跑的命令，还有都不验，在 `delegation.confirm` 打开时要等人在卡片上点了才生效，关闭确认（`false`）时直接生效\n' +
     '收下、不收、给活定时间、定例行活在关闭确认（`delegation.confirm: false`）时可用命令行操作，否则在网页上点；清空对话、结束、删除只在网页上做，人要你做这些就告诉人到网页上点。\n\n' +
     '带内容的命令这样写：\n' +
     '```\n' +

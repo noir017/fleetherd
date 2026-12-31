@@ -201,8 +201,8 @@ for it, as below. What keeps it that narrow:
   main topic, with the agent, the topic and what became what, and logged; that line starts no turn and is no word of the
   person's. A block at the end of a reply does none of it (`refuse.command`): it is read when the turn is over, and by then nobody can
   tell who asked. What it costs: an agent that is misled in the middle of the person's own turn can change settings,
-  such as what goes in by itself or what every check has to do, or start an iteration they had set up. It cannot get at a command or do away with
-  the checks without their tap, and the main topic says what was done. Do not add a fifth to the four, do not have a tap count for the next
+  such as what goes in by itself or what every check has to do, or start an iteration they had set up. Under `delegation.confirm: true` or `'first'`,
+  it cannot get at a command or do away with the checks without their tap, and the main topic says what was done. Do not have a tap count for the next
   one, and do not take a scheduled run's or another agent's word that the person asked (`daemon/iterate-asked.test.ts`).
 - Decided with the operator on 2026-12-27, when `delegation.confirm` is `false`, an own agent (or a trusted MCP caller in a
   hosted topic) may also run `iterate accept <n…> | refuse <n> <reason> | back <n> <text> | skip [n] [reason] | go [n] | after`
@@ -243,8 +243,9 @@ for it, as below. What keeps it that narrow:
   or done (`IterateRecord.task`): in a fence that nothing in it closes, or in part on one line in quotes. A hand-in or a
   page inside it that a reply only shows is not taken (`withoutSent`), also when the list has the next result already. The small things a check names go on the list as
   candidates, which nobody works on until one is picked and written out. Nothing is moved or crossed off once it is begun. A pause
-  only stops what they started, and going on again is one of the four above. Taking a job or
-  turning it down, the direction, clearing, ending and deleting are refused by name (`refuse.persons`): the agent is told
+  only stops what they started, and going on again is via `iterate resume`. Under `delegation.confirm: true` or `'first'`
+  (and in external coordination topics), taking a job or turning it down — and in all tiers, changing the direction, answering asks,
+  clearing, ending, and deleting — are refused by name (`refuse.persons`): the agent is told
   that the person does that on the page, or it would look for another way. What a reply only shows
   is not done (`talkBlocks`): only the blocks it ends with count, nothing but blank lines between and after them, and each has
   to name its command. One further up counts for nothing, whatever other block the reply ends with, and never becomes a part of
@@ -274,8 +275,10 @@ for it, as below. What keeps it that narrow:
   was in a turn of theirs like any other, and could have started a sub-agent to say the same. What arrives stands under the topic it comes from
   and is never the person's word: it is under a gateway sender, so `personWrote` does not see it, it answers no question, is
   not among what they said and changes no direction (event `passed`), and after a clearing it has how things stand before it
-  under a label of its own (`chat.passed`). What the main agent may do about it is what it may do anyway (`mayDo`), so
-  taking a job and the direction stay the person's whoever asks, and the settings, starting and going on wait for their tap: such a turn is not one they wrote in. What is left: an agent
+  under a label of its own (`chat.passed`). What the main agent may do about it is what it may do anyway (`mayDo`): changing the direction
+  stays on the page whoever asks; under `delegation.confirm: true` or `'first'`, taking a job stays on the page and settings, starting, and
+  going on wait for their tap (such a turn is not one they wrote in), whereas under `false`, eligible panel ops and settings/lifecycle commands
+  apply at once with a main-topic record. What is left: an agent
   misled in the middle of the person's turn can have a job added, the order changed or the loop paused. All of that is in the
   main topic and can be undone, and code still waits to be taken unless they said otherwise.
 - `Delegation.startsAtOnce` answers no for a conversation of an iteration that merges and for every one under it under
