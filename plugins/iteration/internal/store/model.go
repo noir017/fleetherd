@@ -83,9 +83,7 @@ type Schedule struct {
 }
 
 type Commands struct {
-	Prepare []string `json:"prepare,omitempty"`
-	Check   []string `json:"check,omitempty"`
-	Post    []string `json:"post,omitempty"`
+	Check []string `json:"check,omitempty"`
 }
 
 // TimeWindow is a daily allowed operating window in local time ("HH:MM").

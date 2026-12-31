@@ -50,8 +50,10 @@ function fakeUi(): FleetherdUI {
 const flush = () => new Promise<void>((r) => setTimeout(r, 15));
 
 test('records tab renders legacy memory history entries cleanly alongside normal entries', async () => {
+  const methods: string[] = [];
   const client = {
     call: async (method: string) => {
+      methods.push(method);
       if (method === 'ui.iteration.history.list') {
         return {
           items: [
@@ -64,9 +66,6 @@ test('records tab renders legacy memory history entries cleanly alongside normal
             { id: 7, at: 1700000006000, kind: 'session_handed_back', text: 'back to auto' },
           ],
         };
-      }
-      if (method === 'ui.iteration.usage') {
-        return { rows: [] };
       }
       throw new Error(`unexpected ${method}`);
     },
@@ -96,6 +95,7 @@ test('records tab renders legacy memory history entries cleanly alongside normal
   );
   await flush();
 
+  assert.deepEqual(methods, ['ui.iteration.history.list']);
   const text = host.textContent ?? '';
   assert.match(text, /Memory saved/);
   assert.match(text, /Memory archived/);

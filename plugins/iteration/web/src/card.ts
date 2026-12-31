@@ -68,7 +68,6 @@ const TASK_METHOD: Record<string, string> = {
   verify: 'ui.iteration.task.verify',
   edit: 'ui.iteration.task.edit',
   retry: 'ui.iteration.task.retry',
-  skip: 'ui.iteration.task.skip',
   inspect: 'ui.iteration.task.inspect',
   approve: 'ui.iteration.tasks.approve',
   verification: 'ui.iteration.task.verification',
@@ -76,7 +75,7 @@ const TASK_METHOD: Record<string, string> = {
   cancel: 'ui.iteration.task.cancel',
   diff: 'ui.iteration.outcomes.diff',
 };
-const BUTTONS = ['accept', 'verify', 'reject', 'approve', 'retry', 'inspect', 'accept_anyway', 'skip'];
+const BUTTONS = ['accept', 'verify', 'reject', 'approve', 'retry', 'inspect', 'accept_anyway'];
 const PRIMARY = new Set(['accept', 'approve']);
 
 export function methodOf(action: string): string | undefined {
@@ -220,9 +219,6 @@ function menuEntries(host: RowHost, iteration: string, row: TaskRow, actions: re
     if (out.length) out.push({ kind: 'separator' });
     for (const v of ['require', 'waive', 'default'] as const) out.push({ id: `verification:${v}`, label: t(`act.${v}`), checked: (row.verify ?? 'default') === v || (v === 'default' && !row.verify) });
   }
-  if (actions.includes('skip') && !(needsPerson(row) && BUTTONS.includes('skip'))) {
-    out.push({ id: 'skip', label: t('act.skip'), danger: true });
-  }
   if (actions.includes('cancel')) {
     if (out.length) out.push({ kind: 'separator' });
     out.push({ id: 'cancel', label: t('act.cancel'), danger: true });
@@ -357,7 +353,7 @@ function renderButtons(host: RowHost, iteration: string, row: TaskRow, actions: 
     ${row.workTopicId ? ui.html`<button type="button" class="fh-btn fh-btn--secondary" @click=${() => host.ctx.client.openTopic(row.workTopicId!)}>${ic(ui, 'chat')}<span>${t('act.chat')}</span></button>` : ui.nothing}
     ${actions.includes('diff') ? ui.html`<button type="button" class="fh-btn fh-btn--secondary" @click=${() => void showDiff(host, iteration, row)}>${ic(ui, 'diff')}<span>${t('act.diff')}</span></button>` : ui.nothing}
     ${shown.map(
-      (a) => ui.html`<button type="button" class=${`fh-btn ${PRIMARY.has(a) ? 'fh-btn--primary' : a === 'skip' ? 'fh-btn--ghost' : 'fh-btn--secondary'}`} ?disabled=${busy}
+      (a) => ui.html`<button type="button" class=${`fh-btn ${PRIMARY.has(a) ? 'fh-btn--primary' : 'fh-btn--secondary'}`} ?disabled=${busy}
         @click=${() => onButton(host, iteration, row, a)}>${t(`act.${a}`)}</button>`,
     )}
   </div>`;

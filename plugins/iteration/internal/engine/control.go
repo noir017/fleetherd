@@ -389,7 +389,7 @@ func (e *Engine) Settings(ctx context.Context, a Actor, in IterationInput) (Sett
 	if len(c.Schedules) > 0 {
 		cfg["schedules"] = c.Schedules
 	}
-	if len(c.Commands.Prepare) > 0 || len(c.Commands.Check) > 0 || len(c.Commands.Post) > 0 {
+	if len(c.Commands.Check) > 0 {
 		cfg["commands"] = c.Commands
 	}
 	if c.Limits != nil && (c.Limits.Active() || c.Limits.Timezone != "") {

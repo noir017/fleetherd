@@ -1171,3 +1171,169 @@ func TestFollowUpPrefixConfigValidationAndManagerStrip(t *testing.T) {
 		t.Fatalf("expected preserved prefixes, got workers=%+v reviewers=%+v", kept.Workers, kept.Reviewers)
 	}
 }
+
+func TestWebUIMethodsSupportedByBackend(t *testing.T) {
+	webSrc := filepath.Join("..", "..", "web", "src")
+	entries, err := os.ReadDir(webSrc)
+	if err != nil {
+		t.Fatalf("read web/src: %v", err)
+	}
+	re := regexp.MustCompile(`['"\x60](ui\.[a-z0-9._]+)['"\x60]`)
+	found := map[string][]string{}
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasSuffix(name, ".ts") || strings.HasSuffix(name, ".test.ts") {
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join(webSrc, name))
+		if err != nil {
+			t.Fatalf("read %s: %v", name, err)
+		}
+		for _, m := range re.FindAllStringSubmatch(string(b), -1) {
+			method := m[1]
+			if strings.HasSuffix(method, ".") {
+				continue
+			}
+			found[method] = append(found[method], name)
+		}
+	}
+	// control.ts constructs ui.iteration.${action} from SIDE_CONTROLS ('pause' | 'pause_now' -> 'pause', 'resume', 'terminate').
+	for _, dyn := range []string{"ui.iteration.pause", "ui.iteration.resume", "ui.iteration.terminate"} {
+		found[dyn] = append(found[dyn], "control.ts")
+	}
+	if len(found) < 20 {
+		t.Fatalf("expected >= 20 ui.* methods in web/src, found %d: %v", len(found), found)
+	}
+
+	supported := map[string]bool{
+		"ui.create.meta":    true,
+		"ui.create.preview": true,
+		"ui.create.start":   true,
+	}
+	for method := range pageOps {
+		supported[method] = true
+	}
+
+	var missing []string
+	for method, files := range found {
+		if !supported[method] {
+			missing = append(missing, method+" ("+strings.Join(files, ",")+")")
+		}
+	}
+	if len(missing) > 0 {
+		t.Fatalf("web UI calls unsupported backend methods: %s", strings.Join(missing, "; "))
+	}
+}
+
+func TestLegacyCommandsPrepareAndPostIgnoredOnUpgrade(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(dir, func() int64 { return time.Now().UnixMilli() })
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng := engine.New(engine.Options{Store: st})
+	a := New(io.Discard)
+	a.st, a.eng = st, eng
+	close(a.ready)
+	t.Cleanup(func() { eng.Stop(); _ = st.Close() })
+
+	ctx := context.Background()
+	if err := st.Tx(ctx, func(tx *store.Tx) error {
+		if _, _, err := tx.InsertIteration(ctx, store.Iteration{
+			ID: "i1", CreateKey: "k-legacy", State: store.StatePaused,
+			Config: store.Config{
+				Title: "legacy", Workspace: engine.WorkspaceWorktree, Host: "local", Root: dir, TargetBranch: "main",
+				Workers: []store.Candidate{{Agent: "worker", Host: "local"}},
+				Verification: "none", Acceptance: "auto", PlanReview: "auto", Concurrency: 1, Stop: engine.StopList,
+			},
+			BaselineOID: "abc1234",
+		}); err != nil {
+			return err
+		}
+		if _, err := tx.AddTasks(ctx, "i1", []store.NewTask{{SourceKey: "s-skip", Spec: store.TaskSpec{Title: "legacy skipped"}, Approved: true}}); err != nil {
+			return err
+		}
+		return tx.UpdateTask(ctx, "i1", "t1", store.TaskUpdate{Phase: store.PhaseSkipped})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rawDB, err := sql.Open("sqlite", filepath.Join(dir, "iteration-v2.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = rawDB.Close() })
+
+	// Inject legacy commands.prepare and commands.post into stored config JSON.
+	var cfgRaw string
+	if err := rawDB.QueryRowContext(ctx, `SELECT config FROM iterations WHERE id = 'i1'`).Scan(&cfgRaw); err != nil {
+		t.Fatal(err)
+	}
+	var cfgMap map[string]any
+	if err := json.Unmarshal([]byte(cfgRaw), &cfgMap); err != nil {
+		t.Fatal(err)
+	}
+	cfgMap["commands"] = map[string]any{
+		"prepare": []string{"echo legacy-prepare"},
+		"check":   []string{"go test ./..."},
+		"post":    []string{"echo legacy-post"},
+	}
+	updatedCfg, err := json.Marshal(cfgMap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rawDB.ExecContext(ctx, `UPDATE iterations SET config = ? WHERE id = 'i1'`, string(updatedCfg)); err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := a.viewCallRaw(ctx, raw(map[string]any{
+		"instance": "x", "view": ViewPage, "method": "ui.iteration.settings.get",
+		"params":  map[string]any{"iteration": "i1"},
+		"context": map[string]any{"operator": "owner", "actor": "operator", "view": ViewPage},
+	}))
+	if err != nil {
+		t.Fatalf("ui.iteration.settings.get: %v", err)
+	}
+	sv := out.(engine.SettingsView)
+	cmdsBytes, _ := json.Marshal(sv.Config["commands"])
+	var cmdsMap map[string]any
+	_ = json.Unmarshal(cmdsBytes, &cmdsMap)
+	if _, has := cmdsMap["prepare"]; has {
+		t.Fatalf("settings.Config.commands must not expose prepare, got %s", cmdsBytes)
+	}
+	if _, has := cmdsMap["post"]; has {
+		t.Fatalf("settings.Config.commands must not expose post, got %s", cmdsBytes)
+	}
+	if checks, _ := cmdsMap["check"].([]any); len(checks) != 1 || checks[0] != "go test ./..." {
+		t.Fatalf("settings.Config.commands.check lost on upgrade: %s", cmdsBytes)
+	}
+
+	// GrantRequest still carries the baseline tag command in Prepare and check commands in Check, without legacy prepare/post.
+	it, err := st.Iteration(ctx, "i1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gr := engine.GrantRequest("i1", it.Config, "abc1234")
+	if gr.Commands == nil || len(gr.Commands.Prepare) != 1 || gr.Commands.Prepare[0] != engine.TagCommand("i1", "abc1234") {
+		t.Fatalf("grant prepare should contain only baseline tag command, got %+v", gr.Commands)
+	}
+	if len(gr.Commands.Check) != 1 || gr.Commands.Check[0] != "go test ./..." {
+		t.Fatalf("grant check = %+v, want [go test ./...]", gr.Commands.Check)
+	}
+	if len(gr.Commands.Post) != 0 {
+		t.Fatalf("grant post should be empty, got %+v", gr.Commands.Post)
+	}
+
+	// Legacy skipped task still renders on board.
+	boardOut, err := a.viewCallRaw(ctx, raw(map[string]any{
+		"instance": "x", "view": ViewPage, "method": "ui.iteration.board",
+		"params":  map[string]any{"iteration": "i1"},
+		"context": map[string]any{"operator": "owner", "actor": "operator", "view": ViewPage},
+	}))
+	if err != nil {
+		t.Fatalf("ui.iteration.board: %v", err)
+	}
+	boardJSON, _ := json.Marshal(boardOut)
+	if !strings.Contains(string(boardJSON), `"id":"t1"`) || !strings.Contains(string(boardJSON), `"phase":"skipped"`) {
+		t.Fatalf("legacy skipped task missing from board: %s", boardJSON)
+	}
+}

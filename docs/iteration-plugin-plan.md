@@ -73,7 +73,7 @@ One queue accepts five sources. Retain provenance, original requirements, initia
 | Independent directories | Keep separate outputs per task, allow parallelism, authorize upstream references and preserve deliverables before cleanup |
 | Git worktrees | Concurrent per-task trees. Record base and commit, check scope, evidence and target branch. Serialize checks and landing per repository. Return conflicts for rework and release dependents only after landing |
 
-The gateway exposes controlled local or remote workspaces, commands and files. On handoff verify host, directory, versions and reachability. Record grants for setup, checks and post-merge commands separately. Deployment and publication require independent authority. Acceptance after execution cannot prevent earlier external side effects.
+The gateway exposes controlled local or remote workspaces, commands and files. On handoff verify host, directory, versions and reachability. Record grants for baseline tagging and pre-merge check commands separately. Deployment and publication require independent authority. Acceptance after execution cannot prevent earlier external side effects.
 
 Each delivery has a summary and manifest. Each file, directory, Git commit or link carries task, attempt, location, version or digest and visibility. Use stable references. Supply direct prerequisites' accepted summaries and access links automatically. Reject unauthorized reads, traversal and silent replacement. Mark missing or stale items for repair. Display links as references. Managers can inspect iteration history. Operators can preview and download centrally.
 

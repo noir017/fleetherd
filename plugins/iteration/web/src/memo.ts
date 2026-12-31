@@ -22,7 +22,6 @@ export function bindApi(api: Api): void {
     memo.boardAt.clear();
     memo.settings.clear();
     memo.history.clear();
-    memo.usage.clear();
     memo.createMeta = undefined;
     memo.createMetaAt = 0;
     memo.decisions = undefined;
@@ -52,7 +51,6 @@ export const memo = {
   boardAt: new Map<string, number>(),
   settings: new Map<string, TimedEntry<unknown>>(),
   history: new Map<string, HistoryCache>(),
-  usage: new Map<string, TimedEntry<unknown>>(),
   createMeta: undefined as unknown,
   createMetaAt: 0,
   decisions: undefined as Decision[] | undefined,
@@ -93,17 +91,6 @@ export function fetchHistoryFirst(api: Api, id: string, seq: number, force = fal
     const res = await api.optional<{ items: HistoryItem[]; next?: number }>('ui.iteration.history.list', { iteration: id, limit: 50 });
     if (res) memo.history.set(id, { seq, items: res.items, ...(res.next !== undefined ? { next: res.next } : {}) });
     return res;
-  });
-}
-
-export function fetchUsage<T>(api: Api, id: string, seq: number, force = false): Promise<T | undefined> {
-  bindApi(api);
-  const hit = memo.usage.get(id);
-  if (!force && hit && hit.seq === seq) return Promise.resolve(hit.data as T);
-  return dedup(`usage:${id}`, async () => {
-    const data = await api.optional<T>('ui.iteration.usage', { iteration: id });
-    if (data !== undefined) memo.usage.set(id, { seq, data });
-    return data;
   });
 }
 

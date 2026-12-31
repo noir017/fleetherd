@@ -293,9 +293,7 @@ interface Config {
   readonly root?: string;
   readonly targetBranch?: string;
   readonly commands?: {
-    readonly prepare?: readonly string[];
     readonly check?: readonly string[];
-    readonly post?: readonly string[];
   };
   readonly limits?: LimitsConfig;
 }
@@ -308,7 +306,6 @@ interface Grant {
   readonly commands?: {
     readonly prepare?: readonly string[];
     readonly check?: readonly string[];
-    readonly post?: readonly string[];
   };
 }
 

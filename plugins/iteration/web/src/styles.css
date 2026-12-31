@@ -132,7 +132,6 @@
 .itp-h-time{flex:none;color:var(--fh-fg-dim);font-variant-numeric:tabular-nums}
 .itp-h-kind{font-weight:600;color:var(--fh-fg-hi)}
 .itp-h-text{flex-basis:100%;color:var(--fh-fg);overflow-wrap:anywhere}
-.itp-usage{margin:0;padding-left:18px}
 .itp-settings .fh-field{margin:0}
 .itp-val{overflow-wrap:anywhere}
 .itp-push{margin-left:auto}
