@@ -113,30 +113,6 @@ export function isTrustedOnlyExternalTool(name: ExternalToolName): boolean {
   return TRUSTED_ONLY_TOOLS.has(name);
 }
 
-/**
- * Hand-in actions excluded from the external `iterate` tool (security invariant 11):
- * agents behind one caller share its token, so one could name another's topic to hand in or pass a verdict.
- */
-export const ITERATE_BLOCKED_ACTIONS: ReadonlySet<string> = new Set([
-  'next',
-  'none',
-  'ask',
-  'done',
-  'unneeded',
-  'verdict',
-]);
-
-export function blockedIterateAction(raw: string): string | undefined {
-  const head = raw.trim().toLowerCase().split(/\s+/)[0] ?? '';
-  return ITERATE_BLOCKED_ACTIONS.has(head) ? head : undefined;
-}
-
-export function blockedIterateError(verb: string): Error {
-  return new Error(
-    `iterate: "${verb}" is not available through the MCP tool; end your reply with a fenced code block starting with \`iterate ${verb}\` instead`
-  );
-}
-
 export interface ExternalToolOptions {
   trusted?: boolean;
 }
@@ -961,7 +937,6 @@ function iterateDescription(raw: string): string {
   const actions =
     colon >= 0
       ? splitTopLevelPipes(raw.slice(colon + 2))
-          .filter((part) => !blockedIterateAction(part))
           .map((part) => stripActionFlags(part, flagActions))
       : [];
   const summary = actions.length ? `${head}: ${actions.join(' | ')}` : head;
@@ -972,8 +947,7 @@ function iterateDescription(raw: string): string {
     `${summary}. ` +
     'Pass topic (the hosted topic you are in; tasks list without a topic shows it) and positional arguments after action in args as a string array. ' +
     flagSummary +
-    'To clear a setting on set (such as only, workRules, checkRules, setup, checks, after), list its name in clear; empty strings on other parameters are ignored. ' +
-    'Hand-in actions are not offered here; end your reply with a fenced code block instead.'
+    'To clear a setting on set (such as only, workRules, checkRules, setup, checks, after), list its name in clear; empty strings on other parameters are ignored.'
   );
 }
 
@@ -1097,8 +1071,6 @@ export function iterateActionFor(args: unknown, spec: ReverseCommandSpec = itera
   const topic = given.topic.trim();
 
   if (typeof given.action !== 'string' || !given.action.trim()) throw new Error('iterate: action is required');
-  const blocked = blockedIterateAction(given.action);
-  if (blocked) throw blockedIterateError(blocked);
   const verb = given.action.trim();
 
   const clearList = parseIterateClear(given.clear, optionByKey);
@@ -1107,10 +1079,6 @@ export function iterateActionFor(args: unknown, spec: ReverseCommandSpec = itera
   const extraArgs = parseIterateArgs(given.args);
   const opts = readIterateOptions(given, options, clearList);
   const built = spec.build([verb, ...extraArgs], opts);
-  if (built.kind === 'iterate-hand-in') {
-    const b = blockedIterateAction(built.words[0] ?? '');
-    if (b) throw blockedIterateError(b);
-  }
   return { kind: 'iterate', topic, action: built as IterateExternalCommand };
 }
 

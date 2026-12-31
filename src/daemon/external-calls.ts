@@ -5,7 +5,7 @@ import { addressOf, formatAddress, parseTarget, type ConversationAddress } from 
 import { localeOf } from '../core/i18n/index.js';
 import { tMenus } from '../core/i18n/menus.js';
 import { oneLine } from '../core/schedule.js';
-import { blockedIterateAction, blockedIterateError, type ExternalAction, type IterateExternalCommand, type PluginExternalCommand, type SessionsCommand } from '../ipc/external-tools.js';
+import type { ExternalAction, IterateExternalCommand, PluginExternalCommand, SessionsCommand } from '../ipc/external-tools.js';
 import type { McpToolText } from '../ipc/mcp-rpc.js';
 import type { IpcAction, PluginCallResult, TaskAgentDetail, TaskAgentsResult, TaskListResult } from '../ipc/protocol.js';
 import { libraryLine } from '../ipc/tools.js';
@@ -149,10 +149,6 @@ export class ExternalCalls {
 
   private callIterate(caller: ExternalCaller, action: IterateExternalCommand, topic: string): Promise<string> {
     if (!caller.trusted) throw new Error('iterate: requires a trusted caller');
-    if (action.kind === 'iterate-hand-in') {
-      const blocked = blockedIterateAction(action.words[0] ?? '');
-      if (blocked) throw blockedIterateError(blocked);
-    }
     return this.runIterate(caller, action, topic);
   }
 

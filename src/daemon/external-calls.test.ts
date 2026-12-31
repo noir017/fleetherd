@@ -611,10 +611,12 @@ describe('ExternalCalls: sessions', () => {
       r.calls.call(untrusted, { kind: 'iterate', topic: 'web:main/aaaaaaaa', action: { kind: 'iterate-list' } })
     ).rejects.toThrow(/requires a trusted caller/);
 
-    // Blocked hand-in actions are refused even if constructed directly.
-    await expect(
-      r.calls.call(caller, { kind: 'iterate', topic: 'web:main/aaaaaaaa', action: { kind: 'iterate-hand-in', words: ['verdict', 'pass'], text: 'ok' } })
-    ).rejects.toThrow(/code block/i);
+    // Hand-in actions succeed on hosted topics for trusted callers.
+    await r.calls.call(caller, { kind: 'iterate', topic: 'web:main/aaaaaaaa', action: { kind: 'iterate-hand-in', words: ['verdict', 'pass'], text: 'ok' } });
+    expect(seen).toEqual([
+      { kind: 'iterate-list', hosted: true, thread: 'aaaaaaaa' },
+      { kind: 'iterate-hand-in', hosted: true, thread: 'aaaaaaaa' },
+    ]);
 
     // Someone else's topic, coordination topic, and non-existent topic all get the exact same refusal shape and never reach reverse.
     const normalize = (msg: string, t: string) => msg.replaceAll(t, '<TOPIC>');
@@ -630,7 +632,7 @@ describe('ExternalCalls: sessions', () => {
     expect(errOther).toBeTruthy();
     expect(errCoord).toBe(errOther);
     expect(errMissing).toBe(errOther);
-    expect(seen).toHaveLength(1);
+    expect(seen).toHaveLength(2);
   });
 
   it('routes plugins only for trusted callers on hosted topics, with identical refusal for non-hosted topics', async () => {

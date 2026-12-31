@@ -383,7 +383,7 @@ describe('externalAction: iterate', () => {
   const trusted = { trusted: true };
   const topic = 'web:main/aaaaaaaa';
 
-  it('derives schema and description from REVERSE_COMMANDS without listing blocked hand-in actions', () => {
+  it('derives schema and description from REVERSE_COMMANDS including hand-in actions', () => {
     const def = externalToolDefinition('iterate', trusted) as {
       description: string;
       inputSchema: { required: string[]; properties: Record<string, { type?: string; description?: string; items?: { type?: string } }> };
@@ -398,14 +398,15 @@ describe('externalAction: iterate', () => {
     expect(def.inputSchema.properties.each?.type).toBe('boolean');
     expect(def.inputSchema.properties.all?.type).toBe('boolean');
     expect(def.inputSchema.properties.inPlace?.type).toBe('boolean');
-    // Description lists non-blocked actions (including move with inner pipes intact) and excludes all 6 hand-ins.
+    // Description lists all actions (including move with inner pipes intact and all 6 hand-ins).
     expect(def.description).toContain('move <n> (first | last | before <m>)');
     expect(def.description).toContain('accept <n…>');
     expect(def.description).toMatch(/clear/i);
-    for (const blocked of ['next [n]', 'ask <text>', 'none <text>', 'done <text>', 'unneeded <text>', 'verdict (pass']) {
-      expect(def.description).not.toContain(blocked);
+    for (const handIn of ['next [n]', 'ask <text>', 'none <text>', 'done <text>', 'unneeded <text>', 'verdict (pass']) {
+      expect(def.description).toContain(handIn);
     }
-    expect(def.description).not.toContain('redo | drop');
+    expect(def.description).not.toMatch(/Hand-in actions are not offered/i);
+    expect(def.description).toContain('verdict (pass | redo | drop)');
   });
 
   it('requires trusted caller and non-empty topic', () => {
@@ -414,10 +415,38 @@ describe('externalAction: iterate', () => {
     expect(() => externalAction('iterate', { topic: '   ', action: 'list' }, trusted)).toThrow(/topic is required/);
   });
 
-  it('blocks all six hand-in actions in any casing or spacing and points to reply code blocks', () => {
-    for (const raw of ['next', 'NEXT', 'Next', ' none ', 'ASK', 'Done', 'UnNeeded', 'verdict', 'VERDICT', 'Verdict', 'verdict pass', 'next 12']) {
-      expect(() => externalAction('iterate', { topic, action: raw, args: ['text'] }, trusted)).toThrow(/code block/i);
-    }
+  it('builds all six hand-in actions for trusted callers and refuses untrusted callers', () => {
+    expect(externalAction('iterate', { topic, action: 'next', args: ['Job text'] }, trusted)).toEqual({
+      kind: 'iterate',
+      topic,
+      action: { kind: 'iterate-hand-in', words: ['next'], text: 'Job text' },
+    });
+    expect(externalAction('iterate', { topic, action: 'none', args: ['Nothing to do'] }, trusted)).toEqual({
+      kind: 'iterate',
+      topic,
+      action: { kind: 'iterate-hand-in', words: ['none'], text: 'Nothing to do' },
+    });
+    expect(externalAction('iterate', { topic, action: 'ask', args: ['Need clarification'] }, trusted)).toEqual({
+      kind: 'iterate',
+      topic,
+      action: { kind: 'iterate-hand-in', words: ['ask'], text: 'Need clarification' },
+    });
+    expect(externalAction('iterate', { topic, action: 'done', args: ['Finished'] }, trusted)).toEqual({
+      kind: 'iterate',
+      topic,
+      action: { kind: 'iterate-hand-in', words: ['done'], text: 'Finished' },
+    });
+    expect(externalAction('iterate', { topic, action: 'unneeded', args: ['Already fixed'] }, trusted)).toEqual({
+      kind: 'iterate',
+      topic,
+      action: { kind: 'iterate-hand-in', words: ['unneeded'], text: 'Already fixed' },
+    });
+    expect(externalAction('iterate', { topic, action: 'verdict', args: ['pass', 'Looks good'] }, trusted)).toEqual({
+      kind: 'iterate',
+      topic,
+      action: { kind: 'iterate-hand-in', words: ['verdict', 'pass'], text: 'Looks good' },
+    });
+    expect(() => externalAction('iterate', { topic, action: 'verdict', args: ['pass', 'ok'] })).toThrow(/requires a trusted caller/);
   });
 
   it('builds every non-hand-in action identically to the CLI, including multi-arg arrays and omitted id', () => {
