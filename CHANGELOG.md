@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [4.9.0] - 2026-12-31
+
 ### Added
 
 - **Iteration plugin adds isolated per-iteration memory and a shared confirmed-requirements view (`manage.memory.*`, `memory_*`, `ui.iteration.memory.*`, `manage.requirements`, `requirements`, `ui.iteration.requirements`, and `iteration.supervision` `memory.*` / `iteration.requirements`).** Reuses `sdk/go/memory` (`<dataDir>/memory/memory.db`, scoped per iteration as `iter:<id>`) to store experience and decisions with provenance (`source`), revision history, optimistic concurrency (`expectedVersion`), and idempotency (`requestId`) across restarts without cross-iteration leakage, and never alters direction, task settings, or dispatch when memory is modified. `Requirements` reads confirmed direction, task specs, budget-bounded memory notes, current outcomes, and recent execution records directly from existing stores without duplicating state. The Web UI Settings tab adds an inline Memory section for searching, creating, editing, archiving/restoring, deleting, and inspecting note revisions, and fixed-list iterations without a main agent continue running unchanged.
