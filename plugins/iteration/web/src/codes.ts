@@ -24,6 +24,9 @@ export const CODES: { zh: Record<string, string>; en: Record<string, string> } =
     'msg.agents_unavailable': '候选都不可用：{agents}',
     'msg.merge_conflict': '合并时 {files} 有冲突：{error}',
     'msg.merge_conflict+branch': '合到备用分支 {branch} 时 {files} 有冲突：{error}',
+    'msg.check_failed': '合入前检查「{command}」失败（退出码 {exit}）：{output}',
+    'msg.check_env': '合入前检查「{command}」环境异常（{status}，退出码 {exit}）：{output}',
+    'msg.check_denied': '合入前检查「{command}」未被授权：{error}',
     'msg.inputs_missing': '{target} 和 {fallback} 上都没有 {missing}',
 
     'msg.rebase_under_way': '{path} 里 {branch} 正在变基，先完成或放弃',
@@ -137,6 +140,9 @@ export const CODES: { zh: Record<string, string>; en: Record<string, string> } =
     'msg.agents_unavailable': 'Every candidate is unavailable: {agents}',
     'msg.merge_conflict': 'Merging conflicts in {files}: {error}',
     'msg.merge_conflict+branch': 'Merging onto the fallback branch {branch} conflicts in {files}: {error}',
+    'msg.check_failed': 'Pre-merge check "{command}" failed (exit {exit}): {output}',
+    'msg.check_env': 'Pre-merge check "{command}" hit an environment error ({status}, exit {exit}): {output}',
+    'msg.check_denied': 'Pre-merge check "{command}" is not authorized: {error}',
     'msg.inputs_missing': 'Neither {target} nor {fallback} has {missing}',
 
     'msg.rebase_under_way': 'A rebase of {branch} is under way in {path}; finish or abort it',

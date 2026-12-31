@@ -43,6 +43,8 @@ extend({
     'c.direction': '方向',
     'c.method': '做法',
     'c.methodPh': '比如：按模块分批，每批结束集中查一次回归',
+    'c.checkCommands': '合并前检查命令',
+    'c.checkCommandsPh': '每行一条，合并前在隔离工作树对候选版本执行（可选，如 go test ./...）',
     'c.preview': '预览',
     'c.start': '启动',
     'c.starting': '启动中…',
@@ -100,6 +102,8 @@ extend({
     'c.direction': 'Direction',
     'c.method': 'Method',
     'c.methodPh': 'e.g. Batch by module; check for regressions after each batch',
+    'c.checkCommands': 'Pre-merge check commands',
+    'c.checkCommandsPh': 'One per line; runs on the merged candidate in an isolated worktree before moving the branch (optional)',
     'c.preview': 'Preview',
     'c.start': 'Start',
     'c.starting': 'Starting…',
@@ -138,7 +142,7 @@ interface Grant {
   readonly roots?: readonly string[];
   readonly agents?: readonly string[];
   readonly purposes?: readonly string[];
-  readonly commands?: { readonly prepare?: readonly string[] };
+  readonly commands?: { readonly prepare?: readonly string[]; readonly check?: readonly string[] };
   readonly git?: unknown;
 }
 
@@ -180,6 +184,7 @@ interface Form {
   tasksText: string;
   direction: string;
   method: string;
+  checkCommands: string;
   host: string;
   root: string;
   targetBranch: string;
@@ -206,6 +211,7 @@ const blank = (d: Readonly<Record<string, unknown>> = {}, keep?: Form): Form => 
   tasksText: '',
   direction: '',
   method: '',
+  checkCommands: '',
   host: keep?.host ?? String(d.host ?? 'local'),
   root: keep?.root ?? '',
   targetBranch: keep?.targetBranch ?? String(d.targetBranch ?? 'main'),
@@ -229,6 +235,12 @@ function body(f: Form): Record<string, unknown> {
   const cand = (ids: readonly string[]) => ids.map((agent) => ({ agent }));
   const git = f.workspace !== 'dir';
   const schedules = f.schedules.map((x) => ({ cron: x.cron.trim(), text: x.text.trim() })).filter((x) => x.cron || x.text);
+  const check = git
+    ? f.checkCommands
+        .split('\n')
+        .map((s) => s.trim())
+        .filter(Boolean)
+    : [];
   return {
     createKey: f.createKey,
     title: f.title.trim(),
@@ -242,6 +254,7 @@ function body(f: Form): Record<string, unknown> {
     tasksText: f.mode === 'list' ? f.tasksText : '',
     ...(f.direction.trim() ? { direction: f.direction.trim() } : {}),
     ...(f.method.trim() ? { method: f.method.trim() } : {}),
+    ...(check.length ? { commands: { check } } : {}),
     verification: f.verification,
     acceptance: f.acceptance,
     planReview: f.planReview,
@@ -322,7 +335,7 @@ export function mount(ctx: Ctx, host: HTMLElement): { refresh(): Promise<void> }
     }}>`;
   }
 
-  function area(k: 'tasksText' | 'direction' | 'method' | 'instructions', ph: string, rows: number): unknown {
+  function area(k: 'tasksText' | 'direction' | 'method' | 'instructions' | 'checkCommands', ph: string, rows: number): unknown {
     return ui.html`<textarea class="fh-input itp-text" rows=${rows} placeholder=${ph} .value=${form![k]} @input=${(ev: Event) => {
       form![k] = (ev.target as HTMLTextAreaElement).value;
       touch();
@@ -422,7 +435,12 @@ export function mount(ctx: Ctx, host: HTMLElement): { refresh(): Promise<void> }
         ${p.worktrees ? row('c.trees', ui.html`<code>${p.worktrees}</code>`) : ui.nothing}
         ${row('c.agents', (g.agents ?? []).join(', '))}
         ${g.purposes?.length ? row('c.purposes', g.purposes.map((x) => word(t, 'role', x)).join(', ')) : ui.nothing}
-        ${g.commands?.prepare?.length ? row('c.commands', ui.html`${g.commands.prepare.map((c) => ui.html`<code class="itp-cmd">${c}</code>`)}`) : ui.nothing}
+        ${g.commands?.prepare?.length || g.commands?.check?.length
+          ? row(
+              'c.commands',
+              ui.html`${[...(g.commands?.prepare ?? []), ...(g.commands?.check ?? [])].map((c) => ui.html`<code class="itp-cmd">${c}</code>`)}`,
+            )
+          : ui.nothing}
         ${gitRights ? row('c.git', gitRights) : ui.nothing}
       </dl>
       ${p.tasks.length ? ui.html`<div class="itp-sub">${t('c.taskCount', { n: p.tasks.length })}</div><ol class="itp-plan">${p.tasks.map((x) => ui.html`<li>${x.title}</li>`)}</ol>` : ui.nothing}
@@ -479,7 +497,8 @@ export function mount(ctx: Ctx, host: HTMLElement): { refresh(): Promise<void> }
               ${field(t('o.planReview'), seg('planReview', OPTIONS.planReview, 'o.planReview'))}
               ${field(t('o.collab'), ui.renderSelect({ value: f.collab, options: OPTIONS.collab.map((v) => ({ value: v, label: t(`o.collab.${v}`) })), onChange: (v) => set('collab', v) }))}
               ${f.mode === 'list' ? field(t('c.direction'), area('direction', '', 3)) : ui.nothing}
-              ${field(t('c.method'), area('method', t('c.methodPh'), 3))}`
+              ${field(t('c.method'), area('method', t('c.methodPh'), 3))}
+              ${git ? field(t('c.checkCommands'), area('checkCommands', t('c.checkCommandsPh'), 3)) : ui.nothing}`
             : ui.nothing}
         </section>
         <div class="itp-acts itp-create-acts">

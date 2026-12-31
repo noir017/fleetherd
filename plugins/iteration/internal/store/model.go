@@ -191,6 +191,31 @@ type Conflict struct {
 	Fallback bool     `json:"fallback,omitempty"`
 }
 
+// CheckFailure records a pre-merge check command failure on a candidate commit, so an executor can fix the
+// product defect without losing context.
+type CheckFailure struct {
+	Target    string `json:"target"`
+	TargetAt  string `json:"targetAt,omitempty"`
+	Source    string `json:"source,omitempty"`
+	SourceAt  string `json:"sourceAt,omitempty"`
+	Candidate string `json:"candidate,omitempty"`
+	Worktree  string `json:"worktree,omitempty"`
+	Goal      string `json:"goal,omitempty"`
+	Command   string `json:"command"`
+	Status    string `json:"status,omitempty"`
+	ExitCode  *int   `json:"exitCode,omitempty"`
+	Output    string `json:"output,omitempty"`
+	Truncated bool   `json:"truncated,omitempty"`
+	ExecID    string `json:"execId,omitempty"`
+	Fallback  bool   `json:"fallback,omitempty"`
+}
+
+// CheckSummary records that pre-merge check commands passed on a candidate commit.
+type CheckSummary struct {
+	Candidate string `json:"candidate"`
+	Count     int    `json:"count"`
+}
+
 type RunInput struct {
 	SpecRev   int       `json:"specRev"`
 	Purpose   string    `json:"purpose"`
@@ -208,6 +233,8 @@ type RunInput struct {
 	Return    *Return    `json:"return,omitempty"`
 	// Conflict is the merge conflict this run is asked to resolve.
 	Conflict *Conflict `json:"conflict,omitempty"`
+	// CheckFailure is the pre-merge check failure this run is asked to fix.
+	CheckFailure *CheckFailure `json:"checkFailure,omitempty"`
 	// Head is where a review run's checkout stands: the commit it looks at.
 	Head  string   `json:"head,omitempty"`
 	Tools []string `json:"tools,omitempty"`
@@ -343,6 +370,8 @@ type Delivery struct {
 	Method   string    `json:"method,omitempty"`
 	Fallback *Fallback `json:"fallback,omitempty"`
 	Conflict *Conflict `json:"conflict,omitempty"`
+	CheckFailure *CheckFailure `json:"checkFailure,omitempty"`
+	Check        *CheckSummary `json:"check,omitempty"`
 	At       int64     `json:"at"`
 }
 

@@ -288,7 +288,7 @@ func actions(c store.Config, t store.Task, o store.Output, hasOut, active bool) 
 		add("verification")
 	}
 	switch t.WaitReason {
-	case WaitRunFailed, WaitReviewMissing, WaitInputs, WaitMergeBlocked, WaitMergeConflict, WaitReworkLimit:
+	case WaitRunFailed, WaitReviewMissing, WaitInputs, WaitMergeBlocked, WaitMergeConflict, WaitCheckEnv, WaitCheckDenied, WaitReworkLimit:
 		add("retry")
 	}
 	if active || !hasOut {
@@ -433,7 +433,7 @@ func (f *facts) decisions() []Decision {
 			Detail: t.WaitDetail, Row: &row, Actions: row.Actions})
 	}
 	if l := f.landing(); l != nil {
-		if !l.Resolving && l.Reason != WaitMergeConflict {
+		if !l.Resolving && l.Reason != WaitMergeConflict && l.Reason != WaitCheckFailed {
 			out = append(out, Decision{ID: f.it.ID + "/landing", Iteration: f.it.ID, IterationTitle: f.it.Config.Title, Kind: "landing",
 				Since: f.it.UpdatedAt, Detail: l.Detail, Actions: []string{"retry_landing"}})
 		}

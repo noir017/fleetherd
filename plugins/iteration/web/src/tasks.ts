@@ -121,9 +121,15 @@ export class TasksTab implements RowHost {
     const landing = this.board?.iteration.landing;
     ui.render(
       landing
-        ? landing.resolving || landing.reason === 'merge_conflict'
+        ? landing.resolving || landing.reason === 'merge_conflict' || landing.reason === 'check_failed'
           ? ui.html`<div class="itp-row is-working"><div class="itp-card is-soft">
-              <div class="itp-reason">${landing.agent ? t('landingResolving', { n: landing.pending, branch: landing.branch, agent: landing.agent }) : t('landingResolvingNoAgent', { n: landing.pending, branch: landing.branch })}</div>
+              <div class="itp-reason">${landing.reason === 'check_failed'
+                ? landing.agent
+                  ? t('landingFixingCheck', { n: landing.pending, branch: landing.branch, agent: landing.agent })
+                  : t('landingFixingCheckNoAgent', { n: landing.pending, branch: landing.branch })
+                : landing.agent
+                  ? t('landingResolving', { n: landing.pending, branch: landing.branch, agent: landing.agent })
+                  : t('landingResolvingNoAgent', { n: landing.pending, branch: landing.branch })}</div>
               ${landing.detail ? ui.html`<div class="itp-why">${say(t, landing.detail)}</div>` : ui.nothing}
               ${landing.topicId ? ui.html`<div class="itp-acts"><button type="button" class="fh-btn fh-btn--secondary" @click=${() => this.ctx.client.openTopic(landing.topicId!)}>${ic(ui, 'chat')}<span>${t('act.chat')}</span></button></div>` : ui.nothing}
             </div></div>`

@@ -373,6 +373,7 @@ var pageOps = map[string]string{
 	"ui.iteration.resume":            "resume",
 	"ui.iteration.terminate":         "terminate",
 	"ui.iteration.settings.get":      "settings.get",
+	"ui.iteration.settings":          "settings",
 	"ui.decisions.list":              "decisions",
 	"ui.iteration.history.list":      "history",
 	"ui.iteration.outcomes.diff":     "diff",

@@ -36,6 +36,9 @@ type fakeGateway struct {
 	maxLive int
 	tags    int
 	execs   []string
+	checkExecs []sdk.WorkspaceExecParams
+	receipts   map[string]sdk.WorkspaceExecReceipt
+	execHook   func(p sdk.WorkspaceExecParams) (sdk.WorkspaceExecReceipt, error, bool)
 	sink    func(eventID string, turn sdk.TopicTurnRecord)
 	writes  []string
 	// gitCrash, when it says so for a command, has that command run and then the connection reported lost.
@@ -104,7 +107,7 @@ type prompt struct{ topic, key, text, grant string }
 
 func newFakeGateway(t *testing.T, root string) *fakeGateway {
 	return &fakeGateway{t: t, root: root, ledger: map[string]any{}, topics: map[string]*fakeTopic{}, byKey: map[string]string{},
-		grants: map[string]sdk.ScopeGrant{}, crashOn: map[string]int{}, crashed: make(chan string, 8)}
+		grants: map[string]sdk.ScopeGrant{}, receipts: map[string]sdk.WorkspaceExecReceipt{}, crashOn: map[string]int{}, crashed: make(chan string, 8)}
 }
 
 var errConnClosed = sdk.NewRPCError(sdk.ErrCodeConnectionClosed, "connection closed", nil)
@@ -174,34 +177,96 @@ func (g *fakeGateway) WorkspaceGit(ctx context.Context, p sdk.WorkspaceGitParams
 }
 
 func (g *fakeGateway) WorkspaceExec(ctx context.Context, p sdk.WorkspaceExecParams, _ ...sdk.CallOptions) (sdk.WorkspaceExecReceipt, error) {
+	h := hashCommand(p.Command)
 	g.mu.Lock()
 	allowed := false
 	for _, gr := range g.grants {
-		if gr.GrantID == p.GrantID && gr.RevokedAt == 0 && slicesContains(gr.CommandHashes.Prepare, p.Command) {
-			allowed = true
+		if gr.GrantID != p.GrantID || gr.RevokedAt != 0 {
+			continue
+		}
+		switch p.Kind {
+		case sdk.WorkspaceExecPrepare:
+			allowed = slicesContains(gr.CommandHashes.Prepare, h)
+		case sdk.WorkspaceExecCheck:
+			allowed = slicesContains(gr.CommandHashes.Check, h)
+		case sdk.WorkspaceExecPost:
+			allowed = slicesContains(gr.CommandHashes.Post, h)
+		}
+	}
+	if p.ExecID != "" {
+		if _, dup := g.receipts[p.ExecID]; dup {
+			g.mu.Unlock()
+			return sdk.WorkspaceExecReceipt{}, sdk.NewRPCError(sdk.ErrCodeInvalidParams, "duplicate execId", mustJSON(map[string]any{"reason": "duplicate_exec_id"}))
 		}
 	}
 	g.execs = append(g.execs, p.Command)
+	if p.Kind == sdk.WorkspaceExecCheck {
+		g.checkExecs = append(g.checkExecs, p)
+	}
 	if strings.Contains(p.Command, " tag ") {
 		g.tags++
 	}
+	hook := g.execHook
 	g.mu.Unlock()
 	if !allowed {
-		return sdk.WorkspaceExecReceipt{}, sdk.NewRPCError(sdk.ErrCodePermissionDenied, "command not approved", nil)
+		return sdk.WorkspaceExecReceipt{}, sdk.NewRPCError(sdk.ErrCodePermissionDenied, "command not approved", mustJSON(map[string]any{"reason": "command_not_granted"}))
+	}
+	if hook != nil {
+		if rec, err, handled := hook(p); handled {
+			if p.ExecID != "" && rec.ExecID != "" {
+				g.mu.Lock()
+				g.receipts[p.ExecID] = rec
+				g.mu.Unlock()
+			}
+			return rec, err
+		}
 	}
 	cmd := exec.CommandContext(ctx, "sh", "-c", p.Command)
 	cmd.Dir = filepath.Join(g.root, p.Cwd)
 	out, err := cmd.CombinedOutput()
 	code := 0
+	status := sdk.WorkspaceExecStatusCompleted
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
 		code = exit.ExitCode()
+		status = sdk.WorkspaceExecStatusFailed
+	} else if err != nil {
+		status = sdk.WorkspaceExecStatusSpawnError
+		rec := sdk.WorkspaceExecReceipt{ExecID: p.ExecID, Kind: p.Kind, CommandHash: h, Status: status, SpawnError: err.Error()}
+		if p.ExecID != "" {
+			g.mu.Lock()
+			g.receipts[p.ExecID] = rec
+			g.mu.Unlock()
+		}
+		return rec, nil
 	}
-	return sdk.WorkspaceExecReceipt{ExecID: p.ExecID, Status: sdk.WorkspaceExecStatusCompleted, ExitCode: &code, Tail: string(out)}, nil
+	rec := sdk.WorkspaceExecReceipt{ExecID: p.ExecID, Kind: p.Kind, CommandHash: h, Status: status, ExitCode: &code, Tail: string(out), Bytes: int64(len(out))}
+	if p.ExecID != "" {
+		g.mu.Lock()
+		g.receipts[p.ExecID] = rec
+		g.mu.Unlock()
+	}
+	return rec, nil
 }
 
-func (g *fakeGateway) WorkspaceExecReceipt(context.Context, sdk.WorkspaceExecReceiptParams, ...sdk.CallOptions) (sdk.WorkspaceExecReceipt, error) {
-	return sdk.WorkspaceExecReceipt{}, sdk.NewRPCError(sdk.ErrCodeInvalidParams, "exec_not_found", nil)
+func (g *fakeGateway) WorkspaceExecReceipt(_ context.Context, p sdk.WorkspaceExecReceiptParams, _ ...sdk.CallOptions) (sdk.WorkspaceExecReceipt, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if rec, ok := g.receipts[p.ExecID]; ok {
+		return rec, nil
+	}
+	return sdk.WorkspaceExecReceipt{}, sdk.NewRPCError(sdk.ErrCodeInvalidParams, "exec not found", mustJSON(map[string]any{"reason": "exec_not_found"}))
+}
+
+func hashList(cmds []string) []string {
+	if len(cmds) == 0 {
+		return nil
+	}
+	out := make([]string, len(cmds))
+	for i, c := range cmds {
+		out[i] = hashCommand(c)
+	}
+	return out
 }
 
 func slicesContains(list []string, s string) bool {
@@ -223,7 +288,9 @@ func (g *fakeGateway) RequestScopeGrant(_ context.Context, p sdk.RequestScopeGra
 	gr := sdk.ScopeGrant{GrantID: fmt.Sprintf("grant-%d", len(g.grants)+1), ScopeID: p.ScopeID, Host: "local", Roots: p.Roots, Agents: p.Agents,
 		Purposes: p.Purposes, Git: p.Git}
 	if p.Commands != nil {
-		gr.CommandHashes.Prepare = p.Commands.Prepare
+		gr.CommandHashes.Prepare = hashList(p.Commands.Prepare)
+		gr.CommandHashes.Check = hashList(p.Commands.Check)
+		gr.CommandHashes.Post = hashList(p.Commands.Post)
 	}
 	g.grants[gr.GrantID] = gr
 	return sdk.RequestScopeGrantResult{Grant: gr}, nil

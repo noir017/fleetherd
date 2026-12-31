@@ -23,6 +23,9 @@ const (
 	WaitReworkLimit   = "rework_limit"
 	WaitMergeBlocked  = "merge_blocked"
 	WaitMergeConflict = "merge_conflict"
+	WaitCheckFailed   = "check_failed"
+	WaitCheckEnv      = "check_env"
+	WaitCheckDenied   = "check_denied"
 	WaitInputs        = "inputs_unavailable"
 	// WaitAgents: every candidate for the task's next session is unavailable. It ends by itself when one is back,
 	// waits for nobody and holds no slot.
@@ -276,6 +279,8 @@ func planRun(ctx context.Context, tx *store.Tx, it store.Iteration, t store.Task
 		}
 		if out.Delivery != nil && out.Delivery.Conflict != nil {
 			run.Input.Conflict = out.Delivery.Conflict
+		} else if out.Delivery != nil && out.Delivery.CheckFailure != nil {
+			run.Input.CheckFailure = out.Delivery.CheckFailure
 		} else {
 			run.Input.Return = returnOf(out)
 		}
@@ -481,6 +486,9 @@ func resumeMessage(it store.Iteration, run store.Run) string {
 	case store.RoleManager:
 		return "The iteration has resumed; continue from where you left off."
 	case store.RoleLanding:
+		if run.Input.CheckFailure != nil {
+			return fmt.Sprintf("Continue fixing the pre-merge check failure on branch %s in %s.", run.Input.Branch, run.Input.Cwd)
+		}
 		return fmt.Sprintf("Continue resolving the merge conflict on branch %s in %s.", run.Input.Branch, run.Input.Cwd)
 	case store.RoleReview:
 		msg := fmt.Sprintf("Continue reviewing %s version %d from where you left off.", run.Task, run.Input.OutputRev)
@@ -643,6 +651,12 @@ func landingFailedInARow(ctx context.Context, tx *store.Tx, run store.Run) (int,
 		}
 		if run.Input.Conflict != nil && (r.Input.Conflict == nil ||
 			r.Input.Conflict.TargetAt != run.Input.Conflict.TargetAt || r.Input.Conflict.SourceAt != run.Input.Conflict.SourceAt) {
+			break
+		}
+		if run.Input.CheckFailure != nil && (r.Input.CheckFailure == nil ||
+			r.Input.CheckFailure.TargetAt != run.Input.CheckFailure.TargetAt ||
+			r.Input.CheckFailure.SourceAt != run.Input.CheckFailure.SourceAt ||
+			r.Input.CheckFailure.Command != run.Input.CheckFailure.Command) {
 			break
 		}
 		n++
@@ -891,6 +905,9 @@ func (e *Engine) open(ctx context.Context, it store.Iteration, run store.Run) er
 	switch {
 	case run.Role == store.RoleLanding:
 		title = "landing conflict"
+		if run.Input.CheckFailure != nil {
+			title = "landing check failure"
+		}
 	case run.Task != "":
 		task, err := e.st.Task(ctx, it.ID, run.Task)
 		if err != nil {
@@ -967,6 +984,9 @@ func (e *Engine) message(ctx context.Context, it store.Iteration, run store.Run)
 		return ManagerBrief(it, run, s, f.decisions()), nil
 	}
 	if run.Role == store.RoleLanding {
+		if run.Input.CheckFailure != nil {
+			return LandingCheckFailedBrief(it, run), nil
+		}
 		return LandingConflictBrief(it, run), nil
 	}
 	task, err := e.st.Task(ctx, it.ID, run.Task)
@@ -987,6 +1007,8 @@ func (e *Engine) message(ctx context.Context, it store.Iteration, run store.Run)
 		text = ReviewBrief(it, task, run, out, body)
 	case run.Input.Conflict != nil:
 		text = ConflictBrief(it, task, run)
+	case run.Input.CheckFailure != nil:
+		text = CheckFailedBrief(it, task, run)
 	case run.Input.Return != nil:
 		text = ReworkBrief(it, task, run)
 	default:

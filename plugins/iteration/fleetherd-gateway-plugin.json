@@ -121,12 +121,12 @@
       {
         "id": "manage.create",
         "title": "Create and start an iteration, with the settings of the create page and its tasks",
-        "params": "{title, root, workspace?: \"worktree\" | \"dir\", host?, targetBranch?, workers: [{agent, model?, effort?}] in order of preference, reviewers?: [{agent, model?, effort?}], manager?: {agent, model?, effort?, instructions, wakeEveryMinutes?} or null, schedules?: [{cron, text}], direction?, method?, concurrency?: 1-16, verification?: \"all\" | \"pick\" | \"none\", acceptance?: \"auto\" | \"pick\" | \"all\", planReview?: \"auto\" | \"first\" | \"each\", reworkLimit?: 0-100, collab?: \"off\" | \"observe\" | \"assist\" | \"manage\", tasks?: [{title, body?, criteria?, needs?: [task ids], ref?}] or tasksText?, createKey?}: root is an absolute path on host (local if left out); the same createKey again finishes the iteration it made."
+        "params": "{title, root, workspace?: \"worktree\" | \"dir\", host?, targetBranch?, workers: [{agent, model?, effort?}] in order of preference, reviewers?: [{agent, model?, effort?}], manager?: {agent, model?, effort?, instructions, wakeEveryMinutes?} or null, schedules?: [{cron, text}], commands?: {check?: [string]}, direction?, method?, concurrency?: 1-16, verification?: \"all\" | \"pick\" | \"none\", acceptance?: \"auto\" | \"pick\" | \"all\", planReview?: \"auto\" | \"first\" | \"each\", reworkLimit?: 0-100, collab?: \"off\" | \"observe\" | \"assist\" | \"manage\", tasks?: [{title, body?, criteria?, needs?: [task ids], ref?}] or tasksText?, createKey?}: root is an absolute path on host (local if left out); the same createKey again finishes the iteration it made."
       },
       {
         "id": "manage.settings",
         "title": "Change an iteration's settings, or show them; changes apply from the next session on",
-        "params": "{iteration, title?, root?, workspace?: \"worktree\" | \"dir\", host?, targetBranch?, workers?: [{agent, model?, effort?}] in order of preference, reviewers?: [{agent, model?, effort?}], manager?: {agent, model?, effort?, instructions, wakeEveryMinutes?} or null, schedules?: [{cron, text}], direction?, method?, concurrency?: 1-16, verification?: \"all\" | \"pick\" | \"none\", acceptance?: \"auto\" | \"pick\" | \"all\", planReview?: \"auto\" | \"first\" | \"each\", reworkLimit?: 0-100, collab?: \"off\" | \"observe\" | \"assist\" | \"manage\"}: only what is given changes, from the next session on; with nothing else it shows them."
+        "params": "{iteration, title?, root?, workspace?: \"worktree\" | \"dir\", host?, targetBranch?, workers?: [{agent, model?, effort?}] in order of preference, reviewers?: [{agent, model?, effort?}], manager?: {agent, model?, effort?, instructions, wakeEveryMinutes?} or null, schedules?: [{cron, text}], commands?: {check?: [string]}, direction?, method?, concurrency?: 1-16, verification?: \"all\" | \"pick\" | \"none\", acceptance?: \"auto\" | \"pick\" | \"all\", planReview?: \"auto\" | \"first\" | \"each\", reworkLimit?: 0-100, collab?: \"off\" | \"observe\" | \"assist\" | \"manage\"}: only what is given changes, from the next session on; with nothing else it shows them."
       },
       {
         "id": "tool.view",
@@ -579,6 +579,10 @@
               "type": "string",
               "description": "JSON array of schedules, each adding a task: [{cron, text}]."
             },
+            "commandsJson": {
+              "type": "string",
+              "description": "JSON object of workspace commands, e.g. {\"check\": [\"npm test\"]}."
+            },
             "direction": {
               "type": "string",
               "description": "Direction."
@@ -704,6 +708,10 @@
             "schedulesJson": {
               "type": "string",
               "description": "JSON array of schedules, each adding a task: [{cron, text}]."
+            },
+            "commandsJson": {
+              "type": "string",
+              "description": "JSON object of workspace commands, e.g. {\"check\": [\"npm test\"]}."
             },
             "direction": {
               "type": "string",

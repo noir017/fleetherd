@@ -253,6 +253,8 @@ export function renderRow(host: RowHost, iteration: string, row: TaskRow, opts: 
       ? renderCard(host, iteration, row, actions)
       : row.phase === 'work' && row.delivery?.kind === 'conflict'
         ? ui.html`<div class="itp-card is-soft">${renderConflict(host, row)}</div>`
+        : row.phase === 'work' && row.delivery?.kind === 'check_failed'
+          ? ui.html`<div class="itp-card is-soft">${renderCheckFailure(host, row)}</div>`
         : row.landing?.state === 'pending'
           ? ui.html`<div class="itp-card is-soft">${renderLanding(host, row, false)}</div>`
           : ui.nothing}
@@ -323,6 +325,15 @@ function renderConflict(host: RowHost, row: TaskRow): unknown {
   const target = c?.target ?? row.delivery?.target ?? '';
   const files = c?.files?.join(', ');
   const text = files ? t('deliveryConflict', { target, files }) : t('deliveryConflictNoFiles', { target });
+  return ui.html`<div class="itp-facts">${text}</div>`;
+}
+
+function renderCheckFailure(host: RowHost, row: TaskRow): unknown {
+  const { ui, t } = host.ctx;
+  const cf = row.delivery?.checkFailure;
+  const target = cf?.target ?? row.delivery?.target ?? '';
+  const command = cf?.command ?? '';
+  const text = t('deliveryCheckFailed', { target, command });
   return ui.html`<div class="itp-facts">${text}</div>`;
 }
 
@@ -480,6 +491,11 @@ function deliveryText(host: RowHost, o: Output): string {
     const files = d.conflict?.files?.join(', ');
     const target = d.conflict?.target ?? d.target ?? '';
     return files ? t('deliveryConflict', { target, files }) : t('deliveryConflictNoFiles', { target });
+  }
+  if (d.kind === 'check_failed') {
+    const target = d.checkFailure?.target ?? d.target ?? '';
+    const command = d.checkFailure?.command ?? '';
+    return t('deliveryCheckFailed', { target, command });
   }
   if (d.fallback && !d.fallback.landedTo) return t('onFallback', { branch: d.fallback.branch });
   const to = d.fallback?.landedTo ?? d.to;

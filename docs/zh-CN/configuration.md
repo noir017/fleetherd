@@ -108,6 +108,7 @@ plugins:
   - 页面上人能做的，agent 都能做：`fleetherd plugin-call iteration manage.create` 用新建页的字段新建并启动一个迭代，`manage.settings` 在迭代运行中改设置（从下一次派工起生效；位置保持新建时的），`manage.accept`、`manage.reject`、`manage.approve`、`manage.verification`、`manage.retry`、`manage.pause`（可选 `now: true` 立即打断在途会话且不记失败，恢复后在原话题和原 worktree 继续）、`manage.resume`、`manage.terminate` 用来决定和操作。迭代开的会话里也有同样的工具。这些操作需要的授权按发起它的那个对话的 `delegation.confirm` 处理，和子代理一样。`fleetherd plugin-actions iteration` 列出这些操作和各自要传的 JSON。
   - 其他网关插件可通过 `iteration.tasks` 服务向迭代投递任务（`submit` 动作接受 `iteration`、与 `add_tasks` 相同格式的 `tasks`/`text`/`tasksJson` 以及 `deliveryId`，投递后发布 `task.submitted` 事件）。去重按网关认证的调用方插件加 `deliveryId` 进行（相同内容重复投递返回原任务，内容不同报冲突），复用普通 Agent 的加任务路径与计划审核规则（`auto` / `first` / `each`），不受旧 `collab` 等级拦截。
   - 任务合回目标分支或备用分支遇到真实 git 合并冲突时，插件保留工作树、分支与提交现场，自动退回原执行会话（不可用时按候选执行者顺序切到下一个）并附上分支、提交、工作树、冲突文件与 git 输出，不扣减质量返工次数，也不进入「需要你处理」；解决后的新产出按迭代设置正常走验收、接收与合回。备用分支合回目标分支遇到冲突时，插件同样自动在备用分支工作树中派发执行会话解决冲突后再继续合回。
+  - 可选合入前检查命令（`commands.check`，可在新建页、设置页或通过 `manage.create`/`manage.settings`/`iteration.settings` 为 git 迭代配置）会在推进目标分支/备用分支及放行下游任务前，在隔离的 detached worktree 中对实际候选提交执行（覆盖快进、真实合并、备用分支及备用分支回落目标分支）；目标分支推进产生新候选提交时会自动重跑，崩溃重启通过网关 `workspace.exec.receipt` 恢复结果不重复执行。普通非零退出（代码/测试失败）自动退回原执行会话（备用分支回落则派发修复会话）修复，不扣减质量返工次数、不进入「需要你处理」；检查环境异常（超时、启动失败、取消或退出码 `126`/`127`/`>128`）与命令未授权（`PERMISSION_DENIED`）进入「需要你处理」等待重试或重新授权。未配置 `commands.check` 时零额外开销。
 - **尚未验证**：真手机、真的远程主机。
 
 ## 守护进程运行时改配置

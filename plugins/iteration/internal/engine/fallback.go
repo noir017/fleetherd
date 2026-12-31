@@ -15,9 +15,9 @@ import (
 // landMemo is the last try at bringing the fallback branch back: while neither branch moved, the merge commit made
 // then is used again, and a conflict is not tried again.
 type landMemo struct {
-	target, tip, next string
-	conflict          bool
-	at                time.Time
+	target, tip, next, cmdsHash string
+	conflict                    bool
+	at                          time.Time
 }
 
 // pendingLanding counts the outputs kept on the fallback branch and not on the target yet, and says why.
@@ -79,7 +79,8 @@ func (e *Engine) landBack(ctx context.Context, it store.Iteration) error {
 	}
 	defer h.Close()
 	branch := FallbackBranch(it.ID)
-	memo := landMemo{at: e.now()}
+	curHash := commandsHash(it.Config.Commands.Check)
+	memo := landMemo{at: e.now(), cmdsHash: curHash}
 	defer func() {
 		e.mu.Lock()
 		e.landing[it.ID] = memo
@@ -106,12 +107,12 @@ func (e *Engine) landBack(ctx context.Context, it store.Iteration) error {
 		} else if in {
 			return e.markLanded(ctx, h, it, target)
 		}
-		if last.target == target && last.tip == tip && last.conflict {
+		if last.target == target && last.tip == tip && last.cmdsHash == curHash && last.conflict {
 			memo.conflict = true
 			return nil
 		}
 		next := ""
-		if last.target == target && last.tip == tip {
+		if last.target == target && last.tip == tip && last.cmdsHash == curHash {
 			next = last.next
 		}
 		to, err := e.landTip(ctx, h, it, target, tip, next, &memo)
@@ -134,10 +135,26 @@ func (e *Engine) landBack(ctx context.Context, it store.Iteration) error {
 			c.Goal = fmt.Sprintf("land fallback branch %s onto %s", branch, it.Config.TargetBranch)
 			c.Fallback = true
 			memo.conflict = true
-			_, derr := e.dispatchLandingConflict(ctx, it, c)
+			_, derr := e.dispatchLandingFix(ctx, it, &c, nil)
+			return derr
+		case errors.As(err, &b) && b.reason == WaitCheckFailed && b.checkFailure != nil:
+			rel := fallbackWorktree(it.ID)
+			if cerr := e.fallbackCheckout(ctx, h, it, branch, rel, tip); cerr != nil {
+				return cerr
+			}
+			cf := *b.checkFailure
+			cf.Target = it.Config.TargetBranch
+			cf.TargetAt = target
+			cf.Source = branch
+			cf.SourceAt = tip
+			cf.Worktree = path.Join(h.Root(), rel)
+			cf.Goal = fmt.Sprintf("land fallback branch %s onto %s", branch, it.Config.TargetBranch)
+			cf.Fallback = true
+			memo.conflict = true
+			_, derr := e.dispatchLandingFix(ctx, it, nil, &cf)
 			return derr
 		case errors.As(err, &b):
-			memo.conflict = b.reason == WaitMergeConflict
+			memo.conflict = b.reason == WaitMergeConflict || b.reason == WaitCheckFailed || b.reason == WaitCheckEnv || b.reason == WaitCheckDenied
 			return e.notLanded(ctx, it, b.reason, b.said)
 		case err != nil:
 			return err
@@ -149,17 +166,18 @@ func (e *Engine) landBack(ctx context.Context, it store.Iteration) error {
 
 // landTip moves the target to have the fallback tip, through the merge commit next when one was made already.
 func (e *Engine) landTip(ctx context.Context, h *gitops.Handle, it store.Iteration, target, tip, next string, memo *landMemo) (string, error) {
-	if next == "" {
-		ff, err := h.IsAncestor(ctx, target, tip)
-		if err != nil {
+	if next != "" {
+		if ok, err := e.checksAlreadyPassed(ctx, it, next); err != nil {
 			return "", err
+		} else if !ok {
+			next = ""
 		}
-		next = tip
-		if !ff {
-			msg := fmt.Sprintf("Merge %s into %s", FallbackBranch(it.ID), it.Config.TargetBranch)
-			if next, err = e.mergeCommit(ctx, h, it, target, tip, msg); err != nil {
-				return "", err
-			}
+	}
+	if next == "" {
+		msg := fmt.Sprintf("Merge %s into %s", FallbackBranch(it.ID), it.Config.TargetBranch)
+		var err error
+		if next, _, err = e.prepareCandidate(ctx, h, it, "", target, tip, msg, true); err != nil {
+			return "", err
 		}
 	}
 	memo.next = next
@@ -265,16 +283,33 @@ func landingTopicKey(it store.Iteration, agent string) string {
 	return key
 }
 
-// dispatchLandingConflict hands a fallback-branch-to-target merge conflict to an executor agent working in the
-// fallback worktree. Idempotent per (TargetAt, SourceAt): plugin restarts and duplicate notifications do not
-// dispatch a second run for the same conflict scene.
-func (e *Engine) dispatchLandingConflict(ctx context.Context, it store.Iteration, c store.Conflict) (bool, error) {
+// dispatchLandingFix hands a fallback-branch-to-target merge conflict or pre-merge check failure to an executor
+// agent working in the fallback worktree. Idempotent per failure scene: plugin restarts and duplicate notifications
+// do not dispatch a second run for the same scene.
+func (e *Engine) dispatchLandingFix(ctx context.Context, it store.Iteration, c *store.Conflict, cf *store.CheckFailure) (bool, error) {
+	reason, detail, worktree, sourceAt := WaitMergeConflict, (*store.Msg)(nil), "", ""
+	histKind := "landing_conflict"
+	if c != nil {
+		detail, worktree, sourceAt = conflictMsg(*c), c.Worktree, c.SourceAt
+	} else if cf != nil {
+		reason, detail, worktree, sourceAt = WaitCheckFailed, checkFailedMsg(*cf), cf.Worktree, cf.SourceAt
+		histKind = "landing_check_failed"
+	}
 	if len(it.Config.Workers) == 0 {
-		return false, e.notLanded(ctx, it, WaitMergeConflict, conflictMsg(c))
+		return false, e.notLanded(ctx, it, reason, detail)
 	}
 	down := e.unavailable(ctx, it)
 	var started *store.Run
 	var noAgent *store.Msg
+	sameScene := func(in store.RunInput) bool {
+		if c != nil {
+			return in.Conflict != nil && in.Conflict.TargetAt == c.TargetAt && in.Conflict.SourceAt == c.SourceAt
+		}
+		if cf != nil {
+			return in.CheckFailure != nil && in.CheckFailure.TargetAt == cf.TargetAt && in.CheckFailure.SourceAt == cf.SourceAt && in.CheckFailure.Command == cf.Command
+		}
+		return false
+	}
 	err := e.st.Tx(ctx, func(tx *store.Tx) error {
 		cur, err := tx.Iteration(ctx, it.ID)
 		if err != nil || (cur.State != store.StateRunning && cur.State != store.StateDraining) {
@@ -297,8 +332,7 @@ func (e *Engine) dispatchLandingConflict(ctx context.Context, it store.Iteration
 			n++
 			last = &runs[i]
 		}
-		if last != nil && last.Input.Conflict != nil &&
-			last.Input.Conflict.TargetAt == c.TargetAt && last.Input.Conflict.SourceAt == c.SourceAt {
+		if last != nil && sameScene(last.Input) {
 			if last.State == store.RunCollected {
 				return nil
 			}
@@ -308,8 +342,7 @@ func (e *Engine) dispatchLandingConflict(ctx context.Context, it store.Iteration
 				if r.Role != store.RoleLanding {
 					continue
 				}
-				if r.State != store.RunFailed || r.Input.Conflict == nil ||
-					r.Input.Conflict.TargetAt != c.TargetAt || r.Input.Conflict.SourceAt != c.SourceAt {
+				if r.State != store.RunFailed || !sameScene(r.Input) {
 					break
 				}
 				failedSame++
@@ -333,8 +366,8 @@ func (e *Engine) dispatchLandingConflict(ctx context.Context, it store.Iteration
 			TopicKey: landingTopicKey(it, cand.Agent), State: store.RunOpening, StartedAt: tx.Now(),
 			Input: store.RunInput{
 				Purpose: store.RoleWork, Candidate: cand, Host: it.Config.Host, GrantID: it.GrantID,
-				Worktree: rel, Cwd: c.Worktree, Branch: branch, BaseOID: c.SourceAt,
-				Conflict: &c,
+				Worktree: rel, Cwd: worktree, Branch: branch, BaseOID: sourceAt,
+				Conflict: c, CheckFailure: cf,
 			},
 		}
 		if last != nil && last.State == store.RunFailed {
@@ -347,20 +380,26 @@ func (e *Engine) dispatchLandingConflict(ctx context.Context, it store.Iteration
 		if err != nil {
 			return err
 		}
-		detail := conflictMsg(c)
 		for _, o := range outs {
 			d := o.Delivery
 			if !d.Pending() {
 				continue
 			}
-			d.Fallback.Reason, d.Fallback.Detail = WaitMergeConflict, detail
+			d.Fallback.Reason, d.Fallback.Detail = reason, detail
 			if err := tx.UpdateOutput(ctx, it.ID, o.Task, o.Rev, store.OutputUpdate{Delivery: d}); err != nil {
 				return err
 			}
 		}
+		histDetail := map[string]any{"run": run.ID, "agent": run.Agent}
+		if c != nil {
+			histDetail["conflict"] = *c
+		}
+		if cf != nil {
+			histDetail["checkFailure"] = *cf
+		}
 		if _, err := tx.Record(ctx, store.HistoryEntry{
-			IID: it.ID, EventKey: "run:" + run.ID, Actor: "plugin", Kind: "landing_conflict",
-			Detail: mustJSON(map[string]any{"run": run.ID, "agent": run.Agent, "conflict": c}),
+			IID: it.ID, EventKey: "run:" + run.ID, Actor: "plugin", Kind: histKind,
+			Detail: mustJSON(histDetail),
 		}); err != nil {
 			return err
 		}

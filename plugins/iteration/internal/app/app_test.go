@@ -645,3 +645,27 @@ func TestTasksSubmitMatchesAgentPlanReview(t *testing.T) {
 		}
 	}
 }
+
+func TestCommandsCheckSettingsFromPageAndAgent(t *testing.T) {
+	m, err := formFields(raw(map[string]any{"title": "t", "commandsJson": `{"check":["go test ./...","  ","npm run lint"]}`}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	in, err := decodeForm(m)
+	if err != nil || in.Commands == nil || len(in.Commands.Check) != 3 {
+		t.Fatalf("decoded commands: %+v %v", in.Commands, err)
+	}
+	cfg := store.Config{Workspace: engine.WorkspaceWorktree}
+	normalizeCommands(&cfg, in.Commands)
+	if len(cfg.Commands.Check) != 2 || cfg.Commands.Check[0] != "go test ./..." || cfg.Commands.Check[1] != "npm run lint" {
+		t.Fatalf("normalized commands: %+v", cfg.Commands)
+	}
+	dirCfg := store.Config{Workspace: engine.WorkspaceDir}
+	normalizeCommands(&dirCfg, in.Commands)
+	if len(dirCfg.Commands.Check) != 0 {
+		t.Fatalf("dir mode must ignore check commands: %+v", dirCfg.Commands)
+	}
+	if pageOps["ui.iteration.settings"] != "settings" {
+		t.Fatalf("ui.iteration.settings not mapped in pageOps")
+	}
+}
