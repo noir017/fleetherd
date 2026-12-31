@@ -576,6 +576,7 @@ describe('GatewayPluginEntriesController side views', () => {
         icon: 'iterate',
         show: 'always',
         visible: true,
+        badge: null,
         view: 'iterations-side',
         place: 'side',
       },
@@ -587,6 +588,7 @@ describe('GatewayPluginEntriesController side views', () => {
         icon: 'plug',
         show: 'always',
         visible: true,
+        badge: null,
         action: 'inspect',
       },
       {
@@ -597,6 +599,7 @@ describe('GatewayPluginEntriesController side views', () => {
         icon: 'plug',
         show: 'always',
         visible: true,
+        badge: null,
         action: 'pin',
       },
     ];
