@@ -138,7 +138,7 @@ const CASES: StateFileCase[] = [
     relPath: 'turn-changes.json',
     async openAndWrite(dir, log) {
       const tc = new TurnChanges({ dir, clock: { now: () => 1_700_000_000_000 }, workspaceFor: () => undefined, log });
-      tc.forget('web:main/t1', { platform: 'web', channel: 'main', thread: 't1' });
+      tc.forget('web:main/t1', { platform: 'web', kind: 'group', channel: 'main', thread: 't1', user: 'u1' });
     },
     verifyRoundTrip(dir) {
       const file = path.join(dir, 'turn-changes.json');
