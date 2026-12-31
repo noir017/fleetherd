@@ -15,6 +15,7 @@ import { recordSkillUse, skillDir, usageRecords } from './skills-store.js';
 import { TurnChanges } from './turn-changes.js';
 import { WorkdirUsageStore } from './workdir-usage.js';
 import { WorktreeStore } from './worktree-store.js';
+import { ProposalStore } from './proposal-store.js';
 import { fileSessionStore } from '../platform/webui/auth.js';
 import { BookmarkStore } from '../platform/webui/bookmarks.js';
 import { WebPush } from '../platform/webui/webpush.js';
@@ -85,6 +86,27 @@ const CASES: StateFileCase[] = [
     verifyRoundTrip(dir) {
       const store = new WorktreeStore(path.join(dir, 'worktrees.json'));
       expect(store.get('web:main/t1')?.branch).toBe('feat/t1');
+    },
+  },
+  {
+    name: 'delegation-proposals.json',
+    relPath: 'delegation-proposals.json',
+    openAndWrite(dir, log) {
+      const store = new ProposalStore(path.join(dir, 'delegation-proposals.json'), log);
+      store.set({
+        key: 'web#main#p1',
+        at: { platform: 'web', address: { channel: 'main', thread: 'p1' } },
+        items: [{ agent: 'coder', text: 'check tests' }],
+        expiresAt: 1_700_000_000_000,
+        messageId: 'w3',
+      });
+    },
+    verifyRoundTrip(dir) {
+      const store = new ProposalStore(path.join(dir, 'delegation-proposals.json'));
+      const got = store.get('web#main#p1');
+      expect(got?.messageId).toBe('w3');
+      expect(got?.items).toHaveLength(1);
+      expect(got?.items[0]?.agent).toBe('coder');
     },
   },
   {

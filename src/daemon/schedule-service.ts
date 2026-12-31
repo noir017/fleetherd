@@ -278,8 +278,9 @@ export class ScheduleService {
    * a task made on the page was made FOR that conversation, and it is the one `schedule list` there
    * should mark as its own.
    *
-   * `iterate`: the iteration its results go to as well. It is no field of the input, which is what a command fills in:
-   * only the page has it (security invariant 6).
+   * `iterate`: the iteration its results go to as well. On the page any person can set it; via CLI
+   * (`schedule add|edit --iterate`), eligible own agents may set it only when `delegation.confirm: false`
+   * (security invariant 6).
    */
   async addFromPanel(input: NewTaskInput, target: Destination, iterate?: string | null): Promise<ScheduleTask> {
     this.assertOpenIteration(iterate);
@@ -393,9 +394,9 @@ export class ScheduleService {
   }
 
   /**
-   * Refuse a command on the gateway's own machine to anyone but a person and the agents that run
-   * there (AGENTS.md security invariant 5): it would give an agent on a host, or a program on the
-   * external entrance, a shell beside the gateway's own files. Judged by the machine the finished
+   * Refuse a command on the gateway's own machine to anyone but a person, an agent that runs there,
+   * or (when `delegation.confirm: false`) an own agent on a remote host (AGENTS.md security invariant 5).
+   * Non-hosted external callers and removed agents are always refused. Judged by the machine the finished
    * task names, so an explicit `--host gateway` and every default that ends there are one case.
    * `before` is the task an edit starts from: a change that leaves what runs, and where, alone passes.
    */
@@ -456,8 +457,9 @@ export class ScheduleService {
   }
 
   /**
-   * What an iteration is brought is what the person connected: once a task is, what it runs is theirs to change (security
-   * invariant 6). When it runs, its name, its limits and who hears of it are not.
+   * Once a task is connected to an iteration, changing what it runs requires a person on the page or
+   * an eligible own agent under `delegation.confirm: false` (`canTouchIteration`, security invariant 6).
+   * When it runs, its name, its limits and who hears of it are not gated.
    */
   private assertMayChangeWork(after: ScheduleTask, by: ChangedBy, before: ScheduleTask): void {
     if (by.caller === undefined || before.iterate === undefined || sameWork(before, after)) return;

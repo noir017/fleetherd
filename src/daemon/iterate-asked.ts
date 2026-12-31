@@ -24,11 +24,14 @@ import { performOnList, performPanelOp, performPause } from './iterate-panel.js'
 import type { IterateService } from './iterate-service.js';
 
 /**
- * `fleetherd iterate set | new | start | resume`: what an agent does with an iteration for the person (AGENTS.md
- * security invariant 6; decided with the operator on 2026-12-25). At once only out of a turn they wrote something in; else, and
- * always for what is run on their machine and for checking nothing, once they tap a card that shows all of it. What is
- * checked of it is the page's own (iterate-edit.ts). Taking work, turning it down, the direction, routines, clearing,
- * ending and deleting are not here, and are not to be.
+ * `fleetherd iterate set | new | start | resume`, `--id` list edits (`add | move | decline | pause`),
+ * and (`delegation.confirm: false` only) panel operations (`accept | refuse | back | skip | go | after |
+ * when | routine | verify`) and `set --daily-tokens` (AGENTS.md security invariant 6; decided with the
+ * operator on 2026-12-25 and extended 2026-12-27). Under `true` or `'first'`, non-person turns,
+ * commands (`setup`/`checks`/`after`/`afterAuto`), `--verify none`, and `--in-place` wait for a card;
+ * under `false`, own agents execute at once with a main-topic record (external coordination topics
+ * always wait for a tap). Changing direction, answering asks, clearing, ending, and deleting remain
+ * on the web UI alone.
  */
 
 export interface AskedDeps {

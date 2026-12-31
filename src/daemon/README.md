@@ -1386,7 +1386,11 @@ of it: the daemon keeps none, so deleting a topic on the page is what ends it. T
   daemon's `askButtons` with `acceptsText: false`: a typed reply is the person's next message to the
   agent, never a yes — and it drops the proposal (`supersedeProposals` → `personSpoke`), so the
   re-proposal that follows starts a fresh card rather than appending to the one it means to replace.
-  A newer card aborts the one on screen (`signal`). With `delegation.confirm: 'first'`, only an
+  A newer card aborts the one on screen (`signal`). Pending proposals are persisted in
+  `<configDir>/delegation-proposals.json` (`proposal-store.ts`) so a gateway restart re-attaches
+  live buttons in place via `restoreProposals` (or marks expired cards and notifies the proposing
+  agent once). Cancelling or expiring a card sends the proposing agent a one-sentence
+  `[sub-agent updates]` note (skipped on external coordination topics). With `delegation.confirm: 'first'`, only an
   agent's first sub-task in a conversation goes on that card; a confirmed Start records the agents
   it covered (`confirmedOnce`, in memory and per tree of topics, keyed by its top conversation —
   `rootOf`), and later `task-new` calls for them anywhere in that tree open at once and queue the

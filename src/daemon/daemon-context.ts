@@ -2,7 +2,7 @@ import type { Config } from '../config/schema.js';
 import type { ConversationAddress } from '../core/conversation.js';
 import type { HistoryStore } from '../history/store.js';
 import type { MessageKind, PlatformAdapter } from '../platform/adapter.js';
-import type { AskCard, ConversationId } from '../types.js';
+import type { AskCard, ConversationId, MessageRef } from '../types.js';
 import type { ConversationRegistry } from './conversation.js';
 import type { ConversationStore } from './conversation-store.js';
 import type { CrossSessionGuard } from './cross-session.js';
@@ -34,6 +34,10 @@ export interface AskButtonsOptions {
   kind?: MessageKind;
   /** The question as data (SendOptions.ask), kept in step with the message until it is settled. */
   card?: AskCard;
+  /** Existing message to re-attach buttons to in place (e.g. after a restart); falls back to a new message if editing fails. */
+  existingRef?: MessageRef;
+  /** Called with the posted (or edited) message reference once the card is on screen. */
+  onPosted?: (ref: MessageRef) => void;
 }
 
 /** What a command waiting on the person is told when the gateway stops first: no answer, and so never a yes. */

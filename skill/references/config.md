@@ -372,7 +372,10 @@ can execute code on this machine — always fill it for shared deployments.
 
 ```yaml
 delegation:
-  confirm: true            # true (default) | first | false (also /setting delegation)
+  confirm: true            # true (default) | first | false (also /setting delegation):
+                           # gates sub-agents, sessions send, iterate ops, remote gateway --bash,
+                           # --iterate schedules, and plugin sessionCallToken grants; false removes
+                           # sub-agent depth/iteration caps and enables CLI iterate panel ops
 
 iterate:                   # who does what in an iteration that names no agent of its own
   main: { agent: claude }  # each: agent (any configured id), optional model and effort
@@ -396,7 +399,9 @@ mcp:                       # external HTTP MCP entrance (absent = disabled)
       tools: [skills, sessions, tasks]
       # trusted: true      # opt-in (default false): unlocks skills writes, tasks send,
                            # and tools: schedule | send_file | messages | gateway | iterate | plugins
-      # agents: [claude]   # optional: propose sub-tasks directly in these agents' topics
+      # agents: [claude]   # optional: hosted topics bound to these agents act as that topic's
+                           # agent (following /setting delegation) for tasks, sessions send,
+                           # schedule, iterate (including hand-ins), and plugins
 
 display:
   header: { enabled: false }

@@ -259,7 +259,7 @@ export const enExtras = {
   'taskPage.iterate': 'Results go to iteration',
   'taskPage.iterateShort': 'Iteration',
   'taskPage.iterateNone': 'None',
-  'taskPage.iterateHint': 'What each run comes to, a command’s output or an agent’s last reply, is added to that iteration’s list as well, to be worked out when jobs are picked. A run that says nothing adds nothing. While this is set, only you can change what the task runs.',
+  'taskPage.iterateHint': 'What each run comes to, a command’s output or an agent’s last reply, is added to that iteration’s list as well, to be worked out when jobs are picked. A run that says nothing adds nothing. While this is set, only you can change what the task runs (unless delegation.confirm is off).',
   'taskPage.iterateOver': 'results no longer go there',
   'taskPage.targetOtherAria': 'Another chat, as fleetherd channels lists it',
   'taskPage.tagsHint': 'Comma-separated: up to 5, letters, digits and - _ . /',

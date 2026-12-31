@@ -26,6 +26,7 @@ import {
   CARD_SAID_CHARS,
   Delegation,
   PROPOSAL_GATHER_MS,
+  PROPOSAL_TIMEOUT_MS,
   type CarriedDelegation,
   type DelegationDeps,
   type TopicAt,
@@ -3522,5 +3523,203 @@ describe('Delegation: across a restart that hands the agents over', () => {
     r.clock.advance(PROPOSAL_GATHER_MS);
     await settle();
     expect(r.cards).toHaveLength(2);
+  });
+});
+
+describe('Delegation confirmation card persistence and notifications', () => {
+  const scheduledPrompts = (r: ReturnType<typeof rig>) =>
+    r.calls.filter(([c]) => c === 'prompt').map(([, o]) => (o as { prompt: string }).prompt);
+
+  function persistRig() {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fleetherd-proposals-'));
+    const proposalsFile = path.join(dir, 'delegation-proposals.json');
+    const edited: Array<{ messageId: string; text: string; buttons: unknown[] }> = [];
+    const base = rig({ answer: 'manual' });
+    const plat = base.deps.platforms.get('web') as unknown as {
+      capabilities: Record<string, boolean>;
+      editButtons?: (ref: { messageId: string }, text: string, buttons: unknown[]) => Promise<void>;
+    };
+    plat.capabilities.editButtons = true;
+    plat.editButtons = async (ref, text, buttons) => {
+      edited.push({ messageId: ref.messageId, text, buttons });
+    };
+
+    type PendingConfirm = {
+      text: string;
+      labels: string[];
+      timeoutMs: number;
+      existingRef?: { messageId: string };
+      signal: AbortSignal;
+      resolve: (v: string | { kind: 'timeout' } | null) => void;
+    };
+    const confirms: PendingConfirm[] = [];
+    let nextMsg = 1;
+    const makeDelegation = () =>
+      new Delegation({
+        ...base.deps,
+        proposalsFile,
+        confirm: ({ text, labels, timeoutMs, signal, existingRef, onPosted, address }) => {
+          const messageId = existingRef?.messageId ?? `w${nextMsg++}`;
+          onPosted?.({ address, messageId });
+          return new Promise((resolve) => {
+            confirms.push({ text, labels, timeoutMs, ...(existingRef ? { existingRef: { messageId: existingRef.messageId } } : {}), signal, resolve });
+            signal.addEventListener('abort', () => resolve(null), { once: true });
+          });
+        },
+      });
+
+    return { dir, proposalsFile, base, edited, confirms, makeDelegation };
+  }
+
+  it('notifies the proposing agent with one sentence when Cancel is clicked or the card expires', async () => {
+    const t = persistRig();
+    try {
+      const d = t.makeDelegation();
+      await d.handle(P, task('cc', 'first job'));
+      t.base.clock.advance(PROPOSAL_GATHER_MS);
+      await settle();
+      expect(t.confirms).toHaveLength(1);
+      t.confirms[0]!.resolve('Cancel');
+      await settle();
+      expect(t.base.calls.filter(([c]) => c === 'openTask')).toEqual([]);
+      expect(scheduledPrompts(t.base)).toHaveLength(1);
+      expect(scheduledPrompts(t.base)[0]).toContain('[sub-agent updates]');
+      expect(scheduledPrompts(t.base)[0]).toContain('cancelled');
+
+      await d.handle(P, task('cc', 'second job'));
+      t.base.clock.advance(PROPOSAL_GATHER_MS);
+      await settle();
+      expect(t.confirms).toHaveLength(2);
+      t.confirms[1]!.resolve({ kind: 'timeout' });
+      await settle();
+      expect(scheduledPrompts(t.base)).toHaveLength(2);
+      expect(scheduledPrompts(t.base)[1]).toContain('expired');
+    } finally {
+      fs.rmSync(t.dir, { recursive: true, force: true });
+    }
+  });
+
+  it('restores a pending card after restart and starts the sub-agent once on Start', async () => {
+    const t = persistRig();
+    try {
+      const d1 = t.makeDelegation();
+      await d1.handle(P, task('cc', 'survive restart'));
+      t.base.clock.advance(PROPOSAL_GATHER_MS);
+      await settle();
+      expect(t.confirms).toHaveLength(1);
+
+      // Shutdown without answering: proposal stays persisted and agent is NOT told.
+      d1.dispose();
+      await settle();
+      expect(scheduledPrompts(t.base)).toEqual([]);
+      expect(t.base.calls.filter(([c]) => c === 'openTask')).toEqual([]);
+
+      // Advance 10 minutes, start a fresh Delegation, and restore proposals.
+      t.base.clock.advance(10 * 60_000);
+      const d2 = t.makeDelegation();
+      d2.restoreProposals();
+      await settle();
+      expect(t.confirms).toHaveLength(2);
+      expect(t.confirms[1]!.existingRef?.messageId).toBe('w1');
+      expect(t.confirms[1]!.timeoutMs).toBeLessThan(PROPOSAL_TIMEOUT_MS);
+      expect(t.confirms[1]!.timeoutMs).toBeGreaterThan(0);
+
+      // Clicking Start opens exactly one sub-agent and clears the persisted proposal.
+      t.confirms[1]!.resolve('Start it');
+      await settle();
+      expect(t.base.calls.filter(([c]) => c === 'openTask')).toHaveLength(1);
+
+      // A second restart must not resurrect or double-start the already-confirmed proposal.
+      d2.dispose();
+      const d3 = t.makeDelegation();
+      d3.restoreProposals();
+      await settle();
+      expect(t.confirms).toHaveLength(2);
+    } finally {
+      fs.rmSync(t.dir, { recursive: true, force: true });
+    }
+  });
+
+  it('restores a pending card after restart and notifies the agent on Cancel', async () => {
+    const t = persistRig();
+    try {
+      const d1 = t.makeDelegation();
+      await d1.handle(P, task('cc', 'cancel after restart'));
+      t.base.clock.advance(PROPOSAL_GATHER_MS);
+      await settle();
+      d1.dispose();
+      await settle();
+
+      const d2 = t.makeDelegation();
+      d2.restoreProposals();
+      await settle();
+      expect(t.confirms).toHaveLength(2);
+      t.confirms[1]!.resolve('Cancel');
+      await settle();
+
+      expect(t.base.calls.filter(([c]) => c === 'openTask')).toEqual([]);
+      expect(scheduledPrompts(t.base)).toHaveLength(1);
+      expect(scheduledPrompts(t.base)[0]).toContain('cancelled');
+
+      // Persisted entry is removed so another restart does not show it again.
+      d2.dispose();
+      const d3 = t.makeDelegation();
+      d3.restoreProposals();
+      await settle();
+      expect(t.confirms).toHaveLength(2);
+    } finally {
+      fs.rmSync(t.dir, { recursive: true, force: true });
+    }
+  });
+
+  it('marks a card expired on screen and notifies the agent when it expired while the gateway was down', async () => {
+    const t = persistRig();
+    try {
+      const d1 = t.makeDelegation();
+      await d1.handle(P, task('cc', 'expire while down'));
+      t.base.clock.advance(PROPOSAL_GATHER_MS);
+      await settle();
+      d1.dispose();
+      await settle();
+
+      // Jump past the 24h expiry window before starting the next process.
+      t.base.clock.advance(PROPOSAL_TIMEOUT_MS + 1_000);
+      const d2 = t.makeDelegation();
+      d2.restoreProposals();
+      await settle();
+
+      // No new live button card is posted; the existing message is edited with expired note and empty buttons.
+      expect(t.confirms).toHaveLength(1);
+      expect(t.edited).toHaveLength(1);
+      expect(t.edited[0]!.messageId).toBe('w1');
+      expect(t.edited[0]!.buttons).toEqual([]);
+      expect(t.edited[0]!.text).toContain('expired');
+      expect(t.base.calls.filter(([c]) => c === 'openTask')).toEqual([]);
+      expect(scheduledPrompts(t.base)).toHaveLength(1);
+      expect(scheduledPrompts(t.base)[0]).toContain('expired');
+    } finally {
+      fs.rmSync(t.dir, { recursive: true, force: true });
+    }
+  });
+
+  it('drops the persisted proposal when the person writes instead of tapping', async () => {
+    const t = persistRig();
+    try {
+      const d1 = t.makeDelegation();
+      await d1.handle(P, task('cc', 'dropped by reply'));
+      t.base.clock.advance(PROPOSAL_GATHER_MS);
+      await settle();
+      d1.personSpoke(P);
+      await settle();
+      d1.dispose();
+
+      const d2 = t.makeDelegation();
+      d2.restoreProposals();
+      await settle();
+      expect(t.confirms).toHaveLength(1);
+      expect(scheduledPrompts(t.base)).toEqual([]);
+    } finally {
+      fs.rmSync(t.dir, { recursive: true, force: true });
+    }
   });
 });

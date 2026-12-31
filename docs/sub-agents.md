@@ -197,3 +197,6 @@ this is web UI only.
   says it is not supported.
 - A sub-agent whose turn a gateway restart cuts off says so in its own topic; the agent that
   started it is not told.
+- Confirmation cards waiting for Start or Cancel survive a gateway restart: the buttons come back
+  active on the same card. If a card is cancelled or expires (including while the gateway was down),
+  nothing starts and the proposing agent is notified once.

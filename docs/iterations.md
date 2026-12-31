@@ -86,8 +86,10 @@ and it hands the page in again. If no draft comes, the main topic says why; writ
 send `/clear` there to have it tried again.
 
 **Start is your yes to these three agents.** They then start their turns without a card for each job.
-Nobody but you takes its work, ends or deletes one. Setting one up, changing it and starting it you can leave to an
-agent, [when you ask it to](#having-an-agent-change-it).
+Changing direction, answering asks, clearing the main topic, ending, and deleting remain on the web UI;
+taking or sending back work, scheduling jobs, routines, and per-job check toggles also stay on the web UI
+under `delegation.confirm: true` or `'first'`, and become available via CLI under `delegation.confirm: false`.
+Setting one up, changing it and starting it you can leave to an agent, [when you ask it to](#having-an-agent-change-it).
 Sub-agents one of the three proposes wait for your tap on
 [the card](sub-agents.md) when `delegation.confirm` is `on` or `first`, and so does a message to
 another conversation; when `delegation.confirm` is `off`, they run at once and post a record. The other way, only the main agent hears another agent, in the main topic
@@ -506,11 +508,11 @@ that on the list of the iteration, first*. It can update the list directly with 
 - Crossing off an entry you added or a routine requires `delegation.confirm: false` and a reason (keeping the original text in the record); begun jobs cannot be moved or crossed off.
 - Workers, reviewers, the picking topic, their sub-agents, untrusted external callers, plugins, private agents, and another iteration's main agent are refused.
 
-Everything only you can do stays on the page, whoever asks for it.
+Changing direction, answering asks, clearing the main topic, ending, and deleting stay on the page, whoever asks for it.
 
 ### Having an agent change it
 
-Everything under **Settings** except **Daily token budget** an agent can change for you, and set up, start or go on with an iteration too. Say it to the
+Everything under **Settings** an agent can change for you (with **Daily token budget** available only when `delegation.confirm` is `false`), and set up, start or go on with an iteration too. Say it to the
 one you are talking with, in any topic, or to the main agent in the main topic: *two jobs at a time, never wait for quota,
 and let src and test go in by themselves*. It runs
 
