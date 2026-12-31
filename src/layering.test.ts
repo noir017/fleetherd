@@ -55,10 +55,6 @@ const RULES: readonly LayerRule[] = [
     allowedSrc: new Set(),
   },
   {
-    module: 'api-agent',
-    allowedSrc: new Set(),
-  },
-  {
     module: 'daemon',
     allowedSrc: new Set(['config', 'core', 'history', 'ipc', 'legacy-name.js', 'platform', 'remote', 'types.js']),
   },

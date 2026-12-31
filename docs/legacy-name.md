@@ -15,7 +15,7 @@ then, a change that touches one of these places keeps both names working.
 
 `src/legacy-name.ts` imports only Node built-ins. `config/`, `platform/`, `ipc/`, `daemon/` and
 `commands/` may import it, because the old name is read at every one of those layers (an environment
-variable, a directory, a metadata key); `core/`, `history/`, `remote/` and `api-agent/` never do
+variable, a directory, a metadata key); `core/`, `history/` and `remote/` never do
 (`src/layering.test.ts`).
 
 | What | Old name still honoured | Where |

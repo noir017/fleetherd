@@ -7,6 +7,7 @@ import {
   ConfigSchema,
   accessUnrestricted,
   privateAgentWarnings,
+  removedApiAgentWarnings,
   withExperienceDefaults,
   type Config,
   type UserConfig,
@@ -192,6 +193,7 @@ export function readConfig(): ReadConfig {
     throw new ConfigValidationError(secrets.redact(`config validation failed ${p}:\n${[...lines, ...off].join('\n')}`));
   }
   for (const line of privateAgentWarnings(result.data)) console.warn(line);
+  for (const line of removedApiAgentWarnings(result.data)) console.warn(line);
   const unknownFields = findUnknownConfigFields(rawBeforePods);
   return {
     // The file only carries the slim user surface; merge in the frozen experience defaults.
