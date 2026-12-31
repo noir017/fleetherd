@@ -142,6 +142,7 @@ export interface TaskRow {
   readonly actions?: readonly string[];
   readonly waitUntil?: number;
   readonly reworks?: number;
+  readonly priority?: number;
   readonly position?: number;
   readonly verify?: string;
 }

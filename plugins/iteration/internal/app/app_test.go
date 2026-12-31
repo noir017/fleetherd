@@ -742,3 +742,93 @@ func TestCommandsCheckSettingsFromPageAndAgent(t *testing.T) {
 		t.Fatalf("ui.iteration.settings not mapped in pageOps")
 	}
 }
+
+func TestPlanAdjustmentsThroughAllEntrances(t *testing.T) {
+	a, st := newApp(t)
+	ctx := context.Background()
+	// Add two more queued tasks t2, t3 in i1.
+	if err := st.Tx(ctx, func(tx *store.Tx) error {
+		_, err := tx.AddTasks(ctx, "i1", []store.NewTask{
+			{SourceKey: "s2", Spec: store.TaskSpec{Title: "second"}, Approved: true},
+			{SourceKey: "s3", Spec: store.TaskSpec{Title: "third"}, Approved: true},
+		})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Bound tool edit_task with needsJson & priority.
+	out1, err := session(a, executorTopic, "tool.task.edit", map[string]any{
+		"task": "t3", "needsJson": `["t2"]`, "priority": 7, "expectedRevision": 1,
+	})
+	if err != nil {
+		t.Fatalf("tool.task.edit needsJson: %v", err)
+	}
+	r1 := out1.(engine.EditTaskResult)
+	if len(r1.Needs) != 1 || r1.Needs[0] != "t2" || r1.Priority != 7 {
+		t.Fatalf("tool.task.edit result: %+v", r1)
+	}
+	// Bad needsJson is refused cleanly.
+	if _, err := session(a, executorTopic, "tool.task.edit", map[string]any{
+		"task": "t3", "needsJson": "not-json",
+	}); rpcCode(err) != sdk.ErrCodeInvalidParams {
+		t.Fatalf("bad needsJson should fail with InvalidParams, got: %v", err)
+	}
+
+	// 2. Agent manage.task.move reorders t3 before t2.
+	mvOut, err := session(a, "web#main#other", "manage.task.move", map[string]any{
+		"iteration": "i1", "task": "t3", "before": "t2", "expectedRevision": r1.Revision,
+	})
+	if err != nil {
+		t.Fatalf("manage.task.move: %v", err)
+	}
+	mv := mvOut.(engine.MoveTaskResult)
+	if mv.Task != "t3" || mv.Revision != r1.Revision+1 {
+		t.Fatalf("manage.task.move result: %+v", mv)
+	}
+
+	// 3. Human ui.iteration.task.move moves t3 to end.
+	mv2Out, err := a.viewCallRaw(ctx, raw(map[string]any{
+		"instance": "x", "view": ViewPage, "method": "ui.iteration.task.move",
+		"params":  map[string]any{"iteration": "i1", "task": "t3", "before": "", "expectedRevision": mv.Revision},
+		"context": map[string]any{"operator": "owner", "actor": "operator", "view": ViewPage},
+	}))
+	if err != nil {
+		t.Fatalf("ui.iteration.task.move: %v", err)
+	}
+	mv2 := mv2Out.(engine.MoveTaskResult)
+
+	// 4. Supervision service: refused at assist, allowed at manage for task.move & task.cancel.
+	if _, err := invoke(a, "super", "task.move", "op-mv-1", map[string]any{"iteration": "i1", "task": "t3", "before": "t2"}); rpcCode(err) != sdk.ErrCodePermissionDenied {
+		t.Fatalf("plugin at assist task.move should be refused, got: %v", err)
+	}
+	if _, err := invoke(a, "super", "task.cancel", "op-can-1", map[string]any{"iteration": "i1", "task": "t2"}); rpcCode(err) != sdk.ErrCodePermissionDenied {
+		t.Fatalf("plugin at assist task.cancel should be refused, got: %v", err)
+	}
+	if err := st.Tx(ctx, func(tx *store.Tx) error {
+		it, _ := tx.Iteration(ctx, "i1")
+		it.Config.Collab = engine.CollabManage
+		return tx.UpdateIteration(ctx, "i1", store.IterationUpdate{Config: &it.Config})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := invoke(a, "super", "task.move", "op-mv-2", map[string]any{
+		"iteration": "i1", "task": "t3", "before": "t2", "expectedRevision": mv2.Revision,
+	}); err != nil {
+		t.Fatalf("plugin at manage task.move: %v", err)
+	}
+
+	// 5. Human ui.iteration.task.cancel cancels t2 and reports downstream t3.
+	canOut, err := a.viewCallRaw(ctx, raw(map[string]any{
+		"instance": "x", "view": ViewPage, "method": "ui.iteration.task.cancel",
+		"params":  map[string]any{"iteration": "i1", "task": "t2", "reason": "dropped", "expectedRevision": 1},
+		"context": map[string]any{"operator": "owner", "actor": "operator", "view": ViewPage},
+	}))
+	if err != nil {
+		t.Fatalf("ui.iteration.task.cancel: %v", err)
+	}
+	can := canOut.(engine.CancelTaskResult)
+	if can.Phase != store.PhaseCancelled || len(can.Downstream) != 1 || can.Downstream[0] != "t3" {
+		t.Fatalf("ui.iteration.task.cancel result: %+v", can)
+	}
+}

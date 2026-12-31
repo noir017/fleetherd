@@ -2,7 +2,7 @@ import { failure, requestId, type Board, type Changed, type TaskRow } from './ap
 import { act, refreshDetail, renderIterationDecision, renderRow, RowState, type RowHost } from './card.js';
 import { div, ic, Keyed, place, type Ctx } from './dom.js';
 import { say, word } from './i18n.js';
-import { blockers, GROUPS, grouped, matches, type Group } from './model.js';
+import { blockers, GROUPS, grouped, isActiveRun, matches, type Group } from './model.js';
 
 /** What the task list remembers for the life of the page, per iteration. */
 export class TasksState {
@@ -70,7 +70,7 @@ export class TasksTab implements RowHost {
   }
 
   order(): readonly string[] {
-    return (this.board?.tasks ?? []).filter((r) => r.phase === 'work' && !r.runState).map((r) => r.id);
+    return (this.board?.tasks ?? []).filter((r) => r.phase === 'work' && !isActiveRun(r)).map((r) => r.id);
   }
 
   redraw(_iteration: string, task: string): void {

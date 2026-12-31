@@ -295,6 +295,8 @@ type TaskUpdate struct {
 	OutputRev *int
 	Approved  *bool
 	Reworks   *int
+	Priority  *int
+	Position  *int
 	Spec      *TaskSpec
 	BumpSpecRev bool
 }
@@ -327,6 +329,12 @@ func (t *Tx) UpdateTask(ctx context.Context, iid, id string, u TaskUpdate) error
 	if u.Reworks != nil {
 		sets, args = append(sets, "reworks = ?"), append(args, *u.Reworks)
 	}
+	if u.Priority != nil {
+		sets, args = append(sets, "priority = ?"), append(args, *u.Priority)
+	}
+	if u.Position != nil {
+		sets, args = append(sets, "position = ?"), append(args, *u.Position)
+	}
 	if u.Spec != nil {
 		sets, args = append(sets, "spec = ?"), append(args, toJSON(*u.Spec))
 	}
@@ -335,6 +343,25 @@ func (t *Tx) UpdateTask(ctx context.Context, iid, id string, u TaskUpdate) error
 	}
 	res, err := t.tx.ExecContext(ctx, "UPDATE tasks SET "+strings.Join(sets, ", ")+" WHERE iid = ? AND id = ?", append(args, iid, id)...)
 	return mustOne(res, err)
+}
+
+// SetTaskPosition adjusts a task's queue position without bumping its revision or spec_rev.
+func (t *Tx) SetTaskPosition(ctx context.Context, iid, id string, pos int) error {
+	res, err := t.tx.ExecContext(ctx, "UPDATE tasks SET position = ? WHERE iid = ? AND id = ?", pos, iid, id)
+	return mustOne(res, err)
+}
+
+// ReplaceNeeds replaces all prerequisite edges of one task within the current transaction.
+func (t *Tx) ReplaceNeeds(ctx context.Context, iid, task string, parents []string) error {
+	if _, err := t.tx.ExecContext(ctx, "DELETE FROM needs WHERE iid = ? AND task = ?", iid, task); err != nil {
+		return err
+	}
+	for _, parent := range parents {
+		if _, err := t.tx.ExecContext(ctx, "INSERT INTO needs (iid, task, parent) VALUES (?,?,?)", iid, task, parent); err != nil {
+			return fmt.Errorf("task %s needs %q: %w", task, parent, err)
+		}
+	}
+	return nil
 }
 
 // Ready lists the approved tasks that wait for a session, in dispatch order: an executor's when every prerequisite is

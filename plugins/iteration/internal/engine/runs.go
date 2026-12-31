@@ -222,7 +222,7 @@ func workTopicKey(it store.Iteration, task, agent string) string {
 }
 
 // The tools a review session and the main agent are given; their actions are tool.*.
-var boundTools = []string{"view", "add_tasks", "edit_task", "verify", "accept", "reject", "approve", "set_verification", "retry", "retry_landing", "pause",
+var boundTools = []string{"view", "add_tasks", "edit_task", "move_task", "cancel_task", "verify", "accept", "reject", "approve", "set_verification", "retry", "retry_landing", "pause",
 	"resume", "terminate", "create_iteration", "settings"}
 
 // planRun is the next run of a ready task: an executor's, going on in the task's worktree when it has one, or a
