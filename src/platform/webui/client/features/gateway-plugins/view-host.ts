@@ -387,8 +387,8 @@ export class PluginViewHost implements Disposable, LivePluginViewHostHandle {
       },
       downloadFile: (purpose, options) => downloadViewFile(streamDeps, instance, purpose, options),
       openTopic: (raw) => {
-        const slash = raw.lastIndexOf('/');
-        const topicId = (slash >= 0 ? raw.slice(slash + 1) : raw).trim();
+        const sep = Math.max(raw.lastIndexOf('/'), raw.lastIndexOf('#'));
+        const topicId = (sep >= 0 ? raw.slice(sep + 1) : raw).trim();
         if (live() && topicId) void this._opts.ctx?.topics.open(topicId);
       },
       openSettings: () => {
