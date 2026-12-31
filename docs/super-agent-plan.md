@@ -116,7 +116,11 @@ Agents can inspect and change the monitoring scope and subscribe or unsubscribe 
 | Iteration stalls or fails | Yes | Yes |
 | Iteration task finishes normally | No | Yes |
 
-The Go plugin matches subscriptions by source, monitoring scope and event type without interpreting message text. Periodic checks also catch stalls without explicit errors. For example, if a tracked topic shows no progress by its next check after a normal turn, the duty agent can read the conversation and decide whether to follow up.
+### Checking turns that end normally
+
+The table controls which events enter the queue directly. By default, each turn ending in a closely followed topic queues a check immediately. For ordinary topics, periodic checks cover normal turn endings only in topics with new messages since the last check. Skip content already reviewed through an event. A topic with no new messages incurs no model call for this check.
+
+The Go plugin tracks the last checked position per topic and supplies new messages, current activity and any available background task information. The duty agent compares the user's request with results and evidence to identify omissions, unsupported completion claims and unfinished work. For example, when an agent promises to wait for CI, the duty agent can check for a background task or a scheduled follow-up. The Go plugin needs no phrase matching.
 
 ### One queue for duty work
 
@@ -172,6 +176,7 @@ Generate Web UI settings from the manifest. Group main, duty and worker selectio
 | Setting | Suggested initial value | Meaning |
 | --- | --- | --- |
 | Inactivity threshold | 30 minutes | Configurable, including one hour, measured from the last human interaction |
+| Ordinary topic check interval | 30 minutes | Check ordinary topics with new messages independently of the inactivity threshold |
 | Archive delay | 24 hours | `0` archives immediately on success |
 | Background concurrency | 3 | Maximum concurrent automated workers |
 | Automatic retries | 3 | Extra attempts after the first failure of the same issue |
