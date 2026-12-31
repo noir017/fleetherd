@@ -5,7 +5,6 @@ import type { AgentDef, Config } from '../config/schema.js';
 import { conversationKey, type ConversationRef } from '../core/conversation.js';
 import { controlStatusOf } from '../core/managed-topic-control.js';
 import { localeOf } from '../core/i18n/index.js';
-import { ScheduleRefusalError } from '../core/schedule.js';
 import type { HistoryStore } from '../history/store.js';
 import type {
   HistoryPanel,
@@ -304,7 +303,7 @@ function buildSchedulePanel(deps: WorkbenchWiringDeps): SchedulePanel | undefine
       return { ok: true, detail: page, tasks: list() };
     } catch (e) {
       const error = e instanceof Error ? e.message : String(e);
-      return e instanceof ScheduleRefusalError ? { ok: false, error, refusal: e.refusal } : { ok: false, error };
+      return { ok: false, error };
     }
   };
   return {

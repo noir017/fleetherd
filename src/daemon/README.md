@@ -515,7 +515,7 @@ edit an agent's toolbox, and the help page says which one survives.
 schedule add ──IPC──► ScheduleService.add ── core buildTask (every rule, every refusal) ──► ScheduleStore
                                          └── card posted in the caller's conversation (the daemon's words)
 schedule edit ──IPC──► ScheduleService.edit ── core editTask (the same buildTask, over the old task) ──► ScheduleStore
-Scheduler.look ── core decide ──► run │ skip │ missed │ expire │ done
+Scheduler.look ── core decide ──► run │ skip │ missed │ done
       run ─► ScheduleService.run ─┬─ bash  → shell-run (process group, tail + log) → result posted
                                   ├─ fixed → notice, then registry.runScheduledPrompt in THAT conversation
                                   └─ new   → registry.openScheduledConversation (new topic, or throwaway)
@@ -559,10 +559,9 @@ What each piece is shaped by, one line each:
   running there, is never handed into it or merged into what the user is typing, goes behind the
   user's own queued messages, and gets no reactions (there is no platform message). The reverse does
   not hold — a message typed during it is handed into it like into any turn.
-- **A fixed-session task lives 24 h** (`FIXED_SESSION_WINDOW_MS`, the operator's rule): a topic a
-  schedule talks into forever grows a context nobody reads. `--at` beyond the window, or a cron with
-  no run inside it, is refused at registration; at the end it is marked `expired` and kept (visible,
-  deletable, not resumable), and a line says so where it ran.
+- **Fixed-session tasks run indefinitely** until paused, deleted, one-shot completed, or `wakeMax`
+  reached. Legacy tasks already marked `expired` remain ended (not resumable) and archive normally;
+  active or paused legacy tasks carrying `expiresAt` continue without expiring.
 - **A fixed-session prompt that comes long after is refused once** (`core/schedule.ts` `withReason`, limit
   `schedule.keepContextMs`, 50 min): the model's cache of the conversation has expired by then, and the run pays for all
   of it again. `add` and `edit` say so to every agent alike, here or on a host, through the CLI or the tool, and store
@@ -611,10 +610,7 @@ What each piece is shaped by, one line each:
   turns into the new target (a platform that is not running is refused, as add refuses it; the
   task's own target on a down platform still edits). The id, `createdAt`, the tags, `runs`, the
   history, `lastRun` and the state stay, whatever changed: they are the record of what this id did,
-  each run naming its own conversation. A fixed-session task keeps the 24 h window it was registered
-  with while it stays fixed in the same conversation (an edit must not extend how long a schedule
-  may talk into someone's own conversation); one that becomes fixed there or elsewhere starts the
-  window add would give. A changed time rule starts from the edit (`lastPlannedAt` = now), so a task
+  each run naming its own conversation. A changed time rule starts from the edit (`lastPlannedAt` = now), so a task
   edited at 10:00 to "0 9 * * *" waits for tomorrow instead of firing a catch-up run that never
   existed; a change that leaves the time alone keeps it, so a rename cannot swallow a run that is
   already due. A moved task's card goes to where it posted before as well as where it posts now.

@@ -6,8 +6,8 @@ import { Cron } from 'croner';
  * here may import what a browser has not got.
  */
 
-/** How long a fixed-session task stays live after it is registered (operator's rule, 2026-09-30). */
-export const FIXED_SESSION_WINDOW_MS = 24 * 3_600_000;
+/** How far ahead longGapOf scans a repeating cron for a gap over `limitMs`. */
+const LONG_GAP_LOOKAHEAD_MS = 24 * 3_600_000;
 
 export type ScheduleWhen = { cron: string; tz: string } | { at: number; tz: string };
 
@@ -152,17 +152,12 @@ function cronsAfter(crons: readonly Cron[], after: number): number | undefined {
 /** What a task's times are worked out from. */
 export interface Timed {
   when: ScheduleWhen;
-  /** The end of a fixed session's window. */
-  expiresAt?: number;
   lastPlannedAt?: number;
 }
 
-/** The next planned time that is still to be handled and inside the task's window. */
+/** The next planned time that is still to be handled. */
 export function nextTimeOf(task: Timed, now: number): number | undefined {
-  const next = plannedAfter(task.when, Math.max(now, task.lastPlannedAt ?? -Infinity));
-  if (next === undefined) return undefined;
-  if (task.expiresAt !== undefined && next > task.expiresAt) return undefined;
-  return next;
+  return plannedAfter(task.when, Math.max(now, task.lastPlannedAt ?? -Infinity));
 }
 
 /** When a task is to run, or what is wrong with how that was said. */
@@ -197,17 +192,17 @@ export interface LongGap {
   first: boolean;
 }
 
-/** The first stretch over `limitMs` in which a fixed-session task leaves its conversation alone: from `now` to a run, or between two in its window. */
+/** The first stretch over `limitMs` in which a fixed-session task leaves its conversation alone: from `now` to a run, or between two runs. */
 export function longGapOf(task: Timed, now: number, limitMs: number): LongGap | undefined {
-  const until = task.expiresAt ?? Infinity;
   const first = nextTimeOf(task, now);
   if (first === undefined) return undefined;
   if (first - now > limitMs) return { ms: first - now, first: true };
   if ('at' in task.when) return undefined;
+  const horizon = now + LONG_GAP_LOOKAHEAD_MS;
   const crons = cronsFor(task.when.cron, task.when.tz);
   // Leaps from a run to the last one within the limit of it: a cron costs about 1 ms a run, and going through all
   // 1440 of `* * * * *` held the gateway for 1.8 s (2026-12-26). croner reads whole seconds, hence the one more.
-  for (let from = first; from < until; ) {
+  for (let from = first; from < horizon; ) {
     const within = crons.map((c) => c.previousRuns(1, new Date(from + limitMs + 1_000))[0]?.getTime() ?? from);
     const last = Math.max(...within);
     if (last > from) {
@@ -215,7 +210,7 @@ export function longGapOf(task: Timed, now: number, limitMs: number): LongGap | 
       continue;
     }
     const next = cronsAfter(crons, from);
-    if (next === undefined || next > until) return undefined;
+    if (next === undefined) return undefined;
     if (next - from > limitMs) return { ms: next - from, first: false };
     from = next;
   }

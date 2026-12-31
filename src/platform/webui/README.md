@@ -975,7 +975,7 @@ read as an absolute path on the machine the task runs on and checked there, and 
 the conversation the task posts to (and, for a move, to the one it left). The task list pulls when the panel opens, after every action, and on a
 timer while visible (5s while a run is in flight, 30s otherwise) — the daemon has no event for a
 run finishing. The task carries its schedule and run shape as data (`cron` or `at`, `tz`, `session`,
-`model`, `host`, `timeoutMs`, the wake rule, `expiresAt`) beside core's English `when` / `run`
+`model`, `host`, `timeoutMs`, the wake rule) beside core's English `when` / `run`
 sentences, and `client/features/schedules/describe.ts` says them in the page's language: *Daily at
 08:00* for a cron it recognises (the form's quick presets, weekdays, hourly; anything else stays the
 raw cron), every time as one stamp shape read in the task's zone, the zone named only when it is not

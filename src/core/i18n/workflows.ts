@@ -37,7 +37,6 @@ const en = {
   // Schedule - Card & List
   'schedule.card.title': 'Scheduled task {verb}',
   'schedule.card.row': '• {label}: {value}',
-  'schedule.card.until': ' · until {time}',
   'schedule.card.postsToNew': 'a new topic each run, opened from `{target}`',
   'schedule.card.postsToDaily': 'one topic a day, opened from `{target}`',
   'schedule.field.when': 'When',
@@ -62,7 +61,6 @@ const en = {
   'schedule.field.model': 'Model',
   'schedule.field.session': 'Session',
   'schedule.field.wake': 'Wake',
-  'schedule.field.until': 'Window',
   'schedule.card.changes': 'Changed',
   'schedule.card.changesLine': '**Changed:** {fields}',
   'schedule.card.listSep': ', ',
@@ -77,8 +75,6 @@ const en = {
   'schedule.list.title': '**Scheduled tasks**',
   'schedule.line.last': ' · last {lastRun}',
   'schedule.runNotice': '⏰ Scheduled task `#{id}` **{name}** · {planned}\n> {body}',
-  'schedule.expired':
-    '⌛ Scheduled task `#{id}` **{name}** has expired — a fixed-session task lives {hours}h. It ran {runs} time(s). Ask for it again with a new session if it should keep going.',
   'schedule.wakeCap':
     '⏹ Scheduled task `#{id}` **{name}** reached its wake limit ({wakes}/{max}) and ended.',
   'schedule.alertTopic': '⏰ {name} · alerts',
@@ -266,7 +262,6 @@ const zhCN: DictOf<typeof en> = {
   // Schedule - Card & List
   'schedule.card.title': '定时任务{verb}',
   'schedule.card.row': '• {label}：{value}',
-  'schedule.card.until': ' · 截止至 {time}',
   'schedule.card.postsToNew': '每次运行新开一个话题（从 `{target}` 开出）',
   'schedule.card.postsToDaily': '每天一个话题（从 `{target}` 开出）',
   'schedule.field.when': '执行时间',
@@ -291,7 +286,6 @@ const zhCN: DictOf<typeof en> = {
   'schedule.field.model': '模型',
   'schedule.field.session': '会话方式',
   'schedule.field.wake': '唤醒设置',
-  'schedule.field.until': '有效期',
   'schedule.card.changes': '改动',
   'schedule.card.changesLine': '**改动：**{fields}',
   'schedule.card.listSep': '、',
@@ -306,8 +300,6 @@ const zhCN: DictOf<typeof en> = {
   'schedule.list.title': '**定时任务**',
   'schedule.line.last': ' · 上次运行 {lastRun}',
   'schedule.runNotice': '⏰ 定时任务 `#{id}` **{name}** · {planned}\n> {body}',
-  'schedule.expired':
-    '⌛ 定时任务 `#{id}` **{name}** 已过期 — 固定会话任务有效期为 {hours} 小时。共运行了 {runs} 次。如需继续运行，请以新会话模式重新创建。',
   'schedule.wakeCap':
     '⏹ 定时任务 `#{id}` **{name}** 已达到唤醒上限（{wakes}/{max}）并结束。',
   'schedule.alertTopic': '⏰ {name} · 提醒',

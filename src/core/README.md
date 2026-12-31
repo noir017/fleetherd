@@ -204,16 +204,16 @@ what a task IS: `--prompt` on a bash task, `--bash` on a prompt task, `--session
 (the context's, as for add). What the task had carries over only where its new shape keeps a place
 for it — `SHAPE_SETTINGS`, the table of which settings each of bash/fixed/new/daily keeps, checked
 against `buildTask` setting by setting in the tests and handed to the web UI's form so it shows the
-same fields. A fixed-session task keeps its original 24 h window only while it stays a fixed session
-in the same conversation; one that becomes fixed (from another mode, or moved to another
-conversation) gets add's window from the edit, and one that stops being fixed has none. A changed
+same fields. A changed
 time rule resets `lastPlannedAt` to now, so an edit never catches up a run that never existed; an
 unchanged one keeps it — a change of kind or target included — so an edit cannot swallow a due run.
 A daily task whose agent, directory or target changes, or that stops being daily, drops today's
 `daySession`, because the topic keeps its agent and was opened under the old target: the next run
 opens a new topic for the rest of the day. `decide` is the whole
-timing policy: the next planned time strictly after the last one handled, catch-up to the
-LATEST missed time within an hour, a fixed-session window of 24 h. Times are computed with
+timing policy: the next planned time strictly after the last one handled, and catch-up to the
+LATEST missed time within an hour. Fixed-session tasks no longer expire; legacy `expiresAt` fields
+in `schedules.json` are ignored for active/paused tasks, while already-`expired` tasks remain ended.
+Times are computed with
 [croner](https://github.com/hexagon/croner) (MIT, no dependencies, time-zone and DST aware) given
 an explicit reference date; nothing here reads a clock, and croner is constructed without a
 callback so it arms no timer. `--at` accepts relative (`+30m`), clock (`08:00`, the next time the
@@ -227,7 +227,7 @@ after midnight still joins the day it was meant for.
 `withReason` is the rule on a prompt that comes back to a conversation long after its last turn: by then the
 model's cache of it has most likely expired, and the run pays for the whole conversation again. A
 fixed-session prompt with a gap over the context's `longGap.limitMs` (`schedule.keepContextMs`) — up to its
-first run, or between two in its window — is refused once, with a new session as the way out and
+first run, or between two consecutive runs — is refused once, with a new session as the way out and
 `--keep-context "<why>"` as the way through; a reason is kept on the task (`keepContext`) for the card and
 `schedule show` for as long as there is such a gap. It looks at times alone: no harness, no agent's cache
 figures. `asker` says who gave the task: a person is never refused, and a caller from outside, which has no
@@ -260,7 +260,7 @@ timeout, output rule, wake prompt) are in the data and left out of the text.
 
 An update is told against the task the edit started from. `taskChanges` names every field an edit
 can change that differs — text, time, name, kind, agent, model, session, target, notify targets,
-tags, directory, machine, timeout, output rule, wake settings, window, the reason for a long gap — and never run state. The
+tags, directory, machine, timeout, output rule, wake settings, the reason for a long gap — and never run state. The
 card lists them under its header, marks each row changed (with its old value) or not, and for a
 changed text carries `lineDiff`: removed lines before added ones, two lines of context, longer
 unchanged runs as one `skip`, and past 250k cells the middle said as all removed then all added.

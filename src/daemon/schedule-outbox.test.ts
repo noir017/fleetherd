@@ -220,14 +220,6 @@ function rig(opts: { locale?: 'zh-CN'; chatFails?: boolean } = {}) {
 const daily = { cron: '0 8 * * *' };
 /** Due an hour and a half ago, so the next look records it as missed. */
 const overdue = (): Partial<ScheduleTask> => ({ when: { at: Date.now() - 1.5 * HOUR, tz: 'UTC' }, createdAt: Date.now() - 3 * HOUR, lastPlannedAt: undefined });
-/** Its window is over and no run was due in it: made a moment ago, or a run at 08:00 is missed first, at some hours. */
-const expired = (): Partial<ScheduleTask> => ({
-  state: 'active',
-  when: { cron: '0 8 * * *', tz: 'UTC' },
-  createdAt: Date.now(),
-  lastPlannedAt: undefined,
-  expiresAt: Date.now() - 1,
-});
 
 describe('a task registered for the web UI with no topic (`--channel web:main`)', () => {
   it('opens a topic for each result, and the run that posted there is not the one that registered it', async () => {
@@ -277,14 +269,14 @@ describe('a task registered for the web UI with no topic (`--channel web:main`)'
     r.store.put({ ...r.store.get(task.id)!, state: 'paused' });
     expect(r.schedules.targets({ platform: 'web', channel: 'main', thread: alerts!.id, kind: 'thread', user: '' })).toBe(true);
 
-    // It expires: a second thing to say, in the same topic.
-    r.store.put({ ...r.store.get(task.id)!, ...expired() });
+    // Another missed run: a second thing to say, in the same topic.
+    r.store.put({ ...r.store.get(task.id)!, state: 'active', ...overdue(), lastRun: undefined });
     await r.look();
     expect((await r.opened()).map((t) => t.said.length)).toEqual([2]);
-    expect(r.said(alerts!.id)[1]).toContain('has expired');
+    expect(r.said(alerts!.id)[1]).toMatch(/missed at .* the gateway was not running at the time/);
 
     r.drop(alerts!.id);
-    r.store.put({ ...r.store.get(task.id)!, state: 'active', ...overdue(), expiresAt: undefined, lastRun: undefined });
+    r.store.put({ ...r.store.get(task.id)!, state: 'active', ...overdue(), lastRun: undefined });
     await r.look();
     const [again, ...more] = await r.opened();
     expect(more).toEqual([]);
@@ -410,20 +402,17 @@ describe('when even the alert topic cannot be reached', () => {
 });
 
 describe('a platform whose channel takes messages', () => {
-  it('is posted to directly, as ever: the result, the card, what was missed and what expired', async () => {
+  it('is posted to directly, as ever: the result, the card and what was missed', async () => {
     const r = rig();
     const task = await r.put({ name: 'Backup', ...daily, bash: 'echo all copied' }, CHAT);
     expect(await r.run(task.id)).toMatchObject({ status: 'ok' });
     r.store.put({ ...r.store.get(task.id)!, ...overdue() });
     await r.look();
-    r.store.put({ ...r.store.get(task.id)!, ...expired() });
-    await r.look();
 
-    expect(r.chat.map((m) => m.address)).toEqual([{ channel: '42' }, { channel: '42' }, { channel: '42' }, { channel: '42' }]);
+    expect(r.chat.map((m) => m.address)).toEqual([{ channel: '42' }, { channel: '42' }, { channel: '42' }]);
     expect(r.chat[0]!.text).toContain('Backup');
     expect(r.chat[1]!.text).toContain('all copied');
     expect(r.chat[2]!.text).toContain('missed at');
-    expect(r.chat[3]!.text).toContain('has expired');
     expect(r.chatThreads).toEqual([]);
     expect(await r.opened()).toEqual([]);
     expect(r.store.get(task.id)).not.toHaveProperty('alertTopic');
