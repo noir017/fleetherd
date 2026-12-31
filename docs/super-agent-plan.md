@@ -136,6 +136,14 @@ Presence controls duty transitions and tool approval routing. A recent message o
 
 Work the user explicitly stopped stays stopped across reminders, retries and reassignments. Respect each iteration’s involvement level. The Go plugin records the reason, target, action and outcome of each intervention for later batches and enforces reminder intervals and loop prevention.
 
+### Reusing gateway scheduling
+
+Super Agent uses the gateway scheduler. Work records can reference existing task IDs. The gateway retains the schedule and run status.
+
+- **Specific work** uses the agent's existing [scheduled tasks](scheduled-tasks.md). Use a one-time task for a later CI check and a recurring task for a daily briefing. Check existing tasks first, schedule each follow-up once and use the original task to reschedule or cancel.
+- **Incremental checks of ordinary topics** use the existing [plugin triggers](../src/daemon/plugins/triggers.ts). On `trigger.fired`, check for changes and queue only pending work.
+- **Closely followed topics** use event subscriptions without a separate timer per topic.
+
 ### One queue for duty work
 
 The Go plugin queues matching events and deduplicates them by event ID. Periodic checks add missed items to the same queue. The duty agent judges urgency and decides whether and how to intervene. No priority classification or separate model call precedes wake-up.
