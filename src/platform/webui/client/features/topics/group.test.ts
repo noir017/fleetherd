@@ -192,4 +192,29 @@ describe('topics/group — display grouping separate from delegation', () => {
     // Display running bubbles all the way up to a-mgr
     expect(rowRunning(mgrA, topics)).toBe(true);
   });
+
+  it('anchors on the primary persistent topic over temporary management runs and earlier legacy manager topics', () => {
+    const legacyMgr = makeTopic({
+      id: 'legacy-mgr',
+      managed: { pluginId: 'iteration', key: 'iter:i3:manager', role: 'work', group: 'iteration:i3', groupRoot: true, createdAt: 100, pluginActive: true },
+    });
+    const mainChat = makeTopic({
+      id: 'main-chat',
+      managed: { pluginId: 'iteration', key: 'iter:i3:main', role: 'primary', group: 'iteration:i3', groupRoot: true, createdAt: 200, pluginActive: true },
+    });
+    const tempMgr1 = makeTopic({
+      id: 'temp-mgr-1',
+      managed: { pluginId: 'iteration', key: 'iter:i3:manager:r1', role: 'work', group: 'iteration:i3', groupRoot: true, createdAt: 300, pluginActive: true },
+    });
+    const work1 = makeTopic({
+      id: 'w-1',
+      managed: { pluginId: 'iteration', key: 'iter:i3:t1:work', role: 'work', group: 'iteration:i3', createdAt: 400, pluginActive: true },
+    });
+
+    const parents = displayParents([work1, tempMgr1, legacyMgr, mainChat]);
+    expect(parents.get('main-chat')).toBeUndefined();
+    expect(parents.get('legacy-mgr')).toBe('main-chat');
+    expect(parents.get('temp-mgr-1')).toBe('main-chat');
+    expect(parents.get('w-1')).toBe('main-chat');
+  });
 });

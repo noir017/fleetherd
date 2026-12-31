@@ -11,7 +11,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const schemaVersion = 2
+const schemaVersion = 3
 
 const schema = `
 CREATE TABLE iterations (
@@ -23,10 +23,12 @@ CREATE TABLE iterations (
   config TEXT NOT NULL,
   grant_id TEXT,
   baseline_oid TEXT,
+  main_topic_id TEXT,
   wake_at INTEGER,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
+CREATE INDEX main_topic ON iterations(main_topic_id) WHERE main_topic_id IS NOT NULL;
 CREATE TABLE tasks (
   iid TEXT NOT NULL REFERENCES iterations(id),
   id TEXT NOT NULL,
@@ -160,9 +162,14 @@ func (s *Store) migrate(ctx context.Context) error {
 		return nil
 	case v > schemaVersion:
 		return fmt.Errorf("iteration database is version %d, this plugin knows up to %d", v, schemaVersion)
-	case v == 1:
+	case v == 1, v == 2:
 		return s.tx(ctx, func(tx *sql.Tx) error {
-			if _, err := tx.ExecContext(ctx, `DROP INDEX IF EXISTS one_manager_run; CREATE UNIQUE INDEX one_role_run ON runs(iid, role) WHERE ended_at IS NULL AND task IS NULL;`); err != nil {
+			if v == 1 {
+				if _, err := tx.ExecContext(ctx, `DROP INDEX IF EXISTS one_manager_run; CREATE UNIQUE INDEX one_role_run ON runs(iid, role) WHERE ended_at IS NULL AND task IS NULL;`); err != nil {
+					return err
+				}
+			}
+			if _, err := tx.ExecContext(ctx, `ALTER TABLE iterations ADD COLUMN main_topic_id TEXT; CREATE INDEX IF NOT EXISTS main_topic ON iterations(main_topic_id) WHERE main_topic_id IS NOT NULL;`); err != nil {
 				return err
 			}
 			_, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", schemaVersion))

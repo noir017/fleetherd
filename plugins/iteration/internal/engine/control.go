@@ -2,7 +2,9 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strings"
 
 	sdk "github.com/noir017/fleetherd/sdk/go"
 
@@ -103,6 +105,9 @@ func (e *Engine) Pause(ctx context.Context, a Actor, in PauseInput) (IterationCh
 				return err
 			}
 			for _, r := range runs {
+				if r.Result.Takeover != nil {
+					continue
+				}
 				switch r.State {
 				case store.RunPreparing, store.RunOpening:
 					from := r.State
@@ -174,6 +179,9 @@ func (e *Engine) Terminate(ctx context.Context, a Actor, in IterationInput) (Ite
 			return err
 		}
 		for _, r := range runs {
+			if r.Result.Takeover != nil {
+				continue
+			}
 			if r.State != store.RunPreparing && r.State != store.RunOpening && r.State != store.RunPaused {
 				continue
 			}
@@ -218,6 +226,9 @@ type SettingsView struct {
 
 // Settings shows what an iteration was set up with; nothing here changes it.
 func (e *Engine) Settings(ctx context.Context, a Actor, in IterationInput) (SettingsView, error) {
+	if err := e.bindIteration(ctx, a, &in.Iteration); err != nil {
+		return SettingsView{}, err
+	}
 	if in.Iteration == "" {
 		return SettingsView{}, refuse(RefusedInvalid, say("need_iteration"), "say which iteration")
 	}
@@ -255,4 +266,517 @@ func (e *Engine) Settings(ctx context.Context, a Actor, in IterationInput) (Sett
 		}
 	}
 	return SettingsView{Revision: it.Revision, Config: cfg, Grant: grant}, nil
+}
+
+// SessionInput identifies one active session to take over or hand back: by task, topicId, or role.
+type SessionInput struct {
+	Iteration string `json:"iteration,omitempty"`
+	Task      string `json:"task,omitempty"`
+	TopicID   string `json:"topicId,omitempty"`
+	Role      string `json:"role,omitempty"`
+	Reason    string `json:"reason,omitempty"`
+	RequestID string `json:"requestId,omitempty"`
+}
+
+// SessionChanged answers Takeover and Handback with the session's state and the updated task rows.
+type SessionChanged struct {
+	Iteration string          `json:"iteration"`
+	Task      string          `json:"task,omitempty"`
+	RunID     string          `json:"runId"`
+	TopicID   string          `json:"topicId"`
+	Role      string          `json:"role"`
+	TakenOver *store.Takeover `json:"takenOver,omitempty"`
+	Outcome   string          `json:"outcome,omitempty"`
+	Tasks     []TaskRow       `json:"tasks,omitempty"`
+	Needs     int             `json:"needs"`
+}
+
+// ControlEvent is the gateway's topic.control.changed payload.
+type ControlEvent struct {
+	TopicID       string                 `json:"topicId"`
+	Action        string                 `json:"action"`
+	Actor         sdk.TopicControlActor  `json:"actor"`
+	ControlStatus sdk.TopicControlStatus `json:"controlStatus"`
+	Reason        string                 `json:"reason,omitempty"`
+}
+
+func (e *Engine) findSessionRun(ctx context.Context, a Actor, op Op, in *SessionInput) (store.Iteration, store.Run, error) {
+	in.TopicID = strings.TrimSpace(in.TopicID)
+	in.Task = strings.TrimSpace(in.Task)
+	in.Role = strings.TrimSpace(in.Role)
+	if in.TopicID != "" {
+		runs, err := e.st.RunsByTopic(ctx, in.TopicID)
+		if err != nil {
+			return store.Iteration{}, store.Run{}, err
+		}
+		var found *store.Run
+		for i := len(runs) - 1; i >= 0; i-- {
+			if runs[i].EndedAt == 0 {
+				found = &runs[i]
+				break
+			}
+		}
+		if found == nil {
+			return store.Iteration{}, store.Run{}, refuse(RefusedInvalid, say("no_active_session"), "no active session for topic %s", in.TopicID)
+		}
+		if in.Iteration == "" {
+			in.Iteration = found.IID
+		} else if in.Iteration != found.IID {
+			return store.Iteration{}, store.Run{}, refuse(RefusedNotFound, say("no_active_session"), "topic %s does not belong to iteration %s", in.TopicID, in.Iteration)
+		}
+		it, err := e.iteration(ctx, a, in.Iteration, op)
+		if err != nil {
+			return store.Iteration{}, store.Run{}, err
+		}
+		return it, *found, nil
+	}
+	if err := e.bindIteration(ctx, a, &in.Iteration); err != nil {
+		return store.Iteration{}, store.Run{}, err
+	}
+	if in.Iteration == "" {
+		return store.Iteration{}, store.Run{}, refuse(RefusedInvalid, say("need_iteration"), "say which iteration")
+	}
+	it, err := e.iteration(ctx, a, in.Iteration, op)
+	if err != nil {
+		return store.Iteration{}, store.Run{}, err
+	}
+	runs, err := e.st.ActiveRuns(ctx, it.ID)
+	if err != nil {
+		return store.Iteration{}, store.Run{}, err
+	}
+	var matched *store.Run
+	for i := len(runs) - 1; i >= 0; i-- {
+		r := runs[i]
+		if r.TopicID == "" {
+			continue
+		}
+		if in.Task != "" && r.Task != in.Task {
+			continue
+		}
+		if in.Role != "" && r.Role != in.Role {
+			continue
+		}
+		if in.Task == "" && in.Role == "" {
+			return store.Iteration{}, store.Run{}, refuse(RefusedInvalid, say("need_task"), "say which task, role, or topicId")
+		}
+		matched = &r
+		break
+	}
+	if matched == nil {
+		return store.Iteration{}, store.Run{}, refuse(RefusedInvalid, say("no_active_session"), "no active session found")
+	}
+	return it, *matched, nil
+}
+
+// Takeover hands control of one active session to a person or an agent. Automated plugin operations on that session
+// stop immediately while human chat remains open; other sessions and iteration pause state are unaffected.
+func (e *Engine) Takeover(ctx context.Context, a Actor, in SessionInput) (SessionChanged, error) {
+	it, target, err := e.findSessionRun(ctx, a, OpTakeover, &in)
+	if err != nil {
+		return SessionChanged{}, err
+	}
+	if it.State == store.StateTerminated {
+		return SessionChanged{}, refuse(RefusedInvalid, say("terminated", "iteration", it.ID), "iteration %s is terminated", it.ID)
+	}
+	key := requestKey(it, a, in.RequestID)
+	reason := strings.TrimSpace(in.Reason)
+	var updated store.Run
+	needsTopicSync := false
+	err = e.st.Tx(ctx, func(tx *store.Tx) error {
+		if key != "" {
+			if seen, err := tx.Seen(ctx, key); err != nil || seen {
+				var rerr error
+				updated, rerr = tx.Run(ctx, target.ID)
+				if err != nil {
+					return err
+				}
+				return rerr
+			}
+		}
+		r, err := tx.Run(ctx, target.ID)
+		if err != nil {
+			return err
+		}
+		if r.EndedAt != 0 || r.TopicID == "" {
+			return refuse(RefusedInvalid, say("no_active_session"), "session %s is no longer active", target.ID)
+		}
+		if r.Result.Takeover == nil {
+			r.Result.Takeovers++
+			r.Result.Takeover = &store.Takeover{By: a.Ref(), At: tx.Now(), Reason: reason, TopicSynced: false, PriorTurnID: r.TurnID}
+			if err := tx.SaveRun(ctx, r, r.State); err != nil {
+				return err
+			}
+			if _, err := tx.Record(ctx, store.HistoryEntry{IID: it.ID, Task: r.Task,
+				EventKey: fmt.Sprintf("takeover:%s:%d", r.ID, r.Result.Takeovers), Actor: a.label(), Kind: "session_taken_over",
+				Detail: mustJSON(map[string]any{"run": r.ID, "topicId": r.TopicID, "role": r.Role, "reason": reason})}); err != nil {
+				return err
+			}
+			needsTopicSync = true
+		} else if !r.Result.Takeover.TopicSynced {
+			needsTopicSync = true
+		}
+		updated = r
+		if key == "" {
+			return nil
+		}
+		_, err = tx.Record(ctx, store.HistoryEntry{IID: it.ID, Task: r.Task, EventKey: key, Actor: a.label(), Kind: "request",
+			Detail: mustJSON(map[string]string{"op": string(OpTakeover), "run": r.ID})})
+		return err
+	})
+	if err != nil {
+		return SessionChanged{}, err
+	}
+	if needsTopicSync {
+		if err := e.takeoverTopic(ctx, updated); err != nil {
+			e.logf("iteration %s: takeover topic %s: %v", it.ID, updated.TopicID, err)
+		} else if cur, rerr := e.st.Run(ctx, updated.ID); rerr == nil {
+			updated = cur
+		}
+	}
+	e.changed(it.ID)
+	return e.sessionChanged(ctx, it, updated, "taken_over")
+}
+
+func (e *Engine) takeoverTopic(ctx context.Context, run store.Run) error {
+	if run.TopicID == "" || run.Result.Takeover == nil {
+		return nil
+	}
+	reason := run.Result.Takeover.Reason
+	if reason == "" {
+		reason = "session taken over"
+	}
+	if _, err := e.gw.ControlTopic(ctx, sdk.ControlTopicParams{
+		OperationID: fmt.Sprintf("takeover:%s:%d", run.ID, run.Result.Takeovers),
+		TopicID:     run.TopicID,
+		Action:      sdk.TopicControlActionTakeover,
+		Reason:      reason,
+	}); err != nil {
+		return err
+	}
+	return e.st.Tx(ctx, func(tx *store.Tx) error {
+		r, err := tx.Run(ctx, run.ID)
+		if err != nil || r.EndedAt != 0 || r.Result.Takeover == nil {
+			return err
+		}
+		r.Result.Takeover.TopicSynced = true
+		return tx.SaveRun(ctx, r, r.State)
+	})
+}
+
+func (e *Engine) syncTakenOver(ctx context.Context, runID string, a Actor, reason string) error {
+	var iid string
+	err := e.st.Tx(ctx, func(tx *store.Tx) error {
+		r, err := tx.Run(ctx, runID)
+		if err != nil || r.EndedAt != 0 {
+			return err
+		}
+		iid = r.IID
+		if r.Result.Takeover != nil {
+			if !r.Result.Takeover.TopicSynced {
+				r.Result.Takeover.TopicSynced = true
+				return tx.SaveRun(ctx, r, r.State)
+			}
+			return nil
+		}
+		r.Result.Takeovers++
+		r.Result.Takeover = &store.Takeover{By: a.Ref(), At: tx.Now(), Reason: strings.TrimSpace(reason), TopicSynced: true, PriorTurnID: r.TurnID}
+		if err := tx.SaveRun(ctx, r, r.State); err != nil {
+			return err
+		}
+		_, err = tx.Record(ctx, store.HistoryEntry{IID: r.IID, Task: r.Task,
+			EventKey: fmt.Sprintf("takeover:%s:%d", r.ID, r.Result.Takeovers), Actor: a.label(), Kind: "session_taken_over",
+			Detail: mustJSON(map[string]any{"run": r.ID, "topicId": r.TopicID, "role": r.Role, "reason": strings.TrimSpace(reason)})})
+		return err
+	})
+	if err == nil && iid != "" {
+		e.changed(iid)
+	}
+	return err
+}
+
+// Handback returns a taken-over session to automated control after reconciling its current progress and outputs so
+// nothing is lost or executed twice. Handing back while the iteration is paused never starts new tasks.
+func (e *Engine) Handback(ctx context.Context, a Actor, in SessionInput) (SessionChanged, error) {
+	it, target, err := e.findSessionRun(ctx, a, OpHandback, &in)
+	if err != nil {
+		return SessionChanged{}, err
+	}
+	key := requestKey(it, a, in.RequestID)
+	if key != "" {
+		seen := false
+		if err := e.st.Tx(ctx, func(tx *store.Tx) error {
+			var serr error
+			seen, serr = tx.Seen(ctx, key)
+			return serr
+		}); err != nil {
+			return SessionChanged{}, err
+		}
+		if seen {
+			cur, rerr := e.st.Run(ctx, target.ID)
+			if rerr != nil {
+				return SessionChanged{}, rerr
+			}
+			return e.sessionChanged(ctx, it, cur, "")
+		}
+	}
+	if target.Result.Takeover == nil {
+		return SessionChanged{}, refuse(RefusedInvalid, say("not_taken_over"), "session %s is not taken over", target.ID)
+	}
+	reason := strings.TrimSpace(in.Reason)
+	if target.TopicID != "" {
+		ctrlReason := reason
+		if ctrlReason == "" {
+			ctrlReason = "session handed back"
+		}
+		if _, err := e.gw.ControlTopic(ctx, sdk.ControlTopicParams{
+			OperationID: fmt.Sprintf("handback:%s:%d", target.ID, target.Result.Takeovers),
+			TopicID:     target.TopicID,
+			Action:      sdk.TopicControlActionHandback,
+			Reason:      ctrlReason,
+		}); err != nil && rpcReason(err) != "invalid_transition" {
+			return SessionChanged{}, err
+		}
+	}
+	updated, outcome, err := e.reconcileHandback(ctx, it, target.ID, a, reason, key)
+	if err != nil {
+		return SessionChanged{}, err
+	}
+	e.changed(it.ID)
+	e.Wake(it.ID)
+	return e.sessionChanged(ctx, it, updated, outcome)
+}
+
+// ControlChanged syncs direct human takeover/handback actions performed on the gateway topic toolbar.
+func (e *Engine) ControlChanged(ctx context.Context, ev ControlEvent) error {
+	if ev.TopicID == "" || ev.Actor == sdk.TopicControlActorPlugin {
+		return nil
+	}
+	runs, err := e.st.RunsByTopic(ctx, ev.TopicID)
+	if err != nil || len(runs) == 0 {
+		return err
+	}
+	var active *store.Run
+	for i := len(runs) - 1; i >= 0; i-- {
+		if runs[i].EndedAt == 0 {
+			active = &runs[i]
+			break
+		}
+	}
+	if active == nil {
+		return nil
+	}
+	actor := Actor{Kind: ActorHuman}
+	switch {
+	case ev.Action == string(sdk.TopicControlActionTakeover) || ev.ControlStatus == sdk.TopicControlStatusTakenOver:
+		return e.syncTakenOver(ctx, active.ID, actor, ev.Reason)
+	case ev.Action == string(sdk.TopicControlActionHandback):
+		if active.Result.Takeover == nil {
+			return nil
+		}
+		it, err := e.st.Iteration(ctx, active.IID)
+		if err != nil {
+			return err
+		}
+		if _, _, err := e.reconcileHandback(ctx, it, active.ID, actor, ev.Reason, ""); err != nil {
+			return err
+		}
+		e.changed(it.ID)
+		e.Wake(it.ID)
+		return nil
+	default:
+		return nil
+	}
+}
+
+func (e *Engine) reconcileHandback(ctx context.Context, it store.Iteration, runID string, a Actor, reason, reqKey string) (store.Run, string, error) {
+	run, err := e.st.Run(ctx, runID)
+	if err != nil {
+		return store.Run{}, "", err
+	}
+	if run.EndedAt != 0 || run.Result.Takeover == nil {
+		return run, "", nil
+	}
+	// Check live gateway topic state before deciding whether work is in-flight, already finished, or needs resuming.
+	var got *sdk.GetTopicResult
+	if run.TopicID != "" {
+		res, gerr := e.gw.GetTopic(ctx, sdk.GetTopicParams{TopicID: run.TopicID})
+		if gerr != nil {
+			return store.Run{}, "", gerr
+		}
+		got = &res
+	}
+	var gitState *store.GitFacts
+	if run.Role == store.RoleWork && it.Config.Workspace == WorkspaceWorktree && run.Input.Worktree != "" {
+		if g, gerr := e.gitFacts(ctx, it, run.Input); gerr == nil {
+			gitState = g
+		}
+	}
+	var updated store.Run
+	outcome := ""
+	err = e.st.Tx(ctx, func(tx *store.Tx) error {
+		curIt, err := tx.Iteration(ctx, it.ID)
+		if err != nil {
+			return err
+		}
+		r, err := tx.Run(ctx, runID)
+		if err != nil {
+			return err
+		}
+		if r.EndedAt != 0 || r.Result.Takeover == nil {
+			updated = r
+			return nil
+		}
+		from := r.State
+		seq := r.Result.Takeovers
+		priorTurnID := r.Result.Takeover.PriorTurnID
+		r.Result.Takeover = nil
+
+		priorAborted := priorTurnID != "" && got != nil && got.LatestTurn != nil &&
+			got.LatestTurn.TurnID == priorTurnID && got.LatestTurn.Status == sdk.TopicTurnStatusRunning
+		busy := got != nil && (got.Topic.Busy ||
+			(got.LatestTurn != nil && got.LatestTurn.Status == sdk.TopicTurnStatusRunning) ||
+			(got.Topic.BackgroundTasks != nil && *got.Topic.BackgroundTasks > 0)) && !priorAborted
+
+		var doneFact *store.TurnFact
+		if !busy && got != nil && got.LatestTurn != nil && got.LatestTurn.Status == sdk.TopicTurnStatusDone {
+			lt := got.LatestTurn
+			bg := lt.BackgroundTasks
+			if got.Topic.BackgroundTasks != nil {
+				bg = got.Topic.BackgroundTasks
+			}
+			f := store.TurnFact{TurnID: lt.TurnID, TurnSeq: lt.TurnSeq, Status: string(lt.Status), Background: bg,
+				StartedAt: lt.StartedAt, EndedAt: lt.EndedAt, Error: firstNonEmpty(lt.Error, lt.FailureReason, lt.Refused)}
+			if belongs(r, f) && settled(&f) {
+				doneFact = &f
+			}
+		}
+
+		alreadyRecorded := false
+		if r.Role == store.RoleWork && r.Task != "" {
+			outs, oerr := tx.Outputs(ctx, curIt.ID)
+			if oerr != nil {
+				return oerr
+			}
+			for _, o := range outs {
+				if o.Task == r.Task && o.RunID == r.ID {
+					alreadyRecorded = true
+					break
+				}
+			}
+		}
+		reviewRecorded := false
+		if r.Role == store.RoleReview && r.Task != "" && r.Input.OutputRev > 0 {
+			if out, oerr := tx.Output(ctx, curIt.ID, r.Task, r.Input.OutputRev); oerr == nil && out.Review != nil {
+				reviewRecorded = true
+			} else if oerr != nil && !errors.Is(oerr, store.ErrNotFound) {
+				return oerr
+			}
+		}
+
+		worktreeHasCommits := r.Role == store.RoleWork && it.Config.Workspace == WorkspaceWorktree &&
+			gitState != nil && gitState.Commits > 0 && hasNewGitCommits(ctx, tx, curIt.ID, r.Task, gitState.Head)
+		canCollectDone := doneFact != nil && r.Role != store.RoleReview &&
+			(r.Role != store.RoleWork || it.Config.Workspace != WorkspaceWorktree || worktreeHasCommits)
+		switch {
+		case alreadyRecorded || reviewRecorded:
+			r.State, r.EndedAt = store.RunCollected, tx.Now()
+			r.Result.PausedAt, r.Result.TopicPaused = 0, false
+			outcome = "collected"
+		case busy:
+			r.State = store.RunWorking
+			r.Result.PausedAt, r.Result.TopicPaused = 0, false
+			if got.LatestTurn != nil {
+				if got.LatestTurn.TurnID != "" {
+					r.TurnID = got.LatestTurn.TurnID
+				}
+				if got.LatestTurn.TurnSeq > 0 {
+					r.TurnSeq = got.LatestTurn.TurnSeq
+				}
+			}
+			outcome = "working"
+		case canCollectDone:
+			r.Result.Last = doneFact
+			r.State = store.RunCollecting
+			r.Result.PausedAt, r.Result.TopicPaused = 0, false
+			outcome = "collecting"
+		case worktreeHasCommits:
+			r.State, r.EndedAt = store.RunCollected, tx.Now()
+			r.Result.PausedAt, r.Result.TopicPaused = 0, false
+			m := manifest(store.ReplyFacts{Status: "none"}, gitState, "")
+			if _, err := e.newOutput(ctx, tx, curIt, r.Task, r.ID, r.Input.SpecRev, m, ""); err != nil {
+				return err
+			}
+			outcome = "collected"
+		default:
+			r.State = store.RunPaused
+			r.Result.PausedAt = tx.Now()
+			r.Result.TopicPaused = false
+			if curIt.State == store.StateRunning {
+				outcome = "resuming"
+			} else {
+				outcome = "paused"
+			}
+		}
+
+		if err := tx.SaveRun(ctx, r, from); err != nil {
+			return err
+		}
+		if _, err := tx.Record(ctx, store.HistoryEntry{IID: curIt.ID, Task: r.Task,
+			EventKey: fmt.Sprintf("handback:%s:%d", r.ID, seq), Actor: a.label(), Kind: "session_handed_back",
+			Detail: mustJSON(map[string]any{"run": r.ID, "topicId": r.TopicID, "role": r.Role, "outcome": outcome, "reason": reason})}); err != nil {
+			return err
+		}
+		if reqKey != "" {
+			if _, err := tx.Record(ctx, store.HistoryEntry{IID: curIt.ID, Task: r.Task, EventKey: reqKey, Actor: a.label(), Kind: "request",
+				Detail: mustJSON(map[string]string{"op": string(OpHandback), "run": r.ID})}); err != nil {
+				return err
+			}
+		}
+		updated = r
+		return nil
+	})
+	if err != nil {
+		return store.Run{}, "", err
+	}
+	if outcome == "working" {
+		e.clearChecked(updated.ID)
+	}
+	return updated, outcome, nil
+}
+
+func hasNewGitCommits(ctx context.Context, tx *store.Tx, iid, taskID, head string) bool {
+	if head == "" {
+		return false
+	}
+	t, err := tx.Task(ctx, iid, taskID)
+	if err != nil || t.OutputRev == 0 {
+		return true
+	}
+	out, err := tx.Output(ctx, iid, taskID, t.OutputRev)
+	if err != nil || out.Manifest.Git == nil {
+		return true
+	}
+	return out.Manifest.Git.Head != head
+}
+
+func (e *Engine) sessionChanged(ctx context.Context, it store.Iteration, r store.Run, outcome string) (SessionChanged, error) {
+	var ids []string
+	if r.Task != "" {
+		ids = []string{r.Task}
+	}
+	ch, err := e.changedRows(ctx, it, ids...)
+	if err != nil {
+		return SessionChanged{}, err
+	}
+	return SessionChanged{
+		Iteration: it.ID,
+		Task:      r.Task,
+		RunID:     r.ID,
+		TopicID:   r.TopicID,
+		Role:      r.Role,
+		TakenOver: r.Result.Takeover,
+		Outcome:   outcome,
+		Tasks:     ch.Tasks,
+		Needs:     ch.Needs,
+	}, nil
 }

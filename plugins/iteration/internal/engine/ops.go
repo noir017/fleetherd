@@ -57,6 +57,8 @@ const (
 	OpPause        Op = "pause"
 	OpResume       Op = "resume"
 	OpTerminate    Op = "terminate"
+	OpTakeover     Op = "takeover"
+	OpHandback     Op = "handback"
 	OpCreate       Op = "create"
 	OpSettings     Op = "settings"
 	OpMemoryWrite  Op = "memory.write"
@@ -197,10 +199,20 @@ func (e *Engine) binding(ctx context.Context, a Actor) (*store.Run, error) {
 		return nil, nil
 	}
 	runs, err := e.st.RunsByTopic(ctx, a.ID)
-	if err != nil || len(runs) == 0 {
+	if err != nil {
 		return nil, err
 	}
-	return &runs[len(runs)-1], nil
+	if len(runs) > 0 {
+		return &runs[len(runs)-1], nil
+	}
+	it, err := e.st.IterationByMainTopic(ctx, a.ID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &store.Run{IID: it.ID, Role: store.RoleManager, TopicID: a.ID}, nil
 }
 
 // bindIteration names the iteration of the caller's session when they named none.

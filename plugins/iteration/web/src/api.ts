@@ -142,6 +142,7 @@ export interface TaskRow {
   readonly workTopicId?: string;
   readonly reviewTopicId?: string;
   readonly runState?: string;
+  readonly takenOver?: { readonly by: ActorRef; readonly at: number; readonly reason?: string };
   readonly gaps?: readonly string[];
   readonly review?: Verdict;
   readonly accepted?: boolean;
@@ -208,6 +209,7 @@ export interface Run {
   readonly error?: Said;
   readonly reason?: string;
   readonly brief?: string;
+  readonly takenOver?: { readonly by: ActorRef; readonly at: number; readonly reason?: string };
   readonly outputRev?: number;
   readonly startedAt: number;
   readonly endedAt?: number;

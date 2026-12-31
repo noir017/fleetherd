@@ -28,6 +28,7 @@ const (
 	WaitCheckEnv      = "check_env"
 	WaitCheckDenied   = "check_denied"
 	WaitInputs        = "inputs_unavailable"
+	WaitTakenOver     = "taken_over"
 	// WaitAgents: every candidate for the task's next session is unavailable. It ends by itself when one is back,
 	// waits for nobody and holds no slot.
 	WaitAgents = "agents_unavailable"
@@ -271,7 +272,7 @@ func workTopicKey(it store.Iteration, task, agent string) string {
 
 // The tools a review session and the main agent are given; their actions are tool.*.
 var boundTools = []string{"view", "add_tasks", "edit_task", "move_task", "cancel_task", "verify", "accept", "reject", "approve", "set_verification", "retry", "retry_landing", "pause",
-	"resume", "terminate", "create_iteration", "settings", "memory_list", "memory_put", "memory_delete", "requirements"}
+	"resume", "terminate", "takeover", "handback", "create_iteration", "settings", "memory_list", "memory_put", "memory_delete", "requirements"}
 
 // planRun is the next run of a ready task: an executor's, going on in the task's worktree when it has one, or a
 // reviewer's in a session of its own. nil when the task needs no session after all, or when every candidate is
@@ -381,11 +382,17 @@ func (e *Engine) stepRuns(ctx context.Context, it store.Iteration) error {
 }
 
 func (e *Engine) spawnRun(it store.Iteration, r store.Run) {
-	if r.State == store.RunPaused && it.State == store.StatePaused && r.Result.TopicPaused {
-		return
-	}
-	if r.State == store.RunWorking && !e.dueForCheck(r.ID) {
-		return
+	if r.Result.Takeover != nil {
+		if r.Result.Takeover.TopicSynced || r.TopicID == "" {
+			return
+		}
+	} else {
+		if r.State == store.RunPaused && it.State == store.StatePaused && r.Result.TopicPaused {
+			return
+		}
+		if r.State == store.RunWorking && !e.dueForCheck(r.ID) {
+			return
+		}
 	}
 	key := "run:" + r.ID
 	e.spawn(it.ID, key, func(ctx context.Context) error {
@@ -447,6 +454,12 @@ func (e *Engine) stepRun(ctx context.Context, runID string) error {
 	if run.EndedAt != 0 {
 		return nil
 	}
+	if run.Result.Takeover != nil {
+		if !run.Result.Takeover.TopicSynced && run.TopicID != "" {
+			return e.takeoverTopic(ctx, run)
+		}
+		return nil
+	}
 	switch run.State {
 	case store.RunPreparing:
 		return e.prepare(ctx, it, run)
@@ -478,7 +491,7 @@ func (e *Engine) pauseTopic(ctx context.Context, run store.Run) error {
 		return nil
 	}
 	if _, err := e.gw.ControlTopic(ctx, sdk.ControlTopicParams{
-		OperationID: fmt.Sprintf("pause:%s:%d", run.ID, run.Result.Resumes),
+		OperationID: fmt.Sprintf("pause:%s:%d:%d", run.ID, run.Result.Resumes, run.Result.Takeovers),
 		TopicID:     run.TopicID,
 		Action:      sdk.TopicControlActionPause,
 		Reason:      "iteration paused",
@@ -598,7 +611,7 @@ func (e *Engine) failRun(ctx context.Context, runID string, cause error) error {
 	var landingIID string
 	err := e.st.Tx(ctx, func(tx *store.Tx) error {
 		run, err := tx.Run(ctx, runID)
-		if err != nil || run.EndedAt != 0 || run.State == store.RunPaused {
+		if err != nil || run.EndedAt != 0 || run.State == store.RunPaused || run.Result.Takeover != nil {
 			return err
 		}
 		from := run.State
@@ -954,7 +967,10 @@ func runGrant(it store.Iteration, run store.Run) string {
 // return the same session. The session works in the project's root, which outlives every worktree: its message
 // says where to work.
 func (e *Engine) open(ctx context.Context, it store.Iteration, run store.Run) error {
-	title := "main agent"
+	title := "management"
+	if run.Role == store.RoleManager && run.Input.Wake != "" {
+		title = "management · " + run.Input.Wake
+	}
 	switch {
 	case run.Role == store.RoleLanding:
 		title = "landing conflict"
@@ -1137,7 +1153,7 @@ func (e *Engine) noteTurn(ctx context.Context, key, topicID string, fact store.T
 	noted := false
 	err = e.st.Tx(ctx, func(tx *store.Tx) error {
 		r, err := tx.Run(ctx, run.ID)
-		if err != nil || r.EndedAt != 0 || (r.State != store.RunSending && r.State != store.RunWorking) || !belongs(r, fact) {
+		if err != nil || r.EndedAt != 0 || r.Result.Takeover != nil || (r.State != store.RunSending && r.State != store.RunWorking) || !belongs(r, fact) {
 			return err
 		}
 		if last := r.Result.Last; last != nil && last.TurnSeq > fact.TurnSeq && fact.TurnSeq > 0 {
@@ -1169,10 +1185,16 @@ func (e *Engine) noteTurn(ctx context.Context, key, topicID string, fact store.T
 
 // check asks the gateway about a working session no event has settled: after a restart, a gap, or a long quiet.
 func (e *Engine) check(ctx context.Context, run store.Run) error {
+	if run.Result.Takeover != nil {
+		return nil
+	}
 	e.markChecked(run.ID)
 	got, err := e.gw.GetTopic(ctx, sdk.GetTopicParams{TopicID: run.TopicID})
 	if err != nil {
 		return err
+	}
+	if got.Topic.ControlStatus == sdk.TopicControlStatusTakenOver {
+		return e.syncTakenOver(ctx, run.ID, Actor{Kind: ActorHuman}, "")
 	}
 	lt := got.LatestTurn
 	if lt == nil || got.Topic.Busy || lt.Status == sdk.TopicTurnStatusRunning {

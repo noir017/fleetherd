@@ -113,6 +113,7 @@ type Iteration struct {
 	Config      Config `json:"config"`
 	GrantID     string `json:"grantId,omitempty"`
 	BaselineOID string `json:"baselineOid,omitempty"`
+	MainTopicID string `json:"mainTopicId,omitempty"`
 	WakeAt      int64  `json:"wakeAt,omitempty"`
 	CreatedAt   int64  `json:"createdAt"`
 	UpdatedAt   int64  `json:"updatedAt"`
@@ -270,6 +271,16 @@ type TurnFact struct {
 	Error      string `json:"error,omitempty"`
 }
 
+// Takeover records that a person or an agent has taken over one run's session. Stored independently of iteration pause
+// and pause-now so only an explicit handback lifts it.
+type Takeover struct {
+	By          ActorRef `json:"by"`
+	At          int64    `json:"at"`
+	Reason      string   `json:"reason,omitempty"`
+	TopicSynced bool     `json:"topicSynced,omitempty"`
+	PriorTurnID string   `json:"priorTurnId,omitempty"`
+}
+
 type RunResult struct {
 	Last     *TurnFact `json:"last,omitempty"`
 	FirstSeq int       `json:"firstSeq,omitempty"`
@@ -279,6 +290,10 @@ type RunResult struct {
 	PausedAt    int64 `json:"pausedAt,omitempty"`
 	Resumes     int   `json:"resumes,omitempty"`
 	TopicPaused bool  `json:"topicPaused,omitempty"`
+	// Takeover is non-nil while this run's session is taken over; Takeovers counts how many times it has been taken
+	// over, giving each takeover/handback gateway call its own operation id.
+	Takeover  *Takeover `json:"takeover,omitempty"`
+	Takeovers int       `json:"takeovers,omitempty"`
 }
 
 type Run struct {
