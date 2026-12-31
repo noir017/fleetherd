@@ -2,6 +2,7 @@ import { failure, requestId, type Board, type TaskRow } from './api.js';
 import { div, type Ctx } from './dom.js';
 import { extend, word } from './i18n.js';
 import type { TabEnv, TabPart } from './iteration.js';
+import { fetchSettings, memo } from './memo.js';
 import { isFinished } from './model.js';
 
 extend({
@@ -44,8 +45,9 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
   const { ui, t, api } = ctx;
   const root = div('itp-plan-tab');
   host.replaceChildren(root);
-  let settings: Settings | undefined;
-  let board: Board | undefined;
+  let settings: Settings | undefined = memo.settings.get(env.iteration)?.data as Settings | undefined;
+  let board: Board | undefined = env.board();
+  let loadedSeq = memo.settings.get(env.iteration)?.seq ?? -1;
   const chosen = picked.get(env.iteration) ?? new Set<string>();
   picked.set(env.iteration, chosen);
 
@@ -106,19 +108,24 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
   }
 
   async function loadSettings(): Promise<void> {
+    const seq = board?.seq ?? 0;
     try {
-      settings = await api.optional<Settings>('ui.iteration.settings.get', { iteration: env.iteration });
+      settings = await fetchSettings<Settings>(api, env.iteration, seq);
+      loadedSeq = seq;
     } catch {
-      settings = undefined;
+      if (!settings) settings = undefined;
     }
     draw();
   }
 
+  draw();
   void loadSettings();
   return {
     update(b) {
+      const changed = b.seq !== loadedSeq;
       board = b;
       draw();
+      if (changed) void loadSettings();
     },
   };
 }

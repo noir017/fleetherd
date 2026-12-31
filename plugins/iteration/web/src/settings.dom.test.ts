@@ -208,7 +208,6 @@ function setup(opts: {
         acceptance: 'auto',
         reworkLimit: 3,
         planReview: 'first',
-        collab: 'assist',
         commands: { check: ['go test ./...'] },
         ...opts.configPatch,
       },
@@ -328,6 +327,10 @@ test('grouped rows show default dim vs modified bright, single-line summary, and
   // Row-level notes: unavailable worker agent & review-off + auto-accept warning
   assert.match(rowEl(host, 'workers').querySelector('.fh-mgroup-note')?.textContent ?? '', /worker-a/);
   assert.match(rowEl(host, 'verification').querySelector('.fh-mgroup-note')?.textContent ?? '', /second pair of eyes/i);
+
+  // Collab tier row is removed from Settings
+  assert.equal(host.querySelector('[data-group-item="collab"]'), null);
+  assert.doesNotMatch(host.textContent ?? '', /Other plugins may|其他插件可以/);
 });
 
 test('choice setting saves immediately on click with per-option descriptions', async () => {

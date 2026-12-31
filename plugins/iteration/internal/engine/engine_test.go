@@ -155,7 +155,7 @@ func (r *rig) plan(key string, titles ...string) Plan {
 	}
 	cfg := store.Config{Title: "demo", Workspace: WorkspaceWorktree, Host: "local", Root: r.root, TargetBranch: "main",
 		Workers: []store.Candidate{{Agent: "fake", Host: "local"}}, Concurrency: 2, Verification: "none", Acceptance: "auto",
-		PlanReview: "auto", Collab: CollabAssist, Stop: "list"}
+		PlanReview: "auto", Stop: "list"}
 	person := Actor{Kind: ActorHuman, ID: "owner"}
 	return Plan{ID: NewID(), CreateKey: key, Config: cfg, Tasks: NewTasks(person, cfg, key, tasks),
 		Baseline: gitOut(r.t, r.root, "rev-parse", "main"), By: person}

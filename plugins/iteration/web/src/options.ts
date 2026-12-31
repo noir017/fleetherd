@@ -6,7 +6,6 @@ export const OPTIONS = {
   verification: ['all', 'pick', 'none'],
   acceptance: ['auto', 'pick', 'all'],
   planReview: ['first', 'each', 'auto'],
-  collab: ['off', 'observe', 'assist', 'manage'],
 } as const;
 export type OptionKey = keyof typeof OPTIONS;
 
@@ -33,11 +32,6 @@ extend({
     'o.planReview.auto': '不审',
     'o.manager': '主 Agent',
     'o.noManager': '不用',
-    'o.collab': '其他插件可以',
-    'o.collab.off': '不能碰',
-    'o.collab.observe': '只看',
-    'o.collab.assist': '看、加任务、验收',
-    'o.collab.manage': '管理',
     'o.workers': '执行者',
   },
   en: {
@@ -62,11 +56,6 @@ extend({
     'o.planReview.auto': 'Never',
     'o.manager': 'Main agent',
     'o.noManager': 'None',
-    'o.collab': 'Other plugins may',
-    'o.collab.off': 'Not touch it',
-    'o.collab.observe': 'Look',
-    'o.collab.assist': 'Look, add, review',
-    'o.collab.manage': 'Manage',
     'o.workers': 'Workers',
   },
 });

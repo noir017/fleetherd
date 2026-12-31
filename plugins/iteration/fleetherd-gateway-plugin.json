@@ -152,12 +152,12 @@
       {
         "id": "manage.create",
         "title": "Create and start an iteration, with the settings of the create page and its tasks",
-        "params": "{title, root, workspace?: \"worktree\" | \"dir\", stop?: \"list\" | \"goal\" | \"explore\", host?, targetBranch?, workers: [{agent, model?, effort?}] in order of preference, reviewers?: [{agent, model?, effort?}], manager?: {agent, model?, effort?, instructions, wakeEveryMinutes?, reviewEveryTasks?, wakeOnStuck?} or null, schedules?: [{cron, text}], commands?: {check?: [string]}, limits?: {timezone?, window?: {start, end}, deadline?, maxTasks?, dailyTokenLimit?, quotaReservePct?} or null, direction?, goalCriteria?, constraints?, method?, concurrency?: 1-16, verification?: \"all\" | \"pick\" | \"none\", acceptance?: \"auto\" | \"pick\" | \"all\", planReview?: \"auto\" | \"first\" | \"each\", reworkLimit?: 0-100, collab?: \"off\" | \"observe\" | \"assist\" | \"manage\", tasks?: [{title, body?, criteria?, needs?: [task ids], ref?}] or tasksText?, createKey?}: root is an absolute path on host (local if left out); the same createKey again finishes the iteration it made."
+        "params": "{title, root, workspace?: \"worktree\" | \"dir\", stop?: \"list\" | \"goal\" | \"explore\", host?, targetBranch?, workers: [{agent, model?, effort?}] in order of preference, reviewers?: [{agent, model?, effort?}], manager?: {agent, model?, effort?, instructions, wakeEveryMinutes?, reviewEveryTasks?, wakeOnStuck?} or null, schedules?: [{cron, text}], commands?: {check?: [string]}, limits?: {timezone?, window?: {start, end}, deadline?, maxTasks?, dailyTokenLimit?, quotaReservePct?} or null, direction?, goalCriteria?, constraints?, method?, concurrency?: 1-16, verification?: \"all\" | \"pick\" | \"none\", acceptance?: \"auto\" | \"pick\" | \"all\", planReview?: \"auto\" | \"first\" | \"each\", reworkLimit?: 0-100, tasks?: [{title, body?, criteria?, needs?: [task ids], ref?}] or tasksText?, createKey?}: root is an absolute path on host (local if left out); the same createKey again finishes the iteration it made."
       },
       {
         "id": "manage.settings",
         "title": "Change an iteration's settings, or show them; changes apply from the next session on",
-        "params": "{iteration, expectedRevision?, title?, root?, workspace?: \"worktree\" | \"dir\", host?, targetBranch?, workers?: [{agent, model?, effort?}] in order of preference, reviewers?: [{agent, model?, effort?}], manager?: {agent, model?, effort?, instructions, wakeEveryMinutes?, reviewEveryTasks?, wakeOnStuck?} or null, schedules?: [{cron, text}], commands?: {check?: [string]}, limits?: {timezone?, window?: {start, end}, deadline?, maxTasks?, dailyTokenLimit?, quotaReservePct?} or null, direction?, goalCriteria?, constraints?, method?, concurrency?: 1-16, verification?: \"all\" | \"pick\" | \"none\", acceptance?: \"auto\" | \"pick\" | \"all\", planReview?: \"auto\" | \"first\" | \"each\", reworkLimit?: 0-100, collab?: \"off\" | \"observe\" | \"assist\" | \"manage\"}: only what is given changes, from the next session on; with nothing else it shows them; expectedRevision refuses stale updates."
+        "params": "{iteration, expectedRevision?, title?, root?, workspace?: \"worktree\" | \"dir\", host?, targetBranch?, workers?: [{agent, model?, effort?}] in order of preference, reviewers?: [{agent, model?, effort?}], manager?: {agent, model?, effort?, instructions, wakeEveryMinutes?, reviewEveryTasks?, wakeOnStuck?} or null, schedules?: [{cron, text}], commands?: {check?: [string]}, limits?: {timezone?, window?: {start, end}, deadline?, maxTasks?, dailyTokenLimit?, quotaReservePct?} or null, direction?, goalCriteria?, constraints?, method?, concurrency?: 1-16, verification?: \"all\" | \"pick\" | \"none\", acceptance?: \"auto\" | \"pick\" | \"all\", planReview?: \"auto\" | \"first\" | \"each\", reworkLimit?: 0-100}: only what is given changes, from the next session on; with nothing else it shows them; expectedRevision refuses stale updates."
       },
       {
         "id": "manage.memory.list",
@@ -970,16 +970,6 @@
               "type": "integer",
               "description": "Times an output may be sent back before the task waits, 0-100."
             },
-            "collab": {
-              "type": "string",
-              "description": "What other plugins may do with it.",
-              "enum": [
-                "off",
-                "observe",
-                "assist",
-                "manage"
-              ]
-            },
             "tasksText": {
               "type": "string",
               "description": "One task per line; indented lines below a task are its details."
@@ -1115,16 +1105,6 @@
             "reworkLimit": {
               "type": "integer",
               "description": "Times an output may be sent back before the task waits, 0-100."
-            },
-            "collab": {
-              "type": "string",
-              "description": "What other plugins may do with it.",
-              "enum": [
-                "off",
-                "observe",
-                "assist",
-                "manage"
-              ]
             }
           },
           "additionalProperties": false

@@ -118,7 +118,7 @@ func (a *App) planOf(ctx context.Context, eng *engine.Engine, it store.Iteration
 // tasks.add.
 var settingsFields = map[string]bool{"title": true, "workspace": true, "host": true, "root": true, "targetBranch": true, "workers": true,
 	"reviewers": true, "manager": true, "schedules": true, "concurrency": true, "verification": true, "acceptance": true, "planReview": true,
-	"reworkLimit": true, "collab": true, "direction": true, "goalCriteria": true, "constraints": true, "method": true, "commands": true, "limits": true}
+	"reworkLimit": true, "direction": true, "goalCriteria": true, "constraints": true, "method": true, "commands": true, "limits": true}
 
 // settings changes the settings named and keeps the rest; the new settings are checked as the create form is. Named
 // with nothing to change, it answers with the settings as they are.
@@ -141,6 +141,7 @@ func (a *App) settings(ctx context.Context, eng *engine.Engine, c call, raw json
 		}
 		delete(m, "expectedRevision")
 	}
+	delete(m, "collab")
 	for k := range m {
 		if !settingsFields[k] {
 			return nil, &engine.Refusal{Kind: engine.RefusedInvalid, Msg: "there is no setting " + k + "; tasks are added with tasks.add",
@@ -174,7 +175,7 @@ func mergeForm(c store.Config, given map[string]json.RawMessage) map[string]json
 	form := createInput{Title: c.Title, Workspace: c.Workspace, Direction: c.Direction, GoalCriteria: c.GoalCriteria, Constraints: c.Constraints,
 		Method: c.Method, Stop: c.Stop, Host: c.Host, Root: c.Root,
 		TargetBranch: c.TargetBranch, Workers: c.Workers, Reviewers: c.Reviewers, ReworkLimit: &limit, Concurrency: c.Concurrency,
-		Verification: c.Verification, Acceptance: c.Acceptance, PlanReview: c.PlanReview, Collab: c.Collab, Schedules: c.Schedules}
+		Verification: c.Verification, Acceptance: c.Acceptance, PlanReview: c.PlanReview, Schedules: c.Schedules}
 	if c.Manager != nil {
 		m := *c.Manager
 		form.Manager = &m

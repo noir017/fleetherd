@@ -35,7 +35,7 @@ func newDirRig(t *testing.T) *rig {
 func (r *rig) dirPlan(key string, titles ...string) Plan {
 	cfg := store.Config{Title: "folder", Workspace: WorkspaceDir, Host: "local", Root: r.root,
 		Workers: []store.Candidate{{Agent: "fake", Host: "local"}}, Concurrency: 1, Verification: "none", Acceptance: "auto",
-		PlanReview: "auto", Collab: CollabAssist, Stop: "list"}
+		PlanReview: "auto", Stop: "list"}
 	return Plan{ID: NewID(), CreateKey: key, Config: cfg, Tasks: NewTasks(person, cfg, key, titled(titles...)), By: person}
 }
 

@@ -131,7 +131,6 @@ type Config struct {
 	Acceptance   string      `json:"acceptance"`
 	PlanReview   string      `json:"planReview"`
 	ReworkLimit  int         `json:"reworkLimit"`
-	Collab       string      `json:"collab"`
 	Stop         string      `json:"stop"`
 	Commands     Commands    `json:"commands,omitempty"`
 	Limits       *Limits     `json:"limits,omitempty"`

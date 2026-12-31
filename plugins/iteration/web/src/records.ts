@@ -2,6 +2,7 @@ import { failure, type HistoryItem } from './api.js';
 import { div } from './dom.js';
 import { extend, word } from './i18n.js';
 import type { TabEnv, TabPart } from './iteration.js';
+import { fetchHistoryFirst, fetchUsage, memo } from './memo.js';
 import { clock, who } from './model.js';
 
 extend({
@@ -142,12 +143,14 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
   const { ui, t, api, locale } = env.ctx;
   const root = div('itp-records');
   host.replaceChildren(root);
-  let items: HistoryItem[] = [];
-  let next: number | undefined;
-  let seq = -1;
+  const cachedHist = memo.history.get(env.iteration);
+  const cachedUsage = memo.usage.get(env.iteration);
+  let items: HistoryItem[] = cachedHist ? [...cachedHist.items] : [];
+  let next: number | undefined = cachedHist?.next;
+  let seq = cachedHist?.seq ?? -1;
   let error = '';
-  let loaded = false;
-  let usage: Usage | undefined;
+  let loaded = !!cachedHist;
+  let usage: Usage | undefined = cachedUsage?.data as Usage | undefined;
 
   const brief = (h: HistoryItem): string => {
     if (h.text) return h.text;
@@ -188,7 +191,11 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
   /** The newest page, or the one before `before`; a fresh first page keeps what was already paged in below it. */
   async function page(before?: number): Promise<void> {
     try {
-      const res = await api.optional<{ items: HistoryItem[]; next?: number }>('ui.iteration.history.list', { iteration: env.iteration, ...(before !== undefined ? { before } : {}), limit: 50 });
+      const curSeq = env.board()?.seq ?? (seq >= 0 ? seq : 0);
+      const res =
+        before === undefined
+          ? await fetchHistoryFirst(api, env.iteration, curSeq)
+          : await api.optional<{ items: HistoryItem[]; next?: number }>('ui.iteration.history.list', { iteration: env.iteration, before, limit: 50 });
       if (res) {
         if (before === undefined) {
           const seen = new Set(res.items.map((h) => h.seq));
@@ -210,9 +217,10 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
 
   async function loadUsage(): Promise<void> {
     try {
-      usage = await api.optional<Usage>('ui.iteration.usage', { iteration: env.iteration });
+      const curSeq = env.board()?.seq ?? (seq >= 0 ? seq : 0);
+      usage = await fetchUsage<Usage>(api, env.iteration, curSeq);
     } catch {
-      usage = undefined;
+      if (!usage) usage = undefined;
     }
     draw();
   }
@@ -225,11 +233,15 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
       if (b.seq !== seq) {
         const first = seq === -1;
         seq = b.seq;
-        if (!first) void page();
+        if (!first) {
+          void page();
+          void loadUsage();
+        }
       }
     },
     shown() {
-      void page();
+      const curSeq = env.board()?.seq ?? seq;
+      if (!loaded || memo.history.get(env.iteration)?.seq !== curSeq) void page();
     },
   };
 }
