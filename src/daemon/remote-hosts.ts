@@ -8,7 +8,7 @@ import { configDir } from '../config/load.js';
 import { commandHint, isBridgedCommand } from '../ipc/commands.js';
 import { packageVersion, remoteBinary, sshTransport } from '../remote/binaries.js';
 import type { RemoteArch, RemoteBinary, Transport } from '../remote/connection.js';
-import { RemoteHost, type CliBridge, type CliSession, type HostHandover, type HostKeep } from '../remote/host.js';
+import { isMcpCli, RemoteHost, type CliBridge, type CliSession, type HostHandover, type HostKeep } from '../remote/host.js';
 import { selfInvocation } from './reverse-cli-shim.js';
 import { defaultIdentityFile, defaultKnownHostsFile, expandLocalHome } from './ssh-identity.js';
 import { envOf } from '../legacy-name.js';
@@ -259,7 +259,7 @@ export class RemoteHosts {
     const timeout = envOf('IPC_TIMEOUT_MS', req.env);
     const stdinTty = envOf('STDIN_TTY', req.env);
     // Bare `mcp` only: anything after it (`mcp --help`) is the CLI's to answer.
-    if (this.mcp && req.argv.length === 1 && req.argv[0] === 'mcp') {
+    if (this.mcp && isMcpCli(req.argv)) {
       return this.mcp(
         { token: req.token, socket: this.socketPath, cwd, home: home(), version: packageVersion(), ipcTimeoutMs: timeout },
         io
@@ -285,7 +285,7 @@ export class RemoteHosts {
       io.out(2, Buffer.from(`fleetherd: ${e.message}\n`));
       io.exit(127);
     });
-    this.commands.add(child);
+    if (!isMcpCli(req.argv)) this.commands.add(child);
     child.on('close', (code) => {
       this.commands.delete(child);
       io.exit(code ?? 1);

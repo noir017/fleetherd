@@ -24,6 +24,7 @@ interface WebviewClient {
   onLocaleChange(handler: (locale: string) => void): () => void;
   onVisibilityChange(handler: (visible: boolean) => void): () => void;
   onParamsChange(handler: (params: unknown) => void): () => void;
+  openTopic(topicId: string): void;
   openView(view: string, options?: unknown): void;
 }
 
@@ -251,6 +252,24 @@ describe('PluginViewHost', () => {
     ]);
     expect(h.calls.filter((c) => c.url === '/api/gateway-plugins/views/open')).toHaveLength(1);
     h.host.dispose();
+  });
+
+  it('opens a topic from a conversation key, a channel/topic address, or a bare id', async () => {
+    const open = vi.fn();
+    const ctx = {
+      events: { on: () => ({ dispose: () => undefined }) },
+      topics: { open },
+    };
+    const h = harness({ ctx: ctx as unknown as PluginContext });
+    await openAndMount(h);
+    h.client().openTopic('web#main#a3cd128e');
+    h.client().openTopic('web:main/a3cd128e');
+    h.client().openTopic('a3cd128e');
+    h.client().openTopic('web#main#');
+    expect(open.mock.calls).toEqual([['a3cd128e'], ['a3cd128e'], ['a3cd128e']]);
+    h.host.dispose();
+    h.client().openTopic('web#main#after-dispose');
+    expect(open).toHaveBeenCalledTimes(3);
   });
 
   it('shows why it cannot open: plugin stopped, refused, topic gone, or a module without defineView', async () => {

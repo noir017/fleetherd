@@ -41,7 +41,7 @@ reach them.
   sends its answer down the resumed link, and `takeBackRun` gives it to whoever claims it. A process
   that exited before the connection closed is not handed over, nor a `run` already answered. What is
   not kept is ended first: processes signalled,
-  operations cancelled, other reverse commands told to run again. Every host connection built
+  operations cancelled, one-shot reverse commands ended with an unknown-outcome error rather than re-run. Every host connection built
   afresh gets an epoch of its own (daemon/remote-hosts.ts), so a daemon never mistakes a new link
   for an old one.
 - **A first contact fails fast.** Before a host has ever answered, a request waits for the first

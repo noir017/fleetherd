@@ -1,6 +1,6 @@
 import type { ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { createReadStream } from 'node:fs';
+import { createReadStream, statSync } from 'node:fs';
 import { FrameDecoder, encodeFrame, type Frame, type FrameHeader } from './frame.js';
 import { ReliableLink, type LinkState, type LinkTransport } from './link.js';
 
@@ -65,6 +65,7 @@ const DEAD_AFTER_MS = 30_000;
 const ATTEMPT_TIMEOUT_MS = 30_000;
 /** Copying the build to a host: ~4 MiB, so allow a slow link its minutes. */
 const UPLOAD_TIMEOUT_MS = 180_000;
+const MAX_INSTALL_ATTEMPTS = 2;
 const BACKOFF_MS = [1_000, 2_000, 4_000, 8_000, 15_000, 30_000];
 /** With nothing using the host for this long, the connection is closed (the host's daemon stays). */
 const IDLE_CLOSE_MS = 5 * 60_000;
@@ -101,7 +102,7 @@ export interface ConnectionOptions {
 
 type LaunchResult =
   | { kind: 'ready'; proc: ChildProcess; rest: Buffer }
-  | { kind: 'need'; arch: string }
+  | { kind: 'need'; arch: string; stderr: string }
   | { kind: 'error'; message: string };
 
 type State = 'idle' | 'connecting' | 'up' | 'down';
@@ -275,32 +276,42 @@ export class HostConnection extends EventEmitter {
 
   /** Start the transport and get to TCR-READY, uploading the build when the host lacks it. */
   private async establish(): Promise<{ proc: ChildProcess; rest: Buffer }> {
-    for (let round = 0; round < 3; round++) {
+    for (let installs = 0; ; installs++) {
       const r = await this.launch(this.bootstrapScript());
       if (r.kind === 'ready') return r;
       if (r.kind === 'error') throw new Error(r.message);
+      if (installs >= MAX_INSTALL_ATTEMPTS) {
+        throw new Error(`fleetherd-remote failed to start after ${MAX_INSTALL_ATTEMPTS} install attempts${r.stderr}`);
+      }
       await this.upload(r.arch);
     }
-    throw new Error('fleetherd-remote was uploaded but the host still does not run it');
   }
 
   bootstrapScript(): string {
     const arm = (arch: RemoteArch): string => {
       const b = this.opts.binary(arch);
-      return b
-        ? `v=${b.version}; s=${b.sha256}`
-        : `echo "TCR-ERROR this gateway carries no fleetherd-remote build for ${arch}"; exit 0`;
+      if (!b) return `echo "TCR-ERROR this gateway carries no fleetherd-remote build for ${arch}"; exit 0`;
+      const sz = binarySize(b);
+      return `v=${b.version}; s=${b.sha256}${sz !== undefined ? `; sz=${sz}` : ''}`;
     };
     // POSIX sh only, single-quote free (it is passed inside single quotes), and run through
     // `sh -c` so a user whose login shell is fish or zsh gets the same parse.
     return [
       `[ "$(uname -s)" = Linux ] || { echo "TCR-ERROR unsupported system: $(uname -s)"; exit 0; }`,
       ...LEGACY_HOST_DIR_MOVE,
-      `m=$(uname -m)`,
+      `m=$(uname -m); sz=`,
       `case "$m" in x86_64|amd64) ${arm('amd64')};; aarch64|arm64) ${arm('arm64')};;`,
       `*) echo "TCR-ERROR unsupported architecture: $m"; exit 0;; esac`,
       `p="$HOME/.fleetherd/remote/$v/fleetherd-remote"`,
-      `if [ -x "$p" ]; then "$p" attach --ns ${this.opts.ns} --version "$v" --sha256 "$s"; rc=$?; [ $rc -eq 3 ] || exit $rc; fi`,
+      `if [ -x "$p" ]; then`,
+      `  "$p" attach --ns ${this.opts.ns} --version "$v" --sha256 "$s"; rc=$?`,
+      `  if [ $rc -ne 3 ]; then`,
+      `    ok=1`,
+      `    if [ -n "$sz" ]; then set -- $(wc -c < "$p" 2>/dev/null); [ "$1" = "$sz" ] || ok=0; fi`,
+      `    if [ $ok -eq 1 ] && [ -n "$s" ] && command -v sha256sum >/dev/null 2>&1; then set -- $(sha256sum "$p" 2>/dev/null); [ "$1" = "$s" ] || ok=0; fi`,
+      `    [ $ok -eq 1 ] && exit $rc`,
+      `  fi`,
+      `fi`,
       `echo "TCR-NEED $m"`,
     ].join('\n');
   }
@@ -333,7 +344,7 @@ export class HostConnection extends EventEmitter {
           const line = text.subarray(0, nl).toString('utf8').trim();
           text = text.subarray(nl + 1);
           if (line === 'TCR-READY') return finish({ kind: 'ready', proc, rest: Buffer.from(text) });
-          if (line.startsWith('TCR-NEED')) return finish({ kind: 'need', arch: line.split(/\s+/)[1] ?? '' });
+          if (line.startsWith('TCR-NEED')) return finish({ kind: 'need', arch: line.split(/\s+/)[1] ?? '', stderr: tail(stderr) });
           if (line.startsWith('TCR-ERROR')) return finish({ kind: 'error', message: line.slice('TCR-ERROR'.length).trim() });
           if (line.startsWith('TCR-MOVED')) console.log(`[remote] ${this.opts.hostId}: moved ${line.slice('TCR-MOVED'.length).trim()}`);
           // Anything else before the marker is the host's shell talking (a banner from an rc file).
@@ -352,6 +363,26 @@ export class HostConnection extends EventEmitter {
     });
   }
 
+  uploadScript(bin: RemoteBinary, size = binarySize(bin)): string {
+    const checkSize =
+      size !== undefined
+        ? `set -- $(wc -c < "$t") && [ "\${1:-0}" -eq ${size} ] || { rm -f "$t"; echo "upload incomplete: got \${1:-0} of ${size} bytes" >&2; exit 1; }`
+        : undefined;
+    const checkSum = bin.sha256
+      ? `if command -v sha256sum >/dev/null 2>&1; then set -- $(sha256sum "$t") && [ "$1" = "${bin.sha256}" ] || { rm -f "$t"; echo "upload checksum mismatch" >&2; exit 1; }; fi`
+      : undefined;
+    return [
+      `umask 077`,
+      `d="$HOME/.fleetherd/remote/${bin.version}"`,
+      `t="$d/.upload.$$"`,
+      `mkdir -p "$d" || exit 1`,
+      `cat > "$t" || { rm -f "$t"; exit 1; }`,
+      ...(checkSize ? [checkSize] : []),
+      ...(checkSum ? [checkSum] : []),
+      `chmod 700 "$t" && mv -f "$t" "$d/fleetherd-remote" && echo TCR-UPLOADED || { rm -f "$t"; exit 1; }`,
+    ].join('\n');
+  }
+
   /** Copy the build for `arch` into its version directory on the host, atomically. */
   private upload(arch: string): Promise<void> {
     const key: RemoteArch | undefined =
@@ -359,11 +390,7 @@ export class HostConnection extends EventEmitter {
     const bin = key ? this.opts.binary(key) : undefined;
     if (!bin) return Promise.reject(new Error(`this gateway carries no fleetherd-remote build for ${arch}`));
     console.log(`[remote] ${this.opts.hostId}: installing fleetherd-remote ${bin.version} (${key})`);
-    const script = [
-      `umask 077`,
-      `d="$HOME/.fleetherd/remote/${bin.version}"`,
-      `mkdir -p "$d" && cat > "$d/.upload.$$" && chmod 700 "$d/.upload.$$" && mv -f "$d/.upload.$$" "$d/fleetherd-remote" && echo TCR-UPLOADED`,
-    ].join('\n');
+    const script = this.uploadScript(bin);
     return new Promise<void>((resolve, reject) => {
       const proc = this.opts.transport(script);
       let out = '';
@@ -384,7 +411,10 @@ export class HostConnection extends EventEmitter {
         if (code === 0 && out.includes('TCR-UPLOADED')) resolve();
         else reject(new Error(`upload failed (exit ${code})${tail(stderr)}`));
       });
-      if (proc.stdin) createReadStream(bin.path).on('error', reject).pipe(proc.stdin);
+      if (proc.stdin) {
+        proc.stdin.on('error', () => {});
+        createReadStream(bin.path).on('error', reject).pipe(proc.stdin);
+      }
     });
   }
 
@@ -522,6 +552,14 @@ export class HostConnection extends EventEmitter {
       console.log(`[remote] ${this.opts.hostId}: disconnected (${reason})`);
       if (next === 'down') this.emit('down', reason);
     }
+  }
+}
+
+function binarySize(bin: RemoteBinary): number | undefined {
+  try {
+    return statSync(bin.path).size;
+  } catch {
+    return undefined;
   }
 }
 
