@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -269,6 +270,50 @@ func TestPausingIsThePersonsOrAManagingPlugins(t *testing.T) {
 	}
 	if it, _ := st.Iteration(ctx, "i1"); it.State != store.StateTerminated {
 		t.Fatal(it.State)
+	}
+}
+
+// What a manage action says it takes names every field its tool takes, so plugin-actions does not fall behind the tools.
+func TestManageActionsSayEveryFieldTheirToolTakes(t *testing.T) {
+	raw, err := os.ReadFile("../../fleetherd-gateway-plugin.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m struct {
+		Contributes struct {
+			SessionActions []struct{ ID, Params string } `json:"sessionActions"`
+			Tools          []struct {
+				Action      string
+				InputSchema struct {
+					Properties map[string]json.RawMessage
+				} `json:"inputSchema"`
+			}
+		}
+	}
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err)
+	}
+	params := map[string]string{}
+	for _, a := range m.Contributes.SessionActions {
+		if strings.HasPrefix(a.ID, "manage.") {
+			if a.Params == "" {
+				t.Errorf("%s says nothing of what it takes", a.ID)
+			}
+			params[a.ID] = a.Params
+		}
+	}
+	word := regexp.MustCompile(`[A-Za-z]+`)
+	for _, tool := range m.Contributes.Tools {
+		id := "manage." + strings.TrimPrefix(tool.Action, "tool.")
+		said := map[string]bool{}
+		for _, w := range word.FindAllString(params[id], -1) {
+			said[w] = true
+		}
+		for field := range tool.InputSchema.Properties {
+			if name := strings.TrimSuffix(field, "Json"); !said[name] {
+				t.Errorf("%s does not say it takes %s, which %s takes", id, name, tool.Action)
+			}
+		}
 	}
 }
 

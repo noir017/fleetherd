@@ -105,7 +105,7 @@ plugins:
   - 位置：git 仓库（`targetBranch: main`；启动时在仓库里打 tag `iteration/<id>/start`，不克隆；每件任务在 `.worktrees/` 下有自己的 worktree，会话开在仓库根目录），或普通目录（任务一件接一件，回复就是成果）。目录必须在某个 agent 的工作目录里。
   - `concurrency: 2`，验收 `all`（`all` | `pick` | `none`；结论用工具交，任何 agent 都能调，例如 `fleetherd plugin-call iteration manage.verify`），接收 `pick`（`auto` | `pick` | `all`），计划审核 `first`（`auto` | `first` | `each`），返工上限 `3`，与其他插件协作 `assist`（`off` | `observe` | `assist` | `manage`）。
   - 可选：主 Agent（你写的指令和叫醒间隔）和定时（cron 表达式加每次触发要加的任务）。
-  - 页面上人能做的，agent 都能做：`fleetherd plugin-call iteration manage.create` 用新建页的字段新建并启动一个迭代，`manage.settings` 在迭代运行中改设置（从下一次派工起生效；位置保持新建时的），`manage.accept`、`manage.reject`、`manage.approve`、`manage.verification`、`manage.retry`、`manage.pause`、`manage.resume`、`manage.terminate` 用来决定和操作。迭代开的会话里也有同样的工具。这些操作需要的授权按发起它的那个对话的 `delegation.confirm` 处理，和子代理一样。
+  - 页面上人能做的，agent 都能做：`fleetherd plugin-call iteration manage.create` 用新建页的字段新建并启动一个迭代，`manage.settings` 在迭代运行中改设置（从下一次派工起生效；位置保持新建时的），`manage.accept`、`manage.reject`、`manage.approve`、`manage.verification`、`manage.retry`、`manage.pause`、`manage.resume`、`manage.terminate` 用来决定和操作。迭代开的会话里也有同样的工具。这些操作需要的授权按发起它的那个对话的 `delegation.confirm` 处理，和子代理一样。`fleetherd plugin-actions iteration` 列出这些操作和各自要传的 JSON。
 - **尚未验证**：真手机、真的远程主机。
 
 ## 守护进程运行时改配置
