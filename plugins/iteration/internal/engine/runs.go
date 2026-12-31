@@ -901,7 +901,10 @@ func runGrant(it store.Iteration, run store.Run) string {
 // return the same session. The session works in the project's root, which outlives every worktree: its message
 // says where to work.
 func (e *Engine) open(ctx context.Context, it store.Iteration, run store.Run) error {
-	title := "main agent"
+	title := "management"
+	if run.Role == store.RoleManager && run.Input.Wake != "" {
+		title = "management · " + run.Input.Wake
+	}
 	switch {
 	case run.Role == store.RoleLanding:
 		title = "landing conflict"

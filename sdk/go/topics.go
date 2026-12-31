@@ -212,6 +212,7 @@ type EnsureTopicParams struct {
 	Model       string           `json:"model,omitempty"`
 	Effort      string           `json:"effort,omitempty"`
 	Tools       []string         `json:"tools,omitempty"`
+	ScopeID     string           `json:"scopeId,omitempty"`
 	Pinned      *bool            `json:"pinned,omitempty"`
 }
 

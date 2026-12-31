@@ -5,6 +5,8 @@ export type GroupableTopic = Pick<Topic, 'id' | 'parent' | 'managed'>;
 const displayParentCache = new WeakMap<readonly GroupableTopic[], { len: number; map: ReadonlyMap<string, string> }>();
 
 function compareAnchor(a: GroupableTopic, b: GroupableTopic): number {
+  const primaryDiff = Number(b.managed?.role === 'primary') - Number(a.managed?.role === 'primary');
+  if (primaryDiff !== 0) return primaryDiff;
   const rootDiff = Number(Boolean(b.managed?.groupRoot)) - Number(Boolean(a.managed?.groupRoot));
   if (rootDiff !== 0) return rootDiff;
   const aAt = a.managed?.createdAt ?? Number.MAX_SAFE_INTEGER;
@@ -16,7 +18,7 @@ function compareAnchor(a: GroupableTopic, b: GroupableTopic): number {
 /**
  * Resolves the sidebar display parent for each topic without mutating real delegation (`Topic.parent`).
  * Real `parent` always takes precedence; otherwise topics sharing `managed.group` collapse under one
- * deterministic group entry (`managed.groupRoot` first, then earliest `managed.createdAt`, then `id`).
+ * deterministic group entry (`role === 'primary'` first, then `managed.groupRoot`, then earliest `managed.createdAt`, then `id`).
  */
 export function displayParents(topics: readonly GroupableTopic[]): ReadonlyMap<string, string> {
   const cached = displayParentCache.get(topics);

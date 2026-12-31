@@ -832,3 +832,37 @@ func TestPlanAdjustmentsThroughAllEntrances(t *testing.T) {
 		t.Fatalf("ui.iteration.task.cancel result: %+v", can)
 	}
 }
+
+func TestPersistentMainTopicBindingAndSettingsExpectedRevision(t *testing.T) {
+	a, st := newApp(t)
+	ctx := context.Background()
+	const mainTopic = "web#main#persistent"
+	if err := st.SetMainTopicID(ctx, "i1", mainTopic); err != nil {
+		t.Fatal(err)
+	}
+
+	// Bound main topic can call tool.view without naming iteration.
+	out, err := session(a, mainTopic, "tool.view", map[string]any{})
+	if err != nil {
+		t.Fatalf("tool.view from main topic: %v", err)
+	}
+	board := out.(engine.Board)
+	if board.Iteration.ID != "i1" || board.Iteration.MainTopicID != mainTopic {
+		t.Fatalf("unexpected board from main topic: %+v", board.Iteration)
+	}
+
+	// Settings read from main topic returns current revision.
+	it, _ := st.Iteration(ctx, "i1")
+	// Stale expectedRevision is refused before touching config.
+	_, err = session(a, mainTopic, "tool.settings", map[string]any{
+		"expectedRevision": it.Revision + 99,
+		"direction":        "should fail",
+	})
+	if rpcCode(err) != sdk.ErrCodeInvalidParams || !strings.Contains(err.Error(), "changed since revision") {
+		t.Fatalf("expected stale revision refusal, got: %v", err)
+	}
+	after, _ := st.Iteration(ctx, "i1")
+	if after.Config.Direction != "" {
+		t.Fatalf("stale settings call mutated direction: %q", after.Config.Direction)
+	}
+}

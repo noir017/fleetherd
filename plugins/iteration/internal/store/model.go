@@ -113,6 +113,7 @@ type Iteration struct {
 	Config      Config `json:"config"`
 	GrantID     string `json:"grantId,omitempty"`
 	BaselineOID string `json:"baselineOid,omitempty"`
+	MainTopicID string `json:"mainTopicId,omitempty"`
 	WakeAt      int64  `json:"wakeAt,omitempty"`
 	CreatedAt   int64  `json:"createdAt"`
 	UpdatedAt   int64  `json:"updatedAt"`

@@ -134,6 +134,13 @@ func (a *App) settings(ctx context.Context, eng *engine.Engine, c call, raw json
 		}
 		delete(m, "iteration")
 	}
+	var expectedRevision int64
+	if v, ok := m["expectedRevision"]; ok {
+		if err := json.Unmarshal(v, &expectedRevision); err != nil || expectedRevision < 0 {
+			return nil, sdk.NewRPCError(sdk.ErrCodeInvalidParams, "expectedRevision is a non-negative integer", nil)
+		}
+		delete(m, "expectedRevision")
+	}
 	for k := range m {
 		if !settingsFields[k] {
 			return nil, &engine.Refusal{Kind: engine.RefusedInvalid, Msg: "there is no setting " + k + "; tasks are added with tasks.add",
@@ -141,7 +148,7 @@ func (a *App) settings(ctx context.Context, eng *engine.Engine, c call, raw json
 		}
 	}
 	var formErr error
-	res, err := eng.Reconfigure(ctx, c.actor, iid, c.approval, func(it store.Iteration) (store.Config, []*store.Msg) {
+	res, err := eng.ReconfigureWithRevision(ctx, c.actor, iid, expectedRevision, c.approval, func(it store.Iteration) (store.Config, []*store.Msg) {
 		in, err := decodeForm(mergeForm(it.Config, m))
 		if err != nil {
 			formErr = err

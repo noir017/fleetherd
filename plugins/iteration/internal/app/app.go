@@ -151,16 +151,28 @@ func (a *App) eventsDeliver(ctx context.Context, raw json.RawMessage) (any, erro
 			}
 			continue
 		}
-		if ev.Source != sdk.EventSourceGatewayTopics || ev.Type != sdk.EventTopicTurnEnded {
+		if ev.Source != sdk.EventSourceGatewayTopics {
 			continue
 		}
-		var turn sdk.TopicTurnRecord
-		if err := json.Unmarshal(ev.Data, &turn); err != nil || turn.TopicID == "" {
-			a.logf("event %s: unreadable turn: %v", ev.ID, err)
-			continue
-		}
-		if err := eng.TurnEnded(ctx, ev.ID, turn); err != nil {
-			return nil, err
+		switch ev.Type {
+		case sdk.EventTopicInbound:
+			var inb sdk.TopicInboundMessage
+			if err := json.Unmarshal(ev.Data, &inb); err != nil || inb.TopicID == "" || inb.InboundID == "" {
+				a.logf("event %s: unreadable inbound: %v", ev.ID, err)
+				continue
+			}
+			if err := eng.TopicInbound(ctx, ev.ID, inb); err != nil {
+				return nil, err
+			}
+		case sdk.EventTopicTurnEnded:
+			var turn sdk.TopicTurnRecord
+			if err := json.Unmarshal(ev.Data, &turn); err != nil || turn.TopicID == "" {
+				a.logf("event %s: unreadable turn: %v", ev.ID, err)
+				continue
+			}
+			if err := eng.TurnEnded(ctx, ev.ID, turn); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return map[string]any{}, nil

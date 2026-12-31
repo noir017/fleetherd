@@ -218,6 +218,9 @@ type SettingsView struct {
 
 // Settings shows what an iteration was set up with; nothing here changes it.
 func (e *Engine) Settings(ctx context.Context, a Actor, in IterationInput) (SettingsView, error) {
+	if err := e.bindIteration(ctx, a, &in.Iteration); err != nil {
+		return SettingsView{}, err
+	}
 	if in.Iteration == "" {
 		return SettingsView{}, refuse(RefusedInvalid, say("need_iteration"), "say which iteration")
 	}

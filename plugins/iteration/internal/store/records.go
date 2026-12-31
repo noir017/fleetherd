@@ -8,22 +8,22 @@ import (
 	"strings"
 )
 
-const iterationCols = `id, create_key, state, state_reason, revision, config, grant_id, baseline_oid, wake_at, created_at, updated_at`
+const iterationCols = `id, create_key, state, state_reason, revision, config, grant_id, baseline_oid, main_topic_id, wake_at, created_at, updated_at`
 
 type scanner interface{ Scan(dest ...any) error }
 
 func scanIteration(r scanner) (Iteration, error) {
 	var it Iteration
-	var reason, cfg, grant, base sql.NullString
+	var reason, cfg, grant, base, mainTopic sql.NullString
 	var wake sql.NullInt64
-	if err := r.Scan(&it.ID, &it.CreateKey, &it.State, &reason, &it.Revision, &cfg, &grant, &base, &wake, &it.CreatedAt, &it.UpdatedAt); err != nil {
+	if err := r.Scan(&it.ID, &it.CreateKey, &it.State, &reason, &it.Revision, &cfg, &grant, &base, &mainTopic, &wake, &it.CreatedAt, &it.UpdatedAt); err != nil {
 		return it, err
 	}
 	c, err := fromJSON[Config](cfg)
 	if err != nil {
 		return it, fmt.Errorf("iteration %s config: %w", it.ID, err)
 	}
-	it.Config, it.StateReason, it.GrantID, it.BaselineOID, it.WakeAt = c, readMsg(reason), grant.String, base.String, wake.Int64
+	it.Config, it.StateReason, it.GrantID, it.BaselineOID, it.MainTopicID, it.WakeAt = c, readMsg(reason), grant.String, base.String, mainTopic.String, wake.Int64
 	return it, nil
 }
 
@@ -41,6 +41,10 @@ func (s *Store) Iteration(ctx context.Context, id string) (Iteration, error) {
 
 func (s *Store) IterationByCreateKey(ctx context.Context, key string) (Iteration, error) {
 	return getIteration(ctx, s.db, "create_key = ?", key)
+}
+
+func (s *Store) IterationByMainTopic(ctx context.Context, topicID string) (Iteration, error) {
+	return getIteration(ctx, s.db, "main_topic_id = ?", topicID)
 }
 
 func (t *Tx) Iteration(ctx context.Context, id string) (Iteration, error) {
@@ -80,9 +84,9 @@ func (t *Tx) InsertIteration(ctx context.Context, it Iteration) (Iteration, bool
 		return it, false, err
 	}
 	it.CreatedAt, it.UpdatedAt, it.Revision = t.now, t.now, 1
-	_, err := t.tx.ExecContext(ctx, `INSERT INTO iterations (`+iterationCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+	_, err := t.tx.ExecContext(ctx, `INSERT INTO iterations (`+iterationCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
 		it.ID, it.CreateKey, it.State, msgCol(it.StateReason), it.Revision, toJSON(it.Config), nullStr(it.GrantID),
-		nullStr(it.BaselineOID), nullInt(it.WakeAt), it.CreatedAt, it.UpdatedAt)
+		nullStr(it.BaselineOID), nullStr(it.MainTopicID), nullInt(it.WakeAt), it.CreatedAt, it.UpdatedAt)
 	return it, true, err
 }
 
@@ -118,6 +122,11 @@ func (t *Tx) UpdateIteration(ctx context.Context, id string, u IterationUpdate) 
 		sets, args = append(sets, "config = ?"), append(args, toJSON(*u.Config))
 	}
 	res, err := t.tx.ExecContext(ctx, "UPDATE iterations SET "+strings.Join(sets, ", ")+" WHERE id = ?", append(args, id)...)
+	return mustOne(res, err)
+}
+
+func (s *Store) SetMainTopicID(ctx context.Context, id, topicID string) error {
+	res, err := s.db.ExecContext(ctx, "UPDATE iterations SET main_topic_id = ?, updated_at = ? WHERE id = ?", nullStr(topicID), s.now(), id)
 	return mustOne(res, err)
 }
 

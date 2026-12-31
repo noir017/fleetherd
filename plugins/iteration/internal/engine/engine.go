@@ -20,6 +20,7 @@ import (
 // Gateway is what the engine asks of the gateway; *sdk.Plugin has all of it.
 type Gateway interface {
 	gitops.Workspace
+	EnsureTopic(ctx context.Context, params sdk.EnsureTopicParams, opts ...sdk.CallOptions) (sdk.EnsureTopicResult, error)
 	OpenWorkSession(ctx context.Context, params sdk.OpenWorkSessionParams, opts ...sdk.CallOptions) (sdk.OpenWorkSessionResult, error)
 	SendTopicMessage(ctx context.Context, params sdk.SendTopicMessageParams, opts ...sdk.CallOptions) (sdk.SendTopicMessageResult, error)
 	ControlTopic(ctx context.Context, params sdk.ControlTopicParams, opts ...sdk.CallOptions) (sdk.ControlTopicResult, error)
@@ -64,6 +65,7 @@ type Engine struct {
 	begins    map[string]*sync.Mutex
 	landing   map[string]landMemo
 	alarms    map[string]time.Time
+	mainSync  map[string]string
 	minute    time.Duration
 	wg        sync.WaitGroup
 }
@@ -91,7 +93,7 @@ func New(o Options) *Engine {
 		st: o.Store, gw: o.Gateway, now: o.Now, logf: o.Logf, changed: o.Changed, every: o.CheckEvery,
 		ctx: ctx, cancel: cancel, wakes: map[string]*wakeState{}, busy: map[string]bool{}, failures: map[string]int{},
 		checked: map[string]time.Time{}, repoLocks: map[string]*sync.Mutex{}, begins: map[string]*sync.Mutex{},
-		landing: map[string]landMemo{}, alarms: map[string]time.Time{}, minute: o.Minute,
+		landing: map[string]landMemo{}, alarms: map[string]time.Time{}, mainSync: map[string]string{}, minute: o.Minute,
 	}
 }
 
@@ -125,6 +127,7 @@ func (e *Engine) Start() error {
 func (e *Engine) Recheck() {
 	e.mu.Lock()
 	clear(e.checked)
+	clear(e.mainSync)
 	e.mu.Unlock()
 	e.WakeAll()
 }
@@ -269,10 +272,14 @@ func (e *Engine) advance(ctx context.Context, iid string) error {
 	case store.StateTerminated:
 		return e.afterEnd(ctx, it)
 	case store.StateCompleted:
+		if it.MainTopicID != "" {
+			e.stepMainTopic(ctx, it)
+		}
 		return e.stepSchedules(ctx, it)
 	default:
 		return nil
 	}
+	e.stepMainTopic(ctx, it)
 	if err := e.stepRuns(ctx, it); err != nil {
 		return err
 	}

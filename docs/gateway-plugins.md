@@ -379,7 +379,7 @@ Topics created and managed by a gateway plugin expose human control buttons dire
 
 ## Sidebar Grouping for Scoped Work Sessions
 
-Work sessions opened by the same gateway plugin with a shared `scopeId` (for example, all sessions belonging to one iteration in the Iteration plugin) are grouped under a single collapsible top-level entry in the WebUI topic list, matching the sub-agent fold UX:
+Managed topics opened or ensured (`topics.open` / `topics.ensure`) by the same gateway plugin with a shared `scopeId` (for example, all sessions belonging to one iteration in the Iteration plugin) are grouped under a single collapsible top-level entry in the WebUI topic list, matching the sub-agent fold UX:
 
-- **Group entry selection**: When the scope has a designated root session (`role: "primary"` or `purpose: "manager"`, such as an iteration's main agent), that topic is the top-level entry and appears once; otherwise, the earliest-created session in the scope acts as the stable group entry, with the remaining sessions nested and collapsed beneath it.
+- **Group entry selection**: When the scope has a persistent primary topic (`role: "primary"`, such as an iteration's main chat), it anchors the group above temporary management sessions (`role: "work"`, `purpose: "manager"`) and worker/review sessions; if no primary topic exists (such as legacy manager topics), `purpose: "manager"` anchors the group, and without either, the earliest-created session acts as the stable group entry.
 - **Display-only hierarchy**: Grouping is derived purely for display from persisted managed-topic metadata (`pluginId`, `scopeId`, `purpose`, `createdAt`), so it covers both existing and newly opened sessions across restarts without mutating real delegation (`Topic.parent`), delegation depth limits, or child-ended notifications, and without spawning any extra agent. Real sub-agents delegated from any session remain nested beneath the session that spawned them.
