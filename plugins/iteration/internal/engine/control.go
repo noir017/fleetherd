@@ -670,6 +670,10 @@ func (e *Engine) reconcileHandback(ctx context.Context, it store.Iteration, runI
 			}
 		}
 
+		worktreeHasCommits := r.Role == store.RoleWork && it.Config.Workspace == WorkspaceWorktree &&
+			gitState != nil && gitState.Commits > 0 && hasNewGitCommits(ctx, tx, curIt.ID, r.Task, gitState.Head)
+		canCollectDone := doneFact != nil && r.Role != store.RoleReview &&
+			(r.Role != store.RoleWork || it.Config.Workspace != WorkspaceWorktree || worktreeHasCommits)
 		switch {
 		case alreadyRecorded || reviewRecorded:
 			r.State, r.EndedAt = store.RunCollected, tx.Now()
@@ -687,12 +691,12 @@ func (e *Engine) reconcileHandback(ctx context.Context, it store.Iteration, runI
 				}
 			}
 			outcome = "working"
-		case doneFact != nil:
+		case canCollectDone:
 			r.Result.Last = doneFact
 			r.State = store.RunCollecting
 			r.Result.PausedAt, r.Result.TopicPaused = 0, false
 			outcome = "collecting"
-		case r.Role == store.RoleWork && gitState != nil && gitState.Commits > 0 && hasNewGitCommits(ctx, tx, curIt.ID, r.Task, gitState.Head):
+		case worktreeHasCommits:
 			r.State, r.EndedAt = store.RunCollected, tx.Now()
 			r.Result.PausedAt, r.Result.TopicPaused = 0, false
 			m := manifest(store.ReplyFacts{Status: "none"}, gitState, "")

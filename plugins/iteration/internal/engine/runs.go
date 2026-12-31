@@ -442,7 +442,7 @@ func (e *Engine) pauseTopic(ctx context.Context, run store.Run) error {
 		return nil
 	}
 	if _, err := e.gw.ControlTopic(ctx, sdk.ControlTopicParams{
-		OperationID: fmt.Sprintf("pause:%s:%d", run.ID, run.Result.Resumes),
+		OperationID: fmt.Sprintf("pause:%s:%d:%d", run.ID, run.Result.Resumes, run.Result.Takeovers),
 		TopicID:     run.TopicID,
 		Action:      sdk.TopicControlActionPause,
 		Reason:      "iteration paused",

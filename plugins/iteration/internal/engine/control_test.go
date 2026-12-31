@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -660,6 +661,117 @@ func TestHandbackReconcilesProgressWithoutDuplicateExecutionAndRespectsPausedIte
 	}
 
 	// Resuming the iteration now dispatches and completes t2.
+	if _, err := r.eng.Resume(ctx, person, IterationInput{Iteration: it.ID}); err != nil {
+		t.Fatal(err)
+	}
+	r.waitState(it.ID, store.StateCompleted, 20*time.Second)
+}
+
+func TestHandbackAfterHumanChatWithoutCommitsResumesExecution(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	r.gw.holdTurn = make(chan struct{})
+	it := r.begin(func(c *store.Config) { plainSettings(c) }, titled("only")...)
+	waitFor(t, func() bool {
+		runs, _ := r.st.TaskRuns(ctx, it.ID, "t1")
+		return len(runs) == 1 && runs[0].TopicID != "" && runs[0].State == store.RunWorking
+	})
+	runs, _ := r.st.TaskRuns(ctx, it.ID, "t1")
+	topicID := runs[0].TopicID
+
+	if _, err := r.eng.Takeover(ctx, person, SessionInput{Iteration: it.ID, Task: "t1", Reason: "checking status"}); err != nil {
+		t.Fatal(err)
+	}
+	close(r.gw.holdTurn)
+	waitFor(t, func() bool {
+		r.gw.mu.Lock()
+		defer r.gw.mu.Unlock()
+		return !r.gw.topics[topicID].busy
+	})
+
+	// Simulate a human chat turn completing during takeover without producing any git commit.
+	r.gw.mu.Lock()
+	tp := r.gw.topics[topicID]
+	seq := len(tp.turns) + 1
+	now := time.Now().UnixMilli()
+	chatTurn := &sdk.TopicTurnRecord{
+		TopicID:   topicID,
+		TurnID:    fmt.Sprintf("%s-turn-%d", topicID, seq),
+		TurnSeq:   seq,
+		Status:    sdk.TopicTurnStatusDone,
+		StartedAt: now,
+		EndedAt:   now,
+	}
+	tp.turns = append(tp.turns, chatTurn)
+	tp.replies[seq] = "just checking status, no code changed yet"
+	r.gw.mu.Unlock()
+
+	hb, err := r.eng.Handback(ctx, person, SessionInput{Iteration: it.ID, Task: "t1", Reason: "done chatting"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hb.Outcome != "resuming" {
+		t.Fatalf("expected outcome=resuming after chat-only takeover with 0 commits, got %q", hb.Outcome)
+	}
+	r.waitState(it.ID, store.StateCompleted, 20*time.Second)
+	outs, err := r.st.Outputs(ctx, it.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(outs) != 1 || outs[0].Manifest.Git == nil || outs[0].Manifest.Git.Commits == 0 {
+		t.Fatalf("expected 1 output with real git commits, got %+v", outs)
+	}
+}
+
+func TestPauseNowTakeoverHandbackWhilePausedRepausesGatewayTopic(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	r.gw.holdTurn = make(chan struct{})
+	it := r.begin(func(c *store.Config) { plainSettings(c) }, titled("first", "second")...)
+	waitFor(t, func() bool {
+		runs, _ := r.st.TaskRuns(ctx, it.ID, "t1")
+		return len(runs) == 1 && runs[0].TopicID != "" && runs[0].State == store.RunWorking
+	})
+	runs, _ := r.st.TaskRuns(ctx, it.ID, "t1")
+	run1 := runs[0]
+
+	// 1. Immediate pause -> gateway topic paused with pause:<run>:0:0.
+	if _, err := r.eng.Pause(ctx, person, PauseInput{IterationInput: IterationInput{Iteration: it.ID}, Now: true}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool {
+		cur, err := r.st.Run(ctx, run1.ID)
+		r.gw.mu.Lock()
+		paused := r.gw.topics[run1.TopicID].paused
+		r.gw.mu.Unlock()
+		return err == nil && cur.State == store.RunPaused && cur.Result.TopicPaused && paused
+	})
+
+	// 2. Agent takes over t1 while iteration is paused -> gateway topic becomes taken_over (paused=false).
+	if _, err := r.eng.Takeover(ctx, agentActor, SessionInput{Iteration: it.ID, Task: "t1", Reason: "inspect"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 3. Human hands back via gateway toolbar while iteration is still paused -> gateway topic becomes active,
+	//    then plugin must re-pause it with a fresh OperationID so gateway topic actually returns to paused!
+	if _, err := r.gw.ControlTopic(ctx, sdk.ControlTopicParams{OperationID: "toolbar-hb-paused", TopicID: run1.TopicID, Action: sdk.TopicControlActionHandback}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.eng.ControlChanged(ctx, ControlEvent{
+		TopicID: run1.TopicID, Action: string(sdk.TopicControlActionHandback), Actor: sdk.TopicControlActorHuman, ControlStatus: sdk.TopicControlStatusActive,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool {
+		cur, err := r.st.Run(ctx, run1.ID)
+		r.gw.mu.Lock()
+		paused := r.gw.topics[run1.TopicID].paused
+		taken := r.gw.topics[run1.TopicID].takenOver
+		r.gw.mu.Unlock()
+		return err == nil && cur.State == store.RunPaused && cur.Result.TopicPaused && paused && !taken
+	})
+
+	close(r.gw.holdTurn)
 	if _, err := r.eng.Resume(ctx, person, IterationInput{Iteration: it.ID}); err != nil {
 		t.Fatal(err)
 	}
