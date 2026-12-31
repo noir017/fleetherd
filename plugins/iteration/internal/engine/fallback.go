@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path"
+	"strings"
 	"time"
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/gitops"
@@ -42,6 +44,9 @@ func (e *Engine) stepLanding(ctx context.Context, it store.Iteration) error {
 	if err != nil || n == 0 {
 		return err
 	}
+	if e.landingBusy(ctx, it.ID) {
+		return nil
+	}
 	e.mu.Lock()
 	m, ok := e.landing[it.ID]
 	due := !ok || e.now().Sub(m.at) >= e.every
@@ -62,6 +67,9 @@ func (e *Engine) retryLanding(iid string) {
 }
 
 func (e *Engine) landBack(ctx context.Context, it store.Iteration) error {
+	if e.landingBusy(ctx, it.ID) {
+		return nil
+	}
 	lock := e.repoLock(it.Config.Host, it.Config.Root)
 	lock.Lock()
 	defer lock.Unlock()
@@ -112,6 +120,22 @@ func (e *Engine) landBack(ctx context.Context, it store.Iteration) error {
 		case errors.Is(err, errTargetMoved):
 			last = landMemo{}
 			continue
+		case errors.As(err, &b) && b.reason == WaitMergeConflict && b.conflict != nil:
+			rel := fallbackWorktree(it.ID)
+			if cerr := e.fallbackCheckout(ctx, h, it, branch, rel, tip); cerr != nil {
+				return cerr
+			}
+			c := *b.conflict
+			c.Target = it.Config.TargetBranch
+			c.TargetAt = target
+			c.Source = branch
+			c.SourceAt = tip
+			c.Worktree = path.Join(h.Root(), rel)
+			c.Goal = fmt.Sprintf("land fallback branch %s onto %s", branch, it.Config.TargetBranch)
+			c.Fallback = true
+			memo.conflict = true
+			_, derr := e.dispatchLandingConflict(ctx, it, c)
+			return derr
 		case errors.As(err, &b):
 			memo.conflict = b.reason == WaitMergeConflict
 			return e.notLanded(ctx, it, b.reason, b.said)
@@ -190,7 +214,7 @@ func (e *Engine) markLanded(ctx context.Context, h *gitops.Handle, it store.Iter
 		}
 		if in, err := h.IsAncestor(ctx, o.Manifest.Git.Head, to); err != nil {
 			return err
-		} else if in {
+		} else if in || o.Delivery.Fallback.Branch == FallbackBranch(it.ID) {
 			landed = append(landed, o)
 		}
 	}
@@ -218,4 +242,141 @@ func (e *Engine) markLanded(ctx context.Context, h *gitops.Handle, it store.Iter
 		e.Wake(it.ID)
 	}
 	return err
+}
+
+func (e *Engine) landingBusy(ctx context.Context, iid string) bool {
+	runs, err := e.st.ActiveRuns(ctx, iid)
+	if err != nil {
+		return false
+	}
+	for _, r := range runs {
+		if r.Role == store.RoleLanding {
+			return true
+		}
+	}
+	return false
+}
+
+func landingTopicKey(it store.Iteration, agent string) string {
+	key := fmt.Sprintf("iter:%s:landing", it.ID)
+	if len(it.Config.Workers) > 0 && agent != it.Config.Workers[0].Agent {
+		key += ":" + agent
+	}
+	return key
+}
+
+// dispatchLandingConflict hands a fallback-branch-to-target merge conflict to an executor agent working in the
+// fallback worktree. Idempotent per (TargetAt, SourceAt): plugin restarts and duplicate notifications do not
+// dispatch a second run for the same conflict scene.
+func (e *Engine) dispatchLandingConflict(ctx context.Context, it store.Iteration, c store.Conflict) (bool, error) {
+	if len(it.Config.Workers) == 0 {
+		return false, e.notLanded(ctx, it, WaitMergeConflict, conflictMsg(c))
+	}
+	down := e.unavailable(ctx, it)
+	var started *store.Run
+	var noAgent *store.Msg
+	err := e.st.Tx(ctx, func(tx *store.Tx) error {
+		cur, err := tx.Iteration(ctx, it.ID)
+		if err != nil || (cur.State != store.StateRunning && cur.State != store.StateDraining) {
+			return err
+		}
+		runs, err := tx.RoleRuns(ctx, it.ID, store.RoleLanding)
+		if err != nil {
+			return err
+		}
+		var last *store.Run
+		n := 0
+		for i := range runs {
+			r := runs[i]
+			if r.Role != store.RoleLanding {
+				continue
+			}
+			if r.EndedAt == 0 {
+				return nil
+			}
+			n++
+			last = &runs[i]
+		}
+		if last != nil && last.Input.Conflict != nil &&
+			last.Input.Conflict.TargetAt == c.TargetAt && last.Input.Conflict.SourceAt == c.SourceAt {
+			if last.State == store.RunCollected {
+				return nil
+			}
+			failedSame := 0
+			for i := len(runs) - 1; i >= 0; i-- {
+				r := runs[i]
+				if r.Role != store.RoleLanding {
+					continue
+				}
+				if r.State != store.RunFailed || r.Input.Conflict == nil ||
+					r.Input.Conflict.TargetAt != c.TargetAt || r.Input.Conflict.SourceAt != c.SourceAt {
+					break
+				}
+				failedSame++
+			}
+			if failedSame >= len(it.Config.Workers) {
+				return nil
+			}
+		}
+		cand, ok := pick(candidates(it.Config, store.RoleWork), last, down)
+		if !ok {
+			names := make([]string, 0, len(it.Config.Workers))
+			for _, w := range it.Config.Workers {
+				names = append(names, w.Agent)
+			}
+			noAgent = say(WaitAgents, "agents", strings.Join(names, ","))
+			return nil
+		}
+		branch, rel := FallbackBranch(it.ID), fallbackWorktree(it.ID)
+		run := store.Run{
+			ID: fmt.Sprintf("%s.landing.%d", it.ID, n+1), IID: it.ID, Role: store.RoleLanding, Agent: cand.Agent,
+			TopicKey: landingTopicKey(it, cand.Agent), State: store.RunOpening, StartedAt: tx.Now(),
+			Input: store.RunInput{
+				Purpose: store.RoleWork, Candidate: cand, Host: it.Config.Host, GrantID: it.GrantID,
+				Worktree: rel, Cwd: c.Worktree, Branch: branch, BaseOID: c.SourceAt,
+				Conflict: &c,
+			},
+		}
+		if last != nil && last.State == store.RunFailed {
+			run.Input.Failed = &store.Failed{Agent: last.Agent, Error: clip(firstNonEmpty(last.Result.Error, "no reason given"), 500)}
+		}
+		if err := tx.InsertRun(ctx, run); err != nil {
+			return err
+		}
+		outs, err := tx.Outputs(ctx, it.ID)
+		if err != nil {
+			return err
+		}
+		detail := conflictMsg(c)
+		for _, o := range outs {
+			d := o.Delivery
+			if !d.Pending() {
+				continue
+			}
+			d.Fallback.Reason, d.Fallback.Detail = WaitMergeConflict, detail
+			if err := tx.UpdateOutput(ctx, it.ID, o.Task, o.Rev, store.OutputUpdate{Delivery: d}); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Record(ctx, store.HistoryEntry{
+			IID: it.ID, EventKey: "run:" + run.ID, Actor: "plugin", Kind: "landing_conflict",
+			Detail: mustJSON(map[string]any{"run": run.ID, "agent": run.Agent, "conflict": c}),
+		}); err != nil {
+			return err
+		}
+		started = &run
+		return nil
+	})
+	if err != nil {
+		return false, err
+	}
+	if noAgent != nil {
+		return false, e.notLanded(ctx, it, WaitAgents, noAgent)
+	}
+	if started != nil {
+		e.changed(it.ID)
+		e.spawnRun(it, *started)
+		return true, nil
+	}
+	return false, nil
 }

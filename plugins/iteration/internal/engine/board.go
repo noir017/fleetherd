@@ -20,10 +20,13 @@ type Counts struct {
 
 // LandingSummary is what waits on the iteration's fallback branch.
 type LandingSummary struct {
-	Pending int        `json:"pending"`
-	Branch  string     `json:"branch"`
-	Reason  string     `json:"reason,omitempty"`
-	Detail  *store.Msg `json:"detail,omitempty"`
+	Pending   int        `json:"pending"`
+	Branch    string     `json:"branch"`
+	Reason    string     `json:"reason,omitempty"`
+	Detail    *store.Msg `json:"detail,omitempty"`
+	Resolving bool       `json:"resolving,omitempty"`
+	Agent     string     `json:"agent,omitempty"`
+	TopicID   string     `json:"topicId,omitempty"`
 }
 
 type Current struct {
@@ -308,7 +311,9 @@ func actions(c store.Config, t store.Task, o store.Output, hasOut, active bool) 
 		}
 		add("reject")
 	case store.PhaseWork:
-		add("accept_anyway")
+		if !taken(o) {
+			add("accept_anyway")
+		}
 	case store.PhaseDeliver:
 		if t.WaitReason != "" {
 			add("reject")
@@ -382,6 +387,22 @@ func (f *facts) landing() *LandingSummary {
 			l.Reason, l.Detail = d.Fallback.Reason, d.Fallback.Detail
 		}
 	}
+	if l != nil {
+		for _, r := range f.runs {
+			if r.Role != store.RoleLanding {
+				continue
+			}
+			if r.EndedAt == 0 {
+				l.Resolving = true
+				l.Agent = r.Agent
+				if r.TopicID != "" {
+					l.TopicID = r.TopicID
+				}
+			} else if !l.Resolving && r.TopicID != "" {
+				l.TopicID = r.TopicID
+			}
+		}
+	}
 	return l
 }
 
@@ -414,8 +435,10 @@ func (f *facts) decisions() []Decision {
 			Detail: t.WaitDetail, Row: &row, Actions: row.Actions})
 	}
 	if l := f.landing(); l != nil {
-		out = append(out, Decision{ID: f.it.ID + "/landing", Iteration: f.it.ID, IterationTitle: f.it.Config.Title, Kind: "landing",
-			Since: f.it.UpdatedAt, Detail: l.Detail, Actions: []string{"retry_landing"}})
+		if !l.Resolving && l.Reason != WaitMergeConflict {
+			out = append(out, Decision{ID: f.it.ID + "/landing", Iteration: f.it.ID, IterationTitle: f.it.Config.Title, Kind: "landing",
+				Since: f.it.UpdatedAt, Detail: l.Detail, Actions: []string{"retry_landing"}})
+		}
 	}
 	return out
 }

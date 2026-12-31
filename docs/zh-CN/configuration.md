@@ -107,6 +107,7 @@ plugins:
   - 可选：主 Agent（你写的指令和叫醒间隔）和定时（cron 表达式加每次触发要加的任务）。
   - 页面上人能做的，agent 都能做：`fleetherd plugin-call iteration manage.create` 用新建页的字段新建并启动一个迭代，`manage.settings` 在迭代运行中改设置（从下一次派工起生效；位置保持新建时的），`manage.task.edit` 原地修改已有任务卡的正文 `body` 与验收标准 `criteria`（未传字段保持原值，传 `""` 清空该字段，可选 `expectedRevision` 防止并发覆盖；保留任务 ID、来源、依赖、顺序、审核状态、已交付产出与历史，不触发打回或重新派工，后续派工/返工/验收自动读取最新要求，例如 `fleetherd plugin-call iteration manage.task.edit '{"iteration":"<id>","task":"t1","body":"...","criteria":"...","expectedRevision":1}'`），`manage.accept`、`manage.reject`、`manage.approve`、`manage.verification`、`manage.retry`、`manage.pause`（可选 `now: true` 立即打断在途会话且不记失败，恢复后在原话题和原 worktree 继续）、`manage.resume`、`manage.terminate` 用来决定和操作。迭代开的会话里也有同样的工具（含 `edit_task`）。这些操作需要的授权按发起它的那个对话的 `delegation.confirm` 处理，和子代理一样。`fleetherd plugin-actions iteration` 列出这些操作和各自要传的 JSON。
   - 其他网关插件可通过 `iteration.tasks` 服务向迭代投递任务（`submit` 动作接受 `iteration`、与 `add_tasks` 相同格式的 `tasks`/`text`/`tasksJson` 以及 `deliveryId`，投递后发布 `task.submitted` 事件）。去重按网关认证的调用方插件加 `deliveryId` 进行（相同内容重复投递返回原任务，内容不同报冲突），复用普通 Agent 的加任务路径与计划审核规则（`auto` / `first` / `each`），不受旧 `collab` 等级拦截。
+  - 任务合回目标分支或备用分支遇到真实 git 合并冲突时，插件保留工作树、分支与提交现场，自动退回原执行会话（不可用时按候选执行者顺序切到下一个）并附上分支、提交、工作树、冲突文件与 git 输出，不扣减质量返工次数，也不进入「需要你处理」；解决后的新产出按迭代设置正常走验收、接收与合回。备用分支合回目标分支遇到冲突时，插件同样自动在备用分支工作树中派发执行会话解决冲突后再继续合回。
 - **尚未验证**：真手机、真的远程主机。
 
 ## 守护进程运行时改配置

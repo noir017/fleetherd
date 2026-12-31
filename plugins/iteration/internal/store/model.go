@@ -38,6 +38,7 @@ const (
 	RoleWork    = "work"
 	RoleReview  = "review"
 	RoleManager = "manager"
+	RoleLanding = "landing"
 )
 
 // Msg is something said to a person, as a code and its values; the page puts it in words. Values are strings and
@@ -177,6 +178,19 @@ type Return struct {
 	Text string   `json:"text"`
 }
 
+// Conflict is a merge git could not make, recorded so an executor can resolve it without losing the scene.
+type Conflict struct {
+	Target   string   `json:"target"`
+	TargetAt string   `json:"targetAt,omitempty"`
+	Source   string   `json:"source,omitempty"`
+	SourceAt string   `json:"sourceAt,omitempty"`
+	Worktree string   `json:"worktree,omitempty"`
+	Goal     string   `json:"goal,omitempty"`
+	Files    []string `json:"files,omitempty"`
+	Error    string   `json:"error,omitempty"`
+	Fallback bool     `json:"fallback,omitempty"`
+}
+
 type RunInput struct {
 	SpecRev   int       `json:"specRev"`
 	Purpose   string    `json:"purpose"`
@@ -192,6 +206,8 @@ type RunInput struct {
 	OutputRev int        `json:"outputRev,omitempty"`
 	Inputs    []InputRef `json:"inputs,omitempty"`
 	Return    *Return    `json:"return,omitempty"`
+	// Conflict is the merge conflict this run is asked to resolve.
+	Conflict *Conflict `json:"conflict,omitempty"`
 	// Head is where a review run's checkout stands: the commit it looks at.
 	Head  string   `json:"head,omitempty"`
 	Tools []string `json:"tools,omitempty"`
@@ -326,6 +342,7 @@ type Delivery struct {
 	To       string    `json:"to,omitempty"`
 	Method   string    `json:"method,omitempty"`
 	Fallback *Fallback `json:"fallback,omitempty"`
+	Conflict *Conflict `json:"conflict,omitempty"`
 	At       int64     `json:"at"`
 }
 

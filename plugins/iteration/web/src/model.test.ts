@@ -80,3 +80,18 @@ test('a move is sent as the task it goes before, or none for the end', () => {
   assert.equal(moveTarget(order, 'd', 'bottom'), undefined);
   assert.equal(moveTarget(order, 'zz', 'top'), undefined);
 });
+
+test('a task returned for a merge conflict is not Needs you and shows conflict resolution standing', () => {
+  const active = row({ id: 'c1', phase: 'work', runState: 'working', delivery: { kind: 'conflict', target: 'main', conflict: { target: 'main', files: ['shared.txt'] } } });
+  const queued = row({ id: 'c2', phase: 'work', delivery: { kind: 'conflict', target: 'main', conflict: { target: 'main', files: ['shared.txt'] } } });
+  assert.equal(needsPerson(active), false);
+  assert.equal(needsPerson(queued), false);
+  const g = grouped([active, queued]);
+  assert.deepEqual(g.needs, []);
+  assert.deepEqual(g.working.map((r) => r.id), ['c1']);
+  assert.deepEqual(g.queued.map((r) => r.id), ['c2']);
+  assert.equal(standing(active, translator('zh-CN'), new Map(), 'zh-CN'), '解决合入冲突中');
+  assert.equal(standing(queued, translator('zh-CN'), new Map(), 'zh-CN'), '待解决合入冲突');
+  assert.equal(standing(active, translator('en'), new Map(), 'en'), 'Resolving merge conflict');
+  assert.equal(standing(queued, translator('en'), new Map(), 'en'), 'Queued to resolve conflict');
+});

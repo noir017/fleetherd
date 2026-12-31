@@ -53,7 +53,7 @@ export interface RowHost {
 }
 
 const slotKey = (iteration: string, task: string): string => `${iteration}\u0000${task}`;
-const rowKey = (row: TaskRow): string => [row.revision, row.outputRev ?? 0, row.runState ?? '', row.phase, row.waitReason ?? '', row.review?.at ?? 0, row.delivery?.to ?? ''].join(':');
+const rowKey = (row: TaskRow): string => [row.revision, row.outputRev ?? 0, row.runState ?? '', row.phase, row.waitReason ?? '', row.review?.at ?? 0, row.delivery?.kind ?? '', row.delivery?.to ?? ''].join(':');
 
 const TASK_METHOD: Record<string, string> = {
   accept: 'ui.iteration.task.accept',
@@ -267,7 +267,13 @@ export function renderRow(host: RowHost, iteration: string, row: TaskRow, opts: 
           @click=${() => toggle(host, iteration, row)}>${ic(ui, open ? 'chevronDown' : 'chevronRight')}</button>
       </span>
     </div>
-    ${opts.card || attn ? renderCard(host, iteration, row, actions) : row.landing?.state === 'pending' ? ui.html`<div class="itp-card is-soft">${renderLanding(host, row, false)}</div>` : ui.nothing}
+    ${opts.card || attn
+      ? renderCard(host, iteration, row, actions)
+      : row.phase === 'work' && row.delivery?.kind === 'conflict'
+        ? ui.html`<div class="itp-card is-soft">${renderConflict(host, row)}</div>`
+        : row.landing?.state === 'pending'
+          ? ui.html`<div class="itp-card is-soft">${renderLanding(host, row, false)}</div>`
+          : ui.nothing}
     ${open ? renderDetail(host, iteration, row, actions, opts.card || attn) : ui.nothing}
   </div>`;
 }
@@ -327,6 +333,15 @@ function renderLanding(host: RowHost, row: TaskRow, withDetail = true): unknown 
   if (l?.state !== 'pending') return ui.nothing;
   return ui.html`<div class="itp-facts is-warn">${t('landingPending')}${l.reason ? ` · ${word(t, 'landing', l.reason)}` : ''}${l.branch ? ui.html` · <code>${l.branch}</code>` : ui.nothing}</div>
     ${withDetail && l.detail ? ui.html`<div class="itp-why">${say(t, l.detail)}</div>` : ui.nothing}`;
+}
+
+function renderConflict(host: RowHost, row: TaskRow): unknown {
+  const { ui, t } = host.ctx;
+  const c = row.delivery?.conflict;
+  const target = c?.target ?? row.delivery?.target ?? '';
+  const files = c?.files?.join(', ');
+  const text = files ? t('deliveryConflict', { target, files }) : t('deliveryConflictNoFiles', { target });
+  return ui.html`<div class="itp-facts">${text}</div>`;
 }
 
 function renderCard(host: RowHost, iteration: string, row: TaskRow, actions: readonly string[]): unknown {
@@ -512,6 +527,11 @@ function acceptanceLine(host: RowHost, o: Output): unknown {
 function deliveryText(host: RowHost, o: Output): string {
   const { t } = host.ctx;
   const d = o.delivery!;
+  if (d.kind === 'conflict') {
+    const files = d.conflict?.files?.join(', ');
+    const target = d.conflict?.target ?? d.target ?? '';
+    return files ? t('deliveryConflict', { target, files }) : t('deliveryConflictNoFiles', { target });
+  }
   if (d.fallback && !d.fallback.landedTo) return t('onFallback', { branch: d.fallback.branch });
   const to = d.fallback?.landedTo ?? d.to;
   if (d.kind === 'text') return t('textOutput');
