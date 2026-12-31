@@ -802,12 +802,17 @@ export class GatewayPluginViewEditor implements GatewayPluginPanelComponent {
       },
       onOpenView: (view, options) => {
         if (this._disposed || !this._input) return;
+        const mode =
+          options.mode === 'right' || options.mode === 'fullscreen' || options.mode === 'new-tab'
+            ? options.mode
+            : undefined;
         void this._placement()?.openView({
           plugin: this._input.plugin,
           view,
           ...(options.title ? { title: options.title } : {}),
           ...(options.params ? { params: { ...options.params } } : {}),
           ...(options.key ? { key: options.key } : {}),
+          ...(mode ? { mode } : {}),
         });
       },
     };
@@ -917,12 +922,17 @@ export class GatewayPluginSideView implements GatewayPluginPanelComponent {
       store,
       deps,
       onOpenView: (view, options) => {
+        const mode =
+          options.mode === 'right' || options.mode === 'fullscreen' || options.mode === 'new-tab'
+            ? options.mode
+            : undefined;
         void deps.placement?.openView({
           plugin: input.plugin,
           view,
           ...(options.title ? { title: options.title } : {}),
           ...(options.params ? { params: { ...options.params } } : {}),
           ...(options.key ? { key: options.key } : {}),
+          ...(mode ? { mode } : {}),
           fromSide: input.view,
         });
       },

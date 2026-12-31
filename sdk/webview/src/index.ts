@@ -90,6 +90,7 @@ export type {
   WebviewEventMap,
   WebviewMethodMap,
   WebviewMethodSpec,
+  WebviewOpenViewMode,
   WebviewOpenViewOptions,
   WebviewStream,
   WebviewStreamDropPolicy,
