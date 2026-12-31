@@ -259,6 +259,7 @@ func (a *App) submitTasks(ctx context.Context, req sdk.ServiceInvokeRequest) (an
 		Tasks:     tasks,
 		Text:      in.Text,
 		RequestID: deliveryID,
+		Delivery:  true,
 	})
 	if err != nil {
 		return nil, a.rpcError(err)
@@ -309,7 +310,7 @@ func (a *App) serviceAuthorize(ctx context.Context, raw json.RawMessage) (any, e
 	if err != nil {
 		return nil, err
 	}
-	ok := eng.CanObserve(ctx, engine.Actor{Kind: engine.ActorPlugin, ID: req.Context.Caller}, req.Object)
+	ok := eng.HasIteration(ctx, req.Object)
 	return map[string]any{"allow": ok}, nil
 }
 
@@ -325,7 +326,7 @@ func (a *App) serviceSnapshot(ctx context.Context, raw json.RawMessage) (any, er
 	if err != nil {
 		return nil, err
 	}
-	out, err := eng.View(ctx, engine.Actor{Kind: engine.ActorPlugin, ID: req.Context.Caller}, engine.ViewInput{Iteration: req.Object})
+	out, err := eng.DeliverySnapshot(ctx, req.Object)
 	if err != nil {
 		return nil, a.rpcError(err)
 	}

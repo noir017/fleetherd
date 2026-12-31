@@ -42,6 +42,7 @@ type Op string
 const (
 	OpView         Op = "view"
 	OpAddTasks     Op = "tasks.add"
+	OpDeliverTasks Op = "tasks.deliver"
 	OpVerify       Op = "verify"
 	OpInspect      Op = "inspect"
 	OpAccept       Op = "accept"
@@ -131,6 +132,9 @@ func authorize(a Actor, it store.Iteration, op Op) error {
 	case ActorHuman, ActorAgent:
 		return nil
 	case ActorPlugin:
+		if op == OpDeliverTasks {
+			return nil
+		}
 		if personal[op] {
 			return refuse(RefusedDenied, say("denied"), "access denied or resource unavailable")
 		}
@@ -166,10 +170,22 @@ func (e *Engine) iteration(ctx context.Context, a Actor, iid string, op Op) (sto
 	return it, nil
 }
 
-// CanObserve reports whether the caller may read or subscribe to events of the iteration.
-func (e *Engine) CanObserve(ctx context.Context, a Actor, iid string) bool {
-	_, err := e.iteration(ctx, a, iid, OpView)
+// HasIteration reports whether the named iteration exists.
+func (e *Engine) HasIteration(ctx context.Context, iid string) bool {
+	_, err := e.st.Iteration(ctx, iid)
 	return err == nil
+}
+
+// DeliverySnapshot returns an iteration's board for service event subscribers regardless of legacy collab settings.
+func (e *Engine) DeliverySnapshot(ctx context.Context, iid string) (any, error) {
+	it, err := e.st.Iteration(ctx, iid)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, refuse(RefusedDenied, say("denied"), "access denied or resource unavailable")
+	}
+	if err != nil {
+		return nil, err
+	}
+	return e.Board(ctx, it)
 }
 
 // binding is the run an agent's conversation was opened for, when the plugin opened it.
@@ -257,6 +273,7 @@ type AddInput struct {
 	Tasks     []TaskInput `json:"tasks,omitempty"`
 	Text      string      `json:"text,omitempty"`
 	RequestID string      `json:"requestId,omitempty"`
+	Delivery  bool        `json:"-"`
 }
 
 type AddResult struct {
@@ -312,35 +329,9 @@ func CheckTasks(list []TaskInput, existing []store.Task) error {
 }
 
 // NewTasks turns checked input into records. What a person adds, or a schedule they wrote, is approved; what an agent
-// or a plugin adds waits for the person according to planReview (each always waits; first waits until any task is approved).
+// or a plugin adds waits for the person only when every plan change is to be reviewed.
 func NewTasks(a Actor, c store.Config, request string, list []TaskInput) []store.NewTask {
-	return newTasks(a, c, nil, request, list)
-}
-
-func tasksApproved(a Actor, c store.Config, existing []store.Task) bool {
-	if a.Kind == ActorHuman || a.Kind == ActorSchedule {
-		return true
-	}
-	switch c.PlanReview {
-	case "each":
-		return false
-	case "first":
-		if a.Kind == ActorAgent {
-			return true
-		}
-		for _, t := range existing {
-			if t.Approved {
-				return true
-			}
-		}
-		return false
-	default:
-		return true
-	}
-}
-
-func newTasks(a Actor, c store.Config, existing []store.Task, request string, list []TaskInput) []store.NewTask {
-	approved := tasksApproved(a, c, existing)
+	approved := a.Kind == ActorHuman || a.Kind == ActorSchedule || c.PlanReview != "each"
 	out := make([]store.NewTask, 0, len(list))
 	for i, t := range list {
 		out = append(out, store.NewTask{
@@ -407,7 +398,11 @@ func (e *Engine) AddTasks(ctx context.Context, a Actor, in AddInput) (AddResult,
 	if in.Iteration == "" {
 		return AddResult{}, refuse(RefusedInvalid, say("need_iteration"), "say which iteration")
 	}
-	it, err := e.iteration(ctx, a, in.Iteration, OpAddTasks)
+	op := OpAddTasks
+	if in.Delivery {
+		op = OpDeliverTasks
+	}
+	it, err := e.iteration(ctx, a, in.Iteration, op)
 	if err != nil {
 		return AddResult{}, err
 	}
@@ -453,7 +448,7 @@ func (e *Engine) AddTasks(ctx context.Context, a Actor, in AddInput) (AddResult,
 		if err := CheckTasks(list, existing); err != nil {
 			return err
 		}
-		added, err := tx.AddTasks(ctx, it.ID, newTasks(a, it.Config, existing, request, list))
+		added, err := tx.AddTasks(ctx, it.ID, NewTasks(a, it.Config, request, list))
 		if err != nil {
 			return err
 		}

@@ -106,7 +106,7 @@ plugins:
   - `concurrency: 2`，验收 `all`（`all` | `pick` | `none`；结论用工具交，任何 agent 都能调，例如 `fleetherd plugin-call iteration manage.verify`），接收 `pick`（`auto` | `pick` | `all`），计划审核 `first`（`auto` | `first` | `each`），返工上限 `3`，与其他插件协作 `assist`（`off` | `observe` | `assist` | `manage`）。
   - 可选：主 Agent（你写的指令和叫醒间隔）和定时（cron 表达式加每次触发要加的任务）。
   - 页面上人能做的，agent 都能做：`fleetherd plugin-call iteration manage.create` 用新建页的字段新建并启动一个迭代，`manage.settings` 在迭代运行中改设置（从下一次派工起生效；位置保持新建时的），`manage.accept`、`manage.reject`、`manage.approve`、`manage.verification`、`manage.retry`、`manage.pause`（可选 `now: true` 立即打断在途会话且不记失败，恢复后在原话题和原 worktree 继续）、`manage.resume`、`manage.terminate` 用来决定和操作。迭代开的会话里也有同样的工具。这些操作需要的授权按发起它的那个对话的 `delegation.confirm` 处理，和子代理一样。
-  - 其他网关插件可通过 `iteration.tasks` 服务向迭代投递任务（`submit` 动作接受 `iteration`、与 `add_tasks` 相同格式的 `tasks`/`text`/`tasksJson` 以及 `deliveryId`，投递后发布 `task.submitted` 事件）。去重按网关认证的调用方插件加 `deliveryId` 进行（相同内容重复投递返回原任务，内容不同报冲突），协作级别鉴权与计划审核规则与 `iteration.supervision` 的 `task.add` 一致。
+  - 其他网关插件可通过 `iteration.tasks` 服务向迭代投递任务（`submit` 动作接受 `iteration`、与 `add_tasks` 相同格式的 `tasks`/`text`/`tasksJson` 以及 `deliveryId`，投递后发布 `task.submitted` 事件）。去重按网关认证的调用方插件加 `deliveryId` 进行（相同内容重复投递返回原任务，内容不同报冲突），复用普通 Agent 的加任务路径与计划审核规则（`auto` / `first` / `each`），不受旧 `collab` 等级拦截。
 - **尚未验证**：真手机、真的远程主机。
 
 ## 守护进程运行时改配置

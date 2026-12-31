@@ -452,9 +452,9 @@ func TestTasksSubmitDeliveryDedupConflictAuthAndEvents(t *testing.T) {
 		t.Fatalf("other caller result: %+v", add3)
 	}
 
-	// Collaboration off / observe must reject submit; authorize allows observe and rejects off/missing.
+	// Legacy collab values (off, observe, assist, manage, empty) must not block submit or event subscription.
 	ctx := context.Background()
-	for _, level := range []string{engine.CollabObserve, engine.CollabOff} {
+	for _, level := range []string{engine.CollabOff, engine.CollabObserve, engine.CollabAssist, engine.CollabManage, ""} {
 		if err := st.Tx(ctx, func(tx *store.Tx) error {
 			it, _ := tx.Iteration(ctx, "i1")
 			it.Config.Collab = level
@@ -462,74 +462,115 @@ func TestTasksSubmitDeliveryDedupConflictAuthAndEvents(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		_, err := invokeService(a, TasksService, "feeder", "submit", "op-5", map[string]any{
-			"iteration": "i1", "deliveryId": "del-" + level, "tasks": []map[string]any{{"title": "blocked"}},
+		res, err := invokeService(a, TasksService, "feeder", "submit", "op-"+level, map[string]any{
+			"iteration": "i1", "deliveryId": "del-" + level, "tasks": []map[string]any{{"title": "allowed-" + level}},
 		})
-		if rpcCode(err) != sdk.ErrCodePermissionDenied {
-			t.Fatalf("collab=%s should deny submit, got: %v", level, err)
+		if err != nil || len(res.(engine.AddResult).Tasks) != 1 {
+			t.Fatalf("collab=%q should allow submit, got: %+v %v", level, res, err)
 		}
 		authRaw, err := a.serviceAuthorize(ctx, raw(map[string]any{
 			"service": TasksService, "event": EventTaskSubmitted, "object": "i1",
 			"context": map[string]any{"caller": "feeder", "chain": []string{"feeder"}, "deadlineMs": 5000, "callToken": "tok"},
 		}))
 		if err != nil {
-			t.Fatalf("authorize collab=%s: %v", level, err)
+			t.Fatalf("authorize collab=%q: %v", level, err)
 		}
-		wantAllow := level == engine.CollabObserve
-		if authRaw.(map[string]any)["allow"] != wantAllow {
-			t.Fatalf("authorize collab=%s: got %+v, want allow=%v", level, authRaw, wantAllow)
+		if authRaw.(map[string]any)["allow"] != true {
+			t.Fatalf("authorize collab=%q: got %+v, want allow=true", level, authRaw)
 		}
+	}
+	// Missing iteration is still refused by submit and authorize.
+	if _, err := invokeService(a, TasksService, "feeder", "submit", "op-missing", map[string]any{
+		"iteration": "no-such-iter", "deliveryId": "del-missing", "tasks": []map[string]any{{"title": "nope"}},
+	}); rpcCode(err) != sdk.ErrCodePermissionDenied {
+		t.Fatalf("missing iteration should deny submit, got: %v", err)
+	}
+	if authMissing, err := a.serviceAuthorize(ctx, raw(map[string]any{
+		"service": TasksService, "event": EventTaskSubmitted, "object": "no-such-iter",
+		"context": map[string]any{"caller": "feeder", "chain": []string{"feeder"}, "deadlineMs": 5000, "callToken": "tok"},
+	})); err != nil || authMissing.(map[string]any)["allow"] != false {
+		t.Fatalf("authorize missing iteration: got %+v %v, want allow=false", authMissing, err)
 	}
 }
 
-func TestTasksSubmitRespectsPlanReviewFirstAndEach(t *testing.T) {
+func TestTasksSubmitMatchesAgentPlanReview(t *testing.T) {
 	a, st := newApp(t)
 	ctx := context.Background()
-	// Create two fresh empty iterations: one with planReview=first, one with planReview=each.
-	if err := st.Tx(ctx, func(tx *store.Tx) error {
-		for _, tc := range []struct{ id, pr string }{{"ifirst", "first"}, {"ieach", "each"}} {
-			cfg := store.Config{Title: tc.id, Workspace: engine.WorkspaceWorktree, Collab: engine.CollabAssist, PlanReview: tc.pr, Stop: "list"}
-			if _, _, err := tx.InsertIteration(ctx, store.Iteration{ID: tc.id, CreateKey: "ck-" + tc.id, State: store.StatePaused, Config: cfg}); err != nil {
+	agentAdd := func(iid, title string) engine.AddResult {
+		t.Helper()
+		out, err := a.sessionCall(ctx, raw(map[string]any{
+			"action": "manage.tasks.add",
+			"params": map[string]any{"iteration": iid, "tasks": []map[string]any{{"title": title}}},
+			"context": map[string]any{
+				"platform":     "web",
+				"conversation": "web#main#agent1",
+				"agent":        "other",
+				"callToken":    "tok",
+			},
+		}))
+		if err != nil {
+			t.Fatalf("agent add (%s): %v", iid, err)
+		}
+		return out.(engine.AddResult)
+	}
+	pluginAdd := func(iid, deliveryID, title string) engine.AddResult {
+		t.Helper()
+		out, err := invokeService(a, TasksService, "feeder", "submit", "", map[string]any{
+			"iteration": iid, "deliveryId": deliveryID, "tasks": []map[string]any{{"title": title}},
+		})
+		if err != nil {
+			t.Fatalf("plugin submit (%s): %v", iid, err)
+		}
+		return out.(engine.AddResult)
+	}
+
+	for _, tc := range []struct {
+		mode         string
+		wantApproved bool
+	}{
+		{"auto", true},
+		{"first", true},
+		{"each", false},
+	} {
+		agentIID := "i-agent-" + tc.mode
+		pluginIID := "i-plugin-" + tc.mode
+		if err := st.Tx(ctx, func(tx *store.Tx) error {
+			for _, id := range []string{agentIID, pluginIID} {
+				cfg := store.Config{Title: id, Workspace: engine.WorkspaceWorktree, Collab: engine.CollabOff, PlanReview: tc.mode, Stop: "list"}
+				if _, _, err := tx.InsertIteration(ctx, store.Iteration{ID: id, CreateKey: "ck-" + id, State: store.StatePaused, Config: cfg}); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		// 1. Empty-list initial batch: agent and plugin must produce identical approval state.
+		a1 := agentAdd(agentIID, "initial")
+		p1 := pluginAdd(pluginIID, "init-"+tc.mode, "initial")
+		if a1.Tasks[0].Approved != tc.wantApproved || p1.Tasks[0].Approved != a1.Tasks[0].Approved {
+			t.Fatalf("mode=%s empty initial batch: agent=%v plugin=%v want=%v",
+				tc.mode, a1.Tasks[0].Approved, p1.Tasks[0].Approved, tc.wantApproved)
+		}
+
+		// Ensure an approved task exists before testing subsequent additions.
+		yes := true
+		if err := st.Tx(ctx, func(tx *store.Tx) error {
+			if err := tx.UpdateTask(ctx, agentIID, a1.Tasks[0].ID, store.TaskUpdate{Approved: &yes}); err != nil {
 				return err
 			}
+			return tx.UpdateTask(ctx, pluginIID, p1.Tasks[0].ID, store.TaskUpdate{Approved: &yes})
+		}); err != nil {
+			t.Fatal(err)
 		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
 
-	// Under planReview=first with no approved tasks yet, plugin-submitted tasks wait for approval.
-	rFirst, err := invokeService(a, TasksService, "feeder", "submit", "", map[string]any{
-		"iteration": "ifirst", "deliveryId": "f1", "tasks": []map[string]any{{"title": "first batch"}},
-	})
-	if err != nil || rFirst.(engine.AddResult).Tasks[0].Approved {
-		t.Fatalf("planReview=first initial batch must wait for approval: %+v %v", rFirst, err)
-	}
-	// Once a task is approved, subsequent submissions under planReview=first are approved automatically.
-	yes := true
-	if err := st.Tx(ctx, func(tx *store.Tx) error {
-		return tx.UpdateTask(ctx, "ifirst", rFirst.(engine.AddResult).Tasks[0].ID, store.TaskUpdate{Approved: &yes})
-	}); err != nil {
-		t.Fatal(err)
-	}
-	rFirst2, err := invokeService(a, TasksService, "feeder", "submit", "", map[string]any{
-		"iteration": "ifirst", "deliveryId": "f2", "tasks": []map[string]any{{"title": "second batch"}},
-	})
-	if err != nil || !rFirst2.(engine.AddResult).Tasks[0].Approved {
-		t.Fatalf("planReview=first after approval should be approved: %+v %v", rFirst2, err)
-	}
-
-	// Under planReview=each, submitted tasks wait for approval even after an approved task exists.
-	if err := st.Tx(ctx, func(tx *store.Tx) error {
-		_, err := tx.AddTasks(ctx, "ieach", []store.NewTask{{SourceKey: "human:1", Spec: store.TaskSpec{Title: "seed"}, Approved: true}})
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	rEach, err := invokeService(a, TasksService, "feeder", "submit", "", map[string]any{
-		"iteration": "ieach", "deliveryId": "e1", "tasks": []map[string]any{{"title": "each batch"}},
-	})
-	if err != nil || rEach.(engine.AddResult).Tasks[0].Approved {
-		t.Fatalf("planReview=each must wait for approval: %+v %v", rEach, err)
+		// 2. Subsequent addition: agent and plugin must still produce identical approval state.
+		a2 := agentAdd(agentIID, "followup")
+		p2 := pluginAdd(pluginIID, "follow-"+tc.mode, "followup")
+		if a2.Tasks[0].Approved != tc.wantApproved || p2.Tasks[0].Approved != a2.Tasks[0].Approved {
+			t.Fatalf("mode=%s subsequent add: agent=%v plugin=%v want=%v",
+				tc.mode, a2.Tasks[0].Approved, p2.Tasks[0].Approved, tc.wantApproved)
+		}
 	}
 }
