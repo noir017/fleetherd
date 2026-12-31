@@ -1,4 +1,4 @@
-import { failure, requestId, type Board, type Changed, type TaskRow } from './api.js';
+import { failure, requestId, type Board, type Changed, type Summary, type TaskInput, type TaskRow } from './api.js';
 import { act, refreshDetail, renderIterationDecision, renderRow, RowState, type RowHost } from './card.js';
 import { div, ic, Keyed, place, type Ctx } from './dom.js';
 import { say, word } from './i18n.js';
@@ -11,6 +11,9 @@ export class TasksState {
   doneOpen = false;
   adding = false;
   addText = '';
+  addAgent = '';
+  addModel = '';
+  addMethod = '';
   addKey = requestId();
 }
 
@@ -71,6 +74,10 @@ export class TasksTab implements RowHost {
 
   order(): readonly string[] {
     return (this.board?.tasks ?? []).filter((r) => r.phase === 'work' && !isActiveRun(r)).map((r) => r.id);
+  }
+
+  iterationSummary(): Summary | undefined {
+    return this.board?.iteration;
   }
 
   redraw(_iteration: string, task: string): void {
@@ -187,11 +194,21 @@ export class TasksTab implements RowHost {
   private async submitAdd(): Promise<void> {
     const text = this.s.addText.trim();
     if (!text) return;
+    const agent = this.s.addAgent.trim();
+    const model = this.s.addModel.trim();
+    const method = this.s.addMethod.trim();
+    const payload =
+      agent || model || method
+        ? { iteration: this.env.iteration, tasks: parseTaskLines(text, { agent, model, method }), requestId: this.s.addKey }
+        : { iteration: this.env.iteration, text, requestId: this.s.addKey };
     try {
-      const res = await this.ctx.api.call<{ tasks?: TaskRow[] }>('ui.iteration.tasks.add', { iteration: this.env.iteration, text, requestId: this.s.addKey });
+      const res = await this.ctx.api.call<{ tasks?: TaskRow[] }>('ui.iteration.tasks.add', payload);
       this.ctx.ui.showToast(this.ctx.t('added', { n: res.tasks?.length ?? 0 }), { tone: 'ok' });
       this.s.adding = false;
       this.s.addText = '';
+      this.s.addAgent = '';
+      this.s.addModel = '';
+      this.s.addMethod = '';
       this.s.addKey = requestId();
       this.env.reload();
     } catch (err) {
@@ -203,6 +220,7 @@ export class TasksTab implements RowHost {
   private drawToolbar(): void {
     const { ui, t } = this.ctx;
     const s = this.s;
+    const workers = this.board?.iteration.workers ?? [];
     ui.render(
       ui.html`<div class="itp-toolbar-row">
           <label class="itp-search">${ic(ui, 'search')}<input type="search" class="fh-input" placeholder=${t('search')} aria-label=${t('search')} .value=${s.q}
@@ -217,6 +235,23 @@ export class TasksTab implements RowHost {
               <textarea class="fh-input itp-text" rows="4" placeholder=${t('addHint')} .value=${s.addText} @input=${(ev: Event) => {
                 s.addText = (ev.target as HTMLTextAreaElement).value;
               }}></textarea>
+              <div class="itp-override-row">
+                <select class="fh-input" data-field="add-agent" aria-label=${t('editAgent')} .value=${s.addAgent}
+                  @change=${(ev: Event) => {
+                    s.addAgent = (ev.target as HTMLSelectElement).value;
+                  }}>
+                  <option value="">${t('useDefault')}${workers[0] ? ` (${workers[0].agent})` : ''}</option>
+                  ${workers.map((w) => ui.html`<option value=${w.agent} ?selected=${s.addAgent === w.agent}>${w.agent}</option>`)}
+                </select>
+                <input type="text" class="fh-input" data-field="add-model" placeholder=${t('editModel')} .value=${s.addModel}
+                  @input=${(ev: Event) => {
+                    s.addModel = (ev.target as HTMLInputElement).value;
+                  }}>
+              </div>
+              <textarea class="fh-input itp-text" rows="2" data-field="add-method" placeholder=${t('editMethod')} .value=${s.addMethod}
+                @input=${(ev: Event) => {
+                  s.addMethod = (ev.target as HTMLTextAreaElement).value;
+                }}></textarea>
               <div class="itp-acts">
                 <button type="button" class="fh-btn fh-btn--primary" @click=${() => void this.submitAdd()}>${t('add')}</button>
                 <button type="button" class="fh-btn fh-btn--ghost" @click=${() => {
@@ -262,4 +297,31 @@ export class TasksTab implements RowHost {
     this.ctx.ui.showToast(this.ctx.t('batchDone', { ok, bad: rows.length - ok }), { tone: ok === rows.length ? 'ok' : 'warn' });
     this.env.reload();
   }
+}
+
+function stripListMark(line: string): string {
+  for (const p of ['- [ ] ', '- [x] ', '* [ ] ', '- ', '* ', '+ ']) {
+    if (line.startsWith(p)) return line.slice(p.length).trim();
+  }
+  return line.replace(/^\d+[.)]\s+/, '').trim();
+}
+
+function parseTaskLines(text: string, overrides: { agent: string; model: string; method: string }): TaskInput[] {
+  const out: { title: string; body: string; agent?: string; model?: string; method?: string }[] = [];
+  for (const line of text.replaceAll('\r\n', '\n').split('\n')) {
+    if (!line.trim()) continue;
+    if ((line[0] === ' ' || line[0] === '\t') && out.length > 0) {
+      const last = out.at(-1)!;
+      last.body = [last.body, line.trim()].filter(Boolean).join('\n');
+      continue;
+    }
+    out.push({
+      title: stripListMark(line.trim()),
+      body: '',
+      ...(overrides.agent ? { agent: overrides.agent } : {}),
+      ...(overrides.model ? { model: overrides.model } : {}),
+      ...(overrides.method ? { method: overrides.method } : {}),
+    });
+  }
+  return out.map(({ body, ...rest }) => (body ? { ...rest, body } : rest));
 }

@@ -50,6 +50,8 @@ type IterationSummary struct {
 	Verification string          `json:"verification"`
 	Acceptance   string          `json:"acceptance"`
 	ReworkLimit  int             `json:"reworkLimit"`
+	Workers      []store.Candidate `json:"workers,omitempty"`
+	Method       string          `json:"method,omitempty"`
 	Counts       Counts          `json:"counts"`
 	Needs        int             `json:"needs"`
 	Current      *Current        `json:"current,omitempty"`
@@ -105,6 +107,10 @@ type TaskRow struct {
 	SelfAccept    bool              `json:"selfAccept,omitempty"`
 	OutputRev     int               `json:"outputRev,omitempty"`
 	Agent         string            `json:"agent,omitempty"`
+	EffectiveAgent  string          `json:"effectiveAgent,omitempty"`
+	EffectiveModel  string          `json:"effectiveModel,omitempty"`
+	EffectiveMethod string          `json:"effectiveMethod,omitempty"`
+	Overrides       []string        `json:"overrides,omitempty"`
 	WorkTopicID   string            `json:"workTopicId,omitempty"`
 	ReviewTopicID string            `json:"reviewTopicId,omitempty"`
 	RunState      string            `json:"runState,omitempty"`
@@ -131,6 +137,8 @@ type RunRow struct {
 	ID        string `json:"id"`
 	Role      string `json:"role"`
 	Agent     string `json:"agent"`
+	Model     string `json:"model,omitempty"`
+	Method    string `json:"method,omitempty"`
 	TopicID   string `json:"topicId,omitempty"`
 	State     string `json:"state"`
 	Cwd       string `json:"cwd,omitempty"`
@@ -200,6 +208,19 @@ func (f *facts) row(t store.Task) TaskRow {
 	row := TaskRow{ID: t.ID, Title: t.Spec.Title, Phase: t.Phase, WaitReason: t.WaitReason, WaitDetail: t.WaitDetail, Approved: t.Approved,
 		Needs: t.Needs, Revision: t.Revision, SpecRev: t.SpecRev, Priority: t.Priority, Position: t.Position, Reworks: t.Reworks, Verify: t.Spec.Verify, SelfAccept: t.Spec.SelfAccept,
 		OutputRev: t.OutputRev, Source: t.Spec.Source}
+	if cands := workCandidates(f.it.Config, t); len(cands) > 0 {
+		row.EffectiveAgent, row.EffectiveModel = cands[0].Agent, cands[0].Model
+	}
+	row.EffectiveMethod = effectiveMethod(f.it.Config, t)
+	if strings.TrimSpace(t.Spec.Agent) != "" {
+		row.Overrides = append(row.Overrides, "agent")
+	}
+	if strings.TrimSpace(t.Spec.Model) != "" {
+		row.Overrides = append(row.Overrides, "model")
+	}
+	if strings.TrimSpace(t.Spec.Method) != "" {
+		row.Overrides = append(row.Overrides, "method")
+	}
 	active := false
 	var lastWork *store.Run
 	for i := range f.runs {
@@ -339,7 +360,8 @@ func (e *Engine) summary(ctx context.Context, it store.Iteration, f *facts) (Ite
 	s := IterationSummary{ID: it.ID, Title: it.Config.Title, State: it.State, Reason: it.StateReason, Workspace: it.Config.Workspace,
 		Host: it.Config.Host, Root: it.Config.Root,
 		TargetBranch: it.Config.TargetBranch, BaselineOID: it.BaselineOID, Concurrency: it.Config.Concurrency,
-		Verification: it.Config.Verification, Acceptance: it.Config.Acceptance, ReworkLimit: it.Config.ReworkLimit, Actions: []string{},
+		Verification: it.Config.Verification, Acceptance: it.Config.Acceptance, ReworkLimit: it.Config.ReworkLimit,
+		Workers: it.Config.Workers, Method: it.Config.Method, Actions: []string{},
 		CreatedAt: it.CreatedAt, UpdatedAt: it.UpdatedAt}
 	if it.Config.Workspace == WorkspaceWorktree {
 		s.Tag = TagName(it.ID)
@@ -531,7 +553,7 @@ func (e *Engine) TaskDetail(ctx context.Context, it store.Iteration, id string, 
 		if r.Task != id {
 			continue
 		}
-		row := RunRow{ID: r.ID, Role: r.Role, Agent: r.Agent, TopicID: r.TopicID, State: r.State, Cwd: r.Input.Cwd, Branch: r.Input.Branch,
+		row := RunRow{ID: r.ID, Role: r.Role, Agent: r.Agent, Model: r.Input.Candidate.Model, Method: r.Input.Method, TopicID: r.TopicID, State: r.State, Cwd: r.Input.Cwd, Branch: r.Input.Branch,
 			BaseOID: r.Input.BaseOID, OutputRev: r.Input.OutputRev, Brief: r.Input.Brief, Error: r.Result.Error, StartedAt: r.StartedAt, EndedAt: r.EndedAt}
 		if ret := r.Input.Return; ret != nil {
 			row.OutputRev, row.Reason = ret.Rev, ret.Text

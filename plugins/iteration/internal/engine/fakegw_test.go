@@ -107,7 +107,7 @@ type fakeTopic struct {
 	stopCh                     chan struct{}
 }
 
-type prompt struct{ topic, key, text, grant string }
+type prompt struct{ topic, key, agent, model, text, grant string }
 
 func newFakeGateway(t *testing.T, root string) *fakeGateway {
 	return &fakeGateway{t: t, root: root, ledger: map[string]any{}, topics: map[string]*fakeTopic{}, byKey: map[string]string{},
@@ -451,7 +451,7 @@ func (g *fakeGateway) SendTopicMessage(_ context.Context, p sdk.SendTopicMessage
 	tp.busy = true
 	stopCh := make(chan struct{})
 	tp.stopCh = stopCh
-	g.prompts = append(g.prompts, prompt{topic: tp.id, key: tp.key, text: text, grant: p.GrantID})
+	g.prompts = append(g.prompts, prompt{topic: tp.id, key: tp.key, agent: p.AgentID, model: p.Model, text: text, grant: p.GrantID})
 	if m := placeRe.FindStringSubmatch(text); m != nil {
 		tp.place = m[1]
 	} else if tp.place == "" {

@@ -12,7 +12,7 @@ before(async () => {
   const { JSDOM } = await import('jsdom');
   const dom = new JSDOM('<!doctype html><body></body>');
   const g = globalThis as Record<string, unknown>;
-  for (const k of ['window', 'document', 'Node', 'HTMLElement', 'HTMLInputElement', 'HTMLTextAreaElement', 'Event', 'MouseEvent', 'DocumentFragment', 'Element', 'Comment', 'Text']) {
+  for (const k of ['window', 'document', 'Node', 'HTMLElement', 'HTMLInputElement', 'HTMLTextAreaElement', 'HTMLSelectElement', 'Event', 'MouseEvent', 'DocumentFragment', 'Element', 'Comment', 'Text']) {
     g[k] = k === 'window' ? dom.window : (dom.window as unknown as Record<string, unknown>)[k];
   }
   lit = await import('lit-html');
@@ -267,6 +267,80 @@ test('conflict resolution for a task or fallback branch shows progress without e
   assert.match(landingCard.textContent ?? '', /cx resolving merge conflict/);
   buttonNamed(landingCard, 'Work chat').click();
   assert.deepEqual(m.opened, ['topic-land']);
+});
+
+test('adding and editing per-task agent, model, and method overrides and displaying effective config', async () => {
+  const m = mount();
+  const b: Board = {
+    ...board([
+      row({
+        id: 't1',
+        effectiveAgent: 'w2',
+        effectiveModel: 'model-custom',
+        effectiveMethod: 'do it fast',
+        overrides: ['agent', 'model', 'method'],
+        actions: ['edit'],
+      }),
+    ]),
+    iteration: {
+      ...board([]).iteration,
+      workers: [
+        { agent: 'w1', model: 'model-w1' },
+        { agent: 'w2', model: 'model-w2' },
+      ],
+      method: 'default-method',
+    },
+  };
+  m.tab.update(b);
+
+  // Row badge displays overridden agent/model even before a run starts.
+  assert.match(q(m.host, '.itp-row[data-task="t1"] .itp-agent.is-override').textContent ?? '', /w2 \/ model-custom/);
+
+  // Add a task with execution overrides via toolbar.
+  buttonNamed(m.host, 'Add tasks').click();
+  const addText = q<HTMLTextAreaElement>(m.host, '.itp-add textarea');
+  addText.value = 'new overridden task';
+  addText.dispatchEvent(new Event('input'));
+  const addAgent = q<HTMLSelectElement>(m.host, '.itp-add select[data-field="add-agent"]');
+  addAgent.value = 'w2';
+  addAgent.dispatchEvent(new Event('change'));
+  const addModel = q<HTMLInputElement>(m.host, '.itp-add input[data-field="add-model"]');
+  addModel.value = 'm-special';
+  addModel.dispatchEvent(new Event('input'));
+  const addMethod = q<HTMLTextAreaElement>(m.host, '.itp-add textarea[data-field="add-method"]');
+  addMethod.value = 'verify first';
+  addMethod.dispatchEvent(new Event('input'));
+  buttonNamed(q(m.host, '.itp-add'), 'Add').click();
+  await settle();
+
+  const added = m.calls.find((c) => c.method === 'ui.iteration.tasks.add');
+  assert.ok(added);
+  const addParams = added.params as { tasks?: { title: string; agent?: string; model?: string; method?: string }[] };
+  assert.deepEqual(addParams.tasks, [{ title: 'new overridden task', agent: 'w2', model: 'm-special', method: 'verify first' }]);
+
+  // Edit task overrides via edit menu -> sends agent/model/method in ui.iteration.task.edit.
+  const t1 = () => q(m.host, '.itp-row[data-task="t1"]');
+  q<HTMLButtonElement>(t1(), 'button[aria-haspopup="menu"]').click();
+  m.menu()!.select('edit');
+  await settle();
+  const editAgent = q<HTMLSelectElement>(t1(), 'select[data-field="agent"]');
+  editAgent.value = 'w2';
+  editAgent.dispatchEvent(new Event('change'));
+  const editModel = q<HTMLInputElement>(t1(), 'input[data-field="model"]');
+  editModel.value = 'm-edited';
+  editModel.dispatchEvent(new Event('input'));
+  const editMethod = q<HTMLTextAreaElement>(t1(), 'textarea[data-field="method"]');
+  editMethod.value = 'edited-method';
+  editMethod.dispatchEvent(new Event('input'));
+  buttonNamed(q(t1(), '.itp-draft'), 'Save').click();
+  await settle();
+
+  const edited = m.calls.find((c) => c.method === 'ui.iteration.task.edit');
+  assert.ok(edited);
+  const editParams = edited.params as Record<string, unknown>;
+  assert.equal(editParams.agent, 'w2');
+  assert.equal(editParams.model, 'm-edited');
+  assert.equal(editParams.method, 'edited-method');
 });
 
 test('pre-merge check failure on task or fallback branch shows soft progress card without entering Needs you', () => {

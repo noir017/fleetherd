@@ -61,12 +61,12 @@
       {
         "id": "manage.tasks.add",
         "title": "Add tasks to an iteration",
-        "params": "{iteration, tasks: [{title, body?, criteria?, needs?: [task ids], ref?}]}, or {iteration, text} with one task a line and its details indented under it; requestId? makes a repeat add nothing twice."
+        "params": "{iteration, tasks: [{title, body?, criteria?, agent?, model?, method?, needs?: [task ids], ref?}]}, or {iteration, text} with one task a line and its details indented under it; agent/model/method override the iteration defaults for that task; requestId? makes a repeat add nothing twice."
       },
       {
         "id": "manage.task.edit",
-        "title": "Update a task's body, acceptance criteria, prerequisites, and/or priority in place",
-        "params": "{iteration, task, body?, criteria?, needs?: [task ids], priority?, expectedRevision?, requestId?}: updates only the given fields (pass body: \"\", criteria: \"\", or needs: [] to clear); priority is -1000..1000 (higher runs first); needs cannot be changed on finished or in-flight tasks; keeps id, source, approval, outputs and history; expectedRevision refuses stale concurrent writes."
+        "title": "Update a task's body, acceptance criteria, execution overrides, prerequisites, and/or priority in place",
+        "params": "{iteration, task, body?, criteria?, agent?, model?, method?, needs?: [task ids], priority?, expectedRevision?, requestId?}: updates only the given fields (pass \"\" or needs: [] to clear; empty agent/model/method fall back to iteration defaults); priority is -1000..1000 (higher runs first); needs cannot be changed on finished or in-flight tasks; keeps id, source, approval, in-flight runs, outputs and history; expectedRevision refuses stale concurrent writes."
       },
       {
         "id": "manage.task.move",
@@ -251,7 +251,7 @@
             },
             "tasksJson": {
               "type": "string",
-              "description": "JSON array of {title, body?, criteria?, needs?: [task ids], ref?}."
+              "description": "JSON array of {title, body?, criteria?, agent?, model?, method?, needs?: [task ids], ref?}."
             },
             "requestId": {
               "type": "string",
@@ -267,7 +267,7 @@
       },
       {
         "name": "edit_task",
-        "description": "Update a task's body, acceptance criteria, prerequisites, and/or priority in place. Unset fields keep their current value; pass an empty string or \"[]\" to clear. Changing needs or priority recalculates dispatch without rewriting past outputs.",
+        "description": "Update a task's body, acceptance criteria, execution overrides (agent, model, method), prerequisites, and/or priority in place. Unset fields keep their current value; pass an empty string or \"[]\" to clear (empty agent/model/method fall back to iteration defaults). Does not replace in-flight sessions or rewrite past outputs; changing needs, priority, or an unavailable agent recalculates dispatch.",
         "action": "tool.task.edit",
         "scope": "bound",
         "inputSchema": {
@@ -288,6 +288,18 @@
             "criteria": {
               "type": "string",
               "description": "New acceptance criteria; omit to keep current, pass empty string to clear."
+            },
+            "agent": {
+              "type": "string",
+              "description": "Worker agent override (must be among the iteration's worker candidates); omit to keep current, pass empty string to clear and use iteration default."
+            },
+            "model": {
+              "type": "string",
+              "description": "Model override for this task; omit to keep current, pass empty string to clear and use iteration default."
+            },
+            "method": {
+              "type": "string",
+              "description": "Work method override for this task; omit to keep current, pass empty string to clear and use iteration default."
             },
             "needsJson": {
               "type": "string",
@@ -949,7 +961,7 @@
           },
           {
             "id": "task.edit",
-            "title": "Update a task's body, acceptance criteria, prerequisites, and/or priority in place",
+            "title": "Update a task's body, acceptance criteria, execution overrides, prerequisites, and/or priority in place",
             "effect": true
           },
           {
