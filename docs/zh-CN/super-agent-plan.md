@@ -36,7 +36,7 @@ Super Agent 与[浏览器](browser-plugin-plan.md)、[迭代](iteration-plugin-p
 
 ## 3. 网关插件协议与协作
 
-遵循[网关插件架构](gateway-plugin-plan.md)和[v1 线协议](gateway-plugin-protocol.md)。Go 插件通过公开 SDK 管理话题，订阅事件，查询历史与定时结果，声明简报命令、菜单和会话工具。默认关闭。全局概览只读取有权访问的数据。P3 用模拟服务验证协作，旧迭代维持原权限。P4 接入真实服务。
+遵循[网关插件架构](gateway-plugin-plan.md)和[v1 线协议](gateway-plugin-protocol.md)。Go 插件通过公开 SDK 管理话题，订阅事件，查询历史与定时结果，声明简报命令、菜单和会话工具。默认关闭。全局概览只读取有权访问的数据。Super Agent 里的 Agent 按普通 Agent 直接通过 `fleetherd plugin-call iteration manage.*` 操作[迭代插件](iteration-plugin-plan.md)，旧迭代维持原权限。
 
 | Super Agent 的介入深度 | Super Agent 的行为 |
 | --- | --- |
@@ -44,7 +44,7 @@ Super Agent 与[浏览器](browser-plugin-plan.md)、[迭代](iteration-plugin-p
 | 协助（默认） | 另可添加任务、调整优先级、提交建议 |
 | 管理 | 另可暂停和恢复迭代、调整依赖、重新分配、重试失败任务 |
 
-**三级设置由 Super Agent 保存并执行。** 默认协助，可按迭代调整或关闭。Super Agent 在调用前判断自己应介入多深。只观察时，它查询进度，其他 Agent 仍可直接改清单。[迭代插件](iteration-plugin-plan.md)提供共用操作，不根据这些设置限制调用方。网关的工具权限请求由全局设置处理。
+**三级设置由 Super Agent 保存并执行。** 默认协助，可按迭代调整或关闭。Super Agent 在调用前判断自己应介入多深。只观察时，它通过 `manage.*` 查询进度，其他 Agent 仍可直接改清单。[迭代插件](iteration-plugin-plan.md)提供共用的 `manage.*` 操作，不根据这些设置限制调用方。网关的工具权限请求由全局设置处理。
 
 例如，迭代长期没有进展时，Super Agent 根据介入深度汇报、提出建议或直接处理。回归简报区分已处理、待接收和待决定的事项，链接原任务与证据。服务离线时标明快照时间。
 

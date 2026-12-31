@@ -2,9 +2,7 @@ package app
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
-	"fmt"
 	"strings"
 
 	sdk "github.com/noir017/fleetherd/sdk/go"
@@ -12,21 +10,14 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/engine"
 )
 
-const (
-	SupervisionService = "iteration.supervision"
-	TasksService       = "iteration.tasks"
-	EventTaskSubmitted = "task.submitted"
-)
-
 // addInput is a task list as any entrance may send it. Tools can carry only plain values, so they send it as
 // tasksJson; the other entrances may send it as tasks.
 type addInput struct {
-	Iteration  string             `json:"iteration,omitempty"`
-	Tasks      []engine.TaskInput `json:"tasks,omitempty"`
-	TasksJSON  string             `json:"tasksJson,omitempty"`
-	Text       string             `json:"text,omitempty"`
-	RequestID  string             `json:"requestId,omitempty"`
-	DeliveryID string             `json:"deliveryId,omitempty"`
+	Iteration string             `json:"iteration,omitempty"`
+	Tasks     []engine.TaskInput `json:"tasks,omitempty"`
+	TasksJSON string             `json:"tasksJson,omitempty"`
+	Text      string             `json:"text,omitempty"`
+	RequestID string             `json:"requestId,omitempty"`
 }
 
 type completeInput struct {
@@ -304,63 +295,6 @@ func (a *App) sessionCall(ctx context.Context, raw json.RawMessage) (any, error)
 		approval: engine.Approval{CallToken: s.CallToken}}, req.Params)
 }
 
-// Service actions of iteration.supervision, for other plugins.
-var serviceOps = map[string]string{
-	"iterations.list":     "view",
-	"progress.get":        "view",
-	"results.get":         "view",
-	"task.add":            "tasks.add",
-	"task.edit":           "task.edit",
-	"task.move":           "task.move",
-	"task.cancel":         "task.cancel",
-	"task.verify":         "verify",
-	"task.inspect":        "inspect",
-	"task.retry":          "retry",
-	"iteration.pause":     "pause",
-	"iteration.resume":    "resume",
-	"iteration.complete":  "complete",
-	"iteration.terminate": "terminate",
-	"session.takeover":    "takeover",
-	"session.handback":    "handback",
-	"task.accept":         "accept",
-	"task.reject":         "reject",
-	"tasks.approve":       "approve",
-	"task.verification":   "verification",
-	"landing.retry":       "landing.retry",
-	"iteration.settings":  "settings",
-	"memory.list":         "memory.list",
-	"memory.put":          "memory.put",
-	"memory.delete":       "memory.delete",
-	"iteration.requirements": "requirements",
-}
-
-// requestKeyed are the operations a repeated requestId does once; a service call's operation id is that key.
-var requestKeyed = map[string]bool{"tasks.add": true, "task.edit": true, "task.move": true, "task.cancel": true, "retry": true, "pause": true, "resume": true, "terminate": true,
-	"complete": true,
-	"takeover": true, "handback": true, "accept": true, "reject": true, "approve": true, "verification": true, "memory.put": true, "memory.delete": true}
-
-func (a *App) serviceInvoke(ctx context.Context, raw json.RawMessage) (any, error) {
-	req, err := sdk.ParseServiceInvokeRequest(raw)
-	if err != nil {
-		return nil, sdk.NewRPCError(sdk.ErrCodeInvalidParams, err.Error(), nil)
-	}
-	if req.Service == TasksService && req.Action == "submit" {
-		return a.submitTasks(ctx, req)
-	}
-	op, ok := serviceOps[req.Action]
-	if req.Service != SupervisionService || !ok {
-		return nil, sdk.NewRPCError(sdk.ErrCodeMethodNotFound, "no action "+req.Service+"/"+req.Action, nil)
-	}
-	params := req.Params
-	if requestKeyed[op] && req.Context.OperationID != "" {
-		params = withDefault(params, "requestId", req.Context.OperationID)
-	}
-	if req.Action == "results.get" {
-		params = withDefault(params, "body", true)
-	}
-	return a.manage(ctx, op, call{actor: engine.Actor{Kind: engine.ActorPlugin, ID: req.Context.Caller}}, params)
-}
-
 func decodeTaskList(in addInput) ([]engine.TaskInput, error) {
 	tasks := in.Tasks
 	if len(tasks) == 0 && strings.TrimSpace(in.TasksJSON) != "" {
@@ -370,118 +304,6 @@ func decodeTaskList(in addInput) ([]engine.TaskInput, error) {
 		}
 	}
 	return tasks, nil
-}
-
-func (a *App) submitTasks(ctx context.Context, req sdk.ServiceInvokeRequest) (any, error) {
-	eng, err := a.engine(ctx)
-	if err != nil {
-		return nil, err
-	}
-	in, err := decoded[addInput](req.Params)
-	if err != nil {
-		return nil, err
-	}
-	tasks, err := decodeTaskList(in)
-	if err != nil {
-		return nil, a.rpcError(err)
-	}
-	deliveryID := strings.TrimSpace(in.DeliveryID)
-	if deliveryID == "" {
-		deliveryID = strings.TrimSpace(in.RequestID)
-	}
-	if deliveryID == "" {
-		deliveryID = strings.TrimSpace(req.Context.OperationID)
-	}
-	actor := engine.Actor{Kind: engine.ActorPlugin, ID: req.Context.Caller}
-	res, err := eng.AddTasks(ctx, actor, engine.AddInput{
-		Iteration: in.Iteration,
-		Tasks:     tasks,
-		Text:      in.Text,
-		RequestID: deliveryID,
-		Delivery:  true,
-	})
-	if err != nil {
-		return nil, a.rpcError(err)
-	}
-	if !res.Deduplicated {
-		ids := make([]string, len(res.Tasks))
-		for i, t := range res.Tasks {
-			ids[i] = t.ID
-		}
-		a.publishEvent(ctx, sdk.ServicePublishParams{
-			Service: TasksService,
-			Event:   EventTaskSubmitted,
-			Object:  in.Iteration,
-			ID:      submittedEventID(in.Iteration, req.Context.Caller, deliveryID, ids),
-			Data: map[string]any{
-				"iteration":  in.Iteration,
-				"tasks":      ids,
-				"deliveryId": deliveryID,
-				"caller":     req.Context.Caller,
-			},
-		})
-	}
-	return res, nil
-}
-
-func submittedEventID(iid, caller, deliveryID string, taskIDs []string) string {
-	key := deliveryID
-	if key == "" {
-		key = strings.Join(taskIDs, ",")
-	}
-	raw := fmt.Sprintf("task.submitted:%s:%s:%s", iid, caller, key)
-	if len(raw) <= 128 {
-		return raw
-	}
-	sum := sha256.Sum256([]byte(raw))
-	return fmt.Sprintf("task.submitted:%x", sum)
-}
-
-func (a *App) serviceAuthorize(ctx context.Context, raw json.RawMessage) (any, error) {
-	req, err := sdk.ParseServiceAuthorizeRequest(raw)
-	if err != nil {
-		return nil, sdk.NewRPCError(sdk.ErrCodeInvalidParams, err.Error(), nil)
-	}
-	if req.Service != TasksService || (req.Event != EventTaskSubmitted && req.Event != "*") {
-		return map[string]any{"allow": false}, nil
-	}
-	eng, err := a.engine(ctx)
-	if err != nil {
-		return nil, err
-	}
-	ok := eng.HasIteration(ctx, req.Object)
-	return map[string]any{"allow": ok}, nil
-}
-
-func (a *App) serviceSnapshot(ctx context.Context, raw json.RawMessage) (any, error) {
-	req, err := sdk.ParseServiceSnapshotRequest(raw)
-	if err != nil {
-		return nil, sdk.NewRPCError(sdk.ErrCodeInvalidParams, err.Error(), nil)
-	}
-	if req.Service != TasksService {
-		return nil, sdk.NewPermissionDeniedError(sdk.UniformAccessDeniedMessage, nil)
-	}
-	eng, err := a.engine(ctx)
-	if err != nil {
-		return nil, err
-	}
-	out, err := eng.DeliverySnapshot(ctx, req.Object)
-	if err != nil {
-		return nil, a.rpcError(err)
-	}
-	return map[string]any{"data": out}, nil
-}
-
-func withDefault(raw json.RawMessage, key string, value any) json.RawMessage {
-	m := map[string]any{}
-	if len(raw) > 0 {
-		_ = json.Unmarshal(raw, &m)
-	}
-	if _, ok := m[key]; !ok {
-		m[key] = value
-	}
-	b, _ := json.Marshal(m)
-	return b
 }
 
 // Page methods that are management operations; the person on the page is the actor.

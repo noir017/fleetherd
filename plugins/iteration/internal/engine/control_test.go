@@ -119,7 +119,7 @@ func TestTerminateRecordsWhatRunsAndNothingAfter(t *testing.T) {
 	}
 }
 
-// People, agents, and gateway-authenticated plugins share the same operations; unauthenticated callers are refused.
+// People and agents share the same operations; unknown callers are refused.
 func TestAnAgentDoesWhatThePersonDoes(t *testing.T) {
 	it := store.Iteration{}
 	allOps := []Op{OpView, OpAddTasks, OpEditTask, OpMoveTask, OpCancelTask, OpVerify, OpInspect, OpAccept, OpReject, OpRetry,
@@ -131,17 +131,14 @@ func TestAnAgentDoesWhatThePersonDoes(t *testing.T) {
 		if err := authorize(person, it, op); err != nil {
 			t.Errorf("the person may not %s: %v", op, err)
 		}
-		if err := authorize(Actor{Kind: ActorPlugin, ID: "super"}, it, op); err != nil {
-			t.Errorf("an authenticated plugin may not %s: %v", op, err)
-		}
 	}
 }
 
 func TestUnauthenticatedCallersAreRefused(t *testing.T) {
 	it := store.Iteration{}
 	for _, bad := range []Actor{
-		{Kind: ActorPlugin, ID: ""},
-		{Kind: ActorPlugin, ID: "   "},
+		{Kind: ActorKind("plugin"), ID: "super"},
+		{Kind: ActorKind("plugin"), ID: ""},
 		{Kind: "", ID: "someone"},
 	} {
 		for _, op := range []Op{OpView, OpAddTasks, OpVerify, OpAccept, OpSettings, OpMemoryWrite} {

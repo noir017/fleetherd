@@ -64,18 +64,6 @@ func TestVerifyIsTiedToOneVersionAndSaysWhoGaveIt(t *testing.T) {
 	if verdicts != 2 {
 		t.Fatalf("%d verdicts in the history, want both", verdicts)
 	}
-
-	watcher := Actor{Kind: ActorPlugin, ID: "super"}
-	if _, err := r.eng.View(ctx, watcher, ViewInput{Iteration: it.ID}); err != nil {
-		t.Fatalf("an authenticated plugin reads: %v", err)
-	}
-	if _, err := r.eng.Verify(ctx, watcher, VerifyInput{Iteration: it.ID, Task: "t1", Rev: 1, Decision: "pass", Basis: "ok"}); err != nil {
-		t.Fatalf("an authenticated plugin verifies: %v", err)
-	}
-	_, err = r.eng.Verify(ctx, Actor{Kind: ActorPlugin, ID: ""}, VerifyInput{Iteration: it.ID, Task: "t1", Rev: 1, Decision: "pass", Basis: "ok"})
-	refusedAs(t, err, RefusedDenied, "access denied")
-	_, err = r.eng.View(ctx, watcher, ViewInput{Iteration: "nothing-here"})
-	refusedAs(t, err, RefusedDenied, "access denied")
 }
 
 func TestAnAgentAddsWorkToAFinishedIteration(t *testing.T) {
