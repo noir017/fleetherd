@@ -526,6 +526,7 @@ export function createList<T = unknown>(
     }
     if (isNavKey(ev.key)) { handleNavKey(item, ev); return; }
     if (ev.key === 'Enter' || ev.key === ' ') {
+      if (ev.target !== ev.currentTarget) return;
       ev.preventDefault();
       if (ev.key === ' ' && supportsMultiSelect()) { toggleMultiId(item, ev.shiftKey); return; }
       selectedId = item.id;
@@ -748,6 +749,7 @@ export function attachListNavigation(opts: DomListNavigationOptions): DomListNav
         return;
       }
       if (!row || !currentId) return;
+      if (ev.target !== row) return;
       if (ev.key === ' ') {
         ev.preventDefault();
         toggleId(currentId, ev.shiftKey);
