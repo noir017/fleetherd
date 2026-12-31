@@ -336,13 +336,13 @@ func iterationActions(it store.Iteration, landing bool) []string {
 	out := []string{}
 	switch it.State {
 	case store.StateRunning, store.StateDraining:
-		out = append(out, "pause", "pause_now", "terminate")
+		out = append(out, "pause", "pause_now", "terminate", "settings")
 	case store.StatePaused:
-		out = append(out, "resume", "terminate")
+		out = append(out, "resume", "terminate", "settings")
 	case store.StateTerminated:
 		return out
 	default:
-		out = append(out, "terminate")
+		out = append(out, "terminate", "settings")
 	}
 	if landing {
 		out = append(out, "retry_landing")

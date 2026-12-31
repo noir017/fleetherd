@@ -1,5 +1,6 @@
 import { failure, requestId } from './api.js';
 import { div, ic, type Ctx } from './dom.js';
+import { renderScheduleRows, type AgentOption, type Schedule } from './form-parts.js';
 import { extend, say, word, type Said } from './i18n.js';
 import { short } from './model.js';
 import { OPTIONS } from './options.js';
@@ -143,12 +144,6 @@ extend({
   },
 });
 
-interface AgentOption {
-  readonly agentId: string;
-  readonly host: string;
-  readonly availability?: string;
-}
-
 interface Meta {
   readonly agents: readonly AgentOption[];
   readonly defaults: Readonly<Record<string, unknown>>;
@@ -183,11 +178,6 @@ interface Started {
   readonly reason?: Said;
   readonly changed?: boolean;
   readonly preview?: Preview;
-}
-
-interface Schedule {
-  cron: string;
-  text: string;
 }
 
 interface Form {
@@ -422,20 +412,9 @@ export function mount(ctx: Ctx, host: HTMLElement): { refresh(): Promise<void> }
 
   function schedulesBlock(): unknown {
     const f = form!;
-    const edit = (i: number, k: keyof Schedule) => (ev: Event) => {
-      f.schedules[i]![k] = (ev.target as HTMLInputElement).value;
-      touch();
-    };
     return ui.html`<section class="itp-form">
       <h3>${t('c.schedules')}</h3>
-      ${f.schedules.map(
-        (x, i) => ui.html`<div class="itp-sched">
-          <input type="text" class="fh-input itp-cron" .value=${x.cron} placeholder=${t('c.cronPh')} aria-label="cron" @input=${edit(i, 'cron')}>
-          <input type="text" class="fh-input" .value=${x.text} placeholder=${t('c.textPh')} aria-label=${t('c.textPh')} @input=${edit(i, 'text')}>
-          <button type="button" class="itp-icbtn" title=${t('c.remove')} aria-label=${t('c.remove')} @click=${() => set('schedules', f.schedules.filter((_, j) => j !== i))}>${ic(ui, 'cross')}</button>
-        </div>`,
-      )}
-      <div><button type="button" class="fh-btn fh-btn--secondary" @click=${() => set('schedules', [...f.schedules, { cron: '', text: '' }])}>${ic(ui, 'plus')}<span>${t('c.addSchedule')}</span></button></div>
+      ${renderScheduleRows(ui, t, f.schedules, (next) => set('schedules', next))}
       <div class="itp-muted">${t('c.schedulesHint')}</div>
     </section>`;
   }

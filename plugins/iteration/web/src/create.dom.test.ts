@@ -38,6 +38,8 @@ function fakeUi(): FleetherdUI {
       html`<div class="fh-row"><label>${o.label}</label>${o.control}${o.hint ? html`<span>${o.hint}</span>` : nothing}</div>`,
     renderSelect: (o: { value: string; options: { value: string; label: string }[]; onChange: (v: string) => void }) =>
       html`<select .value=${o.value} @change=${(ev: Event) => o.onChange((ev.target as HTMLSelectElement).value)}>${o.options.map((x) => html`<option value=${x.value}>${x.label}</option>`)}</select>`,
+    renderGroupedList: (o: { header?: string; footer?: string; items: { label: string; value?: unknown; note?: unknown; onClick?: () => void }[] }) =>
+      html`<section class="fh-mgroup">${o.header ? html`<h3>${o.header}</h3>` : nothing}${o.items.map((it) => html`<div class="fh-mgroup-item" @click=${it.onClick}><span>${it.label}</span><span>${it.value}</span>${it.note ? html`<span>${it.note}</span>` : nothing}</div>`)}${o.footer ? html`<p>${o.footer}</p>` : nothing}</section>`,
     showToast: () => ({ el: document.createElement('div'), dismiss() {}, dispose() {} }),
   } as unknown as FleetherdUI;
 }
