@@ -240,6 +240,7 @@ export class ConversationTurns {
         ctx.status.turn(id, false);
         this.recordTurnEnd(id, end);
       },
+      recordFollowUpEnd: (id, end) => ctx.hooks?.onFollowUpEnd?.(id, end),
       recordPersonWords: (id, words) => ctx.hooks?.onPersonWords?.(id, words),
       introduce: (id, says, of) => ctx.hooks?.introduce?.(id, says, of),
       takeUndelivered: (id) => this.failedInputs.take(id),

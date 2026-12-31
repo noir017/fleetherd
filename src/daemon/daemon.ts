@@ -510,6 +510,11 @@ export class Daemon {
         this.delegation.backgroundSettled(id);
         this.iterates?.changed(id);
       },
+      onFollowUpEnd: (id: ConversationId, end: { text: string; turn?: number }) => {
+        if (!this.delegation.hasParent(id)) return;
+        this.registry.recordBackgroundReply(id, end);
+        this.delegation.followUpEnded(id);
+      },
       onContextCleared: (id: ConversationId) => this.iterates?.contextCleared(id) ?? false,
       introduce: (id: ConversationId, says: string, of: WordsOf) => this.iterates?.introduce(id, says, of),
       onPersonWords: (
