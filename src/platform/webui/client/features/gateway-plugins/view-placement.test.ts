@@ -266,6 +266,52 @@ describe('PluginViewPlacementController (R02)', () => {
     ctrl.dispose();
   });
 
+  it('opens mode: tab in active group without splitting or maximizing (with or without existing splits) and reuses open tabs', () => {
+    const dock = makeFakeDock({ mode: 'desktop', width: 1200 });
+    dock.addRawPanel('main', 'topic:main', 'editor:topic');
+    const ctrl = new PluginViewPlacementController(dock, document, window);
+
+    // 1. No split: adds a tab in the active group, no split, not maximized
+    const detail = ctrl.openView({ plugin: 'iteration', view: 'iterations', key: 'iteration:1', mode: 'tab' })!;
+    expect(dock.lastOpenPosition).toEqual({ group: 'main', direction: 'within' });
+    expect(dock.getGroups()).toHaveLength(1);
+    expect(detail.group).toBe('main');
+    expect(dock.getMaximizedGroup()).toBeUndefined();
+    expect(ctrl.isFullscreen(detail.id)).toBe(false);
+
+    // Reopening the same key focuses the existing tab without duplicating or maximizing
+    const reopened = ctrl.openView({ plugin: 'iteration', view: 'iterations', key: 'iteration:1', mode: 'tab' })!;
+    expect(reopened.id).toBe(detail.id);
+    expect(dock.getGroups()[0]!.getPanels().filter((p) => p.id === detail.id)).toHaveLength(1);
+    expect(dock.getMaximizedGroup()).toBeUndefined();
+
+    // 2. Existing split: opens in whichever group is active without adding a 3rd group or maximizing
+    dock.addRawPanel('right-1', 'topic:side', 'editor:topic');
+    dock.setActiveGroup('right-1');
+    expect(dock.getGroups()).toHaveLength(2);
+
+    const create = ctrl.openView({ plugin: 'iteration', view: 'iterations', key: 'create', mode: 'tab' })!;
+    expect(dock.getGroups()).toHaveLength(2);
+    expect(create.group).toBe('right-1');
+    expect(dock.getMaximizedGroup()).toBeUndefined();
+
+    dock.setActiveGroup('main');
+    const decisions = ctrl.openView({ plugin: 'iteration', view: 'iterations', key: 'decisions', mode: 'tab' })!;
+    expect(dock.getGroups()).toHaveLength(2);
+    expect(decisions.group).toBe('main');
+    expect(dock.getMaximizedGroup()).toBeUndefined();
+
+    // Clicking an already-open tab in another split switches to it without duplicating
+    const createAgain = ctrl.openView({ plugin: 'iteration', view: 'iterations', key: 'create', mode: 'tab' })!;
+    expect(createAgain.id).toBe(create.id);
+    expect(createAgain.group).toBe('right-1');
+    expect(dock.getActiveGroupId()).toBe('right-1');
+    expect(dock.getGroups()).toHaveLength(2);
+    expect(dock.getMaximizedGroup()).toBeUndefined();
+
+    ctrl.dispose();
+  });
+
   it('supports explicit new-tab mode without creating an editor panel', () => {
     const dock = makeFakeDock({ mode: 'desktop', width: 1200 });
     dock.addRawPanel('main', 'topic:main', 'editor:topic');
@@ -398,6 +444,15 @@ describe('PluginViewPlacementController (R02)', () => {
     const ref = ctrl.openView({ plugin: 'demo', view: 'board', params: { iterationId: 'a' }, fromSide: 'list' })!;
     ctrl.closeView(ref.id);
     expect(revealed).toEqual(['gw-plugin-view:demo:list', 'gw-plugin-view:demo:list']);
+    const tabRef = ctrl.openView({
+      plugin: 'demo',
+      view: 'board',
+      params: { iterationId: 'b' },
+      mode: 'tab',
+      fromSide: 'list',
+    })!;
+    ctrl.closeView(tabRef.id);
+    expect(revealed).toEqual(['gw-plugin-view:demo:list', 'gw-plugin-view:demo:list', 'gw-plugin-view:demo:list']);
     ctrl.dispose();
   });
 

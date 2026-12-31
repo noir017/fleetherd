@@ -29,7 +29,7 @@ interface Mounted {
   dispose?(): void;
 }
 
-function makeCtx(client: WebviewClient, locale: string): Ctx {
+export function makeCtx(client: WebviewClient, locale: string): Ctx {
   const t = translator(locale);
   return {
     client,
@@ -37,9 +37,9 @@ function makeCtx(client: WebviewClient, locale: string): Ctx {
     api: new Api(client),
     t,
     locale,
-    openIteration: (id, title) => client.openView(PAGE_VIEW, { params: { iteration: id }, key: `iteration:${id}`, title: title || id, mode: 'fullscreen' }),
-    openCreate: () => client.openView(PAGE_VIEW, { params: { page: 'create' }, key: 'create', title: t('new'), mode: 'fullscreen' }),
-    openDecisions: () => client.openView(PAGE_VIEW, { params: { page: 'decisions' }, key: 'decisions', title: t('decide'), mode: 'fullscreen' }),
+    openIteration: (id, title) => client.openView(PAGE_VIEW, { params: { iteration: id }, key: `iteration:${id}`, title: title || id, mode: 'tab' }),
+    openCreate: () => client.openView(PAGE_VIEW, { params: { page: 'create' }, key: 'create', title: t('new'), mode: 'tab' }),
+    openDecisions: () => client.openView(PAGE_VIEW, { params: { page: 'decisions' }, key: 'decisions', title: t('decide'), mode: 'tab' }),
   };
 }
 

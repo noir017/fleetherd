@@ -23,7 +23,11 @@ import type {
   ViewOpenViewOptions,
   ViewTheme,
 } from './view-bridge.js';
-import type { LivePluginViewHostHandle, PluginViewPlacementController } from './view-placement.js';
+import {
+  parsePluginViewPlacementMode,
+  type LivePluginViewHostHandle,
+  type PluginViewPlacementController,
+} from './view-placement.js';
 import type { PluginViewRuntime } from './view-runtime.js';
 import { downloadViewFile, openViewStream } from './view-streams.js';
 import { collectThemeSnapshot } from './view-theme.js';
@@ -802,10 +806,7 @@ export class GatewayPluginViewEditor implements GatewayPluginPanelComponent {
       },
       onOpenView: (view, options) => {
         if (this._disposed || !this._input) return;
-        const mode =
-          options.mode === 'right' || options.mode === 'fullscreen' || options.mode === 'new-tab'
-            ? options.mode
-            : undefined;
+        const mode = parsePluginViewPlacementMode(options.mode);
         void this._placement()?.openView({
           plugin: this._input.plugin,
           view,
@@ -922,10 +923,7 @@ export class GatewayPluginSideView implements GatewayPluginPanelComponent {
       store,
       deps,
       onOpenView: (view, options) => {
-        const mode =
-          options.mode === 'right' || options.mode === 'fullscreen' || options.mode === 'new-tab'
-            ? options.mode
-            : undefined;
+        const mode = parsePluginViewPlacementMode(options.mode);
         void deps.placement?.openView({
           plugin: input.plugin,
           view,
