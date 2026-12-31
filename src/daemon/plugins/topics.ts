@@ -528,6 +528,26 @@ function pickGrantMeta(
   };
 }
 
+function buildWorkManagedRecord(
+  pluginId: string,
+  params: z.infer<typeof OpenParamsSchema>,
+  authVia: string,
+  createdAt: number,
+  validatedTools?: readonly string[]
+): ManagedTopicRecord {
+  return {
+    pluginId,
+    key: params.key,
+    role: 'work',
+    ...(params.parentTopicId ? { parentTopicId: params.parentTopicId } : {}),
+    ...(authVia === 'grant' ? pickGrantMeta(params) : {}),
+    ...(params.scopeId ? { scopeId: params.scopeId } : {}),
+    ...(params.purpose ? { purpose: params.purpose } : {}),
+    createdAt,
+    ...(validatedTools && validatedTools.length > 0 ? { tools: validatedTools } : {}),
+  };
+}
+
 function laneToAddress(lane: NonNullable<ConversationRecord['lane']>): ConversationAddress {
   return lane.thread ? { channel: lane.channel, thread: lane.thread } : { channel: lane.channel };
 }
@@ -1055,15 +1075,7 @@ export class PluginTopicManager {
       target.under ?? target.confirmAddress ?? { channel: target.channel }
     );
 
-    const managed: ManagedTopicRecord = {
-      pluginId,
-      key: params.key,
-      role: 'work',
-      ...(params.parentTopicId ? { parentTopicId: params.parentTopicId } : {}),
-      ...(authVia === 'grant' ? pickGrantMeta(params) : {}),
-      createdAt: this.clock.now(),
-      ...(validatedTools && validatedTools.length > 0 ? { tools: validatedTools } : {}),
-    };
+    const managed = buildWorkManagedRecord(pluginId, params, authVia, this.clock.now(), validatedTools);
     const opened = await this.openOrMend(existing, buildOpenTopicRequest(target, params, managed));
     // An earlier call may still be asking about it, under a permission that has since been taken back and given anew.
     this.settleConfirmations('withdrawn', (p) => p.pluginId === pluginId && p.key === params.key);

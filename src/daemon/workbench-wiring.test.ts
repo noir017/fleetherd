@@ -179,3 +179,69 @@ describe('filesMachines — what the file window can name (security invariant 9)
     ]);
   });
 });
+
+describe('attachWorkbench — managed topic display grouping metadata', () => {
+  it('derives group, groupRoot, and createdAt from persisted ManagedTopicRecord without mutating parent', () => {
+    const useManagedTopicLookup = vi.fn();
+    const wb = { ...makeWorkbench(), useManagedTopicLookup };
+    const records = new Map([
+      [
+        'mgr',
+        {
+          pluginId: 'iteration',
+          key: 'iter:i1:manager',
+          role: 'work' as const,
+          scopeId: 'i1',
+          purpose: 'manager',
+          createdAt: 1000,
+        },
+      ],
+      [
+        'work',
+        {
+          pluginId: 'iteration',
+          key: 'iter:i1:t1:work',
+          role: 'work' as const,
+          scopeId: 'i1',
+          purpose: 'work',
+          createdAt: 2000,
+        },
+      ],
+      [
+        'plain',
+        {
+          pluginId: 'other',
+          key: 'solo',
+          role: 'work' as const,
+          createdAt: 3000,
+        },
+      ],
+    ]);
+    const deps = makeDeps('web', {
+      platforms: { web: { type: 'webui', token: 'secret-token-for-test' } },
+      agents: [{ id: 'cc', harness: 'claude' }],
+      routing: { default: 'cc' },
+    });
+    attachWorkbench(wb, {
+      ...deps,
+      registry: {
+        managedForRef: (ref: { thread?: string }) => (ref.thread ? records.get(ref.thread) : undefined),
+      } as unknown as WorkbenchWiringDeps['registry'],
+    });
+
+    const lookup = useManagedTopicLookup.mock.calls[0]?.[0] as (ref: { channel: string; thread?: string }) => unknown;
+    expect(lookup({ channel: 'main', thread: 'mgr' })).toMatchObject({
+      pluginId: 'iteration',
+      group: 'iteration:i1',
+      groupRoot: true,
+      createdAt: 1000,
+    });
+    expect(lookup({ channel: 'main', thread: 'work' })).toMatchObject({
+      pluginId: 'iteration',
+      group: 'iteration:i1',
+      createdAt: 2000,
+    });
+    expect((lookup({ channel: 'main', thread: 'work' }) as { groupRoot?: boolean }).groupRoot).toBeUndefined();
+    expect((lookup({ channel: 'main', thread: 'plain' }) as { group?: string }).group).toBeUndefined();
+  });
+});

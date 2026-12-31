@@ -376,3 +376,10 @@ Topics created and managed by a gateway plugin expose human control buttons dire
 - **Plugin-wide controls (primary topic only)**: **Pause all** / **Resume all**.
 - **State-aware visibility**: Only actions valid for the topic's current control state (`active`, `paused`, `taken_over`, `terminated`) and plugin-wide `pausedAll` flag are shown (`terminated` shows no control buttons).
 - **Confirmation & availability**: **Terminate** asks for confirmation once before calling `POST /api/topics/managed-control`; all other actions take effect immediately. Controls remain available even when the owning plugin is stopped or disabled. Ordinary topics are unaffected.
+
+## Sidebar Grouping for Scoped Work Sessions
+
+Work sessions opened by the same gateway plugin with a shared `scopeId` (for example, all sessions belonging to one iteration in the Iteration plugin) are grouped under a single collapsible top-level entry in the WebUI topic list, matching the sub-agent fold UX:
+
+- **Group entry selection**: When the scope has a designated root session (`role: "primary"` or `purpose: "manager"`, such as an iteration's main agent), that topic is the top-level entry and appears once; otherwise, the earliest-created session in the scope acts as the stable group entry, with the remaining sessions nested and collapsed beneath it.
+- **Display-only hierarchy**: Grouping is derived purely for display from persisted managed-topic metadata (`pluginId`, `scopeId`, `purpose`, `createdAt`), so it covers both existing and newly opened sessions across restarts without mutating real delegation (`Topic.parent`), delegation depth limits, or child-ended notifications, and without spawning any extra agent. Real sub-agents delegated from any session remain nested beneath the session that spawned them.

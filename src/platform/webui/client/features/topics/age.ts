@@ -3,6 +3,7 @@ import { type Disposable, DisposableStore } from '../../base/lifecycle.js';
 import { getLocale, t as tr, type MessageKey } from '../../i18n/index.js';
 import { text } from '../../services/api.js';
 import { zonedParts } from '../schedules/describe.js';
+import { displayParents } from './group.js';
 import type { RunRow, SubtreeRunInfo, Topic, TopicAgeInfo } from './types.js';
 
 export const AGE_TICK_MS = 30000;
@@ -63,27 +64,31 @@ export function ageClock(at: number, now = new Date(), tz?: string): string {
   return `${d.year === today.year ? day : `${day}, ${d.year}`} ${hm}`;
 }
 
-const childrenIndexCache = new WeakMap<readonly RunRow[], { len: number; byParent: Map<string, RunRow[]> }>();
+const displayChildrenIndexCache = new WeakMap<readonly RunRow[], { len: number; byParent: Map<string, RunRow[]> }>();
+const directChildrenIndexCache = new WeakMap<readonly RunRow[], { len: number; byParent: Map<string, RunRow[]> }>();
 
-function childrenByParent(topics: readonly RunRow[]): Map<string, RunRow[]> {
-  const cached = childrenIndexCache.get(topics);
+function childrenByParent(topics: readonly RunRow[], includeGrouped: boolean): Map<string, RunRow[]> {
+  const cache = includeGrouped ? displayChildrenIndexCache : directChildrenIndexCache;
+  const cached = cache.get(topics);
   if (cached && cached.len === topics.length) return cached.byParent;
   const byParent = new Map<string, RunRow[]>();
+  const parents = includeGrouped ? displayParents(topics) : null;
   for (const t of topics) {
-    if (!t.parent) continue;
-    let list = byParent.get(t.parent);
+    const p = parents ? parents.get(t.id) : t.parent;
+    if (!p) continue;
+    let list = byParent.get(p);
     if (!list) {
       list = [];
-      byParent.set(t.parent, list);
+      byParent.set(p, list);
     }
     list.push(t);
   }
-  childrenIndexCache.set(topics, { len: topics.length, byParent });
+  cache.set(topics, { len: topics.length, byParent });
   return byParent;
 }
 
-export function subtreeRun(id: string, topics: readonly RunRow[]): SubtreeRunInfo {
-  const byParent = childrenByParent(topics);
+export function subtreeRun(id: string, topics: readonly RunRow[], includeGrouped = true): SubtreeRunInfo {
+  const byParent = childrenByParent(topics, includeGrouped);
   if (!byParent.has(id)) return { busy: false, turns: false, since: 0 };
   let turns = false;
   let waiting = false;
