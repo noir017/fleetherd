@@ -244,4 +244,77 @@ describe('attachWorkbench — managed topic display grouping metadata', () => {
     expect((lookup({ channel: 'main', thread: 'work' }) as { groupRoot?: boolean }).groupRoot).toBeUndefined();
     expect((lookup({ channel: 'main', thread: 'plain' }) as { group?: string }).group).toBeUndefined();
   });
+
+  it('derives managed.section from plugin manifest contributes.topicSection for existing and post-restart sessions', () => {
+    const useManagedTopicLookup = vi.fn();
+    const wb = { ...makeWorkbench(), useManagedTopicLookup };
+    const records = new Map([
+      [
+        'iter-main',
+        {
+          pluginId: 'iteration',
+          key: 'iter:i1:main',
+          role: 'primary' as const,
+          scopeId: 'i1',
+          purpose: 'main',
+          createdAt: 1000,
+        },
+      ],
+      [
+        'iter-legacy-work',
+        {
+          pluginId: 'iteration',
+          key: 'iter:i2:t1:work',
+          role: 'work' as const,
+          scopeId: 'i2',
+          purpose: 'work',
+          createdAt: 2000,
+        },
+      ],
+      [
+        'other-work',
+        {
+          pluginId: 'other-plugin',
+          key: 'job:1',
+          role: 'work' as const,
+          scopeId: 's1',
+          purpose: 'work',
+          createdAt: 3000,
+        },
+      ],
+    ]);
+    const deps = makeDeps('web', {
+      platforms: { web: { type: 'webui', token: 'secret-token-for-test' } },
+      agents: [{ id: 'cc', harness: 'claude' }],
+      routing: { default: 'cc' },
+    });
+    attachWorkbench(wb, {
+      ...deps,
+      registry: {
+        managedForRef: (ref: { thread?: string }) => (ref.thread ? records.get(ref.thread) : undefined),
+      } as unknown as WorkbenchWiringDeps['registry'],
+      plugins: {
+        isPluginReady: () => false,
+        topicSectionOf: (pluginId: string) => (pluginId === 'iteration' ? 'iterate' : undefined),
+        topics: () => undefined,
+        subscribe: () => () => {},
+        subscribeEntries: () => () => {},
+      } as unknown as WorkbenchWiringDeps['plugins'],
+    });
+
+    const lookup = useManagedTopicLookup.mock.calls[0]?.[0] as (ref: { channel: string; thread?: string }) => {
+      section?: string;
+      pluginActive?: boolean;
+    };
+    // Even while plugin is inactive (e.g. during restart or disabled), section is still derived from manifest
+    expect(lookup({ channel: 'main', thread: 'iter-main' })).toMatchObject({
+      section: 'iterate',
+      pluginActive: false,
+    });
+    expect(lookup({ channel: 'main', thread: 'iter-legacy-work' })).toMatchObject({
+      section: 'iterate',
+      pluginActive: false,
+    });
+    expect(lookup({ channel: 'main', thread: 'other-work' }).section).toBeUndefined();
+  });
 });

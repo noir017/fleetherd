@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { configDir } from '../../config/load.js';
 import { secrets } from '../../config/redact.js';
+import type { ManagedTopicSection } from '../../platform/workbench.js';
 import type { Config } from '../../config/schema.js';
 import { defaultConfigDir } from '../../legacy-name.js';
 import { packageVersion } from '../../remote/binaries.js';
@@ -1060,6 +1061,17 @@ export class GatewayPluginSupervisor {
     return this.getReadySession(pluginId) !== undefined;
   }
 
+  /** Optional sidebar topic section declared in the plugin's manifest (`contributes.topicSection`). */
+  topicSectionOf(pluginId: string): ManagedTopicSection | undefined {
+    const active = this.active.get(pluginId);
+    if (active) return active.manifest.contributes?.topicSection;
+    for (const entry of this.lastEntries) {
+      if (entry.status === 'enabled' && entry.plugin.id === pluginId) {
+        return entry.plugin.manifest.contributes?.topicSection;
+      }
+    }
+    return this.settingsStore.getManifest(pluginId)?.contributes?.topicSection;
+  }
   list(): readonly GatewayPluginSnapshot[] {
     const snapshots: GatewayPluginSnapshot[] = [];
     const seenIds = new Set<string>();
