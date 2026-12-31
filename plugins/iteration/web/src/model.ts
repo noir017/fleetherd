@@ -8,6 +8,8 @@ const ACTIVE_RUN = new Set(['preparing', 'opening', 'sending', 'working', 'colle
 const FINISHED = new Set(['done', 'skipped', 'cancelled']);
 /** Waits that clear by themselves: shown with what they wait for, never counted as the person's. */
 const AUTO_WAIT = new Set(['quota', 'window', 'budget', 'waiting_agent', 'agent_unavailable', 'agents_unavailable', 'dependency', 'paused']);
+const AGENT_WAIT = new Set(['quota', 'agents_unavailable']);
+export const isAgentWait = (reason: string | undefined): boolean => !!reason && AGENT_WAIT.has(reason);
 
 export const isActiveRun = (row: TaskRow): boolean => !!row.runState && ACTIVE_RUN.has(row.runState);
 export const isFinished = (row: TaskRow): boolean => FINISHED.has(row.phase);
@@ -56,7 +58,11 @@ export function blockers(row: TaskRow, byId: ReadonlyMap<string, TaskRow>): stri
 export function standing(row: TaskRow, t: T, byId: ReadonlyMap<string, TaskRow>, locale: string): string {
   if (!row.approved && !isFinished(row)) return t('notApproved');
   if (row.waitReason) {
-    const until = row.waitUntil ? ` · ${t('until', { time: clock(row.waitUntil, locale) })}` : '';
+    const until = row.waitUntil
+      ? ` · ${t('until', { time: clock(row.waitUntil, locale) })}`
+      : isAgentWait(row.waitReason)
+        ? ` · ${t('untilUnknown')}`
+        : '';
     return word(t, 'wait', row.waitReason) + until;
   }
   if (row.phase === 'work' && row.delivery?.kind === 'conflict') {

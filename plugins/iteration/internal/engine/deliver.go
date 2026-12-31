@@ -462,7 +462,13 @@ func (e *Engine) finishIfDone(ctx context.Context, it store.Iteration) error {
 		return err
 	}
 	e.tidyAll(ctx, it, tasks)
+	var hm healthMap
+	if it.Config.Manager != nil && it.State == store.StateRunning {
+		hm = e.health(ctx, it)
+	}
 	ended := false
+	stateUpdated := false
+	var waitWakeAt int64
 	var woke *store.Run
 	err = e.st.Tx(ctx, func(tx *store.Tx) error {
 		cur, err := tx.Iteration(ctx, it.ID)
@@ -476,12 +482,14 @@ func (e *Engine) finishIfDone(ctx context.Context, it store.Iteration) error {
 		if err != nil || !finished(now) {
 			return err
 		}
-		done, run, err := listDone(ctx, tx, cur, now)
+		done, run, wakeAt, updated, err := listDone(ctx, tx, cur, now, hm)
 		if err != nil || !done {
 			woke = run
+			waitWakeAt = wakeAt
+			stateUpdated = updated
 			return err
 		}
-		u := store.IterationUpdate{State: store.StateCompleted}
+		u := store.IterationUpdate{State: store.StateCompleted, WakeAt: int64p(0)}
 		if cur.StateReason.Set() && cur.StateReason.Code == "landing_pending" {
 			u.Reason = unsaid()
 		}
@@ -493,7 +501,10 @@ func (e *Engine) finishIfDone(ctx context.Context, it store.Iteration) error {
 			Detail: mustJSON(map[string]int{"tasks": len(tasks)})})
 		return err
 	})
-	if ended {
+	if waitWakeAt > 0 {
+		e.armWake(it.ID, waitWakeAt)
+	}
+	if ended || stateUpdated {
 		e.changed(it.ID)
 	}
 	if woke != nil {

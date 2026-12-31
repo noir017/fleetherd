@@ -2,7 +2,7 @@ import type { UiMenuEntry } from 'fleetherd-webview-sdk';
 import { failure, type Board, type Changed, type Summary } from './api.js';
 import { control, pauseMenu } from './control.js';
 import { div, ic, type Ctx } from './dom.js';
-import { say } from './i18n.js';
+import { isCoded, say } from './i18n.js';
 import { memo } from './memo.js';
 import { clock, needsCount, short } from './model.js';
 import { TasksTab } from './tasks.js';
@@ -200,7 +200,8 @@ export class IterationPage {
       m.open(ev.currentTarget as HTMLElement, pauseEntries, (id) => void this.control(id));
     };
     const place = `${s.host && s.host !== 'local' ? `${s.host}:` : ''}${s.root}`;
-    const wait = s.waitUntil ? ` · ${t('until', { time: clock(s.waitUntil, locale) })}` : '';
+    const mgrWait = isCoded(s.reason) && (s.reason.code === 'manager_quota' || s.reason.code === 'manager_agents_unavailable');
+    const wait = s.waitUntil ? ` · ${t('until', { time: clock(s.waitUntil, locale) })}` : mgrWait ? ` · ${t('untilUnknown')}` : '';
     ui.render(
       ui.html`<header class="itp-head">
         <div class="itp-head-main">

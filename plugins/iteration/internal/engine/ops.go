@@ -760,7 +760,7 @@ func (e *Engine) EditTask(ctx context.Context, a Actor, in EditTaskInput) (EditT
 			if priorityChanged {
 				u.Priority = &newPriority
 			}
-			if t.WaitReason == WaitAgents && slices.Contains(fields, "agent") {
+			if isAgentWait(t.WaitReason) && slices.Contains(fields, "agent") {
 				u.Wait = str("")
 				wake = true
 			}

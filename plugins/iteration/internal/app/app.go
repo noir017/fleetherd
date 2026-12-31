@@ -110,6 +110,9 @@ func (a *App) start(ctx context.Context, p *sdk.Plugin) error {
 	if _, err := p.Call(ctx, sdk.MethodEventsSubscribe, map[string]any{"source": sdk.TriggersEventSource}); err != nil {
 		a.logf("subscribe to trigger events: %v; schedules add nothing", err)
 	}
+	if _, err := p.Call(ctx, sdk.MethodEventsSubscribe, map[string]any{"source": sdk.EventSourceGatewayAgents}); err != nil {
+		a.logf("subscribe to agent health events: %v; recovery relies on alarms", err)
+	}
 	return a.eng.Start()
 }
 
@@ -154,11 +157,31 @@ func (a *App) eventsDeliver(ctx context.Context, raw json.RawMessage) (any, erro
 	if req.Gap != nil {
 		a.logf("topic events skipped some (%s); looking at every session", req.Gap.Reason)
 		eng.Recheck()
+		eng.AgentHealthChanged(ctx, "")
 	}
 	for _, ev := range req.Events {
 		if ev.Source == sdk.TriggersEventSource && ev.Type == sdk.TriggerEventFired {
 			if err := a.triggerFired(ctx, eng, ev.ID, ev.Data); err != nil {
 				return nil, err
+			}
+			continue
+		}
+		if ev.Source == sdk.EventSourceGatewayAgents {
+			switch ev.Type {
+			case sdk.EventAgentAvailabilityChanged:
+				var data sdk.AgentAvailabilityChangedEventData
+				if err := json.Unmarshal(ev.Data, &data); err == nil && data.AgentID != "" {
+					eng.AgentHealthChanged(ctx, data.AgentID)
+				} else {
+					eng.AgentHealthChanged(ctx, ev.Object)
+				}
+			case sdk.EventAgentQuotaChanged:
+				var data sdk.AgentQuotaChangedEventData
+				if err := json.Unmarshal(ev.Data, &data); err == nil && data.AgentID != "" {
+					eng.AgentHealthChanged(ctx, data.AgentID)
+				} else {
+					eng.AgentHealthChanged(ctx, ev.Object)
+				}
 			}
 			continue
 		}

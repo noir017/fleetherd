@@ -285,7 +285,7 @@ func (e *Engine) Complete(ctx context.Context, a Actor, in CompleteInput) (Itera
 				}
 			}
 		}
-		if err := tx.UpdateIteration(ctx, it.ID, store.IterationUpdate{State: store.StateCompleted, Reason: unsaid()}); err != nil {
+		if err := tx.UpdateIteration(ctx, it.ID, store.IterationUpdate{State: store.StateCompleted, Reason: unsaid(), WakeAt: int64p(0)}); err != nil {
 			return err
 		}
 		_, err = tx.Record(ctx, store.HistoryEntry{
@@ -324,7 +324,7 @@ func (e *Engine) Terminate(ctx context.Context, a Actor, in IterationInput) (Ite
 				return err
 			}
 		}
-		if err := tx.UpdateIteration(ctx, it.ID, store.IterationUpdate{State: store.StateTerminated, Reason: unsaid()}); err != nil {
+		if err := tx.UpdateIteration(ctx, it.ID, store.IterationUpdate{State: store.StateTerminated, Reason: unsaid(), WakeAt: int64p(0)}); err != nil {
 			return err
 		}
 		return e.recordControl(ctx, tx, a, it, "terminated")

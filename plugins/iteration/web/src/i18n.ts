@@ -67,6 +67,7 @@ const zh: Table = {
   notApproved: '计划待批',
   waitingFor: '等待 {ids}',
   until: '约 {time} 恢复',
+  untilUnknown: '恢复时间未知',
 
   'run.preparing': '准备工作区',
   'run.opening': '开会话',
@@ -119,6 +120,8 @@ const zh: Table = {
   'landing.check_failed': '合入前检查未通过，执行者修复中',
   'landing.check_env': '合入前检查环境异常',
   'landing.check_denied': '检查命令未授权',
+  'landing.quota': '等待额度恢复',
+  'landing.agents_unavailable': '候选暂不可用，等待恢复',
   landingN: '{n} 件已收下、尚未合入，在 {branch}',
   'act.retry_landing': '重试合入',
   staleInput: '用的是 {task} 的第 {used} 版，现在是第 {now} 版',
@@ -292,6 +295,7 @@ const en: Table = {
   notApproved: 'Plan to approve',
   waitingFor: 'Waits for {ids}',
   until: 'back around {time}',
+  untilUnknown: 'recovery time unknown',
 
   'run.preparing': 'Preparing',
   'run.opening': 'Opening a session',
@@ -344,6 +348,8 @@ const en: Table = {
   'landing.check_failed': 'pre-merge check failed, worker fixing',
   'landing.check_env': 'pre-merge check environment error',
   'landing.check_denied': 'check command not authorized',
+  'landing.quota': 'waiting for quota',
+  'landing.agents_unavailable': 'no candidate available; waiting',
   landingN: '{n} accepted but not landed, kept on {branch}',
   'act.retry_landing': 'Retry landing',
   staleInput: 'Used version {used} of {task}; it is at version {now} now',

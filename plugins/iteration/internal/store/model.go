@@ -271,18 +271,20 @@ type RunInput struct {
 
 // Failed names the agent of a session that failed a task, and what it failed with.
 type Failed struct {
-	Agent string `json:"agent"`
-	Error string `json:"error"`
+	Agent       string `json:"agent"`
+	Error       string `json:"error"`
+	Unavailable bool   `json:"unavailable,omitempty"`
 }
 
 type TurnFact struct {
-	TurnID     string `json:"turnId,omitempty"`
-	TurnSeq    int    `json:"turnSeq,omitempty"`
-	Status     string `json:"status"`
-	Background *int   `json:"background,omitempty"`
-	StartedAt  int64  `json:"startedAt,omitempty"`
-	EndedAt    int64  `json:"endedAt,omitempty"`
-	Error      string `json:"error,omitempty"`
+	TurnID        string `json:"turnId,omitempty"`
+	TurnSeq       int    `json:"turnSeq,omitempty"`
+	Status        string `json:"status"`
+	Background    *int   `json:"background,omitempty"`
+	StartedAt     int64  `json:"startedAt,omitempty"`
+	EndedAt       int64  `json:"endedAt,omitempty"`
+	Error         string `json:"error,omitempty"`
+	FailureReason string `json:"failureReason,omitempty"`
 }
 
 // Takeover records that a person or an agent has taken over one run's session. Stored independently of iteration pause
@@ -296,9 +298,10 @@ type Takeover struct {
 }
 
 type RunResult struct {
-	Last     *TurnFact `json:"last,omitempty"`
-	FirstSeq int       `json:"firstSeq,omitempty"`
-	Error    string    `json:"error,omitempty"`
+	Last        *TurnFact `json:"last,omitempty"`
+	FirstSeq    int       `json:"firstSeq,omitempty"`
+	Error       string    `json:"error,omitempty"`
+	Unavailable bool      `json:"unavailable,omitempty"`
 	// PausedAt is set while the run is paused by pause-now; Resumes counts how many times it has been resumed,
 	// giving each pause/resume call its own operation id.
 	PausedAt    int64 `json:"pausedAt,omitempty"`
