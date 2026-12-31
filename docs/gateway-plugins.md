@@ -242,7 +242,7 @@ plugins:
 
 Plugins can declare web views in `manifest.json` under `contributes.views` alongside the `ui.views` capability. Each view entry declares `{ "id", "title", "place" }`, where `place` is:
 
-- `"page"`: opened as a tab in the active editor group of the Web UI without splitting a new column (from an entry, a card, another view, or the plugin management page);
+- `"page"`: opened in an editor tab of the Web UI (from an entry, a card, another view, or the plugin management page);
 - `"side"`: shown in the right side bar, behind a button on the right activity bar. Only an `activity` entry can show it (`ui.entries`): an `activity` entry whose `view` is a side view gets its button on the right edge instead of the left, and on a phone the view is in the right drawer like the built-in ones;
 - `"topic"`: attached to a topic (opened from a topic tool, topic menu or message menu entry, beside that topic).
 
@@ -290,7 +290,7 @@ Both the Go SDK (`Plugin.ServeViewsFS` / `Plugin.ServeViewsDir`, `ReadViewAsset`
 - `client.call(method, params?, { signal?, timeoutMs? })`: typed RPC over `views.call`; rejects with `WebviewBridgeError` (`closed` once the view is gone, `aborted`, `timeout`, or the plugin's error code, `status`, `rpcCode`, `data`).
 - `client.on(event, handler)`: typed subscription to `ui.emit` pushes; `client.onMissedEvents` fires after the page's event stream reconnected, so catch up then.
 - `client.context` (`plugin`, `view`, `instance`, `topic?`, `params?`, `locale`), `client.theme`, `client.locale`, `client.visible`, and `onThemeChange`, `onLocaleChange`, `onVisibilityChange`, `onClose`.
-- `client.openView(view, { params?, key?, title? })`: open one of the plugin's page views in the editor area, or bring forward the one already open under the same `key` (by default, the same params) and hand it the new params, which it sees in `client.onParamsChange` and `client.context.params`. A side view is shown in its side bar instead. From a side view on a phone, going back from the page shows the side view again, where it was.
+- `client.openView(view, { params?, key?, title?, mode? })`: open one of the plugin's page views in the editor area, or bring forward the one already open under the same `key` (by default, the same params) and hand it the new params, which it sees in `client.onParamsChange` and `client.context.params`. Optional `mode` selects `'fullscreen'` (opens in the active editor group without creating a new split and maximizes the group, restoring the layout on exit or close), `'right'` (beside the topic on wide desktops), or `'new-tab'` (standalone browser tab). A side view is shown in its side bar instead. From a side view on a phone, going back from the page shows the side view again, where it was.
 - `client.setTitle(title)`, `client.openTopic(topicId)`, `client.openSettings()`, `client.close()`, `client.openStream(purpose, opts)`, `client.downloadFile(purpose, opts)`.
 - `requireUI()` / `getUI()`: the page's component runtime (below).
 - **Storage**: the view runs on the page's origin; prefer the plugin backend (`client.call` and `storage.*`) for anything that must outlive the browser.

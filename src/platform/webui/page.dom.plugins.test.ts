@@ -895,7 +895,7 @@ describe('page.dom.plugins: gateway plugins management page', () => {
     h.dispose();
   });
 
-  it('opens a page plugin view from the sidebar in the active editor group without creating a split column', async () => {
+  it('keeps default right-split and explicit fullscreen/new-tab behavior for regular plugin views', async () => {
     const plugin = sampleListItem({
       id: 'demo.views',
       dirName: 'demo-views',
@@ -950,6 +950,7 @@ describe('page.dom.plugins: gateway plugins management page', () => {
 
     expect(h.shell.dock.getGroups()).toHaveLength(1);
 
+    // Default sidebar click for a regular plugin splits right beside the topic on wide desktop
     const btn = document.querySelector<HTMLButtonElement>(
       '.wb-activity-item[data-activity-id="gw-plugin-entry:demo.views:open-board"]',
     );
@@ -958,24 +959,125 @@ describe('page.dom.plugins: gateway plugins management page', () => {
     await flush();
     await flush();
 
-    // Group count stays 1: topic tab and plugin page tab share the main editor group
-    expect(h.shell.dock.getGroups()).toHaveLength(1);
-    const panels = h.shell.dock.getGroups()[0]!.getPanels();
-    expect(panels.map((p) => p.componentName)).toEqual(['editor:topic', 'editor:gateway-plugin-view']);
-    const viewPanelId = panels[1]!.id;
-
-    // If the user drags/moves the plugin page tab to a split group, clicking the entry again returns to that group
-    h.shell.dock.movePanel(viewPanelId, { group: h.shell.dock.getGroups()[0]!.id, direction: 'right' });
     expect(h.shell.dock.getGroups()).toHaveLength(2);
-    const splitGroupId = h.shell.dock.getPanel(viewPanelId)!.group;
-    expect(splitGroupId).not.toBe(h.shell.dock.getGroups()[0]!.id);
-    h.shell.dock.setActiveGroup(h.shell.dock.getGroups()[0]!.id);
+    expect(h.shell.dock.getMaximizedGroup()).toBeUndefined();
 
-    btn!.click();
+    // Explicit mode: 'new-tab' opens a browser tab without adding a group or panel
+    const openSpy = vi.spyOn(window, 'open').mockReturnValue({} as Window);
+    await h.registry.executeCommand('gateway-plugins.openView', {
+      plugin: 'demo.views',
+      view: 'board',
+      mode: 'new-tab',
+    });
+    expect(openSpy).toHaveBeenCalledTimes(1);
+    expect(h.shell.dock.getGroups()).toHaveLength(2);
+
+    // Explicit mode: 'fullscreen' maximizes the group without creating a 3rd split
+    await h.registry.executeCommand('gateway-plugins.openView', {
+      plugin: 'demo.views',
+      view: 'board',
+      key: 'fs-board',
+      mode: 'fullscreen',
+    });
     await flush();
     expect(h.shell.dock.getGroups()).toHaveLength(2);
-    expect(h.shell.dock.getPanel(viewPanelId)!.group).toBe(splitGroupId);
-    expect(h.shell.dock.getActiveGroupId()).toBe(splitGroupId);
+    expect(h.shell.dock.getMaximizedGroup()).toBeDefined();
+
+    openSpy.mockRestore();
+    h.dispose();
+  });
+
+  it('opens fullscreen views without splitting (solo or existing split), reuses open views, and restores layout on close', async () => {
+    const plugin = sampleListItem({
+      id: 'iteration',
+      dirName: 'iteration',
+      name: 'Iteration',
+      hasSettings: false,
+      views: [
+        { id: 'iterations', title: 'Iteration', place: 'page' },
+        { id: 'iterations-side', title: 'Iterations', place: 'side' },
+      ],
+    });
+    const backend: MockBackend = {
+      list: [plugin],
+      details: new Map(),
+      logs: new Map(),
+      entries: [],
+      postHandler: async () => ({ status: 200, body: { ok: true } }),
+      postCalls: [],
+    };
+
+    const h = makeHarness(backend, { withDock: true });
+    h.registry.registerEditor({
+      kind: 'topic',
+      title: () => 'Topic',
+      component: () => ({ element: document.createElement('div'), init() {}, dispose() {} }),
+    });
+    await h.manager.activateAll();
+    h.shell.editors.open('topic', { id: 't1' }, { id: 'topic:t1' });
+    h.events.emit('stream.state', { state: 'open' });
+    await flush();
+
+    // 1. No split: opening with mode: 'fullscreen' opens in active group and maximizes it
+    expect(h.shell.dock.getGroups()).toHaveLength(1);
+    const mainGroupId = h.shell.dock.getGroups()[0]!.id;
+    await h.registry.executeCommand('gateway-plugins.openView', {
+      plugin: 'iteration',
+      view: 'iterations',
+      key: 'detail:it1',
+      params: { iterationId: 'it1' },
+      mode: 'fullscreen',
+    });
+    await flush();
+    expect(h.shell.dock.getGroups()).toHaveLength(1);
+    expect(h.shell.dock.getMaximizedGroup()).toBe(mainGroupId);
+    const detailPanelId = h.shell.dock.getActiveGroupPanel()!;
+    expect(detailPanelId).toContain('detail:it1');
+
+    // Reopening the same key does not create a duplicate tab and keeps fullscreen
+    h.shell.dock.exitMaximized();
+    expect(h.shell.dock.getMaximizedGroup()).toBeUndefined();
+    await h.registry.executeCommand('gateway-plugins.openView', {
+      plugin: 'iteration',
+      view: 'iterations',
+      key: 'detail:it1',
+      params: { iterationId: 'it1' },
+      mode: 'fullscreen',
+    });
+    await flush();
+    expect(h.shell.dock.getGroups()[0]!.getPanels().filter((p) => p.id === detailPanelId)).toHaveLength(1);
+    expect(h.shell.dock.getMaximizedGroup()).toBe(mainGroupId);
+
+    // Closing the fullscreen tab restores non-maximized layout with the original topic intact
+    h.shell.dock.removePanel(detailPanelId);
+    await flush();
+    expect(h.shell.dock.getMaximizedGroup()).toBeUndefined();
+    expect(h.shell.dock.getPanel('topic:t1')).toBeDefined();
+
+    // 2. Existing split: opening with mode: 'fullscreen' does not add a 3rd group, maximizes active group, and restores both splits on close
+    h.shell.editors.open('topic', { id: 't2' }, { id: 'topic:t2', position: { referencePanel: 'topic:t1', direction: 'right' } });
+    expect(h.shell.dock.getGroups()).toHaveLength(2);
+    h.shell.dock.setActiveGroup(mainGroupId);
+
+    await h.registry.executeCommand('gateway-plugins.openView', {
+      plugin: 'iteration',
+      view: 'iterations',
+      key: 'create',
+      params: { mode: 'create' },
+      mode: 'fullscreen',
+    });
+    await flush();
+    expect(h.shell.dock.getGroups()).toHaveLength(2);
+    expect(h.shell.dock.getMaximizedGroup()).toBe(mainGroupId);
+    const createPanelId = h.shell.dock.getActiveGroupPanel()!;
+    expect(createPanelId).toContain('create');
+
+    h.shell.dock.removePanel(createPanelId);
+    await flush();
+    expect(h.shell.dock.getMaximizedGroup()).toBeUndefined();
+    expect(h.shell.dock.getGroups()).toHaveLength(2);
+    expect(h.shell.dock.getPanel('topic:t1')).toBeDefined();
+    expect(h.shell.dock.getPanel('topic:t2')).toBeDefined();
 
     h.dispose();
   });

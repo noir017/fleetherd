@@ -243,8 +243,8 @@ describe('PluginViewHost', () => {
     h.host.setParams({ iterationId: 'y' });
     expect(got).toEqual([{ iterationId: 'y' }]);
     expect(h.client().context.params).toEqual({ iterationId: 'y' });
-    h.client().openView('board', { params: { iterationId: 'z' }, key: 'detail:z' });
-    expect(opened).toEqual([['board', { params: { iterationId: 'z' }, key: 'detail:z' }]]);
+    h.client().openView('board', { params: { iterationId: 'z' }, key: 'detail:z', mode: 'fullscreen' });
+    expect(opened).toEqual([['board', { params: { iterationId: 'z' }, key: 'detail:z', mode: 'fullscreen' }]]);
     expect(h.calls.filter((c) => c.url === '/api/gateway-plugins/views/open')).toHaveLength(1);
     h.host.dispose();
   });

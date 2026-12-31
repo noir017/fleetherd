@@ -40,7 +40,6 @@ export {
   type OpenPluginViewRequest,
   type PluginViewDockAdapter,
   type PluginViewPlacementMode,
-  type ResolvePluginViewPositionOptions,
 } from './view-placement.js';
 export {
   PLUGIN_VIEW_SOLO_PARAMS_PARAM,

@@ -11,7 +11,7 @@ All notable changes to this project are documented here. The format is based on
 
 ### Changed
 
-- **Gateway plugin page views now open as a tab in the active editor group instead of splitting a column beside the topic.** Views with `place: "page"` behave like built-in pages (such as the built-in Iterations page) and use the full main editor area; dragging a plugin tab into another split group keeps it there when reopened, `place: "topic"` views still open beside the topic on wide desktops, and explicit `fullscreen` and `new-tab` modes work as before.
+- **Iteration details, New, and Needs you now open fullscreen directly from the Iterations sidebar without splitting a new column, via `client.openView`'s `mode: 'fullscreen'` option.** `sdk/webview` and the Web UI view bridge now forward `mode?: 'right' | 'fullscreen' | 'new-tab'` from `client.openView`, and `mode: 'fullscreen'` opens in the active editor group without creating a split column, maximizes it across the main area (including when split columns already exist), reuses an already-open view by key, and restores the prior layout on exit or close. Other gateway plugins keep their default placement beside the topic unchanged.
 
 ## [4.6.0] - 2026-12-31
 
