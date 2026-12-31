@@ -13,6 +13,7 @@ type cardsFixture struct {
 	PostResult      PostCardResult         `json:"postResult"`
 	UpdateRequest   UpdateCardParams       `json:"updateRequest"`
 	CloseRequest    CloseCardParams        `json:"closeRequest"`
+	PostOpenView    PostCardParams         `json:"postOpenViewRequest"`
 	ActionEvent     CardActionEventData    `json:"actionEvent"`
 	SubmittedEvent  CardSubmittedEventData `json:"submittedEvent"`
 	CancelledEvent  CardCancelledEventData `json:"cancelledEvent"`
@@ -33,6 +34,9 @@ func TestUiCardsFixture(t *testing.T) {
 	}
 	if fix.PostFormRequest.Form == nil || len(fix.PostFormRequest.Form.Fields) != 4 {
 		t.Fatalf("unexpected postFormRequest: %+v", fix.PostFormRequest)
+	}
+	if v := fix.PostOpenView.Actions[0].OpenView; v == nil || v.View != "viewer" || v.Key != "page-7" || v.Params["page"] != "page-7" {
+		t.Fatalf("unexpected postOpenViewRequest: %+v", fix.PostOpenView)
 	}
 	if !fix.PostResult.Created || fix.PostResult.Card.State != CardStateOpen {
 		t.Fatalf("unexpected postResult: %+v", fix.PostResult)

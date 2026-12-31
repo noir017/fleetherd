@@ -73,6 +73,8 @@
 
 ## P2 Webview 与浏览器 (27)
 
+**本节没做的各项已作废**，改在 [fleetherd-browsermux](https://github.com/noir017/fleetherd-browsermux) 按新设计实现（2026-12-31）。
+
 [设计稿](browser-plugin-plan.md) · 阶段验收 R25
 
 | 编号 | 状态 | 前置 | 单项交付与设计章节 | 验收场景 | 预计改动位置 |

@@ -243,6 +243,8 @@ export interface GatewayPluginSupervisorOptions {
     readonly isPluginEnabled: (pluginId: string) => boolean;
     readonly isPluginReady: (pluginId: string) => boolean;
     readonly pluginDisplayName: (pluginId: string) => string | undefined;
+    readonly hasCalledPlugin: (pluginId: string, conversation: string) => boolean;
+    readonly declaresView: (pluginId: string, viewId: string) => boolean;
   }) => PluginCardManager;
   readonly triggers?: PluginTriggerManager;
   readonly agentHealth?: PluginAgentHealthService;
@@ -778,6 +780,9 @@ export class GatewayPluginSupervisor {
         isPluginEnabled: (pluginId) => this.plannedFingerprints.has(pluginId),
         isPluginReady: (pluginId) => this.getReadySession(pluginId) !== undefined,
         pluginDisplayName: (pluginId) => this.active.get(pluginId)?.manifest.name,
+        hasCalledPlugin: (pluginId, conversation) => sessionActions.hasConversation(pluginId, conversation),
+        declaresView: (pluginId, viewId) =>
+          this.active.get(pluginId)?.manifest.contributes?.views?.some((v) => v.id === viewId) === true,
       });
     return { catalog, caller, events, sessionActions, topics, cards };
   }

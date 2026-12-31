@@ -1295,11 +1295,20 @@ export interface PluginCardRow {
   value: string;
 }
 
+/** One of the card's plugin's own views; `key` picks the tab to reuse, as in `client.openView`. */
+export interface PluginCardOpenView {
+  view: string;
+  params?: Record<string, unknown>;
+  key?: string;
+}
+
 export interface PluginCardAction {
   id: string;
   label: string;
   style?: 'primary' | 'secondary' | 'danger';
   disabled?: boolean;
+  /** The page opens this view itself: no `card.action`, and the card does not wait for the person. */
+  openView?: PluginCardOpenView;
 }
 
 export interface PluginCardForm {

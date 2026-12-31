@@ -388,6 +388,7 @@ export {
   postCard,
   updateCard,
   type CardAction,
+  type CardOpenView,
   type CardActionEventData,
   type CardActionStyle,
   type CardActor,

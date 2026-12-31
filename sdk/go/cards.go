@@ -53,11 +53,22 @@ type CardRow struct {
 	Value string `json:"value"`
 }
 
+// CardOpenView names one of the plugin's own declared views. A view already open under the same
+// Key is brought forward with the new Params.
+type CardOpenView struct {
+	View   string         `json:"view"`
+	Params map[string]any `json:"params,omitempty"`
+	Key    string         `json:"key,omitempty"`
+}
+
+// CardAction is a button on a card. With OpenView set the Web UI opens that view itself and no
+// card.action event is delivered.
 type CardAction struct {
 	ID       string          `json:"id"`
 	Label    string          `json:"label"`
 	Style    CardActionStyle `json:"style,omitempty"`
 	Disabled bool            `json:"disabled,omitempty"`
+	OpenView *CardOpenView   `json:"openView,omitempty"`
 }
 
 type CardChoiceOption struct {
