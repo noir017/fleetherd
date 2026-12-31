@@ -109,6 +109,7 @@ plugins:
   - 其他网关插件可通过 `iteration.tasks` 服务向迭代投递任务（`submit` 动作接受 `iteration`、与 `add_tasks` 相同格式的 `tasks`/`text`/`tasksJson` 以及 `deliveryId`，投递后发布 `task.submitted` 事件）。去重按网关认证的调用方插件加 `deliveryId` 进行（相同内容重复投递返回原任务，内容不同报冲突），复用普通 Agent 的加任务路径与计划审核规则（`auto` / `first` / `each`），不受旧 `collab` 等级拦截。
   - 任务合回目标分支或备用分支遇到真实 git 合并冲突时，插件保留工作树、分支与提交现场，自动退回原执行会话（不可用时按候选执行者顺序切到下一个）并附上分支、提交、工作树、冲突文件与 git 输出，不扣减质量返工次数，也不进入「需要你处理」；解决后的新产出按迭代设置正常走验收、接收与合回。备用分支合回目标分支遇到冲突时，插件同样自动在备用分支工作树中派发执行会话解决冲突后再继续合回。
   - 可选合入前检查命令（`commands.check`，可在新建页、设置页或通过 `manage.create`/`manage.settings`/`iteration.settings` 为 git 迭代配置）会在推进目标分支/备用分支及放行下游任务前，在隔离的 detached worktree 中对实际候选提交执行（覆盖快进、真实合并、备用分支及备用分支回落目标分支）；目标分支推进产生新候选提交时会自动重跑，崩溃重启通过网关 `workspace.exec.receipt` 恢复结果不重复执行。普通非零退出（代码/测试失败）自动退回原执行会话（备用分支回落则派发修复会话）修复，不扣减质量返工次数、不进入「需要你处理」；检查环境异常（超时、启动失败、取消或退出码 `126`/`127`/`>128`）与命令未授权（`PERMISSION_DENIED`）进入「需要你处理」等待重试或重新授权。未配置 `commands.check` 时零额外开销。
+  - 每个迭代拥有独立的持久化记忆空间（复用 `sdk/go/memory`，保存在 `<配置目录>/plugin-data/iteration/memory/memory.db` 的 `iter:<id>` 空间下），用于按需记录经验与决定并保留来源（`source`），支持在设置页（`ui.iteration.memory.*`）、Agent CLI/绑定工具（`manage.memory.list`/`put`/`delete`、`memory_list`/`memory_put`/`memory_delete`）及 `iteration.supervision`（`memory.*`）读写与维护；修改记忆不会改动方向、任务设置或触发派工。`manage.requirements` / `requirements` / `ui.iteration.requirements` / `iteration.requirements` 直接从现有存储读取并返回清晰区分的四类信息（已确认方向与任务要求、按预算选出的记忆、当前成果引用与近期运行记录），不复制第二份状态。
 - **尚未验证**：真手机、真的远程主机。
 
 ## 守护进程运行时改配置

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	sdk "github.com/noir017/fleetherd/sdk/go"
+	"github.com/noir017/fleetherd/sdk/go/memory"
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/engine"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
@@ -23,15 +24,20 @@ const executorTopic = "web#main#exec"
 // asks the gateway.
 func newApp(t *testing.T) (*App, *store.Store) {
 	t.Helper()
-	st, err := store.Open(t.TempDir(), func() int64 { return time.Now().UnixMilli() })
+	dir := t.TempDir()
+	st, err := store.Open(dir, func() int64 { return time.Now().UnixMilli() })
 	if err != nil {
 		t.Fatal(err)
 	}
-	eng := engine.New(engine.Options{Store: st})
+	mem, err := memory.Open(context.Background(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng := engine.New(engine.Options{Store: st, Memory: mem})
 	a := New(io.Discard)
-	a.st, a.eng = st, eng
+	a.st, a.mem, a.eng = st, mem, eng
 	close(a.ready)
-	t.Cleanup(func() { eng.Stop(); _ = st.Close() })
+	t.Cleanup(func() { eng.Stop(); _ = st.Close(); _ = mem.Close() })
 	ctx := context.Background()
 	err = st.Tx(ctx, func(tx *store.Tx) error {
 		cfg := store.Config{Title: "demo", Workspace: engine.WorkspaceWorktree, Collab: engine.CollabAssist, PlanReview: "first", Stop: "list"}
@@ -865,5 +871,78 @@ func TestPlanAdjustmentsThroughAllEntrances(t *testing.T) {
 	can := canOut.(engine.CancelTaskResult)
 	if can.Phase != store.PhaseCancelled || len(can.Downstream) != 1 || can.Downstream[0] != "t3" {
 		t.Fatalf("ui.iteration.task.cancel result: %+v", can)
+	}
+}
+
+func TestMemoryAndRequirementsAcrossEntrances(t *testing.T) {
+	a, st := newApp(t)
+	ctx := context.Background()
+
+	// 1. Page puts a memory note.
+	putOut, err := a.viewCallRaw(ctx, raw(map[string]any{
+		"instance": "x", "view": ViewPage, "method": "ui.iteration.memory.put",
+		"params": map[string]any{
+			"iteration": "i1", "key": "env-rule", "title": "Env rule", "category": "experience",
+			"tags": []string{"build"}, "content": "Always run --check first", "pinned": true,
+			"sourceNote": "Recorded from page",
+		},
+		"context": map[string]any{"operator": "owner", "actor": "operator", "view": ViewPage},
+	}))
+	if err != nil {
+		t.Fatalf("ui.iteration.memory.put: %v", err)
+	}
+	put := putOut.(engine.MemoryPutResult)
+	if !put.Created || put.Note.Version != 1 || put.Note.Source.Note != "Recorded from page" {
+		t.Fatalf("unexpected put: %+v", put)
+	}
+
+	// 2. Agent updates via bound tool (using tagsJson) and reads via manage.requirements.
+	updOut, err := a.sessionCall(ctx, raw(map[string]any{
+		"action": "tool.memory.put",
+		"params": map[string]any{
+			"key": "env-rule", "title": "Env rule", "category": "experience",
+			"tagsJson": `["build","ci"]`, "content": "Always run --check and --native",
+			"sourceKind": "task", "sourceRef": "t1", "sourceNote": "Verified by executor",
+			"expectedVersion": 1,
+		},
+		"context": map[string]any{"platform": "web", "conversation": executorTopic, "agent": "worker"},
+	}))
+	if err != nil {
+		t.Fatalf("tool.memory.put: %v", err)
+	}
+	upd := updOut.(engine.MemoryPutResult)
+	if upd.Note.Version != 2 || len(upd.Note.Tags) != 2 {
+		t.Fatalf("unexpected tool.memory.put: %+v", upd)
+	}
+
+	reqOut, err := a.sessionCall(ctx, raw(map[string]any{
+		"action":  "manage.requirements",
+		"params":  map[string]any{"iteration": "i1", "tagsJson": `["ci"]`},
+		"context": map[string]any{"platform": "web", "conversation": "web#main#other", "agent": "helper"},
+	}))
+	if err != nil {
+		t.Fatalf("manage.requirements: %v", err)
+	}
+	req := reqOut.(engine.RequirementsView)
+	if req.Iteration != "i1" || len(req.Tasks) != 1 || len(req.Outcomes) != 1 || req.Memory == nil || len(req.Memory.Notes) != 1 {
+		t.Fatalf("unexpected manage.requirements: %+v", req)
+	}
+
+	// 3. Supervision service: observe can read memory/requirements, cannot write; assist can write.
+	if err := st.Tx(ctx, func(tx *store.Tx) error {
+		it, _ := tx.Iteration(ctx, "i1")
+		it.Config.Collab = engine.CollabObserve
+		return tx.UpdateIteration(ctx, "i1", store.IterationUpdate{Config: &it.Config})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := invoke(a, "super", "memory.list", "op-ml-1", map[string]any{"iteration": "i1"}); err != nil {
+		t.Fatalf("observe memory.list: %v", err)
+	}
+	if _, err := invoke(a, "super", "iteration.requirements", "op-rq-1", map[string]any{"iteration": "i1"}); err != nil {
+		t.Fatalf("observe iteration.requirements: %v", err)
+	}
+	if _, err := invoke(a, "super", "memory.put", "op-mp-1", map[string]any{"iteration": "i1", "key": "k2", "content": "nope"}); rpcCode(err) != sdk.ErrCodePermissionDenied {
+		t.Fatalf("observe memory.put should be denied, got %v", err)
 	}
 }
