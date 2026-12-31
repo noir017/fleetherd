@@ -13,7 +13,11 @@ export const MIN_PLUGIN_VIEW_SPLIT_WIDTH = 680;
 /** Closed page views kept mounted, newest last: one opened again comes back as it was left. */
 export const MAX_KEPT_PLUGIN_VIEWS = 6;
 
-export type PluginViewPlacementMode = 'right' | 'fullscreen' | 'new-tab';
+export type PluginViewPlacementMode = 'right' | 'tab' | 'fullscreen' | 'new-tab';
+
+export function parsePluginViewPlacementMode(value: unknown): PluginViewPlacementMode | undefined {
+  return value === 'right' || value === 'tab' || value === 'fullscreen' || value === 'new-tab' ? value : undefined;
+}
 export type PluginViewShellMode = 'desktop' | 'tablet' | 'mobile';
 
 export type PluginViewPanelPosition =
@@ -148,7 +152,7 @@ export function resolvePluginViewPosition(
   const inActiveGroup: PluginViewPanelPosition | undefined = activeGroup
     ? { group: activeGroup, direction: 'within' }
     : undefined;
-  if (mode === 'fullscreen' || dock.isSolo() || dock.getMode() !== 'desktop') {
+  if (mode === 'tab' || mode === 'fullscreen' || dock.isSolo() || dock.getMode() !== 'desktop') {
     return inActiveGroup;
   }
   const editorWidth = dock.getEditorWidth();
