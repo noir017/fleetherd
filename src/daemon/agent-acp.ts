@@ -316,6 +316,10 @@ export function createAcpAgentFactory(
     takeBack(sessionId: string, agentId: string, handed: HandedOverAgent): boolean {
       const def = findAgent(cfg, agentId);
       if (!def || sessions.has(sessionId)) return false;
+      if (!isReadableHandedOverAcp(handed.state)) {
+        console.warn(`[handover] ${sessionId}: could not read handed-over state; starting fresh`);
+        return false;
+      }
       const redefined = agentFingerprint(def) !== handed.def;
       if (redefined && !worthFinishing(def, handed)) {
         console.log(`[handover] ${sessionId}: "${agentId}" was redefined during the restart; its process is not taken back`);
@@ -339,7 +343,14 @@ export function createAcpAgentFactory(
         () => cfg.projectInstructions,
         () => callerToolsFor(def.id, cfg.mcp)
       );
-      s.takeBack(handed.state as unknown as HandedOverAcp, child, host, redefined ? handed.def : undefined);
+      try {
+        s.takeBack(handed.state as unknown as HandedOverAcp, child, host, redefined ? handed.def : undefined);
+      } catch (e) {
+        s.dispose();
+        child.kill();
+        console.warn(`[handover] ${sessionId}: could not read handed-over state (${(e as Error).message}); starting fresh`);
+        return false;
+      }
       sessions.set(sessionId, s);
       return true;
     },
@@ -2164,6 +2175,17 @@ function carriageFingerprint(def: AgentDef): string {
     .slice(0, 16);
 }
 
+function isReadableHandedOverAcp(state: Record<string, unknown>): boolean {
+  return (
+    typeof state['sessionId'] === 'string' &&
+    state['sessionId'].length > 0 &&
+    typeof state['cwd'] === 'string' &&
+    Array.isArray(state['subagents']) &&
+    typeof state['tasks'] === 'object' &&
+    state['tasks'] !== null
+  );
+}
+
 /**
  * Whether a process whose agent was redefined is taken back all the same, to finish what it is on: a
  * reload lets it (ConversationTurns.respawnAgents), and so does a restart. With nothing under way, the
@@ -2172,8 +2194,8 @@ function carriageFingerprint(def: AgentDef): string {
 function worthFinishing(def: AgentDef, handed: HandedOverAgent): boolean {
   if (handed.carriage !== carriageFingerprint(def) || def.host !== handed.hostId) return false;
   // The turn's mark beside the state stays with the registry (ConversationRegistry.handOver).
-  const { inTurn, tasks } = handed.state as unknown as HandedOverAcp;
-  return inTurn === true || tasks.live.length > 0 || tasks.ownTurn !== undefined;
+  const { inTurn, tasks } = handed.state as unknown as Partial<HandedOverAcp>;
+  return inTurn === true || (Array.isArray(tasks?.live) && tasks.live.length > 0) || tasks?.ownTurn !== undefined;
 }
 
 function emitTurnAnchor(state: TurnState, handlers: AgentStreamHandlers): void {
