@@ -18,15 +18,15 @@ Suppose the operator sets a 30-minute inactivity threshold, enables duty mode an
 | --- | --- | --- |
 | 09:00 | Last user interaction | The gateway records the time. Leaving the page open does not refresh it |
 | 09:10 | A worker asks to use a tool once | The operator gets the usual permission card first |
-| 09:30 | All devices have been quiet for 30 minutes | Duty starts. The main agent receives the still-valid request immediately |
-| 09:31 | The operator sends a message on another device before the main agent answers | Control returns to the operator. A late agent decision has no effect. The request can be resolved only once |
+| 09:30 | All devices have been quiet for 30 minutes | Duty starts. The duty agent receives the still-valid request immediately |
+| 09:31 | The operator sends a message on another device before the duty agent answers | Control returns to the operator. A late agent decision has no effect. The request can be resolved only once |
 | 09:32 | The operator opens the pinned topic | A handoff report links to the original request, related work and outstanding decisions |
 
 With delegation off, inactivity alone never approves anything. A request received after the threshold follows duty rules immediately. A worker under manual control stays there until explicitly handed back.
 
 ## 2. Ownership
 
-Super Agent runs independently of [Browser](browser-plugin-plan.md) and [Iteration](iteration-plugin-plan.md). Its main agent supervises globally. Each iteration manager handles its own work.
+Super Agent runs independently of [Browser](browser-plugin-plan.md) and [Iteration](iteration-plugin-plan.md). Super Agent supervises globally. Each iteration manager handles its own work.
 
 **One pinned topic can coordinate multiple agents at once.** The main agent stays available for conversation while workers handle different tasks in parallel in separate sessions. For example, one worker follows a topic, another investigates a failed schedule and a third diagnoses a blocked iteration. Track the assigned agent, progress and result per task and summarize results in the main topic. Pausing one task leaves the others running.
 
@@ -34,7 +34,8 @@ Super Agent runs independently of [Browser](browser-plugin-plan.md) and [Iterati
 | --- | --- |
 | Gateway | Identities and message origins, processes, sessions, grants, delivery, pausing, final permission decisions and audit records. Exposes the capabilities available on each platform |
 | Super Agent plugin | Pinned topic, work scheduling, incremental reads, deduplication, limits, memory maintenance and recovery. Runs with the browser closed |
-| Main agent | Conversation, prioritization and coordination. Answers questions and handles eligible requests on duty |
+| Main chat agent | Talks to the user, clarifies goals, adjusts direction, checks progress and reports results |
+| Duty agent | Assesses anomalies, assigns work and coordinates progress in a separate session. Handles eligible tool requests while the user is away |
 | Temporary worker | Handles a specific assignment such as inspection, investigation, memory maintenance or a briefing. Returns results and releases runtime resources |
 | Web UI | Renders declared contributions and settings. Reuses ordinary topic transcripts, tool details and manual controls |
 
@@ -56,18 +57,18 @@ For a stalled iteration, Super Agent reports, suggests a change or acts accordin
 
 ## 4. Managed topics and operator controls
 
-Pin the main topic at the top of the Web UI. The gateway identifies the message origin, then the plugin selects the underlying session. Preserve the operator's words. Attribute plugin messages visibly and keep automatic events distinct from human input. Supply extra context through explicit tools or a visible assignment.
+Pin the main topic at the top of the Web UI. The gateway identifies the origin of user messages. Deliver them unchanged to the main session without waiting for the duty agent to finish. Attribute plugin messages visibly and keep automatic events distinct from human input. Supply extra context through explicit tools or a visible assignment.
 
-The main session and each worker session can use different configured agents. Workers inherit the main selection by default. Rebinding preserves the topic, messages and work records. Report capability gaps such as missing history or memory tools and explain their effect. Changing workers requires no new background grant.
+The duty session inherits the main chat agent and model by default. Both can be configured separately for duty. Even with identical settings, the two sessions keep separate contexts and coordinate through shared behavior instructions and work records. Workers inherit the main selection by default and can use different agents. Rebinding preserves the topic, messages and work records. Report capability gaps such as missing history or memory tools and explain their effect. Changing workers requires no new background grant.
 
-Show workers as child topics with live responses, tool calls, context usage where available and an ordinary composer. Record each assignment's origin, related topics, status, latest progress and result links.
+Show the duty and worker sessions under the same pinned topic with live responses, tool calls, context usage where available and an ordinary composer. Record each assignment's origin, related topics, status, latest progress and result links.
 
 | Action | Behavior |
 | --- | --- |
 | Interject | Steer or queue as in a normal topic. The plugin retains scheduling control |
 | Pause / resume | Stop the current turn and block automatic wake-ups. Continue from confirmed progress on resume. Resuming mid-command is not guaranteed |
 | Take over / hand back | Explicit takeover suspends automatic scheduling, delegated approvals and reclamation. Allow manual work. Recheck progress when handed back |
-| Pause all | Stop automated execution in the main topic and managed workers. Cancel queued automatic actions. Preserve individual pauses and takeovers on resume |
+| Pause all | Stop automated execution in the main topic, duty session and managed workers. Cancel queued automatic actions. Preserve individual pauses and takeovers on resume |
 | Terminate | End the assignment and keep its record. Retries, timers and restarts cannot revive it |
 | Archive / reopen | Release runtime resources on success. Archive after the configured delay from completion, immediately at `0`. Reopen from work records |
 
@@ -104,25 +105,25 @@ Use `modernc.org/sqlite`. Verify Linux amd64 and arm64 builds with `CGO_ENABLED=
 
 Existing [read reports](../src/platform/webui/client/services/reads.ts) cover selected topic states and SSE heartbeats indicate connectivity. Track the last real interaction at the gateway. Combine the same user's clicks, keys, touches, scrolling, topic actions and personal IM messages across devices. Throttle activity signals and timestamp them on the server without recording typed content. Page visibility alone, refreshes, plugins and agents do not reset the clock.
 
-Start duty after configurable inactivity. Following its behavior instructions, the main agent follows up, answers routine questions, coordinates dependencies and investigates anomalies. On renewed activity, end duty and summarize actions, evidence, results and decisions still needed. Prefer manual review when presence is unknown after restart.
+Start duty after configurable inactivity. Following its behavior instructions, the duty agent follows up, answers routine questions, coordinates dependencies and investigates anomalies. On renewed activity, end duty and summarize actions, evidence, results and decisions still needed. Prefer manual review when presence is unknown after restart.
 
 ### Autonomous scheduling and delegated tool decisions
 
 **Current [security invariants 1 and 6](security-invariants.md) remain in force.** Implementation must explicitly extend the rules for tool decisions, dispatch and message delivery. Update the invariants, enforcement points and regression tests together.
 
 - Super Agent can dispatch work and send messages autonomously even when `delegation.confirm` requires confirmation for ordinary agents. Preserve attribution, records, pause, takeover and loop prevention. Ordinary agents keep their confirmation settings and tool permissions.
-- Delegation of tool decisions is off by default. Its settings govern when the main agent takes over ACP tool requests that would otherwise ask the operator. Default scope covers this plugin's workers. Alternatives are named agents or global coverage with exclusions. While active, the operator decides and an agent can submit the answer given in chat. On duty the main agent may independently allow once, deny or refer to the operator. There are no additional risk tiers. Handle the request in the main session without a temporary approval agent.
+- Delegation of tool decisions is off by default. Its settings govern when the duty agent takes over ACP tool requests that would otherwise ask the operator. Default scope covers this plugin's workers. Alternatives are named agents or global coverage with exclusions. While active, the operator decides and an agent can submit the answer given in chat. While the operator is away, the duty agent may independently allow once, deny or refer to the operator. There are no additional risk tiers. Handle the request in the duty session while the main chat remains available.
 
 | Condition | Handling |
 | --- | --- |
-| Main agent's own request, manual takeover, delegation disabled or outside scope | Ask the user for a decision and accept a reply in chat. Preserve mandatory denial for automatic reviewers and other restricted flows |
-| Main agent busy, refers, fails or cannot decide | Keep both chat and card responses available. Silence never grants permission |
+| Duty agent's own request, manual takeover, delegation disabled or outside scope | Ask the user for a decision and accept a reply in chat. Preserve mandatory denial for automatic reviewers and other restricted flows |
+| Duty agent busy, refers, fails or cannot decide | Keep both chat and card responses available. Silence never grants permission |
 | Withdrawal, session termination or expiry | Close the request and ignore late replies. Decline unanswered requests as today |
 | User returns, disables delegation, narrows scope or answers first | Revoke outstanding delegated authority and recheck at settlement. Completed actions stand |
 
 The gateway checks replies against the request ID, session, options and deadline. The user can identify a request and give a decision in chat. An agent submits it through a tool and asks for clarification if the target is unclear. Ordinary messages and model output cannot stand in for consent. Record who decided, who acted, the reason, time and outcome with normal redaction.
 
-On duty the main agent can decide a single live tool request. This decision cannot grant permanent permission or change permission levels. An agent can separately carry out the user's instructions to change grants, apply confirmed instructions or resolve other confirmation cards.
+The duty agent can decide a single live tool request. This decision cannot grant permanent permission or change permission levels. An agent can separately carry out the user's instructions to change grants, apply confirmed instructions or resolve other confirmation cards.
 
 Current [permission cards](../src/daemon/daemon-menus.ts) use a [one-hour default timeout](../src/ipc/protocol.ts). The proposal preserves the original deadline and gives expiry priority. At a one-hour inactivity threshold, a request made at the last interaction may already have expired when duty begins. Transfer only live requests.
 
@@ -134,7 +135,7 @@ Limit only Super Agent automation concurrency, retries and follow-up frequency. 
 
 ## 7. Configuration and open details
 
-Generate Web UI settings from the manifest. Group main and worker selection, monitoring and alerts, presence and duty, permission delegation, concurrency and retries, archiving, instructions, memory and logs. Validate settings before hot reload. Agent and UI actions follow the same validation and authorization rules. Even before activation or after shutdown, an agent in an ordinary topic can use gateway administration to enable or restore the plugin.
+Generate Web UI settings from the manifest. Group main, duty and worker selection, monitoring and alerts, presence and duty, permission delegation, concurrency and retries, archiving, instructions, memory and logs. Validate settings before hot reload. Agent and UI actions follow the same validation and authorization rules. Even before activation or after shutdown, an agent in an ordinary topic can use gateway administration to enable or restore the plugin.
 
 | Setting | Suggested initial value | Meaning |
 | --- | --- | --- |
@@ -147,11 +148,11 @@ Generate Web UI settings from the manifest. Group main and worker selection, mon
 **Choices to verify during implementation**
 
 - In P3 test missing usage, session replacement, recovery, input budgets and tool discovery on real harnesses. Avoid hidden per-turn instructions.
-- In P3 check cross-platform identity for multiple operators, queue limits while busy, expiry precedence and actual worker tools. Task names alone cannot establish read-only execution.
+- In P3 check cross-platform identity for multiple operators, queue limits while the duty agent is busy, expiry precedence and actual worker tools. Task names alone cannot establish read-only execution.
 - In P4 verify that lowering involvement cancels queued actions beyond the new level and that queries protect restricted artifacts.
 
 ## 8. Acceptance and rollback
 
 With the Web UI closed, ask an agent in an ordinary topic to enable the plugin. Verify that Super Agent dispatches work and follows up autonomously. Then ask the agent to configure delegated decisions, apply a change to instructions confirmed in chat, resolve a pending request, turn off delegation and disable the plugin. Check the outcome and record for each step without opening the UI.
 
-B35 exercises dispatch, pause, takeover, restart and archive reopening and records idle and inspection memory. C19 replays section 1 with a fake clock, duplicate receipts, cross-device return, expiry, a busy main agent, self-review and revocation. P4 checks all three collaboration levels. Disable delegated approval and automatic dispatch first, return valid cards to the operator, then disable the plugin. Retain work records, memory, instruction versions and history. See [verification](verification.md).
+B35 exercises dispatch, pause, takeover, restart and archive reopening and records idle and inspection memory. C19 replays section 1 with a fake clock, duplicate receipts, cross-device return, expiry, duty work during a busy main chat, a busy duty agent, self-review and revocation. P4 checks all three collaboration levels. Disable delegated approval and automatic dispatch first, return valid cards to the operator, then disable the plugin. Retain work records, memory, instruction versions and history. See [verification](verification.md).
