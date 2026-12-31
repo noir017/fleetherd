@@ -240,9 +240,9 @@ func stuckMark(t store.Task) string {
 }
 
 // runSettled reports whether a manager run actually finished (collected or failed), as opposed to still running
-// or cancelled before starting (e.g. pause-now during opening).
+// or cancelled before starting (e.g. pause-now during opening), or interrupted by temporary unavailability/quota.
 func runSettled(r store.Run) bool {
-	return r.EndedAt != 0 && r.State != store.RunCancelled
+	return r.EndedAt != 0 && r.State != store.RunCancelled && !r.Result.Unavailable
 }
 
 func effectiveWakeReasons(in store.RunInput) []string {
@@ -291,8 +291,15 @@ func wakeManager(ctx context.Context, tx *store.Tx, it store.Iteration, reasons 
 		}
 	}
 	runID := fmt.Sprintf("%s.m%d", it.ID, len(runs)+1)
+	topicKey := managerRunTopicKey(it.ID, runID)
+	if len(runs) > 0 {
+		last := runs[len(runs)-1]
+		if last.State == store.RunFailed && last.Result.Unavailable && last.Agent == m.Agent && last.TopicKey != "" {
+			topicKey = last.TopicKey
+		}
+	}
 	primary := reasons[0]
-	run := store.Run{ID: runID, IID: it.ID, Role: store.RoleManager, Agent: m.Agent, TopicKey: managerRunTopicKey(it.ID, runID),
+	run := store.Run{ID: runID, IID: it.ID, Role: store.RoleManager, Agent: m.Agent, TopicKey: topicKey,
 		State: store.RunOpening, StartedAt: tx.Now(),
 		Input: store.RunInput{Purpose: store.RoleManager, Candidate: m.Candidate, Host: it.Config.Host, Tools: boundTools,
 			Wake: primary, WakeReasons: slices.Clone(reasons), Mark: mark, Stuck: slices.Clone(stuck), DoneCount: doneCount,
@@ -323,8 +330,10 @@ func (e *Engine) stepManager(ctx context.Context, it store.Iteration) error {
 	if n, _, err := e.pendingLanding(ctx, it); err == nil {
 		pendingLand = n
 	}
+	hm := e.health(ctx, it)
 	var started *store.Run
 	var due time.Time
+	var waitWakeAt int64
 	var stateUpdated bool
 	err := e.st.Tx(ctx, func(tx *store.Tx) error {
 		cur, err := tx.Iteration(ctx, it.ID)
@@ -364,6 +373,12 @@ func (e *Engine) stepManager(ctx context.Context, it store.Iteration) error {
 		reasons, mark, stuck, doneCount, nextDue := e.managerReasons(cur, cfg, tasks, runs, activeRuns, pendingLand, extMemSeq)
 		due = nextDue
 		if len(reasons) == 0 {
+			if cur.StateReason.Set() && isManagerWaitCode(cur.StateReason.Code) {
+				if err := tx.UpdateIteration(ctx, it.ID, store.IterationUpdate{Reason: unsaid(), WakeAt: int64p(0)}); err != nil {
+					return err
+				}
+				stateUpdated = true
+			}
 			if cur.Config.Stop == StopExplore || cur.Config.Stop == StopGoal {
 				allDone := finished(tasks) && len(activeRuns) == 0 && pendingLand == 0
 				hasSettled := false
@@ -404,8 +419,20 @@ func (e *Engine) stepManager(ctx context.Context, it store.Iteration) error {
 			}
 			return nil
 		}
-		if cur.StateReason.Set() && (cur.StateReason.Code == "explore_sleeping" || cur.StateReason.Code == "goal_waiting") {
-			if err := tx.UpdateIteration(ctx, it.ID, store.IterationUpdate{Reason: unsaid()}); err != nil {
+		if hm.isDown(cfg.Agent) {
+			reason, _, wakeAt := hm.waitFor([]store.Candidate{cfg.Candidate}, false)
+			waitWakeAt = wakeAt
+			mgrReason := managerWaitMsg(reason, cfg.Agent)
+			if !sameMsg(mgrReason, cur.StateReason) || cur.WakeAt != wakeAt {
+				if err := tx.UpdateIteration(ctx, it.ID, store.IterationUpdate{Reason: mgrReason, WakeAt: int64p(wakeAt)}); err != nil {
+					return err
+				}
+				stateUpdated = true
+			}
+			return nil
+		}
+		if (cur.StateReason.Set() && (cur.StateReason.Code == "explore_sleeping" || cur.StateReason.Code == "goal_waiting" || isManagerWaitCode(cur.StateReason.Code))) || cur.WakeAt > 0 {
+			if err := tx.UpdateIteration(ctx, it.ID, store.IterationUpdate{Reason: unsaid(), WakeAt: int64p(0)}); err != nil {
 				return err
 			}
 			stateUpdated = true
@@ -415,6 +442,9 @@ func (e *Engine) stepManager(ctx context.Context, it store.Iteration) error {
 	})
 	if err != nil {
 		return err
+	}
+	if waitWakeAt > 0 {
+		e.armWake(it.ID, waitWakeAt)
 	}
 	if stateUpdated && started == nil {
 		e.changed(it.ID)
@@ -559,25 +589,42 @@ func (e *Engine) alarm(iid string, at time.Time) {
 // listDone decides what a finished list comes to, in finishIfDone's transaction: with no main agent, the iteration
 // is finished; with one, it is finished once a turn the agent was woken for on this very list has ended, and until
 // then the agent is woken for it.
-func listDone(ctx context.Context, tx *store.Tx, it store.Iteration, tasks []store.Task) (bool, *store.Run, error) {
+func listDone(ctx context.Context, tx *store.Tx, it store.Iteration, tasks []store.Task, hm healthMap) (bool, *store.Run, int64, bool, error) {
 	if it.Config.Manager == nil {
-		return true, nil, nil
+		return true, nil, 0, false, nil
 	}
 	mark := listMark(tasks)
 	runs, err := tx.RoleRuns(ctx, it.ID, store.RoleManager)
 	if err != nil {
-		return false, nil, err
+		return false, nil, 0, false, err
 	}
 	for _, r := range runs {
 		if runSettled(r) && r.Input.Mark == mark {
-			return true, nil, nil
+			return true, nil, 0, false, nil
 		}
 	}
 	if it.State != store.StateRunning {
-		return false, nil, nil
+		return false, nil, 0, false, nil
+	}
+	if hm.isDown(it.Config.Manager.Agent) {
+		reason, _, wakeAt := hm.waitFor([]store.Candidate{it.Config.Manager.Candidate}, false)
+		mgrReason := managerWaitMsg(reason, it.Config.Manager.Agent)
+		updated := false
+		if !sameMsg(mgrReason, it.StateReason) || it.WakeAt != wakeAt {
+			if err := tx.UpdateIteration(ctx, it.ID, store.IterationUpdate{Reason: mgrReason, WakeAt: int64p(wakeAt)}); err != nil {
+				return false, nil, 0, false, err
+			}
+			updated = true
+		}
+		return false, nil, wakeAt, updated, nil
+	}
+	if (it.StateReason.Set() && isManagerWaitCode(it.StateReason.Code)) || it.WakeAt > 0 {
+		if err := tx.UpdateIteration(ctx, it.ID, store.IterationUpdate{Reason: unsaid(), WakeAt: int64p(0)}); err != nil {
+			return false, nil, 0, false, err
+		}
 	}
 	run, err := wakeManager(ctx, tx, it, []string{WakeDone}, mark, nil, countDone(tasks))
-	return false, run, err
+	return false, run, 0, false, err
 }
 
 // collectManager ends the main agent's turn and records its reply summary and basis in iteration history without
@@ -626,10 +673,10 @@ func (e *Engine) collectManager(ctx context.Context, it store.Iteration, run sto
 			return err
 		}
 		cur, err := tx.Iteration(ctx, it.ID)
-		if err != nil || !cur.StateReason.Set() || cur.StateReason.Code != "manager_failed" {
+		if err != nil || ((!cur.StateReason.Set() || (cur.StateReason.Code != "manager_failed" && !isManagerWaitCode(cur.StateReason.Code))) && cur.WakeAt == 0) {
 			return err
 		}
-		return tx.UpdateIteration(ctx, it.ID, store.IterationUpdate{Reason: unsaid()})
+		return tx.UpdateIteration(ctx, it.ID, store.IterationUpdate{Reason: unsaid(), WakeAt: int64p(0)})
 	})
 }
 

@@ -2,7 +2,7 @@ import type { UiMenuEntry } from 'fleetherd-webview-sdk';
 import { failure, requestId, type Changed, type Output, type Run, type Summary, type TaskDetail, type TaskRow } from './api.js';
 import { ic, type Ctx } from './dom.js';
 import { isCoded, say, word, type Said } from './i18n.js';
-import { actionsOf, blockers, clock, groupOf, isActiveRun, isFinished, moveTarget, needsPerson, reviewChip, short, standing, verdictLabel, who } from './model.js';
+import { actionsOf, blockers, clock, groupOf, isActiveRun, isAgentWait, isFinished, moveTarget, needsPerson, reviewChip, short, standing, verdictLabel, who } from './model.js';
 
 export interface Draft {
   kind: 'reject' | 'verify' | 'edit' | 'cancel';
@@ -59,7 +59,7 @@ export interface RowHost {
 }
 
 const slotKey = (iteration: string, task: string): string => `${iteration}\u0000${task}`;
-const rowKey = (row: TaskRow): string => [row.revision, row.outputRev ?? 0, row.runState ?? '', row.phase, row.waitReason ?? '', row.review?.at ?? 0, row.delivery?.kind ?? '', row.delivery?.to ?? ''].join(':');
+const rowKey = (row: TaskRow): string => [row.revision, row.outputRev ?? 0, row.runState ?? '', row.phase, row.waitReason ?? '', row.waitUntil ?? 0, row.review?.at ?? 0, row.delivery?.kind ?? '', row.delivery?.to ?? ''].join(':');
 
 const TASK_METHOD: Record<string, string> = {
   accept: 'ui.iteration.task.accept',
@@ -304,6 +304,8 @@ export function renderRow(host: RowHost, iteration: string, row: TaskRow, opts: 
     </div>
     ${opts.card || attn
       ? renderCard(host, iteration, row, actions)
+      : isAgentWait(row.waitReason) && waitDetail(host, row)
+        ? ui.html`<div class="itp-card is-soft"><div class="itp-why">${waitDetail(host, row)}</div></div>`
       : row.phase === 'work' && row.delivery?.kind === 'conflict'
         ? ui.html`<div class="itp-card is-soft">${renderConflict(host, row)}</div>`
         : row.phase === 'work' && row.delivery?.kind === 'check_failed'
@@ -365,11 +367,13 @@ function renderButtons(host: RowHost, iteration: string, row: TaskRow, actions: 
 
 /** Work kept on the fallback branch. The git error goes with it only where the person acts on this task. */
 function renderLanding(host: RowHost, row: TaskRow, withDetail = true): unknown {
-  const { ui, t } = host.ctx;
+  const { ui, t, locale } = host.ctx;
   const l = row.landing;
   if (l?.state !== 'pending') return ui.nothing;
-  return ui.html`<div class="itp-facts is-warn">${t('landingPending')}${l.reason ? ` · ${word(t, 'landing', l.reason)}` : ''}${l.branch ? ui.html` · <code>${l.branch}</code>` : ui.nothing}</div>
-    ${withDetail && l.detail ? ui.html`<div class="itp-why">${say(t, l.detail)}</div>` : ui.nothing}`;
+  const agentWait = isAgentWait(l.reason);
+  const until = l.waitUntil ? ` · ${t('until', { time: clock(l.waitUntil, locale) })}` : agentWait ? ` · ${t('untilUnknown')}` : '';
+  return ui.html`<div class="itp-facts is-warn">${t('landingPending')}${l.reason ? ` · ${word(t, 'landing', l.reason)}` : ''}${until}${l.branch ? ui.html` · <code>${l.branch}</code>` : ui.nothing}</div>
+    ${(withDetail || agentWait) && l.detail ? ui.html`<div class="itp-why">${say(t, l.detail)}</div>` : ui.nothing}`;
 }
 
 function renderConflict(host: RowHost, row: TaskRow): unknown {

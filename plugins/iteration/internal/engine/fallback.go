@@ -326,9 +326,11 @@ func (e *Engine) dispatchLandingFix(ctx context.Context, it store.Iteration, c *
 	if len(it.Config.Workers) == 0 {
 		return false, e.notLanded(ctx, it, reason, detail)
 	}
-	down := e.unavailable(ctx, it)
+	hm := e.health(ctx, it)
 	var started *store.Run
+	var noAgentReason string
 	var noAgent *store.Msg
+	var waitWakeAt int64
 	unresolved := false
 	sameScene := func(in store.RunInput) bool {
 		if c != nil {
@@ -375,19 +377,19 @@ func (e *Engine) dispatchLandingFix(ctx context.Context, it store.Iteration, c *
 				if r.State != store.RunFailed || !sameScene(r.Input) {
 					break
 				}
+				if r.Result.Unavailable {
+					continue
+				}
 				failedSame++
 			}
 			if failedSame >= len(it.Config.Workers) {
 				return nil
 			}
 		}
-		cand, ok := pick(candidates(it.Config, store.RoleWork), last, down)
+		cands := candidates(it.Config, store.RoleWork)
+		cand, ok := pick(cands, last, hm)
 		if !ok {
-			names := make([]string, 0, len(it.Config.Workers))
-			for _, w := range it.Config.Workers {
-				names = append(names, w.Agent)
-			}
-			noAgent = say(WaitAgents, "agents", strings.Join(names, ","))
+			noAgentReason, noAgent, waitWakeAt = hm.waitFor(cands, false)
 			return nil
 		}
 		branch, rel := FallbackBranch(it.ID), fallbackWorktree(it.ID)
@@ -401,7 +403,7 @@ func (e *Engine) dispatchLandingFix(ctx context.Context, it store.Iteration, c *
 			},
 		}
 		if last != nil && last.State == store.RunFailed {
-			run.Input.Failed = &store.Failed{Agent: last.Agent, Error: clip(firstNonEmpty(last.Result.Error, "no reason given"), 500)}
+			run.Input.Failed = &store.Failed{Agent: last.Agent, Error: clip(firstNonEmpty(last.Result.Error, "no reason given"), 500), Unavailable: last.Result.Unavailable}
 		}
 		if err := tx.InsertRun(ctx, run); err != nil {
 			return err
@@ -448,7 +450,13 @@ func (e *Engine) dispatchLandingFix(ctx context.Context, it store.Iteration, c *
 		return false, e.notLanded(ctx, it, WaitMergeBlocked, detail)
 	}
 	if noAgent != nil {
-		return false, e.notLanded(ctx, it, WaitAgents, noAgent)
+		if waitWakeAt > 0 {
+			e.armWake(it.ID, waitWakeAt)
+			_ = e.st.Tx(ctx, func(tx *store.Tx) error {
+				return tx.UpdateIteration(ctx, it.ID, store.IterationUpdate{WakeAt: int64p(waitWakeAt)})
+			})
+		}
+		return false, e.notLanded(ctx, it, noAgentReason, noAgent)
 	}
 	if started != nil {
 		e.changed(it.ID)

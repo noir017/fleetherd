@@ -45,7 +45,11 @@ func Brief(it store.Iteration, t store.Task, run store.Run) string {
 	writeInputs(&b, run.Input.Inputs)
 	writePlace(&b, it, run)
 	if f := run.Input.Failed; f != nil {
-		fmt.Fprintf(&b, "\n\nAn earlier session of agent %s on this task ended with an error: %s.", f.Agent, f.Error)
+		if f.Unavailable {
+			fmt.Fprintf(&b, "\n\nAn earlier session of agent %s on this task was interrupted because the agent was temporarily unavailable (%s). Continue from where it left off.", f.Agent, f.Error)
+		} else {
+			fmt.Fprintf(&b, "\n\nAn earlier session of agent %s on this task ended with an error: %s.", f.Agent, f.Error)
+		}
 		if run.Input.Cwd != "" {
 			fmt.Fprintf(&b, " What it did is still in %s.", run.Input.Cwd)
 		}

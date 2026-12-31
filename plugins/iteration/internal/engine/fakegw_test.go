@@ -52,7 +52,8 @@ type fakeGateway struct {
 	crashed     chan string
 	holdTurn    chan struct{}
 	// down are the agents the gateway says are unavailable.
-	down     map[string]bool
+	down      map[string]bool
+	healthRec map[string]sdk.AgentHealthRecord
 	gits     int
 	triggers map[string]sdk.UpsertTriggerParams
 	// asks are the grant requests made; strictGrants has a session refused under a grant that does not name its agent.
@@ -554,6 +555,10 @@ func (g *fakeGateway) SendTopicMessage(_ context.Context, p sdk.SendTopicMessage
 			turn.Status, turn.EndedAt = sdk.TopicTurnStatusDone, time.Now().UnixMilli()
 			if err != nil {
 				turn.Status, turn.Error = sdk.TopicTurnStatusFailed, err.Error()
+				var te *turnErr
+				if errors.As(err, &te) && te.reason != "" {
+					turn.FailureReason = te.reason
+				}
 			}
 		}
 		zero := 0
@@ -711,6 +716,11 @@ func (g *fakeGateway) GetAgentsHealth(_ context.Context, p sdk.GetAgentsHealthPa
 	defer g.mu.Unlock()
 	var out sdk.GetAgentsHealthResult
 	for _, id := range p.AgentIDs {
+		if rec, ok := g.healthRec[id]; ok {
+			rec.AgentID = id
+			out.Agents = append(out.Agents, rec)
+			continue
+		}
 		a := sdk.AgentAvailabilityAvailable
 		if g.down[id] {
 			a = sdk.AgentAvailabilityUnavailable
@@ -718,6 +728,36 @@ func (g *fakeGateway) GetAgentsHealth(_ context.Context, p sdk.GetAgentsHealthPa
 		out.Agents = append(out.Agents, sdk.AgentHealthRecord{AgentID: id, Availability: a})
 	}
 	return out, nil
+}
+
+type turnErr struct {
+	reason string
+	msg    string
+}
+
+func (e *turnErr) Error() string { return e.msg }
+
+func (g *fakeGateway) setHealth(recs ...sdk.AgentHealthRecord) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.healthRec == nil {
+		g.healthRec = map[string]sdk.AgentHealthRecord{}
+	}
+	for _, r := range recs {
+		g.healthRec[r.AgentID] = r
+	}
+}
+
+func (g *fakeGateway) clearHealth(ids ...string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if len(ids) == 0 {
+		g.healthRec = nil
+		return
+	}
+	for _, id := range ids {
+		delete(g.healthRec, id)
+	}
 }
 
 func (g *fakeGateway) setDown(agents ...string) {

@@ -55,6 +55,7 @@ export interface Summary {
     readonly resolving?: boolean;
     readonly agent?: string;
     readonly topicId?: string;
+    readonly waitUntil?: number;
   };
   readonly mainTopicId?: string;
   readonly waitUntil?: number;
@@ -151,7 +152,7 @@ export interface TaskRow {
   readonly accepted?: boolean;
   readonly acceptance?: Acceptance;
   readonly delivery?: Delivery;
-  readonly landing?: { readonly state: string; readonly branch?: string; readonly reason?: string; readonly detail?: Said };
+  readonly landing?: { readonly state: string; readonly branch?: string; readonly reason?: string; readonly detail?: Said; readonly waitUntil?: number };
   readonly staleInputs?: readonly { readonly task: string; readonly usedRev: number; readonly nowRev: number }[];
   readonly git?: { readonly head?: string; readonly commits?: number; readonly filesTotal?: number };
   readonly reply?: { readonly status: string; readonly chars?: number };

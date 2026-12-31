@@ -31,6 +31,10 @@ func (e *Engine) collect(ctx context.Context, it store.Iteration, run store.Run)
 	}
 	switch last.Status {
 	case string(sdk.TopicTurnStatusFailed):
+		hitLimit := last.FailureReason == "limit"
+		if hitLimit || e.agentStatusOne(ctx, run.Agent).Unavailable {
+			return e.failRunUnavailable(ctx, it, run, firstNonEmpty(last.Error, last.FailureReason, "agent unavailable"), hitLimit)
+		}
 		return e.failRun(ctx, run.ID, &sessionFailed{turnEnded("turn_failed", "the turn failed: ", last.Error)})
 	case string(sdk.TopicTurnStatusStopped):
 		if run.Result.PausedAt != 0 {
