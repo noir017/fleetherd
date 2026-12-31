@@ -1,3 +1,4 @@
+import { resolveLocalizedText, type LocalizedText } from '../../../../../core/localized-text.js';
 import type {
   GatewayPluginListFieldView,
   GatewayPluginListItemIssue,
@@ -14,7 +15,11 @@ import {
   renderTextInput,
   type SelectOption,
 } from '../../components/index.js';
-import { t as tr } from '../../i18n/index.js';
+import { getLocale, t as tr } from '../../i18n/index.js';
+
+function loc(text: LocalizedText): string {
+  return resolveLocalizedText(text, getLocale());
+}
 
 export type ScalarDraftValue = string | boolean;
 
@@ -238,7 +243,7 @@ export function convertListDraftForSave(
 function buildListFieldHint(field: GatewayPluginListFieldView, isKeyField: boolean): string | undefined {
   const parts: string[] = [];
   if (isKeyField || field.required) parts.push(tr('gwPlugins.fieldRequired'));
-  if (field.description) parts.push(field.description);
+  if (field.description) parts.push(loc(field.description));
   if (field.type === 'integer') parts.push(tr('gwPlugins.integerHint'));
   if (field.min !== undefined && field.max !== undefined) {
     parts.push(tr('gwPlugins.rangeBoth', { min: field.min, max: field.max }));
@@ -284,7 +289,7 @@ function renderHostControl(
     name: field.key,
     value,
     options,
-    ariaLabel: field.title,
+    ariaLabel: loc(field.title),
     disabled,
     invalid,
     onChange,
@@ -310,7 +315,7 @@ function renderListFieldControl(
         type: 'text',
         value: String(value),
         placeholder: tr('gwPlugins.secretEnvPlaceholder'),
-        ariaLabel: `${field.title} (${tr('gwPlugins.secretEnvLabel')})`,
+        ariaLabel: `${loc(field.title)} (${tr('gwPlugins.secretEnvLabel')})`,
         disabled,
         invalid,
         autocomplete: 'off',
@@ -333,7 +338,7 @@ function renderListFieldControl(
       name: field.key,
       value: String(value),
       options,
-      ariaLabel: field.title,
+      ariaLabel: loc(field.title),
       disabled,
       invalid,
       onChange: (val) => onInput(val),
@@ -343,7 +348,7 @@ function renderListFieldControl(
     return renderSwitch({
       id: inputId,
       checked: Boolean(value),
-      ariaLabel: field.title,
+      ariaLabel: loc(field.title),
       disabled,
       onChange: (checked) => onInput(checked),
     });
@@ -359,7 +364,7 @@ function renderListFieldControl(
       min=${field.min ?? nothing}
       max=${field.max ?? nothing}
       .value=${String(value)}
-      aria-label=${field.title}
+      aria-label=${loc(field.title)}
       aria-invalid=${invalid ? 'true' : nothing}
       autocomplete="off"
       ?disabled=${disabled}
@@ -372,7 +377,7 @@ function renderListFieldControl(
     name: field.key,
     type: 'text',
     value: String(value),
-    ariaLabel: field.title,
+    ariaLabel: loc(field.title),
     disabled,
     invalid,
     onInput: (val) => onInput(val),
@@ -415,7 +420,7 @@ function renderRowSummaryTags(
       }
     }
     if (field.secret && row.secrets[field.key]?.secretState === 'missing_env') {
-      tags.push(renderTag({ label: tr('gwPlugins.listSecretMissingTag', { field: field.title }), tone: 'warn' }));
+      tags.push(renderTag({ label: tr('gwPlugins.listSecretMissingTag', { field: loc(field.title) }), tone: 'warn' }));
     }
   }
   if (hasErrors) {
@@ -431,7 +436,7 @@ function renderListRow(
 ): TemplateResult {
   const { pluginId, item, hosts, disabled, callbacks } = opts;
   const fields = item.fields ?? [];
-  const itemTitle = item.itemTitle ?? item.title;
+  const itemTitle = loc(item.itemTitle ?? item.title);
   const keyField = item.keyField;
   const rawName = keyField ? String(row.values[keyField] ?? '').trim() : '';
   const displayName = rawName || tr('gwPlugins.listUnnamed', { item: itemTitle });
@@ -487,7 +492,7 @@ function renderListRow(
             return html`<div class="fh-gwp-list-field" data-list-field=${field.key}>
               ${renderFieldRow({
                 id: inputId,
-                label: isKey || field.required ? `${field.title} *` : field.title,
+                label: isKey || field.required ? `${loc(field.title)} *` : loc(field.title),
                 hint: buildListFieldHint(field, isKey),
                 error: err,
                 warning: warn,
@@ -511,7 +516,7 @@ function renderListRow(
 
 export function renderListSetting(opts: ListSettingRenderOptions): TemplateResult {
   const { item, rows, disabled, callbacks } = opts;
-  const itemTitle = item.itemTitle ?? item.title;
+  const itemTitle = loc(item.itemTitle ?? item.title);
   const maxItems = item.maxItems ?? 50;
   const atLimit = rows.length >= maxItems;
   const warning =
@@ -522,8 +527,8 @@ export function renderListSetting(opts: ListSettingRenderOptions): TemplateResul
   return html`<div class="fh-gwp-setting-item fh-gwp-list-setting" data-setting-key=${item.key}>
     <div class="fh-gwp-list-head">
       <div class="fh-gwp-list-title-wrap">
-        <span class="fh-field-label">${item.title}</span>
-        ${item.description ? html`<span class="fh-field-hint">${item.description}</span>` : nothing}
+        <span class="fh-field-label">${loc(item.title)}</span>
+        ${item.description ? html`<span class="fh-field-hint">${loc(item.description)}</span>` : nothing}
       </div>
       <div class="fh-gwp-list-toolbar">
         <span class="fh-gwp-list-count">${tr('gwPlugins.listCount', { count: rows.length, max: maxItems })}</span>

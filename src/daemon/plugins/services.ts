@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { defaultLocalizedText } from '../../core/localized-text.js';
 import {
   defineCapabilityMethod,
   type PluginCapabilityRegistry,
@@ -275,7 +276,7 @@ function intersectActions(
   for (const id of requested) {
     const match = byId.get(id);
     if (match) {
-      out.push({ id: match.id, title: match.title, effect: match.effect });
+      out.push({ id: match.id, title: defaultLocalizedText(match.title), effect: match.effect });
     }
   }
   return out;
@@ -293,7 +294,7 @@ function intersectEvents(
   for (const id of requested) {
     const match = byId.get(id);
     if (match) {
-      out.push({ id: match.id, title: match.title });
+      out.push({ id: match.id, title: defaultLocalizedText(match.title) });
     }
   }
   return out;
@@ -395,7 +396,7 @@ function buildDiscoveredService(
       status: 'version_mismatch',
       providerId: provider.pluginId,
       version: decl.version,
-      title: decl.title,
+      title: defaultLocalizedText(decl.title),
       reason: formatVersionMismatchReason(use.id, use.version, provider.pluginId, decl.version),
       actions: [],
       events: [],
@@ -413,7 +414,7 @@ function buildDiscoveredService(
       status: 'available',
       providerId: provider.pluginId,
       version: decl.version,
-      title: decl.title,
+      title: defaultLocalizedText(decl.title),
       actions,
       events,
     };
@@ -426,7 +427,7 @@ function buildDiscoveredService(
     status: 'unavailable',
     providerId: provider.pluginId,
     version: decl.version,
-    title: decl.title,
+    title: defaultLocalizedText(decl.title),
     reason: formatProviderUnavailableReason(provider.pluginId, runtime),
     actions,
     events,
@@ -543,7 +544,7 @@ export class PluginServiceCatalog {
     if (!match) {
       return { ok: false, kind: 'event_not_declared' };
     }
-    return { ok: true, event: { id: match.id, title: match.title } };
+    return { ok: true, event: { id: match.id, title: defaultLocalizedText(match.title) } };
   }
 
   canReceiveServiceEvent(callerId: string, serviceId: string, eventId: string): boolean {
@@ -644,7 +645,7 @@ export class PluginServiceCatalog {
     }
     const action: ServiceActionInfo = {
       id: actionDecl.id,
-      title: actionDecl.title,
+      title: defaultLocalizedText(actionDecl.title),
       effect: actionDecl.effect,
     };
     const runtime = this.runtimeById.get(provider.pluginId) ?? { state: 'starting' };
@@ -700,15 +701,15 @@ export class PluginServiceCatalog {
       const winner = conflicts?.get(decl.id);
       const actions = (decl.actions ?? []).map((a) => ({
         id: a.id,
-        title: a.title,
+        title: defaultLocalizedText(a.title),
         effect: a.effect,
       }));
-      const events = (decl.events ?? []).map((e) => ({ id: e.id, title: e.title }));
+      const events = (decl.events ?? []).map((e) => ({ id: e.id, title: defaultLocalizedText(e.title) }));
       if (winner !== undefined) {
         return {
           id: decl.id,
           version: decl.version,
-          title: decl.title,
+          title: defaultLocalizedText(decl.title),
           registered: false,
           status: 'conflict',
           reason: formatDuplicateServiceReason(decl.id, winner),
@@ -720,7 +721,7 @@ export class PluginServiceCatalog {
         return {
           id: decl.id,
           version: decl.version,
-          title: decl.title,
+          title: defaultLocalizedText(decl.title),
           registered: true,
           status: 'available',
           actions,
@@ -730,7 +731,7 @@ export class PluginServiceCatalog {
       return {
         id: decl.id,
         version: decl.version,
-        title: decl.title,
+        title: defaultLocalizedText(decl.title),
         registered: true,
         status: 'unavailable',
         reason: formatProviderUnavailableReason(pluginId, runtime),
@@ -752,7 +753,7 @@ export class PluginServiceCatalog {
         serviceId,
         providerId: provider.pluginId,
         version: provider.declaration.version,
-        title: provider.declaration.title,
+        title: defaultLocalizedText(provider.declaration.title),
         available,
         status: available ? 'available' : 'unavailable',
         ...(available ? {} : { reason: formatProviderUnavailableReason(provider.pluginId, runtime) }),

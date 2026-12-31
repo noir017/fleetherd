@@ -365,4 +365,38 @@ describe('PluginEntryManager', () => {
 
     expect(UI_SET_ENTRIES_METHOD).toBe('ui.set-entries');
   });
+
+  it('accepts localized titles in dynamic ui.set-entries and rejects malformed ones', async () => {
+    const manifest = baseManifest(
+      'demo',
+      [
+        {
+          id: 'board',
+          where: 'activity',
+          title: { default: 'Board', 'zh-CN': '看板' },
+          icon: 'plug',
+          show: 'set',
+          view: 'board-view',
+        },
+      ],
+      [{ id: 'board-view', title: 'Board' }]
+    );
+    const rt = fakeRuntime(manifest);
+    const mgr = new PluginEntryManager({
+      listPlugins: () => [rt],
+      getPlugin: (id) => (id === 'demo' ? rt : undefined),
+    });
+
+    mgr.setEntries('demo', {
+      items: [{ id: 'board', visible: true, title: { default: 'Board (2)', 'zh-CN': '看板 (2)' }, badge: 2 }],
+    });
+    const listed = mgr.listEntries();
+    expect(listed[0]?.title).toEqual({ default: 'Board (2)', 'zh-CN': '看板 (2)' });
+
+    expect(() =>
+      mgr.setEntries('demo', {
+        items: [{ id: 'board', visible: true, title: { 'zh-CN': '缺默认' } }],
+      })
+    ).toThrow(PluginRpcError);
+  });
 });

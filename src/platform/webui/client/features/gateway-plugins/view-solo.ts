@@ -1,3 +1,5 @@
+import { resolveLocalizedText } from '../../../../../core/localized-text.js';
+import { getLocale } from '../../i18n/index.js';
 import type { GatewayPluginViewEditorInput } from './types.js';
 
 const SOLO_PARAM = 'solo';
@@ -22,7 +24,9 @@ function parseSoloParams(raw: string | null): Record<string, unknown> | undefine
   return undefined;
 }
 
-export function parsePluginViewSoloQuery(search: string): GatewayPluginViewEditorInput | null {
+export function parsePluginViewSoloQuery(
+  search: string
+): (GatewayPluginViewEditorInput & { readonly title?: string }) | null {
   const sp = new URLSearchParams(search);
   if (sp.get(SOLO_PARAM) !== '1') return null;
   const plugin = sp.get(PLUGIN_VIEW_SOLO_PLUGIN_PARAM)?.trim();
@@ -48,7 +52,7 @@ export function pluginViewSoloUrl(href: string, input: GatewayPluginViewEditorIn
   url.searchParams.set(PLUGIN_VIEW_SOLO_PLUGIN_PARAM, input.plugin);
   url.searchParams.set(PLUGIN_VIEW_SOLO_VIEW_PARAM, input.view);
   if (input.topic) url.searchParams.set(PLUGIN_VIEW_SOLO_TOPIC_PARAM, input.topic);
-  if (input.title) url.searchParams.set(PLUGIN_VIEW_SOLO_TITLE_PARAM, input.title);
+  if (input.title) url.searchParams.set(PLUGIN_VIEW_SOLO_TITLE_PARAM, resolveLocalizedText(input.title, getLocale()));
   if (input.params && Object.keys(input.params).length > 0) {
     try {
       const encoded = JSON.stringify(input.params);

@@ -1,5 +1,6 @@
 import type { ConversationAddress, ConversationRef } from '../core/conversation.js';
 import type { Locale } from '../core/i18n/index.js';
+import type { LocalizedText } from '../core/localized-text.js';
 import type {
   EvidenceFile,
   IterateAsk,
@@ -1185,7 +1186,7 @@ export type GatewayPluginViewPlace = 'page' | 'topic' | 'side';
 
 export interface GatewayPluginViewSummary {
   id: string;
-  title: string;
+  title: LocalizedText;
   place: GatewayPluginViewPlace;
 }
 
@@ -1196,7 +1197,7 @@ export type GatewayPluginEntryBadge = number | 'dot' | null;
 export interface GatewayPluginEntrySummary {
   id: string;
   where: GatewayPluginEntryWhere;
-  title: string;
+  title: LocalizedText;
   icon: string;
   resolvedIcon: string;
   iconFallback: boolean;
@@ -1209,7 +1210,7 @@ export interface GatewayPluginListItem {
   id: string;
   /** Last path segment of the plugin directory only (never the full filesystem path). */
   dirName: string;
-  name: string;
+  name: LocalizedText;
   version?: string;
   state: GatewayPluginPanelState;
   reason?: string;
@@ -1230,8 +1231,8 @@ export type GatewayPluginListFieldType = 'string' | 'number' | 'integer' | 'bool
 
 export interface GatewayPluginListFieldView {
   key: string;
-  title: string;
-  description?: string;
+  title: LocalizedText;
+  description?: LocalizedText;
   type: GatewayPluginListFieldType;
   required?: boolean;
   secret?: boolean;
@@ -1271,9 +1272,9 @@ export interface GatewayPluginListRowView {
 
 export interface GatewayPluginSettingItem {
   key: string;
-  title: string;
-  description?: string;
-  group: string;
+  title: LocalizedText;
+  description?: LocalizedText;
+  group: LocalizedText;
   type: 'string' | 'number' | 'integer' | 'boolean' | 'list';
   secret: boolean;
   isDefault: boolean;
@@ -1285,7 +1286,7 @@ export interface GatewayPluginSettingItem {
   min?: number;
   max?: number;
   /** Present only when `type === 'list'`. */
-  itemTitle?: string;
+  itemTitle?: LocalizedText;
   keyField?: string;
   fields?: GatewayPluginListFieldView[];
   maxItems?: number;
@@ -1301,7 +1302,7 @@ export interface GatewayPluginSettingItem {
 }
 
 export interface GatewayPluginSettingGroup {
-  name: string;
+  name: LocalizedText;
   items: GatewayPluginSettingItem[];
 }
 
@@ -1498,7 +1499,7 @@ export type GatewayPluginViewOpenResult =
       instance: string;
       plugin: string;
       view: string;
-      title: string;
+      title: LocalizedText;
       place: GatewayPluginViewPlace;
       assets: GatewayPluginViewAssets;
     }
@@ -1625,7 +1626,7 @@ export interface GatewayPluginViewsPanel {
 
 export interface GatewayPluginResolvedEntryTopicState {
   readonly visible: boolean;
-  readonly title?: string;
+  readonly title?: LocalizedText;
   readonly badge?: GatewayPluginEntryBadge;
 }
 
@@ -1633,7 +1634,7 @@ export interface GatewayPluginResolvedEntry {
   readonly pluginId: string;
   readonly id: string;
   readonly where: GatewayPluginEntryWhere;
-  readonly title: string;
+  readonly title: LocalizedText;
   readonly icon: string;
   readonly show: GatewayPluginEntryShow;
   readonly visible: boolean;
@@ -1661,7 +1662,7 @@ export type GatewayPluginEntryActionResult =
       readonly openView?: {
         readonly plugin: string;
         readonly view: string;
-        readonly title: string;
+        readonly title: LocalizedText;
         readonly topic?: string;
         readonly params?: Record<string, unknown>;
       };

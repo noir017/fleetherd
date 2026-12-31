@@ -146,7 +146,7 @@ Every gateway plugin directory must contain a `fleetherd-gateway-plugin.json` fi
 | Field | Required | Description |
 |---|---|---|
 | `id` | Yes | Unique plugin identifier matching `^[a-z][a-z0-9-]{1,40}$`. Cannot collide with reserved built-in IDs (`topics`, `topic`, `history`, `schedules`, `reviews`, `skills`, `notifications`, `settings`, `changes`, `files`, `terminal`, `reader`, `status`, `palette`) or another loaded plugin in the same batch. |
-| `name` | Yes | Non-empty display name. |
+| `name` | Yes | Non-empty display name (`LocalizedText`: plain string or `{ "default": "...", "<locale>": "..." }`). |
 | `version` | Yes | Plugin version in SemVer 2.0.0 format (e.g. `1.0.0`, `0.2.0-beta.1`). |
 | `apiVersion` | Yes | Positive integer protocol major version. Only `1` is supported in this version. |
 | `engines.fleetherd` | No | Compatible gateway version range: one or more space-separated comparators (`>=`, `<`, or `^` followed by a full `major.minor.patch` version, all of which must match). |
@@ -157,10 +157,19 @@ Every gateway plugin directory must contain a `fleetherd-gateway-plugin.json` fi
 | `capabilities.required` | No | Array of unique capability names required by the plugin. Format: `^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$`. Manifest validation checks syntax only; whether the gateway supports a capability is negotiated during handshake. |
 | `capabilities.optional` | No | Array of unique optional capability names in the same format. A capability cannot appear in both `required` and `optional`. |
 | `contributes.settings` | No | Array of declarative setting definitions with unique `key` (`^[a-z][a-z0-9._-]{0,63}$`). See below. |
-| `contributes.commands` | No | Array of command declarations with unique `id` (`^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$`), required `title`, and optional `description`. |
+| `contributes.commands` | No | Array of command declarations with unique `id` (`^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$`), required `title` (`LocalizedText`), and optional `description` (`LocalizedText`). |
 | `contributes.topicSection` | No | Optional sidebar topic list section for the plugin's managed topics. Currently accepts `"iterate"` to place grouped managed sessions alongside built-in iterations in the counted **Iterations** section. |
-| `services.provides` | No | Array of services this plugin exposes, with unique `id` (lowercase dot-separated segments, no uppercase or spaces), full SemVer `version`, non-empty `title`, optional `actions` (unique `id`, `title`, boolean `effect`), and optional `events` (unique `id`, `title`). |
+| `services.provides` | No | Array of services this plugin exposes, with unique `id` (lowercase dot-separated segments, no uppercase or spaces), full SemVer `version`, non-empty `title` (`LocalizedText`), optional `actions` (unique `id`, `title` as `LocalizedText`, boolean `effect`), and optional `events` (unique `id`, `title` as `LocalizedText`). |
 | `services.uses` | No | Array of services this plugin may discover and use, with unique `id`, SemVer range `version` (same comparator syntax as `engines.fleetherd`), optional `optional` boolean, and optional unique `actions` / `events` ID lists. Enabling a plugin in `config.yaml` grants access only to what it declares in `services.uses`. |
+
+### Localized manifest text (`LocalizedText`)
+
+All human-facing manifest strings (`name`, `contributes.entries[].title`, `contributes.views[].title`, `contributes.settings[]` `title` / `description` / `group` / `itemTitle` / `fields[].title` / `fields[].description`, `contributes.commands[]` `title` / `description`, and `services.provides[]` `title` / `actions[].title` / `events[].title`) accept either:
+
+- A plain string (fully compatible with existing manifests), or
+- A JSON object mapping locale tags to non-blank strings with a required `"default"` key, e.g. `{ "default": "Iterations", "zh-CN": "迭代" }`. Every other key must be a valid BCP-47 locale tag matching `^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$`, and every value must satisfy the field's length constraints.
+
+The Web UI resolves localized text against the active interface language (exact match, then parent subtag fallback such as `zh-Hans-CN` → `zh-Hans` → `zh`, then `"default"`) and updates immediately when the user switches language without reloading the page. Agent-facing instructions (`contributes.sessionActions`, `contributes.tools`) remain plain strings.
 
 ### Inter-plugin services (`services`)
 

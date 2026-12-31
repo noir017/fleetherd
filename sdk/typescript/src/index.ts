@@ -430,3 +430,11 @@ export {
   type GetAgentsHealthParams,
   type GetAgentsHealthResult,
 } from './agents.js';
+
+export {
+  defaultLocalizedText,
+  isValidLocaleKey,
+  resolveLocalizedText,
+  type LocalizedText,
+  type LocalizedTextMap,
+} from './localized-text.js';
