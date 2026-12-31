@@ -25,8 +25,6 @@ session id, agy's conversation id). One conversation holds one session *per agen
 | `conversation-history.ts` | The library rows a turn writes (`history.db`), the claude transcript's cache reading, and `fleetherd channels` |
 | `conversation-delegation.ts` | Work arriving from outside a conversation: scheduled runs and sub-agents' topics — opening the topic, applying the task's model, `handTo` |
 | `settings-store.ts` | The write half of `/setting`: validate, patch config.yaml, apply to the live `Config` |
-| `review-run.ts` | Who runs an automatic review and how: `review.api` (one `/chat/completions` request), an agy agent (`agy -p` with every class denied), or any other agent (one ACP session of its own, its tools switched off, every permission refused) |
-| `review-related.ts` | Pure: which skills beyond the used ones a review is given in full (description match on the person's words), and which of their reference files are quoted |
 | `model-catalog.ts` | Any agent's model list for the settings screen: from a live session, from what was learned, or from a session brought up just to ask |
 | `config-reload.ts` | `/reload` and `fleetherd reload`: diff the re-read config against the live one, copy it in place, and say what changed. Which sections apply live and which need a restart is decided in its `RELOAD_KIND`; what happens to running agent processes is `ConversationRegistry.respawnAgents` |
 | `turn-runner.ts` | One turn end to end: prompt, streaming, tools, footer, errors |
@@ -36,7 +34,7 @@ session id, agy's conversation id). One conversation holds one session *per agen
 | `agent.ts` | `AgentFactory` / `AgentSession` / `AgentStreamHandlers` interfaces. Dependency-free. |
 | `agent-acp.ts` | ACP runtime factory, session lifecycle, update pump, watchdogs, and permission/elicitation answering (`session/request_permission`: approve under none/`auto`/`full`, ask via `onPermission` under `plan`/`ask`/`edits`, fail-closed when unanswered). Re-exports its three submodules below. |
 | `agent-acp-harness.ts` | ACP harness launch dispatch (`resolveHarness`), MCP server wiring, startup diagnostics, steering/folded-prompt drivers, and harness quirk adapters |
-| `harness/` | `HarnessProfile` seam (`profile.ts`, `index.ts`, and one file per `Harness`): launch, capability `_meta`, model/option hooks, relay, required `reviewIsolation`, `doctor` checks, skill/instruction/transcript locations, and log probes |
+| `harness/` | `HarnessProfile` seam (`profile.ts`, `index.ts`, and one file per `Harness`): launch, capability `_meta`, model/option hooks, relay, `doctor` checks, skill/instruction/transcript locations, and log probes |
 | `agent-acp-options.ts` | ACP model, effort, mode, and custom config option parsing, normalization, and permission-level mode mapping (`applyPermissionLevel`, `AcpOptionState`) |
 | `agent-acp-translate.ts` | Pure ACP `session/update`, permission, and elicitation translation to `AgentStreamHandlers` (`translateUpdate`, `decidePermission`, `permissionRequestOf`, `permissionResponse`, `parseFormElicitation`) |
 | `session-failure.ts` | Failures read off the ACP wire: claude-agent-acp's typed failure records (the capability that asks for them), and a prompt that ended in `stopReason: "refusal"` with whatever cause the harness attached |
@@ -111,7 +109,7 @@ session id, agy's conversation id). One conversation holds one session *per agen
 | `skill-library.ts` | The `skills` tool's search and show for one asking agent: what reaches it, the resident note, "unchanged" for a version this conversation read. A caller outside the gateway gets no path and no resident note, and search points at `show` |
 | `skill-index.ts` | BM25 over a skill's name, description, category and body, Chinese split into two-character words — pure, handed the skills |
 | `skill-order.ts` | The library's names by use, for the line that names them to every agent: used in the last 28 days first, then by number of uses. Taken once a day and kept in `skills-order.json`, because that line is in a prompt the harness caches |
-| `skill-queries.ts` | The search log (`skills-queries.jsonl`): searches that found nothing, hits nobody opened, and one conversation's misses for the review |
+| `skill-queries.ts` | The search log (`skills-queries.jsonl`): searches that found nothing and hits nobody opened |
 | `skills-panel.ts` | The web UI's skills page: store records → the page's shape, every operation forwarded to `skills-store.ts`, and the archive notice the reverse command sends |
 | `skill-usage.ts` | What counts as using a managed skill — a `Skill` tool call, `/<name>`, a file under its directory — once per turn, with `fleetherd skills` excluded |
 | `skill-lifecycle.ts` | The daily check (14 days expired, 30 archived; pinned and hand-written skills exempt) and its archive notice |
@@ -499,151 +497,6 @@ resident and said so once, not once a minute.
 Verified resumable on the three harnesses in use: `claude` (claude-agent-acp advertises
 `loadSession: true`), `opencode` 1.18.18 (same, plus `sessionCapabilities.resume`), and
 `agy` (`agy acp` 1.5.1 advertises `loadSession`).
-
-### Automatic review
-
-`review.ts` reads a quiet conversation and, if it has anything to teach, has a reviewer propose
-changes to the managed skills; the gateway applies them through skills-store's own rules
-(`docs/skills.md#auto-review`). Off unless `review` names a reviewer: an agent (`review.agent`) or
-an endpoint (`review.api`). `review.ts` decides when and what; `review-run.ts` how the prompt gets
-there and the answer back.
-
-**The trigger is reclaim's own moment, expressed as a sweep.** `eligible` is the whole rule:
-quiet for an hour, no turn running, no pending `ask`, and either the child is gone or it can
-never be reclaimed (reclaim off, or `reclaimState() === 'unresumable'`). That one predicate covers
-the four cases the plan names — the reclaim that just happened, `/kill` and `/new` an hour later,
-a conversation a harness will never let us reclaim, and the backfill after a restart (no state at
-all, so `reviewCandidatesFrom` defaults it to stopped and takes the idle clock from the library).
-It is a sweep rather than a hook on `reclaimSession` because a sweep is also the only thing that
-can see the last two cases at all, and because the timer already exists at the same coarse minute.
-
-**Three messages since the last review.** `reviews.json` (`review-state.ts`) holds, per
-conversation, the last message id a review saw — the same integer `reviewWindow` uses to decide
-what to quote. "Three" counts `role: user, kind: normal` rows, so a scheduled turn or a sub-agent
-prompt in the same topic does not count as the person speaking.
-
-**One at a time, a back-off and three tries per batch, and a 24-hour rule for unseen
-conversations.** `sweep` is guarded by a flag, so a review that outlives the minute simply makes
-the next tick a no-op; it reads the clock per candidate, because without the cap a pass can outlast
-the hour. There is no daily cap: the per-conversation watermark is what stops the same conversation
-being reviewed again, and a conversation this feature has never seen whose newest message is over a
-day old is skipped, so turning it on cannot replay months of history. Once a mark exists — reviewed
-or failed — the watermark and the retry time decide. A failed run records a retry time instead of
-advancing the watermark, so a broken reviewer is not retried every minute; the third failure on the
-same batch gives up, advances the watermark past it, and leaves a failed row in the library saying
-so, so an exhausted reviewer cannot hold the single lane forever. And a mark that cannot be written
-to disk is held in memory (`review-state.ts`): with no cap, a full disk would otherwise leave the
-watermark unchanged and review the same conversation on every sweep.
-
-**A provider with no capacity is not a failed attempt, and neither is a timeout.** A run that ends
-with `No capacity available`, or with `UNAVAILABLE` and a standalone `503`, records `capacity: true`
-and waits `REVIEW_CAPACITY_RETRY_MS` (an hour) without moving `attempts`. A timeout does the same:
-agy retries a 503 itself with no give-up limit (1.5.1 retried past attempt 5), so it can still be
-waiting when `REVIEW_TIMEOUT_MS` kills it, and the kill leaves no result event or stderr to read.
-Failures that happen at once — a spawn error, ssh refused — never reach the timeout and stay
-ordinary, counted failures. The exemption stops after `REVIEW_CAPACITY_MAX_ATTEMPTS` (12) in a row,
-about 18 hours with an hour's wait and up to 30 minutes each; after that the same failure is counted
-and the batch can be given up on. Two scheduling rules keep the lane from starving everything else:
-a conversation whose mark says `capacity` sorts behind conversations without it, and a pass stops
-*starting* reviews after `REVIEW_PASS_BUDGET_MS` (40 minutes), leaving the rest to the next tick.
-The review already running is never cut short, so a pass can last 70 minutes.
-
-One known limit: `host.run` has no gateway-side deadline, only the host-side `timeoutMs`, so an ssh
-link that drops mid-review leaves `sweep` busy until the host's timeout fires. Not addressed here.
-
-**The reviewer cannot write.** Three routes (`review-run.ts` runReview), each measured on
-2026-11-07 with a prompt asking it to read a file outside its directory, write one and run a
-command (project-scripts/talkcode-review-tools):
-
-- `review.api`: one `POST <url>/chat/completions`, the prompt as one user message. No tools exist.
-  A non-2xx is a failure carrying the body; a timeout is capacity, as on every route.
-- an agy agent: one `agy -p` on the agent's machine, in an empty directory removed afterwards,
-  with every permission class denied (`AGY_NO_TOOLS`). Measured on agy 1.5.0 (2026-11-04), and
-  both halves contradict the plan: print mode WITHOUT `--dangerously-skip-permissions` still
-  auto-approves file writes, and `deny: ["*"]` denies NOTHING (`"*"` names a permission class
-  literally). The explicit list refuses `write_file`, `command`, `read_file` and `mcp`. Not
-  `agy acp`: on 1.5.2 it has no `--settings` and loads no CLI settings at all, and its read and
-  write tools ask nobody.
-- any other agent: one ACP session of its own (`runAcpReview`), spawned like a conversation's —
-  here, or through `RemoteHost.spawn` on its host — but in an empty directory under the host's
-  `~/.fleetherd/reviews`, with `mcpServers: []`, no fleetherd token in its environment, and a client
-  that advertises no fs, terminal or elicitation and refuses every `session/request_permission`
-  (`refusePermission`). `acpReviewLaunch` adds the harness's own switches: claude
-  `_meta.claudeCode.options {tools: [], settingSources: [], strictMcpConfig: true}`; opencode
-  `OPENCODE_CONFIG_CONTENT {"permission":"deny"}`; codex `CODEX_CONFIG` with `shell_tool` and
-  `unified_exec` off, and `INITIAL_AGENT_MODE=read-only` so its one remaining tool, apply_patch,
-  has to ask — and the refusal cancels the turn, which `driveAcpReview` reports as a failure
-  naming what was refused. `custom`, `gemini` and `dsh` get `review.args` and nothing else. The
-  session never touches the registry or the library, so it is not a topic and never a candidate.
-
-What a harness cannot switch off may still read outside the directory; writes and commands are
-held by the refusal. That is the security contract (AGENTS.md invariant 8). The runner is
-injectable (`ReviewDeps.run`) so no test starts a model; `review-run.test.ts` drives the ACP route
-against a fake agent and the api route against a stubbed `fetch`.
-
-**The prompt goes on stdin, not in argv.** Linux caps one argument at 128 KB (`MAX_ARG_STRLEN`),
-and the conversation window alone is 40k characters — ~120 KB of Chinese — before eight used
-skills at 20 KB each. Measured: a 360 KB `-p=` fails with "Argument list too long", and a 231 KB
-review prompt through stdin answers normally. So the reviewer runs agy in its headless print
-mode: `--input-format=stream-json --output-format=stream-json -p=`, one NDJSON
-`{"event":"user","message":{"content":…}}` frame on stdin, the answer read off the `result` event
-(and the `agent_response` deltas before it). Remote reuses `RemoteHost.run`'s body as the child's
-stdin, so the temporary directory stays empty.
-
-**What the prompt holds.** The rules, the skill catalog and the categories in use, the text of
-the skills the conversation used (a `fleetherd skills` read or write and the native `skills` tool's
-`show` count), then of up to three more whose name, description or category best match the title
-and the person's messages, and the reference files of all of them that best match those, quoted
-within 30 000 characters beyond the used skills' `SKILL.md` (`ReviewService.skillsInFull`,
-`review-related.ts`: before 2026-11-09 three reviews wrote three references on one subject into
-antigravity-config, never having been shown the skill), the skill files the conversation wrote with what they hold now
-(`ReviewService.writtenFiles`: the skills repository's commits whose `Fleetherd-Conversation` trailer
-names it — `conversationSkillFiles` — plus `writtenSkillFiles`, the write-type calls in
-`reviewWindow`'s `skillCalls`; quoted up to 8 000 characters a file and 20 000 in all), every file
-in `instructions/` (`standing`, read per review through `standingInstructions`; unreadable is
-logged and the review goes on without it), and last the conversation — without tool calls (see
-`history/README.md#what-a-review-reads`). The written files are there because on 2026-11-06 a
-review created `vlt` an hour after the person had the agent write that very skill in another
-library, and on 2026-11-07 one added a rule to server-ops' `SKILL.md`, twice, that the agent had
-written into a reference with `fleetherd skills write-file` — a Bash call the tool-row scan cannot
-read, and a name it would not have quoted anyway. The standing rules are there because two of the
-first thirteen suggestions were already in them; every file rather than `common.md`, because the
-review suggested `claude.md`'s rules back too.
-
-**Who writes.** Only the gateway, one change at a time through `createSkill` / `patchSkill` /
-`writeSkillFile` (`applyChange`). The reviewer's `edit` is exact replacements, each of whose
-originals must occur exactly once in the version it was shown (`applyEdits`); the gateway computes
-the new file and writes it through `patchSkill` or `writeSkillFile`. `patch` — the whole `SKILL.md`
-retyped — is no longer offered and is refused if it comes anyway: on 2026-11-06 it took 18 000
-characters to add two lines to server-ops, and changed an unrelated word on the way. `write-file`
-is for a new file only, and one its `SKILL.md` does not point to is refused: new files are applied
-after every other change of the answer, so the `edit` (or `create` body) that links one may come
-anywhere in it, and the check reads the store after those ran. An `archive` is never applied — it
-is filed as `suggested` when it names an active skill (and `into` another one), refused otherwise,
-and left to the person on the Reviews tab. A change the store refuses — a taken name, a file outside the three
-directories, a version that moved while the reviewer was thinking — is dropped and logged; the
-rest of the answer still applies. An `edit` is recorded as the `patch` or `write-file` it amounts
-to (`recordedAction`), so the Reviews tab keeps its three verbs. The reviewer's own output and the prompt are filed in the
-library as a `review` session, which search and `list` leave out (`history/store.ts`).
-
-**What the person sees.** One line, and only when something changed: the skills, the `revert`
-command for each (or `archive` for a create), and any preference the reviewer noticed. No change,
-no line — a review that says "nothing to do" every hour is noise.
-
-**What the library keeps.** `record()` files the session (prompt + raw answer, or the prompt alone
-when the run failed); `writeResult()` then attaches the result row — each change with `applied`,
-the store's `error` when it refused one, the `revertId` a `revert` names, the preference
-suggestions, the shape-check rejects, and the outcome `classifyReview` derives from them. A failed
-run is filed too, so "why was this conversation never reviewed" is answerable from the web UI
-instead of only from the log. `review-panel.ts` turns those rows into the Reviews tab's entries,
-gathers the pending suggestions across the newest 200 reviews — preferences, less any the
-standing instructions already contain, and archive suggestions whose skills are both still
-active — less the ones dismissed in the same `ReviewStateStore` the sweep writes
-(`dismissedPreferences`), and marks an old review
-(raw answer only, no result row) as inferred. `review-result.ts` holds the wording and the
-classification both sides share. The panel's one write is dismissing a suggestion, to
-`reviews.json` alone; nothing on it touches a skill or a review — the undo is the command the row
-names, and the page's Archive button posts to the Skills tab's own operation.
 
 ## Scheduled tasks
 
@@ -1765,15 +1618,13 @@ can implement it without a cycle.
 ### Adding a harness
 
 Add the literal to `Harness` (`src/types.ts`) and `HARNESSES` (`src/config/schema.ts`), then fill in
-four places:
+three places:
 
-1. `src/daemon/harness/<name>.ts` implementing `HarnessProfile` (launch, required `reviewIsolation`,
+1. `src/daemon/harness/<name>.ts` implementing `HarnessProfile` (launch,
    `doctor`, and skill/instruction/transcript/relay/option/quota hooks), and one line in
    `HARNESS_PROFILES` (`src/daemon/harness/index.ts`, compiler-enforced).
 2. `HARNESS_FACTS` in `src/core/harness-facts.ts` (compiler-enforced).
 3. `harnessKind` in `src/config/instructions.ts` (compiler-enforced).
-4. `REVIEW_ARGS_HARNESSES` in `src/config/schema.ts` when `reviewIsolation` is `'operator-args'` (not
-   compiler-enforced; caught by `src/daemon/harness/index.test.ts`).
 
 Anything else that differs by harness goes into its profile or `HARNESS_FACTS`, not into an
 `if (def.harness === …)` at the call site: `src/harness-seam.test.ts` fails on a new one. A harness that
@@ -2788,7 +2639,7 @@ directory, a real file, or the operator's own link at the same name is left alon
 enters every agent's context. `show` prints a content hash; `patch` refuses unless it carries that
 hash, so a half-read edit cannot silently undo a newer one. Each change is one commit
 (`skills-git.ts`), its action and versions in `Fleetherd-*` trailers, its author naming the writer
-(`fleetherd`, `fleetherd-review`, `fleetherd-web`). `history` is `git log` over `skills/<name>` and
+(`fleetherd`, `fleetherd-web`). `history` is `git log` over `skills/<name>` and
 `archive/<name>`, so a person's commit is listed too, and `revert <id>` restores the files as they
 were at that commit's parent — whoever made it. `archive` moves the directory into `archive/`; the
 next spawn takes the copy and every link of ours back, and the conversation the skill came from
@@ -2815,14 +2666,13 @@ Delivery copies every skill that reaches the agent (`fleetherd-hosts`,
 `fleetherd-harnesses`, `deliveredTo`) but links only the resident ones; a skill moved to the library
 has its links taken back — on a remote host once per daemon instance, remembered as `absent`. A
 resident description is held to 120 characters on every gateway write; a person's commit over it
-is delivered with a `warning`. Only a person changes the tier: `patchSkill` refuses an agent's or
-the review's edit of that line (`assertResidentUnchanged`), and `setResident` is reached only from
+is delivered with a `warning`. Only a person changes the tier: `patchSkill` refuses an agent's
+edit of that line (`assertResidentUnchanged`), and `setResident` is reached only from
 the web UI's page. The library is reached through the `skills` native tool (`skill-library.ts`):
 `search` ranks with `skill-index.ts` over the skills that reach the asker, and `show` returns the
 file from the gateway (so a skill created after the agent started is readable at once), counts a
 `read` use, and answers "unchanged" for a version this conversation and generation already read.
-Every search and read goes to `skill-queries.ts`; the review is handed the reviewed conversation's
-misses.
+Every search and read goes to `skill-queries.ts`.
 
 The same store is behind the web UI's skills page (`skills-panel.ts`): the page lists, creates,
 edits, archives/restores and reverts through these functions, so its rules are these rules, and an

@@ -1,11 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { ReviewPanelList } from '../workbench.js';
-import { Emitter } from './client/base/event.js';
 import { groupHistoryByDate, historyAgentClass } from './client/features/history/helpers.js';
 import { createHistoryPlugin } from './client/features/history/plugin.js';
-import { createReviewsPlugin } from './client/features/reviews/plugin.js';
-import type { ReviewPanelInitContext } from './client/features/reviews/types.js';
 import { collectScheduledSessionTree, harnessClass } from './client/features/schedules/helpers.js';
 import { createSchedulesPlugin } from './client/features/schedules/plugin.js';
 import { createSkillsPlugin } from './client/features/skills/plugin.js';
@@ -28,25 +24,6 @@ function makeStorage(): StorageLike {
     },
     removeItem: (k) => {
       map.delete(k);
-    },
-  };
-}
-
-function makePanelCtx(id: string): ReviewPanelInitContext {
-  const vis = new Emitter<boolean>();
-  const dim = new Emitter<{ readonly width: number; readonly height: number }>();
-  return {
-    id,
-    api: {
-      id,
-      group: 'sidebar',
-      params: undefined,
-      onDidVisibilityChange: vis.event,
-      onDidDimensionsChange: dim.event,
-      setTitle: vi.fn(),
-      setBadge: vi.fn(),
-      focus: vi.fn(),
-      close: vi.fn(),
     },
   };
 }
@@ -95,95 +72,7 @@ describe('wb2-sched workbench alignment', () => {
     expect(historyAgentClass('codex')).toContain('fh-hc--codex');
   });
 
-  it('renders review detail editor sections and falls back inline when editor kind is unavailable', async () => {
-    const sample: ReviewPanelList = {
-      enabled: true,
-      running: true,
-      pending: [
-        {
-          text: 'Lead with conclusion',
-          count: 3,
-          at: Date.now(),
-          from: [{ title: 'Deploy notes' }],
-        },
-      ],
-      reviews: [
-        {
-          id: 'r1',
-          title: 'Deploy notes',
-          at: Date.now(),
-          outcome: 'changed',
-          summary: 'Updated 1 skill',
-          topic: 't1',
-          changes: [
-            { action: 'patch', name: 'deploy-check', applied: true, reason: 'Added fetch step', undo: 'fleetherd skills revert deploy-check abc' },
-            { action: 'patch', name: 'server-ops', applied: false, error: 'Stale version' },
-            { action: 'archive', name: 'old-deploy', suggested: true, reason: 'Merged into deploy-check' },
-          ],
-          preferences: ['Lead with conclusion'],
-          invalid: [],
-        },
-      ],
-    };
-
-    const registry = new ContributionRegistry({
-      openEditor: () => {
-        throw new Error('Unknown editor kind');
-      },
-    });
-    const events = new WebuiEventBus();
-    const storage = new StorageService('', makeStorage());
-    const api: ApiClient = {
-      get: vi.fn(async () => new Response('{}')),
-      post: vi.fn(async () => new Response('{}')),
-      getJson: vi.fn(async () => structuredClone(sample)) as ApiClient['getJson'],
-      postJson: vi.fn(async () => structuredClone(sample)) as ApiClient['postJson'],
-    };
-    const topics: PluginTopicsBridge = {
-      list: () => [{ id: 't1', title: 'Deploy notes', lastAt: Date.now() }],
-      active: () => undefined,
-      open: vi.fn(),
-      insertIntoComposer: vi.fn(),
-    };
-    const manager = new PluginManager({ registry, events, storage, api, topics });
-    manager.register(createReviewsPlugin({}), { builtin: true });
-    await manager.activateAll();
-
-    expect(registry.getEditor('review')).toBeDefined();
-    expect(registry.getEditor('review-prefs')).toBeDefined();
-
-    const view = registry.getView('reviews')!.component();
-    document.body.appendChild(view.element);
-    view.init(undefined, makePanelCtx('reviews'));
-    await flush();
-
-    // Pending nav falls back to inline pending section when openEditor throws.
-    view.element.querySelector<HTMLElement>('[data-rev-prefs-nav="1"]')!.click();
-    expect(view.element.querySelector('.rev-pending')).not.toBeNull();
-
-    // Review row falls back to inline expansion when openEditor throws.
-    const row = view.element.querySelector<HTMLElement>('[data-rev="r1"]')!;
-    row.click();
-    expect(row.getAttribute('aria-expanded')).toBe('true');
-
-    // Direct review detail editor renders applied, refused, archive, and preferences cards.
-    const detailEd = registry.getEditor('review')!.component();
-    document.body.appendChild(detailEd.element);
-    detailEd.init({ id: 'r1', title: 'Deploy notes' }, makePanelCtx('review-r1'));
-    await flush();
-    expect(detailEd.element.textContent).toContain('deploy-check');
-    expect(detailEd.element.textContent).toContain('server-ops');
-    expect(detailEd.element.textContent).toContain('old-deploy');
-    expect(detailEd.element.textContent).toContain('Lead with conclusion');
-
-    detailEd.dispose();
-    view.dispose();
-    manager.dispose();
-    events.dispose();
-    registry.dispose();
-  });
-
-  it('hosts History, Schedules, Reviews, and Skills actions in their side bar title bar with no in-view header/count rows', async () => {
+  it('hosts History, Schedules, and Skills actions in their side bar title bar with no in-view header/count rows', async () => {
     const root = document.createElement('div');
     document.body.appendChild(root);
     const registry = new ContributionRegistry();
@@ -195,7 +84,6 @@ describe('wb2-sched workbench alignment', () => {
       getJson: vi.fn(async (path: string) => {
         if (path.startsWith('/api/history')) return { enabled: true, sessions: [], next: null };
         if (path.startsWith('/api/schedules')) return { enabled: true, tasks: [] };
-        if (path.startsWith('/api/reviews')) return { enabled: true, running: false, pending: [], reviews: [] };
         if (path.startsWith('/api/skills')) return { enabled: true, skills: [], searches: null };
         return {};
       }) as ApiClient['getJson'],
@@ -210,7 +98,6 @@ describe('wb2-sched workbench alignment', () => {
     const manager = new PluginManager({ registry, events, storage, api, topics });
     manager.register(createHistoryPlugin({ doc: document }), { builtin: true });
     manager.register(createSchedulesPlugin({ doc: document }), { builtin: true });
-    manager.register(createReviewsPlugin({ doc: document }), { builtin: true });
     manager.register(createSkillsPlugin({ doc: document }), { builtin: true });
     await manager.activateAll();
 
@@ -252,12 +139,6 @@ describe('wb2-sched workbench alignment', () => {
     expect(root.querySelector('.wb-history-header')).toBeNull();
     expect(root.querySelector('.wb-history-refresh')).toBeNull();
 
-    // Reviews shows ONLY Reviews' Refresh button, with no in-view header or count row.
-    shell.views.reveal('reviews');
-    await flush();
-    expect(actionIds()).toEqual(['reviews.refresh']);
-    expect(root.querySelector('.fh-reviews-header')).toBeNull();
-
     // Skills shows Refresh + New in title bar, with no in-view header or count badge.
     shell.views.reveal('skills');
     await flush();
@@ -283,7 +164,7 @@ describe('wb2-sched workbench alignment', () => {
 
   it('gives .sched-empty comfortable horizontal padding in schedules view without altering other views', () => {
     const css = readFileSync(resolve(import.meta.dirname, 'client/styles/schedules.css'), 'utf8');
-    // Base .sched-empty stays unchanged so reviews and other callers keep their existing spacing.
+    // Base .sched-empty stays unchanged so other callers keep their existing spacing.
     expect(css).toContain('.sched-empty{padding:8px 2px;');
 
     // Desktop schedules view aligns .sched-empty with .sched-row (14px) while excluding .it-view.
@@ -295,12 +176,11 @@ describe('wb2-sched workbench alignment', () => {
     const mobileBlock = css.slice(mobileIdx);
     expect(mobileBlock).toMatch(/\.fh-schedules-view:not\(\.it-view\)\s+\.sched-empty\{[^}]*padding:\s*14px\s+16px/);
 
-    // Verify selector matching: matches schedules view empty state, does not match iterate or reviews.
+    // Verify selector matching: matches schedules view empty state, does not match iterate.
     const host = document.createElement('div');
     host.innerHTML =
       '<div class="fh-schedules-view"><div class="fh-schedules-body"><div class="sched-empty" id="s"></div></div></div>' +
-      '<div class="fh-schedules-view it-view"><div class="fh-schedules-body"><div class="sched-empty it-pad" id="i"></div></div></div>' +
-      '<div class="fh-reviews-view"><div class="fh-reviews-list"><div class="sched-empty" id="r"></div></div></div>';
+      '<div class="fh-schedules-view it-view"><div class="fh-schedules-body"><div class="sched-empty it-pad" id="i"></div></div></div>';
     document.body.appendChild(host);
     const matched = Array.from(host.querySelectorAll('.fh-schedules-view:not(.it-view) .sched-empty')).map((el) => el.id);
     expect(matched).toEqual(['s']);

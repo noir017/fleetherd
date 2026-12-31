@@ -97,7 +97,7 @@ describe('wb2-lib: skills, settings, instructions, and device alignment', () => 
           id: 'c4f06d7abcdef',
           at: '2026-11-24T10:00:00.000Z',
           action: 'patch',
-          author: 'fleetherd-review',
+          author: 'fleetherd-web',
           beforeVersion: '9e1a2b0',
           afterVersion: 'c4f06d7',
           note: 'Add git fetch step',

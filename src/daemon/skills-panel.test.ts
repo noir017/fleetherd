@@ -230,7 +230,7 @@ describe('skills panel: saving a file that is not SKILL.md', () => {
   const name = 'deploy-check';
   const file = 'references/a.md';
   const onDisk = (rel = file): string => fs.readFileSync(path.join(skillDir(name, dir), ...rel.split('/')), 'utf8');
-  /** As an agent's `write-file` and the automatic review write: no version, whatever is there. */
+  /** As an agent's `write-file` writes: no version, whatever is there. */
   const elsewhere = (content: string, rel = file): void => void writeSkillFile({ name, file: rel, content }, dir);
 
   const opened = async () => {

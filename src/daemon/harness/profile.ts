@@ -6,7 +6,7 @@ import type { Locale } from '../../core/i18n/index.js';
 import type { Welcome } from '../../remote/connection.js';
 import type { RemoteHost } from '../../remote/host.js';
 import type { CompactionTokens, Harness, QuotaPool } from '../../types.js';
-import { expandEnv, expandHome } from '../agent-common.js';
+import { expandHome } from '../agent-common.js';
 import type { HarnessRelay } from '../relay-types.js';
 
 /** A skills (or plugins) directory to link into, and the harness config directory that must exist first. */
@@ -67,42 +67,6 @@ export interface HarnessLaunch {
   args: string[];
 }
 
-/** How one review's ACP child is started: the harness's own launch with review isolation switches. */
-export interface AcpReviewLaunch {
-  command: string;
-  args: string[];
-  /** Laid over the agent's environment, after its own `env:` block, so these win. */
-  env: Record<string, string>;
-  /** `session/new` `_meta`. */
-  meta?: Record<string, unknown>;
-}
-
-/**
- * How a harness's automatic review run is isolated from tools/writes (AGENTS.md security invariant 8).
- * Required on every `HarnessProfile` so adding a harness forces an explicit isolation decision.
- */
-export type ReviewIsolation =
-  | {
-      readonly kind: 'acp';
-      readonly build: (def: AgentDef, base: HarnessLaunch) => AcpReviewLaunch;
-    }
-  | {
-      readonly kind: 'agy-print';
-      readonly settingsJson: string;
-    }
-  | 'operator-args';
-
-/** Parse a JSON object from an env value, or `{}` if absent/malformed. */
-export function parseEnvJsonObject(raw: string | undefined): Record<string, unknown> {
-  if (!raw) return {};
-  try {
-    const v: unknown = JSON.parse(expandEnv(raw));
-    return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
-  } catch {
-    return {};
-  }
-}
-
 /** One self-check item returned by `fleetherd doctor`. */
 export interface DoctorCheck {
   name: string;
@@ -143,8 +107,8 @@ export interface HarnessSetup {
 
 /**
  * Harness seam: everything harness-specific in `daemon/` and `commands/` is funneled here.
- * Adding a harness also touches `src/core/harness-facts.ts`, `src/config/instructions.ts`, and
- * (when `reviewIsolation` is `'operator-args'`) `REVIEW_ARGS_HARNESSES` — see "Adding a harness" in `src/daemon/README.md`.
+ * Adding a harness also touches `src/core/harness-facts.ts` and `src/config/instructions.ts` — see
+ * "Adding a harness" in `src/daemon/README.md`.
  */
 /** What a harness's own quota source answered. */
 export type QuotaReading =
@@ -167,8 +131,6 @@ export interface HarnessProfile {
   readonly launch: (def: AgentDef, remote?: boolean) => HarnessLaunch;
   readonly capabilityMeta?: (def: Pick<AgentDef, 'harness' | 'command'>) => Record<string, unknown>;
   readonly startupHint?: string;
-  /** Required review-isolation strategy (AGENTS.md invariant 8). */
-  readonly reviewIsolation: ReviewIsolation;
   /** Required self-check hooks for `fleetherd doctor`. */
   readonly doctor: HarnessDoctor;
   /** Setup wizard defaults (`commands/setup.ts`). */

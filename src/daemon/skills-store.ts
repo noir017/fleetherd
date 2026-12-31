@@ -4,9 +4,7 @@ import path from 'node:path';
 import { configDir } from '../config/load.js';
 import { LEGACY_SKILL_LINK, metaKeys } from '../legacy-name.js';
 import {
-  commitDiff,
   commitPaths,
-  conversationCommitPaths,
   filesAt,
   initRepo,
   isRepo,
@@ -97,8 +95,7 @@ export type ExtraDir = (typeof EXTRA_DIRS)[number];
  * Where a skill sits and who gets it, read from its frontmatter.
  *
  * - resident: linked into every harness's skill directory, so its name and description are in
- *   every agent's context. Only a person makes a skill resident (the web UI's page, or a commit);
- *   see `assertResidentUnchanged`.
+ *   every agent's context. Only a person makes a skill resident (the web UI's page, or a commit).
  * - library (resident false): delivered to every host but not linked — reached through the
  *   `skills` tool's search, so a library of hundreds costs one tool definition, not hundreds of
  *   descriptions.
@@ -150,12 +147,6 @@ export interface SkillSource {
   platform?: string;
   address?: { channel: string; thread?: string };
   agent?: string;
-  /**
-   * Set when the automatic review wrote it (`daemon/review.ts`) rather than an agent in a
-   * conversation. The conversation fields then name the conversation that was REVIEWED, which is
-   * where an archive notice still goes — this is the one bit that says nobody typed it there.
-   */
-  origin?: 'review';
 }
 
 export interface SkillUsage {
@@ -213,7 +204,7 @@ export interface SkillHistoryEntry {
   at: string;
   /** The gateway's action, or `commit` for a change someone made in the repository by hand. */
   action: string;
-  /** The commit's author: `fleetherd`, `fleetherd-review`, `fleetherd-web`, or a person. */
+  /** The commit's author: `fleetherd`, `fleetherd-web`, or a person. */
   author?: string;
   beforeVersion?: string;
   afterVersion?: string;
@@ -452,25 +443,6 @@ function sameList(a: readonly string[] | undefined, b: readonly string[] | undef
   const la = a ?? [];
   const lb = b ?? [];
   return la.length === lb.length && la.every((v, i) => v === lb[i]);
-}
-
-/**
- * Refuse a write that would move a skill in or out of every agent's context unless a person makes
- * it. An agent or the review writes library skills; promoting one to resident — or demoting one a
- * person chose — is the person's call, made on the web UI's page or in the repository.
- */
-function assertResidentUnchanged(before: SkillMeta, after: SkillMeta, by: SkillChangeBy | undefined): void {
-  if (by?.kind !== 'review') return;
-  if (before.resident !== after.resident) {
-    throw new Error(
-      `${META_RESIDENT} decides whether a skill is in every agent's context, and automatic review cannot change it; patch the skill without changing that line`
-    );
-  }
-  if (!sameList(before.residentAgents, after.residentAgents)) {
-    throw new Error(
-      `${META_RESIDENT_AGENTS} decides which agents get a skill as resident, and automatic review cannot change it; patch the skill without changing that line`
-    );
-  }
 }
 
 /** A resident skill's description must fit one short line; checked on every write the gateway makes. */
@@ -930,45 +902,6 @@ export function skillHistory(name: string, dir = configDir()): SkillHistoryEntry
   }));
 }
 
-/** Read-only unified diff for one skill commit, scoped to `file` when provided. */
-export function skillCommitDiff(name: string, id: string, file?: string, dir = configDir()): string | undefined {
-  try {
-    const clean = validateSkillName(name);
-    const root = repoRoot(dir);
-    if (!isRepo(root)) return undefined;
-    const paths = file
-      ? (() => {
-          const safe = file === SKILL_FILE ? SKILL_FILE : validateFilePath(file);
-          return [`${SKILLS_DIR}/${clean}/${safe}`, `${ARCHIVE_DIR}/${clean}/${safe}`];
-        })()
-      : skillPaths(clean);
-    return commitDiff(root, id, paths);
-  } catch {
-    return undefined;
-  }
-}
-
-/**
- * The active skills' files that one conversation's commits changed since `sinceMs`, newest first:
- * whatever an agent there wrote through `fleetherd skills`, and what an earlier review of it wrote,
- * since both name the conversation in a trailer. A file deleted since, or a skill archived since,
- * is left out — there is nothing of it to show.
- */
-export function conversationSkillFiles(conversation: string, sinceMs: number, dir = configDir()): Array<{ name: string; file: string }> {
-  const root = repoRoot(dir);
-  if (!isRepo(root)) return [];
-  const out: Array<{ name: string; file: string }> = [];
-  for (const p of conversationCommitPaths(root, conversation, sinceMs)) {
-    const parts = p.split('/');
-    if (parts[0] !== SKILLS_DIR || parts.length < 3 || !isSkillName(parts[1]!)) continue;
-    const name = parts[1]!;
-    const file = parts.slice(2).join('/');
-    if (!fs.existsSync(path.join(skillDir(name, dir), ...file.split('/')))) continue;
-    out.push({ name, file });
-  }
-  return out;
-}
-
 export interface CreateSkillInput {
   name: string;
   description: string;
@@ -976,7 +909,7 @@ export interface CreateSkillInput {
   /** `fleetherd-category`, the group the `skills` tool lists it under; uncategorized when absent. */
   category?: string;
   source?: SkillSource;
-  /** A line for the commit — the review's reason, when there is one. */
+  /** Optional commit note. */
   note?: string;
   /** Who is writing; an agent through `fleetherd skills` when absent. */
   by?: SkillChangeBy;
@@ -1019,7 +952,7 @@ export interface PatchSkillInput {
   name: string;
   version: string;
   content: string;
-  /** A line for the commit — the review's reason, when there is one. */
+  /** Optional commit note. */
   note?: string;
   by?: SkillChangeBy;
   now?: number;
@@ -1043,7 +976,6 @@ export function patchSkill(input: PatchSkillInput, dir = configDir()): SkillReco
   const next = new Map(files);
   next.set(SKILL_FILE, Buffer.from(input.content));
   const nextMeta = skillMetaOf(next);
-  assertResidentUnchanged(skillMetaOf(files), nextMeta, input.by);
   assertResidentDescription(nextMeta, input.content);
   ensureRepo(dir);
   const after = skillVersionOf(next);
@@ -1127,11 +1059,11 @@ export interface WriteFileInput {
   content: string;
   /**
    * What the writer read: the file's `skillFileVersion`, or null for no file there. Any other file is
-   * left alone (SkillFileConflictError). Absent, whatever is there is replaced: `fleetherd skills
-   * write-file` and the automatic review, which has rules of its own. The web UI always gives it.
+   * left alone (SkillFileConflictError). Absent, whatever is there is replaced (`fleetherd skills
+   * write-file`). The web UI always gives it.
    */
   expected?: string | null;
-  /** A line for the commit — the review's reason, when there is one. */
+  /** Optional commit note. */
   note?: string;
   by?: SkillChangeBy;
   now?: number;
@@ -1269,8 +1201,8 @@ export function pinSkill(name: string, pinned: boolean, dir = configDir()): Skil
 
 /**
  * Put a skill in every agent's context (resident) or take it out to the library. A person's
- * choice: the web UI's page calls this, and there is no reverse command for it — see
- * `assertResidentUnchanged`. Going resident is refused while the description is too long for it.
+ * choice: the web UI's page calls this, and there is no reverse command for it.
+ * Going resident is refused while the description is too long for it.
  */
 export function setResident(name: string, resident: boolean, dir = configDir(), now = Date.now(), by: SkillChangeBy = { kind: 'person' }): SkillRecord {
   const clean = validateSkillName(name);

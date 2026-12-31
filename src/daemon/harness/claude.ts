@@ -25,16 +25,6 @@ export function resolveClaudeAdapterEntry(from: string = import.meta.url): strin
 }
 
 /**
- * claude-agent-acp's per-session SDK options for review isolation (AGENTS.md invariant 8):
- * `tools: []` disables built-in tools, `settingSources: []` loads no operator settings/hooks/skills,
- * `strictMcpConfig: true` takes MCP servers from this request alone (none). `disableBuiltInTools` is kept for older adapters.
- */
-export const CLAUDE_NO_TOOLS_META: Record<string, unknown> = {
-  claudeCode: { options: { tools: [], settingSources: [], strictMcpConfig: true } },
-  disableBuiltInTools: true,
-};
-
-/**
  * The quota probe costs a request, so it is sent at most every 8–12 minutes, at random so that
  * agents started together do not probe together; a failure backs off from 15 minutes to 2 hours.
  */
@@ -126,10 +116,6 @@ export const claudeProfile: HarnessProfile = {
     // Per agent: the relay and key it probes with are its own environment's.
     key: (def) => `agent:${def.id}`,
     interval: (failures) => claudeProbeInterval(failures),
-  },
-  reviewIsolation: {
-    kind: 'acp',
-    build: (_def, base) => ({ ...base, env: {}, meta: CLAUDE_NO_TOOLS_META }),
   },
   compactAt: (def, _model, size) => claudeCompactAt(def.env, size),
   compactionUpdates: true,

@@ -2599,11 +2599,6 @@ function buildBuiltinDeps(rt: AppRuntime): BuiltinPluginsDeps {
       onBadgeChange: () => registry.refreshActivityBadges(),
     },
     iterate: buildIterateDeps(rt),
-    reviews: {
-      overlays,
-      createTopic: (seed) => createTopic(rt, seed),
-      onBadgeChange: () => registry.refreshActivityBadges(),
-    },
     skills: {
       icons: () => icons.icon,
       codeView,
@@ -3652,12 +3647,9 @@ function wireStreamAndCache(rt: AppRuntime): void {
   rt.readsService.attachWindowEvents(document, window);
 }
 
-const BUILTIN_MORE_IDS = new Set(['reviews', 'history', 'settings']);
+const BUILTIN_MORE_IDS = new Set(['history', 'settings']);
 
 function syncMobileMoreState(rt: AppRuntime): void {
-  const activities = rt.registry.listActivities();
-  const revAct = activities.find((a) => a.id === 'reviews');
-  const revCount = revAct?.badge?.();
   const nav = rt.shell.mobileNavActivities();
   const extraItems = nav.extra
     .filter((a) => !BUILTIN_MORE_IDS.has(a.id))
@@ -3686,7 +3678,6 @@ function syncMobileMoreState(rt: AppRuntime): void {
     else if (topic.live) idleCount += 1;
   }
   rt.shell.setMobileMoreState({
-    prefsBadge: typeof revCount === 'number' && revCount > 0 ? String(revCount) : undefined,
     extraItems,
     hiddenItems: nav.primary.map((a) => a.id).filter((id) => BUILTIN_MORE_IDS.has(id)),
     notificationsEnabled: rt.notifyBridge.getState().enabled,
@@ -3697,12 +3688,6 @@ function syncMobileMoreState(rt: AppRuntime): void {
     version: rt.boot.version ? `v${rt.boot.version}` : rt.boot.build ? rt.boot.build.slice(0, 7) : undefined,
     runningCount,
     idleCount,
-    onOpenPrefs: () => {
-      if (!rt.shell.editors.open('review-prefs', {})) {
-        rt.shell.views.reveal('reviews');
-      }
-    },
-    onOpenReviews: () => { rt.shell.views.reveal('reviews'); },
     onOpenHistory: () => { rt.shell.views.reveal('history'); },
     onOpenSettings: () => { rt.shell.views.reveal('settings'); },
     onOpenExtra: (viewId) => { rt.shell.views.reveal(viewId); },

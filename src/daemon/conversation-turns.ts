@@ -15,7 +15,6 @@ import type { CallOffReason, ConversationContext, ConversationLane, Conversation
 import type { ConversationControls } from './conversation-controls.js';
 import type { ConversationHistory } from './conversation-history.js';
 import { deliveryIdOf, FailedInputs, type RetryRecord } from './failed-input.js';
-import type { ReviewFacts } from './review.js';
 import { beginSkillTurn, recordToolUse } from './skill-usage.js';
 import { TurnOutcomes } from './turn-outcomes.js';
 import { statusLive } from './turn-progress.js';
@@ -948,27 +947,6 @@ export class ConversationTurns {
     } else {
       state.reclaimOnIdle = true;
     }
-  }
-
-  /** Live conversations only; `stopped`/`unresumable` are the sweeper's own reading of the child. */
-  reviewFacts(now: number): ReviewFacts[] {
-    const out: ReviewFacts[] = [];
-    for (const [id, state] of this.ctx.conversations) {
-      const session = this.ctx.agents.peek(id);
-      const reclaim = session ? (session.reclaimState?.() ?? 'unresumable') : 'no-child';
-      const lane = this.ctx.laneOf(id);
-      out.push({
-        key: id,
-        agentId: state.agentId,
-        idleMs: now - state.lastActivityAt,
-        busyTurn: !state.merger.isIdle(),
-        pendingWork: this.ctx.hooks?.hasPendingWork?.(id) ?? false,
-        stopped: reclaim === 'no-child',
-        unresumable: reclaim === 'unresumable',
-        ...(lane ? { lane: { platform: lane.platformId, ...lane.address } } : {}),
-      });
-    }
-    return out;
   }
 
   /** `/new`: what the last turn left belongs to the context just thrown away. */

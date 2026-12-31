@@ -617,64 +617,6 @@ export interface SkillsPanel {
   op(op: SkillPanelOp): Promise<SkillPanelResult>;
 }
 
-export type ReviewPanelOutcome = 'changed' | 'preferences' | 'refused' | 'proposed' | 'nothing' | 'failed';
-
-export interface ReviewPanelChange {
-  action: 'create' | 'patch' | 'write-file' | 'archive';
-  name: string;
-  file?: string;
-  into?: string;
-  reason?: string;
-  applied?: boolean;
-  suggested?: boolean;
-  error?: string;
-  undo?: string;
-  command?: string;
-  revertId?: string;
-  diff?: string;
-}
-
-export interface ReviewPanelEntry {
-  id: string;
-  title: string;
-  at: number;
-  outcome: ReviewPanelOutcome;
-  summary: string;
-  changes: ReviewPanelChange[];
-  preferences: string[];
-  invalid: string[];
-  error?: string;
-  topic?: string;
-  inferred?: boolean;
-  reviewer?: string;
-  model?: string;
-  messagesRead?: number;
-  durationMs?: number;
-}
-
-export interface ReviewPanelList {
-  enabled: boolean;
-  running: boolean;
-  reviews: ReviewPanelEntry[];
-  pending: ReviewPanelPreference[];
-}
-
-export interface ReviewPanelPreference {
-  text: string;
-  archive?: { name: string; into?: string };
-  reason?: string;
-  count: number;
-  at: number;
-  from: Array<{ title: string; topic?: string }>;
-}
-
-export interface ReviewPanel {
-  list(): ReviewPanelList;
-  dismiss(text: string): ReviewPanelList;
-  /** Revert one applied skill change through skills-store (security invariant 8). */
-  revert?(name: string, id: string): Promise<{ ok: true; list: ReviewPanelList } | { ok: false; error: string }>;
-}
-
 export interface HistoryPanel {
   list(opts?: { before?: string; limit?: number }): HistoryPanelPage;
   search(query: string): HistoryPanelSearch;
@@ -1833,9 +1775,7 @@ export interface WorkbenchHost {
   /** A gateway plugin's state changed: notify open pages to re-fetch. */
   gatewayPluginsChanged?: () => void;
   useSkillsPanel: (panel: SkillsPanel) => void;
-  /** No write of its own: never runs or edits reviews; only dismisses pending suggestions (`reviews.json`) or reverts applied skill changes via `skills-store` (security invariant 8). */
-  useReviewPanel: (panel: ReviewPanel) => void;
-  /** Read-only by construction; lists recorded conversations and excludes background review sessions. */
+  /** Read-only by construction; lists recorded conversations. */
   useHistoryPanel: (panel: HistoryPanel) => void;
   /** Opt-in write panel: only wired when `platforms.<id>.files.enabled` is true (security invariant 9). */
   useFilesPanel: (panel: FilesPanel) => void;

@@ -1072,7 +1072,6 @@ function buildWorkbenchHost(room: WebRoom, instanceId: string): WorkbenchHost {
     useManagedTopicReveal: (reveal) => room.useManagedTopicReveal(reveal),
     managedTopicsChanged: () => room.managedTopicsChanged(),
     useSkillsPanel: (panel) => room.useSkillsPanel(panel),
-    useReviewPanel: (panel) => room.useReviewPanel(panel),
     useHistoryPanel: (panel) => room.useHistoryPanel(panel),
     useFilesPanel: (panel) => room.useFilesPanel(panel),
     useInstructionsPanel: (panel) => room.useInstructionsPanel(panel),

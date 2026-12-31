@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync as Sqlite } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
 import { HistoryStore } from '../history/store.js';
 import { buildHistoryPanel, cursorOf, HISTORY_PAGE_LIMIT, HISTORY_SEARCH_LIMIT } from './history-panel.js';
@@ -58,11 +59,21 @@ describe('the web UI history panel', () => {
   });
 
   it('excludes review sessions from the reported total count', () => {
-    const store = tempStore();
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fleetherd-history-panel-'));
+    dirs.push(dir);
+    const file = path.join(dir, 'history.db');
+    const store = new HistoryStore(file);
     const now = Date.now();
     seed(store, 'webui#main#00000001', 'one', now);
     seed(store, 'webui#main#00000002', 'two', now - 1_000);
-    store.session({ key: 'review#1', platform: 'webui', title: 'auto-review', kind: 'review', at: now - 2_000 });
+    // Legacy pre-removal review session row in an existing history.db.
+    const raw = new Sqlite(file);
+    raw
+      .prepare(
+        "INSERT INTO sessions (key, platform, title, agent, host, cwd, kind, started_at, last_at) VALUES ('review#1', 'webui', 'auto-review', '', '', '', 'review', ?, ?)"
+      )
+      .run(now - 2_000, now - 2_000);
+    raw.close();
     const panel = buildHistoryPanel({ history: store, instance: 'webui' });
 
     const page = panel.list({ limit: 1 });

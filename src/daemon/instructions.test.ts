@@ -8,7 +8,6 @@ import type { Welcome } from '../remote/connection.js';
 import {
   INSTRUCTIONS_MAX_BYTES,
   applyInstructions,
-  standingInstructions,
   composeInstructions,
   createInstructionsProvision,
   ownedDir,
@@ -83,24 +82,6 @@ describe('composeInstructions', () => {
   it('throws on a file it cannot read, so that never reads as "nothing to deliver"', () => {
     fs.mkdirSync(path.join(dir, 'common.md'));
     expect(() => composeInstructions(dir, 'codex')).toThrow();
-  });
-});
-
-describe('standingInstructions', () => {
-  it('is common.md first, then each harness file under a line naming who gets it, or nothing', () => {
-    expect(standingInstructions(path.join(home, 'nowhere'))).toBeUndefined();
-    fs.writeFileSync(path.join(dir, 'empty.md'), '\n\n');
-    expect(standingInstructions(dir)).toBeUndefined();
-    fs.writeFileSync(path.join(dir, 'claude.md'), 'Only for Claude.\n');
-    fs.writeFileSync(path.join(dir, 'common.md'), '\n1. Answer in Chinese.\n\n');
-    // A backup beside them is not an instructions file.
-    fs.writeFileSync(path.join(dir, 'common.md.bak-20261107'), 'old rules');
-    expect(standingInstructions(dir)).toBe('1. Answer in Chinese.\n\n（下面这段只给 claude）\nOnly for Claude.');
-  });
-
-  it('throws on a file it cannot read, for the review to log', () => {
-    fs.mkdirSync(path.join(dir, 'common.md'));
-    expect(() => standingInstructions(dir)).toThrow();
   });
 });
 

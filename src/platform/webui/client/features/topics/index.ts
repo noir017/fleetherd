@@ -101,7 +101,6 @@ export interface TopicsFeatureDeps {
   readonly getScheduleTask: (id: string) => ScheduleTaskLike | null | undefined;
   readonly openTaskPage: (id: string, edit: boolean) => void;
   readonly scheduleOp: (id: string, action: string, btn: HTMLElement | null) => void;
-  readonly rememberAdoptedReview: (topicId: string, reviewText: string) => void;
   readonly unreadOf: (t: Topic) => number;
   readonly needsRead: (t: Topic) => boolean;
   readonly syncReads: (topics: readonly Topic[], activeTopicId: string) => void;
@@ -669,7 +668,6 @@ class TopicsFeatureImpl implements TopicsFeature {
         if (this.deps.narrow()) this.deps.setSidebar(false);
         if (seed) {
           this.deps.seedDraft(d.topic.id, seed.draft);
-          this.deps.rememberAdoptedReview(d.topic.id, seed.text);
         }
         return true;
       });

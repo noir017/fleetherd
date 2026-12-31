@@ -73,8 +73,6 @@ describe('the Agents group', () => {
       ['Scheduled prompts: new session past', undefined, 'Conversations'],
       ['Conversation scope', undefined, 'Conversations'],
       ['Live streaming', undefined, 'Replies'],
-      ['Auto review', undefined, 'Reviews'],
-      ['Review model', undefined, 'Reviews'],
       ['Main agent', undefined, 'Iterations'],
       ['Worker', undefined, 'Iterations'],
       ['Reviewer', undefined, 'Iterations'],

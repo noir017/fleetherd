@@ -299,7 +299,7 @@ describe('HistoryStore', () => {
     store.close();
   });
 
-  describe('review windows', () => {
+  describe('session lookups', () => {
     /** A conversation with a scheduled turn and a sub-agent turn mixed into it. */
     function seeded(store: HistoryStore): { id: number; last: number } {
       const at = Date.UTC(2026, 10, 4, 9, 0);
@@ -339,250 +339,54 @@ describe('HistoryStore', () => {
       store.close();
     });
 
-    it('counts only the person\'s own turns and leaves scheduled and sub-agent ones out', () => {
-      const { store } = tempStore();
-      seeded(store);
-      const window = store.reviewWindow('telegram#chat#1', 0, 10_000)!;
-      expect(window.userMessages).toBe(2);
-      expect(window.messages.map((m) => m.text)).toEqual(['第一句', '好的', '第二句']);
-      expect(window.dropped).toBe(0);
-      store.close();
-    });
-
-    it('returns only what came after the watermark', () => {
-      const { store } = tempStore();
-      seeded(store);
-      const first = store.reviewWindow('telegram#chat#1', 0, 10_000)!;
-      const second = store.reviewWindow('telegram#chat#1', first.messages[0]!.id, 10_000)!;
-      expect(second.userMessages).toBe(1);
-      expect(second.messages.map((m) => m.text)).toEqual(['好的', '第二句']);
-      store.close();
-    });
-
-    it('keeps what the person said before what the agent said when the budget is short', () => {
-      const { store } = tempStore();
-      seeded(store);
-      const window = store.reviewWindow('telegram#chat#1', 0, 6)!;
-      // Both of the person's messages (3 + 3) fill the budget; the agent's "好的" is what goes,
-      // although it is newer than "第一句".
-      expect(window.messages.map((m) => m.text)).toEqual(['第一句', '第二句']);
-      expect(window.dropped).toBe(1);
-      expect(window.lastMessageId).toBeGreaterThan(window.messages[0]!.id);
-      store.close();
-    });
-
-    it('leaves tool calls out, and hands over the ones that touched a skill', () => {
-      const { store } = tempStore();
-      const at = Date.UTC(2026, 10, 6, 9, 0);
-      const id = store.session({ key: 'web#main#vlt', platform: 'web', title: 'vlt', kind: 'normal', at })!;
-      const add = (i: number, role: 'user' | 'agent' | 'tool', text: string): void =>
-        store.message(id, { ts: at + i, role, kind: 'normal', text });
-      add(0, 'user', '整理成 skill');
-      add(1, 'tool', 'Bash: ls');
-      add(2, 'tool', 'Write: /w/agent-skills/skills/vlt/SKILL.md\n{"file_path":"/w/agent-skills/skills/vlt/SKILL.md"}');
-      add(3, 'tool', 'Read: /home/u/.fleetherd/skills/email-reader/SKILL.md');
-      add(4, 'agent', '写好了');
-      const window = store.reviewWindow('web#main#vlt', 0, 10_000)!;
-      expect(window.messages.map((m) => m.role)).toEqual(['user', 'agent']);
-      expect(window.dropped).toBe(0);
-      expect(window.skillCalls).toEqual([
-        'Write: /w/agent-skills/skills/vlt/SKILL.md\n{"file_path":"/w/agent-skills/skills/vlt/SKILL.md"}',
-        'Read: /home/u/.fleetherd/skills/email-reader/SKILL.md',
-      ]);
-      store.close();
-    });
-
-    it('drops the oldest replies first, and cuts one oversized message to its head and tail', () => {
-      const { store } = tempStore();
-      const at = Date.UTC(2026, 10, 6, 10, 0);
-      const id = store.session({ key: 'web#main#long', platform: 'web', title: 'long', kind: 'normal', at })!;
-      const add = (i: number, role: 'user' | 'agent', text: string): void =>
-        store.message(id, { ts: at + i, role, kind: 'normal', text });
-      add(0, 'user', '问');
-      add(1, 'agent', 'a'.repeat(5_000));
-      add(2, 'agent', 'b'.repeat(5_000));
-      add(3, 'user', `开头${'x'.repeat(20_000)}结尾`);
-      const window = store.reviewWindow('web#main#long', 0, 14_000)!;
-      // 1 + ~8k for the person, then the newer reply (5k) fits and the older one does not.
-      expect(window.messages.map((m) => m.text[0])).toEqual(['问', 'b', '开']);
-      const pasted = window.messages[2]!.text;
-      expect(pasted.startsWith('开头')).toBe(true);
-      expect(pasted.endsWith('结尾')).toBe(true);
-      expect(pasted).toMatch(/\[… \d+ characters cut …\]/);
-      expect(pasted.length).toBeLessThan(8_100);
-      expect(window.dropped).toBe(1);
-      store.close();
-    });
-
-    it('reports the newest message id so a review starts after it', () => {
-      const { store } = tempStore();
-      seeded(store);
-      const window = store.reviewWindow('telegram#chat#1', 0, 10_000)!;
-      const all = store.read('telegram#chat#1');
-      expect(window.lastMessageId).toBe(all.messages[all.messages.length - 1]!.id);
-      store.close();
-    });
   });
 
-  describe('review results', () => {
-    const at = Date.UTC(2026, 10, 4, 12, 0);
-
-    function review(store: HistoryStore, key = 'review:web#main#abcdef12:1'): number {
-      const id = store.session({ key, platform: 'web', title: '复盘：跨会话查询', kind: 'review', at })!;
-      store.message(id, { ts: at, role: 'user', kind: 'review', text: '读下面的对话记录' });
-      store.message(id, { ts: at, role: 'agent', kind: 'review', text: '{"changes":[]}' });
-      return id;
-    }
-
-    it('keeps what each change became, and reads it back with its lane', () => {
-      const { store } = tempStore();
-      const id = review(store);
-      store.recordReview(id, {
-        reviewedKey: 'web#main#abcdef12',
-        reviewedTitle: '跨会话查询',
-        platform: 'web',
-        channel: 'main',
-        thread: 'abcdef12',
-        outcome: 'changed',
-        changes: [
-          { action: 'patch', name: 'deploy-check', reason: '两次漏了测试', applied: true, revertId: '0001-abc' },
-          { action: 'create', name: 'Bad Name', applied: false, error: 'invalid skill name' },
-        ],
-        preferences: ['回答先给结论'],
-        invalid: ['change #3: name is required'],
-        at,
-      });
-      const [row] = store.reviewSessions();
-      expect(row!.session.kind).toBe('review');
-      expect(row!.record).toMatchObject({
-        reviewedKey: 'web#main#abcdef12',
-        reviewedTitle: '跨会话查询',
-        platform: 'web',
-        channel: 'main',
-        thread: 'abcdef12',
-        outcome: 'changed',
-        preferences: ['回答先给结论'],
-        invalid: ['change #3: name is required'],
-      });
-      expect(row!.record!.changes).toEqual([
-        { action: 'patch', name: 'deploy-check', reason: '两次漏了测试', applied: true, revertId: '0001-abc' },
-        { action: 'create', name: 'Bad Name', applied: false, error: 'invalid skill name' },
-      ]);
-      store.close();
-    });
-
-    it('leaves an old review without a record, and hands back its raw answer', () => {
-      const { store } = tempStore();
-      review(store);
-      const [row] = store.reviewSessions();
-      expect(row!.record).toBeUndefined();
-      expect(store.reviewAnswer(row!.session.id)).toBe('{"changes":[]}');
-      store.close();
-    });
-
-    it('answers no answer for a failed run, which wrote only the prompt', () => {
-      const { store } = tempStore();
-      const id = store.session({ key: 'review:web#main#abcdef12:2', platform: 'web', kind: 'review', at })!;
-      store.message(id, { ts: at, role: 'user', kind: 'review', text: '读下面的对话记录' });
-      expect(store.reviewAnswer(id)).toBeUndefined();
-      store.close();
-    });
-
-    it('lists the newest review first, and leaves ordinary conversations out', () => {
-      const { store } = tempStore();
-      seed(store);
-      review(store, 'review:web#main#abcdef12:1');
-      review(store, 'review:web#main#abcdef12:2');
-      const rows = store.reviewSessions();
-      expect(rows.map((r) => r.session.key)).toEqual([
-        'review:web#main#abcdef12:2',
-        'review:web#main#abcdef12:1',
-      ]);
-      expect(store.list({ days: 30 }).every((r) => r.kind !== 'review')).toBe(true);
-      store.close();
-    });
-
-    it('replaces a result written twice for the same session rather than adding a row', () => {
-      const { store } = tempStore();
-      const id = review(store);
-      const base = {
-        reviewedKey: 'web#main#abcdef12',
-        reviewedTitle: '跨会话查询',
-        platform: 'web',
-        changes: [],
-        preferences: [],
-        invalid: [],
-        at,
-      };
-      store.recordReview(id, { ...base, outcome: 'nothing' });
-      store.recordReview(id, { ...base, outcome: 'preferences', preferences: ['先给结论'] });
-      const rows = store.reviewSessions();
-      expect(rows).toHaveLength(1);
-      expect(rows[0]!.record?.outcome).toBe('preferences');
-      store.close();
-    });
-
-    it('persists model, messagesRead, durationMs, and change commitId, and migrates older reviews tables', () => {
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fleetherd-history-revmeta-'));
+  describe('legacy review rows and table', () => {
+    it('leaves an existing reviews table intact and hides legacy review sessions from queries', () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fleetherd-history-legacy-rev-'));
       dirs.push(dir);
       const file = path.join(dir, 'history.db');
       const raw = new Sqlite(file);
       raw.exec(`
         CREATE TABLE sessions (
-          id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL UNIQUE, platform TEXT NOT NULL DEFAULT '',
-          title TEXT NOT NULL DEFAULT '', agent TEXT NOT NULL DEFAULT '', host TEXT NOT NULL DEFAULT '',
-          cwd TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL DEFAULT 'normal',
-          started_at INTEGER NOT NULL, last_at INTEGER NOT NULL
+          id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE, platform TEXT NOT NULL,
+          title TEXT NOT NULL DEFAULT '', agent TEXT NOT NULL DEFAULT '',
+          host TEXT NOT NULL DEFAULT '', cwd TEXT NOT NULL DEFAULT '',
+          kind TEXT NOT NULL DEFAULT 'normal', started_at INTEGER NOT NULL, last_at INTEGER NOT NULL
         );
         CREATE TABLE messages (
-          id INTEGER PRIMARY KEY AUTOINCREMENT, session_id INTEGER NOT NULL, ts INTEGER NOT NULL,
-          role TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'normal', text TEXT NOT NULL
+          id INTEGER PRIMARY KEY, session_id INTEGER NOT NULL, ts INTEGER NOT NULL,
+          role TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'normal', text TEXT NOT NULL, turn INTEGER, call TEXT
         );
+        CREATE VIRTUAL TABLE messages_fts USING fts5(body, tokenize = 'unicode61');
         CREATE TABLE reviews (
           session_id INTEGER PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
-          reviewed_key TEXT NOT NULL DEFAULT '', reviewed_title TEXT NOT NULL DEFAULT '', platform TEXT NOT NULL DEFAULT '',
-          channel TEXT NOT NULL DEFAULT '', thread TEXT NOT NULL DEFAULT '',
-          outcome TEXT NOT NULL DEFAULT 'nothing', changes TEXT NOT NULL DEFAULT '[]', preferences TEXT NOT NULL DEFAULT '[]',
-          invalid TEXT NOT NULL DEFAULT '[]', error TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL
+          reviewed_key TEXT NOT NULL DEFAULT '', outcome TEXT NOT NULL DEFAULT 'nothing', at INTEGER NOT NULL
         );
-        INSERT INTO sessions (key, platform, title, agent, kind, started_at, last_at)
-          VALUES ('review#old#1', 'review', '旧复盘', 'api', 'review', 1000, 1000);
-        INSERT INTO reviews (session_id, reviewed_key, reviewed_title, platform, outcome, changes, preferences, invalid, at)
-          VALUES (1, 'web#main#11111111', '旧话题', 'web', 'nothing', '[]', '[]', '[]', 1000);
+        INSERT INTO sessions (id, key, platform, title, agent, kind, started_at, last_at)
+          VALUES (1, 'review#old#1', 'review', '旧复盘', 'rev-agent', 'review', 1000, 1000);
+        INSERT INTO messages (id, session_id, ts, role, kind, text)
+          VALUES (1, 1, 1000, 'agent', 'review', 'legacy review secret marker');
+        INSERT INTO messages_fts (rowid, body) VALUES (1, 'legacy review secret marker');
+        INSERT INTO reviews (session_id, reviewed_key, outcome, at)
+          VALUES (1, 'web#main#11111111', 'nothing', 1000);
       `);
       raw.close();
 
       const store = new HistoryStore(file, () => {});
-      const id2 = store.session({ key: 'review#new#2', platform: 'review', title: '新复盘', agent: 'ag', kind: 'review', at: 2000 })!;
-      store.message(id2, { ts: 2000, role: 'agent', kind: 'review', text: 'ok' });
-      store.recordReview(id2, {
-        reviewedKey: 'web#main#22222222',
-        reviewedTitle: '新话题',
-        platform: 'web',
-        outcome: 'changed',
-        changes: [{ action: 'patch', name: 'ops', reason: 'fix', commitId: 'abcdef1234567890' }],
-        preferences: [],
-        invalid: [],
-        model: 'gemini-3-pro',
-        messagesRead: 14,
-        durationMs: 4200,
-        at: 2000,
-      });
+      const at = Date.UTC(2026, 10, 5, 12, 0);
+      store.session({ key: 'web#main#ok', platform: 'web', title: '正常话题', agent: 'cc', at });
 
-      const rows = store.reviewSessions();
-      expect(rows).toHaveLength(2);
-      const fresh = rows.find((r) => r.session.id === id2);
-      expect(fresh?.record).toMatchObject({
-        model: 'gemini-3-pro',
-        messagesRead: 14,
-        durationMs: 4200,
-        changes: [{ action: 'patch', name: 'ops', reason: 'fix', commitId: 'abcdef1234567890' }],
-      });
-      const legacy = rows.find((r) => r.session.id === 1);
-      expect(legacy?.record?.model).toBeUndefined();
-      expect(legacy?.record?.messagesRead).toBeUndefined();
-      expect(legacy?.record?.durationMs).toBeUndefined();
+      expect(store.count()).toBe(1);
+      expect(store.list({ days: 36500 }).map((r) => r.key)).toEqual(['web#main#ok']);
+      expect(store.agents()).toEqual(['cc']);
+      expect(store.search('legacy review secret marker')).toEqual([]);
       store.close();
+
+      const check = new Sqlite(file);
+      const reviewRows = check.prepare('SELECT COUNT(*) AS n FROM reviews').all() as Array<{ n: number }>;
+      expect(reviewRows[0]?.n).toBe(1);
+      check.close();
     });
   });
 });
@@ -634,7 +438,7 @@ describe('HistoryStore turns', () => {
     store.close();
   });
 
-  it('keeps a failed turn\'s error row: a whole read and a read of that turn show it, a review does not', () => {
+  it('keeps a failed turn\'s error row: a whole read and a read of that turn show it', () => {
     const { store } = tempStore();
     const at = Date.UTC(2026, 11, 4, 9, 0);
     const session = store.session({ key: 'web#main#err', platform: 'web', agent: 'cc', at })!;
@@ -651,11 +455,6 @@ describe('HistoryStore turns', () => {
       ['user', 'failed'],
       ['error', 'failed'],
     ]);
-    // The gateway's words, not the person's or the agent's: a skill review is not shown them, and
-    // they are not counted as something it dropped.
-    const window = store.reviewWindow('web#main#err', 0, 10_000)!;
-    expect(window.messages.map((m) => m.role)).toEqual(['user']);
-    expect(window.dropped).toBe(0);
     store.close();
   });
 
@@ -1420,11 +1219,14 @@ describe('HistoryStore tool calls', () => {
     store.session({ key: 'web#main#s1', platform: 'web', kind: 'normal', at });
     store.session({ key: 'sched#1#', platform: 'web', kind: 'schedule', at: at + 1 });
     store.session({ key: 'sub#1#', platform: 'web', kind: 'subagent', at: at + 2 });
-    store.session({ key: 'rev#1#', platform: 'web', kind: 'review', at: at + 3 });
-    expect(store.count()).toBe(3);
-
     // Verify partial index exists and covers COUNT(*) for kind != 'review'.
     const raw = new Sqlite(file);
+    raw
+      .prepare(
+        "INSERT INTO sessions (key, platform, title, agent, host, cwd, kind, started_at, last_at) VALUES ('rev#1#', 'web', '', '', '', '', 'review', ?, ?)"
+      )
+      .run(at + 3, at + 3);
+    expect(store.count()).toBe(3);
     const idx = raw
       .prepare("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'sessions_list_idx'")
       .all() as Array<{ sql: string }>;

@@ -66,7 +66,6 @@ export const DEFAULT_PUBLIC_READONLY_API_PATHS: ReadonlySet<string> = new Set<st
   '/api/history/read',
   '/api/schedules',
   '/api/schedules/task',
-  '/api/reviews',
   '/api/skills',
   '/api/models',
   '/api/options',

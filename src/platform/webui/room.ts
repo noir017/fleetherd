@@ -121,12 +121,10 @@ import type {
   ModelPicker,
   ModelPickerList,
   ModelPickerResult,
-  ReviewPanel,
   SessionOptionList,
   SessionOptionPeek,
   SessionOptionPicker,
   SessionOptionResult,
-  ReviewPanelList,
   TopicSetupResult,
   WorkdirBrowseResult,
   WorkdirCreateResult,
@@ -169,7 +167,6 @@ import type {
   ClickRequest,
   LaunchSnapshot,
   MessagesPage,
-  ReviewOpRequest,
   ScheduleTargetRequest,
   SendRequest,
   TopicSnapshot,
@@ -738,8 +735,6 @@ export class WebRoom {
   private voiceTranscriber: VoiceTranscriber | null = null;
   /** The daemon's managed skills and every operation on them — see `useSkillsPanel`. */
   private skillsPanel: SkillsPanel | null = null;
-  /** The automatic reviews the daemon recorded — see `useReviewPanel`. */
-  private reviewPanel: ReviewPanel | null = null;
   /** The conversation library, for the history page — see `useHistoryPanel`. */
   private historyPanel: HistoryPanel | null = null;
   /** The files of each topic's machine, for the file window — see `useFilesPanel`. */
@@ -2013,37 +2008,9 @@ export class WebRoom {
   }
 
   /**
-   * Accept the daemon's automatic reviews, for the Reviews tab.
-   *
-   * The list is rebuilt from `history.db` on every request. The one operation is dismissing a
-   * preference suggestion from the pending list, which writes `reviews.json` and nothing else. No
-   * operation here reaches a skill or starts a review — a review is written by the sweep, through
-   * the skill store's own rules, and undoing one is the `fleetherd skills revert` command the row
-   * names. A page that could trigger a review would be a second writer, which AGENTS.md invariant 8
-   * does not allow.
-   */
-  useReviewPanel(panel: ReviewPanel): void {
-    this.reviewPanel = panel;
-  }
-
-  /** Every recorded review. `enabled: false` when the daemon offered none. */
-  reviews(): ReviewPanelList {
-    if (!this.reviewPanel) return { enabled: false, running: false, reviews: [], pending: [] };
-    return this.reviewPanel.list();
-  }
-
-  /** Dismiss a pending suggestion or revert an applied skill change, answering with the fresh list. */
-  async reviewOp(op: ReviewOpRequest): Promise<{ ok: true; list: ReviewPanelList } | { ok: false; error: string }> {
-    if (!this.reviewPanel) return { ok: false, error: 'this daemon has no conversation library, so there are no reviews' };
-    if (op.action === 'dismiss') return { ok: true, list: this.reviewPanel.dismiss(op.text) };
-    if (!this.reviewPanel.revert) return { ok: false, error: 'review revert is not available in this daemon' };
-    return this.reviewPanel.revert(op.name, op.id);
-  }
-
-  /**
    * Accept the conversation library, for the history page.
    *
-   * A facade like the panels above, and read-only like the Reviews tab: the library is written as
+   * A facade like the panels above, and read-only: the library is written as
    * turns happen, and nothing the page sends adds, changes or deletes a row. A topic cleared from
    * the switcher is still in here — that is the point of the page — but the only way back into one
    * is a topic this instance still lists, which `session.topic` carries.

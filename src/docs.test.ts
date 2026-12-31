@@ -45,11 +45,8 @@ const GUARDS: Readonly<Record<number, readonly string[]>> = {
   7: ['src/platform/webui/webpush.ts'],
   8: [
     'src/daemon/skills-store.ts',
-    'src/daemon/review.ts',
-    'src/daemon/review-run.ts',
-    'src/daemon/harness/claude.ts',
-    'src/daemon/harness/codex.ts',
-    'src/daemon/harness/opencode.ts',
+    'src/daemon/skills-panel.ts',
+    'src/ipc/external-tools.ts',
   ],
   9: ['src/daemon/file-reach.ts', 'src/daemon/file-panel.ts', 'src/platform/webui/server.ts', 'src/daemon/iterate-panel.ts', 'src/daemon/iterate-page.ts', 'src/daemon/iterate-git.ts'],
   10: ['src/daemon/instructions-panel.ts', 'src/daemon/harness/index.ts', 'src/platform/webui/server.ts'],

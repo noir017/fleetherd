@@ -576,13 +576,11 @@ export const zhCN = {
   'sched.foldPrefErr': '请填整数，比如 0 或 -1。',
   'sched.foldBelow': '低于',
   'sched.foldBelowAria': '折叠优先级低于这个数的任务',
-  'sideTasks.tabReviews': '复盘',
 
   // Task page
   'taskPage.title': '任务',
   'taskPage.newTitle': '新建任务',
 
-  // Reviews panel
   'status.permLabel': '权限',
   'status.permTitle': '切换此智能体的权限级别',
   'status.permAria': '权限：{level}',
@@ -630,8 +628,6 @@ export const zhCN = {
   'wb.closeTab.confirm': '放弃并关闭',
   'mobile.more': '更多',
   'mobile.back': '返回',
-  'mobile.reviews': '复盘',
-  'mobile.prefs': '偏好建议',
   'mobile.history': '历史',
   'mobile.settings': '设置',
   'mobile.deviceSection': '本设备',

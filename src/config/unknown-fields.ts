@@ -6,7 +6,16 @@ export interface UnknownConfigField {
   key: string;
   suggestion?: string;
   validKeys: readonly string[];
+  removed?: boolean;
 }
+
+/** Top-level or nested config paths that were removed; kept for a clear one-line startup notice. */
+const REMOVED_CONFIG_FIELDS: Readonly<Record<string, Readonly<Record<Locale, string>>>> = {
+  review: {
+    en: 'automatic review has been removed; this block is ignored and can be deleted from config.yaml',
+    'zh-CN': '自动复盘功能已移除，该配置项已忽略，可从 config.yaml 中删除',
+  },
+};
 
 interface ZodDefLike {
   type?: string;
@@ -95,8 +104,10 @@ function walkObject(
     if (child !== undefined && Object.prototype.hasOwnProperty.call(shape, k)) {
       walkSchema(v, child, joinPath(at, k), out);
     } else {
-      const suggestion = suggestConfigKey(k, validKeys);
-      out.push({ path: joinPath(at, k), key: k, ...(suggestion ? { suggestion } : {}), validKeys });
+      const path = joinPath(at, k);
+      const removed = Object.prototype.hasOwnProperty.call(REMOVED_CONFIG_FIELDS, path);
+      const suggestion = removed ? undefined : suggestConfigKey(k, validKeys);
+      out.push({ path, key: k, ...(suggestion ? { suggestion } : {}), validKeys, ...(removed ? { removed: true } : {}) });
     }
   }
 }
@@ -204,6 +215,10 @@ export function suggestConfigKey(unknownKey: string, validKeys: readonly string[
 }
 
 export function formatUnknownConfigField(field: UnknownConfigField, locale: Locale = 'en'): string {
+  const removed = REMOVED_CONFIG_FIELDS[field.path];
+  if (removed) {
+    return locale === 'zh-CN' ? `${field.path}（已移除：${removed['zh-CN']}）` : `${field.path} (removed: ${removed.en})`;
+  }
   if (locale === 'zh-CN') {
     return field.suggestion
       ? `${field.path}（未生效；是否想写 \`${field.suggestion}\`？）`
@@ -215,6 +230,12 @@ export function formatUnknownConfigField(field: UnknownConfigField, locale: Loca
 }
 
 export function formatUnknownConfigWarning(field: UnknownConfigField, locale: Locale = 'en'): string {
+  const removed = REMOVED_CONFIG_FIELDS[field.path];
+  if (removed) {
+    return locale === 'zh-CN'
+      ? `[config] ⚠️  配置字段 ${field.path} 已移除：${removed['zh-CN']}`
+      : `[config] ⚠️  config field ${field.path} was removed: ${removed.en}`;
+  }
   if (locale === 'zh-CN') {
     return field.suggestion
       ? `[config] ⚠️  未知配置字段 ${field.path} 未生效；是否想写 \`${field.suggestion}\`？`
