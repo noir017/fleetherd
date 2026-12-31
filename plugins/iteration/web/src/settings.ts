@@ -607,7 +607,7 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
         return v && v > 0 ? opts.format(v) : t('s.lim.unlimited');
       },
       fields: ({ draft, busy, update }) => ui.html`
-        <input type="number" class="fh-input itp-num" name=${opts.id} min="0" ${opts.max ? `max=${opts.max}` : ''} step="1" ?disabled=${busy} .value=${draft} @input=${(ev: Event) => update((ev.target as HTMLInputElement).value)}>
+        <input type="number" class="fh-input itp-num" name=${opts.id} min="0" max=${opts.max ?? ui.nothing} step="1" ?disabled=${busy} .value=${draft} @input=${(ev: Event) => update((ev.target as HTMLInputElement).value)}>
       `,
       foot: () => opts.hint,
       validate: (draft) => {

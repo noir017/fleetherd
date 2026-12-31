@@ -4,7 +4,7 @@ import { control, pauseMenu } from './control.js';
 import { div, ic, type Ctx } from './dom.js';
 import { isCoded, say } from './i18n.js';
 import { fetchBoard, fetchCreateMetaOptional, fetchHistoryFirst, fetchMemoryDefault, fetchSettings, fetchUsage, memo } from './memo.js';
-import { clock, needsCount, short } from './model.js';
+import { clock, isLimitCompleted, needsCount, short } from './model.js';
 import { mount as mountPlan } from './plan.js';
 import { mount as mountRecords } from './records.js';
 import { mount as mountSettings } from './settings.js';
@@ -34,6 +34,7 @@ const MOUNTERS: Record<Exclude<Tab, 'tasks'>, (env: TabEnv, host: HTMLElement) =
 };
 
 function stateTone(s: Summary): 'accent' | 'neutral' | 'ok' | 'warn' | 'err' {
+  if (isLimitCompleted(s)) return 'warn';
   if ((s.state === 'running' || s.state === 'draining') && s.limits?.blockedBy) return 'warn';
   if (s.state === 'running' || s.state === 'creating' || s.state === 'draining') return 'accent';
   if (s.state === 'completed') return 'ok';
@@ -244,7 +245,7 @@ export class IterationPage {
     ui.render(
       ui.html`<header class="itp-head">
         <div class="itp-head-main">
-          <div class="itp-head-title"><h2>${s.title || s.id}</h2>${ui.renderTag({ label: t(`state.${s.state}`) + wait, tone: stateTone(s) })}</div>
+          <div class="itp-head-title"><h2>${s.title || s.id}</h2>${ui.renderTag({ label: t(isLimitCompleted(s) ? 'state.limit_reached' : `state.${s.state}`) + wait, tone: stateTone(s) })}</div>
           <div class="itp-head-sub" title=${place}>
             <span>${place}</span>${s.targetBranch ? ui.html`<span>${ic(ui, 'git')}${s.targetBranch}</span>` : ui.nothing}
             ${s.tag ? ui.html`<span title=${s.baselineOid ?? ''}>${ic(ui, 'tag')}${s.tag}${s.baselineOid ? ` @ ${short(s.baselineOid)}` : ''}</span>` : ui.nothing}

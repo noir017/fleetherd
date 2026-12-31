@@ -54,6 +54,7 @@ const zh: Table = {
   'state.draining': '收尾中',
   'state.paused': '已暂停',
   'state.completed': '已完成',
+  'state.limit_reached': '已到限',
   'state.terminated': '已终止',
 
   'phase.work': '执行中',
@@ -292,6 +293,7 @@ const en: Table = {
   'state.draining': 'Finishing',
   'state.paused': 'Paused',
   'state.completed': 'Completed',
+  'state.limit_reached': 'Limit reached',
   'state.terminated': 'Ended',
 
   'phase.work': 'Working',

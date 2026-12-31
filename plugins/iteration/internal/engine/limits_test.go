@@ -480,3 +480,62 @@ func TestLimitsCombinedWindowAndDailyTokens(t *testing.T) {
 		t.Fatalf("expected combined WakeAt=%v, got %v", time.UnixMilli(want2).In(sh), time.UnixMilli(ev2.WakeAt).In(sh))
 	}
 }
+
+func TestLimitsDrainingWaitsForManualAcceptance(t *testing.T) {
+	start := time.Date(2026, 7, 1, 10, 0, 0, 0, time.UTC)
+	deadline := start.Add(30 * time.Minute)
+	r, clk := newClockRig(t, start)
+
+	hold := make(chan struct{})
+	r.gw.holdTurn = hold
+	r.gw.agent = func(topic, cwd, prompt string) (string, error) {
+		mustWrite(t, filepath.Join(cwd, "accept-demo.txt"), "ready for accept\n")
+		gitOut(t, cwd, "add", "accept-demo.txt")
+		gitOut(t, cwd, "-c", "user.name=agent", "-c", "user.email=agent@local", "commit", "-qm", "work awaiting accept")
+		return "done", nil
+	}
+
+	it := r.begin(func(c *store.Config) {
+		c.Concurrency = 1
+		c.Acceptance = "all"
+		c.Verification = "none"
+		c.Limits = &store.Limits{Deadline: deadline.UnixMilli(), Timezone: "UTC"}
+	}, TaskInput{Title: "in-flight needs manual accept"}, TaskInput{Title: "should not start"})
+
+	waitFor(t, func() bool { return sends(r) == 1 })
+
+	// Hit deadline while t1 is in-flight, then release t1 so it enters PhaseAccept.
+	clk.Set(deadline.Add(1 * time.Minute))
+	r.eng.Wake(it.ID)
+	waitFor(t, func() bool {
+		cur, _ := r.st.Iteration(context.Background(), it.ID)
+		return cur.State == store.StateDraining && cur.StateReason.Set() && cur.StateReason.Code == "limit_deadline"
+	})
+	close(hold)
+
+	waitFor(t, func() bool {
+		tk, err := r.st.Task(context.Background(), it.ID, "t1")
+		return err == nil && tk.Phase == store.PhaseAccept
+	})
+	// Iteration MUST remain draining while t1 awaits manual acceptance (must not complete prematurely).
+	time.Sleep(150 * time.Millisecond)
+	cur, _ := r.st.Iteration(context.Background(), it.ID)
+	if cur.State != store.StateDraining {
+		t.Fatalf("expected iteration to stay draining while t1 awaits acceptance, got %s", cur.State)
+	}
+
+	// Accepting t1 lands it and then completes the draining iteration with limit_deadline.
+	if _, err := r.eng.Accept(context.Background(), person, DecideInput{Iteration: it.ID, Task: "t1", OutputRev: 1}); err != nil {
+		t.Fatalf("accept t1: %v", err)
+	}
+	r.waitState(it.ID, store.StateCompleted, 10*time.Second)
+	cur, _ = r.st.Iteration(context.Background(), it.ID)
+	if !cur.StateReason.Set() || cur.StateReason.Code != "limit_deadline" {
+		t.Fatalf("expected limit_deadline on completion, got %+v", cur.StateReason)
+	}
+	tk1, _ := r.st.Task(context.Background(), it.ID, "t1")
+	tk2, _ := r.st.Task(context.Background(), it.ID, "t2")
+	if tk1.Phase != store.PhaseDone || tk2.Phase != store.PhaseWork {
+		t.Fatalf("expected t1=done and t2 unstarted (work), got t1=%s t2=%s", tk1.Phase, tk2.Phase)
+	}
+}

@@ -553,4 +553,19 @@ test('running limits group renders status, usage, unknown quota, and saves edits
   assert.deepEqual(savedLimits.window, { start: '09:00', end: '18:00' });
   assert.equal(savedLimits.dailyTokenLimit, 100000);
   assert.equal(rowEl(host, 'limitsWindow').querySelector('.fh-mgroup-val')?.textContent, '09:00–18:00');
+
+  // Open quota reserve sheet: verify valid max="99" attribute binding, validation, and save
+  rowEl(host, 'limitsQuotaReserve').click();
+  assert.equal(overlays.length, 1);
+  const quotaIn = overlays[0]!.el.querySelector<HTMLInputElement>('input[name="limitsQuotaReserve"]')!;
+  assert.equal(quotaIn.getAttribute('max'), '99');
+  setInput(quotaIn, '100');
+  overlays[0]!.el.querySelector<HTMLButtonElement>('[data-itp-act="save"]')!.click();
+  await flush();
+  assert.equal(overlays.length, 1); // rejected out-of-range
+  setInput(quotaIn, '25');
+  overlays[0]!.el.querySelector<HTMLButtonElement>('[data-itp-act="save"]')!.click();
+  await flush();
+  assert.equal(overlays.length, 0);
+  assert.equal(rowEl(host, 'limitsQuotaReserve').querySelector('.fh-mgroup-val')?.textContent, 'Hold below 25%');
 });

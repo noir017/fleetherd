@@ -529,8 +529,7 @@ func (e *Engine) finishDrainingLimit(ctx context.Context, it store.Iteration) er
 		return err
 	}
 	for _, t := range tasks {
-		if (t.Phase == store.PhaseReview && (t.WaitReason == "" || isAgentWait(t.WaitReason))) ||
-			(t.Phase == store.PhaseDeliver && t.WaitReason == "") {
+		if t.Phase == store.PhaseReview || t.Phase == store.PhaseAccept || t.Phase == store.PhaseDeliver {
 			return nil
 		}
 	}
