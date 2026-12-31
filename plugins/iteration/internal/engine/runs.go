@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"slices"
 	"strings"
 	"unicode/utf16"
 
@@ -86,8 +87,12 @@ func (e *Engine) dispatch(ctx context.Context, it store.Iteration) error {
 			if err := tx.InsertRun(ctx, *run); err != nil {
 				return err
 			}
+			detail := map[string]any{"run": run.ID, "role": run.Role, "agent": run.Agent, "rev": run.Input.OutputRev}
+			if run.Input.Candidate.Model != "" {
+				detail["model"] = run.Input.Candidate.Model
+			}
 			if _, err := tx.Record(ctx, store.HistoryEntry{IID: it.ID, Task: t.ID, EventKey: "run:" + run.ID, Actor: "plugin", Kind: "dispatched",
-				Detail: mustJSON(map[string]any{"run": run.ID, "role": run.Role, "agent": run.Agent, "rev": run.Input.OutputRev})}); err != nil {
+				Detail: mustJSON(detail)}); err != nil {
 				return err
 			}
 			started = append(started, *run)
@@ -137,7 +142,15 @@ func (e *Engine) mayDispatch(ctx context.Context, iid string) (bool, error) {
 // cannot tell about, or every one when it does not answer, counts as available.
 func (e *Engine) unavailable(ctx context.Context, it store.Iteration) map[string]bool {
 	down := map[string]bool{}
-	res, err := e.gw.GetAgentsHealth(ctx, sdk.GetAgentsHealthParams{AgentIDs: agents(it.Config)})
+	ids := agents(it.Config)
+	if tasks, err := e.st.Tasks(ctx, it.ID); err == nil {
+		for _, t := range tasks {
+			if a := strings.TrimSpace(t.Spec.Agent); a != "" && !slices.Contains(ids, a) {
+				ids = append(ids, a)
+			}
+		}
+	}
+	res, err := e.gw.GetAgentsHealth(ctx, sdk.GetAgentsHealthParams{AgentIDs: ids})
 	if err != nil {
 		e.logf("iteration %s: agents health: %v; every candidate counts as available", it.ID, err)
 		return down
@@ -158,6 +171,41 @@ func candidates(c store.Config, role string) []store.Candidate {
 	return c.Workers
 }
 
+// workCandidates resolves the ordered worker candidates for a single task: a task-pinned agent restricts execution
+// to that candidate (inheriting its host/model/effort from iteration workers); a task-level model override applies
+// to every returned candidate while preserving order and fallback.
+func workCandidates(c store.Config, t store.Task) []store.Candidate {
+	var list []store.Candidate
+	if agent := strings.TrimSpace(t.Spec.Agent); agent != "" {
+		found := false
+		for _, w := range c.Workers {
+			if w.Agent == agent {
+				list = append(list, w)
+				found = true
+				break
+			}
+		}
+		if !found {
+			list = append(list, store.Candidate{Agent: agent, Host: c.Host})
+		}
+	} else {
+		list = append(list, c.Workers...)
+	}
+	if model := strings.TrimSpace(t.Spec.Model); model != "" {
+		for i := range list {
+			list[i].Model = model
+		}
+	}
+	return list
+}
+
+func taskCandidates(c store.Config, t store.Task, role string) []store.Candidate {
+	if role == store.RoleReview {
+		return candidates(c, role)
+	}
+	return workCandidates(c, t)
+}
+
 // agentsBack lets the tasks that waited for their candidates be picked again once one of them is available.
 func agentsBack(ctx context.Context, tx *store.Tx, it store.Iteration, down map[string]bool) error {
 	tasks, err := tx.Tasks(ctx, it.ID)
@@ -172,7 +220,7 @@ func agentsBack(ctx context.Context, tx *store.Tx, it store.Iteration, down map[
 		if t.Phase == store.PhaseReview {
 			role = store.RoleReview
 		}
-		for _, c := range candidates(it.Config, role) {
+		for _, c := range taskCandidates(it.Config, t, role) {
 			if !down[c.Agent] {
 				if err := tx.UpdateTask(ctx, it.ID, t.ID, store.TaskUpdate{Wait: str("")}); err != nil {
 					return err
@@ -245,10 +293,11 @@ func planRun(ctx context.Context, tx *store.Tx, it store.Iteration, t store.Task
 	if role == store.RoleReview && last != nil && last.Input.OutputRev != t.OutputRev {
 		last = nil
 	}
-	cand, ok := pick(candidates(it.Config, role), last, down)
+	cands := taskCandidates(it.Config, t, role)
+	cand, ok := pick(cands, last, down)
 	if !ok {
 		names := []string{}
-		for _, c := range candidates(it.Config, role) {
+		for _, c := range cands {
 			names = append(names, c.Agent)
 		}
 		return nil, tx.UpdateTask(ctx, it.ID, t.ID, store.TaskUpdate{Wait: str(WaitAgents), Detail: say(WaitAgents, "agents", strings.Join(names, ","))})
@@ -259,7 +308,7 @@ func planRun(ctx context.Context, tx *store.Tx, it store.Iteration, t store.Task
 	run := &store.Run{
 		ID: fmt.Sprintf("%s.%s.w%d", it.ID, t.ID, n+1), IID: it.ID, Task: t.ID, Role: store.RoleWork, Agent: cand.Agent,
 		TopicKey: workTopicKey(it, t.ID, cand.Agent), State: store.RunPreparing, StartedAt: tx.Now(),
-		Input: store.RunInput{SpecRev: t.SpecRev, Purpose: store.RoleWork, Candidate: cand, Host: it.Config.Host, GrantID: it.GrantID},
+		Input: store.RunInput{SpecRev: t.SpecRev, Purpose: store.RoleWork, Candidate: cand, Method: effectiveMethod(it.Config, t), Host: it.Config.Host, GrantID: it.GrantID},
 	}
 	if last != nil && last.Input.Worktree != "" {
 		in := last.Input
@@ -602,13 +651,17 @@ func (e *Engine) failRun(ctx context.Context, runID string, cause error) error {
 			if err != nil {
 				return err
 			}
+			task, err := tx.Task(ctx, run.IID, run.Task)
+			if err != nil {
+				return err
+			}
 			u := store.TaskUpdate{Wait: &reason, Detail: detail}
 			if sessionFailure(cause, from) {
 				n, err := failedInARow(ctx, tx, run)
 				if err != nil {
 					return err
 				}
-				if n < len(candidates(it.Config, run.Role)) {
+				if n < len(taskCandidates(it.Config, task, run.Role)) {
 					u = store.TaskUpdate{Wait: str("")}
 				}
 			}

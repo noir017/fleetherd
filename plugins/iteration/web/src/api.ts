@@ -15,6 +15,13 @@ export interface Counts {
   readonly done: number;
 }
 
+export interface Candidate {
+  readonly agent: string;
+  readonly host?: string;
+  readonly model?: string;
+  readonly effort?: string;
+}
+
 export interface Summary {
   readonly id: string;
   readonly title: string;
@@ -29,6 +36,8 @@ export interface Summary {
   readonly concurrency: number;
   readonly verification: string;
   readonly acceptance: string;
+  readonly workers?: readonly Candidate[];
+  readonly method?: string;
   readonly counts: Counts;
   readonly createdAt: number;
   readonly updatedAt: number;
@@ -102,6 +111,10 @@ export interface TaskRow {
   readonly specRev?: number;
   readonly outputRev?: number;
   readonly agent?: string;
+  readonly effectiveAgent?: string;
+  readonly effectiveModel?: string;
+  readonly effectiveMethod?: string;
+  readonly overrides?: readonly string[];
   readonly workTopicId?: string;
   readonly reviewTopicId?: string;
   readonly runState?: string;
@@ -160,6 +173,8 @@ export interface Run {
   readonly id: string;
   readonly role: string;
   readonly agent: string;
+  readonly model?: string;
+  readonly method?: string;
   readonly topicId?: string;
   readonly state: string;
   readonly cwd?: string;
@@ -174,7 +189,17 @@ export interface Run {
 }
 
 export interface TaskDetail extends TaskRow {
-  readonly spec: { readonly title: string; readonly body?: string; readonly criteria?: string; readonly source?: ActorRef; readonly verify?: string; readonly selfAccept?: boolean };
+  readonly spec: {
+    readonly title: string;
+    readonly body?: string;
+    readonly criteria?: string;
+    readonly agent?: string;
+    readonly model?: string;
+    readonly method?: string;
+    readonly source?: ActorRef;
+    readonly verify?: string;
+    readonly selfAccept?: boolean;
+  };
   readonly outputs: readonly Output[];
   readonly runs: readonly Run[];
 }
@@ -194,6 +219,9 @@ export interface TaskInput {
   readonly title: string;
   readonly body?: string;
   readonly criteria?: string;
+  readonly agent?: string;
+  readonly model?: string;
+  readonly method?: string;
   readonly needs?: readonly string[];
   readonly ref?: string;
   readonly verify?: string;

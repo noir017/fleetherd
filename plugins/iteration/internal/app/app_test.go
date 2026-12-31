@@ -434,6 +434,41 @@ func TestEditTaskThroughAllEntrances(t *testing.T) {
 	if err != nil || out4.(engine.EditTaskResult).Spec.Body != "plugin body" {
 		t.Fatalf("plugin at manage task.edit: %+v %v", out4, err)
 	}
+
+	// 6. Per-task agent/model/method overrides via add + edit (agent & human viewCall) and clearing back to defaults.
+	if err := st.Tx(ctx, func(tx *store.Tx) error {
+		it, _ := tx.Iteration(ctx, "i1")
+		it.Config.Workers = []store.Candidate{{Agent: "cc", Model: "m-cc"}, {Agent: "cx", Model: "m-cx"}}
+		it.Config.Method = "iter-default-method"
+		return tx.UpdateIteration(ctx, "i1", store.IterationUpdate{Config: &it.Config})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	addOut, err := session(a, "web#main#other", "manage.tasks.add", map[string]any{
+		"iteration": "i1",
+		"tasks":     []map[string]any{{"title": "override task", "agent": "cx", "model": "m-override", "method": "task-method"}},
+	})
+	if err != nil {
+		t.Fatalf("manage.tasks.add override: %v", err)
+	}
+	addedRes := addOut.(engine.AddResult)
+	if len(addedRes.Tasks) != 1 || addedRes.Tasks[0].EffectiveAgent != "cx" || addedRes.Tasks[0].EffectiveModel != "m-override" || addedRes.Tasks[0].EffectiveMethod != "task-method" {
+		t.Fatalf("added override task row: %+v", addedRes.Tasks)
+	}
+	tid := addedRes.Tasks[0].ID
+	clearOut, err := a.viewCallRaw(ctx, raw(map[string]any{
+		"instance": "x", "view": ViewPage, "method": "ui.iteration.task.edit",
+		"params":  map[string]any{"iteration": "i1", "task": tid, "agent": "", "model": "", "method": ""},
+		"context": map[string]any{"operator": "owner", "actor": "operator", "view": ViewPage},
+	}))
+	if err != nil {
+		t.Fatalf("ui.iteration.task.edit clear overrides: %v", err)
+	}
+	cleared := clearOut.(engine.EditTaskResult)
+	if cleared.Spec.Agent != "" || cleared.Spec.Model != "" || cleared.Spec.Method != "" ||
+		len(cleared.Tasks) != 1 || cleared.Tasks[0].EffectiveAgent != "cc" || cleared.Tasks[0].EffectiveModel != "m-cc" || cleared.Tasks[0].EffectiveMethod != "iter-default-method" {
+		t.Fatalf("cleared overrides result: %+v", cleared)
+	}
 }
 
 func TestThePluginAsksForWhatItsManifestLists(t *testing.T) {

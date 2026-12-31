@@ -61,12 +61,12 @@
       {
         "id": "manage.tasks.add",
         "title": "Add tasks to an iteration",
-        "params": "{iteration, tasks: [{title, body?, criteria?, needs?: [task ids], ref?}]}, or {iteration, text} with one task a line and its details indented under it; requestId? makes a repeat add nothing twice."
+        "params": "{iteration, tasks: [{title, body?, criteria?, agent?, model?, method?, needs?: [task ids], ref?}]}, or {iteration, text} with one task a line and its details indented under it; agent/model/method override the iteration defaults for that task; requestId? makes a repeat add nothing twice."
       },
       {
         "id": "manage.task.edit",
-        "title": "Update a task's body and/or acceptance criteria in place",
-        "params": "{iteration, task, body?, criteria?, expectedRevision?, requestId?}: updates only the given fields (pass body: \"\" or criteria: \"\" to clear); keeps id, source, needs, order, approval, outputs and history; expectedRevision refuses stale concurrent writes."
+        "title": "Update a task's body, acceptance criteria, or execution overrides in place",
+        "params": "{iteration, task, body?, criteria?, agent?, model?, method?, expectedRevision?, requestId?}: updates only the given fields (pass \"\" to clear and fall back to iteration defaults); keeps id, source, needs, order, approval, outputs, in-flight runs and history; expectedRevision refuses stale concurrent writes."
       },
       {
         "id": "manage.verify",
@@ -233,7 +233,7 @@
             },
             "tasksJson": {
               "type": "string",
-              "description": "JSON array of {title, body?, criteria?, needs?: [task ids], ref?}."
+              "description": "JSON array of {title, body?, criteria?, agent?, model?, method?, needs?: [task ids], ref?}."
             },
             "requestId": {
               "type": "string",
@@ -249,7 +249,7 @@
       },
       {
         "name": "edit_task",
-        "description": "Update a task's body and/or acceptance criteria in place. Unset fields keep their current value; pass an empty string to clear. Does not trigger rework or rewrite past outputs.",
+        "description": "Update a task's body, acceptance criteria, or per-task execution overrides (agent, model, method) in place. Unset fields keep their current value; pass an empty string to clear and fall back to iteration defaults. Does not replace in-flight sessions, trigger rework, or rewrite past outputs.",
         "action": "tool.task.edit",
         "scope": "bound",
         "inputSchema": {
@@ -270,6 +270,18 @@
             "criteria": {
               "type": "string",
               "description": "New acceptance criteria; omit to keep current, pass empty string to clear."
+            },
+            "agent": {
+              "type": "string",
+              "description": "Worker agent override (must be among the iteration's worker candidates); omit to keep current, pass empty string to clear and use iteration default."
+            },
+            "model": {
+              "type": "string",
+              "description": "Model override for this task; omit to keep current, pass empty string to clear and use iteration default."
+            },
+            "method": {
+              "type": "string",
+              "description": "Work method override for this task; omit to keep current, pass empty string to clear and use iteration default."
             },
             "expectedRevision": {
               "type": "integer",
@@ -841,7 +853,7 @@
           },
           {
             "id": "task.edit",
-            "title": "Update a task's body and/or acceptance criteria in place",
+            "title": "Update a task's body, acceptance criteria, or execution overrides in place",
             "effect": true
           },
           {

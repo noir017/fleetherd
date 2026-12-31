@@ -15,6 +15,22 @@ const (
 // inlineReply is how much of a reply a message carries itself; the rest is read from where it was written.
 const inlineReply = 2000
 
+// effectiveMethod returns the task's method override when set, otherwise the iteration's default method.
+func effectiveMethod(c store.Config, t store.Task) string {
+	if m := strings.TrimSpace(t.Spec.Method); m != "" {
+		return m
+	}
+	return strings.TrimSpace(c.Method)
+}
+
+// runMethod returns the method frozen on a planned run, falling back to effectiveMethod for unplanned/legacy runs.
+func runMethod(it store.Iteration, t store.Task, run store.Run) string {
+	if run.ID != "" {
+		return strings.TrimSpace(run.Input.Method)
+	}
+	return effectiveMethod(it.Config, t)
+}
+
 // Brief is the message that hands a task to its executor: what the person asked for, in their words, what its
 // prerequisites delivered, and where the work is collected from. It names no tool and asks for no format.
 func Brief(it store.Iteration, t store.Task, run store.Run) string {
@@ -23,7 +39,7 @@ func Brief(it store.Iteration, t store.Task, run store.Run) string {
 	if d := strings.TrimSpace(it.Config.Direction); d != "" {
 		b.WriteString("\n\nThe iteration's direction:\n" + d)
 	}
-	if m := strings.TrimSpace(it.Config.Method); m != "" {
+	if m := runMethod(it, t, run); m != "" {
 		b.WriteString("\n\nHow the person wants it done:\n" + m)
 	}
 	writeInputs(&b, run.Input.Inputs)
@@ -108,6 +124,9 @@ func ReworkBrief(it store.Iteration, t store.Task, run store.Run) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Version %d of this task was sent back by %s:\n\n%s\n\nThe task: ", r.Rev, who(r.By), strings.TrimSpace(r.Text))
 	writeTask(&b, t)
+	if m := runMethod(it, t, run); m != "" {
+		b.WriteString("\n\nHow the person wants it done:\n" + m)
+	}
 	writePlace(&b, it, run)
 	return b.String()
 }

@@ -195,7 +195,7 @@ func (a *App) buildPreview(ctx context.Context, eng *engine.Engine, actor engine
 		tasks = engine.ParseTasks(in.TasksText)
 	}
 	if len(tasks) > 0 || cfg.Manager == nil {
-		if err := engine.CheckTasks(tasks, nil); err != nil {
+		if err := engine.CheckTasks(tasks, nil, cfg.Workers...); err != nil {
 			res.Issues = append(res.Issues, engine.Said(err))
 		}
 	}

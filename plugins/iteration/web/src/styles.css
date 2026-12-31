@@ -78,6 +78,13 @@
 .itp-title:hover{color:var(--fh-accent);text-decoration:underline}
 .itp-tail{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:4px 8px;margin-left:auto;color:var(--fh-fg-dim);font-size:var(--fh-fs-sm)}
 .itp-agent{font-family:var(--fh-font-mono);font-size:var(--fh-fs-xs)}
+.itp-agent.is-override{padding:0 6px;border:1px solid var(--fh-line);border-radius:999px;color:var(--fh-fg)}
+.itp-override-row{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.itp-override-row .fh-input{flex:1 1 11em;min-width:0}
+.itp-exec-list{display:flex;flex-direction:column;gap:3px;font-size:var(--fh-fs-sm)}
+.itp-exec-item{display:flex;flex-wrap:wrap;gap:6px;align-items:baseline}
+.itp-exec-k{color:var(--fh-fg-dim);min-width:4.5em}
+.itp-exec-badge{font-size:var(--fh-fs-xs);color:var(--fh-fg-dim)}
 .itp-standing.is-attn{color:var(--fh-warn)}
 .itp-chip{padding:0 8px;border:1px solid var(--fh-line);border-radius:999px;background:none;color:var(--fh-fg);font:inherit;font-size:var(--fh-fs-xs);line-height:20px;white-space:nowrap;cursor:pointer}
 .itp-chip:disabled{cursor:default}
