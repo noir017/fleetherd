@@ -1029,6 +1029,20 @@ func TestGoalAndExploreConfigAndCompleteOp(t *testing.T) {
 	if _, err := session(a, "web#main#other", "manage.accept", map[string]any{"iteration": "i1", "task": "t1", "outputRev": 1}); err != nil {
 		t.Fatalf("manage.accept: %v", err)
 	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		tk, err := st.Task(ctx, "i1", "t1")
+		if err != nil {
+			t.Fatalf("read task t1: %v", err)
+		}
+		if tk.Phase == store.PhaseDone {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("t1 did not reach done after accept (phase=%s)", tk.Phase)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 
 	// Bad evidenceJson is rejected with InvalidParams.
 	if _, err := session(a, executorTopic, "tool.complete", map[string]any{
