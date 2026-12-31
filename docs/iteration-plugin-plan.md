@@ -107,7 +107,7 @@ Separate operator direction, long-term memory, artifacts and execution records. 
 
 Reviews can be disabled or tuned. Suggested triggers are every 10 completions, 6 hours of runtime, clustered anomalies or operator request. Coalesce simultaneous triggers. The manager checks duplication, drift, failure causes and plan value, updates memory and writes a short report. Cancelling explicit operator tasks or changing direction needs personal approval. Without a manager keep programmatic records only.
 
-Super Agent and agents in other plugins operate iterations like regular agents via `fleetherd plugin-call iteration manage.*`, without per-iteration collaboration tiers; Super Agent decides on its own whether to observe, assist, or manage. Global supervision leaves local review with the manager. Each plugin retains independent functions when the other is disabled. Managed topics show sources and work records. The Webview provides presets, plan diffs, board, graph, artifacts, history, memory and pending decisions.
+Super Agent and agents in other plugins operate iterations like regular agents via the standalone `iterations` CLI (or `fh plugin-call iteration manage.*` / external MCP `plugins`), without per-iteration collaboration tiers; Super Agent decides on its own whether to observe, assist, or manage. Global supervision leaves local review with the manager. Each plugin retains independent functions when the other is disabled. Managed topics show sources and work records. The Webview provides presets, plan diffs, board, graph, artifacts, history, memory and pending decisions.
 
 ## 8. Handoff checks
 

@@ -36,7 +36,7 @@ Super Agent 与[浏览器](browser-plugin-plan.md)、[迭代](iteration-plugin-p
 
 ## 3. 网关插件协议与协作
 
-遵循[网关插件架构](gateway-plugin-plan.md)和[v1 线协议](gateway-plugin-protocol.md)。Go 插件通过公开 SDK 管理话题，订阅事件，查询历史与定时结果，声明简报命令、菜单和会话工具。默认关闭。全局概览只读取有权访问的数据。Super Agent 里的 Agent 按普通 Agent 直接通过 `fleetherd plugin-call iteration manage.*` 操作[迭代插件](iteration-plugin-plan.md)，旧迭代维持原权限。
+遵循[网关插件架构](gateway-plugin-plan.md)和[v1 线协议](gateway-plugin-protocol.md)。Go 插件通过公开 SDK 管理话题，订阅事件，查询历史与定时结果，声明简报命令、菜单和会话工具。默认关闭。全局概览只读取有权访问的数据。Super Agent 里的 Agent 按普通 Agent 直接通过 `iterations` 命令（或 `fh plugin-call iteration manage.*`）操作[迭代插件](iteration-plugin-plan.md)，旧迭代维持原权限。
 
 | Super Agent 的介入深度 | Super Agent 的行为 |
 | --- | --- |

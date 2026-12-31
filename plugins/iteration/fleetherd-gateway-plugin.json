@@ -67,88 +67,71 @@
     "sessionActions": [
       {
         "id": "manage.view",
-        "title": "Show iterations, one iteration's tasks, or one task with its outputs and verdicts",
-        "params": "{iteration?, task?, body?}: no iteration lists them all, an iteration its tasks, a task that task with its outputs and verdicts; body: true adds the current output's whole reply."
+        "title": "Show iterations, one iteration's tasks, or one task with its outputs and verdicts"
       },
       {
         "id": "manage.tasks.add",
-        "title": "Add tasks to an iteration",
-        "params": "{iteration, tasks: [{title, body?, criteria?, agent?, model?, method?, needs?: [task ids], ref?}]}, or {iteration, text} with one task a line and its details indented under it; agent/model/method override the iteration defaults for that task; requestId? makes a repeat add nothing twice."
+        "title": "Add tasks to an iteration"
       },
       {
         "id": "manage.task.edit",
-        "title": "Update a task's body, acceptance criteria, execution overrides, prerequisites, and/or priority in place",
-        "params": "{iteration, task, body?, criteria?, agent?, model?, method?, needs?: [task ids], priority?, expectedRevision?, requestId?}: updates only the given fields (pass \"\" or needs: [] to clear; empty agent/model/method fall back to iteration defaults); priority is -1000..1000 (higher runs first); needs cannot be changed on finished or in-flight tasks; keeps id, source, approval, in-flight runs, outputs and history; expectedRevision refuses stale concurrent writes."
+        "title": "Update a task's body, acceptance criteria, execution overrides, prerequisites, and/or priority in place"
       },
       {
         "id": "manage.task.move",
-        "title": "Reorder a queued task in the dispatch queue",
-        "params": "{iteration, task, before?, expectedRevision?, requestId?}: moves a queued work-phase task before the named task (or to the end when before is omitted/empty); adjusts priority if needed so the queue order holds; expectedRevision refuses stale concurrent writes."
+        "title": "Reorder a queued task in the dispatch queue"
       },
       {
         "id": "manage.task.cancel",
-        "title": "Cancel a task without satisfying downstream dependencies",
-        "params": "{iteration, task, reason?, expectedRevision?, requestId?}: cancels a queued or in-flight task (stopping active runs), keeps outputs and history, lets unrelated work continue, and does not satisfy downstream needs; expectedRevision refuses stale concurrent writes."
+        "title": "Cancel a task without satisfying downstream dependencies"
       },
       {
         "id": "manage.verify",
-        "title": "Record a pass or reject verdict, with its basis, on one version of a task's output",
-        "params": "{iteration, task, decision: \"pass\" | \"reject\", basis, rev?, askPerson?}: basis is what you checked and what it showed, for a reject what is wrong; rev is the output version (the current one if left out); askPerson: true has the person take it in."
+        "title": "Record a pass or reject verdict, with its basis, on one version of a task's output"
       },
       {
         "id": "manage.inspect",
-        "title": "Read a task's worktree as it stands and make what is new there its next version",
-        "params": "{iteration, task}"
+        "title": "Read a task's worktree as it stands and make what is new there its next version"
       },
       {
         "id": "manage.accept",
-        "title": "Take one version of a task's output in",
-        "params": "{iteration, task, outputRev, anyway?, expectedRevision?, requestId?}: outputRev is the version you looked at; anyway: true takes it in although its review did not pass."
+        "title": "Take one version of a task's output in"
       },
       {
         "id": "manage.reject",
-        "title": "Send one version of a task's output back to its executor with the reason",
-        "params": "{iteration, task, outputRev, reason, requestId?}: the executor is sent reason as written."
+        "title": "Send one version of a task's output back to its executor with the reason"
       },
       {
         "id": "manage.approve",
-        "title": "Approve added tasks that wait under plan review",
-        "params": "{iteration, task, requestId?}, or taskList: \"t3,t4\" for several."
+        "title": "Approve added tasks that wait under plan review"
       },
       {
         "id": "manage.verification",
-        "title": "Choose whether one task is reviewed",
-        "params": "{iteration, task, verify: \"require\" | \"waive\" | \"default\", requestId?}"
+        "title": "Choose whether one task is reviewed"
       },
       {
         "id": "manage.retry",
-        "title": "Try again the step a task waits at",
-        "params": "{iteration, task, requestId?}"
+        "title": "Try again the step a task waits at"
       },
       {
         "id": "manage.landing.retry",
-        "title": "Try the iteration's fallback branch against its target again",
-        "params": "{iteration}"
+        "title": "Try the iteration's fallback branch against its target again"
       },
       {
         "id": "manage.pause",
-        "title": "Pause the iteration; with now=true, also stop sessions under way without failing them",
-        "params": "{iteration, now?, requestId?}"
+        "title": "Pause the iteration; with now=true, also stop sessions under way without failing them"
       },
       {
         "id": "manage.resume",
-        "title": "Let a paused iteration start sessions again",
-        "params": "{iteration, requestId?}"
+        "title": "Let a paused iteration start sessions again"
       },
       {
         "id": "manage.complete",
-        "title": "Mark a goal-driven iteration completed once all tasks are settled and verifiable outcomes meet the goal",
-        "params": "{iteration?, basis, evidence?: [task ids] or evidenceJson?, requestId?}"
+        "title": "Mark a goal-driven iteration completed once all tasks are settled and verifiable outcomes meet the goal"
       },
       {
         "id": "manage.terminate",
-        "title": "End an iteration for good: nothing more is started, taken in or landed",
-        "params": "{iteration, requestId?}"
+        "title": "End an iteration for good: nothing more is started, taken in or landed"
       },
       {
         "id": "manage.create",
@@ -185,6 +168,512 @@
         "title": "The reject tool of a session the iteration opened"
       }
     ],
+    "cli": {
+      "name": "iterations",
+      "description": "Manage fleetherd iterations and their tasks.",
+      "subcommands": [
+        {
+          "name": "view",
+          "action": "manage.view",
+          "description": "Show one iteration's tasks, or one task with its outputs and verdicts",
+          "args": [
+            {
+              "name": "iteration",
+              "description": "Iteration ID"
+            },
+            {
+              "name": "task",
+              "required": false,
+              "description": "Task ID"
+            }
+          ],
+          "options": [
+            {
+              "name": "body",
+              "type": "boolean",
+              "description": "Include the current output's full reply"
+            }
+          ]
+        },
+        {
+          "name": "list",
+          "action": "manage.view",
+          "description": "List all iterations"
+        },
+        {
+          "name": "create",
+          "action": "manage.create",
+          "description": "Create and start an iteration (pass config JSON via --json - on stdin)"
+        },
+        {
+          "name": "settings",
+          "action": "manage.settings",
+          "description": "Show an iteration's settings, or update them via --json - on stdin",
+          "args": [
+            {
+              "name": "iteration",
+              "description": "Iteration ID"
+            }
+          ]
+        },
+        {
+          "name": "add",
+          "action": "manage.tasks.add",
+          "description": "Add tasks to an iteration (pass --text, --tasks JSON, or --json - on stdin)",
+          "args": [
+            {
+              "name": "iteration",
+              "description": "Iteration ID"
+            }
+          ],
+          "options": [
+            {
+              "name": "text",
+              "description": "One task per line; indented lines are task details"
+            },
+            {
+              "name": "tasks",
+              "type": "json",
+              "description": "JSON array of {title, body?, criteria?, agent?, model?, method?, needs?, ref?}"
+            },
+            {
+              "name": "request-id",
+              "param": "requestId",
+              "description": "Idempotency key"
+            }
+          ]
+        },
+        {
+          "name": "edit",
+          "action": "manage.task.edit",
+          "description": "Update a task's body, criteria, overrides, prerequisites, or priority in place",
+          "args": [
+            {
+              "name": "iteration",
+              "description": "Iteration ID"
+            },
+            {
+              "name": "task",
+              "description": "Task ID"
+            }
+          ],
+          "options": [
+            {
+              "name": "body",
+              "description": "Task body (\"\" clears)"
+            },
+            {
+              "name": "criteria",
+              "description": "Acceptance criteria (\"\" clears)"
+            },
+            {
+              "name": "agent",
+              "description": "Worker override from iteration workers (\"\" clears to default)"
+            },
+            {
+              "name": "model",
+              "description": "Model override (\"\" clears to default)"
+            },
+            {
+              "name": "method",
+              "description": "Work method override (\"\" clears to default)"
+            },
+            {
+              "name": "needs",
+              "type": "json",
+              "description": "Prerequisite task IDs JSON array (queued tasks only; \"[]\" clears)"
+            },
+            {
+              "name": "priority",
+              "type": "integer",
+              "description": "Priority (-1000..1000, higher runs first)"
+            },
+            {
+              "name": "expected-revision",
+              "param": "expectedRevision",
+              "type": "integer",
+              "description": "Expected task revision; refuses stale writes"
+            },
+            {
+              "name": "request-id",
+              "param": "requestId",
+              "description": "Idempotency key"
+            }
+          ]
+        },
+        {
+          "name": "move",
+          "action": "manage.task.move",
+          "description": "Reorder a queued task in the dispatch queue",
+          "args": [
+            {
+              "name": "iteration",
+              "description": "Iteration ID"
+            },
+            {
+              "name": "task",
+              "description": "Task ID"
+            }
+          ],
+          "options": [
+            {
+              "name": "before",
+              "description": "Place before this task ID (omit to move to end)"
+            },
+            {
+              "name": "expected-revision",
+              "param": "expectedRevision",
+              "type": "integer",
+              "description": "Expected task revision; refuses stale writes"
+            },
+            {
+              "name": "request-id",
+              "param": "requestId",
+              "description": "Idempotency key"
+            }
+          ]
+        },
+        {
+          "name": "cancel",
+          "action": "manage.task.cancel",
+          "description": "Cancel a queued or in-flight task without satisfying downstream dependencies",
+          "args": [
+            {
+              "name": "iteration",
+              "description": "Iteration ID"
+            },
+            {
+              "name": "task",
+              "description": "Task ID"
+            }
+          ],
+          "options": [
+            {
+              "name": "reason",
+              "description": "Cancellation reason"
+            },
+            {
+              "name": "expected-revision",
+              "param": "expectedRevision",
+              "type": "integer",
+              "description": "Expected task revision; refuses stale writes"
+            },
+            {
+              "name": "request-id",
+              "param": "requestId",
+              "description": "Idempotency key"
+            }
+          ]
+        },
+        {
+          "name": "verify",
+          "action": "manage.verify",
+          "description": "Record a pass or reject verdict with its basis on a task output",
+          "args": [
+            {
+              "name": "iteration",
+              "description": "Iteration ID"
+            },
+            {
+              "name": "task",
+              "description": "Task ID"
+            },
+            {
+              "name": "decision",
+              "enum": [
+                "pass",
+                "reject"
+              ],
+              "description": "Verdict decision"
+            }
+          ],
+          "options": [
+            {
+              "name": "basis",
+              "required": true,
+              "description": "What you checked and what it showed, or for a reject what is wrong"
+            },
+            {
+              "name": "rev",
+              "type": "integer",
+              "description": "Output version (default: current)"
+            },
+            {
+              "name": "ask-person",
+              "param": "askPerson",
+              "type": "boolean",
+              "description": "Escalate acceptance to a person"
+            }
+          ]
+        },
+        {
+          "name": "inspect",
+          "action": "manage.inspect",
+          "description": "Read a task's worktree as it stands and make what is new its next version",
+          "args": [
+            {
+              "name": "iteration",
+              "description": "Iteration ID"
+            },
+            {
+              "name": "task",
+              "description": "Task ID"
+            }
+          ]
+        },
+        {
+          "name": "accept",
+          "action": "manage.accept",
+          "description": "Accept one version of a task's output",
+          "args": [
+            {
+              "name": "iteration",
+              "description": "Iteration ID"
+            },
+            {
+              "name": "task",
+              "description": "Task ID"
+            },
+            {
+              "name": "output-rev",
+              "param": "outputRev",
+              "type": "integer",
+              "description": "Output version to accept"
+            }
+          ],
+          "options": [
+            {
+              "name": "anyway",
+              "type": "boolean",
+              "description": "Accept even if review did not pass"
+            },
+            {
+              "name": "expected-revision",
+              "param": "expectedRevision",
+              "type": "integer",
+              "description": "Expected task revision; refuses stale writes"
+            },
+            {
+              "name": "request-id",
+              "param": "requestId",
+              "description": "Idempotency key"
+            }
+          ]
+        },
+        {
+          "name": "reject",
+          "action": "manage.reject",
+          "description": "Send one version of a task's output back to its executor with a reason",
+          "args": [
+            {
+              "name": "iteration",
+              "description": "Iteration ID"
+            },
+            {
+              "name": "task",
+              "description": "Task ID"
+            },
+            {
+              "name": "output-rev",
+              "param": "outputRev",
+              "type": "integer",
+              "description": "Output version to reject"
+            }
+          ],
+          "options": [
+            {
+              "name": "reason",
+              "required": true,
+              "description": "Rejection reason sent verbatim to the executor"
+            },
+            {
+              "name": "request-id",
+              "param": "requestId",
+              "description": "Idempotency key"
+            }
+          ]
+        },
+        {
+          "name": "approve",
+          "action": "manage.approve",
+          "description": "Approve added tasks waiting under plan review",
+          "args": [
+            {
+              "name": "iteration",
+              "description": "Iteration ID"
+            },
+            {
+              "name": "task",
+              "required": false,
+              "description": "Single task ID to approve"
+            }
+          ],
+          "options": [
+            {
+              "name": "tasks",
+              "type": "string[]",
+              "description": "Task IDs to approve (repeatable)"
+            },
+            {
+              "name": "request-id",
+              "param": "requestId",
+              "description": "Idempotency key"
+            }
+          ]
+        },
+        {
+          "name": "verification",
+          "action": "manage.verification",
+          "description": "Choose whether one task is reviewed",
+          "args": [
+            {
+              "name": "iteration",
+              "description": "Iteration ID"
+            },
+            {
+              "name": "task",
+              "description": "Task ID"
+            },
+            {
+              "name": "verify",
+              "enum": [
+                "require",
+                "waive",
+                "default"
+              ],
+              "description": "Verification choice"
+            }
+          ],
+          "options": [
+            {
+              "name": "request-id",
+              "param": "requestId",
+              "description": "Idempotency key"
+            }
+          ]
+        },
+        {
+          "name": "retry",
+          "action": "manage.retry",
+          "description": "Try again the step a task waits at",
+          "args": [
+            {
+              "name": "iteration",
+              "description": "Iteration ID"
+            },
+            {
+              "name": "task",
+              "description": "Task ID"
+            }
+          ],
+          "options": [
+            {
+              "name": "request-id",
+              "param": "requestId",
+              "description": "Idempotency key"
+            }
+          ]
+        },
+        {
+          "name": "landing-retry",
+          "action": "manage.landing.retry",
+          "description": "Try merging the iteration's fallback branch into its target again",
+          "args": [
+            {
+              "name": "iteration",
+              "description": "Iteration ID"
+            }
+          ]
+        },
+        {
+          "name": "pause",
+          "action": "manage.pause",
+          "description": "Pause an iteration; with --now, also stop in-flight sessions without failing them",
+          "args": [
+            {
+              "name": "iteration",
+              "description": "Iteration ID"
+            }
+          ],
+          "options": [
+            {
+              "name": "now",
+              "type": "boolean",
+              "description": "Stop in-flight sessions immediately without failing them"
+            },
+            {
+              "name": "request-id",
+              "param": "requestId",
+              "description": "Idempotency key"
+            }
+          ]
+        },
+        {
+          "name": "resume",
+          "action": "manage.resume",
+          "description": "Let a paused iteration start sessions again",
+          "args": [
+            {
+              "name": "iteration",
+              "description": "Iteration ID"
+            }
+          ],
+          "options": [
+            {
+              "name": "request-id",
+              "param": "requestId",
+              "description": "Idempotency key"
+            }
+          ]
+        },
+        {
+          "name": "complete",
+          "action": "manage.complete",
+          "description": "Mark a goal-driven iteration completed once all tasks are settled and verified",
+          "args": [
+            {
+              "name": "iteration",
+              "description": "Iteration ID"
+            }
+          ],
+          "options": [
+            {
+              "name": "basis",
+              "required": true,
+              "description": "Completion basis verifying every goal criterion"
+            },
+            {
+              "name": "evidence",
+              "type": "string[]",
+              "description": "Accepted task IDs or <taskId>@v<N> (repeatable)"
+            },
+            {
+              "name": "request-id",
+              "param": "requestId",
+              "description": "Idempotency key"
+            }
+          ]
+        },
+        {
+          "name": "terminate",
+          "action": "manage.terminate",
+          "description": "End an iteration for good: nothing more is started, taken in or landed",
+          "args": [
+            {
+              "name": "iteration",
+              "description": "Iteration ID"
+            }
+          ],
+          "options": [
+            {
+              "name": "request-id",
+              "param": "requestId",
+              "description": "Idempotency key"
+            }
+          ]
+        }
+      ]
+    },
     "tools": [
       {
         "name": "view",

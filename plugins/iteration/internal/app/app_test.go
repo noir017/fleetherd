@@ -223,7 +223,8 @@ func TestARefusalCarriesItsCode(t *testing.T) {
 	}
 }
 
-// What a manage action says it takes names every field its tool takes, so plugin-actions does not fall behind the tools.
+// Every manage.* action is covered by contributes.cli ("iterations"), documents its parameters in one place only
+// (either CLI args/options or sessionActions[].params for JSON-stdin commands), and covers every field its bound tool takes.
 func TestManageActionsSayEveryFieldTheirToolTakes(t *testing.T) {
 	raw, err := os.ReadFile("../../fleetherd-gateway-plugin.json")
 	if err != nil {
@@ -232,7 +233,16 @@ func TestManageActionsSayEveryFieldTheirToolTakes(t *testing.T) {
 	var m struct {
 		Contributes struct {
 			SessionActions []struct{ ID, Params string } `json:"sessionActions"`
-			Tools          []struct {
+			CLI            *struct {
+				Name        string `json:"name"`
+				Subcommands []struct {
+					Name    string `json:"name"`
+					Action  string `json:"action"`
+					Args    []struct{ Name, Param string } `json:"args"`
+					Options []struct{ Name, Param string } `json:"options"`
+				} `json:"subcommands"`
+			} `json:"cli"`
+			Tools []struct {
 				Action      string
 				InputSchema struct {
 					Properties map[string]json.RawMessage
@@ -243,25 +253,72 @@ func TestManageActionsSayEveryFieldTheirToolTakes(t *testing.T) {
 	if err := json.Unmarshal(raw, &m); err != nil {
 		t.Fatal(err)
 	}
-	params := map[string]string{}
-	for _, a := range m.Contributes.SessionActions {
-		if strings.HasPrefix(a.ID, "manage.") {
-			if a.Params == "" {
-				t.Errorf("%s says nothing of what it takes", a.ID)
+	if m.Contributes.CLI == nil || m.Contributes.CLI.Name != "iterations" {
+		t.Fatalf("expected contributes.cli.name=iterations, got %+v", m.Contributes.CLI)
+	}
+
+	cliFields := map[string]map[string]bool{}
+	cliCovered := map[string]bool{}
+	for _, sub := range m.Contributes.CLI.Subcommands {
+		cliCovered[sub.Action] = true
+		if cliFields[sub.Action] == nil {
+			cliFields[sub.Action] = map[string]bool{}
+		}
+		for _, a := range sub.Args {
+			key := a.Param
+			if key == "" {
+				key = a.Name
 			}
-			params[a.ID] = a.Params
+			cliFields[sub.Action][key] = true
+		}
+		for _, o := range sub.Options {
+			key := o.Param
+			if key == "" {
+				key = o.Name
+			}
+			cliFields[sub.Action][key] = true
 		}
 	}
+
+	jsonStdinActions := map[string]bool{"manage.create": true, "manage.settings": true}
+	declaredManage := map[string]bool{}
+	params := map[string]string{}
+	for _, a := range m.Contributes.SessionActions {
+		if !strings.HasPrefix(a.ID, "manage.") {
+			continue
+		}
+		declaredManage[a.ID] = true
+		if !cliCovered[a.ID] {
+			t.Errorf("%s has no subcommand in contributes.cli", a.ID)
+		}
+		if jsonStdinActions[a.ID] {
+			if a.Params == "" {
+				t.Errorf("%s takes JSON stdin and must document params in sessionActions", a.ID)
+			}
+		} else if a.Params != "" {
+			t.Errorf("%s duplicates params in sessionActions; keep param docs in contributes.cli only", a.ID)
+		}
+		params[a.ID] = a.Params
+	}
+	for id := range sessionOps {
+		if strings.HasPrefix(id, "manage.") && !declaredManage[id] {
+			t.Errorf("sessionOps action %s is missing from manifest sessionActions", id)
+		}
+	}
+
 	word := regexp.MustCompile(`[A-Za-z]+`)
 	for _, tool := range m.Contributes.Tools {
 		id := "manage." + strings.TrimPrefix(tool.Action, "tool.")
 		said := map[string]bool{}
+		for k := range cliFields[id] {
+			said[k] = true
+		}
 		for _, w := range word.FindAllString(params[id], -1) {
 			said[w] = true
 		}
 		for field := range tool.InputSchema.Properties {
 			if name := strings.TrimSuffix(field, "Json"); !said[name] {
-				t.Errorf("%s does not say it takes %s, which %s takes", id, name, tool.Action)
+				t.Errorf("%s does not declare %s in contributes.cli or params, which %s takes", id, name, tool.Action)
 			}
 		}
 	}

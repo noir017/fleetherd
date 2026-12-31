@@ -36,7 +36,7 @@ Super Agent runs independently of [Browser](browser-plugin-plan.md) and [Iterati
 
 ## 3. Gateway plugin protocol and collaboration
 
-Follow the [gateway architecture](gateway-plugin-plan.md) and [v1 wire contract](gateway-plugin-protocol.md). The Go plugin uses public SDKs to manage topics, subscribe, query history and scheduled results, and declare briefing commands, menus and session tools. It defaults off. Scope global reads to authorized data. Agents in Super Agent operate the [iteration plugin](iteration-plugin-plan.md) like regular agents via `fleetherd plugin-call iteration manage.*`, while legacy iterations preserve their existing permissions.
+Follow the [gateway architecture](gateway-plugin-plan.md) and [v1 wire contract](gateway-plugin-protocol.md). The Go plugin uses public SDKs to manage topics, subscribe, query history and scheduled results, and declare briefing commands, menus and session tools. It defaults off. Scope global reads to authorized data. Agents in Super Agent operate the [iteration plugin](iteration-plugin-plan.md) like regular agents via the standalone `iterations` CLI (or `fh plugin-call iteration manage.*`), while legacy iterations preserve their existing permissions.
 
 | Super Agent involvement | What Super Agent does |
 | --- | --- |

@@ -861,14 +861,15 @@ func TestManagerBriefDoesNotMentionUnboundTools(t *testing.T) {
 				"create_iteration",
 				"(view, add_tasks, edit_task, complete, retry",
 				"(view, add_tasks, edit_task, retry",
+				"plugin-call iteration manage",
 			} {
 				if strings.Contains(brief, forbidden) {
-					t.Errorf("ManagerBrief(%s, %s) mentions unbound tool %q:\n%s", stop, wake, forbidden, brief)
+					t.Errorf("ManagerBrief(%s, %s) mentions forbidden text %q:\n%s", stop, wake, forbidden, brief)
 				}
 			}
 			if stop == StopGoal && (wake == WakeDone || wake == WakeFacts) {
-				if !strings.Contains(brief, "manage.complete") {
-					t.Errorf("ManagerBrief(goal, %s) should guide manager to manage.complete:\n%s", wake, brief)
+				if !strings.Contains(brief, "iterations complete i1 --basis") {
+					t.Errorf("ManagerBrief(goal, %s) should guide manager to iterations complete:\n%s", wake, brief)
 				}
 			}
 		}

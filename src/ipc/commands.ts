@@ -358,13 +358,13 @@ export const HELP_TOPICS: HelpTopic[] = [
     summary: 'What the gateway\'s plugins run (an iteration of the iteration plugin, say): what you may call, and calling it yourself',
     quick: [
       ['fh plugin-actions', 'every running plugin\'s actions you may call, with the JSON each takes'],
-      ['fh plugin-actions iteration', 'one plugin\'s actions'],
-      ['fh plugin-call iteration manage.view', 'call one; a JSON object after it is its params'],
+      ['fh plugin-actions iteration', 'one plugin\'s actions and its standalone `iterations` CLI'],
+      ['fh plugin-call <plugin> <action> [json]', 'call a plugin action directly by id with optional JSON params'],
     ],
     notes: [
       'When the person asks for something a plugin runs to change — work added to it, a decision on it, its settings — make the call yourself. Do not ask an agent that works for the plugin to do it for you: that spends a turn of its on the same call.',
       '`plugin-actions [plugin]` lists, for each running plugin, the actions this conversation may call: the id, what it does, its standalone CLI command (when the plugin declares one), and the JSON object it takes. An action reached only through a tool bound to a plugin\'s own sessions is listed only there.',
-      'When a plugin declares a standalone CLI command (shown in `plugin-actions`), call `<command> <subcommand> [args] [options]` directly in your shell — run `<command> --help` or `<command> <subcommand> --help` for arguments and flags, and pass `--json <json|->` for large/complex payloads (reading from stdin with `-`). It runs through the same permission checks, session identity, timeout and exit codes as `plugin-call`.',
+      'When a plugin declares a standalone CLI command (shown in `plugin-actions`, e.g. `iterations list` or `iterations view <id>`), call `<command> <subcommand> [args] [options]` directly in your shell — run `<command> --help` or `<command> <subcommand> --help` for arguments and flags, and pass `--json <json|->` for large/complex payloads (reading from stdin with `-`). It runs through the same permission checks, session identity, timeout and exit codes as `plugin-call`.',
       '`plugin-call <plugin> <action> [json]` invokes one on behalf of this session (pass `-` for [json] to read a JSON object up to 64 KiB from stdin). The gateway attaches your verified session identity; concurrent calls within one session have no ordering guarantee. Exit codes: 0 ok, 1 auth/IPC error, 2 invalid/oversized params, 3 plugin not enabled or not running, 4 undeclared action, 5 plugin rejected, 6 timeout (5 s default).',
     ],
   },
