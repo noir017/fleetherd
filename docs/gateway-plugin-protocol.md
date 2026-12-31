@@ -663,7 +663,11 @@ their own side-effecting operations keyed by `operationId`. Ledger records are p
 
  Plugins that declare `capabilities.required: ["sessions.actions"]` and `contributes.sessionActions`
  receive authenticated calls from gateway-driven agent sessions via `fleetherd plugin-call` or
- (optionally) `contributes.tools` over `fleetherd mcp`.
+ (optionally) `contributes.tools` over `fleetherd mcp`. Each `sessionActions` entry is
+ `{ id, title, params? }`; `params` (at most 1000 characters) says what JSON object the action takes.
+ `fleetherd plugin-actions [plugin]` lists, per running plugin, the actions the calling session may
+ call (one only a `bound` tool references is listed only in a session bound to it), with `title`
+ and `params`.
 
  | Method | Direction | Request `params` | Response `result` |
  | --- | --- | --- | --- |

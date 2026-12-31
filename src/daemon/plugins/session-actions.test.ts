@@ -16,7 +16,7 @@ import {
 import { DaemonReverse, type ReverseDeps } from '../daemon-reverse.js';
 import { createPluginCapabilityRegistry, type PluginCapabilityRegistry } from './capabilities.js';
 import { EVENTS_METHODS, EVENTS_SUBSCRIBE_CAPABILITY, PluginEventBus, registerEventsSubscribeCapability } from './events.js';
-import { GatewayPluginManifestSchema } from './manifest.js';
+import { GatewayPluginManifestSchema, MAX_SESSION_ACTION_PARAMS_TEXT } from './manifest.js';
 import { PROTOCOL_ERROR_CODES, PROTOCOL_METHODS } from './protocol.js';
 import { createPluginSession, type PluginSession } from './session.js';
 import {
@@ -158,6 +158,80 @@ describe('R06 manifest contributes.sessionActions', () => {
       },
     });
     expect(badId.success).toBe(false);
+  });
+});
+
+describe('plugin-actions: what this conversation may call', () => {
+  it('lists running plugins\' actions with their params, leaves out bound-only ones outside their sessions, and filters by plugin', async () => {
+    const registry = createPluginCapabilityRegistry();
+    registerSessionsActionsCapability(registry);
+    const manager = new PluginSessionActions({
+      getTopicBinding: (conversation) => (conversation === 'web:main/bound001' ? { pluginId: 'alpha', tools: ['submit'] } : undefined),
+    });
+    const alpha = GatewayPluginManifestSchema.parse({
+      id: 'alpha',
+      name: 'Alpha',
+      version: '1.0.0',
+      apiVersion: 1,
+      entry: { runtime: 'node', path: 'index.js' },
+      capabilities: { required: [SESSIONS_ACTIONS_CAPABILITY] },
+      contributes: {
+        sessionActions: [
+          { id: 'manage.add', title: 'Add one', params: '{name, size?}' },
+          { id: 'tool.submit', title: 'Submit from a bound session' },
+        ],
+        tools: [
+          { name: 'submit', action: 'tool.submit', description: 'Submit', scope: 'bound', inputSchema: { type: 'object', properties: {} } },
+        ],
+      },
+    });
+    const peer = await createSessionPeer('alpha', [SESSIONS_ACTIONS_CAPABILITY], registry);
+    manager.configure([
+      { id: 'alpha', manifest: alpha },
+      { id: 'idle', manifest: makeManifest('idle', [{ id: 'open', title: 'Open' }]) },
+    ]);
+    manager.attachSession('alpha', peer.session);
+    try {
+      const add = { id: 'manage.add', title: 'Add one', params: '{name, size?}' };
+      expect(manager.listActions('web:main/plain001')).toEqual([{ plugin: 'alpha', actions: [add] }]);
+      expect(manager.listActions('web:main/bound001')).toEqual([
+        { plugin: 'alpha', actions: [add, { id: 'tool.submit', title: 'Submit from a bound session' }] },
+      ]);
+      expect(manager.listActions('web:main/plain001', 'idle')).toEqual([]);
+      expect(manager.listActions('web:main/plain001', 'alpha')).toHaveLength(1);
+    } finally {
+      peer.close();
+    }
+  });
+
+  it('takes params text on a session action up to its cap', () => {
+    const withParams = (params: string) =>
+      GatewayPluginManifestSchema.safeParse({
+        id: 'demo-plugin',
+        name: 'Demo',
+        version: '1.0.0',
+        apiVersion: 1,
+        entry: { runtime: 'node', path: 'index.js' },
+        contributes: { sessionActions: [{ id: 'open', title: 'Open', params }] },
+      }).success;
+    expect(withParams('{url}')).toBe(true);
+    expect(withParams('x'.repeat(MAX_SESSION_ACTION_PARAMS_TEXT))).toBe(true);
+    expect(withParams('x'.repeat(MAX_SESSION_ACTION_PARAMS_TEXT + 1))).toBe(false);
+    expect(withParams('')).toBe(false);
+  });
+
+  it('parses the command, prints one row per action, and says so when there is nothing', () => {
+    const spec = REVERSE_COMMANDS.find((c) => c.usage.startsWith('plugin-actions'))!;
+    expect(spec.build([], {})).toEqual({ kind: 'plugin-actions' });
+    expect(spec.build(['iteration'], {})).toEqual({ kind: 'plugin-actions', plugin: 'iteration' });
+    expect(() => spec.build(['a', 'b'], {})).toThrow(/at most 1/);
+    expect(isBridgedCommand(['plugin-actions'])).toBe(true);
+    expect(parseIpcRequest({ token: 't', action: { kind: 'plugin-actions', plugin: 'x' } }).ok).toBe(true);
+    const out = renderResult({ kind: 'plugin-actions' }, { plugins: [{ plugin: 'alpha', actions: [{ id: 'manage.add', title: 'Add one', params: '{name}' }] }] });
+    expect(out.stdout).toContain('manage.add');
+    expect(out.stdout).toContain('{name}');
+    expect(out.stdout).toContain('plugin-call');
+    expect(renderResult({ kind: 'plugin-actions', plugin: 'gone' }, { plugins: [] }).stdout).toMatch(/plugin gone is not enabled/);
   });
 });
 
@@ -432,7 +506,7 @@ describe('R06 CLI, IPC, exit codes, remote bridge, and external MCP isolation', 
 
   it('parses plugin-call args and stdin with 64 KiB cap and CliExitError(2) on bad input', async () => {
     expect(pluginCallSpec).toBeDefined();
-    expect(pluginCallSpec.topic).toBe('sessions');
+    expect(pluginCallSpec.topic).toBe('plugins');
     expect(isBridgedCommand(['plugin-call', 'demo', 'open'])).toBe(true);
     expect(isBridgedCommand(['start'])).toBe(false);
 

@@ -137,6 +137,16 @@ export interface PluginToolsResult {
   tools: PluginMcpToolDescriptor[];
 }
 
+/** One running plugin's session actions this conversation may call, as its manifest declares them. */
+export interface PluginActionsEntry {
+  plugin: string;
+  actions: Array<{ id: string; title: string; params?: string }>;
+}
+
+export interface PluginActionsResult {
+  plugins: PluginActionsEntry[];
+}
+
 /**
  * Zod schema per action kind. Each arm maps one-to-one to the IpcAction union below;
  * a new action must be added in both, kept aligned at compile time via z.infer.
@@ -603,6 +613,12 @@ const IpcActionSchema = z.discriminatedUnion('kind', [
       kind: z.literal('plugin-tools'),
     })
     .strict(),
+  z
+    .object({
+      kind: z.literal('plugin-actions'),
+      plugin: z.string().min(1).max(64).optional(),
+    })
+    .strict(),
 ]);
 
 const IpcRequestSchema = z
@@ -784,7 +800,8 @@ export type IpcAction =
   | { kind: 'sessions-list'; days?: number; limit?: number; before?: number }
   | { kind: 'sessions-send'; session: string; text: string }
   | { kind: 'plugin-call'; plugin: string; action: string; params?: Record<string, unknown>; timeoutMs?: number }
-  | { kind: 'plugin-tools' };
+  | { kind: 'plugin-tools' }
+  | { kind: 'plugin-actions'; plugin?: string };
 
 // Compile-time alignment: the zod-inferred type must equal the hand-written union;
 // if either side drifts, this type errors.

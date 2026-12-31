@@ -12,6 +12,7 @@ import type {
   IterateShowResult,
   IterateTextResult,
   ListChannelsResult,
+  PluginActionsResult,
   PluginCallResult,
   ScheduleListResult,
   ScheduleLogResult,
@@ -303,6 +304,26 @@ function fetchFileHint(messages: InboundMessage[], wantAttachments: boolean): st
   const linked = attached ?? messages.map((m) => /\bf\/[0-9a-f]{32}\b/.exec(m.content ?? '')?.[0]).find((l) => l !== undefined);
   if (!linked) return undefined;
   return `An f/<id> link is behind the web UI's login, so curl gets a login page: fetch it with \`fleetherd fetch-file ${linked}\`.`;
+}
+
+/** plugin-actions: one row per action, so the id to pass to plugin-call and its params sit side by side. */
+function renderPluginActions(data: unknown, action: IpcAction): string {
+  const plugins = (data as Partial<PluginActionsResult> | undefined)?.plugins ?? [];
+  const asked = action.kind === 'plugin-actions' ? action.plugin : undefined;
+  if (plugins.length === 0) {
+    return toon({
+      count: 0,
+      note: asked
+        ? `plugin ${asked} is not enabled, not running, or has no action this conversation may call`
+        : 'no running plugin has an action this conversation may call',
+    });
+  }
+  const actions = plugins.flatMap((p) => p.actions.map((a) => ({ plugin: p.plugin, id: a.id, does: a.title, params: a.params ?? '' })));
+  return toon({
+    count: actions.length,
+    actions,
+    help: "Call one with `fleetherd plugin-call <plugin> <id> '<json>'`, or `-` for the JSON and it on stdin.",
+  });
 }
 
 /** fetch-file: where the file now is, which is the one thing the agent does anything with. */
@@ -664,6 +685,7 @@ function renderSkillFile(data: unknown, raw: boolean): ReverseOutput {
 const DATA_PRINTERS: Partial<Record<IpcAction['kind'], (data: unknown, action: IpcAction) => string>> = {
   'voice-log': renderVoiceLog,
   'fetch-file': renderFetchFile,
+  'plugin-actions': renderPluginActions,
   'list-channels': renderChannels,
   'schedule-add': renderScheduleTask,
   'schedule-edit': renderScheduleTask,

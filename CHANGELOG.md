@@ -5,6 +5,10 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **Agents can see what a gateway plugin lets them do and do it themselves: `fleetherd plugin-actions [plugin]` lists, for the asking conversation, each running plugin's actions with what they do and the JSON they take.** A plugin's `contributes.sessionActions` entries take an optional `params` text (at most 1000 characters) for that, and the iteration plugin fills it in for every `manage.*` action. The skill every agent reads and `fleetherd help plugins` now say to make such a call yourself rather than asking an agent that works for the plugin, and the `iterate` pages say they are about the built-in iteration only. Until now nothing an agent reads mentioned plugins: it had to find an action's name and fields in the plugin's manifest or code, and the only advice it had, written for the built-in iteration, sent it to the iteration's main agent, which spent a turn of that agent on a call it could have made itself.
+
 ## [4.6.0] - 2026-12-31
 
 ### Changed
