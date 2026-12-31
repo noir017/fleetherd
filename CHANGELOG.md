@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [4.11.0] - 2026-12-31
+
 ### Added
 
 - **A plugin card's button can open one of the plugin's views (`openView: { view, params?, key? }` on a card action).** The Web UI opens it beside the topic without a round trip to the plugin, and such a button does not mark the topic as waiting for you. On other platforms the card says to open the topic in the web UI. Both SDKs have the field.
