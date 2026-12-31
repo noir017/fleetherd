@@ -2,6 +2,7 @@ import type { TemplateResult } from '../../base/html.js';
 import type { Disposable } from '../../base/lifecycle.js';
 import type { ViewContribution } from '../../plugins/api.js';
 import type { OverlayManager } from '../../services/overlays.js';
+import { isLocalizedText, type LocalizedText } from '../../../../../core/localized-text.js';
 import type { GatewayPluginDetail, GatewayPluginListItem } from '../../../../workbench.js';
 import type { GatewayPluginsShellState } from './shell-state.js';
 import type { PluginViewDockAdapter, PluginViewPlacementController } from './view-placement.js';
@@ -26,13 +27,13 @@ export function pluginSideViewId(plugin: string, view: string): string {
 
 export interface GatewayPluginEditorInput {
   readonly id: string;
-  readonly name?: string;
+  readonly name?: LocalizedText;
 }
 
 export interface GatewayPluginViewEditorInput {
   readonly plugin: string;
   readonly view: string;
-  readonly title?: string;
+  readonly title?: LocalizedText;
   readonly topic?: string;
   readonly params?: Record<string, unknown>;
   /** Names the panel in place of the params: an open one with the same key takes new params where it is. */
@@ -74,11 +75,18 @@ export interface GatewayPluginsListResponse {
   readonly plugins?: readonly GatewayPluginListItem[];
 }
 
+function localizedTextField(rec: Record<string, unknown>, key: string): LocalizedText | undefined {
+  const value = rec[key];
+  if (typeof value === 'string') return value.trim() || undefined;
+  if (isLocalizedText(value)) return value;
+  return undefined;
+}
+
 export function parseGatewayPluginEditorInput(input: unknown): GatewayPluginEditorInput | null {
   if (!input || typeof input !== 'object') return null;
   const rec = input as Record<string, unknown>;
   if (typeof rec.id !== 'string' || !rec.id.trim()) return null;
-  const name = typeof rec.name === 'string' && rec.name.trim() ? rec.name.trim() : undefined;
+  const name = localizedTextField(rec, 'name');
   return { id: rec.id.trim(), ...(name ? { name } : {}) };
 }
 
@@ -93,7 +101,7 @@ export function parseGatewayPluginViewEditorInput(input: unknown): GatewayPlugin
   const plugin = trimmedField(rec, 'plugin');
   const view = trimmedField(rec, 'view');
   if (!plugin || !view) return null;
-  const title = trimmedField(rec, 'title');
+  const title = localizedTextField(rec, 'title');
   const topic = trimmedField(rec, 'topic');
   const key = trimmedField(rec, 'key')?.slice(0, 200);
   const params =

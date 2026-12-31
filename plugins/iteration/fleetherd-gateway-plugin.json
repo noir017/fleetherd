@@ -1,6 +1,9 @@
 {
   "id": "iteration",
-  "name": "Iteration",
+  "name": {
+    "default": "Iteration",
+    "zh-CN": "迭代"
+  },
   "version": "0.7.0",
   "apiVersion": 1,
   "entry": {
@@ -33,7 +36,10 @@
       {
         "id": "iterations-nav",
         "where": "activity",
-        "title": "Iterations",
+        "title": {
+          "default": "Iterations",
+          "zh-CN": "迭代"
+        },
         "icon": "iterate",
         "show": "always",
         "view": "iterations-side"
@@ -42,13 +48,19 @@
     "views": [
       {
         "id": "iterations",
-        "title": "Iterations",
+        "title": {
+          "default": "Iterations",
+          "zh-CN": "迭代"
+        },
         "place": "page",
         "ui": 1
       },
       {
         "id": "iterations-side",
-        "title": "Iterations",
+        "title": {
+          "default": "Iterations",
+          "zh-CN": "迭代"
+        },
         "place": "side",
         "ui": 1
       }

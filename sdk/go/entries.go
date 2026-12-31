@@ -17,11 +17,65 @@ const (
 
 // EntryItem describes one dynamic entry state in ui.set-entries.
 // Badge may be nil (clear), a non-negative integer, or the string "dot".
+// Set TitleLocalized to send a localized title object; otherwise Title is sent as a plain string.
 type EntryItem struct {
-	ID      string `json:"id"`
-	Visible bool   `json:"visible"`
-	Title   string `json:"title,omitempty"`
-	Badge   any    `json:"badge,omitempty"`
+	ID             string         `json:"id"`
+	Visible        bool           `json:"visible"`
+	Title          string         `json:"-"`
+	TitleLocalized *LocalizedText `json:"-"`
+	Badge          any            `json:"badge,omitempty"`
+}
+
+type entryItemWire struct {
+	ID      string          `json:"id"`
+	Visible bool            `json:"visible"`
+	Title   json.RawMessage `json:"title,omitempty"`
+	Badge   any             `json:"badge,omitempty"`
+}
+
+func (e EntryItem) MarshalJSON() ([]byte, error) {
+	wire := entryItemWire{
+		ID:      e.ID,
+		Visible: e.Visible,
+		Badge:   e.Badge,
+	}
+	if e.TitleLocalized != nil && !e.TitleLocalized.IsEmpty() {
+		raw, err := json.Marshal(e.TitleLocalized)
+		if err != nil {
+			return nil, err
+		}
+		wire.Title = raw
+	} else if e.Title != "" {
+		raw, err := json.Marshal(e.Title)
+		if err != nil {
+			return nil, err
+		}
+		wire.Title = raw
+	}
+	return json.Marshal(wire)
+}
+
+func (e *EntryItem) UnmarshalJSON(data []byte) error {
+	var wire entryItemWire
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	e.ID = wire.ID
+	e.Visible = wire.Visible
+	e.Badge = wire.Badge
+	e.Title = ""
+	e.TitleLocalized = nil
+	if len(wire.Title) > 0 && string(wire.Title) != "null" {
+		var lt LocalizedText
+		if err := json.Unmarshal(wire.Title, &lt); err != nil {
+			return err
+		}
+		e.Title = lt.Default()
+		if len(lt.Translations) > 0 {
+			e.TitleLocalized = &lt
+		}
+	}
+	return nil
 }
 
 // SetEntriesParams is the request payload for ui.set-entries.

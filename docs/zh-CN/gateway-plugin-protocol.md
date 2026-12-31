@@ -426,10 +426,11 @@
 
 | 方法 | 方向 | 请求 `params` | 响应 `result` |
 | --- | --- | --- | --- |
-| `ui.set-entries` | 插件 → 网关 | `{ conversation?, items: [{ id, visible, title?, badge?: number \| "dot" \| null }] }` | `{ ok: true, scope, count }` |
+| `ui.set-entries` | 插件 → 网关 | `{ conversation?, items: [{ id, visible, title?: LocalizedText, badge?: number \| "dot" \| null }] }` | `{ ok: true, scope, count }` |
 | `ui.action` | 网关 → 插件 | `{ entry, action, context: { operator, actor, pluginId, conversation?, topic?, message? } }` | `{ message?, openView?: { view, topic?, params? } }` |
 
 - **作用域与整包替换**：`ui.set-entries` 对目标作用域做全量替换（省略 `conversation` 为 `"global"`，否则仅作用于该 `conversation`）。会话级更新要求插件拥有该托管话题或已在该会话中获得会话动作授权。
+- **多语言标题**：`contributes.entries[]` 与 `ui.set-entries` 的 `title` 均接受 `LocalizedText`（纯字符串或带必填 `"default"` 键的 BCP-47 语言映射对象，与清单规则一致）。TypeScript SDK（`sdk/typescript/src/localized-text.ts`）与 Go SDK（`sdk/go/localized_text.go` 及 `EntryItem.TitleLocalized`）均已提供对应类型与辅助方法。
 - **动作调用与 `openView` 校验**：`POST /api/gateway-plugins/entries/action` 携带网关签发的 `context` 转发到 `ui.action`。若插件返回 `openView`，其中 `openView.view` 必须是同一插件已声明的视图。
 - **HTTP 路由与 SSE**：`GET /api/gateway-plugins/entries` 返回所有运行中插件解析后的入口；入口变更通过 WebUI SSE 推送 `gateway-plugin-entries-changed`。插件停止、崩溃、停用或会话结束时自动清空对应状态。
 - **托管话题人工控制**：`POST /api/topics/managed-control` 接收 `{ topic, action }`（`"pause" | "resume" | "takeover" | "handback" | "terminate" | "pause-all" | "resume-all"`），执行 B17/B18 人高于插件的状态机约束（`pause-all`/`resume-all` 仅限主话题），插件离线时同样可用，成功后立即重播话题列表。

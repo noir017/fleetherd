@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { defaultLocalizedText, type LocalizedText } from '../../core/localized-text.js';
 import { configDir } from '../../config/load.js';
 import { secrets } from '../../config/redact.js';
 import type { ManagedTopicSection } from '../../platform/workbench.js';
@@ -161,7 +162,7 @@ export interface GatewayPluginSnapshot {
   readonly path?: string;
   readonly configId?: string;
   readonly state: GatewayPluginState;
-  readonly name?: string;
+  readonly name?: LocalizedText;
   readonly version?: string;
   readonly pid?: number;
   readonly reason?: string;
@@ -289,7 +290,7 @@ interface PluginRuntime {
   configKey: string;
   configPath?: string;
   configId?: string;
-  name: string;
+  name: LocalizedText;
   version: string;
   declaredCapabilities: {
     readonly required: readonly string[];
@@ -304,7 +305,7 @@ interface ActivePlugin {
   readonly id: string;
   readonly path?: string;
   readonly configId?: string;
-  readonly name: string;
+  readonly name: LocalizedText;
   readonly version: string;
   readonly declaredCapabilities: {
     readonly required: readonly string[];
@@ -777,7 +778,10 @@ export class GatewayPluginSupervisor {
         eventBus: this.eventBus,
         isPluginEnabled: (pluginId) => this.plannedFingerprints.has(pluginId),
         isPluginReady: (pluginId) => this.getReadySession(pluginId) !== undefined,
-        pluginDisplayName: (pluginId) => this.active.get(pluginId)?.manifest.name,
+        pluginDisplayName: (pluginId) => {
+          const name = this.active.get(pluginId)?.manifest.name;
+          return name !== undefined ? defaultLocalizedText(name) : undefined;
+        },
       });
     return { catalog, caller, events, sessionActions, topics, cards };
   }

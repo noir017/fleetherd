@@ -146,7 +146,7 @@ plugins:
 | 字段 | 必填 | 说明 |
 |---|---|---|
 | `id` | 是 | 插件唯一标识，需满足 `^[a-z][a-z0-9-]{1,40}$`，不能与保留的内置标识（`topics`、`topic`、`history`、`schedules`、`reviews`、`skills`、`notifications`、`settings`、`changes`、`files`、`terminal`、`reader`、`status`、`palette`）冲突，也不能与同一批中的其他插件重复。 |
-| `name` | 是 | 非空显示名称。 |
+| `name` | 是 | 非空显示名称（`LocalizedText`：纯字符串或 `{ "default": "...", "<语言标签>": "..." }`）。 |
 | `version` | 是 | 符合 SemVer 2.0.0 格式的插件版本号（如 `1.0.0`、`0.2.0-beta.1`）。 |
 | `apiVersion` | 是 | 正整数协议大版本，本版只支持 `1`。 |
 | `engines.fleetherd` | 否 | 兼容的网关版本范围：由空格分隔的一个或多个比较器（`>=`、`<` 或 `^` 紧跟完整的三段 `major.minor.patch` 版本号），所有条件须同时满足。 |
@@ -157,10 +157,19 @@ plugins:
 | `capabilities.required` | 否 | 插件必需的能力名数组，无重复，格式为 `^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$`。清单校验只检查写法，网关是否支持在握手阶段协商。 |
 | `capabilities.optional` | 否 | 同格式的可选能力名数组，无重复，且不能与 `required` 中的能力重叠。 |
 | `contributes.settings` | 否 | 声明式设置数组，每项 `key`（`^[a-z][a-z0-9._-]{0,63}$`）须唯一，详见下表。 |
-| `contributes.commands` | 否 | 命令声明数组，每项包含唯一 `id`（`^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$`）、必填 `title` 和可选 `description`。 |
+| `contributes.commands` | 否 | 命令声明数组，每项包含唯一 `id`（`^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$`）、必填 `title`（`LocalizedText`）和可选 `description`（`LocalizedText`）。 |
 | `contributes.topicSection` | 否 | 可选的侧边栏话题栏目声明，目前支持 `"iterate"`，使该插件的托管会话归入带计数的「迭代」栏目并与内置迭代并列显示。 |
-| `services.provides` | 否 | 插件对外提供的服务数组，每项包含唯一 `id`（小写点分段，不允许大写或空格）、完整 SemVer `version`、非空 `title`，以及可选的 `actions`（唯一 `id`、`title`、布尔值 `effect` 表示是否有副作用）和 `events`（唯一 `id`、`title`）。 |
+| `services.provides` | 否 | 插件对外提供的服务数组，每项包含唯一 `id`（小写点分段，不允许大写或空格）、完整 SemVer `version`、非空 `title`（`LocalizedText`），以及可选的 `actions`（唯一 `id`、`title` 为 `LocalizedText`、布尔值 `effect` 表示是否有副作用）和 `events`（唯一 `id`、`title` 为 `LocalizedText`）。 |
 | `services.uses` | 否 | 插件要发现和使用的服务数组，每项包含唯一 `id`、版本范围 `version`（同 `engines.fleetherd` 语法）、可选布尔值 `optional`，以及可选的唯一 `actions` / `events` 标识列表。在 `config.yaml` 中启用插件即信任其清单声明：写明的才可见可用，没写的一律不可见。 |
+
+### 清单多语言文案（`LocalizedText`）
+
+清单中所有面向人展示的文本字段（`name`、`contributes.entries[].title`、`contributes.views[].title`、`contributes.settings[]` 的 `title` / `description` / `group` / `itemTitle` / `fields[].title` / `fields[].description`、`contributes.commands[]` 的 `title` / `description` 以及 `services.provides[]` 的 `title` / `actions[].title` / `events[].title`）统一支持以下两种写法：
+
+- 纯字符串（与旧版清单完全兼容）；或
+- 带必填 `"default"` 键的 JSON 对象，例如 `{ "default": "Iterations", "zh-CN": "迭代" }`。其余键须为符合 `^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$` 的 BCP-47 语言标签，且每个值均须满足对应字段的非空与长度约束。
+
+WebUI 会按当前界面语言即时解析（精确匹配 → 逐级去子标签回退，如 `zh-Hans-CN` → `zh-Hans` → `zh` → 回退到 `"default"`），切换语言后无需刷新页面立即生效。写给 agent 看的说明（`contributes.sessionActions`、`contributes.tools`）保持纯字符串不变。
 
 ### 插件间服务声明（`services`）
 

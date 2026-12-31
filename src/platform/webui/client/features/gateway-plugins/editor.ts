@@ -1,4 +1,5 @@
 import { unsafeHTML } from 'lit-html/directives/unsafe-html.js';
+import { resolveLocalizedText, type LocalizedText } from '../../../../../core/localized-text.js';
 import type {
   GatewayPluginDetail,
   GatewayPluginEntrySummary,
@@ -12,7 +13,7 @@ import { icon, isKnownIconName } from '../../../icons.js';
 import { html, nothing, render, type TemplateResult } from '../../base/html.js';
 import { DisposableStore, toDisposable } from '../../base/lifecycle.js';
 import { openConfirmDialog, renderEmptyState, renderNotice, renderStatusDot, renderTag } from '../../components/index.js';
-import { onLocaleChange, t as tr } from '../../i18n/index.js';
+import { getLocale, onLocaleChange, t as tr } from '../../i18n/index.js';
 import { GATEWAY_PLUGIN_LOG_LIMIT, renderLogsSection } from './logs-section.js';
 import { renderSettingsSection, SettingsDraftModel, type SettingDraftValue } from './settings-form.js';
 import type { GatewayPluginSaveOutcome, GatewayPluginsStore } from './store.js';
@@ -122,7 +123,7 @@ function renderViewsSection(
       ${views.map(
         (v) => html`<div class="fh-gwp-view-row" data-gwp-view-item=${v.id}>
           <div class="fh-gwp-view-row-info">
-            <span class="fh-gwp-view-row-title">${v.title}</span>
+            <span class="fh-gwp-view-row-title">${resolveLocalizedText(v.title, getLocale())}</span>
             <span class="fh-gwp-meta-id">${v.id}</span>
             ${renderTag({ label: tr(`gwPlugins.viewPlace.${v.place}`), tone: 'neutral' })}
           </div>
@@ -163,7 +164,7 @@ function renderEntriesSection(plugin: GatewayPluginListItem): TemplateResult | t
         return html`<div class="fh-gwp-view-row" data-gwp-entry-item=${entry.id}>
           <div class="fh-gwp-view-row-info">
             <span class="fh-gwp-entry-icon" aria-hidden="true">${unsafeHTML(svg)}</span>
-            <span class="fh-gwp-view-row-title">${entry.title}</span>
+            <span class="fh-gwp-view-row-title">${resolveLocalizedText(entry.title, getLocale())}</span>
             <span class="fh-gwp-meta-id">${entry.id}</span>
             ${renderTag({ label: tr(`gwPlugins.entryWhere.${entry.where}`), tone: 'neutral' })}
             ${renderTag({ label: tr(`gwPlugins.entryShow.${entry.show}`), tone: 'neutral' })}
@@ -196,7 +197,7 @@ function renderPluginHeader(plugin: GatewayPluginListItem, nowMs: number, onRefr
       <div class="fh-gwp-header-main">
         <div class="fh-gwp-header-title-row">
           ${renderStatusDot({ status: tone.dot, pulsing: plugin.state === 'starting' })}
-          <h2 class="fh-gwp-plugin-name">${plugin.name}</h2>
+          <h2 class="fh-gwp-plugin-name">${resolveLocalizedText(plugin.name, getLocale())}</h2>
           ${renderTag({ label: stateLabel(plugin.state), tone: tone.tag })}
           ${plugin.version ? renderTag({ label: tr('gwPlugins.version', { version: plugin.version }), tone: 'neutral' }) : nothing}
           ${plugin.failureCount > 0
@@ -254,7 +255,7 @@ export class GatewayPluginEditor implements GatewayPluginPanelComponent {
   private readonly _disposables = new DisposableStore();
   private _panelCtx: GatewayPluginPanelInitContext | null = null;
   private _pluginId = '';
-  private _fallbackName = '';
+  private _fallbackName: LocalizedText = '';
   private _detail: GatewayPluginDetail | null = null;
   private _model: SettingsDraftModel | null = null;
   private _detailError: string | null = null;
@@ -284,7 +285,14 @@ export class GatewayPluginEditor implements GatewayPluginPanelComponent {
         void this._refreshLive();
       }),
     );
-    this._disposables.add(toDisposable(onLocaleChange(() => this._paint())));
+    this._disposables.add(
+      toDisposable(
+        onLocaleChange(() => {
+          this._paint();
+          this._updateTitle();
+        }),
+      ),
+    );
   }
 
   init(params: unknown, initCtx: GatewayPluginPanelInitContext): void {
@@ -316,7 +324,8 @@ export class GatewayPluginEditor implements GatewayPluginPanelComponent {
 
   unsaved(): string | null {
     if (!this._model?.isDirty()) return null;
-    const name = this._detail?.plugin.name || this._fallbackName || this._pluginId;
+    const rawName = this._detail?.plugin.name ?? this._fallbackName ?? this._pluginId;
+    const name = resolveLocalizedText(rawName, getLocale());
     return tr('gwPlugins.confirmDiscard', { name });
   }
 
@@ -335,7 +344,8 @@ export class GatewayPluginEditor implements GatewayPluginPanelComponent {
 
   private _updateTitle(): void {
     if (!this._panelCtx) return;
-    const base = this._detail?.plugin.name || this._fallbackName || tr('gwPlugins.title');
+    const rawBase = this._detail?.plugin.name ?? this._fallbackName;
+    const base = rawBase ? resolveLocalizedText(rawBase, getLocale()) : tr('gwPlugins.title');
     this._panelCtx.api.setTitle(this._model?.isDirty() ? `${base} *` : base);
   }
 
@@ -367,7 +377,7 @@ export class GatewayPluginEditor implements GatewayPluginPanelComponent {
     }
   }
 
-  private async _confirmSwitch(nextId: string, nextName: string): Promise<void> {
+  private async _confirmSwitch(nextId: string, nextName: LocalizedText): Promise<void> {
     const question = this.unsaved();
     if (question) {
       const ok = this._deps.overlays
