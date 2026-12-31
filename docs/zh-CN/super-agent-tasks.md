@@ -125,9 +125,9 @@
 | B10 | 没做 | B02, A13 | §4 支持 Super Agent 自主跨会话投递，保留来源和排队机制 | 普通 Agent 仍需确认时验证自主投递，覆盖排队、重复、防循环、受限目标和回执 | `src/daemon/plugins/`, `src/daemon/cross-session.ts`, `docs/security-invariants.md` |
 | B11 | 没做 | B01 | §5 用 modernc.org/sqlite 建立插件独立数据库、迁移与事务测试 | 禁用 CGO 在两种架构编译，验证空库、重复迁移、事务中断和重开，数据库未触碰会话库 | `plugins/super-agent/` |
 | B12 | 没做 | B11 | §5 持久化原始消息引用、跟进状态、事件游标和投递回执 | 同事件重放两次，模拟写入前后断电，游标不超前且未知回执不能触发重发 | `plugins/super-agent/` |
-| B13 | 没做 | B11 | §5 复用 `sdk/go/memory` 在独立 SQLite 空间保存 Markdown 核心笔记和分项笔记 | 验证分层键、非法路径、搜索、来源、历史版本、旧版本冲突、写入中断、归档恢复和删除。迭代同名笔记互不影响，记忆不能改行为指令 | `plugins/super-agent/` |
+| B13 | 没做 | B11 | §5 在网关侧保存唯一的 `MEMORY.md` 并强制校验长度 | 刚好达到上限可保存，多一个字符则保留原文并返回长度和上限。验证中文计数、写入中断和并发冲突 | `plugins/super-agent/` |
 | B14 | 完成 | B02, R21 | §3 将会话工具扩展至托管话题，按绑定撤销 | 用假工具测试重名、跨会话、插件退出后调用及外部 MCP 同等调用，不向其他会话额外挂载 | `src/daemon/plugins/`, `src/ipc/`, `src/daemon/agent-acp.ts` |
-| B15 | 没做 | B05, B13, B14 | §5 为绑定会话提供 `memory_list`、`memory_put`、`memory_delete`，主对话和值班可读写，工作会话只读 | 本地和模拟远端通过工具与 `plugin-call` 读到同一笔记。两种入口都拒绝工作会话写入、归档、恢复或删除，换绑后旧调用失效，普通话题看不到也不能调用 | `plugins/super-agent/`, `src/daemon/plugins/` |
+| B15 | 没做 | B05, B13, B14 | §5 通过现有插件通道读写 `MEMORY.md` | 本地和模拟远端读取同一文件，主对话和值班可更新，工作会话只读，旧绑定失效 | `plugins/super-agent/`, `src/daemon/plugins/` |
 | B16 | 完成（网关部分） | B05, B12, B04 | §4 支持不同 Agent 在独立工作会话并行处理各自任务 | 自主派两项任务给不同 Agent，核对各自子话题的工具流、进度和结果链接。暂停一项时不再启动该任务，另一项和主对话继续，完成后释放资源 | `src/daemon/plugins/`, `src/daemon/delegation.ts`, `plugins/super-agent/` |
 | B17 | 完成 | B16 | §4 实现单会话暂停、恢复、显式接管、交还和终止的状态转换 | 用状态表覆盖插话不接管、重启保留、人工可写、自动调度被拒、终止后迟到事件无效 | `src/core/`, `src/daemon/plugins/` |
 | B18 | 完成 | B17 | §4 在入队和实际执行两处落实控制权检查，增加全部暂停 | 先排队再接管或全停，验证无自动唤醒，恢复仍保留单独暂停，停止不留后台任务 | `src/daemon/plugins/`, `src/daemon/conversation-turns.ts` |
@@ -138,13 +138,13 @@
 | B23 | 没做 | B22, B14 | §5 通过 Agent 工具和 WebUI 查看差异、编辑和应用指令 | 在聊天中提交理由、拒绝、接受、编辑后确认和回滚，验证版本与页面一致 | `plugins/super-agent/`, `src/platform/webui/`, `src/platform/workbench.ts` |
 | B24 | 没做 | B06, B07, B08, B09, B12 | §4、§6 按话题记录检查位置，提供新增对话、话题内最后一条用户消息时间、运行状态及可用的后台任务信息，限制单次输入 | 用 100 个话题、多项定时和迭代验证只取变化及必要原文，断档回补，截断有提示。后台任务数未知与零应能区分 | `plugins/super-agent/` |
 | B25 | 没做 | B24, B05, B10 | §4、§6 支持按需报告、重点跟进和 Agent 管理事件订阅 | 用户或 Agent 可指定重点，保留目标和来源。通过工具查询、调整范围、订阅和退订，验证重启、排队、完成和取消，报告附证据链接 | `plugins/super-agent/` |
-| B26 | 没做 | B15, B16, B24 | §5 主对话和值班 Agent 从工作记录增量整理共享记忆 | 多个工作会话并行交回结果。模拟主对话和值班同时更新，冲突时重读合并。空增量零调用，写入成功后推进整理位置，失败重试不漏不重 | `plugins/super-agent/` |
+| B26 | 没做 | B15, B16, B24 | §5 主对话和值班 Agent 根据新增工作记录更新 `MEMORY.md` | 超限后精简重写，冲突时重读合并，成功后才推进整理位置。没有增量时跳过，失败重试不漏不重 | `plugins/super-agent/` |
 | B27 | 没做 | B26, B18 | §5 接入主会话空闲、计划更换主会话前和异常恢复后的整理触发 | 假时钟验证三个触发并发时只整理一次，值班换批不单独触发整理，接管或暂停时延后，失败可补齐 | `plugins/super-agent/` |
 | B28 | 完成 | B03, B17 | §5 网关提供回合边界重建底层会话的接口，保留置顶话题身份 | 忙碌、接管时拒绝替换，创建失败保留旧绑定，成功后旧消息仍可查，不发压缩命令 | `src/daemon/plugins/`, `src/daemon/conversation-controls.ts` |
 | B29 | 没做 | B27, B28 | §5 接通短窗口恢复策略，区分原生压缩、无用量和缓存过期 | 模拟约 256K 窗口和无用量，验证分批读取、换会话恢复未办事项、不因缓存过期重建，不猜精确阈值 | `plugins/super-agent/` |
 | B30 | 没做 | B05 | §3 实现插件命令注册、命名空间和退出时注销 | 注册两个同名贡献，验证内置命令优先、错误来源拒绝、退出后无残留命令 | `src/daemon/plugins/`, `src/core/command-translate.ts`, `src/platform/webui/client/plugins/` |
 | B31 | 没做 | B30, B25 | §3 在主话题提供简报命令和话题菜单的跟进入口，使用声明式贡献 | 从普通话题发起跟进，检查目标标识、确认、回执与取消，停用插件后菜单消失 | `plugins/super-agent/`, `src/platform/webui/client/features/topics/`, `src/platform/webui/client/plugins/` |
-| B32 | 没做 | B15 | §7 在插件管理页按需展示长期记忆和归档，保持行为指令分区独立 | 查询核心笔记和归档，验证分页、空状态与过期版本，Markdown 不能注入脚本或覆盖行为指令 | `plugins/super-agent/`, `src/platform/webui/client/`, `src/daemon/plugins/` |
+| B32 | 没做 | B15 | §7 在插件管理页显示 `MEMORY.md` | 验证空文件和正文显示，Markdown 不能注入脚本或覆盖行为指令 | `plugins/super-agent/`, `src/platform/webui/client/`, `src/daemon/plugins/` |
 | B33 | 没做 | B12, B18, B20 | §4 插件重启时按稳定任务 ID 对账、重连在途会话，无法确认的操作标为待核对 | 分别在启动前、启动后回执前和完成后模拟掉线，检查无重复工作、无误重启及接管状态保留 | `plugins/super-agent/`, `src/daemon/plugins/` |
 | B34 | 没做 | B16, B24 | §5 把超量历史分析拆为有界分页临时工作，主会话只接收结论和证据位置 | 用超出单次输入预算的历史测试分页、取消和失败重做，核对原文定位与主会话输入量 | `plugins/super-agent/` |
 | B35 | 没做 | B19, B21, B23, B29, B31, B32, B33, B34 | §8 补齐主话题到工作会话的重启回归和内存测量入口 | 从普通话题委托 Agent 启停插件、派工、接管、交还和重开归档。验证重启恢复，记录空闲与巡检内存和复现命令 | `test/gateway-plugins/`, `test/e2e/webui/`, `docs/` |
