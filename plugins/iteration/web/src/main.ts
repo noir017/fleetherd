@@ -37,9 +37,9 @@ function makeCtx(client: WebviewClient, locale: string): Ctx {
     api: new Api(client),
     t,
     locale,
-    openIteration: (id, title) => client.openView(PAGE_VIEW, { params: { iteration: id }, key: `iteration:${id}`, title: title || id }),
-    openCreate: () => client.openView(PAGE_VIEW, { params: { page: 'create' }, key: 'create', title: t('new') }),
-    openDecisions: () => client.openView(PAGE_VIEW, { params: { page: 'decisions' }, key: 'decisions', title: t('decide') }),
+    openIteration: (id, title) => client.openView(PAGE_VIEW, { params: { iteration: id }, key: `iteration:${id}`, title: title || id, mode: 'fullscreen' }),
+    openCreate: () => client.openView(PAGE_VIEW, { params: { page: 'create' }, key: 'create', title: t('new'), mode: 'fullscreen' }),
+    openDecisions: () => client.openView(PAGE_VIEW, { params: { page: 'decisions' }, key: 'decisions', title: t('decide'), mode: 'fullscreen' }),
   };
 }
 

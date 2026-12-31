@@ -61,6 +61,7 @@ function makeFakeDock(opts?: { mode?: PluginViewShellMode; solo?: boolean; width
 
   const dock: PluginViewDockAdapter & {
     addRawPanel: typeof addRawPanel;
+    movePanelToGroup: (id: string, groupId: string) => void;
     setMode: (m: PluginViewShellMode) => void;
     setWidth: (w: number) => void;
     drawerClosedCount: () => number;
@@ -68,6 +69,18 @@ function makeFakeDock(opts?: { mode?: PluginViewShellMode; solo?: boolean; width
   } = {
     lastOpenPosition: undefined,
     addRawPanel,
+    movePanelToGroup: (id, groupId) => {
+      const p = panels.get(id);
+      if (!p) return;
+      const oldList = groups.get(p.group);
+      if (oldList) {
+        const idx = oldList.indexOf(p);
+        if (idx >= 0) oldList.splice(idx, 1);
+      }
+      if (!groups.has(groupId)) groups.set(groupId, []);
+      p.group = groupId;
+      groups.get(groupId)!.push(p);
+    },
     setMode: (m) => {
       mode = m;
     },
@@ -150,32 +163,121 @@ describe('PluginViewPlacementController (R02)', () => {
     expect(pluginViewPanelId({ plugin: 'demo', view: 'board', topic: 't2', params: { a: 1, b: 2 } })).not.toBe(a);
   });
 
-  it('places right beside chat on desktop, reuses existing right group, and deduplicates existing view', () => {
+  it('splits right beside topic by default on wide desktop, reuses right group, and falls back when narrow/tablet/solo', () => {
     const dock = makeFakeDock({ mode: 'desktop', width: 1200 });
     dock.addRawPanel('main', 'topic:main', 'editor:topic');
     const ctrl = new PluginViewPlacementController(dock, document, window);
 
-    // First view splits right of main chat group
-    const ref1 = ctrl.openView({ plugin: 'demo', view: 'board', topic: 't1' });
+    // First regular view splits right beside the topic
+    const ref1 = ctrl.openView({ plugin: 'demo', view: 'board' });
     expect(ref1).toBeDefined();
     expect(dock.lastOpenPosition).toEqual({ referencePanel: 'topic:main', direction: 'right' });
+    expect(dock.getGroups()).toHaveLength(2);
+    expect(ref1!.group).not.toBe('main');
+    expect(ctrl.isFullscreen(ref1!.id)).toBe(false);
 
-    // Opening same (plugin, view, topic) focuses existing panel without creating a duplicate
-    const ref1Again = ctrl.openView({ plugin: 'demo', view: 'board', topic: 't1' });
+    // Opening the same view again focuses the existing panel without creating a duplicate
+    const ref1Again = ctrl.openView({ plugin: 'demo', view: 'board' });
     expect(ref1Again?.id).toBe(ref1!.id);
     expect(dock.getGroups()).toHaveLength(2);
 
-    // Second different view reuses the existing right group instead of creating a third split
-    const ref2 = ctrl.openView({ plugin: 'demo', view: 'logs', topic: 't1' });
+    // Second regular view reuses the existing right group instead of creating a third split
+    const ref2 = ctrl.openView({ plugin: 'demo', view: 'logs' });
     expect(ref2).toBeDefined();
+    expect(dock.lastOpenPosition).toEqual({ group: ref1!.group, direction: 'within' });
     expect(dock.getGroups()).toHaveLength(2);
     expect(ref2!.group).toBe(ref1!.group);
 
-    // Narrow width falls back to within active group instead of splitting
+    // Explicit mode: 'right' follows the same split-right behavior
+    const explicitRightDock = makeFakeDock({ mode: 'desktop', width: 1200 });
+    explicitRightDock.addRawPanel('main', 'topic:main', 'editor:topic');
+    expect(resolvePluginViewPosition(explicitRightDock, 'right')).toEqual({
+      referencePanel: 'topic:main',
+      direction: 'right',
+    });
+
+    // Narrow desktop, tablet, and solo fall back to opening within the active group
     const narrowDock = makeFakeDock({ mode: 'desktop', width: 500 });
     narrowDock.addRawPanel('main', 'topic:main', 'editor:topic');
     expect(resolvePluginViewPosition(narrowDock)).toEqual({ group: 'main', direction: 'within' });
 
+    const tabletDock = makeFakeDock({ mode: 'tablet', width: 900 });
+    tabletDock.addRawPanel('main', 'topic:main', 'editor:topic');
+    expect(resolvePluginViewPosition(tabletDock)).toEqual({ group: 'main', direction: 'within' });
+
+    const soloDock = makeFakeDock({ mode: 'desktop', solo: true, width: 1200 });
+    soloDock.addRawPanel('main', 'topic:main', 'editor:topic');
+    expect(resolvePluginViewPosition(soloDock)).toEqual({ group: 'main', direction: 'within' });
+
+    ctrl.dispose();
+  });
+
+  it('opens mode: fullscreen in active group without splitting (with or without existing splits), reuses on reopen, and restores layout on exit/close', () => {
+    const dock = makeFakeDock({ mode: 'desktop', width: 1200 });
+    dock.addRawPanel('main', 'topic:main', 'editor:topic');
+    const ctrl = new PluginViewPlacementController(dock, document, window);
+
+    // 1. First open without existing split: stays in active group and maximizes it
+    const detail = ctrl.openView({ plugin: 'iteration', view: 'iterations', key: 'detail:1', mode: 'fullscreen' })!;
+    expect(dock.lastOpenPosition).toEqual({ group: 'main', direction: 'within' });
+    expect(dock.getGroups()).toHaveLength(1);
+    expect(detail.group).toBe('main');
+    expect(ctrl.isFullscreen(detail.id)).toBe(true);
+    expect(dock.getMaximizedGroup()).toBe('main');
+
+    // Exiting fullscreen restores normal layout while keeping the tab
+    expect(ctrl.exitFullscreen()).toBe(true);
+    expect(ctrl.isFullscreen(detail.id)).toBe(false);
+    expect(dock.getMaximizedGroup()).toBeUndefined();
+
+    // Reopening the same already-open view reuses it (no duplicate) and maximizes again
+    const reopened = ctrl.openView({ plugin: 'iteration', view: 'iterations', key: 'detail:1', mode: 'fullscreen' })!;
+    expect(reopened.id).toBe(detail.id);
+    expect(dock.getGroups()[0]!.getPanels().filter((p) => p.id === detail.id)).toHaveLength(1);
+    expect(ctrl.isFullscreen(detail.id)).toBe(true);
+
+    // Closing the fullscreen view exits maximized mode and restores the topic
+    ctrl.closeView(detail.id);
+    expect(dock.getPanel(detail.id)).toBeUndefined();
+    expect(dock.getMaximizedGroup()).toBeUndefined();
+    expect(dock.getPanel('topic:main')).toBeDefined();
+
+    // 2. With an existing split layout: does not create a 3rd group, maximizes active group, restores split on close
+    dock.addRawPanel('right-1', 'topic:side', 'editor:topic');
+    dock.setActiveGroup('main');
+    expect(dock.getGroups()).toHaveLength(2);
+
+    const create = ctrl.openView({ plugin: 'iteration', view: 'iterations', key: 'create', mode: 'fullscreen' })!;
+    expect(dock.getGroups()).toHaveLength(2);
+    expect(create.group).toBe('main');
+    expect(dock.getMaximizedGroup()).toBe('main');
+    expect(ctrl.isFullscreen(create.id)).toBe(true);
+
+    // Tab close via release() also exits maximized mode and preserves both split groups
+    const host: LivePluginViewHostHandle = { setVisible() {}, detachToPark() {}, dispose() {} };
+    ctrl.registerLiveHost(create.id, { plugin: 'iteration', view: 'iterations', key: 'create' }, host);
+    dock.removePanel(create.id);
+    ctrl.release(create.id, { plugin: 'iteration', view: 'iterations', key: 'create' }, host);
+    expect(dock.getMaximizedGroup()).toBeUndefined();
+    expect(dock.getGroups()).toHaveLength(2);
+    expect(dock.getPanel('topic:main')).toBeDefined();
+    expect(dock.getPanel('topic:side')).toBeDefined();
+
+    ctrl.dispose();
+  });
+
+  it('supports explicit new-tab mode without creating an editor panel', () => {
+    const dock = makeFakeDock({ mode: 'desktop', width: 1200 });
+    dock.addRawPanel('main', 'topic:main', 'editor:topic');
+    const openSpy = vi.spyOn(window, 'open').mockReturnValue({} as Window);
+    const ctrl = new PluginViewPlacementController(dock, document, window);
+
+    expect(ctrl.openView({ plugin: 'demo', view: 'board', mode: 'new-tab' })).toBeUndefined();
+    expect(openSpy).toHaveBeenCalledTimes(1);
+    expect(dock.getGroups()).toHaveLength(1);
+    expect(dock.getGroups()[0]?.getPanels()).toHaveLength(1);
+
+    openSpy.mockRestore();
     ctrl.dispose();
   });
 
