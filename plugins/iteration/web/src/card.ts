@@ -401,7 +401,7 @@ function renderCard(host: RowHost, iteration: string, row: TaskRow, actions: rea
     ${renderLanding(host, row)}
     ${(row.staleInputs ?? []).map((x) => ui.html`<div class="itp-facts is-warn">${t('staleInput', { task: x.task, used: x.usedRev, now: x.nowRev })}</div>`)}
     ${f.length ? ui.html`<div class="itp-facts">${f.join(' · ')}</div>` : ui.nothing}
-    ${row.review ? ui.html`<div class="itp-basis"><b>${verdictLabel(row.review, t)}</b>${row.review.basis ? ui.html` <span>${row.review.basis}</span>` : ui.nothing}</div>` : ui.nothing}
+    ${row.review ? ui.html`<div class="itp-basis"><b>${verdictLabel(row.review, t)}</b>${(row.review.basis || host.state.slots.get(row.id)?.data?.review?.basis) ? ui.html` <span>${row.review.basis || host.state.slots.get(row.id)?.data?.review?.basis}</span>` : ui.nothing}</div>` : ui.nothing}
     ${renderButtons(host, iteration, row, actions)}
     ${renderDraft(host, iteration, row)}
     ${renderDiff(host, iteration, row)}

@@ -231,6 +231,7 @@ type ViewInput struct {
 	Iteration string `json:"iteration,omitempty"`
 	Task      string `json:"task,omitempty"`
 	Body      bool   `json:"body,omitempty"`
+	SinceSeq  int64  `json:"sinceSeq,omitempty"`
 }
 
 // View answers with the iterations the caller may see, one iteration's board, or one task in full.
@@ -248,6 +249,9 @@ func (e *Engine) View(ctx context.Context, a Actor, in ViewInput) (any, error) {
 		return nil, err
 	}
 	if in.Task == "" {
+		if in.SinceSeq > 0 {
+			return e.BoardSince(ctx, it, in.SinceSeq)
+		}
 		return e.Board(ctx, it)
 	}
 	return e.TaskDetail(ctx, it, in.Task, in.Body)

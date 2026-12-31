@@ -428,3 +428,195 @@ test('editing needs and priority, moving a queued task, and cancelling a task se
   assert.equal((canCall.params as Record<string, unknown>).reason, 'superseded');
   assert.equal((canCall.params as Record<string, unknown>).expectedRevision, 3);
 });
+
+test('mergeBoard merges unchanged, incremental, and full board payloads', () => {
+  const base = board(
+    [
+      row({ id: 't1', title: 'first', phase: 'done' }),
+      row({ id: 't2', title: 'second', phase: 'work' }),
+      row({ id: 't3', title: 'third', phase: 'work' }),
+    ],
+    10,
+  );
+  const same = api.mergeBoard(base, { iteration: base.iteration, tasks: [], seq: 10, unchanged: true });
+  assert.equal(same, base);
+
+  const inc = api.mergeBoard(base, {
+    iteration: { ...base.iteration, counts: { ...base.iteration.counts, done: 2 } },
+    tasks: [row({ id: 't2', title: 'second-updated', phase: 'done' })],
+    taskOrder: ['t1', 't3', 't2'],
+    seq: 12,
+    incremental: true,
+  });
+  assert.equal(inc.seq, 12);
+  assert.deepEqual(
+    inc.tasks.map((r) => r.id),
+    ['t1', 't3', 't2'],
+  );
+  assert.equal(inc.tasks[2]?.title, 'second-updated');
+  assert.equal(inc.tasks[0]?.title, 'first');
+
+  const full = api.mergeBoard(inc, board([row({ id: 't9', title: 'replaced' })], 15));
+  assert.equal(full.seq, 15);
+  assert.deepEqual(
+    full.tasks.map((r) => r.id),
+    ['t9'],
+  );
+});
+
+test('expanding a slim board row loads full effectiveMethod and review basis via ui.iteration.task', async () => {
+  const client = {
+    call: async (method: string) => {
+      if (method === 'ui.iteration.task') {
+        return {
+          ...row({
+            id: 't1',
+            title: 'slim row',
+            phase: 'accept',
+            outputRev: 1,
+            effectiveAgent: 'cc',
+            effectiveMethod: 'full step-by-step method from detail',
+            review: { decision: 'pass', basis: 'complete review basis from detail', by: { kind: 'agent', id: 'web:rev', agent: 'cx' }, at: 1 },
+          }),
+          spec: { title: 'slim row', body: 'task body' },
+          outputs: [
+            {
+              task: 't1',
+              rev: 1,
+              runId: 'r1',
+              manifest: { reply: { status: 'ok', chars: 42 } },
+              review: { decision: 'pass', basis: 'complete review basis from detail', by: { kind: 'agent', id: 'web:rev', agent: 'cx' }, at: 1 },
+              createdAt: 1,
+            },
+          ],
+          runs: [],
+        };
+      }
+      return {};
+    },
+    openTopic() {},
+  } as unknown as WebviewClient;
+  const ctx = {
+    client,
+    ui: fakeUi([]),
+    api: new api.Api(client),
+    t: i18n.translator('en'),
+    locale: 'en',
+    openIteration() {},
+    openCreate() {},
+    openDecisions() {},
+  };
+  const host = document.createElement('div');
+  document.body.replaceChildren(host);
+  const tab = new tasks.TasksTab({ ctx, iteration: `i${Math.random()}`, reload: () => {}, applied: () => {} }, host);
+  tab.update(
+    board([
+      row({
+        id: 't1',
+        title: 'slim row',
+        phase: 'accept',
+        waitReason: 'accept',
+        outputRev: 1,
+        review: { decision: 'pass', by: { kind: 'agent', id: 'web:rev', agent: 'cx' }, at: 1 },
+        actions: ['accept', 'reject'],
+      }),
+    ]),
+  );
+  // Collapsed list row does not have full review basis or repeated method.
+  assert.ok(!host.textContent?.includes('complete review basis from detail'));
+  assert.ok(!host.textContent?.includes('full step-by-step method from detail'));
+
+  q<HTMLButtonElement>(host, 'button[aria-expanded]').click();
+  await settle();
+  assert.ok(host.textContent?.includes('complete review basis from detail'));
+  assert.ok(host.textContent?.includes('full step-by-step method from detail'));
+});
+
+test('incremental push preserves expanded row and draft while skipping stale seq and allowing full reconnect reload', async () => {
+  const { IterationPage } = await import('./iteration.js');
+  const { memo } = await import('./memo.js');
+  memo.boards.delete('it-inc');
+  memo.boardAt.delete('it-inc');
+
+  const calls: Array<{ method: string; params: unknown }> = [];
+  let boardReply: Board = board(
+    [
+      row({ id: 't1', title: 'first', phase: 'accept', waitReason: 'accept', revision: 1, outputRev: 1, actions: ['accept', 'reject'] }),
+      row({ id: 't2', title: 'second', phase: 'work', revision: 1 }),
+    ],
+    10,
+  );
+  const client = {
+    context: { view: 'iterations', instanceId: 'i1', plugin: 'iteration', params: { iteration: 'it-inc' } },
+    locale: 'en-US',
+    setTitle() {},
+    openTopic() {},
+    openView() {},
+    call: async (method: string, params: unknown) => {
+      calls.push({ method, params });
+      if (method === 'ui.iteration.board') return boardReply;
+      if (method === 'ui.iteration.task') {
+        return { ...boardReply.tasks[0], spec: { title: 'first', body: 'detail body' }, outputs: [], runs: [] };
+      }
+      return {};
+    },
+  } as unknown as WebviewClient;
+  const ui = {
+    ...fakeUi([]),
+    renderTabs: (o: { items: { id: string; label: string }[] }) => lit.html`<div>${o.items.map((x) => lit.html`<button>${x.label}</button>`)}</div>`,
+    renderBadge: (o: { count: number }) => lit.html`<span>${o.count}</span>`,
+    renderTag: (o: { label: string }) => lit.html`<span>${o.label}</span>`,
+  } as unknown as FleetherdUI;
+  const host = document.createElement('div');
+  const ctx = {
+    client,
+    ui,
+    api: new api.Api(client),
+    t: i18n.translator('en-US'),
+    locale: 'en-US',
+    openIteration() {},
+    openCreate() {},
+    openDecisions() {},
+  };
+  const page = new IterationPage(ctx, host, 'it-inc', 'tasks');
+  await page.refresh();
+  await settle();
+
+  // Expand t1 and open a reject draft with typed text.
+  q<HTMLButtonElement>(host, 'button[aria-expanded]').click();
+  await settle();
+  buttonNamed(host, 'Send back').click();
+  const area = q<HTMLTextAreaElement>(host, '.itp-draft textarea');
+  area.value = 'keep my draft';
+  area.dispatchEvent(new Event('input'));
+
+  // Stale push (seq <= 10) is ignored.
+  const beforeStale = calls.filter((c) => c.method === 'ui.iteration.board').length;
+  page.pushed(['it-inc'], 10);
+  await settle();
+  assert.equal(calls.filter((c) => c.method === 'ui.iteration.board').length, beforeStale);
+
+  // Newer push (seq 12) fetches with sinceSeq: 10 and merges incrementally without losing draft or expanded row.
+  boardReply = {
+    iteration: boardReply.iteration,
+    tasks: [row({ id: 't2', title: 'second-changed', phase: 'work', revision: 2 })],
+    taskOrder: ['t1', 't2'],
+    seq: 12,
+    incremental: true,
+  };
+  page.pushed(['it-inc'], 12);
+  await settle();
+  const boardCalls = calls.filter((c) => c.method === 'ui.iteration.board');
+  assert.equal((boardCalls.at(-1)?.params as Record<string, unknown>).sinceSeq, 10);
+  assert.ok(host.textContent?.includes('second-changed'));
+  assert.equal(q<HTMLTextAreaElement>(host, '.itp-draft textarea').value, 'keep my draft');
+  assert.ok(host.textContent?.includes('detail body'));
+
+  // Reconnect full refresh omits sinceSeq.
+  boardReply = board([row({ id: 't1', title: 'first', phase: 'accept', waitReason: 'accept', revision: 1, outputRev: 1, actions: ['accept', 'reject'] })], 15);
+  await page.refresh({ full: true });
+  await settle();
+  const fullCall = calls.filter((c) => c.method === 'ui.iteration.board').at(-1);
+  assert.equal((fullCall?.params as Record<string, unknown>).sinceSeq, undefined);
+  assert.equal(q<HTMLTextAreaElement>(host, '.itp-draft textarea').value, 'keep my draft');
+});

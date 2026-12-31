@@ -2,6 +2,7 @@ import { failure, requestId, type MemoryListResult, type MemoryNote, type Memory
 import { div } from './dom.js';
 import { extend } from './i18n.js';
 import type { TabEnv } from './iteration.js';
+import { fetchMemoryDefault, memo } from './memo.js';
 import { clock } from './model.js';
 
 extend({
@@ -122,13 +123,14 @@ export function mountMemory(env: TabEnv, host: HTMLElement): MemoryPart {
   const root = div('itp-mem');
   host.replaceChildren(root);
 
-  let notes: MemoryNote[] = [];
-  let loaded = false;
+  const cached = memo.memory.get(env.iteration);
+  let notes: MemoryNote[] = cached ? [...cached.data.notes] : [];
+  let loaded = !!cached;
   let error = '';
   let query = '';
   let includeArchived = false;
   let summary: Summary | undefined;
-  let seq = -1;
+  let seq = cached?.seq ?? -1;
   let busy = false;
   let draft: Draft | undefined;
   const openRevs = new Map<string, readonly MemoryRevision[]>();
@@ -193,7 +195,7 @@ export function mountMemory(env: TabEnv, host: HTMLElement): MemoryPart {
       ui.showToast(t('m.saved'), { tone: 'ok' });
       draft = undefined;
       openRevs.delete(key);
-      await load();
+      await load(true);
     } catch (err) {
       ui.showToast(failure(err, t).message, { tone: 'err' });
     }
@@ -216,7 +218,7 @@ export function mountMemory(env: TabEnv, host: HTMLElement): MemoryPart {
       ui.showToast(t(toastKey), { tone: 'ok' });
       openRevs.delete(n.key);
       if (draft?.editingExisting && draft.key === n.key) draft = undefined;
-      await load();
+      await load(true);
     } catch (err) {
       ui.showToast(failure(err, t).message, { tone: 'err' });
     }
@@ -330,13 +332,17 @@ export function mountMemory(env: TabEnv, host: HTMLElement): MemoryPart {
     );
   }
 
-  async function load(): Promise<void> {
+  async function load(force = false): Promise<void> {
     try {
-      const res = await api.optional<MemoryListResult>('ui.iteration.memory.list', {
-        iteration: env.iteration,
-        ...(query.trim() ? { query: query.trim() } : {}),
-        ...(includeArchived ? { includeArchived: true } : {}),
-      });
+      const curSeq = env.board()?.seq ?? (seq >= 0 ? seq : 0);
+      const res =
+        !query.trim() && !includeArchived
+          ? await fetchMemoryDefault(api, env.iteration, curSeq, force)
+          : await api.optional<MemoryListResult>('ui.iteration.memory.list', {
+              iteration: env.iteration,
+              ...(query.trim() ? { query: query.trim() } : {}),
+              ...(includeArchived ? { includeArchived: true } : {}),
+            });
       if (res) notes = [...res.notes];
       error = '';
     } catch (err) {
@@ -359,7 +365,8 @@ export function mountMemory(env: TabEnv, host: HTMLElement): MemoryPart {
       if (!draft) draw();
     },
     shown() {
-      if (!draft) void load();
+      const curSeq = env.board()?.seq ?? seq;
+      if (!draft && (!loaded || query.trim() || includeArchived || memo.memory.get(env.iteration)?.seq !== curSeq)) void load();
     },
   };
 }

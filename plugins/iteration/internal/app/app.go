@@ -236,8 +236,14 @@ func (a *App) push(iid string) {
 		a.pushMu.Unlock()
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
+		payload := map[string]any{"iterations": ids}
+		if a.st != nil {
+			if seq, err := a.st.LatestSeq(ctx); err == nil {
+				payload["seq"] = seq
+			}
+		}
 		for _, view := range []string{ViewPage, ViewSide} {
-			if _, err := a.p.EmitUI(ctx, sdk.UIEmitParams{View: view, Event: "changed", Data: map[string]any{"iterations": ids}}); err != nil {
+			if _, err := a.p.EmitUI(ctx, sdk.UIEmitParams{View: view, Event: "changed", Data: payload}); err != nil {
 				a.logf("tell the page: %v", err)
 			}
 		}

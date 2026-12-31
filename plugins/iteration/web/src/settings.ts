@@ -2,6 +2,7 @@ import { failure, type Summary } from './api.js';
 import { div } from './dom.js';
 import { extend, word } from './i18n.js';
 import type { TabEnv, TabPart } from './iteration.js';
+import { fetchSettings, memo } from './memo.js';
 import { mountMemory } from './memory.js';
 import { short } from './model.js';
 import { OPTIONS, type OptionKey } from './options.js';
@@ -159,8 +160,9 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
   root.append(main, memHost);
   host.replaceChildren(root);
   const mem = mountMemory(env, memHost);
-  let settings: Settings | undefined;
-  let summary: Summary | undefined;
+  let settings: Settings | undefined = memo.settings.get(env.iteration)?.data as Settings | undefined;
+  let summary: Summary | undefined = env.board()?.iteration;
+  let loadedSeq = memo.settings.get(env.iteration)?.seq ?? -1;
   let error = '';
   let editing = false;
   let editingChecks = false;
@@ -192,7 +194,7 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
       } else {
         ui.showToast(t('s.applied'), { tone: 'ok' });
         editingChecks = false;
-        await load();
+        await load(true);
       }
     } catch (err) {
       ui.showToast(failure(err, t).message, { tone: 'err' });
@@ -225,7 +227,7 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
       patch = {};
       preview = undefined;
       env.applied(res.iteration ? { iteration: res.iteration } : undefined);
-      await load();
+      await load(true);
     } catch (err) {
       ui.showToast(failure(err, t).message, { tone: 'err' });
     }
@@ -349,9 +351,11 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
     );
   }
 
-  async function load(): Promise<void> {
+  async function load(force = false): Promise<void> {
+    const seq = env.board()?.seq ?? 0;
     try {
-      settings = await api.optional<Settings>('ui.iteration.settings.get', { iteration: env.iteration });
+      settings = await fetchSettings<Settings>(api, env.iteration, seq, force);
+      loadedSeq = seq;
       error = '';
     } catch (err) {
       error = failure(err, t).message;
@@ -366,6 +370,7 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
       summary = b.iteration;
       if (!editing) draw();
       mem.update(b.iteration, b.seq);
+      if (b.seq !== loadedSeq) void load();
     },
     shown() {
       mem.shown();

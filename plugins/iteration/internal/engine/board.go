@@ -129,9 +129,12 @@ type TaskRow struct {
 }
 
 type Board struct {
-	Iteration IterationSummary `json:"iteration"`
-	Tasks     []TaskRow        `json:"tasks"`
-	Seq       int64            `json:"seq"`
+	Iteration   IterationSummary `json:"iteration"`
+	Tasks       []TaskRow        `json:"tasks"`
+	TaskOrder   []string         `json:"taskOrder,omitempty"`
+	Seq         int64            `json:"seq"`
+	Incremental bool             `json:"incremental,omitempty"`
+	Unchanged   bool             `json:"unchanged,omitempty"`
 }
 
 type RunRow struct {
@@ -280,6 +283,18 @@ func (f *facts) row(t store.Task) TaskRow {
 		row.Actions = keep(row.Actions, "diff")
 	case f.it.Config.Workspace == WorkspaceDir:
 		row.Actions = slices.DeleteFunc(row.Actions, func(a string) bool { return a == "inspect" || a == "diff" })
+	}
+	return row
+}
+
+// listRow omits fields repeated across every row or long review prose; expanding a task reads them via TaskDetail.
+func (f *facts) listRow(t store.Task) TaskRow {
+	row := f.row(t)
+	row.EffectiveMethod = ""
+	if row.Review != nil && row.Review.Basis != "" {
+		v := *row.Review
+		v.Basis = ""
+		row.Review = &v
 	}
 	return row
 }
@@ -550,10 +565,81 @@ func (e *Engine) Board(ctx context.Context, it store.Iteration) (Board, error) {
 	}
 	b := Board{Iteration: sum, Tasks: make([]TaskRow, 0, len(f.tasks))}
 	for _, t := range f.tasks {
-		b.Tasks = append(b.Tasks, f.row(t))
+		b.Tasks = append(b.Tasks, f.listRow(t))
 	}
 	b.Seq, err = e.st.LatestSeq(ctx)
 	return b, err
+}
+
+// BoardSince returns only the tasks that changed since sinceSeq when the delta is small, or falls back to a full Board.
+func (e *Engine) BoardSince(ctx context.Context, it store.Iteration, sinceSeq int64) (Board, error) {
+	if sinceSeq <= 0 {
+		return e.Board(ctx, it)
+	}
+	latest, err := e.st.LatestSeq(ctx)
+	if err != nil {
+		return Board{}, err
+	}
+	if latest <= sinceSeq {
+		return Board{Seq: latest, Unchanged: true}, nil
+	}
+	entries, err := e.st.History(ctx, it.ID, sinceSeq, 201)
+	if err != nil {
+		return Board{}, err
+	}
+	if len(entries) == 0 {
+		return Board{Seq: latest, Unchanged: true}, nil
+	}
+	full := len(entries) > 200
+	changed := map[string]bool{}
+	if !full {
+		for _, ent := range entries {
+			if ent.Kind == "settings" || ent.Kind == "terminated" {
+				full = true
+				break
+			}
+			if ent.Task != "" {
+				changed[ent.Task] = true
+			}
+		}
+	}
+	f, err := e.facts(ctx, it)
+	if err != nil {
+		return Board{}, err
+	}
+	sum, err := e.summary(ctx, it, f)
+	if err != nil {
+		return Board{}, err
+	}
+	if !full && len(changed) > 0 {
+		for _, t := range f.tasks {
+			if changed[t.ID] {
+				continue
+			}
+			for _, dep := range t.Needs {
+				if changed[dep] {
+					changed[t.ID] = true
+					break
+				}
+			}
+		}
+	}
+	if full || len(changed) > 25 || (len(f.tasks) > 0 && len(changed)*2 > len(f.tasks)) {
+		b := Board{Iteration: sum, Tasks: make([]TaskRow, 0, len(f.tasks)), Seq: latest}
+		for _, t := range f.tasks {
+			b.Tasks = append(b.Tasks, f.listRow(t))
+		}
+		return b, nil
+	}
+	order := make([]string, len(f.tasks))
+	rows := make([]TaskRow, 0, len(changed))
+	for i, t := range f.tasks {
+		order[i] = t.ID
+		if changed[t.ID] {
+			rows = append(rows, f.listRow(t))
+		}
+	}
+	return Board{Iteration: sum, Tasks: rows, TaskOrder: order, Seq: latest, Incremental: true}, nil
 }
 
 // changedRows answers a write with the rows it changed and what the iteration still waits for.
