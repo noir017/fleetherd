@@ -1032,13 +1032,6 @@ export class ConversationRegistry {
     return this.turns.reclaimSession(id, 'closed as idle from the web UI');
   }
 
-  /** For the review loop's commit reads (delegation.ts headOf); undefined with no agent bound. */
-  workspaceOf(id: ConversationId): Workspace | undefined {
-    const agent = this.boundAgentOf(id);
-    const def = agent ? findAgent(this.config, agent) : undefined;
-    return def ? workspaceFor(def, resolveConversationCwd(def, id, this.store)) : undefined;
-  }
-
   /** Where an address's conversation keeps its files; nothing is started or recorded to answer. */
   workspaceForRef(ref: ConversationRef): Workspace | undefined {
     const id = this.idForRef(ref);

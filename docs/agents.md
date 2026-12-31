@@ -91,7 +91,7 @@ agents:
   for it, its `skills` tool is left out, and `fleetherd skills` refuses it.
 - **It gets its own instructions alone.** No `common.md`: only its layer — the harness's
   (`claude.md`), or the one `instructions.layer` names, which is how it gets a layer of its own.
-- **Nothing shared reads it.** Its sub-tasks, and their reviewers, must be private agents too;
+- **Nothing shared reads it.** Its sub-tasks must be private agents too;
   and `fleetherd sessions` hides
   them from every agent that is not private, and from [external callers](external-mcp.md).
 

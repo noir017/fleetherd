@@ -72,7 +72,6 @@ import { VoiceIntake } from './voice.js';
 import { IterateService, type IterateMachine } from './iterate-service.js';
 import type { IterateStore } from './iterate-store.js';
 import { ScheduleService } from './schedule-service.js';
-import { readHead } from './git-head.js';
 import { attachWorkbench } from './workbench-wiring.js';
 import { SkillsRepo, prepareSkillsRepo, skillsRemoteOf } from './skills-repo.js';
 import { SkillLibrary } from './skill-library.js';
@@ -575,14 +574,9 @@ export class Daemon {
       iterating: (id) => this.iterates?.roleOf(id) !== undefined,
       freeHand: (id) => this.iterates?.freeHand(id) === true,
       externalOf: (platform, address) => this.externalOwner(platform, address),
-      headOf: async (id) => {
-        const ws = this.registry.workspaceOf(id);
-        return ws ? readHead(ws) : undefined;
-      },
       waitingOnBackground: ({ key, platform, address }) =>
         this.registry.backgroundTaskCount(key) > 0 || (this.schedules?.runsIn(platform, address) ?? 0) > 0,
       worktreesFile: path.join(configDir(), 'worktrees.json'),
-      reviewLoopsFile: path.join(configDir(), 'review-loops.json'),
       // Buttons only (security invariant 6): a typed reply is the user's next message to the agent, never a start confirmation.
       confirm: async ({ adapter, address, conversation, text, labels, timeoutMs, signal }) => {
         const outcome = await this.menus.askButtons(adapter, address, text, labels, timeoutMs, conversation, {

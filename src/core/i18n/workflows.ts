@@ -182,8 +182,6 @@ const en = {
   'delegation.confirm.ask': '**{asker} wants to start {targets}** — each in a topic of its own under this one:',
   'delegation.confirm.targetOne': 'a sub-agent',
   'delegation.confirm.targetMany': '{count} sub-agents',
-  'delegation.confirm.review':
-    '   Reviewed by **{agent}** in the same directory, on its own, whenever a turn ends with new commits — sent back at most {rounds} time{s}:',
   'delegation.confirm.extFooter':
     '{caller} is outside this gateway and does not read this topic. Cancel refuses; it may propose again.',
   'delegation.confirm.footer': 'To change them, say what to change instead of tapping.',
@@ -192,7 +190,6 @@ const en = {
   'delegation.started.topicOne': 'in a topic of its own',
   'delegation.started.topicMany': 'each in a topic of its own',
   'delegation.started.model': 'model `{model}`',
-  'delegation.started.reviewedBy': 'reviewed by {reviewer}',
   'delegation.started.couldNotStart': 'Could not start {count}:',
   'delegation.started.failedDirect':
     '**{asker} could not start the sub-agent** — no confirmation is asked here, so it was tried at once:',
@@ -403,8 +400,6 @@ const zhCN: DictOf<typeof en> = {
   'delegation.confirm.ask': '**{asker} 申请启动 {targets}** — 各在当前话题下的独立话题中运行：',
   'delegation.confirm.targetOne': '1 个子 Agent',
   'delegation.confirm.targetMany': '{count} 个子 Agent',
-  'delegation.confirm.review':
-    '   由 **{agent}** 在同目录下独立审查，每当轮次以新提交结束时触发 — 最多发回 {rounds} 次：',
   'delegation.confirm.extFooter':
     '{caller} 在本网关外部且不读取本话题。点击“取消”将拒绝；其可能再次发起提议。',
   'delegation.confirm.footer': '如需修改，请直接输入修改意见，无需点击按钮。',
@@ -413,7 +408,6 @@ const zhCN: DictOf<typeof en> = {
   'delegation.started.topicOne': '在当前话题下的独立话题中',
   'delegation.started.topicMany': '各在当前话题下的独立话题中',
   'delegation.started.model': '模型 `{model}`',
-  'delegation.started.reviewedBy': '由 {reviewer} 审查',
   'delegation.started.couldNotStart': '未能启动 {count} 个：',
   'delegation.started.failedDirect':
     '**{asker} 未能启动子 Agent** — 当前无需确认，已直接尝试启动：',

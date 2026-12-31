@@ -51,7 +51,7 @@ export interface ExternalCaller {
   tools: ExternalToolName[];
   /** Agents whose own topics this caller may propose sub-tasks in directly. */
   agents?: string[];
-  /** Opt-in full trust: unlocks write/admin tools, task-send, review loops, and hosted delegation.confirm. */
+  /** Opt-in full trust: unlocks write/admin tools, task-send, and hosted delegation.confirm. */
   trusted?: boolean;
 }
 

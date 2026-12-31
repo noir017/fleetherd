@@ -99,7 +99,7 @@ const DelegationSchema = z.object({
     })
   ),
   readTurn: z.array(z.object({ id: z.string(), turn: z.number() })),
-  updates: z.array(z.object({ key: z.string(), at: TopicAtSchema, children: z.array(z.string()), fromLoop: z.array(z.string()) })),
+  updates: z.array(z.object({ key: z.string(), at: TopicAtSchema, children: z.array(z.string()) })),
   batches: z.array(
     z.object({
       key: z.string(),

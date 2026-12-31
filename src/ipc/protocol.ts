@@ -406,22 +406,12 @@ const IpcActionSchema = z.discriminatedUnion('kind', [
       /** `--option`: the agent's own ACP settings (SessionOption) by id, e.g. `account`. */
       options: TaskOptionsSchema.optional(),
       /**
-       * `--review-by`: the agent that reviews the work on its own whenever one of its turns ends
-       * with new commits (delegation.ts, the review loop). Comes with `review`, its whole task.
-       */
-      reviewBy: z.string().min(1).max(100).optional(),
-      review: z.string().min(1).max(20_000).optional(),
-      /** How many times the review may send the work back on its own before the asking agent is told. */
-      rounds: z.number().int().min(1).max(10).optional(),
-      /**
        * `--worktree [name]`: create `<repo>/.worktrees/<name>` on a new branch when the part starts.
        * `true` derives the name from `title`; a string names it explicitly.
        */
       worktree: z.union([z.literal(true), z.string().min(1).max(120)]).optional(),
     })
     .strict(),
-  // A reviewer the review loop started answers with this, from its own topic, before its turn ends.
-  z.object({ kind: z.literal('task-verdict'), verdict: z.enum(['pass', 'nits', 'changes']) }).strict(),
   z
     .object({
       kind: z.literal('task-send'),
@@ -762,12 +752,8 @@ export type IpcAction =
       title?: string;
       model?: string;
       options?: Record<string, string>;
-      reviewBy?: string;
-      review?: string;
-      rounds?: number;
       worktree?: true | string;
     }
-  | { kind: 'task-verdict'; verdict: TaskVerdict }
   | { kind: 'task-send'; topic: string; text: string; interrupt?: boolean; forward?: string }
   | { kind: 'task-read'; topic: string; limit?: number; full?: boolean; tail?: number; role?: 'user' | 'agent' | 'tool'; turn?: string; turns?: number; since?: number; grep?: string; reply?: boolean }
   | { kind: 'iterate-hand-in'; words: string[]; text: string; id?: string; each?: true }
@@ -1012,12 +998,6 @@ export interface TaskRow {
   /** When it last did anything, ISO. */
   lastAt: string;
   /**
-   * Its part in an automatic review (`task-new --review-by`): who reviews it and where the loop
-   * stands, or which work it reviews. Empty for a topic in no review — always present, because a
-   * TOON table needs every row to carry the same columns and a missing one turns it into a list.
-   */
-  review: string;
-  /**
    * A gateway-created worktree (`task-new --worktree`) still present for this topic: its path and
    * branch. Empty when the topic has none — always present for TOON table alignment.
    */
@@ -1025,12 +1005,6 @@ export interface TaskRow {
   /** A link that opens it on the platform it is on, where there is one (the web UI's `?t=<topic>`). */
   link?: string;
 }
-
-/**
- * A reviewer's answer in the review loop (`task-verdict`): `pass` ends it, `nits` sends the reply to
- * the author with no further review, `changes` sends it back and the fix returns to the reviewer.
- */
-export type TaskVerdict = 'pass' | 'nits' | 'changes';
 
 /** Panel operations an agent may invoke via `fleetherd iterate` when `delegation.confirm` is `false`. */
 export type IterateOp =

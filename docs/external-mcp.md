@@ -100,7 +100,7 @@ the proxy, listed nowhere, is not told to use tools it does not have.
 
 For an operator-controlled agent behind a private MCP proxy, set `trusted: true` on its `callers` entry:
 
-- **`tasks`**: unlocks `send` (`interrupt` / `forward`), `new` automatic review loops (`reviewBy` / `review` / `rounds`), `verdict` (`pass` / `nits` / `changes` on a `hosted` topic for a review loop), full `read` filters (`role` / `turns` / `since` / `grep`), and honours `/setting delegation` on `hosted` (`agents:`) topics.
+- **`tasks`**: unlocks `send` (`interrupt` / `forward`), full `read` filters (`role` / `turns` / `since` / `grep`), and honours `/setting delegation` on `hosted` (`agents:`) topics.
 - **`skills`**: unlocks full CRUD and history in place (`create`, `patch`, `write-file`, `remove-file`, `list`, `categories`, `history`, `revert`, `archive`, `restore`, `pin`, `unpin`), including changing `fleetherd-resident`.
 - **`sessions`**: unlocks `send`, a [message to another conversation's agent](conversation-history.md#sending-to-another-session), an
   iteration's main agent among them. With `topic` set to a `hosted` topic it goes by `/setting delegation`, as if the agent there had sent

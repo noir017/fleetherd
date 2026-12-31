@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { encode } from '@toon-format/toon';
 import { runReverse } from './commands/reverse.js';
-import { registerReverseCommand } from './commands/reverse-cli.js';
+import { registerRemovedReverseCommands, registerReverseCommand } from './commands/reverse-cli.js';
 import { handOffRemoteCli } from './commands/remote-cli.js';
 import { newProgram } from './commands/program.js';
 import { REVERSE_COMMANDS, helpCommandWords, renderHelpCommand, renderHelpIndex, renderHelpTopic } from './ipc/commands.js';
@@ -87,6 +87,7 @@ program.command('start').description('Start the daemon').action(() => runStart()
 for (const spec of REVERSE_COMMANDS) {
   registerReverseCommand(program, spec, (action) => runReverse(action));
 }
+registerRemovedReverseCommands(program);
 
 // The same commands' native-tool front door: an MCP server on stdio, started by the agent's harness
 // because the daemon lists it in every ACP session (see commands/mcp.ts). Hidden — nobody types it —
@@ -138,7 +139,7 @@ program
       console.log(part);
       return;
     }
-    const cmd = program.commands.find((c) => c.name() === topic);
+    const cmd = program.commands.find((c) => c.name() === topic && !(c as { _hidden?: boolean })._hidden);
     if (cmd) {
       console.log(cmd.helpInformation());
       return;
