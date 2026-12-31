@@ -13,6 +13,18 @@ All notable changes to this project are documented here. The format is based on
 
 - **Iteration details, New, and Needs you now open fullscreen directly from the Iterations sidebar without splitting a new column, via `client.openView`'s `mode: 'fullscreen'` option.** `sdk/webview` and the Web UI view bridge now forward `mode?: 'right' | 'fullscreen' | 'new-tab'` from `client.openView`, and `mode: 'fullscreen'` opens in the active editor group without creating a split column, maximizes it across the main area (including when split columns already exist), reuses an already-open view by key, and restores the prior layout on exit or close. Other gateway plugins keep their default placement beside the topic unchanged.
 
+## [4.8.0] - 2026-12-31
+
+### Changed
+
+- **Trusted external MCP callers acting from their own hosted topics can now call gateway plugins, submit review-loop verdicts, and use all built-in iteration hand-in actions, matching a local agent in that topic; managing plugins in the Iteration plugin can also run all operations.** A new trusted-only `plugins` external MCP tool (`tools` / `actions` / `call`) exposes active plugin tools, `plugin-actions` and `plugin-call` for `hosted` topics (with `grants.request` carrying `sessionCallToken` following that conversation's `delegation.confirm`), `tasks` adds `verdict` (`pass` / `nits` / `changes`) for review loops, `iterate` no longer blocks hand-in actions (`next`, `none`, `ask`, `done`, `unneeded`, `verdict`), and the Iteration plugin's `manage` collaboration level now permits every operation including `accept`, `reject`, `approve`, `verification`, and `settings`, which its `iteration.supervision` service (2.3.0) now offers as `task.accept`, `task.reject`, `tasks.approve`, `task.verification`, `landing.retry` and `iteration.settings` (while `observe` and `assist` stay unchanged). Untrusted callers, coordination topics, and non-hosted topics remain refused as before.
+
+## [4.7.0] - 2026-12-31
+
+### Added
+
+- **Agents can see what a gateway plugin lets them do and do it themselves: `fleetherd plugin-actions [plugin]` lists, for the asking conversation, each running plugin's actions with what they do and the JSON they take.** A plugin's `contributes.sessionActions` entries take an optional `params` text (at most 1000 characters) for that, and the iteration plugin fills it in for every `manage.*` action. The skill every agent reads and `fleetherd help plugins` now say to make such a call yourself rather than asking an agent that works for the plugin, and the `iterate` pages say they are about the built-in iteration only. Until now nothing an agent reads mentioned plugins: it had to find an action's name and fields in the plugin's manifest or code, and the only advice it had, written for the built-in iteration, sent it to the iteration's main agent, which spent a turn of that agent on a call it could have made itself.
+
 ## [4.6.0] - 2026-12-31
 
 ### Changed

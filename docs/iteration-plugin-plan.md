@@ -2,7 +2,32 @@
 
 English | [简体中文](zh-CN/iteration-plugin-plan.md)
 
-> **Superseded.** This plan describes the iteration plugin as built until 4.4.x. It was rewritten from scratch in 4.5.0 as a much smaller plugin; the old implementation is kept at tag `archive/iteration-plugin-v1`.
+## Design goals for iteration controls
+
+Revised 2026-12-31. These goals apply to the rewritten plugin. In 4.6.0 agents can already create and manage iterations. External MCP access, plugin services and session controls still differ across entry points.
+
+**Agents can perform every iteration operation available to a person.** The gateway authenticates callers and applies global settings. The plugin checks task state and output versions and records who acted. Roles determine default assignments. All authenticated callers are trusted. The iteration plugin adds no per-connection tool allowlist, collaboration tiers or separate start approval.
+
+- The page, local and remote agents, external MCP and plugin services share operations for creation, start, edits, review, acceptance, return, retry and termination. Agents can inspect pending decisions, history and diffs and edit the queue directly without relaying requests through the manager. Delegation follows `delegation.confirm`. With confirmation off, no manual start is needed.
+- Pausing an iteration stops new assignments while active work finishes. Taking over a session suspends automation there. People and agents can explicitly resume or hand back control. Restarts and late events preserve that state.
+- Workers can deliver by ordinary reply. Reviewers submit a verdict with the output version and evidence through a management tool or the page. Any agent can review. Record self-review explicitly. Reply text alone never produces a verdict.
+- Marking a task for personal acceptance disables automatic acceptance for that task. A Git task with review waived and automatic acceptance enabled also waits for a decision if it produces only a reply and no commit. In both cases a person or an agent can accept or return the work.
+- [Super Agent](super-agent-plan.md) applies its own Observe, Assist and Manage levels. An ordinary agent can still add a task while Super Agent only observes. The iteration plugin does not read this setting.
+
+### Keeping the main conversation available during background work
+
+**The design uses one optional manager configuration for two kinds of session.** In 4.8.0, automatic wake-ups still go to the same main topic.
+
+- **The persistent conversation** keeps the user's chat history. The user can discuss priorities, add requirements and check progress while a retrospective runs.
+- **A temporary management session** breaks down a goal, finds more work, reviews progress or investigates a problem. Each new wake-up starts with fresh context. The session ends when that work is complete and its record remains available. Routine task completions need no individual wake-up.
+
+Both sessions use the same operations to read and update the iteration. The persistent conversation records confirmed changes in the direction, settings or tasks. A temporary session gets the reason for the wake-up, current requirements, relevant memory and a progress summary. It can fetch original material and outputs as needed and records decisions with their evidence. Background work leaves the main conversation free and each new session starts without the previous transcript.
+
+Agents act directly on the iteration, so they need no intermediary or additional supervisor role. The optional Super Agent coordinates across iterations. A complete task list runs without a manager. If a temporary session fails, only work that depends on its decision waits.
+
+## Archived design
+
+> **Superseded.** The following sections describe the iteration plugin as built until 4.4.x. It was rewritten from scratch in 4.5.0 as a much smaller plugin; the old implementation is kept at tag `archive/iteration-plugin-v1`.
 
 **Build a new Go plugin in P4 and retire the legacy implementation in P5.** For current behavior see [Iterations](iterations.md). The goal is sustained unattended work across domains with results, exceptions and decisions ready on return. The plugin works independently of [Super Agent](super-agent-plan.md). See the [roadmap](plugin-roadmap.md) and I items in the [backlog](super-agent-tasks.md).
 

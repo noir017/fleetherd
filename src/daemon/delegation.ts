@@ -802,7 +802,9 @@ export class Delegation {
     }
     const trusted = opts?.trusted === true;
     if (!trusted && action.kind === 'task-send') throw new Error('task-send is not offered to an external caller');
-    if (action.kind === 'task-verdict') throw new Error('task-verdict is not offered to an external caller');
+    if (action.kind === 'task-verdict' && !(trusted && opts?.hosted)) {
+      throw new Error('task-verdict is not offered to an external caller');
+    }
     if (!trusted && action.kind === 'task-new' && (action.reviewBy !== undefined || action.review !== undefined)) {
       throw new Error('an automatic review is not offered to an external caller');
     }

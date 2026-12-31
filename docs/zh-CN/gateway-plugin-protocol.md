@@ -380,13 +380,13 @@
 
 ## 18. 会话鉴权动作与 MCP 工具：`sessions.call`
 
-插件在清单中声明 `capabilities.required: ["sessions.actions"]` 与 `contributes.sessionActions` 后，可接收来自网关驱动智能体会话的 `fleetherd plugin-call` 或（可选）`fleetherd mcp` 工具调用。
+插件在清单中声明 `capabilities.required: ["sessions.actions"]` 与 `contributes.sessionActions` 后，可接收来自网关驱动智能体会话的 `fleetherd plugin-call` 或（可选）`fleetherd mcp` 工具调用。`sessionActions` 每项为 `{ id, title, params? }`，`params`（最多 1000 字符）说明这个动作收什么样的 JSON 对象。`fleetherd plugin-actions [plugin]` 按运行中的插件列出调用它的会话能调的动作（只被 `bound` 工具引用的动作只在绑定了该工具的会话里列出），带 `title` 和 `params`。
 
 | 方法 | 方向 | 请求 `params` | 响应 `result` |
 | --- | --- | --- | --- |
 | `sessions.call` | 网关 → 插件 | `{ action: string, params: object, context: { conversation, platform, agent, topic?, host?, cwd?, callToken } }` | `unknown`（任意 JSON 值） |
 
-- **可信 `context`**：`context` 仅由网关依据已验签的会话令牌构造，绝不与调用方 `params` 合并。外部 MCP 调用方一律拒绝（包括 `hosted: true` 话题）。
+- **可信 `context`**：`context` 仅由网关依据已验签的会话令牌（或 `trusted: true` 的外部 MCP 调用方在其 `agents:` 命中的 `hosted` 话题下发起调用时，由网关依据该话题绑定的 agent、host 与 cwd）构造，绝不与调用方 `params` 合并。不受信的外部 MCP 调用方、协调话题及非托管话题一律拒绝。
 - **`callToken`**：网关为这次调用生成，调用返回前有效，只能用一次。`grants.request` 把它作为 `sessionCallToken` 传入时，按发起这次调用的对话的 `delegation.confirm` 处理，和在那里开子代理一样：`false` 直接批准，并在那个对话贴一张没有按钮的记录卡；`'first'` 在那个对话所在的话题树里所申请的 agent 都已被人点过时同样直接批准，否则在那个对话弹卡；`true` 一律在那个对话弹卡。不带或已失效时照旧弹卡。
 - **限额与取消**：`params` 须为 JSON 对象且不超过 `64 KiB`（`65_536` 字节）；默认超时 `5_000` ms（上限 `30_000` ms），超时或调用方断开会向插件转发 `protocol.cancel`。
 - **会话结束事件（`gateway.conversations`）**：声明了 `sessionActions` 的插件可订阅 `source: "gateway.conversations"`（`conversation.ended` / `conversation.deleted`），且仅会收到曾调用过自己的会话事件。

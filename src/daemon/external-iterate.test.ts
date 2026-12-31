@@ -240,7 +240,7 @@ describe('external MCP iterate tool end-to-end', () => {
     expect(w.panel.record(id, '3')).toMatchObject({ outcome: 'refused', note: 'out of scope' });
   }, LONG);
 
-  it('honors delegation.confirm true and first (cards for set, refusal for accept), and blocks non-hosted / untrusted / hand-ins', async () => {
+  it('honors delegation.confirm true and first (cards for set, refusal for accept), blocks non-hosted / untrusted, and forwards hand-ins from hosted topics', async () => {
     const w = new World();
     await w.create({ settings: { merge: 'ask' } });
     await w.op({ op: 'start' });
@@ -273,9 +273,11 @@ describe('external MCP iterate tool end-to-end', () => {
     expect(errMissing).toBe(errOther);
     expect(w.it.settings.lines).toBe(3);
 
-    // All 6 hand-in actions are refused regardless of casing.
-    for (const verb of ['next', 'None', 'ASK', 'done', 'Unneeded', 'VERDICT']) {
-      await expect(h.invoke({ topic: notesTopic, action: verb, args: ['body'] })).rejects.toThrow(/code block/i);
-    }
+    // Hand-in actions are no longer blocked by the MCP tool (they reach IterateService, which enforces topic role),
+    // while non-hosted / coordination / untrusted hand-in calls are still refused before reaching IterateService.
+    await expect(h.invoke({ topic: notesTopic, action: 'verdict', args: ['pass', 'ok'] })).rejects.not.toThrow(/code block/i);
+    await expect(h.invoke({ topic: `web:main/${coordThread}`, action: 'verdict', args: ['pass', 'ok'] })).rejects.toThrow(/not a hosted topic/);
+    await expect(h.invoke({ topic: 'web:main/other001', action: 'verdict', args: ['pass', 'ok'] })).rejects.toThrow(/not a hosted topic/);
+    await expect(h.invoke({ topic: notesTopic, action: 'verdict', args: ['pass', 'ok'] }, h.untrusted)).rejects.toThrow(/requires a trusted caller/);
   });
 });
