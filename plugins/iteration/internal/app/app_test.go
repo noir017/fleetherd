@@ -363,6 +363,79 @@ func TestManageActionsSayEveryFieldTheirToolTakes(t *testing.T) {
 	}
 }
 
+func TestEditTaskThroughAllEntrances(t *testing.T) {
+	a, st := newApp(t)
+	ctx := context.Background()
+
+	// 1. Agent via manage.task.edit
+	out1, err := session(a, "web#main#other", "manage.task.edit", map[string]any{
+		"iteration": "i1", "task": "t1", "body": "agent body", "criteria": "agent criteria",
+	})
+	if err != nil {
+		t.Fatalf("manage.task.edit: %v", err)
+	}
+	r1 := out1.(engine.EditTaskResult)
+	if r1.Spec.Body != "agent body" || r1.Spec.Criteria != "agent criteria" || r1.SpecRev != 2 {
+		t.Fatalf("manage.task.edit result: %+v", r1)
+	}
+
+	// 2. Bound session via tool.task.edit (iteration omitted, bound from session)
+	out2, err := session(a, executorTopic, "tool.task.edit", map[string]any{
+		"task": "t1", "body": "", "expectedRevision": r1.Revision,
+	})
+	if err != nil {
+		t.Fatalf("tool.task.edit: %v", err)
+	}
+	r2 := out2.(engine.EditTaskResult)
+	if r2.Spec.Body != "" || r2.Spec.Criteria != "agent criteria" || r2.SpecRev != 3 {
+		t.Fatalf("tool.task.edit result: %+v", r2)
+	}
+
+	// 3. Stale expectedRevision via viewCall
+	_, err = a.viewCallRaw(ctx, raw(map[string]any{
+		"instance": "x", "view": ViewPage, "method": "ui.iteration.task.edit",
+		"params":  map[string]any{"iteration": "i1", "task": "t1", "criteria": "stale", "expectedRevision": r1.Revision},
+		"context": map[string]any{"operator": "owner", "actor": "operator", "view": ViewPage},
+	}))
+	var rpcErr *sdk.RPCError
+	var errData struct{ Reason, Code string }
+	if !errors.As(err, &rpcErr) || rpcErr.Code != sdk.ErrCodeInvalidParams || json.Unmarshal(rpcErr.Data, &errData) != nil || errData.Reason != engine.RefusedStale {
+		t.Fatalf("expected stale refusal, got: %v", err)
+	}
+
+	// 4. Human via ui.iteration.task.edit with fresh expectedRevision
+	out3, err := a.viewCallRaw(ctx, raw(map[string]any{
+		"instance": "x", "view": ViewPage, "method": "ui.iteration.task.edit",
+		"params":  map[string]any{"iteration": "i1", "task": "t1", "criteria": "human criteria", "expectedRevision": r2.Revision},
+		"context": map[string]any{"operator": "owner", "actor": "operator", "view": ViewPage},
+	}))
+	if err != nil {
+		t.Fatalf("ui.iteration.task.edit: %v", err)
+	}
+	r3 := out3.(engine.EditTaskResult)
+	if r3.Spec.Body != "" || r3.Spec.Criteria != "human criteria" {
+		t.Fatalf("ui.iteration.task.edit result: %+v", r3)
+	}
+
+	// 5. Supervision service: refused at assist, allowed at manage.
+	if _, err := invoke(a, "super", "task.edit", "op-edit-1", map[string]any{"iteration": "i1", "task": "t1", "body": "denied"}); rpcCode(err) != sdk.ErrCodePermissionDenied {
+		t.Fatalf("plugin at assist should be refused, got: %v", err)
+	}
+	if err := st.Tx(ctx, func(tx *store.Tx) error {
+		it, _ := tx.Iteration(ctx, "i1")
+		it.Config.Collab = engine.CollabManage
+		return tx.UpdateIteration(ctx, "i1", store.IterationUpdate{Config: &it.Config})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	out4, err := invoke(a, "super", "task.edit", "op-edit-2", map[string]any{
+		"iteration": "i1", "task": "t1", "body": "plugin body", "expectedRevision": r3.Revision,
+	})
+	if err != nil || out4.(engine.EditTaskResult).Spec.Body != "plugin body" {
+		t.Fatalf("plugin at manage task.edit: %+v %v", out4, err)
+	}
+}
+
 func TestThePluginAsksForWhatItsManifestLists(t *testing.T) {
 	raw, err := os.ReadFile("../../fleetherd-gateway-plugin.json")
 	if err != nil {

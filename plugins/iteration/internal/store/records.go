@@ -296,6 +296,7 @@ type TaskUpdate struct {
 	Approved  *bool
 	Reworks   *int
 	Spec      *TaskSpec
+	BumpSpecRev bool
 }
 
 func (t *Tx) UpdateTask(ctx context.Context, iid, id string, u TaskUpdate) error {
@@ -328,6 +329,9 @@ func (t *Tx) UpdateTask(ctx context.Context, iid, id string, u TaskUpdate) error
 	}
 	if u.Spec != nil {
 		sets, args = append(sets, "spec = ?"), append(args, toJSON(*u.Spec))
+	}
+	if u.BumpSpecRev {
+		sets = append(sets, "spec_rev = spec_rev + 1")
 	}
 	res, err := t.tx.ExecContext(ctx, "UPDATE tasks SET "+strings.Join(sets, ", ")+" WHERE iid = ? AND id = ?", append(args, iid, id)...)
 	return mustOne(res, err)
