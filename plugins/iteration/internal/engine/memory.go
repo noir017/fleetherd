@@ -270,6 +270,9 @@ func (e *Engine) MemoryPut(ctx context.Context, a Actor, in MemoryPutInput) (Mem
 			return err
 		})
 		e.changed(it.ID)
+		if it.Config.Stop == StopExplore || it.Config.Stop == StopGoal {
+			e.Wake(it.ID)
+		}
 	}
 	return MemoryPutResult{
 		Iteration:    it.ID,
@@ -373,6 +376,9 @@ func (e *Engine) MemoryDelete(ctx context.Context, a Actor, in MemoryDeleteInput
 			return err
 		})
 		e.changed(it.ID)
+		if mode == "restore" && (it.Config.Stop == StopExplore || it.Config.Stop == StopGoal) {
+			e.Wake(it.ID)
+		}
 	}
 	return out, nil
 }
@@ -388,7 +394,10 @@ type RequirementsInput struct {
 
 type ConfirmedDirection struct {
 	Title         string   `json:"title"`
+	Stop          string   `json:"stop,omitempty"`
 	Direction     string   `json:"direction,omitempty"`
+	GoalCriteria  string   `json:"goalCriteria,omitempty"`
+	Constraints   string   `json:"constraints,omitempty"`
 	Method        string   `json:"method,omitempty"`
 	Workspace     string   `json:"workspace"`
 	Host          string   `json:"host"`
@@ -579,7 +588,10 @@ func (e *Engine) Requirements(ctx context.Context, a Actor, in RequirementsInput
 		Counts:    sum.Counts,
 		Direction: ConfirmedDirection{
 			Title:         it.Config.Title,
+			Stop:          it.Config.Stop,
 			Direction:     it.Config.Direction,
+			GoalCriteria:  it.Config.GoalCriteria,
+			Constraints:   it.Config.Constraints,
 			Method:        it.Config.Method,
 			Workspace:     it.Config.Workspace,
 			Host:          it.Config.Host,

@@ -49,6 +49,29 @@ func (t *Tx) HistoryByKey(ctx context.Context, eventKey string) (HistoryEntry, e
 	return e, nil
 }
 
+// LatestExternalMemorySeq returns the highest history seq of a memory write or restore for iid
+// whose actor is not in excludeActors.
+func (t *Tx) LatestExternalMemorySeq(ctx context.Context, iid string, excludeActors map[string]bool) (int64, error) {
+	rows, err := t.tx.QueryContext(ctx, `SELECT seq, actor FROM history
+		WHERE iid = ? AND kind IN ('memory_put', 'memory_restored')
+		ORDER BY seq DESC LIMIT 64`, iid)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var seq int64
+		var actor string
+		if err := rows.Scan(&seq, &actor); err != nil {
+			return 0, err
+		}
+		if !excludeActors[actor] {
+			return seq, nil
+		}
+	}
+	return 0, rows.Err()
+}
+
 func (s *Store) History(ctx context.Context, iid string, after int64, limit int) ([]HistoryEntry, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 200

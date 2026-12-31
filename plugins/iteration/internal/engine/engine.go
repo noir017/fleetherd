@@ -283,6 +283,9 @@ func (e *Engine) advance(ctx context.Context, iid string) error {
 		if it.MainTopicID != "" {
 			e.stepMainTopic(ctx, it)
 		}
+		if err := e.stepRuns(ctx, it); err != nil {
+			return err
+		}
 		if err := e.stepTopicVisibilities(ctx, it); err != nil {
 			return err
 		}

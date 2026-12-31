@@ -118,7 +118,7 @@ func (a *App) planOf(ctx context.Context, eng *engine.Engine, it store.Iteration
 // tasks.add.
 var settingsFields = map[string]bool{"title": true, "workspace": true, "host": true, "root": true, "targetBranch": true, "workers": true,
 	"reviewers": true, "manager": true, "schedules": true, "concurrency": true, "verification": true, "acceptance": true, "planReview": true,
-	"reworkLimit": true, "collab": true, "direction": true, "method": true, "commands": true}
+	"reworkLimit": true, "collab": true, "direction": true, "goalCriteria": true, "constraints": true, "method": true, "commands": true}
 
 // settings changes the settings named and keeps the rest; the new settings are checked as the create form is. Named
 // with nothing to change, it answers with the settings as they are.
@@ -171,7 +171,8 @@ func (a *App) settings(ctx context.Context, eng *engine.Engine, c call, raw json
 // mergeForm is the create form filled with an iteration's settings, the fields given put over it.
 func mergeForm(c store.Config, given map[string]json.RawMessage) map[string]json.RawMessage {
 	limit := c.ReworkLimit
-	form := createInput{Title: c.Title, Workspace: c.Workspace, Direction: c.Direction, Method: c.Method, Host: c.Host, Root: c.Root,
+	form := createInput{Title: c.Title, Workspace: c.Workspace, Direction: c.Direction, GoalCriteria: c.GoalCriteria, Constraints: c.Constraints,
+		Method: c.Method, Stop: c.Stop, Host: c.Host, Root: c.Root,
 		TargetBranch: c.TargetBranch, Workers: c.Workers, Reviewers: c.Reviewers, ReworkLimit: &limit, Concurrency: c.Concurrency,
 		Verification: c.Verification, Acceptance: c.Acceptance, PlanReview: c.PlanReview, Collab: c.Collab, Schedules: c.Schedules}
 	if c.Manager != nil {

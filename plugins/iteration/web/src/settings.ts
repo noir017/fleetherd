@@ -25,6 +25,12 @@ extend({
     's.grp.about': '方向与做法',
     's.grp.place': '位置与命令',
     's.grp.other': '其他',
+    's.mode': '运行模式',
+    's.mode.list': '固定清单',
+    's.mode.goal': '目标驱动',
+    's.mode.explore': '持续探索',
+    's.goalCriteria': '完成条件',
+    's.constraints': '约束与边界',
     's.grant': '授权',
     's.title': '名称',
     's.titlePh': '给迭代起个名字',
@@ -112,6 +118,12 @@ extend({
     's.grp.about': 'Direction & method',
     's.grp.place': 'Where & commands',
     's.grp.other': 'Other',
+    's.mode': 'Mode',
+    's.mode.list': 'Fixed list',
+    's.mode.goal': 'Goal-driven',
+    's.mode.explore': 'Continuous exploration',
+    's.goalCriteria': 'Completion criteria',
+    's.constraints': 'Constraints',
     's.grant': 'Grant',
     's.title': 'Name',
     's.titlePh': 'Iteration name',
@@ -216,6 +228,9 @@ interface Config {
   readonly reworkLimit?: number;
   readonly planReview?: string;
   readonly collab?: string;
+  readonly stop?: string;
+  readonly goalCriteria?: string;
+  readonly constraints?: string;
   readonly workspace?: string;
   readonly host?: string;
   readonly root?: string;
@@ -935,6 +950,32 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
               own: !!c.method?.trim(),
               onOpen: () => openItem(textItem('method', { multiline: true, placeholder: t('s.methodPh') })),
             }),
+            row({
+              id: 'mode',
+              label: t('s.mode'),
+              value: t(`s.mode.${c.stop ?? s?.stop ?? 'list'}`),
+              own: (c.stop ?? s?.stop ?? 'list') !== 'list',
+            }),
+            ...(c.goalCriteria?.trim()
+              ? [
+                  row({
+                    id: 'goalCriteria',
+                    label: t('s.goalCriteria'),
+                    value: firstLine(c.goalCriteria, t('s.none')),
+                    own: true,
+                  }),
+                ]
+              : []),
+            ...(c.constraints?.trim()
+              ? [
+                  row({
+                    id: 'constraints',
+                    label: t('s.constraints'),
+                    value: firstLine(c.constraints, t('s.none')),
+                    own: true,
+                  }),
+                ]
+              : []),
           ],
         })
       : ui.nothing;
