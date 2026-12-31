@@ -396,7 +396,7 @@ func (e *Engine) Takeover(ctx context.Context, a Actor, in SessionInput) (Sessio
 		}
 		if r.Result.Takeover == nil {
 			r.Result.Takeovers++
-			r.Result.Takeover = &store.Takeover{By: a.Ref(), At: tx.Now(), Reason: reason, TopicSynced: false}
+			r.Result.Takeover = &store.Takeover{By: a.Ref(), At: tx.Now(), Reason: reason, TopicSynced: false, PriorTurnID: r.TurnID}
 			if err := tx.SaveRun(ctx, r, r.State); err != nil {
 				return err
 			}
@@ -473,7 +473,7 @@ func (e *Engine) syncTakenOver(ctx context.Context, runID string, a Actor, reaso
 			return nil
 		}
 		r.Result.Takeovers++
-		r.Result.Takeover = &store.Takeover{By: a.Ref(), At: tx.Now(), Reason: strings.TrimSpace(reason), TopicSynced: true}
+		r.Result.Takeover = &store.Takeover{By: a.Ref(), At: tx.Now(), Reason: strings.TrimSpace(reason), TopicSynced: true, PriorTurnID: r.TurnID}
 		if err := tx.SaveRun(ctx, r, r.State); err != nil {
 			return err
 		}
@@ -622,11 +622,14 @@ func (e *Engine) reconcileHandback(ctx context.Context, it store.Iteration, runI
 		}
 		from := r.State
 		seq := r.Result.Takeovers
+		priorTurnID := r.Result.Takeover.PriorTurnID
 		r.Result.Takeover = nil
 
+		priorAborted := priorTurnID != "" && got != nil && got.LatestTurn != nil &&
+			got.LatestTurn.TurnID == priorTurnID && got.LatestTurn.Status == sdk.TopicTurnStatusRunning
 		busy := got != nil && (got.Topic.Busy ||
 			(got.LatestTurn != nil && got.LatestTurn.Status == sdk.TopicTurnStatusRunning) ||
-			(got.Topic.BackgroundTasks != nil && *got.Topic.BackgroundTasks > 0))
+			(got.Topic.BackgroundTasks != nil && *got.Topic.BackgroundTasks > 0)) && !priorAborted
 
 		var doneFact *store.TurnFact
 		if !busy && got != nil && got.LatestTurn != nil && got.LatestTurn.Status == sdk.TopicTurnStatusDone {

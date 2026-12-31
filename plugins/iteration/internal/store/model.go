@@ -246,6 +246,7 @@ type Takeover struct {
 	At          int64    `json:"at"`
 	Reason      string   `json:"reason,omitempty"`
 	TopicSynced bool     `json:"topicSynced,omitempty"`
+	PriorTurnID string   `json:"priorTurnId,omitempty"`
 }
 
 type RunResult struct {
