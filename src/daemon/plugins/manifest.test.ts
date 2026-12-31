@@ -1012,6 +1012,9 @@ describe('bundled plugin manifests', () => {
         { default: 'Iterations', 'zh-CN': '迭代' },
         { default: 'Iterations', 'zh-CN': '迭代' },
       ]);
+      expect(parsed.manifest.services).toBeUndefined();
+      expect(parsed.manifest.capabilities?.optional ?? []).not.toContain('services.provide');
+      expect(parsed.manifest.capabilities?.required ?? []).not.toContain('services.provide');
     }
   });
 });

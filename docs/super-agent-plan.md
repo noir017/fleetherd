@@ -36,7 +36,7 @@ Super Agent runs independently of [Browser](browser-plugin-plan.md) and [Iterati
 
 ## 3. Gateway plugin protocol and collaboration
 
-Follow the [gateway architecture](gateway-plugin-plan.md) and [v1 wire contract](gateway-plugin-protocol.md). The Go plugin uses public SDKs to manage topics, subscribe, query history and scheduled results, and declare briefing commands, menus and session tools. It defaults off. Scope global reads to authorized data. P3 uses a simulated provider and preserves legacy permissions. P4 connects the real service.
+Follow the [gateway architecture](gateway-plugin-plan.md) and [v1 wire contract](gateway-plugin-protocol.md). The Go plugin uses public SDKs to manage topics, subscribe, query history and scheduled results, and declare briefing commands, menus and session tools. It defaults off. Scope global reads to authorized data. Agents in Super Agent operate the [iteration plugin](iteration-plugin-plan.md) like regular agents via `fleetherd plugin-call iteration manage.*`, while legacy iterations preserve their existing permissions.
 
 | Super Agent involvement | What Super Agent does |
 | --- | --- |
@@ -44,7 +44,7 @@ Follow the [gateway architecture](gateway-plugin-plan.md) and [v1 wire contract]
 | Assist (default) | Also add tasks, reprioritize and suggest solutions |
 | Manage | Also pause and resume iterations, change dependencies, reassign and retry failed tasks |
 
-**Super Agent stores and applies these levels.** Assist is the default. The operator can change or disable involvement per iteration. Super Agent checks its level before acting. When it only observes, other agents can still edit the queue directly. The [iteration plugin](iteration-plugin-plan.md) exposes shared operations independently of these settings. Gateway tool permission requests follow global settings.
+**Super Agent stores and applies these levels.** Assist is the default. The operator can change or disable involvement per iteration. Super Agent checks its level before acting. When it only observes, it reads progress via `manage.*` while other agents can still edit the queue directly. The [iteration plugin](iteration-plugin-plan.md) exposes shared `manage.*` operations independently of these settings. Gateway tool permission requests follow global settings.
 
 For a stalled iteration, Super Agent reports, suggests a change or acts according to its level. The return briefing separates completed work, pending acceptance and outstanding decisions with links to tasks and evidence. Timestamp stale snapshots when the service is unavailable.
 

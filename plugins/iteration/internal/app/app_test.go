@@ -81,16 +81,6 @@ func rpcCode(err error) int {
 	return 0
 }
 
-func invoke(a *App, caller, action, opID string, params any) (any, error) {
-	return a.serviceInvoke(context.Background(), raw(map[string]any{"service": SupervisionService, "action": action, "params": params,
-		"context": map[string]any{"caller": caller, "chain": []string{caller}, "deadlineMs": 5000, "callToken": "tok", "operationId": opID}}))
-}
-
-func invokeService(a *App, service, caller, action, opID string, params any) (any, error) {
-	return a.serviceInvoke(context.Background(), raw(map[string]any{"service": service, "action": action, "params": params,
-		"context": map[string]any{"caller": caller, "chain": []string{caller}, "deadlineMs": 5000, "callToken": "tok", "operationId": opID}}))
-}
-
 func session(a *App, conversation, action string, params any) (any, error) {
 	return a.sessionCall(context.Background(), raw(map[string]any{"action": action, "params": params,
 		"context": map[string]any{"conversation": conversation, "platform": "web", "agent": "fake"}}))
@@ -121,49 +111,6 @@ func TestEverySessionEntranceIsTheSameOperation(t *testing.T) {
 	}
 }
 
-func TestTheSupervisionServiceRecordsPluginActorAndRejectsUnauthenticated(t *testing.T) {
-	a, st := newApp(t)
-	if _, err := invoke(a, "super", "task.verify", "op1", map[string]any{"iteration": "i1", "task": "t1", "rev": 1, "decision": "reject", "basis": "no test"}); err != nil {
-		t.Fatal(err)
-	}
-	for range 2 {
-		if _, err := invoke(a, "super", "task.add", "op2", map[string]any{"iteration": "i1", "text": "from the supervisor"}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	tasks, _ := st.Tasks(context.Background(), "i1")
-	if len(tasks) != 2 || tasks[1].Spec.Source.Kind != "plugin" || tasks[1].Spec.Source.ID != "super" {
-		t.Fatalf("the same operation id adds once, as the plugin: %+v", tasks)
-	}
-	res, err := invoke(a, "super", "results.get", "", map[string]any{"iteration": "i1", "task": "t1"})
-	if err != nil || res.(engine.TaskDetail).Outputs[0].Body != "the reply" || res.(engine.TaskDetail).Review.By.ID != "super" {
-		t.Fatalf("%+v %v", res, err)
-	}
-	if _, err := invoke(a, "super", "progress.get", "", map[string]any{"iteration": "i1"}); err != nil {
-		t.Fatalf("a plugin reads: %v", err)
-	}
-	if _, err := invoke(a, "super", "task.add", "op3", map[string]any{"iteration": "i1", "text": "x"}); err != nil {
-		t.Fatalf("a plugin adds: %v", err)
-	}
-	// Missing caller or callToken is refused before entering the engine.
-	if _, err := a.serviceInvoke(context.Background(), raw(map[string]any{
-		"service": SupervisionService, "action": "progress.get", "params": map[string]any{"iteration": "i1"},
-		"context": map[string]any{"caller": "", "chain": []string{}, "deadlineMs": 5000, "callToken": "tok"},
-	})); err == nil {
-		t.Fatal("empty caller should be refused")
-	}
-	if _, err := a.serviceInvoke(context.Background(), raw(map[string]any{
-		"service": SupervisionService, "action": "progress.get", "params": map[string]any{"iteration": "i1"},
-		"context": map[string]any{"caller": "super", "chain": []string{"super"}, "deadlineMs": 5000, "callToken": ""},
-	})); err == nil {
-		t.Fatal("missing callToken should be refused")
-	}
-	_, err = invoke(a, "super", "progress.get", "", map[string]any{"iteration": "missing"})
-	if rpcCode(err) != sdk.ErrCodePermissionDenied || !strings.Contains(err.Error(), "access denied or resource unavailable") {
-		t.Fatalf("a missing iteration looks like a refused one: %v", err)
-	}
-}
-
 func TestThePageNeedsAPerson(t *testing.T) {
 	a, _ := newApp(t)
 	call := func(actor string) error {
@@ -180,27 +127,9 @@ func TestThePageNeedsAPerson(t *testing.T) {
 	}
 }
 
-// Any gateway-authenticated plugin can accept versions and read settings through the supervision service.
-func TestAuthenticatedPluginAcceptsAndReadsSettingsThroughTheService(t *testing.T) {
-	a, st := newApp(t)
-	if _, err := invoke(a, "super", "task.accept", "acc1", map[string]any{"iteration": "i1", "task": "t1", "outputRev": 1, "anyway": true}); err != nil {
-		t.Fatalf("authenticated plugin could not take a version in: %v", err)
-	}
-	if out, _ := st.Output(context.Background(), "i1", "t1", 1); out.Acceptance == nil || out.Acceptance.By.Kind != "plugin" || out.Acceptance.By.ID != "super" {
-		t.Fatalf("acceptance actor not recorded: %+v", out.Acceptance)
-	}
-	res, err := invoke(a, "super", "iteration.settings", "", map[string]any{"iteration": "i1"})
-	if err != nil {
-		t.Fatalf("authenticated plugin could not read the settings: %v", err)
-	}
-	if _, hasCollab := res.(engine.SettingsResult).Config["collab"]; hasCollab {
-		t.Fatalf("settings config should not include collab: %+v", res.(engine.SettingsResult).Config)
-	}
-}
-
 // Every entrance names an operation there is, and the manifest declares what the gateway routes to the plugin.
 func TestEveryEntranceLeadsToAnOperationTheManifestDeclares(t *testing.T) {
-	for name, table := range map[string]map[string]string{"page": pageOps, "session": sessionOps, "service": serviceOps} {
+	for name, table := range map[string]map[string]string{"page": pageOps, "session": sessionOps} {
 		for k, op := range table {
 			if operations[op] == nil {
 				t.Errorf("%s %s leads to %q, which is no operation", name, k, op)
@@ -212,20 +141,41 @@ func TestEveryEntranceLeadsToAnOperationTheManifestDeclares(t *testing.T) {
 		t.Fatal(err)
 	}
 	var m struct {
+		Capabilities struct {
+			Required []string `json:"required"`
+			Optional []string `json:"optional"`
+		} `json:"capabilities"`
 		Contributes struct {
 			SessionActions []struct{ ID string } `json:"sessionActions"`
 			Tools          []struct{ Action string }
 		}
-		Services struct {
-			Provides []struct {
-				ID      string
-				Actions []struct{ ID string }
-				Events  []struct{ ID string }
-			}
-		}
+		Services json.RawMessage `json:"services"`
 	}
 	if err := json.Unmarshal(raw, &m); err != nil {
 		t.Fatal(err)
+	}
+	if len(m.Services) != 0 {
+		t.Errorf("manifest must not declare inter-plugin services, got %s", string(m.Services))
+	}
+	for _, capName := range append(append([]string{}, m.Capabilities.Required...), m.Capabilities.Optional...) {
+		if capName == "services.provide" {
+			t.Errorf("manifest must not declare capability %s", capName)
+		}
+	}
+	for _, capName := range Capabilities {
+		if capName == "services.provide" {
+			t.Errorf("app.Capabilities must not declare %s", capName)
+		}
+	}
+	a := New(io.Discard)
+	handlers, err := a.Handlers()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, method := range []string{sdk.MethodServicesInvoke, sdk.MethodServicesAuthorize, sdk.MethodServicesSnapshot} {
+		if _, ok := handlers[method]; ok {
+			t.Errorf("Handlers() must not register %s", method)
+		}
 	}
 	declared := map[string]bool{}
 	for _, a := range m.Contributes.SessionActions {
@@ -240,29 +190,6 @@ func TestEveryEntranceLeadsToAnOperationTheManifestDeclares(t *testing.T) {
 		if _, ok := sessionOps[tool.Action]; !ok {
 			t.Errorf("tool action %s is answered by nothing", tool.Action)
 		}
-	}
-	byService := map[string]map[string]bool{}
-	eventsByService := map[string]map[string]bool{}
-	for _, svc := range m.Services.Provides {
-		byService[svc.ID] = map[string]bool{}
-		for _, a := range svc.Actions {
-			byService[svc.ID][a.ID] = true
-		}
-		eventsByService[svc.ID] = map[string]bool{}
-		for _, ev := range svc.Events {
-			eventsByService[svc.ID][ev.ID] = true
-		}
-	}
-	for k := range serviceOps {
-		if !byService[SupervisionService][k] {
-			t.Errorf("service action %s is not in the manifest", k)
-		}
-	}
-	if !byService[TasksService]["submit"] {
-		t.Errorf("service action %s/submit is not in the manifest", TasksService)
-	}
-	if !eventsByService[TasksService][EventTaskSubmitted] {
-		t.Errorf("service event %s/%s is not in the manifest", TasksService, EventTaskSubmitted)
 	}
 }
 
@@ -298,17 +225,6 @@ func TestARefusalCarriesItsCode(t *testing.T) {
 	var data struct{ Reason, Code string }
 	if json.Unmarshal(r.Data, &data) != nil || data.Reason != engine.RefusedInvalid || data.Code != "bad_decision" {
 		t.Fatalf("data %s", r.Data)
-	}
-}
-
-func TestAuthenticatedPluginCanTerminateIteration(t *testing.T) {
-	a, st := newApp(t)
-	ctx := context.Background()
-	if _, err := invoke(a, "super", "iteration.terminate", "op2", map[string]any{"iteration": "i1"}); err != nil {
-		t.Fatalf("authenticated plugin could not end it: %v", err)
-	}
-	if it, _ := st.Iteration(ctx, "i1"); it.State != store.StateTerminated {
-		t.Fatal(it.State)
 	}
 }
 
@@ -410,15 +326,7 @@ func TestEditTaskThroughAllEntrances(t *testing.T) {
 		t.Fatalf("ui.iteration.task.edit result: %+v", r3)
 	}
 
-	// 5. Supervision service: authenticated plugin edits directly.
-	out4, err := invoke(a, "super", "task.edit", "op-edit-2", map[string]any{
-		"iteration": "i1", "task": "t1", "body": "plugin body", "expectedRevision": r3.Revision,
-	})
-	if err != nil || out4.(engine.EditTaskResult).Spec.Body != "plugin body" {
-		t.Fatalf("plugin task.edit: %+v %v", out4, err)
-	}
-
-	// 6. Per-task agent/model/method overrides via add + edit (agent & human viewCall) and clearing back to defaults.
+	// 5. Per-task agent/model/method overrides via add + edit (agent & human viewCall) and clearing back to defaults.
 	if err := st.Tx(ctx, func(tx *store.Tx) error {
 		it, _ := tx.Iteration(ctx, "i1")
 		it.Config.Workers = []store.Candidate{{Agent: "cc", Model: "m-cc"}, {Agent: "cx", Model: "m-cx"}}
@@ -544,191 +452,6 @@ func TestAToolsJSONTextIsTheFormsList(t *testing.T) {
 	}
 }
 
-func TestTasksSubmitDeliveryDedupConflictAuthAndEvents(t *testing.T) {
-	a, _ := newApp(t)
-	var published []sdk.ServicePublishParams
-	a.publish = func(_ context.Context, params sdk.ServicePublishParams) error {
-		published = append(published, params)
-		return nil
-	}
-
-	// Submit two tasks with needs/ref and spoofed source fields: caller identity must come from gateway context.
-	params := map[string]any{
-		"iteration":  "i1",
-		"deliveryId": "del-1",
-		"source":     map[string]any{"kind": "human", "id": "spoofed"},
-		"caller":     "spoofed-plugin",
-		"actor":      "human:owner",
-		"tasks": []map[string]any{
-			{"ref": "a", "title": "First delivered", "body": "details", "criteria": "passes"},
-			{"title": "Second delivered", "needs": []string{"a"}},
-		},
-	}
-	res1, err := invokeService(a, TasksService, "feeder", "submit", "op-1", params)
-	if err != nil {
-		t.Fatalf("first submit: %v", err)
-	}
-	add1 := res1.(engine.AddResult)
-	if len(add1.Tasks) != 2 || add1.Deduplicated {
-		t.Fatalf("first submit result: %+v", add1)
-	}
-	if add1.Tasks[0].Source.Kind != "plugin" || add1.Tasks[0].Source.ID != "feeder" {
-		t.Fatalf("caller identity not taken from gateway: %+v", add1.Tasks[0].Source)
-	}
-	if len(add1.Tasks[1].Needs) != 1 || add1.Tasks[1].Needs[0] != add1.Tasks[0].ID {
-		t.Fatalf("needs ref not resolved: %+v", add1.Tasks[1].Needs)
-	}
-	if len(published) != 1 || published[0].Service != TasksService || published[0].Event != EventTaskSubmitted || published[0].Object != "i1" {
-		t.Fatalf("published events: %+v", published)
-	}
-	evData := published[0].Data.(map[string]any)
-	if evData["iteration"] != "i1" || evData["deliveryId"] != "del-1" || evData["caller"] != "feeder" {
-		t.Fatalf("event data: %+v", evData)
-	}
-
-	// Same caller + same deliveryId + same content: deduplicated, returns original tasks, no second event.
-	res2, err := invokeService(a, TasksService, "feeder", "submit", "op-2", params)
-	if err != nil {
-		t.Fatalf("duplicate submit: %v", err)
-	}
-	add2 := res2.(engine.AddResult)
-	if !add2.Deduplicated || len(add2.Tasks) != 2 || add2.Tasks[0].ID != add1.Tasks[0].ID || add2.Tasks[1].ID != add1.Tasks[1].ID {
-		t.Fatalf("duplicate submit mismatch: %+v", add2)
-	}
-	if len(published) != 1 {
-		t.Fatalf("duplicate submit emitted another event: %+v", published)
-	}
-
-	// Same caller + same deliveryId + different content: conflict error.
-	conflictParams := map[string]any{
-		"iteration":  "i1",
-		"deliveryId": "del-1",
-		"tasks":      []map[string]any{{"title": "Different title"}},
-	}
-	_, err = invokeService(a, TasksService, "feeder", "submit", "op-3", conflictParams)
-	var rpcErr *sdk.RPCError
-	var errData struct{ Reason, Code string }
-	if !errors.As(err, &rpcErr) || rpcErr.Code != sdk.ErrCodeInvalidParams || json.Unmarshal(rpcErr.Data, &errData) != nil || errData.Reason != engine.RefusedConflict {
-		t.Fatalf("expected conflict refusal, got: %v", err)
-	}
-
-	// Different caller + same deliveryId: independent namespace, succeeds.
-	res3, err := invokeService(a, TasksService, "other-feeder", "submit", "op-4", conflictParams)
-	if err != nil {
-		t.Fatalf("other caller same deliveryId: %v", err)
-	}
-	if add3 := res3.(engine.AddResult); len(add3.Tasks) != 1 || add3.Tasks[0].Source.ID != "other-feeder" {
-		t.Fatalf("other caller result: %+v", add3)
-	}
-
-	// Event subscription authorization allows existing iterations.
-	ctx := context.Background()
-	authRaw, err := a.serviceAuthorize(ctx, raw(map[string]any{
-		"service": TasksService, "event": EventTaskSubmitted, "object": "i1",
-		"context": map[string]any{"caller": "feeder", "chain": []string{"feeder"}, "deadlineMs": 5000, "callToken": "tok"},
-	}))
-	if err != nil {
-		t.Fatalf("authorize: %v", err)
-	}
-	if authRaw.(map[string]any)["allow"] != true {
-		t.Fatalf("authorize: got %+v, want allow=true", authRaw)
-	}
-	// Missing iteration is still refused by submit and authorize.
-	if _, err := invokeService(a, TasksService, "feeder", "submit", "op-missing", map[string]any{
-		"iteration": "no-such-iter", "deliveryId": "del-missing", "tasks": []map[string]any{{"title": "nope"}},
-	}); rpcCode(err) != sdk.ErrCodePermissionDenied {
-		t.Fatalf("missing iteration should deny submit, got: %v", err)
-	}
-	if authMissing, err := a.serviceAuthorize(ctx, raw(map[string]any{
-		"service": TasksService, "event": EventTaskSubmitted, "object": "no-such-iter",
-		"context": map[string]any{"caller": "feeder", "chain": []string{"feeder"}, "deadlineMs": 5000, "callToken": "tok"},
-	})); err != nil || authMissing.(map[string]any)["allow"] != false {
-		t.Fatalf("authorize missing iteration: got %+v %v, want allow=false", authMissing, err)
-	}
-}
-
-func TestTasksSubmitMatchesAgentPlanReview(t *testing.T) {
-	a, st := newApp(t)
-	ctx := context.Background()
-	agentAdd := func(iid, title string) engine.AddResult {
-		t.Helper()
-		out, err := a.sessionCall(ctx, raw(map[string]any{
-			"action": "manage.tasks.add",
-			"params": map[string]any{"iteration": iid, "tasks": []map[string]any{{"title": title}}},
-			"context": map[string]any{
-				"platform":     "web",
-				"conversation": "web#main#agent1",
-				"agent":        "other",
-				"callToken":    "tok",
-			},
-		}))
-		if err != nil {
-			t.Fatalf("agent add (%s): %v", iid, err)
-		}
-		return out.(engine.AddResult)
-	}
-	pluginAdd := func(iid, deliveryID, title string) engine.AddResult {
-		t.Helper()
-		out, err := invokeService(a, TasksService, "feeder", "submit", "", map[string]any{
-			"iteration": iid, "deliveryId": deliveryID, "tasks": []map[string]any{{"title": title}},
-		})
-		if err != nil {
-			t.Fatalf("plugin submit (%s): %v", iid, err)
-		}
-		return out.(engine.AddResult)
-	}
-
-	for _, tc := range []struct {
-		mode         string
-		wantApproved bool
-	}{
-		{"auto", true},
-		{"first", true},
-		{"each", false},
-	} {
-		agentIID := "i-agent-" + tc.mode
-		pluginIID := "i-plugin-" + tc.mode
-		if err := st.Tx(ctx, func(tx *store.Tx) error {
-			for _, id := range []string{agentIID, pluginIID} {
-				cfg := store.Config{Title: id, Workspace: engine.WorkspaceWorktree, PlanReview: tc.mode, Stop: "list"}
-				if _, _, err := tx.InsertIteration(ctx, store.Iteration{ID: id, CreateKey: "ck-" + id, State: store.StatePaused, Config: cfg}); err != nil {
-					return err
-				}
-			}
-			return nil
-		}); err != nil {
-			t.Fatal(err)
-		}
-
-		// 1. Empty-list initial batch: agent and plugin must produce identical approval state.
-		a1 := agentAdd(agentIID, "initial")
-		p1 := pluginAdd(pluginIID, "init-"+tc.mode, "initial")
-		if a1.Tasks[0].Approved != tc.wantApproved || p1.Tasks[0].Approved != a1.Tasks[0].Approved {
-			t.Fatalf("mode=%s empty initial batch: agent=%v plugin=%v want=%v",
-				tc.mode, a1.Tasks[0].Approved, p1.Tasks[0].Approved, tc.wantApproved)
-		}
-
-		// Ensure an approved task exists before testing subsequent additions.
-		yes := true
-		if err := st.Tx(ctx, func(tx *store.Tx) error {
-			if err := tx.UpdateTask(ctx, agentIID, a1.Tasks[0].ID, store.TaskUpdate{Approved: &yes}); err != nil {
-				return err
-			}
-			return tx.UpdateTask(ctx, pluginIID, p1.Tasks[0].ID, store.TaskUpdate{Approved: &yes})
-		}); err != nil {
-			t.Fatal(err)
-		}
-
-		// 2. Subsequent addition: agent and plugin must still produce identical approval state.
-		a2 := agentAdd(agentIID, "followup")
-		p2 := pluginAdd(pluginIID, "follow-"+tc.mode, "followup")
-		if a2.Tasks[0].Approved != tc.wantApproved || p2.Tasks[0].Approved != a2.Tasks[0].Approved {
-			t.Fatalf("mode=%s subsequent add: agent=%v plugin=%v want=%v",
-				tc.mode, a2.Tasks[0].Approved, p2.Tasks[0].Approved, tc.wantApproved)
-		}
-	}
-}
-
 func TestCommandsCheckSettingsFromPageAndAgent(t *testing.T) {
 	m, err := formFields(raw(map[string]any{"title": "t", "commandsJson": `{"check":["go test ./...","  ","npm run lint"]}`}))
 	if err != nil {
@@ -806,16 +529,9 @@ func TestPlanAdjustmentsThroughAllEntrances(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ui.iteration.task.move: %v", err)
 	}
-	mv2 := mv2Out.(engine.MoveTaskResult)
+	_ = mv2Out.(engine.MoveTaskResult)
 
-	// 4. Supervision service: authenticated plugin moves task directly.
-	if _, err := invoke(a, "super", "task.move", "op-mv-2", map[string]any{
-		"iteration": "i1", "task": "t3", "before": "t2", "expectedRevision": mv2.Revision,
-	}); err != nil {
-		t.Fatalf("plugin task.move: %v", err)
-	}
-
-	// 5. Human ui.iteration.task.cancel cancels t2 and reports downstream t3.
+	// 4. Human ui.iteration.task.cancel cancels t2 and reports downstream t3.
 	canOut, err := a.viewCallRaw(ctx, raw(map[string]any{
 		"instance": "x", "view": ViewPage, "method": "ui.iteration.task.cancel",
 		"params":  map[string]any{"iteration": "i1", "task": "t2", "reason": "dropped", "expectedRevision": 1},
@@ -916,21 +632,6 @@ func TestMemoryAndRequirementsAcrossEntrances(t *testing.T) {
 	req := reqOut.(engine.RequirementsView)
 	if req.Iteration != "i1" || len(req.Tasks) != 1 || len(req.Outcomes) != 1 || req.Memory == nil || len(req.Memory.Notes) != 1 {
 		t.Fatalf("unexpected manage.requirements: %+v", req)
-	}
-
-	// 3. Supervision service: authenticated plugin can read and write memory/requirements.
-	if _, err := invoke(a, "super", "memory.list", "op-ml-1", map[string]any{"iteration": "i1"}); err != nil {
-		t.Fatalf("plugin memory.list: %v", err)
-	}
-	if _, err := invoke(a, "super", "iteration.requirements", "op-rq-1", map[string]any{"iteration": "i1"}); err != nil {
-		t.Fatalf("plugin iteration.requirements: %v", err)
-	}
-	putPlugin, err := invoke(a, "super", "memory.put", "op-mp-1", map[string]any{"iteration": "i1", "key": "k2", "content": "from plugin"})
-	if err != nil {
-		t.Fatalf("plugin memory.put: %v", err)
-	}
-	if note := putPlugin.(engine.MemoryPutResult).Note; note.Source.Kind != "plugin" || note.Source.Ref != "super" {
-		t.Fatalf("plugin memory source not recorded: %+v", note.Source)
 	}
 }
 
@@ -1039,7 +740,7 @@ func TestGoalAndExploreConfigAndCompleteOp(t *testing.T) {
 		t.Fatalf("invalid stop mode should report bad_choice, got %+v", got)
 	}
 
-	// 2. App-level complete operation across session/tool/service/page entrances.
+	// 2. App-level complete operation across session/tool/page entrances.
 	a, st := newApp(t)
 	ctx := context.Background()
 	if err := st.Tx(ctx, func(tx *store.Tx) error {
@@ -1226,8 +927,8 @@ func TestLimitsSettingsAndValidation(t *testing.T) {
 	}
 }
 
-// Legacy iterations storing collab=off/observe/assist/manage in SQLite all behave identically for plugin calls,
-// matching regular agent calls, while recording the plugin caller identity and silently ignoring collab params.
+// Legacy iterations storing collab=off/observe/assist/manage in SQLite all behave identically for agent calls,
+// silently ignoring legacy collab fields and params.
 func TestLegacyStoredCollabValuesBehaveIdenticallyToAgentCalls(t *testing.T) {
 	dir := t.TempDir()
 	st, err := store.Open(dir, func() int64 { return time.Now().UnixMilli() })
@@ -1327,64 +1028,56 @@ func TestLegacyStoredCollabValuesBehaveIdenticallyToAgentCalls(t *testing.T) {
 		t.Fatalf("agent settings should omit collab: %+v", agentSettings.(engine.SettingsResult).Config)
 	}
 
-	// Run the exact same operations via an authenticated plugin across all 4 legacy stored collab values.
+	// Run the exact same operations via manage.* across all 4 legacy stored collab values.
 	for _, level := range levels {
 		iid := "i-" + level
-		if _, err := invoke(a, "super-plugin", "progress.get", "", map[string]any{"iteration": iid}); err != nil {
-			t.Fatalf("collab=%s progress.get: %v", level, err)
+		if _, err := session(a, "web#main#agent", "manage.view", map[string]any{"iteration": iid}); err != nil {
+			t.Fatalf("collab=%s manage.view: %v", level, err)
 		}
-		pAdded, err := invoke(a, "super-plugin", "task.add", "op-add-"+level, map[string]any{"iteration": iid, "text": "added"})
+		pAdded, err := session(a, "web#main#agent", "manage.tasks.add", map[string]any{"iteration": iid, "text": "added"})
 		if err != nil {
-			t.Fatalf("collab=%s task.add: %v", level, err)
+			t.Fatalf("collab=%s manage.tasks.add: %v", level, err)
 		}
 		if len(pAdded.(engine.AddResult).Tasks) != len(agentAdded.(engine.AddResult).Tasks) ||
-			pAdded.(engine.AddResult).Tasks[0].Approved != agentAdded.(engine.AddResult).Tasks[0].Approved ||
-			pAdded.(engine.AddResult).Tasks[0].Source.Kind != "plugin" || pAdded.(engine.AddResult).Tasks[0].Source.ID != "super-plugin" {
-			t.Fatalf("collab=%s task.add mismatch: %+v", level, pAdded)
+			pAdded.(engine.AddResult).Tasks[0].Approved != agentAdded.(engine.AddResult).Tasks[0].Approved {
+			t.Fatalf("collab=%s manage.tasks.add mismatch: %+v", level, pAdded)
 		}
-		pEdited, err := invoke(a, "super-plugin", "task.edit", "op-edit-"+level, map[string]any{"iteration": iid, "task": "t2", "body": "edited"})
+		pEdited, err := session(a, "web#main#agent", "manage.task.edit", map[string]any{"iteration": iid, "task": "t2", "body": "edited"})
 		if err != nil {
-			t.Fatalf("collab=%s task.edit: %v", level, err)
+			t.Fatalf("collab=%s manage.task.edit: %v", level, err)
 		}
 		if pEdited.(engine.EditTaskResult).Spec.Body != agentEdited.(engine.EditTaskResult).Spec.Body {
-			t.Fatalf("collab=%s task.edit mismatch: %+v", level, pEdited)
+			t.Fatalf("collab=%s manage.task.edit mismatch: %+v", level, pEdited)
 		}
-		pVerified, err := invoke(a, "super-plugin", "task.verify", "op-ver-"+level, map[string]any{"iteration": iid, "task": "t1", "rev": 1, "decision": "pass", "basis": "ok"})
+		pVerified, err := session(a, "web#main#agent", "manage.verify", map[string]any{"iteration": iid, "task": "t1", "rev": 1, "decision": "pass", "basis": "ok"})
 		if err != nil {
-			t.Fatalf("collab=%s task.verify: %v", level, err)
+			t.Fatalf("collab=%s manage.verify: %v", level, err)
 		}
 		if pVerified.(engine.VerifyResult).Rev != agentVerified.(engine.VerifyResult).Rev {
-			t.Fatalf("collab=%s task.verify mismatch: %+v", level, pVerified)
+			t.Fatalf("collab=%s manage.verify mismatch: %+v", level, pVerified)
 		}
-		pMem, err := invoke(a, "super-plugin", "memory.put", "op-mem-"+level, map[string]any{"iteration": iid, "key": "k1", "content": "note"})
+		pMem, err := session(a, "web#main#agent", "manage.memory.put", map[string]any{"iteration": iid, "key": "k1", "content": "note"})
 		if err != nil {
-			t.Fatalf("collab=%s memory.put: %v", level, err)
+			t.Fatalf("collab=%s manage.memory.put: %v", level, err)
 		}
-		if pMem.(engine.MemoryPutResult).Note.Content != agentMem.(engine.MemoryPutResult).Note.Content ||
-			pMem.(engine.MemoryPutResult).Note.Source.Kind != "plugin" || pMem.(engine.MemoryPutResult).Note.Source.Ref != "super-plugin" {
-			t.Fatalf("collab=%s memory.put mismatch: %+v", level, pMem)
+		if pMem.(engine.MemoryPutResult).Note.Content != agentMem.(engine.MemoryPutResult).Note.Content {
+			t.Fatalf("collab=%s manage.memory.put mismatch: %+v", level, pMem)
 		}
-		pSettings, err := invoke(a, "super-plugin", "iteration.settings", "op-set-"+level, map[string]any{"iteration": iid, "collab": "manage"})
+		pSettings, err := session(a, "web#main#agent", "manage.settings", map[string]any{"iteration": iid, "collab": "manage"})
 		if err != nil {
-			t.Fatalf("collab=%s iteration.settings with legacy collab param: %v", level, err)
+			t.Fatalf("collab=%s manage.settings with legacy collab param: %v", level, err)
 		}
 		if _, hasCollab := pSettings.(engine.SettingsResult).Config["collab"]; hasCollab {
 			t.Fatalf("collab=%s settings should omit collab: %+v", level, pSettings.(engine.SettingsResult).Config)
 		}
-		pSub, err := invokeService(a, TasksService, "feeder-plugin", "submit", "op-sub-"+level, map[string]any{
-			"iteration": iid, "deliveryId": "del-" + level, "tasks": []map[string]any{{"title": "delivered"}},
-		})
-		if err != nil || len(pSub.(engine.AddResult).Tasks) != 1 || pSub.(engine.AddResult).Tasks[0].Source.ID != "feeder-plugin" {
-			t.Fatalf("collab=%s iteration.tasks submit: %+v %v", level, pSub, err)
+		if _, err := session(a, "web#main#agent", "manage.task.cancel", map[string]any{"iteration": iid, "task": "t2"}); err != nil {
+			t.Fatalf("collab=%s manage.task.cancel: %v", level, err)
 		}
-		if _, err := invoke(a, "super-plugin", "task.cancel", "op-can-"+level, map[string]any{"iteration": iid, "task": "t2"}); err != nil {
-			t.Fatalf("collab=%s task.cancel: %v", level, err)
+		if _, err := session(a, "web#main#agent", "manage.accept", map[string]any{"iteration": iid, "task": "t1", "outputRev": 1}); err != nil {
+			t.Fatalf("collab=%s manage.accept: %v", level, err)
 		}
-		if _, err := invoke(a, "super-plugin", "task.accept", "op-acc-"+level, map[string]any{"iteration": iid, "task": "t1", "outputRev": 1}); err != nil {
-			t.Fatalf("collab=%s task.accept: %v", level, err)
-		}
-		if _, err := invoke(a, "super-plugin", "iteration.terminate", "op-term-"+level, map[string]any{"iteration": iid}); err != nil {
-			t.Fatalf("collab=%s iteration.terminate: %v", level, err)
+		if _, err := session(a, "web#main#agent", "manage.terminate", map[string]any{"iteration": iid}); err != nil {
+			t.Fatalf("collab=%s manage.terminate: %v", level, err)
 		}
 	}
 
