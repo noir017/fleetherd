@@ -146,12 +146,12 @@
       {
         "id": "manage.create",
         "title": "Create and start an iteration, with the settings of the create page and its tasks",
-        "params": "{title, root, workspace?: \"worktree\" | \"dir\", host?, targetBranch?, workers: [{agent, model?, effort?}] in order of preference, reviewers?: [{agent, model?, effort?}], manager?: {agent, model?, effort?, instructions, wakeEveryMinutes?} or null, schedules?: [{cron, text}], commands?: {check?: [string]}, direction?, method?, concurrency?: 1-16, verification?: \"all\" | \"pick\" | \"none\", acceptance?: \"auto\" | \"pick\" | \"all\", planReview?: \"auto\" | \"first\" | \"each\", reworkLimit?: 0-100, collab?: \"off\" | \"observe\" | \"assist\" | \"manage\", tasks?: [{title, body?, criteria?, needs?: [task ids], ref?}] or tasksText?, createKey?}: root is an absolute path on host (local if left out); the same createKey again finishes the iteration it made."
+        "params": "{title, root, workspace?: \"worktree\" | \"dir\", host?, targetBranch?, workers: [{agent, model?, effort?}] in order of preference, reviewers?: [{agent, model?, effort?}], manager?: {agent, model?, effort?, instructions, wakeEveryMinutes?, reviewEveryTasks?, wakeOnStuck?} or null, schedules?: [{cron, text}], commands?: {check?: [string]}, direction?, method?, concurrency?: 1-16, verification?: \"all\" | \"pick\" | \"none\", acceptance?: \"auto\" | \"pick\" | \"all\", planReview?: \"auto\" | \"first\" | \"each\", reworkLimit?: 0-100, collab?: \"off\" | \"observe\" | \"assist\" | \"manage\", tasks?: [{title, body?, criteria?, needs?: [task ids], ref?}] or tasksText?, createKey?}: root is an absolute path on host (local if left out); the same createKey again finishes the iteration it made."
       },
       {
         "id": "manage.settings",
         "title": "Change an iteration's settings, or show them; changes apply from the next session on",
-        "params": "{iteration, expectedRevision?, title?, root?, workspace?: \"worktree\" | \"dir\", host?, targetBranch?, workers?: [{agent, model?, effort?}] in order of preference, reviewers?: [{agent, model?, effort?}], manager?: {agent, model?, effort?, instructions, wakeEveryMinutes?} or null, schedules?: [{cron, text}], commands?: {check?: [string]}, direction?, method?, concurrency?: 1-16, verification?: \"all\" | \"pick\" | \"none\", acceptance?: \"auto\" | \"pick\" | \"all\", planReview?: \"auto\" | \"first\" | \"each\", reworkLimit?: 0-100, collab?: \"off\" | \"observe\" | \"assist\" | \"manage\"}: only what is given changes, from the next session on; with nothing else it shows them; expectedRevision refuses stale updates."
+        "params": "{iteration, expectedRevision?, title?, root?, workspace?: \"worktree\" | \"dir\", host?, targetBranch?, workers?: [{agent, model?, effort?}] in order of preference, reviewers?: [{agent, model?, effort?}], manager?: {agent, model?, effort?, instructions, wakeEveryMinutes?, reviewEveryTasks?, wakeOnStuck?} or null, schedules?: [{cron, text}], commands?: {check?: [string]}, direction?, method?, concurrency?: 1-16, verification?: \"all\" | \"pick\" | \"none\", acceptance?: \"auto\" | \"pick\" | \"all\", planReview?: \"auto\" | \"first\" | \"each\", reworkLimit?: 0-100, collab?: \"off\" | \"observe\" | \"assist\" | \"manage\"}: only what is given changes, from the next session on; with nothing else it shows them; expectedRevision refuses stale updates."
       },
       {
         "id": "manage.memory.list",
@@ -855,7 +855,7 @@
             },
             "managerJson": {
               "type": "string",
-              "description": "JSON object of the main agent: {agent, model?, effort?, instructions, wakeEveryMinutes?}; null for none."
+              "description": "JSON object of the main agent: {agent, model?, effort?, instructions, wakeEveryMinutes?, reviewEveryTasks?, wakeOnStuck?}; null for none."
             },
             "schedulesJson": {
               "type": "string",
@@ -989,7 +989,7 @@
             },
             "managerJson": {
               "type": "string",
-              "description": "JSON object of the main agent: {agent, model?, effort?, instructions, wakeEveryMinutes?}; null for none."
+              "description": "JSON object of the main agent: {agent, model?, effort?, instructions, wakeEveryMinutes?, reviewEveryTasks?, wakeOnStuck?}; null for none."
             },
             "schedulesJson": {
               "type": "string",

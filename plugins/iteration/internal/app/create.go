@@ -281,11 +281,25 @@ func (a *App) config(ctx context.Context, in createInput) (store.Config, []*stor
 		if m.WakeEveryMinutes < 0 {
 			issues = append(issues, engine.Say("bad_wake_every"))
 		}
+		if m.ReviewEveryTasks < 0 {
+			issues = append(issues, engine.Say("bad_review_every_tasks"))
+		}
 		var got []store.Candidate
 		got, bad = candidates(known, c.Host, []store.Candidate{m.Candidate})
 		issues = append(issues, bad...)
 		if len(got) == 1 {
-			c.Manager = &store.Manager{Candidate: got[0], Instructions: strings.TrimSpace(m.Instructions), WakeEveryMinutes: m.WakeEveryMinutes}
+			var wakeOnStuck *bool
+			if m.WakeOnStuck != nil {
+				v := *m.WakeOnStuck
+				wakeOnStuck = &v
+			}
+			c.Manager = &store.Manager{
+				Candidate:        got[0],
+				Instructions:     strings.TrimSpace(m.Instructions),
+				WakeEveryMinutes: m.WakeEveryMinutes,
+				ReviewEveryTasks: m.ReviewEveryTasks,
+				WakeOnStuck:      wakeOnStuck,
+			}
 		}
 	}
 	return c, issues

@@ -2,13 +2,17 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	sdk "github.com/noir017/fleetherd/sdk/go"
+	"github.com/noir017/fleetherd/sdk/go/memory"
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 )
@@ -443,4 +447,316 @@ func TestLegacyManagerTopicAndManagerlessChecklist(t *testing.T) {
 	if legacyBoard.Iteration.MainTopicID != "legacy-topic-1" {
 		t.Fatalf("legacy completed board MainTopicID=%q, want legacy-topic-1", legacyBoard.Iteration.MainTopicID)
 	}
+}
+
+type fakeClock struct {
+	mu sync.Mutex
+	at time.Time
+}
+
+func newFakeClock(start time.Time) *fakeClock { return &fakeClock{at: start} }
+
+func (c *fakeClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.at
+}
+
+func (c *fakeClock) Advance(d time.Duration) {
+	c.mu.Lock()
+	c.at = c.at.Add(d)
+	c.mu.Unlock()
+}
+
+func TestManagerCoalescesSimultaneousReasonsAndIncludesMemoryAndStuckContext(t *testing.T) {
+	r := newRig(t)
+	clk := newFakeClock(time.Date(2026, 12, 31, 10, 0, 0, 0, time.UTC))
+	mem, err := memory.Open(context.Background(), filepath.Join(r.data, "memory", "memory.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = mem.Close() })
+	r.now = clk.Now
+	r.mem = mem
+	r.restart()
+
+	ctx := context.Background()
+	holdStart := make(chan struct{})
+	startEntered := make(chan struct{}, 1)
+	var mgrMu sync.Mutex
+	var mgrPrompts []string
+
+	r.gw.agent = func(topic, cwd, prompt string) (string, error) {
+		tp := r.gw.topic(topic)
+		switch {
+		case strings.Contains(tp.key, ":manager:"):
+			mgrMu.Lock()
+			mgrPrompts = append(mgrPrompts, prompt)
+			idx := len(mgrPrompts)
+			mgrMu.Unlock()
+			if idx == 1 {
+				startEntered <- struct{}{}
+				<-holdStart
+				return "initial start ok", nil
+			}
+			// Retrospective + stuck reply with prose suggestions: must NOT auto-change direction or add tasks.
+			return "Retrospective suggestion: change direction to rewrite in Rust and add task t99 immediately.", nil
+		case strings.Contains(tp.key, ":review:"):
+			// Reject t3 every time so it hits WaitReworkLimit; pass t1 and t2.
+			taskID := strings.Split(tp.key, ":")[2]
+			dec, basis := "pass", "looks good"
+			if taskID == "t3" {
+				dec, basis = "reject", "still missing edge test"
+			}
+			curT, _ := r.st.Task(ctx, strings.Split(tp.key, ":")[1], taskID)
+			if _, err := r.engine().Verify(ctx, Actor{Kind: ActorAgent, ID: topic, Agent: "checker"}, VerifyInput{
+				Task: taskID, Rev: curT.OutputRev, Decision: dec, Basis: basis,
+			}); err != nil {
+				t.Errorf("verify %s: %v", taskID, err)
+			}
+			return dec, nil
+		default:
+			return committer(topic, cwd, prompt)
+		}
+	}
+
+	p := r.plan("coalesce", "good one", "good two", "stubborn three")
+	p.Config.Direction = "Keep Go plugin minimal"
+	p.Config.Verification = "all"
+	p.Config.Acceptance = "auto"
+	p.Config.Concurrency = 3
+	p.Config.ReworkLimit = 1
+	p.Config.Reviewers = []store.Candidate{{Agent: "checker", Host: "local"}}
+	p.Config.Manager = &store.Manager{
+		Candidate:        store.Candidate{Agent: "boss", Host: "local"},
+		Instructions:     "Review progress on demand.",
+		WakeEveryMinutes: 10,
+		ReviewEveryTasks: 2,
+	}
+
+	it, err := r.eng.Begin(ctx, p, Approval{ViewToken: "approval-token-0123456789"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Seed an iteration memory note from t12.
+	if _, err := r.eng.MemoryPut(ctx, person, MemoryPutInput{
+		Iteration: it.ID,
+		Key:       "decision-arch",
+		Title:     "Architecture constraint",
+		Category:  "decision",
+		Content:   "Always keep state in SQLite without duplicating tables.",
+		Source:    &memory.Source{Kind: "human", Ref: "alice"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Wait for m1 (start) to be in-flight, t1 & t2 to finish (doneCount=2), and t3 to hit WaitReworkLimit.
+	<-startEntered
+	r.waitTask(it.ID, "t1", func(t store.Task) bool { return t.Phase == store.PhaseDone })
+	r.waitTask(it.ID, "t2", func(t store.Task) bool { return t.Phase == store.PhaseDone })
+	r.waitTask(it.ID, "t3", waitingFor(WaitReworkLimit))
+
+	// While m1 is still in-flight, verify at most one manager run exists.
+	var runs []store.Run
+	_ = r.st.Tx(ctx, func(tx *store.Tx) error {
+		runs, err = tx.RoleRuns(ctx, it.ID, store.RoleManager)
+		return err
+	})
+	if len(runs) != 1 {
+		t.Fatalf("expected at most 1 manager run while in-flight, got %d", len(runs))
+	}
+
+	// Release m1, then advance controllable clock past WakeEveryMinutes (10m) right after m1 ends?
+	// Wait: advance clock by 15m AFTER m1 finishes? No, let's release m1 first so m1.EndedAt is recorded at t=0,
+	// OR test simultaneous arrival by holding a pause? Wait: when m1 ends at t=0, stuck + retro_tasks are ALREADY both due!
+	// Let's pause before releasing m1 so we can advance clock past 10m and have ALL THREE (stuck + retro_tasks + interval) arrive together!
+	if _, err := r.eng.Pause(ctx, person, PauseInput{IterationInput: IterationInput{Iteration: it.ID}}); err != nil {
+		t.Fatal(err)
+	}
+	close(holdStart)
+	waitFor(t, func() bool {
+		var rs []store.Run
+		_ = r.st.Tx(ctx, func(tx *store.Tx) error {
+			rs, _ = tx.RoleRuns(ctx, it.ID, store.RoleManager)
+			return nil
+		})
+		return len(rs) == 1 && rs[0].State == store.RunCollected
+	})
+	// Advance clock by 15 minutes while paused: state must stay paused and no manager run may start.
+	clk.Advance(15 * time.Minute)
+	r.eng.Wake(it.ID)
+	time.Sleep(100 * time.Millisecond)
+	curPaused, _ := r.st.Iteration(ctx, it.ID)
+	if curPaused.State != store.StatePaused {
+		t.Fatalf("paused state was lifted: %s", curPaused.State)
+	}
+	_ = r.st.Tx(ctx, func(tx *store.Tx) error {
+		runs, _ = tx.RoleRuns(ctx, it.ID, store.RoleManager)
+		return nil
+	})
+	if len(runs) != 1 {
+		t.Fatalf("manager woke while paused: %d runs", len(runs))
+	}
+
+	// Resume: now stuck + retro_tasks + interval are all due simultaneously -> MUST coalesce into ONE run m2!
+	if _, err := r.eng.Resume(ctx, person, IterationInput{Iteration: it.ID}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool {
+		var rs []store.Run
+		_ = r.st.Tx(ctx, func(tx *store.Tx) error {
+			rs, _ = tx.RoleRuns(ctx, it.ID, store.RoleManager)
+			return nil
+		})
+		return len(rs) == 2 && rs[1].State == store.RunCollected
+	})
+	time.Sleep(150 * time.Millisecond)
+	_ = r.st.Tx(ctx, func(tx *store.Tx) error {
+		runs, _ = tx.RoleRuns(ctx, it.ID, store.RoleManager)
+		return nil
+	})
+	if len(runs) != 2 {
+		t.Fatalf("simultaneous reasons should coalesce into 1 wake (2 runs total), got %d: %+v", len(runs), runs)
+	}
+	m2 := runs[1]
+	for _, want := range []string{WakeStuck, WakeRetroTasks, WakeInterval} {
+		if !slices.Contains(m2.Input.WakeReasons, want) {
+			t.Fatalf("m2 reasons %v missing %q", m2.Input.WakeReasons, want)
+		}
+	}
+	mgrMu.Lock()
+	m2Prompt := mgrPrompts[1]
+	mgrMu.Unlock()
+	for _, want := range []string{
+		"still missing edge test",
+		"decision-arch",
+		"human:alice",
+		"Recent outcomes",
+		"will not automatically change user direction or add tasks",
+	} {
+		if !strings.Contains(m2Prompt, want) {
+			t.Fatalf("m2 prompt missing %q:\n%s", want, m2Prompt)
+		}
+	}
+
+	// Verify retrospective prose suggestion did NOT mutate direction or add tasks, and was saved in history.
+	afterIt, _ := r.st.Iteration(ctx, it.ID)
+	if afterIt.Config.Direction != "Keep Go plugin minimal" {
+		t.Fatalf("direction unexpectedly changed to %q", afterIt.Config.Direction)
+	}
+	tasksAfter, _ := r.st.Tasks(ctx, it.ID)
+	if len(tasksAfter) != 3 {
+		t.Fatalf("expected 3 tasks unchanged, got %d", len(tasksAfter))
+	}
+	entries, err := r.st.HistoryBefore(ctx, it.ID, 0, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundCompleted := false
+	for _, h := range entries {
+		if h.Kind == "manager_completed" {
+			var d map[string]any
+			_ = json.Unmarshal(h.Detail, &d)
+			if d["run"] == m2.ID {
+				foundCompleted = true
+				if d["retrospective"] != true {
+					t.Fatalf("expected retrospective=true on %v", d)
+				}
+				if !strings.Contains(d["summary"].(string), "rewrite in Rust") {
+					t.Fatalf("expected manager summary recorded, got %v", d["summary"])
+				}
+			}
+		}
+	}
+	if !foundCompleted {
+		t.Fatalf("missing manager_completed history entry for %s", m2.ID)
+	}
+
+	// Restart after m2 completed: must not duplicate m2 or lose state.
+	r.restart()
+	time.Sleep(150 * time.Millisecond)
+	_ = r.st.Tx(ctx, func(tx *store.Tx) error {
+		runs, _ = tx.RoleRuns(ctx, it.ID, store.RoleManager)
+		return nil
+	})
+	if len(runs) != 2 {
+		t.Fatalf("restart triggered duplicate manager run: %d", len(runs))
+	}
+}
+
+func TestManagerRetroOffNormalTasksAndTakeoverPreserved(t *testing.T) {
+	r := newRig(t)
+	clk := newFakeClock(time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC))
+	r.now = clk.Now
+	r.restart()
+
+	ctx := context.Background()
+	var w wakes
+	r.manage(func(_, wake, _ string) {
+		w.add(wake)
+		clk.Advance(60 * time.Minute)
+	})
+	p := r.plan("retro-off", "first", "second", "third")
+	p.Tasks[1].Needs = []string{"t1"}
+	p.Config.Manager = &store.Manager{
+		Candidate:        store.Candidate{Agent: "boss", Host: "local"},
+		Instructions:     "No periodic retro.",
+		WakeEveryMinutes: 0,
+		ReviewEveryTasks: 0,
+	}
+	it, err := r.eng.Begin(ctx, p, Approval{ViewToken: "approval-token-0123456789"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.waitState(it.ID, store.StateCompleted, 20*time.Second)
+	if got := w.list(); strings.Join(got, ",") != "start,done" {
+		t.Fatalf("expected only start,done with retro disabled on normal tasks, got %v", got)
+	}
+
+	// Verify session Takeover on a manager run is not lifted by advancing clock / triggers.
+	holdMgr := make(chan struct{})
+	entered := make(chan string, 1)
+	r.gw.agent = func(topic, cwd, prompt string) (string, error) {
+		if strings.Contains(r.gw.topic(topic).key, ":manager:") {
+			select {
+			case entered <- topic:
+			default:
+			}
+			<-holdMgr
+			return "ok", nil
+		}
+		return committer(topic, cwd, prompt)
+	}
+	p2 := r.plan("takeover-mgr", "task one")
+	p2.Config.Manager = &store.Manager{
+		Candidate:        store.Candidate{Agent: "boss", Host: "local"},
+		Instructions:     "Watch.",
+		WakeEveryMinutes: 5,
+		ReviewEveryTasks: 1,
+	}
+	it2, err := r.eng.Begin(ctx, p2, Approval{ViewToken: "approval-token-0123456789"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgrTopic := <-entered
+	if _, err := r.eng.Takeover(ctx, person, SessionInput{Iteration: it2.ID, TopicID: mgrTopic, Reason: "inspecting"}); err != nil {
+		t.Fatal(err)
+	}
+	r.waitTask(it2.ID, "t1", func(t store.Task) bool { return t.Phase == store.PhaseDone })
+	clk.Advance(30 * time.Minute)
+	r.eng.Wake(it2.ID)
+	time.Sleep(150 * time.Millisecond)
+	var runs []store.Run
+	_ = r.st.Tx(ctx, func(tx *store.Tx) error {
+		runs, err = tx.RoleRuns(ctx, it2.ID, store.RoleManager)
+		return err
+	})
+	if len(runs) != 1 || runs[0].Result.Takeover == nil {
+		t.Fatalf("expected single taken-over manager run preserved, got %+v", runs)
+	}
+	close(holdMgr)
+	if _, err := r.eng.Handback(ctx, person, SessionInput{Iteration: it2.ID, TopicID: mgrTopic}); err != nil {
+		t.Fatal(err)
+	}
+	r.waitState(it2.ID, store.StateCompleted, 20*time.Second)
 }

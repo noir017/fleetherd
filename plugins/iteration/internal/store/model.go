@@ -58,12 +58,19 @@ type Candidate struct {
 	Effort string `json:"effort,omitempty"`
 }
 
-// Manager is the iteration's main agent: who, what the person tells it each time it is woken, and how often it is
-// woken besides; 0 is never.
+// Manager is the iteration's main agent: who, what the person tells it each time it is woken, and when stage
+// retrospectives or stuck-task wakes happen; 0 disables a periodic trigger.
 type Manager struct {
 	Candidate
 	Instructions     string `json:"instructions"`
 	WakeEveryMinutes int    `json:"wakeEveryMinutes,omitempty"`
+	ReviewEveryTasks int    `json:"reviewEveryTasks,omitempty"`
+	WakeOnStuck      *bool  `json:"wakeOnStuck,omitempty"`
+}
+
+// WakesOnStuck reports whether reaching the rework limit wakes the main agent (default true).
+func (m *Manager) WakesOnStuck() bool {
+	return m != nil && (m.WakeOnStuck == nil || *m.WakeOnStuck)
 }
 
 // Schedule adds a task, Text, each time Cron comes round.
@@ -247,10 +254,15 @@ type RunInput struct {
 	Brief string `json:"brief,omitempty"`
 	// Failed is how the task's previous session ended, when this run takes over after it failed.
 	Failed *Failed `json:"failed,omitempty"`
-	// Wake is why the main agent was woken: start, done or interval. Mark is the task list as it stood when it was
-	// woken with every task done; the list is finished once a turn ends with it still so.
-	Wake string `json:"wake,omitempty"`
-	Mark string `json:"mark,omitempty"`
+	// Wake is the primary reason the main agent was woken (start, done, stuck, retro_tasks or interval), and
+	// WakeReasons lists all coalesced reasons when several triggers arrived together. Mark is the task list as it
+	// stood when woken with every task done; Stuck lists rework-limit watermarks covered by this run; DoneCount is
+	// the completed-task count when the run was created.
+	Wake        string   `json:"wake,omitempty"`
+	WakeReasons []string `json:"wakeReasons,omitempty"`
+	Mark        string   `json:"mark,omitempty"`
+	Stuck       []string `json:"stuck,omitempty"`
+	DoneCount   int      `json:"doneCount,omitempty"`
 	// GrantID is the grant the run was planned under; a change of settings that asks for a new one leaves it be.
 	GrantID string `json:"grantId,omitempty"`
 }

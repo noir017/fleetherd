@@ -23,6 +23,12 @@ extend({
     's.wake': '叫醒间隔',
     's.wakeEvery': '每 {n} 分钟',
     's.wakeNever': '只在启动和清单做完时',
+    's.reviewTasks': '按件复盘',
+    's.reviewTasksEvery': '每完成 {n} 件',
+    's.reviewOff': '已关闭',
+    's.wakeStuck': '返工疑难唤醒',
+    's.on': '开启',
+    's.off': '关闭',
     's.tag': '基线',
     's.state': '状态',
     's.gs.active': '有效',
@@ -61,6 +67,12 @@ extend({
     's.wake': 'Wake-up interval',
     's.wakeEvery': 'every {n} min',
     's.wakeNever': 'only at start and when the list is done',
+    's.reviewTasks': 'Task retrospective',
+    's.reviewTasksEvery': 'every {n} completed tasks',
+    's.reviewOff': 'disabled',
+    's.wakeStuck': 'Wake on rework limit',
+    's.on': 'on',
+    's.off': 'off',
     's.tag': 'Baseline',
     's.state': 'State',
     's.gs.active': 'active',
@@ -94,6 +106,8 @@ interface Candidate {
 interface Manager extends Candidate {
   readonly instructions?: string;
   readonly wakeEveryMinutes?: number;
+  readonly reviewEveryTasks?: number;
+  readonly wakeOnStuck?: boolean;
 }
 
 interface Config {
@@ -248,7 +262,9 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
   function managerRows(m: Manager | undefined): unknown {
     if (!m) return info(t('o.manager'), t('o.noManager'));
     return ui.html`${info(t('o.manager'), cands([m]))}
-      ${info(t('s.wake'), m.wakeEveryMinutes ? t('s.wakeEvery', { n: m.wakeEveryMinutes }) : t('s.wakeNever'))}
+      ${info(t('s.wake'), m.wakeEveryMinutes ? t('s.wakeEvery', { n: m.wakeEveryMinutes }) : t('s.reviewOff'))}
+      ${info(t('s.reviewTasks'), m.reviewEveryTasks ? t('s.reviewTasksEvery', { n: m.reviewEveryTasks }) : t('s.reviewOff'))}
+      ${info(t('s.wakeStuck'), m.wakeOnStuck === false ? t('s.off') : t('s.on'))}
       ${m.instructions ? ui.html`<div class="itp-sub">${t('s.instructions')}</div><div class="itp-pre-wrap">${m.instructions}</div>` : ui.nothing}`;
   }
 

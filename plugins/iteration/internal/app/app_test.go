@@ -558,6 +558,13 @@ func TestAToolsJSONTextIsTheFormsList(t *testing.T) {
 	if cur.Manager == nil || cur.Concurrency != 2 {
 		t.Fatal("the settings merged into were changed")
 	}
+	// Manager retrospective and stuck-wake fields round-trip cleanly through settings merge.
+	in2, err := decodeForm(mergeForm(cur, map[string]json.RawMessage{
+		"manager": raw(map[string]any{"agent": "boss", "instructions": "retro", "wakeEveryMinutes": 360, "reviewEveryTasks": 10, "wakeOnStuck": false}),
+	}))
+	if err != nil || in2.Manager == nil || in2.Manager.WakeEveryMinutes != 360 || in2.Manager.ReviewEveryTasks != 10 || in2.Manager.WakesOnStuck() {
+		t.Fatalf("merged manager settings %+v %v", in2.Manager, err)
+	}
 }
 
 func TestTasksSubmitDeliveryDedupConflictAuthAndEvents(t *testing.T) {
