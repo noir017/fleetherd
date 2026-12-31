@@ -63,7 +63,7 @@ One queue accepts five sources. Retain provenance, original requirements, initia
 - A **worker** is required. Give each new task a fresh session. Require **reviewer** candidates whenever verification may run. Use existing sub-agent controls and confirmations for experts.
 - Configure ordered candidates, model and effort per role per iteration. Use priority alone. A busy first choice can run concurrent sessions for work or verification. Fall back on unavailability or quota exhaustion. Every candidate needs operator authorization. Switching agents cannot transfer extra grants.
 - Limit active tasks by iteration concurrency. Rework and handoff retain task identity. Persist ID, dependencies, version, priority, state, attempt and wait reason. Atomically reject missing, self, duplicate and cyclic edges on insert or batch edit. Show prerequisites, dependents and blocking chains.
-- Dispatch only approved tasks with all prerequisites accepted. Claim ready work in stable priority order. Failures block descendants alone. Skipped, discarded and unaccepted work cannot implicitly satisfy dependencies. Reopening accepted output flags affected descendants for reconciliation before any repeated external action.
+- Dispatch only approved tasks with all prerequisites accepted. Claim ready work in stable priority order, dispatching tasks waiting for review ahead of tasks waiting to start at the same priority. Failures block descendants alone. Skipped, discarded and unaccepted work cannot implicitly satisfy dependencies. Reopening accepted output flags affected descendants for reconciliation before any repeated external action.
 
 ## 4. Workspaces and artifacts
 
