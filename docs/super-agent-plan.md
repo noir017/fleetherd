@@ -33,10 +33,10 @@ Super Agent runs independently of [Browser](browser-plugin-plan.md) and [Iterati
 | Component | Owns |
 | --- | --- |
 | Gateway | Identities and message origins, processes, sessions, grants, delivery, pausing, final permission decisions and audit records. Exposes the capabilities available on each platform |
-| Super Agent plugin | Pinned topic, work scheduling, incremental reads, deduplication, limits, memory maintenance and recovery. Runs with the browser closed |
+| Super Agent plugin | Pinned topic, work scheduling, incremental reads, deduplication, limits, memory storage and recovery. Runs with the browser closed |
 | Main chat agent | Talks to the user, clarifies goals, adjusts direction, checks progress and reports results |
 | Duty agent | Assesses anomalies, assigns work and coordinates progress in a separate session. Handles eligible tool requests while the user is away |
-| Temporary worker | Handles a specific assignment such as inspection, investigation, memory maintenance or a briefing. Returns results and releases runtime resources |
+| Temporary worker | Reads shared memory as needed for inspections, investigations or briefings. Returns findings and evidence through the work record and releases runtime resources |
 | Web UI | Renders declared contributions and settings. Reuses ordinary topic transcripts, tool details and manual controls |
 
 **The topic and follow-up state persist.** The operator can change agents and the plugin can replace an underlying session. Progress belongs to the plugin. History and control stay with the gateway. The existing `/super` skill continues to split work from the current topic.
@@ -88,14 +88,17 @@ Edit the iteration queue directly through its management tools. For discussion, 
 
 | Store | Contents | Maintenance |
 | --- | --- | --- |
-| Plugin SQLite database | Original message references, events, read positions, assignment state, receipts and consolidation progress | Go records stable IDs and deduplicates. Retrieve source text from gateway history where available |
-| Markdown | Core preferences, long-term goals, progress, next steps and archives | Agents keep core notes short, read details on demand and link original messages |
+| Plugin SQLite database | Work records, task state, pending decisions, message references, events, read positions, receipts and consolidation progress | The Go plugin records and deduplicates by stable ID. Consult work records for current progress |
+| Shared Markdown | User preferences, long-term goals, project context and lessons learned | The main chat and duty agents maintain concise notes with source references |
+| Gateway conversation history | Original conversations, tool calls and execution evidence | The gateway stores the originals. Sessions follow references to consult them |
 | Versioned instructions | Reporting preferences, priorities and working rules | Agents propose changes with reasons and show the diff. After confirmation in chat, an agent can apply, edit and apply, reject or roll back a change. The Web UI offers the same actions |
+
+All three roles share one long-term memory. Workers read it on demand and submit results and suggestions through their own work records. Only the main chat and duty agents edit shared notes. They select lasting information from the records and check the note version on each update. On conflict, reread and merge to preserve both changes.
 
 Use `modernc.org/sqlite`. Verify Linux amd64 and arm64 builds with `CGO_ENABLED=0`, without a C compiler or system SQLite library. Storage resides with the plugin at the gateway. Remote agents access it through tools. The gateway owns active instructions and grants. Memory cannot grant authority. Check the base version and the change the user confirmed. Even on duty, an agent's proposal alone cannot count as user approval.
 
 1. Record recoverable progress as events arrive. Query state, changes since the last position and necessary source excerpts. Skip consolidation when nothing changed.
-2. Use a temporary worker for consolidation when the main session is idle, before planned replacement of the main session and after abnormal exits. Advance the checkpoint after a successful write. Retain unfinished ranges and deduplicate during recovery.
+2. The main chat or duty agent consolidates new records when the main session is idle, before planned replacement of the main session and after abnormal exits. Process each batch once. Advance the checkpoint after a successful write. Retain unfinished ranges and deduplicate during recovery.
 3. Reuse the main session and its cache where possible. The harness controls native compaction. For agents without reliable compaction, replace the underlying session at a safe turn boundary. The new session uses tools to read core notes, open work and relevant history. The pinned topic stays in place.
 4. Bound model input and split extensive history across temporary work sessions. Test with a roughly 256K window and with an agent that reports no usage. Cache expiration and context exhaustion are separate events. No universal exact replacement threshold is assumed.
 
