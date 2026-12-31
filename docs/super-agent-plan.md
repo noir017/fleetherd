@@ -6,6 +6,8 @@ English | [简体中文](zh-CN/super-agent-plan.md)
 
 P3 of the [roadmap](plugin-roadmap.md) covers this plugin. See groups B and C in the [backlog](super-agent-tasks.md). P4 connects the new iteration service.
 
+**Users can delegate every operation to an agent.** From chat they can ask an agent to enable or disable the plugin, change settings and grants, manage sessions and iterations, and handle pending requests. When a decision is required, the user can confirm the specific action in chat. The agent carries it out and reports the result. No additional button press, Web UI visit or manual configuration edit is required. The Web UI remains available.
+
 ## 1. A handoff from the operator and back
 
 Suppose the operator sets a 30-minute inactivity threshold, enables duty mode and delegated permission decisions, and includes a worker in scope.
@@ -79,9 +81,9 @@ Edit the iteration queue directly through its management tools. For discussion, 
 | --- | --- | --- |
 | Plugin SQLite database | Original message references, events, read positions, assignment state, receipts and consolidation progress | Go records stable IDs and deduplicates. Retrieve source text from gateway history where available |
 | Markdown | Core preferences, long-term goals, progress, next steps and archives | Agents keep core notes short, read details on demand and link original messages |
-| Versioned instructions | Reporting preferences, priorities and working rules | Users can edit. Agents propose changes with reasons. The Web UI shows a diff for accept, edit and accept, reject or rollback |
+| Versioned instructions | Reporting preferences, priorities and working rules | Agents propose changes with reasons and show the diff. After confirmation in chat, an agent can apply, edit and apply, reject or roll back a change. The Web UI offers the same actions |
 
-Use `modernc.org/sqlite`. Verify Linux amd64 and arm64 builds with `CGO_ENABLED=0`, without a C compiler or system SQLite library. Storage resides with the plugin at the gateway. Remote agents access it through tools. The gateway owns active instructions and grants. Memory cannot grant authority. Check the base version on instruction proposals. Only the operator can approve them, including while away.
+Use `modernc.org/sqlite`. Verify Linux amd64 and arm64 builds with `CGO_ENABLED=0`, without a C compiler or system SQLite library. Storage resides with the plugin at the gateway. Remote agents access it through tools. The gateway owns active instructions and grants. Memory cannot grant authority. Check the base version and the change the user confirmed. Even on duty, an agent's proposal alone cannot count as user approval.
 
 1. Record recoverable progress as events arrive. Query state, changes since the last position and necessary source excerpts. Skip consolidation when nothing changed.
 2. Use the same temporary worker role for consolidation during idle time, before planned session replacement and after abnormal exits. Advance the checkpoint after a successful write. Retain unfinished ranges and deduplicate during recovery.
@@ -98,19 +100,21 @@ Start duty after configurable inactivity. Within existing grants, the main agent
 
 ### One-time authorization to start work and individual tool decisions
 
-**These are two explicit exceptions to [security invariants 1 and 6](security-invariants.md).** Update the invariants, enforcement points and regression tests together at implementation. Both exceptions start disabled and require separate grants.
+**Current [security invariants 1 and 6](security-invariants.md) remain in force.** This design requires extending tool and dispatch approvals so agents can carry out decisions made in chat. Update the invariants, enforcement points and regression tests together at implementation. Automatic background starts and delegated decisions default off. An agent can enable, scope or revoke each independently at the user’s request.
 
-- The operator can authorize selected workers once for inspections, anomaly analysis, memory maintenance and briefings. The gateway checks plugin, work type and binding. Development assignments and changes of direction still follow existing confirmation paths. Start authorization does not grant tool privileges.
-- Delegate only ACP tool requests that would otherwise ask the operator. Default scope covers this plugin's workers. Alternatives are named agents or global coverage with exclusions. The operator decides while active. On duty the main agent may independently allow once, deny or refer to the operator. There are no additional risk tiers. Handle the request in the main session without a temporary approval agent.
+- The operator can authorize selected workers once for inspections, anomaly analysis, memory maintenance and briefings. The gateway checks plugin, work type and binding. Development assignments and changes of direction follow existing confirmation settings and accept confirmation in chat. Start authorization does not grant tool privileges.
+- Delegate only ACP tool requests that would otherwise ask the operator. Default scope covers this plugin's workers. Alternatives are named agents or global coverage with exclusions. While active, the operator decides and an agent can submit the answer given in chat. On duty the main agent may independently allow once, deny or refer to the operator. There are no additional risk tiers. Handle the request in the main session without a temporary approval agent.
 
 | Condition | Handling |
 | --- | --- |
-| Main agent's own request, manual takeover, absent grant or outside scope | Keep the human path. Preserve mandatory denial for automatic reviewers and other restricted flows |
-| Main agent busy, refers, fails or cannot decide | Keep the human card available. Silence never grants permission |
+| Main agent's own request, manual takeover, absent grant or outside scope | Ask the user for a decision and accept a reply in chat. Preserve mandatory denial for automatic reviewers and other restricted flows |
+| Main agent busy, refers, fails or cannot decide | Keep both chat and card responses available. Silence never grants permission |
 | Withdrawal, session termination or expiry | Close the request and ignore late replies. Decline unanswered requests as today |
 | User returns, disables delegation, narrows scope or answers first | Revoke outstanding delegated authority and recheck at settlement. Completed actions stand |
 
-The gateway owns the original request ID, session, options and deadline. The main agent can answer one live request once. Forbid lasting grants, permission level changes, approval of instructions and other operator-only confirmations. Free-form replies cannot approve a request. Record the request, decision maker, time, reason and outcome with normal redaction.
+The gateway checks replies against the request ID, session, options and deadline. The user can identify a request and give a decision in chat. An agent submits it through a tool and asks for clarification if the target is unclear. Ordinary messages and model output cannot stand in for consent. Record who decided, who acted, the reason, time and outcome with normal redaction.
+
+On duty the main agent can decide a single live tool request. This decision cannot grant permanent permission or change permission levels. An agent can separately carry out the user's instructions to change grants, apply confirmed instructions or resolve other confirmation cards.
 
 Current [permission cards](../src/daemon/daemon-menus.ts) use a [one-hour default timeout](../src/ipc/protocol.ts). The proposal preserves the original deadline and gives expiry priority. At a one-hour inactivity threshold, a request made at the last interaction may already have expired when duty begins. Transfer only live requests.
 
@@ -122,7 +126,7 @@ Limit only Super Agent automation concurrency, retries and follow-up frequency. 
 
 ## 7. Configuration and open details
 
-Generate Web UI settings from the manifest. Group main and worker selection, monitoring and alerts, presence and duty, permission delegation, concurrency and retries, archiving, instructions, memory and logs. Validate settings before hot reload. The gateway handles trust and authorization changes directly.
+Generate Web UI settings from the manifest. Group main and worker selection, monitoring and alerts, presence and duty, permission delegation, concurrency and retries, archiving, instructions, memory and logs. Validate settings before hot reload. Agent and UI actions follow the same validation and authorization rules. Even before activation or after shutdown, an agent in an ordinary topic can use gateway administration to enable or restore the plugin.
 
 | Setting | Suggested initial value | Meaning |
 | --- | --- | --- |
@@ -139,5 +143,7 @@ Generate Web UI settings from the manifest. Group main and worker selection, mon
 - In P4 verify that narrower collaboration grants invalidate queued actions and that queries protect restricted artifacts.
 
 ## 8. Acceptance and rollback
+
+With the Web UI closed, ask an agent in an ordinary topic to enable the plugin, configure background work and delegation, apply a change to instructions confirmed in chat, resolve a pending request, revoke grants and disable the plugin. Check the outcome and record for each step without opening the UI.
 
 B35 exercises dispatch, pause, takeover, restart and archive reopening and records idle and inspection memory. C19 replays section 1 with a fake clock, duplicate receipts, cross-device return, expiry, a busy main agent, self-review and revocation. P4 checks all three collaboration levels. Disable delegated approval and automatic dispatch first, return valid cards to the operator, then disable the plugin. Retain work records, memory, instruction versions and history. See [verification](verification.md).

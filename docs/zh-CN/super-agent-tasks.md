@@ -109,31 +109,33 @@
 
 [设计稿](super-agent-plan.md) · 阶段验收 C19
 
+每项操作均须能交给 Agent 执行。需要用户决定时支持聊天确认，WebUI 和卡片可选。已完成的网关和页面任务只说明当时的进度，P3 仍须验证 Agent 能执行相同操作。
+
 | 编号 | 状态 | 前置 | 单项交付与设计章节 | 验收场景 | 预计改动位置 |
 | --- | --- | --- | --- | --- | --- |
 | B01 | 没做 | R25 | §2 创建官方 Go 插件最小入口，接入 SDK、默认关闭和双架构打包 | 在无 C 工具链下交叉构建 amd64、arm64，启动本机版本握手再退出，原远端助手构建不变 | `plugins/super-agent/`, `scripts/`, `package.json`, `src/daemon/plugins/` |
 | B02 | 完成 | R25 | §4 定义托管话题的稳定标识、所有权和会话绑定持久化 | 重启后同一插件只认领原话题一次，其他插件和普通话题不能冒领，插件缺席仍可查看历史 | `src/daemon/plugins/`, `src/daemon/conversation-store.ts` |
 | B03 | 完成 | B02 | §4 接通托管主话题入站消息到指定 Agent 的单轮执行 | 假 Agent 核对原文和事件来源，重复回执不重复发言，插件掉线保留用户输入及明确状态 | `src/daemon/plugins/`, `src/daemon/conversation.ts`, `src/daemon/conversation-turns.ts` |
 | B04 | 完成 | B02 | §4 向工作台公开托管话题元数据和置顶贡献，复用普通聊天面板 | 两次刷新和切换筛选后主话题仍唯一且在顶部，子话题折叠和普通星标排序不回归 | `src/platform/workbench.ts`, `src/platform/webui/` |
-| B05 | 没做 | B01, B03, B04 | §4 在 Go 插件注册唯一主话题并接通主、工作两个 Agent 选择项 | 工作角色默认随主角色，单独选择后独立生效，换主角色保留原话题，缺能力时明确提示 | `plugins/super-agent/`, `src/daemon/plugins/` |
+| B05 | 没做 | B01, B03, B04 | §4 注册唯一主话题，支持委托 Agent 启停插件、选择主 Agent 和工作 Agent | 从普通话题启停插件。工作角色默认随主角色，单独选择后独立生效，换主角色保留原话题，缺能力时明确提示 | `plugins/super-agent/`, `src/daemon/plugins/` |
 | B06 | 没做 | R25 | §3 把话题与回合变化接到插件事件和状态快照 | 用两个平台的假话题验证运行、结束、失败和来源，断线后靠快照补齐，无越权泄漏 | `src/daemon/plugins/`, `src/daemon/conversation-turns.ts` |
 | B07 | 没做 | R25 | §4 开放分页历史查询和按消息位置读取增量 | 造长对话验证翻页不漏不重、内容限量、无历史库时报错，沿用现有访问规则 | `src/daemon/plugins/`, `src/history/` |
 | B08 | 没做 | R25 | §3 开放定时任务状态、近期结果与变化事件 | 模拟失败、恢复和任务删除，快照与事件一致，结果截断有标记，接口无修改权限 | `src/daemon/plugins/`, `src/daemon/schedule-service.ts` |
 | B09 | 没做 | R25, B01 | §3 通过公开服务读取模拟迭代进度、等待原因和事件 | 模拟待决、阻塞和结束，缺服务时降级，拒绝观察级写入 | `plugins/super-agent/`, `test/gateway-plugins/` |
-| B10 | 没做 | B02, A13 | §4 接入带来源的跨会话投递，复用现有确认和排队路径 | 验证忙时排队、重复请求、防循环及确认取消，拒绝私有、外部协调和迭代受限目标，排队不算完成 | `src/daemon/plugins/`, `src/daemon/cross-session.ts`, `docs/security-invariants.md` |
+| B10 | 没做 | B02, A13 | §4 接入带来源的跨会话投递，支持聊天确认并沿用排队机制 | 验证忙时排队、重复请求、防循环及确认取消，拒绝私有、外部协调和迭代受限目标，排队不算完成 | `src/daemon/plugins/`, `src/daemon/cross-session.ts`, `docs/security-invariants.md` |
 | B11 | 没做 | B01 | §5 用 modernc.org/sqlite 建立插件独立数据库、迁移与事务测试 | 禁用 CGO 在两种架构编译，验证空库、重复迁移、事务中断和重开，数据库未触碰会话库 | `plugins/super-agent/` |
 | B12 | 没做 | B11 | §5 持久化原始消息引用、跟进状态、事件游标和投递回执 | 同事件重放两次，模拟写入前后断电，游标不超前且未知回执不能触发重发 | `plugins/super-agent/` |
 | B13 | 没做 | B11 | §5 实现 Markdown 核心笔记、分项读写、搜索和归档 | 测试并发旧版本冲突、写入中断、路径逃逸、归档重开，记忆不能改行为指令 | `plugins/super-agent/` |
 | B14 | 完成 | B02, R21 | §3 将会话工具扩展至托管话题，按绑定撤销 | 用假工具测试重名、跨会话、插件退出后调用及外部 MCP 同等调用，不向其他会话额外挂载 | `src/daemon/plugins/`, `src/ipc/`, `src/daemon/agent-acp.ts` |
 | B15 | 没做 | B05, B13, B14 | §5 把 Markdown 操作接成主与工作会话可发现的记忆工具 | 本地和模拟远端会话均能读写同一笔记，换绑后过期调用失效，普通话题无权调用 | `plugins/super-agent/`, `src/daemon/plugins/` |
-| B16 | 完成（网关部分） | B05, B12, B04 | §4 提供一次人工触发的临时工作会话，显示为子话题并回传结果 | 验证角色选择、现有启动确认、实时工具流和结果链接，取消确认不启动，结束释放资源 | `src/daemon/plugins/`, `src/daemon/delegation.ts`, `plugins/super-agent/` |
+| B16 | 完成（网关部分） | B05, B12, B04 | §4 按用户要求启动临时工作会话，显示为子话题并回传结果 | 验证角色选择、聊天确认启动、实时工具流和结果链接，取消确认不启动，结束释放资源 | `src/daemon/plugins/`, `src/daemon/delegation.ts`, `plugins/super-agent/` |
 | B17 | 完成 | B16 | §4 实现单会话暂停、恢复、显式接管、交还和终止的状态转换 | 用状态表覆盖插话不接管、重启保留、人工可写、自动调度被拒、终止后迟到事件无效 | `src/core/`, `src/daemon/plugins/` |
 | B18 | 完成 | B17 | §4 在入队和实际执行两处落实控制权检查，增加全部暂停 | 先排队再接管或全停，验证无自动唤醒，恢复仍保留单独暂停，停止不留后台任务 | `src/daemon/plugins/`, `src/daemon/conversation-turns.ts` |
 | B19 | 完成 | B18, B04 | §4 把人工控制接到普通话题工具栏，插件离线仍能停止和接管 | 桌面和窄屏实测插话、暂停、接管、交还及全部暂停，刷新后按钮和实际权属一致 | `src/platform/webui/`, `src/platform/workbench.ts` |
 | B20 | 没做 | B17, B12 | §4 实现可调延迟归档和恢复扫描，区分进程释放与话题归档 | 假时钟覆盖 0、延迟、改配置、重启跨截止点，异常、待确认、暂停和接管均保留 | `plugins/super-agent/`, `src/daemon/plugins/` |
 | B21 | 没做 | B20, B04 | §4 加入工作记录入口、结果链接和归档会话重开 | 从置顶话题找到已归档记录，打开原文并重开，不重复执行旧任务，空记录可理解 | `src/platform/webui/`, `src/platform/workbench.ts`, `plugins/super-agent/` |
-| B22 | 没做 | B05, A14 | §5 为行为指令实现版本、提案、本人确认和回滚服务 | 验证拒绝、旧版冲突、越权自批、重启、回滚，只有生效版本交给对应会话 | `src/daemon/plugins/`, `src/daemon/instructions-panel.ts`, `docs/security-invariants.md` |
-| B23 | 没做 | B22, B14 | §5 为主 Agent 接通提案工具，为本人接通差异预览和编辑后接受 | 提交理由，比较拒绝、接受、编辑后接受及回滚的版本变化，无法由插件自行确认 | `plugins/super-agent/`, `src/platform/webui/`, `src/platform/workbench.ts` |
+| B22 | 没做 | B05, A14 | §5 为行为指令实现版本、提案、聊天确认和回滚 | 核对用户确认的变更，拒绝过期或未经确认的提案，重启和回滚后只交付生效版本 | `src/daemon/plugins/`, `src/daemon/instructions-panel.ts`, `docs/security-invariants.md` |
+| B23 | 没做 | B22, B14 | §5 通过 Agent 工具和 WebUI 查看差异、编辑和应用指令 | 在聊天中提交理由、拒绝、接受、编辑后确认和回滚，验证版本与页面一致 | `plugins/super-agent/`, `src/platform/webui/`, `src/platform/workbench.ts` |
 | B24 | 没做 | B06, B07, B08, B09, B12 | §4 实现全局增量概览，按状态筛选并限制单次输入 | 假数据覆盖 100 个话题、多项定时和迭代，只取变化和必要原文，断档回补，截断有提示 | `plugins/super-agent/` |
 | B25 | 没做 | B24, B05, B10 | §4 接通按需报告与指定话题持续跟进，保留用户原始要求 | 从主话题指派目标，模拟重启、排队、目标真正完成及取消，报告含证据链接且不误报 | `plugins/super-agent/` |
 | B26 | 没做 | B15, B16, B24 | §5 让临时工作会话增量整理记忆，写成功再提交整理位置 | 空增量零调用，中途失败和重复返回不漏项、不复制笔记，不新设第三个 Agent | `plugins/super-agent/` |
@@ -145,26 +147,26 @@
 | B32 | 没做 | B15 | §7 在插件管理页按需展示长期记忆和归档，保持行为指令分区独立 | 查询核心笔记和归档，验证分页、空状态与过期版本，Markdown 不能注入脚本或覆盖行为指令 | `plugins/super-agent/`, `src/platform/webui/client/`, `src/daemon/plugins/` |
 | B33 | 没做 | B12, B18, B20 | §4 插件重启时按稳定任务 ID 对账、重连在途会话，无法确认的操作标为待核对 | 分别在启动前、启动后回执前和完成后模拟掉线，检查无重复工作、无误重启及接管状态保留 | `plugins/super-agent/`, `src/daemon/plugins/` |
 | B34 | 没做 | B16, B24 | §5 把超量历史分析拆为有界分页临时工作，主会话只接收结论和证据位置 | 用超出单次输入预算的历史测试分页、取消和失败重做，核对原文定位与主会话输入量 | `plugins/super-agent/` |
-| B35 | 没做 | B19, B21, B23, B29, B31, B32, B33, B34 | §8 补齐主话题到工作会话的重启回归和内存测量入口 | 用隔离网关重放指派、接管、重启、归档重开，量空闲与巡检内存并记录可复现命令 | `test/gateway-plugins/`, `test/e2e/webui/`, `docs/` |
+| B35 | 没做 | B19, B21, B23, B29, B31, B32, B33, B34 | §8 补齐主话题到工作会话的重启回归和内存测量入口 | 从普通话题委托 Agent 启停插件、派工、接管、交还和重开归档。验证重启恢复，记录空闲与巡检内存和复现命令 | `test/gateway-plugins/`, `test/e2e/webui/`, `docs/` |
 | C01 | 没做 | B35 | §6 建立按本人身份聚合的最后活动时间，定义跨设备映射和未知状态 | 多账号、同人多设备和重启无记录时不串人，按服务端时钟计算，未知保留人工 | `src/core/`, `src/daemon/plugins/` |
 | C02 | 没做 | C01 | §6 接入 WebUI 限频活动信号，保护登录和来源校验 | 模拟点击、键盘、触摸、滚动及空闲前台，检查无输入内容上报，心跳不续期，跨源请求被拒 | `src/platform/webui/`, `src/platform/workbench.ts` |
 | C03 | 没做 | C01 | §6 从网关真人入口接入 IM 活动，排除程序来源 | 同一身份从 IM 发话会刷新时间，机器人回声、定时、插件、外部工具和子任务不刷新 | `src/daemon/plugins/`, `src/daemon/daemon.ts` |
 | C04 | 没做 | C02, C03 | §6 实现可调离线阈值和在线、值班切换事件 | 用假时钟覆盖 30 分钟、1 小时、已离线、改阈值和跨设备回归，每次只产生一次切换 | `src/daemon/plugins/`, `src/core/` |
 | C05 | 没做 | B35 | §6 网关保存一次性后台启动授权，限定插件、工作类型和工作 Agent | 无授权、换绑定、冒充用途及开发任务回到原确认路径，撤销后排队工作不启动，保留反例 | `src/daemon/plugins/`, `src/daemon/delegation.ts`, `AGENTS.md`, `docs/security-invariants.md` |
-| C06 | 没做 | C05 | §6 为本人提供后台工作授权预览、确认和撤销界面 | 测试四种用途、拒绝和撤销，展示实际 Agent 及工具能力，插件设置不能写入授权 | `src/platform/webui/`, `src/platform/workbench.ts` |
+| C06 | 没做 | C05 | §6 通过 Agent 和 WebUI 预览、授予和撤销后台启动权限 | 在聊天中核对工作 Agent 和工具范围，测试四种用途、拒绝和撤销，核对页面状态 | `src/daemon/plugins/`, `src/platform/webui/`, `src/platform/workbench.ts` |
 | C07 | 完成 | B35 | §3 提供插件定时触发接口，保留来源、恢复与取消语义 | 假时钟验证重启跨触发点不重复，卸载后不执行，不能借插件注册网关任意命令 | `src/daemon/plugins/`, `src/daemon/schedule-service.ts` |
 | C08 | 没做 | B35 | §7 实现自动工作并发、同问题重试和每话题催办冷却 | 用 3 并发、3 次额外重试和 30 分钟冷却测试临界点、重启和配置更新，人工聊天不占额 | `plugins/super-agent/` |
 | C09 | 没做 | C06, C07, C08 | §6 接通事件与定时巡检，合并重复异常并落实自动启动授权 | 重放同一失败和补偿轮询，只有一次分析，空变化零模型调用，暂停和撤权后不唤醒 | `plugins/super-agent/` |
-| C10 | 没做 | C04, C09 | §6 接通值班跟进与非关键问题转交，保留本人专属卡片 | 模拟依赖停滞和一般问询，主 Agent 只在授权内协调，人工接管后停止，确认卡不能被代点 | `plugins/super-agent/`, `src/daemon/plugins/` |
+| C10 | 没做 | C04, C09 | §6 接通值班跟进、非关键问题转交和聊天确认 | 模拟依赖停滞、人工接管和待决请求，验证 Agent 可按用户答复执行，不能冒充用户 | `plugins/super-agent/`, `src/daemon/plugins/` |
 | C11 | 没做 | C09 | §6 按普通、重要、紧急分级记录和通知，合并同一问题 | 重复异常仅一条未读，普通只记账，紧急走现有推送，无订阅仍有页面提示 | `plugins/super-agent/`, `src/platform/webui/` |
 | C12 | 没做 | C10, C11 | §6 按计划生成简报，在本人回归时交付值班报告 | 连续切换设备只交接一次，区分已处理与待决定事项并链接原话题，定时简报遵守授权 | `plugins/super-agent/` |
-| C13 | 没做 | B35 | §6 定义代审范围判定和本人授权存储，默认关闭 | 覆盖仅工作会话、指定 Agent、全局排除、主 Agent 自审、人工接管、强制拒绝路径及撤销 | `src/core/`, `src/daemon/plugins/` |
-| C14 | 没做 | C13 | §6 提供独立的本人代审设置和范围预览 | 显示默认关闭与选中范围，演示排除名单、收紧和关闭，普通参数更新不能扩大权限 | `src/platform/webui/`, `src/platform/workbench.ts` |
+| C13 | 没做 | B35 | §6 保存代审配置并判断范围，默认关闭 | 覆盖仅工作会话、指定 Agent、全局排除、主 Agent 自审、人工接管、强制拒绝路径及撤销 | `src/core/`, `src/daemon/plugins/` |
+| C14 | 没做 | C13 | §6 通过 Agent 和 WebUI 调整代审设置和预览范围 | 从默认关闭开始，让 Agent 启用代审、调整范围与排除名单、收紧和关闭，核对页面状态 | `src/daemon/plugins/`, `src/platform/webui/`, `src/platform/workbench.ts` |
 | C15 | 没做 | C13, C04 | §6 实现单个权限请求的归属状态机，沿用原始截止时间 | 假时钟复现第 1 节，覆盖到期同刻、已经离线、撤回、回归、跨设备抢答，最多一个有效决定 | `src/core/`, `src/daemon/plugins/` |
-| C16 | 没做 | C15, C14 | §6 在 ACP 请求入口接入归属检查，保留原卡片、单次选项与失败拒绝 | 以假 ACP 验证永久允许不可代选、无可用选项转人、超时拒绝、撤回失效，自动审查器不变 | `src/daemon/agent-acp.ts`, `src/daemon/daemon-menus.ts`, `src/daemon/plugins/`, `AGENTS.md`, `docs/security-invariants.md` |
-| C17 | 没做 | C16, C10 | §6 只在主会话提供绑定单次请求的结构化答复，禁止自审和普通文字审批 | 请求 ID 错配、过期、重复、冒充和自审无效，忙碌或失败留人工，不 fork、不另派审批 Agent | `src/daemon/plugins/`, `plugins/super-agent/` |
+| C16 | 没做 | C15, C14 | §6 在 ACP 入口核对归属，支持聊天答复和卡片，失败不放行 | 以假 ACP 验证永久允许不可代选、无可用选项转人、超时拒绝、撤回失效，自动审查器不变 | `src/daemon/agent-acp.ts`, `src/daemon/daemon-menus.ts`, `src/daemon/plugins/`, `AGENTS.md`, `docs/security-invariants.md` |
+| C17 | 没做 | C16, C10 | §6 区分 Agent 转交用户决定和主 Agent 值班时代审，答复绑定单次请求 | 验证 Agent 能提交用户在聊天中的决定。拒绝错配、过期、重复、冒充和自审，忙碌或失败转交用户，不另派审批 Agent | `src/daemon/plugins/`, `plugins/super-agent/` |
 | C18 | 没做 | C17 | §6 为代审落审计记录并同步原请求卡与值班记录 | 模拟审批前回归和提交后回归，核对决定者、理由、时间、脱敏、最终状态与迟到回复 | `src/daemon/plugins/`, `src/platform/webui/`, `plugins/super-agent/` |
-| C19 | 没做 | C12, C18 | §8 加入跨设备离线转审与人工夺回的隔离端到端回归 | 重放 09:00 到 09:32，覆盖主动关闭代审、重启和无订阅，核对卡片、工具实际执行次数与交接链接 | `test/e2e/webui/`, `test/gateway-plugins/`, `docs/` |
+| C19 | 没做 | C12, C18 | §8 验证跨设备离线转审、回归和全程聊天操作 | 重放第 1 节，覆盖重启与无推送。关闭 WebUI 跑通第 8 节委托流程，核对卡片、工具执行次数、执行者和报告链接 | `test/e2e/webui/`, `test/gateway-plugins/`, `docs/` |
 
 ## P4 迭代插件 (46)
 
@@ -227,7 +229,7 @@
 | --- | --- | --- | --- | --- | --- |
 | D03 | 没做 | I46 | §7 实现本地包检查与暂存，分离准备包和显式启用 | 用临时目录试合法包、重名、写入禁区、软链接逃逸，准备完成仍未运行 | `src/commands/`, `src/cli.ts`, `src/config/` |
 | D04 | 没做 | D03 | §7 实现 GitHub Release 资产选择、来源和完整性检查 | 用本地假服务模拟架构不符、缺校验、篡改、超大包和解压逃逸，拒绝后无残留 | `src/commands/`, `test/gateway-plugins/` |
-| D05 | 没做 | D04 | §7 接入仅用户可用的安装、列出和检查更新命令 | 隔离 CLI 从本地和模拟 Release 安装后可列出，需显式启用，Agent、桥接与页面无安装能力 | `src/cli.ts`, `src/commands/`, `src/remote/` |
+| D05 | 没做 | D04 | §7 接入本地安装、列出和检查更新命令 | 从本地和模拟 Release 安装并列出。委托有管理权限的 Agent 安装和启用 Super Agent，桥接与页面不提供安装入口 | `src/cli.ts`, `src/commands/`, `src/remote/` |
 | D06 | 没做 | D05 | §7 支持单插件升级、兼容预检和失败回退 | 模拟升级启动失败及数据版本不兼容，旧版本和用户数据可恢复，网关及其他插件不中断 | `src/commands/`, `src/daemon/plugins/` |
 | D07 | 没做 | D05 | §7 补齐插件诊断、信任警告和安全卸载的数据保留行为 | 检查缺能力、禁用、崩溃停用和未受信状态，卸载后历史与用户数据仍可查 | `src/commands/`, `src/cli.ts` |
 | D08 | 没做 | D02, D06, D07 | §7 交付一个仅用公开 SDK 的第三方示例和开发者快速入门 | 干净目录按文档完成安装、声明式设置、事件、Webview、升级和停用，样例无私有导入 | `examples/`, `docs/`, `test/gateway-plugins/` |

@@ -22,7 +22,9 @@ The three official plugins live in `plugins/browser/`, `plugins/super-agent/` an
 
 **Enabling a plugin trusts its code with the runtime account's privileges.** Processes isolate crashes. The same account retains direct access to files and networks. The gateway governs calls through its interfaces. Installation and doctor show this risk. Reject plugin locations under agent working directories and writable file-window roots, including symlink aliases. Validate manifest paths, fixed arguments and a minimal child environment. Exclude session tokens and unrelated secrets.
 
-Only the operator stages local directories or GitHub Releases through local administration and selects trusted plugins in `config.yaml`. All default off. Authenticated settings show status, capabilities, versions, redacted logs and runtime options. Validate types, ranges and expected versions, preserving previous values on error. Refer to managed secrets. Pages, agents, external MCP clients and plugins cannot install, replace or enable code. Separate operator confirmation governs grants. Reload cannot expand them.
+Local administration supports installation from local directories or GitHub Releases and selection of trusted plugins in `config.yaml`. All default off. Authenticated settings show status, capabilities, versions, redacted logs and runtime options. Validate types, ranges and expected versions, preserving previous values on error. Refer to managed secrets. Pages, external MCP clients and plugins themselves cannot install, replace or enable code.
+
+Users can delegate installation, upgrades, activation, deactivation and grant management for [Super Agent](super-agent-plan.md) to an agent with the corresponding administrative access. After any required confirmation in chat, the agent uses the administration interface, which works even while the plugin is stopped. The gateway records the actual origin and outcome.
 
 ## 3. Protocol and recovery
 
