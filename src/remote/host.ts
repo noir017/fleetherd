@@ -24,6 +24,11 @@ const FILE_CHUNK = 8 << 20;
 export const EDIT_WRITE_MAX = FILE_CHUNK;
 /** What `readPieces` asks for at a time: small enough that a slow link answers each within its timeout. */
 const PIECE = 1 << 20;
+/** Only bare `fleetherd mcp` is a long-lived session that can cross a restart; every other command is one-shot. */
+export function isMcpCli(argv: readonly string[]): boolean {
+  return argv.length === 1 && argv[0] === 'mcp';
+}
+const CLI_RESTART_UNKNOWN = 'fleetherd: the gateway is restarting; the command outcome is unknown\n';
 
 export interface SpawnOptions {
   cwd?: string;
@@ -151,7 +156,7 @@ export interface HostHandover {
 /** What a restart keeps running on a host: processes, native-tools sessions, `run` requests. */
 export interface HostKeep {
   child(id: string): boolean;
-  cli(token: string): boolean;
+  cli(token: string, argv: readonly string[]): boolean;
   run?(rid: string): boolean;
 }
 
@@ -776,11 +781,11 @@ export class RemoteHost extends EventEmitter {
     this.unsent.length = 0;
     const clis: HostHandover['clis'] = [];
     for (const [cid, c] of [...this.clis]) {
-      if (keep.cli(c.open.token)) {
+      if (isMcpCli(c.open.argv) && keep.cli(c.open.token, c.open.argv)) {
         c.hush();
         clis.push({ cid, ...c.open, ...(c.tail.length > 0 ? { tail: c.tail.toString('base64') } : {}) });
       } else {
-        this.conn.send({ t: 'cli-out', cid, fd: 2 }, Buffer.from('fleetherd: the gateway is restarting; run this again in a moment\n'));
+        this.conn.send({ t: 'cli-out', cid, fd: 2 }, Buffer.from(CLI_RESTART_UNKNOWN));
         this.conn.send({ t: 'cli-exit', cid, code: 1 });
         c.hush();
       }
@@ -837,6 +842,11 @@ export class RemoteHost extends EventEmitter {
     }
     for (const c of h.clis) {
       const { cid, tail, ...open } = c;
+      if (!isMcpCli(open.argv)) {
+        this.conn.send({ t: 'cli-out', cid, fd: 2 }, Buffer.from(CLI_RESTART_UNKNOWN));
+        this.conn.send({ t: 'cli-exit', cid, code: 1 });
+        continue;
+      }
       this.serveCli(cid, open, tail ? Buffer.from(tail, 'base64') : undefined);
     }
     for (const rid of h.runs ?? []) {

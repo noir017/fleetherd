@@ -2718,8 +2718,8 @@ command's stays open until its question ends, so `stop()` calls `DaemonMenus.sto
 the command (`ask`, the confirmation of `sessions send`, `iterate set` and the like) gets `GatewayStopping`,
 an error and never a yes, and its card says so. Whatever a command waits on goes through
 `DaemonContext.askButtons`, which is what puts it under this. For an agent on a host, `stop()` then waits up to
-two seconds for the command to exit (`RemoteHosts.commandsOver`): one still open at the handover is run again by
-the next process. What an agent asks itself (a permission, an elicitation) must not end here: a restart hands
+two seconds for one-shot commands to flush and exit (`RemoteHosts.commandsOver`); anything still open at the handover
+is ended with an unknown-outcome error rather than re-run (only bare `mcp` sessions cross a restart). What an agent asks itself (a permission, an elicitation) must not end here: a restart hands
 it over unanswered, and `clearAsks()` ends what is left once the platforms are down.
 
 **Harness pickers** — the bare form of an agent command (`/cc`, `/oc`) — post the agent's

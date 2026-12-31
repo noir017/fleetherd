@@ -413,7 +413,78 @@ describe.skipIf(!hasGo)('fleetherd-remote, end to end', () => {
     await waitFor(() => out === 'old ping\nnew half\n');
     expect(opened.slice(0, 2).sort()).toEqual(['old:mcp:tok-agent', 'old:send-message x:tok-other']);
     expect(opened.slice(2)).toEqual(['new:mcp:tok-agent']);
-    await waitFor(() => told === 'fleetherd: the gateway is restarting; run this again in a moment\nrc=1\n');
+    await waitFor(() => told === 'fleetherd: the gateway is restarting; the command outcome is unknown\nrc=1\n');
+  }, 30_000);
+
+  it('never hands over or re-runs an in-flight one-shot command of a kept agent, while keeping its mcp session', async () => {
+    const opened: string[] = [];
+    const bridge = (label: string): CliBridge => (req, io) => {
+      opened.push(`${label}:${req.argv.join(' ')}:${req.token}`);
+      let buf = '';
+      return {
+        write: (d) => {
+          buf += d.toString();
+          for (let nl = buf.indexOf('\n'); nl >= 0; nl = buf.indexOf('\n')) {
+            io.out(1, Buffer.from(`${label} ${buf.slice(0, nl)}\n`));
+            buf = buf.slice(nl + 1);
+          }
+        },
+        end: () => io.exit(0),
+        kill: () => io.exit(9),
+      };
+    };
+    const home = newHome();
+    const first = makeHost(home, { epoch: 'E1', cli: bridge('old') });
+    // The same kept agent has both a long-lived `fleetherd mcp` session and an in-flight one-shot `task-new`.
+    const mcp = first.spawn('sh', ['-c', '(printf "ping\\n"; sleep 2; printf "pong\\n"; sleep 30) | fleetherd mcp'], {
+      env: { FLEETHERD_TURN_TOKEN: 'tok-agent' },
+    });
+    let mcpOut = '';
+    mcp.stdout.on('data', (d: Buffer) => (mcpOut += d.toString()));
+    const oneShot = first.spawn('sh', ['-c', 'cd ~ && mkfifo in1 && exec 3<>in1 && fleetherd task-new --title Sub1 work <&3 2>&1; echo "rc=$?"'], {
+      env: { FLEETHERD_TURN_TOKEN: 'tok-agent' },
+    });
+    let oneShotOut = '';
+    oneShot.stdout.on('data', (d: Buffer) => (oneShotOut += d.toString()));
+    await waitFor(() => mcpOut === 'old ping\n' && opened.length === 2);
+
+    const handover = await first.handOver({ child: () => true, cli: (token) => token === 'tok-agent' }, 60_000);
+    expect(handover?.clis).toEqual([expect.objectContaining({ argv: ['mcp'], token: 'tok-agent' })]);
+
+    const second = makeHost(home, { handover: handover!, cli: bridge('new') });
+    second.takeBack(mcp.id)?.stdout.on('data', (d: Buffer) => (mcpOut += d.toString()));
+    second.takeBack(oneShot.id)?.stdout.on('data', (d: Buffer) => (oneShotOut += d.toString()));
+    await waitFor(() => mcpOut === 'old ping\nnew pong\n');
+    expect(opened.filter((e) => e.startsWith('new:'))).toEqual(['new:mcp:tok-agent']);
+    await waitFor(() => oneShotOut === 'fleetherd: the gateway is restarting; the command outcome is unknown\nrc=1\n');
+  }, 30_000);
+
+  it('takeOver refuses to re-run a non-mcp command left in handover.clis by an older gateway', async () => {
+    const opened: string[] = [];
+    const bridge = (label: string): CliBridge => (req, io) => {
+      opened.push(`${label}:${req.argv.join(' ')}`);
+      return { write: () => {}, end: () => io.exit(0), kill: () => io.exit(9) };
+    };
+    const home = newHome();
+    const first = makeHost(home, { epoch: 'E1', cli: bridge('old') });
+    const proc = first.spawn('sh', ['-c', 'cd ~ && mkfifo in2 && exec 3<>in2 && fleetherd task-new --title Sub2 work <&3 2>&1; echo "rc=$?"'], {
+      env: { FLEETHERD_TURN_TOKEN: 'tok-agent' },
+    });
+    let out = '';
+    proc.stdout.on('data', (d: Buffer) => (out += d.toString()));
+    await waitFor(() => opened.length === 1);
+
+    // Simulate an older gateway that wrote the one-shot command into handover.clis without sending cli-exit.
+    const handover = await first.handOver({ child: () => true, cli: () => false }, 60_000);
+    const synthetic: HostHandover = {
+      ...handover!,
+      clis: [{ cid: 'c-legacy', argv: ['task-new', '--title', 'Sub2', 'work'], cwd: '/', token: 'tok-agent', env: {} }],
+    };
+    const second = makeHost(home, { handover: synthetic, cli: bridge('new') });
+    second.takeBack(proc.id)?.stdout.on('data', (d: Buffer) => (out += d.toString()));
+    expect((await second.ready()).resumed).toBe(true);
+    expect(opened.filter((e) => e.startsWith('new:'))).toEqual([]);
+    await waitFor(() => out === 'fleetherd: the gateway is restarting; the command outcome is unknown\nrc=1\n');
   }, 30_000);
 
   it('a handed-over process is gone if the host\'s daemon was replaced meanwhile', async () => {
