@@ -59,9 +59,10 @@ func TestSessionsOpenInTheRootAndTheirMessagesNameThePlace(t *testing.T) {
 	}
 }
 
-// Rule 9: unreviewed and taken in by itself, a git task that left only a reply waits for the person. An agent's
-// verdict on it is kept and moves nothing; the other tasks go on, and the person's decision lets it through.
-func TestAReplyWithNoCommitWaitsForThePerson(t *testing.T) {
+// An unreviewed git task that left only a reply waits for an explicit decision rather than auto-accepting.
+// The task's own executor session cannot decide for itself, while another agent or a person can give a verdict,
+// accept, or send it back with identical results and clear attribution.
+func TestAReplyWithNoCommitWaitsForDecisionAndRejectsSelf(t *testing.T) {
 	r := newRig(t)
 	r.gw.agent = func(topic, cwd, prompt string) (string, error) {
 		if strings.HasPrefix(prompt, "just talk") {
@@ -72,34 +73,195 @@ func TestAReplyWithNoCommitWaitsForThePerson(t *testing.T) {
 	it := r.begin(plainSettings, titled("just talk", "real work")...)
 	r.waitTask(it.ID, "t2", func(t store.Task) bool { return t.Phase == store.PhaseDone })
 	talk := r.waitTask(it.ID, "t1", waitingFor(WaitNeedsDecision))
-	out, err := r.st.Output(context.Background(), it.ID, "t1", talk.OutputRev)
+	ctx := context.Background()
+	out, err := r.st.Output(ctx, it.ID, "t1", talk.OutputRev)
 	if err != nil || !strings.Contains(strings.Join(out.Manifest.Gaps, ","), GapNoCommits) {
 		t.Fatalf("gaps %v, %v", out.Manifest.Gaps, err)
 	}
-	runs, _ := r.st.TaskRuns(context.Background(), it.ID, "t1")
-	agent := Actor{Kind: ActorAgent, ID: runs[0].TopicID, Agent: "fake"}
+
+	// Without a decision it stays waiting and never auto-accepts.
+	time.Sleep(150 * time.Millisecond)
+	r.eng.WakeAll()
+	time.Sleep(150 * time.Millisecond)
+	if now, _ := r.st.Task(ctx, it.ID, "t1"); now.Phase != store.PhaseAccept || now.WaitReason != WaitNeedsDecision {
+		t.Fatalf("moved without a decision: %s", mustJSONText(now))
+	}
+
+	// The executor's own session is refused on Verify, Accept, and Reject.
+	runs, _ := r.st.TaskRuns(ctx, it.ID, "t1")
+	self := Actor{Kind: ActorAgent, ID: runs[0].TopicID, Agent: "fake"}
 	for _, d := range []string{"pass", "reject"} {
-		if _, err := r.eng.Verify(context.Background(), agent, VerifyInput{Decision: d, Basis: "I say so"}); err != nil {
-			t.Fatal(err)
-		}
+		_, err := r.eng.Verify(ctx, self, VerifyInput{Decision: d, Basis: "I say so"})
+		refusedAs(t, err, RefusedDenied, "cannot decide on its own output")
 	}
-	time.Sleep(200 * time.Millisecond)
-	if now, _ := r.st.Task(context.Background(), it.ID, "t1"); now.Phase != store.PhaseAccept || now.WaitReason != WaitNeedsDecision || now.Reworks != 0 {
-		t.Fatalf("an agent's verdict moved it: %s", mustJSONText(now))
+	_, err = r.eng.Accept(ctx, self, DecideInput{Iteration: it.ID, Task: "t1", OutputRev: talk.OutputRev})
+	refusedAs(t, err, RefusedDenied, "cannot decide on its own output")
+	_, err = r.eng.Reject(ctx, self, DecideInput{Iteration: it.ID, Task: "t1", OutputRev: talk.OutputRev, Reason: "try again"})
+	refusedAs(t, err, RefusedDenied, "cannot decide on its own output")
+
+	if now, _ := r.st.Task(ctx, it.ID, "t1"); now.Phase != store.PhaseAccept || now.WaitReason != WaitNeedsDecision || now.Reworks != 0 {
+		t.Fatalf("executor's refused attempts moved it: %s", mustJSONText(now))
 	}
-	if n := r.count(func(p prompt) bool {
-		return strings.HasPrefix(p.text, "just talk") || strings.Contains(p.text, "sent back")
-	}); n != 1 {
-		t.Fatalf("%d messages to the executor of t1; an agent's reject must not send it back", n)
+	if cur, _ := r.st.Output(ctx, it.ID, "t1", talk.OutputRev); cur.Review != nil || cur.Acceptance != nil {
+		t.Fatalf("executor's refused attempts recorded a decision: %s", mustJSONText(cur))
 	}
-	got, _ := r.eng.Decisions(context.Background(), person, it.ID)
+	got, _ := r.eng.Decisions(ctx, person, it.ID)
 	if items := got["items"].([]Decision); len(items) != 1 || items[0].Kind != WaitNeedsDecision || items[0].Row.ID != "t1" {
 		t.Fatalf("decisions %s", mustJSONText(items))
 	}
-	if _, err := r.eng.Accept(context.Background(), person, DecideInput{Iteration: it.ID, Task: "t1", OutputRev: talk.OutputRev}); err != nil {
+
+	// Another agent can accept it and complete the iteration.
+	other := Actor{Kind: ActorAgent, ID: "web:other", Agent: "boss"}
+	if _, err := r.eng.Accept(ctx, other, DecideInput{Iteration: it.ID, Task: "t1", OutputRev: talk.OutputRev}); err != nil {
 		t.Fatal(err)
 	}
 	r.waitState(it.ID, store.StateCompleted, 20*time.Second)
+	finalOut, _ := r.st.Output(ctx, it.ID, "t1", talk.OutputRev)
+	if finalOut.Acceptance == nil || finalOut.Acceptance.Decision != store.Accepted || finalOut.Acceptance.By != other.Ref() || finalOut.Acceptance.Auto || finalOut.Acceptance.Anyway {
+		t.Fatalf("acceptance %s", mustJSONText(finalOut.Acceptance))
+	}
+}
+
+func TestAReplyWithNoCommitAgentAndPersonDecideAlike(t *testing.T) {
+	actors := []struct {
+		name  string
+		actor Actor
+	}{
+		{name: "person", actor: person},
+		{name: "agent", actor: Actor{Kind: ActorAgent, ID: "web:other", Agent: "boss"}},
+	}
+
+	for _, tc := range actors {
+		t.Run(tc.name+"/verify_pass", func(t *testing.T) {
+			r := newRig(t)
+			r.gw.agent = func(_, _, _ string) (string, error) { return "No changes needed.", nil }
+			it := r.begin(plainSettings, titled("just talk")...)
+			talk := r.waitTask(it.ID, "t1", waitingFor(WaitNeedsDecision))
+			ctx := context.Background()
+			if _, err := r.eng.Verify(ctx, tc.actor, VerifyInput{Iteration: it.ID, Task: "t1", Rev: talk.OutputRev, Decision: "pass", Basis: "checked reply"}); err != nil {
+				t.Fatal(err)
+			}
+			r.waitState(it.ID, store.StateCompleted, 20*time.Second)
+			out, _ := r.st.Output(ctx, it.ID, "t1", talk.OutputRev)
+			if out.Review == nil || out.Review.Decision != verdictPass || out.Review.By != tc.actor.Ref() || out.Review.Self {
+				t.Fatalf("review %s", mustJSONText(out.Review))
+			}
+			if out.Acceptance == nil || out.Acceptance.Decision != store.Accepted || !out.Acceptance.Auto {
+				t.Fatalf("acceptance %s", mustJSONText(out.Acceptance))
+			}
+			hist, _ := r.st.History(ctx, it.ID, 0, 200)
+			found := false
+			for _, h := range hist {
+				if h.Kind == "verdict" && h.Task == "t1" && h.Actor == tc.actor.label() {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatalf("missing verdict history for %s", tc.actor.label())
+			}
+		})
+
+		t.Run(tc.name+"/accept", func(t *testing.T) {
+			r := newRig(t)
+			r.gw.agent = func(_, _, _ string) (string, error) { return "No changes needed.", nil }
+			it := r.begin(plainSettings, titled("just talk")...)
+			talk := r.waitTask(it.ID, "t1", waitingFor(WaitNeedsDecision))
+			ctx := context.Background()
+			if _, err := r.eng.Accept(ctx, tc.actor, DecideInput{Iteration: it.ID, Task: "t1", OutputRev: talk.OutputRev}); err != nil {
+				t.Fatal(err)
+			}
+			r.waitState(it.ID, store.StateCompleted, 20*time.Second)
+			out, _ := r.st.Output(ctx, it.ID, "t1", talk.OutputRev)
+			if out.Acceptance == nil || out.Acceptance.Decision != store.Accepted || out.Acceptance.By != tc.actor.Ref() || out.Acceptance.Auto || out.Acceptance.Anyway {
+				t.Fatalf("acceptance %s", mustJSONText(out.Acceptance))
+			}
+			hist, _ := r.st.History(ctx, it.ID, 0, 200)
+			found := false
+			for _, h := range hist {
+				if h.Kind == "accepted" && h.Task == "t1" && h.Actor == tc.actor.label() {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatalf("missing accepted history for %s", tc.actor.label())
+			}
+		})
+
+		t.Run(tc.name+"/reject", func(t *testing.T) {
+			r := newRig(t)
+			var mu sync.Mutex
+			calls := 0
+			r.gw.agent = func(topic, cwd, prompt string) (string, error) {
+				mu.Lock()
+				calls++
+				n := calls
+				mu.Unlock()
+				if n == 1 {
+					return "No changes needed.", nil
+				}
+				return committer(topic, cwd, prompt)
+			}
+			it := r.begin(plainSettings, titled("just talk")...)
+			talk := r.waitTask(it.ID, "t1", waitingFor(WaitNeedsDecision))
+			ctx := context.Background()
+			if _, err := r.eng.Reject(ctx, tc.actor, DecideInput{Iteration: it.ID, Task: "t1", OutputRev: talk.OutputRev, Reason: "please commit the change"}); err != nil {
+				t.Fatal(err)
+			}
+			r.waitState(it.ID, store.StateCompleted, 20*time.Second)
+			out1, _ := r.st.Output(ctx, it.ID, "t1", 1)
+			if out1.Acceptance == nil || out1.Acceptance.Decision != store.Rejected || out1.Acceptance.By != tc.actor.Ref() {
+				t.Fatalf("v1 acceptance %s", mustJSONText(out1.Acceptance))
+			}
+			task, _ := r.st.Task(ctx, it.ID, "t1")
+			if task.Reworks != 1 || task.OutputRev != 2 {
+				t.Fatalf("reworks %d, outputRev %d", task.Reworks, task.OutputRev)
+			}
+		})
+
+		t.Run(tc.name+"/verify_reject", func(t *testing.T) {
+			r := newRig(t)
+			var mu sync.Mutex
+			calls := 0
+			r.gw.agent = func(topic, cwd, prompt string) (string, error) {
+				mu.Lock()
+				calls++
+				n := calls
+				mu.Unlock()
+				if n == 1 {
+					return "No changes needed.", nil
+				}
+				return committer(topic, cwd, prompt)
+			}
+			it := r.begin(plainSettings, titled("just talk")...)
+			talk := r.waitTask(it.ID, "t1", waitingFor(WaitNeedsDecision))
+			ctx := context.Background()
+			if _, err := r.eng.Verify(ctx, tc.actor, VerifyInput{Iteration: it.ID, Task: "t1", Rev: talk.OutputRev, Decision: "reject", Basis: "missing commit"}); err != nil {
+				t.Fatal(err)
+			}
+			r.waitState(it.ID, store.StateCompleted, 20*time.Second)
+			out1, _ := r.st.Output(ctx, it.ID, "t1", 1)
+			if out1.Review == nil || out1.Review.Decision != verdictReject || out1.Review.By != tc.actor.Ref() {
+				t.Fatalf("v1 review %s", mustJSONText(out1.Review))
+			}
+			task, _ := r.st.Task(ctx, it.ID, "t1")
+			if task.Reworks != 1 || task.OutputRev != 2 {
+				t.Fatalf("reworks %d, outputRev %d", task.Reworks, task.OutputRev)
+			}
+		})
+	}
+}
+
+func TestExecutorCannotAcceptOrRejectOwnCommittedTask(t *testing.T) {
+	r := newRig(t)
+	it := r.begin(func(c *store.Config) { c.Verification = "none"; c.Acceptance = "all" }, titled("committed task")...)
+	task := r.waitTask(it.ID, "t1", waitingFor(WaitHumanAccept))
+	ctx := context.Background()
+	runs, _ := r.st.TaskRuns(ctx, it.ID, "t1")
+	self := Actor{Kind: ActorAgent, ID: runs[0].TopicID, Agent: "fake"}
+	_, err := r.eng.Accept(ctx, self, DecideInput{Iteration: it.ID, Task: "t1", OutputRev: task.OutputRev})
+	refusedAs(t, err, RefusedDenied, "cannot decide on its own output")
+	_, err = r.eng.Reject(ctx, self, DecideInput{Iteration: it.ID, Task: "t1", OutputRev: task.OutputRev, Reason: "redo"})
+	refusedAs(t, err, RefusedDenied, "cannot decide on its own output")
 }
 
 func twoWorkers(c *store.Config) {

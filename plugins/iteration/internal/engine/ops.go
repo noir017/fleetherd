@@ -904,7 +904,11 @@ func (e *Engine) Verify(ctx context.Context, a Actor, in VerifyInput) (VerifyRes
 		if err != nil {
 			return err
 		}
-		v := &store.Verdict{Decision: in.Decision, Basis: strings.TrimSpace(in.Basis), By: a.Ref(), Self: a.Kind == ActorAgent && maker.TopicID == a.ID,
+		self := a.Kind == ActorAgent && maker.TopicID == a.ID
+		if self && hasGap(out, GapNoCommits) {
+			return refuse(RefusedDenied, say("self_decide", "task", task.ID), "the session that worked on task %s cannot decide on its own output", task.ID)
+		}
+		v := &store.Verdict{Decision: in.Decision, Basis: strings.TrimSpace(in.Basis), By: a.Ref(), Self: self,
 			AskPerson: in.AskPerson, At: tx.Now()}
 		if err := tx.UpdateOutput(ctx, it.ID, task.ID, rev, store.OutputUpdate{Review: v}); err != nil {
 			return err
@@ -928,9 +932,6 @@ func (e *Engine) Verify(ctx context.Context, a Actor, in VerifyInput) (VerifyRes
 // applyVerdict moves a task on by a verdict on its current version, while that version is not taken in.
 func applyVerdict(ctx context.Context, tx *store.Tx, it store.Iteration, t store.Task, out store.Output, v *store.Verdict) error {
 	if (out.Acceptance != nil && out.Acceptance.Decision == store.Accepted) || it.State == store.StateTerminated || t.Phase == store.PhaseCancelled || t.Phase == store.PhaseSkipped {
-		return nil
-	}
-	if personOnly(it.Config, t, out) && v.By.Kind != string(ActorHuman) {
 		return nil
 	}
 	switch {

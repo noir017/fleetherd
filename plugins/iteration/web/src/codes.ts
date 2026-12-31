@@ -81,7 +81,7 @@ export const CODES: { zh: Record<string, string>; en: Record<string, string> } =
     'msg.target_moved': '{branch} 在预览后从 {from} 变到了 {to}，启动前再看一眼',
 
     'msg.denied': '没有权限，或资源不可用',
-    'msg.denied_person': '这件事只能由人在迭代页面上决定',
+    'msg.self_decide': '执行任务 {task} 的会话不能替自己的成果做决定',
     'msg.need_iteration': '要说明是哪个迭代',
     'msg.need_task': '要说明是哪个迭代的哪件任务',
     'msg.need_tasks': '要说明是哪些任务',
@@ -106,7 +106,7 @@ export const CODES: { zh: Record<string, string>; en: Record<string, string> } =
     'msg.bad_verify': '验收选择只能是要验收、免验或按设置',
     'msg.already_sent_back': '任务 {task} 的第 {rev} 版已经退回过了',
     'msg.busy_phase': '任务 {task} 正处于「{phase}」，这一步结束后再退回',
-    'msg.waits_decision': '任务 {task} 在等你定：收下这一版或退回',
+    'msg.waits_decision': '任务 {task} 在等决定：收下这一版或退回',
     'msg.nothing_to_retry': '任务 {task} 没有在等重试的',
     'msg.session_working': '有会话正在做任务 {task}，它结束时会读它留下的东西',
     'msg.no_worktree': '任务 {task} 没有可读的工作树',
@@ -255,7 +255,7 @@ export const CODES: { zh: Record<string, string>; en: Record<string, string> } =
     'msg.target_moved': '{branch} moved from {from} to {to} since the preview; look again before starting',
 
     'msg.denied': 'Access denied or resource unavailable',
-    'msg.denied_person': "Only the person decides that, on the iteration's page",
+    'msg.self_decide': 'The session that worked on task {task} cannot decide on its own output',
     'msg.need_iteration': 'Say which iteration',
     'msg.need_task': 'Say which iteration and task',
     'msg.need_tasks': 'Say which tasks',

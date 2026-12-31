@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	sdk "github.com/noir017/fleetherd/sdk/go"
@@ -16,7 +17,7 @@ const (
 	GapNothingDelivered = "nothing_delivered"
 	GapReplyUnavailable = "reply_unavailable"
 	GapReplyTruncated   = "reply_truncated"
-	// GapNoCommits: a git task nobody reviews left a reply and no commit. Only a person takes it in or sends it back.
+	// GapNoCommits: a git task nobody reviews left a reply and no commit; it waits for a decision.
 	GapNoCommits = "no_commits"
 )
 
@@ -200,27 +201,13 @@ func (e *Engine) collectLanding(ctx context.Context, it store.Iteration, run sto
 	return err
 }
 
-// gapsCleared says a version's gaps were weighed by a passing verdict: anyone's, but a person's when the task is not
-// reviewed and there is no commit to it.
-func gapsCleared(c store.Config, t store.Task, o store.Output) bool {
-	if o.Review == nil || o.Review.Decision != verdictPass {
-		return false
-	}
-	return o.Review.By.Kind == string(ActorHuman) || !personOnly(c, t, o)
+// gapsCleared says a version's gaps were weighed by a passing verdict.
+func gapsCleared(o store.Output) bool {
+	return o.Review != nil && o.Review.Decision == verdictPass
 }
 
-// personOnly: a version with no commit, of a task nobody reviews, is the person's alone to decide on; an agent's
-// verdict on it is recorded and moves nothing.
-func personOnly(c store.Config, t store.Task, o store.Output) bool {
-	if needsReview(c, t) {
-		return false
-	}
-	for _, g := range o.Manifest.Gaps {
-		if g == GapNoCommits {
-			return true
-		}
-	}
-	return false
+func hasGap(o store.Output, gap string) bool {
+	return slices.Contains(o.Manifest.Gaps, gap)
 }
 
 // needsReview: the choice made for the task, else the iteration's setting; with "pick", a task nobody chose for
@@ -358,7 +345,7 @@ func (e *Engine) accept(ctx context.Context, it store.Iteration, t store.Task) e
 			return err
 		}
 		switch {
-		case len(out.Manifest.Gaps) > 0 && !gapsCleared(it.Config, fresh, out):
+		case len(out.Manifest.Gaps) > 0 && !gapsCleared(out):
 			return tx.UpdateTask(ctx, it.ID, t.ID, store.TaskUpdate{Wait: str(WaitNeedsDecision), Detail: say("gaps", "gaps", strings.Join(out.Manifest.Gaps, ","))})
 		case t.Spec.SelfAccept || it.Config.Acceptance == "all" || (it.Config.Acceptance == "pick" && out.Review != nil && out.Review.AskPerson):
 			return tx.UpdateTask(ctx, it.ID, t.ID, store.TaskUpdate{Wait: str(WaitHumanAccept)})
