@@ -176,7 +176,7 @@ func (e *Engine) landBack(ctx context.Context, it store.Iteration) error {
 // landTip moves the target to have the fallback tip, through the merge commit next when one was made already.
 func (e *Engine) landTip(ctx context.Context, h *gitops.Handle, it store.Iteration, target, tip, next string, memo *landMemo) (string, error) {
 	if next != "" {
-		if ok, err := e.checksAlreadyPassed(ctx, it, next); err != nil {
+		if ok, err := e.checksAlreadyPassed(ctx, it, target, tip); err != nil {
 			return "", err
 		} else if !ok {
 			next = ""

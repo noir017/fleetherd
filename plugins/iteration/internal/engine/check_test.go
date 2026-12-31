@@ -487,3 +487,242 @@ func TestSettingsCommandsCheckAndRegrant(t *testing.T) {
 		t.Fatalf("updated Settings() missing echo v2: %s", mustJSONText(res.Config))
 	}
 }
+
+// TestPreMergeCheckNonFFRestartReceiptRecovery verifies that on a real non-fast-forward (!ff) merge with
+// multiple check commands, restarting after a connection drop (even across a >=1s git timestamp boundary that
+// would yield a different merge OID) reuses both the already-passed check #1 and the gateway receipt for
+// check #2 without re-executing either command.
+func TestPreMergeCheckNonFFRestartReceiptRecovery(t *testing.T) {
+	r := newRig(t)
+	writeCheckScript(t, r.root, "check1.sh", "#!/bin/sh\necho ok1\n")
+	writeCheckScript(t, r.root, "check2.sh", "#!/bin/sh\necho ok2\n")
+
+	t1Landed := make(chan struct{})
+	var t1Once sync.Once
+	r.gw.agent = func(topic, cwd, prompt string) (string, error) {
+		switch {
+		case strings.HasPrefix(prompt, "task one"):
+			commitFile(t, cwd, "one.txt", "one\n", "task one")
+			return "wrote one.txt", nil
+		case strings.HasPrefix(prompt, "task two"):
+			// Wait until task one has landed on main so task two is a real !ff merge.
+			<-t1Landed
+			commitFile(t, cwd, "two.txt", "two\n", "task two")
+			return "wrote two.txt", nil
+		default:
+			return committer(topic, cwd, prompt)
+		}
+	}
+
+	var c1Count, c2Count atomic.Int32
+	crashed := make(chan struct{}, 1)
+	r.gw.execHook = func(p sdk.WorkspaceExecParams) (sdk.WorkspaceExecReceipt, error, bool) {
+		if p.Kind != sdk.WorkspaceExecCheck {
+			return sdk.WorkspaceExecReceipt{}, nil, false
+		}
+		// Only intercept task two's non-ff merge (when both one.txt and two.txt exist in the merge worktree).
+		wtDir := filepath.Join(r.root, p.Cwd)
+		_, hasOne := os.Stat(filepath.Join(wtDir, "one.txt"))
+		_, hasTwo := os.Stat(filepath.Join(wtDir, "two.txt"))
+		if hasOne != nil || hasTwo != nil {
+			return sdk.WorkspaceExecReceipt{}, nil, false
+		}
+		if p.Command == "./check1.sh" {
+			c1Count.Add(1)
+			return sdk.WorkspaceExecReceipt{}, nil, false
+		}
+		if p.Command == "./check2.sh" {
+			n := c2Count.Add(1)
+			if n == 1 {
+				code := 0
+				rec := sdk.WorkspaceExecReceipt{
+					ExecID: p.ExecID, Kind: p.Kind, CommandHash: hashCommand(p.Command),
+					Status: sdk.WorkspaceExecStatusCompleted, ExitCode: &code, Tail: "ok2\n", Bytes: 4,
+				}
+				select {
+				case crashed <- struct{}{}:
+				default:
+				}
+				return rec, errConnClosed, true
+			}
+		}
+		return sdk.WorkspaceExecReceipt{}, nil, false
+	}
+
+	it := r.begin(func(c *store.Config) {
+		plainSettings(c)
+		c.Concurrency = 2
+		c.Commands.Check = []string{"./check1.sh", "./check2.sh"}
+	}, TaskInput{Title: "task one"}, TaskInput{Title: "task two"})
+
+	go func() {
+		r.waitTask(it.ID, "t1", func(tk store.Task) bool { return tk.Phase == store.PhaseDone })
+		t1Once.Do(func() { close(t1Landed) })
+	}()
+
+	select {
+	case <-crashed:
+	case <-time.After(15 * time.Second):
+		t.Fatal("timed out waiting for !ff check2 simulated crash")
+	}
+
+	// Advance past git's 1-second commit timestamp granularity so any fresh MergeInto would produce M2 != M1.
+	time.Sleep(1100 * time.Millisecond)
+	r.restart()
+
+	r.waitState(it.ID, store.StateCompleted, 20*time.Second)
+	if got := c1Count.Load(); got != 1 {
+		t.Fatalf("expected check1.sh to run once on !ff candidate (not re-run on restart), got %d", got)
+	}
+	if got := c2Count.Load(); got != 1 {
+		t.Fatalf("expected check2.sh to run once on !ff candidate (recovered via receipt), got %d", got)
+	}
+	gitOut(t, r.root, "cat-file", "-e", "main:one.txt")
+	gitOut(t, r.root, "cat-file", "-e", "main:two.txt")
+}
+
+// TestPreMergeCheckRestartWhileStillRunningKeepsWorktree verifies that if the plugin restarts while a gateway
+// check command is still running, the merge worktree is NOT removed and no duplicate workspace.exec is started;
+// once the receipt transitions to completed, the check settles and lands cleanly.
+func TestPreMergeCheckRestartWhileStillRunningKeepsWorktree(t *testing.T) {
+	r := newRig(t)
+	writeCheckScript(t, r.root, "check.sh", "#!/bin/sh\necho ok\n")
+	r.gw.receiptHit = make(chan string, 16)
+
+	t1Landed := make(chan struct{})
+	var t1Once sync.Once
+	r.gw.agent = func(topic, cwd, prompt string) (string, error) {
+		switch {
+		case strings.HasPrefix(prompt, "task one"):
+			commitFile(t, cwd, "one.txt", "one\n", "task one")
+			return "wrote one.txt", nil
+		case strings.HasPrefix(prompt, "task two"):
+			<-t1Landed
+			commitFile(t, cwd, "two.txt", "two\n", "task two")
+			return "wrote two.txt", nil
+		default:
+			return committer(topic, cwd, prompt)
+		}
+	}
+
+	var t2ExecCount atomic.Int32
+	runningExec := make(chan string, 1)
+	r.gw.execHook = func(p sdk.WorkspaceExecParams) (sdk.WorkspaceExecReceipt, error, bool) {
+		if p.Kind != sdk.WorkspaceExecCheck {
+			return sdk.WorkspaceExecReceipt{}, nil, false
+		}
+		wtDir := filepath.Join(r.root, p.Cwd)
+		_, hasOne := os.Stat(filepath.Join(wtDir, "one.txt"))
+		_, hasTwo := os.Stat(filepath.Join(wtDir, "two.txt"))
+		if hasOne != nil || hasTwo != nil {
+			return sdk.WorkspaceExecReceipt{}, nil, false
+		}
+		if t2ExecCount.Add(1) == 1 {
+			rec := sdk.WorkspaceExecReceipt{
+				ExecID: p.ExecID, Kind: p.Kind, CommandHash: hashCommand(p.Command),
+				Status: sdk.WorkspaceExecStatusRunning,
+			}
+			select {
+			case runningExec <- p.ExecID:
+			default:
+			}
+			return rec, errConnClosed, true
+		}
+		return sdk.WorkspaceExecReceipt{}, nil, false
+	}
+
+	it := r.begin(func(c *store.Config) {
+		plainSettings(c)
+		c.Concurrency = 2
+		c.Commands.Check = []string{"./check.sh"}
+	}, TaskInput{Title: "task one"}, TaskInput{Title: "task two"})
+
+	go func() {
+		r.waitTask(it.ID, "t1", func(tk store.Task) bool { return tk.Phase == store.PhaseDone })
+		t1Once.Do(func() { close(t1Landed) })
+	}()
+
+	var execID string
+	select {
+	case execID = <-runningExec:
+	case <-time.After(15 * time.Second):
+		t.Fatal("timed out waiting for running !ff check")
+	}
+
+	wtPath := filepath.Join(r.root, mergeWorktree(it.ID))
+	if _, err := os.Stat(wtPath); err != nil {
+		t.Fatalf("merge worktree %s was deleted after transient exec error while still running: %v", wtPath, err)
+	}
+
+	// Restart while gateway receipt is still WorkspaceExecStatusRunning.
+	r.restart()
+
+	// Wait for restarted engine to poll WorkspaceExecReceipt for execID.
+	deadline := time.After(10 * time.Second)
+	for {
+		select {
+		case hit := <-r.gw.receiptHit:
+			if hit == execID {
+				goto polled
+			}
+		case <-deadline:
+			t.Fatalf("timed out waiting for restarted engine to poll receipt %s", execID)
+		}
+	}
+polled:
+	// Give prepareCandidate a moment to finish its early return and confirm worktree still exists.
+	time.Sleep(150 * time.Millisecond)
+	if _, err := os.Stat(wtPath); err != nil {
+		t.Fatalf("merge worktree %s was deleted while gateway check %s was still running: %v", wtPath, execID, err)
+	}
+	if got := t2ExecCount.Load(); got != 1 {
+		t.Fatalf("expected no duplicate workspace.exec while still running; got %d", got)
+	}
+
+	// Now transition the gateway receipt to completed (exit 0) and wake the engine.
+	code := 0
+	r.gw.mu.Lock()
+	rec := r.gw.receipts[execID]
+	rec.Status = sdk.WorkspaceExecStatusCompleted
+	rec.ExitCode = &code
+	rec.Tail = "ok\n"
+	rec.Bytes = 3
+	r.gw.receipts[execID] = rec
+	r.gw.mu.Unlock()
+	r.eng.Wake(it.ID)
+
+	r.waitState(it.ID, store.StateCompleted, 20*time.Second)
+	if got := t2ExecCount.Load(); got != 1 {
+		t.Fatalf("expected exactly 1 workspace.exec call for !ff check, got %d", got)
+	}
+	if _, err := os.Stat(wtPath); !os.IsNotExist(err) {
+		t.Fatalf("expected merge worktree %s to be cleaned up after completion", wtPath)
+	}
+	gitOut(t, r.root, "cat-file", "-e", "main:one.txt")
+	gitOut(t, r.root, "cat-file", "-e", "main:two.txt")
+}
+
+// TestPreMergeCheckCompletedNilExitCodeIsEnvFailure verifies that a completed receipt with nil ExitCode
+// is treated as WaitCheckEnv rather than passing.
+func TestPreMergeCheckCompletedNilExitCodeIsEnvFailure(t *testing.T) {
+	r := newRig(t)
+	writeCheckScript(t, r.root, "check.sh", "#!/bin/sh\nexit 0\n")
+
+	r.gw.execHook = func(p sdk.WorkspaceExecParams) (sdk.WorkspaceExecReceipt, error, bool) {
+		if p.Kind == sdk.WorkspaceExecCheck {
+			return sdk.WorkspaceExecReceipt{
+				ExecID: p.ExecID, Kind: p.Kind, CommandHash: hashCommand(p.Command),
+				Status: sdk.WorkspaceExecStatusCompleted, ExitCode: nil, Tail: "missing exit code",
+			}, nil, true
+		}
+		return sdk.WorkspaceExecReceipt{}, nil, false
+	}
+
+	r.gw.agent = writes("task one", "one.txt", "one\n")
+	it := r.begin(func(c *store.Config) {
+		plainSettings(c)
+		c.Commands.Check = []string{"./check.sh"}
+	}, TaskInput{Title: "task one"})
+
+	r.waitTask(it.ID, "t1", func(tk store.Task) bool { return tk.WaitReason == WaitCheckEnv })
+}

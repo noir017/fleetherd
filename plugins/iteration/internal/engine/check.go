@@ -17,6 +17,7 @@ import (
 )
 
 type checkState struct {
+	Candidate string `json:"candidate,omitempty"`
 	ExecID    string `json:"execId,omitempty"`
 	Status    string `json:"status,omitempty"`
 	ExitCode  *int   `json:"exitCode,omitempty"`
@@ -41,12 +42,12 @@ func commandsHash(cmds []string) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-func checkActionID(iid, candidate, cmd string) string {
-	return fmt.Sprintf("check:%s:%s:%s", iid, candidate, hashCommand(cmd)[:16])
+func checkActionID(iid, base, head, cmd string) string {
+	return fmt.Sprintf("check:%s:%s:%s:%s", iid, base, head, hashCommand(cmd)[:16])
 }
 
-func checkExecID(iid, candidate, cmd string, attempt int) string {
-	return fmt.Sprintf("chk-%s-%s-%s-%d", iid, short(candidate), hashCommand(cmd)[:12], attempt)
+func checkExecID(iid, base, head, cmd string, attempt int) string {
+	return fmt.Sprintf("chk-%s-%s-%s-%s-%d", iid, short(base), short(head), hashCommand(cmd)[:12], attempt)
 }
 
 func isPermissionDenied(err error) bool {
@@ -70,13 +71,13 @@ func checkEnvMsg(cmd string, status sdk.WorkspaceExecStatus, exitCode *int, outp
 	return say(WaitCheckEnv, "command", cmd, "status", string(status), "exit", exit, "output", clip(strings.TrimSpace(output), 2000))
 }
 
-func (e *Engine) checksAlreadyPassed(ctx context.Context, it store.Iteration, candidate string) (bool, error) {
+func (e *Engine) checksAlreadyPassed(ctx context.Context, it store.Iteration, base, head string) (bool, error) {
 	cmds := it.Config.Commands.Check
 	if len(cmds) == 0 {
 		return true, nil
 	}
 	for _, cmd := range cmds {
-		act, err := e.st.Action(ctx, checkActionID(it.ID, candidate, cmd))
+		act, err := e.st.Action(ctx, checkActionID(it.ID, base, head, cmd))
 		if errors.Is(err, store.ErrNotFound) {
 			return false, nil
 		}
@@ -88,6 +89,74 @@ func (e *Engine) checksAlreadyPassed(ctx context.Context, it store.Iteration, ca
 		}
 	}
 	return true, nil
+}
+
+func (e *Engine) removeWorktreeIfPresent(ctx context.Context, h *gitops.Handle, rel string) error {
+	wts, err := h.Worktrees(ctx)
+	if err != nil {
+		return err
+	}
+	want := path.Join(h.Root(), rel)
+	for _, wt := range wts {
+		if wt.Path == want {
+			if err := h.RemoveWorktree(ctx, rel, true); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// reconcileInFlightChecks checks persisted check actions for (base, head) before touching mergeWorktree.
+// If any check is still running on the gateway (or receipt lookup fails transiently), it returns a non-blocked error
+// so mergeWorktree stays intact. Completed receipts are settled here without re-running workspace.exec.
+func (e *Engine) reconcileInFlightChecks(ctx context.Context, h *gitops.Handle, it store.Iteration, taskID, base, head string) (bool, string, error) {
+	cmds := it.Config.Commands.Check
+	allPassed := true
+	savedCand := ""
+	for _, cmd := range cmds {
+		actID := checkActionID(it.ID, base, head, cmd)
+		act, err := e.st.Action(ctx, actID)
+		if errors.Is(err, store.ErrNotFound) {
+			allPassed = false
+			continue
+		}
+		if err != nil {
+			return false, "", err
+		}
+		var prev checkState
+		_ = json.Unmarshal(act.Result, &prev)
+		if prev.Candidate != "" && savedCand == "" {
+			savedCand = prev.Candidate
+		}
+		switch act.State {
+		case store.ActionDone:
+			continue
+		case store.ActionRunning:
+			return false, "", fmt.Errorf("check %s is already running", actID)
+		}
+		if act.State == store.ActionReady && act.Attempts > 0 && prev.ExecID != "" &&
+			(prev.Status == "" || prev.Status == string(sdk.WorkspaceExecStatusRunning)) {
+			rec, rerr := h.Receipt(ctx, prev.ExecID)
+			switch {
+			case rerr == nil:
+				if rec.Status == sdk.WorkspaceExecStatusRunning {
+					return false, "", fmt.Errorf("check %s is still running", prev.ExecID)
+				}
+				cand := firstNonEmpty(prev.Candidate, head)
+				if err := e.settleCheck(ctx, it, taskID, actID, base, head, cand, cmd, prev.ExecID, rec); err != nil {
+					return false, "", err
+				}
+				continue
+			case rpcReason(rerr) == "exec_not_found":
+				allPassed = false
+			default:
+				return false, "", rerr
+			}
+		}
+		allPassed = false
+	}
+	return allPassed, savedCand, nil
 }
 
 // prepareCandidate builds the exact candidate commit M (via fast-forward or detached merge) and, when check
@@ -105,35 +174,62 @@ func (e *Engine) prepareCandidate(ctx context.Context, h *gitops.Handle, it stor
 	if ff && len(cmds) == 0 {
 		return head, nil, nil
 	}
-	if ff {
-		if ok, err := e.checksAlreadyPassed(ctx, it, head); err != nil {
+
+	rel := mergeWorktree(it.ID)
+	reusableCandidate := ""
+	if len(cmds) > 0 {
+		allPassed, savedCand, err := e.reconcileInFlightChecks(ctx, h, it, taskID, base, head)
+		if err != nil {
+			var b *blocked
+			if errors.As(err, &b) {
+				if rerr := e.removeWorktreeIfPresent(context.WithoutCancel(ctx), h, rel); rerr != nil {
+					e.logf("iteration %s: remove %s: %v", it.ID, rel, rerr)
+				}
+			}
 			return "", nil, err
-		} else if ok {
-			return head, &store.CheckSummary{Candidate: head, Count: len(cmds)}, nil
+		}
+		if allPassed {
+			cand := head
+			if !ff {
+				cand = ""
+				if savedCand != "" {
+					if oid, err := h.Commit(ctx, "", savedCand); err == nil && oid != "" {
+						cand = oid
+					}
+				}
+			}
+			if cand != "" {
+				if rerr := e.removeWorktreeIfPresent(context.WithoutCancel(ctx), h, rel); rerr != nil {
+					e.logf("iteration %s: remove %s: %v", it.ID, rel, rerr)
+				}
+				return cand, &store.CheckSummary{Candidate: cand, Count: len(cmds)}, nil
+			}
+		}
+		if !ff && savedCand != "" {
+			if oid, err := h.Commit(ctx, "", savedCand); err == nil && oid != "" {
+				reusableCandidate = oid
+			}
 		}
 	}
 
-	rel := mergeWorktree(it.ID)
-	wts, err := h.Worktrees(ctx)
-	if err != nil {
+	if err := e.removeWorktreeIfPresent(ctx, h, rel); err != nil {
 		return "", nil, err
-	}
-	for _, wt := range wts {
-		if wt.Path == path.Join(h.Root(), rel) {
-			if err := h.RemoveWorktree(ctx, rel, true); err != nil {
-				return "", nil, err
-			}
-		}
 	}
 
 	start := base
 	if ff {
 		start = head
+	} else if reusableCandidate != "" {
+		start = reusableCandidate
 	}
 	if err := h.AddDetached(ctx, rel, start); err != nil {
 		return "", nil, err
 	}
+	keepWorktree := false
 	defer func() {
+		if keepWorktree {
+			return
+		}
 		if err := h.RemoveWorktree(context.WithoutCancel(ctx), rel, true); err != nil {
 			e.logf("iteration %s: remove %s: %v", it.ID, rel, err)
 		}
@@ -141,29 +237,37 @@ func (e *Engine) prepareCandidate(ctx context.Context, h *gitops.Handle, it stor
 
 	candidate := head
 	if !ff {
-		oid, err := h.MergeInto(ctx, rel, head, msg, false)
-		if c, ok := gitops.IsConflict(err); ok {
-			return "", nil, &blocked{
-				reason: WaitMergeConflict,
-				said:   conflictSaid(c),
-				conflict: &store.Conflict{
-					TargetAt: base,
-					SourceAt: head,
-					Files:    c.Files,
-					Error:    clip(strings.TrimSpace(c.Stderr), 2000),
-				},
+		if reusableCandidate != "" {
+			candidate = reusableCandidate
+		} else {
+			oid, err := h.MergeInto(ctx, rel, head, msg, false)
+			if c, ok := gitops.IsConflict(err); ok {
+				return "", nil, &blocked{
+					reason: WaitMergeConflict,
+					said:   conflictSaid(c),
+					conflict: &store.Conflict{
+						TargetAt: base,
+						SourceAt: head,
+						Files:    c.Files,
+						Error:    clip(strings.TrimSpace(c.Stderr), 2000),
+					},
+				}
 			}
+			if err != nil {
+				return "", nil, err
+			}
+			candidate = oid
 		}
-		if err != nil {
-			return "", nil, err
-		}
-		candidate = oid
 	}
 
 	if len(cmds) == 0 {
 		return candidate, nil, nil
 	}
 	if err := e.runCandidateChecks(ctx, h, it, taskID, rel, base, head, candidate); err != nil {
+		var b *blocked
+		if !errors.As(err, &b) {
+			keepWorktree = true
+		}
 		return "", nil, err
 	}
 	return candidate, &store.CheckSummary{Candidate: candidate, Count: len(cmds)}, nil
@@ -179,12 +283,12 @@ func (e *Engine) runCandidateChecks(ctx context.Context, h *gitops.Handle, it st
 }
 
 func (e *Engine) runOneCheck(ctx context.Context, h *gitops.Handle, it store.Iteration, taskID, rel, base, head, candidate, cmd string) error {
-	actID := checkActionID(it.ID, candidate, cmd)
+	actID := checkActionID(it.ID, base, head, cmd)
 	var act store.Action
 	err := e.st.Tx(ctx, func(tx *store.Tx) error {
 		if err := tx.PutAction(ctx, store.Action{
 			ID: actID, IID: it.ID, Task: taskID, Kind: "check", State: store.ActionReady,
-			Expected: mustJSON(map[string]string{"candidate": candidate, "command": cmd}),
+			Expected: mustJSON(map[string]string{"base": base, "head": head, "candidate": candidate, "command": cmd}),
 			Request:  mustJSON(map[string]any{}),
 		}); err != nil {
 			return err
@@ -234,9 +338,9 @@ func (e *Engine) runOneCheck(ctx context.Context, h *gitops.Handle, it store.Ite
 		if err != nil {
 			return err
 		}
-		execID = checkExecID(it.ID, candidate, cmd, cur.Attempts)
+		execID = checkExecID(it.ID, base, head, cmd, cur.Attempts)
 		return tx.FinishAction(ctx, actID, store.ActionRunning, checkState{
-			ExecID: execID, Status: string(sdk.WorkspaceExecStatusRunning),
+			Candidate: candidate, ExecID: execID, Status: string(sdk.WorkspaceExecStatusRunning),
 		}, 0)
 	})
 	if err != nil {
@@ -247,7 +351,7 @@ func (e *Engine) runOneCheck(ctx context.Context, h *gitops.Handle, it store.Ite
 	if err != nil {
 		if isPermissionDenied(err) {
 			_ = e.st.Tx(ctx, func(tx *store.Tx) error {
-				return tx.FinishAction(ctx, actID, store.ActionReady, checkState{ExecID: execID, Status: "denied"}, 0)
+				return tx.FinishAction(ctx, actID, store.ActionReady, checkState{Candidate: candidate, ExecID: execID, Status: "denied"}, 0)
 			})
 			return &blocked{
 				reason: WaitCheckDenied,
@@ -257,7 +361,7 @@ func (e *Engine) runOneCheck(ctx context.Context, h *gitops.Handle, it store.Ite
 		// Keep Status="running" and return to ActionReady so the next wake checks receipt before re-running.
 		_ = e.st.Tx(ctx, func(tx *store.Tx) error {
 			return tx.FinishAction(ctx, actID, store.ActionReady, checkState{
-				ExecID: execID, Status: string(sdk.WorkspaceExecStatusRunning),
+				Candidate: candidate, ExecID: execID, Status: string(sdk.WorkspaceExecStatusRunning),
 			}, 0)
 		})
 		return err
@@ -270,13 +374,14 @@ func (e *Engine) settleCheck(ctx context.Context, it store.Iteration, taskID, ac
 	output := firstNonEmpty(rec.Tail, rec.SpawnError)
 	truncated := rec.Bytes > int64(len(rec.Tail))
 	st := checkState{
+		Candidate: candidate,
 		ExecID:    execID,
 		Status:    string(rec.Status),
 		ExitCode:  rec.ExitCode,
 		Output:    clip(strings.TrimSpace(output), 4000),
 		Truncated: truncated,
 	}
-	if rec.Status == sdk.WorkspaceExecStatusCompleted && (rec.ExitCode == nil || *rec.ExitCode == 0) {
+	if rec.Status == sdk.WorkspaceExecStatusCompleted && rec.ExitCode != nil && *rec.ExitCode == 0 {
 		return e.st.Tx(ctx, func(tx *store.Tx) error {
 			if err := tx.FinishAction(ctx, actID, store.ActionDone, st, 0); err != nil {
 				return err

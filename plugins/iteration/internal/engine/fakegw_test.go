@@ -39,6 +39,7 @@ type fakeGateway struct {
 	checkExecs []sdk.WorkspaceExecParams
 	receipts   map[string]sdk.WorkspaceExecReceipt
 	execHook   func(p sdk.WorkspaceExecParams) (sdk.WorkspaceExecReceipt, error, bool)
+	receiptHit chan string
 	sink    func(eventID string, turn sdk.TopicTurnRecord)
 	writes  []string
 	// gitCrash, when it says so for a command, has that command run and then the connection reported lost.
@@ -252,6 +253,12 @@ func (g *fakeGateway) WorkspaceExec(ctx context.Context, p sdk.WorkspaceExecPara
 func (g *fakeGateway) WorkspaceExecReceipt(_ context.Context, p sdk.WorkspaceExecReceiptParams, _ ...sdk.CallOptions) (sdk.WorkspaceExecReceipt, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if g.receiptHit != nil {
+		select {
+		case g.receiptHit <- p.ExecID:
+		default:
+		}
+	}
 	if rec, ok := g.receipts[p.ExecID]; ok {
 		return rec, nil
 	}
