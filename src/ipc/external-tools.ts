@@ -5,28 +5,33 @@ import { findNativeTool, isSwitch, optionKey, SKILLS_TOOL_ACTIONS, toolAction, t
 
 /**
  * The tools the external MCP entrance offers (daemon/external-mcp.ts): what a caller outside the
- * gateway — a web agent behind an MCP proxy — may do here. Three, all views of the reverse
- * commands an agent in a conversation already has, so a call is validated exactly as the same
- * command typed into a shell would be (tools.ts "One source"):
+ * gateway — a web agent behind an MCP proxy — may do here. Wherever a tool fronts reverse commands
+ * an agent in a conversation already has, it is built as a view of the same spec so calls are
+ * validated exactly as the same command typed into a shell would be (tools.ts "One source").
  *
- *  - `skills` — the native tool's schema and actions, `search` and `show`, nothing that writes; its
- *    description alone is written for a caller, which has no skill list of its own. A caller reads
- *    the library; it never adds to what every agent reads (invariant 8).
+ * Default (untrusted) tools:
+ *  - `skills` — the native tool's schema and actions (`search` and `show`), nothing that writes; its
+ *    description alone is written for a caller, which has no skill list of its own. An untrusted
+ *    caller only reads the library and never adds to what every agent reads (invariant 8).
  *  - `sessions` — read-only conversation library queries (`list`, `search`, `read`) fronted by one
  *    tool with an `action`, reusing `sessions`'s own validation and HistoryStore lookup (including
- *    unambiguous 8-char short topic ids). Strictly read-only, opt-in per caller.
+ *    unambiguous 8-char short topic ids).
  *  - `fetch_file` — a file the web UI shows in a topic the caller may act from (see `tasks`), read for
  *    it: the web agent cannot pass the page's login any more than an agent's curl can.
  *  - `tasks` — the sub-agent commands (`task-agents`, `tasks`, `task-new`, `task-read`,
  *    `task-status`, `task-stop`) as one tool with an `action`, plus `open`, which a conversation never
  *    needs: an agent in one already has a topic to nest sub-tasks under, and a caller from outside
- *    has to be given one. `task-send` is not among them, nor is anything that sends a file or
- *    schedules a run: a caller reads untrusted pages and mail, and a prompt injected there must not
- *    be able to reach an agent with a shell without a person tapping Start (security invariant 11).
+ *    has to be given one. For untrusted callers `task-send` is omitted, as are write/admin tools:
+ *    a caller reads untrusted pages and mail, and a prompt injected there must not be able to reach
+ *    an agent with a shell without a person tapping Start (security invariant 11).
  *
- * One tool with an action rather than seven: an external caller pays for every definition in
- * every request the same way a harness does (tools.ts "Why three"), and seven near-identical
- * schemas cost more than one with an enum.
+ * Callers explicitly marked `trusted: true` also unlock write/admin actions on `skills`, `sessions`
+ * (`send`), and `tasks` (`send` and extra `read` filters), plus the trusted-only tools (`schedule`,
+ * `send_file`, `messages`, `gateway`, and — scoped to `hosted` topics — `iterate` and `plugins`).
+ *
+ * Grouped by tool with an `action` rather than one tool per sub-command: an external caller pays
+ * for every definition in every request the same way a harness does (tools.ts "Why three"), and
+ * separate near-identical schemas cost more than one with an enum.
  */
 
 /** The sub-agent commands the `tasks` tool fronts. */
@@ -41,14 +46,13 @@ export type SessionsCommand = Extract<
   { kind: 'sessions-list' | 'sessions-search' | 'sessions-read' }
 >;
 
-/** Reverse commands offered to `trusted: true` external callers through `schedule`, `send_file`, `messages`, `gateway`. */
 /** `iterate` reverse commands offered to `trusted: true` external callers on hosted topics. */
 export type IterateExternalCommand = Extract<IpcAction, { kind: `iterate-${string}` }>;
 /** `plugin-tools` / `plugin-actions` / `plugin-call` commands offered to `trusted: true` external callers on hosted topics. */
 export type PluginExternalCommand = Extract<IpcAction, { kind: 'plugin-tools' | 'plugin-actions' | 'plugin-call' }>;
 
 
-/** Reverse commands offered to `trusted: true` external callers through `schedule`, `send_file`, `messages`, `gateway`. */
+/** Reverse commands offered to `trusted: true` external callers through `schedule`, `send_file`, `messages`, `sessions` (`send`), and `gateway`. */
 export type ReverseExternalCommand = Extract<
   IpcAction,
   | { kind: 'schedule-add' | 'schedule-edit' | 'schedule-list' | 'schedule-log' | 'schedule-op' | 'schedule-fail' }
@@ -479,9 +483,8 @@ const SKILLS_DESCRIPTION_FOR_CALLERS =
 
 /**
  * MCP clients treat tools without `readOnlyHint: true` as write actions and prompt on every call.
- * `skills` and `sessions` are strictly read-only; `tasks` mixes reads with proposing/stopping
- * sub-tasks (`open` / `new` / `stop`), so it cannot claim read-only, though nothing it does is
- * destructive (sub-tasks wait on a confirmation card).
+ * `fetch_file`, plus `skills` and `sessions` for untrusted callers, are strictly read-only; `tasks`
+ * and trusted write/admin tools mix in state-changing actions, so they cannot claim read-only.
  */
 const READ_ONLY_ANNOTATIONS: McpToolAnnotations = {
   readOnlyHint: true,
