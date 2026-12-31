@@ -381,8 +381,8 @@ func (t *Tx) ReplaceNeeds(ctx context.Context, iid, task string, parents []strin
 	return nil
 }
 
-// Ready lists the approved tasks that wait for a session, in dispatch order: an executor's when every prerequisite is
-// done, a reviewer's when there is a version to look at.
+// Ready lists the approved tasks that wait for a session, in dispatch order: highest priority first; at the same
+// priority, tasks waiting for review precede tasks waiting to start; within the same group, by position then seq.
 func (t *Tx) Ready(ctx context.Context, iid string) ([]Task, error) {
 	rows, err := t.tx.QueryContext(ctx, `SELECT `+prefixed("t.", taskCols)+` FROM tasks AS t
 		WHERE t.iid = ? AND t.approved = 1 AND t.wait_reason IS NULL
@@ -390,7 +390,8 @@ func (t *Tx) Ready(ctx context.Context, iid string) ([]Task, error) {
 		  AND ((t.phase = ? AND NOT EXISTS (SELECT 1 FROM needs AS n JOIN tasks AS p ON p.iid = n.iid AND p.id = n.parent
 		                  WHERE n.iid = t.iid AND n.task = t.id AND p.phase <> ?))
 		       OR (t.phase = ? AND t.output_rev IS NOT NULL))
-		ORDER BY t.priority DESC, t.position, t.seq`, iid, PhaseWork, PhaseDone, PhaseReview)
+		ORDER BY t.priority DESC, CASE WHEN t.phase = ? THEN 0 ELSE 1 END, t.position, t.seq`,
+		iid, PhaseWork, PhaseDone, PhaseReview, PhaseReview)
 	if err != nil {
 		return nil, err
 	}
