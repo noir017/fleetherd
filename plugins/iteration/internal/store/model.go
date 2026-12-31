@@ -89,6 +89,8 @@ type Commands struct {
 type Config struct {
 	Title        string      `json:"title"`
 	Direction    string      `json:"direction,omitempty"`
+	GoalCriteria string      `json:"goalCriteria,omitempty"`
+	Constraints  string      `json:"constraints,omitempty"`
 	Method       string      `json:"method,omitempty"`
 	Workspace    string      `json:"workspace"`
 	Host         string      `json:"host"`

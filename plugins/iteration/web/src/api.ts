@@ -27,6 +27,9 @@ export interface Summary {
   readonly title: string;
   readonly state: string;
   readonly reason?: Said;
+  readonly stop?: string;
+  readonly goalCriteria?: string;
+  readonly constraints?: string;
   readonly host: string;
   readonly root: string;
   readonly workspace?: string;

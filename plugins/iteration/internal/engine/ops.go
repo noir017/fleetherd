@@ -56,12 +56,20 @@ const (
 	OpVerification Op = "verification"
 	OpPause        Op = "pause"
 	OpResume       Op = "resume"
+	OpComplete     Op = "complete"
 	OpTerminate    Op = "terminate"
 	OpTakeover     Op = "takeover"
 	OpHandback     Op = "handback"
 	OpCreate       Op = "create"
 	OpSettings     Op = "settings"
 	OpMemoryWrite  Op = "memory.write"
+)
+
+// Stop modes: how an iteration decides when it is done.
+const (
+	StopList    = "list"
+	StopGoal    = "goal"
+	StopExplore = "explore"
 )
 
 // Collaboration levels a plugin caller is held to, per iteration.
@@ -387,7 +395,37 @@ func CheckTasks(list []TaskInput, existing []store.Task, workers ...store.Candid
 // NewTasks turns checked input into records. What a person adds, or a schedule they wrote, is approved; what an agent
 // or a plugin adds waits for the person only when every plan change is to be reviewed.
 func NewTasks(a Actor, c store.Config, request string, list []TaskInput) []store.NewTask {
-	approved := a.Kind == ActorHuman || a.Kind == ActorSchedule || c.PlanReview != "each"
+	return NewTasksFor(a, c, request, list, nil)
+}
+
+// tasksApproved reports whether a batch added by a is auto-approved under c.PlanReview.
+// In goal/explore mode with planReview="first", agent/plugin batches wait for approval until at least one task
+// has been approved; subsequent batches are auto-approved.
+func tasksApproved(a Actor, c store.Config, existing []store.Task) bool {
+	if a.Kind == ActorHuman || a.Kind == ActorSchedule {
+		return true
+	}
+	switch c.PlanReview {
+	case "each":
+		return false
+	case "first":
+		if c.Stop == StopGoal || c.Stop == StopExplore {
+			for _, t := range existing {
+				if t.Approved {
+					return true
+				}
+			}
+			return false
+		}
+		return true
+	default:
+		return true
+	}
+}
+
+// NewTasksFor turns checked input into records, taking existing tasks into account for planReview="first".
+func NewTasksFor(a Actor, c store.Config, request string, list []TaskInput, existing []store.Task) []store.NewTask {
+	approved := tasksApproved(a, c, existing)
 	out := make([]store.NewTask, 0, len(list))
 	for i, t := range list {
 		out = append(out, store.NewTask{
@@ -511,12 +549,18 @@ func (e *Engine) AddTasks(ctx context.Context, a Actor, in AddInput) (AddResult,
 		if err := CheckTasks(list, existing, it.Config.Workers...); err != nil {
 			return err
 		}
-		added, err := tx.AddTasks(ctx, it.ID, NewTasks(a, it.Config, request, list))
+		added, err := tx.AddTasks(ctx, it.ID, NewTasksFor(a, it.Config, request, list, existing))
 		if err != nil {
 			return err
 		}
 		if err := reopen(ctx, tx, it.ID); err != nil {
 			return err
+		}
+		if cur, cerr := tx.Iteration(ctx, it.ID); cerr == nil && cur.StateReason.Set() &&
+			(cur.StateReason.Code == "explore_sleeping" || cur.StateReason.Code == "goal_waiting") {
+			if err := tx.UpdateIteration(ctx, it.ID, store.IterationUpdate{Reason: unsaid()}); err != nil {
+				return err
+			}
 		}
 		ids = make([]string, len(added))
 		for i, t := range added {

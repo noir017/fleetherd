@@ -987,3 +987,86 @@ func TestMemoryAndRequirementsAcrossEntrances(t *testing.T) {
 		t.Fatalf("observe memory.put should be denied, got %v", err)
 	}
 }
+
+func TestGoalAndExploreConfigAndCompleteOp(t *testing.T) {
+	// 1. Create form validation for stop values.
+	baseCfg := store.Config{
+		Title: "Goal run", Workspace: engine.WorkspaceDir, Host: "local", Root: "/r",
+		Workers: []store.Candidate{{Agent: "worker"}}, Stop: engine.StopGoal,
+		Concurrency: 1, Verification: "none", Acceptance: "auto",
+		PlanReview: "auto", Collab: engine.CollabAssist, ReworkLimit: 3,
+		Direction: "Deliver feature X", GoalCriteria: "All tests green", Constraints: "No breaking changes",
+	}
+	if got := formIssues(&baseCfg); len(got) != 0 {
+		t.Fatalf("valid goal form should have no issues, got %+v", got)
+	}
+	exploreCfg := baseCfg
+	exploreCfg.Stop = engine.StopExplore
+	if got := formIssues(&exploreCfg); len(got) != 0 {
+		t.Fatalf("valid explore form should have no issues, got %+v", got)
+	}
+	badStop := baseCfg
+	badStop.Stop = "bogus"
+	if got := formIssues(&badStop); len(got) == 0 || got[0].Code != "bad_choice" {
+		t.Fatalf("invalid stop mode should report bad_choice, got %+v", got)
+	}
+
+	// 2. App-level complete operation across session/tool/service/page entrances.
+	a, st := newApp(t)
+	ctx := context.Background()
+	if err := st.Tx(ctx, func(tx *store.Tx) error {
+		it, _ := tx.Iteration(ctx, "i1")
+		it.Config.Workspace = engine.WorkspaceDir
+		it.Config.Stop = engine.StopGoal
+		it.Config.Direction = "Ship feature X"
+		it.Config.GoalCriteria = "At least one accepted deliverable"
+		it.Config.Constraints = "Keep API backwards-compatible"
+		it.Config.Collab = engine.CollabManage
+		return tx.UpdateIteration(ctx, "i1", store.IterationUpdate{State: store.StateRunning, Config: &it.Config})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := session(a, "web#main#other", "manage.accept", map[string]any{"iteration": "i1", "task": "t1", "outputRev": 1}); err != nil {
+		t.Fatalf("manage.accept: %v", err)
+	}
+
+	// Bad evidenceJson is rejected with InvalidParams.
+	if _, err := session(a, executorTopic, "tool.complete", map[string]any{
+		"basis": "done", "evidenceJson": "not-json",
+	}); rpcCode(err) != sdk.ErrCodeInvalidParams {
+		t.Fatalf("bad evidenceJson should fail with InvalidParams, got %v", err)
+	}
+
+	// Non-human complete without evidence is refused.
+	if _, err := session(a, "web#main#other", "manage.complete", map[string]any{
+		"iteration": "i1", "basis": "done without evidence",
+	}); rpcCode(err) != sdk.ErrCodeInvalidParams {
+		t.Fatalf("manage.complete without evidence should fail, got %v", err)
+	}
+
+	// Settings and requirements expose stop, goalCriteria, constraints.
+	reqOut, err := session(a, "web#main#other", "manage.requirements", map[string]any{"iteration": "i1"})
+	if err != nil {
+		t.Fatalf("manage.requirements: %v", err)
+	}
+	req := reqOut.(engine.RequirementsView)
+	if req.Direction.Stop != engine.StopGoal || req.Direction.GoalCriteria != "At least one accepted deliverable" || req.Direction.Constraints != "Keep API backwards-compatible" {
+		t.Fatalf("unexpected requirements direction: %+v", req.Direction)
+	}
+
+	// Complete succeeds with valid evidenceJson via tool.complete.
+	compOut, err := session(a, executorTopic, "tool.complete", map[string]any{
+		"basis":        "Feature X verified and accepted",
+		"evidenceJson": `["t1@v1"]`,
+	})
+	if err != nil {
+		t.Fatalf("tool.complete: %v", err)
+	}
+	comp := compOut.(engine.IterationChanged)
+	if comp.Iteration.State != store.StateCompleted {
+		t.Fatalf("unexpected complete result: %+v", comp)
+	}
+	if pageOps["ui.iteration.complete"] != "complete" {
+		t.Fatalf("ui.iteration.complete not mapped in pageOps")
+	}
+}

@@ -10,6 +10,12 @@ extend({
   zh: {
     's.roles': '角色',
     's.run': '运行规则',
+    's.mode': '运行模式',
+    's.mode.list': '固定清单',
+    's.mode.goal': '目标驱动',
+    's.mode.explore': '持续探索',
+    's.goalCriteria': '完成条件',
+    's.constraints': '约束与边界',
     's.place': '位置',
     's.grant': '授权',
     's.host': '主机',
@@ -54,6 +60,12 @@ extend({
   en: {
     's.roles': 'Roles',
     's.run': 'Rules',
+    's.mode': 'Mode',
+    's.mode.list': 'Fixed list',
+    's.mode.goal': 'Goal-driven',
+    's.mode.explore': 'Continuous exploration',
+    's.goalCriteria': 'Completion criteria',
+    's.constraints': 'Constraints',
     's.place': 'Where',
     's.grant': 'Grant',
     's.host': 'Host',
@@ -121,6 +133,10 @@ interface Config {
   readonly reworkLimit?: number;
   readonly planReview?: string;
   readonly collab?: string;
+  readonly stop?: string;
+  readonly direction?: string;
+  readonly goalCriteria?: string;
+  readonly constraints?: string;
   readonly workspace?: string;
   readonly host?: string;
   readonly root?: string;
@@ -301,6 +317,9 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
             </section>` : ui.nothing}
         <section class="itp-sect"><h3 class="itp-group-title">${t('s.run')}
             ${editable() && !editing ? ui.html`<button type="button" class="fh-btn fh-btn--secondary itp-push" @click=${() => { editing = true; draw(); }}>${t('s.edit')}</button>` : ui.nothing}</h3>
+          ${info(t('s.mode'), t(`s.mode.${c?.stop ?? s?.stop ?? 'list'}`))}
+          ${c?.goalCriteria ? ui.html`<div class="itp-sub">${t('s.goalCriteria')}</div><div class="itp-pre-wrap">${c.goalCriteria}</div>` : ui.nothing}
+          ${c?.constraints ? ui.html`<div class="itp-sub">${t('s.constraints')}</div><div class="itp-pre-wrap">${c.constraints}</div>` : ui.nothing}
           ${numRow('concurrency', 1, 16)}
           ${optionRow('verification')}
           ${optionRow('acceptance')}

@@ -129,6 +129,11 @@
         "params": "{iteration, requestId?}"
       },
       {
+        "id": "manage.complete",
+        "title": "Mark a goal-driven iteration completed once all tasks are settled and verifiable outcomes meet the goal",
+        "params": "{iteration?, basis, evidence?: [task ids] or evidenceJson?, requestId?}"
+      },
+      {
         "id": "manage.terminate",
         "title": "End an iteration for good: nothing more is started, taken in or landed",
         "params": "{iteration, requestId?}"
@@ -146,12 +151,12 @@
       {
         "id": "manage.create",
         "title": "Create and start an iteration, with the settings of the create page and its tasks",
-        "params": "{title, root, workspace?: \"worktree\" | \"dir\", host?, targetBranch?, workers: [{agent, model?, effort?}] in order of preference, reviewers?: [{agent, model?, effort?}], manager?: {agent, model?, effort?, instructions, wakeEveryMinutes?, reviewEveryTasks?, wakeOnStuck?} or null, schedules?: [{cron, text}], commands?: {check?: [string]}, direction?, method?, concurrency?: 1-16, verification?: \"all\" | \"pick\" | \"none\", acceptance?: \"auto\" | \"pick\" | \"all\", planReview?: \"auto\" | \"first\" | \"each\", reworkLimit?: 0-100, collab?: \"off\" | \"observe\" | \"assist\" | \"manage\", tasks?: [{title, body?, criteria?, needs?: [task ids], ref?}] or tasksText?, createKey?}: root is an absolute path on host (local if left out); the same createKey again finishes the iteration it made."
+        "params": "{title, root, workspace?: \"worktree\" | \"dir\", stop?: \"list\" | \"goal\" | \"explore\", host?, targetBranch?, workers: [{agent, model?, effort?}] in order of preference, reviewers?: [{agent, model?, effort?}], manager?: {agent, model?, effort?, instructions, wakeEveryMinutes?, reviewEveryTasks?, wakeOnStuck?} or null, schedules?: [{cron, text}], commands?: {check?: [string]}, direction?, goalCriteria?, constraints?, method?, concurrency?: 1-16, verification?: \"all\" | \"pick\" | \"none\", acceptance?: \"auto\" | \"pick\" | \"all\", planReview?: \"auto\" | \"first\" | \"each\", reworkLimit?: 0-100, collab?: \"off\" | \"observe\" | \"assist\" | \"manage\", tasks?: [{title, body?, criteria?, needs?: [task ids], ref?}] or tasksText?, createKey?}: root is an absolute path on host (local if left out); the same createKey again finishes the iteration it made."
       },
       {
         "id": "manage.settings",
         "title": "Change an iteration's settings, or show them; changes apply from the next session on",
-        "params": "{iteration, expectedRevision?, title?, root?, workspace?: \"worktree\" | \"dir\", host?, targetBranch?, workers?: [{agent, model?, effort?}] in order of preference, reviewers?: [{agent, model?, effort?}], manager?: {agent, model?, effort?, instructions, wakeEveryMinutes?, reviewEveryTasks?, wakeOnStuck?} or null, schedules?: [{cron, text}], commands?: {check?: [string]}, direction?, method?, concurrency?: 1-16, verification?: \"all\" | \"pick\" | \"none\", acceptance?: \"auto\" | \"pick\" | \"all\", planReview?: \"auto\" | \"first\" | \"each\", reworkLimit?: 0-100, collab?: \"off\" | \"observe\" | \"assist\" | \"manage\"}: only what is given changes, from the next session on; with nothing else it shows them; expectedRevision refuses stale updates."
+        "params": "{iteration, expectedRevision?, title?, root?, workspace?: \"worktree\" | \"dir\", host?, targetBranch?, workers?: [{agent, model?, effort?}] in order of preference, reviewers?: [{agent, model?, effort?}], manager?: {agent, model?, effort?, instructions, wakeEveryMinutes?, reviewEveryTasks?, wakeOnStuck?} or null, schedules?: [{cron, text}], commands?: {check?: [string]}, direction?, goalCriteria?, constraints?, method?, concurrency?: 1-16, verification?: \"all\" | \"pick\" | \"none\", acceptance?: \"auto\" | \"pick\" | \"all\", planReview?: \"auto\" | \"first\" | \"each\", reworkLimit?: 0-100, collab?: \"off\" | \"observe\" | \"assist\" | \"manage\"}: only what is given changes, from the next session on; with nothing else it shows them; expectedRevision refuses stale updates."
       },
       {
         "id": "manage.memory.list",
@@ -228,6 +233,10 @@
       {
         "id": "tool.resume",
         "title": "The resume tool of a session the iteration opened"
+      },
+      {
+        "id": "tool.complete",
+        "title": "The complete tool of a session the iteration opened"
       },
       {
         "id": "tool.terminate",
@@ -722,6 +731,37 @@
         }
       },
       {
+        "name": "complete",
+        "description": "Mark a goal-driven iteration completed once every task is settled, accepted and landed, citing the basis and verified outcome task IDs.",
+        "action": "tool.complete",
+        "scope": "bound",
+        "inputSchema": {
+          "type": "object",
+          "required": [
+            "basis"
+          ],
+          "properties": {
+            "iteration": {
+              "type": "string",
+              "description": "Iteration id; defaults to this session's."
+            },
+            "basis": {
+              "type": "string",
+              "description": "Why the verified outcomes satisfy the goal completion criteria."
+            },
+            "evidenceJson": {
+              "type": "string",
+              "description": "JSON array of completed, accepted task IDs (or taskId@vN) supporting completion, e.g. [\"t1\",\"t2\"]."
+            },
+            "requestId": {
+              "type": "string",
+              "description": "Repeating a call with the same requestId does it once."
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      {
         "name": "terminate",
         "description": "End the iteration for good: nothing more is started, taken in or landed.",
         "action": "tool.terminate",
@@ -869,6 +909,23 @@
               "type": "string",
               "description": "Direction."
             },
+            "stop": {
+              "type": "string",
+              "description": "How the iteration decides when it is done: list (fixed list), goal (goal-driven), or explore (continuous exploration).",
+              "enum": [
+                "list",
+                "goal",
+                "explore"
+              ]
+            },
+            "goalCriteria": {
+              "type": "string",
+              "description": "Completion criteria for goal-driven mode."
+            },
+            "constraints": {
+              "type": "string",
+              "description": "Boundaries and constraints for exploration or goal-driven mode."
+            },
             "method": {
               "type": "string",
               "description": "How to go about it."
@@ -1002,6 +1059,14 @@
             "direction": {
               "type": "string",
               "description": "Direction."
+            },
+            "goalCriteria": {
+              "type": "string",
+              "description": "Completion criteria for goal-driven mode."
+            },
+            "constraints": {
+              "type": "string",
+              "description": "Boundaries and constraints for exploration or goal-driven mode."
             },
             "method": {
               "type": "string",
@@ -1331,6 +1396,11 @@
           {
             "id": "iteration.resume",
             "title": "Let a paused iteration start sessions again",
+            "effect": true
+          },
+          {
+            "id": "iteration.complete",
+            "title": "Mark a goal-driven iteration completed once all tasks are settled and verifiable outcomes meet the goal",
             "effect": true
           },
           {

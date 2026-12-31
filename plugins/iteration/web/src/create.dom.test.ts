@@ -1,0 +1,194 @@
+import assert from 'node:assert/strict';
+import { before, test } from 'node:test';
+import type { FleetherdUI, WebviewClient } from 'fleetherd-webview-sdk';
+
+let createMod: typeof import('./create.js');
+let settingsMod: typeof import('./settings.js');
+let api: typeof import('./api.js');
+let i18n: typeof import('./i18n.js');
+let lit: typeof import('lit-html');
+
+before(async () => {
+  const { JSDOM } = await import('jsdom');
+  const dom = new JSDOM('<!doctype html><body></body>');
+  const g = globalThis as Record<string, unknown>;
+  for (const k of ['window', 'document', 'Node', 'HTMLElement', 'HTMLInputElement', 'HTMLTextAreaElement', 'HTMLSelectElement', 'Event', 'MouseEvent', 'DocumentFragment', 'Element', 'Comment', 'Text']) {
+    g[k] = k === 'window' ? dom.window : (dom.window as unknown as Record<string, unknown>)[k];
+  }
+  lit = await import('lit-html');
+  api = await import('./api.js');
+  i18n = await import('./i18n.js');
+  createMod = await import('./create.js');
+  settingsMod = await import('./settings.js');
+});
+
+function fakeUi(): FleetherdUI {
+  const { html, nothing, render } = lit;
+  return {
+    html,
+    nothing,
+    render,
+    icon: () => '<svg></svg>',
+    renderStatusDot: (o: { status: string }) => html`<span class=${`fh-dot fh-dot--${o.status}`}></span>`,
+    renderEmptyState: (o: { title: string }) => html`<div class="fh-empty">${o.title}</div>`,
+    renderNotice: (o: { message: unknown; actions?: unknown }) => html`<div class="fh-notice">${o.message}${o.actions ?? nothing}</div>`,
+    renderSegmentedField: (o: { options: { value: string; label: string }[]; onChange: (v: string) => void }) =>
+      html`<div>${o.options.map((x) => html`<button data-seg-value=${x.value} @click=${() => o.onChange(x.value)}>${x.label}</button>`)}</div>`,
+    renderFieldRow: (o: { label: string; control: unknown; hint?: string }) =>
+      html`<div class="fh-row"><label>${o.label}</label>${o.control}${o.hint ? html`<span>${o.hint}</span>` : nothing}</div>`,
+    renderSelect: (o: { value: string; options: { value: string; label: string }[]; onChange: (v: string) => void }) =>
+      html`<select .value=${o.value} @change=${(ev: Event) => o.onChange((ev.target as HTMLSelectElement).value)}>${o.options.map((x) => html`<option value=${x.value}>${x.label}</option>`)}</select>`,
+    showToast: () => ({ el: document.createElement('div'), dismiss() {}, dispose() {} }),
+  } as unknown as FleetherdUI;
+}
+
+const flush = () => new Promise<void>((r) => setTimeout(r, 15));
+
+test('create form switches across list, goal, and explore modes and sends stop, goalCriteria, and constraints', async () => {
+  const calls: { method: string; params: Record<string, unknown> }[] = [];
+  const client = {
+    setTitle() {},
+    call: async (method: string, params: unknown) => {
+      calls.push({ method, params: (params ?? {}) as Record<string, unknown> });
+      if (method === 'ui.create.meta') {
+        return {
+          agents: [{ agentId: 'lead', host: 'local' }, { agentId: 'worker', host: 'local' }],
+          defaults: { workspace: 'dir', concurrency: 2, verification: 'all', acceptance: 'pick', planReview: 'first', collab: 'assist', reworkLimit: 3 },
+          roots: [{ host: 'local', path: '/repo' }],
+        };
+      }
+      if (method === 'ui.create.preview') {
+        return { ok: true, iterationId: 'i-new', previewId: 'p1', issues: [], tasks: [] };
+      }
+      return {};
+    },
+  } as unknown as WebviewClient;
+
+  const ctx = {
+    client,
+    ui: fakeUi(),
+    api: new api.Api(client),
+    t: i18n.translator('en'),
+    locale: 'en',
+    openIteration() {},
+    openCreate() {},
+    openDecisions() {},
+  };
+
+  const host = document.createElement('div');
+  document.body.replaceChildren(host);
+  const view = createMod.mount(ctx, host);
+  await view.refresh();
+  await flush();
+
+  // Switch to Goal mode
+  const goalBtn = host.querySelector<HTMLButtonElement>('button[data-seg-value="goal"]');
+  assert.ok(goalBtn, 'expected goal mode button');
+  goalBtn.click();
+  await flush();
+
+  const textareas = [...host.querySelectorAll<HTMLTextAreaElement>('textarea')];
+  assert.ok(textareas.length >= 3, 'expected direction, goalCriteria, and constraints textareas in goal mode');
+  textareas[0]!.value = 'Ship goal-driven mode';
+  textareas[0]!.dispatchEvent(new Event('input', { bubbles: true }));
+  textareas[1]!.value = 'All acceptance tests pass';
+  textareas[1]!.dispatchEvent(new Event('input', { bubbles: true }));
+  textareas[2]!.value = 'Do not touch main branch';
+  textareas[2]!.dispatchEvent(new Event('input', { bubbles: true }));
+
+  const previewBtn = [...host.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === 'Preview');
+  assert.ok(previewBtn, 'expected Preview button');
+  previewBtn.click();
+  await flush();
+
+  const goalPreview = calls.filter((c) => c.method === 'ui.create.preview').at(-1);
+  assert.ok(goalPreview, 'expected preview call for goal mode');
+  assert.equal(goalPreview.params.stop, 'goal');
+  assert.equal(goalPreview.params.direction, 'Ship goal-driven mode');
+  assert.equal(goalPreview.params.goalCriteria, 'All acceptance tests pass');
+  assert.equal(goalPreview.params.constraints, 'Do not touch main branch');
+  assert.equal(goalPreview.params.tasksText, '');
+
+  // Switch to Explore mode
+  const exploreBtn = host.querySelector<HTMLButtonElement>('button[data-seg-value="explore"]');
+  assert.ok(exploreBtn, 'expected explore mode button');
+  exploreBtn.click();
+  await flush();
+
+  const previewBtn2 = [...host.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === 'Preview');
+  assert.ok(previewBtn2);
+  previewBtn2.click();
+  await flush();
+
+  const explorePreview = calls.filter((c) => c.method === 'ui.create.preview').at(-1);
+  assert.ok(explorePreview, 'expected preview call for explore mode');
+  assert.equal(explorePreview.params.stop, 'explore');
+  assert.equal(explorePreview.params.goalCriteria, undefined);
+  assert.equal(explorePreview.params.constraints, 'Do not touch main branch');
+});
+
+test('settings tab renders mode, goalCriteria, and constraints', async () => {
+  const client = {
+    setTitle() {},
+    call: async (method: string) => {
+      if (method === 'ui.iteration.settings.get') {
+        return {
+          revision: 2,
+          config: {
+            stop: 'goal',
+            direction: 'Reach zero flaky tests',
+            goalCriteria: '10 consecutive green runs',
+            constraints: 'No skipped tests',
+            workspace: 'dir',
+            host: 'local',
+            root: '/repo',
+            workers: [{ agent: 'worker' }],
+            manager: { agent: 'lead' },
+            concurrency: 2,
+            verification: 'all',
+            acceptance: 'pick',
+            planReview: 'first',
+            collab: 'assist',
+            reworkLimit: 3,
+          },
+        };
+      }
+      if (method === 'ui.iteration.memory.list') {
+        return { notes: [] };
+      }
+      return {};
+    },
+  } as unknown as WebviewClient;
+
+  const ctx = {
+    client,
+    ui: fakeUi(),
+    api: new api.Api(client),
+    t: i18n.translator('en'),
+    locale: 'en',
+    openIteration() {},
+    openCreate() {},
+    openDecisions() {},
+  };
+
+  const host = document.createElement('div');
+  document.body.replaceChildren(host);
+  const b = {
+    seq: 1,
+    tasks: [],
+    iteration: {
+      id: 'i1', title: 'Goal It', state: 'running', host: 'local', root: '/repo',
+      concurrency: 2, verification: 'all', acceptance: 'pick', stop: 'goal',
+      counts: { total: 0, working: 0, waiting: 0, queued: 0, done: 0 }, createdAt: 0, updatedAt: 0,
+    },
+  };
+  const part = settingsMod.mount({ ctx, iteration: 'i1', board: () => b, reload() {}, applied() {} }, host);
+  part.update(b);
+  part.shown?.();
+  await flush();
+
+  const text = host.textContent ?? '';
+  assert.match(text, /Goal-driven/);
+  assert.match(text, /10 consecutive green runs/);
+  assert.match(text, /No skipped tests/);
+});
