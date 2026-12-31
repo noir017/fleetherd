@@ -277,7 +277,7 @@ const AgentDefFields = z
     /**
      * A private agent (docs/agents.md#private-agents): the gateway hands it nothing shared — no skill
      * (bundled, resident or library, and no `skills` tool or command), no `common.md`, only its own
-     * instruction layer — and lets nothing shared read it: its sub-tasks and reviewers must be
+     * instruction layer — and lets nothing shared read it: its sub-tasks must be
      * private too, and `sessions` hides its conversations from
      * every agent that is not private. What its harness reads by itself (MCP servers, hooks, skills
      * the operator installed) is the harness's own config: give it a home of its own (`env.HOME`).
@@ -992,7 +992,7 @@ export const ConfigSchema = z
                   .min(1),
                 /**
                  * Opt-in full trust for callers operated by the user (e.g. a hosted web agent behind
-                 * a private MCP proxy): unlocks `tasks` send/review loops/delegation.confirm on hosted
+                 * a private MCP proxy): unlocks `tasks` send and `delegation.confirm` on hosted
                  * topics, `skills` writes, and the `schedule` / `send_file` / `messages` / `gateway` / `iterate` / `plugins`
                  * tools. Defaults to false (read-only + confirmation-gated proposals).
                  */

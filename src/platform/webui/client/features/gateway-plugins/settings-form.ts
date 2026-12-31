@@ -1,3 +1,8 @@
+import {
+  defaultLocalizedText,
+  resolveLocalizedText,
+  type LocalizedText,
+} from '../../../../../core/localized-text.js';
 import type {
   GatewayPluginListFieldView,
   GatewayPluginSettingItem,
@@ -118,11 +123,15 @@ function formatRangeHint(item: GatewayPluginSettingItem): string {
   return parts.join(' · ');
 }
 
-function formatGroupTitle(name: string): string {
+function loc(text: LocalizedText): string {
+  return resolveLocalizedText(text, getLocale());
+}
+
+function formatGroupTitle(name: LocalizedText): string {
   if (name === '基础设置' && getLocale() === 'en') {
     return tr('gwPlugins.defaultGroup');
   }
-  return name || tr('gwPlugins.defaultGroup');
+  return loc(name) || tr('gwPlugins.defaultGroup');
 }
 
 function renderSecretStatusTag(item: GatewayPluginSettingItem): TemplateResult {
@@ -143,7 +152,7 @@ function renderNumberControl(ctx: SettingRenderContext, step: '1' | 'any'): Temp
     min=${ctx.item.min ?? nothing}
     max=${ctx.item.max ?? nothing}
     .value=${String(ctx.value)}
-    aria-label=${ctx.item.title}
+    aria-label=${loc(ctx.item.title)}
     aria-invalid=${ctx.invalid ? 'true' : nothing}
     autocomplete="off"
     ?disabled=${ctx.disabled}
@@ -162,7 +171,7 @@ function renderEnumControl(ctx: SettingRenderContext): TemplateResult {
     name: ctx.item.key,
     value: String(ctx.value),
     options,
-    ariaLabel: ctx.item.title,
+    ariaLabel: loc(ctx.item.title),
     disabled: ctx.disabled,
     invalid: ctx.invalid,
     onChange: (val) => ctx.onInput(val),
@@ -178,7 +187,7 @@ function renderSecretControl(ctx: SettingRenderContext): TemplateResult {
       type: 'text',
       value: String(ctx.value),
       placeholder: tr('gwPlugins.secretEnvPlaceholder'),
-      ariaLabel: `${ctx.item.title} (${tr('gwPlugins.secretEnvLabel')})`,
+      ariaLabel: `${loc(ctx.item.title)} (${tr('gwPlugins.secretEnvLabel')})`,
       disabled: ctx.disabled,
       invalid: ctx.invalid,
       autocomplete: 'off',
@@ -199,7 +208,7 @@ const SETTING_RENDERERS: Readonly<Record<SettingControlKind, SettingControlRende
     renderSwitch({
       id: ctx.inputId,
       checked: Boolean(ctx.value),
-      ariaLabel: ctx.item.title,
+      ariaLabel: loc(ctx.item.title),
       disabled: ctx.disabled,
       onChange: (checked) => ctx.onInput(checked),
     }),
@@ -211,7 +220,7 @@ const SETTING_RENDERERS: Readonly<Record<SettingControlKind, SettingControlRende
       name: ctx.item.key,
       type: 'text',
       value: String(ctx.value),
-      ariaLabel: ctx.item.title,
+      ariaLabel: loc(ctx.item.title),
       disabled: ctx.disabled,
       invalid: ctx.invalid,
       onInput: (val) => ctx.onInput(val),
@@ -439,7 +448,7 @@ export class SettingsDraftModel {
         const draftRows = this.currentListRows(refItem);
         diffs.push({
           key,
-          title: refItem.title,
+          title: loc(refItem.title),
           currentText: formatListSummary(refItem, serverRows),
           draftText: formatListSummary(refItem, draftRows),
         });
@@ -449,7 +458,7 @@ export class SettingsDraftModel {
       const draftVal = this.currentValue(refItem);
       diffs.push({
         key,
-        title: refItem.title,
+        title: loc(refItem.title),
         currentText: formatDisplayValue(refItem, serverVal),
         draftText: formatDisplayValue(refItem, draftVal),
       });
@@ -597,7 +606,7 @@ function convertDraftForSave(
 
 function buildFieldHint(item: GatewayPluginSettingItem): string | undefined {
   const parts: string[] = [];
-  if (item.description) parts.push(item.description);
+  if (item.description) parts.push(loc(item.description));
   const range = formatRangeHint(item);
   if (range) parts.push(range);
   if (!item.secret && item.default !== undefined) {
@@ -664,7 +673,7 @@ function renderSettingRow(
   return html`<div class="fh-gwp-setting-item" data-setting-key=${item.key}>
     ${renderFieldRow({
       id: inputId,
-      label: item.title,
+      label: loc(item.title),
       hint: buildFieldHint(item),
       error,
       warning,
@@ -765,7 +774,7 @@ export function renderSettingsSection(
       }}
     >
       ${model.baseline().groups.map(
-        (group) => html`<section class="fh-gwp-group" data-setting-group=${group.name}>
+        (group) => html`<section class="fh-gwp-group" data-setting-group=${defaultLocalizedText(group.name)}>
           <h4 class="fh-gwp-group-title">${formatGroupTitle(group.name)}</h4>
           <div class="fh-gwp-group-items">
             ${group.items.map((item) => renderSettingRow(pluginId, item, model, saving, cb))}

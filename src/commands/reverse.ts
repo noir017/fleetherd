@@ -713,7 +713,6 @@ const DATA_PRINTERS: Partial<Record<IpcAction['kind'], (data: unknown, action: I
   'task-send': renderTaskAction,
   'task-status': renderTaskStatus,
   'task-stop': renderTaskAction,
-  'task-verdict': renderTaskAction,
   'iterate-hand-in': renderIterateText,
   'iterate-page': renderIterateText,
   'iterate-page-write': renderIterateText,
@@ -843,9 +842,6 @@ function renderTaskList(data: unknown): string {
     'While a sub-agent works, line is the tool it is running now, step counts this turn\'s tool calls, elapsed is this turn, and context/cost are what its harness last reported (empty when it reports none).',
   ];
   if (result.total > result.tasks.length) help.push(`Showing the ${result.tasks.length} most recent of ${result.total}; raise --limit for more.`);
-  if (result.tasks.some((t) => t.review)) {
-    help.push('The review column is a topic\'s part in an automatic review (task-new --review-by): who reviews it and where that stands, or which work it reviews.');
-  }
   if (result.tasks.some((t) => t.worktree)) {
     help.push('The worktree column is a gateway-created git worktree (task-new --worktree) still on disk; merged ones with nothing to lose are removed once idle for 1h, and "kept" says why one was not.');
   }

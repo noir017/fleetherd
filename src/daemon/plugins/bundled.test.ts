@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { parseConfig, type Config } from '../../config/schema.js';
+import { defaultLocalizedText } from '../../core/localized-text.js';
 import {
   bundledPluginsDir,
   bundledPluginTarget,
@@ -347,7 +348,7 @@ describe('bundled iteration plugin end-to-end', () => {
       // Panel lists iteration and its view, and view opens with embedded assets
       const panel = buildGatewayPluginsPanel(sup);
       const detail = panel.detail('iteration');
-      expect(detail?.plugin.name).toBe('Iteration');
+      expect(detail ? defaultLocalizedText(detail.plugin.name) : undefined).toBe('Iteration');
       expect(detail?.plugin.views?.some((v) => v.id === 'iterations')).toBe(true);
 
       const viewsPanel = buildGatewayPluginViewsPanel(sup);

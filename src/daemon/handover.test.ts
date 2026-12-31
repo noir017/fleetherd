@@ -47,7 +47,7 @@ describe('handover.json', () => {
       owed: ['web#main#c1'],
       said: [{ id: 'web#main#c1', said: { text: 'use the other API', total: 17, attachments: [], moreAttachments: 0, turns: [2], unnumbered: false } }],
       readTurn: [{ id: 'web#main#c2', turn: 4 }],
-      updates: [{ key: 'web#main#p1', at, children: ['web#main#c2'], fromLoop: [] }],
+      updates: [{ key: 'web#main#p1', at, children: ['web#main#c2'] }],
       batches: [{ key: 'web#main#p1', at, startedAt: 5, members: ['web#main#c1', 'web#main#c2'], held: ['web#main#c2'], heldSince: 9 }],
     };
     const dir = makeTempDir('fh-handover-');

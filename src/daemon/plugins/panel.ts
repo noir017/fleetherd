@@ -3,6 +3,7 @@ import path from 'node:path';
 import { secrets } from '../../config/redact.js';
 import type { Locale } from '../../core/i18n/index.js';
 import { tPlugins } from '../../core/i18n/plugins.js';
+import type { LocalizedText } from '../../core/localized-text.js';
 import type {
   GatewayPluginDetail,
   GatewayPluginListItem,
@@ -263,13 +264,13 @@ function resolveEntries(supervisor: GatewayPluginSupervisor): ResolvedPluginEntr
   });
 }
 
-function displayNameForPlugin(snapshot: GatewayPluginSnapshot, dirName: string, id: string): string {
+function displayNameForPlugin(snapshot: GatewayPluginSnapshot, dirName: string, id: string): LocalizedText {
   return snapshot.name ?? (dirName || snapshot.configId || id);
 }
 
 function mapViewSummaries(
   views: GatewayPluginSnapshot['views']
-): { readonly views: readonly { readonly id: string; readonly title: string; readonly place: GatewayPluginViewPlace }[] } | Record<string, never> {
+): { readonly views: readonly { readonly id: string; readonly title: LocalizedText; readonly place: GatewayPluginViewPlace }[] } | Record<string, never> {
   if (!views || views.length === 0) return {};
   return { views: views.map((v) => ({ id: v.id, title: v.title, place: v.place })) };
 }

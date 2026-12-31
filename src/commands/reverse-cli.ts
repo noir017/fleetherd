@@ -95,6 +95,27 @@ async function resolveStdin(
  * gave, never about how many slots the parser filled. (2.31.0 shipped without this filter and
  * `sessions list` refused itself with "takes no arguments".)
  */
+const REMOVED_TASK_NEW_OPTIONS: ReadonlyArray<{ flag: string; name: string; key: string }> = [
+  { flag: '--review-by [id]', name: '--review-by', key: 'reviewBy' },
+  { flag: '--review [text]', name: '--review', key: 'review' },
+  { flag: '--rounds [n]', name: '--rounds', key: 'rounds' },
+];
+
+function removedReviewLoopError(what: string): Error {
+  return new Error(`${what} has been removed along with the sub-agent automatic review loop`);
+}
+
+/** Register hidden CLI shims for removed reverse commands so old callers get a clear removal notice. */
+export function registerRemovedReverseCommands(program: Command): void {
+  program
+    .command('task-verdict', { hidden: true })
+    .allowUnknownOption()
+    .allowExcessArguments()
+    .action(() => {
+      throw removedReviewLoopError('task-verdict');
+    });
+}
+
 export function registerReverseCommand(
   program: Command,
   spec: ReverseCommandSpec,
@@ -106,6 +127,16 @@ export function registerReverseCommand(
     if (opt.parse) cmd.option(opt.flags, opt.description ?? '', opt.parse);
     else cmd.option(opt.flags, opt.description ?? '');
   }
+  const isTaskNew = spec.usage.split(' ')[0] === 'task-new';
+  if (isTaskNew) {
+    for (const removed of REMOVED_TASK_NEW_OPTIONS) {
+      cmd.addOption(
+        new Option(removed.flag).hideHelp().argParser(() => {
+          throw removedReviewLoopError(removed.name);
+        })
+      );
+    }
+  }
   // A command that refuses --channel still registers it, so passing it gets build()'s sentence
   // rather than commander's "unknown option" — but its --help does not advertise it.
   const channel = channelOptionOf(spec);
@@ -113,6 +144,11 @@ export function registerReverseCommand(
   cmd.action((...args: unknown[]) => {
     args.pop(); // command object
     const opts = (args.pop() ?? {}) as Record<string, unknown>;
+    if (isTaskNew) {
+      for (const removed of REMOVED_TASK_NEW_OPTIONS) {
+        if (opts[removed.key] !== undefined) throw removedReviewLoopError(removed.name);
+      }
+    }
     const positionals = args.flatMap((a) => (Array.isArray(a) ? a : [a])).filter((a): a is string => typeof a === 'string');
     const matched = spec.stdin ? matchStdinTargets(spec.stdin, positionals, opts) : [];
     if (matched.length > 0) {

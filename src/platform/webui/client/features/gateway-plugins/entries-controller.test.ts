@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest';
+import { setLocale } from '../../i18n/index.js';
 import type {
   GatewayPluginDetail,
   GatewayPluginListItem,
@@ -561,6 +562,73 @@ describe('GatewayPluginEntriesController side views', () => {
     entries = [];
     await h.controller.refresh();
     expect(h.registry.listViews('secondary')).toHaveLength(0);
+    h.controller.dispose();
+  });
+
+  it('resolves localized entry titles for the active locale, falls back to default, and updates immediately on language switch', async () => {
+    setLocale('en');
+    const entries: GatewayPluginResolvedEntry[] = [
+      {
+        pluginId: 'iteration',
+        id: 'iterations-nav',
+        where: 'activity',
+        title: { default: 'Iterations', 'zh-CN': '迭代' },
+        icon: 'iterate',
+        show: 'always',
+        visible: true,
+        badge: null,
+        view: 'iterations-side',
+        place: 'side',
+      },
+      {
+        pluginId: 'fallback-demo',
+        id: 'only-default',
+        where: 'topic-tool',
+        title: { default: 'Inspect', fr: 'Inspecter' },
+        icon: 'plug',
+        show: 'always',
+        visible: true,
+        badge: null,
+        action: 'inspect',
+      },
+      {
+        pluginId: 'menu-demo',
+        id: 'topic-act',
+        where: 'topic-menu',
+        title: { default: 'Pin', 'zh-CN': '置顶' },
+        icon: 'plug',
+        show: 'always',
+        visible: true,
+        badge: null,
+        action: 'pin',
+      },
+    ];
+    const h = createHarness({
+      get: async () => ({ ok: true, entries }),
+      sideView: () => ({ element: document.createElement('div'), init() {}, dispose() {} }),
+    });
+    h.shellState.setPlugins([makePlugin({ id: 'iteration' })]);
+    await new Promise((r) => setTimeout(r, 0));
+
+    const readTitle = (t: string | (() => string) | undefined) => (typeof t === 'function' ? t() : t);
+    const topic = { id: 't1', title: 'T1', running: false, live: true, lastAt: 1 };
+
+    expect(readTitle(h.registry.listActivities()[0]?.title)).toBe('Iterations');
+    expect(readTitle(h.registry.listViews('secondary')[0]?.title)).toBe('Iterations');
+    expect(readTitle(h.registry.listAvailableTopicTools(topic)[0]?.title)).toBe('Inspect');
+    expect(h.registry.listMenuGroups('topic.row', topic).flat()[0]?.item.label).toBe('Pin');
+
+    setLocale('zh-CN');
+    expect(readTitle(h.registry.listActivities()[0]?.title)).toBe('迭代');
+    expect(readTitle(h.registry.listViews('secondary')[0]?.title)).toBe('迭代');
+    // No zh-CN translation -> falls back to default
+    expect(readTitle(h.registry.listAvailableTopicTools(topic)[0]?.title)).toBe('Inspect');
+    expect(h.registry.listMenuGroups('topic.row', topic).flat()[0]?.item.label).toBe('置顶');
+
+    setLocale('en');
+    expect(readTitle(h.registry.listActivities()[0]?.title)).toBe('Iterations');
+    expect(h.registry.listMenuGroups('topic.row', topic).flat()[0]?.item.label).toBe('Pin');
+
     h.controller.dispose();
   });
 });

@@ -56,7 +56,7 @@ Web UI · Discord · Telegram · Slack · Lark · QQ · LINE · WeCom · DingTal
 - **Any ACP or `connect` agent** — Claude Code, Codex, OpenCode, Antigravity, `custom` commands, and persistent TCP `connect` agents with automatic mid-turn reconnect; routed by platform, channel, user, or command. [→](docs/agents.md)
 - **Per-agent controls & telemetry** — live permission levels (`plan`, `ask`, `edits`, `auto`, `full`), custom `quotaCommand` + `/usage`, agent-specific status bar options (e.g. account/effort pickers), context/cost meters, and inline images in agent replies. [→](docs/agents.md)
 - **Remote hosts over SSH** — run agents on any Linux host over a pinned SSH link, declare host-local agents in `pod.yaml`, opt into a pod-to-pod SSH mesh, survive network drops, and switch machines with `/agent`. [→](docs/remote-hosts.md)
-- **Parallel sub-agents & autonomous review** — `/super <job>` splits work across child topics in parallel (with configurable confirmation tiers, `--model` / `--option` selection, and `task-send --forward`) and supports `--review-by` worker↔reviewer loops without waking the coordinator. [→](docs/sub-agents.md)
+- **Parallel sub-agents** — `/super <job>` splits work across child topics in parallel (with configurable confirmation tiers, `--model` / `--option` selection, `--worktree` isolation, and `task-send --forward`). [→](docs/sub-agents.md)
 - **Iterations** — point three agents at a project and let them keep improving it: one picks the next job, one does it, one uses the result and leaves a recording or screenshots as proof. Documentation goes in by itself, the rest waits for your Accept. [→](docs/iterations.md) A newer bundled **Iteration plugin** is also included (off by default — see [Gateway plugins and the iteration plugin](docs/configuration.md#gateway-plugins-and-the-iteration-plugin) to enable it); built-in iterations keep working as before, and old iteration data is not migrated.
 - **External MCP entrance** — expose a bearer-authenticated HTTP MCP endpoint to external web agents: read-only `skills`/`sessions` and card-gated `tasks` by default, `agents:` direct topic attachment, or opt-in `trusted: true` mode for full 7-tool gateway parity. [→](docs/external-mcp.md)
 
@@ -134,7 +134,7 @@ Then open `http://<host>:8787`. See [Configuration](docs/configuration.md) for m
 | **Many machines, many agents** | |
 | [Agents](docs/agents.md) | harnesses, `connect` TCP agents, permissions, `quotaCommand`, turn hooks |
 | [Remote hosts](docs/remote-hosts.md) | SSH hosts, `pod.yaml`, pod mesh, offline resilience |
-| [Sub-agents](docs/sub-agents.md) | `/super`, parallel child topics, `--review-by` loops, confirmation tiers |
+| [Sub-agents](docs/sub-agents.md) | `/super`, parallel child topics, `--worktree`, confirmation tiers |
 | [Iterations](docs/iterations.md) | a project improved job by job: pick, do, check with proof, accept |
 | [Callers from outside](docs/external-mcp.md) | external HTTP MCP entrance, `sessions`, `agents:`, `trusted` mode |
 | [Running in a container](docs/docker.md) | gateway-only Docker image (`ghcr.io/noir017/fleetherd`) & host wrapper |

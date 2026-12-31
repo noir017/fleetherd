@@ -302,7 +302,7 @@ export const HELP_TOPICS: HelpTopic[] = [
       'Without --agent, task-new gives the sub-task to the agent answering this conversation. --model names the model it runs on, and must be in that agent\'s own /model list (`task-agents <agent>` prints it): a name it does not offer is refused at once, with the list. The card shows the model, and a sub-task that cannot switch to it when it starts fails with the reason instead of quietly using another. Without --model it runs on the agent\'s configured model.',
       '--option key=value[,key=value] sets the agent\'s own settings for the sub-task — the account it works under, say — and is refused at once unless the agent offers that setting with that value. `task-agents <agent>` lists its models, its settings and every value with the agent\'s note on it (an account\'s quota, say), so read that first instead of guessing. The card shows them, and a sub-task that cannot apply one when it starts fails with the reason instead of running on the agent\'s default. The model is --model\'s, never --option\'s.',
       'A sub-agent sees nothing of this conversation: <text> is all it gets. Make it whole — the goal, the constraints, how to tell it is done, and what you already know: the files involved, the cause you found, what you ruled out, the approach already settled. Leave only the steps nobody has worked out to the agent.',
-      'For long prompts, pass `-` for <text> (or `--review -`) on `task-new` and `task-send` to read from stdin (`fleetherd task-new --title "x" - <<\'EOF\'` or `< task.md`) instead of shell-quoting or temp files.',
+      'For long prompts, pass `-` for <text> on `task-new` and `task-send` to read from stdin (`fleetherd task-new --title "x" - <<\'EOF\'` or `< task.md`) instead of shell-quoting or temp files.',
       'The first row of task-agents is the agent answering this conversation; the next ones with here=true are on the same machine. Those are the ones to prefer — they have the same checkouts and tools. Agents on other machines work in their own checkouts.',
       '`task-agents <agent>` is one agent in full: its models (default marks the one used without --model), every setting with its values and the agent\'s note on each, its permission level (plan, ask and edits put its requests to the person, so it may stop and wait), how many turns are running on it now across the gateway, and whether it is cooling down from a usage limit. It starts a session of that agent to ask, so call it for the agent you mean to use, not for every row.',
       'When a sub-agent finishes, fails or asks something, you are told here in a message beginning `[sub-agent updates]`, which says how many are still working. Its questions are the person\'s to answer in its topic unless they are only about what your task meant.',
@@ -311,7 +311,6 @@ export const HELP_TOPICS: HelpTopic[] = [
       '`task-read <topic> --reply` is the last turn that ended normally and said something, its reply whole — what a finished sub-agent concluded, whatever tools it ran by itself afterwards. `--turn <n>` is one turn\'s record, including the whole error when it failed. A cut update card names the turn it quoted (`--turn <n>`): read that one, not `--turn last` — the topic may have run again since.',
       'task-send only reaches a turn that is still running when the harness accepts input mid-turn (claude and codex do; agy does not). The answer says which happened: joined, queued behind the turn, or started. To redirect a harness that is not listening, `--interrupt` stops the turn and sends the message as the next one — its context is kept.',
       '`task-send <topic> --forward <other>` sends <text> with <other>\'s last normally-ended reply attached whole, under a heading naming the topic and its turn: a review verdict reaches the agent that must act on it without being retyped. Both topics must be ones this conversation opened; a topic with no normally-ended reply yet is refused.',
-      '`task-new --review-by <agent> --review "<what to check>"` gives a part that changes code a review that runs without you: whenever one of its turns ends with new commits in its directory, the reviewer gets your --review text (the first time), the author\'s reply and the commit range, in a topic of its own beside it. The reviewer ends its turn with `fleetherd task-verdict pass|nits|changes`: pass ends the loop; nits sends its reply to the author to fix, with no further review; changes sends it back, and the author\'s fix returns to the same reviewer — at most --rounds times (default 3). You are told once, when it passes or when the loop stops: a turn that ends with no new commits, a review with no verdict, the rounds used up, a failure or question, the person writing in either topic, task-stop. Leave --review-by out for parts that change nothing or need no review. The reviewer must be on the author\'s machine; the person confirms both on one card.',
       '`task-new --worktree [name]` asks the gateway to create `<repo>/.worktrees/<name>` on a new branch from HEAD on the agent\'s machine when the part starts (nothing is created at proposal time; the card shows the path and branch). `<name>` defaults to a slug of `--title`. The directory (`--cwd` or the agent\'s root) must be inside a git repository, and an existing worktree or branch name is refused. Merged, clean worktrees are removed automatically once idle for 1h; unmerged or dirty ones, and ones holding ignored files no build makes again, stay and appear in `tasks` with the reason.',
       'A reply that says it will carry on is not a finished job: the update card says `turn ended`, not done. A turn that ends while the sub-agent\'s background work still runs is not reported until that work wakes it and the woken turn ends; after 30 minutes the card says its background tasks are still running.',
     ],
@@ -2303,7 +2302,6 @@ export const REVERSE_COMMANDS: ReverseCommandSpec[] = [
     description: 'Propose a sub-task: <text> for one agent, in a topic of its own — started once the person confirms, or at once when confirmation is off',
     stdin: [
       { kind: 'positional', index: 0, label: '<text>' },
-      { kind: 'option', key: 'review', flag: '--review' },
     ],
     options: [
       { flags: '--agent <id>', description: "who does the work: an id from task-agents (default: this conversation's agent)" },
@@ -2320,20 +2318,6 @@ export const REVERSE_COMMANDS: ReverseCommandSpec[] = [
         parse: taskOptionsArg,
       },
       {
-        flags: '--review-by <id>',
-        description:
-          'an agent on the same machine that reviews the work on its own, in the same directory, whenever one of its turns ends with new commits (see `fleetherd help tasks`)',
-      },
-      {
-        flags: '--review <text>',
-        description: 'with --review-by: the reviewer\'s whole task — what to check; it must ask for `fleetherd task-verdict pass|nits|changes` at the end',
-      },
-      {
-        flags: '--rounds <n>',
-        description: 'with --review-by: how many times the review may send the work back on its own (default 3)',
-        parse: intArg('--rounds'),
-      },
-      {
         flags: '--worktree [name]',
         description:
           'create <repo>/.worktrees/<name> on a new branch from HEAD when the part starts (default <name>: slug of --title)',
@@ -2341,13 +2325,6 @@ export const REVERSE_COMMANDS: ReverseCommandSpec[] = [
     ],
     build: (positionals, opts) => {
       refuseChannel('task-new', opts);
-      const reviewBy = str(opts.reviewBy);
-      const review = str(opts.review);
-      // Caught here as well as in the daemon, so the agent learns it before a card goes up.
-      if ((reviewBy === undefined) !== (review === undefined)) {
-        throw new Error('--review-by and --review go together: who reviews, and the whole of what it checks');
-      }
-      if (opts.rounds !== undefined && reviewBy === undefined) throw new Error('--rounds applies only with --review-by');
       let worktree: true | string | undefined;
       if (opts.worktree === true) {
         worktree = true;
@@ -2364,27 +2341,8 @@ export const REVERSE_COMMANDS: ReverseCommandSpec[] = [
         title: str(opts.title),
         model: str(opts.model),
         options: opts.option as Record<string, string> | undefined,
-        reviewBy,
-        review,
-        rounds: typeof opts.rounds === 'number' ? opts.rounds : undefined,
         ...(worktree !== undefined ? { worktree } : {}),
       };
-    },
-  },
-  {
-    usage: 'task-verdict <verdict>',
-    topic: 'tasks',
-    channel: false,
-    description:
-      'For a reviewer the gateway started (task-new --review-by): pass | nits | changes — what is done with the reply this turn ends on',
-    options: [],
-    build: (positionals, opts) => {
-      refuseChannel('task-verdict', opts);
-      const verdict = pos(positionals, 0, 'verdict');
-      if (verdict !== 'pass' && verdict !== 'nits' && verdict !== 'changes') {
-        throw new Error(`task-verdict takes pass, nits or changes, not "${verdict}"`);
-      }
-      return { kind: 'task-verdict', verdict };
     },
   },
   {

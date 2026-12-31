@@ -86,7 +86,7 @@ FLEETHERD_MCP_GEMINI_TOKEN=<至少 24 个随机字符，比如 openssl rand -hex
 
 对由你本人直接控制、走私有 MCP 代理接入的主力智能体（如 `gwt`），可在对应 `callers` 项加上 `trusted: true`：
 
-- **`tasks`**：开放 `send`（含 `interrupt` / `forward`）、`new` 支持 `reviewBy` / `review` / `rounds` 自动审核闭环、`verdict`（在 `agents:` 命中的托管话题下提交审核循环结论 `pass` / `nits` / `changes`）、`read` 补齐 `role` / `turns` / `since` / `grep`；在 `agents:` 命中的真实话题下遵循网关的 `/setting delegation` 设置（不再强制每次弹 Start 卡）。
+- **`tasks`**：开放 `send`（含 `interrupt` / `forward`）、`read` 补齐 `role` / `turns` / `since` / `grep`；在 `agents:` 命中的真实话题下遵循网关的 `/setting delegation` 设置（不再强制每次弹 Start 卡）。
 - **`skills`**：在同一个工具里开放完整读写与管理（`create / patch / write-file / remove-file / list / categories / history / revert / archive / restore / pin / unpin`），可修改 `fleetherd-resident`。
 - **`sessions`**：开放 `send`，[给另一个会话的智能体发消息](conversation-history.md#向另一个会话投递消息)，迭代的主 agent 也收得到。`topic` 填 `agents:` 命中的真实话题时，遵循 `/setting delegation`，等于那个话题里的智能体自己发的；从别处发，都要你在 `topic` 里的卡片上点一下。
 - **扩展工具**（仅 `trusted: true` 时允许在 `tools` 中配置）：

@@ -11,7 +11,6 @@ import { PluginOwnDirs } from './plugins/own-dirs.js';
 import { PluginPauseStore } from './plugins/topics-control.js';
 import { PluginTriggerManager } from './plugins/triggers.js';
 import { PluginWorkspaceGrantStore } from './plugins/workspace-grants.js';
-import { ReviewLoopStore } from './review-loop-store.js';
 import { recordSkillUse, skillDir, usageRecords } from './skills-store.js';
 import { TurnChanges } from './turn-changes.js';
 import { WorkdirUsageStore } from './workdir-usage.js';
@@ -86,27 +85,6 @@ const CASES: StateFileCase[] = [
     verifyRoundTrip(dir) {
       const store = new WorktreeStore(path.join(dir, 'worktrees.json'));
       expect(store.get('web:main/t1')?.branch).toBe('feat/t1');
-    },
-  },
-  {
-    name: 'review-loops.json',
-    relPath: 'review-loops.json',
-    openAndWrite(dir, log) {
-      const store = new ReviewLoopStore(path.join(dir, 'review-loops.json'), log);
-      store.load();
-      store.save([
-        {
-          work: 'web:main/child',
-          workTopic: 'web:main/child',
-          plan: { agent: 'reviewer', text: 'check it', rounds: 2 },
-          sentBack: 0,
-          phase: 'work',
-        },
-      ]);
-    },
-    verifyRoundTrip(dir) {
-      const store = new ReviewLoopStore(path.join(dir, 'review-loops.json'));
-      expect(store.load()).toHaveLength(1);
     },
   },
   {
