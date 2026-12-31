@@ -364,7 +364,9 @@ func (e *Engine) RetryLanding(ctx context.Context, a Actor, iid string) (Changed
 	if err != nil {
 		return Changed{}, err
 	}
-	e.retryLanding(it.ID)
+	e.mu.Lock()
+	e.landing[it.ID] = landMemo{asked: true}
+	e.mu.Unlock()
 	e.Wake(it.ID)
 	return e.changedRows(ctx, it)
 }

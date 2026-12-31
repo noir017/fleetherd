@@ -189,6 +189,39 @@ func (h *Handle) IsAncestor(ctx context.Context, a, b string) (bool, error) {
 	return false, failure(args, res)
 }
 
+// Rebased says whether each commit head has on top of base is on to as well, the way a rebase leaves it: the same
+// change or, where a conflict was resolved, the same author, time and subject.
+func (h *Handle) Rebased(ctx context.Context, base, head, to string) (bool, error) {
+	args := []string{"log", "--no-merges", "--cherry-mark", "--left-right", "--format=%m%an <%ae> %at %s", head + "..." + to, "^" + base}
+	res, err := h.git(ctx, "", args)
+	if err != nil {
+		return false, err
+	}
+	if res.ExitCode == nil || *res.ExitCode != 0 {
+		return false, failure(args, res)
+	}
+	if res.Truncated {
+		return false, nil
+	}
+	same, own, there := false, []string{}, map[string]bool{}
+	for _, line := range strings.Split(res.Stdout, "\n") {
+		switch {
+		case strings.HasPrefix(line, "="):
+			same = true
+		case strings.HasPrefix(line, "<"):
+			own = append(own, line[1:])
+		case strings.HasPrefix(line, ">"):
+			there[line[1:]] = true
+		}
+	}
+	for _, c := range own {
+		if !there[c] {
+			return false, nil
+		}
+	}
+	return same || len(own) > 0, nil
+}
+
 type Worktree struct {
 	Path     string
 	Head     string

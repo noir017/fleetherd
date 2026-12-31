@@ -18,6 +18,8 @@ type landMemo struct {
 	target, tip, next string
 	conflict          bool
 	at                time.Time
+	// asked is set while someone's retry waits to be carried out; only that sends the same conflict out again.
+	asked bool
 }
 
 // pendingLanding counts the outputs kept on the fallback branch and not on the target yet, and says why.
@@ -79,10 +81,17 @@ func (e *Engine) landBack(ctx context.Context, it store.Iteration) error {
 	}
 	defer h.Close()
 	branch := FallbackBranch(it.ID)
+	e.mu.Lock()
+	last := e.landing[it.ID]
+	delete(e.landing, it.ID)
+	e.mu.Unlock()
+	asked := last.asked
 	memo := landMemo{at: e.now()}
 	defer func() {
 		e.mu.Lock()
-		e.landing[it.ID] = memo
+		if !e.landing[it.ID].asked {
+			e.landing[it.ID] = memo
+		}
 		e.mu.Unlock()
 	}()
 	tip, err := h.RefOID(ctx, "refs/heads/"+branch)
@@ -92,9 +101,6 @@ func (e *Engine) landBack(ctx context.Context, it store.Iteration) error {
 	if tip == "" {
 		return e.notLanded(ctx, it, WaitMergeBlocked, say("fallback_gone", "branch", branch))
 	}
-	e.mu.Lock()
-	last := e.landing[it.ID]
-	e.mu.Unlock()
 	for range 3 {
 		target, err := h.ResolveBranch(ctx, it.Config.TargetBranch)
 		if err != nil {
@@ -123,7 +129,10 @@ func (e *Engine) landBack(ctx context.Context, it store.Iteration) error {
 		case errors.As(err, &b) && b.reason == WaitMergeConflict && b.conflict != nil:
 			rel := fallbackWorktree(it.ID)
 			if cerr := e.fallbackCheckout(ctx, h, it, branch, rel, tip); cerr != nil {
-				return cerr
+				// A session may have left its rebase half done there; that is still the conflict to resolve.
+				if on, rerr := h.Rebasing(ctx, rel); rerr != nil || on != branch {
+					return cerr
+				}
 			}
 			c := *b.conflict
 			c.Target = it.Config.TargetBranch
@@ -134,7 +143,7 @@ func (e *Engine) landBack(ctx context.Context, it store.Iteration) error {
 			c.Goal = fmt.Sprintf("land fallback branch %s onto %s", branch, it.Config.TargetBranch)
 			c.Fallback = true
 			memo.conflict = true
-			_, derr := e.dispatchLandingConflict(ctx, it, c)
+			_, derr := e.dispatchLandingConflict(ctx, it, c, asked)
 			return derr
 		case errors.As(err, &b):
 			memo.conflict = b.reason == WaitMergeConflict
@@ -201,22 +210,40 @@ func (e *Engine) notLanded(ctx context.Context, it store.Iteration, reason strin
 	return err
 }
 
-// markLanded records, for every output kept on the fallback branch, that the target has it now.
-func (e *Engine) markLanded(ctx context.Context, h *gitops.Handle, it store.Iteration, to string) error {
+// markLanded records, for every output kept on the fallback branch, that the target has it now. One that cannot be
+// found there, as it is or rebased, waits for someone.
+func (e *Engine) markLanded(ctx context.Context, h *gitops.Handle, it store.Iteration, to string) (err error) {
 	outs, err := e.st.Outputs(ctx, it.ID)
 	if err != nil {
 		return err
 	}
 	var landed []store.Output
+	var missing []string
 	for _, o := range outs {
 		if !o.Delivery.Pending() || o.Manifest.Git == nil {
 			continue
 		}
-		if in, err := h.IsAncestor(ctx, o.Manifest.Git.Head, to); err != nil {
-			return err
-		} else if in || o.Delivery.Fallback.Branch == FallbackBranch(it.ID) {
-			landed = append(landed, o)
+		g := o.Manifest.Git
+		in, err := h.IsAncestor(ctx, g.Head, to)
+		if err == nil && !in {
+			in, err = h.Rebased(ctx, g.Base, g.Head, to)
 		}
+		if err != nil {
+			return err
+		}
+		if in {
+			landed = append(landed, o)
+		} else {
+			missing = append(missing, fmt.Sprintf("%s at %s", o.Task, short(g.Head)))
+		}
+	}
+	if len(missing) > 0 {
+		defer func() {
+			if err == nil {
+				err = e.notLanded(ctx, it, WaitMergeBlocked, say("inputs_missing", "target", it.Config.TargetBranch,
+					"fallback", FallbackBranch(it.ID), "missing", strings.Join(missing, ", ")))
+			}
+		}()
 	}
 	if len(landed) == 0 {
 		return nil
@@ -267,14 +294,16 @@ func landingTopicKey(it store.Iteration, agent string) string {
 
 // dispatchLandingConflict hands a fallback-branch-to-target merge conflict to an executor agent working in the
 // fallback worktree. Idempotent per (TargetAt, SourceAt): plugin restarts and duplicate notifications do not
-// dispatch a second run for the same conflict scene.
-func (e *Engine) dispatchLandingConflict(ctx context.Context, it store.Iteration, c store.Conflict) (bool, error) {
+// dispatch a second run for the same conflict scene. A session that ended without resolving it leaves it to someone,
+// whose retry (asked) sends it out once more.
+func (e *Engine) dispatchLandingConflict(ctx context.Context, it store.Iteration, c store.Conflict, asked bool) (bool, error) {
 	if len(it.Config.Workers) == 0 {
 		return false, e.notLanded(ctx, it, WaitMergeConflict, conflictMsg(c))
 	}
 	down := e.unavailable(ctx, it)
 	var started *store.Run
 	var noAgent *store.Msg
+	unresolved := false
 	err := e.st.Tx(ctx, func(tx *store.Tx) error {
 		cur, err := tx.Iteration(ctx, it.ID)
 		if err != nil || (cur.State != store.StateRunning && cur.State != store.StateDraining) {
@@ -299,7 +328,8 @@ func (e *Engine) dispatchLandingConflict(ctx context.Context, it store.Iteration
 		}
 		if last != nil && last.Input.Conflict != nil &&
 			last.Input.Conflict.TargetAt == c.TargetAt && last.Input.Conflict.SourceAt == c.SourceAt {
-			if last.State == store.RunCollected {
+			if last.State == store.RunCollected && !asked {
+				unresolved = true
 				return nil
 			}
 			failedSame := 0
@@ -369,6 +399,9 @@ func (e *Engine) dispatchLandingConflict(ctx context.Context, it store.Iteration
 	})
 	if err != nil {
 		return false, err
+	}
+	if unresolved {
+		return false, e.notLanded(ctx, it, WaitMergeBlocked, conflictMsg(c))
 	}
 	if noAgent != nil {
 		return false, e.notLanded(ctx, it, WaitAgents, noAgent)
