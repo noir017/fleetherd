@@ -1758,10 +1758,6 @@ branch upstream.
 `agent.ts` holds only interfaces and imports nothing from the project, so either kind of runtime
 can implement it without a cycle.
 
-One agent lives outside this module: `fleetherd api-agent <backend>` (`src/api-agent/`) is an ACP
-**agent**, which the daemon spawns through `custom` like any other executable. Nothing here knows
-it exists — that is how a service with only an HTTP API becomes a harness without a new arm.
-
 ### Adding a harness
 
 Add the literal to `Harness` (`src/types.ts`) and `HARNESSES` (`src/config/schema.ts`), then fill in
@@ -1778,8 +1774,7 @@ four places:
 Anything else that differs by harness goes into its profile or `HARNESS_FACTS`, not into an
 `if (def.harness === …)` at the call site: `src/harness-seam.test.ts` fails on a new one. A harness that
 does not speak ACP would need a sibling runtime implementing `AgentFactory`, wired where `start.ts`
-builds the factory — nothing does today. A service with an HTTP API is neither: it is a backend of
-[`src/api-agent/`](../api-agent/README.md).
+builds the factory — nothing does today.
 
 ### `agent-acp.ts` — the ACP runtime
 

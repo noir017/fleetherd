@@ -1,11 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   asksPerson,
-  isApiAgent,
   levelDetail,
   levelMode,
   offeredLevels,
-  offeredLevelsFor,
   parseLevel,
   unsetLevel,
 } from './permission-levels.js';
@@ -44,27 +42,6 @@ describe('offeredLevels', () => {
     // Only the empty case. A harness that reports modes has said what it asks about, and ask is
     // offered only where one of those modes means it.
     expect(offeredLevels(['plan'])).toEqual(['plan', 'auto']);
-  });
-});
-
-describe('offeredLevelsFor and isApiAgent', () => {
-  const def = (agent: Record<string, unknown>): AgentDef =>
-    parseConfig({ platforms: { discord: { type: 'discord', token: 't' } }, agents: [agent], routing: { default: String(agent['id']) } })
-      .agents[0]!;
-
-  it('reads the API agent off the command and its first argument', () => {
-    expect(isApiAgent(def({ id: 'a', harness: 'custom', command: 'fleetherd', args: ['api-agent', 'antigravity'] }))).toBe(true);
-    expect(isApiAgent(def({ id: 'a', harness: 'custom', command: '/opt/ua/bin/talkcode', args: ['api-agent', 'mailbox'] }))).toBe(true);
-    // The same binary, not the api-agent: an ordinary custom harness keeps its levels.
-    expect(isApiAgent(def({ id: 'a', harness: 'custom', command: 'fleetherd', args: [] }))).toBe(false);
-    expect(isApiAgent(def({ id: 'a', harness: 'custom', command: 'my-agent', args: ['api-agent'] }))).toBe(false);
-    expect(isApiAgent(def({ id: 'a', harness: 'claude' }))).toBe(false);
-  });
-
-  it('gives the API agent auto alone, whatever modes a probe reported', () => {
-    const api = def({ id: 'a', harness: 'custom', command: 'fleetherd', args: ['api-agent', 'antigravity'] });
-    expect(offeredLevelsFor(api, ['default', 'acceptEdits', 'plan', 'bypassPermissions'])).toEqual(['auto']);
-    expect(offeredLevelsFor(def({ id: 'a', harness: 'agy' }), [])).toEqual(['ask', 'auto']);
   });
 });
 
@@ -144,7 +121,7 @@ describe('parseLevel and levelDetail', () => {
     expect(levelDetail('auto', 'none')).toBe(levelDetail('auto'));
   });
 
-  it('supports zh-CN locale for levelDetail and apiAgentDetail', () => {
+  it('supports zh-CN locale for levelDetail', () => {
     expect(levelDetail('plan', undefined, 'zh-CN')).toContain('计划');
     expect(levelDetail('ask', undefined, 'zh-CN')).toContain('确认');
     expect(levelDetail('ask', 'agy', 'zh-CN')).toContain('执行命令等待你确认');

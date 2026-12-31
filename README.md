@@ -53,7 +53,7 @@ Web UI · Discord · Telegram · Slack · Lark · QQ · LINE · WeCom · DingTal
 
 ### Many machines, many agents
 
-- **Any ACP, polling, or `connect` agent** — Claude Code, Codex, OpenCode, Antigravity, `custom` commands, mailbox-relayed polling agents ([→](docs/mailbox.md)), and persistent TCP `connect` agents with automatic mid-turn reconnect; routed by platform, channel, user, or command. [→](docs/agents.md)
+- **Any ACP or `connect` agent** — Claude Code, Codex, OpenCode, Antigravity, `custom` commands, and persistent TCP `connect` agents with automatic mid-turn reconnect; routed by platform, channel, user, or command. [→](docs/agents.md)
 - **Per-agent controls & telemetry** — live permission levels (`plan`, `ask`, `edits`, `auto`, `full`), custom `quotaCommand` + `/usage`, agent-specific status bar options (e.g. account/effort pickers), context/cost meters, and inline images in agent replies. [→](docs/agents.md)
 - **Remote hosts over SSH** — run agents on any Linux host over a pinned SSH link, declare host-local agents in `pod.yaml`, opt into a pod-to-pod SSH mesh, survive network drops, and switch machines with `/agent`. [→](docs/remote-hosts.md)
 - **Parallel sub-agents & autonomous review** — `/super <job>` splits work across child topics in parallel (with configurable confirmation tiers, `--model` / `--option` selection, and `task-send --forward`) and supports `--review-by` worker↔reviewer loops without waking the coordinator. [→](docs/sub-agents.md)
@@ -133,7 +133,6 @@ Then open `http://<host>:8787`. See [Configuration](docs/configuration.md) for m
 | [Voice messages](docs/voice.md) | OpenAI/Gemini STT, cleanup LLM, Web UI composer dictation |
 | **Many machines, many agents** | |
 | [Agents](docs/agents.md) | harnesses, `connect` TCP agents, permissions, `quotaCommand`, turn hooks |
-| [Agents that only poll](docs/mailbox.md) | mailbox relay for polling-only harnesses |
 | [Remote hosts](docs/remote-hosts.md) | SSH hosts, `pod.yaml`, pod mesh, offline resilience |
 | [Sub-agents](docs/sub-agents.md) | `/super`, parallel child topics, `--review-by` loops, confirmation tiers |
 | [Iterations](docs/iterations.md) | a project improved job by job: pick, do, check with proof, accept |

@@ -7,7 +7,6 @@ export const en = {
   'level.edits.detail': 'edits in its working directory go through; commands wait for your OK',
   'level.auto.detail': 'whatever it asks to do is approved',
   'level.full.detail': 'its no-prompt mode: nothing is asked, and no sandbox',
-  'level.apiAgent.detail': 'calls a cloud API and runs nothing on this machine',
   'level.ask.agyDetail': 'edits go through; commands wait for your OK',
   'level.ask.noModeDetail': 'whatever requests it makes wait for your OK',
 
@@ -234,7 +233,6 @@ export const zhCN: DictOf<typeof en> = {
   'level.edits.detail': '允许修改工作目录内的文件；执行命令等待你确认',
   'level.auto.detail': '提出的所有操作均直接批准',
   'level.full.detail': '无提示模式：不询问任何操作，且无沙箱限制',
-  'level.apiAgent.detail': '仅调用云端 API，不在本机执行任何操作',
   'level.ask.agyDetail': '修改文件直接放行；执行命令等待你确认',
   'level.ask.noModeDetail': '提出的任何操作请求均等待你确认',
 
