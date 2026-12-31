@@ -33,6 +33,12 @@ func (e *Engine) collect(ctx context.Context, it store.Iteration, run store.Run)
 	case string(sdk.TopicTurnStatusFailed):
 		return e.failRun(ctx, run.ID, &sessionFailed{turnEnded("turn_failed", "the turn failed: ", last.Error)})
 	case string(sdk.TopicTurnStatusStopped):
+		if run.Result.PausedAt != 0 {
+			return e.update(ctx, run.ID, store.RunCollecting, func(_ *store.Tx, r *store.Run) error {
+				r.State = store.RunPaused
+				return nil
+			})
+		}
 		s := turnEnded("turn_stopped", "the turn stopped: ", last.Error)
 		return e.failRun(ctx, run.ID, &s)
 	}

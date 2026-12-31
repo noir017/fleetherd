@@ -54,6 +54,7 @@ type fakeGateway struct {
 	// asks are the grant requests made; strictGrants has a session refused under a grant that does not name its agent.
 	asks         []sdk.RequestScopeGrantParams
 	strictGrants bool
+	controls     []sdk.ControlTopicParams
 }
 
 func (g *fakeGateway) UpsertTrigger(_ context.Context, p sdk.UpsertTriggerParams) (sdk.UpsertTriggerResult, error) {
@@ -95,6 +96,8 @@ type fakeTopic struct {
 	turns                      []*sdk.TopicTurnRecord
 	replies                    map[int]string
 	busy                       bool
+	paused                     bool
+	stopCh                     chan struct{}
 }
 
 type prompt struct{ topic, key, text, grant string }
@@ -275,6 +278,10 @@ func (g *fakeGateway) SendTopicMessage(_ context.Context, p sdk.SendTopicMessage
 		g.mu.Unlock()
 		return sdk.SendTopicMessageResult{}, sdk.NewRPCError(sdk.ErrCodePermissionDenied, "not owner", nil)
 	}
+	if tp.paused {
+		g.mu.Unlock()
+		return sdk.SendTopicMessageResult{}, sdk.NewRPCError(sdk.ErrCodePermissionDenied, "topic is paused", json.RawMessage(`{"reason":"control_blocked"}`))
+	}
 	if gr, ok := g.grants[p.GrantID]; g.strictGrants && (!ok || !slicesContains(gr.Agents, tp.agent)) {
 		g.mu.Unlock()
 		return sdk.SendTopicMessageResult{}, sdk.NewRPCError(sdk.ErrCodePermissionDenied, "grant "+p.GrantID+" does not name "+tp.agent, nil)
@@ -287,6 +294,8 @@ func (g *fakeGateway) SendTopicMessage(_ context.Context, p sdk.SendTopicMessage
 		Status: sdk.TopicTurnStatusRunning, StartedAt: time.Now().UnixMilli(), TurnSeq: seq}
 	tp.turns = append(tp.turns, turn)
 	tp.busy = true
+	stopCh := make(chan struct{})
+	tp.stopCh = stopCh
 	g.prompts = append(g.prompts, prompt{topic: tp.id, key: tp.key, text: p.Text, grant: p.GrantID})
 	if m := placeRe.FindStringSubmatch(p.Text); m != nil {
 		tp.place = m[1]
@@ -300,14 +309,30 @@ func (g *fakeGateway) SendTopicMessage(_ context.Context, p sdk.SendTopicMessage
 	agent, hold := g.agent, g.holdTurn
 	g.mu.Unlock()
 	go func() {
+		stopped := false
 		if hold != nil {
-			<-hold
+			select {
+			case <-hold:
+			case <-stopCh:
+				stopped = true
+			}
 		}
-		reply, err := agent(tp.id, place, p.Text)
+		var reply string
+		var err error
+		if !stopped {
+			reply, err = agent(tp.id, place, p.Text)
+		}
 		g.mu.Lock()
-		turn.Status, turn.EndedAt = sdk.TopicTurnStatusDone, time.Now().UnixMilli()
-		if err != nil {
-			turn.Status, turn.Error = sdk.TopicTurnStatusFailed, err.Error()
+		if tp.stopCh == stopCh {
+			tp.stopCh = nil
+		}
+		if stopped {
+			turn.Status, turn.EndedAt, turn.Error = sdk.TopicTurnStatusStopped, time.Now().UnixMilli(), "paused by plugin"
+		} else {
+			turn.Status, turn.EndedAt = sdk.TopicTurnStatusDone, time.Now().UnixMilli()
+			if err != nil {
+				turn.Status, turn.Error = sdk.TopicTurnStatusFailed, err.Error()
+			}
 		}
 		zero := 0
 		turn.BackgroundTasks = &zero
@@ -322,6 +347,47 @@ func (g *fakeGateway) SendTopicMessage(_ context.Context, p sdk.SendTopicMessage
 		}
 	}()
 	return res, crash
+}
+
+func (g *fakeGateway) ControlTopic(_ context.Context, p sdk.ControlTopicParams, _ ...sdk.CallOptions) (sdk.ControlTopicResult, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if old, ok := g.ledger["control:"+p.OperationID]; ok {
+		return old.(sdk.ControlTopicResult), nil
+	}
+	tp := g.topics[p.TopicID]
+	if tp == nil {
+		return sdk.ControlTopicResult{}, sdk.NewRPCError(sdk.ErrCodeInvalidParams, "no such topic", nil)
+	}
+	g.controls = append(g.controls, p)
+	changed := false
+	switch p.Action {
+	case sdk.TopicControlActionPause:
+		if !tp.paused {
+			tp.paused = true
+			changed = true
+		}
+		if tp.stopCh != nil {
+			close(tp.stopCh)
+			tp.stopCh = nil
+		}
+	case sdk.TopicControlActionResume:
+		if tp.paused {
+			tp.paused = false
+			changed = true
+		}
+	default:
+		return sdk.ControlTopicResult{}, sdk.NewRPCError(sdk.ErrCodeInvalidParams, "unknown action", nil)
+	}
+	res := sdk.ControlTopicResult{Changed: changed, Topic: g.summary(tp)}
+	g.remember("control:"+p.OperationID, res)
+	return res, nil
+}
+
+func (g *fakeGateway) controlCalls() []sdk.ControlTopicParams {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return append([]sdk.ControlTopicParams(nil), g.controls...)
 }
 
 func (g *fakeGateway) GetTopic(_ context.Context, p sdk.GetTopicParams, _ ...sdk.CallOptions) (sdk.GetTopicResult, error) {

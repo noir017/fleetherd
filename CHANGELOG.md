@@ -7,6 +7,7 @@ All notable changes to this project are documented here. The format is based on
 
 ### Added
 
+- **Iteration plugin supports immediate pause (`now: true`) alongside graceful pause.** Calling `ui.iteration.pause`, `manage.pause`, `tool.pause`, or `iteration.supervision`'s `iteration.pause` with `now: true` immediately marks the iteration paused and stops active work, review, and main-agent sessions via `topics.control` without treating the interruption as a failure (no candidate switch, rework count, todo, or partial output) while keeping worktrees, topics, and commits intact. Resuming lifts topic pause and sends a short continuation message in the same topic and worktree; paused state survives plugin and gateway restarts. The Web UI sidebar menu and iteration header pause button both offer "Pause after current" and "Pause now".
 - **Other gateway plugins can deliver tasks to an iteration through the `iteration.tasks` service (`submit` action and `task.submitted` event).** Calls accept `iteration`, `tasks` (or `text`/`tasksJson` using the same parser as `add_tasks`), and `deliveryId`, deduplicating by the gateway-authenticated caller plugin plus `deliveryId` (returning the original tasks on identical retries and refusing conflicting payloads), applying the iteration's collaboration level and plan-review settings on the same `AddTasks` path, and publishing `task.submitted` to authorized subscribers.
 
 ## [4.6.0] - 2026-12-31

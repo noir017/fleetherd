@@ -22,6 +22,7 @@ type Gateway interface {
 	gitops.Workspace
 	OpenWorkSession(ctx context.Context, params sdk.OpenWorkSessionParams, opts ...sdk.CallOptions) (sdk.OpenWorkSessionResult, error)
 	SendTopicMessage(ctx context.Context, params sdk.SendTopicMessageParams, opts ...sdk.CallOptions) (sdk.SendTopicMessageResult, error)
+	ControlTopic(ctx context.Context, params sdk.ControlTopicParams, opts ...sdk.CallOptions) (sdk.ControlTopicResult, error)
 	GetTopic(ctx context.Context, params sdk.GetTopicParams, opts ...sdk.CallOptions) (sdk.GetTopicResult, error)
 	GetTopicTurn(ctx context.Context, params sdk.GetTopicTurnParams, opts ...sdk.CallOptions) (sdk.GetTopicTurnResult, error)
 	RequestScopeGrant(ctx context.Context, params sdk.RequestScopeGrantParams) (sdk.RequestScopeGrantResult, error)
