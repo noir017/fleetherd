@@ -667,9 +667,10 @@ submit(job) ─▶ [ per-chat FIFO ] ─▶ bucket (chat) ─▶ bucket (instanc
 - **Keyed on `<platformInstance>:<channel>`, never the thread.** A Telegram forum topic
   shares its parent chat's flood budget; keying by lane would hand every topic a full
   allowance and reproduce the flood one level down. The exception is a platform that declares
-  `paceByLane` — the web UI, which has no flood budget at all and puts every topic on one
-  channel, so on the channel key a menu tap in one topic queued behind every other topic's
-  streaming. `daemon/paced-adapter.ts` builds the key; this module only sees the string.
+  `paceByLane`, which gives each thread its own budget. A platform with no remote flood limit
+  at all — the web UI — declares `unpaced` instead, so `daemon/paced-adapter.ts` bypasses
+  this module altogether and lets the room's own hold queue coalesce streaming edits.
+  `daemon/paced-adapter.ts` builds the key; this module only sees the string.
 - **Token bucket, not a fixed interval.** An idle chat writes immediately; a busy one
   paces. `burst` is sized so a whole ordinary turn goes out with no delay at all and only
   sustained traffic is metered — the failure this exists to prevent was hundreds of writes,
@@ -687,10 +688,10 @@ submit(job) ─▶ [ per-chat FIFO ] ─▶ bucket (chat) ─▶ bucket (instanc
   untouched, which is what makes "a progress update is never lost" structural rather than
   lucky.
 - **An idle lane is forgotten** (since 2.47.0). Under `paceByLane` every web UI topic — each
-  sub-agent's, each scheduled run's — is a lane, so the map grew for the daemon's whole life. At
-  most once a minute, `submit` drops the lanes a fresh one would equal: nothing queued or running,
-  no timer, not paused, bucket full. A paused lane or one still refilling is kept, or forgetting it
-  would hand the chat a fresh allowance.
+  lane gets its own entry, so a platform with many transient lanes would grow the map for the
+  daemon's whole life. At most once a minute, `submit` drops the lanes a fresh one would equal:
+  nothing queued or running, no timer, not paused, bucket full. A paused lane or one still
+  refilling is kept, or forgetting it would hand the chat a fresh allowance.
 
 The pacer is pure; `daemon/paced-adapter.ts` applies it to every `PlatformAdapter` method
 and is the one place a `RateLimitedError` becomes a lane pause.

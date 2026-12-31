@@ -79,10 +79,10 @@ describe('webui adapter: what it says it can do', () => {
     expect(adapter().capabilities.forms).toBe(true);
   });
 
-  it('asks the pacer for a budget per topic, not one for the whole page', () => {
-    // Every topic is a lane on the one channel: on a shared budget a menu tap in a quiet topic
-    // queued behind every other topic's streaming (daemon/paced-adapter.ts).
-    expect(adapter().capabilities.paceByLane).toBe(true);
+  it('declares itself unpaced so back-to-back turns never wait on chat-platform rate limits', () => {
+    // No remote API meters writes here; WebRoom's own hold queue coalesces streaming edits
+    // (daemon/paced-adapter.ts).
+    expect(adapter().capabilities.unpaced).toBe(true);
   });
 
   it('says one Send is one message, so a turn does not wait for the rest of it', () => {

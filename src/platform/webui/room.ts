@@ -339,6 +339,8 @@ interface Stored {
   seq: number;
   /** True when typing in the topic does not answer or clear this button message. */
   buttonsOnly?: boolean;
+  /** True when `text` changed in `revise()` and `msg.html` has not been re-rendered yet. */
+  dirty?: boolean;
 }
 
 /**
@@ -2780,7 +2782,7 @@ export class WebRoom {
     const seqs: number[] = [];
     for (const rec of room.stored.values()) {
       if (!touched.has(rec.msg.id)) continue;
-      messages.push(rec.msg);
+      messages.push(materialize(rec));
       seqs.push(rec.seq);
     }
     return { messages, seqs, ...(gone.size > 0 ? { gone: [...gone] } : {}) };
@@ -2800,7 +2802,7 @@ export class WebRoom {
     return {
       topic: topicId,
       epoch: this.startedAt,
-      messages: slice.map((s) => s.msg),
+      messages: slice.map((s) => materialize(s)),
       hasMore: start > 0,
       ...(oldestSeq !== undefined ? { oldestSeq } : {}),
       totalCount: newsIn(all),
@@ -2842,7 +2844,7 @@ export class WebRoom {
     let start = Math.max(0, all.length - SYNC_WINDOW_MESSAGES);
     let bytes = 0;
     for (let i = all.length - 1; i >= start; i -= 1) {
-      const len = all[i]!.msg.html.length;
+      const len = materialize(all[i]!).html.length;
       if (all.length - i > MIN_WINDOW_MESSAGES && bytes + len > SYNC_WINDOW_MAX_BYTES) {
         start = i + 1;
         break;
@@ -2863,7 +2865,7 @@ export class WebRoom {
     }
     const asks = this.pendingAsks(room);
     return {
-      messages: slice.map((s) => s.msg),
+      messages: slice.map((s) => materialize(s)),
       // Which run of the daemon the ids in `messages` belong to. The page caches transcripts
       // and `nextId` restarts at `w1` every process, so without this a cached `w3` and a fresh
       // `w3` are indistinguishable to it — see the field's comment in `protocol.ts`.
@@ -2934,7 +2936,7 @@ export class WebRoom {
 
   /** Announce a message the topic already had, as it is now. Only `post` announces one without its place. */
   private emitChange(topicId: string, rec: Stored): void {
-    this.emit(topicId, { t: 'msg', msg: rec.msg, seq: rec.seq });
+    this.emit(topicId, { t: 'msg', msg: materialize(rec), seq: rec.seq });
   }
 
   /**
@@ -3126,8 +3128,8 @@ export class WebRoom {
     rec.text = text;
     // A tool or report bubble stays one: its kind was given on the send, and every edit after it
     // is the same bubble with another line or another ✓ (see SendOptions in adapter.ts).
-    const html = webMessageHtml(rec.msg.kind, text, ask, pluginCard);
-    rec.msg = { ...rec.msg, html, ...(buttons ? { buttons } : {}) };
+    rec.msg = { ...rec.msg, ...(buttons ? { buttons } : {}) };
+    rec.dirty = true;
     if (screen) {
       rec.msg.settings = screen;
       delete rec.msg.wasSettings;
@@ -3479,7 +3481,8 @@ export class WebRoom {
 
   /** The rendered body of a message, for quoting it. Empty when it is no longer held. */
   htmlOf(topicId: string, id: string): string {
-    return this.roomOf(topicId).stored.get(id)?.msg.html ?? '';
+    const rec = this.roomOf(topicId).stored.get(id);
+    return rec ? materialize(rec).html : '';
   }
 
   /**
@@ -3795,7 +3798,7 @@ export class WebRoom {
     for (const topicId of due) {
       const room = this.rooms.get(topicId);
       if (!room || !this.topics.has(topicId)) continue;
-      const kept = [...room.stored.values()].map((s) => ({ text: s.text, msg: { ...s.msg, g: s.msg.g ?? this.startedAt } }));
+      const kept = [...room.stored.values()].map((s) => ({ text: s.text, msg: { ...materialize(s), g: s.msg.g ?? this.startedAt } }));
       if (now) {
         store.saveNow(topicId, kept);
         continue;
@@ -4263,7 +4266,7 @@ function withBodies(room: Room, entries: readonly BacklogEntry[]): Array<{ seq: 
       continue;
     }
     const rec = room.stored.get(ev.id);
-    if (rec) out.push({ seq, ev: { t: 'msg', msg: rec.msg, ...(ev.seq !== undefined ? { seq: ev.seq } : {}) } });
+    if (rec) out.push({ seq, ev: { t: 'msg', msg: materialize(rec), ...(ev.seq !== undefined ? { seq: ev.seq } : {}) } });
   }
   return out;
 }
@@ -4464,3 +4467,11 @@ async function listRoot(
 
 export { inlineImageType } from './file-kinds.js';
 export { TopicStore, type Topic } from './topics.js';
+function materialize(rec: Stored): WebMessage {
+  if (rec.dirty) {
+    rec.msg = { ...rec.msg, html: webMessageHtml(rec.msg.kind, rec.text, rec.msg.ask, rec.msg.pluginCard) };
+    rec.dirty = false;
+  }
+  return rec.msg;
+}
+
