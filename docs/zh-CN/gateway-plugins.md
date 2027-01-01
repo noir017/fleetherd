@@ -413,5 +413,5 @@ Go SDK（`Plugin.ServeViewsFS` / `Plugin.ServeViewsDir`、`ReadViewAsset`）与 
 - **默认关闭**：`proxy.enabled` 默认为 `false`。关闭时，所有 ACP 工具权限请求仅等待人工确认（卡片点击或聊天回复），不走值班代审。
 - **跨端真人在线判定**：网关合并多端 WebUI 真实交互（`POST /api/activity`，仅限指针/键盘/触控/滚动/话题切换）与 IM 真人消息；页面心跳、`visibilitychange`、定时刷新及机器人/代理/插件活动不计入在线。网关重启后未知在线状态 fail-closed，继续要求人工审批。
 - **范围与单次授权边界**：`proxy.scope` 支持 `work_sessions`（默认，仅超级代理自有工作会话）、`agents`（`proxy.allowed_agents` 白名单）和 `all_except`（`proxy.excluded_agents` 排除名单）。重点跟进（`focus`）不会扩大代审范围；`private` 代理、自批、永久授权（`always` 选项）及人工接管/暂停/终止会话一律拒绝。
-- **纯聊天审批与回归交接**：在线时可通过 `permission.list` 查看待确认请求并用 `permission.decide`（`mode: "chat_user"`）下发单次决定。空闲达到 `runtime.offline_threshold_minutes`（默认 `30`）后，范围内请求进入单一值班代理队列且不延长原 1 小时超时；用户从任意设备或 IM 回归即刻回收未用代审资格，并对该离线周期仅发送一次回归交接报告。
+- **纯聊天审批与回归交接**：在线时可通过 `permission.list` 查看待确认请求并用 `permission.decide`（`mode: "chat_user"`）下发单次决定。`chat_user` 仅在网关核验当前轮次确有真人发话（`askedByPerson`）且调用方非后台值班/工作会话时放行；定时轮次、插件或其它 Agent 触发的轮次、无运行轮次以及值班/工作会话冒充都会 fail-closed 拒绝（`not_human_turn` / `proxy_forbidden`）。空闲达到 `runtime.offline_threshold_minutes`（默认 `30`）后，范围内请求自动进入单一值班代理队列且不延长原 1 小时超时；用户从任意设备或 IM 回归即刻回收未用代审资格，并对该离线周期仅发送一次回归交接报告。
 - **回滚步骤**：将 `proxy.enabled` 设为 `false` 或停用超级代理（`fh plugins disable super-agent`），未执行的代审队列立即失效，普通代理权限与 `delegation.confirm` 行为保持不变。

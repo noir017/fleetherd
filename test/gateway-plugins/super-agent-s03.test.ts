@@ -63,6 +63,15 @@ async function waitForRunning(supervisor: GatewayPluginSupervisor, pluginId: str
   throw new Error(`timed out waiting for plugin ${pluginId} to reach running`);
 }
 
+async function waitUntil(pred: () => boolean | Promise<boolean>, timeoutMs = 15_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await pred()) return;
+    await new Promise((r) => setTimeout(r, 60));
+  }
+  throw new Error('timed out waiting for condition');
+}
+
 function readRssKb(pid: number): number | undefined {
   try {
     const status = fs.readFileSync(`/proc/${pid}/status`, 'utf8');
@@ -674,21 +683,33 @@ db.commit()`,
       try {
         await waitForRunning(gw2.supervisor, 'super-agent');
 
-        // Startup reconcile already ran; verify op-after-send was resolved as reconciled_delivered without resending!
-        const recRows = JSON.parse(
-          execFileSync(
-            'python3',
-            [
-              '-c',
-              `import sqlite3, json, sys
+        // Startup reconcile runs asynchronously after Start; poll until both seeded rows leave inflight.
+        const readInflightStatuses = (): Record<string, string> =>
+          JSON.parse(
+            execFileSync(
+              'python3',
+              [
+                '-c',
+                `import sqlite3, json, sys
 db = sqlite3.connect(sys.argv[1])
 rows = dict(db.execute("SELECT operation_id, status FROM inflight_ops").fetchall())
 print(json.dumps(rows))`,
-              dbPath,
-            ],
-            { encoding: 'utf8' }
-          )
-        ) as Record<string, string>;
+                dbPath,
+              ],
+              { encoding: 'utf8' }
+            )
+          ) as Record<string, string>;
+
+        let recRows: Record<string, string> = {};
+        await waitUntil(() => {
+          recRows = readInflightStatuses();
+          return (
+            recRows['op-before-send'] !== undefined &&
+            recRows['op-before-send'] !== 'inflight' &&
+            recRows['op-after-send'] !== undefined &&
+            recRows['op-after-send'] !== 'inflight'
+          );
+        }, 5_000);
         expect(recRows['op-before-send']).toBe('needs_retry');
         expect(recRows['op-after-send']).toBe('reconciled_delivered');
 

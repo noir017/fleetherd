@@ -28,7 +28,8 @@ operator's machine. `loadConfig` and `doctor` warn loudly about this; keep the w
 a level that asks — `plan`, `ask`, `edits` (`core/permission-levels.ts`) — puts each request to the
 user instead, scheduled runs included (an agent can schedule its own prompts), and a request that
 cannot be put to anyone — or that nobody answers, that the agent took back (`$/cancel_request`), or
-that expires at its original deadline (default 1 h, never extended when queued) — fails closed.
+whose agent went away — is declined, never approved (`daemon/agent-acp.ts` answerPermission). Keep that direction: a failure to ask must never turn into
+a yes.
 
 **Guarded offline proxy and chat decisions (`PermissionHub` + `HumanPresenceTracker`).** Only the
 bundled `super-agent` plugin may call `topics.presence`, `topics.permissions`, or
@@ -36,14 +37,17 @@ bundled `super-agent` plugin may call `topics.presence`, `topics.permissions`, o
 approval is off by default (`proxy.enabled: false`), activates only after verified real-human idle
 time reaches `offline_threshold_minutes` (page heartbeats, `visibilitychange`, periodic refreshes,
 and bot/agent/plugin traffic never count as online; post-restart unknown presence fails closed to
-human approval), enforces single-use options only (`always` options rejected), forbids self-approval,
-private agents, human-controlled (`taken_over`/`paused`/`terminated`) topics, and unverified
-identities, settles each request at most once with card synchronization and redacted audit, and
-revokes unused proxy eligibility immediately on cross-device human return. Counterexamples:
+human approval; IM activity requires passing `access.allowFrom`), and never extends a request's
+original deadline (default 1 h) when queued. `chat_user` decisions are allowed only during a
+gateway-verified human-prompted turn (`registry.askedByPerson(topicId) === true`) on a
+non-background topic — scheduled runs, plugin/agent-triggered turns, idle topics, and missing
+wiring all fail closed (`not_human_turn`), and duty/work topics cannot spoof `chat_user`. Both
+modes enforce single-use options only (`always` options rejected), forbid self-approval, private
+agents, human-controlled (`taken_over`/`paused`/`terminated`) topics, and unverified identities,
+settle each request at most once with card synchronization and redacted audit, and revoke unused
+proxy eligibility immediately on cross-device human return. Counterexamples:
 `src/daemon/human-presence.test.ts`, `src/daemon/permission-hub.test.ts`,
 `src/daemon/plugins/topics-permission.test.ts`, and `test/gateway-plugins/super-agent-s06.test.ts`.
-whose agent went away — is declined, never approved (`daemon/agent-acp.ts` answerPermission). Keep that direction: a failure to ask must never turn into
-a yes.
 
 The level is the one in force when the request arrives, looked up by agent id
 (`daemon/config-reload.ts` permissionLevelOf), never the one in the definition a session was created
@@ -152,9 +156,6 @@ buttons only — a typed reply is the person's next message, never a yes), and n
 can start one. `'first'`: only an agent's first sub-task in a tree of topics waits on that card;
 once the person has tapped Start on a card containing it, later `task-new` calls for that agent
 anywhere in that tree start at once and post the record card. That memory is in-process and per tree
-Enabling or disabling `super-agent` offline permission proxy (`proxy.enabled`) never bypasses or
-alters `delegation.confirm` or ordinary agent permission gates; focus follow-up watches never expand
-proxy scope beyond `proxy.scope` (`work_sessions`, `agents`, or `all_except`).
 (keyed by its top conversation) — a restart or another conversation asks again, and changing the
 tier clears the record. `false`: every sub-task starts at once, and a card listing every one and its
 topic is still posted afterwards, without buttons — but the agent may now spend the operator's
@@ -173,6 +174,10 @@ command reaches it. That is an interface boundary, not code enforcement: an agen
 own machine as the same user can edit config.yaml, which is invariant 1's existing trust boundary.
 Either way a conversation acts only on the topics it opened (`Delegation.child`), so one agent
 cannot steer or stop another's.
+
+Enabling or disabling `super-agent` offline permission proxy (`proxy.enabled`) never bypasses or
+alters `delegation.confirm` or ordinary agent permission gates; focus follow-up watches never expand
+proxy scope beyond `proxy.scope` (`work_sessions`, `agents`, or `all_except`).
 
 **Plugin-managed work sessions and startup scope grants (`grants.scope`, decided with the operator on
 2026-12-29)** (`daemon/plugins/topics.ts`, `daemon/plugins/scope-grants.ts`, `daemon/plugins/views.ts`).

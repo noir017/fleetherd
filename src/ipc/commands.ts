@@ -560,13 +560,15 @@ function escapeRe(text: string): string {
  * What an agent probably meant by a name that is not a command.
  *
  * The refusals used to say only "not a command an agent can run here; `fleetherd help` lists
- * them", which is true and useless: `history` and `sessions` are help TOPICS, and `status` /
- * `agents` are the tails of `task-status` / `task-agents` (seven calls lost to this in a week).
+ * them", which is true and useless: `history` and `sessions` are help TOPICS, and `agents` is
+ * the tail of `task-agents`. Gateway administration and host wrapper commands are excluded so
+ * `status` / `logs` are never guessed as unrelated reverse commands (`task-status` / `pods`).
  * A topic gets the page that lists its commands; anything else gets the nearest command name.
  */
 export function commandHint(name: string): string | undefined {
   const word = name.trim().toLowerCase();
   if (!word) return undefined;
+  if (GATEWAY_HOST_COMMANDS.has(word)) return undefined;
   if (HELP_TOPICS.some((t) => t.name === word)) {
     return `\`${name}\` is a help topic, not a command; \`fh help ${word}\` lists its commands.`;
   }
@@ -839,6 +841,23 @@ export const ALLOWED_FETCH_FIELDS = [
   'attachments',
 ] as const;
 
+export type FetchField = (typeof ALLOWED_FETCH_FIELDS)[number];
+
+export const FETCH_FIELD_ALIASES = {
+  id: 'messageId',
+  author: 'userId',
+  time: 'timestamp',
+  text: 'content',
+} as const satisfies Record<string, FetchField>;
+
+const FETCH_ALIAS_SUMMARY = Object.entries(FETCH_FIELD_ALIASES)
+  .map(([alias, canonical]) => `${alias}=${canonical}`)
+  .join(', ');
+
+export const FETCH_FIELDS_DESCRIPTION =
+  `comma-separated columns (default ${DEFAULT_FETCH_FIELDS.join(', ')}; ` +
+  `available ${ALLOWED_FETCH_FIELDS.join(', ')}; aliases ${FETCH_ALIAS_SUMMARY}; output uses canonical names)`;
+
 /**
  * --fields parser: split a comma-separated list, validate against ALLOWED_FETCH_FIELDS, and
  * fail fast on an unknown column (AXI §6 — surface the mistake instead of silently dropping it).
@@ -846,13 +865,26 @@ export const ALLOWED_FETCH_FIELDS = [
  */
 const fieldsArg = (value: string, previous: string[] = []): string[] => {
   const parts = value.split(',').map((s) => s.trim()).filter(Boolean);
-  const invalid = parts.filter((p) => !(ALLOWED_FETCH_FIELDS as readonly string[]).includes(p));
+  const invalid: string[] = [];
+  const next = [...previous];
+  for (const part of parts) {
+    const canonical = Object.hasOwn(FETCH_FIELD_ALIASES, part)
+      ? FETCH_FIELD_ALIASES[part as keyof typeof FETCH_FIELD_ALIASES]
+      : (ALLOWED_FETCH_FIELDS as readonly string[]).includes(part)
+        ? part
+        : undefined;
+    if (!canonical) {
+      invalid.push(part);
+      continue;
+    }
+    if (!next.includes(canonical)) next.push(canonical);
+  }
   if (invalid.length) {
     throw new Error(
-      `--fields: unknown column(s) ${invalid.join(', ')}; allowed: ${ALLOWED_FETCH_FIELDS.join(', ')}`
+      `--fields: unknown column(s) ${invalid.join(', ')}; allowed: ${ALLOWED_FETCH_FIELDS.join(', ')} (aliases: ${FETCH_ALIAS_SUMMARY})`
     );
   }
-  return [...previous, ...parts];
+  return next;
 };
 
 const DURATION_UNITS = { ms: 1, s: 1_000, m: 60_000, h: 3_600_000 } as const;
@@ -1618,7 +1650,7 @@ export const REVERSE_COMMANDS: ReverseCommandSpec[] = [
       { flags: '--before <messageId>' },
       {
         flags: '-f, --fields <list>',
-        description: `comma-separated columns (default ${DEFAULT_FETCH_FIELDS.join(',')}; available ${ALLOWED_FETCH_FIELDS.join(',')})`,
+        description: FETCH_FIELDS_DESCRIPTION,
         parse: fieldsArg,
       },
     ],
@@ -2280,6 +2312,33 @@ function buildPluginManageAction(positionals: string[], opts: Record<string, unk
  */
 const BRIDGED = new Set([...REVERSE_COMMANDS.map((s) => s.usage.split(' ')[0]!), 'mcp', 'plugin-cli', 'help', '--help', '-h', '--version', '-V']);
 
+/**
+ * Gateway CLI administration commands (src/cli.ts) and host wrapper commands (docker/fleetherd-host)
+ * that are not bridged to agents. Refused with a pointer to the gateway's own machine instead of
+ * guessing a reverse command. (`reload` is a bridged reverse command and stays out of this set.)
+ */
+export const GATEWAY_HOST_COMMANDS: ReadonlySet<string> = new Set([
+  'start',
+  'setup',
+  'doctor',
+  'status',
+  'logs',
+  'update',
+  'restart',
+]);
+
 export function isBridgedCommand(argv: string[]): boolean {
   return argv.length > 0 && BRIDGED.has(argv[0]!);
+}
+
+/** Shared refusal wording for both the gateway bridge (daemon/remote-hosts.ts) and host CLI wrapper (commands/remote-cli.ts). */
+export function unbridgedCommandMessage(command: string | undefined): string {
+  if (!command) {
+    return 'an agent on a host can run only the reverse commands, `mcp` and `help`; `fleetherd help` lists them.';
+  }
+  if (GATEWAY_HOST_COMMANDS.has(command.toLowerCase())) {
+    return `"${command}" is a gateway administration command — run it on the gateway's own machine; an agent can run only the reverse commands, \`mcp\` and \`help\` (\`fleetherd help\` lists them).`;
+  }
+  const hint = commandHint(command);
+  return `"${command}" is not a command an agent can run here; \`fleetherd help\` lists them.${hint ? ` ${hint}` : ''}`;
 }

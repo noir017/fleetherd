@@ -413,3 +413,47 @@ describe('externalAction: plugins', () => {
     });
   });
 });
+
+describe('externalAction: messages fetch fields', () => {
+  const trusted = { trusted: true };
+
+  it('accepts id, author, time, text aliases, canonical names, and mixed lists', () => {
+    expect(externalAction('messages', { action: 'fetch', fields: 'id,author,time,text' }, trusted)).toEqual({
+      kind: 'reverse',
+      action: { kind: 'fetch-messages', channelId: undefined, limit: undefined, before: undefined, fields: ['messageId', 'userId', 'timestamp', 'content'] },
+    });
+    expect(externalAction('messages', { action: 'fetch', fields: 'messageId,userId,content,attachments' }, trusted)).toEqual({
+      kind: 'reverse',
+      action: { kind: 'fetch-messages', channelId: undefined, limit: undefined, before: undefined, fields: ['messageId', 'userId', 'content', 'attachments'] },
+    });
+    expect(externalAction('messages', { action: 'fetch', fields: 'id,messageId,text,content' }, trusted)).toEqual({
+      kind: 'reverse',
+      action: { kind: 'fetch-messages', channelId: undefined, limit: undefined, before: undefined, fields: ['messageId', 'content'] },
+    });
+    expect(() => externalAction('messages', { action: 'fetch', fields: 'id,bogus' }, trusted)).toThrow(
+      /unknown column\(s\) bogus.*messageId.*id=messageId/
+    );
+  });
+
+  it('accepts every field name listed in the messages tool schema description', () => {
+    const def = externalToolDefinition('messages', trusted) as {
+      inputSchema: { properties: Record<string, { description?: string }> };
+    };
+    const desc = def.inputSchema.properties.fields?.description ?? '';
+    const listed = new Set<string>();
+    for (const m of desc.matchAll(/(?:default|available|aliases)\s+([^;)]+)/g)) {
+      for (const item of m[1]!.split(',')) {
+        for (const token of item.split('=')) {
+          const name = token.trim();
+          if (name) listed.add(name);
+        }
+      }
+    }
+    expect([...listed]).toEqual(
+      expect.arrayContaining(['messageId', 'userId', 'content', 'timestamp', 'quoteId', 'platform', 'channelId', 'attachments', 'id', 'author', 'time', 'text'])
+    );
+    for (const name of listed) {
+      expect(() => externalAction('messages', { action: 'fetch', fields: name }, trusted)).not.toThrow();
+    }
+  });
+});

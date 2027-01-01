@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
+  GATEWAY_HOST_COMMANDS,
   HELP_QUICK_MAX,
   HELP_TOPICS,
   READ_FILTER_OPTIONS,
@@ -14,6 +15,7 @@ import {
   renderHelpCommand,
   renderHelpIndex,
   renderHelpTopic,
+  unbridgedCommandMessage,
 } from './commands.js';
 import type { IpcAction } from './protocol.js';
 
@@ -54,8 +56,11 @@ describe('help topics', () => {
   it('points a name that is not a command at the nearest one, or at its topic', () => {
     // A help topic is a page, not a command.
     expect(commandHint('history')).toMatch(/help topic.*help history/);
-    // `status` and `agents` are the tails of real commands.
-    expect(commandHint('status')).toBe('Did you mean `task-status`?');
+    // Gateway administration / host wrapper commands are never guessed as unrelated reverse commands.
+    for (const cmd of ['start', 'setup', 'doctor', 'status', 'logs', 'update', 'restart']) {
+      expect(commandHint(cmd), cmd).toBeUndefined();
+    }
+    // `agents` is the tail of a real command.
     expect(commandHint('agents')).toBe('Did you mean `task-agents`?');
     expect(commandHint('task')).toBe('Did you mean `tasks`?');
     // A typo is still found.
@@ -904,5 +909,71 @@ describe('isBridgedCommand', () => {
 
   it('follows the catalog, so a new reverse command is bridged without a second list', () => {
     for (const spec of REVERSE_COMMANDS) expect(isBridgedCommand([spec.usage.split(' ')[0]!])).toBe(true);
+  });
+
+  it('keeps gateway administration and host wrapper commands unbridged and points them at the gateway machine', () => {
+    for (const cmd of GATEWAY_HOST_COMMANDS) {
+      expect(isBridgedCommand([cmd]), cmd).toBe(false);
+      const msg = unbridgedCommandMessage(cmd);
+      expect(msg, cmd).toContain(`"${cmd}"`);
+      expect(msg, cmd).toMatch(/gateway's own machine/);
+      expect(msg, cmd).not.toContain('Did you mean');
+    }
+    expect(unbridgedCommandMessage('sesions')).toContain('Did you mean `sessions`?');
+    expect(unbridgedCommandMessage(undefined)).toMatch(/only the reverse commands/);
+  });
+});
+
+describe('fetch-messages --fields', () => {
+  const fieldsOpt = () => spec('fetch-messages').options.find((o) => o.flags.includes('--fields'))!;
+  const parseFields = (value: string, prev?: string[]) =>
+    (fieldsOpt().parse as (v: string, p?: string[]) => string[])(value, prev);
+
+  it('accepts id, author, time, text aliases and canonical names', () => {
+    expect(parseFields('id,author,time,text')).toEqual(['messageId', 'userId', 'timestamp', 'content']);
+    expect(parseFields('messageId,userId,content,timestamp,quoteId,platform,channelId,attachments')).toEqual([
+      'messageId',
+      'userId',
+      'content',
+      'timestamp',
+      'quoteId',
+      'platform',
+      'channelId',
+      'attachments',
+    ]);
+  });
+
+  it('deduplicates mixed aliases and canonical names in first-seen order', () => {
+    expect(parseFields('id,content,messageId,text,attachments')).toEqual(['messageId', 'content', 'attachments']);
+    const first = parseFields('id,author');
+    expect(parseFields('messageId,time,userId', first)).toEqual(['messageId', 'userId', 'timestamp']);
+  });
+
+  it('rejects unknown names and lists allowed columns and aliases', () => {
+    expect(() => parseFields('id,bogus')).toThrow(/unknown column\(s\) bogus.*messageId.*id=messageId/);
+    expect(() => parseFields('toString')).toThrow(/unknown column\(s\) toString/);
+  });
+
+  it('accepts every column and alias named in the help text', () => {
+    const desc = fieldsOpt().description ?? '';
+    const help = renderHelpTopic('history');
+    expect(help).toContain(desc);
+    expect(desc).toMatch(/canonical names/);
+    const listed = new Set<string>();
+    for (const m of desc.matchAll(/(?:default|available|aliases)\s+([^;)]+)/g)) {
+      for (const item of m[1]!.split(',')) {
+        for (const token of item.split('=')) {
+          const name = token.trim();
+          if (name) listed.add(name);
+        }
+      }
+    }
+    const unique = [...listed];
+    expect(unique).toEqual(
+      expect.arrayContaining(['messageId', 'userId', 'content', 'timestamp', 'quoteId', 'platform', 'channelId', 'attachments', 'id', 'author', 'time', 'text'])
+    );
+    for (const name of unique) {
+      expect(() => parseFields(name)).not.toThrow();
+    }
   });
 });

@@ -457,6 +457,7 @@ export interface PluginTopicManagerDeps {
   ) => { ok: true; tools: string[] } | { ok: false; error: string };
   readonly humanPresence?: HumanPresenceTracker;
   readonly permissionHub?: PermissionHub;
+  readonly askedByPerson?: (key: ConversationId) => boolean;
   readonly consumeSessionCallToken?: (pluginId: string, token: string) => SessionActionContext | undefined;
 }
 
@@ -2890,6 +2891,7 @@ export class PluginTopicManager {
       ...(resolved.callerIsBackgroundTopic !== undefined
         ? { callerIsBackgroundTopic: resolved.callerIsBackgroundTopic }
         : {}),
+      callerAskedByPerson: resolved.callerAskedByPerson,
       ...(params.expectedTopicId !== undefined ? { expectedTopicId: params.expectedTopicId } : {}),
       ...(params.expectedAgentId !== undefined ? { expectedAgentId: params.expectedAgentId } : {}),
       ...(params.policy !== undefined ? { policy: params.policy as PermissionProxyPolicy } : {}),
@@ -2904,16 +2906,19 @@ export class PluginTopicManager {
     callerTopicId?: string;
     callerAgentId?: string;
     callerIsBackgroundTopic?: boolean;
+    callerAskedByPerson: boolean;
   } {
     if (params.sessionCallToken !== undefined) {
       const ctx = this.deps.consumeSessionCallToken?.(pluginId, params.sessionCallToken);
-      if (!ctx) return { identityVerified: false };
+      if (!ctx) return { identityVerified: false, callerAskedByPerson: false };
       const rec = this.deps.store.recordOf(ctx.conversation as ConversationId);
+      const callerAskedByPerson = this.deps.askedByPerson?.(ctx.conversation as ConversationId) === true;
       return {
         identityVerified: true,
         callerTopicId: ctx.conversation,
         callerAgentId: ctx.agent,
         callerIsBackgroundTopic: rec?.managed?.role === 'work',
+        callerAskedByPerson,
       };
     }
     if (params.mode === 'duty_proxy' && params.callerTopicId) {
@@ -2924,10 +2929,11 @@ export class PluginTopicManager {
           callerTopicId: params.callerTopicId,
           callerAgentId: rec.agent,
           callerIsBackgroundTopic: true,
+          callerAskedByPerson: false,
         };
       }
     }
-    return { identityVerified: false };
+    return { identityVerified: false, callerAskedByPerson: false };
   }
 
   private recordTurn(topicId: ConversationId, turn: PluginTurnRecord): void {

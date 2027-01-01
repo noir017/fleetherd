@@ -1,5 +1,6 @@
 import { PLUGIN_CALL_MAX_PARAMS_BYTES, publishedFileToken, type IpcAction } from './protocol.js';
 import type { McpTool, McpToolAnnotations } from './mcp-rpc.js';
+import { FETCH_FIELDS_DESCRIPTION } from './commands.js';
 import { findNativeTool, SKILLS_TOOL_ACTIONS, toolAction, toolInputSchema, type NativeTool } from './tools.js';
 
 /**
@@ -238,7 +239,7 @@ const MESSAGES_PARAMS: Record<string, ParamSpec> = {
   messageId: { description: 'reply/edit/react/delete/thread: target message id.' },
   emoji: { description: 'react: emoji reaction.' },
   before: { description: 'fetch: paginate older than this message id.' },
-  fields: { description: 'fetch: comma-separated fields (id, author, time, text, attachments).' },
+  fields: { description: `fetch: ${FETCH_FIELDS_DESCRIPTION}.` },
   name: { description: 'thread: new thread name.' },
   prompt: { description: 'ask: question prompt shown with buttons.' },
   options: { description: 'ask: comma-separated button labels (e.g. "Yes, No").' },
