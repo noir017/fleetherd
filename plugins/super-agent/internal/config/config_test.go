@@ -12,8 +12,9 @@ func TestDefaultsAndRoleInheritance(t *testing.T) {
 		cfg.Runtime.ArchiveDelayHours != 24 ||
 		cfg.Runtime.MaxConcurrentWork != 3 ||
 		cfg.Runtime.MaxAutoRetries != 3 ||
-		cfg.Runtime.NudgeIntervalMinutes != 30 {
-		t.Fatalf("unexpected §7 defaults: %+v", cfg.Runtime)
+		cfg.Runtime.NudgeIntervalMinutes != 30 ||
+		cfg.Collaboration.DefaultDepth != "assist" {
+		t.Fatalf("unexpected §7 defaults: %+v %+v", cfg.Runtime, cfg.Collaboration)
 	}
 
 	cfg.Main = RoleSpec{Agent: "claude", Model: "sonnet", Effort: "medium"}
@@ -70,5 +71,17 @@ func TestParseMapValidation(t *testing.T) {
 	}
 	if _, err := ParseMap(5, badNegativeArchive); err == nil {
 		t.Fatal("expected negative archive_delay_hours error")
+	}
+
+	okDepth, err := ParseMap(6, map[string]json.RawMessage{
+		"collaboration.default_depth": json.RawMessage(`"observe"`),
+	})
+	if err != nil || okDepth.Collaboration.DefaultDepth != "observe" {
+		t.Fatalf("expected valid collaboration.default_depth=observe, got %+v err=%v", okDepth.Collaboration, err)
+	}
+	if _, err := ParseMap(7, map[string]json.RawMessage{
+		"collaboration.default_depth": json.RawMessage(`"admin"`),
+	}); err == nil {
+		t.Fatal("expected invalid collaboration.default_depth error")
 	}
 }
