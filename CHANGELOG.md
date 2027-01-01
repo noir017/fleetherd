@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [4.13.0] - 2027-01-01
+
 ### Added
 
 - **Super Agent can now delegate ordinary tasks and follow them through to completion.** Delegated topics use the same default agent and working directory as manual topics, share a single focus-follow toggle between chat and the Web UI topic menu, read updates incrementally without tool logs unless deep verification is requested, report completion once before unwatching, and remain usable after disabling the plugin.
