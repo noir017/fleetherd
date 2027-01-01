@@ -1777,58 +1777,58 @@ export const REVERSE_COMMANDS: ReverseCommandSpec[] = [
     options: [
       {
         flags: '--cron <expr>',
-        description: 'add/edit: recurring, 5-field cron, e.g. "0 8 * * *"; several expressions separated by ; — the task runs at the next one',
+        description: 'add/edit: 5-field cron (e.g. "0 8 * * *"); ; for multiple',
       },
-      { flags: '--at <time>', description: 'add/edit: once — +30m, +2h, 08:00, "2026-10-01 08:00", or ISO with a zone' },
-      { flags: '--tz <zone>', description: "add/edit: IANA zone for --cron/--at (default: the gateway's; edit keeps the task's)" },
-      { flags: '--prompt <text>', description: 'add/edit: the text an agent runs (on edit, turns a --bash task into a prompt task)' },
-      { flags: '--bash <command>', description: 'add/edit/background: the gateway runs this with bash and posts the output (on edit, turns a prompt task into a bash task)' },
-      { flags: '--session <mode>', description: 'add/edit: fixed = a turn in this conversation (add\'s default for --prompt) | new = a fresh session each run (add\'s default for --bash without --wake or --channel) | daily = one session a day: the first run opens a topic, later runs that day join it' },
-      { flags: '--agent <id>', description: "add/edit: who runs --prompt (default: this conversation's agent; edit keeps the task's)" },
+      { flags: '--at <time>', description: 'add/edit: once: +30m, 08:00, "2026-10-01 08:00", or ISO' },
+      { flags: '--tz <zone>', description: "add/edit: IANA zone for cron/at (default: gateway's)" },
+      { flags: '--prompt <text>', description: 'add/edit: prompt text for agent' },
+      { flags: '--bash <command>', description: 'add/edit/background: bash command' },
+      { flags: '--session <mode>', description: 'add/edit: fixed (this topic, prompt def) | new (fresh/run, non-waking bash def) | daily (1 topic/day)' },
+      { flags: '--agent <id>', description: 'add/edit: agent id (default: current)' },
       {
         flags: '--model <id>',
         description:
-          "add/edit: model for a --session new or daily task, one `fh task-agents <agent>` lists for that agent (default: the agent's configured model)",
+          'add/edit: new/daily model, from `fh task-agents <agent>`',
       },
-      { flags: '--name <name>', description: 'add/edit/background: short name for lists and cards' },
-      { flags: '--tag <a,b>', description: 'add/edit/background: labels for the task list, comma-separated (max 5, 24 chars each, letters/digits/- _ . /); edit replaces the whole set, --tag "" clears it' },
+      { flags: '--name <name>', description: 'add/edit/background: short name' },
+      { flags: '--tag <a,b>', description: 'add/edit/background: comma tags (max 5; "" clears)' },
       {
         flags: '--priority <n>',
-        description: "add/edit/background: an integer, default 0; the web UI lists a higher one's sessions first and folds those below its threshold",
+        description: 'add/edit/background: int priority (def 0, higher first)',
         parse: intArg('--priority'),
       },
-      { flags: '--cwd <dir>', description: 'add/edit/background: working directory for --bash, --session new or --session daily' },
+      { flags: '--cwd <dir>', description: 'add/edit/background: working dir (bash, new/daily)' },
       {
         flags: '--host <id>',
         description:
-          'add/edit/background: the machine --cwd is on (a hosts: id, or gateway), for a task whose agent runs there; with no --cwd the task starts in that machine\'s own directory. Without it a --cwd is read as this machine\'s. For --bash, the machine that runs it; gateway only from an agent that runs on the gateway\'s machine',
+          'add/edit/background: host id (or gateway) for bash/cwd',
       },
-      { flags: '--timeout <duration>', description: 'add/edit/background: --bash time limit with a unit (ms, s, m, h), e.g. 90s, 10m, 1h (default 10m, background 1h; max 6h)', parse: durationArg },
+      { flags: '--timeout <duration>', description: 'add/edit/background: bash limit with unit (ms/s/m/h, e.g. 90s, 10m, 1h; def 10m, bg 1h, max 6h)', parse: durationArg },
       {
         flags: '--notify <rule>',
-        description: 'add/edit: --bash only — which runs to tell the person of: always (default), never (silent), nonempty, zero, nonzero, or exit codes e.g. 1,2; the web UI keeps the others quietly, other chats get nothing of them',
+        description: 'add/edit: bash notify: always (def), never, nonempty, zero, nonzero, or codes (1,2)',
       },
       {
         flags: '--notify-channel <ids>',
-        description: 'add/edit: extra channels to fan out output to (comma-separated ids from `fh channels`; pass "" on edit to clear)',
+        description: 'add/edit: extra output channel ids, comma-separated ("" clears)',
       },
       {
         flags: '--wake',
-        description: 'add/edit: --bash only — wake an agent with the output tail on matching runs (fixed: wakes this conversation; new/daily: wakes with --agent/--model)',
+        description: 'add/edit: bash: wake agent with output (fixed: this topic; new/daily: agent/model)',
       },
       {
         flags: '--wake-on <rule>',
         description:
-          'add/edit: which --bash runs wake the agent — any (default with --wake), zero, nonzero, nonempty, or exit codes e.g. 1,2; off disables waking on edit',
+          'add/edit: bash wake trigger: any (def), zero, nonzero, nonempty, codes (1,2), or off',
       },
       {
         flags: '--wake-max <n>',
-        description: 'add/edit: max times a waking --bash task may wake the agent before ending (fixed default 3, new/daily unlimited when omitted, max 100)',
+        description: 'add/edit: max wakes (fixed def 3, new/daily unlimited, max 100)',
         parse: intArg('--wake-max'),
       },
       {
         flags: '--wake-prompt <text>',
-        description: 'add/edit/background: --bash wake instruction appended after the command output when waking the agent',
+        description: 'add/edit/background: extra prompt when bash wakes agent',
       },
       {
         flags: '--keep-context <why>',
@@ -1838,17 +1838,17 @@ export const REVERSE_COMMANDS: ReverseCommandSpec[] = [
       },
       {
         flags: '--wait [duration]',
-        description: `run only: wait for the run to end and print its result (default ${DEFAULT_RUN_WAIT_MS / 60_000}m, at most ${MAX_RUN_WAIT_MS / 60_000}h)`,
+        description: `run only: wait for result (def ${DEFAULT_RUN_WAIT_MS / 60_000}m, max ${MAX_RUN_WAIT_MS / 3_600_000}h)`,
         parse: waitArg,
       },
       {
         flags: '--run <n>',
-        description: 'log only: 1-based run index from newest (default 1 = latest)',
+        description: 'log only: 1-based run from newest (def 1)',
         parse: intArg('--run'),
       },
       {
         flags: '--archived [n]',
-        description: `list only: the newest n tasks archived a day after they ended, instead of the list (default ${DEFAULT_ARCHIVED_ROWS})`,
+        description: `list only: newest n archived tasks (def ${DEFAULT_ARCHIVED_ROWS})`,
         parse: archivedArg,
       },
     ],

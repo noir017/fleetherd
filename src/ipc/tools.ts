@@ -80,23 +80,15 @@ export const NATIVE_TOOLS: readonly NativeTool[] = [
     name: 'schedule',
     command: 'schedule',
     description:
-      'A command longer than this turn can wait for (a build, a backup, a batch job): action ' +
-      'background with bash — it runs now, outside your session, and you are woken here with its ' +
-      'exit code and output when it ends; end your turn instead of polling it. Otherwise, tasks ' +
-      'that run later or repeatedly — a prompt an agent answers, or a bash command — kept ' +
-      'outside this session, so they survive restarts and idle shutdowns, unlike a session\'s own ' +
-      'scheduler. A wait longer than this turn, or a result that should arrive later as a message, ' +
-      'is a task here: a background process your shell starts dies with the session. Output goes to ' +
-      'this conversation unless channel names another — except a bash task that wakes nobody, which ' +
-      'opens a new topic per run unless channel or session says otherwise. If the time, time ' +
-      'zone or destination is unclear, ask first. add needs cron or at, and prompt or bash; tag ' +
-      'labels a task for the web UI task list (comma-separated, max 5); edit changes fields of an ' +
-      'existing task and keeps its id and history; show, pause, resume, run (now, once) and rm ' +
-      'take the id that add and list print. Inside a scheduled run, fail records that run as failed ' +
-      'when you cannot do what it asks (a tool missing, data unavailable), with id carrying why.',
+      'Long command (build, backup, batch): action background + bash — runs outside this session ' +
+      '(shell jobs die with it) and wakes you here with exit code & output; end turn, do not poll. ' +
+      'Later/recurring tasks: add + cron/at + prompt/bash (survives restarts/idle shutdowns, unlike ' +
+      'session schedulers). Ask first if time, tz, or target is unclear. Output goes here unless ' +
+      'channel is set (non-waking bash opens a new topic/run unless channel/session overrides). ' +
+      'Others: list; show/edit/pause/resume/run/rm by id; fail (id = reason) inside a scheduled run.',
     positionals: {
       action: 'what to do',
-      id: 'the task id, for show / edit / pause / resume / run / rm; for fail, why this run could not do its job',
+      id: 'task id (show/edit/pause/resume/run/rm), or reason (fail)',
     },
     enums: {
       action: ['background', 'add', 'list', 'show', 'edit', 'pause', 'resume', 'run', 'rm', 'fail'],
