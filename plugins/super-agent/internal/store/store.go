@@ -181,6 +181,47 @@ CREATE TABLE IF NOT EXISTS review_schedules (
 	created_at INTEGER NOT NULL,
 	updated_at INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS collab_policies (
+	source TEXT NOT NULL,
+	target_ref TEXT NOT NULL,
+	depth TEXT NOT NULL,
+	reason TEXT NOT NULL DEFAULT '',
+	updated_at INTEGER NOT NULL,
+	PRIMARY KEY (source, target_ref)
+);
+
+CREATE TABLE IF NOT EXISTS collab_actions (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	dedupe_key TEXT NOT NULL DEFAULT '',
+	source TEXT NOT NULL,
+	target_ref TEXT NOT NULL,
+	action TEXT NOT NULL,
+	required_depth TEXT NOT NULL,
+	params_json TEXT NOT NULL DEFAULT '{}',
+	summary TEXT NOT NULL DEFAULT '',
+	status TEXT NOT NULL DEFAULT 'pending',
+	reason TEXT NOT NULL DEFAULT '',
+	result_json TEXT NOT NULL DEFAULT '',
+	created_at INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_collab_actions_status_source
+	ON collab_actions (status, source, target_ref, id ASC);
+
+CREATE TABLE IF NOT EXISTS source_snapshots (
+	source TEXT NOT NULL,
+	target_ref TEXT NOT NULL,
+	status TEXT NOT NULL DEFAULT '',
+	summary TEXT NOT NULL DEFAULT '',
+	read_cmd TEXT NOT NULL DEFAULT '',
+	action_entry TEXT NOT NULL DEFAULT '',
+	data_json TEXT NOT NULL DEFAULT '{}',
+	captured_at INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL,
+	PRIMARY KEY (source, target_ref)
+);
 `
 
 // WorkRecord tracks a unit of work managed by Super Agent (not raw conversation history).
@@ -235,12 +276,15 @@ type WatchRecord struct {
 
 // Counts summarizes persisted rows in the plugin SQLite store.
 type Counts struct {
-	WorkRecords int `json:"workRecords"`
-	Cursors     int `json:"cursors"`
-	Receipts    int `json:"receipts"`
-	Watches     int `json:"watches"`
-	WorkSessions int `json:"workSessions"`
-	InflightOps  int `json:"inflightOps"`
+	WorkRecords     int `json:"workRecords"`
+	Cursors         int `json:"cursors"`
+	Receipts        int `json:"receipts"`
+	Watches         int `json:"watches"`
+	WorkSessions    int `json:"workSessions"`
+	InflightOps     int `json:"inflightOps"`
+	CollabPolicies  int `json:"collabPolicies"`
+	CollabActions   int `json:"collabActions"`
+	SourceSnapshots int `json:"sourceSnapshots"`
 }
 
 // Store owns Super Agent's private SQLite database.
@@ -789,6 +833,15 @@ func (s *Store) Counts(ctx context.Context) (Counts, error) {
 		return c, err
 	}
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM inflight_ops`).Scan(&c.InflightOps); err != nil {
+		return c, err
+	}
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM collab_policies`).Scan(&c.CollabPolicies); err != nil {
+		return c, err
+	}
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM collab_actions`).Scan(&c.CollabActions); err != nil {
+		return c, err
+	}
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM source_snapshots`).Scan(&c.SourceSnapshots); err != nil {
 		return c, err
 	}
 	return c, nil

@@ -1550,9 +1550,9 @@ func (e *Engine) check(ctx context.Context, run store.Run) error {
 	if lt == nil || got.Topic.Busy || lt.Status == sdk.TopicTurnStatusRunning {
 		return nil
 	}
-	bg := lt.BackgroundTasks
-	if got.Topic.BackgroundTasks != nil {
-		bg = got.Topic.BackgroundTasks
+	bg := got.Topic.BackgroundTasks
+	if bg != nil && *bg > 0 {
+		return nil
 	}
 	tokens, tokensShort := turnTokens(lt.Usage)
 	fact := store.TurnFact{TurnID: lt.TurnID, TurnSeq: lt.TurnSeq, Status: string(lt.Status), Background: bg, StartedAt: lt.StartedAt,

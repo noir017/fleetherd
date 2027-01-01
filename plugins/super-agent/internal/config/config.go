@@ -15,6 +15,7 @@ const (
 	DefaultMaxAutoRetries          = 3
 	DefaultNudgeIntervalMinutes    = 30
 	DefaultAlertMergeWindowMinutes = 30
+	DefaultCollabDepth             = "assist"
 )
 
 // RoleSpec holds raw agent/model/effort settings for one role.
@@ -55,16 +56,22 @@ type NotificationConfig struct {
 	AlertMergeWindowMinutes int `json:"alertMergeWindowMinutes"`
 }
 
+// CollaborationConfig controls Super Agent's default intervention depth on external sources.
+type CollaborationConfig struct {
+	DefaultDepth string `json:"defaultDepth"`
+}
+
 // Config is the validated Super Agent settings snapshot.
 type Config struct {
-	Revision      int                `json:"revision"`
-	PrimaryTitle  string             `json:"primaryTitle"`
-	Main          RoleSpec           `json:"main"`
-	Duty          RoleSpec           `json:"duty"`
-	Work          RoleSpec           `json:"work"`
-	Runtime       RuntimeConfig      `json:"runtime"`
-	Subscriptions SubscriptionConfig `json:"subscriptions"`
-	Notifications NotificationConfig `json:"notifications"`
+	Revision      int                 `json:"revision"`
+	PrimaryTitle  string              `json:"primaryTitle"`
+	Main          RoleSpec            `json:"main"`
+	Duty          RoleSpec            `json:"duty"`
+	Work          RoleSpec            `json:"work"`
+	Runtime       RuntimeConfig       `json:"runtime"`
+	Subscriptions SubscriptionConfig  `json:"subscriptions"`
+	Notifications NotificationConfig  `json:"notifications"`
+	Collaboration CollaborationConfig `json:"collaboration"`
 }
 
 // ResolvedRoles holds effective main/duty/work role bindings.
@@ -94,6 +101,9 @@ func Defaults() Config {
 		},
 		Notifications: NotificationConfig{
 			AlertMergeWindowMinutes: DefaultAlertMergeWindowMinutes,
+		},
+		Collaboration: CollaborationConfig{
+			DefaultDepth: DefaultCollabDepth,
 		},
 	}
 }
@@ -214,6 +224,16 @@ func ParseMap(revision int, raw map[string]json.RawMessage) (Config, error) {
 		}
 		*f.dst = b
 	}
+	if v, ok := raw["collaboration.default_depth"]; ok {
+		s, e := decodeString(v, "collaboration.default_depth")
+		if e != nil {
+			return cfg, e
+		}
+		if e := validateCollabDepth(s, "collaboration.default_depth"); e != nil {
+			return cfg, e
+		}
+		cfg.Collaboration.DefaultDepth = s
+	}
 	return cfg, nil
 }
 
@@ -259,6 +279,15 @@ func validateEffort(v, key string) error {
 		return nil
 	default:
 		return fmt.Errorf("%s must be one of \"\", low, medium, high (got %q)", key, v)
+	}
+}
+
+func validateCollabDepth(v, key string) error {
+	switch strings.TrimSpace(v) {
+	case "off", "observe", "assist", "manage":
+		return nil
+	default:
+		return fmt.Errorf("%s must be one of off, observe, assist, manage (got %q)", key, v)
 	}
 }
 

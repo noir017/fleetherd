@@ -40,7 +40,7 @@ export interface LocalHosts {
 /** Build fleetherd-remote once into a fresh directory (call from beforeAll; slow on a cold cache). */
 export function localHosts(): LocalHosts {
   // Short prefix so `$HOME/.fleetherd/remote/run/gw1/daemon.sock` stays under the 108-byte sun_path limit.
-  const work = mkdtempSync(join(tmpdir(), 'r-'));
+  const work = mkdtempSync(join(tmpdir().length > 48 ? '/tmp' : tmpdir(), 'r-'));
   const binDir = join(work, 'bin');
   mkdirSync(binDir);
   execFileSync('go', ['build', '-o', join(binDir, `fleetherd-remote-linux-${nativeArch}`), '.'], {

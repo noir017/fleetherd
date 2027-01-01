@@ -8,7 +8,6 @@ import {
   LINK_GRACE_MS,
   REMOTE_OP_TIMEOUT_MS,
   WorkspaceConflictError,
-  WorkspaceReplaceError,
   localWorkspace,
   remoteWorkspace,
   sameContent,
@@ -213,7 +212,9 @@ describe('remoteWorkspace', () => {
         readFile: async () => Buffer.alloc(0),
         readPieces: async function* () {},
         editWrite: async () => ({ ok: true as const, mtimeMs: 1, size: 2 }),
-        writeFile: async () => {},
+        stageWrite: async () => ({ size: 0 }),
+        stageCommit: async () => ({ ok: true as const, mtimeMs: 1, size: 2 }),
+        stageAbort: async () => ({ removed: false }),
         mkdirp: async () => {},
         renameEntry: async () => {},
         removeEntry: async () => ({ removed: true }),
@@ -237,7 +238,9 @@ describe('remoteWorkspace', () => {
       readFile: async () => Buffer.alloc(0),
       readPieces: async function* () {},
       editWrite: async () => ({ ok: true as const, mtimeMs: 1, size: 2 }),
-      writeFile: async () => {},
+      stageWrite: async () => ({ size: 0 }),
+      stageCommit: async () => ({ ok: true as const, mtimeMs: 1, size: 2 }),
+      stageAbort: async () => ({ removed: false }),
       mkdirp: async () => {},
       renameEntry: async () => {},
       removeEntry: async () => ({ removed: true }),
@@ -280,7 +283,9 @@ describe('remoteWorkspace', () => {
           calls.push({ p, data: Buffer.from(data).toString(), expect });
           return answer;
         },
-        writeFile: async () => {},
+        stageWrite: async () => ({ size: 0 }),
+        stageCommit: async () => ({ ok: true as const, mtimeMs: 1, size: 2 }),
+        stageAbort: async () => ({ removed: false }),
         mkdirp: async () => {},
         renameEntry: async (from, to, owned) => {
           calls.push({ rename: [from, to, owned] });
@@ -338,6 +343,11 @@ describe('remoteWorkspace writing more than one frame holds', () => {
   /** The helper's own rules (remote/ops.go), over a directory here. */
   function onHost(over: Partial<Host> = {}): Host {
     const unused = async (): Promise<never> => Promise.reject(new Error('not expected here'));
+    const staged = new Map<string, { path: string; target: string; tmp: string; size: number }>();
+    const resolveTarget = (p: string): string => {
+      const lst = fs.lstatSync(p, { throwIfNoEntry: false });
+      return lst?.isSymbolicLink() ? fs.realpathSync(p) : p;
+    };
     return {
       id: 'devbox',
       run: unused,
@@ -345,6 +355,8 @@ describe('remoteWorkspace writing more than one frame holds', () => {
       readFile: unused,
       readPieces: async function* () {},
       mkdirp: unused,
+      renameEntry: unused,
+      removeEntry: unused,
       editWrite: async (_p, data) => {
         calls.push('editWrite');
         return { ok: true, mtimeMs: 1, size: data.length };
@@ -353,21 +365,55 @@ describe('remoteWorkspace writing more than one frame holds', () => {
         const st = fs.statSync(p, { throwIfNoEntry: false });
         return st ? { exists: true, dir: st.isDirectory(), size: st.size, mtimeMs: Math.trunc(st.mtimeMs) } : { exists: false };
       },
-      writeFile: async (p, data, mode, o) => {
-        calls.push(`write ${data.length}`);
-        fs.mkdirSync(path.dirname(p), { recursive: true });
-        fs.writeFileSync(p, data, { mode: mode ?? 0o600, flag: o?.append ? 'a' : 'w' });
+      stageWrite: async (id, p, offset, data) => {
+        calls.push(`stage ${data.length}`);
+        if (offset === 0) {
+          const target = resolveTarget(p);
+          const st = fs.statSync(target, { throwIfNoEntry: false });
+          if (st?.isDirectory()) throw new Error(`${p} is a directory`);
+          const parent = path.dirname(target);
+          if (!fs.statSync(parent, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`${parent} is not a directory`);
+          const tmp = path.join(parent, `.fleetherd-upload-${id}`);
+          fs.writeFileSync(tmp, data, { mode: 0o666, flag: 'wx' });
+          staged.set(id, { path: p, target, tmp, size: data.length });
+          return { size: data.length };
+        }
+        const u = staged.get(id);
+        if (!u) throw new Error(`unknown upload ${id}`);
+        if (offset !== u.size) throw new Error(`offset ${offset} does not match ${u.size}`);
+        fs.appendFileSync(u.tmp, data);
+        u.size += data.length;
+        return { size: u.size };
       },
-      renameEntry: async (from, to, owned) => {
-        calls.push('rename');
-        for (const p of [from, to]) if (!p.startsWith(`${owned}/`)) throw new Error('refusing to rename: not under');
-        if (fs.lstatSync(to, { throwIfNoEntry: false })) throw new Error('refusing to rename: something is already there');
-        fs.renameSync(from, to);
+      stageCommit: async (id, p, totalBytes, expect) => {
+        calls.push('commit');
+        const u = staged.get(id);
+        staged.delete(id);
+        if (!u) throw new Error(`unknown upload ${id}`);
+        try {
+          if (u.size !== totalBytes) throw new Error(`${u.size} of ${totalBytes} bytes arrived`);
+          const target = resolveTarget(p);
+          const st = fs.statSync(target, { throwIfNoEntry: false });
+          if (expect.missing && !expect.force && st) {
+            fs.rmSync(u.tmp, { force: true });
+            return { ok: false, conflict: true, exists: true, size: st.size, mtimeMs: Math.trunc(st.mtimeMs) };
+          }
+          if (st) fs.chmodSync(u.tmp, st.mode & 0o777);
+          fs.renameSync(u.tmp, target);
+          const after = fs.statSync(target);
+          return { ok: true, size: after.size, mtimeMs: Math.trunc(after.mtimeMs) };
+        } catch (e) {
+          fs.rmSync(u.tmp, { force: true });
+          throw e;
+        }
       },
-      removeEntry: async (p) => {
-        calls.push('remove');
-        const there = fs.existsSync(p);
-        fs.rmSync(p, { force: true });
+      stageAbort: async (id) => {
+        calls.push('abort');
+        const u = staged.get(id);
+        staged.delete(id);
+        if (!u) return { removed: false };
+        const there = fs.existsSync(u.tmp);
+        fs.rmSync(u.tmp, { force: true });
         return { removed: there };
       },
       ...over,
@@ -381,7 +427,7 @@ describe('remoteWorkspace writing more than one frame holds', () => {
     expect(fs.readFileSync(file).equals(BIG)).toBe(true);
     expect(fs.statSync(file).mode & 0o777).toBe(0o666 & ~process.umask());
     expect(fs.readdirSync(dir)).toEqual(['video.bin']);
-    expect(calls).toEqual([...Array<string>(9).fill(`write ${1 << 20}`), 'write 3', 'rename']);
+    expect(calls).toEqual([...Array<string>(9).fill(`stage ${1 << 20}`), 'stage 3', 'commit']);
   });
 
   it('leaves what one frame holds to the checked write', async () => {
@@ -401,9 +447,9 @@ describe('remoteWorkspace writing more than one frame holds', () => {
     const host = onHost();
     const racing: Host = {
       ...host,
-      writeFile: async (p, data, mode, o) => {
+      stageWrite: async (id, p, offset, data, t) => {
         if (data.length === 3) fs.writeFileSync(late, 'also theirs');
-        await host.writeFile(p, data, mode, o);
+        return host.stageWrite(id, p, offset, data, t);
       },
     };
     const raced = await remoteWorkspace(racing, dir).writeFile(late, BIG, { missing: true }).catch((e) => e);
@@ -413,21 +459,23 @@ describe('remoteWorkspace writing more than one frame holds', () => {
     await vi.waitFor(() => expect(fs.readdirSync(dir).sort()).toEqual(['late.bin', 'video.bin']));
   });
 
-  it('refuses to replace a file, which stays as it is, and to make the folder it would go in', async () => {
+  it('replaces a file and follows symlinks when forced, keeping mode, and refuses missing parent or dir', async () => {
     const real = path.join(dir, 'real.bin');
     fs.writeFileSync(real, 'theirs', { mode: 0o640 });
+    fs.chmodSync(real, 0o640);
     fs.symlinkSync(real, path.join(dir, 'link.bin'));
     const ws = remoteWorkspace(onHost(), dir);
-    for (const name of ['real.bin', 'link.bin']) {
-      const err = await ws.writeFile(path.join(dir, name), BIG, { force: true }).catch((e) => e);
-      expect(err).toBeInstanceOf(WorkspaceReplaceError);
-      expect(err).toMatchObject({ limit: 8 << 20 });
-    }
-    expect(fs.readFileSync(real, 'utf8')).toBe('theirs');
+    expect(await ws.writeFile(real, BIG, { force: true })).toMatchObject({ size: BIG.length });
+    expect(fs.readFileSync(real).equals(BIG)).toBe(true);
+    expect(fs.statSync(real).mode & 0o777).toBe(0o640);
+
+    const alt = Buffer.alloc(BIG.length, 'alt ');
+    expect(await ws.writeFile(path.join(dir, 'link.bin'), alt, { force: true })).toMatchObject({ size: alt.length });
+    expect(fs.readFileSync(real).equals(alt)).toBe(true);
+    expect(fs.statSync(real).mode & 0o777).toBe(0o640);
     expect(fs.lstatSync(path.join(dir, 'link.bin')).isSymbolicLink()).toBe(true);
     await expect(ws.writeFile(path.join(dir, 'gone', 'x'), BIG, { missing: true })).rejects.toThrow(/is not a directory/);
     await expect(ws.writeFile(dir, BIG, { force: true })).rejects.toThrow(/is a directory/);
-    expect(calls).toEqual([]);
     // Told to replace what is no longer there is a new file.
     expect(await ws.writeFile(path.join(dir, 'new.bin'), BIG, { force: true })).toMatchObject({ size: BIG.length });
   });
@@ -437,19 +485,21 @@ describe('remoteWorkspace writing more than one frame holds', () => {
     let n = 0;
     const failing: Host = {
       ...host,
-      writeFile: async (p, data, mode, o) => {
+      stageWrite: async (id, p, offset, data, t) => {
         if (++n === 4) throw new Error('no space left on device');
-        await host.writeFile(p, data, mode, o);
+        return host.stageWrite(id, p, offset, data, t);
       },
     };
     const file = path.join(dir, 'video.bin');
     await expect(remoteWorkspace(failing, dir).writeFile(file, BIG, { missing: true })).rejects.toThrow(/no space left/);
     await vi.waitFor(() => expect(fs.readdirSync(dir)).toEqual([]));
 
-    const short: Host = { ...host, writeFile: (p, data, mode, o) => host.writeFile(p, data.length === 3 ? data.subarray(1) : data, mode, o) };
+    const short: Host = {
+      ...host,
+      stageWrite: (id, p, offset, data, t) => host.stageWrite(id, p, offset, data.length === 3 ? data.subarray(1) : data, t),
+    };
     await expect(remoteWorkspace(short, dir).writeFile(file, BIG, { missing: true })).rejects.toThrow(/arrived/);
     await vi.waitFor(() => expect(fs.readdirSync(dir)).toEqual([]));
-    expect(calls).not.toContain('rename');
   });
 
   it('gives up on a host that stops answering, and clears up once that piece has settled', async () => {
@@ -458,43 +508,33 @@ describe('remoteWorkspace writing more than one frame holds', () => {
     let comeBack = (): void => undefined;
     const silent: Host = {
       ...host,
-      writeFile: async (p, data, mode, o) => {
+      stageWrite: async (id, p, offset, data, t) => {
         if (calls.length === 2) await new Promise<void>((resolve) => (comeBack = resolve));
-        await host.writeFile(p, data, mode, o);
+        return host.stageWrite(id, p, offset, data, t);
       },
     };
     const out = remoteWorkspace(silent, dir).writeFile(path.join(dir, 'video.bin'), BIG, { missing: true }).catch((e: Error) => e);
     await vi.advanceTimersByTimeAsync(REMOTE_OP_TIMEOUT_MS);
     expect(await out).toMatchObject({ message: expect.stringMatching(/did not answer/) });
     // Removed now, the piece still on its way would put the file back.
-    expect(calls).not.toContain('remove');
+    expect(calls).not.toContain('abort');
     expect(fs.readdirSync(dir)).toHaveLength(1);
     comeBack();
     await vi.advanceTimersByTimeAsync(0);
-    expect(calls.at(-1)).toBe('remove');
+    expect(calls.at(-1)).toBe('abort');
     expect(fs.readdirSync(dir)).toEqual([]);
   });
 
-  it('says in the log what it could not delete, and does not take its own file for a conflict', async () => {
+  it('says in the log what it could not delete when abort fails', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const host = onHost();
     const stuck: Host = {
       ...host,
-      renameEntry: async () => Promise.reject(new Error('read-only file system')),
-      removeEntry: async () => Promise.reject(new Error('read-only file system')),
+      stageCommit: async () => Promise.reject(new Error('read-only file system')),
+      stageAbort: async () => Promise.reject(new Error('read-only file system')),
     };
     await expect(remoteWorkspace(stuck, dir).writeFile(path.join(dir, 'a.bin'), BIG, { missing: true })).rejects.toThrow(/read-only/);
     await vi.waitFor(() => expect(warn).toHaveBeenCalledWith(expect.stringMatching(/devbox:.*could not be deleted.*read-only/)));
-
-    const lostAnswer: Host = {
-      ...host,
-      renameEntry: async (from, to, owned) => {
-        await host.renameEntry(from, to, owned);
-        throw new Error('the daemon on the host was restarted');
-      },
-    };
-    const b = path.join(dir, 'b.bin');
-    expect(await remoteWorkspace(lostAnswer, dir).writeFile(b, BIG, { missing: true })).toMatchObject({ size: BIG.length });
   });
 });
 

@@ -687,6 +687,17 @@ func (a *App) formatDutyBatchPrompt(ctx context.Context, st *store.Store, batchI
 		if ev.TopicID != "" {
 			fmt.Fprintf(&b, " (topic: %s)", ev.TopicID)
 		}
+		if len(ev.Payload) > 0 {
+			var srcMeta struct {
+				Source      string `json:"source"`
+				TargetRef   string `json:"targetRef"`
+				ReadCmd     string `json:"readCmd"`
+				ActionEntry string `json:"actionEntry"`
+			}
+			if json.Unmarshal(ev.Payload, &srcMeta) == nil && srcMeta.Source != "" && (srcMeta.ReadCmd != "" || srcMeta.ActionEntry != "") {
+				fmt.Fprintf(&b, " [source=%s target=%s read=%q actions=%q]", srcMeta.Source, srcMeta.TargetRef, srcMeta.ReadCmd, srcMeta.ActionEntry)
+			}
+		}
 		b.WriteByte('\n')
 	}
 	// Reuse existing recovery brief for handover context when a briefing is requested or unfinished work exists.
@@ -1061,6 +1072,7 @@ func (a *App) actionDutyBriefing(ctx context.Context, raw json.RawMessage, _ sdk
 		return nil, err
 	}
 	brief, counts := a.buildRecoveryBrief(ctx, st)
+	snapshots, _ := st.ListSourceSnapshots(ctx, "")
 	posted := false
 	if in.PostToPrimary {
 		primaryID := a.primaryTopicID()
@@ -1080,9 +1092,10 @@ func (a *App) actionDutyBriefing(ctx context.Context, raw json.RawMessage, _ sdk
 		}
 	}
 	return map[string]any{
-		"brief":  brief,
-		"counts": counts,
-		"posted": posted,
+		"brief":     brief,
+		"counts":    counts,
+		"snapshots": snapshots,
+		"posted":    posted,
 	}, nil
 }
 

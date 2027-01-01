@@ -262,8 +262,10 @@ The agent ends its turn instead of polling, and nothing it started dies with its
 one-time waking bash task — `--at +1s --wake` — with a `--timeout` of 1h unless given (include a unit: `ms`, `s`, `m`, or `h`, e.g. `90s`, `10m`, `2h`; between 1s and 6h);
 it takes `--name`, `--tag`, `--priority`, `--cwd`, `--host`, `--wake-prompt` and `--channel`, and
 refuses the rest of `add`'s options. While it runs, the web UI lists it among the conversation's
-background tasks, where it can be stopped ([web UI](web-ui.md)); the **Scheduled** list keeps such
-runs in a **Background commands** group of their own, folded. One running on a host goes on through a
+background tasks, where it can be stopped ([web UI](web-ui.md)), and the gateway counts it in the
+topic's `backgroundTasks` reported to plugins (such as iterations) until the waking turn begins, so
+the session is not treated as finished while waiting on the command; the **Scheduled** list keeps
+such runs in a **Background commands** group of their own, folded. One running on a host goes on through a
 gateway restart or update, and the restarted gateway wakes the agent when it ends
 ([When the gateway restarts](remote-hosts.md#when-the-gateway-restarts)). If the gateway is killed while one
 runs on its own machine, the next one wakes the agent and says it was
