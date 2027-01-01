@@ -322,10 +322,20 @@ export class TopicEditorPanel implements TopicEditorHandle {
 
   insertIntoComposer(text: string): void {
     if (this._disposed || !text) return;
-    const input = this.els.input;
-    const current = input.value;
+    const current = this.els.input.value;
     const sep = current && !/\s$/.test(current) ? '\n' : '';
-    input.value = `${current}${sep}${text}`;
+    this._fillComposer(`${current}${sep}${text}`);
+  }
+
+  startAside(): void {
+    if (this._disposed) return;
+    const current = this.els.input.value;
+    this._fillComposer(/^\/btw(\s|$)/.test(current) ? current : `/btw ${current}`);
+  }
+
+  private _fillComposer(value: string): void {
+    const input = this.els.input;
+    input.value = value;
     const end = input.value.length;
     try {
       input.setSelectionRange(end, end);

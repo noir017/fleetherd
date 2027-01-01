@@ -1,7 +1,6 @@
 import { addDisposableListener, focusSafely } from '../../base/dom.js';
 import { DisposableStore } from '../../base/lifecycle.js';
 import { createList, type ListGroup, type ListItem } from '../../components/index.js';
-import { icon } from '../../../icons.js';
 import type { PluginContext } from '../../plugins/api.js';
 import { text } from '../../services/api.js';
 import type {
@@ -129,14 +128,11 @@ export function createSettingsCatalogComponent(
   const searchWrap = doc.createElement('div');
   searchWrap.className = 'wb-set-cat-search';
   searchWrap.innerHTML =
-    '<span class="wb-set-cat-search-icon" aria-hidden="true">' +
-    icon('search') +
-    '</span>' +
-    '<input type="search" class="wb-set-cat-input" placeholder="' +
+    '<fh-search><input type="search" class="wb-set-cat-input" placeholder="' +
     text(ctx.i18n.t('wb.settings.searchPlaceholder')) +
     '" aria-label="' +
     text(ctx.i18n.t('wb.settings.searchPlaceholder')) +
-    '">';
+    '"></fh-search>';
 
   const searchInput = searchWrap.querySelector<HTMLInputElement>('.wb-set-cat-input')!;
   const titleEl = head.querySelector<HTMLElement>('.wb-set-cat-title')!;

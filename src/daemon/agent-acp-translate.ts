@@ -24,7 +24,7 @@ import type {
 } from '../types.js';
 import type { AgentStreamHandlers } from './agent.js';
 import { TurnFailure } from './agent.js';
-import { buildInputPreview, isNonEmptyObject, stripCode, truncateToolName } from './agent-common.js';
+import { buildInputPreview, commandNote, isNonEmptyObject, stripCode, truncateToolName } from './agent-common.js';
 import { agyAcpToolLabel, agyMcpCall, mcpLabel, type AgyTurnWatch, type McpCall } from './agy-acp.js';
 import { readPromptRefusal, readSessionFailure, type PromptRefusal, type SessionFailure } from './session-failure.js';
 import { readSubagentStamp } from './acp-native-subagents.js';
@@ -758,7 +758,7 @@ interface ToolRec {
   /** Whether onToolStart (bubble rendered) was already sent. */
   started: boolean;
   /** What that bubble currently says, so a later frame that says something else can correct it. */
-  rendered?: { name: string; preview: string };
+  rendered?: { name: string; preview: string; note: string | undefined };
   /** Whether onToolFinish was already sent. */
   finished: boolean;
   /** Id of the Agent/Task call whose subagent ran this tool; undefined for the main agent's own. */
@@ -1218,13 +1218,14 @@ function maybeStartTool(st: TurnState, id: string, force: boolean): void {
   // nor start a new one after it.
   if (!rec.parent && st.lastSegment === 'text') st.handlers.onSegmentBreak(); // text → tool boundary
   const evt = toolStartEvent(st, rec);
-  rec.rendered = { name: evt.name, preview: evt.inputPreview };
+  rec.rendered = { name: evt.name, preview: evt.inputPreview, note: evt.note };
   st.handlers.onToolStart(evt);
   if (!rec.parent) st.lastSegment = 'tool';
 }
 
 /** The row a call would draw now, from everything known about it. */
 function toolStartEvent(st: TurnState, rec: ToolRec): ToolEvent {
+  const note = commandNote(rec.rawInput);
   return {
     // name uses the short ACP kind (aligns with emojiMap); command/path detail only in the truncated preview.
     name: rec.label ?? toolLabel(rec.kind, rec.title),
@@ -1234,6 +1235,7 @@ function toolStartEvent(st: TurnState, rec: ToolRec): ToolEvent {
       (rec.mcp && [rec.mcp.server, buildInputPreview(rec.mcp.args)].filter(Boolean).join(' ')) ||
       buildInputPreview(rec.rawInput) ||
       stripCode(rec.title),
+    ...(note ? { note } : {}),
     input: rec.rawInput,
     index: rec.index,
     id: rec.id,
@@ -1275,8 +1277,8 @@ function spawnMode(rec: ToolRec): 'foreground' | 'background' {
 function upgradeToolRow(st: TurnState, rec: ToolRec): void {
   if (rec.finished) return; // its ✓ is the last word; a redraw would race the finish line
   const evt = toolStartEvent(st, rec);
-  if (rec.rendered?.name === evt.name && rec.rendered.preview === evt.inputPreview) return;
-  rec.rendered = { name: evt.name, preview: evt.inputPreview };
+  if (rec.rendered?.name === evt.name && rec.rendered.preview === evt.inputPreview && rec.rendered.note === evt.note) return;
+  rec.rendered = { name: evt.name, preview: evt.inputPreview, note: evt.note };
   st.handlers.onToolStart(evt);
 }
 

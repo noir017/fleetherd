@@ -224,18 +224,19 @@ describe('wb2-chat topic editor alignment', () => {
     expect(transcriptCss).toContain('.wb-topic-editor .b>.tools{border:1px solid var(--fh-line);');
   });
 
-  it('keeps the phone status row to one sideways-scrolling line, the way to end the agent held at its end', () => {
+  it('keeps the phone status strip to two sideways-scrolling lines, the way to end the agent on the first', () => {
     const composerCss = fs.readFileSync(path.join(STYLES_DIR, 'composer.css'), 'utf8');
     const mobileStart = composerCss.indexOf('@media (max-width: 640px) {');
     expect(mobileStart).toBeGreaterThan(-1);
     const mobileBlock = composerCss.slice(mobileStart);
     const desktop = composerCss.slice(0, mobileStart);
 
-    const row = /\.wb-topic-editor \.wb-topic-status-row\{([^}]*)\}/.exec(mobileBlock)?.[1] ?? '';
-    expect(row).toContain('flex-wrap:nowrap');
-    expect(row).toContain('overflow-x:auto');
-    expect(row).toContain('scrollbar-width:none');
-    expect(mobileBlock).toMatch(/\.wb-topic-power\{position:sticky;right:0;/);
+    const lines = /\.wb-topic-editor :is\(\.st-who,\.st-info\)\{([^}]*)\}/.exec(mobileBlock)?.[1] ?? '';
+    expect(lines).toContain('flex-wrap:nowrap');
+    expect(lines).toContain('overflow-x:auto');
+    expect(lines).toContain('scrollbar-width:none');
+    expect(mobileBlock).toContain('.wb-topic-editor .wb-topic-power{order:3;');
+    expect(mobileBlock).toContain('.wb-topic-editor .st-info{order:4;flex:1 0 100%;');
     expect(mobileBlock).toContain('.wb-topic-editor .st-info>.st-cost{order:1}');
     // None of it leaks onto the desktop row, which wraps.
     expect(desktop).not.toContain('overflow-x:auto');

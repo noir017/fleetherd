@@ -174,8 +174,8 @@ function renderQuickPickTemplate<T>(vm: QuickPickViewModel<T>): TemplateResult {
   let lastGroup: string | undefined;
 
   return html`<div class="fh-qp" role="dialog" aria-modal="true" aria-label=${ph}>
-    <div class="fh-qp-input-wrap">
-      ${renderIcon(vm.opts.searchIcon, 'fh-qp-search-icon')}
+    <fh-search class="fh-qp-search">
+      ${renderIcon(vm.opts.searchIcon, 'fh-search-icon')}
       <input
         type="text"
         class="fh-qp-input"
@@ -192,7 +192,7 @@ function renderQuickPickTemplate<T>(vm: QuickPickViewModel<T>): TemplateResult {
         @input=${(ev: Event) => vm.onInput((ev.currentTarget as HTMLInputElement).value)}
         @keydown=${vm.onKeydown}
       />
-    </div>
+    </fh-search>
     <div class="fh-qp-list" id="fh-qp-list" role="listbox">
       ${vm.filtered.length === 0
         ? html`<div class="fh-qp-empty">${emptyText}</div>`

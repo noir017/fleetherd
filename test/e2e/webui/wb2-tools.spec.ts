@@ -89,7 +89,7 @@ test.describe('wb2-tools: changes, files, terminal, reader', () => {
     await filesBtn.click();
     await expect(filesBtn).toHaveClass(/\bis-active\b/);
     await expect(page.locator('.wb-sidebar .fh-files-tool')).toBeVisible();
-    await expect(page.locator('.fh-files-search-icon')).toBeVisible();
+    await expect(page.locator('.fh-files-search .fh-search-icon')).toBeVisible();
     const readmeRow = page.locator('.fh-tree-row', { hasText: 'README.md' }).first();
     await expect(readmeRow).toBeVisible();
     // One click on a file opens it in the editor area; verify segmented Source/Preview & footer

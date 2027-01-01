@@ -53,7 +53,7 @@ import {
 } from './features/gateway-plugins/index.js';
 import { applyDomI18n, getLocale, initLocale, onLocaleChange, setLocale, t as tr } from './i18n/index.js';
 import { getTheme, setTheme } from './theme.js';
-import type { TopicInfo, TopicToolContribution } from './plugins/api.js';
+import type { ActivityContribution, TopicInfo, TopicToolContribution } from './plugins/api.js';
 import { ChangedCounts } from './features/changes/changed-count.js';
 import {
   createDefaultBuiltinPluginFactories,
@@ -4084,6 +4084,10 @@ function startBootstrapStream(
 }
 
 const TERMINAL_TOOL = 'terminal';
+const ASIDE_TOOL = 'aside';
+const BROWSER_TOOL = 'browser';
+/** The activity button of the browser plugin (features/gateway-plugins/entries-controller.ts entryKey). */
+const BROWSER_ACTIVITY_PREFIX = 'gw-plugin-entry:browsermux:';
 const CHANGES_VIEW = 'changes';
 const PROJECT_FILES_VIEW = 'project-files';
 
@@ -4119,10 +4123,27 @@ function quickTools(rt: AppRuntime, topic: TopicInfo): TopicEditorToolDescriptor
   }
   const terminal = registry.listAvailableTopicTools(topic).find((tool) => tool.id === TERMINAL_TOOL);
   if (terminal) out.push(topicToolDescriptor(shell, terminal, topic));
+  const browser = browserActivity(registry);
+  if (browser) out.push({ id: BROWSER_TOOL, title: titleText(browser.title), icon: browser.icon });
+  if (topic.agent) out.push({ id: ASIDE_TOOL, title: tr('quick.aside'), icon: 'chat' });
   return out;
 }
 
+/** The browser plugin's own way in, there only while the plugin is installed and offers it. */
+function browserActivity(registry: AppRuntime['registry']): ActivityContribution | undefined {
+  return registry.listActivities().find((a) => a.id.startsWith(BROWSER_ACTIVITY_PREFIX) && a.onClick);
+}
+
 function toggleQuickTool(rt: AppRuntime, toolId: string, topicId: string): void {
+  if (toolId === BROWSER_TOOL) {
+    browserActivity(rt.registry)?.onClick?.();
+    return;
+  }
+  if (toolId === ASIDE_TOOL) {
+    const shown = sessionsForTopic(rt.state, topicId);
+    (shown.find((s) => s.panelId === rt.state.focusedPanelId) ?? shown[0])?.editor?.startAside();
+    return;
+  }
   if (toolId === TERMINAL_TOOL) rt.shell.tools.toggle(toolId, { topicId });
   else rt.shell.toggleView(toolId);
   for (const s of rt.state.sessions.values()) s.editor?.refreshHeader();

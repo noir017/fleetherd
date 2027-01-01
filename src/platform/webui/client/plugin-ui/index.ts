@@ -18,6 +18,7 @@ import {
   createTabs,
   createTree,
   defineDropdownElements,
+  defineSearchElement,
   filterSuggestions,
   formatBadgeCount,
   fuzzyMatch,
@@ -148,6 +149,7 @@ export function createPluginUiRuntime(
   sharedOverlays?: OverlayManager,
 ): PluginUiRuntime {
   defineDropdownElements(win);
+  defineSearchElement(win);
   const overlays = sharedOverlays ?? new OverlayManager();
   if (!sharedOverlays) overlays.attach(doc);
 

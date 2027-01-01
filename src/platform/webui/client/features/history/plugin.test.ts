@@ -676,7 +676,7 @@ describe('history built-in plugin', () => {
     findInput.value = 'middle';
     findInput.dispatchEvent(new Event('input', { bubbles: true }));
     expect(editor.element.querySelector('.wb-history-find-count')?.textContent).toBe('1 / 1');
-    editor.element.querySelector<HTMLButtonElement>('.wb-history-find-clear')!.click();
+    editor.element.querySelector<HTMLButtonElement>('.wb-history-find .fh-search-clear')!.click();
     expect(editor.element.querySelectorAll('mark.fh-search-hit').length).toBe(0);
     expect(editor.element.querySelector('.wb-history-find-count')?.textContent).toBe('');
 

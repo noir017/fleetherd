@@ -115,7 +115,7 @@ function workdirEntriesBody(
 ): string {
   const filterHtml =
     entries.length >= 6
-      ? `<div class="wd-filter">${icons.icon.search ?? ''}<input type="search" class="wd-q" placeholder="${text(tr('workdir.filterPlaceholder'))}" aria-label="${text(tr('workdir.filterPlaceholder'))}" autocomplete="off" spellcheck="false"></div>`
+      ? `<div class="wd-filter"><fh-search><input type="search" class="wd-q" placeholder="${text(tr('workdir.filterPlaceholder'))}" aria-label="${text(tr('workdir.filterPlaceholder'))}" autocomplete="off" spellcheck="false"></fh-search></div>`
       : '';
   if (!entries.length) return filterHtml + `<div class="wd-empty">${text(tr('workdir.empty'))}</div>`;
   // By name, re-sorted here rather than by the daemon (whose order IM menus keep): the index bar

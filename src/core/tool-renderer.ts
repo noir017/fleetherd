@@ -103,6 +103,18 @@ export function thoughtBlock(text: string): string {
   return `${fence}${THOUGHT_INFO}\n${text}\n${fence}`;
 }
 
+/** Longest note a line carries. */
+const NOTE_LIMIT = 200;
+
+/**
+ * A command's note as a line carries it, before the quoted command: `{note} · `. Nothing in it can read
+ * as the start of the command. ⚠️ web-markdown.ts noteHtml splits it off again; keep the two in step.
+ */
+function toolNote(note: string): string {
+  const flat = flatten(note, NOTE_LIMIT).replace(/"/g, "'");
+  return flat ? `${flat} · ` : '';
+}
+
 export interface ToolRendererOptions {
   mode: ToolMode;
   /**
@@ -113,6 +125,8 @@ export interface ToolRendererOptions {
    */
   grouping?: 'separate' | 'accumulate';
   previewLimit: number;
+  /** Put what a command is for (ToolEvent.note) before it. Wired from PlatformCapabilities.toolNotes. */
+  notes?: boolean;
   defaultEmoji: string;
   emojiMap: Record<string, string>;
   /**
@@ -399,7 +413,8 @@ export class ToolRenderer {
     // No quoted preview when it only repeats the name: harnesses that title a call with the tool's
     // own name (`Bash`, `ToolSearch`) fall back to that title before the parameters stream, and
     // `💻 Bash: "Bash"` is a row that says one thing twice.
-    const call = preview && preview !== evt.name ? `${emoji} ${evt.name}: "${preview}"` : `${emoji} ${evt.name}`;
+    const note = this.opts.notes && evt.note && preview ? toolNote(evt.note) : '';
+    const call = preview && preview !== evt.name ? `${emoji} ${evt.name}: ${note}"${preview}"` : `${emoji} ${evt.name}`;
     // A call the harness started after `/stop` (the cancel had not reached it, or it had not acted on
     // it yet): the stop's ack under the reply says "Stopped", so a row appearing anyway has to say why.
     const mark = this.opts.locale ? afterStopMark(this.opts.locale) : AFTER_STOP_MARK;

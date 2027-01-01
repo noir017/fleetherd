@@ -40,6 +40,10 @@ test.describe('wb2-chat topic editor alignment', () => {
     // Changes and files are on the activity bars; with no terminal the header has no tools to show.
     await expect(page.locator('.wb-topic-editor .wb-topic-tools')).toBeHidden();
     await expect(page.locator('.wb-topic-editor .tl').first()).toBeVisible();
+    const run = page.locator('.wb-topic-editor .m.steps').first();
+    const middle = async (sel: string) => { const b = (await run.locator(sel).first().boundingBox())!; return b.y + b.height / 2; };
+    expect(Math.abs((await middle('.t')) - (await middle('.tl, .steps-sum')))).toBeLessThan(8);
+    await expect(page.locator('.wb-topic-editor .reply-act[data-msg-act="copy"]')).toBeVisible();
     await expect(page.locator('.wb-topic-editor .wb-topic-status-row')).toBeVisible();
     await expect(page.locator('.wb-topic-editor .wb-topic-dir')).toBeVisible();
 
@@ -72,6 +76,17 @@ test.describe('wb2-chat topic editor alignment', () => {
     await expect(editor.locator('> .wb-topic-header')).toBeVisible();
     await expect(editor.locator('.wb-topic-attach')).toBeVisible();
     await expect(editor.locator('.wb-topic-send')).toBeVisible();
+
+    // The model's sheet and the permissions' alike span the phone, whichever side the switch is on.
+    for (const chip of ['#composer-model .st-model', '#status .st-perm']) {
+      await editor.locator(chip).first().click();
+      await expect.poll(() => editor.locator('#model-pop').evaluate((el) => {
+        const box = el.getBoundingClientRect();
+        return [box.left, box.right, box.bottom];
+      }), { message: chip }).toEqual([0, 390, 844]);
+      await page.keyboard.press('Escape');
+      await expect(editor.locator('#model-pop')).toBeHidden();
+    }
   });
 
   test('/new stands above its answer: live, after a reload, back from another topic and in another browser', async ({ page, browser }) => {

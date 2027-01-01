@@ -105,6 +105,7 @@ describe('webui page: the agent’s thinking in a tool bubble', () => {
   it('is a row of its own, folded like a tool, named in the reader’s language, that opens on a tap', async () => {
     const h = await open();
     await h.emit(sync(T, [bubble('m1', [thoughtBlock(THINKING), '💻 Bash: "npx vitest run" ✓ 1.2s'])], [T]));
+    await h.click('#log [data-steps]');
     expect(rows(h)).toHaveLength(2);
     const row = rows(h)[0]!;
     expect(row.classList.contains('open')).toBe(false);

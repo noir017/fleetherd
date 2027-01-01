@@ -117,7 +117,6 @@ svg.ic{
 .skill-text,
 .tp-text,
 .sched-subtab,
-#mp-filter,
 .btns button,
 .pq-btn,
 .wd-act,
@@ -224,7 +223,6 @@ button{
 .fb-search,
 .set-select,
 .set-type,
-#mp-filter,
 #git-base,
 #git-comment-text,
 #files-q,
@@ -249,7 +247,6 @@ button{
 .fb-search:focus-within,
 #input:focus,
 #login input:focus,
-#mp-filter:focus,
 #git-comment-text:focus{
   outline:none;
   border-color:var(--fh-accent);

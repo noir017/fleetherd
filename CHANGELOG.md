@@ -5,6 +5,51 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [4.19.1] - 2027-01-01
+
+### Fixed
+
+- **The Super Agent's own topic answers.** What you write there reaches the main agent, attachments included, and what arrives while the plugin is offline is delivered once when it is back. `/stop`, `/new` and the other gateway commands act there as in any topic, and `access.allowFrom` is checked before a plugin is given the message; both hold for every topic a plugin manages.
+- **The Super Agent's behavioral instructions reach its agents.** The main, duty and background work conversations get the instructions in force with the first message of each session, and again when they change or another agent takes over. Without instructions of your own they get a short default, which `fleetherd plugins instructions super-agent` shows and changes.
+- **Ordinary work handed over by the Super Agent is reported when it is done.** It finished, but was never matched to the task being followed, so nobody was told.
+- **The Super Agent's patrol starts from now.** Turning it on, or upgrading, no longer queues the history of every existing topic.
+- **Super Agent settings changed while the plugin is starting are kept.** The defaults it started with could overwrite them.
+- **An urgent notice from the duty agent is no longer quietly downgraded.** Its messages now show the exact fields to use; a level under the wrong name was ignored and counted as an ordinary one.
+- **Long Chinese text and emoji in Super Agent summaries are no longer cut in the middle of a character.**
+
+## [4.19.0] - 2027-01-01
+
+### Changed
+
+- **Every search box in the web UI is now the same one.** A soft box without a border, with the magnifier, a button that clears it, and the filter and sort buttons inside it instead of beside it, so there is more room to type; on a phone it no longer touches the line above it. This covers topics, files, skills, history, settings, scheduled tasks and their conversations, the command palette, the shortcut list, the model list, the folder picker and an iteration's tasks.
+- **Clearing the search in Settings no longer also turns off "modified only"**, which has a button of its own.
+
+## [4.18.0] - 2027-01-01
+
+### Added
+
+- **The newest reply keeps its copy and quote buttons in view, beside its time.** Every other message still has them in the bar that hovering or tapping it brings up.
+- **The project's tools gain Side chat, and the Browser of the BrowserMux plugin when it is installed.** Side chat makes what is in the message box a `/btw` question, answered beside the conversation.
+
+### Changed
+
+- **A run of tool calls folds to one line once the agent has moved on.** It says what was done, how much of it failed, and when; the step being taken stays in view while the run goes on. Click the line for every call.
+- **A command shows what it is for before it shows itself**, where the agent said so (Claude Code and Antigravity do); opening the row shows the command.
+- **Your own messages are grey bubbles on the right on a wide screen too**, as they were on a phone.
+
+### Fixed
+
+- **On a phone the quota no longer runs off the screen.** The readings are said short — no provider's name while it is the only one, only the larger unit of a countdown — and a tap shows them whole.
+- **A search row shows what was searched for, not only the folder.**
+- **The empty strip under every reply on a phone is gone.**
+
+## [4.17.1] - 2027-01-01
+
+### Fixed
+
+- **On a phone the model and effort sheets no longer hang off the left edge, and the line under the message box is two lines again.** The first has the agent, its permissions, the directory and the power button; the second has context, cache, quota and cost, which one line had no room for.
+- **On a phone the page no longer scrolls sideways while the project's tools are hidden.** They slid past the screen's edge, which left a scroll bar at the bottom and let the whole page be dragged aside.
+
 ## [4.17.0] - 2027-01-01
 
 ### Changed

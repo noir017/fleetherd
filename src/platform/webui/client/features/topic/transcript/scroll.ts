@@ -6,6 +6,8 @@ export interface ScrollManager {
   atBottom(): boolean;
   toBottom(): void;
   adjustForPrepend(delta: number, prevScrollTop: number): void;
+  /** Changes a message's height with what is on the screen staying where it is, when the message is above it. */
+  keepPlace(el: HTMLElement | undefined, change: () => void): void;
   firstVisible(): Element | null;
   saveView(id: string, entering: boolean): void;
   prepareEnter(id: string): void;
@@ -164,6 +166,14 @@ class ScrollManagerImpl implements ScrollManager {
     if (delta <= 0) return;
     this._setScrollTop(prevScrollTop + delta);
     this._pinned = this._log.clientHeight === 0 ? false : this.atBottom();
+  }
+
+  keepPlace(el: HTMLElement | undefined, change: () => void): void {
+    const before = el?.offsetHeight ?? 0;
+    const above = Boolean(el) && el!.getBoundingClientRect().bottom <= this._log.getBoundingClientRect().top;
+    change();
+    const delta = (el?.offsetHeight ?? 0) - before;
+    if (above && delta !== 0) this._setScrollTop(this._log.scrollTop + delta);
   }
 
   firstVisible(): Element | null {

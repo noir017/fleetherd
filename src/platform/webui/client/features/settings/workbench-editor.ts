@@ -36,7 +36,6 @@ interface SettingsEditorDom {
   readonly refreshBtn: HTMLButtonElement;
   readonly toolbarEl: HTMLElement;
   readonly searchInput: HTMLInputElement;
-  readonly searchClearBtn: HTMLButtonElement;
   readonly searchCountEl: HTMLElement;
   readonly modFilterBtn: HTMLButtonElement;
   readonly searchEmptyEl: HTMLElement;
@@ -84,23 +83,13 @@ function buildSettingsEditorDom(doc: Document, ctx: PluginContext): SettingsEdit
   const toolbarEl = doc.createElement('div');
   toolbarEl.className = 'wb-set-toolbar';
   toolbarEl.innerHTML =
-    '<div class="wb-set-search-box">' +
-    '<span class="wb-set-search-icon" aria-hidden="true">' +
-    icon('search') +
-    '</span>' +
+    '<fh-search class="wb-set-search-box">' +
     '<input type="search" class="wb-set-search-input" placeholder="' +
     text(ctx.i18n.t('wb.settings.searchPlaceholder')) +
     '" aria-label="' +
     text(ctx.i18n.t('wb.settings.searchPlaceholder')) +
     '">' +
-    '<button type="button" class="wb-set-search-clear" hidden title="' +
-    text(ctx.i18n.t('wb.settings.clearSearch')) +
-    '" aria-label="' +
-    text(ctx.i18n.t('wb.settings.clearSearch')) +
-    '">' +
-    icon('cross') +
-    '</button>' +
-    '</div>' +
+    '</fh-search>' +
     '<span class="wb-set-search-count" role="status" hidden></span>' +
     '<button type="button" class="fh-btn fh-btn--secondary wb-set-mod-filter" aria-pressed="false" hidden></button>';
 
@@ -147,7 +136,6 @@ function buildSettingsEditorDom(doc: Document, ctx: PluginContext): SettingsEdit
     refreshBtn: head.querySelector<HTMLButtonElement>('.wb-set-refresh')!,
     toolbarEl,
     searchInput: toolbarEl.querySelector<HTMLInputElement>('.wb-set-search-input')!,
-    searchClearBtn: toolbarEl.querySelector<HTMLButtonElement>('.wb-set-search-clear')!,
     searchCountEl: toolbarEl.querySelector<HTMLElement>('.wb-set-search-count')!,
     modFilterBtn: toolbarEl.querySelector<HTMLButtonElement>('.wb-set-mod-filter')!,
     searchEmptyEl,
@@ -476,7 +464,6 @@ function syncSearchAndModified(
 
   const query = dom.searchInput.value;
   const hasQuery = query.trim().length > 0;
-  dom.searchClearBtn.hidden = !hasQuery && !nextModifiedOnly;
   const counts = applySettingsFilter(dom.gatewayBodyEl, dom.deviceWrapEl, dom.deviceListEl, query, nextModifiedOnly);
   const filtering = hasQuery || nextModifiedOnly;
   dom.searchCountEl.hidden = !filtering;
@@ -525,8 +512,6 @@ function applyLocaleStrings(ctx: PluginContext, dom: SettingsEditorDom): void {
   dom.refreshBtn.setAttribute('aria-label', ctx.i18n.t('common.refresh'));
   dom.searchInput.placeholder = ctx.i18n.t('wb.settings.searchPlaceholder');
   dom.searchInput.setAttribute('aria-label', ctx.i18n.t('wb.settings.searchPlaceholder'));
-  dom.searchClearBtn.title = ctx.i18n.t('wb.settings.clearSearch');
-  dom.searchClearBtn.setAttribute('aria-label', ctx.i18n.t('wb.settings.clearSearch'));
   dom.searchEmptyEl.textContent = ctx.i18n.t('wb.settings.noMatch');
 }
 
@@ -539,7 +524,6 @@ interface EditorListenerBindings {
   readonly waitMs?: number;
   readonly requestGateway: () => void;
   readonly refreshSearchState: () => void;
-  readonly clearSearchFilter: () => void;
   readonly toggleModifiedFilter: () => void;
   readonly syncDeviceSections: () => void;
 }
@@ -547,7 +531,6 @@ interface EditorListenerBindings {
 function bindEditorListeners(disposables: DisposableStore, b: EditorListenerBindings): void {
   disposables.add(addDisposableListener(b.dom.refreshBtn, 'click', b.requestGateway));
   disposables.add(addDisposableListener(b.dom.searchInput, 'input', b.refreshSearchState));
-  disposables.add(addDisposableListener(b.dom.searchClearBtn, 'click', b.clearSearchFilter));
   disposables.add(addDisposableListener(b.dom.modFilterBtn, 'click', b.toggleModifiedFilter));
   disposables.add(bindResetClickHandler(b.dom.gatewayBodyEl, b.feature, b.runtime, b.postFn, b.waitMs));
   if (b.runtime.onDidChangeDeviceSections) {
@@ -719,10 +702,6 @@ export function createSettingsEditorComponent(
     waitMs: deps.waitMs,
     requestGateway,
     refreshSearchState,
-    clearSearchFilter: () => {
-      clearFilters();
-      focusSafely(dom.searchInput);
-    },
     toggleModifiedFilter: () => {
       modifiedOnly = !modifiedOnly;
       refreshSearchState();

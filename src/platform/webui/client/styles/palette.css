@@ -33,40 +33,6 @@
 
 .fh-palette-kb-search {
   flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 8px;
-  background: var(--fh-input);
-  border: 1px solid var(--fh-input-line);
-  border-radius: var(--fh-radius-ctrl, 2px);
-  color: var(--fh-placeholder);
-}
-
-.fh-palette-kb-search:focus-within {
-  border-color: var(--fh-accent);
-}
-
-.fh-palette-kb-search-icon {
-  width: 14px;
-  height: 14px;
-  flex: none;
-}
-
-.fh-palette-kb-input {
-  flex: 1;
-  min-width: 0;
-  border: 0;
-  outline: 0;
-  background: transparent;
-  color: var(--fh-fg-hi);
-  font: inherit;
-  font-size: var(--fh-fs-ui);
-}
-
-.fh-palette-kb-input::placeholder {
-  color: var(--fh-placeholder);
 }
 
 .fh-palette-kb-count {
@@ -181,17 +147,6 @@
   .fh-qp-backdrop .fh-qp {
     border-radius: 6px;
   }
-}
-
-.fh-qp-backdrop .fh-qp-input-wrap {
-  margin: 8px;
-  padding: 5px 8px;
-  border: 1px solid var(--fh-input-line);
-  border-radius: 2px;
-}
-
-.fh-qp-backdrop .fh-qp-input-wrap:focus-within {
-  border-color: var(--fh-accent);
 }
 
 .fh-qp-backdrop .fh-qp-kbd-group {

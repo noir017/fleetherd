@@ -290,6 +290,13 @@ export function formatQuoteReply(markdown: string): string {
   return `${quoted}\n\n`;
 }
 
+/** Copy and quote, kept in view beside the time of the newest reply: the two a finished turn is most often followed by. */
+export function replyActsMarkup(key: string, icons: TranscriptIcons): string {
+  const button = (act: string, label: string, glyph: string | undefined): string =>
+    `<button type="button" class="reply-act" data-msg-act="${act}" data-msg-k="${text(key)}" title="${text(label)}" aria-label="${text(label)}">${glyph ?? ''}</button>`;
+  return button('copy', polishLabel('msg.copyMarkdown'), icons.icon.copy) + button('quote', polishLabel('msg.quoteReply'), icons.icon.undo);
+}
+
 export function messageActionsMarkup(
   key: string,
   m: TranscriptMessage,

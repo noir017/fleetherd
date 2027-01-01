@@ -55,7 +55,9 @@ Changes, Files, Terminal, Reader, and Status):
 - **The project's tools**: a short list beside the conversation with what belongs to the topic's own
   project — **Project files** (the topic's working directory and nothing above it, when the
   [file window](#files) is on; it changes with the topic, unlike **Files** on the left, which goes
-  anywhere on any machine), **Changes**, with the number of uncommitted files, and **Terminal**.
+  anywhere on any machine), **Changes**, with the number of uncommitted files, **Terminal**,
+  the **Browser** of the BrowserMux plugin when it is installed, and **Side chat**, which makes what is in
+  the message box a `/btw` question, answered beside the conversation.
   Press one to open it, press it again to close it. Where there is no room for the names the list is
   a column of icons. On a phone the icons lie over the top-right corner of the conversation: they
   slide away while you read on, and come back when you scroll back or reach the end.
@@ -189,10 +191,12 @@ to read the whole goal and why the last check said it is not met yet. It goes aw
 met or `/goal clear` clears it. The bar only shows the goal: changing it is the agent's (`/goal`),
 not a button's.
 
-**The status line on a phone.** It stays one line and scrolls sideways when it does not fit: the
-agent, its permissions and the working directory first, then the readings — context, cache, quota,
-and the running cost last. A tap on the readings shows the token counts and any quota pool the
-current model is not spending from. The power button that ends the agent stays at the line's end.
+**The status line on a phone.** It takes two lines. The first has the agent, its permissions and the
+working directory, with the power button that ends the agent at its end; the second has the readings —
+context, cache, quota, and the running cost last. They are said short: no name on the quota while it is
+all one provider's, only the larger unit of a countdown, and during a turn just the step, the context and
+the quota. A tap on the readings shows everything, with the token counts and any quota pool the current
+model is not spending from.
 
 **The agent's plan, the turn in flight, and where it compacts.** When the agent keeps a task list —
 Claude Code's TodoWrite or Task tools, or any ACP agent that sends a `plan` — a card above the
@@ -246,16 +250,14 @@ sub-agents** when there are any, so how far it reaches is on screen before you p
 running turn is interrupted on purpose. Every conversation is kept, and the next message resumes it. On mobile (`< 640px`), swiping a topic row left reveals **Star**/**Unstar**, **Stop** (red, matching **End agent** for the topic and its live sub-agents, and disabled when neither has a live process), and **More** (which opens the bottom action sheet with **Delete topic** and the rest of the row actions; long-pressing the row opens the same sheet). A starred row shows a
 lit star at its end even when you are not hovering: a marker, not a button. Drag its right
 edge to make it wider or narrower — the width is kept in this browser — and double-click the edge
-for the default. On a narrow screen it becomes a drawer. Above the list, a search field and
-**Filter** narrow it: the search matches the title, the agent, the directory name, its full
-path and the machine, word by word, and a row of four state chips under the search — **Needs
-you**, **Running** (a turn in progress, or background tasks the agent left going after it),
-**Idle** (its agent process is up with nothing to do), **Stopped** (no agent process) — is always on
-screen; the list's group headings use the same states, and an
-[iteration](iterations.md), which has a heading of its own, is counted here by its state. **Filter** holds the rest: star,
-agent and host. Several values in one group widen the result, values in different groups narrow
-it. When the column is too narrow for the state words, the chips keep their icon and count and
-the full name moves to the hover text. Filtering keeps or drops a whole conversation — the root
+for the default. On a narrow screen it becomes a drawer. Above the list, a search box and the
+**Filter** button (the funnel) inside it narrow it: the search matches the title, the agent, the
+directory name, its full path and the machine, word by word. **Filter** opens a panel of chips by
+state — **Needs you**, **Running** (a turn in progress, or background tasks the agent left going after it),
+**Idle** (its agent process is up with nothing to do), **Stopped** (no agent process) — star, agent
+and host, and carries a dot while any is chosen. The list's group headings use the same states, and an
+[iteration](iterations.md), which has a heading of its own, is counted here by its state.
+Several values in one group widen the result, values in different groups narrow it. Filtering keeps or drops a whole conversation — the root
 and every sub-agent under it — so a match anywhere in it keeps all of it, drawn exactly as it is
 without a filter: the same fold and fold count, the same needs-you block and order, nothing
 dimmed. The chips and **Showing N of M** count conversations, one tree each. **Clear** puts the
@@ -324,10 +326,9 @@ nothing to mark.
 the topic list, not in its place — each from a button of its own on the right activity bar, so they can
 stay open while you switch topics. **Scheduled** lists every task the gateway has registered — what
 it runs, when it runs next, where its output goes, and how the last run ended. Above that list a
-search field, **Filter** and a sort narrow and order it: the search matches the task's name, its
-prompt or command, and its target; a row of four **Status** chips under the search — Running,
-Active, Paused, and Ended (expired and done together) — is always on screen, and **Filter** holds
-**Tags** (every tag in use, plus **Untagged**); the sort switches
+search box, with **Filter** and a sort inside it, narrows and orders it: the search matches the task's
+name, its prompt or command, and its target; **Filter** holds **Status** — Running, Active, Paused,
+and Ended (expired and done together) — and **Tags** (every tag in use, plus **Untagged**); the sort switches
 between **Status** (the default), **Next run**, **Last run** and **Created**, either direction, and
 a task with nothing to sort by stays last. The keyword, the filters and the sort are kept in this
 browser, and **Showing N of M** with **Clear** says what survived. **Sessions** lists the
@@ -487,12 +488,17 @@ screen, a `|` inside a cell's `` `code` `` (or written `\|`) no longer splits th
 `- [ ]` / `- [x]` items show as boxes, unticked and ticked — read-only, since ticking one would
 tell the agent nothing.
 
-**Tool calls, in full.** Each tool the agent runs is one row in its tool bubble, and here
-a row carries the whole command — up to 2000 characters — where a chat app gets the
-first 40 (`tools.previewLimit`). The row is cut at the edge of the bubble, so a wide
-screen shows as much as fits, and the ✓ and duration at its end always stay visible.
-Click a row to read it in full, and again to fold it; **Show all** under the bubble
-opens every row, including the ones the agent adds after you press it.
+**Tool calls, folded and in full.** A run of tools is one line once the agent has moved on: what it
+came to — **Done** read 2 files, ran 3 commands — how many of them failed, in red, and its time. While
+the run goes on, the step being taken stays in view under that line. Click the line to see every call, a
+row each, and again to fold it. A command the agent said the purpose of (Claude Code and Antigravity do)
+shows that instead of the command; the others show the command itself. Click a row to read the whole
+command — up to 2000 characters, where a chat app gets the first 40 (`tools.previewLimit`); its ✓ and
+duration always stay visible. **Show all** beside the time opens every row, including the ones the agent
+adds after you press it. A run of one call is just that row.
+
+**Copy and quote under the newest reply.** Once the turn is over, the last reply keeps the two buttons
+beside its time; every other message has them in the bar that hovering or tapping it brings up.
 
 **The agent's thinking, folded.** When the agent thinks out loud before it acts — what its harness
 sends as thought (Claude Code's extended thinking, and any other ACP agent that reports one) — it is

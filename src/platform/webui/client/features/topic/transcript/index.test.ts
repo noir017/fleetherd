@@ -120,6 +120,7 @@ function makeHarness() {
     log,
     btwBox,
     controller,
+    topics,
     data,
     els,
     historyMsgs,
@@ -203,6 +204,59 @@ describe('createTranscriptController', () => {
     h.controller.dispose();
   });
 
+  it('keeps the step being taken in view until the turn moves on, then gives its reply copy and quote', () => {
+    const h = makeHarness();
+    h.controller.attachEvents(document);
+    const row = (cmd: string, done = true): string => `<div class="tl"><span class="tl-c">Bash: ${cmd}</span>${done ? '<span class="tl-s"> ✓ 1.0s</span>' : ''}</div>`;
+    const tools = (...rows: string[]) => h.controller.upsert({ id: 't1', kind: 'tools', html: `<div class="tools">${rows.join('')}</div>`, at: 100 });
+    const shown = () => [...h.log.querySelectorAll('.tl-c')].map((el) => el.textContent);
+    const said = () => h.log.querySelector('.steps-sum')?.textContent ?? null;
+    const acts = () => h.log.querySelector('.reply-acts')?.closest('.m')?.getAttribute('data-k') ?? null;
+    const running = (on: boolean) => {
+      h.topics[0] = { id: 't1', title: 'Topic 1', running: on };
+      h.controller.syncRewindButtons();
+    };
+
+    running(true);
+    tools(row('a', false));
+    expect([said(), shown()]).toEqual([null, ['Bash: a']]);
+    tools(row('a'), row('b', false));
+    expect([said(), shown()]).toEqual([expect.stringContaining('ran 1 command'), ['Bash: b']]);
+    // Between two tools nothing runs: the last one stays, so the bubble does not blink shut.
+    tools(row('a'), row('b'));
+    expect(shown()).toEqual(['Bash: b']);
+
+    h.controller.upsert({ id: 'm1', html: '<p>Fixed.</p>', at: 200 });
+    expect([said(), shown()]).toEqual([expect.stringContaining('ran 2 commands'), []]);
+    expect(acts()).toBeNull();
+
+    running(false);
+    expect(acts()).toBe('2:m1');
+    h.log.querySelector<HTMLElement>('.reply-act[data-msg-act="copy"]')!.click();
+    expect(h.spies.copied).toEqual(['Fixed.']);
+    h.log.querySelector<HTMLElement>('.reply-act[data-msg-act="quote"]')!.click();
+    expect(h.spies.quoteToComposer).toHaveBeenCalledWith('> Fixed.\n\n');
+
+    const sum = h.log.querySelector<HTMLElement>('.steps-sum')!;
+    for (const open of [2, 0]) {
+      h.log.querySelector('.steps-sum')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      expect(shown()).toHaveLength(open);
+    }
+    expect(sum.getAttribute('role')).toBe('button');
+
+    // A turn that ended in a tool: its changes hang on that bubble, which folds all the same.
+    h.controller.upsert({ id: 't1', kind: 'tools', html: `<div class="tools">${row('a')}${row('b')}</div>`, at: 100, turnChanges: { turn: 1, files: 2, additions: 3, deletions: 1 } } as TranscriptMessage);
+    expect(shown()).toEqual([]);
+    expect(h.log.querySelector('.m.steps .tc')).not.toBeNull();
+
+    // An edit of that reply keeps them; the next turn takes them away.
+    h.controller.upsert({ id: 'm1', html: '<p>Fixed it.</p>', at: 200 });
+    expect(acts()).toBe('2:m1');
+    running(true);
+    expect(acts()).toBeNull();
+    h.controller.dispose();
+  });
+
   it('toggles tool bubble lines and delegates #log click/input/error events', () => {
     const h = makeHarness();
     h.controller.attachEvents(document);
@@ -213,6 +267,7 @@ describe('createTranscriptController', () => {
       html: '<div class="tl">cmd 1</div><div class="tl">cmd 2</div>',
       at: 100,
     });
+    h.log.querySelector<HTMLElement>('[data-steps="2:t1"]')!.click();
     const line0 = h.log.querySelector<HTMLElement>('.tl[data-i="0"]')!;
     line0.click();
     expect(h.log.querySelector('.tl[data-i="0"]')?.classList.contains('open')).toBe(true);

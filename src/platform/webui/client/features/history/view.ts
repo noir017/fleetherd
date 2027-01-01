@@ -185,14 +185,11 @@ class HistoryViewPanel implements HistoryViewInstance {
       this.doc,
     );
 
-    const searchForm = this.doc.createElement('div');
+    const searchForm = this.doc.createElement('fh-search');
     searchForm.className = 'wb-history-search';
-    const searchIconWrap = this.doc.createElement('span');
-    searchIconWrap.className = 'wb-history-search-icon';
-    searchIconWrap.innerHTML = icons.search;
     this.searchInput = this.doc.createElement('input');
     this.searchInput.type = 'text';
-    this.searchInput.className = 'fh-input wb-history-q';
+    this.searchInput.className = 'wb-history-q';
     this.searchInput.autocomplete = 'off';
     this.searchInput.spellcheck = false;
     this.searchInput.placeholder = tr('history.searchPlaceholder');
@@ -203,7 +200,7 @@ class HistoryViewPanel implements HistoryViewInstance {
     this.searchBtn.className = 'fh-btn fh-btn--ghost wb-history-go';
     this.searchBtn.textContent = tr('common.search');
     this.searchBtn.title = tr('history.searchTitle');
-    searchForm.append(searchIconWrap, this.searchInput, this.searchBtn);
+    searchForm.append(this.searchInput, this.searchBtn);
 
     this.filterHost = this.doc.createElement('div');
     this.filterHost.className = 'wb-history-filter';
@@ -241,9 +238,9 @@ class HistoryViewPanel implements HistoryViewInstance {
     this.filterBar = createFilterBar(
       {
         key: 'aa_history_filter',
-        placeholder: tr('common.filter'),
+        searchBox: searchForm,
         groups: [],
-        icons: { search: icons.search, cross: icons.cross, filter: icons.filter },
+        icons: { filter: icons.filter },
         storage: {
           getItem: (k) => ctx.storage.get<string>(k) ?? null,
           setItem: (k, v) => ctx.storage.set(k, v),
@@ -641,7 +638,7 @@ class HistoryViewPanel implements HistoryViewInstance {
     this.searchBtn.textContent = tr('common.search');
     this.searchBtn.title = tr('history.searchTitle');
     this.moreBtn.textContent = tr('history.loadOlder');
-    this.filterBar.refreshI18n(tr('common.filter'));
+    this.filterBar.refreshI18n();
     this.paintList();
   }
 

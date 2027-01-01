@@ -123,18 +123,21 @@ function buildBtwAndModelPopDom(doc: Document, icons: TopicEditorIcons) {
   mpClose.innerHTML = icons.cross;
   mpHead.append(mpTitle, mpClose);
 
+  const mpSearch = doc.createElement('fh-search');
+  mpSearch.className = 'wb-mp-search';
   const mpFilter = el(doc, 'input', 'wb-mp-filter');
   assignIdIfAbsent(doc, mpFilter, 'mp-filter');
   mpFilter.type = 'text';
   mpFilter.autocomplete = 'off';
   mpFilter.spellcheck = false;
+  mpSearch.append(mpFilter);
 
   const mpList = el(doc, 'div', 'wb-mp-list');
   assignIdIfAbsent(doc, mpList, 'mp-list');
   mpList.setAttribute('role', 'listbox');
   const mpFoot = el(doc, 'p', 'mp-foot');
   assignIdIfAbsent(doc, mpFoot, 'mp-foot');
-  modelPop.append(mpGrab, mpHead, mpFilter, mpList, mpFoot);
+  modelPop.append(mpGrab, mpHead, mpSearch, mpList, mpFoot);
 
   return { btwBox, btwQ, btwBody, btwClose, modelPop, mpHeading, mpAgent, mpClose, mpFilter, mpList, mpFoot };
 }

@@ -216,6 +216,8 @@ export interface TopicEditorHandle extends TopicPanelComponent {
   setStreamState(state: TopicStreamState): void;
   openTitleMenu(): void;
   insertIntoComposer(text: string): void;
+  /** Makes what is in the box a side question (`/btw`), to be typed on and sent. */
+  startAside(): void;
   openModelQuickPick(optId?: string | null): Promise<boolean>;
 }
 

@@ -11,8 +11,6 @@
 .fh-menu-check,
 .fh-tree-icon,
 .fh-qp-icon,
-.fh-qp-search-icon,
-.fh-fb-search-icon,
 .fh-fb-chip-icon,
 .fh-notice-icon,
 .fh-empty-icon {
@@ -32,8 +30,6 @@
 .fh-menu-check svg,
 .fh-tree-icon svg,
 .fh-qp-icon svg,
-.fh-qp-search-icon svg,
-.fh-fb-search-icon svg,
 .fh-fb-chip-icon svg,
 .fh-notice-icon svg {
   width: 1em;
@@ -541,37 +537,6 @@
   gap: 6px;
 }
 
-.fh-sidebar-filter .fh-fb-row {
-  flex-wrap: nowrap;
-  gap: 6px;
-}
-
-.fh-sidebar-filter .fh-fb-search {
-  height: 30px;
-  box-sizing: border-box;
-  padding: 0 8px;
-  border-radius: var(--fh-radius-ctrl);
-  background: var(--fh-input);
-  border: 1px solid var(--fh-input-line);
-}
-
-.fh-sidebar-filter .fh-fb-q {
-  font-size: var(--fh-fs-sm);
-}
-
-.fh-sidebar-filter .fh-fb-filter,
-.fh-sidebar-filter .fh-fb-sort-btn {
-  height: 30px;
-  min-height: 30px;
-  box-sizing: border-box;
-  flex: none;
-}
-
-.fh-sidebar-filter .fh-fb-sort-btn {
-  width: 30px;
-  padding: 0;
-}
-
 .fh-sidebar-filter .fh-fb-pins {
   display: flex;
   flex-direction: column;
@@ -806,6 +771,135 @@
   border-color: transparent;
 }
 
+/* Search box (<fh-search>, components/searchbox): every search on the page. One soft box holding the
+   magnifier, the input, the clear button and the buttons that act on the search. */
+fh-search {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  height: 34px;
+  box-sizing: border-box;
+  padding: 0 4px 0 10px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: var(--fh-search);
+  color: var(--fh-placeholder);
+}
+
+fh-search[hidden] {
+  display: none;
+}
+
+fh-search:focus-within {
+  border-color: var(--fh-fg-inactive);
+}
+
+fh-search > input,
+fh-search > input:focus-visible {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--fh-fg-hi);
+  font: inherit;
+  font-size: var(--fh-fs-sm);
+  appearance: none;
+}
+
+fh-search > input::placeholder {
+  color: var(--fh-placeholder);
+}
+
+fh-search > input::-webkit-search-cancel-button {
+  display: none;
+}
+
+/* Nothing typed, or a field that cannot be typed in: nothing to clear. */
+fh-search > input:placeholder-shown ~ .fh-search-clear,
+fh-search > input:disabled ~ .fh-search-clear {
+  display: none;
+}
+
+.fh-search-icon {
+  display: inline-flex;
+  flex: none;
+  margin-right: 4px;
+}
+
+.fh-search-icon svg,
+.fh-search-clear svg,
+.fh-search-btn svg {
+  display: block;
+  width: 14px;
+  height: 14px;
+}
+
+.fh-search-tools {
+  display: contents;
+}
+
+.fh-search-clear,
+.fh-search-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--fh-fg-dim);
+  cursor: pointer;
+}
+
+.fh-search-clear svg {
+  width: 12px;
+  height: 12px;
+}
+
+.fh-search-clear:hover,
+.fh-search-btn:hover,
+.fh-search-btn[aria-expanded="true"],
+.fh-search-btn.is-active {
+  color: var(--fh-fg-hi);
+}
+
+.fh-search-btn:hover,
+.fh-search-btn[aria-expanded="true"] {
+  background: var(--fh-search);
+}
+
+/* 16px: Safari zooms the page in on a smaller field and does not zoom back out. */
+@media (max-width: 639px) {
+  fh-search {
+    height: 42px;
+    padding-left: 12px;
+    border-radius: 12px;
+  }
+  fh-search > input,
+  fh-search > input:focus-visible {
+    font-size: var(--fh-fs-lg);
+  }
+  .fh-search-clear,
+  .fh-search-btn {
+    width: 36px;
+    height: 36px;
+  }
+  .fh-search-icon svg,
+  .fh-search-btn svg {
+    width: 16px;
+    height: 16px;
+  }
+}
+
 /* FilterBar */
 .fh-filterbar {
   display: flex;
@@ -813,76 +907,18 @@
   gap: 6px;
 }
 
-.fh-fb-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-.fh-fb-search {
-  flex: 1;
-  min-width: 80px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 8px;
-  background: var(--fh-input);
-  border: 1px solid var(--fh-input-line);
-  border-radius: 2px;
-  color: var(--fh-placeholder);
-}
-
-.fh-fb-search:focus-within {
-  border-color: var(--fh-accent);
-}
-
-.fh-fb-q {
-  flex: 1;
-  min-width: 0;
-  border: 0;
-  outline: 0;
-  background: transparent;
-  color: var(--fh-fg-hi);
-  font: inherit;
-  font-size: var(--fh-fs-sm);
-}
-
-.fh-fb-q::placeholder {
-  color: var(--fh-placeholder);
-}
-
-.fh-fb-qclear {
-  flex: none;
-  width: 18px;
-  height: 18px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: 0;
-  border-radius: 2px;
-  background: transparent;
-  color: var(--fh-fg-dim);
-  cursor: pointer;
-}
-
-.fh-fb-qclear:hover {
-  color: var(--fh-fg-hi);
-}
-
 .fh-fb-filter {
   position: relative;
 }
 
 .fh-fb-dot {
+  position: absolute;
+  top: 3px;
+  right: 3px;
   width: 6px;
   height: 6px;
   border-radius: 50%;
   background: var(--fh-accent);
-}
-
-.fh-fb-sort-btn {
-  flex: none;
 }
 
 .fh-fb-chips {
@@ -1200,28 +1236,9 @@ fh-dropdown[aria-expanded="true"] {
   color: var(--fh-fg);
 }
 
-.fh-qp-input-wrap {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--fh-line);
-  background: var(--fh-input);
-}
-
-.fh-qp-input {
-  flex: 1;
-  min-width: 0;
-  border: 0;
-  outline: 0;
-  background: transparent;
-  color: var(--fh-fg-hi);
-  font: inherit;
-  font-size: var(--fh-fs-ui);
-}
-
-.fh-qp-input::placeholder {
-  color: var(--fh-placeholder);
+.fh-qp-search {
+  flex: none;
+  margin: 8px;
 }
 
 .fh-qp-list {

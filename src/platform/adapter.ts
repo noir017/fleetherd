@@ -326,6 +326,8 @@ export interface PlatformCapabilities {
    * before the part that tells two of them apart.
    */
   toolPreviewLimit?: number;
+  /** A command's row leads with what it is for (ToolEvent.note). Only the web UI, which hides the command behind it. */
+  toolNotes?: boolean;
   /**
    * The platform shows the agent's thinking (ACP `agent_thought_chunk`) as a folded row in its tool
    * bubble (core/tool-renderer.ts thoughtBlock). Only the web UI, which folds a row to one line and

@@ -65,7 +65,7 @@ naming it, and they are all of them:
 | `client/main.ts` | Typed client entrypoint wiring `WorkbenchShell`, `ContributionRegistry`, `PluginManager`, all 16 built-in plugins, SSE stream, cache, and reads, bundled into `dist/webui-assets/app-<hash>.js` — see below |
 | `client/base/` | Typed foundation primitives: `lifecycle.ts` (`DisposableStore`, `MutableDisposable`), `event.ts` (`Emitter`), `html.ts` (`lit-html` re-exports + `escapeHtml`), `dom.ts` (disposable listeners, focus/class/attr/ResizeObserver helpers) |
 | `client/services/` | Typed client services: `boot.ts`, `storage.ts`, `store.ts`, `commands.ts`, `keybindings.ts`, `overlays.ts` (LIFO Esc stack), `api.ts` (`post`/`text`/`wait`/`sendLimit`), `stream.ts` (SSE lifecycle, backoff, parking, watchdog, `applyTopicRows`), `cache.ts` (two-layer memory + IndexedDB transcript cache wrapping `CACHE_CORE`), `reads.ts` (unread watermarks, `aa_reads` persistence/merging, `markAllRead`, `reportSeen`) |
-| `client/components/` | Reusable accessible `lit-html` + `--fh-*` workbench UI component library (only imports `base/`, `services/`, `i18n/`): `list/` (grouped list, keyboard nav, row `⋯` menu, empty state, multi-select), `filterbar/` (search, pinned/panel chips, sort, persistence, i18n), `actionbar/`, `tabs/` (permanent tab strip + `nav`/`value` segmented control), `menu/` (fixed viewport-clamped context menu + `OverlayManager`), `dropdown/` (`<fh-dropdown>` and `<fh-combobox>`, see [Dropdowns](#dropdowns)), `dialog/` (focus-trapped modal & async confirm dialog), `sheet/` (mobile bottom action sheet), `quickpick/` (live fuzzy filter & grouped picker), `form/` (field rows, text input, switch, select, value segmented, grouped list, radio group), `tree/` (collapsible keyboard-navigable tree), `badge/` (capsule badge, harness/status tag, pulsing status dot), `notice/` (`Notice` & `EmptyState`), `splitter/` (pointer/keyboard resize handle), `agentpicker/` and `workdirpicker/` (the agent cards and the folder browser, see [Choosing an agent or a folder](#choosing-an-agent-or-a-folder)), `indexbar/` (A–Z jump column beside a grouped list — click, drag or arrow keys; hides while its list does not scroll; `indexKeyOf` files Han labels under their pinyin initial through the `zh` collator's CLDR index boundaries, and `compareIndexLabels` orders a list to match), and barrel `index.ts` |
+| `client/components/` | Reusable accessible `lit-html` + `--fh-*` workbench UI component library (only imports `base/`, `services/`, `i18n/`): `list/` (grouped list, keyboard nav, row `⋯` menu, empty state, multi-select), `searchbox/` (`<fh-search>`, every search box), `filterbar/` (search, pinned/panel chips, sort, persistence, i18n), `actionbar/`, `tabs/` (permanent tab strip + `nav`/`value` segmented control), `menu/` (fixed viewport-clamped context menu + `OverlayManager`), `dropdown/` (`<fh-dropdown>` and `<fh-combobox>`, see [Dropdowns](#dropdowns)), `dialog/` (focus-trapped modal & async confirm dialog), `sheet/` (mobile bottom action sheet), `quickpick/` (live fuzzy filter & grouped picker), `form/` (field rows, text input, switch, select, value segmented, grouped list, radio group), `tree/` (collapsible keyboard-navigable tree), `badge/` (capsule badge, harness/status tag, pulsing status dot), `notice/` (`Notice` & `EmptyState`), `splitter/` (pointer/keyboard resize handle), `agentpicker/` and `workdirpicker/` (the agent cards and the folder browser, see [Choosing an agent or a folder](#choosing-an-agent-or-a-folder)), `indexbar/` (A–Z jump column beside a grouped list — click, drag or arrow keys; hides while its list does not scroll; `indexKeyOf` files Han labels under their pinyin initial through the `zh` collator's CLDR index boundaries, and `compareIndexLabels` orders a list to match), and barrel `index.ts` |
 | `client/workbench/contracts.ts` | Frozen `DockEngine`, `PanelComponent`, `PanelRef`, and `LayoutState` (v1) contracts |
 | `client/workbench/dock/` | Dynamic & static dock engines: `splitview.ts` (pure 1D size math + pointer-drag `SplitView`), `gridview.ts` (binary row/column editor group tree + split/merge/normalize), `group.ts` (`EditorGroup` with single-tab titlebar / multi-tab strip — kept with its ☰ when the group is empty under `alwaysShowTabs`, a phone's only way back to the list — reorder, dirty dot, and one `.wb-group-end` box after the tabs holding the active panel's `PanelRef.setActions` buttons and then the `renderHeaderEnd` hook's. The topic editor puts its tools there, and workbench.css hides its own title row inside an editor group unless the shell is `is-single-topic`, where the strip is the thing hidden), `dnd.ts` (pointer-event `DockDndController` with ghost, drop zones, Esc cancel, `allowSplit`), `serialize.ts` (`LayoutState` v2 validation, the v1 → v2 migration that drops views parked in side parts so each reopens where its contribution now says, missing-component pruning, `aa_layout` persistence), `engine.ts` (`DynamicDockEngine` implementing `DockEngine` + `onDidActiveTopicChange`), `layout-commands.ts` (17 layout commands, shortcuts, and `buildMoveViewMenuItems`), and `static.ts` (legacy P1 static engine) |
 | `client/workbench/parts/` | Workbench layout parts: `activity-bar.ts` (52px nav rail with SVG icons & badges; `side: 'secondary'` mirrors it at the right edge, `accepts` picks which registered items it shows, `is-open` marks an item whose view is showing in the bottom panel), `sidebar-part.ts` (both side bars: title, actions, `⋯`, ×, and a tab strip only when a panel no activity reaches is there), `secondary-part.ts` (`SidebarPart` at `position: 'secondary'`), `panel-part.ts` (resizable bottom panel; each with header `⋯` move-view menu trigger and tab context menu), and `status-bar.ts` (22px left/right aligned status bar) |
@@ -620,9 +620,10 @@ Its own Escape and outside click close it, rather than joining the page-wide ove
 is a menu in the composer, not a window over the page.
 
 **On a phone the strip is two lines, and neither wraps** (`composer.css`, the 640px block). The
-chips (agent, model, effort, permissions, the agent's own settings) are one sideways-scrolling
-line with the working directory after it; the readings (context, cache, quota, cost) are a second
-one. Decisions in it:
+chips (agent, permissions, the agent's own settings) are one sideways-scrolling line with the
+working directory after it and the power button at its end; the readings (context, cache, quota,
+cost) are a second one. Model and effort are in the composer's box. 4.16.0 put it all on one line,
+which filled a phone with the cost cut off; it went back to two. Decisions in it:
 
 - **The directory and the agent give way before anything scrolls.** `.st-who` and `.wb-topic-dir`
   both start from `flex-basis: 0`, so neither can push the other onto a second line of the
@@ -630,7 +631,11 @@ one. Decisions in it:
   directory before. They grow to `max-content`, the chips 1000 times faster, so the directory is
   the first to sit at its 64px floor; inside `.st-who` only the agent can shrink (to 56px); only
   then does the line scroll. The row still wraps, but only to put `.st-info` under it.
-- **Each line keeps its scroll across a repaint** (`paintStatus` restores `scrollLeft`): the strip
+- **The readings fit, they do not scroll.** Real quota labels (`Claude 5h 93% (4h 3m)`, two of them) ran off
+  a phone when they did. `format.ts` marks what can go (`.st-fine`: the family all shown pools share, the
+  smaller unit of a countdown; `.st-reset`, `.st-cache`) and the 640px block hides it until the strip is
+  opened; during a turn the step takes the place of cache, cost and resets. What still does not fit wraps.
+- **The chips' line keeps its scroll across a repaint** (`paintStatus` restores `scrollLeft`): the strip
   is redrawn from HTML when a switch opens or the countdown ticks, which would otherwise throw a
   reader who had scrolled to the permission switch back to the start the moment it opened.
 - **The cost goes last** on that line (`.st-cost`, CSS `order`), as the reading nobody acts on
@@ -872,6 +877,8 @@ terminal, which is a topic tool kept off the header and the tab strip for it.
   loads so one project is never shown under another's name, and its open folders are remembered apart
   from the window's. Its view is registered with `ownButton`: no activity leads to it, so its part draws
   no tab strip.
+- **Browser** is the BrowserMux plugin's own activity, found by its id (`BROWSER_ACTIVITY_PREFIX`), so it is
+  there only while that plugin offers it. **Side chat** makes what is in the box a `/btw` (`startAside`).
 - **The number on Changes** (`features/changes/changed-count.ts`) is one `git status` for the topic in
   front, 1.2 s after it came there and when its turn ends. Never on a timer: it runs on the agent's machine.
 - **Where it fits** is decided from the editor's width (`quickLayout` → `data-quick`), since two docked
@@ -964,7 +971,7 @@ pulse, a last run that did not end `ok` is red, an active task is the dim blue o
 and paused/expired/done are the grey of an idle row, with the title dimmed to match. The list is
 still a poll, so an open menu re-finds its row after every repaint and closes when the task is gone.
 
-Above the cards sits a `makeFilterBar` instance of its own, mounted outside `#schedules-list`
+Above the cards sits a `createFilterBar` instance of its own, mounted outside `#schedules-list`
 because that list is redrawn with innerHTML on every poll. Its search covers the name, the prompt
 or command and the target; its sort is Status, Next run, Last run or Created, either direction,
 with a row that has no value for the field kept last. The keyword, selection and sort persist in
@@ -1461,6 +1468,14 @@ This page can fold a line itself, so it asks for more of it and does the cutting
   the command and never the ✓ — the one part that says the tool is done. `room.ts` hands it
   `toolGlyph` (`icons.ts`) for a tool bubble, which draws the head emoji, a sub-agent's `↳` and
   the ✓ / ✗ as [icons](#icons); a sub-agent report goes through it without, its `🔔` left as text.
+- **A run folds to one line** (`transcript/steps.ts`): `readSteps` reads the rows back from the markup above,
+  so bubbles kept from before fold too; change the two together. `liveSteps` is the bubble the running turn
+  ends in (`transcript/index.ts` `_readEnd`), which keeps its last row and any unfinished one in view. It is
+  told from the log's order and the topic's `running`, never from a row without a ✓: a turn cut off leaves
+  those behind. `ScrollManager.keepPlace` holds the reader's place when a bubble above folds.
+- **`PlatformCapabilities.toolNotes`** puts what a command is for before it (`ToolEvent.note`, from
+  `agent-common.ts` `commandNote`): `Bash: {note} · "{command}"`, which `noteHtml` splits into `.tl-n` and
+  `.tl-p`. No other platform asks for it, so their lines are unchanged.
 - **The page** keeps which lines are open per message key, in script state rather than as a class
   on the element: a bubble is edited at every tool start and finish, and each edit rewrites its
   markup, so a class would snap shut at the next ✓. `foldLines` stamps the state into the markup
@@ -1755,6 +1770,18 @@ extend that window's `HTMLElement`. The page's bundle does it on load. Under Vit
 registers them in each jsdom file's window, and a test that makes a `new JSDOM()` of its own calls
 `defineDropdownElements(dom.window)` — without it the elements stay unknown tags and `value` is a
 plain property.
+
+## Search boxes
+
+**Every search field on the page is an `<fh-search>`** (`client/components/searchbox/`) around a plain
+`<input>` with a placeholder. The element adds the magnifier (unless a `.fh-search-icon` is written in
+it) and the clear button, which empties the field and fires the same `input` event typing does, so a
+view listens to its input and nothing else. Buttons that act on the search go after the input, in the
+box, as `.fh-search-btn`. The look, its phone size (16px text, or Safari zooms the page) included, is
+one block in `components.css`; a view's own stylesheet only places the box. `createFilterBar` draws one
+with its filter and sort buttons in it, or puts those into a box it is given (`searchBox`, History's,
+which searches on Enter). `searchbox/index.test.ts` fails on a `type="search"` field outside one. Each
+window registers the element for itself, as the dropdowns do (`defineSearchElement(win)`).
 
 ## A message to another topic
 

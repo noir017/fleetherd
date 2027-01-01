@@ -201,8 +201,7 @@ button:disabled{opacity:.5;cursor:default}
 .wb-topic-editor .mp-grab{display:none}
 .wb-topic-editor .mp-head{padding:10px 8px 8px 14px;border-bottom:1px solid var(--fh-line)}
 .wb-topic-editor .mp-title b{font-size:var(--fh-fs-ui);color:var(--fh-fg-hi)}
-.wb-topic-editor #mp-filter{margin:8px 10px 4px;min-height:30px;padding:4px 8px;border:1px solid var(--fh-input-line);border-radius:var(--fh-radius-ctrl);background:var(--fh-input);color:var(--fh-fg-hi)}
-.wb-topic-editor #mp-filter:focus{border-color:var(--fh-accent)}
+.wb-topic-editor .wb-mp-search{flex:none;margin:8px 10px 4px}
 .wb-topic-editor .mp-opt{min-height:34px;padding:5px 12px;color:var(--fh-fg)}
 .wb-topic-editor .mp-opt:hover,
 .wb-topic-editor .mp-opt:focus-visible{background:var(--fh-hover)}
@@ -225,18 +224,28 @@ button:disabled{opacity:.5;cursor:default}
   .plan-h{min-height:32px;font-size:var(--fh-fs-xs)}
   .wb-topic-goal{margin:-2px 0 6px;font-size:var(--fh-fs-xs)}
   .sat-h{min-height:32px;font-size:var(--fh-fs-xs)}
-  /* One line that scrolls sideways when it runs out of room; wrapped, it took two or three rows of a
-     phone. The way to end the agent stays at its end. */
-  .wb-topic-editor .wb-topic-status-row{flex-wrap:nowrap;gap:0 12px;height:32px;margin:2px 0 0;padding:0 0 0 8px;font-size:var(--fh-fs-xs);overflow-x:auto;overflow-y:hidden;scrollbar-width:none;overscroll-behavior-x:contain}
-  .wb-topic-editor .wb-topic-status-row::-webkit-scrollbar{display:none}
+  /* Two lines, and neither wraps: who answers, with what permissions and where, with the way to end
+     the agent at its end; under it the readings. The chips and the directory both start from a basis
+     of 0, so neither can push the other onto another line, and the directory gives way first (README,
+     "On a phone the strip is two lines"). The readings are said short, all of them on a tap. */
+  .wb-topic-editor .wb-topic-status-row{gap:0 12px;margin:2px 0 0;padding:0 0 0 8px;font-size:var(--fh-fs-xs)}
   .wb-topic-editor .wb-topic-status:not([hidden]),
   .wb-topic-editor #status:not([hidden]){font-size:var(--fh-fs-xs)}
-  .wb-topic-editor :is(.st-who,.st-info){flex:none;flex-wrap:nowrap;gap:0 12px;white-space:nowrap}
+  .wb-topic-editor :is(.st-who,.st-info){flex-wrap:nowrap;gap:0 12px;min-width:0;white-space:nowrap;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;overscroll-behavior-x:contain}
+  .wb-topic-editor :is(.st-who,.st-info)::-webkit-scrollbar{display:none}
+  .wb-topic-editor .st-who{flex:1000 1 0;max-width:max-content}
+  .wb-topic-editor :is(.st-who,.st-info)>*{flex:none}
+  .wb-topic-editor .st-who>.st-agent{flex:0 1 auto;min-width:min(56px,calc(var(--n,99)*1ch));display:block;overflow:hidden;text-overflow:ellipsis}
   .wb-topic-editor .wb-topic-status-row .st-model{min-height:32px;margin:0;padding:0}
-  .wb-topic-editor .wb-topic-dir{max-width:38%;font-size:var(--fh-fs-xs)}
+  .wb-topic-editor .wb-topic-dir{flex:1 1 0;min-width:min(64px,calc(var(--n,99)*1ch + 18px));max-width:max-content;font-size:var(--fh-fs-xs)}
+  .wb-topic-editor .wb-topic-power{order:3;width:34px;height:32px;margin-left:auto}
+  .wb-topic-editor .st-info{order:4;flex:1 0 100%;flex-wrap:wrap;gap:0 8px;min-height:22px;margin-left:0;line-height:22px}
+  .wb-topic-editor .st-info>.st-live{flex:0 1 auto;min-width:0}
+  .wb-topic-editor .st-live-x{min-width:0;overflow:hidden;text-overflow:ellipsis}
+  #status:not(.open) .st-fine,
+  #status:not(.open) .st-info:has(>.st-live) :is(.st-reset,.st-cost,.st-cache){display:none}
   /* The running cost is the reading nobody acts on mid-conversation: a narrow screen leaves it off the edge. */
   .wb-topic-editor .st-info>.st-cost{order:1}
-  .wb-topic-editor .wb-topic-power{position:sticky;right:0;width:34px;height:32px;border-radius:0;background:var(--fh-bg)}
 
   .wb-topic-editor :is(.wb-topic-attach,.wb-topic-mic,.wb-topic-send,.wb-topic-stop,#row button[type="submit"],#mic){width:40px;height:40px}
   .wb-topic-editor .wb-topic-mic.rec{width:auto;border-radius:20px}
@@ -247,13 +256,13 @@ button:disabled{opacity:.5;cursor:default}
   .wb-topic-editor .wb-send-icon svg{width:20px;height:20px}
 
   /* Mobile model picker bottom sheet content */
-  .wb-topic-editor .wb-topic-model-pop,
-  .wb-topic-editor #model-pop{position:fixed;left:0;right:0;bottom:0;width:100%;max-height:80dvh;z-index:40;padding:6px 0 calc(10px + env(safe-area-inset-bottom,0px));background:var(--fh-bg-widget);border:0;border-top:1px solid var(--fh-line);border-radius:14px 14px 0 0;box-shadow:0 -8px 32px var(--shadow-sm)}
+  .wb-topic-editor :is(.wb-topic-model-pop,#model-pop),
+  .wb-topic-editor :is(.wb-topic-model-pop,#model-pop).at-end{position:fixed;left:0;right:0;bottom:0;width:100%;max-height:80dvh;z-index:40;padding:6px 0 calc(10px + env(safe-area-inset-bottom,0px));background:var(--fh-bg-widget);border:0;border-top:1px solid var(--fh-line);border-radius:14px 14px 0 0;box-shadow:0 -8px 32px var(--shadow-sm)}
   .wb-topic-editor .mp-grab{display:block;flex:none;width:38px;height:5px;margin:2px auto 10px;border-radius:3px;background:var(--fh-input-line)}
   .wb-topic-editor .mp-head{padding:0 12px 12px 20px;border-bottom:1px solid var(--fh-line)}
   .wb-topic-editor .mp-title b{font-size:var(--fh-fs-lg);color:var(--fh-fg-hi)}
   .wb-topic-editor #mp-agent{font-size:var(--fh-fs-sm);color:var(--fh-fg-dim)}
-  .wb-topic-editor #mp-filter{margin:12px 16px 6px;height:38px;min-height:38px;padding:0 12px;border-radius:10px;font-size:var(--fh-fs-body)}
+  .wb-topic-editor .wb-mp-search{margin:12px 16px 6px}
   .wb-topic-editor .mp-opt{min-height:52px;padding:0 20px;gap:12px;border-bottom:1px solid var(--fh-line);font-size:var(--fh-fs-lg);color:var(--fh-fg-hi)}
   .wb-topic-editor .mp-opt:last-child{border-bottom:0}
   .wb-topic-editor .mp-opt.on{background:transparent;color:var(--fh-link)}
@@ -265,4 +274,7 @@ button:disabled{opacity:.5;cursor:default}
   .wb-topic-editor .mp-foot{padding:10px 20px 4px;font-size:var(--fh-fs-sm)}
   .wb-topic-editor .wb-topic-btw,
   .wb-topic-editor #btw{left:8px;right:8px;bottom:calc(100% + 6px);max-height:min(55dvh,480px)}
+}
+@media (max-width: 389px) {
+  #status:not(.open) .st-reset{display:none}
 }

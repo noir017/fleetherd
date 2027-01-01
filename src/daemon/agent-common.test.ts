@@ -5,9 +5,25 @@ import path from 'node:path';
 import type { AgentDef } from '../config/schema.js';
 import type { Welcome } from '../remote/connection.js';
 import type { RemoteHost } from '../remote/host.js';
-import { buildAgentEnv, buildHarnessEnv, expandHome, prepareRemoteSpawn, prependPath, sessionDirectory, windowsSpawnOptions } from './agent-common.js';
+import { buildAgentEnv, buildHarnessEnv, buildInputPreview, commandNote, expandHome, prepareRemoteSpawn, prependPath, sessionDirectory, windowsSpawnOptions } from './agent-common.js';
 import type { AgentProvision } from './provision.js';
 import { shellLaunch } from './shell-run.js';
+
+describe('what a tool row says', () => {
+  it('shows what a search looks for, and where', () => {
+    expect(buildInputPreview({ path: 'src/login', pattern: 'rateLimit' })).toBe('rateLimit · src/login');
+    expect(buildInputPreview({ SearchPath: '/w', Query: 'rateLimit' })).toBe('rateLimit · /w');
+    expect(buildInputPreview({ pattern: '*.ts' })).toBe('*.ts');
+    expect(buildInputPreview({ path: 'src/login' })).toBe('src/login');
+  });
+
+  it('takes what a command is for from the harnesses that ask for it, and from commands only', () => {
+    expect(commandNote({ command: 'npx vitest', description: ' Run the tests ' })).toBe('Run the tests');
+    expect(commandNote({ CommandLine: 'ls', toolSummary: 'List files', toolAction: 'Listing' })).toBe('List files');
+    expect(commandNote({ command: 'ls' })).toBeUndefined();
+    expect(commandNote({ title: 'Bug', description: 'An issue body' })).toBeUndefined();
+  });
+});
 
 describe('buildHarnessEnv', () => {
   it('strips nested Claude session markers but keeps the configured CLI executable', () => {

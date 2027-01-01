@@ -186,6 +186,7 @@ const CAPABILITIES: PlatformAdapter['capabilities'] = {
    * edit of its bubble, and a heredoc'd script can run to pages — past this it keeps its `…`.
    */
   toolPreviewLimit: 2_000,
+  toolNotes: true,
   thoughts: true,
   // maxEditsPerMessage is deliberately absent: nothing here refuses an edit after N of them.
 };

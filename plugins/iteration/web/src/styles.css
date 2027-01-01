@@ -59,9 +59,7 @@
 
 /* ── The task list ── */
 .itp-toolbar-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-.itp-search{position:relative;flex:1;min-width:12em;display:flex;align-items:center}
-.itp-search .itp-ic{position:absolute;left:9px;color:var(--fh-fg-dim);pointer-events:none}
-.itp-search input{width:100%;padding-left:30px}
+.itp-search{flex:1;min-width:12em}
 .itp-add{margin-top:8px}
 .itp-batch:empty,.itp-empty:empty{display:none}
 .itp-batchbar{margin-top:10px}
