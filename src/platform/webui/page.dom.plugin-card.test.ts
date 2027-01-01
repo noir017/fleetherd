@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { WebuiConfigSchema } from '../../config/platform-schemas.js';
-import type { PluginCard } from '../../types.js';
+import { PLUGIN_CARD_ICONS, type PluginCard } from '../../types.js';
 import { renderWebPluginCard } from '../web-markdown.js';
 import { diskTranscriptStore } from './index.js';
 import { message, open, sync, tick } from './page.dom.test-helpers.js';
@@ -73,6 +73,18 @@ describe('webui page: gateway plugin topic cards (R01)', () => {
       messageId: 'm1',
       buttonId: 'pcd:crd_1:btn:approve',
     });
+  });
+
+  it('draws every icon a card may name', async () => {
+    const h = await open();
+    const cards = PLUGIN_CARD_ICONS.map((icon, i) =>
+      cardMsg(`m${i}`, { cardId: `crd_${i}`, pluginId: 'iter', title: icon, icon, state: 'open', version: 1 }),
+    );
+    await h.emit(sync(T, cards, [T]));
+    const drawn = [...h.doc.querySelectorAll<HTMLElement>('#log .pcard')]
+      .filter((el) => el.querySelector('.pcard-ic svg'))
+      .map((el) => el.querySelector('.pcard-title')!.textContent);
+    expect(drawn).toEqual([...PLUGIN_CARD_ICONS]);
   });
 
   it("opens the plugin's own view from a card button, in this topic, without a click for the gateway", async () => {

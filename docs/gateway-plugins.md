@@ -345,6 +345,7 @@ Plugins granted `ui.cards` post declarative cards with `cards.post` and change t
 
 - **Where**: topics the plugin manages, and any other topic where an agent has called one of its [session actions](#session-actions-and-mcp-tools). That second kind lasts until the conversation ends or the gateway restarts; cards already posted can still be updated after that. Anything else is refused with `-32008` (`not_topic_owner`).
 - **Same card again**: posting with the `cardKey` of a card still open in that topic updates it.
+- **Icon**: `icon` is one of `bell`, `bolt`, `browser`, `check`, `clock`, `done`, `failed`, `folder`, `git`, `note`, `pause`, `play`, `search`, `star`, `tag`; any other name is refused.
 - **Buttons**: a click is delivered as `card.action` on the `gateway.cards` event source, and the topic shows as waiting for the person while such a button is up.
 - **Buttons that open a view**: give the action `openView: { view, params?, key? }`, naming one of the plugin's `contributes.views` (`params` up to 4 KiB). The Web UI opens it beside the topic (full page on a phone). A view already open under the same `key` comes forward with the new `params`. No event is sent, `closeOnAction` does not apply, and the topic does not show as waiting. Other platforms show a line saying to open the topic in the web UI.
 

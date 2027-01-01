@@ -20,6 +20,7 @@ export const CARD_EVENT_TYPES = {
 export type CardIcon =
   | 'bell'
   | 'bolt'
+  | 'browser'
   | 'check'
   | 'clock'
   | 'done'
