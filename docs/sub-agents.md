@@ -103,7 +103,7 @@ the topic from the conversation library — the same rows `sessions read` reads,
 `--role`/`--turn`/`--turns`/`--since`/`--grep` filters. `--reply` gives the reply of the
 last turn that ended normally and said something, whole: turns the sub-agent then ran by itself without
 a word are passed over, and a later turn that was refused or ended without a reply is named beside it.
-`--full` raises the per-message cut and `--tail <n>` keeps the last `n` lines of each message,
+`--full` raises the per-message cut and `--lines <n>` keeps the last `n` lines of each message,
 so an hour-long turn is not a black box.
 
 When a sub-agent is going the wrong way, `task-send --interrupt` stops the turn it is running and

@@ -95,7 +95,7 @@ already read with `task-read` is left off the card.
   on, how long the turn has gone and its context. `fh task-status <topic>` is one topic in
   detail, with its last three tool calls. `task-read <topic>` reads its messages from the
   conversation library (newest 10 by default, `--limit <n>` for more), cut at 1500 characters each;
-  `--reply` the last finished reply whole, `--tail 20` the last 20 lines of each message, `--full`
+  `--reply` the last finished reply whole, `--lines 20` the last 20 lines of each message, `--full`
   raises the per-message cut.
 - **Finished**: read its reply — the conclusion and the evidence it names. A reply that says it
   will carry on, or is waiting for a command in the background, is not finished: wait for its next

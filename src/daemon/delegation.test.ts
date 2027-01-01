@@ -1428,14 +1428,14 @@ describe('Delegation: seeing what a sub-agent is doing', () => {
     expect(s.reply).toBe('Done: all green, 12 tests.');
   });
 
-  it('reads a whole long message with --full, and the newest lines with --tail', async () => {
+  it('reads a whole long message with --full, and the newest lines with --lines', async () => {
     const r = await withChild();
     const lines = Array.from({ length: 200 }, (_, i) => `line ${i}`);
     seedTurn(r.history, 'web#main#c1000000', [{ role: 'agent', text: lines.join('\n') }]);
     const whole = (await r.d.handle(P, { kind: 'task-read', topic: 'c1000000', full: true })) as TaskReadResult;
     expect(whole.messages[0]!.text).toBe(lines.join('\n'));
 
-    const tail = (await r.d.handle(P, { kind: 'task-read', topic: 'c1000000', tail: 3 })) as TaskReadResult;
+    const tail = (await r.d.handle(P, { kind: 'task-read', topic: 'c1000000', lines: 3 })) as TaskReadResult;
     expect(tail.messages[0]!.text).toContain('…[197 earlier lines]');
     expect(tail.messages[0]!.text.endsWith('line 197\nline 198\nline 199')).toBe(true);
   });

@@ -100,6 +100,20 @@ describe('externalAction: tasks', () => {
     expect(externalAction('tasks', { action: 'read', topic: 'c1000000', full: 'true', turn: 3, reply: false })).toMatchObject({
       action: { kind: 'task-read', topic: 'c1000000', full: true, turn: '3' },
     });
+    expect(externalAction('tasks', { action: 'read', topic: 'c1000000', lines: 20 })).toMatchObject({
+      action: { kind: 'task-read', topic: 'c1000000', lines: 20 },
+    });
+    expect(() => externalAction('tasks', { action: 'read', topic: 'c1000000', tail: 20 })).toThrow(/lines.*limit/);
+    const tasksProps = (externalToolDefinition('tasks').inputSchema as { properties: Record<string, unknown> }).properties;
+    expect(tasksProps.lines).toBeDefined();
+    expect(tasksProps.tail).toBeUndefined();
+    const trustedTasksProps = (externalToolDefinition('tasks', { trusted: true }).inputSchema as { properties: Record<string, unknown> }).properties;
+    expect(trustedTasksProps.lines).toBeDefined();
+    expect(trustedTasksProps.tail).toBeUndefined();
+    expect(externalAction('tasks', { action: 'read', topic: 'c1000000', lines: 15 }, { trusted: true })).toMatchObject({
+      action: { kind: 'task-read', topic: 'c1000000', lines: 15 },
+    });
+    expect(() => externalAction('tasks', { action: 'read', topic: 'c1000000', tail: 15 }, { trusted: true })).toThrow(/lines.*limit/);
     expect(externalAction('tasks', { action: 'status', topic: 'c1000000' })).toEqual({
       kind: 'task',
       action: { kind: 'task-status', topic: 'c1000000' },

@@ -208,13 +208,13 @@ describe('help topics', () => {
 });
 
 describe('task commands', () => {
-  it('builds task-read’s --full and --tail, task-send’s --interrupt, and task-status', () => {
-    expect(spec('task-read').build(['web:main/t1'], { full: true, tail: 20, limit: 5 })).toEqual({
+  it('builds task-read’s --full and --lines, task-send’s --interrupt, and task-status', () => {
+    expect(spec('task-read').build(['web:main/t1'], { full: true, lines: 20, limit: 5 })).toEqual({
       kind: 'task-read',
       topic: 'web:main/t1',
       limit: 5,
       full: true,
-      tail: 20,
+      lines: 20,
     });
     expect(spec('task-send').build(['web:main/t1', 'go'], { interrupt: true })).toEqual({
       kind: 'task-send',
@@ -275,35 +275,34 @@ describe('task commands', () => {
     expect(parse('constructor=x')).toEqual({ constructor: 'x' });
   });
 
-  it('task-read reuses the sessions-read filters, and its own --tail stays out of them', () => {
+  it('task-read reuses the sessions-read filters, uses --lines for per-message lines, and refuses --tail', () => {
     const action = spec('task-read').build(['t'], {
       role: 'tool',
       turn: 'done',
       grep: 'test',
-      tail: 5,
+      lines: 5,
     }) as Extract<IpcAction, { kind: 'task-read' }>;
-    expect(action).toMatchObject({ role: 'tool', turn: 'done', grep: 'test', tail: 5 });
+    expect(action).toMatchObject({ role: 'tool', turn: 'done', grep: 'test', lines: 5 });
     expect(spec('task-read').build(['t'], { since: 12 })).toMatchObject({ since: 12 });
-    // One `--tail`, two meanings: task-read's is lines of each message, so it must not be taken
-    // for the tool-row count sessions read refuses without --role tool.
-    expect(() => spec('task-read').build(['t'], { turns: 2, tail: 5 })).not.toThrow();
-    expect(spec('task-read').build(['t'], { turns: 2, tail: 5 })).toMatchObject({ turns: 2, tail: 5 });
+    expect(() => spec('task-read').build(['t'], { turns: 2, lines: 5 })).not.toThrow();
+    expect(spec('task-read').build(['t'], { turns: 2, lines: 5 })).toMatchObject({ turns: 2, lines: 5 });
+    expect(() => spec('task-read').build(['t'], { tail: 5 })).toThrow(/--lines.*--limit/);
     // The same validation as sessions read, from the same builder.
     expect(() => spec('task-read').build(['t'], { role: 'bot' })).toThrow(/--role must be user, agent or tool/);
     expect(() => spec('task-read').build(['t'], { turn: 'soon' })).toThrow(/--turn takes last, done/);
     expect(() => spec('task-read').build(['t'], { turn: 'last', turns: 2 })).toThrow(/use one/);
     // A page of a forward read: the first five after #3.
     expect(spec('task-read').build(['t'], { since: 3, limit: 5 })).toMatchObject({ since: 3, limit: 5 });
-    expect(() => spec('task-read').build(['t'], { tail: 0 })).toThrow(/--tail must be between 1 and 500/);
-    expect(() => spec('task-read').build(['t'], { tail: 501 })).toThrow(/--tail must be between 1 and 500/);
-    expect(spec('task-read').options.find((o) => o.flags.includes('--tail'))?.parse?.('20')).toBe(20);
+    expect(() => spec('task-read').build(['t'], { lines: 0 })).toThrow(/--lines must be between 1 and 500/);
+    expect(() => spec('task-read').build(['t'], { lines: 501 })).toThrow(/--lines must be between 1 and 500/);
+    expect(spec('task-read').options.find((o) => o.flags.includes('--lines'))?.parse?.('20')).toBe(20);
   });
 
   it('task-read --reply stands alone: it selects the turn itself', () => {
     expect(spec('task-read').build(['t'], { reply: true })).toEqual({ kind: 'task-read', topic: 't', reply: true });
     // `--full` is the one it tolerates: the reply is whole either way, and agents type them together.
     expect(spec('task-read').build(['t'], { reply: true, full: true })).toEqual({ kind: 'task-read', topic: 't', reply: true });
-    for (const extra of [{ limit: 5 }, { tail: 3 }, { role: 'agent' }, { turn: 'last' }, { grep: 'x' }]) {
+    for (const extra of [{ limit: 5 }, { lines: 3 }, { role: 'agent' }, { turn: 'last' }, { grep: 'x' }]) {
       expect(() => spec('task-read').build(['t'], { reply: true, ...extra })).toThrow(/--reply reads one turn's whole reply/);
     }
   });
