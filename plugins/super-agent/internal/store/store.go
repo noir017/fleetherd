@@ -121,6 +121,66 @@ CREATE TABLE IF NOT EXISTS inflight_ops (
 
 CREATE INDEX IF NOT EXISTS idx_inflight_ops_status_updated
 	ON inflight_ops (status, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS duty_queue (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	dedupe_key TEXT NOT NULL DEFAULT '',
+	kind TEXT NOT NULL,
+	topic_id TEXT NOT NULL DEFAULT '',
+	summary TEXT NOT NULL,
+	payload_json TEXT NOT NULL DEFAULT '{}',
+	status TEXT NOT NULL DEFAULT 'pending',
+	batch_id TEXT NOT NULL DEFAULT '',
+	created_at INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_duty_queue_status_id
+	ON duty_queue (status, id ASC);
+
+CREATE INDEX IF NOT EXISTS idx_duty_queue_batch
+	ON duty_queue (batch_id);
+
+CREATE TABLE IF NOT EXISTS duty_interventions (
+	target_key TEXT PRIMARY KEY,
+	nudge_count INTEGER NOT NULL DEFAULT 0,
+	retry_count INTEGER NOT NULL DEFAULT 0,
+	last_nudge_at INTEGER NOT NULL DEFAULT 0,
+	last_retry_at INTEGER NOT NULL DEFAULT 0,
+	last_fingerprint TEXT NOT NULL DEFAULT '',
+	same_fingerprint_count INTEGER NOT NULL DEFAULT 0,
+	quota_exhausted INTEGER NOT NULL DEFAULT 0,
+	quota_error TEXT NOT NULL DEFAULT '',
+	quota_at INTEGER NOT NULL DEFAULT 0,
+	updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS alert_state (
+	alert_key TEXT PRIMARY KEY,
+	tier TEXT NOT NULL,
+	summary TEXT NOT NULL,
+	merged_count INTEGER NOT NULL DEFAULT 1,
+	last_notified_at INTEGER NOT NULL,
+	push_status TEXT NOT NULL DEFAULT '',
+	receipt_id TEXT NOT NULL DEFAULT '',
+	updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS review_schedules (
+	review_key TEXT PRIMARY KEY,
+	trigger_key TEXT NOT NULL UNIQUE,
+	trigger_id TEXT NOT NULL DEFAULT '',
+	kind TEXT NOT NULL DEFAULT 'recheck',
+	schedule_spec TEXT NOT NULL DEFAULT '',
+	tz TEXT NOT NULL DEFAULT '',
+	topic_id TEXT NOT NULL DEFAULT '',
+	work_id TEXT NOT NULL DEFAULT '',
+	summary TEXT NOT NULL DEFAULT '',
+	status TEXT NOT NULL DEFAULT 'active',
+	fire_count INTEGER NOT NULL DEFAULT 0,
+	created_at INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL
+);
 `
 
 // WorkRecord tracks a unit of work managed by Super Agent (not raw conversation history).
@@ -227,6 +287,13 @@ func Open(dbPath string) (*Store, error) {
 
 // Path returns the filesystem path of the SQLite database.
 func (s *Store) Path() string { return s.path }
+
+// SetClock overrides the store's millisecond clock (used in deterministic tests).
+func (s *Store) SetClock(fn func() int64) {
+	if fn != nil {
+		s.now = fn
+	}
+}
 
 // Close closes the underlying SQLite connection.
 func (s *Store) Close() error {

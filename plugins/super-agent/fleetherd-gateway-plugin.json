@@ -20,7 +20,8 @@
       "agents.health",
       "ui.entries",
       "events.subscribe",
-      "operations.query"
+      "operations.query",
+      "triggers.manage"
     ]
   },
   "contributes": {
@@ -173,6 +174,48 @@
         "title": "Nudge Interval (minutes)",
         "description": "Minutes between gentle follow-up nudges for pending approvals or blocked items.",
         "group": "runtime",
+        "type": "integer",
+        "min": 1,
+        "max": 1440,
+        "default": 30
+      },
+      {
+        "key": "subscriptions.focus_events",
+        "title": "Monitor Focus Topics",
+        "description": "Watch focus-followed topics turn by turn and enqueue changes to the duty queue.",
+        "group": "subscriptions",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "subscriptions.execution_failures",
+        "title": "Monitor Execution Failures",
+        "description": "Enqueue failed topic turns into the unified duty queue (quota exhaustion is reported only).",
+        "group": "subscriptions",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "subscriptions.schedule_failures",
+        "title": "Monitor Scheduled Task Failures",
+        "description": "Enqueue gateway scheduled task failures into the unified duty queue.",
+        "group": "subscriptions",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "subscriptions.patrol_enabled",
+        "title": "Enable Incremental Patrol",
+        "description": "Periodically scan non-focus ordinary topics for new messages via a gateway trigger.",
+        "group": "subscriptions",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "notifications.alert_merge_window_minutes",
+        "title": "Alert Merge Window (minutes)",
+        "description": "Window in minutes within which duplicate anomalies with the same alertKey are merged.",
+        "group": "notifications",
         "type": "integer",
         "min": 1,
         "max": 1440,
@@ -359,6 +402,56 @@
         "id": "session.rotate",
         "title": "Rotate the underlying session at a turn boundary and return a recovery brief of unfinished items only",
         "params": "{topicId?, workKey?, agent?, cwd?, model?, effort?, reason?, injectBrief?}"
+      },
+      {
+        "id": "duty.status",
+        "title": "Show duty queue state, busy/paused flags, patrol trigger, recent interventions, and alert merge state",
+        "params": "{}"
+      },
+      {
+        "id": "duty.patrol",
+        "title": "Run an incremental patrol over non-focus ordinary topics (zero model calls when nothing changed)",
+        "params": "{nowMs?}"
+      },
+      {
+        "id": "duty.drain",
+        "title": "Attempt to drain pending duty queue items into one rotated duty batch",
+        "params": "{nowMs?}"
+      },
+      {
+        "id": "duty.notify",
+        "title": "Emit a tiered notification (normal=ledger only, important=primary topic notice, urgent=primary topic + Web Push with fallback) with duplicate merging",
+        "params": "{tier, alertKey, summary, detail?, topicId?, title?, nowMs?}"
+      },
+      {
+        "id": "duty.intervene",
+        "title": "Perform a guarded automated nudge or retry (enforces nudge interval, max auto retries, anti-loop, pause, and quota-exhausted refusal)",
+        "params": "{targetTopicId, kind?, text, workId?, nowMs?}"
+      },
+      {
+        "id": "duty.briefing",
+        "title": "Build a handover/status briefing reusing recovery brief data (optionally posting to the primary topic)",
+        "params": "{postToPrimary?, title?}"
+      },
+      {
+        "id": "review.schedule",
+        "title": "Idempotently schedule a recheck or periodic briefing via gateway triggers (one trigger per reviewKey)",
+        "params": "{reviewKey, kind?, at?, cron?, tz?, topicId?, workId?, summary?, payload?}"
+      },
+      {
+        "id": "review.reschedule",
+        "title": "Reschedule an existing recheck or periodic briefing trigger",
+        "params": "{reviewKey, at?, cron?, tz?, summary?, payload?}"
+      },
+      {
+        "id": "review.cancel",
+        "title": "Cancel and delete a scheduled recheck or periodic briefing trigger",
+        "params": "{reviewKey}"
+      },
+      {
+        "id": "review.list",
+        "title": "List scheduled rechecks and periodic briefings",
+        "params": "{status?}"
       }
     ]
   }

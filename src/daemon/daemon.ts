@@ -270,7 +270,8 @@ export class Daemon {
           ranOut: (key) => this.delegation.backgroundSettled(key),
         },
         (platform, address) => this.iterates?.at(platform, address),
-        () => this.iterates
+        () => this.iterates,
+        (info) => this.plugins?.triggers().publishScheduleFailed(info)
       );
     }
     if (iterateStore) this.iterates = this.buildIterates(iterateStore, clock);

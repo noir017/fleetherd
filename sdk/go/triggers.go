@@ -16,7 +16,8 @@ const (
 	MethodTriggersResume = "triggers.resume"
 	MethodTriggersDelete = "triggers.delete"
 
-	TriggerEventFired = "trigger.fired"
+	TriggerEventFired          = "trigger.fired"
+	TriggerEventScheduleFailed = "schedule.failed"
 )
 
 type TriggerState string
@@ -64,6 +65,19 @@ type TriggerFiredEventData struct {
 	LateMs    int64          `json:"lateMs"`
 	OneShot   bool           `json:"oneShot"`
 	Payload   map[string]any `json:"payload,omitempty"`
+}
+
+type ScheduleFailedEventData struct {
+	TaskID    string `json:"taskId"`
+	TaskName  string `json:"taskName"`
+	Kind      string `json:"kind"`
+	Error     string `json:"error"`
+	PlannedAt string `json:"plannedAt"`
+	FailedAt  string `json:"failedAt"`
+	TopicID   string `json:"topicId,omitempty"`
+	Platform  string `json:"platform,omitempty"`
+	Channel   string `json:"channel,omitempty"`
+	Thread    string `json:"thread,omitempty"`
 }
 
 type UpsertTriggerParams struct {

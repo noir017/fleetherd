@@ -47,10 +47,12 @@ func (a *App) handleEventsDeliver(ctx context.Context, raw json.RawMessage) (any
 		return map[string]any{"ack": true}, nil
 	}
 	for _, ev := range payload.Events {
-		if ev.Source != sdk.EventSourceGatewayTopics {
-			continue
+		switch ev.Source {
+		case sdk.EventSourceGatewayTopics:
+			a.handleTopicEvent(ctx, ev)
+		case sdk.TriggersEventSource:
+			a.handleTriggerEvent(ctx, ev)
 		}
-		a.handleTopicEvent(ctx, ev)
 	}
 	return map[string]any{"ack": true}, nil
 }
@@ -68,10 +70,12 @@ func (a *App) handleTopicEvent(ctx context.Context, ev sdk.PluginEvent) {
 			Actor         string `json:"actor"`
 			ControlStatus string `json:"controlStatus"`
 			PausedBy      string `json:"pausedBy"`
+			PausedAll     *bool  `json:"pausedAll,omitempty"`
 		}
 		if json.Unmarshal(ev.Data, &data) != nil || data.TopicID == "" {
 			return
 		}
+		a.onDutyControlChanged(ctx, data.TopicID, data.Action, data.ControlStatus, data.PausedAll)
 		ws, found, err := st.GetWorkSessionByTopicID(ctx, data.TopicID)
 		if err != nil || !found {
 			return
@@ -135,9 +139,15 @@ func (a *App) handleTopicEvent(ctx context.Context, ev sdk.PluginEvent) {
 		ws.ClosedAt = time.Now().UnixMilli()
 		_, _ = st.UpsertWorkSession(ctx, ws)
 
+	case sdk.EventTopicInbound:
+		a.onDutyTopicInbound(ctx, ev)
+
 	case sdk.EventTopicTurnEnded:
 		var turn sdk.TopicTurnRecord
 		if json.Unmarshal(ev.Data, &turn) != nil || turn.TopicID == "" {
+			return
+		}
+		if a.onDutyTopicTurnEnded(ctx, turn) {
 			return
 		}
 		ws, found, err := st.GetWorkSessionByTopicID(ctx, turn.TopicID)
@@ -723,6 +733,7 @@ func (a *App) actionWorkPauseAll(ctx context.Context, raw json.RawMessage, _ sdk
 	if err != nil {
 		return nil, mapSDKError(err)
 	}
+	a.setPausedAll(true)
 	a.syncTopicsFromGateway(ctx)
 	a.refreshPrimaryStatus(ctx)
 	return res, nil
@@ -743,9 +754,11 @@ func (a *App) actionWorkResumeAll(ctx context.Context, raw json.RawMessage, _ sd
 	if err != nil {
 		return nil, mapSDKError(err)
 	}
+	a.setPausedAll(false)
 	// Sync per-topic control states from gateway so individual paused/taken_over states stay intact.
 	a.syncTopicsFromGateway(ctx)
 	a.refreshPrimaryStatus(ctx)
+	_, _ = a.drainDutyQueue(ctx, 0)
 	return res, nil
 }
 

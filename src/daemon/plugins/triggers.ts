@@ -27,6 +27,7 @@ export const TRIGGERS_METHODS = {
 
 export const TRIGGER_EVENT_TYPES = {
   fired: 'trigger.fired',
+  scheduleFailed: 'schedule.failed',
 } as const;
 
 export const DEFAULT_TRIGGER_GRACE_MS = CATCH_UP_GRACE_MS;
@@ -88,6 +89,19 @@ export interface PluginTriggerFiredEventData {
   readonly lateMs: number;
   readonly oneShot: boolean;
   readonly payload?: Record<string, unknown>;
+}
+
+export interface ScheduleFailedEventData {
+  readonly taskId: string;
+  readonly taskName: string;
+  readonly kind: string;
+  readonly error: string;
+  readonly plannedAt: string;
+  readonly failedAt: string;
+  readonly topicId?: string;
+  readonly platform?: string;
+  readonly channel?: string;
+  readonly thread?: string;
 }
 
 export interface PluginTriggerClock {
@@ -305,6 +319,7 @@ export class PluginTriggerManager {
     this.eventBus.registerSource({
       name: TRIGGERS_EVENT_SOURCE,
       canReceive: (pluginId, event) => {
+        if (event.type === TRIGGER_EVENT_TYPES.scheduleFailed) return true;
         const data = event.data as { pluginId?: unknown } | undefined;
         return data?.pluginId === pluginId;
       },
@@ -366,6 +381,32 @@ export class PluginTriggerManager {
   /** Re-evaluate immediately when a plugin finishes handshake or config changes. */
   onPluginReady(_pluginId: string): void {
     if (this.started) this.look();
+  }
+
+  /** Broadcast a gateway scheduled-task failure to plugins subscribed to `gateway.triggers`. */
+  publishScheduleFailed(
+    input: Omit<ScheduleFailedEventData, 'failedAt'> & { readonly failedAt?: string }
+  ): void {
+    const failedAt = input.failedAt ?? new Date(this.clock.now()).toISOString();
+    const data: ScheduleFailedEventData = {
+      taskId: input.taskId,
+      taskName: input.taskName,
+      kind: input.kind,
+      error: input.error,
+      plannedAt: input.plannedAt,
+      failedAt,
+      ...(input.topicId ? { topicId: input.topicId } : {}),
+      ...(input.platform ? { platform: input.platform } : {}),
+      ...(input.channel ? { channel: input.channel } : {}),
+      ...(input.thread ? { thread: input.thread } : {}),
+    };
+    this.eventBus.publish({
+      source: TRIGGERS_EVENT_SOURCE,
+      object: input.taskId,
+      type: TRIGGER_EVENT_TYPES.scheduleFailed,
+      at: failedAt,
+      data,
+    });
   }
 
   reconcile(): void {

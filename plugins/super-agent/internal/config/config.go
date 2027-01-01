@@ -14,6 +14,7 @@ const (
 	DefaultMaxConcurrentWork       = 3
 	DefaultMaxAutoRetries          = 3
 	DefaultNudgeIntervalMinutes    = 30
+	DefaultAlertMergeWindowMinutes = 30
 )
 
 // RoleSpec holds raw agent/model/effort settings for one role.
@@ -41,14 +42,29 @@ type RuntimeConfig struct {
 	NudgeIntervalMinutes    int `json:"nudgeIntervalMinutes"`
 }
 
+// SubscriptionConfig controls which gateway events feed the duty queue.
+type SubscriptionConfig struct {
+	FocusEvents       bool `json:"focusEvents"`
+	ExecutionFailures bool `json:"executionFailures"`
+	ScheduleFailures  bool `json:"scheduleFailures"`
+	PatrolEnabled     bool `json:"patrolEnabled"`
+}
+
+// NotificationConfig controls alert deduplication and delivery tiers.
+type NotificationConfig struct {
+	AlertMergeWindowMinutes int `json:"alertMergeWindowMinutes"`
+}
+
 // Config is the validated Super Agent settings snapshot.
 type Config struct {
-	Revision     int           `json:"revision"`
-	PrimaryTitle string        `json:"primaryTitle"`
-	Main         RoleSpec      `json:"main"`
-	Duty         RoleSpec      `json:"duty"`
-	Work         RoleSpec      `json:"work"`
-	Runtime      RuntimeConfig `json:"runtime"`
+	Revision      int                `json:"revision"`
+	PrimaryTitle  string             `json:"primaryTitle"`
+	Main          RoleSpec           `json:"main"`
+	Duty          RoleSpec           `json:"duty"`
+	Work          RoleSpec           `json:"work"`
+	Runtime       RuntimeConfig      `json:"runtime"`
+	Subscriptions SubscriptionConfig `json:"subscriptions"`
+	Notifications NotificationConfig `json:"notifications"`
 }
 
 // ResolvedRoles holds effective main/duty/work role bindings.
@@ -69,6 +85,15 @@ func Defaults() Config {
 			MaxConcurrentWork:       DefaultMaxConcurrentWork,
 			MaxAutoRetries:          DefaultMaxAutoRetries,
 			NudgeIntervalMinutes:    DefaultNudgeIntervalMinutes,
+		},
+		Subscriptions: SubscriptionConfig{
+			FocusEvents:       true,
+			ExecutionFailures: true,
+			ScheduleFailures:  true,
+			PatrolEnabled:     true,
+		},
+		Notifications: NotificationConfig{
+			AlertMergeWindowMinutes: DefaultAlertMergeWindowMinutes,
 		},
 	}
 }
@@ -155,6 +180,7 @@ func ParseMap(revision int, raw map[string]json.RawMessage) (Config, error) {
 		{"runtime.max_concurrent_work", 1, 20, &cfg.Runtime.MaxConcurrentWork},
 		{"runtime.max_auto_retries", 0, 20, &cfg.Runtime.MaxAutoRetries},
 		{"runtime.nudge_interval_minutes", 1, 1440, &cfg.Runtime.NudgeIntervalMinutes},
+		{"notifications.alert_merge_window_minutes", 1, 1440, &cfg.Notifications.AlertMergeWindowMinutes},
 	}
 	for _, f := range intFields {
 		v, ok := raw[f.key]
@@ -166,6 +192,27 @@ func ParseMap(revision int, raw map[string]json.RawMessage) (Config, error) {
 			return cfg, e
 		}
 		*f.dst = n
+	}
+
+	boolFields := []struct {
+		key string
+		dst *bool
+	}{
+		{"subscriptions.focus_events", &cfg.Subscriptions.FocusEvents},
+		{"subscriptions.execution_failures", &cfg.Subscriptions.ExecutionFailures},
+		{"subscriptions.schedule_failures", &cfg.Subscriptions.ScheduleFailures},
+		{"subscriptions.patrol_enabled", &cfg.Subscriptions.PatrolEnabled},
+	}
+	for _, f := range boolFields {
+		v, ok := raw[f.key]
+		if !ok {
+			continue
+		}
+		b, e := decodeBool(v, f.key)
+		if e != nil {
+			return cfg, e
+		}
+		*f.dst = b
 	}
 	return cfg, nil
 }
@@ -232,4 +279,12 @@ func decodeInt(raw json.RawMessage, key string, minVal, maxVal int) (int, error)
 		return 0, fmt.Errorf("%s must be between %d and %d (got %d)", key, minVal, maxVal, n)
 	}
 	return n, nil
+}
+
+func decodeBool(raw json.RawMessage, key string) (bool, error) {
+	var b bool
+	if err := json.Unmarshal(raw, &b); err != nil {
+		return false, fmt.Errorf("%s must be a boolean", key)
+	}
+	return b, nil
 }
