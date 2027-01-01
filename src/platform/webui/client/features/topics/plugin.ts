@@ -34,13 +34,15 @@ import type { OverlayManager } from '../../services/overlays.js';
 import { StarredFiles, type StarredFilesDeps } from './starred-files.js';
 import { displayParents } from './group.js';
 import {
+  FINISHED_PAGE_SIZE,
+  managedFinishedBadge,
+  renderCompactFinishedRowHtml,
+} from './finished-rows.js';
+import {
   effectiveFinishedCount,
   FINISHED_INLINE_MAX,
   IterateSubagentsStore,
-  managedFinishedBadge,
-  renderCompactFinishedRowHtml,
   renderFinishedSubagentRows,
-  SUBAGENTS_PAGE_SIZE,
 } from './iterate-subagents.js';
 import { createTopicPrefetcher, type TopicPrefetchDeps, type TopicPrefetcher } from './prefetch.js';
 import {
@@ -481,16 +483,16 @@ function appendManagedCollapsedTopics(
   const count = collapsed.length;
   const hasFinished = collapsed.some((child) => isManagedFinished(child));
   const titleKey = isOpen ? 'topic.managedCollapsedHide' : 'topic.managedCollapsedShow';
-  const label = hasFinished ? tr('topics.iterFinishedToggle', { count }) : tr('topic.managedCollapsed', { count });
+  const label = hasFinished ? tr('topics.finishedToggle', { count }) : tr('topic.managedCollapsed', { count });
   const depth = row.depth + 1;
   items.push({
     html:
-      `<button type="button" class="wb-iter-finished-toggle" data-managed-collapsed-toggle="${text(t.id)}"` +
+      `<button type="button" class="wb-finished-toggle" data-managed-collapsed-toggle="${text(t.id)}"` +
       ` style="--depth:${depth}" aria-expanded="${isOpen ? 'true' : 'false'}" title="${text(tr(titleKey, { count }))}">` +
       `${isOpen ? icons.chevronDown : icons.chevronRight}<span>${text(label)}</span></button>`,
   });
   if (isOpen) {
-    const limit = hasFinished ? (rt.managedCollapsedLimit[t.id] ?? SUBAGENTS_PAGE_SIZE) : collapsed.length;
+    const limit = hasFinished ? (rt.managedCollapsedLimit[t.id] ?? FINISHED_PAGE_SIZE) : collapsed.length;
     const visibleCollapsed = collapsed.slice(0, limit);
     for (const child of visibleCollapsed) {
       items.push({ html: renderManagedCollapsedChildHtml(child, depth, ctx) });
@@ -498,8 +500,8 @@ function appendManagedCollapsedTopics(
     if (hasFinished && collapsed.length > visibleCollapsed.length) {
       items.push({
         html:
-          `<button type="button" class="wb-iter-finished-more" data-managed-collapsed-more="${text(t.id)}"` +
-          ` style="--depth:${depth}">${text(tr('topics.iterSubagentsMore'))}</button>`,
+          `<button type="button" class="wb-finished-more" data-managed-collapsed-more="${text(t.id)}"` +
+          ` style="--depth:${depth}">${text(tr('topics.finishedMore'))}</button>`,
       });
     }
   }
@@ -868,7 +870,7 @@ class TopicsViewPanel implements TopicsViewInstance {
       const parentId = collapsedMore.getAttribute('data-managed-collapsed-more');
       if (parentId) {
         this.rt.managedCollapsedLimit[parentId] =
-          (this.rt.managedCollapsedLimit[parentId] ?? SUBAGENTS_PAGE_SIZE) + SUBAGENTS_PAGE_SIZE;
+          (this.rt.managedCollapsedLimit[parentId] ?? FINISHED_PAGE_SIZE) + FINISHED_PAGE_SIZE;
         this.rt.paintAll();
       }
       return;

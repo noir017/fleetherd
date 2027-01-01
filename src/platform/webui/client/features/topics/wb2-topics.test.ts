@@ -650,7 +650,7 @@ describe('wb2 topics alignment', () => {
     const allFinishedRows = Array.from(view.element.querySelectorAll<HTMLButtonElement>('[data-managed-finished-topic]'));
     expect(allFinishedRows.length).toBe(25);
     // Verify role badges appear (干活 / 验收 / 主 Agent / 合入)
-    const roleTexts = new Set(Array.from(view.element.querySelectorAll('.wb-iter-role'), (r) => r.textContent?.trim()));
+    const roleTexts = new Set(Array.from(view.element.querySelectorAll('.wb-finished-role'), (r) => r.textContent?.trim()));
     expect(roleTexts.has('干活')).toBe(true);
     expect(roleTexts.has('验收')).toBe(true);
     expect(roleTexts.has('主 Agent')).toBe(true);

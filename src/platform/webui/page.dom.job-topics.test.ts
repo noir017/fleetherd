@@ -319,7 +319,7 @@ describe('iteration main topic sub-agent counts and finished list', () => {
     expect(finishedRows(h).map((el) => el.getAttribute('data-iter-subagent'))).toEqual(['f0000003', 'f0000002', 'f0000001']);
 
     // Before workbench-extras loads, relative timestamps must use main-bundle i18n (never raw `age.*` keys).
-    const ages = finishedRows(h).map((el) => el.querySelector('.wb-iter-finished-age')?.textContent?.trim() ?? '');
+    const ages = finishedRows(h).map((el) => el.querySelector('.wb-finished-age')?.textContent?.trim() ?? '');
     expect(ages.every((a) => a.length > 0 && !a.includes('age.'))).toBe(true);
 
     // Unopened live `over` topic still on gateway must NOT be labeled Read-only history; retired one must be.

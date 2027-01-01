@@ -303,19 +303,19 @@
 .topic-iter-subagents.is-running{color:var(--fh-running);font-weight:500}
 .topic-managed-status{flex-shrink:0;font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--fh-fg-dim)}
 .wb-topics-list .wb-topic-row.on .topic-managed-status{color:var(--fh-fg)}
-.wb-iter-finished-toggle,.wb-iter-finished-more,.wb-iter-finished-row{flex:none;display:flex;align-items:center;gap:6px;width:100%;padding:5px 14px 5px calc(14px + var(--depth,1) * 14px);border:0;background:none;color:var(--fh-fg-dim);font:inherit;font-size:var(--fh-fs-xs);text-align:left;cursor:pointer;min-width:0}
-.wb-iter-finished-toggle:hover,.wb-iter-finished-more:hover,.wb-iter-finished-row:hover{background:var(--fh-hover);color:var(--fh-fg)}
-.wb-iter-finished-row.on{background:var(--fh-selected);color:var(--fh-fg)}
-.wb-iter-finished-toggle svg{width:12px;height:12px;flex:none}
-.wb-iter-finished-more{color:var(--fh-accent)}
-.wb-iter-finished-more:disabled{opacity:.6;cursor:default}
+.wb-finished-toggle,.wb-finished-more,.wb-finished-row{flex:none;display:flex;align-items:center;gap:6px;width:100%;padding:5px 14px 5px calc(14px + var(--depth,1) * 14px);border:0;background:none;color:var(--fh-fg-dim);font:inherit;font-size:var(--fh-fs-xs);text-align:left;cursor:pointer;min-width:0}
+.wb-finished-toggle:hover,.wb-finished-more:hover,.wb-finished-row:hover{background:var(--fh-hover);color:var(--fh-fg)}
+.wb-finished-row.on{background:var(--fh-selected);color:var(--fh-fg)}
+.wb-finished-toggle svg{width:12px;height:12px;flex:none}
+.wb-finished-more{color:var(--fh-accent)}
+.wb-finished-more:disabled{opacity:.6;cursor:default}
 .wb-iter-finished-note{flex:none;padding:5px 14px 5px calc(14px + var(--depth,1) * 14px);color:var(--fh-fg-dim);font-size:var(--fh-fs-xs)}
-.wb-iter-role{flex:none;padding:0 5px;border:1px solid var(--fh-line);border-radius:9px;font-size:var(--fh-fs-2xs);line-height:1.4;color:var(--fh-fg-dim)}
-.wb-iter-role.is-worker{color:var(--fh-fg)}
-.wb-iter-role.is-reviewer{color:var(--fh-accent);border-color:color-mix(in srgb,var(--fh-accent) 40%,transparent)}
-.wb-iter-role.is-manager{color:var(--fh-accent);border-color:color-mix(in srgb,var(--fh-accent) 40%,transparent)}
-.wb-iter-finished-title{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--fh-fg)}
-.wb-iter-finished-age{flex:none;margin-left:auto;font-size:var(--fh-fs-2xs);color:var(--fh-fg-dim);font-variant-numeric:tabular-nums;white-space:nowrap}
+.wb-finished-role{flex:none;padding:0 5px;border:1px solid var(--fh-line);border-radius:9px;font-size:var(--fh-fs-2xs);line-height:1.4;color:var(--fh-fg-dim)}
+.wb-finished-role.is-worker{color:var(--fh-fg)}
+.wb-finished-role.is-reviewer{color:var(--fh-accent);border-color:color-mix(in srgb,var(--fh-accent) 40%,transparent)}
+.wb-finished-role.is-manager{color:var(--fh-accent);border-color:color-mix(in srgb,var(--fh-accent) 40%,transparent)}
+.wb-finished-title{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--fh-fg)}
+.wb-finished-age{flex:none;margin-left:auto;font-size:var(--fh-fs-2xs);color:var(--fh-fg-dim);font-variant-numeric:tabular-nums;white-space:nowrap}
 .topic-item.is-managed-collapsed{opacity:.78}
 .topic-item.is-managed-collapsed:hover{opacity:1}
 .wb-topic-swipe-wrap{position:relative;flex:none}
@@ -408,7 +408,7 @@
 .wb-root[data-wb-mode="mobile"] .wb-topics-list{background:var(--fh-bg);padding:0 0 12px}
 .wb-root[data-wb-mode="mobile"] .wb-topics-grp{position:sticky;top:0;z-index:1;background:var(--fh-bg);padding:14px 16px 6px;font-size:var(--fh-fs-sm)}
 .wb-root[data-wb-mode="mobile"] .wb-topics-older{min-height:44px;padding:0 16px;font-size:var(--fh-fs-ui)}
-.wb-root[data-wb-mode="mobile"] .wb-iter-finished-toggle,.wb-root[data-wb-mode="mobile"] .wb-iter-finished-more,.wb-root[data-wb-mode="mobile"] .wb-iter-finished-row{min-height:42px;padding:6px 16px 6px calc(16px + var(--depth,1) * 22px);font-size:var(--fh-fs-ui)}
+.wb-root[data-wb-mode="mobile"] .wb-finished-toggle,.wb-root[data-wb-mode="mobile"] .wb-finished-more,.wb-root[data-wb-mode="mobile"] .wb-finished-row{min-height:42px;padding:6px 16px 6px calc(16px + var(--depth,1) * 22px);font-size:var(--fh-fs-ui)}
 .wb-root[data-wb-mode="mobile"] .wb-iter-finished-note{padding:8px 16px 8px calc(16px + var(--depth,1) * 22px);font-size:var(--fh-fs-ui)}
 .wb-root[data-wb-mode="mobile"] .wb-topic-swipe-wrap{overflow:hidden;border-bottom:1px solid var(--fh-line)}
 .wb-root[data-wb-mode="mobile"] .wb-topic-swipe-actions{display:flex;position:absolute;top:0;right:0;bottom:0;z-index:1}

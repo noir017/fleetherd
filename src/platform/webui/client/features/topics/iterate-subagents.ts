@@ -1,11 +1,11 @@
 import type { IteratePanelRow, IterateSubagentItem, IterateSubagentPage } from '../../../../workbench.js';
 import { t as tr, type MessageKey } from '../../i18n/index.js';
 import { text } from '../../services/api.js';
-import { ageText } from './age.js';
+import { FINISHED_PAGE_SIZE, renderCompactFinishedRowHtml } from './finished-rows.js';
 import type { Topic, TopicIcons } from './types.js';
 
 export const FINISHED_INLINE_MAX = 5;
-export const SUBAGENTS_PAGE_SIZE = 20;
+export const SUBAGENTS_PAGE_SIZE = FINISHED_PAGE_SIZE;
 
 export interface FinishedSubagentState {
   open: boolean;
@@ -22,48 +22,10 @@ export interface FinishedSubagentState {
 type FetchSubagents = (path: string) => Promise<(IterateSubagentPage & { ok?: boolean }) | undefined>;
 
 const ROLE_LABEL: Record<IterateSubagentItem['role'], MessageKey> = {
-  pick: 'topics.iterRolePick',
-  worker: 'topics.iterRoleWork',
-  reviewer: 'topics.iterRoleCheck',
+  pick: 'topics.rolePick',
+  worker: 'topics.roleWork',
+  reviewer: 'topics.roleCheck',
 };
-
-export interface CompactFinishedRowOpts {
-  readonly badgeLabel: string;
-  readonly badgeTone?: string;
-  readonly title: string;
-  readonly finishedAt?: number | undefined;
-  readonly depth: number;
-  readonly now: number;
-  readonly hint: string;
-  readonly attrs: string;
-  readonly active?: boolean;
-}
-
-export function managedFinishedBadge(badge: string | undefined): { readonly label: string; readonly tone: string } {
-  const key = badge?.trim().toLowerCase() ?? '';
-  if (!key) return { label: '', tone: '' };
-  if (key === 'work' || key === 'worker') return { label: tr('topics.iterRoleWork'), tone: 'worker' };
-  if (key === 'review' || key === 'reviewer') return { label: tr('topics.iterRoleCheck'), tone: 'reviewer' };
-  if (key === 'pick') return { label: tr('topics.iterRolePick'), tone: 'pick' };
-  if (key === 'manager') return { label: tr('topics.managedRoleManager'), tone: 'manager' };
-  if (key === 'landing') return { label: tr('topics.managedRoleLanding'), tone: 'pick' };
-  return { label: badge!.trim(), tone: '' };
-}
-
-export function renderCompactFinishedRowHtml(opts: CompactFinishedRowOpts): string {
-  const when = opts.finishedAt ? ageText(Math.max(0, opts.now - opts.finishedAt), true) : '';
-  const badgeClass = opts.badgeTone ? `wb-iter-role is-${text(opts.badgeTone)}` : 'wb-iter-role';
-  const badgeHtml = opts.badgeLabel ? `<span class="${badgeClass}">${text(opts.badgeLabel)}</span>` : '';
-  const activeCls = opts.active ? ' on' : '';
-  return (
-    `<button type="button" class="wb-iter-finished-row${activeCls}" ${opts.attrs}` +
-    ` style="--depth:${opts.depth}" title="${text(opts.hint)}">` +
-    `${badgeHtml}` +
-    `<span class="wb-iter-finished-title">${text(opts.title)}</span>` +
-    `${when ? `<span class="wb-iter-finished-age">${text(when)}</span>` : ''}` +
-    `</button>`
-  );
-}
 
 function emptyState(): FinishedSubagentState {
   return {
@@ -305,10 +267,10 @@ export function renderFinishedSubagentRows(opts: RenderFinishedOpts): { readonly
   if (collapsedByRule) {
     out.push({
       html:
-        `<button type="button" class="wb-iter-finished-toggle" data-iter-finished-toggle="${text(iterId)}"` +
+        `<button type="button" class="wb-finished-toggle" data-iter-finished-toggle="${text(iterId)}"` +
         ` aria-expanded="${state.open ? 'true' : 'false'}" style="--depth:${depth}">` +
         `${state.open ? icons.chevronDown : icons.chevronRight}` +
-        `<span>${text(tr('topics.iterFinishedToggle', { count: effectiveCount }))}</span></button>`,
+        `<span>${text(tr('topics.finishedToggle', { count: effectiveCount }))}</span></button>`,
     });
     if (!state.open) return out;
   }
@@ -335,9 +297,9 @@ export function renderFinishedSubagentRows(opts: RenderFinishedOpts): { readonly
   if (state.hasMore) {
     out.push({
       html:
-        `<button type="button" class="wb-iter-finished-more" data-iter-finished-more="${text(iterId)}"` +
+        `<button type="button" class="wb-finished-more" data-iter-finished-more="${text(iterId)}"` +
         ` style="--depth:${depth}"${state.loading ? ' disabled' : ''}>` +
-        `${text(tr(state.loading ? 'topics.iterSubagentsLoading' : 'topics.iterSubagentsMore'))}</button>`,
+        `${text(tr(state.loading ? 'topics.iterSubagentsLoading' : 'topics.finishedMore'))}</button>`,
     });
   }
 

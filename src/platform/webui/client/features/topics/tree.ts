@@ -235,6 +235,7 @@ export function turnsBelow(id: string, topics: readonly RunRow[]): boolean {
  */
 function iterateGoing(t: Topic, topics: readonly Topic[]): boolean {
   const mark = t.iterate;
+  if (!mark) return false;
   const row = mark && iterateRowOf(t, topics);
   if (!row || (mark.role !== 'main' && (mark.role !== 'worker' || mark.job === undefined || !iterateJobs(row).some((l) => l.n === mark.job)))) return false;
   const line = mark.job === undefined ? undefined : row.lines?.find((l) => l.n === mark.job);
@@ -278,6 +279,12 @@ export function isManagedSectionMain(t: Topic): boolean {
   return m.role === 'work' && Boolean(m.groupRoot) && !isManagedCollapsed(t);
 }
 
+/** A parent topic that may surface a `review` result even while child topics are still busy. */
+function allowsReviewWhileBusy(t: Topic): boolean {
+  if (t.managed?.section) return true;
+  return Boolean(t.iterate);
+}
+
 /**
  * The section a topic needs the person in, or null. A question and a proposal wait wherever the
  * person is, the topic in front of them included. A result does not: one on screen is being read, and
@@ -291,7 +298,7 @@ export function needsGroup(t: Topic, view: ListView): NeedsGroup | null {
   if (group === 'decide') return group;
   if (view.onScreen.includes(t.id)) return null;
   if (group === 'review' && t.managed?.section && !isManagedSectionMain(t)) return null;
-  return group === 'review' && !t.iterate && !t.managed?.section && busyBelow(t.id, view.topics) ? null : group;
+  return group === 'review' && !allowsReviewWhileBusy(t) && busyBelow(t.id, view.topics) ? null : group;
 }
 
 export function needsYou(t: Topic, view: ListView): boolean {
@@ -713,8 +720,8 @@ function bySection(roots: readonly Topic[], forks: TopicForest['forks'], view: L
 function hasFoldableChildren(t: Topic, ch: readonly Topic[], veiled: ReadonlySet<string>, filtering: boolean): boolean {
   if (ch.some((c) => !veiled.has(c.id))) return true;
   if (filtering) return false;
-  if (t.iterate?.role === 'main' && (t.iterate.row?.subagents?.finished ?? 0) > 0) return true;
-  return ch.some((c) => veiled.has(c.id) && isManagedCollapsed(c));
+  if (ch.some((c) => veiled.has(c.id) && isManagedCollapsed(c))) return true;
+  return t.iterate?.role === 'main' && (t.iterate.row?.subagents?.finished ?? 0) > 0;
 }
 
 function unfoldMatchedCollapsedParents(

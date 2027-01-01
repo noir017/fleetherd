@@ -86,7 +86,7 @@ function canShowReviewDot(t: Topic, nested: boolean): boolean {
 }
 
 function isPriorityReviewDot(t: Topic): boolean {
-  return t.iterate?.role === 'main' || isManagedSectionMain(t);
+  return isManagedSectionMain(t) || t.iterate?.role === 'main';
 }
 
 function dotClassFor(t: Topic, isRunning: boolean, nested: boolean): string {
@@ -241,7 +241,7 @@ function harnessBadgeHtml(t: Topic): string {
 }
 
 function managedStatusHtml(t: Topic): string {
-  if (t.iterate || !t.managed?.pluginActive || !t.managed.status) return '';
+  if (!t.managed?.pluginActive || !t.managed.status) return '';
   const locale = getLocale();
   const label = resolveLocalizedText(t.managed.status.text, locale).trim();
   if (!label) return '';
@@ -251,6 +251,7 @@ function managedStatusHtml(t: Topic): string {
 
 /** The topic whose agent a row names: in an iteration's main one and in the job under way, the one at work; else its own. */
 function atWorkOf(t: Topic, ctx: TreeRowRenderContext): Topic {
+  if (!t.iterate) return t;
   const here = iterateHere(t, ctx.topics);
   const { role, job } = t.iterate ?? {};
   if (!here || here.done || (role !== 'main' && (role !== 'worker' || job === undefined))) return t;
@@ -339,7 +340,7 @@ function wbMetaHtml(
   const outcome = t.iterate ? iterateDetailHtml(t, ctx) : o.outcome && !untitled ? outcomeDetailHtml(t, o.outcome) : undefined;
   const hc = outcome !== undefined && !t.iterate && !o.outcome?.agent ? '' : harnessBadgeHtml(atWorkOf(t, ctx));
   const fold = foldButtonHtml(row, ctx);
-  const status = managedStatusHtml(t);
+  const status = t.iterate ? '' : managedStatusHtml(t);
   const detail = outcome ?? o.sub ?? rowDetailHtml(t, ctx, untitled, Boolean(o.needs));
   const parts = [hc, status, detail].filter(Boolean);
   if (!fold && parts.length === 0) return '';
