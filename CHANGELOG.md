@@ -5,6 +5,11 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- **Iterations have a section of their own in the topic list again, with only those that are not stopped.** 4.13.0 had put them among Running and Idle. Stopped ones stay on the Iterations page.
+- **The iteration plugin's list is grouped by state: In progress, Paused, Completed and Ended, each with its number.** Finished ones used to stand between those at work.
+
 ## [4.13.1] - 2027-01-01
 
 ### Fixed
