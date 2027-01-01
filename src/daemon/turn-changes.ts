@@ -572,12 +572,21 @@ export class TurnChanges {
       deletions,
       ...(diff.truncated ? { truncated: true as const } : {}),
     };
+    await this.keepRefs(handle.ws, handle.id, record);
+    if (this.forgotten.has(handle.id)) {
+      this.log(`[changes] ${handle.id}: turn ${turn} finished after its topic was dropped; not recorded`);
+      void this.releaseRefs(handle.ws, handle.gitDir, handle.id, [record], DROPPED);
+      return;
+    }
+    if (this.gone.has(placeOf(handle.ws.host, handle.gitDir))) {
+      this.log(`[changes] ${handle.id}: turn ${turn} finished after its work tree was deleted; not recorded`);
+      return;
+    }
     const turns = (this.state.conversations[handle.id] ??= { turns: [] });
     // Kept in turn order even though the snapshots finish in their own: a slow one must not look
     // like a later turn.
     const at = turns.turns.findIndex((t) => t.turn > turn);
     turns.turns.splice(at < 0 ? turns.turns.length : at, 0, record);
-    this.keepRefs(handle.ws, handle.id, record);
     this.dropOld(handle.ws, handle.id);
     await this.save();
     // A turn that changed nothing has nothing to open; its record still keeps the numbering.
@@ -908,10 +917,10 @@ export class TurnChanges {
   // ── Keeping the objects ───────────────────────────────────────────────────
 
   /** Refs keep the two trees alive: a gc collects trees nobody points at, and our file is not git. */
-  private keepRefs(ws: Workspace, id: string, r: TurnRecord): void {
+  private keepRefs(ws: Workspace, id: string, r: TurnRecord): Promise<void> {
     const head = refHead(id, r);
     const input = `update ${head}/start ${r.startTree}\nupdate ${head}/end ${r.endTree}\n`;
-    void this.checkRefs(ws, r.gitDir, input, `turn ${r.turn}`);
+    return this.checkRefs(ws, r.gitDir, input, `turn ${r.turn}`);
   }
 
   /** Drop this conversation's oldest turns, records and refs, past KEEP_TURNS. */
@@ -938,7 +947,7 @@ export class TurnChanges {
    * "the repository is no longer reachable" a day later.
    */
   private async checkRefs(ws: Workspace, gitDir: string, input: string, why: string): Promise<void> {
-    const r = await git(ws, ['update-ref', '--stdin'], { cwd: ANYWHERE, env: { GIT_DIR: gitDir }, stdin: input });
+    const r = await git(ws, ['update-ref', '--stdin'], { cwd: ANYWHERE, env: { GIT_DIR: gitDir }, stdin: input, timeoutMs: END_TIMEOUT_MS });
     if (!r || r.code !== 0) {
       const said = r ? `${r.spawnError ?? ''}\n${r.stderr}\n${r.output.toString('utf8')}`.trim().split('\n').pop() : 'no answer';
       // Deleted with what it was of: nothing is left to release.

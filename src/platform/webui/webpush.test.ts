@@ -248,4 +248,32 @@ describe('WebPush', () => {
       fs.chmodSync(roDir, 0o700);
     }
   });
+
+  it('sets aside a malformed VAPID JWK with owner-only permissions, logs re-subscription notice, and regenerates', () => {
+    const keyFile = path.join(dir, 'vapid.json');
+    const badBody = JSON.stringify({ kty: 'EC', crv: 'P-256', x: 'bad', y: 'bad', d: 'bad' });
+    fs.writeFileSync(keyFile, badBody, { mode: 0o600 });
+
+    const errors: string[] = [];
+    vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
+      errors.push(args.map(String).join(' '));
+    });
+    let recovered: WebPush;
+    try {
+      recovered = new WebPush(dir);
+    } finally {
+      vi.restoreAllMocks();
+    }
+
+    const damaged = fs.readdirSync(dir).filter((name) => name.startsWith('vapid.json.damaged-'));
+    expect(damaged).toHaveLength(1);
+    const damagedPath = path.join(dir, damaged[0]!);
+    expect(fs.readFileSync(damagedPath, 'utf8')).toBe(badBody);
+    expect(fs.statSync(damagedPath).mode & 0o077).toBe(0);
+    expect(errors.join('\n')).toContain('subscribed browsers will need to re-subscribe');
+
+    const reopened = new WebPush(dir);
+    expect(reopened.publicKey).toBe(recovered.publicKey);
+    expect(fs.readFileSync(damagedPath, 'utf8')).toBe(badBody);
+  });
 });

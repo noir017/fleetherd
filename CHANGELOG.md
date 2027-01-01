@@ -25,6 +25,7 @@ All notable changes to this project are documented here. The format is based on
 - **Agents can decide on an iteration task that left a reply and no commit, as you can.** The session that did the task cannot decide on its own.
 - **An iteration's agents see fewer tools: six for the main agent, two for a reviewer, none for an executor.** Everything else is in `iterations`.
 - **The plan page of an iteration shows its completion criteria and constraints.**
+- **What the main agent reports in the background is also posted in the iteration's main chat**, word for word, so you need not look for its session.
 - **Two sessions can send each other 20 messages in a row before a person has to write, instead of 3.**
 - **Scheduled tasks that run in their own conversation no longer expire after 24 hours.** They run until paused, deleted or finished.
 
@@ -47,6 +48,8 @@ All notable changes to this project are documented here. The format is based on
 - **State files that cannot be read are kept as `.damaged-*` copies** instead of being overwritten by the next write; the last five of each are kept.
 - **Web UI topics no longer wait on the sending limit meant for chat platforms** when several short turns follow each other.
 - **The main chat of a built-in iteration is highlighted again when it has an unread reply.**
+- **A finished iteration task no longer shows an earlier failure.** A session that dropped after its verdict marked the task as failed and put it among what waits for you. Old marks are cleared at the next start.
+- **An agent reached by `connect` comes back sooner after a short restart.** A connection that opens but does not answer is dropped after 5 seconds and dialled again; before, the turn waited 30 seconds and failed.
 
 ## [4.11.0] - 2026-12-31
 

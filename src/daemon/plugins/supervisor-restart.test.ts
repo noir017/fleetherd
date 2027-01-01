@@ -166,6 +166,7 @@ function createMockProc(
   let closedRunCount = 0;
   let stopDelay: { ms: number; clock: FakeClock } | undefined;
   let pingHandler: () => Promise<unknown> = () => Promise.resolve({ ok: true });
+  let grantedCaps: readonly string[] = [];
 
   const cleanups = new Set<() => void>();
   const ready = new Promise<PluginHandshakeInfo>((res, rej) => {
@@ -197,6 +198,9 @@ function createMockProc(
   const fakeSession = {
     get closed() {
       return settled;
+    },
+    get grantedCapabilities() {
+      return grantedCaps;
     },
     request(method: string, _params?: Record<string, unknown>, opts?: { signal?: AbortSignal }) {
       if (settled) {
@@ -272,6 +276,7 @@ function createMockProc(
     closedCount: () => closedRunCount,
     stopped: () => stopCalled,
     resolveReady(caps: readonly string[] = []) {
+      grantedCaps = caps;
       resolveReadyFn({
         pluginId: plugin.id,
         pluginVersion: plugin.manifest.version,
