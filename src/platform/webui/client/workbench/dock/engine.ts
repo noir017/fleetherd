@@ -1,4 +1,4 @@
-import { addDisposableListener } from '../../base/dom.js';
+import { addDisposableListener, focusPanelComponent } from '../../base/dom.js';
 import { Emitter, type Event } from '../../base/event.js';
 import { type Disposable, DisposableStore, toDisposable } from '../../base/lifecycle.js';
 import type { OverlayManager } from '../../services/overlays.js';
@@ -1197,7 +1197,7 @@ export class DynamicDockEngine implements DockEngine {
     this._setActivePanel(panel.ref);
     this._syncAllParts();
     this._applyDimensions();
-    panel.component.focus?.();
+    focusPanelComponent(panel.component);
     this._emitLayoutChange();
   }
 

@@ -1,4 +1,4 @@
-import { addDisposableListener } from '../../base/dom.js';
+import { addDisposableListener, focusPanelComponent } from '../../base/dom.js';
 import { Emitter, type Event } from '../../base/event.js';
 import { type Disposable, DisposableStore, toDisposable } from '../../base/lifecycle.js';
 import type {
@@ -540,7 +540,7 @@ export class StaticDockEngine implements DockEngine {
     }
     this._setActivePanel(panel);
     this._syncAll();
-    panel.component.focus?.();
+    focusPanelComponent(panel.component);
     this._onDidLayoutChange.fire();
   }
 

@@ -1,3 +1,4 @@
+import { focusPanelComponent } from '../base/dom.js';
 import { Emitter, type Event } from '../base/event.js';
 import { combineDisposables, type Disposable, DisposableStore, toDisposable } from '../base/lifecycle.js';
 import { createEmptyState, type EmptyStateController, type EmptyStateOptions } from '../components/notice/index.js';
@@ -179,7 +180,7 @@ export function createLazyPanel(
     instance.init(latestParams, savedCtx);
     if (pendingFocus) {
       pendingFocus = false;
-      instance.focus?.();
+      focusPanelComponent(instance);
     }
   };
 
@@ -251,7 +252,7 @@ export function createLazyPanel(
       real?.update?.(params);
     },
     focus(): void {
-      if (real) real.focus?.();
+      if (real) focusPanelComponent(real);
       else if (failure) failure.el.querySelector('button')?.focus();
       else pendingFocus = true;
     },

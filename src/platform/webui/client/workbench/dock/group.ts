@@ -1,4 +1,4 @@
-import { addDisposableListener, focusSafely, setCountBadge } from '../../base/dom.js';
+import { addDisposableListener, focusPanelComponent, focusSafely, setCountBadge } from '../../base/dom.js';
 import { Emitter, type Event } from '../../base/event.js';
 import { icon } from '../../../icons.js';
 import { type Disposable, DisposableStore } from '../../base/lifecycle.js';
@@ -370,7 +370,7 @@ export class EditorGroup implements Disposable {
     managed.component.init(options.params, { id: managed.id, api: managed.ref });
 
     if (options.activate !== false || this._activePanelId === undefined) {
-      this._setActivePanelInternal(managed.id, false);
+      this._setActivePanelInternal(managed.id);
     }
 
     this._syncPanelVisibility();
@@ -396,7 +396,7 @@ export class EditorGroup implements Disposable {
     const wasActive = this._activePanelId === panelId;
     if (wasActive) {
       const nextId = pickAdjacentTabId(this.getPanelIds(), idx);
-      this._setActivePanelInternal(nextId, false);
+      this._setActivePanelInternal(nextId);
     }
 
     this._syncPanelVisibility();
@@ -422,7 +422,7 @@ export class EditorGroup implements Disposable {
     this.bodyElement.appendChild(panel.component.element);
 
     if (activate || this._activePanelId === undefined) {
-      this._setActivePanelInternal(panel.id, false);
+      this._setActivePanelInternal(panel.id);
     }
 
     this._syncPanelVisibility();
@@ -450,7 +450,7 @@ export class EditorGroup implements Disposable {
 
     if (this._activePanelId === panelId) {
       const nextId = pickAdjacentTabId(this.getPanelIds(), idx);
-      this._setActivePanelInternal(nextId, false);
+      this._setActivePanelInternal(nextId);
     }
 
     this._syncPanelVisibility();
@@ -496,14 +496,15 @@ export class EditorGroup implements Disposable {
   setActivePanel(panelId: string, focusComponent = false): void {
     const panel = this._findPanel(panelId);
     if (!panel) return;
-    const changed = this._setActivePanelInternal(panelId, focusComponent);
+    const changed = this._setActivePanelInternal(panelId);
     if (changed) {
       this._syncPanelVisibility();
       this._renderHeader();
       this._notifyDimensions();
       this._onDidChange.fire();
-    } else if (focusComponent) {
-      panel.component.focus?.();
+    }
+    if (focusComponent) {
+      focusPanelComponent(panel.component);
     }
     this._onDidFocus.fire();
   }
@@ -646,13 +647,10 @@ export class EditorGroup implements Disposable {
     };
   }
 
-  private _setActivePanelInternal(panelId: string | undefined, focusComponent: boolean): boolean {
+  private _setActivePanelInternal(panelId: string | undefined): boolean {
     if (this._activePanelId === panelId) return false;
     this._activePanelId = panelId;
     const panel = this._findPanel(panelId);
-    if (focusComponent) {
-      panel?.component.focus?.();
-    }
     this._onDidActivePanelChange.fire(panel?.ref);
     return true;
   }
