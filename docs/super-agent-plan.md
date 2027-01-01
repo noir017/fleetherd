@@ -2,9 +2,9 @@
 
 English | [简体中文](zh-CN/super-agent-plan.md)
 
-**Draft for review. Implementation is pending.** Super Agent watches for exceptions, coordinates work and reports results through one pinned topic. It performs in-depth project reviews only when the user asks. On returning, the operator can see what happened, what was handled and what still needs a decision. For shipping features see [Web UI plugins](webui-plugins.md), [conversation history](conversation-history.md) and [settings](settings.md).
+**Approved design. Implementation is pending.** Super Agent watches for exceptions, coordinates work and reports results through one pinned topic. It performs in-depth project reviews only when the user asks. On returning, the operator can see what happened, what was handled and what still needs a decision. For shipping features see [Web UI plugins](webui-plugins.md), [conversation history](conversation-history.md) and [settings](settings.md).
 
-P3 of the [roadmap](plugin-roadmap.md) covers this plugin. See groups B and C in the [backlog](super-agent-tasks.md). P4 connects the new iteration service.
+The [roadmap](plugin-roadmap.md) assigns [six deliverables](super-agent-tasks.md) to this plugin. All sources share one flow. The gateway sends events. The plugin deduplicates and queues them, then wakes the duty agent. The agent decides how to respond and records the outcome and receipts.
 
 **Users can delegate every operation to an agent.** From chat they can ask an agent to enable or disable the plugin, change settings and grants, manage sessions and iterations, and handle pending requests. When a decision is required, the user can confirm the specific action in chat. The agent carries it out and reports the result. No additional button press, Web UI visit or manual configuration edit is required. The Web UI remains available.
 
@@ -43,7 +43,13 @@ Super Agent runs independently of [Browser](browser-plugin-plan.md) and [Iterati
 
 ## 3. Gateway plugin protocol and collaboration
 
-Follow the [gateway architecture](gateway-plugin-plan.md) and [v1 wire contract](gateway-plugin-protocol.md). The Go plugin uses public SDKs to manage topics, subscribe, query history and scheduled results, and declare briefing commands, menus and session tools. Reuse existing commands. Add a clearly named tool only for a missing operation. The plugin defaults off. Scope global reads to authorized data. P3 uses a simulated provider and preserves legacy permissions. P4 connects the real service.
+Follow the [gateway architecture](gateway-plugin-plan.md) and [v1 wire contract](gateway-plugin-protocol.md). The Go plugin defaults off, uses the public SDK and scopes reads to authorized data.
+
+**Aim for zero new global MCP tools in ordinary sessions.** Handle routine assignments, follow-up and queries through chat. Use `plugin-actions` to discover operations on demand and `plugin-call` to invoke running plugins. Expose session actions only to roles that need them. Describe the purpose, target and result. Reuse existing session, schedule and iteration commands. The gateway handles activation while the plugin is offline. Chat, menus and the UI share operations.
+
+**To add an event source**, supply its identity, stable event IDs, target references, a current-state query and access to existing operations. Connect a simulated source without changing the queue, duty loop or global tools. The agent uses behavior instructions to decide urgency, reminders, investigations and briefing format.
+
+During existing checks, main and duty agents use the ordinary `fleetherd plugin-call iteration manage.view` command for progress, blockers and results. Discover other actions with `fleetherd plugin-actions iteration`. This requires no dedicated client, subscription, polling loop or database access. If Iteration is unavailable, report the gap and continue ordinary topic follow-up.
 
 | Super Agent involvement | What Super Agent does |
 | --- | --- |
@@ -90,7 +96,7 @@ Keep failed, waiting, paused and manually controlled topics visible. Restore con
 
 ### Follow-up and delivery
 
-**Monitor globally and follow selected topics closely.** The Go plugin uses events and periodic checks to detect changes in visible topics, failed schedules and blocked iterations. Checks that find no new work skip the model call. Users can ask for updates at any time.
+**Monitor globally and follow selected topics closely.** The Go plugin uses events and periodic checks to detect changes in visible topics and failed schedules. Agents check for blocked iterations during existing reviews. Checks that find no new work skip the model call. Users can ask for updates at any time.
 
 Users can flag topics for closer attention. Super Agent can also select them based on the conversation. Record the goal and watch for problems until completion or cancellation.
 
@@ -104,7 +110,7 @@ Edit the iteration queue directly through its management tools. For discussion, 
 | --- | --- | --- |
 | Plugin SQLite database | Work records, task state, pending decisions, message references, events, read positions and receipts | The Go plugin records and deduplicates by stable ID. Consult work records for current progress |
 | Gateway conversation history | Original conversations, tool calls and execution evidence | The gateway stores the originals. Sessions follow references to consult them |
-| Versioned instructions | Reporting preferences, priorities and working rules | Agents propose changes with reasons and show the diff. After confirmation in chat, an agent can apply, edit and apply, reject or roll back a change. The Web UI offers the same actions |
+| Versioned instructions | Reporting preferences, priorities and working rules | Reuse existing instruction editing and validation. Agents propose changes with reasons and show the diff. After confirmation in chat, an agent can apply, edit and apply, reject or roll back a change. The Web UI offers the same actions |
 
 Agents can use their existing knowledge bases for long-term memory. The plugin provides no memory tools and requires no knowledge base.
 
@@ -128,8 +134,8 @@ Agents can inspect and change the monitoring scope and subscribe or unsubscribe 
 | Tool permission request | Follow delegation settings | Follow delegation settings |
 | Tool invocation | No | No |
 | Scheduled task fails | Yes | Yes |
-| Iteration stalls or fails | Yes | Yes |
-| Iteration task finishes normally | No | Yes |
+
+Handle iteration stalls and failures discovered during a check in the current batch. Follow normal completions only for watched items.
 
 ### Checking turns that end normally
 
@@ -227,10 +233,10 @@ Generate Web UI settings from the manifest. Group main, duty and worker selectio
 
 - In P3 test missing usage, session replacement, recovery, input budgets and tool discovery on real harnesses. Avoid hidden per-turn instructions.
 - In P3 check cross-platform identity for multiple operators, expiry and withdrawal while queued, expiry precedence and actual worker tools. Task names alone cannot establish read-only execution.
-- In P4 verify that lowering involvement cancels queued actions beyond the new level and that queries protect restricted artifacts.
+- In S05 verify that lowering involvement cancels queued actions beyond the new level and that queries protect restricted artifacts.
 
 ## 8. Acceptance and rollback
 
 With the Web UI closed, ask an agent in an ordinary topic to enable the plugin. Assign a project task in the main chat and check the new ordinary topic, agent, working directory, first message and returned link. Verify that Super Agent dispatches work and follows up autonomously. Then ask the agent to configure delegated decisions, apply a change to instructions confirmed in chat, resolve a pending request, turn off delegation and disable the plugin. Continue the conversation in the new ordinary topic after shutdown. Check the outcome and record for each step without opening the UI.
 
-B35 exercises dispatch, pause, takeover, restart and archive reopening and records idle and inspection memory. C19 replays section 1 with a fake clock, duplicate receipts, cross-device return, expiry, duty work during a busy main chat, a busy duty agent, self-review and revocation. P4 checks all three collaboration levels. Disable delegated approval and automatic dispatch first, return valid cards to the operator, then disable the plugin. Retain work records, instruction versions and history. See [verification](verification.md).
+S03 exercises dispatch, pause, takeover, restart and archive reopening and records idle and inspection memory. S06 replays section 1 with a fake clock, duplicate receipts, cross-device return, expiry, duty work during a busy main chat, a busy duty agent, self-review and revocation. S05 checks all three collaboration levels. Disable delegated approval and automatic dispatch first, return valid cards to the operator, then disable the plugin. Retain work records, instruction versions and history. See [verification](verification.md).
