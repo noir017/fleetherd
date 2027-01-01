@@ -50,6 +50,8 @@ export interface PermissionDecisionInput {
   readonly identityVerified: boolean;
   /** True when the caller topic is a plugin-managed background topic (duty or work session). */
   readonly callerIsBackgroundTopic?: boolean;
+  /** True only when the gateway verified that a human wrote in the caller topic's current turn. */
+  readonly callerAskedByPerson?: boolean;
   readonly expectedTopicId?: string;
   readonly expectedAgentId?: string;
   readonly policy?: PermissionProxyPolicy;
@@ -65,6 +67,7 @@ export type PermissionDecisionErrorCode =
   | 'permanent_option_forbidden'
   | 'identity_unknown'
   | 'self_approval_forbidden'
+  | 'not_human_turn'
   | 'proxy_forbidden'
   | 'proxy_disabled'
   | 'presence_unknown'
@@ -372,6 +375,12 @@ export class PermissionHub {
         return {
           code: 'proxy_forbidden',
           message: 'duty and background work sessions cannot use chat_user mode',
+        };
+      }
+      if (input.callerAskedByPerson !== true) {
+        return {
+          code: 'not_human_turn',
+          message: 'chat_user permission decisions require an active human-prompted turn',
         };
       }
       return undefined;

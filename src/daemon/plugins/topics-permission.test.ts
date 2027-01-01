@@ -326,6 +326,8 @@ describe('PluginTopicManager S06 presence & permission-decide security boundarie
       isPrivateAgent: (agentId) => agentId === 'private-worker',
     });
     const tokens = new Map<string, { conversation: string; platform: string; agent: string }>();
+    // Simulated gateway turn provenance per topic: 'human' | 'scheduled' | 'plugin_or_agent' | 'idle'.
+    const turnKindByTopic = new Map<ConversationId, 'human' | 'scheduled' | 'plugin_or_agent' | 'idle'>();
     const manager = new PluginTopicManager({
       store,
       eventBus,
@@ -344,6 +346,7 @@ describe('PluginTopicManager S06 presence & permission-decide security boundarie
       isBusy: () => true,
       humanPresence: presence,
       permissionHub: hub,
+      askedByPerson: (key) => turnKindByTopic.get(key) === 'human',
       isPrivateAgent: (agentId) => agentId === 'private-worker',
       canObserveOrdinaryTopics: (pluginId) => pluginId === 'super-agent',
       consumeSessionCallToken: (_pluginId, token) => {
@@ -442,6 +445,7 @@ describe('PluginTopicManager S06 presence & permission-decide security boundarie
     if (!selfApprove.ok) expect(selfApprove.code).toBe('self_approval_forbidden');
 
     // 5. allow_always option is strictly forbidden.
+    turnKindByTopic.set(primaryTopic, 'human');
     tokens.set('tok-always', { conversation: primaryTopic, platform: 'web', agent: 'main-a' });
     const alwaysAttempt = manager.decidePermission('super-agent', {
       requestId: 'req-1',
@@ -468,7 +472,82 @@ describe('PluginTopicManager S06 presence & permission-decide security boundarie
     if (!dutySpoof.ok) expect(dutySpoof.code).toBe('proxy_forbidden');
     expect(settled).toHaveLength(0);
 
+    // 5c. Non-human turns (scheduled, plugin/other-agent, or idle) in BOTH ordinary and primary topics
+    //     must fail closed with not_human_turn even with a valid sessionCallToken.
+    const ordinaryTopic = 'web:t:main:th-ordinary' as ConversationId;
+    const nonHumanCases: Array<{
+      label: string;
+      topic: ConversationId;
+      agent: string;
+      kind: 'scheduled' | 'plugin_or_agent' | 'idle';
+    }> = [
+      { label: 'ordinary:scheduled', topic: ordinaryTopic, agent: 'some-ordinary-agent', kind: 'scheduled' },
+      { label: 'ordinary:plugin', topic: ordinaryTopic, agent: 'some-ordinary-agent', kind: 'plugin_or_agent' },
+      { label: 'ordinary:idle', topic: ordinaryTopic, agent: 'some-ordinary-agent', kind: 'idle' },
+      { label: 'primary:scheduled', topic: primaryTopic, agent: 'main-a', kind: 'scheduled' },
+      { label: 'primary:plugin', topic: primaryTopic, agent: 'main-a', kind: 'plugin_or_agent' },
+      { label: 'primary:idle', topic: primaryTopic, agent: 'main-a', kind: 'idle' },
+    ];
+    for (const c of nonHumanCases) {
+      turnKindByTopic.set(c.topic, c.kind);
+      const tok = `tok-${c.label}`;
+      tokens.set(tok, { conversation: c.topic, platform: 'web', agent: c.agent });
+      const res = manager.decidePermission('super-agent', {
+        requestId: 'req-1',
+        mode: 'chat_user',
+        decision: 'select',
+        optionId: 'opt-once',
+        reason: `non-human ${c.label}`,
+        sessionCallToken: tok,
+      });
+      expect(res.ok, c.label).toBe(false);
+      if (!res.ok) expect(res.code, c.label).toBe('not_human_turn');
+    }
+    expect(settled).toHaveLength(0);
+
+    // 5d. When askedByPerson is not wired at all, chat_user must fail closed (never default allow).
+    const unwiredManager = new PluginTopicManager({
+      store,
+      eventBus: new PluginEventBus(),
+      isPluginReady: () => true,
+      platforms: new Map(),
+      defaultPlatform: () => ({ platform: 'web', channel: 'main' }),
+      conversationKeyForMessage: () => 'web:t:main:th-work' as ConversationId,
+      openManagedTopic: async ({ platform, channel, title }) => ({
+        key: `${platform}:t:${channel}:th-unwired` as ConversationId,
+        platform,
+        address: { channel, thread: 'th-unwired' },
+        title: title ?? 'topic',
+      }),
+      sendManagedMessage: async () => 'started',
+      closeManagedSession: () => {},
+      isBusy: () => false,
+      humanPresence: presence,
+      permissionHub: hub,
+      canObserveOrdinaryTopics: (pluginId) => pluginId === 'super-agent',
+      consumeSessionCallToken: (_pluginId, token) => {
+        const ctx = tokens.get(token);
+        if (ctx) tokens.delete(token);
+        return ctx;
+      },
+      clock: { now: () => now, schedule: () => () => {} },
+    });
+    cleanups.push(() => unwiredManager.dispose());
+    tokens.set('tok-unwired', { conversation: primaryTopic, platform: 'web', agent: 'main-a' });
+    const unwiredRes = unwiredManager.decidePermission('super-agent', {
+      requestId: 'req-1',
+      mode: 'chat_user',
+      decision: 'select',
+      optionId: 'opt-once',
+      reason: 'unwired askedByPerson',
+      sessionCallToken: 'tok-unwired',
+    });
+    expect(unwiredRes.ok).toBe(false);
+    if (!unwiredRes.ok) expect(unwiredRes.code).toBe('not_human_turn');
+    expect(settled).toHaveLength(0);
+
     // 6. Valid online chat_user single-use decision settles once; duplicate fails closed.
+    turnKindByTopic.set(primaryTopic, 'human');
     tokens.set('tok-ok', { conversation: primaryTopic, platform: 'web', agent: 'main-a' });
     const okRes = manager.decidePermission('super-agent', {
       requestId: 'req-1',
@@ -493,6 +572,41 @@ describe('PluginTopicManager S06 presence & permission-decide security boundarie
     });
     expect(dupRes.ok).toBe(false);
     if (!dupRes.ok) expect(dupRes.code).toBe('not_found');
+
+    // 6b. Positive case in an ordinary topic when a human spoke in the current turn: single-use deny settles once.
+    const ordSettled: Array<string | null> = [];
+    hub.register({
+      requestId: 'req-ord-chat',
+      topicId: workTopic,
+      agentId: 'worker-a',
+      request: {
+        title: 'Run deploy script',
+        options: [
+          { optionId: 'opt-once', label: 'Allow once', allows: true, always: false },
+          { optionId: 'opt-deny', label: 'Reject', allows: false, always: false },
+        ],
+      },
+      timeoutMs: 3_600_000,
+      isWorkSession: true,
+      ownerPluginId: 'super-agent',
+      settleExternal: (optionId) => {
+        ordSettled.push(optionId);
+        return true;
+      },
+    });
+    turnKindByTopic.set(ordinaryTopic, 'human');
+    tokens.set('tok-ord-human', { conversation: ordinaryTopic, platform: 'web', agent: 'some-ordinary-agent' });
+    const ordHumanRes = manager.decidePermission('super-agent', {
+      requestId: 'req-ord-chat',
+      mode: 'chat_user',
+      decision: 'select',
+      optionId: 'opt-deny',
+      reason: 'user denied in ordinary topic chat',
+      sessionCallToken: 'tok-ord-human',
+    });
+    expect(ordHumanRes.ok).toBe(true);
+    if (ordHumanRes.ok) expect(ordHumanRes.outcome).toBe('settled');
+    expect(ordSettled).toEqual(['opt-deny']);
 
     // 7. Private agent is hidden from listPendingPermissions and denied by decidePermission.
     hub.register({

@@ -8,6 +8,7 @@ import { ConversationRegistry } from '../../src/daemon/conversation.js';
 import { ConversationStore } from '../../src/daemon/conversation-store.js';
 import { HumanPresenceTracker } from '../../src/daemon/human-presence.js';
 import { PermissionHub } from '../../src/daemon/permission-hub.js';
+import { SCHEDULED_SENDER } from '../../src/daemon/turn-senders.js';
 import { PluginScopeGrantManager } from '../../src/daemon/plugins/scope-grants.js';
 import type { SessionActionContext } from '../../src/daemon/plugins/session-actions.js';
 import { GatewayPluginSupervisor } from '../../src/daemon/plugins/supervisor.js';
@@ -89,6 +90,8 @@ function makeFakeWebAdapter(): PlatformAdapter {
       return { messageId: 'b-1' };
     },
     async editButtons() {},
+    async startTyping() {},
+    async stopTyping() {},
     topics: {
       defaultAddress: () => ({ channel: 'main' }),
       create: async () => {
@@ -113,18 +116,32 @@ function makeFakeWebAdapter(): PlatformAdapter {
   } as unknown as PlatformAdapter;
 }
 
-function makeStubFactory(): AgentFactory {
+interface HoldableStubFactory {
+  readonly factory: AgentFactory;
+  setHold(hold: boolean): void;
+  releaseAll(): void;
+}
+
+function makeStubFactory(): HoldableStubFactory {
   const sessions = new Map<string, AgentSession>();
-  return {
+  let hold = false;
+  const waiters: Array<() => void> = [];
+  const factory = {
     getOrCreate(id: string): AgentSession {
       let s = sessions.get(id);
       if (!s) {
         s = {
           conversationId: id,
           runTurn: async (_prompt: string, cb?: { onText?: (t: string) => void }) => {
+            if (hold) {
+              await new Promise<void>((resolve) => {
+                waiters.push(resolve);
+              });
+            }
             cb?.onText?.('ok');
           },
           abort: () => {},
+          setFollowUpSink: () => {},
           dispose: () => {},
           reclaimState: () => 'resumable',
           ensureSession: async () => {},
@@ -140,6 +157,16 @@ function makeStubFactory(): AgentFactory {
       sessions.delete(id);
     },
   } as unknown as AgentFactory;
+  return {
+    factory,
+    setHold(v: boolean) {
+      hold = v;
+    },
+    releaseAll() {
+      hold = false;
+      while (waiters.length > 0) waiters.shift()?.();
+    },
+  };
 }
 
 describe('Super Agent S06: offline proxy approval, presence merging, immediate revocation, and single handover', () => {
@@ -160,13 +187,14 @@ describe('Super Agent S06: offline proxy approval, presence merging, immediate r
       platforms: {
         web: { type: 'webui', host: '127.0.0.1', port: 18096, token: 'test-token-s06' },
       },
+      inbound: { mergeWindowMs: 1, maxMergeWindowMs: 1 },
     });
 
     const adapter = makeFakeWebAdapter();
     const platforms = new Map<string, PlatformAdapter>([['web', adapter]]);
     const convStore = new ConversationStore(path.join(dir, 'conversations.json'));
     const history = new HistoryStore(path.join(dir, 'history.db'));
-    const factory = makeStubFactory();
+    const stubFactory = makeStubFactory();
     const fakeClock = {
       now: () => now,
       schedule: (fn: () => void, ms: number) => {
@@ -177,7 +205,7 @@ describe('Super Agent S06: offline proxy approval, presence merging, immediate r
     const registry = new ConversationRegistry(
       cfg,
       platforms,
-      factory,
+      stubFactory.factory,
       fakeClock,
       undefined,
       convStore,
@@ -291,6 +319,7 @@ describe('Super Agent S06: offline proxy approval, presence merging, immediate r
           },
           humanPresence: presence,
           permissionHub: hub,
+          askedByPerson: (key) => registry.askedByPerson(key),
           canObserveOrdinaryTopics: (pluginId) => pluginId === 'super-agent',
           consumeSessionCallToken,
           clock: fakeClock,
@@ -493,6 +522,90 @@ describe('Super Agent S06: offline proxy approval, presence merging, immediate r
       expect(deliveredMessages.filter((m) => m.text.includes('离线回归交接'))).toHaveLength(1);
 
       // 6. Chat-only permanent option attempt must fail closed; single-use chat_user settles once.
+      // 6a. Without an active human-prompted turn (idle), chat_user MUST fail closed with not_human_turn
+      //     on both the primary topic and an ordinary topic (real registry.askedByPerson === false).
+      expect(registry.askedByPerson(primaryTopicId)).toBe(false);
+      expect(registry.askedByPerson(ordinaryTopicId)).toBe(false);
+      const idlePrimary = (await call('permission.decide', {
+        requestId: workReqId,
+        mode: 'chat_user',
+        decision: 'select',
+        optionId: 'allow-once',
+        reason: 'idle primary topic without human prompt',
+      })) as { ok: boolean; code?: string };
+      expect(idlePrimary.ok).toBe(false);
+      expect(idlePrimary.code).toBe('not_human_turn');
+
+      const ordinaryCtx: SessionActionContext = {
+        conversation: ordinaryTopicId,
+        platform: 'web',
+        topic: ordinaryTopicId,
+        agent: 'worker-a',
+        cwd: projectDir,
+      };
+      const idleOrdRes = await supervisor.callSessionAction({
+        pluginId: 'super-agent',
+        action: 'permission.decide',
+        params: {
+          requestId: workReqId,
+          mode: 'chat_user',
+          decision: 'select',
+          optionId: 'allow-once',
+          reason: 'idle ordinary topic without human prompt',
+        },
+        context: ordinaryCtx,
+      });
+      expect(idleOrdRes.ok).toBe(true);
+      expect((idleOrdRes.result as { ok: boolean; code?: string }).ok).toBe(false);
+      expect((idleOrdRes.result as { ok: boolean; code?: string }).code).toBe('not_human_turn');
+      expect(workSettled).toHaveLength(0);
+
+      // 6a-2. Real non-human scheduled turn in primaryTopicId MUST still fail closed (registry.askedByPerson === false).
+      const primaryThread = primaryRec.record.address?.thread ?? 'th-1';
+      stubFactory.setHold(true);
+      void registry.runScheduledPrompt({
+        key: primaryTopicId,
+        platform: 'web',
+        address: { channel: 'main', thread: primaryThread },
+        agentId: 'main-butler',
+        prompt: 'scheduled check',
+        user: SCHEDULED_SENDER,
+      });
+      await waitUntil(() => registry.isBusy(primaryTopicId) === true);
+      expect(registry.askedByPerson(primaryTopicId)).toBe(false);
+      const scheduledPrimary = (await call('permission.decide', {
+        requestId: workReqId,
+        mode: 'chat_user',
+        decision: 'select',
+        optionId: 'allow-once',
+        reason: 'scheduled turn must not settle chat_user',
+      })) as { ok: boolean; code?: string };
+      expect(scheduledPrimary.ok).toBe(false);
+      expect(scheduledPrimary.code).toBe('not_human_turn');
+      expect(workSettled).toHaveLength(0);
+      stubFactory.releaseAll();
+      await waitUntil(() => registry.isBusy(primaryTopicId) === false);
+
+      // 6b. Start a real human-prompted turn in primaryTopicId so registry.askedByPerson(primaryTopicId) === true.
+      //     Permanent option still fails closed; single-use chat_user settles once; duplicate fails closed.
+      stubFactory.setHold(true);
+      expect(
+        registry.dispatchTo(primaryTopicId, {
+          conversation: {
+            platform: 'web',
+            channel: 'main',
+            thread: primaryThread,
+            kind: 'thread',
+            user: 'user-1',
+          },
+          messageId: 'human-msg-1',
+          content: 'Approve req-work-1 once',
+          timestamp: now,
+          mentionedSelf: true,
+        })
+      ).toBe(true);
+      await waitUntil(() => registry.askedByPerson(primaryTopicId) === true);
+
       const alwaysDeny = (await call('permission.decide', {
         requestId: workReqId,
         mode: 'chat_user',
@@ -524,6 +637,8 @@ describe('Super Agent S06: offline proxy approval, presence merging, immediate r
       })) as { ok: boolean; code?: string };
       expect(dup.ok).toBe(false);
       expect(dup.code).toBe('not_found');
+      stubFactory.releaseAll();
+      await waitUntil(() => registry.askedByPerson(primaryTopicId) === false);
 
       // 7. Fake ACP replay: user answers first, ACP withdrawal (AbortController), and ACP expiry (late duty).
       //    Start from IM-only activity (headless, no WebUI page) and cross offline threshold again.
@@ -586,16 +701,42 @@ describe('Super Agent S06: offline proxy approval, presence merging, immediate r
         settleExternal: () => true,
       });
 
-      // 7a. User answers req-acp-user-first in chat before going offline.
-      const userFirst = (await call('permission.decide', {
-        requestId: reqFirst,
-        mode: 'chat_user',
-        decision: 'select',
-        optionId: 'allow-once',
-        reason: 'user answered first in chat',
-      })) as { ok: boolean; outcome?: string };
-      expect(userFirst.ok).toBe(true);
+      // 7a. User answers req-acp-user-first in an ordinary topic during a real human-prompted turn.
+      const ordThread = ordCreated.address.thread!;
+      stubFactory.setHold(true);
+      expect(
+        registry.dispatchTo(ordinaryTopicId, {
+          conversation: {
+            platform: 'web',
+            channel: 'main',
+            thread: ordThread,
+            kind: 'thread',
+            user: 'user-1',
+          },
+          messageId: 'human-msg-ord-1',
+          content: 'Approve req-acp-user-first once',
+          timestamp: now,
+          mentionedSelf: true,
+        })
+      ).toBe(true);
+      await waitUntil(() => registry.askedByPerson(ordinaryTopicId) === true);
+      const userFirstRes = await supervisor.callSessionAction({
+        pluginId: 'super-agent',
+        action: 'permission.decide',
+        params: {
+          requestId: reqFirst,
+          mode: 'chat_user',
+          decision: 'select',
+          optionId: 'allow-once',
+          reason: 'user answered first in ordinary topic chat',
+        },
+        context: ordinaryCtx,
+      });
+      expect(userFirstRes.ok).toBe(true);
+      expect((userFirstRes.result as { ok: boolean; outcome?: string }).ok).toBe(true);
       expect(acpFirstSettled).toEqual(['allow-once']);
+      stubFactory.releaseAll();
+      await waitUntil(() => registry.askedByPerson(ordinaryTopicId) === false);
 
       // 7b. ACP withdraws req-acp-withdrawn.
       withdrawAc.abort();
@@ -725,6 +866,7 @@ describe('Super Agent S06: offline proxy approval, presence merging, immediate r
       expect(hub.listPending().map((p) => p.requestId)).toContain(ordReqActive);
     } finally {
       closed = true;
+      stubFactory.releaseAll();
       await supervisor.stop();
       history.close();
     }
