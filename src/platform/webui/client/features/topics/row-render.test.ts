@@ -730,6 +730,71 @@ describe('topics/row-render', () => {
       baseCtx,
     );
     expect(htmlWork).not.toContain('topic-dot review');
+
+    const legacyManager = makeTopic({
+      id: 'pm-legacy',
+      title: 'Legacy iter · manager',
+      live: true,
+      stage: 'review',
+      managed: {
+        pluginId: 'iteration',
+        key: 'iter:i3:manager',
+        role: 'work',
+        group: 'iteration:i3',
+        groupRoot: true,
+        section: 'iterate',
+        visibility: 'visible',
+        pluginActive: true,
+      },
+    });
+    const legacyChild = makeTopic({
+      id: 'pm-legacy-w1',
+      title: 'Legacy iter · t1',
+      live: true,
+      running: true,
+      managed: {
+        pluginId: 'iteration',
+        key: 'iter:i3:t1:work',
+        role: 'work',
+        group: 'iteration:i3',
+        section: 'iterate',
+        pluginActive: true,
+      },
+    });
+    const collapsedBgMgr = makeTopic({
+      id: 'pm-bg-mgr',
+      title: 'Legacy iter · manager run 2',
+      live: false,
+      stage: 'review',
+      managed: {
+        pluginId: 'iteration',
+        key: 'iter:i3:manager:r2',
+        role: 'work',
+        group: 'iteration:i3',
+        groupRoot: true,
+        section: 'iterate',
+        visibility: 'collapsed',
+        pluginActive: true,
+      },
+    });
+    const legacyCtx: TreeRowRenderContext = {
+      ...baseCtx,
+      topics: [legacyManager, legacyChild, collapsedBgMgr],
+      topicById: (id) => ([legacyManager, legacyChild, collapsedBgMgr].find((t) => t.id === id) ?? null),
+    };
+    const htmlLegacy = wbTopicRowHtml(
+      { t: legacyManager, depth: 0, kids: 1, shut: true, under: 'running' },
+      { attr: 'data-topic', menu: 'topic', needs: true },
+      legacyCtx,
+    );
+    expect(htmlLegacy).toContain('topic-dot review');
+
+    const htmlCollapsedBg = wbTopicRowHtml(
+      { t: collapsedBgMgr, depth: 0, kids: 0, shut: false, under: '' },
+      { attr: 'data-topic', menu: 'topic' },
+      legacyCtx,
+    );
+    expect(htmlCollapsedBg).not.toContain('topic-dot review');
   });
 
   it('renders plain-text managed.status with localized tooltip, escapes markup, hides when inactive, and leaves built-in iterate untouched', () => {

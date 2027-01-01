@@ -169,6 +169,23 @@ func (t *Tx) Outputs(ctx context.Context, iid string) ([]Output, error) {
 	return listOutputs(ctx, t.tx, iid)
 }
 
+func (s *Store) TaskOutputs(ctx context.Context, iid, task string) ([]Output, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT "+outputCols+" FROM outputs WHERE iid = ? AND task = ? ORDER BY rev", iid, task)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Output
+	for rows.Next() {
+		o, err := scanOutput(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, o)
+	}
+	return out, rows.Err()
+}
+
 func listOutputs(ctx context.Context, q queryer, iid string) ([]Output, error) {
 	rows, err := q.QueryContext(ctx, "SELECT "+outputCols+" FROM outputs WHERE iid = ? ORDER BY task, rev", iid)
 	if err != nil {

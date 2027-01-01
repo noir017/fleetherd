@@ -1180,6 +1180,32 @@ describe('features/schedules plugin', () => {
     registry.dispose();
   });
 
+  it.each(['Enter', ' '])('opens the menu of a task with the key "%s" on its button, and the task with it on the row', async (key) => {
+    const { registry, events, manager, openEditor } = makeHarness();
+    manager.register(createSchedulesPlugin({ now: () => 1700000100000 }), { builtin: true });
+    await manager.activateAll();
+    const view = registry.getView('schedules')!.component();
+    document.body.appendChild(view.element);
+    view.init(undefined, makePanelInitContext('schedules').ctx);
+    await flushMicrotasks();
+    // As a browser does: a key nobody took on a button is its click.
+    const press = (el: HTMLElement): void => {
+      if (el.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })) && el.matches('button')) el.click();
+    };
+
+    press(view.element.querySelector<HTMLElement>('[data-task-menu="task-1"]')!);
+    expect(document.body.querySelector('.fh-menu:not([hidden]) [data-menu-id="schedules.delete"]')).not.toBeNull();
+    expect(openEditor).not.toHaveBeenCalled();
+
+    press(view.element.querySelector<HTMLElement>('.sched-row')!);
+    expect(openEditor).toHaveBeenCalledTimes(1);
+
+    view.dispose();
+    manager.dispose();
+    events.dispose();
+    registry.dispose();
+  });
+
   it('keeps an open task row menu anchored across list repaints and closes if the task is removed', async () => {
     let tasks: SchedulePanelTask[] = [
       SAMPLE_TASK,

@@ -1,4 +1,4 @@
-import type { BackgroundTasksView } from '../../../../../../types.js';
+import type { BackgroundTasksView, PluginCard, PluginCardOpenView } from '../../../../../../types.js';
 import { type Disposable, DisposableStore } from '../../../base/lifecycle.js';
 import { unmountWorkdirIndexes, type WorkdirMkdirRequest } from '../../../components/workdirpicker/index.js';
 import { t as tr } from '../../../i18n/index.js';
@@ -106,6 +106,7 @@ export interface TranscriptDeps {
   readonly openTurnDiffSideBySide?: (turn: number) => Promise<TurnDiffOutcome | void> | void;
   readonly canOpenSideDiff?: () => boolean;
   readonly onHandoff?: (handoff: HandoffAction, btn: HTMLButtonElement) => void;
+  readonly openCardView?: (card: PluginCard, view: PluginCardOpenView) => void;
   readonly onLoadOlder?: () => void;
   readonly onViewportShown?: () => void;
   readonly onJumpToMessage?: (msgId: string) => void;
@@ -1018,6 +1019,11 @@ class TranscriptControllerImpl implements TranscriptController {
         onHandoff: (key, btn) => {
           const m = this._deps.getData()[key];
           if (m?.handoff) this._deps.onHandoff?.(m.handoff, btn);
+        },
+        onCardView: (msgId, actionId) => {
+          const card = Object.values(this._deps.getData()).find((m) => m?.id === msgId && m.pluginCard)?.pluginCard;
+          const view = card?.actions?.find((a) => a.id === actionId)?.openView;
+          if (card && view) this._deps.openCardView?.(card, view);
         },
         onLoadOlder: this._deps.onLoadOlder,
         onJumpToMessage: this._deps.onJumpToMessage,

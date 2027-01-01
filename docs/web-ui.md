@@ -351,7 +351,7 @@ target and the run mode are on the row's hover card and on the task's page a tap
 holds the full prompt or command, the tag editor (the × on a tag removes it, the **+ tag** field,
 saved with Enter, adds one), the topics its runs opened, and its recent runs, each with a link to
 the topic it posted into; its **Edit** changes the task in place — see
-[Scheduled tasks](scheduled-tasks.md). The row's ⋯ holds **Pause** or **Resume**, **Run now** and
+[Scheduled tasks](scheduled-tasks.md). The row's ⋯ (a click, or Enter or Space with the focus on it) holds **Pause** or **Resume**, **Run now** and
 **Edit** (both greyed while a run is in flight, with the reason) and **Delete**, which asks once,
 like deleting a topic. The **+** in the panel's head adds a task on the same form **Edit** uses —
 or ask an agent in a topic, which registers one the same way. When a prompt set to run **In its topic** would come back
@@ -706,7 +706,7 @@ open, under the bar with **Save**, however far down you have scrolled — and wh
 stays where it is. "Could not reach the daemon" is kept for when it did not answer.
 
 The name is what an agent is told in a chat, so every row and the skill's own page carry a copy
-button for it. The window keeps the list it last drew in this browser: the next open shows it at once and asks the
+button for it; Enter or Space presses it when it has the focus. The window keeps the list it last drew in this browser: the next open shows it at once and asks the
 daemon again behind it, and the list is redrawn only if the answer changed. A failure behind it
 says nothing; the refresh button in the window's header asks by hand and reports one.
 

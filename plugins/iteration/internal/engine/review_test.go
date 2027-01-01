@@ -104,8 +104,8 @@ func TestAReviewerPassesWithTheToolAndTheWorkLands(t *testing.T) {
 		mu.Lock()
 		cwds = append(cwds, cwd)
 		mu.Unlock()
-		if strings.Contains(prompt, "Done: wrote") {
-			t.Errorf("the reviewer was given the executor's own account:\n%s", prompt)
+		if !strings.Contains(prompt, "Done: wrote") {
+			t.Errorf("the reviewer was not given the executor's reply:\n%s", prompt)
 		}
 		r.toolVerdict(topic, "pass", "the file is on the branch and has its title")
 		return "Looked at it; it passes.", nil

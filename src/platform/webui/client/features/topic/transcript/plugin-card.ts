@@ -71,10 +71,16 @@ function renderForm(m: TranscriptMessage, card: PluginCard, live: boolean): stri
 }
 
 function renderActions(m: TranscriptMessage, card: PluginCard, live: boolean): string {
-  if (!card.actions?.length) return '';
-  if (!live) return '';
-  const buttons = card.actions
+  const shown = card.actions?.filter((a) => (a.openView ? card.state === 'open' : live));
+  if (!shown?.length) return '';
+  const buttons = shown
     .map((action) => {
+      if (action.openView) {
+        const attrs = action.disabled
+          ? ' disabled'
+          : ` data-msg="${text(m.id)}" data-card-view="${text(action.id)}"`;
+        return `<button type="button" class="pcard-btn${actionStyleClass(action.style)}"${attrs}>${text(action.label)}</button>`;
+      }
       const btnId = `pcd:${card.cardId}:btn:${action.id}`;
       const match = findButton(m.buttons, btnId);
       const disabled = Boolean(action.disabled || !match);
@@ -92,7 +98,7 @@ function renderFooter(card: PluginCard, live: boolean): string {
   if (card.state === 'unavailable') {
     return `<div class="pcard-foot">${text(tr('msg.pluginCardUnavailableHint'))}</div>`;
   }
-  if (card.state === 'open' && !live && (card.actions?.length || card.form)) {
+  if (card.state === 'open' && !live && (card.actions?.some((a) => !a.openView && !a.disabled) || card.form)) {
     return `<div class="pcard-foot">${text(tr('msg.pluginCardInactive'))}</div>`;
   }
   return '';

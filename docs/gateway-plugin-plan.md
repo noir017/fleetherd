@@ -10,7 +10,7 @@ English | [简体中文](zh-CN/gateway-plugin-plan.md)
 | --- | --- |
 | Gateway | Identifies people, agents, plugins and external callers. Owns sessions, history, host connections, grants, approvals and receipts. Performs authorized actions |
 | [Browser](browser-plugin-plan.md) | Connection settings, topic to context associations, live views and shared input |
-| [Super Agent](super-agent-plan.md) | Global follow-up, memory, coordination, duty and handoffs |
+| [Super Agent](super-agent-plan.md) | Global follow-up, coordination, duty and handoffs |
 | [Iteration](iteration-plugin-plan.md) | Task graph, dispatch, workspaces, verification, rework, merge and acceptance policy |
 | SDK | Public contracts and optional Go helpers for memory, artifacts and Git. Each plugin owns its data and versions. The host enforces grants |
 
@@ -22,7 +22,9 @@ The three official plugins live in `plugins/browser/`, `plugins/super-agent/` an
 
 **Enabling a plugin trusts its code with the runtime account's privileges.** Processes isolate crashes. The same account retains direct access to files and networks. The gateway governs calls through its interfaces. Installation and doctor show this risk. Reject plugin locations under agent working directories and writable file-window roots, including symlink aliases. Validate manifest paths, fixed arguments and a minimal child environment. Exclude session tokens and unrelated secrets.
 
-Only the operator stages local directories or GitHub Releases through local administration and selects trusted plugins in `config.yaml`. All default off. Authenticated settings show status, capabilities, versions, redacted logs and runtime options. Validate types, ranges and expected versions, preserving previous values on error. Refer to managed secrets. Pages, agents, external MCP clients and plugins cannot install, replace or enable code. Separate operator confirmation governs grants. Reload cannot expand them.
+Local administration supports installation from local directories or GitHub Releases and selection of trusted plugins in `config.yaml`. All default off. Authenticated settings show status, capabilities, versions, redacted logs and runtime options. Validate types, ranges and expected versions, preserving previous values on error. Refer to managed secrets. Pages, external MCP clients and plugins themselves cannot install, replace or enable code.
+
+Users can delegate installation, upgrades, activation, deactivation and grant management for [Super Agent](super-agent-plan.md) to an agent with the corresponding administrative access. After any required confirmation in chat, the agent uses the administration interface, which works even while the plugin is stopped. The gateway records the actual origin and outcome.
 
 ## 3. Protocol and recovery
 
@@ -49,7 +51,7 @@ These are planned capabilities. Extend the strict manifest or negotiated methods
 
 Providers declare versioned services and events. The gateway derives caller, original source, resource and grants from the connection. Bound recursion, fan-out and deadlines, preventing callers from lending their grants. Providers recheck resource version and authorization at execution. Correlate calls, results and redacted audit entries by operation ID. Apply scope to queries and subscriptions too.
 
-For example, Super Agent may inspect an iteration's blockers. Assistance allows submitting a follow-up task. Observation denies writes. Revocation invalidates queued work. Hide absent services, show unavailable ones and reconcile snapshots after recovery. No fallback through shared databases, legacy commands or simulated user messages. See the [collaboration table](super-agent-plan.md).
+For example, Super Agent applies its own involvement level. It inspects blockers when observing and can also submit follow-up tasks when assisting. If the level drops, Super Agent cancels queued actions outside the new scope before dispatch. The iteration plugin has no need to check that level. Hide absent services, show unavailable ones and reconcile snapshots after recovery. No fallback through shared databases, legacy commands or simulated user messages. See the [collaboration table](super-agent-plan.md).
 
 ## 6. UI and bulk data
 

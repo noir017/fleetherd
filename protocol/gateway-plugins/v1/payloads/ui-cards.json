@@ -49,6 +49,20 @@
     "persistent": true,
     "closeOnAction": true
   },
+  "postOpenViewRequest": {
+    "operationId": "op-card-post-03",
+    "topicId": "web:main/topic-02",
+    "cardKey": "page-7",
+    "title": "Sign-in needed",
+    "actions": [
+      {
+        "id": "open",
+        "label": "Open",
+        "style": "primary",
+        "openView": { "view": "viewer", "params": { "page": "page-7" }, "key": "page-7" }
+      }
+    ]
+  },
   "postResult": {
     "card": {
       "cardId": "crd_0123456789abcdef",

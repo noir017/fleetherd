@@ -526,6 +526,7 @@ export function createList<T = unknown>(
     }
     if (isNavKey(ev.key)) { handleNavKey(item, ev); return; }
     if (ev.key === 'Enter' || ev.key === ' ') {
+      // On a button in the row, the key is that button's.
       if (ev.target !== ev.currentTarget) return;
       ev.preventDefault();
       if (ev.key === ' ' && supportsMultiSelect()) { toggleMultiId(item, ev.shiftKey); return; }

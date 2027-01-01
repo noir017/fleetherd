@@ -337,6 +337,15 @@ Go SDK（`Plugin.ServeViewsFS` / `Plugin.ServeViewsDir`、`ReadViewAsset`）与 
 
 如需将 `examples/gateway-webview/` 整个目录复制到仓库外独立编译，只需把 `go.mod` 里的 `replace github.com/noir017/fleetherd/sdk/go` 和 `web/package.json` 里的 `"fleetherd-webview-sdk"` 指向本地 `fleetherd/sdk/go` 与 `fleetherd/sdk/webview` 路径，按第 2、3 步编译后在 `config.yaml` 的 `gatewayPlugins.plugins` 中启用，即可在插件管理页打开 **Live Task Board**。
 
+## 话题卡片（`ui.cards`）
+
+获得 `ui.cards` 能力的插件用 `cards.post` 发卡片，用 `cards.update`、`cards.close` 修改。报文样例见 [`ui-cards.json`](../../protocol/gateway-plugins/v1/payloads/ui-cards.json)。
+
+- **能发到哪里**：插件自己托管的话题，以及有 Agent 调用过它的[会话动作](#会话动作与-mcp-工具暴露)的其他话题。后一种在会话结束或网关重启后失效，但已经发出的卡片仍可更新。其余话题返回 `-32008`（`not_topic_owner`）。
+- **重复发同一张**：`cardKey` 与该话题里一张未关闭的卡片相同时，更新原卡片。
+- **普通按钮**：点击后通过 `gateway.cards` 事件源发送 `card.action`。这类按钮还在时，话题显示为等你处理。
+- **打开视图的按钮**：给动作加上 `openView: { view, params?, key? }`，`view` 是插件在 `contributes.views` 里声明的视图，`params` 不超过 4 KiB。网页在话题旁边打开它，手机上占满整页。相同 `key` 的视图已经打开时，会切到前面并收到新的 `params`。这类按钮不发事件，不受 `closeOnAction` 影响，也不会让话题显示为等你处理。其他平台会显示一行提示，让人到网页里打开。
+
 ## 声明式网页入口（`ui.entries`）
 
 获得 `ui.entries` 能力的插件可在 `manifest.json` 的 `contributes.entries` 中声明网页入口，无需编写自定义前端代码即可接入工作台：
@@ -395,5 +404,5 @@ Go SDK（`Plugin.ServeViewsFS` / `Plugin.ServeViewsDir`、`ReadViewAsset`）与 
 - **顶层入口选择**：当该作用域存在常驻主会话（`role: "primary"`，如迭代的常驻主聊）时，由它作为顶层入口，临时管理会话（`role: "work"`、`purpose: "manager"`）与任务/验收会话折叠在其下方；若不存在常驻主会话（如历史遗留的单一管理会话），则由 `purpose: "manager"` 作为顶层入口；若无主智能体，则以该作用域内最早创建的会话作为稳定的顶层入口。
 - **已结束会话收起（`topics.set-visibility`）**：插件可通过 `topics.set-visibility` 将已结束的工作会话设为 `visibility: "collapsed"` 并附带持久化摘要 `finished: { badge, title, finishedAt }`。WebUI 侧边栏会把这类会话按结束时间倒序收进所属分组下方的可折叠「已结束（数量）」行（每页 20 条，支持「加载更多已结束记录」），每行展示角色标签、标题与相对结束时间；点击即可打开原会话查看消息，不会把它拽回进行中列表；当插件通过 `topics.send` 复工或显式恢复可见时，会话自动回到进行中列表。
 - **展示层级与委派层级分离**：分组仅在展示层由持久化托管元数据（`pluginId`、`scopeId`、`purpose`、`createdAt`）推导，升级前已有的平铺会话与新会话重启后均生效；不会修改真实的 `Topic.parent` 委派关系、委派深度检查或子会话结束通知，也不会额外启动任何智能体。各会话内真实派出的子智能体仍保留在对应会话下方。
-- **归入指定侧栏栏目（`contributes.topicSection`）**：插件可在清单中声明 `contributes.topicSection`（如迭代插件声明 `"iterate"`），使所属托管会话在运行、空闲、暂停或全部完成时都稳定留在对应带计数栏目（无论有无主智能体，升级前已有会话及重启后均生效）；需要用户处理、失败或常驻主聊有未读回复时，按与内置迭代一致的规则上浮提示。
+- **归入指定侧栏栏目（`contributes.topicSection`）**：插件可在清单中声明 `contributes.topicSection`（如迭代插件声明 `"iterate"`），使所属托管会话在运行、空闲、暂停或全部完成时都稳定留在对应带计数栏目（无论有无主智能体，升级前已有会话及重启后均生效）；需要用户处理、失败，或者常驻主聊（或无常驻主聊时作为组顶层入口、未折叠的 `purpose: "manager"` 会话）有未读回复时，按与内置迭代一致的规则上浮提示。
 - **侧边栏短状态与悬停详情（`topics.set-status`）**：插件可通过 `topics.set-status` 为归属于本插件的话题设置短纯文本状态（`text`，最长 32 字符）和可选悬停提示（`tooltip`，最长 500 字符，支持按界面语言本地化），或清空状态（`text: null` 或省略）。状态会随话题元数据持久化，跨重启保留；所属插件停止或停用时自动隐藏，不展示陈旧状态。例如，迭代插件会在每条迭代的顶层话题行上展示 `剩余/已完成` 任务进度（已取消与已跳过不计入，退回返工的任务回退到剩余），悬停展示当前迭代状态及剩余、已完成、进行中、卡住、等待处理的数量。
