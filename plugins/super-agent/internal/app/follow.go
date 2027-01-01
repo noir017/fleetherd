@@ -460,11 +460,6 @@ func (a *App) actionWatchCheck(ctx context.Context, raw json.RawMessage, _ sdk.S
 		return nil, mapSDKError(err)
 	}
 
-	watchRec, err = st.UpdateWatchCursor(ctx, watchRec.TopicID, readRes.NextMessageID)
-	if err != nil {
-		return nil, sdk.NewRPCError(sdk.ErrCodeInternalError, err.Error(), nil)
-	}
-
 	state, finalMsg := classifyWatchState(readRes)
 	shouldReport := in.Report == nil || *in.Report
 	reported := false
@@ -472,8 +467,38 @@ func (a *App) actionWatchCheck(ctx context.Context, raw json.RawMessage, _ sdk.S
 	unwatched := false
 	reportTarget := firstNonEmpty(watchRec.SourceTopicID, a.primaryTopicID())
 
-	if state == "completed" && watchRec.Status == "active" {
+	switch {
+	case state == "running":
+		// Do not advance the message cursor past unsettled messages while busy,
+		// waiting for human input, or running background tasks.
+	case state == "completed" && watchRec.Status == "active":
 		receiptKey := "report:" + firstNonEmpty(watchRec.WorkID, watchRec.TopicID)
+		if shouldReport && reportTarget != "" && reportTarget != watchRec.TopicID {
+			if _, exists, _ := st.GetReceipt(ctx, receiptKey); !exists {
+				reportText := formatCompletionReport(watchRec, readRes, finalMsg)
+				deliveryOpID := fmt.Sprintf("%s:%d", receiptKey, time.Now().UnixNano())
+				if _, err := p.DeliverTopicMessage(ctx, sdk.DeliverTopicMessageParams{
+					OperationID:   deliveryOpID,
+					TopicID:       reportTarget,
+					Text:          reportText,
+					Source:        "super-agent:follow",
+					SourceTopicID: watchRec.TopicID,
+					WorkID:        watchRec.WorkID,
+				}); err != nil {
+					return nil, mapSDKError(err)
+				}
+				_, _, _ = st.RecordReceipt(ctx, store.Receipt{
+					ID:     receiptKey,
+					Kind:   "completion_report",
+					Target: reportTarget,
+					Status: "ok",
+					Detail: watchRec.TopicID,
+				})
+				reported = true
+			} else {
+				alreadyReported = true
+			}
+		}
 		updated, changed, err := st.MarkWatchCompleted(ctx, watchRec.TopicID, readRes.NextMessageID, receiptKey)
 		if err != nil {
 			return nil, sdk.NewRPCError(sdk.ErrCodeInternalError, err.Error(), nil)
@@ -483,42 +508,31 @@ func (a *App) actionWatchCheck(ctx context.Context, raw json.RawMessage, _ sdk.S
 			unwatched = true
 			a.syncWatchEntry(ctx, firstNonEmpty(watchRec.ConversationKey, watchRec.TopicID), false)
 			if watchRec.WorkID != "" {
+				var existingMeta json.RawMessage
+				role := "ordinary"
+				if prev, ok, _ := st.GetWorkRecord(ctx, watchRec.WorkID); ok {
+					existingMeta = prev.Meta
+					if prev.Role != "" {
+						role = prev.Role
+					}
+				}
 				_, _ = st.UpsertWorkRecord(ctx, store.WorkRecord{
 					ID:      watchRec.WorkID,
 					Title:   firstNonEmpty(watchRec.Title, watchRec.TopicID),
 					Status:  "completed",
 					Summary: truncateSummary(finalMsg, 240),
 					TopicID: watchRec.TopicID,
-					Role:    "ordinary",
+					Role:    role,
+					Meta:    existingMeta,
 				})
 			}
-			if shouldReport && reportTarget != "" && reportTarget != watchRec.TopicID {
-				if _, exists, _ := st.GetReceipt(ctx, receiptKey); !exists {
-					reportText := formatCompletionReport(watchRec, readRes, finalMsg)
-					if _, err := p.DeliverTopicMessage(ctx, sdk.DeliverTopicMessageParams{
-						OperationID:   receiptKey,
-						TopicID:       reportTarget,
-						Text:          reportText,
-						Source:        "super-agent:follow",
-						SourceTopicID: watchRec.TopicID,
-						WorkID:        watchRec.WorkID,
-					}); err != nil {
-						return nil, mapSDKError(err)
-					}
-					_, _, _ = st.RecordReceipt(ctx, store.Receipt{
-						ID:     receiptKey,
-						Kind:   "completion_report",
-						Target: reportTarget,
-						Status: "ok",
-						Detail: watchRec.TopicID,
-					})
-					reported = true
-				} else {
-					alreadyReported = true
-				}
-			}
-		} else {
+		} else if !reported {
 			alreadyReported = true
+		}
+	default:
+		watchRec, err = st.UpdateWatchCursor(ctx, watchRec.TopicID, readRes.NextMessageID)
+		if err != nil {
+			return nil, sdk.NewRPCError(sdk.ErrCodeInternalError, err.Error(), nil)
 		}
 	}
 

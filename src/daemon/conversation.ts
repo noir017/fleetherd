@@ -1557,7 +1557,7 @@ export class ConversationRegistry {
       platform: parsed.platform,
       channel: parsed.address.channel,
       user: '',
-      kind: 'group',
+      kind: this.ordinaryRouteKind(parsed.platform),
     }).agentId;
     return this.describeTopicTarget(conv.key, parsed.platform, parsed.address, agentId, rec?.title);
   }
@@ -1660,7 +1660,7 @@ export class ConversationRegistry {
       platform: opts.platform,
       channel: opts.channel,
       user: '',
-      kind: 'group',
+      kind: this.ordinaryRouteKind(opts.platform),
     }).agentId;
     const defaultDef = findAgent(this.config, defaultId);
     if (wantedHost) {
@@ -1672,6 +1672,10 @@ export class ConversationRegistry {
     if (!defaultDef) throw new Error(`default agent "${defaultId}" is not configured`);
     if (defaultDef.private) throw new Error(`agent "${defaultId}" is private`);
     return defaultDef;
+  }
+
+  private ordinaryRouteKind(platformId: string): 'direct' | 'group' {
+    return this.config.platforms[platformId]?.type === 'webui' ? 'direct' : 'group';
   }
 
   /**

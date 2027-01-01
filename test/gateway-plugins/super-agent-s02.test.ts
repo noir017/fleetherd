@@ -125,17 +125,23 @@ describe('Super Agent S02 end-to-end (ordinary delegation, focus follow-up, incr
     fs.mkdirSync(remoteAgentRoot, { recursive: true });
 
     // Main Agent ("main-butler") != ordinary default Agent ("default-worker").
+    // Also verify WebUI manual routing parity: `when.chat: 'private'` (kind: 'direct') selects
+    // "default-worker" over the group fallback "group-fallback".
     const cfg: Config = parseConfig({
       hosts: {
         buildbox: { ssh: 'buildbox' },
       },
       agents: [
         { id: 'main-butler', harness: 'claude', cwd: mainAgentRoot },
+        { id: 'group-fallback', harness: 'codex', cwd: dir },
         { id: 'default-worker', harness: 'codex', cwd: defaultServerRoot },
         { id: 'remote-worker', harness: 'codex', host: 'buildbox', cwd: remoteAgentRoot },
         { id: 'private-vault', harness: 'gemini', cwd: dir, private: true },
       ],
-      routing: { default: 'default-worker', rules: [] },
+      routing: {
+        default: 'group-fallback',
+        pipeline: [{ when: { chat: 'private' }, use: { agent: 'default-worker' } }],
+      },
       platforms: {
         web: { type: 'webui', host: '127.0.0.1', port: 18080, token: 'test-token-for-s02' },
       },
@@ -171,6 +177,7 @@ describe('Super Agent S02 end-to-end (ordinary delegation, focus follow-up, incr
     const externalThreads = new Set<string>(['th-ext']);
     const iterThreads = new Set<string>(['th-iter']);
     let simulatedBg = 0;
+    let failNextReportDelivery = false;
 
     const topicManager = new PluginTopicManager({
       store: convStore,
@@ -198,7 +205,13 @@ describe('Super Agent S02 end-to-end (ordinary delegation, focus follow-up, incr
           return undefined;
         }
       },
-      deliverToTopic: (opts) => registry.deliverToTopic(opts),
+      deliverToTopic: async (opts) => {
+        if (failNextReportDelivery && opts.source === 'super-agent:follow') {
+          failNextReportDelivery = false;
+          throw new Error('transient delivery failure');
+        }
+        return registry.deliverToTopic(opts);
+      },
       isExternalTopic: (_p, a) => externalThreads.has(a.thread ?? ''),
       isIterationTopic: (_p, a) => iterThreads.has(a.thread ?? ''),
       checkCrossSession: (s, t) => guard.check(s, t),
@@ -465,14 +478,25 @@ describe('Super Agent S02 end-to-end (ordinary delegation, focus follow-up, incr
       )) as { state: string; reported: boolean; nextMessageId: number };
       expect(checkBusy.state).toBe('running');
       expect(checkBusy.reported).toBe(false);
+      // Cursor must NOT advance past unsettled messages while running/backgroundTasks > 0.
+      expect(checkBusy.nextMessageId).toBe(checkFail.nextMessageId);
       simulatedBg = 0;
 
-      // Now turn is idle and final report is present -> append final confirmation message so incremental cursor sees it,
-      // wait: checkBusy already advanced cursor to turn3's assistant message! Let's verify monotonic cursor + final turn 4 report.
-      const turn4 = history.startTurn(execSid, { agent: 'default-worker', generation: 0, trigger: 'person', at: 1_700_000_003_000 });
-      history.message(execSid, { ts: 1_700_000_003_100, role: 'agent', kind: 'normal', text: '最终结果：已完成修复并验证通过。', turn: turn4 });
-      history.endTurn(turn4, { outcome: 'done', at: 1_700_000_003_200 });
+      // Transient delivery failure must NOT mark the watch completed or advance the cursor.
+      failNextReportDelivery = true;
+      await expect(
+        callAction('watch.check', { topicId: delegated.topicId }, primaryTopicId!)
+      ).rejects.toThrow(/transient delivery failure/i);
+      const afterDeliveryFail = (await callAction(
+        'watch.get',
+        { topicId: delegated.topicId },
+        primaryTopicId!
+      )) as { found: boolean; watch: { status: string; lastMessageId: number } };
+      expect(afterDeliveryFail.found).toBe(true);
+      expect(afterDeliveryFail.watch.status).toBe('active');
+      expect(afterDeliveryFail.watch.lastMessageId).toBe(checkFail.nextMessageId);
 
+      // Now retry watch.check with NO new messages: turn 3's final report is still read and reported once.
       const reportsBefore = posted.filter((m) => m.text.includes('Task completed:')).length;
       const checkDone = (await callAction(
         'watch.check',
@@ -493,6 +517,21 @@ describe('Super Agent S02 end-to-end (ordinary delegation, focus follow-up, incr
       expect(checkDone.watch.status).toBe('completed');
       const reportsAfterFirst = posted.filter((m) => m.text.includes('Task completed:')).length;
       expect(reportsAfterFirst).toBe(reportsBefore + 1);
+      expect(posted.some((m) => m.text.includes('已完成修复：改用满抖动退避并通过单元测试。'))).toBe(true);
+
+      // WorkRecord Meta written during delegation must be preserved after completion update.
+      const workAfter = (await callAction(
+        'records.get',
+        { id: 'work-s02-1' },
+        primaryTopicId!
+      )) as { found: boolean; record: { status: string; meta: Record<string, unknown> } };
+      expect(workAfter.found).toBe(true);
+      expect(workAfter.record.status).toBe('completed');
+      expect(workAfter.record.meta.link).toBe(delegated.link);
+      expect(workAfter.record.meta.conversationKey).toBe(delegated.topic.conversationKey);
+      expect(workAfter.record.meta.agentId).toBe('default-worker');
+      expect(workAfter.record.meta.cwd).toBe(path.join(defaultServerRoot, 'alpha-repo'));
+      expect(workAfter.record.meta.requestId).toBe('req-s02-1');
 
       // Duplicate check does NOT report a second time.
       const checkDup = (await callAction(

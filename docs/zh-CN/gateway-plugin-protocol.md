@@ -458,9 +458,9 @@
 
 | 方法 | 方向 | 请求 `params` | 响应 `result` |
 | --- | --- | --- | --- |
-| `topics.create-ordinary` | 插件 → 网关 | `{ operationId, title?, task, source?, workId?, agentId?, host?, cwd?, project?, platform?, channel? }` | `{ topic: { topicId, conversationKey, platform, channel, thread, link, title, agentId, host?, cwd }, created, queued }` |
-| `topics.read-messages` | 插件 → 网关 | `{ topicId, sinceMessageId?, limit?, includeTools? }` | `{ topicId, conversationKey, agentId?, host?, cwd?, title?, busy, waitingForHuman, backgroundTasks?, latestTurn?, messages, nextMessageId, hasMore, includedTools }` |
-| `topics.deliver` | 插件 → 网关 | `{ operationId, topicId, text, source, workId?, sourceTopicId? }` | `{ topicId, conversationKey, delivered, queued }` |
+| `topics.create-ordinary` | 插件 → 网关 | `{ operationId?, platform?, channel?, under?, agentId?, host?, cwd?, project?, title?, task?, source?, workId?, model?, effort? }` | `{ topicId, conversationKey, platform, channel, thread?, link, agentId, host?, cwd, title, deliveryStatus?, deduplicated }` |
+| `topics.read-messages` | 插件 → 网关 | `{ topicId, sinceMessageId?, limit?, includeTools? }` | `{ topicId, conversationKey, link, agentId, host?, cwd, title?, busy, backgroundTasks?, waitingForHuman, latestTurn?, messages, nextMessageId, hasMore }` |
+| `topics.deliver` | 插件 → 网关 | `{ operationId?, topicId, text, source, sourceTopicId?, workId? }` | `{ topicId, conversationKey, status, source, workId?, deduplicated }` |
 
 - **与手动建话题一致且独立于插件（`topics.create-ordinary`）**：显式传入的 `agentId`、`host`、`cwd`、`project` 优先；未指定时按普通新话题默认智能体（`routing.default`）及默认服务器工作目录解析。创建结果不写 `managed` 记录，插件停用或停止后普通话题保持完整可用。相同 `operationId` 重复调用直接返回缓存结果，不重复建话题或派工。
 - **按消息 ID 游标增量读取（`topics.read-messages`）**：仅读取大于 `sinceMessageId` 的原文消息并返回单调推进的 `nextMessageId`。默认（`includeTools: false`）过滤工具调用日志（`role === "tool"`）但仍推进游标；仅在显式要求深入验收时传 `includeTools: true`。

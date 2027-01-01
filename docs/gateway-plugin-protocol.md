@@ -765,9 +765,9 @@ Plugins granted the `topics.manage` capability may create ordinary (unmanaged) t
 
 | Method | Direction | Request `params` | Response `result` |
 | --- | --- | --- | --- |
-| `topics.create-ordinary` | Plugin → Gateway | `{ operationId, title?, task, source?, workId?, agentId?, host?, cwd?, project?, platform?, channel? }` | `{ topic: { topicId, conversationKey, platform, channel, thread, link, title, agentId, host?, cwd }, created, queued }` |
-| `topics.read-messages` | Plugin → Gateway | `{ topicId, sinceMessageId?, limit?, includeTools? }` | `{ topicId, conversationKey, agentId?, host?, cwd?, title?, busy, waitingForHuman, backgroundTasks?, latestTurn?, messages, nextMessageId, hasMore, includedTools }` |
-| `topics.deliver` | Plugin → Gateway | `{ operationId, topicId, text, source, workId?, sourceTopicId? }` | `{ topicId, conversationKey, delivered, queued }` |
+| `topics.create-ordinary` | Plugin → Gateway | `{ operationId?, platform?, channel?, under?, agentId?, host?, cwd?, project?, title?, task?, source?, workId?, model?, effort? }` | `{ topicId, conversationKey, platform, channel, thread?, link, agentId, host?, cwd, title, deliveryStatus?, deduplicated }` |
+| `topics.read-messages` | Plugin → Gateway | `{ topicId, sinceMessageId?, limit?, includeTools? }` | `{ topicId, conversationKey, link, agentId, host?, cwd, title?, busy, backgroundTasks?, waitingForHuman, latestTurn?, messages, nextMessageId, hasMore }` |
+| `topics.deliver` | Plugin → Gateway | `{ operationId?, topicId, text, source, sourceTopicId?, workId? }` | `{ topicId, conversationKey, status, source, workId?, deduplicated }` |
 
 - **Manual parity & plugin independence (`topics.create-ordinary`)**: Explicit `agentId`, `host`, `cwd`, or `project` take priority; otherwise the gateway resolves the ordinary default agent (`routing.default`) and its default working directory. Created topics are stored as ordinary topics with no `managed` record, so disabling or stopping the plugin leaves them intact and usable. Duplicate calls with the same `operationId` return the cached result without creating duplicate topics or dispatching duplicate work.
 - **Incremental cursor reading (`topics.read-messages`)**: Reads verbatim messages strictly after `sinceMessageId` and returns a monotonic `nextMessageId`. Tool call rows (`role === "tool"`) are omitted by default (`includeTools: false`) while still advancing `nextMessageId`; pass `includeTools: true` only when explicit deep verification is requested.
