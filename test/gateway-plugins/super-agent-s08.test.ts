@@ -1168,4 +1168,167 @@ describe('Super Agent S08 primary topic reply & behavioral instructions E2E', ()
       await h.close();
     }
   }, 30_000);
+
+  it('delivers behavioral instructions on first turn only after changing roles.main.agent via plugins set', async () => {
+    const h = await createS08Harness();
+    try {
+      const sendPrimary = (id: string, content: string): void => {
+        h.emit({
+          conversation: {
+            platform: 'web',
+            channel: 'main',
+            thread: h.primaryThread,
+            kind: 'thread',
+            user: 'owner-1',
+          },
+          messageId: id,
+          content,
+          timestamp: Date.now(),
+          mentionedSelf: true,
+        });
+      };
+
+      // Turn 1 on main-butler: has instructions.
+      sendPrimary('u-role-1', 'one');
+      await waitUntil(() => h.turns.length === 1 && h.registry.isBusy(h.primaryTopicId) === false);
+      expect(h.turns[0]!.prompt).toContain('[Behavioral Instructions]');
+      expect(h.turns[0]!.prompt).toContain('one');
+
+      // Switch roles.main.agent from main-butler to worker-a via plugin settings.
+      const view = h.supervisor.viewSettings('super-agent');
+      expect(view).toBeDefined();
+      const setRes = await h.supervisor.updateSettings('super-agent', {
+        revision: view!.revision,
+        set: { 'roles.main.agent': 'worker-a' },
+      });
+      expect(setRes.ok).toBe(true);
+
+      // Send two, three, four sequentially (waiting for each turn to finish, no fixed sleep).
+      sendPrimary('u-role-2', 'two');
+      await waitUntil(() => h.turns.length === 2 && h.registry.isBusy(h.primaryTopicId) === false);
+
+      sendPrimary('u-role-3', 'three');
+      await waitUntil(() => h.turns.length === 3 && h.registry.isBusy(h.primaryTopicId) === false);
+
+      sendPrimary('u-role-4', 'four');
+      await waitUntil(() => h.turns.length === 4 && h.registry.isBusy(h.primaryTopicId) === false);
+
+      expect(h.turns[1]!.prompt).toContain('two');
+      expect(h.turns[1]!.prompt).toContain('[Behavioral Instructions]');
+      expect(h.turns[2]!.prompt).toContain('three');
+      expect(h.turns[2]!.prompt).not.toContain('[Behavioral Instructions]');
+      expect(h.turns[3]!.prompt).toContain('four');
+      expect(h.turns[3]!.prompt).not.toContain('[Behavioral Instructions]');
+    } finally {
+      await h.close();
+    }
+  }, 30_000);
+
+  it('delivers behavioral instructions on first turn only after /new and /agent switch in primary topic', async () => {
+    const h = await createS08Harness();
+    try {
+      const sendPrimary = (id: string, content: string): void => {
+        h.emit({
+          conversation: {
+            platform: 'web',
+            channel: 'main',
+            thread: h.primaryThread,
+            kind: 'thread',
+            user: 'owner-1',
+          },
+          messageId: id,
+          content,
+          timestamp: Date.now(),
+          mentionedSelf: true,
+        });
+      };
+
+      // Turn 1: has instructions.
+      sendPrimary('u-sw-1', 'one');
+      await waitUntil(() => h.turns.length === 1 && h.registry.isBusy(h.primaryTopicId) === false);
+      expect(h.turns[0]!.prompt).toContain('[Behavioral Instructions]');
+      expect(h.turns[0]!.prompt).toContain('one');
+
+      // /new then /agent worker-a from platform entry.
+      const sentBeforeNew = h.sent.length;
+      sendPrimary('u-sw-new', '/new');
+      await waitUntil(() => h.sent.length > sentBeforeNew);
+
+      const sentBeforeAgent = h.sent.length;
+      sendPrimary('u-sw-agent', '/agent worker-a');
+      await waitUntil(() => h.sent.length > sentBeforeAgent);
+
+      // Send two, three, four sequentially (waiting for each turn to finish, no fixed sleep).
+      sendPrimary('u-sw-2', 'two');
+      await waitUntil(() => h.turns.length === 2 && h.registry.isBusy(h.primaryTopicId) === false);
+
+      sendPrimary('u-sw-3', 'three');
+      await waitUntil(() => h.turns.length === 3 && h.registry.isBusy(h.primaryTopicId) === false);
+
+      sendPrimary('u-sw-4', 'four');
+      await waitUntil(() => h.turns.length === 4 && h.registry.isBusy(h.primaryTopicId) === false);
+
+      expect(h.turns[1]!.prompt).toContain('two');
+      expect(h.turns[1]!.prompt).toContain('[Behavioral Instructions]');
+      expect(h.turns[2]!.prompt).toContain('three');
+      expect(h.turns[2]!.prompt).not.toContain('[Behavioral Instructions]');
+      expect(h.turns[3]!.prompt).toContain('four');
+      expect(h.turns[3]!.prompt).not.toContain('[Behavioral Instructions]');
+    } finally {
+      await h.close();
+    }
+  }, 30_000);
+
+  it('delivers behavioral instructions on first turn only when work.send switches agent', async () => {
+    const h = await createS08Harness();
+    try {
+      const opened = (await h.callAction('work.start', {
+        workKey: 'work-agent-switch',
+        agent: 'worker-a',
+        title: 'Work Agent Switch',
+        prompt: 'work-one',
+      })) as { work: { topicId: string } };
+      const workTopicId = opened.work.topicId as ConversationId;
+      await waitUntil(
+        () =>
+          h.turns.filter((t) => t.conversationId === workTopicId).length === 1 &&
+          h.registry.isBusy(workTopicId) === false
+      );
+
+      // Switch agent on work.send from worker-a to main-butler.
+      await h.callAction('work.send', { workKey: 'work-agent-switch', agent: 'main-butler', text: 'work-two' });
+      await waitUntil(
+        () =>
+          h.turns.filter((t) => t.conversationId === workTopicId).length === 2 &&
+          h.registry.isBusy(workTopicId) === false
+      );
+
+      // Follow-up on the same switched agent (both explicit and implicit agent).
+      await h.callAction('work.send', { workKey: 'work-agent-switch', agent: 'main-butler', text: 'work-three' });
+      await waitUntil(
+        () =>
+          h.turns.filter((t) => t.conversationId === workTopicId).length === 3 &&
+          h.registry.isBusy(workTopicId) === false
+      );
+
+      await h.callAction('work.send', { workKey: 'work-agent-switch', text: 'work-four' });
+      await waitUntil(
+        () =>
+          h.turns.filter((t) => t.conversationId === workTopicId).length === 4 &&
+          h.registry.isBusy(workTopicId) === false
+      );
+
+      const wt = h.turns.filter((t) => t.conversationId === workTopicId);
+      expect(wt[0]!.prompt).toContain('work-one');
+      expect(wt[0]!.prompt).toContain('[Behavioral Instructions]');
+      expect(wt[1]!.prompt).toContain('work-two');
+      expect(wt[1]!.prompt).toContain('[Behavioral Instructions]');
+      expect(wt[2]!.prompt).toContain('work-three');
+      expect(wt[2]!.prompt).not.toContain('[Behavioral Instructions]');
+      expect(wt[3]!.prompt).toContain('work-four');
+      expect(wt[3]!.prompt).not.toContain('[Behavioral Instructions]');
+    } finally {
+      await h.close();
+    }
+  }, 30_000);
 });

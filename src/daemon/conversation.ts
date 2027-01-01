@@ -499,7 +499,8 @@ export class ConversationRegistry {
     agentId: string,
     platformId: string,
     address: ConversationAddress,
-    announce = true
+    announce = true,
+    notifyEnded = true
   ): string {
     const previous = state.agentId;
     this.agents.dispose(key);
@@ -508,7 +509,7 @@ export class ConversationRegistry {
     state.modelOverride = undefined;
     this.forgetUsage(key, state);
     this.store?.bind(key, agentId);
-    this.hooks?.onConversationEnded?.(key);
+    if (notifyEnded) this.hooks?.onConversationEnded?.(key);
     const name = agentDisplayName(findAgent(this.config, agentId), agentId);
     const resuming = this.store?.agentSession(key, agentId) != null;
     console.log(
@@ -1782,7 +1783,7 @@ export class ConversationRegistry {
     if (def.private) throw new Error(`agent "${opts.agentId}" is private`);
     const state = this.ensureState(opts.key, opts.platform, opts.agentId);
     if (state.agentId !== opts.agentId) {
-      this.rebind(opts.key, state, opts.agentId, opts.platform, opts.address, false);
+      this.rebind(opts.key, state, opts.agentId, opts.platform, opts.address, false, false);
     }
     await this.applyManagedChoices(opts.key, opts.platform, opts.agentId, opts.model, opts.effort);
     opts.assertOpen?.();

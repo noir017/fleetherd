@@ -771,7 +771,8 @@ func (a *App) drainDutyQueue(ctx context.Context, nowMs int64) (drainResult, err
 		a.clearInstructionsDelivered(ctx, dutyTopicID)
 	}
 
-	dutyInstrBlock, dutyInstrFP := a.instructionsForTopic(ctx, dutyTopicID)
+	dutyAgent := a.resolvedRoles().Duty.Agent
+	dutyInstrBlock, dutyInstrFP := a.instructionsForTopic(ctx, dutyTopicID, dutyAgent)
 	prompt := a.formatDutyBatchPrompt(ctx, st, batchID, claimed)
 	if sendRes, serr := p.SendTopicMessage(ctx, sdk.SendTopicMessageParams{
 		OperationID: a.nextOpID("duty-send"),
@@ -780,7 +781,7 @@ func (a *App) drainDutyQueue(ctx context.Context, nowMs int64) (drainResult, err
 	}); serr != nil {
 		return rollback("send_failed", mapSDKError(serr))
 	} else if !sendRes.Deduplicated && dutyInstrFP != "" {
-		a.markInstructionsDelivered(ctx, dutyTopicID, dutyInstrFP)
+		a.markInstructionsDelivered(ctx, dutyTopicID, firstNonEmpty(sendRes.AgentID, dutyAgent), dutyInstrFP)
 	}
 
 	a.dutyMu.Lock()
