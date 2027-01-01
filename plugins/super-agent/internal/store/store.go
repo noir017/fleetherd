@@ -173,6 +173,7 @@ CREATE TABLE IF NOT EXISTS pending_notifications (
 	detail TEXT NOT NULL DEFAULT '',
 	topic_id TEXT NOT NULL DEFAULT '',
 	title TEXT NOT NULL DEFAULT '',
+	state_fingerprint TEXT NOT NULL DEFAULT '',
 	operation_id TEXT NOT NULL DEFAULT '',
 	created_at INTEGER NOT NULL,
 	updated_at INTEGER NOT NULL
@@ -367,11 +368,40 @@ func Open(dbPath string) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("store: init schema: %w", err)
 	}
+	if err := ensureColumn(db, "pending_notifications", "state_fingerprint", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("store: migrate pending_notifications: %w", err)
+	}
 	return &Store{
 		db:   db,
 		path: dbPath,
 		now:  func() int64 { return time.Now().UnixMilli() },
 	}, nil
+}
+
+func ensureColumn(db *sql.DB, table, column, colDef string) error {
+	rows, err := db.Query(fmt.Sprintf("PRAGMA table_info(%s)", table))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var cid int
+		var name, typ string
+		var notNull, pk int
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &typ, &notNull, &dflt, &pk); err != nil {
+			return err
+		}
+		if name == column {
+			return nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	_, err = db.Exec(fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s", table, column, colDef))
+	return err
 }
 
 // Path returns the filesystem path of the SQLite database.

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	sdk "github.com/noir017/fleetherd/sdk/go"
 
@@ -240,14 +241,14 @@ func TestFormatDutyBatchPromptIterationGuidance(t *testing.T) {
 
 func TestDutyNotifyStateFingerprintCrossBatchDedupe(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(filepath.Join(t.TempDir(), "sa.db"))
+	g := newFakeGateway(t)
+	a, cleanup := g.startApp(t.TempDir(), nil, nil)
+	defer cleanup()
+	a.waitReady(ctx)
+	st, err := a.requireStore()
 	if err != nil {
-		t.Fatalf("Open: %v", err)
+		t.Fatalf("requireStore: %v", err)
 	}
-	defer st.Close()
-
-	a := New(io.Discard)
-	a.st = st
 
 	// 1. First report for iter-1:t2 in state work:failed:run_failed -> not merged.
 	r1, err := a.emitTieredNotification(ctx, st, dutyNotifyRequest{
@@ -301,5 +302,209 @@ func TestDutyNotifyStateFingerprintCrossBatchDedupe(t *testing.T) {
 	receipts, err := st.ListReceipts(ctx, "duty_alert_state", 10)
 	if err != nil || len(receipts) != 2 {
 		t.Fatalf("expected 2 duty_alert_state receipts, got len=%d err=%v", len(receipts), err)
+	}
+}
+
+func TestDutyNotifyPendingStateFingerprintFlushAndRestart(t *testing.T) {
+	dataDir := t.TempDir()
+
+	// Instance 1: primary topic is unavailable; notifications with stateFingerprint are queued.
+	g1 := newFakeGateway(t)
+	g1.ensureFailLeft = 1000
+	g1.onNewApp = func(a *App) {
+		a.primaryRetryBase = time.Hour
+	}
+	a1, cleanup1 := g1.startApp(dataDir, nil, nil)
+	a1.waitReady(context.Background())
+
+	r1 := g1.callAction("duty.notify", map[string]any{
+		"tier":             "important",
+		"alertKey":         "iteration:i1:t1",
+		"stateFingerprint": "x",
+		"summary":          "Task t1 failed (x)",
+		"nowMs":            10_000,
+	})
+	if r1["delivered"] != false || r1["queued"] != true {
+		cleanup1()
+		t.Fatalf("expected queued=true delivered=false, got %+v", r1)
+	}
+
+	// Same alertKey changes state while still queued -> latest state must win.
+	r2a := g1.callAction("duty.notify", map[string]any{
+		"tier":             "important",
+		"alertKey":         "iteration:i1:t2",
+		"stateFingerprint": "v1",
+		"summary":          "Task t2 failed (v1)",
+		"nowMs":            11_000,
+	})
+	r2b := g1.callAction("duty.notify", map[string]any{
+		"tier":             "important",
+		"alertKey":         "iteration:i1:t2",
+		"stateFingerprint": "v2",
+		"summary":          "Task t2 blocked (v2)",
+		"nowMs":            12_000,
+	})
+	if r2a["queued"] != true || r2b["queued"] != true {
+		cleanup1()
+		t.Fatalf("expected queued=true for t2 updates, got %+v / %+v", r2a, r2b)
+	}
+	cleanup1()
+
+	// Instance 2 (after restart): primary recovers and flushes queued notifications once each.
+	g2 := newFakeGateway(t)
+	a2, cleanup2 := g2.startApp(dataDir, nil, nil)
+	defer cleanup2()
+	a2.waitReady(context.Background())
+
+	waitForCondition(t, 3*time.Second, "pending notifications flushed after restart", func() bool {
+		g2.mu.Lock()
+		n := len(g2.deliveries)
+		g2.mu.Unlock()
+		return n == 2
+	})
+
+	// Calling again with unchanged stateFingerprint=x must return unchanged=true and NOT re-deliver.
+	rDup1 := g2.callAction("duty.notify", map[string]any{
+		"tier":             "important",
+		"alertKey":         "iteration:i1:t1",
+		"stateFingerprint": "x",
+		"summary":          "Task t1 still failed (x)",
+		"nowMs":            20_000,
+	})
+	if rDup1["delivered"] != false || rDup1["unchanged"] != true {
+		t.Fatalf("expected unchanged=true delivered=false after flush, got %+v", rDup1)
+	}
+
+	// For t2, latest queued state v2 was flushed, so v2 is unchanged.
+	rDup2 := g2.callAction("duty.notify", map[string]any{
+		"tier":             "important",
+		"alertKey":         "iteration:i1:t2",
+		"stateFingerprint": "v2",
+		"summary":          "Task t2 still blocked (v2)",
+		"nowMs":            21_000,
+	})
+	if rDup2["delivered"] != false || rDup2["unchanged"] != true {
+		t.Fatalf("expected unchanged=true for latest queued state v2, got %+v", rDup2)
+	}
+
+	g2.mu.Lock()
+	total := len(g2.deliveries)
+	g2.mu.Unlock()
+	if total != 2 {
+		t.Fatalf("expected exactly 2 deliveries total, got %d", total)
+	}
+}
+
+func TestDutyNotifyPendingStateFingerprintChangedWithinMergeWindow(t *testing.T) {
+	g := newFakeGateway(t)
+	g.onNewApp = func(a *App) {
+		a.primaryRetryBase = 20 * time.Millisecond
+	}
+	a, cleanup := g.startApp(t.TempDir(), nil, nil)
+	defer cleanup()
+	a.waitReady(context.Background())
+
+	nowMs := time.Now().UnixMilli()
+	r1 := g.callAction("duty.notify", map[string]any{
+		"tier":             "important",
+		"alertKey":         "iteration:i1:t1",
+		"stateFingerprint": "s1",
+		"summary":          "Task t1 failed (s1)",
+		"nowMs":            nowMs,
+	})
+	if r1["delivered"] != true {
+		t.Fatalf("expected initial s1 delivered=true, got %+v", r1)
+	}
+
+	// Primary disconnects; state changes to s2 and is queued within merge window.
+	g.mu.Lock()
+	g.ensureFailLeft = 1000
+	g.mu.Unlock()
+	a.mu.Lock()
+	a.primaryTopic = nil
+	a.mu.Unlock()
+
+	r2 := g.callAction("duty.notify", map[string]any{
+		"tier":             "important",
+		"alertKey":         "iteration:i1:t1",
+		"stateFingerprint": "s2",
+		"summary":          "Task t1 needs decision (s2)",
+		"nowMs":            nowMs + 60_000,
+	})
+	if r2["delivered"] != false || r2["queued"] != true {
+		t.Fatalf("expected s2 queued=true while primary disconnected, got %+v", r2)
+	}
+
+	// Primary recovers within merge window -> s2 must be delivered (total 2), not dropped as merged.
+	g.mu.Lock()
+	g.ensureFailLeft = 0
+	g.mu.Unlock()
+
+	st, _ := a.requireStore()
+	waitForCondition(t, 3*time.Second, "primary recovers and flushes pending queue", func() bool {
+		if a.primaryTopicID() != "web:main/primary" {
+			return false
+		}
+		rem, err := st.ListPendingNotifications(context.Background(), 10)
+		return err == nil && len(rem) == 0
+	})
+
+	g.mu.Lock()
+	total := len(g.deliveries)
+	g.mu.Unlock()
+	if total != 2 {
+		t.Fatalf("expected s2 to be delivered on recovery within merge window (total=2), got %d", total)
+	}
+}
+
+func TestDutyNotifyStateFingerprintNotRecordedWhenTopicsManageUnavailable(t *testing.T) {
+	dataDir := t.TempDir()
+	ctx := context.Background()
+
+	// Plugin unavailable (no topics.manage capability) -> delivered=false and must NOT record duty_alert_state.
+	st, err := store.Open(filepath.Join(dataDir, "super-agent.db"))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	aOffline := New(io.Discard)
+	aOffline.st = st
+	rOffline, err := aOffline.emitTieredNotification(ctx, st, dutyNotifyRequest{
+		Tier:             "important",
+		AlertKey:         "iteration:i1:t3",
+		StateFingerprint: "s1",
+		Summary:          "Task t3 failed (s1)",
+		NowMs:            10_000,
+	})
+	if err != nil {
+		_ = st.Close()
+		t.Fatalf("emitTieredNotification offline: %v", err)
+	}
+	if rOffline["delivered"] != false || rOffline["reason"] != "topics_manage_unavailable" {
+		_ = st.Close()
+		t.Fatalf("expected delivered=false reason=topics_manage_unavailable, got %+v", rOffline)
+	}
+	_ = st.Close()
+
+	// Capability recovers -> same notification must be delivered, not suppressed as unchanged.
+	g := newFakeGateway(t)
+	a, cleanup := g.startApp(dataDir, nil, nil)
+	defer cleanup()
+	a.waitReady(ctx)
+
+	rRecovered := g.callAction("duty.notify", map[string]any{
+		"tier":             "important",
+		"alertKey":         "iteration:i1:t3",
+		"stateFingerprint": "s1",
+		"summary":          "Task t3 failed (s1)",
+		"nowMs":            20_000,
+	})
+	if rRecovered["delivered"] != true || rRecovered["unchanged"] != false {
+		t.Fatalf("expected delivered=true unchanged=false after capability recovery, got %+v", rRecovered)
+	}
+	g.mu.Lock()
+	total := len(g.deliveries)
+	g.mu.Unlock()
+	if total != 1 {
+		t.Fatalf("expected 1 delivery after capability recovery, got %d", total)
 	}
 }

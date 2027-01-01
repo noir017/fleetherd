@@ -51,15 +51,16 @@ type AlertState struct {
 
 // PendingNotification is an important/urgent notification persisted while the primary topic is unavailable.
 type PendingNotification struct {
-	AlertKey    string `json:"alertKey"`
-	Tier        string `json:"tier"`
-	Summary     string `json:"summary"`
-	Detail      string `json:"detail,omitempty"`
-	TopicID     string `json:"topicId,omitempty"`
-	Title       string `json:"title,omitempty"`
-	OperationID string `json:"operationId,omitempty"`
-	CreatedAt   int64  `json:"createdAt"`
-	UpdatedAt   int64  `json:"updatedAt"`
+	AlertKey         string `json:"alertKey"`
+	Tier             string `json:"tier"`
+	Summary          string `json:"summary"`
+	Detail           string `json:"detail,omitempty"`
+	TopicID          string `json:"topicId,omitempty"`
+	Title            string `json:"title,omitempty"`
+	StateFingerprint string `json:"stateFingerprint,omitempty"`
+	OperationID      string `json:"operationId,omitempty"`
+	CreatedAt        int64  `json:"createdAt"`
+	UpdatedAt        int64  `json:"updatedAt"`
 }
 
 // ReviewSchedule tracks an idempotent recheck or periodic briefing backed by a gateway trigger.
@@ -612,6 +613,7 @@ func (s *Store) UpsertPendingNotification(ctx context.Context, rec PendingNotifi
 	rec.Detail = strings.TrimSpace(rec.Detail)
 	rec.TopicID = strings.TrimSpace(rec.TopicID)
 	rec.Title = strings.TrimSpace(rec.Title)
+	rec.StateFingerprint = strings.TrimSpace(rec.StateFingerprint)
 	rec.OperationID = strings.TrimSpace(rec.OperationID)
 	if rec.AlertKey == "" || rec.Summary == "" {
 		return PendingNotification{}, errors.New("alertKey and summary are required")
@@ -619,11 +621,11 @@ func (s *Store) UpsertPendingNotification(ctx context.Context, rec PendingNotifi
 	now := s.now()
 	var existing PendingNotification
 	err := s.db.QueryRowContext(ctx, `
-		SELECT alert_key, tier, summary, detail, topic_id, title, operation_id, created_at, updated_at
+		SELECT alert_key, tier, summary, detail, topic_id, title, state_fingerprint, operation_id, created_at, updated_at
 		FROM pending_notifications WHERE alert_key = ?
 	`, rec.AlertKey).Scan(
 		&existing.AlertKey, &existing.Tier, &existing.Summary, &existing.Detail,
-		&existing.TopicID, &existing.Title, &existing.OperationID, &existing.CreatedAt, &existing.UpdatedAt,
+		&existing.TopicID, &existing.Title, &existing.StateFingerprint, &existing.OperationID, &existing.CreatedAt, &existing.UpdatedAt,
 	)
 	if err == nil {
 		if pendingTierRank(existing.Tier) > pendingTierRank(rec.Tier) {
@@ -635,6 +637,7 @@ func (s *Store) UpsertPendingNotification(ctx context.Context, rec PendingNotifi
 			existing.Detail == rec.Detail &&
 			existing.TopicID == rec.TopicID &&
 			existing.Title == rec.Title &&
+			existing.StateFingerprint == rec.StateFingerprint &&
 			existing.OperationID != "" {
 			rec.OperationID = existing.OperationID
 		}
@@ -645,17 +648,18 @@ func (s *Store) UpsertPendingNotification(ctx context.Context, rec PendingNotifi
 	}
 	rec.UpdatedAt = now
 	_, err = s.db.ExecContext(ctx, `
-		INSERT INTO pending_notifications (alert_key, tier, summary, detail, topic_id, title, operation_id, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO pending_notifications (alert_key, tier, summary, detail, topic_id, title, state_fingerprint, operation_id, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(alert_key) DO UPDATE SET
 			tier = excluded.tier,
 			summary = excluded.summary,
 			detail = excluded.detail,
 			topic_id = excluded.topic_id,
 			title = excluded.title,
+			state_fingerprint = excluded.state_fingerprint,
 			operation_id = excluded.operation_id,
 			updated_at = excluded.updated_at
-	`, rec.AlertKey, rec.Tier, rec.Summary, rec.Detail, rec.TopicID, rec.Title, rec.OperationID, rec.CreatedAt, rec.UpdatedAt)
+	`, rec.AlertKey, rec.Tier, rec.Summary, rec.Detail, rec.TopicID, rec.Title, rec.StateFingerprint, rec.OperationID, rec.CreatedAt, rec.UpdatedAt)
 	return rec, err
 }
 
@@ -665,7 +669,7 @@ func (s *Store) ListPendingNotifications(ctx context.Context, limit int) ([]Pend
 		limit = 50
 	}
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT alert_key, tier, summary, detail, topic_id, title, operation_id, created_at, updated_at
+		SELECT alert_key, tier, summary, detail, topic_id, title, state_fingerprint, operation_id, created_at, updated_at
 		FROM pending_notifications ORDER BY created_at ASC, alert_key ASC LIMIT ?
 	`, limit)
 	if err != nil {
@@ -677,7 +681,7 @@ func (s *Store) ListPendingNotifications(ctx context.Context, limit int) ([]Pend
 		var rec PendingNotification
 		if err := rows.Scan(
 			&rec.AlertKey, &rec.Tier, &rec.Summary, &rec.Detail,
-			&rec.TopicID, &rec.Title, &rec.OperationID, &rec.CreatedAt, &rec.UpdatedAt,
+			&rec.TopicID, &rec.Title, &rec.StateFingerprint, &rec.OperationID, &rec.CreatedAt, &rec.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}

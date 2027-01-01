@@ -1201,15 +1201,6 @@ func (a *App) emitTieredNotification(ctx context.Context, st *store.Store, in du
 			Status: "undelivered",
 			Detail: summary + " (reason: topics_manage_unavailable)",
 		})
-		if stateFP != "" {
-			_, _, _ = st.RecordReceipt(ctx, store.Receipt{
-				ID:     fmt.Sprintf("alert-state:%s:%s", alertKey, a.nextOpID("st")),
-				Kind:   "duty_alert_state",
-				Target: alertKey,
-				Status: stateFP,
-				Detail: summary,
-			})
-		}
 		out := map[string]any{
 			"tier":      tier,
 			"alertKey":  alertKey,
@@ -1227,14 +1218,15 @@ func (a *App) emitTieredNotification(ctx context.Context, st *store.Store, in du
 	}
 	if primaryID == "" {
 		_, qerr := st.UpsertPendingNotification(ctx, store.PendingNotification{
-			AlertKey:    alertKey,
-			Tier:        tier,
-			Summary:     summary,
-			Detail:      strings.TrimSpace(in.Detail),
-			TopicID:     strings.TrimSpace(in.TopicID),
-			Title:       strings.TrimSpace(in.Title),
-			OperationID: a.nextOpID("duty-notify"),
-			CreatedAt:   nowMs,
+			AlertKey:         alertKey,
+			Tier:             tier,
+			Summary:          summary,
+			Detail:           strings.TrimSpace(in.Detail),
+			TopicID:          strings.TrimSpace(in.TopicID),
+			Title:            strings.TrimSpace(in.Title),
+			StateFingerprint: stateFP,
+			OperationID:      a.nextOpID("duty-notify"),
+			CreatedAt:        nowMs,
 		})
 		receiptStatus := "pending"
 		queued := qerr == nil
@@ -1365,7 +1357,28 @@ func (a *App) flushPendingNotifications(ctx context.Context) {
 	windowMs := int64(cfg.Notifications.AlertMergeWindowMinutes) * 60_000
 	for _, pn := range items {
 		nowMs := time.Now().UnixMilli()
-		if existing, ok, err := st.GetAlertState(ctx, pn.AlertKey); err == nil && ok {
+		stateFP := strings.TrimSpace(pn.StateFingerprint)
+		existing, hasExisting, _ := st.GetAlertState(ctx, pn.AlertKey)
+		if stateFP != "" {
+			if lastState, ok, err := st.GetLatestReceiptByKindTarget(ctx, "duty_alert_state", pn.AlertKey); err == nil && ok {
+				if lastState.Status == stateFP && (!hasExisting || tierRank(pn.Tier) <= tierRank(existing.Tier)) {
+					if !hasExisting {
+						existing = store.AlertState{
+							AlertKey:       pn.AlertKey,
+							Tier:           pn.Tier,
+							Summary:        pn.Summary,
+							MergedCount:    1,
+							LastNotifiedAt: nowMs,
+						}
+					}
+					existing.MergedCount++
+					existing.Summary = pn.Summary
+					_, _ = st.UpsertAlertState(ctx, existing)
+					_ = st.DeletePendingNotification(ctx, pn.AlertKey)
+					continue
+				}
+			}
+		} else if hasExisting {
 			if nowMs-existing.LastNotifiedAt < windowMs && tierRank(pn.Tier) <= tierRank(existing.Tier) {
 				existing.MergedCount++
 				existing.Summary = pn.Summary
@@ -1376,7 +1389,7 @@ func (a *App) flushPendingNotifications(ctx context.Context) {
 		}
 			if _, derr := a.deliverTieredNotification(
 				ctx, st, p, primaryID,
-				pn.Tier, pn.AlertKey, pn.Summary, pn.Detail, pn.TopicID, pn.Title, "",
+				pn.Tier, pn.AlertKey, pn.Summary, pn.Detail, pn.TopicID, pn.Title, stateFP,
 				nowMs, pn.OperationID,
 			); derr != nil {
 			a.logf("flush pending notification %s failed: %v", pn.AlertKey, derr)
