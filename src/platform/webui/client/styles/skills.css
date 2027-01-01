@@ -170,7 +170,7 @@
 .fh-skill-files-box{border:1px solid var(--fh-line,var(--line));border-bottom:0;border-radius:4px 4px 0 0;background:var(--fh-card,var(--surface));overflow:hidden}
 .fh-skill-file-row{display:flex;align-items:center;gap:8px;width:100%;padding:6px 14px;border:1px solid transparent;border-radius:0;background:none;color:var(--fh-fg,var(--fg));font:12px var(--fh-font-mono);text-align:left;cursor:pointer}
 .fh-skill-file-row:hover{background:var(--fh-hover,var(--hover))}
-.fh-skill-file-row.is-active{background:var(--fh-sel,var(--active));border-color:var(--fh-accent,var(--accent));color:var(--fh-fg-hi,var(--fg))}
+.fh-skill-file-row.is-active{background:var(--fh-sel,var(--active));border-color:transparent;color:var(--fh-fg-hi,var(--fg))}
 .fh-skill-file-row .fh-icon svg{width:14px;height:14px;color:var(--fh-fg-dim,var(--dim))}
 .fh-skill-file-row.is-new{color:var(--fh-link,var(--accent));font-family:var(--fh-font-ui)}
 .fh-skill-file-row.is-new .fh-icon svg{color:var(--fh-link,var(--accent))}

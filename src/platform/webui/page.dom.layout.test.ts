@@ -409,10 +409,68 @@ describe('webui page: topic row menu via ContributionRegistry', () => {
   });
 });
 
+describe('webui page: the project\'s tools beside the transcript', () => {
+  const T = 'a1b2c3d4';
+  const topics = [{ id: T, title: 'App', lastAt: 1000, msgCount: 0, dir: { name: 'app', path: '/home/me/app' } }];
+  const ids = (h: Harness) => Array.from(h.doc.querySelectorAll('.wb-topic-quick .wb-quick-btn'), (b) => b.getAttribute('data-tool-id'));
+  const button = (id: string) => `.wb-topic-quick .wb-quick-btn[data-tool-id="${id}"]`;
+
+  it('lists what belongs to the topic, and leaves the pages about every topic in the side bars', async () => {
+    const h = await open({ width: 1280, height: 800, files: true, terminal: true });
+    await h.emit(sync(T, [], [T], { topics }));
+    expect(ids(h)).toEqual(['project-files', 'changes', 'terminal']);
+    expect(h.doc.querySelector('.wb-quick-head')?.textContent).toBe('app');
+    const right = Array.from(h.doc.querySelectorAll('.wb-activity-bar--secondary .wb-activity-item'), (el) => el.getAttribute('data-activity-id'));
+    expect(right).toEqual(expect.arrayContaining(['changes', 'schedules', 'notifications']));
+    expect(right).not.toContain('project-files');
+    expect(h.doc.querySelector('.wb-activity-bar:not(.wb-activity-bar--secondary) [data-activity-id="files"]')).not.toBeNull();
+  });
+
+  it('has no files with the file window off, and nothing but the terminal for a topic without a directory', async () => {
+    const off = await open({ width: 1280, height: 800 });
+    await off.emit(sync(T, [], [T], { topics }));
+    expect(ids(off)).toEqual(['changes']);
+    const bare = await open({ width: 1280, height: 800, files: true, terminal: true });
+    await bare.emit(sync(T, [], [T]));
+    expect(ids(bare)).toEqual(['terminal']);
+  });
+
+  it('does not put the sign-in over the page for the number on Changes', async () => {
+    const count = `/api/git/status?t=${T}&mode=working`;
+    const h = await open({ width: 1280, height: 800 });
+    Object.assign(h.status, { [count]: 401, 'api/push': 401 });
+    await h.emit(sync(T, [], [T], { topics }));
+    const asked = () => h.calls.filter((c) => c.path === count).length;
+    for (let i = 0; i < 40 && asked() === 0; i++) await new Promise((r) => setTimeout(r, 100));
+    expect(asked()).toBe(1);
+    await tick();
+    await tick();
+    expect(h.el('gate').hidden).toBe(true);
+    expect(h.doc.querySelector(`${button('changes')} .fh-badge`)).toBeNull();
+  });
+
+  it('opens and closes its view at the right, without a tab strip for the one no bar has', async () => {
+    const h = await open({ width: 1280, height: 800, files: true });
+    await h.emit(sync(T, [], [T], { topics }));
+    const side = h.doc.querySelector('.wb-secondary') as HTMLElement;
+    const title = () => side.querySelector('.wb-part-title')?.textContent;
+    await h.click(button('changes'));
+    expect([side.hidden, title()]).toEqual([false, 'Changes']);
+    await h.click(button('project-files'));
+    expect([side.hidden, title()]).toEqual([false, 'Project files']);
+    expect((side.querySelector('.wb-part-tabs') as HTMLElement).hidden).toBe(true);
+    expect(h.doc.querySelector(button('project-files'))?.getAttribute('aria-pressed')).toBe('true');
+    expect(h.doc.querySelector(button('changes'))?.getAttribute('aria-pressed')).toBe('false');
+    await h.click(button('project-files'));
+    expect(side.hidden).toBe(true);
+    expect(h.doc.querySelector(button('project-files'))?.getAttribute('aria-pressed')).toBe('false');
+  });
+});
+
 describe('webui page: terminal topic tool in bottom panel', () => {
-  it('puts the terminal beside the right side toggle on the tab strip, and toggles the bottom panel from there', async () => {
+  it('lists the terminal with the project\'s tools beside the transcript, not on the tab strip, and toggles the bottom panel from there', async () => {
     const termBtn = (doc: Document): HTMLButtonElement | null =>
-      doc.querySelector<HTMLButtonElement>('.wb-group-head .wb-group-action[data-action-id="terminal"]');
+      doc.querySelector<HTMLButtonElement>('.wb-topic-quick .wb-quick-btn[data-tool-id="terminal"]');
     const off = await open({ width: 1280, height: 800, terminal: false });
     await off.emit(sync('a1b2c3d4', [], ['a1b2c3d4']));
     expect(termBtn(off.doc)).toBeNull();
@@ -420,8 +478,9 @@ describe('webui page: terminal topic tool in bottom panel', () => {
 
     const on = await open({ width: 1280, height: 800, terminal: true });
     await on.emit(sync('a1b2c3d4', [], ['a1b2c3d4']));
-    expect(termBtn(on.doc)?.nextElementSibling).toBeNull();
-    expect(termBtn(on.doc)?.closest('.wb-group-actions')?.nextElementSibling?.classList.contains('wb-group-bar-toggle')).toBe(true);
+    expect(termBtn(on.doc)).not.toBeNull();
+    expect(on.doc.querySelector('.wb-group-head [data-action-id="terminal"]')).toBeNull();
+    expect(on.doc.querySelector('.wb-topic-tools [data-tool-id="terminal"]')).toBeNull();
     expect(termBtn(on.doc)?.getAttribute('aria-pressed')).toBe('false');
     expect((on.doc.querySelector('.wb-panel') as HTMLElement).hidden).toBe(true);
     // The strip names the topic, so the editor's own title row is hidden wherever the strip shows (jsdom

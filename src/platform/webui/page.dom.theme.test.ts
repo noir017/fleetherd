@@ -23,7 +23,7 @@ describe('webui page: theme system', () => {
     const dark = await open({ colorScheme: 'dark' });
     await dark.emit(sync(T, [], [T]));
     expect(dark.doc.documentElement.dataset.theme).toBe('dark');
-    expect(themeColor(dark)).toBe('#1f1f1f');
+    expect(themeColor(dark)).toBe('#141414');
     expect(themeBtn(dark).textContent).toContain('System');
 
     const light = await open({ colorScheme: 'light' });
@@ -40,7 +40,7 @@ describe('webui page: theme system', () => {
     await h.click('[data-status-id="status.theme"]');
     expect(h.window.localStorage.getItem('fh_theme')).toBe('dark');
     expect(h.doc.documentElement.dataset.theme).toBe('dark');
-    expect(themeColor(h)).toBe('#1f1f1f');
+    expect(themeColor(h)).toBe('#141414');
     expect(themeBtn(h).textContent).toContain('Dark');
 
     await h.click('[data-status-id="status.theme"]');
@@ -52,7 +52,7 @@ describe('webui page: theme system', () => {
     await h.click('[data-status-id="status.theme"]');
     expect(h.window.localStorage.getItem('fh_theme')).toBe('system');
     expect(h.doc.documentElement.dataset.theme).toBe('dark');
-    expect(themeColor(h)).toBe('#1f1f1f');
+    expect(themeColor(h)).toBe('#141414');
     expect(themeBtn(h).textContent).toContain('System');
   });
 
@@ -66,7 +66,7 @@ describe('webui page: theme system', () => {
     const dark = await open({ colorScheme: 'light', storage: { fh_theme: 'dark' } });
     await dark.emit(sync(T, [], [T]));
     expect(dark.doc.documentElement.dataset.theme).toBe('dark');
-    expect(themeColor(dark)).toBe('#1f1f1f');
+    expect(themeColor(dark)).toBe('#141414');
     expect(themeBtn(dark).textContent).toContain('Dark');
   });
 
@@ -81,14 +81,14 @@ describe('webui page: theme system', () => {
 
     h.setColorScheme('dark');
     expect(h.doc.documentElement.dataset.theme).toBe('dark');
-    expect(themeColor(h)).toBe('#1f1f1f');
+    expect(themeColor(h)).toBe('#141414');
 
     // Explicit dark ignores OS switch to light.
     await h.click('[data-status-id="status.theme"]');
     expect(h.window.localStorage.getItem('fh_theme')).toBe('dark');
     h.setColorScheme('light');
     expect(h.doc.documentElement.dataset.theme).toBe('dark');
-    expect(themeColor(h)).toBe('#1f1f1f');
+    expect(themeColor(h)).toBe('#141414');
   });
 
   it('keeps main.css free of hardcoded hex and rgb/rgba colors outside theme token blocks', () => {
@@ -161,28 +161,28 @@ describe('webui page: theme system', () => {
     };
 
     const darkExpected: Record<string, string> = {
-      '--fh-bg': '#1f1f1f',
-      '--fh-bg-side': '#181818',
-      '--fh-bg-widget': '#252526',
-      '--fh-bg-code': '#2b2b2b',
-      '--fh-line': '#2b2b2b',
+      '--fh-bg': '#141414',
+      '--fh-bg-side': '#0f0f0f',
+      '--fh-bg-widget': '#1f1f1f',
+      '--fh-bg-code': '#262626',
+      '--fh-line': '#242424',
       '--fh-fg': '#cccccc',
       '--fh-fg-hi': '#e7e7e7',
       '--fh-fg-dim': '#9d9d9d',
       '--fh-fg-inactive': '#868686',
-      '--fh-accent': '#0078d4',
-      '--fh-accent-hover': '#026ec1',
+      '--fh-accent': '#d6d6d6',
+      '--fh-accent-hover': '#ffffff',
       '--fh-link': '#4daafc',
-      '--fh-input': '#313131',
-      '--fh-input-line': '#3c3c3c',
+      '--fh-input': '#1f1f1f',
+      '--fh-input-line': '#343434',
       '--fh-placeholder': '#989898',
-      '--fh-btn2': '#313131',
-      '--fh-btn2-hover': '#3c3c3c',
-      '--fh-hover': '#2a2d2e',
-      '--fh-sel': '#04395e',
-      '--fh-sel-inactive': '#37373d',
-      '--fh-toggle': 'rgba(36,137,219,.51)',
-      '--fh-toggle-line': '#2488db',
+      '--fh-btn2': '#262626',
+      '--fh-btn2-hover': '#303030',
+      '--fh-hover': '#1e1e1e',
+      '--fh-sel': '#262626',
+      '--fh-sel-inactive': '#2b2b2b',
+      '--fh-toggle': 'rgba(255,255,255,.14)',
+      '--fh-toggle-line': '#6a6a6a',
       '--fh-own': 'rgba(0,120,212,.10)',
       '--fh-own-edge': '#0078d4',
       '--fh-ok': '#89d185',
@@ -211,27 +211,27 @@ describe('webui page: theme system', () => {
 
     const lightExpected: Record<string, string> = {
       '--fh-bg': '#ffffff',
-      '--fh-bg-side': '#f8f8f8',
-      '--fh-bg-widget': '#f8f8f8',
-      '--fh-bg-code': '#f2f2f2',
-      '--fh-line': '#e5e5e5',
+      '--fh-bg-side': '#f8f8f7',
+      '--fh-bg-widget': '#ffffff',
+      '--fh-bg-code': '#f2f2f0',
+      '--fh-line': '#e9e9e7',
       '--fh-fg': '#3b3b3b',
       '--fh-fg-hi': '#1f1f1f',
       '--fh-fg-dim': '#717171',
       '--fh-fg-inactive': '#616161',
-      '--fh-accent': '#005fb8',
-      '--fh-accent-hover': '#0258a8',
+      '--fh-accent': '#3a3a3a',
+      '--fh-accent-hover': '#1f1f1f',
       '--fh-link': '#005fb8',
       '--fh-input': '#ffffff',
-      '--fh-input-line': '#cecece',
+      '--fh-input-line': '#d4d4d1',
       '--fh-placeholder': '#767676',
-      '--fh-btn2': '#e5e5e5',
-      '--fh-btn2-hover': '#cccccc',
-      '--fh-hover': '#f2f2f2',
-      '--fh-sel': '#e8e8e8',
-      '--fh-sel-inactive': '#e4e6f1',
-      '--fh-toggle': 'rgba(0,95,184,.12)',
-      '--fh-toggle-line': '#005fb8',
+      '--fh-btn2': '#eeeeec',
+      '--fh-btn2-hover': '#e2e2df',
+      '--fh-hover': '#f0f0ee',
+      '--fh-sel': '#e9e9e6',
+      '--fh-sel-inactive': '#e6e6e3',
+      '--fh-toggle': 'rgba(0,0,0,.08)',
+      '--fh-toggle-line': '#8a8a88',
       '--fh-own': 'rgba(0,95,184,.06)',
       '--fh-own-edge': '#005fb8',
       '--fh-ok': '#388a34',
@@ -279,9 +279,9 @@ describe('webui page: theme system', () => {
 
   it('applies §4.2 shape, control, typography, scrollbar, and icon rules globally by default', () => {
     const wbDark = STYLE_SOURCE.match(/:root,\[data-theme="dark"\]\{([^}]*)\}/)?.[1] ?? '';
-    expect(wbDark).toContain('--fh-radius-ctrl:2px');
-    expect(wbDark).toContain('--fh-radius-card:4px');
-    expect(wbDark).toContain('--fh-radius-row:0px');
+    expect(wbDark).toContain('--fh-radius-ctrl:8px');
+    expect(wbDark).toContain('--fh-radius-card:10px');
+    expect(wbDark).toContain('--fh-radius-row:8px');
     expect(wbDark).toContain('--fh-radius-pill:999px');
     expect(wbDark).toContain('--fh-font-mono:"Cascadia Code","JetBrains Mono",Consolas,monospace');
     expect(wbDark).toContain('--fh-scroll-thumb:rgba(121,121,121,.4)');

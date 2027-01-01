@@ -500,6 +500,8 @@ export const zhCN = {
   'notifications.loadFailed': '无法加载通知：{err}',
 
   // Git panel
+  'quick.aria': '项目工具',
+  'quick.files': '项目文件',
   'git.title': '更改',
 
   // Files panel

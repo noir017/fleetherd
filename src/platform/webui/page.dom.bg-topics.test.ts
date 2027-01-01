@@ -100,7 +100,7 @@ describe('webui page: topics the stream follows with no pane', () => {
     expect(h.el('log').textContent).toContain('question for B');
     expect(h.el('log').textContent).toContain('live in B, more');
     expect(h.el('log').textContent).not.toContain('here in A');
-    expect(h.doc.querySelector('.wb-topic-status')?.textContent).toContain('model-b');
+    expect(h.doc.querySelector('.wb-topic-model')?.textContent).toContain('model-b');
     expect(h.doc.querySelector('.wb-topic-pending-queue')?.textContent).toContain('queued for B');
     expect(h.skeletons()).toBe(0);
 

@@ -113,7 +113,7 @@
 
 .fh-btn--danger {
   background: var(--fh-err);
-  color: var(--fh-on-accent);
+  color: var(--fh-on-status);
 }
 
 .fh-btn--danger:hover:not(:disabled) {
@@ -152,7 +152,7 @@
 .fh-badge--neutral { background: var(--fh-btn2-hover); color: var(--fh-fg); }
 .fh-badge--ok { background: var(--fh-ok); color: var(--fh-bg); }
 .fh-badge--warn { background: var(--fh-warn); color: var(--fh-bg); }
-.fh-badge--err { background: var(--fh-err); color: var(--fh-on-accent); }
+.fh-badge--err { background: var(--fh-err); color: var(--fh-on-status); }
 
 .fh-badge--dot {
   min-width: 8px;
@@ -648,7 +648,7 @@
 
 .fh-list-row.is-selected {
   background: var(--fh-sel);
-  border-color: var(--fh-accent);
+  border-color: transparent;
   color: var(--fh-fg-hi);
 }
 
@@ -758,7 +758,7 @@
 
 .is-batch-selected {
   background: var(--fh-sel);
-  border-color: var(--fh-accent);
+  border-color: transparent;
 }
 
 /* FilterBar */
@@ -1128,7 +1128,7 @@ fh-dropdown[aria-expanded="true"] {
 .fh-dialog-foot .fh-btn--danger:hover:not(:disabled) {
   border-color: var(--fh-err);
   background: var(--fh-err);
-  color: var(--fh-on-accent);
+  color: var(--fh-on-status);
 }
 
 /* QuickPick (4px radius) */
@@ -1209,7 +1209,7 @@ fh-dropdown[aria-expanded="true"] {
 
 .fh-qp-row.is-selected {
   background: var(--fh-sel);
-  border-color: var(--fh-accent);
+  border-color: transparent;
   color: var(--fh-fg-hi);
 }
 
@@ -1411,7 +1411,7 @@ fh-dropdown[aria-expanded="true"] {
 
 .fh-tree-row.is-selected {
   background: var(--fh-sel);
-  border-color: var(--fh-accent);
+  border-color: transparent;
   color: var(--fh-fg-hi);
 }
 

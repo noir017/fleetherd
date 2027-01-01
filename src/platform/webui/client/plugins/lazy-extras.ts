@@ -342,6 +342,7 @@ interface LazyViewSpec {
   readonly title: () => string;
   readonly icon?: string;
   readonly part: PartId;
+  readonly ownButton?: boolean;
   readonly when?: () => boolean;
 }
 
@@ -452,6 +453,7 @@ function createLazyPluginShell(loader: ExtrasLoader, spec: LazyPluginSpec): Webu
           icon: view.icon,
           part: view.part,
           when: view.when,
+          ownButton: view.ownButton,
           component: () =>
             createLazyPanel(
               async () => ((await ensureActivated()) ? captured.views.get(view.id)?.component ?? null : null),
@@ -758,7 +760,10 @@ export function createLazyFilesPlugin(loader: ExtrasLoader, deps?: FilesPluginDe
     loadPlugin: async () => (await loader())?.createFilesPlugin(deps) ?? null,
     // Security invariant 9: with files.enabled off there is no view and no button.
     activities: isEnabled() ? [{ id: 'files', title: () => tr('files.title'), icon: 'folder', view: 'files', order: 15 }] : [],
-    views: [{ id: 'files', title: () => tr('files.title'), icon: 'folder', part: 'sidebar', when: isEnabled }],
+    views: [
+      { id: 'files', title: () => tr('files.title'), icon: 'folder', part: 'sidebar', when: isEnabled },
+      { id: 'project-files', title: () => tr('quick.files'), icon: 'folder', part: 'secondary', when: isEnabled, ownButton: true },
+    ],
     editors: [{ kind: 'file', title: (input) => stringField(input, 'path') ?? tr('files.title') }],
     commands: [
       { id: 'files.openFile' },

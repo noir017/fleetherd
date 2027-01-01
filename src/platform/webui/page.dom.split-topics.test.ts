@@ -123,8 +123,8 @@ describe('webui page: split multi-topic live editors', () => {
 
     expect(edA.querySelector<HTMLElement>('.wb-topic-typing')?.hidden).toBe(false);
     expect(edB.querySelector<HTMLElement>('.wb-topic-typing')?.hidden).toBe(true);
-    expect(edA.querySelector('.wb-topic-status')?.textContent).toContain('model-a');
-    expect(edB.querySelector('.wb-topic-status')?.textContent).toContain('model-b');
+    expect(edA.querySelector('.wb-topic-model')?.textContent).toContain('model-a');
+    expect(edB.querySelector('.wb-topic-model')?.textContent).toContain('model-b');
     expect(edB.querySelector('.wb-topic-pending-queue')?.textContent).toContain('queued for B');
     expect(edA.querySelector('.wb-topic-pending-queue')?.textContent || '').not.toContain('queued for B');
   });

@@ -2,7 +2,7 @@ import { addDisposableListener } from '../../../base/dom.js';
 import { type Disposable, DisposableStore } from '../../../base/lifecycle.js';
 import { t as tr } from '../../../i18n/index.js';
 import { pageFetch } from '../../../services/api.js';
-import { hasCountdown, renderBareStatus, statusSegments, stElapsed } from './format.js';
+import { hasCountdown, modelChips, renderBareStatus, statusSegments, stElapsed } from './format.js';
 import { renderPlanCard, planSummary } from './plan-card.js';
 import { createGoalBanner, type GoalBanner } from './goal.js';
 import { createModelPopController, EFFORT_OPT_ID, PERM_OPT_ID, type ModelPopElements } from './model-pop.js';
@@ -37,6 +37,8 @@ const DRAFT_KEY_PREFIX = 'draft:';
 
 export interface TopicStatusDeps {
   readonly statusEl: HTMLElement | null;
+  /** Where the model and effort switches go instead of the strip: the composer's box. */
+  readonly modelEl?: HTMLElement | null;
   /** The plan card above the status line (AgentStatus.plan); absent = no plan shown. */
   readonly planEl?: HTMLElement | null;
   /** The goal banner above the strip (status/goal.ts); absent where the layout has none. */
@@ -117,6 +119,7 @@ class TopicStatusControllerImpl implements TopicStatusController {
   private statusTimer: ReturnType<typeof setInterval> | null = null;
   private liveTimer: ReturnType<typeof setInterval> | null = null;
   private statusHtml = '';
+  private modelHtml = '';
   private planHtml = '';
   /** The topic whose plan card is open; another topic's opens folded. */
   private planOpenTopic: string | null = null;
@@ -351,6 +354,7 @@ class TopicStatusControllerImpl implements TopicStatusController {
         fallbackPermissions: opkSame ? this.opk.permissions : null,
         openModel,
         openOptId,
+        modelElsewhere: Boolean(this.deps.modelEl),
       });
     }
     if (!this.showsBare(t)) return '';
@@ -365,7 +369,24 @@ class TopicStatusControllerImpl implements TopicStatusController {
       openOptId,
       loading: opkSame ? this.opk.loading : false,
       probeError: opkSame ? this.opk.error : '',
+      modelElsewhere: Boolean(this.deps.modelEl),
     });
+  }
+
+  private paintModel(t: string, openModel: boolean, openOptId: string | null): void {
+    const el = this.deps.modelEl;
+    if (!el) return;
+    const s = this.agentStatus;
+    const peeked = this.opk.topic === t;
+    const html = s
+      ? modelChips(s.model, s.effort, openModel, openOptId)
+      : this.showsBare(t)
+        ? modelChips(peeked ? this.opk.model : '', peeked ? this.opk.effort : null, openModel, openOptId)
+        : '';
+    if (html === this.modelHtml) return;
+    this.modelHtml = html;
+    el.innerHTML = html;
+    el.hidden = !html;
   }
 
   paintStatus(): void {
@@ -377,6 +398,7 @@ class TopicStatusControllerImpl implements TopicStatusController {
     const openModel = this.pop.isOpen() && !this.pop.currentOpt();
     const openOptId = this.pop.currentOpt();
     const html = this.renderStatusHtml(t, openModel, openOptId);
+    this.paintModel(t, openModel, openOptId);
     if (html === this.statusHtml) return;
     this.statusHtml = html;
     // On a phone both lines scroll sideways (composer.css); a repaint — a switch's list opening,
@@ -486,6 +508,7 @@ class TopicStatusControllerImpl implements TopicStatusController {
 
   onLocaleChange(): void {
     this.statusHtml = '';
+    this.modelHtml = '';
     this.planHtml = '';
     this.paintStatus();
     this.paintPlan();
@@ -555,6 +578,14 @@ class TopicStatusControllerImpl implements TopicStatusController {
     this.listeners.add(this.pendingQueue.attach());
     if (this.askBar) this.listeners.add(this.askBar.attach());
     this.listeners.add(this.pop.attach());
+    const modelEl = this.deps.modelEl;
+    if (modelEl) {
+      this.listeners.add(
+        addDisposableListener(modelEl, 'click', (e) => {
+          if (e.target instanceof Element && e.target.closest('.st-model')) this.handleStatusClick(e.target);
+        }),
+      );
+    }
     if (statusEl) {
       this.listeners.add(
         addDisposableListener(statusEl, 'click', (e) => {

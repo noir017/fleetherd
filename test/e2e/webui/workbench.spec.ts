@@ -22,7 +22,7 @@ test.describe('Web UI workbench cutover suite', () => {
     await gateway?.stop();
   });
 
-  test('mounts default three-part workbench with VS Code Dark Modern & Light Modern palettes', async ({
+  test('mounts default three-part workbench with its dark and light palettes', async ({
     page,
   }) => {
     await page.emulateMedia({ colorScheme: 'dark' });
@@ -43,8 +43,8 @@ test.describe('Web UI workbench cutover suite', () => {
       return { bodyBg, sideBg, theme: document.documentElement.dataset.theme };
     });
     expect(darkColors.theme).toBe('dark');
-    expect(darkColors.bodyBg).toBe('rgb(31, 31, 31)');
-    expect(darkColors.sideBg).toBe('rgb(24, 24, 24)');
+    expect(darkColors.bodyBg).toBe('rgb(20, 20, 20)');
+    expect(darkColors.sideBg).toBe('rgb(15, 15, 15)');
 
     // Cycle System -> Dark -> Light via status bar theme button.
     const themeBtn = page.locator('[data-status-id="status.theme"]');
@@ -59,7 +59,7 @@ test.describe('Web UI workbench cutover suite', () => {
     });
     expect(lightColors.theme).toBe('light');
     expect(lightColors.bodyBg).toBe('rgb(255, 255, 255)');
-    expect(lightColors.sideBg).toBe('rgb(248, 248, 248)');
+    expect(lightColors.sideBg).toBe('rgb(248, 248, 247)');
   });
 
   test('responds to desktop (1280), tablet (800), and mobile (390) width breakpoints', async ({ page }) => {

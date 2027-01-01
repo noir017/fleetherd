@@ -300,8 +300,7 @@ export class WorkbenchShell implements Disposable {
       accepts: (item) => this.viewPart(item.view) === 'secondary',
       head: this._barToggle,
     });
-    const isActivityView = (panelId: string): boolean =>
-      panelId === 'more' || this.activityBar.getItems().some((a) => a.view === panelId);
+    const isActivityView = (panelId: string): boolean => this._hasButton(panelId);
     this.sidebar = new SidebarPart({ doc: this._doc, resolveIcon: this._resolveIcon, isActivityView });
     this.secondary = new SecondaryPart({ doc: this._doc, resolveIcon: this._resolveIcon, isActivityView });
     this.panel = new PanelPart({ doc: this._doc, resolveIcon: this._resolveIcon });
@@ -615,6 +614,15 @@ export class WorkbenchShell implements Disposable {
     this.dock.setPartVisible('sidebar', false);
     this.dock.setPartVisible('secondary', false);
     this._syncLayout();
+  }
+
+  /** Whether something outside its part opens the view, so that the part need not draw a tab for it. */
+  private _hasButton(viewId: string): boolean {
+    return (
+      viewId === 'more' ||
+      Boolean(this._views.get(viewId)?.ownButton) ||
+      this.activityBar.getItems().some((a) => a.view === viewId)
+    );
   }
 
   /** Where a view lives now: the part a person moved it to, else the part it was registered for. */

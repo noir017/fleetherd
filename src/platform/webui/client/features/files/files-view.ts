@@ -13,6 +13,8 @@ export interface FilesViewModel {
   readonly host: string;
   readonly dir: string;
   readonly parent?: string;
+  /** No `..` at the top: the view has one, and it is not an edge of reach. */
+  readonly topIsTop?: boolean;
   readonly phone: boolean;
   readonly expanded: ReadonlySet<string>;
   readonly revealed?: string;
@@ -68,6 +70,7 @@ function childNodes(m: FilesViewModel, dir: string, depth: number): TreeNode<Fil
  */
 export function buildLocationNodes(m: FilesViewModel): TreeNode<FileTreeItemData>[] {
   if (!m.dir || !m.listing(m.host, m.dir)) return [];
+  if (m.topIsTop && !m.parent) return childNodes(m, m.dir, 0);
   const up: TreeNode<FileTreeItemData> = {
     id: UP_NODE_ID,
     label: '..',

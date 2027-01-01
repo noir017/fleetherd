@@ -159,6 +159,8 @@ class FilesTool {
     private readonly ctx: PluginContext,
     private readonly deps: FilesPluginDeps,
     private readonly tabStore?: FileTabStore,
+    /** The topic's own project: its directory only, no machine, path, pin or favorites. */
+    private readonly project = false,
   ) {
     this._doc = deps.doc ?? document;
     this._http = createFilesHttpClient(resolveFilesApi(deps));
@@ -167,7 +169,8 @@ class FilesTool {
     this.store = this._subs.add(
       new FilesLocationStore({
         http: this._http,
-        storage: ctx.storage,
+        storage: project ? projectStorage(ctx.storage) : ctx.storage,
+        projectOnly: project,
         errorText: (res) => fileErrorMessage(ctx, res, res.body),
         reachError: () => t('common.reachDaemonError'),
         onBookmarks: (list) => announceBookmarks(this._doc, list, this),
@@ -294,7 +297,7 @@ class FilesTool {
     this.paint();
     if (!this.enabled) return;
     void this.store.init(this.ctx.topics.active()).then(() => {
-      const pending = this.tabStore?.consumePendingReveal();
+      const pending = this.project ? undefined : this.tabStore?.consumePendingReveal();
       if (pending && !this._disposed) void this.reveal(pending);
     });
   }
@@ -673,8 +676,9 @@ class FilesTool {
         : nothing,
       this.dom.noticeHost,
     );
-    this._favorites.el.hidden = !this.enabled;
-    if (this.enabled) this._favorites.update(this.store.bookmarks);
+    const favorites = this.enabled && !this.project;
+    this._favorites.el.hidden = !favorites;
+    if (favorites) this._favorites.update(this.store.bookmarks);
     this._paintHits();
     this._paintTree();
   }
@@ -724,11 +728,12 @@ class FilesTool {
       refresh: () => void store.refresh(),
     };
     this.dom.headTop.hidden = !enabled;
-    render(enabled ? renderFilesMachine(model, cb) : nothing, this.dom.machineHost);
+    render(!enabled ? nothing : this.project ? this._renderProject() : renderFilesMachine(model, cb), this.dom.machineHost);
     this._actions.update(enabled ? buildFilesHeadActions(model, cb) : []);
     this._actionsHost?.sync();
-    this._pathBar.el.hidden = !enabled || !store.dir;
-    if (enabled && store.dir) {
+    const pathBar = enabled && Boolean(store.dir) && !this.project;
+    this._pathBar.el.hidden = !pathBar;
+    if (pathBar) {
       this._pathBar.update({
         host: store.host,
         dir: store.dir,
@@ -739,6 +744,15 @@ class FilesTool {
       });
     }
     render(enabled ? this._renderSearch(t) : nothing, this.dom.searchHost);
+  }
+
+  /** Where in the project the view is: its folder, and on a phone the one gone into. */
+  private _renderProject(): TemplateResult | typeof nothing {
+    const cwd = this.store.topicCwd()?.path;
+    const dir = this.store.dir;
+    if (!cwd || !dir) return nothing;
+    const rel = dir.slice(cwd.length).replace(/^[\\/]+/, '');
+    return html`<span class="fh-files-project" title=${dir}>${baseName(cwd) || cwd}${rel ? `${sepOf(dir)}${rel}` : ''}</span>`;
   }
 
   private _renderSearch(t: (key: string, vars?: Record<string, unknown>) => string): TemplateResult {
@@ -845,6 +859,7 @@ class FilesTool {
       host: store.host,
       dir: store.dir,
       ...(store.parent ? { parent: store.parent } : {}),
+      ...(this.project ? { topIsTop: true } : {}),
       phone: this._phone,
       expanded: store.expanded(),
       ...(this._revealed ? { revealed: this._revealed } : {}),
@@ -869,7 +884,8 @@ class FilesTool {
     const vm = this._viewModel();
     const nodes = buildLocationNodes(vm);
     this._nodes = nodes;
-    if (nodes.length === 0) {
+    const listed = Boolean(store.dir && store.listing(store.host, store.dir));
+    if (!listed) {
       if (store.loading) {
         this._empty(t('common.loading'));
       } else if (store.topicLoadFailed) {
@@ -878,14 +894,14 @@ class FilesTool {
           action: { label: t('common.refresh'), onClick: () => void store.refresh() },
         });
       } else {
-        this._empty(t('files.noLocation'));
+        this._empty(t(this.project ? 'files.noProject' : 'files.noLocation'));
       }
       return;
     }
     this.dom.treeWrap.hidden = Boolean(this._search.hits);
     this._tree.tree.setNodes(nodes);
     this._tree.syncExpanded(this._phone ? new Set() : vm.expanded);
-    const empty = nodes.length === 1 && !store.loading;
+    const empty = nodes.every((n) => n.id === UP_NODE_ID) && !store.loading;
     this.dom.emptyHost.hidden = !empty || Boolean(this._search.hits);
     render(empty ? renderEmptyState({ title: t('files.emptyDir') }) : nothing, this.dom.emptyHost);
     for (const dir of unlistedExpanded(vm, nodes)) this._loadOnce(dir);
@@ -901,17 +917,23 @@ class FilesTool {
   }
 }
 
+/** The project view's own memory: which folders are open there says nothing about the file window. */
+function projectStorage(storage: PluginContext['storage']): Pick<PluginContext['storage'], 'get' | 'set'> {
+  return { get: (k) => storage.get(`project.${k}`), set: (k, v) => storage.set(`project.${k}`, v) };
+}
+
 export function createFilesToolPanel(
   ctx: PluginContext,
   deps: FilesPluginDeps,
   tabStore?: FileTabStore,
+  project = false,
 ): FeaturePanelComponent {
-  const tool = new FilesTool(ctx, deps, tabStore);
+  const tool = new FilesTool(ctx, deps, tabStore, project);
   const subs = new DisposableStore();
   return {
     element: tool.dom.element,
     init(_params: unknown, initCtx: FeaturePanelInitContext): void {
-      if (tabStore) subs.add(tabStore.onReveal((req) => void tool.reveal(req)));
+      if (tabStore && !project) subs.add(tabStore.onReveal((req) => void tool.reveal(req)));
       subs.add(
         initCtx.api.onDidVisibilityChange((visible) => {
           if (!visible) return;

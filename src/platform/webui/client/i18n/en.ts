@@ -499,6 +499,8 @@ export const en = {
   'notifications.loadFailed': 'Could not load notifications: {err}',
 
   // Git panel
+  'quick.aria': 'Project tools',
+  'quick.files': 'Project files',
   'git.title': 'Changes',
 
   // Files panel

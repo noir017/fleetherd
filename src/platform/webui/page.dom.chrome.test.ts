@@ -34,7 +34,7 @@ describe('webui page: the model switch in the status line', () => {
     ],
   };
   const URL_T = `api/models?t=${T}`;
-  const chip = (h: Harness) => h.doc.querySelector('#status .st-model') as HTMLButtonElement | null;
+  const chip = (h: Harness) => h.doc.querySelector('#composer-model .st-model') as HTMLButtonElement | null;
   const pop = (h: Harness) => h.el('model-pop');
   const rows = (h: Harness) => Array.from(h.doc.querySelectorAll('#mp-list .mp-opt')) as HTMLButtonElement[];
 
@@ -45,16 +45,17 @@ describe('webui page: the model switch in the status line', () => {
     return h;
   }
 
-  it('makes the model in the status line a button, without changing what the line says', async () => {
+  it('makes the model a button in the composer\'s box, beside its effort', async () => {
     const h = await ready();
     expect(chip(h)?.textContent).toBe('opencode/glm-5');
-    expect(h.el('status').textContent).toContain('oc@p · opencode/glm-5 · high');
+    expect(h.el('status').textContent).toContain('oc@p');
+    expect(Array.from(h.doc.querySelectorAll('#composer-model button'), (b) => b.textContent)).toEqual(['opencode/glm-5', 'high']);
     expect(chip(h)?.getAttribute('aria-expanded')).toBe('false');
   });
 
   it('opens the list the agent offers, with the one in use ticked and the default marked', async () => {
     const h = await ready();
-    await h.click('#status .st-model');
+    await h.click('#composer-model .st-model');
     expect(pop(h).hidden).toBe(false);
     // A tap on the switch is not a tap on the line: it does not open the line's details.
     expect(h.el('status').classList.contains('open')).toBe(false);
@@ -75,7 +76,7 @@ describe('webui page: the model switch in the status line', () => {
     let release!: () => void;
     const held = new Promise<void>((r) => (release = r));
     const h = await ready({ held: { [URL_T]: held } });
-    await h.click('#status .st-model');
+    await h.click('#composer-model .st-model');
     expect(h.el('mp-list').textContent).toContain('Asking the agent for its models');
     expect(h.el('mp-list').querySelector('.set-spin')).not.toBeNull();
     release();
@@ -86,7 +87,7 @@ describe('webui page: the model switch in the status line', () => {
 
   it('filters a long list as it is typed into', async () => {
     const h = await ready();
-    await h.click('#status .st-model');
+    await h.click('#composer-model .st-model');
     await tick();
     expect(h.el('mp-filter').hidden).toBe(false);
     const f = h.el('mp-filter') as HTMLInputElement;
@@ -101,7 +102,7 @@ describe('webui page: the model switch in the status line', () => {
 
   it('switches with a tap, as /model does, and the line says the new model at once', async () => {
     const h = await ready();
-    await h.click('#status .st-model');
+    await h.click('#composer-model .st-model');
     await tick();
     await h.click('#mp-list .mp-opt[data-v="newapi/kimi-k3"]');
     await tick();
@@ -117,7 +118,7 @@ describe('webui page: the model switch in the status line', () => {
       status: { 'api/models': 409 },
       replies: { 'api/models': { ok: false, text: '`newapi/kimi-k3` is no longer offered by this agent. Run /model again for the current list.' } },
     });
-    await h.click('#status .st-model');
+    await h.click('#composer-model .st-model');
     await tick();
     await h.click('#mp-list .mp-opt[data-v="newapi/kimi-k3"]');
     await tick();
@@ -129,7 +130,7 @@ describe('webui page: the model switch in the status line', () => {
 
   it('says why there is no list for a harness that offers none', async () => {
     const h = await ready({ replies: { [URL_T]: { ok: false, agent: 'cbc@p', reason: 'none', text: 'This agent offers no model selector.' } } });
-    await h.click('#status .st-model');
+    await h.click('#composer-model .st-model');
     await tick();
     expect(rows(h)).toHaveLength(0);
     expect(h.el('mp-list').textContent).toContain('This agent offers no model selector.');
@@ -138,7 +139,7 @@ describe('webui page: the model switch in the status line', () => {
 
   it('says so when the list cannot be fetched, rather than spinning for ever', async () => {
     const h = await ready({ hang: [URL_T], shortenLong: true });
-    await h.click('#status .st-model');
+    await h.click('#composer-model .st-model');
     await new Promise((r) => setTimeout(r, 120));
     expect(h.longTimers).toContain(45000);
     expect(h.el('mp-list').textContent).toContain('Timed out waiting for the agent to respond');
@@ -148,16 +149,16 @@ describe('webui page: the model switch in the status line', () => {
   it('closes on Escape, on the ×, on a click outside, and with the topic', async () => {
     const h = await ready();
     const shut = () => pop(h).hidden;
-    await h.click('#status .st-model');
+    await h.click('#composer-model .st-model');
     h.doc.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     expect(shut()).toBe(true);
-    await h.click('#status .st-model');
+    await h.click('#composer-model .st-model');
     await h.click('#mp-close');
     expect(shut()).toBe(true);
-    await h.click('#status .st-model');
+    await h.click('#composer-model .st-model');
     await h.click('#log');
     expect(shut()).toBe(true);
-    await h.click('#status .st-model');
+    await h.click('#composer-model .st-model');
     expect(shut()).toBe(false);
     await h.click('[data-topic="' + OTHER + '"]');
     expect(shut()).toBe(true);
@@ -167,7 +168,7 @@ describe('webui page: the model switch in the status line', () => {
     let release!: () => void;
     const held = new Promise<void>((r) => (release = r));
     const h = await ready({ held: { [URL_T]: held } });
-    await h.click('#status .st-model');
+    await h.click('#composer-model .st-model');
     await h.click('#mp-close');
     release();
     await tick();
@@ -227,7 +228,7 @@ describe('webui page: the model switch in the status line', () => {
     expect(h.calls.filter((c) => c.path === 'api/send')).toHaveLength(0);
     // No status has arrived and no sync followed: the tap alone puts it up, and it works while the launcher stays open.
     expect(chip(h)?.textContent).toBe('m1');
-    await h.click('#status .st-model');
+    await h.click('#composer-model .st-model');
     expect(h.calls.find((c) => c.path === URL_T)).toBeTruthy();
     await tick();
     expect(rows(h)).toHaveLength(13);
@@ -307,7 +308,7 @@ describe('webui page: the model switch in the status line', () => {
 
   it('does not take the keyboard on a phone when it opens', async () => {
     const h = await ready({ width: 390, height: 844 });
-    await h.click('#status .st-model');
+    await h.click('#composer-model .st-model');
     await tick();
     expect(h.doc.activeElement?.id).not.toBe('mp-filter');
   });
@@ -341,7 +342,8 @@ describe('webui page: the agent’s own settings in the status line', () => {
 
   it('draws each setting beside the model, named, with its current value', async () => {
     const h = await ready(STATUS);
-    expect(h.el('status').textContent).toContain('browser · m1 · Account work');
+    expect(h.el('status').textContent).toContain('browser · Account work');
+    expect(h.el('composer-model').textContent).toContain('m1');
     expect(opt(h)?.disabled).toBe(false);
     expect(opt(h)?.getAttribute('aria-haspopup')).toBe('dialog');
   });
@@ -405,7 +407,8 @@ describe('webui page: the agent’s own settings in the status line', () => {
     await h.emit(sync(T, [message('m1', '<p>/agent browser</p>')], [T]));
     await settle();
     expect(h.calls.filter((c) => c.path === PEEK)).toHaveLength(1);
-    expect(h.el('status').textContent).toContain('browser · Thinking · Account work');
+    expect(h.el('status').textContent).toContain('browser · Account work');
+    expect(h.el('composer-model').textContent).toContain('Thinking');
     expect(opt(h)?.disabled).toBe(false);
     await h.click('#status .st-opt');
     await tick();
@@ -465,7 +468,7 @@ describe('webui page: the effort switch in the status line', () => {
   const URL_M = `api/models?t=${T}`;
   const PEEK = `api/options?peek=1&t=${T}`;
   const NONE = { ok: false, agent: 'cc', reason: 'none', text: 'cc has no settings of its own to change.' };
-  const eff = (h: Harness) => h.doc.querySelector('#status .st-eff') as HTMLButtonElement | null;
+  const eff = (h: Harness) => h.doc.querySelector('#composer-model .st-eff') as HTMLButtonElement | null;
   const rows = (h: Harness) => Array.from(h.doc.querySelectorAll('#mp-list .mp-opt')) as HTMLButtonElement[];
   const settle = (): Promise<void> => new Promise((r) => setTimeout(r, 450));
 
@@ -481,15 +484,15 @@ describe('webui page: the effort switch in the status line', () => {
     await settle();
     expect(h.calls.filter((c) => c.path === PEEK)).toHaveLength(1);
     expect(face(eff(h))).toBe('[gauge]default');
-    const buttons = Array.from(h.doc.querySelectorAll('#status button'));
-    expect(buttons.indexOf(eff(h)!)).toBe(buttons.indexOf(h.doc.querySelector('#status .st-model')!) + 1);
+    const buttons = Array.from(h.doc.querySelectorAll('#composer-model button'));
+    expect(buttons.indexOf(eff(h)!)).toBe(buttons.indexOf(h.doc.querySelector('#composer-model .st-model')!) + 1);
     expect(eff(h)?.classList.contains('st-opt')).toBe(true);
     // A gauge says "Effort" on screen; the title and a screen reader still say it in words.
     expect(eff(h)?.getAttribute('aria-label')).toBe('Effort: default');
     expect(eff(h)?.title).toContain('reasoning effort');
     expect(eff(h)?.getAttribute('aria-expanded')).toBe('false');
 
-    await h.click('#status .st-eff');
+    await h.click('#composer-model .st-eff');
     expect(h.calls.find((c) => c.path === URL_O)).toBeTruthy();
     await tick();
     expect(h.el('model-pop').hidden).toBe(false);
@@ -518,7 +521,7 @@ describe('webui page: the effort switch in the status line', () => {
     });
     await h.emit(sync(T, [message('m1', '<p>hi</p>')], [T]));
     await h.emit({ t: 'status', status: { agent: 'cc', model: 'opus', effort: 'low' } });
-    await h.click('#status .st-eff');
+    await h.click('#composer-model .st-eff');
     await tick();
     await h.click('#mp-list .mp-opt[data-v="max"]');
     await tick();
@@ -541,7 +544,7 @@ describe('webui page: the effort switch in the status line', () => {
     const h = await open({ replies: { [URL_O]: NONE } });
     await h.emit(sync(T, [message('m1', '<p>hi</p>')], [T]));
     await h.emit({ t: 'status', status: { agent: 'cc', model: 'opus', effort: 'high' } });
-    await h.click('#status .st-eff');
+    await h.click('#composer-model .st-eff');
     await tick();
     expect(h.el('mp-list').textContent).toBe('The current model offers no effort levels.');
     expect(eff(h)).toBeNull();
@@ -557,7 +560,7 @@ describe('webui page: the effort switch in the status line', () => {
     await h.emit(sync(T, [message('m1', '<p>/agent cc</p>')], [T]));
     await settle();
     expect(face(eff(h))).toBe('[gauge]default');
-    await h.click('#status .st-model');
+    await h.click('#composer-model .st-model');
     await tick();
     await tick();
     // Loading the list asks once more (the session it started); only the switch changes the answer.
@@ -568,7 +571,7 @@ describe('webui page: the effort switch in the status line', () => {
     await tick();
     expect(h.calls.filter((c) => c.path === PEEK).length).toBeGreaterThanOrEqual(2);
     expect(eff(h)).toBeNull();
-    expect(h.doc.querySelector('#status .st-model')?.textContent).toBe('haiku');
+    expect(h.doc.querySelector('#composer-model .st-model')?.textContent).toBe('haiku');
   });
 });
 
@@ -593,7 +596,10 @@ describe('webui page: the agent status strip', () => {
     await h.emit({ t: 'status', status: CC });
     expect(strip(h).hidden).toBe(false);
     const text = strip(h).textContent ?? '';
-    expect(text).toContain('cc · claude-opus-5-5 · high');
+    expect(text).toContain('cc');
+    // The model and its effort are in the composer's box, and said once.
+    expect(text).not.toContain('claude-opus-5-5');
+    expect(h.el('composer-model').textContent).toMatch(/^claude-opus-5-5.*high$/);
     expect(text).toContain('23%');
     // The same units as the footer under every reply, so the two can be compared.
     expect(text).toContain('230k/1M');
@@ -663,8 +669,8 @@ describe('webui page: the agent status strip', () => {
   it('escapes what it is sent — a model name is the agent’s to choose', async () => {
     const h = await open();
     await h.emit(sync(T, [], [T], { status: { agent: 'cc', model: '<img src=x onerror=alert(1)>' } }));
-    expect(strip(h).querySelector('img')).toBeNull();
-    expect(strip(h).textContent).toContain('<img src=x onerror=alert(1)>');
+    expect(h.doc.querySelector('#bar img')).toBeNull();
+    expect(h.el('composer-model').textContent).toContain('<img src=x onerror=alert(1)>');
   });
 
   it('clears when the daemon clears it, and on the way into another topic', async () => {
@@ -678,10 +684,11 @@ describe('webui page: the agent status strip', () => {
     // Switching: the strip described the topic being left, and must not sit over the next one
     // while its sync is on the way.
     await h.click(`[data-topic="${OTHER}"]`);
-    expect(strip(h).hidden).toBe(true);
+    expect([strip(h).hidden, h.el('composer-model').hidden]).toEqual([true, true]);
     await h.emit(sync(OTHER, [], [T, OTHER], { status: { agent: 'agy' } }));
     // No model reported yet: the switch is there all the same, under its own name.
-    expect(strip(h).textContent).toBe('agy · Model');
+    expect(strip(h).textContent).toBe('agy');
+    expect(h.el('composer-model').textContent).toBe('Model');
   });
 
   it('runs its countdown timer only while there is a countdown on screen', async () => {
@@ -917,11 +924,11 @@ describe('webui page: built-in subagents', () => {
     ]);
   });
 
-  it('counts the running ones in a folded bar right above the status line', async () => {
+  it('counts the running ones in a folded bar above the composer', async () => {
     const h = await open();
     await h.emit(sync(T, [card('m1', BACK), card('m2', FRONT)], [T], { bgtasks: working('call-m1', 'call-m2') }));
     expect(tray(h).hidden).toBe(false);
-    expect(tray(h).nextElementSibling?.classList.contains('wb-topic-status-row')).toBe(true);
+    expect(tray(h).compareDocumentPosition(h.el('composer')) & h.window.Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(face(head(h))).toBe('2 built-in subagents running[chevronDown]');
     expect(head(h)?.getAttribute('aria-expanded')).toBe('false');
     expect(tray(h).querySelector<HTMLElement>('.sat-list')?.hidden).toBe(true);

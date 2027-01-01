@@ -7,8 +7,8 @@ const TOPIC_TITLE = 'Topic to delete';
 const WHITE = 'rgb(255, 255, 255)';
 const NONE = 'rgba(0, 0, 0, 0)';
 const THEMES = [
-  { theme: 'dark', red: 'rgb(241, 76, 76)', grey: 'rgb(49, 49, 49)' },
-  { theme: 'light', red: 'rgb(229, 20, 0)', grey: 'rgb(229, 229, 229)' },
+  { theme: 'dark', red: 'rgb(241, 76, 76)', grey: 'rgb(38, 38, 38)' },
+  { theme: 'light', red: 'rgb(229, 20, 0)', grey: 'rgb(238, 238, 236)' },
 ];
 
 const setTheme = (page: Page, theme: string) => page.evaluate((t) => { document.documentElement.dataset.theme = t; }, theme);

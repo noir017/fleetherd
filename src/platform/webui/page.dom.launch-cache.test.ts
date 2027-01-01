@@ -442,15 +442,15 @@ describe('webui page: the new-topic launcher cache', () => {
     });
     await h.click('[data-action-id="topics.new"]');
     await h.click('.agent-card[data-agent="oc"]');
-    await until('the strip', () => (h.el('status').textContent ?? '').includes('sonnet'));
+    await until('the strip', () => (h.el('composer-model').textContent ?? '').includes('sonnet'));
     expect(calls(h, 'api/topics/setup')).toHaveLength(0);
 
-    await h.click('#status .st-model');
+    await h.click('#composer-model .st-model');
     create.release();
     await until('the model list', () => h.calls.some((c) => c.path === 'api/models?t=c3d4e5f6'));
     expect(calls(h, 'api/topics').map((c) => c.body)).toEqual([{}]);
     expect(calls(h, 'api/topics/setup').map((c) => c.body)).toEqual([{ topic: 'c3d4e5f6', agent: 'oc' }]);
-    expect(h.el('status').textContent).toContain('sonnet');
+    expect(h.el('composer-model').textContent).toContain('sonnet');
   });
 
   it('opens a new topic with one agent as an empty page that takes a message', async () => {

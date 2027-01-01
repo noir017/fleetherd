@@ -5,6 +5,15 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **The tools of the project you are in are beside the chat.** Project files, Changes (with how many files are uncommitted) and the terminal are one press away, instead of behind the right side bar or a corner button. Project files always shows the current topic's directory and changes with the topic; Files on the left still goes anywhere. On a phone they are icons at the top right that slide away while you read on. The terminal's button is there now, and no longer on the tab strip or the phone's title bar.
+
+### Changed
+
+- **The model and its thinking effort are in the message box.** The agent, its permissions, the directory and the usage readings are one line under it, with the button that ends the agent at the end, on a phone too.
+- **The page is drawn in quieter greys, with rounder corners.** Colour is left to what needs a look (running, waiting for you, failed, done) and to links.
+
 ## [4.15.0] - 2027-01-01
 
 ### Added

@@ -8,6 +8,8 @@ import type { FileEditorInput, FilesPluginDeps, RevealInTreeRequest } from './ty
 
 export const FILES_PLUGIN_ID = 'files';
 export const FILES_VIEW_ID = 'files';
+/** The active topic's own directory, at the right; opened by the button beside the transcript (topic/editor/quick-tools.ts). */
+export const PROJECT_FILES_VIEW_ID = 'project-files';
 export const FILES_ACTIVITY_ORDER = 15;
 export const FILE_EDITOR_KIND = 'file';
 
@@ -34,6 +36,15 @@ export function createFilesPlugin(deps: FilesPluginDeps = {}): WebuiPlugin {
         part: 'sidebar',
         when: enabled,
         component: () => createFilesToolPanel(ctx, deps, tabStore),
+      });
+      ctx.views.register({
+        id: PROJECT_FILES_VIEW_ID,
+        title: ctx.i18n.t('quick.files'),
+        icon: 'folder',
+        part: 'secondary',
+        when: enabled,
+        ownButton: true,
+        component: () => createFilesToolPanel(ctx, deps, tabStore, true),
       });
       if (enabled()) {
         ctx.activity.register({

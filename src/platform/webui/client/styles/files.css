@@ -135,7 +135,7 @@
 .fh-files-tree-wrap{padding:4px 0}
 .fh-files-tree-wrap .fh-tree-row{min-height:26px;font-size:var(--fh-fs-sm);border:1px solid transparent}
 .fh-files-tree-wrap .fh-tree-row[aria-expanded] .fh-tree-icon{color:var(--fh-link)}
-.fh-files-tree-wrap .fh-tree-row.is-selected{background:var(--fh-sel);border-color:var(--fh-accent);color:var(--fh-fg-hi)}
+.fh-files-tree-wrap .fh-tree-row.is-selected{background:var(--fh-sel);border-color:transparent;color:var(--fh-fg-hi)}
 .fh-files-tree-empty{padding:16px 12px}
 /* The row's "more" button, as in the topic list: there on hover or focus, and not on a phone, where
    a long press opens the same menu. */
@@ -244,3 +244,6 @@
   .fh-file-editor-foot{min-height:42px;padding:0 12px calc(0px + env(safe-area-inset-bottom,0px));font-size:var(--fh-fs-ui)}
   .fh-file-revert-btn{font-size:var(--fh-fs-body);padding:6px 10px}
 }
+
+/* The project view's head: where in the project it is, in place of the machine and the path. */
+.fh-files-project{min-width:0;padding:2px 6px;color:var(--fh-fg-hi);font-size:var(--fh-fs-ui);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

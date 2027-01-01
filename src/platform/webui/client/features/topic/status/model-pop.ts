@@ -240,7 +240,9 @@ class ModelPopControllerImpl implements ModelPopController {
   }
 
   private applyChromeText(opt: string | null): void {
-    const { mpHeading, mpFilter, mpFoot } = this.deps.els;
+    const { modelPop, mpHeading, mpFilter, mpFoot } = this.deps.els;
+    // Beside its switch: the model and the effort are at the composer's right, the rest under it at the left.
+    modelPop?.classList.toggle('at-end', opt === null || opt === EFFORT_OPT_ID);
     if (mpHeading) {
       mpHeading.textContent = opt
         ? tr('modelPop.headingOpt', { name: this.deps.resolveOptName(opt) })

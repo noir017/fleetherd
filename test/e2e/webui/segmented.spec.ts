@@ -2,10 +2,9 @@ import type { Locator, Page } from '@playwright/test';
 import { expect, loginViaUi, test } from './fixtures.js';
 import { startGateway } from './harness.js';
 
-const WHITE = 'rgb(255, 255, 255)';
 const THEMES = [
-  { theme: 'dark', accent: 'rgb(0, 120, 212)', grey: 'rgb(55, 55, 61)', dim: 'rgb(157, 157, 157)', bright: 'rgb(231, 231, 231)' },
-  { theme: 'light', accent: 'rgb(0, 95, 184)', grey: 'rgb(228, 230, 241)', dim: 'rgb(113, 113, 113)', bright: 'rgb(31, 31, 31)' },
+  { theme: 'dark', accent: 'rgb(214, 214, 214)', onAccent: 'rgb(20, 20, 20)', grey: 'rgb(43, 43, 43)', dim: 'rgb(157, 157, 157)', bright: 'rgb(231, 231, 231)' },
+  { theme: 'light', accent: 'rgb(58, 58, 58)', onAccent: 'rgb(255, 255, 255)', grey: 'rgb(230, 230, 227)', dim: 'rgb(113, 113, 113)', bright: 'rgb(31, 31, 31)' },
 ];
 
 const setTheme = (page: Page, theme: string) => page.evaluate((t) => { document.documentElement.dataset.theme = t; }, theme);
@@ -38,8 +37,8 @@ test.describe('The chosen cell of a segmented control', () => {
       const holds = async (control: Locator, chosen: string, nav = false): Promise<void> => {
         const on = control.locator(`button[${chosen}="true"]`);
         const off = control.locator(`button[${chosen}="false"]`).first();
-        for (const { theme, accent, grey, dim, bright } of THEMES) {
-          const own = nav ? ([grey, bright] as const) : ([accent, WHITE] as const);
+        for (const { theme, accent, onAccent, grey, dim, bright } of THEMES) {
+          const own = nav ? ([grey, bright] as const) : ([accent, onAccent] as const);
           await setTheme(page, theme);
           await page.mouse.move(0, 0);
           await looks(on, ...own);

@@ -167,6 +167,11 @@ function buildComposerDom(doc: Document, icons: TopicEditorIcons) {
   attachBtn.type = 'button';
   attachBtn.innerHTML = icons.plus;
 
+  // The model and effort switches (status/format.ts modelChips), inside the box they apply to.
+  const modelEl = el(doc, 'div', 'wb-topic-model');
+  assignIdIfAbsent(doc, modelEl, 'composer-model');
+  modelEl.hidden = true;
+
   const micBtn = el(doc, 'button', 'wb-icon-btn wb-topic-mic');
   assignIdIfAbsent(doc, micBtn, 'mic');
   micBtn.type = 'button';
@@ -191,10 +196,10 @@ function buildComposerDom(doc: Document, icons: TopicEditorIcons) {
   sendIcon.innerHTML = icons.send ?? DEFAULT_TOPIC_EDITOR_ICONS.send ?? '';
   sendBtn.append(sendLabel, sendIcon);
 
-  row.append(input, picker, attachBtn, micBtn, stopBtn, sendBtn);
+  row.append(input, picker, attachBtn, modelEl, micBtn, stopBtn, sendBtn);
   composerForm.append(row);
 
-  return { hints, chips, composerForm, input, picker, attachBtn, micBtn, stopBtn, sendBtn };
+  return { hints, chips, composerForm, input, picker, attachBtn, modelEl, micBtn, stopBtn, sendBtn };
 }
 
 /** The editor's fixed texts, all of them: written as it is built, and again when the language changes. */
@@ -209,6 +214,7 @@ export function paintTopicEditorTexts(els: TopicEditorElements): void {
   name(els.powerBtn, 'topic.endAgent');
   name(els.btwClose, 'common.closeEsc', 'common.close');
   name(els.mpClose, 'common.closeEsc', 'common.close');
+  els.quickEl.setAttribute('aria-label', tr('quick.aria'));
   name(els.attachBtn, 'composer.attachTitle');
   name(els.micBtn, 'composer.micTitle');
   name(els.stopBtn, 'composer.stopTitle');
@@ -302,20 +308,24 @@ export function buildTopicEditorDom(doc: Document, icons: TopicEditorIcons): Top
     goalEl,
     planEl,
     subagentTrayEl,
-    statusRowEl,
     popups.btwBox,
     popups.modelPop,
     composer.hints,
     composer.chips,
     composer.composerForm,
+    statusRowEl,
   );
 
-  root.append(head.header, forkNote, log, typingEl, noteEl, barEl);
+  const quickEl = el(doc, 'nav', 'wb-topic-quick');
+  quickEl.hidden = true;
+
+  root.append(head.header, forkNote, quickEl, log, typingEl, noteEl, barEl);
 
   const els: TopicEditorElements = {
     root,
     ...head,
     forkNote,
+    quickEl,
     log,
     typingEl,
     noteEl,
