@@ -35,14 +35,14 @@ func TestPatrolCronAndQuotaDetection(t *testing.T) {
 
 func TestDutyNotifyTiersAndMerging(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(filepath.Join(t.TempDir(), "sa.db"))
+	g := newFakeGateway(t)
+	a, cleanup := g.startApp(t.TempDir(), nil, nil)
+	defer cleanup()
+	a.waitReady(ctx)
+	st, err := a.requireStore()
 	if err != nil {
-		t.Fatalf("Open: %v", err)
+		t.Fatalf("requireStore: %v", err)
 	}
-	defer st.Close()
-
-	a := New(io.Discard)
-	a.st = st
 
 	// 1. Normal progress is ledger-only.
 	resNorm, err := a.emitTieredNotification(ctx, st, dutyNotifyRequest{
@@ -65,7 +65,7 @@ func TestDutyNotifyTiersAndMerging(t *testing.T) {
 		Summary:  "CI failed on main",
 		NowMs:    10_000,
 	})
-	if err != nil || resImp1["merged"] != false {
+	if err != nil || resImp1["merged"] != false || resImp1["delivered"] != true {
 		t.Fatalf("first important alert: %+v err=%v", resImp1, err)
 	}
 	resImp2, err := a.emitTieredNotification(ctx, st, dutyNotifyRequest{

@@ -34,6 +34,7 @@ function makeFakeAdapter(opts: { buttons?: boolean } = {}) {
   const sent: Array<{ address: ConversationAddress; text: string }> = [];
   const cards: PostedCard[] = [];
   const renamed: Array<{ address: ConversationAddress; name: string }> = [];
+  const reparented: Array<{ address: ConversationAddress; parent: ConversationAddress }> = [];
   let seq = 0;
   const adapter = {
     platform: 'web',
@@ -60,8 +61,14 @@ function makeFakeAdapter(opts: { buttons?: boolean } = {}) {
     renameThread: vi.fn(async (address: ConversationAddress, name: string) => {
       renamed.push({ address, name });
     }),
+    topics: {
+      reparentThread: vi.fn((address: ConversationAddress, parent: ConversationAddress) => {
+        reparented.push({ address, parent });
+        return true;
+      }),
+    },
   } as unknown as PlatformAdapter;
-  return { adapter, sent, cards, renamed };
+  return { adapter, sent, cards, renamed, reparented };
 }
 
 class FakeClock {
@@ -1338,5 +1345,79 @@ describe('PluginTopicManager (B02, B03, B16 gateway half)', () => {
       title: 'Alpha Renamed',
     });
     expect(h.store.conversationTitle(other.topic.topicId)).toBe('[agent-a] Alpha Main');
+  });
+
+  it('S17: upgrades legacy top-level "[a] Duty" to "值班" under primary, while preserving manual rename and manual promote', async () => {
+    const dir = mkDir();
+    const h = makeHarness({
+      dir,
+      readyPlugins: new Set(['super-agent']),
+      authorizer: () => ({ decision: 'allow' }),
+    });
+
+    const primary = (await h.callAs('super-agent', TOPICS_METHODS.ensure, {
+      operationId: 'op-s17-main',
+      key: 'main',
+      agentId: 'agent-a',
+      title: 'Super Agent',
+    })) as { topic: { topicId: string } };
+
+    // 1. Seed legacy top-level "[a] Duty" topic (no parentTopicId, no managedTitle).
+    const legacyDutyId = 'web:t:main:th-legacy-duty';
+    h.store.setManaged(
+      legacyDutyId,
+      'a',
+      { pluginId: 'super-agent', key: 'duty', role: 'work', createdAt: 1 },
+      { platform: 'web', channel: 'main', thread: 'th-legacy-duty' }
+    );
+    h.store.setConversationTitle(legacyDutyId, 'a', '[a] Duty', true);
+
+    const upgraded = (await h.callAs('super-agent', TOPICS_METHODS.open, {
+      operationId: 'op-s17-duty-sync-1',
+      key: 'duty',
+      agentId: 'a',
+      parentTopicId: primary.topic.topicId,
+      title: '值班',
+    })) as { topic: { topicId: string; title?: string; parentTopicId?: string } };
+
+    expect(upgraded.topic.topicId).toBe(legacyDutyId);
+    expect(h.store.conversationTitle(legacyDutyId)).toBe('值班');
+    expect(h.historyTitles.get(legacyDutyId)).toBe('值班');
+    expect(h.fake.renamed.at(-1)?.name).toBe('值班');
+    expect(h.store.managedOf(legacyDutyId)?.parentTopicId).toBe(primary.topic.topicId);
+    expect(h.fake.reparented).toHaveLength(1);
+    expect(h.fake.reparented[0]).toEqual({
+      address: { channel: 'main', thread: 'th-legacy-duty' },
+      parent: { channel: 'main', thread: 'th-1' },
+    });
+
+    // 2. Manual rename must be preserved on subsequent syncs.
+    h.store.setConversationTitle(legacyDutyId, 'a', '我的值班室', true);
+    const renameCountBefore = h.fake.renamed.length;
+    await h.callAs('super-agent', TOPICS_METHODS.open, {
+      operationId: 'op-s17-duty-sync-2',
+      key: 'duty',
+      agentId: 'a',
+      parentTopicId: primary.topic.topicId,
+      title: '值班',
+    });
+    expect(h.store.conversationTitle(legacyDutyId)).toBe('我的值班室');
+    expect(h.fake.renamed.length).toBe(renameCountBefore);
+
+    // 3. Manually promoted topic must NOT be pulled back under primary.
+    expect(h.store.markManagedPromoted(legacyDutyId)).toBe(true);
+    expect(h.store.managedOf(legacyDutyId)?.userPromoted).toBe(true);
+    expect(h.store.managedOf(legacyDutyId)?.parentTopicId).toBeUndefined();
+    const reparentCountBefore = h.fake.reparented.length;
+    await h.callAs('super-agent', TOPICS_METHODS.open, {
+      operationId: 'op-s17-duty-sync-3',
+      key: 'duty',
+      agentId: 'a',
+      parentTopicId: primary.topic.topicId,
+      title: '值班',
+    });
+    expect(h.store.managedOf(legacyDutyId)?.parentTopicId).toBeUndefined();
+    expect(h.store.managedOf(legacyDutyId)?.userPromoted).toBe(true);
+    expect(h.fake.reparented.length).toBe(reparentCountBefore);
   });
 });

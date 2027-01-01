@@ -1114,6 +1114,10 @@ function buildTopicTree(room: WebRoom): TopicTree {
     defaultAddress: () => ({ channel: CHANNEL, thread: room.defaultTopicId() }),
     removeThread: (address) => hasTopic(room.topics, address) && room.deleteTopic(address.thread!),
     retireThread: (address) => hasTopic(room.topics, address) && room.retireTopic(address.thread!),
+    reparentThread: (address, parent) =>
+      hasTopic(room.topics, address) &&
+      hasTopic(room.topics, parent) &&
+      room.reparentTopic(address.thread!, parent.thread!),
     forkThread: async (source, opts) => {
       const topic = source.channel === CHANNEL && source.thread ? room.forkTopic(source.thread, opts.turn) : undefined;
       if (!topic) throw new Error('the topic to fork is gone');

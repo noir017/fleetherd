@@ -16,6 +16,7 @@ import (
 
 const (
 	DutyTopicKey        = "duty"
+	DutyTopicTitle      = "值班"
 	PatrolTriggerKey    = "super-agent:patrol"
 	OfflineProxyTriggerKey = "super-agent:offline-proxy"
 	ReviewTriggerPrefix = "super-agent:review:"
@@ -30,6 +31,45 @@ func (a *App) initDuty(ctx context.Context) {
 	a.subscribeTriggerEvents(ctx)
 	a.syncPausedAllFromGateway(ctx)
 	a.syncPatrolState(ctx, false)
+}
+
+// syncExistingDutyTopic upgrades an already-existing duty work topic's title and parent
+// (e.g. legacy top-level "[agent] Duty" -> "值班" under primary) without creating one prematurely.
+func (a *App) syncExistingDutyTopic(ctx context.Context) {
+	primaryID := a.primaryTopicID()
+	dutyID := a.currentDutyTopicID()
+	if primaryID == "" || dutyID == "" {
+		return
+	}
+	p := a.currentPlugin()
+	if p == nil || !p.HasCapability(sdk.CapabilityTopicsManage) {
+		return
+	}
+	resolved := a.resolvedRoles()
+	if resolved.Duty.Agent == "" {
+		return
+	}
+	opened, err := p.OpenWorkSession(ctx, sdk.OpenWorkSessionParams{
+		OperationID:   a.nextOpID("duty-sync"),
+		Key:           DutyTopicKey,
+		AgentID:       resolved.Duty.Agent,
+		ParentTopicID: primaryID,
+		Title:         DutyTopicTitle,
+		Model:         resolved.Duty.Model,
+		Effort:        resolved.Duty.Effort,
+		Purpose:       "super-agent automated duty queue",
+	})
+	if err != nil {
+		a.logf("sync existing duty topic failed: %v", err)
+		return
+	}
+	a.dutyMu.Lock()
+	a.dutyTopicID = opened.Topic.TopicID
+	a.dutyControl = string(opened.Topic.ControlStatus)
+	if opened.Topic.PausedAll {
+		a.pausedAll = true
+	}
+	a.dutyMu.Unlock()
 }
 
 func (a *App) syncPatrolState(ctx context.Context, forceReseed bool) {
@@ -697,6 +737,12 @@ func (a *App) drainDutyQueue(ctx context.Context, nowMs int64) (drainResult, err
 		res.Reason = "topics_manage_unavailable"
 		return res, nil
 	}
+	primaryID := a.primaryTopicID()
+	if primaryID == "" {
+		a.schedulePrimaryRetry()
+		res.Reason = "primary_topic_unavailable"
+		return res, nil
+	}
 
 	a.dutyMu.Lock()
 	if a.pausedAll {
@@ -769,8 +815,8 @@ func (a *App) drainDutyQueue(ctx context.Context, nowMs int64) (drainResult, err
 			OperationID:   a.nextOpID("duty-open"),
 			Key:           DutyTopicKey,
 			AgentID:       resolved.Duty.Agent,
-			ParentTopicID: a.primaryTopicID(),
-			Title:         "Duty",
+			ParentTopicID: primaryID,
+			Title:         DutyTopicTitle,
 			Model:         resolved.Duty.Model,
 			Effort:        resolved.Duty.Effort,
 			Purpose:       "super-agent automated duty queue",
@@ -978,34 +1024,98 @@ func (a *App) emitTieredNotification(ctx context.Context, st *store.Store, in du
 
 	primaryID := a.primaryTopicID()
 	p := a.currentPlugin()
-	delivered := false
-	pushStatus := ""
-	if p != nil && p.HasCapability(sdk.CapabilityTopicsManage) && primaryID != "" {
-		prefix := "[Important]"
-		if tier == "urgent" {
-			prefix = "[Urgent]"
-		}
-		text := fmt.Sprintf("%s %s", prefix, summary)
-		if strings.TrimSpace(in.Detail) != "" {
-			text += "\n" + strings.TrimSpace(in.Detail)
-		}
-		delRes, derr := p.DeliverTopicMessage(ctx, sdk.DeliverTopicMessageParams{
-			OperationID:   a.nextOpID("duty-notify"),
-			TopicID:       primaryID,
-			Text:          text,
-			Source:        "super-agent:duty:" + tier,
-			SourceTopicID: in.TopicID,
-			NoticeOnly:    true,
-			Urgent:        tier == "urgent",
-			NotifyTitle:   firstNonEmpty(strings.TrimSpace(in.Title), "Super Agent"),
+	if p == nil || !p.HasCapability(sdk.CapabilityTopicsManage) {
+		receiptID := fmt.Sprintf("alert-undelivered:%s:%d", alertKey, nowMs)
+		rcpt, _, _ := st.RecordReceipt(ctx, store.Receipt{
+			ID:     receiptID,
+			Kind:   "duty_alert_" + tier,
+			Target: primaryID,
+			Status: "undelivered",
+			Detail: summary + " (reason: topics_manage_unavailable)",
 		})
-		if derr != nil {
-			return nil, mapSDKError(derr)
+		return map[string]any{
+			"tier":      tier,
+			"alertKey":  alertKey,
+			"delivered": false,
+			"queued":    false,
+			"merged":    false,
+			"reason":    "topics_manage_unavailable",
+			"receipt":   rcpt,
+		}, nil
+	}
+	if primaryID == "" {
+		_, qerr := st.UpsertPendingNotification(ctx, store.PendingNotification{
+			AlertKey:    alertKey,
+			Tier:        tier,
+			Summary:     summary,
+			Detail:      strings.TrimSpace(in.Detail),
+			TopicID:     strings.TrimSpace(in.TopicID),
+			Title:       strings.TrimSpace(in.Title),
+			OperationID: a.nextOpID("duty-notify"),
+			CreatedAt:   nowMs,
+		})
+		receiptStatus := "pending"
+		queued := qerr == nil
+		if qerr != nil {
+			receiptStatus = "undelivered"
+			a.logf("persist pending notification failed: %v", qerr)
 		}
-		delivered = true
-		pushStatus = delRes.PushStatus
+		receiptID := fmt.Sprintf("alert-pending:%s:%d", alertKey, nowMs)
+		rcpt, _, _ := st.RecordReceipt(ctx, store.Receipt{
+			ID:     receiptID,
+			Kind:   "duty_alert_" + tier,
+			Target: "",
+			Status: receiptStatus,
+			Detail: summary + " (reason: primary_topic_unavailable)",
+		})
+		a.schedulePrimaryRetry()
+		return map[string]any{
+			"tier":      tier,
+			"alertKey":  alertKey,
+			"delivered": false,
+			"queued":    queued,
+			"merged":    false,
+			"reason":    "primary_topic_unavailable",
+			"receipt":   rcpt,
+		}, nil
 	}
 
+	return a.deliverTieredNotification(ctx, st, p, primaryID, tier, alertKey, summary, in.Detail, in.TopicID, in.Title, nowMs, a.nextOpID("duty-notify"))
+}
+
+func (a *App) deliverTieredNotification(
+	ctx context.Context,
+	st *store.Store,
+	p *sdk.Plugin,
+	primaryID, tier, alertKey, summary, detail, sourceTopicID, title string,
+	nowMs int64,
+	opID string,
+) (map[string]any, error) {
+	prefix := "[Important]"
+	if tier == "urgent" {
+		prefix = "[Urgent]"
+	}
+	text := fmt.Sprintf("%s %s", prefix, summary)
+	if strings.TrimSpace(detail) != "" {
+		text += "\n" + strings.TrimSpace(detail)
+	}
+	if strings.TrimSpace(opID) == "" {
+		opID = a.nextOpID("duty-notify")
+	}
+	delRes, derr := p.DeliverTopicMessage(ctx, sdk.DeliverTopicMessageParams{
+		OperationID:   opID,
+		TopicID:       primaryID,
+		Text:          text,
+		Source:        "super-agent:duty:" + tier,
+		SourceTopicID: sourceTopicID,
+		NoticeOnly:    true,
+		Urgent:        tier == "urgent",
+		NotifyTitle:   firstNonEmpty(strings.TrimSpace(title), "Super Agent"),
+	})
+	if derr != nil {
+		return nil, mapSDKError(derr)
+	}
+	pushStatus := delRes.PushStatus
 	receiptID := fmt.Sprintf("alert:%s:%d", alertKey, nowMs)
 	rcpt, _, _ := st.RecordReceipt(ctx, store.Receipt{
 		ID:     receiptID,
@@ -1026,13 +1136,58 @@ func (a *App) emitTieredNotification(ctx context.Context, st *store.Store, in du
 	return map[string]any{
 		"tier":       tier,
 		"alertKey":   alertKey,
-		"delivered":  delivered,
+		"delivered":  true,
 		"merged":     false,
 		"pushStatus": pushStatus,
 		"fallback":   tier == "urgent" && pushStatus == "unavailable",
 		"state":      state,
 		"receipt":    rcpt,
 	}, nil
+}
+
+func (a *App) flushPendingNotifications(ctx context.Context) {
+	a.notifyFlushMu.Lock()
+	defer a.notifyFlushMu.Unlock()
+
+	primaryID := a.primaryTopicID()
+	if primaryID == "" {
+		return
+	}
+	st, err := a.requireStore()
+	if err != nil {
+		return
+	}
+	p := a.currentPlugin()
+	if p == nil || !p.HasCapability(sdk.CapabilityTopicsManage) {
+		return
+	}
+	items, err := st.ListPendingNotifications(ctx, 100)
+	if err != nil || len(items) == 0 {
+		return
+	}
+	cfg := a.currentConfig()
+	windowMs := int64(cfg.Notifications.AlertMergeWindowMinutes) * 60_000
+	for _, pn := range items {
+		nowMs := time.Now().UnixMilli()
+		if existing, ok, err := st.GetAlertState(ctx, pn.AlertKey); err == nil && ok {
+			if nowMs-existing.LastNotifiedAt < windowMs && tierRank(pn.Tier) <= tierRank(existing.Tier) {
+				existing.MergedCount++
+				existing.Summary = pn.Summary
+				_, _ = st.UpsertAlertState(ctx, existing)
+				_ = st.DeletePendingNotification(ctx, pn.AlertKey)
+				continue
+			}
+		}
+		if _, derr := a.deliverTieredNotification(
+			ctx, st, p, primaryID,
+			pn.Tier, pn.AlertKey, pn.Summary, pn.Detail, pn.TopicID, pn.Title,
+			nowMs, pn.OperationID,
+		); derr != nil {
+			a.logf("flush pending notification %s failed: %v", pn.AlertKey, derr)
+			continue
+		}
+		_ = st.DeletePendingNotification(ctx, pn.AlertKey)
+	}
 }
 
 // ── Session actions ──

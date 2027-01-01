@@ -823,6 +823,7 @@ export class Daemon {
     const conversation = this.registry.conversationAt(ref.platform, address);
     if (!conversation) return;
     this.delegation.promoteTopic(conversation.key);
+    this.store?.markManagedPromoted(conversation.key);
   }
 
   private installSignalHandlers(): void {
