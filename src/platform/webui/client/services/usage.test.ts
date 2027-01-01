@@ -116,6 +116,21 @@ describe('the recorder', () => {
     expect(sent[1]!.events.map((e) => e.op ?? e.kind)).toEqual(['send', 'hide']);
   });
 
+  it('says once that the page was left, in the one batch that gets out, and when it came back', async () => {
+    recorder.arrivals.drop();
+    arrives = undefined;
+    noteUsage({ kind: 'send', ok: true });
+    window.dispatchEvent(new Event('pagehide'));
+    setVisible('hidden');
+    expect(sent.map((b) => b.events.map((e) => e.op ?? e.kind))).toEqual([['send', 'hide']]);
+    arrives = true;
+    settle(true);
+    await vi.advanceTimersByTimeAsync(2_000);
+    setVisible('visible');
+    window.dispatchEvent(new Event('pageshow'));
+    expect(events('page').map((e) => [e.op, e.ms])).toEqual([['hide', undefined], ['show', 2_000]]);
+  });
+
   it('never has two batches on their way, and keeps what happens meanwhile for the next', async () => {
     recorder.arrivals.drop();
     arrives = undefined;

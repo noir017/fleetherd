@@ -242,7 +242,8 @@ export class UsageRecorder implements Disposable {
     // On <html> and not the document: LiftClick stops a long press's stray click at the document.
     this.subs.add(addDisposableListener(doc.documentElement, 'click', (ev) => this.pressed(ev), true));
     this.subs.add(addDisposableListener(doc, 'visibilitychange', () => this.visibility()));
-    this.subs.add(addDisposableListener(win, 'pagehide', () => this.flush()));
+    this.subs.add(addDisposableListener(win, 'pagehide', () => this.hide()));
+    this.subs.add(addDisposableListener(win, 'pageshow', () => this.visibility()));
     this.subs.add(addDisposableListener(win, 'error', (ev: ErrorEvent) => this.failed(ev.error, ev)));
     this.subs.add(addDisposableListener(win, 'unhandledrejection', (ev: PromiseRejectionEvent) => this.failed(ev.reason)));
     if (doc.visibilityState === 'hidden') this.visibility();
@@ -331,17 +332,22 @@ export class UsageRecorder implements Disposable {
   }
 
   private visibility(): void {
-    const now = Date.now();
-    if (this.deps.doc.visibilityState === 'hidden') {
-      this.hiddenAt = now;
-      this.clocks.pause();
-      this.arrivals.drop();
-      this.add({ kind: 'page', op: 'hide' });
-      this.flush();
-      return;
-    }
+    if (this.deps.doc.visibilityState === 'hidden') return this.hide();
+    if (!this.hiddenAt) return;
+    const away = Date.now() - this.hiddenAt;
+    this.hiddenAt = 0;
     this.clocks.resume();
-    this.add({ kind: 'page', op: 'show', ms: now - this.hiddenAt });
+    this.add({ kind: 'page', op: 'show', ms: away });
+  }
+
+  /** A page being left is told so twice, and the first batch is the only one that gets out. */
+  private hide(): void {
+    if (this.hiddenAt) return;
+    this.hiddenAt = Date.now();
+    this.clocks.pause();
+    this.arrivals.drop();
+    this.add({ kind: 'page', op: 'hide' });
+    this.flush();
   }
 
   /** The kind of error and where in the script, never its message: that may quote anything. */
