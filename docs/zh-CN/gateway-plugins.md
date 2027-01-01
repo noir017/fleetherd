@@ -346,6 +346,7 @@ Go SDK（`Plugin.ServeViewsFS` / `Plugin.ServeViewsDir`、`ReadViewAsset`）与 
 - **能发到哪里**：插件自己托管的话题，以及有 Agent 调用过它的[会话动作](#会话动作与-mcp-工具暴露)的其他话题。后一种在会话结束或网关重启后失效，但已经发出的卡片仍可更新。其余话题返回 `-32008`（`not_topic_owner`）。
 - **重复发同一张**：`cardKey` 与该话题里一张未关闭的卡片相同时，更新原卡片。
 - **图标**：`icon` 只能是 `bell`、`bolt`、`browser`、`check`、`clock`、`done`、`failed`、`folder`、`git`、`note`、`pause`、`play`、`search`、`star`、`tag`，其他名字会被拒绝。
+- **多语言**：`title`、`statusText` 和动作的 `label` 都可以改填多语言文本（格式同清单里的 `LocalizedText`）。网页按读者的界面语言显示，切换语言时跟着变；其他平台、事件和返回结果用 `default`。
 - **普通按钮**：点击后通过 `gateway.cards` 事件源发送 `card.action`。这类按钮还在时，话题显示为等你处理。
 - **打开视图的按钮**：给动作加上 `openView: { view, params?, key? }`，`view` 是插件在 `contributes.views` 里声明的视图，`params` 不超过 4 KiB。网页在话题旁边打开它，手机上占满整页。相同 `key` 的视图已经打开时，会切到前面并收到新的 `params`。这类按钮不发事件，不受 `closeOnAction` 影响，也不会让话题显示为等你处理。其他平台会显示一行提示，让人到网页里打开。
 

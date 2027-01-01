@@ -75,6 +75,28 @@ describe('webui page: gateway plugin topic cards (R01)', () => {
     });
   });
 
+  it('shows the title, button and status text in the language of the page, and follows a switch', async () => {
+    const h = await open();
+    const card: PluginCard = {
+      cardId: 'crd_l',
+      pluginId: 'iter',
+      title: { default: 'Browser · Docs', 'zh-CN': '浏览器 · Docs' },
+      actions: [
+        { id: 'view', label: { default: 'View browser', 'zh-CN': '查看浏览器' }, openView: { view: 'viewer' } },
+        { id: 'ok', label: { default: 'Done', 'zh-CN': '完成' } },
+      ],
+      statusText: { default: 'Waiting', 'zh-CN': '等待中' },
+      state: 'open',
+      version: 1,
+    };
+    const shown = (): Array<string | null> =>
+      [...h.doc.querySelectorAll('#log .pcard-title, #log .pcard-btn, #log .pcard-foot')].map((el) => el.textContent);
+    await h.emit(sync(T, [cardMsg('m1', card, [{ id: 'pcd:crd_l:btn:ok', label: 'Done' }])], [T]));
+    expect(shown()).toEqual(['Browser · Docs', 'View browser', 'Done', 'Waiting']);
+    await h.click('[data-status-id="status.locale"]');
+    expect(shown()).toEqual(['浏览器 · Docs', '查看浏览器', '完成', '等待中']);
+  });
+
   it('draws every icon a card may name', async () => {
     const h = await open();
     const cards = PLUGIN_CARD_ICONS.map((icon, i) =>
@@ -278,9 +300,10 @@ describe('webui page: gateway plugin topic cards (R01)', () => {
       const diskCard: PluginCard = {
         cardId: 'crd_disk',
         pluginId: 'iter',
-        title: 'Persisted card',
+        title: { default: 'Persisted card', 'zh-CN': '留存的卡片' },
+        statusText: { default: 'Waiting', 'zh-CN': '等待中' },
         actions: [
-          { id: 'ok', label: 'OK', style: 'primary' },
+          { id: 'ok', label: { default: 'OK', 'zh-CN': '好' }, style: 'primary' },
           { id: 'open', label: 'Open', openView: { view: 'viewer', params: { page: 'p1' }, key: 'p1' } },
         ],
         state: 'open',
@@ -291,7 +314,7 @@ describe('webui page: gateway plugin topic cards (R01)', () => {
         html: renderWebPluginCard(diskCard),
         pluginCard: diskCard,
         buttons: [{ id: 'pcd:crd_disk:btn:ok', label: 'OK' }],
-      }, diskCard.title);
+      }, 'Persisted card');
       room1.dispose();
 
       const room2 = makeRoom();
@@ -299,7 +322,8 @@ describe('webui page: gateway plugin topic cards (R01)', () => {
       room2.subscribe(topicId, (_id, ev) => events.push(ev as { t: string; messages?: Array<{ pluginCard?: PluginCard }> }))();
       const loaded = events[0]?.messages?.find((m) => m.pluginCard?.cardId === 'crd_disk');
       room2.dispose();
-      expect(loaded?.pluginCard?.title).toBe('Persisted card');
+      expect(loaded?.pluginCard?.title).toEqual(diskCard.title);
+      expect(loaded?.pluginCard?.statusText).toEqual(diskCard.statusText);
       expect(loaded?.pluginCard?.actions).toEqual(diskCard.actions);
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
