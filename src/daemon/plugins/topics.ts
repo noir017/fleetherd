@@ -112,7 +112,7 @@ const MAX_TURNS_PER_TOPIC = 50;
 const PROMPT_PREVIEW_CHARS = 400;
 const PERMISSION_SUMMARY_MAX_CHARS = 120;
 const DEFAULT_HISTORY_REPLY_KEEP = 4_000;
-export const MAX_TOPIC_STATUS_TEXT_LENGTH = 32;
+export const MAX_TOPIC_STATUS_TEXT_LENGTH = 160;
 export const MAX_TOPIC_STATUS_TOOLTIP_LENGTH = 500;
 const STATUS_TEXT_FORBIDDEN_CONTROL_RE = /[\x00-\x1f\x7f]/;
 const STATUS_TOOLTIP_FORBIDDEN_CONTROL_RE = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/;
@@ -635,7 +635,7 @@ function sameManagedStatus(
 ): boolean {
   if (a === b) return true;
   if (!a || !b) return false;
-  if (!sameLocalizedText(a.text, b.text)) return false;
+  if (a.tone !== b.tone || !sameLocalizedText(a.text, b.text)) return false;
   if (a.tooltip === b.tooltip) return true;
   if (!a.tooltip || !b.tooltip) return false;
   return sameLocalizedText(a.tooltip, b.tooltip);
@@ -662,6 +662,7 @@ const SetStatusParamsSchema = z
     topicId: z.string().min(1).max(256),
     text: StatusTextSchema.nullable().optional(),
     tooltip: StatusTooltipSchema.nullable().optional(),
+    tone: z.enum(['warn']).nullable().optional(),
   })
   .strict()
   .superRefine((val, ctx) => {
@@ -2111,9 +2112,11 @@ export class PluginTopicManager {
     const next: ManagedTopicStatusRecord | undefined =
       params.text === undefined || params.text === null
         ? undefined
-        : params.tooltip !== undefined && params.tooltip !== null
-          ? { text: params.text, tooltip: params.tooltip }
-          : { text: params.text };
+        : {
+            text: params.text,
+            ...(params.tooltip ? { tooltip: params.tooltip } : {}),
+            ...(params.tone ? { tone: params.tone } : {}),
+          };
     const changed = !sameManagedStatus(managed.status, next);
     if (changed) {
       this.deps.store.setManagedStatus(params.topicId, next);

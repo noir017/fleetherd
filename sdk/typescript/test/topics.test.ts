@@ -203,7 +203,8 @@ test('topics-manage status fixtures and setTopicStatus wrapper', async () => {
   );
   assert.equal(set.topicId, 'web:t:main:th-100');
   assert.equal(set.changed, true);
-  assert.equal(set.status?.text, '2/30');
+  assert.equal(set.status?.text, '30/32 · 2 waiting for you');
+  assert.equal(set.status?.tone, 'warn');
 
   const cleared = await setTopicStatus(
     caller,

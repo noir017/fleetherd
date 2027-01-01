@@ -1695,6 +1695,11 @@ topic's and that of the job under way have the worker's agent while it is done a
 checked, whose own row is mostly folded away. In every other phase, while it waits or is paused
 (`iterateState`), and on every other row it is the topic's own, as it is where the one at work is not in the list.
 
+**A plugin section's main row says what its plugin says of it** (`sectionMainDetailHtml` in `row-render.ts`): the
+`topics.set-status` text takes the whole second line, yellow with `tone: 'warn'`, and the agent, machine and directory,
+the same on every such row, are in its tooltip. The fold button keeps its arrow and has the number of sessions as its
+tooltip only. A machine that is away is still named, and a question or a failure still takes the line; an unread reply does not.
+
 **A job that is over (`state: 'over'`) leaves the lists at once** (`tree.ts` `withoutOver`, applied by
 `main.ts` `shownTopics` to the topic list, its counts, its filters and the quick pick), because the
 gateway deletes its topics only once no page follows them. A topic held by a panel, in front or behind

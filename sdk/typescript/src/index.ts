@@ -288,6 +288,7 @@ export {
   type SetTopicVisibilityResult,
   type TopicVisibilityChangedEvent,
   type TopicStatus,
+  type TopicStatusTone,
   type SetTopicStatusParams,
   type SetTopicStatusResult,
   type CreateOrdinaryTopicParams,

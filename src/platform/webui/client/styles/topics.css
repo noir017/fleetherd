@@ -299,8 +299,9 @@
 .wb-topics-grp{flex:none;font-size:var(--fh-fs-xs);font-weight:600;color:var(--fh-fg-dim);padding:10px 14px 4px;text-transform:uppercase;letter-spacing:.05em}
 .wb-topics-older{flex:none;display:flex;align-items:center;gap:6px;width:100%;padding:6px 14px;border:0;background:none;color:var(--fh-fg-dim);font:inherit;font-size:var(--fh-fs-xs);text-align:left;cursor:pointer}
 .wb-topics-older:hover{background:var(--fh-hover)}
-.topic-managed-status{flex-shrink:0;font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--fh-fg-dim)}
+.topic-managed-status{min-width:0;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--fh-fg-dim)}
 .wb-topics-list .wb-topic-row.on .topic-managed-status{color:var(--fh-fg)}
+.wb-topics-list .wb-topic-row .topic-managed-status.is-warn{color:var(--fh-warn)}
 .wb-finished-toggle,.wb-finished-more,.wb-finished-row{flex:none;display:flex;align-items:center;gap:6px;width:100%;padding:5px 14px 5px calc(14px + var(--depth,1) * 14px);border:0;background:none;color:var(--fh-fg-dim);font:inherit;font-size:var(--fh-fs-xs);text-align:left;cursor:pointer;min-width:0}
 .wb-finished-toggle:hover,.wb-finished-more:hover,.wb-finished-row:hover{background:var(--fh-hover);color:var(--fh-fg)}
 .wb-finished-row.on{background:var(--fh-selected);color:var(--fh-fg)}

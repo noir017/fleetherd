@@ -514,11 +514,11 @@ describe('topics/row-render', () => {
 
     setLocale('en');
     const htmlEn = wbTopicRowHtml({ t: managed, depth: 0, kids: 0, shut: false, under: '' }, { attr: 'data-topic', menu: 'topic' }, ctx);
-    expect(htmlEn).toContain('<span class="topic-managed-status" title="State: Running\nRemaining: 2 · Done: 30">2/30</span>');
+    expect(htmlEn).toContain('<span class="topic-managed-status" title="State: Running\nRemaining: 2 · Done: 30\ncodex · /tmp/repo">2/30</span>');
 
     setLocale('zh-CN');
     const htmlZh = wbTopicRowHtml({ t: managed, depth: 0, kids: 0, shut: false, under: '' }, { attr: 'data-topic', menu: 'topic' }, ctx);
-    expect(htmlZh).toContain('<span class="topic-managed-status" title="状态：运行中\n剩余：2 · 已完成：30">2/30</span>');
+    expect(htmlZh).toContain('<span class="topic-managed-status" title="状态：运行中\n剩余：2 · 已完成：30\ncodex · /tmp/repo">2/30</span>');
     setLocale('en');
 
     const htmlInactive = wbTopicRowHtml({ t: inactive, depth: 0, kids: 0, shut: false, under: '' }, { attr: 'data-topic', menu: 'topic' }, ctx);
@@ -529,5 +529,61 @@ describe('topics/row-render', () => {
     expect(htmlXss).toContain('&lt;img src=x onerror=1&gt;');
     expect(htmlXss).not.toContain('<img src=x');
     expect(htmlXss).toContain('&quot;&lt;b&gt;bad&lt;/b&gt;&quot;');
+  });
+
+  describe("a plugin section's main row", () => {
+    const main = (over: Partial<Topic> = {}, status: object = { text: '55/58 · 3 in progress: Rename the field' }): Topic =>
+      makeTopic({
+        id: 'm',
+        title: 'Long-term work',
+        agent: { id: 'codex', harness: 'codex' },
+        dir: { name: 'repo', path: '/srv/repo', host: 'box' },
+        managed: { pluginId: 'iteration', key: 'iter:i1:main', role: 'primary', section: 'iterate', pluginActive: true, status } as Topic['managed'],
+        ...over,
+      });
+    const html = (t: Topic, o: { needs?: boolean; off?: boolean; kids?: number } = {}): string =>
+      wbTopicRowHtml(
+        { t, depth: 0, kids: o.kids ?? 129, shut: true, under: '' },
+        { attr: 'data-topic', menu: 'topic', needs: o.needs },
+        {
+          activeTopicId: '', topics: [t], rowMenuKey: null, icons: ICONS, unreadOf: () => 0, topicById: () => null,
+          offSince: () => (o.off ? 1 : 0), offTitle: () => 'away',
+        },
+      );
+    const shown = (markup: string): string =>
+      (/<span class="topic-sub">(.*?)<span class="topic-acts">/s.exec(markup)?.[1] ?? '').replace(/<svg>.*?<\/svg>|<[^>]*>/g, '').trim();
+
+    it('says only what the plugin says: no agent, machine, directory or number of sessions', () => {
+      const out = html(main());
+      expect(shown(out)).toBe('55/58 · 3 in progress: Rename the field');
+      expect(out).toContain('box:/srv/repo"');
+      expect(out).toMatch(/topic-fold bare folded"[^>]*aria-label="[^"]*129/);
+    });
+
+    it('marks a status that waits for the person', () => {
+      expect(html(main({}, { text: '1/3 · 2 waiting for you', tone: 'warn' }))).toContain('topic-managed-status is-warn');
+      expect(html(main())).not.toContain('is-warn');
+    });
+
+    it('still names a machine that is away', () => {
+      expect(shown(html(main(), { off: true }))).toMatch(/^box·55\/58/);
+    });
+
+    it('gives the line to what the topic itself asks or reports', () => {
+      expect(shown(html(main({ line: 'Which branch?', asking: true } as Partial<Topic>)))).toBe('Which branch?');
+      expect(shown(html(main({ line: 'No such branch', stage: 'failed' } as Partial<Topic>), { needs: true }))).toBe('No such branch');
+    });
+
+    it('keeps the status over a reply that is merely unread', () => {
+      expect(shown(html(main({ line: 'All done', stage: 'review' } as Partial<Topic>), { needs: true }))).toMatch(/^55\/58/);
+    });
+
+    it('leaves a row with no status, and an ordinary topic, as they were', () => {
+      expect(shown(html(main({}, null as unknown as object), { kids: 3 }))).toContain('repo');
+      const plain = shown(html(main({ managed: undefined }), { kids: 3 }));
+      expect(plain).toContain('3');
+      expect(plain).toContain('codex');
+      expect(plain).toContain('box · repo');
+    });
   });
 });

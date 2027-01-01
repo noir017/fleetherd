@@ -460,9 +460,9 @@
 
 | 方法 | 方向 | 请求 `params` | 响应 `result` |
 | --- | --- | --- | --- |
-| `topics.set-status` | 插件 → 网关 | `{ topicId, text?, tooltip? }` | `{ topicId, status?, changed }` |
+| `topics.set-status` | 插件 → 网关 | `{ topicId, text?, tooltip?, tone? }` | `{ topicId, status?, changed }` |
 
-- **校验与纯文本安全**：`text` 与 `tooltip` 均接受 `LocalizedText`（纯字符串或含 `default` 及 BCP-47 键的多语言映射）。`text` 上限 32 字符且禁止控制字符与换行；`tooltip` 上限 500 字符且禁止除 `\n` 外的控制字符。仅传 `tooltip` 而不传 `text` 返回 `-32602`（`INVALID_PARAMS`）。前端严格按纯文本转义渲染，绝不解析 HTML。
+- **校验与纯文本安全**：`text` 与 `tooltip` 均接受 `LocalizedText`（纯字符串或含 `default` 及 BCP-47 键的多语言映射）。`text` 上限 160 字符且禁止控制字符与换行；`tooltip` 上限 500 字符且禁止除 `\n` 外的控制字符。`tone` 为 `"warn"`（这个状态在等人处理）或省略。仅传 `tooltip` 而不传 `text` 返回 `-32602`（`INVALID_PARAMS`）。前端严格按纯文本转义渲染，绝不解析 HTML。
 - **清空与去重**：省略 `text` 或传 `text: null` 即清空状态。传入与当前完全一致的状态时返回 `{ changed: false }`，不重复落盘或广播。
 - **持久化与插件停用隐藏**：状态随托管话题元数据持久化，跨重启保留，且在 `topics.ensure` 更新元数据时保持不丢；当所属插件未运行或已停用时，网关向 WebUI 省略 `status`，不显示陈旧状态。
 - **共用样例数据**：[`protocol/gateway-plugins/v1/payloads/topics-manage.json`](../../protocol/gateway-plugins/v1/payloads/topics-manage.json)（`setStatus*`、`clearStatus*`），由网关、Go SDK（`sdk/go/topics.go`）与 TypeScript SDK（`sdk/typescript/src/topics.ts`）共同校验。

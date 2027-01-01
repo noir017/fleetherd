@@ -286,20 +286,22 @@
   },
   "setStatusRequest": {
     "topicId": "web:t:main:th-100",
-    "text": "2/30",
+    "text": "30/32 · 2 waiting for you",
     "tooltip": {
       "default": "Remaining: 2 · Done: 30 · Running",
       "zh-CN": "剩余 2 · 已完成 30 · 运行中"
-    }
+    },
+    "tone": "warn"
   },
   "setStatusResult": {
     "topicId": "web:t:main:th-100",
     "status": {
-      "text": "2/30",
+      "text": "30/32 · 2 waiting for you",
       "tooltip": {
         "default": "Remaining: 2 · Done: 30 · Running",
         "zh-CN": "剩余 2 · 已完成 30 · 运行中"
-      }
+      },
+      "tone": "warn"
     },
     "changed": true
   },

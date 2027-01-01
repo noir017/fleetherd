@@ -47,6 +47,8 @@ export interface ManagedTopicFinished {
 export interface ManagedTopicStatus {
   readonly text: LocalizedText;
   readonly tooltip?: LocalizedText;
+  /** `warn`: it waits for the person. */
+  readonly tone?: 'warn';
 }
 
 /** Gateway-plugin ownership metadata exposed to the workbench (`WorkbenchHost.useManagedTopicLookup`). */
