@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [4.18.0] - 2027-01-01
+
 ### Added
 
 - **The newest reply keeps its copy and quote buttons in view, beside its time.** Every other message still has them in the bar that hovering or tapping it brings up.
