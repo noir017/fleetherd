@@ -97,6 +97,7 @@ export interface ManagedTopicFinishedRecord {
 export interface ManagedTopicStatusRecord {
   readonly text: LocalizedText;
   readonly tooltip?: LocalizedText;
+  readonly tone?: 'warn';
 }
 
 /** Ownership metadata for a conversation managed by a gateway plugin (B02). */
@@ -805,10 +806,10 @@ function managedFinishedField(raw: unknown): ManagedTopicFinishedRecord | undefi
 
 function managedStatusField(raw: unknown): ManagedTopicStatusRecord | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
-  const o = raw as { text?: unknown; tooltip?: unknown };
+  const o = raw as { text?: unknown; tooltip?: unknown; tone?: unknown };
   if (!isLocalizedText(o.text)) return undefined;
   const tooltip = o.tooltip !== undefined && isLocalizedText(o.tooltip) ? o.tooltip : undefined;
-  return tooltip !== undefined ? { text: o.text, tooltip } : { text: o.text };
+  return { text: o.text, ...(tooltip !== undefined ? { tooltip } : {}), ...(o.tone === 'warn' ? { tone: o.tone } : {}) };
 }
 
 function managedField(v: unknown): Pick<ConversationRecord, 'managed'> {

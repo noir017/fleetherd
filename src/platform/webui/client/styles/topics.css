@@ -301,8 +301,9 @@
 .wb-topics-older:hover{background:var(--fh-hover)}
 .topic-iter-subagents{flex-shrink:0;font-variant-numeric:tabular-nums;color:var(--fh-fg-dim)}
 .topic-iter-subagents.is-running{color:var(--fh-running);font-weight:500}
-.topic-managed-status{flex-shrink:0;font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--fh-fg-dim)}
+.topic-managed-status{min-width:0;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--fh-fg-dim)}
 .wb-topics-list .wb-topic-row.on .topic-managed-status{color:var(--fh-fg)}
+.wb-topics-list .wb-topic-row .topic-managed-status.is-warn{color:var(--fh-warn)}
 .wb-iter-finished-toggle,.wb-iter-finished-more,.wb-iter-finished-row{flex:none;display:flex;align-items:center;gap:6px;width:100%;padding:5px 14px 5px calc(14px + var(--depth,1) * 14px);border:0;background:none;color:var(--fh-fg-dim);font:inherit;font-size:var(--fh-fs-xs);text-align:left;cursor:pointer;min-width:0}
 .wb-iter-finished-toggle:hover,.wb-iter-finished-more:hover,.wb-iter-finished-row:hover{background:var(--fh-hover);color:var(--fh-fg)}
 .wb-iter-finished-row.on{background:var(--fh-selected);color:var(--fh-fg)}

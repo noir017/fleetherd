@@ -1695,6 +1695,11 @@ topic's and that of the job under way have the worker's agent while it is done a
 checked, whose own row is mostly folded away. In every other phase, while it waits or is paused
 (`iterateState`), and on every other row it is the topic's own, as it is where the one at work is not in the list.
 
+**A plugin section's main row says what its plugin says of it** (`sectionMainDetailHtml` in `row-render.ts`): the
+`topics.set-status` text takes the whole second line, yellow with `tone: 'warn'`, and the agent, machine and directory,
+the same on every such row, are in its tooltip. The fold button keeps its arrow and has the number of sessions as its
+tooltip only. A machine that is away is still named, and a question or a failure still takes the line; an unread reply does not.
+
 **A job that is over (`state: 'over'`) leaves the lists at once** (`tree.ts` `withoutOver`, applied by
 `main.ts` `shownTopics` to the topic list, its counts, its filters and the quick pick), because the
 gateway deletes its topics only once no page follows them. A topic held by a panel, in front or behind
@@ -2931,8 +2936,12 @@ in front.
 - **No content.** A button is known by its class and the *name* of a `data-` attribute. Values may be
   ids, paths or an agent's text, so only those in `WORD_DATA`, which hold words of this page's own, are
   kept. A feature that notes something (`noteUsage`) passes names and counts, never what was typed.
-- **Nothing waits for it.** A batch goes at 50 events, at 30 s and as the page is hidden, by a
-  `keepalive` fetch outside `api.ts`; one that fails is forgotten.
+- **Nothing waits for it, on a bad network least of all.** A batch goes every 5 minutes and as the page
+  is hidden, by a low-priority `keepalive` fetch outside `api.ts`. One at a time, given up after 10 s,
+  never while a message or a topic is on its way, and not for 10 minutes after one that failed; one that
+  fails is forgotten. Meanwhile the page holds the newest 200 events. Without the limit, batches that
+  neither arrive nor fail pile up until they have all six connections a browser opens to an HTTP/1.1
+  gateway.
 - **Not seen:** anything inside a frame, which is the terminal and the plugin views.
 - `noteUsage` is a DOM event because the extras chunk has its own copy of every module it imports.
 

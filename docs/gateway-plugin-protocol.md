@@ -774,9 +774,9 @@ Plugins granted the `topics.manage` capability may set or clear a short plain-te
 
 | Method | Direction | Request `params` | Response `result` |
 | --- | --- | --- | --- |
-| `topics.set-status` | Plugin → Gateway | `{ topicId, text?, tooltip? }` | `{ topicId, status?, changed }` |
+| `topics.set-status` | Plugin → Gateway | `{ topicId, text?, tooltip?, tone? }` | `{ topicId, status?, changed }` |
 
-- **Validation & plain-text safety**: `text` and `tooltip` accept a `LocalizedText` (plain string or locale map with `default` and BCP-47 keys). `text` is capped at 32 characters and forbids control characters and newlines; `tooltip` is capped at 500 characters and forbids control characters other than `\n`. Supplying `tooltip` without `text` returns `-32602` (`INVALID_PARAMS`). Values are rendered strictly as escaped plain text (never HTML).
+- **Validation & plain-text safety**: `text` and `tooltip` accept a `LocalizedText` (plain string or locale map with `default` and BCP-47 keys). `text` is capped at 160 characters and forbids control characters and newlines; `tooltip` is capped at 500 characters and forbids control characters other than `\n`. `tone` is `"warn"` (the status waits for the person) or left out. Supplying `tooltip` without `text` returns `-32602` (`INVALID_PARAMS`). Values are rendered strictly as escaped plain text (never HTML).
 - **Clear & deduplication**: Omitting `text` or setting `text: null` clears the status. Repeated calls with an identical `status` return `{ changed: false }` without persisting or rebroadcasting.
 - **Persistence & inactive plugin hiding**: Status persists with managed-topic metadata across gateway restarts and is preserved across `topics.ensure` metadata updates. When the owning plugin is not active/ready, the gateway omits `status` from WebUI topic metadata so stale status is never shown.
 - **Shared payload fixture**: [`protocol/gateway-plugins/v1/payloads/topics-manage.json`](../protocol/gateway-plugins/v1/payloads/topics-manage.json) (`setStatus*`, `clearStatus*`) is verified by the gateway, Go SDK (`sdk/go/topics.go`), and TypeScript SDK (`sdk/typescript/src/topics.ts`).

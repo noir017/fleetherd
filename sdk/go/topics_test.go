@@ -527,10 +527,10 @@ func TestTopicsSetStatusFixtureAndRPC(t *testing.T) {
 	if err := json.Unmarshal(raw, &fix); err != nil {
 		t.Fatalf("unmarshal status fixture: %v", err)
 	}
-	if fix.SetStatusRequest.Text == nil || fix.SetStatusRequest.Text.Default() != "2/30" || fix.SetStatusRequest.Tooltip == nil {
+	if fix.SetStatusRequest.Text == nil || fix.SetStatusRequest.Text.Default() != "30/32 · 2 waiting for you" || fix.SetStatusRequest.Tooltip == nil || fix.SetStatusRequest.Tone != TopicStatusToneWarn {
 		t.Fatalf("unexpected setStatusRequest: %+v", fix.SetStatusRequest)
 	}
-	if fix.SetStatusResult.Status == nil || !fix.SetStatusResult.Changed || fix.SetStatusResult.Status.Text.Default() != "2/30" {
+	if fix.SetStatusResult.Status == nil || !fix.SetStatusResult.Changed || fix.SetStatusResult.Status.Text.Default() != "30/32 · 2 waiting for you" || fix.SetStatusResult.Status.Tone != TopicStatusToneWarn {
 		t.Fatalf("unexpected setStatusResult: %+v", fix.SetStatusResult)
 	}
 	if fix.ClearStatusRequest.Text != nil || fix.ClearStatusResult.Status != nil || !fix.ClearStatusResult.Changed {
@@ -622,7 +622,7 @@ func TestTopicsSetStatusFixtureAndRPC(t *testing.T) {
 	}
 	_ = inW.Close()
 	<-runDone
-	if gotErr != nil || !gotSet.Changed || gotSet.Status == nil || gotSet.Status.Text.Default() != "2/30" || gotCleared.Status != nil || !gotCleared.Changed {
+	if gotErr != nil || !gotSet.Changed || gotSet.Status == nil || gotSet.Status.Text.Default() != "30/32 · 2 waiting for you" || gotSet.Status.Tone != TopicStatusToneWarn || gotCleared.Status != nil || !gotCleared.Changed {
 		t.Fatalf("unexpected results: err=%v set=%+v cleared=%+v", gotErr, gotSet, gotCleared)
 	}
 }

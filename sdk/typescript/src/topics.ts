@@ -478,15 +478,20 @@ export function setTopicVisibility(
   return caller.request<SetTopicVisibilityResult>(TOPICS_METHODS.setVisibility, toRecord(params), options);
 }
 
+/** How a topic's status is coloured: `warn` is one that waits for the person. Left out, it is plain. */
+export type TopicStatusTone = 'warn';
+
 export interface TopicStatus {
   readonly text: LocalizedText;
   readonly tooltip?: LocalizedText;
+  readonly tone?: TopicStatusTone;
 }
 
 export interface SetTopicStatusParams {
   readonly topicId: string;
   readonly text?: LocalizedText | null;
   readonly tooltip?: LocalizedText | null;
+  readonly tone?: TopicStatusTone | null;
 }
 
 export interface SetTopicStatusResult {

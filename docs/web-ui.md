@@ -426,7 +426,10 @@ topic that started it is what turns green when the answer is waiting for you.
 Below that group, a topic with no title yet comes first, under **New** — a new conversation is where
 you are about to work — and the rest is ordered by what each topic is doing: **Running**, then
 **Idle** (an agent that is up with nothing to do), then **Iterations** (those not stopped, at work or idle,
-with their number), then **Stopped** (no agent process). A starred topic
+with their number), then **Stopped** (no agent process). An iteration's
+row says how many tasks are done out of all and the most pressing thing about it: how many wait for you,
+what is stuck, the task under way, or when it goes on; its agent, machine and directory are in the
+tooltip. A starred topic
 and the main topic of an [iteration](iterations.md) are among them while their agent is up, something
 under them is at work, or they need you; once stopped they are on their own page only, **Starred** or
 **Iterations**, until they run again. Searching or filtering the list still finds them, and one you have
@@ -1087,6 +1090,8 @@ after it failed, the same steps over and over.
 - **What is not:** messages, searches, file names, paths, the text on buttons, error messages.
 - **Where:** `usage/` in the gateway's config directory, one file a day, for 90 days. Nothing is sent
   anywhere else.
+- **On a bad network:** records are sent every 5 minutes at most and when you leave the page, a few KB at
+  a time, and give way to your messages and to switching topics. What cannot be sent is dropped.
 - Inside the terminal and plugin pages nothing is seen, only how long they were open.
 
 ## Exposing it

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { readRawConfigIfExists } from '../../src/config/load.js';
 import type { Config } from '../../src/config/schema.js';
 import { handlePluginManage } from '../../src/daemon/plugins/chat-manage.js';
@@ -211,8 +211,8 @@ describe('Super Agent S01 end-to-end (isolated gateway, WebUI closed)', () => {
       expect(NATIVE_TOOLS.map((t) => t.name)).toEqual(nativeBefore);
       expect(supervisor.listMcpTools('web:main/conv-user')).toEqual(pluginMcpBefore);
 
-      // Wait briefly for startup EnsureTopic to complete and check pinned primary topic.
-      await new Promise((r) => setTimeout(r, 250));
+      // The topic is made after the plugin says it is ready, however long a busy machine takes over it.
+      await vi.waitFor(() => expect(topicsByKey.has('super-agent:main')).toBe(true), { timeout: 15_000 });
       const primary1 = topicsByKey.get('super-agent:main');
       expect(primary1).toBeDefined();
       expect(primary1?.pinned).toBe(true);
@@ -228,7 +228,14 @@ describe('Super Agent S01 end-to-end (isolated gateway, WebUI closed)', () => {
       const enable2 = await handlePluginManage({ kind: 'plugin-manage', op: 'enable', plugin: 'super-agent' }, ordinaryChat);
       expect(enable2.ok).toBe(true);
       await waitForRunning(supervisor, 'super-agent');
-      await new Promise((r) => setTimeout(r, 250));
+      const callAction = (action: string, params: Record<string, unknown> = {}) =>
+        supervisor.callSessionAction({ pluginId: 'super-agent', action, params, context: sessionCtx });
+      // It reads its settings and opens its store after it says it is ready; the topic is the last thing it sees to.
+      const started = (): Promise<unknown> =>
+        vi.waitFor(async () => expect(await callAction('status')).toMatchObject({ result: { primaryTopic: { topicId: expect.any(String) } } }), {
+          timeout: 15_000,
+        });
+      await started();
 
       expect(topicsByKey.size).toBe(1);
       expect(topicsByKey.get('super-agent:main')?.topicId).toBe(primary1?.topicId);
@@ -270,9 +277,6 @@ describe('Super Agent S01 end-to-end (isolated gateway, WebUI closed)', () => {
       expect(items.find((i) => i.key === 'roles.work.agent')?.value).toBe('codex');
       expect(items.find((i) => i.key === 'runtime.archive_delay_hours')?.value).toBe(0);
       expect(items.find((i) => i.key === 'runtime.max_concurrent_work')?.value).toBe(5);
-
-      const callAction = (action: string, params: Record<string, unknown> = {}) =>
-        supervisor.callSessionAction({ pluginId: 'super-agent', action, params, context: sessionCtx });
 
       const rolesRes = await callAction('roles');
       expect(rolesRes.ok).toBe(true);
@@ -373,6 +377,7 @@ describe('Super Agent S01 end-to-end (isolated gateway, WebUI closed)', () => {
       await handlePluginManage({ kind: 'plugin-manage', op: 'disable', plugin: 'super-agent' }, ordinaryChat);
       await handlePluginManage({ kind: 'plugin-manage', op: 'enable', plugin: 'super-agent' }, ordinaryChat);
       await waitForRunning(supervisor, 'super-agent');
+      await started();
 
       const gotRec = await callAction('records.get', { id: 'job-1' });
       expect(gotRec.ok).toBe(true);
