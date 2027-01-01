@@ -48,6 +48,8 @@ export interface PermissionDecisionInput {
   readonly callerTopicId?: string;
   readonly callerAgentId?: string;
   readonly identityVerified: boolean;
+  /** True when the caller topic is a plugin-managed background topic (duty or work session). */
+  readonly callerIsBackgroundTopic?: boolean;
   readonly expectedTopicId?: string;
   readonly expectedAgentId?: string;
   readonly policy?: PermissionProxyPolicy;
@@ -363,6 +365,15 @@ export class PermissionHub {
       return { code: 'private_agent', message: 'private agents cannot be decided via plugin permission actions' };
     }
     if (input.mode === 'chat_user') {
+      if (this.deps.isPluginReady?.(input.pluginId) === false) {
+        return { code: 'plugin_forbidden', message: 'plugin is disabled or not ready' };
+      }
+      if (input.callerIsBackgroundTopic) {
+        return {
+          code: 'proxy_forbidden',
+          message: 'duty and background work sessions cannot use chat_user mode',
+        };
+      }
       return undefined;
     }
     return this.validateDutyProxyPolicy(entry, input);

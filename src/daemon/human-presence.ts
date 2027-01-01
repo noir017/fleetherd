@@ -134,3 +134,18 @@ export class HumanPresenceTracker {
     return this.lastActorId;
   }
 }
+
+/**
+ * Checks whether an inbound message or button click comes from an authorized human
+ * before updating presence. WebUI sessions are already authenticated by WebUI login;
+ * IM platforms must pass `access.allowFrom` (when configured).
+ */
+export function isAuthorizedHumanActivity(
+  allowFrom: readonly string[],
+  platform: string,
+  userId: string | undefined
+): boolean {
+  if (platform === 'web') return true;
+  if (allowFrom.length === 0) return true;
+  return Boolean(userId) && allowFrom.includes(`${platform}:${userId}`);
+}

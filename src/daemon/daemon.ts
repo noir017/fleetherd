@@ -85,7 +85,7 @@ import { ExternalMcp } from './external-mcp.js';
 import { ExternalTopics } from './external-topics.js';
 import { GatewayPluginSupervisor, mergePluginCheckPlatforms } from './plugins/supervisor.js';
 import { PluginTopicManager, createSuperAgentWorkSessionAuthorizer } from './plugins/topics.js';
-import { HumanPresenceTracker, isHumanActivitySource } from './human-presence.js';
+import { HumanPresenceTracker, isAuthorizedHumanActivity, isHumanActivitySource } from './human-presence.js';
 import { PermissionHub } from './permission-hub.js';
 import { controlStatusOf } from '../core/managed-topic-control.js';
 import { PluginCardManager } from './plugins/cards.js';
@@ -1252,11 +1252,13 @@ export class Daemon {
   }
 
   private onButton(ev: ButtonInteraction): void {
-    this.humanPresence.recordHumanActivity({
-      source: ev.conversation.platform === 'web' ? 'webui:button' : 'im:button',
-      platform: ev.conversation.platform,
-      ...(ev.conversation.user ? { actorId: ev.conversation.user } : {}),
-    });
+    if (isAuthorizedHumanActivity(this.config.access.allowFrom, ev.conversation.platform, ev.conversation.user)) {
+      this.humanPresence.recordHumanActivity({
+        source: ev.conversation.platform === 'web' ? 'webui:button' : 'im:button',
+        platform: ev.conversation.platform,
+        ...(ev.conversation.user ? { actorId: ev.conversation.user } : {}),
+      });
+    }
     if (this.plugins.scopeGrants().onButton(ev)) return;
     if (this.plugins.topics()?.onButton(ev)) return;
     if (this.plugins.cards()?.onButton(ev)) return;
@@ -1264,7 +1266,10 @@ export class Daemon {
   }
 
   private onInbound(msg: InboundMessage): void {
-    if (!msg.authorIsBot) {
+    if (
+      !msg.authorIsBot &&
+      isAuthorizedHumanActivity(this.config.access.allowFrom, msg.conversation.platform, msg.conversation.user)
+    ) {
       this.humanPresence.recordHumanActivity({
         source: msg.conversation.platform === 'web' ? 'webui:message' : 'im:message',
         platform: msg.conversation.platform,

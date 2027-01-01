@@ -315,4 +315,64 @@ describe('PermissionHub (Security Invariants #1 & #6)', () => {
     expect(taken.ok).toBe(false);
     if (!taken.ok) expect(taken.code).toBe('topic_human_controlled');
   });
+
+  it('forbids duty/work background topics from spoofing chat_user and checks plugin readiness', () => {
+    const now = 1_700_000_000_000;
+    const presence = new HumanPresenceTracker({ clock: { now: () => now } });
+    presence.recordHumanActivity({ source: 'webui:pointer', platform: 'web' });
+    let pluginReady = true;
+    const settled: Array<string | null> = [];
+    const hub = new PermissionHub({
+      clock: { now: () => now },
+      presence,
+      isPluginReady: () => pluginReady,
+    });
+    const reqId = hub.register({
+      topicId: 'web:main/work-1' as ConversationId,
+      agentId: 'worker-a',
+      request: BASE_REQUEST,
+      timeoutMs: 60 * 60_000,
+      isWorkSession: true,
+      ownerPluginId: SUPER_AGENT_PLUGIN_ID,
+      settleExternal: (opt) => {
+        settled.push(opt);
+        return true;
+      },
+    });
+
+    // Duty or background work topic attempting to spoof chat_user must be rejected.
+    const spoofed = hub.decide({
+      requestId: reqId,
+      mode: 'chat_user',
+      decision: 'select',
+      optionId: 'allow-once',
+      reason: 'duty trying to bypass offline policy via chat_user',
+      pluginId: SUPER_AGENT_PLUGIN_ID,
+      callerTopicId: 'web:main/duty-1',
+      callerAgentId: 'duty',
+      identityVerified: true,
+      callerIsBackgroundTopic: true,
+    });
+    expect(spoofed.ok).toBe(false);
+    if (!spoofed.ok) expect(spoofed.code).toBe('proxy_forbidden');
+    expect(settled).toHaveLength(0);
+
+    // Disabled/unready plugin calling chat_user must also be rejected.
+    pluginReady = false;
+    const unready = hub.decide({
+      requestId: reqId,
+      mode: 'chat_user',
+      decision: 'select',
+      optionId: 'allow-once',
+      reason: 'plugin disabled',
+      pluginId: SUPER_AGENT_PLUGIN_ID,
+      callerTopicId: 'web:main/user-chat',
+      callerAgentId: 'super',
+      identityVerified: true,
+      callerIsBackgroundTopic: false,
+    });
+    expect(unready.ok).toBe(false);
+    if (!unready.ok) expect(unready.code).toBe('plugin_forbidden');
+    expect(settled).toHaveLength(0);
+  });
 });

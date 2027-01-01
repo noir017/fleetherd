@@ -2888,6 +2888,9 @@ export class PluginTopicManager {
       ...(resolved.callerTopicId !== undefined ? { callerTopicId: resolved.callerTopicId } : {}),
       ...(resolved.callerAgentId !== undefined ? { callerAgentId: resolved.callerAgentId } : {}),
       identityVerified: resolved.identityVerified,
+      ...(resolved.callerIsBackgroundTopic !== undefined
+        ? { callerIsBackgroundTopic: resolved.callerIsBackgroundTopic }
+        : {}),
       ...(params.expectedTopicId !== undefined ? { expectedTopicId: params.expectedTopicId } : {}),
       ...(params.expectedAgentId !== undefined ? { expectedAgentId: params.expectedAgentId } : {}),
       ...(params.policy !== undefined ? { policy: params.policy as PermissionProxyPolicy } : {}),
@@ -2897,14 +2900,21 @@ export class PluginTopicManager {
   private resolvePermissionCaller(
     pluginId: string,
     params: z.infer<typeof PermissionDecideParamsSchema>
-  ): { identityVerified: boolean; callerTopicId?: string; callerAgentId?: string } {
+  ): {
+    identityVerified: boolean;
+    callerTopicId?: string;
+    callerAgentId?: string;
+    callerIsBackgroundTopic?: boolean;
+  } {
     if (params.sessionCallToken !== undefined) {
       const ctx = this.deps.consumeSessionCallToken?.(pluginId, params.sessionCallToken);
       if (!ctx) return { identityVerified: false };
+      const rec = this.deps.store.recordOf(ctx.conversation as ConversationId);
       return {
         identityVerified: true,
         callerTopicId: ctx.conversation,
         callerAgentId: ctx.agent,
+        callerIsBackgroundTopic: rec?.managed?.role === 'work',
       };
     }
     if (params.mode === 'duty_proxy' && params.callerTopicId) {
@@ -2914,6 +2924,7 @@ export class PluginTopicManager {
           identityVerified: true,
           callerTopicId: params.callerTopicId,
           callerAgentId: rec.agent,
+          callerIsBackgroundTopic: true,
         };
       }
     }

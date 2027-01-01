@@ -201,6 +201,13 @@ describe('Super Agent S06: offline proxy approval, presence merging, immediate r
     const supervisor = new GatewayPluginSupervisor({
       configDir: dir,
       bundledDir: BUNDLED_DIR,
+      clock: {
+        now: () => now,
+        setTimeout: globalThis.setTimeout.bind(globalThis),
+        clearTimeout: globalThis.clearTimeout.bind(globalThis),
+        setInterval: globalThis.setInterval.bind(globalThis),
+        clearInterval: globalThis.clearInterval.bind(globalThis),
+      },
       agentsHealth: {
         listAgents: () => [
           { agentId: 'main-butler', harness: 'claude', host: '' },
@@ -346,8 +353,11 @@ describe('Super Agent S06: offline proxy approval, presence merging, immediate r
       expect(initPresence.presence.known).toBe(false);
       expect(initPresence.presence.offline).toBe(false);
 
-      // 2. 09:00 — Real human activity on WebUI.
+      // 2. 09:00 — Real human activity on WebUI arms the automatic offline-threshold trigger.
       presence.recordHumanActivity({ source: 'webui:pointer', platform: 'web', actorId: 'user-1' });
+      await waitUntil(() =>
+        supervisor.triggers().listTriggers('super-agent').some((t) => t.key === 'super-agent:offline-proxy')
+      );
 
       // Create an owned work session and a focus-watched ordinary topic.
       const workTopicId = 'web:t:main:th-work-s06' as ConversationId;
@@ -412,14 +422,47 @@ describe('Super Agent S06: offline proxy approval, presence merging, immediate r
       expect(ordView.proxyEligible).toBe(false);
       const originalDeadline = workView.expiresAt;
 
-      // 4. 09:30 — 30 min idle reached → enters offline state & queues workReqId without extending deadline.
+      // 4. 09:30 — 30 min idle reached → automatic offline-proxy trigger fires (no manual handover.check!),
+      //    enters offline state & dispatches workReqId to duty without extending deadline.
       now += 20 * 60_000;
-      const offlineSync = (await call('handover.check')) as {
-        sync: { presence: { offline: boolean }; enteredOffline: boolean; queuedProxy: number };
+      supervisor.triggers().reconcile();
+      await waitUntil(async () => {
+        const st = (await call('presence.status')) as { state: { offline: boolean } };
+        return st.state.offline === true;
+      });
+      // Wait for duty session to be created/woken by the automatic offline trigger.
+      await waitUntil(() =>
+        convStore.listManaged('super-agent').some((r) => r.record.managed?.key === 'duty')
+      );
+      const dutyRec = convStore
+        .listManaged('super-agent')
+        .find((r) => r.record.managed?.key === 'duty')!;
+      const dutyCtx: SessionActionContext = {
+        conversation: dutyRec.conversationId as ConversationId,
+        platform: 'web',
+        topic: dutyRec.conversationId as ConversationId,
+        agent: 'worker-a',
+        cwd: projectDir,
       };
-      expect(offlineSync.sync.presence.offline).toBe(true);
-      expect(offlineSync.sync.enteredOffline).toBe(true);
-      expect(offlineSync.sync.queuedProxy).toBe(1);
+
+      // Counterexample: duty session attempting to spoof chat_user must be rejected (plugin or gateway layer).
+      const dutySpoof = await supervisor.callSessionAction({
+        pluginId: 'super-agent',
+        action: 'permission.decide',
+        params: {
+          requestId: workReqId,
+          mode: 'chat_user',
+          decision: 'select',
+          optionId: 'allow-once',
+          reason: 'duty spoof chat_user',
+        },
+        context: dutyCtx,
+      });
+      const spoofRejected =
+        !dutySpoof.ok ||
+        (dutySpoof.result as { ok?: boolean; code?: string } | undefined)?.ok === false;
+      expect(spoofRejected).toBe(true);
+      expect(workSettled).toHaveLength(0);
 
       const listedOffline = (await call('permission.list')) as {
         permissions: Array<{ requestId: string; expiresAt: number }>;
@@ -482,13 +525,204 @@ describe('Super Agent S06: offline proxy approval, presence merging, immediate r
       expect(dup.ok).toBe(false);
       expect(dup.code).toBe('not_found');
 
-      // 7. Disable super-agent cleanly; ordinary topic pending permission remains intact in hub.
+      // 7. Fake ACP replay: user answers first, ACP withdrawal (AbortController), and ACP expiry (late duty).
+      //    Start from IM-only activity (headless, no WebUI page) and cross offline threshold again.
+      const acpFirstSettled: Array<string | null> = [];
+      const reqFirst = hub.register({
+        requestId: 'req-acp-user-first',
+        topicId: workTopicId,
+        agentId: 'worker-a',
+        request: {
+          title: 'ACP user-answers-first op',
+          options: [{ optionId: 'allow-once', label: 'Allow once', allows: true, always: false }],
+        },
+        timeoutMs: 3_600_000,
+        isWorkSession: true,
+        ownerPluginId: 'super-agent',
+        settleExternal: (opt) => {
+          acpFirstSettled.push(opt);
+          return true;
+        },
+      });
+      const withdrawAc = new AbortController();
+      const reqWithdrawn = hub.register({
+        requestId: 'req-acp-withdrawn',
+        topicId: workTopicId,
+        agentId: 'worker-a',
+        request: {
+          title: 'ACP withdrawn op',
+          options: [{ optionId: 'allow-once', label: 'Allow once', allows: true, always: false }],
+        },
+        timeoutMs: 3_600_000,
+        withdrawn: withdrawAc.signal,
+        isWorkSession: true,
+        ownerPluginId: 'super-agent',
+        settleExternal: () => true,
+      });
+      const reqExpired = hub.register({
+        requestId: 'req-acp-expired',
+        topicId: workTopicId,
+        agentId: 'worker-a',
+        request: {
+          title: 'ACP short-timeout op',
+          options: [{ optionId: 'allow-once', label: 'Allow once', allows: true, always: false }],
+        },
+        timeoutMs: 5 * 60_000,
+        isWorkSession: true,
+        ownerPluginId: 'super-agent',
+        settleExternal: () => true,
+      });
+      const reqProxyLive = hub.register({
+        requestId: 'req-acp-proxy-live',
+        topicId: workTopicId,
+        agentId: 'worker-a',
+        request: {
+          title: 'ACP offline duty settle op',
+          options: [{ optionId: 'allow-once', label: 'Allow once', allows: true, always: false }],
+        },
+        timeoutMs: 3_600_000,
+        isWorkSession: true,
+        ownerPluginId: 'super-agent',
+        settleExternal: () => true,
+      });
+
+      // 7a. User answers req-acp-user-first in chat before going offline.
+      const userFirst = (await call('permission.decide', {
+        requestId: reqFirst,
+        mode: 'chat_user',
+        decision: 'select',
+        optionId: 'allow-once',
+        reason: 'user answered first in chat',
+      })) as { ok: boolean; outcome?: string };
+      expect(userFirst.ok).toBe(true);
+      expect(acpFirstSettled).toEqual(['allow-once']);
+
+      // 7b. ACP withdraws req-acp-withdrawn.
+      withdrawAc.abort();
+
+      // 7c. Advance 31m offline -> req-acp-expired is now expired, req-acp-proxy-live is still valid.
+      now += 31 * 60_000;
+      supervisor.triggers().reconcile();
+      await waitUntil(async () => {
+        const st = (await call('presence.status')) as { state: { offline: boolean } };
+        return st.state.offline === true;
+      });
+
+      const dutyCall = async (params: Record<string, unknown>) => {
+        const res = await supervisor.callSessionAction({
+          pluginId: 'super-agent',
+          action: 'permission.decide',
+          params,
+          context: dutyCtx,
+        });
+        expect(res.ok, `duty permission.decide: ${res.error ?? ''}`).toBe(true);
+        return res.result as { ok: boolean; code?: string; outcome?: string };
+      };
+
+      const lateFirst = await dutyCall({
+        requestId: reqFirst,
+        decision: 'select',
+        optionId: 'allow-once',
+        reason: 'duty late after user answered first',
+      });
+      expect(lateFirst.ok).toBe(false);
+      expect(lateFirst.code).toBe('not_found');
+
+      const lateWithdrawn = await dutyCall({
+        requestId: reqWithdrawn,
+        decision: 'select',
+        optionId: 'allow-once',
+        reason: 'duty after ACP withdrawal',
+      });
+      expect(lateWithdrawn.ok).toBe(false);
+      expect(lateWithdrawn.code).toBe('withdrawn');
+
+      const lateExpired = await dutyCall({
+        requestId: reqExpired,
+        decision: 'select',
+        optionId: 'allow-once',
+        reason: 'duty after ACP expiry',
+      });
+      expect(lateExpired.ok).toBe(false);
+      expect(lateExpired.code).toBe('expired');
+
+      // 7d. Valid offline duty proxy settles req-acp-proxy-live once, then IM return emits handover #2 with audit.
+      const dutySettled = await dutyCall({
+        requestId: reqProxyLive,
+        decision: 'select',
+        optionId: 'allow-once',
+        reason: 'safe test run in work session',
+      });
+      expect(dutySettled.ok).toBe(true);
+      expect(dutySettled.outcome).toBe('settled');
+
+      now += 60_000;
+      presence.recordHumanActivity({ source: 'im:message', platform: 'telegram', actorId: 'user-1' });
+      await waitUntil(() => deliveredMessages.filter((m) => m.text.includes('离线回归交接')).length === 2);
+      const handover2 = deliveredMessages.filter((m) => m.text.includes('离线回归交接'))[1]!;
+      expect(handover2.text).toContain(reqProxyLive);
+
+      // 8. Disable proxy via settings -> verify duty_proxy fails closed with proxy_disabled;
+      //    then disable super-agent cleanly and verify ordinary topic permission & non-super-agent boundaries remain intact.
+      const reqAfterDisable = hub.register({
+        requestId: 'req-after-proxy-disable',
+        topicId: workTopicId,
+        agentId: 'worker-a',
+        request: {
+          title: 'Work op after proxy disabled',
+          options: [{ optionId: 'allow-once', label: 'Allow once', allows: true, always: false }],
+        },
+        timeoutMs: 3_600_000,
+        isWorkSession: true,
+        ownerPluginId: 'super-agent',
+        settleExternal: () => true,
+      });
+      const ordReqActive = hub.register({
+        requestId: 'req-ord-active',
+        topicId: ordinaryTopicId,
+        agentId: 'worker-a',
+        request: {
+          title: 'Ordinary op stays untouched when super-agent disabled',
+          options: [{ optionId: 'allow-once', label: 'Allow once', allows: true, always: false }],
+        },
+        timeoutMs: 3_600_000,
+        isWorkSession: false,
+        settleExternal: () => true,
+      });
+
+      const view2 = supervisor.viewSettings('super-agent')!;
+      const disableProxyRes = await supervisor.updateSettings('super-agent', {
+        revision: view2.revision,
+        set: { 'proxy.enabled': false },
+      });
+      expect(disableProxyRes.ok).toBe(true);
+      now += 31 * 60_000;
+      const afterProxyOff = await dutyCall({
+        requestId: reqAfterDisable,
+        decision: 'select',
+        optionId: 'allow-once',
+        reason: 'try after proxy disabled',
+      });
+      expect(afterProxyOff.ok).toBe(false);
+      expect(afterProxyOff.code).toBe('proxy_disabled');
+
+      // Non-super-agent plugin cannot decide ordinary agent permissions.
+      const otherPluginAttempt = supervisor.topics()!.decidePermission('other-plugin', {
+        requestId: ordReqActive,
+        mode: 'duty_proxy',
+        decision: 'select',
+        optionId: 'allow-once',
+        reason: 'ordinary plugin boundary check',
+      });
+      expect(otherPluginAttempt.ok).toBe(false);
+      if (!otherPluginAttempt.ok) expect(otherPluginAttempt.code).toBe('plugin_forbidden');
+
       supervisor.configure({
         agents: cfg.agents,
         platforms: cfg.platforms,
         plugins: [{ id: 'super-agent', enabled: false }],
       });
-      expect(hub.listPending().map((p) => p.requestId)).toContain(ordReqId);
+      expect(hub.listPending().map((p) => p.requestId)).toContain(ordReqActive);
     } finally {
       closed = true;
       await supervisor.stop();

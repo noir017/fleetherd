@@ -17,6 +17,7 @@ import (
 const (
 	DutyTopicKey        = "duty"
 	PatrolTriggerKey    = "super-agent:patrol"
+	OfflineProxyTriggerKey = "super-agent:offline-proxy"
 	ReviewTriggerPrefix = "super-agent:review:"
 	patrolCursorPrefix  = "patrol:msg:"
 )
@@ -360,6 +361,10 @@ func (a *App) handleTriggerEvent(ctx context.Context, ev sdk.PluginEvent) {
 	case sdk.TriggerEventFired:
 		var data sdk.TriggerFiredEventData
 		if json.Unmarshal(ev.Data, &data) != nil || data.Key == "" {
+			return
+		}
+		if data.Key == OfflineProxyTriggerKey {
+			a.handleOfflineProxyTriggerFired(ctx, data)
 			return
 		}
 		if data.Key == PatrolTriggerKey {

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { HumanPresenceTracker, isHumanActivitySource } from './human-presence.js';
+import { HumanPresenceTracker, isAuthorizedHumanActivity, isHumanActivitySource } from './human-presence.js';
 
 describe('HumanPresenceTracker', () => {
   it('starts unknown and not offline after restart (fail-closed to human approval)', () => {
@@ -82,5 +82,19 @@ describe('HumanPresenceTracker', () => {
     expect(isHumanActivitySource('im:message')).toBe(true);
     expect(isHumanActivitySource('sse:heartbeat')).toBe(false);
     expect(isHumanActivitySource('visibilitychange')).toBe(false);
+  });
+
+  it('rejects unauthorized IM users blocked by access.allowFrom from refreshing presence', () => {
+    const allowFrom = ['telegram:owner-1', 'slack:owner-2'];
+    // Unauthorized IM user must NOT refresh presence or revoke offline proxy.
+    expect(isAuthorizedHumanActivity(allowFrom, 'telegram', 'intruder-99')).toBe(false);
+    expect(isAuthorizedHumanActivity(allowFrom, 'telegram', undefined)).toBe(false);
+    expect(isAuthorizedHumanActivity(allowFrom, 'discord', 'owner-1')).toBe(false);
+    // Allowlisted IM user is permitted.
+    expect(isAuthorizedHumanActivity(allowFrom, 'telegram', 'owner-1')).toBe(true);
+    // WebUI is authenticated by WebUI login session.
+    expect(isAuthorizedHumanActivity(allowFrom, 'web', 'owner')).toBe(true);
+    // Empty allowFrom admits all users.
+    expect(isAuthorizedHumanActivity([], 'telegram', 'anyone')).toBe(true);
   });
 });

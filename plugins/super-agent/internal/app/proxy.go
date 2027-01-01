@@ -16,12 +16,14 @@ import (
 const dutyKindPermissionProxy = "permission_proxy"
 
 type permissionProxyPayload struct {
-	RequestID string `json:"requestId"`
-	TopicID   string `json:"topicId"`
-	AgentID   string `json:"agentId"`
-	Summary   string `json:"summary"`
-	AskedAt   int64  `json:"askedAt"`
-	ExpiresAt int64  `json:"expiresAt"`
+	RequestID     string `json:"requestId"`
+	TopicID       string `json:"topicId"`
+	AgentID       string `json:"agentId"`
+	Summary       string `json:"summary"`
+	AskedAt       int64  `json:"askedAt"`
+	ExpiresAt     int64  `json:"expiresAt"`
+	IsWorkSession bool   `json:"isWorkSession,omitempty"`
+	OwnerPluginID string `json:"ownerPluginId,omitempty"`
 }
 
 func proxyPolicyFromConfig(cfg config.Config) sdk.PermissionProxyPolicy {
@@ -110,9 +112,145 @@ func (a *App) onProxySettingsChanged(ctx context.Context, prev, next config.Conf
 	if err != nil {
 		return
 	}
-	if !next.Proxy.Enabled || prev.Proxy.Scope != next.Proxy.Scope {
+	if !next.Proxy.Enabled {
 		_, _ = st.RevokePendingPermissionProxyEvents(ctx)
+		a.clearOfflineProxyTrigger(ctx)
+		return
 	}
+
+	nextPolicy := proxyPolicyFromConfig(next)
+	p := a.currentPlugin()
+	if p != nil && p.HasCapability(sdk.CapabilityTopicsManage) {
+		if snap, serr := p.GetHumanPresence(ctx, sdk.GetHumanPresenceParams{
+			OfflineThresholdMs: nextPolicy.OfflineThresholdMs,
+		}); serr == nil {
+			if !snap.Known || !snap.Offline {
+				_, _ = st.RevokePendingPermissionProxyEvents(ctx)
+				a.presenceMu.Lock()
+				if ps, perr := st.GetPresenceState(ctx); perr == nil && ps.Offline {
+					ps.Offline = false
+					_ = st.SavePresenceState(ctx, ps)
+				}
+				a.presenceMu.Unlock()
+				if snap.Known {
+					a.syncOfflineProxyTrigger(ctx, next, snap.LastActivityAt)
+				}
+				return
+			}
+		}
+	} else if next.Runtime.OfflineThresholdMinutes > prev.Runtime.OfflineThresholdMinutes {
+		a.presenceMu.Lock()
+		ps, _ := st.GetPresenceState(ctx)
+		stillOffline := ps.Offline && ps.LastActivityAt > 0 && time.Now().UnixMilli()-ps.LastActivityAt >= nextPolicy.OfflineThresholdMs
+		if ps.Offline && !stillOffline {
+			ps.Offline = false
+			_ = st.SavePresenceState(ctx, ps)
+		}
+		a.presenceMu.Unlock()
+		if !stillOffline {
+			_, _ = st.RevokePendingPermissionProxyEvents(ctx)
+			return
+		}
+	}
+
+	// Re-evaluate all queued permission_proxy events against the updated scope/allow/exclude policy.
+	pending, lerr := st.ListDutyEvents(ctx, "pending", 200)
+	if lerr != nil {
+		return
+	}
+	for _, ev := range pending {
+		if ev.Kind != dutyKindPermissionProxy {
+			continue
+		}
+		var pl permissionProxyPayload
+		if json.Unmarshal(ev.Payload, &pl) != nil || pl.RequestID == "" {
+			_ = st.DropDutyEventByID(ctx, ev.ID)
+			continue
+		}
+		perm := sdk.PendingPermissionView{
+			RequestID:     pl.RequestID,
+			TopicID:       pl.TopicID,
+			AgentID:       pl.AgentID,
+			IsWorkSession: pl.IsWorkSession,
+			OwnerPluginID: pl.OwnerPluginID,
+		}
+		if !isPermissionEligibleForProxy(next, perm) {
+			_ = st.DropDutyEventByID(ctx, ev.ID)
+		}
+	}
+}
+
+func (a *App) clearOfflineProxyTrigger(ctx context.Context) {
+	p := a.currentPlugin()
+	if p == nil || !p.HasCapability(sdk.CapabilityTriggersManage) {
+		return
+	}
+	_, _ = p.DeleteTrigger(ctx, sdk.MutateTriggerParams{
+		OperationID: a.nextOpID("offline-proxy-clear"),
+		Key:         OfflineProxyTriggerKey,
+	})
+}
+
+func (a *App) syncOfflineProxyTrigger(ctx context.Context, cfg config.Config, lastActivityAt int64) {
+	p := a.currentPlugin()
+	if p == nil || !p.HasCapability(sdk.CapabilityTriggersManage) {
+		return
+	}
+	if !cfg.Proxy.Enabled || lastActivityAt <= 0 {
+		a.clearOfflineProxyTrigger(ctx)
+		return
+	}
+	dueAtMs := lastActivityAt + proxyPolicyFromConfig(cfg).OfflineThresholdMs
+	_, _ = p.UpsertTrigger(ctx, sdk.UpsertTriggerParams{
+		OperationID: a.nextOpID("offline-proxy-arm"),
+		Key:         OfflineProxyTriggerKey,
+		At:          time.UnixMilli(dueAtMs).UTC().Format(time.RFC3339),
+		TZ:          "UTC",
+	})
+}
+
+func (a *App) handleOfflineProxyTriggerFired(ctx context.Context, data sdk.TriggerFiredEventData) {
+	var firedMs int64
+	if ts, err := time.Parse(time.RFC3339, data.FiredAt); err == nil {
+		firedMs = ts.UnixMilli()
+	}
+	res, err := a.syncPresenceAndHandover(ctx, firedMs)
+	if err != nil {
+		return
+	}
+	cfg := a.currentConfig()
+	if cfg.Proxy.Enabled && res.Presence.Known && !res.Presence.Offline {
+		a.syncOfflineProxyTrigger(ctx, cfg, res.Presence.LastActivityAt)
+	}
+}
+
+func (a *App) markPresenceOffline(ctx context.Context, st *store.Store, snap sdk.HumanPresenceSnapshot, nowMs int64) bool {
+	a.presenceMu.Lock()
+	defer a.presenceMu.Unlock()
+	ps, _ := st.GetPresenceState(ctx)
+	entered := false
+	if !ps.Offline {
+		ps.Offline = true
+		if snap.ServerNow > 0 {
+			ps.OfflineEnteredAt = snap.ServerNow
+		} else if nowMs > 0 {
+			ps.OfflineEnteredAt = nowMs
+		} else {
+			ps.OfflineEnteredAt = time.Now().UnixMilli()
+		}
+		entered = true
+	}
+	if snap.LastActivityAt > ps.LastActivityAt {
+		ps.LastActivityAt = snap.LastActivityAt
+	}
+	if snap.LastSource != "" {
+		ps.LastSource = snap.LastSource
+	}
+	if snap.LastPlatform != "" {
+		ps.LastPlatform = snap.LastPlatform
+	}
+	_ = st.SavePresenceState(ctx, ps)
+	return entered
 }
 
 func (a *App) onHumanActivity(ctx context.Context, ev sdk.PluginEvent) {
@@ -145,9 +283,13 @@ func (a *App) onHumanActivity(ctx context.Context, ev sdk.PluginEvent) {
 	if shouldSendHandover {
 		ps.HandoverSentForOfflineAt = enteredAt
 	}
+	lastAct := ps.LastActivityAt
 	_ = st.SavePresenceState(ctx, ps)
 	a.presenceMu.Unlock()
 
+	if cfg := a.currentConfig(); cfg.Proxy.Enabled && lastAct > 0 {
+		a.syncOfflineProxyTrigger(ctx, cfg, lastAct)
+	}
 	if shouldSendHandover {
 		a.emitHandoverReport(ctx, st, enteredAt, data.Source, data.Platform)
 	}
@@ -287,12 +429,14 @@ func (a *App) enqueueEligiblePendingPermissions(ctx context.Context, st *store.S
 
 func (a *App) enqueuePermissionProxyEvent(ctx context.Context, st *store.Store, perm sdk.PendingPermissionView) bool {
 	payload, _ := json.Marshal(permissionProxyPayload{
-		RequestID: perm.RequestID,
-		TopicID:   perm.TopicID,
-		AgentID:   perm.AgentID,
-		Summary:   perm.Summary,
-		AskedAt:   perm.AskedAt,
-		ExpiresAt: perm.ExpiresAt,
+		RequestID:     perm.RequestID,
+		TopicID:       perm.TopicID,
+		AgentID:       perm.AgentID,
+		Summary:       perm.Summary,
+		AskedAt:       perm.AskedAt,
+		ExpiresAt:     perm.ExpiresAt,
+		IsWorkSession: perm.IsWorkSession,
+		OwnerPluginID: perm.OwnerPluginID,
 	})
 	summary := fmt.Sprintf("Offline permission proxy request %s on topic %s (agent=%s): %s",
 		perm.RequestID, perm.TopicID, perm.AgentID, truncateSummary(perm.Summary, 160))
@@ -332,7 +476,13 @@ func (a *App) onTopicPermissionWaiting(ctx context.Context, ev sdk.PluginEvent) 
 	snap, err := p.GetHumanPresence(ctx, sdk.GetHumanPresenceParams{
 		OfflineThresholdMs: policy.OfflineThresholdMs,
 	})
-	if err != nil || !snap.Known || !snap.Offline {
+	if err != nil || !snap.Known {
+		return
+	}
+	if !snap.Offline {
+		// User is still online: arm the one-shot offline-threshold trigger so this pending
+		// permission automatically enters duty once offline_threshold_minutes elapses.
+		a.syncOfflineProxyTrigger(ctx, cfg, snap.LastActivityAt)
 		return
 	}
 	listed, err := p.ListPendingPermissions(ctx, sdk.ListPendingPermissionsParams{TopicID: data.TopicID})
@@ -349,6 +499,8 @@ func (a *App) onTopicPermissionWaiting(ctx context.Context, ev sdk.PluginEvent) 
 		if !isPermissionEligibleForProxy(cfg, perm) {
 			return
 		}
+		// Persist offline state before enqueuing so return-online handover is guaranteed to fire.
+		a.markPresenceOffline(ctx, st, snap, snap.ServerNow)
 		if a.enqueuePermissionProxyEvent(ctx, st, perm) {
 			_, _ = a.drainDutyQueue(ctx, snap.ServerNow)
 		}
@@ -558,23 +710,43 @@ func (a *App) actionPermissionDecide(ctx context.Context, raw json.RawMessage, s
 	if params.RequestID == "" || params.Decision == "" || params.Reason == "" {
 		return nil, sdk.NewRPCError(sdk.ErrCodeInvalidParams, "requestId, decision, and reason are required", nil)
 	}
-	p := a.currentPlugin()
-	if p == nil || !p.HasCapability(sdk.CapabilityTopicsManage) {
-		return nil, sdk.NewRPCError(sdk.ErrCodeInternalError, "topics.manage capability unavailable", nil)
-	}
 	st, err := a.requireStore()
 	if err != nil {
 		return nil, sdk.NewRPCError(sdk.ErrCodeInternalError, err.Error(), nil)
 	}
 
-	mode := sdk.PermissionDecisionMode(strings.TrimSpace(params.Mode))
-	if mode == "" {
-		dutyID := a.currentDutyTopicID()
-		if dutyID != "" && sctx.Topic == dutyID {
-			mode = sdk.PermissionDecisionModeDutyProxy
-		} else {
-			mode = sdk.PermissionDecisionModeChatUser
+	requestedMode := sdk.PermissionDecisionMode(strings.TrimSpace(params.Mode))
+	if requestedMode != "" && requestedMode != sdk.PermissionDecisionModeDutyProxy && requestedMode != sdk.PermissionDecisionModeChatUser {
+		return nil, sdk.NewRPCError(sdk.ErrCodeInvalidParams, "mode must be duty_proxy or chat_user", nil)
+	}
+
+	dutyID := a.currentDutyTopicID()
+	isDutyCaller := dutyID != "" && sctx.Topic == dutyID
+	var isWorkCaller bool
+	if !isDutyCaller && strings.TrimSpace(sctx.Topic) != "" {
+		_, isWorkCaller, _ = st.GetWorkSessionByTopicID(ctx, sctx.Topic)
+	}
+
+	var mode sdk.PermissionDecisionMode
+	switch {
+	case isDutyCaller:
+		if requestedMode == sdk.PermissionDecisionModeChatUser {
+			return nil, sdk.NewRPCError(sdk.ErrCodePermissionDenied, "duty session is locked to duty_proxy and cannot use chat_user", nil)
 		}
+		mode = sdk.PermissionDecisionModeDutyProxy
+	case isWorkCaller:
+		return nil, sdk.NewRPCError(sdk.ErrCodePermissionDenied, "background work sessions cannot decide permissions via chat_user or duty_proxy", nil)
+	default:
+		if requestedMode == "" {
+			mode = sdk.PermissionDecisionModeChatUser
+		} else {
+			mode = requestedMode
+		}
+	}
+
+	p := a.currentPlugin()
+	if p == nil || !p.HasCapability(sdk.CapabilityTopicsManage) {
+		return nil, sdk.NewRPCError(sdk.ErrCodeInternalError, "topics.manage capability unavailable", nil)
 	}
 
 	a.mu.RLock()

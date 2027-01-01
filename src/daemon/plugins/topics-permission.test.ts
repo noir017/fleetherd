@@ -454,6 +454,20 @@ describe('PluginTopicManager S06 presence & permission-decide security boundarie
     expect(alwaysAttempt.ok).toBe(false);
     if (!alwaysAttempt.ok) expect(alwaysAttempt.code).toBe('permanent_option_forbidden');
 
+    // 5b. Duty/work background topic holding a valid sessionCallToken cannot spoof chat_user mode.
+    tokens.set('tok-duty-spoof', { conversation: dutyTopic, platform: 'web', agent: 'duty-a' });
+    const dutySpoof = manager.decidePermission('super-agent', {
+      requestId: 'req-1',
+      mode: 'chat_user',
+      decision: 'select',
+      optionId: 'opt-once',
+      reason: 'duty trying to bypass offline policy via chat_user',
+      sessionCallToken: 'tok-duty-spoof',
+    });
+    expect(dutySpoof.ok).toBe(false);
+    if (!dutySpoof.ok) expect(dutySpoof.code).toBe('proxy_forbidden');
+    expect(settled).toHaveLength(0);
+
     // 6. Valid online chat_user single-use decision settles once; duplicate fails closed.
     tokens.set('tok-ok', { conversation: primaryTopic, platform: 'web', agent: 'main-a' });
     const okRes = manager.decidePermission('super-agent', {
