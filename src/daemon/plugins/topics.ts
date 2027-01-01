@@ -1218,6 +1218,7 @@ export class PluginTopicManager {
     pluginId: string,
     params: z.infer<typeof EnsureParamsSchema>
   ): Promise<Record<string, unknown>> {
+    this.assertAgentNotPrivate(params.agentId);
     const validatedTools =
       params.tools !== undefined ? this.validateRequestedTools(pluginId, params.tools) : undefined;
     const existing = this.deps.store.findManaged(pluginId, params.key);
@@ -2812,7 +2813,7 @@ export class PluginTopicManager {
     const includeTools = params.includeTools === true;
     const since = params.sinceMessageId;
     const history = this.deps.readTopicHistory(target.key, {
-      ...(since !== undefined && since > 0 ? { since } : {}),
+      ...(since !== undefined && since >= 0 ? { since } : {}),
       limit,
     });
     const { messages, nextMessageId } = filterHistoryMessages(history?.messages ?? [], since ?? 0, includeTools);

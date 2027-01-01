@@ -53,6 +53,7 @@ type App struct {
 	ensureSeq     atomic.Int64
 	readyOnce     sync.Once
 	readyCh       chan struct{}
+	earlyTurnEnds map[string]sdk.TopicTurnRecord
 }
 
 // New constructs a Super Agent application instance.
@@ -61,9 +62,10 @@ func New(stderr io.Writer) *App {
 		stderr = os.Stderr
 	}
 	return &App{
-		stderr: stderr,
-		cfg:    config.Defaults(),
-		readyCh: make(chan struct{}),
+		stderr:        stderr,
+		cfg:           config.Defaults(),
+		readyCh:       make(chan struct{}),
+		earlyTurnEnds: make(map[string]sdk.TopicTurnRecord),
 	}
 }
 

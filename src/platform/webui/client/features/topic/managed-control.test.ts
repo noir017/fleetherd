@@ -27,6 +27,7 @@ function createHarness(postImpl?: (path: string, body: unknown) => Promise<unkno
   const notify = vi.fn<(message: string) => void>();
   const overlays = new OverlayManager();
   const subscriptions = new DisposableStore();
+  const activeHandlers: Array<(ev: { topic?: TopicInfo }) => void> = [];
 
   const ctx = {
     id: 'topic',
@@ -41,6 +42,12 @@ function createHarness(postImpl?: (path: string, body: unknown) => Promise<unkno
       get: vi.fn(),
       post,
     },
+    events: {
+      on: (ev: string, fn: (payload: { topic?: TopicInfo }) => void) => {
+        if (ev === 'topic.active') activeHandlers.push(fn);
+        return { dispose: () => {} };
+      },
+    },
   } as unknown as PluginContext;
 
   registerManagedTopicControls(ctx, { overlays, notify, doc: document });
@@ -50,7 +57,11 @@ function createHarness(postImpl?: (path: string, body: unknown) => Promise<unkno
       .filter((t) => t.available(topic))
       .map((t) => t.id);
 
-  return { tools, post, notify, overlays, subscriptions, availableIds };
+  const activateTopic = (topic: TopicInfo): void => {
+    for (const fn of activeHandlers) fn({ topic });
+  };
+
+  return { tools, post, notify, overlays, subscriptions, availableIds, activateTopic };
 }
 
 describe('managed-topic toolbar controls', () => {
@@ -321,6 +332,34 @@ describe('managed-topic toolbar controls', () => {
         topic: 'sa-w1',
         action: 'takeover',
       });
+
+      // Click an archived (plain collapsed) super-agent work topic on narrow screen -> reopens via managed-visibility
+      const archivedWork = makeTopic('sa-archived', {
+        pluginId: 'super-agent',
+        key: 'w-arch',
+        role: 'work',
+        visibility: 'collapsed',
+        pluginActive: true,
+      });
+      h.activateTopic(archivedWork);
+      expect(h.post).toHaveBeenCalledWith('/api/topics/managed-visibility', {
+        topic: 'sa-archived',
+        visibility: 'visible',
+      });
+
+      // Finished collapsed topic does NOT auto-uncollapse on click
+      h.post.mockClear();
+      const finishedWork = makeTopic('sa-finished', {
+        pluginId: 'super-agent',
+        key: 'w-fin',
+        role: 'work',
+        visibility: 'collapsed',
+        finished: { badge: 'work', title: 'Done', finishedAt: 1000 },
+        pluginActive: true,
+      });
+      h.activateTopic(finishedWork);
+      expect(h.post).not.toHaveBeenCalled();
+
       h.overlays.dispose();
       h.subscriptions.dispose();
     } finally {

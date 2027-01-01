@@ -144,6 +144,13 @@ describe('super-agent unified work-session authorization (Security invariant #6)
     const { manager, cards } = makeHarness({ privateAgents: ['secret-agent'] });
 
     await expect(
+      manager.ensureTopic(SUPER_AGENT_PLUGIN_ID, {
+        key: 'main',
+        agentId: 'secret-agent',
+      })
+    ).rejects.toMatchObject({ data: { reason: 'private_agent' } });
+
+    await expect(
       manager.openWorkSession(SUPER_AGENT_PLUGIN_ID, {
         key: 'work-priv',
         agentId: 'secret-agent',

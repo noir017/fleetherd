@@ -76,6 +76,7 @@ func (a *App) handleTopicEvent(ctx context.Context, ev sdk.PluginEvent) {
 		if err != nil || !found {
 			return
 		}
+		prevControl := ws.ControlStatus
 		if data.ControlStatus != "" {
 			ws.ControlStatus = data.ControlStatus
 		}
@@ -88,6 +89,9 @@ func (a *App) handleTopicEvent(ctx context.Context, ev sdk.PluginEvent) {
 		if _, err := st.UpsertWorkSession(ctx, ws); err == nil {
 			a.syncWorkRecord(ctx, ws)
 			a.refreshPrimaryStatus(ctx)
+			if data.Action == "handback" || (prevControl == "taken_over" && ws.ControlStatus == "active") {
+				a.recheckWorkProgress(ctx, st, ws)
+			}
 		}
 
 	case sdk.EventTopicVisibilityChanged:
@@ -137,27 +141,141 @@ func (a *App) handleTopicEvent(ctx context.Context, ev sdk.PluginEvent) {
 			return
 		}
 		ws, found, err := st.GetWorkSessionByTopicID(ctx, turn.TopicID)
-		if err != nil || !found {
+		if err != nil {
 			return
 		}
-		if ws.Status == "terminated" || ws.ControlStatus == "terminated" || ws.ControlStatus == "taken_over" {
+		if !found {
+			a.stashEarlyTurnEnd(turn)
 			return
 		}
-		ws.LastTurnID = turn.TurnID
-		if turn.Reply != "" {
-			ws.ResultSummary = truncateSummary(turn.Reply, 300)
-		} else if turn.Error != "" {
-			ws.ResultSummary = truncateSummary(turn.Error, 300)
-		}
-		// Only auto-complete if still running in active plugin control and no background tasks remain.
-		hasBg := turn.BackgroundTasks != nil && *turn.BackgroundTasks > 0
-		if ws.Status == "running" && ws.ControlStatus == "active" && !hasBg && turn.Status == sdk.TopicTurnStatusDone {
-			_, _ = a.finishWorkSession(ctx, ws, "completed", ws.ResultSummary, false)
-			return
-		}
-		_, _ = st.UpsertWorkSession(ctx, ws)
-		a.syncWorkRecord(ctx, ws)
+		a.applyTurnEnded(ctx, st, ws, turn)
 	}
+}
+
+func (a *App) stashEarlyTurnEnd(turn sdk.TopicTurnRecord) {
+a.mu.Lock()
+defer a.mu.Unlock()
+if a.earlyTurnEnds == nil {
+	a.earlyTurnEnds = make(map[string]sdk.TopicTurnRecord)
+}
+if len(a.earlyTurnEnds) >= 64 {
+	for k := range a.earlyTurnEnds {
+		delete(a.earlyTurnEnds, k)
+		break
+	}
+}
+a.earlyTurnEnds[turn.TopicID] = turn
+}
+
+func (a *App) consumeEarlyTurnEnd(topicID string) (sdk.TopicTurnRecord, bool) {
+a.mu.Lock()
+defer a.mu.Unlock()
+if a.earlyTurnEnds == nil {
+	return sdk.TopicTurnRecord{}, false
+}
+turn, ok := a.earlyTurnEnds[topicID]
+if ok {
+	delete(a.earlyTurnEnds, topicID)
+}
+return turn, ok
+}
+
+func (a *App) applyTurnEnded(ctx context.Context, st *store.Store, ws store.WorkSession, turn sdk.TopicTurnRecord) {
+if ws.Status == "terminated" || ws.ControlStatus == "terminated" || ws.ControlStatus == "taken_over" {
+	return
+}
+if turn.TurnID != "" {
+	ws.LastTurnID = turn.TurnID
+}
+if turn.Reply != "" {
+	ws.ResultSummary = truncateSummary(turn.Reply, 300)
+} else if turn.Error != "" {
+	ws.ResultSummary = truncateSummary(turn.Error, 300)
+}
+hasBg := turn.BackgroundTasks != nil && *turn.BackgroundTasks > 0
+if ws.Status == "running" && ws.ControlStatus == "active" && !hasBg {
+	switch turn.Status {
+	case sdk.TopicTurnStatusDone:
+		_, _ = a.finishWorkSession(ctx, ws, "completed", ws.ResultSummary, true)
+		return
+	case sdk.TopicTurnStatusFailed:
+		ws.Status = "failed"
+		ws.CompletedAt = time.Now().UnixMilli()
+		if saved, err := st.UpsertWorkSession(ctx, ws); err == nil {
+			a.syncWorkRecord(ctx, saved)
+			a.refreshPrimaryStatus(ctx)
+			a.reportWorkOutcomeToPrimary(ctx, saved, "failed")
+		}
+		return
+	}
+}
+if saved, err := st.UpsertWorkSession(ctx, ws); err == nil {
+	a.syncWorkRecord(ctx, saved)
+	a.refreshPrimaryStatus(ctx)
+}
+}
+
+func (a *App) reportWorkOutcomeToPrimary(ctx context.Context, ws store.WorkSession, status string) bool {
+p := a.currentPlugin()
+a.mu.RLock()
+primary := a.primaryTopic
+a.mu.RUnlock()
+if p == nil || primary == nil || primary.TopicID == "" {
+	return false
+}
+msg := fmt.Sprintf("Background work %q (%s) %s. Topic: %s", firstNonEmpty(ws.Title, ws.WorkKey), ws.WorkKey, status, ws.TopicID)
+if ws.ResultSummary != "" {
+	msg += "\n" + ws.ResultSummary
+}
+_, err := p.DeliverTopicMessage(ctx, sdk.DeliverTopicMessageParams{
+	OperationID:   a.nextOpID("work-report"),
+	TopicID:       primary.TopicID,
+	Text:          msg,
+	Source:        "super-agent:work",
+	SourceTopicID: ws.TopicID,
+	WorkID:        ws.WorkKey,
+})
+return err == nil
+}
+
+func (a *App) recheckWorkProgress(ctx context.Context, st *store.Store, ws store.WorkSession) {
+p := a.currentPlugin()
+if p == nil || !p.HasCapability(sdk.CapabilityTopicsManage) || ws.TopicID == "" {
+	return
+}
+res, err := p.ReadTopicMessages(ctx, sdk.ReadTopicMessagesParams{
+	TopicID: ws.TopicID,
+	Limit:   5,
+})
+if err != nil {
+	return
+}
+changed := false
+if res.LatestTurn != nil {
+	if res.LatestTurn.Detail != "" {
+		summary := truncateSummary(res.LatestTurn.Detail, 300)
+		if summary != ws.ResultSummary {
+			ws.ResultSummary = summary
+			changed = true
+		}
+	}
+}
+if len(res.Messages) > 0 {
+	last := res.Messages[len(res.Messages)-1]
+	if strings.TrimSpace(last.Text) != "" {
+		summary := truncateSummary(last.Text, 300)
+		if summary != ws.ResultSummary {
+			ws.ResultSummary = summary
+			changed = true
+		}
+	}
+}
+if changed {
+	if saved, err := st.UpsertWorkSession(ctx, ws); err == nil {
+		a.syncWorkRecord(ctx, saved)
+		a.refreshPrimaryStatus(ctx)
+	}
+}
 }
 
 func (a *App) syncWorkRecord(ctx context.Context, ws store.WorkSession) {
@@ -395,6 +513,12 @@ func (a *App) actionWorkStart(ctx context.Context, raw json.RawMessage, _ sdk.Se
 	saved, err := st.UpsertWorkSession(ctx, ws)
 	if err != nil {
 		return nil, err
+	}
+	if earlyTurn, ok := a.consumeEarlyTurnEnd(saved.TopicID); ok {
+		a.applyTurnEnded(ctx, st, saved, earlyTurn)
+		if refreshed, found, gerr := st.GetWorkSession(ctx, workKey); gerr == nil && found {
+			saved = refreshed
+		}
 	}
 	a.syncWorkRecord(ctx, saved)
 	a.refreshPrimaryStatus(ctx)
@@ -1114,6 +1238,7 @@ func (a *App) actionHistoryReadBatch(ctx context.Context, raw json.RawMessage, _
 			TopicID:        strings.TrimSpace(in.TopicID),
 			SinceMessageID: since,
 			Limit:          pageLimit,
+			FromStart:      since == 0,
 		})
 		if err != nil {
 			return nil, mapSDKError(err)

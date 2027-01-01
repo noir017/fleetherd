@@ -99,19 +99,35 @@ function makeFakeWebAdapter() {
 }
 
 /** Fake agent factory whose sessions intentionally report NO token usage (usage: undefined). */
-function makeNoUsageStubFactory(): AgentFactory {
+function makeNoUsageStubFactory() {
   const sessions = new Map<string, AgentSession>();
-  return {
+  const waiters = new Map<string, Array<() => void>>();
+  let holdMode = false;
+  let runCount = 0;
+  const usageReported = false;
+
+  const factory = {
     getOrCreate(id: string): AgentSession {
       let s = sessions.get(id);
       if (!s) {
         s = {
           conversationId: id,
           runTurn: async (_prompt: string, cb?: { onText?: (t: string) => void; onUsage?: (u: unknown) => void }) => {
-            cb?.onText?.('ok (no-usage agent)');
-            // Intentionally do NOT report token usage (usage === undefined).
+            runCount++;
+            if (holdMode) {
+              await new Promise<void>((resolve) => {
+                const list = waiters.get(id) ?? [];
+                list.push(resolve);
+                waiters.set(id, list);
+              });
+            }
+            cb?.onText?.(`ok (no-usage agent run #${runCount})`);
+            // Intentionally do NOT call cb.onUsage (usage === undefined).
           },
-          abort: () => {},
+          abort: () => {
+            for (const r of waiters.get(id) ?? []) r();
+            waiters.delete(id);
+          },
           dispose: () => {},
           reclaimState: () => 'resumable',
           ensureSession: async () => {},
@@ -124,9 +140,30 @@ function makeNoUsageStubFactory(): AgentFactory {
     },
     peek: (id: string) => sessions.get(id),
     dispose: (id: string) => {
+      for (const r of waiters.get(id) ?? []) r();
+      waiters.delete(id);
       sessions.delete(id);
     },
   } as unknown as AgentFactory;
+
+  return {
+    factory,
+    setHoldMode(hold: boolean) {
+      holdMode = hold;
+    },
+    releaseAll() {
+      for (const list of waiters.values()) {
+        for (const r of list) r();
+      }
+      waiters.clear();
+    },
+    get runCount() {
+      return runCount;
+    },
+    get usageReported() {
+      return usageReported;
+    },
+  };
 }
 
 function createIsolatedGateway(dir: string, pluginConfig: Record<string, unknown> = {}) {
@@ -166,10 +203,11 @@ function createIsolatedGateway(dir: string, pluginConfig: Record<string, unknown
       return () => clearTimeout(t);
     },
   };
+  const agentFactory = makeNoUsageStubFactory();
   const registry = new ConversationRegistry(
     cfg,
     platforms,
-    makeNoUsageStubFactory(),
+    agentFactory.factory,
     clock,
     undefined,
     convStore,
@@ -216,7 +254,20 @@ function createIsolatedGateway(dir: string, pluginConfig: Record<string, unknown
       appendHistory(opts.key, 'user', opts.text);
       setTimeout(() => {
         topicManager.onTurnStarted(opts.key);
-        topicManager.onTurnEnded(opts.key, { kind: 'done' });
+        const session = agentFactory.factory.getOrCreate(opts.key) as unknown as {
+          runTurn: (p: string, cb?: { onText?: (t: string) => void }) => Promise<void>;
+        };
+        let replyText = '';
+        void session
+          .runTurn(opts.text, {
+            onText: (t) => {
+              replyText += t;
+              appendHistory(opts.key, 'agent', t);
+            },
+          })
+          .then(() => {
+            topicManager.onTurnEnded(opts.key, { kind: 'done', ...(replyText ? { reply: replyText } : {}) });
+          });
       }, 0);
       return 'started';
     },
@@ -315,6 +366,7 @@ function createIsolatedGateway(dir: string, pluginConfig: Record<string, unknown
     convStore,
     history,
     appendHistory,
+    agentFactory,
     topicManager,
     operationLedger,
     supervisor,
@@ -339,6 +391,7 @@ describe('Super Agent S03 end-to-end (parallel background work, takeover, archiv
         'runtime.max_concurrent_work': 2,
         'runtime.archive_delay_hours': 0,
       });
+      gw.agentFactory.setHoldMode(true);
 
       // 1. Start two concurrent background work sessions autonomously despite delegation.confirm: true.
       const r1 = await gw.callAction('work.start', {
@@ -360,6 +413,9 @@ describe('Super Agent S03 end-to-end (parallel background work, takeover, archiv
       expect(r2.ok).toBe(true);
       const w2 = (r2.result as { work: { workKey: string; topicId: string } }).work;
       expect(w2.topicId).toBeTruthy();
+      await new Promise((r) => setTimeout(r, 20));
+      expect(gw.agentFactory.runCount).toBeGreaterThanOrEqual(2);
+      expect(gw.agentFactory.usageReported).toBe(false);
 
       // 3rd concurrent work session hits max_concurrent_work = 2.
       const r3 = await gw.callAction('work.start', { workKey: 'bg-3', title: 'Overflow', prompt: 'Should fail' });
@@ -415,6 +471,7 @@ describe('Super Agent S03 end-to-end (parallel background work, takeover, archiv
         gw2.history.close();
       }
     } finally {
+      gw.agentFactory.releaseAll();
       await gw.supervisor.stop();
       gw.history.close();
     }
@@ -443,6 +500,8 @@ describe('Super Agent S03 end-to-end (parallel background work, takeover, archiv
       expect(s1.ok).toBe(true);
       const tImm = (s1.result as { work: { topicId: string } }).work.topicId;
       await new Promise((r) => setTimeout(r, 20));
+      expect(gw.agentFactory.runCount).toBeGreaterThanOrEqual(1);
+      expect(gw.agentFactory.usageReported).toBe(false);
 
       const c1 = await gw.callAction('work.complete', {
         workKey: 'w-imm',
@@ -527,29 +586,34 @@ describe('Super Agent S03 end-to-end (parallel background work, takeover, archiv
       }
 
       // 1. Paginated bounded history reading.
+      // Verify initial pageLimit (3 < 10) reads oldest-first from message #1 without skipping old history!
       const batch1 = await gw.callAction('history.read_batch', {
         topicId: targetTopicId,
-        maxChars: 150,
-        pageLimit: 10,
-      });
-      expect(batch1.ok).toBe(true);
-      const b1 = batch1.result as { messages: Array<{ id: number }>; nextMessageId: number; hasMore: boolean; truncated: boolean };
-      expect(b1.messages.length).toBeGreaterThan(0);
-      expect(b1.messages.length).toBeLessThan(10);
-      expect(b1.hasMore).toBe(true);
-      expect(b1.truncated).toBe(true);
-
-      const batch2 = await gw.callAction('history.read_batch', {
-        topicId: targetTopicId,
-        since: b1.nextMessageId,
         maxChars: 5000,
         pageLimit: 3,
         maxPages: 1,
       });
+      expect(batch1.ok).toBe(true);
+      const b1 = batch1.result as { messages: Array<{ id: number; text: string }>; nextMessageId: number; hasMore: boolean; truncated: boolean };
+      expect(b1.messages).toHaveLength(3);
+      expect(b1.messages[0]!.text).toContain('History line #1:');
+      expect(b1.messages[2]!.text).toContain('History line #3:');
+      expect(b1.hasMore).toBe(true);
+
+      const batch2 = await gw.callAction('history.read_batch', {
+        topicId: targetTopicId,
+        since: b1.nextMessageId,
+        maxChars: 150,
+        pageLimit: 3,
+        maxPages: 2,
+      });
       expect(batch2.ok).toBe(true);
-      const b2 = batch2.result as { messages: Array<{ id: number }>; nextMessageId: number; hasMore: boolean };
-      expect(b2.messages.length).toBe(3);
+      const b2 = batch2.result as { messages: Array<{ id: number; text: string }>; nextMessageId: number; hasMore: boolean; truncated: boolean };
+      expect(b2.messages.length).toBeGreaterThan(0);
+      expect(b2.messages.length).toBeLessThan(3);
+      expect(b2.messages[0]!.text).toContain('History line #4:');
       expect(b2.hasMore).toBe(true);
+      expect(b2.truncated).toBe(true);
       expect(b2.messages[0]!.id).toBeGreaterThan(b1.nextMessageId);
 
       const batch3 = await gw.callAction('history.read_batch', {
@@ -559,8 +623,9 @@ describe('Super Agent S03 end-to-end (parallel background work, takeover, archiv
         pageLimit: 10,
       });
       expect(batch3.ok).toBe(true);
-      const b3 = batch3.result as { messages: Array<{ id: number }>; hasMore: boolean };
-      expect(b3.messages.length).toBeGreaterThan(0);
+      const b3 = batch3.result as { messages: Array<{ id: number; text: string }>; hasMore: boolean };
+      expect(b1.messages.length + b2.messages.length + b3.messages.length).toBe(10);
+      expect(b3.messages[b3.messages.length - 1]!.text).toContain('History line #10:');
       expect(b3.hasMore).toBe(false);
 
       // 2. Simulate interrupted deliveries before & after send, then restart plugin to reconcile.
@@ -632,6 +697,7 @@ print(json.dumps(rows))`,
         expect(msgCountAfterRestart).toBe(msgCountBeforeRestart);
 
         // 3. Session rotation with no-usage-reporting agent restores ONLY unfinished items.
+        gw2.agentFactory.setHoldMode(true);
         const wRun = await gw2.callAction('work.start', {
           workKey: 'rot-active',
           title: 'Active task before rotate',
@@ -668,6 +734,7 @@ print(json.dumps(rows))`,
           expect(patrolRssKb).toBeLessThan(128 * 1024);
         }
       } finally {
+        gw2.agentFactory.releaseAll();
         await gw2.supervisor.stop();
         gw2.history.close();
       }

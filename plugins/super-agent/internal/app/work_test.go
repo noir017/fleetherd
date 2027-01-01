@@ -154,3 +154,64 @@ func TestHandleTopicEventSyncsControlAndVisibility(t *testing.T) {
 		t.Fatalf("terminated session should stay terminated, got %+v", ws)
 	}
 }
+
+func TestEarlyTurnEndAndFailedFreesConcurrencySlot(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "sa.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+	ctx := context.Background()
+
+	a := New(nil)
+	a.st = st
+
+	// 1. Fast turn.ended arrives BEFORE work session is persisted -> stashed and consumed cleanly.
+	earlyData, _ := json.Marshal(sdk.TopicTurnRecord{
+		TopicID: "web:main/early-1",
+		TurnID:  "turn-early",
+		Status:  sdk.TopicTurnStatusDone,
+		Reply:   "fast reply",
+	})
+	a.handleTopicEvent(ctx, sdk.PluginEvent{
+		Source: sdk.EventSourceGatewayTopics,
+		Type:   sdk.EventTopicTurnEnded,
+		Data:   earlyData,
+	})
+	early, ok := a.consumeEarlyTurnEnd("web:main/early-1")
+	if !ok || early.TurnID != "turn-early" {
+		t.Fatalf("expected early turn to be stashed, got ok=%v turn=%+v", ok, early)
+	}
+
+	// 2. Failed turn sets ws.Status = "failed" and frees active concurrency slot.
+	_, _ = st.UpsertWorkSession(ctx, store.WorkSession{
+		WorkKey:       "w-fail",
+		TopicID:       "web:main/w-fail",
+		Title:         "Failing Worker",
+		Status:        "running",
+		ControlStatus: "active",
+	})
+	before, _ := st.CountRunningWorkSessions(ctx)
+	if before != 1 {
+		t.Fatalf("expected 1 active session before failure, got %d", before)
+	}
+	failData, _ := json.Marshal(sdk.TopicTurnRecord{
+		TopicID: "web:main/w-fail",
+		TurnID:  "turn-fail",
+		Status:  sdk.TopicTurnStatusFailed,
+		Error:   "upstream crash",
+	})
+	a.handleTopicEvent(ctx, sdk.PluginEvent{
+		Source: sdk.EventSourceGatewayTopics,
+		Type:   sdk.EventTopicTurnEnded,
+		Data:   failData,
+	})
+	ws, found, _ := st.GetWorkSession(ctx, "w-fail")
+	if !found || ws.Status != "failed" || ws.ResultSummary != "upstream crash" {
+		t.Fatalf("expected failed status and summary, got %+v", ws)
+	}
+	after, _ := st.CountRunningWorkSessions(ctx)
+	if after != 0 {
+		t.Fatalf("expected failed session to free concurrency slot, got %d active", after)
+	}
+}

@@ -408,7 +408,7 @@ plugin in `config.yaml` grants it autonomous dispatch for its own `topics.open`/
 work sessions even when ordinary `delegation.confirm` is `true` or `'first'`, without weakening
 ordinary `delegation.confirm` or other plugins' `grants.scope` / `ptp:` confirmation-card
 requirements. Hard boundaries: `private: true` agents are always denied (`private_agent`) on
-`topics.open`, `topics.send`, and `topics.reset`; only the enabled, ready `super-agent` plugin
+`topics.ensure`, `topics.open`, `topics.send`, and `topics.reset`; only the enabled, ready `super-agent` plugin
 receives this authorization (other plugins still require a valid scope grant or human tap);
 plugin-wide `pause-all`, per-topic human `pause` / `taken_over` / `terminated` states, and
 cross-plugin topic ownership isolation remain strictly enforced

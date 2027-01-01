@@ -1372,14 +1372,16 @@ export class HistoryStore {
       params.push(...turnIds);
     }
     if (opts.since !== undefined) {
-      const exists = db
-        .prepare(
-          `SELECT 1 AS yes FROM messages m
-           LEFT JOIN turns t ON t.id = m.turn
-           WHERE m.id = ? AND m.session_id = ? AND (t.id IS NULL OR t.rolled_back_at IS NULL)`
-        )
-        .get(opts.since, session.id);
-      if (!exists) throw new Error(`message ${opts.since} is not in conversation ${session.id}`);
+      if (opts.since !== 0) {
+        const exists = db
+          .prepare(
+            `SELECT 1 AS yes FROM messages m
+             LEFT JOIN turns t ON t.id = m.turn
+             WHERE m.id = ? AND m.session_id = ? AND (t.id IS NULL OR t.rolled_back_at IS NULL)`
+          )
+          .get(opts.since, session.id);
+        if (!exists) throw new Error(`message ${opts.since} is not in conversation ${session.id}`);
+      }
       where.push('m.id > ?');
       params.push(opts.since);
     }
