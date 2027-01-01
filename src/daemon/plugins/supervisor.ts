@@ -1086,6 +1086,7 @@ export class GatewayPluginSupervisor {
   notifyConversationEnded(conversation: string, reason: ConversationEndReason = 'ended'): void {
     this.sessionActionsManager.notifyConversationEnded(conversation, reason);
     this.entryManager.clearConversation(conversation);
+    this.topicManager?.onSessionReset(conversation, reason);
   }
 
   scopeGrants(): PluginScopeGrantManager {

@@ -2674,6 +2674,20 @@ export class PluginTopicManager {
     return true;
   }
 
+  /** Hook called when a managed topic's underlying session is reset or rebound outside topics.reset (e.g. /new, agent switch). */
+  onSessionReset(topicId: ConversationId, reason?: string): void {
+    const record = this.deps.store.recordOf(topicId);
+    if (!record?.managed) return;
+    if (ignoresLateEvents(record.managed.control)) return;
+    const generation = this.deps.store.conversationGeneration?.(topicId) ?? 0;
+    this.publishEvent(topicId, TOPIC_EVENT_TYPES.sessionReset, {
+      topicId,
+      agentId: record.agent,
+      generation,
+      ...(reason ? { reason } : {}),
+    });
+  }
+
   /** Hook called by ConversationTurns when any turn begins running. */
   onTurnStarted(topicId: ConversationId): void {
     const record = this.deps.store.recordOf(topicId);

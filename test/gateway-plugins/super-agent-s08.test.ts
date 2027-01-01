@@ -168,7 +168,7 @@ interface TestHarness {
   readonly close: () => Promise<void>;
 }
 
-async function createS08Harness(): Promise<TestHarness> {
+async function createS08Harness(opts?: { allowFrom?: string[] }): Promise<TestHarness> {
   const dir = makeTempDir();
   const projectDir = path.join(dir, 'project');
   fs.mkdirSync(projectDir, { recursive: true });
@@ -184,6 +184,7 @@ async function createS08Harness(): Promise<TestHarness> {
       web: { type: 'webui', host: '127.0.0.1', port: 18098, token: 'test-token-s08' },
     },
     inbound: { mergeWindowMs: 1, maxMergeWindowMs: 1 },
+    ...(opts?.allowFrom ? { access: { allowFrom: opts.allowFrom } } : {}),
   });
 
   const sent: SentMessage[] = [];
@@ -204,6 +205,7 @@ async function createS08Harness(): Promise<TestHarness> {
   let turnSeq = 0;
 
   const sessions = new Map<string, AgentSession>();
+  const abortFns = new Map<string, () => void>();
   const agentFactory = {
     getOrCreate(id: string): AgentSession {
       let s = sessions.get(id);
@@ -214,13 +216,26 @@ async function createS08Harness(): Promise<TestHarness> {
             const asked = registryRef.current?.askedByPerson(id as ConversationId) ?? false;
             turns.push({ conversationId: id, prompt: input.prompt, askedByPerson: asked });
             if (hold) {
-              await new Promise<void>((resolve) => {
-                waiters.push(resolve);
+              await new Promise<void>((resolve, reject) => {
+                const finish = (): void => {
+                  abortFns.delete(id);
+                  resolve();
+                };
+                const onAbort = (): void => {
+                  abortFns.delete(id);
+                  const err = new Error('aborted');
+                  err.name = 'AbortError';
+                  reject(err);
+                };
+                abortFns.set(id, onAbort);
+                waiters.push(finish);
               });
             }
             handlers.onText?.(`reply:${input.prompt.slice(-40)}`);
           },
-          abort: () => {},
+          abort: () => {
+            abortFns.get(id)?.();
+          },
           setFollowUpSink: () => {},
           dispose: () => {
             sessions.delete(id);
@@ -264,6 +279,8 @@ async function createS08Harness(): Promise<TestHarness> {
       onTurnStarted: (key) => topicsRef?.onTurnStarted(key),
       onTurnEnded: (key, end) => topicsRef?.onTurnEnded(key, end),
       refusesAutomatedTurn: (key) => topicsRef?.refusesAutomatedTurn(key),
+      onConversationEnded: (key) => supervisor.notifyConversationEnded(key, 'ended'),
+      interceptPluginInbound: (msg) => topicsRef?.interceptInbound(msg) ?? false,
     },
     convStore,
     undefined,
@@ -362,7 +379,6 @@ async function createS08Harness(): Promise<TestHarness> {
 
   // Wire platform inbound exactly like Daemon.onInbound.
   adapter.onMessage((msg) => {
-    if (topicsRef?.interceptInbound(msg)) return;
     registry.route(msg);
   });
 
@@ -909,6 +925,245 @@ describe('Super Agent S08 primary topic reply & behavioral instructions E2E', ()
 
       h.releaseAll();
       await waitUntil(() => h.registry.isBusy(h.primaryTopicId) === false);
+    } finally {
+      await h.close();
+    }
+  }, 30_000);
+
+  it('handles gateway slash commands (/stop, /new) in primary topic without forwarding them to the agent', async () => {
+    const h = await createS08Harness();
+    try {
+      // Start a held turn in the primary topic.
+      h.setHold(true);
+      h.emit({
+        conversation: {
+          platform: 'web',
+          channel: 'main',
+          thread: h.primaryThread,
+          kind: 'thread',
+          user: 'owner-1',
+        },
+        messageId: 'u-slash-1',
+        content: '正在执行的长任务',
+        timestamp: Date.now(),
+        mentionedSelf: true,
+      });
+      await waitUntil(
+        () => h.turns.length === 1 && h.registry.isBusy(h.primaryTopicId) === true,
+        15_000,
+        () => `turns=${h.turns.length} busy=${h.registry.isBusy(h.primaryTopicId)}`
+      );
+
+      // Send /stop from platform entry while busy: must abort turn and NEVER reach the agent as text.
+      h.emit({
+        conversation: {
+          platform: 'web',
+          channel: 'main',
+          thread: h.primaryThread,
+          kind: 'thread',
+          user: 'owner-1',
+        },
+        messageId: 'u-slash-stop',
+        content: '/stop',
+        timestamp: Date.now(),
+        mentionedSelf: true,
+      });
+
+      await waitUntil(
+        () => h.registry.isBusy(h.primaryTopicId) === false,
+        5_000,
+        () => `busy=${h.registry.isBusy(h.primaryTopicId)} sent=${JSON.stringify(h.sent.map((s) => s.text))}`
+      );
+      h.setHold(false);
+      h.releaseAll();
+      await new Promise((r) => setTimeout(r, 400));
+      expect(h.turns.some((t) => t.prompt.includes('/stop'))).toBe(false);
+      expect(h.turns).toHaveLength(1);
+
+      // Send /new from platform entry: must reset session and NEVER reach the agent as text.
+      h.emit({
+        conversation: {
+          platform: 'web',
+          channel: 'main',
+          thread: h.primaryThread,
+          kind: 'thread',
+          user: 'owner-1',
+        },
+        messageId: 'u-slash-new',
+        content: '/new',
+        timestamp: Date.now(),
+        mentionedSelf: true,
+      });
+      await new Promise((r) => setTimeout(r, 400));
+      expect(h.turns.some((t) => t.prompt.includes('/new'))).toBe(false);
+      expect(h.turns).toHaveLength(1);
+    } finally {
+      await h.close();
+    }
+  }, 30_000);
+
+  it('enforces access.allowFrom on primary topic (online and offline) while allowing listed users', async () => {
+    const h = await createS08Harness({ allowFrom: ['web:user-1'] });
+    try {
+      // Unauthorized user-2 while plugin is online -> must not start turn or enter pendingInbound.
+      h.emit({
+        conversation: {
+          platform: 'web',
+          channel: 'main',
+          thread: h.primaryThread,
+          kind: 'thread',
+          user: 'user-2',
+        },
+        messageId: 'u-deny-1',
+        content: '未授权指令',
+        timestamp: Date.now(),
+        mentionedSelf: true,
+      });
+      await new Promise((r) => setTimeout(r, 500));
+      expect(h.turns).toHaveLength(0);
+      const detailOnline = h.topics.getTopic('super-agent', { topicId: h.primaryTopicId }) as {
+        pendingInbound: Array<{ text: string }>;
+      };
+      expect(detailOnline.pendingInbound).toHaveLength(0);
+
+      // Unauthorized user-2 while plugin is offline -> must NOT be queued in pendingInbound.
+      await h.setPluginEnabled(false);
+      h.emit({
+        conversation: {
+          platform: 'web',
+          channel: 'main',
+          thread: h.primaryThread,
+          kind: 'thread',
+          user: 'user-2',
+        },
+        messageId: 'u-deny-offline',
+        content: '离线未授权指令',
+        timestamp: Date.now(),
+        mentionedSelf: true,
+      });
+      await new Promise((r) => setTimeout(r, 200));
+      const detailOffline = h.topics.getTopic('super-agent', { topicId: h.primaryTopicId }) as {
+        pendingInbound: Array<{ text: string }>;
+      };
+      expect(detailOffline.pendingInbound).toHaveLength(0);
+      await h.setPluginEnabled(true);
+      await new Promise((r) => setTimeout(r, 400));
+      expect(h.turns).toHaveLength(0);
+
+      // Authorized user-1 -> receives normal reply with askedByPerson=true.
+      h.emit({
+        conversation: {
+          platform: 'web',
+          channel: 'main',
+          thread: h.primaryThread,
+          kind: 'thread',
+          user: 'user-1',
+        },
+        messageId: 'u-allow-1',
+        content: '白名单用户你好',
+        timestamp: Date.now(),
+        mentionedSelf: true,
+      });
+      await waitUntil(
+        () => h.turns.length === 1 && h.sent.some((m) => m.address.thread === h.primaryThread && m.text.includes('reply:')),
+        15_000,
+        () => `turns=${JSON.stringify(h.turns)}`
+      );
+      expect(h.turns[0]!.askedByPerson).toBe(true);
+      expect(h.turns[0]!.prompt).toContain('白名单用户你好');
+    } finally {
+      await h.close();
+    }
+  }, 30_000);
+
+  it('re-delivers behavioral instructions once after resetConversation or /new in primary topic', async () => {
+    const h = await createS08Harness();
+    try {
+      // Session 1, turn 1: includes behavioral instructions.
+      h.emit({
+        conversation: {
+          platform: 'web',
+          channel: 'main',
+          thread: h.primaryThread,
+          kind: 'thread',
+          user: 'owner-1',
+        },
+        messageId: 'u-rst-1',
+        content: '会话一第一句',
+        timestamp: Date.now(),
+        mentionedSelf: true,
+      });
+      await waitUntil(() => h.turns.length === 1 && h.registry.isBusy(h.primaryTopicId) === false);
+      expect(h.turns[0]!.prompt).toContain('[Behavioral Instructions]');
+
+      // Reset via registry.resetConversation -> Session 2, turn 1 MUST receive behavioral instructions again.
+      h.registry.resetConversation(h.primaryTopicId);
+      await new Promise((r) => setTimeout(r, 200));
+      h.emit({
+        conversation: {
+          platform: 'web',
+          channel: 'main',
+          thread: h.primaryThread,
+          kind: 'thread',
+          user: 'owner-1',
+        },
+        messageId: 'u-rst-2',
+        content: '会话二第一句',
+        timestamp: Date.now(),
+        mentionedSelf: true,
+      });
+      await waitUntil(() => h.turns.length === 2 && h.registry.isBusy(h.primaryTopicId) === false);
+      expect(h.turns[1]!.prompt).toContain('[Behavioral Instructions]');
+      expect(h.turns[1]!.prompt).toContain('会话二第一句');
+
+      // Session 2, turn 2 -> MUST NOT repeat behavioral instructions.
+      h.emit({
+        conversation: {
+          platform: 'web',
+          channel: 'main',
+          thread: h.primaryThread,
+          kind: 'thread',
+          user: 'owner-1',
+        },
+        messageId: 'u-rst-3',
+        content: '会话二第二句',
+        timestamp: Date.now(),
+        mentionedSelf: true,
+      });
+      await waitUntil(() => h.turns.length === 3 && h.registry.isBusy(h.primaryTopicId) === false);
+      expect(h.turns[2]!.prompt).not.toContain('[Behavioral Instructions]');
+
+      // Reset via /new from platform entry -> Session 3, turn 1 MUST receive behavioral instructions again.
+      h.emit({
+        conversation: {
+          platform: 'web',
+          channel: 'main',
+          thread: h.primaryThread,
+          kind: 'thread',
+          user: 'owner-1',
+        },
+        messageId: 'u-rst-new',
+        content: '/new',
+        timestamp: Date.now(),
+        mentionedSelf: true,
+      });
+      await new Promise((r) => setTimeout(r, 300));
+      h.emit({
+        conversation: {
+          platform: 'web',
+          channel: 'main',
+          thread: h.primaryThread,
+          kind: 'thread',
+          user: 'owner-1',
+        },
+        messageId: 'u-rst-4',
+        content: '会话三第一句',
+        timestamp: Date.now(),
+        mentionedSelf: true,
+      });
+      await waitUntil(() => h.turns.length === 4 && h.registry.isBusy(h.primaryTopicId) === false);
+      expect(h.turns[3]!.prompt).toContain('[Behavioral Instructions]');
+      expect(h.turns[3]!.prompt).toContain('会话三第一句');
     } finally {
       await h.close();
     }

@@ -530,6 +530,7 @@ export class Daemon {
       ) => this.menus.onEffortMenuRequest(id, agentId, msg, selector),
       onModelSet: (id: ConversationId) => this.schedules?.notePersonModel(id),
       onConversationEnded: (id: ConversationId) => this.plugins.notifyConversationEnded(id, 'ended'),
+      interceptPluginInbound: (msg: InboundMessage) => this.plugins.topics()?.interceptInbound(msg) ?? false,
       onSettingMenuRequest: (
         id: ConversationId,
         msg: InboundMessage,
@@ -1234,7 +1235,6 @@ export class Daemon {
       this.recentRouted.set(key, now);
     }
     if (this.externalCalls.intercept(msg)) return;
-    if (this.plugins.topics()?.interceptInbound(msg)) return;
     this.registry.route(msg);
   }
 

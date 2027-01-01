@@ -69,7 +69,8 @@
     "operationId": "op-send-01",
     "topicId": "web:t:main:th-100",
     "inboundId": "inb-001",
-    "agentId": "assistant-a"
+    "agentId": "assistant-a",
+    "instructions": "[Behavioral Instructions]\nForward delegated tasks to ordinary topics."
   },
   "sendResult": {
     "topicId": "web:t:main:th-100",

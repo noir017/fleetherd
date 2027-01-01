@@ -83,6 +83,12 @@ test('topics-manage fixture matches TypeScript SDK RPC wrappers', async () => {
   const sent = await sendTopicMessage(caller, fixture.sendRequest as Parameters<typeof sendTopicMessage>[1]);
   assert.equal(sent.source, 'user');
   assert.equal(sent.deduplicated, false);
+  const sendCall = calls.find((c) => c.method === TOPICS_METHODS.send);
+  assert.equal(
+    sendCall?.params?.instructions,
+    (fixture.sendRequest as { instructions?: string }).instructions
+  );
+  assert.ok(typeof sendCall?.params?.instructions === 'string' && sendCall.params.instructions.length > 0);
 
   const got = await getTopic(caller, { topicId: ensured.topic.topicId });
   assert.equal(got.pendingInbound.length, 1);

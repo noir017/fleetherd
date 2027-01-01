@@ -49,6 +49,9 @@ func TestTopicsManageFixtureAndRPCs(t *testing.T) {
 	if fix.OpenResult.Topic.Role != ManagedTopicRoleWork || fix.OpenResult.Topic.Model != "model-fast" {
 		t.Fatalf("unexpected openResult: %+v", fix.OpenResult)
 	}
+	if fix.SendRequest.Instructions == "" {
+		t.Fatalf("expected sendRequest.instructions in topics-manage.json fixture")
+	}
 	if fix.TurnDone.Status != TopicTurnStatusDone || fix.TurnFailed.Status != TopicTurnStatusFailed || fix.TurnStopped.Status != TopicTurnStatusStopped {
 		t.Fatalf("unexpected turn statuses: done=%s failed=%s stopped=%s", fix.TurnDone.Status, fix.TurnFailed.Status, fix.TurnStopped.Status)
 	}
@@ -57,6 +60,7 @@ func TestTopicsManageFixtureAndRPCs(t *testing.T) {
 	out := newFrameCaptureWriter()
 	doneInit := make(chan struct{})
 	var gotOpen OpenWorkSessionResult
+	var gotSend SendTopicMessageResult
 	var gotTurn GetTopicTurnResult
 	var gotClose CloseTopicResult
 	var gotControl ControlTopicResult
@@ -74,6 +78,10 @@ func TestTopicsManageFixtureAndRPCs(t *testing.T) {
 		OnInitialized: func(ctx context.Context, plug *Plugin) {
 			defer close(doneInit)
 			gotOpen, gotErr = plug.OpenWorkSession(ctx, fix.OpenRequest)
+			if gotErr != nil {
+				return
+			}
+			gotSend, gotErr = plug.SendTopicMessage(ctx, fix.SendRequest)
 			if gotErr != nil {
 				return
 			}
@@ -165,6 +173,19 @@ func TestTopicsManageFixtureAndRPCs(t *testing.T) {
 	}
 
 	replyNext(MethodTopicsOpen, fix.OpenResult)
+	sendFrame := nextFrame()
+	var sendReq struct {
+		ID     any                    `json:"id"`
+		Method string                 `json:"method"`
+		Params SendTopicMessageParams `json:"params"`
+	}
+	if err := json.Unmarshal(sendFrame, &sendReq); err != nil {
+		t.Fatalf("unmarshal send req: %v", err)
+	}
+	if sendReq.Method != MethodTopicsSend || sendReq.Params.Instructions != fix.SendRequest.Instructions {
+		t.Fatalf("expected topics.send with instructions %q, got method=%s params=%+v", fix.SendRequest.Instructions, sendReq.Method, sendReq.Params)
+	}
+	writeLine(map[string]any{"jsonrpc": "2.0", "id": sendReq.ID, "result": fix.SendResult})
 	replyNext(MethodTopicsGetTurn, GetTopicTurnResult{Turn: &fix.TurnDone})
 	replyNext(MethodTopicsClose, fix.CloseResult)
 	replyNext(MethodTopicsControl, fix.ControlResult)
@@ -185,6 +206,9 @@ func TestTopicsManageFixtureAndRPCs(t *testing.T) {
 	}
 	if gotOpen.Topic.TopicID != fix.OpenResult.Topic.TopicID || !gotOpen.Created {
 		t.Fatalf("unexpected gotOpen: %+v", gotOpen)
+	}
+	if gotSend.Source != "user" || gotSend.TurnID != fix.SendResult.TurnID {
+		t.Fatalf("unexpected gotSend: %+v", gotSend)
 	}
 	if gotTurn.Turn == nil || gotTurn.Turn.Reply != fix.TurnDone.Reply {
 		t.Fatalf("unexpected gotTurn: %+v", gotTurn)
