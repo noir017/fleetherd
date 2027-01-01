@@ -78,7 +78,7 @@ export interface ListView {
 export type NeedsGroup = 'decide' | 'failed' | 'review';
 
 /** The sections of the topic list, each under a heading of its own. */
-export type ListSection = 'pinned' | NeedsGroup | 'new' | 'running' | 'idle' | 'stopped';
+export type ListSection = 'pinned' | NeedsGroup | 'new' | 'running' | 'idle' | 'iterate' | 'stopped';
 
 /** Proposals nobody has touched for days, folded at the end of their section. */
 export interface OlderProposals {

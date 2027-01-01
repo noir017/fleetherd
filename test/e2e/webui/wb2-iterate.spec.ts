@@ -33,15 +33,16 @@ test.describe('Iterations', () => {
   test('says where it stands in the topic list and over the composer, and folds its long opening', async ({ page }) => {
     await open(page, web.topics.main);
     await expect(page.locator(`.wb-sidebar [data-topic="${web.topics.main}"] .topic-iterate`)).toHaveText('Job 9 · Being checked · 2 to accept');
-    // Among the topics by its state, at work and at rest, with no section of its own.
+    // In a section of its own while at work. At rest or paused with no agent up it is stopped, and listed only for being open.
     const groups = page.locator('.wb-sidebar .wb-topics-grp');
-    await expect(groups).toContainText(['Running 1']);
+    await expect(groups).toContainText(['Iterations 1']);
     web.change({ row: { phase: 'rest', wait: { why: 'none', until: Date.now() + 3_600_000 } } });
     await expect(page.locator(`.wb-sidebar [data-topic="${web.topics.main}"] .topic-iterate`)).toContainText('Found nothing worth doing');
+    await expect(groups.filter({ hasText: 'Iterations' })).toHaveCount(0);
     web.change({ row: { status: 'paused', phase: 'check', wait: { why: 'paused' }, pause: { why: 'person', at: Date.now() } } });
     await expect(groups.filter({ hasText: 'Iterations' })).toHaveCount(0);
     web.change({ row: { status: 'running', wait: { why: 'turn', role: 'reviewer' } } });
-    await expect(groups).toContainText(['Running 1']);
+    await expect(groups).toContainText(['Iterations 1']);
 
     const strip = page.locator('.wb-topic-iterate');
     await expect(strip.locator('.it-job')).toHaveText('Job 9 Say why a run was skipped');

@@ -374,8 +374,8 @@ shows routines without changing them). When `delegation.confirm` is `false`, eli
   sub-agent topics newest-first—directly inline when there are 5 or fewer, or behind a collapsible
   **Finished (count)** row with paged loading when there are more—opening the live topic if still present
   or its read-only history once retired (with a notice when history is disabled or unavailable).
-- **The main topic is in the topic list** while its agent is up, a job is under way or it needs you, by
-  that state like any other topic. Once it is stopped, one that waits to look for jobs again included, you
+- **Iterations** is a section of the topic list, under **Idle**, with the main topics whose agent is up or
+  that have a job under way. One that needs you is at the top of the list instead. Once it is stopped, one that waits to look for jobs again included, you
   find it on the **Iterations** page only; it comes back to the list when it goes on.
 - **A card for each job**, in the main topic: one message that is kept up to date. It says how long the work
   took, why the check sent it back, and whether it waits for you, went in, or came to nothing and why, with

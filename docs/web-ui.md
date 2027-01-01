@@ -245,7 +245,8 @@ for the default. On a narrow screen it becomes a drawer. Above the list, a searc
 path and the machine, word by word, and a row of four state chips under the search — **Needs
 you**, **Running** (a turn in progress, or background tasks the agent left going after it),
 **Idle** (its agent process is up with nothing to do), **Stopped** (no agent process) — is always on
-screen; the list's group headings use the same states. **Filter** holds the rest: star,
+screen; the list's group headings use the same states, and an
+[iteration](iterations.md), which has a heading of its own, is counted here by its state. **Filter** holds the rest: star,
 agent and host. Several values in one group widen the result, values in different groups narrow
 it. When the column is too narrow for the state words, the chips keep their icon and count and
 the full name moves to the hover text. Filtering keeps or drops a whole conversation — the root
@@ -418,7 +419,8 @@ topic that started it is what turns green when the answer is waiting for you.
 
 Below that group, a topic with no title yet comes first, under **New** — a new conversation is where
 you are about to work — and the rest is ordered by what each topic is doing: **Running**, then
-**Idle** (an agent that is up with nothing to do), then **Stopped** (no agent process). A starred topic
+**Idle** (an agent that is up with nothing to do), then **Iterations** (those not stopped, at work or idle,
+with their number), then **Stopped** (no agent process). A starred topic
 and the main topic of an [iteration](iterations.md) are among them while their agent is up, something
 under them is at work, or they need you; once stopped they are on their own page only, **Starred** or
 **Iterations**, until they run again. Searching or filtering the list still finds them, and one you have
