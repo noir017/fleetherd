@@ -527,4 +527,37 @@ describe('PluginTriggerManager (C07)', () => {
     expect(ev.lateMs).toBe(8 * 60 * 60_000);
     mgr2.stop();
   });
+
+  it('broadcasts schedule.failed events on gateway.triggers to subscribed plugins', async () => {
+    const dir = makeTempDir();
+    const clock = new FakeClock('2026-12-28T00:00:00.000Z');
+    const eventBus = new PluginEventBus({ clock });
+    const manager = new PluginTriggerManager({
+      baseDir: dir,
+      eventBus,
+      isPluginEnabled: () => true,
+      isPluginReady: () => true,
+      clock,
+      defaultTz: 'UTC',
+    });
+    const { session, delivered } = makeFakeSession('super-agent');
+    await eventBus.subscribe(session, { source: TRIGGERS_EVENT_SOURCE });
+
+    manager.publishScheduleFailed({
+      taskId: 'sch_01',
+      taskName: 'nightly-check',
+      kind: 'bash',
+      error: 'exit code 1',
+      plannedAt: '2026-12-28T00:00:00.000Z',
+      platform: 'webui',
+      channel: 'main',
+    });
+    await flushMicrotasks();
+
+    expect(delivered).toHaveLength(1);
+    expect(delivered[0]!.type).toBe('schedule.failed');
+    expect((delivered[0]!.data as { taskId: string; error: string }).taskId).toBe('sch_01');
+    expect((delivered[0]!.data as { taskId: string; error: string }).error).toBe('exit code 1');
+    manager.stop();
+  });
 });

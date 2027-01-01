@@ -11,6 +11,7 @@ type triggersFixture struct {
 	UpsertRequest UpsertTriggerParams   `json:"upsertRequest"`
 	UpsertResult  UpsertTriggerResult   `json:"upsertResult"`
 	FiredEvent    TriggerFiredEventData `json:"firedEvent"`
+	ScheduleFail  ScheduleFailedEventData `json:"scheduleFailedEvent"`
 	PauseRequest  MutateTriggerParams   `json:"pauseRequest"`
 	ResumeRequest MutateTriggerParams   `json:"resumeRequest"`
 	DeleteRequest MutateTriggerParams   `json:"deleteRequest"`
@@ -35,6 +36,9 @@ func TestTriggersManageFixture(t *testing.T) {
 	}
 	if fix.FiredEvent.Key != "nightly-sweep" || fix.FiredEvent.OneShot {
 		t.Fatalf("unexpected firedEvent: %+v", fix.FiredEvent)
+	}
+	if fix.ScheduleFail.TaskID != "sch_0123456789abcdef" || fix.ScheduleFail.Kind != "bash" {
+		t.Fatalf("unexpected scheduleFailedEvent: %+v", fix.ScheduleFail)
 	}
 	if !fix.DeleteResult.Deleted {
 		t.Fatalf("unexpected deleteResult: %+v", fix.DeleteResult)

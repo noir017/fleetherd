@@ -107,6 +107,7 @@ export class ConversationDelegation {
     agentId: string;
     prompt: string;
     user?: string;
+    onStart?: () => void;
   }): Promise<SoloOutcome | { refused: string }> {
     const state = this.ctx.ensureState(opts.key, opts.platform, opts.agentId);
     if (state.agentId !== opts.agentId) {
@@ -127,7 +128,7 @@ export class ConversationDelegation {
       content: opts.prompt,
       timestamp: this.ctx.clock.now(),
     };
-    return state.merger.enqueueSolo(msg);
+    return state.merger.enqueueSolo(msg, opts.onStart ? { onStart: opts.onStart } : undefined);
   }
 
   /** `model` as the id `agentId` lists it (`schedule add --model`), or why it lists no such model. */

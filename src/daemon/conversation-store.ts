@@ -590,6 +590,16 @@ export class ConversationStore {
     return out;
   }
 
+  /** List persisted ordinary (non-managed) conversations. */
+  listOrdinary(): Array<{ conversationId: string; record: ConversationRecord }> {
+    const out: Array<{ conversationId: string; record: ConversationRecord }> = [];
+    for (const [conversationId, record] of this.map.entries()) {
+      if (record.managed) continue;
+      out.push({ conversationId, record });
+    }
+    return out;
+  }
+
   /** Persist a managed topic's control state immediately so restarts preserve pause/takeover/terminate. */
   setManagedControl(key: string, control: ManagedTopicControlState): boolean {
     const existing = this.map.get(key);

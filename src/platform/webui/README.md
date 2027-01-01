@@ -323,6 +323,17 @@ renamed) and `useTranscripts` reads them back before anything can attach. Decisi
   schema is typed by `AskCard`, so a field added there does not compile until it is read back too. A
   card still open stays `open`; without its buttons the page draws it as **Unanswered**, and the topic
   is not waiting on anyone.
+- **On-demand body load and damaged-file protection.** At start, `useTranscripts` scans each
+  transcript file one at a time via `listTopics`/`loadTopic`, records its `TranscriptSummary` (for
+  `nextId`, download retention, `hasMessages`, and missing-topic restoration), and immediately
+  drops the messages. A topic's body is loaded on first real access through `ensureLoaded`
+  (snapshot, subscribe, pagination, posting/editing, rewind, history, button click); unloaded
+  topics are never written back as `[]`, and deleting/clearing/evicting an unloaded topic still
+  removes its file on disk. If reading a topic's file fails (at start or on demand), the original
+  file stays untouched and the topic is marked `transcriptDamaged` (shown as a banner on the page
+  and kept out of stale-reset/cache-eviction); if new writes later land on that topic,
+  `diskTranscriptStore` first moves the unreadable file aside to `<topic>.json.damaged-<time>`
+  and refuses to overwrite if the move fails.
 - **What is kept is what the ring had**: up to 1000 messages. A file shown in one comes back
   openable, because the download table is kept too ([below](#files-outlive-a-restart)); one the
   table let go of answers 404, and a picture hides itself, as it does from the browser's cache.
@@ -2781,13 +2792,11 @@ directory owns the page, the routes and the bookmarks (`bookmarks.ts`). The deci
   the page learns it from `hosts` (`maxUpload`) and refuses a larger file without sending it.
 - **On a host, more than one frame goes in pieces.** Up to 8 MiB (`EDIT_WRITE_MAX`) an upload is the
   same checked write as a save. A larger one is written 1 MiB at a time to a hidden
-  `.fleetherd-upload-<uuid>` beside its place, its size checked, and renamed into place — a rename
-  the helper refuses where something is, which is the "nothing there" check (`writeInPieces` in
-  `daemon/workspace.ts`). Each piece has 30 s. Whatever fails, the hidden file is deleted, once the
-  host answers again if the link was down, and a deletion that fails is logged; only a gateway that
-  dies in the middle leaves it behind. These operations neither follow a link nor keep a mode, so
-  they never replace a file: that is refused with `replaceLimit`, and the page says to delete the old
-  one or keep both.
+  `.fleetherd-upload-*` beside the resolved target via `stageWrite` and committed via `stageCommit`
+  with the same symlink, mode, and version-check rules as `editWrite` (`writeInPieces` in
+  `daemon/workspace.ts`). Each piece has 30 s. Whatever fails, `stageAbort` deletes the hidden file
+  once the host answers again, and a gateway that dies in the middle has its staged uploads cleaned
+  up by the host daemon on reset or idle timeout without touching active uploads.
 - **A download is never rendered under this origin.** Always `attachment`, `application/octet-stream`,
   `nosniff` and a CSP that allows nothing, whatever the file is: it is a file an agent may have
   written. It is streamed in pieces (`Workspace.readPieces`), and one that shrinks on the way breaks

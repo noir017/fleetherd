@@ -150,6 +150,8 @@ export class ScheduleService {
   private readonly outbox: ScheduleOutbox;
   /** Tasks whose run in flight a person stopped (stopRun), until that run ends. */
   private readonly stoppedHere = new Set<string>();
+  /** Fixed-session waking bash runs per conversation: from command start until its wake turn starts or the run ends. */
+  private readonly wakingRuns = new Map<ConversationId, Set<symbol>>();
   /**
    * Bash runs whose request is on their host, by task: the host times them and keeps their output,
    * so a restart hands them over instead of waiting for them (letGoOfRuns). A run on this machine
@@ -190,7 +192,18 @@ export class ScheduleService {
     /** What a sub-agent's parent hears of the runs in the sub-agent's own topic (Delegation). */
     private readonly subAgents?: ScheduleSubAgentHooks,
     /** The conversation of an iteration's topic, and since when it is on its present piece of work (IterateService.at). */
-    private readonly iterationAt: (platform: string, address: ConversationAddress) => { key: ConversationId; since: number } | undefined = () => undefined
+    private readonly iterationAt: (platform: string, address: ConversationAddress) => { key: ConversationId; since: number } | undefined = () => undefined,
+    private readonly onRunFailed?: (info: {
+      taskId: string;
+      taskName: string;
+      kind: string;
+      error: string;
+      plannedAt: string;
+      topicId?: string;
+      platform?: string;
+      channel?: string;
+      thread?: string;
+    }) => void
   ) {
     // The daemon's own zone (TZ, else the host's) is what "8 o'clock" means to whoever set it up.
     this.defaultTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
@@ -205,7 +218,13 @@ export class ScheduleService {
     this.outbox = new ScheduleOutbox(platforms, store, coordinationTopic, () => localeOf(this.config), () => this.clock.now());
     this.archive = new ScheduleArchive(runsDir);
     const executor: ScheduleExecutor = {
-      run: (task, planned, signal) => this.run(task, planned, signal),
+      run: async (task, planned, signal) => {
+        const res = await this.run(task, planned, signal);
+        if (res.status === 'failed') {
+          this.notifyRunFailed(task, planned, res.error ?? 'scheduled run failed', res.conversation);
+        }
+        return res;
+      },
       notify: (task, notice) => {
         if (notice.event === 'wake-cap') {
           this.sayWakeCap(task);
@@ -218,6 +237,25 @@ export class ScheduleService {
       },
     };
     this.scheduler = new Scheduler(store, clock, executor, this.archive);
+  }
+
+  private notifyRunFailed(task: ScheduleTask, planned: number, error: string, conversation?: ConversationId): void {
+    if (!this.onRunFailed) return;
+    try {
+      this.onRunFailed({
+        taskId: task.id,
+        taskName: task.name,
+        kind: task.run.kind,
+        error,
+        plannedAt: new Date(planned).toISOString(),
+        ...(conversation ? { topicId: conversation } : {}),
+        platform: task.target.platform,
+        channel: task.target.channel,
+        ...(task.target.thread ? { thread: task.target.thread } : {}),
+      });
+    } catch {
+      // Hook failure must never break scheduled execution bookkeeping.
+    }
   }
 
   // ─────────────────────────────── the agent's commands ───────────────────────────────
@@ -1226,7 +1264,8 @@ export class ScheduleService {
     signal: AbortSignal,
     prior?: ClaimedRun | CutRun
   ): Promise<ScheduleRunResult> {
-    const wake: BashProgress = { started: false };
+    const releaseWaking = this.trackWakingRun(task, run, platform);
+    const wake: BashProgress = { started: false, onWakeStart: releaseWaking };
     try {
       const ended =
         prior && 'cut' in prior
@@ -1239,6 +1278,7 @@ export class ScheduleService {
       }
       return result;
     } finally {
+      releaseWaking();
       // A run that woke its conversation is reported by that turn's end; one that did not lets go
       // of a sub-agent's end held while it ran — after any wake would have started, never before.
       if (!wake.started && (run.session ?? 'fixed') === 'fixed' && task.conversation) this.subAgents?.ranOut(task.conversation);
@@ -1314,7 +1354,7 @@ export class ScheduleService {
       else if (opened && platform.capabilities.quietTopics === true) await this.leaveQuietly(task, run, dest.address, end);
       if (woke) {
         const wakeResult = await this.wakeOrHold(task, run, dest, { gone: outcome.hostAway, planned, signal, wake }, () =>
-          this.runBashWake(task, run, dest, outcome, planned, marks.unwoken)
+          this.runBashWake(task, run, dest, outcome, planned, marks.unwoken, wake.onWakeStart)
         );
         if (wakeResult.modelError) return { status: 'failed', error: withNote(lost, wakeResult.modelError), conversation: dest.key };
         if (wakeResult.reported !== undefined) {
@@ -1373,6 +1413,54 @@ export class ScheduleService {
   /** Scheduled runs going now in the topic at this address (the ones its background tray shows). */
   runsIn(platform: string, address: ConversationAddress): number {
     return this.runBoard.view(platform, address).tasks.length;
+  }
+
+  /**
+   * Fixed-session waking bash runs in `key` whose wake turn has not started yet (imminent one-shot
+   * like `schedule background`'s `+1s`, running, or finished and waiting to wake the session).
+   */
+  wakingRunsIn(key: ConversationId): number {
+    let count = this.wakingRuns.get(key)?.size ?? 0;
+    const now = this.clock.now();
+    for (const task of this.store.list()) {
+      if (
+        task.conversation === key &&
+        task.state === 'active' &&
+        task.run.kind === 'bash' &&
+        task.run.wake !== undefined &&
+        'at' in task.when &&
+        !task.lastRun &&
+        !task.going &&
+        !this.scheduler.isRunning(task.id) &&
+        task.when.at - now <= 2_000
+      ) {
+        const platform = this.platforms.get(task.target.platform);
+        if (platform && this.sessionNow(task, platform) === 'fixed') count++;
+      }
+    }
+    return count;
+  }
+
+  private trackWakingRun(
+    task: ScheduleTask,
+    run: Extract<ScheduleTask['run'], { kind: 'bash' }>,
+    platform: PlatformAdapter
+  ): () => void {
+    const key = run.wake !== undefined && this.sessionNow(task, platform) === 'fixed' ? task.conversation : undefined;
+    if (!key) return () => {};
+    const token = Symbol(task.id);
+    let set = this.wakingRuns.get(key);
+    if (!set) {
+      set = new Set();
+      this.wakingRuns.set(key, set);
+    }
+    set.add(token);
+    return () => {
+      const current = this.wakingRuns.get(key);
+      if (!current) return;
+      current.delete(token);
+      if (current.size === 0) this.wakingRuns.delete(key);
+    };
   }
 
   /**
@@ -1700,7 +1788,8 @@ export class ScheduleService {
     dest: { address: ConversationAddress; key?: string; reusedDay?: ScheduleDaySession },
     outcome: Parameters<typeof bashWakeText>[1],
     planned: number,
-    unwoken: { noModel: boolean; refused: boolean }
+    unwoken: { noModel: boolean; refused: boolean },
+    onStart?: () => void
   ): Promise<{ modelError?: string; reported?: string; lost?: string }> {
     const key = dest.key!;
     const agentId = this.wakeAgent(run, key);
@@ -1715,6 +1804,7 @@ export class ScheduleService {
       address: dest.address,
       agentId,
       prompt: bashWakeText(task, outcome, run.timeoutMs),
+      ...(onStart ? { onStart } : {}),
     });
     const { result: turnResult, reported } = turn;
     const lost = await this.reportTurn(task, dest.address, turn, planned, unwoken.refused);
@@ -2113,6 +2203,12 @@ interface BashProgress {
   started: boolean;
   held?: 'first' | 'again';
   note?: string;
+  onWakeStart?: () => void;
+}
+
+/** Combine an agent's own background task count with waking scheduled commands for the same session. */
+export function combineBackgroundTasks(agentLeft: number | undefined, wakingRuns: number): number | undefined {
+  return wakingRuns > 0 ? (agentLeft ?? 0) + wakingRuns : agentLeft;
 }
 
 /** How a run's row ends: as its command did, or stopped when it threw or a person stopped it. */

@@ -43,6 +43,9 @@ const (
 	orphanTTL = 24 * time.Hour
 	// A gateway that left saying it would be back (`handover`) without naming how soon.
 	defaultHandover = 15 * time.Minute
+	// Staged uploads idle for this long (past the gateway's 30 s per-piece timeout) are abandoned
+	// and removed so a gateway killed mid-upload cannot leave `.fleetherd-upload-*` behind.
+	uploadIdleTTL = 60 * time.Second
 )
 
 type cliConn struct {
@@ -72,6 +75,7 @@ type daemon struct {
 	relays     map[string]*relay
 	relayWaits map[string]chan relayAnswer
 	nextXid    uint64
+	uploads    map[string]*stagedUpload
 	linkConn   net.Conn
 	detachedAt time.Time
 	// Set by `handover`: the gateway is restarting and will resume this epoch by then; past it, what
@@ -142,7 +146,7 @@ func startDaemon(ns, version string) (*daemon, error) {
 		pluginBinDir: pluginBinDirFor(ns), envFile: envFileFor(ns),
 		link: newLink(), env: &shellEnv{capture: captureEnv}, ln: ln,
 		procs: map[string]*proc{}, rpcs: map[string]context.CancelFunc{}, clis: map[string]*cliConn{},
-		relays: map[string]*relay{}, relayWaits: map[string]chan relayAnswer{},
+		relays: map[string]*relay{}, relayWaits: map[string]chan relayAnswer{}, uploads: map[string]*stagedUpload{},
 		detachedAt: time.Now(), quit: make(chan struct{}),
 	}
 	if err := d.ensurePluginCliEnv(); err != nil {
@@ -284,7 +288,7 @@ func (d *daemon) serveLink(conn net.Conn, r *bufio.Reader, hello *Header) {
 	}
 	logf("gateway connected (epoch %s, resumed %v)", hello.Epoch, resumed)
 
-	err := d.readLink(r)
+	err := d.readLink(conn, r)
 	d.link.detach(w)
 	d.mu.Lock()
 	if d.linkConn == conn {
@@ -305,7 +309,7 @@ func (d *daemon) currentEpoch() string {
 	return d.link.epoch
 }
 
-func (d *daemon) readLink(r *bufio.Reader) error {
+func (d *daemon) readLink(conn net.Conn, r *bufio.Reader) error {
 	for {
 		h, body, err := readFrame(r)
 		if err != nil {
@@ -319,7 +323,7 @@ func (d *daemon) readLink(r *bufio.Reader) error {
 		case "ack":
 			continue
 		case "handover":
-			d.expectGateway(time.Duration(h.TimeoutMs) * time.Millisecond)
+			d.expectGateway(conn, time.Duration(h.TimeoutMs)*time.Millisecond)
 			continue
 		}
 		if h.S == 0 {
@@ -404,8 +408,8 @@ func (d *daemon) forgetProc(p *proc) {
 func (d *daemon) resetAll(epoch, why string) {
 	d.link.reset(epoch)
 	d.mu.Lock()
-	procs, rpcs, clis := d.procs, d.rpcs, d.clis
-	d.procs, d.rpcs, d.clis = map[string]*proc{}, map[string]context.CancelFunc{}, map[string]*cliConn{}
+	procs, rpcs, clis, uploads := d.procs, d.rpcs, d.clis, d.uploads
+	d.procs, d.rpcs, d.clis, d.uploads = map[string]*proc{}, map[string]context.CancelFunc{}, map[string]*cliConn{}, map[string]*stagedUpload{}
 	d.mu.Unlock()
 	if n := len(procs) + len(clis); n > 0 {
 		logf("stopping %d process(es) and %d reverse command(s): %s", len(procs), len(clis), why)
@@ -418,6 +422,9 @@ func (d *daemon) resetAll(epoch, why string) {
 	}
 	for _, c := range clis {
 		c.conn.Close()
+	}
+	for _, u := range uploads {
+		u.discard()
 	}
 	d.closeRelays()
 }
@@ -521,9 +528,10 @@ func (d *daemon) idleLoop() {
 		case <-t.C:
 		}
 		d.expireHandover(time.Now())
+		d.expireUploads(time.Now())
 		d.mu.Lock()
 		connected := d.linkConn != nil
-		busy := len(d.procs) + len(d.clis) + len(d.rpcs)
+		busy := len(d.procs) + len(d.clis) + len(d.rpcs) + len(d.uploads)
 		since := time.Since(d.detachedAt)
 		d.mu.Unlock()
 		switch {
@@ -541,11 +549,15 @@ func (d *daemon) idleLoop() {
 // expectGateway is a `handover`: the gateway is restarting, and its next process resumes this
 // epoch within `wait`. A control frame, so it is about the connection it came on and never resent:
 // one queued while the host was unreachable would arrive after that next process is already here.
-func (d *daemon) expectGateway(wait time.Duration) {
+func (d *daemon) expectGateway(conn net.Conn, wait time.Duration) {
 	if wait <= 0 || wait > orphanTTL {
 		wait = defaultHandover
 	}
 	d.mu.Lock()
+	if d.linkConn != conn {
+		d.mu.Unlock()
+		return
+	}
 	d.handoverUntil = time.Now().Add(wait)
 	d.mu.Unlock()
 	logf("the gateway is restarting; keeping what it runs for %s", wait)
@@ -564,6 +576,27 @@ func (d *daemon) expireHandover(now time.Time) bool {
 		d.resetAll("", "the gateway did not come back from its restart in time")
 	}
 	return late
+}
+
+// expireUploads removes staged uploads that have seen no chunk for uploadIdleTTL, leaving active
+// uploads untouched.
+func (d *daemon) expireUploads(now time.Time) int {
+	var expired []*stagedUpload
+	d.mu.Lock()
+	for id, u := range d.uploads {
+		u.mu.Lock()
+		stale := !u.closed && now.Sub(u.lastTouch) > uploadIdleTTL
+		u.mu.Unlock()
+		if stale {
+			delete(d.uploads, id)
+			expired = append(expired, u)
+		}
+	}
+	d.mu.Unlock()
+	for _, u := range expired {
+		u.discard()
+	}
+	return len(expired)
 }
 
 func (d *daemon) shutdown(why string) {

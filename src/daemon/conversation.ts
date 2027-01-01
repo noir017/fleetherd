@@ -1291,6 +1291,7 @@ export class ConversationRegistry {
     agentId: string;
     prompt: string;
     user?: string;
+    onStart?: () => void;
   }): Promise<SoloOutcome | { refused: string }> {
     return this.delegation.runScheduledPrompt(opts);
   }

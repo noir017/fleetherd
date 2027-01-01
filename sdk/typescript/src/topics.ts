@@ -77,6 +77,7 @@ export interface TopicSummary {
   readonly role: ManagedTopicRole;
   readonly pluginId: string;
   readonly agentId: string;
+  readonly ordinary?: boolean;
   readonly platform?: string;
   readonly channel?: string;
   readonly thread?: string;
@@ -248,6 +249,7 @@ export interface GetTopicResult {
 export interface ListTopicsParams {
   readonly role?: ManagedTopicRole;
   readonly parentTopicId?: string;
+  readonly includeOrdinary?: boolean;
 }
 
 export interface ListTopicsResult {
@@ -585,15 +587,19 @@ export interface DeliverTopicMessageParams {
   readonly source: string;
   readonly sourceTopicId?: string;
   readonly workId?: string;
+  readonly noticeOnly?: boolean;
+  readonly urgent?: boolean;
+  readonly notifyTitle?: string;
 }
 
 export interface DeliverTopicMessageResult {
   readonly topicId: string;
   readonly conversationKey: string;
-  readonly status: 'started' | 'queued';
+  readonly status: 'started' | 'queued' | 'posted';
   readonly source: string;
   readonly workId?: string;
   readonly deduplicated: boolean;
+  readonly pushStatus?: 'sent' | 'unavailable';
 }
 
 export function createOrdinaryTopic(

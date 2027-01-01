@@ -37,6 +37,7 @@ var OptionalCapabilities = []string{
 	sdk.CapabilityUIEntries,
 	sdk.CapabilityEventsSubscribe,
 	sdk.CapabilityOperationsQuery,
+	sdk.CapabilityTriggersManage,
 }
 
 // App coordinates the Super Agent plugin lifecycle, SQLite store, pinned primary topic, and session actions.
@@ -54,6 +55,16 @@ type App struct {
 	readyOnce     sync.Once
 	readyCh       chan struct{}
 	earlyTurnEnds map[string]sdk.TopicTurnRecord
+
+	dutyMu          sync.Mutex
+	dutyTopicID     string
+	dutyBusy        bool
+	dutyActiveBatch string
+	dutyBatchCount  int
+	dutyNeedsReset  bool
+	pausedAll       bool
+	dutyControl     string
+	patrolTriggerID string
 }
 
 // New constructs a Super Agent application instance.
@@ -117,6 +128,27 @@ func (a *App) sessionActionMap() map[string]sdk.SessionActionHandler {
 		"work.reconcile":       a.actionWorkReconcile,
 		"history.read_batch":   a.actionHistoryReadBatch,
 		"session.rotate":       a.actionSessionRotate,
+		"duty.status":          a.actionDutyStatus,
+		"duty.patrol":          a.actionDutyPatrol,
+		"duty.drain":           a.actionDutyDrain,
+		"duty.notify":          a.actionDutyNotify,
+		"duty.intervene":       a.actionDutyIntervene,
+		"duty.briefing":        a.actionDutyBriefing,
+		"review.schedule":      a.actionReviewSchedule,
+		"review.reschedule":    a.actionReviewReschedule,
+		"review.cancel":        a.actionReviewCancel,
+		"review.list":          a.actionReviewList,
+		"collab.policy.set":      a.actionCollabPolicySet,
+		"collab.policy.get":      a.actionCollabPolicyGet,
+		"collab.policy.list":     a.actionCollabPolicyList,
+		"collab.check":           a.actionCollabCheck,
+		"collab.action.queue":    a.actionCollabActionQueue,
+		"collab.action.list":     a.actionCollabActionList,
+		"collab.action.take":     a.actionCollabActionTake,
+		"collab.action.complete": a.actionCollabActionComplete,
+		"source.snapshot.record": a.actionSourceSnapshotRecord,
+		"source.snapshot.get":    a.actionSourceSnapshotGet,
+		"source.ingest":          a.actionSourceIngest,
 	}
 }
 
@@ -167,6 +199,7 @@ func (a *App) Start(ctx context.Context, p *sdk.Plugin) {
 	a.ensurePrimaryTopic(ctx)
 	a.subscribeTopicEvents(ctx)
 	a.reconcileOnStart(ctx)
+	a.initDuty(ctx)
 }
 
 // Stop cleanly closes the SQLite store.
@@ -199,6 +232,13 @@ func (a *App) handleSettingsChanged(ctx context.Context, raw json.RawMessage) (a
 
 	if prev.Main != nextCfg.Main || prev.PrimaryTitle != nextCfg.PrimaryTitle {
 		a.ensurePrimaryTopic(ctx)
+	}
+	if prev.Runtime.PatrolIntervalMinutes != nextCfg.Runtime.PatrolIntervalMinutes ||
+		prev.Subscriptions.PatrolEnabled != nextCfg.Subscriptions.PatrolEnabled {
+		a.syncPatrolTrigger(ctx)
+	}
+	if prev.Collaboration.DefaultDepth != nextCfg.Collaboration.DefaultDepth {
+		a.invalidateOnGlobalDepthDrop(ctx, prev.Collaboration.DefaultDepth, nextCfg.Collaboration.DefaultDepth)
 	}
 	return map[string]any{"applied": true, "revision": nextCfg.Revision}, nil
 }
@@ -334,6 +374,7 @@ func (a *App) actionStatus(ctx context.Context, _ json.RawMessage, _ sdk.Session
 		"primaryTopic": primary,
 		"roles":        cfg.ResolveRoles(fallback),
 		"runtime":      cfg.Runtime,
+		"collaboration": cfg.Collaboration,
 		"instructions": map[string]any{
 			"activeVersion": instr.ActiveVersion,
 			"sha256":        instr.SHA256,

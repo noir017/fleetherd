@@ -185,6 +185,7 @@ export const en = {
 
   // Chat header & transcript
   'chat.emptyNote': 'This topic is older than the running daemon, and its transcript was not kept, so anything said in it is no longer here. The agent still has its context, so you can carry on where you left off.',
+  'chat.transcriptDamagedNote': 'This topic\'s saved transcript could not be read. The original file was left on disk and will be set aside as a .damaged copy before anything new is written.',
   'chat.dividerNote': 'Everything above is from before the daemon restarted. The agent still has its context, so you can carry on below.',
   'chat.syncNote': 'Checking for anything said while you were away',
   'chat.restarting': 'The daemon is restarting. Reconnecting...',

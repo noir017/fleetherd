@@ -484,9 +484,10 @@ overwrite is an explicit `force`. Every write is logged with who, which machine 
 
 An upload is such a write: it expects no file at the path (`{missing: true}`), and only the person's
 explicit "replace" overwrites. Its size is capped before and while the body is read. To a host, one
-over the link's 8 MiB frame goes in pieces to a hidden file beside its place and is renamed there,
-which the helper refuses when something has the name; neither step follows a link or keeps a mode, so
-an upload that large never replaces a file on a host. A download is always an attachment
+over the link's 8 MiB frame goes in pieces via `stageWrite` to a daemon-tracked hidden file beside
+the resolved target and is finalized by `stageCommit` with the same symlink, mode, and version-check
+rules as `editWrite` (leftovers are removed on abort, idle timeout, or gateway reset). A download is
+always an attachment
 (`application/octet-stream`, `nosniff`, a CSP that allows nothing), streamed in pieces, never rendered
 under this origin.
 
