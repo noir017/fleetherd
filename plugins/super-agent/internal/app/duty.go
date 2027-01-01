@@ -23,6 +23,7 @@ const (
 	patrolBaselineMetaKey  = "patrol_baseline_state"
 	patrolBaselineSeeded   = "seeded"
 	patrolBaselineDisabled = "disabled"
+	patrolListPageLimit    = 100
 )
 
 func (a *App) initDuty(ctx context.Context) {
@@ -48,7 +49,9 @@ func (a *App) syncPatrolState(ctx context.Context, forceReseed bool) {
 		a.patrolMu.Lock()
 		if forceReseed || !a.isPatrolBaselineSeeded(ctx, st) {
 			if p := a.currentPlugin(); p != nil && p.HasCapability(sdk.CapabilityTopicsManage) {
-				_, _ = a.seedPatrolBaselineLocked(ctx, st, p, true)
+				if _, err := a.seedPatrolBaselineLocked(ctx, st, p, true); err != nil {
+					a.logf("seed patrol baseline failed: %v", err)
+				}
 			}
 		}
 		a.patrolMu.Unlock()
@@ -61,15 +64,49 @@ func (a *App) isPatrolBaselineSeeded(ctx context.Context, st *store.Store) bool 
 	return err == nil && ok && v == patrolBaselineSeeded
 }
 
+func listAllTopics(ctx context.Context, p *sdk.Plugin, base sdk.ListTopicsParams) ([]sdk.TopicSummary, error) {
+	if base.Limit <= 0 {
+		base.Limit = patrolListPageLimit
+	}
+	var all []sdk.TopicSummary
+	seen := make(map[string]bool)
+	cursor := base.Cursor
+	for {
+		req := base
+		req.Cursor = cursor
+		page, err := p.ListTopics(ctx, req)
+		if err != nil {
+			return nil, err
+		}
+		for _, t := range page.Topics {
+			if t.TopicID != "" && seen[t.TopicID] {
+				continue
+			}
+			if t.TopicID != "" {
+				seen[t.TopicID] = true
+			}
+			all = append(all, t)
+		}
+		if page.NextCursor == "" || page.NextCursor == cursor {
+			break
+		}
+		cursor = page.NextCursor
+	}
+	return all, nil
+}
+
 func (a *App) seedPatrolBaselineLocked(ctx context.Context, st *store.Store, p *sdk.Plugin, markSeeded bool) (int, error) {
-	listed, err := p.ListTopics(ctx, sdk.ListTopicsParams{IncludeOrdinary: true})
+	topics, err := listAllTopics(ctx, p, sdk.ListTopicsParams{IncludeOrdinary: true})
 	if err != nil {
 		return 0, mapSDKError(err)
 	}
 	primaryID := a.primaryTopicID()
 	dutyID := a.currentDutyTopicID()
 	scanned := 0
-	for _, t := range listed.Topics {
+	for _, t := range topics {
+		if err := ctx.Err(); err != nil {
+			return scanned, err
+		}
 		if !t.Ordinary || t.TopicID == "" || store.SameTopicID(t.TopicID, primaryID) || store.SameTopicID(t.TopicID, dutyID) {
 			continue
 		}
@@ -122,13 +159,13 @@ func (a *App) syncPausedAllFromGateway(ctx context.Context) {
 	if p == nil || !p.HasCapability(sdk.CapabilityTopicsManage) {
 		return
 	}
-	res, err := p.ListTopics(ctx, sdk.ListTopicsParams{})
+	topics, err := listAllTopics(ctx, p, sdk.ListTopicsParams{})
 	if err != nil {
 		return
 	}
 	a.dutyMu.Lock()
 	defer a.dutyMu.Unlock()
-	for _, t := range res.Topics {
+	for _, t := range topics {
 		if t.PausedAll {
 			a.pausedAll = true
 		}
@@ -455,7 +492,9 @@ func (a *App) handleTriggerEvent(ctx context.Context, ev sdk.PluginEvent) {
 		}
 		if data.Key == PatrolTriggerKey {
 			if cfg.Subscriptions.PatrolEnabled {
-				_, _ = a.runIncrementalPatrol(ctx, 0)
+				if _, err := a.runIncrementalPatrol(ctx, 0); err != nil {
+					a.logf("incremental patrol failed: %v", err)
+				}
 			}
 			return
 		}
@@ -549,7 +588,7 @@ func (a *App) runIncrementalPatrol(ctx context.Context, nowMs int64) (patrolResu
 		return res, serr
 	}
 	_, _ = a.syncPresenceAndHandover(ctx, nowMs)
-	listed, err := p.ListTopics(ctx, sdk.ListTopicsParams{IncludeOrdinary: true})
+	topics, err := listAllTopics(ctx, p, sdk.ListTopicsParams{IncludeOrdinary: true})
 	if err != nil {
 		a.patrolMu.Unlock()
 		return res, mapSDKError(err)
@@ -569,7 +608,7 @@ func (a *App) runIncrementalPatrol(ctx context.Context, nowMs int64) (patrolResu
 	primaryID := a.primaryTopicID()
 	dutyID := a.currentDutyTopicID()
 
-	for _, t := range listed.Topics {
+	for _, t := range topics {
 		if !t.Ordinary {
 			continue
 		}

@@ -362,3 +362,27 @@ test('topics-manage presence and permission decision fixtures', async () => {
   assert.equal(decided.ok, true);
   assert.equal(decided.outcome, 'settled');
 });
+
+test('topics-manage list pagination fixture', async () => {
+  const fixture = JSON.parse(fs.readFileSync(FIXTURE_PATH, 'utf8')) as Record<string, unknown>;
+  const calls: Array<{ method: string; params?: Record<string, unknown> }> = [];
+  const caller: TopicRpcCaller = {
+    async request<TResult>(method: string, params?: Record<string, unknown>): Promise<TResult> {
+      calls.push({ method, ...(params ? { params } : {}) });
+      return fixture.listResult as TResult;
+    },
+  };
+
+  const res = await listTopics(
+    caller,
+    fixture.listRequest as Parameters<typeof listTopics>[1]
+  );
+  assert.equal(calls[0]?.method, TOPICS_METHODS.list);
+  assert.deepEqual(calls[0]?.params, {
+    includeOrdinary: true,
+    limit: 100,
+    cursor: 'web:t:main:th-100',
+  });
+  assert.equal(res.topics.length, 1);
+  assert.equal(res.nextCursor, 'web:t:main:th-101');
+});
