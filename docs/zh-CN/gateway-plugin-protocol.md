@@ -451,3 +451,18 @@
   - `"truncated"`：已存回复触及 200k 上限（按 `text.length >= 200_000` 判定），`fullReply`（及 `turn.reply`）返回最多 200,000 字符。由于按存储长度判定截断，刚好 200,000 字符的未截断回复会误报为 `"truncated"`，而在 200k 处截断后末尾空白被 `.trim()` 去掉的回复可能漏报为 `"complete"`。
   - `"unavailable"`：找不到该轮（含重启后用旧 `turn-<uuid>` 查询）、history 中无该轮记录或轮次仍在运行且尚无输出；省略 `fullReply`（找不到该轮时同时省略 `turn`）。
 - **共用样例数据**：[`protocol/gateway-plugins/v1/payloads/topics-manage.json`](../../protocol/gateway-plugins/v1/payloads/topics-manage.json)（`getTurnFullReply*`），由网关、Go SDK（`sdk/go/topics.go`）与 TypeScript SDK（`sdk/typescript/src/topics.ts`）共同校验。
+
+## 22. 普通话题交办、增量读取与跨会话投递：`topics.create-ordinary`、`topics.read-messages`、`topics.deliver`
+
+获得 `topics.manage` 能力的插件可沿用手动建话题规则创建普通（非托管）话题、按单调递增的消息 ID 游标增量读取话题消息，并在主对话、值班与执行者话题之间投递跨会话消息。
+
+| 方法 | 方向 | 请求 `params` | 响应 `result` |
+| --- | --- | --- | --- |
+| `topics.create-ordinary` | 插件 → 网关 | `{ operationId, title?, task, source?, workId?, agentId?, host?, cwd?, project?, platform?, channel? }` | `{ topic: { topicId, conversationKey, platform, channel, thread, link, title, agentId, host?, cwd }, created, queued }` |
+| `topics.read-messages` | 插件 → 网关 | `{ topicId, sinceMessageId?, limit?, includeTools? }` | `{ topicId, conversationKey, agentId?, host?, cwd?, title?, busy, waitingForHuman, backgroundTasks?, latestTurn?, messages, nextMessageId, hasMore, includedTools }` |
+| `topics.deliver` | 插件 → 网关 | `{ operationId, topicId, text, source, workId?, sourceTopicId? }` | `{ topicId, conversationKey, delivered, queued }` |
+
+- **与手动建话题一致且独立于插件（`topics.create-ordinary`）**：显式传入的 `agentId`、`host`、`cwd`、`project` 优先；未指定时按普通新话题默认智能体（`routing.default`）及默认服务器工作目录解析。创建结果不写 `managed` 记录，插件停用或停止后普通话题保持完整可用。相同 `operationId` 重复调用直接返回缓存结果，不重复建话题或派工。
+- **按消息 ID 游标增量读取（`topics.read-messages`）**：仅读取大于 `sinceMessageId` 的原文消息并返回单调推进的 `nextMessageId`。默认（`includeTools: false`）过滤工具调用日志（`role === "tool"`）但仍推进游标；仅在显式要求深入验收时传 `includeTools: true`。
+- **受保护的跨会话投递（`topics.deliver`）**：要求显式来源 `source`（可选 `workId`），目标忙碌时自动排队（`queue: true`），执行 `CrossSessionGuard` 防环与限流，并拒绝私密智能体、外部协调话题、迭代话题及已暂停插件的投递。
+- **共用样例数据**：[`protocol/gateway-plugins/v1/payloads/topics-manage.json`](../../protocol/gateway-plugins/v1/payloads/topics-manage.json)（`createOrdinary*`、`readMessages*`、`deliver*`），由网关、Go SDK（`sdk/go/topics.go`）与 TypeScript SDK（`sdk/typescript/src/topics.ts`）共同校验。

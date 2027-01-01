@@ -758,3 +758,18 @@ Plugins granted the `topics.manage` capability may query a turn of an owned mana
   - `"truncated"`: The stored reply hit the 200k cap (`text.length >= 200_000`); `fullReply` (and `turn.reply`) contains up to 200,000 captured characters. Because truncation is inferred from stored length (`>= 200_000`), an untruncated reply of exactly 200,000 characters may be reported as `"truncated"`, and a reply truncated right before trailing whitespace removed by `.trim()` may be reported as `"complete"`.
   - `"unavailable"`: The turn was not found (including pre-restart `turn-<uuid>` after restart), has no recorded reply in history, or is still running without output; `fullReply` is omitted (and `turn` is omitted when the turn itself is not found).
 - **Shared payload fixture**: [`protocol/gateway-plugins/v1/payloads/topics-manage.json`](../protocol/gateway-plugins/v1/payloads/topics-manage.json) (`getTurnFullReply*`) is verified by the gateway, Go SDK (`sdk/go/topics.go`), and TypeScript SDK (`sdk/typescript/src/topics.ts`).
+
+## 22. Ordinary Topic Delegation, Incremental Read & Cross-Session Delivery: `topics.create-ordinary`, `topics.read-messages`, `topics.deliver`
+
+Plugins granted the `topics.manage` capability may create ordinary (unmanaged) topics with the same defaults as manual WebUI topic creation, read topic messages incrementally by monotonic message ID cursor, and deliver cross-session messages between main, duty, and executor topics.
+
+| Method | Direction | Request `params` | Response `result` |
+| --- | --- | --- | --- |
+| `topics.create-ordinary` | Plugin → Gateway | `{ operationId, title?, task, source?, workId?, agentId?, host?, cwd?, project?, platform?, channel? }` | `{ topic: { topicId, conversationKey, platform, channel, thread, link, title, agentId, host?, cwd }, created, queued }` |
+| `topics.read-messages` | Plugin → Gateway | `{ topicId, sinceMessageId?, limit?, includeTools? }` | `{ topicId, conversationKey, agentId?, host?, cwd?, title?, busy, waitingForHuman, backgroundTasks?, latestTurn?, messages, nextMessageId, hasMore, includedTools }` |
+| `topics.deliver` | Plugin → Gateway | `{ operationId, topicId, text, source, workId?, sourceTopicId? }` | `{ topicId, conversationKey, delivered, queued }` |
+
+- **Manual parity & plugin independence (`topics.create-ordinary`)**: Explicit `agentId`, `host`, `cwd`, or `project` take priority; otherwise the gateway resolves the ordinary default agent (`routing.default`) and its default working directory. Created topics are stored as ordinary topics with no `managed` record, so disabling or stopping the plugin leaves them intact and usable. Duplicate calls with the same `operationId` return the cached result without creating duplicate topics or dispatching duplicate work.
+- **Incremental cursor reading (`topics.read-messages`)**: Reads verbatim messages strictly after `sinceMessageId` and returns a monotonic `nextMessageId`. Tool call rows (`role === "tool"`) are omitted by default (`includeTools: false`) while still advancing `nextMessageId`; pass `includeTools: true` only when explicit deep verification is requested.
+- **Guarded cross-session delivery (`topics.deliver`)**: Requires explicit `source` attribution (and optional `workId`), queues behind running turns (`queue: true`), enforces `CrossSessionGuard` anti-loop/rate limits, and refuses private agents, external coordination topics, iteration topics, and paused plugins.
+- **Shared payload fixture**: [`protocol/gateway-plugins/v1/payloads/topics-manage.json`](../protocol/gateway-plugins/v1/payloads/topics-manage.json) (`createOrdinary*`, `readMessages*`, `deliver*`) is verified by the gateway, Go SDK (`sdk/go/topics.go`), and TypeScript SDK (`sdk/typescript/src/topics.ts`).

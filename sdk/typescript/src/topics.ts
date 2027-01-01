@@ -17,6 +17,9 @@ export const TOPICS_METHODS = {
   resumeAll: 'topics.resume-all',
   reset: 'topics.reset',
   setVisibility: 'topics.set-visibility',
+  createOrdinary: 'topics.create-ordinary',
+  readMessages: 'topics.read-messages',
+  deliver: 'topics.deliver',
 } as const;
 
 export const TOPIC_EVENT_TYPES = {
@@ -466,4 +469,121 @@ export function setTopicVisibility(
   options?: RequestOptions
 ): Promise<SetTopicVisibilityResult> {
   return caller.request<SetTopicVisibilityResult>(TOPICS_METHODS.setVisibility, toRecord(params), options);
+}
+
+export interface CreateOrdinaryTopicParams {
+  readonly operationId?: string;
+  readonly agentId?: string;
+  readonly host?: string;
+  readonly cwd?: string;
+  readonly project?: string;
+  readonly platform?: string;
+  readonly channel?: string;
+  readonly under?: string;
+  readonly title?: string;
+  readonly task?: string;
+  readonly source?: string;
+  readonly workId?: string;
+  readonly model?: string;
+  readonly effort?: string;
+}
+
+export interface CreateOrdinaryTopicResult {
+  readonly topicId: string;
+  readonly conversationKey: string;
+  readonly platform: string;
+  readonly channel: string;
+  readonly thread?: string;
+  readonly link: string;
+  readonly agentId: string;
+  readonly host?: string;
+  readonly cwd: string;
+  readonly title: string;
+  readonly deliveryStatus?: 'started' | 'queued';
+  readonly deduplicated: boolean;
+}
+
+export interface ReadTopicMessagesParams {
+  readonly topicId: string;
+  readonly sinceMessageId?: number;
+  readonly limit?: number;
+  readonly includeTools?: boolean;
+}
+
+export interface TopicMessageItem {
+  readonly id: number;
+  readonly at: string;
+  readonly role: string;
+  readonly kind: string;
+  readonly text: string;
+  readonly turn?: number | null;
+  readonly outcome?: string | null;
+  readonly agent?: string;
+}
+
+export interface TopicLatestTurnSummary {
+  readonly turnSeq: number;
+  readonly agent: string;
+  readonly outcome?: string;
+  readonly detail?: string;
+  readonly endedAt?: number;
+}
+
+export interface ReadTopicMessagesResult {
+  readonly topicId: string;
+  readonly conversationKey: string;
+  readonly link: string;
+  readonly agentId: string;
+  readonly host?: string;
+  readonly cwd: string;
+  readonly title?: string;
+  readonly busy: boolean;
+  readonly backgroundTasks?: number;
+  readonly waitingForHuman: boolean;
+  readonly latestTurn?: TopicLatestTurnSummary;
+  readonly messages: readonly TopicMessageItem[];
+  readonly nextMessageId: number;
+  readonly hasMore: boolean;
+}
+
+export interface DeliverTopicMessageParams {
+  readonly operationId?: string;
+  readonly topicId: string;
+  readonly text: string;
+  readonly source: string;
+  readonly sourceTopicId?: string;
+  readonly workId?: string;
+}
+
+export interface DeliverTopicMessageResult {
+  readonly topicId: string;
+  readonly conversationKey: string;
+  readonly status: 'started' | 'queued';
+  readonly source: string;
+  readonly workId?: string;
+  readonly deduplicated: boolean;
+}
+
+export function createOrdinaryTopic(
+  caller: TopicRpcCaller,
+  params: CreateOrdinaryTopicParams,
+  options?: RequestOptions
+): Promise<CreateOrdinaryTopicResult> {
+  return caller.request<CreateOrdinaryTopicResult>(TOPICS_METHODS.createOrdinary, toRecord(params), options);
+}
+
+export function readTopicMessages(
+  caller: TopicRpcCaller,
+  params: ReadTopicMessagesParams,
+  options?: RequestOptions
+): Promise<ReadTopicMessagesResult> {
+  return caller.request<ReadTopicMessagesResult>(TOPICS_METHODS.readMessages, toRecord(params), options);
+}
+
+export function deliverTopicMessage(
+  caller: TopicRpcCaller,
+  params: DeliverTopicMessageParams,
+  options?: RequestOptions
+): Promise<DeliverTopicMessageResult> {
+  return caller.request<DeliverTopicMessageResult>(TOPICS_METHODS.deliver, toRecord(params), options);
 }

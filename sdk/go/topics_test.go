@@ -484,3 +484,31 @@ func TestTopicTurnFullReplyFixture(t *testing.T) {
 		t.Fatalf("unexpected unavailable result: %+v", fix.Unavailable)
 	}
 }
+
+func TestTopicsOrdinaryAndFollowFixtures(t *testing.T) {
+	fixturePath := filepath.Join("..", "..", "protocol", "gateway-plugins", "v1", "payloads", "topics-manage.json")
+	raw, err := os.ReadFile(fixturePath)
+	if err != nil {
+		t.Fatalf("read fixture: %v", err)
+	}
+	var fix struct {
+		CreateReq CreateOrdinaryTopicParams `json:"createOrdinaryRequest"`
+		CreateRes CreateOrdinaryTopicResult `json:"createOrdinaryResult"`
+		ReadReq   ReadTopicMessagesParams   `json:"readMessagesRequest"`
+		ReadRes   ReadTopicMessagesResult   `json:"readMessagesResult"`
+		DeliverReq DeliverTopicMessageParams `json:"deliverRequest"`
+		DeliverRes DeliverTopicMessageResult `json:"deliverResult"`
+	}
+	if err := json.Unmarshal(raw, &fix); err != nil {
+		t.Fatalf("unmarshal fixture: %v", err)
+	}
+	if fix.CreateReq.WorkID != "work-101" || fix.CreateRes.Link != "?t=th-201" || fix.CreateRes.AgentID != "worker-default" {
+		t.Fatalf("unexpected createOrdinary fixture: %+v / %+v", fix.CreateReq, fix.CreateRes)
+	}
+	if fix.ReadReq.SinceMessageID != 10 || fix.ReadReq.IncludeTools || fix.ReadRes.NextMessageID != 11 || len(fix.ReadRes.Messages) != 1 {
+		t.Fatalf("unexpected readMessages fixture: %+v / %+v", fix.ReadReq, fix.ReadRes)
+	}
+	if fix.DeliverReq.Source != "super-agent:follow" || fix.DeliverRes.Status != "queued" || fix.DeliverRes.WorkID != "work-101" {
+		t.Fatalf("unexpected deliver fixture: %+v / %+v", fix.DeliverReq, fix.DeliverRes)
+	}
+}

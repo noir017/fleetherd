@@ -33,7 +33,7 @@ import type {
   ManagedTopicRole,
   ManagedTopicVisibility,
 } from '../conversation-store.js';
-import type { HistoryTurnReply } from '../../history/store.js';
+import type { HistoryReadResult, HistoryTurnReply } from '../../history/store.js';
 import type { TurnEnd } from '../turn-runner.js';
 import {
   defineCapabilityMethod,
@@ -70,6 +70,9 @@ export const TOPICS_METHODS = {
   resumeAll: 'topics.resume-all',
   reset: 'topics.reset',
   setVisibility: 'topics.set-visibility',
+  createOrdinary: 'topics.create-ordinary',
+  readMessages: 'topics.read-messages',
+  deliver: 'topics.deliver',
 } as const;
 
 export const TOPIC_EVENT_TYPES = {
@@ -350,6 +353,38 @@ export interface PluginTopicManagerDeps {
     key: ConversationId,
     turnSeq?: number
   ) => HistoryTurnReply | undefined;
+  readonly createOrdinaryTopic?: (opts: {
+    platform: string;
+    channel: string;
+    under?: ConversationAddress;
+    agentId?: string;
+    host?: string;
+    cwd?: string;
+    project?: string;
+    title?: string;
+    task?: string;
+    source?: string;
+    workId?: string;
+    model?: string;
+    effort?: string;
+  }) => Promise<OrdinaryTopicCreated>;
+  readonly resolveTopicTarget?: (ref: string) => ResolvedTopicTarget | undefined;
+  readonly readTopicHistory?: (
+    key: ConversationId,
+    opts: { since?: number; limit: number }
+  ) => HistoryReadResult | undefined;
+  readonly deliverToTopic?: (opts: {
+    key: ConversationId;
+    platform: string;
+    address: ConversationAddress;
+    text: string;
+    source: string;
+    workId?: string;
+  }) => Promise<'started' | 'queued'>;
+  readonly isExternalTopic?: (platform: string, address: ConversationAddress) => boolean;
+  readonly isIterationTopic?: (platform: string, address: ConversationAddress) => boolean;
+  readonly checkCrossSession?: (sourceKey: string, targetKey: string) => string | undefined;
+  readonly recordCrossSession?: (sourceKey: string, targetKey: string) => void;
   readonly authorizer?: WorkSessionAuthorizer;
   readonly onGrantRevoked?: (listener: (grantId: string) => void) => () => void;
   readonly clock?: PluginTopicClock;
@@ -518,6 +553,131 @@ const SetVisibilityParamsSchema = z
     finished: ManagedTopicFinishedSchema.optional(),
   })
   .strict();
+
+export interface OrdinaryTopicCreated {
+  readonly key: ConversationId;
+  readonly topicId: string;
+  readonly platform: string;
+  readonly address: ConversationAddress;
+  readonly link: string;
+  readonly agentId: string;
+  readonly host?: string;
+  readonly cwd: string;
+  readonly title: string;
+  readonly deliveryStatus?: 'started' | 'queued';
+}
+
+export interface ResolvedTopicTarget {
+  readonly key: ConversationId;
+  readonly topicId: string;
+  readonly platform: string;
+  readonly address: ConversationAddress;
+  readonly link: string;
+  readonly agentId: string;
+  readonly host?: string;
+  readonly cwd: string;
+  readonly title?: string;
+  readonly isPrivate: boolean;
+}
+
+export interface CreateOrdinaryTopicResult {
+  readonly topicId: string;
+  readonly conversationKey: ConversationId;
+  readonly platform: string;
+  readonly channel: string;
+  readonly thread?: string;
+  readonly link: string;
+  readonly agentId: string;
+  readonly host?: string;
+  readonly cwd: string;
+  readonly title: string;
+  readonly deliveryStatus?: 'started' | 'queued';
+  readonly deduplicated: boolean;
+}
+
+export interface TopicMessageItem {
+  readonly id: number;
+  readonly at: string;
+  readonly role: string;
+  readonly kind: string;
+  readonly text: string;
+  readonly turn?: number | null;
+  readonly outcome?: string | null;
+  readonly agent?: string;
+}
+
+export interface ReadTopicMessagesResult {
+  readonly topicId: string;
+  readonly conversationKey: ConversationId;
+  readonly link: string;
+  readonly agentId: string;
+  readonly host?: string;
+  readonly cwd: string;
+  readonly title?: string;
+  readonly busy: boolean;
+  readonly backgroundTasks?: number;
+  readonly waitingForHuman: boolean;
+  readonly latestTurn?: {
+    readonly turnSeq: number;
+    readonly agent: string;
+    readonly outcome?: string;
+    readonly detail?: string;
+    readonly endedAt?: number;
+  };
+  readonly messages: readonly TopicMessageItem[];
+  readonly nextMessageId: number;
+  readonly hasMore: boolean;
+}
+
+export interface DeliverTopicMessageResult {
+  readonly topicId: string;
+  readonly conversationKey: ConversationId;
+  readonly status: 'started' | 'queued';
+  readonly source: string;
+  readonly workId?: string;
+  readonly deduplicated: boolean;
+}
+
+const CreateOrdinaryParamsSchema = z
+  .object({
+    operationId: z.string().trim().min(1).max(128).optional(),
+    agentId: z.string().trim().min(1).max(128).optional(),
+    host: z.string().trim().min(1).max(128).optional(),
+    cwd: z.string().trim().min(1).max(512).optional(),
+    project: z.string().trim().min(1).max(256).optional(),
+    platform: z.string().trim().min(1).max(128).optional(),
+    channel: z.string().trim().min(1).max(256).optional(),
+    under: z.string().trim().min(1).max(256).optional(),
+    title: z.string().trim().min(1).max(200).optional(),
+    task: z.string().min(1).max(65_536).optional(),
+    source: z.string().trim().min(1).max(128).optional(),
+    workId: z.string().trim().min(1).max(128).optional(),
+    model: z.string().trim().min(1).max(128).optional(),
+    effort: z.string().trim().min(1).max(64).optional(),
+  })
+  .strict();
+
+const ReadMessagesParamsSchema = z
+  .object({
+    topicId: z.string().trim().min(1).max(256),
+    sinceMessageId: z.number().int().min(0).optional(),
+    limit: z.number().int().min(1).max(200).optional(),
+    includeTools: z.boolean().optional(),
+  })
+  .strict();
+
+const DeliverParamsSchema = z
+  .object({
+    operationId: z.string().trim().min(1).max(128).optional(),
+    topicId: z.string().trim().min(1).max(256),
+    text: z.string().min(1).max(65_536),
+    source: z.string().trim().min(1).max(128),
+    sourceTopicId: z.string().trim().min(1).max(256).optional(),
+    workId: z.string().trim().min(1).max(128).optional(),
+  })
+  .strict();
+
+const MAX_ORDINARY_OP_CACHE = 512;
 
 function deny(message: string, data?: Record<string, unknown>): never {
   throw new PluginRpcError(PROTOCOL_ERROR_CODES.PERMISSION_DENIED, message, data);
@@ -832,6 +992,8 @@ export class PluginTopicManager {
   private readonly unsubGrantRevoked: (() => void) | undefined;
   private readonly pauseStore: PluginPauseStore;
   private eventSourceRegistered = false;
+  private readonly ordinaryOpCache = new Map<string, CreateOrdinaryTopicResult>();
+  private readonly deliverOpCache = new Map<string, DeliverTopicMessageResult>();
 
   constructor(private readonly deps: PluginTopicManagerDeps) {
     this.clock = deps.clock ?? DEFAULT_CLOCK;
@@ -2445,6 +2607,278 @@ export class PluginTopicManager {
   private cancelPendingForGrant(grantId: string): void {
     this.settleConfirmations('declined', (p) => p.grantId === grantId);
   }
+
+  async createOrdinaryTopic(
+    pluginId: string,
+    params: z.infer<typeof CreateOrdinaryParamsSchema>
+  ): Promise<CreateOrdinaryTopicResult> {
+    if (!this.deps.createOrdinaryTopic) {
+      throw new PluginRpcError(PROTOCOL_ERROR_CODES.INTERNAL_ERROR, 'ordinary topic creation is unavailable');
+    }
+    const cacheKey = params.operationId ? `${pluginId}\0${params.operationId}` : undefined;
+    if (cacheKey) {
+      const cached = this.ordinaryOpCache.get(cacheKey);
+      if (cached) return { ...cached, deduplicated: true };
+    }
+    if (this.pauseStore.isPaused(pluginId)) {
+      deny(`plugin "${pluginId}" is paused; ordinary topic creation refused`, { reason: 'plugin_paused' });
+    }
+    const targetPlatform = this.resolveOrdinaryPlatformChannel(params.platform, params.channel);
+    const underAddress = this.resolveOrdinaryParentAddress(params.under);
+    const opts = buildOrdinaryCreateOpts(pluginId, targetPlatform, underAddress, params);
+    let created: OrdinaryTopicCreated;
+    try {
+      created = await this.deps.createOrdinaryTopic(opts);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (message.includes('is private')) deny(message);
+      invalidParams(message);
+    }
+    const result = formatOrdinaryCreateResult(created);
+    if (cacheKey) rememberBounded(this.ordinaryOpCache, cacheKey, result, MAX_ORDINARY_OP_CACHE);
+    return result;
+  }
+
+  private resolveOrdinaryParentAddress(under?: string): ConversationAddress | undefined {
+    if (!under) return undefined;
+    const parent = this.deps.resolveTopicTarget?.(under);
+    if (!parent) invalidParams(`parent topic "${under}" not found`);
+    if (parent.isPrivate) deny(`parent topic "${under}" belongs to a private agent`);
+    return parent.address;
+  }
+
+  readTopicMessages(
+    _pluginId: string,
+    params: z.infer<typeof ReadMessagesParamsSchema>
+  ): ReadTopicMessagesResult {
+    if (!this.deps.resolveTopicTarget || !this.deps.readTopicHistory) {
+      throw new PluginRpcError(PROTOCOL_ERROR_CODES.INTERNAL_ERROR, 'topic message reading is unavailable');
+    }
+    const target = this.deps.resolveTopicTarget(params.topicId);
+    if (!target) invalidParams(`topic "${params.topicId}" not found`);
+    if (target.isPrivate) deny(`topic "${params.topicId}" belongs to a private agent`);
+
+    const limit = params.limit ?? 50;
+    const includeTools = params.includeTools === true;
+    const since = params.sinceMessageId;
+    const history = this.deps.readTopicHistory(target.key, {
+      ...(since !== undefined && since > 0 ? { since } : {}),
+      limit,
+    });
+    const { messages, nextMessageId } = filterHistoryMessages(history?.messages ?? [], since ?? 0, includeTools);
+    return buildReadTopicMessagesResult({
+      target,
+      busy: this.deps.isBusy?.(target.key) ?? false,
+      waitingForHuman: this.deps.isWaitingForHuman?.(target.key) ?? false,
+      backgroundTasks: this.deps.backgroundTasks?.(target.key),
+      latestTurnReply: this.deps.readTurnFromHistory?.(target.key),
+      messages,
+      nextMessageId,
+      hasMore: Boolean(history?.truncated),
+    });
+  }
+
+  async deliverTopicMessage(
+    pluginId: string,
+    params: z.infer<typeof DeliverParamsSchema>
+  ): Promise<DeliverTopicMessageResult> {
+    if (!this.deps.resolveTopicTarget || !this.deps.deliverToTopic) {
+      throw new PluginRpcError(PROTOCOL_ERROR_CODES.INTERNAL_ERROR, 'topic delivery is unavailable');
+    }
+    const cacheKey = params.operationId ? `${pluginId}\0${params.operationId}` : undefined;
+    if (cacheKey) {
+      const cached = this.deliverOpCache.get(cacheKey);
+      if (cached) return { ...cached, deduplicated: true };
+    }
+    if (this.pauseStore.isPaused(pluginId)) {
+      deny(`plugin "${pluginId}" is paused; message delivery refused`, { reason: 'plugin_paused' });
+    }
+    const target = this.resolveDeliverableTarget(params.topicId);
+    const sourceKey = params.sourceTopicId
+      ? (this.deps.resolveTopicTarget(params.sourceTopicId)?.key ?? params.sourceTopicId)
+      : `plugin:${pluginId}:${params.source}`;
+    const guardRefusal = this.deps.checkCrossSession?.(sourceKey, target.key);
+    if (guardRefusal) deny(guardRefusal, { reason: 'cross_session_guard' });
+
+    const status = await this.deps.deliverToTopic({
+      key: target.key,
+      platform: target.platform,
+      address: target.address,
+      text: params.text,
+      source: params.source,
+      ...(params.workId ? { workId: params.workId } : {}),
+    });
+    this.deps.recordCrossSession?.(sourceKey, target.key);
+    const result: DeliverTopicMessageResult = {
+      topicId: target.topicId,
+      conversationKey: target.key,
+      status,
+      source: params.source,
+      ...(params.workId ? { workId: params.workId } : {}),
+      deduplicated: false,
+    };
+    if (cacheKey) rememberBounded(this.deliverOpCache, cacheKey, result, MAX_ORDINARY_OP_CACHE);
+    return result;
+  }
+
+  private resolveDeliverableTarget(topicId: string): ResolvedTopicTarget {
+    const target = this.deps.resolveTopicTarget?.(topicId);
+    if (!target) invalidParams(`topic "${topicId}" not found`);
+    if (target.isPrivate) deny(`topic "${topicId}" belongs to a private agent`);
+    if (this.deps.isExternalTopic?.(target.platform, target.address)) {
+      deny(`topic "${topicId}" is an external coordination topic`);
+    }
+    if (this.deps.isIterationTopic?.(target.platform, target.address)) {
+      deny(`topic "${topicId}" is managed by an active iteration`);
+    }
+    return target;
+  }
+
+  private resolveOrdinaryPlatformChannel(
+    platform?: string,
+    channel?: string
+  ): { platform: string; channel: string } {
+    if (platform && channel) return { platform, channel };
+    const def = this.deps.defaultPlatform?.();
+    const resolvedPlatform = platform ?? def?.platform;
+    const resolvedChannel = channel ?? def?.channel;
+    if (!resolvedPlatform || !resolvedChannel) {
+      invalidParams('platform and channel are required when no default platform is configured');
+    }
+    return { platform: resolvedPlatform, channel: resolvedChannel };
+  }
+}
+
+function rememberBounded<K, V>(map: Map<K, V>, key: K, value: V, max: number): void {
+  if (map.size >= max) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+  map.set(key, value);
+}
+
+function buildOrdinaryCreateOpts(
+  pluginId: string,
+  targetPlatform: { platform: string; channel: string },
+  underAddress: ConversationAddress | undefined,
+  params: z.infer<typeof CreateOrdinaryParamsSchema>
+): Parameters<NonNullable<PluginTopicManagerDeps['createOrdinaryTopic']>>[0] {
+  return {
+    platform: targetPlatform.platform,
+    channel: targetPlatform.channel,
+    ...(underAddress ? { under: underAddress } : {}),
+    ...(params.agentId ? { agentId: params.agentId } : {}),
+    ...(params.host ? { host: params.host } : {}),
+    ...(params.cwd ? { cwd: params.cwd } : {}),
+    ...(params.project ? { project: params.project } : {}),
+    ...(params.title ? { title: params.title } : {}),
+    ...(params.task ? { task: params.task } : {}),
+    source: params.source ?? `plugin:${pluginId}`,
+    ...(params.workId ? { workId: params.workId } : {}),
+    ...(params.model ? { model: params.model } : {}),
+    ...(params.effort ? { effort: params.effort } : {}),
+  };
+}
+
+function formatOrdinaryCreateResult(created: OrdinaryTopicCreated): CreateOrdinaryTopicResult {
+  return {
+    topicId: created.topicId,
+    conversationKey: created.key,
+    platform: created.platform,
+    channel: created.address.channel,
+    ...(created.address.thread ? { thread: created.address.thread } : {}),
+    link: created.link,
+    agentId: created.agentId,
+    ...(created.host ? { host: created.host } : {}),
+    cwd: created.cwd,
+    title: created.title,
+    ...(created.deliveryStatus ? { deliveryStatus: created.deliveryStatus } : {}),
+    deduplicated: false,
+  };
+}
+
+function filterHistoryMessages(
+  rawMessages: readonly {
+    id: number;
+    at: string;
+    role: string;
+    kind: string;
+    text: string;
+    turn?: number | null;
+    outcome?: string | null;
+    agent?: string | null;
+  }[],
+  initialCursor: number,
+  includeTools: boolean
+): { messages: TopicMessageItem[]; nextMessageId: number } {
+  let nextMessageId = initialCursor;
+  const messages: TopicMessageItem[] = [];
+  for (const row of rawMessages) {
+    if (row.id > nextMessageId) nextMessageId = row.id;
+    if (!includeTools && row.role === 'tool') continue;
+    messages.push({
+      id: row.id,
+      at: row.at,
+      role: row.role,
+      kind: row.kind,
+      text: row.text,
+      ...(row.turn != null ? { turn: row.turn } : {}),
+      ...(row.outcome ? { outcome: row.outcome } : {}),
+      ...(row.agent ? { agent: row.agent } : {}),
+    });
+  }
+  return { messages, nextMessageId };
+}
+
+function formatLatestTurnSummary(reply: {
+  turnSeq: number;
+  agent: string;
+  outcome?: string;
+  detail?: string;
+  endedAt?: number;
+}): NonNullable<ReadTopicMessagesResult['latestTurn']> {
+  return {
+    turnSeq: reply.turnSeq,
+    agent: reply.agent,
+    ...(reply.outcome ? { outcome: reply.outcome } : {}),
+    ...(reply.detail ? { detail: reply.detail } : {}),
+    ...(reply.endedAt !== undefined ? { endedAt: reply.endedAt } : {}),
+  };
+}
+
+function buildReadTopicMessagesResult(input: {
+  target: ResolvedTopicTarget;
+  busy: boolean;
+  waitingForHuman: boolean;
+  backgroundTasks?: number | undefined;
+  latestTurnReply?: {
+    turnSeq: number;
+    agent: string;
+    outcome?: string;
+    detail?: string;
+    endedAt?: number;
+  } | undefined;
+  messages: TopicMessageItem[];
+  nextMessageId: number;
+  hasMore: boolean;
+}): ReadTopicMessagesResult {
+  const { target } = input;
+  return {
+    topicId: target.topicId,
+    conversationKey: target.key,
+    link: target.link,
+    agentId: target.agentId,
+    ...(target.host ? { host: target.host } : {}),
+    cwd: target.cwd,
+    ...(target.title ? { title: target.title } : {}),
+    busy: input.busy,
+    ...(input.backgroundTasks !== undefined ? { backgroundTasks: input.backgroundTasks } : {}),
+    waitingForHuman: input.waitingForHuman,
+    ...(input.latestTurnReply ? { latestTurn: formatLatestTurnSummary(input.latestTurnReply) } : {}),
+    messages: input.messages,
+    nextMessageId: input.nextMessageId,
+    hasMore: input.hasMore,
+  };
 }
 
 function mapPermissionAnswer(
@@ -2538,6 +2972,20 @@ export function createTopicsManageCapability(manager: PluginTopicManager): Plugi
         paramsSchema: SetVisibilityParamsSchema,
         sideEffect: true,
         handler: (params, ctx) => manager.setTopicVisibility(ctx.pluginId, params),
+      }),
+      [TOPICS_METHODS.createOrdinary]: defineCapabilityMethod({
+        paramsSchema: CreateOrdinaryParamsSchema,
+        sideEffect: true,
+        handler: (params, ctx) => manager.createOrdinaryTopic(ctx.pluginId, params),
+      }),
+      [TOPICS_METHODS.readMessages]: defineCapabilityMethod({
+        paramsSchema: ReadMessagesParamsSchema,
+        handler: (params, ctx) => manager.readTopicMessages(ctx.pluginId, params),
+      }),
+      [TOPICS_METHODS.deliver]: defineCapabilityMethod({
+        paramsSchema: DeliverParamsSchema,
+        sideEffect: true,
+        handler: (params, ctx) => manager.deliverTopicMessage(ctx.pluginId, params),
       }),
     },
   };
