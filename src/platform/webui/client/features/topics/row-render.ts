@@ -6,7 +6,7 @@ import { displayParents } from './group.js';
 import { activeIterTopicIds, isFinishedCacheCurrent, isTopicInFinishedHistory, type FinishedSubagentState } from './iterate-subagents.js';
 import { clockTitleHtml, runTitleParts } from './title.js';
 import { agentOf, agentTagHtml, isDraftTopic, rowRunning, splitTitle, subtreeOf } from './tree.js';
-import { isPluginPinned } from './tree.js';
+import { isManagedSectionMain, isPluginPinned } from './tree.js';
 import type { RowHtmlOpts, Topic, TopicIcons, TreeRow, TreeRowOpts } from './types.js';
 
 export function rowHtml(o: RowHtmlOpts, rowMenuKey: string | null, icons: TopicIcons): string {
@@ -81,11 +81,11 @@ function isRowNested(row: TreeRow): boolean {
 
 function canShowReviewDot(t: Topic, nested: boolean): boolean {
   if (nested || t.stage !== 'review') return false;
-  return !(t.managed?.section && t.managed.role === 'work');
+  return !(t.managed?.section && !isManagedSectionMain(t));
 }
 
 function isPriorityReviewDot(t: Topic): boolean {
-  return t.iterate?.role === 'main' || Boolean(t.managed?.section && t.managed.role === 'primary');
+  return t.iterate?.role === 'main' || isManagedSectionMain(t);
 }
 
 function dotClassFor(t: Topic, isRunning: boolean, nested: boolean): string {
