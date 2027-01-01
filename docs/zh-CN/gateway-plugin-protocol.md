@@ -466,3 +466,18 @@
 - **清空与去重**：省略 `text` 或传 `text: null` 即清空状态。传入与当前完全一致的状态时返回 `{ changed: false }`，不重复落盘或广播。
 - **持久化与插件停用隐藏**：状态随托管话题元数据持久化，跨重启保留，且在 `topics.ensure` 更新元数据时保持不丢；当所属插件未运行或已停用时，网关向 WebUI 省略 `status`，不显示陈旧状态。
 - **共用样例数据**：[`protocol/gateway-plugins/v1/payloads/topics-manage.json`](../../protocol/gateway-plugins/v1/payloads/topics-manage.json)（`setStatus*`、`clearStatus*`），由网关、Go SDK（`sdk/go/topics.go`）与 TypeScript SDK（`sdk/typescript/src/topics.ts`）共同校验。
+
+## 23. 普通话题交办、增量读取与跨会话投递：`topics.create-ordinary`、`topics.read-messages`、`topics.deliver`
+
+获得 `topics.manage` 能力的插件可沿用手动建话题规则创建普通（非托管）话题、按单调递增的消息 ID 游标增量读取话题消息，并在主对话、值班与执行者话题之间投递跨会话消息。
+
+| 方法 | 方向 | 请求 `params` | 响应 `result` |
+| --- | --- | --- | --- |
+| `topics.create-ordinary` | 插件 → 网关 | `{ operationId?, platform?, channel?, under?, agentId?, host?, cwd?, project?, title?, task?, source?, workId?, model?, effort? }` | `{ topicId, conversationKey, platform, channel, thread?, link, agentId, host?, cwd, title, deliveryStatus?, deduplicated }` |
+| `topics.read-messages` | 插件 → 网关 | `{ topicId, sinceMessageId?, limit?, includeTools? }` | `{ topicId, conversationKey, link, agentId, host?, cwd, title?, busy, backgroundTasks?, waitingForHuman, latestTurn?, messages, nextMessageId, hasMore }` |
+| `topics.deliver` | 插件 → 网关 | `{ operationId?, topicId, text, source, sourceTopicId?, workId? }` | `{ topicId, conversationKey, status, source, workId?, deduplicated }` |
+
+- **与手动建话题一致且独立于插件（`topics.create-ordinary`）**：显式传入的 `agentId`、`host`、`cwd`、`project` 优先；未指定时按普通新话题默认智能体（`routing.default`）及默认服务器工作目录解析。创建结果不写 `managed` 记录，插件停用或停止后普通话题保持完整可用。相同 `operationId` 重复调用直接返回缓存结果，不重复建话题或派工。
+- **按消息 ID 游标增量读取（`topics.read-messages`）**：仅读取大于 `sinceMessageId` 的原文消息并返回单调推进的 `nextMessageId`。默认（`includeTools: false`）过滤工具调用日志（`role === "tool"`）但仍推进游标；仅在显式要求深入验收时传 `includeTools: true`。
+- **受保护的跨会话投递（`topics.deliver`）**：要求显式来源 `source`（可选 `workId`），目标忙碌时自动排队（`queue: true`），执行 `CrossSessionGuard` 防环与限流，并拒绝私密智能体、外部协调话题、迭代话题及已暂停插件的投递。
+- **共用样例数据**：[`protocol/gateway-plugins/v1/payloads/topics-manage.json`](../../protocol/gateway-plugins/v1/payloads/topics-manage.json)（`createOrdinary*`、`readMessages*`、`deliver*`），由网关、Go SDK（`sdk/go/topics.go`）与 TypeScript SDK（`sdk/typescript/src/topics.ts`）共同校验。

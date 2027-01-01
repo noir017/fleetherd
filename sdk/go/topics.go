@@ -26,6 +26,9 @@ const (
 	MethodTopicsReset     = "topics.reset"
 	MethodTopicsSetVisibility = "topics.set-visibility"
 	MethodTopicsSetStatus     = "topics.set-status"
+	MethodTopicsCreateOrdinary = "topics.create-ordinary"
+	MethodTopicsReadMessages   = "topics.read-messages"
+	MethodTopicsDeliver        = "topics.deliver"
 
 	EventTopicInbound     = "topic.inbound"
 	EventTopicOpened      = "topic.opened"
@@ -556,4 +559,120 @@ type SetTopicStatusResult struct {
 // SetTopicStatus sets or clears a short plain-text status and optional hover tooltip on an owned topic.
 func (p *Plugin) SetTopicStatus(ctx context.Context, params SetTopicStatusParams, opts ...CallOptions) (SetTopicStatusResult, error) {
 	return callTopicRPC[SetTopicStatusResult](p, ctx, MethodTopicsSetStatus, params, opts...)
+}
+
+// CreateOrdinaryTopicParams creates a normal (non-managed) topic following manual topic creation rules.
+type CreateOrdinaryTopicParams struct {
+	OperationID string `json:"operationId,omitempty"`
+	AgentID     string `json:"agentId,omitempty"`
+	Host        string `json:"host,omitempty"`
+	Cwd         string `json:"cwd,omitempty"`
+	Project     string `json:"project,omitempty"`
+	Platform    string `json:"platform,omitempty"`
+	Channel     string `json:"channel,omitempty"`
+	Under       string `json:"under,omitempty"`
+	Title       string `json:"title,omitempty"`
+	Task        string `json:"task,omitempty"`
+	Source      string `json:"source,omitempty"`
+	WorkID      string `json:"workId,omitempty"`
+	Model       string `json:"model,omitempty"`
+	Effort      string `json:"effort,omitempty"`
+}
+
+// CreateOrdinaryTopicResult describes a newly created (or deduplicated) ordinary topic.
+type CreateOrdinaryTopicResult struct {
+	TopicID         string `json:"topicId"`
+	ConversationKey string `json:"conversationKey"`
+	Platform        string `json:"platform"`
+	Channel         string `json:"channel"`
+	Thread          string `json:"thread,omitempty"`
+	Link            string `json:"link"`
+	AgentID         string `json:"agentId"`
+	Host            string `json:"host,omitempty"`
+	Cwd             string `json:"cwd"`
+	Title           string `json:"title"`
+	DeliveryStatus  string `json:"deliveryStatus,omitempty"`
+	Deduplicated    bool   `json:"deduplicated"`
+}
+
+// ReadTopicMessagesParams reads a topic's live status and incremental messages after SinceMessageID.
+type ReadTopicMessagesParams struct {
+	TopicID        string `json:"topicId"`
+	SinceMessageID int64  `json:"sinceMessageId,omitempty"`
+	Limit          int    `json:"limit,omitempty"`
+	IncludeTools   bool   `json:"includeTools,omitempty"`
+}
+
+// TopicMessageItem is one verbatim message row returned by topics.read-messages.
+type TopicMessageItem struct {
+	ID      int64  `json:"id"`
+	At      string `json:"at"`
+	Role    string `json:"role"`
+	Kind    string `json:"kind"`
+	Text    string `json:"text"`
+	Turn    *int   `json:"turn,omitempty"`
+	Outcome string `json:"outcome,omitempty"`
+	Agent   string `json:"agent,omitempty"`
+}
+
+// TopicLatestTurnSummary summarizes the most recent turn recorded in history.
+type TopicLatestTurnSummary struct {
+	TurnSeq int    `json:"turnSeq"`
+	Agent   string `json:"agent"`
+	Outcome string `json:"outcome,omitempty"`
+	Detail  string `json:"detail,omitempty"`
+	EndedAt int64  `json:"endedAt,omitempty"`
+}
+
+// ReadTopicMessagesResult returns topic status and incremental messages.
+type ReadTopicMessagesResult struct {
+	TopicID         string                  `json:"topicId"`
+	ConversationKey string                  `json:"conversationKey"`
+	Link            string                  `json:"link"`
+	AgentID         string                  `json:"agentId"`
+	Host            string                  `json:"host,omitempty"`
+	Cwd             string                  `json:"cwd"`
+	Title           string                  `json:"title,omitempty"`
+	Busy            bool                    `json:"busy"`
+	BackgroundTasks *int                    `json:"backgroundTasks,omitempty"`
+	WaitingForHuman bool                    `json:"waitingForHuman"`
+	LatestTurn      *TopicLatestTurnSummary `json:"latestTurn,omitempty"`
+	Messages        []TopicMessageItem      `json:"messages"`
+	NextMessageID   int64                   `json:"nextMessageId"`
+	HasMore         bool                    `json:"hasMore"`
+}
+
+// DeliverTopicMessageParams delivers a queued cross-session message with explicit source attribution.
+type DeliverTopicMessageParams struct {
+	OperationID   string `json:"operationId,omitempty"`
+	TopicID       string `json:"topicId"`
+	Text          string `json:"text"`
+	Source        string `json:"source"`
+	SourceTopicID string `json:"sourceTopicId,omitempty"`
+	WorkID        string `json:"workId,omitempty"`
+}
+
+// DeliverTopicMessageResult reports how a cross-session delivery was scheduled.
+type DeliverTopicMessageResult struct {
+	TopicID         string `json:"topicId"`
+	ConversationKey string `json:"conversationKey"`
+	Status          string `json:"status"`
+	Source          string `json:"source"`
+	WorkID          string `json:"workId,omitempty"`
+	Deduplicated    bool   `json:"deduplicated"`
+}
+
+// CreateOrdinaryTopic opens a non-managed ordinary topic following manual topic creation defaults.
+func (p *Plugin) CreateOrdinaryTopic(ctx context.Context, params CreateOrdinaryTopicParams, opts ...CallOptions) (CreateOrdinaryTopicResult, error) {
+	return callTopicRPC[CreateOrdinaryTopicResult](p, ctx, MethodTopicsCreateOrdinary, params, opts...)
+}
+
+// ReadTopicMessages reads live status and incremental messages from any non-private topic.
+func (p *Plugin) ReadTopicMessages(ctx context.Context, params ReadTopicMessagesParams, opts ...CallOptions) (ReadTopicMessagesResult, error) {
+	return callTopicRPC[ReadTopicMessagesResult](p, ctx, MethodTopicsReadMessages, params, opts...)
+}
+
+// DeliverTopicMessage delivers a queued cross-session message to a non-private topic with explicit source.
+func (p *Plugin) DeliverTopicMessage(ctx context.Context, params DeliverTopicMessageParams, opts ...CallOptions) (DeliverTopicMessageResult, error) {
+	return callTopicRPC[DeliverTopicMessageResult](p, ctx, MethodTopicsDeliver, params, opts...)
 }

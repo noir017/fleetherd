@@ -390,5 +390,78 @@
   },
   "getTurnFullReplyUnavailableResult": {
     "fullReplyStatus": "unavailable"
+  },
+  "createOrdinaryRequest": {
+    "operationId": "op-ordinary-1",
+    "project": "demo-app",
+    "title": "Fix login retry",
+    "task": "Fix the login retry backoff and report the result.",
+    "source": "super-agent:main",
+    "workId": "work-101"
+  },
+  "createOrdinaryResult": {
+    "topicId": "web:main/th-201",
+    "conversationKey": "web:t:main:th-201",
+    "platform": "web",
+    "channel": "main",
+    "thread": "th-201",
+    "link": "?t=th-201",
+    "agentId": "worker-default",
+    "cwd": "/workspace/demo-app",
+    "title": "Fix login retry",
+    "deliveryStatus": "started",
+    "deduplicated": false
+  },
+  "readMessagesRequest": {
+    "topicId": "web:main/th-201",
+    "sinceMessageId": 10,
+    "limit": 50,
+    "includeTools": false
+  },
+  "readMessagesResult": {
+    "topicId": "web:main/th-201",
+    "conversationKey": "web:t:main:th-201",
+    "link": "?t=th-201",
+    "agentId": "worker-default",
+    "cwd": "/workspace/demo-app",
+    "title": "Fix login retry",
+    "busy": false,
+    "waitingForHuman": false,
+    "latestTurn": {
+      "turnSeq": 1,
+      "agent": "worker-default",
+      "outcome": "done",
+      "endedAt": 1700000040000
+    },
+    "messages": [
+      {
+        "id": 11,
+        "at": "2026-01-01T00:00:40Z",
+        "role": "assistant",
+        "kind": "text",
+        "text": "Fixed the retry backoff and verified unit tests pass.",
+        "turn": 1,
+        "outcome": "done",
+        "agent": "worker-default"
+      }
+    ],
+    "nextMessageId": 11,
+    "hasMore": false
+  },
+  "deliverRequest": {
+    "operationId": "op-deliver-1",
+    "topicId": "web:main/th-100",
+    "text": "Task work-101 completed in ?t=th-201.",
+    "source": "super-agent:follow",
+    "sourceTopicId": "web:main/th-201",
+    "workId": "work-101"
+  },
+  "deliverResult": {
+    "topicId": "web:main/th-100",
+    "conversationKey": "web:t:main:th-100",
+    "status": "queued",
+    "source": "super-agent:follow",
+    "workId": "work-101",
+    "deduplicated": false
   }
 }

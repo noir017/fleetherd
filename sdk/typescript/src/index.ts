@@ -238,6 +238,9 @@ export {
   resetTopicSession,
   setTopicVisibility,
   setTopicStatus,
+  createOrdinaryTopic,
+  readTopicMessages,
+  deliverTopicMessage,
   type CloseTopicParams,
   type CloseTopicResult,
   type EnsureTopicParams,
@@ -284,6 +287,14 @@ export {
   type TopicStatus,
   type SetTopicStatusParams,
   type SetTopicStatusResult,
+  type CreateOrdinaryTopicParams,
+  type CreateOrdinaryTopicResult,
+  type ReadTopicMessagesParams,
+  type TopicMessageItem,
+  type TopicLatestTurnSummary,
+  type ReadTopicMessagesResult,
+  type DeliverTopicMessageParams,
+  type DeliverTopicMessageResult,
 } from './topics.js';
 
 export type {

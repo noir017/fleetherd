@@ -11,6 +11,8 @@ import {
   conversationKey,
   describeConversation,
   formatAddress,
+  formatTarget,
+  parseTarget,
   type ConversationAddress,
   type ConversationRef,
 } from '../core/conversation.js';
@@ -1433,6 +1435,251 @@ export class ConversationRegistry {
   }
 
   /**
+   * Open a normal (non-managed) topic following manual topic creation rules: explicit agent/host/cwd/project
+   * take priority; otherwise use the default ordinary agent (`resolveAgent` -> `routing.default`) and its
+   * default server working directory (`resolveAgentCwd`). Disabling a plugin leaves the topic intact.
+   */
+  async createOrdinaryTopic(opts: {
+    platform: string;
+    channel: string;
+    under?: ConversationAddress;
+    agentId?: string;
+    host?: string;
+    cwd?: string;
+    project?: string;
+    title?: string;
+    task?: string;
+    source?: string;
+    workId?: string;
+    model?: string;
+    effort?: string;
+  }): Promise<{
+    key: ConversationId;
+    topicId: string;
+    platform: string;
+    address: ConversationAddress;
+    link: string;
+    agentId: string;
+    host?: string;
+    cwd: string;
+    title: string;
+    deliveryStatus?: 'started' | 'queued';
+  }> {
+    const adapter = this.platforms.get(opts.platform);
+    if (!adapter?.capabilities.thread) {
+      throw new Error(`platform instance "${opts.platform}" cannot open a topic`);
+    }
+    if (this.turns.draining) throw new Error('the gateway is restarting');
+
+    const def = this.resolveOrdinaryAgent({
+      platform: opts.platform,
+      channel: opts.channel,
+      agentId: opts.agentId,
+      host: opts.host,
+    });
+    const dirSpec = opts.cwd?.trim() || opts.project?.trim();
+    const cwd = dirSpec ? taskDirectory(def, dirSpec) : resolveAgentCwd(def);
+    const title = ordinaryTopicTitle(opts.title, opts.task, def.id);
+    const opened = (
+      await adapter.createThread(
+        { address: { channel: opts.channel }, messageId: '' },
+        title,
+        opts.under ? { under: opts.under } : undefined
+      )
+    ).address;
+    const conv = this.conversationAt(opts.platform, opened);
+    if (!conv) throw new Error('the new topic does not map to a conversation under this scope');
+
+    this.keptAtOnce(() => {
+      this.store?.setConversationCwd(conv.key, def.id, cwd);
+      this.store?.setConversationTitle(conv.key, def.id, title, true);
+      this.store?.recordLane(conv.key, def.id, opts.platform, opened, this.clock.now());
+      if (opts.model) this.store?.setConversationChoice(conv.key, def.id, 'model', opts.model);
+      if (opts.effort) this.store?.setConversationChoice(conv.key, def.id, 'effort', opts.effort);
+      this.ensureState(conv.key, opts.platform, def.id, { fresh: true });
+    });
+    adapter.workbench?.refreshWorkdir(opened);
+
+    let deliveryStatus: 'started' | 'queued' | undefined;
+    const taskText = opts.task?.trim();
+    if (taskText) {
+      const header = formatDeliveryHeader(opts.source ?? 'plugin', opts.workId);
+      const outcome = await this.delegation.handTo(conv.key, opts.platform, opened, opts.task!, header, {
+        queue: true,
+        promptText: `${header}\n\n${opts.task!}`,
+      });
+      deliveryStatus = outcome === 'queued' ? 'queued' : 'started';
+    }
+
+    const topicId = formatTarget(opts.platform, opened);
+    const link = opened.thread ? `?t=${encodeURIComponent(opened.thread)}` : topicId;
+    const host = agentPlaceOf(def);
+    return {
+      key: conv.key,
+      topicId,
+      platform: opts.platform,
+      address: opened,
+      link,
+      agentId: def.id,
+      ...(host ? { host } : {}),
+      cwd,
+      title,
+      ...(deliveryStatus ? { deliveryStatus } : {}),
+    };
+  }
+
+  /** Resolve a topic reference (canonical target `platform:channel[/thread]` or conversationKey) to live metadata. */
+  resolveTopicTarget(ref: string): {
+    key: ConversationId;
+    topicId: string;
+    platform: string;
+    address: ConversationAddress;
+    link: string;
+    agentId: string;
+    host?: string;
+    cwd: string;
+    title?: string;
+    isPrivate: boolean;
+  } | undefined {
+    const trimmed = ref.trim();
+    if (!trimmed) return undefined;
+
+    const direct = this.resolveTopicTargetByKey(trimmed);
+    if (direct) return direct;
+
+    const parsed = this.parsePlatformTarget(trimmed);
+    if (!parsed) return undefined;
+    const conv = this.conversationAt(parsed.platform, parsed.address);
+    if (!conv) return undefined;
+    const rec = this.store?.recordOf(conv.key);
+    const bound = this.boundAgentFor(conv.key, '');
+    if (!rec && !bound && !this.conversations.has(conv.key)) return undefined;
+    const agentId = bound || rec?.agent || resolveAgent(this.config, {
+      platform: parsed.platform,
+      channel: parsed.address.channel,
+      user: '',
+      kind: this.ordinaryRouteKind(parsed.platform),
+    }).agentId;
+    return this.describeTopicTarget(conv.key, parsed.platform, parsed.address, agentId, rec?.title);
+  }
+
+  private resolveTopicTargetByKey(trimmed: string) {
+    const byKey = this.store?.recordOf(trimmed);
+    if (byKey?.lane) {
+      const address: ConversationAddress = {
+        channel: byKey.lane.channel,
+        ...(byKey.lane.thread ? { thread: byKey.lane.thread } : {}),
+      };
+      return this.describeTopicTarget(trimmed, byKey.lane.platform, address, byKey.agent, byKey.title);
+    }
+    const liveState = this.conversations.get(trimmed);
+    const liveLane = this.laneOf(trimmed);
+    if (liveState && liveLane) {
+      return this.describeTopicTarget(
+        trimmed,
+        liveLane.platformId,
+        liveLane.address,
+        liveState.agentId,
+        this.store?.conversationTitle(trimmed)
+      );
+    }
+    return undefined;
+  }
+
+  private parsePlatformTarget(trimmed: string): { platform: string; address: ConversationAddress } | undefined {
+    const instances = new Set(this.platforms.keys());
+    try {
+      const target = parseTarget(trimmed, instances);
+      if (!target.platform) return undefined;
+      return { platform: target.platform, address: target.address };
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Deliver a cross-session message with explicit source attribution, always queued behind running turns. */
+  async deliverToTopic(opts: {
+    key: ConversationId;
+    platform: string;
+    address: ConversationAddress;
+    text: string;
+    source: string;
+    workId?: string;
+  }): Promise<'started' | 'queued'> {
+    const header = formatDeliveryHeader(opts.source, opts.workId);
+    const outcome = await this.delegation.handTo(opts.key, opts.platform, opts.address, opts.text, header, {
+      queue: true,
+      promptText: `${header}\n\n${opts.text}`,
+    });
+    return outcome === 'queued' ? 'queued' : 'started';
+  }
+
+  private describeTopicTarget(
+    key: ConversationId,
+    platform: string,
+    address: ConversationAddress,
+    agentId: string,
+    title?: string
+  ) {
+    const def = findAgent(this.config, agentId);
+    const host = def ? agentPlaceOf(def) : undefined;
+    const cwd = def ? resolveConversationCwd(def, key, this.store) : '';
+    const topicId = formatTarget(platform, address);
+    const link = address.thread ? `?t=${encodeURIComponent(address.thread)}` : topicId;
+    return {
+      key,
+      topicId,
+      platform,
+      address,
+      link,
+      agentId,
+      ...(host ? { host } : {}),
+      cwd,
+      ...(title ? { title } : {}),
+      isPrivate: def?.private === true,
+    };
+  }
+
+  private resolveOrdinaryAgent(opts: {
+    platform: string;
+    channel: string;
+    agentId?: string;
+    host?: string;
+  }): AgentDef {
+    const wantedAgent = opts.agentId?.trim();
+    const wantedHost = opts.host?.trim();
+    if (wantedAgent) {
+      const def = findAgent(this.config, wantedAgent);
+      if (!def) throw new Error(`no agent "${wantedAgent}" is configured`);
+      if (def.private) throw new Error(`agent "${wantedAgent}" is private`);
+      if (wantedHost && !agentMatchesHost(def, wantedHost)) {
+        throw new Error(`agent "${wantedAgent}" is on "${agentPlaceOf(def) ?? 'local'}", not "${wantedHost}"`);
+      }
+      return def;
+    }
+    const defaultId = resolveAgent(this.config, {
+      platform: opts.platform,
+      channel: opts.channel,
+      user: '',
+      kind: this.ordinaryRouteKind(opts.platform),
+    }).agentId;
+    const defaultDef = findAgent(this.config, defaultId);
+    if (wantedHost) {
+      if (defaultDef && !defaultDef.private && agentMatchesHost(defaultDef, wantedHost)) return defaultDef;
+      const matched = this.config.agents.find((a) => !a.private && agentMatchesHost(a, wantedHost));
+      if (!matched) throw new Error(`no non-private agent is configured on host "${wantedHost}"`);
+      return matched;
+    }
+    if (!defaultDef) throw new Error(`default agent "${defaultId}" is not configured`);
+    if (defaultDef.private) throw new Error(`agent "${defaultId}" is private`);
+    return defaultDef;
+  }
+
+  private ordinaryRouteKind(platformId: string): 'direct' | 'group' {
+    return this.config.platforms[platformId]?.type === 'webui' ? 'direct' : 'group';
+  }
+
+  /**
    * Make a plugin's topic that cannot be worked in (managedDefect) what is asked for now, in its place: its name and what
    * was said there stay. What an agent did there under a wrong roof is not gone on with. It stays as it was when this fails.
    */
@@ -1976,4 +2223,24 @@ function snapshotRecord(record: ConversationRecord | undefined):
     ...(record.model !== undefined ? { model: record.model } : {}),
     ...(record.effort !== undefined ? { effort: record.effort } : {}),
   };
+}
+
+function ordinaryTopicTitle(explicit: string | undefined, task: string | undefined, fallback: string): string {
+  const direct = explicit?.trim();
+  if (direct) return direct;
+  const firstLine = task?.trim().split(/\r?\n/, 1)[0]?.trim();
+  if (!firstLine) return fallback;
+  return firstLine.length > 60 ? `${firstLine.slice(0, 57)}...` : firstLine;
+}
+
+function formatDeliveryHeader(source: string, workId?: string): string {
+  const cleanSource = source.trim() || 'plugin';
+  const cleanWork = workId?.trim();
+  return cleanWork ? `[from: ${cleanSource} | work: ${cleanWork}]` : `[from: ${cleanSource}]`;
+}
+
+function agentMatchesHost(def: AgentDef, wantedHost: string): boolean {
+  const place = agentPlaceOf(def);
+  if (place === wantedHost || def.host === wantedHost) return true;
+  return wantedHost === 'local' && !def.host;
 }

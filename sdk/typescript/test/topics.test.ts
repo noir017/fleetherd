@@ -21,6 +21,9 @@ import {
   pauseAllTopics,
   resumeAllTopics,
   resetTopicSession,
+  createOrdinaryTopic,
+  readTopicMessages,
+  deliverTopicMessage,
   type TopicRpcCaller,
 } from '../src/index.js';
 
@@ -266,4 +269,45 @@ test('topics-manage full reply fixtures and getTopicTurn parameters', async () =
   assert.equal(unavailable.fullReplyStatus, 'unavailable');
   assert.equal(unavailable.fullReply, undefined);
   assert.equal(unavailable.turn, undefined);
+});
+
+test('topics-manage ordinary topic creation, incremental read, and cross-session delivery fixtures', async () => {
+  const fixture = JSON.parse(fs.readFileSync(FIXTURE_PATH, 'utf8')) as Record<string, unknown>;
+  const calls: Array<{ method: string; params?: Record<string, unknown> }> = [];
+  const results = [
+    fixture.createOrdinaryResult,
+    fixture.readMessagesResult,
+    fixture.deliverResult,
+  ];
+  let idx = 0;
+  const caller: TopicRpcCaller = {
+    async request<TResult>(method: string, params?: Record<string, unknown>): Promise<TResult> {
+      calls.push({ method, ...(params ? { params } : {}) });
+      return results[idx++] as TResult;
+    },
+  };
+
+  const created = await createOrdinaryTopic(
+    caller,
+    fixture.createOrdinaryRequest as Parameters<typeof createOrdinaryTopic>[1]
+  );
+  assert.equal(calls[0]?.method, TOPICS_METHODS.createOrdinary);
+  assert.equal(created.agentId, 'worker-default');
+  assert.equal(created.link, '?t=th-201');
+
+  const read = await readTopicMessages(
+    caller,
+    fixture.readMessagesRequest as Parameters<typeof readTopicMessages>[1]
+  );
+  assert.equal(calls[1]?.method, TOPICS_METHODS.readMessages);
+  assert.equal(read.nextMessageId, 11);
+  assert.equal(read.messages.length, 1);
+
+  const delivered = await deliverTopicMessage(
+    caller,
+    fixture.deliverRequest as Parameters<typeof deliverTopicMessage>[1]
+  );
+  assert.equal(calls[2]?.method, TOPICS_METHODS.deliver);
+  assert.equal(delivered.status, 'queued');
+  assert.equal(delivered.workId, 'work-101');
 });
