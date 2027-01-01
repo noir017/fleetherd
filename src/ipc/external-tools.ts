@@ -551,9 +551,8 @@ export function externalToolDefinition(name: ExternalToolName, opts?: ExternalTo
         description: tool.description,
         inputSchema: withTopicParam(
           toolInputSchema(tool),
-          'the topic you are in (web:main/<id>). Pass it with every background, add, edit, pause, resume and rm, also when channel is given: ' +
-            'the card that shows the person the change is posted there, and without it they may see none. channel is only where the task posts ' +
-            '(the topic itself when left out). fail needs it: it reports the scheduled run going on there. When you do not know it, the tasks tool\'s list without a topic shows it. Leave it out only when you are in no topic'
+          'current topic (web:main/<id>). Pass it with every background, add, edit, pause, resume and rm, also when channel is given ' +
+            '(card posts here; channel only sets output), and fail. If unknown, tasks list without topic shows it'
         ),
         annotations: TASKS_ANNOTATIONS,
       };

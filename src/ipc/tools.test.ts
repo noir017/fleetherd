@@ -69,6 +69,19 @@ describe('toolInputSchema', () => {
     expect(toolInputSchema(tool('schedule')).required).toEqual(['action']);
   });
 
+  it('keeps the schedule tool definition concise while retaining critical usage rules', () => {
+    const s = tool('schedule');
+    const schema = toolInputSchema(s);
+    const p = schema.properties as Record<string, { description?: string }>;
+    const jsonBytes = Buffer.byteLength(JSON.stringify({ name: s.name, description: s.description, inputSchema: schema }));
+    expect(jsonBytes).toBeLessThanOrEqual(3600);
+    expect(s.description).toMatch(/^Long command.*background.*\bbash\b.*do not poll/i);
+    expect(s.description).toMatch(/\badd\b.*cron\/at/i);
+    expect(s.description).toMatch(/Ask first if time, tz, or target is unclear/i);
+    expect(p.timeout?.description).toMatch(/unit.*ms\/s\/m\/h/i);
+    expect(p.wake?.description).toMatch(/fixed: this topic; new\/daily: agent\/model/i);
+  });
+
   it('leaves --keep-context to the command line: a parameter is paid for in every request', () => {
     // The person decided it (2026-12-25): the refusal says how, when it is needed (core/schedule.ts withReason).
     const flags = REVERSE_COMMANDS.find((c) => c.usage.startsWith('schedule'))!.options.map((o) => o.flags);
