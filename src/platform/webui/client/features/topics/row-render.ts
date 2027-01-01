@@ -1,10 +1,8 @@
 import { resolveLocalizedText } from '../../../../../core/localized-text.js';
 import { getLocale, t as tr } from '../../i18n/index.js';
 import { text } from '../../services/api.js';
-import { type IterateHere, iterateHere, iterateJob, iterateLine, iterateNeeds, iterateState, iterateStateHere } from '../iterate/words.js';
 import { ageHtml } from './age.js';
 import { displayParents } from './group.js';
-import { activeIterTopicIds, isFinishedCacheCurrent, isTopicInFinishedHistory, type FinishedSubagentState } from './iterate-subagents.js';
 import { clockTitleHtml, runTitleParts } from './title.js';
 import { agentOf, agentTagHtml, isDraftTopic, rowRunning, splitTitle, subtreeOf } from './tree.js';
 import { isManagedSectionMain, isPluginPinned } from './tree.js';
@@ -73,7 +71,6 @@ export interface TreeRowRenderContext {
   readonly offTitle: (host: string) => string;
   readonly now?: number;
   readonly filtering?: boolean;
-  readonly iterFinishedState?: (iterId: string) => FinishedSubagentState | undefined;
 }
 
 function isRowNested(row: TreeRow): boolean {
@@ -86,7 +83,7 @@ function canShowReviewDot(t: Topic, nested: boolean): boolean {
 }
 
 function isPriorityReviewDot(t: Topic): boolean {
-  return isManagedSectionMain(t) || t.iterate?.role === 'main';
+  return isManagedSectionMain(t);
 }
 
 function dotClassFor(t: Topic, isRunning: boolean, nested: boolean): string {
@@ -137,25 +134,8 @@ function dotHtmlFor(t: Topic, isRunning: boolean, icons: TopicIcons, nested: boo
   return `<span class="${cls}" title="${text(mon.title)}" aria-label="${text(mon.title)}">${mon.inner}</span>`;
 }
 
-function foldCountOf(row: TreeRow, ctx: TreeRowRenderContext): number {
-  if (ctx.filtering || row.t.iterate?.role !== 'main') return row.kids;
-  const iterId = row.t.iterate.id;
-  const iterRow = row.t.iterate.row;
-  const summaryFinished = iterRow?.subagents?.finished ?? 0;
-  const state = ctx.iterFinishedState?.(iterId);
-  const currentState = isFinishedCacheCurrent(state, summaryFinished) ? state : undefined;
-  const finishedCount = currentState ? currentState.total : summaryFinished;
-  if (finishedCount <= 0) return row.kids;
-  const activeIds = activeIterTopicIds(iterRow);
-  let overlap = 0;
-  for (const child of ctx.topics) {
-    if (child.parent === row.t.id && isTopicInFinishedHistory(child, iterId, activeIds, currentState)) overlap++;
-  }
-  return row.kids + Math.max(0, finishedCount - overlap);
-}
-
 function foldButtonHtml(row: TreeRow, ctx: TreeRowRenderContext): string {
-  const count = foldCountOf(row, ctx);
+  const count = row.kids;
   if (!count) return '';
   const titleKey = row.shut
     ? count > 1
@@ -249,19 +229,6 @@ function managedStatusHtml(t: Topic): string {
   return `<span class="topic-managed-status"${tip ? ` title="${text(tip)}"` : ''}>${text(label)}</span>`;
 }
 
-/** The topic whose agent a row names: in an iteration's main one and in the job under way, the one at work; else its own. */
-function atWorkOf(t: Topic, ctx: TreeRowRenderContext): Topic {
-  if (!t.iterate) return t;
-  const here = iterateHere(t, ctx.topics);
-  const { role, job } = t.iterate ?? {};
-  if (!here || here.done || (role !== 'main' && (role !== 'worker' || job === undefined))) return t;
-  const { row } = here;
-  if (iterateState(row, ctx.now ?? Date.now()).tone !== 'run') return t;
-  const id = row.phase === 'work' ? row.topics.worker : row.phase === 'check' ? row.topics.reviewer : undefined;
-  const at = id ? ctx.topicById(id) : null;
-  return at && agentOf(at) ? at : t;
-}
-
 /** A topic's line as a row says it: a command it wants to run is named as one. */
 function lineOf(t: Topic): string {
   if (!t.line) return '';
@@ -296,40 +263,6 @@ function rowDetailHtml(t: Topic, ctx: TreeRowRenderContext, untitled: boolean, n
   return topicDirHtml(t, ctx.offSince, ctx.offTitle, ctx.icons);
 }
 
-function jobDetailHtml(t: Topic, here: IterateHere, now: number): string {
-  return t.iterate?.role !== 'reviewer' ? `<span class="topic-dir topic-iterate">${text(iterateStateHere(here, now).text)}</span>` : '';
-}
-
-/**
- * What an iteration's topic says under its name. The main one: what it asks, else the job, where that
- * stands and how many wait. A job's: where that job stands, on the worker's row only, which the
- * reviewer's hangs from. One jobs are picked in: that they are. Their directory is a copy the gateway made, which tells a person nothing.
- */
-function mainSubagentsHtml(sub: NonNullable<NonNullable<Topic['iterate']>['row']>['subagents']): string {
-  if (!sub) return '';
-  const title = tr('topics.iterSubagentsTitle', { total: sub.total, running: sub.running });
-  const label = tr('topics.iterSubagents', { total: sub.total, running: sub.running });
-  return `<span class="topic-iter-subagents${sub.running > 0 ? ' is-running' : ''}" title="${text(title)}">${text(label)}</span>`;
-}
-
-function iterateDetailHtml(t: Topic, ctx: TreeRowRenderContext): string | undefined {
-  const here = iterateHere(t, ctx.topics);
-  if (!here) return undefined;
-  const { row } = here;
-  const now = ctx.now ?? Date.now();
-  const { role, job } = t.iterate!;
-  if (role === 'main') {
-    const line = t.line && (row.asks.length > 0 || t.stage === 'review' || t.stage === 'failed') ? t.line : iterateLine(row, now);
-    const counts = mainSubagentsHtml(row.subagents);
-    const sep = counts && line ? '<span class="topic-sep" aria-hidden="true">·</span>' : '';
-    return `${counts}${sep}<span class="topic-dir topic-iterate${iterateNeeds(row) ? ' needs' : ''}">${text(line)}</span>`;
-  }
-  if (here.done || job !== undefined || role === 'pick') return jobDetailHtml(t, here, now);
-  const theirs = row.status === 'running' && row.phase === (role === 'worker' ? 'work' : 'check');
-  const line = theirs ? `${iterateJob(row)} · ${iterateState(row, now).text}` : tr('iter.standby');
-  return `<span class="topic-dir topic-iterate">${text(line)}</span>`;
-}
-
 function wbMetaHtml(
   row: TreeRow,
   o: TreeRowOpts,
@@ -337,10 +270,10 @@ function wbMetaHtml(
   untitled: boolean,
 ): string {
   const t = row.t;
-  const outcome = t.iterate ? iterateDetailHtml(t, ctx) : o.outcome && !untitled ? outcomeDetailHtml(t, o.outcome) : undefined;
-  const hc = outcome !== undefined && !t.iterate && !o.outcome?.agent ? '' : harnessBadgeHtml(atWorkOf(t, ctx));
+  const outcome = o.outcome && !untitled ? outcomeDetailHtml(t, o.outcome) : undefined;
+  const hc = outcome !== undefined && !o.outcome?.agent ? '' : harnessBadgeHtml(t);
   const fold = foldButtonHtml(row, ctx);
-  const status = t.iterate ? '' : managedStatusHtml(t);
+  const status = managedStatusHtml(t);
   const detail = outcome ?? o.sub ?? rowDetailHtml(t, ctx, untitled, Boolean(o.needs));
   const parts = [hc, status, detail].filter(Boolean);
   if (!fold && parts.length === 0) return '';

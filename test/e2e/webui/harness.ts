@@ -371,23 +371,6 @@ export async function startGateway(options: GatewayOptions = {}): Promise<Gatewa
   };
 }
 
-interface JobTopicIds {
-  readonly worker: string;
-  readonly reviewer: string;
-}
-
-export interface IteratePageHandle {
-  readonly baseUrl: string;
-  readonly secret: string;
-  /** The main one, those of job 9, which is under way, and of two finished jobs: 6, whose topics are gone, and 8, which waits. */
-  readonly topics: { readonly main: string; readonly six: JobTopicIds; readonly eight: JobTopicIds } & JobTopicIds;
-  /** What the daemon would say or do next: its questions, its routines, its row, a finished job decided on, topics it deletes, jobs done from one number to another, one on the list begun. */
-  change(patch: { asks?: unknown[]; routines?: unknown[]; row?: Record<string, unknown>; over?: { n: number; outcome: string }; drop?: string[]; records?: { from: number; to: number }; begin?: number; entry?: { n: number } & Record<string, unknown> }): void;
-  /** What the panel was asked to do, `<op> <id> <json>` each, and the messages the topics were sent. */
-  told(): { calls: string[]; heard: Array<{ topic: string; text: string }> };
-  stop(): Promise<void>;
-}
-
 interface ServedScript {
   readonly baseUrl: string;
   /** What it printed after `READY`. */
@@ -435,19 +418,6 @@ async function serveScript(name: string, readyTimeoutMs: number): Promise<Served
     await stop();
     throw err;
   }
-}
-
-/** The page over an in-memory `IteratePanel` (iterate-server.mjs): an iteration in every state, with no agents behind it. */
-export async function startIteratePage(readyTimeoutMs = 20_000): Promise<IteratePageHandle> {
-  const page = await serveScript('iterate-server.mjs', readyTimeoutMs);
-  return {
-    baseUrl: page.baseUrl,
-    secret: TEST_SECRET,
-    topics: page.seeded as IteratePageHandle['topics'],
-    change: (patch) => page.write(patch),
-    told: () => page.told() as ReturnType<IteratePageHandle['told']>,
-    stop: page.stop,
-  };
 }
 
 export interface FormPageHandle {

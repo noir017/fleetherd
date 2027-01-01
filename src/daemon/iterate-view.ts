@@ -13,7 +13,7 @@ import { toPick, waitNow, type Step, type Steps } from '../core/iterate-due.js';
 import { budgetUntil } from '../core/iterate-when.js';
 import { formatDay, formatInZone, zonedToEpoch } from '../core/schedule.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
-import type { IteratePanelRow } from '../platform/workbench.js';
+import type { IteratePanelRow } from './iterate-panel-types.js';
 import type { IterateStore } from './iterate-store.js';
 
 /** An iteration as one line: on the page's list and its topic, and for `fleetherd iterate list` and `show`. Nothing here changes one. */

@@ -25,7 +25,6 @@ import { buildFilesPanel, type FilesMachine } from './file-panel.js';
 import { buildGitPanel } from './git-panel.js';
 import { buildHistoryPanel } from './history-panel.js';
 import { buildInstructionsPanel } from './instructions-panel.js';
-import { buildIteratePanel } from './iterate-panel.js';
 import type { IterateService } from './iterate-service.js';
 import {
   buildGatewayPluginEntriesPanel,
@@ -84,7 +83,6 @@ export function attachWorkbench(wb: WorkbenchHost, deps: WorkbenchWiringDeps): v
     });
     if (conv) deps.plugins?.notifyConversationEnded(conv.key, 'deleted');
   });
-  if (deps.iterates) wb.useIteratePanel?.(buildIteratePanel(deps.iterates, deps.instance, (id) => deps.schedules?.get(id)?.name));
   wireGatewayPlugins(wb, deps);
 
   const schedulePanel = buildSchedulePanel(deps);

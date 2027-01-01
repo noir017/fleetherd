@@ -3,7 +3,7 @@ import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { phaseOf, type Phase } from '../core/iterate.js';
 import { asVersion2 } from '../core/iterate.test-helpers.js';
-import { CODE, DOCS, gate, git, JOB, LONG, picksOne, useWorlds, willing, World } from './iterate-world.test-helpers.js';
+import { CODE, DOCS, gate, git, LONG, picksOne, useWorlds, willing, World } from './iterate-world.test-helpers.js';
 
 /** The loop from end to end: a whole round, the copies it is done in, and a gateway that is taken away in any phase. */
 

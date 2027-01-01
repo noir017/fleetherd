@@ -3,7 +3,6 @@ import type { ChangesPluginDeps } from '../features/changes/types.js';
 import type { FilesPluginDeps } from '../features/files/types.js';
 import type { GatewayPluginsPluginDeps } from '../features/gateway-plugins/types.js';
 import type { HistoryPluginDeps } from '../features/history/helpers.js';
-import type { IteratePluginDeps } from '../features/iterate/types.js';
 import { createNotificationsPlugin, type NotificationsPluginDeps } from '../features/notifications/index.js';
 import type { PalettePluginDeps } from '../features/palette/types.js';
 import type { ReaderPluginDeps } from '../features/reader/plugin.js';
@@ -22,7 +21,6 @@ import {
   createLazyFilesPlugin,
   createLazyGatewayPluginsPlugin,
   createLazyHistoryPlugin,
-  createLazyIteratePlugin,
   createLazyPalettePlugin,
   createLazyReaderPlugin,
   createLazySchedulesPlugin,
@@ -37,7 +35,6 @@ export const BUILTIN_PLUGIN_IDS = [
   'topic',
   'history',
   'schedules',
-  'iterate',
   'skills',
   'gateway-plugins',
   'notifications',
@@ -65,7 +62,6 @@ export interface BuiltinPluginsDeps {
   readonly topic?: TopicPluginDeps;
   readonly history?: HistoryPluginDeps;
   readonly schedules?: SchedulesPluginDeps;
-  readonly iterate?: IteratePluginDeps;
   readonly skills?: SkillsPluginDeps;
   readonly gatewayPlugins?: GatewayPluginsPluginDeps;
   readonly notifications?: NotificationsPluginDeps;
@@ -88,7 +84,6 @@ export function createDefaultBuiltinPluginFactories(
     topic: () => createTopicPlugin(deps.topic),
     history: () => createLazyHistoryPlugin(loader, deps.history),
     schedules: () => createLazySchedulesPlugin(loader, deps.schedules),
-    iterate: () => createLazyIteratePlugin(loader, deps.iterate),
     skills: () => createLazySkillsPlugin(loader, deps.skills),
     'gateway-plugins': () => createLazyGatewayPluginsPlugin(loader, deps.gatewayPlugins),
     notifications: () => createNotificationsPlugin(deps.notifications),

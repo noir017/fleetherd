@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { CANDIDATES } from '../core/iterate-entries.js';
 import type { IterateEntry } from '../core/iterate.js';
-import type { IteratePanelDetail, IteratePanelEntry, IteratePanelOp } from '../platform/workbench.js';
+import type { IteratePanelDetail, IteratePanelEntry, IteratePanelOp } from './iterate-panel-types.js';
 import { JOB, LONG, useWorlds, World } from './iterate-world.test-helpers.js';
 
 /** The list of jobs from the page to the state and back, what the person wants of every job and every check, and what a check comes across. */

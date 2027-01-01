@@ -29,7 +29,7 @@ import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { DEFAULT_WEBUI_MAX_TOPICS } from '../../config/platform-schemas.js';
 import type { TopicStage, TurnOutcome } from '../../types.js';
-import type { IterateMark, ManagedTopicMeta } from '../workbench.js';
+import type { ManagedTopicMeta } from '../workbench.js';
 import { pruneDamagedCopies } from '../state-file.js';
 
 /** One topic, as the page lists it. */
@@ -208,8 +208,6 @@ export interface Topic {
   line?: string;
   /** `permission` when what it waits on is leave to run something: `line` is then that command. */
   asks?: 'permission';
-  /** One of an iteration's topics (`IteratePanel.markOf`). Derived like `running`, never persisted. */
-  iterate?: IterateMark;
   /** Gateway-plugin ownership & pin metadata (`WorkbenchHost.useManagedTopicLookup`). Derived, never persisted. */
   managed?: ManagedTopicMeta;
 }

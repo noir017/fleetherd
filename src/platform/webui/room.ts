@@ -107,8 +107,6 @@ import type {
   GatewayPluginViewsPanel,
   HistoryPanel,
   InstructionsPanel,
-  IterateMark,
-  IteratePanel,
   ManagedTopicMeta,
   ManagedTopicControlActionName,
   ManagedTopicControlResult,
@@ -160,7 +158,6 @@ import {
   renderWebToolLines,
   withoutThoughts,
 } from '../web-markdown.js';
-import { iterateNewsAt, iterateStanding } from './iterate-stage.js';
 import { BookmarkStore, type BookmarkOp } from './bookmarks.js';
 import { toolGlyph } from './icons.js';
 import type {
@@ -710,8 +707,6 @@ export class WebRoom {
   private quietGone: ((ref: ConversationRef) => void) | null = null;
   /** The daemon's task list and its four operations — see `useSchedulePanel`. */
   private schedulePanel: SchedulePanel | null = null;
-  /** The iterations, for their list, pages and topic rows — see `useIteratePanel`. */
-  private iteratePanel: IteratePanel | null = null;
   /** Gateway plugin status, logs, and settings — see `useGatewayPlugins`. */
   private gatewayPluginsPanel: GatewayPluginsPanel | null = null;
   /** Isolated Webview lifecycle and rendering panel for gateway plugins. */
@@ -783,8 +778,6 @@ export class WebRoom {
   private notifier: ((notice: TopicNotice) => void) | null = null;
   /** The stage each topic was last announced in, to notice the moment one starts needing the operator. */
   private readonly lastStage = new Map<string, TopicStage>();
-  /** The latest question or pause of an iteration that was noticed, by topic (`iterateNewsAt`). */
-  private readonly lastNews = new Map<string, number>();
   /** Notifications waiting out NOTIFY_GRACE_MS, by topic. */
   private readonly notifyTimers = new Map<string, NodeJS.Timeout>();
   /** What each topic's last notification stood for: an agent that works by itself and says nothing ends nothing new. */
@@ -894,7 +887,6 @@ export class WebRoom {
     const leaf = (fits: (t: Topic) => boolean): Topic | undefined => oldest((t) => !parents.has(t.id) && fits(t));
     const victim =
       leaf((t) => this.untouched(t)) ??
-      leaf((t) => this.iterateMark(t.id)?.state === 'over') ??
       (by.scheduled ? this.runToSpare(leaf, by.quiet === true) : undefined) ??
       (by.quiet ? undefined : oldest(() => true));
     if (!victim && by.quiet) throw new TopicsFullError(`the list has its ${this.topics.maxTopics} topics, and no older run in it may make way for this one`);
@@ -1058,11 +1050,7 @@ export class WebRoom {
    * happened. The exception is a list that is all stars, where there is no room to open one.
    */
   clearTopics(): Topic {
-    const held = (id: string): boolean => {
-      const mark = this.iterateMark(id);
-      if (mark !== undefined && mark.state !== 'over') return true;
-      return this.isManagedPinnedOrPrimary(id);
-    };
+    const held = (id: string): boolean => this.isManagedPinnedOrPrimary(id);
     // The rooms as well as the list: a room is made on demand, so one can outlive its topic's row.
     for (const id of new Set([...this.rooms.keys(), ...this.topics.list().map((t) => t.id)])) {
       const kept = this.topics.get(id);
@@ -1087,7 +1075,7 @@ export class WebRoom {
     }
     this.dirCache.delete(id);
     this.launchCwdChosen.delete(id);
-    for (const known of [this.lastStage, this.lastNews, this.notified]) known.delete(id);
+    for (const known of [this.lastStage, this.notified]) known.delete(id);
   }
 
   // ── What needs the operator ─────────────────────────────────────────────────────────────────
@@ -1166,10 +1154,7 @@ export class WebRoom {
       const stage = operatorStage(t);
       const was = this.lastStage.get(t.id);
       this.lastStage.set(t.id, stage);
-      const news = iterateNewsAt(t.iterate);
-      const heard = this.lastNews.get(t.id) ?? 0;
-      if (news > heard) this.lastNews.set(t.id, news);
-      if ((stage === was && news <= heard) || !needsPerson(stage)) continue;
+      if (stage === was || !needsPerson(stage)) continue;
       if (!this.notifier || this.notifyTimers.has(t.id)) continue;
       const timer = setTimeout(() => {
         this.notifyTimers.delete(t.id);
@@ -1245,14 +1230,8 @@ export class WebRoom {
     };
   }
 
-  /** A topic's stage, and what its row says about it. An iteration's topic waits for the person only over what the iteration asks. */
-  private standing(t: Topic, room: Room | undefined, asking: boolean, bg: number, mark: IterateMark | undefined): Standing {
-    const own = this.ownStanding(t, room, asking, bg);
-    if (mark?.state === 'over') return { stage: 'idle' };
-    return mark && !asking ? iterateStanding(mark, { stage: own.stage, ...(t.seenAt !== undefined ? { seenAt: t.seenAt } : {}) }, this.locale) : own;
-  }
-
-  private ownStanding(t: Topic, room: Room | undefined, asking: boolean, bg: number): Standing {
+  /** A topic's stage, and what its row says about it. */
+  private standing(t: Topic, room: Room | undefined, asking: boolean, bg: number): Standing {
     const stage = topicStage({
       running: Boolean(room?.typing),
       asking,
@@ -1345,16 +1324,6 @@ export class WebRoom {
    */
   useSchedulePanel(panel: SchedulePanel): void {
     this.schedulePanel = panel;
-  }
-
-  /** Accept the daemon's iterations. The routes call it as it is (iterate-routes.ts); the topic rows carry its marks. */
-  useIteratePanel(panel: IteratePanel): void {
-    this.iteratePanel = panel;
-    panel.onChange(() => this.scheduleTopics());
-  }
-
-  iterates(): IteratePanel | null {
-    return this.iteratePanel;
   }
 
   /** Accept the daemon's gateway plugins panel (status, logs, and settings only). */
@@ -1495,15 +1464,6 @@ export class WebRoom {
       if (client.sessionKey && client.sessionKey === ev.sessionKey) {
         this.deliver(client, webEv, undefined, data);
       }
-    }
-  }
-
-  private iterateMark(topicId: string): IterateMark | undefined {
-    try {
-      return this.iteratePanel?.markOf(this.conversation(topicId));
-    } catch (e) {
-      console.warn('[webui] could not tell whether a topic is an iteration\'s:', e instanceof Error ? e.message : e);
-      return undefined;
     }
   }
 
@@ -2401,7 +2361,6 @@ export class WebRoom {
       const running = Boolean(room?.typing);
       const asking = this.awaitingQuestion(room);
       const bg = liveTasksOf(room);
-      const mark = this.iterateMark(t.id);
       const managed = this.managedOf(t.id);
       return {
         ...t,
@@ -2418,9 +2377,8 @@ export class WebRoom {
         term: Boolean(this.terminal?.has(t.id)),
         ...(bg > 0 ? { bg } : {}),
         msgCount: room?.msgCount ?? 0,
-        ...this.standing(topic, room, asking, bg, mark),
+        ...this.standing(topic, room, asking, bg),
         ...work,
-        ...(mark ? { iterate: mark } : {}),
         ...(managed ? { managed } : {}),
       };
     });
@@ -4186,8 +4144,6 @@ function busyBelow(id: string, topics: readonly Topic[], seen = new Set([id])): 
  */
 function worthNotifying(t: Topic, topics: readonly Topic[]): boolean {
   const stage = operatorStage(t);
-  // An iteration pushes its questions and its pauses, and nothing else (iterate-stage.ts).
-  if (t.iterate && stage !== 'answer') return false;
   if (stage === 'decide') return (t.seenAt ?? 0) < (t.outcome?.at ?? 0);
   if (stage === 'review') return !busyBelow(t.id, topics);
   return needsPerson(stage);

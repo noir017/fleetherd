@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ITERATE, type IterateSettings } from '../core/iterate.js';
-import type { IteratePanelDetail, IteratePanelOp } from '../platform/workbench.js';
+import type { IteratePanelDetail, IteratePanelOp } from './iterate-panel-types.js';
 import { DOCS, gate, LONG, useWorlds, World } from './iterate-world.test-helpers.js';
 
 /** The routines of an iteration, from the page to the project and through a gateway that goes away. */

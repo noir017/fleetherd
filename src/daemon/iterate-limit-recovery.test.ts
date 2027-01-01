@@ -3,7 +3,6 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ITERATE } from '../core/iterate.js';
 import type { IterateShowResult } from './iterate-view.js';
-import { iterateStanding } from '../platform/webui/iterate-stage.js';
 import { gate, LONG, useWorlds, World } from './iterate-world.test-helpers.js';
 
 const MINUTE = 60_000;
@@ -64,8 +63,7 @@ describe('quota-limit recovery end-to-end (R3 step 1)', () => {
     expect(w.posts.some((p) => /quota/i.test(p))).toBe(true);
 
     const detail = (await w.panel.detail(w.id))!;
-    expect(iterateStanding({ id: w.id, role: 'main', row: detail.row }, { stage: 'idle' }, 'en').line).toMatch(/quota/i);
-    expect(iterateStanding({ id: w.id, role: 'main', row: detail.row }, { stage: 'idle' }, 'zh-CN').line).toContain('额度');
+    expect(detail.row.pause?.why).toBe('quota');
 
     // Resuming immediately dispatches job #1 and lands it once quota returns.
     fail = false;

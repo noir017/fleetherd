@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { STATE_VERSION } from '../core/iterate.js';
-import type { IteratePanelDetail, IteratePanelOp } from '../platform/workbench.js';
+import type { IteratePanelDetail, IteratePanelOp } from './iterate-panel-types.js';
 import { CODE, DOCS, gate, git, JOB, LONG, picksOne, useWorlds, World } from './iterate-world.test-helpers.js';
 
 /** Jobs without a check, from the page to the project's branch: nobody is started for it, and nobody but the person can have it so. */

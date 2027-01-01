@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { expect, loginViaUi, openRightView, test } from './fixtures.js';
-import { startGateway, startIteratePage, type GatewayHandle, type IteratePageHandle } from './harness.js';
+import { startGateway, type GatewayHandle } from './harness.js';
 import { seedTopics } from './seed.js';
 
 // Every editor that can be written in sits in the page inside a lazily loaded host (plugins/lazy-extras.ts):
@@ -43,35 +43,6 @@ async function closesOnlyWithAYes(page: Page, open: () => Promise<void>, type: (
   expect(await typed()).toContain(TYPED);
   await answer(page, 'confirm');
   await expect(tabs).toHaveCount(before);
-}
-
-/** Cancel under the form of a new iteration, on a phone right beside Create, is one more way to close its tab. */
-async function cancelsOnlyWithAYes(page: Page): Promise<void> {
-  const tabs = page.locator('.wb-tab');
-  const before = await tabs.count();
-  const direction = page.locator('#it-new-direction:visible');
-  const cancel = page.locator('.it-savebar:visible').getByRole('button', { name: 'Cancel', exact: true });
-  const open = async () => {
-    await page.locator('.wb-secondary-head [data-action-id="iterate.new"]').click();
-    await expect(direction).toBeVisible();
-    await expect(tabs).toHaveCount(before + 1);
-  };
-  await open();
-  await cancel.click();
-  await expect(tabs).toHaveCount(before);
-  await expect(dialog(page)).toHaveCount(0);
-
-  await open();
-  await direction.fill(TYPED);
-  await cancel.click();
-  await expect(dialog(page)).toHaveText(/Discard this new iteration\?/);
-  await answer(page, 'cancel');
-  await expect(dialog(page)).toHaveCount(0);
-  await expect(direction).toHaveValue(TYPED);
-  await cancel.click();
-  await answer(page, 'confirm');
-  await expect(tabs).toHaveCount(before);
-  await expect(dialog(page)).toHaveCount(0);
 }
 
 interface EditorSteps {
@@ -188,11 +159,10 @@ async function leavesOnlyWithAYes(page: Page, asked: () => number, typed: () => 
 test.describe('a tab with something unsaved', () => {
   test.describe.configure({ timeout: 90_000 });
   let gateway: GatewayHandle;
-  let iterate: IteratePageHandle;
   let topicId = '';
 
   test.beforeAll(async () => {
-    [gateway, iterate] = await Promise.all([startGateway(), startIteratePage()]);
+    gateway = await startGateway();
     const seeded = await seedTopics(gateway, [{ title: TOPIC_TITLE, message: 'Look at the README.' }]);
     topicId = seeded.topics[TOPIC_TITLE] ?? '';
     const post = (route: string, body: unknown): Promise<Response> =>
@@ -204,7 +174,7 @@ test.describe('a tab with something unsaved', () => {
   });
 
   test.afterAll(async () => {
-    await Promise.all([gateway?.stop(), iterate?.stop()]);
+    await gateway?.stop();
   });
 
   test('is closed only with a yes: a file, a skill, an instruction file, a new and an edited task', async ({ page }) => {
@@ -214,55 +184,6 @@ test.describe('a tab with something unsaved', () => {
       await editor.show();
       await closesOnlyWithAYes(page, editor.open, editor.type, editor.typed, editor.names);
     }
-  });
-
-  test('is closed only with a yes: a new iteration, and the pages of one', async ({ page }) => {
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await loginViaUi(page, `${iterate.baseUrl}/?t=${iterate.topics.main}`, iterate.secret);
-    const field = (sel: string) => page.locator(`.it-editor:visible ${sel}`);
-    await openRightView(page, 'iterate');
-    await closesOnlyWithAYes(
-      page,
-      async () => {
-        await page.locator('.wb-secondary-head [data-action-id="iterate.new"]').click();
-        await expect(field('#it-new-dir')).toBeVisible();
-      },
-      () => field('#it-new-dir').fill(TYPED),
-      () => field('#it-new-dir').inputValue(),
-      /Discard this new iteration\?/,
-    );
-    await cancelsOnlyWithAYes(page);
-    for (const [tab, box] of [
-      ['direction', 'textarea[name=direction]'],
-      ['direction', 'textarea[name=status]'],
-    ] as const) {
-      await closesOnlyWithAYes(
-        page,
-        async () => {
-          await page.locator('.wb-topic-iterate .it-wait').click();
-          await field(`[data-tab-id="${tab}"]`).click();
-          await expect(field(box)).toBeVisible();
-        },
-        () => field(box).fill(TYPED),
-        () => field(box).inputValue(),
-        /sample-app/,
-      );
-    }
-    // A setting lies over the tabs until it is saved or given up, so it is asked about there.
-    await page.locator('.wb-topic-iterate .it-wait').click();
-    await field('[data-tab-id="settings"]').click();
-    await field('[data-group-item="checks"]').click();
-    const box = page.locator('#it-abc123-checks');
-    await box.fill(TYPED);
-    for (const what of ['cancel', 'confirm'] as const) {
-      await page.mouse.click(5, 5);
-      await expect(page.locator('.fh-dialog', { hasText: 'Discard the unsaved changes to Checks before the merge?' })).toBeVisible();
-      await answer(page, what);
-      if (what === 'cancel') await expect(box).toHaveValue(TYPED);
-    }
-    await expect(box).toHaveCount(0);
-    await field('[data-group-item="checks"]').click();
-    await expect(box).toHaveValue('');
   });
 
   test('keeps the page from a reload or a closed browser tab: a file, a skill, an instruction file, a new and an edited task', async ({ page }) => {
@@ -313,21 +234,5 @@ test.describe('a tab with something unsaved', () => {
     await version.click();
     await reloaded;
     expect(asked()).toBe(1);
-  });
-
-  test('keeps the page from a reload: a new iteration, and the pages of one', async ({ page }) => {
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await loginViaUi(page, `${iterate.baseUrl}/?t=${iterate.topics.main}`, iterate.secret);
-    const asked = stayWhenAsked(page);
-    const field = (sel: string) => page.locator(`.it-editor:visible ${sel}`);
-    await openRightView(page, 'iterate');
-    await page.locator('.wb-secondary-head [data-action-id="iterate.new"]').click();
-    await field('#it-new-dir').fill(TYPED);
-    await leavesOnlyWithAYes(page, asked, () => field('#it-new-dir').inputValue());
-
-    await page.locator('.wb-topic-iterate .it-wait').click();
-    await field('[data-tab-id="direction"]').click();
-    await field('textarea[name=direction]').fill(TYPED);
-    await leavesOnlyWithAYes(page, asked, () => field('textarea[name=direction]').inputValue());
   });
 });

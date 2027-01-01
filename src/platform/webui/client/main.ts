@@ -28,9 +28,7 @@ import {
   type TopicEditorToolDescriptor,
 } from './features/topic/editor/index.js';
 import { LaunchCache, type LaunchSnapshot } from './features/topic/launch-cache.js';
-import type { IterateRecordsResponse } from './features/iterate/types.js';
-import { iterateHere } from './features/iterate/words.js';
-import { stClock, type TopicStatusDeps } from './features/topic/status/index.js';
+import { stClock } from './features/topic/status/index.js';
 import type { AskFormDrafts } from './features/topic/transcript/ask-form.js';
 import type {
   HandoffAction,
@@ -45,7 +43,7 @@ import type { FilesPluginDeps, TopicAgentPlace } from './features/files/types.js
 import { xhrUpload } from './features/files/upload.js';
 import { isBeforeLoaded, isRowCurrent, planStreamTopics, withinBacklog, type TopicSnapshotPayload } from './features/topics/index.js';
 import type { HistoryReadResponse } from './features/history/helpers.js';
-import { countWaiting, subtreeOf, waitingTopics, withoutOver } from './features/topics/tree.js';
+import { countWaiting, subtreeOf, waitingTopics } from './features/topics/tree.js';
 import type { DraftTopic, ListView } from './features/topics/types.js';
 import { createSkillSearchesSource } from './features/skills/searches-source.js';
 import {
@@ -1206,9 +1204,8 @@ function openDraftRow(rt: AppRuntime, key: string): void {
   paintTopicList(rt);
 }
 
-/** The topics the lists show and a search finds: all but those of finished jobs, neither open nor starred. */
 function shownTopics(state: AppState): readonly Topic[] {
-  return withoutOver(state.topics, (id) => sessionsForTopic(state, id).length > 0);
+  return state.topics;
 }
 
 /** The list's rows: one per draft without an id, before the topics. */
@@ -1272,28 +1269,6 @@ function buildDecisionDeps(rt: AppRuntime): NonNullable<TranscriptDeps['decision
     },
     othersWaiting: (id) => waitingTopics(listView(rt)).filter((t) => t.id !== id).length,
     goNext: (id) => void rt.commands.execute('topics.nextWaiting', id),
-  };
-}
-
-function iterateStripDeps(rt: AppRuntime, els: TopicEditorElements): NonNullable<TopicStatusDeps['iterate']> {
-  const run = (command: string, ...args: unknown[]): void => void rt.commands.execute(command, ...args);
-  return {
-    el: els.iterateEl,
-    costEl: els.iterateCostEl,
-    clear: (id) => run('iterate.clear', id),
-    input: els.input,
-    hereOf: (id) => iterateHere(topicById(rt.state, id), rt.state.topics),
-    outcomeOf: async (id, job) => {
-      const { records } = await rt.api.getJson<IterateRecordsResponse>(`/api/iterate/records?id=${encodeURIComponent(id)}`);
-      const record = records.find((r) => r.key === String(job));
-      return !record || record.outcome === 'waiting' ? undefined : record;
-    },
-    actions: {
-      open: (id, tab, job) => run('iterate.open', id, tab, job),
-      op: (id, op) => run('iterate.op', id, op),
-      menu: (id, anchor) => run('iterate.menu', id, anchor),
-      goTopic: (id) => switchTopic(rt, id),
-    },
   };
 }
 
@@ -1374,11 +1349,6 @@ function keepReadingGone(rt: AppRuntime, was: readonly Topic[]): void {
   const known = new Set(rt.state.topics.map((t) => t.id));
   const main = mainSession(rt.state);
   if (!was.length && main?.topicId && !known.has(main.topicId)) return readLost(rt, main.topicId);
-  for (const session of [...rt.state.sessions.values()]) {
-    const topic = known.has(session.topicId) || rt.state.deletedHere.has(session.topicId) ? undefined : was.find((t) => t.id === session.topicId);
-    const up = topic?.iterate && rt.state.topics.find((t) => t.iterate?.row && t.iterate.id === topic.iterate?.id);
-    if (topic && up) keepReading(rt, session, topic, up.id);
-  }
 }
 
 function readLost(rt: AppRuntime, id: string): void {
@@ -2237,10 +2207,6 @@ function buildTranscriptDeps(rt: AppRuntime, els: TopicEditorElements, getTopicI
       void jumpToMessage(rt, session, msgId);
     },
     decision: buildDecisionDeps(rt),
-    iterate: {
-      rowOf: (id: string) => topicById(state, id)?.iterate?.row,
-      openDirection: (id: string) => void rt.commands.execute('iterate.open', id, 'direction'),
-    },
   };
 }
 
@@ -2251,7 +2217,6 @@ function buildStatusDeps(rt: AppRuntime, els: TopicEditorElements, getTopicId: (
     statusEl: els.statusEl,
     planEl: els.planEl,
     goalEl: els.goalEl,
-    iterate: iterateStripDeps(rt, els),
     pendingQueueEl: els.pendingQueueEl,
     askBar: {
       el: els.askBarEl,
@@ -2320,7 +2285,6 @@ function buildComposerDeps(rt: AppRuntime, els: TopicEditorElements, getTopicId:
         const cards = s.editor?.transcript;
         if (accepted) cards?.decision.accepted(id);
         else cards?.decision.sync();
-        if (accepted) cards?.iterateAsks.accepted(id);
       }
     },
     draftKey: () => (isDraft(session) ? session.pending.key : ''),
@@ -2394,9 +2358,6 @@ function buildTopicPluginDeps(rt: AppRuntime): Pick<BuiltinPluginsDeps, 'topics'
       canOpenInNewTab: () => shell.getMode() === 'desktop',
       canOpenInNewWindow: () => canOpenTopicWindow(shell),
       onOpenInNewWindow: (id) => openTopicWindow(rt, id),
-      onOpenIterateSubagent: (id, title) => {
-        void openTalk(rt, id, title, { notifyUnavailable: true });
-      },
       onGoToWaiting: (id) => goToWaiting(rt, id),
       onCreateTopic: () => createTopic(rt),
       ...(rt.boot.files ? { files: { api: rt.api, open: (b: FilesPanelBookmark) => openBookmark(rt, b) } } : {}),
@@ -2503,16 +2464,6 @@ function buildTopicPluginDeps(rt: AppRuntime): Pick<BuiltinPluginsDeps, 'topics'
   };
 }
 
-function buildIterateDeps(rt: AppRuntime): NonNullable<BuiltinPluginsDeps['iterate']> {
-  return {
-    overlays: rt.overlays,
-    notify: (msg) => rt.shell.notify(msg),
-    offline: () => rt.state.offline,
-    getOnScreen: () => rt.readsService.onScreen(),
-    talks: { recorded: rt.boot.history, open: (id, title) => void openTalk(rt, id, title) },
-  };
-}
-
 function buildFilesDeps(rt: AppRuntime, codeBlocks: (root: Element) => void): FilesPluginDeps {
   return {
     filesEnabled: Boolean(rt.boot.files),
@@ -2609,7 +2560,6 @@ function buildBuiltinDeps(rt: AppRuntime): BuiltinPluginsDeps {
       },
       onBadgeChange: () => registry.refreshActivityBadges(),
     },
-    iterate: buildIterateDeps(rt),
     skills: {
       icons: () => icons.icon,
       codeView,

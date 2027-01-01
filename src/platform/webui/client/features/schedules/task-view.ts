@@ -6,7 +6,6 @@ import { html, nothing, type TemplateResult } from '../../base/html.js';
 import { t as tr } from '../../i18n/index.js';
 import type { PluginContext, TopicInfo } from '../../plugins/api.js';
 import {
-  describeIterate,
   describeRunner,
   describeSchedule,
   describeSession,
@@ -43,7 +42,6 @@ export interface TaskViewOptions {
   readonly onRemoveTag: (tag: string) => void;
   readonly onAddTags: (raw: string, input: HTMLInputElement) => void;
   readonly onOpenTopic: (id: string) => void;
-  readonly onOpenIterate: (id: string) => void;
   readonly onTogglePrompt: () => void;
 }
 
@@ -52,18 +50,6 @@ interface KvRow {
   readonly label: string;
   readonly value: TemplateResult | string;
   readonly cls?: string;
-}
-
-/** The iteration by name, which leads there; of a deleted one there is nothing to open. */
-function iterateValue(o: TaskViewOptions, it: NonNullable<SchedulePanelTask['iterate']>): TemplateResult {
-  const name = describeIterate(it);
-  const link =
-    it.state === 'gone'
-      ? html`<span>${name}</span>`
-      : html`<button type="button" class="tp-kv-link" data-tp-iterate=${it.id} title=${it.project} @click=${() => o.onOpenIterate(it.id)}>
-          <span>${name}</span>${unsafeHTML(icon('chevronRight'))}
-        </button>`;
-  return it.state === 'on' ? link : html`${link} <span class="tp-kv-none">${tr('taskPage.iterateOver')}</span>`;
 }
 
 function topicLink(id: string, label: string, title: string, onOpen: (id: string) => void): TemplateResult {
@@ -173,7 +159,6 @@ function summaryRows(o: TaskViewOptions): KvRow[] {
     rows.push({ key: 'keepContext', label: tr('taskPage.keepContext'), value: html`<span class="tp-kv-lines">${t.keepContext}</span>`, cls: 'is-wide' });
   }
   rows.push({ key: 'target', label: tr('taskPage.postsTo'), value: targetValue(o) });
-  if (t.iterate) rows.push({ key: 'iterate', label: tr('taskPage.iterateShort'), value: iterateValue(o, t.iterate) });
   rows.push({
     key: 'cwd',
     label: tr('taskPage.directory'),

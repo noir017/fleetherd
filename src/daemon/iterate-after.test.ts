@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { setSecretEnvNames } from '../config/env-expand.js';
-import type { IteratePanelDetail, IteratePanelOp } from '../platform/workbench.js';
+import type { IteratePanelDetail, IteratePanelOp } from './iterate-panel-types.js';
 import type { ConversationId } from '../types.js';
 import { CODE, DOCS, gate, git, LONG, useWorlds, World } from './iterate-world.test-helpers.js';
 import { beganAt } from './shell-run.js';

@@ -110,8 +110,6 @@ export interface TaskFormValues {
   readonly targetOther: string;
   readonly tags: string;
   readonly priority: string;
-  /** An iteration's id; empty for none. */
-  readonly iterate: string;
 }
 
 export function errorMessage(err: unknown): string {
@@ -693,8 +691,8 @@ function initialWakeFields(
   };
 }
 
-function initialLabels({ task, fields }: TaskPageDetail): Pick<TaskFormValues, 'tags' | 'priority' | 'iterate'> {
-  return { tags: task ? task.tags.join(', ') : '', priority: String(taskPriority(task ?? undefined)), iterate: fields.iterate ?? '' };
+function initialLabels({ task }: TaskPageDetail): Pick<TaskFormValues, 'tags' | 'priority'> {
+  return { tags: task ? task.tags.join(', ') : '', priority: String(taskPriority(task ?? undefined)) };
 }
 
 export function initialFormValues(
@@ -923,9 +921,6 @@ function diffTargetAndTags(
 
   const priorityErr = diffPriority(detail, values, isNew, out);
   if (priorityErr) return priorityErr;
-
-  const iterate = diffNullableStr(values.iterate, detail.fields.iterate, isNew, false);
-  if (iterate !== undefined) out.iterate = iterate;
 
   const notifyChannels = parseTagList(values.notifyChannels);
   const prevChannels = detail.fields.notifyChannels ?? [];

@@ -8,7 +8,7 @@ import type { Desk, Iteration } from '../core/iterate.js';
 import type { OlderIteration } from '../core/iterate-older.js';
 import { asVersion2 } from '../core/iterate.test-helpers.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
-import type { IteratePanel, IteratePanelDetail, IteratePanelOp } from '../platform/workbench.js';
+import type { IteratePanel, IteratePanelDetail, IteratePanelOp } from './iterate-panel-types.js';
 import { useTempDirs } from '../test-utils/temp-dir.test-helpers.js';
 import type { ConversationId, TurnOutcome } from '../types.js';
 import { commandRunner } from './iterate-git.js';

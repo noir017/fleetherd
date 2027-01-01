@@ -19,7 +19,7 @@ import {
   type Role,
   type RoleChoice,
 } from '../core/iterate.js';
-import type { IteratePanelEdit, IteratePanelNew } from '../platform/workbench.js';
+import type { IteratePanelEdit, IteratePanelNew } from './iterate-panel-types.js';
 import type { ConversationId } from '../types.js';
 import { inspectProject, scrub } from './iterate-git.js';
 import type { IterateService } from './iterate-service.js';

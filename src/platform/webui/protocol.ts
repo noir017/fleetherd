@@ -16,7 +16,6 @@
  */
 import { z } from 'zod';
 
-import { IterateCron, IterateDirection, IterateName, IterateRoles, IterateSettingsFields, ProjectPlace } from '../../core/iterate-request.js';
 import type { ButtonSpec, MessageKind } from '../adapter.js';
 import type { TurnChangeEntry } from '../workbench.js';
 import type {
@@ -324,8 +323,6 @@ const ScheduleFormFields = z
     // Shape only, as for the tag editor's op: normalizeTags owns the rule.
     tags: z.array(z.string().max(200)).max(50),
     priority: z.number().int().safe(),
-    /** Which iteration its results go to as well: here alone (security invariant 6). */
-    iterate: z.string().regex(/^[a-z0-9]{6}$/).nullable(),
     target: ScheduleTargetRequestSchema,
   })
   .partial()
@@ -550,91 +547,6 @@ export type ScheduleEditRequest = z.infer<typeof ScheduleEditRequestSchema>;
 export type ModelChooseRequest = z.infer<typeof ModelChooseRequestSchema>;
 export type OptionChooseRequest = z.infer<typeof OptionChooseRequestSchema>;
 export type SkillOpRequest = z.infer<typeof SkillOpRequestSchema>;
-
-/**
- * An iteration's requests (platform/workbench.ts `IteratePanel`). Shapes and sizes only: what may be
- * done to it now, on which machine and to which file is the daemon's to say.
- */
-export const IterateId = z.string().regex(/^[a-z0-9]{6}$/, 'not an iteration id');
-
-const IterateReason = z.string().trim().min(1).max(4000);
-const IterateItemNo = z.number().int().min(1);
-/** One part of a job, as long as an agent may write it. */
-const IteratePart = z.string().trim().min(1).max(8000);
-/** Up to the end of 2099. */
-const IterateTime = z.number().int().min(0).max(4_102_444_800_000);
-
-/** Person-only settings accepted from the web UI page (security invariant 6). */
-const IteratePageSettingsFields = IterateSettingsFields.extend({
-  /** `null` clears the daily limit; 0 is rejected to avoid stop-vs-unlimited ambiguity. */
-  dailyTokenBudget: z.number().int().min(1).max(1_000_000_000_000).nullable().optional(),
-}).strict();
-
-export const IterateNewRequestSchema = z
-  .object({
-    name: IterateName.optional(),
-    host: z.string().regex(BOOKMARK_HOST, 'not a machine id').optional(),
-    dir: z.string().min(1).max(4096),
-    inPlace: z.boolean().optional(),
-    roles: IterateRoles.optional(),
-    settings: IteratePageSettingsFields.optional(),
-    direction: IterateDirection.optional(),
-  })
-  .strict();
-
-export const IterateEditRequestSchema = z
-  .object({ id: IterateId, name: IterateName.optional(), roles: IterateRoles.optional(), settings: IteratePageSettingsFields.optional() })
-  .strict();
-
-/** The judgements under the direction: the one file a page writes here, checked like any (security invariant 9). */
-export const IteratePageRequestSchema = z
-  .object({
-    id: IterateId,
-    text: z.string().max(1500),
-    expect: z
-      .object({
-        mtimeMs: z.number().int().min(0).optional(),
-        size: z.number().int().min(0).optional(),
-        sha256: z.string().regex(/^[0-9a-f]{64}$/, 'not a sha256').optional(),
-        missing: z.boolean().optional(),
-        force: z.boolean().optional(),
-      })
-      .strict(),
-  })
-  .strict();
-
-export const IterateOpRequestSchema = z.discriminatedUnion('op', [
-  z.object({ id: IterateId, op: z.enum(['start', 'pause', 'resume', 'clear', 'end', 'after']) }).strict(),
-  z.object({ id: IterateId, op: z.literal('go'), item: IterateItemNo.optional() }).strict(),
-  z.object({ id: IterateId, op: z.literal('skip'), item: IterateItemNo.optional(), reason: IterateReason.optional() }).strict(),
-  z.object({ id: IterateId, op: z.literal('accept'), items: z.array(IterateItemNo).min(1).max(100) }).strict(),
-  z.object({ id: IterateId, op: z.literal('refuse'), item: IterateItemNo, reason: IterateReason }).strict(),
-  z.object({ id: IterateId, op: z.literal('back'), item: IterateItemNo, text: IterateReason }).strict(),
-  z.object({ id: IterateId, op: z.literal('direction'), text: IterateDirection, version: z.number().int().min(0) }).strict(),
-  z.object({ id: IterateId, op: z.literal('dismiss'), ask: z.number().int().min(0), agree: z.boolean() }).strict(),
-  z.object({ id: IterateId, op: z.literal('add'), text: IterateReason, at: IterateTime.optional(), each: z.boolean().optional() }).strict(),
-  z.object({ id: IterateId, op: z.literal('when'), item: IterateItemNo, at: IterateTime.nullable() }).strict(),
-  // `id` is the iteration's here as everywhere, and `routine` the routine's (iterate-routes.ts `opOf`).
-  z
-    .object({
-      id: IterateId,
-      op: z.literal('routine'),
-      routine: IterateId.optional(),
-      cron: IterateCron,
-      what: IteratePart,
-      done: IteratePart.optional(),
-      verify: IteratePart,
-      touches: z.array(ProjectPlace).max(50).optional(),
-      check: z.boolean().optional(),
-      off: z.boolean().optional(),
-    })
-    .strict(),
-  z.object({ id: IterateId, op: z.literal('routineDrop'), routine: IterateId }).strict(),
-  z.object({ id: IterateId, op: z.literal('move'), item: IterateItemNo, before: IterateItemNo.nullable() }).strict(),
-  z.object({ id: IterateId, op: z.literal('verify'), item: IterateItemNo, need: z.boolean() }).strict(),
-  z.object({ id: IterateId, op: z.literal('cross'), item: IterateItemNo, reason: IterateReason.optional() }).strict(),
-  z.object({ id: IterateId, op: z.literal('delete'), waiting: z.array(IterateItemNo).max(100) }).strict(),
-]);
 
 /**
  * The file window's writes.

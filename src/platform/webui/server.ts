@@ -108,7 +108,6 @@ import {
 import { ABSOLUTE_PATH, BOOKMARK_HOST } from './bookmarks.js';
 import { inlineImageType, readableKind } from './file-kinds.js';
 import { MAX_READ_BYTES, renderReading } from './reading.js';
-import { iterateRoutes } from './iterate-routes.js';
 import { PAGE_DEFAULT_LIMIT, PAGE_MAX_LIMIT, type FilesSelector, type WebRoom, type WebuiInstance } from './room.js';
 import type { SsoRefusal, WebSso } from './sso.js';
 import { proxyRequest, proxyUpgrade, type UpstreamSet } from './terminal-proxy.js';
@@ -536,8 +535,6 @@ const GUARDED: Route[] = [
   { method: 'POST', path: '/api/schedules/edit', run: scheduleEdit },
   { method: 'GET', path: '/api/schedules/form', run: scheduleForm },
   { method: 'POST', path: '/api/schedules/add', run: scheduleAdd },
-  // The iterations: their list, one's page, and every operation on them, all of them a person's.
-  ...iterateRoutes({ send, readBody, disposition, readHead }),
   // The skills page: the gateway's managed skills, and one operation on one of them. Behind the
   // same session as everything else, and the operation is a closed union in protocol.ts — there
   // is no hard delete among the verbs, because the store has none.
@@ -865,8 +862,6 @@ const PAGE_HEADERS: Record<string, string> = {
   // script on this origin, and the reader shows an `.html` as source rather than a document. The
   // route is behind the session like everything else, and `server.test.ts` pins that no other
   // handler here carries a JavaScript content type.
-  //
-  // `media-src 'self'` is a recording an iteration's check left as proof (iterate-routes.ts).
   //
   // `style-src 'self'` is the page's stylesheet, from the same route. `'unsafe-inline'` stays
   // beside it: the script sets `style` attributes throughout (widths, positions, the drawer), and
