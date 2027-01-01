@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [4.17.0] - 2027-01-01
+
 ### Changed
 
 - **`iterations view` lists only the tasks that are not finished.** What is left out is counted in `omitted`, and `--all` (`all: true` for the plugin's `manage.view` and `view`) brings the whole list. Asking for one task, and the Web UI, work as before.
