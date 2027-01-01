@@ -74,6 +74,7 @@ export interface TranscriptMessage {
   readonly own?: boolean;
   readonly html: string;
   readonly at: number;
+  readonly endedAt?: number;
   readonly buttons?: readonly ButtonSpec[];
   readonly settings?: unknown;
   readonly wasSettings?: boolean;

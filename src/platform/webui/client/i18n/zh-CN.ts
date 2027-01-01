@@ -316,6 +316,7 @@ export const zhCN = {
   'msg.relayUnsureNote': '点了发送，网关没来得及记下结果就重启了，到那个话题里看一眼',
   'msg.notConfirmed': '未确认 — 页面在守护进程响应前已关闭，消息可能未送达。',
   'msg.notDelivered': '未送达 — Agent 未收到此消息。',
+  'steps.working': '处理中',
   'steps.done': '已处理',
   'steps.join': '，',
   'steps.readOne': '读 1 个文件',

@@ -488,14 +488,16 @@ screen, a `|` inside a cell's `` `code` `` (or written `\|`) no longer splits th
 `- [ ]` / `- [x]` items show as boxes, unticked and ticked — read-only, since ticking one would
 tell the agent nothing.
 
-**Tool calls, folded and in full.** A run of tools is one line once the agent has moved on: what it
-came to — **Done** read 2 files, ran 3 commands — how many of them failed, in red, and its time. While
-the run goes on, the step being taken stays in view under that line. Click the line to see every call, a
-row each, and again to fold it. A command the agent said the purpose of (Claude Code and Antigravity do)
-shows that instead of the command; the others show the command itself. Click a row to read the whole
-command — up to 2000 characters, where a chat app gets the first 40 (`tools.previewLimit`); its ✓ and
-duration always stay visible. **Show all** beside the time opens every row, including the ones the agent
-adds after you press it. A run of one call is just that row.
+**Tool calls, folded and in full.** While a run of tools is in progress, its header shows a spinner,
+**Working**, what has finished so far, and a live elapsed timer at the end of the line, with the step
+being taken in view below (a single in-progress step shows the spinner and live timer beside its row).
+Once the run finishes, it settles into one line — **Done** read 2 files, ran 3 commands · 12s — with any
+failed count in red and the completion time at the end of the line (a run of one call stays that row with
+its completion time). Click the line to see every call, a row each, and again to fold it. A command the
+agent said the purpose of (Claude Code and Antigravity do) shows that instead of the command; the others
+show the command itself. Click a row to read the whole command — up to 2000 characters, where a chat app
+gets the first 40 (`tools.previewLimit`); its ✓ and duration always stay visible. **Show all** beside the
+time opens every row, including the ones the agent adds after you press it.
 
 **Copy and quote under the newest reply.** Once the turn is over, the last reply keeps the two buttons
 beside its time; every other message has them in the bar that hovering or tapping it brings up.

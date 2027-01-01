@@ -1472,7 +1472,14 @@ This page can fold a line itself, so it asks for more of it and does the cutting
   so bubbles kept from before fold too; change the two together. `liveSteps` is the bubble the running turn
   ends in (`transcript/index.ts` `_readEnd`), which keeps its last row and any unfinished one in view. It is
   told from the log's order and the topic's `running`, never from a row without a ✓: a turn cut off leaves
-  those behind. `ScrollManager.keepPlace` holds the reader's place when a bubble above folds.
+  those behind. While `liveSteps` is true, the folded header (and an unfolded single-step `.one` row) shows
+  the `.sa-spin` spinner, **Working** (`steps.working`), and a live 1 s elapsed counter (`.steps-el`, updated
+  in place without touching `_sig` or other DOM nodes, and paused when the tab is hidden or switched away)
+  in place of the clock time. Once finished, `room.ts` `endedAt` (stamped on `post` and updated on each
+  `revise` for `kind: 'tools'`, persisted via `parseKept`, and derived on multi-step `historyMessages`) gives
+  the total duration (`endedAt - at`) beside **Done** and the completion `HH:MM` at the end of the line;
+  legacy messages without `endedAt` keep `at` and omit duration. `ScrollManager.keepPlace` holds the reader's
+  place when a bubble above folds.
 - **`PlatformCapabilities.toolNotes`** puts what a command is for before it (`ToolEvent.note`, from
   `agent-common.ts` `commandNote`): `Bash: {note} · "{command}"`, which `noteHtml` splits into `.tl-n` and
   `.tl-p`. No other platform asks for it, so their lines are unchanged.

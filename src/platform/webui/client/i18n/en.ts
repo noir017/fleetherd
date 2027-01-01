@@ -314,6 +314,7 @@ export const en = {
   'msg.relayUnsureNote': 'You tapped Send, and the gateway restarted before it noted the outcome. Look in that topic.',
   'msg.notConfirmed': 'Not confirmed — the page closed before the daemon answered, so this may not have arrived.',
   'msg.notDelivered': 'Not delivered — the agent never saw this.',
+  'steps.working': 'Working',
   'steps.done': 'Done',
   'steps.join': ', ',
   'steps.readOne': 'read 1 file',

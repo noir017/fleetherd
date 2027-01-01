@@ -416,26 +416,40 @@ function drawnRead(read: HistoryPanelRead): WebHistoryRead {
  */
 export function historyMessages(rows: HistoryPanelRead['messages']): WebMessage[] {
   const out: WebMessage[] = [];
-  let run: { id: number; at: number; lines: string[] } | null = null;
-  const bubble = (id: number, at: number, own: boolean, html: string, kind?: MessageKind): WebMessage => ({
+  let run: { id: number; at: number; endedAt: number; lines: string[] } | null = null;
+  const bubble = (id: number, at: number, own: boolean, html: string, kind?: MessageKind, endedAt?: number): WebMessage => ({
     id: `h${id}`,
     own,
     html,
     at,
+    ...(endedAt !== undefined ? { endedAt } : {}),
     buttons: [],
     reactions: [],
     ...(kind ? { kind } : {}),
   });
   const flush = (): void => {
     if (!run) return;
-    out.push(bubble(run.id, run.at, false, webMessageHtml('tools', run.lines.join('\n')), 'tools'));
+    out.push(
+      bubble(
+        run.id,
+        run.at,
+        false,
+        webMessageHtml('tools', run.lines.join('\n')),
+        'tools',
+        run.endedAt > run.at ? run.endedAt : undefined,
+      ),
+    );
     run = null;
   };
   for (const row of rows) {
     if (row.role === 'tool') {
       const line = row.text.split('\n', 1)[0] ?? '';
-      if (run) run.lines.push(line);
-      else run = { id: row.id, at: row.at, lines: [line] };
+      if (run) {
+        run.lines.push(line);
+        if (row.at > run.endedAt) run.endedAt = row.at;
+      } else {
+        run = { id: row.id, at: row.at, endedAt: row.at, lines: [line] };
+      }
       continue;
     }
     flush();
@@ -3047,6 +3061,7 @@ export class WebRoom {
     // A card painted a moment after its subagent ended, or one that outgrew its message there.
     const ended = rest.series !== undefined ? room.bg?.settled.find((t) => t.toolCallId === rest.series) : undefined;
     const subagentEnd = ended && subagentEndOf(ended);
+    const now = Date.now();
     const msg: WebMessage = {
       ...rest,
       ...(subagentEnd ? { subagentEnd } : {}),
@@ -3055,7 +3070,8 @@ export class WebRoom {
       // into `edit:<channel>:<messageId>`, and every topic shares the one channel, so an id
       // restarting per topic would let one topic's edits supersede another's.
       id: explicitId ?? this.nextId(),
-      at: Date.now(),
+      at: now,
+      ...(rest.kind === 'tools' ? { endedAt: now } : {}),
       buttons: rest.buttons ?? [],
       reactions: [],
     };
@@ -3132,7 +3148,11 @@ export class WebRoom {
       rec.text = text;
       // A tool or report bubble stays one: its kind was given on the send, and every edit after it
       // is the same bubble with another line or another ✓ (see SendOptions in adapter.ts).
-      rec.msg = { ...rec.msg, ...(buttons ? { buttons } : {}) };
+      rec.msg = {
+        ...rec.msg,
+        ...(rec.msg.kind === 'tools' ? { endedAt: Date.now() } : {}),
+        ...(buttons ? { buttons } : {}),
+      };
       rec.dirty = true;
     });
     if (screen) {

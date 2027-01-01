@@ -1052,6 +1052,8 @@ export interface WebMessage {
   html: string;
   /** Epoch ms, for the dim timestamp. */
   at: number;
+  /** Epoch ms when the last step in a `kind: 'tools'` bubble finished (persisted across reloads). */
+  endedAt?: number;
   /**
    * Buttons under the message. REQUIRED, and empty rather than absent when there are none.
    *
