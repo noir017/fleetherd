@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format is based on
 ### Fixed
 
 - **On a phone the model and effort sheets no longer hang off the left edge, and the line under the message box is two lines again.** The first has the agent, its permissions, the directory and the power button; the second has context, cache, quota and cost, which one line had no room for.
+- **On a phone the page no longer scrolls sideways while the project's tools are hidden.** They slid past the screen's edge, which left a scroll bar at the bottom and let the whole page be dragged aside.
 
 ## [4.17.0] - 2027-01-01
 

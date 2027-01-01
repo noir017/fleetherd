@@ -1476,5 +1476,6 @@
 .wb-topic-editor[data-quick="inset"]:has(>.wb-topic-quick:not([hidden])) :is(#log,#bar,.wb-topic-log,.wb-topic-bar){padding-right:64px}
 .wb-topic-editor[data-quick="float"] .wb-quick-box{top:10px;right:8px;transition:transform .18s ease,opacity .18s ease,visibility .18s}
 .wb-topic-editor[data-quick="float"] .wb-quick-btn{width:42px;min-height:42px}
-.wb-topic-editor[data-quick="float"] .wb-topic-quick.is-away .wb-quick-box{transform:translateX(calc(100% + 8px));opacity:0;visibility:hidden}
+/* No further than the gap beside it: past the screen's edge it made the page scroll sideways. */
+.wb-topic-editor[data-quick="float"] .wb-topic-quick.is-away .wb-quick-box{transform:translateX(8px);opacity:0;visibility:hidden}
 @media (prefers-reduced-motion:reduce){.wb-topic-editor[data-quick="float"] .wb-quick-box{transition:none}}

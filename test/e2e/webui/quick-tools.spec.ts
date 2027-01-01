@@ -61,6 +61,9 @@ test.describe("the project's tools beside the transcript", () => {
     await expect(tool(page, 'changes')).toBeVisible();
     await scroll(300);
     await expect(tool(page, 'changes')).toBeHidden();
+    // Gone, they leave nothing to scroll sideways to.
+    expect(await page.evaluate(() => [...document.querySelectorAll('.wb-topic-editor, :has(> .wb-topic-editor), .wb-group-body, .wb-root')]
+      .filter((el) => el.scrollWidth > el.clientWidth).map((el) => el.className))).toEqual([]);
     await scroll(200);
     await expect(tool(page, 'changes')).toBeVisible();
 
