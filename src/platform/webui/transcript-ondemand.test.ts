@@ -19,7 +19,7 @@ const INSTANCE: WebuiInstance = {
     type: 'webui',
     token: 'test-token',
     host: '127.0.0.1',
-    port: 0,
+    port: 3000,
     title: 'Test',
     autoRenameThread: false,
     maxTopics: 30,
