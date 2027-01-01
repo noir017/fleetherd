@@ -159,8 +159,7 @@ export interface Workspace {
    * stays a link. The file's permission bits are kept; a new file gets the umask's default.
    *
    * Throws `WorkspaceConflictError` for a stale expectation, and an ordinary error for anything
-   * else (no such directory, permission denied). On a host, more than one frame holds
-   * (`EDIT_WRITE_MAX`) can only make a new file: replacing one is a `WorkspaceReplaceError`.
+   * else (no such directory, permission denied).
    */
   writeFile(p: string, data: Uint8Array, expect: WorkspaceWriteExpect): Promise<WorkspaceWriteResult>;
   /** Make a directory and every parent it needs. */
@@ -198,7 +197,19 @@ export function workspaceOn(host: string, root: string): Workspace | undefined {
 
 type HostOps = Pick<
   RemoteHost,
-  'id' | 'run' | 'stat' | 'listDir' | 'readFile' | 'readPieces' | 'editWrite' | 'writeFile' | 'mkdirp' | 'renameEntry' | 'removeEntry'
+  | 'id'
+  | 'run'
+  | 'stat'
+  | 'listDir'
+  | 'readFile'
+  | 'readPieces'
+  | 'editWrite'
+  | 'stageWrite'
+  | 'stageCommit'
+  | 'stageAbort'
+  | 'mkdirp'
+  | 'renameEntry'
+  | 'removeEntry'
 >;
 
 export function remoteWorkspace(host: HostOps, root: string): Workspace {
@@ -263,10 +274,9 @@ const WRITE_PIECE = 1 << 20;
 const TAKE_BACK_MS = 10 * 60_000;
 
 /**
- * A new file larger than one frame: written in pieces beside its place under a hidden name, then
- * renamed into it, which the helper refuses where something is — so nobody sees half a file, and a
- * file that is there is never touched. It cannot replace one: these operations neither follow the
- * link nor keep the mode, and `editWrite`, which does, is a single frame.
+ * A file larger than one frame: streamed in 1 MiB pieces to a daemon-tracked staged file beside
+ * the resolved target, then committed with the same symlink, mode, and version-check rules as
+ * `editWrite`. The daemon deletes staged leftovers on abort, idle timeout, or gateway reset.
  */
 async function writeInPieces(
   host: HostOps,
@@ -276,62 +286,46 @@ async function writeInPieces(
 ): Promise<WorkspaceWriteResult> {
   const before = await host.stat(p, REMOTE_OP_TIMEOUT_MS);
   if (before.dir) throw new Error(`${p} is a directory`);
-  if (before.exists) throw taken(host, p, before, expect);
-  if (!expect.missing && !expect.force) throw new WorkspaceConflictError(`${p} is gone`, false);
-  const dir = path.posix.dirname(p);
-  // The helper's plain write would make the directory, and its rename has nothing to stay inside in `/`.
-  if (!(await host.stat(dir, REMOTE_OP_TIMEOUT_MS)).dir) throw new Error(`${dir} is not a directory`);
-  if (dir === '/') throw new Error(`a file over ${EDIT_WRITE_MAX >> 20} MiB cannot be written directly into / on ${host.id}`);
+  if (!expect.force) {
+    if (expect.missing) {
+      if (before.exists) throw new WorkspaceConflictError(`${p} already exists`, true, before.size, before.mtimeMs);
+    } else if (!before.exists) {
+      throw new WorkspaceConflictError(`${p} is gone`, false);
+    } else if (before.size !== expect.size || before.mtimeMs !== expect.mtimeMs) {
+      throw new WorkspaceConflictError(`${p} changed since it was read`, true, before.size, before.mtimeMs);
+    }
+  }
 
-  const tmp = path.posix.join(dir, `.fleetherd-upload-${randomUUID()}`);
-  let last: Promise<void> = Promise.resolve();
-  let moving = false;
-  const send = (request: Promise<void>): Promise<void> => {
+  const id = randomUUID();
+  let last: Promise<unknown> = Promise.resolve();
+  let committing = false;
+  let committed = false;
+  const send = <T>(request: Promise<T>): Promise<T> => {
     last = request;
     return answered(host, request);
   };
   try {
     for (let off = 0; off < data.length; off += WRITE_PIECE) {
       const piece = data.subarray(off, off + WRITE_PIECE);
-      // 0666 is what the umask is applied to, as for any new file.
-      await send(host.writeFile(tmp, piece, 0o666, { append: off > 0, timeoutMs: TAKE_BACK_MS }));
+      await send(host.stageWrite(id, p, off, piece, TAKE_BACK_MS));
     }
-    const { size = 0, mtimeMs = 0 } = await host.stat(tmp, REMOTE_OP_TIMEOUT_MS);
-    if (size !== data.length) throw new Error(`${size} of ${data.length} bytes arrived on ${host.id}`);
-    moving = true;
-    await send(moveIntoPlace(host, tmp, p, dir, expect));
-    return { mtimeMs, size };
+    committing = true;
+    const r = await send(host.stageCommit(id, p, data.length, expect, TAKE_BACK_MS));
+    committed = true;
+    if (r.ok) return { mtimeMs: r.mtimeMs, size: r.size };
+    throw new WorkspaceConflictError(`${p} changed since it was read`, r.exists, r.size, r.mtimeMs);
   } catch (e) {
-    void takeBack(host, tmp, dir, last).then((removed) => {
-      if (moving && removed === false) console.warn(`[workspace] ${host.id}: ${p} arrived after its upload was given up`);
-    });
+    if (!committed) {
+      void abortStaged(host, id, last).then((removed) => {
+        if (committing && removed === false) console.warn(`[workspace] ${host.id}: ${p} arrived after its upload was given up`);
+      });
+    }
     throw e;
   }
 }
 
-function taken(host: HostOps, p: string, there: WorkspaceStat, expect: WorkspaceWriteExpect): Error {
-  if (expect.missing && !expect.force) {
-    return new WorkspaceConflictError(`${p} already exists`, true, there.size, there.mtimeMs);
-  }
-  return new WorkspaceReplaceError(
-    `${p} already exists, and a file over ${EDIT_WRITE_MAX >> 20} MiB cannot replace one on ${host.id}: delete it first, or use another name`,
-    EDIT_WRITE_MAX
-  );
-}
-
-async function moveIntoPlace(host: HostOps, tmp: string, p: string, dir: string, expect: WorkspaceWriteExpect): Promise<void> {
-  try {
-    await host.renameEntry(tmp, p, dir, TAKE_BACK_MS);
-  } catch (e) {
-    const there = await host.stat(p, REMOTE_OP_TIMEOUT_MS);
-    if (!there.exists) throw e;
-    if ((await host.stat(tmp, REMOTE_OP_TIMEOUT_MS)).exists) throw taken(host, p, there, expect);
-    // It is in place, and only the answer was lost: what is there is ours, not a conflict.
-  }
-}
-
 /** `request`'s answer, or an error once the person has waited long enough; the request itself goes on. */
-async function answered(host: HostOps, request: Promise<void>): Promise<void> {
+async function answered<T>(host: HostOps, request: Promise<T>): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<never>((_resolve, reject) => {
     timer = setTimeout(
@@ -340,24 +334,23 @@ async function answered(host: HostOps, request: Promise<void>): Promise<void> {
     );
   });
   try {
-    await Promise.race([request, late]);
+    return await Promise.race([request, late]);
   } finally {
     clearTimeout(timer);
   }
 }
 
 /**
- * Delete what a failed write left. Only once its last request has settled: the helper runs each
- * request on its own, so one still on its way after the deletion would make the file again. Answers
- * whether there was anything to delete; undefined when it could not be done, which is logged.
+ * Discard a failed staged upload once its last request has settled, so a piece still in flight
+ * cannot recreate it afterwards. Answers whether anything was removed, or undefined on failure.
  */
-async function takeBack(host: HostOps, tmp: string, dir: string, last: Promise<void>): Promise<boolean | undefined> {
+async function abortStaged(host: HostOps, id: string, last: Promise<unknown>): Promise<boolean | undefined> {
   await last.catch(() => undefined);
   try {
-    return (await host.removeEntry(tmp, dir, TAKE_BACK_MS)).removed;
+    return (await host.stageAbort(id, TAKE_BACK_MS)).removed;
   } catch (e) {
     const why = e instanceof Error ? e.message : String(e);
-    console.warn(`[workspace] ${host.id}: ${tmp}, left by an upload that failed, could not be deleted: ${why}`);
+    console.warn(`[workspace] ${host.id}: staged upload ${id}, left by an upload that failed, could not be deleted: ${why}`);
     return undefined;
   }
 }
