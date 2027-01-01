@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -232,7 +233,31 @@ func countDone(tasks []store.Task) int {
 	return n
 }
 
+// isStuckWaitReason reports whether a wait reason means a task stopped and needs intervention
+// (excluding self-recovering quota/agent waits and explicit human-only acceptance).
+func isStuckWaitReason(reason string) bool {
+	switch reason {
+	case WaitRunFailed, WaitReviewMissing, WaitReworkLimit, WaitNeedsDecision,
+		WaitMergeBlocked, WaitMergeConflict, WaitCheckFailed, WaitCheckEnv,
+		WaitCheckDenied, WaitInputs:
+		return true
+	default:
+		return false
+	}
+}
+
+func isStuckTask(t store.Task) bool {
+	if t.Phase == store.PhaseDone || t.Phase == store.PhaseSkipped || t.Phase == store.PhaseCancelled {
+		return false
+	}
+	return isStuckWaitReason(t.WaitReason)
+}
+
 func stuckMark(t store.Task) string {
+	return fmt.Sprintf("%s@r%d:%s", t.ID, t.Revision, t.WaitReason)
+}
+
+func legacyStuckMark(t store.Task) string {
 	return fmt.Sprintf("%s@o%d:w%d", t.ID, t.OutputRev, t.Reworks)
 }
 
@@ -476,12 +501,14 @@ func (e *Engine) managerReasons(it store.Iteration, m *store.Manager, tasks []st
 		}
 		var out []string
 		for _, t := range tasks {
-			if t.WaitReason == WaitReworkLimit {
-				sm := stuckMark(t)
-				if !handledStuck[sm] {
-					out = append(out, sm)
-				}
+			if !isStuckTask(t) {
+				continue
 			}
+			sm := stuckMark(t)
+			if handledStuck[sm] || (t.WaitReason == WaitReworkLimit && handledStuck[legacyStuckMark(t)]) {
+				continue
+			}
+			out = append(out, sm)
 		}
 		return out
 	}
@@ -665,13 +692,14 @@ func (e *Engine) collectManager(ctx context.Context, it store.Iteration, run sto
 	})
 }
 
-// StuckContext holds concrete evidence for a task that reached the rework limit.
+// StuckContext holds concrete evidence for a task that stopped and needs attention.
 type StuckContext struct {
 	Task          store.Task
 	Output        *store.Output
 	WorkTopicID   string
 	ReviewTopicID string
 	ReturnReason  string
+	Commands      []string
 }
 
 // ManagerContext bundles the on-demand context sent to a fresh temporary management session.
@@ -709,7 +737,7 @@ func (e *Engine) managerMessage(ctx context.Context, it store.Iteration, run sto
 		Decisions: f.decisions(),
 	}
 	for _, t := range f.tasks {
-		if t.WaitReason == WaitReworkLimit {
+		if isStuckTask(t) {
 			mc.Stuck = append(mc.Stuck, stuckContextOf(f, t))
 		}
 		if o, ok := f.current(t); ok {
@@ -742,8 +770,12 @@ func (e *Engine) managerMessage(ctx context.Context, it store.Iteration, run sto
 
 func stuckContextOf(f *facts, t store.Task) StuckContext {
 	sc := StuckContext{Task: t}
+	var out store.Output
+	hasOut := false
 	if o, ok := f.current(t); ok {
 		cp := o
+		out = o
+		hasOut = true
 		sc.Output = &cp
 		if o.Acceptance != nil && o.Acceptance.Decision == store.Rejected && strings.TrimSpace(o.Acceptance.Reason) != "" {
 			sc.ReturnReason = strings.TrimSpace(o.Acceptance.Reason)
@@ -762,7 +794,59 @@ func stuckContextOf(f *facts, t store.Task) StuckContext {
 			sc.ReviewTopicID = r.TopicID
 		}
 	}
+	sc.Commands = stuckCommands(f.it.Config, t, out, hasOut)
 	return sc
+}
+
+func stuckCommands(c store.Config, t store.Task, o store.Output, hasOut bool) []string {
+	var cmds []string
+	for _, a := range actions(c, t, o, hasOut, false) {
+		switch a {
+		case "retry":
+			cmds = append(cmds, "iterations retry")
+		case "verify":
+			cmds = append(cmds, "verify / iterations verify")
+		case "accept":
+			cmds = append(cmds, "accept / iterations accept")
+		case "accept_anyway":
+			cmds = append(cmds, "accept (anyway=true) / iterations accept --anyway")
+		case "reject":
+			cmds = append(cmds, "reject / iterations reject")
+		case "inspect":
+			cmds = append(cmds, "iterations inspect")
+		case "verification":
+			cmds = append(cmds, "iterations verification")
+		case "cancel":
+			cmds = append(cmds, "iterations cancel")
+		}
+	}
+	return cmds
+}
+
+func formatWaitDetail(m *store.Msg) string {
+	if !m.Set() {
+		return ""
+	}
+	if len(m.Params) == 0 {
+		return m.Code
+	}
+	keys := make([]string, 0, len(m.Params))
+	for k := range m.Params {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	parts := make([]string, 0, len(keys))
+	for _, k := range keys {
+		v := strings.TrimSpace(fmt.Sprint(m.Params[k]))
+		if v == "" {
+			continue
+		}
+		parts = append(parts, fmt.Sprintf("%s=%s", k, clip(v, 300)))
+	}
+	if len(parts) == 0 {
+		return m.Code
+	}
+	return m.Code + " (" + strings.Join(parts, ", ") + ")"
 }
 
 // ManagerBrief is what a fresh temporary management session is sent: the person's instructions, latest confirmed
@@ -812,7 +896,7 @@ func ManagerBrief(it store.Iteration, run store.Run, mc ManagerContext) string {
 		case WakeFacts:
 			fmt.Fprintf(&b, "\n- New facts arrived (updated direction, criteria, constraints, or method) while waiting/sleeping. Re-evaluate and add tasks (or run `iterations complete %s --basis \"...\" --evidence <taskId>` in goal mode if verified), or end your reply without adding tasks to remain idle.", it.ID)
 		case WakeStuck:
-			b.WriteString("\n- One or more tasks reached the rework limit and still need judgement.")
+			b.WriteString("\n- One or more tasks are stuck and need attention.")
 		case WakeRetroTasks:
 			fmt.Fprintf(&b, "\n- Stage retrospective is due: %d task(s) completed (configured every %d completed task(s)).", run.Input.DoneCount, it.Config.Manager.ReviewEveryTasks)
 		case WakeInterval:
@@ -828,10 +912,14 @@ func ManagerBrief(it store.Iteration, run store.Run, mc ManagerContext) string {
 		b.WriteString("\n- Your reply is saved as a record only and will not automatically change user direction or add tasks; use the bound tools (view, add_tasks, edit_task, verify, accept, reject) or `iterations` (e.g. `iterations retry`; run `iterations --help`) for any action you decide to take.")
 	}
 	if len(mc.Stuck) > 0 {
-		b.WriteString("\n- Tasks at rework limit (context and evidence):")
+		b.WriteString("\n- Stuck tasks needing attention (inspect context and decide how to handle):")
 		for _, sc := range mc.Stuck {
 			t := sc.Task
-			fmt.Fprintf(&b, "\n  - task %s %q (rev %d, specRev %d, outputRev %d, reworks %d/%d)", t.ID, t.Spec.Title, t.Revision, t.SpecRev, t.OutputRev, t.Reworks, it.Config.ReworkLimit)
+			fmt.Fprintf(&b, "\n  - task %s %q (phase=%s, reason=%s, rev %d, specRev %d, outputRev %d, reworks %d/%d)",
+				t.ID, t.Spec.Title, t.Phase, t.WaitReason, t.Revision, t.SpecRev, t.OutputRev, t.Reworks, it.Config.ReworkLimit)
+			if d := formatWaitDetail(t.WaitDetail); d != "" {
+				fmt.Fprintf(&b, "; detail: %s", d)
+			}
 			if sc.ReturnReason != "" {
 				fmt.Fprintf(&b, "; last return: %s", clip(sc.ReturnReason, 300))
 			}
@@ -842,7 +930,14 @@ func ManagerBrief(it store.Iteration, run store.Run, mc ManagerContext) string {
 				fmt.Fprintf(&b, "; reviewTopic=%s", sc.ReviewTopicID)
 			}
 			if sc.Output != nil && sc.Output.Manifest.Git != nil {
-				fmt.Fprintf(&b, "; branch=%s head=%s", sc.Output.Manifest.Git.Branch, short(sc.Output.Manifest.Git.Head))
+				g := sc.Output.Manifest.Git
+				fmt.Fprintf(&b, "; branch=%s head=%s", g.Branch, short(g.Head))
+				if g.DirtyTotal > 0 {
+					fmt.Fprintf(&b, "; uncommitted=%d (%s)", g.DirtyTotal, list(g.Dirty, g.DirtyTotal, 20))
+				}
+			}
+			if len(sc.Commands) > 0 {
+				fmt.Fprintf(&b, "; commands: %s", strings.Join(sc.Commands, ", "))
 			}
 		}
 	}
