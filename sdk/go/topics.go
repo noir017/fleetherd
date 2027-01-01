@@ -535,18 +535,26 @@ func (p *Plugin) SetTopicVisibility(ctx context.Context, params SetTopicVisibili
 	return callTopicRPC[SetTopicVisibilityResult](p, ctx, MethodTopicsSetVisibility, params, opts...)
 }
 
+// TopicStatusTone says how a topic's status is coloured; empty is the plain one.
+type TopicStatusTone string
+
+// TopicStatusToneWarn marks a status that waits for the person.
+const TopicStatusToneWarn TopicStatusTone = "warn"
+
 // TopicStatus is a short plain-text sidebar status and optional hover tooltip set on a managed topic.
 type TopicStatus struct {
-	Text    LocalizedText  `json:"text"`
-	Tooltip *LocalizedText `json:"tooltip,omitempty"`
+	Text    LocalizedText   `json:"text"`
+	Tooltip *LocalizedText  `json:"tooltip,omitempty"`
+	Tone    TopicStatusTone `json:"tone,omitempty"`
 }
 
 // SetTopicStatusParams sets or clears a managed topic's short sidebar status.
 // Omit Text (leave nil) to clear the status.
 type SetTopicStatusParams struct {
-	TopicID string         `json:"topicId"`
-	Text    *LocalizedText `json:"text,omitempty"`
-	Tooltip *LocalizedText `json:"tooltip,omitempty"`
+	TopicID string          `json:"topicId"`
+	Text    *LocalizedText  `json:"text,omitempty"`
+	Tooltip *LocalizedText  `json:"tooltip,omitempty"`
+	Tone    TopicStatusTone `json:"tone,omitempty"`
 }
 
 // SetTopicStatusResult is returned by topics.set-status.

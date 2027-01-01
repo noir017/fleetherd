@@ -164,6 +164,16 @@ describe('topics.set-status', () => {
     expect(updated.status).toEqual({ text: '1/31' });
     expect(onChange).toHaveBeenCalledTimes(2);
 
+    // The tone is part of the status: it comes back after a restart, and changing it alone is a change
+    const toned = (await rig.call('plugin-a', TOPICS_METHODS.setStatus, { topicId, text: '1/31', tone: 'warn' })) as { status?: unknown; changed: boolean };
+    expect(toned).toMatchObject({ changed: true, status: { text: '1/31', tone: 'warn' } });
+    rig.store.flush();
+    expect(new ConversationStore(rig.storePath).managedOf(topicId)?.status).toEqual({ text: '1/31', tone: 'warn' });
+    expect(onChange).toHaveBeenCalledTimes(3);
+    await expect(rig.call('plugin-a', TOPICS_METHODS.setStatus, { topicId, text: '1/31', tone: 'loud' })).rejects.toMatchObject({
+      code: PROTOCOL_ERROR_CODES.INVALID_PARAMS,
+    });
+
     // Clear with text: null
     const cleared = (await rig.call('plugin-a', TOPICS_METHODS.setStatus, {
       topicId,
@@ -172,14 +182,14 @@ describe('topics.set-status', () => {
     expect(cleared.changed).toBe(true);
     expect(cleared.status).toBeUndefined();
     expect(rig.store.managedOf(topicId)?.status).toBeUndefined();
-    expect(onChange).toHaveBeenCalledTimes(3);
+    expect(onChange).toHaveBeenCalledTimes(4);
 
     // Clearing again is a no-op
     const clearedAgain = (await rig.call('plugin-a', TOPICS_METHODS.setStatus, {
       topicId,
     })) as { changed: boolean };
     expect(clearedAgain.changed).toBe(false);
-    expect(onChange).toHaveBeenCalledTimes(3);
+    expect(onChange).toHaveBeenCalledTimes(4);
 
     rig.history.close();
   });

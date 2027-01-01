@@ -379,6 +379,40 @@ func actions(c store.Config, t store.Task, o store.Output, hasOut, active bool) 
 	return append(out, "inspect")
 }
 
+// progress counts the tasks by where they stand, and names the one whose session started first.
+func (f *facts) progress() (Counts, *Current) {
+	var c Counts
+	var cur *Current
+	running := map[string]store.Run{}
+	for _, r := range f.runs {
+		if r.EndedAt == 0 && r.Task != "" {
+			if _, ok := running[r.Task]; !ok {
+				running[r.Task] = r
+			}
+		}
+	}
+	var first *store.Run
+	for _, t := range f.tasks {
+		c.Total++
+		r, busy := running[t.ID]
+		switch {
+		case t.Phase == store.PhaseDone || t.Phase == store.PhaseSkipped || t.Phase == store.PhaseCancelled:
+			c.Done++
+		case t.WaitReason != "" || !t.Approved:
+			c.Waiting++
+		case busy || t.Phase != store.PhaseWork:
+			c.Working++
+		default:
+			c.Queued++
+		}
+		if busy && (first == nil || r.StartedAt < first.StartedAt) {
+			first = &r
+			cur = &Current{Task: t.ID, Title: t.Spec.Title, Agent: r.Agent}
+		}
+	}
+	return c, cur
+}
+
 func (e *Engine) summary(ctx context.Context, it store.Iteration, f *facts) (IterationSummary, error) {
 	if f == nil {
 		var err error
@@ -397,14 +431,6 @@ func (e *Engine) summary(ctx context.Context, it store.Iteration, f *facts) (Ite
 	if it.Config.Workspace == WorkspaceWorktree {
 		s.Tag = TagName(it.ID)
 	}
-	running := map[string]store.Run{}
-	for _, r := range f.runs {
-		if r.EndedAt == 0 && r.Task != "" {
-			if _, ok := running[r.Task]; !ok {
-				running[r.Task] = r
-			}
-		}
-	}
 	for _, r := range f.runs {
 		if r.Role == store.RoleManager && r.TopicKey == legacyManagerTopicKey(it.ID) && r.TopicID != "" {
 			s.MainTopicID = r.TopicID
@@ -413,25 +439,7 @@ func (e *Engine) summary(ctx context.Context, it store.Iteration, f *facts) (Ite
 	if it.MainTopicID != "" {
 		s.MainTopicID = it.MainTopicID
 	}
-	var first *store.Run
-	for _, t := range f.tasks {
-		s.Counts.Total++
-		r, busy := running[t.ID]
-		switch {
-		case t.Phase == store.PhaseDone || t.Phase == store.PhaseSkipped || t.Phase == store.PhaseCancelled:
-			s.Counts.Done++
-		case t.WaitReason != "" || !t.Approved:
-			s.Counts.Waiting++
-		case busy || t.Phase != store.PhaseWork:
-			s.Counts.Working++
-		default:
-			s.Counts.Queued++
-		}
-		if busy && (first == nil || r.StartedAt < first.StartedAt) {
-			first = &r
-			s.Current = &Current{Task: t.ID, Title: t.Spec.Title, Agent: r.Agent}
-		}
-	}
+	s.Counts, s.Current = f.progress()
 	s.Landing = f.landing()
 	s.Limits = e.limitsStatus(ctx, it, f.tasks, false)
 	items := f.decisions()
