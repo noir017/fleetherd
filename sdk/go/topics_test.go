@@ -484,3 +484,117 @@ func TestTopicTurnFullReplyFixture(t *testing.T) {
 		t.Fatalf("unexpected unavailable result: %+v", fix.Unavailable)
 	}
 }
+
+func TestTopicsSetStatusFixtureAndRPC(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "protocol", "gateway-plugins", "v1", "payloads", "topics-manage.json"))
+	if err != nil {
+		t.Fatalf("read fixture: %v", err)
+	}
+	var fix struct {
+		SetStatusRequest   SetTopicStatusParams `json:"setStatusRequest"`
+		SetStatusResult    SetTopicStatusResult `json:"setStatusResult"`
+		ClearStatusRequest SetTopicStatusParams `json:"clearStatusRequest"`
+		ClearStatusResult  SetTopicStatusResult `json:"clearStatusResult"`
+	}
+	if err := json.Unmarshal(raw, &fix); err != nil {
+		t.Fatalf("unmarshal status fixture: %v", err)
+	}
+	if fix.SetStatusRequest.Text == nil || fix.SetStatusRequest.Text.Default() != "2/30" || fix.SetStatusRequest.Tooltip == nil {
+		t.Fatalf("unexpected setStatusRequest: %+v", fix.SetStatusRequest)
+	}
+	if fix.SetStatusResult.Status == nil || !fix.SetStatusResult.Changed || fix.SetStatusResult.Status.Text.Default() != "2/30" {
+		t.Fatalf("unexpected setStatusResult: %+v", fix.SetStatusResult)
+	}
+	if fix.ClearStatusRequest.Text != nil || fix.ClearStatusResult.Status != nil || !fix.ClearStatusResult.Changed {
+		t.Fatalf("unexpected clearStatus fixture: req=%+v res=%+v", fix.ClearStatusRequest, fix.ClearStatusResult)
+	}
+
+	inR, inW := io.Pipe()
+	out := newFrameCaptureWriter()
+	doneInit := make(chan struct{})
+	var gotSet, gotCleared SetTopicStatusResult
+	var gotErr error
+
+	p, err := NewPlugin(Options{
+		Reader:        inR,
+		Writer:        out,
+		PluginID:      "sample-plugin",
+		PluginVersion: "1.0.0",
+		Capabilities:  Capabilities{Required: []string{CapabilityTopicsManage}},
+		OnInitialized: func(ctx context.Context, plug *Plugin) {
+			defer close(doneInit)
+			gotSet, gotErr = plug.SetTopicStatus(ctx, fix.SetStatusRequest)
+			if gotErr != nil {
+				return
+			}
+			gotCleared, gotErr = plug.SetTopicStatus(ctx, fix.ClearStatusRequest)
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewPlugin: %v", err)
+	}
+	runDone := make(chan RunResult, 1)
+	go func() { runDone <- p.Run() }()
+	writeLine := func(v any) {
+		b, _ := json.Marshal(v)
+		_, _ = inW.Write(append(b, '\n'))
+	}
+	seen := 0
+	nextFrame := func() []byte {
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			frames := out.snapshot()
+			if len(frames) > seen {
+				f := []byte(frames[seen])
+				seen++
+				return f
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		t.Fatalf("timeout waiting for frame #%d", seen+1)
+		return nil
+	}
+	writeLine(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      "init-1",
+		"method":  MethodInitialize,
+		"params": map[string]any{
+			"apiVersion":     APIVersion,
+			"gatewayVersion": "4.2.0",
+			"pluginId":       "sample-plugin",
+			"capabilities":   map[string]any{"available": []string{CapabilityTopicsManage}},
+		},
+	})
+	_ = nextFrame() // initialize
+	writeLine(map[string]any{
+		"jsonrpc": "2.0",
+		"method":  MethodInitialized,
+		"params":  map[string]any{"grantedCapabilities": []string{CapabilityTopicsManage}},
+	})
+
+	for i, res := range []any{fix.SetStatusResult, fix.ClearStatusResult} {
+		rawReq := nextFrame()
+		var req struct {
+			ID     any    `json:"id"`
+			Method string `json:"method"`
+		}
+		if err := json.Unmarshal(rawReq, &req); err != nil {
+			t.Fatalf("decode req #%d: %v", i, err)
+		}
+		if req.Method != MethodTopicsSetStatus {
+			t.Fatalf("expected %s, got %s", MethodTopicsSetStatus, req.Method)
+		}
+		writeLine(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": res})
+	}
+
+	select {
+	case <-doneInit:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timeout waiting for SetTopicStatus calls")
+	}
+	_ = inW.Close()
+	<-runDone
+	if gotErr != nil || !gotSet.Changed || gotSet.Status == nil || gotSet.Status.Text.Default() != "2/30" || gotCleared.Status != nil || !gotCleared.Changed {
+		t.Fatalf("unexpected results: err=%v set=%+v cleared=%+v", gotErr, gotSet, gotCleared)
+	}
+}

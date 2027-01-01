@@ -65,6 +65,8 @@ type fakeGateway struct {
 	controls     []sdk.ControlTopicParams
 	visCalls     []sdk.SetTopicVisibilityParams
 	visErr       func(p sdk.SetTopicVisibilityParams) error
+	statusCalls  []sdk.SetTopicStatusParams
+	statusErr    func(p sdk.SetTopicStatusParams) error
 }
 
 func (g *fakeGateway) UpsertTrigger(_ context.Context, p sdk.UpsertTriggerParams) (sdk.UpsertTriggerResult, error) {
@@ -106,6 +108,7 @@ type fakeTopic struct {
 	scopeID                    string
 	visibility                 sdk.TopicVisibility
 	finished                   *sdk.TopicFinishedSummary
+	status                     *sdk.TopicStatus
 	tools                      []string
 	turns                      []*sdk.TopicTurnRecord
 	replies                    map[int]string
@@ -690,6 +693,32 @@ func (g *fakeGateway) SetTopicVisibility(_ context.Context, p sdk.SetTopicVisibi
 	res := sdk.SetTopicVisibilityResult{TopicID: p.TopicID, Visibility: p.Visibility, Changed: changed}
 	g.ledger["vis:"+p.OperationID] = res
 	return res, nil
+}
+
+func (g *fakeGateway) SetTopicStatus(_ context.Context, p sdk.SetTopicStatusParams, _ ...sdk.CallOptions) (sdk.SetTopicStatusResult, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	tp := g.topics[p.TopicID]
+	if tp == nil {
+		return sdk.SetTopicStatusResult{}, sdk.NewRPCError(sdk.ErrCodePermissionDenied, "topic is not owned by this plugin", json.RawMessage(`{"reason":"not_topic_owner"}`))
+	}
+	if g.statusErr != nil {
+		if err := g.statusErr(p); err != nil {
+			return sdk.SetTopicStatusResult{}, err
+		}
+	}
+	g.statusCalls = append(g.statusCalls, p)
+	var next *sdk.TopicStatus
+	if p.Text != nil {
+		s := sdk.TopicStatus{Text: *p.Text}
+		if p.Tooltip != nil {
+			tip := *p.Tooltip
+			s.Tooltip = &tip
+		}
+		next = &s
+	}
+	tp.status = next
+	return sdk.SetTopicStatusResult{TopicID: p.TopicID, Status: next, Changed: true}, nil
 }
 
 func (g *fakeGateway) controlCalls() []sdk.ControlTopicParams {

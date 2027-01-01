@@ -144,6 +144,13 @@ function wireGatewayPlugins(wb: WorkbenchHost, deps: WorkbenchWiringDeps): void 
   wb.useManagedTopicReveal?.((ref) => applyManagedTopicReveal(deps, ref));
 }
 
+function optionalManagedStatus(
+  pluginActive: boolean,
+  status: NonNullable<ReturnType<WorkbenchWiringDeps['registry']['managedForRef']>>['status']
+) {
+  return pluginActive && status ? { status } : {};
+}
+
 function buildManagedTopicMeta(
   deps: WorkbenchWiringDeps,
   managed: NonNullable<ReturnType<WorkbenchWiringDeps['registry']['managedForRef']>>
@@ -151,6 +158,7 @@ function buildManagedTopicMeta(
   const group = managed.scopeId ? `${managed.pluginId}:${managed.scopeId}` : undefined;
   const groupRoot = group !== undefined && (managed.role === 'primary' || managed.purpose === 'manager');
   const section = deps.plugins?.topicSectionOf?.(managed.pluginId);
+  const pluginActive = deps.plugins?.isPluginReady(managed.pluginId) ?? false;
   return {
     pluginId: managed.pluginId,
     key: managed.key,
@@ -162,7 +170,8 @@ function buildManagedTopicMeta(
     ...(managed.pinned ? { pinned: true } : {}),
     visibility: managed.visibility ?? 'visible',
     ...(managed.finished ? { finished: managed.finished } : {}),
-    pluginActive: deps.plugins?.isPluginReady(managed.pluginId) ?? false,
+    ...optionalManagedStatus(pluginActive, managed.status),
+    pluginActive,
     controlStatus: controlStatusOf(managed.control),
     pausedAll: deps.plugins?.topics()?.isPluginPausedAll(managed.pluginId) ?? false,
   };

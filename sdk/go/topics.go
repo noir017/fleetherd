@@ -25,6 +25,7 @@ const (
 	MethodTopicsResumeAll = "topics.resume-all"
 	MethodTopicsReset     = "topics.reset"
 	MethodTopicsSetVisibility = "topics.set-visibility"
+	MethodTopicsSetStatus     = "topics.set-status"
 
 	EventTopicInbound     = "topic.inbound"
 	EventTopicOpened      = "topic.opened"
@@ -121,6 +122,7 @@ type TopicSummary struct {
 	Tools         []string         `json:"tools,omitempty"`
 	Pinned        bool             `json:"pinned,omitempty"`
 	Visibility    TopicVisibility  `json:"visibility,omitempty"`
+	Status        *TopicStatus     `json:"status,omitempty"`
 	Busy          bool             `json:"busy"`
 	// BackgroundTasks counts what will bring the agent back by itself between its turns: commands, watchers and sub-agents it
 	// left running, and its answer to one that has just ended. nil when the gateway cannot tell: the agent does not say.
@@ -528,4 +530,30 @@ type TopicVisibilityChangedEvent struct {
 // SetTopicVisibility hides (collapses) or restores an owned managed work session in the sidebar.
 func (p *Plugin) SetTopicVisibility(ctx context.Context, params SetTopicVisibilityParams, opts ...CallOptions) (SetTopicVisibilityResult, error) {
 	return callTopicRPC[SetTopicVisibilityResult](p, ctx, MethodTopicsSetVisibility, params, opts...)
+}
+
+// TopicStatus is a short plain-text sidebar status and optional hover tooltip set on a managed topic.
+type TopicStatus struct {
+	Text    LocalizedText  `json:"text"`
+	Tooltip *LocalizedText `json:"tooltip,omitempty"`
+}
+
+// SetTopicStatusParams sets or clears a managed topic's short sidebar status.
+// Omit Text (leave nil) to clear the status.
+type SetTopicStatusParams struct {
+	TopicID string         `json:"topicId"`
+	Text    *LocalizedText `json:"text,omitempty"`
+	Tooltip *LocalizedText `json:"tooltip,omitempty"`
+}
+
+// SetTopicStatusResult is returned by topics.set-status.
+type SetTopicStatusResult struct {
+	TopicID string       `json:"topicId"`
+	Status  *TopicStatus `json:"status,omitempty"`
+	Changed bool         `json:"changed"`
+}
+
+// SetTopicStatus sets or clears a short plain-text status and optional hover tooltip on an owned topic.
+func (p *Plugin) SetTopicStatus(ctx context.Context, params SetTopicStatusParams, opts ...CallOptions) (SetTopicStatusResult, error) {
+	return callTopicRPC[SetTopicStatusResult](p, ctx, MethodTopicsSetStatus, params, opts...)
 }

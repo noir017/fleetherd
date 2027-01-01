@@ -16,6 +16,7 @@ import {
   sendTopicMessage,
   setTopicTools,
   setTopicVisibility,
+  setTopicStatus,
   controlTopic,
   pauseAllTopics,
   resumeAllTopics,
@@ -174,6 +175,41 @@ test('topics-manage visibility fixtures and setTopicVisibility wrapper', async (
   assert.deepEqual(
     calls.map((c) => c.method),
     [TOPICS_METHODS.setVisibility]
+  );
+});
+
+test('topics-manage status fixtures and setTopicStatus wrapper', async () => {
+  const fixture = JSON.parse(fs.readFileSync(FIXTURE_PATH, 'utf8')) as Record<string, unknown>;
+  const calls: Array<{ method: string; params?: Record<string, unknown> }> = [];
+  const caller: TopicRpcCaller = {
+    async request<TResult>(method: string, params?: Record<string, unknown>): Promise<TResult> {
+      calls.push({ method, ...(params ? { params } : {}) });
+      if (method === TOPICS_METHODS.setStatus) {
+        return (params?.text == null ? fixture.clearStatusResult : fixture.setStatusResult) as TResult;
+      }
+      throw new Error(`unexpected method: ${method}`);
+    },
+  };
+
+  const set = await setTopicStatus(
+    caller,
+    fixture.setStatusRequest as Parameters<typeof setTopicStatus>[1]
+  );
+  assert.equal(set.topicId, 'web:t:main:th-100');
+  assert.equal(set.changed, true);
+  assert.equal(set.status?.text, '2/30');
+
+  const cleared = await setTopicStatus(
+    caller,
+    fixture.clearStatusRequest as Parameters<typeof setTopicStatus>[1]
+  );
+  assert.equal(cleared.topicId, 'web:t:main:th-100');
+  assert.equal(cleared.changed, true);
+  assert.equal(cleared.status, undefined);
+
+  assert.deepEqual(
+    calls.map((c) => c.method),
+    [TOPICS_METHODS.setStatus, TOPICS_METHODS.setStatus]
   );
 });
 

@@ -1,4 +1,5 @@
-import { t as tr } from '../../i18n/index.js';
+import { resolveLocalizedText } from '../../../../../core/localized-text.js';
+import { getLocale, t as tr } from '../../i18n/index.js';
 import { text } from '../../services/api.js';
 import { type IterateHere, iterateHere, iterateJob, iterateLine, iterateNeeds, iterateState, iterateStateHere } from '../iterate/words.js';
 import { ageHtml } from './age.js';
@@ -239,6 +240,15 @@ function harnessBadgeHtml(t: Topic): string {
   return `<span class="topic-hc${harnessCls}" title="${text(`Agent: ${agent.id}`)}">${text(agent.label)}</span>`;
 }
 
+function managedStatusHtml(t: Topic): string {
+  if (t.iterate || !t.managed?.pluginActive || !t.managed.status) return '';
+  const locale = getLocale();
+  const label = resolveLocalizedText(t.managed.status.text, locale).trim();
+  if (!label) return '';
+  const tip = t.managed.status.tooltip ? resolveLocalizedText(t.managed.status.tooltip, locale).trim() : '';
+  return `<span class="topic-managed-status"${tip ? ` title="${text(tip)}"` : ''}>${text(label)}</span>`;
+}
+
 /** The topic whose agent a row names: in an iteration's main one and in the job under way, the one at work; else its own. */
 function atWorkOf(t: Topic, ctx: TreeRowRenderContext): Topic {
   const here = iterateHere(t, ctx.topics);
@@ -329,10 +339,11 @@ function wbMetaHtml(
   const outcome = t.iterate ? iterateDetailHtml(t, ctx) : o.outcome && !untitled ? outcomeDetailHtml(t, o.outcome) : undefined;
   const hc = outcome !== undefined && !t.iterate && !o.outcome?.agent ? '' : harnessBadgeHtml(atWorkOf(t, ctx));
   const fold = foldButtonHtml(row, ctx);
+  const status = managedStatusHtml(t);
   const detail = outcome ?? o.sub ?? rowDetailHtml(t, ctx, untitled, Boolean(o.needs));
-  if (!hc && !fold && !detail) return '';
-  const sep = hc && detail ? '<span class="topic-sep" aria-hidden="true">·</span>' : '';
-  return `<span class="topic-sub">${fold}${hc}${sep}${detail}</span>`;
+  const parts = [hc, status, detail].filter(Boolean);
+  if (!fold && parts.length === 0) return '';
+  return `<span class="topic-sub">${fold}${parts.join('<span class="topic-sep" aria-hidden="true">·</span>')}</span>`;
 }
 
 function swipeActionsHtml(t: Topic, topics: readonly Topic[], icons: TopicIcons): string {

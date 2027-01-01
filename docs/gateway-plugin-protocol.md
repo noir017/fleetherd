@@ -767,3 +767,16 @@ Plugins granted the `topics.manage` capability may query a turn of an owned mana
   - `"truncated"`: The stored reply hit the 200k cap (`text.length >= 200_000`); `fullReply` (and `turn.reply`) contains up to 200,000 captured characters. Because truncation is inferred from stored length (`>= 200_000`), an untruncated reply of exactly 200,000 characters may be reported as `"truncated"`, and a reply truncated right before trailing whitespace removed by `.trim()` may be reported as `"complete"`.
   - `"unavailable"`: The turn was not found (including pre-restart `turn-<uuid>` after restart), has no recorded reply in history, or is still running without output; `fullReply` is omitted (and `turn` is omitted when the turn itself is not found).
 - **Shared payload fixture**: [`protocol/gateway-plugins/v1/payloads/topics-manage.json`](../protocol/gateway-plugins/v1/payloads/topics-manage.json) (`getTurnFullReply*`) is verified by the gateway, Go SDK (`sdk/go/topics.go`), and TypeScript SDK (`sdk/typescript/src/topics.ts`).
+
+## 22. Managed Topic Sidebar Status: `topics.set-status`
+
+Plugins granted the `topics.manage` capability may set or clear a short plain-text status label and optional hover tooltip on an owned managed topic via `topics.set-status`. Topic ownership checks are identical to other `topics.*` methods (`-32008` `PERMISSION_DENIED` for unowned or foreign topics).
+
+| Method | Direction | Request `params` | Response `result` |
+| --- | --- | --- | --- |
+| `topics.set-status` | Plugin → Gateway | `{ topicId, text?, tooltip? }` | `{ topicId, status?, changed }` |
+
+- **Validation & plain-text safety**: `text` and `tooltip` accept a `LocalizedText` (plain string or locale map with `default` and BCP-47 keys). `text` is capped at 32 characters and forbids control characters and newlines; `tooltip` is capped at 500 characters and forbids control characters other than `\n`. Supplying `tooltip` without `text` returns `-32602` (`INVALID_PARAMS`). Values are rendered strictly as escaped plain text (never HTML).
+- **Clear & deduplication**: Omitting `text` or setting `text: null` clears the status. Repeated calls with an identical `status` return `{ changed: false }` without persisting or rebroadcasting.
+- **Persistence & inactive plugin hiding**: Status persists with managed-topic metadata across gateway restarts and is preserved across `topics.ensure` metadata updates. When the owning plugin is not active/ready, the gateway omits `status` from WebUI topic metadata so stale status is never shown.
+- **Shared payload fixture**: [`protocol/gateway-plugins/v1/payloads/topics-manage.json`](../protocol/gateway-plugins/v1/payloads/topics-manage.json) (`setStatus*`, `clearStatus*`) is verified by the gateway, Go SDK (`sdk/go/topics.go`), and TypeScript SDK (`sdk/typescript/src/topics.ts`).

@@ -1,3 +1,4 @@
+import type { LocalizedText } from './localized-text.js';
 import type { RequestOptions } from './plugin.js';
 
 export const TOPICS_MANAGE_CAPABILITY = 'topics.manage' as const;
@@ -17,6 +18,7 @@ export const TOPICS_METHODS = {
   resumeAll: 'topics.resume-all',
   reset: 'topics.reset',
   setVisibility: 'topics.set-visibility',
+  setStatus: 'topics.set-status',
 } as const;
 
 export const TOPIC_EVENT_TYPES = {
@@ -84,6 +86,7 @@ export interface TopicSummary {
   readonly tools?: readonly string[];
   readonly pinned?: boolean;
   readonly visibility?: TopicVisibility;
+  readonly status?: TopicStatus;
   readonly busy: boolean;
   /**
    * What will bring the agent back by itself between its turns: commands, watchers and sub-agents it left running, and its
@@ -470,4 +473,29 @@ export function setTopicVisibility(
   options?: RequestOptions
 ): Promise<SetTopicVisibilityResult> {
   return caller.request<SetTopicVisibilityResult>(TOPICS_METHODS.setVisibility, toRecord(params), options);
+}
+
+export interface TopicStatus {
+  readonly text: LocalizedText;
+  readonly tooltip?: LocalizedText;
+}
+
+export interface SetTopicStatusParams {
+  readonly topicId: string;
+  readonly text?: LocalizedText | null;
+  readonly tooltip?: LocalizedText | null;
+}
+
+export interface SetTopicStatusResult {
+  readonly topicId: string;
+  readonly status?: TopicStatus;
+  readonly changed: boolean;
+}
+
+export function setTopicStatus(
+  caller: TopicRpcCaller,
+  params: SetTopicStatusParams,
+  options?: RequestOptions
+): Promise<SetTopicStatusResult> {
+  return caller.request<SetTopicStatusResult>(TOPICS_METHODS.setStatus, toRecord(params), options);
 }

@@ -284,6 +284,33 @@
     "visibility": "collapsed",
     "changed": true
   },
+  "setStatusRequest": {
+    "topicId": "web:t:main:th-100",
+    "text": "2/30",
+    "tooltip": {
+      "default": "Remaining: 2 · Done: 30 · Running",
+      "zh-CN": "剩余 2 · 已完成 30 · 运行中"
+    }
+  },
+  "setStatusResult": {
+    "topicId": "web:t:main:th-100",
+    "status": {
+      "text": "2/30",
+      "tooltip": {
+        "default": "Remaining: 2 · Done: 30 · Running",
+        "zh-CN": "剩余 2 · 已完成 30 · 运行中"
+      }
+    },
+    "changed": true
+  },
+  "clearStatusRequest": {
+    "topicId": "web:t:main:th-100",
+    "text": null
+  },
+  "clearStatusResult": {
+    "topicId": "web:t:main:th-100",
+    "changed": true
+  },
   "visibilityChangedEvent": {
     "topicId": "web:t:main:th-101",
     "visibility": "visible",

@@ -25,6 +25,7 @@ type Gateway interface {
 	SendTopicMessage(ctx context.Context, params sdk.SendTopicMessageParams, opts ...sdk.CallOptions) (sdk.SendTopicMessageResult, error)
 	ControlTopic(ctx context.Context, params sdk.ControlTopicParams, opts ...sdk.CallOptions) (sdk.ControlTopicResult, error)
 	SetTopicVisibility(ctx context.Context, params sdk.SetTopicVisibilityParams, opts ...sdk.CallOptions) (sdk.SetTopicVisibilityResult, error)
+	SetTopicStatus(ctx context.Context, params sdk.SetTopicStatusParams, opts ...sdk.CallOptions) (sdk.SetTopicStatusResult, error)
 	GetTopic(ctx context.Context, params sdk.GetTopicParams, opts ...sdk.CallOptions) (sdk.GetTopicResult, error)
 	GetTopicTurn(ctx context.Context, params sdk.GetTopicTurnParams, opts ...sdk.CallOptions) (sdk.GetTopicTurnResult, error)
 	RequestScopeGrant(ctx context.Context, params sdk.RequestScopeGrantParams) (sdk.RequestScopeGrantResult, error)
@@ -68,6 +69,8 @@ type Engine struct {
 	alarms    map[string]time.Time
 	mainSync  map[string]string
 	visSync   map[string]string
+	statusSync  map[string]string
+	statusTopic map[string]string
 	minute    time.Duration
 	wg        sync.WaitGroup
 }
@@ -96,7 +99,7 @@ func New(o Options) *Engine {
 		ctx: ctx, cancel: cancel, wakes: map[string]*wakeState{}, busy: map[string]bool{}, failures: map[string]int{},
 		checked: map[string]time.Time{}, repoLocks: map[string]*sync.Mutex{}, begins: map[string]*sync.Mutex{},
 		landing: map[string]landMemo{}, alarms: map[string]time.Time{}, mainSync: map[string]string{},
-		visSync: map[string]string{}, minute: o.Minute,
+		visSync: map[string]string{}, statusSync: map[string]string{}, statusTopic: map[string]string{}, minute: o.Minute,
 	}
 }
 
@@ -132,6 +135,8 @@ func (e *Engine) Recheck() {
 	clear(e.checked)
 	clear(e.mainSync)
 	clear(e.visSync)
+	clear(e.statusSync)
+	clear(e.statusTopic)
 	e.mu.Unlock()
 	e.WakeAll()
 }
@@ -285,6 +290,9 @@ func (e *Engine) advance(ctx context.Context, iid string) error {
 		if err := e.stepTopicVisibilities(ctx, it); err != nil {
 			return err
 		}
+		if err := e.stepTopicStatus(ctx, it); err != nil {
+			return err
+		}
 		return e.stepSchedules(ctx, it)
 	default:
 		return nil
@@ -329,6 +337,9 @@ func (e *Engine) advance(ctx context.Context, iid string) error {
 	if err := e.stepTopicVisibilities(ctx, it); err != nil {
 		return err
 	}
+	if err := e.stepTopicStatus(ctx, it); err != nil {
+		return err
+	}
 	return e.finishIfDone(ctx, it)
 }
 
@@ -339,6 +350,9 @@ func (e *Engine) afterEnd(ctx context.Context, it store.Iteration) error {
 		return err
 	}
 	if err := e.stepTopicVisibilities(ctx, it); err != nil {
+		return err
+	}
+	if err := e.stepTopicStatus(ctx, it); err != nil {
 		return err
 	}
 	return e.stepSchedules(ctx, it)

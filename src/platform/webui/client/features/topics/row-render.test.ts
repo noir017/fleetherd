@@ -731,4 +731,105 @@ describe('topics/row-render', () => {
     );
     expect(htmlWork).not.toContain('topic-dot review');
   });
+
+  it('renders plain-text managed.status with localized tooltip, escapes markup, hides when inactive, and leaves built-in iterate untouched', () => {
+    const managed = makeTopic({
+      id: 'pm-status',
+      title: 'Plugin iter · main',
+      agent: { id: 'codex', harness: 'codex' },
+      dir: { name: 'repo', path: '/tmp/repo' },
+      managed: {
+        pluginId: 'iteration',
+        key: 'iter:i1:main',
+        role: 'primary',
+        section: 'iterate',
+        pluginActive: true,
+        status: {
+          text: '2/30',
+          tooltip: { default: 'State: Running\nRemaining: 2 · Done: 30', 'zh-CN': '状态：运行中\n剩余：2 · 已完成：30' },
+        },
+      },
+    });
+    const inactive = makeTopic({
+      id: 'pm-inactive',
+      title: 'Plugin iter · inactive',
+      managed: {
+        pluginId: 'iteration',
+        key: 'iter:i2:main',
+        role: 'primary',
+        section: 'iterate',
+        pluginActive: false,
+        status: { text: '2/30', tooltip: 'stale' },
+      },
+    });
+    const xss = makeTopic({
+      id: 'pm-xss',
+      title: 'Plugin iter · xss',
+      managed: {
+        pluginId: 'demo',
+        key: 'k',
+        role: 'primary',
+        pluginActive: true,
+        status: { text: '<img src=x onerror=1>', tooltip: '"<b>bad</b>"' },
+      },
+    });
+    const builtIn = makeTopic({
+      id: 'bi-main',
+      title: 'Built-in iter',
+      iterate: {
+        id: 'i-bi',
+        role: 'main',
+        row: {
+          id: 'i-bi',
+          dir: '/tmp/repo',
+          status: 'running',
+          phase: 'work',
+          job: 1,
+          jobs: 3,
+          asks: [],
+          topics: { main: 'bi-main' },
+        } as unknown as IteratePanelRow,
+      },
+      managed: {
+        pluginId: 'demo',
+        key: 'k',
+        role: 'primary',
+        pluginActive: true,
+        status: { text: '9/9' },
+      },
+    });
+    const all = [managed, inactive, xss, builtIn];
+    const ctx: TreeRowRenderContext = {
+      activeTopicId: '',
+      topics: all,
+      rowMenuKey: null,
+      icons: ICONS,
+      unreadOf: () => 0,
+      topicById: (id) => all.find((t) => t.id === id) ?? null,
+      offSince: () => 0,
+      offTitle: () => '',
+    };
+
+    setLocale('en');
+    const htmlEn = wbTopicRowHtml({ t: managed, depth: 0, kids: 0, shut: false, under: '' }, { attr: 'data-topic', menu: 'topic' }, ctx);
+    expect(htmlEn).toContain('<span class="topic-managed-status" title="State: Running\nRemaining: 2 · Done: 30">2/30</span>');
+
+    setLocale('zh-CN');
+    const htmlZh = wbTopicRowHtml({ t: managed, depth: 0, kids: 0, shut: false, under: '' }, { attr: 'data-topic', menu: 'topic' }, ctx);
+    expect(htmlZh).toContain('<span class="topic-managed-status" title="状态：运行中\n剩余：2 · 已完成：30">2/30</span>');
+    setLocale('en');
+
+    const htmlInactive = wbTopicRowHtml({ t: inactive, depth: 0, kids: 0, shut: false, under: '' }, { attr: 'data-topic', menu: 'topic' }, ctx);
+    expect(htmlInactive).not.toContain('topic-managed-status');
+    expect(htmlInactive).not.toContain('2/30');
+
+    const htmlXss = wbTopicRowHtml({ t: xss, depth: 0, kids: 0, shut: false, under: '' }, { attr: 'data-topic', menu: 'topic' }, ctx);
+    expect(htmlXss).toContain('&lt;img src=x onerror=1&gt;');
+    expect(htmlXss).not.toContain('<img src=x');
+    expect(htmlXss).toContain('&quot;&lt;b&gt;bad&lt;/b&gt;&quot;');
+
+    const htmlBuiltIn = wbTopicRowHtml({ t: builtIn, depth: 0, kids: 0, shut: false, under: '' }, { attr: 'data-topic', menu: 'topic' }, ctx);
+    expect(htmlBuiltIn).not.toContain('topic-managed-status');
+    expect(htmlBuiltIn).not.toContain('9/9');
+  });
 });
