@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [4.20.0] - 2027-01-02
+
 ### Added
 
 - **Plugin cards can now show the browser icon.** `icon: "browser"` on `cards.post` and `cards.update` draws the same icon as the Browser entry in the activity bar, so a card that opens a browser is recognisable at a glance. An older gateway refuses a card with this icon, so a plugin that uses it should ask for `>=4.20.0`.
