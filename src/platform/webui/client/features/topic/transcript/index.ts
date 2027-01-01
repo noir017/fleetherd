@@ -65,6 +65,7 @@ export interface TranscriptDeps {
   readonly getEpoch: () => number;
   readonly isSynced: () => boolean;
   readonly isStale: () => boolean;
+  readonly isTranscriptDamaged?: () => boolean;
   readonly isEntering: () => boolean;
   readonly getLaunch: () => LaunchChoice | null;
   readonly keyOf: (m: TranscriptMessage) => string;
@@ -254,6 +255,7 @@ class TranscriptControllerImpl implements TranscriptController {
       getEls: deps.getEls,
       isSynced: deps.isSynced,
       isStale: deps.isStale,
+      ...(deps.isTranscriptDamaged ? { isTranscriptDamaged: deps.isTranscriptDamaged } : {}),
       getLaunch: deps.getLaunch,
       isHistory: deps.isHistory,
       getIcons: deps.getIcons,

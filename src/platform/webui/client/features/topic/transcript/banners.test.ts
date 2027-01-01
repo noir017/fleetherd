@@ -414,4 +414,42 @@ describe('createBannersController', () => {
     expect(log.querySelector('.wd-selected .wd-path')?.textContent).toBe('/home/me/projects/sub-a');
     banners.dispose();
   });
+
+  it('shows transcriptDamaged note when transcript file could not be read', () => {
+    const log = document.createElement('div');
+    const machineNoteEl = document.createElement('div');
+    const forkNote = document.createElement('div');
+    let damaged = true;
+    const banners = createBannersController({
+      log,
+      machineNoteEl,
+      forkNote,
+      getTopic: () => 't1',
+      getTopics: () => [],
+      topicById: () => null,
+      getData: () => ({}),
+      getEls: () => ({}),
+      isSynced: () => true,
+      isStale: () => false,
+      isTranscriptDamaged: () => damaged,
+      getLaunch: () => null,
+      isHistory: () => false,
+      getIcons: () => ICONS,
+      formatStatusClock: () => '12:00',
+      paintTopics: () => {},
+      paintStatus: () => {},
+      switchTopic: () => {},
+      isNarrow: () => false,
+      setSidebar: () => {},
+    });
+
+    banners.syncEmptyNote();
+    const el = log.querySelector('.empty.damaged');
+    expect(el?.textContent).toContain('could not be read');
+
+    damaged = false;
+    banners.syncEmptyNote();
+    expect(log.querySelector('.empty')).toBeNull();
+    banners.dispose();
+  });
 });

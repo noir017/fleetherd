@@ -187,6 +187,7 @@ export const zhCN = {
 
   // Chat header & transcript
   'chat.emptyNote': '此话题早于当前运行的守护进程，且其记录未被保留，因此之前的消息不在此处显示。Agent 仍保留上下文，您可以继续对话。',
+  'chat.transcriptDamagedNote': '此话题的聊天记录文件读取失败。原文件已保留在磁盘上，继续写入新消息时会先另存为 .damaged 副本，不会直接覆盖。',
   'chat.dividerNote': '以上内容来自守护进程重启之前。Agent 仍保留上下文，您可以在下方继续。',
   'chat.syncNote': '正在检查您离开期间的新消息',
   'chat.restarting': '守护进程正在重启，正在重新连接…',

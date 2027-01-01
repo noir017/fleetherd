@@ -325,6 +325,17 @@ renamed) and `useTranscripts` reads them back before anything can attach. Decisi
   schema is typed by `AskCard`, so a field added there does not compile until it is read back too. A
   card still open stays `open`; without its buttons the page draws it as **Unanswered**, and the topic
   is not waiting on anyone.
+- **On-demand body load and damaged-file protection.** At start, `useTranscripts` scans each
+  transcript file one at a time via `listTopics`/`loadTopic`, records its `TranscriptSummary` (for
+  `nextId`, download retention, `hasMessages`, and missing-topic restoration), and immediately
+  drops the messages. A topic's body is loaded on first real access through `ensureLoaded`
+  (snapshot, subscribe, pagination, posting/editing, rewind, history, button click); unloaded
+  topics are never written back as `[]`, and deleting/clearing/evicting an unloaded topic still
+  removes its file on disk. If reading a topic's file fails (at start or on demand), the original
+  file stays untouched and the topic is marked `transcriptDamaged` (shown as a banner on the page
+  and kept out of stale-reset/cache-eviction); if new writes later land on that topic,
+  `diskTranscriptStore` first moves the unreadable file aside to `<topic>.json.damaged-<time>`
+  and refuses to overwrite if the move fails.
 - **What is kept is what the ring had**: up to 1000 messages. A file shown in one comes back
   openable, because the download table is kept too ([below](#files-outlive-a-restart)); one the
   table let go of answers 404, and a picture hides itself, as it does from the browser's cache.

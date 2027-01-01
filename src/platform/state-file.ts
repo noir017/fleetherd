@@ -169,6 +169,40 @@ export function pruneDamagedCopies(file: string, max = MAX_DAMAGED_COPIES): void
     }
   }
 }
+/**
+ * Move an unreadable file aside as `<file>.damaged-<time>` (`0600`, pruned to `MAX_DAMAGED_COPIES`).
+ * Returns `true` when the original is out of the way (or already gone), `false` when it could not
+ * be moved and must not be overwritten.
+ */
+export function setAsideDamagedFile(
+  file: string,
+  damage: string,
+  tag: string,
+  unsaved: string,
+  log?: (line: string) => void
+): boolean {
+  const emit = log ?? console.error;
+  const kept = uniqueDamagedPath(file);
+  try {
+    fs.renameSync(file, kept);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return true;
+    emit(
+      `[${tag}] could not read ${file} (${damage}), nor set it aside (${message(e)}): it is left as it is, ` +
+        `and ${unsaved} until it can be moved`
+    );
+    return false;
+  }
+  let open = '';
+  try {
+    ownerOnly(kept);
+  } catch (e) {
+    open = ` Others may be able to read it, and its mode could not be changed: ${message(e)}.`;
+  }
+  emit(`[${tag}] could not read ${file} (${damage}); kept it as ${kept}.${open}`);
+  pruneDamagedCopies(file);
+  return true;
+}
 /** At most 0600. Another user's file cannot be chmodded, but one we can read can be replaced by a copy of our own. */
 function ownerOnly(file: string): void {
   const mode = fs.statSync(file).mode & 0o777;

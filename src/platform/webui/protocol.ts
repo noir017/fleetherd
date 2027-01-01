@@ -924,6 +924,8 @@ export type WebEvent =
        * process, nothing here".
        */
       stale?: boolean;
+      /** The topic's kept transcript file on disk could not be read; the original file is kept aside. */
+      transcriptDamaged?: boolean;
       /** The topic's agent status as of this sync; absent when there is none to show. */
       status?: AgentStatus;
       /**
@@ -1077,6 +1079,8 @@ export interface TopicSnapshot {
   lastAt: number;
   /** The room is empty because the topic predates this daemon (the sync's `stale`). */
   stale?: boolean;
+  /** The topic's kept transcript file on disk could not be read; the original file is kept aside. */
+  transcriptDamaged?: boolean;
   messages: WebMessage[];
   totalCount?: number;
   hasMore?: boolean;

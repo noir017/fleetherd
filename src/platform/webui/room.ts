@@ -538,6 +538,13 @@ export interface TranscriptStore {
   /** Every topic an earlier run kept, oldest message first. Malformed entries are dropped, not thrown. */
   load(): Map<string, Kept[]>;
   /**
+   * Topic ids present on disk (cleaning leftover `.tmp` files). When paired with `loadTopic`,
+   * `useTranscripts` scans one topic at a time and reads message bodies on demand.
+   */
+  listTopics?(): string[];
+  /** Read one topic's kept transcript from disk. */
+  loadTopic?(topicId: string): TranscriptReadResult;
+  /**
    * Replace one topic's kept transcript without holding the event loop for the length of it.
    * Writes to one topic land in the order asked, and one superseded before it starts is skipped.
    * Best-effort: never rejects, a failure is logged by the store.
@@ -551,6 +558,12 @@ export interface TranscriptStore {
   /** Forget one topic's kept transcript, including any `save` of it still in flight. Best-effort. */
   drop(topicId: string): void;
 }
+
+/** Outcome of reading a single topic's transcript file on demand. */
+export type TranscriptReadResult =
+  | { readonly ok: true; readonly messages: Kept[] }
+  | { readonly ok: false; readonly missing: true }
+  | { readonly ok: false; readonly damage: string };
 
 /** One message as a topic keeps it across a restart: the ring entry, with its run. */
 export interface Kept {
@@ -680,6 +693,10 @@ export class WebRoom {
   private readonly run = this.startedAt.toString(36);
   private readonly rooms = new Map<string, Room>();
   private readonly summaries = new Map<string, TranscriptSummary>();
+  /** Topics whose kept transcript is on disk from startup and has not yet been read into `room.stored`. */
+  private readonly unloaded = new Set<string>();
+  /** Topics whose transcript file on disk failed to read; surfaced to the UI and never silently overwritten. */
+  private readonly damagedTranscripts = new Set<string>();
   private readonly clients = new Set<Client>();
   private readonly downloads = new Map<string, Download>();
   /** See `UploadStore`; set once by `useUploads`. */
@@ -1093,6 +1110,8 @@ export class WebRoom {
       this.rooms.delete(id);
     }
     this.summaries.delete(id);
+    this.unloaded.delete(id);
+    this.damagedTranscripts.delete(id);
     this.dirCache.delete(id);
     this.launchCwdChosen.delete(id);
     for (const known of [this.lastStage, this.lastNews, this.notified]) known.delete(id);
@@ -1759,7 +1778,7 @@ export class WebRoom {
    */
   attachTurnChanges(topicId: string, entry: TurnChangeEntry, messageId?: string): void {
     if (!messageId || !this.topics.has(topicId)) return;
-    const room = this.rooms.get(topicId);
+    const room = this.ensureLoadedIfPresent(topicId);
     if (!room) return;
     const rec = room.stored.get(messageId);
     if (!rec || rec.msg.own || rec.msg.turnChanges) return;
@@ -1771,7 +1790,7 @@ export class WebRoom {
   /** Tag the first own message of a rewindable turn with its turn number. */
   markRewindTurn(topicId: string, messageId: string, turn: number): void {
     if (!messageId || !this.topics.has(topicId)) return;
-    const room = this.roomOf(topicId);
+    const room = this.ensureLoaded(topicId);
     const rec = room.stored.get(messageId);
     if (!rec) {
       if (room.pendingDrafts.has(messageId)) room.pendingRewindTurns.set(messageId, turn);
@@ -1786,7 +1805,7 @@ export class WebRoom {
   /** Strip `rewindTurn` markers from all stored messages in a topic (after `/new` or `/cd`). */
   clearRewindTurns(topicId: string): void {
     if (!this.topics.has(topicId)) return;
-    const room = this.rooms.get(topicId);
+    const room = this.ensureLoadedIfPresent(topicId);
     if (!room) return;
     room.pendingRewindTurns.clear();
     let changed = false;
@@ -1803,7 +1822,7 @@ export class WebRoom {
   /** Remove messages from turn `turn`'s opening user message onward and emit a `rewound` SSE event. */
   rewindTopic(topicId: string, turn: number, text: string): boolean {
     if (!this.topics.has(topicId)) return false;
-    const room = this.roomOf(topicId);
+    const room = this.ensureLoaded(topicId);
     this.flush(room, topicId);
     const entries = [...room.stored.entries()];
     const idx = entries.findIndex(([, rec]) => rec.msg.rewindTurn === turn);
@@ -2234,7 +2253,7 @@ export class WebRoom {
    * throws costs the page its choice of agent, never the sync that carries the transcript.
    */
   private catalogFor(topicId: string): AgentCatalog | undefined {
-    if (!this.catalog || (this.summaries.get(topicId)?.count ?? 0) > 0) return undefined;
+    if (!this.catalog || (this.summaries.get(topicId)?.count ?? 0) > 0 || this.damagedTranscripts.has(topicId)) return undefined;
     try {
       const cat = this.catalog(this.conversation(topicId));
       if (!cat) return undefined;
@@ -2627,7 +2646,7 @@ export class WebRoom {
     let sentGlobals = false;
     let totalMissed = 0;
     const plans = topicIds.map((topicId) => {
-      const room = this.roomOf(topicId);
+      const room = this.ensureLoaded(topicId);
       const lastId = this.bestLastEventId(topicId, lastEventIds);
       const missed = this.replayFrom(room, topicId, lastId);
       const replay = missed && mergeReplay(withBodies(room, missed));
@@ -2735,7 +2754,7 @@ export class WebRoom {
     // `rooms.get`, not `roomOf`: the latter creates an empty room, which would be this request
     // changing the daemon's state. An absent room is an empty one here, which is what a sync
     // would find too.
-    const room = this.rooms.get(topicId);
+    const room = this.ensureLoadedIfPresent(topicId);
     const last = `${topicId}.${this.run}.${room?.seq ?? 0}`;
     const delta = room && since ? this.deltaSince(room, topicId, since) : undefined;
     if (delta) {
@@ -2749,6 +2768,7 @@ export class WebRoom {
         ...delta,
         ...(asks.length > 0 ? { asks } : {}),
         ...(this.isStale(topicId) ? { stale: true as const } : {}),
+        ...(this.damagedTranscripts.has(topicId) ? { transcriptDamaged: true as const } : {}),
       };
     }
     return {
@@ -2804,7 +2824,7 @@ export class WebRoom {
   /** Return up to `limit` messages strictly older than `before` (by room-local `seq`) in chronological order. */
   messagesPage(topicId: string, before: number, limit = PAGE_DEFAULT_LIMIT): MessagesPage | undefined {
     if (!this.topics.has(topicId)) return undefined;
-    const room = this.rooms.get(topicId);
+    const room = this.ensureLoadedIfPresent(topicId);
     const all = room ? [...room.stored.values()] : [];
     const clamped = Math.max(1, Math.min(PAGE_MAX_LIMIT, Math.trunc(limit)));
     let end = all.length;
@@ -2852,7 +2872,7 @@ export class WebRoom {
   private roomState(
     topicId: string,
     room: Room | undefined
-  ): Pick<TopicSnapshot, 'messages' | 'epoch' | 'stale' | 'totalCount' | 'hasMore' | 'oldestSeq' | 'recentNonces' | 'asks'> {
+  ): Pick<TopicSnapshot, 'messages' | 'epoch' | 'stale' | 'transcriptDamaged' | 'totalCount' | 'hasMore' | 'oldestSeq' | 'recentNonces' | 'asks'> {
     const all = room ? [...room.stored.values()] : [];
     let start = Math.max(0, all.length - SYNC_WINDOW_MESSAGES);
     let bytes = 0;
@@ -2867,15 +2887,10 @@ export class WebRoom {
     const slice = all.slice(start);
     const hasMore = start > 0;
     const oldestSeq = slice[0]?.seq;
-    let recentNonces: string[] | undefined;
-    if (hasMore) {
-      const hidden: string[] = [];
-      for (let i = Math.max(0, start - MAX_NONCES); i < start; i += 1) {
-        const nonce = all[i]?.msg.nonce;
-        if (nonce) hidden.push(nonce);
-      }
-      if (hidden.length > 0) recentNonces = hidden;
-    }
+    const hidden = hasMore
+      ? all.slice(Math.max(0, start - MAX_NONCES), start).map((s) => s.msg.nonce).filter((n): n is string => Boolean(n))
+      : [];
+    const recentNonces = hidden.length > 0 ? hidden : undefined;
     const asks = this.pendingAsks(room);
     return {
       messages: slice.map((s) => materialize(s)),
@@ -2889,6 +2904,7 @@ export class WebRoom {
       ...(recentNonces ? { recentNonces } : {}),
       ...(asks.length > 0 ? { asks } : {}),
       ...(this.isStale(topicId) ? { stale: true as const } : {}),
+      ...(this.damagedTranscripts.has(topicId) ? { transcriptDamaged: true as const } : {}),
     };
   }
 
@@ -2906,7 +2922,7 @@ export class WebRoom {
    * reads one without creating it), which is the same empty room a sync would find.
    */
   private isStale(topicId: string): boolean {
-    if ((this.summaries.get(topicId)?.count ?? 0) > 0) return false;
+    if ((this.summaries.get(topicId)?.count ?? 0) > 0 || this.damagedTranscripts.has(topicId)) return false;
     const topic = this.topics.get(topicId);
     return topic !== undefined && topic.lastAt < this.startedAt;
   }
@@ -3066,7 +3082,7 @@ export class WebRoom {
 
   /** Put a message at the end of its topic, and tell everyone. */
   private place(topicId: string, msg: WebMessage, text: string, buttonsOnly = false): void {
-    const room = this.roomOf(topicId);
+    const room = this.ensureLoaded(topicId);
     this.flush(room, topicId);
     this.storeMessage(topicId, room, msg, text, buttonsOnly);
     // The operator writing into the topic ends every wait that was on screen. Buttons alone could
@@ -3126,7 +3142,7 @@ export class WebRoom {
     more: { workdir?: WorkdirScreen; handoff?: AgentHandoffAction; ask?: AskCard; pluginCard?: PluginCard; buttonsOnly?: boolean } = {}
   ): void {
     const { workdir, handoff, ask, pluginCard, buttonsOnly } = more;
-    const room = this.roomOf(topicId);
+    const room = this.ensureLoaded(topicId);
     const rec = this.mustFind(room, id, 'edit');
     this.withOwnSummary(topicId, rec, () => {
       rec.text = text;
@@ -3185,7 +3201,7 @@ export class WebRoom {
 
   /** Have the card of that name say `text` where it stands (SendOptions.card), and answer its message id; undefined where it is gone. */
   recard(topicId: string, card: string, text: string): string | undefined {
-    for (const [id, rec] of this.roomOf(topicId).stored) {
+    for (const [id, rec] of this.ensureLoaded(topicId).stored) {
       if (rec.msg.card !== card) continue;
       if (rec.text !== text) this.revise(topicId, id, text);
       return id;
@@ -3213,7 +3229,7 @@ export class WebRoom {
 
   /** Remove a message. Removing one that is already gone is success, not an error. */
   remove(topicId: string, id: string): void {
-    const room = this.roomOf(topicId);
+    const room = this.ensureLoaded(topicId);
     this.flush(room, topicId);
     const gone = room.stored.get(id);
     if (!gone) return;
@@ -3236,7 +3252,7 @@ export class WebRoom {
    * user nothing — whereas an edit that cannot land costs them the text.
    */
   react(topicId: string, id: string, emoji: string, on: boolean): void {
-    const room = this.roomOf(topicId);
+    const room = this.ensureLoaded(topicId);
     const rec = room.stored.get(id);
     if (!rec) return;
     this.flush(room, topicId);
@@ -3363,6 +3379,7 @@ export class WebRoom {
   }
 
   private setSubagentEnd(room: Room, topicId: string, call: string, end: SubagentEnd | undefined): void {
+    this.ensureLoaded(topicId);
     let card: Stored | undefined;
     for (const rec of room.stored.values()) if (rec.msg.series === call) card = rec;
     if (!card) return;
@@ -3491,7 +3508,7 @@ export class WebRoom {
 
   /** The rendered body of a message, for quoting it. Empty when it is no longer held. */
   htmlOf(topicId: string, id: string): string {
-    const rec = this.roomOf(topicId).stored.get(id);
+    const rec = this.ensureLoaded(topicId).stored.get(id);
     return rec ? materialize(rec).html : '';
   }
 
@@ -3751,26 +3768,46 @@ export class WebRoom {
   useTranscripts(store: TranscriptStore): void {
     this.transcripts = store;
     let top = this.seqId;
-    const loaded = store.load();
-    if (!this.topics.complete) this.restoreTopics(loaded);
-    for (const [topicId, kept] of loaded) {
-      if (!this.topics.has(topicId)) {
-        if (this.topics.complete) store.drop(topicId);
-        continue;
+    if (store.listTopics && store.loadTopic) {
+      const restored: Array<{ id: string; lastAt: number; said: string[] }> = [];
+      for (const topicId of store.listTopics()) {
+        if (this.topics.complete && !this.topics.has(topicId)) {
+          store.drop(topicId);
+          continue;
+        }
+        const res = store.loadTopic(topicId);
+        if (!res.ok) {
+          if ('damage' in res) this.damagedTranscripts.add(topicId);
+          continue;
+        }
+        const kept = res.messages;
+        if (kept.length === 0) continue;
+        if (!this.topics.complete) {
+          restored.push({
+            id: topicId,
+            lastAt: kept.reduce((at, k) => Math.max(at, k.msg.at), 0),
+            said: [...kept.filter((k) => k.msg.own), ...kept.filter((k) => !k.msg.own)].map((k) => k.text),
+          });
+        }
+        const summary = summarizeKept(kept.slice(-MAX_MESSAGES));
+        this.summaries.set(topicId, summary);
+        this.unloaded.add(topicId);
+        top = Math.max(top, summary.maxSeqId);
       }
-      const room = this.roomOf(topicId);
-      const summary = this.summaryOf(topicId);
-      for (const k of kept.slice(-MAX_MESSAGES)) {
-        const { workdir: _dropped, ...rest } = k.msg;
-        room.nextMsgSeq += 1;
-        const prev = room.stored.get(k.msg.id);
-        if (prev) removeFromSummary(summary, prev);
-        const rec: Stored = { text: k.text, msg: { ...rest, buttons: [] }, seq: room.nextMsgSeq };
-        room.stored.set(k.msg.id, rec);
-        addToSummary(summary, rec);
+      if (!this.topics.complete && restored.length > 0) this.restoreTopicsMeta(restored);
+    } else {
+      const loaded = store.load();
+      if (!this.topics.complete) this.restoreTopics(loaded);
+      for (const [topicId, kept] of loaded) {
+        if (!this.topics.has(topicId)) {
+          if (this.topics.complete) store.drop(topicId);
+          continue;
+        }
+        const room = this.roomOf(topicId);
+        const summary = this.hydrateFromKept(room, kept);
+        this.summaries.set(topicId, summary);
+        top = Math.max(top, summary.maxSeqId);
       }
-      room.msgCount = summary.newsCount;
-      top = Math.max(top, summary.maxSeqId);
     }
     this.seqId = top;
     this.topics.settleSpoken((id) => {
@@ -3785,21 +3822,72 @@ export class WebRoom {
   /** Rows for the kept topics the list lost, named from what was said in them — the person's words first. */
   private restoreTopics(loaded: ReadonlyMap<string, Kept[]>): void {
     if (loaded.size === 0) return;
-    const added = this.topics.restore(
+    this.restoreTopicsMeta(
       [...loaded].map(([id, kept]) => ({
         id,
         lastAt: kept.reduce((at, k) => Math.max(at, k.msg.at), 0),
         said: [...kept.filter((k) => k.msg.own), ...kept.filter((k) => !k.msg.own)].map((k) => k.text),
       }))
     );
+  }
+
+  private restoreTopicsMeta(entries: Array<{ id: string; lastAt: number; said: string[] }>): void {
+    if (entries.length === 0) return;
+    const added = this.topics.restore(entries);
     if (added > 0) {
       console.warn(`[webui] "${this.instance.id}": put ${added} topic(s) back in the list from their transcripts, without their stars, parents or full titles`);
     }
   }
 
+  /**
+   * Ensure a topic's kept transcript is in `room.stored`, reading it from disk at most once.
+   * Every code path that reads or mutates message bodies goes through here.
+   */
+  private ensureLoaded(topicId: string): Room {
+    const room = this.roomOf(topicId);
+    if (!this.unloaded.has(topicId)) return room;
+    this.unloaded.delete(topicId);
+    const res = this.transcripts?.loadTopic?.(topicId);
+    if (!res) return room;
+    if (!res.ok) {
+      if ('damage' in res) {
+        this.damagedTranscripts.add(topicId);
+        this.summaries.delete(topicId);
+        room.msgCount = 0;
+      }
+      return room;
+    }
+    const summary = this.hydrateFromKept(room, res.messages);
+    this.summaries.set(topicId, summary);
+    if (summary.maxSeqId > this.seqId) this.seqId = summary.maxSeqId;
+    this.restoreRoomViews(room);
+    return room;
+  }
+
+  /** Like `ensureLoaded`, without creating an empty `Room` for a topic with no kept transcript. */
+  private ensureLoadedIfPresent(topicId: string): Room | undefined {
+    if (this.unloaded.has(topicId)) return this.ensureLoaded(topicId);
+    return this.rooms.get(topicId);
+  }
+
+  private hydrateFromKept(room: Room, kept: readonly Kept[]): TranscriptSummary {
+    const summary = emptySummary();
+    for (const k of kept.slice(-MAX_MESSAGES)) {
+      const { workdir: _dropped, ...rest } = k.msg;
+      room.nextMsgSeq += 1;
+      const prev = room.stored.get(k.msg.id);
+      if (prev) removeFromSummary(summary, prev);
+      const rec: Stored = { text: k.text, msg: { ...rest, buttons: [] }, seq: room.nextMsgSeq };
+      room.stored.set(k.msg.id, rec);
+      addToSummary(summary, rec);
+    }
+    room.msgCount = summary.newsCount;
+    return summary;
+  }
+
   /** Note that a topic's ring changed; it is written within `KEEP_MS`. */
   private keep(topicId: string): void {
-    if (!this.transcripts || !this.topics.has(topicId)) return;
+    if (!this.transcripts || !this.topics.has(topicId) || this.unloaded.has(topicId)) return;
     this.unsaved.add(topicId);
     if (this.keepTimer) return;
     this.keepTimer = setTimeout(() => this.writeKept(), KEEP_MS);
@@ -3823,7 +3911,7 @@ export class WebRoom {
     const due = now ? new Set([...this.unsaved, ...this.writing.keys()]) : this.unsaved;
     for (const topicId of due) {
       const room = this.rooms.get(topicId);
-      if (!room || !this.topics.has(topicId)) continue;
+      if (!room || !this.topics.has(topicId) || this.unloaded.has(topicId)) continue;
       const kept = [...room.stored.values()].map((s) => ({ text: s.text, msg: { ...materialize(s), g: s.msg.g ?? this.startedAt } }));
       if (now) {
         store.saveNow(topicId, kept);
@@ -4018,7 +4106,7 @@ export class WebRoom {
    * nothing here holds is a stale tab or a hand-made request and neither should reach a writer.
    */
   click(req: ClickRequest, locale?: string): boolean {
-    if (!this.topics.has(req.topic) || !this.roomOf(req.topic).stored.has(req.messageId)) return false;
+    if (!this.topics.has(req.topic) || !this.ensureLoaded(req.topic).stored.has(req.messageId)) return false;
     if (locale) this.locale = normalizeLocale(locale) ?? this.locale;
     this.onBtn?.({
       conversation: this.conversation(req.topic),
@@ -4035,7 +4123,8 @@ export class WebRoom {
 
   /** Replay for `fleetherd fetch-messages`, oldest first, in the shape history has. */
   history(topicId: string, opts: { limit?: number; before?: string }): InboundMessage[] {
-    const all = [...this.roomOf(topicId).stored.values()];
+    const room = this.ensureLoadedIfPresent(topicId);
+    const all = room ? [...room.stored.values()] : [];
     const cut = opts.before ? all.findIndex((s) => s.msg.id === opts.before) : -1;
     const upto = cut >= 0 ? all.slice(0, cut) : all;
     const limited = opts.limit !== undefined ? upto.slice(-opts.limit) : upto;
@@ -4321,6 +4410,19 @@ export function isControlMenuButton(id: string): boolean {
 export function isControlMenu(msg: WebMessage): boolean {
   if (msg.buttons.length === 0) return msg.settings !== undefined || msg.workdir !== undefined;
   return msg.buttons.every((b) => isControlMenuButton(b.id));
+}
+
+/** Build a `TranscriptSummary` from `Kept[]` using the same last-write-wins id deduplication as `room.stored`. */
+function summarizeKept(kept: readonly Kept[]): TranscriptSummary {
+  const summary = emptySummary();
+  const seen = new Map<string, Kept>();
+  for (const k of kept) {
+    const prev = seen.get(k.msg.id);
+    if (prev) removeFromSummary(summary, prev);
+    seen.set(k.msg.id, k);
+    addToSummary(summary, k);
+  }
+  return summary;
 }
 
 /**

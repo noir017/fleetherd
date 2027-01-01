@@ -144,6 +144,7 @@ interface TopicEditorSession {
   synced: boolean;
   entering: boolean;
   stale: boolean;
+  transcriptDamaged: boolean;
   launch: LaunchChoice | null;
   launchWdSeq: number;
   launchSetupTopic: string;
@@ -293,6 +294,7 @@ function createSession(): TopicEditorSession {
     synced: false,
     entering: true,
     stale: false,
+    transcriptDamaged: false,
     launch: null,
     launchWdSeq: 0,
     launchSetupTopic: '',
@@ -549,6 +551,7 @@ function resetSessionView(session: TopicEditorSession, id: string): void {
   session.data = {};
   session.els = {};
   session.stale = false;
+  session.transcriptDamaged = false;
   session.entering = true;
   session.synced = false;
   session.launch = null;
@@ -2151,6 +2154,7 @@ function buildTranscriptDeps(rt: AppRuntime, els: TopicEditorElements, getTopicI
     getEpoch: () => state.epoch,
     isSynced: () => session.synced,
     isStale: () => session.stale,
+    isTranscriptDamaged: () => session.transcriptDamaged,
     isEntering: () => session.entering,
     getLaunch: () => session.launch,
     keyOf,
@@ -2791,6 +2795,7 @@ function syncSessionFromEvent(
   session.settleOnResume = false;
   session.synced = true;
   session.stale = Boolean(ev.stale);
+  session.transcriptDamaged = Boolean(ev.transcriptDamaged);
   if (ev.agents) rt.state.launchCache.takeAgents(ev.agents);
   session.launch = mergeSyncLaunch(session, ev);
   applySyncToSession(rt, session, ev, named, arriving, stick, overlaps);
