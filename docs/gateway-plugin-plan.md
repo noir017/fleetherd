@@ -11,7 +11,7 @@ English | [简体中文](zh-CN/gateway-plugin-plan.md)
 | Gateway | Identifies people, agents, plugins and external callers. Owns sessions, history, host connections, grants, approvals and receipts. Performs authorized actions |
 | [Browser](browser-plugin-plan.md) | Connection settings, topic to context associations, live views and shared input |
 | [Super Agent](super-agent-plan.md) | Global follow-up, coordination, duty and handoffs |
-| [Iteration](iteration-plugin-plan.md) | Task graph, local memory, dispatch, workspaces, verification, rework, merge and acceptance policy |
+| [Iteration](iteration-plugin-plan.md) | Task graph, dispatch, workspaces, verification, rework, merge and acceptance policy |
 | SDK | Public contracts and optional Go helpers for memory, artifacts and Git. Each plugin owns its data and versions. The host enforces grants |
 
 For a merge the iteration plugin selects the commit, checks and timing. The gateway verifies the host, workspace, caller and execution grant and returns the outcome. The gateway needs no knowledge of dependencies or verdicts. Removing Iteration leaves schedules, ordinary sessions and Super Agent working.

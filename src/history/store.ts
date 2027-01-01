@@ -44,7 +44,7 @@ const DatabaseSync = loadSqlite();
  */
 
 /** What a conversation, or one turn in it, was. `background` is only ever a turn kind. */
-export type HistoryKind = 'normal' | 'schedule' | 'subagent' | 'background' | 'review';
+export type HistoryKind = 'normal' | 'schedule' | 'subagent' | 'background';
 
 /**
  * `error` is the gateway's own row: why a turn failed, written when it fails, so a read of the
@@ -182,11 +182,8 @@ export interface HistorySessionRow {
   startedAt: string;
   lastAt: string;
   /**
-   * How many rows the conversation holds — counted only by the reads that print it (`list`, `read`,
-   * `reviewSessions`). Every other lookup leaves it out: the count walks every row of the
-   * conversation, and the review sweep looks up each stored conversation once a minute for its
-   * `lastAt` alone (300 lookups on a 100k-row library: 17 ms a sweep with the count, 10 without,
-   * measured 2026-11-07).
+   * How many rows the conversation holds — counted only by the reads that print it (`list`, `read`).
+   * Other lookups leave it out so they do not scan every row of the conversation.
    */
   messages?: number;
 }
@@ -234,73 +231,6 @@ export interface HistoryHit {
   kind: string;
   role: string;
   excerpt: string;
-}
-
-/**
- * One skill change an automatic review's answer carried, and what became of it.
- *
- * `applied` is deliberately three-state: true (the store took it), false with `error` (the store
- * refused it, and why), and absent on a review recorded before results were kept — that answer was
- * never compared with the skill library, and saying either way would be a guess.
- */
-export interface HistoryReviewChange {
-  action: 'create' | 'patch' | 'write-file' | 'archive';
-  name: string;
-  file?: string;
-  /** An archive suggestion's skill that took over what `name` had. */
-  into?: string;
-  /** The reviewer's own sentence about why. */
-  reason?: string;
-  applied?: boolean;
-  /**
-   * A change the gateway never applies and the person decides: an archive. `applied` is then
-   * absent — it was neither taken nor refused — and this says why, rather than leaving it to read
-   * as an old review's unknown.
-   */
-  suggested?: boolean;
-  /** Why the store refused it, or why its shape was rejected. */
-  error?: string;
-  /** The history entry (a commit) `fleetherd skills revert` names, when there is one. */
-  revertId?: string;
-  commitId?: string;
-}
-
-/**
- * What a review produced, as the Reviews tab names it.
- *
- * `proposed` exists only for a review recorded before results were kept: the raw answer lists
- * changes, but whether any was applied was never written down. It is shown as inferred rather than
- * folded into `changed`, which would claim something the library does not know.
- */
-export type HistoryReviewOutcome = 'changed' | 'preferences' | 'refused' | 'proposed' | 'nothing' | 'failed';
-
-/** The result row of one review, stored beside its session (table `reviews`). */
-export interface HistoryReviewRecord {
-  /** The conversation that was reviewed — the key `conversations.json` uses. */
-  reviewedKey: string;
-  /** That conversation's title at review time, so a rename does not erase what was reviewed. */
-  reviewedTitle: string;
-  /** Its lane, so the web UI can offer a link back to the topic. */
-  platform: string;
-  channel?: string;
-  thread?: string;
-  outcome: HistoryReviewOutcome;
-  changes: HistoryReviewChange[];
-  preferences: string[];
-  /** Changes the answer carried that did not pass the shape check, one line each. */
-  invalid: string[];
-  /** Why the whole review failed. Empty for every other outcome. */
-  error?: string;
-  at: number;
-  model?: string;
-  messagesRead?: number;
-  durationMs?: number;
-}
-
-/** One review session with the result it recorded, when it recorded one. */
-export interface HistoryReviewRow {
-  session: HistorySessionRow;
-  record?: HistoryReviewRecord;
 }
 
 /**
@@ -449,24 +379,6 @@ function hiddenAgentsClause(hide: readonly string[] | undefined, where: string[]
   params.push(...hide);
 }
 
-/** What one review reads: a tail of a conversation plus the two facts its trigger decides on. */
-export interface ReviewWindow {
-  session: HistorySessionRow;
-  /**
-   * What the person and the agent said, oldest first, at most `maxChars` characters in total (the
-   * newest row is always kept). No tool calls: see `reviewWindow`.
-   */
-  messages: Array<{ id: number; at: string; role: string; kind: string; text: string }>;
-  /** The person's own messages in the span, before any character cut. */
-  userMessages: number;
-  /** The newest message in the conversation — where the next review starts. */
-  lastMessageId: number;
-  /** How many of the person's and the agent's messages the character budget left out. */
-  dropped: number;
-  /** The span's tool calls that named a skill path or the Skill tool, oldest first — whole rows. */
-  skillCalls: string[];
-}
-
 export const DEFAULT_SEARCH_LIMIT = 10;
 export const DEFAULT_LIST_LIMIT = 30;
 const DEFAULT_LIST_DAYS = 7;
@@ -542,30 +454,6 @@ function readAllNote(more: boolean, dropped: number, folded: boolean): string {
  * that read may return, not the 20k that keeps a `--full` log readable.
  */
 export const READ_CHAR_BUDGET = 200_000;
-
-/**
- * How many messages `reviewWindow` reads before the character budget is applied. A review runs
- * after a few messages, so this only bounds the pathological case (a conversation nobody reviewed
- * for months): the newest few hundred are what a reviewer can still act on.
- */
-const REVIEW_WINDOW_ROWS = 500;
-
-/**
- * How much of one message a review gets. Most are far shorter; this is for the pasted log or the
- * long report, which would otherwise spend a fifth of the budget on itself. Head and tail are kept,
- * because a reply's conclusion is at its end and a paste's question is usually at its start.
- */
-const REVIEW_MESSAGE_CHARS = 8_000;
-
-/** How many skill-touching calls one review is given. They are signals, not a log. */
-const REVIEW_SKILL_CALLS = 200;
-
-function clipForReview(text: string): string {
-  if (text.length <= REVIEW_MESSAGE_CHARS) return text;
-  const head = text.slice(0, 6_000);
-  const tail = text.slice(-2_000);
-  return `${head}\n[… ${text.length - 8_000} characters cut …]\n${tail}`;
-}
 
 function iso(ts: number): string {
   return new Date(ts).toISOString();
@@ -675,23 +563,6 @@ export class HistoryStore {
           session_id INTEGER NOT NULL,
           messages INTEGER NOT NULL
         );
-        CREATE TABLE IF NOT EXISTS reviews (
-          session_id INTEGER PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
-          reviewed_key TEXT NOT NULL DEFAULT '',
-          reviewed_title TEXT NOT NULL DEFAULT '',
-          platform TEXT NOT NULL DEFAULT '',
-          channel TEXT NOT NULL DEFAULT '',
-          thread TEXT NOT NULL DEFAULT '',
-          outcome TEXT NOT NULL DEFAULT 'nothing',
-          changes TEXT NOT NULL DEFAULT '[]',
-          preferences TEXT NOT NULL DEFAULT '[]',
-          invalid TEXT NOT NULL DEFAULT '[]',
-          error TEXT NOT NULL DEFAULT '',
-          at INTEGER NOT NULL,
-          model TEXT,
-          messages_read INTEGER,
-          duration_ms INTEGER
-        );
       `);
       this.migrate();
       this.closeInterruptedTurns();
@@ -729,10 +600,6 @@ export class HistoryStore {
     // An existing file builds it once on open; it is a few thousand rows.
     db.exec('CREATE INDEX IF NOT EXISTS sessions_last ON sessions(last_at)');
     db.exec("CREATE INDEX IF NOT EXISTS sessions_list_idx ON sessions(last_at DESC, id DESC) WHERE kind != 'review'");
-    const reviewCols = db.prepare('PRAGMA table_info(reviews)').all() as Array<{ name: string }>;
-    if (!reviewCols.some((c) => c.name === 'model')) db.exec('ALTER TABLE reviews ADD COLUMN model TEXT');
-    if (!reviewCols.some((c) => c.name === 'messages_read')) db.exec('ALTER TABLE reviews ADD COLUMN messages_read INTEGER');
-    if (!reviewCols.some((c) => c.name === 'duration_ms')) db.exec('ALTER TABLE reviews ADD COLUMN duration_ms INTEGER');
     const turnCols = db.prepare('PRAGMA table_info(turns)').all() as Array<{ name: string }>;
     if (!turnCols.some((c) => c.name === 'acp_message_id')) db.exec('ALTER TABLE turns ADD COLUMN acp_message_id TEXT');
     if (!turnCols.some((c) => c.name === 'assistant_sha256')) db.exec('ALTER TABLE turns ADD COLUMN assistant_sha256 TEXT');
@@ -1707,8 +1574,7 @@ export class HistoryStore {
   }
 
   /**
-   * One conversation's row by the key `conversations.json` uses, without reading its messages —
-   * what the review sweep asks before deciding whether a quiet conversation is worth reviewing.
+   * One conversation's row by the key `conversations.json` uses, without reading its messages.
    */
   sessionOf(key: string): HistorySessionRow | undefined {
     try {
@@ -1736,181 +1602,6 @@ export class HistoryStore {
   resolveSession(ref: string): HistorySessionRow | undefined {
     if (!this.db) return undefined;
     return this.findSession(ref);
-  }
-
-  /**
-   * What a review reads of one conversation: what the person and the agent said after the last
-   * review's watermark, cut to a character budget, plus the facts the trigger needs — how many
-   * messages the person sent in that span, and the id a review starts after next time — and the
-   * tool calls that touched a skill.
-   *
-   * Tool calls are not in `messages`. Measured over 42 reviews on 2026-11-06, they were 76% of what
-   * the reviewer was given and the person's own words 0.6%: the budget filled newest-first with
-   * calls, and only 262 of the 577 messages the person sent in those spans reached the reviewer —
-   * five reviews saw none. What the agent did is in its replies (every fact behind the five skills
-   * those reviews created appeared there too), so the window is the conversation without them; the
-   * calls that read or wrote a skill come separately, as `skillCalls`, because the prompt needs
-   * those two facts and nothing else of the calls.
-   *
-   * Within the budget the person comes first: every message they sent is kept (each cut at
-   * REVIEW_MESSAGE_CHARS), then the agent's replies newest-first in what is left, so a long
-   * conversation loses its oldest replies rather than what the person asked or corrected.
-   *
-   * Scheduled turns and sub-agent turns are left out: they share a topic with a person's
-   * conversation but are not what the person said. `review` rows are excluded for the same reason a
-   * review is never reviewed. `background` output is kept — the agent said it in this conversation.
-   */
-  reviewWindow(key: string, afterId: number, maxChars: number): ReviewWindow | undefined {
-    const db = this.requireDb();
-    const session = this.findSession(key);
-    if (!session) return undefined;
-    const excluded = "m.kind NOT IN ('schedule', 'subagent', 'review')";
-    const said = `${excluded} AND m.role NOT IN ('tool', 'error') AND (t.id IS NULL OR t.rolled_back_at IS NULL)`;
-    const count = (sql: string): number =>
-      Number((db.prepare(sql).get(session.id, afterId) as { n: number | bigint }).n);
-    const total = count(
-      `SELECT COUNT(*) AS n FROM messages m LEFT JOIN turns t ON t.id = m.turn WHERE m.session_id = ? AND m.id > ? AND ${said}`
-    );
-    const lastRow = db.prepare('SELECT MAX(id) AS id FROM messages WHERE session_id = ?').get(session.id) as
-      | { id: number | bigint | null }
-      | undefined;
-    const userMessages = count(
-      "SELECT COUNT(*) AS n FROM messages m LEFT JOIN turns t ON t.id = m.turn WHERE m.session_id = ? AND m.id > ? AND m.role = 'user' AND m.kind = 'normal' AND (t.id IS NULL OR t.rolled_back_at IS NULL)"
-    );
-    const rows = db
-      .prepare(
-        `SELECT m.id, m.ts, m.role, m.kind, m.text FROM messages m
-         LEFT JOIN turns t ON t.id = m.turn
-         WHERE m.session_id = ? AND m.id > ? AND ${said}
-         ORDER BY m.ts DESC, m.id DESC LIMIT ?`
-      )
-      .all(session.id, afterId, REVIEW_WINDOW_ROWS) as Array<Record<string, unknown>>;
-    const newestFirst = rows.map(messageRow).map((m) => ({ ...m, text: clipForReview(m.text) }));
-    const kept = new Set<number>();
-    let chars = 0;
-    // The person's messages first, then the agent's, each newest-first; the newest row is always
-    // kept, so a single oversized answer is still something to review.
-    for (const role of ['user', 'agent']) {
-      for (const message of newestFirst) {
-        if (message.role !== role) continue;
-        if (kept.size > 0 && chars + message.text.length > maxChars) break;
-        kept.add(message.id);
-        chars += message.text.length;
-      }
-    }
-    const skillCalls = (
-      db
-        .prepare(
-          `SELECT m.text FROM messages m
-           LEFT JOIN turns t ON t.id = m.turn
-           WHERE m.session_id = ? AND m.id > ? AND ${excluded} AND m.role = 'tool'
-             AND (t.id IS NULL OR t.rolled_back_at IS NULL)
-             AND (m.text LIKE '%skills/%' OR m.text LIKE '%Skill%' OR m.text LIKE '%"skill"%')
-           ORDER BY m.id LIMIT ?`
-        )
-        .all(session.id, afterId, REVIEW_SKILL_CALLS) as Array<{ text: string }>
-    ).map((r) => String(r.text));
-    return {
-      session,
-      messages: newestFirst.filter((m) => kept.has(m.id)).reverse(),
-      userMessages,
-      lastMessageId: Number(lastRow?.id ?? afterId),
-      dropped: total - kept.size,
-      skillCalls,
-    };
-  }
-
-  /**
-   * File one review's result beside its session. A review whose result could not be written is
-   * still a review — the raw answer is already in `messages` — so this is a guarded write like
-   * every other one: a failure is logged and the sweep carries on.
-   */
-  recordReview(sessionId: number | undefined, record: HistoryReviewRecord): void {
-    if (sessionId === undefined) return;
-    this.guard('review result', () => {
-      this.requireDb()
-        .prepare(
-          `INSERT INTO reviews
-             (session_id, reviewed_key, reviewed_title, platform, channel, thread, outcome, changes, preferences, invalid, error, at, model, messages_read, duration_ms)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-           ON CONFLICT(session_id) DO UPDATE SET
-             reviewed_key = excluded.reviewed_key,
-             reviewed_title = excluded.reviewed_title,
-             platform = excluded.platform,
-             channel = excluded.channel,
-             thread = excluded.thread,
-             outcome = excluded.outcome,
-             changes = excluded.changes,
-             preferences = excluded.preferences,
-             invalid = excluded.invalid,
-             error = excluded.error,
-             at = excluded.at,
-             model = excluded.model,
-             messages_read = excluded.messages_read,
-             duration_ms = excluded.duration_ms`
-        )
-        .run(
-          sessionId,
-          record.reviewedKey,
-          record.reviewedTitle,
-          record.platform,
-          record.channel ?? '',
-          record.thread ?? '',
-          record.outcome,
-          JSON.stringify(record.changes),
-          JSON.stringify(record.preferences),
-          JSON.stringify(record.invalid),
-          record.error ?? '',
-          record.at,
-          record.model ?? null,
-          record.messagesRead ?? null,
-          record.durationMs ?? null
-        );
-    });
-  }
-
-  /**
-   * The newest review sessions, each with the result it recorded when it recorded one.
-   *
-   * A review recorded before the `reviews` table existed has no row here: the caller reads its raw
-   * answer (`reviewAnswer`) and says it is inferred. That is why `record` is optional rather than
-   * back-filled — inventing which changes took effect would be a guess wearing a fact's clothes.
-   */
-  reviewSessions(limit = 50): HistoryReviewRow[] {
-    const db = this.requireDb();
-    const rows = db
-      .prepare(
-        `SELECT s.*, (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id) AS messages,
-                r.session_id AS review_session, r.reviewed_key, r.reviewed_title,
-                r.platform AS review_platform, r.channel AS review_channel, r.thread AS review_thread,
-                r.outcome AS review_outcome, r.changes AS review_changes,
-                r.preferences AS review_preferences, r.invalid AS review_invalid,
-                r.error AS review_error, r.at AS review_at,
-                r.model AS review_model, r.messages_read AS review_messages_read,
-                r.duration_ms AS review_duration_ms
-         FROM sessions s
-         LEFT JOIN reviews r ON r.session_id = s.id
-         WHERE s.kind = 'review'
-         ORDER BY s.started_at DESC, s.id DESC
-         LIMIT ?`
-      )
-      .all(Math.max(1, Math.min(limit, 200))) as Array<Record<string, unknown>>;
-    return rows.map((row) => {
-      const session = sessionRow(row);
-      if (row.review_session === null || row.review_session === undefined) return { session };
-      return { session, record: reviewRecordRow(row) };
-    });
-  }
-
-  /**
-   * The last thing the reviewer answered in one review session — the raw output an old review is
-   * inferred from. A failed run has no agent row, so this is `undefined` there.
-   */
-  reviewAnswer(sessionId: number): string | undefined {
-    const row = this.requireDb()
-      .prepare("SELECT text FROM messages WHERE session_id = ? AND role = 'agent' ORDER BY id DESC LIMIT 1")
-      .get(sessionId) as { text: string } | undefined;
-    return row?.text;
   }
 
   // ── internals ────────────────────────────────────────────────────────────────
@@ -2278,36 +1969,6 @@ function sessionRow(row: Record<string, unknown>): HistorySessionRow {
     lastAt: iso(Number(row.last_at)),
     ...(row.messages !== undefined ? { messages: Number(row.messages) } : {}),
   };
-}
-
-/** One `reviews` row, as the LEFT JOIN above aliases it. Corrupt JSON degrades to an empty list. */
-function reviewRecordRow(row: Record<string, unknown>): HistoryReviewRecord {
-  return {
-    reviewedKey: String(row.reviewed_key ?? ''),
-    reviewedTitle: String(row.reviewed_title ?? ''),
-    platform: String(row.review_platform ?? ''),
-    ...(row.review_channel ? { channel: String(row.review_channel) } : {}),
-    ...(row.review_thread ? { thread: String(row.review_thread) } : {}),
-    outcome: String(row.review_outcome ?? 'nothing') as HistoryReviewOutcome,
-    changes: jsonArray<HistoryReviewChange>(row.review_changes),
-    preferences: jsonArray<string>(row.review_preferences),
-    invalid: jsonArray<string>(row.review_invalid),
-    ...(row.review_error ? { error: String(row.review_error) } : {}),
-    at: Number(row.review_at ?? 0),
-    ...(typeof row.review_model === 'string' && row.review_model ? { model: row.review_model } : {}),
-    ...(typeof row.review_messages_read === 'number' ? { messagesRead: row.review_messages_read } : {}),
-    ...(typeof row.review_duration_ms === 'number' ? { durationMs: row.review_duration_ms } : {}),
-  };
-}
-
-function jsonArray<T>(value: unknown): T[] {
-  if (typeof value !== 'string') return [];
-  try {
-    const parsed = JSON.parse(value) as unknown;
-    return Array.isArray(parsed) ? (parsed as T[]) : [];
-  } catch {
-    return [];
-  }
 }
 
 function anchorFromRow(row: {

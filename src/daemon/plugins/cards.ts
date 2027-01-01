@@ -1,10 +1,9 @@
 import { randomBytes } from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
 import { z } from 'zod';
 import { normalizeLocale, type Locale } from '../../core/i18n/index.js';
 import type { ConversationAddress } from '../../core/conversation.js';
 import type { ButtonSpec, PlatformAdapter } from '../../platform/adapter.js';
+import { StateFile } from '../../platform/state-file.js';
 import {
   PLUGIN_CARD_ICONS,
   type ButtonInteraction,
@@ -574,9 +573,16 @@ function mergeCardUpdate(prev: PluginCard, params: CardUpdateParams): PluginCard
 export class PluginCardManager {
   private readonly records = new Map<string, StoredPluginCard>();
   private readonly now: () => number;
+  private readonly stateFile: StateFile;
 
   constructor(private readonly deps: PluginCardManagerOptions) {
     this.now = deps.clock ? () => deps.clock!.now() : () => Date.now();
+    this.stateFile = new StateFile(deps.stateFile, {
+      tag: 'plugin-cards',
+      unsaved: 'plugin card changes will not be saved',
+      lost: 'Plugin cards started empty.',
+      ...(deps.onLog ? { log: deps.onLog } : {}),
+    });
     this.load();
     this.registerEventSource();
   }
@@ -599,45 +605,46 @@ export class PluginCardManager {
   }
 
   private load(): void {
-    let raw: string;
-    try {
-      raw = fs.readFileSync(this.deps.stateFile, 'utf8');
-    } catch {
+    const res = this.stateFile.read();
+    if ('missing' in res) return;
+    if ('damage' in res) {
+      this.stateFile.recover(res.damage, () => this.save());
       return;
     }
-    try {
-      const parsed = JSON.parse(raw) as Partial<PersistedCardStore>;
-      if (parsed.version !== STORE_VERSION || !Array.isArray(parsed.cards)) return;
-      for (const item of parsed.cards) {
-        if (
-          item &&
-          typeof item.cardId === 'string' &&
-          typeof item.pluginId === 'string' &&
-          typeof item.topicId === 'string' &&
-          typeof item.platform === 'string' &&
-          typeof item.channel === 'string' &&
-          typeof item.messageId === 'string' &&
-          item.card &&
-          typeof item.card.title === 'string'
-        ) {
-          this.records.set(item.cardId, item);
-        }
+    const parsed = res.data as Partial<PersistedCardStore>;
+    if (parsed.version !== STORE_VERSION || !Array.isArray(parsed.cards)) {
+      this.stateFile.recover('it is not a version-1 plugin cards file', () => this.save());
+      return;
+    }
+    for (const item of parsed.cards) {
+      if (
+        item &&
+        typeof item.cardId === 'string' &&
+        typeof item.pluginId === 'string' &&
+        typeof item.topicId === 'string' &&
+        typeof item.platform === 'string' &&
+        typeof item.channel === 'string' &&
+        typeof item.messageId === 'string' &&
+        item.card &&
+        typeof item.card.title === 'string'
+      ) {
+        this.records.set(item.cardId, item);
       }
-    } catch (err) {
-      this.deps.onLog?.(`[plugin-cards] failed to load ${this.deps.stateFile}: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 
   private save(): void {
-    const dir = path.dirname(this.deps.stateFile);
-    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const tmp = `${this.deps.stateFile}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
     const payload: PersistedCardStore = {
       version: STORE_VERSION,
       cards: [...this.records.values()],
     };
-    fs.writeFileSync(tmp, JSON.stringify(payload, null, 2), { mode: 0o600 });
-    fs.renameSync(tmp, this.deps.stateFile);
+    try {
+      this.stateFile.write(JSON.stringify(payload, null, 2));
+    } catch (err) {
+      const line = `[plugin-cards] failed to save ${this.deps.stateFile}: ${err instanceof Error ? err.message : String(err)}`;
+      if (this.deps.onLog) this.deps.onLog(line);
+      else console.warn(line);
+    }
   }
 
   private requireCardTopic(pluginId: string, topicId: string): { platform: string; address: ConversationAddress } {

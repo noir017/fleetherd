@@ -1290,6 +1290,82 @@ func TestCaptureLoginEnvReadsTheShell(t *testing.T) {
 	}
 }
 
+func TestFhShimMatchesFleetherd(t *testing.T) {
+	d := testDaemon(t, "fh-shim")
+	g := dialGateway(t, d.sockPath, "E1", 0, 0)
+
+	binPath := filepath.Join(versionDir("v1"), "fleetherd-remote")
+	if err := os.MkdirAll(filepath.Dir(binPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	build := exec.Command("go", "build", "-o", binPath, ".")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("go build: %v\n%s", err, out)
+	}
+	if err := ensureShimLink("v1"); err != nil {
+		t.Fatal(err)
+	}
+
+	go func() {
+		for {
+			h, _, err := readFrame(g.r)
+			if err != nil {
+				return
+			}
+			if h.T != "cli-open" {
+				continue
+			}
+			if len(h.Argv) > 0 && h.Argv[0] == "start" {
+				g.send(&Header{T: "cli-out", Cid: h.Cid, Fd: 2}, []byte("fleetherd: \"start\" is not a command an agent can run here\n"))
+				g.send(&Header{T: "cli-exit", Cid: h.Cid, Code: intPtr(2)}, nil)
+				continue
+			}
+			g.send(&Header{T: "cli-out", Cid: h.Cid, Fd: 1}, []byte("ok:"+strings.Join(h.Argv, " ")+"\n"))
+			g.send(&Header{T: "cli-exit", Cid: h.Cid, Code: intPtr(0)}, nil)
+		}
+	}()
+
+	run := func(name string, args ...string) (string, string, int) {
+		cmd := exec.Command(filepath.Join(binDirFor("v1"), name), args...)
+		cmd.Env = append(os.Environ(),
+			"FLEETHERD_REMOTE_SOCK="+d.sockPath,
+			"FLEETHERD_TURN_TOKEN=tok-fh",
+		)
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout = &stdout
+		cmd.Stderr = &stderr
+		err := cmd.Run()
+		code := 0
+		if err != nil {
+			var ee *exec.ExitError
+			if errors.As(err, &ee) {
+				code = ee.ExitCode()
+			} else {
+				t.Fatalf("exec %s %v: %v", name, args, err)
+			}
+		}
+		return stdout.String(), stderr.String(), code
+	}
+
+	cases := [][]string{
+		{"send-file", "/tmp/report.txt"},
+		{"sessions", "search", "deploy"},
+		{"plugin-call", "demo", "ping", `{"x":1}`},
+		{"start"},
+	}
+	for _, args := range cases {
+		outA, errA, codeA := run("fleetherd", args...)
+		outB, errB, codeB := run("fh", args...)
+		if codeA != codeB || outA != outB || errA != errB {
+			t.Fatalf("args %v mismatch:\n  fleetherd: code=%d out=%q err=%q\n  fh:        code=%d out=%q err=%q",
+				args, codeA, outA, errA, codeB, outB, errB)
+		}
+		if args[0] == "start" && codeB != 2 {
+			t.Fatalf("fh start expected exit 2, got %d", codeB)
+		}
+	}
+}
+
 // gone reports a pid that no longer runs — exited, or a zombie: under `go test` the daemons this
 // test starts are this process's children, and nobody reaps them until the test binary exits.
 func gone(pid int) bool {

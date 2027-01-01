@@ -76,7 +76,6 @@ import { SessionTokenRegistry } from './conversation-token-registry.js';
 import type { CarriedConversation, HandedOverConversation } from './handover.js';
 import { ConversationTurns, type KillOutcome, type StopOutcome, type StopResult } from './conversation-turns.js';
 import { ModelCatalog } from './model-catalog.js';
-import type { ReviewFacts } from './review.js';
 import { resolveAgent, resolveScope, routeInputFromMessage, routeInputFromRef, type AgentChoice } from './routing.js';
 import { StatusBoard, type StatusQuota } from './status-board.js';
 import { TurnChanges } from './turn-changes.js';
@@ -150,7 +149,7 @@ export class ConversationRegistry {
   ) {
     this.progress = new TurnProgressBoard(this.clock);
     this.modelCatalog = this.makeModelCatalog();
-    this.turnChanges = new TurnChanges({ dir: configDir(), clock: this.clock, workspaceFor: (ref) => this.workspaceForRef(ref), isPlugins: (id) => this.store?.managedOf?.(id) !== undefined });
+    this.turnChanges = new TurnChanges({ dir: configDir(), clock: this.clock, workspaceFor: (ref) => this.turnChangesWorkspaceForRef(ref), isPlugins: (id) => this.store?.managedOf?.(id) !== undefined });
     this.status = new StatusBoard({
       laneOf: (id) => this.laneOf(id),
       platforms: this.platforms,
@@ -1035,18 +1034,20 @@ export class ConversationRegistry {
     return this.turns.reclaimSession(id, 'closed as idle from the web UI');
   }
 
-  /** For the review loop's commit reads (delegation.ts headOf); undefined with no agent bound. */
-  workspaceOf(id: ConversationId): Workspace | undefined {
-    const agent = this.boundAgentOf(id);
-    const def = agent ? findAgent(this.config, agent) : undefined;
-    return def ? workspaceFor(def, resolveConversationCwd(def, id, this.store)) : undefined;
-  }
-
   /** Where an address's conversation keeps its files; nothing is started or recorded to answer. */
   workspaceForRef(ref: ConversationRef): Workspace | undefined {
     const id = this.idForRef(ref);
     const def = findAgent(this.config, this.boundAgentFor(id, resolveAgent(this.config, routeInputFromRef(ref)).agentId));
     return def ? workspaceFor(def, resolveConversationCwd(def, id, this.store)) : undefined;
+  }
+
+  /** Where turn changes snapshot for an address: the plugin's marked directory when set, otherwise the session's cwd. */
+  private turnChangesWorkspaceForRef(ref: ConversationRef): Workspace | undefined {
+    const id = this.idForRef(ref);
+    const def = findAgent(this.config, this.boundAgentFor(id, resolveAgent(this.config, routeInputFromRef(ref)).agentId));
+    if (!def) return undefined;
+    const changesDir = this.store?.managedOf?.(id)?.changesDir;
+    return workspaceFor(def, changesDir ? taskDirectory(def, changesDir) : resolveConversationCwd(def, id, this.store));
   }
 
   turnChangesStatusForRef(ref: ConversationRef, turn: number): Promise<TurnChangeStatusResult> {
@@ -1234,10 +1235,6 @@ export class ConversationRegistry {
     return this.agents.peek(id)?.processSignal?.();
   }
 
-  reviewFacts(now = this.clock.now()): ReviewFacts[] {
-    return this.turns.reviewFacts(now);
-  }
-
   retryTurn(opts: { retryId: string; user: string; agentId?: string; reconnect?: boolean }): Promise<{ done: boolean; text: string }> {
     return this.turns.retryTurn(opts);
   }
@@ -1272,6 +1269,10 @@ export class ConversationRegistry {
 
   failureOf(id: ConversationId): KeptText | undefined {
     return this.turns.outcomes.failureOf(id);
+  }
+
+  recordBackgroundReply(id: ConversationId, end: { text: string; turn?: number }): void {
+    this.turns.outcomes.recordBackgroundReply(id, end);
   }
 
   // ───────────────────────────── scheduled runs and sub-agents ─────────────────────────────

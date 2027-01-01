@@ -383,7 +383,6 @@ describe('schedule run --wait output', () => {
     iterate: '',
     last: 'ok 2026-11-13 03:00',
     count: 4,
-    expires: '',
     here: true,
   };
 

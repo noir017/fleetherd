@@ -9,7 +9,10 @@
 #   fleetherd update [--dry-run] [--force]
 #                     pull the image the compose file names; if it changed, recreate the
 #                     container, wait until every host is connected again, report the version,
-#                     and remove the image it replaced. A container that is not running is
+#                     and remove the image it replaced. If the new gateway fails to come up,
+#                     it rolls back to the previous image (without pruning it) and exits
+#                     non-zero; if the gateway is up and only a host did not connect, it keeps
+#                     the new image and reports the host. A container that is not running is
 #                     started even when the image has not changed. The switch runs detached and
 #                     writes update.log in the compose directory, so it finishes even if this
 #                     command's session ends. Nothing in progress holds it: the turns of agents
@@ -76,6 +79,7 @@ pick_container() {
 # (DRAIN_LIMIT_MS in src/daemon/restart-drain.ts, 30 min) plus the time its shutdown takes, so the
 # gateway always stops itself and is never killed halfway through that shutdown.
 STOP_WAIT=1920
+ROLLBACK_STOP_WAIT=30
 
 die() { printf '%s\n' "fleetherd: $*" >&2; exit 1; }
 say() { printf '%s\n' "fleetherd: $*" >&2; }
@@ -228,11 +232,19 @@ stop_now() {
 # failure for a line it found — more often the longer the log.
 settle() {
     local hosts="$1" since log missing up
+    SETTLE_REASON=""
     for _ in $(seq 1 30); do running && break; sleep 0.5; done
-    running || die "the container is not running after 15s: docker logs ${CONTAINER}"
-    since="$(docker inspect -f '{{.State.StartedAt}}' "${CONTAINER}")"
+    if ! running; then
+        SETTLE_REASON="the container is not running after 15s: docker logs ${CONTAINER}"
+        return 2
+    fi
+    since="$(docker inspect -f '{{.State.StartedAt}}' "${CONTAINER}" 2>/dev/null || true)"
+    if [ -z "${since}" ]; then
+        SETTLE_REASON="the container is not running after 15s: docker logs ${CONTAINER}"
+        return 2
+    fi
     for _ in $(seq 1 60); do
-        log="$(docker logs --since "${since}" "${CONTAINER}" 2>&1)"
+        log="$(docker logs --since "${since}" "${CONTAINER}" 2>&1 || true)"
         missing="" up=0
         for h in ${hosts}; do
             grep -q "^\[remote\] ${h}: connected" <<<"${log}" || missing="${missing} ${h}"
@@ -245,8 +257,39 @@ settle() {
     done
     grep -E '^(🚀|\[remote\] .*: (connected|connection attempt failed)|\[slash\] .*registered|\[daemon\] platform instance)' \
         <<<"${log}" | sed 's/^/    /' >&2 || true
-    [ "${up}" -eq 1 ] || die "the gateway has not reported running after 60s: fleetherd logs"
-    [ -z "${missing}" ] || die "not connected after 60s:${missing} — fleetherd logs"
+    if [ "${up}" -ne 1 ]; then
+        SETTLE_REASON="the gateway has not reported running after 60s: fleetherd logs"
+        return 2
+    fi
+    if [ -n "${missing}" ]; then
+        SETTLE_REASON="not connected after 60s:${missing} — fleetherd logs"
+        return 3
+    fi
+    return 0
+}
+
+rollback() {
+    local before="$1" after="$2" ref="$3" hosts="$4" reason="$5" rc=0
+    say "new image $(short "${after}") failed (${reason}); rolling back to previous image $(short "${before}")"
+    if [ "$(state)" != missing ]; then
+        say "last logs from failed container:"
+        docker logs --tail 30 "${CONTAINER}" 2>&1 | sed 's/^/    /' >&2 || true
+    fi
+    if ! docker tag "${before}" "${ref}" >&2; then
+        die "update failed (${reason}); rollback failed: could not retag ${ref} to $(short "${before}"); see ${UPDATE_LOG}"
+    fi
+    if ! (cd "${APP_DIR}" && docker compose up -d --force-recreate -t "${ROLLBACK_STOP_WAIT}") >&2; then
+        die "update failed (${reason}); rollback to $(short "${before}") also failed (up -d failed); stopped without retrying — see ${UPDATE_LOG}"
+    fi
+    pick_container
+    settle "${hosts}" || rc=$?
+    if [ "${rc}" -eq 0 ]; then
+        die "update failed (${reason}); rolled back to previous image $(short "${before}") (fleetherd $(version)); see ${UPDATE_LOG}"
+    elif [ "${rc}" -eq 3 ]; then
+        die "update failed (${reason}); rolled back to previous image $(short "${before}") (fleetherd $(version)), but ${SETTLE_REASON}; see ${UPDATE_LOG}"
+    else
+        die "update failed (${reason}); rollback to previous image $(short "${before}") also failed (${SETTLE_REASON}); stopped without retrying — see ${UPDATE_LOG}"
+    fi
 }
 
 previous_hosts() {
@@ -324,7 +367,7 @@ do_update() {
         return 0
     fi
     hosts="$(previous_hosts)"
-    detach up "${force}" "${hosts}" "${ref}"
+    detach up "${force}" "${hosts}" "${ref}" "${before}" "${after}"
 }
 
 # Stop the gateway and start it on the current compose file (`up`, recreating it on a new image) or
@@ -332,10 +375,19 @@ do_update() {
 # STOP_WAIT to spare, so a gateway with work it cannot hand over finishes it first — unless $2
 # (--force) stopped it already. Runs detached (detach), as __switch.
 switch_over() {
-    local how="$1" force="$2" hosts="$3" ref="${4:-}"
+    local how="$1" force="$2" hosts="$3" ref="${4:-}" before="${5:-}" after="${6:-}" rc=0 can_rollback=0
+    if [ "${how}" = up ] && [ -n "${before}" ] && [ -n "${ref}" ] && [ "${before}" != "${after}" ]; then
+        can_rollback=1
+        say "image $(short "${before}") → $(short "${after}") (previous: ${before})"
+    fi
     [ "${force}" -eq 0 ] || stop_now
     if [ "${how}" = up ]; then
-        (cd "${APP_DIR}" && docker compose up -d -t "${STOP_WAIT}") >&2 || die "up -d failed: cd ${APP_DIR} && docker compose logs"
+        if ! (cd "${APP_DIR}" && docker compose up -d -t "${STOP_WAIT}") >&2; then
+            if [ "${can_rollback}" -eq 1 ]; then
+                rollback "${before}" "${after}" "${ref}" "${hosts}" "up -d failed"
+            fi
+            die "up -d failed: cd ${APP_DIR} && docker compose logs"
+        fi
         pick_container
     elif [ "${force}" -eq 1 ] || ! running; then
         # Nothing left to stop gracefully: stopped just above, or not running at all.
@@ -343,7 +395,15 @@ switch_over() {
     else
         (cd "${APP_DIR}" && docker compose restart -t "${STOP_WAIT}") >&2 || die "restart failed"
     fi
-    settle "${hosts}"
+    settle "${hosts}" || rc=$?
+    if [ "${rc}" -eq 2 ]; then
+        if [ "${can_rollback}" -eq 1 ]; then
+            rollback "${before}" "${after}" "${ref}" "${hosts}" "${SETTLE_REASON}"
+        fi
+        die "${SETTLE_REASON}"
+    elif [ "${rc}" -eq 3 ]; then
+        die "${SETTLE_REASON}"
+    fi
     if [ -n "${ref}" ]; then prune_old "${ref}"; fi
     say "$([ "${how}" = up ] && echo 'done' || echo restarted): fleetherd $(version)"
 }

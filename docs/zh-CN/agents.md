@@ -10,9 +10,7 @@
 | `agy` | `agy acp` | Antigravity CLI 1.5+ | `agy` 的 Google 登录态（系统钥匙串），或[模型网关](#经模型网关) |
 | `custom` | 你的 `command` + `args`，或一个 [`connect`](#已经在运行的智能体connect) 地址 | 任意 ACP 可执行文件或服务 | 由智能体自身决定 |
 
-只有 HTTP API 的服务不需要单独的 harness：[`fleetherd api-agent`](#http-apiapi-agent) 把它包成
-ACP 智能体，按 `custom` 启动。本身已经在 TCP 上讲 ACP 的服务，用 [`connect`](#已经在运行的智能体connect)
-直接连过去，不用启动。
+本身已经在 TCP 上讲 ACP 的服务，用 [`connect`](#已经在运行的智能体connect) 直接连过去，不用启动。
 
 每个智能体可设 `cwd`、`env`、`args`、尽力传递的 `model`、[固定会话选项](#固定会话选项)、
 [启动前钩子](#启动前钩子)、[权限等级](#权限等级)、[额度命令](#额度命令)、[私有](#私有智能体)开关，以及——网关不认识的 harness 用的——
@@ -84,8 +82,8 @@ agents:
   `fleetherd skills` 也拒绝它。
 - **只给它自己的指令。** 不给 `common.md`，只给它那一层：harness 的那层（`claude.md`），或者
   `instructions.layer` 指定的那层——想让它有自己的一层就这么设。
-- **共用的东西都读不到它。** 它派的子任务和审核者也必须是私有智能体；[自动复盘](skills.md#auto-review)
-  跳过它的会话；`fleetherd sessions` 对所有不是私有的智能体、以及[外部调用方](external-mcp.md)隐藏它的会话。
+- **共用的东西都读不到它。** 它派的子任务也必须是私有智能体；
+  `fleetherd sessions` 对所有不是私有的智能体、以及[外部调用方](external-mcp.md)隐藏它的会话。
 
 它的 harness 自己读的东西不归网关管：装在它所在 home 里的 MCP 服务、钩子和技能——比如以钩子加 MCP
 服务接入的记忆服务。所以用 `env.HOME` 给它一个自己的 home：harness 从那里读配置，网关也把这个智能体的
@@ -96,7 +94,7 @@ agents:
 所以在它那一层里写明不该用什么。
 
 这只是不把东西递给它，不是沙箱。它仍以你的用户身份运行，有 shell 就能读你的 home、访问你能访问的任何服务。
-私有的活也请放在单独的话题里：复盘和 `sessions` 按会话里最后回答的智能体判断，同一个话题在私有和非私有
+私有的活也请放在单独的话题里：`sessions` 按会话里最后回答的智能体判断，同一个话题在私有和非私有
 智能体之间切换，两边就混在一起了。
 
 ## 已经在运行的智能体（`connect`）
@@ -125,7 +123,7 @@ agents:
 `fleetherd: { token, host, instructions }`——`tokenFile` 的内容、智能体所在机器的名字，以及给它的
 [常驻指令](instructions.md)（common.md + `<id>.md`，id 不带 pod 的 `@host`），也就是 harness 本来会从
 自己的文件里读到的内容。所以 `command`、`args`、`env` 和 `instructions` 不适用；`cwd`、`permissions`、
-`quotaCommand` 等照常。connect 智能体不能做[评审](sub-agents.md)，评审需要一个属于它自己的进程。
+`quotaCommand` 等照常。
 
 它能用到的网关工具只有经[外部 MCP 入口](external-mcp.md)这一条路，所以也只告诉它这些：常驻技能（`skills`，
 网页智能体用入口的 `skills` 工具读）和它所在的话题（`topic`，传给 `tasks` 用）只在某个 `mcp.callers[]`
@@ -285,8 +283,6 @@ harness 也有（见脚注 2）。2026-11-18 实测：
   智能体写进 `podPermissions`。改动立即生效：正在运行的会话马上切到新模式，下一个请求按新等级处理。harness
   仍可能自己切模式——比如你批准了 Claude Code 的计划，它就会离开 `plan`——而会话重新开始时（`/new`、重启、
   空闲回收）会回到等级对应的模式。
-- `fleetherd api-agent`（`harness: custom`、`args: [api-agent, …]`）是只有一个等级的智能体。它只调云端 API，
-  本机不执行任何东西，也从不发权限请求，所以只提供 `auto`；设成别的等级会被拒绝，并说明原因。
 - Claude Code 也可能一开始就在自己做决定、不来问的模式里，见 [Claude Code](#claude-codeclaude)。
 - 每个请求会在聊天里发一条消息，写着要执行的命令，按钮是智能体自己给的选项（「Allow」「Reject」等）。
   改文件或写文件的请求还会带上要改的内容（diff，或将要写入文件的文本），这样你批准的是具体改动，
@@ -411,7 +407,7 @@ agents:
   **在哪儿压缩**，不是窗口，这个数远小于窗口：Gemini 3.8 Flash 256k（窗口 1M，1.5.8 自己报的就是这个
   1M）、Claude Sonnet/Opus 4.6 160k、GPT-OSS 120B 80k。这些之外的模型用 agy 自己报的窗口，没报就不显示。
 - **只有 stdio MCP server 会进它的工具表。** `agy acp` 接收 `session/new` 里的 server——网关自己的
-  `chat` 就是其中之一——并把 stdio 的那些给模型看。同样方式传进去的 HTTP 或 SSE server 会被接受，然后
+  `fh` 就是其中之一——并把 stdio 的那些给模型看。同样方式传进去的 HTTP 或 SSE server 会被接受，然后
   被忽略：agy 根本不去连它，它的 `initialize` 也完全没有声明 `mcpCapabilities`（2026-11-13 在 1.5.7 上
   实测）。agy 自己的配置里可以放 HTTP server，通用的 `call_mcp_tool` 能按名字调到它，但它不会出现在模型
   的列表里——所以非用它不可的智能体，得在指令里写明 server 和工具的名字。
@@ -485,34 +481,3 @@ agents:
 > 驱动你的账号——请自行判断。`contextBudget` 走得更远：它的中继会经手 agy 的
 > 请求，包括登录 token（只转发，不读取、不保存），并且改动了 Google 服务端
 > 告诉 agy 的内容。`gatewayModels` 的中继同样会经手网关的 key。
-
-## HTTP API（`api-agent`）
-
-只有 HTTP API 的服务也能当智能体：`fleetherd api-agent <后端>` 把它包成一个 ACP 智能体，网关按
-`custom` harness 启动它，不需要知道后端是什么。
-
-```yaml
-agents:
-  - id: agapi
-    harness: custom
-    command: fleetherd
-    args: [api-agent, antigravity]      # 可选：--models a,b   --max-tokens N
-    model: gemini-4-hydrogen
-    env: { GEMINI_API_KEY: "${GEMINI_API_KEY}" }
-```
-
-- **两个后端**：`antigravity`（见下）和 `mailbox`，给 Muse 这类只能轮询的智能体，见[只能轮询的智能体](mailbox.md)。
-- **第一个后端是 Antigravity**（Google 的 Interactions API）。`/model` 列出它的 6 个模型，默认
-  `gemini-4-hydrogen`；Carbon 和 Argon 标了「付费层」，免费层选它们会得到 429 和升级提示。
-- **可用**：流式文本、沙盒代码执行显示成工具行、`/model`、`/stop`、多轮上下文、daemon 重启或
-  空闲回收后上下文仍在、图片。
-- **不可用**：本地文件、`send_file`/`schedule` 两个工具、MCP、skill，以及运行中插话（轮次进行时
-  发的消息会排到下一轮）。非图片附件只给模型一个本机路径，它读不到。
-- **错误会写成人话**：只有 API 明确说上一条 interaction 已经不在了（GET 它返回 404）才判上下文过期，
-  此时重置会话并提示重发；请求本身的问题（模型、图片、输入不合法）原样报上游错误，会话状态保留。
-  撞到 token 上限会写明上限；429 会带上上游原文和 `retry-after`。
-- **`/stop` 立即结束本轮**；服务端取消是尽力而为，API 只在 interaction 还在运行时接受。
-- **状态**：每个会话一个文件 `<configDir>/api-agent/antigravity/<sessionId>.json`（0600，七天未用的
-  文件会被清掉）。里面是让下一轮成为续轮的 interaction / environment id。
-- **`--max-tokens` 默认 200000**。一轮就是一整个 agent 循环，实测 harness 开口前就要 ~5.3k 输入
-  token；API 的上限是尽力而为，到量返回 `status: "incomplete"`。

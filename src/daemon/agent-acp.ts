@@ -316,6 +316,10 @@ export function createAcpAgentFactory(
     takeBack(sessionId: string, agentId: string, handed: HandedOverAgent): boolean {
       const def = findAgent(cfg, agentId);
       if (!def || sessions.has(sessionId)) return false;
+      if (!isReadableHandedOverAcp(handed.state)) {
+        console.warn(`[handover] ${sessionId}: could not read handed-over state; starting fresh`);
+        return false;
+      }
       const redefined = agentFingerprint(def) !== handed.def;
       if (redefined && !worthFinishing(def, handed)) {
         console.log(`[handover] ${sessionId}: "${agentId}" was redefined during the restart; its process is not taken back`);
@@ -339,7 +343,14 @@ export function createAcpAgentFactory(
         () => cfg.projectInstructions,
         () => callerToolsFor(def.id, cfg.mcp)
       );
-      s.takeBack(handed.state as unknown as HandedOverAcp, child, host, redefined ? handed.def : undefined);
+      try {
+        s.takeBack(handed.state as unknown as HandedOverAcp, child, host, redefined ? handed.def : undefined);
+      } catch (e) {
+        s.dispose();
+        child.kill();
+        console.warn(`[handover] ${sessionId}: could not read handed-over state (${(e as Error).message}); starting fresh`);
+        return false;
+      }
       sessions.set(sessionId, s);
       return true;
     },
@@ -1280,7 +1291,13 @@ class AcpSession implements AgentSession {
     if (!this.releaseRunning || left === Infinity) return;
     this.cancelRunningLimit = this.clock.schedule(() => {
       if (this.tasks.inOwnTurn() && this.ownTurnLeft() > 0) this.holdRunning();
-      else this.letGoRunning();
+      else {
+        this.wakeBy = 0;
+        this.letGoRunning();
+        if (!this.turnState && !this.burstRendering && this.tasks.view().tasks.length === 0) {
+          this.tasksChanged();
+        }
+      }
     }, left);
   }
 
@@ -1412,8 +1429,12 @@ class AcpSession implements AgentSession {
     const wasInOwnTurn = this.tasks.inOwnTurn();
     const changed = this.tasks.apply(ev, Date.now(), command);
     if (this.tasks.inOwnTurn() !== wasInOwnTurn) {
-      if (wasInOwnTurn) this.letGoRunning();
-      else this.holdRunning();
+      if (wasInOwnTurn) {
+        this.letGoRunning();
+        if (!this.turnState && !this.burstRendering && this.tasks.view().tasks.length === 0) {
+          this.tasksChanged();
+        }
+      } else this.holdRunning();
     }
     if (!changed) return;
     if (wakes && !this.turnState) {
@@ -1723,7 +1744,8 @@ class AcpSession implements AgentSession {
       this.turnTimeoutMs,
       state,
       () => this.awaitingUser > 0,
-      () => this.tasks.agents() > 0
+      () => this.tasks.agents() > 0,
+      (fn, ms) => this.clock.schedule(fn, ms)
     );
     const stopWatch = this.watchStop(state, handlers, watchdog.trigger);
 
@@ -2164,6 +2186,17 @@ function carriageFingerprint(def: AgentDef): string {
     .slice(0, 16);
 }
 
+function isReadableHandedOverAcp(state: Record<string, unknown>): boolean {
+  return (
+    typeof state['sessionId'] === 'string' &&
+    state['sessionId'].length > 0 &&
+    typeof state['cwd'] === 'string' &&
+    Array.isArray(state['subagents']) &&
+    typeof state['tasks'] === 'object' &&
+    state['tasks'] !== null
+  );
+}
+
 /**
  * Whether a process whose agent was redefined is taken back all the same, to finish what it is on: a
  * reload lets it (ConversationTurns.respawnAgents), and so does a restart. With nothing under way, the
@@ -2172,8 +2205,8 @@ function carriageFingerprint(def: AgentDef): string {
 function worthFinishing(def: AgentDef, handed: HandedOverAgent): boolean {
   if (handed.carriage !== carriageFingerprint(def) || def.host !== handed.hostId) return false;
   // The turn's mark beside the state stays with the registry (ConversationRegistry.handOver).
-  const { inTurn, tasks } = handed.state as unknown as HandedOverAcp;
-  return inTurn === true || tasks.live.length > 0 || tasks.ownTurn !== undefined;
+  const { inTurn, tasks } = handed.state as unknown as Partial<HandedOverAcp>;
+  return inTurn === true || (Array.isArray(tasks?.live) && tasks.live.length > 0) || tasks?.ownTurn !== undefined;
 }
 
 function emitTurnAnchor(state: TurnState, handlers: AgentStreamHandlers): void {

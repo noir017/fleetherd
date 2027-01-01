@@ -18,11 +18,13 @@ import { ensureReverseCliShim, isCliEntry } from './reverse-cli-shim.js';
 describe('isCliEntry', () => {
   it('accepts the three real launch shapes', () => {
     expect(isCliEntry('/usr/bin/fleetherd')).toBe(true); // global install (a symlink)
+    expect(isCliEntry('/usr/bin/fh')).toBe(true); // short CLI alias
     expect(isCliEntry('/usr/bin/talkcode')).toBe(true); // the same, by its name before 3.0.0
     expect(isCliEntry('/app/dist/cli.js')).toBe(true); // node dist/cli.js
     expect(isCliEntry('/home/u/src/cli.ts')).toBe(true); // tsx src/cli.ts
     expect(isCliEntry('C:\\app\\dist\\cli.js')).toBe(true); // Windows path
     expect(isCliEntry('C:\\Users\\u\\AppData\\Roaming\\npm\\fleetherd.cmd')).toBe(true);
+    expect(isCliEntry('C:\\Users\\u\\AppData\\Roaming\\npm\\fh.cmd')).toBe(true);
     expect(isCliEntry('C:\\Users\\u\\AppData\\Roaming\\npm\\talkcode.cmd')).toBe(true);
   });
 
@@ -78,11 +80,33 @@ describe('ensureReverseCliShim', () => {
     expect(fs.statSync(legacy).mode & 0o111).toBeTruthy();
   });
 
+  it('writes the same shim as `fh`, the short CLI alias', () => {
+    process.argv[1] = '/app/dist/cli.js';
+    ensureReverseCliShim();
+    const short = path.join(dir, 'bin', 'fh');
+    expect(fs.readFileSync(short, 'utf8')).toBe(fs.readFileSync(shimPath(), 'utf8'));
+    expect(fs.statSync(short).mode & 0o111).toBeTruthy();
+  });
+
+  it('leaves a pre-existing foreign `fh` file or symlink alone rather than overwriting it', () => {
+    const binDir = path.join(dir, 'bin');
+    fs.mkdirSync(binDir, { recursive: true });
+    const foreign = path.join(binDir, 'fh');
+    fs.writeFileSync(foreign, '#!/bin/sh\necho "custom fh"\n', { mode: 0o755 });
+
+    process.argv[1] = '/app/dist/cli.js';
+    ensureReverseCliShim();
+
+    expect(fs.readFileSync(foreign, 'utf8')).toBe('#!/bin/sh\necho "custom fh"\n');
+    expect(fs.existsSync(shimPath())).toBe(true);
+  });
+
   it('regression: writes NOTHING when argv[1] is not this CLI', () => {
     process.argv[1] = '/repo/node_modules/tinypool/dist/entry/process.js';
 
     expect(ensureReverseCliShim()).toBeNull();
     expect(fs.existsSync(shimPath())).toBe(false);
+    expect(fs.existsSync(path.join(dir, 'bin', 'fh'))).toBe(false);
     expect(fs.existsSync(path.join(dir, 'bin', 'talkcode'))).toBe(false);
   });
 
@@ -118,8 +142,10 @@ describe('ensureReverseCliShim', () => {
     expect(cmd.startsWith('@echo off\r\n')).toBe(true);
     expect(cmd).toContain('"C:\\Users\\100%%dev\\fleetherd\\dist\\cli.js"');
     expect(cmd.endsWith(' %*\r\n')).toBe(true);
+    expect(fs.readFileSync(path.join(dir, 'bin', 'fh.cmd'), 'utf8')).toBe(cmd);
     expect(fs.readFileSync(path.join(dir, 'bin', 'talkcode.cmd'), 'utf8')).toBe(cmd);
     // POSIX shim is also written for Git Bash / MSYS2 subshells on Windows.
     expect(fs.readFileSync(path.join(dir, 'bin', 'fleetherd'), 'utf8').startsWith('#!/bin/sh\n')).toBe(true);
+    expect(fs.readFileSync(path.join(dir, 'bin', 'fh'), 'utf8').startsWith('#!/bin/sh\n')).toBe(true);
   });
 });

@@ -76,9 +76,9 @@ func agents(c store.Config) []string {
 
 // GrantRequest is the scope a person approves once for the whole iteration.
 func GrantRequest(iid string, c store.Config, baseline string) sdk.RequestScopeGrantParams {
-	cmds := c.Commands
+	var prepare []string
 	if c.Workspace == WorkspaceWorktree {
-		cmds.Prepare = append([]string{TagCommand(iid, baseline)}, cmds.Prepare...)
+		prepare = []string{TagCommand(iid, baseline)}
 	}
 	p := sdk.RequestScopeGrantParams{
 		ScopeID:  iid,
@@ -88,7 +88,7 @@ func GrantRequest(iid string, c store.Config, baseline string) sdk.RequestScopeG
 		Roots:    []string{c.Root},
 		Agents:   agents(c),
 		Purposes: purposes(c),
-		Commands: &sdk.ScopeGrantCommands{Prepare: cmds.Prepare, Check: cmds.Check, Post: cmds.Post},
+		Commands: &sdk.ScopeGrantCommands{Prepare: prepare, Check: c.Commands.Check},
 	}
 	if c.Workspace == WorkspaceWorktree {
 		p.Git = &sdk.ScopeGrantGit{TargetBranches: []string{c.TargetBranch}, BranchPrefixes: []string{BranchPrefix(iid)}, AllowCheckoutFastForward: true}

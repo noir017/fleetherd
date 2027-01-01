@@ -21,7 +21,7 @@
 
 | Git 变更对比与行内评论 | 浅色主题与侧边任务面板 |
 | :---: | :---: |
-| ![内置 Git 变更视图：CodeMirror 对比、分支/提交切换与远程文件编辑](docs/images/webui-changes.png) | ![浅色主题与右侧停靠的侧边任务面板：定时任务、会话与自动复盘](docs/images/webui-light-panel.png) |
+| ![内置 Git 变更视图：CodeMirror 对比、分支/提交切换与远程文件编辑](docs/images/webui-changes.png) | ![浅色主题与右侧停靠的侧边任务面板：定时任务与会话](docs/images/webui-light-panel.png) |
 
 ```text
 网页端 · Discord · Telegram · Slack · 飞书 · QQ · LINE · 企业微信 · 钉钉     外部 MCP
@@ -53,16 +53,16 @@
 
 ### 多台机器，多个智能体
 
-- **任意 ACP、轮询或 `connect` 智能体** —— 支持 Claude Code、Codex、OpenCode、Antigravity、`custom` 命令、轮询信箱中继（[→](docs/zh-CN/mailbox.md)）以及直连常驻 TCP 服务的 `connect` 智能体（断线自动重连、支持续接/重发）；按平台、频道、用户或命令路由。[→](docs/zh-CN/agents.md)
+- **任意 ACP 或 `connect` 智能体** —— 支持 Claude Code、Codex、OpenCode、Antigravity、`custom` 命令以及直连常驻 TCP 服务的 `connect` 智能体（断线自动重连、支持续接/重发）；按平台、频道、用户或命令路由。[→](docs/zh-CN/agents.md)
 - **精细权限与状态观测** —— 每个智能体可独立设置权限档位（`plan` / `ask` / `edits` / `auto` / `full`）并在聊天或网页端实时修改；支持自定义 `quotaCommand` 配额查询与 `/usage`、状态栏智能体自有选项切换（如账号/推理强度）、上下文与花费显示，以及回复内嵌图片。[→](docs/zh-CN/agents.md)
 - **经 SSH 调度远程主机** —— 通过固定密钥的 SSH 隧道在任意 Linux 主机上跑智能体，支持主机用 `pod.yaml` 自主声明智能体、可选 pod 间 SSH 互联、断网不中断执行，`/agent` 按机器分组切换。[→](docs/zh-CN/remote-hosts.md)
-- **子代理并行编排与自主 Review** —— `/super <任务>` 将任务拆解到挂在当前话题下的多个子话题并行执行（支持三档确认策略、`--model`/`--option` 选配、`task-send --forward` 转发），并支持 `--review-by` 自主完成“执行 ↔ 评审”闭环，无需反复唤醒主控。[→](docs/zh-CN/sub-agents.md)
+- **子代理并行编排** —— `/super <任务>` 将任务拆解到挂在当前话题下的多个子话题并行执行（支持三档确认策略、`--model`/`--option` 选配、`--worktree` 隔离与 `task-send --forward` 转发）。[→](docs/zh-CN/sub-agents.md)
 - **迭代** —— 指定一个项目，让三个智能体持续改进它：一个挑下一件活，一个动手做，一个真的用一遍并留下录屏或截图。文档直接合进去，其余等你点「收下」。[→](docs/zh-CN/iterations.md) 同时随包提供新版**迭代插件**（默认关闭，启用方式见[配置 → 网关插件与新版迭代插件](docs/zh-CN/configuration.md#网关插件与新版迭代插件)）；旧版内置迭代照旧可用，旧数据不迁移。
 - **外部 MCP 入口** —— 为外部网页智能体提供按调用方独立鉴权的 HTTP MCP 入口：默认仅开放只读 `skills`/`sessions` 与需人工确认的 `tasks`；支持通过 `agents:` 直挂智能体话题，也可按调用方显式开启 `trusted: true` 解锁全部 7 组网关工具。[→](docs/zh-CN/external-mcp.md)
 
 ### 共享记忆与自动化
 
-- **会自我进化的技能库** —— 智能体可随时创建、更新、回滚共享技能并自动下发到每台主机的所有 harness（支持绑定共享 Git 仓库）；配置复盘智能体后，静默对话会自动提炼为技能更新与偏好建议。[→](docs/zh-CN/skills.md)
+- **会自我进化的技能库** —— 智能体可随时创建、更新、回滚共享技能并自动下发到每台主机的所有 harness（支持绑定共享 Git 仓库）。[→](docs/zh-CN/skills.md)
 - **跨主机统一工作偏好** —— 一次编写全局规则（`common.md`）与单智能体专属规则，自动分发到各主机并可在网页端设置页直接编辑。[→](docs/zh-CN/instructions.md)
 - **定时任务** —— 支持 Cron 与一次性任务，可定时触发智能体提示词或跨主机 Bash 命令，重启不丢，在聊天或侧边任务面板均可管理。[→](docs/zh-CN/scheduled-tasks.md)
 - **可检索的对话归档** —— 每轮对话自动写入本地 SQLite（FTS5 全文索引），支持 `fleetherd sessions` 检索、8 位短话题 ID 读取以及网页端一键复制会话引用。[→](docs/zh-CN/conversation-history.md)
@@ -133,14 +133,13 @@ access:
 | [语音消息](docs/zh-CN/voice.md) | OpenAI/Gemini 转写、文本整理与网页端听写 |
 | **多台机器，多个智能体** | |
 | [智能体](docs/zh-CN/agents.md) | 各 harness、TCP `connect` 智能体、权限档位、`quotaCommand` 与钩子 |
-| [只能轮询的智能体](docs/zh-CN/mailbox.md) | 轮询型智能体的信箱中继接入 |
 | [远程主机](docs/zh-CN/remote-hosts.md) | SSH 远程主机、`pod.yaml`、pod 互联与断网容错 |
-| [子代理](docs/zh-CN/sub-agents.md) | `/super` 并行子话题、`--review-by` 自主评审闭环与确认档位 |
+| [子代理](docs/zh-CN/sub-agents.md) | `/super` 并行子话题、`--worktree` 隔离与确认档位 |
 | [迭代](docs/zh-CN/iterations.md) | 让项目一件一件持续变好：挑活、干活、带证据的验收、收成果 |
 | [外部调用方](docs/zh-CN/external-mcp.md) | 外部 HTTP MCP 入口、`sessions`、`agents:` 与 `trusted` 模式 |
 | [在容器里运行](docs/zh-CN/docker.md) | 纯网关镜像（`ghcr.io/noir017/fleetherd`）与宿主机包装脚本 |
 | **共享与自动化** | |
-| [网关自己维护的技能](docs/zh-CN/skills.md) | 共享技能库、Git 同步、版本回滚与自动复盘 |
+| [网关自己维护的技能](docs/zh-CN/skills.md) | 共享技能库、Git 同步与版本回滚 |
 | [工作偏好](docs/zh-CN/instructions.md) | 全局与单智能体工作偏好及网页端编辑器 |
 | [定时任务](docs/zh-CN/scheduled-tasks.md) | 跨主机 Cron 与一次性提示词/命令任务 |
 | [以前的对话](docs/zh-CN/conversation-history.md) | SQLite FTS5 归档、`fleetherd sessions` 与短 ID 检索 |

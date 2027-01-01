@@ -30,6 +30,7 @@ import { randomBytes } from 'node:crypto';
 import { DEFAULT_WEBUI_MAX_TOPICS } from '../../config/platform-schemas.js';
 import type { TopicStage, TurnOutcome } from '../../types.js';
 import type { IterateMark, ManagedTopicMeta } from '../workbench.js';
+import { pruneDamagedCopies } from '../state-file.js';
 
 /** One topic, as the page lists it. */
 export interface Topic {
@@ -298,6 +299,7 @@ export class TopicStore {
         `[webui] could not read the topic list ${this.file} (${damage}); kept it as ${kept}. No transcript or upload was ` +
           `removed. To repair it, see "If the topic list cannot be read" in docs/web-ui.md`
       );
+      pruneDamagedCopies(this.file);
     } catch (e) {
       this.unmoved = true;
       if (!tried) {

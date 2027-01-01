@@ -230,9 +230,6 @@ function setup(opts: {
           defaults: {},
         };
       }
-      if (method === 'ui.iteration.memory.list') {
-        return { iteration: 'i1', space: 'iter:i1', notes: [], total: 0, hasMore: false };
-      }
       if (method === 'ui.iteration.settings') {
         if (opts.saveHandler) return opts.saveHandler(params, box);
         const cfg = box.current.config as Record<string, unknown>;
@@ -604,4 +601,51 @@ test('running limits group renders status, usage, unknown quota, and saves edits
   await flush();
   assert.equal(overlays.length, 0);
   assert.equal(rowEl(host, 'limitsQuotaReserve').querySelector('.fh-mgroup-val')?.textContent, 'Hold below 25%');
+  assert.equal(host.querySelector('.itp-settings-mem'), null);
+  assert.equal(
+    calls.some((c) => c.method.startsWith('ui.iteration.memory.') || c.method === 'ui.iteration.requirements'),
+    false,
+  );
+});
+
+test('manager idleResetMinutes can be set, validated, and disabled in settings', async () => {
+  const { host, calls, overlays } = setup();
+  await flush();
+
+  assert.equal(rowEl(host, 'managerIdleReset').querySelector('.fh-mgroup-val')?.textContent, 'never');
+
+  // Open sheet, test bad inputs, then save 20.
+  rowEl(host, 'managerIdleReset').click();
+  assert.equal(overlays.length, 1);
+  const input = overlays[0]!.el.querySelector<HTMLInputElement>('input[name="managerIdleReset"]')!;
+  assert.ok(input);
+
+  for (const bad of ['-1', '1.5', 'abc']) {
+    setInput(input, bad);
+    overlays[0]!.el.querySelector<HTMLButtonElement>('[data-itp-act="save"]')!.click();
+    await flush();
+    assert.equal(overlays.length, 1, `bad input ${bad} must keep sheet open`);
+    assert.ok(overlays[0]!.el.querySelector('[role="alert"]'), `bad input ${bad} must show alert`);
+  }
+
+  setInput(input, '20');
+  overlays[0]!.el.querySelector<HTMLButtonElement>('[data-itp-act="save"]')!.click();
+  await flush();
+  assert.equal(overlays.length, 0);
+  const save1 = calls.filter((c) => c.method === 'ui.iteration.settings').at(-1)!;
+  assert.equal((save1.params.manager as Record<string, unknown>).idleResetMinutes, 20);
+  assert.equal(rowEl(host, 'managerIdleReset').querySelector('.fh-mgroup-val')?.textContent, 'after 20 min idle');
+
+  // Reopen and disable by clearing to empty.
+  rowEl(host, 'managerIdleReset').click();
+  assert.equal(overlays.length, 1);
+  const input2 = overlays[0]!.el.querySelector<HTMLInputElement>('input[name="managerIdleReset"]')!;
+  assert.equal(input2.value, '20');
+  setInput(input2, '');
+  overlays[0]!.el.querySelector<HTMLButtonElement>('[data-itp-act="save"]')!.click();
+  await flush();
+  assert.equal(overlays.length, 0);
+  const save2 = calls.filter((c) => c.method === 'ui.iteration.settings').at(-1)!;
+  assert.equal((save2.params.manager as Record<string, unknown>).idleResetMinutes, 0);
+  assert.equal(rowEl(host, 'managerIdleReset').querySelector('.fh-mgroup-val')?.textContent, 'never');
 });

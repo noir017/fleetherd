@@ -11,7 +11,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const schemaVersion = 4
+const schemaVersion = 5
 
 const schema = `
 CREATE TABLE iterations (
@@ -24,6 +24,7 @@ CREATE TABLE iterations (
   grant_id TEXT,
   baseline_oid TEXT,
   main_topic_id TEXT,
+  main_last_active_at INTEGER,
   wake_at INTEGER,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
@@ -177,7 +178,7 @@ func (s *Store) migrate(ctx context.Context) error {
 		return nil
 	case v > schemaVersion:
 		return fmt.Errorf("iteration database is version %d, this plugin knows up to %d", v, schemaVersion)
-	case v == 1, v == 2, v == 3:
+	case v == 1, v == 2, v == 3, v == 4:
 		return s.tx(ctx, func(tx *sql.Tx) error {
 			if v == 1 {
 				if _, err := tx.ExecContext(ctx, `DROP INDEX IF EXISTS one_manager_run; CREATE UNIQUE INDEX one_role_run ON runs(iid, role) WHERE ended_at IS NULL AND task IS NULL;`); err != nil {
@@ -189,7 +190,8 @@ func (s *Store) migrate(ctx context.Context) error {
 					return err
 				}
 			}
-			if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS turn_usage (
+			if v < 4 {
+				if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS turn_usage (
   iid TEXT NOT NULL REFERENCES iterations(id) ON DELETE CASCADE,
   turn_key TEXT NOT NULL,
   run_id TEXT NOT NULL,
@@ -204,7 +206,13 @@ func (s *Store) migrate(ctx context.Context) error {
   PRIMARY KEY (iid, turn_key)
 );
 CREATE INDEX IF NOT EXISTS turn_usage_at ON turn_usage(iid, at);`); err != nil {
-				return err
+					return err
+				}
+			}
+			if v < 5 {
+				if _, err := tx.ExecContext(ctx, `ALTER TABLE iterations ADD COLUMN main_last_active_at INTEGER;`); err != nil {
+					return err
+				}
 			}
 			_, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", schemaVersion))
 			return err

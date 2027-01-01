@@ -85,10 +85,6 @@ test.describe('extras chunk strings', () => {
       await expect(page.locator('.wb-history-editor .wb-history-head')).toBeVisible();
       await check();
 
-      await page.locator('.wb-activity-item[data-activity-id="reviews"]').click();
-      await expect(page.locator('.fh-reviews-view')).toBeVisible();
-      await check();
-
       await page.locator('.wb-activity-item[data-activity-id="skills"]').click();
       await expect(page.locator('.fh-skills-view')).toBeVisible();
       await check();

@@ -10,10 +10,8 @@ English | [简体中文](zh-CN/agents.md)
 | `agy` | `agy acp` | Antigravity CLI 1.5+ | `agy` Google sign-in (OS keyring), or a [model gateway](#through-a-model-gateway) |
 | `custom` | your `command` + `args`, or a [`connect`](#an-agent-that-is-already-running-connect) address | any ACP executable or service | your agent's |
 
-A service that is only an HTTP API needs no harness of its own:
-[`fleetherd api-agent`](#http-apis-api-agent) wraps it as an ACP agent you start as `custom`. One
-that already speaks ACP over TCP is [connected to](#an-agent-that-is-already-running-connect)
-instead of started.
+A service that already speaks ACP over TCP is
+[connected to](#an-agent-that-is-already-running-connect) instead of started.
 
 Each agent takes `cwd`, `env`, `args`, a best-effort `model`, pinned
 [session options](#pinned-session-options), a [pre-launch hook](#pre-launch-hook), a
@@ -93,8 +91,8 @@ agents:
   for it, its `skills` tool is left out, and `fleetherd skills` refuses it.
 - **It gets its own instructions alone.** No `common.md`: only its layer — the harness's
   (`claude.md`), or the one `instructions.layer` names, which is how it gets a layer of its own.
-- **Nothing shared reads it.** Its sub-tasks, and their reviewers, must be private agents too; the
-  [automatic review](skills.md#auto-review) skips its conversations; and `fleetherd sessions` hides
+- **Nothing shared reads it.** Its sub-tasks must be private agents too;
+  and `fleetherd sessions` hides
   them from every agent that is not private, and from [external callers](external-mcp.md).
 
 What its harness reads by itself is not the gateway's to withhold: the MCP servers, hooks and skills
@@ -109,7 +107,7 @@ instructions it has whatever its own service gives it, so say in its layer what 
 
 This keeps things from being handed to the agent; it is not a sandbox. The agent still runs as your
 user, and with a shell it can read your home and reach any service you can. Keep private work in a
-topic of its own, too: the review and `sessions` judge a conversation by the agent that last
+topic of its own, too: `sessions` judges a conversation by the agent that last
 answered in it, so switching one topic between a private agent and another mixes the two.
 
 ## An agent that is already running (`connect`)
@@ -333,9 +331,6 @@ files without asking.
   once: running sessions are switched to the new mode, and the next request is answered the new way.
   The harness can still move its own mode — Claude Code leaves `plan` when you approve its plan —
   and a session that starts again (`/new`, a restart, an idle reclaim) starts in the level's mode.
-- `fleetherd api-agent` (`harness: custom`, `args: [api-agent, …]`) is the one agent with a single
-  level. It only calls a cloud API, runs nothing on this machine and never sends a permission
-  request, so `auto` is the only level it offers; any other is refused with that reason.
 - Claude Code can also start in a mode that decides by itself rather than asking; see
   [Claude Code](#claude-code-claude).
 - Each request appears in the chat as a message with the command and the agent's own options as
@@ -497,7 +492,7 @@ harnesses. What differs:
   reports), 160k for Claude Sonnet/Opus 4.6, 80k for GPT-OSS 120B. A model outside those is shown
   against the window agy reports, and with no numbers where it reports none.
 - **Only stdio MCP servers reach its tool list.** `agy acp` takes the servers in `session/new` —
-  the gateway's own `chat` among them — and shows the model the stdio ones. An HTTP or SSE server
+  the gateway's own `fh` among them — and shows the model the stdio ones. An HTTP or SSE server
   sent the same way is accepted and then ignored: agy never connects to it, and its `initialize`
   declares no `mcpCapabilities` at all (probed 2026-11-13 on 1.5.7). agy's own config can hold an
   HTTP server, and its generic `call_mcp_tool` reaches that by name, but the server never appears
@@ -590,43 +585,3 @@ agents:
 > further: its relay carries agy's requests, sign-in token included (forwarded,
 > never read or kept), and changes what Google's server tells agy. A
 > `gatewayModels` relay carries the gateway's key the same way.
-
-## HTTP APIs (`api-agent`)
-
-A service that is only an HTTP API can still be an agent: `fleetherd api-agent <backend>` wraps it
-as an ACP agent, and the daemon starts it as a `custom` harness without knowing anything about the
-service.
-
-```yaml
-agents:
-  - id: agapi
-    harness: custom
-    command: fleetherd
-    args: [api-agent, antigravity]      # optional: --models a,b   --max-tokens N
-    model: gemini-4-hydrogen
-    env: { GEMINI_API_KEY: "${GEMINI_API_KEY}" }
-```
-
-- **Two backends**: `antigravity` (below) and `mailbox`, for an agent that can only poll, such as
-  Muse — see [Agents that only poll](mailbox.md).
-- **Antigravity is the first backend** (Google's Interactions API). Its six models are offered in
-  `/model`, with `gemini-4-hydrogen` as the default; Carbon and Argon are labelled "(paid tier)"
-  because the free tier answers them with a 429 and an upgrade prompt.
-- **What works**: streaming text, the sandbox's code-execution steps as tool rows, `/model`,
-  `/stop`, multi-turn context, context across a daemon restart or an idle reclaim, and images.
-- **What does not**: local files, the `send_file`/`schedule` tools, MCP, skills, and mid-turn
-  steering (a message sent while a turn runs waits for the next one). A non-image attachment
-  reaches the model as a local path it cannot read.
-- **Failures are written to be read in the chat.** A continuation is declared expired only when
-  the API says the previous interaction is gone (a 404 when asked for it); then the session is
-  reset and the message says to resend. A 400 about the request itself (a bad model, image or
-  input) is reported as it is and the session keeps its state. Hitting the token cap names the cap;
-  a 429 carries the upstream message and `retry-after`.
-- **`/stop` stops the turn here at once.** The server-side cancel is best-effort: the API only
-  accepts it while the interaction is still running.
-- **State**: one file per session, `<configDir>/api-agent/antigravity/<sessionId>.json` (0600,
-  files unused for seven days are dropped). It holds the interaction and environment ids that make
-  the next turn a continuation.
-- **`--max-tokens` defaults to 200000.** One turn is a whole agent loop, and the recorded harness
-  spends ~5.3k input tokens before it says anything; the API's cap is best-effort and answers
-  `status: "incomplete"`.

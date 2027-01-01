@@ -131,8 +131,13 @@ fleetherd doctor        # anything else runs the fleetherd CLI inside the contai
 the compose directory, so it finishes even if the command's own session ends. They follow the log
 until the gateway is back — the restart hands over the turn of an agent that ran them, so it sees
 the update through — unless the gateway says it is waiting for something it cannot hand over: then
-they say what, and return at once, since what it waits for may be the caller itself. `update` also
-starts a container that is not running even when the image has not changed. `--force` stops the
-gateway at once, cutting off what is in progress — including an `update` or `restart` already
-waiting in the background. The compose file is read from `~/apps/fleetherd`
-(`FLEETHERD_APP_DIR` changes it).
+they say what, and return at once, since what it waits for may be the caller itself. Before
+switching images, `update` records the previous image ID in `update.log`; if the new gateway fails
+to come up (`compose up` fails, the container exits, or it never reports running), `update`
+automatically rolls back to the previous image without pruning it, records the failed container's
+tail in `update.log`, and exits non-zero (stopping after one attempt if the previous image also
+fails). When the new gateway is up and only a host failed to connect, it keeps the new image and
+reports the host as usual. `update` also starts a container that is not running even when the image
+has not changed. `--force` stops the gateway at once, cutting off what is in progress — including an
+`update` or `restart` already waiting in the background. The compose file is read from
+`~/apps/fleetherd` (`FLEETHERD_APP_DIR` changes it).

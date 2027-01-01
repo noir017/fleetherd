@@ -37,7 +37,6 @@ export const SKILL_AUTHORS = {
   agent: { name: 'fleetherd', email: 'fleetherd@localhost' },
   gateway: { name: 'fleetherd', email: 'fleetherd@localhost' },
   person: { name: 'fleetherd-web', email: 'fleetherd-web@localhost' },
-  review: { name: 'fleetherd-review', email: 'fleetherd-review@localhost' },
 } as const satisfies Record<string, GitIdentity>;
 
 export type SkillAuthorKind = keyof typeof SKILL_AUTHORS;
@@ -45,7 +44,7 @@ export type SkillAuthorKind = keyof typeof SKILL_AUTHORS;
 /** Who made a change, for the commit's author and its trailers. */
 export interface SkillChangeBy {
   kind: SkillAuthorKind;
-  /** The agent id, when an agent (or the reviewer) made it. */
+  /** The agent id, when an agent made it. */
   agent?: string;
   /** The conversation it came from, when there is one. */
   conversation?: string;
@@ -296,37 +295,6 @@ function parseLogRecord(rec: string): LogEntry {
   };
 }
 
-/**
- * The repository paths changed by commits whose `Fleetherd-Conversation` trailer names exactly
- * `conversation`, committed at or after `sinceMs`, newest first and each once. `--grep` only
- * narrows: it matches a substring, and `telegram#1` is a prefix of `telegram#12`, so each hit's
- * trailer is compared whole before its paths count.
- *
- * `sinceMs` 0 means no cutoff. The cutoff is an ISO time, not `@<seconds>`: `--since` is parsed by
- * git's approxidate, which reads `@0` as *now* and `@1` as the 1st of this month, so a small
- * timestamp silently cut the log off at the moment it ran — a commit made in an earlier second
- * was dropped (the flake this was found through, 2026-11-20). Git compares whole seconds, so the
- * window starts at the second containing `sinceMs`: it can include a commit from that second,
- * never drop one after it.
- */
-export function conversationCommitPaths(root: string, conversation: string, sinceMs: number): string[] {
-  if (!hasHead(root)) return [];
-  const needles = TRAILER_PREFIXES.map((p) => `${p}Conversation: ${conversation}`);
-  const args = ['log', '-z'];
-  // Whole seconds, which is all git compares: the fraction would be dropped anyway.
-  if (Number.isFinite(sinceMs) && sinceMs > 0) args.push(`--since=${new Date(Math.floor(sinceMs / 1000) * 1000).toISOString()}`);
-  args.push('--fixed-strings', ...needles.map((n) => `--grep=${n}`), '--format=%H%x1f%B', 'HEAD');
-  const log = gitSync(root, args);
-  const out: string[] = [];
-  for (const rec of log.split('\0')) {
-    const [hash = '', body = ''] = rec.replace(/^\n+/, '').split('\x1f');
-    if (!hash || !body.split('\n').some((line) => needles.includes(line.trim()))) continue;
-    const changed = gitSync(root, ['diff-tree', '--no-commit-id', '--name-only', '-r', '-z', '--root', hash]);
-    for (const p of changed.split('\0')) if (p && !out.includes(p)) out.push(p);
-  }
-  return out;
-}
-
 /** The full commit id `id` (a prefix) names, or undefined when it names none. */
 export function resolveCommit(root: string, id: string): string | undefined {
   if (!/^[0-9a-f]{7,40}$/.test(id)) return undefined;
@@ -371,13 +339,4 @@ export function dirtyPaths(root: string, paths: string[]): string[] {
     .split('\0')
     .filter((e) => e.length > 3)
     .map((e) => e.slice(3));
-}
-
-/** Unified diff for one commit scoped to `paths`, capped at `maxBytes`. */
-export function commitDiff(root: string, id: string, paths: string[], maxBytes = 64 * 1024): string | undefined {
-  const full = resolveCommit(root, id);
-  if (!full) return undefined;
-  const out = gitSync(root, ['diff-tree', '-p', '--no-commit-id', '--no-color', '-U3', '--root', full, '--', ...paths]);
-  if (!out) return undefined;
-  return out.length > maxBytes ? `${out.slice(0, maxBytes)}\n... (diff truncated)` : out;
 }

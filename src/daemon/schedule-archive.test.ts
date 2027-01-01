@@ -85,16 +85,16 @@ describe('archiving ended tasks', () => {
     expect(fs.statSync(path.join(runs, 'aaaaaa', 'task.json')).mode & 0o777).toBe(0o600);
   });
 
-  it('leaves a paused task alone, and ends one whose window closed while it was paused', () => {
+  it('leaves a paused task alone even if it carries a legacy expiresAt', () => {
     const fixed = { state: 'paused' as const, conversation: 'c', expiresAt: NOW + DAY };
     seed(task('aaaaaa', { state: 'paused' }), task('bbbbbb', fixed));
 
     expect(gateway(NOW + DAY - 1).store.get('bbbbbb')!.state).toBe('paused');
-    expect(gateway(NOW + DAY).store.get('bbbbbb')!.state).toBe('expired');
+    expect(gateway(NOW + DAY).store.get('bbbbbb')!.state).toBe('paused');
     const { store, archive } = gateway(NOW + 2 * DAY);
 
-    expect(store.list().map((t) => t.id)).toEqual(['aaaaaa']);
-    expect(archive.has('bbbbbb')).toBe(true);
+    expect(store.list().map((t) => t.id)).toEqual(['aaaaaa', 'bbbbbb']);
+    expect(archive.has('bbbbbb')).toBe(false);
   });
 
   it('does not archive a task whose run is still going', () => {

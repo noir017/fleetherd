@@ -6,7 +6,7 @@ import { TYPED } from '../core/iterate-typed.js';
 import { HELP_TOPICS, REVERSE_COMMANDS } from '../ipc/commands.js';
 import type { IpcAction } from '../ipc/protocol.js';
 import { newProgram } from './program.js';
-import { registerReverseCommand, type StdinInput } from './reverse-cli.js';
+import { registerRemovedReverseCommands, registerReverseCommand, type StdinInput } from './reverse-cli.js';
 
 /**
  * The command-line entry itself, not `build()` called with a hand-written array.
@@ -145,9 +145,6 @@ describe('stdin `-` support for long-text commands', () => {
       title: 'x',
       text: body,
     });
-    expect(
-      await parseAsync(['task-new', '--review-by', 'cx', '--review', '-', 'fix bug'], taskNewSpec, piped(body))
-    ).toMatchObject({ kind: 'task-new', text: 'fix bug', reviewBy: 'cx', review: body });
     expect(await parseAsync(['task-send', 'web:main/t1', '-'], taskSendSpec, piped(body))).toMatchObject({
       kind: 'task-send',
       topic: 'web:main/t1',
@@ -215,9 +212,22 @@ describe('stdin `-` support for long-text commands', () => {
     await expect(
       parseAsync(['task-new', '--title', 'x', '-'], taskNewSpec, piped('   \n\t  '))
     ).rejects.toThrow(/stdin is empty/);
-    await expect(
-      parseAsync(['task-new', '--review-by', 'cx', '--review', '-', '-'], taskNewSpec, piped('text'))
-    ).rejects.toThrow(/only one argument may read from stdin/);
+  });
+
+  it('fails with a clear removal notice for --review-by, --review, --rounds, and task-verdict instead of treating them as task text', async () => {
+    for (const argv of [
+      ['task-new', '--review-by', 'cx', 'fix bug'],
+      ['task-new', '--review-by=cx', 'fix bug'],
+      ['task-new', '--review', 'check diff', 'fix bug'],
+      ['task-new', '--rounds', '2', 'fix bug'],
+    ]) {
+      await expect(parseAsync(argv, taskNewSpec), argv.join(' ')).rejects.toThrow(/has been removed/);
+    }
+    const program = new Command();
+    program.exitOverride();
+    registerRemovedReverseCommands(program);
+    await expect(program.parseAsync(['node', 'fleetherd', 'task-verdict', 'pass'])).rejects.toThrow(/task-verdict has been removed/);
+    await expect(program.parseAsync(['node', 'fleetherd', 'task-verdict'])).rejects.toThrow(/task-verdict has been removed/);
   });
 
   it('respects FLEETHERD_STDIN_TTY=1 forwarded from remote hosts', async () => {
@@ -454,14 +464,17 @@ describe('--channel in a command\'s --help', () => {
 describe('the quick reference on the help pages', () => {
   /** What each placeholder of an example stands for, as the command would be given it. */
   const VALUES: Record<string, string> = {
+    '<action>': 'manage.view',
     '<agent>': 'cx',
     '<id>': 's1',
     '<message>': '40',
     '<name>': 'deploy-check',
+    '<plugin>': 'iteration',
     '<session>': '12',
     '<topic>': 'web:main/c1000000',
     '<v>': 'abc123',
     '<why>': 'the data feed is down',
+    '[json]': '{}',
   };
 
   /** A shell line's words, quotes removed, up to its redirection or heredoc. */
@@ -469,7 +482,7 @@ describe('the quick reference on the help pages', () => {
     const words = [...line.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2] ?? m[3]!);
     const end = words.findIndex((w) => w === '<' || w === '>' || w.startsWith('<<'));
     return (end < 0 ? words : words.slice(0, end)).map((w) => {
-      if (!/^<[a-z]+>$/.test(w)) return w;
+      if (!/^(<[a-z]+>|\[[a-z]+\])$/.test(w)) return w;
       const value = VALUES[w];
       if (!value) throw new Error(`no value for the placeholder ${w}`);
       return value;
@@ -480,8 +493,8 @@ describe('the quick reference on the help pages', () => {
     const examples = HELP_TOPICS.flatMap((t) => (t.quick ?? []).map(([example]) => example));
     expect(examples.length).toBeGreaterThan(20);
     for (const example of examples) {
-      const [fleetherd, name, ...rest] = argvOf(example);
-      expect(fleetherd, example).toBe('fleetherd');
+      const [fh, name, ...rest] = argvOf(example);
+      expect(fh, example).toBe('fh');
       const spec = REVERSE_COMMANDS.find((c) => c.usage.split(' ')[0] === name);
       expect(spec, example).toBeDefined();
       const action = await parseAsync([name!, ...rest], spec!, { isTTY: false, read: async () => 'a long text\n' });

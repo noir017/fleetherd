@@ -6,7 +6,6 @@ import {
   describeLastRun,
   describeRun,
   describeWhen,
-  formatInZone,
   nextSuffix,
   stateLabel,
   targetId,
@@ -112,12 +111,7 @@ export function buildScheduleTaskMenu(
   now: number,
   locale: Locale = 'en'
 ): ScheduleMenuView {
-  const tz = task.when.tz;
   const what = task.run.kind === 'bash' ? task.run.command : task.run.prompt;
-  const until =
-    task.expiresAt !== undefined
-      ? tWorkflows(locale, 'schedule.card.until', { time: formatInZone(task.expiresAt, tz) })
-      : '';
   const kindLabel =
     task.run.kind === 'bash'
       ? tWorkflows(locale, 'schedule.menu.commandLabel')
@@ -128,7 +122,7 @@ export function buildScheduleTaskMenu(
       value: `${describeWhen(task.when, false, locale)}${nextSuffix(task, now, locale)}`,
     }),
     tWorkflows(locale, 'schedule.menu.taskRuns', {
-      value: `${describeRun(task.run, locale)}${until}`,
+      value: describeRun(task.run, locale),
     }),
     tWorkflows(locale, 'schedule.menu.taskPostsTo', { target: targetId(task.target) }),
     tWorkflows(locale, 'schedule.menu.taskLastRun', {

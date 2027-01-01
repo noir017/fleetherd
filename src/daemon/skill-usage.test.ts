@@ -89,6 +89,9 @@ describe('what is not a use', () => {
     // The command's name before 3.0.0, still an alias (legacy-name.ts).
     expect(isAdmin(tool('Bash', { command: 'talkcode skills list' }))).toBe(true);
     expect(pathSkillNames(tool('Read', { file_path: '/home/u/.talkcode/skills/deploy-check/SKILL.md' }))).toEqual(['deploy-check']);
+    // Short CLI alias `fh` is also admin, but there is no `.fh` host directory.
+    expect(isAdmin(tool('Bash', { command: 'fh skills list' }))).toBe(true);
+    expect(pathSkillNames(tool('Read', { file_path: '/home/u/.fh/skills/deploy-check/SKILL.md' }))).toEqual([]);
   });
 
   it('still counts a Skill tool call whose args mention the management command', () => {

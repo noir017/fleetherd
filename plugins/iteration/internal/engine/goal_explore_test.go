@@ -3,14 +3,11 @@ package engine
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/noir017/fleetherd/sdk/go/memory"
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 )
@@ -271,13 +268,6 @@ func TestGoalModeGuardsNoFalseCompletionAndPlanReviewEach(t *testing.T) {
 func TestExploreModeSleepsWithoutSpinAndResumesOnNewFactsAcrossRestart(t *testing.T) {
 	r := newRig(t)
 	ctx := context.Background()
-	memStore, err := memory.Open(ctx, filepath.Join(t.TempDir(), "memory.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = memStore.Close() })
-	r.mem = memStore
-	r.eng.mem = memStore
 
 	var w wakes
 	var wakeNum atomic.Int32
@@ -292,16 +282,9 @@ func TestExploreModeSleepsWithoutSpinAndResumesOnNewFactsAcrossRestart(t *testin
 			actor := Actor{Kind: ActorAgent, ID: topic, Agent: "boss"}
 			switch n {
 			case 1:
-				// Manager writes its OWN memory note and adds no tasks -> must enter sleep without self-waking!
-				if _, err := r.engine().MemoryPut(ctx, actor, MemoryPutInput{
-					Key:     "manager-note",
-					Title:   "Initial scan",
-					Content: "Nothing actionable yet; sleeping.",
-				}); err != nil {
-					t.Errorf("manager memory put: %v", err)
-				}
+				// Manager adds no tasks -> must enter sleep without self-waking.
 			case 2:
-				// Woken by external memory fact -> add one exploration task.
+				// Woken by updated direction -> add one exploration task.
 				if _, err := r.engine().AddTasks(ctx, actor, AddInput{
 					Tasks:     []TaskInput{{Title: "explore-followup"}},
 					RequestID: "exp-1",
@@ -311,7 +294,7 @@ func TestExploreModeSleepsWithoutSpinAndResumesOnNewFactsAcrossRestart(t *testin
 			case 3:
 				// Woken after explore-followup finished -> nothing more to do -> sleep again.
 			case 4:
-				// Woken by updated constraints/direction -> stay sleeping after check.
+				// Woken by updated constraints -> stay sleeping after check.
 			}
 			return "ok", nil
 		}
@@ -330,7 +313,7 @@ func TestExploreModeSleepsWithoutSpinAndResumesOnNewFactsAcrossRestart(t *testin
 		t.Fatal(err)
 	}
 
-	// 1. After m1 settles with its own memory write and no tasks, exploration sleeps with zero repeated wakes.
+	// 1. After m1 settles with no tasks, exploration sleeps with zero repeated wakes.
 	r.waitManagerRuns(it.ID, 1, 10*time.Second)
 	sleeping := r.waitReason(it.ID, "explore_sleeping", 5*time.Second)
 	if sleeping.State != store.StateRunning {
@@ -347,7 +330,6 @@ func TestExploreModeSleepsWithoutSpinAndResumesOnNewFactsAcrossRestart(t *testin
 
 	// 2. Restart engine -> must stay sleeping with zero repeated model calls.
 	r.restart()
-	r.eng.mem = memStore
 	installAgent()
 	r.eng.Wake(it.ID)
 	time.Sleep(150 * time.Millisecond)
@@ -355,22 +337,21 @@ func TestExploreModeSleepsWithoutSpinAndResumesOnNewFactsAcrossRestart(t *testin
 		t.Fatalf("expected no wake after restart while sleeping, got %v", got)
 	}
 
-	// 3. External memory fact arrives -> wakes m2 with WakeFacts -> adds task -> task finishes -> wakes m3 with WakeDone -> sleeps again.
-	if _, err := r.eng.MemoryPut(ctx, Actor{Kind: ActorHuman, ID: "me"}, MemoryPutInput{
-		Iteration: it.ID,
-		Key:       "new-signal",
-		Title:     "Crash log",
-		Content:   "Found timeout spike in module X",
+	// 3. Direction update arrives -> wakes m2 with WakeFacts -> adds task -> task finishes -> wakes m3 with WakeDone -> sleeps again.
+	if _, err := r.eng.Reconfigure(ctx, Actor{Kind: ActorHuman, ID: "me"}, it.ID, Approval{ViewToken: "approval-token-0123456789"}, func(cur store.Iteration) (store.Config, []*store.Msg) {
+		next := cur.Config
+		next.Direction = "Also inspect timeout spikes in module X"
+		return next, nil
 	}); err != nil {
 		t.Fatal(err)
 	}
 	r.waitManagerRuns(it.ID, 3, 20*time.Second)
 	r.waitReason(it.ID, "explore_sleeping", 5*time.Second)
 
-	// 4. Updated direction/constraints via Reconfigure -> wakes m4 with WakeFacts -> returns to sleep.
+	// 4. Updated constraints via Reconfigure -> wakes m4 with WakeFacts -> returns to sleep.
 	if _, err := r.eng.Reconfigure(ctx, Actor{Kind: ActorHuman, ID: "me"}, it.ID, Approval{ViewToken: "approval-token-0123456789"}, func(cur store.Iteration) (store.Config, []*store.Msg) {
 		next := cur.Config
-		next.Constraints = "Also check memory leaks"
+		next.Constraints = "Also check resource leaks"
 		return next, nil
 	}); err != nil {
 		t.Fatal(err)

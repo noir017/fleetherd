@@ -31,10 +31,35 @@ func TestTheShimAnswersToBothNames(t *testing.T) {
 	if err := ensureShimLink("v1"); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"fleetherd", "talkcode"} {
+	for _, name := range []string{"fleetherd", "fh", "talkcode"} {
 		if target, err := os.Readlink(filepath.Join(binDirFor("v1"), name)); err != nil || target != "../fleetherd-remote" {
 			t.Fatalf("bin/%s: %q %v", name, target, err)
 		}
+	}
+}
+
+func TestEnsureShimLinkDoesNotOverwriteForeignFh(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	bin := binDirFor("v1")
+	if err := os.MkdirAll(bin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	foreign := filepath.Join(bin, "fh")
+	if err := os.WriteFile(foreign, []byte("#!/bin/sh\necho custom\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := ensureShimLink("v1"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(foreign)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "#!/bin/sh\necho custom\n" {
+		t.Fatalf("foreign fh was overwritten: %q", string(got))
+	}
+	if target, err := os.Readlink(filepath.Join(bin, "fleetherd")); err != nil || target != "../fleetherd-remote" {
+		t.Fatalf("bin/fleetherd: %q %v", target, err)
 	}
 }
 

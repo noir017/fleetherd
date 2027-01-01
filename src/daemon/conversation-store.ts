@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import type { ConversationChoice } from './agent.js';
 import { StateFile } from '../platform/state-file.js';
+import { isLocalizedText, type LocalizedText } from '../core/localized-text.js';
 import {
   isManagedTopicControlActor,
   isManagedTopicControlStatus,
@@ -93,6 +94,11 @@ export interface ManagedTopicFinishedRecord {
   readonly finishedAt?: number;
 }
 
+export interface ManagedTopicStatusRecord {
+  readonly text: LocalizedText;
+  readonly tooltip?: LocalizedText;
+}
+
 /** Ownership metadata for a conversation managed by a gateway plugin (B02). */
 export interface ManagedTopicRecord {
   readonly pluginId: string;
@@ -103,6 +109,8 @@ export interface ManagedTopicRecord {
   readonly scopeId?: string;
   readonly purpose?: string;
   readonly host?: string;
+  /** Directory whose git changes belong to this topic's turns when work runs outside the session cwd (e.g. a worktree). */
+  readonly changesDir?: string;
   readonly pinned?: boolean;
   readonly createdAt: number;
   readonly tools?: readonly string[];
@@ -110,6 +118,7 @@ export interface ManagedTopicRecord {
   readonly visibility?: ManagedTopicVisibility;
   readonly humanRevealedAt?: number;
   readonly finished?: ManagedTopicFinishedRecord;
+  readonly status?: ManagedTopicStatusRecord;
 }
 
 /**
@@ -526,6 +535,18 @@ export class ConversationStore {
     return true;
   }
 
+  /** Set or clear the turn-changes working directory on a managed conversation owned by `pluginId`. */
+  setManagedChangesDir(key: string, pluginId: string, changesDir: string | undefined): boolean {
+    const existing = this.map.get(key);
+    if (!existing?.managed || existing.managed.pluginId !== pluginId) {
+      return false;
+    }
+    const { changesDir: _prev, ...rest } = existing.managed;
+    existing.managed = changesDir ? { ...rest, changesDir } : rest;
+    this.write();
+    return true;
+  }
+
   findManaged(
     pluginId: string,
     managedKey: string
@@ -583,6 +604,16 @@ export class ConversationStore {
       ...(nextFinished ? { finished: nextFinished } : {}),
     };
     existing.managed = next;
+    this.write();
+    return true;
+  }
+
+  /** Persist or clear a managed topic's short sidebar status text and optional hover tooltip. */
+  setManagedStatus(key: string, status: ManagedTopicStatusRecord | undefined): boolean {
+    const existing = this.map.get(key);
+    if (!existing?.managed) return false;
+    const { status: _prev, ...rest } = existing.managed;
+    existing.managed = status ? { ...rest, status } : rest;
     this.write();
     return true;
   }
@@ -772,6 +803,14 @@ function managedFinishedField(raw: unknown): ManagedTopicFinishedRecord | undefi
   };
 }
 
+function managedStatusField(raw: unknown): ManagedTopicStatusRecord | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const o = raw as { text?: unknown; tooltip?: unknown };
+  if (!isLocalizedText(o.text)) return undefined;
+  const tooltip = o.tooltip !== undefined && isLocalizedText(o.tooltip) ? o.tooltip : undefined;
+  return tooltip !== undefined ? { text: o.text, tooltip } : { text: o.text };
+}
+
 function managedField(v: unknown): Pick<ConversationRecord, 'managed'> {
   if (!v || typeof v !== 'object') return {};
   const o = v as {
@@ -790,6 +829,7 @@ function managedField(v: unknown): Pick<ConversationRecord, 'managed'> {
     visibility?: unknown;
     humanRevealedAt?: unknown;
     finished?: unknown;
+    status?: unknown;
   };
   if (typeof o.pluginId !== 'string' || !o.pluginId) return {};
   if (typeof o.key !== 'string' || !o.key) return {};
@@ -797,6 +837,7 @@ function managedField(v: unknown): Pick<ConversationRecord, 'managed'> {
   if (typeof o.createdAt !== 'number' || !Number.isFinite(o.createdAt)) return {};
   const tools = managedToolsField(o.tools);
   const control = managedControlField(o.control);
+  const status = managedStatusField(o.status);
   return {
     managed: {
       pluginId: o.pluginId,
@@ -808,6 +849,7 @@ function managedField(v: unknown): Pick<ConversationRecord, 'managed'> {
       ...(tools.length > 0 ? { tools } : {}),
       ...(control ? { control } : {}),
       ...managedVisibilityFields(o.visibility, o.humanRevealedAt, o.finished),
+      ...(status ? { status } : {}),
     },
   };
 }
@@ -818,18 +860,21 @@ function managedMetaFields(o: {
   scopeId?: unknown;
   purpose?: unknown;
   host?: unknown;
-}): Pick<ManagedTopicRecord, 'parentTopicId' | 'grantId' | 'scopeId' | 'purpose' | 'host'> {
+  changesDir?: unknown;
+}): Pick<ManagedTopicRecord, 'parentTopicId' | 'grantId' | 'scopeId' | 'purpose' | 'host' | 'changesDir'> {
   const parentTopicId = optStr(o.parentTopicId);
   const grantId = optStr(o.grantId);
   const scopeId = optStr(o.scopeId);
   const purpose = optStr(o.purpose);
   const host = optStr(o.host);
+  const changesDir = optStr(o.changesDir);
   return {
     ...(parentTopicId ? { parentTopicId } : {}),
     ...(grantId ? { grantId } : {}),
     ...(scopeId ? { scopeId } : {}),
     ...(purpose ? { purpose } : {}),
     ...(host ? { host } : {}),
+    ...(changesDir ? { changesDir } : {}),
   };
 }
 

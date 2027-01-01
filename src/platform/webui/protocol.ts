@@ -552,16 +552,6 @@ export type OptionChooseRequest = z.infer<typeof OptionChooseRequestSchema>;
 export type SkillOpRequest = z.infer<typeof SkillOpRequestSchema>;
 
 /**
- * The Reviews tab's one write: dismiss a preference suggestion from the pending list. The text is
- * the suggestion as the list showed it; the store matches it by its normalised form.
- */
-export const ReviewOpRequestSchema = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('dismiss'), text: z.string().min(1).max(2000) }).strict(),
-  z.object({ action: z.literal('revert'), name: SkillName, id: SkillHistoryId }).strict(),
-]);
-export type ReviewOpRequest = z.infer<typeof ReviewOpRequestSchema>;
-
-/**
  * An iteration's requests (platform/workbench.ts `IteratePanel`). Shapes and sizes only: what may be
  * done to it now, on which machine and to which file is the daemon's to say.
  */

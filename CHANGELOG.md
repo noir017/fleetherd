@@ -8,12 +8,45 @@ All notable changes to this project are documented here. The format is based on
 ### Added
 
 - **Bundled Super Agent (`super-agent`) gateway plugin foundation (S01), disabled by default with zero processes spawned until enabled and zero new global MCP tools for ordinary sessions.** Configurable `main` / `duty` / `work` agent roles (with `duty` and `work` inheriting `main` by default), §7 runtime defaults (`offline_threshold_minutes`, `patrol_interval_minutes`, `archive_delay_hours`, `max_concurrent_work`, `max_auto_retries`, `nudge_interval_minutes`), single pinned primary topic (`key: "main"`, `pinned: true`), and a pure-Go (`CGO_ENABLED=0`) SQLite store (`work_records`, `cursors`, `receipts`) persisting across restarts while keeping original conversation history in the gateway's `history.db`.
-- **Generic gateway plugin management from ordinary chat (`fleetherd plugins list|enable|disable|settings|set|instructions`) without requiring Web UI.** Enabling, disabling, and recovering plugins works directly from chat while sharing the exact same `PluginSettingsStore` validation and persistence as Web UI (`GatewayPluginsPanel`).
+- **Generic gateway plugin management from ordinary chat (`fh plugins list|enable|disable|settings|set|instructions`) without requiring Web UI.** Enabling, disabling, and recovering plugins works directly from chat while sharing the exact same `PluginSettingsStore` validation and persistence as Web UI (`GatewayPluginsPanel`).
 - **Gateway `instructions.manage` capability (`PluginInstructionsStore`, Go SDK, TypeScript SDK, and `protocol/gateway-plugins/v1/payloads/instructions-manage.json`).** Reuses gateway instruction validation (`32 KiB`, NUL rejection, CRLF normalization) and adds proposal creation with unified diffs, TTL expiry, same-base optimistic concurrency conflict checks, non-duty/work + non-same-turn explicit user confirmation, active-version-only loading across restarts, and rollback.
+- **The iteration plugin wakes the main agent whenever a task is stuck, not only at the rework limit.** A failed run, a review that ended without a verdict, a merge conflict, a failed check or missing inputs used to leave the task, and everything waiting on it, standing until someone looked. Each stop wakes the main agent once, with the reason, the work and review sessions and the commands that apply. Waits that end by themselves and tasks set for you to take in do not wake it. `wakeOnStuck` still turns it off.
+- **An iteration's main chat can start with a fresh context after an idle period (`idleResetMinutes`).** Off by default; the chat's history stays.
+- **The topic list shows an iteration's progress.** Its row carries the tasks left and done, with details on hover. Plugins set it with the new `topics.set-status`.
+- **`iterations` is a command of its own.** It covers every `manage.*` action of the iteration plugin, with `--help` and typed arguments. Any plugin can declare such commands in `contributes.cli`; they follow the permissions of `plugin-call`.
+- **`fh` is a short name for `fleetherd`**, on the gateway and on every host.
+- **`fleetherd update` goes back to the previous image when the new one does not start.** It restores the old container, prints the end of the failed one's log and exits non-zero. The script on the gateway host has to be installed again for this (docs/docker.md).
+- **Names and labels of gateway plugins follow the Web UI's language.** Manifests and `ui.set-entries` take `{ "default": "...", "<locale>": "..." }` beside a plain string.
+
+### Changed
+
+- **The gateway's own MCP server is called `fh` instead of `chat`.** Tools are now `mcp__fh__…` with the same names and parameters. Change permission rules in your harness that name `mcp__chat__…`.
+- **A reviewer in an iteration is told what the executor replied and, from the second version on, why earlier versions were sent back and whether there are new commits.** Each review is a new session, so a version handed in again unchanged could pass.
+- **Agents can decide on an iteration task that left a reply and no commit, as you can.** The session that did the task cannot decide on its own.
+- **An iteration's agents see fewer tools: six for the main agent, two for a reviewer, none for an executor.** Everything else is in `iterations`.
+- **The plan page of an iteration shows its completion criteria and constraints.**
+- **Two sessions can send each other 20 messages in a row before a person has to write, instead of 3.**
+- **Scheduled tasks that run in their own conversation no longer expire after 24 hours.** They run until paused, deleted or finished.
+
+### Removed
+
+- **The automatic review of past conversations is gone**, with its `review:` settings and page. A configuration that still has the block starts and logs that it is ignored. Data already written is left alone.
+- **`fleetherd api-agent` is gone.** A configuration that still names it starts with a warning, and that agent says so when used. `harness: custom` with a command of your own is unchanged.
+- **The automatic review loop of sub-agents is gone** (`task-new --review-by`, `--review`, `--rounds`, `task-verdict`). Send the work to a reviewing sub-agent yourself, or use an iteration.
+- **The iteration plugin loses what was unused or unfinished:** its own memory and requirements pages, taking over and handing back single sessions, the Skip button, the list of usage records, the prepare and post commands, and the two services for other plugins. Pause and resume are unchanged, and old records still show.
 
 ### Fixed
 
 - **Enter and Space on a button in a list row press that button.** On the ⋯ of a scheduled task and the copy button of a skill they opened the task's or the skill's page instead, so by keyboard the menu could not be opened nor the name copied.
+- **A host whose helper was only half installed repairs itself.** An upload cut off by a restart left a broken file in place, and the host could not connect until someone deleted it.
+- **A command an agent on a host was running through `fleetherd` is not run a second time when the gateway restarts.** One still open at that moment ends with an error saying its outcome is unknown.
+- **A sub-agent's confirmation card still works after the gateway restarts.** The agent that asked is also told when the card is cancelled or expires.
+- **A sub-agent's result arrives when its last work ran in the background.** The turn that woke it up was not reported to the conversation that had sent the job.
+- **Links to conversations on a plugin's page open them.** The main chat, a task's title and its review chat led to a topic that does not exist.
+- **The card of changed files shows an iteration agent's own changes**, not what is uncommitted in the repository's root.
+- **State files that cannot be read are kept as `.damaged-*` copies** instead of being overwritten by the next write; the last five of each are kept.
+- **Web UI topics no longer wait on the sending limit meant for chat platforms** when several short turns follow each other.
+- **The main chat of a built-in iteration is highlighted again when it has an unread reply.**
 
 ## [4.11.0] - 2026-12-31
 

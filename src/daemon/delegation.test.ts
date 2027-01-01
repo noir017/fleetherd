@@ -26,6 +26,7 @@ import {
   CARD_SAID_CHARS,
   Delegation,
   PROPOSAL_GATHER_MS,
+  PROPOSAL_TIMEOUT_MS,
   type CarriedDelegation,
   type DelegationDeps,
   type TopicAt,
@@ -155,6 +156,8 @@ function rig(
   const replies = new Map<string, string>();
   const asking = new Set<string>();
   const busy = new Set<string>();
+  /** Topics running an out-of-turn background follow-up (registry.backgroundActive). */
+  const bgActive = new Set<string>();
   /** Topics whose background work is still going (DelegationDeps.waitingOnBackground). */
   const waiting = new Set<string>();
   /** Agents over their usage limit (TurnOutcomes' cooldown), as the registry reports them. */
@@ -211,6 +214,7 @@ function rig(
       return handResult;
     },
     isBusy: (k: string) => busy.has(k),
+    backgroundActive: (k: string) => bgActive.has(k),
     isAsking: (k: string) => asking.has(k),
     progressOf: (k: string) => progress.get(k),
     runningSince: (k: string) => (busy.has(k) ? 1_000 : undefined),
@@ -343,6 +347,7 @@ function rig(
     asking,
     history,
     busy,
+    bgActive,
     waiting,
     cooling,
     calls,
@@ -792,15 +797,12 @@ describe('Delegation: proposing, and the card every start waits on', () => {
     await expect(r.d.handle(P, task('zz', 'x'))).rejects.toThrow(/no agent "zz".*oc2, cc, cx, local/);
   });
 
-  it("hands a private agent's work only to private agents, worker and reviewer alike", async () => {
+  it("hands a private agent's work only to private agents", async () => {
     const r = rig();
     const def = (id: string) => r.deps.config.agents.find((a) => a.id === id)!;
     def('cc').private = true;
     await expect(r.d.handle(P, task('cx', 'x'))).rejects.toThrow(/cc is a private agent, so a sub-task goes to a private agent too: "cx" is not/);
     def('cx').private = true;
-    await expect(r.d.handle(P, task('cx', 'x', { reviewBy: 'local', review: 'end with `fleetherd task-verdict pass`' }))).rejects.toThrow(
-      /so its review goes to a private agent too: "local" is not/
-    );
     await expect(r.d.handle(P, task('cx', 'x'))).resolves.toBeDefined();
     // A conversation that is not private hands work to anyone, private agents included.
     def('cc').private = undefined;
@@ -2557,6 +2559,107 @@ describe('Delegation: an end held while the sub-agent\'s background work runs', 
     r.clock.advance(BACKGROUND_HOLD_MS + CARD_DELAY_MS);
     expect(prompts(r)).toEqual([]);
   });
+
+  it('holds while a harness background task wakes a follow-up, then reports the final result once', async () => {
+    const r = rig();
+    await started(r, ['a']);
+    ends(r, C1, 'Started the build in the background; I will report the result when it ends.', true);
+    expect(prompts(r)).toEqual([]);
+
+    // Background task finishes and immediately wakes the agent (backgroundActive becomes true as tasks hit 0).
+    r.waiting.delete(C1);
+    r.bgActive.add(C1);
+    r.d.backgroundSettled(C1);
+    r.clock.advance(CARD_DELAY_MS + 1_000);
+    // Must NOT prematurely report the old "Started the build" reply while the follow-up is running.
+    expect(prompts(r)).toEqual([]);
+
+    // Follow-up burst finishes with the real result.
+    r.bgActive.delete(C1);
+    r.replies.set(C1, 'FINAL: the build FAILED, 3 type errors');
+    r.activity.set(C1, { outcome: { kind: 'done', at: r.clock.now(), line: 'FINAL: the build FAILED, 3 type errors' } });
+    r.d.followUpEnded(C1);
+    r.clock.advance(CARD_DELAY_MS);
+    expect(prompts(r)).toHaveLength(1);
+    expect(prompts(r)[0]).toContain('reply: FINAL: the build FAILED, 3 type errors');
+    expect(prompts(r)[0]).not.toContain('Started the build');
+
+    // Same result is never reported twice.
+    r.d.backgroundSettled(C1);
+    r.clock.advance(BACKGROUND_HOLD_MS + CARD_DELAY_MS);
+    expect(prompts(r)).toHaveLength(1);
+  });
+
+  it('reports the final follow-up result even after the 30-minute "still running" card was already sent', async () => {
+    const r = rig();
+    await started(r, ['a']);
+    ends(r, C1, 'Training in the background.', true);
+
+    // At 30 minutes, parent gets the "still running" card.
+    r.clock.advance(BACKGROUND_HOLD_MS);
+    r.clock.advance(CARD_DELAY_MS);
+    expect(prompts(r)).toHaveLength(1);
+    expect(prompts(r)[0]).toContain('turn ended 30 min ago; its background tasks are still running');
+    expect(prompts(r)[0]).toContain('reply: Training in the background.');
+
+    // 10 minutes later, the background task finishes and wakes the sub-agent.
+    r.clock.advance(10 * 60_000);
+    r.waiting.delete(C1);
+    r.bgActive.add(C1);
+    r.d.backgroundSettled(C1);
+    r.clock.advance(CARD_DELAY_MS);
+    expect(prompts(r)).toHaveLength(1);
+
+    // Sub-agent finishes its follow-up with the real result.
+    r.bgActive.delete(C1);
+    r.replies.set(C1, 'Training finished: loss=0.04.');
+    r.activity.set(C1, { outcome: { kind: 'done', at: r.clock.now(), line: 'Training finished: loss=0.04.' } });
+    r.d.followUpEnded(C1);
+    r.clock.advance(CARD_DELAY_MS);
+    expect(prompts(r)).toHaveLength(2);
+    expect(prompts(r)[1]).toContain('· turn ended');
+    expect(prompts(r)[1]).toContain('reply: Training finished: loss=0.04.');
+
+    // No duplicate cards over the next 4 hours.
+    r.clock.advance(4 * 60 * 60_000);
+    expect(prompts(r)).toHaveLength(2);
+  });
+
+  it('keeps a batch waiting while a member is rendering its background follow-up', async () => {
+    const r = rig();
+    await started(r, ['a', 'b']);
+    r.busy.add(C2);
+    ends(r, C1, 'Started in background.', true);
+    ends(r, C2, 'B done.', false);
+    expect(prompts(r)).toEqual([]);
+
+    r.waiting.delete(C1);
+    r.bgActive.add(C1);
+    r.d.backgroundSettled(C1);
+    r.clock.advance(CARD_DELAY_MS);
+    expect(prompts(r)).toEqual([]);
+
+    r.bgActive.delete(C1);
+    r.replies.set(C1, 'A final result.');
+    r.activity.set(C1, { outcome: { kind: 'done', at: r.clock.now(), line: 'A final result.' } });
+    r.d.followUpEnded(C1);
+    r.clock.advance(CARD_DELAY_MS);
+    expect(prompts(r)).toHaveLength(1);
+    expect(prompts(r)[0]).toContain('reply: A final result.');
+    expect(prompts(r)[0]).toContain('reply: B done.');
+  });
+
+  it('ignores follow-up completion for an ordinary topic with no parent', () => {
+    const r = rig();
+    const plain = 'web#main#bbbbbbbb';
+    r.bound.set(plain, 'cc');
+    r.replies.set(plain, 'Background finished.');
+    r.activity.set(plain, { outcome: { kind: 'done', at: r.clock.now(), line: 'Background finished.' } });
+    expect(r.d.hasParent(plain)).toBe(false);
+    r.d.followUpEnded(plain);
+    r.clock.advance(CARD_DELAY_MS);
+    expect(prompts(r)).toEqual([]);
+  });
 });
 
 describe('Delegation: one card per batch, none for what the agent already read', () => {
@@ -3255,380 +3358,6 @@ describe('Delegation: a shared channel key under per_channel', () => {
   });
 });
 
-describe('Delegation: the review loop (task-new --review-by)', () => {
-  const W = 'web#main#c1000000';
-  const R = 'web#main#c2000000';
-  const REVIEW = 'Check the diff against the task; run the tests it touches. End with `fleetherd task-verdict pass|nits|changes`.';
-  const sha = (c: string): string => c.repeat(40);
-
-  /** A rig whose topics' commits are `heads`, with one work topic opened and its review attached. */
-  const loopRig = async (opts: { rounds?: number } = {}) => {
-    const r = rig();
-    const heads = new Map<string, string | undefined>();
-    r.deps.headOf = async (k) => {
-      const h = heads.get(k);
-      return h ? { sha: h, branch: 'feat/x' } : undefined;
-    };
-    heads.set(W, sha('a'));
-    await r.d.handle(P, { ...task('cc', 'Build it', { reviewBy: 'cx', review: REVIEW }), ...(opts.rounds ? { rounds: opts.rounds } : {}) });
-    r.clock.advance(PROPOSAL_GATHER_MS);
-    for (let i = 0; i < 4; i++) await settle();
-    return { r, heads };
-  };
-
-  /** A turn of `key` ending normally with `reply`, filed where `--forward` reads it. */
-  let at = 10;
-  const ends = async (r: ReturnType<typeof rig>, key: string, reply: string): Promise<void> => {
-    seedTurn(r.history, key, [
-      { role: 'user', text: 'go' },
-      { role: 'agent', text: reply },
-    ]);
-    r.replies.set(key, reply);
-    r.activity.set(key, { outcome: { kind: 'done', at: ++at, line: reply.split('\n')[0]! } });
-    await fire(r, key);
-  };
-  /** A turn end as TurnOutcomes reports it; the loop acts once the card's gathering delay is over. */
-  const fire = async (r: ReturnType<typeof rig>, key: string): Promise<void> => {
-    r.d.childChanged(key);
-    r.clock.advance(CARD_DELAY_MS);
-    for (let i = 0; i < 4; i++) await settle();
-  };
-
-  const handTos = (r: ReturnType<typeof rig>) =>
-    r.calls.filter(([c]) => c === 'handTo').map(([, v]) => v as { key: string; text: string; header: string; forward?: { heading: string; text: string } });
-  const prompts = (r: ReturnType<typeof rig>) => r.calls.filter(([c]) => c === 'prompt').map(([, v]) => (v as { prompt: string }).prompt);
-
-  it('puts the reviewer and its whole task on the card the person confirms', async () => {
-    const r = rig({ answer: null });
-    const res = (await r.d.handle(P, task('cc', 'Build it', { reviewBy: 'cx', review: REVIEW }))) as TaskNewResult;
-    expect(res.result).toContain('Its review by cx starts on its own whenever one of its turns ends with new commits');
-    r.clock.advance(PROPOSAL_GATHER_MS);
-    await settle();
-    expect(r.cards[0]!.text).toContain('Reviewed by **cx** in the same directory, on its own, whenever a turn ends with new commits — sent back at most 3 times:');
-    expect(r.cards[0]!.text).toContain(`> ${REVIEW}`);
-  });
-
-  it('refuses what would leave a loop unable to run, while the agent can still fix it', async () => {
-    const r = rig();
-    const bad = (extra: Record<string, unknown>) => r.d.handle(P, { ...task('cc', 'x'), ...extra } as never);
-    await expect(bad({ reviewBy: 'cx' })).rejects.toThrow(/--review-by and --review go together/);
-    await expect(bad({ review: REVIEW })).rejects.toThrow(/--review-by and --review go together/);
-    await expect(bad({ rounds: 2 })).rejects.toThrow(/--rounds applies only with --review-by/);
-    await expect(bad({ reviewBy: 'nobody', review: REVIEW })).rejects.toThrow(/no agent "nobody" to review/);
-    // The review runs in the work's directory, which on another machine is another checkout.
-    await expect(bad({ reviewBy: 'oc2', review: REVIEW })).rejects.toThrow(/must be an agent on near \(where cc runs\); oc2 runs on far/);
-    await expect(bad({ reviewBy: 'cx', review: 'Look it over.' })).rejects.toThrow(/must ask the reviewer to end with `fleetherd task-verdict/);
-    r.clock.advance(PROPOSAL_GATHER_MS);
-    await settle();
-    expect(r.cards).toEqual([]);
-  });
-
-  it('runs review, changes, fix, re-review and pass without waking the agent that asked, and tells it once', async () => {
-    const { r, heads } = await loopRig();
-    expect(r.calls.filter(([c]) => c === 'openTask')).toHaveLength(1);
-
-    // The work commits and ends: the reviewer is opened beside it, in its directory, handed the
-    // --review text with the work's reply under a heading naming the range.
-    heads.set(W, sha('b'));
-    await ends(r, W, 'Built it in two commits.');
-    const opened = r.calls.filter(([c]) => c === 'openTask').map(([, v]) => v as Record<string, unknown>);
-    expect(opened).toHaveLength(2);
-    expect(opened[1]).toMatchObject({
-      agentId: 'cx',
-      text: REVIEW,
-      cwd: '/home/u/workspace/fleetherd',
-      title: 'Review: part',
-      header: '**↳ Automatic review, set up in [Release](?t=aaaaaaaa)**',
-      forward: {
-        heading: `↳ Forwarded from "part" · web:main/c1000000 · turn 1 · commits ${sha('a').slice(0, 12)}..${sha('b').slice(0, 12)} on feat/x`,
-        text: 'Built it in two commits.',
-      },
-    });
-    expect(prompts(r)).toEqual([]);
-    expect(r.posted.some((p) => p.to === P && p.kind === 'report' && p.text.includes('review round 1 by cx started'))).toBe(true);
-    const listed = (await r.d.handle(P, { kind: 'task-list' })) as TaskListResult;
-    expect(listed.tasks.find((t) => t.topic === 'web:main/c1000000')!.review).toBe('review by cx in web:main/c2000000: round 1 under review');
-    expect(listed.tasks.find((t) => t.topic === 'web:main/c2000000')!.review).toBe('reviews web:main/c1000000: round 1 under review');
-
-    // Changes: the review goes back to the work, with nothing of the gateway's but the heading.
-    const said = (await r.d.handle(R, { kind: 'task-verdict', verdict: 'changes' })) as TaskActionResult;
-    expect(said.result).toMatch(/^Recorded: changes\. When this turn ends, your reply goes to the author/);
-    await ends(r, R, 'Changes: rename the flag.');
-    const back = handTos(r).at(-1)!;
-    expect(back).toMatchObject({ key: W, text: '', header: '**↳ Automatic review, set up in [Release](?t=aaaaaaaa)**' });
-    expect(back.forward).toMatchObject({ heading: '↳ Forwarded from "part" · web:main/c2000000 · turn 1 · verdict: changes', text: 'Changes: rename the flag.' });
-    expect(prompts(r)).toEqual([]);
-
-    // The fix: only the increment goes to the same reviewer.
-    heads.set(W, sha('c'));
-    await ends(r, W, 'Renamed it.');
-    const again = handTos(r).at(-1)!;
-    expect(again).toMatchObject({ key: R, text: '' });
-    expect(again.forward!.heading).toBe(`↳ Forwarded from "part" · web:main/c1000000 · turn 2 · commits ${sha('b').slice(0, 12)}..${sha('c').slice(0, 12)} on feat/x`);
-    expect(r.calls.filter(([c]) => c === 'openTask')).toHaveLength(2);
-
-    // Pass: one card, about both topics, saying how it ended.
-    await r.d.handle(R, { kind: 'task-verdict', verdict: 'pass' });
-    await ends(r, R, 'Pass.');
-    r.clock.advance(CARD_DELAY_MS);
-    expect(prompts(r)).toHaveLength(1);
-    const card = prompts(r)[0]!;
-    expect(card).toContain('- topic web:main/c1000000 · "part" · cc @ near in ~/workspace/fleetherd · turn ended · review by cx in web:main/c2000000: passed in round 2');
-    expect(card).toContain('reply: Renamed it.');
-    expect(card).toContain('- topic web:main/c2000000 · "part" · cx @ near in ~/workspace/fleetherd · turn ended · reviews web:main/c1000000: passed in round 2');
-    expect(card).toContain('reply: Pass.');
-    // Over: the reviewer's verdict has nothing left to answer.
-    await expect(r.d.handle(R, { kind: 'task-verdict', verdict: 'pass' })).rejects.toThrow(/has ended \(passed in round 2\)/);
-  });
-
-  it('keeps a part under review at work for its batch: its siblings wait for the loop to end', async () => {
-    const r = rig();
-    const heads = new Map<string, string>([[W, sha('a')]]);
-    r.deps.headOf = async (k) => (heads.get(k) ? { sha: heads.get(k)!, branch: 'feat/x' } : undefined);
-    await r.d.handle(P, task('cc', 'Build it', { reviewBy: 'cx', review: REVIEW }));
-    await r.d.handle(P, task('cc', 'Write the docs'));
-    r.clock.advance(PROPOSAL_GATHER_MS);
-    for (let i = 0; i < 4; i++) await settle();
-    // c1 is the work, c2 its sibling, and the reviewer the loop opens is c3.
-    const S = 'web#main#c2000000';
-    const REV = 'web#main#c3000000';
-    await ends(r, S, 'Docs written.');
-    expect(prompts(r)).toEqual([]);
-    heads.set(W, sha('b'));
-    await ends(r, W, 'Built it.');
-    expect(r.calls.filter(([c]) => c === 'openTask')).toHaveLength(3);
-    expect(prompts(r)).toEqual([]);
-    await r.d.handle(REV, { kind: 'task-verdict', verdict: 'pass' });
-    await ends(r, REV, 'Pass.');
-    r.clock.advance(CARD_DELAY_MS);
-    expect(prompts(r)).toHaveLength(1);
-    for (const reply of ['Docs written.', 'Built it.', 'Pass.']) expect(prompts(r)[0]).toContain(`reply: ${reply}`);
-  });
-
-  it('acts on an end TurnRunner reports while the turn is still unwinding', async () => {
-    // TurnRunner reports a turn's end before it unwinds and before the library closes the turn: at
-    // that moment the topic is still busy. Acting then sent the end to the coordinator as an
-    // ordinary card (found against a real gateway, 2026-11-20); the loop acts after the gather delay.
-    const { r, heads } = await loopRig();
-    heads.set(W, sha('b'));
-    r.busy.add(W);
-    r.d.childChanged(W);
-    seedTurn(r.history, W, [
-      { role: 'user', text: 'go' },
-      { role: 'agent', text: 'Built.' },
-    ]);
-    r.activity.set(W, { outcome: { kind: 'done', at: 50, line: 'Built.' } });
-    r.busy.delete(W);
-    r.clock.advance(CARD_DELAY_MS);
-    for (let i = 0; i < 4; i++) await settle();
-    expect(r.calls.filter(([c]) => c === 'openTask')).toHaveLength(2);
-    r.clock.advance(CARD_DELAY_MS);
-    expect(prompts(r)).toEqual([]);
-  });
-
-  it('says when a turn ends with no new commit, and reviews once one comes', async () => {
-    const { r, heads } = await loopRig();
-    await ends(r, W, 'Which of the two flags did you mean?');
-    r.clock.advance(CARD_DELAY_MS);
-    expect(r.calls.filter(([c]) => c === 'openTask')).toHaveLength(1);
-    expect(prompts(r)[0]).toContain(`review by cx: reviewed once a turn ends with new commits (no review started — no new commit since ${sha('a').slice(0, 12)})`);
-    // The note was said; the loop is still armed, and a commit after the answer starts the review.
-    await r.d.handle(P, { kind: 'task-send', topic: 'c1000000', text: 'The second.' });
-    heads.set(W, sha('b'));
-    await ends(r, W, 'Done.');
-    expect(r.calls.filter(([c]) => c === 'openTask')).toHaveLength(2);
-    r.clock.advance(CARD_DELAY_MS);
-    expect(prompts(r)).toHaveLength(1);
-  });
-
-  it('says when no commit can be read at all, rather than reviewing on a guess', async () => {
-    const { r, heads } = await loopRig();
-    heads.delete(W);
-    await ends(r, W, 'Done.');
-    r.clock.advance(CARD_DELAY_MS);
-    expect(r.calls.filter(([c]) => c === 'openTask')).toHaveLength(1);
-    expect(prompts(r)[0]).toContain('no review started — no git commit could be read in its directory');
-  });
-
-  it('stops at a review with no verdict, and when the rounds are used up', async () => {
-    const one = await loopRig();
-    one.heads.set(W, sha('b'));
-    await ends(one.r, W, 'Built.');
-    await ends(one.r, R, 'Looks fine I think.');
-    one.r.clock.advance(CARD_DELAY_MS);
-    expect(prompts(one.r)[0]).toContain('reviews web:main/c1000000: stopped: the review ended without `fleetherd task-verdict`');
-
-    const two = await loopRig({ rounds: 1 });
-    two.heads.set(W, sha('b'));
-    await ends(two.r, W, 'Built.');
-    await two.r.d.handle(R, { kind: 'task-verdict', verdict: 'changes' });
-    await ends(two.r, R, 'Changes: one.');
-    two.heads.set(W, sha('c'));
-    await ends(two.r, W, 'Fixed one.');
-    const last = (await two.r.d.handle(R, { kind: 'task-verdict', verdict: 'changes' })) as TaskActionResult;
-    expect(last.result).toContain('sent back 1 time already, so when this turn ends the agent that set up the review is told instead');
-    await ends(two.r, R, 'Changes: still one.');
-    two.r.clock.advance(CARD_DELAY_MS);
-    expect(prompts(two.r)).toHaveLength(1);
-    expect(prompts(two.r)[0]).toContain('stopped: the review still asks for changes after 1 round sent back');
-    // Not sent back a second time.
-    expect(handTos(two.r).filter((h) => h.key === W && h.forward)).toHaveLength(1);
-  });
-
-  it('sends nits to the work with no further review, and reports once the fix ends', async () => {
-    const { r, heads } = await loopRig();
-    heads.set(W, sha('b'));
-    await ends(r, W, 'Built.');
-    await r.d.handle(R, { kind: 'task-verdict', verdict: 'nits' });
-    await ends(r, R, 'Pass, but fix the typo.');
-    expect(handTos(r).at(-1)!.forward!.heading).toContain('· verdict: nits');
-    await ends(r, W, 'Typo fixed.');
-    expect(handTos(r).filter((h) => h.key === R)).toHaveLength(0);
-    r.clock.advance(CARD_DELAY_MS);
-    expect(prompts(r)).toHaveLength(1);
-    expect(prompts(r)[0]).toContain('review by cx in web:main/c2000000: passed, with the small fixes it asked for made');
-  });
-
-  it('holds a review whose turn ended without a reply, so a continue picks the loop up again', async () => {
-    const { r, heads } = await loopRig();
-    heads.set(W, sha('b'));
-    await ends(r, W, 'Built.');
-    // An upstream stream that broke mid-turn: the turn ended normally with nothing said.
-    r.activity.set(R, { outcome: { kind: 'done', at: 99 } });
-    await fire(r, R);
-    r.clock.advance(CARD_DELAY_MS);
-    expect(prompts(r)).toHaveLength(1);
-    expect(prompts(r)[0]).toContain("reviews web:main/c1000000: round 1 under review (its verdict was not acted on — nothing to forward from");
-    await r.d.handle(P, { kind: 'task-send', topic: 'c2000000', text: 'continue' });
-    await r.d.handle(R, { kind: 'task-verdict', verdict: 'pass' });
-    await ends(r, R, 'Pass.');
-    r.clock.advance(CARD_DELAY_MS);
-    expect(prompts(r)).toHaveLength(2);
-    expect(prompts(r)[1]).toContain('reviews web:main/c1000000: passed');
-  });
-
-  it('acts on a verdict whose reviewer ran a background turn after it, saying nothing', async () => {
-    const { r, heads } = await loopRig();
-    heads.set(W, sha('b'));
-    await ends(r, W, 'Built.');
-    await r.d.handle(R, { kind: 'task-verdict', verdict: 'changes' });
-    seedTurn(r.history, R, [{ role: 'agent', text: 'Changes: rename the flag.' }]);
-    seedBurst(r.history, R);
-    r.replies.set(R, 'Changes: rename the flag.');
-    r.activity.set(R, { outcome: { kind: 'done', at: 99, line: 'Changes: rename the flag.' } });
-    await fire(r, R);
-    expect(handTos(r).at(-1)).toMatchObject({ key: W, forward: { text: 'Changes: rename the flag.' } });
-  });
-
-  it('never sends the last round\'s words for a review that ended without a reply', async () => {
-    const { r, heads } = await loopRig();
-    heads.set(W, sha('b'));
-    await ends(r, W, 'Built.');
-    await r.d.handle(R, { kind: 'task-verdict', verdict: 'changes' });
-    await ends(r, R, 'Changes: rename the flag.');
-    heads.set(W, sha('c'));
-    await ends(r, W, 'Renamed it.');
-    const sent = handTos(r).length;
-    // Round 2: a verdict, then the stream broke before a word of the reply.
-    await r.d.handle(R, { kind: 'task-verdict', verdict: 'changes' });
-    seedTurn(r.history, R, [{ role: 'user', text: 'go' }]);
-    seedBurst(r.history, R);
-    r.replies.delete(R);
-    r.activity.set(R, { outcome: { kind: 'done', at: 99 } });
-    await fire(r, R);
-    r.clock.advance(CARD_DELAY_MS);
-    expect(handTos(r)).toHaveLength(sent);
-    expect(prompts(r).at(-1)).toContain('its verdict was not acted on — nothing to forward from');
-  });
-
-  it('stops when the person writes in either topic, or the agent stops one', async () => {
-    const { r, heads } = await loopRig();
-    r.d.personWrote(W, { text: 'Use the other approach.', attachments: [] });
-    heads.set(W, sha('b'));
-    await ends(r, W, 'Switched approach.');
-    expect(r.calls.filter(([c]) => c === 'openTask')).toHaveLength(1);
-    r.clock.advance(CARD_DELAY_MS);
-    expect(prompts(r)[0]).toContain('review by cx: stopped: the person wrote in web:main/c1000000');
-
-    const two = await loopRig();
-    await two.r.d.handle(P, { kind: 'task-stop', topic: 'c1000000' });
-    two.heads.set(W, sha('b'));
-    await ends(two.r, W, 'Done anyway.');
-    expect(two.r.calls.filter(([c]) => c === 'openTask')).toHaveLength(1);
-    two.r.clock.advance(CARD_DELAY_MS);
-    expect(prompts(two.r)[0]).toContain('review by cx: stopped: stopped with task-stop');
-  });
-
-  it('takes a verdict only from a reviewer the loop started, while its review is open', async () => {
-    const { r, heads } = await loopRig();
-    await expect(r.d.handle(P, { kind: 'task-verdict', verdict: 'pass' })).rejects.toThrow(/this topic is not one/);
-    await expect(r.d.handle(W, { kind: 'task-verdict', verdict: 'pass' })).rejects.toThrow(/this topic is not one/);
-    heads.set(W, sha('b'));
-    await ends(r, W, 'Built.');
-    await r.d.handle(R, { kind: 'task-verdict', verdict: 'changes' });
-    await ends(r, R, 'Changes.');
-    // The work has the review and has not come back yet.
-    await expect(r.d.handle(R, { kind: 'task-verdict', verdict: 'pass' })).rejects.toThrow(/has not come back to you since your last one/);
-  });
-
-  it('confirms the reviewer with the work under confirm: first', async () => {
-    const r = rig();
-    r.deps.config.delegation.confirm = 'first';
-    r.deps.headOf = async () => ({ sha: sha('a') });
-    await r.d.handle(P, task('cc', 'one'));
-    r.clock.advance(PROPOSAL_GATHER_MS);
-    await settle();
-    await settle();
-    expect(r.cards).toHaveLength(1);
-    // cc is confirmed here, cx is not: a part reviewed by cx still waits on a card.
-    await r.d.handle(P, task('cc', 'two', { reviewBy: 'cx', review: REVIEW }));
-    r.clock.advance(PROPOSAL_GATHER_MS);
-    await settle();
-    await settle();
-    expect(r.cards).toHaveLength(2);
-    // Both confirmed now: the next one starts at once.
-    const res = (await r.d.handle(P, task('cc', 'three', { reviewBy: 'cx', review: REVIEW }))) as TaskNewResult;
-    expect(r.cards).toHaveLength(2);
-    expect(res.result).toContain('running now');
-    expect(res.result).toContain('Its review by cx starts on its own');
-  });
-
-  it('is not offered to an external caller', async () => {
-    const r = rig();
-    const E = 'web#main#eeeeeeee';
-    const at = { platform: 'web', address: addrOf(E) };
-    r.deps.externalOf = (platform, address) =>
-      platform === 'web' && address.thread === 'eeeeeeee' ? { caller: 'gem', platform: 'web', address: addrOf(E), title: '[gem] Trip' } : undefined;
-    await expect(r.d.handleExternal(E, task('cc', 'x', { reviewBy: 'cx', review: REVIEW }), at)).rejects.toThrow(
-      /an automatic review is not offered to an external caller/
-    );
-    await expect(r.d.handleExternal(E, { kind: 'task-verdict', verdict: 'pass' }, at)).rejects.toThrow(/task-verdict is not offered/);
-    // Trusted caller in a coordination topic (hosted: false) is still refused.
-    await expect(
-      r.d.handleExternal(E, { kind: 'task-verdict', verdict: 'pass' }, at, { trusted: true, hosted: false })
-    ).rejects.toThrow(/task-verdict is not offered/);
-  });
-
-  it('accepts task-verdict from a trusted external caller on a hosted reviewer topic, and refuses untrusted callers', async () => {
-    const { r, heads } = await loopRig();
-    heads.set(W, sha('b'));
-    await ends(r, W, 'Built.');
-    const at = { platform: 'web', address: addrOf(R) };
-    // Untrusted caller even on the hosted reviewer topic is refused.
-    await expect(
-      r.d.handleExternal(R, { kind: 'task-verdict', verdict: 'pass' }, at, { hosted: true, trusted: false })
-    ).rejects.toThrow(/task-verdict is not offered/);
-    // Trusted caller on the hosted reviewer topic succeeds.
-    const res = (await r.d.handleExternal(
-      R,
-      { kind: 'task-verdict', verdict: 'pass' },
-      at,
-      { hosted: true, trusted: true }
-    )) as TaskActionResult;
-    expect(res.result).toMatch(/recorded|pass/i);
-  });
-});
-
 describe('Delegation: managed git worktrees (task-new --worktree)', () => {
   function makeLocalRepo(): string {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fleetherd-deleg-wt-'));
@@ -3759,238 +3488,6 @@ describe('Delegation: managed git worktrees (task-new --worktree)', () => {
     } finally {
       log.mockRestore();
     }
-  });
-});
-
-describe('Delegation: persisted review loops across restarts', () => {
-  const W = 'web#main#c1000000';
-  const R = 'web#main#c2000000';
-  const REVIEW = 'Check diff; end with `fleetherd task-verdict pass|nits|changes`.';
-  const sha = (ch: string): string => ch.repeat(40);
-
-  it('restores active loops after restart, accepts task-verdict, forwards next commits, shows in tasks, and drops stale entries', async () => {
-    const loopsFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'fleetherd-loop-restart-')), 'review-loops.json');
-    dirs.push(path.dirname(loopsFile));
-
-    const r = rig();
-    const heads = new Map<string, string>([[W, sha('a')]]);
-    const deps: DelegationDeps = {
-      ...r.deps,
-      reviewLoopsFile: loopsFile,
-      headOf: async (k) => {
-        const s = heads.get(k);
-        return s ? { sha: s, branch: 'feat/x' } : undefined;
-      },
-    };
-    const d1 = new Delegation(deps);
-
-    await d1.handle(P, task('cc', 'build', { reviewBy: 'cx', review: REVIEW, rounds: 3 }));
-    r.clock.advance(PROPOSAL_GATHER_MS);
-    await settle();
-    await settle();
-
-    // Work commits and opens reviewer topic R
-    heads.set(W, sha('b'));
-    r.activity.set(W, { outcome: { kind: 'done', at: r.clock.now(), line: 'built' } });
-    seedTurn(r.history, W, [{ role: 'agent', text: 'Built v1.' }]);
-    d1.childChanged(W);
-    r.clock.advance(CARD_DELAY_MS);
-    await settle();
-    await settle();
-    expect(fs.existsSync(loopsFile)).toBe(true);
-    expect(fs.statSync(loopsFile).mode & 0o777).toBe(0o600);
-
-    // Simulate a gateway restart: dispose d1, construct fresh Delegation over the same persisted file
-    d1.dispose();
-    const d2 = new Delegation(deps);
-
-    // `tasks` still shows the restored loop
-    const listed = (await d2.handle(P, { kind: 'task-list' })) as TaskListResult;
-    expect(listed.tasks.find((t) => t.topic === 'web:main/c1000000')?.review).toContain('round 1 under review');
-
-    // Reviewer's `task-verdict changes` is accepted after restart and sends work back
-    await expect(d2.handle(R, { kind: 'task-verdict', verdict: 'changes' })).resolves.toMatchObject({
-      topic: 'web:main/c2000000',
-    });
-    r.activity.set(R, { outcome: { kind: 'done', at: r.clock.now(), line: 'fix x' } });
-    seedTurn(r.history, R, [{ role: 'agent', text: 'Please fix X.' }]);
-    d2.childChanged(R);
-    r.clock.advance(CARD_DELAY_MS);
-    await settle();
-    await settle();
-
-    // Simulate a second restart while waiting for the work's fix commits
-    d2.dispose();
-    const d3 = new Delegation(deps);
-    heads.set(W, sha('c'));
-    r.activity.set(W, { outcome: { kind: 'done', at: r.clock.now(), line: 'fixed' } });
-    seedTurn(r.history, W, [{ role: 'agent', text: 'Fixed X.' }]);
-    d3.childChanged(W);
-    r.clock.advance(CARD_DELAY_MS);
-    await settle();
-    await settle();
-    const handToReviewer = r.calls.filter(([c, arg]) => c === 'handTo' && (arg as { key?: string }).key === R);
-    expect(handToReviewer.length).toBeGreaterThanOrEqual(1);
-
-    // Reviewer passes after restart
-    await d3.handle(R, { kind: 'task-verdict', verdict: 'pass' });
-    r.activity.set(R, { outcome: { kind: 'done', at: r.clock.now(), line: 'lgtm' } });
-    seedTurn(r.history, R, [{ role: 'agent', text: 'Looks good.' }]);
-    d3.childChanged(R);
-    r.clock.advance(CARD_DELAY_MS);
-    await settle();
-    await settle();
-    const listedDone = (await d3.handle(P, { kind: 'task-list' })) as TaskListResult;
-    expect(listedDone.tasks.find((t) => t.topic === 'web:main/c1000000')?.review).toContain('passed in round 2');
-
-    // Stale entry whose topic no longer exists is dropped on startup with a log line
-    d3.dispose();
-    r.parents.delete(W);
-    const logs: string[] = [];
-    const origLog = console.log;
-    console.log = (...args: unknown[]) => logs.push(args.map(String).join(' '));
-    try {
-      const d4 = new Delegation(deps);
-      expect(logs.some((l) => l.includes('dropped stale review loop'))).toBe(true);
-      const persisted = JSON.parse(fs.readFileSync(loopsFile, 'utf8')) as { loops: unknown[] };
-      expect(persisted.loops).toEqual([]);
-      d4.dispose();
-    } finally {
-      console.log = origLog;
-    }
-  });
-
-  it('promoteTopic clears pending updates/said/owed/held/batches and removes review loops on disk', async () => {
-    const loopsFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'fleetherd-loop-promote-')), 'review-loops.json');
-    dirs.push(path.dirname(loopsFile));
-
-    const r = rig();
-    const heads = new Map<string, string>([[W, sha('a')]]);
-    const deps: DelegationDeps = {
-      ...r.deps,
-      reviewLoopsFile: loopsFile,
-      headOf: async (k) => {
-        const s = heads.get(k);
-        return s ? { sha: s, branch: 'feat/x' } : undefined;
-      },
-    };
-    const d = new Delegation(deps);
-
-    await d.handle(P, task('cc', 'build', { reviewBy: 'cx', review: REVIEW, rounds: 3 }));
-    r.clock.advance(PROPOSAL_GATHER_MS);
-    await settle();
-    await settle();
-
-    // Trigger a pending update for W (and person words) before promoting W
-    d.personWrote(W, { text: 'follow up directly', attachments: [] });
-    r.activity.set(W, { outcome: { kind: 'done', at: r.clock.now(), line: 'done' } });
-    seedTurn(r.history, W, [{ role: 'agent', text: 'Done.' }]);
-    d.childChanged(W);
-
-    // Promote W: detach parent in platform record + call Delegation.promoteTopic
-    r.parents.delete(W);
-    d.promoteTopic(W);
-
-    // Pending update card must NOT be sent to former parent P
-    r.clock.advance(CARD_DELAY_MS * 2);
-    await settle();
-    expect(r.calls.filter(([c]) => c === 'prompt')).toEqual([]);
-
-    // Review loop must be removed from memory and persisted file
-    const persisted = JSON.parse(fs.readFileSync(loopsFile, 'utf8')) as { loops: unknown[] };
-    expect(persisted.loops).toEqual([]);
-
-    // Future turns in W must not notify former parent P
-    d.childChanged(W);
-    r.clock.advance(CARD_DELAY_MS * 2);
-    await settle();
-    expect(r.calls.filter(([c]) => c === 'prompt')).toEqual([]);
-    d.dispose();
-  });
-
-  it('promoteTopic releases remaining batch siblings when the promoted member was the last one at work', async () => {
-    const r = rig();
-    await r.d.handle(P, task('cc', 'part 1'));
-    await r.d.handle(P, task('cc', 'part 2'));
-    r.clock.advance(PROPOSAL_GATHER_MS);
-    await settle();
-    await settle();
-    const c1 = 'web#main#c1000000';
-    const c2 = 'web#main#c2000000';
-
-    // c1 finishes while c2 is still running -> c1 is held in the batch
-    r.busy.add(c2);
-    r.activity.set(c1, { outcome: { kind: 'done', at: r.clock.now(), line: 'part 1 done' } });
-    r.replies.set(c1, 'part 1 done');
-    r.d.childChanged(c1);
-    r.clock.advance(CARD_DELAY_MS);
-    await settle();
-    expect(r.calls.filter(([c]) => c === 'prompt')).toHaveLength(0);
-
-    // Promote c2 -> c2 leaves the batch, so c1's held update is now released to P without c2
-    r.parents.delete(c2);
-    r.d.promoteTopic(c2);
-    r.clock.advance(CARD_DELAY_MS);
-    await settle();
-    const prompts = r.calls.filter(([c]) => c === 'prompt');
-    expect(prompts).toHaveLength(1);
-    const promptText = (prompts[0]![1] as { prompt: string }).prompt;
-    expect(promptText).toContain('c1000000');
-    expect(promptText).not.toContain('c2000000');
-  });
-
-  it('promoteTopic drops cooldown-held updates and detaches review loop when reviewer is promoted', async () => {
-    const loopsFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'fleetherd-loop-promote-r-')), 'review-loops.json');
-    dirs.push(path.dirname(loopsFile));
-
-    const r = rig();
-    const heads = new Map<string, string>([[W, sha('a')]]);
-    const deps: DelegationDeps = {
-      ...r.deps,
-      reviewLoopsFile: loopsFile,
-      headOf: async (k) => {
-        const s = heads.get(k);
-        return s ? { sha: s, branch: 'feat/x' } : undefined;
-      },
-    };
-    const d = new Delegation(deps);
-
-    await d.handle(P, task('cc', 'build', { reviewBy: 'cx', review: REVIEW, rounds: 3 }));
-    r.clock.advance(PROPOSAL_GATHER_MS);
-    await settle();
-    await settle();
-
-    // Work commits and opens reviewer topic R
-    heads.set(W, sha('b'));
-    r.activity.set(W, { outcome: { kind: 'done', at: r.clock.now(), line: 'built' } });
-    seedTurn(r.history, W, [{ role: 'agent', text: 'Built v1.' }]);
-    d.childChanged(W);
-    r.clock.advance(CARD_DELAY_MS);
-    await settle();
-    await settle();
-
-    // Hold an update for R during parent cooldown, then promote R
-    r.cooling.add('cc');
-    r.activity.set(R, { outcome: { kind: 'failed', at: r.clock.now(), line: 'boom', reason: 'other' } });
-    r.failures.set(R, 'boom');
-    d.childChanged(R);
-    r.clock.advance(CARD_DELAY_MS);
-    await settle();
-
-    r.parents.delete(R);
-    d.promoteTopic(R);
-
-    // Lifting cooldown must NOT send a card for promoted R
-    r.cooling.delete('cc');
-    d.cooldownOver('cc');
-    r.clock.advance(CARD_DELAY_MS * 2);
-    await settle();
-    expect(r.calls.filter(([c]) => c === 'prompt')).toEqual([]);
-
-    // Loop must be removed from persisted store
-    const persisted = JSON.parse(fs.readFileSync(loopsFile, 'utf8')) as { loops: unknown[] };
-    expect(persisted.loops).toEqual([]);
-    d.dispose();
   });
 });
 
@@ -4131,5 +3628,203 @@ describe('Delegation: across a restart that hands the agents over', () => {
     r.clock.advance(PROPOSAL_GATHER_MS);
     await settle();
     expect(r.cards).toHaveLength(2);
+  });
+});
+
+describe('Delegation confirmation card persistence and notifications', () => {
+  const scheduledPrompts = (r: ReturnType<typeof rig>) =>
+    r.calls.filter(([c]) => c === 'prompt').map(([, o]) => (o as { prompt: string }).prompt);
+
+  function persistRig() {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fleetherd-proposals-'));
+    const proposalsFile = path.join(dir, 'delegation-proposals.json');
+    const edited: Array<{ messageId: string; text: string; buttons: unknown[] }> = [];
+    const base = rig({ answer: 'manual' });
+    const plat = base.deps.platforms.get('web') as unknown as {
+      capabilities: Record<string, boolean>;
+      editButtons?: (ref: { messageId: string }, text: string, buttons: unknown[]) => Promise<void>;
+    };
+    plat.capabilities.editButtons = true;
+    plat.editButtons = async (ref, text, buttons) => {
+      edited.push({ messageId: ref.messageId, text, buttons });
+    };
+
+    type PendingConfirm = {
+      text: string;
+      labels: string[];
+      timeoutMs: number;
+      existingRef?: { messageId: string };
+      signal: AbortSignal;
+      resolve: (v: string | { kind: 'timeout' } | null) => void;
+    };
+    const confirms: PendingConfirm[] = [];
+    let nextMsg = 1;
+    const makeDelegation = () =>
+      new Delegation({
+        ...base.deps,
+        proposalsFile,
+        confirm: ({ text, labels, timeoutMs, signal, existingRef, onPosted, address }) => {
+          const messageId = existingRef?.messageId ?? `w${nextMsg++}`;
+          onPosted?.({ address, messageId });
+          return new Promise((resolve) => {
+            confirms.push({ text, labels, timeoutMs, ...(existingRef ? { existingRef: { messageId: existingRef.messageId } } : {}), signal, resolve });
+            signal.addEventListener('abort', () => resolve(null), { once: true });
+          });
+        },
+      });
+
+    return { dir, proposalsFile, base, edited, confirms, makeDelegation };
+  }
+
+  it('notifies the proposing agent with one sentence when Cancel is clicked or the card expires', async () => {
+    const t = persistRig();
+    try {
+      const d = t.makeDelegation();
+      await d.handle(P, task('cc', 'first job'));
+      t.base.clock.advance(PROPOSAL_GATHER_MS);
+      await settle();
+      expect(t.confirms).toHaveLength(1);
+      t.confirms[0]!.resolve('Cancel');
+      await settle();
+      expect(t.base.calls.filter(([c]) => c === 'openTask')).toEqual([]);
+      expect(scheduledPrompts(t.base)).toHaveLength(1);
+      expect(scheduledPrompts(t.base)[0]).toContain('[sub-agent updates]');
+      expect(scheduledPrompts(t.base)[0]).toContain('cancelled');
+
+      await d.handle(P, task('cc', 'second job'));
+      t.base.clock.advance(PROPOSAL_GATHER_MS);
+      await settle();
+      expect(t.confirms).toHaveLength(2);
+      t.confirms[1]!.resolve({ kind: 'timeout' });
+      await settle();
+      expect(scheduledPrompts(t.base)).toHaveLength(2);
+      expect(scheduledPrompts(t.base)[1]).toContain('expired');
+    } finally {
+      fs.rmSync(t.dir, { recursive: true, force: true });
+    }
+  });
+
+  it('restores a pending card after restart and starts the sub-agent once on Start', async () => {
+    const t = persistRig();
+    try {
+      const d1 = t.makeDelegation();
+      await d1.handle(P, task('cc', 'survive restart'));
+      t.base.clock.advance(PROPOSAL_GATHER_MS);
+      await settle();
+      expect(t.confirms).toHaveLength(1);
+
+      // Shutdown without answering: proposal stays persisted and agent is NOT told.
+      d1.dispose();
+      await settle();
+      expect(scheduledPrompts(t.base)).toEqual([]);
+      expect(t.base.calls.filter(([c]) => c === 'openTask')).toEqual([]);
+
+      // Advance 10 minutes, start a fresh Delegation, and restore proposals.
+      t.base.clock.advance(10 * 60_000);
+      const d2 = t.makeDelegation();
+      d2.restoreProposals();
+      await settle();
+      expect(t.confirms).toHaveLength(2);
+      expect(t.confirms[1]!.existingRef?.messageId).toBe('w1');
+      expect(t.confirms[1]!.timeoutMs).toBeLessThan(PROPOSAL_TIMEOUT_MS);
+      expect(t.confirms[1]!.timeoutMs).toBeGreaterThan(0);
+
+      // Clicking Start opens exactly one sub-agent and clears the persisted proposal.
+      t.confirms[1]!.resolve('Start it');
+      await settle();
+      expect(t.base.calls.filter(([c]) => c === 'openTask')).toHaveLength(1);
+
+      // A second restart must not resurrect or double-start the already-confirmed proposal.
+      d2.dispose();
+      const d3 = t.makeDelegation();
+      d3.restoreProposals();
+      await settle();
+      expect(t.confirms).toHaveLength(2);
+    } finally {
+      fs.rmSync(t.dir, { recursive: true, force: true });
+    }
+  });
+
+  it('restores a pending card after restart and notifies the agent on Cancel', async () => {
+    const t = persistRig();
+    try {
+      const d1 = t.makeDelegation();
+      await d1.handle(P, task('cc', 'cancel after restart'));
+      t.base.clock.advance(PROPOSAL_GATHER_MS);
+      await settle();
+      d1.dispose();
+      await settle();
+
+      const d2 = t.makeDelegation();
+      d2.restoreProposals();
+      await settle();
+      expect(t.confirms).toHaveLength(2);
+      t.confirms[1]!.resolve('Cancel');
+      await settle();
+
+      expect(t.base.calls.filter(([c]) => c === 'openTask')).toEqual([]);
+      expect(scheduledPrompts(t.base)).toHaveLength(1);
+      expect(scheduledPrompts(t.base)[0]).toContain('cancelled');
+
+      // Persisted entry is removed so another restart does not show it again.
+      d2.dispose();
+      const d3 = t.makeDelegation();
+      d3.restoreProposals();
+      await settle();
+      expect(t.confirms).toHaveLength(2);
+    } finally {
+      fs.rmSync(t.dir, { recursive: true, force: true });
+    }
+  });
+
+  it('marks a card expired on screen and notifies the agent when it expired while the gateway was down', async () => {
+    const t = persistRig();
+    try {
+      const d1 = t.makeDelegation();
+      await d1.handle(P, task('cc', 'expire while down'));
+      t.base.clock.advance(PROPOSAL_GATHER_MS);
+      await settle();
+      d1.dispose();
+      await settle();
+
+      // Jump past the 24h expiry window before starting the next process.
+      t.base.clock.advance(PROPOSAL_TIMEOUT_MS + 1_000);
+      const d2 = t.makeDelegation();
+      d2.restoreProposals();
+      await settle();
+
+      // No new live button card is posted; the existing message is edited with expired note and empty buttons.
+      expect(t.confirms).toHaveLength(1);
+      expect(t.edited).toHaveLength(1);
+      expect(t.edited[0]!.messageId).toBe('w1');
+      expect(t.edited[0]!.buttons).toEqual([]);
+      expect(t.edited[0]!.text).toContain('expired');
+      expect(t.base.calls.filter(([c]) => c === 'openTask')).toEqual([]);
+      expect(scheduledPrompts(t.base)).toHaveLength(1);
+      expect(scheduledPrompts(t.base)[0]).toContain('expired');
+    } finally {
+      fs.rmSync(t.dir, { recursive: true, force: true });
+    }
+  });
+
+  it('drops the persisted proposal when the person writes instead of tapping', async () => {
+    const t = persistRig();
+    try {
+      const d1 = t.makeDelegation();
+      await d1.handle(P, task('cc', 'dropped by reply'));
+      t.base.clock.advance(PROPOSAL_GATHER_MS);
+      await settle();
+      d1.personSpoke(P);
+      await settle();
+      d1.dispose();
+
+      const d2 = t.makeDelegation();
+      d2.restoreProposals();
+      await settle();
+      expect(t.confirms).toHaveLength(1);
+      expect(scheduledPrompts(t.base)).toEqual([]);
+    } finally {
+      fs.rmSync(t.dir, { recursive: true, force: true });
+    }
   });
 });

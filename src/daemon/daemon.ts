@@ -16,6 +16,8 @@ import {
 } from '../core/command-translate.js';
 import { parsePickButtonId } from '../core/button-id.js';
 import { offlinePlaces } from '../core/agent-menu.js';
+import { localeOf } from '../core/i18n/index.js';
+import { tWorkflows } from '../core/i18n/workflows.js';
 import { canReach } from '../remote/reachable.js';
 import { HostAvailability } from './host-availability.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
@@ -24,6 +26,7 @@ import { splitIntoChunks } from '../core/stream-buffer.js';
 import { formatEmptyCatalog, formatSkillCatalog } from '../core/skills-catalog.js';
 import { expandRemoteHome, remoteAgentEnv, remoteAgentHome, resolveConversationCwd } from './agent-common.js';
 import { gatewayNamespace, remoteHosts } from './remote-hosts.js';
+import { isMcpCli } from '../remote/host.js';
 import { HANDOVER_WAIT_MS, writeHandover, type CarriedConversation, type CarriedRun, type HandedOverConversation } from './handover.js';
 import { knownHostsFileOf } from './ssh-identity.js';
 import { hostsWithConfiguredAgents, refreshPods } from './pods.js';
@@ -64,9 +67,6 @@ import { CompactionPoints } from './compaction-points.js';
 import type { WorkdirUsageStore } from './workdir-usage.js';
 import { IpcServer } from '../ipc/server.js';
 import { startSkillSweep } from './skill-lifecycle.js';
-import { ReviewService, reviewCandidatesFrom, type ReviewCandidate, type ReviewLane } from './review.js';
-import { ReviewStateStore } from './review-state.js';
-import { standingInstructions } from './instructions.js';
 import { selfInvocation } from './reverse-cli-shim.js';
 import type { SkillRecord } from './skills-store.js';
 import { DEFAULT_ASK_TIMEOUT_MS, type IpcAction } from '../ipc/protocol.js';
@@ -74,7 +74,6 @@ import { VoiceIntake } from './voice.js';
 import { IterateService, type IterateMachine } from './iterate-service.js';
 import type { IterateStore } from './iterate-store.js';
 import { ScheduleService } from './schedule-service.js';
-import { readHead } from './git-head.js';
 import { attachWorkbench } from './workbench-wiring.js';
 import { SkillsRepo, prepareSkillsRepo, skillsRemoteOf } from './skills-repo.js';
 import { SkillLibrary } from './skill-library.js';
@@ -199,8 +198,6 @@ export class Daemon {
   private readonly voice: VoiceIntake;
   private readonly schedules?: ScheduleService;
   private readonly iterates?: IterateService;
-  private readonly reviews?: ReviewService;
-  private readonly reviewState?: ReviewStateStore;
   private readonly socketPath: string;
   private podsRead: Promise<unknown> = Promise.resolve();
   private readonly podReads = new Map<string, { at: Date; note?: string }>();
@@ -277,20 +274,6 @@ export class Daemon {
       );
     }
     if (iterateStore) this.iterates = this.buildIterates(iterateStore, clock);
-    if (history) {
-      this.reviewState = new ReviewStateStore(path.join(configDir(), 'reviews.json'));
-      this.reviews = new ReviewService({
-        config,
-        history,
-        state: this.reviewState,
-        clock,
-        candidates: () => this.reviewCandidates(),
-        notify: (lane, text) => this.notifyReview(lane, text),
-        writeSkills: (fn) => this.skillsRepo.write(fn),
-        standing: () => standingInstructions(),
-        searchMisses: (conversation, since) => this.skillLibrary.missesOf(conversation, since),
-      });
-    }
 
     const ctx = this.buildContext();
     this.menus = new DaemonMenus(ctx);
@@ -334,6 +317,13 @@ export class Daemon {
       gatewayVersion: packageVersion(),
       configDir: configDir(),
       getRemoteHost: (id) => remoteHosts.get(id),
+      cli: {
+        onActiveChanged: (names) => {
+          remoteHosts.syncPluginCli(names, (hostId, skipped) => {
+            this.plugins?.recordRemoteCliSkips(hostId, skipped);
+          });
+        },
+      },
       onTreeRemoved: (ws, root) => this.registry.workTreeRemoved(ws, root),
       agentHealthDeps: {
         getQuota: () => this.registry.quotaReadout(),
@@ -546,6 +536,11 @@ export class Daemon {
         this.delegation.backgroundSettled(id);
         this.iterates?.changed(id);
       },
+      onFollowUpEnd: (id: ConversationId, end: { text: string; turn?: number }) => {
+        if (!this.delegation.hasParent(id)) return;
+        this.registry.recordBackgroundReply(id, end);
+        this.delegation.followUpEnded(id);
+      },
       onContextCleared: (id: ConversationId) => this.iterates?.contextCleared(id) ?? false,
       introduce: (id: ConversationId, says: string, of: WordsOf) => this.iterates?.introduce(id, says, of),
       onPersonWords: (
@@ -612,22 +607,21 @@ export class Daemon {
       iterating: (id) => this.iterates?.roleOf(id) !== undefined,
       freeHand: (id) => this.iterates?.freeHand(id) === true,
       externalOf: (platform, address) => this.externalOwner(platform, address),
-      headOf: async (id) => {
-        const ws = this.registry.workspaceOf(id);
-        return ws ? readHead(ws) : undefined;
-      },
       waitingOnBackground: ({ key, platform, address }) =>
         this.registry.backgroundTaskCount(key) > 0 || (this.schedules?.runsIn(platform, address) ?? 0) > 0,
       worktreesFile: path.join(configDir(), 'worktrees.json'),
-      reviewLoopsFile: path.join(configDir(), 'review-loops.json'),
+      proposalsFile: path.join(configDir(), 'delegation-proposals.json'),
       // Buttons only (security invariant 6): a typed reply is the user's next message to the agent, never a start confirmation.
-      confirm: async ({ adapter, address, conversation, text, labels, timeoutMs, signal }) => {
+      confirm: async ({ adapter, address, conversation, text, labels, timeoutMs, signal, existingRef, onPosted }) => {
         const outcome = await this.menus.askButtons(adapter, address, text, labels, timeoutMs, conversation, {
           acceptsText: false,
-          timeoutNote: '(expired — nothing was started)',
+          timeoutNote: tWorkflows(localeOf(this.config), 'delegation.confirm.expired'),
           signal,
           kind: 'dispatch',
+          ...(existingRef ? { existingRef } : {}),
+          ...(onPosted ? { onPosted } : {}),
         });
+        if (outcome?.kind === 'timeout') return { kind: 'timeout' };
         return outcome?.kind === 'option' ? (outcome.labels[0] ?? null) : null;
       },
     });
@@ -716,8 +710,6 @@ export class Daemon {
           iterates: this.iterates,
           plugins: this.plugins,
           history: this.history,
-          reviews: this.reviews,
-          reviewState: this.reviewState,
           skillsRepo: this.skillsRepo,
           voice: this.voice,
           killTopicTree: (ref, confirmed) => this.killTopicTree(ref, confirmed),
@@ -745,6 +737,7 @@ export class Daemon {
       this.delegation.restore(this.carriedDelegation);
       this.carriedDelegation = undefined;
     }
+    this.delegation.restoreProposals();
     // After platforms and IPC are up: notices need adapters, and scheduled continues need working reverse commands.
     const interrupted = this.registry.recoverInterruptedTurns();
     if (interrupted > 0) console.log(`[daemon] ${interrupted} turn(s) were cut off by the last shutdown`);
@@ -762,7 +755,6 @@ export class Daemon {
     this.schedules?.resumeCarried();
     this.schedules?.scheduler.start();
     this.iterates?.start();
-    this.reviews?.start();
     // Skip the daily managed-skill sweep in test workers (non-CLI entrypoints must not touch the operator's config dir).
     if (selfInvocation() && !envOf('NO_SKILL_LINK')) {
       this.skillSweepStop = startSkillSweep((skill, reason) => this.notifySkillArchived(skill, reason));
@@ -777,7 +769,14 @@ export class Daemon {
   }
 
   private watchHosts(): void {
-    remoteHosts.onConnection((id, up) => (up ? this.availability.connected(id) : this.availability.dropped(id)));
+    remoteHosts.onConnection((id, up) => {
+      if (up) {
+        this.availability.connected(id);
+      } else {
+        this.availability.dropped(id);
+        this.plugins?.clearRemoteCliSkips(id);
+      }
+    });
     this.availability.configure(this.config.hosts ?? {});
   }
 
@@ -911,9 +910,8 @@ export class Daemon {
     this.skillSweepStop = undefined;
     this.skillsSyncStop?.();
     this.skillsSyncStop = undefined;
-    // Stop reviews and scheduler first so no new work starts or posts to platforms about to shut down.
+    // Stop iterates and scheduler first so no new work starts or posts to platforms about to shut down.
     // A bash run on a host is left going when handing over (letGoOfRuns): the next process gets its answer.
-    this.reviews?.stop();
     this.iterates?.stop();
     const schedules = this.schedules;
     schedules?.scheduler.stop(this.handOverOnStop ? (id) => schedules.crossesRestart(id) : undefined);
@@ -959,10 +957,10 @@ export class Daemon {
 
   private async stopCommands(): Promise<void> {
     // First, since the IPC server waits for every connection, and a command's stays open until its question ends.
-    const cutOff = this.menus.stopCommandAsks();
+    this.menus.stopCommandAsks();
     await this.ipc.stop();
-    // One of an agent on a host that is still open at the handover is run again by the next process: it would ask once more.
-    if (cutOff) await remoteHosts.commandsOver(COMMANDS_OVER_MS);
+    // Let finished one-shot commands on hosts flush their output and exit before handover cuts off anything still open.
+    await remoteHosts.commandsOver(COMMANDS_OVER_MS);
   }
 
   private async letGoOfAgents(): Promise<{ handed: HandedOverConversation[]; runs: CarriedRun[] }> {
@@ -986,7 +984,7 @@ export class Daemon {
     const hosts = await remoteHosts.handOverAll(
       (hostId) => ({
         child: (id) => handed.some((h) => h.agent.hostId === hostId && h.agent.childId === id),
-        cli: (token) => tokens.has(token),
+        cli: (token, argv) => tokens.has(token) && isMcpCli(argv),
         run: (rid) => runs.some((r) => r.host === hostId && r.rid === rid),
       }),
       HANDOVER_WAIT_MS
@@ -1189,20 +1187,6 @@ export class Daemon {
       };
     });
     return { gatewayKey: gatewayKeyLine(), pods: rows };
-  }
-
-  private reviewCandidates(): ReviewCandidate[] {
-    const now = Date.now();
-    const live = this.registry.reviewFacts(now);
-    return reviewCandidatesFrom(this.store?.entries() ?? [], live, (key) => this.history?.sessionOf(key), now)
-      // Its agents are told what to do by the gateway, one job after another: there is no person's way of working to learn from.
-      .filter((c) => this.iterates?.roleOf(c.key) === undefined);
-  }
-
-  private async notifyReview(lane: ReviewLane, text: string): Promise<void> {
-    const adapter = this.platforms.get(lane.platform);
-    if (!adapter) throw new Error(`platform "${lane.platform}" is not configured any more`);
-    await adapter.sendMessage(lane.thread ? { channel: lane.channel, thread: lane.thread } : { channel: lane.channel }, text);
   }
 
   private onButton(ev: ButtonInteraction): void {

@@ -270,7 +270,7 @@ describe('features/schedules helpers', () => {
         ).ok;
       const crons = ['*/30 * * * *', '* * * * *', '0 */3 * * *', '15 * * * *', '*/30 10-12 * * *', '30 10 * * *; 0 11 * * *; 30 11 * * *', '0 9 * * *'];
       expect(crons.map((cron) => [cron, late({ cron })])).toEqual(crons.map((cron) => [cron, asked({ cron })]));
-      expect(crons.map((cron) => late({ cron }))).toEqual([false, false, true, true, true, false, true]);
+      expect(crons.map((cron) => late({ cron }))).toEqual([false, false, true, true, true, true, true]);
       const times = ['10:10', '10:50', '10:51', '13:00'];
       expect(times.map((t) => late(at(t)))).toEqual(times.map((t) => asked({ at: `2026-09-30 ${t}` })));
       expect(times.map((t) => late(at(t)))).toEqual([false, false, true, true]);
@@ -295,11 +295,11 @@ describe('features/schedules helpers', () => {
       expect(late(at('13:00'), createNewTaskDetail(older as SchedulePanelFormContext))).toBe(false);
     });
 
-    it('looks at the window the task has left, and at a new one once it is moved', () => {
-      const task = makeTask({ id: 'f1', session: 'fixed', targetTopic: 't1', expiresAt: NOW + 2 * HOUR });
+    it('flags a daily gap on a fixed-session task regardless of target topic', () => {
+      const task = makeTask({ id: 'f1', session: 'fixed', targetTopic: 't1' });
       const fields = { name: 'f', cron: '*/30 10-12 * * *', tz: form.tz, prompt: 'x', agent: 'cc', session: 'fixed', target: 'web:main/t1' };
       const detail = { ...createNewTaskDetail(form), task, fields } as TaskPageDetail;
-      expect(late({}, detail)).toBe(false);
+      expect(late({}, detail)).toBe(true);
       expect(late({ targetKind: 'topic:t2' }, detail)).toBe(true);
     });
   });

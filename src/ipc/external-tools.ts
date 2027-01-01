@@ -5,34 +5,39 @@ import { findNativeTool, isSwitch, optionKey, SKILLS_TOOL_ACTIONS, toolAction, t
 
 /**
  * The tools the external MCP entrance offers (daemon/external-mcp.ts): what a caller outside the
- * gateway — a web agent behind an MCP proxy — may do here. Three, all views of the reverse
- * commands an agent in a conversation already has, so a call is validated exactly as the same
- * command typed into a shell would be (tools.ts "One source"):
+ * gateway — a web agent behind an MCP proxy — may do here. Wherever a tool fronts reverse commands
+ * an agent in a conversation already has, it is built as a view of the same spec so calls are
+ * validated exactly as the same command typed into a shell would be (tools.ts "One source").
  *
- *  - `skills` — the native tool's schema and actions, `search` and `show`, nothing that writes; its
- *    description alone is written for a caller, which has no skill list of its own. A caller reads
- *    the library; it never adds to what every agent reads (invariant 8).
+ * Default (untrusted) tools:
+ *  - `skills` — the native tool's schema and actions (`search` and `show`), nothing that writes; its
+ *    description alone is written for a caller, which has no skill list of its own. An untrusted
+ *    caller only reads the library and never adds to what every agent reads (invariant 8).
  *  - `sessions` — read-only conversation library queries (`list`, `search`, `read`) fronted by one
  *    tool with an `action`, reusing `sessions`'s own validation and HistoryStore lookup (including
- *    unambiguous 8-char short topic ids). Strictly read-only, opt-in per caller.
+ *    unambiguous 8-char short topic ids).
  *  - `fetch_file` — a file the web UI shows in a topic the caller may act from (see `tasks`), read for
  *    it: the web agent cannot pass the page's login any more than an agent's curl can.
  *  - `tasks` — the sub-agent commands (`task-agents`, `tasks`, `task-new`, `task-read`,
  *    `task-status`, `task-stop`) as one tool with an `action`, plus `open`, which a conversation never
  *    needs: an agent in one already has a topic to nest sub-tasks under, and a caller from outside
- *    has to be given one. `task-send` is not among them, nor is anything that sends a file or
- *    schedules a run: a caller reads untrusted pages and mail, and a prompt injected there must not
- *    be able to reach an agent with a shell without a person tapping Start (security invariant 11).
+ *    has to be given one. For untrusted callers `task-send` is omitted, as are write/admin tools:
+ *    a caller reads untrusted pages and mail, and a prompt injected there must not be able to reach
+ *    an agent with a shell without a person tapping Start (security invariant 11).
  *
- * One tool with an action rather than seven: an external caller pays for every definition in
- * every request the same way a harness does (tools.ts "Why three"), and seven near-identical
- * schemas cost more than one with an enum.
+ * Callers explicitly marked `trusted: true` also unlock write/admin actions on `skills`, `sessions`
+ * (`send`), and `tasks` (`send` and extra `read` filters), plus the trusted-only tools (`schedule`,
+ * `send_file`, `messages`, `gateway`, and — scoped to `hosted` topics — `iterate` and `plugins`).
+ *
+ * Grouped by tool with an `action` rather than one tool per sub-command: an external caller pays
+ * for every definition in every request the same way a harness does (tools.ts "Why three"), and
+ * separate near-identical schemas cost more than one with an enum.
  */
 
 /** The sub-agent commands the `tasks` tool fronts. */
 export type TaskCommand = Extract<
   IpcAction,
-  { kind: 'task-agents' | 'task-list' | 'task-new' | 'task-send' | 'task-read' | 'task-status' | 'task-stop' | 'task-verdict' }
+  { kind: 'task-agents' | 'task-list' | 'task-new' | 'task-send' | 'task-read' | 'task-status' | 'task-stop' }
 >;
 
 /** The read-only conversation-library commands the `sessions` tool fronts. */
@@ -41,14 +46,13 @@ export type SessionsCommand = Extract<
   { kind: 'sessions-list' | 'sessions-search' | 'sessions-read' }
 >;
 
-/** Reverse commands offered to `trusted: true` external callers through `schedule`, `send_file`, `messages`, `gateway`. */
 /** `iterate` reverse commands offered to `trusted: true` external callers on hosted topics. */
 export type IterateExternalCommand = Extract<IpcAction, { kind: `iterate-${string}` }>;
 /** `plugin-tools` / `plugin-actions` / `plugin-call` commands offered to `trusted: true` external callers on hosted topics. */
 export type PluginExternalCommand = Extract<IpcAction, { kind: 'plugin-tools' | 'plugin-actions' | 'plugin-call' }>;
 
 
-/** Reverse commands offered to `trusted: true` external callers through `schedule`, `send_file`, `messages`, `gateway`. */
+/** Reverse commands offered to `trusted: true` external callers through `schedule`, `send_file`, `messages`, `sessions` (`send`), and `gateway`. */
 export type ReverseExternalCommand = Extract<
   IpcAction,
   | { kind: 'schedule-add' | 'schedule-edit' | 'schedule-list' | 'schedule-log' | 'schedule-op' | 'schedule-fail' }
@@ -138,7 +142,7 @@ const TRUSTED_TASKS_ACTIONS = {
   agents: { command: 'task-agents', params: ['agent'] },
   new: {
     command: 'task-new',
-    params: ['topic', 'text', 'agent', 'cwd', 'title', 'model', 'option', 'reviewBy', 'review', 'rounds'],
+    params: ['topic', 'text', 'agent', 'cwd', 'title', 'model', 'option'],
   },
   send: { command: 'task-send', params: ['topic', 'text', 'interrupt', 'forward'] },
   list: { command: 'tasks', params: ['topic', 'limit'] },
@@ -148,7 +152,6 @@ const TRUSTED_TASKS_ACTIONS = {
     params: ['topic', 'reply', 'turn', 'turns', 'role', 'since', 'grep', 'full', 'tail', 'limit'],
   },
   stop: { command: 'task-stop', params: ['topic'] },
-  verdict: { command: 'task-verdict', params: ['topic', 'verdict'] },
 } as const satisfies Record<string, TasksAction>;
 
 type TasksActionName = keyof typeof TRUSTED_TASKS_ACTIONS;
@@ -164,11 +167,11 @@ const TASKS_PARAMS: Record<string, ParamSpec> = {
     description:
       'open: a topic of your own in the web UI to propose sub-tasks in (returns its topic id). agents: who can take a sub-task; with agent, that one in full. ' +
       'new: propose/start one sub-task under your topic. send (trusted): follow up on an existing sub-task. list: with topic, its sub-tasks; without, your topics and the one you are in. ' +
-      'status / read / stop: one sub-task, by the topic id list printed. verdict (trusted): record a review-loop verdict (pass, nits, or changes) from the hosted reviewer topic you are in.',
+      'status / read / stop: one sub-task, by the topic id list printed.',
   },
   topic: {
     description:
-      'new, list, verdict: the topic you are in (list without a topic shows it), or (for new/list) the id open returned. send, status, read, stop: a sub-task\'s topic id, as list prints it (web:main/3a9f0c12).',
+      'new, list: the topic you are in (list without a topic shows it), or the id open returned. send, status, read, stop: a sub-task\'s topic id, as list prints it (web:main/3a9f0c12).',
   },
   text: { description: 'new: the whole task (the agent sees nothing else). send: the follow-up message to send to that sub-task.' },
   agent: {
@@ -182,9 +185,6 @@ const TASKS_PARAMS: Record<string, ParamSpec> = {
     description:
       'new: the agent\'s own settings, key=value, comma-separated, e.g. account=alice@example.com. A setting or value it does not offer is refused with the choices.',
   },
-  reviewBy: { description: 'new (trusted): reviewer agent id on the same machine for automatic review on new commits.' },
-  review: { description: 'new (trusted): with reviewBy, the reviewer\'s instructions (must ask for `fleetherd task-verdict pass|nits|changes`).' },
-  rounds: { description: 'new (trusted): with reviewBy, max automatic review rounds (default 3).' },
   interrupt: { description: 'send (trusted): stop the sub-agent\'s running turn first, then send text as its next turn.', type: 'boolean' },
   forward: { description: 'send (trusted): attach another sub-task topic\'s last normally-ended reply whole.' },
   limit: { description: 'list: how many (default 30). read: how many messages (default 10).' },
@@ -196,10 +196,6 @@ const TASKS_PARAMS: Record<string, ParamSpec> = {
   grep: { description: 'read (trusted): only rows containing this text.' },
   full: { description: 'read: raise the per-message cut from 1500 to 20000 characters.', type: 'boolean' },
   tail: { description: 'read: the last n lines of each returned message (use limit to pick how many newest messages).' },
-  verdict: {
-    description: 'verdict (trusted): review outcome for the review loop running in this hosted topic.',
-    enum: ['pass', 'nits', 'changes'],
-  },
 };
 
 const TASKS_DESCRIPTION =
@@ -212,7 +208,7 @@ const TASKS_DESCRIPTION =
 const TRUSTED_TASKS_DESCRIPTION =
   'Hand work to the agents behind this gateway, each in a topic of its own in its web UI, and follow or steer it. ' +
   'Pass the topic you are in to new/list (list without a topic shows it when you do not know it), or open one when you are in none; use send to continue, interrupt, or forward a review to an existing sub-task; ' +
-  'use reviewBy/review on new for automatic review loops, and verdict from a hosted reviewer topic to hand in pass/nits/changes. Check progress with list/status and read results with read (reply: true).';
+  'check progress with list/status and read results with read (reply: true).';
 
 const MESSAGES_ACTIONS = {
   channels: { command: 'channels', params: ['platform', 'query', 'limit'] },
@@ -487,9 +483,8 @@ const SKILLS_DESCRIPTION_FOR_CALLERS =
 
 /**
  * MCP clients treat tools without `readOnlyHint: true` as write actions and prompt on every call.
- * `skills` and `sessions` are strictly read-only; `tasks` mixes reads with proposing/stopping
- * sub-tasks (`open` / `new` / `stop`), so it cannot claim read-only, though nothing it does is
- * destructive (sub-tasks wait on a confirmation card).
+ * `fetch_file`, plus `skills` and `sessions` for untrusted callers, are strictly read-only; `tasks`
+ * and trusted write/admin tools mix in state-changing actions, so they cannot claim read-only.
  */
 const READ_ONLY_ANNOTATIONS: McpToolAnnotations = {
   readOnlyHint: true,
@@ -729,26 +724,11 @@ function tasksAction(args: unknown, trusted: boolean): ExternalAction {
     case 'read':
     case 'stop':
       return { kind: 'task', action: build(spec, given) };
-    case 'verdict':
-      return taskVerdictAction(given, trusted);
     default: {
       const _exhaustive: never = which;
       throw new Error(`tasks: unknown action ${String(_exhaustive)}`);
     }
   }
-}
-
-function taskVerdictAction(given: Record<string, unknown>, trusted: boolean): ExternalAction {
-  if (!trusted) throw new Error('tasks: verdict requires a trusted caller');
-  const topic = given.topic === undefined ? undefined : String(given.topic);
-  if (topic === undefined) {
-    throw new Error('tasks: verdict needs topic — the hosted topic you are reviewing in (list without a topic shows it)');
-  }
-  const verdict = given.verdict === undefined ? undefined : String(given.verdict);
-  if (verdict !== 'pass' && verdict !== 'nits' && verdict !== 'changes') {
-    throw new Error(`tasks: verdict must be pass, nits, or changes, got ${givenValue(given.verdict)}`);
-  }
-  return { kind: 'task', in: topic, action: { kind: 'task-verdict', verdict } };
 }
 
 /** `fetch_file`'s arguments: a topic as the caller names it, and the file's token in whatever it was given. */

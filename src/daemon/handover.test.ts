@@ -1,7 +1,10 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import type { Config } from '../config/schema.js';
 import { useTempDirs } from '../test-utils/temp-dir.test-helpers.js';
+import { createAcpAgentFactory } from './agent-acp.js';
 import { HANDOVER_FILE, HANDOVER_WAIT_MS, takeHandover, writeHandover, type Handover } from './handover.js';
 
 const makeTempDir = useTempDirs();
@@ -44,7 +47,7 @@ describe('handover.json', () => {
       owed: ['web#main#c1'],
       said: [{ id: 'web#main#c1', said: { text: 'use the other API', total: 17, attachments: [], moreAttachments: 0, turns: [2], unnumbered: false } }],
       readTurn: [{ id: 'web#main#c2', turn: 4 }],
-      updates: [{ key: 'web#main#p1', at, children: ['web#main#c2'], fromLoop: [] }],
+      updates: [{ key: 'web#main#p1', at, children: ['web#main#c2'] }],
       batches: [{ key: 'web#main#p1', at, startedAt: 5, members: ['web#main#c1', 'web#main#c2'], held: ['web#main#c2'], heldSince: 9 }],
     };
     const dir = makeTempDir('fh-handover-');
@@ -82,5 +85,64 @@ describe('handover.json', () => {
     fs.writeFileSync(path.join(dir, HANDOVER_FILE), 'not json');
     expect(takeHandover(dir, 'g0123456789ab', 1_000_500)).toBeUndefined();
     expect(fs.existsSync(path.join(dir, HANDOVER_FILE))).toBe(false);
+  });
+
+  it('handles a handover written by a newer version: keeps known fields when compatible, ignores when unreadable', () => {
+    const dir = makeTempDir('fh-handover-');
+
+    // Newer v1 with extra unknown top-level and nested fields: still readable, unknown fields stripped.
+    const futureCompatible = {
+      ...handover(),
+      futureFeature: { enabled: true },
+      hosts: {
+        box: {
+          ...handover().hosts.box!,
+          futureHostMeta: 42,
+        },
+      },
+      conversations: [
+        {
+          ...handover().conversations[0]!,
+          futureConvField: ['a', 'b'],
+        },
+      ],
+    };
+    fs.writeFileSync(path.join(dir, HANDOVER_FILE), JSON.stringify(futureCompatible));
+    expect(takeHandover(dir, 'g0123456789ab', 1_000_500)).toEqual(handover());
+    expect(fs.existsSync(path.join(dir, HANDOVER_FILE))).toBe(false);
+
+    // Newer schema version (v: 2) or incompatible changed field shape: treated as absent and removed.
+    fs.writeFileSync(path.join(dir, HANDOVER_FILE), JSON.stringify({ ...handover(), v: 2 }));
+    expect(takeHandover(dir, 'g0123456789ab', 1_000_500)).toBeUndefined();
+    expect(fs.existsSync(path.join(dir, HANDOVER_FILE))).toBe(false);
+
+    fs.writeFileSync(path.join(dir, HANDOVER_FILE), JSON.stringify({ ...handover(), runs: { changed: true } }));
+    expect(takeHandover(dir, 'g0123456789ab', 1_000_500)).toBeUndefined();
+    expect(fs.existsSync(path.join(dir, HANDOVER_FILE))).toBe(false);
+  });
+
+  it('does not crash startup when agent.state has an unreadable shape from a newer version', () => {
+    const cfg = {
+      version: 1,
+      platforms: {},
+      agents: [{ id: 'cc', harness: 'claude', host: 'box', workdir: '/w' }],
+      routing: { default: 'cc' },
+      access: { allowFrom: ['web:owner'] },
+      session: { turnTimeoutMs: 60_000 },
+    } as unknown as Config;
+    const factory = createAcpAgentFactory(cfg, '/tmp/test.sock', {} as Parameters<typeof createAcpAgentFactory>[2], { provisions: [] });
+    const carriage = createHash('sha256')
+      .update(JSON.stringify(['claude', undefined, undefined, undefined, undefined, undefined]))
+      .digest('hex')
+      .slice(0, 16);
+    expect(
+      factory.takeBack!('web:t:1', 'cc', {
+        hostId: 'box',
+        childId: 'p3',
+        def: 'redefined-fingerprint',
+        carriage,
+        state: { futureSchema: true },
+      })
+    ).toBe(false);
   });
 });

@@ -7,7 +7,6 @@ export const en = {
   'level.edits.detail': 'edits in its working directory go through; commands wait for your OK',
   'level.auto.detail': 'whatever it asks to do is approved',
   'level.full.detail': 'its no-prompt mode: nothing is asked, and no sandbox',
-  'level.apiAgent.detail': 'calls a cloud API and runs nothing on this machine',
   'level.ask.agyDetail': 'edits go through; commands wait for your OK',
   'level.ask.noModeDetail': 'whatever requests it makes wait for your OK',
 
@@ -22,8 +21,6 @@ export const en = {
   'row.stream.label': 'Live streaming',
   'row.voice.label': 'Confirm voice transcripts',
   'row.cleanup.label': 'Clean up voice transcripts',
-  'row.reviewAgent.label': 'Auto review',
-  'row.reviewModel.label': 'Review model',
   'row.iterate.label': 'Iteration · {role}',
   'row.iterate.fieldLabel': 'Iteration · {role} · {field}',
   'row.locale.label': 'Language',
@@ -34,14 +31,11 @@ export const en = {
   'group.conversations': 'Conversations',
   'group.replies': 'Replies',
   'group.voice': 'Voice',
-  'group.reviews': 'Reviews',
   'group.iterate': 'Iterations',
   'group.general': 'General',
   'group.more': 'More',
   'group.note.agents':
     'Each agent’s own settings. A model applies from its next session (`/new`), `/model` changes one topic only; a permission level applies at once.',
-  'group.note.reviews':
-    'An agent reads a conversation that has gone quiet and writes what it learned into the skill library. The review runs with its tools switched off and every permission refused.',
   'group.note.iterate':
     'Who does what in an iteration that names no agent of its own. Change it whenever you like: a conversation under way keeps what it has, and the next one started for that role takes the new choice. All three have to be on the project’s machine. A model and a thinking effort can be set once an agent is chosen, and are cleared when it changes.',
 
@@ -99,15 +93,6 @@ export const en = {
     'Whether a voice message is also written up as the message you meant — fillers, repeats and ' +
     'self-corrections removed — and shown above the words as heard, with ✅ Send sending that ' +
     'version (`on`, the default); or transcribed word for word only (`off`).',
-  'desc.reviewAgent':
-    'Which agent reviews conversations that go quiet and writes what it learned into the skill ' +
-    'library. Any agent can: a review runs on its machine with its tools switched off where the ' +
-    'harness allows it and every permission refused. `off` turns auto review off; naming an agent ' +
-    'replaces a `review.api` endpoint. The next sweep reads the new value — within a minute.',
-  'desc.reviewModel':
-    'The model reviews run with. Unset follows the reviewer’s own model; pick one here to give ' +
-    'reviews a different model from the agent’s. A `review.api` endpoint names its own model in ' +
-    'config.yaml. A change lands on the next sweep.',
   'desc.iterate.agent':
     'Who takes this role in an iteration that names no agent of its own. Unset, it is the default agent. It has to run on the project’s machine.',
   'desc.iterate.model': 'The model this role’s conversations run on. Unset, whatever the agent is set to.',
@@ -124,9 +109,6 @@ export const en = {
   'hint.stream': 'Type each reply out as it arrives, instead of sending each part once it is finished.',
   'hint.voice': 'Hold a voice message’s transcript until you tap ✅ Send.',
   'hint.cleanup': 'Also write a voice message up as the message you meant, and send that version.',
-  'hint.reviewAgent':
-    'Have an agent review a quiet conversation and write what it learned into the skill library. Off by default.',
-  'hint.reviewModel': 'The model reviews run with. Unset follows the reviewer’s own model.',
   'hint.iterate.main': 'Picks the jobs, writes them up and talks with you.',
   'hint.iterate.worker': 'Does the job, starting afresh for each one.',
   'hint.iterate.reviewer': 'Tries the result and shows proof. One from another vendor than the worker finds more.',
@@ -153,7 +135,6 @@ export const en = {
   // Unset and sources
   'unset.model': 'harness default',
   'unset.modelParen': '(harness default)',
-  'unset.reviewModel': "agent's own",
   'unset.iterateAgent': 'Default agent ({agent})',
   'unset.iterate': 'as set for the agent',
   'unset.permissionSession': 'not set · from a running session’s mode',
@@ -181,8 +162,6 @@ export const en = {
   'option.cleanup.onDetail': 'show a cleaned-up version too, and send that',
   'option.cleanup.off': 'off — word for word only',
   'option.cleanup.offDetail': 'word for word only',
-  'option.review.off': 'off — no automatic reviews',
-  'option.review.offDetail': 'no automatic reviews',
   'option.idle.never': 'off (never reclaim)',
   'option.idle.neverDetail': 'never reclaim',
   'option.keepContext.off': 'off (never ask)',
@@ -234,7 +213,6 @@ export const zhCN: DictOf<typeof en> = {
   'level.edits.detail': '允许修改工作目录内的文件；执行命令等待你确认',
   'level.auto.detail': '提出的所有操作均直接批准',
   'level.full.detail': '无提示模式：不询问任何操作，且无沙箱限制',
-  'level.apiAgent.detail': '仅调用云端 API，不在本机执行任何操作',
   'level.ask.agyDetail': '修改文件直接放行；执行命令等待你确认',
   'level.ask.noModeDetail': '提出的任何操作请求均等待你确认',
 
@@ -249,8 +227,6 @@ export const zhCN: DictOf<typeof en> = {
   'row.stream.label': '打字机流式输出',
   'row.voice.label': '语音识别结果确认',
   'row.cleanup.label': '语音口语化修饰清洗',
-  'row.reviewAgent.label': '自动复盘代理',
-  'row.reviewModel.label': '复盘模型',
   'row.iterate.label': '迭代 · {role}',
   'row.iterate.fieldLabel': '迭代 · {role} · {field}',
   'row.locale.label': '语言',
@@ -261,14 +237,11 @@ export const zhCN: DictOf<typeof en> = {
   'group.conversations': '会话与上下文',
   'group.replies': '回复效果',
   'group.voice': '语音转文字',
-  'group.reviews': '自动复盘',
   'group.iterate': '迭代',
   'group.general': '通用',
   'group.more': '更多',
   'group.note.agents':
     '各个代理的独立设置。默认模型自下次会话（`/new`）生效，`/model` 仅覆盖当前话题；权限档位即时生效。',
-  'group.note.reviews':
-    '由代理阅读已休止的会话，并将沉淀的知识写入技能库。复盘执行时禁用工具并拒绝所有权限申请。',
   'group.note.iterate':
     '迭代里没有单独指定 agent 的，就用这里选的。随时可以改，那个角色下一次开新对话时生效，正在进行的不受影响。三个都要和项目在同一台机器上。先选 agent，才能另设模型和思考强度；换 agent 时这两项会清掉。',
 
@@ -308,10 +281,6 @@ export const zhCN: DictOf<typeof en> = {
     '语音识别文本是否等待你点击 ✅ 发送（`on`，默认），还是直接发送给代理（`off`）。无论哪种方式，聊天中都会展示识别结果。',
   'desc.cleanup':
     '是否对语音识别文本进行口语化修饰与清洗（去除语气词、重复和自我修正），并在原文上方展示，点击 ✅ 发送该整理版本（`on`，默认）；或是仅按原词逐字识别（`off`）。',
-  'desc.reviewAgent':
-    '由哪个代理复盘静默的会话并将所学经验沉淀至技能库。任何代理均可：复盘在其所在机器上执行，宿主允许的情况下禁用工具并拒绝所有权限申请。`off` 关闭自动复盘；指定代理将替代 `review.api` 端点。修改将在下次轮巡（一分钟内）生效。',
-  'desc.reviewModel':
-    '复盘执行时使用的模型。未设置时沿用复盘代理自身的默认模型；在此选择可为复盘指定不同于代理的模型。`/review.api` 端点在 config.yaml 中声明自身模型。修改将在下次轮巡生效。',
   'desc.iterate.agent': '迭代里没有单独指定时，由谁担任这个角色。不设就用默认代理。要和项目在同一台机器上。',
   'desc.iterate.model': '这个角色的对话用哪个模型。不设就按 agent 自己的设置。',
   'desc.iterate.effort': '这个角色的对话里模型想得多深。不设就按 agent 自己的设置。',
@@ -326,8 +295,6 @@ export const zhCN: DictOf<typeof en> = {
   'hint.stream': '消息逐字流式打印，而不是每段生成完毕后再整段发送。',
   'hint.voice': '暂缓发送语音识别文本，直到你点击 ✅ 发送。',
   'hint.cleanup': '同时生成口语修饰后的语义清洗版，并发送该版本。',
-  'hint.reviewAgent': '由代理复盘休止的会话并沉淀经验至技能库。默认关闭。',
-  'hint.reviewModel': '复盘执行所用的模型。未设置时沿用复盘代理自身的模型。',
   'hint.iterate.main': '挑活，写清楚要做什么，和你说话。',
   'hint.iterate.worker': '动手改，每件活都从头开始。',
   'hint.iterate.reviewer': '上手试一遍，留下录屏和截图。和干活的不是同一家的，更容易看出问题。',
@@ -352,7 +319,6 @@ export const zhCN: DictOf<typeof en> = {
   // Unset and sources
   'unset.model': '宿主默认',
   'unset.modelParen': '(宿主默认)',
-  'unset.reviewModel': '代理自身模型',
   'unset.iterateAgent': '默认代理（{agent}）',
   'unset.iterate': '按 agent 自己的设置',
   'unset.permissionSession': '未设置 · 取自运行中会话模式',
@@ -380,8 +346,6 @@ export const zhCN: DictOf<typeof en> = {
   'option.cleanup.onDetail': '生成口语修饰版并发送该版',
   'option.cleanup.off': '关闭 — 仅逐字原词记录',
   'option.cleanup.offDetail': '仅逐字原词记录',
-  'option.review.off': '关闭 — 不执行自动复盘',
-  'option.review.offDetail': '不执行自动复盘',
   'option.idle.never': '关闭 (从不回收)',
   'option.idle.neverDetail': '从不回收',
   'option.keepContext.off': '关闭 (隔多久都不管)',

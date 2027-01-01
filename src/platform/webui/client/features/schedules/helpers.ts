@@ -9,7 +9,7 @@ import type {
 } from '../../../../workbench.js';
 import { icon } from '../../../icons.js';
 import type { ScheduleTargetRequest } from '../../../protocol.js';
-import { FIXED_SESSION_WINDOW_MS, longGapOf, parseWhen } from '../../../../../core/schedule-time.js';
+import { longGapOf, parseWhen } from '../../../../../core/schedule-time.js';
 import {
   compareIndexLabels,
   type FilterBarGroup,
@@ -972,18 +972,14 @@ export function buildTaskEditDiff(
 
 /**
  * Whether the form's prompt comes back to its conversation so long after that all of it is paid for again. The rule is
- * the gateway's (`longGapOf`), and so is the window it looks at: a task that stays where it is keeps its own.
+ * the gateway's (`longGapOf`).
  */
-export function comesBackLate(detail: TaskPageDetail, values: TaskFormValues, topics: readonly TopicInfo[], now: number): boolean {
+export function comesBackLate(detail: TaskPageDetail, values: TaskFormValues, _topics: readonly TopicInfo[], now: number): boolean {
   // Not `<= 0`: a gateway from before this field sends none.
   if (!(detail.keepContextMs > 0) || resolveFormShape(values.kind, values.session) !== 'fixed') return false;
   const when = parseWhen({ tz: values.tz.trim(), ...(values.whenMode === 'at' ? { at: values.at } : { cron: values.cron }) }, { now, defaultTz: detail.tz });
   if ('error' in when) return false;
-  const task = detail.task;
-  const target = resolveTargetRequest(values);
-  const stays = task?.kind === 'agent' && task.session === 'fixed' && target !== null && !targetChanged(detail, target, topics);
-  const expiresAt = (stays ? task.expiresAt : undefined) ?? now + FIXED_SESSION_WINDOW_MS;
-  return longGapOf({ when, expiresAt }, now, detail.keepContextMs) !== undefined;
+  return longGapOf({ when }, now, detail.keepContextMs) !== undefined;
 }
 
 export function isFormDirty(

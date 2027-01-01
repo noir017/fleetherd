@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { z } from 'zod';
+import type { LocalizedText } from '../../core/localized-text.js';
 import type { PluginCapabilityRegistry } from './capabilities.js';
 import type { GatewayPluginManifest, GatewayPluginView } from './manifest.js';
 import { PROTOCOL_ERROR_CODES } from './protocol.js';
@@ -114,7 +115,7 @@ export type ViewOpenResult =
       readonly instance: string;
       readonly plugin: string;
       readonly view: string;
-      readonly title: string;
+      readonly title: LocalizedText;
       readonly place: ViewPlace;
       readonly assets: ViewAssetsDescriptor;
     }
@@ -173,7 +174,7 @@ export interface ViewInstanceSnapshot {
   readonly instance: string;
   readonly pluginId: string;
   readonly viewId: string;
-  readonly title: string;
+  readonly title: LocalizedText;
   readonly place: ViewPlace;
   readonly sessionKey: string;
   readonly topic?: string;
@@ -218,7 +219,7 @@ interface ViewInstanceRecord {
   readonly instance: string;
   readonly pluginId: string;
   readonly viewId: string;
-  readonly title: string;
+  readonly title: LocalizedText;
   readonly place: ViewPlace;
   readonly sessionKey: string;
   readonly topic?: string;

@@ -116,41 +116,6 @@ export function offeredLevels(offered: readonly string[]): PermissionLevel[] {
   );
 }
 
-/**
- * The levels one agent can honour: `auto` alone for `fleetherd api-agent`, which never sends a
- * permission request (isApiAgent), else what its harness's modes offer.
- */
-export function offeredLevelsFor(def: AgentDef, offered: readonly string[]): PermissionLevel[] {
-  return isApiAgent(def) ? ['auto'] : offeredLevels(offered);
-}
-
-/**
- * Whether this definition is `fleetherd api-agent <backend>` — the ACP agent over an HTTP API
- * (src/api-agent/). It only calls a cloud API: nothing runs on this machine, and it never sends
- * `session/request_permission`, so no level has anything to gate and `auto` is the only one that
- * means anything (settings.ts refuses the others by name).
- *
- * Read off the shape of the definition rather than a config flag: a preset harness never matches,
- * and `talkcode` is the same binary under its old name.
- */
-export function isApiAgent(def: Pick<AgentDef, 'harness' | 'command' | 'args'>): boolean {
-  if (def.harness !== 'custom' || !def.command) return false;
-  const name = def.command.split(/[\\/]/).at(-1)?.toLowerCase();
-  if (name !== 'fleetherd' && name !== 'talkcode') return false;
-  return def.args[0] === 'api-agent';
-}
-
-/** Why `auto` is the API agent's only level, in the clause its option and refusal both use. */
-export const API_AGENT_DETAIL =
-  'the only one that applies: it calls a cloud API, runs nothing on this machine and never asks for permission';
-
-export function apiAgentDetail(locale: Locale = 'en'): string {
-  if (locale === 'zh-CN') {
-    return '唯一适用的档位：仅调用云端 API，不在本机执行任何操作且从不申请权限';
-  }
-  return API_AGENT_DETAIL;
-}
-
 /** Where an unset level's mode came from: a session, the agent's pinned `options.mode`, or neither. */
 export type UnsetLevelSource = 'session' | 'pin' | 'none';
 

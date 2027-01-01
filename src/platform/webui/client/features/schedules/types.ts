@@ -1,7 +1,6 @@
 import type {
   SchedulePanelAction,
   SchedulePanelFormContext,
-  SchedulePanelRefusal,
   SchedulePanelTask,
   SchedulePanelTaskDetail,
   SchedulePanelTaskName,
@@ -78,7 +77,6 @@ export interface ScheduleOpResponse {
 export interface ScheduleDetailResponse {
   readonly ok?: boolean;
   readonly error?: string;
-  readonly refusal?: SchedulePanelRefusal;
   readonly detail?: SchedulePanelTaskDetail;
   readonly tasks?: SchedulePanelTask[];
 }

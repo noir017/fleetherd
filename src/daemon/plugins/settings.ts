@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { secrets } from '../../config/redact.js';
+import { defaultLocalizedText, type LocalizedText } from '../../core/localized-text.js';
 import { StateFile } from '../../platform/state-file.js';
 import {
   DEFAULT_SETTING_GROUP,
@@ -49,7 +50,7 @@ export type PluginSettingSecretState = 'unset' | 'missing_env' | 'set';
 export interface PluginSettingViewItem {
   readonly key: string;
   readonly declaration: GatewayPluginSetting;
-  readonly group: string;
+  readonly group: LocalizedText;
   readonly isDefault: boolean;
   readonly secret: boolean;
   readonly value?: unknown;
@@ -61,7 +62,7 @@ export interface PluginSettingViewItem {
 }
 
 export interface PluginSettingGroupView {
-  readonly name: string;
+  readonly name: LocalizedText;
   readonly items: readonly PluginSettingViewItem[];
 }
 
@@ -477,6 +478,7 @@ export class PluginSettingsStore {
 
     const items: PluginSettingViewItem[] = [];
     const groupOrder: string[] = [];
+    const groupNames = new Map<string, LocalizedText>();
     const groupItems = new Map<string, PluginSettingViewItem[]>();
 
     for (const decl of decls) {
@@ -484,18 +486,20 @@ export class PluginSettingsStore {
       declKeys.add(decl.key);
       const item = this.buildViewItem(decl, stored, env, knownHosts);
       items.push(item);
-      let bucket = groupItems.get(item.group);
+      const groupKey = defaultLocalizedText(item.group);
+      let bucket = groupItems.get(groupKey);
       if (!bucket) {
         bucket = [];
-        groupItems.set(item.group, bucket);
-        groupOrder.push(item.group);
+        groupItems.set(groupKey, bucket);
+        groupNames.set(groupKey, item.group);
+        groupOrder.push(groupKey);
       }
       bucket.push(item);
     }
 
-    const groups: PluginSettingGroupView[] = groupOrder.map((name) => ({
-      name,
-      items: groupItems.get(name)!,
+    const groups: PluginSettingGroupView[] = groupOrder.map((groupKey) => ({
+      name: groupNames.get(groupKey)!,
+      items: groupItems.get(groupKey)!,
     }));
 
     const unknownStoredKeys = Object.keys(stored)

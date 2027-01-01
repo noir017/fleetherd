@@ -381,7 +381,7 @@ describe('webui page: a message the daemon never acknowledged', () => {
   ): Promise<{ nonce: string; idb: IDBFactory | null; storage: Record<string, string> }> => {
     const h = await open({ url: at, hang: ['api/send'] });
     await h.emit(sync(T, messages, [T]));
-    await saved();
+    await saved(h, T);
     input(h).value = 'on its way';
     await h.click('#composer button[type="submit"]');
     expect(h.doc.querySelector('.m.pending')).not.toBeNull();
@@ -469,7 +469,7 @@ describe('webui page: a message the daemon never acknowledged', () => {
     // carries local messages — so without the move, the next write of the cache would lose it.
     const first = await open({ url: at });
     await first.emit(sync(T, [message('m1', '<p>one</p>')], [T]));
-    await saved();
+    await saved(first, T);
     first.window.close();
     const legacy = {
       id: 'p:oldnonce', _local: 1, _nonce: 'oldnonce', _state: 'failed', _text: 'from an older page', own: true,
@@ -482,7 +482,7 @@ describe('webui page: a message the daemon never acknowledged', () => {
     await until('the failure is restored', () => h.doc.querySelector('.m.failed') !== null);
     expect(unsent(h)?.oldnonce).toMatchObject({ t: T, x: 'from an older page', s: 'failed' });
     await h.emit(sync(T, [message('m1', '<p>one</p>')], [T]));
-    await saved();
+    await saved(h, T, (r) => r.list.length === 1);
     expect((await h.cached(T))?.map((m) => m.id)).toEqual(['m1']);
     // It had a file, which nothing kept.
     expect(h.doc.querySelector('[data-retry]')).toBeNull();
@@ -565,7 +565,7 @@ describe('webui page: the local transcript cache', () => {
   it('paints a topic from the last visit before the daemon has said anything', async () => {
     const h = await open({ url: 'http://localhost:8787/?t=a1b2c3d4' });
     await h.emit(sync('a1b2c3d4', [message('m1', '<p>first</p>'), message('m2', '<p>second</p>')], ['a1b2c3d4']));
-    await saved();
+    await saved(h, 'a1b2c3d4');
     expect(await h.cached('a1b2c3d4')).toHaveLength(2);
 
     // A different page object on the same browser: everything in memory is gone, the database is
@@ -581,7 +581,7 @@ describe('webui page: the local transcript cache', () => {
     const withButton = { ...message('m2', '<p>pick one</p>'), buttons: [{ id: 'b:yes', label: 'Yes' }] };
     const first = await open({ url: 'http://localhost:8787/?t=a1b2c3d4' });
     await first.emit(sync('a1b2c3d4', [message('m1', '<p>from before</p>'), withButton], ['a1b2c3d4']));
-    await saved();
+    await saved(first, 'a1b2c3d4');
 
     const h = await open({ url: 'http://localhost:8787/?t=a1b2c3d4', idb: first.idb });
     await until('the cached transcript is painted', () => h.painted() === 2);
@@ -604,7 +604,7 @@ describe('webui page: the local transcript cache', () => {
     // they are two messages, which is what they are.
     const first = await open({ url: 'http://localhost:8787/?t=a1b2c3d4' });
     await first.emit(sync('a1b2c3d4', [message('m1', '<p>from before</p>')], ['a1b2c3d4']));
-    await saved();
+    await saved(first, 'a1b2c3d4');
 
     const h = await open({ url: 'http://localhost:8787/?t=a1b2c3d4', idb: first.idb });
     await until('the cached transcript is painted', () => h.painted() === 1);
@@ -625,7 +625,7 @@ describe('webui page: the local transcript cache', () => {
     const asked = { ...message('m2', '<p>pick one</p>'), buttons: [{ id: 'b:yes', label: 'Yes' }] };
     const first = await open({ url: `http://localhost:8787/?t=${T}` });
     await first.emit(sync(T, [message('m1', '<p>from before</p>'), asked], [T]));
-    await saved();
+    await saved(first, T);
 
     const kept = [
       { ...message('m1', '<p>from before</p>'), g: 1 },
@@ -656,7 +656,7 @@ describe('webui page: the local transcript cache', () => {
     const T = 'a1b2c3d4';
     const first = await open({ url: `http://localhost:8787/?t=${T}` });
     await first.emit(sync(T, [message('m1', '<p>a question</p>'), message('m2', '<p>getent …</p>')], [T]));
-    await saved();
+    await saved(first, T);
 
     const kept = [
       { ...message('m1', '<p>a question</p>'), g: 1 },
@@ -686,7 +686,7 @@ describe('webui page: the local transcript cache', () => {
     const h = await open({ url: `http://localhost:8787/?t=${T}` });
 
     h.live().onmessage?.({ data: JSON.stringify(sync(T, many, [T])), lastEventId: `${T}.run.400` });
-    await saved();
+    await saved(h, T);
 
     const rec = await readRecord(h.idb, T);
     expect(rec?.list).toHaveLength(400);
@@ -702,7 +702,7 @@ describe('webui page: the local transcript cache', () => {
     const h = await open({ url: `http://localhost:8787/?t=${T}` });
 
     h.live().onmessage?.({ data: JSON.stringify(sync(T, many, [T])), lastEventId: `${T}.run.210` });
-    await saved();
+    await saved(h, T);
 
     const rec = await readRecord(h.idb, T);
     expect(rec?.list).toHaveLength(157);
@@ -732,7 +732,7 @@ describe('webui page: the local transcript cache', () => {
       data: JSON.stringify(sync(T, [message('m1', '<p>cached one</p>'), message('m2', '<p>cached two</p>')], [T], { epoch: 42 })),
       lastEventId: `${T}.16.2`,
     });
-    await saved();
+    await saved(first, T);
 
     // Reload directly on the same topic URL: the initial stream must carry ?last= from aa_cache.
     const again = await open({ url: `http://localhost:8787/?t=${T}`, idb: first.idb, waitForCache: true });

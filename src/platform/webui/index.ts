@@ -159,11 +159,11 @@ const CAPABILITIES: PlatformAdapter['capabilities'] = {
   slashNeedsAck: false,
   canRegisterSlashAtRuntime: true,
   /**
-   * Each topic gets its own write budget. Nothing at this end counts writes, and every topic is a
-   * lane on the one channel — so on the channel's shared budget a menu tap in a quiet topic queued
-   * behind every other topic's streaming, seconds at a time. See the field in adapter.ts.
+   * No remote write rate limit: bypass `OutboundPacer`'s token bucket so back-to-back turns in one
+   * topic never stall on chat-platform pacing. Streaming edit coalescing lives in `WebRoom`'s hold
+   * queue instead. See the field in adapter.ts.
    */
-  paceByLane: true,
+  unpaced: true,
   /**
    * Typing here is the topic's dot, its "running" label and its Stop button — a state `room.ts`
    * holds until `stopTyping`, not an indicator that fades. So the pacer must not drop a start the
@@ -1080,7 +1080,6 @@ function buildWorkbenchHost(room: WebRoom, instanceId: string): WorkbenchHost {
     useManagedTopicReveal: (reveal) => room.useManagedTopicReveal(reveal),
     managedTopicsChanged: () => room.managedTopicsChanged(),
     useSkillsPanel: (panel) => room.useSkillsPanel(panel),
-    useReviewPanel: (panel) => room.useReviewPanel(panel),
     useHistoryPanel: (panel) => room.useHistoryPanel(panel),
     useFilesPanel: (panel) => room.useFilesPanel(panel),
     useInstructionsPanel: (panel) => room.useInstructionsPanel(panel),
@@ -1228,6 +1227,7 @@ function outbound(room: WebRoom, topicOf: TopicResolver): Outbound {
         ...(opts?.handoff ? { handoff: opts.handoff } : {}),
         ...(opts?.ask ? { ask: opts.ask } : {}),
         ...(opts?.pluginCard ? { pluginCard: opts.pluginCard } : {}),
+        ...(opts?.acceptsText === false ? { buttonsOnly: true } : {}),
       });
     },
     async addReaction(r, emoji) {

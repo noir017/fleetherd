@@ -147,7 +147,7 @@ describe('webui page: windowed sync and upward history paging', () => {
       data: JSON.stringify({ ...sync(T, tail, [T], { epoch: 77 }), totalCount: 100, hasMore: true, oldestSeq: 41 }),
       lastEventId: `${T}.25.100`,
     });
-    await saved();
+    await saved(first, T);
 
     const again = await open({
       url: `http://localhost:8787/?t=${T}`,
@@ -183,7 +183,7 @@ describe('webui page: windowed sync and upward history paging', () => {
       data: JSON.stringify(sync(T, [message('m1', '<p>hello</p>')], [T], { epoch: 77 })),
       lastEventId: `${T}.25.5`,
     });
-    await saved();
+    await saved(first, T);
 
     const again = await open({
       url: `http://localhost:8787/?t=${T}`,
@@ -288,7 +288,7 @@ describe('webui page: windowed sync and upward history paging', () => {
       data: JSON.stringify({ ...sync(T, tail, [T], { epoch: 77 }), totalCount: 60 }),
       lastEventId: `${T}.25.100`,
     });
-    await saved();
+    await saved(first, T);
 
     const again = await open({
       url: `http://localhost:8787/?t=${T}`,

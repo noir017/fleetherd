@@ -353,6 +353,12 @@ export interface TurnRunnerDeps {
    */
   recordTurnEnd?(id: ConversationId, end: TurnEnd): void;
   /**
+   * An out-of-turn follow-up burst finished normally (`close('done')`). Separate from
+   * `recordTurnEnd`: ordinary topics do not treat background output as a conversation turn,
+   * while a sub-agent's parent is told the final result.
+   */
+  recordFollowUpEnd?(id: ConversationId, end: { text: string; turn?: number }): void;
+  /**
    * A person's own messages reached the agent here: the batch a turn starts with, or messages a
    * harness took into the running turn (steer). Called only when the batch holds a message a person
    * typed — never for a scheduled run, a continue, a sub-agent task or an update card alone.
@@ -1979,6 +1985,16 @@ export class TurnRunner {
             // closed before the last row that names it exists. `reason` is the caller's fact —
             // `/stop`, a new turn, or the child going away — never inferred here.
             this.endHistoryTurn(turn?.id, { outcome: reason, at: this.clock.now() });
+            if (reason === 'done') {
+              try {
+                this.deps.recordFollowUpEnd?.(conversationId, {
+                  text: done.ref.replyText.trim(),
+                  ...(turn !== undefined ? { turn: turn.seq } : {}),
+                });
+              } catch (e) {
+                console.error('[follow-up] recordFollowUpEnd failed:', e instanceof Error ? e.message : e);
+              }
+            }
             return letGo(release);
           });
       },

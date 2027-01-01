@@ -12,7 +12,6 @@ import type {
   FilesPanel,
   FilesTarget,
   InstructionsPanel,
-  ReviewPanelEntry,
   SchedulePanel,
   SchedulePanelEdit,
   SchedulePanelFormContext,
@@ -2956,123 +2955,6 @@ describe('webui server: traffic', () => {
         body: JSON.stringify({ action: 'archive', name: 'deploy-check' }),
       });
       expect(res.status).toBe(401);
-    });
-  });
-
-  describe('reviews', () => {
-    const review: ReviewPanelEntry = {
-      id: 'review:web#main#a1b2c3d4:1762300000000',
-      title: 'Right sidebar',
-      at: 1762300000000,
-      outcome: 'changed',
-      summary: 'updated deploy-check',
-      changes: [
-        {
-          action: 'patch',
-          name: 'deploy-check',
-          reason: 'two runs forgot the tests',
-          applied: true,
-          undo: 'fleetherd skills revert deploy-check 0001-abc',
-        },
-      ],
-      preferences: ['answers lead with the conclusion'],
-      invalid: [],
-      topic: 'a1b2c3d4',
-    };
-    const pending = [{ text: 'answers lead with the conclusion', count: 2, at: Date.UTC(2026, 10, 5, 12, 0), from: [{ title: 'deploy' }] }];
-    const list = { enabled: true, running: true, reviews: [review], pending };
-
-    it('lists what the daemon handed the room, and says when it offered none', async () => {
-      const { base, room } = await boot();
-      const cookie = await signIn(base);
-      expect(await (await fetch(`${base}/api/reviews`, { headers: { cookie } })).json()).toEqual({
-        enabled: false,
-        running: false,
-        reviews: [],
-        pending: [],
-      });
-
-      room.useReviewPanel({ list: () => list, dismiss: () => list });
-      const res = await fetch(`${base}/api/reviews`, { headers: { cookie } });
-      expect(res.status).toBe(200);
-      expect(await res.json()).toEqual(list);
-    });
-
-    it('has no write side beside dismissing a suggestion: a review cannot be started or changed', async () => {
-      const { base, room } = await boot();
-      const cookie = await signIn(base);
-      room.useReviewPanel({ list: () => list, dismiss: () => list });
-      const res = await fetch(`${base}/api/reviews`, {
-        method: 'POST',
-        headers: { ...JSON_HEADERS, cookie },
-        body: JSON.stringify({ action: 'run' }),
-      });
-      expect(res.status).toBe(404);
-      // The op route takes one verb and refuses every other.
-      const run = await fetch(`${base}/api/reviews/op`, {
-        method: 'POST',
-        headers: { ...JSON_HEADERS, cookie },
-        body: JSON.stringify({ action: 'run' }),
-      });
-      expect(run.status).toBe(400);
-    });
-
-    it('dismisses a suggestion and answers with the fresh list', async () => {
-      const { base, room } = await boot();
-      const cookie = await signIn(base);
-      const dismissed: string[] = [];
-      room.useReviewPanel({
-        list: () => list,
-        dismiss: (text) => {
-          dismissed.push(text);
-          return { ...list, pending: [] };
-        },
-      });
-      const res = await fetch(`${base}/api/reviews/op`, {
-        method: 'POST',
-        headers: { ...JSON_HEADERS, cookie },
-        body: JSON.stringify({ action: 'dismiss', text: 'answers lead with the conclusion' }),
-      });
-      expect(res.status).toBe(200);
-      expect(await res.json()).toMatchObject({ pending: [] });
-      expect(dismissed).toEqual(['answers lead with the conclusion']);
-      expect((await fetch(`${base}/api/reviews/op`, { method: 'POST', headers: JSON_HEADERS, body: '{}' })).status).toBe(401);
-    });
-
-    it('reverts a skill commit through the review panel and returns the fresh list', async () => {
-      const { base, room } = await boot();
-      const cookie = await signIn(base);
-      const reverted: Array<{ name: string; id: string }> = [];
-      room.useReviewPanel({
-        list: () => list,
-        dismiss: () => list,
-        revert: async (name, id) => {
-          reverted.push({ name, id });
-          if (id === 'deadbeef') return { ok: false, error: 'commit not found' };
-          return { ok: true, list };
-        },
-      });
-      const ok = await fetch(`${base}/api/reviews/op`, {
-        method: 'POST',
-        headers: { ...JSON_HEADERS, cookie },
-        body: JSON.stringify({ action: 'revert', name: 'ops-note', id: 'abcdef1' }),
-      });
-      expect(ok.status).toBe(200);
-      expect(await ok.json()).toEqual(list);
-      expect(reverted).toEqual([{ name: 'ops-note', id: 'abcdef1' }]);
-
-      const conflict = await fetch(`${base}/api/reviews/op`, {
-        method: 'POST',
-        headers: { ...JSON_HEADERS, cookie },
-        body: JSON.stringify({ action: 'revert', name: 'ops-note', id: 'deadbeef' }),
-      });
-      expect(conflict.status).toBe(400);
-      expect(await conflict.json()).toEqual({ error: 'commit not found' });
-    });
-
-    it('is behind the session like every other route', async () => {
-      const { base } = await boot();
-      expect((await fetch(`${base}/api/reviews`)).status).toBe(401);
     });
   });
 

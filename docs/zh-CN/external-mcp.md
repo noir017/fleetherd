@@ -86,18 +86,18 @@ FLEETHERD_MCP_GEMINI_TOKEN=<至少 24 个随机字符，比如 openssl rand -hex
 
 对由你本人直接控制、走私有 MCP 代理接入的主力智能体（如 `gwt`），可在对应 `callers` 项加上 `trusted: true`：
 
-- **`tasks`**：开放 `send`（含 `interrupt` / `forward`）、`new` 支持 `reviewBy` / `review` / `rounds` 自动审核闭环、`verdict`（在 `agents:` 命中的托管话题下提交审核循环结论 `pass` / `nits` / `changes`）、`read` 补齐 `role` / `turns` / `since` / `grep`；在 `agents:` 命中的真实话题下遵循网关的 `/setting delegation` 设置（不再强制每次弹 Start 卡）。
+- **`tasks`**：开放 `send`（含 `interrupt` / `forward`）、`read` 补齐 `role` / `turns` / `since` / `grep`；在 `agents:` 命中的真实话题下遵循网关的 `/setting delegation` 设置（不再强制每次弹 Start 卡）。
 - **`skills`**：在同一个工具里开放完整读写与管理（`create / patch / write-file / remove-file / list / categories / history / revert / archive / restore / pin / unpin`），可修改 `fleetherd-resident`。
 - **`sessions`**：开放 `send`，[给另一个会话的智能体发消息](conversation-history.md#向另一个会话投递消息)，迭代的主 agent 也收得到。`topic` 填 `agents:` 命中的真实话题时，遵循 `/setting delegation`，等于那个话题里的智能体自己发的；从别处发，都要你在 `topic` 里的卡片上点一下。
 - **扩展工具**（仅 `trusted: true` 时允许在 `tools` 中配置）：
   - `schedule`：定时/循环任务完整管理（`background / add / list / show / edit / pause / resume / run / rm`），
     以及托管 agent 在自己话题的一次定时运行里用的 `fail`。这个入口自己没有会话，所以 `add`、`edit`
     要传 `topic`（`web:main/<id>`）或 `channel`，`fail` 要传 `topic`。告诉你改了什么的卡片贴在 `topic` 里，`channel` 只表示任务往哪儿发；
-    卡片没处可贴时，返回结果会告诉 agent。`topic` 为 `agents:` 命中的托管话题时等同该话题的智能体（本机智能体可在网关本机执行，远端智能体沿用该主机身份）；非托管调用在网关本机执行的命令仍拒绝，须用 `host` 指定一台远程主机；
+    卡片没处可贴时，返回结果会告诉 agent。`topic` 为 `agents:` 命中的托管话题时等同该话题的智能体（本机智能体可在网关本机执行，远端智能体沿用该主机身份；`delegation.confirm` 为 `false` 时托管远端智能体也可注册或修改网关本机命令）；非托管调用在网关本机执行的命令仍拒绝，须用 `host` 指定一台远程主机；
   - `send_file`：往指定 `topic` / `channel` 发送文件或图片附件；
   - `messages`：`channels / send / reply / edit / react / delete / fetch / thread / ask / voice_log`；
   - `gateway`：`pods / pod_add / pod_remove / reload`。
-  - `iterate`：查看、管理和交活[迭代](iterations.md)（`list / show / page / records / jobs / new / set / start / resume / add / move / decline / pause / accept / refuse / back / skip / go / after`，以及交活动作 `next / none / ask / done / unneeded / verdict`）。必须同时满足 `trusted: true`、调用方配置了 `agents:`、且每次调用都带 `topic` 指向 `agents:` 命中的托管话题——命中后等同该话题里的智能体（沿用其角色限制和 `/setting delegation`）；不带 `topic`、带协调话题、别人的话题或不存在的话题都会被拒，后三种报错相同。位置参数通过字符串数组 `args` 传入，`set` 要清空可选设置（`only`、`workRules`、`checkRules`、`setup`、`checks`、`after`）时通过 `clear` 列出字段名（其他参数的空字符串一律忽略）。
+  - `iterate`：查看、管理和交活[迭代](iterations.md)（`list / show / page / records / jobs / new / set / start / resume / add / move / decline / pause / accept / refuse / back / skip / go / after / when / routine / verify`，以及交活动作 `next / none / ask / done / unneeded / verdict`）。必须同时满足 `trusted: true`、调用方配置了 `agents:`、且每次调用都带 `topic` 指向 `agents:` 命中的托管话题——命中后等同该话题里的智能体（沿用其角色限制和 `/setting delegation`）；不带 `topic`、带协调话题、别人的话题或不存在的话题都会被拒，后三种报错相同。位置参数通过字符串数组 `args` 传入，`set` 要清空可选设置（`only`、`workRules`、`checkRules`、`setup`、`checks`、`after`）时通过 `clear` 列出字段名（其他参数的空字符串一律忽略）。
   - `plugins`：列出话题里的插件工具（`op: "tools"`）、列出话题能调的会话动作及各自要传的 JSON（`op: "actions"`，可选 `plugin`），以及调用其中一个（`op: "call"`，传 `plugin`、`action` 和可选 `params` JSON 对象）[网关插件](gateway-plugins.md)的动作，与本地智能体的 `fleetherd mcp`、`fleetherd plugin-actions` 和 `fleetherd plugin-call` 一致。必须同时满足 `trusted: true`、调用方配置了 `agents:`、且每次调用都带 `topic` 指向 `agents:` 命中的托管话题；不带 `topic`、带协调话题、别人的话题或不存在的话题报错相同。插件里带 `sessionCallToken` 的 `grants.request` 按该对话的 `/setting delegation` 处理。
 
 ## 吊销调用方

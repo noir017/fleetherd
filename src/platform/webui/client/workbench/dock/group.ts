@@ -134,8 +134,6 @@ const EDITOR_TAB_ICONS: Readonly<Record<string, string>> = {
   schedule: 'clock',
   schedules: 'clock',
   task: 'clock',
-  review: 'eye',
-  reviews: 'eye',
   skill: 'book',
   skills: 'book',
   settings: 'gear',

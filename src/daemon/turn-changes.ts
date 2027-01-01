@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { ConversationAddress, ConversationRef } from '../core/conversation.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
+import { StateFile } from '../platform/state-file.js';
 import type {
   TurnChangeEntry,
   TurnChangeFile,
@@ -262,6 +263,7 @@ interface Diff {
 
 export class TurnChanges {
   private readonly store: string;
+  private readonly stateFile: StateFile;
   private readonly state: State = { v: 1, conversations: {} };
   /** Serialises the writes: two turns ending together must not rename over each other's file. */
   private writing: Promise<void> = Promise.resolve();
@@ -296,6 +298,12 @@ export class TurnChanges {
   constructor(private readonly opts: TurnChangesOptions) {
     this.store = path.join(opts.dir, TURN_CHANGES_FILE);
     this.log = opts.log ?? ((line) => console.warn(line));
+    this.stateFile = new StateFile(this.store, {
+      tag: 'changes',
+      unsaved: 'turn change records will not be saved',
+      lost: 'Turn change records started empty.',
+      log: this.log,
+    });
     this.load();
   }
 
@@ -995,26 +1003,35 @@ export class TurnChanges {
   }
 
   private load(): void {
+    const res = this.stateFile.read();
+    if ('missing' in res) return;
+    if ('damage' in res) {
+      this.stateFile.recover(res.damage, () => this.writeSync());
+      return;
+    }
+    const raw = res.data as Partial<State>;
+    if (raw.v !== 1 || !raw.conversations || typeof raw.conversations !== 'object' || Array.isArray(raw.conversations)) {
+      this.stateFile.recover('it is not a version-1 turn-changes file', () => this.writeSync());
+      return;
+    }
+    for (const [id, value] of Object.entries(raw.conversations)) {
+      if (!Array.isArray(value?.turns)) continue;
+      this.state.conversations[id] = { turns: value.turns.filter(isRecord), ...(typeof value.next === 'number' ? { next: value.next } : {}) };
+    }
+  }
+
+  private writeSync(): void {
     try {
-      const raw = JSON.parse(fs.readFileSync(this.store, 'utf8')) as Partial<State>;
-      if (raw.v !== 1 || !raw.conversations || typeof raw.conversations !== 'object') return;
-      for (const [id, value] of Object.entries(raw.conversations)) {
-        if (!Array.isArray(value?.turns)) continue;
-        this.state.conversations[id] = { turns: value.turns.filter(isRecord), ...(typeof value.next === 'number' ? { next: value.next } : {}) };
-      }
-    } catch {
-      // No file yet, or one we cannot read: every conversation starts with no turns, which is
-      // what a fresh install has. Never worth a crash — the same rule topics.ts follows.
+      this.stateFile.write(JSON.stringify(this.state));
+    } catch (e) {
+      this.log(`[changes] could not write ${this.store}: ${reasonOf(e)}`);
     }
   }
 
   private save(): Promise<void> {
     const body = JSON.stringify(this.state);
-    this.writing = this.writing.then(async () => {
-      fs.mkdirSync(path.dirname(this.store), { recursive: true });
-      const tmp = `${this.store}.tmp`;
-      await fs.promises.writeFile(tmp, body, { mode: 0o600 });
-      await fs.promises.rename(tmp, this.store);
+    this.writing = this.writing.then(() => {
+      this.stateFile.write(body);
     });
     // A failed write is logged and the chain continues: the next save may well work, and the
     // alternative is an unhandled rejection per turn.

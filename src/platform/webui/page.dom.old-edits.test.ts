@@ -140,7 +140,7 @@ describe('webui page: a change to a message further back than the page has loade
     await tick();
     expect(shown(h)).toEqual(range(41, 101));
     expect(marks(h)).toBe(0);
-    await saved();
+    await saved(h, topic, (r) => r.list.at(-1)?.id === 'w101');
     expect(await copied(h, topic)).toEqual(range(41, 101));
 
     // Read back, each stands once where it was said, as it is since the clear.
@@ -148,7 +148,7 @@ describe('webui page: a change to a message further back than the page has loade
     expect(shown(h)).toEqual(range(1, 101));
     expect(marks(h)).toBe(0);
 
-    await saved();
+    await saved(h, topic, (r) => r.list.length === 101);
     const again = await page(room, topic, { idb: h.idb! });
     await within('the copy is painted', 1000, () => again.painted() > 0);
     expect(shown(again)).toEqual(range(1, 101));
@@ -189,7 +189,7 @@ describe('webui page: a change to a message further back than the page has loade
     const topic = room.createTopic('long').id;
     fill(room, topic, 100);
     const first = await page(room, topic);
-    await saved();
+    await saved(first, topic);
     first.live().closed = true;
 
     clear(room, topic);
@@ -206,7 +206,7 @@ describe('webui page: a change to a message further back than the page has loade
     const topic = room.createTopic('long').id;
     fill(room, topic, 100);
     const first = await page(room, topic);
-    await saved();
+    await saved(first, topic);
     first.live().closed = true;
 
     const busy = (): void => {
@@ -219,7 +219,7 @@ describe('webui page: a change to a message further back than the page has loade
     await within('it is synced', 1000, () => shown(kept).at(-1) === 'w105');
     expect(shown(kept)).toEqual(range(41, 105));
     expect(marks(kept)).toBe(13);
-    await saved();
+    await saved(kept, topic, (r) => r.list.at(-1)?.id === 'w105');
     kept.live().closed = true;
 
     clear(room, topic);

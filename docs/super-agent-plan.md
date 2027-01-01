@@ -49,7 +49,7 @@ Follow the [gateway architecture](gateway-plugin-plan.md) and [v1 wire contract]
 
 **To add an event source**, supply its identity, stable event IDs, target references, a current-state query and access to existing operations. Connect a simulated source without changing the queue, duty loop or global tools. The agent uses behavior instructions to decide urgency, reminders, investigations and briefing format.
 
-During existing checks, main and duty agents use the ordinary `fleetherd plugin-call iteration manage.view` command for progress, blockers and results. Discover other actions with `fleetherd plugin-actions iteration`. This requires no dedicated client, subscription, polling loop or database access. If Iteration is unavailable, report the gap and continue ordinary topic follow-up.
+During existing checks, main and duty agents use the standalone `iterations` CLI (or `fh plugin-call iteration manage.view`) for progress, blockers and results. Discover other actions with `fh plugin-actions iteration`. This requires no dedicated client, subscription, polling loop or database access. Legacy iterations preserve their existing permissions. If Iteration is unavailable, report the gap and continue ordinary topic follow-up.
 
 | Super Agent involvement | What Super Agent does |
 | --- | --- |
@@ -57,7 +57,7 @@ During existing checks, main and duty agents use the ordinary `fleetherd plugin-
 | Assist (default) | Also add tasks, reprioritize and suggest solutions |
 | Manage | Also pause and resume iterations, change dependencies, reassign and retry failed tasks |
 
-**Super Agent stores and applies these levels.** Assist is the default. The operator can change or disable involvement per iteration. Super Agent checks its level before acting. When it only observes, other agents can still edit the queue directly. The [iteration plugin](iteration-plugin-plan.md) exposes shared operations independently of these settings. Gateway tool permission requests follow global settings.
+**Super Agent stores and applies these levels.** Assist is the default. The operator can change or disable involvement per iteration. Super Agent checks its level before acting. When it only observes, it reads progress via `manage.*` while other agents can still edit the queue directly. The [iteration plugin](iteration-plugin-plan.md) exposes shared `manage.*` operations independently of these settings. Gateway tool permission requests follow global settings.
 
 For a stalled iteration, Super Agent reports, suggests a change or acts according to its level. The return briefing separates completed work, pending acceptance and outstanding decisions with links to tasks and evidence. Timestamp stale snapshots when the service is unavailable.
 

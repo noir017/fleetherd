@@ -43,7 +43,7 @@ describe('page test helpers: a reload that waits for its own copy', () => {
       data: JSON.stringify(sync('a1b2c3d4', [message('m1', '<p>kept</p>')], ['a1b2c3d4'])),
       lastEventId: 'a1b2c3d4.1.5',
     });
-    await saved();
+    await saved(first, 'a1b2c3d4');
 
     const idb = new IDBFactory();
     let held = 0;

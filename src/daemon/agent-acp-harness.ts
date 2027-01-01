@@ -48,6 +48,7 @@ import {
   autonomousResultOrigin,
   hasOpenToolCall,
   isRenderableUpdate,
+  NATIVE_TOOLS_SERVER,
   type TurnState,
 } from './agent-acp-translate.js';
 
@@ -92,12 +93,7 @@ export function promptBlocks(
   return blocks;
 }
 
-/**
- * The name the agent's tools are filed under — Claude Code shows `mcp__chat__send_file`. Neutral on
- * purpose: the name is part of what the model reads, and "this is how you send the user a file"
- * says everything it needs, where the gateway's own name would only say where it is running.
- */
-export const NATIVE_TOOLS_SERVER = 'chat';
+export { NATIVE_TOOLS_SERVER };
 
 /**
  * MCP servers handed to the agent in `session/new` and `session/load`: `fleetherd mcp`, which
@@ -770,7 +766,11 @@ export function watchForFoldedPrompt(
   state: TurnState,
   isAwaitingUser: () => boolean,
   /** The adapter holds a turn open while a subagent it started runs: that is no folded prompt. */
-  subagentsRunning: () => boolean = () => false
+  subagentsRunning: () => boolean = () => false,
+  schedule: (fn: () => void, ms: number) => () => void = (fn, ms) => {
+    const id = setTimeout(fn, ms);
+    return () => clearTimeout(id);
+  }
 ): {
   /** Feed every update the turn receives once its prompt is out. */
   observe: (update: SessionUpdate) => void;
@@ -780,17 +780,17 @@ export function watchForFoldedPrompt(
 } {
   const graceMs =
     turnTimeoutMs > 0 ? Math.min(FOLDED_PROMPT_GRACE_MS, turnTimeoutMs / 2) : FOLDED_PROMPT_GRACE_MS;
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  let cancelTimer: (() => void) | undefined;
   let declare: () => void = () => {};
   const folded = new Promise<'folded'>((resolve) => {
     declare = () => resolve('folded');
   });
   const disarm = (): void => {
-    if (timer) clearTimeout(timer);
-    timer = undefined;
+    cancelTimer?.();
+    cancelTimer = undefined;
   };
   const decide = (origin: string): void => {
-    timer = undefined;
+    cancelTimer = undefined;
     if (isAwaitingUser()) return;
     if (hasOpenToolCall(state)) {
       console.log(
@@ -799,7 +799,7 @@ export function watchForFoldedPrompt(
       return;
     }
     if (subagentsRunning()) {
-      timer = setTimeout(() => decide(origin), graceMs);
+      cancelTimer = schedule(() => decide(origin), graceMs);
       return;
     }
     console.log(
@@ -814,7 +814,7 @@ export function watchForFoldedPrompt(
       const origin = autonomousResultOrigin(update);
       if (origin) {
         disarm();
-        timer = setTimeout(() => decide(origin), graceMs);
+        cancelTimer = schedule(() => decide(origin), graceMs);
         return;
       }
       if (isRenderableUpdate(update)) disarm();

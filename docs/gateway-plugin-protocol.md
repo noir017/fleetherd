@@ -697,6 +697,14 @@ their own side-effecting operations keyed by `operationId`. Ledger records are p
    plugin tools with a `3_000` ms timeout fallback, exposes them as `<plugin>_<tool>` without
    `_meta["anthropic/alwaysLoad"]`, validates arguments, routes through `sessions.call`, and caps
    text output at `64 KiB` UTF-8.
+ - **Standalone CLI commands (`contributes.cli`)**: Optional object `{ name, description?, subcommands: [{ name, action, description?, args?, options? }] }`
+   where `name` and subcommand/option names match `/^[a-z][a-z0-9-]{0,63}$/` (`help` and `json` option
+   names and `-h` are reserved), and every `subcommands[].action` references a declared
+   `sessionActions` ID. The gateway generates the shim and `--help`, parses typed args/options plus
+   `--json <json|->` (64 KiB cap), derives `plugin-actions` param docs when `sessionActions[].params`
+   is omitted, skips colliding names (existing `PATH` commands, gateway commands, or earlier plugins),
+   and dispatches through `sessions.call` with identical identity, permissions, timeout, and exit codes.
+   Fixture: [`protocol/gateway-plugins/v1/payloads/plugin-cli.json`](../protocol/gateway-plugins/v1/payloads/plugin-cli.json).
  - **Shared payload fixture**: [`protocol/gateway-plugins/v1/payloads/sessions-call.json`](../protocol/gateway-plugins/v1/payloads/sessions-call.json)
    is verified by the gateway, Go SDK, and TypeScript SDK.
 
@@ -733,10 +741,11 @@ their own side-effecting operations keyed by `operationId`. Ledger records are p
 
  | Method | Direction | Request `params` | Response `result` |
  | --- | --- | --- | --- |
- | `ui.set-entries` | Plugin → Gateway | `{ conversation?, items: [{ id, visible, title?, badge?: number \| "dot" \| null }] }` | `{ ok: true, scope, count }` |
+ | `ui.set-entries` | Plugin → Gateway | `{ conversation?, items: [{ id, visible, title?: LocalizedText, badge?: number \| "dot" \| null }] }` | `{ ok: true, scope, count }` |
  | `ui.action` | Gateway → Plugin | `{ entry, action, context: { operator, actor, pluginId, conversation?, topic?, message? } }` | `{ message?, openView?: { view, topic?, params? } }` |
 
  - **Scope and replacement**: `ui.set-entries` replaces the entire dynamic entry set for the specified scope (`"global"` when `conversation` is omitted, or that specific `conversation`). Conversation-scoped updates require the plugin to own the managed topic or have prior session-action authorization for that conversation.
+ - **Localized titles**: `title` in both `contributes.entries[]` and `ui.set-entries` items accepts `LocalizedText` (a plain string or `{ "default": "...", "<bcp47-locale>": "..." }`, matching the manifest rule). Both TypeScript (`LocalizedText` in `sdk/typescript/src/localized-text.ts`) and Go (`LocalizedText` / `EntryItem.TitleLocalized` in `sdk/go/localized_text.go`) SDKs support this shape.
  - **Action invocation and `openView` validation**: `POST /api/gateway-plugins/entries/action` forwards to `ui.action` with gateway-minted `context`. If the plugin returns `openView`, `openView.view` must be declared in that plugin's `contributes.views`.
  - **HTTP routes and SSE**: `GET /api/gateway-plugins/entries` returns resolved entries across running plugins; changes broadcast `gateway-plugin-entries-changed` over WebUI SSE. Entries clear automatically when a plugin stops, crashes, or is disabled, or when a conversation ends.
  - **Managed-topic human controls**: `POST /api/topics/managed-control` accepts `{ topic, action }` (`"pause" | "resume" | "takeover" | "handback" | "terminate" | "pause-all" | "resume-all"`), enforces B17/B18 human-over-plugin transition rules (`pause-all`/`resume-all` on `primary` topics only), works even when the owning plugin is offline, and re-broadcasts the updated topic list.
@@ -759,7 +768,20 @@ Plugins granted the `topics.manage` capability may query a turn of an owned mana
   - `"unavailable"`: The turn was not found (including pre-restart `turn-<uuid>` after restart), has no recorded reply in history, or is still running without output; `fullReply` is omitted (and `turn` is omitted when the turn itself is not found).
 - **Shared payload fixture**: [`protocol/gateway-plugins/v1/payloads/topics-manage.json`](../protocol/gateway-plugins/v1/payloads/topics-manage.json) (`getTurnFullReply*`) is verified by the gateway, Go SDK (`sdk/go/topics.go`), and TypeScript SDK (`sdk/typescript/src/topics.ts`).
 
-## 22. Ordinary Topic Delegation, Incremental Read & Cross-Session Delivery: `topics.create-ordinary`, `topics.read-messages`, `topics.deliver`
+## 22. Managed Topic Sidebar Status: `topics.set-status`
+
+Plugins granted the `topics.manage` capability may set or clear a short plain-text status label and optional hover tooltip on an owned managed topic via `topics.set-status`. Topic ownership checks are identical to other `topics.*` methods (`-32008` `PERMISSION_DENIED` for unowned or foreign topics).
+
+| Method | Direction | Request `params` | Response `result` |
+| --- | --- | --- | --- |
+| `topics.set-status` | Plugin → Gateway | `{ topicId, text?, tooltip? }` | `{ topicId, status?, changed }` |
+
+- **Validation & plain-text safety**: `text` and `tooltip` accept a `LocalizedText` (plain string or locale map with `default` and BCP-47 keys). `text` is capped at 32 characters and forbids control characters and newlines; `tooltip` is capped at 500 characters and forbids control characters other than `\n`. Supplying `tooltip` without `text` returns `-32602` (`INVALID_PARAMS`). Values are rendered strictly as escaped plain text (never HTML).
+- **Clear & deduplication**: Omitting `text` or setting `text: null` clears the status. Repeated calls with an identical `status` return `{ changed: false }` without persisting or rebroadcasting.
+- **Persistence & inactive plugin hiding**: Status persists with managed-topic metadata across gateway restarts and is preserved across `topics.ensure` metadata updates. When the owning plugin is not active/ready, the gateway omits `status` from WebUI topic metadata so stale status is never shown.
+- **Shared payload fixture**: [`protocol/gateway-plugins/v1/payloads/topics-manage.json`](../protocol/gateway-plugins/v1/payloads/topics-manage.json) (`setStatus*`, `clearStatus*`) is verified by the gateway, Go SDK (`sdk/go/topics.go`), and TypeScript SDK (`sdk/typescript/src/topics.ts`).
+
+## 23. Ordinary Topic Delegation, Incremental Read & Cross-Session Delivery: `topics.create-ordinary`, `topics.read-messages`, `topics.deliver`
 
 Plugins granted the `topics.manage` capability may create ordinary (unmanaged) topics with the same defaults as manual WebUI topic creation, read topic messages incrementally by monotonic message ID cursor, and deliver cross-session messages between main, duty, and executor topics.
 

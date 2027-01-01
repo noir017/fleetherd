@@ -1,6 +1,7 @@
 import { unsafeHTML } from 'lit-html/directives/unsafe-html.js';
 import type { GatewayPluginListItem, GatewayPluginPanelState } from '../../../../workbench.js';
 import { icon } from '../../../icons.js';
+import { resolveLocalizedText } from '../../../../../core/localized-text.js';
 import { html, nothing, render, type TemplateResult } from '../../base/html.js';
 import { DisposableStore, toDisposable } from '../../base/lifecycle.js';
 import {
@@ -11,7 +12,7 @@ import {
   type BadgeTone,
   type StatusTone,
 } from '../../components/index.js';
-import { onLocaleChange, t as tr } from '../../i18n/index.js';
+import { getLocale, onLocaleChange, t as tr } from '../../i18n/index.js';
 import type { PluginContext } from '../../plugins/api.js';
 import type { GatewayPluginsStore } from './store.js';
 import {
@@ -111,7 +112,7 @@ export function createGatewayPluginsView(
       <div class="fh-gwp-list-row-top">
         <span class="fh-gwp-list-name">
           ${renderStatusDot({ status: tone.dot, pulsing: plugin.state === 'starting' })}
-          <span class="fh-gwp-list-name-text">${plugin.name}</span>
+          <span class="fh-gwp-list-name-text">${resolveLocalizedText(plugin.name, getLocale())}</span>
         </span>
         ${renderTag({ label: stateLabel(plugin.state), tone: tone.tag })}
       </div>

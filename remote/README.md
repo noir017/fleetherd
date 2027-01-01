@@ -55,7 +55,7 @@ ssh ──► sh -c '<bootstrap>' ──► fleetherd-remote attach ──unix s
   a gateway config). Commands are looked up on that PATH, not the daemon's. Started from one locked
   OS thread with Pdeathsig, so a crashed daemon takes its agents with it.
 
-Layout, all owner-only: `~/.fleetherd/remote/<version>/{fleetherd-remote,bin/fleetherd,bin/talkcode,skill/}`,
+Layout, all owner-only: `~/.fleetherd/remote/<version>/{fleetherd-remote,bin/fleetherd,bin/talkcode,bundled/<readers>/,skill-super/,agy-plugin/}`,
 `~/.fleetherd/remote/run/<ns>/daemon.{sock,pid,lock,log}`. `<ns>` is the gateway's id
 (`<configDir>/remote-id`), so two gateways on one account never share a daemon. `<version>` is `r` and
 12 hex of the binary's sha256, and nothing else: the build stamps in no package version and no VCS
@@ -148,6 +148,7 @@ Daemon → gateway:
 | `cli-in` / `cli-in-end` | `cid` (+ body) | the shim's stdin |
 | `cli-gone` | `cid` | the shim went away before `cli-exit` |
 | `relay-req` | `id xid path` + body | a relay's response on a path the gateway named, uncompressed; served unchanged if no `relay-res` comes within 15 s |
+| `relay-hdr` | `id tag headers` | observed response headers (`observeHeaders`) for a tagged request (`/__s/<tag>/…`), sent out of band without buffering the response |
 
 ## Operations (`rpc`)
 
@@ -168,7 +169,8 @@ Paths may start with `~/`, resolved against the host's home.
 | `removeLink` | `path owned` | `{outcome, detail}` — the symlink removed only if it points inside `owned` (`removed`), else `kept` / `absent` |
 | `removePath` | `path owned` | `{removed, path}` — one file or directory tree removed only if `path` is strictly inside `owned`; the parent is resolved through symlinks first, and the path itself is not followed |
 | `listFiles` | `path` | `{files: [relative, …]}` — every non-directory entry, slash-separated, without following symlinks |
-| `relay` | `id upstream paths` | `{url}` — a loopback HTTP relay to `upstream` (https, or http to loopback) that forwards everything as it is, streams included, except responses on `paths`, which go to the gateway first (`relay-req`). The same spec under the same id returns the same relay; a different one replaces it. Closed with everything else a gateway started |
+| `sweepSkillLinks` | `path` | `{removed: [link, …]}` — removes dangling symlinks in `path` whose target lies under `~/.fleetherd/remote` (or legacy `~/.talkcode/remote`) |
+| `relay` | `id upstream paths observeHeaders` | `{url}` — a loopback HTTP relay to `upstream` (https, or http to loopback) that forwards everything as it is, streams included, except responses on `paths`, which go to the gateway first (`relay-req`), and response headers named in `observeHeaders` on tagged requests (`/__s/<tag>/…`), which are reported via `relay-hdr`. The same spec under the same id returns the same relay; a different one replaces it. Closed with everything else a gateway started |
 | `run` | `argv` or `bash`, `cwd env unset timeoutMs merge max`, optional body | `{code, signal, timedOut, cancelled, truncated, spawnError, stderr}` + body (the output's end). A non-empty request body is the child's stdin, then closed — a prompt too long for one argv entry (Linux caps it at 128 KB) travels that way |
 
 ## Testing

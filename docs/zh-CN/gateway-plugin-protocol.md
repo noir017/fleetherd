@@ -391,6 +391,7 @@
 - **限额与取消**：`params` 须为 JSON 对象且不超过 `64 KiB`（`65_536` 字节）；默认超时 `5_000` ms（上限 `30_000` ms），超时或调用方断开会向插件转发 `protocol.cancel`。
 - **会话结束事件（`gateway.conversations`）**：声明了 `sessionActions` 的插件可订阅 `source: "gateway.conversations"`（`conversation.ended` / `conversation.deleted`），且仅会收到曾调用过自己的会话事件。
 - **可选 MCP 工具（`contributes.tools`）**：每条 `{ name, description, action, inputSchema }` 必须绑定已声明的 `sessionActions`（`name` 匹配 `/^[a-z][a-z0-9_]{0,63}$/`，`description` ≤ 500 字符，`inputSchema` 仅允许顶层 `object` 与基础类型属性）。`fleetherd mcp` 在 `tools/list` 时以 `3_000` ms 超时查询运行中插件工具、以 `<plugin>_<tool>` 暴露且不加 `_meta["anthropic/alwaysLoad"]`，调用时校验参数并走 `sessions.call`，文本结果上限 `64 KiB` UTF-8。
+- **独立 CLI 命令（`contributes.cli`）**：可选对象 `{ name, description?, subcommands: [{ name, action, description?, args?, options? }] }`，`name`、子命令与选项名匹配 `/^[a-z][a-z0-9-]{0,63}$/`（保留 `--help`、`--json`、`-h`），每条 `action` 必须指向已声明的 `sessionActions` ID。网关自动生成 shim 与 `--help`，校验参数类型并支持 `--json <json|->`（上限 `64 KiB`），在 `sessionActions[].params` 省略时自动生成 `plugin-actions` 参数说明，遇到 `PATH`/网关命令/更早插件同名冲突时跳过并记录诊断，调用完全走 `sessions.call` 通道与相同退出码。样例见 [`protocol/gateway-plugins/v1/payloads/plugin-cli.json`](../../protocol/gateway-plugins/v1/payloads/plugin-cli.json)。
 - **共用样例数据**：[`protocol/gateway-plugins/v1/payloads/sessions-call.json`](../../protocol/gateway-plugins/v1/payloads/sessions-call.json) 供网关、Go SDK 与 TypeScript SDK 共用校验。
 
 ## 19. 视图：`views.asset`、`views.open`、`views.close`、`views.call` 与 `ui.emit`
@@ -426,10 +427,11 @@
 
 | 方法 | 方向 | 请求 `params` | 响应 `result` |
 | --- | --- | --- | --- |
-| `ui.set-entries` | 插件 → 网关 | `{ conversation?, items: [{ id, visible, title?, badge?: number \| "dot" \| null }] }` | `{ ok: true, scope, count }` |
+| `ui.set-entries` | 插件 → 网关 | `{ conversation?, items: [{ id, visible, title?: LocalizedText, badge?: number \| "dot" \| null }] }` | `{ ok: true, scope, count }` |
 | `ui.action` | 网关 → 插件 | `{ entry, action, context: { operator, actor, pluginId, conversation?, topic?, message? } }` | `{ message?, openView?: { view, topic?, params? } }` |
 
 - **作用域与整包替换**：`ui.set-entries` 对目标作用域做全量替换（省略 `conversation` 为 `"global"`，否则仅作用于该 `conversation`）。会话级更新要求插件拥有该托管话题或已在该会话中获得会话动作授权。
+- **多语言标题**：`contributes.entries[]` 与 `ui.set-entries` 的 `title` 均接受 `LocalizedText`（纯字符串或带必填 `"default"` 键的 BCP-47 语言映射对象，与清单规则一致）。TypeScript SDK（`sdk/typescript/src/localized-text.ts`）与 Go SDK（`sdk/go/localized_text.go` 及 `EntryItem.TitleLocalized`）均已提供对应类型与辅助方法。
 - **动作调用与 `openView` 校验**：`POST /api/gateway-plugins/entries/action` 携带网关签发的 `context` 转发到 `ui.action`。若插件返回 `openView`，其中 `openView.view` 必须是同一插件已声明的视图。
 - **HTTP 路由与 SSE**：`GET /api/gateway-plugins/entries` 返回所有运行中插件解析后的入口；入口变更通过 WebUI SSE 推送 `gateway-plugin-entries-changed`。插件停止、崩溃、停用或会话结束时自动清空对应状态。
 - **托管话题人工控制**：`POST /api/topics/managed-control` 接收 `{ topic, action }`（`"pause" | "resume" | "takeover" | "handback" | "terminate" | "pause-all" | "resume-all"`），执行 B17/B18 人高于插件的状态机约束（`pause-all`/`resume-all` 仅限主话题），插件离线时同样可用，成功后立即重播话题列表。
@@ -452,7 +454,20 @@
   - `"unavailable"`：找不到该轮（含重启后用旧 `turn-<uuid>` 查询）、history 中无该轮记录或轮次仍在运行且尚无输出；省略 `fullReply`（找不到该轮时同时省略 `turn`）。
 - **共用样例数据**：[`protocol/gateway-plugins/v1/payloads/topics-manage.json`](../../protocol/gateway-plugins/v1/payloads/topics-manage.json)（`getTurnFullReply*`），由网关、Go SDK（`sdk/go/topics.go`）与 TypeScript SDK（`sdk/typescript/src/topics.ts`）共同校验。
 
-## 22. 普通话题交办、增量读取与跨会话投递：`topics.create-ordinary`、`topics.read-messages`、`topics.deliver`
+## 22. 托管话题侧边栏状态：`topics.set-status`
+
+获得 `topics.manage` 能力的插件可通过 `topics.set-status` 为归属于本插件的托管话题设置或清空短纯文本状态和可选悬停提示。归属校验与其他 `topics.*` 方法一致（不属于本插件或未托管的话题返回 `-32008` `PERMISSION_DENIED`）。
+
+| 方法 | 方向 | 请求 `params` | 响应 `result` |
+| --- | --- | --- | --- |
+| `topics.set-status` | 插件 → 网关 | `{ topicId, text?, tooltip? }` | `{ topicId, status?, changed }` |
+
+- **校验与纯文本安全**：`text` 与 `tooltip` 均接受 `LocalizedText`（纯字符串或含 `default` 及 BCP-47 键的多语言映射）。`text` 上限 32 字符且禁止控制字符与换行；`tooltip` 上限 500 字符且禁止除 `\n` 外的控制字符。仅传 `tooltip` 而不传 `text` 返回 `-32602`（`INVALID_PARAMS`）。前端严格按纯文本转义渲染，绝不解析 HTML。
+- **清空与去重**：省略 `text` 或传 `text: null` 即清空状态。传入与当前完全一致的状态时返回 `{ changed: false }`，不重复落盘或广播。
+- **持久化与插件停用隐藏**：状态随托管话题元数据持久化，跨重启保留，且在 `topics.ensure` 更新元数据时保持不丢；当所属插件未运行或已停用时，网关向 WebUI 省略 `status`，不显示陈旧状态。
+- **共用样例数据**：[`protocol/gateway-plugins/v1/payloads/topics-manage.json`](../../protocol/gateway-plugins/v1/payloads/topics-manage.json)（`setStatus*`、`clearStatus*`），由网关、Go SDK（`sdk/go/topics.go`）与 TypeScript SDK（`sdk/typescript/src/topics.ts`）共同校验。
+
+## 23. 普通话题交办、增量读取与跨会话投递：`topics.create-ordinary`、`topics.read-messages`、`topics.deliver`
 
 获得 `topics.manage` 能力的插件可沿用手动建话题规则创建普通（非托管）话题、按单调递增的消息 ID 游标增量读取话题消息，并在主对话、值班与执行者话题之间投递跨会话消息。
 

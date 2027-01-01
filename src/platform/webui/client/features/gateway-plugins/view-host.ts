@@ -1,3 +1,4 @@
+import { isLocalizedText, resolveLocalizedText, type LocalizedText } from '../../../../../core/localized-text.js';
 import { icon } from '../../../icons.js';
 import { html, nothing, render, type TemplateResult } from '../../base/html.js';
 import { type Disposable, DisposableStore, toDisposable } from '../../base/lifecycle.js';
@@ -43,7 +44,7 @@ const HINT_PREFIX = 'fh-gwp-view-assets:';
 export interface PluginViewHostOptions {
   readonly plugin: string;
   readonly view: string;
-  readonly title?: string;
+  readonly title?: LocalizedText;
   readonly topic?: string;
   readonly params?: Record<string, unknown>;
   readonly runtime: PluginViewRuntime;
@@ -58,7 +59,7 @@ export interface PluginViewHostOptions {
 interface OpenApiResponse {
   readonly ok?: boolean;
   readonly instance?: string;
-  readonly title?: string;
+  readonly title?: LocalizedText;
   readonly assets?: { readonly html?: string; readonly js?: string; readonly css?: string };
   readonly code?: string;
   readonly error?: string;
@@ -152,10 +153,13 @@ export class PluginViewHost implements Disposable, LivePluginViewHostHandle {
   private _lastVisible = true;
   private _theme: ViewTheme | null = null;
   private _scroll: Array<readonly [Element, number, number]> = [];
+  private _manifestTitle: LocalizedText | undefined;
+  private _pluginTitleOverride: string | undefined;
 
   constructor(opts: PluginViewHostOptions) {
     this._opts = opts;
     this._params = opts.params;
+    this._manifestTitle = opts.title;
     this._doc = opts.deps?.doc ?? document;
     this._win = opts.deps?.win ?? window;
     this._fetchFn = opts.deps?.fetchFn ?? ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init));
@@ -281,7 +285,12 @@ export class PluginViewHost implements Disposable, LivePluginViewHostHandle {
     }
     this._instance = opened.instance;
     this._startHeartbeat();
-    if (opened.title) this._opts.onTitleChange?.(opened.title);
+    if (opened.title) {
+      this._manifestTitle = opened.title;
+      if (!this._pluginTitleOverride) {
+        this._opts.onTitleChange?.(resolveLocalizedText(opened.title, getLocale()));
+      }
+    }
     const { assets } = opened;
     this._remember(assets);
     try {
@@ -331,7 +340,7 @@ export class PluginViewHost implements Disposable, LivePluginViewHostHandle {
   }
 
   private async _requestOpen(): Promise<
-    | { readonly ok: true; readonly instance: string; readonly title?: string; readonly assets: NonNullable<OpenApiResponse['assets']> }
+    | { readonly ok: true; readonly instance: string; readonly title?: LocalizedText; readonly assets: NonNullable<OpenApiResponse['assets']> }
     | { readonly ok: false; readonly state: PluginViewHostState; readonly detail: string }
   > {
     const payload: Record<string, unknown> = { plugin: this._opts.plugin, view: this._opts.view };
@@ -353,7 +362,12 @@ export class PluginViewHost implements Disposable, LivePluginViewHostHandle {
       const f = classifyOpenFailure(res.status, body);
       return { ok: false, state: f.state, detail: f.detail };
     }
-    const title = typeof body.title === 'string' && body.title ? body.title : undefined;
+    const title =
+      typeof body.title === 'string' && body.title
+        ? body.title
+        : isLocalizedText(body.title)
+          ? body.title
+          : undefined;
     return { ok: true, instance: body.instance, assets: body.assets, ...(title ? { title } : {}) };
   }
 
@@ -387,8 +401,8 @@ export class PluginViewHost implements Disposable, LivePluginViewHostHandle {
       },
       downloadFile: (purpose, options) => downloadViewFile(streamDeps, instance, purpose, options),
       openTopic: (raw) => {
-        const slash = raw.lastIndexOf('/');
-        const topicId = (slash >= 0 ? raw.slice(slash + 1) : raw).trim();
+        const sep = Math.max(raw.lastIndexOf('/'), raw.lastIndexOf('#'));
+        const topicId = (sep >= 0 ? raw.slice(sep + 1) : raw).trim();
         if (live() && topicId) void this._opts.ctx?.topics.open(topicId);
       },
       openSettings: () => {
@@ -398,7 +412,10 @@ export class PluginViewHost implements Disposable, LivePluginViewHostHandle {
         if (live()) this._opts.onOpenView?.(view, options);
       },
       setTitle: (title) => {
-        if (live() && title) this._opts.onTitleChange?.(title);
+        if (live() && title) {
+          this._pluginTitleOverride = title;
+          this._opts.onTitleChange?.(title);
+        }
       },
       close: () => {
         if (live()) this._opts.onClose?.();
@@ -553,6 +570,9 @@ export class PluginViewHost implements Disposable, LivePluginViewHostHandle {
       toDisposable(
         onLocaleChange((locale) => {
           this._paintOverlay();
+          if (!this._pluginTitleOverride && this._manifestTitle !== undefined) {
+            this._opts.onTitleChange?.(resolveLocalizedText(this._manifestTitle, locale));
+          }
           this._emit({ type: 'locale', locale });
         }),
       ),
@@ -825,7 +845,7 @@ export class GatewayPluginViewEditor implements GatewayPluginPanelComponent {
     this._host?.dispose();
     this._host = null;
     this._input = input;
-    this._panelCtx?.api.setTitle(input.title ?? input.view);
+    this._panelCtx?.api.setTitle(input.title ? resolveLocalizedText(input.title, getLocale()) : input.view);
 
     const adopted = panelId ? placement?.adoptParkedHost(panelId) : null;
     if (adopted instanceof PluginViewHost) {

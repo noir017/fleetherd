@@ -121,12 +121,10 @@ import type {
   ModelPicker,
   ModelPickerList,
   ModelPickerResult,
-  ReviewPanel,
   SessionOptionList,
   SessionOptionPeek,
   SessionOptionPicker,
   SessionOptionResult,
-  ReviewPanelList,
   TopicSetupResult,
   WorkdirBrowseResult,
   WorkdirCreateResult,
@@ -169,7 +167,6 @@ import type {
   ClickRequest,
   LaunchSnapshot,
   MessagesPage,
-  ReviewOpRequest,
   ScheduleTargetRequest,
   SendRequest,
   TopicSnapshot,
@@ -342,6 +339,8 @@ interface Stored {
   seq: number;
   /** True when typing in the topic does not answer or clear this button message. */
   buttonsOnly?: boolean;
+  /** True when `text` changed in `revise()` and `msg.html` has not been re-rendered yet. */
+  dirty?: boolean;
 }
 
 /**
@@ -738,8 +737,6 @@ export class WebRoom {
   private voiceTranscriber: VoiceTranscriber | null = null;
   /** The daemon's managed skills and every operation on them — see `useSkillsPanel`. */
   private skillsPanel: SkillsPanel | null = null;
-  /** The automatic reviews the daemon recorded — see `useReviewPanel`. */
-  private reviewPanel: ReviewPanel | null = null;
   /** The conversation library, for the history page — see `useHistoryPanel`. */
   private historyPanel: HistoryPanel | null = null;
   /** The files of each topic's machine, for the file window — see `useFilesPanel`. */
@@ -2013,37 +2010,9 @@ export class WebRoom {
   }
 
   /**
-   * Accept the daemon's automatic reviews, for the Reviews tab.
-   *
-   * The list is rebuilt from `history.db` on every request. The one operation is dismissing a
-   * preference suggestion from the pending list, which writes `reviews.json` and nothing else. No
-   * operation here reaches a skill or starts a review — a review is written by the sweep, through
-   * the skill store's own rules, and undoing one is the `fleetherd skills revert` command the row
-   * names. A page that could trigger a review would be a second writer, which AGENTS.md invariant 8
-   * does not allow.
-   */
-  useReviewPanel(panel: ReviewPanel): void {
-    this.reviewPanel = panel;
-  }
-
-  /** Every recorded review. `enabled: false` when the daemon offered none. */
-  reviews(): ReviewPanelList {
-    if (!this.reviewPanel) return { enabled: false, running: false, reviews: [], pending: [] };
-    return this.reviewPanel.list();
-  }
-
-  /** Dismiss a pending suggestion or revert an applied skill change, answering with the fresh list. */
-  async reviewOp(op: ReviewOpRequest): Promise<{ ok: true; list: ReviewPanelList } | { ok: false; error: string }> {
-    if (!this.reviewPanel) return { ok: false, error: 'this daemon has no conversation library, so there are no reviews' };
-    if (op.action === 'dismiss') return { ok: true, list: this.reviewPanel.dismiss(op.text) };
-    if (!this.reviewPanel.revert) return { ok: false, error: 'review revert is not available in this daemon' };
-    return this.reviewPanel.revert(op.name, op.id);
-  }
-
-  /**
    * Accept the conversation library, for the history page.
    *
-   * A facade like the panels above, and read-only like the Reviews tab: the library is written as
+   * A facade like the panels above, and read-only: the library is written as
    * turns happen, and nothing the page sends adds, changes or deletes a row. A topic cleared from
    * the switcher is still in here — that is the point of the page — but the only way back into one
    * is a topic this instance still lists, which `session.topic` carries.
@@ -2813,7 +2782,7 @@ export class WebRoom {
     const seqs: number[] = [];
     for (const rec of room.stored.values()) {
       if (!touched.has(rec.msg.id)) continue;
-      messages.push(rec.msg);
+      messages.push(materialize(rec));
       seqs.push(rec.seq);
     }
     return { messages, seqs, ...(gone.size > 0 ? { gone: [...gone] } : {}) };
@@ -2833,7 +2802,7 @@ export class WebRoom {
     return {
       topic: topicId,
       epoch: this.startedAt,
-      messages: slice.map((s) => s.msg),
+      messages: slice.map((s) => materialize(s)),
       hasMore: start > 0,
       ...(oldestSeq !== undefined ? { oldestSeq } : {}),
       totalCount: newsIn(all),
@@ -2875,7 +2844,7 @@ export class WebRoom {
     let start = Math.max(0, all.length - SYNC_WINDOW_MESSAGES);
     let bytes = 0;
     for (let i = all.length - 1; i >= start; i -= 1) {
-      const len = all[i]!.msg.html.length;
+      const len = materialize(all[i]!).html.length;
       if (all.length - i > MIN_WINDOW_MESSAGES && bytes + len > SYNC_WINDOW_MAX_BYTES) {
         start = i + 1;
         break;
@@ -2896,7 +2865,7 @@ export class WebRoom {
     }
     const asks = this.pendingAsks(room);
     return {
-      messages: slice.map((s) => s.msg),
+      messages: slice.map((s) => materialize(s)),
       // Which run of the daemon the ids in `messages` belong to. The page caches transcripts
       // and `nextId` restarts at `w1` every process, so without this a cached `w3` and a fresh
       // `w3` are indistinguishable to it — see the field's comment in `protocol.ts`.
@@ -2967,7 +2936,7 @@ export class WebRoom {
 
   /** Announce a message the topic already had, as it is now. Only `post` announces one without its place. */
   private emitChange(topicId: string, rec: Stored): void {
-    this.emit(topicId, { t: 'msg', msg: rec.msg, seq: rec.seq });
+    this.emit(topicId, { t: 'msg', msg: materialize(rec), seq: rec.seq });
   }
 
   /**
@@ -3151,16 +3120,16 @@ export class WebRoom {
     text: string,
     buttons?: ButtonSpec[],
     screen?: SettingsScreen,
-    more: { workdir?: WorkdirScreen; handoff?: AgentHandoffAction; ask?: AskCard; pluginCard?: PluginCard } = {}
+    more: { workdir?: WorkdirScreen; handoff?: AgentHandoffAction; ask?: AskCard; pluginCard?: PluginCard; buttonsOnly?: boolean } = {}
   ): void {
-    const { workdir, handoff, ask, pluginCard } = more;
+    const { workdir, handoff, ask, pluginCard, buttonsOnly } = more;
     const room = this.roomOf(topicId);
     const rec = this.mustFind(room, id, 'edit');
     rec.text = text;
     // A tool or report bubble stays one: its kind was given on the send, and every edit after it
     // is the same bubble with another line or another ✓ (see SendOptions in adapter.ts).
-    const html = webMessageHtml(rec.msg.kind, text, ask, pluginCard);
-    rec.msg = { ...rec.msg, html, ...(buttons ? { buttons } : {}) };
+    rec.msg = { ...rec.msg, ...(buttons ? { buttons } : {}) };
+    rec.dirty = true;
     if (screen) {
       rec.msg.settings = screen;
       delete rec.msg.wasSettings;
@@ -3194,6 +3163,7 @@ export class WebRoom {
     } else {
       delete rec.msg.pluginCard;
     }
+    if (buttonsOnly) rec.buttonsOnly = true;
     room.stored.set(id, rec);
     this.enqueue(room, topicId, id);
     this.keep(topicId);
@@ -3512,7 +3482,8 @@ export class WebRoom {
 
   /** The rendered body of a message, for quoting it. Empty when it is no longer held. */
   htmlOf(topicId: string, id: string): string {
-    return this.roomOf(topicId).stored.get(id)?.msg.html ?? '';
+    const rec = this.roomOf(topicId).stored.get(id);
+    return rec ? materialize(rec).html : '';
   }
 
   /**
@@ -3828,7 +3799,7 @@ export class WebRoom {
     for (const topicId of due) {
       const room = this.rooms.get(topicId);
       if (!room || !this.topics.has(topicId)) continue;
-      const kept = [...room.stored.values()].map((s) => ({ text: s.text, msg: { ...s.msg, g: s.msg.g ?? this.startedAt } }));
+      const kept = [...room.stored.values()].map((s) => ({ text: s.text, msg: { ...materialize(s), g: s.msg.g ?? this.startedAt } }));
       if (now) {
         store.saveNow(topicId, kept);
         continue;
@@ -4296,7 +4267,7 @@ function withBodies(room: Room, entries: readonly BacklogEntry[]): Array<{ seq: 
       continue;
     }
     const rec = room.stored.get(ev.id);
-    if (rec) out.push({ seq, ev: { t: 'msg', msg: rec.msg, ...(ev.seq !== undefined ? { seq: ev.seq } : {}) } });
+    if (rec) out.push({ seq, ev: { t: 'msg', msg: materialize(rec), ...(ev.seq !== undefined ? { seq: ev.seq } : {}) } });
   }
   return out;
 }
@@ -4497,3 +4468,11 @@ async function listRoot(
 
 export { inlineImageType } from './file-kinds.js';
 export { TopicStore, type Topic } from './topics.js';
+function materialize(rec: Stored): WebMessage {
+  if (rec.dirty) {
+    rec.msg = { ...rec.msg, html: webMessageHtml(rec.msg.kind, rec.text, rec.msg.ask, rec.msg.pluginCard) };
+    rec.dirty = false;
+  }
+  return rec.msg;
+}
+

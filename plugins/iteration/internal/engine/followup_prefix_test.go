@@ -334,7 +334,7 @@ func TestFollowUpPrefixCandidateSwitchAndPinnedAgent(t *testing.T) {
 		mu.Unlock()
 		if strings.HasPrefix(text, "Review version") {
 			// Reject first version of each task once, accept the rework.
-			if strings.Contains(text, "version 1") {
+			if strings.HasPrefix(text, "Review version 1 ") {
 				r.toolVerdict(topicID, "reject", "please refine")
 				return "rejected v1", nil
 			}

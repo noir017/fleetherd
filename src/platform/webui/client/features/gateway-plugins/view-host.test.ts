@@ -24,7 +24,9 @@ interface WebviewClient {
   onLocaleChange(handler: (locale: string) => void): () => void;
   onVisibilityChange(handler: (visible: boolean) => void): () => void;
   onParamsChange(handler: (params: unknown) => void): () => void;
+  openTopic(topicId: string): void;
   openView(view: string, options?: unknown): void;
+  setTitle(title: string): void;
 }
 
 const INSTANCE = 'a'.repeat(64);
@@ -48,6 +50,7 @@ function harness(
   opts: {
     readonly topic?: string;
     readonly params?: Record<string, unknown>;
+    readonly onTitleChange?: (title: string) => void;
     readonly onOpenView?: (view: string, o: unknown) => void;
     readonly ctx?: PluginContext;
   } = {},
@@ -98,6 +101,7 @@ function harness(
     ...(opts.params ? { params: opts.params } : {}),
     runtime,
     deps: { doc: document, win: window, fetchFn, heartbeatMs: 0 },
+    ...(opts.onTitleChange ? { onTitleChange: opts.onTitleChange } : {}),
     ...(opts.onOpenView ? { onOpenView: opts.onOpenView } : {}),
     ...(opts.ctx ? { ctx: opts.ctx } : {}),
   });
@@ -253,6 +257,24 @@ describe('PluginViewHost', () => {
     h.host.dispose();
   });
 
+  it('opens a topic from a conversation key, a channel/topic address, or a bare id', async () => {
+    const open = vi.fn();
+    const ctx = {
+      events: { on: () => ({ dispose: () => undefined }) },
+      topics: { open },
+    };
+    const h = harness({ ctx: ctx as unknown as PluginContext });
+    await openAndMount(h);
+    h.client().openTopic('web#main#a3cd128e');
+    h.client().openTopic('web:main/a3cd128e');
+    h.client().openTopic('a3cd128e');
+    h.client().openTopic('web#main#');
+    expect(open.mock.calls).toEqual([['a3cd128e'], ['a3cd128e'], ['a3cd128e']]);
+    h.host.dispose();
+    h.client().openTopic('web#main#after-dispose');
+    expect(open).toHaveBeenCalledTimes(3);
+  });
+
   it('shows why it cannot open: plugin stopped, refused, topic gone, or a module without defineView', async () => {
     const h = harness({ topic: 'gone' });
     h.answer = () => jsonResponse({ ok: false, code: 'unknown_topic', error: 'Topic not found.' }, 404);
@@ -286,5 +308,39 @@ describe('PluginViewHost', () => {
     expect(bare.state()).toBe('rejected');
     expect(bare.element.textContent).toContain('defineView');
     bare.dispose();
+  });
+
+  it('updates localized manifest view title immediately on locale switch while respecting plugin setTitle overrides', async () => {
+    setLocale('en');
+    const titles: string[] = [];
+    const h = harness({
+      onTitleChange: (t) => titles.push(t),
+    });
+    h.answer = (url) =>
+      url === '/api/gateway-plugins/views/open'
+        ? jsonResponse({
+            ok: true,
+            instance: INSTANCE,
+            title: { default: 'Iterations', 'zh-CN': '迭代' },
+            assets: { html: '<div class="slot"></div>', js: JS, css: CSS },
+          })
+        : jsonResponse({ ok: true });
+    await openAndMount(h);
+    expect(titles).toEqual(['Iterations']);
+
+    setLocale('zh-CN');
+    expect(titles).toEqual(['Iterations', '迭代']);
+
+    setLocale('en');
+    expect(titles).toEqual(['Iterations', '迭代', 'Iterations']);
+
+    // Once the view sets its own dynamic title, locale switch does not overwrite it.
+    h.client().setTitle('Custom Run #42');
+    expect(titles[titles.length - 1]).toBe('Custom Run #42');
+    setLocale('zh-CN');
+    expect(titles[titles.length - 1]).toBe('Custom Run #42');
+
+    setLocale('en');
+    h.host.dispose();
   });
 });

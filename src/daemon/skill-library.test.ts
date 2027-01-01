@@ -82,7 +82,6 @@ describe('search', () => {
       ['quantum chromodynamics', []],
       ['检查部署', ['deploy-check']],
     ]);
-    expect(library.missesOf('web#main#a', T0)).toEqual(['quantum chromodynamics']);
   });
 
   it('names what reaches each asker on a miss: another harness, and a caller outside the gateway', () => {

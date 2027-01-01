@@ -12,7 +12,6 @@ function makeWorkbench() {
     useScheduleLookup: vi.fn(),
     useSchedulePanel: vi.fn(),
     useSkillsPanel: vi.fn(),
-    useReviewPanel: vi.fn(),
     useHistoryPanel: vi.fn(),
     useFilesPanel: vi.fn(),
     useInstructionsPanel: vi.fn(),
@@ -40,8 +39,6 @@ function makeDeps(instance: string, rawConfig: Record<string, unknown>): Workben
     registry: {} as WorkbenchWiringDeps['registry'],
     schedules: undefined,
     history: undefined,
-    reviews: undefined,
-    reviewState: undefined,
     skillsRepo: { write: vi.fn() } as unknown as WorkbenchWiringDeps['skillsRepo'],
     voice: { isConfigured: () => false, transcribeBuffer: vi.fn() } as unknown as WorkbenchWiringDeps['voice'],
     killTopicTree: vi.fn(() => []),
@@ -316,5 +313,51 @@ describe('attachWorkbench — managed topic display grouping metadata', () => {
       pluginActive: false,
     });
     expect(lookup({ channel: 'main', thread: 'other-work' }).section).toBeUndefined();
+  });
+
+  it('exposes managed.status only while the owning plugin is active', () => {
+    const useManagedTopicLookup = vi.fn();
+    const wb = { ...makeWorkbench(), useManagedTopicLookup };
+    let ready = true;
+    const record = {
+      pluginId: 'iteration',
+      key: 'iter:i1:main',
+      role: 'primary' as const,
+      scopeId: 'i1',
+      createdAt: 1000,
+      status: { text: '2/30', tooltip: { default: 'Remaining: 2', 'zh-CN': '剩余：2' } },
+    };
+    const deps = makeDeps('web', {
+      platforms: { web: { type: 'webui', token: 'secret-token-for-test' } },
+      agents: [{ id: 'cc', harness: 'claude' }],
+      routing: { default: 'cc' },
+    });
+    attachWorkbench(wb, {
+      ...deps,
+      registry: {
+        managedForRef: () => record,
+      } as unknown as WorkbenchWiringDeps['registry'],
+      plugins: {
+        isPluginReady: () => ready,
+        topicSectionOf: () => 'iterate',
+        topics: () => undefined,
+        subscribe: () => () => {},
+        subscribeEntries: () => () => {},
+      } as unknown as WorkbenchWiringDeps['plugins'],
+    });
+
+    const lookup = useManagedTopicLookup.mock.calls[0]?.[0] as (ref: { channel: string; thread?: string }) => {
+      status?: { text: unknown; tooltip?: unknown };
+      pluginActive: boolean;
+    };
+    expect(lookup({ channel: 'main', thread: 'iter-main' })).toMatchObject({
+      pluginActive: true,
+      status: { text: '2/30', tooltip: { default: 'Remaining: 2', 'zh-CN': '剩余：2' } },
+    });
+
+    ready = false;
+    const inactive = lookup({ channel: 'main', thread: 'iter-main' });
+    expect(inactive.pluginActive).toBe(false);
+    expect(inactive.status).toBeUndefined();
   });
 });

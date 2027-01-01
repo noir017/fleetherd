@@ -234,7 +234,9 @@ describe('WebPush', () => {
     if (process.getuid?.() === 0) {
       const write = fs.writeFileSync;
       vi.spyOn(fs, 'writeFileSync').mockImplementation(((...args: Parameters<typeof write>) => {
-        if (args[0] === roKey) throw Object.assign(new Error(`EACCES: permission denied, open '${roKey}'`), { code: 'EACCES' });
+        if (typeof args[0] === 'string' && args[0].startsWith(roKey)) {
+          throw Object.assign(new Error(`EACCES: permission denied, open '${args[0]}'`), { code: 'EACCES' });
+        }
         return write(...args);
       }) as typeof write);
     }

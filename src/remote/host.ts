@@ -24,6 +24,11 @@ const FILE_CHUNK = 8 << 20;
 export const EDIT_WRITE_MAX = FILE_CHUNK;
 /** What `readPieces` asks for at a time: small enough that a slow link answers each within its timeout. */
 const PIECE = 1 << 20;
+/** Only bare `fleetherd mcp` is a long-lived session that can cross a restart; every other command is one-shot. */
+export function isMcpCli(argv: readonly string[]): boolean {
+  return argv.length === 1 && argv[0] === 'mcp';
+}
+const CLI_RESTART_UNKNOWN = 'fleetherd: the gateway is restarting; the command outcome is unknown\n';
 
 export interface SpawnOptions {
   cwd?: string;
@@ -151,7 +156,7 @@ export interface HostHandover {
 /** What a restart keeps running on a host: processes, native-tools sessions, `run` requests. */
 export interface HostKeep {
   child(id: string): boolean;
-  cli(token: string): boolean;
+  cli(token: string, argv: readonly string[]): boolean;
   run?(rid: string): boolean;
 }
 
@@ -559,6 +564,15 @@ export class RemoteHost extends EventEmitter {
     return (res as { removed?: string[] }).removed ?? [];
   }
 
+  /** Synchronize per-gateway plugin CLI shims in `run/<ns>/bin` on this host. */
+  async syncPluginCli(
+    names: readonly string[]
+  ): Promise<{ active: string[]; skipped: Array<{ name: string; path: string }> }> {
+    const { res } = await this.rpc('syncPluginCli', { argv: [...names] });
+    const r = res as { active?: string[]; skipped?: Array<{ name: string; path: string }> } | undefined;
+    return { active: r?.active ?? [], skipped: r?.skipped ?? [] };
+  }
+
   /**
    * `onSent` is told the request's id once it is on the link: from then on a restart can leave it
    * running for the next process (handOver `keep.run`), which claims its answer with takeBackRun.
@@ -776,11 +790,11 @@ export class RemoteHost extends EventEmitter {
     this.unsent.length = 0;
     const clis: HostHandover['clis'] = [];
     for (const [cid, c] of [...this.clis]) {
-      if (keep.cli(c.open.token)) {
+      if (isMcpCli(c.open.argv) && keep.cli(c.open.token, c.open.argv)) {
         c.hush();
         clis.push({ cid, ...c.open, ...(c.tail.length > 0 ? { tail: c.tail.toString('base64') } : {}) });
       } else {
-        this.conn.send({ t: 'cli-out', cid, fd: 2 }, Buffer.from('fleetherd: the gateway is restarting; run this again in a moment\n'));
+        this.conn.send({ t: 'cli-out', cid, fd: 2 }, Buffer.from(CLI_RESTART_UNKNOWN));
         this.conn.send({ t: 'cli-exit', cid, code: 1 });
         c.hush();
       }
@@ -837,6 +851,11 @@ export class RemoteHost extends EventEmitter {
     }
     for (const c of h.clis) {
       const { cid, tail, ...open } = c;
+      if (!isMcpCli(open.argv)) {
+        this.conn.send({ t: 'cli-out', cid, fd: 2 }, Buffer.from(CLI_RESTART_UNKNOWN));
+        this.conn.send({ t: 'cli-exit', cid, code: 1 });
+        continue;
+      }
       this.serveCli(cid, open, tail ? Buffer.from(tail, 'base64') : undefined);
     }
     for (const rid of h.runs ?? []) {

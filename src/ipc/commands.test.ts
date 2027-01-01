@@ -80,21 +80,22 @@ describe('help topics', () => {
     }
     // super skill no longer forces an upfront `fleetherd help tasks` hop and documents batching + stdin `-`.
     const superSkill = readFileSync(fileURLToPath(new URL('../../skill-super/SKILL.md', import.meta.url)), 'utf8');
-    expect(superSkill).not.toMatch(/run\s+`fleetherd help tasks`\s+once before the first one/i);
+    expect(superSkill).not.toMatch(/run\s+`(?:fh|fleetherd) help tasks`\s+once before the first one/i);
     expect(superSkill).toContain("<<'EOF'");
     expect(superSkill).toContain('last 20 lines of each message');
   });
 
   it('a topic page carries its commands, their flags and its rules', () => {
     const page = renderHelpTopic('schedule')!;
-    expect(page).toContain('fleetherd schedule <action> [id]');
+    expect(page).toContain('fh schedule <action> [id]');
     expect(page).toContain('--cron <expr>');
     expect(page).toContain('-c, --channel <id>');
     // The rule that makes the whole feature worth having must be on the page the agent reads.
     expect(page).toMatch(/rather than a scheduling tool built into your own harness/);
-    expect(page).toMatch(/lives 24h/);
+    expect(page).toMatch(/--prompt with --session fixed/);
+    expect(page).not.toMatch(/lives 24h/);
     // Where the accepted models are listed, so nobody passes a wrong one to read the refusal's list.
-    expect(page).toMatch(/--model <id>\s+add\/edit: .*`fleetherd task-agents <agent>`/);
+    expect(page).toMatch(/--model <id>\s+add\/edit: .*`fh task-agents <agent>`/);
   });
 
   it('opens the long pages with a quick reference of at most HELP_QUICK_MAX lines', () => {
@@ -104,24 +105,24 @@ describe('help topics', () => {
     }
     for (const t of HELP_TOPICS.filter((x) => x.quick)) {
       const lines = renderHelpTopic(t.name)!.split('\n');
-      expect(lines[2], t.name).toMatch(/^Quick reference \(`fleetherd help \S+ <(command|action)>`/);
+      expect(lines[2], t.name).toMatch(/^Quick reference \(`fh help \S+ <(command|action)>`/);
       const block = lines.slice(2, lines.indexOf('', 2));
       expect(block.length, t.name).toBeLessThanOrEqual(HELP_QUICK_MAX);
-      for (const line of block.slice(1)) expect(line, t.name).toMatch(/^ {2}fleetherd \S.*  # \S/);
+      for (const line of block.slice(1)) expect(line, t.name).toMatch(/^ {2}fh \S.*  # \S/);
     }
-    expect(renderHelpTopic('schedule')).toMatch(/^Quick reference \(`fleetherd help schedule <action>`/m);
-    expect(renderHelpTopic('tasks')).toMatch(/^Quick reference \(`fleetherd help tasks <command>`/m);
+    expect(renderHelpTopic('schedule')).toMatch(/^Quick reference \(`fh help schedule <action>`/m);
+    expect(renderHelpTopic('tasks')).toMatch(/^Quick reference \(`fh help tasks <command>`/m);
   });
 
   it('shows one command of a page: its options, its examples and the notes about it', () => {
     const part = renderHelpCommand('tasks', 'task-read')!;
-    expect(part).toMatch(/^task-read — one part of `fleetherd help tasks`/);
-    expect(part).toContain('  fleetherd task-read <topic>');
+    expect(part).toMatch(/^task-read — one part of `fh help tasks`/);
+    expect(part).toContain('  fh task-read <topic>');
     expect(part).toContain('--reply');
-    expect(part).toMatch(/^Examples:\n {2}fleetherd task-read <topic> --reply/m);
+    expect(part).toMatch(/^Examples:\n {2}fh task-read <topic> --reply/m);
     expect(part).toMatch(/`task-read <topic> --reply` is the last turn/);
     // Not the other commands, their flags or the notes only about them.
-    expect(part).not.toContain('fleetherd task-new <text>');
+    expect(part).not.toContain('fh task-new <text>');
     expect(part).not.toContain('--worktree');
     expect(part).not.toMatch(/task-new proposes ONE sub-task/);
     // A rule about the whole topic, naming no command or flag, comes along.
@@ -132,7 +133,7 @@ describe('help topics', () => {
 
   it('shows one action of a command typed `<command> <action>`, with that action\'s options only', () => {
     const log = renderHelpCommand('schedule', 'log')!;
-    expect(log).toContain('  fleetherd schedule log <id> [--run <n>]');
+    expect(log).toContain('  fh schedule log <id> [--run <n>]');
     expect(log).toContain('--run <n>');
     expect(log).toContain('-c, --channel <id>');
     expect(log).not.toContain('--cron');
@@ -144,13 +145,14 @@ describe('help topics', () => {
     expect(add).toContain('--cron <expr>');
     expect(add).not.toContain('--run <n>');
     expect(add).not.toContain('--wait [duration]');
-    expect(add).toMatch(/lives 24h/);
-    expect(add).toMatch(/^Examples:\n {2}fleetherd schedule add /m);
+    expect(add).toMatch(/--prompt with --session fixed/);
+    expect(add).not.toMatch(/lives 24h/);
+    expect(add).toMatch(/^Examples:\n {2}fh schedule add /m);
 
     // `sessions read` is typed two ways; the shared read filters are read's alone.
     const read = renderHelpCommand('sessions', 'read')!;
-    expect(read).toContain('  fleetherd sessions read <session> [--around <message>] [--window]');
-    expect(read).toContain('  fleetherd sessions read <session> [filters]');
+    expect(read).toContain('  fh sessions read <session> [--around <message>] [--window]');
+    expect(read).toContain('  fh sessions read <session> [filters]');
     expect(read).toContain('--role <role>');
     const search = renderHelpCommand('sessions', 'search')!;
     expect(search).toContain('--tools');
@@ -158,7 +160,7 @@ describe('help topics', () => {
     expect(search).not.toMatch(/^ {6}--around/m);
 
     // A `|` inside the brackets of a synopsis does not split it.
-    expect(renderHelpCommand('skills', 'patch')).toContain('  fleetherd skills patch <name> --version … (--content … | --replace <old> <new>)');
+    expect(renderHelpCommand('skills', 'patch')).toContain('  fh skills patch <name> --version … (--content … | --replace <old> <new>)');
     expect(renderHelpCommand('skills', 'replace')).toBeUndefined();
   });
 
@@ -222,22 +224,6 @@ describe('task commands', () => {
       forward: 'web:main/t2',
     });
     expect(spec('task-status').build(['web:main/t1'], {})).toEqual({ kind: 'task-status', topic: 'web:main/t1' });
-  });
-
-  it('builds task-new’s review loop and task-verdict, refusing the halves that cannot run alone', () => {
-    expect(spec('task-new').build(['go'], { agent: 'cc', reviewBy: 'cx', review: 'check it', rounds: 2 })).toEqual({
-      kind: 'task-new',
-      agent: 'cc',
-      text: 'go',
-      reviewBy: 'cx',
-      review: 'check it',
-      rounds: 2,
-    });
-    expect(() => spec('task-new').build(['go'], { reviewBy: 'cx' })).toThrow(/--review-by and --review go together/);
-    expect(() => spec('task-new').build(['go'], { review: 'check it' })).toThrow(/--review-by and --review go together/);
-    expect(() => spec('task-new').build(['go'], { rounds: 2 })).toThrow(/--rounds applies only with --review-by/);
-    expect(spec('task-verdict').build(['changes'], {})).toEqual({ kind: 'task-verdict', verdict: 'changes' });
-    expect(() => spec('task-verdict').build(['maybe'], {})).toThrow(/pass, nits or changes/);
   });
 
   it('builds task-new --worktree with an optional name', () => {
@@ -743,7 +729,7 @@ describe('iterate <action> [arg] [text]', () => {
   });
 
   it('says how the text is given when there is none', () => {
-    expect(() => iterate(['next'])).toThrow(/iterate next needs its text: .*fleetherd iterate next - <<'EOF'/);
+    expect(() => iterate(['next'])).toThrow(/iterate next needs its text: .*fh iterate next - <<'EOF'/);
     expect(() => iterate(['none', '  '])).toThrow(/needs its text/);
     expect(() => iterate(['verdict'])).toThrow(/pass, redo or drop/);
     expect(() => iterate(['verdict', 'pass'])).toThrow(/then the reason: .*verdict pass - <<'EOF'/);
@@ -997,7 +983,7 @@ describe('iterate <action> [arg] [text]', () => {
     for (const flag of ['name', 'main', 'worker', 'reviewer', 'look', 'look-max', 'hours', 'lines', 'verify', 'merge', 'only', 'work-rules', 'check-rules', 'setup', 'checks', 'after', 'after-auto', 'card-at', 'quota-floor']) {
       expect(page).toMatch(new RegExp(`^ +--${flag} <[^>]+>  set/new: \\S`, 'm'));
     }
-    expect(page).toContain('fleetherd iterate set a1b2c3 --lines 2 --quota-floor 0 --merge src,test');
+    expect(page).toContain('fh iterate set a1b2c3 --lines 2 --quota-floor 0 --merge src,test');
     expect(page).toMatch(/they get a card in this conversation/);
     expect(page).not.toMatch(/--all|--host <id>|verdict pass/);
     expect(renderHelpCommand('iterate', 'new')).toMatch(/--host <id>[^]*--direction <text>[^]*--lines <n>/);

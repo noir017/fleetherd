@@ -62,7 +62,6 @@ func (e *Engine) ReconfigureWithRevision(ctx context.Context, a Actor, iid strin
 		return SettingsResult{}, refuse(RefusedInvalid, say("place_fixed", "iteration", it.ID),
 			"iteration %s works where it was created; start another iteration to work elsewhere", it.ID)
 	}
-	next.Commands.Prepare, next.Commands.Post = it.Config.Commands.Prepare, it.Config.Commands.Post
 	next.CreatedBy, next.Stop, next.ScheduleGen = it.Config.CreatedBy, it.Config.Stop, it.Config.ScheduleGen
 	if !slices.Equal(next.Schedules, it.Config.Schedules) {
 		next.ScheduleGen++
@@ -164,8 +163,7 @@ func covers(g sdk.ScopeGrant, want sdk.RequestScopeGrantParams) bool {
 	}
 	if want.Commands != nil {
 		if !commandHashesCover(want.Commands.Prepare, g.CommandHashes.Prepare) ||
-			!commandHashesCover(want.Commands.Check, g.CommandHashes.Check) ||
-			!commandHashesCover(want.Commands.Post, g.CommandHashes.Post) {
+			!commandHashesCover(want.Commands.Check, g.CommandHashes.Check) {
 			return false
 		}
 	}

@@ -1,3 +1,4 @@
+import type { LocalizedText } from './localized-text.js';
 import type { RequestOptions } from './plugin.js';
 
 export const TOPICS_MANAGE_CAPABILITY = 'topics.manage' as const;
@@ -17,6 +18,7 @@ export const TOPICS_METHODS = {
   resumeAll: 'topics.resume-all',
   reset: 'topics.reset',
   setVisibility: 'topics.set-visibility',
+  setStatus: 'topics.set-status',
   createOrdinary: 'topics.create-ordinary',
   readMessages: 'topics.read-messages',
   deliver: 'topics.deliver',
@@ -81,11 +83,13 @@ export interface TopicSummary {
   readonly parentTopicId?: string;
   readonly title?: string;
   readonly cwd?: string;
+  readonly changesDir?: string;
   readonly model?: string;
   readonly effort?: string;
   readonly tools?: readonly string[];
   readonly pinned?: boolean;
   readonly visibility?: TopicVisibility;
+  readonly status?: TopicStatus;
   readonly busy: boolean;
   /**
    * What will bring the agent back by itself between its turns: commands, watchers and sub-agents it left running, and its
@@ -167,6 +171,7 @@ export interface EnsureTopicParams {
   readonly channel?: string;
   readonly title?: string;
   readonly cwd?: string;
+  readonly changesDir?: string;
   readonly model?: string;
   readonly effort?: string;
   readonly tools?: readonly string[];
@@ -188,6 +193,7 @@ export interface OpenWorkSessionParams {
   readonly channel?: string;
   readonly title?: string;
   readonly cwd?: string;
+  readonly changesDir?: string;
   readonly model?: string;
   readonly effort?: string;
   readonly prompt?: string;
@@ -222,6 +228,7 @@ export interface SendTopicMessageParams {
   readonly model?: string;
   readonly effort?: string;
   readonly queue?: boolean;
+  readonly changesDir?: string;
   readonly grantId?: string;
   readonly scopeId?: string;
   readonly purpose?: string;
@@ -469,6 +476,31 @@ export function setTopicVisibility(
   options?: RequestOptions
 ): Promise<SetTopicVisibilityResult> {
   return caller.request<SetTopicVisibilityResult>(TOPICS_METHODS.setVisibility, toRecord(params), options);
+}
+
+export interface TopicStatus {
+  readonly text: LocalizedText;
+  readonly tooltip?: LocalizedText;
+}
+
+export interface SetTopicStatusParams {
+  readonly topicId: string;
+  readonly text?: LocalizedText | null;
+  readonly tooltip?: LocalizedText | null;
+}
+
+export interface SetTopicStatusResult {
+  readonly topicId: string;
+  readonly status?: TopicStatus;
+  readonly changed: boolean;
+}
+
+export function setTopicStatus(
+  caller: TopicRpcCaller,
+  params: SetTopicStatusParams,
+  options?: RequestOptions
+): Promise<SetTopicStatusResult> {
+  return caller.request<SetTopicStatusResult>(TOPICS_METHODS.setStatus, toRecord(params), options);
 }
 
 export interface CreateOrdinaryTopicParams {

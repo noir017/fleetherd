@@ -22,7 +22,7 @@ it imports only `types.ts` and `legacy-name.ts`, never `platform/` or any other 
 
 The config file is built around five sections — `platforms`, `agents`, `routing`, `session`,
 `access` — and everything else in it is optional: `version`, `display`, `stream`, `title`, `voice`,
-`hosts`, `podModels`, `podPermissions`, `review`, `skills`, `delegation`, `iterate`, `mcp`, `workdir`,
+`hosts`, `podModels`, `podPermissions`, `skills`, `delegation`, `iterate`, `mcp`, `workdir`,
 `workdirSort`, `locale`, `projectInstructions` and `plugins`. Everything else that
 *looks* like config (stream throttling, tool-bubble rendering, inbound merge windows,
 attachment limits, reaction emoji, the IPC socket) is **not** user-configurable. It lives
@@ -58,19 +58,6 @@ for `/setting` to show and to fall back to. A key naming an agent config.yaml de
 reported (that one is `agents[].model`), and pod.yaml's strict schema has no such field.
 
 `agents[].hooks.turnFailed` is user-side like `hooks.preLaunch`, and kept out of `/setting` for the same reason: `command` is a shell command.
-
-`review` is on the user side because "should anything review conversations on its own, and with
-which reviewer" is a per-deployment decision — and one that spends the reviewer's quota. The
-reviewer is `agent` (any agent, with `model` and, for a `custom` / `gemini` / `dsh` one, `args`)
-or `api` (`{url, key, model}`, an OpenAI-compatible endpoint), never both; `checkReview` in
-`schema.ts` holds that and which fields go with which, and `REVIEW_ARGS_HARNESSES` is the one list
-of harnesses `args` is for. `api.key` is a credential like `title.llm.apiKey`: `${VAR}` in the
-file, expanded at load, never written back. Its tuning (the idle hour, the three-message floor,
-the 24-hour freshness rule, the back-off and its three attempts) is constants in
-[`daemon/review.ts`](../daemon/review.ts), not config. Which agent and which model are also
-`/setting` rows (`core/settings.ts`), since choosing them is a decision, not plumbing; an
-endpoint is not, because it comes with a key, so naming an agent from chat replaces it and
-nothing there writes one (`daemon/settings-store.ts` reviewCompanions).
 
 `voice` is on the user side because it is a credential and an endpoint (the transcriber), plus
 one decision — `confirm`, whether a transcript waits for a tap. Everything that tunes it (the
@@ -211,7 +198,7 @@ Three writers, in increasing order of how much they claim:
 hand-edited: config.yaml is now written **while the daemon is running**, from a chat
 message. What is reachable that way is the table in `core/settings.ts` (the default agent, an agent's
 model and permission level, `delegation.confirm`, the idle window, the limit on long gaps in scheduled prompts, the scope, streaming, the two voice
-switches, the reviewer, an iteration's roles, the language), and the rest is refused by name — see
+switches, an iteration's roles, the language), and the rest is refused by name — see
 [`core/settings.ts`](../core/README.md#settingsts) for the table and
 [`daemon/settings-store.ts`](../daemon/README.md#settings-storets) for the order the write
 happens in. Two constraints from that path land here:

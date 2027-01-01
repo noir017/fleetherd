@@ -24,12 +24,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { parseConfig, type Config } from '../../src/config/schema.js';
+import { createPluginCapabilityRegistry } from '../../src/daemon/plugins/capabilities.js';
 import {
   launchGatewayPlugin,
   type RunningGatewayPlugin,
 } from '../../src/daemon/plugins/launcher.js';
 import { validateGatewayPluginDir } from '../../src/daemon/plugins/manifest.js';
 import { PROTOCOL_METHODS } from '../../src/daemon/plugins/protocol.js';
+import { registerSessionsActionsCapability } from '../../src/daemon/plugins/session-actions.js';
 import {
   GatewayPluginSupervisor,
   type GatewayPluginSupervisorConfig,
@@ -255,14 +257,18 @@ describe('dual-SDK gateway plugin integration (A17)', () => {
     expect(tsValidated.ok).toBe(true);
     if (!goValidated.ok || !tsValidated.ok) return;
 
+    const registry = createPluginCapabilityRegistry();
+    registerSessionsActionsCapability(registry);
     const goStderr: string[] = [];
     const tsStderr: string[] = [];
     const goProc = launchGatewayPlugin(goValidated.plugin, {
       gatewayVersion: rootPkg.version,
+      registry,
       onStderr: (line) => goStderr.push(line.line),
     });
     const tsProc = launchGatewayPlugin(tsValidated.plugin, {
       gatewayVersion: rootPkg.version,
+      registry,
       onStderr: (line) => tsStderr.push(line.line),
     });
     activeRunningPlugins.add(goProc);

@@ -326,7 +326,7 @@ describe('ScheduleService.editFromPanel', () => {
     const task = store.get('b2c3d4')!;
     expect(task.target).toEqual({ platform: 'web', channel: 'main', thread: 't9' });
     expect(task.conversation).toBe('web#main#t9');
-    expect(task.expiresAt).toBe(NOW + 24 * 3_600_000);
+    expect(task.expiresAt).toBeUndefined();
     expect(posted.map((p) => p.address)).toEqual([{ channel: 'main', thread: 't9' }, { channel: 'main', thread: 't5' }]);
   });
 
@@ -449,13 +449,10 @@ describe('ScheduleService.addFromPanel', () => {
     expect(posted).toEqual([]);
   });
 
-  it('throws ScheduleRefusalError with fixed-window metadata when a fixed-session task has no run in 24h', async () => {
+  it('allows adding a fixed-session task from the panel whose first run is more than 24h away', async () => {
     const { service } = addFixture();
-    const err = await service.addFromPanel({ at: '+48h', prompt: 'x', session: 'fixed' }, WEB_T1).catch((e: unknown) => e);
-    expect(err).toMatchObject({
-      name: 'ScheduleRefusalError',
-      refusal: { code: 'fixed-window', kind: 'agent', edited: false },
-    });
+    const added = await service.addFromPanel({ at: '+48h', prompt: 'x', session: 'fixed' }, WEB_T1);
+    expect(added.expiresAt).toBeUndefined();
   });
 
   it('reads a directory as a path on the machine the task runs on, and runs a command where it is told', async () => {
@@ -701,10 +698,6 @@ describe('ScheduleService: an external caller\'s coordination topic', () => {
       }
     );
     if (!fixed.ok) throw new Error(fixed.error);
-    const expired = guardFixture({ ...fixed.task, expiresAt: NOW - 1 });
-    expired.service.scheduler.start();
-    expect(expired.posted).toEqual([]);
-
     // 10:00 Shanghai was due two hours before NOW: past the one-hour catch-up grace.
     const missed = buildTask(
       { cron: '0 10 * * *', prompt: 'x', session: 'new' },
@@ -1766,18 +1759,16 @@ describe('ScheduleService.op resume on paused one-time tasks', () => {
     expect(() => doneFix.service.op(doneFix.task.id, 'resume', undefined, false)).toThrow(/already had its run/);
     doneFix.service.scheduler.stop();
 
-    // Fixed-session one-time task whose 24h window closed while paused still expires on resume.
+    // Legacy already-expired fixed-session task still refuses resume.
     const expiredFix = resumeFixture({
       locale: 'en',
       input: { name: 'Fixed once', at: '+5m', prompt: 'check in', session: 'fixed' },
     });
-    expiredFix.service.op(expiredFix.task.id, 'pause', undefined, false);
-    expiredFix.clock.advance(25 * 3_600_000);
-    expect(expiredFix.service.op(expiredFix.task.id, 'resume', undefined, false).state).toBe('expired');
+    expiredFix.store.put({ ...expiredFix.task, state: 'expired' });
     expect(() => expiredFix.service.op(expiredFix.task.id, 'resume', undefined, false)).toThrow(/has expired/);
     expiredFix.service.scheduler.stop();
 
-    // Fixed-session one-time task still inside its 24h window is still editable, so past-time resume is refused.
+    // Fixed-session one-time task paused past its time is still editable, so past-time resume is refused.
     const insideWindowFix = resumeFixture({
       locale: 'en',
       input: { name: 'Fixed once editable', at: '+5m', prompt: 'check in', session: 'fixed' },
