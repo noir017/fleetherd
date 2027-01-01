@@ -317,7 +317,7 @@ Views use the Web UI's own components instead of bundling a toolkit: `requireUI(
   - **Overlays & menus**: `openDialog`, `openConfirmDialog`, `openBottomSheet`, `createMenu`, `openQuickPick`
   - **Feedback & status**: `createNotice`, `renderNotice`, `createEmptyState`, `renderEmptyState`, `showToast`, `mountBadge`/`renderBadge`, `mountTag`/`renderTag`, `mountStatusDot`/`renderStatusDot`
   - **Forms & dropdowns**: `renderFieldRow`, `renderTextInput`, `renderSelect`, `renderSwitch`, `renderRadioGroup`, `renderSegmentedField`, `renderGroupedList`, custom elements `<fh-dropdown>` and `<fh-combobox>`
-  - **Navigation, data & layout**: `createTabs`/`renderTabs`, `createSegmented`/`renderSegmented`, `createFilterBar` (in-memory state by default), `createList`, `createTree`, `createSplitter`, `.fh-card` (`.fh-card-head`, `.fh-card-body`, `.fh-card-foot`)
+  - **Navigation, data & layout**: `createTabs`/`renderTabs`, `createSegmented`/`renderSegmented`, `createFilterBar` (in-memory state by default), `createList` (`framed: true` for bordered, spaced rows matching the topic list), `createTree`, `createSplitter`, `.fh-card` (`.fh-card-head`, `.fh-card-body`, `.fh-card-foot`)
   - **Icons & templates**: `ui.icon(name)` (inline SVG from the gateway's own icon set; `ui.iconNames` lists available names), `ui.html`, `ui.nothing`, `ui.render`
 - **Not included**: Host-specific pickers (`agentpicker`, `workdirpicker`) are intentionally excluded because they are coupled to gateway-internal agent lists and filesystem browsing APIs; plugins that need those values should accept them via view `params` or backend RPC.
 

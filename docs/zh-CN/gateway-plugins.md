@@ -317,7 +317,7 @@ Go SDK（`Plugin.ServeViewsFS` / `Plugin.ServeViewsDir`、`ReadViewAsset`）与 
   - **弹层与菜单**：`openDialog`、`openConfirmDialog`、`openBottomSheet`、`createMenu`、`openQuickPick`
   - **反馈与状态**：`createNotice`、`renderNotice`、`createEmptyState`、`renderEmptyState`、`showToast`、`mountBadge`/`renderBadge`、`mountTag`/`renderTag`、`mountStatusDot`/`renderStatusDot`
   - **表单与下拉框**：`renderFieldRow`、`renderTextInput`、`renderSelect`、`renderSwitch`、`renderRadioGroup`、`renderSegmentedField`、`renderGroupedList`，以及自定义元素 `<fh-dropdown>` 和 `<fh-combobox>`
-  - **导航、数据与布局**：`createTabs`/`renderTabs`、`createSegmented`/`renderSegmented`、`createFilterBar`（默认只在内存中保存状态）、`createList`、`createTree`、`createSplitter`、`.fh-card`（`.fh-card-head`、`.fh-card-body`、`.fh-card-foot`）
+  - **导航、数据与布局**：`createTabs`/`renderTabs`、`createSegmented`/`renderSegmented`、`createFilterBar`（默认只在内存中保存状态）、`createList`（`framed: true` 开启与话题列表一致的带框行样式）、`createTree`、`createSplitter`、`.fh-card`（`.fh-card-head`、`.fh-card-body`、`.fh-card-foot`）
   - **图标与模板**：`ui.icon(name)`（网关自带图标集的内联 SVG；`ui.iconNames` 列出可用名称）、`ui.html`、`ui.nothing`、`ui.render`
 - **不包含**：宿主专用选择器（`agentpicker`、`workdirpicker`）与网关内部的 agent 列表和文件浏览接口耦合，因此不提供；插件需要这些值时，请通过视图 `params` 或后端 RPC 传入。
 

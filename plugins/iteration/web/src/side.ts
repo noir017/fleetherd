@@ -27,6 +27,7 @@ export function mountList(ctx: Ctx, host: HTMLElement): { refresh(): Promise<voi
     ariaLabel: t('iterations'),
     empty: { icon: ui.icon('iterate'), title: t('none'), description: t('noneHint'), action: { label: t('new'), onClick: () => openCreate() } },
     className: 'itp-side-list',
+    framed: true,
     menuIcon: ui.icon('more'),
     onActivate: (item) => open(item),
     onItemMenu: (item, anchor) => {

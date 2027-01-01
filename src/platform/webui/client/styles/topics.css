@@ -72,9 +72,9 @@
 .topics-empty .fb-clear{margin-left:auto;background:none;border:0;color:var(--accent);font:inherit;font-size:var(--fh-fs-sm);cursor:pointer;padding:2px 4px;border-radius:3px}
 .topics-empty .fb-clear:hover{text-decoration:underline}
 
-/* 6px between rows, and 10px above the first, because a topic row's agent legend (.agent-tag) stands
-   6px proud of the row's top edge: 6px clears the row above without overlapping it. */
-#topics{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:6px;padding:10px 8px 8px}
+/* Row gap (6px) lives in the shared framed-list rule in components.css; 10px above the first row
+   clears a topic row's agent legend (.agent-tag) standing 6px proud of its top edge. */
+#topics{flex:1;overflow-y:auto;padding:10px 8px 8px}
 /* One row shape for every list on the page: the topic list, a scheduled task and a scheduled run
    are all "a dot, a name, a line under it, and a ⋯". Only #topics' own decorations (the needs
    block, the sub-agent staircase, the star) stay scoped to it below.
@@ -118,8 +118,8 @@
    --row-bg through hover, the selected row and the green needs-you rows without rules of its own.
    The colour is the agent's harness, the palette the agent cards use (.h-* below); a custom harness
    has none of its own and stays grey. max-width keeps a long id clear of the row's right end. */
-.topic-item.framed{border-color:var(--line-frame);border-radius:6px;padding-top:9px}
-.topic-item.framed.on{border-color:var(--line-frame-on)}
+/* Border, radius, hover, and selection live in the shared framed-row rule in components.css. */
+.topic-item.framed{padding-top:9px}
 .agent-tag{position:absolute;top:-7px;left:7px;max-width:calc(100% - 50px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 4px;font-size:var(--fh-fs-2xs);line-height:13px;letter-spacing:.02em;color:var(--hc,var(--hc-fallback));background:linear-gradient(to bottom,var(--behind,var(--bg-panel)) 50%,var(--row-bg) 50%);border-radius:3px}
 /* A step brighter on the row on screen, as its title and frame are. Mixed toward white rather than a
    second palette, so a harness added to the palette needs one colour, not two. */

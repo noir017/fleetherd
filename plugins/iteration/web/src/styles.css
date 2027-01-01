@@ -34,7 +34,7 @@
 .itp-side-notice:empty{display:none}
 .itp-side-notice{padding:0 10px 8px}
 .itp-side-list .fh-list-meta{display:flex;flex-direction:column;gap:1px;white-space:normal}
-.itp-side-now{color:var(--fh-fg);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.itp-side-now{color:var(--fh-fg);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
 .itp-side-now b{font-weight:600}
 
 /* ── An iteration ── */
