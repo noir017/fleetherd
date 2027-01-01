@@ -97,8 +97,6 @@ export function runBashCommand(opts: {
    * timeout and then kill the very tunnel it was asked to start.
    */
   settleOnExit?: boolean;
-  /** A file that says which process this is until it is over: for `endUnfinished`, in a gateway process that comes after this one. */
-  record?: string;
 }): Promise<BashRunResult> {
   // Checked up front: spawn reports a missing cwd as `spawn bash ENOENT`, which names the wrong thing.
   if (opts.cwd && !isDirectory(opts.cwd)) {
@@ -153,15 +151,6 @@ export function runBashCommand(opts: {
     } catch (e) {
       finish({ exitCode: null, spawnError: e instanceof Error ? e.message : String(e) });
       return;
-    }
-    if (opts.record !== undefined && child.pid !== undefined) {
-      const record = opts.record;
-      try {
-        fs.writeFileSync(record, `${child.pid} ${beganAt(child.pid) ?? ''}`, { mode: 0o600 });
-        cleanups.push(() => fs.rmSync(record, { force: true }));
-      } catch (e) {
-        console.warn(`[schedule] cannot write ${record}: ${e instanceof Error ? e.message : e}`);
-      }
     }
 
     const kill = (): void => {
@@ -229,55 +218,6 @@ export function runBashCommand(opts: {
       });
     }
   });
-}
-
-/** When this process began, which with its number is it alone: in ticks since that boot. Undefined for one that is over, and without /proc. */
-export function beganAt(pid: number): string | undefined {
-  try {
-    const [state = '', ...rest] = fs.readFileSync(`/proc/${pid}/stat`, 'utf8').replace(/^[^]*\) /, '').split(' ');
-    return /[ZX]/.test(state) ? undefined : `${rest[18]}@${fs.readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim()}`;
-  } catch {
-    return undefined;
-  }
-}
-
-/** How long a killed command gets to be gone. */
-const GONE_MS = 3_000;
-const LOOK_MS = 250;
-
-/** The command an earlier gateway process left on `record`, while its shell is still the process that is on it. */
-async function leftOn(record: string): Promise<{ pid: number; runs: () => boolean } | undefined> {
-  const [, digits, began] = /^(\d+) (\S+)$/.exec(await fs.promises.readFile(record, 'utf8').catch(() => '')) ?? [];
-  const pid = Number(digits);
-  const runs = (): boolean => pid > 1 && beganAt(pid) === began;
-  return runs() ? { pid, runs } : undefined;
-}
-
-/** Until the command an earlier gateway process left on `record` is over by itself, for `ms` at most, or this is called off. */
-export async function unfinishedOver(record: string, ms: number, signal: AbortSignal): Promise<void> {
-  const left = await leftOn(record);
-  if (!left) return;
-  console.log(`[iterate] ${record}: a command the last gateway process started is still running (${left.pid}), and is waited for`);
-  for (const until = Date.now() + ms; left.runs() && Date.now() < until && !signal.aborted; ) await new Promise((r) => setTimeout(r, LOOK_MS));
-}
-
-/**
- * Ends the command whose `record` an earlier gateway process left: that one's process group, and only while its
- * shell is still the process on record. At once, not politely first: with the shell gone, nothing would tell
- * the rest of its group from a later one of the same number.
- */
-export async function endUnfinished(record: string, kill: (pid: number, signal: NodeJS.Signals) => void = process.kill): Promise<void> {
-  const left = await leftOn(record);
-  if (left) {
-    console.log(`[iterate] ${record}: a command the last gateway process started was still running (${left.pid}), and is ended`);
-    try {
-      kill(-left.pid, 'SIGKILL');
-    } catch {
-      // over in the meantime
-    }
-    for (const until = Date.now() + GONE_MS; left.runs() && Date.now() < until; ) await new Promise((r) => setTimeout(r, 50));
-  }
-  await fs.promises.rm(record, { force: true });
 }
 
 /**

@@ -510,6 +510,31 @@ describe('loadConfig unknown config fields', () => {
     expect(warns[0]).toContain('iterate');
     expect(warns[0]).toContain('removed');
 
+    // Top-level `iterate:` is also accepted with a one-line removal notice.
+    makeCfgDir(
+      [
+        'version: 1',
+        'platforms:',
+        '  web:',
+        '    type: webui',
+        '    token: test-token',
+        'agents:',
+        '  - id: cc',
+        '    harness: claude',
+        'routing:',
+        '  default: cc',
+        'access:',
+        '  allowFrom: ["web:user"]',
+        'iterate:',
+        '  work:',
+        '    agent: cc',
+      ].join('\n')
+    );
+    warns.length = 0;
+    const cfgLegacy = loadConfig();
+    expect(cfgLegacy.routing.default).toBe('cc');
+    expect(warns.some((w) => w.includes('iterate') && w.includes('removed'))).toBe(true);
+
     makeCfgDir(
       [
         'version: 1',

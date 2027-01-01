@@ -239,12 +239,6 @@ describe('what is called off says why in the language of the gateway', () => {
     'agent process ended': { en: 'The agent process was ended', 'zh-CN': 'Agent 进程被结束了' },
     'context cleared': { en: 'The context was cleared', 'zh-CN': '上下文被清除了' },
     'stopped from the topic that opened it': { en: 'The agent was stopped from the topic that opened this one', 'zh-CN': 'Agent 随上级话题一起被停止了' },
-    'stopped from the iteration page': { en: 'The agent was stopped from the iteration page', 'zh-CN': 'Agent 在迭代页面上被停止了' },
-    'its job is over': { en: 'The job this topic was working on is over', 'zh-CN': '这个话题负责的活已经结束了' },
-    'its conversation is cleared': { en: 'The context was cleared', 'zh-CN': '上下文被清除了' },
-    'its check is called off': { en: 'The check this topic was doing was called off', 'zh-CN': '这个话题负责的检查被取消了' },
-    'the iteration moved on': { en: 'The iteration has moved on', 'zh-CN': '迭代已经往下走了' },
-    'its iteration is deleted': { en: 'The iteration was deleted', 'zh-CN': '迭代被删除了' },
   };
   const reasons = Object.keys(WHY) as CallOffReason[];
   const RELAY: AskCard = {

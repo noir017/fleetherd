@@ -1,4 +1,3 @@
-import os from 'node:os';
 import path from 'node:path';
 import type { AgentDef, Config, HostDef } from '../config/schema.js';
 import { accessUnrestricted, agentDisplayName, findAgent } from '../config/schema.js';
@@ -60,7 +59,6 @@ import {
   type ConversationRef,
 } from '../core/conversation.js';
 import type { AgentFactory } from './agent.js';
-import type { WordsOf } from './turn-senders.js';
 import { ConversationRegistry } from './conversation.js';
 import type { ConversationStore } from './conversation-store.js';
 import { CompactionPoints } from './compaction-points.js';
@@ -71,8 +69,6 @@ import { selfInvocation } from './reverse-cli-shim.js';
 import type { SkillRecord } from './skills-store.js';
 import { DEFAULT_ASK_TIMEOUT_MS, type IpcAction } from '../ipc/protocol.js';
 import { VoiceIntake } from './voice.js';
-import { IterateService, type IterateMachine } from './iterate-service.js';
-import type { IterateStore } from './iterate-store.js';
 import { combineBackgroundTasks, ScheduleService } from './schedule-service.js';
 import { attachWorkbench } from './workbench-wiring.js';
 import { SkillsRepo, prepareSkillsRepo, skillsRemoteOf } from './skills-repo.js';
@@ -98,7 +94,6 @@ import { countOf, DRAIN_LIMIT_MS, describeInProgress, nothingInProgress, whenIdl
 import { envOf } from '../legacy-name.js';
 import type { CallOffReason } from './conversation-context.js';
 import { RELOAD_POD_TIMEOUT_MS, type AskOutcome, type DaemonContext } from './daemon-context.js';
-import { localWorkspace, remoteWorkspace } from './workspace.js';
 import {
   agentCommandToSpec,
   buildAskButtons,
@@ -153,13 +148,6 @@ function lastReplyIn(history: HistoryStore, key: string, since: number, kind?: H
   }
 }
 
-/** A machine an iteration works on, `local` for the gateway's own. */
-function iterateMachine(host: string): IterateMachine | undefined {
-  if (host === 'local') return { ws: (root) => localWorkspace(root), home: () => Promise.resolve(os.homedir()) };
-  const remote = remoteHosts.get(host);
-  return remote && { ws: (root) => remoteWorkspace(remote, root), home: async () => (await remote.ready()).home, remote };
-}
-
 /** Main daemon: wires platform, session registry, menus, reverse dispatch, and IPC server together. */
 export class Daemon {
   private registry: ConversationRegistry;
@@ -202,7 +190,6 @@ export class Daemon {
   private readonly schedules?: ScheduleService;
   private readonly humanPresence: HumanPresenceTracker;
   private readonly permissionHub: PermissionHub;
-  private readonly iterates?: IterateService;
   private readonly socketPath: string;
   private podsRead: Promise<unknown> = Promise.resolve();
   private readonly podReads = new Map<string, { at: Date; note?: string }>();
@@ -222,8 +209,7 @@ export class Daemon {
     private readonly store?: ConversationStore,
     workdirUsage?: WorkdirUsageStore,
     schedules?: { store: ScheduleStore; runsDir: string },
-    private readonly history?: HistoryStore,
-    iterateStore?: IterateStore
+    private readonly history?: HistoryStore
   ) {
     const clock = {
       now: () => Date.now(),
@@ -285,11 +271,9 @@ export class Daemon {
           carryOn: (key) => this.delegation.carryOn(key),
           ranOut: (key) => this.delegation.backgroundSettled(key),
         },
-        (platform, address) => this.iterates?.at(platform, address),
         (info) => this.plugins?.triggers().publishScheduleFailed(info)
       );
     }
-    if (iterateStore) this.iterates = this.buildIterates(iterateStore, clock);
 
     const ctx = this.buildContext();
     this.menus = new DaemonMenus(ctx);
@@ -417,7 +401,6 @@ export class Daemon {
                 },
                 deliverToTopic: (opts) => this.registry.deliverToTopic(opts),
                 isExternalTopic: (platform, address) => this.externalTopics.get(platform, address) !== undefined,
-                isIterationTopic: (platform, address) => this.iterates?.at(platform, address) !== undefined,
                 checkCrossSession: (sourceKey, targetKey) => this.crossSessionGuard.check(sourceKey, targetKey),
                 recordCrossSession: (sourceKey, targetKey) => this.crossSessionGuard.record(sourceKey, targetKey),
               });
@@ -575,35 +558,28 @@ export class Daemon {
       cancelPendingVoice: (id: ConversationId, reason: string) => this.voice.cancel(id, reason),
       onNeedsPerson: (id: ConversationId) => {
         this.delegation.childChanged(id);
-        this.iterates?.changed(id);
       },
       onTurnStopped: (id: ConversationId) => {
         this.delegation.childStopped(id);
-        this.iterates?.changed(id, 'stopped');
       },
       onBackgroundSettled: (id: ConversationId) => {
         this.delegation.backgroundSettled(id);
-        this.iterates?.changed(id);
       },
       onFollowUpEnd: (id: ConversationId, end: { text: string; turn?: number }) => {
         if (!this.delegation.hasParent(id)) return;
         this.registry.recordBackgroundReply(id, end);
         this.delegation.followUpEnded(id);
       },
-      onContextCleared: (id: ConversationId) => this.iterates?.contextCleared(id) ?? false,
-      introduce: (id: ConversationId, says: string, of: WordsOf) => this.iterates?.introduce(id, says, of),
       onPersonWords: (
         id: ConversationId,
         words: Parameters<Delegation['personWrote']>[1]
       ) => {
-        // An iteration's main agent hears of it in its next round, not on a sub-agent card.
-        if (!this.iterates?.personWrote(id, words)) this.delegation.personWrote(id, words);
+        this.delegation.personWrote(id, words);
       },
       onReconnect: (id: ConversationId) => {
-        if (this.iterates?.roleOf(id) === undefined) this.delegation.carryOn(id, 'reconnected to its turn');
+        this.delegation.carryOn(id, 'reconnected to its turn');
       },
       onTurnUsage: (id: ConversationId, used: TurnUsage) => {
-        this.iterates?.used(id, used);
         this.plugins.topics()?.onTurnUsage(id, used);
       },
       onTurnStarted: (id: ConversationId) => this.plugins.topics()?.onTurnStarted(id),
@@ -613,31 +589,10 @@ export class Daemon {
       hasActiveSubAgents: (id: ConversationId) => this.delegation.hasActiveSubAgents(id),
       onCooldownOver: (agentId: string) => this.delegation.cooldownOver(agentId),
       onCooldownChange: (agentId: string) => this.plugins.agentHealth().notifyCooldownChanged(agentId),
-      onTurnOutput: (id: ConversationId) => this.iterates?.output(id),
-      keepsName: (id: ConversationId) => this.iterates?.roleOf(id) !== undefined,
-      overIn: (id: ConversationId) => this.iterates?.overIn(id) ?? this.plugins.topics()?.overIn(id),
+      overIn: (id: ConversationId) => this.plugins.topics()?.overIn(id),
       refusesAutomatedTurn: (id: ConversationId) => this.plugins.topics()?.refusesAutomatedTurn(id),
       keepsFromReclaim: (id: ConversationId) => this.plugins.topics()?.keepsFromReclaim(id) ?? false,
-      onWroteInOver: (id: ConversationId, words: Parameters<Delegation['personWrote']>[1]) => this.iterates?.wroteInOver(id, words),
     };
-  }
-
-  private buildIterates(store: IterateStore, clock: { now(): number; schedule(fn: () => void, ms: number): () => void }): IterateService {
-    const { history } = this;
-    return new IterateService({
-      config: this.config,
-      platforms: this.platforms,
-      registry: this.registry,
-      clock,
-      store,
-      machine: iterateMachine,
-      hostUp: (id) => !this.availability.offline().has(id),
-      replySince: (key, since) => (history ? lastReplyIn(history, key, since) : this.registry.replyOf(key)?.text),
-      // A command of the gateway's posting there wakes the agent when it ends.
-      backgroundOf: ({ key, platform, address }) => ((this.schedules?.runsIn(platform, address) ?? 0) > 0 ? 'awaited' : this.registry.backgroundOf(key)),
-      awaitsSubAgents: (key) => this.delegation.awaitsSubAgents(key),
-      tz: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
-    });
   }
 
   private buildDelegation(
@@ -656,8 +611,6 @@ export class Daemon {
         return { agent, generation: this.store?.conversationGeneration(id) ?? 0 };
       },
       questionOf: (id) => this.menus.questionOf(id),
-      iterating: (id) => this.iterates?.roleOf(id) !== undefined,
-      freeHand: (id) => this.iterates?.freeHand(id) === true,
       externalOf: (platform, address) => this.externalOwner(platform, address),
       waitingOnBackground: ({ key, platform, address }) =>
         this.registry.backgroundTaskCount(key) > 0 || (this.schedules?.runsIn(platform, address) ?? 0) > 0,
@@ -688,7 +641,6 @@ export class Daemon {
       history: this.history,
       voice: this.voice,
       schedules: this.schedules,
-      iterates: this.iterates,
       plugins: this.plugins,
       delegation: this.delegation,
       crossSessionGuard: this.crossSessionGuard,
@@ -768,7 +720,6 @@ export class Daemon {
           config: () => this.config,
           registry: this.registry,
           schedules: this.schedules,
-          iterates: this.iterates,
           plugins: this.plugins,
           history: this.history,
           skillsRepo: this.skillsRepo,
@@ -780,7 +731,6 @@ export class Daemon {
         });
       }
     }
-    this.iterates?.clearAsked();
     for (const [id, adapter] of this.platforms) {
       await adapter.start();
       console.log(`[daemon] platform instance "${id}" (${adapter.platformType}) started`);
@@ -815,7 +765,6 @@ export class Daemon {
     // The carried runs first, so a time falling due while one goes on is skipped, not run beside it.
     this.schedules?.resumeCarried();
     this.schedules?.scheduler.start();
-    this.iterates?.start();
     // Skip the daily managed-skill sweep in test workers (non-CLI entrypoints must not touch the operator's config dir).
     if (selfInvocation() && !envOf('NO_SKILL_LINK')) {
       this.skillSweepStop = startSkillSweep((skill, reason) => this.notifySkillArchived(skill, reason));
@@ -911,7 +860,7 @@ export class Daemon {
 
   private inProgress(): InProgress {
     // A scheduled agent run is a turn, counted there once its host is there; a bash run on a host is handed over (letGoOfRuns).
-    return { turns: this.registry.turnsInProgress(), runs: this.schedules?.runsHoldingRestart() ?? 0, commands: this.iterates?.commandsRunning() ?? 0 };
+    return { turns: this.registry.turnsInProgress(), runs: this.schedules?.runsHoldingRestart() ?? 0 };
   }
 
   private beginDrain(): boolean {
@@ -919,7 +868,6 @@ export class Daemon {
     if (nothingInProgress(now)) return false;
     this.registry.beginDrain();
     this.schedules?.scheduler.hold();
-    this.iterates?.hold();
     console.log(
       `[daemon] received SIGTERM with ${describeInProgress(now)} in progress: stopping once ${countOf(now) === 1 ? 'it finishes' : 'they finish'}, at most ${DRAIN_LIMIT_MS / 60_000} min. Another SIGTERM, or SIGINT, stops now.`
     );
@@ -971,9 +919,8 @@ export class Daemon {
     this.skillSweepStop = undefined;
     this.skillsSyncStop?.();
     this.skillsSyncStop = undefined;
-    // Stop iterates and scheduler first so no new work starts or posts to platforms about to shut down.
+    // Stop scheduler first so no new work starts or posts to platforms about to shut down.
     // A bash run on a host is left going when handing over (letGoOfRuns): the next process gets its answer.
-    this.iterates?.stop();
     const schedules = this.schedules;
     schedules?.scheduler.stop(this.handOverOnStop ? (id) => schedules.crossesRestart(id) : undefined);
     await this.externalMcp.stop();

@@ -190,11 +190,6 @@ export const en = {
   ask_off_process_ended: 'The agent process was ended',
   ask_off_cleared: 'The context was cleared',
   ask_off_opener: 'The agent was stopped from the topic that opened this one',
-  ask_off_iteration: 'The agent was stopped from the iteration page',
-  ask_off_job_over: 'The job this topic was working on is over',
-  ask_off_check: 'The check this topic was doing was called off',
-  ask_off_moved_on: 'The iteration has moved on',
-  ask_off_iteration_gone: 'The iteration was deleted',
 
   // The heading of the message to another topic a person is asked to let go: the web UI's `msg.askRelay`, word for word
   relay_heading: 'Message to another topic',
@@ -523,11 +518,6 @@ export const zhCN: DictOf<typeof en> = {
   ask_off_process_ended: 'Agent 进程被结束了',
   ask_off_cleared: '上下文被清除了',
   ask_off_opener: 'Agent 随上级话题一起被停止了',
-  ask_off_iteration: 'Agent 在迭代页面上被停止了',
-  ask_off_job_over: '这个话题负责的活已经结束了',
-  ask_off_check: '这个话题负责的检查被取消了',
-  ask_off_moved_on: '迭代已经往下走了',
-  ask_off_iteration_gone: '迭代被删除了',
 
   // 等人放行的那条消息的标题：和网页文案 `msg.askRelay` 一字不差
   relay_heading: '转告另一个话题',

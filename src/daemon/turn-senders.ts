@@ -31,9 +31,6 @@ export interface PersonWords {
   turn?: number;
 }
 
-/** Who wrote what a turn is asked: a person, or another agent through the gateway (DELEGATE_SENDER). */
-export type WordsOf = 'person' | 'agent';
-
 /** Whether a person typed it: not the gateway, and not a web UI plugin, whose text says so (`[plugin:<id>]`). */
 export function isPersons(m: InboundMessage): boolean {
   return !GATEWAY_SENDERS.has(m.conversation.user) && !isPlugins(m);
@@ -41,15 +38,6 @@ export function isPersons(m: InboundMessage): boolean {
 
 /** Whether a web UI plugin sent it: its text says so (`[plugin:<id>]`). */
 export const isPlugins = (m: InboundMessage): boolean => /^\[plugin:[^\]]+\] /.test(m.content);
-
-/** What goes to the agent in place of a person's own words, with them at its end, and what is told to whoever wrote the rest. */
-export interface Introduction {
-  prompt: string;
-  /** The agent has it; may be said more than once. */
-  went(): void;
-  /** It turned out not to. */
-  lost(): void;
-}
 
 export function attachmentNames(batch: readonly InboundMessage[]): string[] {
   const names: string[] = [];

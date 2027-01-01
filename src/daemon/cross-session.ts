@@ -13,7 +13,6 @@ import type { ConversationRegistry } from './conversation.js';
 import { GatewayRestarting } from './conversation-delegation.js';
 import type { ConversationStore } from './conversation-store.js';
 import type { ExternalTopics } from './external-topics.js';
-import type { IterateService } from './iterate-service.js';
 
 export const CROSS_SESSION_WINDOW_MS = 60_000;
 export const CROSS_SESSION_MAX_PER_WINDOW = 5;
@@ -151,7 +150,6 @@ export interface CrossSessionDeps {
   readonly history: HistoryStore | undefined;
   readonly externalTopics: ExternalTopics;
   readonly crossSessionGuard: CrossSessionGuard;
-  readonly iterates?: Pick<IterateService, 'roleOf' | 'notHeard'>;
   askButtons: (
     platform: PlatformAdapter,
     address: ConversationAddress,
@@ -201,9 +199,9 @@ export async function deliverCrossSession(
   if (!action.text.trim()) throw new Error('sessions send needs non-empty <text>');
 
   const checked = validateCrossSession(ctx, action, source);
-  const { target, targetId, targetAgentId, guardSourceKey, toIteration } = checked;
+  const { target, targetId, targetAgentId, guardSourceKey } = checked;
   const targetTitle = titleFor(ctx, target.key, target.platformId, target.address);
-  const tap = tapNeeded(ctx, source, guardSourceKey, toIteration);
+  const tap = tapNeeded(ctx, source, guardSourceKey);
   if (!tap) {
     const sent = await handOver(ctx, action.text, source, checked);
     if (source.address.channel) {
@@ -217,7 +215,6 @@ export async function deliverCrossSession(
 
   const redraw = await confirmDelivery(ctx, source, { target, targetId, targetTitle, targetAgentId, text: action.text });
   try {
-    if (toIteration) assertHeard(ctx, target.key, targetId, source);
     const refused = ctx.crossSessionGuard.refusal(guardSourceKey, target.key);
     if (refused) throw refused;
     if (tap === 'setting' && ctx.config.delegation.confirm === 'first') {
@@ -262,14 +259,6 @@ async function handOver(
   return { target: targetId, status: how === 'started' ? 'started' : 'queued', ...(messageId ? { messageId } : {}) };
 }
 
-/** Of an iteration only the main agent hears another one: words passed to its checker here would defeat the check (security invariant 6). True: it is one's. */
-function assertHeard(ctx: CrossSessionDeps, key: ConversationId, id: string, source: CrossSessionSource): boolean {
-  if (!ctx.iterates?.roleOf(key)) return false;
-  const why = ctx.iterates.notHeard(key, source.conversationId);
-  if (why) throw new NotSent(`"${id}" belongs to an iteration, and ${why}`, 'relay_failed_refused');
-  return true;
-}
-
 function validateCrossSession(
   ctx: CrossSessionDeps,
   action: Extract<IpcAction, { kind: 'sessions-send' }>,
@@ -280,7 +269,6 @@ function validateCrossSession(
   targetAgentId: string;
   sourceAgentId: string;
   guardSourceKey: string;
-  toIteration: boolean;
 } {
   const target = resolveTargetSession(ctx, action.session, source.platformId);
   const targetId = formatTarget(target.platformId, target.address);
@@ -294,7 +282,6 @@ function validateCrossSession(
   if (!target.key) {
     throw new Error(`cannot resolve a conversation for "${action.session}" under this deployment's scope`);
   }
-  const toIteration = assertHeard(ctx, target.key, targetId, source);
   const targetAgentId = ctx.registry.boundAgentOf(target.key);
   const targetAgentDef = targetAgentId ? findAgent(ctx.config, targetAgentId) : undefined;
   if (!targetAgentId || !targetAgentDef) {
@@ -322,21 +309,17 @@ function validateCrossSession(
   const limitError = ctx.crossSessionGuard.check(guardSourceKey, target.key);
   if (limitError) throw new Error(limitError);
 
-  return { target, targetId, targetAgentId, sourceAgentId, guardSourceKey, toIteration };
+  return { target, targetId, targetAgentId, sourceAgentId, guardSourceKey };
 }
 
 /**
  * Whether a person taps first. Unhosted external callers always wait (invariant 11). For own agents,
- * `delegation.confirm: false` sends at once; under `true` or `'first'`, an iteration's agents and
- * non-person turns writing into an iteration ask every time (security invariant 6).
+ * `delegation.confirm: false` sends at once; under `true` or `'first'`, confirmation follows the
+ * `delegation.confirm` setting (security invariant 6).
  */
-function tapNeeded(ctx: CrossSessionDeps, source: CrossSessionSource, sourceKey: string, toIteration: boolean): 'always' | 'setting' | undefined {
+function tapNeeded(ctx: CrossSessionDeps, source: CrossSessionSource, sourceKey: string): 'always' | 'setting' | undefined {
   if (source.external) return 'always';
-  const from = source.conversationId;
   const confirm = ctx.config.delegation.confirm;
-  if ((from !== undefined && ctx.iterates?.roleOf(from) !== undefined) || (toIteration && !(from !== undefined && ctx.registry.askedByPerson(from)))) {
-    return needsConfirm(confirm, true) ? 'always' : undefined;
-  }
   return needsConfirm(confirm, shouldConfirm(ctx, sourceKey)) ? 'setting' : undefined;
 }
 

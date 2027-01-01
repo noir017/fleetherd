@@ -359,11 +359,10 @@ export class Scheduler {
     const started = this.clock.now();
     const here = task.run.kind === 'bash' && task.run.host === undefined;
     // Written before the run so a crash mid-run does not make it again (see the file header).
-    if (!opts.manual || task.iterate !== undefined || here) {
+    if (!opts.manual || here) {
       this.store.put({
         ...task,
         ...(opts.manual ? {} : { lastPlannedAt: planned }),
-        ...(task.iterate !== undefined ? { bringing: started } : {}),
         ...(here ? { going: { at: started, planned, ...(opts.manual ? { manual: true as const } : {}) } } : {}),
       });
     }
@@ -409,7 +408,7 @@ export class Scheduler {
    */
   recordCut(task: ScheduleTask, record: ScheduleRunRecord | undefined, end: RunEnding = { manual: true, woke: false }): boolean {
     if (this.running.has(task.id)) return false;
-    const { bringing: _sent, going, ...rest } = task;
+    const { going, ...rest } = task;
     if (!record) {
       this.store.put(rest);
       return false;
@@ -426,7 +425,7 @@ export class Scheduler {
   }
 
   private finishRun(
-    { bringing: _sent, going: _over, ...current }: ScheduleTask,
+    { going: _over, ...current }: ScheduleTask,
     started: number,
     result: ScheduleRunResult,
     manual: boolean,

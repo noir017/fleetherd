@@ -4,8 +4,6 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Config } from '../config/schema.js';
 import type { ConversationAddress } from '../core/conversation.js';
-import { newIteration } from '../core/iterate.js';
-import { reduce, type IterateEvent } from '../core/iterate-reduce.js';
 import { HistoryStore } from '../history/store.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
 import { en } from '../platform/webui/client/i18n/en.js';
@@ -21,8 +19,6 @@ import {
   type CrossSessionSource,
 } from './cross-session.js';
 import { ExternalTopics } from './external-topics.js';
-import { IterateStore } from './iterate-store.js';
-import { IterateTopics } from './iterate-topics.js';
 
 const tmpDirs: string[] = [];
 afterEach(() => {
@@ -297,121 +293,6 @@ function createRig(opts: RigOptions = {}) {
 }
 
 describe('deliverCrossSession', () => {
-  it('writes to none of an iteration’s agents, and from one follows delegation.confirm (security invariant 6)', async () => {
-    const send = { kind: 'sessions-send', session: 'web:main/bbbbbbbb', text: 'pass it' } as const;
-    for (const confirm of [false, 'first', true] as const) {
-      const to = createRig({ confirm });
-      const iterates = { roleOf: (key: string) => (key === to.targetKey ? { id: 'abc123', role: 'reviewer' as const } : undefined), notHeard: () => 'no other agent may write here' };
-      await expect(deliverCrossSession({ ...to.ctx, iterates }, send, to.source)).rejects.toThrow('belongs to an iteration, and no other agent may write here');
-      expect(to.askCalls).toEqual([]);
-      expect(to.handToCalls).toEqual([]);
-    }
-    const from = createRig({ confirm: 'first' });
-    const iterates = { roleOf: (key: string) => (key === from.sourceKey ? { id: 'abc123', role: 'main' as const } : undefined), notHeard: () => undefined };
-    from.crossSessionGuard.markConfirmedOnce(from.sourceKey, 'first');
-    await deliverCrossSession({ ...from.ctx, iterates }, send, from.source);
-    await deliverCrossSession({ ...from.ctx, iterates }, send, from.source);
-    expect(from.askCalls).toHaveLength(2);
-    from.ctx.config.delegation.confirm = true;
-    const no = { ...from.ctx, iterates, askButtons: async () => ({ kind: 'timeout' as const }) };
-    await expect(deliverCrossSession(no, send, from.source)).rejects.toThrow('timed out');
-    expect(from.handToCalls).toHaveLength(2);
-
-    // With confirmation off, sending from an iteration's agent goes through at once and records it.
-    const off = createRig({ confirm: false });
-    const offIter = { roleOf: (key: string) => (key === off.sourceKey ? { id: 'abc123', role: 'main' as const } : undefined), notHeard: () => undefined };
-    await expect(deliverCrossSession({ ...off.ctx, iterates: offIter }, send, off.source)).resolves.toMatchObject({ status: 'started' });
-    expect(off.askCalls).toEqual([]);
-    expect(off.handToCalls).toHaveLength(1);
-    expect(off.sentMessages.some((m) => m.address.thread === 'aaaaaaaa' && m.text.includes('Target Topic'))).toBe(true);
-  });
-
-  it('writes to an iteration’s main agent: follows delegation.confirm for own agents, and always asks for outside callers (security invariant 6)', async () => {
-    const send = { kind: 'sessions-send', session: 'web:main/bbbbbbbb', text: 'add it, and first' } as const;
-    const main = (rig: ReturnType<typeof createRig>, notHeard: () => string | undefined = () => undefined): CrossSessionDeps => ({
-      ...rig.ctx,
-      iterates: { roleOf: (key: string) => (key === rig.targetKey ? { id: 'abc123', role: 'main' as const } : undefined), notHeard },
-    });
-    const theirs = createRig({ confirm: false, asked: true });
-    await expect(deliverCrossSession(main(theirs), send, theirs.source)).resolves.toMatchObject({ status: 'started' });
-    expect(theirs.askCalls).toEqual([]);
-    expect(theirs.handToCalls[0]!.opts.promptText).toMatch(/^↳ Message from Source Topic \(web:main\/aaaaaaaa · cc\)\n\nadd it, and first$/);
-
-    // A scheduled run's or a sub-agent's: when confirmation is on (true or 'first'), asks every time.
-    for (const confirm of [true, 'first'] as const) {
-      const other = createRig({ confirm });
-      other.crossSessionGuard.markConfirmedOnce(other.sourceKey, 'first');
-      await deliverCrossSession(main(other), send, other.source);
-      await deliverCrossSession(main(other), send, other.source);
-      expect(other.askCalls, String(confirm)).toHaveLength(2);
-    }
-    const no = createRig({ confirm: true, askOutcome: { kind: 'option', labels: ['Cancel'] } });
-    await expect(deliverCrossSession(main(no), send, no.source)).rejects.toThrow('cancelled');
-    expect(no.handToCalls).toEqual([]);
-
-    // With confirmation off, a scheduled run or sub-agent delivers directly without a card,
-    // still carrying its source label (not the person's own words) and posting a send record.
-    const scheduledOff = createRig({ confirm: false, asked: false });
-    await expect(deliverCrossSession(main(scheduledOff), send, scheduledOff.source)).resolves.toMatchObject({ status: 'started' });
-    expect(scheduledOff.askCalls).toEqual([]);
-    expect(scheduledOff.handToCalls).toHaveLength(1);
-    expect(scheduledOff.handToCalls[0]!.header).toBe('**↳ Message from [Source Topic](?t=aaaaaaaa) (cc)**');
-    expect(scheduledOff.handToCalls[0]!.opts.promptText).toBe('↳ Message from Source Topic (web:main/aaaaaaaa · cc)\n\nadd it, and first');
-    expect(scheduledOff.sentMessages.some((m) => m.address.thread === 'aaaaaaaa' && m.text.includes('Target Topic'))).toBe(true);
-
-    // What the person set for every such message holds here too.
-    const strict = createRig({ confirm: true, asked: true });
-    await deliverCrossSession(main(strict), send, strict.source);
-    expect(strict.askCalls).toHaveLength(1);
-
-    const outside = createRig({ confirm: false, asked: true });
-    await deliverCrossSession(main(outside), send, { ...outside.source, external: true });
-    expect([outside.askCalls.length, outside.handToCalls.length]).toEqual([1, 1]);
-    // One that names no topic has nowhere to be asked in.
-    const nowhere = { ...outside.source, conversationId: undefined, address: { channel: '' }, external: true };
-    await expect(deliverCrossSession(main(outside), send, nowhere)).rejects.toThrow('cannot display confirmation buttons');
-    expect(outside.handToCalls).toHaveLength(1);
-
-    // Over by the time they tapped.
-    const late = createRig({ confirm: true });
-    let asked = 0;
-    await expect(deliverCrossSession(main(late, () => (asked++ ? 'that is over' : undefined)), send, late.source)).rejects.toThrow('that is over');
-    expect([late.askCalls.length, late.handToCalls]).toEqual([1, []]);
-  });
-
-  it('writes to no topic an iteration’s jobs are or were picked in, whatever came of that, after a restart too (security invariant 6)', async () => {
-    const send = { kind: 'sessions-send', session: 'web:main/bbbbbbbb', text: 'pick this one' } as const;
-    const job: IterateEvent = { type: 'handIn', hand: { kind: 'next', what: 'w', evidence: 'e', done: 'd', verify: 'v' } };
-    const over: IterateEvent = { type: 'ended', role: 'pick', end: { kind: 'done' } };
-    const off: IterateEvent = { type: 'cleared', topics: [{ channel: 'main', thread: 'bbbbbbbb' }] };
-    const stages: Record<string, IterateEvent[]> = {
-      'while they are picked': [],
-      'once that is over': [job, over],
-      'with one of them on the list': [job, over, off],
-      'with that one over too': [job, { type: 'begin', n: 1 }, { type: 'skip' }, over, off],
-      'with several': [job, job, over, off],
-      'with none': [{ type: 'handIn', hand: { kind: 'none', looked: 'x' } }, over, off],
-      'with only a question': [{ type: 'handIn', hand: { kind: 'ask', question: 'q?', options: [] } }, over, off],
-      'with the iteration ended in the middle of it': [{ type: 'end' }, off],
-    };
-    for (const [when, events] of Object.entries(stages)) {
-      const to = createRig({ confirm: false });
-      const dir = mkTmpDir();
-      let it = newIteration({ id: 'abc123', name: 'app', project: { host: 'local', dir: '/p', branch: 'main' }, home: '/h', platform: 'web', direction: 'x' }, 1);
-      const first = new IterateStore(dir);
-      for (const ev of [{ type: 'opened', topics: { main: { channel: 'main', thread: 't1' } } }, { type: 'start' }, { type: 'opened', topics: { pick: { channel: 'main', thread: 'bbbbbbbb' } }, n: 1 }, { type: 'sent', gen: 2 }, ...events] as IterateEvent[]) {
-        const r = reduce(it, ev, 1);
-        first.save((it = r.it), r.records);
-      }
-      // As the next process has it: from the files alone.
-      const registry = { conversationAt: (_p: string, a: ConversationAddress) => ({ key: a.thread === 'bbbbbbbb' ? to.targetKey : (a.thread as ConversationId) }) } as never;
-      const topics = new IterateTopics({ config: to.ctx.config, platforms: new Map(), registry, store: new IterateStore(dir), dispatch: () => undefined });
-      expect(topics.of(to.targetKey), when).toMatchObject({ id: 'abc123', role: 'pick' });
-      await expect(deliverCrossSession({ ...to.ctx, iterates: { roleOf: (key) => topics.of(key), notHeard: () => 'not here' } }, send, to.source), when).rejects.toThrow('belongs to an iteration');
-      expect(to.handToCalls, when).toEqual([]);
-    }
-  });
-
   it('delivers to full topic id, 8-char short id, and #sessionId with clean source labels and queue: true', async () => {
     const r = createRig({ confirm: false, withHistory: true, handToResult: 'queued' });
     const res1 = await deliverCrossSession(r.ctx, { kind: 'sessions-send', session: 'web:main/bbbbbbbb', text: 'Hello B' }, r.source);

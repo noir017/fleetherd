@@ -119,8 +119,6 @@ const TaskSchema = z
       .strict()
       .optional(),
     alertTopic: TargetSchema.optional(),
-    iterate: z.string().min(1).optional(),
-    bringing: z.number().finite().optional(),
     // Absent unless a command was running here when the file was written, and in every file from before it was kept.
     going: GoingSchema.optional(),
     state: z.enum(['active', 'paused', 'expired', 'done']),
@@ -218,9 +216,7 @@ function repairedLink(entry: unknown): unknown {
   const kept = { ...(entry as Record<string, unknown>) };
   const id = typeof kept.id === 'string' ? `#${kept.id}` : '(no id)';
   const checks = [
-    ['iterate', typeof kept.iterate === 'string' && kept.iterate !== ''],
     ['keepContext', typeof kept.keepContext === 'string' && kept.keepContext !== ''],
-    ['bringing', Number.isFinite(kept.bringing)],
     ['going', GoingSchema.safeParse(kept.going).success],
   ] as const;
   for (const [name, fits] of checks) {

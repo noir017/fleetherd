@@ -25,7 +25,6 @@ import { buildFilesPanel, type FilesMachine } from './file-panel.js';
 import { buildGitPanel } from './git-panel.js';
 import { buildHistoryPanel } from './history-panel.js';
 import { buildInstructionsPanel } from './instructions-panel.js';
-import type { IterateService } from './iterate-service.js';
 import {
   buildGatewayPluginEntriesPanel,
   buildGatewayPluginsPanel,
@@ -50,7 +49,6 @@ export interface WorkbenchWiringDeps {
   readonly config: () => Config;
   readonly registry: ConversationRegistry;
   readonly schedules: ScheduleService | undefined;
-  readonly iterates?: IterateService;
   readonly plugins?: GatewayPluginSupervisor;
   readonly history: HistoryStore | undefined;
   readonly skillsRepo: SkillsRepo;
@@ -74,7 +72,7 @@ export function attachWorkbench(wb: WorkbenchHost, deps: WorkbenchWiringDeps): v
   wb.useTopicKill((ref, confirmed) => deps.killTopicTree(ref, confirmed));
   wb.useTopicPromote((ref) => deps.promoteTopic(ref));
   // A topic something will still post to is not one to push out of the list.
-  wb.useScheduleLookup((ref) => (deps.schedules?.targets(ref) ?? false) || (deps.iterates?.topics.owns(ref) ?? false));
+  wb.useScheduleLookup((ref) => deps.schedules?.targets(ref) ?? false);
   wb.useQuietGone?.((ref) => deps.registry.forgetUnused(ref));
   wb.useTopicDeleted?.((ref) => {
     const conv = deps.registry.conversationAt(ref.platform, {

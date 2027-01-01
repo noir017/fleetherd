@@ -247,21 +247,17 @@ describe('PluginTopicManager ordinary topics, incremental read, and cross-sessio
         return 'queued';
       },
       isExternalTopic: (_p: string, a: ConversationAddress) => a.thread === 'th-ext',
-      isIterationTopic: (_p: string, a: ConversationAddress) => a.thread === 'th-iter',
       checkCrossSession: (s, t) => guard.check(s, t),
       recordCrossSession: (s, t) => guard.record(s, t),
     });
 
-    // Private, external, and iteration topics are refused.
+    // Private and external topics are refused.
     await expect(
       manager.deliverTopicMessage('super-agent', { topicId: 'web:main/th-priv', text: 'hi', source: 'super-agent:main' })
     ).rejects.toThrow(/private/i);
     await expect(
       manager.deliverTopicMessage('super-agent', { topicId: 'web:main/th-ext', text: 'hi', source: 'super-agent:main' })
     ).rejects.toThrow(/external/i);
-    await expect(
-      manager.deliverTopicMessage('super-agent', { topicId: 'web:main/th-iter', text: 'hi', source: 'super-agent:main' })
-    ).rejects.toThrow(/iteration/i);
 
     // First two deliveries succeed; idempotent retry does not double-deliver; third hits hop limit.
     const d1 = await manager.deliverTopicMessage('super-agent', {

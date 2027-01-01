@@ -15,6 +15,10 @@ const REMOVED_CONFIG_FIELDS: Readonly<Record<string, Readonly<Record<Locale, str
     en: 'automatic review has been removed; this block is ignored and can be deleted from config.yaml',
     'zh-CN': '自动复盘功能已移除，该配置项已忽略，可从 config.yaml 中删除',
   },
+  iterate: {
+    en: 'built-in iterate has been removed (use the iteration plugin instead); this block is ignored and can be deleted from config.yaml',
+    'zh-CN': '旧内置迭代已移除（请改用迭代插件），该配置项已忽略，可从 config.yaml 中删除',
+  },
 };
 
 interface ZodDefLike {

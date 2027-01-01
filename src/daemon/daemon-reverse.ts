@@ -148,7 +148,6 @@ export type ReverseDeps = Pick<
   | 'delegation'
   | 'crossSessionGuard'
   | 'externalTopics'
-  | 'iterates'
   | 'plugins'
   | 'skillsRepo'
   | 'skillLibrary'

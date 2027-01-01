@@ -390,16 +390,6 @@ export interface ScheduleTask {
   when: ScheduleWhen;
   run: ScheduleRun;
   target: ScheduleTarget;
-  /**
-   * The iteration its results go to as well (daemon/iterate-service.ts `bring`). Only a person says which, on the web
-   * UI's page (security invariant 6): no input of `add` or `edit` has it.
-   */
-  iterate?: string;
-  /**
-   * With `iterate`: when the run began that has not come to that yet. One that is still here when the gateway starts was
-   * cut off, and its record has to say that nothing was sent.
-   */
-  bringing?: number;
   going?: ScheduleGoing;
   /** Additional channels that also receive notifications when a run posts output (deduped against `target`). */
   notifyChannels?: ScheduleTarget[];
@@ -1149,7 +1139,7 @@ function editedReason(task: ScheduleTask, next: ScheduleTask, input: EditTaskInp
 
 /**
  * Rebase an edit onto the task's latest runtime state (runs, history, lastRun, lastPlannedAt,
- * state, daySession, alertTopic, the run going now, the iteration its results go to) so edits while a run is in flight or finishing never clobber run records.
+ * state, daySession, alertTopic, the run going now) so edits while a run is in flight or finishing never clobber run records.
  */
 export function rebaseEdit(before: ScheduleTask, edited: ScheduleTask, current: ScheduleTask): Built {
   const locked = editLockOf(current);
@@ -1159,7 +1149,7 @@ export function rebaseEdit(before: ScheduleTask, edited: ScheduleTask, current: 
     : current.lastPlannedAt !== undefined && edited.lastPlannedAt !== undefined
       ? Math.max(edited.lastPlannedAt, current.lastPlannedAt)
       : (edited.lastPlannedAt ?? current.lastPlannedAt);
-  const { lastRun: _lr, history: _h, lastPlannedAt: _lp, daySession: _ds, iterate: _i, bringing: _b, going: _g, ...config } = edited;
+  const { lastRun: _lr, history: _h, lastPlannedAt: _lp, daySession: _ds, going: _g, ...config } = edited;
   const merged: ScheduleTask = {
     ...config,
     state: current.state,
@@ -1239,10 +1229,8 @@ function preserveTask(task: ScheduleTask, built: ScheduleTask): ScheduleTask {
   };
 }
 
-/** The iteration a task's results go to, and its run going now: as they are, whatever an edit began from. */
-const notTheEdits = ({ iterate, bringing, going }: ScheduleTask): Pick<ScheduleTask, 'iterate' | 'bringing' | 'going'> => ({
-  ...(iterate !== undefined ? { iterate } : {}),
-  ...(bringing !== undefined ? { bringing } : {}),
+/** Its run going now: as it is, whatever an edit began from. */
+const notTheEdits = ({ going }: ScheduleTask): Pick<ScheduleTask, 'going'> => ({
   ...(going !== undefined ? { going } : {}),
 });
 

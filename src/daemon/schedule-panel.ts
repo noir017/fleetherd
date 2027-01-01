@@ -269,8 +269,7 @@ function panelRun(r: ScheduleRunRecord, tz: string, ctx: PanelDetailContext): Sc
  * The page's edit as `schedule edit` takes it. The page says `command` where the CLI says `--bash`,
  * because the field is a command whatever runs it; everything else is the CLI's own name, and
  * nothing is filled in — a field the person did not change is absent, so the task keeps its own.
- * `target` is not an input field: it is resolved by `panelTarget` and handed over as the context's. Nor is `iterate`,
- * which no command may give: it goes beside the input.
+ * `target` is not an input field: it is resolved by `panelTarget` and handed over as the context's.
  */
 export function panelEditInput(edit: SchedulePanelEdit): EditTaskInput {
   const { command, target: _target, ...rest } = edit;
