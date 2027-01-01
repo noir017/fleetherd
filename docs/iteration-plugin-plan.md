@@ -59,7 +59,7 @@ One queue accepts five sources. Retain provenance, original requirements, initia
 
 ## 3. Roles and dispatch
 
-- The optional **manager** communicates, plans, explores, handles difficult cases, maintains memory and reviews progress. Require one when enabling dependent features. Without one, dispatch complete lists programmatically and refer unresolved issues to the operator.
+- The optional **manager** communicates, plans, explores, handles difficult cases and reviews progress. Require one when enabling dependent features. Without one, dispatch complete lists programmatically and refer unresolved issues to the operator.
 - A **worker** is required. Give each new task a fresh session. Require **reviewer** candidates whenever verification may run. Use existing sub-agent controls and confirmations for experts.
 - Configure ordered candidates, model and effort per role per iteration. Use priority alone. A busy first choice can run concurrent sessions for work or verification. Fall back on unavailability or quota exhaustion. Every candidate needs operator authorization. Switching agents cannot transfer extra grants.
 - Limit active tasks by iteration concurrency. Rework and handoff retain task identity. Persist ID, dependencies, version, priority, state, attempt and wait reason. Atomically reject missing, self, duplicate and cyclic edges on insert or batch edit. Show prerequisites, dependents and blocking chains.
@@ -101,13 +101,13 @@ Use natural language for judgment and independently enforce explicit paths and g
 
 Combine sources, completion conditions and limits. The list preset stops on completion, goal mode on success, resident mode sleeps until new work arrives, and exploration replenishes work within scope. Show dependency and operator waits without reporting completion.
 
-## 7. Memory, reviews and supervision
+## 7. Reviews and supervision
 
-Separate operator direction, long-term memory, artifacts and execution records. Use the Go memory library with one editable space per iteration. Managers record lessons, rejected approaches, constraints, decisions and open issues with sources. Memory cannot grant permission or override direction.
+Separate operator direction, artifacts and execution records. The plugin keeps no per-iteration memory store and provides no memory tools; agents can use their own knowledge bases for long-term memory.
 
-Reviews can be disabled or tuned. Suggested triggers are every 10 completions, 6 hours of runtime, clustered anomalies or operator request. Coalesce simultaneous triggers. The manager checks duplication, drift, failure causes and plan value, updates memory and writes a short report. Cancelling explicit operator tasks or changing direction needs personal approval. Without a manager keep programmatic records only.
+Reviews can be disabled or tuned. Suggested triggers are every 10 completions, 6 hours of runtime, clustered anomalies or operator request. Coalesce simultaneous triggers. The manager checks duplication, drift, failure causes and plan value, and writes a short report. Cancelling explicit operator tasks or changing direction needs personal approval. Without a manager keep programmatic records only.
 
-Super Agent and agents in other plugins operate iterations like ordinary agents via the standalone `iterations` CLI (or `fh plugin-call iteration manage.*` / external MCP `plugins`), without requiring a dedicated iteration interface. Super Agent decides on its own whether to observe, assist, or manage. Local review stays with the iteration manager. Each plugin retains independent functions when the other is disabled. Managed topics show sources and work records. The Webview provides presets, plan diffs, board, graph, artifacts, history, memory and pending decisions.
+Super Agent and agents in other plugins operate iterations like ordinary agents via the standalone `iterations` CLI (or `fh plugin-call iteration manage.*` / external MCP `plugins`), without requiring a dedicated iteration interface. Super Agent decides on its own whether to observe, assist, or manage. Local review stays with the iteration manager. Each plugin retains independent functions when the other is disabled. Managed topics show sources and work records. The Webview provides presets, plan diffs, board, graph, artifacts, history and pending decisions.
 
 ## 8. Handoff checks
 
