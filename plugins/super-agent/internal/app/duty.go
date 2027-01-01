@@ -1121,7 +1121,16 @@ func (a *App) emitTieredNotification(ctx context.Context, st *store.Store, in du
 			Status: "undelivered",
 			Detail: summary + " (reason: topics_manage_unavailable)",
 		})
-		return map[string]any{
+		if stateFP != "" {
+			_, _, _ = st.RecordReceipt(ctx, store.Receipt{
+				ID:     fmt.Sprintf("alert-state:%s:%s", alertKey, a.nextOpID("st")),
+				Kind:   "duty_alert_state",
+				Target: alertKey,
+				Status: stateFP,
+				Detail: summary,
+			})
+		}
+		out := map[string]any{
 			"tier":      tier,
 			"alertKey":  alertKey,
 			"delivered": false,
@@ -1129,7 +1138,12 @@ func (a *App) emitTieredNotification(ctx context.Context, st *store.Store, in du
 			"merged":    false,
 			"reason":    "topics_manage_unavailable",
 			"receipt":   rcpt,
-		}, nil
+		}
+		if stateFP != "" {
+			out["unchanged"] = false
+			out["stateFingerprint"] = stateFP
+		}
+		return out, nil
 	}
 	if primaryID == "" {
 		_, qerr := st.UpsertPendingNotification(ctx, store.PendingNotification{
@@ -1168,14 +1182,14 @@ func (a *App) emitTieredNotification(ctx context.Context, st *store.Store, in du
 		}, nil
 	}
 
-	return a.deliverTieredNotification(ctx, st, p, primaryID, tier, alertKey, summary, in.Detail, in.TopicID, in.Title, nowMs, a.nextOpID("duty-notify"))
+	return a.deliverTieredNotification(ctx, st, p, primaryID, tier, alertKey, summary, in.Detail, in.TopicID, in.Title, stateFP, nowMs, a.nextOpID("duty-notify"))
 }
 
 func (a *App) deliverTieredNotification(
 	ctx context.Context,
 	st *store.Store,
 	p *sdk.Plugin,
-	primaryID, tier, alertKey, summary, detail, sourceTopicID, title string,
+	primaryID, tier, alertKey, summary, detail, sourceTopicID, title, stateFP string,
 	nowMs int64,
 	opID string,
 ) (map[string]any, error) {
@@ -1280,11 +1294,11 @@ func (a *App) flushPendingNotifications(ctx context.Context) {
 				continue
 			}
 		}
-		if _, derr := a.deliverTieredNotification(
-			ctx, st, p, primaryID,
-			pn.Tier, pn.AlertKey, pn.Summary, pn.Detail, pn.TopicID, pn.Title,
-			nowMs, pn.OperationID,
-		); derr != nil {
+			if _, derr := a.deliverTieredNotification(
+				ctx, st, p, primaryID,
+				pn.Tier, pn.AlertKey, pn.Summary, pn.Detail, pn.TopicID, pn.Title, "",
+				nowMs, pn.OperationID,
+			); derr != nil {
 			a.logf("flush pending notification %s failed: %v", pn.AlertKey, derr)
 			continue
 		}

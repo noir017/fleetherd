@@ -364,6 +364,7 @@ export class Daemon {
                 onGrantRevoked: (listener) =>
                   scopeGrants.grantStore().onRevoke((grant) => listener(grant.grantId)),
                 isUserAllowed,
+                locale: () => localeOf(this.config),
                 defaultPlatform,
                 conversationKeyForMessage: (msg) => this.registry.conversationKeyForMessage(msg),
                 openManagedTopic: (opts) => this.registry.openManagedTopic(opts),

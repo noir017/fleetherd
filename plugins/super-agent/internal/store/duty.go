@@ -259,6 +259,32 @@ func (s *Store) ListDutyEvents(ctx context.Context, status string, limit int) ([
 	return out, rows.Err()
 }
 
+// ListDutyEventsSince returns duty queue events created at or after sinceMs, newest first.
+func (s *Store) ListDutyEventsSince(ctx context.Context, sinceMs int64, limit int) ([]DutyEvent, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 200
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, dedupe_key, kind, topic_id, summary, payload_json, status, batch_id, created_at, updated_at
+		FROM duty_queue WHERE created_at >= ? ORDER BY created_at DESC, id DESC LIMIT ?
+	`, sinceMs, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := make([]DutyEvent, 0)
+	for rows.Next() {
+		var ev DutyEvent
+		var payloadStr string
+		if err := rows.Scan(&ev.ID, &ev.DedupeKey, &ev.Kind, &ev.TopicID, &ev.Summary, &payloadStr, &ev.Status, &ev.BatchID, &ev.CreatedAt, &ev.UpdatedAt); err != nil {
+			return nil, err
+		}
+		ev.Payload = json.RawMessage(payloadStr)
+		out = append(out, ev)
+	}
+	return out, rows.Err()
+}
+
 // CountDutyEvents returns pending and processing counts.
 func (s *Store) CountDutyEvents(ctx context.Context) (pending int, processing int, done int, err error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT status, COUNT(*) FROM duty_queue GROUP BY status`)

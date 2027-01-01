@@ -611,6 +611,30 @@ func (s *Store) ListReceipts(ctx context.Context, kind string, limit int) ([]Rec
 	return out, rows.Err()
 }
 
+// ListReceiptsSince returns receipts created at or after sinceMs, newest first.
+func (s *Store) ListReceiptsSince(ctx context.Context, sinceMs int64, limit int) ([]Receipt, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 200
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, kind, target, status, detail, created_at
+		FROM receipts WHERE created_at >= ? ORDER BY created_at DESC, id ASC LIMIT ?
+	`, sinceMs, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list receipts since: %w", err)
+	}
+	defer rows.Close()
+	out := make([]Receipt, 0)
+	for rows.Next() {
+		var r Receipt
+		if err := rows.Scan(&r.ID, &r.Kind, &r.Target, &r.Status, &r.Detail, &r.CreatedAt); err != nil {
+			return nil, fmt.Errorf("scan receipt: %w", err)
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
 // GetLatestReceiptByKindTarget returns the most recently inserted receipt matching kind and target.
 func (s *Store) GetLatestReceiptByKindTarget(ctx context.Context, kind, target string) (Receipt, bool, error) {
 	kind = strings.TrimSpace(kind)

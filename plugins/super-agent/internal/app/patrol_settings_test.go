@@ -41,6 +41,8 @@ type fakeGateway struct {
 	listPageMax    int
 	listCalls      []sdk.ListTopicsParams
 	failListOnce   bool
+	presenceFn     func(sdk.GetHumanPresenceParams) sdk.HumanPresenceSnapshot
+	pendingPermsFn func() []sdk.PendingPermissionView
 
 	gwToPlugin *io.PipeWriter
 	pluginToGw *io.PipeReader
@@ -502,7 +504,25 @@ func (g *fakeGateway) handlePluginRPC(frame map[string]any) {
 	case sdk.MethodTopicsReset:
 		reply(map[string]any{"topicId": "web:main/duty", "generation": 1})
 	case sdk.MethodTopicsPresence:
-		reply(map[string]any{"online": true})
+		var p sdk.GetHumanPresenceParams
+		_ = json.Unmarshal(paramsBytes, &p)
+		g.mu.Lock()
+		fn := g.presenceFn
+		g.mu.Unlock()
+		if fn != nil {
+			reply(fn(p))
+		} else {
+			reply(map[string]any{"online": true})
+		}
+	case sdk.MethodTopicsPermissions:
+		g.mu.Lock()
+		fn := g.pendingPermsFn
+		g.mu.Unlock()
+		var perms []sdk.PendingPermissionView
+		if fn != nil {
+			perms = fn()
+		}
+		reply(sdk.ListPendingPermissionsResult{Permissions: perms})
 	case sdk.MethodTriggersUpsert:
 		var p sdk.UpsertTriggerParams
 		_ = json.Unmarshal(paramsBytes, &p)

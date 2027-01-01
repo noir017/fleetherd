@@ -3,7 +3,8 @@ import { z } from 'zod';
 import { secrets } from '../../config/redact.js';
 import type { ConversationAddress } from '../../core/conversation.js';
 import { formatLaneTitle } from '../../core/lane-title.js';
-import { sameLocalizedText, type LocalizedText } from '../../core/localized-text.js';
+import type { Locale } from '../../core/i18n/index.js';
+import { resolveLocalizedText, sameLocalizedText, type LocalizedText } from '../../core/localized-text.js';
 import {
   blocksIdleReclaim,
   canPluginSchedule,
@@ -339,6 +340,7 @@ export interface PluginTopicManagerDeps {
   readonly isPluginReady: (pluginId: string) => boolean;
   readonly platforms: ReadonlyMap<string, PlatformAdapter>;
   readonly isUserAllowed?: (platform: string, userId: string) => boolean;
+  readonly locale?: () => Locale;
   readonly defaultPlatform?: () => { platform: string; channel: string; thread?: string } | undefined;
   readonly conversationKeyForMessage: (msg: InboundMessage) => ConversationId;
   readonly openManagedTopic: (opts: {
@@ -807,7 +809,7 @@ const DeliverParamsSchema = z
   .object({
     operationId: z.string().trim().min(1).max(128).optional(),
     topicId: z.string().trim().min(1).max(256),
-    text: z.string().min(1).max(65_536),
+    text: localizedTextSchema({ min: 1, max: 65_536 }),
     source: z.string().trim().min(1).max(128),
     sourceTopicId: z.string().trim().min(1).max(256).optional(),
     workId: z.string().trim().min(1).max(128).optional(),
@@ -3364,11 +3366,12 @@ export class PluginTopicManager {
       deny(`plugin "${pluginId}" is paused; message delivery refused`, { reason: 'plugin_paused' });
     }
     const target = this.resolveDeliverableTarget(params.topicId);
+    const text = resolveLocalizedText(params.text, this.deps.locale?.() ?? 'en');
     const status = params.noticeOnly
-      ? await this.postNoticeOnly(target, params.text)
-      : await this.deliverToTopicSession(pluginId, target, params);
+      ? await this.postNoticeOnly(target, text)
+      : await this.deliverToTopicSession(pluginId, target, params, text);
     const pushStatus = params.urgent
-      ? await this.tryUrgentPush(target, params.notifyTitle, params.text)
+      ? await this.tryUrgentPush(target, params.notifyTitle, text)
       : undefined;
     const result: DeliverTopicMessageResult = {
       topicId: target.topicId,
@@ -3386,7 +3389,8 @@ export class PluginTopicManager {
   private async deliverToTopicSession(
     pluginId: string,
     target: ResolvedTopicTarget,
-    params: z.infer<typeof DeliverParamsSchema>
+    params: z.infer<typeof DeliverParamsSchema>,
+    text: string
   ): Promise<'started' | 'queued'> {
     const sourceKey = params.sourceTopicId
       ? (this.deps.resolveTopicTarget?.(params.sourceTopicId)?.key ?? params.sourceTopicId)
@@ -3397,7 +3401,7 @@ export class PluginTopicManager {
       key: target.key,
       platform: target.platform,
       address: target.address,
-      text: params.text,
+      text,
       source: params.source,
       ...(params.workId ? { workId: params.workId } : {}),
     });

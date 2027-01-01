@@ -303,4 +303,55 @@ describe('PluginTopicManager ordinary topics, incremental read, and cross-sessio
       })
     ).rejects.toThrow(/hop limit/i);
   });
+
+  it('deliverTopicMessage resolves LocalizedText against live gateway locale', async () => {
+    const dir = makeTempDir();
+    const store = new ConversationStore(path.join(dir, 'conversations.json'));
+    const eventBus = new PluginEventBus();
+    let currentLocale: 'en' | 'zh-CN' = 'zh-CN';
+    const delivered: string[] = [];
+    const manager = new PluginTopicManager({
+      store,
+      eventBus,
+      isPluginReady: () => true,
+      platforms: new Map(),
+      locale: () => currentLocale,
+      conversationKeyForMessage: () => 'web:t:main:th-0',
+      openManagedTopic: async () => {
+        throw new Error('unused');
+      },
+      sendManagedMessage: async () => 'started',
+      closeManagedSession: () => {},
+      resolveTopicTarget: () => ({
+        key: 'web:main#th-ok',
+        topicId: 'web:main/th-ok',
+        platform: 'web',
+        address: { channel: 'main', thread: 'th-ok' },
+        link: '?t=th-ok',
+        agentId: 'codex',
+        cwd: '/repo',
+        isPrivate: false,
+      }),
+      deliverToTopic: async ({ text }) => {
+        delivered.push(text);
+        return 'started';
+      },
+    });
+
+    await manager.deliverTopicMessage('super-agent', {
+      operationId: 'loc-1',
+      topicId: 'web:main/th-ok',
+      text: { default: 'English handover', 'zh-CN': '中文交接' },
+      source: 'super-agent:handover',
+    });
+    currentLocale = 'en';
+    await manager.deliverTopicMessage('super-agent', {
+      operationId: 'loc-2',
+      topicId: 'web:main/th-ok',
+      text: { default: 'English handover', 'zh-CN': '中文交接' },
+      source: 'super-agent:handover',
+    });
+
+    expect(delivered).toEqual(['中文交接', 'English handover']);
+  });
 });
