@@ -70,6 +70,12 @@ export interface PlatformAdapter {
 
   deleteMessage(ref: MessageRef): Promise<void>;
 
+  /** Optional urgent push notification (e.g. Web Push on webui). Returns true if delivered to at least one device. */
+  sendUrgentPush?(
+    address: ConversationAddress,
+    notice: { title: string; body: string }
+  ): Promise<boolean>;
+
   sendFile(
     address: ConversationAddress,
     file: { path: string; name?: string; caption?: string },

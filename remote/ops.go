@@ -82,6 +82,12 @@ func (d *daemon) op(ctx context.Context, h *Header, body []byte) (any, []byte, e
 		return opWriteFile(path, body, h.Mode, h.Append)
 	case "editWrite":
 		return opEditWrite(path, body, h.MtimeMs, h.Size, h.Sha256, h.ExpectMissing, h.Force)
+	case "stageWrite":
+		return d.opStageWrite(h.ID, path, h.Offset, body)
+	case "stageCommit":
+		return d.opStageCommit(h.ID, path, h.Offset, h.MtimeMs, h.Size, h.Sha256, h.ExpectMissing, h.Force)
+	case "stageAbort":
+		return d.opStageAbort(h.ID)
 	case "rename":
 		return opRename(path, expandHome(h.Target), expandHome(h.Owned))
 	case "removeEntry":
@@ -488,17 +494,8 @@ func opWriteFileAtomic(path string, body []byte, mode uint32, appendMode bool) (
 // The gateway offers reload / overwrite / cancel from this; it does not promise nobody can write
 // between the check and the replace.
 func opEditWrite(path string, body []byte, mtimeMs, size int64, wantSha string, expectMissing, force bool) (any, []byte, error) {
-	// Resolve the link, not the path: writing through it is the whole point, and a rename onto
-	// the link itself would replace the link with a regular file. A path that does not exist yet
-	// has no link to resolve, and its own (possibly linked) directory is enough.
-	target := path
-	if st, err := os.Lstat(path); err == nil && st.Mode()&fs.ModeSymlink != 0 {
-		resolved, err := filepath.EvalSymlinks(path)
-		if err != nil {
-			return nil, nil, err
-		}
-		target = resolved
-	} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	target, err := resolveEditTarget(path)
+	if err != nil {
 		return nil, nil, err
 	}
 	st, err := os.Stat(target)
@@ -629,6 +626,275 @@ func createEditTemp(dir, base string) (*os.File, string, error) {
 		last = err
 	}
 	return nil, "", last
+}
+
+// resolveEditTarget follows a symlink to its target file (refusing a dangling link),
+// returning path unchanged when it does not exist yet or is not a symlink.
+func resolveEditTarget(path string) (string, error) {
+	if st, err := os.Lstat(path); err == nil && st.Mode()&fs.ModeSymlink != 0 {
+		return filepath.EvalSymlinks(path)
+	} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", err
+	}
+	return path, nil
+}
+
+// createUploadTemp makes an exclusive hidden file beside a large upload's target with mode 0666 so
+// the umask decides a new file's permissions; an existing file's mode is put back on commit.
+func createUploadTemp(dir string) (*os.File, string, error) {
+	var last error
+	for i := 0; i < 10; i++ {
+		var b [6]byte
+		if _, err := rand.Read(b[:]); err != nil {
+			return nil, "", err
+		}
+		name := filepath.Join(dir, ".fleetherd-upload-"+hex.EncodeToString(b[:]))
+		f, err := os.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o666)
+		if err == nil {
+			return f, name, nil
+		}
+		if !errors.Is(err, fs.ErrExist) {
+			return nil, "", err
+		}
+		last = err
+	}
+	return nil, "", last
+}
+
+type stagedUpload struct {
+	mu        sync.Mutex
+	path      string
+	target    string
+	tmp       string
+	file      *os.File
+	size      int64
+	lastTouch time.Time
+	closed    bool
+}
+
+func (u *stagedUpload) discard() {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.discardLocked()
+}
+
+func (u *stagedUpload) discardLocked() {
+	if u.closed {
+		return
+	}
+	u.closed = true
+	if u.file != nil {
+		_ = u.file.Close()
+		u.file = nil
+	}
+	if u.tmp != "" {
+		_ = os.Remove(u.tmp)
+		u.tmp = ""
+	}
+}
+
+// opStageWrite writes one chunk of a multi-frame edit/upload to a daemon-tracked temp file beside
+// the resolved target. Tracked in d.uploads so resetAll (gateway crash/replace) and expireUploads
+// (idle timeout) remove leftovers without touching concurrent active uploads.
+func (d *daemon) opStageWrite(id, path string, offset uint64, body []byte) (any, []byte, error) {
+	if id == "" {
+		return nil, nil, errors.New("stageWrite needs an upload id")
+	}
+	if offset == 0 {
+		target, err := resolveEditTarget(path)
+		if err != nil {
+			return nil, nil, err
+		}
+		if st, err := os.Stat(target); err == nil && st.IsDir() {
+			return nil, nil, fmt.Errorf("%s is a directory", path)
+		} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, nil, err
+		}
+		dir := filepath.Dir(target)
+		if di, err := os.Stat(dir); err != nil || !di.IsDir() {
+			return nil, nil, fmt.Errorf("%s is not a directory", dir)
+		}
+		f, tmp, err := createUploadTemp(dir)
+		if err != nil {
+			return nil, nil, err
+		}
+		if len(body) > 0 {
+			if _, err := f.Write(body); err != nil {
+				f.Close()
+				os.Remove(tmp)
+				return nil, nil, err
+			}
+		}
+		u := &stagedUpload{
+			path:      path,
+			target:    target,
+			tmp:       tmp,
+			file:      f,
+			size:      int64(len(body)),
+			lastTouch: time.Now(),
+		}
+		d.mu.Lock()
+		if _, dup := d.uploads[id]; dup {
+			d.mu.Unlock()
+			u.discard()
+			return nil, nil, fmt.Errorf("duplicate upload id %q", id)
+		}
+		d.uploads[id] = u
+		d.mu.Unlock()
+		return map[string]any{"size": u.size}, nil, nil
+	}
+
+	d.mu.Lock()
+	u := d.uploads[id]
+	d.mu.Unlock()
+	if u == nil {
+		return nil, nil, fmt.Errorf("unknown upload %q", id)
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.closed || u.file == nil {
+		return nil, nil, fmt.Errorf("upload %q is closed", id)
+	}
+	if int64(offset) != u.size {
+		return nil, nil, fmt.Errorf("upload %q offset %d does not match staged size %d", id, offset, u.size)
+	}
+	if len(body) > 0 {
+		if _, err := u.file.Write(body); err != nil {
+			return nil, nil, err
+		}
+		u.size += int64(len(body))
+	}
+	u.lastTouch = time.Now()
+	return map[string]any{"size": u.size}, nil, nil
+}
+
+// opStageCommit finalizes a staged upload with the same symlink, permission, version-check, and
+// atomic-rename rules as opEditWrite.
+func (d *daemon) opStageCommit(id, path string, expectedBytes uint64, mtimeMs, size int64, wantSha string, expectMissing, force bool) (any, []byte, error) {
+	if id == "" {
+		return nil, nil, errors.New("stageCommit needs an upload id")
+	}
+	d.mu.Lock()
+	u := d.uploads[id]
+	delete(d.uploads, id)
+	d.mu.Unlock()
+	if u == nil {
+		return nil, nil, fmt.Errorf("unknown upload %q", id)
+	}
+	u.mu.Lock()
+	defer func() {
+		u.discardLocked()
+		u.mu.Unlock()
+	}()
+	if u.closed || u.file == nil {
+		return nil, nil, fmt.Errorf("upload %q is closed", id)
+	}
+	if u.path != path {
+		return nil, nil, fmt.Errorf("upload %q path mismatch", id)
+	}
+	if uint64(u.size) != expectedBytes {
+		return nil, nil, fmt.Errorf("%d of %d bytes arrived", u.size, expectedBytes)
+	}
+
+	target, err := resolveEditTarget(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	st, err := os.Stat(target)
+	exists := err == nil
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, nil, err
+	}
+	if exists && st.IsDir() {
+		return nil, nil, fmt.Errorf("%s is a directory", path)
+	}
+	conflict := func(exists bool, size, mtimeMs int64) (any, []byte, error) {
+		return map[string]any{"ok": false, "conflict": true, "exists": exists, "size": size, "mtimeMs": mtimeMs}, nil, nil
+	}
+	if expectMissing {
+		if exists && !force {
+			return conflict(true, st.Size(), st.ModTime().UnixMilli())
+		}
+	} else if !force {
+		if !exists {
+			return conflict(false, 0, 0)
+		}
+		if st.Size() != size || st.ModTime().UnixMilli() != mtimeMs {
+			return conflict(true, st.Size(), st.ModTime().UnixMilli())
+		}
+		if wantSha != "" {
+			got, err := fileSHA256(target)
+			if err != nil {
+				return nil, nil, err
+			}
+			if !strings.EqualFold(got, wantSha) {
+				return conflict(true, st.Size(), st.ModTime().UnixMilli())
+			}
+		}
+	}
+	if exists {
+		if err := u.file.Chmod(st.Mode().Perm()); err != nil {
+			return nil, nil, err
+		}
+	}
+	if err := u.file.Sync(); err != nil {
+		return nil, nil, err
+	}
+	if err := u.file.Close(); err != nil {
+		u.file = nil
+		return nil, nil, err
+	}
+	u.file = nil
+
+	if !force {
+		raced := false
+		now, statErr := os.Stat(target)
+		if exists {
+			if statErr != nil || now.Size() != st.Size() || now.ModTime().UnixMilli() != st.ModTime().UnixMilli() {
+				raced = true
+			}
+		} else if statErr == nil {
+			raced = true
+		}
+		if !raced && exists && wantSha != "" {
+			got, herr := fileSHA256(target)
+			if herr != nil || !strings.EqualFold(got, wantSha) {
+				raced = true
+			}
+		}
+		if raced {
+			again, statErr := os.Stat(target)
+			if statErr != nil {
+				return conflict(false, 0, 0)
+			}
+			return conflict(true, again.Size(), again.ModTime().UnixMilli())
+		}
+	}
+	if err := os.Rename(u.tmp, target); err != nil {
+		return nil, nil, err
+	}
+	u.tmp = ""
+	u.closed = true
+	after, err := os.Stat(target)
+	if err != nil {
+		return nil, nil, err
+	}
+	return map[string]any{"ok": true, "size": after.Size(), "mtimeMs": after.ModTime().UnixMilli()}, nil, nil
+}
+
+func (d *daemon) opStageAbort(id string) (any, []byte, error) {
+	if id == "" {
+		return nil, nil, errors.New("stageAbort needs an upload id")
+	}
+	d.mu.Lock()
+	u := d.uploads[id]
+	delete(d.uploads, id)
+	d.mu.Unlock()
+	if u == nil {
+		return map[string]any{"removed": false}, nil, nil
+	}
+	u.discard()
+	return map[string]any{"removed": true}, nil, nil
 }
 
 // opRename moves one entry within `owned`. Both ends must be strictly inside it: the page is
@@ -998,16 +1264,49 @@ func (d *daemon) opRun(ctx context.Context, h *Header, stdin []byte) (any, []byt
 	return res, stdout.bytes(), nil
 }
 
+func groupAlive(pgid int) bool {
+	return !errors.Is(syscall.Kill(-pgid, 0), syscall.ESRCH)
+}
+
 func killGroupAndWait(cmd *exec.Cmd, done <-chan error) error {
 	pgid := cmd.Process.Pid
+	deadline := time.Now().Add(killGrace)
 	_ = syscall.Kill(-pgid, syscall.SIGTERM)
+	var err error
+	killed := false
 	select {
-	case err := <-done:
-		return err
+	case err = <-done:
 	case <-time.After(killGrace):
+		killed = true
 		_ = syscall.Kill(-pgid, syscall.SIGKILL)
-		return <-done
+		err = <-done
 	}
+	if !killed && groupAlive(pgid) {
+		if wait := time.Until(deadline); wait > 0 {
+			tick := time.NewTicker(20 * time.Millisecond)
+			timer := time.NewTimer(wait)
+		grace:
+			for groupAlive(pgid) {
+				select {
+				case <-timer.C:
+					break grace
+				case <-tick.C:
+				}
+			}
+			tick.Stop()
+			timer.Stop()
+		}
+		if groupAlive(pgid) {
+			_ = syscall.Kill(-pgid, syscall.SIGKILL)
+		}
+	}
+	// Wait until the kernel has reaped every SIGKILLed member so no process in the group outlives the return.
+	killDeadline := time.Now().Add(killGrace)
+	for groupAlive(pgid) && time.Now().Before(killDeadline) {
+		_ = syscall.Kill(-pgid, syscall.SIGKILL)
+		time.Sleep(10 * time.Millisecond)
+	}
+	return err
 }
 
 // ring keeps the last `max` bytes written to it.
