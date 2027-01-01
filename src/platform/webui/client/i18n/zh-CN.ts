@@ -387,6 +387,7 @@ export const zhCN = {
   'composer.stopSubTitle': '停止当前话题及其启动的子 Agent — 对话将保留 (/stop)',
   'composer.send': '发送',
   'composer.sendTitle': '发送 (Enter)',
+  'composer.commandsAria': '斜杠命令',
   'pending.aria': '排队中的消息',
   'pending.badge': '排队中',
   'pending.header': '排队中 ({count})',

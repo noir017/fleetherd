@@ -386,6 +386,7 @@ export const en = {
   'composer.stopSubTitle': 'Stop this topic and the sub-agents it started — their conversations are kept (/stop)',
   'composer.send': 'Send',
   'composer.sendTitle': 'Send (Enter)',
+  'composer.commandsAria': 'Slash commands',
   'pending.aria': 'Queued messages',
   'pending.badge': 'Queued',
   'pending.header': 'Queued ({count})',

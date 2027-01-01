@@ -311,6 +311,8 @@ send the command, so a draft in the composer is left where it is.
 
 **Narrow composer.** When the message box is too narrow to hold the text and its buttons side by side (620px or less of its own width, not the window's), the text takes the whole first row and the buttons go under it: attach at the left, the model, voice and send at the right. On a handset (640px and below) it is always the layout.
 
+**Slash commands.** Typing `/` at the start of the composer opens a floating list of matching commands directly above it, each row showing the command and its description with the typed query highlighted — prefix matches first, then substring matches, scrolling when more than six match. Up and down arrows move the selection, **Enter** or **Tab** fills it, and **Esc** closes the list; once a complete command name is typed, **Enter** sends as usual. When a command takes options, following it with a space switches the panel to a single-row argument hint.
+
 **Closing idle agents.** An agent process stays up after its turn until the daemon's idle
 timeout reclaims it (the dim blue dot). Clicking the **Idle** counter in the status bar ends all
 of them at once: it lists the topics it is about to close, asks, and then says which were closed.
