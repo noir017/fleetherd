@@ -5,6 +5,16 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+
+- **The Super Agent's own topic answers.** What you write there reaches the main agent, attachments included, and what arrives while the plugin is offline is delivered once when it is back. `/stop`, `/new` and the other gateway commands act there as in any topic, and `access.allowFrom` is checked before a plugin is given the message; both hold for every topic a plugin manages.
+- **The Super Agent's behavioral instructions reach its agents.** The main, duty and background work conversations get the instructions in force with the first message of each session, and again when they change or another agent takes over. Without instructions of your own they get a short default, which `fleetherd plugins instructions super-agent` shows and changes.
+- **Ordinary work handed over by the Super Agent is reported when it is done.** It finished, but was never matched to the task being followed, so nobody was told.
+- **The Super Agent's patrol starts from now.** Turning it on, or upgrading, no longer queues the history of every existing topic.
+- **Super Agent settings changed while the plugin is starting are kept.** The defaults it started with could overwrite them.
+- **An urgent notice from the duty agent is no longer quietly downgraded.** Its messages now show the exact fields to use; a level under the wrong name was ignored and counted as an ordinary one.
+- **Long Chinese text and emoji in Super Agent summaries are no longer cut in the middle of a character.**
+
 ## [4.19.0] - 2027-01-01
 
 ### Changed
