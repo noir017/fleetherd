@@ -5,6 +5,10 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+
+- **Clearing an iteration's chat no longer renames it.** `/new`, `/clear` and the automatic clearing after an idle period dropped the name its plugin gave it, and the next message named it like a new conversation. Ordinary topics are still named afresh.
+
 ## [4.13.0] - 2027-01-01
 
 ### Added
