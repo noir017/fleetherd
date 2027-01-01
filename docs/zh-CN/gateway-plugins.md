@@ -159,7 +159,7 @@ plugins:
 | `capabilities.optional` | 否 | 同格式的可选能力名数组，无重复，且不能与 `required` 中的能力重叠。 |
 | `contributes.settings` | 否 | 声明式设置数组，每项 `key`（`^[a-z][a-z0-9._-]{0,63}$`）须唯一，详见下表。 |
 | `contributes.commands` | 否 | 命令声明数组，每项包含唯一 `id`（`^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$`）、必填 `title`（`LocalizedText`）和可选 `description`（`LocalizedText`）。 |
-| `contributes.topicSection` | 否 | 声明插件有自己的页面列出托管会话，话题列表因此不再显示其中已停止的。目前支持 `"iterate"`。 |
+| `contributes.topicSection` | 否 | 声明插件有自己的页面列出托管会话，话题列表因此不再显示其中已停止的。目前支持 `"iterate"`，没停止的归入「迭代」一段。 |
 | `services.provides` | 否 | 插件对外提供的服务数组，每项包含唯一 `id`（小写点分段，不允许大写或空格）、完整 SemVer `version`、非空 `title`（`LocalizedText`），以及可选的 `actions`（唯一 `id`、`title` 为 `LocalizedText`、布尔值 `effect` 表示是否有副作用）和 `events`（唯一 `id`、`title` 为 `LocalizedText`）。 |
 | `services.uses` | 否 | 插件要发现和使用的服务数组，每项包含唯一 `id`、版本范围 `version`（同 `engines.fleetherd` 语法）、可选布尔值 `optional`，以及可选的唯一 `actions` / `events` 标识列表。在 `config.yaml` 中启用插件即信任其清单声明：写明的才可见可用，没写的一律不可见。 |
 
@@ -405,5 +405,5 @@ Go SDK（`Plugin.ServeViewsFS` / `Plugin.ServeViewsDir`、`ReadViewAsset`）与 
 - **顶层入口选择**：当该作用域存在常驻主会话（`role: "primary"`，如迭代的常驻主聊）时，由它作为顶层入口，临时管理会话（`role: "work"`、`purpose: "manager"`）与任务/验收会话折叠在其下方；若不存在常驻主会话（如历史遗留的单一管理会话），则由 `purpose: "manager"` 作为顶层入口；若无主智能体，则以该作用域内最早创建的会话作为稳定的顶层入口。
 - **已结束会话收起（`topics.set-visibility`）**：插件可通过 `topics.set-visibility` 将已结束的工作会话设为 `visibility: "collapsed"` 并附带持久化摘要 `finished: { badge, title, finishedAt }`。WebUI 侧边栏会把这类会话按结束时间倒序收进所属分组下方的可折叠「已结束（数量）」行（每页 20 条，支持「加载更多已结束记录」），每行展示角色标签、标题与相对结束时间；点击即可打开原会话查看消息，不会把它拽回进行中列表；当插件通过 `topics.send` 复工或显式恢复可见时，会话自动回到进行中列表。
 - **展示层级与委派层级分离**：分组仅在展示层由持久化托管元数据（`pluginId`、`scopeId`、`purpose`、`createdAt`）推导，升级前已有的平铺会话与新会话重启后均生效；不会修改真实的 `Topic.parent` 委派关系、委派深度检查或子会话结束通知，也不会额外启动任何智能体。各会话内真实派出的子智能体仍保留在对应会话下方。
-- **插件自己的页面（`contributes.topicSection`）**：插件可在清单中声明 `contributes.topicSection`（如迭代插件声明 `"iterate"`），表示它的托管会话在插件自己的页面里有列表。话题列表在这组会话运行或空闲时按状态显示，停止后不再列出，重新运行再回来；搜索仍能找到，插件停用期间已停止的会话留在列表里。需要用户处理、失败，或者常驻主聊（或无常驻主聊时作为组顶层入口、未折叠的 `purpose: "manager"` 会话）有未读回复时，按与内置迭代一致的规则上浮提示。
+- **插件自己的页面（`contributes.topicSection`）**：插件可在清单中声明 `contributes.topicSection`（如迭代插件声明 `"iterate"`），表示它的托管会话在插件自己的页面里有列表。这组会话运行或空闲时，列在话题列表带计数的「迭代」一段，停止后不再列出，重新运行再回来；搜索仍能找到，插件停用期间已停止的会话留在列表里。需要用户处理、失败，或者常驻主聊（或无常驻主聊时作为组顶层入口、未折叠的 `purpose: "manager"` 会话）有未读回复时，按与内置迭代一致的规则上浮提示。
 - **侧边栏短状态与悬停详情（`topics.set-status`）**：插件可通过 `topics.set-status` 为归属于本插件的话题设置短纯文本状态（`text`，最长 32 字符）和可选悬停提示（`tooltip`，最长 500 字符，支持按界面语言本地化），或清空状态（`text: null` 或省略）。状态会随话题元数据持久化，跨重启保留；所属插件停止或停用时自动隐藏，不展示陈旧状态。例如，迭代插件会在每条迭代的顶层话题行上展示 `剩余/已完成` 任务进度（已取消与已跳过不计入，退回返工的任务回退到剩余），悬停展示当前迭代状态及剩余、已完成、进行中、卡住、等待处理的数量。

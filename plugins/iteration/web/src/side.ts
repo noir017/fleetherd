@@ -3,7 +3,7 @@ import { failure, type Summary } from './api.js';
 import { control, controlMenu } from './control.js';
 import { div, ic, type Ctx } from './dom.js';
 import { fetchBoard, fetchCreateMeta, fetchDecisions, memo } from './memo.js';
-import { isLimitCompleted, needsCount } from './model.js';
+import { isLimitCompleted, LIST_GROUPS, listGroupOf, needsCount } from './model.js';
 
 function tone(s: Summary): UiStatusTone {
   if (needsCount(s) > 0 || isLimitCompleted(s)) return 'warn';
@@ -84,7 +84,12 @@ export function mountList(ctx: Ctx, host: HTMLElement): { refresh(): Promise<voi
       notice,
     );
     if (items) {
-      list.setGroups([{ id: 'all', items: items.map(item) }]);
+      list.setGroups(
+        LIST_GROUPS.map((id) => {
+          const own = items.filter((s) => listGroupOf(s) === id);
+          return { id, label: `${t(`list.${id}`)} ${own.length}`, items: own.map(item) };
+        }),
+      );
       list.setSelected(selected);
     }
   }

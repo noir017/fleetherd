@@ -357,8 +357,14 @@ export function listSection(t: Topic, view: ListView): ListSection {
   if (needs) return needs;
   if (!t.title) return 'new';
   const rank = stateRank(t, view);
-  if (rank === 1) return 'running';
-  return rank === 2 ? 'idle' : 'stopped';
+  if (rank === 3) return 'stopped';
+  if (isIteration(t)) return 'iterate';
+  return rank === 1 ? 'running' : 'idle';
+}
+
+/** An iteration's main topic, built in or a plugin's. */
+function isIteration(t: Topic): boolean {
+  return t.iterate?.role === 'main' || t.managed?.section === 'iterate';
 }
 
 /** A page of its own lists it: the starred, and an iteration's. A plugin that is off shows no page. */
@@ -380,7 +386,8 @@ const SECTION_RANK: Readonly<Record<ListSection, number>> = {
   new: 1,
   running: 2,
   idle: 3,
-  stopped: 4,
+  iterate: 4,
+  stopped: 5,
 };
 
 export function listRank(t: Topic, view: ListView): number {

@@ -318,11 +318,13 @@ describe('topics/tree', () => {
       expect(ids([plain, star('s'), iterate('built-in'), managed('m')])).toEqual(['plain']);
     });
 
-    it('is in the list while it runs, is idle or needs the person, by its state and not in a section of its own', () => {
+    it('is in the list while it runs, is idle or needs the person: a starred one by its state, an iteration in its own section', () => {
       const all = [plain, star('s-idle', live), managed('m-idle', live), iterate('i-run', { ...live, running: true }), managed('m-ask', { stage: 'answer', asking: true }), star('s-read', { stage: 'review' })];
       const view = viewOf(all);
-      expect(ids(all)).toEqual(['m-ask', 's-read', 'i-run', 's-idle', 'm-idle', 'plain']);
-      expect(['i-run', 's-idle', 'm-idle'].map((id) => listSection(all.find((t) => t.id === id)!, view))).toEqual(['running', 'idle', 'idle']);
+      expect(ids(all)).toEqual(['m-ask', 's-read', 's-idle', 'm-idle', 'i-run', 'plain']);
+      expect(['i-run', 's-idle', 'm-idle'].map((id) => listSection(all.find((t) => t.id === id)!, view))).toEqual(['iterate', 'idle', 'iterate']);
+      // The filter still goes by what it is doing.
+      expect(['i-run', 'm-idle'].map((id) => stateRank(all.find((t) => t.id === id)!, view))).toEqual([1, 2]);
     });
 
     it('is running while something under it is, and takes what is under it along when it stops', () => {
@@ -786,7 +788,7 @@ describe('topics/tree', () => {
     expect(activeRows.rows.map((r) => r.t.id)).toEqual(['m1', 'w-vis', 'w-col']);
   });
 
-  it('lists the topics of a plugin with a section by their state, and leaves out a group that is stopped', () => {
+  it('lists the topics of a plugin with a section in it while they are not stopped, and leaves out a group that is stopped', () => {
     // Plugin iteration WITH main agent (primary): running child, idle, paused, all completed
     const withMainRunning = makeTopic({
       id: 'p-main-run',
@@ -889,8 +891,8 @@ describe('topics/tree', () => {
     ];
     const view = viewOf(topics);
 
-    expect(listSection(withMainRunning, view)).toBe('running');
-    expect(listSection(withMainPaused, view)).toBe(withMainPaused.live ? 'idle' : 'stopped');
+    expect(listSection(withMainRunning, view)).toBe('iterate');
+    expect(listSection(withMainPaused, view)).toBe(withMainPaused.live ? 'iterate' : 'stopped');
     expect(listSection(noMainDone, view)).toBe('stopped');
     expect(listSection(needsAnswer, view)).toBe('decide');
     expect(listSection(needsFailed, view)).toBe('failed');
@@ -906,14 +908,14 @@ describe('topics/tree', () => {
       'p-ask',
       'p-fail',
       'p-reply',
-      'p-main-run',
       'ord-run',
       'other-plug',
+      'p-main-run',
     ]);
     expect(built.rows.find((r) => r.t.id === 'p-main-run')?.kids).toBe(1);
   });
 
-  it('surfaces a legacy manager group entry for review, returns it to its state when on screen or read, and keeps work, review, landing, background manager and managerless entries out of review', () => {
+  it('surfaces a legacy manager group entry for review, returns it to the iterations when on screen or read, and keeps work, review, landing, background manager and managerless entries out of review', () => {
     const legacyMain = makeTopic({
       id: 'leg-mgr',
       title: 'Legacy Iter · manager',
@@ -1085,15 +1087,15 @@ describe('topics/tree', () => {
       'ord-idle',
     ]);
 
-    // While on screen, legacy manager goes by its state
+    // While on screen, legacy manager is back among the iterations
     const onScreenView = viewOf(topics, { activeTopicId: 'leg-mgr', onScreen: ['leg-mgr'] });
     expect(needsGroup(legacyMain, onScreenView)).toBeNull();
-    expect(listSection(legacyMain, onScreenView)).toBe('running');
+    expect(listSection(legacyMain, onScreenView)).toBe('iterate');
 
-    // Once read (stage: 'idle'), legacy manager goes by its state
+    // Once read (stage: 'idle'), legacy manager is back among the iterations
     const readTopics = topics.map((t) => (t.id === 'leg-mgr' ? { ...t, stage: 'idle' as const } : t));
     const readView = viewOf(readTopics);
     expect(needsGroup(readTopics[0]!, readView)).toBeNull();
-    expect(listSection(readTopics[0]!, readView)).toBe('running');
+    expect(listSection(readTopics[0]!, readView)).toBe('iterate');
   });
 });
