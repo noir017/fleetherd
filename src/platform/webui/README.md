@@ -620,9 +620,10 @@ Its own Escape and outside click close it, rather than joining the page-wide ove
 is a menu in the composer, not a window over the page.
 
 **On a phone the strip is two lines, and neither wraps** (`composer.css`, the 640px block). The
-chips (agent, model, effort, permissions, the agent's own settings) are one sideways-scrolling
-line with the working directory after it; the readings (context, cache, quota, cost) are a second
-one. Decisions in it:
+chips (agent, permissions, the agent's own settings) are one sideways-scrolling line with the
+working directory after it and the power button at its end; the readings (context, cache, quota,
+cost) are a second one. Model and effort are in the composer's box. 4.16.0 put it all on one line,
+which filled a phone with the cost cut off; it went back to two. Decisions in it:
 
 - **The directory and the agent give way before anything scrolls.** `.st-who` and `.wb-topic-dir`
   both start from `flex-basis: 0`, so neither can push the other onto a second line of the

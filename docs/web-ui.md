@@ -189,10 +189,11 @@ to read the whole goal and why the last check said it is not met yet. It goes aw
 met or `/goal clear` clears it. The bar only shows the goal: changing it is the agent's (`/goal`),
 not a button's.
 
-**The status line on a phone.** It stays one line and scrolls sideways when it does not fit: the
-agent, its permissions and the working directory first, then the readings — context, cache, quota,
-and the running cost last. A tap on the readings shows the token counts and any quota pool the
-current model is not spending from. The power button that ends the agent stays at the line's end.
+**The status line on a phone.** It takes two lines. The first has the agent, its permissions and the
+working directory, with the power button that ends the agent at its end; the second has the readings —
+context, cache, quota, and the running cost last. Neither wraps: one that does not fit scrolls
+sideways. A tap on the readings shows the token counts and any quota pool the current model is not
+spending from.
 
 **The agent's plan, the turn in flight, and where it compacts.** When the agent keeps a task list —
 Claude Code's TodoWrite or Task tools, or any ACP agent that sends a `plan` — a card above the
