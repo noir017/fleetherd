@@ -1,5 +1,12 @@
 import { Option, type Command } from 'commander';
-import { CHANNEL_OPTION, channelOptionOf, CliExitError, type ReverseCommandSpec, type StdinTarget } from '../ipc/commands.js';
+import {
+  CHANNEL_OPTION,
+  channelOptionOf,
+  CliExitError,
+  TASK_READ_TAIL_RENAMED_ERROR,
+  type ReverseCommandSpec,
+  type StdinTarget,
+} from '../ipc/commands.js';
 import type { IpcAction } from '../ipc/protocol.js';
 import { envOf } from '../legacy-name.js';
 
@@ -128,6 +135,7 @@ export function registerReverseCommand(
     else cmd.option(opt.flags, opt.description ?? '');
   }
   const isTaskNew = spec.usage.split(' ')[0] === 'task-new';
+  const isTaskRead = spec.usage.split(' ')[0] === 'task-read';
   if (isTaskNew) {
     for (const removed of REMOVED_TASK_NEW_OPTIONS) {
       cmd.addOption(
@@ -136,6 +144,13 @@ export function registerReverseCommand(
         })
       );
     }
+  }
+  if (isTaskRead) {
+    cmd.addOption(
+      new Option('--tail [n]').hideHelp().argParser(() => {
+        throw new Error(TASK_READ_TAIL_RENAMED_ERROR);
+      })
+    );
   }
   // A command that refuses --channel still registers it, so passing it gets build()'s sentence
   // rather than commander's "unknown option" — but its --help does not advertise it.
@@ -148,6 +163,9 @@ export function registerReverseCommand(
       for (const removed of REMOVED_TASK_NEW_OPTIONS) {
         if (opts[removed.key] !== undefined) throw removedReviewLoopError(removed.name);
       }
+    }
+    if (isTaskRead && opts.tail !== undefined) {
+      throw new Error(TASK_READ_TAIL_RENAMED_ERROR);
     }
     const positionals = args.flatMap((a) => (Array.isArray(a) ? a : [a])).filter((a): a is string => typeof a === 'string');
     const matched = spec.stdin ? matchStdinTargets(spec.stdin, positionals, opts) : [];

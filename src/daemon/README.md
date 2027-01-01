@@ -1473,7 +1473,7 @@ of it: the daemon keeps none, so deleting a topic on the page is what ends it. T
   (`readTurn`; `--reply`'s turn, or agent rows of a topic not busy at the time), and a `review` or
   `failed` end whose kept turn is no later is settled off the card, unless the person wrote there.
 - `task-read` reads the library, not the platform's own history: the same rows and the same
-  `READ_FILTER_OPTIONS` as `sessions read`, plus its own `--tail` (the last lines of each message)
+  `READ_FILTER_OPTIONS` as `sessions read`, plus its own `--lines` (the last lines of each message)
   and `--reply` (the reply of the last turn that ended normally and said something, whole; a turn
   asked for after it that was refused or ended without a word is named in the note, `askedSince`).
   `--turn` carries that turn's record,

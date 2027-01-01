@@ -44,7 +44,7 @@ reference), or `fh help <topic> <command>` for one command's options and notes
 
 ### Common commands
 
-- **`tasks`**: `task-new [--agent <id>] [--cwd <dir>] [--worktree [name]] [--title <t>] [--model <m>] [--option k=v] <text|->` · `task-send <topic> [--interrupt] [--forward <other>] <text|->` · `task-read <topic> [--reply | --limit <n> --tail <n> --full --role <r> --turn <w> --turns <n> --since <id> --grep <t>]` · `task-reconnect <topic>` · `tasks [-l <n>]` · `task-agents [id]`
+- **`tasks`**: `task-new [--agent <id>] [--cwd <dir>] [--worktree [name]] [--title <t>] [--model <m>] [--option k=v] <text|->` · `task-send <topic> [--interrupt] [--forward <other>] <text|->` · `task-read <topic> [--reply | --limit <n> --lines <n> --full --role <r> --turn <w> --turns <n> --since <id> --grep <t>]` · `task-reconnect <topic>` · `tasks [-l <n>]` · `task-agents [id]`
 - **`sessions`**: `sessions search "<words>" [-a <agent>] [-d <days>] [-l <n>] [--tools]` · `sessions list [-d <days>] [-l <n>] [--before <id>]` · `sessions read <id|key|8hex> [--reply | --tail <n> --limit <n> --role <r> --turn <w> --turns <n> --since <id> --grep <t> | --around <msg> --window <n>]` · `sessions send <id|key|8hex> <text|->`
 - **`skills`**: `skills search <words>` · `skills show <name> [file] [--again | --raw]` · `skills patch <name> --version <v> (--content <text|-> | --replace <old> <new> | --replace -)`
 

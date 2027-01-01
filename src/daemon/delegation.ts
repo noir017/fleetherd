@@ -1567,7 +1567,7 @@ export class Delegation {
       id: m.id,
       role: roleOf(m.role),
       at: m.at,
-      text: clip(m.text, cap, a.tail),
+      text: clip(m.text, cap, a.lines),
       ...(m.turn !== undefined ? { turn: m.turn } : {}),
       ...(m.outcome !== undefined ? { outcome: m.outcome } : {}),
     }));
@@ -1584,7 +1584,7 @@ export class Delegation {
       result.note,
       dropped > 0
         ? `the ${dropped} oldest of ${shaped.length} messages were left out to keep this under ` +
-          `${total} characters; ask for fewer messages (--limit) or fewer lines (--tail) to fit the rest`
+          `${total} characters; ask for fewer messages (--limit) or fewer lines (--lines) to fit the rest`
         : undefined,
     ].filter((n): n is string => n !== undefined);
     // Only a read scoped to ONE turn has a record worth carrying: it is where a failed turn's whole
@@ -2776,19 +2776,19 @@ function sendResult(how: 'started' | 'joined' | 'queued', stopped: boolean): str
 /**
  * One message as `task-read` returns it.
  *
- * `tail` is the half that matters for a tool bubble: accumulate mode keeps the turn's newest lines
+ * `maxLines` (`--lines`) is the half that matters for a tool bubble: accumulate mode keeps the turn's newest lines
  * in the bubble, so a head cut shows the oldest of what is still there — the commands it ran ten
  * minutes ago, not the one it is running now. `cap` is raised whenever either flag is used, and what
  * was left out is said in the text rather than silently gone.
  */
-function clip(text: string, cap: number, tail: number | undefined): string {
+function clip(text: string, cap: number, maxLines: number | undefined): string {
   let out = text;
   let droppedLines = 0;
-  if (tail !== undefined) {
+  if (maxLines !== undefined) {
     const lines = out.split('\n');
-    if (lines.length > tail) {
-      droppedLines = lines.length - tail;
-      out = lines.slice(-tail).join('\n');
+    if (lines.length > maxLines) {
+      droppedLines = lines.length - maxLines;
+      out = lines.slice(-maxLines).join('\n');
     }
   }
   let droppedChars = 0;
@@ -2928,7 +2928,7 @@ function taskReadOptions(
  */
 function readCuts(a: Extract<TaskAction, { kind: 'task-read' }>): { cap: number; total: number } {
   if (a.turn !== undefined && a.full === true) return { cap: READ_CHAR_BUDGET, total: READ_CHAR_BUDGET };
-  return a.full || a.tail !== undefined
+  return a.full || a.lines !== undefined
     ? { cap: READ_FULL_CHARS, total: READ_TOTAL_CHARS }
     : { cap: READ_CHARS, total: READ_TOTAL_CHARS };
 }

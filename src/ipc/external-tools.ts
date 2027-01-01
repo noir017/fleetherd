@@ -129,7 +129,7 @@ const TASKS_ACTIONS = {
   new: { command: 'task-new', params: ['topic', 'text', 'agent', 'cwd', 'title', 'model', 'option'] },
   list: { command: 'tasks', params: ['topic', 'limit'] },
   status: { command: 'task-status', params: ['topic'] },
-  read: { command: 'task-read', params: ['topic', 'reply', 'turn', 'full', 'tail', 'limit'] },
+  read: { command: 'task-read', params: ['topic', 'reply', 'turn', 'full', 'lines', 'limit'] },
   stop: { command: 'task-stop', params: ['topic'] },
 } as const satisfies Record<string, TasksAction>;
 
@@ -145,7 +145,7 @@ const TRUSTED_TASKS_ACTIONS = {
   status: { command: 'task-status', params: ['topic'] },
   read: {
     command: 'task-read',
-    params: ['topic', 'reply', 'turn', 'turns', 'role', 'since', 'grep', 'full', 'tail', 'limit'],
+    params: ['topic', 'reply', 'turn', 'turns', 'role', 'since', 'grep', 'full', 'lines', 'limit'],
   },
   stop: { command: 'task-stop', params: ['topic'] },
   reconnect: { command: 'task-reconnect', params: ['topic'] },
@@ -193,7 +193,7 @@ const TASKS_PARAMS: Record<string, ParamSpec> = {
   since: { description: 'read (trusted): rows after this message #id, oldest first.' },
   grep: { description: 'read (trusted): only rows containing this text.' },
   full: { description: 'read: raise the per-message cut from 1500 to 20000 characters.', type: 'boolean' },
-  tail: { description: 'read: the last n lines of each returned message (use limit to pick how many newest messages).' },
+  lines: { description: 'read: the last n lines of each returned message (use limit to pick how many newest messages).' },
 };
 
 const TASKS_DESCRIPTION =
@@ -689,7 +689,16 @@ function sessionsAction(args: unknown, trusted: boolean): ExternalAction {
   return { kind: 'sessions', action };
 }
 
+function rejectRenamedTaskReadTail(args: unknown): void {
+  if (!args || typeof args !== 'object' || Array.isArray(args)) return;
+  const raw = args as Record<string, unknown>;
+  if (raw.action === 'read' && raw.tail !== undefined && raw.tail !== null && raw.tail !== '') {
+    throw new Error('tasks: tail was renamed on read; use lines for the last n lines of each message, or limit for the newest n messages');
+  }
+}
+
 function tasksAction(args: unknown, trusted: boolean): ExternalAction {
+  rejectRenamedTaskReadTail(args);
   const actions: Record<string, TasksAction> = trusted ? TRUSTED_TASKS_ACTIONS : TASKS_ACTIONS;
   const names: readonly string[] = trusted ? TRUSTED_TASKS_ACTION_NAMES : UNTRUSTED_TASKS_ACTION_NAMES;
   const { which, given } = parseActionArgs('tasks', names as readonly TasksActionName[], actions as Record<TasksActionName, TasksAction>, args);
