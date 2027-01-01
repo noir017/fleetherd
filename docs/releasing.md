@@ -58,10 +58,11 @@ a host set up before 3.0.0).
 - **It needs Go**, for `test:remote` and the build of the host's helper.
 - **From inside an agent, drop that agent's environment.** Its `test:remote` gate runs the Go tests
   with it, and `TestLegacyEnvIsReadWhenTheNewOneIsUnset` fails on an inherited
-  `FLEETHERD_TURN_TOKEN` (2026-12-10, 3.82.1):
+  `FLEETHERD_TURN_TOKEN` (2026-12-10, 3.82.1). `BASH_ENV` goes too: with the agent's, the bash that
+  `TestRunKillsTermIgnoringGroupMembers` starts crashes (2027-01-01, 4.17.1):
 
   ```bash
-  env $(env | grep -oE '^(FLEETHERD|TALKCODE)_[A-Z_]+' | sed 's/^/-u /') npm run release -- X.Y.Z --push
+  env $(env | grep -oE '^(FLEETHERD|TALKCODE)_[A-Z_]+' | sed 's/^/-u /') -u BASH_ENV npm run release -- X.Y.Z --push
   ```
 
 ### When `:latest` stays back
