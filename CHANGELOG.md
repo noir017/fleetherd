@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [4.12.0] - 2027-01-01
+
 ### Added
 
 - **Bundled Super Agent (`super-agent`) gateway plugin foundation (S01), disabled by default with zero processes spawned until enabled and zero new global MCP tools for ordinary sessions.** Configurable `main` / `duty` / `work` agent roles (with `duty` and `work` inheriting `main` by default), §7 runtime defaults (`offline_threshold_minutes`, `patrol_interval_minutes`, `archive_delay_hours`, `max_concurrent_work`, `max_auto_retries`, `nudge_interval_minutes`), single pinned primary topic (`key: "main"`, `pinned: true`), and a pure-Go (`CGO_ENABLED=0`) SQLite store (`work_records`, `cursors`, `receipts`) persisting across restarts while keeping original conversation history in the gateway's `history.db`.
