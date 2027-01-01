@@ -115,8 +115,8 @@ describe('externalAction: tasks', () => {
   it('refuses a parameter its action does not take, and anything that is not an action', () => {
     expect(() => externalAction('tasks', { action: 'stop', topic: 't', text: 'go on' })).toThrow(/text does not apply to stop; it takes topic/);
     expect(() => externalAction('tasks', { action: 'read', topic: 't', reply: 'maybe' })).toThrow(/reply is true or false/);
-    // task-send is not among the actions: a caller cannot reach a running sub-agent.
-    for (const action of ['send', 'task-send', 'schedule']) {
+    // Neither task-send nor task-reconnect is among the actions: a caller cannot reach a sub-agent's turn.
+    for (const action of ['send', 'task-send', 'reconnect', 'schedule']) {
       expect(() => externalAction('tasks', { action, topic: 't', text: 'x' })).toThrow(
         `action must be one of open, agents, new, list, status, read, stop, got "${action}"`
       );
@@ -130,7 +130,7 @@ describe('externalAction: tasks', () => {
   it('says the action is missing, and what the call carried instead, when a model leaves it out', () => {
     // The shape a web agent sent on 2026-11-27: every field of new but the action.
     expect(() => externalAction('tasks', { agent: 'cc', cwd: 'repo', text: 'do it', title: '', topic: 'c1000000' }, { trusted: true })).toThrow(
-      'tasks: action is required — one of open, agents, new, send, list, status, read, stop; this call carried only agent, cwd, text, topic'
+      'tasks: action is required — one of open, agents, new, send, list, status, read, stop, reconnect; this call carried only agent, cwd, text, topic'
     );
     for (const action of [undefined, null, '']) {
       expect(() => externalAction('tasks', { action })).toThrow(/^tasks: action is required — one of open, agents, new, list, status, read, stop$/);
@@ -305,6 +305,11 @@ describe('externalToolDefinition', () => {
       kind: 'task',
       action: { kind: 'task-send', topic: 'web:main/c1000000', text: 'Continue', interrupt: true, forward: 'web:main/c2000000' },
     });
+    expect(externalAction('tasks', { action: 'reconnect', topic: 'c1000000' }, trusted)).toEqual({
+      kind: 'task',
+      action: { kind: 'task-reconnect', topic: 'c1000000' },
+    });
+    expect(() => externalAction('tasks', { action: 'reconnect', topic: 'c1000000', text: 'go on' }, trusted)).toThrow(/text does not apply to reconnect/);
     expect(
       externalAction('tasks', { action: 'read', topic: 'c1000000', role: 'agent', turns: 2, grep: 'ok' }, trusted)
     ).toMatchObject({

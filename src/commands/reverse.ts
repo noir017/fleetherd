@@ -723,6 +723,7 @@ const DATA_PRINTERS: Partial<Record<IpcAction['kind'], (data: unknown, action: I
   'task-send': renderTaskAction,
   'task-status': renderTaskStatus,
   'task-stop': renderTaskAction,
+  'task-reconnect': renderTaskAction,
   'iterate-hand-in': renderIterateText,
   'iterate-page': renderIterateText,
   'iterate-page-write': renderIterateText,
@@ -938,7 +939,7 @@ function renderTaskStatus(data: unknown): string {
   });
 }
 
-/** task-send / task-stop: what happened. */
+/** task-send / task-stop / task-reconnect: what happened. */
 function renderTaskAction(data: unknown): string {
   const result = data as TaskActionResult | undefined;
   return toon(result ? { topic: result.topic, result: result.result } : { ok: true });

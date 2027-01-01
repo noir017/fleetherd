@@ -140,6 +140,8 @@ function formatOverflowToolLabel(tool: TopicEditorToolDescriptor): string {
     return `${tool.title} (${tool.badge > 99 ? '99+' : tool.badge})`;
   }
   if (tool.badge === 'dot') return `${tool.title} •`;
+  // A phone shows no tooltip.
+  if (tool.disabledReason) return `${tool.title} · ${tool.disabledReason}`;
   return tool.title;
 }
 
@@ -167,9 +169,11 @@ function renderToolsList(
       const iconMarkup = deps.resolveIcon ? deps.resolveIcon(tool.icon) : tool.icon;
       return html`<button
         type="button"
-        class=${`wb-topic-tool-btn${tool.active ? ' on is-active' : ''}${tool.danger ? ' is-danger' : ''}`}
+        class=${`wb-topic-tool-btn${tool.active ? ' on is-active' : ''}${tool.danger ? ' is-danger' : ''}${tool.disabledReason ? ' is-disabled' : ''}`}
         data-tool-id=${tool.id}
-        title=${tool.title}
+        title=${tool.disabledReason ?? tool.hint ?? tool.title}
+        aria-label=${tool.title}
+        aria-disabled=${tool.disabledReason ? 'true' : 'false'}
         aria-pressed=${tool.active ? 'true' : 'false'}
         @click=${() => deps.onToggleTopicTool?.(tool.id, topicId)}
       >
@@ -197,8 +201,9 @@ function renderToolsList(
                 id: tool.id,
                 label: formatOverflowToolLabel(tool),
                 icon: deps.resolveIcon ? deps.resolveIcon(tool.icon) : tool.icon,
-                title: tool.title,
+                title: tool.disabledReason ?? tool.hint ?? tool.title,
                 danger: tool.danger,
+                disabled: Boolean(tool.disabledReason),
                 onSelect: () => deps.onToggleTopicTool?.(tool.id, topicId),
               })),
             );

@@ -21,12 +21,13 @@ import { findNativeTool, isSwitch, optionKey, SKILLS_TOOL_ACTIONS, toolAction, t
  *  - `tasks` — the sub-agent commands (`task-agents`, `tasks`, `task-new`, `task-read`,
  *    `task-status`, `task-stop`) as one tool with an `action`, plus `open`, which a conversation never
  *    needs: an agent in one already has a topic to nest sub-tasks under, and a caller from outside
- *    has to be given one. For untrusted callers `task-send` is omitted, as are write/admin tools:
- *    a caller reads untrusted pages and mail, and a prompt injected there must not be able to reach
- *    an agent with a shell without a person tapping Start (security invariant 11).
+ *    has to be given one. For untrusted callers `task-send` and `task-reconnect` are omitted, as
+ *    are write/admin tools: a caller reads untrusted pages and mail, and a prompt injected there
+ *    must not be able to reach an agent with a shell without a person tapping Start (security
+ *    invariant 11).
  *
  * Callers explicitly marked `trusted: true` also unlock write/admin actions on `skills`, `sessions`
- * (`send`), and `tasks` (`send` and extra `read` filters), plus the trusted-only tools (`schedule`,
+ * (`send`), and `tasks` (`send`, `reconnect`, and extra `read` filters), plus the trusted-only tools (`schedule`,
  * `send_file`, `messages`, `gateway`, and — scoped to `hosted` topics — `iterate` and `plugins`).
  *
  * Grouped by tool with an `action` rather than one tool per sub-command: an external caller pays
@@ -37,7 +38,7 @@ import { findNativeTool, isSwitch, optionKey, SKILLS_TOOL_ACTIONS, toolAction, t
 /** The sub-agent commands the `tasks` tool fronts. */
 export type TaskCommand = Extract<
   IpcAction,
-  { kind: 'task-agents' | 'task-list' | 'task-new' | 'task-send' | 'task-read' | 'task-status' | 'task-stop' }
+  { kind: 'task-agents' | 'task-list' | 'task-new' | 'task-send' | 'task-read' | 'task-status' | 'task-stop' | 'task-reconnect' }
 >;
 
 /** The read-only conversation-library commands the `sessions` tool fronts. */
@@ -152,6 +153,7 @@ const TRUSTED_TASKS_ACTIONS = {
     params: ['topic', 'reply', 'turn', 'turns', 'role', 'since', 'grep', 'full', 'tail', 'limit'],
   },
   stop: { command: 'task-stop', params: ['topic'] },
+  reconnect: { command: 'task-reconnect', params: ['topic'] },
 } as const satisfies Record<string, TasksAction>;
 
 type TasksActionName = keyof typeof TRUSTED_TASKS_ACTIONS;
@@ -167,11 +169,12 @@ const TASKS_PARAMS: Record<string, ParamSpec> = {
     description:
       'open: a topic of your own in the web UI to propose sub-tasks in (returns its topic id). agents: who can take a sub-task; with agent, that one in full. ' +
       'new: propose/start one sub-task under your topic. send (trusted): follow up on an existing sub-task. list: with topic, its sub-tasks; without, your topics and the one you are in. ' +
-      'status / read / stop: one sub-task, by the topic id list printed.',
+      'status / read / stop: one sub-task, by the topic id list printed. ' +
+      'reconnect (trusted): follow a sub-task whose error says it may still be running again; sends nothing.',
   },
   topic: {
     description:
-      'new, list: the topic you are in (list without a topic shows it), or the id open returned. send, status, read, stop: a sub-task\'s topic id, as list prints it (web:main/3a9f0c12).',
+      'new, list: the topic you are in (list without a topic shows it), or the id open returned. send, status, read, stop, reconnect: a sub-task\'s topic id, as list prints it (web:main/3a9f0c12).',
   },
   text: { description: 'new: the whole task (the agent sees nothing else). send: the follow-up message to send to that sub-task.' },
   agent: {
@@ -723,6 +726,7 @@ function tasksAction(args: unknown, trusted: boolean): ExternalAction {
     case 'status':
     case 'read':
     case 'stop':
+    case 'reconnect':
       return { kind: 'task', action: build(spec, given) };
     default: {
       const _exhaustive: never = which;

@@ -30,7 +30,7 @@ export interface TopicInfo {
   readonly msgCount?: number;
   readonly term?: boolean;
   readonly dir?: { readonly name: string; readonly path: string; readonly host?: string };
-  readonly agent?: { readonly id: string; readonly harness: string; readonly canFork?: boolean };
+  readonly agent?: { readonly id: string; readonly harness: string; readonly canFork?: boolean; readonly reconnect?: boolean };
   readonly parent?: string;
   readonly forkOf?: string;
   readonly forkTurn?: number;
@@ -100,6 +100,10 @@ export interface TopicToolContribution {
   component(): PanelComponent;
   titleForTopic?(topic: TopicInfo): string;
   badge?(topic: TopicInfo): number | 'dot' | null;
+  /** Why it cannot be used now: it stays, greyed. `onClick` is still called, to say so where there is no tooltip. */
+  disabled?(topic: TopicInfo): string | undefined;
+  /** What it does, where its title is too short to say. */
+  hint?(topic: TopicInfo): string;
   onClick?(topic: TopicInfo): void;
   readonly danger?: boolean;
 }

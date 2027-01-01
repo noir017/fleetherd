@@ -8,6 +8,7 @@ import { openDiffEditor } from '../changes/diff-helpers.js';
 import { turnsBelow } from '../topics/tree.js';
 import { copyText as copyTextToClipboard } from './composer/clipboard.js';
 import { registerManagedTopicControls } from './managed-control.js';
+import { registerReconnect } from './reconnect.js';
 import {
   createTopicEditorPanel,
   parseTopicEditorInput,
@@ -527,6 +528,8 @@ function registerTopicEditor(
       active: deps.isToolActive?.(tool.id, topic.id) ?? false,
       badge: tool.badge ? tool.badge(topic) : (deps.getToolBadge?.(tool.id, topic.id) ?? null),
       ...(tool.danger ? { danger: true } : {}),
+      disabledReason: tool.disabled?.(topic),
+      hint: tool.hint?.(topic),
     }));
   };
   const resolveTitleMenus = (topic: TopicInfo): readonly (readonly TopicEditorMenuEntry[])[] =>
@@ -652,6 +655,7 @@ export function createTopicPlugin(deps: TopicPluginDeps = {}): WebuiPlugin {
       registerTopicMenus(ctx, deps, instanceId);
       registerTopicCommands(ctx, deps, instanceId, findEditor, openTurnDiff);
       registerManagedTopicControls(ctx, { overlays: deps.overlays, notify: deps.notify });
+      registerReconnect(ctx, deps.notify);
 
       if (deps.onRegisterInsertHandler) {
         deps.onRegisterInsertHandler((topicId: string, text: string) => {

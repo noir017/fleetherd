@@ -92,6 +92,7 @@ export const DAEMON_COMMANDS: SlashCommandSpec[] = [
   { name: 'new', description: 'Start a fresh conversation (clears context)' },
   { name: 'clear', description: 'Alias of /new: start a fresh conversation' },
   { name: 'stop', description: 'Stop the current turn or background work (keeps the conversation)' },
+  { name: 'reconnect', description: 'Follow the turn the agent was last given again, after its connection was lost (sends nothing)' },
   { name: 'kill', description: 'End the agent process (keeps the conversation; the next message resumes it)' },
   { name: 'recall', description: 'Withdraw pending mid-turn message(s) before they reach the agent' },
   { name: 'sendnow', description: 'Send pending mid-turn message(s) into the running turn immediately' },

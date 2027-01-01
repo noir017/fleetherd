@@ -262,6 +262,7 @@ export interface DelegationRegistry {
     calledOff: number;
     transcripts: number;
   };
+  reconnect: (id: ConversationId) => { done: boolean; text: string };
   killConversation: (id: ConversationId) => 'running' | 'collecting' | 'background' | 'idle' | 'no-child' | 'unresumable';
   runScheduledPrompt: (opts: {
     key: ConversationId;
@@ -753,6 +754,8 @@ export class Delegation {
         return this.status(here, action.topic);
       case 'task-stop':
         return this.stop(here, action.topic);
+      case 'task-reconnect':
+        return this.reconnect(here, action.topic);
       default: {
         const _exhaustive: never = action;
         throw new Error(`unknown task command: ${JSON.stringify(_exhaustive)}`);
@@ -763,8 +766,8 @@ export class Delegation {
   /**
    * A task command from an external caller, acting from coordination topic `key` (which the daemon
    * has already found to be that caller's). The same commands as a conversation's, through the same
-   * code, minus `task-send`: a caller reading untrusted pages must not be able to reach a sub-agent's
-   * running turn without a tap (AGENTS.md security invariant 11). The tool surface never offers it;
+   * code, minus `task-send` and `task-reconnect`: a caller reading untrusted pages must not be able to reach a
+   * sub-agent's running turn, or have one run, without a tap (AGENTS.md security invariant 11). The tool surface never offers it;
    * this is the second lock.
    */
   async handleExternal(
@@ -777,7 +780,9 @@ export class Delegation {
       throw new Error('not a coordination topic an external caller opened');
     }
     const trusted = opts?.trusted === true;
-    if (!trusted && action.kind === 'task-send') throw new Error('task-send is not offered to an external caller');
+    if (!trusted && (action.kind === 'task-send' || action.kind === 'task-reconnect')) {
+      throw new Error(`${action.kind} is not offered to an external caller`);
+    }
     // Trusted callers acting in a hosted topic (bound to an allowed agent) follow /setting delegation
     // like a local agent; untrusted or coordination topics stay card-gated.
     return this.handle(key, action, at, { externalCall: !(trusted && opts?.hosted) });
@@ -1675,6 +1680,23 @@ export class Delegation {
     };
   }
 
+  /** Follow the turn a sub-agent of this conversation was cut off from. It carries no words, so it cannot start other work. */
+  private reconnect(here: Place, topic: string): TaskActionResult {
+    const c = this.child(here, topic);
+    const { done, text } = this.deps.registry.reconnect(c.key);
+    if (!done) throw new Error(text);
+    this.owed.add(c.key);
+    const locale = localeOf(this.deps.config);
+    const mark = tWorkflows(locale, 'delegation.reconnect.by', {
+      title: subjectOf(this.titleOf(here.key, here)),
+      thread: here.address.thread ?? '',
+    });
+    void c.adapter
+      .sendMessage(c.address, mark)
+      .catch((e) => console.warn('[delegation] could not mark a reconnect:', e instanceof Error ? e.message : e));
+    return { topic, result: tWorkflows(locale, 'delegation.reconnect.done') };
+  }
+
   /**
    * `/stop` in a conversation: stop every sub-agent it opened that is still at work, and the ones
    * those opened, saying so in each. Returns how many were stopped.
@@ -2287,15 +2309,15 @@ export class Delegation {
   }
 
   /**
-   * A one-shot background command a sub-agent started is waking it (ScheduleService.runBashWake):
+   * Somebody reconnects to a sub-agent's turn; or a one-shot background command it started is waking it (ScheduleService.runBashWake):
    * that turn carries on the job its parent handed it, so its end is the parent's news, like a turn
    * an update card wakes (`tell`). Marked as the turn starts, not when the command was registered,
    * so a restart while the command runs loses nothing.
    */
-  carryOn(id: ConversationId): void {
+  carryOn(id: ConversationId, why = 'woken by its own background command'): void {
     if (!this.parentOf(id)) return;
     this.owed.add(id);
-    console.log(`[delegation] ${id}: woken by its own background command; its parent is told when the turn ends`);
+    console.log(`[delegation] ${id}: ${why}; its parent is told when the turn ends`);
   }
 
   /** Whether `id` is a sub-agent topic whose parent still exists. */

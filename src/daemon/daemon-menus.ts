@@ -1632,7 +1632,8 @@ export class DaemonMenus {
       return;
     }
     if (click.mode === 'reconnect') {
-      this.runRetry(click.retryId, clicker.user, undefined, (text) => this.replyToClick(ev, text), true);
+      const at = this.ctx.registry.conversationAt(clicker.platform, addressOf(clicker))?.key;
+      this.runRetry(click.retryId, clicker.user, undefined, (text) => this.replyToClick(ev, text), { at });
       return;
     }
     const record = this.ctx.registry.retryRecord(click.retryId);
@@ -1644,9 +1645,9 @@ export class DaemonMenus {
     this.onAgentMenuRequest(record.conversation, clicker, { groups, current: record.agentId }, click.retryId);
   }
 
-  private runRetry(retryId: string, user: string, agentId: string | undefined, say: (text: string) => void, reconnect = false): void {
+  private runRetry(retryId: string, user: string, agentId: string | undefined, say: (text: string) => void, reconnect?: { at?: ConversationId }): void {
     this.ctx.registry
-      .retryTurn({ retryId, user, ...(agentId ? { agentId } : {}), ...(reconnect ? { reconnect: true } : {}) })
+      .retryTurn({ retryId, user, ...(agentId ? { agentId } : {}), ...(reconnect ? { reconnect: true, at: reconnect.at } : {}) })
       .then((r) => say(r.text))
       .catch((e) => {
         console.error('[retry] failed:', e instanceof Error ? e.message : e);

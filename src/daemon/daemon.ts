@@ -554,6 +554,9 @@ export class Daemon {
         // An iteration's main agent hears of it in its next round, not on a sub-agent card.
         if (!this.iterates?.personWrote(id, words)) this.delegation.personWrote(id, words);
       },
+      onReconnect: (id: ConversationId) => {
+        if (this.iterates?.roleOf(id) === undefined) this.delegation.carryOn(id, 'reconnected to its turn');
+      },
       onTurnUsage: (id: ConversationId, used: TurnUsage) => {
         this.iterates?.used(id, used);
         this.plugins.topics()?.onTurnUsage(id, used);
