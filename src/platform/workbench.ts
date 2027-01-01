@@ -72,6 +72,12 @@ export interface ManagedTopicFinished {
   readonly finishedAt?: number;
 }
 
+/** Short plain-text sidebar status and optional hover tooltip set by a topic's owning plugin. */
+export interface ManagedTopicStatus {
+  readonly text: LocalizedText;
+  readonly tooltip?: LocalizedText;
+}
+
 /** Gateway-plugin ownership metadata exposed to the workbench (`WorkbenchHost.useManagedTopicLookup`). */
 export interface ManagedTopicMeta {
   readonly pluginId: string;
@@ -90,6 +96,8 @@ export interface ManagedTopicMeta {
   readonly visibility?: 'visible' | 'collapsed';
   /** Optional finished-session summary shown when collapsed into the finished group. */
   readonly finished?: ManagedTopicFinished;
+  /** Short plain-text status and optional hover tooltip set by the owning plugin; omitted while plugin is inactive. */
+  readonly status?: ManagedTopicStatus;
   /** False when the owning plugin is disabled, stopped, or unavailable; the topic and its history remain readable. */
   readonly pluginActive: boolean;
   /** Per-topic control state from B17/B18 (`active` when omitted). */
