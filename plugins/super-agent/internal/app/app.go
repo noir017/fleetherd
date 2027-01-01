@@ -138,6 +138,17 @@ func (a *App) sessionActionMap() map[string]sdk.SessionActionHandler {
 		"review.reschedule":    a.actionReviewReschedule,
 		"review.cancel":        a.actionReviewCancel,
 		"review.list":          a.actionReviewList,
+		"collab.policy.set":      a.actionCollabPolicySet,
+		"collab.policy.get":      a.actionCollabPolicyGet,
+		"collab.policy.list":     a.actionCollabPolicyList,
+		"collab.check":           a.actionCollabCheck,
+		"collab.action.queue":    a.actionCollabActionQueue,
+		"collab.action.list":     a.actionCollabActionList,
+		"collab.action.take":     a.actionCollabActionTake,
+		"collab.action.complete": a.actionCollabActionComplete,
+		"source.snapshot.record": a.actionSourceSnapshotRecord,
+		"source.snapshot.get":    a.actionSourceSnapshotGet,
+		"source.ingest":          a.actionSourceIngest,
 	}
 }
 
@@ -225,6 +236,9 @@ func (a *App) handleSettingsChanged(ctx context.Context, raw json.RawMessage) (a
 	if prev.Runtime.PatrolIntervalMinutes != nextCfg.Runtime.PatrolIntervalMinutes ||
 		prev.Subscriptions.PatrolEnabled != nextCfg.Subscriptions.PatrolEnabled {
 		a.syncPatrolTrigger(ctx)
+	}
+	if prev.Collaboration.DefaultDepth != nextCfg.Collaboration.DefaultDepth {
+		a.invalidateOnGlobalDepthDrop(ctx, prev.Collaboration.DefaultDepth, nextCfg.Collaboration.DefaultDepth)
 	}
 	return map[string]any{"applied": true, "revision": nextCfg.Revision}, nil
 }
@@ -360,6 +374,7 @@ func (a *App) actionStatus(ctx context.Context, _ json.RawMessage, _ sdk.Session
 		"primaryTopic": primary,
 		"roles":        cfg.ResolveRoles(fallback),
 		"runtime":      cfg.Runtime,
+		"collaboration": cfg.Collaboration,
 		"instructions": map[string]any{
 			"activeVersion": instr.ActiveVersion,
 			"sha256":        instr.SHA256,

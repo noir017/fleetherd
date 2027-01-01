@@ -220,6 +220,15 @@
         "min": 1,
         "max": 1440,
         "default": 30
+      },
+      {
+        "key": "collaboration.default_depth",
+        "title": "Default Intervention Depth",
+        "description": "Default depth for Super Agent interventions on external sources such as iterations (off, observe, assist, manage).",
+        "group": "collaboration",
+        "type": "string",
+        "enum": ["off", "observe", "assist", "manage"],
+        "default": "assist"
       }
     ],
     "sessionActions": [
@@ -452,6 +461,61 @@
         "id": "review.list",
         "title": "List scheduled rechecks and periodic briefings",
         "params": "{status?}"
+      },
+      {
+        "id": "collab.policy.set",
+        "title": "Set Super Agent intervention depth (off|observe|assist|manage) for a source or target; lowering depth invalidates queued out-of-scope actions",
+        "params": "{source, targetRef?, depth, reason?}"
+      },
+      {
+        "id": "collab.policy.get",
+        "title": "Get the effective Super Agent intervention depth for a source and optional target",
+        "params": "{source, targetRef?}"
+      },
+      {
+        "id": "collab.policy.list",
+        "title": "List configured Super Agent intervention depth policies",
+        "params": "{source?}"
+      },
+      {
+        "id": "collab.check",
+        "title": "Check whether Super Agent's current intervention depth allows invoking an external plugin action",
+        "params": "{source, targetRef?, action, requiredDepth?, params?}"
+      },
+      {
+        "id": "collab.action.queue",
+        "title": "Queue a planned external plugin action guarded by Super Agent's intervention depth",
+        "params": "{source, targetRef, action, requiredDepth?, params?, summary?, dedupeKey?}"
+      },
+      {
+        "id": "collab.action.list",
+        "title": "List queued, completed, or invalidated external actions",
+        "params": "{source?, targetRef?, status?, limit?}"
+      },
+      {
+        "id": "collab.action.take",
+        "title": "Re-verify intervention depth before executing a queued external action via normal plugin-call",
+        "params": "{id}"
+      },
+      {
+        "id": "collab.action.complete",
+        "title": "Record the execution result of a queued external action",
+        "params": "{id, status?, result?, detail?}"
+      },
+      {
+        "id": "source.snapshot.record",
+        "title": "Record a timestamped state snapshot for an external source target",
+        "params": "{source, targetRef, status, summary, readCmd?, actionEntry?, data?, capturedAtMs?}"
+      },
+      {
+        "id": "source.snapshot.get",
+        "title": "Read recorded snapshot(s) for an external source, reporting timestamped fallback details when unavailable",
+        "params": "{source, targetRef?, available?, unavailableReason?}"
+      },
+      {
+        "id": "source.ingest",
+        "title": "Ingest a generic external source event (eventId, targetRef, readCmd, actionEntry) into the unified duty queue",
+        "params": "{source, eventId, targetRef, kind?, summary, readCmd, actionEntry, requiredDepth?, payload?, wake?, nowMs?}"
       }
     ]
   }
