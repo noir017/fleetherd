@@ -100,10 +100,11 @@ export function foldSteps(key: string, html: string, st: ToolOpenState | undefin
   const body = `<div class="tools">${rows.filter((_, i) => open || shown(i)).join('')}</div>`;
   if (told.length === 0) return { head: '', body, open };
   const failed = told.filter((step) => step.failed).length;
+  // Not a <button>: one cannot break across lines, and the time would be pushed to the far edge.
   const head =
-    `<button type="button" class="steps-sum" data-steps="${text(key)}" aria-expanded="${open}">` +
+    `<span class="steps-sum" role="button" tabindex="0" data-steps="${text(key)}" aria-expanded="${open}">` +
     `<b>${text(tr('steps.done'))}</b> ${text(stepsSaid(told))}` +
     (failed ? ` · <em>${text(failed === 1 ? tr('steps.failedOne') : tr('steps.failedMany', { count: failed }))}</em>` : '') +
-    `${icons.icon.chevronRight ?? ''}</button>`;
+    `${icons.icon.chevronRight ?? ''}</span>`;
   return { head, body: open || live ? body : '', open };
 }

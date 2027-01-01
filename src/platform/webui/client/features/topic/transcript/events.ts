@@ -318,6 +318,14 @@ export function attachLogEvents(
         handleToolbarKeydown(e, toolbar);
         return;
       }
+      const steps = target?.getAttribute('data-steps');
+      if (steps && (e.key === 'Enter' || e.key === ' ')) {
+        e.preventDefault();
+        const bubble = target?.closest('[data-k]');
+        deps.toggleSteps(steps);
+        bubble?.querySelector<HTMLElement>('[data-steps]')?.focus();
+        return;
+      }
       const jumpQuote = target?.closest<HTMLElement>('[data-jump-msg]');
       if (jumpQuote && (e.key === 'Enter' || e.key === ' ')) {
         e.preventDefault();

@@ -237,6 +237,13 @@ describe('createTranscriptController', () => {
     h.log.querySelector<HTMLElement>('.reply-act[data-msg-act="quote"]')!.click();
     expect(h.spies.quoteToComposer).toHaveBeenCalledWith('> Fixed.\n\n');
 
+    const sum = h.log.querySelector<HTMLElement>('.steps-sum')!;
+    for (const open of [2, 0]) {
+      h.log.querySelector('.steps-sum')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      expect(shown()).toHaveLength(open);
+    }
+    expect(sum.getAttribute('role')).toBe('button');
+
     // A turn that ended in a tool: its changes hang on that bubble, which folds all the same.
     h.controller.upsert({ id: 't1', kind: 'tools', html: `<div class="tools">${row('a')}${row('b')}</div>`, at: 100, turnChanges: { turn: 1, files: 2, additions: 3, deletions: 1 } } as TranscriptMessage);
     expect(shown()).toEqual([]);

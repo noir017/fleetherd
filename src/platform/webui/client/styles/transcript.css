@@ -478,9 +478,9 @@ label.ask-o:has(:focus-visible),.ask-ck:has(:focus-visible){outline:1px solid va
 /* A run of tools, folded (transcript/steps.ts): one line for all of it with its time beside it, and
    under it only the step being taken, or every row once opened. A run of one is that row. */
 .wb-topic-editor .m.steps{margin-bottom:12px}
-.steps-h,
+.steps-h{font-size:var(--fh-fs-ui);line-height:1.5}
 .wb-topic-editor .m.steps.one{display:flex;align-items:baseline;gap:10px;min-width:0}
-.steps-sum{flex:0 1 auto;min-width:0;margin:-4px 0;padding:4px 0;border:0;background:none;color:var(--fh-fg-dim);font:inherit;font-size:var(--fh-fs-ui);line-height:1.5;text-align:left;cursor:pointer}
+.steps-sum{padding:4px 0;color:var(--fh-fg-dim);cursor:pointer}
 .steps-sum:hover{color:var(--fh-fg)}
 .steps-sum:focus-visible{outline:1px solid var(--fh-accent);outline-offset:2px}
 .steps-sum b{font-weight:600;color:var(--fh-fg)}
@@ -488,6 +488,7 @@ label.ask-o:has(:focus-visible),.ask-ck:has(:focus-visible){outline:1px solid va
 .steps-sum .ic{width:13px;height:13px;margin-left:3px;vertical-align:-2px;transition:transform .15s}
 .steps-sum[aria-expanded="true"] .ic{transform:rotate(90deg)}
 .wb-topic-editor .m.steps .t{flex:none;margin:0}
+.wb-topic-editor .m.steps .steps-h>.t{display:inline;margin-left:10px;white-space:nowrap}
 .m.steps .steps-h+.b{margin-top:6px}
 .wb-topic-editor .m.steps.one>.b{flex:0 1 auto;min-width:0}
 .wb-topic-editor .m.steps.one .b>.tools{border:0;border-radius:0;background:none}
