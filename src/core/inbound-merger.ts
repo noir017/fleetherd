@@ -222,7 +222,7 @@ export class InboundMerger {
    * Turns that must run ALONE and must not cut anything short (enqueueSolo): each is one message,
    * never merged into a batch, started only when nothing else is running or collecting.
    */
-  private solo: Array<{ batch: InboundMessage[]; settle: (o: SoloOutcome) => void }> = [];
+  private solo: Array<{ batch: InboundMessage[]; settle: (o: SoloOutcome) => void; onStart?: () => void }> = [];
   private collectTimer: (() => void) | null = null;
   private collectStartedAt = 0;               // merge-window start (for the hard cap)
   private interrupted = false;                // turn stopped by `/stop` (then skip ✅)
@@ -503,7 +503,7 @@ export class InboundMerger {
    * Several messages are one turn, as they were the first time: a failed turn sent again from its
    * Retry button (daemon/failed-input.ts) is the batch it was, not one turn per message.
    */
-  enqueueSolo(msg: InboundMessage | InboundMessage[]): Promise<SoloOutcome> {
+  enqueueSolo(msg: InboundMessage | InboundMessage[], opts?: { onStart?: () => void }): Promise<SoloOutcome> {
     const batch = Array.isArray(msg) ? msg : [msg];
     if (batch.length === 0) return Promise.resolve('ok');
     if (this.carrying) {
@@ -512,7 +512,7 @@ export class InboundMerger {
       return new Promise(() => {});
     }
     return new Promise((settle) => {
-      this.solo.push({ batch, settle });
+      this.solo.push({ batch, settle, ...(opts?.onStart ? { onStart: opts.onStart } : {}) });
       if (this.phase === 'idle') void this.drainQueue();
     });
   }
@@ -835,12 +835,13 @@ export class InboundMerger {
    * with the outcome. Resolves with the outcome rather than throwing, so a solo caller can report it
    * and a normal one can ignore it.
    */
-  private async runBatch(batch: InboundMessage[], opts: { solo?: boolean } = {}): Promise<SoloOutcome> {
+  private async runBatch(batch: InboundMessage[], opts: { solo?: boolean; onStart?: () => void } = {}): Promise<SoloOutcome> {
     this.phase = 'running';
     this.interrupted = false;
     this.activeTools = 0;
     this.runStartedAt = this.deps.now();
     this.running = { batch, solo: opts.solo === true };
+    opts.onStart?.();
     // Fresh per-turn abort: `/stop` trips it so the runner finalizes the partial reply cleanly.
     // Cleared in finally so a late abort can never bleed into the next turn.
     const abort = new AbortController();
@@ -904,7 +905,7 @@ export class InboundMerger {
       return;
     }
     console.log(`[dispatch] triggered, ${next.batch.length} solo message(s) into this turn`);
-    const outcome = await this.runBatch(next.batch, { solo: true });
+    const outcome = await this.runBatch(next.batch, { solo: true, ...(next.onStart ? { onStart: next.onStart } : {}) });
     next.settle(outcome);
     await this.drainQueue();
   }

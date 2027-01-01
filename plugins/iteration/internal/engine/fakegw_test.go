@@ -121,6 +121,7 @@ type fakeTopic struct {
 	pending                    []sdk.TopicInboundMessage
 	generation                 int
 	bgTasks                    int
+	bgUnknown                  bool
 	busy                       bool
 	paused                     bool
 	takenOver                  bool
@@ -507,7 +508,11 @@ func (g *fakeGateway) summary(tp *fakeTopic) sdk.TopicSummary {
 	} else if tp.paused {
 		status = sdk.TopicControlStatusPaused
 	}
-	return sdk.TopicSummary{TopicID: tp.id, Key: tp.key, Role: role, AgentID: tp.agent, Cwd: tp.cwd, Busy: tp.busy, BackgroundTasks: &bg, Generation: tp.generation, ControlStatus: status}
+	var bgPtr *int
+	if !tp.bgUnknown || bg > 0 {
+		bgPtr = &bg
+	}
+	return sdk.TopicSummary{TopicID: tp.id, Key: tp.key, Role: role, AgentID: tp.agent, Cwd: tp.cwd, Busy: tp.busy, BackgroundTasks: bgPtr, Generation: tp.generation, ControlStatus: status}
 }
 
 func (g *fakeGateway) ResetTopicSession(_ context.Context, p sdk.ResetTopicSessionParams, _ ...sdk.CallOptions) (sdk.ResetTopicSessionResult, error) {
