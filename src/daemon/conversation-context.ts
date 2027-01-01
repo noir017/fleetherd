@@ -118,6 +118,8 @@ export interface ConversationHooks {
   onAnsweredApart?(id: ConversationId, messageIds: readonly string[]): void;
   /** Fired after `/new` resets a conversation so plugins tracking per-conversation resources can clean up. */
   onConversationEnded?(id: ConversationId): void;
+  /** Plugin topic inbound interception, run after access/gate/commands and before turn forwarding. */
+  interceptPluginInbound?(msg: InboundMessage): boolean;
   onReloadRequest?(): Promise<string>;
   onSettingMenuRequest?(
     id: ConversationId,

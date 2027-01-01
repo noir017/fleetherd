@@ -1081,4 +1081,53 @@ describe('PluginTopicManager (B02, B03, B16 gateway half)', () => {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('accepts sendRequest.instructions from protocol/gateway-plugins/v1/payloads/topics-manage.json', async () => {
+    const fixturePath = path.resolve(import.meta.dirname, '../../../protocol/gateway-plugins/v1/payloads/topics-manage.json');
+    const fixture = JSON.parse(fs.readFileSync(fixturePath, 'utf8')) as {
+      sendRequest: { instructions?: string; agentId?: string };
+    };
+    expect(typeof fixture.sendRequest.instructions).toBe('string');
+    expect(fixture.sendRequest.instructions!.length).toBeGreaterThan(0);
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fleetherd-topics-'));
+    try {
+      const h = makeHarness({ dir });
+      const ensured = (await h.callAs('alpha', TOPICS_METHODS.ensure, {
+        operationId: 'op-fixture-ensure',
+        key: 'main',
+        role: 'primary',
+        agentId: 'worker-1',
+        title: 'Primary',
+      })) as { topic: { topicId: ConversationId; thread: string } };
+      const inboundMsg: InboundMessage = {
+        conversation: {
+          platform: 'web',
+          channel: 'main',
+          thread: ensured.topic.thread,
+          kind: 'direct',
+          user: 'owner-1',
+        },
+        messageId: 'u-fix-1',
+        content: 'hello',
+        timestamp: 1_700_000_000_500,
+      };
+      expect(h.manager.interceptInbound(inboundMsg)).toBe(true);
+      const detail = (await h.callAs('alpha', TOPICS_METHODS.get, { topicId: ensured.topic.topicId })) as {
+        pendingInbound: Array<{ inboundId: string }>;
+      };
+      await h.callAs('alpha', TOPICS_METHODS.send, {
+        operationId: 'op-fixture-send',
+        topicId: ensured.topic.topicId,
+        inboundId: detail.pendingInbound[0]!.inboundId,
+        instructions: fixture.sendRequest.instructions,
+      });
+      expect(h.sendCalls).toHaveLength(1);
+      expect(h.sendCalls[0]!.source).toBe('user');
+      expect(h.sendCalls[0]!.text).toBe('hello');
+      expect(h.sendCalls[0]!.instructions).toBe(fixture.sendRequest.instructions);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

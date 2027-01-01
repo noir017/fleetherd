@@ -307,7 +307,10 @@ export class ConversationRegistry {
     if (this.turns.takesVoice(key, msg, opts)) return;
 
     // Translation needs the bound agent, and is the last point a message can still be refused.
-    const forward = (m: InboundMessage): void => this.turns.forward(key, state, m, opts);
+    const forward = (m: InboundMessage): void => {
+      if (this.hooks?.interceptPluginInbound?.(m)) return;
+      this.turns.forward(key, state, m, opts);
+    };
     const forwarded = this.commands.translate(key, state, msg, forward);
     if (!forwarded) return;
     forward(forwarded);
@@ -505,6 +508,7 @@ export class ConversationRegistry {
     state.modelOverride = undefined;
     this.forgetUsage(key, state);
     this.store?.bind(key, agentId);
+    this.hooks?.onConversationEnded?.(key);
     const name = agentDisplayName(findAgent(this.config, agentId), agentId);
     const resuming = this.store?.agentSession(key, agentId) != null;
     console.log(

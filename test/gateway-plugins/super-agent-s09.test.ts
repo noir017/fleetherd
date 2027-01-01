@@ -258,6 +258,8 @@ async function createS09Harness(responderInit?: TurnResponder): Promise<S09Harne
       onTurnStarted: (key) => topicsRef?.onTurnStarted(key),
       onTurnEnded: (key, end) => topicsRef?.onTurnEnded(key, end),
       refusesAutomatedTurn: (key) => topicsRef?.refusesAutomatedTurn(key),
+      onConversationEnded: (key) => supervisor.notifyConversationEnded(key, 'ended'),
+      interceptPluginInbound: (msg) => topicsRef?.interceptInbound(msg) ?? false,
     },
     convStore,
     undefined,
@@ -349,7 +351,6 @@ async function createS09Harness(responderInit?: TurnResponder): Promise<S09Harne
   });
 
   adapter.onMessage((msg) => {
-    if (topicsRef?.interceptInbound(msg)) return;
     registry.route(msg);
   });
 
