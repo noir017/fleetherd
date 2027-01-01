@@ -305,7 +305,7 @@ button{
 .fx-row.on{
   background:var(--fh-sel);
   --row-bg:var(--fh-sel);
-  border:1px solid var(--fh-accent);
+  border:1px solid transparent;
   color:var(--fh-fg-hi);
 }
 

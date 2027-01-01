@@ -24,6 +24,7 @@ import {
 import { polishLabel } from '../transcript/message-actions.js';
 import { buildTopicEditorDom, resolveTopicEditorIcons } from './dom.js';
 import { createTopicHeaderController, type TopicHeaderController } from './header.js';
+import { createQuickTools, type QuickToolsController } from './quick-tools.js';
 import { createSelectionBubble, type SelectionBubbleController } from './selection-bubble.js';
 import {
   parseTopicEditorInput,
@@ -86,6 +87,7 @@ export class TopicEditorPanel implements TopicEditorHandle {
   private readonly _listeners = new DisposableStore();
   private readonly _menuSelectionSub = new MutableDisposable();
   private _header: TopicHeaderController | null = null;
+  private _quick: QuickToolsController | null = null;
   private _messageMenu: MenuController | null = null;
   private _selectionBubble: SelectionBubbleController | null = null;
   private _activeQuickPick: QuickPickController<string> | null = null;
@@ -159,6 +161,13 @@ export class TopicEditorPanel implements TopicEditorHandle {
       getSecondaryToggle: this._deps.getSecondaryToggle,
       onToggleSecondary: this._deps.onToggleSecondary,
       isNarrow: this._deps.isNarrow,
+    });
+
+    this._quick = createQuickTools({
+      els: this.els,
+      getTools: this._deps.getQuickTools,
+      onTool: this._deps.onQuickTool,
+      resolveIcon: (name) => this._resolveIcon(name),
     });
 
     this._initSubControllers();
@@ -236,6 +245,7 @@ export class TopicEditorPanel implements TopicEditorHandle {
     const title = topic?.title || tr('common.untitled');
     this._panelCtx?.api.setTitle(title);
     this._header?.refresh(topic, this._streamState);
+    this._quick?.refresh(topic);
     this._syncFromRows();
     this._syncTabActions(topic);
     const running = Boolean(topic?.running);
@@ -407,6 +417,8 @@ export class TopicEditorPanel implements TopicEditorHandle {
     this._selectionBubble = null;
     this._header?.dispose();
     this._header = null;
+    this._quick?.dispose();
+    this._quick = null;
     this._transcript?.dispose();
     this._transcript = null;
     this._status?.dispose();
@@ -469,32 +481,28 @@ export class TopicEditorPanel implements TopicEditorHandle {
 
   private _wireQuickPickInterception(): void {
     if (!this._deps.quickPick) return;
-    this._listeners.add(
-      addDisposableListener(
-        this.els.statusEl,
-        'click',
-        (ev: MouseEvent) => {
-          const target = ev.target;
-          if (!(target instanceof Element)) return;
-          if (target.closest('.st-perm')) return;
-          const optBtn = target.closest<HTMLButtonElement>('.st-opt');
-          if (optBtn && !optBtn.disabled && this._deps.quickPick?.listOptionChoices) {
-            const oid = optBtn.getAttribute('data-opt');
-            if (!oid) return;
-            ev.preventDefault();
-            ev.stopImmediatePropagation();
-            void this.openModelQuickPick(oid);
-            return;
-          }
-          if (target.closest('.st-model') && this._deps.quickPick?.listModels) {
-            ev.preventDefault();
-            ev.stopImmediatePropagation();
-            void this.openModelQuickPick(null);
-          }
-        },
-        true,
-      ),
-    );
+    const onClick = (ev: MouseEvent): void => {
+      const target = ev.target;
+      if (!(target instanceof Element)) return;
+      if (target.closest('.st-perm')) return;
+      const optBtn = target.closest<HTMLButtonElement>('.st-opt');
+      if (optBtn && !optBtn.disabled && this._deps.quickPick?.listOptionChoices) {
+        const oid = optBtn.getAttribute('data-opt');
+        if (!oid) return;
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        void this.openModelQuickPick(oid);
+        return;
+      }
+      if (target.closest('.st-model') && this._deps.quickPick?.listModels) {
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        void this.openModelQuickPick(null);
+      }
+    };
+    for (const host of [this.els.statusEl, this.els.modelEl]) {
+      this._listeners.add(addDisposableListener(host, 'click', onClick, true));
+    }
   }
 
   private _wireMessageContextMenu(): void {

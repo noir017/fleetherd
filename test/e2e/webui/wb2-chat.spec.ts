@@ -43,7 +43,7 @@ test.describe('wb2-chat topic editor alignment', () => {
     await expect(page.locator('.wb-topic-editor .wb-topic-status-row')).toBeVisible();
     await expect(page.locator('.wb-topic-editor .wb-topic-dir')).toBeVisible();
 
-    const modelBtn = page.locator('.wb-topic-editor #status .st-model').first();
+    const modelBtn = page.locator('.wb-topic-editor #composer-model .st-model').first();
     await expect(modelBtn).toBeVisible();
     await modelBtn.click();
     await expect(page.locator('.wb-topic-editor #model-pop')).toBeVisible();

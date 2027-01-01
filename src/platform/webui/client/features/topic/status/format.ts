@@ -9,6 +9,8 @@ export interface StatusRenderOptions {
   readonly fallbackPermissions?: StatusPermissions | null;
   readonly openModel: boolean;
   readonly openOptId: string | null;
+  /** The model and effort switches are drawn in the composer's box (modelChips), not here. */
+  readonly modelElsewhere?: boolean;
 }
 
 export interface BareStatusRenderOptions {
@@ -21,6 +23,7 @@ export interface BareStatusRenderOptions {
   readonly openOptId: string | null;
   readonly loading?: boolean;
   readonly probeError?: string;
+  readonly modelElsewhere?: boolean;
 }
 
 // Same units as core/runtime-footer.ts formatTokens / formatWindow so status and reply footer match.
@@ -146,6 +149,11 @@ export function effortChip(level: string | null | undefined, open: boolean): str
     ` title="${text(tr('status.effortTitle'))}" aria-label="${text(tr('status.effortAria', { level }))}">` +
     `${icon('gauge', 'st-picon')}<span class="st-mtext">${text(level)}</span></button>`
   );
+}
+
+/** The model and effort switches as the composer's box holds them: no separator, no gauge. */
+export function modelChips(model: string | undefined, effort: string | null | undefined, openModel: boolean, openOptId: string | null): string {
+  return modelChip(model || tr('status.model'), openModel) + effortChip(effort, openOptId === EFFORT_OPT_ID);
 }
 
 export function permChip(p: StatusPermissions | null | undefined, open: boolean): string {
@@ -284,8 +292,8 @@ export function statusSegments(
 ): string {
   const out: string[] = [];
   const whoHtml =
-    `${agentChip(s.agent)}<span class="st-sep"> \u00b7 </span>${modelChip(s.model || tr('status.model'), opts.openModel)}` +
-    effortChip(s.effort, opts.openOptId === EFFORT_OPT_ID) +
+    agentChip(s.agent) +
+    (opts.modelElsewhere ? '' : `<span class="st-sep"> \u00b7 </span>${modelChips(s.model, s.effort, opts.openModel, opts.openOptId)}`) +
     permChip(s.permissions ?? opts.fallbackPermissions, opts.openOptId === '__permissions__') +
     optChips(s.options ?? opts.fallbackOptions, opts.openOptId);
   out.push(seg('st-who', '', whoHtml));
@@ -313,9 +321,10 @@ export function statusSegments(
 
 export function renderBareStatus(opts: BareStatusRenderOptions): string {
   const bareWho =
-    `${opts.agent ? `${agentChip(opts.agent)}<span class="st-sep"> \u00b7 </span>` : ''}` +
-    modelChip(opts.model || tr('status.model'), opts.openModel) +
-    effortChip(opts.effort, opts.openOptId === EFFORT_OPT_ID) +
+    (opts.agent ? agentChip(opts.agent) : '') +
+    (opts.modelElsewhere
+      ? ''
+      : `${opts.agent ? '<span class="st-sep"> \u00b7 </span>' : ''}${modelChips(opts.model, opts.effort, opts.openModel, opts.openOptId)}`) +
     permChip(opts.permissions, opts.openOptId === '__permissions__') +
     optChips(opts.options, opts.openOptId);
   let out = seg('st-who', '', bareWho);

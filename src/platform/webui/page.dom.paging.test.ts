@@ -230,7 +230,7 @@ describe('webui page: windowed sync and upward history paging', () => {
     );
     expect(again.el('status').hidden).toBe(false);
     expect(again.doc.querySelector('#status .st-perm')?.textContent).toContain('auto');
-    expect(again.doc.querySelector('#status .st-model')?.textContent).toContain('m1');
+    expect(again.doc.querySelector('#composer-model .st-model')?.textContent).toContain('m1');
     expect(again.el('pending-queue').hidden).toBe(false);
     expect(again.el('pending-queue').textContent).toContain('queued msg');
   });

@@ -185,7 +185,7 @@ describe('webui page: the title over a view', () => {
   });
 
   it("is the terminal's as well, over its panel and on its button", async () => {
-    const button = '.wb-topic-tool-btn[data-tool-id="terminal"]';
+    const button = '.wb-quick-btn[data-tool-id="terminal"]';
     const names = (h: Harness) => [title(h, 'panel'), h.doc.querySelector(button)?.getAttribute('title')];
     const h = await start({ [STORAGE_KEY]: 'en' });
     await h.click(button);

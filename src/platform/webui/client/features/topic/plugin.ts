@@ -55,6 +55,8 @@ export interface TopicPluginDeps {
   readonly isToolActive?: (toolId: string, topicId: string) => boolean;
   readonly getToolBadge?: (toolId: string, topicId: string) => number | string | null;
   readonly onToggleTopicTool?: (toolId: string, topicId: string) => void;
+  readonly getQuickTools?: (topic: TopicInfo) => readonly TopicEditorToolDescriptor[];
+  readonly onQuickTool?: (toolId: string, topicId: string) => void;
   readonly getTitleMenuGroups?: (topic: TopicInfo) => readonly (readonly TopicEditorMenuEntry[])[];
   readonly getMessageMenuGroups?: (target: MessageMenuTarget) => readonly (readonly TopicEditorMenuEntry[])[];
   readonly onCopyRef?: (topicId: string) => void;
@@ -554,6 +556,8 @@ function registerTopicEditor(
         getStreamState: state.getStreamState,
         getTopicTools: resolveTools,
         onToggleTopicTool: deps.onToggleTopicTool,
+        getQuickTools: deps.getQuickTools,
+        onQuickTool: deps.onQuickTool,
         getTitleMenuGroups: resolveTitleMenus,
         getMessageMenuGroups: resolveMessageMenus,
         getSelectionMenuGroups: resolveSelectionMenus,

@@ -58,9 +58,10 @@
 .wb-activity-logo {
   width: 30px;
   height: 30px;
-  border-radius: 4px;
-  background: var(--fh-accent);
-  color: var(--fh-on-accent);
+  border-radius: 9px;
+  border: 1px solid var(--fh-input-line);
+  background: transparent;
+  color: var(--fh-fg-hi);
   display: grid;
   place-items: center;
   font-weight: 700;
@@ -68,8 +69,9 @@
   flex: none;
 }
 
+/* Nothing to frame: it only keeps the two bars' items level. */
 .wb-activity-logo--blank {
-  background: transparent;
+  border-color: transparent;
 }
 
 /* While the right side is open its toggle takes the logo's room atop the right bar, so items stay level. */
@@ -582,7 +584,6 @@
 .wb-tab.is-active {
   background: var(--fh-bg);
   color: var(--fh-fg-hi);
-  box-shadow: inset 0 1px 0 var(--fh-accent);
 }
 
 .wb-tab-close {
@@ -675,13 +676,12 @@
 }
 
 .wb-status-item.is-prominent {
-  background: var(--fh-accent);
-  color: var(--fh-on-accent);
+  color: var(--fh-fg-dim);
   padding: 0 10px;
 }
 
 .wb-status-item.is-prominent.is-clickable:hover {
-  background: var(--fh-accent-hover);
+  background: var(--fh-act-hover);
 }
 
 .wb-status-ok-icon {
@@ -1046,7 +1046,7 @@
 }
 
 .wb-stack-tab.is-active {
-  color: var(--fh-link);
+  color: var(--fh-fg-hi);
 }
 
 .wb-stack-tab-icon svg {
@@ -1093,7 +1093,7 @@
   align-items: center;
   justify-content: center;
   gap: 2px;
-  color: var(--fh-link);
+  color: var(--fh-fg-hi);
   font-size: var(--fh-fs-ui);
   flex: none;
   cursor: pointer;
@@ -1448,3 +1448,28 @@
   width: 44px;
   height: 44px;
 }
+
+/* The project's tools beside the transcript (topic/editor/quick-tools.ts, which decides data-quick from
+   the editor's width): a box of no height at the top of the log, so nothing below it moves. */
+.wb-topic-quick{position:relative;flex:none;height:0;z-index:3}
+.wb-topic-quick[hidden]{display:none}
+.wb-quick-box{position:absolute;top:16px;right:28px;width:150px;display:flex;flex-direction:column;gap:2px}
+.wb-quick-head{padding:0 10px 4px;color:var(--fh-fg-dim);font-size:var(--fh-fs-xs);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wb-quick-btn{position:relative;display:flex;align-items:center;gap:10px;width:100%;min-height:34px;padding:0 10px;border:0;border-radius:var(--fh-radius-ctrl);background:transparent;color:var(--fh-fg);font:inherit;font-size:var(--fh-fs-ui);text-align:left;cursor:pointer}
+.wb-quick-btn:hover{background:var(--fh-hover);color:var(--fh-fg-hi)}
+.wb-quick-btn.is-active{background:var(--fh-sel);color:var(--fh-fg-hi)}
+.wb-quick-btn:focus-visible{outline:1px solid var(--fh-accent);outline-offset:-1px}
+.wb-quick-icon{display:inline-flex;flex:none;color:var(--fh-fg-dim)}
+.wb-quick-btn:is(:hover,.is-active) .wb-quick-icon{color:inherit}
+.wb-quick-icon svg{width:17px;height:17px}
+.wb-quick-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wb-quick-btn .fh-badge{min-width:0;height:auto;padding:0;background:none;color:var(--fh-fg-dim);font-size:var(--fh-fs-xs);font-weight:400;line-height:1}
+.wb-topic-editor:is([data-quick="icons"],[data-quick="inset"],[data-quick="float"]) .wb-quick-box{right:10px;width:auto;gap:0;padding:3px;border:1px solid var(--fh-line);border-radius:14px;background:var(--fh-bg-side)}
+.wb-topic-editor:is([data-quick="icons"],[data-quick="inset"],[data-quick="float"]) :is(.wb-quick-head,.wb-quick-label){display:none}
+.wb-topic-editor:is([data-quick="icons"],[data-quick="inset"],[data-quick="float"]) .wb-quick-btn{justify-content:center;width:36px;min-height:36px;padding:0;border-radius:11px}
+.wb-topic-editor:is([data-quick="icons"],[data-quick="inset"],[data-quick="float"]) .wb-quick-btn .fh-badge{position:absolute;top:4px;right:3px;font-size:10px}
+.wb-topic-editor[data-quick="inset"]:has(>.wb-topic-quick:not([hidden])) :is(#log,#bar,.wb-topic-log,.wb-topic-bar){padding-right:64px}
+.wb-topic-editor[data-quick="float"] .wb-quick-box{top:10px;right:8px;transition:transform .18s ease,opacity .18s ease,visibility .18s}
+.wb-topic-editor[data-quick="float"] .wb-quick-btn{width:42px;min-height:42px}
+.wb-topic-editor[data-quick="float"] .wb-topic-quick.is-away .wb-quick-box{transform:translateX(calc(100% + 8px));opacity:0;visibility:hidden}
+@media (prefers-reduced-motion:reduce){.wb-topic-editor[data-quick="float"] .wb-quick-box{transition:none}}

@@ -197,7 +197,7 @@ describe('wb2-chat topic editor alignment', () => {
     expect(workbenchCss).toContain('.wb-root[data-wb-mode="mobile"] .wb-shell.is-single-topic .wb-group-head');
     expect(transcriptCss).toContain('border-radius:18px 18px 4px 18px');
     expect(composerCss).toContain('.wb-topic-editor .mp-grab');
-    expect(composerCss).toContain('.wb-topic-editor .st-sep{display:none}');
+    expect(composerCss).toContain('.wb-topic-editor .wb-topic-status-row .st-sep{display:none}');
   });
 
   it('hides touch message action bars by default, reveals on .actions-open/focus-within, and reserves own-bubble spacing only when shown', () => {
@@ -224,53 +224,29 @@ describe('wb2-chat topic editor alignment', () => {
     expect(transcriptCss).toContain('.wb-topic-editor .b>.tools{border:1px solid var(--fh-line);');
   });
 
-  it('lays out the phone status row as one sideways-scrolling line of chips over one line of readings', () => {
+  it('keeps the phone status row to one sideways-scrolling line, the way to end the agent held at its end', () => {
     const composerCss = fs.readFileSync(path.join(STYLES_DIR, 'composer.css'), 'utf8');
-    const statusCss = fs.readFileSync(path.join(STYLES_DIR, 'status.css'), 'utf8');
-    expect(statusCss).toContain('.st-info{display:contents}');
-
     const mobileStart = composerCss.indexOf('@media (max-width: 640px) {');
     expect(mobileStart).toBeGreaterThan(-1);
-    let depth = 0;
-    let mobileEnd = -1;
-    for (let i = composerCss.indexOf('{', mobileStart); i < composerCss.length; i++) {
-      if (composerCss[i] === '{') depth++;
-      else if (composerCss[i] === '}' && --depth === 0) {
-        mobileEnd = i + 1;
-        break;
-      }
-    }
-    const mobileBlock = composerCss.slice(mobileStart, mobileEnd);
-    const desktop = composerCss.slice(0, mobileStart) + composerCss.slice(mobileEnd);
+    const mobileBlock = composerCss.slice(mobileStart);
+    const desktop = composerCss.slice(0, mobileStart);
 
-    // The row still wraps, but only to put the readings under the chips.
-    expect(mobileBlock).toContain('.wb-topic-editor .wb-topic-status-row{flex-wrap:wrap;');
-    expect(mobileBlock).toContain('.wb-topic-editor #status:not([hidden]){display:contents;');
-    // Neither line wraps; each scrolls sideways with no scrollbar drawn.
-    expect(mobileBlock).toContain(
-      '.wb-topic-editor .st-who,\n  .wb-topic-editor .st-info{display:flex;flex-wrap:nowrap;align-items:center;min-width:0;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;',
-    );
-    expect(mobileBlock).toContain('.wb-topic-editor .st-info::-webkit-scrollbar{display:none}');
-    // Both start from nothing, so neither pushes the other to a new line; the chips grow first.
-    expect(mobileBlock).toContain('.wb-topic-editor .st-who{order:1;flex:1000 1 0;max-width:max-content;');
-    // Floors of 64px and 56px, or the name's own width when it is shorter, so a short one is not padded.
-    expect(mobileBlock).toContain('.wb-topic-editor .wb-topic-dir{order:2;flex:1 1 0;max-width:max-content;min-width:min(64px,calc(var(--n,99)*1ch + 32px));');
-    expect(mobileBlock).toContain('.wb-topic-editor .st-agent{flex:0 1 auto;min-width:min(56px,calc(var(--n,99)*1ch + 16px));');
-    expect(mobileBlock).toContain('.wb-topic-editor .st-info{order:3;flex:1 0 100%;');
+    const row = /\.wb-topic-editor \.wb-topic-status-row\{([^}]*)\}/.exec(mobileBlock)?.[1] ?? '';
+    expect(row).toContain('flex-wrap:nowrap');
+    expect(row).toContain('overflow-x:auto');
+    expect(row).toContain('scrollbar-width:none');
+    expect(mobileBlock).toMatch(/\.wb-topic-power\{position:sticky;right:0;/);
     expect(mobileBlock).toContain('.wb-topic-editor .st-info>.st-cost{order:1}');
-    // A 24px pill in a 32px target: the band above and below is transparent border, not margin.
-    expect(mobileBlock).toContain('height:32px;min-height:32px;margin:0;padding:0 8px;border:solid transparent;border-width:4px 0;border-radius:999px;background-clip:padding-box;');
-    expect(mobileBlock).toContain('.wb-topic-editor .st-model[aria-expanded="true"]{background-clip:padding-box}');
-    // The left-ellipsis trick for a whole path is gone with the path.
-    expect(composerCss).not.toContain('direction:rtl');
-    // The effort level is a switch (.st-eff, a .st-model) now; the plain-text pill's rules went with it.
-    expect(composerCss).not.toContain('.st-effort');
-    // None of it leaks onto the desktop row, which wraps as it did.
+    // None of it leaks onto the desktop row, which wraps.
     expect(desktop).not.toContain('overflow-x:auto');
-    expect(desktop).not.toContain('flex:1000 1 0');
-    expect(desktop).toContain('.wb-topic-editor .wb-topic-dir{display:flex;align-items:center;gap:4px;flex:none;max-width:30%;');
-    // The harness colour sets only the colour, so the phone's clipped pill survives it.
-    expect(desktop).toContain('.wb-topic-editor .wb-topic-status-row[data-harness="claude"] .st-agent{background-color:');
-    expect(desktop).not.toMatch(/\[data-harness="[a-z]+"\] \.st-agent\{background:/);
+    expect(desktop).toMatch(/\.wb-topic-editor \.wb-topic-status-row\{display:flex;flex-wrap:wrap;/);
+  });
+
+  it('gives the text a row of its own where the composer is narrow, whatever the window', () => {
+    const composerCss = fs.readFileSync(path.join(STYLES_DIR, 'composer.css'), 'utf8');
+    expect(composerCss).toContain('#composer,.wb-topic-composer{container-type:inline-size}');
+    const narrow = composerCss.slice(composerCss.indexOf('@container (max-width:620px){'));
+    expect(narrow).toMatch(/#row\{flex-wrap:wrap;/);
+    expect(narrow).toMatch(/#input\{order:-2;flex:0 0 100%;/);
   });
 });

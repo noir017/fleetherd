@@ -177,6 +177,7 @@ describe('features/topic/status/model-pop', () => {
         addEventListener: () => {},
         removeEventListener: () => {},
         querySelectorAll: () => [],
+        classList: { toggle: () => false },
       }) as unknown as HTMLElement;
     const modelPop = makeEl();
     const mpList = makeEl();

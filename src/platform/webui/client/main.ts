@@ -55,7 +55,8 @@ import {
 } from './features/gateway-plugins/index.js';
 import { applyDomI18n, getLocale, initLocale, onLocaleChange, setLocale, t as tr } from './i18n/index.js';
 import { getTheme, setTheme } from './theme.js';
-import type { TopicInfo } from './plugins/api.js';
+import type { TopicInfo, TopicToolContribution } from './plugins/api.js';
+import { ChangedCounts } from './features/changes/changed-count.js';
 import {
   createDefaultBuiltinPluginFactories,
   registerBuiltinPlugins,
@@ -218,6 +219,7 @@ interface AppRuntime {
   readonly commands: CommandRegistry;
   readonly keybindings: KeybindingService;
   readonly api: ApiClient;
+  readonly changedCounts: ChangedCounts;
   readonly events: WebuiEventBus;
   readonly registry: ContributionRegistry;
   readonly shell: WorkbenchShell;
@@ -2254,6 +2256,7 @@ function buildStatusDeps(rt: AppRuntime, els: TopicEditorElements, getTopicId: (
   const session = getOrCreateSession(state, els.root);
   return {
     statusEl: els.statusEl,
+    modelEl: els.modelEl,
     planEl: els.planEl,
     goalEl: els.goalEl,
     iterate: iterateStripDeps(rt, els),
@@ -2450,17 +2453,14 @@ function buildTopicPluginDeps(rt: AppRuntime): Pick<BuiltinPluginsDeps, 'topics'
       overlays,
       instanceId: boot.instance || 'web',
       resolveIcon: (name) => icons.icon[name] ?? '',
+      // The terminal is one of the project's tools, listed beside the transcript (quickTools).
       getTopicTools: (topic) =>
-        registry.listAvailableTopicTools(topic).map((tool) => ({
-          id: tool.id,
-          title: tool.titleForTopic ? tool.titleForTopic(topic) : titleText(tool.title),
-          icon: tool.icon,
-          active:
-            shell.isPartVisible(tool.defaultPart) &&
-            shell.dock.getActivePartPanel(tool.defaultPart) === `tool:${tool.id}`,
-          badge: tool.badge?.(topic) ?? null,
-          ...(tool.danger ? { danger: true } : {}),
-        })),
+        registry
+          .listAvailableTopicTools(topic)
+          .filter((tool) => tool.id !== TERMINAL_TOOL)
+          .map((tool) => topicToolDescriptor(shell, tool, topic)),
+      getQuickTools: (topic) => quickTools(rt, topic),
+      onQuickTool: (toolId, topicId) => toggleQuickTool(rt, toolId, topicId),
       onToggleTopicTool: (toolId, topicId) => {
         const tool = registry.getTopicTool(toolId);
         if (tool?.onClick) {
@@ -3923,6 +3923,7 @@ function bootstrap(): void {
     commands,
     keybindings,
     api,
+    changedCounts: createChangedCounts(api, state),
     events,
     registry,
     shell,
@@ -3968,6 +3969,7 @@ function bootstrap(): void {
   void pluginManager.activateAll().then(() => finishBootstrap(rt));
   wireShellEventsAndLocale(rt);
   wireSideViewButtons(rt);
+  wireChangedCounts(rt);
   wireSoloTitle(rt);
 
   commands.register('workbench.resetLayout', () => shell.resetLayout(), { title: 'Reset Layout' });
@@ -4122,6 +4124,71 @@ function startBootstrapStream(
   });
 }
 
+const TERMINAL_TOOL = 'terminal';
+const CHANGES_VIEW = 'changes';
+const PROJECT_FILES_VIEW = 'project-files';
+
+function topicToolDescriptor(shell: WorkbenchShell, tool: TopicToolContribution, topic: TopicInfo): TopicEditorToolDescriptor {
+  return {
+    id: tool.id,
+    title: tool.titleForTopic ? tool.titleForTopic(topic) : titleText(tool.title),
+    icon: tool.icon,
+    active:
+      shell.isPartVisible(tool.defaultPart) && shell.dock.getActivePartPanel(tool.defaultPart) === `tool:${tool.id}`,
+    badge: tool.badge?.(topic) ?? null,
+    ...(tool.danger ? { danger: true } : {}),
+  };
+}
+
+/** What belongs to the topic's own project. A page that is about every topic has its place in a side bar. */
+function quickTools(rt: AppRuntime, topic: TopicInfo): TopicEditorToolDescriptor[] {
+  const { shell, registry } = rt;
+  const out: TopicEditorToolDescriptor[] = [];
+  if (topic.dir?.path) {
+    if (rt.boot.files) {
+      out.push({ id: PROJECT_FILES_VIEW, title: tr('quick.files'), icon: 'folder', active: shell.isViewShowing(PROJECT_FILES_VIEW) });
+    }
+    out.push({
+      id: CHANGES_VIEW,
+      title: tr('git.title'),
+      icon: 'git',
+      active: shell.isViewShowing(CHANGES_VIEW),
+      badge: rt.changedCounts.get(topic.id),
+    });
+  }
+  const terminal = registry.listAvailableTopicTools(topic).find((tool) => tool.id === TERMINAL_TOOL);
+  if (terminal) out.push(topicToolDescriptor(shell, terminal, topic));
+  return out;
+}
+
+function toggleQuickTool(rt: AppRuntime, toolId: string, topicId: string): void {
+  if (toolId === TERMINAL_TOOL) rt.shell.tools.toggle(toolId, { topicId });
+  else rt.shell.toggleView(toolId);
+  for (const s of rt.state.sessions.values()) s.editor?.refreshHeader();
+}
+
+function createChangedCounts(api: ApiClient, state: AppRuntime['state']): ChangedCounts {
+  return new ChangedCounts({
+    api,
+    activeTopic: () => {
+      const topic = topicById(state, state.topic);
+      return topic?.dir?.path ? { id: topic.id, running: Boolean(topic.running) } : undefined;
+    },
+    visible: () => document.visibilityState !== 'hidden',
+  });
+}
+
+function wireChangedCounts(rt: AppRuntime): void {
+  const { changedCounts } = rt;
+  const sync = (): void => changedCounts.sync();
+  rt.events.on('topic.active', sync);
+  rt.events.on('topic.list', sync);
+  document.addEventListener('visibilitychange', sync);
+  changedCounts.onDidChange(() => {
+    for (const s of rt.state.sessions.values()) s.editor?.refreshHeader();
+  });
+}
+
 function sideViewDescriptors(shell: WorkbenchShell): TopicEditorToolDescriptor[] {
   return shell.panelActivities().map(({ item, open }) => ({
     id: item.view,
@@ -4137,7 +4204,8 @@ function sideViewDescriptors(shell: WorkbenchShell): TopicEditorToolDescriptor[]
 function wireSideViewButtons(rt: AppRuntime): void {
   let last = '';
   const sync = (): void => {
-    const sig = JSON.stringify([sideViewDescriptors(rt.shell), rt.shell.secondaryToggleState() ?? null]);
+    const quick = [rt.shell.isViewShowing(PROJECT_FILES_VIEW), rt.shell.isViewShowing(CHANGES_VIEW), rt.shell.isPartVisible('panel')];
+    const sig = JSON.stringify([sideViewDescriptors(rt.shell), rt.shell.secondaryToggleState() ?? null, quick]);
     if (sig === last) return;
     last = sig;
     for (const s of rt.state.sessions.values()) s.editor?.refreshHeader();

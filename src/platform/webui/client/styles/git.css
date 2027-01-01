@@ -161,7 +161,7 @@
 .fh-changes-files{padding:4px 0}
 .fh-changes-file{display:flex;align-items:center;border:1px solid transparent;transition:background .1s}
 .fh-changes-file:hover{background:var(--fh-hover)}
-.fh-changes-file.is-selected{background:var(--fh-sel);border-color:var(--fh-accent);color:var(--fh-fg-hi)}
+.fh-changes-file.is-selected{background:var(--fh-sel);border-color:transparent;color:var(--fh-fg-hi)}
 .fh-changes-file-main{flex:1;min-width:0;display:flex;align-items:center;gap:8px;padding:4px 12px;border:0;background:none;color:inherit;font:12px var(--fh-font-mono);text-align:left;cursor:pointer}
 .fh-changes-badge{flex:none;width:14px;text-align:center;font-weight:700}
 .fh-changes-path-wrap{flex:1;min-width:0;display:flex;flex-direction:column}

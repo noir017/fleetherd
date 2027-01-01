@@ -1,6 +1,7 @@
 /** The file window's own strings; the shared `files.*` ones live in the page dictionaries. */
 export const FILES_I18N_EN: Record<string, string> = {
   'files.noLocation': 'Pick a machine, or select a topic with a working directory.',
+  'files.noProject': 'This topic has no working directory.',
   'files.loadFailed': 'Could not load this directory.',
   'files.confirmOverwrite': 'Overwrite "{name}" on disk with your version? Newer changes on disk will be lost.',
   'files.saveUnconfirmed': 'Could not confirm that the file was saved; your changes are still unsaved.',
@@ -78,6 +79,7 @@ export const FILES_I18N_EN: Record<string, string> = {
 
 export const FILES_I18N_ZH: Record<string, string> = {
   'files.noLocation': '选一台机器，或者选一个带工作目录的话题。',
+  'files.noProject': '这个话题没有工作目录。',
   'files.loadFailed': '无法读取当前目录。',
   'files.confirmOverwrite': '确定要用当前内容覆盖磁盘上的 "{name}"？磁盘上的较新改动将丢失。',
   'files.saveUnconfirmed': '未能确认文件已保存，未保存的改动已保留。',

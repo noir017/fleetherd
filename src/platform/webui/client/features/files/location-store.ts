@@ -27,6 +27,8 @@ export interface FilesStoreDeps {
   /** The daemon answered with the list of bookmarks. */
   readonly onBookmarks?: (list: readonly FilesPanelBookmark[]) => void;
   readonly now?: () => number;
+  /** The window is the active topic's directory and nothing above or beside it: never pinned, empty without one. */
+  readonly projectOnly?: boolean;
 }
 
 export interface NavigateOptions {
@@ -245,6 +247,9 @@ export class FilesLocationStore implements Disposable {
     const before = this.topicCwd();
     this._topic = topic;
     const after = this.topicCwd();
+    if (this.deps.projectOnly && !(before && after && before.host === after.host && samePath(before.path, after.path))) {
+      this._clearLocation();
+    }
     if (this._mode !== 'follow' || !after) {
       if (!after) this._topicLoadFailed = false;
       this._fire();
@@ -309,6 +314,7 @@ export class FilesLocationStore implements Disposable {
     this._loading = false;
     if (!res || !res.ok) {
       this._restore(before);
+      if (this.deps.projectOnly && !before.dir) this._topicLoadFailed = true;
       if (res?.body.isFile === true) {
         this._fire();
         return { ok: false, isFile: true };
@@ -462,6 +468,15 @@ export class FilesLocationStore implements Disposable {
     return Boolean(cwd && cwd.host === host && isInsideDir(cwd.path, dir));
   }
 
+  private _clearLocation(): void {
+    this._seq += 1;
+    this._loading = false;
+    this._host = '';
+    this._dir = '';
+    this._root = '';
+    this._parent = undefined;
+  }
+
   private _snapshot(): Snapshot {
     return { host: this._host, dir: this._dir, root: this._root, parent: this._parent, mode: this._mode };
   }
@@ -480,6 +495,10 @@ export class FilesLocationStore implements Disposable {
     this._dir = listing.path;
     this._root = listing.root;
     this._parent = listing.parent;
+    if (this.deps.projectOnly) {
+      if (!listing.parent || !this._insideTopicCwd(listing.host, listing.parent)) this._parent = undefined;
+      return;
+    }
     if (opts.follow) this._mode = 'follow';
     else if (opts.pin || !this._insideTopicCwd(listing.host, listing.path)) this._mode = 'pinned';
   }

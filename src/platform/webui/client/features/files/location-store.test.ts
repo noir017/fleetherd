@@ -61,7 +61,7 @@ const API: TopicInfo = {
   dir: { name: 'api', path: '/srv/api', host: 'myhost' },
 };
 
-function makeStore(table: Record<string, Answer>, storage = memoryStorage(), now = () => 0) {
+function makeStore(table: Record<string, Answer>, storage = memoryStorage(), now = () => 0, projectOnly = false) {
   const daemon = fakeDaemon(table);
   const store = new FilesLocationStore({
     http: daemon.http,
@@ -69,6 +69,7 @@ function makeStore(table: Record<string, Answer>, storage = memoryStorage(), now
     errorText: (res) => String(res.body.error ?? `failed ${res.status}`),
     reachError: () => 'unreachable',
     now,
+    projectOnly,
   });
   return { store, daemon, storage };
 }
@@ -291,5 +292,36 @@ describe('FilesLocationStore: bookmarks and completion', () => {
     expect(completionParent('C:\\Users\\me\\Doc')).toBe('C:\\Users\\me');
     expect(completionParent('relative')).toBe('');
     expect(completionParent('  ')).toBe('');
+  });
+});
+
+describe('FilesLocationStore: the project view', () => {
+  const project = (table = BASE_TABLE) => makeStore(table, memoryStorage(), () => 0, true);
+
+  it('stops at the topic’s own directory, though the machine reaches above it', async () => {
+    const { store } = project();
+    await store.init(APP);
+    expect([store.dir, store.parent]).toEqual(['/home/me/projects/app', undefined]);
+    await store.navigate('local', '/home/me/projects/app/src');
+    expect([store.dir, store.parent, store.mode]).toEqual(['/home/me/projects/app/src', '/home/me/projects/app', 'follow']);
+  });
+
+  it('goes with the topic and is empty for one without a directory, never showing another project', async () => {
+    const { store } = project();
+    await store.init(APP);
+    store.setActiveTopic(API);
+    expect(store.dir).toBe('');
+    await vi.waitFor(() => expect([store.host, store.dir]).toEqual(['myhost', '/srv/api']));
+    store.setActiveTopic({ id: 'c3d4e5f6', title: 'Talk', lastAt: 3 });
+    expect([store.host, store.dir]).toEqual(['', '']);
+  });
+
+  it('keeps nothing of the last project on screen when the next one cannot be read', async () => {
+    const { store } = project();
+    await store.init(APP);
+    store.setActiveTopic({ ...API, id: 'd4e5f6a7' });
+    await vi.waitFor(() => expect(store.topicLoadFailed).toBe(true));
+    expect(store.dir).toBe('');
+    expect(store.notice?.tone).toBe('err');
   });
 });

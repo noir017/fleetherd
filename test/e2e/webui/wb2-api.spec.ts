@@ -82,7 +82,7 @@ test.describe('wb2-api: desktop workbench integrations', () => {
     await expect(picker.locator('.wd-body')).toBeVisible();
     await expect(wdChangeBtn).toBeHidden();
     await expect(launchEl.locator('.launch-choice-agent')).toContainText('beta');
-    await expect(page.locator('.wb-topic-editor #status .st-model:not(.st-opt)')).toBeVisible();
+    await expect(page.locator('.wb-topic-editor #composer-model .st-model:not(.st-opt)')).toBeVisible();
     await expect(page.locator('.wb-topic-editor #status .st-perm')).toBeVisible();
 
     // Pick folder sub-a on the same page
@@ -191,7 +191,7 @@ test.describe('wb2-api: mobile workbench integrations', () => {
     await mobileWdChange.click();
     await expect(mobilePicker.locator('.wd-body')).toBeVisible();
     await expect(mobileWdChange).toBeHidden();
-    await expect(page.locator('.wb-topic-editor #status .st-model:not(.st-opt)')).toBeVisible();
+    await expect(page.locator('.wb-topic-editor #composer-model .st-model:not(.st-opt)')).toBeVisible();
     await expect(page.locator('.wb-topic-editor #status .st-perm')).toBeVisible();
   });
 });

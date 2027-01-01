@@ -78,7 +78,7 @@ naming it, and they are all of them:
 | `client/plugins/host.ts` | `PluginManager` lifecycle host: registration, async `activate`/`deactivate`, per-plugin error isolation with partial-registration rollback and status-bar error reporting, and automatic `DisposableStore` cleanup |
 | `client/plugins/builtin.ts` | Built-in plugin manifest (`BUILTIN_PLUGIN_IDS`, `createBuiltinPlugins`, `createDefaultBuiltinPluginFactories`, `registerBuiltinPlugins`) wiring all 16 built-in feature plugins |
 | `client/features/topics/` | Built-in `topics` plugin (`plugin.ts`, `index.ts`, `age.ts`, `tree.ts`, `row-render.ts`, `filter-bar.ts`, `row-menu.ts`, `row-sheet.ts`, `gestures.ts`, `prefetch.ts`, `idle-dialog.ts`, `types.ts`): activity bar item, primary sidebar topic list, tree/folding, filter bar, row menu, mobile left-swipe/long-press gestures and action sheet, prefetch queue, and close-idle dialog |
-| `client/features/topic/` | Built-in `topic` plugin (`plugin.ts`, `editor/{index,dom,header,panel,selection-bubble,types}.ts`, `status/`, `transcript/`, `composer/`): per-topic editor panel with header, transcript, `/btw` card, model/option switcher, status strip, the bar over a text selection (`message.selection` menu), the sheet a long press on a link opens (`message.link` menu), and composer (attachments, image shrink, drafts, voice, slash hints, unsent queue) |
+| `client/features/topic/` | Built-in `topic` plugin (`plugin.ts`, `editor/{index,dom,header,panel,quick-tools,selection-bubble,types}.ts`, `status/`, `transcript/`, `composer/`): per-topic editor panel with header, transcript, `/btw` card, model/option switcher, status strip, the bar over a text selection (`message.selection` menu), the sheet a long press on a link opens (`message.link` menu), and composer (attachments, image shrink, drafts, voice, slash hints, unsent queue) |
 | `client/features/history/` | Built-in `history` plugin (`plugin.ts`, `view.ts`, `editor.ts`, `helpers.ts`): conversation library sidebar view and read-only transcript editor |
 | `client/features/schedules/` | Built-in `schedules` plugin (`plugin.ts`, `store.ts`, `view.ts`, `editor.ts`, `helpers.ts`, `types.ts`): scheduled Tasks/Sessions sidebar view and task detail/edit/create editor |
 | `client/features/iterate/` | Built-in `iterate` plugin (`plugin.ts`, `store.ts`, `view.ts`, `actions.ts`, `editor.ts`, `form.ts`, `list.ts`, `needs.ts`, `doing.ts`, `queue.ts`, `done.ts`, `sorting.ts`, `wholes.ts`, `check.ts`, `evidence.ts`, `pages.ts`, `record-list.ts`, `job-record.ts`, `took.ts`, `project-dirs.ts`, `words.ts`, `types.ts`): the list on the right side and an iteration's page. `words.ts` is in `app-*.js` too, for the topic rows and the strip — see [Iterations](#iterations) |
@@ -95,7 +95,7 @@ naming it, and they are all of them:
 | `client/features/palette/` | Built-in `palette` plugin (`plugin.ts`, `format.ts`, `keybindings-dialog.ts`): `Mod+K` topic quick-open, `Mod+Shift+P` command palette, and `Mod+/` keyboard shortcuts overview |
 | `client/plugins/lazy-extras.ts` | On-demand ESM loader (`workbench-extras-<hash>.js`) and lightweight shells for lower-frequency built-in plugins (`history`, `schedules`, `iterate`, `skills`, `gateway-plugins`, `settings`, `changes`, `files`, `reader`, `palette`) to keep `app-*.js` gzip under 160 KiB |
 | `client/i18n/` | `t()`, locale detection and `applyDomI18n` (`index.ts`). `en.ts` / `zh-CN.ts` hold the strings `app-*.js` itself shows; `en-extras.ts` / `zh-CN-extras.ts` the ones only the extras chunk shows. `app-*.js` is built with the extras pair emptied (`scripts/webui-client.mjs`) and receives them from the chunk when it loads (`extrasMessages` → `extendMessages`, which `ctx.i18n` falls back to). A new string goes in `en-extras.ts` unless something in `app-*.js` names it; `page.test.ts` fails when the page script names an extras key, and `test/e2e/webui/i18n-extras.spec.ts` opens every lazily loaded view in both locales looking for a bare key |
-| `client/styles/main.css` | Stylesheet entrypoint importing `tokens.css` (default VS Code Dark Modern / Light Modern `--fh-*` semantic tokens and legacy aliases), modular CSS files (`components`, `base`, `layout`, `topics`, `terminal`, `schedules`, `git`, `history`, `skills`, `transcript`, `pickers`, `settings`, `composer`, `overlays`, `status`, `files`, `iterate`, `responsive`, `workbench`), and `workbench-theme.css` (global §4.2 control/shape/typography/scrollbar rules) in cascade order, bundled into `dist/webui-assets/style-<hash>.css` |
+| `client/styles/main.css` | Stylesheet entrypoint importing `tokens.css` (`--fh-*` semantic tokens, near-neutral greys with colour kept for state and links and legacy aliases), modular CSS files (`components`, `base`, `layout`, `topics`, `terminal`, `schedules`, `git`, `history`, `skills`, `transcript`, `pickers`, `settings`, `composer`, `overlays`, `status`, `files`, `iterate`, `responsive`, `workbench`), and `workbench-theme.css` (global §4.2 control/shape/typography/scrollbar rules) in cascade order, bundled into `dist/webui-assets/style-<hash>.css` |
 | `manifest.ts` | The web app manifest and the icon, as strings, for the same reason `page.ts` is a module |
 | `icons.ts` | The page's icons, hand-drawn inline SVG, and which emoji each one replaces — see [Icons](#icons) |
 | `webpush.ts` | Web Push, server half: the VAPID key, the subscribed devices, RFC 8291 encryption, the endpoint allowlist |
@@ -821,6 +821,29 @@ upward over the list, one at a time, and dismissed by a click outside either (th
 included) or Escape, which also gives the focus back to the button that opened it (`setMenu`). The
 footer is a size container: at the narrowest sidebar (180px) both words drop and the row
 shows the icons with (N) on Manage — the count is the one thing that stays.
+
+## The project's tools
+
+Beside the transcript, `.wb-topic-quick` of each topic editor (`editor/quick-tools.ts`) lists
+what belongs to **that topic's project**, and nothing else: a page that is about every topic (schedules,
+iterations, notifications, the file window) has its button on an activity bar, and what the person
+watches while typing (subagents, background tasks, plan, queue) is above the composer. `main.ts`
+`quickTools` makes the list: **Project files** and **Changes** for a topic with a directory, and the
+terminal, which is a topic tool kept off the header and the tab strip for it.
+
+- **Project files** is the file window's own panel in `project` mode (`FilesLocationStore.projectOnly`):
+  the topic's directory is the top, it cannot be pinned, it empties before another topic's directory
+  loads so one project is never shown under another's name, and its open folders are remembered apart
+  from the window's. Its view is registered with `ownButton`: no activity leads to it, so its part draws
+  no tab strip.
+- **The number on Changes** (`features/changes/changed-count.ts`) is one `git status` for the topic in
+  front, 1.2 s after it came there and when its turn ends. Never on a timer: it runs on the agent's machine.
+- **Where it fits** is decided from the editor's width (`quickLayout` → `data-quick`), since two docked
+  side bars narrow an editor in a wide window: names in the margin, icons in it, icons with the
+  transcript and the composer giving way, and on a phone icons over the text, hidden while reading on.
+
+The model and effort switches are in the composer's box (`modelEl`, painted by `status/index.ts` from
+`modelChips`), and `#status` under it says the rest; `modelElsewhere` keeps them from being said twice.
 
 ## The two side panels
 
@@ -2581,7 +2604,7 @@ last — anything painted while it is up, including a message typed into the gap
 
 ## The terminal pane
 
-Off by default. Turned on, the chat header grows a `>_` button that opens a terminal **panel** at
+Off by default. Turned on, the project's tools beside the transcript list **Terminal**, which opens a terminal **panel** at
 the bottom of the conversation — a shell in this machine, in which any coding-agent CLI can be
 run directly, TUI and all. It opens at half the chat's height, clamped so the header, the composer
 and a few lines of transcript keep their room, with a divider above it: drag it (arrow keys work

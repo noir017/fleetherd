@@ -96,7 +96,7 @@
 /* `.fh-btn` in workbench-theme.css comes later than the component's own colours and greys every button. */
 :is(.it-view,.it-editor,.it-set) .fh-btn--primary{border-color:var(--fh-accent);background:var(--fh-accent);color:var(--fh-on-accent)}
 :is(.it-view,.it-editor,.it-set) .fh-btn--primary:hover:not(:disabled){border-color:var(--fh-accent-hover);background:var(--fh-accent-hover)}
-.it-editor .fh-btn--danger{border-color:var(--fh-err);background:var(--fh-err);color:var(--fh-on-accent)}
+.it-editor .fh-btn--danger{border-color:var(--fh-err);background:var(--fh-err);color:var(--fh-on-status)}
 .it-editor .fh-btn--ghost{border-color:transparent;background:transparent}
 
 /* ── The page ───────────────────────────────────────────────────────────── */

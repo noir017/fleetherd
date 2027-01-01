@@ -75,6 +75,8 @@ export interface ViewContribution {
   readonly title: ContributionTitle;
   readonly icon?: string;
   readonly part: PartId;
+  /** A button of its own opens it, outside the activity bars: its part draws no tab strip for it. */
+  readonly ownButton?: boolean;
   component(): PanelComponent;
   when?(): boolean;
 }

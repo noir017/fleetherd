@@ -86,7 +86,7 @@ export class MobileTabBar implements Disposable {
   private readonly _tabDisposables = new DisposableStore();
   private readonly _onDidSelectTab = new Emitter<MobileNavTab>();
   private _tabs: MobileNavTab[] = [];
-  private _activeTabId = 'topics';
+  private _activeTabId: string | undefined = 'topics';
 
   readonly onDidSelectTab: Event<MobileNavTab> = this._onDidSelectTab.event;
 
@@ -106,7 +106,7 @@ export class MobileTabBar implements Disposable {
     return this._tabs;
   }
 
-  getActiveTab(): string {
+  getActiveTab(): string | undefined {
     return this._activeTabId;
   }
 
@@ -121,7 +121,8 @@ export class MobileTabBar implements Disposable {
   setActive(idOrView: string | undefined): void {
     if (!idOrView) return;
     const direct = this._tabs.find((t) => t.id === idOrView || t.view === idOrView);
-    const next = direct ? direct.id : this._tabs.some((t) => t.id === 'more') ? 'more' : this._activeTabId;
+    // What has no tab here is under More; a bar without one marks nothing.
+    const next = direct ? direct.id : this._tabs.some((t) => t.id === 'more') ? 'more' : undefined;
     this._activeTabId = next;
     for (const [id, btn] of this._tabButtons) {
       const on = id === this._activeTabId;

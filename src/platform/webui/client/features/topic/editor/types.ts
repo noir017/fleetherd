@@ -87,6 +87,8 @@ export interface TopicEditorElements {
   /** The right side's toggle and any view moved into the panel; shown only on a phone, where no activity bar is. */
   readonly sideHost: HTMLElement;
   readonly forkNote: HTMLButtonElement;
+  /** The project's tools beside the transcript (editor/quick-tools.ts). */
+  readonly quickEl: HTMLElement;
   readonly log: HTMLElement;
   readonly typingEl: HTMLElement;
   readonly noteEl: HTMLElement;
@@ -122,6 +124,8 @@ export interface TopicEditorElements {
   readonly input: HTMLTextAreaElement;
   readonly picker: HTMLInputElement;
   readonly attachBtn: HTMLButtonElement;
+  /** The model and effort switches, in the composer's box. */
+  readonly modelEl: HTMLElement;
   readonly micBtn: HTMLButtonElement;
   readonly stopBtn: HTMLButtonElement;
   readonly sendBtn: HTMLButtonElement;
@@ -158,6 +162,9 @@ export interface TopicEditorDeps {
   readonly getStreamState?: () => TopicStreamState;
   readonly getTopicTools?: (topic: TopicInfo) => readonly TopicEditorToolDescriptor[];
   readonly onToggleTopicTool?: (toolId: string, topicId: string) => void;
+  /** What belongs to the topic's own project, listed beside the transcript (editor/quick-tools.ts). */
+  readonly getQuickTools?: (topic: TopicInfo) => readonly TopicEditorToolDescriptor[];
+  readonly onQuickTool?: (toolId: string, topicId: string) => void;
   readonly getTitleMenuGroups?: (topic: TopicInfo) => readonly (readonly TopicEditorMenuEntry[])[];
   readonly getMessageMenuGroups?: (target: MessageMenuTarget) => readonly (readonly TopicEditorMenuEntry[])[];
   /** Actions on the floating bar over a text selection inside one message. */

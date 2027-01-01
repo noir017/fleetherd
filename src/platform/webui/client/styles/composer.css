@@ -48,25 +48,9 @@ button:disabled{opacity:.5;cursor:default}
 /* Recording: red and counting, so it cannot be mistaken for idle while the microphone is open. */
 #mic.rec{color:var(--err);border-color:var(--err);font-variant-numeric:tabular-nums}
 #input{flex:1;resize:none;max-height:40vh;max-height:40dvh;padding:8px 10px;background:var(--field);color:var(--fg);border:1px solid var(--line);border-radius:4px;font:inherit;font-size:var(--fh-fs-body);line-height:var(--fh-lh-body);overflow-y:auto}
-/* Whether the composer has room for one row is the composer's question, not the window's: at
-   641px the sidebar is still a 240px column, so the composer is 369px while the window calls
-   itself a desktop. The three buttons that are always there (attach 35px, mic 40px, Send 57px)
-   and the three gaps between the four items take 156px of it, leaving the input 213px; Stop,
-   which only appears mid-turn, takes one more button and gap. A 1024px window with both panels
-   docked has a 512px composer, so no viewport breakpoint can tell the two apart. Measured in
-   Chromium at 641, 753, 1024 and 1440 on 2026-11-06. */
-#composer{container-type:inline-size}
-/* Below 480px of composer the one-row layout leaves the input under 325px, so it takes a row of
-   its own, exactly as the phone layout does — that block keeps its own copy of these rules for a
-   window narrow enough to have lost the sidebar (640px there is a 616px composer, wider than
-   this, and the two rows are the layout a phone shipped with). */
-@container (max-width:480px){
-  #row{flex-wrap:wrap}
-  #input{width:100%;flex:0 0 100%}
-  #row button[type="submit"]{margin-left:auto}
-  #row #stop-turn:not([hidden]){margin-left:auto}
-  #row #stop-turn:not([hidden])+button[type="submit"]{margin-left:0}
-}
+/* Whether the composer has room for one row is the composer's question, not the window's: with both
+   side bars docked a 1024px window leaves it 512px. */
+#composer,.wb-topic-composer{container-type:inline-size}
 #input:focus,#login input:focus{outline:none;border-color:var(--line-focus)}
 #note{color:var(--dim);font-size:var(--fh-fs-sm);padding:0 16px 8px;max-width:860px;width:100%;margin:0 auto}
 
@@ -87,7 +71,7 @@ button:disabled{opacity:.5;cursor:default}
 .wb-topic-ask-bar .ab-ic{display:inline-flex;align-items:center;flex:none;margin-left:auto;color:var(--fh-warn)}
 .wb-topic-ask-bar .ab-ic .ic{width:14px;height:14px}
 .wb-topic-editor .wb-topic-bar,
-.wb-topic-editor #bar{max-width:none;width:100%;margin:0;border-top:1px solid var(--fh-line);padding:8px max(24px,calc((100% - 760px)/2)) 14px;background:var(--fh-bg)}
+.wb-topic-editor #bar{max-width:none;width:100%;margin:0;border-top:0;padding:4px max(24px,calc((100% - 760px)/2)) 10px;background:var(--fh-bg)}
 
 /* The harness's own subagents (transcript/subagent-tray.ts): one line above the status row saying
    how many run, opening upward into a list that scrolls on its own so the composer stays in view. */
@@ -143,53 +127,77 @@ button:disabled{opacity:.5;cursor:default}
 .gl-why{display:none;margin:2px 0 2px 22px;white-space:pre-wrap;overflow-wrap:anywhere}
 .wb-topic-goal.open .gl-t{white-space:normal;overflow-wrap:anywhere}
 .wb-topic-goal.open .gl-why{display:block}
-.wb-topic-editor .wb-topic-status-row{display:flex;align-items:center;gap:8px;margin:0 0 8px;min-width:0;font-size:var(--fh-fs-sm);color:var(--fh-fg-dim)}
+/* Under the composer's box: who answers, with what permissions and where at the left, the readings at
+   the right, the way to end the agent last. */
+.wb-topic-editor .wb-topic-status-row{display:flex;flex-wrap:wrap;align-items:center;gap:2px 14px;min-width:0;margin:8px 0 0;padding:0 12px;font-size:var(--fh-fs-sm);color:var(--fh-fg-dim)}
 .wb-topic-editor .wb-topic-status-row:not(:has(> :not([hidden]))){display:none}
-.wb-topic-editor .wb-topic-status,
-.wb-topic-editor #status{margin:0;font-size:var(--fh-fs-sm);row-gap:2px;column-gap:10px;color:var(--fh-fg-dim);flex:0 1 auto;min-width:0}
-.wb-topic-editor .st-agent{display:inline-block;font-size:var(--fh-fs-2xs);line-height:1.45;padding:0 5px;border-radius:var(--fh-radius-ctrl);background:var(--fh-btn2);color:var(--fh-fg-hi);margin-right:2px}
-.wb-topic-editor .wb-topic-status-row[data-harness="claude"] .st-agent{background-color:var(--fh-hc-claude-bg);color:var(--fh-hc-claude)}
-.wb-topic-editor .wb-topic-status-row[data-harness="codex"] .st-agent{background-color:var(--fh-hc-codex-bg);color:var(--fh-hc-codex)}
-.wb-topic-editor .wb-topic-status-row[data-harness="opencode"] .st-agent{background-color:var(--fh-hc-opencode-bg);color:var(--fh-hc-opencode)}
-.wb-topic-editor .wb-topic-status-row[data-harness="agy"] .st-agent{background-color:var(--fh-hc-agy-bg);color:var(--fh-hc-agy)}
-.wb-topic-editor .wb-topic-status-row[data-harness="gemini"] .st-agent{background-color:var(--fh-hc-gemini-bg);color:var(--fh-hc-gemini)}
-.wb-topic-editor .wb-topic-status-row[data-harness="dsh"] .st-agent{background-color:var(--fh-hc-dsh-bg);color:var(--fh-hc-dsh)}
-.wb-topic-editor .st-model{color:var(--fh-link)}
-.wb-topic-editor .st-model:hover,
-.wb-topic-editor .st-model[aria-expanded="true"]{background:var(--fh-hover);color:var(--fh-link)}
+/* :not([hidden]) guards display:contents so hidden status strips stay display:none. */
+.wb-topic-editor .wb-topic-status:not([hidden]),
+.wb-topic-editor #status:not([hidden]){display:contents;font-size:var(--fh-fs-sm)}
+.wb-topic-editor .wb-topic-status-row .st-sep{display:none}
+.wb-topic-editor .st-who{order:1;gap:2px 14px;color:var(--fh-fg-dim)}
+.wb-topic-editor .wb-topic-dir{order:2}
+.wb-topic-editor .wb-topic-status>.st:not(.st-who){order:3}
+.wb-topic-editor .st-info{order:3;display:flex;flex-wrap:wrap;align-items:center;gap:2px 12px;margin-left:auto;font-variant-numeric:tabular-nums;cursor:pointer}
+.wb-topic-editor .st-agent{color:var(--fh-fg-dim)}
+.wb-topic-editor .wb-topic-status-row .st-model{color:var(--fh-fg-dim)}
+.wb-topic-editor .wb-topic-status-row .st-model:hover,
+.wb-topic-editor .wb-topic-status-row .st-model[aria-expanded="true"]{background:var(--fh-hover);color:var(--fh-fg-hi)}
 .wb-topic-editor .wb-topic-dir{display:flex;align-items:center;gap:4px;flex:none;max-width:30%;color:var(--fh-fg-dim);font-size:var(--fh-fs-sm);white-space:nowrap}
 .wb-topic-editor .wb-topic-dir-name{min-width:0;overflow:hidden;text-overflow:ellipsis}
-.wb-topic-editor .wb-topic-status:not([hidden])+.wb-topic-dir::before{content:'\00b7';color:var(--fh-fg-dim)}
-.wb-topic-editor .wb-topic-power{margin-left:auto;width:24px;height:24px;border:0;border-radius:4px;color:var(--fh-fg-dim);flex:none}
+.wb-topic-editor .wb-topic-power{order:4;width:24px;height:24px;border:0;border-radius:var(--fh-radius-ctrl);color:var(--fh-fg-dim);flex:none}
+.wb-topic-editor .wb-topic-status-row:not(:has(.st-info)) .wb-topic-power{margin-left:auto}
 .wb-topic-editor .wb-topic-power:hover{background:var(--fh-act-hover);color:var(--fh-fg-hi)}
 .wb-topic-editor .wb-topic-power svg{width:15px;height:15px}
 
-/* Unified bordered desktop composer box */
+/* The composer: one box that holds the text, what it is sent with, and the way to send it. */
 .wb-topic-editor .wb-topic-composer-row,
-.wb-topic-editor #row{display:flex;align-items:flex-end;gap:6px;border:1px solid var(--fh-input-line);border-radius:var(--fh-radius-card);padding:7px 7px 7px 12px;background:var(--fh-input)}
+.wb-topic-editor #row{display:flex;align-items:flex-end;gap:6px;padding:7px 8px;border:1px solid var(--fh-input-line);border-radius:26px;background:var(--fh-bg-widget)}
 .wb-topic-editor .wb-topic-composer-row:focus-within,
-.wb-topic-editor #row:focus-within{border-color:var(--fh-accent)}
+.wb-topic-editor #row:focus-within{border-color:var(--fh-fg-inactive)}
 .wb-topic-editor .wb-topic-input,
-.wb-topic-editor #input{flex:1 1 auto;min-width:0;min-height:24px;padding:4px 0;border:0;border-radius:0;background:transparent;color:var(--fh-fg-hi);font:inherit;font-size:var(--fh-fs-body);line-height:var(--fh-lh-body)}
+.wb-topic-editor #input{flex:1 1 auto;min-width:0;min-height:36px;padding:6px 4px;border:0;border-radius:0;background:transparent;color:var(--fh-fg-hi);font:inherit;font-size:var(--fh-fs-body);line-height:var(--fh-lh-body)}
 .wb-topic-editor .wb-topic-input::placeholder,
 .wb-topic-editor #input::placeholder{color:var(--fh-placeholder)}
 .wb-topic-editor .wb-topic-input:focus,
 .wb-topic-editor #input:focus{outline:none;border-color:transparent}
-.wb-topic-editor .wb-topic-attach,
-.wb-topic-editor .wb-topic-mic{width:30px;height:30px;padding:0;border:0;border-radius:4px;background:transparent;color:var(--fh-fg-dim);display:grid;place-items:center;flex:none}
-.wb-topic-editor .wb-topic-attach:hover,
-.wb-topic-editor .wb-topic-mic:hover{background:var(--fh-act-hover);color:var(--fh-fg-hi)}
-.wb-topic-editor .wb-topic-attach svg,
-.wb-topic-editor .wb-topic-mic svg{width:17px;height:17px}
-.wb-topic-editor .wb-topic-send{height:30px;padding:0 14px;border:0;border-radius:var(--fh-radius-ctrl);background:var(--fh-accent);color:var(--fh-on-accent);font-size:var(--fh-fs-ui);line-height:30px;display:inline-flex;align-items:center;justify-content:center;flex:none}
+.wb-topic-editor :is(.wb-topic-attach,.wb-topic-mic,.wb-topic-send,.wb-topic-stop,#row button[type="submit"],#mic){display:grid;place-items:center;flex:none;width:36px;height:36px;min-height:0;margin:0;padding:0;border:0;border-radius:50%}
+.wb-topic-editor :is(.wb-topic-attach,.wb-topic-mic){background:var(--fh-btn2);color:var(--fh-fg)}
+.wb-topic-editor :is(.wb-topic-attach,.wb-topic-mic):hover{background:var(--fh-btn2-hover);color:var(--fh-fg-hi)}
+.wb-topic-editor .wb-topic-attach{order:-1}
+.wb-topic-editor :is(.wb-topic-attach,.wb-topic-mic) svg{width:18px;height:18px}
+/* While it records, the microphone's button counts the seconds. */
+.wb-topic-editor .wb-topic-mic.rec{width:auto;padding:0 12px;border-radius:18px;color:var(--fh-err)}
+.wb-topic-editor .wb-topic-send{background:var(--fh-accent);color:var(--fh-on-accent)}
 .wb-topic-editor .wb-topic-send:hover:not(:disabled){background:var(--fh-accent-hover)}
-.wb-topic-editor .wb-topic-stop{height:30px;padding:0 12px;border:1px solid var(--err-border-3);border-radius:var(--fh-radius-ctrl);background:transparent;color:var(--fh-err);font-size:var(--fh-fs-ui);display:inline-flex;align-items:center;justify-content:center;flex:none}
-.wb-topic-editor .wb-topic-stop:hover:not(:disabled){border-color:var(--fh-err);background:var(--err-tint)}
-.wb-topic-editor .wb-send-icon{display:none}
+.wb-topic-editor .wb-topic-stop{background:var(--err-tint-3);color:var(--fh-err)}
+.wb-topic-editor .wb-topic-stop:hover:not(:disabled){background:var(--fh-err);color:var(--fh-on-status)}
+.wb-topic-editor .wb-send-label{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.wb-topic-editor .wb-send-icon{display:inline-flex;align-items:center;justify-content:center}
+.wb-topic-editor .wb-send-icon svg{width:18px;height:18px;stroke-width:2.2}
+.wb-topic-model{display:flex;align-items:center;flex:0 1 auto;min-width:0;height:36px;font-size:var(--fh-fs-ui)}
+.wb-topic-model[hidden]{display:none}
+.wb-topic-model .st-sep,
+.wb-topic-model .st-picon{display:none}
+.wb-topic-editor .wb-topic-model .st-model{min-width:0;min-height:30px;margin:0;padding:0 6px;border-radius:var(--fh-radius-ctrl);background:none;color:var(--fh-fg)}
+.wb-topic-editor .wb-topic-model .st-eff{flex:none;color:var(--fh-fg-dim)}
+.wb-topic-editor .wb-topic-model .st-model:not(:last-child){max-width:26ch;padding-right:2px}
+.wb-topic-editor .wb-topic-model .st-model:not(:last-child)::after{content:none}
+.wb-topic-editor .wb-topic-model .st-model:hover,
+.wb-topic-editor .wb-topic-model .st-model[aria-expanded="true"]{background:var(--fh-hover);color:var(--fh-fg-hi)}
+/* Too narrow for the text beside all that: it takes a row of its own, as on a phone. */
+@container (max-width:620px){
+  .wb-topic-editor .wb-topic-composer-row,
+  .wb-topic-editor #row{flex-wrap:wrap;padding:8px;border-radius:24px}
+  .wb-topic-editor .wb-topic-input,
+  .wb-topic-editor #input{order:-2;flex:0 0 100%;width:100%;padding:6px 8px}
+  .wb-topic-editor :is(.wb-topic-attach,#row #attach){margin-right:auto}
+}
 
-/* Desktop model picker popover */
+/* Desktop model picker popover; `at-end` is the model's and the effort's, whose switches sit at the right. */
 .wb-topic-editor .wb-topic-model-pop,
 .wb-topic-editor #model-pop{left:max(24px,calc((100% - 760px)/2));bottom:calc(100% + 6px);width:min(420px,calc(100% - 48px));background:var(--fh-bg-widget);border:1px solid var(--fh-line);border-radius:6px;box-shadow:0 8px 28px var(--shadow)}
+.wb-topic-editor :is(.wb-topic-model-pop,#model-pop).at-end{left:auto;right:max(24px,calc((100% - 760px)/2))}
 .wb-topic-editor .mp-grab{display:none}
 .wb-topic-editor .mp-head{padding:10px 8px 8px 14px;border-bottom:1px solid var(--fh-line)}
 .wb-topic-editor .mp-title b{font-size:var(--fh-fs-ui);color:var(--fh-fg-hi)}
@@ -211,72 +219,32 @@ button:disabled{opacity:.5;cursor:default}
   .wb-topic-editor .wb-topic-note,
   .wb-topic-editor #note{padding-left:16px;padding-right:16px}
   .wb-topic-editor .wb-topic-bar,
-  .wb-topic-editor #bar{padding:8px 10px calc(8px + env(safe-area-inset-bottom,0px));background:var(--fh-bg-side);border-top:1px solid var(--fh-line)}
-  /* One line of chips, and under it one line of readings; neither wraps, and each scrolls
-     sideways when it runs out of room. Wrapped, the chips took two or three rows of a phone.
-     The directory gives way first, down to a few letters, then the agent's name; only then does
-     the line scroll. That order is the flex below: both start from a basis of 0, so neither can
-     push the other onto a second line, and the chips grow a thousand times faster, up to what
-     they need, before the directory gets any of what is left. Each floor is min(fixed, the name's
-     own width), from the --n length format.ts and panel.ts set, so a short name is never padded. */
+  .wb-topic-editor #bar{padding:4px 10px calc(6px + env(safe-area-inset-bottom,0px))}
   .wb-topic-subagents,
   .wb-topic-plan{margin:-2px 0 6px}
   .plan-h{min-height:32px;font-size:var(--fh-fs-xs)}
   .wb-topic-goal{margin:-2px 0 6px;font-size:var(--fh-fs-xs)}
   .sat-h{min-height:32px;font-size:var(--fh-fs-xs)}
-  .wb-topic-editor .wb-topic-status-row{flex-wrap:wrap;gap:0 6px;margin:-4px 0 4px}
-  .wb-topic-editor .wb-topic-status-row:not(:has(> :not([hidden]):not(.wb-topic-power))){display:none}
-  /* :not([hidden]) guards display:contents so hidden status strips stay display:none. */
+  /* One line that scrolls sideways when it runs out of room; wrapped, it took two or three rows of a
+     phone. The way to end the agent stays at its end. */
+  .wb-topic-editor .wb-topic-status-row{flex-wrap:nowrap;gap:0 12px;height:32px;margin:2px 0 0;padding:0 0 0 8px;font-size:var(--fh-fs-xs);overflow-x:auto;overflow-y:hidden;scrollbar-width:none;overscroll-behavior-x:contain}
+  .wb-topic-editor .wb-topic-status-row::-webkit-scrollbar{display:none}
   .wb-topic-editor .wb-topic-status:not([hidden]),
-  .wb-topic-editor #status:not([hidden]){display:contents;font-size:var(--fh-fs-xs)}
-  .wb-topic-editor .st-who,
-  .wb-topic-editor .st-info{display:flex;flex-wrap:nowrap;align-items:center;min-width:0;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;overscroll-behavior-x:contain}
-  .wb-topic-editor .st-who::-webkit-scrollbar,
-  .wb-topic-editor .st-info::-webkit-scrollbar{display:none}
-  .wb-topic-editor .st-who{order:1;flex:1000 1 0;max-width:max-content;gap:6px}
-  .wb-topic-editor .st-who>*{flex:none}
-  .wb-topic-editor .st-sep{display:none}
-  /* A chip is a 24px pill in a 32px box: the clear band above and below it is still the button,
-     so it is easier to hit than the 28px pill it replaced while taking less of the screen. */
-  .wb-topic-editor .st-agent,
-  .wb-topic-editor .st-model,
-  .wb-topic-editor .wb-topic-dir{box-sizing:border-box;height:32px;min-height:32px;margin:0;padding:0 8px;border:solid transparent;border-width:4px 0;border-radius:999px;background-clip:padding-box;font-size:var(--fh-fs-xs);line-height:24px}
-  .wb-topic-editor .st-model,
-  .wb-topic-editor .wb-topic-dir{background-color:var(--fh-btn2);color:var(--fh-fg)}
-  .wb-topic-editor .st-model:hover,
-  .wb-topic-editor .st-model[aria-expanded="true"]{background-clip:padding-box}
-  .wb-topic-editor .st-model:focus-visible{outline-offset:-3px}
-  .wb-topic-editor .st-agent{flex:0 1 auto;min-width:min(56px,calc(var(--n,99)*1ch + 16px));display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .wb-topic-editor .st-model{display:inline-flex;align-items:center}
-  .wb-topic-editor .st-model:not(.st-opt){max-width:150px}
-  .wb-topic-editor .wb-topic-dir{order:2;flex:1 1 0;max-width:max-content;min-width:min(64px,calc(var(--n,99)*1ch + 32px));justify-content:center}
-  .wb-topic-editor .wb-topic-status:not([hidden])+.wb-topic-dir::before{content:none}
-  .wb-topic-editor .st-info{order:3;flex:1 0 100%;column-gap:10px;height:20px;font-size:var(--fh-fs-2xs);color:var(--fh-fg-dim);font-variant-numeric:tabular-nums;cursor:pointer;user-select:none;-webkit-user-select:none}
-  .wb-topic-editor .st-info>.st{flex:none}
-  /* The running cost is the reading nobody acts on mid-conversation, so it goes last and is the
-     one a narrow screen leaves off the edge, after context, cache and quota. */
+  .wb-topic-editor #status:not([hidden]){font-size:var(--fh-fs-xs)}
+  .wb-topic-editor :is(.st-who,.st-info){flex:none;flex-wrap:nowrap;gap:0 12px;white-space:nowrap}
+  .wb-topic-editor .wb-topic-status-row .st-model{min-height:32px;margin:0;padding:0}
+  .wb-topic-editor .wb-topic-dir{max-width:38%;font-size:var(--fh-fs-xs)}
+  /* The running cost is the reading nobody acts on mid-conversation: a narrow screen leaves it off the edge. */
   .wb-topic-editor .st-info>.st-cost{order:1}
-  .wb-topic-editor .wb-topic-power{display:none}
+  .wb-topic-editor .wb-topic-power{position:sticky;right:0;width:34px;height:32px;border-radius:0;background:var(--fh-bg)}
 
-  .wb-topic-editor .wb-topic-composer-row,
-  .wb-topic-editor #row{flex-wrap:nowrap;align-items:flex-end;gap:2px;border:0;border-radius:0;padding:0;background:transparent}
-  .wb-topic-editor .wb-topic-composer-row:focus-within,
-  .wb-topic-editor #row:focus-within{border-color:transparent}
-  .wb-topic-editor .wb-topic-attach{order:-1;width:40px;height:40px;color:var(--fh-fg-dim)}
-  .wb-topic-editor .wb-topic-attach svg{width:23px;height:23px}
+  .wb-topic-editor :is(.wb-topic-attach,.wb-topic-mic,.wb-topic-send,.wb-topic-stop,#row button[type="submit"],#mic){width:40px;height:40px}
+  .wb-topic-editor .wb-topic-mic.rec{width:auto;border-radius:20px}
   .wb-topic-editor .wb-topic-input,
-  .wb-topic-editor #input{flex:1 1 auto;width:auto;min-height:40px;margin:0 4px;padding:9px 14px;border:1px solid var(--fh-input-line);border-radius:20px;background:var(--fh-input);color:var(--fh-fg-hi);font-size:var(--fh-fs-lg);line-height:1.35}
-  .wb-topic-editor .wb-topic-input:focus,
-  .wb-topic-editor #input:focus{border-color:var(--fh-accent)}
-  .wb-topic-editor .wb-topic-mic{width:40px;height:40px;color:var(--fh-fg-dim)}
-  .wb-topic-editor .wb-topic-mic svg{width:22px;height:22px}
-  .wb-topic-editor .wb-topic-send,
-  .wb-topic-editor .wb-topic-stop{width:40px;height:40px;padding:0;border-radius:50%;margin-left:0;display:grid;place-items:center;flex:none}
-  .wb-topic-editor .wb-topic-stop{background:var(--fh-fg-hi);color:var(--fh-bg);border:0}
-  .wb-topic-editor .wb-topic-stop:hover:not(:disabled){background:var(--fh-fg-hi);color:var(--fh-bg)}
-  .wb-topic-editor .wb-send-label{display:none}
-  .wb-topic-editor .wb-send-icon{display:inline-flex;align-items:center;justify-content:center}
-  .wb-topic-editor .wb-send-icon svg{width:20px;height:20px;stroke-width:2.2}
+  .wb-topic-editor #input{min-height:36px;font-size:var(--fh-fs-lg);line-height:1.4}
+  .wb-topic-editor .wb-topic-model{height:40px}
+  .wb-topic-editor .wb-topic-model .st-model{min-height:40px}
+  .wb-topic-editor .wb-send-icon svg{width:20px;height:20px}
 
   /* Mobile model picker bottom sheet content */
   .wb-topic-editor .wb-topic-model-pop,

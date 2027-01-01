@@ -4,7 +4,8 @@ English | [简体中文](zh-CN/web-ui.md)
 
 ![The web UI: a topic sidebar, Claude Code's tool calls and its answer, and the status footer](images/webui.png)
 
-A VS Code-style workbench the daemon serves itself, styled in VS Code Dark Modern / Light Modern.
+A workbench the daemon serves itself, laid out like VS Code and drawn in near-neutral greys: colour is
+kept for state (running, waiting on you, failed, done) and links.
 No bot to register, no account, no upstream service — it is the fastest way to have a working
 gateway, and the only one that works with no chat platform at all.
 
@@ -49,12 +50,18 @@ Changes, Files, Terminal, Reader, and Status):
   document reader) open in the center editor area, **Changes**, **Scheduled**, **Iterations** and
   **Notifications** open in the secondary sidebar on the right — Changes and Scheduled follow the
   topic you are in — and per-topic **Terminal**
-  docks in the resizable bottom panel, opened from its button at the right end of the editor's tab
-  strip. The tab names the topic, so the editor has no title row of its own except where the strip
+  docks in the resizable bottom panel, opened from the project's tools (below). The tab names the topic, so the editor has no title row of its own except where the strip
   is hidden: on a phone, and in a topic's own window.
+- **The project's tools**: a short list beside the conversation with what belongs to the topic's own
+  project — **Project files** (the topic's working directory and nothing above it, when the
+  [file window](#files) is on; it changes with the topic, unlike **Files** on the left, which goes
+  anywhere on any machine), **Changes**, with the number of uncommitted files, and **Terminal**.
+  Press one to open it, press it again to close it. Where there is no room for the names the list is
+  a column of icons. On a phone the icons lie over the top-right corner of the conversation: they
+  slide away while you read on, and come back when you scroll back or reach the end.
 - **Status bar** (bottom strip): shows connection state, running/idle agent counts (**Close idle**),
   plugin errors, **Notifications**, **Low attention**, **Language** (`English` / `简体中文`),
-  **Theme** (`System` / `Dark` / `Light`, VS Code Dark Modern `#1f1f1f` / Light Modern `#ffffff`),
+  **Theme** (`System` / `Dark` / `Light`),
   and daemon version.
 - **Responsive breakpoints**: desktop (`≥ 1024px`) shows the full multi-pane workbench, and a
   narrower window comes out of the editor, not the side bars; when the editor would drop below 640px it narrows the secondary sidebar first (down to 264px) and collapses
@@ -70,7 +77,7 @@ Changes, Files, Terminal, Reader, and Status):
   or of the tab strip, when more than one tab is open — into a drawer on the view it last showed,
   with a bottom tab bar of its own to move between them. Picking a topic or a task, tapping outside,
   swiping it back, or using the phone back gesture closes the drawer. The phone's topic header keeps
-  only the Terminal and that toggle; the topic's actions (copy reference, fork, end agent, delete)
+  only that toggle; the topic's actions (copy reference, fork, end agent, delete)
   are on its row in the topic drawer, behind **⋯** or a long press.
 - **Drag-and-drop splits, view movement, and layout persistence**: on desktop (`≥ 1024px`), drag
   any editor tab onto the left, right, top, or bottom edge of an editor group to split side by
@@ -134,8 +141,8 @@ each change did, or why it was refused. The bar says these are saved to config.y
 *this topic*; switching topics puts the page away. What you type stays in the transcript as your
 message — the page does not. See [settings](settings.md).
 
-**Switching the model.** The line above the composer names the agent and its model, and the model
-is a button: it opens the models the topic's agent offers, the one in use ticked and the agent's
+**Switching the model.** The model, and its thinking effort beside it, are buttons inside the message
+box. The model's opens the models the topic's agent offers, the one in use ticked and the agent's
 default marked, with a filter when the list is long. A tap switches this topic only — the same as
 typing `/model <id>`, so a typed `/model` afterwards says the same — and config.yaml is not
 touched; each agent's default is in **All settings**. An agent with no session yet is started to
@@ -167,14 +174,14 @@ keeps nothing of these: the agent remembers its own setting, and `/new` or `/cd`
 on the agent's default again, so pick the directory first. Only the web UI shows them; there is no
 command for them.
 
-**Switching permissions from the status line.** Beside the model and agent options, the status line
-above the composer also shows the topic agent's current permission level as a chip — a shield and
+**Switching permissions from the status line.** Beside the agent and its options, the status line
+under the message box also shows the topic agent's current permission level as a chip — a shield and
 the level. Tapping it opens the same popover with the available permission levels (`ask`, `auto`,
 `full`) and updates that agent's permission level without leaving the conversation. The working
 directory follows, by its last folder; the whole path is its tooltip.
 
-**The goal, above the status line.** When the agent is pursuing a goal — Claude Code's own `/goal`,
-typed as an ordinary message, which reaches it as it stands — a thin bar above the status line names
+**The goal, above the message box.** When the agent is pursuing a goal — Claude Code's own `/goal`,
+typed as an ordinary message, which reaches it as it stands — a thin bar above the message box names
 it: **Pursuing goal** while a turn works on it, **Goal set** between turns, or **Goal paused**,
 **Goal blocked** or **Goal limited**, then the goal itself, how many times the agent has checked its
 work against it, and the time spent on it, counted only while it is active and a turn runs. Tap it
@@ -182,15 +189,14 @@ to read the whole goal and why the last check said it is not met yet. It goes aw
 met or `/goal clear` clears it. The bar only shows the goal: changing it is the agent's (`/goal`),
 not a button's.
 
-**The status line on a phone.** The chips stay on one line. When they do not fit, the working
-directory and then the agent's name are cut short first, and after that the line scrolls sideways.
-The readings under it — context, cache, quota, and the running cost last — are one line too and
-scroll the same way; a tap on them shows the token counts and any quota pool the current model is
-not spending from.
+**The status line on a phone.** It stays one line and scrolls sideways when it does not fit: the
+agent, its permissions and the working directory first, then the readings — context, cache, quota,
+and the running cost last. A tap on the readings shows the token counts and any quota pool the
+current model is not spending from. The power button that ends the agent stays at the line's end.
 
 **The agent's plan, the turn in flight, and where it compacts.** When the agent keeps a task list —
 Claude Code's TodoWrite or Task tools, or any ACP agent that sends a `plan` — a card above the
-status line shows it folded to one line, **Plan · 2/5 ·** and the step in progress; tap it to list
+message box shows it folded to one line, **Plan · 2/5 ·** and the step in progress; tap it to list
 every step, done, in progress or waiting. A new list replaces the old one, the card fades once every
 step is done, and `/new` takes it away. A subagent's own list is not shown there. Claude Code
 gives those tools only to models up to 4.6; for a newer one (Opus 5.5, say) set
@@ -301,7 +307,7 @@ behind the topic, the power button beside its title ends the process (`/kill`) �
 conversation is kept, and the next message picks up where it left off. Both simply
 send the command, so a draft in the composer is left where it is.
 
-**Narrow composer.** When the composer itself is too narrow to hold the input and the buttons side by side, it splits into two rows: the text area takes the full width across the top row, and the action buttons sit on the second row with file attachment and voice recording on the left, and Stop and Send on the right. The width that counts is the composer's own, not the window's: at 480px of composer or less it splits, which with the sidebar at its default width means a window between 641 and 752px — the case where the topic list still takes a column and the input was left with as little as 213px — and also a wider window whose sidebar has been dragged wide. On a handset (640px and below) it is always the layout.
+**Narrow composer.** When the message box is too narrow to hold the text and its buttons side by side (620px or less of its own width, not the window's), the text takes the whole first row and the buttons go under it: attach at the left, the model, voice and send at the right. On a handset (640px and below) it is always the layout.
 
 **Closing idle agents.** An agent process stays up after its turn until the daemon's idle
 timeout reclaims it (the dim blue dot). Clicking the **Idle** counter in the status bar ends all
@@ -512,7 +518,7 @@ it to read the whole of it. A long one keeps its last 16 KB. A subagent's thinki
 its reply is. Only the web UI shows it: a chat app gets exactly the messages it got before, and
 neither the conversation library nor an agent reading the topic back (`fetch-messages`) sees it.
 
-**Subagents, in a bar above the status line.** When the agent starts subagents of its own —
+**Subagents, in a bar above the message box.** When the agent starts subagents of its own —
 Claude Code's Agent tool, in the foreground or the background — their tool calls stay out of the
 agent's tool bubble, and the agent's reply is no longer split wherever a subagent happened to run
 a tool. The transcript keeps one line where each started: its name, how many tools it ran, and
@@ -869,7 +875,7 @@ on in each browser where you want notifications, and off the same way.
 
 ## Terminal
 
-Turned on, the chat header grows a `>_` button that
+Turned on, the project's tools beside the conversation gain **Terminal**, which
 opens a real shell on the machine the daemon runs on — so you can drive *any*
 coding-agent CLI, TUI and all, from the same page. It is a panel at the bottom of
 the conversation, half the chat tall to begin with: the transcript and the

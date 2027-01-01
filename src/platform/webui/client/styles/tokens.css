@@ -1,4 +1,4 @@
-/* Design tokens & theme palettes — VS Code Dark Modern / Light Modern (docs/webui-workbench-plan.md §4.1). */
+/* Design tokens & theme palettes: near-neutral greys, colour kept for state (running, waiting, failed, done) and links. */
 
 /* The three columns' header bars — topics, the topic title, the scheduled panel — are one line
    across the page and share one height; a bar taller than its neighbours makes the top edge read
@@ -6,29 +6,29 @@
    under 640px, and because a bar's own content can only make it taller, never shorter: whatever
    goes inside one has to fit this number. */
 :root,[data-theme="dark"]{
-  /* Semantic --fh-* tokens — VS Code Dark Modern (§4.1) */
-  --fh-bg:#1f1f1f;
-  --fh-bg-side:#181818;
-  --fh-bg-widget:#252526;
-  --fh-bg-code:#2b2b2b;
-  --fh-line:#2b2b2b;
+  /* Semantic --fh-* tokens */
+  --fh-bg:#141414;
+  --fh-bg-side:#0f0f0f;
+  --fh-bg-widget:#1f1f1f;
+  --fh-bg-code:#262626;
+  --fh-line:#242424;
   --fh-fg:#cccccc;
   --fh-fg-hi:#e7e7e7;
   --fh-fg-dim:#9d9d9d;
   --fh-fg-inactive:#868686;
-  --fh-accent:#0078d4;
-  --fh-accent-hover:#026ec1;
+  --fh-accent:#d6d6d6;
+  --fh-accent-hover:#ffffff;
   --fh-link:#4daafc;
-  --fh-input:#313131;
-  --fh-input-line:#3c3c3c;
+  --fh-input:#1f1f1f;
+  --fh-input-line:#343434;
   --fh-placeholder:#989898;
-  --fh-btn2:#313131;
-  --fh-btn2-hover:#3c3c3c;
-  --fh-hover:#2a2d2e;
-  --fh-sel:#04395e;
-  --fh-sel-inactive:#37373d;
-  --fh-toggle:rgba(36,137,219,.51);
-  --fh-toggle-line:#2488db;
+  --fh-btn2:#262626;
+  --fh-btn2-hover:#303030;
+  --fh-hover:#1e1e1e;
+  --fh-sel:#262626;
+  --fh-sel-inactive:#2b2b2b;
+  --fh-toggle:rgba(255,255,255,.14);
+  --fh-toggle-line:#6a6a6a;
   --fh-own:rgba(0,120,212,.10);
   --fh-own-m:rgba(0,120,212,.26);
   --fh-own-edge:#0078d4;
@@ -63,15 +63,17 @@
   --fh-hc-gemini-bg:rgba(167,139,250,.15);
   --fh-hc-dsh:#5b7cfa;
   --fh-hc-dsh-bg:rgba(91,124,250,.15);
-  --fh-on-accent:#ffffff;
+  --fh-on-accent:#141414;
+  /* Text on a status fill (red), which is dark enough for white in both themes. */
+  --fh-on-status:#ffffff;
   --fh-card:#181818;
   --fh-act-hover:rgba(90,93,94,.31);
   --fh-ok-bg:rgba(137,209,133,.14);
   --fh-scroll-thumb:rgba(121,121,121,.4);
   --fh-scroll-thumb-hover:rgba(121,121,121,.6);
-  --fh-radius-ctrl:2px;
-  --fh-radius-card:4px;
-  --fh-radius-row:0px;
+  --fh-radius-ctrl:8px;
+  --fh-radius-card:10px;
+  --fh-radius-row:8px;
   --fh-radius-pill:999px;
   --fh-font-ui:-apple-system,BlinkMacSystemFont,"Segoe WPC","Segoe UI",system-ui,"Noto Sans CJK SC",sans-serif;
   --fh-font-mono:"Cascadia Code","JetBrains Mono",Consolas,monospace;
@@ -173,7 +175,7 @@
   --accent-tab-count:#94a3b8;
   --accent-chip-bg:var(--fh-toggle);
   --accent-chip-edge:var(--fh-toggle-line);
-  --accent-chip-fg:#fff;
+  --accent-chip-fg:var(--fh-fg-hi);
   --accent-opt-on:#1b2430;
   --primary:#1d4ed8;
   --primary-edge:var(--fh-accent-hover);
@@ -287,27 +289,27 @@
 @media (prefers-color-scheme: light){:root:not([data-theme="dark"]){
   /* Semantic --fh-* tokens — VS Code Light Modern (§4.1) */
   --fh-bg:#ffffff;
-  --fh-bg-side:#f8f8f8;
-  --fh-bg-widget:#f8f8f8;
-  --fh-bg-code:#f2f2f2;
-  --fh-line:#e5e5e5;
+  --fh-bg-side:#f8f8f7;
+  --fh-bg-widget:#ffffff;
+  --fh-bg-code:#f2f2f0;
+  --fh-line:#e9e9e7;
   --fh-fg:#3b3b3b;
   --fh-fg-hi:#1f1f1f;
   --fh-fg-dim:#717171;
   --fh-fg-inactive:#616161;
-  --fh-accent:#005fb8;
-  --fh-accent-hover:#0258a8;
+  --fh-accent:#3a3a3a;
+  --fh-accent-hover:#1f1f1f;
   --fh-link:#005fb8;
   --fh-input:#ffffff;
-  --fh-input-line:#cecece;
+  --fh-input-line:#d4d4d1;
   --fh-placeholder:#767676;
-  --fh-btn2:#e5e5e5;
-  --fh-btn2-hover:#cccccc;
-  --fh-hover:#f2f2f2;
-  --fh-sel:#e8e8e8;
-  --fh-sel-inactive:#e4e6f1;
-  --fh-toggle:rgba(0,95,184,.12);
-  --fh-toggle-line:#005fb8;
+  --fh-btn2:#eeeeec;
+  --fh-btn2-hover:#e2e2df;
+  --fh-hover:#f0f0ee;
+  --fh-sel:#e9e9e6;
+  --fh-sel-inactive:#e6e6e3;
+  --fh-toggle:rgba(0,0,0,.08);
+  --fh-toggle-line:#8a8a88;
   --fh-own:rgba(0,95,184,.06);
   --fh-own-m:rgba(0,95,184,.11);
   --fh-own-edge:#005fb8;
@@ -343,6 +345,8 @@
   --fh-hc-dsh:#4338ca;
   --fh-hc-dsh-bg:rgba(67,56,202,.10);
   --fh-on-accent:#ffffff;
+  /* Text on a status fill (red), which is dark enough for white in both themes. */
+  --fh-on-status:#ffffff;
   --fh-card:#ffffff;
   --fh-act-hover:rgba(184,184,184,.31);
   --fh-ok-bg:rgba(56,138,52,.10);
@@ -434,7 +438,7 @@
   --accent-tab-count:#3b82f6;
   --accent-chip-bg:var(--fh-toggle);
   --accent-chip-edge:var(--fh-toggle-line);
-  --accent-chip-fg:#1e3a8a;
+  --accent-chip-fg:var(--fh-fg-hi);
   --accent-opt-on:#eff6ff;
   --primary:#2563eb;
   --primary-edge:var(--fh-accent-hover);
@@ -547,27 +551,27 @@
 [data-theme="light"]{
   /* Semantic --fh-* tokens — VS Code Light Modern (§4.1) */
   --fh-bg:#ffffff;
-  --fh-bg-side:#f8f8f8;
-  --fh-bg-widget:#f8f8f8;
-  --fh-bg-code:#f2f2f2;
-  --fh-line:#e5e5e5;
+  --fh-bg-side:#f8f8f7;
+  --fh-bg-widget:#ffffff;
+  --fh-bg-code:#f2f2f0;
+  --fh-line:#e9e9e7;
   --fh-fg:#3b3b3b;
   --fh-fg-hi:#1f1f1f;
   --fh-fg-dim:#717171;
   --fh-fg-inactive:#616161;
-  --fh-accent:#005fb8;
-  --fh-accent-hover:#0258a8;
+  --fh-accent:#3a3a3a;
+  --fh-accent-hover:#1f1f1f;
   --fh-link:#005fb8;
   --fh-input:#ffffff;
-  --fh-input-line:#cecece;
+  --fh-input-line:#d4d4d1;
   --fh-placeholder:#767676;
-  --fh-btn2:#e5e5e5;
-  --fh-btn2-hover:#cccccc;
-  --fh-hover:#f2f2f2;
-  --fh-sel:#e8e8e8;
-  --fh-sel-inactive:#e4e6f1;
-  --fh-toggle:rgba(0,95,184,.12);
-  --fh-toggle-line:#005fb8;
+  --fh-btn2:#eeeeec;
+  --fh-btn2-hover:#e2e2df;
+  --fh-hover:#f0f0ee;
+  --fh-sel:#e9e9e6;
+  --fh-sel-inactive:#e6e6e3;
+  --fh-toggle:rgba(0,0,0,.08);
+  --fh-toggle-line:#8a8a88;
   --fh-own:rgba(0,95,184,.06);
   --fh-own-m:rgba(0,95,184,.11);
   --fh-own-edge:#005fb8;
@@ -603,6 +607,8 @@
   --fh-hc-dsh:#4338ca;
   --fh-hc-dsh-bg:rgba(67,56,202,.10);
   --fh-on-accent:#ffffff;
+  /* Text on a status fill (red), which is dark enough for white in both themes. */
+  --fh-on-status:#ffffff;
   --fh-card:#ffffff;
   --fh-act-hover:rgba(184,184,184,.31);
   --fh-ok-bg:rgba(56,138,52,.10);
@@ -694,7 +700,7 @@
   --accent-tab-count:#3b82f6;
   --accent-chip-bg:var(--fh-toggle);
   --accent-chip-edge:var(--fh-toggle-line);
-  --accent-chip-fg:#1e3a8a;
+  --accent-chip-fg:var(--fh-fg-hi);
   --accent-opt-on:#eff6ff;
   --primary:#2563eb;
   --primary-edge:var(--fh-accent-hover);

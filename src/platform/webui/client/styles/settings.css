@@ -277,7 +277,7 @@
 .wb-instr-tree .fx-row{display:flex;align-items:center;gap:8px;width:100%;padding:6px 14px;border:1px solid var(--fh-line,var(--line));border-bottom:0;border-radius:0;background:var(--fh-card,var(--surface));color:var(--fh-fg,var(--fg));font:12px var(--fh-font-mono);text-align:left;cursor:pointer}
 .wb-instr-tree .fx-row:last-child{border-bottom:1px solid var(--fh-line,var(--line));border-radius:0 0 4px 4px}
 .wb-instr-tree .fx-row:hover:not(.fx-off){background:var(--fh-hover,var(--hover))}
-.wb-instr-tree .fx-row.on{background:var(--fh-sel,var(--active));border-color:var(--fh-accent,var(--accent));color:var(--fh-fg-hi,var(--fg))}
+.wb-instr-tree .fx-row.on{background:var(--fh-sel,var(--active));border-color:transparent;color:var(--fh-fg-hi,var(--fg))}
 .wb-instr-tree .fx-row.fx-off{opacity:.6;cursor:default}
 .wb-instr-tree .fx-row .ic{width:14px;height:14px;flex:none;color:var(--fh-fg-dim,var(--dim))}
 .wb-instr-tree .fx-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

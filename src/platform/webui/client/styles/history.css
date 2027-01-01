@@ -88,7 +88,7 @@
 .wb-history-grp{font-size:var(--fh-fs-xs);font-weight:600;color:var(--fh-fg-dim);padding:10px 14px 4px;text-transform:uppercase;letter-spacing:.05em}
 .wb-history-view .hist-item{padding:7px 14px;border:1px solid transparent;border-radius:0;background:transparent;gap:2px}
 .wb-history-view .hist-item:hover{background:var(--fh-hover)}
-.wb-history-view .hist-item.on{background:var(--fh-sel);border-color:var(--fh-accent);color:var(--fh-fg-hi)}
+.wb-history-view .hist-item.on{background:var(--fh-sel);border-color:transparent;color:var(--fh-fg-hi)}
 .wb-history-view .hist-title{font-size:var(--fh-fs-ui);font-weight:500;color:var(--fh-fg-hi)}
 .wb-history-view .hist-age{flex:none;font-size:var(--fh-fs-xs);color:var(--fh-fg-dim);margin-left:6px}
 .wb-history-view .hist-meta{font-size:var(--fh-fs-xs);color:var(--fh-fg-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

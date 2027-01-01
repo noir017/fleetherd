@@ -300,7 +300,7 @@ describe('webui page', () => {
     expect(html).toContain('@media (prefers-color-scheme: light){:root:not([data-theme="dark"]){');
     expect(html).toContain('color-scheme:dark');
     expect(html).toContain('color-scheme:light');
-    expect(html).toContain('--fh-bg:#1f1f1f');
+    expect(html).toContain('--fh-bg:#141414');
     expect(html).toContain('--bg:var(--fh-bg)');
     expect(STATUS_PLUGIN_SOURCE).toContain("'status.theme'");
   });
@@ -395,8 +395,7 @@ describe('webui page', () => {
     expect(html).toContain('#input,#secret{font-size:16px}');
     // The Send row belongs above the home indicator, not under it.
     expect(html).toContain('env(safe-area-inset-bottom');
-    // On handsets the composer wraps onto two rows to keep the input box full-width.
-    expect(html).toContain('#row{flex-wrap:wrap}');
-    expect(html).toContain('#input{width:100%;flex:0 0 100%}');
+    // Where the composer is narrow, a handset included, its text takes a row of its own.
+    expect(html).toMatch(/@container \(max-width:620px\)\{\s*\.wb-topic-editor \.wb-topic-composer-row,\s*\.wb-topic-editor #row\{flex-wrap:wrap;/);
   });
 });
