@@ -771,6 +771,34 @@ describe('features/skills plugin', () => {
     h.cleanup();
   });
 
+  it.each(['Enter', ' '])('copies the name of a skill with the key "%s" on its button, and opens the skill with it on the row', async (key) => {
+    const copyText = vi.fn(async () => true);
+    const h = createHarness({ pluginDeps: { copyText } });
+    await h.manager.activate(SKILLS_PLUGIN_ID);
+    const panel = h.registry.getView(SKILLS_VIEW_ID)!.component();
+    document.body.appendChild(panel.element);
+    panel.init({}, makePanelInitCtx('skills-view').ctx);
+    await flushMicrotasks();
+    const copy = (): HTMLElement => panel.element.querySelector<HTMLElement>('[data-copy-skill="beta-library"]')!;
+    // As a browser does: a key nobody took on a button is its click.
+    const press = (el: HTMLElement): void => {
+      if (el.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })) && el.matches('button')) el.click();
+    };
+
+    expect(copy().title).toBe('Copy name');
+    press(copy());
+    await flushMicrotasks();
+    expect(copyText).toHaveBeenCalledWith('beta-library');
+    expect(copy().title).toBe('Copied');
+    expect(h.openEditor).not.toHaveBeenCalled();
+
+    press(panel.element.querySelector<HTMLElement>('[data-list-id="beta-library"]')!);
+    expect(h.openEditor).toHaveBeenCalledWith('skill', { name: 'beta-library' }, { id: 'skill:beta-library' });
+
+    panel.dispose();
+    h.cleanup();
+  });
+
   it('shows scoped resident agent tags in the list and lets the editor add/remove residentAgents', async () => {
     let currentAgents = ['gwt@laptop'];
     const scopedSkill = () => makeSkill({ name: 'laptop-helper', resident: false, residentAgents: currentAgents.length ? [...currentAgents] : undefined });
