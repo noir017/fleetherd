@@ -5,6 +5,23 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **The newest reply keeps its copy and quote buttons in view, beside its time.** Every other message still has them in the bar that hovering or tapping it brings up.
+- **The project's tools gain Side chat, and the Browser of the BrowserMux plugin when it is installed.** Side chat makes what is in the message box a `/btw` question, answered beside the conversation.
+
+### Changed
+
+- **A run of tool calls folds to one line once the agent has moved on.** It says what was done, how much of it failed, and when; the step being taken stays in view while the run goes on. Click the line for every call.
+- **A command shows what it is for before it shows itself**, where the agent said so (Claude Code and Antigravity do); opening the row shows the command.
+- **Your own messages are grey bubbles on the right on a wide screen too**, as they were on a phone.
+
+### Fixed
+
+- **On a phone the quota no longer runs off the screen.** The readings are said short — no provider's name while it is the only one, only the larger unit of a countdown — and a tap shows them whole.
+- **A search row shows what was searched for, not only the folder.**
+- **The empty strip under every reply on a phone is gone.**
+
 ## [4.17.1] - 2027-01-01
 
 ### Fixed

@@ -226,9 +226,9 @@ button:disabled{opacity:.5;cursor:default}
   .wb-topic-goal{margin:-2px 0 6px;font-size:var(--fh-fs-xs)}
   .sat-h{min-height:32px;font-size:var(--fh-fs-xs)}
   /* Two lines, and neither wraps: who answers, with what permissions and where, with the way to end
-     the agent at its end; under it the readings. Each scrolls sideways when it runs out of room. The
-     chips and the directory both start from a basis of 0, so neither can push the other onto another
-     line, and the directory gives way first (README, "On a phone the strip is two lines"). */
+     the agent at its end; under it the readings. The chips and the directory both start from a basis
+     of 0, so neither can push the other onto another line, and the directory gives way first (README,
+     "On a phone the strip is two lines"). The readings are said short, all of them on a tap. */
   .wb-topic-editor .wb-topic-status-row{gap:0 12px;margin:2px 0 0;padding:0 0 0 8px;font-size:var(--fh-fs-xs)}
   .wb-topic-editor .wb-topic-status:not([hidden]),
   .wb-topic-editor #status:not([hidden]){font-size:var(--fh-fs-xs)}
@@ -240,7 +240,11 @@ button:disabled{opacity:.5;cursor:default}
   .wb-topic-editor .wb-topic-status-row .st-model{min-height:32px;margin:0;padding:0}
   .wb-topic-editor .wb-topic-dir{flex:1 1 0;min-width:min(64px,calc(var(--n,99)*1ch + 18px));max-width:max-content;font-size:var(--fh-fs-xs)}
   .wb-topic-editor .wb-topic-power{order:3;width:34px;height:32px;margin-left:auto}
-  .wb-topic-editor .st-info{order:4;flex:1 0 100%;height:22px;margin-left:0}
+  .wb-topic-editor .st-info{order:4;flex:1 0 100%;flex-wrap:wrap;gap:0 8px;min-height:22px;margin-left:0;line-height:22px}
+  .wb-topic-editor .st-info>.st-live{flex:0 1 auto;min-width:0}
+  .wb-topic-editor .st-live-x{min-width:0;overflow:hidden;text-overflow:ellipsis}
+  #status:not(.open) .st-fine,
+  #status:not(.open) .st-info:has(>.st-live) :is(.st-reset,.st-cost,.st-cache){display:none}
   /* The running cost is the reading nobody acts on mid-conversation: a narrow screen leaves it off the edge. */
   .wb-topic-editor .st-info>.st-cost{order:1}
 
@@ -271,4 +275,7 @@ button:disabled{opacity:.5;cursor:default}
   .wb-topic-editor .mp-foot{padding:10px 20px 4px;font-size:var(--fh-fs-sm)}
   .wb-topic-editor .wb-topic-btw,
   .wb-topic-editor #btw{left:8px;right:8px;bottom:calc(100% + 6px);max-height:min(55dvh,480px)}
+}
+@media (max-width: 389px) {
+  #status:not(.open) .st-reset{display:none}
 }

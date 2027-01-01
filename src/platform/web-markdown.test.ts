@@ -672,6 +672,15 @@ describe('web-markdown: a tool bubble', () => {
     }
   });
 
+  it('splits what a command is for from the command, where there is such a note', () => {
+    const glyph = (g: string): string | undefined => (g === '💻' ? '[t]' : undefined);
+    expect(renderWebToolLines('💻 Bash: Run the "a" tests · "npx vitest" ✓ 5ms'.replace(/"a"/, "'a'"), glyph)).toContain(
+      '[t] Bash: <span class="tl-n">Run the &#39;a&#39; tests</span><span class="tl-p"> · &quot;npx vitest&quot;</span></span>',
+    );
+    // A command that holds the separator itself has no note.
+    expect(renderWebToolLines('💻 Bash: "echo a · "b""', glyph)).not.toContain('tl-n');
+  });
+
   it('leaves a ✓ that is part of the command where it is', () => {
     // Only the END of a line is the renderer's mark; a running tool has none.
     expect(renderWebToolLines('💻 Bash: "echo ✓ 5ms done"')).toBe(`<div class="tools">${tl('💻 Bash: &quot;echo ✓ 5ms done&quot;')}</div>`);

@@ -412,10 +412,31 @@ export function killChildProcess(child: AgentChild, graceMs = KILL_GRACE_MS): vo
  */
 const PREVIEW_KEYS = [
   // snake_case (ACP harnesses)
-  'command', 'file_path', 'path', 'pattern', 'query', 'url', 'prompt',
+  'command', 'file_path', 'pattern', 'path', 'query', 'url', 'prompt',
   // PascalCase (agy)
   'CommandLine', 'AbsolutePath', 'DirectoryPath', 'Query', 'SearchPath', 'TargetFile', 'Url',
 ];
+
+/** Where a search looks, shown after what it looks for. */
+const SEARCH_IN: Readonly<Record<string, string>> = { pattern: 'path', Query: 'SearchPath' };
+
+/** The fields a harness has its model describe a command in: claude's Bash, then agy's `run_command`. */
+const NOTE_KEYS = ['description', 'toolSummary', 'toolAction'];
+
+/**
+ * What a command is for, as the agent said when it ran it; undefined when its harness asks for no such
+ * thing. Only beside a command: another tool's `description` is an argument, not a caption.
+ */
+export function commandNote(input: unknown): string | undefined {
+  if (!input || typeof input !== 'object') return undefined;
+  const obj = input as Record<string, unknown>;
+  if (typeof obj.command !== 'string' && typeof obj.CommandLine !== 'string') return undefined;
+  for (const key of NOTE_KEYS) {
+    const v = obj[key];
+    if (typeof v === 'string' && v.trim()) return v.trim();
+  }
+  return undefined;
+}
 
 /**
  * Short summary of a tool's raw input (ToolRenderer still truncates per previewLimit); empty object → "" (don't show "{}").
@@ -434,7 +455,10 @@ export function buildInputPreview(input: unknown): string {
     for (const key of PREVIEW_KEYS) {
       const v = obj[key];
       if (typeof v !== 'string') continue;
-      if (v.length > 0) return v;
+      if (v.length > 0) {
+        const where = obj[SEARCH_IN[key] ?? ''];
+        return typeof where === 'string' && where ? `${v} · ${where}` : v;
+      }
       streaming = true;
     }
     if (streaming) return '';

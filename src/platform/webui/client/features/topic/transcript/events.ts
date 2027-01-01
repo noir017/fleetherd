@@ -69,6 +69,7 @@ export interface LogEventsDeps {
   readonly discardLocal: (nonce: string) => void;
   readonly toggleAll: (key: string) => void;
   readonly toggleLine: (line: HTMLElement) => void;
+  readonly toggleSteps: (key: string) => void;
   readonly revealSubagent: (key: string) => void;
   readonly openTurnChanges: (turn: number) => void;
   readonly openTurnDiffSideBySide?: (turn: number, btn: HTMLButtonElement) => void;
@@ -181,6 +182,17 @@ function handleTurnAndHandoffClick(target: Element, deps: LogEventsDeps): boolea
   return false;
 }
 
+/** A run of tools, all its rows, or one of them: opened or folded. */
+function handleFoldClick(target: Element, deps: LogEventsDeps): boolean {
+  const steps = target.closest('[data-steps]')?.getAttribute('data-steps');
+  const all = target.closest('[data-tl-all]')?.getAttribute('data-tl-all');
+  const line = target.closest<HTMLElement>('.tl');
+  if (steps) deps.toggleSteps(steps);
+  else if (all) deps.toggleAll(all);
+  else if (line) deps.toggleLine(line);
+  return Boolean(steps || all || line);
+}
+
 function handleActionClick(target: Element, deps: LogEventsDeps): void {
   const msgAct = target.closest<HTMLButtonElement>('button[data-msg-act]');
   if (msgAct) {
@@ -200,17 +212,7 @@ function handleActionClick(target: Element, deps: LogEventsDeps): void {
     if (key) deps.revealSubagent(key);
     return;
   }
-  const all = target.closest('[data-tl-all]');
-  if (all) {
-    const key = all.getAttribute('data-tl-all');
-    if (key) deps.toggleAll(key);
-    return;
-  }
-  const line = target.closest('.tl');
-  if (line) {
-    deps.toggleLine(line as HTMLElement);
-    return;
-  }
+  if (handleFoldClick(target, deps)) return;
   if (handleTurnAndHandoffClick(target, deps)) return;
   const view = target.closest('button[data-card-view]');
   if (view) {

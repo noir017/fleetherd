@@ -136,6 +136,8 @@ export interface CodeViewModule {
 export interface ToolOpenState {
   all: boolean;
   lines: Record<string, boolean>;
+  /** A run of tools shows its rows (steps.ts); folded to one line otherwise. */
+  steps?: boolean;
 }
 
 export interface ViewPosition {

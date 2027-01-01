@@ -628,7 +628,7 @@ describe('webui page: the agent status strip', () => {
     await h.emit({ t: 'status', status: { ...CC, cacheExpiresAt: now + 3 * 60_000 } });
     const cache = [...strip(h).querySelectorAll('.st')].find((s) => s.textContent?.startsWith('cache'));
     // Under five minutes is the moment it is worth sending the next message to keep it.
-    expect(cache?.className).toBe('st warn');
+    expect([...(cache?.classList ?? [])]).toContain('warn');
 
     await h.emit({ t: 'status', status: { ...CC, cacheExpiresAt: now - 1000 } });
     expect(strip(h).textContent).toContain('cache expired');
@@ -751,22 +751,31 @@ describe('webui page: tool bubbles fold and open', () => {
   const openRows = (h: Harness): boolean[] => rows(h).map((r) => r.classList.contains('open'));
   const toggle = (h: Harness): HTMLElement | null => h.doc.querySelector<HTMLElement>('#log [data-tl-all]');
 
-  it('draws each tool on a row of its own, folded, with a way to open them all', async () => {
-    const h = await open();
-    await h.emit(sync(T, [bubble('m1', [`💻 Bash: "${CMD}" ✓ 1.2s`, '📖 Read: "a.md"']), message('m2', '<p>prose</p>')], [T]));
+  const steps = (h: Harness): HTMLElement | null => h.doc.querySelector<HTMLElement>('#log [data-steps]');
 
-    expect(rows(h)).toHaveLength(2);
+  it('says a finished run of tools in one line, and draws its rows when that line is opened', async () => {
+    const h = await open();
+    await h.emit(sync(T, [bubble('m1', [`💻 Bash: "${CMD}" ✗ 1.2s`, '📖 Read: "a.md" ✓ 3ms']), message('m2', '<p>prose</p>')], [T]));
+
+    expect(rows(h)).toHaveLength(0);
+    expect(steps(h)?.textContent).toBe('Done read 1 file, ran 1 command · 1 failed');
+    // Its time stays, on the same line.
+    expect(steps(h)?.parentElement?.querySelector('.t')?.textContent).toMatch(/^\d\d:\d\d$/);
+
+    await h.click('#log [data-steps]');
     expect(openRows(h)).toEqual([false, false]);
     // The whole command is in the row, folded by the stylesheet — not cut by the server.
     expect(rows(h)[0]?.textContent).toContain('--since 2018');
     expect(toggle(h)?.textContent).toBe('Show all');
-    // Only a tool bubble offers it: a reply has nothing folded to open.
-    expect(h.doc.querySelectorAll('#log [data-tl-all]')).toHaveLength(1);
+
+    await h.click('#log [data-steps]');
+    expect(rows(h)).toHaveLength(0);
   });
 
   it('opens one row on a click, and folds it on the next', async () => {
     const h = await open();
     await h.emit(sync(T, [bubble('m1', [`💻 Bash: "${CMD}"`, '📖 Read: "a.md"'])], [T]));
+    await h.click('#log [data-steps]');
 
     rows(h)[1]!.click();
     await tick();
@@ -781,18 +790,19 @@ describe('webui page: tool bubbles fold and open', () => {
 
   it('"Show all" opens every row, and the rows the agent adds after it', async () => {
     const h = await open();
-    await h.emit(sync(T, [bubble('m1', [`💻 Bash: "${CMD}"`])], [T]));
+    await h.emit(sync(T, [bubble('m1', [`💻 Bash: "${CMD}" ✓ 1.2s`, '📖 Read: "a.md"'])], [T]));
+    await h.click('#log [data-steps]');
 
     await h.click('#log [data-tl-all]');
-    expect(openRows(h)).toEqual([true]);
+    expect(openRows(h)).toEqual([true, true]);
     expect(toggle(h)?.textContent).toBe('Collapse');
 
     // The bubble is still live: the next tool arrives as an edit of the same message.
-    await h.emit({ t: 'msg', msg: bubble('m1', [`💻 Bash: "${CMD}" ✓ 1.2s`, '📖 Read: "a.md"']) });
-    expect(openRows(h)).toEqual([true, true]);
+    await h.emit({ t: 'msg', msg: bubble('m1', [`💻 Bash: "${CMD}" ✓ 1.2s`, '📖 Read: "a.md" ✓ 3ms', '📖 Read: "b.md"']) });
+    expect(openRows(h)).toEqual([true, true, true]);
 
     await h.click('#log [data-tl-all]');
-    expect(openRows(h)).toEqual([false, false]);
+    expect(openRows(h)).toEqual([false, false, false]);
     expect(toggle(h)?.textContent).toBe('Show all');
   });
 
@@ -805,6 +815,7 @@ describe('webui page: tool bubbles fold and open', () => {
     await tick();
 
     await h.emit({ t: 'msg', msg: bubble('m1', [`💻 Bash: "${CMD}" ✓ 1.2s`, '📖 Read: "a.md"']) });
+    await h.click('#log [data-steps]');
     expect(openRows(h)).toEqual([true, false]);
     expect(face(rows(h)[0])).toContain('[check] 1.2s');
   });
@@ -814,6 +825,7 @@ describe('webui page: tool bubbles fold and open', () => {
     await h.emit(
       sync(T, [bubble('m1', [`💻 Bash: "${CMD}" ✓ 1.2s`, '↳ fix tests · ✏️ Edit: "a.ts" ✗ 832ms', '↳ 🦀 Cargo: "build"'])], [T])
     );
+    await h.click('#log [data-steps]');
 
     expect(rows(h).map(face)).toEqual([
       `[terminal] Bash: "${CMD}" [check] 1.2s`,

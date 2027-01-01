@@ -1640,6 +1640,7 @@ export class TurnRunner {
       // A platform that folds long lines itself asks for more of each command than a chat app
       // can show (PlatformCapabilities.toolPreviewLimit); never less than the operator set.
       previewLimit: Math.max(this.config.tools.previewLimit, platform.capabilities.toolPreviewLimit ?? 0),
+      notes: platform.capabilities.toolNotes === true,
       defaultEmoji: this.config.tools.defaultEmoji,
       emojiMap: this.config.tools.emojiMap,
       // Same edit budget the body stream respects: a long tool run seals its bubble and opens a
