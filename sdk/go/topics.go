@@ -309,10 +309,13 @@ type ListTopicsParams struct {
 	Role            ManagedTopicRole `json:"role,omitempty"`
 	ParentTopicID   string           `json:"parentTopicId,omitempty"`
 	IncludeOrdinary bool             `json:"includeOrdinary,omitempty"`
+	Limit           int              `json:"limit,omitempty"`
+	Cursor          string           `json:"cursor,omitempty"`
 }
 
 type ListTopicsResult struct {
-	Topics []TopicSummary `json:"topics"`
+	Topics     []TopicSummary `json:"topics"`
+	NextCursor string         `json:"nextCursor,omitempty"`
 }
 
 // TopicFullReplyStatus distinguishes full-reply read outcomes when IncludeFullReply is set.

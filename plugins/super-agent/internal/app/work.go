@@ -1085,12 +1085,12 @@ func (a *App) syncTopicsFromGateway(ctx context.Context) int {
 	if p == nil || err != nil || !p.HasCapability(sdk.CapabilityTopicsManage) {
 		return 0
 	}
-	listed, err := p.ListTopics(ctx, sdk.ListTopicsParams{})
+	topics, err := listAllTopics(ctx, p, sdk.ListTopicsParams{})
 	if err != nil {
 		return 0
 	}
 	synced := 0
-	for _, topic := range listed.Topics {
+	for _, topic := range topics {
 		if topic.Role != sdk.ManagedTopicRoleWork {
 			continue
 		}

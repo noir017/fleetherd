@@ -468,13 +468,34 @@ describe('PluginRpcConnection error handling & response safety', () => {
     expect(frames[0]).toEqual({ jsonrpc: '2.0', id: 1, result: null });
     expect(parseProtocolMessage(frames[0]).kind).toBe('success');
 
-    for (let i = 1; i <= 4; i++) {
-      expect(frames[i]).toEqual({
-        jsonrpc: '2.0',
-        id: i + 1,
-        error: { code: PROTOCOL_ERROR_CODES.INTERNAL_ERROR, message: 'Internal error' },
-      });
-    }
+    expect(frames[1]).toEqual({
+      jsonrpc: '2.0',
+      id: 2,
+      error: {
+        code: PROTOCOL_ERROR_CODES.INTERNAL_ERROR,
+        message: 'Response for res.big exceeded maximum frame size',
+        data: { reason: 'frame_too_large', method: 'res.big' },
+      },
+    });
+    expect(frames[2]).toEqual({
+      jsonrpc: '2.0',
+      id: 3,
+      error: { code: PROTOCOL_ERROR_CODES.INTERNAL_ERROR, message: 'Internal error' },
+    });
+    expect(frames[3]).toEqual({
+      jsonrpc: '2.0',
+      id: 4,
+      error: { code: PROTOCOL_ERROR_CODES.INTERNAL_ERROR, message: 'Internal error' },
+    });
+    expect(frames[4]).toEqual({
+      jsonrpc: '2.0',
+      id: 5,
+      error: {
+        code: PROTOCOL_ERROR_CODES.INTERNAL_ERROR,
+        message: 'Response for err.bigdata exceeded maximum frame size',
+        data: { reason: 'frame_too_large', method: 'err.bigdata' },
+      },
+    });
     expect(frames[5]).toEqual({ jsonrpc: '2.0', id: 6, result: { alive: true } });
   });
 
