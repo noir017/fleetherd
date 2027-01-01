@@ -183,6 +183,7 @@ func (e *Engine) bindIteration(ctx context.Context, a Actor, iid *string) error 
 type ViewInput struct {
 	Iteration string `json:"iteration,omitempty"`
 	Task      string `json:"task,omitempty"`
+	All       bool   `json:"all,omitempty"`
 	Body      bool   `json:"body,omitempty"`
 	SinceSeq  int64  `json:"sinceSeq,omitempty"`
 }
@@ -205,7 +206,7 @@ func (e *Engine) View(ctx context.Context, a Actor, in ViewInput) (any, error) {
 		if in.SinceSeq > 0 {
 			return e.BoardSince(ctx, it, in.SinceSeq)
 		}
-		return e.Board(ctx, it)
+		return e.board(ctx, it, a.Kind == ActorHuman || in.All)
 	}
 	return e.TaskDetail(ctx, it, in.Task, in.Body)
 }
