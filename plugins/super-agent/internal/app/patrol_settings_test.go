@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -34,6 +35,9 @@ type fakeGateway struct {
 	triggerUpserts []sdk.UpsertTriggerParams
 	triggerPauses  []sdk.MutateTriggerParams
 	onAgentsHealth func()
+	listPageMax    int
+	listCalls      []sdk.ListTopicsParams
+	failListOnce   bool
 
 	gwToPlugin *io.PipeWriter
 	pluginToGw *io.PipeReader
@@ -324,6 +328,21 @@ func (g *fakeGateway) handlePluginRPC(frame map[string]any) {
 		var p sdk.ListTopicsParams
 		_ = json.Unmarshal(paramsBytes, &p)
 		g.mu.Lock()
+		g.listCalls = append(g.listCalls, p)
+		if g.failListOnce && p.IncludeOrdinary {
+			g.failListOnce = false
+			g.mu.Unlock()
+			g.writeJSON(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      id,
+				"error": map[string]any{
+					"code":    sdk.ErrCodeInternalError,
+					"message": "Response for topics.list exceeded maximum frame size",
+					"data":    map[string]any{"reason": "frame_too_large", "method": sdk.MethodTopicsList},
+				},
+			})
+			return
+		}
 		out := make([]sdk.TopicSummary, 0, len(g.topicOrder))
 		for _, tid := range g.topicOrder {
 			ts := g.topics[tid]
@@ -332,7 +351,34 @@ func (g *fakeGateway) handlePluginRPC(frame map[string]any) {
 			}
 			out = append(out, ts.summary)
 		}
+		pageMax := g.listPageMax
 		g.mu.Unlock()
+		if p.Limit > 0 || p.Cursor != "" {
+			sort.Slice(out, func(i, j int) bool { return out[i].TopicID < out[j].TopicID })
+			if p.Cursor != "" {
+				filtered := out[:0]
+				for _, item := range out {
+					if item.TopicID > p.Cursor {
+						filtered = append(filtered, item)
+					}
+				}
+				out = filtered
+			}
+			limit := p.Limit
+			if limit <= 0 {
+				limit = 100
+			}
+			if pageMax > 0 && pageMax < limit {
+				limit = pageMax
+			}
+			nextCursor := ""
+			if len(out) > limit {
+				out = out[:limit]
+				nextCursor = out[len(out)-1].TopicID
+			}
+			reply(sdk.ListTopicsResult{Topics: out, NextCursor: nextCursor})
+			return
+		}
 		reply(sdk.ListTopicsResult{Topics: out})
 	case sdk.MethodTopicsReadMessages:
 		var raw map[string]any
@@ -827,5 +873,59 @@ func TestStaleSettingsRevisionDoesNotOverwriteNewerRevision(t *testing.T) {
 	cfg := a.currentConfig()
 	if cfg.Revision != 2 || cfg.Main.Agent != "rev2-main" || cfg.Subscriptions.PatrolEnabled {
 		t.Fatalf("stale rev 1 mutated config: %+v", cfg)
+	}
+}
+
+func TestPatrolPaginatesTopicsListAndRecoversFromFailedBaselineSeed(t *testing.T) {
+	gw := newFakeGateway(t)
+	gw.listPageMax = 3
+	gw.failListOnce = true // Startup baseline seed fails once; baseline must stay unseeded.
+	for i := 1; i <= 10; i++ {
+		gw.addOrdinaryTopic(
+			fmt.Sprintf("web:main/ord-%02d", i),
+			fmt.Sprintf("Topic %02d", i),
+			fmt.Sprintf("old-msg-%02d", i),
+		)
+	}
+
+	dataDir := t.TempDir()
+	a, cleanup := gw.startApp(dataDir, map[string]any{
+		"roles.main.agent":            "main-butler",
+		"roles.duty.agent":            "duty-worker",
+		"subscriptions.patrol_enabled": true,
+	}, nil)
+	defer cleanup()
+	a.waitReady(context.Background())
+
+	// Startup seed failed because list returned frame_too_large: baseline must NOT be marked seeded.
+	st, err := a.requireStore()
+	if err != nil {
+		t.Fatalf("requireStore: %v", err)
+	}
+	if a.isPatrolBaselineSeeded(context.Background(), st) {
+		t.Fatal("baseline should not be marked seeded after topics.list failure")
+	}
+
+	// First patrol after failed seed must build baseline across multiple pages and NOT backfill old messages.
+	res1 := gw.callAction("duty.patrol", nil)
+	if res1["scanned"] != float64(10) || res1["changed"] != float64(0) || res1["queued"] != float64(0) || res1["woke"] != false {
+		t.Fatalf("baseline recovery patrol must scan 10 with 0 changes, got %+v", res1)
+	}
+	if !a.isPatrolBaselineSeeded(context.Background(), st) {
+		t.Fatal("baseline should be marked seeded after paginated recovery")
+	}
+	if msgs := gw.dutyMessages(); len(msgs) != 0 {
+		t.Fatalf("expected 0 duty messages after baseline recovery, got %d", len(msgs))
+	}
+
+	// New message arrives in one topic; next paginated patrol picks up only that topic.
+	gw.appendMessage("web:main/ord-07", "user", "fresh-event-on-07")
+	res2 := gw.callAction("duty.patrol", nil)
+	if res2["scanned"] != float64(10) || res2["changed"] != float64(1) || res2["queued"] != float64(1) || res2["woke"] != true {
+		t.Fatalf("incremental patrol expected scanned=10 changed=1 queued=1 woke=true, got %+v", res2)
+	}
+	msgs := gw.dutyMessages()
+	if len(msgs) != 1 || !strings.Contains(msgs[0].Text, "fresh-event-on-07") || strings.Contains(msgs[0].Text, "old-msg-") {
+		t.Fatalf("unexpected duty prompt: %+v", msgs)
 	}
 }

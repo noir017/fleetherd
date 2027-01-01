@@ -685,3 +685,24 @@ func TestTopicsPresenceAndPermissionFixtures(t *testing.T) {
 		t.Fatalf("unexpected permissionDecideResult fixture: %+v", fix.PermissionDecideResult)
 	}
 }
+
+func TestTopicsListPaginationFixture(t *testing.T) {
+	fixturePath := filepath.Join("..", "..", "protocol", "gateway-plugins", "v1", "payloads", "topics-manage.json")
+	raw, err := os.ReadFile(fixturePath)
+	if err != nil {
+		t.Fatalf("read fixture: %v", err)
+	}
+	var fix struct {
+		ListRequest ListTopicsParams `json:"listRequest"`
+		ListResult  ListTopicsResult `json:"listResult"`
+	}
+	if err := json.Unmarshal(raw, &fix); err != nil {
+		t.Fatalf("unmarshal list pagination fixture: %v", err)
+	}
+	if !fix.ListRequest.IncludeOrdinary || fix.ListRequest.Limit != 100 || fix.ListRequest.Cursor != "web:t:main:th-100" {
+		t.Fatalf("unexpected listRequest fixture: %+v", fix.ListRequest)
+	}
+	if len(fix.ListResult.Topics) != 1 || fix.ListResult.NextCursor != "web:t:main:th-101" {
+		t.Fatalf("unexpected listResult fixture: %+v", fix.ListResult)
+	}
+}
