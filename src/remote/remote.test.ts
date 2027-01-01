@@ -206,7 +206,12 @@ describe('a transport whose output outlasts its exit', () => {
 describe('the bootstrap on a host set up before 3.0.0', () => {
   const script = new HostConnection({ hostId: 'h', ns: 'ns', transport: () => { throw new Error('unused'); }, binary: () => undefined }, 'e').bootstrapScript();
   const run = (home: string): string => {
-    const r = spawnSync('sh', ['-c', script], { env: { PATH: process.env.PATH, HOME: home }, encoding: 'utf8' });
+    const r = spawnSync('sh', ['-c', script], {
+      env: { PATH: process.env.PATH, HOME: home },
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: 10_000,
+    });
     return r.stdout;
   };
   const withHome = (f: (home: string) => void): void => {
@@ -279,7 +284,7 @@ describe('bootstrap and upload scripts under real sh', () => {
       const env = { PATH: process.env.PATH, HOME: home };
 
       // Truncated stream (simulating gateway stopping mid-upload so cat sees EOF).
-      const trunc = spawnSync('sh', ['-c', script], { env, input: payload.subarray(0, 10), encoding: 'utf8' });
+      const trunc = spawnSync('sh', ['-c', script], { env, input: payload.subarray(0, 10), encoding: 'utf8', timeout: 10_000 });
       expect(trunc.status).not.toBe(0);
       expect(trunc.stdout).not.toContain('TCR-UPLOADED');
       expect(trunc.stderr).toContain('upload incomplete');
@@ -288,7 +293,7 @@ describe('bootstrap and upload scripts under real sh', () => {
 
       // Same size, corrupted bytes.
       const bad = Buffer.alloc(payload.length, 'x');
-      const mismatch = spawnSync('sh', ['-c', script], { env, input: bad, encoding: 'utf8' });
+      const mismatch = spawnSync('sh', ['-c', script], { env, input: bad, encoding: 'utf8', timeout: 10_000 });
       expect(mismatch.status).not.toBe(0);
       expect(mismatch.stdout).not.toContain('TCR-UPLOADED');
       expect(mismatch.stderr).toContain('upload checksum mismatch');
@@ -296,7 +301,7 @@ describe('bootstrap and upload scripts under real sh', () => {
       expect(fs.readdirSync(destDir).filter((f) => f.startsWith('.upload.'))).toEqual([]);
 
       // Complete stream installs atomically.
-      const ok = spawnSync('sh', ['-c', script], { env, input: payload, encoding: 'utf8' });
+      const ok = spawnSync('sh', ['-c', script], { env, input: payload, encoding: 'utf8', timeout: 10_000 });
       expect(ok.status).toBe(0);
       expect(ok.stdout.trim()).toBe('TCR-UPLOADED');
       expect(fs.readFileSync(dest)).toEqual(payload);
@@ -316,10 +321,10 @@ describe('bootstrap and upload scripts under real sh', () => {
       const dest = path.join(destDir, 'fleetherd-remote');
       fs.mkdirSync(destDir, { recursive: true });
       const env = { PATH: process.env.PATH, HOME: home };
-      const run = () => spawnSync('sh', ['-c', script], { env, encoding: 'utf8' });
+      const run = () => spawnSync('sh', ['-c', script], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 10_000 });
 
       // Truncated file -> TCR-NEED.
-      fs.writeFileSync(dest, '#!/bin/sh\nexit 139\n'.slice(0, 12));
+      fs.writeFileSync(dest, payload.subarray(0, 14));
       fs.chmodSync(dest, 0o700);
       expect(run().stdout).toMatch(/^TCR-NEED /m);
 
