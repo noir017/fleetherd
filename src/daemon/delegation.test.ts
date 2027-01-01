@@ -262,6 +262,10 @@ function rig(
       calls.push(['stop', k]);
       return { outcome: busy.has(k) ? ('running' as const) : ('idle' as const), calledOff: 0, transcripts: 0, kept: [], dropped: [] };
     },
+    reconnect: (k: string) => {
+      calls.push(['reconnect', k]);
+      return busy.has(k) ? { done: false, text: 'A turn is running here — reconnect once it has ended.' } : { done: true, text: '↻ Reconnecting to cx…' };
+    },
     killConversation: (k: string) => {
       calls.push(['kill', k]);
       if (!bound.has(k)) return 'no-child' as const;
@@ -1798,6 +1802,43 @@ describe('Delegation: seeing what a sub-agent is doing', () => {
     expect(res.result).toMatch(/starting on it now/);
     // The stop is still attempted (it is how "was anything running" is asked), and answers idle.
     expect(r.calls).toContainEqual(['stop', KEY]);
+  });
+});
+
+describe('Delegation: task-reconnect', () => {
+  async function withChild() {
+    const r = rig();
+    await r.d.handle(P, task('cc', 'Fix it'));
+    r.clock.advance(PROPOSAL_GATHER_MS);
+    await settle();
+    await settle();
+    return r;
+  }
+
+  it('follows a sub-agent’s own turn, sends it nothing, says so in the topic, and reports the end', async () => {
+    const r = await withChild();
+    const res = (await r.d.handle(P, { kind: 'task-reconnect', topic: 'c1000000' })) as TaskActionResult;
+    expect(res.result).toMatch(/nothing was sent to it/);
+    expect(r.calls.filter(([what]) => what === 'reconnect' || what === 'handTo')).toEqual([['reconnect', 'web#main#c1000000']]);
+    expect(r.posted.at(-1)).toMatchObject({ to: 'web#main#c1000000', text: expect.stringMatching(/^↻ Reconnecting, asked for in \[Release\]/) });
+    expect(r.d.carry()?.owed).toContain('web#main#c1000000');
+  });
+
+  it('is an error while a turn runs there', async () => {
+    const r = await withChild();
+    r.busy.add('web#main#c1000000');
+    await expect(r.d.handle(P, { kind: 'task-reconnect', topic: 'c1000000' })).rejects.toThrow(/A turn is running here/);
+  });
+
+  it('reaches only a topic this conversation opened, and is not an untrusted caller’s (invariants 6 and 11)', async () => {
+    const r = await withChild();
+    await expect(r.d.handle(P, { kind: 'task-reconnect', topic: 'bbbbbbbb' })).rejects.toThrow(/not a topic this conversation opened/);
+    await expect(r.d.handle('web#main#c1000000', { kind: 'task-reconnect', topic: 'c1000000' })).rejects.toThrow(/not a topic/);
+    const at = { platform: 'web', address: { channel: 'main', thread: P.split('#')[2]! } };
+    await expect(r.d.handleExternal(P, { kind: 'task-reconnect', topic: 'c1000000' }, at, { hosted: true })).rejects.toThrow(/not offered/);
+    expect(r.calls.some(([what]) => what === 'reconnect')).toBe(false);
+    await r.d.handleExternal(P, { kind: 'task-reconnect', topic: 'c1000000' }, at, { hosted: true, trusted: true });
+    expect(r.calls.some(([what]) => what === 'reconnect')).toBe(true);
   });
 });
 

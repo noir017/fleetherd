@@ -5,7 +5,7 @@
  */
 import type { Locale } from '../core/i18n/index.js';
 import { tRuntime } from '../core/i18n/runtime.js';
-import { TurnFailure } from './agent.js';
+import { TurnFailure, turnFactsOf, type PickUp } from './agent.js';
 
 /** How long a lost connection is tried again before the turn fails: a container restart, with room. */
 export const RECONNECT_WINDOW_MS = 120_000;
@@ -46,6 +46,46 @@ export function readResumeSupport(capabilities: unknown): ResumeSupport {
  */
 export function canPickUp(support: ResumeSupport, sawText: boolean): boolean {
   return support.promptId || (support.reconnect && sawText);
+}
+
+/** `promptId` is about to go to the agent. Only what an agent takes at most once has an id. */
+export function promptGoes(was: PickUp | undefined, session: string, promptId: string | undefined): PickUp {
+  if (promptId === undefined) return { session };
+  if (was?.promptId === promptId) return was;
+  return { session, promptId, ...(was?.promptId !== undefined ? { before: was.promptId } : {}) };
+}
+
+/**
+ * What to pick up once a prompt, or a reconnect, was answered with `err`: the message the agent names;
+ * else, for one it says it never got, the one before it.
+ */
+export function promptFailed(was: PickUp, err: unknown, reconnecting: boolean): PickUp {
+  const facts = turnFactsOf(err);
+  if (facts?.mayBeRunning && facts.promptId !== undefined) {
+    return facts.promptId === was.promptId ? was : { session: was.session, promptId: facts.promptId };
+  }
+  if (!facts?.notSent) return was;
+  // An older gateway's message, sent without an id: it is picked up without one.
+  if (facts.mayBeRunning) return { session: was.session };
+  if (was.before !== undefined) return { session: was.session, promptId: was.before };
+  // Kept for a reconnect: without an id the agent would say its last reply all over again.
+  return reconnecting ? was : { session: was.session };
+}
+
+/** Whether a failed turn's notice offers Reconnect, on an agent that supports it. */
+export function offersReconnect(err: unknown, turn: { undelivered: boolean; reconnecting: boolean }): boolean {
+  const facts = turnFactsOf(err);
+  if (facts?.mayBeRunning) return true;
+  if (facts?.notSent) return false;
+  // The dial failed: what a reconnect was to pick up is where it was.
+  if (turn.undelivered) return turn.reconnecting;
+  return !saysTurnIsGone(err);
+}
+
+/** By its words, for a web-agent-driver from before `mayBeRunning`: the page does not have the turn. */
+function saysTurnIsGone(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return /disappeared from the page|did not show this message within|shows a different latest message/i.test(msg);
 }
 
 /**

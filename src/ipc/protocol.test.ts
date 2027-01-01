@@ -59,6 +59,7 @@ describe('parseIpcRequest — valid requests round-trip', () => {
     { kind: 'task-new', text: 'go', title: 'Part A', worktree: true },
     { kind: 'task-new', text: 'go', worktree: 'part-a' },
     { kind: 'task-send', topic: 'web:main/t1', text: 'go' },
+    { kind: 'task-reconnect', topic: 'web:main/t1' },
     { kind: 'task-send', topic: 'web:main/t1', text: 'go', interrupt: true },
     { kind: 'task-send', topic: 'web:main/t1', text: 'go', forward: 'web:main/t2' },
     { kind: 'task-read', topic: 'web:main/t1' },

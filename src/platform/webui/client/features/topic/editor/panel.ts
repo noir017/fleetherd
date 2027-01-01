@@ -274,6 +274,8 @@ export class TopicEditorPanel implements TopicEditorHandle {
         active: Boolean(tool.active),
         badge: tool.badge ?? null,
         ...(tool.danger ? { danger: true } : {}),
+        disabledReason: tool.disabledReason,
+        hint: tool.hint,
         run: () => this._deps.onToggleTopicTool?.(tool.id, topicId),
       })),
     );

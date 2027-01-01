@@ -243,6 +243,32 @@ describe('ConversationStore: model and effort the person chose (/model, /effort)
   });
 });
 
+describe('ConversationStore: what a reconnect picks up', () => {
+  it('survives a reload, and is good for the session it names alone', () => {
+    const store = new ConversationStore(file);
+    store.bind('web#t1', 'gt');
+    store.setAgentSession('web#t1', 'gt', 's1');
+    store.setPickUp('web#t1', { session: 's1', promptId: 'p2', before: 'p1' });
+    const again = new ConversationStore(file);
+    expect(again.pickUp('web#t1', 'gt')).toEqual({ session: 's1', promptId: 'p2', before: 'p1' });
+    expect(again.pickUp('web#t1', 'cc')).toBeUndefined();
+    again.setAgentSession('web#t1', 'gt', 's2');
+    expect(again.pickUp('web#t1', 'gt')).toBeUndefined();
+    again.setAgentSession('web#t1', 'gt', 's1');
+    again.clearAgentSessions('web#t1');
+    expect(again.pickUp('web#t1', 'gt')).toBeUndefined();
+  });
+
+  it('drops a malformed one rather than the whole record', () => {
+    const rec = { agent: 'gt', agentSessions: { gt: 's1' } };
+    fs.writeFileSync(file, JSON.stringify({ a: { ...rec, pickUp: { promptId: 'p1' } }, b: { ...rec, pickUp: { session: 's1', promptId: 7 } } }));
+    const store = new ConversationStore(file);
+    expect(store.pickUp('a', 'gt')).toBeUndefined();
+    expect(store.pickUp('b', 'gt')).toEqual({ session: 's1' });
+    expect(store.boundAgent('a')).toBe('gt');
+  });
+});
+
 describe('ConversationStore: lane and last use (what `channels` lists)', () => {
   it('records where and when a turn ran, and survives a reload', () => {
     const s = new ConversationStore(file);

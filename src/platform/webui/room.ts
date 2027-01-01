@@ -2368,6 +2368,7 @@ export class WebRoom {
               id: found.agent.id,
               harness: found.agent.harness,
               ...(found.agent.canFork !== undefined ? { canFork: found.agent.canFork } : {}),
+              ...(found.agent.reconnect ? { reconnect: true } : {}),
             },
           }
         : {}),
@@ -4341,7 +4342,7 @@ function flagsOf(topics: Topic[]): string {
   return topics
     .map(
       (t) =>
-        `${t.id}${t.live ? 'L' : ''}${t.asking ? 'A' : ''}${t.running ? 'R' : ''}${t.dir ? `@${t.dir.host ?? ''}:${t.dir.path}` : ''}${t.agent ? `=${t.agent.id}${t.agent.canFork === false ? '!f' : t.agent.canFork === true ? '+f' : ''}` : ''}`
+        `${t.id}${t.live ? 'L' : ''}${t.asking ? 'A' : ''}${t.running ? 'R' : ''}${t.dir ? `@${t.dir.host ?? ''}:${t.dir.path}` : ''}${t.agent ? `=${t.agent.id}${t.agent.canFork === false ? '!f' : t.agent.canFork === true ? '+f' : ''}${t.agent.reconnect ? '+r' : ''}` : ''}`
     )
     .join(',');
 }

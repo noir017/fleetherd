@@ -59,6 +59,7 @@ import { sendAside } from './turn-runner.js';
 const CONTEXT_CLEAR_RE = /^\/(new|clear)(@\S+)?$/;
 const HELP_RE = /^\/help(@\S+)?$/;
 const STOP_RE = /^\/stop(@\S+)?$/;
+const RECONNECT_RE = /^\/reconnect(@\S+)?$/;
 const KILL_RE = /^\/kill(@\S+)?$/;
 const RECALL_RE = /^\/(recall|unqueue)(@\S+)?(?:\s+(all))?$/i;
 const SENDNOW_RE = /^\/sendnow(@\S+)?$/i;
@@ -138,6 +139,11 @@ export class ConversationCommands {
 
     if (STOP_RE.test(text)) {
       ack('/stop', this.turns.stopAndReport(key, conv));
+      return true;
+    }
+
+    if (RECONNECT_RE.test(text)) {
+      ack('/reconnect', this.turns.reconnect(key).text);
       return true;
     }
 

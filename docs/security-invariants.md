@@ -536,11 +536,11 @@ the web UI. What holds it:
 - **Opt-in trust per caller (`trusted: true`, default `false`).** By default (`trusted: false`),
   callers get only read-only `skills` (`search`/`show`), read-only `sessions`, read-only
   `fetch_file` (a file the web UI shows in a topic the caller may act from, never one only an
-  agent's own text names — `WebRoom.publishedIn`), and `tasks` minus `task-send`,
+  agent's own text names — `WebRoom.publishedIn`), and `tasks` minus `task-send` / `task-reconnect`,
   with every sub-task waiting on the Start card; write/admin tools (`schedule`, `send_file`,
   `messages`, `gateway`, `iterate`, `plugins`) are refused at config load and at call time. When the operator explicitly
   sets `trusted: true` on a caller (e.g. a hosted web agent behind a private MCP proxy), `skills`
-  unlocks full CRUD/history/revert, `tasks` unlocks `send` (`interrupt`/`forward`), full `read`
+  unlocks full CRUD/history/revert, `tasks` unlocks `send` (`interrupt`/`forward`), `reconnect`, full `read`
   filters, and `/setting delegation` on `hosted` (`agents:`) topics, and the caller may also be
   granted `schedule`, `send_file`, `messages`, `gateway`, `iterate` (decided with the operator on
   2026-12-27), and `plugins` (decided with the operator on 2026-12-31). Both `iterate` and `plugins`
