@@ -3,23 +3,13 @@ import { type Disposable, DisposableStore } from '../../base/lifecycle.js';
 import type { CodeViewApi, EditorHandle } from '../../../codeview/app.js';
 import { t as tr } from '../../i18n/index.js';
 import { text } from '../../services/api.js';
+export { createLightbox, type LightboxController, type LightboxDeps } from './lightbox.js';
 
 export interface CodeViewLoaderDeps {
   readonly win?: Window;
   readonly doc?: Document;
   readonly importModule?: (url: string) => Promise<unknown>;
   readonly warn?: (message: string, err: unknown) => void;
-}
-
-export interface LightboxDeps {
-  readonly lightbox: HTMLElement;
-  readonly lightboxImg: HTMLImageElement;
-}
-
-export interface LightboxController extends Disposable {
-  open(img: Pick<HTMLImageElement, 'src' | 'alt'>): void;
-  close(): void;
-  isOpen(): boolean;
 }
 
 export interface ReaderDeps {
@@ -96,31 +86,6 @@ export function createCodeViewLoader(
         return null;
       });
     return pending;
-  };
-}
-
-export function createLightbox(deps: LightboxDeps): LightboxController {
-  const disposables = new DisposableStore();
-
-  const close = (): void => {
-    if (deps.lightbox.hidden) return;
-    deps.lightbox.hidden = true;
-    deps.lightboxImg.removeAttribute('src');
-  };
-
-  const open = (img: Pick<HTMLImageElement, 'src' | 'alt'>): void => {
-    deps.lightboxImg.src = img.src;
-    deps.lightboxImg.alt = img.alt;
-    deps.lightbox.hidden = false;
-  };
-
-  disposables.add(addDisposableListener(deps.lightbox, 'click', close));
-
-  return {
-    open,
-    close,
-    isOpen: () => !deps.lightbox.hidden,
-    dispose: () => disposables.dispose(),
   };
 }
 

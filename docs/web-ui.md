@@ -613,7 +613,10 @@ sent**, or **Could not be sent** and why. It reads **Not sent** when the gateway
 
 **Pictures.** Paste a screenshot (Ctrl-V) or attach one and it shows as a thumbnail in the
 composer, with an × to take it back off the message. Once sent, your message shows it too, and a
-tap fills the screen with it. The gateway keeps that copy on its disk, so the picture is still
+tap fills the screen with it. Inside the full-screen viewer, pinch or scroll to zoom around the
+focal point, drag to pan once zoomed, double-tap or double-click to toggle between fit-to-screen
+and 2.5×, or use `+`, `-` and `0` on a keyboard; tap or click outside the image (or anywhere while
+unzoomed), press `Esc`, use the close button, or press the phone's back button to close it. The gateway keeps that copy on its disk, so the picture is still
 there after a restart — for 30 days, among the newest 200 files the page has shown. Past either, the
 message keeps the picture's name but not the picture.
 
@@ -944,7 +947,8 @@ open there; a file is one tab however many topics open it, because a tab is the 
 path. Inside a git repository, changed files and directories carry git status badges (`M`, `A`, `?`,
 etc.), from the repository the listed directory is in. Files up to 1 MiB of UTF-8 text are
 editable; images (PNG, JPEG, GIF, WebP, up to 5 MiB) are shown, and anything else (binary, not
-UTF-8, or over the limit) is named with a sentence saying why it cannot be edited here. Markdown has
+UTF-8, or over the limit) is named with a sentence saying why it cannot be edited here. Clicking an
+image opens it in the same zoomable full-screen viewer. Markdown has
 a Preview tab.
 
 **Where it is: following, or pinned.** The window's location is a machine and a directory, not a

@@ -514,6 +514,10 @@ async function applyLoadedFile(ec: EditorContext, data: PartialFilesPanelFile, s
     img.className = 'fh-file-image';
     img.alt = state.name;
     img.src = data.dataUrl || '';
+    img.addEventListener('click', () => {
+      if (!img.src) return;
+      void ctx.commands.execute('reader.openImage', { src: img.src, alt: img.alt, restoreFocus: img });
+    });
     editorEl.appendChild(img);
     return;
   }
