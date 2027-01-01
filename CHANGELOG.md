@@ -5,6 +5,10 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+
+- **Enter and Space on a button in a list row press that button.** On the ⋯ of a scheduled task and the copy button of a skill they opened the task's or the skill's page instead, so by keyboard the menu could not be opened nor the name copied.
+
 ## [4.11.0] - 2026-12-31
 
 ### Added
