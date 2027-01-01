@@ -295,6 +295,7 @@ export const HELP_TOPICS: HelpTopic[] = [
       ['fh task-read <topic> --tail 20', 'the last 20 lines of each recent message'],
       ['fh task-send <topic> "Also update the docs"', 'a follow-up: into its running turn, or as its next one'],
       ['fh task-stop <topic>', 'stop what it is doing; its topic and context stay'],
+      ['fh task-reconnect <topic>', 'follow its turn again after the gateway lost sight of it; sends nothing'],
     ],
     notes: [
       'Web UI only: each sub-agent gets a topic of its own, nested under this one, where the person can also talk to it directly.',
@@ -306,9 +307,10 @@ export const HELP_TOPICS: HelpTopic[] = [
       'The first row of task-agents is the agent answering this conversation; the next ones with here=true are on the same machine. Those are the ones to prefer — they have the same checkouts and tools. Agents on other machines work in their own checkouts.',
       '`task-agents <agent>` is one agent in full: its models (default marks the one used without --model), every setting with its values and the agent\'s note on each, its permission level (plan, ask and edits put its requests to the person, so it may stop and wait), how many turns are running on it now across the gateway, and whether it is cooling down from a usage limit. It starts a session of that agent to ask, so call it for the agent you mean to use, not for every row.',
       'When a sub-agent finishes, fails or asks something, you are told here in a message beginning `[sub-agent updates]`, which says how many are still working. Its questions are the person\'s to answer in its topic unless they are only about what your task meant.',
-      'A topic is the id `tasks` and the updates print. task-send, task-read, task-status and task-stop act only on topics this conversation opened.',
+      'A topic is the id `tasks` and the updates print. task-send, task-read, task-status, task-stop and task-reconnect act only on topics this conversation opened.',
       '`tasks` shows what a working sub-agent is doing now: the tool it is running, its step count, how long the turn has gone and its context. `task-status` is one topic in detail, with its last three tool calls. `task-read <topic>` reads its messages from the conversation library (newest 10 by default; `--limit <n>` for more), cut at 1500 characters each; `--tail 20` keeps the last 20 lines of each message, `--full` raises the cut, `--role`/`--turn`/`--turns`/`--since`/`--grep` select rows as they do for `sessions read`.',
       '`task-read <topic> --reply` is the last turn that ended normally and said something, its reply whole — what a finished sub-agent concluded, whatever tools it ran by itself afterwards. `--turn <n>` is one turn\'s record, including the whole error when it failed. A cut update card names the turn it quoted (`--turn <n>`): read that one, not `--turn last` — the topic may have run again since.',
+      'A failure that says the task may still be running is a lost connection, not an end: `task-reconnect <topic>` picks that turn up. A `continue` is held back while the task runs, and another agent started in the same directory would work beside it.',
       'task-send only reaches a turn that is still running when the harness accepts input mid-turn (claude and codex do; agy does not). The answer says which happened: joined, queued behind the turn, or started. To redirect a harness that is not listening, `--interrupt` stops the turn and sends the message as the next one — its context is kept.',
       '`task-send <topic> --forward <other>` sends <text> with <other>\'s last normally-ended reply attached whole, under a heading naming the topic and its turn: a review verdict reaches the agent that must act on it without being retyped. Both topics must be ones this conversation opened; a topic with no normally-ended reply yet is refused.',
       '`task-new --worktree [name]` asks the gateway to create `<repo>/.worktrees/<name>` on a new branch from HEAD on the agent\'s machine when the part starts (nothing is created at proposal time; the card shows the path and branch). `<name>` defaults to a slug of `--title`. The directory (`--cwd` or the agent\'s root) must be inside a git repository, and an existing worktree or branch name is refused. Merged, clean worktrees are removed automatically once idle for 1h; unmerged or dirty ones, and ones holding ignored files no build makes again, stay and appear in `tasks` with the reason.',
@@ -2419,6 +2421,18 @@ export const REVERSE_COMMANDS: ReverseCommandSpec[] = [
     build: (positionals, opts) => {
       refuseChannel('task-stop', opts);
       return { kind: 'task-stop', topic: pos(positionals, 0, 'topic') };
+    },
+  },
+  {
+    usage: 'task-reconnect <topic>',
+    topic: 'tasks',
+    channel: false,
+    description:
+      "Follow the turn one of this conversation's sub-agents was cut off from, when its error says that the task may still be running: nothing is sent, and you are told when that turn ends. Only agents that can pick a turn up (web agents)",
+    options: [],
+    build: (positionals, opts) => {
+      refuseChannel('task-reconnect', opts);
+      return { kind: 'task-reconnect', topic: pos(positionals, 0, 'topic') };
     },
   },
   {

@@ -35,6 +35,10 @@ export interface PanelHeaderAction {
   readonly active?: boolean;
   readonly badge?: number | string | null;
   readonly danger?: boolean;
+  /** Why it cannot be used now, drawn greyed; `run` still answers a click, to say so. */
+  readonly disabledReason?: string;
+  /** What it does, after its title in the tooltip. */
+  readonly hint?: string;
   run(): void;
 }
 

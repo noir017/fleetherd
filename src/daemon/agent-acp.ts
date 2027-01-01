@@ -38,7 +38,7 @@ import type {
   SessionMemory,
   SessionModeSelector,
 } from './agent.js';
-import { asUndelivered, ForkRefused, SideQuestionDropped, SideQuestionRefused, TurnFailure } from './agent.js';
+import { asUndelivered, ForkRefused, SideQuestionDropped, SideQuestionRefused, TurnFailure, turnFactsOf } from './agent.js';
 import { createHash } from 'node:crypto';
 import { forkInto, forkRefusal, type ForkPoint } from './acp-fork.js';
 import { relayCompactions } from './acp-compaction.js';
@@ -125,6 +125,8 @@ import {
   canPickUp,
   isAgentAnswer,
   NO_RESUME,
+  promptFailed,
+  promptGoes,
   readResumeSupport,
   Redialer,
   RECONNECT_INIT_TIMEOUT_MS,
@@ -1674,8 +1676,10 @@ class AcpSession implements AgentSession {
   }
 
   private async prepareTurnStart(input: RunTurnInput, closePromptWindow: () => void, redial: Redialer): Promise<boolean> {
+    const before = this.active?.sessionId ?? this.store?.agentSession(this.conversationId, this.def.id);
     try {
       await this.startReachable(input, redial, 'start');
+      if (input.reconnect) this.checkSameSession(before);
       await this.closeFollowUp('stopped');
       return true;
     } catch (err) {
@@ -1722,7 +1726,8 @@ class AcpSession implements AgentSession {
     t: { conn: ClientConnection | undefined; pickingUp: boolean; original: ContentBlock[]; promptId?: string; sawText: boolean; input: RunTurnInput; redial: Redialer }
   ): Promise<{ blocks: ContentBlock[]; pickingUp: boolean } | undefined> {
     if (this.aborting || this.stopRedial?.signal.aborted) return undefined;
-    if (t.pickingUp && t.promptId && isNotSentRpcError(err)) {
+    // Never for a reconnect somebody asked for: it was given no message to send.
+    if (t.pickingUp && t.promptId && !t.input.reconnect && isNotSentRpcError(err)) {
       console.log(`[acp] ${this.conversationId}: "${this.def.id}" never took this turn's prompt; sending it now, under the same id`);
       return { blocks: t.original, pickingUp: false };
     }
@@ -1780,6 +1785,29 @@ class AcpSession implements AgentSession {
     }
   }
 
+  /** A reconnect in a session that came back new would ask it about a turn it never had. */
+  private checkSameSession(before: string | undefined): void {
+    if (!this.store || this.active?.sessionId === before) return;
+    throw new TurnFailure(`agent "${this.def.id}" came back without this conversation's session, so there is no turn to pick up`, 'other', true, { notSent: true });
+  }
+
+  /** The id the turn's prompt goes under, for an agent that takes one: a reconnect's is that of the turn it picks up. */
+  private promptIdFor(input: RunTurnInput): string | undefined {
+    if (!this.resume.promptId) return undefined;
+    return input.reconnect ? this.store?.pickUp?.(this.conversationId, this.def.id)?.promptId : input.promptId;
+  }
+
+  /** On disk before the prompt goes: a restart right after it has this one to pick up. */
+  private notePrompt(input: RunTurnInput, sessionId: string, promptId: string | undefined): void {
+    if (input.reconnect || !this.resume.reconnect) return;
+    this.store?.setPickUp?.(this.conversationId, promptGoes(this.store.pickUp?.(this.conversationId, this.def.id), sessionId, promptId));
+  }
+
+  private notePromptFailed(input: RunTurnInput, err: unknown): void {
+    const was = this.store?.pickUp?.(this.conversationId, this.def.id);
+    if (was) this.store?.setPickUp?.(this.conversationId, promptFailed(was, err, input.reconnect === true));
+  }
+
   private async runStartedTurn(
     input: RunTurnInput,
     output: ReturnType<typeof trackVisibleOutput>,
@@ -1818,7 +1846,7 @@ class AcpSession implements AgentSession {
     };
     watchdog.rearm();
 
-    const promptId = this.resume.promptId ? input.promptId : undefined;
+    const promptId = this.promptIdFor(input);
     const original = buildTurnPromptInput(this.def, input, (i) => this.blocksOf(i), promptId, this.externalTools());
     let next = { blocks: original, pickingUp: false };
     try {
@@ -1834,6 +1862,7 @@ class AcpSession implements AgentSession {
           this.promptedYet = true;
           this.endIfStoppedWhileStarting();
           const session = this.active!;
+          this.notePrompt(input, session.sessionId, promptId);
           this.sendPrompt(driver, session, next.blocks, handlers);
           this.turnStopped = stopWatch.stopped;
           if (this.stopOnTakeover) {
@@ -1872,6 +1901,7 @@ class AcpSession implements AgentSession {
       }
     } catch (err) {
       await this.holdIfHandedOff();
+      this.notePromptFailed(input, err);
       if (this.aborting) return;
       if (err instanceof TurnTimeoutError) {
         const reason = await logWatch.lastReason();
@@ -1964,8 +1994,8 @@ class AcpSession implements AgentSession {
     return !this.turnState && this.tasks.inOwnTurn() && this.ownTurnLeft() > 0;
   }
 
-  supportsReconnect(): boolean {
-    return this.resume.reconnect;
+  supportsReconnect(): boolean | undefined {
+    return this.resume.reconnect || (this.active ? false : undefined);
   }
 
   backgroundTasks(): BackgroundTasksView {
@@ -2277,7 +2307,7 @@ function classifyPromptError(err: unknown): unknown {
   if (err instanceof TurnFailure) return err;
   const classified = readPromptErrorFailure(err);
   if (!classified) return err;
-  const failure = new TurnFailure(classified.message, classified.reason);
+  const failure = new TurnFailure(classified.message, classified.reason, false, turnFactsOf(err));
   if (err instanceof Error && err.stack) failure.stack = err.stack;
   return failure;
 }

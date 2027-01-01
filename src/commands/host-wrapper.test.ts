@@ -45,6 +45,8 @@ describe('docker/fleetherd-host', () => {
       logs: string;
     } | null;
     pruned: string[];
+    failDuringRecreate?: ('inspect' | 'logs')[];
+    recreateFailures?: ('inspect' | 'logs')[];
   }
 
   const REF = 'ghcr.io/noir017/fleetherd:latest';
@@ -108,13 +110,24 @@ const callsFile = ${JSON.stringify(callsFile)};
 const args = process.argv.slice(2);
 fs.appendFileSync(callsFile, JSON.stringify(args) + '\\n');
 const state = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
-const save = () => fs.writeFileSync(stateFile, JSON.stringify(state, null, 2));
+const save = (next = state) => {
+  const tmp = stateFile + '.' + process.pid + '.' + Math.random().toString(36).slice(2);
+  fs.writeFileSync(tmp, JSON.stringify(next, null, 2));
+  fs.renameSync(tmp, stateFile);
+};
+const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
 if (args[0] === 'inspect') {
   const fmtIdx = args.indexOf('-f');
   const fmt = fmtIdx >= 0 ? args[fmtIdx + 1] : null;
   const target = args[args.length - 1];
   if (!state.container || state.container.name !== target) process.exit(1);
+  if (fmt === '{{.State.StartedAt}}' && state.recreateFailures && state.recreateFailures[0] === 'inspect') {
+    state.recreateFailures.shift();
+    save();
+    process.stderr.write('Error: No such container: ' + target + '\\n');
+    process.exit(1);
+  }
   if (fmt === '{{.State.Status}}') process.stdout.write(state.container.status + '\\n');
   else if (fmt === '{{.Image}}') process.stdout.write(state.container.imageId + '\\n');
   else if (fmt === '{{.State.StartedAt}}') process.stdout.write(state.container.startedAt + '\\n');
@@ -167,20 +180,32 @@ if (args[0] === 'compose') {
     process.exit(0);
   }
   if (sub === 'up') {
-    const id = state.tags[state.ref];
-    const img = state.images[id];
+    let cur = state;
+    if (cur.failDuringRecreate && cur.failDuringRecreate.length > 0) {
+      cur.recreateFailures = cur.failDuringRecreate.slice();
+      cur.failDuringRecreate = [];
+      save(cur);
+      const deadline = Date.now() + 5000;
+      while (Date.now() < deadline) {
+        pause(10);
+        cur = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+        if (!cur.recreateFailures || cur.recreateFailures.length === 0) break;
+      }
+    }
+    const id = cur.tags[cur.ref];
+    const img = cur.images[id];
     if (!img) {
       process.stderr.write('unknown image\\n');
       process.exit(1);
     }
-    state.container = {
+    cur.container = {
       name: 'fleetherd',
       imageId: id,
       status: img.composeUpFails ? 'exited' : img.statusOnStart,
       startedAt: new Date().toISOString(),
       logs: img.logs,
     };
-    save();
+    save(cur);
     if (img.composeUpFails) {
       process.stderr.write('Error response from daemon: container failed to start\\n');
       process.exit(1);
@@ -216,6 +241,17 @@ if (args[0] === 'start') {
 
 if (args[0] === 'logs') {
   if (!state.container) process.exit(1);
+  const sinceIdx = args.indexOf('--since');
+  if (sinceIdx >= 0 && !args[sinceIdx + 1]) {
+    process.stderr.write('Error: invalid --since value\\n');
+    process.exit(1);
+  }
+  if (state.recreateFailures && state.recreateFailures[0] === 'logs') {
+    state.recreateFailures.shift();
+    save();
+    process.stderr.write('Error: No such container: ' + state.container.name + '\\n');
+    process.exit(1);
+  }
   process.stdout.write(state.container.logs);
   process.exit(0);
 }
@@ -413,5 +449,30 @@ process.exit(0);
     expect(rst.run(['restart']).code).toBe(0);
     expect(rst.readCalls().some((c) => c[0] === 'compose' && c[1] === 'restart')).toBe(true);
     expect(rst.readCalls().some((c) => c[0] === 'compose' && c[1] === 'pull')).toBe(false);
+  });
+
+  it('keeps following when docker inspect or docker logs fails mid-switch, and exits with the switch result', () => {
+    const ok = setupHarness({ failDuringRecreate: ['inspect', 'logs'] });
+    const okRes = ok.run(['update']);
+    expect(okRes.code).toBe(0);
+    expect(ok.readState().recreateFailures).toEqual([]);
+    expect(ok.readState().container?.imageId).toBe(NEW_ID);
+    expect(ok.readLog()).toContain('done: fleetherd 3.101.0');
+
+    const fail = setupHarness({ failDuringRecreate: ['inspect', 'logs'] });
+    const st = fail.readState();
+    st.images[NEW_ID] = {
+      version: '3.101.0',
+      statusOnStart: 'exited',
+      logs: 'SyntaxError: broken release\n',
+      sourceLabel: 'https://github.com/noir017/fleetherd',
+    };
+    fail.writeState(st);
+
+    const failRes = fail.run(['update']);
+    expect(failRes.code).not.toBe(0);
+    expect(fail.readState().recreateFailures).toEqual([]);
+    expect(fail.readState().container?.imageId).toBe(OLD_ID);
+    expect(fail.readLog()).toMatch(/rolled back/i);
   });
 });

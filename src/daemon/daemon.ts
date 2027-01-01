@@ -84,7 +84,7 @@ import { ExternalCalls } from './external-calls.js';
 import { ExternalMcp } from './external-mcp.js';
 import { ExternalTopics } from './external-topics.js';
 import { GatewayPluginSupervisor, mergePluginCheckPlatforms } from './plugins/supervisor.js';
-import { PluginTopicManager } from './plugins/topics.js';
+import { PluginTopicManager, createSuperAgentWorkSessionAuthorizer } from './plugins/topics.js';
 import { PluginCardManager } from './plugins/cards.js';
 import { PluginScopeGrantManager } from './plugins/scope-grants.js';
 import type { TurnEnd } from './turn-runner.js';
@@ -357,15 +357,18 @@ export class Daemon {
               const managed = store.managedOf(conversationId);
               return managed ? { pluginId: managed.pluginId, tools: managed.tools ?? [] } : undefined;
             },
-            createTopics: ({ eventBus, isPluginReady, scopeGrants, validateTools }) =>
-              new PluginTopicManager({
+            createTopics: ({ eventBus, isPluginReady, scopeGrants, validateTools }) => {
+              const isPrivateAgent = (agentId: string): boolean => findAgent(this.config, agentId)?.private === true;
+              const authorizer = createSuperAgentWorkSessionAuthorizer({ isPluginReady, isPrivateAgent, fallback: scopeGrants.createWorkSessionAuthorizer() });
+              return new PluginTopicManager({
                 store,
                 eventBus,
                 isPluginReady,
                 validateTools,
                 platforms: this.platforms,
                 clock,
-                authorizer: scopeGrants.createWorkSessionAuthorizer(),
+                isPrivateAgent,
+                authorizer,
                 onGrantRevoked: (listener) =>
                   scopeGrants.grantStore().onRevoke((grant) => listener(grant.grantId)),
                 isUserAllowed,
@@ -410,7 +413,8 @@ export class Daemon {
                 isIterationTopic: (platform, address) => this.iterates?.at(platform, address) !== undefined,
                 checkCrossSession: (sourceKey, targetKey) => this.crossSessionGuard.check(sourceKey, targetKey),
                 recordCrossSession: (sourceKey, targetKey) => this.crossSessionGuard.record(sourceKey, targetKey),
-              }),
+              });
+            },
             createCards: ({ eventBus, isPluginEnabled, isPluginReady, pluginDisplayName, hasCalledPlugin, declaresView }) =>
               new PluginCardManager({
                 stateFile: path.join(configDir(), 'plugin-cards.json'),
@@ -549,6 +553,9 @@ export class Daemon {
       ) => {
         // An iteration's main agent hears of it in its next round, not on a sub-agent card.
         if (!this.iterates?.personWrote(id, words)) this.delegation.personWrote(id, words);
+      },
+      onReconnect: (id: ConversationId) => {
+        if (this.iterates?.roleOf(id) === undefined) this.delegation.carryOn(id, 'reconnected to its turn');
       },
       onTurnUsage: (id: ConversationId, used: TurnUsage) => {
         this.iterates?.used(id, used);

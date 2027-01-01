@@ -449,7 +449,7 @@ into a turn that may run for minutes.
 
 Every early return is a decision: no lane yet (nothing to point at); no `thread` (the address is
 the whole chat — renaming a group after one conversation is indefensible); already named (the
-once rule); a topic whose name says what it is for (`keepsName`, an iteration's); a naming call in flight (the model takes seconds, and the store records nothing until
+once rule); a topic whose name says what it is for (`keepsName`, an iteration's; a plugin's topic keeps its name over `/new`, `keepSetup`); a naming call in flight (the model takes seconds, and the store records nothing until
 the platform accepts the rename); `autoRenameThread: false`; and the platform refusing (nothing is
 recorded, so the next turn tries again). The thread and capability checks run *before* the model
 call as well as inside `retitleLane`, because thread-less platforms otherwise paid one summary per
@@ -1369,6 +1369,10 @@ notice says what became of it.
   parent like anything the person writes there. Another agent rebinds a topic with no session, or
   else opens a sibling topic under the same parent, carrying the directory when both agents are on
   one machine; a platform without topics gets the switch refusal's text.
+- **Two records at once**, and only on an agent that can reconnect: a message it never got
+  (`FailedInputs.unread`) stands beside the failure before it (`records`), whose turn may still be
+  going. A reconnect or a Retry that ends (`alone`) retires the first and leaves the message nobody has
+  read, buttons and hold alike; neither takes the hold along.
 - **Never twice.** Claiming a record drops the hold; a turn that ends normally or is stopped retires
   the record; a newer failure replaces it. A retired record's notice has its buttons taken off
   (`editButtons(ref, text, [])`) where the platform can edit them; where it cannot, a tap answers that
@@ -2314,6 +2318,20 @@ out.
   (the Retry rewrites `messageId` and `timestamp`). So a person's Resend of a turn the agent already
   took reaches it under the same id, and the agent picks that turn up instead of starting the task
   again. A new message with the same words is a new id.
+- **Reconnecting by hand** (`ConversationTurns.reconnect`: `/reconnect`, the page's toolbar, a ❌
+  notice, `task-reconnect`) needs no failure on record. It is an empty reconnect prompt that names the
+  last message the agent took: `ConversationRecord.pickUp`, written before each prompt goes, taken back
+  to the one before when the agent refuses it (`notSent`), and set to the one the agent names
+  (`mayBeRunning` with a `promptId`). It is good for the session it names, so `/new`, `/cd` and another
+  agent leave nothing to follow, and a session that comes back new is not asked. Without an id on record
+  none is sent, and the agent may repeat its last reply. Its being there also says that a relay run as a
+  `command` can reconnect, while no process is up to ask (`reconnectable`).
+- **A reconnect by hand never sends a message**, whatever the answer: the resend above is
+  `pickUpAfter`'s, for a turn the gateway still holds the input of, and is not taken when the turn
+  itself is a reconnect.
+- **What the notice offers** (`offersReconnect`) goes by the error's `data`: `mayBeRunning` is
+  Reconnect, `notSent` alone is not. The words of the message count only without them, for an older
+  web-agent-driver.
 - **Compatibility.** Every field is under `_meta.fleetherd` and sent only after `initialize` declared
   it: an older agent never sees a `promptId`, and an older gateway never sends one.
 
@@ -2415,7 +2433,8 @@ operator's decision, not yours.
    - an update card about their own sub-agents woke in them (2026-12-15): a part carrying its parent's
      job through parts of its own otherwise finished without the parent hearing;
    - a one-shot background command the sub-agent started woke in them (2026-12-21): `schedule
-     background` carried the job and the parent heard only that it started.
+     background` carried the job and the parent heard only that it started;
+   - the person, or the parent itself, reconnected to (`onReconnect`).
 2. **`hooks.turnFailed.continue.message`** (2026-11-02), sent after a failed turn: the operator's own
    words, announced in the chat first, off unless configured.
 3. **`task-send --forward`**: the reply it carries into a topic arrives under a

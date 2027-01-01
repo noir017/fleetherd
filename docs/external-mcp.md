@@ -86,7 +86,7 @@ When a caller also lists `agents:` (e.g. `agents: [gemini-task]`, matching both 
 `gemini-task@<host>`, or `agents: ["*", "!muse"]` to match every agent except `muse` — exclusions
 win regardless of order), a hosted `connect` agent running in a live topic can pass that topic's id
 directly to `tasks new` / `list` instead of calling `open`. Proposals still wait on a Start card
-and `task-send` remains disabled, while sub-tasks attach under that conversation and notify the
+and `task-send` / `task-reconnect` remain disabled, while sub-tasks attach under that conversation and notify the
 bound agent there when they finish. It is told the id in its first message; when the web page shortened
 the conversation and it no longer knows it, `tasks list` without a topic shows where these agents are
 answering now, with the title and, for a caller that also has `sessions`, the message being answered.
@@ -100,7 +100,7 @@ the proxy, listed nowhere, is not told to use tools it does not have.
 
 For an operator-controlled agent behind a private MCP proxy, set `trusted: true` on its `callers` entry:
 
-- **`tasks`**: unlocks `send` (`interrupt` / `forward`), full `read` filters (`role` / `turns` / `since` / `grep`), and honours `/setting delegation` on `hosted` (`agents:`) topics.
+- **`tasks`**: unlocks `send` (`interrupt` / `forward`), `reconnect` (follow a sub-task the gateway lost sight of), full `read` filters (`role` / `turns` / `since` / `grep`), and honours `/setting delegation` on `hosted` (`agents:`) topics.
 - **`skills`**: unlocks full CRUD and history in place (`create`, `patch`, `write-file`, `remove-file`, `list`, `categories`, `history`, `revert`, `archive`, `restore`, `pin`, `unpin`), including changing `fleetherd-resident`.
 - **`sessions`**: unlocks `send`, a [message to another conversation's agent](conversation-history.md#sending-to-another-session), an
   iteration's main agent among them. With `topic` set to a `hosted` topic it goes by `/setting delegation`, as if the agent there had sent

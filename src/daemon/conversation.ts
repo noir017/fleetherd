@@ -795,10 +795,13 @@ export class ConversationRegistry {
     if (!def) return undefined;
     const host = agentPlaceOf(def);
     const canFork = bound ? this.modelCatalog.canFork(def.id) : undefined;
+    const reconnect = bound !== '' && this.turns.reconnectable(id) === 'yes';
     return {
       path: resolveConversationCwd(def, id, this.store),
       ...(host ? { host } : {}),
-      ...(bound ? { agent: { id: def.id, harness: def.harness, ...(canFork !== undefined ? { canFork } : {}) } } : {}),
+      ...(bound
+        ? { agent: { id: def.id, harness: def.harness, ...(canFork !== undefined ? { canFork } : {}), ...(reconnect ? { reconnect } : {}) } }
+        : {}),
     };
   }
 
@@ -1235,8 +1238,12 @@ export class ConversationRegistry {
     return this.agents.peek(id)?.processSignal?.();
   }
 
-  retryTurn(opts: { retryId: string; user: string; agentId?: string; reconnect?: boolean }): Promise<{ done: boolean; text: string }> {
+  retryTurn(opts: Parameters<ConversationTurns['retryTurn']>[0]): Promise<{ done: boolean; text: string }> {
     return this.turns.retryTurn(opts);
+  }
+
+  reconnect(key: ConversationId): { done: boolean; text: string } {
+    return this.turns.reconnect(key);
   }
 
   retryRecord(retryId: string): { conversation: ConversationId; agentId: string } | undefined {
@@ -2004,7 +2011,10 @@ export class ConversationRegistry {
     if (lane) this.platforms.get(lane.platformId)?.workbench?.clearRewindTurns?.(lane.address);
   }
 
-  /** How a conversation is set up (directory, model, effort), as opposed to what was said: survives `/new`. */
+  /**
+   * How a conversation is set up (directory, model, effort), as opposed to what was said: survives `/new`. So does
+   * the name of a plugin's topic, which says what the topic is for.
+   */
   private keepSetup(id: ConversationId, agentId: string | undefined): () => void {
     const store = this.store;
     if (!store || !agentId) return () => {};
@@ -2013,9 +2023,12 @@ export class ConversationRegistry {
     const effort = store.conversationChoice?.(id, agentId, 'effort');
     const managed = store.managedOf?.(id);
     const lane = store.recordOf?.(id)?.lane;
+    const title = managed && store.conversationTitle(id);
+    const pinned = store.titlePinned?.(id);
     return () => {
       if (managed) store.setManaged(id, agentId, managed, lane);
       else store.bind(id, agentId);
+      if (title) store.setConversationTitle(id, agentId, title, pinned);
       if (cwd) store.setConversationCwd(id, agentId, cwd);
       if (model) store.setConversationChoice?.(id, agentId, 'model', model);
       if (effort) store.setConversationChoice?.(id, agentId, 'effort', effort);

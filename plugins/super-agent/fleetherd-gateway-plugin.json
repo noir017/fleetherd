@@ -18,7 +18,9 @@
     "optional": [
       "topics.manage",
       "agents.health",
-      "ui.entries"
+      "ui.entries",
+      "events.subscribe",
+      "operations.query"
     ]
   },
   "contributes": {
@@ -277,6 +279,86 @@
         "id": "messages.deliver",
         "title": "Deliver a queued cross-session message with explicit source and workId attribution",
         "params": "{topicId, text, source?, sourceTopicId?, workId?, operationId?}"
+      },
+      {
+        "id": "work.start",
+        "title": "Start a parallel background work session under the pinned primary topic",
+        "params": "{workKey?, title?, agent?, prompt?, cwd?, model?, effort?, operationId?}"
+      },
+      {
+        "id": "work.send",
+        "title": "Send a message or interjection into an active background work session",
+        "params": "{workKey?, topicId?, text, agent?, model?, effort?, queue?, operationId?}"
+      },
+      {
+        "id": "work.list",
+        "title": "List background work sessions and their control/visibility status",
+        "params": "{status?, limit?, refresh?}"
+      },
+      {
+        "id": "work.get",
+        "title": "Get one background work session by workKey or topicId",
+        "params": "{workKey?, topicId?, refresh?}"
+      },
+      {
+        "id": "work.pause",
+        "title": "Pause a single background work session",
+        "params": "{workKey?, topicId?, reason?}"
+      },
+      {
+        "id": "work.resume",
+        "title": "Resume a plugin-paused background work session (never overrides human pause or terminated)",
+        "params": "{workKey?, topicId?, reason?}"
+      },
+      {
+        "id": "work.terminate",
+        "title": "Permanently terminate a background work session (cannot be revived)",
+        "params": "{workKey?, topicId?, reason?}"
+      },
+      {
+        "id": "work.pause_all",
+        "title": "Pause all Super Agent automated work without interrupting human takeovers",
+        "params": "{reason?}"
+      },
+      {
+        "id": "work.resume_all",
+        "title": "Resume plugin-wide pause while preserving per-topic paused and taken_over states",
+        "params": "{reason?}"
+      },
+      {
+        "id": "work.complete",
+        "title": "Mark a background work session complete, release runtime immediately, and schedule or apply archiving",
+        "params": "{workKey?, topicId?, status?, summary?, reportToPrimary?}"
+      },
+      {
+        "id": "work.archive",
+        "title": "Archive (collapse) a completed background work session without affecting ordinary topics",
+        "params": "{workKey?, topicId?, reason?}"
+      },
+      {
+        "id": "work.sweep_archive",
+        "title": "Archive all due completed background work sessions whose archive delay has elapsed",
+        "params": "{nowMs?}"
+      },
+      {
+        "id": "work.reopen",
+        "title": "Reopen an archived (non-terminated) background work session",
+        "params": "{workKey?, topicId?, prompt?}"
+      },
+      {
+        "id": "work.reconcile",
+        "title": "Reconcile managed topic states, in-flight operations (inspecting target topic on unknown), and due archives",
+        "params": "{nowMs?}"
+      },
+      {
+        "id": "history.read_batch",
+        "title": "Read long topic history in bounded paginated batches",
+        "params": "{topicId, since?, maxChars?, pageLimit?, maxPages?}"
+      },
+      {
+        "id": "session.rotate",
+        "title": "Rotate the underlying session at a turn boundary and return a recovery brief of unfinished items only",
+        "params": "{topicId?, workKey?, agent?, cwd?, model?, effort?, reason?, injectBrief?}"
       }
     ]
   }

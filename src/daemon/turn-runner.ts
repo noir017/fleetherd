@@ -29,7 +29,8 @@ import { CompactionNotices } from './compaction-notices.js';
 import { commandSurface } from './delegation-surface.js';
 import type { AgentFactory, AgentFile, AgentImage, AgentSession, AgentStreamHandlers, AgentUsage, FollowUpSink, TurnAnchor, TurnFile, TurnImage } from './agent.js';
 import { CLOSED_BEFORE_DONE, promptUndelivered, TurnFailure } from './agent.js';
-import { promptIdOf } from './failed-input.js';
+import { offersReconnect } from './agent-reconnect.js';
+import { promptIdOf, type FailedTurnInput, type KeptFailure } from './failed-input.js';
 import { retryButtons } from '../core/turn-retry.js';
 import { undeliveredLine } from '../core/topic-stage.js';
 import { StreamBuffer } from '../core/stream-buffer.js';
@@ -349,9 +350,10 @@ export interface TurnRunnerDeps {
   recordTurnStart?(id: ConversationId): void;
   /**
    * How the turn ended — what the person's list of things to do is built from, and what
-   * `hooks.turnFailed` acts on. Called exactly once per recordTurnStart, on every way out.
+   * `hooks.turnFailed` acts on. Called exactly once per recordTurnStart, on every way out. `alone`: a
+   * reconnect or a Retry, which took nothing of what is held for the next turn along.
    */
-  recordTurnEnd?(id: ConversationId, end: TurnEnd): void;
+  recordTurnEnd?(id: ConversationId, end: TurnEnd, alone: boolean): void;
   /**
    * An out-of-turn follow-up burst finished normally (`close('done')`). Separate from
    * `recordTurnEnd`: ordinary topics do not treat background output as a conversation turn,
@@ -378,12 +380,7 @@ export interface TurnRunnerDeps {
    * (FailedInputs.failed). Answers the Retry id the ❌ notice's buttons carry, and how many messages
    * are held for the next turn — which the notice says, since the agent has not read them.
    */
-  keepFailedInput?(
-    id: ConversationId,
-    failure: { input: InboundMessage[]; undelivered: boolean; agentId: string }
-  ): { retryId?: string; held: number };
-  /** Record a reconnect-only retry handle when a failed reconnect turn has no saved input. */
-  keepInterrupted?(id: ConversationId, agentId: string): string;
+  keepFailedInput?(id: ConversationId, failure: FailedTurnInput): KeptFailure;
   /** The ❌ notice for Retry record `retryId` went out with its buttons (FailedInputs.noticeSent). */
   failureNoticeSent?(retryId: string, notice: { platformId: string; ref: MessageRef; text: string }): void;
   /**
@@ -819,7 +816,9 @@ export class TurnRunner {
     // turn is still started by `own` — its trigger, and the person's words reported for it, are the
     // new ones; the held messages were reported when they were first sent.
     // Not once a `/stop` landed: this turn sends nothing, and they stay for the one that does.
-    const batch = isReconnect || signal?.aborted ? own : this.withUndelivered(conversationId, own);
+    // Nor with a Retry, which goes as the message it was: with others before it, it would be a new one.
+    const alone = isReconnect || own.every((m) => m.deliveryId !== undefined);
+    const batch = alone || signal?.aborted ? own : this.withUndelivered(conversationId, own);
 
     const sessionToken = this.deps.tokenFor(conversationId);
     const agentId = this.deps.agentIdOf(conversationId);
@@ -993,7 +992,8 @@ export class TurnRunner {
         address,
         input: turn.input,
         agentId,
-        supportsReconnect: agent.supportsReconnect?.() === true,
+        reconnecting: isReconnect,
+        supportsReconnect: isReconnect || agent.supportsReconnect?.() === true,
       });
       throw err;
     } finally {
@@ -1001,7 +1001,7 @@ export class TurnRunner {
       await releaseTyping();
       // After typing is released, so a platform listing what needs a person sees the turn's end and
       // its outcome together rather than "failed" over a dot that still says running.
-      if (!closed()) this.reportEnd(conversationId, withTurn(end, historyTurn));
+      if (!closed()) this.reportEnd(conversationId, withTurn(end, historyTurn), alone);
       // The permanent record, in every way out — including the failure path that rethrows above,
       // which is why this is in the finally rather than after the try.
       this.closeHistoryTurn(conversationId, turnId, historyKind, end, turnAnchor);
@@ -1052,16 +1052,17 @@ export class TurnRunner {
       address: ConversationAddress;
       input: InboundMessage[];
       agentId: string;
-      supportsReconnect?: boolean;
+      reconnecting: boolean;
+      supportsReconnect: boolean;
     }
   ): Promise<TurnEnd> {
     // Kept before anything is said, because the notice says what became of it: held for the next
     // turn when the agent never received it, and offered to Retry either way (FailedInputs).
     const undelivered = promptUndelivered(err);
-    const kept = this.keepFailedInput(conversationId, { input: t.input, undelivered, agentId: t.agentId });
-    const canReconnect = !undelivered && t.supportsReconnect === true && !isReconnectUnavailable(err);
-    const retryId = kept.retryId ?? (canReconnect ? this.deps.keepInterrupted?.(conversationId, t.agentId) : undefined);
-    const canResend = kept.retryId !== undefined;
+    const { reconnecting } = t;
+    const reconnect = t.supportsReconnect && offersReconnect(err, { undelivered, reconnecting });
+    const kept = this.keepFailedInput(conversationId, { input: t.input, undelivered, agentId: t.agentId, reconnect });
+    const { retryId } = kept;
     // Log error detail (InboundMerger only adds a ❌ reaction, keeping no reason).
     console.error(`[turn] ${conversationId} turn failed:`, err instanceof Error ? err.stack ?? err.message : err);
     // Deliver what the turn DID produce before saying it failed — the same clean finalize a
@@ -1087,16 +1088,17 @@ export class TurnRunner {
     const short = reason.length > FAILURE_NOTICE_CHARS ? reason.slice(0, FAILURE_NOTICE_CHARS - 1) + '…' : reason;
     // Said after the cap, so a long error cannot cut it off: whether the agent has this message
     // is what decides the person's next move.
-    const notice = `${tRuntime(this.locale, 'turnFailedPrefix')}: ${short}${undelivered ? `\n${undeliveredLine(kept.held, this.locale)}` : ''}`;
+    const unread = reconnecting ? tRuntime(this.locale, 'reconnectNothingSent') : undeliveredLine(kept.held, this.locale);
+    const notice = `${tRuntime(this.locale, 'turnFailedPrefix')}: ${short}${undelivered ? `\n${unread}` : ''}`;
     const sent = await this.sendFailureNotice(t.platform, t.address, notice, retryId, {
-      reconnect: canReconnect,
-      resend: canResend,
+      reconnect: kept.reconnect,
+      resend: !kept.bare,
     }).catch((e) => {
       console.error('[turn] failed to send error notice:', e instanceof Error ? e.message : e);
       return undefined;
     });
     if (sent && retryId) this.deps.failureNoticeSent?.(retryId, { platformId: t.platformId, ref: sent, text: notice });
-    return { kind: 'failed', error: err, ...(undelivered ? { undelivered: { held: kept.held } } : {}) };
+    return { kind: 'failed', error: err, ...(undelivered && !reconnecting ? { undelivered: { held: kept.held } } : {}) };
   }
 
   /** beginHistoryTurn, never allowed to break the turn it describes. */
@@ -1148,10 +1150,7 @@ export class TurnRunner {
   }
 
   /** keepFailedInput, likewise: a turn that cannot keep its input still fails the way it did. */
-  private keepFailedInput(
-    conversationId: ConversationId,
-    failure: { input: InboundMessage[]; undelivered: boolean; agentId: string }
-  ): { retryId?: string; held: number } {
+  private keepFailedInput(conversationId: ConversationId, failure: FailedTurnInput): KeptFailure {
     try {
       return this.deps.keepFailedInput?.(conversationId, failure) ?? { held: 0 };
     } catch (e) {
@@ -1209,9 +1208,9 @@ export class TurnRunner {
   }
 
   /** recordTurnEnd, likewise. */
-  private reportEnd(conversationId: ConversationId, end: TurnEnd): void {
+  private reportEnd(conversationId: ConversationId, end: TurnEnd, alone: boolean): void {
     try {
-      this.deps.recordTurnEnd?.(conversationId, end);
+      this.deps.recordTurnEnd?.(conversationId, end, alone);
     } catch (e) {
       console.error('[turn] recordTurnEnd failed:', e instanceof Error ? e.message : e);
     }
@@ -2655,14 +2654,4 @@ export class TurnRunner {
       return { prompt: typed, images: [], files: [] };
     }
   }
-}
-
-/** Failures where the remote page/session does not have the turn, so reconnecting would loop. */
-function isReconnectUnavailable(err: unknown): boolean {
-  const msg = err instanceof Error ? err.message : String(err);
-  return (
-    /disappeared from the page/i.test(msg) ||
-    /did not show this message within/i.test(msg) ||
-    /shows a different latest message/i.test(msg)
-  );
 }

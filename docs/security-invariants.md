@@ -402,6 +402,18 @@ before. What it costs: under `false` an agent in any of the person's conversatio
 authorized, through that plugin's action, for agents, directories and commands with no tap; the
 record card shows what (`src/daemon/plugins/scope-grants.test.ts`, `src/daemon/delegation.test.ts`).
 
+**Built-in `super-agent` unified work-session authorization** (`daemon/plugins/topics.ts`
+`createSuperAgentWorkSessionAuthorizer`, `daemon/daemon.ts`). Enabling the built-in `super-agent`
+plugin in `config.yaml` grants it autonomous dispatch for its own `topics.open`/`topics.send`
+work sessions even when ordinary `delegation.confirm` is `true` or `'first'`, without weakening
+ordinary `delegation.confirm` or other plugins' `grants.scope` / `ptp:` confirmation-card
+requirements. Hard boundaries: `private: true` agents are always denied (`private_agent`) on
+`topics.ensure`, `topics.open`, `topics.send`, and `topics.reset`; only the enabled, ready `super-agent` plugin
+receives this authorization (other plugins still require a valid scope grant or human tap);
+plugin-wide `pause-all`, per-topic human `pause` / `taken_over` / `terminated` states, and
+cross-plugin topic ownership isolation remain strictly enforced
+(`src/daemon/plugins/topics-super-agent-auth.test.ts`).
+
 ## 7. Push endpoints
 
 **The web UI POSTs only to push services.** A push subscription's endpoint is a URL a browser chose,
@@ -536,11 +548,11 @@ the web UI. What holds it:
 - **Opt-in trust per caller (`trusted: true`, default `false`).** By default (`trusted: false`),
   callers get only read-only `skills` (`search`/`show`), read-only `sessions`, read-only
   `fetch_file` (a file the web UI shows in a topic the caller may act from, never one only an
-  agent's own text names — `WebRoom.publishedIn`), and `tasks` minus `task-send`,
+  agent's own text names — `WebRoom.publishedIn`), and `tasks` minus `task-send` / `task-reconnect`,
   with every sub-task waiting on the Start card; write/admin tools (`schedule`, `send_file`,
   `messages`, `gateway`, `iterate`, `plugins`) are refused at config load and at call time. When the operator explicitly
   sets `trusted: true` on a caller (e.g. a hosted web agent behind a private MCP proxy), `skills`
-  unlocks full CRUD/history/revert, `tasks` unlocks `send` (`interrupt`/`forward`), full `read`
+  unlocks full CRUD/history/revert, `tasks` unlocks `send` (`interrupt`/`forward`), `reconnect`, full `read`
   filters, and `/setting delegation` on `hosted` (`agents:`) topics, and the caller may also be
   granted `schedule`, `send_file`, `messages`, `gateway`, `iterate` (decided with the operator on
   2026-12-27), and `plugins` (decided with the operator on 2026-12-31). Both `iterate` and `plugins`

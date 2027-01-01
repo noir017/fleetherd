@@ -601,6 +601,8 @@ type ReadTopicMessagesParams struct {
 	SinceMessageID int64  `json:"sinceMessageId,omitempty"`
 	Limit          int    `json:"limit,omitempty"`
 	IncludeTools   bool   `json:"includeTools,omitempty"`
+	// FromStart forces sinceMessageId=0 to be serialized on the wire for oldest-first pagination.
+	FromStart bool `json:"-"`
 }
 
 // TopicMessageItem is one verbatim message row returned by topics.read-messages.
@@ -669,6 +671,19 @@ func (p *Plugin) CreateOrdinaryTopic(ctx context.Context, params CreateOrdinaryT
 
 // ReadTopicMessages reads live status and incremental messages from any non-private topic.
 func (p *Plugin) ReadTopicMessages(ctx context.Context, params ReadTopicMessagesParams, opts ...CallOptions) (ReadTopicMessagesResult, error) {
+	if params.FromStart && params.SinceMessageID == 0 {
+		wire := map[string]any{
+			"topicId":        params.TopicID,
+			"sinceMessageId": int64(0),
+		}
+		if params.Limit > 0 {
+			wire["limit"] = params.Limit
+		}
+		if params.IncludeTools {
+			wire["includeTools"] = true
+		}
+		return callTopicRPC[ReadTopicMessagesResult](p, ctx, MethodTopicsReadMessages, wire, opts...)
+	}
 	return callTopicRPC[ReadTopicMessagesResult](p, ctx, MethodTopicsReadMessages, params, opts...)
 }
 

@@ -55,7 +55,7 @@ export interface ConversationWorkdir {
   path: string;
   host?: string;
   /** Bound agent and harness; absent while nothing has bound one (path/host fall back to default). */
-  agent?: { id: string; harness: string; canFork?: boolean };
+  agent?: { id: string; harness: string; canFork?: boolean; /** There is a turn of its to follow (`/reconnect`). */ reconnect?: boolean };
 }
 
 /** What a gateway plugin may claim via `contributes.topicSection`: a page of its own that lists its topics. */

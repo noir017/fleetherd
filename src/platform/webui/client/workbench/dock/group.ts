@@ -119,7 +119,7 @@ export function pickAdjacentTabId(panels: readonly string[], removedIndex: numbe
 
 function actionsKey(actions: readonly PanelHeaderAction[]): string {
   return JSON.stringify(
-    actions.map((a) => [a.id, a.title, a.icon, a.active ?? null, a.badge ?? null, a.danger ?? false]),
+    actions.map((a) => [a.id, a.title, a.icon, a.active ?? null, a.badge ?? null, a.danger ?? false, a.disabledReason ?? null, a.hint ?? null]),
   );
 }
 
@@ -782,11 +782,13 @@ export class EditorGroup implements Disposable {
     for (const action of panel.actions) {
       const btn = this._doc.createElement('button');
       btn.type = 'button';
-      btn.className = `wb-icon-btn wb-group-action${action.active ? ' is-active' : ''}${action.danger ? ' is-danger' : ''}`;
+      btn.className = `wb-icon-btn wb-group-action${action.active ? ' is-active' : ''}${action.danger ? ' is-danger' : ''}${action.disabledReason ? ' is-disabled' : ''}`;
       btn.dataset.actionId = action.id;
       btn.dataset.dndIgnore = '1';
-      btn.title = action.title;
+      const more = action.disabledReason ?? action.hint;
+      btn.title = more ? `${action.title} · ${more}` : action.title;
       btn.setAttribute('aria-label', action.title);
+      if (action.disabledReason) btn.setAttribute('aria-disabled', 'true');
       if (action.active !== undefined) btn.setAttribute('aria-pressed', String(action.active));
       btn.innerHTML = action.icon;
       if (action.badge != null && action.badge !== '' && action.badge !== 0) {

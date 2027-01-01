@@ -541,6 +541,7 @@ const IpcActionSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('iterate-jobs'), id: z.string().min(1).max(40).optional(), n: z.number().int().positive().max(99_999).optional() }).strict(),
   z.object({ kind: z.literal('task-status'), topic: z.string().min(1).max(200) }).strict(),
   z.object({ kind: z.literal('task-stop'), topic: z.string().min(1).max(200) }).strict(),
+  z.object({ kind: z.literal('task-reconnect'), topic: z.string().min(1).max(200) }).strict(),
   // The conversation library (history/store.ts). A search query is words, not SQL; the bounds
   // only keep a malformed request from carrying a megabyte. None takes a channel: the library is
   // every conversation the gateway has carried, and a target would mean "search somewhere else".
@@ -802,6 +803,7 @@ export type IpcAction =
   | { kind: 'iterate-op'; id?: string; op: IterateOp }
   | { kind: 'task-status'; topic: string }
   | { kind: 'task-stop'; topic: string }
+  | { kind: 'task-reconnect'; topic: string }
   | { kind: 'sessions-search'; query: string; agent?: string; days?: number; limit?: number; tools?: boolean }
   | {
       kind: 'sessions-read';
@@ -1216,7 +1218,7 @@ export interface TaskNewResult {
   result: string;
 }
 
-/** Response body for task-send and task-stop: what happened, in a sentence for the agent that asked. */
+/** Response body for task-send, task-stop and task-reconnect: what happened, in a sentence for the agent that asked. */
 export interface TaskActionResult {
   topic: string;
   result: string;

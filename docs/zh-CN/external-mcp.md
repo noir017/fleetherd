@@ -74,7 +74,7 @@ FLEETHERD_MCP_GEMINI_TOKEN=<至少 24 个随机字符，比如 openssl rand -hex
 如果调用方额外配置了 `agents:`（例如 `agents: [gemini-task]`，同时匹配 `gemini-task` 与
 `gemini-task@<host>`；也支持通配 `*` 与排除 `!<名称>`，如 `agents: ["*", "!muse"]`，排除项无论顺序如何都优先），
 跑在真实话题里的 `connect` 智能体可以直接把当前话题 id 传给 `tasks new` / `list`，
-无需先调 `open` 新建空协调话题。子任务提议仍必弹 Start 确认卡、仍禁用 `task-send`，但子任务会直接挂在当前对话下，
+无需先调 `open` 新建空协调话题。子任务提议仍必弹 Start 确认卡、仍禁用 `task-send` 与 `task-reconnect`，但子任务会直接挂在当前对话下，
 完成后也会自动唤醒该智能体汇报结果。话题 id 只在它的第一条消息里告诉它；网页压缩过对话、它不记得了，就不带 `topic`
 调 `tasks list`，会列出这些智能体此刻正在回答的话题和标题；调用方同时有 `sessions` 时，还带上正在回答的那句话。
 
@@ -86,7 +86,7 @@ FLEETHERD_MCP_GEMINI_TOKEN=<至少 24 个随机字符，比如 openssl rand -hex
 
 对由你本人直接控制、走私有 MCP 代理接入的主力智能体（如 `gwt`），可在对应 `callers` 项加上 `trusted: true`：
 
-- **`tasks`**：开放 `send`（含 `interrupt` / `forward`）、`read` 补齐 `role` / `turns` / `since` / `grep`；在 `agents:` 命中的真实话题下遵循网关的 `/setting delegation` 设置（不再强制每次弹 Start 卡）。
+- **`tasks`**：开放 `send`（含 `interrupt` / `forward`）、`reconnect`（接着收失联的子任务）、`read` 补齐 `role` / `turns` / `since` / `grep`；在 `agents:` 命中的真实话题下遵循网关的 `/setting delegation` 设置（不再强制每次弹 Start 卡）。
 - **`skills`**：在同一个工具里开放完整读写与管理（`create / patch / write-file / remove-file / list / categories / history / revert / archive / restore / pin / unpin`），可修改 `fleetherd-resident`。
 - **`sessions`**：开放 `send`，[给另一个会话的智能体发消息](conversation-history.md#向另一个会话投递消息)，迭代的主 agent 也收得到。`topic` 填 `agents:` 命中的真实话题时，遵循 `/setting delegation`，等于那个话题里的智能体自己发的；从别处发，都要你在 `topic` 里的卡片上点一下。
 - **扩展工具**（仅 `trusted: true` 时允许在 `tools` 中配置）：
