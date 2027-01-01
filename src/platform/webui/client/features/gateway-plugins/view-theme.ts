@@ -21,6 +21,7 @@ const CORE_FH_TOKEN_NAMES: readonly string[] = [
   '--fh-link',
   '--fh-input',
   '--fh-input-line',
+  '--fh-search',
   '--fh-placeholder',
   '--fh-btn2',
   '--fh-btn2-hover',

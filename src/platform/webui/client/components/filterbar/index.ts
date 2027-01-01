@@ -7,6 +7,7 @@ import type { OverlayManager } from '../../services/overlays.js';
 import type { StorageService } from '../../services/storage.js';
 import { createMenu, type MenuController, type MenuEntry } from '../menu/index.js';
 import { asNode, type IconInput, renderIcon } from '../shared.js';
+import '../searchbox/index.js';
 
 export type FilterBarSortDir = 'asc' | 'desc' | '';
 
@@ -52,8 +53,6 @@ export interface FilterBarState {
 }
 
 export interface FilterBarIcons {
-  readonly search?: IconInput;
-  readonly cross?: IconInput;
   readonly filter?: IconInput;
   readonly sort?: IconInput;
   readonly arrowUp?: IconInput;
@@ -71,6 +70,8 @@ export interface FilterBarOptions {
   readonly groups?: readonly FilterBarGroup[];
   readonly sort?: FilterBarSortDef | null;
   readonly groupBy?: FilterBarGroupByDef | null;
+  /** A search box of the caller's own: the bar's buttons go into it and the bar draws none. */
+  readonly searchBox?: HTMLElement;
   readonly icons?: FilterBarIcons;
   readonly overlays?: OverlayManager;
   readonly storage?: StorageService | FilterBarStorageAdapter | null;
@@ -250,7 +251,6 @@ interface FilterBarViewModel {
   readonly counts: { shown: number; total: number } | null;
   readonly showSummary: boolean;
   readonly onQueryInput: (val: string) => void;
-  readonly onQueryClear: () => void;
   readonly onTogglePanel: () => void;
   readonly onToggleSort: (anchor: HTMLElement) => void;
   readonly onToggleChip: (groupId: string, value: string) => void;
@@ -303,7 +303,7 @@ function renderFilterBarSort(vm: FilterBarViewModel): TemplateResult | typeof no
   const sortIcon = vm.icons.sort ? renderIcon(vm.icons.sort, 'fh-icon') : renderIcon(icon('sort'), 'fh-icon');
   return html`<button
     type="button"
-    class="fh-fb-sort-btn fh-btn fh-btn--secondary fh-btn--icon"
+    class="fh-fb-sort-btn fh-search-btn"
     aria-haspopup="menu"
     aria-expanded=${vm.sortMenuOpen ? 'true' : 'false'}
     title=${sortTitle}
@@ -312,45 +312,43 @@ function renderFilterBarSort(vm: FilterBarViewModel): TemplateResult | typeof no
   >${sortIcon}</button>`;
 }
 
-function renderFilterBarTemplate(vm: FilterBarViewModel): TemplateResult {
-  const hasPanel = vm.panelGroups.length > 0 || vm.groupByOptions.length > 0;
-  return html`<div class="fh-fb-row">
-    <div class="fh-fb-search">
-      ${renderIcon(vm.icons.search, 'fh-fb-search-icon')}
-      <input
-        class="fh-fb-q"
-        type="text"
-        autocomplete="off"
-        spellcheck="false"
-        .value=${vm.st.q}
-        placeholder=${vm.placeholder}
-        aria-label=${vm.placeholder}
-        @input=${(ev: Event) => vm.onQueryInput((ev.currentTarget as HTMLInputElement).value)}
-      />
-      <button
+const hasFilterPanel = (vm: FilterBarViewModel): boolean =>
+  vm.panelGroups.length > 0 || vm.groupByOptions.length > 0;
+
+function renderFilterBarTools(vm: FilterBarViewModel): TemplateResult {
+  const label = tr('common.filter');
+  return html`${hasFilterPanel(vm)
+    ? html`<button
         type="button"
-        class="fh-fb-qclear"
-        title=${tr('common.clearSearch')}
-        aria-label=${tr('common.clearSearch')}
-        ?hidden=${!vm.st.q}
-        @click=${vm.onQueryClear}
-      >${vm.icons.cross ? renderIcon(vm.icons.cross, 'fh-icon') : html`<span aria-hidden="true">×</span>`}</button>
-    </div>
-    ${hasPanel
-      ? html`<button
-          type="button"
-          class=${`fh-fb-filter fh-btn fh-btn--secondary${vm.panelActive ? ' is-active' : ''}`}
-          aria-expanded=${vm.st.open ? 'true' : 'false'}
-          title=${tr('common.filter')}
-          @click=${vm.onTogglePanel}
-        >
-          ${renderIcon(vm.icons.filter, 'fh-icon')}
-          <span>${tr('common.filter')}</span>
-          <span class="fh-fb-dot" ?hidden=${!vm.panelActive}></span>
-        </button>`
-      : nothing}
-    ${renderFilterBarSort(vm)}
-  </div>
+        class=${`fh-fb-filter fh-search-btn${vm.panelActive ? ' is-active' : ''}`}
+        aria-expanded=${vm.st.open ? 'true' : 'false'}
+        title=${label}
+        aria-label=${label}
+        @click=${vm.onTogglePanel}
+      >${renderIcon(vm.icons.filter ?? icon('filter'), 'fh-icon')}<span class="fh-fb-dot" ?hidden=${!vm.panelActive}></span></button>`
+    : nothing}
+  ${renderFilterBarSort(vm)}`;
+}
+
+function renderFilterBarSearch(vm: FilterBarViewModel): TemplateResult {
+  return html`<fh-search>
+    <input
+      class="fh-fb-q"
+      type="text"
+      autocomplete="off"
+      spellcheck="false"
+      .value=${vm.st.q}
+      placeholder=${vm.placeholder}
+      aria-label=${vm.placeholder}
+      @input=${(ev: Event) => vm.onQueryInput((ev.currentTarget as HTMLInputElement).value)}
+    />
+    ${renderFilterBarTools(vm)}
+  </fh-search>`;
+}
+
+function renderFilterBarTemplate(vm: FilterBarViewModel, ownSearch: boolean): TemplateResult {
+  const hasPanel = hasFilterPanel(vm);
+  return html`${ownSearch ? renderFilterBarSearch(vm) : nothing}
   <div class="fh-fb-pins" ?hidden=${vm.pinnedGroups.length === 0}>
     ${vm.pinnedGroups.map(
       (g) => html`<div class="fh-fb-chips" role="group" aria-label=${g.label}>
@@ -427,6 +425,7 @@ function toggleFilterSelection(st: FilterBarState, groupId: string, value: strin
 function handleFilterBarKeydown(
   ev: KeyboardEvent,
   root: HTMLElement,
+  tools: HTMLElement,
   st: FilterBarState,
   onClearQuery: () => void,
   onClosePanel: () => void,
@@ -444,7 +443,7 @@ function handleFilterBarKeydown(
   const targetNode = asNode(ev.target);
   const panel = root.querySelector('.fh-fb-panel');
   if (targetNode && panel?.contains(targetNode)) {
-    focusSafely(root.querySelector<HTMLElement>('.fh-fb-filter'));
+    focusSafely(tools.querySelector<HTMLElement>('.fh-fb-filter'));
   }
   ev.preventDefault();
   ev.stopPropagation();
@@ -452,14 +451,14 @@ function handleFilterBarKeydown(
 
 function handleFilterBarOutsideClick(
   ev: MouseEvent,
-  root: HTMLElement,
+  roots: readonly HTMLElement[],
   st: FilterBarState,
   onClosePanel: () => void,
 ): void {
   if (!st.open) return;
   const path = ev.composedPath ? ev.composedPath() : [];
   const targetNode = asNode(ev.target);
-  if (path.includes(root) || (targetNode && root.contains(targetNode))) return;
+  if (roots.some((root) => path.includes(root) || (targetNode && root.contains(targetNode)))) return;
   onClosePanel();
 }
 
@@ -479,12 +478,23 @@ function createSortMenu(
   });
 }
 
+/** The buttons' place in a search box that is not the bar's own. */
+function addGuestTools(searchBox: HTMLElement, doc: Document): HTMLElement {
+  const tools = doc.createElement('span');
+  tools.className = 'fh-search-tools';
+  searchBox.append(tools);
+  return tools;
+}
+
 export function createFilterBar(
   opts: FilterBarOptions,
   doc: Document = document,
 ): FilterBarController {
   const root = doc.createElement('div');
   root.className = `fh-filterbar${opts.className ? ` ${opts.className}` : ''}`;
+
+  const guestTools = opts.searchBox ? addGuestTools(opts.searchBox, doc) : null;
+  const roots = guestTools ? [root, guestTools] : [root];
 
   const icons = opts.icons ?? {};
   const listeners = new DisposableStore();
@@ -500,6 +510,7 @@ export function createFilterBar(
   const st = loadState(opts.key, sortDef, groupByDef, opts.storage);
 
   const snapshot = (): FilterBarState => snapshotFilterState(st, groups);
+  const clearQuery = (): void => { st.q = ''; emit(); };
   const hasSel = (): boolean => groups.some((g) => Boolean(st.sel[g.id]?.length));
   const panelHasSel = (): boolean => groups.some((g) => !g.pinned && Boolean(st.sel[g.id]?.length));
   const isActive = (): boolean => st.q.trim() !== '' || hasSel();
@@ -564,41 +575,37 @@ export function createFilterBar(
     emit();
   };
 
+  const onKeydown = (ev: KeyboardEvent): void =>
+    handleFilterBarKeydown(ev, root, guestTools ?? root, st, clearQuery, closePanel);
+  for (const el of roots) listeners.add(addDisposableListener(el, 'keydown', onKeydown));
   listeners.add(
-    addDisposableListener(root, 'keydown', (ev: KeyboardEvent) =>
-      handleFilterBarKeydown(ev, root, st, () => { st.q = ''; emit(); }, closePanel),
-    ),
-  );
-  listeners.add(
-    addDisposableListener(doc, 'click', (ev: MouseEvent) => handleFilterBarOutsideClick(ev, root, st, closePanel)),
+    addDisposableListener(doc, 'click', (ev: MouseEvent) => handleFilterBarOutsideClick(ev, roots, st, closePanel)),
   );
 
   const paint = (): void => {
-    render(
-      renderFilterBarTemplate({
-        st,
-        placeholder: placeholder || tr('common.search'),
-        icons,
-        pinnedGroups: groups.filter((g) => g.pinned),
-        panelGroups: groups.filter((g) => !g.pinned),
-        panelActive: panelHasSel(),
-        sortDef,
-        sortOptions,
-        sortMenuOpen: sortMenu?.isOpen() ?? false,
-        groupByLabel,
-        groupByOptions,
-        counts,
-        showSummary: isActive() && counts !== null,
-        onQueryInput: (val) => { st.q = val; emit(); },
-        onQueryClear: () => { st.q = ''; emit(); focusSafely(root.querySelector<HTMLElement>('.fh-fb-q')); },
-        onTogglePanel: togglePanel,
-        onToggleSort: toggleSort,
-        onToggleChip: toggleChip,
-        onPickGroupBy: (val) => { if (st.groupBy !== val) { st.groupBy = val; emit(); } },
-        onClearAll: clear,
-      }),
-      root,
-    );
+    const vm: FilterBarViewModel = {
+      st,
+      placeholder: placeholder || tr('common.search'),
+      icons,
+      pinnedGroups: groups.filter((g) => g.pinned),
+      panelGroups: groups.filter((g) => !g.pinned),
+      panelActive: panelHasSel(),
+      sortDef,
+      sortOptions,
+      sortMenuOpen: sortMenu?.isOpen() ?? false,
+      groupByLabel,
+      groupByOptions,
+      counts,
+      showSummary: isActive() && counts !== null,
+      onQueryInput: (val) => { st.q = val; emit(); },
+      onTogglePanel: togglePanel,
+      onToggleSort: toggleSort,
+      onToggleChip: toggleChip,
+      onPickGroupBy: (val) => { if (st.groupBy !== val) { st.groupBy = val; emit(); } },
+      onClearAll: clear,
+    };
+    render(renderFilterBarTemplate(vm, !guestTools), root);
+    if (guestTools) render(renderFilterBarTools(vm), guestTools);
   };
 
   paint();
@@ -630,6 +637,7 @@ export function createFilterBar(
       listeners.dispose();
       render(nothing, root);
       root.remove();
+      guestTools?.remove();
     },
   };
 }

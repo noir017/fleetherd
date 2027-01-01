@@ -166,7 +166,6 @@ class HistoryEditorPanel implements HistoryEditorInstance {
   private readonly findCount: HTMLElement;
   private readonly prevBtn: HTMLButtonElement;
   private readonly nextBtn: HTMLButtonElement;
-  private readonly clearFindBtn: HTMLButtonElement;
   private readonly noteHost: HTMLElement;
   private readonly logEl: HTMLElement;
   private readonly roNotice: NoticeController;
@@ -210,9 +209,11 @@ class HistoryEditorPanel implements HistoryEditorInstance {
 
     const findBar = this.doc.createElement('div');
     findBar.className = 'wb-history-find';
+    const findBox = this.doc.createElement('fh-search');
+    findBox.className = 'wb-history-find-box';
     this.findInput = this.doc.createElement('input');
     this.findInput.type = 'text';
-    this.findInput.className = 'fh-input wb-history-find-input';
+    this.findInput.className = 'wb-history-find-input';
     this.findInput.placeholder = tr('common.search');
     this.findInput.setAttribute('aria-label', tr('common.search'));
     this.findCount = this.doc.createElement('span');
@@ -221,9 +222,8 @@ class HistoryEditorPanel implements HistoryEditorInstance {
     const icons = resolveHistoryIcons(deps);
     this.prevBtn = this.makeIconBtn('wb-history-find-prev', tr('common.prev'), icons.arrowUp, true);
     this.nextBtn = this.makeIconBtn('wb-history-find-next', tr('common.next'), icons.arrowDown, true);
-    this.clearFindBtn = this.makeIconBtn('wb-history-find-clear', tr('common.clearSearch'), icons.cross, false);
-    this.clearFindBtn.hidden = true;
-    findBar.append(this.findInput, this.findCount, this.prevBtn, this.nextBtn, this.clearFindBtn);
+    findBox.append(this.findInput);
+    findBar.append(findBox, this.findCount, this.prevBtn, this.nextBtn);
 
     this.noteHost = this.doc.createElement('div');
     this.noteHost.className = 'wb-history-note';
@@ -295,13 +295,6 @@ class HistoryEditorPanel implements HistoryEditorInstance {
     );
     this.listeners.add(addDisposableListener(this.prevBtn, 'click', () => this.stepMatch(-1)));
     this.listeners.add(addDisposableListener(this.nextBtn, 'click', () => this.stepMatch(1)));
-    this.listeners.add(
-      addDisposableListener(this.clearFindBtn, 'click', () => {
-        this.findInput.value = '';
-        this.runFind('');
-        this.findInput.focus();
-      }),
-    );
     this.listeners.add(
       addDisposableListener(this.element, 'keydown', (e) => {
         if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'f') {
@@ -452,7 +445,6 @@ class HistoryEditorPanel implements HistoryEditorInstance {
   }
 
   private runFind(query: string, opts: RunFindOptions = {}): void {
-    this.clearFindBtn.hidden = !query;
     this.findSplitTerms = Boolean(opts.splitTerms);
     this.matches = highlightMatches(this.logEl, query, this.findSplitTerms);
     if (opts.targetMessage !== undefined) {
@@ -650,8 +642,6 @@ class HistoryEditorPanel implements HistoryEditorInstance {
     this.prevBtn.setAttribute('aria-label', tr('common.prev'));
     this.nextBtn.title = tr('common.next');
     this.nextBtn.setAttribute('aria-label', tr('common.next'));
-    this.clearFindBtn.title = tr('common.clearSearch');
-    this.clearFindBtn.setAttribute('aria-label', tr('common.clearSearch'));
     this.findCount.textContent = formatMatchCount(
       this.matchIndex >= 0 ? this.matchIndex + 1 : 0,
       this.matches.length,

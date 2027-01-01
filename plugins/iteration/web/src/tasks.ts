@@ -228,11 +228,11 @@ export class TasksTab implements RowHost {
     const workers = this.board?.iteration.workers ?? [];
     ui.render(
       ui.html`<div class="itp-toolbar-row">
-          <label class="itp-search">${ic(ui, 'search')}<input type="search" class="fh-input" placeholder=${t('search')} aria-label=${t('search')} .value=${s.q}
+          <fh-search class="itp-search"><input type="search" placeholder=${t('search')} aria-label=${t('search')} .value=${s.q}
             @input=${(ev: Event) => {
               s.q = (ev.target as HTMLInputElement).value;
               this.draw();
-            }}></label>
+            }}></fh-search>
           ${this.addable() && !s.adding ? ui.html`<button type="button" class="fh-btn fh-btn--secondary" @click=${() => this.openAdd()}>${ic(ui, 'plus')}<span>${t('addTask')}</span></button>` : ui.nothing}
         </div>
         ${s.adding

@@ -143,6 +143,8 @@ export {
   type QuickPickOptions,
 } from './quickpick/index.js';
 
+export { defineSearchElement, SEARCH_TAG } from './searchbox/index.js';
+
 export {
   openBottomSheet,
   type BottomSheetAction,

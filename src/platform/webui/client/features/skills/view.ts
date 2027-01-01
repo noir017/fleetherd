@@ -308,8 +308,6 @@ class SkillsViewPanel implements SkillPanelComponent {
         groups: [],
         sort: buildSkillSortDef(),
         icons: {
-          search: getSkillIcon(icons, 'search'),
-          cross: getSkillIcon(icons, 'cross'),
           filter: getSkillIcon(icons, 'filter'),
           sort: getSkillIcon(icons, 'sort'),
           arrowUp: getSkillIcon(icons, 'arrowUp'),

@@ -21,6 +21,7 @@
   --fh-link:#4daafc;
   --fh-input:#1f1f1f;
   --fh-input-line:#343434;
+  --fh-search:rgba(255,255,255,.065);
   --fh-placeholder:#989898;
   --fh-btn2:#262626;
   --fh-btn2-hover:#303030;
@@ -302,6 +303,7 @@
   --fh-link:#005fb8;
   --fh-input:#ffffff;
   --fh-input-line:#d4d4d1;
+  --fh-search:rgba(0,0,0,.04);
   --fh-placeholder:#767676;
   --fh-btn2:#eeeeec;
   --fh-btn2-hover:#e2e2df;
@@ -564,6 +566,7 @@
   --fh-link:#005fb8;
   --fh-input:#ffffff;
   --fh-input-line:#d4d4d1;
+  --fh-search:rgba(0,0,0,.04);
   --fh-placeholder:#767676;
   --fh-btn2:#eeeeec;
   --fh-btn2-hover:#e2e2df;

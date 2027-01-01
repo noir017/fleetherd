@@ -279,12 +279,9 @@ class SchedulesView implements SchedulesViewController {
     this._filterHost.className = 'fh-schedules-filter fh-sidebar-filter';
     this._sessSearchHost = this._doc.createElement('div');
     this._sessSearchHost.className = 'fh-schedules-sess-search';
-    const sessSearchBox = this._doc.createElement('div');
-    sessSearchBox.className = 'fh-search-box';
-    sessSearchBox.innerHTML = icon('search');
+    const sessSearchBox = this._doc.createElement('fh-search');
     this._sessSearchInput = this._doc.createElement('input');
     this._sessSearchInput.type = 'search';
-    this._sessSearchInput.className = 'fh-search-input';
     this._sessSearchInput.placeholder = this._ctx.i18n.t('wb.sched.searchSessions');
     this._sessSearchInput.setAttribute('aria-label', this._ctx.i18n.t('wb.sched.searchSessions'));
     sessSearchBox.appendChild(this._sessSearchInput);
@@ -339,8 +336,6 @@ class SchedulesView implements SchedulesViewController {
         groups: [],
         overlays: deps.overlays,
         icons: {
-          search: icon('search'),
-          cross: icon('cross'),
           filter: icon('filter'),
           sort: icon('sort'),
           arrowUp: icon('arrowUp'),

@@ -81,8 +81,7 @@ export function openKeybindingsDialog(opts: KeybindingsDialogOptions): DialogCon
     render(
       html`
         <div class="fh-palette-kb-toolbar">
-          <div class="fh-palette-kb-search">
-            ${renderPaletteIcon('search', 'fh-palette-kb-search-icon')}
+          <fh-search class="fh-palette-kb-search">
             <input
               type="text"
               class="fh-palette-kb-input"
@@ -96,7 +95,7 @@ export function openKeybindingsDialog(opts: KeybindingsDialogOptions): DialogCon
                 paint();
               }}
             />
-          </div>
+          </fh-search>
           <span class="fh-palette-kb-count">${opts.t('palette.kbCount', { count: total })}</span>
         </div>
         ${renderKeybindingGroups(groups, opts.t)}

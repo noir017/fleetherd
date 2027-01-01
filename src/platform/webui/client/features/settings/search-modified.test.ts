@@ -210,12 +210,11 @@ describe('features/settings search & modified indicators', () => {
 
     // Search by keyword filters rows and updates match count.
     const searchInput = editor.element.querySelector<HTMLInputElement>('.wb-set-search-input')!;
-    const clearBtn = editor.element.querySelector<HTMLButtonElement>('.wb-set-search-clear')!;
+    const clearBtn = editor.element.querySelector<HTMLButtonElement>('.wb-set-search-box .fh-search-clear')!;
     const countEl = editor.element.querySelector<HTMLElement>('.wb-set-search-count')!;
 
     searchInput.value = 'permission';
     searchInput.dispatchEvent(new Event('input', { bubbles: true }));
-    expect(clearBtn.hidden).toBe(false);
     expect(countEl.hidden).toBe(false);
     expect(countEl.textContent).toContain('1 / 2');
     const items = Array.from(editor.element.querySelectorAll<HTMLElement>('.set-item'));

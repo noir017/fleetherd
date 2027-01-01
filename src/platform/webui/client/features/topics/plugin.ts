@@ -730,8 +730,6 @@ class TopicsViewPanel implements TopicsViewInstance {
         placeholder: tr('sidebar.searchTopics'),
         groups: [],
         icons: {
-          search: icons.search,
-          cross: icons.cross,
           filter: icons.filter,
           sort: icons.sort,
           arrowUp: icons.arrowUp,
