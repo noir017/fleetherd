@@ -282,6 +282,7 @@ type SendTopicMessageParams struct {
 	OperationID string `json:"operationId"`
 	TopicID     string `json:"topicId"`
 	Text        string `json:"text,omitempty"`
+	Instructions string `json:"instructions,omitempty"`
 	InboundID   string `json:"inboundId,omitempty"`
 	AgentID     string `json:"agentId,omitempty"`
 	Model       string `json:"model,omitempty"`
