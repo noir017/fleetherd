@@ -22,7 +22,7 @@ plugins:
 - **如何启用**：直接在 `config.yaml` 中填写 `id` 或 `path` 以及布尔值 `enabled: true`，然后执行 `/reload`（或 `fleetherd reload`）。字符串 `"true"`、环境变量展开 `${VAR}` 或拼错成 `enable` 都会在配置校验阶段直接报错。
 - **如何关闭**：将 `enabled` 设为 `false`、省略 `enabled`（默认 `false`）或删除该条目后重载。未启用的条目不会读取目录，也不会占用插件 `id`。
 - **在普通聊天中管理插件（`fleetherd plugins`，无需打开网页端）**：`/setting plugins` 仍会被拒绝，网页端与全局 MCP 工具也不提供第三方插件安装。在普通聊天中，可通过反向命令 `fleetherd plugins list|enable|disable|settings|set|instructions` 启停或恢复随包及已登记的插件、按与网页端完全一致的 `PluginSettingsStore` 校验和持久化规则读写插件设置，以及提案、确认、拒绝或回滚插件行为指令（`instructions.manage` 能力；仅允许非值班/工作会话在独立轮次经用户显式确认生效）。
-- **随包 `super-agent`（管家）插件**：默认关闭，未启用时不拉起进程，且不向普通会话增加全局 MCP 工具。启用后幂等创建唯一置顶主话题（`key: "main"`），支持分别配置 `main` / `duty` / `work` 角色（`duty` 与 `work` 默认继承 `main`），并用插件自带的纯 Go SQLite 持久化进度、游标和回执，原始对话历史保留在网关。
+- **随包 `super-agent`（管家）插件**：默认关闭，未启用时不拉起进程，且不向普通会话增加全局 MCP 工具。启用后幂等创建唯一置顶主话题（`key: "main"`），支持分别配置 `main` / `duty` / `work` 角色（`duty` 与 `work` 默认继承 `main`）；交办普通任务时沿用手动建话题规则（显式指定优先，否则使用 `routing.default` 默认智能体与默认服务器工作目录）并自动加入重点跟进，聊天命令（`watch.add`/`watch.remove`/`watch.toggle`）与网页端话题菜单（`watch-toggle`）共用同一跟进入口；按消息 ID 游标增量读取状态与回复原文（未显式要求 `deepVerify` 时不读取工具调用日志），仅在最终报告表明完成后向主话题单次汇报并自动解除本次跟进；用插件自带的纯 Go SQLite 持久化进度、游标和回执，原始对话历史保留在网关，停用插件后普通话题仍可继续对话。
 - **禁放目录**：已启用的插件若位于任意网页端实例的 `files.roots`、任意本机智能体的 `cwd` 或 `~/.fleetherd/agents/<id>` 内（含软链接绕入），一律拒绝。单个无效或不兼容条目不影响其他插件，也不阻止网关启动。
 - **重复标识**：两个已启用条目的 `id` 相同时，先写的生效，后写的被拒绝。
 - **信任意味着什么**：启用网关插件等同于信任它以运行 `fleetherd` 的操作系统账户身份执行代码；独立进程只隔离崩溃，挡不住它读写该账户的文件和访问网络。它的视图（`ui.views`）和网页端插件一样，以已登录会话的身份在网页里运行。`fleetherd doctor` 会列出所有登记条目、状态与这条安全提示。
@@ -159,7 +159,7 @@ plugins:
 | `capabilities.optional` | 否 | 同格式的可选能力名数组，无重复，且不能与 `required` 中的能力重叠。 |
 | `contributes.settings` | 否 | 声明式设置数组，每项 `key`（`^[a-z][a-z0-9._-]{0,63}$`）须唯一，详见下表。 |
 | `contributes.commands` | 否 | 命令声明数组，每项包含唯一 `id`（`^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$`）、必填 `title`（`LocalizedText`）和可选 `description`（`LocalizedText`）。 |
-| `contributes.topicSection` | 否 | 可选的侧边栏话题栏目声明，目前支持 `"iterate"`，使该插件的托管会话归入带计数的「迭代」栏目并与内置迭代并列显示。 |
+| `contributes.topicSection` | 否 | 声明插件有自己的页面列出托管会话，话题列表因此不再显示其中已停止的。目前支持 `"iterate"`。 |
 | `services.provides` | 否 | 插件对外提供的服务数组，每项包含唯一 `id`（小写点分段，不允许大写或空格）、完整 SemVer `version`、非空 `title`（`LocalizedText`），以及可选的 `actions`（唯一 `id`、`title` 为 `LocalizedText`、布尔值 `effect` 表示是否有副作用）和 `events`（唯一 `id`、`title` 为 `LocalizedText`）。 |
 | `services.uses` | 否 | 插件要发现和使用的服务数组，每项包含唯一 `id`、版本范围 `version`（同 `engines.fleetherd` 语法）、可选布尔值 `optional`，以及可选的唯一 `actions` / `events` 标识列表。在 `config.yaml` 中启用插件即信任其清单声明：写明的才可见可用，没写的一律不可见。 |
 
@@ -405,5 +405,5 @@ Go SDK（`Plugin.ServeViewsFS` / `Plugin.ServeViewsDir`、`ReadViewAsset`）与 
 - **顶层入口选择**：当该作用域存在常驻主会话（`role: "primary"`，如迭代的常驻主聊）时，由它作为顶层入口，临时管理会话（`role: "work"`、`purpose: "manager"`）与任务/验收会话折叠在其下方；若不存在常驻主会话（如历史遗留的单一管理会话），则由 `purpose: "manager"` 作为顶层入口；若无主智能体，则以该作用域内最早创建的会话作为稳定的顶层入口。
 - **已结束会话收起（`topics.set-visibility`）**：插件可通过 `topics.set-visibility` 将已结束的工作会话设为 `visibility: "collapsed"` 并附带持久化摘要 `finished: { badge, title, finishedAt }`。WebUI 侧边栏会把这类会话按结束时间倒序收进所属分组下方的可折叠「已结束（数量）」行（每页 20 条，支持「加载更多已结束记录」），每行展示角色标签、标题与相对结束时间；点击即可打开原会话查看消息，不会把它拽回进行中列表；当插件通过 `topics.send` 复工或显式恢复可见时，会话自动回到进行中列表。
 - **展示层级与委派层级分离**：分组仅在展示层由持久化托管元数据（`pluginId`、`scopeId`、`purpose`、`createdAt`）推导，升级前已有的平铺会话与新会话重启后均生效；不会修改真实的 `Topic.parent` 委派关系、委派深度检查或子会话结束通知，也不会额外启动任何智能体。各会话内真实派出的子智能体仍保留在对应会话下方。
-- **归入指定侧栏栏目（`contributes.topicSection`）**：插件可在清单中声明 `contributes.topicSection`（如迭代插件声明 `"iterate"`），使所属托管会话在运行、空闲、暂停或全部完成时都稳定留在对应带计数栏目（无论有无主智能体，升级前已有会话及重启后均生效）；需要用户处理、失败，或者常驻主聊（或无常驻主聊时作为组顶层入口、未折叠的 `purpose: "manager"` 会话）有未读回复时，按与内置迭代一致的规则上浮提示。
+- **插件自己的页面（`contributes.topicSection`）**：插件可在清单中声明 `contributes.topicSection`（如迭代插件声明 `"iterate"`），表示它的托管会话在插件自己的页面里有列表。话题列表在这组会话运行或空闲时按状态显示，停止后不再列出，重新运行再回来；搜索仍能找到，插件停用期间已停止的会话留在列表里。需要用户处理、失败，或者常驻主聊（或无常驻主聊时作为组顶层入口、未折叠的 `purpose: "manager"` 会话）有未读回复时，按与内置迭代一致的规则上浮提示。
 - **侧边栏短状态与悬停详情（`topics.set-status`）**：插件可通过 `topics.set-status` 为归属于本插件的话题设置短纯文本状态（`text`，最长 32 字符）和可选悬停提示（`tooltip`，最长 500 字符，支持按界面语言本地化），或清空状态（`text: null` 或省略）。状态会随话题元数据持久化，跨重启保留；所属插件停止或停用时自动隐藏，不展示陈旧状态。例如，迭代插件会在每条迭代的顶层话题行上展示 `剩余/已完成` 任务进度（已取消与已跳过不计入，退回返工的任务回退到剩余），悬停展示当前迭代状态及剩余、已完成、进行中、卡住、等待处理的数量。

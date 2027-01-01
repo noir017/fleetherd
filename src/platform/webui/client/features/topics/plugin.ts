@@ -312,12 +312,11 @@ const SECTION_TITLE: Readonly<Record<ListSection, MessageKey>> = {
   new: 'topics.groupNew',
   running: 'topics.groupRunning',
   idle: 'topics.groupIdle',
-  iterate: 'topics.groupIterate',
   stopped: 'topics.groupStopped',
 };
 
 /** The sections whose heading says how many are in it. */
-const COUNTED: ReadonlySet<ListSection> = new Set<ListSection>(['decide', 'failed', 'review', 'running', 'iterate']);
+const COUNTED: ReadonlySet<ListSection> = new Set<ListSection>(['decide', 'failed', 'review', 'running']);
 
 /** How many rows each counted section holds; proposals under the "older" fold are on its own line. */
 function countSections(painted: TopicRowsResult, view: ListView): Map<ListSection, number> {
@@ -518,7 +517,7 @@ function renderTopicRowsHtml(
 ): { readonly html: string; readonly items: readonly RenderedTopicItem[]; readonly matched: number; readonly total: number } {
   const { topics } = view;
   const runs = runOwners(topics);
-  const painted = buildTopicRows(tabForest, view, rt.folded, filterState, rt.olderOpen);
+  const painted = buildTopicRows(tabForest, view, rt.folded, filterState, rt.olderOpen, tab);
   const counts = countSections(painted, view);
   const unreadOf = rt.deps.unreadOf ?? (() => 0);
   const offSince = rt.deps.offSince ?? (() => 0);

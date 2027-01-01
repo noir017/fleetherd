@@ -449,7 +449,7 @@ into a turn that may run for minutes.
 
 Every early return is a decision: no lane yet (nothing to point at); no `thread` (the address is
 the whole chat — renaming a group after one conversation is indefensible); already named (the
-once rule); a topic whose name says what it is for (`keepsName`, an iteration's); a naming call in flight (the model takes seconds, and the store records nothing until
+once rule); a topic whose name says what it is for (`keepsName`, an iteration's; a plugin's topic keeps its name over `/new`, `keepSetup`); a naming call in flight (the model takes seconds, and the store records nothing until
 the platform accepts the rename); `autoRenameThread: false`; and the platform refusing (nothing is
 recorded, so the next turn tries again). The thread and capability checks run *before* the model
 call as well as inside `retitleLane`, because thread-less platforms otherwise paid one summary per

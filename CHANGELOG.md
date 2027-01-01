@@ -5,6 +5,22 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+
+- **Clearing an iteration's chat no longer renames it.** `/new`, `/clear` and the automatic clearing after an idle period dropped the name its plugin gave it, and the next message named it like a new conversation. Ordinary topics are still named afresh.
+
+## [4.13.0] - 2027-01-01
+
+### Added
+
+- **Super Agent can now delegate ordinary tasks and follow them through to completion.** Delegated topics use the same default agent and working directory as manual topics, share a single focus-follow toggle between chat and the Web UI topic menu, read updates incrementally without tool logs unless deep verification is requested, report completion once before unwatching, and remain usable after disabling the plugin.
+
+### Changed
+
+- **The topic list keeps to what is in use: a stopped starred topic is on the Starred page only, and a stopped iteration on the Iterations page only.** Both come back to the list when they run again or need you, and the separate Iterations section is gone: an iteration at work stands under Running or Idle like any topic. Searching or filtering the list still finds them, and the one you have open stays.
+
+## [4.12.0] - 2027-01-01
+
 ### Added
 
 - **Bundled Super Agent (`super-agent`) gateway plugin foundation (S01), disabled by default with zero processes spawned until enabled and zero new global MCP tools for ordinary sessions.** Configurable `main` / `duty` / `work` agent roles (with `duty` and `work` inheriting `main` by default), §7 runtime defaults (`offline_threshold_minutes`, `patrol_interval_minutes`, `archive_delay_hours`, `max_concurrent_work`, `max_auto_retries`, `nudge_interval_minutes`), single pinned primary topic (`key: "main"`, `pinned: true`), and a pure-Go (`CGO_ENABLED=0`) SQLite store (`work_records`, `cursors`, `receipts`) persisting across restarts while keeping original conversation history in the gateway's `history.db`.
@@ -25,6 +41,7 @@ All notable changes to this project are documented here. The format is based on
 - **Agents can decide on an iteration task that left a reply and no commit, as you can.** The session that did the task cannot decide on its own.
 - **An iteration's agents see fewer tools: six for the main agent, two for a reviewer, none for an executor.** Everything else is in `iterations`.
 - **The plan page of an iteration shows its completion criteria and constraints.**
+- **What the main agent reports in the background is also posted in the iteration's main chat**, word for word, so you need not look for its session.
 - **Two sessions can send each other 20 messages in a row before a person has to write, instead of 3.**
 - **Scheduled tasks that run in their own conversation no longer expire after 24 hours.** They run until paused, deleted or finished.
 
@@ -47,6 +64,8 @@ All notable changes to this project are documented here. The format is based on
 - **State files that cannot be read are kept as `.damaged-*` copies** instead of being overwritten by the next write; the last five of each are kept.
 - **Web UI topics no longer wait on the sending limit meant for chat platforms** when several short turns follow each other.
 - **The main chat of a built-in iteration is highlighted again when it has an unread reply.**
+- **A finished iteration task no longer shows an earlier failure.** A session that dropped after its verdict marked the task as failed and put it among what waits for you. Old marks are cleared at the next start.
+- **An agent reached by `connect` comes back sooner after a short restart.** A connection that opens but does not answer is dropped after 5 seconds and dialled again; before, the turn waited 30 seconds and failed.
 
 ## [4.11.0] - 2026-12-31
 

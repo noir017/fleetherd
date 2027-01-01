@@ -17,10 +17,21 @@
     ],
     "optional": [
       "topics.manage",
-      "agents.health"
+      "agents.health",
+      "ui.entries"
     ]
   },
   "contributes": {
+    "entries": [
+      {
+        "id": "watch-toggle",
+        "title": "Focus follow-up",
+        "icon": "eye",
+        "where": "topic-menu",
+        "show": "always",
+        "action": "watch.toggle"
+      }
+    ],
     "settings": [
       {
         "key": "primary.title",
@@ -226,6 +237,46 @@
         "id": "instructions.propose",
         "title": "Propose a behavioral instruction change (returns unified diff; requires human confirmation via gateway)",
         "params": "{content, reason, baseVersion?, ttlMs?}"
+      },
+      {
+        "id": "tasks.delegate",
+        "title": "Create an ordinary topic using manual defaults, pass through the verbatim task, and auto-add focus follow-up",
+        "params": "{task, requestId?, workId?, title?, agent?, host?, cwd?, project?, platform?, channel?, under?, source?, sourceTopicId?, model?, effort?}"
+      },
+      {
+        "id": "watch.add",
+        "title": "Add or resume focus follow-up on a topic (shared with the WebUI topic menu)",
+        "params": "{topicId, level?, workId?, sourceTopicId?, title?}"
+      },
+      {
+        "id": "watch.remove",
+        "title": "Cancel follow-up on a topic (shared with the WebUI topic menu)",
+        "params": "{topicId}"
+      },
+      {
+        "id": "watch.toggle",
+        "title": "Toggle focus follow-up on a topic (shared with the WebUI topic menu)",
+        "params": "{topicId, sourceTopicId?}"
+      },
+      {
+        "id": "watch.list",
+        "title": "List followed topics and their incremental message cursors",
+        "params": "{status?, limit?}"
+      },
+      {
+        "id": "watch.get",
+        "title": "Get one followed topic record and cursor",
+        "params": "{topicId}"
+      },
+      {
+        "id": "watch.check",
+        "title": "Incrementally read a watched topic by message ID, report once on completion, and auto-remove focus follow-up",
+        "params": "{topicId, deepVerify?, limit?, report?}"
+      },
+      {
+        "id": "messages.deliver",
+        "title": "Deliver a queued cross-session message with explicit source and workId attribution",
+        "params": "{topicId, text, source?, sourceTopicId?, workId?, operationId?}"
       }
     ]
   }

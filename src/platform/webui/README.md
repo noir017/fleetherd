@@ -764,7 +764,7 @@ persisted, and the only record of the relation (`adapter.topics.parentOf` / `chi
 `TopicStore.orphan` drops a `parent` that names a topic no longer there, on load and after every
 delete or sweep, so the × on a parent never takes its children with it. The page nests them
 (`buildTopicRows`: what needs you first, then each root by section — no title yet, working, resident,
-iterations, no agent (`listSection`) — with a starred row leading its unstarred peers inside each section, those
+no agent (`listSection`) — with a starred row leading its unstarred peers inside each section, those
 that need you included; the resident and the stopped go by the time their rows say (`lastActive`), not by
 `lastAt`, which a turn that edits one message for hours leaves where it was, and a root with the forks that
 follow it by the latest of theirs (`groupActive`; what an agent opened under them does not count). Each is
@@ -1696,13 +1696,14 @@ the first still waits. A permission request of one of its agents stays what it i
 The main row counts as running from one agent to the next (`rowRunning`), so its dot does not go out
 every time the gateway prepares or merges. *Clear all topics* leaves its topics alone.
 
-**The iterations that are on are a section of the topic list**, under Idle, and Running's number leaves them
-out (`iterateOn` in `tree.ts`: the main topic, while the row says `running`). One at rest until its next
-round is among them, though its dot is out: it goes on by itself, and among the idle it read as over. So it
-is for the list's filter, where it counts as running (`stateRank`). What needs the person comes first, as
-everywhere, and a star does not take it out, as it takes no running topic out of Running. A paused one, a
-draft and an ended one stand where any topic in their state does. The status bar counts turns, and is not
-concerned.
+**What has a page of its own leaves the topic list once it is stopped** (`listedElsewhere` in `tree.ts`): a
+starred topic, an iteration's main topic, and the group of a plugin that declares `contributes.topicSection`
+and is running, for while it is off it shows no page. Until then each stands by its state like any topic,
+with no section for iterations. It goes by the topic, not by the iteration: one at rest until its next round is
+out of the list when its agent is, and comes back with the next turn. Kept in: what needs the person, what has
+work under it, and the one they are in, or are in something under. A fork goes by itself (`releaseForks`). A
+search or a filter looks at all of them, so their counts include what the plain list leaves out, and *Clear all
+topics* spares the starred and the main topics, listed or not (`WebRoom.clearTopics`).
 
 **The routes are a person's** (`iterate-routes.ts`, security invariant 6). *Start* there is the yes
 for the three agents chosen on the page, so none of these is reachable from a reverse command, and

@@ -34,6 +34,7 @@ var RequiredCapabilities = []string{
 var OptionalCapabilities = []string{
 	sdk.CapabilityTopicsManage,
 	sdk.CapabilityAgentsHealth,
+	sdk.CapabilityUIEntries,
 }
 
 // App coordinates the Super Agent plugin lifecycle, SQLite store, pinned primary topic, and session actions.
@@ -66,6 +67,7 @@ func (a *App) Handlers() map[string]sdk.Handler {
 	return map[string]sdk.Handler{
 		"settings.changed":     a.handleSettingsChanged,
 		sdk.MethodSessionsCall: a.handleSessionCall,
+		sdk.MethodUIAction:     a.handleUIAction,
 	}
 }
 
@@ -83,6 +85,14 @@ func (a *App) sessionActionMap() map[string]sdk.SessionActionHandler {
 		"receipts.list":        a.actionReceiptsList,
 		"instructions.status":  a.actionInstructionsStatus,
 		"instructions.propose": a.actionInstructionsPropose,
+		"tasks.delegate":       a.actionTasksDelegate,
+		"watch.add":            a.actionWatchAdd,
+		"watch.remove":         a.actionWatchRemove,
+		"watch.toggle":         a.actionWatchToggle,
+		"watch.list":           a.actionWatchList,
+		"watch.get":            a.actionWatchGet,
+		"watch.check":          a.actionWatchCheck,
+		"messages.deliver":     a.actionMessagesDeliver,
 	}
 }
 
