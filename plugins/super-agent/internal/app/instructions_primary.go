@@ -22,6 +22,14 @@ func instrDeliveredKey(topicID string) string {
 	return "instr_delivered:" + store.CanonicalConversationKey(topicID)
 }
 
+func instrDeliveredValue(agentID, fingerprint string) string {
+	agentID = strings.TrimSpace(agentID)
+	if agentID == "" {
+		return fingerprint
+	}
+	return agentID + "|" + fingerprint
+}
+
 func formatInstructionsBlock(content string) string {
 	trimmed := strings.TrimSpace(content)
 	if trimmed == "" {
@@ -76,8 +84,8 @@ func (a *App) instructionsForNewSession(ctx context.Context) (string, string) {
 }
 
 // instructionsForTopic returns the formatted instructions block and fingerprint if this topic has not yet
-// received the current active instruction version in its current session.
-func (a *App) instructionsForTopic(ctx context.Context, topicID string) (string, string) {
+// received the current active instruction version in its current session (for the target agent).
+func (a *App) instructionsForTopic(ctx context.Context, topicID, agentID string) (string, string) {
 	topicID = strings.TrimSpace(topicID)
 	if topicID == "" {
 		return "", ""
@@ -86,21 +94,22 @@ func (a *App) instructionsForTopic(ctx context.Context, topicID string) (string,
 	if content == "" {
 		return "", ""
 	}
+	want := instrDeliveredValue(agentID, fp)
 	if st, err := a.requireStore(); err == nil {
-		if prev, ok, merr := st.GetMeta(ctx, instrDeliveredKey(topicID)); merr == nil && ok && prev == fp {
+		if prev, ok, merr := st.GetMeta(ctx, instrDeliveredKey(topicID)); merr == nil && ok && prev == want {
 			return "", ""
 		}
 	}
 	return formatInstructionsBlock(content), fp
 }
 
-func (a *App) markInstructionsDelivered(ctx context.Context, topicID, fingerprint string) {
+func (a *App) markInstructionsDelivered(ctx context.Context, topicID, agentID, fingerprint string) {
 	topicID = strings.TrimSpace(topicID)
 	if topicID == "" || fingerprint == "" {
 		return
 	}
 	if st, err := a.requireStore(); err == nil {
-		_ = st.SetMeta(ctx, instrDeliveredKey(topicID), fingerprint)
+		_ = st.SetMeta(ctx, instrDeliveredKey(topicID), instrDeliveredValue(agentID, fingerprint))
 	}
 }
 
@@ -176,7 +185,7 @@ func (a *App) dispatchPrimaryInbound(ctx context.Context, inb sdk.TopicInboundMe
 	}
 
 	roles := a.resolvedRoles()
-	instrBlock, fp := a.instructionsForTopic(ctx, inb.TopicID)
+	instrBlock, fp := a.instructionsForTopic(ctx, inb.TopicID, roles.Main.Agent)
 	res, err := p.SendTopicMessage(ctx, sdk.SendTopicMessageParams{
 		OperationID:  "primary-inbound:" + inb.InboundID,
 		TopicID:      inb.TopicID,
@@ -209,6 +218,6 @@ func (a *App) dispatchPrimaryInbound(ctx context.Context, inb sdk.TopicInboundMe
 		})
 	}
 	if !res.Deduplicated && fp != "" {
-		a.markInstructionsDelivered(ctx, inb.TopicID, fp)
+		a.markInstructionsDelivered(ctx, inb.TopicID, firstNonEmpty(res.AgentID, roles.Main.Agent), fp)
 	}
 }

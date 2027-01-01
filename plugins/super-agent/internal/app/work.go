@@ -525,7 +525,7 @@ func (a *App) actionWorkStart(ctx context.Context, raw json.RawMessage, _ sdk.Se
 		return nil, mapSDKError(err)
 	}
 	if openInstrFP != "" {
-		a.markInstructionsDelivered(ctx, openRes.Topic.TopicID, openInstrFP)
+		a.markInstructionsDelivered(ctx, openRes.Topic.TopicID, firstNonEmpty(openRes.Topic.AgentID, agentID), openInstrFP)
 	}
 	_ = st.UpdateInflightOpStatus(ctx, opID, "succeeded", openRes.Topic.TopicID)
 
@@ -618,7 +618,8 @@ func (a *App) actionWorkSend(ctx context.Context, raw json.RawMessage, _ sdk.Ses
 		PayloadSummary: truncateSummary(in.Text, 160),
 		Status:         "inflight",
 	})
-	sendInstrBlock, sendInstrFP := a.instructionsForTopic(ctx, ws.TopicID)
+	targetAgent := firstNonEmpty(strings.TrimSpace(in.Agent), ws.AgentID)
+	sendInstrBlock, sendInstrFP := a.instructionsForTopic(ctx, ws.TopicID, targetAgent)
 	res, err := p.SendTopicMessage(ctx, sdk.SendTopicMessageParams{
 		OperationID: opID,
 		TopicID:     ws.TopicID,
@@ -632,8 +633,12 @@ func (a *App) actionWorkSend(ctx context.Context, raw json.RawMessage, _ sdk.Ses
 		_ = st.UpdateInflightOpStatus(ctx, opID, "failed", err.Error())
 		return nil, mapSDKError(err)
 	}
+	deliveredAgent := firstNonEmpty(res.AgentID, targetAgent)
 	if !res.Deduplicated && sendInstrFP != "" {
-		a.markInstructionsDelivered(ctx, ws.TopicID, sendInstrFP)
+		a.markInstructionsDelivered(ctx, ws.TopicID, deliveredAgent, sendInstrFP)
+	}
+	if deliveredAgent != "" {
+		ws.AgentID = deliveredAgent
 	}
 	_ = st.UpdateInflightOpStatus(ctx, opID, "succeeded", res.TurnID)
 	ws.LastTurnID = res.TurnID
@@ -1029,7 +1034,7 @@ func (a *App) actionWorkReopen(ctx context.Context, raw json.RawMessage, _ sdk.S
 	ws.ArchiveAfter = 0
 	var sendRes *sdk.SendTopicMessageResult
 	if strings.TrimSpace(in.Prompt) != "" {
-		reopenInstrBlock, reopenInstrFP := a.instructionsForTopic(ctx, ws.TopicID)
+		reopenInstrBlock, reopenInstrFP := a.instructionsForTopic(ctx, ws.TopicID, ws.AgentID)
 		res, err := p.SendTopicMessage(ctx, sdk.SendTopicMessageParams{
 			OperationID: a.nextOpID("reopen-send"),
 			TopicID:     ws.TopicID,
@@ -1039,7 +1044,7 @@ func (a *App) actionWorkReopen(ctx context.Context, raw json.RawMessage, _ sdk.S
 			return nil, mapSDKError(err)
 		}
 		if !res.Deduplicated && reopenInstrFP != "" {
-			a.markInstructionsDelivered(ctx, ws.TopicID, reopenInstrFP)
+			a.markInstructionsDelivered(ctx, ws.TopicID, firstNonEmpty(res.AgentID, ws.AgentID), reopenInstrFP)
 		}
 		sendRes = &res
 		ws.LastTurnID = res.TurnID
@@ -1397,14 +1402,15 @@ func (a *App) actionSessionRotate(ctx context.Context, raw json.RawMessage, _ sd
 	brief, counts := a.buildRecoveryBrief(ctx, st)
 	injected := false
 	if in.InjectBrief && brief != "" {
-		rotInstrBlock, rotInstrFP := a.instructionsForTopic(ctx, topicID)
+		rotAgent := firstNonEmpty(resetRes.Topic.AgentID, strings.TrimSpace(in.Agent))
+		rotInstrBlock, rotInstrFP := a.instructionsForTopic(ctx, topicID, rotAgent)
 		if res, err := p.SendTopicMessage(ctx, sdk.SendTopicMessageParams{
 			OperationID: a.nextOpID("rotate-brief"),
 			TopicID:     topicID,
 			Text:        prependInstructions(rotInstrBlock, brief),
 		}); err == nil {
 			if !res.Deduplicated && rotInstrFP != "" {
-				a.markInstructionsDelivered(ctx, topicID, rotInstrFP)
+				a.markInstructionsDelivered(ctx, topicID, firstNonEmpty(res.AgentID, rotAgent), rotInstrFP)
 			}
 			injected = true
 		}
