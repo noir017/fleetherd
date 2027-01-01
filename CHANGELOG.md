@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [4.17.1] - 2027-01-01
+
 ### Fixed
 
 - **On a phone the model and effort sheets no longer hang off the left edge, and the line under the message box is two lines again.** The first has the agent, its permissions, the directory and the power button; the second has context, cache, quota and cost, which one line had no room for.
