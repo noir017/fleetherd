@@ -479,7 +479,7 @@ func (a *App) actionInstructionsStatus(ctx context.Context, _ json.RawMessage, _
 	return map[string]any{"active": active}, nil
 }
 
-func (a *App) actionInstructionsPropose(ctx context.Context, params json.RawMessage, _ sdk.SessionActionContext) (any, error) {
+func (a *App) actionInstructionsPropose(ctx context.Context, params json.RawMessage, sc sdk.SessionActionContext) (any, error) {
 	a.mu.RLock()
 	p := a.plugin
 	a.mu.RUnlock()
@@ -489,6 +489,15 @@ func (a *App) actionInstructionsPropose(ctx context.Context, params json.RawMess
 	var req sdk.ProposeInstructionsParams
 	if err := json.Unmarshal(params, &req); err != nil {
 		return nil, fmt.Errorf("invalid instructions.propose params: %w", err)
+	}
+	// Always bind proposer conversation and turn from the gateway-verified SessionActionContext
+	// so same-turn self-approval checks cannot be bypassed by caller params.
+	req.ProposerConversationID = strings.TrimSpace(sc.Conversation)
+	if sc.Turn > 0 {
+		t := sc.Turn
+		req.ProposerTurn = &t
+	} else {
+		req.ProposerTurn = nil
 	}
 	res, err := p.ProposeInstructions(ctx, req)
 	if err != nil {

@@ -241,6 +241,7 @@ function handleInstructionsApply(
     callerRole: deps.callerRole,
     ...(deps.callerConversationId ? { callerConversationId: deps.callerConversationId } : {}),
     ...(deps.callerTurn !== undefined ? { callerTurn: deps.callerTurn } : {}),
+    ...(action.content !== undefined ? { content: action.content } : {}),
     ...(action.reason ? { reason: action.reason } : {}),
   }) as unknown as Record<string, unknown>;
 }

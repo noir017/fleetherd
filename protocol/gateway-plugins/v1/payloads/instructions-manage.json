@@ -13,7 +13,9 @@
     "reason": "Prefer concise status summaries",
     "baseVersion": 2,
     "ttlMs": 86400000,
-    "proposerRole": "main"
+    "proposerRole": "main",
+    "proposerConversationId": "web:main/conv-demo",
+    "proposerTurn": 4
   },
   "proposeResult": {
     "proposal": {
@@ -26,6 +28,8 @@
       "reason": "Prefer concise status summaries",
       "proposer": "plugin:super-agent",
       "proposerRole": "main",
+      "proposerConversationId": "web:main/conv-demo",
+      "proposerTurn": 4,
       "createdAt": 1735689605000,
       "expiresAt": 1735776005000,
       "status": "pending"

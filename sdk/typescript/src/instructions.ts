@@ -58,6 +58,8 @@ export interface ProposeInstructionsParams {
   readonly baseVersion?: number;
   readonly ttlMs?: number;
   readonly proposerRole?: 'ordinary' | 'main' | 'duty' | 'work';
+  readonly proposerConversationId?: string;
+  readonly proposerTurn?: number;
 }
 
 export interface ProposeInstructionsResult {
@@ -103,6 +105,8 @@ export function proposeInstructions(
   if (params.baseVersion !== undefined) wire.baseVersion = params.baseVersion;
   if (params.ttlMs !== undefined) wire.ttlMs = params.ttlMs;
   if (params.proposerRole !== undefined) wire.proposerRole = params.proposerRole;
+  if (params.proposerConversationId !== undefined) wire.proposerConversationId = params.proposerConversationId;
+  if (params.proposerTurn !== undefined) wire.proposerTurn = params.proposerTurn;
   return caller.request<ProposeInstructionsResult>(INSTRUCTIONS_METHODS.propose, wire, options);
 }
 

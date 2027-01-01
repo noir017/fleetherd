@@ -128,10 +128,10 @@
       {
         "key": "runtime.archive_delay_hours",
         "title": "Archive Delay (hours)",
-        "description": "Hours after completion before finished work records/topics are archived.",
+        "description": "Hours after completion before finished work records/topics are archived (0 archives immediately).",
         "group": "runtime",
         "type": "integer",
-        "min": 1,
+        "min": 0,
         "max": 720,
         "default": 24
       },

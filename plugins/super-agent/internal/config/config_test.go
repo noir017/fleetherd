@@ -37,16 +37,17 @@ func TestDefaultsAndRoleInheritance(t *testing.T) {
 
 func TestParseMapValidation(t *testing.T) {
 	raw := map[string]json.RawMessage{
-		"roles.main.agent":              json.RawMessage(`"agent-a"`),
-		"roles.duty.effort":             json.RawMessage(`"low"`),
-		"runtime.max_concurrent_work":   json.RawMessage(`5`),
+		"roles.main.agent":                json.RawMessage(`"agent-a"`),
+		"roles.duty.effort":               json.RawMessage(`"low"`),
+		"runtime.archive_delay_hours":     json.RawMessage(`0`),
+		"runtime.max_concurrent_work":     json.RawMessage(`5`),
 		"runtime.patrol_interval_minutes": json.RawMessage(`15`),
 	}
 	cfg, err := ParseMap(2, raw)
 	if err != nil {
 		t.Fatalf("ParseMap: %v", err)
 	}
-	if cfg.Revision != 2 || cfg.Main.Agent != "agent-a" || cfg.Duty.Effort != "low" || cfg.Runtime.MaxConcurrentWork != 5 {
+	if cfg.Revision != 2 || cfg.Main.Agent != "agent-a" || cfg.Duty.Effort != "low" || cfg.Runtime.ArchiveDelayHours != 0 || cfg.Runtime.MaxConcurrentWork != 5 {
 		t.Fatalf("unexpected parsed config: %+v", cfg)
 	}
 
@@ -62,5 +63,12 @@ func TestParseMapValidation(t *testing.T) {
 	}
 	if _, err := ParseMap(4, badRange); err == nil {
 		t.Fatal("expected out-of-range error")
+	}
+
+	badNegativeArchive := map[string]json.RawMessage{
+		"runtime.archive_delay_hours": json.RawMessage(`-1`),
+	}
+	if _, err := ParseMap(5, badNegativeArchive); err == nil {
+		t.Fatal("expected negative archive_delay_hours error")
 	}
 }

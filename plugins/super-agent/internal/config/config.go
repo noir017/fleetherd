@@ -151,7 +151,7 @@ func ParseMap(revision int, raw map[string]json.RawMessage) (Config, error) {
 	}{
 		{"runtime.offline_threshold_minutes", 1, 1440, &cfg.Runtime.OfflineThresholdMinutes},
 		{"runtime.patrol_interval_minutes", 1, 1440, &cfg.Runtime.PatrolIntervalMinutes},
-		{"runtime.archive_delay_hours", 1, 720, &cfg.Runtime.ArchiveDelayHours},
+		{"runtime.archive_delay_hours", 0, 720, &cfg.Runtime.ArchiveDelayHours},
 		{"runtime.max_concurrent_work", 1, 20, &cfg.Runtime.MaxConcurrentWork},
 		{"runtime.max_auto_retries", 0, 20, &cfg.Runtime.MaxAutoRetries},
 		{"runtime.nudge_interval_minutes", 1, 1440, &cfg.Runtime.NudgeIntervalMinutes},

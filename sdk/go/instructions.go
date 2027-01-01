@@ -77,11 +77,13 @@ type InstructionVersionEntry struct {
 
 // ProposeInstructionsParams configures an instructions.propose call.
 type ProposeInstructionsParams struct {
-	Content      string `json:"content"`
-	Reason       string `json:"reason"`
-	BaseVersion  *int   `json:"baseVersion,omitempty"`
-	TTLMs        *int64 `json:"ttlMs,omitempty"`
-	ProposerRole string `json:"proposerRole,omitempty"`
+	Content                string `json:"content"`
+	Reason                 string `json:"reason"`
+	BaseVersion            *int   `json:"baseVersion,omitempty"`
+	TTLMs                  *int64 `json:"ttlMs,omitempty"`
+	ProposerRole           string `json:"proposerRole,omitempty"`
+	ProposerConversationID string `json:"proposerConversationId,omitempty"`
+	ProposerTurn           *int   `json:"proposerTurn,omitempty"`
 }
 
 // ProposeInstructionsResult is returned by instructions.propose.
@@ -131,6 +133,12 @@ func (p *Plugin) ProposeInstructions(ctx context.Context, params ProposeInstruct
 	}
 	if params.ProposerRole != "" {
 		wire["proposerRole"] = params.ProposerRole
+	}
+	if params.ProposerConversationID != "" {
+		wire["proposerConversationId"] = params.ProposerConversationID
+	}
+	if params.ProposerTurn != nil {
+		wire["proposerTurn"] = *params.ProposerTurn
 	}
 	raw, err := p.Call(ctx, MethodInstructionsPropose, wire)
 	if err != nil {

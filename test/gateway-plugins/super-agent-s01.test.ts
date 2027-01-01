@@ -181,7 +181,7 @@ describe('Super Agent S01 end-to-end (isolated gateway, WebUI closed)', () => {
       reloadAll: reloadFromDisk,
       callerRole: 'ordinary' as const,
       callerActor: 'chat:ordinary:conv-user',
-      callerConversationId: 'conv-user',
+      callerConversationId: 'web:main/conv-user',
       callerTurn: 1,
     };
 
@@ -255,6 +255,7 @@ describe('Super Agent S01 end-to-end (isolated gateway, WebUI closed)', () => {
             'roles.main.agent': 'claude',
             'roles.main.effort': 'medium',
             'roles.work.agent': 'codex',
+            'runtime.archive_delay_hours': 0,
             'runtime.max_concurrent_work': 5,
           },
         },
@@ -267,6 +268,7 @@ describe('Super Agent S01 end-to-end (isolated gateway, WebUI closed)', () => {
       const items = webuiDetail?.settings?.groups.flatMap((g) => g.items) ?? [];
       expect(items.find((i) => i.key === 'roles.main.agent')?.value).toBe('claude');
       expect(items.find((i) => i.key === 'roles.work.agent')?.value).toBe('codex');
+      expect(items.find((i) => i.key === 'runtime.archive_delay_hours')?.value).toBe(0);
       expect(items.find((i) => i.key === 'runtime.max_concurrent_work')?.value).toBe(5);
 
       const callAction = (action: string, params: Record<string, unknown> = {}) =>
@@ -327,6 +329,15 @@ describe('Super Agent S01 end-to-end (isolated gateway, WebUI closed)', () => {
         { ...ordinaryChat, callerRole: 'duty', callerActor: 'chat:duty:conv-duty', callerConversationId: 'conv-duty', callerTurn: 2 }
       );
       expect(dutyAttempt.ok).toBe(false);
+      expect(dutyAttempt.code).toBe('duty_cannot_self_approve');
+
+      // Same-conversation same-turn self-approval refused (proposerConversationId + proposerTurn propagated from SessionActionContext).
+      const sameTurnAttempt = await handlePluginManage(
+        { kind: 'plugin-manage', op: 'instructions', plugin: 'super-agent', subop: 'apply', proposalId: prop1Id, confirm: true },
+        { ...ordinaryChat, callerConversationId: 'web:main/conv-user', callerTurn: 1 }
+      );
+      expect(sameTurnAttempt.ok).toBe(false);
+      expect(sameTurnAttempt.code).toBe('same_turn_self_approval');
 
       // Concurrent proposal on same baseVersion=0.
       const prop2 = await callAction('instructions.propose', {

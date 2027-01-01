@@ -586,6 +586,8 @@ const ProposeParamsSchema = z
     baseVersion: z.number().int().min(0).optional(),
     ttlMs: z.number().int().min(MIN_PROPOSAL_TTL_MS).max(MAX_PROPOSAL_TTL_MS).optional(),
     proposerRole: z.enum(['ordinary', 'main', 'duty', 'work']).optional(),
+    proposerConversationId: z.string().min(1).max(256).optional(),
+    proposerTurn: z.number().int().min(0).optional(),
   })
   .strict();
 const ListProposalsParamsSchema = z
@@ -618,6 +620,10 @@ export function createInstructionsManageCapability(store: PluginInstructionsStor
             ...(params.ttlMs !== undefined ? { ttlMs: params.ttlMs } : {}),
             proposer: `plugin:${ctx.pluginId}`,
             proposerRole: params.proposerRole ?? 'main',
+            ...(params.proposerConversationId !== undefined
+              ? { proposerConversationId: params.proposerConversationId }
+              : {}),
+            ...(params.proposerTurn !== undefined ? { proposerTurn: params.proposerTurn } : {}),
           });
           if (!res.ok) {
             throw new PluginRpcError(PROTOCOL_ERROR_CODES.INVALID_PARAMS, res.error, { code: res.code });
