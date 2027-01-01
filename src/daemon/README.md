@@ -1982,9 +1982,9 @@ text the gateway puts in front of the work tells the model what kind of job this
 the job, and no wording avoids that. A change that adds text to what an agent receives needs to say
 why the harness could not carry it.
 
-#### The six things the person did not type
+#### The seven things the person did not type
 
-Each was decided with the operator and is kept to the one place it is for. A seventh is the
+Each was decided with the operator and is kept to the one place it is for. An eighth is the
 operator's decision, not yours.
 
 1. **What its sub-agents did** (`delegation.ts`, 2026-11-02), in a `[sub-agent updates]` card, because
@@ -2024,6 +2024,10 @@ operator's decision, not yours.
    down to the working directory, and the skills they name. The section headings are the gateway's, and
    two sentences: that a file over 32 KiB was left out and where it is, and which MCP servers a
    `.mcp.json` defines. Facts only; how to reach them is the operator's instructions' to say.
+7. **Super-agent behavioral instructions** (`plugins/super-agent`, 2027-01-01): prepended once
+   before the first message of a new session in super-agent's primary, duty, and background work
+   sessions, and once again when the active instruction version changes; never added to ordinary
+   topics. The operator can view, edit, and roll back the active text.
 
 A sub-agent gets the task text it was handed — and, when one is forwarded, that heading and the reply
 under it — and nothing else; how to split a job and use the updates is the `super` skill's
