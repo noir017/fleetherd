@@ -556,5 +556,33 @@
       "outcome": "settled",
       "at": 1700001865000
     }
+  },
+  "listRequest": {
+    "includeOrdinary": true,
+    "limit": 100,
+    "cursor": "web:t:main:th-100"
+  },
+  "listResult": {
+    "topics": [
+      {
+        "topicId": "web:t:main:th-101",
+        "key": "web:t:main:th-101",
+        "role": "work",
+        "pluginId": "",
+        "agentId": "worker-a",
+        "ordinary": true,
+        "platform": "web",
+        "channel": "main",
+        "thread": "th-101",
+        "title": "Fix retry backoff",
+        "visibility": "visible",
+        "busy": false,
+        "controlStatus": "active",
+        "pausedAll": false,
+        "generation": 0,
+        "createdAt": 0
+      }
+    ],
+    "nextCursor": "web:t:main:th-101"
   }
 }

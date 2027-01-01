@@ -89,6 +89,8 @@ function makeHarness(opts: {
   readyPlugins?: Set<string>;
   onGrantRevoked?: (listener: (grantId: string) => void) => () => void;
   readTurnFromHistory?: (key: ConversationId, turnSeq?: number) => HistoryTurnReply | undefined;
+  canObserveOrdinaryTopics?: (pluginId: string) => boolean;
+  listOrdinaryTopics?: () => Array<{ conversationId: ConversationId; record: import('../conversation-store.js').ConversationRecord }>;
 }) {
   const clock = new FakeClock();
   const storeFile = path.join(opts.dir, 'conversations.json');
@@ -147,6 +149,8 @@ function makeHarness(opts: {
     ...(opts.authorizer ? { authorizer: opts.authorizer } : {}),
     ...(opts.onGrantRevoked ? { onGrantRevoked: opts.onGrantRevoked } : {}),
     ...(opts.confirmTimeoutMs !== undefined ? { confirmTimeoutMs: opts.confirmTimeoutMs } : {}),
+    ...(opts.canObserveOrdinaryTopics ? { canObserveOrdinaryTopics: opts.canObserveOrdinaryTopics } : {}),
+    ...(opts.listOrdinaryTopics ? { listOrdinaryTopics: opts.listOrdinaryTopics } : {}),
   });
 
   const registry = createPluginCapabilityRegistry({ operations });
@@ -1126,6 +1130,125 @@ describe('PluginTopicManager (B02, B03, B16 gateway half)', () => {
       expect(h.sendCalls[0]!.source).toBe('user');
       expect(h.sendCalls[0]!.text).toBe('hello');
       expect(h.sendCalls[0]!.instructions).toBe(fixture.sendRequest.instructions);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('paginates topics.list with limit/cursor/nextCursor while keeping unpaginated calls unchanged', async () => {
+    const fixturePath = path.resolve(import.meta.dirname, '../../../protocol/gateway-plugins/v1/payloads/topics-manage.json');
+    const fixture = JSON.parse(fs.readFileSync(fixturePath, 'utf8')) as {
+      listRequest: { includeOrdinary?: boolean; limit?: number; cursor?: string };
+      listResult: { topics: Array<{ topicId: string }>; nextCursor?: string };
+    };
+    expect(fixture.listRequest.limit).toBe(100);
+    expect(fixture.listResult.nextCursor).toBe('web:t:main:th-101');
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fleetherd-topics-page-'));
+    try {
+      const ordinary = Array.from({ length: 12 }, (_, idx) => {
+        const id = `web:t:main:ord-${String(idx + 1).padStart(3, '0')}`;
+        return {
+          conversationId: id as ConversationId,
+          record: {
+            agent: 'worker-1',
+            agentSessions: {},
+            title: `Ordinary topic ${idx + 1}`,
+            lane: { platform: 'web', channel: 'main', thread: `ord-${String(idx + 1).padStart(3, '0')}` },
+          },
+        };
+      });
+      let removedId: string | undefined;
+      const h = makeHarness({
+        dir,
+        canObserveOrdinaryTopics: () => true,
+        listOrdinaryTopics: () => ordinary.filter((item) => item.conversationId !== removedId),
+      });
+
+      // Unpaginated call omits nextCursor and returns all topics as before.
+      const unpaginated = (await h.callAs('alpha', TOPICS_METHODS.list, { includeOrdinary: true })) as {
+        topics: Array<{ topicId: string }>;
+        nextCursor?: string;
+      };
+      expect(unpaginated.topics).toHaveLength(12);
+      expect(unpaginated.nextCursor).toBeUndefined();
+
+      // Paginated walk with limit=5 traverses all 12 items deterministically across 3 pages.
+      const collected: string[] = [];
+      let cursor: string | undefined;
+      let pages = 0;
+      do {
+        const page = (await h.callAs('alpha', TOPICS_METHODS.list, {
+          includeOrdinary: true,
+          limit: 5,
+          ...(cursor ? { cursor } : {}),
+        })) as { topics: Array<{ topicId: string }>; nextCursor?: string };
+        pages += 1;
+        collected.push(...page.topics.map((t) => t.topicId));
+        // Delete the cursor item before requesting the next page to verify keyset resilience.
+        if (pages === 1 && page.nextCursor) {
+          removedId = page.nextCursor;
+        }
+        cursor = page.nextCursor;
+      } while (cursor);
+
+      expect(pages).toBe(3);
+      expect(collected).toEqual(ordinary.map((o) => o.conversationId));
+
+      // Cursor past the end returns empty page with no nextCursor.
+      const empty = (await h.callAs('alpha', TOPICS_METHODS.list, {
+        includeOrdinary: true,
+        limit: 5,
+        cursor: 'zzz',
+      })) as { topics: Array<{ topicId: string }>; nextCursor?: string };
+      expect(empty.topics).toEqual([]);
+      expect(empty.nextCursor).toBeUndefined();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('splits paginated topics.list pages by byte budget when topic summaries are large', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fleetherd-topics-budget-'));
+    try {
+      const longTitle = '摘要'.repeat(600); // ~3.6 KiB UTF-8 per topic
+      const ordinary = Array.from({ length: 300 }, (_, idx) => {
+        const id = `web:t:main:big-${String(idx + 1).padStart(4, '0')}`;
+        return {
+          conversationId: id as ConversationId,
+          record: {
+            agent: 'worker-1',
+            agentSessions: {},
+            title: `${longTitle}-${idx + 1}`,
+            cwd: '/tmp/workspace/very/long/project/directory/path/for/testing',
+            lane: { platform: 'web', channel: 'main', thread: `big-${String(idx + 1).padStart(4, '0')}` },
+          },
+        };
+      });
+      const h = makeHarness({
+        dir,
+        canObserveOrdinaryTopics: () => true,
+        listOrdinaryTopics: () => ordinary,
+      });
+
+      const collected: string[] = [];
+      let cursor: string | undefined;
+      let pages = 0;
+      do {
+        const page = (await h.callAs('alpha', TOPICS_METHODS.list, {
+          includeOrdinary: true,
+          limit: 500,
+          ...(cursor ? { cursor } : {}),
+        })) as { topics: Array<{ topicId: string }>; nextCursor?: string };
+        const frameBytes = Buffer.byteLength(JSON.stringify({ jsonrpc: '2.0', id: 1, result: page }), 'utf8');
+        expect(frameBytes).toBeLessThan(1 << 20);
+        pages += 1;
+        collected.push(...page.topics.map((t) => t.topicId));
+        cursor = page.nextCursor;
+      } while (cursor);
+
+      expect(pages).toBeGreaterThan(1);
+      expect(collected).toHaveLength(300);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

@@ -264,10 +264,13 @@ export interface ListTopicsParams {
   readonly role?: ManagedTopicRole;
   readonly parentTopicId?: string;
   readonly includeOrdinary?: boolean;
+  readonly limit?: number;
+  readonly cursor?: string;
 }
 
 export interface ListTopicsResult {
   readonly topics: readonly TopicSummary[];
+  readonly nextCursor?: string;
 }
 
 export type TopicFullReplyStatus = 'complete' | 'empty' | 'truncated' | 'unavailable';

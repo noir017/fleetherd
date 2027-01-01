@@ -112,6 +112,10 @@ const MAX_TURNS_PER_TOPIC = 50;
 const PROMPT_PREVIEW_CHARS = 400;
 const PERMISSION_SUMMARY_MAX_CHARS = 120;
 const DEFAULT_HISTORY_REPLY_KEEP = 4_000;
+const DEFAULT_LIST_TOPICS_LIMIT = 100;
+const MAX_LIST_TOPICS_LIMIT = 500;
+// Keep paginated topics.list responses well under MAX_FRAME_BYTES (1 MiB) even with long titles/paths.
+const LIST_TOPICS_PAGE_BUDGET_BYTES = 512 * 1024;
 export const MAX_TOPIC_STATUS_TEXT_LENGTH = 160;
 export const MAX_TOPIC_STATUS_TOOLTIP_LENGTH = 500;
 const STATUS_TEXT_FORBIDDEN_CONTROL_RE = /[\x00-\x1f\x7f]/;
@@ -564,6 +568,8 @@ const ListParamsSchema = z
     role: z.enum(['primary', 'work']).optional(),
     parentTopicId: z.string().min(1).max(256).optional(),
     includeOrdinary: z.boolean().optional(),
+    limit: z.number().int().min(1).max(MAX_LIST_TOPICS_LIMIT).optional(),
+    cursor: z.string().min(1).max(256).optional(),
   })
   .strict();
 
@@ -1956,6 +1962,42 @@ export class PluginTopicManager {
       .filter(({ record }) => !record.managed && !this.deps.isPrivateAgent?.(record.agent))
       .map(({ conversationId, record }) => this.describeOrdinaryTopic(conversationId, record));
     return [...managed, ...ordinary];
+  }
+
+  listTopicsPage(
+    pluginId: string,
+    params: z.infer<typeof ListParamsSchema>
+  ): { topics: PluginTopicSummary[]; nextCursor?: string } {
+    const all = this.listTopics(pluginId, params);
+    if (params.limit === undefined && params.cursor === undefined) {
+      return { topics: all };
+    }
+    const sorted = [...all].sort((a, b) => (a.topicId < b.topicId ? -1 : a.topicId > b.topicId ? 1 : 0));
+    const startIdx =
+      params.cursor !== undefined
+        ? sorted.findIndex((t) => t.topicId > params.cursor!)
+        : 0;
+    if (startIdx === -1) {
+      return { topics: [] };
+    }
+    const limit = params.limit ?? DEFAULT_LIST_TOPICS_LIMIT;
+    const page: PluginTopicSummary[] = [];
+    let approxBytes = 64;
+    let idx = startIdx;
+    while (idx < sorted.length && page.length < limit) {
+      const item = sorted[idx]!;
+      const itemBytes = Buffer.byteLength(JSON.stringify(item), 'utf8') + 1;
+      if (page.length > 0 && approxBytes + itemBytes > LIST_TOPICS_PAGE_BUDGET_BYTES) {
+        break;
+      }
+      page.push(item);
+      approxBytes += itemBytes;
+      idx += 1;
+    }
+    const hasMore = idx < sorted.length;
+    return hasMore && page.length > 0
+      ? { topics: page, nextCursor: page[page.length - 1]!.topicId }
+      : { topics: page };
   }
 
   getTurn(pluginId: string, params: z.infer<typeof GetTurnParamsSchema>): Record<string, unknown> {
@@ -3468,7 +3510,7 @@ export function createTopicsManageCapability(manager: PluginTopicManager): Plugi
       }),
       [TOPICS_METHODS.list]: defineCapabilityMethod({
         paramsSchema: ListParamsSchema,
-        handler: (params, ctx) => ({ topics: manager.listTopics(ctx.pluginId, params) }),
+        handler: (params, ctx) => manager.listTopicsPage(ctx.pluginId, params),
       }),
       [TOPICS_METHODS.getTurn]: defineCapabilityMethod({
         paramsSchema: GetTurnParamsSchema,

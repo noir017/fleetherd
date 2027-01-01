@@ -458,13 +458,21 @@ export class PluginRpcConnection {
       this.emitLog(
         `failed to send response for ${method} (id=${JSON.stringify(id)}): ${res.error.code}`
       );
+      const errorObj: JsonRpcErrorObject =
+        res.error.code === 'frame_too_large'
+          ? {
+              code: PROTOCOL_ERROR_CODES.INTERNAL_ERROR,
+              message: `Response for ${method} exceeded maximum frame size`,
+              data: { reason: 'frame_too_large', method },
+            }
+          : {
+              code: PROTOCOL_ERROR_CODES.INTERNAL_ERROR,
+              message: 'Internal error',
+            };
       this.transport.send({
         jsonrpc: '2.0',
         id,
-        error: {
-          code: PROTOCOL_ERROR_CODES.INTERNAL_ERROR,
-          message: 'Internal error',
-        },
+        error: errorObj,
       });
     }
   }
