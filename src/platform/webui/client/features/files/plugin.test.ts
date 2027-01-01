@@ -1255,4 +1255,50 @@ describe('features/files plugin', () => {
     events.dispose();
     registry.dispose();
   });
+
+  it('opens image files in the shared lightbox when clicked', async () => {
+    const { registry, events, manager } = makeHarness(TOPIC_WITH_DIR);
+    const opened: unknown[] = [];
+    registry.commands.register('reader.openImage', (input: unknown) => {
+      opened.push(input);
+      return true;
+    });
+    const dataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+    const fetchFn = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes('/api/files/read')) {
+        return jsonResponse({
+          ok: true,
+          host: 'local',
+          path: '/workspace/demo-repo/shot.png',
+          rel: 'shot.png',
+          name: 'shot.png',
+          kind: 'image',
+          dataUrl,
+          mtimeMs: 5000,
+          size: 68,
+        });
+      }
+      return jsonResponse({ ok: false }, 404);
+    });
+
+    manager.register(createFilesPlugin({ filesEnabled: true, fetchFn }), { builtin: true });
+    await manager.activate(FILES_PLUGIN_ID);
+
+    const editorPanel = registry.getEditor(FILE_EDITOR_KIND)!.component();
+    document.body.appendChild(editorPanel.element);
+    const init = makePanelInitCtx('file:shot');
+    editorPanel.init({ topicId: 'topic-beta', path: '/workspace/demo-repo/shot.png' }, init.ctx);
+    await settle();
+
+    const img = editorPanel.element.querySelector<HTMLImageElement>('img.fh-file-image')!;
+    expect(img).not.toBeNull();
+    img.click();
+    expect(opened).toEqual([{ src: dataUrl, alt: 'shot.png', restoreFocus: img }]);
+
+    editorPanel.dispose();
+    manager.dispose();
+    events.dispose();
+    registry.dispose();
+  });
 });

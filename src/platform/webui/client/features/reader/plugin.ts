@@ -1,6 +1,7 @@
 import type { CodeViewApi, EditorHandle } from '../../../codeview/app.js';
 import { icon } from '../../../icons.js';
-import { addDisposableListener, focusSafely } from '../../base/dom.js';
+import { onBack } from '../../base/back.js';
+import { focusSafely } from '../../base/dom.js';
 import { type Disposable, DisposableStore, toDisposable } from '../../base/lifecycle.js';
 import { t as tr } from '../../i18n/index.js';
 import {
@@ -361,6 +362,7 @@ interface LightboxOverlayController extends Disposable {
 
 function createLightboxOverlay(deps: ReaderPluginDeps, doc: Document): LightboxOverlayController {
   const disposables = new DisposableStore();
+  const win = deps.win ?? doc.defaultView ?? window;
   let ownedElement = false;
   let lightboxEl = deps.lightbox;
   let lightboxImg = deps.lightboxImg;
@@ -382,28 +384,31 @@ function createLightboxOverlay(deps: ReaderPluginDeps, doc: Document): LightboxO
     ownedElement = true;
   }
 
-  const lb = createLightbox({ lightbox: lightboxEl, lightboxImg });
-  disposables.add(lb);
-
   let overlaySub: Disposable | undefined;
+  let backSub: Disposable | undefined;
 
   const clearOverlaySub = (): void => {
     const sub = overlaySub;
     overlaySub = undefined;
     sub?.dispose();
+    const back = backSub;
+    backSub = undefined;
+    back?.dispose();
   };
+
+  const lb = createLightbox({
+    lightbox: lightboxEl,
+    lightboxImg,
+    win,
+    doc,
+    onClose: clearOverlaySub,
+  });
+  disposables.add(lb);
 
   const close = (): void => {
     clearOverlaySub();
     lb.close();
   };
-
-  // Sync OverlayManager stack when backdrop click closes the lightbox.
-  disposables.add(
-    addDisposableListener(lightboxEl, 'click', () => {
-      if (!lb.isOpen()) clearOverlaySub();
-    }),
-  );
 
   disposables.add(
     toDisposable(() => {
@@ -416,12 +421,16 @@ function createLightboxOverlay(deps: ReaderPluginDeps, doc: Document): LightboxO
     open(input: ReaderImageInput): void {
       clearOverlaySub();
       lb.open({ src: input.src, alt: input.alt ?? '' });
+      backSub = onBack(win, () => {
+        close();
+        return true;
+      });
       if (deps.overlays) {
         overlaySub = deps.overlays.push({
           id: 'reader.lightbox',
           close: () => {
             overlaySub = undefined;
-            lb.close();
+            close();
           },
           restoreFocus: input.restoreFocus ?? null,
         });
