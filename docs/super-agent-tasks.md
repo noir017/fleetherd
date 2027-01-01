@@ -2,9 +2,9 @@
 
 English | [简体中文](zh-CN/super-agent-tasks.md)
 
-**165 items** in the [five-phase plan](plugin-roadmap.md). Keep the original 80 IDs and add 85. A01 and A02 have [protocol](gateway-plugin-protocol.md) and [manifest](gateway-plugins.md) baselines. Verify before dispatch and avoid duplicate work. IDs are independent of iteration numbers.
+**117 items** in the [five-phase plan](plugin-roadmap.md). P3 uses S01–S06. All other groups keep their IDs. A01 and A02 have [protocol](gateway-plugin-protocol.md) and [manifest](gateway-plugins.md) baselines. Verify before dispatch and avoid duplicate work. IDs are independent of iteration numbers.
 
-**Existing directions.** P1 extends through A21. D01 and D02 move to P2. B and C share P3. I forms P4. D03–D09 join retirement in P5. Use prerequisites rather than numeric order. Recheck old phase and section references. Preserve any explicit A17 cutoff in an existing direction. The revised P1 includes A18–A21.
+**Existing directions.** P1 extends through A21. D01 and D02 move to P2. P3 consolidates the old B and C groups. I forms P4. D03–D09 join retirement in P5. Use prerequisites rather than numeric order. Recheck old phase and section references. Preserve any explicit A17 cutoff in an existing direction. The revised P1 includes A18–A21.
 
 ## Suggested setup
 
@@ -12,7 +12,7 @@ English | [简体中文](zh-CN/super-agent-tasks.md)
 - Keep existing merge approval settings. Independent work can proceed while another change awaits acceptance. Verification and landing are separate. This list grants no automatic merge, release or deployment authority.
 - Read the current phase and relevant design sections. Each row lists direct prerequisites. The paths are estimates, including proposed directories. Refine them against source and include tests, docs and changelog entries. Path overlap checks cannot enforce logical dependencies.
 - One row per fresh 256K context. Aim for roughly 100K to 140K on the first attempt to leave room for tools, review and rework. This is an unmeasured planning target. Where usage is unavailable, bound the work by observable outcome.
-- Leave packaging, wiring and broad integration to the designated rows. Include focused tests per item. Use fixtures for unwired interfaces and leave features disabled. Simulate B consolidation until group C authorizes starts. Hand P5 to verified new tooling or an independent operator. Legacy iterations cannot retire themselves.
+- Leave packaging, wiring and broad integration to the designated rows. Include focused tests per item. Use fixtures for unwired interfaces and leave features disabled. Hand P5 to verified new tooling or an independent operator. Legacy iterations cannot retire themselves.
 
 ## Direction
 
@@ -71,6 +71,8 @@ Each section identifies the design for § references. Include focused tests and 
 
 ## P2 Webviews and Browser (27)
 
+**The items still not done here are superseded** by [fleetherd-browsermux](https://github.com/noir017/fleetherd-browsermux) (2026-12-31).
+
 [Design](browser-plugin-plan.md) · Phase acceptance R25
 
 | ID | Status | Requires | Deliverable and design section | Acceptance scenario | Likely paths |
@@ -103,74 +105,30 @@ Each section identifies the design for § references. Include focused tests and 
 | R24 | Not done | R07, R08, R11 | §2 Supply runnable adapters and integration steps for both sources | Register, switch and detach with isolated wrapper and ACP peers, document tool-side wiring | `plugins/browser/` |
 | R25 | Not done | R15, R16, R17, R18, R19, R22, R23, R24 | §4 Exercise both routes, both sources and browser interactions | Verify real input and revocation in isolation, separate simulated and external adapter evidence | `test/gateway-plugins/`, `test/e2e/webui/` |
 
-## P3 Super Agent and duty (54)
+## P3 Super Agent and duty (6)
 
-[Design](super-agent-plan.md) · Phase acceptance C19
+[Design](super-agent-plan.md) · Deliver each row with chat access, optional UI, tests and bilingual documentation. These six rows replace groups B and C. Keep the old IDs for historical lookup only. B13, B15, B26, B27 and B32 were retired.
 
 | ID | Status | Requires | Deliverable and design section | Acceptance scenario | Likely paths |
 | --- | --- | --- | --- | --- | --- |
-| B01 | Not done | R25 | §2 Package a disabled official Go plugin using the SDK for both targets | Cross-build amd64 and arm64 without a C toolchain, smoke-test the native binary and preserve helper builds | `plugins/super-agent/`, `scripts/`, `package.json`, `src/daemon/plugins/` |
-| B02 | Done | R25 | §4 Persist managed topic identity, ownership and session bindings | Reattach once after restart, refuse foreign claims, retain history with the plugin absent | `src/daemon/plugins/`, `src/daemon/conversation-store.ts` |
-| B03 | Done | B02 | §4 Route one managed user turn to the selected agent | Compare original text and origin, replay receipts and disconnect without duplicate or lost input | `src/daemon/plugins/`, `src/daemon/conversation.ts`, `src/daemon/conversation-turns.ts` |
-| B04 | Done | B02 | §4 Expose managed topic metadata and pin the main topic in the normal workbench | Refresh twice, filter and check one pinned row, child folding and ordinary star order | `src/platform/workbench.ts`, `src/platform/webui/` |
-| B05 | Not done | B01, B03, B04 | §4 Register a single main topic and configure main and worker agents | Verify inheritance, independent override, topic continuity on switch and clear missing-capability feedback | `plugins/super-agent/`, `src/daemon/plugins/` |
-| B06 | Not done | R25 | §3 Connect topic and turn changes to events and snapshots | Exercise two fake platforms, success and failure, recover gaps and check visibility | `src/daemon/plugins/`, `src/daemon/conversation-turns.ts` |
-| B07 | Not done | R25 | §4 Expose paged history and incremental reads by message position | Page through a long conversation without gaps, enforce bounds and access, handle unavailable history | `src/daemon/plugins/`, `src/history/` |
-| B08 | Not done | R25 | §3 Expose schedule state, recent outcomes and change events | Fail, recover and remove a task, compare snapshots and events, flag truncation and reject writes | `src/daemon/plugins/`, `src/daemon/schedule-service.ts` |
-| B09 | Not done | R25, B01 | §3 Read simulated iteration progress, waits and events via public services | Simulate pending, blocked and ended states, survive absence and refuse observer writes | `plugins/super-agent/`, `test/gateway-plugins/` |
-| B10 | Not done | B02, A13 | §4 Deliver attributed messages through existing confirmation and queuing | Exercise busy, duplicate, loop and cancellation cases, reject protected destinations and distinguish queue from completion | `src/daemon/plugins/`, `src/daemon/cross-session.ts`, `docs/security-invariants.md` |
-| B11 | Not done | B01 | §5 Add plugin-local SQLite using modernc.org/sqlite with transactional migrations | Build both targets without CGO, test initialization, repeat migration, interruption and reopen without touching gateway history | `plugins/super-agent/` |
-| B12 | Not done | B11 | §5 Persist source references, follow-up state, cursors and receipts | Replay events and interrupt commits, check cursor order and no resends on unknown receipts | `plugins/super-agent/` |
-| B13 | Not done | B11 | §5 Manage core notes and itemized Markdown read, write, search and archival | Test stale writes, interrupted saves, path escape, archive recovery and protected instructions | `plugins/super-agent/` |
-| B14 | Done | B02, R21 | §3 Extend scoped tools to managed topics with revocation on rebind | Check collisions, foreign sessions, plugin exit and equivalent external MCP access without global tool injection | `src/daemon/plugins/`, `src/ipc/`, `src/daemon/agent-acp.ts` |
-| B15 | Not done | B05, B13, B14 | §5 Expose memory tools to managed main and worker sessions | Use local and simulated remote agents, verify shared notes, expired bindings and denied ordinary sessions | `plugins/super-agent/`, `src/daemon/plugins/` |
-| B16 | Done (gateway part) | B05, B12, B04 | §4 Start a manual temporary worker as a child topic and return its result | Verify agent choice, ordinary consent, streaming, result link and reclamation, with no launch on cancellation | `src/daemon/plugins/`, `src/daemon/delegation.ts`, `plugins/super-agent/` |
-| B17 | Done | B16 | §4 Define pause, resume, explicit takeover, handback and termination per session | Check interjection, persisted control, manual input, blocked automation and late events after termination | `src/core/`, `src/daemon/plugins/` |
-| B18 | Done | B17 | §4 Check control at enqueue and dispatch and implement pause all | Queue before takeover or global pause, resume and verify individual pauses and no stray automatic work | `src/daemon/plugins/`, `src/daemon/conversation-turns.ts` |
-| B19 | Done | B18, B04 | §4 Expose controls in ordinary topics including offline stop and takeover | Exercise controls on desktop and narrow screens, reload and compare buttons to ownership | `src/platform/webui/`, `src/platform/workbench.ts` |
-| B20 | Not done | B17, B12 | §4 Schedule delayed archival independently of runtime reclamation | Advance a fake clock through immediate, delayed, changed and restarted deadlines, retaining protected states | `plugins/super-agent/`, `src/daemon/plugins/` |
-| B21 | Not done | B20, B04 | §4 Expose work history, result links and reopening | Open an archived record from the pinned topic, reopen without rerunning work and check empty state | `src/platform/webui/`, `src/platform/workbench.ts`, `plugins/super-agent/` |
-| B22 | Not done | B05, A14 | §5 Version instructions with proposals, human approval and rollback | Reject stale and self-approved proposals, restart and roll back, deliver only the active version | `src/daemon/plugins/`, `src/daemon/instructions-panel.ts`, `docs/security-invariants.md` |
-| B23 | Not done | B22, B14 | §5 Expose proposal submission and operator diff review with editing | Submit a reason, reject, accept, edit before accepting and roll back, blocking plugin approval | `plugins/super-agent/`, `src/platform/webui/`, `src/platform/workbench.ts` |
-| B24 | Not done | B06, B07, B08, B09, B12 | §4 Build a bounded incremental overview across topics, schedules and iterations | Simulate 100 topics plus schedules and iterations, read deltas, recover gaps and expose truncation | `plugins/super-agent/` |
-| B25 | Not done | B24, B05, B10 | §4 Answer on demand and follow named topics with original instructions | Assign a target, restart, queue, complete and cancel, verifying evidence links and accurate status | `plugins/super-agent/` |
-| B26 | Not done | B15, B16, B24 | §5 Consolidate deltas in temporary workers and checkpoint successful writes | Skip empty deltas, fail and retry without omissions or duplicate notes, using only two roles | `plugins/super-agent/` |
-| B27 | Not done | B26, B18 | §5 Trigger consolidation on idle, planned replacement and recovery | Race all triggers with a fake clock, defer on takeover or pause and recover after failure | `plugins/super-agent/` |
-| B28 | Done | B03, B17 | §5 Replace an underlying session safely between turns while keeping the topic | Refuse busy and owned sessions, retain old binding on failure and history on success, never request compaction | `src/daemon/plugins/`, `src/daemon/conversation-controls.ts` |
-| B29 | Not done | B27, B28 | §5 Recover short-window sessions while distinguishing native compaction, absent usage and cache expiry | Simulate 256K and unreported usage, verify bounded reads and open-work recovery without cache-triggered resets or assumed thresholds | `plugins/super-agent/` |
-| B30 | Not done | B05 | §3 Register and dispose namespaced plugin commands | Register conflicting contributions, protect built-ins, reject wrong origins and remove commands on exit | `src/daemon/plugins/`, `src/core/command-translate.ts`, `src/platform/webui/client/plugins/` |
-| B31 | Not done | B30, B25 | §3 Declare a report command and a follow-up action on topics | Request follow-up from a normal topic, check target, confirmation, receipt and cancellation, disable to remove menu | `plugins/super-agent/`, `src/platform/webui/client/features/topics/`, `src/platform/webui/client/plugins/` |
-| B32 | Not done | B15 | §7 Show memory and archives on demand separately from instructions | Browse core and archived notes, check paging, empty and stale states, reject script injection and instruction changes | `plugins/super-agent/`, `src/platform/webui/client/`, `src/daemon/plugins/` |
-| B33 | Not done | B12, B18, B20 | §4 Reconcile work IDs and reconnect running sessions after plugin restart | Disconnect before start, before receipt and after completion, preserving takeover without duplicate work or unsafe restarts | `plugins/super-agent/`, `src/daemon/plugins/` |
-| B34 | Not done | B16, B24 | §5 Delegate large history analysis in bounded pages, return findings with references | Exceed the input budget, cancel and retry, verify original references and main-session input size | `plugins/super-agent/` |
-| B35 | Not done | B19, B21, B23, B29, B31, B32, B33, B34 | §8 Add a restart regression and memory measurement harness for the managed flow | Assign, take over, restart and reopen an archive in isolation, recording idle and inspection memory and commands | `test/gateway-plugins/`, `test/e2e/webui/`, `docs/` |
-| C01 | Not done | B35 | §6 Track activity by operator across mapped devices, including unknown state | Check multiple identities, shared devices and restart with missing data, using server time and human fallback | `src/core/`, `src/daemon/plugins/` |
-| C02 | Not done | C01 | §6 Report throttled, authenticated Web UI interactions | Test click, key, touch, scroll, idle foreground and cross-origin rejection without keystroke collection or heartbeat activity | `src/platform/webui/`, `src/platform/workbench.ts` |
-| C03 | Not done | C01 | §6 Count human IM activity at gateway ingress | Verify mapped user input refreshes activity while bot, schedule, plugin, external and worker events do not | `src/daemon/plugins/`, `src/daemon/daemon.ts` |
-| C04 | Not done | C02, C03 | §6 Publish duty transitions from configurable inactivity | Test 30 and 60 minutes, prior inactivity, threshold edits and device return, one event per transition | `src/daemon/plugins/`, `src/core/` |
-| C05 | Not done | B35 | §6 Bind standing background-start consent to plugin, work type and agent | Reject missing, rebound, mislabelled and development cases, revoke queued starts and preserve regression tests | `src/daemon/plugins/`, `src/daemon/delegation.ts`, `AGENTS.md`, `docs/security-invariants.md` |
-| C06 | Not done | C05 | §6 Expose operator review and revocation of background consent | Exercise four purposes, refusal and revocation with real agent and tool scope, blocking settings-based grants | `src/platform/webui/`, `src/platform/workbench.ts` |
-| C07 | Done | B35 | §3 Schedule attributed plugin callbacks with recovery and cancellation | Restart across a trigger, unload and confirm no duplicates or arbitrary gateway commands | `src/daemon/plugins/`, `src/daemon/schedule-service.ts` |
-| C08 | Not done | B35 | §7 Bound automatic concurrency, issue retries and per-topic reminders | Exercise 3 workers, 3 extra retries and 30-minute cooldown across restart and edits, excluding manual chat | `plugins/super-agent/` |
-| C09 | Not done | C06, C07, C08 | §6 Connect events and scheduled inspection under start consent | Replay failures and polling, check one analysis, no calls on empty deltas and no wakes after pause or revocation | `plugins/super-agent/` |
-| C10 | Not done | C04, C09 | §6 Coordinate routine questions and follow-up on duty, preserving human-only cards | Simulate stalled work and questions, check scoped coordination, takeover and refusal of operator-only answers | `plugins/super-agent/`, `src/daemon/plugins/` |
-| C11 | Not done | C09 | §6 Group routine, important and urgent notices | Verify silent logs, one unread per repeated issue, existing push delivery and visible fallback | `plugins/super-agent/`, `src/platform/webui/` |
-| C12 | Not done | C10, C11 | §6 Schedule briefings and deliver a handoff on return | Switch devices repeatedly, verify one report with resolved and pending links and authorized scheduled briefings | `plugins/super-agent/` |
-| C13 | Not done | B35 | §6 Persist opt-in permission delegation and evaluate scope | Test worker, named and global exclusions, self-review, takeover, mandatory denials and revocation | `src/core/`, `src/daemon/plugins/` |
-| C14 | Not done | C13 | §6 Add separate operator controls and preview for delegated decisions | Show off by default, exclusions, narrowing and disabling, reject scope escalation via ordinary settings | `src/platform/webui/`, `src/platform/workbench.ts` |
-| C15 | Not done | C13, C04 | §6 Model ownership of one permission request with the proposed original deadline | Replay section 1, simultaneous expiry, prior absence, cancellation, return and racing answers with one winner | `src/core/`, `src/daemon/plugins/` |
-| C16 | Not done | C15, C14 | §6 Connect ownership at ACP ingress preserving human cards and failure denial | Use fake ACP to reject permanent grants, handle absent options, expiry and withdrawal and preserve reviewer denials | `src/daemon/agent-acp.ts`, `src/daemon/daemon-menus.ts`, `src/daemon/plugins/`, `AGENTS.md`, `docs/security-invariants.md` |
-| C17 | Not done | C16, C10 | §6 Bind structured replies to one request in the main session only | Reject wrong IDs, late or duplicate replies, impersonation and self-review, fall back when busy without forks | `src/daemon/plugins/`, `plugins/super-agent/` |
-| C18 | Not done | C17 | §6 Audit decisions and synchronize original cards and duty records | Return before and after settlement, check actor, reason, timestamp, redaction, final state and late replies | `src/daemon/plugins/`, `src/platform/webui/`, `plugins/super-agent/` |
-| C19 | Not done | C12, C18 | §8 Add a cross-device handoff and return regression | Replay 09:00 through 09:32, disable delegation, restart and remove push, compare cards, tool counts and report links | `test/e2e/webui/`, `test/gateway-plugins/`, `docs/` |
+| S01 | Not done | A21 | §2, 3, 5, 7 Plugin lifecycle, roles, pinned topic, work records and behavior instructions | Enable, edit, roll back, disable and restore from ordinary chat with the UI closed. Reject stale changes and self-approval. Restart with one pinned topic and verify zero new global MCP tools in ordinary sessions | `plugins/super-agent/`, `src/daemon/plugins/`, `src/ipc/` |
+| S02 | Not done | S01 | §4 Create an ordinary topic, send the first assignment and follow it or an existing topic | Match manual agent, server, folder and link defaults. Retry without duplicate dispatch. Use the final report by default, report once and end that watch. Keep chatting after shutdown | `src/daemon/conversation.ts`, `src/daemon/plugins/`, `plugins/super-agent/` |
+| S03 | Not done | S02 | §4, 5, 8 Parallel background work, takeover, archiving and recovery | Take over one job while others and main chat continue. Page long histories, reconcile uncertain receipts on restart and keep terminated work stopped. Reopen archives and measure idle and inspection memory | `sdk/go/topics.go`, `plugins/super-agent/`, `src/platform/webui/` |
+| S04 | Not done | S03 | §6 Shared event queue, duty, alerts and scheduled checks | Empty scans make zero model calls. Queue while busy and use a fresh session per batch. Only report quota exhaustion. Deduplicate reminders, pushes and schedules. Test pause and retries with a fake clock | `plugins/super-agent/`, `sdk/go/triggers.go`, `src/daemon/plugins/` |
+| S05 | Not done | S04 | §3, 6 Use ordinary agent commands for Iteration and test extensibility. Includes I41 | Verify Observe, Assist and Manage, cancel excess actions on downgrade and continue ordinary follow-up during outages. Add a simulated source without changing the queue, duty loop or global tool list | `plugins/super-agent/`, `src/ipc/commands.ts`, `test/gateway-plugins/` |
+| S06 | Not done | S05 | §1, 6–8 Cross-device offline delegation, handback and end-to-end verification | Only real activity refreshes presence. Settle each request once. Test withdrawal, expiry, return and self-review against unintended approvals. Verify chat-only operation, permission boundaries, both build targets and recovery after shutdown | `src/daemon/`, `src/platform/webui/`, `plugins/super-agent/`, `test/` |
+
+S01 connects settings and storage. Add fields and operations as each feature lands. S02 tests follow-up with simulated turns. S04 connects automatic wakeups. S05 uses ordinary `manage.*` commands without a dedicated subscription or polling loop. S06 uses the same duty queue and completes end-to-end verification.
 
 ## P4 Iteration plugin (46)
+
+The old C19 prerequisite for I01 and I37 has been retired. S05 covers I41.
 
 > **Historical record.** The statuses and acceptance scenarios below cover the archived plugin. Use the [design goals for iteration controls](iteration-plugin-plan.md) for the rewrite. Retire the separate approval requirements in I07, I14, I16, I36, I40, I42 and I45. I46 covered the archived version.
 
 | ID | Status | Requires | Deliverable and design section | Acceptance scenario | Likely paths |
 | --- | --- | --- | --- | --- | --- |
-| I01 | Done | C19 | §1 Create a versioned Go entry and separate data root | Build both targets, leave legacy data untouched and default off | `plugins/iteration/` |
+| I01 | Done | — | §1 Create a versioned Go entry and separate data root | Build both targets, leave legacy data untouched and default off | `plugins/iteration/` |
 | I02 | Done | I01 | §3 Persist tasks, attempts, transitions and events transactionally | Interrupt writes and replay, reject stale versions | `plugins/iteration/` |
 | I03 | Done | I02 | §2 Import single and bulk tasks with source and stable IDs | Deduplicate replay and identify invalid rows | `plugins/iteration/` |
 | I04 | Done | I03 | §3 Validate and edit dependency graphs atomically | Reject missing, self, duplicate and cyclic edges without partial edits | `plugins/iteration/` |
@@ -206,11 +164,11 @@ Each section identifies the design for § references. Include focused tests and 
 | I34 | Done | I10, I28 | §6 Implement drain, interrupt, resume and termination | Hold queued starts, reconcile before resume and prevent revival | `plugins/iteration/` |
 | I35 | Done | I34, I29, I30 | §6 Reconcile restarts and fence stale attempts | Interrupt handoff, delay old results and replay events without repeated execution | `plugins/iteration/` |
 | I36 | Done | I07, I34 | §5 Connect gateway permission cards and duty handling | Test online, authorized duty, expiry and mandatory refusal, deny manager approval | `plugins/iteration/` |
-| I37 | Done | C19 | §7 Extract Go memory helpers preserving Super Agent behavior | Repeat memory tests and isolate equal note names in two stores | `sdk/go/`, `plugins/super-agent/` |
+| I37 | Done | — | §7 Extract Go memory helpers preserving Super Agent behavior | Repeat memory tests and isolate equal note names in two stores | `sdk/go/`, `plugins/super-agent/` |
 | I38 | Done | I37, I06 | §7 Store editable per-iteration memory and provenance | Reject stale edits and keep grants and direction independent | `plugins/iteration/` |
 | I39 | Done | I38, I33, I30 | §7 Coalesce review triggers and report plan suggestions | Combine 10 tasks, 6 hours, anomaly and manual triggers, disable automatic calls | `plugins/iteration/` |
 | I40 | Done | I14, I34, I35 | §7 Publish progress, events and three collaboration grants | Check reads, writes, drafts, resume and revocation, enforce operator restrictions | `plugins/iteration/` |
-| I41 | Not done | I40, I39 | §7 Connect Super Agent to the real iteration provider | In Observe, Super Agent leaves the queue unchanged while an ordinary agent can add a task. Switching levels affects only Super Agent. Iteration runs independently when it is off | `plugins/super-agent/`, `plugins/iteration/` |
+| I41 | Not done | I40, I39 | §7 Verify iteration collaboration through ordinary commands | In Observe, Super Agent leaves the queue unchanged while an ordinary agent can add a task. Switching levels affects only Super Agent. Iteration runs independently when it is off | `plugins/super-agent/`, `plugins/iteration/` |
 | I42 | Done | I33, I07, I09 | §2 Build preset, role and start grant previews | Edit four presets, validate optional manager and refuse unapproved starts | `plugins/iteration/web/` |
 | I43 | Done | I42, I05, I34 | §3 Render board, graph, review diffs and pause actions | Inspect blocking chain on mobile, reject cycles and stale decisions, reload | `plugins/iteration/web/` |
 | I44 | Done | I27, I26 | §4 Expose artifact preview, download, evidence and acceptance | Reject stale downloads, distinguish exempt and missing work, hold pending results | `plugins/iteration/web/` |
@@ -225,7 +183,7 @@ Each section identifies the design for § references. Include focused tests and 
 | --- | --- | --- | --- | --- | --- |
 | D03 | Not done | I46 | §7 Validate and stage local packages separately from activation | Try valid packages, duplicate names, forbidden roots and symlinks without activation | `src/commands/`, `src/cli.ts`, `src/config/` |
 | D04 | Not done | D03 | §7 Resolve GitHub Release assets and verify source and integrity | Mock wrong targets, missing checks, tampering, oversize and unsafe extraction, leaving no residue | `src/commands/`, `test/gateway-plugins/` |
-| D05 | Not done | D04 | §7 Expose operator-only install, list and update checks | Install from local and fake Release sources, list disabled packages and verify no agent, bridge or page install path | `src/cli.ts`, `src/commands/`, `src/remote/` |
+| D05 | Not done | D04 | §7 Expose local install, list and update checks | Install and list from local and mock Release sources. Delegate Super Agent installation and activation to an authorized agent. Keep installation off the bridge and page | `src/cli.ts`, `src/commands/`, `src/remote/` |
 | D06 | Not done | D05 | §7 Upgrade one plugin with compatibility checks and rollback | Fail startup and data compatibility, preserve the previous version, data and unaffected processes | `src/commands/`, `src/daemon/plugins/` |
 | D07 | Not done | D05 | §7 Diagnose trust and compatibility and preserve data on removal | Inspect missing capability, disabled, crash and trust states, verify history and data after removal | `src/commands/`, `src/cli.ts` |
 | D08 | Not done | D02, D06, D07 | §7 Ship a public-SDK example with a developer quick start | Follow the guide from scratch through setup, events, Webview, upgrade and disabling with no private imports | `examples/`, `docs/`, `test/gateway-plugins/` |

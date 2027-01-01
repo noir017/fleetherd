@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { WebuiConfigSchema } from '../../config/platform-schemas.js';
 import type { PluginCard } from '../../types.js';
 import { renderWebPluginCard } from '../web-markdown.js';
@@ -73,6 +73,47 @@ describe('webui page: gateway plugin topic cards (R01)', () => {
       messageId: 'm1',
       buttonId: 'pcd:crd_1:btn:approve',
     });
+  });
+
+  it("opens the plugin's own view from a card button, in this topic, without a click for the gateway", async () => {
+    const opened: unknown[] = [];
+    const h = await open({
+      extras: {
+        createGatewayPluginsPlugin: () => ({
+          id: 'gateway-plugins',
+          activate(ctx: { commands: { register(id: string, run: (req: unknown) => void): void } }) {
+            ctx.commands.register('gateway-plugins.openView', (req) => {
+              opened.push(JSON.parse(JSON.stringify(req)));
+            });
+          },
+        }),
+      },
+    });
+    const card: PluginCard = {
+      cardId: 'crd_view',
+      pluginId: 'demo',
+      title: 'Sign-in needed',
+      actions: [
+        { id: 'open', label: 'Open', style: 'primary', openView: { view: 'viewer', params: { page: 'p"1' }, key: 'p1' } },
+        { id: 'off', label: 'Off', disabled: true, openView: { view: 'viewer' } },
+      ],
+      state: 'open',
+      version: 1,
+    };
+    await h.emit(sync(T, [cardMsg('m1', card)], [T]));
+    const buttons = [...h.doc.querySelectorAll<HTMLButtonElement>('#log .pcard-btn')];
+    expect(buttons.map((b) => [b.textContent, b.disabled])).toEqual([['Open', false], ['Off', true]]);
+    expect(h.doc.querySelector('#log .pcard-foot')).toBeNull();
+
+    await h.click('#log .pcard-btn[data-card-view="open"]');
+    await vi.waitFor(() => expect(opened).toHaveLength(1));
+    expect(opened).toEqual([
+      { plugin: 'demo', title: 'Sign-in needed', view: 'viewer', params: { page: 'p"1' }, key: 'p1', topic: T },
+    ]);
+    expect(h.calls.some((c) => c.path === 'api/click')).toBe(false);
+
+    await h.emit({ t: 'msg', msg: cardMsg('m1', { ...card, state: 'expired', version: 2 }) });
+    expect(h.doc.querySelector('#log .pcard-btn')).toBeNull();
   });
 
   it('validates and submits a form card, supports cancel, and renders settled submitted values', async () => {
@@ -226,7 +267,10 @@ describe('webui page: gateway plugin topic cards (R01)', () => {
         cardId: 'crd_disk',
         pluginId: 'iter',
         title: 'Persisted card',
-        actions: [{ id: 'ok', label: 'OK', style: 'primary' }],
+        actions: [
+          { id: 'ok', label: 'OK', style: 'primary' },
+          { id: 'open', label: 'Open', openView: { view: 'viewer', params: { page: 'p1' }, key: 'p1' } },
+        ],
         state: 'open',
         version: 1,
       };
@@ -244,7 +288,7 @@ describe('webui page: gateway plugin topic cards (R01)', () => {
       const loaded = events[0]?.messages?.find((m) => m.pluginCard?.cardId === 'crd_disk');
       room2.dispose();
       expect(loaded?.pluginCard?.title).toBe('Persisted card');
-      expect(loaded?.pluginCard?.actions?.[0]?.id).toBe('ok');
+      expect(loaded?.pluginCard?.actions).toEqual(diskCard.actions);
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }

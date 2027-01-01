@@ -2,7 +2,9 @@
 
 [English](../browser-plugin-plan.md) | 简体中文
 
-**P2 设计，尚未交付。** 用户从话题里打开 Agent 正在使用的浏览器，完成登录或查看进度，再回到聊天。无需另找域名。[网关插件架构](gateway-plugin-plan.md)负责身份、界面容器和主机通道。[实施清单](super-agent-tasks.md)中 D01、D02 与 R 系列覆盖本页。
+**2026-12-31 起作废。** 浏览器插件改为只支持 BrowserMux，并单独建仓 [fleetherd-browsermux](https://github.com/noir017/fleetherd-browsermux)，以那边的 `docs/design.md` 为准。下文的 BrowserContext 注册、工具适配和 `plugins/browser/` 各项不再在本仓库实现，仅留作记录。
+
+用户从话题里打开 Agent 正在使用的浏览器，完成登录或查看进度，再回到聊天。无需另找域名。[网关插件架构](gateway-plugin-plan.md)负责身份、界面容器和主机通道。[实施清单](super-agent-tasks.md)中 D01、D02 与 R 系列覆盖本页。
 
 ## 1. 入口与共同操作
 

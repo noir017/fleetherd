@@ -41,6 +41,7 @@ import {
   type PluginCard,
   type PluginCardAction,
   type PluginCardForm,
+  type PluginCardOpenView,
   type PluginCardRow,
   type SettingsScreen,
   type SlashCommandSpec,
@@ -850,6 +851,13 @@ const KeptPluginCardSchema = z.object({
         label: z.string(),
         style: z.enum(['primary', 'secondary', 'danger']).optional(),
         disabled: z.boolean().optional(),
+        openView: z
+          .object({
+            view: z.string(),
+            params: z.record(z.string(), z.unknown()).optional(),
+            key: optionalText,
+          } satisfies KeptShape<PluginCardOpenView>)
+          .optional(),
       } satisfies KeptShape<PluginCardAction>)
     )
     .optional(),
