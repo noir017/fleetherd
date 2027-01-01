@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [4.16.0] - 2027-01-01
+
 ### Added
 
 - **The tools of the project you are in are beside the chat.** Project files, Changes (with how many files are uncommitted) and the terminal are one press away, instead of behind the right side bar or a corner button. Project files always shows the current topic's directory and changes with the topic; Files on the left still goes anywhere. On a phone they are icons at the top right that slide away while you read on. The terminal's button is there now, and no longer on the tab strip or the phone's title bar.
