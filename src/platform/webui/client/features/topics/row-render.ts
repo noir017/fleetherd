@@ -154,7 +154,7 @@ function foldCountOf(row: TreeRow, ctx: TreeRowRenderContext): number {
   return row.kids + Math.max(0, finishedCount - overlap);
 }
 
-function foldButtonHtml(row: TreeRow, ctx: TreeRowRenderContext): string {
+function foldButtonHtml(row: TreeRow, ctx: TreeRowRenderContext, bare = false): string {
   const count = foldCountOf(row, ctx);
   if (!count) return '';
   const titleKey = row.shut
@@ -165,10 +165,10 @@ function foldButtonHtml(row: TreeRow, ctx: TreeRowRenderContext): string {
       ? 'topic.foldHidePlural'
       : 'topic.foldHide';
   return (
-    `<button type="button" class="topic-fold${row.shut ? ' folded' : ''}${row.under ? ` ${row.under}` : ''}"` +
+    `<button type="button" class="topic-fold${bare ? ' bare' : ''}${row.shut ? ' folded' : ''}${row.under ? ` ${row.under}` : ''}"` +
     ` data-fold="${text(row.t.id)}" aria-expanded="${row.shut ? 'false' : 'true'}"` +
-    ` title="${text(tr(titleKey, { count }))}">` +
-    `${row.shut ? ctx.icons.chevronRight : ctx.icons.chevronDown} ${count}</button>`
+    ` title="${text(tr(titleKey, { count }))}"${bare ? ` aria-label="${text(tr(titleKey, { count }))}"` : ''}>` +
+    `${row.shut ? ctx.icons.chevronRight : ctx.icons.chevronDown}${bare ? '' : ` ${count}`}</button>`
   );
 }
 
@@ -240,13 +240,15 @@ function harnessBadgeHtml(t: Topic): string {
   return `<span class="topic-hc${harnessCls}" title="${text(`Agent: ${agent.id}`)}">${text(agent.label)}</span>`;
 }
 
-function managedStatusHtml(t: Topic): string {
+function managedStatusHtml(t: Topic, more = ''): string {
   if (t.iterate || !t.managed?.pluginActive || !t.managed.status) return '';
   const locale = getLocale();
   const label = resolveLocalizedText(t.managed.status.text, locale).trim();
   if (!label) return '';
-  const tip = t.managed.status.tooltip ? resolveLocalizedText(t.managed.status.tooltip, locale).trim() : '';
-  return `<span class="topic-managed-status"${tip ? ` title="${text(tip)}"` : ''}>${text(label)}</span>`;
+  const own = t.managed.status.tooltip ? resolveLocalizedText(t.managed.status.tooltip, locale).trim() : '';
+  const tip = [own, more].filter(Boolean).join('\n');
+  const warn = t.managed.status.tone === 'warn' ? ' is-warn' : '';
+  return `<span class="topic-managed-status${warn}"${tip ? ` title="${text(tip)}"` : ''}>${text(label)}</span>`;
 }
 
 /** The topic whose agent a row names: in an iteration's main one and in the job under way, the one at work; else its own. */
@@ -280,13 +282,33 @@ export function topicDotHtml(t: Topic, topics: readonly Topic[], icons: TopicIco
   return dotHtmlFor(t, rowRunning(t, topics), icons, Boolean(t.parent) || displayParents(topics).has(t.id));
 }
 
+/** Whether a row's second line is what the topic itself says: a question, a failure, a reply to read. */
+function saysItsLine(t: Topic, needs: boolean): boolean {
+  return Boolean(t.line) && (needs || Boolean(t.asking) || t.stage === 'failed' || t.stage === 'answer');
+}
+
+/**
+ * The second line of a plugin section's main row (an iteration's): what its plugin says of it, and nothing that
+ * stays the same from row to row. The agent and the directory are in the tooltip; a host that is away is still named.
+ */
+function sectionMainDetailHtml(t: Topic, ctx: TreeRowRenderContext, needs: boolean): string | undefined {
+  // A reply merely unread does not take the line: where the whole thing stands says more than its first words.
+  if (!isManagedSectionMain(t) || saysItsLine(t, needs && t.stage !== 'review')) return undefined;
+  const place = t.dir ? `${t.dir.host ? `${t.dir.host}:` : ''}${t.dir.path}` : '';
+  const status = managedStatusHtml(t, [agentOf(t)?.label, place].filter(Boolean).join(' · '));
+  if (!status) return undefined;
+  const host = t.dir?.host;
+  const off = host && ctx.offSince(host) ? `<span class="topic-off" title="${text(ctx.offTitle(host))}">${ctx.icons.offline}${text(host)}</span>` : '';
+  return off ? `${off}<span class="topic-sep" aria-hidden="true">·</span>${status}` : status;
+}
+
 /** The second line's text when nothing more specific is given: a state worth saying, else where it works. */
 function rowDetailHtml(t: Topic, ctx: TreeRowRenderContext, untitled: boolean, needs: boolean): string {
   if (isDraftTopic(t) && t.draft === 'failed') {
     return `<span class="topic-dir topic-outcome is-failed">${text(tr('topics.draftFailed'))}</span>`;
   }
   if (untitled && !t.dir) return `<span class="topic-dir">${text(tr('topics.chooseAgentHint'))}</span>`;
-  if (t.line && (needs || t.asking || t.stage === 'failed' || t.stage === 'answer')) {
+  if (saysItsLine(t, needs)) {
     return `<span class="topic-dir">${text(lineOf(t))}</span>`;
   }
   if (t.managed && !t.managed.pluginActive) {
@@ -336,10 +358,13 @@ function wbMetaHtml(
   untitled: boolean,
 ): string {
   const t = row.t;
+  const ownMain = isManagedSectionMain(t) && Boolean(t.managed?.pluginActive && t.managed.status);
+  const main = sectionMainDetailHtml(t, ctx, Boolean(o.needs));
+  if (main !== undefined) return `<span class="topic-sub">${foldButtonHtml(row, ctx, true)}${main}</span>`;
   const outcome = t.iterate ? iterateDetailHtml(t, ctx) : o.outcome && !untitled ? outcomeDetailHtml(t, o.outcome) : undefined;
-  const hc = outcome !== undefined && !t.iterate && !o.outcome?.agent ? '' : harnessBadgeHtml(atWorkOf(t, ctx));
-  const fold = foldButtonHtml(row, ctx);
-  const status = managedStatusHtml(t);
+  const hc = ownMain || (outcome !== undefined && !t.iterate && !o.outcome?.agent) ? '' : harnessBadgeHtml(atWorkOf(t, ctx));
+  const fold = foldButtonHtml(row, ctx, ownMain);
+  const status = ownMain ? '' : managedStatusHtml(t);
   const detail = outcome ?? o.sub ?? rowDetailHtml(t, ctx, untitled, Boolean(o.needs));
   const parts = [hc, status, detail].filter(Boolean);
   if (!fold && parts.length === 0) return '';

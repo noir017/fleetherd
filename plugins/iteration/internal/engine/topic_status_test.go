@@ -4,65 +4,97 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
+	"unicode"
+	"unicode/utf16"
 
 	sdk "github.com/noir017/fleetherd/sdk/go"
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 )
 
-func TestComputeTopicProgress(t *testing.T) {
-	// Empty task list -> 0/0
-	empty := computeTopicProgress(nil, nil)
-	if empty != (topicProgress{}) {
-		t.Fatalf("empty progress = %+v, want all zeros", empty)
+func TestTopicLine(t *testing.T) {
+	now := time.Date(2027, 1, 1, 10, 0, 0, 0, time.UTC)
+	done := store.Task{ID: "d", Phase: store.PhaseDone, Approved: true}
+	task := func(id, phase, wait string) store.Task {
+		return store.Task{ID: id, Phase: phase, WaitReason: wait, Approved: true, Spec: store.TaskSpec{Title: "Task " + id}}
 	}
-	text, enTip, zhTip := buildTopicStatusPayload(store.StateRunning, empty)
-	if text != "0/0" {
-		t.Fatalf("empty text = %q, want 0/0", text)
-	}
-	if !strings.Contains(enTip, "Remaining: 0 · Done: 0") || !strings.Contains(zhTip, "剩余：0 · 已完成：0") {
-		t.Fatalf("unexpected empty tooltips: en=%q zh=%q", enTip, zhTip)
-	}
+	busy := func(id string, at int64) store.Run { return store.Run{ID: "r" + id, Task: id, StartedAt: at} }
+	tz := store.Config{Limits: &store.Limits{Timezone: "Asia/Shanghai"}}
+	window := &store.Msg{Code: "limit_window"}
+	plan := task("p", store.PhaseWork, "")
+	plan.Approved = false
 
-	// Mix of done, cancelled, skipped, queued, in-progress, stuck, waiting-for-user, and reworked task
-	tasks := []store.Task{
-		{ID: "t1", Phase: store.PhaseDone, Approved: true},
-		{ID: "t2", Phase: store.PhaseDone, Approved: true},
-		{ID: "t3", Phase: store.PhaseCancelled, Approved: true},
-		{ID: "t4", Phase: store.PhaseSkipped, Approved: true},
-		{ID: "t5", Phase: store.PhaseWork, Approved: true},                                          // queued (remaining)
-		{ID: "t6", Phase: store.PhaseWork, Approved: true},                                          // active run -> inProgress
-		{ID: "t7", Phase: store.PhaseReview, Approved: true},                                        // review phase -> inProgress
-		{ID: "t8", Phase: store.PhaseWork, Approved: true, WaitReason: WaitRunFailed},               // stuck
-		{ID: "t9", Phase: store.PhaseDeliver, Approved: true, WaitReason: WaitMergeConflict},        // stuck
-		{ID: "t10", Phase: store.PhaseWork, Approved: false},                                        // unapproved -> waitingUser
-		{ID: "t11", Phase: store.PhaseAccept, Approved: true, WaitReason: WaitHumanAccept},          // waitingUser
-		{ID: "t12", Phase: store.PhaseWork, Approved: true, Reworks: 1, WaitReason: ""},             // reworked back to work -> remaining (queued)
+	cases := []struct {
+		name   string
+		it     store.Iteration
+		tasks  []store.Task
+		runs   []store.Run
+		en, zh string
+		warn   bool
+	}{
+		{name: "one under way names its phase", it: store.Iteration{State: store.StateRunning},
+			tasks: []store.Task{done, task("a", store.PhaseReview, "")}, runs: []store.Run{busy("a", 5)},
+			en: "1/2 · Reviewing: Task a", zh: "1/2 · 验收中：Task a"},
+		{name: "several name the one started first", it: store.Iteration{State: store.StateRunning},
+			tasks: []store.Task{done, task("a", store.PhaseWork, ""), task("b", store.PhaseWork, "")}, runs: []store.Run{busy("a", 9), busy("b", 5)},
+			en: "1/3 · 2 in progress: Task b", zh: "1/3 · 2 件在做：Task b"},
+		{name: "past its work with no session yet", it: store.Iteration{State: store.StateRunning},
+			tasks: []store.Task{task("a", store.PhaseDeliver, "")}, en: "0/1 · Landing: Task a", zh: "0/1 · 合回中：Task a"},
+		{name: "the person comes before everything", it: store.Iteration{State: store.StateRunning},
+			tasks: []store.Task{task("a", store.PhaseWork, ""), task("b", store.PhaseWork, WaitRunFailed), task("c", store.PhaseAccept, WaitHumanAccept), plan},
+			runs:  []store.Run{busy("a", 5)}, en: "0/4 · 2 waiting for you", zh: "0/4 · 等你处理 2 件", warn: true},
+		{name: "stuck says why, before what is under way", it: store.Iteration{State: store.StateRunning},
+			tasks: []store.Task{task("a", store.PhaseWork, ""), task("b", store.PhaseDeliver, WaitMergeConflict)},
+			runs:  []store.Run{busy("a", 5)}, en: "0/2 · Stuck: landing hit a conflict", zh: "0/2 · 卡住：合入有冲突"},
+		{name: "a reason this has no words for", it: store.Iteration{State: store.StateRunning},
+			tasks: []store.Task{task("a", store.PhaseWork, "new_reason"), task("b", store.PhaseWork, "new_reason")}, en: "0/2 · 2 stuck", zh: "0/2 · 2 件卡住"},
+		{name: "asleep until today", it: store.Iteration{State: store.StateRunning, Config: tz, StateReason: window, WakeAt: now.Add(2 * time.Hour).UnixMilli()},
+			tasks: []store.Task{task("a", store.PhaseWork, "")}, en: "0/1 · Asleep until 20:00", zh: "0/1 · 休眠到 20:00"},
+		{name: "asleep until tomorrow, no tasks: no count", it: store.Iteration{State: store.StateRunning, Config: tz, StateReason: window, WakeAt: now.Add(15 * time.Hour).UnixMilli()},
+			en: "Asleep until Jan 2 09:00", zh: "休眠到 1月2日 09:00"},
+		{name: "no zone chosen: no clock", it: store.Iteration{State: store.StateRunning, StateReason: window, WakeAt: now.Add(time.Hour).UnixMilli()},
+			en: "Asleep", zh: "休眠中"},
+		{name: "quota is nobody's to settle", it: store.Iteration{State: store.StateRunning},
+			tasks: []store.Task{task("a", store.PhaseWork, WaitQuota)}, en: "0/1 · Waiting for quota", zh: "0/1 · 等额度"},
+		{name: "queued", it: store.Iteration{State: store.StateRunning},
+			tasks: []store.Task{task("a", store.PhaseWork, ""), task("b", store.PhaseWork, "")}, en: "0/2 · 2 queued", zh: "0/2 · 2 件排队"},
+		{name: "paused", it: store.Iteration{State: store.StatePaused},
+			tasks: []store.Task{done, task("a", store.PhaseWork, "")}, en: "1/2 · Paused", zh: "1/2 · 已暂停"},
+		{name: "completed puts the state first", it: store.Iteration{State: store.StateCompleted},
+			tasks: []store.Task{done}, en: "Completed · 1/1", zh: "已完成 · 1/1"},
+		{name: "ended by a limit", it: store.Iteration{State: store.StateCompleted, StateReason: &store.Msg{Code: "limit_max_tasks"}},
+			tasks: []store.Task{done}, en: "Limit reached · 1/1", zh: "已到限 · 1/1"},
+		{name: "ended with something left waiting", it: store.Iteration{State: store.StateTerminated},
+			tasks: []store.Task{done, task("a", store.PhaseAccept, WaitHumanAccept)}, en: "Ended · 1/2", zh: "已终止 · 1/2"},
 	}
-	runs := []store.Run{
-		{ID: "r1", Task: "t6", Role: store.RoleWork, EndedAt: 0},
-		{ID: "r2", Task: "t1", Role: store.RoleWork, EndedAt: 1000},
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := &facts{it: c.it, tasks: c.tasks, runs: c.runs, outputs: map[string]store.Output{}, byID: map[string]store.Task{}}
+			for _, tk := range c.tasks {
+				f.byID[tk.ID] = tk
+			}
+			got := f.topicLine(now)
+			if got.en != c.en || got.zh != c.zh || got.warn != c.warn {
+				t.Fatalf("got %q / %q warn=%v, want %q / %q warn=%v", got.en, got.zh, got.warn, c.en, c.zh, c.warn)
+			}
+		})
 	}
+}
 
-	p := computeTopicProgress(tasks, runs)
-	// Done: t1, t2 = 2
-	// Excluded: t3 (cancelled), t4 (skipped)
-	// Remaining: t5, t6, t7, t8, t9, t10, t11, t12 = 8
-	// InProgress: t6, t7 = 2
-	// Stuck: t8, t9 = 2
-	// WaitingUser: t10, t11 = 2
-	if p.Remaining != 8 || p.Done != 2 || p.InProgress != 2 || p.Stuck != 2 || p.WaitingUser != 2 {
-		t.Fatalf("got %+v, want Remaining=8 Done=2 InProgress=2 Stuck=2 WaitingUser=2", p)
-	}
-	text, enTip, zhTip = buildTopicStatusPayload(store.StatePaused, p)
-	if text != "8/2" {
-		t.Fatalf("text = %q, want 8/2", text)
-	}
-	if !strings.Contains(enTip, "State: Paused") || !strings.Contains(enTip, "In progress: 2 · Stuck: 2 · Waiting for you: 2") {
-		t.Fatalf("enTip = %q", enTip)
-	}
-	if !strings.Contains(zhTip, "状态：已暂停") || !strings.Contains(zhTip, "进行中：2 · 卡住：2 · 等待处理：2") {
-		t.Fatalf("zhTip = %q", zhTip)
+// The gateway refuses a status over 160 UTF-16 units or with a control character in it.
+func TestTopicLineFitsTheGateway(t *testing.T) {
+	long := store.Task{ID: "a", Phase: store.PhaseWork, Approved: true, Spec: store.TaskSpec{Title: "one\ntwo\x07 " + strings.Repeat("😀", 300)}}
+	f := &facts{it: store.Iteration{State: store.StateRunning}, tasks: []store.Task{long}, byID: map[string]store.Task{"a": long},
+		runs: []store.Run{{ID: "r", Task: "a", StartedAt: 1}}, outputs: map[string]store.Output{}}
+	got := f.topicLine(time.Now())
+	for _, s := range []string{got.en, got.zh} {
+		if n := len(utf16.Encode([]rune(s))); n > 160 {
+			t.Fatalf("%d units: %q", n, s)
+		}
+		if strings.ContainsFunc(s, unicode.IsControl) || !strings.Contains(s, "one two ") || !strings.HasSuffix(s, "…") {
+			t.Fatalf("got %q", s)
+		}
 	}
 }
 
@@ -102,11 +134,11 @@ func TestStepTopicStatusDeduplicatesAndUpdatesOnChanges(t *testing.T) {
 	if err := r.eng.stepTopicStatus(ctx, it); err != nil {
 		t.Fatalf("step 1: %v", err)
 	}
-	waitUntil(t, "initial 2/0 status synced", func() bool {
+	waitUntil(t, "initial status synced", func() bool {
 		r.gw.mu.Lock()
 		defer r.gw.mu.Unlock()
 		tp := r.gw.topics["tp-main"]
-		return tp != nil && tp.status != nil && tp.status.Text.Default() == "2/0"
+		return tp != nil && tp.status != nil && tp.status.Text.Default() == "0/2 · Paused"
 	})
 
 	// Second pass with unchanged state must not resend
@@ -120,7 +152,7 @@ func TestStepTopicStatusDeduplicatesAndUpdatesOnChanges(t *testing.T) {
 		t.Fatalf("expected 1 SetTopicStatus call when unchanged, got %d", callsAfterDup)
 	}
 
-	// Mark t1 done, t2 cancelled -> 0/1
+	// Mark t1 done, t2 cancelled -> 2/2 settled
 	if err := r.st.Tx(ctx, func(tx *store.Tx) error {
 		if err := tx.UpdateTask(ctx, it.ID, "t1", store.TaskUpdate{Phase: store.PhaseDone}); err != nil {
 			return err
@@ -133,14 +165,14 @@ func TestStepTopicStatusDeduplicatesAndUpdatesOnChanges(t *testing.T) {
 	if err := r.eng.stepTopicStatus(ctx, it); err != nil {
 		t.Fatalf("step 3: %v", err)
 	}
-	waitUntil(t, "updated 0/1 status synced", func() bool {
+	waitUntil(t, "updated status synced", func() bool {
 		r.gw.mu.Lock()
 		defer r.gw.mu.Unlock()
 		tp := r.gw.topics["tp-main"]
-		return tp != nil && tp.status != nil && tp.status.Text.Default() == "0/1"
+		return tp != nil && tp.status != nil && tp.status.Text.Default() == "2/2 · Paused"
 	})
 
-	// Rework t1 back to work -> 1/0
+	// Rework t1 back to work -> 1/2
 	if err := r.st.Tx(ctx, func(tx *store.Tx) error {
 		return tx.UpdateTask(ctx, it.ID, "t1", store.TaskUpdate{Phase: store.PhaseWork, Reworks: intp(1)})
 	}); err != nil {
@@ -150,11 +182,11 @@ func TestStepTopicStatusDeduplicatesAndUpdatesOnChanges(t *testing.T) {
 	if err := r.eng.stepTopicStatus(ctx, it); err != nil {
 		t.Fatalf("step 4: %v", err)
 	}
-	waitUntil(t, "reworked 1/0 status synced", func() bool {
+	waitUntil(t, "reworked status synced", func() bool {
 		r.gw.mu.Lock()
 		defer r.gw.mu.Unlock()
 		tp := r.gw.topics["tp-main"]
-		return tp != nil && tp.status != nil && tp.status.Text.Default() == "1/0"
+		return tp != nil && tp.status != nil && tp.status.Text.Default() == "1/2 · Paused"
 	})
 }
 
@@ -243,8 +275,8 @@ func TestExistingCompletedPausedAndLegacyIterationsSyncOnWakeAll(t *testing.T) {
 		defer r.gw.mu.Unlock()
 		d := r.gw.topics["tp-done-main"]
 		l := r.gw.topics["tp-legacy-top"]
-		return d != nil && d.status != nil && d.status.Text.Default() == "0/1" &&
-			l != nil && l.status != nil && l.status.Text.Default() == "1/1"
+		return d != nil && d.status != nil && d.status.Text.Default() == "Completed · 1/1" &&
+			l != nil && l.status != nil && l.status.Text.Default() == "1/2 · Paused"
 	})
 
 	// Check tooltips have localized Completed / Paused labels
