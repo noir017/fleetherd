@@ -63,6 +63,13 @@
       }
     ]
   },
+  "postLocalizedRequest": {
+    "operationId": "op-card-post-04",
+    "topicId": "web:main/topic-02",
+    "title": { "default": "Sign-in needed", "zh-CN": "需要登录" },
+    "actions": [{ "id": "open", "label": { "default": "Open", "zh-CN": "打开" } }],
+    "statusText": { "default": "Waiting", "zh-CN": "等待中" }
+  },
   "postResult": {
     "card": {
       "cardId": "crd_0123456789abcdef",

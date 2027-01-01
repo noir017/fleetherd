@@ -203,6 +203,42 @@ describe('PluginCardManager (R01)', () => {
     expect(parseCardButtonId('ptc:web:main/t1:pause')).toBeNull();
   });
 
+  it('takes the title, button and status text in several languages, and tells the plugin and other platforms the default', async () => {
+    const env = makeEnv();
+    const events = env.subscribe('iter');
+    const title = { default: 'Browser', 'zh-CN': '浏览器' };
+    const label = { default: 'Open', 'zh-CN': '打开' };
+    const statusText = { default: 'Page closed', 'zh-CN': '页面已关闭' };
+    const res = (await env.call(CARDS_METHODS.post, {
+      operationId: 'op-l10n', topicId: 'web:main/t1', title, actions: [{ id: 'open', label }],
+    })) as { card: { cardId: string; messageId: string; title: string } };
+    expect(res.card.title).toBe('Browser');
+    const sent = env.messages.get(res.card.messageId);
+    expect(sent?.pluginCard).toMatchObject({ title, actions: [{ id: 'open', label }] });
+    expect(sent?.buttons?.[0]?.label).toBe('Open');
+    expect(sent?.text).toContain('**Browser**');
+
+    env.manager.onButton(makeButtonEvent(res.card.messageId, cardActionButtonId(res.card.cardId, 'open')));
+    await flushMicrotasks();
+    expect((events[0]?.data as Record<string, unknown>)?.actionLabel).toBe('Open');
+
+    await env.call(CARDS_METHODS.close, { operationId: 'op-l10n-close', cardId: res.card.cardId, statusText });
+    const closed = env.messages.get(res.card.messageId);
+    expect(closed?.pluginCard?.statusText).toEqual(statusText);
+    expect(closed?.text).toContain('Page closed');
+  });
+
+  it('holds every language of a card text to the same rules', async () => {
+    const env = makeEnv();
+    const post = (title: unknown): Promise<unknown> =>
+      env.call(CARDS_METHODS.post, { operationId: `op-${JSON.stringify(title)}`.slice(0, 60), topicId: 'web:main/t1', title });
+    await expect(post({ 'zh-CN': '浏览器' })).rejects.toThrow();
+    await expect(post({ default: 'ok', 'zh-CN': '<script>x</script>' })).rejects.toThrow();
+    await expect(post({ default: 'ok', 'zh-CN': '长'.repeat(201) })).rejects.toThrow();
+    await expect(post({ default: 'ok', 'not a tag': 'x' })).rejects.toThrow();
+    await expect(post(undefined)).rejects.toThrow();
+  });
+
   it('accepts every card icon, each drawn by the page, and refuses others', async () => {
     const env = makeEnv();
     expect(PLUGIN_CARD_ICONS).toContain('browser');

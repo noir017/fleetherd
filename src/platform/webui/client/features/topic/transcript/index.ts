@@ -1101,6 +1101,9 @@ class TranscriptControllerImpl implements TranscriptController {
   refreshI18n(): void {
     this.banners.refreshI18n();
     this.decision.refreshI18n();
+    for (const [key, m] of Object.entries(this._deps.getData())) {
+      if (m?.pluginCard && this._deps.getEls()[key]) this.paint(key);
+    }
     if (this._olderState.hasMore) this.setOlderState(this._olderState);
   }
 

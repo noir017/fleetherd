@@ -55,6 +55,8 @@ test('ui-cards fixture matches TypeScript SDK RPC wrappers and event types', asy
   assert.equal(posted.card.cardKey, 'release-approval-42');
 
   await postCard(caller, fixture.postFormRequest as Parameters<typeof postCard>[1]);
+  await postCard(caller, fixture.postLocalizedRequest as Parameters<typeof postCard>[1]);
+  assert.deepEqual(calls.at(-1)?.params?.title, { default: 'Sign-in needed', 'zh-CN': '需要登录' });
   await updateCard(caller, fixture.updateRequest as Parameters<typeof updateCard>[1]);
   await closeCard(caller, fixture.closeRequest as Parameters<typeof closeCard>[1]);
   const got = await getCard(caller, { cardId: posted.card.cardId });
@@ -68,5 +70,5 @@ test('ui-cards fixture matches TypeScript SDK RPC wrappers and event types', asy
   assert.equal(submittedEv.values.version, '2.1.0');
   const cancelledEv = fixture.cancelledEvent as CardCancelledEventData;
   assert.equal(cancelledEv.actor.userId, 'operator');
-  assert.equal(calls.length, 6);
+  assert.equal(calls.length, 7);
 });
