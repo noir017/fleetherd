@@ -3,7 +3,7 @@
 // Bundled by `scripts/webui-client.mjs` into `dist/webui-assets/app-<hash>.js` with two build-time
 // markers replaced before bundling with `clientIcons()` (`icons.ts`) and `CACHE_CORE` (`cache-script.ts`).
 
-import type { BackgroundTasksView, OfflineMachine, SlashCommandSpec } from '../../../types.js';
+import type { BackgroundTasksView, OfflineMachine, PluginCard, PluginCardOpenView, SlashCommandSpec } from '../../../types.js';
 import type { WebEvent, WebMessage, WebPendingAsk } from '../protocol.js';
 import type { Topic } from '../topics.js';
 import { countsAsNews } from '../unread.js';
@@ -2189,6 +2189,15 @@ function buildTranscriptDeps(rt: AppRuntime, els: TopicEditorElements, getTopicI
     createWorkdir: (req: WorkdirMkdirRequest) => createTopicWorkdir(rt, session, getTopicId(), req),
     openReader: (link: Element) => {
       void rt.commands.execute(READER_OPEN_COMMAND, link);
+    },
+    openCardView: (card: PluginCard, view: PluginCardOpenView) => {
+      const topic = getTopicId();
+      void rt.commands.execute(CMD_GATEWAY_PLUGINS_OPEN_VIEW, {
+        plugin: card.pluginId,
+        title: card.title,
+        ...view,
+        ...(topic ? { topic } : {}),
+      });
     },
     onHandoff: (handoff: HandoffAction, btn: HTMLButtonElement) => {
       if (btn.disabled) return;

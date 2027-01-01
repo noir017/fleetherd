@@ -337,6 +337,15 @@ Views use the Web UI's own components instead of bundling a toolkit: `requireUI(
 
 To copy `examples/gateway-webview/` outside this repository, point `replace github.com/noir017/fleetherd/sdk/go` in `go.mod` and `"fleetherd-webview-sdk"` in `web/package.json` to your local `fleetherd/sdk/go` and `fleetherd/sdk/webview` directories, run steps 2 and 3, then add the directory under `gatewayPlugins.plugins` in `config.yaml` and open **Live Task Board** from the Gateway Plugins page.
 
+## Topic Cards (`ui.cards`)
+
+Plugins granted `ui.cards` post declarative cards with `cards.post` and change them with `cards.update` / `cards.close`. Payloads: [`ui-cards.json`](../protocol/gateway-plugins/v1/payloads/ui-cards.json).
+
+- **Where**: topics the plugin manages, and any other topic where an agent has called one of its [session actions](#session-actions-and-mcp-tools). That second kind lasts until the conversation ends or the gateway restarts; cards already posted can still be updated after that. Anything else is refused with `-32008` (`not_topic_owner`).
+- **Same card again**: posting with the `cardKey` of a card still open in that topic updates it.
+- **Buttons**: a click is delivered as `card.action` on the `gateway.cards` event source, and the topic shows as waiting for the person while such a button is up.
+- **Buttons that open a view**: give the action `openView: { view, params?, key? }`, naming one of the plugin's `contributes.views` (`params` up to 4 KiB). The Web UI opens it beside the topic (full page on a phone). A view already open under the same `key` comes forward with the new `params`. No event is sent, `closeOnAction` does not apply, and the topic does not show as waiting. Other platforms show a line saying to open the topic in the web UI.
+
 ## Declarative WebUI Entries (`ui.entries`)
 
 Plugins granted the `ui.entries` capability can register declarative WebUI entry points in `manifest.json` under `contributes.entries` without shipping custom frontend code:
