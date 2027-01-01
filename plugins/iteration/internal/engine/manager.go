@@ -29,6 +29,8 @@ const (
 const (
 	managerBriefOutcomesCap = 10
 	managerBriefSummaryCap  = 1000
+	actionManagerReport     = "manager_report"
+	managerReportMaxBytes   = 64000
 )
 
 func mainTopicKey(iid string) string              { return "iter:" + iid + ":main" }
@@ -187,7 +189,7 @@ func (e *Engine) TopicInbound(ctx context.Context, eventID string, inb sdk.Topic
 		}
 		m := *cur.Config.Manager
 		if m.IdleResetMinutes > 0 {
-			e.maybeIdleResetMain(ctx, cur, m, inb)
+			e.maybeIdleResetMain(ctx, cur, m, inb.TopicID, inb.InboundID, inb.At)
 		}
 		at := inb.At
 		if now := e.nowMs(); at <= 0 || now > at {
@@ -213,10 +215,10 @@ func (e *Engine) TopicInbound(ctx context.Context, eventID string, inb sdk.Topic
 	return nil
 }
 
-// maybeIdleResetMain resets the main chat's underlying harness session before handling an inbound
+// maybeIdleResetMain resets the main chat's underlying harness session before handling an incoming
 // message when the main chat has been idle for at least IdleResetMinutes and is not currently busy.
-func (e *Engine) maybeIdleResetMain(ctx context.Context, it store.Iteration, m store.Manager, inb sdk.TopicInboundMessage) {
-	got, err := e.gw.GetTopic(ctx, sdk.GetTopicParams{TopicID: inb.TopicID})
+func (e *Engine) maybeIdleResetMain(ctx context.Context, it store.Iteration, m store.Manager, topicID, opKey string, msgAt int64) {
+	got, err := e.gw.GetTopic(ctx, sdk.GetTopicParams{TopicID: topicID})
 	if err != nil {
 		e.logf("iteration %s: inspect main topic before idle reset: %v", it.ID, err)
 		return
@@ -246,8 +248,8 @@ func (e *Engine) maybeIdleResetMain(ctx context.Context, it store.Iteration, m s
 		return
 	}
 	now := e.nowMs()
-	if inb.At > now {
-		now = inb.At
+	if msgAt > now {
+		now = msgAt
 	}
 	idleMs := now - lastActive
 	thresholdMs := (time.Duration(m.IdleResetMinutes) * e.minute).Milliseconds()
@@ -255,23 +257,23 @@ func (e *Engine) maybeIdleResetMain(ctx context.Context, it store.Iteration, m s
 		return
 	}
 	res, err := e.gw.ResetTopicSession(ctx, sdk.ResetTopicSessionParams{
-		OperationID: "idle-reset:" + inb.InboundID,
-		TopicID:     inb.TopicID,
+		OperationID: "idle-reset:" + opKey,
+		TopicID:     topicID,
 	})
 	if err != nil {
 		if rpcReason(err) == "topic_busy" {
 			return
 		}
-		e.logf("iteration %s: idle reset main topic %s: %v", it.ID, inb.TopicID, err)
+		e.logf("iteration %s: idle reset main topic %s: %v", it.ID, topicID, err)
 		_ = e.st.Tx(ctx, func(tx *store.Tx) error {
 			_, err := tx.Record(ctx, store.HistoryEntry{
 				IID:      it.ID,
-				EventKey: "idle-reset-fail:" + inb.InboundID,
+				EventKey: "idle-reset-fail:" + opKey,
 				Actor:    "plugin",
 				Kind:     "main_reset_failed",
 				Detail: mustJSON(map[string]any{
-					"topicId":          inb.TopicID,
-					"inboundId":        inb.InboundID,
+					"topicId":          topicID,
+					"inboundId":        opKey,
 					"idleMinutes":      idleMs / int64(e.minute/time.Millisecond),
 					"thresholdMinutes": m.IdleResetMinutes,
 					"error":            err.Error(),
@@ -284,12 +286,12 @@ func (e *Engine) maybeIdleResetMain(ctx context.Context, it store.Iteration, m s
 	_ = e.st.Tx(ctx, func(tx *store.Tx) error {
 		_, err := tx.Record(ctx, store.HistoryEntry{
 			IID:      it.ID,
-			EventKey: "idle-reset:" + inb.InboundID,
+			EventKey: "idle-reset:" + opKey,
 			Actor:    "plugin",
 			Kind:     "main_context_reset",
 			Detail: mustJSON(map[string]any{
-				"topicId":          inb.TopicID,
-				"inboundId":        inb.InboundID,
+				"topicId":          topicID,
+				"inboundId":        opKey,
 				"idleMinutes":      idleMs / int64(e.minute/time.Millisecond),
 				"thresholdMinutes": m.IdleResetMinutes,
 				"generation":       res.Topic.Generation,
@@ -297,10 +299,11 @@ func (e *Engine) maybeIdleResetMain(ctx context.Context, it store.Iteration, m s
 		})
 		return err
 	})
+	_ = e.st.SetMainLastActiveAt(ctx, it.ID, now)
 	notPersistent := false
 	if _, cardErr := e.gw.PostCard(ctx, sdk.PostCardParams{
-		OperationID: "idle-reset-card:" + inb.InboundID,
-		TopicID:     inb.TopicID,
+		OperationID: "idle-reset-card:" + opKey,
+		TopicID:     topicID,
 		Title:       "已自动清空上下文",
 		Body:        fmt.Sprintf("主对话已空闲超过 %d 分钟，已自动开启新会话上下文（原聊天记录保留）。", m.IdleResetMinutes),
 		Persistent:  &notPersistent,
@@ -818,11 +821,266 @@ func (e *Engine) collectManager(ctx context.Context, it store.Iteration, run sto
 		}); err != nil {
 			return err
 		}
+		if strings.TrimSpace(reply) != "" && run.TopicKey != legacyManagerTopicKey(it.ID) {
+			if cur, err := tx.Iteration(ctx, it.ID); err == nil && cur.Config.Manager != nil && cur.State != store.StateTerminated && (cur.MainTopicID == "" || run.TopicID != cur.MainTopicID) {
+				req := managerReportReq{
+					RunID:   run.ID,
+					TopicID: run.TopicID,
+					Reasons: reasons,
+					Text:    formatManagerReport(run, reasons, reply),
+					Agent:   cur.Config.Manager.Agent,
+					Model:   cur.Config.Manager.Model,
+					Effort:  cur.Config.Manager.Effort,
+				}
+				if err := tx.PutAction(ctx, store.Action{
+					ID:      "manager-report:" + run.ID,
+					IID:     it.ID,
+					Kind:    actionManagerReport,
+					State:   store.ActionReady,
+					Request: mustJSON(req),
+				}); err != nil {
+					return err
+				}
+			}
+		}
 		cur, err := tx.Iteration(ctx, it.ID)
 		if err != nil || ((!cur.StateReason.Set() || (cur.StateReason.Code != "manager_failed" && !isManagerWaitCode(cur.StateReason.Code))) && cur.WakeAt == 0) {
 			return err
 		}
 		return tx.UpdateIteration(ctx, it.ID, store.IterationUpdate{Reason: unsaid(), WakeAt: int64p(0)})
+	})
+}
+
+type managerReportReq struct {
+	RunID   string   `json:"runId"`
+	TopicID string   `json:"topicId,omitempty"`
+	Reasons []string `json:"reasons,omitempty"`
+	Text    string   `json:"text"`
+	Agent   string   `json:"agent,omitempty"`
+	Model   string   `json:"model,omitempty"`
+	Effort  string   `json:"effort,omitempty"`
+}
+
+func wakeReasonLabel(reason string) string {
+	switch reason {
+	case WakeStart:
+		return "start"
+	case WakeDone:
+		return "all tasks done"
+	case WakeFacts:
+		return "new facts"
+	case WakeStuck:
+		return "task stuck"
+	case WakeRetroTasks:
+		return "stage retrospective"
+	case WakeInterval:
+		return "scheduled interval"
+	default:
+		return reason
+	}
+}
+
+func formatManagerReport(run store.Run, reasons []string, reply string) string {
+	labels := make([]string, 0, len(reasons))
+	for _, r := range reasons {
+		if r != "" {
+			labels = append(labels, wakeReasonLabel(r))
+		}
+	}
+	why := strings.Join(labels, ", ")
+	if why == "" {
+		why = "management check"
+	}
+	var header string
+	if run.TopicID != "" {
+		header = fmt.Sprintf("Background management session report (wake: %s; session: %s; run: %s). Relay this to the user; do not redo what the background session already did.", why, run.TopicID, run.ID)
+	} else {
+		header = fmt.Sprintf("Background management session report (wake: %s; run: %s). Relay this to the user; do not redo what the background session already did.", why, run.ID)
+	}
+	body := strings.TrimSpace(reply)
+	full := header + "\n\n" + body
+	if len(full) <= managerReportMaxBytes {
+		return full
+	}
+	suffix := "\n\n[truncated]"
+	if run.TopicID != "" {
+		suffix = fmt.Sprintf("\n\n[truncated; see full reply in session %s]", run.TopicID)
+	}
+	budget := managerReportMaxBytes - len(header) - 2 - len(suffix)
+	if budget < 0 {
+		budget = 0
+	}
+	var b strings.Builder
+	b.WriteString(header)
+	b.WriteString("\n\n")
+	written := 0
+	for _, r := range body {
+		rl := len(string(r))
+		if written+rl > budget {
+			break
+		}
+		b.WriteRune(r)
+		written += rl
+	}
+	b.WriteString(suffix)
+	return b.String()
+}
+
+// stepManagerReports dispatches pending background management reports to the iteration's persistent main chat.
+func (e *Engine) stepManagerReports(ctx context.Context, it store.Iteration) error {
+	if e.gw == nil || it.State == store.StateCreating || it.State == store.StateTerminated {
+		return nil
+	}
+	acts, err := e.st.ReadyActions(ctx, it.ID, actionManagerReport)
+	if err != nil || len(acts) == 0 {
+		return err
+	}
+	if it.MainTopicID == "" {
+		if it.Config.Manager == nil || it.State == store.StateCompleted {
+			return e.st.Tx(ctx, func(tx *store.Tx) error {
+				for _, act := range acts {
+					_ = tx.FinishAction(ctx, act.ID, store.ActionDone, map[string]any{"skipped": "no_main_topic"}, 0)
+				}
+				return nil
+			})
+		}
+		return nil
+	}
+	for _, act := range acts {
+		actID := act.ID
+		e.spawn(it.ID, "manager-report:"+actID, func(ctx context.Context) error {
+			return e.sendManagerReport(ctx, it.ID, actID)
+		})
+	}
+	return nil
+}
+
+func (e *Engine) sendManagerReport(ctx context.Context, iid, actID string) error {
+	lock := e.keyLock(e.begins, "main-inbound:"+iid)
+	lock.Lock()
+	defer lock.Unlock()
+
+	var cur store.Iteration
+	var req managerReportReq
+	var attempts int
+	claimed := false
+	err := e.st.Tx(ctx, func(tx *store.Tx) error {
+		var err error
+		cur, err = tx.Iteration(ctx, iid)
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				return nil
+			}
+			return err
+		}
+		act, err := tx.Action(ctx, actID)
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				return nil
+			}
+			return err
+		}
+		if act.State != store.ActionReady {
+			return nil
+		}
+		if cur.State == store.StateTerminated || cur.Config.Manager == nil {
+			return tx.FinishAction(ctx, actID, store.ActionDone, map[string]any{"skipped": "no_main_chat"}, 0)
+		}
+		if cur.MainTopicID == "" {
+			if cur.State == store.StateCompleted {
+				return tx.FinishAction(ctx, actID, store.ActionDone, map[string]any{"skipped": "no_main_topic"}, 0)
+			}
+			return nil
+		}
+		ok, err := tx.Claim(ctx, actID)
+		if err != nil || !ok {
+			return err
+		}
+		if err := jsonUnmarshal(act.Request, &req); err != nil {
+			return tx.FinishAction(ctx, actID, store.ActionFailed, map[string]any{"error": err.Error(), "permanent": true}, 0)
+		}
+		if strings.TrimSpace(req.Text) == "" || (req.TopicID != "" && req.TopicID == cur.MainTopicID) {
+			return tx.FinishAction(ctx, actID, store.ActionDone, map[string]any{"skipped": "empty_or_self"}, 0)
+		}
+		attempts = act.Attempts + 1
+		claimed = true
+		return nil
+	})
+	if err != nil || !claimed {
+		return err
+	}
+
+	m := *cur.Config.Manager
+	if m.IdleResetMinutes > 0 {
+		e.maybeIdleResetMain(ctx, cur, m, cur.MainTopicID, "mr:"+req.RunID, e.nowMs())
+	}
+	agent := firstNonEmpty(req.Agent, m.Agent)
+	res, sendErr := e.gw.SendTopicMessage(ctx, sdk.SendTopicMessageParams{
+		OperationID: "manager-report:" + req.RunID,
+		TopicID:     cur.MainTopicID,
+		Text:        req.Text,
+		AgentID:     agent,
+		Model:       req.Model,
+		Effort:      req.Effort,
+		Queue:       true,
+	})
+	if sendErr != nil {
+		isPerm := permanent(sendErr)
+		nextState := store.ActionReady
+		evKey := fmt.Sprintf("manager-report-err:%s:%d", req.RunID, attempts)
+		if isPerm {
+			nextState = store.ActionFailed
+			evKey = "manager-report-failed:" + req.RunID
+		}
+		detail := map[string]any{
+			"run":         req.RunID,
+			"topicId":     req.TopicID,
+			"mainTopicId": cur.MainTopicID,
+			"reasons":     req.Reasons,
+			"error":       errText(sendErr),
+			"attempt":     attempts,
+			"permanent":   isPerm,
+		}
+		_ = e.st.Tx(ctx, func(tx *store.Tx) error {
+			_ = tx.FinishAction(ctx, actID, nextState, detail, 0)
+			_, err := tx.Record(ctx, store.HistoryEntry{
+				IID:      cur.ID,
+				EventKey: evKey,
+				Actor:    "plugin",
+				Kind:     "manager_report_failed",
+				Detail:   mustJSON(detail),
+			})
+			return err
+		})
+		if isPerm {
+			e.logf("iteration %s: manager report %s failed permanently: %v", cur.ID, req.RunID, sendErr)
+			return nil
+		}
+		return sendErr
+	}
+
+	_ = e.st.SetMainLastActiveAt(ctx, cur.ID, e.nowMs())
+	detail := map[string]any{
+		"run":          req.RunID,
+		"topicId":      req.TopicID,
+		"mainTopicId":  cur.MainTopicID,
+		"reasons":      req.Reasons,
+		"turnId":       res.TurnID,
+		"status":       res.Status,
+		"deduplicated": res.Deduplicated,
+	}
+	return e.st.Tx(ctx, func(tx *store.Tx) error {
+		if err := tx.FinishAction(ctx, actID, store.ActionDone, detail, 0); err != nil {
+			return err
+		}
+		_, err := tx.Record(ctx, store.HistoryEntry{
+			IID:      cur.ID,
+			EventKey: "manager-report-sent:" + req.RunID,
+			Actor:    "plugin",
+			Kind:     "manager_report_sent",
+			Detail:   mustJSON(detail),
+		})
+		return err
 	})
 }
 
