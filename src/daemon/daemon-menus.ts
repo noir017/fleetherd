@@ -561,12 +561,26 @@ export class DaemonMenus {
     labels: string[],
     timeoutMs: number,
     conversationId: ConversationId | undefined,
-    opts: AskButtonsOptions & { form?: ElicitField[]; stopSignal?: AbortSignal }
+    opts: AskButtonsOptions & {
+      form?: ElicitField[];
+      stopSignal?: AbortSignal;
+      onExternalSettler?: (settle: (label: string, note: string) => boolean) => void;
+    }
   ): Promise<AskSettled | null> {
     const signalMeans = opts.signalMeans ?? 'replaced';
     if (signalMeans === 'withdrawn' && opts.signal?.aborted) return Promise.resolve(null);
     const locale = localeOf(this.ctx.config);
     const reqId = randomUUID().slice(0, 8);
+    let earlyExternal: { label: string; note: string } | undefined;
+    let postedResolved = false;
+    opts.onExternalSettler?.((label, note) => {
+      if (!postedResolved) {
+        if (earlyExternal) return false;
+        earlyExternal = { label, note };
+        return true;
+      }
+      return this.settleAsk(reqId, { kind: 'option', labels: [label] }, note);
+    });
     const acceptsText = opts.acceptsText ?? true;
     const selected = opts.multi ? new Set<number>() : undefined;
     const buttons = buildAskButtons(reqId, labels, selected, locale);
@@ -643,12 +657,25 @@ export class DaemonMenus {
           if (closeByStop) opts.stopSignal?.addEventListener('abort', closeByStop, { once: true });
           if (opts.stopSignal?.aborted) closeByStop?.();
           else if (opts.signal?.aborted) closeBySignal();
-          if (conversationId !== undefined && this.pendingAsks.has(reqId)) {
-            this.settleFromGap(reqId, conversationId, acceptsText);
-            if (this.pendingAsks.has(reqId)) this.ctx.delegation.childChanged(conversationId);
-          }
+          postedResolved = true;
+          this.finalizePostedAsk(reqId, conversationId, acceptsText, earlyExternal);
         });
     });
+  }
+
+  private finalizePostedAsk(
+    reqId: string,
+    conversationId: ConversationId | undefined,
+    acceptsText: boolean,
+    earlyExternal: { label: string; note: string } | undefined
+  ): void {
+    if (earlyExternal && this.pendingAsks.has(reqId)) {
+      this.settleAsk(reqId, { kind: 'option', labels: [earlyExternal.label] }, earlyExternal.note);
+    }
+    if (conversationId !== undefined && this.pendingAsks.has(reqId)) {
+      this.settleFromGap(reqId, conversationId, acceptsText);
+      if (this.pendingAsks.has(reqId)) this.ctx.delegation.childChanged(conversationId);
+    }
   }
 
   private settleAsk(
@@ -740,13 +767,14 @@ export class DaemonMenus {
     platform: PlatformAdapter,
     address: ConversationAddress,
     request: AgentPermissionRequest,
-    withdrawn?: AbortSignal
+    withdrawn?: AbortSignal,
+    onExternalSettler?: (settle: (optionId: string, note: string) => boolean) => void
   ): Promise<PermissionAnswer> {
     const locale = localeOf(this.ctx.config);
     if (!platform.capabilities.buttons) {
       return { kind: 'unavailable', why: tMenus(locale, 'permission_no_buttons', { platform: platform.platformType }) };
     }
-    const answer = await this.askButtons(
+    const answer = await this.postAsk(
       platform,
       address,
       composePermissionPrompt(request.title, DEFAULT_ASK_TIMEOUT_MS, request.detail, locale),
@@ -758,6 +786,17 @@ export class DaemonMenus {
         timeoutNote: tMenus(locale, 'permission_timeout_note'),
         card: permissionCard(request, DEFAULT_ASK_TIMEOUT_MS),
         ...takenBackBy(withdrawn),
+        ...(onExternalSettler
+          ? {
+              onExternalSettler: (settleLabel) => {
+                onExternalSettler((optionId, note) => {
+                  const picked = request.options.find((o) => o.optionId === optionId);
+                  if (!picked) return false;
+                  return settleLabel(picked.label, note);
+                });
+              },
+            }
+          : {}),
       }
     );
     if (answer === null) return { kind: 'cancelled' };
@@ -1632,7 +1671,8 @@ export class DaemonMenus {
       return;
     }
     if (click.mode === 'reconnect') {
-      this.runRetry(click.retryId, clicker.user, undefined, (text) => this.replyToClick(ev, text), true);
+      const at = this.ctx.registry.conversationAt(clicker.platform, addressOf(clicker))?.key;
+      this.runRetry(click.retryId, clicker.user, undefined, (text) => this.replyToClick(ev, text), { at });
       return;
     }
     const record = this.ctx.registry.retryRecord(click.retryId);
@@ -1644,9 +1684,9 @@ export class DaemonMenus {
     this.onAgentMenuRequest(record.conversation, clicker, { groups, current: record.agentId }, click.retryId);
   }
 
-  private runRetry(retryId: string, user: string, agentId: string | undefined, say: (text: string) => void, reconnect = false): void {
+  private runRetry(retryId: string, user: string, agentId: string | undefined, say: (text: string) => void, reconnect?: { at?: ConversationId }): void {
     this.ctx.registry
-      .retryTurn({ retryId, user, ...(agentId ? { agentId } : {}), ...(reconnect ? { reconnect: true } : {}) })
+      .retryTurn({ retryId, user, ...(agentId ? { agentId } : {}), ...(reconnect ? { reconnect: true, at: reconnect.at } : {}) })
       .then((r) => say(r.text))
       .catch((e) => {
         console.error('[retry] failed:', e instanceof Error ? e.message : e);

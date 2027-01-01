@@ -11,14 +11,13 @@
 | 默认智能体 | `routing.default` | 任一已配置的 agent id | 立即 |
 | 某个智能体的默认模型 | `agents[].model`；主机 pod 声明的智能体写 `podModels` | 该智能体上报的模型、任意名字，或 `-` 清空 | 它的下一个会话（`/new` 可立刻开一个） |
 | 某个智能体的[权限等级](agents.md#权限等级) | `agents[].permissions`；主机 pod 声明的智能体写 `podPermissions` | 它的 harness 有对应模式的等级：`plan`、`ask`、`edits`、`auto`、`full` | 立即生效——运行中的会话马上切模式，下一个请求按新等级处理 |
-| 确认代理操作 | `delegation.confirm` | `on`、`first`、`off`（默认 `on`） | 立即 —— 控制子代理开跑（`task-new`）、代理请求改迭代（`iterate`）和跨会话发消息（`sessions send`）。`first` 对子任务在每个对话里对每个智能体只问一次（仅记在内存里，重启、换对话或改动档位都会重新确认；往下两层的子代理和带合并的迭代仍会确认）。`off` 让自己的代理直接执行并留记录；外部协作话题仍会确认 |
+| 确认代理操作 | `delegation.confirm` | `on`、`first`、`off`（默认 `on`） | 立即 —— 控制子代理开跑（`task-new`）和跨会话发消息（`sessions send`）。`first` 对子任务在每个对话里对每个智能体只问一次（仅记在内存里，重启、换对话或改动档位都会重新确认；往下两层的子代理仍会确认）。`off` 让自己的代理直接执行并留记录；外部协作话题仍会确认 |
 | 空闲回收窗口 | `session.idleTimeoutMs` | `off`、`15m`、`4h` …… | 立即 |
 | [隔多久以上](scheduled-tasks.md#隔很久才运行时)的定时任务，劝智能体用新会话（网页任务表单选「固定话题」时的长间隔提醒也按这个时长） | `schedule.keepContextMs` | `5m`、`15m`、`30m`、`50m`、`2h`、别的时长，或 `off`（默认 `50m`） | 立即 —— 智能体之后登记或修改的任务，以及之后打开的网页任务表单 |
 | 会话粒度 | `session.scope` | `per_thread`、`per_channel`、`per_user`、`shared` | 重启后 |
 | 流式输出 | `stream.enabled` | `on`、`off`（默认 `off`） | 立即 —— 下一条回复生效 |
 | 确认语音识别结果 | `voice.confirm` | `on`、`off`（默认 `on`；仅在配了 `voice:` 时出现） | 立即 —— 下一条语音生效 |
 | 整理语音识别结果 | `voice.cleanup` | `on`、`off`（默认 `on`；仅在配了 `voice:` 时出现） | 立即 —— 下一条语音生效 |
-| [迭代](iterations.md)里谁做什么 | `iterate.main`、`iterate.worker`、`iterate.reviewer`，各有 `agent`、`model`、`effort` | 任一已配置的 agent id，该智能体的模型和思考强度，任意名字，或 `-` 清空 | 迭代下一次给那个角色开新对话时 |
 | 语言 | `locale` | `en`、`zh-CN` | 立即 |
 
 ```
@@ -28,7 +27,6 @@
 /setting keep-context 2h       →  隔多久以上的定时任务，劝智能体用新会话
 /setting model.cc opus         →  某个智能体开新会话时用的模型
 /setting permissions.cx ask    →  智能体不经你同意能做多少事
-/setting iterate.worker.agent cx   →  迭代里由谁干活
 ```
 
 在既能发按钮、又能改按钮的平台（Discord、Telegram、Slack、飞书），单独发
@@ -77,12 +75,6 @@ Replies、Voice、Iterations、General —— 每一行用适合它的控件就�
 config.yaml 的 `podModels`，优先于主机 pod.yaml 里的 `model:`；那一行会标明当前值来自 pod 还是在这里
 设的，清掉就回到 pod 的值。会话启动时用哪个模型，从高到低：它的 `/model` → `podModels` → pod.yaml →
 harness 默认。
-
-**迭代**一组里，[迭代](iterations.md)的三个 agent 各占一行：主 agent、干活的、验收的，每行并排放着
-agent、模型和思考强度。所有「跟随默认」的迭代都用这里选的。没选 agent 的角色用默认智能体；选了
-agent 才能另设模型和思考强度，换 agent 时这两项会清掉，因为它们是给原来那个选的。列出来的思考强度是
-该智能体自己的模型有的几档，和模型列表一起问来的，别的可以直接输入。键名和 config.yaml 里一样：
-`/setting iterate.reviewer.effort high`。
 
 每条回执都会说清**这次改动什么时候生效**，因为它们并不一样：会话粒度只写文件、
 重启后才应用 —— 在会话还开着的时候换掉「什么算一个会话」，会悄悄把所有现存会话

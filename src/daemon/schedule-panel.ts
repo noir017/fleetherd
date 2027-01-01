@@ -17,11 +17,9 @@ import {
   type ScheduleRunStatus,
   type ScheduleTask,
 } from '../core/schedule.js';
-import type { Iteration } from '../core/iterate.js';
 import type {
   SchedulePanelEdit,
   SchedulePanelFormContext,
-  SchedulePanelIterate,
   SchedulePanelNew,
   SchedulePanelRun,
   SchedulePanelTask,
@@ -57,17 +55,7 @@ function failStreakOf(recent: readonly ScheduleRunStatus[]): number {
   return streak;
 }
 
-/** An iteration by its id, while there is one. */
-export type IterationOf = (id: string) => Pick<Iteration, 'id' | 'name' | 'project' | 'status'> | undefined;
-
-const placeOf = ({ host, dir }: Iteration['project']): string => (host === 'local' ? dir : `${host}:${dir}`);
-
-function panelIterate(id: string, iterationOf: IterationOf | undefined): SchedulePanelIterate {
-  const it = iterationOf?.(id);
-  return it ? { id, name: it.name, project: placeOf(it.project), state: it.status === 'ended' ? 'ended' : 'on' } : { id, state: 'gone' };
-}
-
-export function panelTask(task: ScheduleTask, now: number, running: boolean, instance: string, iterationOf?: IterationOf): SchedulePanelTask {
+export function panelTask(task: ScheduleTask, now: number, running: boolean, instance: string): SchedulePanelTask {
   const next = nextRunOf(task, now);
   const run = task.run;
   const recent = recentStatusesOf(task);
@@ -90,7 +78,6 @@ export function panelTask(task: ScheduleTask, now: number, running: boolean, ins
     // Only a lane of THIS instance is a topic the page can look up a title for. A task posting to
     // Telegram, or to another web UI instance, keeps the raw target and says nothing it cannot.
     ...(task.target.platform === instance && task.target.thread ? { targetTopic: task.target.thread } : {}),
-    ...(task.iterate !== undefined ? { iterate: panelIterate(task.iterate, iterationOf) } : {}),
     ...(task.lastRun
       ? { last: { ...task.lastRun, atText: formatInZone(task.lastRun.at, task.when.tz) } }
       : {}),
@@ -145,11 +132,10 @@ export function panelTasks(
   tasks: readonly ScheduleTask[],
   now: number,
   running: (id: string) => boolean,
-  instance: string,
-  iterationOf?: IterationOf
+  instance: string
 ): SchedulePanelTask[] {
   return tasks
-    .map((t) => panelTask(t, now, running(t.id), instance, iterationOf))
+    .map((t) => panelTask(t, now, running(t.id), instance))
     .sort((a, b) => {
       const rank = STATE_RANK[a.state] - STATE_RANK[b.state];
       if (rank !== 0) return rank;
@@ -168,8 +154,6 @@ export interface PanelFormSource {
   channels: ReadonlyArray<{ id: string; title: string }>;
   /** The web UI instance showing the form; its own topics come from the page, not from here. */
   instance: string;
-  /** All there are; the form offers those of the showing instance that are not over. */
-  iterations?: ReadonlyArray<Pick<Iteration, 'id' | 'name' | 'project' | 'status' | 'platform'>>;
   tz: string;
   agent: string;
   keepContextMs: number;
@@ -182,9 +166,6 @@ export interface PanelFormSource {
 export function panelForm(src: PanelFormSource): SchedulePanelFormContext {
   const agentHosts: Record<string, string> = {};
   for (const a of src.agents) if (a.host !== undefined) agentHosts[a.id] = a.host;
-  const iterates = (src.iterations ?? [])
-    .filter((it) => it.platform === src.instance && it.status !== 'ended')
-    .map((it) => ({ id: it.id, name: it.name, project: placeOf(it.project) }));
   const shapes = Object.fromEntries(Object.entries(SHAPE_SETTINGS).map(([k, v]) => [k, [...v]])) as SchedulePanelFormContext['shapes'];
   return {
     agents: src.agents.map((a) => a.id),
@@ -192,7 +173,6 @@ export function panelForm(src: PanelFormSource): SchedulePanelFormContext {
     hosts: [...src.hosts],
     channels: src.channels.filter((c) => !c.id.startsWith(`${src.instance}:`)).map((c) => ({ id: c.id, title: c.title })),
     shapes,
-    ...(iterates.length ? { iterates } : {}),
     tz: src.tz,
     agent: src.agent,
     keepContextMs: src.keepContextMs,
@@ -208,7 +188,6 @@ export interface PanelDetailContext {
   form: SchedulePanelFormContext;
   /** `ConversationRegistry.placeOf`: a conversation key to the platform and address it lives at. */
   laneOf(conversation: string): { platformId: string; address: ConversationAddress } | undefined;
-  iterationOf?: IterationOf;
 }
 
 /**
@@ -225,7 +204,7 @@ export function panelTaskDetail(task: ScheduleTask, ctx: PanelDetailContext): Sc
   const locked = editLockOf(task);
   return {
     ...ctx.form,
-    task: panelTask(task, ctx.now, ctx.running, ctx.instance, ctx.iterationOf),
+    task: panelTask(task, ctx.now, ctx.running, ctx.instance),
     fields: {
       name: task.name,
       ...when,
@@ -250,7 +229,6 @@ export function panelTaskDetail(task: ScheduleTask, ctx: PanelDetailContext): Sc
           }
         : { prompt: run.prompt, agent: run.agent, session: run.session, ...(run.model ? { model: run.model } : {}) }),
       ...(run.cwd ? { cwd: run.cwd } : {}),
-      ...(task.iterate !== undefined ? { iterate: task.iterate } : {}),
       target: targetId(task.target),
       ...(task.notifyChannels?.length ? { notifyChannels: task.notifyChannels.map(targetId) } : {}),
     },
@@ -295,7 +273,7 @@ function panelRun(r: ScheduleRunRecord, tz: string, ctx: PanelDetailContext): Sc
  * which no command may give: it goes beside the input.
  */
 export function panelEditInput(edit: SchedulePanelEdit): EditTaskInput {
-  const { command, target: _target, iterate: _iterate, ...rest } = edit;
+  const { command, target: _target, ...rest } = edit;
   return { ...rest, ...(command !== undefined ? { bash: command } : {}) };
 }
 
@@ -304,7 +282,7 @@ export function panelEditInput(edit: SchedulePanelEdit): EditTaskInput {
  * a new task has nothing to empty. A `null` host stays — it is the gateway's machine, named.
  */
 export function panelNewInput(task: SchedulePanelNew): NewTaskInput {
-  const { command, target: _target, iterate: _iterate, cwd, model, notify, wakeOn, wakeMax, wakePrompt, ...rest } = task;
+  const { command, target: _target, cwd, model, notify, wakeOn, wakeMax, wakePrompt, ...rest } = task;
   return {
     ...rest,
     ...(command !== undefined ? { bash: command } : {}),

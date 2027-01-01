@@ -119,9 +119,15 @@ already read with `task-read` is left off the card.
   your correction as the next one, with its context kept.
 - **Anything the person has to decide** — scope, merging, releasing, deleting, spending — say it
   in one line here and stop. Do not decide it for them.
-- **Failed**: a card saying the sub-agent could not start means the task never reached it —
-  `task-send` it `continue` and the gateway puts the task back. A turn that failed midway did reach
-  it: `task-send` it `continue` once, as it is. Otherwise report it. Its whole error is in the turn
+- **Lost sight of** (a web agent; the error says that the task may still be running, or to reconnect):
+  it is most likely still at work. `fh task-reconnect <topic>` follows that turn again and
+  sends nothing; its card comes when the turn ends. Do not `task-send` it `continue`: that is held
+  back or refused while the task runs. Do not start another agent in the same working directory
+  either, unless you know that this one stopped. If the reconnect fails the same way, try once more later,
+  then report it.
+- **Failed** any other way: a card saying the sub-agent could not start means the task never reached
+  it — `task-send` it `continue` and the gateway puts the task back. A turn that failed midway did
+  reach it: `task-send` it `continue` once, as it is. Otherwise report it. Its whole error is in the turn
   the card names — `task-read <topic> --turn <n>` — even when the card's quote was cut.
 - While others are still working, say nothing, or one line.
 

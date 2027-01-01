@@ -584,8 +584,22 @@ func (a *App) actionMessagesDeliver(ctx context.Context, raw json.RawMessage, ca
 		}
 	}
 	sourceTopicID := firstNonEmpty(in.SourceTopicID, callCtx.Topic, callCtx.Conversation)
+	opID := strings.TrimSpace(in.OperationID)
+	if opID == "" {
+		opID = a.nextOpID("deliver")
+	}
+	if st, err := a.requireStore(); err == nil {
+		_, _ = st.RecordInflightOp(ctx, store.InflightOp{
+			OperationID:    opID,
+			Kind:           "deliver",
+			TargetTopicID:  strings.TrimSpace(in.TopicID),
+			WorkID:         strings.TrimSpace(in.WorkID),
+			PayloadSummary: truncateSummary(in.Text, 160),
+			Status:         "inflight",
+		})
+	}
 	res, err := p.DeliverTopicMessage(ctx, sdk.DeliverTopicMessageParams{
-		OperationID:   strings.TrimSpace(in.OperationID),
+		OperationID:   opID,
 		TopicID:       strings.TrimSpace(in.TopicID),
 		Text:          in.Text,
 		Source:        source,
@@ -593,18 +607,20 @@ func (a *App) actionMessagesDeliver(ctx context.Context, raw json.RawMessage, ca
 		WorkID:        strings.TrimSpace(in.WorkID),
 	})
 	if err != nil {
+		if st, sErr := a.requireStore(); sErr == nil {
+			_ = st.UpdateInflightOpStatus(ctx, opID, "failed", err.Error())
+		}
 		return nil, mapSDKError(err)
 	}
-	if strings.TrimSpace(in.OperationID) != "" {
-		if st, err := a.requireStore(); err == nil {
-			_, _, _ = st.RecordReceipt(ctx, store.Receipt{
-				ID:     "deliver:" + strings.TrimSpace(in.OperationID),
-				Kind:   "deliver",
-				Target: res.TopicID,
-				Status: res.Status,
-				Detail: res.WorkID,
-			})
-		}
+	if st, err := a.requireStore(); err == nil {
+		_ = st.UpdateInflightOpStatus(ctx, opID, "succeeded", res.Status)
+		_, _, _ = st.RecordReceipt(ctx, store.Receipt{
+			ID:     "deliver:" + opID,
+			Kind:   "deliver",
+			Target: res.TopicID,
+			Status: res.Status,
+			Detail: res.WorkID,
+		})
 	}
 	return res, nil
 }

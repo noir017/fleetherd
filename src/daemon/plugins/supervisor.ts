@@ -94,6 +94,7 @@ import {
   registerSessionsActionsCapability,
   type ConversationEndReason,
   type SessionActionCallInput,
+  type SessionActionContext,
 } from './session-actions.js';
 import {
   PluginSettingsStore,
@@ -243,6 +244,7 @@ export interface GatewayPluginSupervisorOptions {
       pluginId: string,
       tools: readonly string[]
     ) => { ok: true; tools: string[] } | { ok: false; error: string };
+    readonly consumeSessionCallToken: (pluginId: string, token: string) => SessionActionContext | undefined;
   }) => PluginTopicManager;
   readonly cards?: PluginCardManager;
   readonly createCards?: (ctx: {
@@ -794,6 +796,7 @@ export class GatewayPluginSupervisor {
         isPluginReady: (pluginId) => this.getReadySession(pluginId) !== undefined,
         scopeGrants: this.scopeGrantManager,
         validateTools: (pluginId, tools) => sessionActions.validateDeclaredTools(pluginId, tools),
+        consumeSessionCallToken: (pluginId, token) => sessionActions.consumeCallToken(pluginId, token),
       });
     const cards =
       options.cards ??

@@ -1,8 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { icon } from '../../../icons.js';
-import type { IteratePanelRow } from '../../../../workbench.js';
 import { setLocale } from '../../i18n/index.js';
-import type { FinishedSubagentState } from './iterate-subagents.js';
 import { forkFromText, forkMarkHtml, rowHtml, topicDirHtml, treeRowHtml, wbTopicRowHtml, type TreeRowRenderContext } from './row-render.js';
 import type { DraftTopic, Topic, TopicIcons } from './types.js';
 
@@ -184,151 +182,6 @@ describe('topics/row-render', () => {
     expect(working).toContain('data-age-run="1"');
   });
 
-  it('says on an iteration’s topics what it is at, and on the main one how many jobs wait to be accepted', () => {
-    const now = 1_700_000_000_000;
-    const row = {
-      id: 'abc123', name: 'sample-app', status: 'running', topics: {}, round: 3, phase: 'check',
-      project: { dir: '/home/me/projects/sample-app', branch: 'main' },
-      wait: { why: 'turn', role: 'reviewer' }, item: { n: 9, title: 'x', sentBack: 0, since: now }, waiting: 3, asks: [],
-    } as unknown as IteratePanelRow;
-    const dir = { name: 'main', path: '/home/me/.copies/main' };
-    const second = (role: 'main' | 'worker' | 'reviewer', change: Partial<IteratePanelRow> = {}, line?: string, stage?: Topic['stage']): string => {
-      const main = makeTopic({ id: 'm', dir, ...(line ? { line } : {}), ...(stage ? { stage } : {}), iterate: { id: 'abc123', role: 'main', row: { ...row, ...change } } });
-      const other = makeTopic({ id: 'o', parent: 'm', dir, iterate: { id: 'abc123', role } });
-      const html = wbTopicRowHtml(
-        { t: role === 'main' ? main : other, depth: 0, kids: 0, shut: false, under: '' },
-        { attr: 'data-topic', menu: 'topic' },
-        { activeTopicId: '', topics: [main, other], rowMenuKey: null, icons: ICONS, unreadOf: () => 0, topicById: () => null, offSince: () => 0, offTitle: () => '', now },
-      );
-      return /<span class="(topic-dir[^>]*)">([^<]*)</.exec(html)!.slice(1).join('|');
-    };
-    expect(second('main')).toBe('topic-dir topic-iterate|Job 9 · Being checked · 3 to accept');
-    expect(second('reviewer')).toBe('topic-dir topic-iterate|Job 9 · Being checked');
-    expect(second('worker')).toBe('topic-dir topic-iterate|Waiting for a job');
-    const ask = { id: 1, at: 1, question: 'Which <one>?', options: [] };
-    expect(second('main', { asks: [ask] }, 'Which <one>?')).toBe('topic-dir topic-iterate needs|Which &lt;one&gt;?');
-    expect(second('main', { status: 'paused', pause: { why: 'foreign', at: 1 }, waiting: 0 }, 'whatever its last turn said')).toBe(
-      'topic-dir topic-iterate needs|Job 9 · Paused: a change got into main around it',
-    );
-    expect(second('main', {}, 'It loses data.', 'review')).toBe('topic-dir topic-iterate|It loses data.');
-  });
-
-  it('says on a job’s topic where that job stands, on the worker’s row only', () => {
-    const now = 1_700_000_000_000;
-    const row = {
-      id: 'abc123', name: 'sample-app', status: 'running', topics: {}, round: 3, phase: 'check',
-      project: { dir: '/home/me/projects/sample-app', branch: 'main' },
-      wait: { why: 'turn', role: 'reviewer' }, item: { n: 9, title: 'x', sentBack: 0, since: now }, waiting: 3, asks: [],
-    } as unknown as IteratePanelRow;
-    const main = makeTopic({ id: 'm', iterate: { id: 'abc123', role: 'main', row } });
-    const second = (iterate: Partial<NonNullable<Topic['iterate']>>, agent = true): string | undefined => {
-      const t = makeTopic({ id: 'o', parent: 'm', title: 'Job', ...(agent ? { agent: { id: 'cc', harness: 'claude' } } : {}), iterate: { id: 'abc123', role: 'worker', ...iterate } });
-      const html = wbTopicRowHtml(
-        { t, depth: 1, kids: 0, shut: false, under: '' },
-        { attr: 'data-topic', menu: 'topic' },
-        { activeTopicId: '', topics: [main, t], rowMenuKey: null, icons: ICONS, unreadOf: () => 0, topicById: () => null, offSince: () => 0, offTitle: () => '', now },
-      );
-      return /<span class="topic-sub">(.*?)<\/span><\/span>/.exec(html)?.[1]?.replace(/<[^>]*>/g, '');
-    };
-    expect(second({ job: 9 })).toBe('cc·Being checked');
-    expect(second({ job: 8, state: 'waiting' })).toBe('cc·Waiting for you to accept');
-    expect(second({ job: 8, state: 'accepted' })).toBe('cc·Going into main');
-    expect(second({ job: 8, state: 'over' })).toBe('cc·Over');
-    // What the gateway does not say of a job that is not the one under way: it is kept because it waits.
-    expect(second({ job: 8 })).toBe('cc·Waiting for you to accept');
-    expect(second({ job: 9, role: 'reviewer' })).toBe('cc');
-    expect(second({ job: 8, state: 'waiting', role: 'reviewer' })).toBe('cc');
-    // The two topics every job had before, once the last of them is through.
-    expect(second({ state: 'over' })).toBe('cc·Over');
-    // One for picking, while that goes on beside the job in hand and after.
-    expect(second({ role: 'pick' })).toBe('cc·Picking a job');
-    expect(second({ role: 'pick', state: 'over' })).toBe('cc·Over');
-  });
-
-  describe('whose agent an iteration’s rows name', () => {
-    const now = 1_700_000_000_000;
-    const base = {
-      id: 'abc123', name: 'sample-app', status: 'running', topics: { main: 'm', worker: 'w', reviewer: 'r' }, round: 3, phase: 'work',
-      project: { dir: '/home/me/projects/sample-app', branch: 'main' },
-      wait: { why: 'turn', role: 'worker' }, item: { n: 9, title: 'x', sentBack: 0, since: now }, waiting: 0, asks: [],
-    } as unknown as IteratePanelRow;
-    const mark = (role: 'worker' | 'reviewer', job: number, state?: NonNullable<Topic['iterate']>['state']) => ({ iterate: { id: 'abc123', role, job, ...(state ? { state } : {}) } });
-    const dir = { name: 'main', path: '/home/me/.copies/main', host: 'myhost' };
-    const MAIN = { agent: { id: 'cc@myhost', harness: 'claude' }, dir };
-    const WORKER = { parent: 'm', agent: { id: 'cx', harness: 'codex' }, dir };
-    const REVIEWER = { parent: 'w', agent: { id: 'oc', harness: 'opencode' }, dir };
-    const OLD = makeTopic({ id: 'o', title: 'Job 8', parent: 'm', agent: { id: 'agy', harness: 'agy' }, ...mark('worker', 8, 'waiting') });
-    /** The second line of each of its topics; `over` changes or takes away one of them. */
-    const lines = (change: Partial<IteratePanelRow> = {}, over: Record<string, Partial<Topic> | null> = {}): Record<string, string> => {
-      const all = [
-        makeTopic({ id: 'm', title: 'Iteration', ...MAIN, iterate: { id: 'abc123', role: 'main', row: { ...base, ...change } } }),
-        makeTopic({ id: 'w', title: 'Job 9', ...WORKER, ...mark('worker', 9) }),
-        makeTopic({ id: 'r', title: 'Check of job 9', ...REVIEWER, ...mark('reviewer', 9) }),
-        OLD,
-      ].flatMap((t) => (over[t.id] === null ? [] : [{ ...t, ...over[t.id] }]));
-      const ctx = { activeTopicId: '', topics: all, rowMenuKey: null, icons: ICONS, unreadOf: () => 0, topicById: (id: string) => all.find((t) => t.id === id) ?? null, offSince: () => 0, offTitle: () => '', now };
-      const line = (t: Topic): string => /<span class="topic-sub">(.*?)<\/span><span class="topic-acts">/.exec(wbTopicRowHtml({ t, depth: 0, kids: 0, shut: false, under: '' }, { attr: 'data-topic', menu: 'topic' }, ctx))?.[1] ?? '';
-      return Object.fromEntries(all.map((t) => [t.id, line(t)]));
-    };
-    const plain = (html: string | undefined): string | undefined => html?.replace(/<[^>]*>/g, '');
-    const names = (...args: Parameters<typeof lines>): string[] => Object.values(lines(...args)).map((html) => plain(/<span class="topic-hc[^>]*>[^<]*/.exec(html)?.[0]) ?? '-');
-
-    it('draws it as on any other topic, before where the job stands', () => {
-      const sep = '<span class="topic-sep" aria-hidden="true">·</span>';
-      const work = lines();
-      expect(work.m).toBe(`<span class="topic-hc h-codex" title="Agent: cx">cx</span>${sep}<span class="topic-dir topic-iterate">Job 9 · Being done</span>`);
-      expect(work.w).toBe(`<span class="topic-hc h-codex" title="Agent: cx">cx</span>${sep}<span class="topic-dir topic-iterate">Being done</span>`);
-      const choose = lines({ phase: 'choose', item: undefined, wait: { why: 'turn', role: 'main' } });
-      expect(choose.m).toBe(`<span class="topic-hc h-claude" title="Agent: cc@myhost">cc</span>${sep}<span class="topic-dir topic-iterate">Picking a job</span>`);
-    });
-
-    it('is the one at work: on the main topic’s row and on the job’s, while a finished job keeps its own', () => {
-      // main, the job’s worker, its reviewer, a finished job’s worker
-      expect(names()).toEqual(['cx', 'cx', 'oc', 'agy']);
-      expect(names({ phase: 'check', wait: { why: 'turn', role: 'reviewer' } })).toEqual(['oc', 'oc', 'oc', 'agy']);
-      // About to be sent its message: nothing is waited for, and the line says it is being checked.
-      expect(names({ phase: 'check', wait: undefined })).toEqual(['oc', 'oc', 'oc', 'agy']);
-      for (const phase of ['choose', 'rest'] as const) expect(names({ phase, wait: { why: 'turn', role: 'main' } })).toEqual(['cc', 'cx', 'oc', 'agy']);
-    });
-
-    it('is each row’s own while no agent is at work', () => {
-      const own = ['cc', 'cx', 'oc', 'agy'];
-      expect(names({ phase: 'prepare', wait: undefined })).toEqual(own);
-      expect(names({ phase: 'merge', wait: undefined })).toEqual(own);
-      expect(names({ phase: 'rest', wait: { why: 'none', until: now + 60_000 } })).toEqual(own);
-      expect(names({ phase: 'check', wait: { why: 'quota', role: 'reviewer', until: now + 60_000 } })).toEqual(own);
-      expect(names({ phase: 'work', wait: { why: 'machine' } })).toEqual(own);
-      expect(names({ phase: 'check', status: 'paused', wait: { why: 'paused' }, pause: { why: 'person', at: 1 } })).toEqual(own);
-      expect(names({ phase: 'check', status: 'ended', wait: { why: 'ended' } })).toEqual(own);
-    });
-
-    it('says a check’s agent alone, with nothing after it', () => {
-      expect(lines({ phase: 'check' }).r).toBe('<span class="topic-hc h-opencode" title="Agent: oc">oc</span>');
-    });
-
-    it('stands before a question and before why it failed, which stay as they are', () => {
-      const ask = { id: 1, at: 1, question: 'Which <one>?', options: [] };
-      expect(plain(lines({ asks: [ask] }, { m: { line: 'Which <one>?', stage: 'answer' } }).m)).toBe('cx·Which &lt;one&gt;?');
-      expect(plain(lines({ phase: 'rest' }, { m: { line: 'The build broke.', stage: 'failed' } }).m)).toBe('cc·The build broke.');
-    });
-
-    it('is the row’s own where the topic at work is not in the list or has no agent, and none where there is none', () => {
-      const check = { phase: 'check', wait: { why: 'turn', role: 'reviewer' } } as const;
-      expect(names(check, { r: null })).toEqual(['cc', 'cx', 'agy']);
-      expect(names(check, { r: { agent: undefined } })).toEqual(['cc', 'cx', '-', 'agy']);
-      expect(names({ ...check, topics: { main: 'm', worker: 'w' } })).toEqual(['cc', 'cx', 'oc', 'agy']);
-      const none = lines(check, { r: { agent: undefined }, w: { agent: undefined } });
-      expect(none.w).toBe('<span class="topic-dir topic-iterate">Being checked</span>');
-      expect(none.r).toBe('');
-    });
-
-    it('is its own in the two topics every job had before, of which one waits while the other works', () => {
-      const both = { w: { iterate: { id: 'abc123', role: 'worker' as const } }, r: { iterate: { id: 'abc123', role: 'reviewer' as const } } };
-      const check = lines({ phase: 'check' }, both);
-      expect([plain(check.m), plain(check.w), plain(check.r)]).toEqual(['oc·Job 9 · Being checked', 'cx·Waiting for a job', 'oc·Job 9 · Being checked']);
-    });
-  });
-
   it('renders mobile swipe actions in Star | Stop | More order without Delete, disabling Stop when no live process exists', () => {
     const liveTopic = makeTopic({ id: 'live1', title: 'Active', live: true });
     const parentDead = makeTopic({ id: 'p1', title: 'Parent', live: false });
@@ -430,13 +283,8 @@ describe('topics/row-render', () => {
       expect(html).toContain('topic-badge');
     });
 
-    it('lights the amber asking dot for stage === answer even without asking, and keeps the green review dot on an iteration main topic while background work runs', () => {
+    it('lights the amber asking dot for stage === answer even without asking, and shows running on a parent with a running child', () => {
       const now = 1_700_000_000_000;
-      const iterRow = {
-        id: 'abc123', name: 'sample-app', status: 'running', topics: { main: 'm', worker: 'w' }, round: 3, phase: 'work',
-        project: { dir: '/home/me/projects/sample-app', branch: 'main' },
-        wait: { why: 'turn', role: 'worker' }, item: { n: 9, title: 'x', sentBack: 0, since: now }, waiting: 0, asks: [],
-      } as unknown as IteratePanelRow;
       const renderDot = (t: Topic, all: readonly Topic[]): string => {
         const html = wbTopicRowHtml(
           { t, depth: 0, kids: 0, shut: false, under: '' },
@@ -456,199 +304,13 @@ describe('topics/row-render', () => {
         return /<span class="(topic-dot[^"]*)">/.exec(html)![1]!;
       };
 
-      // Iteration paused / asking: stage is 'answer', asking is false, idle or running -> amber asking dot.
-      const pausedMain = makeTopic({
-        id: 'm',
-        stage: 'answer',
-        asking: false,
-        live: true,
-        iterate: { id: 'abc123', role: 'main', row: { ...iterRow, status: 'paused', pause: { why: 'foreign', at: 1 } } },
-      });
-      expect(renderDot(pausedMain, [pausedMain])).toBe('topic-dot asking');
-
-      const askingWhileRunning = makeTopic({
-        id: 'm',
-        stage: 'answer',
-        asking: false,
-        iterate: { id: 'abc123', role: 'main', row: iterRow },
-      });
-      const busyWorker = makeTopic({ id: 'w', parent: 'm', running: true, iterate: { id: 'abc123', role: 'worker', job: 9 } });
-      expect(renderDot(askingWhileRunning, [askingWhileRunning, busyWorker])).toBe('topic-dot asking');
-
-      // Iteration main topic replied to the person (stage: 'review') while background worker runs -> green review dot.
-      const reviewMain = makeTopic({
-        id: 'm',
-        stage: 'review',
-        iterate: { id: 'abc123', role: 'main', row: iterRow },
-      });
-      expect(renderDot(reviewMain, [reviewMain, busyWorker])).toBe('topic-dot review');
+      const answerTopic = makeTopic({ id: 'a', stage: 'answer', asking: false, live: true });
+      expect(renderDot(answerTopic, [answerTopic])).toBe('topic-dot asking');
 
       // Non-iterate parent with a running child still shows running, not review.
       const regularParent = makeTopic({ id: 'p', stage: 'review' });
       const regularChild = makeTopic({ id: 'c', parent: 'p', running: true });
       expect(renderDot(regularParent, [regularParent, regularChild])).toBe('topic-dot running');
-    });
-
-    it('counts deduplicated direct children and expandable finished sub-agents on an iteration main fold button', () => {
-      const now = 1_700_000_000_000;
-      const makeIterRow = (subagents: { total: number; running: number; finished: number }, extra: Record<string, unknown> = {}) => ({
-        id: 'abc123',
-        name: 'sample-app',
-        status: 'running',
-        topics: { main: 'm', worker: 'next' },
-        round: 3,
-        phase: 'work',
-        project: { dir: '/home/me/projects/sample-app', branch: 'main' },
-        wait: { why: 'turn', role: 'worker' },
-        item: { n: 34, title: 'Say why', sentBack: 0, since: now },
-        waiting: 0,
-        asks: [],
-        subagents,
-        ...extra,
-      }) as unknown as IteratePanelRow;
-
-      const renderFold = (t: Topic, kids: number, shut: boolean, all: readonly Topic[]) => {
-        const html = wbTopicRowHtml(
-          { t, depth: 0, kids, shut, under: '' },
-          { attr: 'data-topic', menu: 'topic' },
-          {
-            activeTopicId: '',
-            topics: all,
-            rowMenuKey: null,
-            icons: ICONS,
-            unreadOf: () => 0,
-            topicById: (id) => all.find((x) => x.id === id) ?? null,
-            offSince: () => 0,
-            offTitle: () => '',
-            now,
-          },
-        );
-        const m = /<button type="button" class="topic-fold[^"]*"[^>]*title="([^"]*)"/.exec(html);
-        return { html, title: m?.[1] };
-      };
-
-      // Mixed case: total 8, running 1, finished 7, 1 starred finished child + 1 live child in tree -> 8 (not 2, not 9).
-      const mixedMain = makeTopic({ id: 'm', iterate: { id: 'abc123', role: 'main', row: makeIterRow({ total: 8, running: 1, finished: 7 }) } });
-      const starredOver = makeTopic({ id: 'w33', parent: 'm', starred: true, iterate: { id: 'abc123', role: 'worker', job: 33, state: 'over' } });
-      const liveChild = makeTopic({ id: 'next', parent: 'm', running: true, iterate: { id: 'abc123', role: 'worker', job: 34 } });
-      const mixedShut = renderFold(mixedMain, 2, true, [mixedMain, starredOver, liveChild]);
-      expect(mixedShut.title).toBe('Show the 8 topics its agent opened');
-      expect(mixedShut.html).toContain('> 8</button>');
-      expect(mixedShut.html).toContain('1 running · 8 total');
-      const mixedOpen = renderFold(mixedMain, 2, false, [mixedMain, starredOver, liveChild]);
-      expect(mixedOpen.title).toBe('Hide the 8 topics its agent opened');
-      expect(mixedOpen.html).toContain('> 8</button>');
-
-      // 1 live + 3 independent finished -> 4.
-      const fourMain = makeTopic({ id: 'm', iterate: { id: 'abc123', role: 'main', row: makeIterRow({ total: 4, running: 1, finished: 3 }) } });
-      const fourRes = renderFold(fourMain, 1, true, [fourMain, liveChild]);
-      expect(fourRes.title).toBe('Show the 4 topics its agent opened');
-      expect(fourRes.html).toContain('> 4</button>');
-
-      // Finished-only -> 2; empty -> no fold button.
-      const historyOnly = makeTopic({ id: 'm', iterate: { id: 'abc123', role: 'main', row: makeIterRow({ total: 2, running: 0, finished: 2 }) } });
-      expect(renderFold(historyOnly, 0, true, [historyOnly]).title).toBe('Show the 2 topics its agent opened');
-      const emptyMain = makeTopic({ id: 'm', iterate: { id: 'abc123', role: 'main', row: makeIterRow({ total: 0, running: 0, finished: 0 }) } });
-      expect(renderFold(emptyMain, 0, false, [emptyMain]).html).not.toContain('topic-fold');
-
-      // Single starred finished topic only -> 1 (deduplicated, singular title).
-      const oneMain = makeTopic({ id: 'm', iterate: { id: 'abc123', role: 'main', row: makeIterRow({ total: 1, running: 0, finished: 1 }) } });
-      const oneRes = renderFold(oneMain, 1, true, [oneMain, starredOver]);
-      expect(oneRes.title).toBe('Show the 1 topic its agent opened');
-      expect(oneRes.html).toContain('> 1</button>');
-
-      // Sub-level folding (worker with reviewer child) keeps direct tree child count only.
-      expect(renderFold(liveChild, 1, true, [mixedMain, liveChild]).title).toBe('Show the 1 topic its agent opened');
-    });
-
-    it('uses summary finished count and deduplicates newly finished children when cached history is stale', () => {
-      const now = 1_700_000_000_000;
-      const makeIterRow = (subagents: { total: number; running: number; finished: number }, extra: Record<string, unknown> = {}) => ({
-        id: 'abc123',
-        name: 'sample-app',
-        status: 'running',
-        topics: { main: 'm' },
-        round: 3,
-        phase: 'rest',
-        project: { dir: '/home/me/projects/sample-app', branch: 'main' },
-        waiting: 0,
-        asks: [],
-        subagents,
-        ...extra,
-      }) as unknown as IteratePanelRow;
-
-      const staleState: FinishedSubagentState = {
-        open: false,
-        items: [
-          { id: 'f2', role: 'worker', job: 2, title: 'Job 2', outcome: 'landed', finishedAt: 2_000 },
-          { id: 'f1', role: 'worker', job: 1, title: 'Job 1', outcome: 'landed', finishedAt: 1_000 },
-        ],
-        total: 2,
-        hasMore: false,
-        loading: false,
-        loaded: true,
-        loadedFinishedCount: 2,
-        error: false,
-      };
-
-      const renderFoldWithState = (t: Topic, kids: number, all: readonly Topic[], state = staleState) => {
-        const html = wbTopicRowHtml(
-          { t, depth: 0, kids, shut: true, under: '' },
-          { attr: 'data-topic', menu: 'topic' },
-          {
-            activeTopicId: '',
-            topics: all,
-            rowMenuKey: null,
-            icons: ICONS,
-            unreadOf: () => 0,
-            topicById: (id) => all.find((x) => x.id === id) ?? null,
-            offSince: () => 0,
-            offTitle: () => '',
-            now,
-            iterFinishedState: () => state,
-          },
-        );
-        const m = /<button type="button" class="topic-fold[^"]*"[^>]*title="([^"]*)"/.exec(html);
-        return { html, title: m?.[1] };
-      };
-
-      // Summary advanced from 2 to 3 while folded -> shows 3, not stale 2.
-      const main3 = makeTopic({ id: 'm', iterate: { id: 'abc123', role: 'main', row: makeIterRow({ total: 3, running: 0, finished: 3 }) } });
-      const resNoKids = renderFoldWithState(main3, 0, [main3]);
-      expect(resNoKids.title).toBe('Show the 3 topics its agent opened');
-      expect(resNoKids.html).toContain('> 3</button>');
-
-      // Newly finished 3rd child is starred in the tree -> counted once (3, not 4).
-      const starredNew = makeTopic({ id: 'f3', parent: 'm', starred: true, iterate: { id: 'abc123', role: 'worker', job: 3, state: 'over' } });
-      const resStarred = renderFoldWithState(main3, 1, [main3, starredNew]);
-      expect(resStarred.title).toBe('Show the 3 topics its agent opened');
-      expect(resStarred.html).toContain('> 3</button>');
-
-      // Paused active entry marked over is NOT deducted even when cache is stale (3 finished + 1 active = 4).
-      const pausedMain = makeTopic({
-        id: 'm',
-        iterate: {
-          id: 'abc123',
-          role: 'main',
-          row: makeIterRow({ total: 4, running: 0, finished: 3 }, { status: 'paused', topics: { main: 'm', worker: 'p4' } }),
-        },
-      });
-      const pausedWorker = makeTopic({ id: 'p4', parent: 'm', starred: true, iterate: { id: 'abc123', role: 'worker', job: 4, state: 'over' } });
-      const resPaused = renderFoldWithState(pausedMain, 1, [pausedMain, pausedWorker]);
-      expect(resPaused.title).toBe('Show the 4 topics its agent opened');
-      expect(resPaused.html).toContain('> 4</button>');
-
-      // Current fully loaded cache remains authoritative for non-history orphan topics.
-      const freshState: FinishedSubagentState = {
-        ...staleState,
-        total: 3,
-        loadedFinishedCount: 3,
-        items: [...staleState.items, { id: 'f3', role: 'worker', job: 3, title: 'Job 3', outcome: 'landed', finishedAt: 3_000 }],
-      };
-      const orphanOver = makeTopic({ id: 'orphan', parent: 'm', starred: true, iterate: { id: 'abc123', role: 'worker', job: 99, state: 'over' } });
-      const resFresh = renderFoldWithState(main3, 1, [main3, orphanOver], freshState);
-      expect(resFresh.title).toBe('Show the 4 topics its agent opened');
-      expect(resFresh.html).toContain('> 4</button>');
     });
   });
 
@@ -838,32 +500,7 @@ describe('topics/row-render', () => {
         status: { text: '<img src=x onerror=1>', tooltip: '"<b>bad</b>"' },
       },
     });
-    const builtIn = makeTopic({
-      id: 'bi-main',
-      title: 'Built-in iter',
-      iterate: {
-        id: 'i-bi',
-        role: 'main',
-        row: {
-          id: 'i-bi',
-          dir: '/tmp/repo',
-          status: 'running',
-          phase: 'work',
-          job: 1,
-          jobs: 3,
-          asks: [],
-          topics: { main: 'bi-main' },
-        } as unknown as IteratePanelRow,
-      },
-      managed: {
-        pluginId: 'demo',
-        key: 'k',
-        role: 'primary',
-        pluginActive: true,
-        status: { text: '9/9' },
-      },
-    });
-    const all = [managed, inactive, xss, builtIn];
+    const all = [managed, inactive, xss];
     const ctx: TreeRowRenderContext = {
       activeTopicId: '',
       topics: all,
@@ -892,10 +529,6 @@ describe('topics/row-render', () => {
     expect(htmlXss).toContain('&lt;img src=x onerror=1&gt;');
     expect(htmlXss).not.toContain('<img src=x');
     expect(htmlXss).toContain('&quot;&lt;b&gt;bad&lt;/b&gt;&quot;');
-
-    const htmlBuiltIn = wbTopicRowHtml({ t: builtIn, depth: 0, kids: 0, shut: false, under: '' }, { attr: 'data-topic', menu: 'topic' }, ctx);
-    expect(htmlBuiltIn).not.toContain('topic-managed-status');
-    expect(htmlBuiltIn).not.toContain('9/9');
   });
 
   describe("a plugin section's main row", () => {

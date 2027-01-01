@@ -24,6 +24,9 @@ import {
   createOrdinaryTopic,
   readTopicMessages,
   deliverTopicMessage,
+  getHumanPresence,
+  listPendingPermissions,
+  decidePermission,
   type TopicRpcCaller,
 } from '../src/index.js';
 
@@ -311,4 +314,45 @@ test('topics-manage ordinary topic creation, incremental read, and cross-session
   assert.equal(calls[2]?.method, TOPICS_METHODS.deliver);
   assert.equal(delivered.status, 'queued');
   assert.equal(delivered.workId, 'work-101');
+});
+
+test('topics-manage presence and permission decision fixtures', async () => {
+  const fixture = JSON.parse(fs.readFileSync(FIXTURE_PATH, 'utf8')) as Record<string, unknown>;
+  const calls: Array<{ method: string; params?: Record<string, unknown> }> = [];
+  const results = [
+    fixture.presenceResult,
+    fixture.permissionsResult,
+    fixture.permissionDecideResult,
+  ];
+  let idx = 0;
+  const caller: TopicRpcCaller = {
+    async request<TResult>(method: string, params?: Record<string, unknown>): Promise<TResult> {
+      calls.push({ method, ...(params ? { params } : {}) });
+      return results[idx++] as TResult;
+    },
+  };
+
+  const presence = await getHumanPresence(
+    caller,
+    fixture.presenceRequest as Parameters<typeof getHumanPresence>[1]
+  );
+  assert.equal(calls[0]?.method, TOPICS_METHODS.presence);
+  assert.equal(presence.known, true);
+  assert.equal(presence.offline, true);
+
+  const pending = await listPendingPermissions(
+    caller,
+    fixture.permissionsRequest as Parameters<typeof listPendingPermissions>[1]
+  );
+  assert.equal(calls[1]?.method, TOPICS_METHODS.permissions);
+  assert.equal(pending.permissions.length, 1);
+  assert.equal(pending.permissions[0]?.options.length, 2);
+
+  const decided = await decidePermission(
+    caller,
+    fixture.permissionDecideRequest as Parameters<typeof decidePermission>[1]
+  );
+  assert.equal(calls[2]?.method, TOPICS_METHODS.permissionDecide);
+  assert.equal(decided.ok, true);
+  assert.equal(decided.outcome, 'settled');
 });

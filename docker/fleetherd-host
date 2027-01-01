@@ -114,21 +114,27 @@ in_progress() {
 }
 
 # When the gateway began waiting for its work in progress to stop (it logs that on the SIGTERM),
-# as local time; nothing when it is not waiting.
+# as local time; nothing when it is not waiting (or the container is mid-recreate).
 draining_since() {
-    local ts
+    local since log ts
     running || return 0
-    ts="$(docker logs -t --since "$(docker inspect -f '{{.State.StartedAt}}' "${CONTAINER}")" "${CONTAINER}" 2>&1 \
-        | sed -n 's/^\([^ ]*\) \[daemon\] received SIGTERM with .*/\1/p' | tail -1)"
+    since="$(docker inspect -f '{{.State.StartedAt}}' "${CONTAINER}" 2>/dev/null)" || return 0
+    [ -n "${since}" ] || return 0
+    log="$(docker logs -t --since "${since}" "${CONTAINER}" 2>&1)" || return 0
+    ts="$(sed -n 's/^\([^ ]*\) \[daemon\] received SIGTERM with .*/\1/p' <<<"${log}" | tail -1)"
     [ -z "${ts}" ] || date -d "${ts}" '+%F %T'
 }
 
 # What the gateway said it waits for, when a SIGTERM found something it cannot hand over: the part
-# of its line after "received SIGTERM with" ("1 turn in progress: …"); nothing when it is not waiting.
+# of its line after "received SIGTERM with" ("1 turn in progress: …"); nothing when it is not waiting
+# (or the container is mid-recreate).
 draining_what() {
+    local since log
     running || return 0
-    docker logs --since "$(docker inspect -f '{{.State.StartedAt}}' "${CONTAINER}")" "${CONTAINER}" 2>&1 \
-        | sed -n 's/^\[daemon\] received SIGTERM with \(.*\)/\1/p' | tail -1
+    since="$(docker inspect -f '{{.State.StartedAt}}' "${CONTAINER}" 2>/dev/null)" || return 0
+    [ -n "${since}" ] || return 0
+    log="$(docker logs --since "${since}" "${CONTAINER}" 2>&1)" || return 0
+    sed -n 's/^\[daemon\] received SIGTERM with \(.*\)/\1/p' <<<"${log}" | tail -1
 }
 
 # One update or restart at a time: a second one while the first waits would stop the container
@@ -201,7 +207,7 @@ detach() {
     tail -c +"${from}" --pid="${pid}" -f "${UPDATE_LOG}" >&2 &
     follower=$!
     while kill -0 "${pid}" 2>/dev/null; do
-        what="$(draining_what)"
+        what="$(draining_what || true)"
         if [ -n "${what}" ]; then
             kill "${follower}" 2>/dev/null || true
             say "the gateway is waiting for what it cannot hand over: ${what}"

@@ -14,6 +14,7 @@ export const TRIGGERS_METHODS = {
 
 export const TRIGGER_EVENT_TYPES = {
   fired: 'trigger.fired',
+  scheduleFailed: 'schedule.failed',
 } as const;
 
 export type TriggerState = 'active' | 'paused' | 'done';
@@ -48,6 +49,19 @@ export interface TriggerFiredEventData {
   readonly lateMs: number;
   readonly oneShot: boolean;
   readonly payload?: Record<string, unknown>;
+}
+
+export interface ScheduleFailedEventData {
+  readonly taskId: string;
+  readonly taskName: string;
+  readonly kind: string;
+  readonly error: string;
+  readonly plannedAt: string;
+  readonly failedAt: string;
+  readonly topicId?: string;
+  readonly platform?: string;
+  readonly channel?: string;
+  readonly thread?: string;
 }
 
 export interface UpsertTriggerParams {

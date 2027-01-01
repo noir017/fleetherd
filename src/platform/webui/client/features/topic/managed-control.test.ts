@@ -27,6 +27,7 @@ function createHarness(postImpl?: (path: string, body: unknown) => Promise<unkno
   const notify = vi.fn<(message: string) => void>();
   const overlays = new OverlayManager();
   const subscriptions = new DisposableStore();
+  const activeHandlers: Array<(ev: { topic?: TopicInfo }) => void> = [];
 
   const ctx = {
     id: 'topic',
@@ -41,6 +42,12 @@ function createHarness(postImpl?: (path: string, body: unknown) => Promise<unkno
       get: vi.fn(),
       post,
     },
+    events: {
+      on: (ev: string, fn: (payload: { topic?: TopicInfo }) => void) => {
+        if (ev === 'topic.active') activeHandlers.push(fn);
+        return { dispose: () => {} };
+      },
+    },
   } as unknown as PluginContext;
 
   registerManagedTopicControls(ctx, { overlays, notify, doc: document });
@@ -50,7 +57,11 @@ function createHarness(postImpl?: (path: string, body: unknown) => Promise<unkno
       .filter((t) => t.available(topic))
       .map((t) => t.id);
 
-  return { tools, post, notify, overlays, subscriptions, availableIds };
+  const activateTopic = (topic: TopicInfo): void => {
+    for (const fn of activeHandlers) fn({ topic });
+  };
+
+  return { tools, post, notify, overlays, subscriptions, availableIds, activateTopic };
 }
 
 describe('managed-topic toolbar controls', () => {
@@ -272,5 +283,87 @@ describe('managed-topic toolbar controls', () => {
       visibility: 'visible',
     });
     overlays.dispose();
+  });
+
+  it('exposes super-agent control actions and click-to-reopen on narrow screens (390px)', () => {
+    const prevWidth = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+    try {
+      const h = createHarness();
+      const activeWork = makeTopic('sa-w1', {
+        pluginId: 'super-agent',
+        key: 'w1',
+        role: 'work',
+        controlStatus: 'active',
+        visibility: 'visible',
+        pluginActive: true,
+      });
+      expect(h.availableIds(activeWork)).toEqual([
+        managedControlToolId('pause'),
+        managedControlToolId('takeover'),
+        managedControlToolId('terminate'),
+      ]);
+
+      const activePrimary = makeTopic('sa-primary', {
+        pluginId: 'super-agent',
+        key: 'primary',
+        role: 'primary',
+        pinned: true,
+        controlStatus: 'active',
+        pluginActive: true,
+      });
+      expect(h.availableIds(activePrimary)).toContain(managedControlToolId('pause-all'));
+
+      const takenOverWork = makeTopic('sa-w1', {
+        pluginId: 'super-agent',
+        key: 'w1',
+        role: 'work',
+        controlStatus: 'taken_over',
+        visibility: 'visible',
+        pluginActive: true,
+      });
+      const visibleTakenOver = h.availableIds(takenOverWork);
+      expect(visibleTakenOver).toContain(managedControlToolId('handback'));
+      expect(visibleTakenOver).not.toContain(managedControlToolId('takeover'));
+
+      // Execute takeover on narrow screen -> posts managed-control
+      h.tools.get(managedControlToolId('takeover'))!.onClick!(activeWork);
+      expect(h.post).toHaveBeenCalledWith('/api/topics/managed-control', {
+        topic: 'sa-w1',
+        action: 'takeover',
+      });
+
+      // Click an archived (plain collapsed) super-agent work topic on narrow screen -> reopens via managed-visibility
+      const archivedWork = makeTopic('sa-archived', {
+        pluginId: 'super-agent',
+        key: 'w-arch',
+        role: 'work',
+        visibility: 'collapsed',
+        pluginActive: true,
+      });
+      h.activateTopic(archivedWork);
+      expect(h.post).toHaveBeenCalledWith('/api/topics/managed-visibility', {
+        topic: 'sa-archived',
+        visibility: 'visible',
+      });
+
+      // Finished collapsed topic does NOT auto-uncollapse on click
+      h.post.mockClear();
+      const finishedWork = makeTopic('sa-finished', {
+        pluginId: 'super-agent',
+        key: 'w-fin',
+        role: 'work',
+        visibility: 'collapsed',
+        finished: { badge: 'work', title: 'Done', finishedAt: 1000 },
+        pluginActive: true,
+      });
+      h.activateTopic(finishedWork);
+      expect(h.post).not.toHaveBeenCalled();
+
+      h.overlays.dispose();
+      h.subscriptions.dispose();
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: prevWidth });
+    }
   });
 });

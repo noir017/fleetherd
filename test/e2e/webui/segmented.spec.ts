@@ -1,6 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 import { expect, loginViaUi, test } from './fixtures.js';
-import { startGateway, startIteratePage } from './harness.js';
+import { startGateway } from './harness.js';
 
 const THEMES = [
   { theme: 'dark', accent: 'rgb(214, 214, 214)', onAccent: 'rgb(20, 20, 20)', grey: 'rgb(43, 43, 43)', dim: 'rgb(157, 157, 157)', bright: 'rgb(231, 231, 231)' },
@@ -63,34 +63,6 @@ test.describe('The chosen cell of a segmented control', () => {
       await holds(page.locator('.skill-seg'), 'aria-pressed');
     } finally {
       await gateway.stop();
-    }
-  });
-
-  test('keeps its contrast on a phone after the tap that chose it', async ({ browser }) => {
-    const web = await startIteratePage();
-    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
-    try {
-      const page = await context.newPage();
-      await loginViaUi(page, `${web.baseUrl}/?t=${web.topics.main}`, web.secret);
-      await page.locator('.wb-topic-iterate .it-main').click();
-      await page.locator('.it-editor [data-tab-id="settings"]').click();
-      await page.locator('[data-group-item="worker"]').click();
-      await page.locator('#it-abc123-worker').click();
-      await page.locator('.it-set [data-agent="beta"]').click();
-      for (const [i, { theme, accent, onAccent }] of THEMES.entries()) {
-        await setTheme(page, theme);
-        const cell = page.locator(`[data-it-effort] [data-seg-value="${['low', 'high'][i]}"]`);
-        await expect(async () => {
-          await cell.tap();
-          await expect(cell).toHaveAttribute('aria-checked', 'true');
-          // The pointer stays where the finger was; retry the tap if a layout shift dropped :hover.
-          expect(await isUnderPointer(cell)).toBe(true);
-        }).toPass({ timeout: 10_000 });
-        await looks(cell, accent, onAccent);
-      }
-    } finally {
-      await context.close();
-      await web.stop();
     }
   });
 });

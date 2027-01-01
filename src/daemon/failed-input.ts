@@ -29,6 +29,10 @@ import type { ConversationId, InboundMessage, MessageRef } from '../types.js';
  * operator's continue keeps the input of the failure it continued, because retrying "continue" is
  * not what anybody means. A normal end or a stop retires it, and so does using it.
  *
+ * Two, when a message was refused (or its agent could not be reached) after a failure that offers
+ * Reconnect: the agent may still be on the earlier turn, so its notice stays beside the later one's.
+ * Following that turn to its end retires the first only: the later message still has not been read.
+ *
  * ── Never twice ────────────────────────────────────────────────────────────────────────────────
  * The two meet when an undelivered turn is retried: the held copy and the record are the same input.
  * Claiming the record drops the hold, and a turn that carried the hold along clears the record when
@@ -61,8 +65,27 @@ export interface RetryRecord {
   conversation: ConversationId;
   input: InboundMessage[];
   agentId: string;
+  /** Its notice offers Reconnect: the agent may still be at work on it. */
+  reconnect?: boolean;
   /** The ❌ notice carrying its buttons, once sent — what `retire` takes the buttons off. */
   notice?: FailedNotice;
+}
+
+export interface FailedTurnInput {
+  input: InboundMessage[];
+  undelivered: boolean;
+  agentId: string;
+  /** Its turn may still be going at the agent's (agent-reconnect.ts `offersReconnect`). */
+  reconnect?: boolean;
+}
+
+/** What became of a failed turn's input, and what its notice can offer. */
+export interface KeptFailure {
+  retryId?: string;
+  held: number;
+  reconnect?: true;
+  /** There is a turn to reconnect to, and no input to send again. */
+  bare?: true;
 }
 
 /** A ❌ notice with Retry buttons, as sent: where, and the text to keep when its buttons go. */
@@ -85,6 +108,8 @@ const HELD_MAX = 50;
 export class FailedInputs {
   private readonly held = new Map<ConversationId, InboundMessage[]>();
   private readonly records = new Map<ConversationId, RetryRecord>();
+  /** The newest failure's, when the agent never received it. */
+  private readonly unread = new Map<ConversationId, RetryRecord>();
 
   constructor(
     private readonly senders: FailedInputSenders,
@@ -99,32 +124,58 @@ export class FailedInputs {
 
   /**
    * A turn failed with `input` (its batch and anything joined into it). Answers what became of it:
-   * the Retry id when there is something to retry, and how many messages are held for the next turn
-   * (0 when it was delivered, or held nothing worth sending again).
+   * the Retry id when there is something to retry or to reconnect to, and how many messages are held
+   * for the next turn (0 when it was delivered, or held nothing worth sending again).
    */
-  failed(
+  failed(id: ConversationId, failure: FailedTurnInput): KeptFailure {
+    const { continued, reconnect: picker } = this.senders;
+    const picking = failure.input.some((m) => m.conversation.user === picker);
+    const own = failure.input.filter((m) => m.conversation.user !== continued && m.conversation.user !== picker);
+    const kept = own.length > 0 ? this.replace(id, failure, own) : this.renew(id, failure, picking);
+    // A reconnect took nothing of what is held along.
+    return { ...kept, held: failure.undelivered && !picking ? this.hold(id, failure.input) : 0 };
+  }
+
+  /** A turn that asked something of its own failed: its record is the newest. */
+  private replace(id: ConversationId, failure: FailedTurnInput, input: InboundMessage[]): Omit<KeptFailure, 'held'> {
+    if (!failure.undelivered || !this.records.get(id)?.reconnect) this.drop(this.records, id);
+    this.drop(this.unread, id);
+    return this.keep(failure.undelivered ? this.unread : this.records, id, input, failure.agentId, failure.reconnect === true);
+  }
+
+  /** A reconnect or a bare continue failed: what it was about is still the failure there is, under a new notice. */
+  private renew(id: ConversationId, failure: FailedTurnInput, picking: boolean): Omit<KeptFailure, 'held'> {
+    const slot = picking || this.records.has(id) ? this.records : this.unread;
+    const was = slot.get(id);
+    this.drop(slot, id);
+    // A continue the agent never got changed nothing about the turn it was to carry on.
+    const still = !picking && failure.undelivered && was?.reconnect === true;
+    return this.keep(slot, id, was?.input ?? [], failure.agentId, failure.reconnect === true || still);
+  }
+
+  private keep(
+    slot: Map<ConversationId, RetryRecord>,
     id: ConversationId,
-    failure: { input: InboundMessage[]; undelivered: boolean; agentId: string }
-  ): { retryId?: string; held: number } {
-    const own = failure.input.filter(
-      (m) => m.conversation.user !== this.senders.continued && m.conversation.user !== this.senders.reconnect
-    );
-    const input = own.length > 0 ? own : this.records.get(id)?.input;
-    let retryId: string | undefined;
-    this.drop(id);
-    if (input && input.length > 0) {
-      retryId = this.newId();
-      this.records.set(id, { id: retryId, conversation: id, input, agentId: failure.agentId });
-    }
-    if (!failure.undelivered) return { ...(retryId ? { retryId } : {}), held: 0 };
-    const { keep } = this.unsent(failure.input);
+    input: InboundMessage[],
+    agentId: string,
+    reconnect: boolean
+  ): Omit<KeptFailure, 'held'> {
+    if (input.length === 0 && !reconnect) return {};
+    const retryId = this.newId();
+    slot.set(id, { id: retryId, conversation: id, input, agentId, ...(reconnect ? { reconnect } : {}) });
+    return { retryId, ...(reconnect ? { reconnect } : {}), ...(input.length === 0 ? { bare: true } : {}) };
+  }
+
+  /** Hold what of an undelivered turn's input is worth sending with the next one; answers how much that is. */
+  private hold(id: ConversationId, input: readonly InboundMessage[]): number {
+    const { keep } = this.unsent(input);
     if (keep.length > HELD_MAX) {
       console.warn(`[turn] ${id}: ${keep.length - HELD_MAX} undelivered message(s) dropped; ${HELD_MAX} are held for the next turn`);
     }
     const held = keep.slice(-HELD_MAX);
     if (held.length > 0) this.held.set(id, held);
     else this.held.delete(id);
-    return { ...(retryId ? { retryId } : {}), held: held.length };
+    return held.length;
   }
 
   /**
@@ -143,10 +194,8 @@ export class FailedInputs {
    * (e.g. after a gateway restart).
    */
   interrupted(id: ConversationId, agentId: string): string {
-    this.drop(id);
-    const retryId = this.newId();
-    this.records.set(id, { id: retryId, conversation: id, input: [], agentId });
-    return retryId;
+    this.drop(this.records, id);
+    return this.keep(this.records, id, [], agentId, true).retryId!;
   }
 
   /**
@@ -175,43 +224,53 @@ export class FailedInputs {
     else this.retireNotice(notice);
   }
 
-  /** A turn ended without failing: there is nothing left to retry. */
-  ended(id: ConversationId): void {
-    this.drop(id);
+  /**
+   * A turn ended without failing: there is nothing left to retry. `alone`: it was a reconnect or a
+   * Retry, which leaves what the agent has not read (`unread`) where it was.
+   */
+  ended(id: ConversationId, alone = false): void {
+    this.drop(this.records, id);
+    if (!alone) this.drop(this.unread, id);
   }
 
   /** `/new`, or the registry letting the conversation go: neither the hold nor the record survives it. */
   forget(id: ConversationId): void {
     this.held.delete(id);
-    this.drop(id);
+    this.drop(this.records, id);
+    this.drop(this.unread, id);
   }
 
-  /** The record a Retry button names, while it is still its conversation's newest. */
+  /** The record a Retry button names, while its notice still has it. */
   peek(retryId: string): RetryRecord | undefined {
     if (!retryId) return undefined;
-    for (const r of this.records.values()) if (r.id === retryId) return r;
+    for (const records of [this.records, this.unread]) {
+      for (const r of records.values()) if (r.id === retryId) return r;
+    }
     return undefined;
   }
 
   /**
    * Use a Retry: the record is retired, and so is the conversation's hold — the retry sends the same
-   * input, so the next turn must not send it again.
+   * input, so the next turn must not send it again. Not when a later message is what is held.
    */
   claim(retryId: string): RetryRecord | undefined {
     const record = this.peek(retryId);
     if (!record) return undefined;
-    this.drop(record.conversation);
-    this.held.delete(record.conversation);
+    const id = record.conversation;
+    const unread = this.unread.get(id);
+    this.drop(record === unread ? this.unread : this.records, id);
+    if (!unread || record === unread) this.held.delete(id);
     return record;
   }
 
   /**
    * Retire the notice for a Reconnect attempt while keeping its saved input so a failed reconnect
-   * still offers Resend rather than dropping the prompt.
+   * still offers Resend rather than dropping the prompt. A message the agent never got keeps its
+   * notice: it is the turn before it that is reconnected to.
    */
   claimReconnect(retryId: string): RetryRecord | undefined {
     const record = this.peek(retryId);
-    if (!record) return undefined;
+    if (!record || record === this.unread.get(record.conversation)) return record;
     if (record.notice) this.retireNotice(record.notice);
     record.id = '';
     record.notice = undefined;
@@ -219,10 +278,10 @@ export class FailedInputs {
   }
 
   /** Forget a conversation's record, and take its buttons off. */
-  private drop(id: ConversationId): void {
-    const record = this.records.get(id);
+  private drop(records: Map<ConversationId, RetryRecord>, id: ConversationId): void {
+    const record = records.get(id);
     if (!record) return;
-    this.records.delete(id);
+    records.delete(id);
     if (record.notice) this.retireNotice(record.notice);
   }
 

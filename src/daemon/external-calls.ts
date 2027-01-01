@@ -5,7 +5,7 @@ import { addressOf, formatAddress, parseTarget, type ConversationAddress } from 
 import { localeOf } from '../core/i18n/index.js';
 import { tMenus } from '../core/i18n/menus.js';
 import { oneLine } from '../core/schedule.js';
-import type { ExternalAction, IterateExternalCommand, PluginExternalCommand, SessionsCommand } from '../ipc/external-tools.js';
+import type { ExternalAction, PluginExternalCommand, SessionsCommand } from '../ipc/external-tools.js';
 import type { McpToolText } from '../ipc/mcp-rpc.js';
 import type { IpcAction, PluginCallResult, TaskAgentDetail, TaskAgentsResult, TaskListResult } from '../ipc/protocol.js';
 import { libraryLine } from '../ipc/tools.js';
@@ -97,8 +97,6 @@ export class ExternalCalls {
         if (!caller.trusted) throw new Error(`${action.action.kind}: requires a trusted caller`);
         return this.runReverse(caller, action.action, action.topic);
       }
-      case 'iterate':
-        return this.callIterate(caller, action.action, action.topic);
       case 'plugin': {
         if (!caller.trusted) throw new Error('plugins: requires a trusted caller');
         return this.runPlugin(caller, action.action, action.topic);
@@ -145,11 +143,6 @@ export class ExternalCalls {
     }
     if (!caller.trusted) throw new Error('skills: only search and show are offered here');
     return this.runReverse(caller, a, undefined);
-  }
-
-  private callIterate(caller: ExternalCaller, action: IterateExternalCommand, topic: string): Promise<string> {
-    if (!caller.trusted) throw new Error('iterate: requires a trusted caller');
-    return this.runIterate(caller, action, topic);
   }
 
   private readSkills(caller: ExternalCaller, a: Extract<IpcAction, { kind: 'skills' }>): unknown {
@@ -282,18 +275,6 @@ export class ExternalCalls {
     }
     if (!own.hosted) throw notHosted(topic);
     return own;
-  }
-
-  private async runIterate(caller: ExternalCaller, action: IterateExternalCommand, topic: string): Promise<string> {
-    if (!this.deps.reverse) throw new Error('reverse commands are not enabled for external callers in this daemon');
-    const own = this.ownedHosted(caller, topic);
-    const data = await this.deps.reverse(action, {
-      conversationId: own.key,
-      platformId: own.at.platform,
-      address: own.at.address,
-      hosted: true,
-    });
-    return this.deps.render(action, data);
   }
 
   private async runPlugin(caller: ExternalCaller, action: PluginExternalCommand, topic: string): Promise<string> {

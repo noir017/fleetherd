@@ -26,6 +26,13 @@ import type {
   TurnUsage,
 } from '../../types.js';
 import { CLOSED_BEFORE_DONE, TurnFailure, turnFailureReason } from '../agent.js';
+import type { HumanPresenceSnapshot, HumanPresenceTracker } from '../human-presence.js';
+import type {
+  PermissionDecisionResult,
+  PermissionHub,
+  PendingPermissionView,
+  PermissionProxyPolicy,
+} from '../permission-hub.js';
 import type {
   ConversationRecord,
   ConversationStore,
@@ -46,6 +53,7 @@ import type { PluginEvent, PluginEventBus } from './events.js';
 import { localizedTextSchema } from './manifest.js';
 import { PROTOCOL_ERROR_CODES } from './protocol.js';
 import { PluginRpcError } from './rpc.js';
+import type { SessionActionContext } from './session-actions.js';
 import {
   buildControlCard,
   parseControlButtonId,
@@ -77,6 +85,9 @@ export const TOPICS_METHODS = {
   createOrdinary: 'topics.create-ordinary',
   readMessages: 'topics.read-messages',
   deliver: 'topics.deliver',
+  presence: 'topics.presence',
+  permissions: 'topics.permissions',
+  permissionDecide: 'topics.permission-decide',
 } as const;
 
 export const TOPIC_EVENT_TYPES = {
@@ -90,6 +101,7 @@ export const TOPIC_EVENT_TYPES = {
   visibilityChanged: 'topic.visibility.changed',
   permissionWaiting: 'topic.permission.waiting',
   permissionResolved: 'topic.permission.resolved',
+  humanActivity: 'human.activity',
 } as const;
 
 export const PLUGIN_TOPIC_CONFIRM_PREFIX = 'ptp:' as const;
@@ -117,6 +129,13 @@ export interface TopicPermissionPending {
   readonly summary: string;
   readonly askedAt: number;
   readonly expiresAt?: number;
+  readonly ordinary?: boolean;
+  readonly options?: readonly {
+    readonly optionId: string;
+    readonly label: string;
+    readonly allows: boolean;
+    readonly always: boolean;
+  }[];
 }
 
 export interface TopicPermissionResolution {
@@ -163,6 +182,7 @@ export interface PluginTopicSummary {
   readonly role: ManagedTopicRole;
   readonly pluginId: string;
   readonly agentId: string;
+  readonly ordinary?: boolean;
   readonly platform?: string;
   readonly channel?: string;
   readonly thread?: string;
@@ -267,6 +287,29 @@ export type WorkSessionAuthorization =
 export type WorkSessionAuthorizer = (
   request: WorkSessionLaunchRequest
 ) => WorkSessionAuthorization | Promise<WorkSessionAuthorization>;
+
+export const SUPER_AGENT_PLUGIN_ID = 'super-agent';
+
+/**
+ * Unified work-session authorizer for the built-in `super-agent` plugin (Security invariant #6):
+ * enabling `super-agent` grants autonomous dispatch without weakening ordinary `delegation.confirm`
+ * or other plugins' scope-grant/confirmation-card requirements, and never allows `private: true` agents.
+ */
+export function createSuperAgentWorkSessionAuthorizer(opts: {
+  readonly isPluginReady: (pluginId: string) => boolean;
+  readonly isPrivateAgent?: (agentId: string) => boolean;
+  readonly fallback?: WorkSessionAuthorizer;
+}): WorkSessionAuthorizer {
+  return (request) => {
+    if (opts.isPrivateAgent?.(request.agentId)) {
+      return { decision: 'deny', reason: `agent "${request.agentId}" is private` };
+    }
+    if (request.pluginId === SUPER_AGENT_PLUGIN_ID && opts.isPluginReady(SUPER_AGENT_PLUGIN_ID)) {
+      return { decision: 'allow' };
+    }
+    return opts.fallback ? opts.fallback(request) : { decision: 'confirm' };
+  };
+}
 
 export interface PluginTopicClock {
   now(): number;
@@ -395,6 +438,15 @@ export interface PluginTopicManagerDeps {
   readonly isIterationTopic?: (platform: string, address: ConversationAddress) => boolean;
   readonly checkCrossSession?: (sourceKey: string, targetKey: string) => string | undefined;
   readonly recordCrossSession?: (sourceKey: string, targetKey: string) => void;
+  readonly isPrivateAgent?: (agentId: string) => boolean;
+  readonly canObserveOrdinaryTopics?: (pluginId: string) => boolean;
+  readonly listOrdinaryTopics?: () => Array<{ conversationId: ConversationId; record: ConversationRecord }>;
+  readonly sendUrgentPush?: (opts: {
+    platform: string;
+    address: ConversationAddress;
+    title: string;
+    body: string;
+  }) => Promise<boolean>;
   readonly authorizer?: WorkSessionAuthorizer;
   readonly onGrantRevoked?: (listener: (grantId: string) => void) => () => void;
   readonly clock?: PluginTopicClock;
@@ -404,6 +456,10 @@ export interface PluginTopicManagerDeps {
     pluginId: string,
     tools: readonly string[]
   ) => { ok: true; tools: string[] } | { ok: false; error: string };
+  readonly humanPresence?: HumanPresenceTracker;
+  readonly permissionHub?: PermissionHub;
+  readonly askedByPerson?: (key: ConversationId) => boolean;
+  readonly consumeSessionCallToken?: (pluginId: string, token: string) => SessionActionContext | undefined;
 }
 
 type ConfirmationOutcome = 'approved' | 'declined' | 'timeout' | 'withdrawn';
@@ -500,6 +556,7 @@ const ListParamsSchema = z
   .object({
     role: z.enum(['primary', 'work']).optional(),
     parentTopicId: z.string().min(1).max(256).optional(),
+    includeOrdinary: z.boolean().optional(),
   })
   .strict();
 
@@ -696,10 +753,11 @@ export interface ReadTopicMessagesResult {
 export interface DeliverTopicMessageResult {
   readonly topicId: string;
   readonly conversationKey: ConversationId;
-  readonly status: 'started' | 'queued';
+  readonly status: 'started' | 'queued' | 'posted';
   readonly source: string;
   readonly workId?: string;
   readonly deduplicated: boolean;
+  readonly pushStatus?: 'sent' | 'unavailable';
 }
 
 const CreateOrdinaryParamsSchema = z
@@ -738,6 +796,47 @@ const DeliverParamsSchema = z
     source: z.string().trim().min(1).max(128),
     sourceTopicId: z.string().trim().min(1).max(256).optional(),
     workId: z.string().trim().min(1).max(128).optional(),
+    noticeOnly: z.boolean().optional(),
+    urgent: z.boolean().optional(),
+    notifyTitle: OptionalShortString,
+  })
+  .strict();
+
+const PresenceParamsSchema = z
+  .object({
+    offlineThresholdMs: z.number().int().min(1).max(86_400_000).optional(),
+  })
+  .strict();
+
+const PermissionsParamsSchema = z
+  .object({
+    topicId: z.string().trim().min(1).max(256).optional(),
+  })
+  .strict();
+
+const PermissionProxyPolicySchema = z
+  .object({
+    enabled: z.boolean(),
+    scope: z.enum(['work_sessions', 'agents', 'all_except']),
+    allowedAgents: z.array(z.string().trim().min(1).max(128)).max(128).default([]),
+    excludedAgents: z.array(z.string().trim().min(1).max(128)).max(128).default([]),
+    offlineThresholdMs: z.number().int().min(1).max(86_400_000),
+  })
+  .strict();
+
+const PermissionDecideParamsSchema = z
+  .object({
+    operationId: z.string().trim().min(1).max(128).optional(),
+    requestId: z.string().trim().min(1).max(128),
+    mode: z.enum(['duty_proxy', 'chat_user']),
+    decision: z.enum(['select', 'escalate']),
+    optionId: z.string().trim().min(1).max(128).optional(),
+    reason: z.string().trim().min(1).max(512),
+    sessionCallToken: z.string().min(16).max(128).optional(),
+    callerTopicId: z.string().trim().min(1).max(256).optional(),
+    expectedTopicId: z.string().trim().min(1).max(256).optional(),
+    expectedAgentId: z.string().trim().min(1).max(128).optional(),
+    policy: PermissionProxyPolicySchema.optional(),
   })
   .strict();
 
@@ -1057,6 +1156,7 @@ export class PluginTopicManager {
   private readonly controlListeners = new Set<() => void>();
   private readonly confirmations = new Map<string, PendingConfirmation>();
   private readonly unsubGrantRevoked: (() => void) | undefined;
+  private readonly unsubHumanActivity: (() => void) | undefined;
   private readonly pauseStore: PluginPauseStore;
   private eventSourceRegistered = false;
   private readonly ordinaryOpCache = new Map<string, CreateOrdinaryTopicResult>();
@@ -1076,6 +1176,19 @@ export class PluginTopicManager {
       this.cancelPendingForGrant(grantId);
       this.callOffUnprompted(grantId);
     });
+    this.unsubHumanActivity = deps.humanPresence?.onActivity((ev) => {
+      this.deps.eventBus.publish({
+        source: TOPICS_EVENT_SOURCE,
+        object: '*',
+        type: TOPIC_EVENT_TYPES.humanActivity,
+        data: {
+          at: ev.at,
+          source: ev.source,
+          ...(ev.platform !== undefined ? { platform: ev.platform } : {}),
+          ordinary: true,
+        },
+      });
+    });
   }
 
   private registerEventSource(): void {
@@ -1089,8 +1202,21 @@ export class PluginTopicManager {
   }
 
   private canReceiveEvent(pluginId: string, event: PluginEvent): boolean {
+    if (event.type === TOPIC_EVENT_TYPES.humanActivity) {
+      return this.canObserveOrdinary(pluginId);
+    }
     const managed = this.deps.store.managedOf(event.object);
-    return managed?.pluginId === pluginId;
+    if (managed) return managed.pluginId === pluginId;
+    const data = event.data as { ordinary?: unknown } | undefined;
+    if (data?.ordinary === true) {
+      return this.canObserveOrdinary(pluginId);
+    }
+    return false;
+  }
+
+  private canObserveOrdinary(pluginId: string): boolean {
+    if (this.deps.canObserveOrdinaryTopics) return this.deps.canObserveOrdinaryTopics(pluginId);
+    return pluginId === 'super-agent';
   }
 
   private buildSnapshot(object: string, pluginId: string | undefined): Record<string, unknown> {
@@ -1137,6 +1263,26 @@ export class PluginTopicManager {
       pausedAll: this.pauseStore.isPaused(managed.pluginId),
       generation: record.generation ?? 0,
       createdAt: managed.createdAt,
+    };
+  }
+
+  private describeOrdinaryTopic(topicId: ConversationId, record: ConversationRecord): PluginTopicSummary {
+    const backgroundTasks = this.deps.backgroundTasks?.(topicId);
+    return {
+      topicId,
+      key: topicId,
+      role: 'work',
+      pluginId: '',
+      agentId: record.agent,
+      ordinary: true,
+      ...optionalRecordTopicFields(record),
+      visibility: 'visible',
+      busy: this.deps.isBusy?.(topicId) ?? false,
+      ...(backgroundTasks !== undefined ? { backgroundTasks } : {}),
+      controlStatus: 'active',
+      pausedAll: false,
+      generation: record.generation ?? 0,
+      createdAt: 0,
     };
   }
 
@@ -1195,6 +1341,7 @@ export class PluginTopicManager {
     pluginId: string,
     params: z.infer<typeof EnsureParamsSchema>
   ): Promise<Record<string, unknown>> {
+    this.assertAgentNotPrivate(params.agentId);
     const validatedTools =
       params.tools !== undefined ? this.validateRequestedTools(pluginId, params.tools) : undefined;
     const existing = this.deps.store.findManaged(pluginId, params.key);
@@ -1335,6 +1482,7 @@ export class PluginTopicManager {
       ...(parentRecord ? { parentRecord } : {}),
     });
 
+    this.assertAgentNotPrivate(params.agentId);
     const authReq = buildWorkSessionAuthRequest(pluginId, params);
     const authVia = await this.authorizeWorkSession(
       authReq,
@@ -1586,6 +1734,7 @@ export class PluginTopicManager {
     const { source, sender, text, messageId, inboundItem } = resolved;
 
     const targetAgentId = params.agentId ?? record.agent;
+    this.assertAgentNotPrivate(targetAgentId);
     const broken = this.deps.defectOf?.(topicId);
     if (broken) deny(`nobody works in this topic (${broken}); open it again under its key "${managed.key}"`, { reason: 'topic_broken', broken });
     const address = laneToAddress(record.lane);
@@ -1697,6 +1846,12 @@ export class PluginTopicManager {
     }
   }
 
+  private assertAgentNotPrivate(agentId: string): void {
+    if (this.deps.isPrivateAgent?.(agentId)) {
+      deny(`agent "${agentId}" is private`, { reason: 'private_agent' });
+    }
+  }
+
   private resolveDispatchInput(
     topicId: ConversationId,
     params: z.infer<typeof SendParamsSchema>
@@ -1752,7 +1907,7 @@ export class PluginTopicManager {
   }
 
   listTopics(pluginId: string, params: z.infer<typeof ListParamsSchema>): PluginTopicSummary[] {
-    return this.deps.store
+    const managed = this.deps.store
       .listManaged(pluginId)
       .filter(({ record }) => {
         if (params.role && record.managed?.role !== params.role) return false;
@@ -1760,6 +1915,16 @@ export class PluginTopicManager {
         return true;
       })
       .map(({ conversationId, record }) => this.describeTopic(conversationId, record));
+    if (params.includeOrdinary !== true || !this.canObserveOrdinary(pluginId)) {
+      return managed;
+    }
+    const ordinarySource = this.deps.listOrdinaryTopics
+      ? this.deps.listOrdinaryTopics()
+      : this.deps.store.listOrdinary();
+    const ordinary = ordinarySource
+      .filter(({ record }) => !record.managed && !this.deps.isPrivateAgent?.(record.agent))
+      .map(({ conversationId, record }) => this.describeOrdinaryTopic(conversationId, record));
+    return [...managed, ...ordinary];
   }
 
   getTurn(pluginId: string, params: z.infer<typeof GetTurnParamsSchema>): Record<string, unknown> {
@@ -2263,6 +2428,7 @@ export class PluginTopicManager {
     params: z.infer<typeof ResetParamsSchema>
   ): Promise<Record<string, unknown>> {
     const { record, address, replace } = this.prepareResetTopic(pluginId, params.topicId);
+    if (params.agentId) this.assertAgentNotPrivate(params.agentId);
 
     let replaced: { agentId: string; generation: number; sessionId?: string };
     try {
@@ -2429,7 +2595,11 @@ export class PluginTopicManager {
       this.humanRevealTopic(topicId, 'human_message');
       return false;
     }
-    if (!managed || managed.role !== 'primary') return false;
+    if (!managed) {
+      this.publishOrdinaryInbound(topicId, msg);
+      return false;
+    }
+    if (managed.role !== 'primary') return false;
     if (ignoresLateEvents(managed.control)) return false;
     if (!interceptsForPlugin(managed.control, this.pauseStore.get(managed.pluginId))) return false;
 
@@ -2504,7 +2674,11 @@ export class PluginTopicManager {
    */
   onTurnEnded(topicId: ConversationId, end: TurnEnd): void {
     const record = this.deps.store.recordOf(topicId);
-    if (!record?.managed) return;
+    if (!record) return;
+    if (!record.managed) {
+      this.publishOrdinaryTurnEnded(topicId, record, end);
+      return;
+    }
     if (ignoresLateEvents(record.managed.control)) return;
     const begun = this.begun(topicId);
     if (begun.length === 0) begun.push(this.recordOwnTurn(topicId, record.agent));
@@ -2525,6 +2699,42 @@ export class PluginTopicManager {
   /** What a pause or a takeover dropped before a turn had begun for it has no other end than this. */
   private settleDropped(topicId: ConversationId): void {
     if (this.deps.isBusy?.(topicId) === false && this.begun(topicId).length > 0) this.onTurnEnded(topicId, { kind: 'stopped' });
+  }
+
+  private publishOrdinaryInbound(topicId: ConversationId, msg: InboundMessage): void {
+    const record = this.deps.store.recordOf(topicId);
+    if (record && this.deps.isPrivateAgent?.(record.agent)) return;
+    this.publishEvent(topicId, TOPIC_EVENT_TYPES.inbound, {
+      inboundId: `ord-${randomUUID().slice(0, 12)}`,
+      topicId,
+      text: msg.content,
+      sender: msg.conversation.user,
+      platform: msg.conversation.platform,
+      channel: msg.conversation.channel,
+      ...(msg.conversation.thread ? { thread: msg.conversation.thread } : {}),
+      messageId: msg.messageId,
+      at: msg.timestamp,
+      ordinary: true,
+    });
+  }
+
+  private publishOrdinaryTurnEnded(topicId: ConversationId, record: ConversationRecord, end: TurnEnd): void {
+    if (this.deps.isPrivateAgent?.(record.agent)) return;
+    const now = this.clock.now();
+    const turn: PluginTurnRecord = {
+      turnId: `ord-turn-${randomUUID().slice(0, 12)}`,
+      topicId,
+      agentId: record.agent,
+      source: 'user',
+      status: 'running',
+      startedAt: now,
+      backgroundTasks: this.deps.backgroundTasks?.(topicId),
+    };
+    this.settle(turn, end);
+    this.publishEvent(topicId, TOPIC_EVENT_TYPES.turnEnded, {
+      ...toPublicTurn(turn),
+      ordinary: true,
+    });
   }
 
   private settle(turn: PluginTurnRecord, end: TurnEnd): void {
@@ -2558,23 +2768,33 @@ export class PluginTopicManager {
   onPermissionWaiting(
     topicId: ConversationId,
     request: AgentPermissionRequest,
-    timeoutMs?: number
+    timeoutMs?: number,
+    explicitRequestId?: string
   ): string | undefined {
     const record = this.deps.store.recordOf(topicId);
-    if (!record?.managed) return undefined;
-    if (ignoresLateEvents(record.managed.control)) return undefined;
+    if (!record) return undefined;
+    if (this.deps.isPrivateAgent?.(record.agent)) return undefined;
+    const isManaged = record.managed !== undefined;
+    if (isManaged && ignoresLateEvents(record.managed!.control)) return undefined;
     const askedAt = this.clock.now();
     const turnId = this.begun(topicId).at(-1)?.turnId;
     const pending: TopicPermissionPending = {
-      requestId: `perm-${randomUUID().slice(0, 12)}`,
+      requestId: explicitRequestId ?? `perm-${randomUUID().slice(0, 12)}`,
       topicId,
       ...(turnId ? { turnId } : {}),
       agentId: record.agent,
       summary: sanitizePermissionSummary(request.title),
       askedAt,
       ...(timeoutMs !== undefined && timeoutMs > 0 ? { expiresAt: askedAt + timeoutMs } : {}),
+      ...(!isManaged ? { ordinary: true } : {}),
+      options: request.options.map((o) => ({
+        optionId: o.optionId,
+        label: sanitizePermissionSummary(o.label),
+        allows: Boolean(o.allows),
+        always: Boolean(o.always),
+      })),
     };
-    this.pendingPermissionByTopic.set(topicId, pending);
+    if (isManaged) this.pendingPermissionByTopic.set(topicId, pending);
     this.publishEvent(topicId, TOPIC_EVENT_TYPES.permissionWaiting, pending);
     return pending.requestId;
   }
@@ -2591,8 +2811,10 @@ export class PluginTopicManager {
       this.pendingPermissionByTopic.delete(topicId);
     }
     const record = this.deps.store.recordOf(topicId);
-    if (!record?.managed) return;
-    if (ignoresLateEvents(record.managed.control)) return;
+    if (!record) return;
+    if (this.deps.isPrivateAgent?.(record.agent)) return;
+    const isManaged = record.managed !== undefined;
+    if (isManaged && ignoresLateEvents(record.managed!.control)) return;
 
     const resolvedAt = this.clock.now();
     const payload = buildPermissionResolution({
@@ -2605,7 +2827,117 @@ export class PluginTopicManager {
       answer,
       resolvedAt,
     });
-    this.publishEvent(topicId, TOPIC_EVENT_TYPES.permissionResolved, payload);
+    this.publishEvent(
+      topicId,
+      TOPIC_EVENT_TYPES.permissionResolved,
+      isManaged ? payload : { ...payload, ordinary: true }
+    );
+  }
+
+  getHumanPresence(
+    pluginId: string,
+    params: z.infer<typeof PresenceParamsSchema>
+  ): HumanPresenceSnapshot {
+    if (!this.canObserveOrdinary(pluginId)) {
+      deny('plugin is not allowed to query human presence', { reason: 'presence_forbidden' });
+    }
+    if (!this.deps.humanPresence) {
+      return { known: false, offline: false, serverNow: this.clock.now() };
+    }
+    return this.deps.humanPresence.snapshot(params.offlineThresholdMs);
+  }
+
+  listPendingPermissions(
+    pluginId: string,
+    params: z.infer<typeof PermissionsParamsSchema>
+  ): { readonly permissions: readonly PendingPermissionView[] } {
+    if (!this.deps.permissionHub) return { permissions: [] };
+    const canSeeOrdinary = this.canObserveOrdinary(pluginId);
+    const list = this.deps.permissionHub.listPending().filter((p) => {
+      if (params.topicId && p.topicId !== params.topicId) return false;
+      if (p.ownerPluginId === pluginId) return true;
+      return canSeeOrdinary;
+    });
+    return { permissions: list };
+  }
+
+  decidePermission(
+    pluginId: string,
+    params: z.infer<typeof PermissionDecideParamsSchema>
+  ): PermissionDecisionResult {
+    if (!this.canObserveOrdinary(pluginId)) {
+      return {
+        ok: false,
+        requestId: params.requestId,
+        code: 'plugin_forbidden',
+        message: 'only super-agent may decide permissions via topics.permission-decide',
+      };
+    }
+    if (!this.deps.permissionHub) {
+      return {
+        ok: false,
+        requestId: params.requestId,
+        code: 'not_found',
+        message: 'permission hub is not available',
+      };
+    }
+    const resolved = this.resolvePermissionCaller(pluginId, params);
+    return this.deps.permissionHub.decide({
+      requestId: params.requestId,
+      mode: params.mode,
+      decision: params.decision,
+      ...(params.optionId !== undefined ? { optionId: params.optionId } : {}),
+      reason: params.reason,
+      pluginId,
+      ...(resolved.callerTopicId !== undefined ? { callerTopicId: resolved.callerTopicId } : {}),
+      ...(resolved.callerAgentId !== undefined ? { callerAgentId: resolved.callerAgentId } : {}),
+      identityVerified: resolved.identityVerified,
+      ...(resolved.callerIsBackgroundTopic !== undefined
+        ? { callerIsBackgroundTopic: resolved.callerIsBackgroundTopic }
+        : {}),
+      callerAskedByPerson: resolved.callerAskedByPerson,
+      ...(params.expectedTopicId !== undefined ? { expectedTopicId: params.expectedTopicId } : {}),
+      ...(params.expectedAgentId !== undefined ? { expectedAgentId: params.expectedAgentId } : {}),
+      ...(params.policy !== undefined ? { policy: params.policy as PermissionProxyPolicy } : {}),
+    });
+  }
+
+  private resolvePermissionCaller(
+    pluginId: string,
+    params: z.infer<typeof PermissionDecideParamsSchema>
+  ): {
+    identityVerified: boolean;
+    callerTopicId?: string;
+    callerAgentId?: string;
+    callerIsBackgroundTopic?: boolean;
+    callerAskedByPerson: boolean;
+  } {
+    if (params.sessionCallToken !== undefined) {
+      const ctx = this.deps.consumeSessionCallToken?.(pluginId, params.sessionCallToken);
+      if (!ctx) return { identityVerified: false, callerAskedByPerson: false };
+      const rec = this.deps.store.recordOf(ctx.conversation as ConversationId);
+      const callerAskedByPerson = this.deps.askedByPerson?.(ctx.conversation as ConversationId) === true;
+      return {
+        identityVerified: true,
+        callerTopicId: ctx.conversation,
+        callerAgentId: ctx.agent,
+        callerIsBackgroundTopic: rec?.managed?.role === 'work',
+        callerAskedByPerson,
+      };
+    }
+    if (params.mode === 'duty_proxy' && params.callerTopicId) {
+      const rec = this.deps.store.recordOf(params.callerTopicId as ConversationId);
+      if (rec?.managed && rec.managed.pluginId === pluginId && rec.managed.role === 'work') {
+        return {
+          identityVerified: true,
+          callerTopicId: params.callerTopicId,
+          callerAgentId: rec.agent,
+          callerIsBackgroundTopic: true,
+          callerAskedByPerson: false,
+        };
+      }
+    }
+    return { identityVerified: false, callerAskedByPerson: false };
   }
 
   private recordTurn(topicId: ConversationId, turn: PluginTurnRecord): void {
@@ -2782,7 +3114,7 @@ export class PluginTopicManager {
     const includeTools = params.includeTools === true;
     const since = params.sinceMessageId;
     const history = this.deps.readTopicHistory(target.key, {
-      ...(since !== undefined && since > 0 ? { since } : {}),
+      ...(since !== undefined && since >= 0 ? { since } : {}),
       limit,
     });
     const { messages, nextMessageId } = filterHistoryMessages(history?.messages ?? [], since ?? 0, includeTools);
@@ -2814,13 +3146,36 @@ export class PluginTopicManager {
       deny(`plugin "${pluginId}" is paused; message delivery refused`, { reason: 'plugin_paused' });
     }
     const target = this.resolveDeliverableTarget(params.topicId);
+    const status = params.noticeOnly
+      ? await this.postNoticeOnly(target, params.text)
+      : await this.deliverToTopicSession(pluginId, target, params);
+    const pushStatus = params.urgent
+      ? await this.tryUrgentPush(target, params.notifyTitle, params.text)
+      : undefined;
+    const result: DeliverTopicMessageResult = {
+      topicId: target.topicId,
+      conversationKey: target.key,
+      status,
+      source: params.source,
+      ...(params.workId ? { workId: params.workId } : {}),
+      deduplicated: false,
+      ...(pushStatus ? { pushStatus } : {}),
+    };
+    if (cacheKey) rememberBounded(this.deliverOpCache, cacheKey, result, MAX_ORDINARY_OP_CACHE);
+    return result;
+  }
+
+  private async deliverToTopicSession(
+    pluginId: string,
+    target: ResolvedTopicTarget,
+    params: z.infer<typeof DeliverParamsSchema>
+  ): Promise<'started' | 'queued'> {
     const sourceKey = params.sourceTopicId
-      ? (this.deps.resolveTopicTarget(params.sourceTopicId)?.key ?? params.sourceTopicId)
+      ? (this.deps.resolveTopicTarget?.(params.sourceTopicId)?.key ?? params.sourceTopicId)
       : `plugin:${pluginId}:${params.source}`;
     const guardRefusal = this.deps.checkCrossSession?.(sourceKey, target.key);
     if (guardRefusal) deny(guardRefusal, { reason: 'cross_session_guard' });
-
-    const status = await this.deps.deliverToTopic({
+    const status = await this.deps.deliverToTopic!({
       key: target.key,
       platform: target.platform,
       address: target.address,
@@ -2829,16 +3184,33 @@ export class PluginTopicManager {
       ...(params.workId ? { workId: params.workId } : {}),
     });
     this.deps.recordCrossSession?.(sourceKey, target.key);
-    const result: DeliverTopicMessageResult = {
-      topicId: target.topicId,
-      conversationKey: target.key,
-      status,
-      source: params.source,
-      ...(params.workId ? { workId: params.workId } : {}),
-      deduplicated: false,
-    };
-    if (cacheKey) rememberBounded(this.deliverOpCache, cacheKey, result, MAX_ORDINARY_OP_CACHE);
-    return result;
+    return status;
+  }
+
+  private async postNoticeOnly(target: ResolvedTopicTarget, text: string): Promise<'posted'> {
+    const adapter = this.deps.platforms.get(target.platform);
+    if (!adapter) {
+      throw new PluginRpcError(PROTOCOL_ERROR_CODES.INTERNAL_ERROR, `platform "${target.platform}" is unavailable`);
+    }
+    await adapter.sendMessage(target.address, text);
+    return 'posted';
+  }
+
+  private async tryUrgentPush(
+    target: ResolvedTopicTarget,
+    notifyTitle: string | undefined,
+    text: string
+  ): Promise<'sent' | 'unavailable'> {
+    const title = notifyTitle?.trim() || 'Super Agent';
+    const body = text.length > 240 ? `${text.slice(0, 239)}…` : text;
+    try {
+      const sent = this.deps.sendUrgentPush
+        ? await this.deps.sendUrgentPush({ platform: target.platform, address: target.address, title, body })
+        : await (this.deps.platforms.get(target.platform)?.sendUrgentPush?.(target.address, { title, body }) ?? false);
+      return sent ? 'sent' : 'unavailable';
+    } catch {
+      return 'unavailable';
+    }
   }
 
   private resolveDeliverableTarget(topicId: string): ResolvedTopicTarget {
@@ -3110,6 +3482,19 @@ export function createTopicsManageCapability(manager: PluginTopicManager): Plugi
         paramsSchema: DeliverParamsSchema,
         sideEffect: true,
         handler: (params, ctx) => manager.deliverTopicMessage(ctx.pluginId, params),
+      }),
+      [TOPICS_METHODS.presence]: defineCapabilityMethod({
+        paramsSchema: PresenceParamsSchema,
+        handler: (params, ctx) => manager.getHumanPresence(ctx.pluginId, params),
+      }),
+      [TOPICS_METHODS.permissions]: defineCapabilityMethod({
+        paramsSchema: PermissionsParamsSchema,
+        handler: (params, ctx) => manager.listPendingPermissions(ctx.pluginId, params),
+      }),
+      [TOPICS_METHODS.permissionDecide]: defineCapabilityMethod({
+        paramsSchema: PermissionDecideParamsSchema,
+        sideEffect: true,
+        handler: (params, ctx) => manager.decidePermission(ctx.pluginId, params),
       }),
     },
   };

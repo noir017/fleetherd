@@ -236,16 +236,15 @@ export class ConversationTurns {
         ctx.status.turn(id, true);
         ctx.hooks?.onTurnStarted?.(id);
       },
-      recordTurnEnd: (id, end) => {
+      recordTurnEnd: (id, end, alone) => {
         ctx.status.turn(id, false);
-        this.recordTurnEnd(id, end);
+        this.recordTurnEnd(id, end, alone);
       },
       recordFollowUpEnd: (id, end) => ctx.hooks?.onFollowUpEnd?.(id, end),
       recordPersonWords: (id, words) => ctx.hooks?.onPersonWords?.(id, words),
       introduce: (id, says, of) => ctx.hooks?.introduce?.(id, says, of),
       takeUndelivered: (id) => this.failedInputs.take(id),
       keepFailedInput: (id, failure) => this.failedInputs.failed(id, failure),
-      keepInterrupted: (id, agentId) => this.failedInputs.interrupted(id, agentId),
       failureNoticeSent: (retryId, notice) => this.failedInputs.noticeSent(retryId, notice),
       recordHistory: (id, event) => this.history.record(id, event),
       beginHistoryTurn: (id, start) => this.history.beginTurn(id, start),
@@ -257,10 +256,10 @@ export class ConversationTurns {
     };
   }
 
-  private recordTurnEnd(id: ConversationId, end: TurnEnd): void {
+  private recordTurnEnd(id: ConversationId, end: TurnEnd, alone: boolean): void {
     this.liveTurns.delete(id);
     this.ctx.status.live(id, undefined);
-    if (end.kind !== 'failed') this.failedInputs.ended(id);
+    if (end.kind !== 'failed') this.failedInputs.ended(id, alone);
     this.outcomes.turnEnded(id, end);
     this.ctx.hooks?.onTurnEnded?.(id, end);
   }
@@ -996,8 +995,16 @@ export class ConversationTurns {
    * A Retry button on a ❌ notice: resend the failed input as the person's own solo turn, here or to
    * another agent. Only a person reaches this (the daemon checks `access.allowFrom`; no reverse command).
    * An agent with a session keeps this topic (switchRefusal), so another one gets a new topic beside it.
+   * Reconnect needs no record: `at`, the conversation the button is in, does for one from before a restart.
    */
-  async retryTurn(opts: { retryId: string; user: string; agentId?: string; reconnect?: boolean }): Promise<{ done: boolean; text: string }> {
+  async retryTurn(opts: {
+    retryId: string;
+    user: string;
+    agentId?: string;
+    reconnect?: boolean;
+    at?: ConversationId;
+  }): Promise<{ done: boolean; text: string }> {
+    if (opts.reconnect) return this.reconnect(this.failedInputs.peek(opts.retryId)?.conversation ?? opts.at, opts.retryId);
     const record = this.failedInputs.peek(opts.retryId);
     if (!record) return { done: false, text: tRuntime(this.locale, 'retryNothingToRetry') };
     const key = record.conversation;
@@ -1014,11 +1021,6 @@ export class ConversationTurns {
     if (!def) return { done: false, text: tRuntime(this.locale, 'retryAgentNotConfigured', { target }) };
     // By id: two agents on one harness share a display name, and which one is the whole question.
     const name = target;
-    if (opts.reconnect) {
-      this.useRetry(record.id, key, true);
-      this.enqueueReconnect(key, lane.platformId, lane.address, bound);
-      return { done: true, text: tRuntime(this.locale, 'reconnectingTo', { bound }) };
-    }
     if (record.input.length === 0) {
       return { done: false, text: tRuntime(this.locale, 'noSavedInputResend') };
     }
@@ -1075,10 +1077,47 @@ export class ConversationTurns {
     return record ? { conversation: record.conversation, agentId: this.ctx.boundAgentOf(record.conversation) ?? record.agentId } : undefined;
   }
 
-  private useRetry(retryId: string, key: ConversationId, forReconnect = false): void {
-    if (forReconnect) this.failedInputs.claimReconnect(retryId);
-    else this.failedInputs.claim(retryId);
+  private useRetry(retryId: string, key: ConversationId): void {
+    this.failedInputs.claim(retryId);
     this.outcomes.personActed(key);
+  }
+
+  /**
+   * Whether there is something to reconnect to: a session that was sent a message, of an agent that can
+   * pick a turn up. Known without its process, so it holds right after a restart. `offered`: it said so
+   * when the turn failed.
+   */
+  reconnectable(key: ConversationId, offered = false): 'yes' | 'unsupported' | 'nothing' {
+    const agentId = this.ctx.boundAgentOf(key);
+    const def = agentId === undefined ? undefined : findAgent(this.ctx.config, agentId);
+    if (!def) return 'nothing';
+    const declared = this.ctx.agents.peek(key)?.supportsReconnect?.();
+    const { store } = this.ctx;
+    if (!offered && !(declared ?? (def.connect !== undefined || store?.pickUp(key, def.id) !== undefined))) return 'unsupported';
+    return this.ctx.laneFor(key) && (!store || store.agentSession(key, def.id) !== undefined) ? 'yes' : 'nothing';
+  }
+
+  /**
+   * Follow the turn the agent was last given here, sending nothing of anybody's: `/reconnect`, the page's
+   * button, a ❌ notice's, `task-reconnect`. Which turn that is, the runtime knows (AgentSession, PickUp).
+   */
+  reconnect(key: ConversationId | undefined, retryId = ''): { done: boolean; text: string } {
+    const no = (text: string): { done: boolean; text: string } => ({ done: false, text });
+    if (key === undefined) return no(tRuntime(this.locale, 'retryNothingToRetry'));
+    const over = this.ctx.hooks?.overIn?.(key);
+    if (over !== undefined) return no(over);
+    const lane = this.ctx.laneFor(key);
+    const bound = this.ctx.boundAgentOf(key);
+    const can = this.reconnectable(key, this.failedInputs.peek(retryId)?.reconnect);
+    if (can === 'unsupported') return no(tRuntime(this.locale, 'reconnectUnsupported', { bound: bound ?? '' }));
+    if (can === 'nothing' || !lane || bound === undefined) return no(tRuntime(this.locale, 'reconnectNothing'));
+    if (this.ctx.isBusy(key)) return no(tRuntime(this.locale, 'reconnectTurnRunning'));
+    if (this.drainingNow) return no(tRuntime(this.locale, 'reconnectGatewayRestarting'));
+    this.failedInputs.claimReconnect(retryId);
+    this.outcomes.personActed(key);
+    this.ctx.hooks?.onReconnect?.(key);
+    this.enqueueReconnect(key, lane.platformId, lane.address, bound);
+    return { done: true, text: tRuntime(this.locale, 'reconnectingTo', { bound }) };
   }
 
   /** Keep the directory for the agent a retry moves to, only on the same machine (where the path means the same place). */
@@ -1121,6 +1160,7 @@ export class ConversationTurns {
     void state.merger.enqueueSolo(batch);
   }
 
+  /** A turn that asks the agent for the one it has (`reconnect`), also on the gateway's own account after a restart. */
   enqueueReconnect(
     key: ConversationId,
     platformId: string,
@@ -1155,8 +1195,7 @@ export class ConversationTurns {
         return true;
       },
       (id, agentId) => {
-        const def = findAgent(this.ctx.config, agentId);
-        if (!def?.connect) return undefined;
+        if (this.reconnectable(id) !== 'yes') return undefined;
         const retryId = this.failedInputs.interrupted(id, agentId);
         return {
           retryId,

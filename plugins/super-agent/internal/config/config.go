@@ -14,6 +14,9 @@ const (
 	DefaultMaxConcurrentWork       = 3
 	DefaultMaxAutoRetries          = 3
 	DefaultNudgeIntervalMinutes    = 30
+	DefaultAlertMergeWindowMinutes = 30
+	DefaultCollabDepth             = "assist"
+	DefaultProxyScope              = "work_sessions"
 )
 
 // RoleSpec holds raw agent/model/effort settings for one role.
@@ -41,14 +44,44 @@ type RuntimeConfig struct {
 	NudgeIntervalMinutes    int `json:"nudgeIntervalMinutes"`
 }
 
+// SubscriptionConfig controls which gateway events feed the duty queue.
+type SubscriptionConfig struct {
+	FocusEvents       bool `json:"focusEvents"`
+	ExecutionFailures bool `json:"executionFailures"`
+	ScheduleFailures  bool `json:"scheduleFailures"`
+	PatrolEnabled     bool `json:"patrolEnabled"`
+}
+
+// NotificationConfig controls alert deduplication and delivery tiers.
+type NotificationConfig struct {
+	AlertMergeWindowMinutes int `json:"alertMergeWindowMinutes"`
+}
+
+// CollaborationConfig controls Super Agent's default intervention depth on external sources.
+type CollaborationConfig struct {
+	DefaultDepth string `json:"defaultDepth"`
+}
+
+// ProxyConfig controls offline permission proxy approval (off by default).
+type ProxyConfig struct {
+	Enabled        bool     `json:"enabled"`
+	Scope          string   `json:"scope"`
+	AllowedAgents  []string `json:"allowedAgents"`
+	ExcludedAgents []string `json:"excludedAgents"`
+}
+
 // Config is the validated Super Agent settings snapshot.
 type Config struct {
-	Revision     int           `json:"revision"`
-	PrimaryTitle string        `json:"primaryTitle"`
-	Main         RoleSpec      `json:"main"`
-	Duty         RoleSpec      `json:"duty"`
-	Work         RoleSpec      `json:"work"`
-	Runtime      RuntimeConfig `json:"runtime"`
+	Revision      int                 `json:"revision"`
+	PrimaryTitle  string              `json:"primaryTitle"`
+	Main          RoleSpec            `json:"main"`
+	Duty          RoleSpec            `json:"duty"`
+	Work          RoleSpec            `json:"work"`
+	Runtime       RuntimeConfig       `json:"runtime"`
+	Subscriptions SubscriptionConfig  `json:"subscriptions"`
+	Notifications NotificationConfig  `json:"notifications"`
+	Collaboration CollaborationConfig `json:"collaboration"`
+	Proxy         ProxyConfig         `json:"proxy"`
 }
 
 // ResolvedRoles holds effective main/duty/work role bindings.
@@ -69,6 +102,24 @@ func Defaults() Config {
 			MaxConcurrentWork:       DefaultMaxConcurrentWork,
 			MaxAutoRetries:          DefaultMaxAutoRetries,
 			NudgeIntervalMinutes:    DefaultNudgeIntervalMinutes,
+		},
+		Subscriptions: SubscriptionConfig{
+			FocusEvents:       true,
+			ExecutionFailures: true,
+			ScheduleFailures:  true,
+			PatrolEnabled:     true,
+		},
+		Notifications: NotificationConfig{
+			AlertMergeWindowMinutes: DefaultAlertMergeWindowMinutes,
+		},
+		Collaboration: CollaborationConfig{
+			DefaultDepth: DefaultCollabDepth,
+		},
+		Proxy: ProxyConfig{
+			Enabled:        false,
+			Scope:          DefaultProxyScope,
+			AllowedAgents:  []string{},
+			ExcludedAgents: []string{},
 		},
 	}
 }
@@ -155,6 +206,7 @@ func ParseMap(revision int, raw map[string]json.RawMessage) (Config, error) {
 		{"runtime.max_concurrent_work", 1, 20, &cfg.Runtime.MaxConcurrentWork},
 		{"runtime.max_auto_retries", 0, 20, &cfg.Runtime.MaxAutoRetries},
 		{"runtime.nudge_interval_minutes", 1, 1440, &cfg.Runtime.NudgeIntervalMinutes},
+		{"notifications.alert_merge_window_minutes", 1, 1440, &cfg.Notifications.AlertMergeWindowMinutes},
 	}
 	for _, f := range intFields {
 		v, ok := raw[f.key]
@@ -166,6 +218,62 @@ func ParseMap(revision int, raw map[string]json.RawMessage) (Config, error) {
 			return cfg, e
 		}
 		*f.dst = n
+	}
+
+	boolFields := []struct {
+		key string
+		dst *bool
+	}{
+		{"subscriptions.focus_events", &cfg.Subscriptions.FocusEvents},
+		{"subscriptions.execution_failures", &cfg.Subscriptions.ExecutionFailures},
+		{"subscriptions.schedule_failures", &cfg.Subscriptions.ScheduleFailures},
+		{"subscriptions.patrol_enabled", &cfg.Subscriptions.PatrolEnabled},
+		{"proxy.enabled", &cfg.Proxy.Enabled},
+	}
+	for _, f := range boolFields {
+		v, ok := raw[f.key]
+		if !ok {
+			continue
+		}
+		b, e := decodeBool(v, f.key)
+		if e != nil {
+			return cfg, e
+		}
+		*f.dst = b
+	}
+	if v, ok := raw["collaboration.default_depth"]; ok {
+		s, e := decodeString(v, "collaboration.default_depth")
+		if e != nil {
+			return cfg, e
+		}
+		if e := validateCollabDepth(s, "collaboration.default_depth"); e != nil {
+			return cfg, e
+		}
+		cfg.Collaboration.DefaultDepth = s
+	}
+	if v, ok := raw["proxy.scope"]; ok {
+		s, e := decodeString(v, "proxy.scope")
+		if e != nil {
+			return cfg, e
+		}
+		if e := validateProxyScope(s, "proxy.scope"); e != nil {
+			return cfg, e
+		}
+		cfg.Proxy.Scope = s
+	}
+	if v, ok := raw["proxy.allowed_agents"]; ok {
+		list, e := decodeStringList(v, "proxy.allowed_agents")
+		if e != nil {
+			return cfg, e
+		}
+		cfg.Proxy.AllowedAgents = list
+	}
+	if v, ok := raw["proxy.excluded_agents"]; ok {
+		list, e := decodeStringList(v, "proxy.excluded_agents")
+		if e != nil {
+			return cfg, e
+		}
+		cfg.Proxy.ExcludedAgents = list
 	}
 	return cfg, nil
 }
@@ -215,6 +323,53 @@ func validateEffort(v, key string) error {
 	}
 }
 
+func validateCollabDepth(v, key string) error {
+	switch strings.TrimSpace(v) {
+	case "off", "observe", "assist", "manage":
+		return nil
+	default:
+		return fmt.Errorf("%s must be one of off, observe, assist, manage (got %q)", key, v)
+	}
+}
+
+func validateProxyScope(v, key string) error {
+	switch strings.TrimSpace(v) {
+	case "work_sessions", "agents", "all_except":
+		return nil
+	default:
+		return fmt.Errorf("%s must be one of work_sessions, agents, all_except (got %q)", key, v)
+	}
+}
+
+func decodeStringList(raw json.RawMessage, key string) ([]string, error) {
+	var arr []string
+	if err := json.Unmarshal(raw, &arr); err == nil {
+		return normalizeAgentList(arr), nil
+	}
+	var csv string
+	if err := json.Unmarshal(raw, &csv); err == nil {
+		return normalizeAgentList(strings.Split(csv, ",")), nil
+	}
+	return nil, fmt.Errorf("%s must be a comma-separated string or string array", key)
+}
+
+func normalizeAgentList(items []string) []string {
+	out := make([]string, 0, len(items))
+	seen := make(map[string]struct{}, len(items))
+	for _, raw := range items {
+		s := strings.TrimSpace(raw)
+		if s == "" {
+			continue
+		}
+		if _, ok := seen[s]; ok {
+			continue
+		}
+		seen[s] = struct{}{}
+		out = append(out, s)
+	}
+	return out
+}
+
 func decodeString(raw json.RawMessage, key string) (string, error) {
 	var s string
 	if err := json.Unmarshal(raw, &s); err != nil {
@@ -232,4 +387,12 @@ func decodeInt(raw json.RawMessage, key string, minVal, maxVal int) (int, error)
 		return 0, fmt.Errorf("%s must be between %d and %d (got %d)", key, minVal, maxVal, n)
 	}
 	return n, nil
+}
+
+func decodeBool(raw json.RawMessage, key string) (bool, error) {
+	var b bool
+	if err := json.Unmarshal(raw, &b); err != nil {
+		return false, fmt.Errorf("%s must be a boolean", key)
+	}
+	return b, nil
 }

@@ -111,6 +111,10 @@ sends the correction as the next one. Its conversation is kept: it carries on wi
 already had. Without `--interrupt`, a message reaches a running turn only on harnesses that take
 input mid-turn; elsewhere it waits for the turn to end, and the agent is told which happened.
 
+When the gateway lost sight of a sub-agent on a web page, its task may still be running there.
+`task-reconnect <topic>` follows that turn again, sending nothing, and the agent that started it is told when it ends — as it is when
+you [reconnect](chat-commands.md#reconnecting-to-a-turn-reconnect) in the topic yourself.
+
 A review verdict reaches the agent that must act on it without being retyped: `task-send <topic>
 --forward <review topic> "<what to fix>"` attaches the review topic's last normally-ended reply
 (the one `--reply` reads) whole, under a heading that names the topic and its turn. Both topics must be ones that
@@ -151,7 +155,7 @@ this is web UI only.
   again; changing the setting, in either direction, forgets it too. `off` (or
   `delegation.confirm: false`) starts your own agents' sub-tasks at once at any depth (including in
   merging iterations) and posts the card afterwards as a record — and also skips confirmation cards
-  for agent-requested iteration changes and cross-session sends. Under `first`, a sub-agent of a
+  for cross-session sends. Under `first`, a sub-agent of a
   sub-agent still confirms every time. Only you can change it — no agent command reaches it.
 - A caller outside the gateway can propose sub-tasks too, from a topic of its own, through the
   [MCP entrance](external-mcp.md). Its cards always wait for Start, whatever this setting says.

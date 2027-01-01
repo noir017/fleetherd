@@ -329,22 +329,6 @@ describe('an update\'s card as a chat message', () => {
   });
 });
 
-describe('the iteration a task sends its results to', () => {
-  const plain = built({ cron: '0 8 * * *', prompt: 'x', session: 'new' });
-  const linked: ScheduleTask = { ...plain, iterate: 'abc123' };
-  const name = (id: string): string => (id === 'abc123' ? 'app' : id);
-
-  it('is on the card, by name, and an update says that it changed', () => {
-    const card = taskCard(linked, 'updated', NOW, 'zh-CN', true, plain, name);
-    expect(card.changes).toEqual(['结果送到迭代']);
-    expect(card.rows.find((r) => r.key === 'iterate')).toEqual({ key: 'iterate', label: '结果送到迭代', value: 'app', changed: true, was: '—' });
-    expect(cardText(card, 'zh-CN')).toContain('结果送到迭代');
-    expect(taskCardText(linked, 'registered', NOW)).toContain('abc123');
-    expect(taskChanges(linked, plain)).toEqual(['iterate']);
-    expect(taskCard(plain, 'registered', NOW).rows.some((r) => r.key === 'iterate')).toBe(false);
-  });
-});
-
 describe('why a prompt runs in its conversation although it comes long after', () => {
   it('is on the card, in both languages, and an update says that it changed', () => {
     const longGap = { limitMs: 50 * 60_000, asker: 'agent' } as const;

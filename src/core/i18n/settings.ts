@@ -21,8 +21,6 @@ export const en = {
   'row.stream.label': 'Live streaming',
   'row.voice.label': 'Confirm voice transcripts',
   'row.cleanup.label': 'Clean up voice transcripts',
-  'row.iterate.label': 'Iteration · {role}',
-  'row.iterate.fieldLabel': 'Iteration · {role} · {field}',
   'row.locale.label': 'Language',
 
   // Group names and notes
@@ -31,33 +29,16 @@ export const en = {
   'group.conversations': 'Conversations',
   'group.replies': 'Replies',
   'group.voice': 'Voice',
-  'group.iterate': 'Iterations',
   'group.general': 'General',
   'group.more': 'More',
   'group.note.agents':
     'Each agent’s own settings. A model applies from its next session (`/new`), `/model` changes one topic only; a permission level applies at once.',
-  'group.note.iterate':
-    'Who does what in an iteration that names no agent of its own. Change it whenever you like: a conversation under way keeps what it has, and the next one started for that role takes the new choice. All three have to be on the project’s machine. A model and a thinking effort can be set once an agent is chosen, and are cleared when it changes.',
 
   // Screen headers & field labels
   'screen.about':
     'These apply to every conversation. A change applies at once unless its row says when; `/model` and `/agent` change one topic only.',
   'field.model': 'Model',
   'field.permissions': 'Permissions',
-  'field.agent': 'Agent',
-  'field.effort': 'Thinking effort',
-
-  // An iteration's roles
-  'iterate.role.main': 'Main agent',
-  'iterate.role.worker': 'Worker',
-  'iterate.role.reviewer': 'Reviewer',
-  'iterate.gone': 'no agent has this id now',
-  'iterate.shed': 'The model and thinking effort set here were for {agent} and are cleared.',
-  'iterate.effortTyped':
-    '{agent} does not list that level for its own model. Saved as typed: the levels depend on the model, so check it is one the model has.',
-  'iterate.agentFirst': 'Choose an agent for this role first: `/setting {key} <agent>`.',
-  'iterate.keys':
-    'An iteration has three roles, `main`, `worker` and `reviewer`, each with an `agent`, a `model` and an `effort`: `/setting iterate.worker.agent <agent>`.',
 
   // Setting descriptions
   'desc.agent': 'Which agent answers when no routing rule matches.',
@@ -70,8 +51,8 @@ export const en = {
     'Only the levels its harness has a mode for are offered. A change applies at once: a running ' +
     'session is switched to the new mode, and its next request is answered the new way.',
   'desc.delegation':
-    'When your agents wait for your tap before starting sub-tasks (`task-new`), changing an ' +
-    'iteration (`iterate`), or sending across sessions (`sessions send`): always (`on`, the ' +
+    'When your agents wait for your tap before starting sub-tasks (`task-new`) ' +
+    'or sending across sessions (`sessions send`): always (`on`, the ' +
     'default), once per agent per conversation for sub-tasks (`first`), or never (`off`, which ' +
     'runs them at once and posts a record of what happened). `first` remembers only in memory, ' +
     'so a restart or another conversation asks again, and a sub-agent of a sub-agent still asks. ' +
@@ -93,29 +74,18 @@ export const en = {
     'Whether a voice message is also written up as the message you meant — fillers, repeats and ' +
     'self-corrections removed — and shown above the words as heard, with ✅ Send sending that ' +
     'version (`on`, the default); or transcribed word for word only (`off`).',
-  'desc.iterate.agent':
-    'Who takes this role in an iteration that names no agent of its own. Unset, it is the default agent. It has to run on the project’s machine.',
-  'desc.iterate.model': 'The model this role’s conversations run on. Unset, whatever the agent is set to.',
-  'desc.iterate.effort': 'How hard the model thinks in this role’s conversations. Unset, whatever the agent is set to.',
   'desc.locale':
     'Language used for settings, system notifications and the Web UI.',
 
   // Setting hints
   'hint.agent': 'Answers a new conversation that no routing rule claims.',
   'hint.delegation':
-    'Wait for your tap before sub-tasks, agent-requested iteration changes, or cross-session messages run. `first` asks once per agent for sub-tasks; `off` runs them at once and posts a record.',
+    'Wait for your tap before sub-tasks or cross-session messages run. `first` asks once per agent for sub-tasks; `off` runs them at once and posts a record.',
   'hint.idle': 'Stop an agent that has been quiet this long. Its conversation resumes on the next message.',
   'hint.scope': 'What counts as one conversation: a topic, a channel, a person, or the whole gateway.',
   'hint.stream': 'Type each reply out as it arrives, instead of sending each part once it is finished.',
   'hint.voice': 'Hold a voice message’s transcript until you tap ✅ Send.',
   'hint.cleanup': 'Also write a voice message up as the message you meant, and send that version.',
-  'hint.iterate.main': 'Picks the jobs, writes them up and talks with you.',
-  'hint.iterate.worker': 'Does the job, starting afresh for each one.',
-  'hint.iterate.reviewer': 'Tries the result and shows proof. One from another vendor than the worker finds more.',
-  'hint.effort.list': 'These are the levels of {agent}’s own model. A model of another name may have others; type one.',
-  'hint.effort.loading': 'Asking {agent} for its levels… One can be typed meanwhile.',
-  'hint.effort.none': '{agent} lists no levels for its own model. If the model used here has some, type one.',
-  'hint.effort.error': '{agent} did not start, so it could not be asked for its levels ({reason}). Type one.',
   'hint.locale': 'Interface language for settings and Web UI.',
 
   // Effects
@@ -124,8 +94,6 @@ export const en = {
   'effect.nextSession.label': 'next session',
   'effect.nextSession.text': 'applies to {target}’s next agent session — /new starts one now',
   'effect.nextSession.sentence': 'Takes effect from {target}’s next agent session — `/new` starts one now.',
-  'effect.iterate.text': 'applies to the next conversation an iteration starts for this role',
-  'effect.iterate.sentence': 'Applies to the next conversation an iteration starts for this role.',
   'effect.restart.label': 'after restart',
   'effect.restart.text':
     'takes effect when the daemon restarts; conversations keep their current identity until then',
@@ -135,8 +103,6 @@ export const en = {
   // Unset and sources
   'unset.model': 'harness default',
   'unset.modelParen': '(harness default)',
-  'unset.iterateAgent': 'Default agent ({agent})',
-  'unset.iterate': 'as set for the agent',
   'unset.permissionSession': 'not set · from a running session’s mode',
   'unset.permissionPin': 'not set · from its pinned mode',
   'unset.permissionNone': 'not set',
@@ -144,8 +110,8 @@ export const en = {
   'source.pod': 'pod.yaml',
 
   // Options
-  'option.delegation.on': 'on — wait for your tap before sub-tasks, iteration changes, or cross-session sends run',
-  'option.delegation.onDetail': 'wait for your tap before sub-tasks, iteration changes, or cross-session sends run',
+  'option.delegation.on': 'on — wait for your tap before sub-tasks or cross-session sends run',
+  'option.delegation.onDetail': 'wait for your tap before sub-tasks or cross-session sends run',
   'option.delegation.first': 'first — wait once per agent per conversation for sub-tasks',
   'option.delegation.firstDetail': 'wait once per agent per conversation for sub-tasks',
   'option.delegation.off': 'off — run at once and post a record',
@@ -227,8 +193,6 @@ export const zhCN: DictOf<typeof en> = {
   'row.stream.label': '打字机流式输出',
   'row.voice.label': '语音识别结果确认',
   'row.cleanup.label': '语音口语化修饰清洗',
-  'row.iterate.label': '迭代 · {role}',
-  'row.iterate.fieldLabel': '迭代 · {role} · {field}',
   'row.locale.label': '语言',
 
   // Group names and notes
@@ -237,32 +201,16 @@ export const zhCN: DictOf<typeof en> = {
   'group.conversations': '会话与上下文',
   'group.replies': '回复效果',
   'group.voice': '语音转文字',
-  'group.iterate': '迭代',
   'group.general': '通用',
   'group.more': '更多',
   'group.note.agents':
     '各个代理的独立设置。默认模型自下次会话（`/new`）生效，`/model` 仅覆盖当前话题；权限档位即时生效。',
-  'group.note.iterate':
-    '迭代里没有单独指定 agent 的，就用这里选的。随时可以改，那个角色下一次开新对话时生效，正在进行的不受影响。三个都要和项目在同一台机器上。先选 agent，才能另设模型和思考强度；换 agent 时这两项会清掉。',
 
   // Screen headers & field labels
   'screen.about':
     '这些设置对所有会话生效。修改立即生效（另有说明者除外）；`/model` 与 `/agent` 仅修改当前话题。',
   'field.model': '模型',
   'field.permissions': '权限档位',
-  'field.agent': 'Agent',
-  'field.effort': '思考强度',
-
-  // An iteration's roles
-  'iterate.role.main': '主 agent',
-  'iterate.role.worker': '干活的 agent',
-  'iterate.role.reviewer': '验收的 agent',
-  'iterate.gone': '现在没有这个 agent',
-  'iterate.shed': '这里原来的模型和思考强度是给 {agent} 选的，已一起清掉。',
-  'iterate.effortTyped': '{agent} 自己的模型没有列出这一档，已照写保存。有哪几档要看模型，请确认所用的模型支持。',
-  'iterate.agentFirst': '先给这个角色选 agent：`/setting {key} <agent>`。',
-  'iterate.keys':
-    '迭代有三个角色 `main`、`worker`、`reviewer`，各有 `agent`、`model`、`effort` 三项，例如 `/setting iterate.worker.agent <agent>`。',
 
   // Setting descriptions
   'desc.agent': '未匹配到路由规则时默认响应的代理。',
@@ -270,7 +218,7 @@ export const zhCN: DictOf<typeof en> = {
   'desc.permissions':
     '`{target}` 可以在无需人工确认的情况下执行哪些操作。每个档位决定了宿主运行时模式以及操作是否需要等待你批准：`plan`、`ask` 与 `edits` 会以按钮形式向你请示——无人应答时拒绝，绝不默认批准；`auto` 与 `full` 直接批准。仅提供宿主支持的档位。修改立即生效：运行中的会话切换到新模式，其后续请求按新规则响应。',
   'desc.delegation':
-    '代理在派发子任务（`task-new`）、修改迭代（`iterate`）或跨会话发消息（`sessions send`）时何时等待你点击确认：始终等待（`on`，默认）、子任务在每个会话中每位代理首次询问（`first`）或从不等待（`off`，立即执行并发送记录）。`first` 仅保存在内存中，重启或切换新会话后会重新确认，子代理的子代理再派任务时仍会询问。外部协作话题始终需要确认。此项仅人工可修改，代理命令无法变更。',
+    '代理在派发子任务（`task-new`）或跨会话发消息（`sessions send`）时何时等待你点击确认：始终等待（`on`，默认）、子任务在每个会话中每位代理首次询问（`first`）或从不等待（`off`，立即执行并发送记录）。`first` 仅保存在内存中，重启或切换新会话后会重新确认，子代理的子代理再派任务时仍会询问。外部协作话题始终需要确认。此项仅人工可修改，代理命令无法变更。',
   'desc.idle': '会话静默多久后回收其子代理进程。收到新消息时自动恢复。',
   'desc.keepContext':
     '隔多久以上的定时任务，劝 agent 用新会话；网页任务表单选「固定话题」时的长间隔提醒也按这个时长生效。模型那边的缓存留多久，就设多久左右。',
@@ -281,27 +229,17 @@ export const zhCN: DictOf<typeof en> = {
     '语音识别文本是否等待你点击 ✅ 发送（`on`，默认），还是直接发送给代理（`off`）。无论哪种方式，聊天中都会展示识别结果。',
   'desc.cleanup':
     '是否对语音识别文本进行口语化修饰与清洗（去除语气词、重复和自我修正），并在原文上方展示，点击 ✅ 发送该整理版本（`on`，默认）；或是仅按原词逐字识别（`off`）。',
-  'desc.iterate.agent': '迭代里没有单独指定时，由谁担任这个角色。不设就用默认代理。要和项目在同一台机器上。',
-  'desc.iterate.model': '这个角色的对话用哪个模型。不设就按 agent 自己的设置。',
-  'desc.iterate.effort': '这个角色的对话里模型想得多深。不设就按 agent 自己的设置。',
   'desc.locale': '设置项、系统通知及 Web UI 所使用的界面语言。',
 
   // Setting hints
   'hint.agent': '未匹配到路由规则的新会话将由此代理响应。',
   'hint.delegation':
-    '在子任务启动、代理请求修改迭代或跨会话发消息前等待你确认。`first` 对子任务在每个会话中每位代理仅询问一次；`off` 立即执行并留记录。',
+    '在子任务启动或跨会话发消息前等待你确认。`first` 对子任务在每个会话中每位代理仅询问一次；`off` 立即执行并留记录。',
   'hint.idle': '停止静默达到此时间的代理。收到新消息时自动恢复。',
   'hint.scope': '划分独立会话的维度：话题、频道、个人或整个网关。',
   'hint.stream': '消息逐字流式打印，而不是每段生成完毕后再整段发送。',
   'hint.voice': '暂缓发送语音识别文本，直到你点击 ✅ 发送。',
   'hint.cleanup': '同时生成口语修饰后的语义清洗版，并发送该版本。',
-  'hint.iterate.main': '挑活，写清楚要做什么，和你说话。',
-  'hint.iterate.worker': '动手改，每件活都从头开始。',
-  'hint.iterate.reviewer': '上手试一遍，留下录屏和截图。和干活的不是同一家的，更容易看出问题。',
-  'hint.effort.list': '这是 {agent} 自己的模型有的几档。这里另选了模型的话，档位可能不一样，可以直接输入。',
-  'hint.effort.loading': '正在问 {agent} 有哪几档……也可以直接输入。',
-  'hint.effort.none': '{agent} 自己的模型没有列出档位。这里用的模型如果有，直接输入。',
-  'hint.effort.error': '{agent} 没能启动，问不到有哪几档（{reason}）。可以直接输入。',
   'hint.locale': '设置页与 Web UI 的界面语言。',
 
   // Effects
@@ -310,8 +248,6 @@ export const zhCN: DictOf<typeof en> = {
   'effect.nextSession.label': '下次会话',
   'effect.nextSession.text': '自 {target} 下次会话生效 —— 现可发送 /new 开启新会话',
   'effect.nextSession.sentence': '自 {target} 下次会话生效 —— 现可发送 `/new` 开启新会话。',
-  'effect.iterate.text': '迭代下一次给这个角色开新对话时生效',
-  'effect.iterate.sentence': '迭代下一次给这个角色开新对话时生效。',
   'effect.restart.label': '重启后',
   'effect.restart.text': '守护进程重启后生效；在此之前现有会话保持当前标识',
   'effect.restart.sentence': '守护进程重启后生效；在此之前现有会话保持当前标识。',
@@ -319,8 +255,6 @@ export const zhCN: DictOf<typeof en> = {
   // Unset and sources
   'unset.model': '宿主默认',
   'unset.modelParen': '(宿主默认)',
-  'unset.iterateAgent': '默认代理（{agent}）',
-  'unset.iterate': '按 agent 自己的设置',
   'unset.permissionSession': '未设置 · 取自运行中会话模式',
   'unset.permissionPin': '未设置 · 取自固定模式',
   'unset.permissionNone': '未设置',
@@ -328,8 +262,8 @@ export const zhCN: DictOf<typeof en> = {
   'source.pod': 'pod.yaml',
 
   // Options
-  'option.delegation.on': '开启 — 子任务、迭代修改与跨会话发消息前等待确认',
-  'option.delegation.onDetail': '子任务、迭代修改与跨会话发消息前等待确认',
+  'option.delegation.on': '开启 — 子任务与跨会话发消息前等待确认',
+  'option.delegation.onDetail': '子任务与跨会话发消息前等待确认',
   'option.delegation.first': '首次 — 子任务在每个会话中每位代理仅首次确认',
   'option.delegation.firstDetail': '子任务在每个会话中每位代理仅首次确认',
   'option.delegation.off': '关闭 — 立即执行并发送记录',

@@ -465,5 +465,95 @@
     "source": "super-agent:follow",
     "workId": "work-101",
     "deduplicated": false
+  },
+  "presenceRequest": {
+    "offlineThresholdMs": 1800000
+  },
+  "presenceResult": {
+    "known": true,
+    "offline": true,
+    "lastActivityAt": 1700000000000,
+    "idleMs": 1860000,
+    "lastSource": "webui:pointer",
+    "lastPlatform": "web",
+    "serverNow": 1700001860000
+  },
+  "humanActivityEvent": {
+    "source": "im:message",
+    "platform": "telegram",
+    "actorId": "user-1",
+    "at": 1700001920000
+  },
+  "permissionsRequest": {
+    "topicId": "web:t:main:th-101"
+  },
+  "permissionsResult": {
+    "permissions": [
+      {
+        "requestId": "perm-a1b2c3d4e5f6",
+        "topicId": "web:t:main:th-101",
+        "agentId": "worker-a",
+        "summary": "Bash: npm run build",
+        "options": [
+          {
+            "optionId": "allow_once",
+            "label": "Allow once",
+            "allows": true,
+            "always": false
+          },
+          {
+            "optionId": "deny",
+            "label": "Deny",
+            "allows": false,
+            "always": false
+          }
+        ],
+        "askedAt": 1700000005000,
+        "expiresAt": 1700003605000,
+        "isWorkSession": true,
+        "ownerPluginId": "super-agent",
+        "controlStatus": "active"
+      }
+    ]
+  },
+  "permissionDecideRequest": {
+    "operationId": "op-perm-decide-1",
+    "requestId": "perm-a1b2c3d4e5f6",
+    "mode": "duty_proxy",
+    "decision": "select",
+    "optionId": "allow_once",
+    "reason": "Low-risk build command in assigned work session",
+    "callerTopicId": "web:t:main:th-100",
+    "expectedTopicId": "web:t:main:th-101",
+    "expectedAgentId": "worker-a",
+    "policy": {
+      "enabled": true,
+      "scope": "work_sessions",
+      "allowedAgents": [],
+      "excludedAgents": [],
+      "offlineThresholdMs": 1800000
+    }
+  },
+  "permissionDecideResult": {
+    "ok": true,
+    "requestId": "perm-a1b2c3d4e5f6",
+    "outcome": "settled",
+    "optionId": "allow_once",
+    "allows": true,
+    "audit": {
+      "auditId": "audit-001",
+      "requestId": "perm-a1b2c3d4e5f6",
+      "topicId": "web:t:main:th-101",
+      "agentId": "worker-a",
+      "mode": "duty_proxy",
+      "decision": "select",
+      "optionId": "allow_once",
+      "allows": true,
+      "decider": "super-agent:duty_proxy:assistant-a",
+      "executor": "gateway",
+      "reason": "Low-risk build command in assigned work session",
+      "outcome": "settled",
+      "at": 1700001865000
+    }
   }
 }

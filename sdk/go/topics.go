@@ -29,6 +29,9 @@ const (
 	MethodTopicsCreateOrdinary = "topics.create-ordinary"
 	MethodTopicsReadMessages   = "topics.read-messages"
 	MethodTopicsDeliver        = "topics.deliver"
+	MethodTopicsPresence       = "topics.presence"
+	MethodTopicsPermissions    = "topics.permissions"
+	MethodTopicsPermissionDecide = "topics.permission-decide"
 
 	EventTopicInbound     = "topic.inbound"
 	EventTopicOpened      = "topic.opened"
@@ -40,6 +43,7 @@ const (
 	EventTopicVisibilityChanged  = "topic.visibility.changed"
 	EventTopicPermissionWaiting  = "topic.permission.waiting"
 	EventTopicPermissionResolved = "topic.permission.resolved"
+	EventHumanActivity           = "human.activity"
 )
 
 // ManagedTopicRole distinguishes a plugin's primary topic from its work sessions.
@@ -80,15 +84,25 @@ const (
 	TopicPermissionScopeAlways TopicPermissionScope = "always"
 )
 
+// TopicPermissionOption describes one selectable option on a pending permission request.
+type TopicPermissionOption struct {
+	OptionID string `json:"optionId"`
+	Label    string `json:"label"`
+	Allows   bool   `json:"allows"`
+	Always   bool   `json:"always"`
+}
+
 // TopicPermissionPending is the read-only payload emitted when a managed topic waits for human permission.
 type TopicPermissionPending struct {
-	RequestID string `json:"requestId"`
-	TopicID   string `json:"topicId"`
-	TurnID    string `json:"turnId,omitempty"`
-	AgentID   string `json:"agentId"`
-	Summary   string `json:"summary"`
-	AskedAt   int64  `json:"askedAt"`
-	ExpiresAt int64  `json:"expiresAt,omitempty"`
+	RequestID string                  `json:"requestId"`
+	TopicID   string                  `json:"topicId"`
+	TurnID    string                  `json:"turnId,omitempty"`
+	AgentID   string                  `json:"agentId"`
+	Summary   string                  `json:"summary"`
+	AskedAt   int64                   `json:"askedAt"`
+	ExpiresAt int64                   `json:"expiresAt,omitempty"`
+	Ordinary  bool                    `json:"ordinary,omitempty"`
+	Options   []TopicPermissionOption `json:"options,omitempty"`
 }
 
 // TopicPermissionResolution is the read-only payload emitted when a pending permission prompt settles.
@@ -113,6 +127,7 @@ type TopicSummary struct {
 	Role          ManagedTopicRole `json:"role"`
 	PluginID      string           `json:"pluginId"`
 	AgentID       string           `json:"agentId"`
+	Ordinary      bool             `json:"ordinary,omitempty"`
 	Platform      string           `json:"platform,omitempty"`
 	Channel       string           `json:"channel,omitempty"`
 	Thread        string           `json:"thread,omitempty"`
@@ -290,8 +305,9 @@ type GetTopicResult struct {
 }
 
 type ListTopicsParams struct {
-	Role          ManagedTopicRole `json:"role,omitempty"`
-	ParentTopicID string           `json:"parentTopicId,omitempty"`
+	Role            ManagedTopicRole `json:"role,omitempty"`
+	ParentTopicID   string           `json:"parentTopicId,omitempty"`
+	IncludeOrdinary bool             `json:"includeOrdinary,omitempty"`
 }
 
 type ListTopicsResult struct {
@@ -609,6 +625,8 @@ type ReadTopicMessagesParams struct {
 	SinceMessageID int64  `json:"sinceMessageId,omitempty"`
 	Limit          int    `json:"limit,omitempty"`
 	IncludeTools   bool   `json:"includeTools,omitempty"`
+	// FromStart forces sinceMessageId=0 to be serialized on the wire for oldest-first pagination.
+	FromStart bool `json:"-"`
 }
 
 // TopicMessageItem is one verbatim message row returned by topics.read-messages.
@@ -658,6 +676,9 @@ type DeliverTopicMessageParams struct {
 	Source        string `json:"source"`
 	SourceTopicID string `json:"sourceTopicId,omitempty"`
 	WorkID        string `json:"workId,omitempty"`
+	NoticeOnly    bool   `json:"noticeOnly,omitempty"`
+	Urgent        bool   `json:"urgent,omitempty"`
+	NotifyTitle   string `json:"notifyTitle,omitempty"`
 }
 
 // DeliverTopicMessageResult reports how a cross-session delivery was scheduled.
@@ -668,6 +689,7 @@ type DeliverTopicMessageResult struct {
 	Source          string `json:"source"`
 	WorkID          string `json:"workId,omitempty"`
 	Deduplicated    bool   `json:"deduplicated"`
+	PushStatus      string `json:"pushStatus,omitempty"`
 }
 
 // CreateOrdinaryTopic opens a non-managed ordinary topic following manual topic creation defaults.
@@ -677,10 +699,166 @@ func (p *Plugin) CreateOrdinaryTopic(ctx context.Context, params CreateOrdinaryT
 
 // ReadTopicMessages reads live status and incremental messages from any non-private topic.
 func (p *Plugin) ReadTopicMessages(ctx context.Context, params ReadTopicMessagesParams, opts ...CallOptions) (ReadTopicMessagesResult, error) {
+	if params.FromStart && params.SinceMessageID == 0 {
+		wire := map[string]any{
+			"topicId":        params.TopicID,
+			"sinceMessageId": int64(0),
+		}
+		if params.Limit > 0 {
+			wire["limit"] = params.Limit
+		}
+		if params.IncludeTools {
+			wire["includeTools"] = true
+		}
+		return callTopicRPC[ReadTopicMessagesResult](p, ctx, MethodTopicsReadMessages, wire, opts...)
+	}
 	return callTopicRPC[ReadTopicMessagesResult](p, ctx, MethodTopicsReadMessages, params, opts...)
 }
 
 // DeliverTopicMessage delivers a queued cross-session message to a non-private topic with explicit source.
 func (p *Plugin) DeliverTopicMessage(ctx context.Context, params DeliverTopicMessageParams, opts ...CallOptions) (DeliverTopicMessageResult, error) {
 	return callTopicRPC[DeliverTopicMessageResult](p, ctx, MethodTopicsDeliver, params, opts...)
+}
+
+// GetHumanPresenceParams queries merged real-human presence across WebUI and IM platforms.
+type GetHumanPresenceParams struct {
+	OfflineThresholdMs int64 `json:"offlineThresholdMs,omitempty"`
+}
+
+// HumanPresenceSnapshot reports the gateway's merged real-human presence state.
+type HumanPresenceSnapshot struct {
+	Known          bool   `json:"known"`
+	Offline        bool   `json:"offline"`
+	LastActivityAt int64  `json:"lastActivityAt,omitempty"`
+	IdleMs         int64  `json:"idleMs,omitempty"`
+	LastSource     string `json:"lastSource,omitempty"`
+	LastPlatform   string `json:"lastPlatform,omitempty"`
+	ServerNow      int64  `json:"serverNow"`
+}
+
+// HumanActivityEvent is emitted when verified real-human activity occurs on any device or IM platform.
+type HumanActivityEvent struct {
+	Source   string `json:"source"`
+	Platform string `json:"platform,omitempty"`
+	ActorID  string `json:"actorId,omitempty"`
+	At       int64  `json:"at"`
+}
+
+// ListPendingPermissionsParams lists currently pending tool-permission requests visible to the plugin.
+type ListPendingPermissionsParams struct {
+	TopicID string `json:"topicId,omitempty"`
+}
+
+// PendingPermissionView describes a currently pending tool-permission request in the gateway hub.
+type PendingPermissionView struct {
+	RequestID     string                  `json:"requestId"`
+	TopicID       string                  `json:"topicId"`
+	AgentID       string                  `json:"agentId"`
+	Summary       string                  `json:"summary"`
+	Options       []TopicPermissionOption `json:"options"`
+	AskedAt       int64                   `json:"askedAt"`
+	ExpiresAt     int64                   `json:"expiresAt"`
+	IsWorkSession bool                    `json:"isWorkSession"`
+	OwnerPluginID string                  `json:"ownerPluginId,omitempty"`
+	ControlStatus TopicControlStatus      `json:"controlStatus,omitempty"`
+}
+
+// ListPendingPermissionsResult wraps pending permission views.
+type ListPendingPermissionsResult struct {
+	Permissions []PendingPermissionView `json:"permissions"`
+}
+
+// PermissionProxyScope controls which topics are eligible for offline proxy approval.
+type PermissionProxyScope string
+
+const (
+	PermissionProxyScopeWorkSessions PermissionProxyScope = "work_sessions"
+	PermissionProxyScopeAgents       PermissionProxyScope = "agents"
+	PermissionProxyScopeAllExcept    PermissionProxyScope = "all_except"
+)
+
+// PermissionProxyPolicy carries the plugin's active offline proxy policy for gateway-side enforcement.
+type PermissionProxyPolicy struct {
+	Enabled            bool                 `json:"enabled"`
+	Scope              PermissionProxyScope `json:"scope"`
+	AllowedAgents      []string             `json:"allowedAgents"`
+	ExcludedAgents     []string             `json:"excludedAgents"`
+	OfflineThresholdMs int64                `json:"offlineThresholdMs"`
+}
+
+// PermissionDecisionMode identifies whether a decision is an offline duty proxy or an explicit user chat command.
+type PermissionDecisionMode string
+
+const (
+	PermissionDecisionModeDutyProxy PermissionDecisionMode = "duty_proxy"
+	PermissionDecisionModeChatUser  PermissionDecisionMode = "chat_user"
+)
+
+// DecidePermissionParams submits a single-use permission decision or escalation to the gateway.
+type DecidePermissionParams struct {
+	OperationID      string                 `json:"operationId,omitempty"`
+	RequestID        string                 `json:"requestId"`
+	Mode             PermissionDecisionMode `json:"mode"`
+	Decision         string                 `json:"decision"`
+	OptionID         string                 `json:"optionId,omitempty"`
+	Reason           string                 `json:"reason"`
+	SessionCallToken string                 `json:"sessionCallToken,omitempty"`
+	CallerTopicID    string                 `json:"callerTopicId,omitempty"`
+	ExpectedTopicID  string                 `json:"expectedTopicId,omitempty"`
+	ExpectedAgentID  string                 `json:"expectedAgentId,omitempty"`
+	Policy           *PermissionProxyPolicy `json:"policy,omitempty"`
+}
+
+// PermissionAuditEntry is the gateway's redacted audit record for a permission decision attempt.
+type PermissionAuditEntry struct {
+	AuditID   string `json:"auditId"`
+	RequestID string `json:"requestId"`
+	TopicID   string `json:"topicId"`
+	AgentID   string `json:"agentId"`
+	Mode      string `json:"mode"`
+	Decision  string `json:"decision"`
+	OptionID  string `json:"optionId,omitempty"`
+	Allows    *bool  `json:"allows,omitempty"`
+	Decider   string `json:"decider"`
+	Executor  string `json:"executor"`
+	Reason    string `json:"reason"`
+	Outcome   string `json:"outcome"`
+	At        int64  `json:"at"`
+}
+
+// DecidePermissionResult reports atomic settlement, escalation, or fail-closed rejection.
+type DecidePermissionResult struct {
+	OK        bool                  `json:"ok"`
+	RequestID string                `json:"requestId"`
+	Outcome   string                `json:"outcome,omitempty"`
+	OptionID  string                `json:"optionId,omitempty"`
+	Allows    *bool                 `json:"allows,omitempty"`
+	Code      string                `json:"code,omitempty"`
+	Message   string                `json:"message,omitempty"`
+	Audit     *PermissionAuditEntry `json:"audit,omitempty"`
+}
+
+// GetHumanPresence queries the gateway's merged real-human presence snapshot.
+func (p *Plugin) GetHumanPresence(ctx context.Context, params GetHumanPresenceParams, opts ...CallOptions) (HumanPresenceSnapshot, error) {
+	return callTopicRPC[HumanPresenceSnapshot](p, ctx, MethodTopicsPresence, params, opts...)
+}
+
+// ListPendingPermissions returns currently pending permission requests visible to the plugin.
+func (p *Plugin) ListPendingPermissions(ctx context.Context, params ListPendingPermissionsParams, opts ...CallOptions) (ListPendingPermissionsResult, error) {
+	return callTopicRPC[ListPendingPermissionsResult](p, ctx, MethodTopicsPermissions, params, opts...)
+}
+
+// DecidePermission submits a single-use permission decision or escalation to the gateway.
+func (p *Plugin) DecidePermission(ctx context.Context, params DecidePermissionParams, opts ...CallOptions) (DecidePermissionResult, error) {
+	if params.Policy != nil {
+		pol := *params.Policy
+		if pol.AllowedAgents == nil {
+			pol.AllowedAgents = []string{}
+		}
+		if pol.ExcludedAgents == nil {
+			pol.ExcludedAgents = []string{}
+		}
+		params.Policy = &pol
+	}
+	return callTopicRPC[DecidePermissionResult](p, ctx, MethodTopicsPermissionDecide, params, opts...)
 }

@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { externalAction, externalToolDefinition, iterateActionFor, iterateToolDefinition } from './external-tools.js';
-import { REVERSE_COMMANDS } from './commands.js';
+import { externalAction, externalToolDefinition } from './external-tools.js';
 import { findNativeTool, SKILLS_TOOL_ACTIONS } from './tools.js';
 
 /**
@@ -115,8 +114,8 @@ describe('externalAction: tasks', () => {
   it('refuses a parameter its action does not take, and anything that is not an action', () => {
     expect(() => externalAction('tasks', { action: 'stop', topic: 't', text: 'go on' })).toThrow(/text does not apply to stop; it takes topic/);
     expect(() => externalAction('tasks', { action: 'read', topic: 't', reply: 'maybe' })).toThrow(/reply is true or false/);
-    // task-send is not among the actions: a caller cannot reach a running sub-agent.
-    for (const action of ['send', 'task-send', 'schedule']) {
+    // Neither task-send nor task-reconnect is among the actions: a caller cannot reach a sub-agent's turn.
+    for (const action of ['send', 'task-send', 'reconnect', 'schedule']) {
       expect(() => externalAction('tasks', { action, topic: 't', text: 'x' })).toThrow(
         `action must be one of open, agents, new, list, status, read, stop, got "${action}"`
       );
@@ -130,7 +129,7 @@ describe('externalAction: tasks', () => {
   it('says the action is missing, and what the call carried instead, when a model leaves it out', () => {
     // The shape a web agent sent on 2026-11-27: every field of new but the action.
     expect(() => externalAction('tasks', { agent: 'cc', cwd: 'repo', text: 'do it', title: '', topic: 'c1000000' }, { trusted: true })).toThrow(
-      'tasks: action is required — one of open, agents, new, send, list, status, read, stop; this call carried only agent, cwd, text, topic'
+      'tasks: action is required — one of open, agents, new, send, list, status, read, stop, reconnect; this call carried only agent, cwd, text, topic'
     );
     for (const action of [undefined, null, '']) {
       expect(() => externalAction('tasks', { action })).toThrow(/^tasks: action is required — one of open, agents, new, list, status, read, stop$/);
@@ -305,6 +304,11 @@ describe('externalToolDefinition', () => {
       kind: 'task',
       action: { kind: 'task-send', topic: 'web:main/c1000000', text: 'Continue', interrupt: true, forward: 'web:main/c2000000' },
     });
+    expect(externalAction('tasks', { action: 'reconnect', topic: 'c1000000' }, trusted)).toEqual({
+      kind: 'task',
+      action: { kind: 'task-reconnect', topic: 'c1000000' },
+    });
+    expect(() => externalAction('tasks', { action: 'reconnect', topic: 'c1000000', text: 'go on' }, trusted)).toThrow(/text does not apply to reconnect/);
     expect(
       externalAction('tasks', { action: 'read', topic: 'c1000000', role: 'agent', turns: 2, grep: 'ok' }, trusted)
     ).toMatchObject({
@@ -352,251 +356,9 @@ describe('externalToolDefinition', () => {
     expect(() => externalAction('sessions', { action: 'send', session: '#12', text: '   ' }, trusted)).toThrow(/non-empty text/);
     expect((externalToolDefinition('sessions', trusted).annotations as { readOnlyHint?: boolean }).readOnlyHint).toBe(false);
     expect((externalToolDefinition('sessions').annotations as { readOnlyHint?: boolean }).readOnlyHint).toBe(true);
-    for (const tool of ['schedule', 'send_file', 'messages', 'gateway', 'iterate', 'plugins'] as const) {
+    for (const tool of ['schedule', 'send_file', 'messages', 'gateway', 'plugins'] as const) {
       expect(() => externalAction(tool, { action: 'list' })).toThrow(/requires a trusted caller/);
     }
-  });
-});
-
-describe('externalAction: iterate', () => {
-  const trusted = { trusted: true };
-  const topic = 'web:main/aaaaaaaa';
-
-  it('derives schema and description from REVERSE_COMMANDS including hand-in actions', () => {
-    const def = externalToolDefinition('iterate', trusted) as {
-      description: string;
-      inputSchema: { required: string[]; properties: Record<string, { type?: string; description?: string; items?: { type?: string } }> };
-    };
-    expect(def.inputSchema.required).toEqual(['topic', 'action']);
-    expect(def.inputSchema.properties.topic?.type).toBe('string');
-    expect(def.inputSchema.properties.action?.type).toBe('string');
-    expect(def.inputSchema.properties.args).toMatchObject({ type: 'array', items: { type: 'string' } });
-    expect(def.inputSchema.properties.clear).toMatchObject({ type: 'array', items: { type: 'string' } });
-    expect(def.inputSchema.properties).not.toHaveProperty('channel');
-    expect(def.inputSchema.properties.lines?.type).toBe('string');
-    expect(def.inputSchema.properties.each?.type).toBe('boolean');
-    expect(def.inputSchema.properties.all?.type).toBe('boolean');
-    expect(def.inputSchema.properties.inPlace?.type).toBe('boolean');
-    // Description lists all actions (including move with inner pipes intact and all 6 hand-ins).
-    expect(def.description).toContain('move <n> (first | last | before <m>)');
-    expect(def.description).toContain('accept <n…>');
-    expect(def.description).toMatch(/clear/i);
-    for (const handIn of ['next [n]', 'ask <text>', 'none <text>', 'done <text>', 'unneeded <text>', 'verdict (pass']) {
-      expect(def.description).toContain(handIn);
-    }
-    expect(def.description).not.toMatch(/Hand-in actions are not offered/i);
-    expect(def.description).toContain('verdict (pass | redo | drop)');
-  });
-
-  it('requires trusted caller and non-empty topic', () => {
-    expect(() => externalAction('iterate', { topic, action: 'list' })).toThrow(/requires a trusted caller/);
-    expect(() => externalAction('iterate', { action: 'list' }, trusted)).toThrow(/topic is required/);
-    expect(() => externalAction('iterate', { topic: '   ', action: 'list' }, trusted)).toThrow(/topic is required/);
-  });
-
-  it('builds all six hand-in actions for trusted callers and refuses untrusted callers', () => {
-    expect(externalAction('iterate', { topic, action: 'next', args: ['Job text'] }, trusted)).toEqual({
-      kind: 'iterate',
-      topic,
-      action: { kind: 'iterate-hand-in', words: ['next'], text: 'Job text' },
-    });
-    expect(externalAction('iterate', { topic, action: 'none', args: ['Nothing to do'] }, trusted)).toEqual({
-      kind: 'iterate',
-      topic,
-      action: { kind: 'iterate-hand-in', words: ['none'], text: 'Nothing to do' },
-    });
-    expect(externalAction('iterate', { topic, action: 'ask', args: ['Need clarification'] }, trusted)).toEqual({
-      kind: 'iterate',
-      topic,
-      action: { kind: 'iterate-hand-in', words: ['ask'], text: 'Need clarification' },
-    });
-    expect(externalAction('iterate', { topic, action: 'done', args: ['Finished'] }, trusted)).toEqual({
-      kind: 'iterate',
-      topic,
-      action: { kind: 'iterate-hand-in', words: ['done'], text: 'Finished' },
-    });
-    expect(externalAction('iterate', { topic, action: 'unneeded', args: ['Already fixed'] }, trusted)).toEqual({
-      kind: 'iterate',
-      topic,
-      action: { kind: 'iterate-hand-in', words: ['unneeded'], text: 'Already fixed' },
-    });
-    expect(externalAction('iterate', { topic, action: 'verdict', args: ['pass', 'Looks good'] }, trusted)).toEqual({
-      kind: 'iterate',
-      topic,
-      action: { kind: 'iterate-hand-in', words: ['verdict', 'pass'], text: 'Looks good' },
-    });
-    expect(() => externalAction('iterate', { topic, action: 'verdict', args: ['pass', 'ok'] })).toThrow(/requires a trusted caller/);
-  });
-
-  it('builds every non-hand-in action identically to the CLI, including multi-arg arrays and omitted id', () => {
-    expect(externalAction('iterate', { topic, action: 'list' }, trusted)).toEqual({
-      kind: 'iterate',
-      topic,
-      action: { kind: 'iterate-list' },
-    });
-    expect(externalAction('iterate', { topic, action: 'show' }, trusted)).toEqual({
-      kind: 'iterate',
-      topic,
-      action: { kind: 'iterate-show' },
-    });
-    expect(externalAction('iterate', { topic, action: 'show', args: ['a1b2c3'] }, trusted)).toEqual({
-      kind: 'iterate',
-      topic,
-      action: { kind: 'iterate-show', id: 'a1b2c3' },
-    });
-    expect(externalAction('iterate', { topic, action: 'accept', args: ['12', '13'], id: 'a1b2c3' }, trusted)).toEqual({
-      kind: 'iterate',
-      topic,
-      action: { kind: 'iterate-op', id: 'a1b2c3', op: { op: 'accept', items: [12, 13] } },
-    });
-    expect(externalAction('iterate', { topic, action: 'accept', args: [12, 13] }, trusted)).toEqual({
-      kind: 'iterate',
-      topic,
-      action: { kind: 'iterate-op', op: { op: 'accept', items: [12, 13] } },
-    });
-    expect(externalAction('iterate', { topic, action: 'move', args: ['12', 'before', '7'], id: 'a1b2c3' }, trusted)).toEqual({
-      kind: 'iterate',
-      topic,
-      action: { kind: 'iterate-hand-in', words: ['move', '12', 'before', '7'], text: '', id: 'a1b2c3' },
-    });
-    expect(externalAction('iterate', { topic, action: 'refuse', args: ['12', 'Out of scope'], id: 'a1b2c3' }, trusted)).toEqual({
-      kind: 'iterate',
-      topic,
-      action: { kind: 'iterate-op', id: 'a1b2c3', op: { op: 'refuse', item: 12, reason: 'Out of scope' } },
-    });
-    expect(externalAction('iterate', { topic, action: 'add', args: ['Line one\nLine two'], id: 'a1b2c3' }, trusted)).toEqual({
-      kind: 'iterate',
-      topic,
-      action: { kind: 'iterate-hand-in', words: ['add'], text: 'Line one\nLine two', id: 'a1b2c3' },
-    });
-    expect(externalAction('iterate', { topic, action: 'add', args: ['Job A\nJob B'], each: true, id: 'a1b2c3' }, trusted)).toEqual({
-      kind: 'iterate',
-      topic,
-      action: { kind: 'iterate-hand-in', words: ['add'], text: 'Job A\nJob B', id: 'a1b2c3', each: true },
-    });
-  });
-
-  it('ignores empty strings on unused set options and clears explicit fields via clear', () => {
-    expect(
-      externalAction(
-        'iterate',
-        {
-          topic,
-          action: 'set',
-          args: ['a1b2c3'],
-          lines: '2',
-          only: '',
-          workRules: '',
-          checkRules: '',
-          setup: '',
-          checks: '',
-          after: '',
-          clear: [],
-        },
-        trusted
-      )
-    ).toEqual({
-      kind: 'iterate',
-      topic,
-      action: { kind: 'iterate-set', id: 'a1b2c3', typed: { lines: '2' } },
-    });
-
-    expect(
-      externalAction(
-        'iterate',
-        {
-          topic,
-          action: 'set',
-          args: ['a1b2c3'],
-          clear: ['only', 'work-rules', 'checkRules', 'setup', 'checks', 'after'],
-        },
-        trusted
-      )
-    ).toEqual({
-      kind: 'iterate',
-      topic,
-      action: {
-        kind: 'iterate-set',
-        id: 'a1b2c3',
-        typed: { only: '', 'work-rules': '', 'check-rules': '', setup: '', checks: '', after: '' },
-      },
-    });
-
-    expect(() =>
-      externalAction('iterate', { topic, action: 'set', args: ['a1b2c3'], only: 'src', clear: ['only'] }, trusted)
-    ).toThrow(/cannot both set and clear/);
-    expect(() => externalAction('iterate', { topic, action: 'list', clear: ['only'] }, trusted)).toThrow(/clear only applies to/);
-  });
-
-  it('automatically supports a new action added to the iterate spec without changing the tool', () => {
-    const base = REVERSE_COMMANDS.find((s) => s.usage.split(' ')[0] === 'iterate')!;
-    const extended = {
-      ...base,
-      description: `${base.description} | future <n>`,
-      build: (p: string[], opts: Record<string, unknown>) =>
-        p[0] === 'future' ? ({ kind: 'iterate-show', id: p[1] } as const) : base.build(p, opts),
-    };
-    const def = iterateToolDefinition(extended);
-    expect(def.description).toContain('future <n>');
-    expect(iterateActionFor({ topic, action: 'future', args: ['z9y8x7'] }, extended)).toEqual({
-      kind: 'iterate',
-      topic,
-      action: { kind: 'iterate-show', id: 'z9y8x7' },
-    });
-  });
-
-  it('strips CLI-only syntax (stdin, empty-string clear, and --flag hints) from the MCP description and options', () => {
-    const def = externalToolDefinition('iterate', trusted) as {
-      description: string;
-      inputSchema: { properties: Record<string, { description?: string }> };
-    };
-    const allTexts = [def.description, ...Object.values(def.inputSchema.properties).map((p) => p.description ?? '')];
-    for (const text of allTexts) {
-      expect(text).not.toMatch(/\bstdin\b/i);
-      expect(text).not.toContain('""');
-      expect(text).not.toMatch(/;\s*;|;\s*$|;\s*\(/);
-    }
-
-    expect(def.inputSchema.properties.only?.description).toBe(
-      'set/new: the only files and directories a job may change, by commas; use clear: ["only"] for the whole project'
-    );
-    expect(def.inputSchema.properties.direction?.description).toBe(
-      'new: what it is to work towards, at most 8000 characters (default: its main agent drafts it)'
-    );
-    expect(def.inputSchema.properties.workRules?.description).toBe('set/new: what every job has to keep to');
-    expect(def.inputSchema.properties.checkRules?.description).toBe('set/new: what every check has to do');
-    expect(def.inputSchema.properties.checks?.description).toBe(
-      "set/new: the project's own checks (types, lint, tests), one command a line, run before anything goes in; waits for the person's tap"
-    );
-    expect(def.inputSchema.properties.after?.description).toBe(
-      "set/new: run once what the person took is in, such as a deployment; waits for the person's tap"
-    );
-
-    expect(def.description).not.toMatch(/--(?:id|each|all)\b/);
-    expect(def.description).toContain('Pass id, each, and all as separate parameters, not in args');
-    expect(def.description).toContain('id: decline/add/move/pause/accept/refuse/back/skip/go/after');
-    expect(def.description).toContain('each: add');
-    expect(def.description).toContain('all: records');
-  });
-
-  it('automatically strips - reads stdin from a newly added iterate option', () => {
-    const base = REVERSE_COMMANDS.find((s) => s.usage.split(' ')[0] === 'iterate')!;
-    const extended = {
-      ...base,
-      description: `${base.description} | future <text> [--id <id>]`,
-      options: [
-        ...base.options,
-        { flags: '--extra-notes <text>', description: "set/new: extra notes for every job; - reads stdin; waits for the person's tap" },
-      ],
-    };
-    const def = iterateToolDefinition(extended) as {
-      description: string;
-      inputSchema: { properties: Record<string, { description?: string }> };
-    };
-    expect(def.inputSchema.properties.extraNotes?.description).toBe("set/new: extra notes for every job; waits for the person's tap");
-    expect(def.description).not.toContain('--id');
-    expect(def.description).toContain('future <text>');
-    expect(def.description).toContain('/future');
   });
 });
 

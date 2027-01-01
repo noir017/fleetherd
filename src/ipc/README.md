@@ -32,7 +32,7 @@ This module imports nothing from the project except `types.ts` and `legacy-name.
 |---|---|
 | `commands.ts` | `REVERSE_COMMANDS` — the single source of truth for the command catalog |
 | `tools.ts` | `NATIVE_TOOLS` — the commands an agent also gets as native tools, as views of their specs |
-| `external-tools.ts` | The external MCP entrance's tools (`skills`, `tasks`, `sessions`, `fetch_file`, and trusted-only `schedule`, `send_file`, `messages`, `gateway`, `iterate`), as views of the same specs |
+| `external-tools.ts` | The external MCP entrance's tools (`skills`, `tasks`, `sessions`, `fetch_file`, and trusted-only `schedule`, `send_file`, `messages`, `gateway`, `plugins`), as views of the same specs |
 | `mcp-rpc.ts` | MCP's JSON-RPC half (initialize, ping, tools/list, tools/call), shared by `fleetherd mcp` on stdio and the external entrance over HTTP |
 | `protocol.ts` | The `IpcAction` union + its zod validation schema |
 | `server.ts` | Daemon-side socket server |
@@ -67,8 +67,7 @@ front door rather than a command of its own.)
 The catalog: `send-message`, `reply`, `edit-message`, `send-file`, `fetch-file` (a web UI
 `f/<id>` file, written where the agent runs — `daemon/fetch-file.ts`), `react`, `delete`,
 `fetch-messages`, `create-thread`, `ask`, `voice-log`, `channels`, `sessions`, `schedule`, the
-sub-agent `task-*` commands, `iterate` (what an iteration's agents hand in, the main agent's status
-page, and read-only `list` / `show` / `page` / `records`), `reload`, `pods` / `pod-add` / `pod-remove`
+sub-agent `task-*` commands, `plugin-actions` / `plugin-call`, `reload`, `pods` / `pod-add` / `pod-remove`
 (the machines agents run on, `daemon/pod-admin.ts`), and `skills` (the gateway's own skills: list, show, create, patch,
 archive, history, revert — `daemon/skills-store.ts`, each write a commit in the skills repository).
 
@@ -161,7 +160,7 @@ The rest stay CLI commands behind the skill:
 
 ### The task commands are commands, not tools
 
-`task-agents`, `tasks`, `task-new`, `task-send`, `task-read`, `task-status` and `task-stop` (sub-agents —
+`task-agents`, `tasks`, `task-new`, `task-send`, `task-read`, `task-status`, `task-stop` and `task-reconnect` (sub-agents —
 daemon/delegation.ts) are reverse commands on the `tasks` help page, found through the skills: the
 `fleetherd` skill's table, and the `super` skill (`skill-super/`), which is what `/super` loads.
 2.18.0 served them as native tools to one dispatcher session (`mcp --dispatch`); with any agent able
@@ -221,9 +220,10 @@ list of its own, and `tasks` is the sub-agent commands as one tool with an `acti
 commands), each built by the spec's own `build` through a tool view offering only that action's
 options — an option's `parse` included, so `new`'s `option` string is split and refused exactly as
 `task-new --option` is. `open` is the one action with no reverse command: an agent in a conversation already has a
-topic to nest sub-tasks under, and a caller from outside has to be given one. `task-send` is not an
-action, and the daemon refuses it from a caller anyway (`Delegation.handleExternal`): a caller reads
-untrusted pages, and an injected instruction must not reach a running sub-agent without a tap.
+topic to nest sub-tasks under, and a caller from outside has to be given one. `task-send` and
+`task-reconnect` are not actions of an untrusted caller's, and the daemon refuses them from one
+anyway (`Delegation.handleExternal`): a caller reads untrusted pages, and an injected instruction
+must not reach a running sub-agent without a tap.
 
 The calls do not cross the socket: the entrance is in the daemon, so it calls the handlers directly
 (`daemon/external-calls.ts`). The trust boundary there is the caller's bearer token and the topics

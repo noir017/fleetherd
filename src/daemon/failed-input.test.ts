@@ -18,7 +18,7 @@ const msg = (content: string, user = 'u1', extra: Partial<InboundMessage> = {}):
 function rig() {
   const retired: FailedNotice[] = [];
   let n = 0;
-  const f = new FailedInputs({ scheduled: 'schedule', continued: 'continue' }, (notice) => retired.push(notice), () => `r${++n}`);
+  const f = new FailedInputs({ scheduled: 'schedule', continued: 'continue', reconnect: 'reconnect' }, (notice) => retired.push(notice), () => `r${++n}`);
   return { f, retired };
 }
 
@@ -108,6 +108,38 @@ describe('FailedInputs', () => {
     f.claim('r1');
     f.noticeSent('r1', notice('late'));
     expect(retired.map((n) => n.ref.messageId)).toEqual(['late']);
+  });
+
+  it('a message refused after a failure that offers Reconnect leaves that one’s notice, until each is over', () => {
+    const { f, retired } = rig();
+    const lost = f.failed('A', { input: [msg('build it')], undelivered: false, agentId: 'gt', reconnect: true });
+    f.noticeSent(lost.retryId!, notice('n1'));
+    const refused = f.failed('A', { input: [msg('continue')], undelivered: true, agentId: 'gt', reconnect: true });
+    f.noticeSent(refused.retryId!, notice('n2'));
+    expect(retired).toEqual([]);
+    expect(refused).toMatchObject({ held: 1, reconnect: true });
+    // A reconnect that ends is the first one's end; it took nothing of what is held along.
+    f.ended('A', true);
+    expect(retired.map((n) => n.ref.messageId)).toEqual(['n1']);
+    expect(f.heldCount('A')).toBe(1);
+    expect(f.peek(refused.retryId!)?.input.map((m) => m.content)).toEqual(['continue']);
+    f.ended('A');
+    expect(retired.map((n) => n.ref.messageId)).toEqual(['n1', 'n2']);
+  });
+
+  it('a failed reconnect keeps what is held, and offers itself again with nothing to resend', () => {
+    const { f } = rig();
+    f.failed('A', { input: [msg('continue')], undelivered: true, agentId: 'gt' });
+    const again = f.failed('A', { input: [msg('', 'reconnect')], undelivered: true, agentId: 'gt', reconnect: true });
+    expect(again).toMatchObject({ held: 0, reconnect: true, bare: true });
+    expect(f.take('A').map((m) => m.content)).toEqual(['continue']);
+  });
+
+  it('without Reconnect on offer, a later failure still replaces the earlier one', () => {
+    const { f, retired } = rig();
+    f.noticeSent(f.failed('A', { input: [msg('one')], undelivered: false, agentId: 'cc' }).retryId!, notice('n1'));
+    f.failed('A', { input: [msg('two')], undelivered: true, agentId: 'cc' });
+    expect(retired.map((n) => n.ref.messageId)).toEqual(['n1']);
   });
 
   it('/new forgets both', () => {

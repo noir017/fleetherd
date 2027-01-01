@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { ITERATE, type Desk } from '../core/iterate.js';
+import type { Desk } from '../core/iterate.js';
 import type { ConversationId } from '../types.js';
 import { buildIteratePanel } from './iterate-panel.js';
 import { IterateStore } from './iterate-store.js';
@@ -12,13 +12,12 @@ import { CODE, DOCS, gate, git, JOB, LONG, useWorlds, willing, World } from './i
 useWorlds();
 
 describe('the page of what was found out, written without its file', () => {
-  it.each(['commands', 'blocks at the end of a reply'] as const)('is boiled down by whoever picks, by %s, and nobody is asked for it', async (how) => {
+  it('is boiled down by whoever picks, by commands, and nobody is asked for it', async () => {
     const w = await World.started(DOCS);
     // Nobody can name a file they were never told of.
     w.acts.pick = async (_t, n) => {
       const page = `# After ${n}\n\`\`\`\nnpm test\n\`\`\`\nfine`;
       const [words, text] = n === 1 ? ['next', JOB] : ['none', 'looked around'];
-      if (how !== 'commands') return `\`\`\`\niterate page\n${page}\n\`\`\`\n\n\`\`\`\niterate ${words}\n${text}\n\`\`\``;
       expect((await w.writes(page, 'pick')).text).toMatch(/^saved, \d+ of at most 1500 characters$/);
       await w.handIn('pick', [words!], text!);
       return 'ok';
@@ -30,23 +29,6 @@ describe('the page of what was found out, written without its file', () => {
     // What it wrote is what the next one began with.
     expect(w.to('pick')[1]!.text).toContain('# After 1');
     expect(fs.existsSync(path.join(w.it.home, 'records.md'))).toBe(false);
-  }, LONG);
-
-  it('is asked for again when the one in a reply could not be saved, with the reason; what the person wrote is in the message and stays', async () => {
-    const w = await World.started(DOCS);
-    const answers = ['x'.repeat(ITERATE.pageChars + 1), 'mine', 'mine and theirs'];
-    w.acts.pick = async (_t, n) => {
-      const page = answers.shift();
-      if (page === 'mine') await w.saves('theirs');
-      return `${page ? `\`\`\`\niterate page\n${page}\n\`\`\`\n\n` : ''}${n === 1 || !page ? `\`\`\`\niterate none\nlooked around ${n}\n\`\`\`` : ''}`;
-    };
-    await w.until(() => w.it.pick === undefined && w.it.round.n === 1 && w.it.rest !== undefined, 'the picking over');
-    const asked = w.to('pick').map((m) => m.text);
-    expect(asked).toHaveLength(3);
-    expect(asked[1]).toContain('it is 1501 characters long; cut it to at most 1500');
-    expect(asked[1]).toContain('- noted; end your turn');
-    expect(asked[2]).toMatch(/was not saved\.[^]*after you last saw it[^]*theirs/);
-    expect(w.status).toBe('mine and theirs');
   }, LONG);
 
   it('is known to be changed by the person by the next gateway process too', async () => {

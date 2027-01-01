@@ -1,12 +1,11 @@
 import type { Locale } from './i18n/index.js';
 import { tWorkflows, type WorkflowMessageKey } from './i18n/workflows.js';
-import { WORDS_CHARS } from './iterate-list-text.js';
 import { bashStatus, oneLine, type BashOutcome, type ScheduleRunStatus } from './schedule.js';
 
 /** What a run of a scheduled task puts on an iteration's list (daemon/schedule-service.ts `bring`), or undefined where it said nothing. */
 
 /** All of it, with what is said about it. */
-export const RESULT_CHARS = WORDS_CHARS;
+export const RESULT_CHARS = 4_000;
 
 /** Half a character is refused by more than one model's API. */
 const beginningOf = (text: string, max: number): string => text.slice(0, max).replace(/[\uD800-\uDBFF]$/, '');

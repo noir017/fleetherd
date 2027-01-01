@@ -167,7 +167,12 @@ that declares only `reconnectTurn` is picked up once the turn showed reply text,
 before. The turn fails with ❌ and its Reconnect / Resend (or Retry) buttons only when the two minutes
 are over, or at once when the service is back but cannot start — it answers with an error, or not
 within 30 seconds. What it had written by then stays. A message whose dial was refused goes out once
-the service answers.
+the service answers. After that you can [reconnect](chat-commands.md#reconnecting-to-a-turn-reconnect) at any
+time, with the notice or without.
+
+A service can say more in the `data` of a failed prompt's error. `mayBeRunning: true` is a task that may
+still be at work there: the notice offers Reconnect, to the message `promptId` names. `notSent: true` is
+a message that did not go out: it is held for the next one, and Resend sends it.
 
 ## Pre-launch hook
 

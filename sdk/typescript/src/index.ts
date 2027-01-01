@@ -241,6 +241,9 @@ export {
   createOrdinaryTopic,
   readTopicMessages,
   deliverTopicMessage,
+  getHumanPresence,
+  listPendingPermissions,
+  decidePermission,
   type CloseTopicParams,
   type CloseTopicResult,
   type EnsureTopicParams,
@@ -296,6 +299,19 @@ export {
   type ReadTopicMessagesResult,
   type DeliverTopicMessageParams,
   type DeliverTopicMessageResult,
+  type TopicPermissionOption,
+  type GetHumanPresenceParams,
+  type HumanPresenceSnapshot,
+  type HumanActivityEvent,
+  type ListPendingPermissionsParams,
+  type PendingPermissionView,
+  type ListPendingPermissionsResult,
+  type PermissionProxyScope,
+  type PermissionProxyPolicy,
+  type PermissionDecisionMode,
+  type DecidePermissionParams,
+  type PermissionAuditEntry,
+  type DecidePermissionResult,
 } from './topics.js';
 
 export type {
@@ -483,3 +499,13 @@ export {
   type ProposeInstructionsParams,
   type ProposeInstructionsResult,
 } from './instructions.js';
+
+export {
+  OPERATIONS_METHODS,
+  OPERATIONS_QUERY_CAPABILITY,
+  getOperation,
+  type OperationError,
+  type OperationQueryResult,
+  type OperationStatus,
+  type OperationsRpcCaller,
+} from './operations.js';

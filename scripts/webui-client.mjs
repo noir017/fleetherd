@@ -31,7 +31,6 @@ const EXTRAS_SOURCE = [
   "export { createFilesPlugin } from './features/files/index.js';",
   "export { createGatewayPluginsPlugin } from './features/gateway-plugins/index.js';",
   "export { createHistoryPlugin } from './features/history/index.js';",
-  "export { createIteratePlugin } from './features/iterate/index.js';",
   "export { createPalettePlugin } from './features/palette/index.js';",
   "export { createReaderPlugin } from './features/reader/plugin.js';",
   "export { createSchedulesPlugin } from './features/schedules/index.js';",

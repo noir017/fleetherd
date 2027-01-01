@@ -1,5 +1,3 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { asVersion2 } from '../core/iterate.test-helpers.js';
 import type { ConversationId } from '../types.js';
@@ -9,7 +7,6 @@ import { CODE, DOCS, gate, JOB, LONG, useWorlds, World } from './iterate-world.t
 
 useWorlds();
 
-const block = (words: string, text = ''): string => `\`\`\`\niterate ${words}\n${text}\n\`\`\``;
 /** Start stops whatever the draft left going: that is not what is asked about here. */
 async function started(files = CODE): Promise<World> {
   const w = await World.started(files);
@@ -109,81 +106,6 @@ describe('the main agent, in the main topic', () => {
     expect(w.sent).toHaveLength(sent);
     await w.op({ op: 'resume' });
     await w.until(() => w.to('reviewer').length === 1, 'it going on');
-  }, LONG);
-
-  it('does the same with blocks at the end of its reply, and the person reads what came of each', async () => {
-    const w = await three();
-    const work = gate();
-    w.acts.worker = () => work.wait;
-    await w.until(() => w.it.pick === undefined && w.it.lines[0]?.n === 1, 'jobs on the list');
-    w.says('main', 'the header first, and note the footer', () =>
-      [`Noted.`, block('move 3 first'), block('add', 'The footer is cut off'), block('decline 9', 'why'), block('next', JOB), block('resume')].join('\n\n')
-    );
-    await w.until(() => w.posts.some((p) => p.includes('Not done')), 'the answer');
-    const said = w.posts.find((p) => p.includes('Not done'))!;
-    expect(said).toMatch(/^\*\*Done, as the reply above says\*\*\n- #3 is moved\n- #4 is on the list[^]*\n\n\*\*Not done[^]*`iterate resume` is not done from a block[^]*there is no #9 on the list[^]*iterate add/);
-    expect(titles(w).slice(0, 3)).toEqual(['#3 c', '#2 b', '#4 The footer is cut off']);
-    // What it only shows is not done, and what it did by command and repeats is not done twice.
-    const list = titles(w);
-    const posts = w.posts.length;
-    w.now += 1_000;
-    w.says('main', 'how would I pause it?', () => `Like this:\n\n${block('pause')}\n\nShall I?`);
-    await w.until(() => !w.running.has(w.key('main')) && w.it.talk === undefined, 'the second answer');
-    w.now += 1_000;
-    w.says('main', 'and the tabs', async () => {
-      await w.handIn('main', ['add'], 'The tabs are lost');
-      return `Done.\n\n${block('add', 'The tabs are lost')}`;
-    });
-    await w.until(() => !w.running.has(w.key('main')) && w.it.talk === undefined, 'the third answer');
-    expect(w.it.status).toBe('running');
-    expect(titles(w).filter((t) => !list.includes(t))).toEqual([expect.stringMatching(/The tabs are lost$/)]);
-    expect(w.posts).toHaveLength(posts);
-    // Nor with something else after it, a page among it: the reply does not end with it.
-    const page = path.join(w.copy('main'), '..', 'status.md');
-    w.now += 1_000;
-    w.says('main', 'and what would you write?', () => [block('pause'), 'or', block('page', 'an example'), 'The config stays:', '```yaml\na: 1\n```'].join('\n\n'));
-    await w.until(() => w.posts.length > posts, 'the fourth answer');
-    expect(w.posts.at(-1)).toMatch(/^\*\*Not done[^]*`iterate pause`[^]*only shown[^]*`iterate page`[^]*only shown/);
-    expect([w.it.status, fs.existsSync(page)]).toEqual(['running', false]);
-    // Security invariant 6: nothing of this went back to the agent.
-    expect(w.to('main')).toEqual([]);
-    work.open();
-  }, LONG);
-
-  it('is not said to have left undone what it did by command and shows, only what it did not do', async () => {
-    const w = await three();
-    const work = gate();
-    w.acts.worker = () => work.wait;
-    await w.until(() => w.it.pick === undefined && w.it.lines[0]?.n === 1, 'jobs on the list');
-    const sh = (text: string, label = 'sh'): string => `\`\`\`${label}\n${text}\n\`\`\``;
-    const here = (text: string): string => `fleetherd iterate add - <<'EOF'\n${text}\nEOF`;
-    /** What the person reads of it: the commands run, and the reply. */
-    const after = async (commands: Array<[string[], string?]>, reply: string): Promise<string[]> => {
-      const posts = w.posts.length;
-      w.now += 1_000;
-      w.says('main', 'do it', async () => {
-        for (const [words, text = ''] of commands) await w.handIn('main', words, text);
-        return reply;
-      });
-      await w.until(() => !w.running.has(w.key('main')) && w.it.talk === undefined, 'the answer');
-      return w.posts.slice(posts).filter((p) => /Not done|as the reply above says/.test(p));
-    };
-    expect(await after([[['add'], 'The tabs are lost']], `On the list:\n\n${sh(here('The tabs are lost'))}`)).toEqual([]);
-    expect(await after([[['add'], 'The header\njumps']], `On the list:\n\n${sh(here('The header jumps  '), '')}\n\nThe tests say\n\n${sh('12 passed', '')}`)).toEqual([]);
-    expect(await after([[['move', '3', 'first']]], `First now:\n\n${sh('fleetherd iterate move 3 first')}`)).toEqual([]);
-    expect(await after([[['move', '2', 'first']]], `First now:\n\n${block('move #2 first')}`)).toEqual([]);
-    expect(await after([[['decline', '2'], 'not needed']], `Gone:\n\n${sh('fleetherd iterate decline 2 it is not needed any more')}`)).toEqual([]);
-    // Beside it, what was not done; and in a later turn, what was done in this one.
-    const both = await after([[['add'], 'The footer hides']], `Both:\n\n${sh(`${here('The footer hides')}\nfleetherd iterate move 3 last`)}`);
-    expect(both).toEqual([expect.stringMatching(/^\*\*Not done[^]*`iterate move 3 last`[^]*only shown/)]);
-    expect(both[0]).not.toContain('iterate add');
-    expect(await after([], `As before:\n\n${sh('fleetherd iterate move 3 first')}`)).toEqual([expect.stringContaining('`iterate move 3 first`')]);
-    expect(await after([[['add'], 'One']], `Two:\n\n${sh(here('Another'))}`)).toEqual([expect.stringContaining('`iterate add`')]);
-    // The one the reply ends with is done; the same further up is that one.
-    expect(await after([], `Like this:\n\n${block('add', 'Three')}\n\nSo:\n\n${block('add', 'Three')}`)).toEqual([expect.not.stringContaining('Not done')]);
-    expect(await after([[['pause'], 'the release is on']], `Paused:\n\n${sh('fleetherd iterate pause', 'bash')}`)).toEqual([]);
-    expect(w.it).toMatchObject({ status: 'paused', pause: { note: 'the release is on' } });
-    work.open();
   }, LONG);
 
   it('writes the page it was shown, and not over one it has not seen since it was cleared', async () => {
@@ -376,13 +298,15 @@ describe('another agent\'s message to the main agent', () => {
     const [asks, words, said] = [w.it.asks, w.it.words, w.it.lastSaidAt];
     expect(asks).toHaveLength(1);
     w.now += 1_000;
-    // One that cannot run commands: the blocks it ends with are taken, since its end is looked at.
-    w.passes('↳ Message from Other (web:main/x · cc)\n\nAdd it: the card stays.', () => ['On the list, first.', block('add', 'The card stays'), block('move 3 first')].join('\n\n'));
+    w.passes('↳ Message from Other (web:main/x · cc)\n\nAdd it: the card stays.', async () => {
+      await w.handIn('main', ['add'], 'The card stays');
+      await w.handIn('main', ['move', '3', 'first'], '');
+      return 'On the list, first.';
+    });
     expect(w.heard.at(-1)).toBe('↳ Message from Other (web:main/x · cc)\n\nAdd it: the card stays.');
     await w.until(() => !w.running.has(w.key('main')) && w.it.talk === undefined, 'the answer');
     expect(titles(w)).toEqual(expect.arrayContaining([expect.stringMatching(/The card stays$/)]));
     expect(titles(w)[0]).toBe('#3 c');
-    expect(w.posts.at(-1)).toMatch(/^\*\*Done, as the reply above says\*\*/);
     expect(w.it.answered).toMatchObject({ at: expect.any(Number) });
     expect([w.it.asks, w.it.words, w.it.lastSaidAt]).toEqual([asks, words, said]);
     // What only the person does stays theirs, whoever asks for it.

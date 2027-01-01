@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { STATE_VERSION } from '../core/iterate.js';
-import type { IteratePanelDetail, IteratePanelOp } from '../platform/workbench.js';
+import type { IteratePanelDetail, IteratePanelOp } from './iterate-panel-types.js';
 import { CODE, DOCS, gate, git, JOB, LONG, picksOne, useWorlds, World } from './iterate-world.test-helpers.js';
 
 /** Jobs without a check, from the page to the project's branch: nobody is started for it, and nobody but the person can have it so. */
@@ -101,14 +101,6 @@ describe('the main agent', () => {
     expect(answers.slice(0, 3)).toEqual([expect.stringContaining('it gets no check: one word'), expect.stringContaining('checked like any other'), '#3 is queued']);
     expect([1, 2, 3].map((n) => record(w, n)!.unchecked)).toEqual([true, undefined, undefined]);
     expect(w.to('reviewer').map((s) => s.header)).toEqual(['**Iteration · check of #2**', '**Iteration · check of #3**']);
-  }, LONG);
-
-  it('is told in its topic when a block that says so does not count, and the job is done and checked', async () => {
-    const w = await world({});
-    w.acts.pick = () => `Here it is.\n\n\`\`\`\niterate next\n${JOB}\ncheck: not needed, one word\n\`\`\``;
-    await w.until(() => w.landed(1), 'it is in');
-    expect(w.said.map((s) => s.text).join('\n')).toContain('only the person can say so here');
-    expect([record(w, 1)!.unchecked, w.to('reviewer').length]).toEqual([undefined, 1]);
   }, LONG);
 });
 

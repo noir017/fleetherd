@@ -12,14 +12,13 @@ and restarting the gateway.
 | default agent | `routing.default` | any configured agent id | immediately |
 | an agent's default model | `agents[].model`, or `podModels` for an agent a host's pod declares | that agent's reported models, any name, or `-` to clear | its next agent session (`/new` starts one) |
 | an agent's [permission level](agents.md#permission-levels) | `agents[].permissions`, or `podPermissions` for an agent a host's pod declares | the levels that agent's harness has a mode for: `plan`, `ask`, `edits`, `auto`, `full` | immediately — running sessions switch mode, and the next request is answered the new way |
-| confirm agent actions | `delegation.confirm` | `on`, `first`, `off` (default `on`) | immediately — governs sub-agent starts (`task-new`), agent-requested iteration changes (`iterate`), and cross-session sends (`sessions send`). `first` asks once per agent per conversation for sub-tasks (in memory only, so a restart, another conversation, or a change of tier asks again; two levels down and merging iterations still ask). `off` runs your own agents' actions at once and posts a record; external coordination topics still ask |
+| confirm agent actions | `delegation.confirm` | `on`, `first`, `off` (default `on`) | immediately — governs sub-agent starts (`task-new`) and cross-session sends (`sessions send`). `first` asks once per agent per conversation for sub-tasks (in memory only, so a restart, another conversation, or a change of tier asks again; two levels down still asks). `off` runs your own agents' actions at once and posts a record; external coordination topics still ask |
 | idle reclaim window | `session.idleTimeoutMs` | `off`, `15m`, `4h`, … | immediately |
 | [how long after which](scheduled-tasks.md#when-the-next-run-is-a-long-way-off) an agent is advised to use a new session for a scheduled prompt (also used for the fixed-session reminder in the web task form) | `schedule.keepContextMs` | `5m`, `15m`, `30m`, `50m`, `2h`, any other duration, or `off` (default `50m`) | immediately — the next task an agent registers or changes, or when the web task form is opened |
 | conversation scope | `session.scope` | `per_thread`, `per_channel`, `per_user`, `shared` | after a restart |
 | live streaming | `stream.enabled` | `on`, `off` (default `off`) | immediately — the next reply |
 | confirm voice transcripts | `voice.confirm` | `on`, `off` (default `on`; only with a `voice:` block) | immediately — the next voice message |
 | clean up voice transcripts | `voice.cleanup` | `on`, `off` (default `on`; only with a `voice:` block) | immediately — the next voice message |
-| who does what in an [iteration](iterations.md) | `iterate.main`, `iterate.worker`, `iterate.reviewer`, each with `agent`, `model` and `effort` | any configured agent id, that agent's models and effort levels, any name, or `-` to clear | the next conversation an iteration starts for that role |
 | language | `locale` | `en`, `zh-CN` | immediately |
 
 ```
@@ -29,7 +28,6 @@ and restarting the gateway.
 /setting keep-context 2h       →  how long after which a scheduled prompt should get a new session
 /setting model.cc opus         →  the model an agent starts its sessions with
 /setting permissions.cx ask    →  how much an agent may do without you
-/setting iterate.worker.agent cx   →  who does the work in an iteration
 ```
 
 Where buttons can be posted *and* replaced (Discord, Telegram, Slack, Lark) the
@@ -40,7 +38,7 @@ never advertised (`opusplan`) is taken as typed.
 
 In the web UI `/setting` is a settings page: **All settings** in the ⚙ menu at the
 foot of the topic list opens it, and typing `/setting` does the same. It is one
-column of sections — Agents, Sub-agents, Conversations, Replies, Voice, Iterations, General — and
+column of sections — Agents, Sub-agents, Conversations, Replies, Voice, General — and
 each row is changed in place with the control that fits it:
 
 - **on/off** (live streaming, the two voice switches) is a
@@ -97,14 +95,6 @@ over the `model:` in the host's pod.yaml, and the row says whether the value is 
 pod's or set here; clearing it goes back to the pod's. Which model a conversation
 starts with, from highest: its `/model` → `podModels` → pod.yaml → the harness's
 default.
-
-**Iterations** has a row for each of the three agents of an [iteration](iterations.md): the main
-agent, the worker and the reviewer, each with its agent, its model and its thinking effort side by
-side. They apply to every iteration that follows the default for that role. A role with no agent
-chosen goes to the default agent; choose one to be able to set its model and effort, which are cleared
-again when you change the agent, since they were chosen for the other one. The effort levels listed are
-those of the agent's own model, asked for with its models, and any other can be typed. The key is the
-one in config.yaml: `/setting iterate.reviewer.effort high`.
 
 Each answer says **when** the change lands, because they differ: the scope is
 written but not applied until a restart, since changing what counts as one

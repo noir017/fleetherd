@@ -49,7 +49,7 @@ import {
 } from '../../types.js';
 import { MESSAGE_KINDS, type MessageKind, type PlatformAdapter, type SendOptions } from '../adapter.js';
 import type { TopicPresence, TopicTree, WorkbenchHost } from '../workbench.js';
-import { StateFile } from '../state-file.js';
+import { StateFile, setAsideDamagedFile } from '../state-file.js';
 import { renderWebMarkdown, renderWebScheduleCard } from '../web-markdown.js';
 import { WebAuth, fileSessionStore } from './auth.js';
 import { loadAssets } from './assets.js';
@@ -68,6 +68,7 @@ import {
   type DownloadStore,
   type Kept,
   type KeptDownload,
+  type TranscriptReadResult,
   type TranscriptStore,
   type UploadStore,
   type WebuiInstance,
@@ -276,6 +277,15 @@ export function createWebuiAdapter(instance: WebuiInstance, opts?: WebuiAdapterO
     workbench,
     ...outbound(room, topicOf),
     ...lifecycle(room, server, pluginHost),
+    async sendUrgentPush(address, notice) {
+      if (!push || push.count === 0) return false;
+      const results = await push.notifyAll({
+        topic: topicOf(address, 'sendUrgentPush'),
+        title: notice.title,
+        body: notice.body,
+      });
+      return results.includes('sent');
+    },
   };
 }
 
@@ -538,6 +548,39 @@ function sweepUploads(dir: string, keep: ReadonlySet<string>): number {
  * temporary file away instead — otherwise a write begun before the exit write, or before a delete,
  * could land after it and put an older transcript, or a deleted one, back.
  */
+function readTranscriptFile(target: string, topicId: string): TranscriptReadResult {
+  let text: string;
+  try {
+    text = fs.readFileSync(target, 'utf8');
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT') return { ok: false, missing: true };
+    const damage = e instanceof Error ? e.message : String(e);
+    console.error(`[webui] could not read the kept transcript ${topicId}.json (${damage})`);
+    return { ok: false, damage };
+  }
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    const damage = text === '' ? 'it is empty' : 'it is not valid JSON';
+    console.error(`[webui] could not read the kept transcript ${topicId}.json (${damage})`);
+    return { ok: false, damage };
+  }
+  if (!Array.isArray(raw)) {
+    const damage = 'it is not a JSON array';
+    console.error(`[webui] could not read the kept transcript ${topicId}.json (${damage})`);
+    return { ok: false, damage };
+  }
+  const kept = raw.map(parseKept).filter((k): k is Kept => k !== null);
+  if (raw.length > 0 && kept.length === 0) {
+    const damage = 'none of its entries is a message';
+    console.error(`[webui] could not read the kept transcript ${topicId}.json (${damage})`);
+    return { ok: false, damage };
+  }
+  return { ok: true, messages: kept };
+}
+
 export function diskTranscriptStore(dir: string): TranscriptStore {
   const file = (topicId: string): string => path.join(dir, `${topicId}.json`);
   const failed = (what: string, e: unknown): void =>
@@ -546,19 +589,63 @@ export function diskTranscriptStore(dir: string): TranscriptStore {
   // topics come and go by the thousand over a daemon's life (a scheduled run opens one each time),
   // and a number kept for every id ever written would be a leak of its own.
   /** The end of each topic's queue of writes. */
-  const tails = new Map<string, Promise<void>>();
+  const tails = new Map<string, Promise<boolean>>();
   /** The newest `save` asked for, so an older one still queued can step aside. */
   const latest = new Map<string, number>();
   /** Moved by a `saveNow` or `drop` that finds a write queued or under way; see above. */
   const fences = new Map<string, number>();
+  /** Topics whose file on disk could not be read; set aside as `.damaged-*` before any overwrite. */
+  const damaged = new Map<string, string>();
   let asked = 0;
   const fenceOf = (topicId: string): number => fences.get(topicId) ?? 0;
   const moveFence = (topicId: string): void => {
     if (tails.has(topicId)) fences.set(topicId, fenceOf(topicId) + 1);
   };
+  const setAsideIfDamaged = (topicId: string): boolean => {
+    const damage = damaged.get(topicId);
+    if (damage === undefined) return true;
+    const moved = setAsideDamagedFile(
+      file(topicId),
+      damage,
+      'webui',
+      `changes to topic ${topicId}'s transcript are not saved`
+    );
+    if (moved) damaged.delete(topicId);
+    return moved;
+  };
+  const listTopics = (): string[] => {
+    let names: string[] = [];
+    try {
+      names = fs.readdirSync(dir);
+    } catch {
+      return [];
+    }
+    const ids: string[] = [];
+    for (const name of names) {
+      // A write the last run was killed in the middle of. Nothing is writing yet — this runs
+      // before anything can attach — so it is nobody's.
+      if (name.endsWith('.tmp')) {
+        try {
+          fs.rmSync(path.join(dir, name), { force: true });
+        } catch {
+          /* left for the next start; it is never read */
+        }
+        continue;
+      }
+      const m = /^([0-9a-f]{8})\.json$/.exec(name);
+      if (m?.[1]) ids.push(m[1]);
+    }
+    return ids;
+  };
+  const loadTopic = (topicId: string): TranscriptReadResult => {
+    const res = readTranscriptFile(file(topicId), topicId);
+    if (res.ok) damaged.delete(topicId);
+    else if ('damage' in res) damaged.set(topicId, res.damage);
+    return res;
+  };
 
-  const write = async (topicId: string, messages: Kept[], mine: number, fence: number): Promise<void> => {
-    if (latest.get(topicId) !== mine || fenceOf(topicId) !== fence) return;
+  const write = async (topicId: string, messages: Kept[], mine: number, fence: number): Promise<boolean> => {
+    if (latest.get(topicId) !== mine || fenceOf(topicId) !== fence) return true;
     // Its own name, not `saveNow`'s: the exit write can run while this one's bytes are still going
     // out on the thread pool, and two writers on one file would interleave.
     const tmp = `${file(topicId)}.tmp`;
@@ -567,43 +654,28 @@ export function diskTranscriptStore(dir: string): TranscriptStore {
       await writeOut(tmp, messages);
       if (fenceOf(topicId) !== fence) {
         await fs.promises.rm(tmp, { force: true });
-        return;
+        return true;
+      }
+      if (!setAsideIfDamaged(topicId)) {
+        await fs.promises.rm(tmp, { force: true });
+        return false;
       }
       fs.renameSync(tmp, file(topicId));
+      return true;
     } catch (e) {
       failed(`keep the transcript of ${topicId}`, e);
+      return false;
     }
   };
 
   return {
+    listTopics,
+    loadTopic,
     load() {
       const out = new Map<string, Kept[]>();
-      let names: string[] = [];
-      try {
-        names = fs.readdirSync(dir);
-      } catch {
-        return out;
-      }
-      for (const name of names) {
-        // A write the last run was killed in the middle of. Nothing is writing yet — this runs
-        // before anything can attach — so it is nobody's.
-        if (name.endsWith('.tmp')) {
-          try {
-            fs.rmSync(path.join(dir, name), { force: true });
-          } catch {
-            /* left for the next start; it is never read */
-          }
-          continue;
-        }
-        const m = /^([0-9a-f]{8})\.json$/.exec(name);
-        if (!m?.[1]) continue;
-        try {
-          const raw: unknown = JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8'));
-          const kept = Array.isArray(raw) ? raw.map(parseKept).filter((k): k is Kept => k !== null) : [];
-          if (kept.length) out.set(m[1], kept);
-        } catch (e) {
-          failed(`read the kept transcript ${name}`, e);
-        }
+      for (const id of listTopics()) {
+        const res = loadTopic(id);
+        if (res.ok && res.messages.length) out.set(id, res.messages);
       }
       return out;
     },
@@ -611,7 +683,7 @@ export function diskTranscriptStore(dir: string): TranscriptStore {
       const mine = ++asked;
       latest.set(topicId, mine);
       const fence = fenceOf(topicId);
-      const next = (tails.get(topicId) ?? Promise.resolve()).then(() => write(topicId, messages, mine, fence));
+      const next = (tails.get(topicId) ?? Promise.resolve(true)).then(() => write(topicId, messages, mine, fence));
       tails.set(topicId, next);
       void next.finally(() => {
         if (tails.get(topicId) !== next) return;
@@ -627,6 +699,14 @@ export function diskTranscriptStore(dir: string): TranscriptStore {
       try {
         fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
         fs.writeFileSync(tmp, JSON.stringify(messages), { mode: 0o600 });
+        if (!setAsideIfDamaged(topicId)) {
+          try {
+            fs.rmSync(tmp, { force: true });
+          } catch {
+            /* best-effort cleanup */
+          }
+          return;
+        }
         fs.renameSync(tmp, file(topicId));
       } catch (e) {
         failed(`keep the transcript of ${topicId}`, e);
@@ -634,6 +714,7 @@ export function diskTranscriptStore(dir: string): TranscriptStore {
     },
     drop(topicId) {
       moveFence(topicId);
+      damaged.delete(topicId);
       try {
         fs.rmSync(file(topicId), { force: true });
       } catch (e) {
@@ -687,7 +768,7 @@ function parseKept(value: unknown): Kept | null {
   if (!value || typeof value !== 'object') return null;
   const { msg, text } = value as { msg?: Record<string, unknown>; text?: unknown };
   if (!msg || typeof text !== 'string') return null;
-  const { id, own, html, at, g, reactions, quote, file, nonce, kind, series, subagentEnd, turnChanges, handoff, card } = msg;
+  const { id, own, html, at, g, reactions, quote, file, nonce, kind, series, subagentEnd, turnChanges, handoff, card, wasSettings } = msg;
   const rewindTurn = msg.rewindTurn;
   if (typeof id !== 'string' || typeof html !== 'string' || typeof at !== 'number' || typeof g !== 'number') return null;
   const k = keptKind(kind);
@@ -723,10 +804,15 @@ function parseKept(value: unknown): Kept | null {
       ...keptAsk(msg.ask),
       ...keptPluginCard(msg.pluginCard),
       ...(typeof card === 'string' ? { card } : {}),
+      ...keptWasSettings(wasSettings),
       ...keptQuiet(msg.quiet),
       ...keptRewindTurn(rewindTurn),
     },
   };
+}
+
+function keptWasSettings(value: unknown): { wasSettings?: true } {
+  return value === true ? { wasSettings: true } : {};
 }
 
 function keptQuiet(value: unknown): { quiet?: true } {
@@ -1071,7 +1157,6 @@ function buildWorkbenchHost(room: WebRoom, instanceId: string): WorkbenchHost {
       });
     },
     useSchedulePanel: (panel) => room.useSchedulePanel(panel),
-    useIteratePanel: (panel) => room.useIteratePanel(panel),
     useGatewayPlugins: (panel) => room.useGatewayPlugins(panel),
     useGatewayPluginViews: (panel) => room.useGatewayPluginViews(panel),
     useGatewayPluginEntries: (panel) => room.useGatewayPluginEntries(panel),
@@ -1294,6 +1379,7 @@ function lifecycle(
   | 'onMessage'
   | 'onButton'
   | 'onCommand'
+  | 'onHumanActivity'
   | 'registerCommands'
   | 'start'
   | 'stop'
@@ -1301,6 +1387,7 @@ function lifecycle(
   return {
     onMessage: (handler) => room.onMessage(handler),
     onButton: (handler) => room.onButton(handler),
+    onHumanActivity: (handler) => room.onHumanActivity(handler),
     /**
      * Accepted and never called.
      *

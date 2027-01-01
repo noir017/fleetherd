@@ -199,9 +199,6 @@ instructions around it. Six guardrails apply:
 - **No self-delivery or external coordination topics**: sending to the current conversation or
   to an external caller's coordination topic is refused.
 - **Private agent isolation**: private agents cannot send to or receive from other sessions.
-- **Iterations**: of an [iteration](iterations.md#asking-for-a-job-from-anywhere) only the main agent can be written to, in the
-  main topic; from a turn no person is in (or when sending out of an iteration topic), that waits
-  for a tap under `true` or `'first'`, and sends directly with a record under `false`.
 - **No slash commands**: delivery goes through the internal dispatch path, so `/setting` or
   `/kill` in the payload is never executed as a user command.
 - **Anti-loop circuit breaker**: capped at 5 sends per 60 seconds per source conversation, and

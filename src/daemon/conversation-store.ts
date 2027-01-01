@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import type { ConversationChoice } from './agent.js';
+import type { ConversationChoice, PickUp } from './agent.js';
 import { StateFile } from '../platform/state-file.js';
 import { isLocalizedText, type LocalizedText } from '../core/localized-text.js';
 import {
@@ -49,7 +49,7 @@ import {
  * `inFlight` set and cleared. So a change waits only when losing it to a crash costs nothing:
  *
  *  - Written before the call returns: the binding, each agent's session id, the cwd, the generation,
- *    the model and effort, the title, and `inFlight` in both directions. Losing any of them changes
+ *    the model and effort, the title, `pickUp`, and `inFlight` in both directions. Losing any of them changes
  *    what the next start does — resumes nothing, resumes in the wrong project, says nothing about a
  *    turn it cut off, or reports a finished turn as cut off and (under `hooks.turnFailed`) continues
  *    it.
@@ -197,6 +197,11 @@ export interface ConversationRecord {
    */
   model?: string;
   effort?: string;
+  /**
+   * What a reconnect picks up here. Only for an agent that declared `reconnectTurn`, so its being there
+   * also says that the agent can, while its process is not up. Good for the session it names alone.
+   */
+  pickUp?: PickUp;
   /** Gateway-plugin ownership metadata; absent for ordinary conversations. */
   managed?: ManagedTopicRecord;
 }
@@ -309,6 +314,21 @@ export class ConversationStore {
     const rec = this.map.get(key);
     if (!rec || Object.keys(rec.agentSessions).length === 0) return;
     rec.agentSessions = {};
+    this.write();
+  }
+
+  /** See ConversationRecord.pickUp; undefined once that agent has another session here (`/new`, `/cd`, `/rewind`). */
+  pickUp(key: string, agentId: string): PickUp | undefined {
+    const rec = this.map.get(key);
+    const session = rec?.agentSessions[agentId];
+    return session !== undefined && rec?.pickUp?.session === session ? rec.pickUp : undefined;
+  }
+
+  setPickUp(key: string, pickUp: PickUp): void {
+    const rec = this.map.get(key);
+    const was = rec?.pickUp;
+    if (!rec || (was?.session === pickUp.session && was.promptId === pickUp.promptId && was.before === pickUp.before)) return;
+    rec.pickUp = pickUp;
     this.write();
   }
 
@@ -571,6 +591,16 @@ export class ConversationStore {
     return out;
   }
 
+  /** List persisted ordinary (non-managed) conversations. */
+  listOrdinary(): Array<{ conversationId: string; record: ConversationRecord }> {
+    const out: Array<{ conversationId: string; record: ConversationRecord }> = [];
+    for (const [conversationId, record] of this.map.entries()) {
+      if (record.managed) continue;
+      out.push({ conversationId, record });
+    }
+    return out;
+  }
+
   /** Persist a managed topic's control state immediately so restarts preserve pause/takeover/terminate. */
   setManagedControl(key: string, control: ManagedTopicControlState): boolean {
     const existing = this.map.get(key);
@@ -741,6 +771,7 @@ function toRecord(v: unknown): ConversationRecord | null {
     generation?: unknown;
     model?: unknown;
     effort?: unknown;
+    pickUp?: unknown;
     managed?: unknown;
   };
   if (typeof o.agent !== 'string' || !o.agent) return null;
@@ -764,12 +795,21 @@ function toRecord(v: unknown): ConversationRecord | null {
     ...(typeof o.inFlight === 'number' && Number.isFinite(o.inFlight) ? { inFlight: o.inFlight } : {}),
     ...generationField(o.generation),
     ...choiceFields(o.model, o.effort),
+    ...pickUpField(o.pickUp),
     ...managedField(o.managed),
   };
 }
 
 function optStr(v: unknown): string | undefined {
   return typeof v === 'string' && v ? v : undefined;
+}
+
+function pickUpField(v: unknown): Pick<ConversationRecord, 'pickUp'> {
+  if (!v || typeof v !== 'object') return {};
+  const o = v as { session?: unknown; promptId?: unknown; before?: unknown };
+  const [session, promptId, before] = [optStr(o.session), optStr(o.promptId), optStr(o.before)];
+  if (!session) return {};
+  return { pickUp: { session, ...(promptId ? { promptId } : {}), ...(before ? { before } : {}) } };
 }
 
 function managedVisibilityFields(

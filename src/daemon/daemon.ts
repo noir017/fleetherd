@@ -73,7 +73,7 @@ import { DEFAULT_ASK_TIMEOUT_MS, type IpcAction } from '../ipc/protocol.js';
 import { VoiceIntake } from './voice.js';
 import { IterateService, type IterateMachine } from './iterate-service.js';
 import type { IterateStore } from './iterate-store.js';
-import { ScheduleService } from './schedule-service.js';
+import { combineBackgroundTasks, ScheduleService } from './schedule-service.js';
 import { attachWorkbench } from './workbench-wiring.js';
 import { SkillsRepo, prepareSkillsRepo, skillsRemoteOf } from './skills-repo.js';
 import { SkillLibrary } from './skill-library.js';
@@ -84,7 +84,10 @@ import { ExternalCalls } from './external-calls.js';
 import { ExternalMcp } from './external-mcp.js';
 import { ExternalTopics } from './external-topics.js';
 import { GatewayPluginSupervisor, mergePluginCheckPlatforms } from './plugins/supervisor.js';
-import { PluginTopicManager } from './plugins/topics.js';
+import { PluginTopicManager, createSuperAgentWorkSessionAuthorizer } from './plugins/topics.js';
+import { HumanPresenceTracker, isAuthorizedHumanActivity, isHumanActivitySource } from './human-presence.js';
+import { PermissionHub } from './permission-hub.js';
+import { controlStatusOf } from '../core/managed-topic-control.js';
 import { PluginCardManager } from './plugins/cards.js';
 import { PluginScopeGrantManager } from './plugins/scope-grants.js';
 import type { TurnEnd } from './turn-runner.js';
@@ -197,6 +200,8 @@ export class Daemon {
   private readonly pacer: OutboundPacer;
   private readonly voice: VoiceIntake;
   private readonly schedules?: ScheduleService;
+  private readonly humanPresence: HumanPresenceTracker;
+  private readonly permissionHub: PermissionHub;
   private readonly iterates?: IterateService;
   private readonly socketPath: string;
   private podsRead: Promise<unknown> = Promise.resolve();
@@ -253,6 +258,17 @@ export class Daemon {
     );
     this.delegation = this.buildDelegation(config, clock);
     this.crossSessionGuard = new CrossSessionGuard({ now: () => clock.now() });
+    this.humanPresence = new HumanPresenceTracker({ clock });
+    this.permissionHub = new PermissionHub({
+      presence: this.humanPresence,
+      clock,
+      isPluginReady: (pluginId) => this.plugins?.list().some((p) => (p.id === pluginId || p.configId === pluginId) && p.state === 'running') ?? false,
+      isPrivateAgent: (agentId) => findAgent(this.config, agentId)?.private === true,
+      controlStatusOfTopic: (topicId) => {
+        const managed = store?.managedOf(topicId);
+        return managed ? controlStatusOf(managed.control) : undefined;
+      },
+    });
     ({ calls: this.externalCalls, mcp: this.externalMcp } = this.buildExternal(clock));
     this.plugins = this.buildPlugins(store);
     if (schedules) {
@@ -270,7 +286,7 @@ export class Daemon {
           ranOut: (key) => this.delegation.backgroundSettled(key),
         },
         (platform, address) => this.iterates?.at(platform, address),
-        () => this.iterates
+        (info) => this.plugins?.triggers().publishScheduleFailed(info)
       );
     }
     if (iterateStore) this.iterates = this.buildIterates(iterateStore, clock);
@@ -300,19 +316,7 @@ export class Daemon {
       const allow = this.config.access.allowFrom;
       return allow.length === 0 || allow.includes(`${platform}:${userId}`);
     };
-    const defaultPlatform = (): { platform: string; channel: string; thread?: string } | undefined => {
-      for (const [id, adapter] of this.platforms) {
-        if (adapter.capabilities.thread) {
-          const def = adapter.topics?.defaultAddress?.();
-          return {
-            platform: id,
-            channel: def?.channel ?? 'main',
-            ...(def?.thread ? { thread: def.thread } : {}),
-          };
-        }
-      }
-      return undefined;
-    };
+    const defaultPlatform = () => this.defaultThreadPlatform();
     return new GatewayPluginSupervisor({
       gatewayVersion: packageVersion(),
       configDir: configDir(),
@@ -357,15 +361,22 @@ export class Daemon {
               const managed = store.managedOf(conversationId);
               return managed ? { pluginId: managed.pluginId, tools: managed.tools ?? [] } : undefined;
             },
-            createTopics: ({ eventBus, isPluginReady, scopeGrants, validateTools }) =>
-              new PluginTopicManager({
+            createTopics: ({ eventBus, isPluginReady, scopeGrants, validateTools, consumeSessionCallToken }) => {
+              const isPrivateAgent = (agentId: string): boolean => findAgent(this.config, agentId)?.private === true;
+              const authorizer = createSuperAgentWorkSessionAuthorizer({ isPluginReady, isPrivateAgent, fallback: scopeGrants.createWorkSessionAuthorizer() });
+              return new PluginTopicManager({
                 store,
                 eventBus,
                 isPluginReady,
                 validateTools,
+                consumeSessionCallToken,
+                humanPresence: this.humanPresence,
+                permissionHub: this.permissionHub,
+                askedByPerson: (key) => this.registry.askedByPerson(key),
                 platforms: this.platforms,
                 clock,
-                authorizer: scopeGrants.createWorkSessionAuthorizer(),
+                isPrivateAgent,
+                authorizer,
                 onGrantRevoked: (listener) =>
                   scopeGrants.grantStore().onRevoke((grant) => listener(grant.grantId)),
                 isUserAllowed,
@@ -383,7 +394,7 @@ export class Daemon {
                 replaceManagedSession: (opts) => this.registry.replaceManagedSession(opts),
                 controlStateFile: path.join(configDir(), 'plugin-topics-control.json'),
                 isBusy: (key) => this.registry.isBusy(key),
-                backgroundTasks: (key) => this.registry.backgroundLeft(key),
+                backgroundTasks: (key) => combineBackgroundTasks(this.registry.backgroundLeft(key), this.schedules?.wakingRunsIn(key) ?? 0),
                 isWaitingForHuman: (key) => this.menus.hasPendingWork(key),
                 isTopicFailed: (key) => {
                   try {
@@ -410,7 +421,8 @@ export class Daemon {
                 isIterationTopic: (platform, address) => this.iterates?.at(platform, address) !== undefined,
                 checkCrossSession: (sourceKey, targetKey) => this.crossSessionGuard.check(sourceKey, targetKey),
                 recordCrossSession: (sourceKey, targetKey) => this.crossSessionGuard.record(sourceKey, targetKey),
-              }),
+              });
+            },
             createCards: ({ eventBus, isPluginEnabled, isPluginReady, pluginDisplayName, hasCalledPlugin, declaresView }) =>
               new PluginCardManager({
                 stateFile: path.join(configDir(), 'plugin-cards.json'),
@@ -429,6 +441,60 @@ export class Daemon {
           }
         : {}),
     });
+  }
+
+  private defaultThreadPlatform(): { platform: string; channel: string; thread?: string } | undefined {
+    for (const [id, adapter] of this.platforms) {
+      if (adapter.capabilities.thread) {
+        const def = adapter.topics?.defaultAddress?.();
+        return {
+          platform: id,
+          channel: def?.channel ?? 'main',
+          ...(def?.thread ? { thread: def.thread } : {}),
+        };
+      }
+    }
+    return undefined;
+  }
+
+  private async handlePermissionRequest(
+    id: ConversationId,
+    platform: PlatformAdapter,
+    address: ConversationAddress,
+    request: Parameters<DaemonMenus['onPermissionRequest']>[3],
+    withdrawn?: AbortSignal
+  ) {
+    const topics = this.plugins.topics();
+    const rec = this.store?.recordOf(id);
+    let settleExternal: ((optionId: string, note: string) => boolean) | undefined;
+    const requestId = this.permissionHub.register({
+      topicId: id,
+      agentId: rec?.agent ?? 'unknown',
+      request,
+      timeoutMs: DEFAULT_ASK_TIMEOUT_MS,
+      isWorkSession: rec?.managed?.role === 'work',
+      ...(rec?.managed?.pluginId ? { ownerPluginId: rec.managed.pluginId } : {}),
+      ...(withdrawn ? { withdrawn } : {}),
+      settleExternal: (optionId, note) => settleExternal?.(optionId, note) ?? false,
+    });
+    const notifiedId = topics?.onPermissionWaiting(id, request, DEFAULT_ASK_TIMEOUT_MS, requestId);
+    try {
+      const answer = await this.menus.onPermissionRequest(id, platform, address, request, withdrawn, (settle) => {
+        settleExternal = settle;
+      });
+      this.permissionHub.markSettled(requestId);
+      if (notifiedId) topics?.onPermissionResolved(id, notifiedId, request, answer);
+      return answer;
+    } catch (err) {
+      this.permissionHub.markSettled(requestId);
+      if (notifiedId) {
+        topics?.onPermissionResolved(id, notifiedId, request, {
+          kind: 'unavailable',
+          why: err instanceof Error ? err.message : String(err),
+        });
+      }
+      throw err;
+    }
   }
 
   private buildRegistryHooks() {
@@ -452,23 +518,7 @@ export class Daemon {
         address: ConversationAddress,
         request: Parameters<DaemonMenus['onPermissionRequest']>[3],
         withdrawn?: AbortSignal
-      ) => {
-        const topics = this.plugins.topics();
-        const requestId = topics?.onPermissionWaiting(id, request, DEFAULT_ASK_TIMEOUT_MS);
-        try {
-          const answer = await this.menus.onPermissionRequest(id, platform, address, request, withdrawn);
-          if (requestId) topics?.onPermissionResolved(id, requestId, request, answer);
-          return answer;
-        } catch (err) {
-          if (requestId) {
-            topics?.onPermissionResolved(id, requestId, request, {
-              kind: 'unavailable',
-              why: err instanceof Error ? err.message : String(err),
-            });
-          }
-          throw err;
-        }
-      },
+      ) => this.handlePermissionRequest(id, platform, address, request, withdrawn),
       // Idle reclaim guard: a pending `ask` holds work outside any turn while a CLI process sits blocked on a button.
       hasPendingWork: (id: ConversationId) => this.menus.hasPendingWork(id),
       answerPendingAsk: (id: ConversationId, text: string, asMessage?: () => void) =>
@@ -549,6 +599,9 @@ export class Daemon {
       ) => {
         // An iteration's main agent hears of it in its next round, not on a sub-agent card.
         if (!this.iterates?.personWrote(id, words)) this.delegation.personWrote(id, words);
+      },
+      onReconnect: (id: ConversationId) => {
+        if (this.iterates?.roleOf(id) === undefined) this.delegation.carryOn(id, 'reconnected to its turn');
       },
       onTurnUsage: (id: ConversationId, used: TurnUsage) => {
         this.iterates?.used(id, used);
@@ -697,6 +750,15 @@ export class Daemon {
       adapter.onMessage((msg) => this.onInbound(msg));
       adapter.onButton((ev) => this.onButton(ev));
       adapter.onCommand((ev) => this.onCommand(ev));
+      adapter.onHumanActivity?.((ev) => {
+        if (isHumanActivitySource(ev.source)) {
+          this.humanPresence.recordHumanActivity({
+            source: ev.source,
+            platform: ev.platform,
+            ...(ev.actorId !== undefined ? { actorId: ev.actorId } : {}),
+          });
+        }
+      });
       adapter.presence?.usePendingQueueActions({
         recall: (ref, messageId) => this.registry.recallPendingForRef(ref, messageId),
         sendNow: (ref, messageId, opts) => this.registry.sendNowPendingForRef(ref, messageId, opts),
@@ -1190,6 +1252,13 @@ export class Daemon {
   }
 
   private onButton(ev: ButtonInteraction): void {
+    if (isAuthorizedHumanActivity(this.config.access.allowFrom, ev.conversation.platform, ev.conversation.user)) {
+      this.humanPresence.recordHumanActivity({
+        source: ev.conversation.platform === 'web' ? 'webui:button' : 'im:button',
+        platform: ev.conversation.platform,
+        ...(ev.conversation.user ? { actorId: ev.conversation.user } : {}),
+      });
+    }
     if (this.plugins.scopeGrants().onButton(ev)) return;
     if (this.plugins.topics()?.onButton(ev)) return;
     if (this.plugins.cards()?.onButton(ev)) return;
@@ -1197,6 +1266,16 @@ export class Daemon {
   }
 
   private onInbound(msg: InboundMessage): void {
+    if (
+      !msg.authorIsBot &&
+      isAuthorizedHumanActivity(this.config.access.allowFrom, msg.conversation.platform, msg.conversation.user)
+    ) {
+      this.humanPresence.recordHumanActivity({
+        source: msg.conversation.platform === 'web' ? 'webui:message' : 'im:message',
+        platform: msg.conversation.platform,
+        ...(msg.conversation.user ? { actorId: msg.conversation.user } : {}),
+      });
+    }
     // Skip dedup when messageId is empty (e.g. Slack slash) so distinct events never collide.
     if (msg.messageId) {
       const now = Date.now();

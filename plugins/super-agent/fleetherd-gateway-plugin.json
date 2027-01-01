@@ -18,7 +18,10 @@
     "optional": [
       "topics.manage",
       "agents.health",
-      "ui.entries"
+      "ui.entries",
+      "events.subscribe",
+      "operations.query",
+      "triggers.manage"
     ]
   },
   "contributes": {
@@ -119,7 +122,7 @@
       {
         "key": "runtime.offline_threshold_minutes",
         "title": "Offline Threshold (minutes)",
-        "description": "Minutes before an unresponsive host or agent is considered offline.",
+        "description": "Minutes of real human inactivity across WebUI and IM before entering offline duty mode.",
         "group": "runtime",
         "type": "integer",
         "min": 1,
@@ -175,6 +178,90 @@
         "min": 1,
         "max": 1440,
         "default": 30
+      },
+      {
+        "key": "subscriptions.focus_events",
+        "title": "Monitor Focus Topics",
+        "description": "Watch focus-followed topics turn by turn and enqueue changes to the duty queue.",
+        "group": "subscriptions",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "subscriptions.execution_failures",
+        "title": "Monitor Execution Failures",
+        "description": "Enqueue failed topic turns into the unified duty queue (quota exhaustion is reported only).",
+        "group": "subscriptions",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "subscriptions.schedule_failures",
+        "title": "Monitor Scheduled Task Failures",
+        "description": "Enqueue gateway scheduled task failures into the unified duty queue.",
+        "group": "subscriptions",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "subscriptions.patrol_enabled",
+        "title": "Enable Incremental Patrol",
+        "description": "Periodically scan non-focus ordinary topics for new messages via a gateway trigger.",
+        "group": "subscriptions",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "notifications.alert_merge_window_minutes",
+        "title": "Alert Merge Window (minutes)",
+        "description": "Window in minutes within which duplicate anomalies with the same alertKey are merged.",
+        "group": "notifications",
+        "type": "integer",
+        "min": 1,
+        "max": 1440,
+        "default": 30
+      },
+      {
+        "key": "collaboration.default_depth",
+        "title": "Default Intervention Depth",
+        "description": "Default depth for Super Agent interventions on external sources such as iterations (off, observe, assist, manage).",
+        "group": "collaboration",
+        "type": "string",
+        "enum": ["off", "observe", "assist", "manage"],
+        "default": "assist"
+      },
+      {
+        "key": "proxy.enabled",
+        "title": "Enable Offline Permission Proxy",
+        "description": "Allow the single duty agent to perform single-use permission proxy decisions only while the user is verified offline. Off by default.",
+        "group": "proxy",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "key": "proxy.scope",
+        "title": "Offline Proxy Scope",
+        "description": "Which topics may be proxy-approved when offline: work_sessions (default), agents (allowlist), or all_except (exclusion list). Focus follow-up never expands proxy scope.",
+        "group": "proxy",
+        "type": "string",
+        "enum": ["work_sessions", "agents", "all_except"],
+        "default": "work_sessions"
+      },
+      {
+        "key": "proxy.allowed_agents",
+        "title": "Proxy Allowed Agents",
+        "description": "Comma-separated agent IDs eligible when proxy.scope is agents (private agents are always excluded).",
+        "group": "proxy",
+        "type": "string",
+        "default": ""
+      },
+      {
+        "key": "proxy.excluded_agents",
+        "title": "Proxy Excluded Agents",
+        "description": "Comma-separated agent IDs excluded when proxy.scope is all_except (private agents are always excluded).",
+        "group": "proxy",
+        "type": "string",
+        "default": ""
       }
     ],
     "sessionActions": [
@@ -277,6 +364,211 @@
         "id": "messages.deliver",
         "title": "Deliver a queued cross-session message with explicit source and workId attribution",
         "params": "{topicId, text, source?, sourceTopicId?, workId?, operationId?}"
+      },
+      {
+        "id": "work.start",
+        "title": "Start a parallel background work session under the pinned primary topic",
+        "params": "{workKey?, title?, agent?, prompt?, cwd?, model?, effort?, operationId?}"
+      },
+      {
+        "id": "work.send",
+        "title": "Send a message or interjection into an active background work session",
+        "params": "{workKey?, topicId?, text, agent?, model?, effort?, queue?, operationId?}"
+      },
+      {
+        "id": "work.list",
+        "title": "List background work sessions and their control/visibility status",
+        "params": "{status?, limit?, refresh?}"
+      },
+      {
+        "id": "work.get",
+        "title": "Get one background work session by workKey or topicId",
+        "params": "{workKey?, topicId?, refresh?}"
+      },
+      {
+        "id": "work.pause",
+        "title": "Pause a single background work session",
+        "params": "{workKey?, topicId?, reason?}"
+      },
+      {
+        "id": "work.resume",
+        "title": "Resume a plugin-paused background work session (never overrides human pause or terminated)",
+        "params": "{workKey?, topicId?, reason?}"
+      },
+      {
+        "id": "work.terminate",
+        "title": "Permanently terminate a background work session (cannot be revived)",
+        "params": "{workKey?, topicId?, reason?}"
+      },
+      {
+        "id": "work.pause_all",
+        "title": "Pause all Super Agent automated work without interrupting human takeovers",
+        "params": "{reason?}"
+      },
+      {
+        "id": "work.resume_all",
+        "title": "Resume plugin-wide pause while preserving per-topic paused and taken_over states",
+        "params": "{reason?}"
+      },
+      {
+        "id": "work.complete",
+        "title": "Mark a background work session complete, release runtime immediately, and schedule or apply archiving",
+        "params": "{workKey?, topicId?, status?, summary?, reportToPrimary?}"
+      },
+      {
+        "id": "work.archive",
+        "title": "Archive (collapse) a completed background work session without affecting ordinary topics",
+        "params": "{workKey?, topicId?, reason?}"
+      },
+      {
+        "id": "work.sweep_archive",
+        "title": "Archive all due completed background work sessions whose archive delay has elapsed",
+        "params": "{nowMs?}"
+      },
+      {
+        "id": "work.reopen",
+        "title": "Reopen an archived (non-terminated) background work session",
+        "params": "{workKey?, topicId?, prompt?}"
+      },
+      {
+        "id": "work.reconcile",
+        "title": "Reconcile managed topic states, in-flight operations (inspecting target topic on unknown), and due archives",
+        "params": "{nowMs?}"
+      },
+      {
+        "id": "history.read_batch",
+        "title": "Read long topic history in bounded paginated batches",
+        "params": "{topicId, since?, maxChars?, pageLimit?, maxPages?}"
+      },
+      {
+        "id": "session.rotate",
+        "title": "Rotate the underlying session at a turn boundary and return a recovery brief of unfinished items only",
+        "params": "{topicId?, workKey?, agent?, cwd?, model?, effort?, reason?, injectBrief?}"
+      },
+      {
+        "id": "duty.status",
+        "title": "Show duty queue state, busy/paused flags, patrol trigger, recent interventions, and alert merge state",
+        "params": "{}"
+      },
+      {
+        "id": "duty.patrol",
+        "title": "Run an incremental patrol over non-focus ordinary topics (zero model calls when nothing changed)",
+        "params": "{nowMs?}"
+      },
+      {
+        "id": "duty.drain",
+        "title": "Attempt to drain pending duty queue items into one rotated duty batch",
+        "params": "{nowMs?}"
+      },
+      {
+        "id": "duty.notify",
+        "title": "Emit a tiered notification (normal=ledger only, important=primary topic notice, urgent=primary topic + Web Push with fallback) with duplicate merging",
+        "params": "{tier, alertKey, summary, detail?, topicId?, title?, nowMs?}"
+      },
+      {
+        "id": "duty.intervene",
+        "title": "Perform a guarded automated nudge or retry (enforces nudge interval, max auto retries, anti-loop, pause, and quota-exhausted refusal)",
+        "params": "{targetTopicId, kind?, text, workId?, nowMs?}"
+      },
+      {
+        "id": "duty.briefing",
+        "title": "Build a handover/status briefing reusing recovery brief data (optionally posting to the primary topic)",
+        "params": "{postToPrimary?, title?}"
+      },
+      {
+        "id": "review.schedule",
+        "title": "Idempotently schedule a recheck or periodic briefing via gateway triggers (one trigger per reviewKey)",
+        "params": "{reviewKey, kind?, at?, cron?, tz?, topicId?, workId?, summary?, payload?}"
+      },
+      {
+        "id": "review.reschedule",
+        "title": "Reschedule an existing recheck or periodic briefing trigger",
+        "params": "{reviewKey, at?, cron?, tz?, summary?, payload?}"
+      },
+      {
+        "id": "review.cancel",
+        "title": "Cancel and delete a scheduled recheck or periodic briefing trigger",
+        "params": "{reviewKey}"
+      },
+      {
+        "id": "review.list",
+        "title": "List scheduled rechecks and periodic briefings",
+        "params": "{status?}"
+      },
+      {
+        "id": "collab.policy.set",
+        "title": "Set Super Agent intervention depth (off|observe|assist|manage) for a source or target; lowering depth invalidates queued out-of-scope actions",
+        "params": "{source, targetRef?, depth, reason?}"
+      },
+      {
+        "id": "collab.policy.get",
+        "title": "Get the effective Super Agent intervention depth for a source and optional target",
+        "params": "{source, targetRef?}"
+      },
+      {
+        "id": "collab.policy.list",
+        "title": "List configured Super Agent intervention depth policies",
+        "params": "{source?}"
+      },
+      {
+        "id": "collab.check",
+        "title": "Check whether Super Agent's current intervention depth allows invoking an external plugin action",
+        "params": "{source, targetRef?, action, requiredDepth?, params?}"
+      },
+      {
+        "id": "collab.action.queue",
+        "title": "Queue a planned external plugin action guarded by Super Agent's intervention depth",
+        "params": "{source, targetRef, action, requiredDepth?, params?, summary?, dedupeKey?}"
+      },
+      {
+        "id": "collab.action.list",
+        "title": "List queued, completed, or invalidated external actions",
+        "params": "{source?, targetRef?, status?, limit?}"
+      },
+      {
+        "id": "collab.action.take",
+        "title": "Re-verify intervention depth before executing a queued external action via normal plugin-call",
+        "params": "{id}"
+      },
+      {
+        "id": "collab.action.complete",
+        "title": "Record the execution result of a queued external action",
+        "params": "{id, status?, result?, detail?}"
+      },
+      {
+        "id": "source.snapshot.record",
+        "title": "Record a timestamped state snapshot for an external source target",
+        "params": "{source, targetRef, status, summary, readCmd?, actionEntry?, data?, capturedAtMs?}"
+      },
+      {
+        "id": "source.snapshot.get",
+        "title": "Read recorded snapshot(s) for an external source, reporting timestamped fallback details when unavailable",
+        "params": "{source, targetRef?, available?, unavailableReason?}"
+      },
+      {
+        "id": "source.ingest",
+        "title": "Ingest a generic external source event (eventId, targetRef, readCmd, actionEntry) into the unified duty queue",
+        "params": "{source, eventId, targetRef, kind?, summary, readCmd, actionEntry, requiredDepth?, payload?, wake?, nowMs?}"
+      },
+      {
+        "id": "permission.list",
+        "title": "List currently pending tool-permission requests visible to Super Agent alongside presence and proxy policy",
+        "params": "{topicId?}"
+      },
+      {
+        "id": "permission.decide",
+        "title": "Submit a single-use permission decision (chat_user or offline duty_proxy) or escalate a pending permission request to the user",
+        "params": "{requestId, mode?, decision?, optionId?, reason, expectedTopicId?, expectedAgentId?}"
+      },
+      {
+        "id": "presence.status",
+        "title": "Inspect merged real-human presence across WebUI and IM platforms and offline duty/handover state",
+        "params": "{}"
+      },
+      {
+        "id": "handover.check",
+        "title": "Synchronize offline duty mode, enqueue eligible pending permissions when offline, or revoke unused proxy queue and emit the single return handover report",
+        "params": "{nowMs?}"
       }
     ]
   }

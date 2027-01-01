@@ -121,6 +121,16 @@ describe('ScheduleStore', () => {
     expect(store.get('a1b2c3')!.daySession).toEqual(daySession);
   });
 
+  it('loads a task that still carries a legacy iterate field without losing it', () => {
+    const store = new ScheduleStore(
+      fileWith([{ ...base, run: { kind: 'agent', agent: 'cc', prompt: 'x', session: 'new' }, iterate: 'legacy01', bringing: 1_700_000_000_000 }])
+    );
+    const loaded = store.get('a1b2c3');
+    expect(loaded).toBeDefined();
+    expect(loaded!.name).toBe(base.name);
+    expect(loaded!.iterate).toBe('legacy01');
+  });
+
   it('drops a daily task with a one-shot time, and says which field is wrong', () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     const store = new ScheduleStore(

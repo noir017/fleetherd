@@ -107,8 +107,6 @@ import type {
   GatewayPluginViewsPanel,
   HistoryPanel,
   InstructionsPanel,
-  IterateMark,
-  IteratePanel,
   ManagedTopicMeta,
   ManagedTopicControlActionName,
   ManagedTopicControlResult,
@@ -160,7 +158,6 @@ import {
   renderWebToolLines,
   withoutThoughts,
 } from '../web-markdown.js';
-import { iterateNewsAt, iterateStanding } from './iterate-stage.js';
 import { BookmarkStore, type BookmarkOp } from './bookmarks.js';
 import { toolGlyph } from './icons.js';
 import type {
@@ -179,6 +176,14 @@ import { inlineImageType, readableKind } from './file-kinds.js';
 import { linkedTokens, withoutLinks } from './linked-files.js';
 import type { TerminalSessions } from './terminal-sessions.js';
 import { QUIET_KEPT, TopicStore, type Topic } from './topics.js';
+import {
+  addToSummary,
+  emptySummary,
+  recomputeMaxSeqId,
+  removeFromSummary,
+  summaryShowsToken,
+  type TranscriptSummary,
+} from './transcript-summary.js';
 import { countsAsNews } from './unread.js';
 
 /** A `platforms.<id>` entry of type `webui`, plus its map key. */
@@ -530,11 +535,18 @@ export interface TranscriptStore {
   /** Every topic an earlier run kept, oldest message first. Malformed entries are dropped, not thrown. */
   load(): Map<string, Kept[]>;
   /**
+   * Topic ids present on disk (cleaning leftover `.tmp` files). When paired with `loadTopic`,
+   * `useTranscripts` scans one topic at a time and reads message bodies on demand.
+   */
+  listTopics?(): string[];
+  /** Read one topic's kept transcript from disk. */
+  loadTopic?(topicId: string): TranscriptReadResult;
+  /**
    * Replace one topic's kept transcript without holding the event loop for the length of it.
    * Writes to one topic land in the order asked, and one superseded before it starts is skipped.
    * Best-effort: never rejects, a failure is logged by the store.
    */
-  save(topicId: string, messages: Kept[]): Promise<void>;
+  save(topicId: string, messages: Kept[]): Promise<boolean | void>;
   /**
    * The same, finished before it returns: the exit path, where a promise would be abandoned by the
    * exit it is racing. Supersedes any `save` of that topic still in flight.
@@ -543,6 +555,12 @@ export interface TranscriptStore {
   /** Forget one topic's kept transcript, including any `save` of it still in flight. Best-effort. */
   drop(topicId: string): void;
 }
+
+/** Outcome of reading a single topic's transcript file on demand. */
+export type TranscriptReadResult =
+  | { readonly ok: true; readonly messages: Kept[] }
+  | { readonly ok: false; readonly missing: true }
+  | { readonly ok: false; readonly damage: string };
 
 /** One message as a topic keeps it across a restart: the ring entry, with its run. */
 export interface Kept {
@@ -559,8 +577,12 @@ const KEEP_MS = 3_000;
 
 /** How long a change to the download table is gathered before it is written (see `keepDownloads`). */
 const DOWNLOADS_KEEP_MS = 1_000;
-/** As long as a download token; see `shownTokens`. */
-const HEX_RUN = /[0-9a-f]{32}/;
+
+/** How long an inactive loaded topic stays in memory before its message bodies are released back to disk. */
+export const IDLE_UNLOAD_MS = 10 * 60_000;
+
+/** How often loaded topics are checked for idle release. */
+const IDLE_SWEEP_MS = 60_000;
 
 /** One entry of the download table. `ready`/`owned`/`at` only on a file this room wrote itself. */
 export interface Download {
@@ -653,6 +675,12 @@ interface Room {
   pendingRewindTurns: Map<string, number>;
   /** What the gateway posts while the daemon is being handed a message, kept to stand below it (`handOver`). */
   behind?: Array<{ msg: WebMessage; text: string; buttonsOnly?: boolean }>;
+  /** Last time this topic's room was read, written, or closed by a viewer. */
+  lastUsedAt: number;
+  /** True once this topic's current transcript has been read from or written to disk. */
+  persisted: boolean;
+  /** Exact per-message `seq` values preserved across an idle unload so pagination cursors never shift. */
+  unloadedSeqs?: Uint32Array;
 }
 
 export class WebRoom {
@@ -673,6 +701,14 @@ export class WebRoom {
    */
   private readonly run = this.startedAt.toString(36);
   private readonly rooms = new Map<string, Room>();
+  private readonly summaries = new Map<string, TranscriptSummary>();
+  /** Topics whose kept transcript is on disk from startup and has not yet been read into `room.stored`. */
+  private readonly unloaded = new Set<string>();
+  /** Topics whose transcript file on disk failed to read; surfaced to the UI and never silently overwritten. */
+  private readonly damagedTranscripts = new Set<string>();
+  /** Topics whose last async disk write failed; kept in memory until a subsequent write succeeds. */
+  private readonly writeFailed = new Set<string>();
+  private idleTimer: NodeJS.Timeout | null = null;
   private readonly clients = new Set<Client>();
   private readonly downloads = new Map<string, Download>();
   /** See `UploadStore`; set once by `useUploads`. */
@@ -690,7 +726,7 @@ export class WebRoom {
    * `dispose` writes these again, synchronously: a write handed over a moment before the exit would
    * otherwise be abandoned half-way and its topic left at the copy before it.
    */
-  private readonly writing = new Map<string, Promise<void>>();
+  private readonly writing = new Map<string, Promise<boolean>>();
   private readonly nonces = new Set<string>();
   private commands: SlashCommandSpec[] = [];
 
@@ -699,6 +735,7 @@ export class WebRoom {
   private locale: Locale = 'en';
   private onMsg: ((m: InboundMessage) => void) | null = null;
   private onBtn: ((ev: ButtonInteraction) => void) | null = null;
+  private onActivity: ((ev: { source: string; platform: string; actorId?: string }) => void) | null = null;
   private pendingActions: PendingQueueActions | null = null;
   /** Injected by the daemon; absent in a deployment (or a test) that never offered one. */
   private workdir: ((ref: ConversationRef) => ConversationWorkdir | undefined) | null = null;
@@ -710,8 +747,6 @@ export class WebRoom {
   private quietGone: ((ref: ConversationRef) => void) | null = null;
   /** The daemon's task list and its four operations — see `useSchedulePanel`. */
   private schedulePanel: SchedulePanel | null = null;
-  /** The iterations, for their list, pages and topic rows — see `useIteratePanel`. */
-  private iteratePanel: IteratePanel | null = null;
   /** Gateway plugin status, logs, and settings — see `useGatewayPlugins`. */
   private gatewayPluginsPanel: GatewayPluginsPanel | null = null;
   /** Isolated Webview lifecycle and rendering panel for gateway plugins. */
@@ -783,8 +818,6 @@ export class WebRoom {
   private notifier: ((notice: TopicNotice) => void) | null = null;
   /** The stage each topic was last announced in, to notice the moment one starts needing the operator. */
   private readonly lastStage = new Map<string, TopicStage>();
-  /** The latest question or pause of an iteration that was noticed, by topic (`iterateNewsAt`). */
-  private readonly lastNews = new Map<string, number>();
   /** Notifications waiting out NOTIFY_GRACE_MS, by topic. */
   private readonly notifyTimers = new Map<string, NodeJS.Timeout>();
   /** What each topic's last notification stood for: an agent that works by itself and says nothing ends nothing new. */
@@ -894,7 +927,6 @@ export class WebRoom {
     const leaf = (fits: (t: Topic) => boolean): Topic | undefined => oldest((t) => !parents.has(t.id) && fits(t));
     const victim =
       leaf((t) => this.untouched(t)) ??
-      leaf((t) => this.iterateMark(t.id)?.state === 'over') ??
       (by.scheduled ? this.runToSpare(leaf, by.quiet === true) : undefined) ??
       (by.quiet ? undefined : oldest(() => true));
     if (!victim && by.quiet) throw new TopicsFullError(`the list has its ${this.topics.maxTopics} topics, and no older run in it may make way for this one`);
@@ -1058,13 +1090,9 @@ export class WebRoom {
    * happened. The exception is a list that is all stars, where there is no room to open one.
    */
   clearTopics(): Topic {
-    const held = (id: string): boolean => {
-      const mark = this.iterateMark(id);
-      if (mark !== undefined && mark.state !== 'over') return true;
-      return this.isManagedPinnedOrPrimary(id);
-    };
+    const held = (id: string): boolean => this.isManagedPinnedOrPrimary(id);
     // The rooms as well as the list: a room is made on demand, so one can outlive its topic's row.
-    for (const id of new Set([...this.rooms.keys(), ...this.topics.list().map((t) => t.id)])) {
+    for (const id of new Set([...this.rooms.keys(), ...this.summaries.keys(), ...this.topics.list().map((t) => t.id)])) {
       const kept = this.topics.get(id);
       if (kept && (kept.starred || held(id))) continue;
       this.disposeRoom(id);
@@ -1085,9 +1113,13 @@ export class WebRoom {
       if (room.timer) clearTimeout(room.timer);
       this.rooms.delete(id);
     }
+    this.summaries.delete(id);
+    this.unloaded.delete(id);
+    this.damagedTranscripts.delete(id);
+    this.writeFailed.delete(id);
     this.dirCache.delete(id);
     this.launchCwdChosen.delete(id);
-    for (const known of [this.lastStage, this.lastNews, this.notified]) known.delete(id);
+    for (const known of [this.lastStage, this.notified]) known.delete(id);
   }
 
   // ── What needs the operator ─────────────────────────────────────────────────────────────────
@@ -1131,6 +1163,8 @@ export class WebRoom {
    */
   markSeen(topicId: string): boolean {
     if (!this.topics.markSeen(topicId, Date.now())) return false;
+    const room = this.rooms.get(topicId);
+    if (room) room.lastUsedAt = Date.now();
     this.announceTopics();
     return true;
   }
@@ -1166,10 +1200,7 @@ export class WebRoom {
       const stage = operatorStage(t);
       const was = this.lastStage.get(t.id);
       this.lastStage.set(t.id, stage);
-      const news = iterateNewsAt(t.iterate);
-      const heard = this.lastNews.get(t.id) ?? 0;
-      if (news > heard) this.lastNews.set(t.id, news);
-      if ((stage === was && news <= heard) || !needsPerson(stage)) continue;
+      if (stage === was || !needsPerson(stage)) continue;
       if (!this.notifier || this.notifyTimers.has(t.id)) continue;
       const timer = setTimeout(() => {
         this.notifyTimers.delete(t.id);
@@ -1245,14 +1276,8 @@ export class WebRoom {
     };
   }
 
-  /** A topic's stage, and what its row says about it. An iteration's topic waits for the person only over what the iteration asks. */
-  private standing(t: Topic, room: Room | undefined, asking: boolean, bg: number, mark: IterateMark | undefined): Standing {
-    const own = this.ownStanding(t, room, asking, bg);
-    if (mark?.state === 'over') return { stage: 'idle' };
-    return mark && !asking ? iterateStanding(mark, { stage: own.stage, ...(t.seenAt !== undefined ? { seenAt: t.seenAt } : {}) }, this.locale) : own;
-  }
-
-  private ownStanding(t: Topic, room: Room | undefined, asking: boolean, bg: number): Standing {
+  /** A topic's stage, and what its row says about it. */
+  private standing(t: Topic, room: Room | undefined, asking: boolean, bg: number): Standing {
     const stage = topicStage({
       running: Boolean(room?.typing),
       asking,
@@ -1345,16 +1370,6 @@ export class WebRoom {
    */
   useSchedulePanel(panel: SchedulePanel): void {
     this.schedulePanel = panel;
-  }
-
-  /** Accept the daemon's iterations. The routes call it as it is (iterate-routes.ts); the topic rows carry its marks. */
-  useIteratePanel(panel: IteratePanel): void {
-    this.iteratePanel = panel;
-    panel.onChange(() => this.scheduleTopics());
-  }
-
-  iterates(): IteratePanel | null {
-    return this.iteratePanel;
   }
 
   /** Accept the daemon's gateway plugins panel (status, logs, and settings only). */
@@ -1498,15 +1513,6 @@ export class WebRoom {
     }
   }
 
-  private iterateMark(topicId: string): IterateMark | undefined {
-    try {
-      return this.iteratePanel?.markOf(this.conversation(topicId));
-    } catch (e) {
-      console.warn('[webui] could not tell whether a topic is an iteration\'s:', e instanceof Error ? e.message : e);
-      return undefined;
-    }
-  }
-
   /**
    * Accept the daemon's model switch: what a topic's conversation can switch to, and the switch,
    * which is `/model`'s (ConversationRegistry.modelPickerForRef / chooseModelForRef).
@@ -1570,7 +1576,7 @@ export class WebRoom {
   }
 
   private async listLaunch(): Promise<void> {
-    const agents = this.catalogFor(UNOPENED_TOPIC, undefined);
+    const agents = this.catalogFor(UNOPENED_TOPIC);
     const roots = new Map<string, WorkdirScreen>();
     const browse = this.workdirBrowser;
     if (agents && browse) {
@@ -1589,7 +1595,7 @@ export class WebRoom {
 
   /** The configured agents changed: every page is told the list a new topic offers now. */
   agentsChanged(): void {
-    const agents = this.catalogFor(UNOPENED_TOPIC, undefined);
+    const agents = this.catalogFor(UNOPENED_TOPIC);
     if (this.launchHeld) {
       const { at, roots } = this.launchHeld;
       const known = new Set(agents?.groups.flatMap((g) => g.agents.map((a) => a.id)) ?? []);
@@ -1662,7 +1668,7 @@ export class WebRoom {
    * directory screen when already local or cached (never blocks on a cold remote host scan).
    */
   async launchData(topicId: string): Promise<{ agents?: AgentCatalog; workdir?: WorkdirScreen }> {
-    const agents = this.catalogFor(topicId, this.rooms.get(topicId));
+    const agents = this.catalogFor(topicId);
     if (!agents) return {};
     if (!this.workdirBrowser) return { agents };
     try {
@@ -1751,7 +1757,7 @@ export class WebRoom {
    */
   attachTurnChanges(topicId: string, entry: TurnChangeEntry, messageId?: string): void {
     if (!messageId || !this.topics.has(topicId)) return;
-    const room = this.rooms.get(topicId);
+    const room = this.ensureLoadedIfPresent(topicId);
     if (!room) return;
     const rec = room.stored.get(messageId);
     if (!rec || rec.msg.own || rec.msg.turnChanges) return;
@@ -1763,7 +1769,7 @@ export class WebRoom {
   /** Tag the first own message of a rewindable turn with its turn number. */
   markRewindTurn(topicId: string, messageId: string, turn: number): void {
     if (!messageId || !this.topics.has(topicId)) return;
-    const room = this.roomOf(topicId);
+    const room = this.ensureLoaded(topicId);
     const rec = room.stored.get(messageId);
     if (!rec) {
       if (room.pendingDrafts.has(messageId)) room.pendingRewindTurns.set(messageId, turn);
@@ -1778,7 +1784,7 @@ export class WebRoom {
   /** Strip `rewindTurn` markers from all stored messages in a topic (after `/new` or `/cd`). */
   clearRewindTurns(topicId: string): void {
     if (!this.topics.has(topicId)) return;
-    const room = this.rooms.get(topicId);
+    const room = this.ensureLoadedIfPresent(topicId);
     if (!room) return;
     room.pendingRewindTurns.clear();
     let changed = false;
@@ -1795,7 +1801,7 @@ export class WebRoom {
   /** Remove messages from turn `turn`'s opening user message onward and emit a `rewound` SSE event. */
   rewindTopic(topicId: string, turn: number, text: string): boolean {
     if (!this.topics.has(topicId)) return false;
-    const room = this.roomOf(topicId);
+    const room = this.ensureLoaded(topicId);
     this.flush(room, topicId);
     const entries = [...room.stored.entries()];
     const idx = entries.findIndex(([, rec]) => rec.msg.rewindTurn === turn);
@@ -1804,6 +1810,8 @@ export class WebRoom {
     const fromKey = `${first.msg.g ?? this.startedAt}:${first.msg.id}`;
     const drop = new Set<string>();
     const cards: Stored[] = [];
+    const summary = this.summaries.get(topicId);
+    let dropMax = false;
     for (let i = idx; i < entries.length; i += 1) {
       const [id, rec] = entries[i]!;
       if (rec.msg.card !== undefined) {
@@ -1813,7 +1821,9 @@ export class WebRoom {
       drop.add(id);
       room.stored.delete(id);
       room.awaiting.delete(id);
+      if (summary && removeFromSummary(summary, rec)) dropMax = true;
     }
+    if (summary && dropMax) recomputeMaxSeqId(summary, room.stored.values());
     room.queue = room.queue.filter((id) => !drop.has(id));
     this.keep(topicId);
     this.emit(topicId, { t: 'rewound', topic: topicId, fromKey, turn, text });
@@ -2221,8 +2231,8 @@ export class WebRoom {
    * The agents for an empty room's sync, or nothing. Best-effort like the directory: a lookup that
    * throws costs the page its choice of agent, never the sync that carries the transcript.
    */
-  private catalogFor(topicId: string, room: Room | undefined): AgentCatalog | undefined {
-    if (!this.catalog || (room && room.stored.size > 0)) return undefined;
+  private catalogFor(topicId: string): AgentCatalog | undefined {
+    if (!this.catalog || (this.summaries.get(topicId)?.count ?? 0) > 0 || this.damagedTranscripts.has(topicId)) return undefined;
     try {
       const cat = this.catalog(this.conversation(topicId));
       if (!cat) return undefined;
@@ -2368,6 +2378,7 @@ export class WebRoom {
               id: found.agent.id,
               harness: found.agent.harness,
               ...(found.agent.canFork !== undefined ? { canFork: found.agent.canFork } : {}),
+              ...(found.agent.reconnect ? { reconnect: true } : {}),
             },
           }
         : {}),
@@ -2400,7 +2411,6 @@ export class WebRoom {
       const running = Boolean(room?.typing);
       const asking = this.awaitingQuestion(room);
       const bg = liveTasksOf(room);
-      const mark = this.iterateMark(t.id);
       const managed = this.managedOf(t.id);
       return {
         ...t,
@@ -2416,10 +2426,9 @@ export class WebRoom {
         live: this.liveOf(t.id),
         term: Boolean(this.terminal?.has(t.id)),
         ...(bg > 0 ? { bg } : {}),
-        msgCount: room?.msgCount ?? 0,
-        ...this.standing(topic, room, asking, bg, mark),
+        msgCount: room?.msgCount ?? this.summaries.get(t.id)?.newsCount ?? 0,
+        ...this.standing(topic, room, asking, bg),
         ...work,
-        ...(mark ? { iterate: mark } : {}),
         ...(managed ? { managed } : {}),
       };
     });
@@ -2614,7 +2623,7 @@ export class WebRoom {
     let sentGlobals = false;
     let totalMissed = 0;
     const plans = topicIds.map((topicId) => {
-      const room = this.roomOf(topicId);
+      const room = this.ensureLoaded(topicId);
       const lastId = this.bestLastEventId(topicId, lastEventIds);
       const missed = this.replayFrom(room, topicId, lastId);
       const replay = missed && mergeReplay(withBodies(room, missed));
@@ -2647,7 +2656,14 @@ export class WebRoom {
       console.log(`[webui] client attached to ${label} (${mode}); ${this.clients.size} watching`);
     }
     return () => {
-      if (this.clients.delete(client)) console.log(`[webui] client left (${this.clients.size} watching)`);
+      if (this.clients.delete(client)) {
+        const now = Date.now();
+        for (const topicId of client.topics) {
+          const room = this.rooms.get(topicId);
+          if (room) room.lastUsedAt = now;
+        }
+        console.log(`[webui] client left (${this.clients.size} watching)`);
+      }
     };
   }
 
@@ -2722,7 +2738,7 @@ export class WebRoom {
     // `rooms.get`, not `roomOf`: the latter creates an empty room, which would be this request
     // changing the daemon's state. An absent room is an empty one here, which is what a sync
     // would find too.
-    const room = this.rooms.get(topicId);
+    const room = this.ensureLoadedIfPresent(topicId);
     const last = `${topicId}.${this.run}.${room?.seq ?? 0}`;
     const delta = room && since ? this.deltaSince(room, topicId, since) : undefined;
     if (delta) {
@@ -2735,7 +2751,8 @@ export class WebRoom {
         delta: true,
         ...delta,
         ...(asks.length > 0 ? { asks } : {}),
-        ...(this.isStale(topicId, room) ? { stale: true as const } : {}),
+        ...(this.isStale(topicId) ? { stale: true as const } : {}),
+        ...(this.damagedTranscripts.has(topicId) ? { transcriptDamaged: true as const } : {}),
       };
     }
     return {
@@ -2791,7 +2808,7 @@ export class WebRoom {
   /** Return up to `limit` messages strictly older than `before` (by room-local `seq`) in chronological order. */
   messagesPage(topicId: string, before: number, limit = PAGE_DEFAULT_LIMIT): MessagesPage | undefined {
     if (!this.topics.has(topicId)) return undefined;
-    const room = this.rooms.get(topicId);
+    const room = this.ensureLoadedIfPresent(topicId);
     const all = room ? [...room.stored.values()] : [];
     const clamped = Math.max(1, Math.min(PAGE_MAX_LIMIT, Math.trunc(limit)));
     let end = all.length;
@@ -2805,13 +2822,13 @@ export class WebRoom {
       messages: slice.map((s) => materialize(s)),
       hasMore: start > 0,
       ...(oldestSeq !== undefined ? { oldestSeq } : {}),
-      totalCount: newsIn(all),
+      totalCount: this.summaries.get(topicId)?.newsCount ?? 0,
     };
   }
 
   /** `topics` is the list as it was just announced to everyone else (see `subscribe`). */
   private syncEvent(topicId: string, room: Room, topics: Topic[], includeGlobals = true): WebEvent {
-    const agents = this.catalogFor(topicId, room);
+    const agents = this.catalogFor(topicId);
     const state = this.roomState(topicId, room);
     const from = state.hasMore ? (state.oldestSeq ?? 0) : 0;
     const rewindAbove = [...room.stored.values()].some((rec) => rec.seq < from && rec.msg.rewindTurn !== undefined);
@@ -2839,7 +2856,7 @@ export class WebRoom {
   private roomState(
     topicId: string,
     room: Room | undefined
-  ): Pick<TopicSnapshot, 'messages' | 'epoch' | 'stale' | 'totalCount' | 'hasMore' | 'oldestSeq' | 'recentNonces' | 'asks'> {
+  ): Pick<TopicSnapshot, 'messages' | 'epoch' | 'stale' | 'transcriptDamaged' | 'totalCount' | 'hasMore' | 'oldestSeq' | 'recentNonces' | 'asks'> {
     const all = room ? [...room.stored.values()] : [];
     let start = Math.max(0, all.length - SYNC_WINDOW_MESSAGES);
     let bytes = 0;
@@ -2854,15 +2871,10 @@ export class WebRoom {
     const slice = all.slice(start);
     const hasMore = start > 0;
     const oldestSeq = slice[0]?.seq;
-    let recentNonces: string[] | undefined;
-    if (hasMore) {
-      const hidden: string[] = [];
-      for (let i = Math.max(0, start - MAX_NONCES); i < start; i += 1) {
-        const nonce = all[i]?.msg.nonce;
-        if (nonce) hidden.push(nonce);
-      }
-      if (hidden.length > 0) recentNonces = hidden;
-    }
+    const hidden = hasMore
+      ? all.slice(Math.max(0, start - MAX_NONCES), start).map((s) => s.msg.nonce).filter((n): n is string => Boolean(n))
+      : [];
+    const recentNonces = hidden.length > 0 ? hidden : undefined;
     const asks = this.pendingAsks(room);
     return {
       messages: slice.map((s) => materialize(s)),
@@ -2870,12 +2882,13 @@ export class WebRoom {
       // and `nextId` restarts at `w1` every process, so without this a cached `w3` and a fresh
       // `w3` are indistinguishable to it — see the field's comment in `protocol.ts`.
       epoch: this.startedAt,
-      totalCount: newsIn(all),
+      totalCount: this.summaries.get(topicId)?.newsCount ?? 0,
       ...(hasMore ? { hasMore: true } : {}),
       ...(oldestSeq !== undefined ? { oldestSeq } : {}),
       ...(recentNonces ? { recentNonces } : {}),
       ...(asks.length > 0 ? { asks } : {}),
-      ...(this.isStale(topicId, room) ? { stale: true as const } : {}),
+      ...(this.isStale(topicId) ? { stale: true as const } : {}),
+      ...(this.damagedTranscripts.has(topicId) ? { transcriptDamaged: true as const } : {}),
     };
   }
 
@@ -2892,8 +2905,8 @@ export class WebRoom {
    * `room` is undefined for a topic nothing has opened since this process started (`snapshot`
    * reads one without creating it), which is the same empty room a sync would find.
    */
-  private isStale(topicId: string, room: Room | undefined): boolean {
-    if (room && room.stored.size > 0) return false;
+  private isStale(topicId: string): boolean {
+    if ((this.summaries.get(topicId)?.count ?? 0) > 0 || this.damagedTranscripts.has(topicId)) return false;
     const topic = this.topics.get(topicId);
     return topic !== undefined && topic.lastAt < this.startedAt;
   }
@@ -3053,19 +3066,9 @@ export class WebRoom {
 
   /** Put a message at the end of its topic, and tell everyone. */
   private place(topicId: string, msg: WebMessage, text: string, buttonsOnly = false): void {
-    const room = this.roomOf(topicId);
+    const room = this.ensureLoaded(topicId);
     this.flush(room, topicId);
-    if (room.stored.size >= MAX_MESSAGES) {
-      const oldest = room.stored.keys().next().value;
-      if (oldest !== undefined) {
-        room.stored.delete(oldest);
-        // A question that aged out of the ring is off screen, so it no longer holds the topic in
-        // "waiting for you" — the buttons went with it.
-        room.awaiting.delete(oldest);
-      }
-    }
-    room.nextMsgSeq += 1;
-    room.stored.set(msg.id, { msg, text, seq: room.nextMsgSeq, ...(buttonsOnly ? { buttonsOnly: true } : {}) });
+    this.storeMessage(topicId, room, msg, text, buttonsOnly);
     // The operator writing into the topic ends every wait that was on screen. Buttons alone could
     // not say that: a `/cd` or `/model` menu is never retired when it is ignored — the user types
     // `hello` instead of tapping, gets an answer, and the menu keeps its buttons (still clickable,
@@ -3123,13 +3126,15 @@ export class WebRoom {
     more: { workdir?: WorkdirScreen; handoff?: AgentHandoffAction; ask?: AskCard; pluginCard?: PluginCard; buttonsOnly?: boolean } = {}
   ): void {
     const { workdir, handoff, ask, pluginCard, buttonsOnly } = more;
-    const room = this.roomOf(topicId);
+    const room = this.ensureLoaded(topicId);
     const rec = this.mustFind(room, id, 'edit');
-    rec.text = text;
-    // A tool or report bubble stays one: its kind was given on the send, and every edit after it
-    // is the same bubble with another line or another ✓ (see SendOptions in adapter.ts).
-    rec.msg = { ...rec.msg, ...(buttons ? { buttons } : {}) };
-    rec.dirty = true;
+    this.withOwnSummary(topicId, rec, () => {
+      rec.text = text;
+      // A tool or report bubble stays one: its kind was given on the send, and every edit after it
+      // is the same bubble with another line or another ✓ (see SendOptions in adapter.ts).
+      rec.msg = { ...rec.msg, ...(buttons ? { buttons } : {}) };
+      rec.dirty = true;
+    });
     if (screen) {
       rec.msg.settings = screen;
       delete rec.msg.wasSettings;
@@ -3180,7 +3185,7 @@ export class WebRoom {
 
   /** Have the card of that name say `text` where it stands (SendOptions.card), and answer its message id; undefined where it is gone. */
   recard(topicId: string, card: string, text: string): string | undefined {
-    for (const [id, rec] of this.roomOf(topicId).stored) {
+    for (const [id, rec] of this.ensureLoaded(topicId).stored) {
       if (rec.msg.card !== card) continue;
       if (rec.text !== text) this.revise(topicId, id, text);
       return id;
@@ -3208,9 +3213,13 @@ export class WebRoom {
 
   /** Remove a message. Removing one that is already gone is success, not an error. */
   remove(topicId: string, id: string): void {
-    const room = this.roomOf(topicId);
+    const room = this.ensureLoaded(topicId);
     this.flush(room, topicId);
-    if (!room.stored.delete(id)) return;
+    const gone = room.stored.get(id);
+    if (!gone) return;
+    room.stored.delete(id);
+    const summary = this.summaries.get(topicId);
+    if (summary && removeFromSummary(summary, gone)) recomputeMaxSeqId(summary, room.stored.values());
     this.emit(topicId, { t: 'del', id });
     this.keep(topicId);
     // Deleting the message deletes its buttons with it — the commonest way an unanswered menu
@@ -3227,7 +3236,7 @@ export class WebRoom {
    * user nothing — whereas an edit that cannot land costs them the text.
    */
   react(topicId: string, id: string, emoji: string, on: boolean): void {
-    const room = this.roomOf(topicId);
+    const room = this.ensureLoaded(topicId);
     const rec = room.stored.get(id);
     if (!rec) return;
     this.flush(room, topicId);
@@ -3240,6 +3249,7 @@ export class WebRoom {
 
   setTyping(topicId: string, on: boolean): void {
     const room = this.roomOf(topicId);
+    room.lastUsedAt = Date.now();
     if (room.typing === on) return;
     room.typing = on;
     // The row's age counts from here while the topic works. Set only on the edge, not on every
@@ -3309,6 +3319,7 @@ export class WebRoom {
    */
   setBackgroundTasks(topicId: string, given: BackgroundTasksView, source: BackgroundTaskSource = 'agent'): void {
     const room = this.roomOf(topicId);
+    room.lastUsedAt = Date.now();
     room.bgBy = { ...room.bgBy, [source]: given };
     const view = mergeBackgroundViews(Object.values(room.bgBy));
     const key = JSON.stringify(view);
@@ -3354,6 +3365,7 @@ export class WebRoom {
   }
 
   private setSubagentEnd(room: Room, topicId: string, call: string, end: SubagentEnd | undefined): void {
+    this.ensureLoaded(topicId);
     let card: Stored | undefined;
     for (const rec of room.stored.values()) if (rec.msg.series === call) card = rec;
     if (!card) return;
@@ -3365,6 +3377,7 @@ export class WebRoom {
 
   setPendingQueue(topicId: string, items: readonly PendingQueueItem[]): void {
     const room = this.roomOf(topicId);
+    room.lastUsedAt = Date.now();
     const next: WebPendingItem[] = items.map((item) => {
       const nonce = room.pendingDrafts.get(item.id)?.req.nonce;
       return nonce !== undefined ? { ...item, nonce } : { ...item };
@@ -3390,6 +3403,7 @@ export class WebRoom {
 
   markPendingDelivered(topicId: string, messageIds: readonly string[]): void {
     const room = this.roomOf(topicId);
+    room.lastUsedAt = Date.now();
     for (const id of messageIds) {
       const draft = room.pendingDrafts.get(id);
       if (!draft) continue;
@@ -3482,7 +3496,7 @@ export class WebRoom {
 
   /** The rendered body of a message, for quoting it. Empty when it is no longer held. */
   htmlOf(topicId: string, id: string): string {
-    const rec = this.roomOf(topicId).stored.get(id);
+    const rec = this.ensureLoaded(topicId).stored.get(id);
     return rec ? materialize(rec).html : '';
   }
 
@@ -3519,9 +3533,10 @@ export class WebRoom {
 
   /** The files a quiet run left go with its topic: nothing else shows them, and the task keeps its log. */
   private dropFilesOf(topicId: string): void {
-    for (const { msg } of this.rooms.get(topicId)?.stored.values() ?? []) {
-      const token = msg.file?.url.slice(2);
-      if (token !== undefined && this.downloads.get(token)?.quiet) this.unpublish(token);
+    const summary = this.summaries.get(topicId);
+    if (!summary) return;
+    for (const token of summary.fileTokens.keys()) {
+      if (this.downloads.get(token)?.quiet) this.unpublish(token);
     }
   }
 
@@ -3597,10 +3612,7 @@ export class WebRoom {
    * that printed a token it learned elsewhere would otherwise grant itself that file.
    */
   private shows(topicId: string, token: string): boolean {
-    for (const s of this.rooms.get(topicId)?.stored.values() ?? []) {
-      if (showsToken(s, token)) return true;
-    }
-    return false;
+    return summaryShowsToken(this.summaries.get(topicId), token);
   }
 
   /**
@@ -3664,35 +3676,48 @@ export class WebRoom {
   private shownTokens(tokens: string[]): Set<string> {
     const shown = new Set<string>();
     if (tokens.length === 0) return shown;
-    const own: string[] = [];
-    for (const room of this.rooms.values()) {
-      for (const s of room.stored.values()) {
-        const url = s.msg.file?.url;
-        if (url?.startsWith('f/')) shown.add(url.slice(2));
-        // A token is 32 hex characters, so only a message with such a run can contain one.
-        if (s.msg.own && (HEX_RUN.test(s.msg.html) || HEX_RUN.test(s.text))) own.push(s.msg.html, s.text);
+    for (const token of tokens) {
+      for (const summary of this.summaries.values()) {
+        if (summaryShowsToken(summary, token)) {
+          shown.add(token);
+          break;
+        }
       }
     }
-    return new Set(tokens.filter((t) => shown.has(t) || own.some((o) => o.includes(t))));
+    return shown;
   }
 
   private quietFiles(): Set<string> {
     const out = new Set<string>();
-    for (const room of this.rooms.values()) {
-      for (const { msg } of room.stored.values()) if (msg.quiet && msg.file) out.add(msg.file.url.slice(2));
+    for (const summary of this.summaries.values()) {
+      for (const token of summary.quietFileTokens.keys()) out.add(token);
     }
     return out;
   }
 
   /** Give the reader back to every restored message whose file the table still serves. */
   private restoreViews(): void {
-    for (const room of this.rooms.values()) {
-      for (const s of room.stored.values()) {
-        const f = s.msg.file;
-        if (!f?.url.startsWith('f/') || f.view || readableKind(f.name) === undefined) continue;
-        if (!this.downloads.has(f.url.slice(2))) continue;
-        s.msg = { ...s.msg, file: { ...f, view: this.viewUrl(f.url) } };
+    for (const [topicId, summary] of this.summaries) {
+      if (summary.fileTokens.size === 0) continue;
+      let hasDownload = false;
+      for (const token of summary.fileTokens.keys()) {
+        if (this.downloads.has(token)) {
+          hasDownload = true;
+          break;
+        }
       }
+      if (!hasDownload) continue;
+      const room = this.rooms.get(topicId);
+      if (room) this.restoreRoomViews(room);
+    }
+  }
+
+  private restoreRoomViews(room: Room): void {
+    for (const s of room.stored.values()) {
+      const f = s.msg.file;
+      if (!f?.url.startsWith('f/') || f.view || readableKind(f.name) === undefined) continue;
+      if (!this.downloads.has(f.url.slice(2))) continue;
+      s.msg = { ...s.msg, file: { ...f, view: this.viewUrl(f.url) } };
     }
   }
 
@@ -3731,50 +3756,197 @@ export class WebRoom {
   useTranscripts(store: TranscriptStore): void {
     this.transcripts = store;
     let top = this.seqId;
-    const loaded = store.load();
-    if (!this.topics.complete) this.restoreTopics(loaded);
-    for (const [topicId, kept] of loaded) {
-      if (!this.topics.has(topicId)) {
-        if (this.topics.complete) store.drop(topicId);
-        continue;
+    if (store.listTopics && store.loadTopic) {
+      const restored: Array<{ id: string; lastAt: number; said: string[] }> = [];
+      for (const topicId of store.listTopics()) {
+        if (this.topics.complete && !this.topics.has(topicId)) {
+          store.drop(topicId);
+          continue;
+        }
+        const res = store.loadTopic(topicId);
+        if (!res.ok) {
+          if ('damage' in res) this.damagedTranscripts.add(topicId);
+          continue;
+        }
+        const kept = res.messages;
+        if (kept.length === 0) continue;
+        if (!this.topics.complete) {
+          restored.push({
+            id: topicId,
+            lastAt: kept.reduce((at, k) => Math.max(at, k.msg.at), 0),
+            said: [...kept.filter((k) => k.msg.own), ...kept.filter((k) => !k.msg.own)].map((k) => k.text),
+          });
+        }
+        const summary = summarizeKept(kept.slice(-MAX_MESSAGES));
+        this.summaries.set(topicId, summary);
+        this.unloaded.add(topicId);
+        top = Math.max(top, summary.maxSeqId);
       }
-      const room = this.roomOf(topicId);
-      for (const k of kept.slice(-MAX_MESSAGES)) {
-        const { workdir: _dropped, ...rest } = k.msg;
-        room.nextMsgSeq += 1;
-        room.stored.set(k.msg.id, { text: k.text, msg: { ...rest, buttons: [] }, seq: room.nextMsgSeq });
-        const n = /^w(\d+)$/.exec(k.msg.id);
-        if (n) top = Math.max(top, Number(n[1]));
+      if (!this.topics.complete && restored.length > 0) this.restoreTopicsMeta(restored);
+      if (!this.idleTimer) {
+        this.idleTimer = setInterval(() => this.unloadIdle(), IDLE_SWEEP_MS);
+        this.idleTimer.unref?.();
       }
-      room.msgCount = newsIn([...room.stored.values()]);
+    } else {
+      const loaded = store.load();
+      if (!this.topics.complete) this.restoreTopics(loaded);
+      for (const [topicId, kept] of loaded) {
+        if (!this.topics.has(topicId)) {
+          if (this.topics.complete) store.drop(topicId);
+          continue;
+        }
+        const room = this.roomOf(topicId);
+        const summary = this.hydrateFromKept(room, kept);
+        this.summaries.set(topicId, summary);
+        top = Math.max(top, summary.maxSeqId);
+      }
     }
     this.seqId = top;
     this.topics.settleSpoken((id) => {
-      const stored = [...(this.rooms.get(id)?.stored.values() ?? [])];
-      if (stored.some((s) => s.msg.own)) return true;
+      const summary = this.summaries.get(id);
+      if (!summary || summary.count === 0) return undefined;
+      if (summary.ownCount > 0) return true;
       // A full ring has let go of what came before, and nothing kept says nothing.
-      return stored.length > 0 && stored.length < MAX_MESSAGES ? false : undefined;
+      return summary.count < MAX_MESSAGES ? false : undefined;
     });
   }
 
   /** Rows for the kept topics the list lost, named from what was said in them — the person's words first. */
   private restoreTopics(loaded: ReadonlyMap<string, Kept[]>): void {
     if (loaded.size === 0) return;
-    const added = this.topics.restore(
+    this.restoreTopicsMeta(
       [...loaded].map(([id, kept]) => ({
         id,
         lastAt: kept.reduce((at, k) => Math.max(at, k.msg.at), 0),
         said: [...kept.filter((k) => k.msg.own), ...kept.filter((k) => !k.msg.own)].map((k) => k.text),
       }))
     );
+  }
+
+  private restoreTopicsMeta(entries: Array<{ id: string; lastAt: number; said: string[] }>): void {
+    if (entries.length === 0) return;
+    const added = this.topics.restore(entries);
     if (added > 0) {
       console.warn(`[webui] "${this.instance.id}": put ${added} topic(s) back in the list from their transcripts, without their stars, parents or full titles`);
     }
   }
 
+  /**
+   * Ensure a topic's kept transcript is in `room.stored`, reading it from disk at most once.
+   * Every code path that reads or mutates message bodies goes through here.
+   */
+  private ensureLoaded(topicId: string): Room {
+    const room = this.roomOf(topicId);
+    room.lastUsedAt = Date.now();
+    if (!this.unloaded.has(topicId)) return room;
+    this.unloaded.delete(topicId);
+    const res = this.transcripts?.loadTopic?.(topicId);
+    if (!res) return room;
+    if (!res.ok) {
+      if ('damage' in res) {
+        this.damagedTranscripts.add(topicId);
+        this.summaries.delete(topicId);
+        room.msgCount = 0;
+      }
+      return room;
+    }
+    const summary = this.hydrateFromKept(room, res.messages);
+    this.summaries.set(topicId, summary);
+    if (summary.maxSeqId > this.seqId) this.seqId = summary.maxSeqId;
+    this.restoreRoomViews(room);
+    return room;
+  }
+
+  /** Like `ensureLoaded`, without creating an empty `Room` for a topic with no kept transcript. */
+  private ensureLoadedIfPresent(topicId: string): Room | undefined {
+    if (this.unloaded.has(topicId)) return this.ensureLoaded(topicId);
+    const room = this.rooms.get(topicId);
+    if (room) room.lastUsedAt = Date.now();
+    return room;
+  }
+
+  private hydrateFromKept(room: Room, kept: readonly Kept[]): TranscriptSummary {
+    room.persisted = true;
+    const summary = emptySummary();
+    const slice = kept.slice(-MAX_MESSAGES);
+    const savedSeqs = room.unloadedSeqs;
+    delete room.unloadedSeqs;
+    const useSavedSeqs = savedSeqs !== undefined && savedSeqs.length === slice.length;
+    for (let i = 0; i < slice.length; i += 1) {
+      const k = slice[i]!;
+      const { workdir: _dropped, g, ...rest } = k.msg;
+      const seq = useSavedSeqs ? savedSeqs[i]! : (room.nextMsgSeq += 1);
+      if (seq > room.nextMsgSeq) room.nextMsgSeq = seq;
+      const prev = room.stored.get(k.msg.id);
+      if (prev) removeFromSummary(summary, prev);
+      const msg: WebMessage = { ...rest, ...(g !== this.startedAt ? { g } : {}), buttons: [] };
+      const rec: Stored = { text: k.text, msg, seq };
+      room.stored.set(k.msg.id, rec);
+      addToSummary(summary, rec);
+    }
+    room.msgCount = Math.max(room.msgCount, summary.newsCount);
+    return summary;
+  }
+
+  /**
+   * Release message bodies of idle topics back to disk, keeping only their summaries and lightweight
+   * room metadata. Returns the number of topics unloaded.
+   */
+  unloadIdle(now = Date.now()): number {
+    if (!this.transcripts?.loadTopic) return 0;
+    let count = 0;
+    for (const [topicId, room] of [...this.rooms]) {
+      if (!this.canUnload(topicId, room, now)) continue;
+      this.unloadTopic(topicId, room);
+      count += 1;
+    }
+    return count;
+  }
+
+  private isWatched(topicId: string): boolean {
+    for (const client of this.clients) {
+      if (client.topics.has(topicId)) return true;
+    }
+    return false;
+  }
+
+  private canUnload(topicId: string, room: Room, now: number): boolean {
+    if (this.unloaded.has(topicId) || room.stored.size === 0 || !room.persisted) return false;
+    if (!this.topics.has(topicId) || room.lastUsedAt <= 0 || now - room.lastUsedAt < IDLE_UNLOAD_MS) return false;
+    if (this.isWatched(topicId) || this.hasUnsettledDiskState(topicId)) return false;
+    if (hasPendingRoomWork(room) || hasLiveInteractiveContent(room)) return false;
+    return true;
+  }
+
+  private hasUnsettledDiskState(topicId: string): boolean {
+    return (
+      this.unsaved.has(topicId) ||
+      this.writing.has(topicId) ||
+      this.writeFailed.has(topicId) ||
+      this.damagedTranscripts.has(topicId)
+    );
+  }
+
+  private unloadTopic(topicId: string, room: Room): void {
+    if (canDropEmptyRoom(room)) {
+      this.rooms.delete(topicId);
+      this.unloaded.add(topicId);
+      return;
+    }
+    const seqs = new Uint32Array(room.stored.size);
+    let i = 0;
+    for (const rec of room.stored.values()) {
+      seqs[i] = rec.seq;
+      i += 1;
+    }
+    room.unloadedSeqs = seqs;
+    room.stored.clear();
+    this.unloaded.add(topicId);
+  }
+
   /** Note that a topic's ring changed; it is written within `KEEP_MS`. */
   private keep(topicId: string): void {
-    if (!this.transcripts || !this.topics.has(topicId)) return;
+    if (!this.transcripts || !this.topics.has(topicId) || this.unloaded.has(topicId)) return;
     this.unsaved.add(topicId);
     if (this.keepTimer) return;
     this.keepTimer = setTimeout(() => this.writeKept(), KEEP_MS);
@@ -3798,16 +3970,27 @@ export class WebRoom {
     const due = now ? new Set([...this.unsaved, ...this.writing.keys()]) : this.unsaved;
     for (const topicId of due) {
       const room = this.rooms.get(topicId);
-      if (!room || !this.topics.has(topicId)) continue;
+      if (!room || !this.topics.has(topicId) || this.unloaded.has(topicId)) continue;
       const kept = [...room.stored.values()].map((s) => ({ text: s.text, msg: { ...materialize(s), g: s.msg.g ?? this.startedAt } }));
       if (now) {
         store.saveNow(topicId, kept);
         continue;
       }
-      const written = store.save(topicId, kept);
+      const written = Promise.resolve(store.save(topicId, kept)).then(
+        (ok) => ok !== false,
+        () => false
+      );
       this.writing.set(topicId, written);
-      void written.then(() => {
-        if (this.writing.get(topicId) === written) this.writing.delete(topicId);
+      void written.then((ok) => {
+        if (this.writing.get(topicId) !== written) return;
+        this.writing.delete(topicId);
+        if (ok) {
+          this.writeFailed.delete(topicId);
+          const current = this.rooms.get(topicId);
+          if (current) current.persisted = true;
+        } else {
+          this.writeFailed.add(topicId);
+        }
       });
     }
     this.unsaved.clear();
@@ -3817,11 +4000,14 @@ export class WebRoom {
   private forgetKept(topicId: string): void {
     this.unsaved.delete(topicId);
     this.writing.delete(topicId);
+    this.writeFailed.delete(topicId);
     this.transcripts?.drop(topicId);
   }
 
   /** Send everything being held, write what topics have not, and stop every timer. Called on shutdown. */
   dispose(): void {
+    if (this.idleTimer) clearInterval(this.idleTimer);
+    this.idleTimer = null;
     for (const [topicId, room] of this.rooms) this.flush(room, topicId);
     this.writeKept(true);
     if (this.downloadsTimer) this.writeDownloads();
@@ -3847,6 +4033,14 @@ export class WebRoom {
     this.onBtn = handler;
   }
 
+  onHumanActivity(handler: (ev: { source: string; platform: string; actorId?: string }) => void): void {
+    this.onActivity = handler;
+  }
+
+  recordHumanActivity(kind: 'pointer' | 'keyboard' | 'touch' | 'scroll' | 'topic'): void {
+    this.onActivity?.({ source: `webui:${kind}`, platform: this.instance.id });
+  }
+
   /**
    * The operator sent something. Echo it into the topic, then hand it to the daemon.
    *
@@ -3856,6 +4050,8 @@ export class WebRoom {
    */
   submit(req: SendRequest, locale?: string): 'accepted' | 'duplicate' | 'unknown-topic' {
     if (!this.topics.has(req.topic)) return 'unknown-topic';
+    const existingRoom = this.rooms.get(req.topic);
+    if (existingRoom) existingRoom.lastUsedAt = Date.now();
     if (locale) this.locale = normalizeLocale(locale) ?? this.locale;
     if (this.claimNonce(req.nonce)) return 'duplicate';
     const attachments = (req.files ?? []).map(toAttachment);
@@ -3993,7 +4189,7 @@ export class WebRoom {
    * nothing here holds is a stale tab or a hand-made request and neither should reach a writer.
    */
   click(req: ClickRequest, locale?: string): boolean {
-    if (!this.topics.has(req.topic) || !this.roomOf(req.topic).stored.has(req.messageId)) return false;
+    if (!this.topics.has(req.topic) || !this.ensureLoaded(req.topic).stored.has(req.messageId)) return false;
     if (locale) this.locale = normalizeLocale(locale) ?? this.locale;
     this.onBtn?.({
       conversation: this.conversation(req.topic),
@@ -4010,7 +4206,8 @@ export class WebRoom {
 
   /** Replay for `fleetherd fetch-messages`, oldest first, in the shape history has. */
   history(topicId: string, opts: { limit?: number; before?: string }): InboundMessage[] {
-    const all = [...this.roomOf(topicId).stored.values()];
+    const room = this.ensureLoadedIfPresent(topicId);
+    const all = room ? [...room.stored.values()] : [];
     const cut = opts.before ? all.findIndex((s) => s.msg.id === opts.before) : -1;
     const upto = cut >= 0 ? all.slice(0, cut) : all;
     const limited = opts.limit !== undefined ? upto.slice(-opts.limit) : upto;
@@ -4063,15 +4260,66 @@ export class WebRoom {
         queue: [],
         timer: null,
         holdUntil: 0,
-        msgCount: 0,
+        msgCount: this.summaries.get(topicId)?.newsCount ?? 0,
         awaiting: new Set(),
         pending: [],
         pendingDrafts: new Map(),
         pendingRewindTurns: new Map(),
+        lastUsedAt: 0,
+        persisted: false,
       };
       this.rooms.set(topicId, room);
     }
     return room;
+  }
+
+  private storeMessage(topicId: string, room: Room, msg: WebMessage, text: string, buttonsOnly: boolean): void {
+    const summary = this.summaryOf(topicId);
+    let recomputeMax = false;
+    if (room.stored.size >= MAX_MESSAGES) {
+      const oldest = room.stored.keys().next().value;
+      if (oldest !== undefined) {
+        const evicted = room.stored.get(oldest);
+        room.stored.delete(oldest);
+        if (evicted && removeFromSummary(summary, evicted)) recomputeMax = true;
+        // A question that aged out of the ring is off screen, so it no longer holds the topic in
+        // "waiting for you" — the buttons went with it.
+        room.awaiting.delete(oldest);
+      }
+    }
+    room.nextMsgSeq += 1;
+    const prev = room.stored.get(msg.id);
+    if (prev && removeFromSummary(summary, prev)) recomputeMax = true;
+    const rec: Stored = { msg, text, seq: room.nextMsgSeq, ...(buttonsOnly ? { buttonsOnly: true } : {}) };
+    room.stored.set(msg.id, rec);
+    addToSummary(summary, rec);
+    if (recomputeMax) recomputeMaxSeqId(summary, room.stored.values());
+  }
+
+  private withOwnSummary(topicId: string, rec: Stored, mutate: () => void): void {
+    if (!rec.msg.own) {
+      mutate();
+      return;
+    }
+    const summary = this.summaryOf(topicId);
+    removeFromSummary(summary, rec);
+    mutate();
+    materialize(rec);
+    addToSummary(summary, rec);
+  }
+
+  private summaryOf(topicId: string): TranscriptSummary {
+    let summary = this.summaries.get(topicId);
+    if (!summary) {
+      summary = emptySummary();
+      this.summaries.set(topicId, summary);
+    }
+    return summary;
+  }
+
+  /** Read-only view of one topic's maintained transcript summary. */
+  topicSummary(topicId: string): Readonly<TranscriptSummary> | undefined {
+    return this.summaries.get(topicId);
   }
 
   private nextId(): string {
@@ -4164,11 +4412,6 @@ function oneLine(text: string): string {
   return failureLine(text, NOTICE_CHARS);
 }
 
-/** How many of these messages the unread count is taken against (Topic.msgCount). */
-function newsIn(stored: readonly { readonly msg: WebMessage }[]): number {
-  return stored.filter((s) => countsAsNews(s.msg)).length;
-}
-
 /** Whether anything below a topic is still at work or waiting on the operator. */
 function busyBelow(id: string, topics: readonly Topic[], seen = new Set([id])): boolean {
   return topics.some((t) => {
@@ -4185,8 +4428,6 @@ function busyBelow(id: string, topics: readonly Topic[], seen = new Set([id])): 
  */
 function worthNotifying(t: Topic, topics: readonly Topic[]): boolean {
   const stage = operatorStage(t);
-  // An iteration pushes its questions and its pauses, and nothing else (iterate-stage.ts).
-  if (t.iterate && stage !== 'answer') return false;
   if (stage === 'decide') return (t.seenAt ?? 0) < (t.outcome?.at ?? 0);
   if (stage === 'review') return !busyBelow(t.id, topics);
   return needsPerson(stage);
@@ -4252,6 +4493,64 @@ export function isControlMenuButton(id: string): boolean {
 export function isControlMenu(msg: WebMessage): boolean {
   if (msg.buttons.length === 0) return msg.settings !== undefined || msg.workdir !== undefined;
   return msg.buttons.every((b) => isControlMenuButton(b.id));
+}
+
+/** Build a `TranscriptSummary` from `Kept[]` using the same last-write-wins id deduplication as `room.stored`. */
+function summarizeKept(kept: readonly Kept[]): TranscriptSummary {
+  const summary = emptySummary();
+  const seen = new Map<string, Kept>();
+  for (const k of kept) {
+    const prev = seen.get(k.msg.id);
+    if (prev) removeFromSummary(summary, prev);
+    seen.set(k.msg.id, k);
+    addToSummary(summary, k);
+  }
+  return summary;
+}
+
+function hasPendingRoomWork(room: Room): boolean {
+  return (
+    room.typing ||
+    (room.bg?.tasks.length ?? 0) > 0 ||
+    room.behind !== undefined ||
+    room.pending.length > 0 ||
+    room.pendingDrafts.size > 0 ||
+    room.pendingRewindTurns.size > 0 ||
+    room.queue.length > 0 ||
+    room.timer !== null
+  );
+}
+
+function hasLiveInteractiveContent(room: Room): boolean {
+  if (room.awaiting.size > 0) return true;
+  for (const rec of room.stored.values()) {
+    const m = rec.msg;
+    if (m.buttons.length > 0 || m.settings !== undefined || m.workdir !== undefined) return true;
+    if (m.g === undefined && (m.ask?.state === 'open' || m.pluginCard?.state === 'open')) return true;
+  }
+  return false;
+}
+
+function isContiguousSeq(stored: Map<string, Stored>): boolean {
+  let expected = 1;
+  for (const rec of stored.values()) {
+    if (rec.seq !== expected) return false;
+    expected += 1;
+  }
+  return true;
+}
+
+function canDropEmptyRoom(room: Room): boolean {
+  return (
+    room.seq === 0 &&
+    room.backlog.length === 0 &&
+    room.nextMsgSeq === room.stored.size &&
+    room.status === undefined &&
+    room.bg === undefined &&
+    room.subagentEnds === undefined &&
+    room.asksKey === undefined &&
+    isContiguousSeq(room.stored)
+  );
 }
 
 /**
@@ -4341,7 +4640,7 @@ function flagsOf(topics: Topic[]): string {
   return topics
     .map(
       (t) =>
-        `${t.id}${t.live ? 'L' : ''}${t.asking ? 'A' : ''}${t.running ? 'R' : ''}${t.dir ? `@${t.dir.host ?? ''}:${t.dir.path}` : ''}${t.agent ? `=${t.agent.id}${t.agent.canFork === false ? '!f' : t.agent.canFork === true ? '+f' : ''}` : ''}`
+        `${t.id}${t.live ? 'L' : ''}${t.asking ? 'A' : ''}${t.running ? 'R' : ''}${t.dir ? `@${t.dir.host ?? ''}:${t.dir.path}` : ''}${t.agent ? `=${t.agent.id}${t.agent.canFork === false ? '!f' : t.agent.canFork === true ? '+f' : ''}${t.agent.reconnect ? '+r' : ''}` : ''}`
     )
     .join(',');
 }
@@ -4369,17 +4668,6 @@ const titleText = (text: string, files: FilesOf): string => shownText(text, file
 function filesNote(all: number, linked: number): string {
   if (all === 0) return '';
   return ` (+${all} file${all === 1 ? '' : 's'}${linked > 0 ? `, ${linked} by link` : ''})`;
-}
-
-/**
- * Whether one message shows a published file: the gateway posted it there, or the person's own
- * message names it (a picture they sent, a link they pasted). Never an agent's own text. `publishedIn`
- * reads it; `shownTokens` applies the same rule in one pass, and must change with it — a file it judged
- * unshown is deleted at start.
- */
-function showsToken(s: Stored, token: string): boolean {
-  if (s.msg.file?.url === `f/${token}`) return true;
-  return s.msg.own === true && (s.msg.html.includes(token) || s.text.includes(token));
 }
 
 /**

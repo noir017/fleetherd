@@ -59,6 +59,7 @@ import { sendAside } from './turn-runner.js';
 const CONTEXT_CLEAR_RE = /^\/(new|clear)(@\S+)?$/;
 const HELP_RE = /^\/help(@\S+)?$/;
 const STOP_RE = /^\/stop(@\S+)?$/;
+const RECONNECT_RE = /^\/reconnect(@\S+)?$/;
 const KILL_RE = /^\/kill(@\S+)?$/;
 const RECALL_RE = /^\/(recall|unqueue)(@\S+)?(?:\s+(all))?$/i;
 const SENDNOW_RE = /^\/sendnow(@\S+)?$/i;
@@ -138,6 +139,11 @@ export class ConversationCommands {
 
     if (STOP_RE.test(text)) {
       ack('/stop', this.turns.stopAndReport(key, conv));
+      return true;
+    }
+
+    if (RECONNECT_RE.test(text)) {
+      ack('/reconnect', this.turns.reconnect(key).text);
       return true;
     }
 
@@ -502,7 +508,6 @@ export class ConversationCommands {
   /** Whether what this row offers (models, modes or levels) has yet to be asked of its agent. */
   private mustAsk(row: SettingRow, agentId: string): boolean {
     if (row.id === 'permissions') return this.ctx.modelCatalog.shouldAskModes(agentId);
-    if (row.id === 'iterate.effort') return this.ctx.modelCatalog.shouldAskEfforts(agentId);
     return this.ctx.modelCatalog.shouldAsk(agentId);
   }
 
@@ -562,7 +567,7 @@ export class ConversationCommands {
     // The review model's list belongs to the reviewer, so the list screen and this agree.
     const listAgent = modelListAgent(row, this.ctx.config);
     // The models of the agent answering here are read off its own session.
-    const here = ctx.models.length > 0 && listAgent === ctx.boundAgent && row.id !== 'permissions' && row.id !== 'iterate.effort';
+    const here = ctx.models.length > 0 && listAgent === ctx.boundAgent && row.id !== 'permissions';
     if (ask && listAgent && !here && this.mustAsk(row, listAgent)) {
       asking = this.ctx.modelCatalog.ask(listAgent);
       ctx = this.settingsContext(id, this.ctx.config.routing.default);

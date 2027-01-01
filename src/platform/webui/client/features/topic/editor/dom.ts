@@ -228,7 +228,6 @@ export function paintTopicEditorTexts(els: TopicEditorElements): void {
   els.pendingQueueEl.setAttribute('aria-label', tr('pending.aria'));
   els.subagentTrayEl.setAttribute('aria-label', tr('subagents.aria'));
   els.planEl.setAttribute('aria-label', tr('plan.label'));
-  els.iterateEl.setAttribute('aria-label', tr('iter.title'));
   els.statusEl.title = tr('status.tapDetails');
 }
 
@@ -280,15 +279,6 @@ export function buildTopicEditorDom(doc: Document, icons: TopicEditorIcons): Top
   goalEl.setAttribute('role', 'button');
   goalEl.setAttribute('aria-expanded', 'false');
 
-  const iterateEl = el(doc, 'div', 'wb-topic-iterate');
-  assignIdIfAbsent(doc, iterateEl, 'iterate-strip');
-  iterateEl.hidden = true;
-  iterateEl.setAttribute('role', 'group');
-  const iterateCostEl = el(doc, 'div', 'wb-topic-cost');
-  assignIdIfAbsent(doc, iterateCostEl, 'iterate-cost');
-  iterateCostEl.hidden = true;
-  iterateCostEl.setAttribute('role', 'status');
-
   const statusRowEl = el(doc, 'div', 'wb-topic-status-row');
   const statusEl = el(doc, 'div', 'wb-topic-status status');
   assignIdIfAbsent(doc, statusEl, 'status');
@@ -315,8 +305,6 @@ export function buildTopicEditorDom(doc: Document, icons: TopicEditorIcons): Top
     askBarEl,
     pendingQueueEl,
     machineNoteEl,
-    iterateEl,
-    iterateCostEl,
     goalEl,
     planEl,
     subagentTrayEl,
@@ -346,8 +334,6 @@ export function buildTopicEditorDom(doc: Document, icons: TopicEditorIcons): Top
     pendingQueueEl,
     machineNoteEl,
     subagentTrayEl,
-    iterateEl,
-    iterateCostEl,
     goalEl,
     planEl,
     statusRowEl,
