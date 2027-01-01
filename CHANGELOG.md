@@ -5,6 +5,11 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- **Every search box in the web UI is now the same one.** A soft box without a border, with the magnifier, a button that clears it, and the filter and sort buttons inside it instead of beside it, so there is more room to type; on a phone it no longer touches the line above it. This covers topics, files, skills, history, settings, scheduled tasks and their conversations, the command palette, the shortcut list, the model list, the folder picker and an iteration's tasks.
+- **Clearing the search in Settings no longer also turns off "modified only"**, which has a button of its own.
+
 ## [4.18.0] - 2027-01-01
 
 ### Added

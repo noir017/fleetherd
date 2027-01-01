@@ -42,8 +42,6 @@
 .mp-title b{font-size:var(--fh-fs-ui);font-weight:600}
 #mp-agent{font-size:var(--fh-fs-xs);color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #mp-close{font-size:var(--fh-fs-xl);padding:4px 10px}
-#mp-filter{margin:8px 10px 4px;min-height:32px;padding:5px 10px;border:1px solid var(--line);border-radius:6px;background:var(--field);color:var(--fg);font:inherit;font-size:var(--fh-fs-ui)}
-#mp-filter:focus{outline:none;border-color:var(--own-edge)}
 #mp-list{flex:1;min-height:0;overflow-y:auto;padding:4px 0}
 .mp-opt{display:flex;align-items:center;gap:8px;width:100%;min-height:36px;padding:6px 12px;border:0;border-radius:0;background:none;color:var(--fg);font:inherit;text-align:left;cursor:pointer}
 .mp-opt:hover,.mp-opt:focus-visible{background:var(--hover-2);outline:none}

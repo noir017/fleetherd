@@ -301,7 +301,6 @@ describe('webui page: the model switch in the status line', () => {
       }
     }
     expect(css).toMatch(/\.st-model\{min-height:44px/);
-    expect(css).toMatch(/#mp-filter\{min-height:44px;font-size:16px\}/);
     expect(css).toMatch(/#mp-close\{min-width:44px;min-height:44px\}/);
     expect(css).toMatch(/#model-pop\{left:8px;right:8px;width:auto/);
   });

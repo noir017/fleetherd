@@ -119,9 +119,6 @@
 .fh-files-path-acts [data-action-id="path-star"].is-active .ic path{fill:currentColor}
 .fh-files-path-combo{flex:1;min-width:0}
 .fh-files-path-input{width:100%;box-sizing:border-box;font:12.5px var(--fh-font-mono)}
-.fh-files-search{position:relative;display:flex;align-items:center}
-.fh-files-search-icon{position:absolute;left:8px;width:14px;height:14px;color:var(--fh-placeholder);pointer-events:none}
-.fh-files-search-input{width:100%;box-sizing:border-box;padding-left:28px;border-radius:var(--fh-radius-ctrl)}
 .fh-files-create-input{width:100%;box-sizing:border-box}
 /* A phone's breadcrumb: never folded, it scrolls sideways under a finger. */
 .fh-files-mpath{overflow-x:auto;scrollbar-width:none;cursor:default}
@@ -227,7 +224,6 @@
   .fh-files-header{padding:12px 16px 8px;background:var(--fh-bg);border-bottom:0}
   .fh-files-machine{font-size:var(--fh-fs-body);padding:6px 8px;border-color:var(--fh-line);border-radius:999px}
   .fh-files-head-fallback .fh-btn--icon,.fh-files-row-acts .fh-btn--icon,.fh-files-path-acts .fh-btn--icon{width:34px;height:34px}
-  .fh-files-search-input{height:38px;border-radius:10px;font-size:var(--fh-fs-body)}
   .fh-files-path-input{height:38px;font-size:var(--fh-fs-body)}
   .fh-files-mpath{padding-top:4px;font-size:var(--fh-fs-sm)}
   .fh-files-mpath .fh-files-crumb{padding:6px 4px}

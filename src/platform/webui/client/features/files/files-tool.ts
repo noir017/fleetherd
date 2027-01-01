@@ -758,12 +758,13 @@ class FilesTool {
   private _renderSearch(t: (key: string, vars?: Record<string, unknown>) => string): TemplateResult {
     const s = this._search;
     const where = this.store.dir ? baseName(this.store.dir) || this.store.dir : '';
-    return html`<div class="fh-files-search">
-        ${renderIcon(icon('search'), 'fh-files-search-icon')}
+    const label = where ? t('files.searchHere', { name: where }) : t('files.searchPlaceholder');
+    return html`<fh-search class="fh-files-search">
         <input
           type="search"
-          class="fh-input fh-files-search-input"
-          placeholder=${where ? t('files.searchHere', { name: where }) : t('files.searchPlaceholder')}
+          class="fh-files-search-input"
+          placeholder=${label}
+          aria-label=${label}
           ?disabled=${!this.store.dir}
           .value=${s.query}
           @input=${(ev: Event) => {
@@ -778,7 +779,7 @@ class FilesTool {
             }
           }}
         />
-      </div>
+      </fh-search>
       ${this._creating ? this._renderCreate(t) : nothing}`;
   }
 

@@ -80,4 +80,6 @@ afterEach(() => {
 if (typeof window !== 'undefined' && typeof window.customElements !== 'undefined') {
   const { defineDropdownElements } = await import('./src/platform/webui/client/components/dropdown/index.js');
   defineDropdownElements(window);
+  const { defineSearchElement } = await import('./src/platform/webui/client/components/searchbox/index.js');
+  defineSearchElement(window);
 }

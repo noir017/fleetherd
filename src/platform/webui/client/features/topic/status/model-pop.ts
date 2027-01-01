@@ -274,7 +274,10 @@ class ModelPopControllerImpl implements ModelPopController {
     if (!mpList) return;
     const d = this.mp.data;
     if (mpAgent) mpAgent.textContent = d && d.agent ? d.agent : '';
-    if (mpFilter) mpFilter.hidden = !shouldShowFilter(d, this.mp.opt);
+    if (mpFilter) {
+      mpFilter.hidden = !shouldShowFilter(d, this.mp.opt);
+      mpFilter.parentElement?.toggleAttribute('hidden', mpFilter.hidden);
+    }
     if (this.mp.loading) {
       const label = this.mp.slow
         ? tr('modelPop.askingSlow')

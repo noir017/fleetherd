@@ -250,16 +250,14 @@ sub-agents** when there are any, so how far it reaches is on screen before you p
 running turn is interrupted on purpose. Every conversation is kept, and the next message resumes it. On mobile (`< 640px`), swiping a topic row left reveals **Star**/**Unstar**, **Stop** (red, matching **End agent** for the topic and its live sub-agents, and disabled when neither has a live process), and **More** (which opens the bottom action sheet with **Delete topic** and the rest of the row actions; long-pressing the row opens the same sheet). A starred row shows a
 lit star at its end even when you are not hovering: a marker, not a button. Drag its right
 edge to make it wider or narrower — the width is kept in this browser — and double-click the edge
-for the default. On a narrow screen it becomes a drawer. Above the list, a search field and
-**Filter** narrow it: the search matches the title, the agent, the directory name, its full
-path and the machine, word by word, and a row of four state chips under the search — **Needs
-you**, **Running** (a turn in progress, or background tasks the agent left going after it),
-**Idle** (its agent process is up with nothing to do), **Stopped** (no agent process) — is always on
-screen; the list's group headings use the same states, and an
-[iteration](iterations.md), which has a heading of its own, is counted here by its state. **Filter** holds the rest: star,
-agent and host. Several values in one group widen the result, values in different groups narrow
-it. When the column is too narrow for the state words, the chips keep their icon and count and
-the full name moves to the hover text. Filtering keeps or drops a whole conversation — the root
+for the default. On a narrow screen it becomes a drawer. Above the list, a search box and the
+**Filter** button (the funnel) inside it narrow it: the search matches the title, the agent, the
+directory name, its full path and the machine, word by word. **Filter** opens a panel of chips by
+state — **Needs you**, **Running** (a turn in progress, or background tasks the agent left going after it),
+**Idle** (its agent process is up with nothing to do), **Stopped** (no agent process) — star, agent
+and host, and carries a dot while any is chosen. The list's group headings use the same states, and an
+[iteration](iterations.md), which has a heading of its own, is counted here by its state.
+Several values in one group widen the result, values in different groups narrow it. Filtering keeps or drops a whole conversation — the root
 and every sub-agent under it — so a match anywhere in it keeps all of it, drawn exactly as it is
 without a filter: the same fold and fold count, the same needs-you block and order, nothing
 dimmed. The chips and **Showing N of M** count conversations, one tree each. **Clear** puts the
@@ -328,10 +326,9 @@ nothing to mark.
 the topic list, not in its place — each from a button of its own on the right activity bar, so they can
 stay open while you switch topics. **Scheduled** lists every task the gateway has registered — what
 it runs, when it runs next, where its output goes, and how the last run ended. Above that list a
-search field, **Filter** and a sort narrow and order it: the search matches the task's name, its
-prompt or command, and its target; a row of four **Status** chips under the search — Running,
-Active, Paused, and Ended (expired and done together) — is always on screen, and **Filter** holds
-**Tags** (every tag in use, plus **Untagged**); the sort switches
+search box, with **Filter** and a sort inside it, narrows and orders it: the search matches the task's
+name, its prompt or command, and its target; **Filter** holds **Status** — Running, Active, Paused,
+and Ended (expired and done together) — and **Tags** (every tag in use, plus **Untagged**); the sort switches
 between **Status** (the default), **Next run**, **Last run** and **Created**, either direction, and
 a task with nothing to sort by stays last. The keyword, the filters and the sort are kept in this
 browser, and **Showing N of M** with **Clear** says what survived. **Sessions** lists the

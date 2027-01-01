@@ -219,7 +219,6 @@
      the price of a control that can be hit first time. The list is the composer's width. */
   .st-model{min-height:44px;padding:0 8px;margin:-8px -8px -8px -4px}
   #model-pop{left:8px;right:8px;width:auto;max-height:min(62dvh,520px)}
-  #mp-filter{min-height:44px;font-size:16px}
   #mp-close{min-width:44px;min-height:44px}
   /* The side answer's card takes the composer's width and up to half the screen; its line in the
      transcript and its close button are finger targets. */
@@ -396,10 +395,6 @@
     border-radius: 12px;
     max-height: 82dvh;
   }
-  .fh-qp-backdrop .fh-qp-input {
-    font-size: var(--fh-fs-lg);
-    min-height: 36px;
-  }
   .fh-qp-backdrop .fh-qp-row {
     min-height: 44px;
     padding: 8px 14px;
@@ -479,35 +474,17 @@
   font-weight: 600;
 }
 .wb-root[data-wb-mode="mobile"] .fh-sidebar-filter {
-  padding: 0 0 8px;
+  padding: 10px 12px 8px;
   background: var(--fh-bg-side);
   border-bottom: 1px solid var(--fh-line);
 }
-.wb-root[data-wb-mode="mobile"] .fh-sidebar-filter .fh-fb-row {
-  padding: 0 12px;
-}
-.wb-root[data-wb-mode="mobile"] .fh-sidebar-filter .fh-fb-search {
-  height: 38px;
-  padding: 0 10px;
-  gap: 8px;
-  border-radius: 10px;
-}
-.wb-root[data-wb-mode="mobile"] .fh-sidebar-filter .fh-fb-q {
-  font-size: var(--fh-fs-lg);
-}
-.wb-root[data-wb-mode="mobile"] .fh-sidebar-filter .fh-fb-filter,
-.wb-root[data-wb-mode="mobile"] .fh-sidebar-filter .fh-fb-sort-btn {
-  height: 38px;
-  min-height: 38px;
-  border-radius: 10px;
-}
-.wb-root[data-wb-mode="mobile"] .fh-sidebar-filter .fh-fb-sort-btn {
-  width: 38px;
+.wb-root[data-wb-mode="mobile"] .fh-sidebar-seg ~ .fh-sidebar-filter {
+  padding-top: 0;
 }
 .wb-root[data-wb-mode="mobile"] .fh-sidebar-filter .fh-fb-pins .fh-fb-chips {
   flex-wrap: nowrap;
   overflow: hidden;
-  padding: 2px 12px;
+  padding: 2px 0;
   gap: 4px;
 }
 .wb-root[data-wb-mode="mobile"] .fh-sidebar-filter .fh-fb-chip {
@@ -523,8 +500,4 @@
 .wb-root[data-wb-mode="mobile"] .fh-sidebar-filter .fh-fb-chip .fh-fb-chip-icon svg {
   width: 12px;
   height: 12px;
-}
-.wb-root[data-wb-mode="mobile"] .fh-sidebar-filter .fh-fb-sum,
-.wb-root[data-wb-mode="mobile"] .fh-sidebar-filter .fh-fb-panel {
-  margin: 0 12px;
 }
