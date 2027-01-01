@@ -59,6 +59,7 @@ type App struct {
 
 	cfgSyncMu sync.Mutex
 	patrolMu  sync.Mutex
+	watchMu   sync.Mutex
 
 	primaryInboundMu  sync.Mutex
 	primaryDispatched map[string]bool

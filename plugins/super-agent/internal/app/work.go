@@ -194,7 +194,7 @@ if len(a.earlyTurnEnds) >= 64 {
 		break
 	}
 }
-a.earlyTurnEnds[turn.TopicID] = turn
+a.earlyTurnEnds[store.CanonicalConversationKey(turn.TopicID)] = turn
 }
 
 func (a *App) consumeEarlyTurnEnd(topicID string) (sdk.TopicTurnRecord, bool) {
@@ -203,9 +203,10 @@ defer a.mu.Unlock()
 if a.earlyTurnEnds == nil {
 	return sdk.TopicTurnRecord{}, false
 }
-turn, ok := a.earlyTurnEnds[topicID]
+key := store.CanonicalConversationKey(topicID)
+turn, ok := a.earlyTurnEnds[key]
 if ok {
-	delete(a.earlyTurnEnds, topicID)
+	delete(a.earlyTurnEnds, key)
 }
 return turn, ok
 }

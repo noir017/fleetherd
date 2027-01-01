@@ -721,10 +721,12 @@ func (a *App) actionPermissionDecide(ctx context.Context, raw json.RawMessage, s
 	}
 
 	dutyID := a.currentDutyTopicID()
-	isDutyCaller := dutyID != "" && sctx.Topic == dutyID
+	isDutyCaller := dutyID != "" && (store.SameTopicID(sctx.Topic, dutyID) || store.SameTopicID(sctx.Conversation, dutyID))
 	var isWorkCaller bool
-	if !isDutyCaller && strings.TrimSpace(sctx.Topic) != "" {
-		_, isWorkCaller, _ = st.GetWorkSessionByTopicID(ctx, sctx.Topic)
+	if !isDutyCaller {
+		if callerTopic := firstNonEmpty(sctx.Conversation, sctx.Topic); callerTopic != "" {
+			_, isWorkCaller, _ = st.GetWorkSessionByTopicID(ctx, callerTopic)
+		}
 	}
 
 	var mode sdk.PermissionDecisionMode

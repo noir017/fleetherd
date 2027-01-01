@@ -180,10 +180,12 @@ func (s *Store) ResolveCollabDepth(ctx context.Context, source, targetRef, globa
 		globalDefault = DepthAssist
 	}
 	if source != "" && targetRef != "" && targetRef != WildcardTarget {
-		if p, ok, gerr := s.GetCollabPolicy(ctx, source, targetRef); gerr != nil {
-			return "", "", gerr
-		} else if ok {
-			return p.Depth, "target", nil
+		for _, alias := range collectTopicAliases(targetRef) {
+			if p, ok, gerr := s.GetCollabPolicy(ctx, source, alias); gerr != nil {
+				return "", "", gerr
+			} else if ok {
+				return p.Depth, "target", nil
+			}
 		}
 	}
 	if source != "" {
@@ -479,12 +481,23 @@ func (s *Store) UpsertSourceSnapshot(ctx context.Context, snap SourceSnapshot) (
 
 // GetSourceSnapshot fetches the latest snapshot for (source, targetRef).
 func (s *Store) GetSourceSnapshot(ctx context.Context, source, targetRef string) (SourceSnapshot, bool, error) {
+	aliases := collectTopicAliases(targetRef)
+	if len(aliases) == 0 {
+		return SourceSnapshot{}, false, nil
+	}
+	ph := sqlPlaceholders(len(aliases))
+	args := make([]any, 0, 1+len(aliases))
+	args = append(args, strings.TrimSpace(source))
+	for _, a := range aliases {
+		args = append(args, a)
+	}
 	var snap SourceSnapshot
 	var dataStr string
 	err := s.db.QueryRowContext(ctx, `
 		SELECT source, target_ref, status, summary, read_cmd, action_entry, data_json, captured_at, updated_at
-		FROM source_snapshots WHERE source = ? AND target_ref = ?
-	`, strings.TrimSpace(source), strings.TrimSpace(targetRef)).Scan(
+		FROM source_snapshots WHERE source = ? AND target_ref IN (`+ph+`)
+		ORDER BY updated_at DESC LIMIT 1
+	`, args...).Scan(
 		&snap.Source, &snap.TargetRef, &snap.Status, &snap.Summary,
 		&snap.ReadCmd, &snap.ActionEntry, &dataStr, &snap.CapturedAt, &snap.UpdatedAt,
 	)

@@ -19,7 +19,7 @@ const DefaultBehavioralInstructions = "这是 Super Agent 管家话题，用户�
 	"用户交办的任务通过 `tasks.delegate` 创建普通话题并跟进。"
 
 func instrDeliveredKey(topicID string) string {
-	return "instr_delivered:" + topicID
+	return "instr_delivered:" + store.CanonicalConversationKey(topicID)
 }
 
 func formatInstructionsBlock(content string) string {
@@ -122,7 +122,7 @@ func (a *App) handlePrimaryTopicInbound(ctx context.Context, ev sdk.PluginEvent)
 		return false
 	}
 	primaryID := a.primaryTopicID()
-	if primaryID == "" || inb.TopicID != primaryID {
+	if primaryID == "" || !store.SameTopicID(inb.TopicID, primaryID) {
 		return false
 	}
 	a.dispatchPrimaryInbound(ctx, inb)
