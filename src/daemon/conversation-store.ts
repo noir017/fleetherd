@@ -114,6 +114,8 @@ export interface ManagedTopicRecord {
   readonly changesDir?: string;
   /** Last title set by the owning plugin on this topic; used to preserve manual user renames. */
   readonly managedTitle?: string;
+  /** True after the operator explicitly promoted this topic to top-level; prevents plugins from re-nesting it. */
+  readonly userPromoted?: boolean;
   readonly pinned?: boolean;
   readonly createdAt: number;
   readonly tools?: readonly string[];
@@ -612,6 +614,16 @@ export class ConversationStore {
     return true;
   }
 
+  /** Record that the operator explicitly promoted this managed topic to top-level and clear its parent link. */
+  markManagedPromoted(key: string): boolean {
+    const existing = this.map.get(key);
+    if (!existing?.managed) return false;
+    const { parentTopicId: _, ...rest } = existing.managed;
+    existing.managed = { ...rest, userPromoted: true };
+    this.write();
+    return true;
+  }
+
   /** Persist a managed topic's sidebar visibility and optional human-reveal timestamp. */
   setManagedVisibility(
     key: string,
@@ -866,6 +878,7 @@ function managedField(v: unknown): Pick<ConversationRecord, 'managed'> {
     purpose?: unknown;
     host?: unknown;
     pinned?: unknown;
+    userPromoted?: unknown;
     createdAt?: unknown;
     tools?: unknown;
     control?: unknown;
@@ -888,6 +901,7 @@ function managedField(v: unknown): Pick<ConversationRecord, 'managed'> {
       role: o.role,
       ...managedMetaFields(o),
       ...(o.pinned === true ? { pinned: true } : {}),
+      ...(o.userPromoted === true ? { userPromoted: true } : {}),
       createdAt: o.createdAt,
       ...(tools.length > 0 ? { tools } : {}),
       ...(control ? { control } : {}),

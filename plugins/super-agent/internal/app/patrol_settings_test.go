@@ -32,6 +32,9 @@ type fakeGateway struct {
 	dutySends      []sdk.SendTopicMessageParams
 	deliveries     []sdk.DeliverTopicMessageParams
 	ensureCalls    []sdk.EnsureTopicParams
+	openCalls      []sdk.OpenWorkSessionParams
+	ensureFailLeft int
+	onNewApp       func(a *App)
 	triggerUpserts []sdk.UpsertTriggerParams
 	triggerPauses  []sdk.MutateTriggerParams
 	onAgentsHealth func()
@@ -110,6 +113,12 @@ func (g *fakeGateway) startApp(
 	g.pluginToGw = pr2
 
 	a := New(io.Discard)
+	g.mu.Lock()
+	onNewApp := g.onNewApp
+	g.mu.Unlock()
+	if onNewApp != nil {
+		onNewApp(a)
+	}
 	p, err := sdk.NewPlugin(sdk.Options{
 		Reader:        pr1,
 		Writer:        pw2,
@@ -314,7 +323,23 @@ func (g *fakeGateway) handlePluginRPC(frame map[string]any) {
 		_ = json.Unmarshal(paramsBytes, &p)
 		g.mu.Lock()
 		g.ensureCalls = append(g.ensureCalls, p)
+		shouldFail := false
+		if g.ensureFailLeft > 0 {
+			g.ensureFailLeft--
+			shouldFail = true
+		}
 		g.mu.Unlock()
+		if shouldFail {
+			g.writeJSON(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      id,
+				"error": map[string]any{
+					"code":    sdk.ErrCodeInternalError,
+					"message": "temporary ensure primary failure",
+				},
+			})
+			return
+		}
 		reply(sdk.EnsureTopicResult{
 			Topic: sdk.TopicSummary{
 				TopicID: "web:main/primary",
@@ -447,6 +472,9 @@ func (g *fakeGateway) handlePluginRPC(frame map[string]any) {
 	case sdk.MethodTopicsOpen:
 		var p sdk.OpenWorkSessionParams
 		_ = json.Unmarshal(paramsBytes, &p)
+		g.mu.Lock()
+		g.openCalls = append(g.openCalls, p)
+		g.mu.Unlock()
 		reply(sdk.OpenWorkSessionResult{
 			Topic: sdk.TopicSummary{
 				TopicID:       "web:main/duty",

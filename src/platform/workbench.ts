@@ -1421,6 +1421,8 @@ export interface TopicTree {
   removeThread?: (address: ConversationAddress) => boolean;
   /** Takes a lane off the list that the daemon opened and is done with. False while a page may have it open, or it is starred: ask again later. */
   retireThread?: (address: ConversationAddress) => boolean;
+  /** Re-nests an existing lane under `parent` (e.g. upgrading a legacy top-level managed work topic). */
+  reparentThread?: (address: ConversationAddress, parent: ConversationAddress) => boolean;
   forkThread: (
     source: ConversationAddress,
     opts: { turn?: number }

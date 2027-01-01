@@ -166,6 +166,21 @@ CREATE TABLE IF NOT EXISTS alert_state (
 	updated_at INTEGER NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS pending_notifications (
+	alert_key TEXT PRIMARY KEY,
+	tier TEXT NOT NULL,
+	summary TEXT NOT NULL,
+	detail TEXT NOT NULL DEFAULT '',
+	topic_id TEXT NOT NULL DEFAULT '',
+	title TEXT NOT NULL DEFAULT '',
+	operation_id TEXT NOT NULL DEFAULT '',
+	created_at INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_pending_notifications_created
+	ON pending_notifications (created_at ASC);
+
 CREATE TABLE IF NOT EXISTS review_schedules (
 	review_key TEXT PRIMARY KEY,
 	trigger_key TEXT NOT NULL UNIQUE,

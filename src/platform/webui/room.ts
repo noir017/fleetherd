@@ -1057,6 +1057,13 @@ export class WebRoom {
     return true;
   }
 
+  /** Nest an existing topic under `parentId` and announce the updated tree. */
+  reparentTopic(id: string, parentId: string): boolean {
+    if (!this.topics.reparent(id, parentId)) return false;
+    this.announceTopics();
+    return true;
+  }
+
   /** Name a topic — what `renameThread` lands on, i.e. what the harness decided it is about. */
   renameTopic(id: string, title: string): boolean {
     if (!this.topics.rename(id, title)) return false;

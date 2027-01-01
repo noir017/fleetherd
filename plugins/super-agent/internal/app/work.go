@@ -14,7 +14,10 @@ import (
 
 func (a *App) nextOpID(prefix string) string {
 	seq := a.ensureSeq.Add(1)
-	return fmt.Sprintf("sa-%s-%d-%d", prefix, time.Now().UnixMilli(), seq)
+	if a.bootID != "" {
+		return fmt.Sprintf("sa-%s-%s-%d", prefix, a.bootID, seq)
+	}
+	return fmt.Sprintf("sa-%s-%d-%d", prefix, time.Now().UnixNano(), seq)
 }
 
 func rpcErrData(code int, msg string, data any) error {
@@ -489,6 +492,16 @@ func (a *App) actionWorkStart(ctx context.Context, raw json.RawMessage, _ sdk.Se
 	parentID := ""
 	if primary != nil {
 		parentID = primary.TopicID
+	}
+	if parentID == "" {
+		if a.ensurePrimaryTopic(ctx) {
+			parentID = a.primaryTopicID()
+		}
+	}
+	if parentID == "" {
+		return nil, rpcErrData(sdk.ErrCodeInternalError, "primary topic is not ready yet; background work must attach under primary topic", map[string]any{
+			"reason": "primary_topic_unavailable",
+		})
 	}
 	opID := strings.TrimSpace(in.OperationID)
 	if opID == "" {
