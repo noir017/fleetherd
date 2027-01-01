@@ -11,6 +11,10 @@ All notable changes to this project are documented here. The format is based on
 - **Generic gateway plugin management from ordinary chat (`fleetherd plugins list|enable|disable|settings|set|instructions`) without requiring Web UI.** Enabling, disabling, and recovering plugins works directly from chat while sharing the exact same `PluginSettingsStore` validation and persistence as Web UI (`GatewayPluginsPanel`).
 - **Gateway `instructions.manage` capability (`PluginInstructionsStore`, Go SDK, TypeScript SDK, and `protocol/gateway-plugins/v1/payloads/instructions-manage.json`).** Reuses gateway instruction validation (`32 KiB`, NUL rejection, CRLF normalization) and adds proposal creation with unified diffs, TTL expiry, same-base optimistic concurrency conflict checks, non-duty/work + non-same-turn explicit user confirmation, active-version-only loading across restarts, and rollback.
 
+### Fixed
+
+- **Enter and Space on a button in a list row press that button.** On the ⋯ of a scheduled task and the copy button of a skill they opened the task's or the skill's page instead, so by keyboard the menu could not be opened nor the name copied.
+
 ## [4.11.0] - 2026-12-31
 
 ### Added
