@@ -10,6 +10,13 @@ import { TurnFailure } from './agent.js';
 /** How long a lost connection is tried again before the turn fails: a container restart, with room. */
 export const RECONNECT_WINDOW_MS = 120_000;
 
+/**
+ * How long a mid-turn reconnect waits for `initialize` before tearing down and dialling again: long
+ * enough for a slow-but-healthy service over SSH, short enough to recover promptly from a forwarded
+ * socket that accepted before the service listened.
+ */
+export const RECONNECT_INIT_TIMEOUT_MS = 5_000;
+
 /** Waits between tries: quick for a blip, then every 15s until the window closes. */
 const DELAYS_MS = [1_000, 2_000, 4_000, 8_000, 15_000];
 
@@ -63,10 +70,11 @@ export function isAgentAnswer(err: unknown): boolean {
 
 export type OutageKind = 'start' | 'turn';
 
-/** The window and the waits, injectable so a test need not wait two minutes. */
+/** The window, the waits, and the reconnect initialize deadline, injectable so a test need not wait. */
 export interface RedialTiming {
   windowMs?: number;
   delaysMs?: readonly number[];
+  initTimeoutMs?: number;
 }
 
 /**

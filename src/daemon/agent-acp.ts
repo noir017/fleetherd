@@ -127,6 +127,7 @@ import {
   NO_RESUME,
   readResumeSupport,
   Redialer,
+  RECONNECT_INIT_TIMEOUT_MS,
   type OutageKind,
   type RedialTiming,
   type ResumeSupport,
@@ -701,7 +702,7 @@ class AcpSession implements AgentSession {
 
   // ───────────────────────── Startup & session opening ─────────────────────────
 
-  private async ensureStarted(sessionToken: string, topic?: string): Promise<void> {
+  private async ensureStarted(sessionToken: string, topic?: string, initTimeoutMs?: number): Promise<void> {
     if (this.active) return;
     this.starting ??= (async () => {
       // An idle reclaim and `/kill` dispose the session but keep it: from here on it is in use again.
@@ -709,7 +710,7 @@ class AcpSession implements AgentSession {
       const slot = startupSlot(remoteHosts.hostFor(this.def)?.id ?? 'local');
       await slot.acquire();
       try {
-        await this.startSession(sessionToken, topic);
+        await this.startSession(sessionToken, topic, initTimeoutMs);
       } finally {
         slot.release();
       }
@@ -834,7 +835,8 @@ class AcpSession implements AgentSession {
     ctx: ClientContext,
     initExtra: { _meta?: Record<string, unknown> },
     mcpServers: () => McpServer[],
-    progress: StartupProgress
+    progress: StartupProgress,
+    onInitialized?: () => void
   ): Promise<void> {
     const initResult = await ctx.request('initialize', {
       protocolVersion: ACP_PROTOCOL_VERSION,
@@ -842,6 +844,7 @@ class AcpSession implements AgentSession {
       ...initExtra,
     });
     progress.answered = true;
+    onInitialized?.();
     this.loadSessionSupported = initResult.agentCapabilities?.loadSession === true;
     this.resume = readResumeSupport(initResult.agentCapabilities);
     this.steeringMode = steeringModeOf(initResult, Boolean(HARNESS_PROFILES[this.def.harness].takesPromptMidTurn));
@@ -870,7 +873,7 @@ class AcpSession implements AgentSession {
     await this.createNewSession(ctx, initResult, mcpServers, progress);
   }
 
-  private async startSession(sessionToken: string, topic?: string): Promise<void> {
+  private async startSession(sessionToken: string, topic?: string, initTimeoutMs?: number): Promise<void> {
     if (this.active) return;
 
     const { cwd, owned } = sessionDirectory(this.def, this.conversationId, this.store);
@@ -898,36 +901,90 @@ class AcpSession implements AgentSession {
     this.relayTag = relayTag;
     const { connection, spawnError, stderrTail } = this.connectChild(child);
 
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    let timedOutMs = START_TIMEOUT_MS;
     const progress: StartupProgress = { answered: false, step: 'initialize' };
     try {
-      await Promise.race([
-        this.initializeAndOpen(connection.agent, initExtra, mcpServers, progress),
-        new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new StartupTimeout()), START_TIMEOUT_MS);
-        }),
-      ]);
+      await this.raceStartup(connection.agent, initExtra, mcpServers, progress, initTimeoutMs, (ms) => {
+        timedOutMs = ms;
+      });
     } catch (err) {
       // Not disposeChild: `aborting` reads as a person's `/stop`, and the turn would end as if it had one.
       this.teardown();
-      const failed = spawnError();
-      if (failed) {
-        const where = place ? ` on host "${place.host.id}"` : '';
-        const message = `agent "${this.def.id}" could not start${where}: ${failed.message}`;
-        // A connect agent's dial is its spawn: refused or unreachable is the service being away.
-        throw this.def.connect ? new AgentUnreachable(message) : new TurnFailure(message, 'startup');
-      }
-      if (err instanceof TurnFailure || err instanceof ForkRefused) throw err;
-      const launch = `${command} ${args.join(' ')}`.trim();
-      const failure = startupFailure(this.def, err, { host: place?.host.id, launch, progress, stderr: stderrTail(), timeoutMs: START_TIMEOUT_MS });
-      // Closed before it answered: the service went away under the start.
-      const dropped = connection.signal.aborted && !isAgentAnswer(err) && !(err instanceof StartupTimeout);
-      throw dropped && this.mayRedial() ? new AgentUnreachable(failure.message) : failure;
-    } finally {
-      if (timer) clearTimeout(timer);
+      throw this.classifyStartFailure(err, {
+        spawnError: spawnError(),
+        host: place?.host.id,
+        launch: `${command} ${args.join(' ')}`.trim(),
+        progress,
+        stderr: stderrTail(),
+        timeoutMs: timedOutMs,
+        connectionAborted: connection.signal.aborted,
+        retrySilentInit: initTimeoutMs !== undefined,
+      });
     }
 
     this.beginPump();
+  }
+
+  /** Map a failed startup to `AgentUnreachable` when it is worth dialling again, else a `TurnFailure`. */
+  private classifyStartFailure(
+    err: unknown,
+    ctx: {
+      spawnError: Error | undefined;
+      host: string | undefined;
+      launch: string;
+      progress: StartupProgress;
+      stderr: string;
+      timeoutMs: number;
+      connectionAborted: boolean;
+      retrySilentInit: boolean;
+    }
+  ): unknown {
+    if (ctx.spawnError) {
+      const where = ctx.host ? ` on host "${ctx.host}"` : '';
+      const message = `agent "${this.def.id}" could not start${where}: ${ctx.spawnError.message}`;
+      // A connect agent's dial is its spawn: refused or unreachable is the service being away.
+      return this.def.connect ? new AgentUnreachable(message) : new TurnFailure(message, 'startup');
+    }
+    if (err instanceof TurnFailure || err instanceof ForkRefused) return err;
+    const failure = startupFailure(this.def, err, { host: ctx.host, launch: ctx.launch, progress: ctx.progress, stderr: ctx.stderr, timeoutMs: ctx.timeoutMs });
+    // Closed before it answered, or an unanswered `initialize` on a mid-turn reconnect (e.g. a
+    // forwarded socket that accepted before the service listened): tear down and dial again.
+    const dropped = ctx.connectionAborted && !isAgentAnswer(err) && !(err instanceof StartupTimeout);
+    const silentInit = ctx.retrySilentInit && err instanceof StartupTimeout && !ctx.progress.answered;
+    return (dropped || silentInit) && this.mayRedial() ? new AgentUnreachable(failure.message) : failure;
+  }
+
+  /** Run `initializeAndOpen` under `START_TIMEOUT_MS` plus an optional shorter deadline for `initialize` alone. */
+  private async raceStartup(
+    ctx: ClientContext,
+    initExtra: { _meta?: Record<string, unknown> },
+    mcpServers: () => McpServer[],
+    progress: StartupProgress,
+    initTimeoutMs: number | undefined,
+    onTimeoutMs: (ms: number) => void
+  ): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let initTimer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        this.initializeAndOpen(ctx, initExtra, mcpServers, progress, () => {
+          if (initTimer) clearTimeout(initTimer);
+          initTimer = undefined;
+        }),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new StartupTimeout()), START_TIMEOUT_MS);
+          if (initTimeoutMs !== undefined && initTimeoutMs < START_TIMEOUT_MS) {
+            initTimer = setTimeout(() => {
+              onTimeoutMs(initTimeoutMs);
+              reject(new StartupTimeout());
+            }, initTimeoutMs);
+          }
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+      if (initTimer) clearTimeout(initTimer);
+    }
   }
 
   /** Make `child` this session's process and open the ACP connection over its stdio. */
@@ -1638,11 +1695,12 @@ class AcpSession implements AgentSession {
   /** ensureStarted, trying an agent it cannot reach again until the window closes (agent-reconnect.ts). */
   private async startReachable(input: RunTurnInput, redial: Redialer, kind: OutageKind): Promise<void> {
     const stop = this.stopRedial?.signal ?? new AbortController().signal;
+    const initTimeoutMs = kind === 'turn' ? (this.redialTiming?.initTimeoutMs ?? RECONNECT_INIT_TIMEOUT_MS) : undefined;
     for (;;) {
       try {
         // A `/stop` (or a restart) must not wait for a start that may never finish — a host that
         // cannot be reached keeps it pending for as long as it is gone (2026-12-14).
-        await untilAborted(this.ensureStarted(input.sessionToken, input.topic), stop);
+        await untilAborted(this.ensureStarted(input.sessionToken, input.topic, initTimeoutMs), stop);
         redial.back();
         return;
       } catch (err) {
