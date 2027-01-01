@@ -703,4 +703,87 @@ describe('S04 super-agent automated duty, alerts, and review scheduling', () => 
       gw.history.close();
     }
   }, 60_000);
+
+  it('does not backfill pre-existing ordinary topics on first enable, then reports only new messages', async () => {
+    const dir = makeTempDir();
+    const gw = createIsolatedS04Gateway(dir);
+
+    // Seed 4 ordinary topics with prior conversation history BEFORE enabling super-agent.
+    const existingTopics: string[] = [];
+    for (let i = 1; i <= 4; i++) {
+      const ord = await gw.registry.createOrdinaryTopic({
+        platform: 'web',
+        channel: 'main',
+        agentId: 'duty-worker',
+        title: `Pre-existing Topic ${i}`,
+      });
+      gw.appendHistory(ord.key, 'user', `pre-enable-user-${i}-a`);
+      gw.appendHistory(ord.key, 'agent', `pre-enable-agent-${i}-b`);
+      existingTopics.push(ord.key);
+    }
+
+    gw.supervisor.configure(gw.supervisorCfg);
+    await gw.supervisor.whenIdle();
+    await waitForRunning(gw.supervisor, 'super-agent');
+    gw.triggerManager.start();
+
+    const callAction = async <T = Record<string, unknown>>(action: string, params: Record<string, unknown> = {}): Promise<T> => {
+      const res = await gw.supervisor.callSessionAction({
+        pluginId: 'super-agent',
+        action,
+        params,
+        context: {
+          conversation: 'web:t:main:th-1',
+          platform: 'web',
+          topic: 'web:main/th-1',
+          agent: 'main-butler',
+          turn: 1,
+        },
+      });
+      if (!res.ok) {
+        throw new Error(`action ${action} failed: ${res.error ?? 'unknown error'}`);
+      }
+      return res.result as T;
+    };
+
+    try {
+      await waitUntil(() => gw.triggerManager.listTriggers('super-agent').some((t) => t.key === 'super-agent:patrol'));
+
+      // First patrol after enabling: zero queued events, zero duty wakes, zero messages sent to duty agent.
+      const firstPatrol = await callAction<{ scanned: number; changed: number; queued: number; woke: boolean }>('duty.patrol');
+      expect(firstPatrol.scanned).toBe(4);
+      expect(firstPatrol.changed).toBe(0);
+      expect(firstPatrol.queued).toBe(0);
+      expect(firstPatrol.woke).toBe(false);
+      expect(gw.dutyCalls.length).toBe(0);
+      const statusAfterFirst = await callAction<{ queue: { pending: number; processing: number } }>('duty.status');
+      expect(statusAfterFirst.queue.pending).toBe(0);
+      expect(statusAfterFirst.queue.processing).toBe(0);
+
+      // Append one new message to the first topic; next patrol must report ONLY this message.
+      const targetTopic = existingTopics[0]!;
+      gw.appendHistory(targetTopic, 'user', 'brand-new-post-enable-message');
+
+      const secondPatrol = await callAction<{
+        scanned: number;
+        changed: number;
+        queued: number;
+        woke: boolean;
+        topics?: string[];
+      }>('duty.patrol');
+      expect(secondPatrol.changed).toBe(1);
+      expect(secondPatrol.queued).toBe(1);
+      expect(secondPatrol.woke).toBe(true);
+      expect(secondPatrol.topics).toEqual([targetTopic]);
+
+      await waitUntil(() => gw.dutyCalls.length === 1);
+      expect(gw.dutyCalls[0]!.text).toContain('brand-new-post-enable-message');
+      expect(gw.dutyCalls[0]!.text).toContain('has 1 new message(s)');
+      expect(gw.dutyCalls[0]!.text).not.toContain('pre-enable-');
+    } finally {
+      gw.triggerManager.stop();
+      await gw.supervisor.stop();
+      gw.history.close();
+    }
+  }, 60_000);
 });
