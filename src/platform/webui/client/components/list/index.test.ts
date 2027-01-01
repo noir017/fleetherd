@@ -88,6 +88,38 @@ describe('components/list', () => {
     list.dispose();
   });
 
+  it.each(['Enter', ' '])('leaves the key "%s" on a button in a row to that button, and the other keys to the list', (key) => {
+    const onActivate = vi.fn();
+    const onSelectionChange = vi.fn();
+    const list = createList({ groups: GROUPS, onActivate, onSelectionChange, onItemMenu: vi.fn() });
+    document.body.appendChild(list.el);
+    const row = list.el.querySelector<HTMLElement>('[data-list-id="t1"]')!;
+    const menuBtn = row.querySelector<HTMLButtonElement>('.fh-list-menu-btn')!;
+    const press = (el: HTMLElement, k: string, mods: KeyboardEventInit = {}): boolean =>
+      el.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...mods }));
+
+    // The browser turns a key nobody took into the button's own click.
+    expect(press(menuBtn, key)).toBe(true);
+    expect(onActivate).not.toHaveBeenCalled();
+    expect(list.getSelected()).toBeNull();
+    expect(list.getSelectedIds().size).toBe(0);
+
+    expect(press(menuBtn, 'a', { ctrlKey: true })).toBe(false);
+    expect(Array.from(list.getSelectedIds()).sort()).toEqual(['t1', 't3', 't4']);
+    expect(press(menuBtn, 'Escape')).toBe(false);
+    expect(list.getSelectedIds().size).toBe(0);
+    expect(press(menuBtn, 'ArrowDown')).toBe(false);
+    expect(list.getSelected()).toBe('t3');
+
+    // On the row itself Enter opens it and Space ticks it.
+    onSelectionChange.mockClear();
+    expect(press(row, key)).toBe(false);
+    expect(onActivate).toHaveBeenCalledTimes(key === 'Enter' ? 1 : 0);
+    expect(onSelectionChange).toHaveBeenCalledTimes(key === ' ' ? 1 : 0);
+
+    list.dispose();
+  });
+
   it('supports empty state and batch multi-select range hook', () => {
     const onSelectionChange = vi.fn();
     const list = createList({

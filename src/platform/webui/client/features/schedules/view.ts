@@ -135,10 +135,10 @@ function renderTaskRow(
       title=${taskRowTooltip(t, topics, nowMs)}
       @click=${() => onOpen(t)}
       @keydown=${(ev: KeyboardEvent) => {
-        if (ev.key === 'Enter' || ev.key === ' ') {
-          ev.preventDefault();
-          onOpen(t);
-        }
+        // On a button in the row, the key is that button's.
+        if (ev.target !== ev.currentTarget || (ev.key !== 'Enter' && ev.key !== ' ')) return;
+        ev.preventDefault();
+        onOpen(t);
       }}
     >
       ${renderStatusDot({ status: dot.tone, pulsing: dot.pulsing })}
