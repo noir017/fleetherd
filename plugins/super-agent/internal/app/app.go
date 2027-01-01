@@ -84,6 +84,8 @@ type App struct {
 	pausedAll       bool
 	dutyControl     string
 	patrolTriggerID string
+	archiveTriggerArmed bool
+	archiveTriggerCron  string
 
 	presenceMu sync.Mutex
 }
@@ -272,6 +274,9 @@ func (a *App) handleSettingsChanged(ctx context.Context, raw json.RawMessage) (a
 	if prev.Runtime.PatrolIntervalMinutes != nextCfg.Runtime.PatrolIntervalMinutes ||
 		prev.Subscriptions.PatrolEnabled != nextCfg.Subscriptions.PatrolEnabled {
 		a.syncPatrolState(ctx, !prev.Subscriptions.PatrolEnabled && nextCfg.Subscriptions.PatrolEnabled)
+	}
+	if prev.Runtime.PatrolIntervalMinutes != nextCfg.Runtime.PatrolIntervalMinutes {
+		a.syncArchiveSweepTrigger(ctx)
 	}
 	if prev.Collaboration.DefaultDepth != nextCfg.Collaboration.DefaultDepth {
 		a.invalidateOnGlobalDepthDrop(ctx, prev.Collaboration.DefaultDepth, nextCfg.Collaboration.DefaultDepth)

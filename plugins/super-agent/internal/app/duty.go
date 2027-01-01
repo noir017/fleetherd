@@ -18,6 +18,7 @@ const (
 	DutyTopicKey        = "duty"
 	DutyTopicTitle      = "值班"
 	PatrolTriggerKey    = "super-agent:patrol"
+	ArchiveSweepTriggerKey = "super-agent:archive-sweep"
 	OfflineProxyTriggerKey = "super-agent:offline-proxy"
 	ReviewTriggerPrefix = "super-agent:review:"
 	patrolCursorPrefix  = "patrol:msg:"
@@ -31,6 +32,7 @@ func (a *App) initDuty(ctx context.Context) {
 	a.subscribeTriggerEvents(ctx)
 	a.syncPausedAllFromGateway(ctx)
 	a.syncPatrolState(ctx, false)
+	a.syncArchiveSweepTrigger(ctx)
 }
 
 // syncExistingDutyTopic upgrades an already-existing duty work topic's title and parent
@@ -294,6 +296,79 @@ func (a *App) syncPatrolTrigger(ctx context.Context) {
 	a.dutyMu.Unlock()
 }
 
+func (a *App) syncArchiveSweepTrigger(ctx context.Context) {
+	p := a.currentPlugin()
+	if p == nil || !p.HasCapability(sdk.CapabilityTriggersManage) {
+		return
+	}
+	st, err := a.requireStore()
+	if err != nil {
+		return
+	}
+	hasPending, err := st.HasPendingArchiveWorkSessions(ctx)
+	if err != nil {
+		a.logf("check pending archive sessions failed: %v", err)
+		return
+	}
+	if !hasPending {
+		a.dutyMu.Lock()
+		wasArmed := a.archiveTriggerArmed
+		a.archiveTriggerArmed = false
+		a.archiveTriggerCron = ""
+		a.dutyMu.Unlock()
+		if wasArmed {
+			_, _ = p.DeleteTrigger(ctx, sdk.MutateTriggerParams{
+				OperationID: a.nextOpID("archive-sweep-clear"),
+				Key:         ArchiveSweepTriggerKey,
+			})
+		}
+		return
+	}
+	cfg := a.currentConfig()
+	cron := patrolCronFromMinutes(cfg.Runtime.PatrolIntervalMinutes)
+	a.dutyMu.Lock()
+	alreadySynced := a.archiveTriggerArmed && a.archiveTriggerCron == cron
+	a.dutyMu.Unlock()
+	if alreadySynced {
+		return
+	}
+	if _, err := p.UpsertTrigger(ctx, sdk.UpsertTriggerParams{
+		OperationID: a.nextOpID("archive-sweep-upsert"),
+		Key:         ArchiveSweepTriggerKey,
+		Cron:        cron,
+		Payload: map[string]any{
+			"kind":            "archive_sweep",
+			"intervalMinutes": cfg.Runtime.PatrolIntervalMinutes,
+		},
+	}); err != nil {
+		a.logf("sync archive sweep trigger failed: %v", err)
+		return
+	}
+	a.dutyMu.Lock()
+	a.archiveTriggerArmed = true
+	a.archiveTriggerCron = cron
+	a.dutyMu.Unlock()
+}
+
+func triggerFiredMs(data sdk.TriggerFiredEventData) int64 {
+	for _, raw := range []string{data.FiredAt, data.PlannedAt} {
+		if raw == "" {
+			continue
+		}
+		if ts, err := time.Parse(time.RFC3339Nano, raw); err == nil {
+			return ts.UnixMilli()
+		}
+	}
+	return 0
+}
+
+func (a *App) handleArchiveSweepTriggerFired(ctx context.Context, data sdk.TriggerFiredEventData) {
+	a.dutyMu.Lock()
+	a.archiveTriggerArmed = true
+	a.dutyMu.Unlock()
+	a.sweepDueArchives(ctx, triggerFiredMs(data))
+}
+
 func (a *App) onDutyControlChanged(ctx context.Context, topicID, action, controlStatus string, pausedAll *bool) {
 	shouldDrain := false
 	a.dutyMu.Lock()
@@ -530,7 +605,12 @@ func (a *App) handleTriggerEvent(ctx context.Context, ev sdk.PluginEvent) {
 			a.handleOfflineProxyTriggerFired(ctx, data)
 			return
 		}
+		if data.Key == ArchiveSweepTriggerKey {
+			a.handleArchiveSweepTriggerFired(ctx, data)
+			return
+		}
 		if data.Key == PatrolTriggerKey {
+			a.sweepDueArchives(ctx, triggerFiredMs(data))
 			if cfg.Subscriptions.PatrolEnabled {
 				if _, err := a.runIncrementalPatrol(ctx, 0); err != nil {
 					a.logf("incremental patrol failed: %v", err)

@@ -282,6 +282,28 @@ func (s *Store) ListDueArchiveWorkSessions(ctx context.Context, nowMs int64) ([]
 	return out, rows.Err()
 }
 
+// HasPendingArchiveWorkSessions reports whether any non-archived, non-taken-over,
+// non-terminated work session has a scheduled archive_after deadline.
+func (s *Store) HasPendingArchiveWorkSessions(ctx context.Context) (bool, error) {
+	var one int
+	err := s.db.QueryRowContext(ctx, `
+		SELECT 1 FROM work_sessions
+		WHERE status IN ('completed', 'failed')
+		  AND control_status NOT IN ('taken_over', 'terminated')
+		  AND visibility != 'collapsed'
+		  AND topic_id != ''
+		  AND archive_after > 0
+		LIMIT 1
+	`).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 // RecordInflightOp inserts or updates an in-flight operation record before invoking a side-effecting gateway RPC.
 func (s *Store) RecordInflightOp(ctx context.Context, op InflightOp) (InflightOp, error) {
 	op.OperationID = strings.TrimSpace(op.OperationID)

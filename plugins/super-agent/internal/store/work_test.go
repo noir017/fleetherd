@@ -86,3 +86,35 @@ func TestWorkSessionsAndTerminalFinality(t *testing.T) {
 		t.Fatalf("expected 0 inflight ops after reconcile, got %+v", inflight)
 	}
 }
+
+func TestHasPendingArchiveWorkSessions(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(filepath.Join(t.TempDir(), "sa.db"))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer st.Close()
+
+	has, err := st.HasPendingArchiveWorkSessions(ctx)
+	if err != nil || has {
+		t.Fatalf("empty store: has=%v err=%v, want false", has, err)
+	}
+
+	// Taken-over, terminated, collapsed, or zero-archive-after sessions do not count.
+	_, _ = st.UpsertWorkSession(ctx, WorkSession{WorkKey: "w-taken", TopicID: "web:main/t1", Status: "completed", ControlStatus: "taken_over", ArchiveAfter: 1000})
+	_, _ = st.UpsertWorkSession(ctx, WorkSession{WorkKey: "w-term", TopicID: "web:main/t2", Status: "terminated", ControlStatus: "terminated", ArchiveAfter: 1000})
+	_, _ = st.UpsertWorkSession(ctx, WorkSession{WorkKey: "w-collapsed", TopicID: "web:main/t3", Status: "completed", Visibility: "collapsed", ArchiveAfter: 1000})
+	_, _ = st.UpsertWorkSession(ctx, WorkSession{WorkKey: "w-notopic", TopicID: "", Status: "completed", ArchiveAfter: 1000})
+	_, _ = st.UpsertWorkSession(ctx, WorkSession{WorkKey: "w-zero", TopicID: "web:main/t4", Status: "completed", ArchiveAfter: 0})
+	has, err = st.HasPendingArchiveWorkSessions(ctx)
+	if err != nil || has {
+		t.Fatalf("only excluded sessions: has=%v err=%v, want false", has, err)
+	}
+
+	// Completed visible active session with archive_after > 0 counts.
+	_, _ = st.UpsertWorkSession(ctx, WorkSession{WorkKey: "w-pending", TopicID: "web:main/t5", Status: "completed", ArchiveAfter: 5000})
+	has, err = st.HasPendingArchiveWorkSessions(ctx)
+	if err != nil || !has {
+		t.Fatalf("with pending session: has=%v err=%v, want true", has, err)
+	}
+}
