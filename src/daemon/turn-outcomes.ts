@@ -263,6 +263,22 @@ export class TurnOutcomes {
   }
 
   /**
+   * Record the reply of a sub-agent's out-of-turn follow-up burst so Delegation can quote it and
+   * dedupe reads by turn number. Kept separate from `turnEnded`: no presence push, retry/cooldown
+   * change, or `onNeedsPerson` (ordinary topics never call it).
+   */
+  recordBackgroundReply(id: ConversationId, end: { text: string; turn?: number }): void {
+    const at = this.deps.clock.now();
+    this.failures.delete(id);
+    const text = end.text.trim();
+    if (text) this.replies.set(id, kept(text, end.turn));
+    else this.replies.delete(id);
+    const line = replyLine(end.text);
+    const outcome: TurnOutcome = { kind: 'done', at, ...(line ? { line } : {}) };
+    this.activity.set(id, { outcome });
+  }
+
+  /**
    * The person did something here — sent a message, `/stop`, `/new`, `/kill`. Calls off a continue
    * that is waiting and forgets the count: from now on they are driving, and a failure after this is
    * the first of a new run.

@@ -7,7 +7,6 @@ import {
   describeWhen,
   formatBashNotify,
   formatDuration,
-  formatInZone,
   formatWakeOn,
   nextSuffix,
   oneLine,
@@ -106,8 +105,7 @@ export type TaskField =
   | 'host'
   | 'timeout'
   | 'notify'
-  | 'wake'
-  | 'until';
+  | 'wake';
 
 const FIELD_KEY = {
   body: 'schedule.field.prompt',
@@ -128,7 +126,6 @@ const FIELD_KEY = {
   timeout: 'schedule.field.timeout',
   notify: 'schedule.field.notify',
   wake: 'schedule.field.wake',
-  until: 'schedule.field.until',
 } as const satisfies Record<TaskField, WorkflowMessageKey>;
 
 const FIELD_ORDER = Object.keys(FIELD_KEY) as TaskField[];
@@ -151,7 +148,6 @@ function fieldKeys(task: ScheduleTask): Record<TaskField, string> {
     tags: (task.tags ?? []).join('\n'),
     priority: String(task.priority ?? 0),
     cwd: run.cwd ?? '',
-    until: task.expiresAt !== undefined ? String(task.expiresAt) : '',
     ...bashKeys(task),
   };
 }
@@ -359,12 +355,10 @@ type RowValues = Partial<Record<ScheduleCardRowKey, string>>;
 
 /** Each row's value as inline markdown, or nothing where the task has none. */
 function rowValues(task: ScheduleTask, now: number, locale: Locale, opensTopics: boolean, iterateName: (id: string) => string): RowValues {
-  const until =
-    task.expiresAt !== undefined ? tWorkflows(locale, 'schedule.card.until', { time: formatInZone(task.expiresAt, task.when.tz) }) : '';
   return {
     name: task.name,
     when: `${describeWhen(task.when, false, locale)}${nextSuffix(task, now, locale)}`,
-    runs: `${describeRun(task.run, locale)}${until}`,
+    runs: describeRun(task.run, locale),
     ...(task.keepContext !== undefined ? { keepContext: task.keepContext } : {}),
     postsTo: postsTo(task, opensTopics, locale),
     ...(task.iterate !== undefined ? { iterate: iterateName(task.iterate) } : {}),

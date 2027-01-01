@@ -21,7 +21,7 @@ It began as a fork of [l0ng-ai/agent-anywhere](https://github.com/l0ng-ai/agent-
 
 | Git Changes & Inline Diff Review | Light Theme & Side Tasks Panel |
 | :---: | :---: |
-| ![Built-in Git Changes viewer with CodeMirror diff, branch/commit modes, and remote file editing](docs/images/webui-changes.png) | ![Light theme with the docked Side Tasks panel for scheduled jobs, sessions, and auto-reviews](docs/images/webui-light-panel.png) |
+| ![Built-in Git Changes viewer with CodeMirror diff, branch/commit modes, and remote file editing](docs/images/webui-changes.png) | ![Light theme with the docked Side Tasks panel for scheduled jobs and sessions](docs/images/webui-light-panel.png) |
 
 ```text
 Web UI · Discord · Telegram · Slack · Lark · QQ · LINE · WeCom · DingTalk   External MCP
@@ -53,16 +53,16 @@ Web UI · Discord · Telegram · Slack · Lark · QQ · LINE · WeCom · DingTal
 
 ### Many machines, many agents
 
-- **Any ACP, polling, or `connect` agent** — Claude Code, Codex, OpenCode, Antigravity, `custom` commands, mailbox-relayed polling agents ([→](docs/mailbox.md)), and persistent TCP `connect` agents with automatic mid-turn reconnect; routed by platform, channel, user, or command. [→](docs/agents.md)
+- **Any ACP or `connect` agent** — Claude Code, Codex, OpenCode, Antigravity, `custom` commands, and persistent TCP `connect` agents with automatic mid-turn reconnect; routed by platform, channel, user, or command. [→](docs/agents.md)
 - **Per-agent controls & telemetry** — live permission levels (`plan`, `ask`, `edits`, `auto`, `full`), custom `quotaCommand` + `/usage`, agent-specific status bar options (e.g. account/effort pickers), context/cost meters, and inline images in agent replies. [→](docs/agents.md)
 - **Remote hosts over SSH** — run agents on any Linux host over a pinned SSH link, declare host-local agents in `pod.yaml`, opt into a pod-to-pod SSH mesh, survive network drops, and switch machines with `/agent`. [→](docs/remote-hosts.md)
-- **Parallel sub-agents & autonomous review** — `/super <job>` splits work across child topics in parallel (with configurable confirmation tiers, `--model` / `--option` selection, and `task-send --forward`) and supports `--review-by` worker↔reviewer loops without waking the coordinator. [→](docs/sub-agents.md)
+- **Parallel sub-agents** — `/super <job>` splits work across child topics in parallel (with configurable confirmation tiers, `--model` / `--option` selection, `--worktree` isolation, and `task-send --forward`). [→](docs/sub-agents.md)
 - **Iterations** — point three agents at a project and let them keep improving it: one picks the next job, one does it, one uses the result and leaves a recording or screenshots as proof. Documentation goes in by itself, the rest waits for your Accept. [→](docs/iterations.md) A newer bundled **Iteration plugin** is also included (off by default — see [Gateway plugins and the iteration plugin](docs/configuration.md#gateway-plugins-and-the-iteration-plugin) to enable it); built-in iterations keep working as before, and old iteration data is not migrated.
 - **External MCP entrance** — expose a bearer-authenticated HTTP MCP endpoint to external web agents: read-only `skills`/`sessions` and card-gated `tasks` by default, `agents:` direct topic attachment, or opt-in `trusted: true` mode for full 7-tool gateway parity. [→](docs/external-mcp.md)
 
 ### Shared memory & automation
 
-- **Self-evolving skill library** — agents create, version, and revert shared skills synced to every host and harness (with optional Git repo sync); an optional reviewer agent automatically distills quiet conversations into skill updates and preference suggestions. [→](docs/skills.md)
+- **Self-evolving skill library** — agents create, version, and revert shared skills synced to every host and harness (with optional Git repo sync). [→](docs/skills.md)
 - **Unified standing instructions** — write global rules (`common.md`) and per-agent layers once; delivered to every host and editable from the Web UI settings page. [→](docs/instructions.md)
 - **Scheduled tasks** — cron or one-shot agent prompts and cross-host bash commands that survive restarts, managed from chat or the Side tasks panel. [→](docs/scheduled-tasks.md)
 - **Searchable conversation archive** — every turn is indexed in local SQLite (FTS5); search via `fleetherd sessions`, 8-character short topic IDs, or one-click reference copy in the Web UI. [→](docs/conversation-history.md)
@@ -133,14 +133,13 @@ Then open `http://<host>:8787`. See [Configuration](docs/configuration.md) for m
 | [Voice messages](docs/voice.md) | OpenAI/Gemini STT, cleanup LLM, Web UI composer dictation |
 | **Many machines, many agents** | |
 | [Agents](docs/agents.md) | harnesses, `connect` TCP agents, permissions, `quotaCommand`, turn hooks |
-| [Agents that only poll](docs/mailbox.md) | mailbox relay for polling-only harnesses |
 | [Remote hosts](docs/remote-hosts.md) | SSH hosts, `pod.yaml`, pod mesh, offline resilience |
-| [Sub-agents](docs/sub-agents.md) | `/super`, parallel child topics, `--review-by` loops, confirmation tiers |
+| [Sub-agents](docs/sub-agents.md) | `/super`, parallel child topics, `--worktree`, confirmation tiers |
 | [Iterations](docs/iterations.md) | a project improved job by job: pick, do, check with proof, accept |
 | [Callers from outside](docs/external-mcp.md) | external HTTP MCP entrance, `sessions`, `agents:`, `trusted` mode |
 | [Running in a container](docs/docker.md) | gateway-only Docker image (`ghcr.io/noir017/fleetherd`) & host wrapper |
 | **Shared & automated** | |
-| [Skills the gateway keeps](docs/skills.md) | shared skill library, Git sync, versioning, auto-review |
+| [Skills the gateway keeps](docs/skills.md) | shared skill library, Git sync, versioning |
 | [Your instructions](docs/instructions.md) | global & per-agent standing instructions and Web UI editor |
 | [Scheduled tasks](docs/scheduled-tasks.md) | cron/one-shot prompts & bash jobs across hosts |
 | [Past conversations](docs/conversation-history.md) | SQLite FTS5 archive, `fleetherd sessions`, short IDs |

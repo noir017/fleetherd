@@ -4,7 +4,6 @@ import { formatTarget } from './conversation.js';
 import type { Locale } from './i18n/index.js';
 import { tWorkflows, type WorkflowMessageKey } from './i18n/workflows.js';
 import {
-  FIXED_SESSION_WINDOW_MS,
   formatInZone,
   longGapOf,
   nextTimeOf,
@@ -14,7 +13,7 @@ import {
   type ScheduleWhen,
 } from './schedule-time.js';
 
-export { FIXED_SESSION_WINDOW_MS, formatDay, formatInZone, parseAt, zonedToEpoch, type ScheduleWhen } from './schedule-time.js';
+export { formatDay, formatInZone, parseAt, zonedToEpoch, type ScheduleWhen } from './schedule-time.js';
 
 /**
  * Scheduled tasks as data: what a task is, when it runs next, whether a late run is still worth
@@ -33,9 +32,8 @@ export { FIXED_SESSION_WINDOW_MS, formatDay, formatInZone, parseAt, zonedToEpoch
  * ── Two kinds, three session modes ───────────────────────────────────────────────────────────
  * - `bash`: a command, run by the daemon itself, its output posted to the target. No agent.
  * - `agent` + `fixed`: the prompt is a turn in ONE conversation — by default the topic it was
- *   registered from — so context accumulates and the user can follow up in place. Limited to a
- *   24-hour window (FIXED_SESSION_WINDOW_MS), after which the task is marked expired: a topic that a
- *   schedule keeps talking into indefinitely grows a context nobody is reading.
+ *   registered from — so context accumulates and the user can follow up in place. Runs until paused,
+ *   deleted, or (for one-shot tasks) done.
  * - `agent` + `new`: every run is a fresh session, in a new topic where the platform can open one.
  *   No window; this is the shape for "every morning".
  * - `agent` + `daily`: the first run of each local day opens a new topic and the rest of that
@@ -420,7 +418,7 @@ export interface ScheduleTask {
   createdAt: number;
   /** Who registered it: the conversation and the platform it was on. */
   createdBy: { conversation: string; platform: string };
-  /** Fixed-session tasks only: the end of the window. */
+  /** Legacy field from when fixed-session tasks had a 24h window; kept only for reading old state files and archiving already-expired tasks. */
   expiresAt?: number;
   /**
    * The PLANNED time of the last run handled — made, skipped or missed. The next run is the first
@@ -455,14 +453,12 @@ export function nextRunOf(task: ScheduleTask, now: number): number | undefined {
  * - `run`    — a run is due. `planned` is the LATEST planned time at or before now: a daemon that
  *              was down across several runs of an every-minute task makes one, not a burst.
  * - `missed` — the latest due run is older than the grace; record it and move on.
- * - `expire` — a fixed-session task whose window has closed.
  * - `done`   — a one-shot task with nothing left to do.
  */
 export type ScheduleDecision =
   | { kind: 'wait'; at: number }
   | { kind: 'run'; planned: number }
   | { kind: 'missed'; planned: number }
-  | { kind: 'expire' }
   | { kind: 'done' };
 
 /** Guard against a pathological catch-up walk (an every-minute cron after a very long outage). */
@@ -476,19 +472,15 @@ export function decide(task: ScheduleTask, now: number, graceMs = CATCH_UP_GRACE
   // not the instant it is saved (which would read as the act of registering having run it).
   const from = task.lastPlannedAt ?? task.createdAt;
   const first = plannedAfter(task.when, from);
-  const pastWindow = (t: number): boolean => task.expiresAt !== undefined && t > task.expiresAt;
 
-  if (first === undefined || pastWindow(first)) {
-    if (task.expiresAt === undefined) return { kind: 'done' };
-    return now >= task.expiresAt ? { kind: 'expire' } : { kind: 'wait', at: task.expiresAt };
-  }
+  if (first === undefined) return { kind: 'done' };
   if (first > now) return { kind: 'wait', at: first };
 
-  // Due. Walk forward to the latest planned time at or before now (still inside the window).
+  // Due. Walk forward to the latest planned time at or before now.
   let latest = first;
   for (let i = 0; i < MAX_CATCH_UP_STEPS; i++) {
     const after = plannedAfter(task.when, latest);
-    if (after === undefined || after > now || pastWindow(after)) break;
+    if (after === undefined || after > now) break;
     latest = after;
   }
   return now - latest <= graceMs ? { kind: 'run', planned: latest } : { kind: 'missed', planned: latest };
@@ -589,27 +581,8 @@ function defaultName(text: string): string {
   return flat.length <= NAME_LIMIT ? flat : `${flat.slice(0, NAME_LIMIT - 1)}…`;
 }
 
-export type ScheduleBuildRefusal = {
-  code: 'fixed-window';
-  kind: 'agent' | 'bash';
-  edited: boolean;
-  expiresAt: number;
-  tz: string;
-};
-
-export class ScheduleRefusalError extends Error {
-  readonly refusal: ScheduleBuildRefusal;
-
-  constructor(message: string, refusal: ScheduleBuildRefusal) {
-    super(message);
-    this.name = 'ScheduleRefusalError';
-    this.refusal = refusal;
-  }
-}
-
-type Built = { ok: true; task: ScheduleTask } | { ok: false; error: string; refusal?: ScheduleBuildRefusal };
-const fail = (error: string, refusal?: ScheduleBuildRefusal): { ok: false; error: string; refusal?: ScheduleBuildRefusal } =>
-  refusal ? { ok: false, error, refusal } : { ok: false, error };
+type Built = { ok: true; task: ScheduleTask } | { ok: false; error: string };
+const fail = (error: string): { ok: false; error: string } => ({ ok: false, error });
 
 /** The fields every kind of task shares, once `when` is known. */
 type TaskBase = Omit<ScheduleTask, 'name' | 'run'>;
@@ -733,16 +706,7 @@ function buildFixedWakingBashTask(
   if (!conv) {
     return fail('a waking --bash task needs one conversation to wake, and this target does not name one under the current session scope');
   }
-  const expiresAt = ctx.now + FIXED_SESSION_WINDOW_MS;
-  const task: ScheduleTask = { ...base, name, run, conversation: conv.key, expiresAt };
-  if (nextRunOf(task, ctx.now) === undefined) {
-    const tz = task.when.tz;
-    return fail(
-      `a waking --bash task only lives ${FIXED_SESSION_WINDOW_MS / 3_600_000}h (until ${formatInZone(expiresAt, tz)} ${tz}) and this schedule has no run before then`,
-      { code: 'fixed-window', kind: 'bash', edited: false, expiresAt, tz }
-    );
-  }
-  return { ok: true, task };
+  return firstRunCheck({ ...base, name, run, conversation: conv.key }, ctx.now);
 }
 
 function validateBashTimeout(timeoutMs: number): string | undefined {
@@ -887,7 +851,7 @@ function checkAgent(agent: string, ctx: NewTaskContext): string | undefined {
   return ctx.agents.includes(agent) ? undefined : `unknown agent "${agent}"; configured: ${ctx.agents.join(', ')}`;
 }
 
-/** One conversation, one agent, 24 hours. */
+/** One conversation, one agent. */
 function buildFixedTask(input: NewTaskInput, prompt: string, ctx: NewTaskContext, base: TaskBase): Built {
   if (input.model !== undefined) {
     return fail(
@@ -910,22 +874,15 @@ function buildFixedTask(input: NewTaskInput, prompt: string, ctx: NewTaskContext
   if (conv.agent !== undefined && conv.agent !== agent) {
     return fail(`that topic is answered by ${conv.agent} and a topic keeps its agent, so a fixed-session task there runs with ${conv.agent}; use --session new to run ${agent}`);
   }
-  const expiresAt = ctx.now + FIXED_SESSION_WINDOW_MS;
   const task: ScheduleTask = {
     ...base,
     name: input.name?.trim() || defaultName(prompt),
     run: { kind: 'agent', agent, prompt, session: 'fixed' },
     conversation: conv.key,
-    expiresAt,
   };
-  if (nextRunOf(task, ctx.now) === undefined) {
-    const tz = task.when.tz;
-    return fail(
-      `a fixed-session task only lives ${FIXED_SESSION_WINDOW_MS / 3_600_000}h (until ${formatInZone(expiresAt, tz)} ${tz}) and this schedule has no run before then; use --session new for a longer-lived one`,
-      { code: 'fixed-window', kind: 'agent', edited: false, expiresAt, tz }
-    );
-  }
-  return withReason(task, input, ctx);
+  const checked = firstRunCheck(task, ctx.now);
+  if (!checked.ok) return checked;
+  return withReason(checked.task, input, ctx);
 }
 
 const KEEP_CONTEXT_MISPLACED =
@@ -1151,11 +1108,6 @@ export interface EditTaskInput {
  *   change itself is announced by the card the service posts.
  * - lastPlannedAt: kept while the time rule is the same, else now (see the comment below). A change
  *   of kind or target is not a change of time: the run planned at 08:00 was handled, whatever ran.
- * - a fixed session's conversation and window (expiresAt): kept only while the task stays a fixed
- *   session in the same conversation. An edit is not a new registration and must not extend how long
- *   a schedule may talk into someone's own conversation. A task that BECOMES a fixed session — from
- *   another mode, or pointed at another conversation — starts talking into that conversation now,
- *   and gets the 24 hours `add` would give it there; one that stops being fixed has no window at all.
  * - a daily task's topic for today (daySession): see withoutStaleDayTopic.
  * - the reason a fixed session gave for a long gap (keepContext): see editedReason.
  *
@@ -1165,20 +1117,10 @@ export function editTask(task: ScheduleTask, input: EditTaskInput, ctx: NewTaskC
   const blocked = editRefusal(task, input);
   if (blocked) return fail(blocked);
 
-  // The rule on long gaps is for the task as it is after the edit, its own window and all (editedReason).
+  // The rule on long gaps is for the task as it is after the edit (editedReason).
   const { longGap: _later, ...plain } = ctx;
   const built = buildTask(mergedInput(task, input), plain);
-  if (!built.ok) {
-    if (
-      built.refusal?.code === 'fixed-window' &&
-      task.expiresAt !== undefined &&
-      isBoundFixedTask(task) &&
-      task.conversation === ctx.targetConversation?.key
-    ) {
-      return fail(built.error, { ...built.refusal, edited: true, expiresAt: task.expiresAt });
-    }
-    return built;
-  }
+  if (!built.ok) return built;
 
   const edited = preserveTask(task, built.task);
   // A new time rule starts now. Carrying the old lastPlannedAt over would let a schedule that
@@ -1187,8 +1129,6 @@ export function editTask(task: ScheduleTask, input: EditTaskInput, ctx: NewTaskC
   // not change is the other half: renaming a task must not swallow a run that is already due.
   const next = sameWhen(task.when, edited.when) ? edited : { ...edited, lastPlannedAt: ctx.now };
 
-  const windowProblem = fixedWindowProblem(next, ctx.now);
-  if (windowProblem) return fail(windowProblem.error, windowProblem.refusal);
   if (next.run.kind === 'bash' && next.run.wake?.max !== undefined && (next.wakes ?? 0) >= next.run.wake.max) {
     return fail(`#${task.id} has already woken ${next.wakes} time(s); raise --wake-max above ${next.wakes}`);
   }
@@ -1241,7 +1181,7 @@ export function rebaseEdit(before: ScheduleTask, edited: ScheduleTask, current: 
  */
 export function editLockOf(task: ScheduleTask): string | undefined {
   if (task.state === 'expired') {
-    return `#${task.id} has expired (a fixed-session task lives ${FIXED_SESSION_WINDOW_MS / 3_600_000}h); add a new task instead`;
+    return `#${task.id} has expired; add a new task instead`;
   }
   if (task.state === 'done') {
     if (task.run.kind === 'bash' && task.run.wake?.max !== undefined && (task.wakes ?? 0) >= task.run.wake.max) {
@@ -1265,8 +1205,7 @@ function editRefusal(task: ScheduleTask, input: EditTaskInput): string | undefin
 /**
  * `buildTask` builds a NEW task: it stamps createdAt, starts at zero runs and has no history. All of
  * that belongs to the task being edited, not to the edit. What the built task says about where and
- * how it runs — its target, its run, a fixed session's conversation — is the edit's, except a fixed
- * session's window, which stays the one it was registered with while it runs in the same conversation.
+ * how it runs — its target, its run, a fixed session's conversation — is the edit's.
  */
 function isBoundFixedTask(task: ScheduleTask): boolean {
   if (task.conversation === undefined) return false;
@@ -1275,9 +1214,8 @@ function isBoundFixedTask(task: ScheduleTask): boolean {
 }
 
 function preserveTask(task: ScheduleTask, built: ScheduleTask): ScheduleTask {
-  const { expiresAt: newWindow, conversation, daySession: _none, ...fresh } = built;
+  const { expiresAt: _drop, conversation, daySession: _none, ...fresh } = built;
   const sameSession = conversation !== undefined && isBoundFixedTask(task) && task.conversation === conversation;
-  const window = sameSession ? task.expiresAt : newWindow;
   const keepWakes =
     built.run.kind === 'bash' &&
     built.run.wake !== undefined &&
@@ -1294,7 +1232,6 @@ function preserveTask(task: ScheduleTask, built: ScheduleTask): ScheduleTask {
     ...(task.lastRun !== undefined ? { lastRun: task.lastRun } : {}),
     ...(task.history !== undefined ? { history: task.history } : {}),
     ...(conversation !== undefined ? { conversation } : {}),
-    ...(window !== undefined ? { expiresAt: window } : {}),
     ...(task.lastPlannedAt !== undefined ? { lastPlannedAt: task.lastPlannedAt } : {}),
     ...(task.daySession !== undefined ? { daySession: task.daySession } : {}),
     ...(task.alertTopic !== undefined ? { alertTopic: task.alertTopic } : {}),
@@ -1314,30 +1251,6 @@ export function sameWork(a: ScheduleTask, b: ScheduleTask): boolean {
   const [x, y] = [a.run, b.run];
   if (x.kind === 'bash' || y.kind === 'bash') return x.kind === 'bash' && y.kind === 'bash' && x.command === y.command && x.cwd === y.cwd && x.host === y.host;
   return x.prompt === y.prompt && x.agent === y.agent && x.model === y.model && x.cwd === y.cwd && x.session === y.session && a.conversation === b.conversation;
-}
-
-/**
- * buildTask checked the window it would have given a NEW task (24h from now); a task that keeps the
- * one it was registered with may have less left. Returns the refusal, or undefined.
- */
-function fixedWindowProblem(task: ScheduleTask, now: number): { error: string; refusal: ScheduleBuildRefusal } | undefined {
-  if (task.expiresAt === undefined) return undefined;
-  const first = nextRunOf({ ...task, state: 'active' }, now);
-  if (first !== undefined && first <= task.expiresAt) return undefined;
-  if (task.run.kind === 'bash') {
-    return {
-      error:
-        `a waking --bash task lives until ${formatInZone(task.expiresAt, task.when.tz)} ${task.when.tz} (24h from registration) and the new schedule has no run before then; ` +
-        `\`fleetherd schedule rm ${task.id}\` and add a new task instead`,
-      refusal: { code: 'fixed-window', kind: 'bash', edited: true, expiresAt: task.expiresAt, tz: task.when.tz },
-    };
-  }
-  return {
-    error:
-      `a fixed-session task lives until ${formatInZone(task.expiresAt, task.when.tz)} ${task.when.tz} (24h from registration) and the new schedule has no run before then; ` +
-      `\`fleetherd schedule rm ${task.id}\` and add it again with --session new for a longer-lived one`,
-    refusal: { code: 'fixed-window', kind: 'agent', edited: true, expiresAt: task.expiresAt, tz: task.when.tz },
-  };
 }
 
 /**
@@ -1652,16 +1565,6 @@ export function runNoticeText(task: ScheduleTask, planned: number, locale: Local
   });
 }
 
-/** Posted where a fixed-session task ran, when its window closes. */
-export function taskExpiredText(task: ScheduleTask, locale: Locale = 'en'): string {
-  return tWorkflows(locale, 'schedule.expired', {
-    id: task.id,
-    name: task.name,
-    hours: FIXED_SESSION_WINDOW_MS / 3_600_000,
-    runs: task.runs,
-  });
-}
-
 /** Posted where a waking bash task ran, when it hits its wake cap and ends. */
 export function taskWakeCapText(task: ScheduleTask, locale: Locale = 'en'): string {
   const max = task.run.kind === 'bash' ? (task.run.wake?.max ?? 0) : 0;
@@ -1695,7 +1598,6 @@ export function taskView(task: ScheduleTask, now: number, opts: { detail?: boole
     iterate: iterateCell(task, opts.iterate),
     last: task.lastRun ? `${task.lastRun.status} ${formatInZone(task.lastRun.at, tz)}${task.lastRun.error ? ` (${task.lastRun.error})` : ''}` : '',
     count: task.runs,
-    expires: task.expiresAt !== undefined ? formatInZone(task.expiresAt, tz) : '',
     here: opts.here !== undefined && (task.createdBy.conversation === opts.here || task.conversation === opts.here),
   };
   if (!opts.detail) return view;

@@ -130,7 +130,7 @@ describe('externalAction: tasks', () => {
   it('says the action is missing, and what the call carried instead, when a model leaves it out', () => {
     // The shape a web agent sent on 2026-11-27: every field of new but the action.
     expect(() => externalAction('tasks', { agent: 'cc', cwd: 'repo', text: 'do it', title: '', topic: 'c1000000' }, { trusted: true })).toThrow(
-      'tasks: action is required — one of open, agents, new, send, list, status, read, stop, verdict; this call carried only agent, cwd, text, topic'
+      'tasks: action is required — one of open, agents, new, send, list, status, read, stop; this call carried only agent, cwd, text, topic'
     );
     for (const action of [undefined, null, '']) {
       expect(() => externalAction('tasks', { action })).toThrow(/^tasks: action is required — one of open, agents, new, list, status, read, stop$/);
@@ -306,32 +306,11 @@ describe('externalToolDefinition', () => {
       action: { kind: 'task-send', topic: 'web:main/c1000000', text: 'Continue', interrupt: true, forward: 'web:main/c2000000' },
     });
     expect(
-      externalAction(
-        'tasks',
-        { action: 'new', topic: 'web:main/aaaaaaaa', text: 'Ship it', agent: 'cc', reviewBy: 'codex', review: 'Check diff', rounds: 2 },
-        trusted
-      )
-    ).toMatchObject({
-      kind: 'task',
-      in: 'web:main/aaaaaaaa',
-      action: { kind: 'task-new', agent: 'cc', text: 'Ship it', reviewBy: 'codex', review: 'Check diff', rounds: 2 },
-    });
-    expect(
       externalAction('tasks', { action: 'read', topic: 'c1000000', role: 'agent', turns: 2, grep: 'ok' }, trusted)
     ).toMatchObject({
       kind: 'task',
       action: { kind: 'task-read', topic: 'c1000000', role: 'agent', turns: 2, grep: 'ok' },
     });
-    for (const verdict of ['pass', 'nits', 'changes'] as const) {
-      expect(externalAction('tasks', { action: 'verdict', topic: 'web:main/aaaaaaaa', verdict }, trusted)).toEqual({
-        kind: 'task',
-        in: 'web:main/aaaaaaaa',
-        action: { kind: 'task-verdict', verdict },
-      });
-    }
-    expect(() => externalAction('tasks', { action: 'verdict', verdict: 'pass' }, trusted)).toThrow(/verdict needs topic/);
-    expect(() => externalAction('tasks', { action: 'verdict', topic: 'web:main/aaaaaaaa', verdict: 'maybe' }, trusted)).toThrow(/pass, nits, or changes/);
-    expect(() => externalAction('tasks', { action: 'verdict', topic: 'web:main/aaaaaaaa', verdict: 'pass' })).toThrow(/action must be one of/);
     const topic = (externalToolDefinition('schedule', trusted).inputSchema as { properties: { topic: { description: string } } }).properties.topic;
     expect(topic.description).toMatch(/Pass it with every background, add, edit, pause, resume and rm, also when channel is given/);
     expect(externalAction('schedule', { topic: 'web:main/aaaaaaaa', action: 'list' }, trusted)).toEqual({

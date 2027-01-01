@@ -182,7 +182,6 @@ export interface TaskRow {
   readonly workTopicId?: string;
   readonly reviewTopicId?: string;
   readonly runState?: string;
-  readonly takenOver?: { readonly by: ActorRef; readonly at: number; readonly reason?: string };
   readonly gaps?: readonly string[];
   readonly review?: Verdict;
   readonly accepted?: boolean;
@@ -279,7 +278,6 @@ export interface Run {
   readonly error?: Said;
   readonly reason?: string;
   readonly brief?: string;
-  readonly takenOver?: { readonly by: ActorRef; readonly at: number; readonly reason?: string };
   readonly outputRev?: number;
   readonly startedAt: number;
   readonly endedAt?: number;
@@ -338,86 +336,6 @@ export interface HistoryItem {
   readonly actor?: ActorRef;
   readonly text?: string;
   readonly data?: unknown;
-}
-
-export interface MemorySource {
-  readonly kind: string;
-  readonly ref?: string;
-  readonly note?: string;
-}
-
-export interface MemoryNote {
-  readonly space: string;
-  readonly key: string;
-  readonly title?: string;
-  readonly category?: string;
-  readonly tags?: readonly string[];
-  readonly content: string;
-  readonly pinned: boolean;
-  readonly priority: number;
-  readonly archived: boolean;
-  readonly version: number;
-  readonly createdBy: string;
-  readonly createdById?: string;
-  readonly updatedBy: string;
-  readonly updatedById?: string;
-  readonly humanProtected: boolean;
-  readonly source: MemorySource;
-  readonly createdAt: number;
-  readonly updatedAt: number;
-  readonly archivedAt?: number;
-}
-
-export interface MemoryRevision {
-  readonly id: number;
-  readonly space: string;
-  readonly key: string;
-  readonly version: number;
-  readonly op: string;
-  readonly title?: string;
-  readonly category?: string;
-  readonly tags?: readonly string[];
-  readonly content: string;
-  readonly pinned: boolean;
-  readonly priority: number;
-  readonly archived: boolean;
-  readonly author: string;
-  readonly authorId?: string;
-  readonly source: MemorySource;
-  readonly createdAt: number;
-}
-
-export interface MemoryListResult {
-  readonly iteration: string;
-  readonly space: string;
-  readonly notes: readonly MemoryNote[];
-  readonly total: number;
-  readonly hasMore: boolean;
-}
-
-export interface MemoryNoteResult {
-  readonly iteration: string;
-  readonly space: string;
-  readonly note: MemoryNote;
-  readonly revisions?: readonly MemoryRevision[];
-}
-
-export interface MemoryPutResult {
-  readonly iteration: string;
-  readonly space: string;
-  readonly note: MemoryNote;
-  readonly created?: boolean;
-  readonly deduplicated?: boolean;
-}
-
-export interface MemoryDeleteResult {
-  readonly iteration: string;
-  readonly space: string;
-  readonly key: string;
-  readonly mode: string;
-  readonly version: number;
-  readonly note?: MemoryNote;
-  readonly deduplicated?: boolean;
 }
 
 export interface Failure {

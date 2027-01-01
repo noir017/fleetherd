@@ -117,11 +117,22 @@ func taken(o store.Output) bool {
 // has not passed.
 func needsAnyway(c store.Config, t store.Task, o store.Output) bool {
 	v := o.Review
-	if v != nil && v.By.Kind != string(ActorHuman) && personOnly(c, t, o) {
-		v = nil
-	}
 	passed := v != nil && v.Decision == verdictPass
 	return t.Phase == store.PhaseWork || (v != nil && !passed) || (needsReview(c, t) && !passed)
+}
+
+func refuseSelfDecide(ctx context.Context, tx *store.Tx, t store.Task, out store.Output, a Actor) error {
+	if a.Kind != ActorAgent || a.ID == "" || out.RunID == "" {
+		return nil
+	}
+	maker, err := tx.Run(ctx, out.RunID)
+	if err != nil {
+		return err
+	}
+	if maker.TopicID == a.ID {
+		return refuse(RefusedDenied, say("self_decide", "task", t.ID), "the session that worked on task %s cannot decide on its own output", t.ID)
+	}
+	return nil
 }
 
 // Accept is the person taking one version in. A version review did not pass is taken in only "anyway", and the
@@ -130,6 +141,9 @@ func (e *Engine) Accept(ctx context.Context, a Actor, in DecideInput) (Changed, 
 	return e.decide(ctx, a, OpAccept, in, func(tx *store.Tx, it store.Iteration, t store.Task) error {
 		out, err := current(ctx, tx, it, t, in.OutputRev)
 		if err != nil || taken(out) {
+			return err
+		}
+		if err := refuseSelfDecide(ctx, tx, t, out, a); err != nil {
 			return err
 		}
 		if busy, err := working(ctx, tx, it, t.ID, store.RoleWork); err != nil || busy {
@@ -168,6 +182,9 @@ func (e *Engine) Reject(ctx context.Context, a Actor, in DecideInput) (Changed, 
 	return e.decide(ctx, a, OpReject, in, func(tx *store.Tx, it store.Iteration, t store.Task) error {
 		out, err := current(ctx, tx, it, t, in.OutputRev)
 		if err != nil {
+			return err
+		}
+		if err := refuseSelfDecide(ctx, tx, t, out, a); err != nil {
 			return err
 		}
 		if busy, err := working(ctx, tx, it, t.ID, store.RoleWork); err != nil || busy {

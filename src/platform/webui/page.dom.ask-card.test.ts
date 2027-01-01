@@ -554,7 +554,7 @@ describe('webui page: a form\'s card', () => {
       h.doc.dispatchEvent(new h.window.Event('pointerdown'));
       h.el('input').focus();
       expect(h.doc.activeElement).toBe(h.el('input'));
-      await saved();
+      await saved(h, T);
       expect(JSON.stringify(await h.cached(T))).not.toContain('s3cret');
       expect(JSON.stringify({ ...h.window.localStorage })).not.toContain('s3cret');
     }
@@ -632,7 +632,7 @@ describe('webui page: a form\'s card', () => {
       await h.click(`[data-topic="${T}"]`);
       await h.emit(sync(T, [message('m0', '<p>before</p>'), taken(), message('m2', '<p>on</p>')], [T, OTHER]));
       expect(left(h)).toEqual(LEFT);
-      await saved();
+      await saved(h, T, (r) => r.list.some((m) => m.id === 'm2'));
       const kept = JSON.stringify([await h.cached(T), { ...h.window.localStorage }, { ...h.window.sessionStorage }, h.calls]);
       expect(kept).toContain('m1');
       expect(kept).not.toMatch(/ada@example|s3cret/);

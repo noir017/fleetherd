@@ -9,10 +9,10 @@ which the harnesses' own schedulers do not.
 
 | kind | what runs | where it answers |
 |---|---|---|
-| prompt, **fixed session** (default) | a turn in this conversation, by its agent — context accumulates, you can follow up in place | here, for **24 h** from registration; then it is marked expired |
-| prompt, **new session** | a fresh session each run, by any agent | a new topic per run where the platform can open one without a message (the web UI, a Telegram forum group), else this chat; no time limit |
-| prompt, **daily session** | one session per day: the first run opens it, later runs that day join it | its own topic per day, named with the date; needs a platform that can open a topic without a message (the web UI, a Telegram forum group); no time limit |
-| **bash** | a command, run by the gateway itself — no agent (or wakes the conversation's agent with `--wake`) | exit code, duration and the end of the output, long output attached — in a new topic per run where the platform can open one, unless `--channel` names a conversation to post into (or `--session daily` asks for one topic a day); with `--wake`, matching runs post here and also wake the agent for up to 24 h |
+| prompt, **fixed session** (default) | a turn in this conversation, by its agent — context accumulates, you can follow up in place | here |
+| prompt, **new session** | a fresh session each run, by any agent | a new topic per run where the platform can open one without a message (the web UI, a Telegram forum group), else this chat |
+| prompt, **daily session** | one session per day: the first run opens it, later runs that day join it | its own topic per day, named with the date; needs a platform that can open a topic without a message (the web UI, a Telegram forum group) |
+| **bash** | a command, run by the gateway itself — no agent (or wakes the conversation's agent with `--wake`) | exit code, duration and the end of the output, long output attached — in a new topic per run where the platform can open one, unless `--channel` names a conversation to post into (or `--session daily` asks for one topic a day); with `--wake`, matching runs post here and also wake the agent |
 
 Output can go to any chat the gateway has answered in, on any platform (`fleetherd
 channels` lists them). A run the gateway missed by less than an hour — it was restarting — is
@@ -34,7 +34,7 @@ folded away.
 
 A model keeps a conversation it has just read in a cache for a while, commonly up to an hour. A prompt that runs in the same
 conversation after that pays full price to read all of it again. So when an agent registers a **fixed-session** prompt whose
-first run is more than **50 minutes** away, or two of whose runs in its 24 hours are further apart than that, the gateway
+first run is more than **50 minutes** away, or two of whose runs are further apart than that, the gateway
 turns it down once and says what to do instead: use `--session new` (or `daily`, when it recurs) and write the background
 into the prompt, because a new session cannot see the conversation. `--at +30m` and `*/30 * * * *` are not affected; `--at +3h`
 and `0 */3 * * *` are.
@@ -65,7 +65,7 @@ be registered there, or post to a topic you have since deleted:
 
 - **Results** get a topic of their own. Each run opens a new one, as `--session new` does, whether the
   task asked for that or not. With `--wake`, the agent is woken in it.
-- **Failures** that have no topic, runs that were skipped or missed, and a task that expired are said
+- **Failures** that have no topic, and runs that were skipped or missed, are said
   in the task's alert topic, `⏰ <name> · alerts`. It is opened the first time there is something to
   say, used from then on, and opened again if you delete it. No agent runs in it, and it stays when
   the task is deleted. You find it under **Sessions**, with the task's runs.
@@ -193,12 +193,12 @@ An agent waiting for it (`schedule background`, `--wake`) is woken once with the
 - **If the command had ended and only its agent was still at work on the result**, the run is recorded the
   way the command ended, and the agent is not woken a second time.
 
-A task that is over — its one run made, or its 24 hours up, paused or not — stays in the list for a
+A task that is over — its one run made, or its wake limit reached — stays in the list for a
 day and is then **archived**. `list` leaves archived tasks out and says how many there are;
 `fleetherd schedule list --archived [n]` shows the last `n` to end (50 by default). `show`, `log` and
 `rm` still take an archived task's id, but it cannot run or be changed again: add a new one. The
 archive keeps a task, with its run logs, for 180 days, or less when all of it passes 200 MB — the
-oldest go first. Deleting a task deletes its logs within the hour. A paused task with no time limit
+oldest go first. Deleting a task deletes its logs within the hour. A paused task
 is never archived. Resuming a paused one-time task whose scheduled time has already passed is
 refused and leaves it paused so you can edit it to a future time first.
 
@@ -240,9 +240,7 @@ rule: a task edited to a time that already passed today waits for tomorrow inste
 once. Anything you do not give stays, where the task's new shape has a place for it: a task turned
 into a fixed session leaves its own directory and model behind (its topic's apply), one turned into
 a command leaves its agent and model, and one turned into a prompt task leaves its timeout. A
-fixed-session task keeps its 24-hour window while it stays in the same conversation; one that
-becomes a fixed session — from another mode, or moved to another conversation — gets 24 hours from
-the edit, as a new one would. A moved task's card is posted where it posted before as well as where
+moved task's card is posted where it posted before as well as where
 it posts now, and names `Posts to` among what changed. A daily task whose agent, directory or target changes cannot go on in the topic it
 already opened today — a topic keeps its agent and its directory — so the next run opens a new topic
 for the rest of the day, and the earlier one is left as it is.
@@ -292,9 +290,8 @@ nothing else.
 - **Stop-loss (`--wake-max <n>`)**: caps how many times the task may wake the agent (default **3**,
   max **100**), after which the task transitions to `done` and posts a notice, preventing an
   unbounded watch → fix → watch loop.
-- **Lifetime and safety**: like a fixed-session prompt task, a waking bash task targets one
-  conversation, lives **24 h** from registration (or from an edit that enables waking or moves it to
-  another conversation), is refused on external coordination topics, and runs the woken turn under
+- **Safety**: like a fixed-session prompt task, a waking bash task targets one
+  conversation, is refused on external coordination topics, and runs the woken turn under
   the agent's configured permission level.
 
 Worked examples:

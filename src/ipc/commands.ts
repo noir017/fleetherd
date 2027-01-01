@@ -145,30 +145,30 @@ export const HELP_TOPICS: HelpTopic[] = [
     name: 'schedule',
     summary: 'Scheduled and recurring tasks that survive restarts — an agent prompt or a bash command, output to any chat',
     quick: [
-      ['fleetherd schedule background --bash "make release" --timeout 2h', 'a command longer than this turn, run now outside it; you are woken here with its result'],
-      ['fleetherd schedule add --at +30m --prompt "Check the deploy and report"', 'once, as a turn in this conversation'],
-      ['fleetherd schedule add --cron "0 8 * * *" --session new --prompt - <<\'EOF\'', 'every day at 08:00, a fresh session each run; the prompt on stdin'],
-      ['fleetherd schedule add --cron "*/10 * * * *" --bash "./check.sh" --notify nonzero', 'a command every 10 minutes, the person told only when it fails'],
-      ['fleetherd schedule list', 'every task, its next run and last result; show <id> for one and its recent runs'],
-      ['fleetherd schedule run <id> --wait', 'run it once now and wait for the result'],
-      ['fleetherd schedule edit <id> --at 09:00', 'change a task in place, with any option add takes'],
-      ['fleetherd schedule rm <id>', 'delete it; pause <id> and resume <id> stop and restart it'],
-      ['fleetherd schedule fail "<why>"', 'inside a scheduled run that cannot do its job (a tool missing, no data): record it failed'],
+      ['fh schedule background --bash "make release" --timeout 2h', 'a command longer than this turn, run now outside it; you are woken here with its result'],
+      ['fh schedule add --at +30m --prompt "Check the deploy and report"', 'once, as a turn in this conversation'],
+      ['fh schedule add --cron "0 8 * * *" --session new --prompt - <<\'EOF\'', 'every day at 08:00, a fresh session each run; the prompt on stdin'],
+      ['fh schedule add --cron "*/10 * * * *" --bash "./check.sh" --notify nonzero', 'a command every 10 minutes, the person told only when it fails'],
+      ['fh schedule list', 'every task, its next run and last result; show <id> for one and its recent runs'],
+      ['fh schedule run <id> --wait', 'run it once now and wait for the result'],
+      ['fh schedule edit <id> --at 09:00', 'change a task in place, with any option add takes'],
+      ['fh schedule rm <id>', 'delete it; pause <id> and resume <id> stop and restart it'],
+      ['fh schedule fail "<why>"', 'inside a scheduled run that cannot do its job (a tool missing, no data): record it failed'],
     ],
     notes: [
       'Use this rather than a scheduling tool built into your own harness: those live inside your process, which the gateway stops after an idle hour and on every restart. Tasks here are kept on disk by the gateway and run from it. A wait longer than this turn, or a check whose result should arrive later as a message, is a task here — a background process your shell starts dies with the session.',
       'When the time, the time zone, or where the output should go is not clear from what the user said, ask before adding. The gateway posts a card with the task\'s details when it is registered, changed or deleted — in this conversation and in the one the task posts to, with the prompt in full — and the user can list, pause and delete tasks with /setting schedule.',
       '`background --bash <command>` runs a command now, outside your session, and wakes you in this conversation with its exit code and the end of its output when it ends — for anything longer than this turn can wait (a build, a backup, a batch job), instead of a background process of your own that you poll or that dies with the session. It is a one-time waking --bash task (`--at +1s --wake`) with --timeout 1h unless given, so `show`, `log` and the web UI list it like one; it also takes --name, --tag, --priority, --cwd, --host, --wake-prompt and --channel. While it runs, the web UI shows it in the conversation\'s background tasks, and `show <id>` says how long it has been going. End your turn after starting it; do not poll.',
-      '--prompt with --session fixed (the default): each run is a turn in THIS conversation (or the one --channel names), with the agent answering it — context accumulates and the user can follow up in place. A fixed-session task lives 24h from registration, then expires; anything longer needs --session new.',
-      '--keep-context "<why>" (on --prompt with --session fixed): a run that comes long after the last turn finds the model\'s cache of the conversation expired, and the whole conversation is read again at full price. So a fixed-session prompt whose first run is further away than a limit the person sets (50m by default), or two of whose runs in its 24h are further apart than that, is refused without a reason: use --session new instead (or daily, when it recurs), with the background it needs written into the prompt, since a new session cannot see this conversation. When it really has to run in this conversation, say why in at most 200 characters: it is registered and runs as any other, and the reason is shown on its card and in `show`. On edit this is asked only when the time, the session, the conversation or the kind of task changes, and a reason given before stands while the task stays in its conversation. A schedule tool has no such parameter: give it here, on the command line.',
+      '--prompt with --session fixed (the default): each run is a turn in THIS conversation (or the one --channel names), with the agent answering it — context accumulates and the user can follow up in place.',
+      '--keep-context "<why>" (on --prompt with --session fixed): a run that comes long after the last turn finds the model\'s cache of the conversation expired, and the whole conversation is read again at full price. So a fixed-session prompt whose first run is further away than a limit the person sets (50m by default), or two of whose runs are further apart than that, is refused without a reason: use --session new instead (or daily, when it recurs), with the background it needs written into the prompt, since a new session cannot see this conversation. When it really has to run in this conversation, say why in at most 200 characters: it is registered and runs as any other, and the reason is shown on its card and in `show`. On edit this is asked only when the time, the session, the conversation or the kind of task changes, and a reason given before stands while the task stays in its conversation. A schedule tool has no such parameter: give it here, on the command line.',
       '--prompt with --session new: every run is a fresh session, in a new topic where the platform can open one without a message (web UI, Telegram forum groups), otherwise posted straight into the chat. --agent picks who answers; --cwd where it starts.',
       '--prompt with --session daily: the first run of each day opens a new topic, and later runs that day join it — one conversation per day, named with the date. The day is counted in --tz, by each run\'s planned time, so a catch-up after midnight joins the day it was meant for. Needs --cron and a platform that can open a topic with no message to reply to (web UI, Telegram forum groups); --agent and --cwd work as with new.',
-      '--model names the model a --session new or daily task\'s conversations use. A fixed-session task runs in this conversation and keeps the model /model set here, so --model there is refused. The id must be in the agent\'s own /model list — `fleetherd task-agents <agent>` prints it, so read it there rather than guessing: a name it does not offer is refused when the task is added, with the list, and a run that cannot apply the model fails with the reason instead of quietly using another.',
-      '--bash: the gateway runs the command with `bash -lc` in --cwd (default: your working directory) and posts the exit code, duration and the end of the output; long output is attached as a file. --timeout takes a duration with a unit (ms, s, m, h, e.g. 90s, 10m, 1h; default 10m, at most 6h). Without --wake, --session or --channel, each run\'s output opens a new topic (--session new) where the platform can open one (web UI, Telegram forum groups), not this conversation; to post every run into one conversation, name it with --channel. --session daily opens one topic a day and reuses it. --notify says which runs the person is told of: always (default), never (silent), nonempty, zero, nonzero, or exit codes (e.g. 1,2). On the web UI every run has a topic all the same, one per run or one a day, and one --notify does not pick is kept there quietly: not unread, not pushed, not marked failed. A task that posts into a topic named with --channel posts there by --notify, and leaves a quiet copy a day beside. In other chat apps a run it does not pick posts nothing. --notify-channel fans output out to extra channels (comma-separated ids from `fleetherd channels`).',
-      '--wake (on --bash): wake an agent with the run\'s output tail under a one-line `↳ Scheduled task "<name>" · exit <code> · <duration>` label (plus optional --wake-prompt). --wake-on picks which runs wake it: any (default with --wake), zero, nonzero, nonempty, or comma-separated exit codes such as 1,2 (non-waking runs stay quiet in chat unless --notify says otherwise; pass --wake-on off on edit to disable waking). With --session fixed (default), lifetime is 24h and --wake-max defaults to 3 (max 100). With --session new or --session daily, there is no 24h limit, --wake-max is optional (unlimited when omitted), and --agent / --model pick who handles the wake.',
+      '--model names the model a --session new or daily task\'s conversations use. A fixed-session task runs in this conversation and keeps the model /model set here, so --model there is refused. The id must be in the agent\'s own /model list — `fh task-agents <agent>` prints it, so read it there rather than guessing: a name it does not offer is refused when the task is added, with the list, and a run that cannot apply the model fails with the reason instead of quietly using another.',
+      '--bash: the gateway runs the command with `bash -lc` in --cwd (default: your working directory) and posts the exit code, duration and the end of the output; long output is attached as a file. --timeout takes a duration with a unit (ms, s, m, h, e.g. 90s, 10m, 1h; default 10m, at most 6h). Without --wake, --session or --channel, each run\'s output opens a new topic (--session new) where the platform can open one (web UI, Telegram forum groups), not this conversation; to post every run into one conversation, name it with --channel. --session daily opens one topic a day and reuses it. --notify says which runs the person is told of: always (default), never (silent), nonempty, zero, nonzero, or exit codes (e.g. 1,2). On the web UI every run has a topic all the same, one per run or one a day, and one --notify does not pick is kept there quietly: not unread, not pushed, not marked failed. A task that posts into a topic named with --channel posts there by --notify, and leaves a quiet copy a day beside. In other chat apps a run it does not pick posts nothing. --notify-channel fans output out to extra channels (comma-separated ids from `fh channels`).',
+      '--wake (on --bash): wake an agent with the run\'s output tail under a one-line `↳ Scheduled task "<name>" · exit <code> · <duration>` label (plus optional --wake-prompt). --wake-on picks which runs wake it: any (default with --wake), zero, nonzero, nonempty, or comma-separated exit codes such as 1,2 (non-waking runs stay quiet in chat unless --notify says otherwise; pass --wake-on off on edit to disable waking). With --session fixed (default), --wake-max defaults to 3 (max 100). With --session new or --session daily, --wake-max is optional (unlimited when omitted), and --agent / --model pick who handles the wake.',
       '--at takes +30m / +2h / 08:00 (the next time the clock reads that) / "2026-10-01 08:00" / an ISO time with a zone. --cron takes 5 fields (minute hour day month weekday); several 5-field expressions separated by `;` are one schedule that runs at whichever comes next (`0 9 * * *; 0 15 * * *` is twice a day). Both are read in --tz, default the gateway\'s own zone.',
-      'For a long prompt, pass `--prompt -` and pipe it or use a heredoc (`fleetherd schedule add ... --prompt - <<\'EOF\'` or `< prompt.md`). Works on both local and remote hosts.',
-      '--channel is where output goes (ids from `fleetherd channels`); default this conversation — for a --bash task without --wake, a new topic per run instead. On edit it moves the task there.',
+      'For a long prompt, pass `--prompt -` and pipe it or use a heredoc (`fh schedule add ... --prompt - <<\'EOF\'` or `< prompt.md`). Works on both local and remote hosts.',
+      '--channel is where output goes (ids from `fh channels`); default this conversation — for a --bash task without --wake, a new topic per run instead. On edit it moves the task there.',
       'A run missed while the gateway was down is made once if it is less than an hour late, otherwise recorded as missed. A run that comes due while the previous one is still going is skipped. A run that is missed, skipped or fails says so in the conversation it posts to, once per reason — silence now means it ran. Where that takes no messages (`web:main` with no topic, or a topic since deleted), each run opens a topic for its result, and the rest is said in an alert topic the task keeps.',
       '`add` and `show` print the task id; `list` shows every task with its next run and last result; `show` also prints the last 20 runs with their time, result, duration and the topic each output went to; pause / resume / run / rm take the id.',
       'A task that has ended (done or expired) is archived a day later: `list` leaves it out and says how many there are, `list --archived [n]` shows the newest n, and show, log and rm still take its id. It cannot be run or changed any more; add a new one instead. The archive keeps a task for 180 days, less when it passes 200 MB.',
@@ -177,7 +177,7 @@ export const HELP_TOPICS: HelpTopic[] = [
       '`fail "<why>"`, from inside a scheduled run\'s own turn, records that run as failed with your reason. Call it when you cannot do what the task asks — a tool is missing, the data is not available, a service is down — as well as saying so in your reply: a run that ends with a reply is otherwise recorded as ok. The reason shows in `show`, in `list`\'s last result and in the line the chat gets. Anywhere else it is refused.',
       '--priority <n> orders a task\'s sessions in the web UI: any integer, default 0, higher first; the page folds the tasks below a threshold set on its settings page (default: below 0). Use it to push routine output (a log every few minutes) down and what someone must read up. edit --priority 0 puts it back.',
       '--tag labels a task for the web UI\'s task list: one comma-separated list, at most 5 tags of up to 24 characters each. A tag is letters (Chinese included), digits and - _ . / — no spaces or commas; it is trimmed and lowercased. edit replaces the whole set; --tag "" clears it.',
-      '`edit <id> [options]` changes a task in place, with any option add takes: --prompt on a --bash task makes it a prompt task (and --bash the reverse), --session changes the mode, --channel moves where it posts. What is not given stays, where the task\'s new shape still has a place for it: a task turned into a fixed session drops its own --cwd and --model (its topic\'s apply), and one turned into --bash drops its agent and model. The id, the tags, the run count, the history and the last result stay; the next run is recomputed from now under a new time rule. A task that becomes a fixed session, or moves to another conversation as one, gets 24h from the edit; one that stays in its conversation keeps its window. The gateway posts the updated card where it posts now, and where it posted before when --channel moved it. A daily task whose agent, directory or target changes opens a new topic for the rest of today; the day\'s earlier topic is left as it is.',
+      '`edit <id> [options]` changes a task in place, with any option add takes: --prompt on a --bash task makes it a prompt task (and --bash the reverse), --session changes the mode, --channel moves where it posts. What is not given stays, where the task\'s new shape still has a place for it: a task turned into a fixed session drops its own --cwd and --model (its topic\'s apply), and one turned into --bash drops its agent and model. The id, the tags, the run count, the history and the last result stay; the next run is recomputed from now under a new time rule. The gateway posts the updated card where it posts now, and where it posted before when --channel moved it. A daily task whose agent, directory or target changes opens a new topic for the rest of today; the day\'s earlier topic is left as it is.',
       'A task\'s --cwd is a path on one machine, and the task runs on its agent\'s machine. A --cwd you give without --host is read as a path on the machine this command runs on; for an agent on another host, either run the command from a conversation there, or give --host <that host> — which also checks the directory exists there, and with no --cwd lets the task start in that machine\'s own directory. A fixed-session task has no directory of its own. A --bash task runs where the agent that registers it does, unless --host names another machine; edit --host moves it. `--host gateway` is the gateway\'s own machine, and under default confirmation (`delegation.confirm` not `false`) a --bash task may be put there only by a person (the web UI\'s Scheduled page) or by an agent that runs on that machine; when `delegation.confirm` is `false`, an own agent on a host may register and edit one too (non-hosted external callers are still refused, and gateway secrets are never passed to the command).',
       'A task\'s results can go on the list of an iteration as well: `iterate` in list and show says which. When `delegation.confirm` is `false`, an authorized agent may pass `--iterate <id>` on add or edit (`--iterate none` to disconnect) and edit what a connected task runs; under `true` or `first`, only the person can connect a task or change what it runs on the web UI, while its time, name, tags and the rest can still be changed from here.',
       'Where you have a schedule tool, it is this same command.',
@@ -195,7 +195,7 @@ export const HELP_TOPICS: HelpTopic[] = [
     name: 'history',
     summary: 'Read earlier messages in the chat',
     notes: [
-      'Use it when the user refers to something outside your context ("the file I sent above"). Content is cut at 500 characters per message; `--fields attachments` adds the attachment URLs. A web UI one (f/<id>) is fetched with `fleetherd fetch-file <url>`, not curl.',
+      'Use it when the user refers to something outside your context ("the file I sent above"). Content is cut at 500 characters per message; `--fields attachments` adds the attachment URLs. A web UI one (f/<id>) is fetched with `fh fetch-file <url>`, not curl.',
       'Page further back with --before <the oldest messageId you have>. count: 0 means the channel really is empty.',
     ],
   },
@@ -203,12 +203,12 @@ export const HELP_TOPICS: HelpTopic[] = [
     name: 'sessions',
     summary: 'Search every earlier conversation the gateway has carried — all agents, all platforms',
     quick: [
-      ['fleetherd sessions search "deploy failed" -d 7', 'conversations that mention it, in the last 7 days'],
-      ['fleetherd sessions read <session> --around <message>', 'the messages around a search hit'],
-      ['fleetherd sessions read <session> --reply', 'its last finished reply, whole'],
-      ['fleetherd sessions read <session> --since <message> --limit 20', 'the next 20 rows after a message'],
-      ['fleetherd sessions list -d 3', 'the conversations of the last 3 days'],
-      ['fleetherd sessions send <session> "The build is green"', 'a one-way message to another conversation\'s agent'],
+      ['fh sessions search "deploy failed" -d 7', 'conversations that mention it, in the last 7 days'],
+      ['fh sessions read <session> --around <message>', 'the messages around a search hit'],
+      ['fh sessions read <session> --reply', 'its last finished reply, whole'],
+      ['fh sessions read <session> --since <message> --limit 20', 'the next 20 rows after a message'],
+      ['fh sessions list -d 3', 'the conversations of the last 3 days'],
+      ['fh sessions send <session> "The build is green"', 'a one-way message to another conversation\'s agent'],
     ],
     notes: [
       'When the person says "yesterday", "last time" or asks you to look something up, search here first: your harness\'s own transcripts cover one agent on one machine, and may be a stale copy.',
@@ -216,7 +216,7 @@ export const HELP_TOPICS: HelpTopic[] = [
       'search "<words>" returns the conversation id, the message id, the title, the agent and a matching excerpt. Quote a multi-word query — it is one argument. Two-character Chinese words work; a single character falls back to a substring match. Scheduled-task output sorts after ordinary conversations. Tool calls are left out; --tools searches them too, arguments included.',
       'read <session> prints the whole conversation (up to 500 messages), each run of tool calls folded into one line; --around <message> --window <n> shows n messages on each side of a hit, calls included. Adding --role, --turn (last | done | n), --turns (at most 100), --since (in write order; its note names the id to continue from; not with --turn/--turns/--tail; with --limit <n>, the first n after it — a page), --grep, --tail or --limit selects rows instead, and each row then prints its turn number, that turn\'s outcome (done | stopped | failed | restart | running) and the agent. --tail <n> (like --limit <n>) keeps the newest n matching messages, oldest first (with --role tool, the newest n tool calls). --role tool lists the calls with their arguments. --full is accepted for task-read\'s sake and changes nothing. list [--days <n>] [--limit <n>] is the recent conversations; a full page says how to continue with --before <id>.',
       'read takes a session id (#12 or 12), the topic id other commands print (web:main/c962cd3f), or an unambiguous 8-char short topic id (c962cd3f). `sessions list` prints both id and key.',
-      'send <session> <text> delivers a one-way message to another conversation\'s agent (starts a turn when idle, queues behind a running turn, never interrupts). Accepts web:main/xxxxxxxx, an 8-char short topic id, or #sessionId. Pass `-` for <text> to read from stdin. Subject to confirmation gating (`delegation.confirm`), private-agent isolation, and anti-loop limits. Of an iteration made with `iterate new` only the main agent takes one, in its main topic: that is how a job gets on its list, or first on it, when the person asks you for that (`iterate list` has the topic). An iteration a plugin runs is not reached this way: call the plugin yourself (`fleetherd help plugins`).',
+      'send <session> <text> delivers a one-way message to another conversation\'s agent (starts a turn when idle, queues behind a running turn, never interrupts). Accepts web:main/xxxxxxxx, an 8-char short topic id, or #sessionId. Pass `-` for <text> to read from stdin. Subject to confirmation gating (`delegation.confirm`), private-agent isolation, and anti-loop limits. Of an iteration made with `iterate new` only the main agent takes one, in its main topic: that is how a job gets on its list, or first on it, when the person asks you for that (`iterate list` has the topic). An iteration a plugin runs is not reached this way: call the plugin yourself (`fh help plugins`).',
     ],
   },
   {
@@ -266,12 +266,12 @@ export const HELP_TOPICS: HelpTopic[] = [
     name: 'skills',
     summary: "The skills the gateway keeps for every agent: read, write, archive, restore, roll back",
     quick: [
-      ['fleetherd skills search "deploy check"', 'up to 5 library skills that fit'],
-      ['fleetherd skills show <name>', 'SKILL.md whole, with its version and other files'],
-      ['fleetherd skills show <name> --raw > SKILL.md', 'the file alone, to save or diff'],
-      ["fleetherd skills patch <name> --version <v> --replace 'old text' 'new text'", 'change text that occurs exactly once'],
-      ['fleetherd skills patch <name> --version <v> --content - < SKILL.md', 'replace the whole SKILL.md'],
-      ['fleetherd skills create <name> --description "Use when …" --body - <<\'EOF\'', 'a new skill, its body on stdin'],
+      ['fh skills search "deploy check"', 'up to 5 library skills that fit'],
+      ['fh skills show <name>', 'SKILL.md whole, with its version and other files'],
+      ['fh skills show <name> --raw > SKILL.md', 'the file alone, to save or diff'],
+      ["fh skills patch <name> --version <v> --replace 'old text' 'new text'", 'change text that occurs exactly once'],
+      ['fh skills patch <name> --version <v> --content - < SKILL.md', 'replace the whole SKILL.md'],
+      ['fh skills create <name> --description "Use when …" --body - <<\'EOF\'', 'a new skill, its body on stdin'],
     ],
     notes: [
       'These are the gateway\'s own skills, not the harness\'s installed ones. Each one is delivered to every agent on every host, so what you write here reaches all of them: keep it about a kind of task, not about one conversation. It acts on the whole gateway, so --channel does not apply.',
@@ -280,29 +280,29 @@ export const HELP_TOPICS: HelpTopic[] = [
       'Read before you write: `show <name>` prints the content and a version. `patch <name> --version <that version> --content <full SKILL.md>` is refused if the skill has changed since — run show again, re-apply your edit, and patch with the new version. To change part of it, `patch <name> --version <v> --replace \'<old>\' \'<new>\'` (repeat the flag for more) replaces text that occurs exactly once; text found nowhere or more than once is refused, nothing is written, and the version check is the same. For several lines, or text beginning with `-`, pass `--replace -` with SEARCH/REPLACE blocks on stdin: `<<<<<<< SEARCH`, the old text, `=======`, the new text, `>>>>>>> REPLACE`.',
       '`create <name> --description "<when to use it>" [--category <group>] [--body <markdown>]` starts a skill; `category <name> [group]` (or `--category <group>`, omit to clear) sets a custom category; `write-file` and `remove-file` add or remove a reference, template or script. Pass `-` to `--body` (create) or `--content` (patch / write-file) to read from stdin (`<<\'EOF\'` or `< file`). Every change is a commit in the skills repository, a person\'s included; `history <name>` lists them and `revert <name> <id>` puts back the files as they were before that one.',
       '14 days without a use marks a skill an agent created expired; 30 days moves it to the archive and takes it off every agent at its next start. A skill a person wrote is never expired. `pin` keeps a skill out of that check; `restore` brings an archived one back. Nothing is deleted.',
-      'A skill counts as used when an agent calls it as a Skill tool, when a message starts with /<name>, or when a tool call touches a file under ~/.fleetherd/skills/<name>/. Running `fleetherd skills` itself does not count.',
+      'A skill counts as used when an agent calls it as a Skill tool, when a message starts with /<name>, or when a tool call touches a file under ~/.fleetherd/skills/<name>/. Running `fh skills` itself does not count.',
     ],
   },
   {
     name: 'tasks',
     summary: 'Hand parts of a job to other agents (sub-agents), in parallel, and follow them',
     quick: [
-      ['fleetherd task-agents', 'who can take a sub-task: agents, their machines and directories'],
-      ['fleetherd task-agents <agent>', 'one agent in full: its models, settings and how busy it is'],
-      ['fleetherd task-new --agent <agent> --title "Fix the login test" - <<\'EOF\'', 'propose one sub-task, its whole brief on stdin'],
-      ['fleetherd tasks', 'this conversation\'s sub-agents and what each is doing now'],
-      ['fleetherd task-read <topic> --reply', 'a finished sub-agent\'s last reply, whole'],
-      ['fleetherd task-read <topic> --tail 20', 'the last 20 lines of each recent message'],
-      ['fleetherd task-send <topic> "Also update the docs"', 'a follow-up: into its running turn, or as its next one'],
-      ['fleetherd task-stop <topic>', 'stop what it is doing; its topic and context stay'],
+      ['fh task-agents', 'who can take a sub-task: agents, their machines and directories'],
+      ['fh task-agents <agent>', 'one agent in full: its models, settings and how busy it is'],
+      ['fh task-new --agent <agent> --title "Fix the login test" - <<\'EOF\'', 'propose one sub-task, its whole brief on stdin'],
+      ['fh tasks', 'this conversation\'s sub-agents and what each is doing now'],
+      ['fh task-read <topic> --reply', 'a finished sub-agent\'s last reply, whole'],
+      ['fh task-read <topic> --tail 20', 'the last 20 lines of each recent message'],
+      ['fh task-send <topic> "Also update the docs"', 'a follow-up: into its running turn, or as its next one'],
+      ['fh task-stop <topic>', 'stop what it is doing; its topic and context stay'],
     ],
     notes: [
       'Web UI only: each sub-agent gets a topic of its own, nested under this one, where the person can also talk to it directly.',
-      'task-new proposes ONE sub-task; call it once per sub-task. Everything proposed before the person answers goes on one card, however far apart the calls are. Nothing starts until the person confirms the card — unless confirmation is off, then task-new starts each one at once and a card lists what started, and its result says it is running. Confirmation off reaches the conversations the person talks to directly and the sub-agents they open; a sub-agent of a sub-agent still waits on the card. Once confirmed (or started), they all run in parallel. With confirmation on, if the person writes instead, they want changes: propose again, and the new card replaces the old one.',
+      'task-new proposes ONE sub-task; call it once per sub-task. Everything proposed before the person answers goes on one card, however far apart the calls are. Nothing starts until the person confirms the card — unless `delegation.confirm` is `false` (starts at once at any depth, including inside iterations, with a record card and result saying it is running) or `\'first\'` (starts at once after that agent is confirmed once in this conversation tree, up to two levels down; a sub-agent of a sub-agent still waits on the card). Once confirmed (or started), they all run in parallel. With confirmation on, if the person writes instead, they want changes: propose again, and the new card replaces the old one.',
       'Without --agent, task-new gives the sub-task to the agent answering this conversation. --model names the model it runs on, and must be in that agent\'s own /model list (`task-agents <agent>` prints it): a name it does not offer is refused at once, with the list. The card shows the model, and a sub-task that cannot switch to it when it starts fails with the reason instead of quietly using another. Without --model it runs on the agent\'s configured model.',
       '--option key=value[,key=value] sets the agent\'s own settings for the sub-task — the account it works under, say — and is refused at once unless the agent offers that setting with that value. `task-agents <agent>` lists its models, its settings and every value with the agent\'s note on it (an account\'s quota, say), so read that first instead of guessing. The card shows them, and a sub-task that cannot apply one when it starts fails with the reason instead of running on the agent\'s default. The model is --model\'s, never --option\'s.',
       'A sub-agent sees nothing of this conversation: <text> is all it gets. Make it whole — the goal, the constraints, how to tell it is done, and what you already know: the files involved, the cause you found, what you ruled out, the approach already settled. Leave only the steps nobody has worked out to the agent.',
-      'For long prompts, pass `-` for <text> (or `--review -`) on `task-new` and `task-send` to read from stdin (`fleetherd task-new --title "x" - <<\'EOF\'` or `< task.md`) instead of shell-quoting or temp files.',
+      'For long prompts, pass `-` for <text> on `task-new` and `task-send` to read from stdin (`fh task-new --title "x" - <<\'EOF\'` or `< task.md`) instead of shell-quoting or temp files.',
       'The first row of task-agents is the agent answering this conversation; the next ones with here=true are on the same machine. Those are the ones to prefer — they have the same checkouts and tools. Agents on other machines work in their own checkouts.',
       '`task-agents <agent>` is one agent in full: its models (default marks the one used without --model), every setting with its values and the agent\'s note on each, its permission level (plan, ask and edits put its requests to the person, so it may stop and wait), how many turns are running on it now across the gateway, and whether it is cooling down from a usage limit. It starts a session of that agent to ask, so call it for the agent you mean to use, not for every row.',
       'When a sub-agent finishes, fails or asks something, you are told here in a message beginning `[sub-agent updates]`, which says how many are still working. Its questions are the person\'s to answer in its topic unless they are only about what your task meant.',
@@ -311,7 +311,6 @@ export const HELP_TOPICS: HelpTopic[] = [
       '`task-read <topic> --reply` is the last turn that ended normally and said something, its reply whole — what a finished sub-agent concluded, whatever tools it ran by itself afterwards. `--turn <n>` is one turn\'s record, including the whole error when it failed. A cut update card names the turn it quoted (`--turn <n>`): read that one, not `--turn last` — the topic may have run again since.',
       'task-send only reaches a turn that is still running when the harness accepts input mid-turn (claude and codex do; agy does not). The answer says which happened: joined, queued behind the turn, or started. To redirect a harness that is not listening, `--interrupt` stops the turn and sends the message as the next one — its context is kept.',
       '`task-send <topic> --forward <other>` sends <text> with <other>\'s last normally-ended reply attached whole, under a heading naming the topic and its turn: a review verdict reaches the agent that must act on it without being retyped. Both topics must be ones this conversation opened; a topic with no normally-ended reply yet is refused.',
-      '`task-new --review-by <agent> --review "<what to check>"` gives a part that changes code a review that runs without you: whenever one of its turns ends with new commits in its directory, the reviewer gets your --review text (the first time), the author\'s reply and the commit range, in a topic of its own beside it. The reviewer ends its turn with `fleetherd task-verdict pass|nits|changes`: pass ends the loop; nits sends its reply to the author to fix, with no further review; changes sends it back, and the author\'s fix returns to the same reviewer — at most --rounds times (default 3). You are told once, when it passes or when the loop stops: a turn that ends with no new commits, a review with no verdict, the rounds used up, a failure or question, the person writing in either topic, task-stop. Leave --review-by out for parts that change nothing or need no review. The reviewer must be on the author\'s machine; the person confirms both on one card.',
       '`task-new --worktree [name]` asks the gateway to create `<repo>/.worktrees/<name>` on a new branch from HEAD on the agent\'s machine when the part starts (nothing is created at proposal time; the card shows the path and branch). `<name>` defaults to a slug of `--title`. The directory (`--cwd` or the agent\'s root) must be inside a git repository, and an existing worktree or branch name is refused. Merged, clean worktrees are removed automatically once idle for 1h; unmerged or dirty ones, and ones holding ignored files no build makes again, stay and appear in `tasks` with the reason.',
       'A reply that says it will carry on is not a finished job: the update card says `turn ended`, not done. A turn that ends while the sub-agent\'s background work still runs is not reported until that work wakes it and the woken turn ends; after 30 minutes the card says its background tasks are still running.',
     ],
@@ -320,15 +319,15 @@ export const HELP_TOPICS: HelpTopic[] = [
     name: 'iterate',
     summary: 'Iterations: agents that improve one project job by job — what their agents hand in, and how one stands',
     quick: [
-      ["fleetherd iterate next - <<'EOF'", 'main agent, picking: a job, as what: evidence: done: verify: touches:; next 12 - writes out #12'],
-      ["fleetherd iterate decline 12 - <<'EOF'", 'main agent: #12 is not to be done, and why; without a number, something it looked at'],
-      ["fleetherd iterate ask - <<'EOF'", 'main agent: something for the person to decide, as question: and options:; none - when nothing is worth doing'],
-      ["fleetherd iterate add [--id <id>] [--each] - <<'EOF'", 'add a job (or one per line with --each); move 12 before 7 orders it, pause begins nothing new. Pass --id from outside the iteration'],
-      ["fleetherd iterate unneeded - <<'EOF'", 'the agent doing the job: nothing needs changing, and why; without a commit. done - where there are no commits: it is done'],
-      ["fleetherd iterate verdict pass - <<'EOF'", 'the agent checking a job: pass, redo or drop, and the reason'],
-      ['fleetherd iterate set a1b2c3 --lines 2 --quota-floor 0 --merge src,test', 'the person asked for it: change these settings and no other; new <dir>, start <id> and resume <id> likewise'],
-      ['fleetherd iterate jobs', 'what is not over, and what it waits for; jobs 12 is all of #12. records is the same for what is over'],
-      ['fleetherd iterate show', 'this conversation\'s iteration, whole, with its settings; show <id> for another, list for all; page is its status page'],
+      ["fh iterate next - <<'EOF'", 'main agent, picking: a job, as what: evidence: done: verify: touches:; next 12 - writes out #12'],
+      ["fh iterate decline 12 - <<'EOF'", 'main agent: #12 is not to be done, and why; without a number, something it looked at'],
+      ["fh iterate ask - <<'EOF'", 'main agent: something for the person to decide, as question: and options:; none - when nothing is worth doing'],
+      ["fh iterate add [--id <id>] [--each] - <<'EOF'", 'add a job (or one per line with --each); move 12 before 7 orders it, pause begins nothing new. Pass --id from outside the iteration'],
+      ["fh iterate unneeded - <<'EOF'", 'the agent doing the job: nothing needs changing, and why; without a commit. done - where there are no commits: it is done'],
+      ["fh iterate verdict pass - <<'EOF'", 'the agent checking a job: pass, redo or drop, and the reason'],
+      ['fh iterate set a1b2c3 --lines 2 --quota-floor 0 --merge src,test', 'the person asked for it: change these settings and no other; new <dir>, start <id> and resume <id> likewise'],
+      ['fh iterate jobs', 'what is not over, and what it waits for; jobs 12 is all of #12. records is the same for what is over'],
+      ['fh iterate show', 'this conversation\'s iteration, whole, with its settings; show <id> for another, list for all; page is its status page'],
     ],
     notes: [
       'An iteration has three agents: the main one talks with the person in the main topic and picks jobs in a topic of their own, a second does a job, a third checks it. The gateway starts each turn with a message that says what is due and how to hand it in; that message is enough, and this page only repeats it.',
@@ -344,11 +343,11 @@ export const HELP_TOPICS: HelpTopic[] = [
       'In an iteration set up with `new <dir> --in-place` the jobs are done in that directory itself, whatever is in it: no copies, no commits, nothing to merge, one job at a time. The agent doing one hands it in with `done`, saying what it did and where to look at it. A job there needs no more than `what:`, `add` queues it as it stands, and a verdict needs no evidence. One that gets no further waits for the person, and so do all after it. --lines, --only, --setup, --checks, --after and paths in --merge say nothing there; `--merge ask` has each job wait for the person, `--merge all` none.',
       'Everywhere else the agent doing the job hands in by committing with git; the one command it has is `unneeded`, for when nothing needs changing, and that is refused once there is a commit. One that cannot run commands ends its reply with a code block instead: `iterate next` (or ask, none, decline 12, verdict pass, page) on the first line in it, the same text under it, and a block for each when there are several.',
       '`jobs` lists what is not over, in the order it is done in, with where each stands; `jobs 12` prints one whole, with what the person wrote. Like the records, it is not shown to the agent doing a job.',
-      'Any other agent has a job put on the list of an iteration made here by telling the main agent in words, when the person asks for it: `fleetherd sessions send <topic> <text>`, with the topic from `iterate list`. Say what is wrong, where you saw it and how soon it is wanted; it answers in its own topic. This page is only about iterations made with `iterate new`; one a plugin runs (the iteration plugin\'s, on its own page) you operate yourself with `plugin-call`, never through its agents (`fleetherd help plugins`).',
-      '`set`, `new`, `start` and `resume` are for when the person asks you for it. In a turn they wrote something in it is done at once; in any other (a scheduled run, a sub-agent, a turn another agent began) they get a card in this conversation and it is done once they tap it: a card that is cancelled, that nobody taps for an hour or that cannot be shown is a no, and nothing is done. What the machine is made to run (`--setup`, `--checks`, `--after`, `--after-auto`) and `--verify none` always wait for that card, and whatever is given with them waits too. Each change is told in the iteration\'s main topic, with who made it. The command answers only then, so give it time or run it in the background.',
-      '`set <id>` changes what you give and leaves the rest; `show <id>` prints all of it the way `set` takes it. An option takes the whole new value: for one more directory in --merge give the ones that are there too. An option given `""` is taken away where it may be absent. A long text comes on stdin, one option at a time: `fleetherd iterate set a1b2c3 --work-rules - <<\'EOF\'`. It counts from the next job, or the next message to that agent.',
+      'Any other agent updates the list of an iteration made here directly with `fh iterate add|move|decline|pause --id <id>` (following `delegation.confirm`), or tells the main agent in words when discussion is needed: `fh sessions send <topic> <text>`, with the topic from `iterate list`. Say what is wrong, where you saw it and how soon it is wanted; it answers in its own topic. This page is only about iterations made with `iterate new`; one a plugin runs (the iteration plugin\'s, on its own page) you operate yourself with `plugin-call`, never through its agents (`fh help plugins`).',
+      '`set`, `new`, `start` and `resume` are for when the person asks you for it. In a turn they wrote something in it is done at once; in any other (a scheduled run, a sub-agent, a turn another agent began) they get a card in this conversation under `delegation.confirm: true` or `\'first\'` (cancelled, timed out after an hour, or unable to show is a no), and it applies at once with a main-topic record under `false` (external coordination topics still wait for a tap). Under `true` or `\'first\'`, what the machine is made to run (`--setup`, `--checks`, `--after`, `--after-auto`), `--verify none`, and `new --in-place` always wait for that card, and whatever is given with them waits too; under `false`, they apply at once with a record. Each change is told in the iteration\'s main topic, with who made it. The command answers only then, so give it time or run it in the background.',
+      '`set <id>` changes what you give and leaves the rest; `show <id>` prints all of it the way `set` takes it. An option takes the whole new value: for one more directory in --merge give the ones that are there too. An option given `""` is taken away where it may be absent. A long text comes on stdin, one option at a time: `fh iterate set a1b2c3 --work-rules - <<\'EOF\'`. It counts from the next job, or the next message to that agent.',
       '`new <dir>` sets one up for the git project in that directory, absolute on its machine: the one your agent runs on, or --host (`gateway` for the gateway\'s own). It takes every option of `set` too, and --direction, what it is to work towards; without that its main agent drafts one. Nothing runs until `start <id>`, and that is the person\'s yes for its three agents: every job from then on is done without asking them. `resume <id>` goes on with one that is paused or over.',
-      '--main, --worker and --reviewer take an agent on the project\'s machine, with a model and an effort after commas if it is not to use its own: `--worker cx,gpt-5,high`, `--reviewer cc,,high`. `fleetherd task-agents <agent>` prints the models. `default` follows the default for new iterations.',
+      '--main, --worker and --reviewer take an agent on the project\'s machine, with a model and an effort after commas if it is not to use its own: `--worker cx,gpt-5,high`, `--reviewer cc,,high`. `fh task-agents <agent>` prints the models. `default` follows the default for new iterations.',
       'Of an iteration\'s own agents the main one alone may do this, where it talks with the person, with its own iteration and without giving the id. Whoever picks, does or checks a job, and any sub-agent of theirs, is refused.',
       '`accept <n…>`, `refuse <n> <reason>`, `back <n> <text>`, `skip [n] [reason]`, `go [n]`, `after`, `when <n> <time>|now`, `routine add|edit|drop|list`, `verify <n> on|off` and `set --daily-tokens <n>|none` run the same panel operations as the web UI when `delegation.confirm` is `false` (otherwise refused without a card). Pass `--id <id>` from outside the iteration\'s main topic; `-` reads the reason or instructions from stdin for `refuse`, `back` and `skip`, and `--what -`, `--done -` or `--verify -` for `routine add|edit`. `iterate verify <n> on|off` toggles checking on one job (unlike `iterate set --verify all|some|none`, which sets the iteration-wide rule). Worker, reviewer, picker, their sub-agents and external coordination topics are always refused.',
       'Only the person changes the direction of an iteration that is there, answers questions, clears its conversation, ends or deletes it, on the web UI. No command does any of that: say what you would do, and leave it to them.',
@@ -358,13 +357,14 @@ export const HELP_TOPICS: HelpTopic[] = [
     name: 'plugins',
     summary: 'What the gateway\'s plugins run (an iteration of the iteration plugin, say): what you may call, and calling it yourself',
     quick: [
-      ['fleetherd plugin-actions', 'every running plugin\'s actions you may call, with the JSON each takes'],
-      ['fleetherd plugin-actions iteration', 'one plugin\'s actions'],
-      ['fleetherd plugin-call iteration manage.view', 'call one; a JSON object after it is its params'],
+      ['fh plugin-actions', 'every running plugin\'s actions you may call, with the JSON each takes'],
+      ['fh plugin-actions iteration', 'one plugin\'s actions and its standalone `iterations` CLI'],
+      ['fh plugin-call <plugin> <action> [json]', 'call a plugin action directly by id with optional JSON params'],
     ],
     notes: [
       'When the person asks for something a plugin runs to change — work added to it, a decision on it, its settings — make the call yourself. Do not ask an agent that works for the plugin to do it for you: that spends a turn of its on the same call.',
-      '`plugin-actions [plugin]` lists, for each running plugin, the actions this conversation may call: the id, what it does, and the JSON object it takes where the plugin says. An action reached only through a tool bound to a plugin\'s own sessions is listed only there.',
+      '`plugin-actions [plugin]` lists, for each running plugin, the actions this conversation may call: the id, what it does, its standalone CLI command (when the plugin declares one), and the JSON object it takes. An action reached only through a tool bound to a plugin\'s own sessions is listed only there.',
+      'When a plugin declares a standalone CLI command (shown in `plugin-actions`, e.g. `iterations list` or `iterations view <id>`), call `<command> <subcommand> [args] [options]` directly in your shell — run `<command> --help` or `<command> <subcommand> --help` for arguments and flags, and pass `--json <json|->` for large/complex payloads (reading from stdin with `-`). It runs through the same permission checks, session identity, timeout and exit codes as `plugin-call`.',
       '`plugin-call <plugin> <action> [json]` invokes one on behalf of this session (pass `-` for [json] to read a JSON object up to 64 KiB from stdin). The gateway attaches your verified session identity; concurrent calls within one session have no ordering guarantee. Exit codes: 0 ok, 1 auth/IPC error, 2 invalid/oversized params, 3 plugin not enabled or not running, 4 undeclared action, 5 plugin rejected, 6 timeout (5 s default).',
     ],
   },
@@ -387,8 +387,8 @@ export const HELP_TOPICS: HelpTopic[] = [
 export function renderHelpIndex(): string {
   const width = Math.max(...HELP_TOPICS.map((t) => t.name.length));
   return [
-    'fleetherd commands, by topic.',
-    'Run `fleetherd help <topic>` for a topic\'s commands and rules, `fleetherd help <topic> <command>` for one of them.',
+    'fh (fleetherd) commands, by topic.',
+    'Run `fh help <topic>` for a topic\'s commands and rules, `fh help <topic> <command>` for one of them.',
     '',
     ...HELP_TOPICS.flatMap((t) => {
       const commands = REVERSE_COMMANDS.filter((c) => c.topic === t.name).map((c) => c.usage.split(' ')[0]!);
@@ -408,7 +408,7 @@ export function renderHelpTopic(name: string): string | undefined {
   const lines = [`${topic.name} — ${topic.summary}`, ''];
   if (topic.quick?.length) {
     const part = specs.length === 1 && actionsOf(specs[0]!) ? '<action>' : '<command>';
-    lines.push(`Quick reference (\`fleetherd help ${topic.name} ${part}\`: one ${part.slice(1, -1)} with its options and notes):`);
+    lines.push(`Quick reference (\`fh help ${topic.name} ${part}\`: one ${part.slice(1, -1)} with its options and notes):`);
     lines.push(...quickLines(topic.quick), '');
   }
   for (const spec of specs) lines.push(...specLines([spec.usage], spec.description, pageOptions(spec)));
@@ -510,7 +510,7 @@ function pageOptions(spec: ReverseCommandSpec): ReverseOption[] {
 
 function specLines(usages: string[], description: string, options: readonly ReverseOption[]): string[] {
   return [
-    ...usages.map((u) => `  fleetherd ${u}`),
+    ...usages.map((u) => `  fh ${u}`),
     `    ${description}`,
     ...options.map((opt) => `      ${opt.flags}${opt.description ? `  ${opt.description}` : ''}`),
     '',
@@ -525,14 +525,14 @@ function commandPage(topic: HelpTopic, spec: ReverseCommandSpec, action: HelpAct
   // An action's own options name it; the rest (--channel) are every action's.
   const own = action ? spec.options.filter((o) => optionActions(o, actions)?.includes(action.name)) : spec.options;
   const options = action ? all.filter((o) => own.includes(o) || !optionActions(o, actions)) : all;
-  const lines = [`${typed} — one part of \`fleetherd help ${topic.name}\``, ''];
+  const lines = [`${typed} — one part of \`fh help ${topic.name}\``, ''];
   if (action) {
     const general = spec.description.slice(0, Math.max(0, spec.description.indexOf(': '))) || spec.description;
     lines.push(...specLines(action.synopses.map((s) => `${name} ${s}`), general, options));
   } else {
     lines.push(...specLines([spec.usage], spec.description, options));
   }
-  const examples = (topic.quick ?? []).filter(([example]) => new RegExp(`^fleetherd ${escapeRe(typed)}(?![\\w-])`).test(example));
+  const examples = (topic.quick ?? []).filter(([example]) => new RegExp(`^fh ${escapeRe(typed)}(?![\\w-])`).test(example));
   if (examples.length) lines.push('Examples:', ...quickLines(examples), '');
   const notes = relatedNotes(topic, spec, action, own);
   if (notes.length) lines.push('Notes:', ...notes.map((n) => `  - ${n}`));
@@ -602,7 +602,7 @@ export function commandHint(name: string): string | undefined {
   const word = name.trim().toLowerCase();
   if (!word) return undefined;
   if (HELP_TOPICS.some((t) => t.name === word)) {
-    return `\`${name}\` is a help topic, not a command; \`fleetherd help ${word}\` lists its commands.`;
+    return `\`${name}\` is a help topic, not a command; \`fh help ${word}\` lists its commands.`;
   }
   const names = [...new Set(REVERSE_COMMANDS.map((c) => c.usage.split(' ')[0]!))];
   // `status` is inside `task-status` and `agents` inside `task-agents`, while `task` is inside
@@ -640,13 +640,13 @@ function editDistance(a: string, b: string): number {
  */
 export const CHANNEL_OPTION: ReverseOption = {
   flags: '-c, --channel <id>',
-  description: 'where to post, as an id from `fleetherd channels` (default: this conversation)',
+  description: 'where to post, as an id from `fh channels` (default: this conversation)',
 };
 
 /** `--channel` on a command that reads (`channel: 'read'`): the same flag, said as what it reads. */
 export const READ_CHANNEL_OPTION: ReverseOption = {
   flags: CHANNEL_OPTION.flags,
-  description: 'which conversation to read, as an id from `fleetherd channels` (default: this conversation)',
+  description: 'which conversation to read, as an id from `fh channels` (default: this conversation)',
 };
 
 /** The `--channel` a command's help shows, worded for what the command does there; none for `channel: false`. */
@@ -1073,7 +1073,7 @@ function buildScheduleEdit(p: string[], opts: Record<string, unknown>): IpcActio
   refuseOwnFlags('edit', opts);
   checkHostCwd(opts);
   const taskId = p[1]?.replace(/^#/, '');
-  if (!taskId) throw new Error('schedule edit needs a task id (`fleetherd schedule list` shows them)');
+  if (!taskId) throw new Error('schedule edit needs a task id (`fh schedule list` shows them)');
   const session = sessionOf(opts);
   if (str(opts.prompt) !== undefined && str(opts.bash) !== undefined) {
     throw new Error('give at most one of --prompt <text> or --bash <command>');
@@ -1168,7 +1168,7 @@ function buildSchedule(p: string[], opts: Record<string, unknown>): IpcAction {
   refuseStrayFlags(action, opts);
   const id = (): string => {
     const v = p[1]?.replace(/^#/, '');
-    if (!v) throw new Error(`schedule ${action} needs a task id (\`fleetherd schedule list\` shows them)`);
+    if (!v) throw new Error(`schedule ${action} needs a task id (\`fh schedule list\` shows them)`);
     return v;
   };
   switch (action) {
@@ -1192,7 +1192,7 @@ function buildSchedule(p: string[], opts: Record<string, unknown>): IpcAction {
       return { kind: 'schedule-op', id: id(), op: 'remove' };
     case 'fail': {
       const reason = p[1]?.trim();
-      if (!reason) throw new Error('schedule fail needs the reason, quoted: fleetherd schedule fail "<why this run could not do its job>"');
+      if (!reason) throw new Error('schedule fail needs the reason, quoted: fh schedule fail "<why this run could not do its job>"');
       return { kind: 'schedule-fail', reason };
     }
     default:
@@ -1450,7 +1450,7 @@ function buildAsked(action: string, args: string[], opts: Record<string, unknown
   refuse(given.filter((name) => name === 'host'), 'is for `iterate new`: an iteration stays on the machine of its project');
   refuse(given.filter((name) => name === 'in-place'), 'is for `iterate new`: where the jobs of an iteration are done stays as it is');
   refuse(given.filter((name) => name === 'direction'), 'is for `iterate new`: the direction of one that is there only the person changes, on its web page');
-  if (!given.length) throw new Error('iterate set needs what is to change, such as `iterate set a1b2c3 --lines 2`; `fleetherd help iterate set` lists all there is');
+  if (!given.length) throw new Error('iterate set needs what is to change, such as `iterate set a1b2c3 --lines 2`; `fh help iterate set` lists all there is');
   return { kind: 'iterate-set', ...(id !== undefined ? { id } : {}), typed };
 }
 
@@ -1631,7 +1631,7 @@ function buildIterateOp(action: string, args: string[], opts: Record<string, unk
 
 /** What an agent of an iteration hands in, or undefined for another action. */
 function buildHandIn(action: string, args: string[], extra: { id?: string; each?: true } = {}): IpcAction | undefined {
-  const onStdin = (typed: string): string => `write it on stdin (\`fleetherd iterate ${typed} - <<'EOF'\`) or quote it as the last argument`;
+  const onStdin = (typed: string): string => `write it on stdin (\`fh iterate ${typed} - <<'EOF'\`) or quote it as the last argument`;
   const meta = { ...(extra.id ? { id: extra.id } : {}), ...(extra.each ? { each: true as const } : {}) };
   const withText = (words: string[], text: string): IpcAction => {
     if (!text.trim()) throw new Error(`iterate ${words.join(' ')} needs its text: ${onStdin(words.join(' '))}`);
@@ -1709,7 +1709,7 @@ function buildIteratePage(args: string[]): IpcAction {
   if (first === undefined) return { kind: 'iterate-page' };
   if (!ITERATE_WORD.test(first)) return { kind: 'iterate-page-write', text: args.join(' ') };
   if (args.length > 1) {
-    throw new Error('iterate page takes an iteration\'s id, to read its page, or the whole new text of your own: on stdin (`fleetherd iterate page - <<\'EOF\'`) or quoted as one argument');
+    throw new Error('iterate page takes an iteration\'s id, to read its page, or the whole new text of your own: on stdin (`fh iterate page - <<\'EOF\'`) or quoted as one argument');
   }
   return { kind: 'iterate-page', id: first };
 }
@@ -2196,12 +2196,12 @@ export const REVERSE_COMMANDS: ReverseCommandSpec[] = [
       { flags: '--tz <zone>', description: "add/edit: IANA zone for --cron/--at (default: the gateway's; edit keeps the task's)" },
       { flags: '--prompt <text>', description: 'add/edit: the text an agent runs (on edit, turns a --bash task into a prompt task)' },
       { flags: '--bash <command>', description: 'add/edit/background: the gateway runs this with bash and posts the output (on edit, turns a prompt task into a bash task)' },
-      { flags: '--session <mode>', description: 'add/edit: fixed = a turn in this conversation, 24h max (add\'s default for --prompt) | new = a fresh session each run (add\'s default for --bash without --wake or --channel) | daily = one session a day: the first run opens a topic, later runs that day join it' },
+      { flags: '--session <mode>', description: 'add/edit: fixed = a turn in this conversation (add\'s default for --prompt) | new = a fresh session each run (add\'s default for --bash without --wake or --channel) | daily = one session a day: the first run opens a topic, later runs that day join it' },
       { flags: '--agent <id>', description: "add/edit: who runs --prompt (default: this conversation's agent; edit keeps the task's)" },
       {
         flags: '--model <id>',
         description:
-          "add/edit: model for a --session new or daily task, one `fleetherd task-agents <agent>` lists for that agent (default: the agent's configured model)",
+          "add/edit: model for a --session new or daily task, one `fh task-agents <agent>` lists for that agent (default: the agent's configured model)",
       },
       { flags: '--name <name>', description: 'add/edit/background: short name for lists and cards' },
       { flags: '--tag <a,b>', description: 'add/edit/background: labels for the task list, comma-separated (max 5, 24 chars each, letters/digits/- _ . /); edit replaces the whole set, --tag "" clears it' },
@@ -2223,11 +2223,11 @@ export const REVERSE_COMMANDS: ReverseCommandSpec[] = [
       },
       {
         flags: '--notify-channel <ids>',
-        description: 'add/edit: extra channels to fan out output to (comma-separated ids from `fleetherd channels`; pass "" on edit to clear)',
+        description: 'add/edit: extra channels to fan out output to (comma-separated ids from `fh channels`; pass "" on edit to clear)',
       },
       {
         flags: '--wake',
-        description: 'add/edit: --bash only — wake an agent with the output tail on matching runs (fixed: 24h max; new/daily: long-lived with --agent/--model)',
+        description: 'add/edit: --bash only — wake an agent with the output tail on matching runs (fixed: wakes this conversation; new/daily: wakes with --agent/--model)',
       },
       {
         flags: '--wake-on <rule>',
@@ -2303,7 +2303,6 @@ export const REVERSE_COMMANDS: ReverseCommandSpec[] = [
     description: 'Propose a sub-task: <text> for one agent, in a topic of its own — started once the person confirms, or at once when confirmation is off',
     stdin: [
       { kind: 'positional', index: 0, label: '<text>' },
-      { kind: 'option', key: 'review', flag: '--review' },
     ],
     options: [
       { flags: '--agent <id>', description: "who does the work: an id from task-agents (default: this conversation's agent)" },
@@ -2320,20 +2319,6 @@ export const REVERSE_COMMANDS: ReverseCommandSpec[] = [
         parse: taskOptionsArg,
       },
       {
-        flags: '--review-by <id>',
-        description:
-          'an agent on the same machine that reviews the work on its own, in the same directory, whenever one of its turns ends with new commits (see `fleetherd help tasks`)',
-      },
-      {
-        flags: '--review <text>',
-        description: 'with --review-by: the reviewer\'s whole task — what to check; it must ask for `fleetherd task-verdict pass|nits|changes` at the end',
-      },
-      {
-        flags: '--rounds <n>',
-        description: 'with --review-by: how many times the review may send the work back on its own (default 3)',
-        parse: intArg('--rounds'),
-      },
-      {
         flags: '--worktree [name]',
         description:
           'create <repo>/.worktrees/<name> on a new branch from HEAD when the part starts (default <name>: slug of --title)',
@@ -2341,13 +2326,6 @@ export const REVERSE_COMMANDS: ReverseCommandSpec[] = [
     ],
     build: (positionals, opts) => {
       refuseChannel('task-new', opts);
-      const reviewBy = str(opts.reviewBy);
-      const review = str(opts.review);
-      // Caught here as well as in the daemon, so the agent learns it before a card goes up.
-      if ((reviewBy === undefined) !== (review === undefined)) {
-        throw new Error('--review-by and --review go together: who reviews, and the whole of what it checks');
-      }
-      if (opts.rounds !== undefined && reviewBy === undefined) throw new Error('--rounds applies only with --review-by');
       let worktree: true | string | undefined;
       if (opts.worktree === true) {
         worktree = true;
@@ -2364,27 +2342,8 @@ export const REVERSE_COMMANDS: ReverseCommandSpec[] = [
         title: str(opts.title),
         model: str(opts.model),
         options: opts.option as Record<string, string> | undefined,
-        reviewBy,
-        review,
-        rounds: typeof opts.rounds === 'number' ? opts.rounds : undefined,
         ...(worktree !== undefined ? { worktree } : {}),
       };
-    },
-  },
-  {
-    usage: 'task-verdict <verdict>',
-    topic: 'tasks',
-    channel: false,
-    description:
-      'For a reviewer the gateway started (task-new --review-by): pass | nits | changes — what is done with the reply this turn ends on',
-    options: [],
-    build: (positionals, opts) => {
-      refuseChannel('task-verdict', opts);
-      const verdict = pos(positionals, 0, 'verdict');
-      if (verdict !== 'pass' && verdict !== 'nits' && verdict !== 'changes') {
-        throw new Error(`task-verdict takes pass, nits or changes, not "${verdict}"`);
-      }
-      return { kind: 'task-verdict', verdict };
     },
   },
   {
@@ -2638,7 +2597,7 @@ export const REVERSE_COMMANDS: ReverseCommandSpec[] = [
  * host itself, which refuses before forwarding (commands/remote-cli.ts). One list, so a command added
  * to REVERSE_COMMANDS is allowed by both.
  */
-const BRIDGED = new Set([...REVERSE_COMMANDS.map((s) => s.usage.split(' ')[0]!), 'mcp', 'help', '--help', '-h', '--version', '-V']);
+const BRIDGED = new Set([...REVERSE_COMMANDS.map((s) => s.usage.split(' ')[0]!), 'mcp', 'plugin-cli', 'help', '--help', '-h', '--version', '-V']);
 
 export function isBridgedCommand(argv: string[]): boolean {
   return argv.length > 0 && BRIDGED.has(argv[0]!);

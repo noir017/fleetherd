@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { FOLLOW_UP_MS, missesOf, queryLogPath, readQueryEvents, recordQueryEvent, summarizeQueries, type QueryEvent } from './skill-queries.js';
+import { FOLLOW_UP_MS, queryLogPath, readQueryEvents, recordQueryEvent, summarizeQueries, type QueryEvent } from './skill-queries.js';
 
 let dir: string;
 beforeEach(() => {
@@ -48,12 +48,5 @@ describe('summarizeQueries', () => {
     const s = summarizeQueries(events, T0 + 3000 + FOLLOW_UP_MS + 1);
     expect(s.unread.map((m) => m.query)).toEqual(['gateway']);
     expect(summarizeQueries(events, T0 + 3500).unread).toEqual([]);
-  });
-
-  it('gives the review one conversation\'s misses since a time, once each', () => {
-    const more: QueryEvent[] = [...events, { kind: 'search', at: at(9000), conversation: 'c1', query: 'nothing here', hits: [] }];
-    expect(missesOf(more, 'c1', T0)).toEqual(['nothing here']);
-    expect(missesOf(more, 'c1', T0 + 10_000)).toEqual([]);
-    expect(missesOf(more, 'c2', T0)).toEqual([]);
   });
 });

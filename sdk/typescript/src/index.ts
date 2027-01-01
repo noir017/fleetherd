@@ -237,6 +237,7 @@ export {
   resumeAllTopics,
   resetTopicSession,
   setTopicVisibility,
+  setTopicStatus,
   type CloseTopicParams,
   type CloseTopicResult,
   type EnsureTopicParams,
@@ -280,7 +281,19 @@ export {
   type SetTopicVisibilityParams,
   type SetTopicVisibilityResult,
   type TopicVisibilityChangedEvent,
+  type TopicStatus,
+  type SetTopicStatusParams,
+  type SetTopicStatusResult,
 } from './topics.js';
+
+export type {
+  CliArgSpec,
+  CliArgType,
+  CliContribution,
+  CliOptionSpec,
+  CliOptionType,
+  CliSubcommandSpec,
+} from './cli.js';
 
 export {
   GRANTS_EVENT_SOURCE,
@@ -431,3 +444,11 @@ export {
   type GetAgentsHealthParams,
   type GetAgentsHealthResult,
 } from './agents.js';
+
+export {
+  defaultLocalizedText,
+  isValidLocaleKey,
+  resolveLocalizedText,
+  type LocalizedText,
+  type LocalizedTextMap,
+} from './localized-text.js';

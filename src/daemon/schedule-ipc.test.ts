@@ -1193,16 +1193,14 @@ describe('schedule edit over IPC', () => {
     expect(r.sent.some((s) => s.text.includes('Scheduled task updated'))).toBe(false);
   });
 
-  it('edits a fixed-session task in place: same window, same conversation, new prompt', async () => {
+  it('edits a fixed-session task in place: same conversation, new prompt', async () => {
     const r = await rig();
     await r.inbound(WEB, 'hello');
     const task = await added(r, { kind: 'schedule-add', cron: '*/30 * * * *', prompt: 'check the build' });
-    const before = (await r.call({ kind: 'schedule-list', id: task.id }) as { data: { tasks: ScheduleTaskView[] } }).data.tasks[0]!;
-    expect(before.expires).not.toBe('');
 
     const resp = await r.call({ kind: 'schedule-edit', id: task.id, prompt: 'check the deploy' });
     const after = (resp as { data: { task: ScheduleTaskView } }).data.task;
-    expect(after).toMatchObject({ id: task.id, runs: 'cc · fixed session', expires: before.expires, prompt: 'check the deploy' });
+    expect(after).toMatchObject({ id: task.id, runs: 'cc · fixed session', prompt: 'check the deploy' });
 
     await r.call({ kind: 'schedule-op', id: task.id, op: 'run' });
     await vi.waitFor(() => {
@@ -1312,7 +1310,7 @@ describe('schedule edit over IPC', () => {
  * daemon adds to it: where `--channel` resolves, who is told, and what a run does afterwards.
  */
 describe('schedule edit over IPC: kind, session, target, machine', () => {
-  it('--session turns a new-session task into a fixed one in the conversation it posts to, with a fresh window', async () => {
+  it('--session turns a new-session task into a fixed one in the conversation it posts to', async () => {
     const r = await rig();
     await r.inbound(WEB, 'hello');
     const task = await added(r, { kind: 'schedule-add', cron: '*/30 * * * *', prompt: 'check CI', session: 'new', model: 'fast-model' });
@@ -1322,7 +1320,7 @@ describe('schedule edit over IPC: kind, session, target, machine', () => {
     const [stored] = saved(r);
     expect(stored).toMatchObject({ run: { kind: 'agent', agent: 'cc', prompt: 'check CI', session: 'fixed' }, conversation: WEB_KEY });
     expect(stored!['run']).not.toHaveProperty('model');
-    expect(stored!['expiresAt']).toBeGreaterThan(Date.now() + 23 * 3_600_000);
+    expect(stored).not.toHaveProperty('expiresAt');
 
     // The next run is a turn in that conversation, as a fixed task registered there would be.
     await r.call({ kind: 'schedule-op', id: task.id, op: 'run' });

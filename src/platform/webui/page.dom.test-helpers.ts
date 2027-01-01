@@ -321,8 +321,21 @@ function installPhotos(
 
 export const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
 
-/** Long enough for the page's write debounce (SAVE_MS) to have fired and the write to land. */
-export const saved = (): Promise<void> => new Promise((r) => setTimeout(r, 550));
+/** Wait until the debounced transcript cache write for `topic` lands in IndexedDB. */
+export async function saved(
+  h: Pick<Harness, 'idb'>,
+  topic: string,
+  ready: (rec: CacheRecord) => boolean = () => true
+): Promise<CacheRecord> {
+  const deadline = Date.now() + 5_000;
+  while (Date.now() < deadline) {
+    const rec = await readRecord(h.idb, topic);
+    if (rec && ready(rec)) return rec;
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  const last = await readRecord(h.idb, topic);
+  throw new Error(`saved(${topic}): cache record did not settle within 5s (last=${last ? `${last.list.length} msgs` : 'null'})`);
+}
 
 /**
  * Spin the macrotask queue until something becomes true.

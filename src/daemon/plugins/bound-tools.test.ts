@@ -575,7 +575,7 @@ describe('B14: bound session tools on plugin-managed topics', () => {
     });
 
     // Claude / OpenCode title shape
-    expect(nativeMcpToolOf(mkReq({ toolCallId: '1', kind: 'other', title: 'mcp__chat__submit_result' }))).toBe(
+    expect(nativeMcpToolOf(mkReq({ toolCallId: '1', kind: 'other', title: 'mcp__fh__submit_result' }))).toBe(
       'submit_result'
     );
     // CodeBuddy _meta toolName shape (even when >40 chars)
@@ -585,7 +585,7 @@ describe('B14: bound session tools on plugin-managed topics', () => {
           toolCallId: '2',
           kind: 'other',
           title: 'fallback',
-          _meta: { 'codebuddy.ai/toolName': 'mcp__chat__very_long_bound_plugin_tool_name_for_testing' },
+          _meta: { 'codebuddy.ai/toolName': 'mcp__fh__very_long_bound_plugin_tool_name_for_testing' },
         })
       )
     ).toBe('very_long_bound_plugin_tool_name_for_testing');
@@ -595,8 +595,8 @@ describe('B14: bound session tools on plugin-managed topics', () => {
         mkReq({
           toolCallId: '3',
           kind: 'other',
-          title: 'chat: submit_result',
-          rawInput: { server: 'chat', tool: 'submit_result', arguments: {} },
+          title: 'fh: submit_result',
+          rawInput: { server: 'fh', tool: 'submit_result', arguments: {} },
         })
       )
     ).toBe('submit_result');
@@ -607,13 +607,14 @@ describe('B14: bound session tools on plugin-managed topics', () => {
           toolCallId: '4',
           kind: 'other',
           title: 'MCP call',
-          rawInput: { ServerName: 'chat', ToolName: 'submit_result', Arguments: '{}' },
+          rawInput: { ServerName: 'fh', ToolName: 'submit_result', Arguments: '{}' },
         })
       )
     ).toBe('submit_result');
 
     // Foreign MCP servers must NOT match.
     expect(nativeMcpToolOf(mkReq({ toolCallId: '5', kind: 'other', title: 'mcp__other__submit_result' }))).toBeUndefined();
+    expect(nativeMcpToolOf(mkReq({ toolCallId: '5b', kind: 'other', title: 'mcp__legacy__submit_result' }))).toBeUndefined();
     expect(
       nativeMcpToolOf(
         mkReq({
@@ -636,11 +637,11 @@ describe('B14: bound session tools on plugin-managed topics', () => {
 
     // Shell executions (kind: 'execute') must NEVER be treated as MCP tools even with crafted title.
     expect(
-      nativeMcpToolOf(mkReq({ toolCallId: '8', kind: 'execute', title: 'mcp__chat__submit_result' }))
+      nativeMcpToolOf(mkReq({ toolCallId: '8', kind: 'execute', title: 'mcp__fh__submit_result' }))
     ).toBeUndefined();
     // Non-MCP edit/read must NOT match.
     expect(
-      nativeMcpToolOf(mkReq({ toolCallId: '9', kind: 'edit', title: 'mcp__chat__submit_result' }))
+      nativeMcpToolOf(mkReq({ toolCallId: '9', kind: 'edit', title: 'mcp__fh__submit_result' }))
     ).toBeUndefined();
 
     // Bound tool matching uses namespaced MCP tool name (`<pluginId>_<tool>`), never matching bare native tool names.
@@ -690,7 +691,7 @@ describe('B14: bound session tools on plugin-managed topics', () => {
 
     // 1. Bound plugin tool on managed topic -> auto-allowed (no human prompt needed, even with no active chat handler).
     const boundResp = await managedSession.answerPermission(
-      mkReq({ toolCallId: 't1', kind: 'other', title: 'mcp__chat__alpha_submit_result' }),
+      mkReq({ toolCallId: 't1', kind: 'other', title: 'mcp__fh__alpha_submit_result' }),
       sig
     );
     expect(boundResp.outcome).toEqual({ outcome: 'selected', optionId: 'allow-1' });
@@ -698,7 +699,7 @@ describe('B14: bound session tools on plugin-managed topics', () => {
     // 2. Unbound plugin tool on managed topic -> NOT auto-allowed (falls through to ask -> unavailable/declined).
     await expect(
       managedSession.answerPermission(
-        mkReq({ toolCallId: 't2', kind: 'other', title: 'mcp__chat__alpha_other_tool' }),
+        mkReq({ toolCallId: 't2', kind: 'other', title: 'mcp__fh__alpha_other_tool' }),
         sig
       )
     ).rejects.toThrow();
@@ -706,13 +707,13 @@ describe('B14: bound session tools on plugin-managed topics', () => {
     // 3. Built-in native tool (`send_file`) and Bash (`kind: 'execute'`) -> NOT auto-allowed.
     await expect(
       managedSession.answerPermission(
-        mkReq({ toolCallId: 't3', kind: 'other', title: 'mcp__chat__send_file' }),
+        mkReq({ toolCallId: 't3', kind: 'other', title: 'mcp__fh__send_file' }),
         sig
       )
     ).rejects.toThrow();
     await expect(
       managedSession.answerPermission(
-        mkReq({ toolCallId: 't4', kind: 'execute', title: 'mcp__chat__alpha_submit_result' }),
+        mkReq({ toolCallId: 't4', kind: 'execute', title: 'mcp__fh__alpha_submit_result' }),
         sig
       )
     ).rejects.toThrow();
@@ -720,7 +721,7 @@ describe('B14: bound session tools on plugin-managed topics', () => {
     // 4. Ordinary unmanaged conversation -> NOT auto-allowed.
     await expect(
       ordinarySession.answerPermission(
-        mkReq({ toolCallId: 't5', kind: 'other', title: 'mcp__chat__alpha_submit_result' }),
+        mkReq({ toolCallId: 't5', kind: 'other', title: 'mcp__fh__alpha_submit_result' }),
         sig
       )
     ).rejects.toThrow();
@@ -729,7 +730,7 @@ describe('B14: bound session tools on plugin-managed topics', () => {
     store.setManagedTools(topicId, 'alpha', []);
     await expect(
       managedSession.answerPermission(
-        mkReq({ toolCallId: 't6', kind: 'other', title: 'mcp__chat__alpha_submit_result' }),
+        mkReq({ toolCallId: 't6', kind: 'other', title: 'mcp__fh__alpha_submit_result' }),
         sig
       )
     ).rejects.toThrow();

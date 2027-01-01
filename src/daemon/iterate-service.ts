@@ -586,7 +586,7 @@ export class IterateService {
     return r.it;
   }
 
-  /** The result of a scheduled task goes on the list (security invariant 6: which one's, only a person says). `gone`: this one is over, or deleted. */
+  /** The result of a scheduled task goes on the list (security invariant 6: connected on the page, or via `--iterate` under `delegation.confirm: false`). `gone`: this one is over, or deleted. */
   bring(id: string, from: Brought): 'added' | 'updated' | 'gone' {
     const was = this.deps.store.get(id);
     if (!was || was.status === 'ended') return 'gone';
@@ -649,7 +649,7 @@ export class IterateService {
       project: { ...it.project, branch },
       main: (this.deps.store.get(it.id) ?? it).mainSha,
       home: it.home,
-      // Commands only a person wrote, run without the gateway's secrets (security invariant 5).
+      // Project commands (from page or `iterate set`), run without the gateway's secrets (security invariant 5).
       run: this.deps.runner?.(it) ?? commandRunner(machine.remote, path.join(this.deps.store.dirOf(it.id), 'commands')),
       locale: () => localeOf(this.deps.config),
       jobs: () => this.resultsOf(it.id),

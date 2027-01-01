@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"path/filepath"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -12,7 +12,6 @@ import (
 	"time"
 
 	sdk "github.com/noir017/fleetherd/sdk/go"
-	"github.com/noir017/fleetherd/sdk/go/memory"
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 )
@@ -529,16 +528,10 @@ func (c *fakeClock) Advance(d time.Duration) {
 	c.mu.Unlock()
 }
 
-func TestManagerCoalescesSimultaneousReasonsAndIncludesMemoryAndStuckContext(t *testing.T) {
+func TestManagerCoalescesSimultaneousReasonsAndIncludesStuckContext(t *testing.T) {
 	r := newRig(t)
 	clk := newFakeClock(time.Date(2026, 12, 31, 10, 0, 0, 0, time.UTC))
-	mem, err := memory.Open(context.Background(), filepath.Join(r.data, "memory", "memory.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = mem.Close() })
 	r.now = clk.Now
-	r.mem = mem
 	r.restart()
 
 	ctx := context.Background()
@@ -583,6 +576,9 @@ func TestManagerCoalescesSimultaneousReasonsAndIncludesMemoryAndStuckContext(t *
 
 	p := r.plan("coalesce", "good one", "good two", "stubborn three")
 	p.Config.Direction = "Keep Go plugin minimal"
+	p.Config.GoalCriteria = "All tasks verified"
+	p.Config.Constraints = "No extra tools"
+	p.Config.Method = "Small focused commits"
 	p.Config.Verification = "all"
 	p.Config.Acceptance = "auto"
 	p.Config.Concurrency = 3
@@ -597,17 +593,6 @@ func TestManagerCoalescesSimultaneousReasonsAndIncludesMemoryAndStuckContext(t *
 
 	it, err := r.eng.Begin(ctx, p, Approval{ViewToken: "approval-token-0123456789"})
 	if err != nil {
-		t.Fatal(err)
-	}
-	// Seed an iteration memory note from t12.
-	if _, err := r.eng.MemoryPut(ctx, person, MemoryPutInput{
-		Iteration: it.ID,
-		Key:       "decision-arch",
-		Title:     "Architecture constraint",
-		Category:  "decision",
-		Content:   "Always keep state in SQLite without duplicating tables.",
-		Source:    &memory.Source{Kind: "human", Ref: "alice"},
-	}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -689,14 +674,21 @@ func TestManagerCoalescesSimultaneousReasonsAndIncludesMemoryAndStuckContext(t *
 	m2Prompt := mgrPrompts[1]
 	mgrMu.Unlock()
 	for _, want := range []string{
+		"Keep Go plugin minimal",
+		"All tasks verified",
+		"No extra tools",
+		"Small focused commits",
 		"still missing edge test",
-		"decision-arch",
-		"human:alice",
 		"Recent outcomes",
 		"will not automatically change user direction or add tasks",
 	} {
 		if !strings.Contains(m2Prompt, want) {
 			t.Fatalf("m2 prompt missing %q:\n%s", want, m2Prompt)
+		}
+	}
+	for _, forbidden := range []string{"memory_list", "memory_put", "Iteration memory", "requirements"} {
+		if strings.Contains(strings.ToLower(m2Prompt), strings.ToLower(forbidden)) {
+			t.Fatalf("m2 prompt should not mention %q:\n%s", forbidden, m2Prompt)
 		}
 	}
 
@@ -745,7 +737,7 @@ func TestManagerCoalescesSimultaneousReasonsAndIncludesMemoryAndStuckContext(t *
 	}
 }
 
-func TestManagerRetroOffNormalTasksAndTakeoverPreserved(t *testing.T) {
+func TestManagerRetroOffNormalTasks(t *testing.T) {
 	r := newRig(t)
 	clk := newFakeClock(time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC))
 	r.now = clk.Now
@@ -773,51 +765,181 @@ func TestManagerRetroOffNormalTasksAndTakeoverPreserved(t *testing.T) {
 	if got := w.list(); strings.Join(got, ",") != "start,done" {
 		t.Fatalf("expected only start,done with retro disabled on normal tasks, got %v", got)
 	}
+}
 
-	// Verify session Takeover on a manager run is not lifted by advancing clock / triggers.
-	holdMgr := make(chan struct{})
-	entered := make(chan string, 1)
-	r.gw.agent = func(topic, cwd, prompt string) (string, error) {
-		if strings.Contains(r.gw.topic(topic).key, ":manager:") {
-			select {
-			case entered <- topic:
-			default:
-			}
-			<-holdMgr
+func TestSessionBoundToolsByRole(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	r.gw.agent = func(topic, cwd, text string) (string, error) {
+		switch {
+		case strings.Contains(r.gw.topic(topic).key, ":manager:"):
 			return "ok", nil
+		case isReview(prompt{text: text}):
+			r.toolVerdict(topic, "pass", "verified")
+			return "ok", nil
+		default:
+			return committer(topic, cwd, text)
 		}
-		return committer(topic, cwd, prompt)
 	}
-	p2 := r.plan("takeover-mgr", "task one")
-	p2.Config.Manager = &store.Manager{
-		Candidate:        store.Candidate{Agent: "boss", Host: "local"},
-		Instructions:     "Watch.",
-		WakeEveryMinutes: 5,
-		ReviewEveryTasks: 1,
+
+	p := r.plan("tools-by-role", "task one")
+	p.Config.Verification = "all"
+	p.Config.Acceptance = "auto"
+	p.Config.Reviewers = []store.Candidate{{Agent: "checker", Host: "local"}}
+	p.Config.Manager = &store.Manager{
+		Candidate:    store.Candidate{Agent: "boss", Host: "local"},
+		Instructions: "Oversee iteration.",
 	}
-	it2, err := r.eng.Begin(ctx, p2, Approval{ViewToken: "approval-token-0123456789"})
+	it, err := r.eng.Begin(ctx, p, Approval{ViewToken: "approval-token-0123456789"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	mgrTopic := <-entered
-	if _, err := r.eng.Takeover(ctx, person, SessionInput{Iteration: it2.ID, TopicID: mgrTopic, Reason: "inspecting"}); err != nil {
+	r.waitState(it.ID, store.StateCompleted, 20*time.Second)
+
+	wantManager := "view,add_tasks,edit_task,verify,accept,reject"
+	wantReview := "view,verify"
+
+	updated, err := r.st.Iteration(ctx, it.ID)
+	if err != nil {
 		t.Fatal(err)
 	}
-	r.waitTask(it2.ID, "t1", func(t store.Task) bool { return t.Phase == store.PhaseDone })
-	clk.Advance(30 * time.Minute)
-	r.eng.Wake(it2.ID)
-	time.Sleep(150 * time.Millisecond)
-	var runs []store.Run
-	_ = r.st.Tx(ctx, func(tx *store.Tx) error {
-		runs, err = tx.RoleRuns(ctx, it2.ID, store.RoleManager)
-		return err
-	})
-	if len(runs) != 1 || runs[0].Result.Takeover == nil {
-		t.Fatalf("expected single taken-over manager run preserved, got %+v", runs)
+	if updated.MainTopicID == "" {
+		t.Fatal("expected persistent main topic to be created")
 	}
-	close(holdMgr)
-	if _, err := r.eng.Handback(ctx, person, SessionInput{Iteration: it2.ID, TopicID: mgrTopic}); err != nil {
+	if got := strings.Join(r.gw.topic(updated.MainTopicID).tools, ","); got != wantManager {
+		t.Fatalf("persistent main topic tools = %q, want %q", got, wantManager)
+	}
+
+	var sawManager, sawReview, sawWork bool
+	for _, pr := range r.gw.sent() {
+		tp := r.gw.topic(pr.topic)
+		switch {
+		case strings.Contains(tp.key, ":manager:"):
+			sawManager = true
+			if got := strings.Join(tp.tools, ","); got != wantManager {
+				t.Fatalf("temporary manager session tools = %q, want %q", got, wantManager)
+			}
+		case isReview(pr):
+			sawReview = true
+			if got := strings.Join(tp.tools, ","); got != wantReview {
+				t.Fatalf("review session tools = %q, want %q", got, wantReview)
+			}
+		case isWork(pr):
+			sawWork = true
+			if len(tp.tools) != 0 {
+				t.Fatalf("executor session should have no tools, got %v", tp.tools)
+			}
+		}
+	}
+	if !sawManager || !sawReview || !sawWork {
+		t.Fatalf("expected all 3 session roles, saw manager=%v review=%v work=%v", sawManager, sawReview, sawWork)
+	}
+}
+
+func TestManagerBriefDoesNotMentionUnboundTools(t *testing.T) {
+	for _, stop := range []string{StopList, StopGoal, StopExplore} {
+		for _, wake := range []string{WakeStart, WakeDone, WakeFacts, WakeStuck} {
+			it := store.Iteration{
+				ID:       "i1",
+				Revision: 2,
+				Config: store.Config{
+					Title:        "demo",
+					Stop:         stop,
+					Direction:    "ship feature",
+					GoalCriteria: "tests pass",
+					Manager:      &store.Manager{Instructions: "manage"},
+				},
+			}
+			run := store.Run{ID: "i1.m1", Role: store.RoleManager, Input: store.RunInput{Wake: wake, WakeReasons: []string{wake}}}
+			brief := ManagerBrief(it, run, ManagerContext{})
+			for _, forbidden := range []string{
+				"complete tool",
+				"move_task",
+				"cancel_task",
+				"set_verification",
+				"retry_landing",
+				"create_iteration",
+				"(view, add_tasks, edit_task, complete, retry",
+				"(view, add_tasks, edit_task, retry",
+				"plugin-call iteration manage",
+			} {
+				if strings.Contains(brief, forbidden) {
+					t.Errorf("ManagerBrief(%s, %s) mentions forbidden text %q:\n%s", stop, wake, forbidden, brief)
+				}
+			}
+			if stop == StopGoal && (wake == WakeDone || wake == WakeFacts) {
+				if !strings.Contains(brief, "iterations complete i1 --basis") {
+					t.Errorf("ManagerBrief(goal, %s) should guide manager to iterations complete:\n%s", wake, brief)
+				}
+			}
+		}
+	}
+}
+
+func TestLegacyPreUpgradeRunAndMainTopicContinueWithoutError(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	legacyTools := []string{
+		"view", "add_tasks", "edit_task", "move_task", "cancel_task", "verify", "accept", "reject",
+		"approve", "set_verification", "retry", "retry_landing", "pause", "resume", "complete",
+		"terminate", "create_iteration", "settings",
+	}
+	r.gw.agent = func(topic, cwd, text string) (string, error) {
+		switch {
+		case strings.Contains(r.gw.topic(topic).key, ":manager:"):
+			return "ok", nil
+		case isReview(prompt{text: text}):
+			r.toolVerdict(topic, "pass", "legacy review ok")
+			return "ok", nil
+		default:
+			return committer(topic, cwd, text)
+		}
+	}
+
+	r.gw.allowedTools = map[string]bool{
+		"view": true, "add_tasks": true, "edit_task": true,
+		"verify": true, "accept": true, "reject": true,
+	}
+
+	it := r.begin(func(c *store.Config) {
+		c.Verification = "all"
+		c.Acceptance = "auto"
+		c.Reviewers = []store.Candidate{{Agent: "checker", Host: "local"}}
+		c.Manager = &store.Manager{Candidate: store.Candidate{Agent: "boss", Host: "local"}, Instructions: "manage"}
+	}, titled("task one")...)
+	r.waitState(it.ID, store.StateCompleted, 20*time.Second)
+
+	legacyRun := store.Run{
+		ID:        it.ID + ".t1.r99",
+		IID:       it.ID,
+		Task:      "t1",
+		Role:      store.RoleReview,
+		Agent:     "checker",
+		TopicKey:  fmt.Sprintf("iter:%s:t1:review:99", it.ID),
+		State:     store.RunOpening,
+		StartedAt: time.Now().UnixMilli(),
+		Input: store.RunInput{
+			Purpose:   store.RoleReview,
+			Candidate: store.Candidate{Agent: "checker", Host: "local"},
+			Host:      "local",
+			OutputRev: 1,
+			Tools:     legacyTools,
+			GrantID:   it.GrantID,
+		},
+	}
+	if err := r.st.Tx(ctx, func(tx *store.Tx) error {
+		return tx.InsertRun(ctx, legacyRun)
+	}); err != nil {
 		t.Fatal(err)
 	}
-	r.waitState(it2.ID, store.StateCompleted, 20*time.Second)
+	if err := r.eng.open(ctx, it, legacyRun); err != nil {
+		t.Fatalf("opening legacy pre-upgrade review run failed: %v", err)
+	}
+	opened, err := r.st.Run(ctx, legacyRun.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(r.gw.topic(opened.TopicID).tools, ","); got != "view,verify" {
+		t.Fatalf("opened legacy review run tools = %q, want view,verify", got)
+	}
 }

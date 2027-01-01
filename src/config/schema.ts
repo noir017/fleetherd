@@ -277,8 +277,8 @@ const AgentDefFields = z
     /**
      * A private agent (docs/agents.md#private-agents): the gateway hands it nothing shared — no skill
      * (bundled, resident or library, and no `skills` tool or command), no `common.md`, only its own
-     * instruction layer — and lets nothing shared read it: its sub-tasks and reviewers must be
-     * private too, the automatic review skips its conversations, and `sessions` hides them from
+     * instruction layer — and lets nothing shared read it: its sub-tasks must be
+     * private too, and `sessions` hides its conversations from
      * every agent that is not private. What its harness reads by itself (MCP servers, hooks, skills
      * the operator installed) is the harness's own config: give it a home of its own (`env.HOME`).
      */
@@ -861,45 +861,6 @@ export const ConfigSchema = z
       .prefault({}),
 
     /**
-     * Automatic review of idle conversations (docs/skills.md#auto-review).
-     *
-     * Off unless the block names a reviewer, because a review spends the reviewer's quota on every
-     * conversation that goes quiet and writes into a skill library every agent reads. The
-     * deployment decision is who reviews; when a review runs and how much it sees are constants in
-     * `daemon/review.ts`, and there is no daily cap.
-     *
-     * The reviewer is one of two things, never both (checked below):
-     *  - `agent` — any agent, on any host: one throwaway session on that agent's machine, in an
-     *    empty directory, with no MCP servers, every permission request refused, and the tool
-     *    switches the gateway knows for that harness (daemon/review-run.ts acpReviewLaunch; agy is
-     *    still one `agy -p` with every permission class denied). `model` overrides the agent's own.
-     *    `args` are appended to the command for a review only, and only where the gateway knows no
-     *    switch of its own (`custom`, `gemini`, `dsh`) — the operator's way to turn that harness's
-     *    tools off.
-     *  - `api` — an OpenAI-compatible `/chat/completions` endpoint: one request, no tools at all.
-     *    `url` is the base up to and including the version segment (`http://newapi:3000/v1`), like
-     *    `title.llm.baseUrl`; `${VAR}` in `url` and `key` is expanded at load like any field.
-     * Either way the reviewer never touches a file itself — the gateway applies what it returns
-     * through the same rules as `fleetherd skills`.
-     */
-    review: z
-      .object({
-        agent: z.string().min(1).optional(),
-        api: z
-          .object({
-            url: z.string().min(1),
-            key: z.string().min(1),
-            model: z.string().min(1),
-          })
-          .optional(),
-        /** The model for an `agent` reviewer; defaults to the agent's own `model`. Not with `api`. */
-        model: z.string().min(1).optional(),
-        /** Extra arguments for a `custom` / `gemini` / `dsh` reviewer's command, for reviews only. */
-        args: z.array(z.string()).optional(),
-      })
-      .optional(),
-
-    /**
      * The managed skills' shared repository (docs/skills.md#the-repository). Without it the skills
      * still live in a git repository, a local one under the config directory; with it, that
      * repository is kept in step with this one — fetched every few minutes and around every write,
@@ -1031,7 +992,7 @@ export const ConfigSchema = z
                   .min(1),
                 /**
                  * Opt-in full trust for callers operated by the user (e.g. a hosted web agent behind
-                 * a private MCP proxy): unlocks `tasks` send/review loops/delegation.confirm on hosted
+                 * a private MCP proxy): unlocks `tasks` send and `delegation.confirm` on hosted
                  * topics, `skills` writes, and the `schedule` / `send_file` / `messages` / `gateway` / `iterate` / `plugins`
                  * tools. Defaults to false (read-only + confirmation-gated proposals).
                  */
@@ -1392,7 +1353,6 @@ export const ConfigSchema = z
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['agents'], message: instructionConflictMessage(g) });
     }
     const platformIds = new Set(Object.keys(cfg.platforms));
-    if (cfg.review) checkReview(cfg.review, cfg.agents, ctx);
     cfg.routing.pipeline.forEach((rule, i) => {
       if (!ids.has(rule.use.agent)) {
         ctx.addIssue({
@@ -1451,48 +1411,6 @@ export const ConfigSchema = z
 /** The slim, file-backed config (what setup writes and saveConfig serializes). */
 export type UserConfig = z.infer<typeof ConfigSchema>;
 export type GatewayPluginConfig = UserConfig['plugins'][number];
-
-/**
- * Harnesses the gateway has no tool switch for, so `review.args` is the only way to turn their
- * tools off for a review. Every other harness gets the gateway's own switches
- * (daemon/review-run.ts acpReviewLaunch), and an `args` there would be a second, conflicting say.
- */
-export const REVIEW_ARGS_HARNESSES: ReadonlySet<AgentDef['harness']> = new Set(['custom', 'gemini', 'dsh']);
-
-/** `review:` against the agents it can name: one reviewer, and only the fields that reviewer reads. */
-function checkReview(
-  review: NonNullable<UserConfig['review']>,
-  agents: ReadonlyArray<{ id: string; harness: AgentDef['harness'] }>,
-  ctx: z.RefinementCtx
-): void {
-  const issue = (path: string[], message: string): void =>
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['review', ...path], message });
-  if (review.agent !== undefined && review.api !== undefined) {
-    issue([], 'review names both an agent and an api; keep one of them');
-    return;
-  }
-  if (review.api) {
-    // The endpoint carries its own model; a second one beside it would leave unclear which is sent.
-    if (review.model !== undefined) issue(['model'], 'review.model is for an agent reviewer; with review.api, set review.api.model');
-    if (review.args !== undefined) issue(['args'], 'review.args is for an agent reviewer; an api reviewer has no command');
-    return;
-  }
-  if (review.agent === undefined) {
-    issue([], 'review needs a reviewer: review.agent (an agent id) or review.api ({url, key, model})');
-    return;
-  }
-  const reviewer = agents.find((a) => a.id === review.agent);
-  if (!reviewer) {
-    issue(['agent'], `review.agent references a non-existent agent id "${review.agent}" (available: ${agents.map((a) => a.id).join(', ')})`);
-    return;
-  }
-  if (review.args !== undefined && !REVIEW_ARGS_HARNESSES.has(reviewer.harness)) {
-    issue(
-      ['args'],
-      `review.args is for a custom, gemini or dsh reviewer; "${reviewer.id}" is ${reviewer.harness}, whose tools the gateway turns off itself`
-    );
-  }
-}
 
 /**
  * `mcp:` against the rest of the file: one entry per caller name, a web UI to open coordination
@@ -1603,5 +1521,20 @@ export function privateAgentWarnings(cfg: Pick<UserConfig, 'agents'>): string[] 
       (a) =>
         `[config] ⚠️  agent "${a.id}" is private but has no env.HOME of its own: its harness still reads ` +
         'the MCP servers, hooks and skills installed in the home it shares (docs/agents.md#private-agents)'
+    );
+}
+
+export function isRemovedApiAgent(def: Pick<AgentDef, 'command' | 'args'>): boolean {
+  if (!def.command) return false;
+  const name = def.command.split(/[\\/]/).at(-1)?.replace(/\.(cmd|exe|bat)$/i, '').toLowerCase();
+  return (name === 'fleetherd' || name === 'talkcode') && def.args[0] === 'api-agent';
+}
+
+export function removedApiAgentWarnings(cfg: Pick<UserConfig, 'agents'>): string[] {
+  return cfg.agents
+    .filter(isRemovedApiAgent)
+    .map(
+      (a) =>
+        `[config] ⚠️  agent "${a.id}" uses \`fleetherd api-agent\`, which has been removed; you can remove it from config.yaml`
     );
 }

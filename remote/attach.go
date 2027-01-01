@@ -118,8 +118,8 @@ func fileSHA256(p string) (string, error) {
 }
 
 // ensureShimLink makes <version>/bin/fleetherd a relative link to the binary beside it — the command
-// the bundled skill tells agents to run, and the native-tools server the gateway registers — and
-// <version>/bin/talkcode another, the name it had before 3.0.0 (legacy.go).
+// the bundled skill tells agents to run, and the native-tools server the gateway registers — along
+// with <version>/bin/fh (short alias) and <version>/bin/talkcode (legacy.go).
 func ensureShimLink(version string) error {
 	bin := binDirFor(version)
 	if err := os.MkdirAll(bin, 0o700); err != nil {
@@ -130,7 +130,9 @@ func ensureShimLink(version string) error {
 		if target, err := os.Readlink(link); err == nil && target == "../fleetherd-remote" {
 			continue
 		}
-		_ = os.Remove(link)
+		if _, err := os.Lstat(link); err == nil {
+			continue
+		}
 		if err := os.Symlink("../fleetherd-remote", link); err != nil {
 			return err
 		}

@@ -56,15 +56,6 @@ library from reaching into the conversation registry.
   next restart (94 conversations, 10,087 rows on the live gateway). This is what makes the
   import idempotent; the transcript files themselves are rewritten every few seconds and must
   not be re-read into duplicate rows.
-- `reviews` — one row per automatic review, keyed by its `review` session, holding what the
-  answer did: the reviewed conversation's key, title and lane, the outcome
-  (`changed` \| `preferences` \| `refused` \| `proposed` \| `nothing` \| `failed`), each change
-  with `applied` / `error` / `revertId`, the preference suggestions, and the changes the shape
-  check rejected. `changes`, `preferences` and `invalid` are JSON text. A review recorded before
-  this table existed has no row here — its raw answer in `messages` is all there is, and
-  `daemon/review-panel.ts` marks what it infers from that as inferred. `recordReview` upserts by
-  session, and a failed run writes the row too (with `error`), which is why a failure is visible in
-  the web UI's Reviews tab and not only in the log.
 
 ### Which turn owns which row
 
@@ -148,9 +139,7 @@ Until 2026-11-07 it always read those 20k, and `task-read`'s ten rows of a long 
 rather than 2. `FOLD_NOTE` is said only when a returned row is folded. `role: 'tool'`, `grep` and `around` are not folded: they ask for the
 calls, a match inside one, or a window.
 
-A session row's `messages` count is filled in only by `list`, `read` and `reviewSessions`, the
-reads that print it. `sessionOf` leaves it out: the review sweep asks it of every stored
-conversation once a minute, for `lastAt` and `kind`, and the count walked each one whole.
+A session row's `messages` count is filled in only by `list` and `read`, the reads that print it.
 
 WAL, `synchronous = NORMAL`. The file, and its `-wal`/`-shm` companions, are chmod'd `0600`:
 this is the same kind of text the harnesses' own session files hold.
@@ -168,21 +157,6 @@ no bigram; it is indexed as itself and searched with LIKE.
 runs the tests) strips the `node:` prefix before consulting its builtin list, and Node 24 lists
 this module only in the prefixed form. The comment there is the full reason.
 
-## What a review reads
-
-`sessionOf(key)` is one conversation's row without its messages, and `reviewWindow(key, afterId,
-maxChars)` is what a review is given: what the person and the agent said after the watermark — no
-tool rows — with every message of the person kept first, then the agent's replies newest-first to
-the character budget, each message cut to its head and tail at 8k; plus the count of the person's
-own messages, the newest id (where the next review starts), and `skillCalls`, the span's tool rows
-that name a skills path or the Skill tool, which the review reads for the skills used and written.
-Tool rows were 76% of what 42 reviews were given and the person's words 0.6%; replayed without
-them, every message the person sent reached the reviewer. Scheduled and sub-agent rows are left
-out — they share a topic with a person's conversation but are not what the person said — and
-`background` output is kept. The two methods
-exist here, rather than as ad-hoc SQL in the daemon, so the "three things since last time" rule is
-tested against a real database.
-
 ## Recording is best-effort; searching is not
 
 `session`, `message`, `setTitle` and `importSession` swallow a failure into a log line. A full
@@ -194,7 +168,7 @@ an agent asked for and must be told about.
 
 `ORDER BY (kind = 'schedule'), bm25(...), ts DESC` — scheduled output after everything else
 (the trap Hermes hit: an every-minute task's high-frequency words push real conversations out
-of the top), then relevance, then newest. `review` rows are excluded, and so are tool rows unless
+of the top), then relevance, then newest. Legacy `review` rows are excluded, and so are tool rows unless
 `tools` asks for them (`sessions search --tools`): at 94% of the rows, they buried every word the
 person and the agent used under the commands that happened to contain it.
 
@@ -205,8 +179,7 @@ mixed). `record.test.ts` pins a tool row's text. `store.test.ts` pins search in 
 (tool rows only with `tools`), the scheduled ordering, read windows, read filters and their
 truncation notes, one row per call and the `call` migration, folding in every read shape (and that
 a batched fold reads only as far as it needs, answers exactly as a whole scan, and keeps the 20k
-cap), the plans of `list` and the restart sweep, the
-review window's order and its skill calls, the turns table (old-file migration, every trigger and
+cap), the plans of `list` and the restart sweep, the turns table (old-file migration, every trigger and
 outcome, `restart` on reopen, turn selection), list, `0600`, and a write that fails without
 throwing. `import-webui.test.ts` pins the roles, tool lines, kinds, idempotency, and that a topic
 recorded live is not imported again.

@@ -892,4 +892,190 @@ describe('topics/tree', () => {
     expect(built.rows.find((r) => r.t.id === 'p-main-run')?.kids).toBe(1);
     expect(built.rows.find((r) => r.t.id === 'p-nomain-done')?.kids).toBe(1);
   });
+
+  it('surfaces a legacy manager group entry for review, returns it to iterate when on screen or read, and keeps work/review/landing/background-manager and managerless entries in iterate', () => {
+    const legacyMain = makeTopic({
+      id: 'leg-mgr',
+      title: 'Legacy Iter · manager',
+      lastAt: 900,
+      live: true,
+      stage: 'review',
+      managed: {
+        pluginId: 'iteration',
+        key: 'iter:leg1:manager',
+        role: 'work',
+        group: 'iteration:leg1',
+        groupRoot: true,
+        section: 'iterate',
+        visibility: 'visible',
+        createdAt: 100,
+        pluginActive: true,
+      },
+    });
+    const legacyWorker = makeTopic({
+      id: 'leg-work',
+      title: 'Legacy Iter · t1 work',
+      lastAt: 910,
+      live: true,
+      running: true,
+      stage: 'review',
+      managed: {
+        pluginId: 'iteration',
+        key: 'iter:leg1:t1:work',
+        role: 'work',
+        group: 'iteration:leg1',
+        section: 'iterate',
+        createdAt: 200,
+        pluginActive: true,
+      },
+    });
+    const legacyReviewer = makeTopic({
+      id: 'leg-review',
+      title: 'Legacy Iter · t1 review',
+      lastAt: 920,
+      live: false,
+      stage: 'review',
+      managed: {
+        pluginId: 'iteration',
+        key: 'iter:leg1:t1:review',
+        role: 'work',
+        group: 'iteration:leg1',
+        section: 'iterate',
+        createdAt: 210,
+        pluginActive: true,
+      },
+    });
+    const legacyLanding = makeTopic({
+      id: 'leg-land',
+      title: 'Legacy Iter · t1 landing',
+      lastAt: 925,
+      live: false,
+      stage: 'review',
+      managed: {
+        pluginId: 'iteration',
+        key: 'iter:leg1:t1:landing',
+        role: 'work',
+        group: 'iteration:leg1',
+        section: 'iterate',
+        createdAt: 220,
+        pluginActive: true,
+      },
+    });
+    const bgManager = makeTopic({
+      id: 'leg-bg-mgr',
+      title: 'Legacy Iter · manager run 2',
+      lastAt: 930,
+      live: false,
+      stage: 'review',
+      managed: {
+        pluginId: 'iteration',
+        key: 'iter:leg1:manager:r2',
+        role: 'work',
+        group: 'iteration:leg1',
+        groupRoot: true,
+        section: 'iterate',
+        visibility: 'collapsed',
+        createdAt: 230,
+        pluginActive: true,
+      },
+    });
+    const standaloneCollapsedBgMgr = makeTopic({
+      id: 'solo-bg-mgr',
+      title: 'Collapsed background manager',
+      lastAt: 850,
+      live: false,
+      stage: 'review',
+      managed: {
+        pluginId: 'iteration',
+        key: 'iter:bg1:manager:r1',
+        role: 'work',
+        group: 'iteration:bg1',
+        groupRoot: true,
+        section: 'iterate',
+        visibility: 'collapsed',
+        createdAt: 240,
+        pluginActive: true,
+      },
+    });
+    const noMainWorker = makeTopic({
+      id: 'nomain-w1',
+      title: 'No-manager Iter · t1',
+      lastAt: 800,
+      live: false,
+      stage: 'review',
+      managed: {
+        pluginId: 'iteration',
+        key: 'iter:nm1:t1:work',
+        role: 'work',
+        group: 'iteration:nm1',
+        section: 'iterate',
+        createdAt: 300,
+        pluginActive: true,
+      },
+    });
+    const noMainWorker2 = makeTopic({
+      id: 'nomain-w2',
+      title: 'No-manager Iter · t2',
+      lastAt: 810,
+      live: false,
+      stage: 'review',
+      managed: {
+        pluginId: 'iteration',
+        key: 'iter:nm1:t2:work',
+        role: 'work',
+        group: 'iteration:nm1',
+        section: 'iterate',
+        createdAt: 310,
+        pluginActive: true,
+      },
+    });
+    const ordinaryIdle = makeTopic({ id: 'ord-idle', title: 'Ordinary idle', lastAt: 700, live: true });
+
+    const topics = [
+      legacyMain,
+      legacyWorker,
+      legacyReviewer,
+      legacyLanding,
+      bgManager,
+      standaloneCollapsedBgMgr,
+      noMainWorker,
+      noMainWorker2,
+      ordinaryIdle,
+    ];
+    const view = viewOf(topics);
+
+    // Legacy manager is top-level entry: unread reply surfaces in 'review' even while worker runs
+    expect(needsGroup(legacyMain, view)).toBe('review');
+    expect(listSection(legacyMain, view)).toBe('review');
+
+    // Sibling work, review, landing, background manager, standalone collapsed manager, and managerless worker stay out of 'review'
+    expect(needsGroup(legacyWorker, view)).toBeNull();
+    expect(needsGroup(legacyReviewer, view)).toBeNull();
+    expect(needsGroup(legacyLanding, view)).toBeNull();
+    expect(needsGroup(bgManager, view)).toBeNull();
+    expect(needsGroup(standaloneCollapsedBgMgr, view)).toBeNull();
+    expect(listSection(standaloneCollapsedBgMgr, view)).toBe('iterate');
+    expect(needsGroup(noMainWorker, view)).toBeNull();
+    expect(listSection(noMainWorker, view)).toBe('iterate');
+    expect(needsGroup(noMainWorker2, view)).toBeNull();
+
+    const built = buildTopicRows(buildTopicForest(view), view, {}, null);
+    expect(built.rows.filter((r) => r.depth === 0).map((r) => r.t.id)).toEqual([
+      'leg-mgr',
+      'ord-idle',
+      'solo-bg-mgr',
+      'nomain-w1',
+    ]);
+
+    // While on screen, legacy manager returns to 'iterate'
+    const onScreenView = viewOf(topics, { activeTopicId: 'leg-mgr', onScreen: ['leg-mgr'] });
+    expect(needsGroup(legacyMain, onScreenView)).toBeNull();
+    expect(listSection(legacyMain, onScreenView)).toBe('iterate');
+
+    // Once read (stage: 'idle'), legacy manager returns to 'iterate'
+    const readTopics = topics.map((t) => (t.id === 'leg-mgr' ? { ...t, stage: 'idle' as const } : t));
+    const readView = viewOf(readTopics);
+    expect(needsGroup(readTopics[0]!, readView)).toBeNull();
+    expect(listSection(readTopics[0]!, readView)).toBe('iterate');
+  });
 });

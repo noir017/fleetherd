@@ -575,13 +575,11 @@ export const en = {
   'sched.foldPrefErr': 'Enter a whole number, such as 0 or -1.',
   'sched.foldBelow': 'below',
   'sched.foldBelowAria': 'Fold tasks with a priority below',
-  'sideTasks.tabReviews': 'Reviews',
 
   // Task page
   'taskPage.title': 'Task',
   'taskPage.newTitle': 'New task',
 
-  // Reviews panel
   'status.permLabel': 'Permissions',
   'status.permTitle': 'Switch permission level for this agent',
   'status.permAria': 'Permissions: {level}',
@@ -629,8 +627,6 @@ export const en = {
   'wb.closeTab.confirm': 'Discard & close',
   'mobile.more': 'More',
   'mobile.back': 'Back',
-  'mobile.reviews': 'Reviews',
-  'mobile.prefs': 'Preferences',
   'mobile.history': 'History',
   'mobile.settings': 'Settings',
   'mobile.deviceSection': 'This device',

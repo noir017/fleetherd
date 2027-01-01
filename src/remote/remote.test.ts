@@ -1,4 +1,5 @@
 import { spawnSync, type ChildProcess } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -238,6 +239,106 @@ describe('the bootstrap on a host set up before 3.0.0', () => {
       fs.mkdirSync(path.join(home, '.fleetherd'));
       expect(run(home)).not.toMatch(/TCR-MOVED/);
       expect(fs.lstatSync(path.join(home, '.talkcode')).isDirectory()).toBe(true);
+    });
+  });
+});
+
+describe('bootstrap and upload scripts under real sh', () => {
+  const withTmp = (f: (dir: string) => void): void => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fh-script-'));
+    try {
+      f(dir);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  const makeFixture = (dir: string, content: Buffer) => {
+    const binPath = path.join(dir, 'src-bin');
+    fs.writeFileSync(binPath, content);
+    const sha256 = createHash('sha256').update(content).digest('hex');
+    const bin = { path: binPath, sha256, version: 'rtest1234' };
+    const conn = new HostConnection(
+      { hostId: 'h', ns: 'ns', transport: () => { throw new Error('unused'); }, binary: () => bin },
+      'e'
+    );
+    return { bin, conn };
+  };
+
+  it('uploadScript rejects truncated or corrupted streams without moving into place, and installs complete streams', () => {
+    withTmp((dir) => {
+      const payload = Buffer.from('#!/bin/sh\necho TCR-READY\n');
+      const { bin, conn } = makeFixture(dir, payload);
+      const script = conn.uploadScript(bin);
+      expect(script).not.toContain("'");
+
+      const home = path.join(dir, 'home');
+      fs.mkdirSync(home);
+      const destDir = path.join(home, '.fleetherd/remote', bin.version);
+      const dest = path.join(destDir, 'fleetherd-remote');
+      const env = { PATH: process.env.PATH, HOME: home };
+
+      // Truncated stream (simulating gateway stopping mid-upload so cat sees EOF).
+      const trunc = spawnSync('sh', ['-c', script], { env, input: payload.subarray(0, 10), encoding: 'utf8' });
+      expect(trunc.status).not.toBe(0);
+      expect(trunc.stdout).not.toContain('TCR-UPLOADED');
+      expect(trunc.stderr).toContain('upload incomplete');
+      expect(fs.existsSync(dest)).toBe(false);
+      expect(fs.readdirSync(destDir).filter((f) => f.startsWith('.upload.'))).toEqual([]);
+
+      // Same size, corrupted bytes.
+      const bad = Buffer.alloc(payload.length, 'x');
+      const mismatch = spawnSync('sh', ['-c', script], { env, input: bad, encoding: 'utf8' });
+      expect(mismatch.status).not.toBe(0);
+      expect(mismatch.stdout).not.toContain('TCR-UPLOADED');
+      expect(mismatch.stderr).toContain('upload checksum mismatch');
+      expect(fs.existsSync(dest)).toBe(false);
+      expect(fs.readdirSync(destDir).filter((f) => f.startsWith('.upload.'))).toEqual([]);
+
+      // Complete stream installs atomically.
+      const ok = spawnSync('sh', ['-c', script], { env, input: payload, encoding: 'utf8' });
+      expect(ok.status).toBe(0);
+      expect(ok.stdout.trim()).toBe('TCR-UPLOADED');
+      expect(fs.readFileSync(dest)).toEqual(payload);
+      expect(fs.statSync(dest).mode & 0o777).toBe(0o700);
+    });
+  });
+
+  it('bootstrapScript requests reinstall for truncated, empty, or corrupted files, but not for an intact file that exits non-zero', () => {
+    withTmp((dir) => {
+      const payload = Buffer.from('#!/bin/sh\nexit 17\n');
+      const { bin, conn } = makeFixture(dir, payload);
+      const script = conn.bootstrapScript();
+      expect(script).not.toContain("'");
+
+      const home = path.join(dir, 'home');
+      const destDir = path.join(home, '.fleetherd/remote', bin.version);
+      const dest = path.join(destDir, 'fleetherd-remote');
+      fs.mkdirSync(destDir, { recursive: true });
+      const env = { PATH: process.env.PATH, HOME: home };
+      const run = () => spawnSync('sh', ['-c', script], { env, encoding: 'utf8' });
+
+      // Truncated file -> TCR-NEED.
+      fs.writeFileSync(dest, '#!/bin/sh\nexit 139\n'.slice(0, 12));
+      fs.chmodSync(dest, 0o700);
+      expect(run().stdout).toMatch(/^TCR-NEED /m);
+
+      // 0-byte executable file (exits 0 as empty script without TCR-READY) -> TCR-NEED.
+      fs.writeFileSync(dest, '');
+      fs.chmodSync(dest, 0o700);
+      expect(run().stdout).toMatch(/^TCR-NEED /m);
+
+      // Same size, wrong content -> TCR-NEED.
+      fs.writeFileSync(dest, '#!/bin/sh\nexit 99\n');
+      fs.chmodSync(dest, 0o700);
+      expect(run().stdout).toMatch(/^TCR-NEED /m);
+
+      // Complete, intact file that exits non-zero -> preserves exit code, does NOT request re-upload.
+      fs.writeFileSync(dest, payload);
+      fs.chmodSync(dest, 0o700);
+      const intact = run();
+      expect(intact.status).toBe(17);
+      expect(intact.stdout).not.toContain('TCR-NEED');
     });
   });
 });

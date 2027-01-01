@@ -9,9 +9,9 @@ Revised 2026-12-31. These goals apply to the rewritten plugin. In 4.6.0 agents c
 **Agents can perform every iteration operation available to a person.** The gateway authenticates callers and applies global settings. The plugin checks task state and output versions and records who acted. Roles determine default assignments. All authenticated callers are trusted. The iteration plugin adds no per-connection tool allowlist, collaboration tiers or separate start approval.
 
 - The page, local and remote agents, external MCP and plugin services share operations for creation, start, edits, review, acceptance, return, retry and termination. Agents can inspect pending decisions, history and diffs and edit the queue directly without relaying requests through the manager. Delegation follows `delegation.confirm`. With confirmation off, no manual start is needed.
-- Pausing an iteration stops new assignments while active work finishes. Taking over a session suspends automation there. People and agents can explicitly resume or hand back control. Restarts and late events preserve that state.
+- Pausing an iteration stops new assignments while active work finishes. People and agents can explicitly pause or resume the iteration. Restarts and late events preserve that state.
 - Workers can deliver by ordinary reply. Reviewers submit a verdict with the output version and evidence through a management tool or the page. Any agent can review. Record self-review explicitly. Reply text alone never produces a verdict.
-- Marking a task for personal acceptance disables automatic acceptance for that task. A Git task with review waived and automatic acceptance enabled also waits for a decision if it produces only a reply and no commit. In both cases a person or an agent can accept or return the work.
+- Marking a task for personal acceptance disables automatic acceptance for that task. A Git task with review waived and automatic acceptance enabled also waits for a decision if it produces only a reply and no commit. In both cases a person or another agent (never the task's own executor session) can give a verdict, accept, or return the work.
 - [Super Agent](super-agent-plan.md) applies its own Observe, Assist and Manage levels. An ordinary agent can still add a task while Super Agent only observes. The iteration plugin does not read this setting.
 
 ### Keeping the main conversation available during background work
@@ -21,7 +21,7 @@ Revised 2026-12-31. These goals apply to the rewritten plugin. In 4.6.0 agents c
 - **The persistent conversation** keeps the user's chat history. The user can discuss priorities, add requirements and check progress while a retrospective runs.
 - **A temporary management session** breaks down a goal, finds more work, reviews progress or investigates a problem. Each new wake-up starts with fresh context. The session ends when that work is complete and its record remains available. Routine task completions need no individual wake-up.
 
-Both sessions use the same operations to read and update the iteration. The persistent conversation records confirmed changes in the direction, settings or tasks. A temporary session gets the reason for the wake-up, current requirements, relevant memory and a progress summary. It can fetch original material and outputs as needed and records decisions with their evidence. Background work leaves the main conversation free and each new session starts without the previous transcript.
+Both sessions use the same operations to read and update the iteration. The persistent conversation records confirmed changes in the direction, settings or tasks. A temporary session gets the reason for the wake-up, confirmed direction/constraints/method and a progress summary. It can fetch original material and outputs as needed and records decisions with their evidence. Background work leaves the main conversation free and each new session starts without the previous transcript.
 
 Agents act directly on the iteration, so they need no intermediary or additional supervisor role. The optional Super Agent coordinates across iterations. A complete task list runs without a manager. If a temporary session fails, only work that depends on its decision waits.
 
@@ -59,7 +59,7 @@ One queue accepts five sources. Retain provenance, original requirements, initia
 
 ## 3. Roles and dispatch
 
-- The optional **manager** communicates, plans, explores, handles difficult cases, maintains memory and reviews progress. Require one when enabling dependent features. Without one, dispatch complete lists programmatically and refer unresolved issues to the operator.
+- The optional **manager** communicates, plans, explores, handles difficult cases and reviews progress. Require one when enabling dependent features. Without one, dispatch complete lists programmatically and refer unresolved issues to the operator.
 - A **worker** is required. Give each new task a fresh session. Require **reviewer** candidates whenever verification may run. Use existing sub-agent controls and confirmations for experts.
 - Configure ordered candidates, model and effort per role per iteration. Use priority alone. A busy first choice can run concurrent sessions for work or verification. Fall back on unavailability or quota exhaustion. Every candidate needs operator authorization. Switching agents cannot transfer extra grants.
 - Limit active tasks by iteration concurrency. Rework and handoff retain task identity. Persist ID, dependencies, version, priority, state, attempt and wait reason. Atomically reject missing, self, duplicate and cyclic edges on insert or batch edit. Show prerequisites, dependents and blocking chains.
@@ -73,7 +73,7 @@ One queue accepts five sources. Retain provenance, original requirements, initia
 | Independent directories | Keep separate outputs per task, allow parallelism, authorize upstream references and preserve deliverables before cleanup |
 | Git worktrees | Concurrent per-task trees. Record base and commit, check scope, evidence and target branch. Serialize checks and landing per repository. Return conflicts for rework and release dependents only after landing |
 
-The gateway exposes controlled local or remote workspaces, commands and files. On handoff verify host, directory, versions and reachability. Record grants for setup, checks and post-merge commands separately. Deployment and publication require independent authority. Acceptance after execution cannot prevent earlier external side effects.
+The gateway exposes controlled local or remote workspaces, commands and files. On handoff verify host, directory, versions and reachability. Record grants for baseline tagging and pre-merge check commands separately. Deployment and publication require independent authority. Acceptance after execution cannot prevent earlier external side effects.
 
 Each delivery has a summary and manifest. Each file, directory, Git commit or link carries task, attempt, location, version or digest and visibility. Use stable references. Supply direct prerequisites' accepted summaries and access links automatically. Reject unauthorized reads, traversal and silent replacement. Mark missing or stale items for repair. Display links as references. Managers can inspect iteration history. Operators can preview and download centrally.
 
@@ -101,13 +101,13 @@ Use natural language for judgment and independently enforce explicit paths and g
 
 Combine sources, completion conditions and limits. The list preset stops on completion, goal mode on success, resident mode sleeps until new work arrives, and exploration replenishes work within scope. Show dependency and operator waits without reporting completion.
 
-## 7. Memory, reviews and supervision
+## 7. Reviews and supervision
 
-Separate operator direction, long-term memory, artifacts and execution records. Use the Go memory library with one editable space per iteration. Managers record lessons, rejected approaches, constraints, decisions and open issues with sources. Memory cannot grant permission or override direction.
+Separate operator direction, artifacts and execution records. The plugin keeps no per-iteration memory store and provides no memory tools; agents can use their own knowledge bases for long-term memory.
 
-Reviews can be disabled or tuned. Suggested triggers are every 10 completions, 6 hours of runtime, clustered anomalies or operator request. Coalesce simultaneous triggers. The manager checks duplication, drift, failure causes and plan value, updates memory and writes a short report. Cancelling explicit operator tasks or changing direction needs personal approval. Without a manager keep programmatic records only.
+Reviews can be disabled or tuned. Suggested triggers are every 10 completions, 6 hours of runtime, clustered anomalies or operator request. Coalesce simultaneous triggers. The manager checks duplication, drift, failure causes and plan value, and writes a short report. Cancelling explicit operator tasks or changing direction needs personal approval. Without a manager keep programmatic records only.
 
-Super Agent uses the same `manage.*` commands as ordinary agents. It chooses whether to observe, assist or manage without requiring a dedicated iteration interface. Local review stays with the iteration manager. Each plugin retains independent functions when the other is disabled. Managed topics show sources and work records. The Webview provides presets, plan diffs, board, graph, artifacts, history, memory and pending decisions.
+Super Agent and agents in other plugins operate iterations like ordinary agents via the standalone `iterations` CLI (or `fh plugin-call iteration manage.*` / external MCP `plugins`), without requiring a dedicated iteration interface. Super Agent decides on its own whether to observe, assist, or manage. Local review stays with the iteration manager. Each plugin retains independent functions when the other is disabled. Managed topics show sources and work records. The Webview provides presets, plan diffs, board, graph, artifacts, history and pending decisions.
 
 ## 8. Handoff checks
 

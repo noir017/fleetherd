@@ -86,8 +86,10 @@ and it hands the page in again. If no draft comes, the main topic says why; writ
 send `/clear` there to have it tried again.
 
 **Start is your yes to these three agents.** They then start their turns without a card for each job.
-Nobody but you takes its work, ends or deletes one. Setting one up, changing it and starting it you can leave to an
-agent, [when you ask it to](#having-an-agent-change-it).
+Changing direction, answering asks, clearing the main topic, ending, and deleting remain on the web UI;
+taking or sending back work, scheduling jobs, routines, and per-job check toggles also stay on the web UI
+under `delegation.confirm: true` or `'first'`, and become available via CLI under `delegation.confirm: false`.
+Setting one up, changing it and starting it you can leave to an agent, [when you ask it to](#having-an-agent-change-it).
 Sub-agents one of the three proposes wait for your tap on
 [the card](sub-agents.md) when `delegation.confirm` is `on` or `first`, and so does a message to
 another conversation; when `delegation.confirm` is `off`, they run at once and post a record. The other way, only the main agent hears another agent, in the main topic
@@ -141,7 +143,7 @@ Dim is as it is by default, bright is what you changed.
   checked while something may go in by itself; other iterations on the project while this one may change all of it.
 - A changed agent starts with the next job.
 - **Iteration plugin Settings tab**: Uses the same grouped one-row-per-setting layout as the built-in iteration Settings page (label on the left, current value on the right, dim for defaults, bright for modified values, single-line summaries for long text, and inline row notes when an agent is unavailable or review is off with automatic acceptance). On any running, paused, or completed iteration, click a row to edit that single setting in a centered dialog on desktop or a bottom sheet on mobile: radio choices include per-option descriptions and save immediately on tap, while text, candidates, main agent, schedules, numeric limits, target branch, and pre-merge check commands save on **Save** and ask before discarding unsaved edits. Saves carry `expectedRevision`—if the setting changed elsewhere while open, the sheet shows the current value first and overwrites only on a second press, preserving your input across validation errors, conflicts, and failures. Host, path, and workspace mode stay fixed at creation; terminated iterations are read-only with an explicit notice; saved changes apply from the next dispatch or wake without interrupting in-flight tasks.
-- **Iteration plugin running limits (`limits`)**: Optional per-iteration limits (unlimited by default, combinable, editable from the Settings tab's **Running limits** group as well as `manage.create`/`manage.settings` and `tool.create`/`tool.settings`): allowed daily working window (`window: {start, end}`, supporting cross-midnight ranges such as `23:00–07:00`), hard deadline (`deadline`), maximum completed tasks (`maxTasks`), daily token budget (`dailyTokenLimit`), quota reserve threshold (`quotaReservePct`, `1–99%`), and IANA `timezone` (DST-safe for daily windows and `00:00` resets). Hitting any limit stops dispatching new tasks and main-agent wakes while letting in-flight tasks finish, be reviewed, accepted, and land normally. Window and daily token limits auto-resume at the next allowed window or local midnight (surviving restarts, and never auto-resuming manually paused iterations); deadline and max-task limits wind down to completion and record the specific limit reason rather than ordinary completion. Daily tokens are summed once per turn from gateway usage reports, and unreported turn usage or unreportable agent quota is explicitly displayed as unknown rather than assumed to be `0` or sufficient. The iteration header and Settings tab display the active blocking limit, next resume time, today's usage, and quota reserve status.
+- **Iteration plugin running limits (`limits`)**: Optional per-iteration limits (unlimited by default, combinable, editable from the Settings tab's **Running limits** group as well as `manage.create`/`manage.settings`): allowed daily working window (`window: {start, end}`, supporting cross-midnight ranges such as `23:00–07:00`), hard deadline (`deadline`), maximum completed tasks (`maxTasks`), daily token budget (`dailyTokenLimit`), quota reserve threshold (`quotaReservePct`, `1–99%`), and IANA `timezone` (DST-safe for daily windows and `00:00` resets). Hitting any limit stops dispatching new tasks and main-agent wakes while letting in-flight tasks finish, be reviewed, accepted, and land normally. Window and daily token limits auto-resume at the next allowed window or local midnight (surviving restarts, and never auto-resuming manually paused iterations); deadline and max-task limits wind down to completion and record the specific limit reason rather than ordinary completion. Daily tokens are summed once per turn from gateway usage reports, and unreported turn usage or unreportable agent quota is explicitly displayed as unknown rather than assumed to be `0` or sufficient. The iteration header and Settings tab display the active blocking limit, next resume time, today's usage, and quota reserve status.
 
 ### Defaults for the three agents
 
@@ -506,11 +508,11 @@ that on the list of the iteration, first*. It can update the list directly with 
 - Crossing off an entry you added or a routine requires `delegation.confirm: false` and a reason (keeping the original text in the record); begun jobs cannot be moved or crossed off.
 - Workers, reviewers, the picking topic, their sub-agents, untrusted external callers, plugins, private agents, and another iteration's main agent are refused.
 
-Everything only you can do stays on the page, whoever asks for it.
+Changing direction, answering asks, clearing the main topic, ending, and deleting stay on the page, whoever asks for it.
 
 ### Having an agent change it
 
-Everything under **Settings** except **Daily token budget** an agent can change for you, and set up, start or go on with an iteration too. Say it to the
+Everything under **Settings** an agent can change for you (with **Daily token budget** available only when `delegation.confirm` is `false`), and set up, start or go on with an iteration too. Say it to the
 one you are talking with, in any topic, or to the main agent in the main topic: *two jobs at a time, never wait for quota,
 and let src and test go in by themselves*. It runs
 

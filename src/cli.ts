@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { encode } from '@toon-format/toon';
 import { runReverse } from './commands/reverse.js';
-import { registerReverseCommand } from './commands/reverse-cli.js';
+import { registerRemovedReverseCommands, registerReverseCommand } from './commands/reverse-cli.js';
 import { handOffRemoteCli } from './commands/remote-cli.js';
 import { newProgram } from './commands/program.js';
 import { REVERSE_COMMANDS, helpCommandWords, renderHelpCommand, renderHelpIndex, renderHelpTopic } from './ipc/commands.js';
@@ -87,6 +87,7 @@ program.command('start').description('Start the daemon').action(() => runStart()
 for (const spec of REVERSE_COMMANDS) {
   registerReverseCommand(program, spec, (action) => runReverse(action));
 }
+registerRemovedReverseCommands(program);
 
 // The same commands' native-tool front door: an MCP server on stdio, started by the agent's harness
 // because the daemon lists it in every ACP session (see commands/mcp.ts). Hidden — nobody types it —
@@ -96,19 +97,16 @@ program
   .description('MCP server giving an agent session send_file and schedule as tools (started by the daemon)')
   .action(() => import('./commands/mcp.js').then((m) => m.runMcp(version)));
 
-// An ACP agent whose backend is an HTTP API, spawned by the daemon for `harness: custom`:
-// `args: [api-agent, antigravity]`. Visible, unlike `mcp`, because this is the command an operator
-// writes into config.yaml. Lazy-loaded for the same reason `mcp` is: it is a per-session child.
+// Standalone CLI shims generated for plugins with `contributes.cli` invoke this hidden entrypoint
+// so all parsing, help, and permissioned dispatch go through the gateway's own CLI.
 program
-  .command('api-agent <backend>')
-  .description('ACP agent backed by an HTTP API (started by the daemon; backends: antigravity, mailbox)')
-  .option('--models <ids>', 'antigravity: comma-separated model ids to offer (default: the backend\'s own list)')
-  .option('--max-tokens <n>', 'antigravity: per-turn token budget (default: 200000)')
-  .option('--url <url>', 'mailbox: the relay\'s base URL (default: $MAILBOX_URL); the token is read from $MAILBOX_TOKEN')
-  .option('--pickup-timeout <s>', 'mailbox: seconds a message may wait to be picked up (default: 120)')
-  .option('--silence-timeout <s>', 'mailbox: seconds a turn may go without a reply (default: 300)')
-  .action((backend: string, opts: { models?: string; maxTokens?: string; url?: string; pickupTimeout?: string; silenceTimeout?: string }) =>
-    import('./commands/api-agent.js').then((m) => m.runApiAgent(backend, opts)));
+  .command('plugin-cli', { hidden: true })
+  .description('Execute a plugin-declared standalone CLI command')
+  .helpOption(false)
+  .allowUnknownOption(true)
+  .allowExcessArguments(true)
+  .passThroughOptions()
+  .action((_opts, cmd: { args: string[] }) => import('./commands/plugin-cli.js').then((m) => m.runPluginCli(cmd.args)));
 
 // `help [topic]` replaces commander's implicit `help [command]`: it is where the bundled skill sends an
 // agent (see HELP_TOPICS), so it answers by TOPIC — `help schedule` — and `help schedule add` with
@@ -118,7 +116,7 @@ program
 program.helpCommand(false);
 program
   .command('help [topic] [command]')
-  .description('fleetherd commands by topic (schedule, channels, …); `help <topic> <command>` for one command')
+  .description('fh (fleetherd) commands by topic (schedule, channels, …); `help <topic> <command>` for one command')
   .action((topic?: string, command?: string) => {
     if (!topic) {
       console.log(renderHelpIndex());
@@ -135,7 +133,7 @@ program
         encode(
           words.length
             ? { error: `no command or action "${command}" on help topic "${topic}"`, help: `It has: ${words.join(', ')}.` }
-            : { error: `no help topic "${topic}"`, help: 'Run `fleetherd help` for the topic list.' }
+            : { error: `no help topic "${topic}"`, help: 'Run `fh help` for the topic list.' }
         )
       );
       process.exitCode = 1;
@@ -152,12 +150,12 @@ program
       console.log(part);
       return;
     }
-    const cmd = program.commands.find((c) => c.name() === topic);
+    const cmd = program.commands.find((c) => c.name() === topic && !(c as { _hidden?: boolean })._hidden);
     if (cmd) {
       console.log(cmd.helpInformation());
       return;
     }
-    console.log(encode({ error: `no help topic or command "${topic}"`, help: 'Run `fleetherd help` for the topic list.' }));
+    console.log(encode({ error: `no help topic or command "${topic}"`, help: 'Run `fh help` for the topic list.' }));
     process.exitCode = 1;
   });
 

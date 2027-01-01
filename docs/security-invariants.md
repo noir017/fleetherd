@@ -1,6 +1,6 @@
 # Security invariants, in full
 
-The reasons, measurements and edge cases behind the twelve rules in
+The reasons, measurements and edge cases behind the eleven rules in
 [AGENTS.md](../AGENTS.md#security-invariants), which holds what must not be done. The numbers are the
 same, are cited all over the source, and do not change. Read one section, not the page:
 
@@ -11,6 +11,13 @@ sed -n '/^## 9\./,/^## 10\./p' docs/security-invariants.md
 Do not weaken one of these without saying so explicitly to the operator, and in the PR when there is
 one. `src/docs.test.ts` holds the numbers together: the item in AGENTS.md, the section here, and the
 comment beside each guard. Paths are relative to `src/`, except `docs/` and `remote/*.go`.
+
+**General principle (interface boundaries vs. intent).** Agents run with a shell as the same OS user,
+so gateway command restrictions on the user's own agents guard against mistakes and misconfiguration
+rather than adversarial intent. Before adding a new limit on an own agent, ask whether the agent can
+already do the same thing another way (e.g., via shell or editing files): keep hard boundaries for
+untrusted callers, credential/secret handling, private-agent isolation, and preventing accidental
+self-approval or irreversible mistakes — not friction that blocks an operator who turned confirmation off.
 
 ## 1. Permission requests
 
@@ -122,9 +129,11 @@ proxy variables: `PLAIN_ENV`) stays even where the config refers to it, and so d
 the operator exported. It keeps secrets out of output and logs; it is not a wall around them, since a
 command running as the gateway's user can still read its files.
 
-**Both hold for an iteration's own commands** (`daemon/iterate-git.ts`): the project's checks and the
-command that sets up a fresh copy. They are written on the iteration's page and nowhere else, so by a
-person; the agent that drafts the direction only lists the ones it found in its reply. On the gateway's
+**Both hold for an iteration's own commands** (`daemon/iterate-git.ts`): the project's checks, the
+command that sets up a fresh copy, and `after`. They are set on the iteration's page or via
+`iterate set` (waiting for a confirmation card under `delegation.confirm: true` or `'first'`, or
+applying at once with a main-topic record under `false`; the agent that drafts the direction only
+lists the ones it found in its reply). On the gateway's
 machine they run through `commandEnv` like a scheduled command, never through `Workspace.run`, which
 would hand them the gateway's environment, since what they print reaches a topic and an agent.
 
@@ -154,12 +163,7 @@ coordination topics (`externalOf` / `externalTopics`) and unhosted external call
 command reaches it. That is an interface boundary, not code enforcement: an agent on the gateway's
 own machine as the same user can edit config.yaml, which is invariant 1's existing trust boundary.
 Either way a conversation acts only on the topics it opened (`Delegation.child`), so one agent
-cannot steer or stop another's. For a review loop, a trusted external MCP caller acting from a
-`hosted` topic (`agents:`, section 11; decided with the operator on 2026-12-31) may also submit
-`task-verdict` as that topic's agent; untrusted callers, coordination topics, and non-hosted topics
-remain refused. Agents behind one caller share its token and could name another hosted topic, but
-this grants no new privilege beyond what the iteration plugin already allows any agent to do (at
-worst wrong actor attribution in the record), and the same applies to built-in `iterate` hand-ins.
+cannot steer or stop another's.
 
 **An iteration is the one exception** (`daemon/iterate-service.ts`, decided with the operator on
 2026-12-23). It starts turns of its three agents for days with no card, so the yes is given once, for
@@ -167,12 +171,14 @@ all of it: pressing Start on its page. That covers the agents chosen for its thr
 else, and only the person can change who they are: on the page, as the default in `/setting`, or by an agent they ask
 for it, as below. What keeps it that narrow:
 
-- Accepting, sending back, turning down, running the command for once work is in again, ending, clearing and deleting, the direction of one that is there and its routines come from the page's routes only
-  (`IteratePanel`, `platform/webui/iterate-routes.ts`). The reverse commands hand in a result
-  (`iterate next | ask | none | unneeded | verdict`), read (`list | show | page | records | jobs`), or write the
-  page of what was found out, the main agent's own notes, which nothing but itself goes by: `iterate page` with a
-  text is taken from the main agent alone, always for its own iteration. A tool that did more would be an agent saying yes for
-  the person, but for the four below.
+- Changing the direction of an iteration that is there, answering asks, clearing the main topic, ending,
+  and deleting come from the page's routes only (`IteratePanel`, `platform/webui/iterate-routes.ts`).
+  Under `delegation.confirm: true` or `'first'`, accepting, sending back, turning down, skipping, going on,
+  re-running `after`, scheduling a job (`when`), routines, and toggling per-job `verify` also stay on the
+  page alone; under `delegation.confirm: false`, an eligible own agent may run those panel operations via
+  CLI (`daemon/iterate-asked.ts`, detailed below). The hand-in and read reverse commands hand in a result
+  (`iterate next | ask | none | done | unneeded | verdict`), read (`list | show | page | records | jobs`),
+  or write the main agent's own status page (`iterate page <text>`, main agent alone for its own iteration).
 - An agent sets one up, changes its settings, starts it and goes on with it **for the person** (`iterate new | set | start | resume`,
   `daemon/iterate-asked.ts`; decided with the operator on 2026-12-25, who did not want to do each by hand on the page). Who may:
 
@@ -195,8 +201,8 @@ for it, as below. What keeps it that narrow:
   main topic, with the agent, the topic and what became what, and logged; that line starts no turn and is no word of the
   person's. A block at the end of a reply does none of it (`refuse.command`): it is read when the turn is over, and by then nobody can
   tell who asked. What it costs: an agent that is misled in the middle of the person's own turn can change settings,
-  such as what goes in by itself or what every check has to do, or start an iteration they had set up. It cannot get at a command or do away with
-  the checks without their tap, and the main topic says what was done. Do not add a fifth to the four, do not have a tap count for the next
+  such as what goes in by itself or what every check has to do, or start an iteration they had set up. Under `delegation.confirm: true` or `'first'`,
+  it cannot get at a command or do away with the checks without their tap, and the main topic says what was done. Do not have a tap count for the next
   one, and do not take a scheduled run's or another agent's word that the person asked (`daemon/iterate-asked.test.ts`).
 - Decided with the operator on 2026-12-27, when `delegation.confirm` is `false`, an own agent (or a trusted MCP caller in a
   hosted topic) may also run `iterate accept <n…> | refuse <n> <reason> | back <n> <text> | skip [n] [reason] | go [n] | after`
@@ -237,8 +243,9 @@ for it, as below. What keeps it that narrow:
   or done (`IterateRecord.task`): in a fence that nothing in it closes, or in part on one line in quotes. A hand-in or a
   page inside it that a reply only shows is not taken (`withoutSent`), also when the list has the next result already. The small things a check names go on the list as
   candidates, which nobody works on until one is picked and written out. Nothing is moved or crossed off once it is begun. A pause
-  only stops what they started, and going on again is one of the four above. Taking a job or
-  turning it down, the direction, clearing, ending and deleting are refused by name (`refuse.persons`): the agent is told
+  only stops what they started, and going on again is via `iterate resume`. Under `delegation.confirm: true` or `'first'`
+  (and in external coordination topics), taking a job or turning it down — and in all tiers, changing the direction, answering asks,
+  clearing, ending, and deleting — are refused by name (`refuse.persons`): the agent is told
   that the person does that on the page, or it would look for another way. What a reply only shows
   is not done (`talkBlocks`): only the blocks it ends with count, nothing but blank lines between and after them, and each has
   to name its command. One further up counts for nothing, whatever other block the reply ends with, and never becomes a part of
@@ -268,8 +275,10 @@ for it, as below. What keeps it that narrow:
   was in a turn of theirs like any other, and could have started a sub-agent to say the same. What arrives stands under the topic it comes from
   and is never the person's word: it is under a gateway sender, so `personWrote` does not see it, it answers no question, is
   not among what they said and changes no direction (event `passed`), and after a clearing it has how things stand before it
-  under a label of its own (`chat.passed`). What the main agent may do about it is what it may do anyway (`mayDo`), so
-  taking a job and the direction stay the person's whoever asks, and the settings, starting and going on wait for their tap: such a turn is not one they wrote in. What is left: an agent
+  under a label of its own (`chat.passed`). What the main agent may do about it is what it may do anyway (`mayDo`): changing the direction
+  stays on the page whoever asks; under `delegation.confirm: true` or `'first'`, taking a job stays on the page and settings, starting, and
+  going on wait for their tap (such a turn is not one they wrote in), whereas under `false`, eligible panel ops and settings/lifecycle commands
+  apply at once with a main-topic record. What is left: an agent
   misled in the middle of the person's turn can have a job added, the order changed or the loop paused. All of that is in the
   main topic and can be undone, and code still waits to be taken unless they said otherwise.
 - `Delegation.startsAtOnce` answers no for a conversation of an iteration that merges and for every one under it under
@@ -285,8 +294,10 @@ for it, as below. What keeps it that narrow:
     waits for a tap whoever asks (`iterate-asked.ts` `planNew`), and under `false` applies with a main-topic record. The kind is in no change of the settings, and one that
     merges cannot be told to let everything in (`settingsFor`, `notThere`: `merge: 'all'` is refused there).
   - A check may pass without evidence, and is off unless they turn it on. What nobody checked is marked as ever.
-  None of the person's commands is run for one (`setup`, `checks`, `after`): it has none of these settings. Accepting, sending back, turning down, the
-  direction, routines, ending and deleting are the page's alone here too.
+  None of the person's commands is run for one (`setup`, `checks`, `after`): it has none of these settings.
+  Panel operations (`accept`/`refuse`/`back`/`skip`/`go`/`when`/`routine`/`verify`) follow the same
+  `delegation.confirm: false` rule as code-project iterations, while changing direction, answering asks,
+  clearing, ending, and deleting remain on the web UI alone.
 - `Delegation.child` refuses an iteration's topics as a target, and so does `daemon/cross-session.ts` but for the main one (above):
   the one jobs are picked in, new each time (2026-12-25), and the two each job has. Words passed to whoever
   picks would be another agent choosing what is done. What they ask, `IterateService.roleOf`, knows every topic
@@ -320,7 +331,8 @@ for it, as below. What keeps it that narrow:
   and once more against what a merge comes to, which does not go in without the person if it is anywhere else. It bounds
   what is committed, not what an agent can write to: do not describe it as a sandbox.
 - The command that runs once work is in (`settings.after`, 2026-12-24) is written and switched on for what goes in
-  by itself (`afterAuto`, off by default) on the page, or by `iterate set` once the person tapped a card that shows it whole, and run again on the page alone. No hand-in or block has a field for it,
+  by itself (`afterAuto`, off by default) on the page, or by `iterate set` (waiting for a card under `true`/`'first'`,
+  or at once with a main-topic record under `false`), and re-run on the page or via `iterate after` under `false`. No hand-in or block has a field for it,
   and a direction the person agrees to is text (`core/iterate-after.test.ts`, `daemon/iterate-after.test.ts` "who gets
   at the command"). It runs on the project's machine as the user the agents run as, so it reaches whatever that user does: git and ssh
   credentials, other directories, running services. It is given no secret variable of the gateway's (`commandRunner`, as the
@@ -328,7 +340,7 @@ for it, as below. What keeps it that narrow:
   unless they say so, for nothing else: do not turn that round, and do not run it for a job nobody looked at, which is one that
 was not checked and went in by itself, `afterAuto` or not (`owesAfter`). It is started once. `Iteration.after.ran` is on the disk before
   that, and a gateway that finds it without a result calls the run failed and starts nothing.
-- Whether a job is checked is the person's to say (2026-12-25): for all of them (`settings.verify`; by `iterate set` too, and none of them only with a tap), for one (`EntryBase.check`), or by
+- Whether a job is checked is the person's to say (2026-12-25): for all of them (`settings.verify`; by `iterate set` too — waiting for a tap on `none` under `true`/`'first'`, or at once with a record under `false`), for one (`EntryBase.check`; on the page, or via `iterate verify <n> on|off` under `false`), or by
   letting the main agent say it of a simple job it hands in, with its reason (`verify: 'some'`). `needsCheck`
   (`core/iterate-check.ts`) is the one place that decides, and what the main agent said counts only while they let it. The
   worker, the checker and everybody under them have no way to it: no command, block or hand-in, and nothing that is said of a job which is
@@ -408,44 +420,14 @@ answerable: names, paths and `SKILL.md` are validated before anything is written
 the version `show` printed, so a stale edit is refused rather than silently undoing a newer one; the
 web UI's page saves a file beside `SKILL.md` with that file's own version (`expected` in
 `writeSkillFile`), and without one only where there is no file, so it never replaces what the person
-has not read (`fleetherd skills write-file` replaces what is there, and the review checks before it
-calls); every change is a commit in the skills repository and `revert` puts the files before it
+has not read (`fleetherd skills write-file` replaces what is there); every change is a commit in the
+skills repository and `revert` puts the files before it
 back; an archived skill is taken off every host; and the conversation that created a skill is told
 when it is archived. `access.allowFrom` remains the only gate on who can talk to the bot, so it is
 also the gate on who can write a skill — keep it to people you trust, and do not add another writer
 without the same validation and history.
 
-**The second writer is the automatic review** (`daemon/review.ts`, `docs/skills.md#auto-review`). It
-is not a person and has no conversation to be trusted in, so it is held to the same rules plus two
-of its own. It writes through the same `createSkill` / `patchSkill` / `writeSkillFile` calls — never
-a file edit — so every validation, version check and history entry above applies unchanged; a change
-that fails one is dropped and logged, never retried around it. And the reviewer itself cannot write:
-whoever reviews (`review.agent`, any agent; or `review.api`, an endpoint), its answer is text the
-gateway applies. What holds the reviewer, by route (`daemon/review-run.ts`, measured 2026-11-07;
-decided by the operator the same day):
-- **Tools off wherever the harness can turn them off.** An endpoint has none. claude runs with
-  `_meta.claudeCode.options` `{tools: [], settingSources: [], strictMcpConfig: true}`; opencode with
-  inline config `{"permission":"deny"}`; codex with its shell features off (`shell_tool`,
-  `unified_exec`), which also takes away every read. agy stays on `agy -p` with `--settings` denying
-  every permission class (`AGY_NO_TOOLS`), never `--dangerously-skip-permissions`: print mode
-  without the flag still auto-approves file writes, `deny: ["*"]` denies NOTHING (`"*"` names a
-  class literally, agy 1.5.0), and `agy acp` reads no settings at all (1.5.2) — so the list must
-  name every class, and must grow when the CLI gains one. A `custom`, `gemini` or `dsh` reviewer has
-  no switch the gateway knows; `review.args` is the operator's way to give it one.
-- **What cannot be turned off, writes and commands are held by refusal.** Every review runs as a
-  session of its own in an empty temporary directory, with no MCP servers, and every
-  `session/request_permission` is refused — never approved, never put to anyone. That is what stops
-  codex's apply_patch (mode `read-only` makes it ask; the refusal cancels the turn, which is then a
-  failed review). It holds only for a harness that asks: opencode and codex in full access ask for
-  nothing, which is why their switches above are not optional.
-- **Reading outside that directory is accepted** where a harness keeps a read tool the gateway
-  cannot remove. The reviewer is already given the conversation and every skill it needs; what it
-  could read beyond that is the operator's machine, read by an agent the operator configured.
-
-Do not add a reviewer route that writes, approve a review's permission request, or drop a switch a
-harness honours.
-
-**The third writer is whoever can push to `skills.repo`** (`daemon/skills-repo.ts`,
+**The second writer is whoever can push to `skills.repo`** (`daemon/skills-repo.ts`,
 `docs/skills.md#the-repository`, since 2.42.0). With a shared repository configured, a person's
 commit reaches every agent the same way an agent's `patch` does, so write access to that repository
 is a gate on what every agent reads, beside `access.allowFrom`. It is held to the store's rules
@@ -456,13 +438,6 @@ and a pulled change can be told apart (its author is not `fleetherd*`, nor `talk
 (invariant 5): its own key and known_hosts, `-F none`, strict host key checking — it never learns
 the repository's key, and it never force-pushes: when both sides changed one file the repository's
 version wins and the gateway's commits are kept on a branch.
-
-**Automatic review cannot promote or demote resident skills.** A skill is resident — linked into
-every harness's skill directory — when its frontmatter says `fleetherd-resident: "true"` (or
-`talkcode-resident`, read as the same key). Agents (including `trusted: true` external MCP callers)
-and people may set or clear it, subject to the short description cap (`assertResidentDescription`),
-while unattended automatic review (`by.kind === 'review'`) is still refused
-(`daemon/skills-store.ts` assertResidentUnchanged).
 
 ## 9. The file window
 
@@ -561,12 +536,11 @@ the web UI. What holds it:
 - **Opt-in trust per caller (`trusted: true`, default `false`).** By default (`trusted: false`),
   callers get only read-only `skills` (`search`/`show`), read-only `sessions`, read-only
   `fetch_file` (a file the web UI shows in a topic the caller may act from, never one only an
-  agent's own text names — `WebRoom.publishedIn`), and `tasks` minus `task-send` / automatic review
-  loops, with every sub-task waiting on the Start card; write/admin tools (`schedule`, `send_file`,
+  agent's own text names — `WebRoom.publishedIn`), and `tasks` minus `task-send`,
+  with every sub-task waiting on the Start card; write/admin tools (`schedule`, `send_file`,
   `messages`, `gateway`, `iterate`, `plugins`) are refused at config load and at call time. When the operator explicitly
   sets `trusted: true` on a caller (e.g. a hosted web agent behind a private MCP proxy), `skills`
-  unlocks full CRUD/history/revert, `tasks` unlocks `send` (`interrupt`/`forward`), `new` review
-  loops (`reviewBy`/`review`/`rounds`), `verdict` (`task-verdict` on a `hosted` topic), full `read`
+  unlocks full CRUD/history/revert, `tasks` unlocks `send` (`interrupt`/`forward`), full `read`
   filters, and `/setting delegation` on `hosted` (`agents:`) topics, and the caller may also be
   granted `schedule`, `send_file`, `messages`, `gateway`, `iterate` (decided with the operator on
   2026-12-27), and `plugins` (decided with the operator on 2026-12-31). Both `iterate` and `plugins`
@@ -574,12 +548,12 @@ the web UI. What holds it:
   topics are refused with the same error before reaching `DaemonReverse`). Decided with the operator
   on 2026-12-31, a trusted caller acting from a `hosted` topic can do everything a local agent in
   that topic can do — including `plugins` (`plugin-tools` and `plugin-call`, with `grants.request`
-  carrying `sessionCallToken` following that conversation's `delegation.confirm`), review-loop
-  `task-verdict`, and all built-in `iterate` actions including hand-ins (`next`, `none`, `ask`,
+  carrying `sessionCallToken` following that conversation's `delegation.confirm`),
+  and all built-in `iterate` actions including hand-ins (`next`, `none`, `ask`,
   `done`, `unneeded`, `verdict`). Rationale: agents behind one caller share its token, so one can
   name another hosted topic to hand in work or verdicts, but the iteration plugin already allows any
   agent to verify and accept — so this grants no new privilege, and at worst records the wrong actor
-  in history; the same holds for built-in `iterate` and review loops. Non-hosted topics,
+  in history; the same holds for built-in `iterate`. Non-hosted topics,
   coordination topics, and untrusted callers remain refused as before.
 - **Every sub-task proposed from a caller's own coordination topic waits on the card**, trusted or
   not and whatever `delegation.confirm` says (`Delegation.startsAtOnce`): invariant 6's lowered

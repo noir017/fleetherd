@@ -6,9 +6,8 @@ import path from 'node:path';
  * where the library falls short.
  *
  * Two signals, both cheap to read off this log:
- *  - a search that found nothing: the library has no skill for something an agent needed. The
- *    automatic review is shown the ones from the conversation it reviews, as a hint for a skill to
- *    write; the web UI's page lists them for a person.
+ *  - a search that found nothing: the library has no skill for something an agent needed; the web
+ *    UI's page lists them for a person.
  *  - a search whose hits nobody opened: the descriptions did not say "this is the one", or the
  *    ranking put the wrong one first. A person reads these on the page.
  *
@@ -115,15 +114,4 @@ export function summarizeQueries(events: QueryEvent[], now: number, limit = 20):
     if (!read && unread.length < limit) unread.push(outcome);
   }
   return { misses, unread };
-}
-
-/** The searches one conversation made since `sinceMs` that found nothing — for the review. */
-export function missesOf(events: QueryEvent[], conversation: string, sinceMs: number): string[] {
-  const out: string[] = [];
-  for (const e of events) {
-    if (e.kind !== 'search' || e.conversation !== conversation || e.hits.length > 0) continue;
-    if ((Date.parse(e.at) || 0) < sinceMs) continue;
-    if (!out.includes(e.query)) out.push(e.query);
-  }
-  return out;
 }

@@ -547,4 +547,13 @@ describe('TurnOutcomes — turns the last daemon never finished', () => {
     expect(en.last()?.outcome).toMatchObject({ kind: 'failed', reason: 'restart', line: 'the gateway restarted mid-turn' });
     expect(en.outcomes.failureOf(ID)?.text).toBe('the gateway restarted mid-turn');
   });
+
+  it('records a background follow-up reply without pushing presence or triggering onNeedsPerson', () => {
+    const r = rig(config());
+    r.outcomes.recordBackgroundReply(ID, { text: '  FINAL: all green  ', turn: 4 });
+    expect(r.outcomes.replyOf(ID)).toEqual({ text: 'FINAL: all green', total: 16, turn: 4 });
+    expect(r.outcomes.activityOf(ID)?.outcome).toMatchObject({ kind: 'done', line: 'FINAL: all green' });
+    expect(r.needs).toEqual([]);
+    expect(r.pushed).toEqual([]);
+  });
 });

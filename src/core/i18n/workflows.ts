@@ -37,7 +37,6 @@ const en = {
   // Schedule - Card & List
   'schedule.card.title': 'Scheduled task {verb}',
   'schedule.card.row': '• {label}: {value}',
-  'schedule.card.until': ' · until {time}',
   'schedule.card.postsToNew': 'a new topic each run, opened from `{target}`',
   'schedule.card.postsToDaily': 'one topic a day, opened from `{target}`',
   'schedule.field.when': 'When',
@@ -62,7 +61,6 @@ const en = {
   'schedule.field.model': 'Model',
   'schedule.field.session': 'Session',
   'schedule.field.wake': 'Wake',
-  'schedule.field.until': 'Window',
   'schedule.card.changes': 'Changed',
   'schedule.card.changesLine': '**Changed:** {fields}',
   'schedule.card.listSep': ', ',
@@ -77,8 +75,6 @@ const en = {
   'schedule.list.title': '**Scheduled tasks**',
   'schedule.line.last': ' · last {lastRun}',
   'schedule.runNotice': '⏰ Scheduled task `#{id}` **{name}** · {planned}\n> {body}',
-  'schedule.expired':
-    '⌛ Scheduled task `#{id}` **{name}** has expired — a fixed-session task lives {hours}h. It ran {runs} time(s). Ask for it again with a new session if it should keep going.',
   'schedule.wakeCap':
     '⏹ Scheduled task `#{id}` **{name}** reached its wake limit ({wakes}/{max}) and ended.',
   'schedule.alertTopic': '⏰ {name} · alerts',
@@ -182,12 +178,11 @@ const en = {
   'delegation.confirm.startOne': 'Start it',
   'delegation.confirm.startAll': 'Start all {count}',
   'delegation.confirm.cancel': 'Cancel',
+  'delegation.confirm.expired': '(expired — nothing was started)',
   'delegation.notStarted': 'Not started — {why}.',
   'delegation.confirm.ask': '**{asker} wants to start {targets}** — each in a topic of its own under this one:',
   'delegation.confirm.targetOne': 'a sub-agent',
   'delegation.confirm.targetMany': '{count} sub-agents',
-  'delegation.confirm.review':
-    '   Reviewed by **{agent}** in the same directory, on its own, whenever a turn ends with new commits — sent back at most {rounds} time{s}:',
   'delegation.confirm.extFooter':
     '{caller} is outside this gateway and does not read this topic. Cancel refuses; it may propose again.',
   'delegation.confirm.footer': 'To change them, say what to change instead of tapping.',
@@ -196,7 +191,6 @@ const en = {
   'delegation.started.topicOne': 'in a topic of its own',
   'delegation.started.topicMany': 'each in a topic of its own',
   'delegation.started.model': 'model `{model}`',
-  'delegation.started.reviewedBy': 'reviewed by {reviewer}',
   'delegation.started.couldNotStart': 'Could not start {count}:',
   'delegation.started.failedDirect':
     '**{asker} could not start the sub-agent** — no confirmation is asked here, so it was tried at once:',
@@ -266,7 +260,6 @@ const zhCN: DictOf<typeof en> = {
   // Schedule - Card & List
   'schedule.card.title': '定时任务{verb}',
   'schedule.card.row': '• {label}：{value}',
-  'schedule.card.until': ' · 截止至 {time}',
   'schedule.card.postsToNew': '每次运行新开一个话题（从 `{target}` 开出）',
   'schedule.card.postsToDaily': '每天一个话题（从 `{target}` 开出）',
   'schedule.field.when': '执行时间',
@@ -291,7 +284,6 @@ const zhCN: DictOf<typeof en> = {
   'schedule.field.model': '模型',
   'schedule.field.session': '会话方式',
   'schedule.field.wake': '唤醒设置',
-  'schedule.field.until': '有效期',
   'schedule.card.changes': '改动',
   'schedule.card.changesLine': '**改动：**{fields}',
   'schedule.card.listSep': '、',
@@ -306,8 +298,6 @@ const zhCN: DictOf<typeof en> = {
   'schedule.list.title': '**定时任务**',
   'schedule.line.last': ' · 上次运行 {lastRun}',
   'schedule.runNotice': '⏰ 定时任务 `#{id}` **{name}** · {planned}\n> {body}',
-  'schedule.expired':
-    '⌛ 定时任务 `#{id}` **{name}** 已过期 — 固定会话任务有效期为 {hours} 小时。共运行了 {runs} 次。如需继续运行，请以新会话模式重新创建。',
   'schedule.wakeCap':
     '⏹ 定时任务 `#{id}` **{name}** 已达到唤醒上限（{wakes}/{max}）并结束。',
   'schedule.alertTopic': '⏰ {name} · 提醒',
@@ -407,12 +397,11 @@ const zhCN: DictOf<typeof en> = {
   'delegation.confirm.startOne': '启动',
   'delegation.confirm.startAll': '全部启动 {count}',
   'delegation.confirm.cancel': '取消',
+  'delegation.confirm.expired': '（已过期 — 未启动任何子 Agent）',
   'delegation.notStarted': '未能启动 — {why}。',
   'delegation.confirm.ask': '**{asker} 申请启动 {targets}** — 各在当前话题下的独立话题中运行：',
   'delegation.confirm.targetOne': '1 个子 Agent',
   'delegation.confirm.targetMany': '{count} 个子 Agent',
-  'delegation.confirm.review':
-    '   由 **{agent}** 在同目录下独立审查，每当轮次以新提交结束时触发 — 最多发回 {rounds} 次：',
   'delegation.confirm.extFooter':
     '{caller} 在本网关外部且不读取本话题。点击“取消”将拒绝；其可能再次发起提议。',
   'delegation.confirm.footer': '如需修改，请直接输入修改意见，无需点击按钮。',
@@ -421,7 +410,6 @@ const zhCN: DictOf<typeof en> = {
   'delegation.started.topicOne': '在当前话题下的独立话题中',
   'delegation.started.topicMany': '各在当前话题下的独立话题中',
   'delegation.started.model': '模型 `{model}`',
-  'delegation.started.reviewedBy': '由 {reviewer} 审查',
   'delegation.started.couldNotStart': '未能启动 {count} 个：',
   'delegation.started.failedDirect':
     '**{asker} 未能启动子 Agent** — 当前无需确认，已直接尝试启动：',

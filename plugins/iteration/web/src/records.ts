@@ -2,7 +2,7 @@ import { failure, type HistoryItem } from './api.js';
 import { div } from './dom.js';
 import { extend, word } from './i18n.js';
 import type { TabEnv, TabPart } from './iteration.js';
-import { fetchHistoryFirst, fetchUsage, memo } from './memo.js';
+import { fetchHistoryFirst, memo } from './memo.js';
 import { clock, who } from './model.js';
 
 extend({
@@ -10,10 +10,6 @@ extend({
     'r.history': '操作记录',
     'r.none': '还没有记录',
     'r.more': '更早的',
-    'r.usage': '用量',
-    'r.turns': '{n} 轮',
-    'r.tokens': '输入 {i} · 输出 {o}',
-    'r.unknown': '{n} 轮用量不明',
     'h.created': '创建',
     'h.granted': '授权',
     'h.baseline': '打基线 tag',
@@ -27,6 +23,8 @@ extend({
     'h.session': '开会话',
     'h.main_topic': '常驻主会话',
     'h.main_inbound': '常驻会话消息',
+    'h.main_context_reset': '空闲自动清空上下文',
+    'h.main_reset_failed': '空闲清空上下文失败',
     'h.manager_woken': '唤醒主 Agent',
     'h.manager_completed': '主 Agent 完成判断',
     'h.sent': '发出任务',
@@ -74,10 +72,6 @@ extend({
     'r.history': 'History',
     'r.none': 'Nothing recorded yet',
     'r.more': 'Older',
-    'r.usage': 'Usage',
-    'r.turns': '{n} turns',
-    'r.tokens': 'in {i} · out {o}',
-    'r.unknown': '{n} turns with unknown usage',
     'h.created': 'Created',
     'h.granted': 'Granted',
     'h.baseline': 'Baseline tag',
@@ -91,6 +85,8 @@ extend({
     'h.session': 'Session opened',
     'h.main_topic': 'Main chat topic',
     'h.main_inbound': 'Main chat message',
+    'h.main_context_reset': 'Auto-cleared main context',
+    'h.main_reset_failed': 'Main context reset failed',
     'h.manager_woken': 'Main agent woken',
     'h.manager_completed': 'Main agent completed',
     'h.sent': 'Task sent',
@@ -136,23 +132,16 @@ extend({
   },
 });
 
-interface Usage {
-  readonly rows: readonly { agent: string; role?: string; turns: number; inputTokens?: number; outputTokens?: number }[];
-  readonly unknown?: number;
-}
-
 export function mount(env: TabEnv, host: HTMLElement): TabPart {
   const { ui, t, api, locale } = env.ctx;
   const root = div('itp-records');
   host.replaceChildren(root);
   const cachedHist = memo.history.get(env.iteration);
-  const cachedUsage = memo.usage.get(env.iteration);
   let items: HistoryItem[] = cachedHist ? [...cachedHist.items] : [];
   let next: number | undefined = cachedHist?.next;
   let seq = cachedHist?.seq ?? -1;
   let error = '';
   let loaded = !!cachedHist;
-  let usage: Usage | undefined = cachedUsage?.data as Usage | undefined;
 
   const brief = (h: HistoryItem): string => {
     if (h.text) return h.text;
@@ -166,12 +155,7 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
   function draw(): void {
     const has = api.has('ui.iteration.history.list');
     ui.render(
-      ui.html`${usage?.rows.length
-          ? ui.html`<section class="itp-sect"><h3 class="itp-group-title">${t('r.usage')}</h3><ul class="itp-usage">${usage.rows.map(
-              (r) => ui.html`<li><b>${r.agent}</b>${r.role ? ` · ${word(t, 'role', r.role)}` : ''} · ${t('r.turns', { n: r.turns })}${r.inputTokens !== undefined ? ` · ${t('r.tokens', { i: r.inputTokens, o: r.outputTokens ?? 0 })}` : ''}</li>`,
-            )}</ul>${usage.unknown ? ui.html`<div class="itp-muted">${t('r.unknown', { n: usage.unknown })}</div>` : ui.nothing}</section>`
-          : ui.nothing}
-        <section class="itp-sect">
+      ui.html`<section class="itp-sect">
           <h3 class="itp-group-title">${t('r.history')}</h3>
           ${error ? ui.renderNotice({ tone: 'warn', message: error }) : ui.nothing}
           ${!has ? ui.html`<div class="itp-muted">${t('notYet')}</div>` : !loaded ? ui.html`<div class="itp-muted">${t('loading')}</div>` : items.length === 0 ? ui.html`<div class="itp-muted">${t('r.none')}</div>` : ui.nothing}
@@ -217,19 +201,8 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
     draw();
   }
 
-  async function loadUsage(): Promise<void> {
-    try {
-      const curSeq = env.board()?.seq ?? (seq >= 0 ? seq : 0);
-      usage = await fetchUsage<Usage>(api, env.iteration, curSeq);
-    } catch {
-      if (!usage) usage = undefined;
-    }
-    draw();
-  }
-
   draw();
   void page();
-  void loadUsage();
   return {
     update(b) {
       if (b.seq !== seq) {
@@ -237,7 +210,6 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
         seq = b.seq;
         if (!first) {
           void page();
-          void loadUsage();
         }
       }
     },

@@ -9,8 +9,8 @@ description: >-
 
 # /super — hand the parts of a job to sub-agents
 
-You coordinate; the sub-agents do the work. Their commands are `fleetherd task-*` (all common
-commands and flags are covered below; run `fleetherd help tasks` only when you need an uncommon
+You coordinate; the sub-agents do the work. Their commands are `fh task-*` (all common
+commands and flags are covered below; run `fh help tasks` only when you need an uncommon
 option). Sub-agents open as topics nested under this one in the web UI; by default the person
 confirms every start, and can talk to any of them directly.
 
@@ -27,37 +27,37 @@ confirms every start, and can talk to any of them directly.
   `--title`), adds `.worktrees/` to `.git/info/exclude` if needed, and cleans it up once merged,
   clean, and idle for 1h. Only create a worktree by hand with `--cwd <absolute path>` when you need
   a custom base ref or layout.
-- A part that changes code needs a review before you call it done. Attach it when you propose the
-  part: `task-new ... --review-by <agent> --review "<what to check>"`. The gateway runs it — each
-  time a turn of the part ends with new commits, the reviewer (an agent on the same machine, in the
-  same directory) gets the part's reply and the commit range, and its verdict goes back to the part
-  without you — and tells you once it passes or needs you. Leave it off parts that change nothing
-  (research, a question to answer) and parts the person said need no review. You read the verdict,
-  not the diff.
+- When a part that changes code needs a review, open a separate review sub-task with `task-new`
+  pointing at the same directory once the part finishes, and pass findings back with
+  `task-send <topic> --forward <review topic> "<what to fix>"`. Leave reviews off parts that change
+  nothing (research, a question to answer) or when the person said no review is needed. You read the
+  verdict, not the diff.
 
 ## 2. Propose
 
 - Unless the person named an agent, every part goes to the agent answering this conversation —
   you: leave `--agent` out. When they named one, or a part needs another machine (a repository or
-  a tool that only exists there), `fleetherd task-agents` lists the agents and where each runs.
+  a tool that only exists there), `fh task-agents` lists the agents and where each runs.
   Prefer `here=true` — your own machine, with the same checkouts and tools — and say why on the
   card's title when a part goes elsewhere.
-- `fleetherd task-agents <id>` is one agent in full: its models, every setting with its values and
+- `fh task-agents <id>` is one agent in full: its models, every setting with its values and
   the agent's note on each (an account's quota, say), its permission level, how many turns are
   running on it now and whether it is cooling down from a usage limit. It starts that agent to ask,
   so run it for the agent you mean to use when a part needs `--model` or `--option`, or when you
   want to know whether it is free — not for every row of the list.
 - One `fleetherd task-new [--agent <id>] [--cwd <dir>] [--worktree [name]] --title "<short name>" "<text>"` per part.
-  Pass `-` for `<text>` (or `--review -`) to read long prompts from stdin via heredoc
-  (`fleetherd task-new --title "<short name>" - <<'EOF'`), avoiding temp files and shell quoting.
+- One `fh task-new [--agent <id>] [--cwd <dir>] [--worktree [name]] --title "<short name>" "<text>"` per part.
+  Pass `-` for `<text>` to read long prompts from stdin via heredoc
+  (`fh task-new --title "<short name>" - <<'EOF'`), avoiding temp files and shell quoting.
   When proposing multiple independent parts, dispatch them in parallel in the same turn (or chain
   multiple `task-new` commands in one shell call) instead of spending a separate model turn per
   `task-new`. `--cwd` is a path on the machine that runs the part: a directory name from `task-agents`, or an
   absolute path; with `--worktree [name]`, the gateway creates `<repo>/.worktrees/<name>` on a new
   branch when the part starts (nothing is created at proposal time) and starts the part there. With confirmation on, they all land on the card waiting for the person, however far
-  apart you send them; only the first waits a few seconds for the rest. With it off — where the
-  person talks to you directly, or in a sub-agent's topic opened from there — each starts at once
-  and the card lists what started; one level further down the card still waits.
+  apart you send them; only the first waits a few seconds for the rest. With `delegation.confirm: false`,
+  each starts at once at any depth (including inside iterations) and the card lists what started. With
+  `delegation.confirm: 'first'`, once an agent is confirmed in this conversation tree, later tasks for it
+  start at once in the top topic and its direct sub-agents, while two levels down (`SWITCH_DEPTH`) still waits.
 - `--model <id>` runs a part on another model from that agent's `/model` list — when the person
   asked for one, or a part plainly needs a stronger or a cheaper one. Otherwise leave it out. The
   model decides what the part costs, so the card shows it; an id the agent does not offer is
@@ -75,17 +75,11 @@ confirms every start, and can talk to any of them directly.
 - Ask for the tests that cover the change, not the whole suite: that runs once, before merging.
   Run by every part and every review, it is most of the wait.
 - Ask for the reply you will read: the conclusion first, then the evidence, under 2,000 characters.
-  Say it in the text — the sub-agent gets nothing else. Ask a part with a review to commit its work
-  before it replies: the review starts from new commits, and a turn that commits nothing is sent
-  back to you instead.
-- The `--review` text is the reviewer's whole task: what to check, the tests to run, that it changes
-  nothing, and that it ends its turn with `fleetherd task-verdict pass|nits|changes` — `nits` for
-  small fixes that need no second look. Its reply is what the part receives, so ask for every fix in
-  it, each with its file and line. `--rounds` caps how often it may send the part back (default 3).
+  Say it in the text — the sub-agent gets nothing else.
 - End your turn with one line saying what you proposed. With confirmation on, nothing starts until
   the person taps Start; if they write instead, they want changes — propose again and the new card
-  replaces the old. With it off (in a conversation the person talks to directly, or a sub-agent's topic opened from
-  there), each `task-new` starts at once and its result says so; a comment does not mean re-propose.
+  replaces the old. With `delegation.confirm: false` (or an already-confirmed agent within depth under `'first'`),
+  each `task-new` starts at once and its result says so; a comment does not mean re-propose.
 
 ## 3. Follow
 
@@ -97,7 +91,8 @@ after the first); a failure, a question or the person writing in a topic comes a
 already read with `task-read` is left off the card.
 
 - **While it works**, `fleetherd tasks` shows what each one is running now: the tool, the step it is
-  on, how long the turn has gone and its context. `fleetherd task-status <topic>` is one topic in
+- **While it works**, `fh tasks` shows what each one is running now: the tool, the step it is
+  on, how long the turn has gone and its context. `fh task-status <topic>` is one topic in
   detail, with its last three tool calls. `task-read <topic>` reads its messages from the
   conversation library (newest 10 by default, `--limit <n>` for more), cut at 1500 characters each;
   `--reply` the last finished reply whole, `--tail 20` the last 20 lines of each message, `--full`
@@ -106,19 +101,13 @@ already read with `task-read` is left off the card.
   will carry on, or is waiting for a command in the background, is not finished: wait for its next
   card, or `task-send` it a continue. Do not read the diff or run the tests yourself. If it is
   wrong or incomplete, send it the fix with `task-send <topic> "<what to fix>"`.
-- **A part with a review** (its card line ends `review by …`): you hear of it when the review
-  passed — both topics on one card — or when the loop needs you, and the line says why: no new
-  commit (it asked something, or forgot to commit: answer it or tell it to commit, and the review
-  starts on its next commit), no reply (a turn cut off: `task-send` it `continue`), no verdict, or
-  the rounds used up (read both and decide). `tasks` shows where each loop stands. Writing to either
-  topic yourself does not stop the loop; `task-stop` does.
-- **Passing a review on by hand** (a part with no review loop): `task-send <topic> --forward <review
-  topic> "<what to fix>"` attaches that topic's last normally-ended reply whole, under a heading
-  naming it — send the verdict, do not retype it. Both topics must be ones you opened.
+- **Passing a review on**: `task-send <topic> --forward <review topic> "<what to fix>"` attaches
+  that topic's last normally-ended reply whole, under a heading naming it — send the verdict, do not
+  retype it. Both topics must be ones you opened.
 - **A question a part was sent to investigate**: do not answer it from your own impression, while
   it runs or after it reports — `task-send` it the question and use its answer. Only when no part
   covers the question do you investigate yourself.
-- **A fix after a review you passed on by hand** goes back to the same reviewer, for the fix alone.
+- **A fix after a review** goes back to the same reviewer, for the fix alone.
   Skip that second look when the fix is small and comes with a test that fails without it.
 - **A question about what your task meant**: answer it with `task-send`.
 - **The person wrote to it directly** (the entry quotes them first): that part now goes their way.
@@ -126,7 +115,7 @@ already read with `task-read` is left off the card.
   line.
 - **Going the wrong way**: `task-send` alone only reaches the turn on a harness that takes input
   mid-turn; the answer says whether it joined or is waiting behind it. To stop it now,
-  `fleetherd task-send <topic> --interrupt "<what to do instead>"` — that ends the turn and sends
+  `fh task-send <topic> --interrupt "<what to do instead>"` — that ends the turn and sends
   your correction as the next one, with its context kept.
 - **Anything the person has to decide** — scope, merging, releasing, deleting, spending — say it
   in one line here and stop. Do not decide it for them.
@@ -140,6 +129,6 @@ already read with `task-read` is left off the card.
 
 When every part is done: one short summary — what changed and where, how you verified it, and
 what is left for the person. Link each topic as `[title](<link>)`, with the `link` the updates and
-`fleetherd tasks` give (`?t=…`): that is what opens it in place.
+`fh tasks` give (`?t=…`): that is what opens it in place.
 
 Do not do a sub-agent's part yourself, and do not quietly redo or discard its work.

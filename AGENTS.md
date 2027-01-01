@@ -38,7 +38,6 @@ GitHub tarballs (not npm). Formerly `agent-anywhere` (<2.0.0) and `talkcode` (<3
 | `src/core/` | platform-agnostic pure logic: gating, merging, streaming, menus, commands, footer |
 | `src/platform/` | IM adapters and markdown renderers; `webui/` is the browser UI, server and client |
 | `src/daemon/` | the running system: routing, conversations, turns, agent runtimes (all ACP), sub-agents, iterations, schedules |
-| `src/api-agent/` | an ACP agent over an HTTP API, spawned for `harness: custom` |
 | `src/ipc/` | reverse commands over a unix socket (agent → daemon → chat), and the native and external MCP tools made from them |
 | `src/history/` | the conversation library, `<configDir>/history.db` |
 | `src/remote/`, `remote/` | agents on other machines: the gateway's side, and the Go helper on the host |
@@ -83,7 +82,7 @@ or throws a sentence written for the user. Truncated and dropped items are logge
 
 **Nothing of the gateway's in the agent's prompt.** Agents read only user text—no gateway preamble,
 reminders, or instructions; capabilities arrive via harness MCP tools and a skill. Operator-approved
-exceptions (sub-agent update cards, failed-turn notice, `--forward`, review loop, waking bash task,
+exceptions (sub-agent update cards, failed-turn notice, `--forward`, waking bash task,
 cross-session messages, `connect` project context, iteration agent messages, post-clear main-topic
 status) are listed in `src/daemon/README.md`; adding one requires operator approval.
 
@@ -148,44 +147,41 @@ files named here (under `src/`, except `remote/*.go`).
    in that agent's definition. A host's agent can run back here only what `isBridgedCommand` allows,
    never `start`, `setup` or other administration, and what it runs passes the same token check and
    validation as a local agent's. A scheduled command on the gateway's own machine is registered only
-   by a person or an agent that runs there, never by a host's agent or an external MCP caller, and is
-   not given the gateway's secret variables. `pod.yaml` text is never `${VAR}`-expanded, and its agents are
+   by a person or an agent that runs there — or, when `delegation.confirm: false`, an own agent on a
+   host (including a trusted hosted MCP topic), never a non-hosted external caller — and is not given
+   the gateway's secret variables. `pod.yaml` text is never `${VAR}`-expanded, and its agents are
    always `<id>@<host>`. A host key is given by the person adding the host, never fetched. A host
    joins the ssh mesh only by its own `peer:`; opening one host to another is never the gateway's
    own initiative.
 6. **No sub-agent starts without the person** (`daemon/delegation.ts`) unless they lowered
    `delegation.confirm`. The card shows the task in full. Start is a button; a typed reply is never
-   a yes, and nothing an agent says can start one. Whatever the setting, a topic two levels down
-   (`SWITCH_DEPTH`) still puts up the card. Only a person changes the setting: no reverse command
+   a yes, and nothing an agent says can start one. Under `'first'`, a topic two levels down
+   (`SWITCH_DEPTH`) still puts up the card; under `false`, own agents start at any depth (including
+   inside iterations). Only a person changes the setting: no reverse command
    may reach it. A conversation acts only on the topics it opened (`Delegation.child`). An iteration
    (`daemon/iterate-service.ts`) is the one exception, decided with the operator on 2026-12-23: Start
-   on its page is the yes for the agents chosen there, and for those only. What they propose still waits
-   on the card whatever the setting, no other agent can hand them work but by telling the main agent, in the main topic, without a tap
-   only from a turn a person is in (`IterateService.notHeard`), and only the page accepts, ends or
-   deletes, changes the direction and routines, and says which scheduled task's results go on its list (`ScheduleTask.iterate`; what
-   such a task runs is then a person's to change too). An agent they ask may set one up, start it, go on and change its settings
-   (`daemon/iterate-asked.ts`, decided 2026-12-25): at once only in a turn they wrote in, else once they tap a card, and always on
-   that card for the commands it runs and for checking nothing; never its pickers, workers, checkers, what is under them, outside
-   callers or plugins. What agents are run by never lands without a tap. The command for once work is in runs only for what the
-   person took, unless they say more. Only they have a job go in unchecked, or let the main agent say so job by job
-   (`needsCheck`); a pass without evidence is none. In place (`inPlace`) nothing
-   holds it back: only the person makes one; its sub-agents go by the setting.
-   Where it talks with the person the main agent may add, order and pause, and cross off what an
-   agent added or a scheduled task brought (`mayDo`); only the person clears that talk. A plugin's
-   grant asked for inside an agent's `sessions.call` (`sessionCallToken`) goes by `delegation.confirm`
-   like a sub-agent of that conversation (`daemon/plugins/scope-grants.ts`).
+   is the yes for its three agents only. Under `true`/`'first'`, their sub-agents and `sessions send`
+   wait on the card; under `false`, both run at once with a record. No other agent writes to picker,
+   worker, or reviewer topics (`IterateService.notHeard`). Through `daemon/iterate-asked.ts`, an own
+   agent may run `new|set|start|resume` and `add|move|decline|pause --id`: at once in a person's turn,
+   else on a card under `true`/`'first'` (always on a card for `--setup`/`--checks`/`--after`/`--after-auto`,
+   `--verify none`, and `--in-place`), and at once with a main-topic record under `false` (external
+   coordination topics always wait for a tap). Also under `false` only, an own agent may run panel ops
+   (`accept/refuse/back/skip/go/after/when/routine/verify`), `set --daily-tokens`, cross off person or
+   routine entries with a reason, and link or edit `--iterate` schedules (`ScheduleTask.iterate`);
+   pickers, workers, checkers, their sub-agents, non-hosted external callers, plugins, and private
+   agents are always refused. Changing direction, answering asks, clearing the main topic, ending, and
+   deleting remain on the web UI alone. What agents are run by never auto-merges; `after` runs only
+   for accepted work unless `afterAuto` is on; a checked pass without evidence never merges (`needsCheck`).
+   A plugin's grant asked for inside an agent's `sessions.call` (`sessionCallToken`) goes by
+   `delegation.confirm` like a sub-agent of that conversation (`daemon/plugins/scope-grants.ts`).
 7. **The web UI POSTs only to push services** (`platform/webui/webpush.ts`). `allowedEndpoint` holds
    a subscription to HTTPS on known push services, when it is made and again before every send.
-8. **Skills are read by every agent** (`daemon/skills-store.ts`, `daemon/review.ts`,
-   `daemon/review-run.ts`, `daemon/skills-repo.ts`). Every write goes through `createSkill`,
-   `patchSkill` or `writeSkillFile`: validated, version-checked, a commit. Do not add another writer
-   without the same validation and history. The automatic review writes through those calls only,
-   and a change that fails is dropped and logged, never retried around the check; it may not change
-   `fleetherd-resident`. Do not add a reviewer route that writes, approve a review's permission
-   request or put it to anyone, or drop a switch a harness honours. agy never gets
-   `--dangerously-skip-permissions`; `AGY_NO_TOOLS` must name every permission class, so it grows
-   when agy gains one. A skill pulled from `skills.repo` that breaks the store's rules is not
-   delivered; the gateway reaches that repository with its own pinned key, as in 5, and never
+8. **Skills are read by every agent** (`daemon/skills-store.ts`, `daemon/skills-panel.ts`,
+   `daemon/skills-repo.ts`). Every write goes through `createSkill`, `patchSkill` or
+   `writeSkillFile`: validated, version-checked, a commit. Do not add another writer without the
+   same validation and history. A skill pulled from `skills.repo` that breaks the store's rules is
+   not delivered; the gateway reaches that repository with its own pinned key, as in 5, and never
    force-pushes.
 9. **The file window** (`daemon/file-reach.ts`, `daemon/file-panel.ts`, `platform/webui/server.ts`)
    writes files where the agent runs, so it is off by default, and off means every route answers
@@ -210,7 +206,8 @@ files named here (under `src/`, except `remote/*.go`).
     secret, is refused, and so is a request with an `Origin` header. A caller without
     `trusted: true` only reads and proposes sub-tasks. What is proposed from a topic a caller opened
     always waits on the card, trusted or not and whatever `delegation.confirm` says; only a trusted
-    caller inside a conversation of an agent on its `agents:` list follows that setting. A caller
+    caller inside a `hosted` topic (`agents:`) acts as that topic's agent — following `delegation.confirm`
+    for `tasks`, `sessions send`, `schedule`, `iterate` (including hand-ins), and `plugins`. A caller
     acts only from topics it opened (at most `MAX_TOPICS_PER_CALLER`) and from conversations of the
     agents on that list; another caller's topic and a missing one get the same refusal, and it can
     fetch only a file the web UI shows there, never one an agent's text merely names. No turn runs in a coordination topic, and only the gateway writes
@@ -225,7 +222,7 @@ A change that touches one of these needs a test that fails when the rule is brok
 | | start at |
 |---|---|
 | a platform | `config/platform-schemas.ts`, `platform/profiles/<name>.ts`, one line in `platform/platform-factory.ts`; [src/platform/README.md](src/platform/README.md) |
-| a harness | `Harness`, `HARNESSES`, then `daemon/harness/<name>.ts`, `HARNESS_FACTS`, `harnessKind`, and `REVIEW_ARGS_HARNESSES` when its `reviewIsolation` is `'operator-args'`; [src/daemon/README.md](src/daemon/README.md) |
+| a harness | `Harness`, `HARNESSES`, then `daemon/harness/<name>.ts`, `HARNESS_FACTS`, `harnessKind`; [src/daemon/README.md](src/daemon/README.md) |
 | a reverse command | an arm in `IpcAction` and an entry in `REVERSE_COMMANDS`; not a native tool by default, because its schema rides in every request; [src/ipc/README.md](src/ipc/README.md) |
 | a config field | `config/schema.ts`, `skill/references/config.md`, `docs/configuration.md` and its translation; ask first whether it belongs in the frozen `EXPERIENCE` block; [src/config/README.md](src/config/README.md) |
 | a `/setting` entry | the table in `core/settings.ts` and an arm in `applyToConfig`; only what is safe to change from chat |

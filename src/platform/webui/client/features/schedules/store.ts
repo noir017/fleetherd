@@ -5,7 +5,6 @@ import { t as tr } from '../../i18n/index.js';
 import type { PluginContext } from '../../plugins/api.js';
 import { type AgentModelChoices, AgentModels, failureText } from '../../services/agent-models.js';
 import { apiRefusal } from '../../services/api.js';
-import { formatScheduleRefusal } from './describe.js';
 import { createNewTaskDetail, errorMessage } from './helpers.js';
 import type {
   ScheduleArchiveResponse,
@@ -234,20 +233,10 @@ export class SchedulesStore implements Disposable {
         }
         return { ok: true, detail: res.detail };
       }
-      const nowMs = this._deps.now?.() ?? Date.now();
-      return { ok: false, error: formatScheduleRefusal(res.refusal, nowMs) ?? (res.error || tr('common.didNotWork')) };
+      return { ok: false, error: res.error || tr('common.didNotWork') };
     } catch (err) {
-      return { ok: false, error: this._saveError(err) };
+      return { ok: false, error: failureText(err) };
     }
-  }
-
-  private _saveError(err: unknown): string {
-    if (apiRefusal(err) !== undefined && err && typeof err === 'object') {
-      const refusal = (err as { body?: { refusal?: unknown } }).body?.refusal;
-      const localized = formatScheduleRefusal(refusal, this._deps.now?.() ?? Date.now());
-      if (localized) return localized;
-    }
-    return failureText(err);
   }
 
   dispose(): void {

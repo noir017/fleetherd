@@ -18,8 +18,6 @@
 | 流式输出 | `stream.enabled` | `on`、`off`（默认 `off`） | 立即 —— 下一条回复生效 |
 | 确认语音识别结果 | `voice.confirm` | `on`、`off`（默认 `on`；仅在配了 `voice:` 时出现） | 立即 —— 下一条语音生效 |
 | 整理语音识别结果 | `voice.cleanup` | `on`、`off`（默认 `on`；仅在配了 `voice:` 时出现） | 立即 —— 下一条语音生效 |
-| 自动复盘 | `review.agent` | `off`，或某个智能体的 id | 立即 —— 下一轮扫描，一分钟内 |
-| 复盘模型 | `review.model` | 复盘者上报的模型、任意名字，或 `-` 跟随复盘者自己的模型 | 立即 —— 下一次复盘 |
 | [迭代](iterations.md)里谁做什么 | `iterate.main`、`iterate.worker`、`iterate.reviewer`，各有 `agent`、`model`、`effort` | 任一已配置的 agent id，该智能体的模型和思考强度，任意名字，或 `-` 清空 | 迭代下一次给那个角色开新对话时 |
 | 语言 | `locale` | `en`、`zh-CN` | 立即 |
 
@@ -40,7 +38,7 @@
 
 Web UI 里 `/setting` 是一个设置页：话题列表底部 ⚙ 菜单里的 **All settings** 打开
 它，直接输入 `/setting` 也一样。页面是一列分组 —— Agents、Sub-agents、Conversations、
-Replies、Voice、Reviews、Iterations、General —— 每一行用适合它的控件就地修改：
+Replies、Voice、Iterations、General —— 每一行用适合它的控件就地修改：
 
 - **开关类**（流式输出、两个语音开关）是开关，点一下就写入；
 - **短列表**是分段按钮，当前值是蓝底白字（空闲回收：off、15m、1h、4h、12h；别的时长直接输入，如 `/setting idle 90m`）或下拉框（默认智能体、
@@ -79,16 +77,6 @@ Replies、Voice、Reviews、Iterations、General —— 每一行用适合它的
 config.yaml 的 `podModels`，优先于主机 pod.yaml 里的 `model:`；那一行会标明当前值来自 pod 还是在这里
 设的，清掉就回到 pod 的值。会话启动时用哪个模型，从高到低：它的 `/model` → `podModels` → pod.yaml →
 harness 默认。
-
-**自动复盘**也在这里设置。`/setting review.agent ag@buildbox` 打开它，`/setting review.agent off`
-关掉；这一行列出所有智能体 —— 复盘者能做什么由复盘决定、不由智能体决定：能关的工具都关掉，提出的
-每个权限请求都拒绝。选了智能体会替换掉 `review.api`，而 `review.api` 只能在 config.yaml 里和密钥
-一起写。`/setting review.model` 给复盘单独指定模型；不设就是跟随复盘者自己的模型，行上显示
-*agent's own*；用接口复盘时模型是 `review.api.model`，这一行只做展示。列表来自这个复盘者，拿不到列表时按你
-输入的名字保存。这两项都在每轮扫描开始时从运行中的配置读取，所以改完一分钟内生效，不用重启。复盘者
-会按 config.yaml 和各主机 pod.yaml 里实际声明的智能体核对，而不只看运行中的配置——`/reload`
-失败后残留的旧行会被拒绝，不会写进一份下次启动加载不了的文件。详见
-[自动复盘](skills.md#自动复盘)。
 
 **迭代**一组里，[迭代](iterations.md)的三个 agent 各占一行：主 agent、干活的、验收的，每行并排放着
 agent、模型和思考强度。所有「跟随默认」的迭代都用这里选的。没选 agent 的角色用默认智能体；选了

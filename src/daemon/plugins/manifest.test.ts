@@ -844,11 +844,194 @@ describe('gateway plugin documentation examples', () => {
   }
 });
 
+describe('localized manifest text', () => {
+  it('accepts plain strings unchanged and localized objects across all human-facing fields', () => {
+    const plain = parseGatewayPluginManifest(
+      minimalManifest({
+        name: 'Plain Plugin',
+        capabilities: { required: ['ui.entries', 'ui.views', 'services.provide'] },
+        contributes: {
+          entries: [{ id: 'nav', where: 'activity', title: 'Board', icon: 'plug', show: 'always', view: 'board' }],
+          views: [{ id: 'board', title: 'Board', place: 'page' }],
+          settings: [
+            {
+              key: 'token',
+              type: 'string',
+              title: 'API Token',
+              description: 'Token for calls',
+              group: 'Connection',
+            },
+          ],
+          commands: [{ id: 'sync', title: 'Sync', description: 'Run sync' }],
+        },
+        services: {
+          provides: [
+            {
+              id: 'demo.api',
+              version: '1.0.0',
+              title: 'Demo API',
+              actions: [{ id: 'job.run', title: 'Run job', effect: true }],
+              events: [{ id: 'job.done', title: 'Job done' }],
+            },
+          ],
+        },
+      })
+    );
+    expect(plain.ok, plain.ok ? '' : plain.error).toBe(true);
+    if (plain.ok) {
+      expect(plain.manifest.name).toBe('Plain Plugin');
+      expect(plain.manifest.contributes?.entries?.[0]?.title).toBe('Board');
+    }
+
+    const localized = parseGatewayPluginManifest(
+      minimalManifest({
+        name: { default: 'Demo Plugin', 'zh-CN': '示例插件' },
+        capabilities: { required: ['ui.entries', 'ui.views', 'services.provide'] },
+        contributes: {
+          entries: [
+            {
+              id: 'nav',
+              where: 'activity',
+              title: { default: 'Board', 'zh-CN': '看板' },
+              icon: 'plug',
+              show: 'always',
+              view: 'board',
+            },
+          ],
+          views: [{ id: 'board', title: { default: 'Board', 'zh-CN': '看板' }, place: 'page' }],
+          settings: [
+            {
+              key: 'endpoints',
+              type: 'list',
+              title: { default: 'Endpoints', 'zh-CN': '端点' },
+              description: { default: 'Target servers', 'zh-CN': '目标服务器' },
+              group: { default: 'Network', 'zh-CN': '网络' },
+              itemTitle: { default: 'Endpoint', 'zh-CN': '端点' },
+              keyField: 'host',
+              fields: [
+                {
+                  key: 'host',
+                  type: 'string',
+                  title: { default: 'Host', 'zh-CN': '主机' },
+                  description: { default: 'Hostname', 'zh-CN': '主机名' },
+                },
+              ],
+            },
+          ],
+          commands: [
+            {
+              id: 'sync',
+              title: { default: 'Sync', 'zh-CN': '同步' },
+              description: { default: 'Run sync', 'zh-CN': '执行同步' },
+            },
+          ],
+        },
+        services: {
+          provides: [
+            {
+              id: 'demo.api',
+              version: '1.0.0',
+              title: { default: 'Demo API', 'zh-CN': '示例接口' },
+              actions: [{ id: 'job.run', title: { default: 'Run job', 'zh-CN': '运行任务' }, effect: true }],
+              events: [{ id: 'job.done', title: { default: 'Job done', 'zh-CN': '任务完成' } }],
+            },
+          ],
+        },
+      })
+    );
+    expect(localized.ok, localized.ok ? '' : localized.error).toBe(true);
+    if (localized.ok) {
+      expect(localized.manifest.name).toEqual({ default: 'Demo Plugin', 'zh-CN': '示例插件' });
+      expect(localized.manifest.contributes?.entries?.[0]?.title).toEqual({
+        default: 'Board',
+        'zh-CN': '看板',
+      });
+    }
+  });
+
+  it('rejects malformed localized text objects and keeps agent-facing text plain strings', () => {
+    const badCases: unknown[] = [
+      {},
+      { 'zh-CN': '缺少默认文案' },
+      { default: '' },
+      { default: '   ' },
+      { default: 'Valid', zh_CN: '非法分隔符' },
+      { default: 'Valid', 'bad key': '空格' },
+      { default: 'Valid', 'zh-CN': '' },
+      { default: 'Valid', 'zh-CN': 123 },
+      ['not', 'an', 'object'],
+      42,
+      JSON.parse('{"default":"Valid","__proto__":"evil"}'),
+    ];
+    for (const bad of badCases) {
+      const res = parseGatewayPluginManifest(minimalManifest({ name: bad }));
+      expect(res.ok, `expected rejection for ${JSON.stringify(bad)}`).toBe(false);
+    }
+
+    const badAction = parseGatewayPluginManifest(
+      minimalManifest({
+        capabilities: { required: ['sessions.actions'] },
+        contributes: {
+          sessionActions: [{ id: 'ping', title: { default: 'Ping', 'zh-CN': '探测' } }],
+        },
+      })
+    );
+    expect(badAction.ok).toBe(false);
+
+    const badTool = parseGatewayPluginManifest(
+      minimalManifest({
+        capabilities: { required: ['tools.register'] },
+        contributes: {
+          tools: [
+            {
+              name: 'ping',
+              description: { default: 'Ping tool', 'zh-CN': '探测工具' },
+              inputSchema: { type: 'object', properties: {} },
+            },
+          ],
+        },
+      })
+    );
+    expect(badTool.ok).toBe(false);
+  });
+});
+
 describe('bundled plugin manifests', () => {
   it('validates plugins/iteration/fleetherd-gateway-plugin.json directly from source', () => {
     const manifestPath = path.join(REPO_ROOT, 'plugins', 'iteration', GATEWAY_PLUGIN_MANIFEST_FILENAME);
     const raw: unknown = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
     const parsed = parseGatewayPluginManifest(raw);
     expect(parsed.ok, parsed.ok ? '' : parsed.error).toBe(true);
+    if (parsed.ok) {
+      expect(parsed.manifest.name).toEqual({ default: 'Iteration', 'zh-CN': '迭代' });
+      expect(parsed.manifest.contributes?.entries?.[0]?.title).toEqual({
+        default: 'Iterations',
+        'zh-CN': '迭代',
+      });
+      expect(parsed.manifest.contributes?.views?.map((v) => v.title)).toEqual([
+        { default: 'Iterations', 'zh-CN': '迭代' },
+        { default: 'Iterations', 'zh-CN': '迭代' },
+      ]);
+      expect(parsed.manifest.services).toBeUndefined();
+      expect(parsed.manifest.capabilities?.optional ?? []).not.toContain('services.provide');
+      expect(parsed.manifest.capabilities?.required ?? []).not.toContain('services.provide');
+      const actionIds = (parsed.manifest.contributes?.sessionActions ?? []).map((a) => a.id);
+      for (const removed of [
+        'manage.memory.list',
+        'manage.memory.put',
+        'manage.memory.delete',
+        'manage.requirements',
+        'tool.memory.list',
+        'tool.memory.put',
+        'tool.memory.delete',
+        'tool.requirements',
+      ]) {
+        expect(actionIds).not.toContain(removed);
+      }
+      const toolNames = (parsed.manifest.contributes?.tools ?? []).map((t) => t.name);
+      for (const removed of ['memory_list', 'memory_put', 'memory_delete', 'requirements']) {
+        expect(toolNames).not.toContain(removed);
+      }
+    }
   });
 });

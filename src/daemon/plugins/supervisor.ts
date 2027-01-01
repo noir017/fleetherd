@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { defaultLocalizedText, type LocalizedText } from '../../core/localized-text.js';
 import { configDir } from '../../config/load.js';
 import { secrets } from '../../config/redact.js';
 import type { ManagedTopicSection } from '../../platform/workbench.js';
@@ -81,10 +82,11 @@ import {
 } from './service-events.js';
 import type { PluginSession } from './session.js';
 import type { PluginMcpToolDescriptor } from '../../ipc/plugin-tool-schema.js';
-import type { PluginActionsEntry, PluginCallResult } from '../../ipc/protocol.js';
+import type { PluginActionsEntry, PluginCallResult, PluginCliSpecResult } from '../../ipc/protocol.js';
 import { PluginDataChannelServer } from './data-channel.js';
 import { PluginHostForwardManager } from './host-forward.js';
 import { PLUGIN_DATA_DIR_NAME } from './storage.js';
+import type { PluginCliEntry, PluginCliManagerOptions } from './plugin-cli-manager.js';
 import type { PluginToolsView, TopicToolBinding } from './plugin-tools.js';
 import {
   CONVERSATIONS_EVENT_SOURCE,
@@ -161,7 +163,7 @@ export interface GatewayPluginSnapshot {
   readonly path?: string;
   readonly configId?: string;
   readonly state: GatewayPluginState;
-  readonly name?: string;
+  readonly name?: LocalizedText;
   readonly version?: string;
   readonly pid?: number;
   readonly reason?: string;
@@ -208,6 +210,7 @@ export interface GatewayPluginSupervisorOptions {
   readonly sourceDir?: string;
   readonly arch?: string;
   readonly configDir?: string;
+  readonly cli?: PluginCliManagerOptions;
   readonly registry?: PluginCapabilityRegistry;
   readonly kvStore?: PluginKvStore;
   readonly logStore?: PluginLogStore;
@@ -291,7 +294,7 @@ interface PluginRuntime {
   configKey: string;
   configPath?: string;
   configId?: string;
-  name: string;
+  name: LocalizedText;
   version: string;
   declaredCapabilities: {
     readonly required: readonly string[];
@@ -306,7 +309,7 @@ interface ActivePlugin {
   readonly id: string;
   readonly path?: string;
   readonly configId?: string;
-  readonly name: string;
+  readonly name: LocalizedText;
   readonly version: string;
   readonly declaredCapabilities: {
     readonly required: readonly string[];
@@ -764,6 +767,7 @@ export class GatewayPluginSupervisor {
         eventBus: this.eventBus,
         redact: this.redact,
         ...(options.getTopicBinding ? { getTopicBinding: options.getTopicBinding } : {}),
+        ...(options.cli ? { cli: options.cli } : {}),
       });
     const topics =
       options.topics ??
@@ -779,7 +783,10 @@ export class GatewayPluginSupervisor {
         eventBus: this.eventBus,
         isPluginEnabled: (pluginId) => this.plannedFingerprints.has(pluginId),
         isPluginReady: (pluginId) => this.getReadySession(pluginId) !== undefined,
-        pluginDisplayName: (pluginId) => this.active.get(pluginId)?.manifest.name,
+        pluginDisplayName: (pluginId) => {
+          const name = this.active.get(pluginId)?.manifest.name;
+          return name !== undefined ? defaultLocalizedText(name) : undefined;
+        },
         hasCalledPlugin: (pluginId, conversation) => sessionActions.hasConversation(pluginId, conversation),
         declaresView: (pluginId, viewId) =>
           this.active.get(pluginId)?.manifest.contributes?.views?.some((v) => v.id === viewId) === true,
@@ -1028,6 +1035,26 @@ export class GatewayPluginSupervisor {
 
   viewTools(pluginId: string): PluginToolsView | undefined {
     return this.sessionActionsManager.viewTools(pluginId);
+  }
+
+  lookupCliSpec(command: string): PluginCliSpecResult {
+    return this.sessionActionsManager.lookupCliSpec(command);
+  }
+
+  viewCli(pluginId: string): PluginCliEntry | undefined {
+    return this.sessionActionsManager.viewCli(pluginId);
+  }
+
+  activeCliCommands(): string[] {
+    return this.sessionActionsManager.activeCliCommands();
+  }
+
+  recordRemoteCliSkips(hostId: string, skipped: ReadonlyArray<{ name: string; path: string }>): void {
+    this.sessionActionsManager.recordRemoteCliSkips(hostId, skipped);
+  }
+
+  clearRemoteCliSkips(hostId: string): void {
+    this.sessionActionsManager.clearRemoteCliSkips(hostId);
   }
 
   notifyConversationEnded(conversation: string, reason: ConversationEndReason = 'ended'): void {

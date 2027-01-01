@@ -69,9 +69,10 @@ type Manager struct {
 	WakeEveryMinutes int    `json:"wakeEveryMinutes,omitempty"`
 	ReviewEveryTasks int    `json:"reviewEveryTasks,omitempty"`
 	WakeOnStuck      *bool  `json:"wakeOnStuck,omitempty"`
+	IdleResetMinutes int    `json:"idleResetMinutes,omitempty"`
 }
 
-// WakesOnStuck reports whether reaching the rework limit wakes the main agent (default true).
+// WakesOnStuck reports whether a stuck task needing attention wakes the main agent (default true).
 func (m *Manager) WakesOnStuck() bool {
 	return m != nil && (m.WakeOnStuck == nil || *m.WakeOnStuck)
 }
@@ -83,9 +84,7 @@ type Schedule struct {
 }
 
 type Commands struct {
-	Prepare []string `json:"prepare,omitempty"`
-	Check   []string `json:"check,omitempty"`
-	Post    []string `json:"post,omitempty"`
+	Check []string `json:"check,omitempty"`
 }
 
 // TimeWindow is a daily allowed operating window in local time ("HH:MM").
@@ -152,6 +151,7 @@ type Iteration struct {
 	GrantID     string `json:"grantId,omitempty"`
 	BaselineOID string `json:"baselineOid,omitempty"`
 	MainTopicID string `json:"mainTopicId,omitempty"`
+	MainLastActiveAt int64 `json:"-"`
 	WakeAt      int64  `json:"wakeAt,omitempty"`
 	CreatedAt   int64  `json:"createdAt"`
 	UpdatedAt   int64  `json:"updatedAt"`
@@ -287,7 +287,7 @@ type RunInput struct {
 	Failed *Failed `json:"failed,omitempty"`
 	// Wake is the primary reason the main agent was woken (start, done, stuck, retro_tasks or interval), and
 	// WakeReasons lists all coalesced reasons when several triggers arrived together. Mark is the task list as it
-	// stood when woken with every task done; Stuck lists rework-limit watermarks covered by this run; DoneCount is
+	// stood when woken with every task done; Stuck lists stuck-task watermarks covered by this run; DoneCount is
 	// the completed-task count when the run was created.
 	Wake        string   `json:"wake,omitempty"`
 	WakeReasons []string `json:"wakeReasons,omitempty"`
@@ -342,16 +342,6 @@ type UsageSummary struct {
 	TotalTurns   int   `json:"totalTurns"`
 }
 
-// Takeover records that a person or an agent has taken over one run's session. Stored independently of iteration pause
-// and pause-now so only an explicit handback lifts it.
-type Takeover struct {
-	By          ActorRef `json:"by"`
-	At          int64    `json:"at"`
-	Reason      string   `json:"reason,omitempty"`
-	TopicSynced bool     `json:"topicSynced,omitempty"`
-	PriorTurnID string   `json:"priorTurnId,omitempty"`
-}
-
 type RunResult struct {
 	Last        *TurnFact `json:"last,omitempty"`
 	FirstSeq    int       `json:"firstSeq,omitempty"`
@@ -362,10 +352,6 @@ type RunResult struct {
 	PausedAt    int64 `json:"pausedAt,omitempty"`
 	Resumes     int   `json:"resumes,omitempty"`
 	TopicPaused bool  `json:"topicPaused,omitempty"`
-	// Takeover is non-nil while this run's session is taken over; Takeovers counts how many times it has been taken
-	// over, giving each takeover/handback gateway call its own operation id.
-	Takeover  *Takeover `json:"takeover,omitempty"`
-	Takeovers int       `json:"takeovers,omitempty"`
 }
 
 type Run struct {

@@ -325,7 +325,6 @@ describe('topics controllers', () => {
       getScheduleTask: () => null,
       openTaskPage: () => {},
       scheduleOp: () => {},
-      rememberAdoptedReview: () => {},
       unreadOf: () => 0,
       needsRead: () => false,
       syncReads: () => {},

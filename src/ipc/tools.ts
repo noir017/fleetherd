@@ -10,7 +10,7 @@ import { CHANNEL_OPTION, REVERSE_COMMANDS, channelOptionOf, type ReverseCommandS
  * on Claude Code (claude-agent-acp 0.81, which loads MCP tools in full at this size) the first two
  * cost about 1,030 input tokens per request — cached after the first, but every request. Codex
  * 0.159.2 lazy-loads MCP tools behind its own `tool_search`, and OpenCode 2.0.26 exposes them inside
- * its code tool (`tools.chat.send_file(…)`), so there they cost less and are found less directly.
+ * its code tool (`tools.fh.send_file(…)`), so there they cost less and are found less directly.
  * So a tool has to earn its place by being something the agent could neither do without nor guess
  * exists:
  *  - `send_file` — the one thing a text reply cannot carry. A file has to be uploaded.

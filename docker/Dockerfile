@@ -54,6 +54,7 @@ RUN set -eux; \
     test -x "${root}/dist/remote-bin/fleetherd-remote-linux-arm64"; \
     npm cache clean --force; \
     fleetherd --version; \
+    fh --version; \
     talkcode --version
 
 USER fleetherd

@@ -299,7 +299,7 @@ describe('Scheduler', () => {
     s.stop();
   }, 30_000);
 
-  it('expires a fixed-session task at the end of its window and says so', async () => {
+  it('marks a one-shot fixed-session task done after its run, and keeps a recurring one active past 24h', async () => {
     const clock = makeClock();
     const e = executor();
     const s = new Scheduler(new ScheduleStore(file), clock, e.exec);
@@ -307,12 +307,12 @@ describe('Scheduler', () => {
     s.add(task({ at: '+1h', prompt: 'check' }));
     await clock.advance(25 * 3_600_000);
     expect(e.runs).toHaveLength(1);
-    // A one-shot is done after its run; a recurring fixed task is the one that expires.
+    expect(new ScheduleStore(file).get('a1b2c3')!.state).toBe('done');
     s.add(task({ cron: '0 * * * *', prompt: 'hourly' }, 'b2c3d4', clock.now()));
     await clock.advance(25 * 3_600_000);
-    expect(new ScheduleStore(file).get('b2c3d4')!.state).toBe('expired');
-    expect(e.exec.notified).toEqual(['b2c3d4:expired']);
-    expect(e.runs.filter((r) => r.id === 'b2c3d4')).toHaveLength(24);
+    expect(new ScheduleStore(file).get('b2c3d4')!.state).toBe('active');
+    expect(e.exec.notified).toEqual([]);
+    expect(e.runs.filter((r) => r.id === 'b2c3d4')).toHaveLength(25);
     s.stop();
     // The fake clock ticks a minute at a time through 25 simulated hours, so this runs ~1500
     // timers: 5s (the default) is a machine-speed test, not a test of the scheduler.
@@ -549,6 +549,68 @@ describe('Scheduler', () => {
     expect(s2.get('a1b2c3')).toMatchObject({ state: 'done', runs: 2 });
     s2.stop();
   });
+
+  it('runs fixed-session prompt and waking bash tasks past 24h and 3 days without expiring', async () => {
+    const clock = makeClock();
+    const e = executor({ status: 'ok' });
+    const s = new Scheduler(new ScheduleStore(file), clock, e.exec);
+    s.start();
+    // Both fixed-session prompt and fixed-session waking bash run daily at 09:00 UTC.
+    s.add(task({ cron: '0 9 * * *', prompt: 'daily check' }, 'p11111', clock.now()));
+    s.add(task({ cron: '0 9 * * *', bash: 'true', wake: true, wakeMax: 10 }, 'b22222', clock.now()));
+    // First run > 24h away can also be registered and fires on schedule.
+    s.add(task({ at: '+48h', prompt: 'in two days' }, 'p33333', clock.now()));
+    s.add(task({ at: '+48h', bash: 'true', wake: true }, 'b44444', clock.now()));
+
+    // Advance 75 hours (> 3 days): 09:00 UTC happens on days 1, 2, 3 (3 runs each), plus the +48h one-shots.
+    await clock.advance(75 * 3_600_000);
+
+    const store = new ScheduleStore(file);
+    expect(store.get('p11111')!.state).toBe('active');
+    expect(store.get('b22222')!.state).toBe('active');
+    expect(e.runs.filter((r) => r.id === 'p11111')).toHaveLength(3);
+    expect(e.runs.filter((r) => r.id === 'b22222')).toHaveLength(3);
+    expect(store.get('p33333')!.state).toBe('done');
+    expect(store.get('b44444')!.state).toBe('done');
+    expect(e.runs.filter((r) => r.id === 'p33333')).toHaveLength(1);
+    expect(e.runs.filter((r) => r.id === 'b44444')).toHaveLength(1);
+    expect(e.exec.notified).toEqual([]);
+    s.stop();
+  }, 30_000);
+
+  it('upgrades a legacy state file: active/paused tasks with expiresAt keep working, expired tasks stay expired', async () => {
+    const clock = makeClock();
+    const e = executor({ status: 'ok' });
+    const legacyActive = {
+      ...task({ cron: '0 9 * * *', prompt: 'legacy active' }, 'leg001', clock.now()),
+      expiresAt: clock.now() + 24 * 3_600_000,
+    };
+    const legacyPaused = {
+      ...task({ cron: '0 9 * * *', prompt: 'legacy paused' }, 'leg002', clock.now()),
+      state: 'paused' as const,
+      expiresAt: clock.now() + 24 * 3_600_000,
+    };
+    const legacyExpired = {
+      ...task({ cron: '0 9 * * *', prompt: 'legacy expired' }, 'leg003', clock.now()),
+      state: 'expired' as const,
+      expiresAt: clock.now() - 3_600_000,
+    };
+    fs.writeFileSync(file, JSON.stringify({ version: 1, tasks: [legacyActive, legacyPaused, legacyExpired] }));
+
+    const store = new ScheduleStore(file);
+    const s = new Scheduler(store, clock, e.exec);
+    s.start();
+    await clock.advance(75 * 3_600_000);
+
+    expect(store.get('leg001')!.state).toBe('active');
+    expect(e.runs.filter((r) => r.id === 'leg001')).toHaveLength(3);
+    expect(store.get('leg002')!.state).toBe('paused');
+    expect(s.setPaused('leg002', false)).toMatchObject({ state: 'active' });
+    expect(store.get('leg003')!.state).toBe('expired');
+    expect(e.runs.filter((r) => r.id === 'leg003')).toHaveLength(0);
+    expect(s.setPaused('leg003', false)).toMatch(/has expired/);
+    s.stop();
+  }, 30_000);
 });
 
 describe('ScheduleStore', () => {

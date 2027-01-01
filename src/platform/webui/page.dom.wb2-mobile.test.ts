@@ -185,7 +185,7 @@ describe('wb2-mobile: login, mobile drawer, sheet, grouped form, and palette', (
       component: () => makeTracked('view:settings'),
     });
 
-    for (const kind of ['schedule', 'history', 'review', 'review-prefs', 'skill', 'settings', 'instruction']) {
+    for (const kind of ['schedule', 'history', 'skill', 'settings', 'instruction']) {
       shell.editors.register({
         kind,
         title: (inp) => {
@@ -210,7 +210,7 @@ describe('wb2-mobile: login, mobile drawer, sheet, grouped form, and palette', (
     shell.dispose();
   });
 
-  it('renders mobile bottom tab bar with badges and More panel with Prefs, Reviews, History, Settings, and Appearance subview', () => {
+  it('renders mobile bottom tab bar with badges and More panel with History, Settings, and Appearance subview', () => {
     const tabBar = new MobileTabBar({ doc: document });
     document.body.appendChild(tabBar.element);
     const selected: string[] = [];
@@ -229,8 +229,6 @@ describe('wb2-mobile: login, mobile drawer, sheet, grouped form, and palette', (
     expect(selected).toEqual(['schedules']);
     tabBar.dispose();
 
-    const onOpenPrefs = vi.fn();
-    const onOpenReviews = vi.fn();
     const onOpenHistory = vi.fn();
     const onOpenSettings = vi.fn();
     const onChangeTheme = vi.fn();
@@ -241,9 +239,6 @@ describe('wb2-mobile: login, mobile drawer, sheet, grouped form, and palette', (
       locale: 'en',
       connected: true,
       version: 'v3.39.0',
-      prefsBadge: '2',
-      onOpenPrefs,
-      onOpenReviews,
       onOpenHistory,
       onOpenSettings,
       onChangeTheme,
@@ -253,13 +248,9 @@ describe('wb2-mobile: login, mobile drawer, sheet, grouped form, and palette', (
     const navIds = Array.from(
       more.component.element.querySelectorAll<HTMLElement>('.fh-mgroup:first-of-type [data-group-item]'),
     ).map((el) => el.dataset.groupItem);
-    expect(navIds).toEqual(['review-prefs', 'reviews', 'history', 'settings']);
-    more.component.element.querySelector<HTMLButtonElement>('[data-group-item="review-prefs"]')!.click();
-    more.component.element.querySelector<HTMLButtonElement>('[data-group-item="reviews"]')!.click();
+    expect(navIds).toEqual(['history', 'settings']);
     more.component.element.querySelector<HTMLButtonElement>('[data-group-item="history"]')!.click();
     more.component.element.querySelector<HTMLButtonElement>('[data-group-item="settings"]')!.click();
-    expect(onOpenPrefs).toHaveBeenCalledTimes(1);
-    expect(onOpenReviews).toHaveBeenCalledTimes(1);
     expect(onOpenHistory).toHaveBeenCalledTimes(1);
     expect(onOpenSettings).toHaveBeenCalledTimes(1);
     more.component.element.querySelector<HTMLButtonElement>('[data-group-item="appearance"]')!.click();

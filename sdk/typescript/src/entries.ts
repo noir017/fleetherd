@@ -1,5 +1,6 @@
 import { ERROR_CODES } from './constants.js';
 import { ProtocolError } from './error.js';
+import type { LocalizedText } from './localized-text.js';
 import type { Plugin, RequestContext, RequestOptions } from './plugin.js';
 
 /** Capability name required for declarative WebUI entries and actions. */
@@ -16,7 +17,7 @@ export type EntryBadge = number | 'dot' | null;
 export interface DynamicEntryItem {
   readonly id: string;
   readonly visible: boolean;
-  readonly title?: string;
+  readonly title?: LocalizedText;
   readonly badge?: EntryBadge;
 }
 

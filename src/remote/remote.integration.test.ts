@@ -1,11 +1,13 @@
-import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
+import { Writable } from 'node:stream';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { remoteBinary } from './binaries.js';
-import { hasGo, localHosts, type LocalHosts } from './local-host.test-helpers.js';
+import type { Transport } from './connection.js';
+import { hasGo, localHosts, nativeArch, type LocalHosts } from './local-host.test-helpers.js';
 import { RemoteHost, type CliBridge, type HostHandover, type RemoteChild } from './host.js';
 
 /**
@@ -34,14 +36,14 @@ const newHome = (): string => local.newHome();
 
 function makeHost(
   home: string,
-  opts: { epoch?: string; version?: string; cli?: CliBridge; ns?: string; handover?: HostHandover } = {}
+  opts: { epoch?: string; version?: string; cli?: CliBridge; ns?: string; handover?: HostHandover; transport?: Transport } = {}
 ): RemoteHost {
   const host = new RemoteHost({
     id: 'testhost',
     ns: opts.ns ?? 'gw1',
     epoch: opts.epoch ?? 'E1',
     ...(opts.handover ? { handover: opts.handover } : {}),
-    transport: local.transport(home),
+    transport: opts.transport ?? local.transport(home),
     binary: (arch) => {
       const b = remoteBinary(arch, local.binDir);
       return b && opts.version ? { ...b, version: opts.version } : b;
@@ -411,7 +413,78 @@ describe.skipIf(!hasGo)('fleetherd-remote, end to end', () => {
     await waitFor(() => out === 'old ping\nnew half\n');
     expect(opened.slice(0, 2).sort()).toEqual(['old:mcp:tok-agent', 'old:send-message x:tok-other']);
     expect(opened.slice(2)).toEqual(['new:mcp:tok-agent']);
-    await waitFor(() => told === 'fleetherd: the gateway is restarting; run this again in a moment\nrc=1\n');
+    await waitFor(() => told === 'fleetherd: the gateway is restarting; the command outcome is unknown\nrc=1\n');
+  }, 30_000);
+
+  it('never hands over or re-runs an in-flight one-shot command of a kept agent, while keeping its mcp session', async () => {
+    const opened: string[] = [];
+    const bridge = (label: string): CliBridge => (req, io) => {
+      opened.push(`${label}:${req.argv.join(' ')}:${req.token}`);
+      let buf = '';
+      return {
+        write: (d) => {
+          buf += d.toString();
+          for (let nl = buf.indexOf('\n'); nl >= 0; nl = buf.indexOf('\n')) {
+            io.out(1, Buffer.from(`${label} ${buf.slice(0, nl)}\n`));
+            buf = buf.slice(nl + 1);
+          }
+        },
+        end: () => io.exit(0),
+        kill: () => io.exit(9),
+      };
+    };
+    const home = newHome();
+    const first = makeHost(home, { epoch: 'E1', cli: bridge('old') });
+    // The same kept agent has both a long-lived `fleetherd mcp` session and an in-flight one-shot `task-new`.
+    const mcp = first.spawn('sh', ['-c', '(printf "ping\\n"; sleep 2; printf "pong\\n"; sleep 30) | fleetherd mcp'], {
+      env: { FLEETHERD_TURN_TOKEN: 'tok-agent' },
+    });
+    let mcpOut = '';
+    mcp.stdout.on('data', (d: Buffer) => (mcpOut += d.toString()));
+    const oneShot = first.spawn('sh', ['-c', 'cd ~ && mkfifo in1 && exec 3<>in1 && fleetherd task-new --title Sub1 work <&3 2>&1; echo "rc=$?"'], {
+      env: { FLEETHERD_TURN_TOKEN: 'tok-agent' },
+    });
+    let oneShotOut = '';
+    oneShot.stdout.on('data', (d: Buffer) => (oneShotOut += d.toString()));
+    await waitFor(() => mcpOut === 'old ping\n' && opened.length === 2);
+
+    const handover = await first.handOver({ child: () => true, cli: (token) => token === 'tok-agent' }, 60_000);
+    expect(handover?.clis).toEqual([expect.objectContaining({ argv: ['mcp'], token: 'tok-agent' })]);
+
+    const second = makeHost(home, { handover: handover!, cli: bridge('new') });
+    second.takeBack(mcp.id)?.stdout.on('data', (d: Buffer) => (mcpOut += d.toString()));
+    second.takeBack(oneShot.id)?.stdout.on('data', (d: Buffer) => (oneShotOut += d.toString()));
+    await waitFor(() => mcpOut === 'old ping\nnew pong\n');
+    expect(opened.filter((e) => e.startsWith('new:'))).toEqual(['new:mcp:tok-agent']);
+    await waitFor(() => oneShotOut === 'fleetherd: the gateway is restarting; the command outcome is unknown\nrc=1\n');
+  }, 30_000);
+
+  it('takeOver refuses to re-run a non-mcp command left in handover.clis by an older gateway', async () => {
+    const opened: string[] = [];
+    const bridge = (label: string): CliBridge => (req, io) => {
+      opened.push(`${label}:${req.argv.join(' ')}`);
+      return { write: () => {}, end: () => io.exit(0), kill: () => io.exit(9) };
+    };
+    const home = newHome();
+    const first = makeHost(home, { epoch: 'E1', cli: bridge('old') });
+    const proc = first.spawn('sh', ['-c', 'cd ~ && mkfifo in2 && exec 3<>in2 && fleetherd task-new --title Sub2 work <&3 2>&1; echo "rc=$?"'], {
+      env: { FLEETHERD_TURN_TOKEN: 'tok-agent' },
+    });
+    let out = '';
+    proc.stdout.on('data', (d: Buffer) => (out += d.toString()));
+    await waitFor(() => opened.length === 1);
+
+    // Simulate an older gateway that wrote the one-shot command into handover.clis without sending cli-exit.
+    const handover = await first.handOver({ child: () => true, cli: () => false }, 60_000);
+    const synthetic: HostHandover = {
+      ...handover!,
+      clis: [{ cid: 'c-legacy', argv: ['task-new', '--title', 'Sub2', 'work'], cwd: '/', token: 'tok-agent', env: {} }],
+    };
+    const second = makeHost(home, { handover: synthetic, cli: bridge('new') });
+    second.takeBack(proc.id)?.stdout.on('data', (d: Buffer) => (out += d.toString()));
+    expect((await second.ready()).resumed).toBe(true);
+    expect(opened.filter((e) => e.startsWith('new:'))).toEqual([]);
+    await waitFor(() => out === 'fleetherd: the gateway is restarting; the command outcome is unknown\nrc=1\n');
   }, 30_000);
 
   it('a handed-over process is gone if the host\'s daemon was replaced meanwhile', async () => {
@@ -514,5 +587,123 @@ describe.skipIf(!hasGo)('fleetherd-remote, end to end', () => {
     } finally {
       upstream.close();
     }
+  }, 30_000);
+
+  it('rejects a truncated upload without leaving a partial binary in place, and installs cleanly on the next connection', async () => {
+    const home = newHome();
+    const bin = remoteBinary(nativeArch, local.binDir)!;
+    const full = readFileSync(bin.path);
+    const cutAt = Math.floor(full.length / 2);
+    const base = local.transport(home);
+    const truncatingTransport: Transport = (script) => {
+      const proc = base(script);
+      if (!script.includes('TCR-UPLOADED') || !proc.stdin) return proc;
+      const realStdin = proc.stdin;
+      let sent = 0;
+      const cut = new Writable({
+        write(chunk: Buffer, _enc, cb) {
+          if (sent >= cutAt) {
+            cb();
+            return;
+          }
+          const slice = chunk.subarray(0, cutAt - sent);
+          sent += slice.length;
+          realStdin.write(slice, () => {
+            if (sent >= cutAt) realStdin.end();
+            cb();
+          });
+        },
+        final(cb) {
+          realStdin.end();
+          cb();
+        },
+      });
+      return new Proxy(proc, {
+        get(target, prop, receiver) {
+          if (prop === 'stdin') return cut;
+          const v = Reflect.get(target, prop, receiver);
+          return typeof v === 'function' ? v.bind(target) : v;
+        },
+      }) as ChildProcess;
+    };
+
+    const first = makeHost(home, { transport: truncatingTransport });
+    await expect(first.ready()).rejects.toThrow(/upload/);
+    first.close();
+
+    const dir = join(home, '.fleetherd/remote', bin.version);
+    expect(existsSync(join(dir, 'fleetherd-remote'))).toBe(false);
+    expect(readdirSync(dir).filter((f) => f.startsWith('.upload.'))).toEqual([]);
+
+    const second = makeHost(home);
+    const w = await second.ready();
+    expect(w.version).toBe(bin.version);
+    expect(readFileSync(join(dir, 'fleetherd-remote'))).toEqual(full);
+  }, 30_000);
+
+  it('reinstalls automatically when the installed binary is already truncated, and caps repeated reinstalls', async () => {
+    const bin = remoteBinary(nativeArch, local.binDir)!;
+    const full = readFileSync(bin.path);
+    const half = full.subarray(0, Math.floor(full.length / 2));
+
+    // 1. Existing truncated binary at the final path recovers on the next connection.
+    const home = newHome();
+    const dir = join(home, '.fleetherd/remote', bin.version);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'fleetherd-remote'), half);
+    chmodSync(join(dir, 'fleetherd-remote'), 0o700);
+
+    let uploads = 0;
+    const base = local.transport(home);
+    const countingTransport: Transport = (script) => {
+      if (script.includes('TCR-UPLOADED')) uploads += 1;
+      return base(script);
+    };
+    const host = makeHost(home, { transport: countingTransport });
+    const w = await host.ready();
+    expect(w.version).toBe(bin.version);
+    expect(uploads).toBe(1);
+    expect(readFileSync(join(dir, 'fleetherd-remote'))).toEqual(full);
+
+    // 2. A host whose installed binary keeps getting corrupted stops after the reinstall cap with a clear error.
+    const brokenHome = newHome();
+    const brokenDir = join(brokenHome, '.fleetherd/remote', bin.version);
+    mkdirSync(brokenDir, { recursive: true });
+    writeFileSync(join(brokenDir, 'fleetherd-remote'), half);
+    chmodSync(join(brokenDir, 'fleetherd-remote'), 0o700);
+
+    let brokenUploads = 0;
+    const brokenBase = local.transport(brokenHome);
+    const corruptingTransport: Transport = (script) => {
+      if (script.includes('TCR-UPLOADED')) {
+        brokenUploads += 1;
+        return brokenBase(script);
+      }
+      // Re-corrupt before every bootstrap attempt so reinstalls never stick.
+      writeFileSync(join(brokenDir, 'fleetherd-remote'), half);
+      chmodSync(join(brokenDir, 'fleetherd-remote'), 0o700);
+      return brokenBase(script);
+    };
+    const broken = makeHost(brokenHome, { transport: corruptingTransport });
+    await expect(broken.ready()).rejects.toThrow(/failed to start after 2 install attempts/);
+    expect(brokenUploads).toBe(2);
+  }, 30_000);
+
+  it('does not re-upload a complete binary on subsequent connections', async () => {
+    const home = newHome();
+    const first = makeHost(home);
+    await first.ready();
+    first.close();
+
+    let uploads = 0;
+    const base = local.transport(home);
+    const second = makeHost(home, {
+      transport: (script) => {
+        if (script.includes('TCR-UPLOADED')) uploads += 1;
+        return base(script);
+      },
+    });
+    await second.ready();
+    expect(uploads).toBe(0);
   }, 30_000);
 });

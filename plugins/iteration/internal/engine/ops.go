@@ -14,18 +14,17 @@ import (
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
 )
 
-// The management operations. The page, the bound tools, `fleetherd plugin-call` and the supervision service all
-// call these, and authorize is the only place that says who may.
+// The management operations. The page, the bound tools, and `fleetherd plugin-call` all call these,
+// and authorize is the only place that says who may.
 
 type ActorKind string
 
 const (
-	ActorHuman  ActorKind = "human"
-	ActorAgent  ActorKind = "agent"
-	ActorPlugin ActorKind = "plugin"
+	ActorHuman ActorKind = "human"
+	ActorAgent ActorKind = "agent"
 )
 
-// Actor is who asks, as the gateway vouched for it: a person on the page, an agent's conversation, or a plugin.
+// Actor is who asks, as the gateway vouched for it: a person on the page or an agent's conversation.
 type Actor struct {
 	Kind  ActorKind
 	ID    string
@@ -57,11 +56,8 @@ const (
 	OpResume       Op = "resume"
 	OpComplete     Op = "complete"
 	OpTerminate    Op = "terminate"
-	OpTakeover     Op = "takeover"
-	OpHandback     Op = "handback"
 	OpCreate       Op = "create"
 	OpSettings     Op = "settings"
-	OpMemoryWrite  Op = "memory.write"
 )
 
 // Stop modes: how an iteration decides when it is done.
@@ -123,16 +119,11 @@ func Said(err error) *store.Msg {
 	return say("error", "error", errText(err))
 }
 
-// authorize checks that the caller is an authenticated actor: people, agents, and gateway-authenticated plugins
-// share the same set of operations without per-iteration collaboration tiers.
+// authorize checks that the caller is an authenticated actor: people and agents share the same set of
+// operations without per-iteration collaboration tiers.
 func authorize(a Actor, _ store.Iteration, _ Op) error {
 	switch a.Kind {
 	case ActorHuman, ActorAgent:
-		return nil
-	case ActorPlugin:
-		if strings.TrimSpace(a.ID) == "" {
-			return refuse(RefusedDenied, say("denied"), "access denied or resource unavailable")
-		}
 		return nil
 	}
 	return refuse(RefusedDenied, say("denied"), "unknown caller")
@@ -141,9 +132,6 @@ func authorize(a Actor, _ store.Iteration, _ Op) error {
 func (e *Engine) iteration(ctx context.Context, a Actor, iid string, op Op) (store.Iteration, error) {
 	it, err := e.st.Iteration(ctx, iid)
 	if errors.Is(err, store.ErrNotFound) {
-		if a.Kind == ActorPlugin {
-			return it, refuse(RefusedDenied, say("denied"), "access denied or resource unavailable")
-		}
 		return it, refuse(RefusedNotFound, say("no_iteration", "iteration", iid), "there is no iteration %q", iid)
 	}
 	if err != nil {
@@ -156,24 +144,6 @@ func (e *Engine) iteration(ctx context.Context, a Actor, iid string, op Op) (sto
 		return it, refuse(RefusedInvalid, say("terminated", "iteration", it.ID), "iteration %s was ended", it.ID)
 	}
 	return it, nil
-}
-
-// HasIteration reports whether the named iteration exists.
-func (e *Engine) HasIteration(ctx context.Context, iid string) bool {
-	_, err := e.st.Iteration(ctx, iid)
-	return err == nil
-}
-
-// DeliverySnapshot returns an iteration's board for service event subscribers.
-func (e *Engine) DeliverySnapshot(ctx context.Context, iid string) (any, error) {
-	it, err := e.st.Iteration(ctx, iid)
-	if errors.Is(err, store.ErrNotFound) {
-		return nil, refuse(RefusedDenied, say("denied"), "access denied or resource unavailable")
-	}
-	if err != nil {
-		return nil, err
-	}
-	return e.Board(ctx, it)
 }
 
 // binding is the run an agent's conversation was opened for, when the plugin opened it.
@@ -278,7 +248,6 @@ type AddInput struct {
 	Tasks     []TaskInput `json:"tasks,omitempty"`
 	Text      string      `json:"text,omitempty"`
 	RequestID string      `json:"requestId,omitempty"`
-	Delivery  bool        `json:"-"`
 }
 
 type AddResult struct {
@@ -904,7 +873,11 @@ func (e *Engine) Verify(ctx context.Context, a Actor, in VerifyInput) (VerifyRes
 		if err != nil {
 			return err
 		}
-		v := &store.Verdict{Decision: in.Decision, Basis: strings.TrimSpace(in.Basis), By: a.Ref(), Self: a.Kind == ActorAgent && maker.TopicID == a.ID,
+		self := a.Kind == ActorAgent && maker.TopicID == a.ID
+		if self && hasGap(out, GapNoCommits) {
+			return refuse(RefusedDenied, say("self_decide", "task", task.ID), "the session that worked on task %s cannot decide on its own output", task.ID)
+		}
+		v := &store.Verdict{Decision: in.Decision, Basis: strings.TrimSpace(in.Basis), By: a.Ref(), Self: self,
 			AskPerson: in.AskPerson, At: tx.Now()}
 		if err := tx.UpdateOutput(ctx, it.ID, task.ID, rev, store.OutputUpdate{Review: v}); err != nil {
 			return err
@@ -928,9 +901,6 @@ func (e *Engine) Verify(ctx context.Context, a Actor, in VerifyInput) (VerifyRes
 // applyVerdict moves a task on by a verdict on its current version, while that version is not taken in.
 func applyVerdict(ctx context.Context, tx *store.Tx, it store.Iteration, t store.Task, out store.Output, v *store.Verdict) error {
 	if (out.Acceptance != nil && out.Acceptance.Decision == store.Accepted) || it.State == store.StateTerminated || t.Phase == store.PhaseCancelled || t.Phase == store.PhaseSkipped {
-		return nil
-	}
-	if personOnly(it.Config, t, out) && v.By.Kind != string(ActorHuman) {
 		return nil
 	}
 	switch {

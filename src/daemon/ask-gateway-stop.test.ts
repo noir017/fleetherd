@@ -236,6 +236,37 @@ describe('the gateway stopping while a command waits for the person', () => {
     expect(atHandOver).toEqual([expect.stringMatching(/the gateway is stopping/), 1]);
   });
 
+  it('waits for an already-answered remote command to finish flushing before handing over', async () => {
+    const w = await world();
+    // Stands for a CLI whose IPC call already succeeded (cutOff === false) and takes a moment to flush and exit.
+    const cli = path.join(makeTempDir('aa-ask-done-cli-'), 'cli.cjs');
+    fs.writeFileSync(
+      cli,
+      `const s = require('node:net').createConnection(process.env.FLEETHERD_SOCKET);
+       s.write(JSON.stringify({ token: process.env.FLEETHERD_TURN_TOKEN, action: { kind: 'send-message', text: 'done' } }) + '\\n');
+       s.once('data', (d) => { s.destroy(); setTimeout(() => { process.stdout.write(d); process.exitCode = 0; }, 250); });`
+    );
+    const told: Array<string | number> = [];
+    const host = { id: 'box', conn: { welcome: { home: '/home/me' } } } as unknown as RemoteHost;
+    const entry = process.argv[1]!;
+    process.argv[1] = cli;
+    try {
+      remoteHosts.runCli(
+        { argv: ['send-message', 'done'], cwd: '/', token: w.token, env: {}, host },
+        { out: (_fd, d) => void told.push(d.toString()), exit: (code) => void told.push(code) }
+      );
+    } finally {
+      process.argv[1] = entry;
+    }
+    await until('the message sent', () => w.sent.includes('done'));
+    let atHandOver: unknown[] = [];
+    const push = w.handedOver.push.bind(w.handedOver);
+    w.handedOver.push = (...ids) => ((atHandOver = [...told]), push(...ids));
+    w.inner.handOverOnStop = true;
+    await w.stop();
+    expect(atHandOver).toEqual([expect.stringMatching(/"ok":true/), 0]);
+  });
+
   it('can be started again on the same socket', async () => {
     const w = await world();
     const answer = w.call(ASK);

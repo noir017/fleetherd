@@ -205,7 +205,7 @@ instructions around it. Six guardrails apply:
 - **No slash commands**: delivery goes through the internal dispatch path, so `/setting` or
   `/kill` in the payload is never executed as a user command.
 - **Anti-loop circuit breaker**: capped at 5 sends per 60 seconds per source conversation, and
-  at 3 consecutive hops between any pair of conversations without a human message in either
+  at 20 consecutive hops between any pair of conversations without a human message in either
   (a human message in either conversation resets the pair's hop counter).
 
 ## What is imported

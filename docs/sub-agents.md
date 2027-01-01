@@ -26,10 +26,8 @@ in parallel, and come back with one report — so you follow one topic instead o
    directly and in the sub-agents it opens, while a sub-agent of a sub-agent still puts up the card;
    `off` starts your own agents' sub-tasks at once at any depth (external coordination topics still
    ask). With confirmation on, to change something, write what instead of tapping, and it
-   proposes again; the new card replaces the old one. A part that changes code carries its review
-   on the same card: the reviewing agent and the whole of what it will be told, run without the
-   agent in between (see [Automatic review](#automatic-review)). The whole suite runs once, before
-   merging, not in every part and every review.
+   proposes again; the new card replaces the old one. The whole suite runs once, before merging,
+   not in every part.
 3. Each part gets a topic of its own, nested under this one, and they run at once — up to four
    cold starts per machine, the rest waiting their turn. Starting a harness process costs several
    CPU-seconds and a few hundred MB before it answers, so a large card started together used to
@@ -54,21 +52,22 @@ in parallel, and come back with one report — so you follow one topic instead o
    one summary with a link to each topic. A sub-agent that opened sub-agents of its own reports the
    same way: each turn their news wakes it into ends with its own parent told, so the top hears when
    the part underneath is done, not only that it started. So does a sub-agent that put the rest of
-   its job behind a background command (`fleetherd schedule background`, or a one-shot
-   `schedule add --at … --bash … --wake` in its own topic): the turn that command wakes it into ends
-   with its parent told. A recurring task's wakes are the sub-agent's own and are not reported.
+   its job behind background work (`fleetherd schedule background`, a one-shot
+   `schedule add --at … --bash … --wake` in its own topic, or its harness's own background tasks):
+   when that work wakes the sub-agent and the woken turn or follow-up reply finishes, its parent is
+   told. A recurring task's wakes are the sub-agent's own and are not reported.
    While a sub-agent waits on background work, the topic that opened it shows as running in the
    web UI's list, and its parent is not told about that turn's end yet: a turn that ends with its
    background work still running (a command it put in the background, or its harness's own
-   background tasks) is held until that work wakes it and the woken turn ends, or until the work
+   background tasks) is held until that work wakes it and the woken turn or follow-up ends, or until the work
    ends without waking it. After 30 minutes the end is sent anyway, saying the work is still
-   running; the card's first line counts such sub-agents as waiting on their own background work.
+   running (if the background work finishes later and wakes the sub-agent with the result, that
+   final result is still sent to the parent); the card's first line counts such sub-agents as waiting on their own background work.
 
 Parts started within a minute of each other (the parts on one card, or parts proposed back to back
 with confirmation off) are one batch. A part whose turn ends normally is held until none of its
-batch is still at work, meaning running, waiting on its own background work, asking a question, or
-in an automatic review. Then the
-whole batch reaches the agent on one card. A failure, a question, or a turn you wrote into goes at
+batch is still at work, meaning running, waiting on its own background work, or asking a question.
+Then the whole batch reaches the agent on one card. A failure, a question, or a turn you wrote into goes at
 once, and carries whatever its batch was holding; so does a refusal. A result held for 30 minutes goes anyway, and that
 batch is over. While the agent is busy with a turn of its own (talking with you, or reading the
 results itself), updates keep gathering and become one card when it is free. A turn it has already
@@ -119,37 +118,6 @@ conversation opened. In the target topic the reply is shown as a folded **Sub-ag
 (one row per line, tap to open); the agent receives it whole. Like the other `task-*` commands,
 this is web UI only.
 
-## Automatic review
-
-A part that changes code can be proposed with its review attached: `task-new --review-by <agent>
---review "<what to check>"`. The reviewer and its text are on the card with the part, and your Start
-covers both. From then on the review runs without the agent that set it up:
-
-1. Whenever a turn of the part ends normally with **new commits** in its directory, the reviewer gets
-   the part's reply under a heading naming the commit range (`commits 3f2a…..9c1d… on feat/x`) — the
-   first time in a topic of its own beside the part, opened in the same directory with the review
-   text. A turn that commits nothing starts no review: a research part, or one that stopped to ask,
-   is reported as usual.
-2. The reviewer ends its turn with `fleetherd task-verdict pass | nits | changes`.
-   - `pass` ends it.
-   - `nits` sends its reply to the part to fix, with no further review.
-   - `changes` sends it back; the part's next commits go to the **same** reviewer, as the new range
-     only — at most `--rounds` times (3 by default).
-3. The agent that set it up is told once, about both topics together: when the review passes, or as
-   soon as the loop cannot go on by itself — a turn with no new commit or no reply, a review with no
-   verdict, the rounds used up. A failure or a question reaches it as it always did. Writing in
-   either topic yourself, or the agent's `task-stop`, ends the loop: the part is yours (or the
-   agent's) again.
-
-What the gateway sends in the loop is the other side's reply under a heading — the topic, its
-turn, and the commit range or the verdict — and nothing of its own. Each step is shown in the topic
-that set it up as a folded 🔁 line, without running a turn there; `tasks` has a `review` column
-saying where each loop stands. The reviewer must run on the part's machine. Loops are persisted in
-`<configDir>/review-loops.json` (0600, atomic rename on every change) and restored at startup,
-dropping any loop whose topics no longer exist: after a restart, `task-verdict` is still accepted,
-the work's next commits still go to the reviewer, and `tasks` still shows the loop. A turn cut off
-by a restart is handled as any cut-off turn is today.
-
 ## In the sidebar
 
 - Sub-agent topics are indented under the topic that opened them. **▾ 3** folds them away; folded,
@@ -163,7 +131,7 @@ by a restart is handled as any cut-off turn is today.
   its row menu (`...` / right-click / mobile action sheet), or from the header's `...` menu in a
   topic's own window. It
   moves to the top level, keeps any sub-topics of its own, and stops reporting updates back to
-  its former parent (any pending update or automatic review loop for it is dropped).
+  its former parent (any pending update for it is dropped).
 
 ## Notes
 
@@ -231,3 +199,6 @@ by a restart is handled as any cut-off turn is today.
   says it is not supported.
 - A sub-agent whose turn a gateway restart cuts off says so in its own topic; the agent that
   started it is not told.
+- Confirmation cards waiting for Start or Cancel survive a gateway restart: the buttons come back
+  active on the same card. If a card is cancelled or expires (including while the gateway was down),
+  nothing starts and the proposing agent is notified once.

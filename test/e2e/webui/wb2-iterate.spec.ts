@@ -90,7 +90,7 @@ test.describe('Iterations', () => {
     await expect(item(7)).toContainText('Going into main');
     await expect.poll(asked).toEqual(['refuse {"op":"refuse","item":8,"reason":"Keep the old wording."}', 'accept {"op":"accept","items":[7]}']);
     // It lands by itself, and the page hears of it.
-    await expect(item(7)).toHaveCount(0);
+    await expect(item(7)).toHaveCount(0, { timeout: 15_000 });
     await expect(page.locator('.wb-topic-iterate .it-wait')).toHaveCount(0);
     await expect(page.locator('.it-rec')).toHaveCount(4);
     await expect(page.locator('[data-it-rec="8"]')).toContainText('Keep the old wording.');

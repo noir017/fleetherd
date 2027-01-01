@@ -457,3 +457,23 @@ describe('withOutboundPacing — a stated wait pauses the whole chat', () => {
     expect(pacer.pausedForMs('tg:55')).toBe(0);
   });
 });
+
+describe('withOutboundPacing — unpaced platforms', () => {
+  it('a platform that declares unpaced runs writes directly without spending pacer budget or waiting', async () => {
+    const inner = makeAdapter();
+    inner.capabilities.unpaced = true;
+    const clock = makeClock();
+    const pacer = new OutboundPacer(makeOpts({ burst: 1, ratePerSec: 0.001 }), clock);
+    const paced = withOutboundPacing(inner, pacer);
+    const progress = outboundLane(paced, 'progress');
+
+    for (let i = 0; i < 10; i++) {
+      await paced.addReaction({ address: { channel: 'main', thread: 't1' }, messageId: `m${i}` }, '👀');
+      await paced.sendMessage({ channel: 'main', thread: 't1' }, `turn-${i}`);
+      await progress.editMessage({ address: { channel: 'main', thread: 't1' }, messageId: `m${i}` }, `step-${i}`);
+    }
+
+    expect(inner.calls).toHaveLength(30);
+    expect(pacer.laneCount()).toBe(0);
+  });
+});

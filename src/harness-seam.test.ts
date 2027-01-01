@@ -21,8 +21,6 @@ const SEAM_FILES = new Set(['core/harness-facts.ts', 'config/instructions.ts']);
 const ALLOWED_BRANCHES: Readonly<Record<string, number>> = {
   // zod refines for custom/agy-only fields, and agentDisplayName: config cannot import the daemon.
   'config/schema.ts': 5,
-  // isApiAgent: a structural test of the definition, not per-harness data.
-  'core/permission-levels.ts': 1,
   // Browser code cannot import the daemon.
   'platform/webui/client/components/agentpicker/markup.ts': 1,
 };

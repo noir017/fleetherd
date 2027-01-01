@@ -192,9 +192,9 @@ describe('features/palette/plugin', () => {
         category: 'Layout',
         keybinding: 'Mod+\\',
       });
-      h.commands.register('reviews.refresh', refreshSpy, {
-        title: 'Refresh Reviews',
-        category: 'Reviews',
+      h.commands.register('skills.refresh', refreshSpy, {
+        title: 'Refresh Skills',
+        category: 'Skills',
       });
 
       const handled = h.keybindings.handleKeydown({
@@ -211,7 +211,7 @@ describe('features/palette/plugin', () => {
       expect(qp!.textContent).toContain('Layout');
       expect(qp!.textContent).toContain('Split Editor Right');
       expect(qp!.textContent).toContain('Ctrl+\\');
-      expect(qp!.textContent).toContain('Refresh Reviews');
+      expect(qp!.textContent).toContain('Refresh Skills');
 
       // Filter down to commands matching "re" and select with ArrowDown + Enter
       const input = qp!.querySelector<HTMLInputElement>('.fh-qp-input')!;

@@ -1,9 +1,11 @@
 import { z } from 'zod';
+import type { LocalizedText } from '../../core/localized-text.js';
 import { isKnownIconName } from '../../platform/webui/icons.js';
 import type { PluginCapabilityRegistry } from './capabilities.js';
 import {
   ENTRY_ID_RE,
   VIEW_ID_RE,
+  localizedTextSchema,
   type GatewayPluginEntry,
   type GatewayPluginEntryShow,
   type GatewayPluginEntryWhere,
@@ -38,7 +40,7 @@ const DynamicEntryItemSchema = z
   .object({
     id: z.string().regex(ENTRY_ID_RE, 'entry id must be lowercase dot-separated segments'),
     visible: z.boolean(),
-    title: z.string().trim().min(1).max(80).optional(),
+    title: localizedTextSchema({ trim: true, min: 1, max: 80 }).optional(),
     badge: EntryBadgeSchema.optional(),
   })
   .strict();
@@ -95,13 +97,13 @@ export interface PluginEntryManagerOptions {
 
 interface DynamicEntryState {
   readonly visible: boolean;
-  readonly title?: string;
+  readonly title?: LocalizedText;
   readonly badge?: EntryBadgeValue;
 }
 
 export interface ResolvedEntryTopicState {
   readonly visible: boolean;
-  readonly title?: string;
+  readonly title?: LocalizedText;
   readonly badge?: EntryBadgeValue;
 }
 
@@ -109,7 +111,7 @@ export interface ResolvedPluginEntry {
   readonly pluginId: string;
   readonly id: string;
   readonly where: GatewayPluginEntryWhere;
-  readonly title: string;
+  readonly title: LocalizedText;
   readonly icon: string;
   readonly show: GatewayPluginEntryShow;
   readonly visible: boolean;
@@ -123,7 +125,7 @@ export interface ResolvedPluginEntry {
 export interface DeclaredEntrySummary {
   readonly id: string;
   readonly where: GatewayPluginEntryWhere;
-  readonly title: string;
+  readonly title: LocalizedText;
   readonly icon: string;
   readonly resolvedIcon: string;
   readonly iconFallback: boolean;
@@ -160,7 +162,7 @@ export type EntryActionResult =
       readonly openView?: {
         readonly plugin: string;
         readonly view: string;
-        readonly title: string;
+        readonly title: LocalizedText;
         readonly topic?: string;
         readonly params?: Record<string, unknown>;
       };

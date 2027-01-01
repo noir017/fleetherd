@@ -225,7 +225,7 @@ test.describe('Web UI mobile shell, palette, and login alignment', () => {
 
 test.describe('Web UI mobile drawer navigation and cached topic open', () => {
 
-  test('mobile drawer switches across Skills, Reviews, History, Settings, and reaches topic tools and Scheduled', async ({
+  test('mobile drawer switches across Skills, History, Settings, and reaches topic tools and Scheduled', async ({
     page,
   }) => {
     await page.emulateMedia({ colorScheme: 'dark' });
@@ -242,10 +242,10 @@ test.describe('Web UI mobile drawer navigation and cached topic open', () => {
       await expect(page.locator('.wb-sidebar')).toBeVisible();
     }
 
-    // More tab reveals Reviews, History and Settings inside the drawer; Skills is a tab, so not listed again
+    // More tab reveals History and Settings inside the drawer; Skills is a tab, so not listed again
     await page.locator('.wb-stack-tab[data-tab-id="more"]').click();
     await expect(page.locator('.wb-stack-more [data-group-item="skills"]')).toHaveCount(0);
-    for (const itemId of ['reviews', 'history', 'settings']) {
+    for (const itemId of ['history', 'settings']) {
       await page.locator('.wb-stack-tab[data-tab-id="more"]').click();
       await expect(page.locator('.wb-stack-tab[data-tab-id="more"]')).toHaveClass(/is-active/);
       const item = page.locator(`.wb-stack-more [data-group-item="${itemId}"]`);
@@ -253,7 +253,7 @@ test.describe('Web UI mobile drawer navigation and cached topic open', () => {
       await item.click();
       await expect(page.locator('.wb-stack-tab[data-tab-id="more"]')).toHaveClass(/is-active/);
       await expect(page.locator('.wb-sidebar')).toBeVisible();
-      if (itemId === 'reviews' || itemId === 'history') {
+      if (itemId === 'history') {
         await expect(page.locator('.wb-sidebar-head > .wb-part-actions [data-action-id]')).toHaveCount(1);
         await expect(page.locator(`.wb-sidebar-head > .wb-part-actions [data-action-id="${itemId}.refresh"]`)).toBeVisible();
       } else if (itemId === 'settings') {

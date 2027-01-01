@@ -1,6 +1,6 @@
 import type { InboundMessage, ToolEvent } from '../types.js';
 import { activeSkillNames, recordSkillUse, type SkillSignal } from './skills-store.js';
-import { NAME_PATTERN } from '../legacy-name.js';
+import { CLI_NAME_PATTERN, NAME_PATTERN } from '../legacy-name.js';
 
 /**
  * How a managed skill is counted as used, from events the gateway already receives.
@@ -113,5 +113,5 @@ export function isAdmin(evt: ToolEvent): boolean {
   } catch {
     text = evt.inputPreview;
   }
-  return new RegExp(`\\b${NAME_PATTERN}\\s+skills(?=[\\s"'\`;|&)]|$)`).test(text);
+  return new RegExp(`\\b${CLI_NAME_PATTERN}\\s+skills(?=[\\s"'\`;|&)]|$)`).test(text);
 }

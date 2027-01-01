@@ -19,8 +19,6 @@ and restarting the gateway.
 | live streaming | `stream.enabled` | `on`, `off` (default `off`) | immediately — the next reply |
 | confirm voice transcripts | `voice.confirm` | `on`, `off` (default `on`; only with a `voice:` block) | immediately — the next voice message |
 | clean up voice transcripts | `voice.cleanup` | `on`, `off` (default `on`; only with a `voice:` block) | immediately — the next voice message |
-| auto review | `review.agent` | `off`, or an agent id | immediately — the next sweep, within a minute |
-| review model | `review.model` | the reviewer's reported models, any name, or `-` to follow the reviewer's own | immediately — the next review |
 | who does what in an [iteration](iterations.md) | `iterate.main`, `iterate.worker`, `iterate.reviewer`, each with `agent`, `model` and `effort` | any configured agent id, that agent's models and effort levels, any name, or `-` to clear | the next conversation an iteration starts for that role |
 | language | `locale` | `en`, `zh-CN` | immediately |
 
@@ -42,7 +40,7 @@ never advertised (`opusplan`) is taken as typed.
 
 In the web UI `/setting` is a settings page: **All settings** in the ⚙ menu at the
 foot of the topic list opens it, and typing `/setting` does the same. It is one
-column of sections — Agents, Sub-agents, Conversations, Replies, Voice, Reviews, Iterations, General — and
+column of sections — Agents, Sub-agents, Conversations, Replies, Voice, Iterations, General — and
 each row is changed in place with the control that fits it:
 
 - **on/off** (live streaming, the two voice switches) is a
@@ -99,21 +97,6 @@ over the `model:` in the host's pod.yaml, and the row says whether the value is 
 pod's or set here; clearing it goes back to the pod's. Which model a conversation
 starts with, from highest: its `/model` → `podModels` → pod.yaml → the harness's
 default.
-
-**Auto review** is set here too. `/setting review.agent ag@buildbox` turns it on,
-`/setting review.agent off` turns it off, and the row offers every agent: what a
-reviewer may do is decided by the review, not the agent — its tools are switched off
-where the harness allows it and every permission it asks for is refused. Naming an
-agent replaces a `review.api` endpoint, which is set in config.yaml only, beside its
-key. `/setting review.model` gives reviews a model of their own; left unset, reviews
-use the reviewer's own model, which the row says as *agent's own*; with an endpoint,
-its model is `review.api.model` and the row only shows it. The list offered is that reviewer's, and when it cannot
-be obtained the name is taken as typed. Both fields are read from the live config
-at the start of every sweep, so a change lands within a minute — no restart. The
-reviewer is checked against the agents config.yaml and each host's pod.yaml
-actually declare, not only against the running config, so a row left behind by a
-failed `/reload` is refused instead of being written into a file the next start
-would reject. See [auto review](skills.md#auto-review).
 
 **Iterations** has a row for each of the three agents of an [iteration](iterations.md): the main
 agent, the worker and the reviewer, each with its agent, its model and its thinking effort side by

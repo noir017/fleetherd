@@ -23,13 +23,13 @@ import type {
   TaskReadResult,
   TaskRow,
   TaskStatusResult,
-  TaskVerdict,
 } from '../ipc/protocol.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
 import type {
   AgentStatus,
   ConversationId,
   InboundMessage,
+  MessageRef,
   ModelSelector,
   SessionOption,
   TopicActivity,
@@ -40,7 +40,6 @@ import { CARD_ITEM_CHARS, CARD_TOTAL_CHARS, commandSurface } from './delegation-
 import { resolveAgentCwd } from './agent-common.js';
 import type { CallOffReason } from './conversation-context.js';
 import { type Resolved, type TaskChoice, taskDirectory } from './conversation-delegation.js';
-import type { GitHead } from './git-head.js';
 import type { LiveTurn } from './turn-progress.js';
 import { UPDATE_SENDER, type PersonWords } from './turn-senders.js';
 import { workspaceFor, type Workspace } from './workspace.js';
@@ -56,7 +55,7 @@ import {
   type WorktreePlan,
 } from './worktree-git.js';
 import { WorktreeStore, type ManagedWorktree } from './worktree-store.js';
-import { ReviewLoopStore, type ReviewLoop, type ReviewPlan } from './review-loop-store.js';
+import { ProposalStore, type PendingProposal, type ProposedItem } from './proposal-store.js';
 
 /**
  * Sub-agents: an agent in one conversation hands parts of its job to other agents, each in a topic
@@ -81,9 +80,10 @@ import { ReviewLoopStore, type ReviewLoop, type ReviewPlan } from './review-loop
  * `delegation.confirm: 'first'`, only an agent's first sub-task in a conversation goes on that
  * card; once the person has confirmed it there, later ones start at once. With
  * `delegation.confirm: false`, `task-new` opens each sub-task at once and a card — the same list,
- * without buttons — is posted for the record. Both relaxed tiers reach the person's own conversation
- * and the parts it opened, not further (SWITCH_DEPTH), and under `'first'` a confirmation holds for
- * the whole tree. A conversation acts only on topics it opened; a
+ * without buttons — is posted for the record — at any depth (including inside iterations). Under
+ * `'first'`, a confirmation holds for the whole tree up to SWITCH_DEPTH (the person's own
+ * conversation and the parts it opened; deeper down still waits on a card). A conversation acts
+ * only on topics it opened; a
  * sub-agent's topic is an ordinary topic the person can walk into; and the relation is the
  * platform's own record (`TopicTree.parentOf`), so deleting a topic ends it. The switch is a
  * person's decision only: `/setting delegation` writes it, and no reverse command reaches it.
@@ -129,34 +129,6 @@ import { ReviewLoopStore, type ReviewLoop, type ReviewPlan } from './review-loop
  * always wait on the card, whatever the tier (`startsAtOnce`), `task-send` is refused
  * (`handleExternal`), and its updates are shown there and never sent as a turn (`tell`) — the
  * caller asks for them. AGENTS.md security invariant 11.
- *
- * ── The review loop ─────────────────────────────────────────────────────────────────────────────
- * `task-new --review-by <agent> --review "<what to check>"` attaches a review that runs without the
- * agent that asked. In the week to 2026-11-20, of the 218 turns an update card woke a coordinator
- * into, 126 did nothing but pass a review to its author or a fix back to its reviewer — a third of
- * the context those coordinators read, counted from their own transcripts — and every re-review
- * began with the coordinator looking up commit ids to write "only the increment a..b".
- *
- * So the hops a coordinator only relayed are the gateway's now. When a turn of the work ends
- * normally with new commits in its directory, the reviewer gets the work's reply under a heading
- * naming the commit range — in a topic of its own beside the work, opened with the --review text the
- * first time. The reviewer answers with `task-verdict`: `pass` ends the loop, `nits` sends its reply
- * to the author with no further review, `changes` sends it back and the next commits return to the
- * same reviewer, at most `rounds` times. The asking agent is told once, when the loop ends — or
- * earlier, whenever it cannot go on by itself: a turn with no new commits or no reply, a review with
- * no verdict, a failure or a question (those reach it as they always did), the person writing in
- * either topic, a stop.
- *
- * What the gateway adds to those messages is a source label and nothing else — the heading
- * `task-send --forward` already uses, plus the commit range or the verdict (AGENTS.md, "Nothing of
- * the gateway's in the agent's prompt", decided with the operator 2026-11-20). The person confirms
- * the reviewer and its text on the same card as the work (invariant 6), so a reviewer the loop opens
- * later was already started by that tap. Nothing of this is offered to an external caller: sending a
- * verdict into a running author is `task-send`, which invariant 11 keeps from it. The loops live in
- * `<configDir>/review-loops.json` (0600, atomic rename on every change) and are restored at startup,
- * dropping any loop whose topics no longer exist: after a restart, a reviewer's `task-verdict` is
- * still accepted, the work's next commits still go to the reviewer, and `tasks` still shows the loop.
- * A turn cut off by a restart is handled as any cut-off turn is today.
  */
 
 /**
@@ -194,9 +166,10 @@ export const BATCH_HOLD_MS = 30 * 60_000;
 export const BACKGROUND_HOLD_MS = 30 * 60_000;
 
 /**
- * How far below the person's own conversation `delegation.confirm` reaches: proposals made there and
- * in the parts it opened follow the tier; a part deeper down proposes on a card whatever the tier, so
- * a chain of agents still stops at a tap (AGENTS.md invariant 6, decided with the operator 2026-12-15).
+ * How far below the person's own conversation `delegation.confirm: 'first'` reaches: proposals made
+ * there and in the parts it opened skip the card once that agent is confirmed; a part deeper down
+ * still proposes on a card under `'first'`. Under `delegation.confirm: false`, own agents start at
+ * any depth (AGENTS.md invariant 6, decided with the operator 2026-12-15 and relaxed 2026-12-27).
  */
 export const SWITCH_DEPTH = 2;
 
@@ -220,14 +193,6 @@ export const CARD_MAX_ENTRIES = 20;
 
 /** How much of each sub-task's text the confirmation card shows. */
 const PROPOSAL_TEXT_CHARS = 1_500;
-
-/**
- * How many times a review may send the work back on its own (`task-new --rounds`). Of the 32
- * author/reviewer pairs coordinators relayed in the week to 2026-11-20, 18 went back and forth more
- * than once and one six times; three settles most, and a loop still asking for changes after that is
- * worth the asking agent's look.
- */
-export const REVIEW_ROUNDS = 3;
 
 /** How much of each message `task-read` returns. */
 const READ_CHARS = 1_500;
@@ -258,7 +223,6 @@ export interface DelegationRegistry {
     title?: string;
     model?: string;
     options?: Record<string, string>;
-    forward?: { heading: string; text: string };
   }) => Promise<{ key: ConversationId; address: ConversationAddress; title: string }>;
   handTo: (
     key: ConversationId,
@@ -269,6 +233,7 @@ export interface DelegationRegistry {
     opts?: { queue?: boolean; forward?: { heading: string; text: string } }
   ) => Promise<'started' | 'joined' | 'queued'>;
   isBusy: (key: ConversationId) => boolean;
+  backgroundActive?: (key: ConversationId) => boolean;
   isAsking: (key: ConversationId) => boolean;
   workdirChoices: (agentId: string) => { root: string; dirs: string[] } | undefined;
   listChannels: (opts: { platform?: string; query?: string; limit: number; currentKey?: ConversationId }) => ListChannelsResult;
@@ -342,12 +307,6 @@ export interface DelegationDeps {
    */
   externalOf?(platform: string, address: ConversationAddress): ExternalOwner | undefined;
   /**
-   * The commit a conversation's working directory is on, on the machine its agent runs on — what the
-   * review loop compares to tell whether a turn committed anything. Undefined when it cannot say (no
-   * repository there, the machine did not answer), and the loop then starts no review and says why.
-   */
-  headOf?(key: ConversationId): Promise<GitHead | undefined>;
-  /**
    * Background work is still going in this topic — its agent's own background tasks, or a scheduled
    * bash run posting there: what the web UI counts as running (`bg`). Absent = never.
    */
@@ -358,13 +317,14 @@ export interface DelegationDeps {
   freeHand?(key: ConversationId): boolean;
   /** Path to `<configDir>/worktrees.json` for persisting gateway-created worktrees; in-memory when omitted. */
   worktreesFile?: string;
-  /** Path to `<configDir>/review-loops.json` for persisting active/ended review loops; in-memory when omitted. */
-  reviewLoopsFile?: string;
+  /** Path to `<configDir>/delegation-proposals.json` for persisting pending confirmation cards across restarts; in-memory when omitted. */
+  proposalsFile?: string;
   /** Workspace factory for git worktree operations on local or remote machines (defaults to `workspaceFor`). */
   workspaceFor?(def: AgentDef, root: string): Workspace;
   /**
    * Put the card up as a question with buttons, in the conversation that proposed it, and resolve
-   * with the label tapped — null when it was called off (`signal`, `/stop`, `/new`) or ran out of time.
+   * with the label tapped, `{ kind: 'timeout' }` when it ran out of time, or null when called off
+   * (`signal`, `/stop`, `/new`, or gateway shutdown).
    */
   confirm(opts: {
     adapter: PlatformAdapter;
@@ -374,7 +334,9 @@ export interface DelegationDeps {
     labels: string[];
     timeoutMs: number;
     signal: AbortSignal;
-  }): Promise<string | null>;
+    existingRef?: MessageRef;
+    onPosted?: (ref: MessageRef) => void;
+  }): Promise<string | { kind: 'timeout' } | null>;
 }
 
 /** A conversation where it lives, with its platform. */
@@ -414,20 +376,9 @@ function topicIdOf(p: Place): string {
 }
 
 /** One proposed sub-task. */
-interface Item {
-  agent: string;
-  text: string;
-  cwd?: string;
-  title?: string;
-  model?: string;
-  /** `--option`: the agent's own settings, shown after the model on both cards. */
-  options?: Record<string, string>;
-  review?: ReviewPlan;
-  /** `--worktree [name]`: resolved at proposal time (read-only); created only when the part starts. */
-  worktree?: WorktreePlan;
-}
+type Item = ProposedItem;
 
-/** What `task-send --forward` (and the review loop) attaches: a reply under the heading naming it. */
+/** What `task-send --forward` attaches: a reply under the heading naming it. */
 interface Forward {
   heading: string;
   text: string;
@@ -448,8 +399,6 @@ interface OpenedTask {
   cwd?: string;
   model?: string;
   options?: Record<string, string>;
-  /** The agent reviewing it, when it has a review loop. */
-  review?: string;
   /** Gateway-created worktree path and branch (`task-new --worktree`). */
   worktree?: { path: string; branch: string };
 }
@@ -505,7 +454,7 @@ interface Batch {
   at: TopicAt;
   startedAt: number;
   members: Set<ConversationId>;
-  /** Members (or their reviewers) whose turn ended normally, waiting for the rest. */
+  /** Members whose turn ended normally, waiting for the rest. */
   held: Set<ConversationId>;
   cancelHold?: () => void;
   /** When `cancelHold` was armed: a restart re-arms it for what is left of BATCH_HOLD_MS. */
@@ -524,7 +473,7 @@ export interface CarriedDelegation {
   owed: ConversationId[];
   said: Array<{ id: ConversationId; said: Said }>;
   readTurn: Array<{ id: ConversationId; turn: number }>;
-  updates: Array<{ key: ConversationId; at: TopicAt; children: ConversationId[]; fromLoop: ConversationId[] }>;
+  updates: Array<{ key: ConversationId; at: TopicAt; children: ConversationId[] }>;
   batches: Array<{
     key: ConversationId;
     at: TopicAt;
@@ -544,7 +493,10 @@ export class Delegation {
    * answers: a `task-new` arriving while the card is up joins this list and re-renders the card,
    * rather than starting a second one that would replace the first.
    */
-  private readonly gathering = new Map<ConversationId, { items: Item[]; cancel: () => void; card?: AbortController; at: TopicAt }>();
+  private readonly gathering = new Map<
+    ConversationId,
+    { items: Item[]; cancel: () => void; card?: AbortController; at: TopicAt; expiresAt: number; messageId?: string }
+  >();
   /** The card on screen per proposing conversation: a newer one replaces it. */
   private readonly onScreen = new Map<ConversationId, AbortController>();
   /**
@@ -570,8 +522,6 @@ export class Delegation {
       children: Set<ConversationId>;
       cancel: () => void;
       at: TopicAt;
-      /** Children the review loop itself is reporting: never taken back by it (see `sendUpdates`). */
-      fromLoop: Set<ConversationId>;
     }
   >();
   /**
@@ -585,10 +535,10 @@ export class Delegation {
   /**
    * Sub-agent topics whose turn the parent is told about when it ends: one the parent handed them
    * (task-new, task-send), one the person started or joined by writing there (personWrote), one an
-   * update card woke (tell), or one the sub-agent's own one-shot background command woke (carryOn).
+   * update card woke (tell), one the sub-agent's own one-shot background command woke (carryOn), or
+   * a follow-up burst its harness's own background task woke (followUpEnded).
    * Kept while a question holds the turn open, and dropped once the end is on a card. Any other turn
-   * there — a scheduled prompt, a recurring task's wake, a burst of background output — is nobody's
-   * news.
+   * there — a scheduled prompt or a recurring task's wake — is nobody's news.
    *
    * Until 2026-11-06 only handed-out turns counted, on the view that a turn the person starts in a
    * sub-agent's topic is theirs and telling the parent would wake an agent to read a conversation it
@@ -625,15 +575,11 @@ export class Delegation {
    * itself was then woken eight more times, a card each, to read them again (reported 2026-11-28).
    */
   private readonly readTurn = new Map<ConversationId, number>();
-  /** Review loops by the work's topic (`task-new --review-by`). */
-  private readonly loops = new Map<ConversationId, ReviewLoop>();
-  /** A reviewer's topic → the work it reviews, the key `loops` is under. */
-  private readonly reviewerOf = new Map<ConversationId, ConversationId>();
-  /** Persisted review loops (`<configDir>/review-loops.json`), when configured. */
-  private readonly reviewLoopsStore?: ReviewLoopStore;
   /** Persisted worktrees created by `task-new --worktree`, or an in-memory map when no file is given. */
   private readonly worktreesStore?: WorktreeStore;
   private readonly worktreesMem = new Map<ConversationId, ManagedWorktree>();
+  /** Persisted pending confirmation cards, or absent when no file is given (tests). */
+  private readonly proposalsStore?: ProposalStore;
   /** Why the last sweep kept a worktree that was otherwise due, for `tasks`. */
   private readonly worktreeKept = new Map<ConversationId, string>();
   private worktreeSweepCancel?: () => void;
@@ -644,9 +590,8 @@ export class Delegation {
     if (deps.worktreesFile) {
       this.worktreesStore = new WorktreeStore(deps.worktreesFile);
     }
-    if (deps.reviewLoopsFile) {
-      this.reviewLoopsStore = new ReviewLoopStore(deps.reviewLoopsFile);
-      this.restoreLoops();
+    if (deps.proposalsFile) {
+      this.proposalsStore = new ProposalStore(deps.proposalsFile);
     }
   }
 
@@ -666,8 +611,8 @@ export class Delegation {
 
   /** A restart, before `dispose`: what the next process is to keep telling the parents. */
   carry(): CarriedDelegation | undefined {
-    const updates = [...this.updates].map(([key, u]) => ({ key, at: u.at, children: [...u.children], fromLoop: [...u.fromLoop] }));
-    for (const [key, h] of this.held) updates.push({ key, at: h.at, children: [...h.children], fromLoop: [] });
+    const updates = [...this.updates].map(([key, u]) => ({ key, at: u.at, children: [...u.children] }));
+    for (const [key, h] of this.held) updates.push({ key, at: h.at, children: [...h.children] });
     const batches = [...this.batches.values()].flat().map((b) => ({
       key: b.key,
       at: b.at,
@@ -702,12 +647,49 @@ export class Delegation {
       this.queueUpdates(b.key, [], b.at);
     }
     for (const u of c.updates) {
-      this.queueUpdates(u.key, u.children.filter((id) => !u.fromLoop.includes(id)), u.at);
-      if (u.fromLoop.length > 0) this.queueUpdates(u.key, u.fromLoop, u.at, true);
+      this.queueUpdates(u.key, u.children, u.at);
     }
     console.log(
       `[handover] sub-agent reports: ${c.owed.length} turn(s) owed to a parent, ${c.updates.length} card(s) to send, ${c.batches.length} batch(es) kept`
     );
+  }
+
+  /**
+   * Re-attach persisted confirmation cards after a restart. Cards still within their window get
+   * live buttons back (in place where the platform supports editing buttons); cards that expired
+   * while the gateway was down are marked expired and their proposing agent is told once.
+   */
+  restoreProposals(): void {
+    if (!this.proposalsStore || this.disposed) return;
+    const now = this.deps.clock.now();
+    let live = 0;
+    let expired = 0;
+    for (const p of this.proposalsStore.all()) {
+      const here = this.place(p.key, p.at);
+      if (!here || p.items.length === 0) {
+        this.proposalsStore.remove(p.key);
+        continue;
+      }
+      if (p.expiresAt <= now) {
+        expired++;
+        this.proposalsStore.remove(p.key);
+        this.retireExpiredProposal(here, p);
+        this.notifyNotStarted(here, p.items.length, 'expired');
+        continue;
+      }
+      live++;
+      this.gathering.set(p.key, {
+        items: p.items.slice(),
+        cancel: () => undefined,
+        at: p.at,
+        expiresAt: p.expiresAt,
+        ...(p.messageId ? { messageId: p.messageId } : {}),
+      });
+      void this.putUp(p.key, { reuseMessage: true });
+    }
+    if (live > 0 || expired > 0) {
+      console.log(`[delegation] restored ${live} pending confirmation card(s), expired ${expired}`);
+    }
   }
 
   /** Shutdown: drop what is gathering, and take every card off the screen. */
@@ -733,8 +715,6 @@ export class Delegation {
     this.batches.clear();
     this.batchOf.clear();
     this.readTurn.clear();
-    this.loops.clear();
-    this.reviewerOf.clear();
   }
 
   // ── The task commands ─────────────────────────────────────────────────────────────────────────
@@ -748,7 +728,7 @@ export class Delegation {
     from: ConversationId | undefined,
     action: TaskAction,
     at?: TopicAt,
-    opts?: { externalCall?: boolean; allowReview?: boolean }
+    opts?: { externalCall?: boolean }
   ): Promise<unknown> {
     const here = from ? this.place(from, at) : undefined;
     if (!here) throw new Error(`${action.kind} runs from a conversation's own turn, and this call came from none`);
@@ -764,7 +744,7 @@ export class Delegation {
       case 'task-list':
         return this.list(here, action.limit ?? 30);
       case 'task-new':
-        return this.propose(here, action, opts?.externalCall === true, opts?.allowReview === true);
+        return this.propose(here, action, opts?.externalCall === true);
       case 'task-send':
         return this.send(here, action.topic, action.text, action.interrupt === true, action.forward);
       case 'task-read':
@@ -773,8 +753,6 @@ export class Delegation {
         return this.status(here, action.topic);
       case 'task-stop':
         return this.stop(here, action.topic);
-      case 'task-verdict':
-        return this.verdict(here, action.verdict);
       default: {
         const _exhaustive: never = action;
         throw new Error(`unknown task command: ${JSON.stringify(_exhaustive)}`);
@@ -787,9 +765,7 @@ export class Delegation {
    * has already found to be that caller's). The same commands as a conversation's, through the same
    * code, minus `task-send`: a caller reading untrusted pages must not be able to reach a sub-agent's
    * running turn without a tap (AGENTS.md security invariant 11). The tool surface never offers it;
-   * this is the second lock. A review loop is refused for the same reason: it sends a reviewer's words
-   * into the author's session, which is `task-send` by the gateway's hand — and `task-verdict`
-   * belongs to a reviewer's own topic, never a coordination topic.
+   * this is the second lock.
    */
   async handleExternal(
     key: ConversationId,
@@ -802,15 +778,9 @@ export class Delegation {
     }
     const trusted = opts?.trusted === true;
     if (!trusted && action.kind === 'task-send') throw new Error('task-send is not offered to an external caller');
-    if (action.kind === 'task-verdict' && !(trusted && opts?.hosted)) {
-      throw new Error('task-verdict is not offered to an external caller');
-    }
-    if (!trusted && action.kind === 'task-new' && (action.reviewBy !== undefined || action.review !== undefined)) {
-      throw new Error('an automatic review is not offered to an external caller');
-    }
     // Trusted callers acting in a hosted topic (bound to an allowed agent) follow /setting delegation
-    // and review loops like a local agent; untrusted or coordination topics stay card-gated.
-    return this.handle(key, action, at, { externalCall: !(trusted && opts?.hosted), allowReview: trusted });
+    // like a local agent; untrusted or coordination topics stay card-gated.
+    return this.handle(key, action, at, { externalCall: !(trusted && opts?.hosted) });
   }
 
   /** The caller that opened this coordination topic, at the place it is. */
@@ -920,40 +890,41 @@ export class Delegation {
   private async propose(
     here: Place,
     a: Extract<TaskAction, { kind: 'task-new' }>,
-    externalCall = false,
-    allowReview = false
+    externalCall = false
   ): Promise<TaskNewResult> {
     this.syncConfirmMode();
     const ext = this.externalOf(here);
-    const item = await this.itemOf(here, a, externalCall || ext !== undefined, allowReview);
+    const item = await this.itemOf(here, a, externalCall || ext !== undefined);
     const key = this.cardKey(here);
-    const review = item.review;
-    const reviewed = review
-      ? ` Its review by ${review.agent} starts on its own whenever one of its turns ends with new commits; you are told once it passes, or when the loop stops and needs you.`
-      : '';
-    if (!externalCall && this.startsAtOnce(here, review ? [item.agent, review.agent] : [item.agent])) {
+    if (!externalCall && this.startsAtOnce(here, [item.agent])) {
       const { opened, failed } = await this.start(here, [item]);
       this.queueStartedCard(key, opened, failed, { platform: here.platformId, address: here.address });
       // The card's position, the same fact `item` carries when a confirmation card is gathering.
       const card = this.started.get(key);
       return {
         item: card ? card.opened.length + card.failed.length : 1,
-        result: startedResult(opened, failed) + (opened.length ? reviewed : ''),
+        result: startedResult(opened, failed),
       };
     }
     const g = this.gathering.get(key) ?? {
       items: [],
       cancel: () => undefined,
       at: { platform: here.platformId, address: here.address },
+      expiresAt: this.deps.clock.now() + PROPOSAL_TIMEOUT_MS,
     };
     g.cancel();
     g.items.push(item);
     g.at = { platform: here.platformId, address: here.address };
+    g.expiresAt = this.deps.clock.now() + PROPOSAL_TIMEOUT_MS;
     this.gathering.set(key, g);
     if (this.onScreen.has(key)) {
       // A card is up and unanswered: re-render it now, so it shows every item proposed so far.
+      // The old card will be retired by aborting onScreen, so clear its messageId until the new one posts.
+      g.messageId = undefined;
+      this.saveProposal(key, g);
       void this.putUp(key);
     } else {
+      this.saveProposal(key, g);
       g.cancel = this.deps.clock.schedule(() => void this.putUp(key), PROPOSAL_GATHER_MS);
     }
     if (ext) {
@@ -970,13 +941,12 @@ export class Delegation {
       result:
         `Sub-task ${g.items.length} is on the card the person is about to be asked to confirm; more task-new calls ` +
         `join the same card while it waits. Nothing starts until they confirm. Then each gets a topic nested under ` +
-        `this one, all start at once, and you are told here as each finishes, fails or asks something.` +
-        reviewed,
+        `this one, all start at once, and you are told here as each finishes, fails or asks something.`,
     };
   }
 
   /** One `task-new` as the sub-task it proposes, refused while the asking agent can still fix it. */
-  private async itemOf(here: Place, a: Extract<TaskAction, { kind: 'task-new' }>, ext: boolean, allowReview = false): Promise<Item> {
+  private async itemOf(here: Place, a: Extract<TaskAction, { kind: 'task-new' }>, ext: boolean): Promise<Item> {
     // An external topic has no agent of its own to default to; the caller names one.
     const agent = a.agent ?? (ext ? undefined : this.deps.registry.boundAgentOf(here.key));
     if (!agent) {
@@ -988,7 +958,7 @@ export class Delegation {
     if (!def) {
       throw new Error(`no agent "${agent}"; task-agents lists them: ${this.deps.config.agents.map((d) => d.id).join(', ')}`);
     }
-    if (!ext) this.assertPrivateHandOff(here, def, a.reviewBy);
+    if (!ext) this.assertPrivateHandOff(here, def);
     let model = a.model;
     if (a.model || a.options) {
       // Refuse a typo while the asking agent can still retry in this turn, using the same lists
@@ -999,18 +969,15 @@ export class Delegation {
       if (!resolved.ok) throw new Error(resolved.error);
       model = resolved.value.model;
     }
-    const review = !ext || allowReview ? this.reviewPlanOf(a, def) : undefined;
     const worktree = a.worktree !== undefined ? await this.worktreePlanOf(here, a, def) : undefined;
-    return buildProposedItem(agent, model === a.model ? a : { ...a, model }, review, worktree);
+    return buildProposedItem(agent, model === a.model ? a : { ...a, model }, worktree);
   }
 
-  /** A private agent's task text and topics go only to private agents: the worker and its reviewer. */
-  private assertPrivateHandOff(here: Place, worker: AgentDef, reviewBy: string | undefined): void {
+  /** A private agent's task text and topics go only to private agents. */
+  private assertPrivateHandOff(here: Place, worker: AgentDef): void {
     const asker = this.deps.registry.boundAgentOf(here.key);
     if (!asker || !findAgent(this.deps.config, asker)?.private) return;
     if (!worker.private) throw new Error(privateHandOff(asker, worker.id, 'a sub-task'));
-    const reviewer = reviewBy ? findAgent(this.deps.config, reviewBy) : undefined;
-    if (reviewer && !reviewer.private) throw new Error(privateHandOff(asker, reviewer.id, 'its review'));
   }
 
   /** Read-only validation for `--worktree [name]`; nothing is created until the sub-task starts. */
@@ -1028,40 +995,6 @@ export class Delegation {
       throw new Error(`worktree "${plan.name}" is already proposed for ${plan.repoRoot}; choose a different --worktree name`);
     }
     return plan;
-  }
-
-  /**
-   * `--review-by` / `--review` / `--rounds`, checked while the asking agent can still fix them.
-   *
-   * The reviewer must be on the work's machine: it is started in the work's own directory, which on
-   * any other machine is a different checkout or none. And the review text must ask for
-   * `task-verdict` — the loop's only way to learn the outcome; a reviewer that never sends one stops
-   * the loop at its first review, which is a card the agent could have avoided here.
-   */
-  private reviewPlanOf(a: Extract<TaskAction, { kind: 'task-new' }>, worker: AgentDef): ReviewPlan | undefined {
-    if (a.reviewBy === undefined && a.review === undefined) {
-      if (a.rounds !== undefined) throw new Error('--rounds applies only with --review-by');
-      return undefined;
-    }
-    if (!a.reviewBy || !a.review) throw new Error('--review-by and --review go together: who reviews, and the whole of what it checks');
-    const reviewer = findAgent(this.deps.config, a.reviewBy);
-    if (!reviewer) {
-      throw new Error(`no agent "${a.reviewBy}" to review; task-agents lists them: ${this.deps.config.agents.map((d) => d.id).join(', ')}`);
-    }
-    const machine = (d: AgentDef): string => d.host ?? 'the gateway';
-    if ((reviewer.host ?? '') !== (worker.host ?? '')) {
-      throw new Error(
-        `the review runs in the work's own directory, so --review-by must be an agent on ${machine(worker)} (where ${worker.id} runs); ` +
-          `${reviewer.id} runs on ${machine(reviewer)}`
-      );
-    }
-    if (!a.review.includes('task-verdict')) {
-      throw new Error(
-        '--review must ask the reviewer to end with `fleetherd task-verdict pass|nits|changes`: that is how the loop learns the outcome, ' +
-          'and a review without one stops it at the first round'
-      );
-    }
-    return { agent: reviewer.id, text: a.review, rounds: a.rounds ?? REVIEW_ROUNDS };
   }
 
   /**
@@ -1121,8 +1054,7 @@ export class Delegation {
    * everything, and the set is consulted only while the tier is `'first'`.
    */
   private rememberConfirmed(here: Place, items: Item[]): void {
-    // The reviewer was on the card too, text and all: the tap started it as much as the work.
-    this.rememberAgents(here, items.flatMap((item) => (item.review ? [item.agent, item.review.agent] : [item.agent])));
+    this.rememberAgents(here, items.map((item) => item.agent));
   }
 
   private rememberAgents(here: Place, agents: readonly string[]): void {
@@ -1175,7 +1107,7 @@ export class Delegation {
    * two identity checks after the await. Items proposed while this card was up are not on it: they go
    * on the next card, so a tap can never start something the person did not see.
    */
-  private async putUp(key: ConversationId): Promise<void> {
+  private async putUp(key: ConversationId, opts?: { reuseMessage?: boolean }): Promise<void> {
     // A tier change while the card waited still invalidates the old confirmations before this tap
     // is recorded.
     this.syncConfirmMode();
@@ -1195,7 +1127,12 @@ export class Delegation {
         ? tWorkflows(locale, 'delegation.confirm.startOne')
         : tWorkflows(locale, 'delegation.confirm.startAll', { count: n });
     const cancel = tWorkflows(locale, 'delegation.confirm.cancel');
-    let picked: string | null = null;
+    const remainingMs = Math.max(1, g.expiresAt - this.deps.clock.now());
+    const existingRef =
+      opts?.reuseMessage && g.messageId
+        ? { address: here.address, messageId: g.messageId }
+        : undefined;
+    let picked: string | { kind: 'timeout' } | null = null;
     try {
       picked = await this.deps.confirm({
         adapter: here.adapter,
@@ -1203,8 +1140,14 @@ export class Delegation {
         conversation: key,
         text: this.cardText(here, items, locale),
         labels: [start, cancel],
-        timeoutMs: PROPOSAL_TIMEOUT_MS,
+        timeoutMs: remainingMs,
         signal: abort.signal,
+        ...(existingRef ? { existingRef } : {}),
+        onPosted: (ref) => {
+          if (this.gathering.get(key) !== g || g.card !== abort) return;
+          g.messageId = ref.messageId;
+          this.saveProposal(key, g);
+        },
       });
     } catch (e) {
       console.warn(`[delegation] ${key}: could not put the sub-agents up for confirmation:`, e instanceof Error ? e.message : e);
@@ -1215,14 +1158,21 @@ export class Delegation {
     if (this.gathering.get(key) !== g || g.card !== abort) return;
     if (picked !== start) {
       this.gathering.delete(key);
-      console.log(`[delegation] ${key}: ${n} sub-agent(s) not started (${picked ?? 'called off'})`);
+      this.deleteProposal(key);
+      this.onProposalNotStarted(here, n, picked, cancel);
       return;
     }
     // Confirmed. Anything proposed while this card was up was not on it, so it gets its own card.
     this.rememberConfirmed(here, items);
     g.items = g.items.filter((item) => !items.includes(item));
-    if (g.items.length) void this.putUp(key);
-    else this.gathering.delete(key);
+    if (g.items.length) {
+      g.messageId = undefined;
+      this.saveProposal(key, g);
+      void this.putUp(key);
+    } else {
+      this.gathering.delete(key);
+      this.deleteProposal(key);
+    }
     const { opened, failed } = await this.start(here, items);
     await this.announceStarted(here, items.length, opened, failed);
   }
@@ -1240,9 +1190,58 @@ export class Delegation {
     const g = this.gathering.get(key);
     if (!g) return;
     this.gathering.delete(key);
+    this.deleteProposal(key);
     g.cancel();
     this.onScreen.get(key)?.abort();
     console.log(`[delegation] ${key}: ${g.items.length} sub-agent(s) not started (the person wrote instead)`);
+  }
+
+  private saveProposal(key: ConversationId, g: { items: Item[]; at: TopicAt; expiresAt: number; messageId?: string }): void {
+    if (!this.proposalsStore) return;
+    if (!g.items.length) {
+      this.proposalsStore.remove(key);
+      return;
+    }
+    this.proposalsStore.set({
+      key,
+      at: g.at,
+      items: g.items,
+      expiresAt: g.expiresAt,
+      ...(g.messageId ? { messageId: g.messageId } : {}),
+    });
+  }
+
+  private deleteProposal(key: ConversationId): void {
+    this.proposalsStore?.remove(key);
+  }
+
+  private retireExpiredProposal(here: Place, p: PendingProposal): void {
+    if (!p.messageId) return;
+    const locale = localeOf(this.deps.config);
+    const body = `${this.cardText(here, p.items, locale)}\n\n${tWorkflows(locale, 'delegation.confirm.expired')}`;
+    const ref: MessageRef = { address: here.address, messageId: p.messageId };
+    const edit = here.adapter.capabilities.editButtons
+      ? here.adapter.editButtons(ref, body, [])
+      : here.adapter.editMessage(ref, body);
+    void edit.catch(() => undefined);
+  }
+
+  private notifyNotStarted(here: Place, count: number, reason: 'cancelled' | 'expired'): void {
+    const what = count === 1 ? 'The proposed sub-agent was' : `The ${count} proposed sub-agents were`;
+    const line =
+      reason === 'cancelled'
+        ? `[sub-agent updates] ${what} not started (cancelled by the person).`
+        : `[sub-agent updates] ${what} not started (the confirmation card expired).`;
+    this.tell(here, [line], [], count);
+  }
+
+  private onProposalNotStarted(here: Place, count: number, picked: string | { kind: 'timeout' } | null, cancelLabel: string): void {
+    const expired = typeof picked === 'object' && picked !== null && picked.kind === 'timeout';
+    const why = expired ? 'expired' : (typeof picked === 'string' ? picked : 'called off');
+    console.log(`[delegation] ${here.key}: ${count} sub-agent(s) not started (${why})`);
+    if (expired || picked === cancelLabel) {
+      this.notifyNotStarted(here, count, expired ? 'expired' : 'cancelled');
+    }
   }
 
   /**
@@ -1273,18 +1272,6 @@ export class Delegation {
           : '';
       const title = item.title ? ` — ${item.title}` : '';
       lines.push('', `${i + 1}. **${item.agent}**${model}${where}${options}${dir}${title}`, ...quoteLines(item.text));
-      if (item.review) {
-        // In full, like the task: the reviewer starts later without another card, on this tap.
-        const r = item.review;
-        lines.push(
-          tWorkflows(locale, 'delegation.confirm.review', {
-            agent: r.agent,
-            rounds: r.rounds,
-            s: r.rounds === 1 ? '' : 's',
-          }),
-          ...quoteLines(r.text)
-        );
-      }
     });
     // Nobody reads a reply typed into an external topic: Cancel is the only way to say no.
     lines.push(
@@ -1367,7 +1354,6 @@ export class Delegation {
         createdAt: this.deps.clock.now(),
       });
     }
-    if (item.review) this.arm(key, topic, item.review);
     console.log(`[delegation] ${here.key} opened ${key} for "${item.agent}"`);
     return buildOpenedTask(title, topic, address, item, host, created?.wt);
   }
@@ -1499,13 +1485,9 @@ export class Delegation {
   }
 
   /**
-   * The forward for one topic, or why there is none — `forwardOf`'s, and the review loop's, which
-   * passes the commit range or the verdict as `label`: a source label like the rest of the heading,
-   * not words of the gateway's about the work (see "The review loop"). The loop acts on the end of
-   * one turn, so it also asks for `latest`: a turn that ended without a reply has none to forward,
-   * and an earlier one's would go out as the answer to this round.
+   * The forward for one topic, or why there is none (`task-send --forward`).
    */
-  private forwardable(c: Place, topic: string, label?: string, latest = false): Forward | { problem: string } {
+  private forwardable(c: Place, topic: string): Forward | { problem: string } {
     const history = this.deps.history;
     if (!history) {
       return { problem: 'the conversation library is unavailable, and --forward reads it; `task-status` shows the live turn' };
@@ -1518,10 +1500,6 @@ export class Delegation {
       return {
         problem: `nothing to forward from "${topic}": no turn there has ended normally with a reply in the current generation yet — \`task-read ${topic} --reply\` says why`,
       };
-    }
-    const asked = latest ? history.lastAskedTurn(c.key) : undefined;
-    if (asked?.outcome === 'done' && got.reply.turn < asked.turn) {
-      return { problem: `nothing to forward from "${topic}": turn ${asked.turn} there ended normally without a reply` };
     }
     const title = subjectOf(this.titleOf(c.key, c));
     const id = topicOf(c.platformId, c.address);
@@ -1542,7 +1520,7 @@ export class Delegation {
     // Plain text, not markdown: the topic shows this as a report bubble, which is rendered one
     // escaped line per row so it can fold — asterisks and links would arrive as themselves.
     return {
-      heading: `↳ Forwarded from "${title}" · ${id} · turn ${got.reply.turn}${label ? ` · ${label}` : ''}`,
+      heading: `↳ Forwarded from "${title}" · ${id} · turn ${got.reply.turn}`,
       text: got.reply.text,
       note:
         `Forwarded "${title}" (turn ${got.reply.turn}) with it.` +
@@ -1608,7 +1586,7 @@ export class Delegation {
     // error lives, and what the update card points at when it cuts the error it quotes.
     const record = a.turn !== undefined ? history.turnRecord(c.key, a.turn, current) : undefined;
     // Only while nothing runs there: a turn still going was read only up to where it had got.
-    if (!this.deps.registry.isBusy(c.key)) {
+    if (!this.deps.registry.isBusy(c.key) && this.deps.registry.backgroundActive?.(c.key) !== true) {
       const turns = shaped.slice(from).flatMap((m) => (m.role === 'agent' && typeof m.turn === 'number' ? [m.turn] : []));
       this.markRead(c.key, record ? [...turns, record.turn] : turns);
     }
@@ -1667,8 +1645,6 @@ export class Delegation {
 
   private stop(here: Place, topic: string): TaskActionResult {
     const c = this.child(here, topic);
-    // A stop is the asking agent taking the work back: the loop must not hand it on behind it.
-    this.disarm(c.key, 'stopped with task-stop');
     // What the stop kept or dropped goes under the mark, in the topic, where the person who may have
     // typed it reads (see InboundMerger.interrupt) — and is counted for the agent that asked.
     const { outcome, kept, dropped } = this.deps.registry.interruptConversation(c.key);
@@ -1714,7 +1690,6 @@ export class Delegation {
     seen.add(key);
     let stopped = 0;
     for (const c of this.childrenOf(here)) {
-      this.disarm(c.key, 'stopped with /stop');
       const { outcome, calledOff, transcripts, kept, dropped } = this.deps.registry.stopWithPending(c.key, 'stopped from the topic that opened it');
       const note = stopInputNote(kept, dropped);
       if (outcome !== 'idle' || calledOff + transcripts > 0 || note) {
@@ -1733,7 +1708,7 @@ export class Delegation {
     return stopped;
   }
 
-  /** Whether `key` has any unfinished sub-agent topic under it (running, retrying, awaiting answer, or active review loop). */
+  /** Whether `key` has any unfinished sub-agent topic under it (running, retrying, or awaiting answer). */
   hasActiveSubAgents(key: ConversationId, seen: Set<ConversationId> = new Set(), at?: TopicAt): boolean {
     const here = this.place(key, at);
     if (!here || seen.has(key) || !commandSurface(here.adapter).nested) return false;
@@ -1796,7 +1771,6 @@ export class Delegation {
       return parent !== undefined && ending.has(parent);
     });
     this.ended(ending, silenced.map((p) => p.key));
-    for (const key of ending) this.disarm(key, 'its agent was ended');
     const results: TopicKillResult[] = [];
     // Children before the parent: an interrupt of the parent's own turn cannot then race the
     // children it was waiting on. The answer is put back in root-first order below.
@@ -1850,6 +1824,13 @@ export class Delegation {
     for (const key of recipients) {
       // A batch's hold timer would queue a card for it too.
       for (const b of [...(this.batches.get(key) ?? [])]) this.dissolve(b);
+      const g = this.gathering.get(key);
+      if (g) {
+        g.cancel();
+        this.gathering.delete(key);
+        this.onScreen.get(key)?.abort();
+      }
+      this.deleteProposal(key);
       const u = this.updates.get(key);
       if (!u) continue;
       u.cancel();
@@ -1859,24 +1840,15 @@ export class Delegation {
 
   /**
    * Drop pending delegation state for a sub-agent topic promoted to a main topic so no stale
-   * `[sub-agent updates]` card reaches its former parent and no review loop keeps driving it.
+   * `[sub-agent updates]` card reaches its former parent.
    */
   promoteTopic(key: ConversationId): void {
     const batch = this.batchFor(key);
     this.owed.delete(key);
     this.said.delete(key);
     this.readTurn.delete(key);
-    this.detachLoop(key);
     this.detachBatch(key, batch);
     this.detachPendingUpdates(key);
-  }
-
-  private detachLoop(key: ConversationId): void {
-    const loop = this.loopOf(key);
-    if (!loop) return;
-    this.loops.delete(loop.work);
-    if (loop.review) this.reviewerOf.delete(loop.review.key);
-    this.persistLoops();
   }
 
   private detachBatch(key: ConversationId, batch?: Batch): void {
@@ -1899,7 +1871,6 @@ export class Delegation {
   private detachPendingUpdates(key: ConversationId): void {
     for (const [parentKey, u] of this.updates) {
       if (!u.children.delete(key)) continue;
-      u.fromLoop.delete(key);
       if (u.children.size === 0 && !this.batches.get(parentKey)?.some((b) => b.held.size > 0)) {
         u.cancel();
         this.updates.delete(parentKey);
@@ -1994,7 +1965,6 @@ export class Delegation {
       context: contextOf(status),
       cost: status?.cost ? formatCost(status.cost) : '',
       lastAt: lastAtOf(activity, live),
-      review: this.reviewLine(c.key),
       worktree: this.worktreeLine(c.key),
       ...(c.address.thread ? { link: `?t=${c.address.thread}` } : {}),
     };
@@ -2024,7 +1994,7 @@ export class Delegation {
     const activity = this.deps.registry.activityOf(c.key);
     const outcome = activity?.outcome;
     return topicStage({
-      running: this.deps.registry.isBusy(c.key),
+      running: this.deps.registry.isBusy(c.key) || this.deps.registry.backgroundActive?.(c.key) === true,
       asking: this.deps.registry.isAsking(c.key),
       activity,
       // Only over an ordinary end: a failure or a refusal is the parent's news at once.
@@ -2093,16 +2063,14 @@ export class Delegation {
   }
 
   /** Gather news from `children` for one card to `key`, CARD_DELAY_MS from the first. */
-  private queueUpdates(key: ConversationId, children: Iterable<ConversationId>, at: TopicAt, fromLoop = false): void {
+  private queueUpdates(key: ConversationId, children: Iterable<ConversationId>, at: TopicAt): void {
     const u = this.updates.get(key) ?? {
       children: new Set<ConversationId>(),
       cancel: this.deps.clock.schedule(() => this.sendUpdates(key), CARD_DELAY_MS),
       at,
-      fromLoop: new Set<ConversationId>(),
     };
     for (const c of children) {
       u.children.add(c);
-      if (fromLoop) u.fromLoop.add(c);
     }
     u.at = at;
     this.updates.set(key, u);
@@ -2137,14 +2105,13 @@ export class Delegation {
     this.batchOf.set(id, b);
   }
 
-  /** A part's batch — for a reviewer the loop opened, its work's, so a loop's end is held as one. */
+  /** A part's batch. */
   private batchFor(id: ConversationId): Batch | undefined {
-    return this.batchOf.get(id) ?? this.batchOf.get(this.reviewerOf.get(id) ?? '');
+    return this.batchOf.get(id);
   }
 
   /**
-   * Still at work, for its batch: a turn running or about to be retried, a question open, or a
-   * review loop not yet over — the loop's end, not the work's, is what the parent is waiting for.
+   * Still at work, for its batch: a turn running or about to be retried, or a question open.
    */
   private atWork(id: ConversationId): boolean {
     const c = this.place(id);
@@ -2152,8 +2119,7 @@ export class Delegation {
     const stage = this.stageOf(c);
     if (stage === 'working' || stage === 'retrying' || stage === 'answer') return true;
     if (stage === 'monitoring' && !this.heldLongEnough(id)) return true;
-    const loop = this.loops.get(id);
-    return loop !== undefined && !loop.outcome;
+    return false;
   }
 
   private batchDone(b: Batch): boolean {
@@ -2162,14 +2128,12 @@ export class Delegation {
 
   /**
    * News the parent is to have now, whatever its batch: anything but an ordinary end (the caller
-   * checks the stage), what the person wrote in the topic, and a review loop that needs the parent.
+   * checks the stage) and what the person wrote in the topic.
    */
   private urgent(id: ConversationId): boolean {
     if (this.said.has(id)) return true;
     // A refusal is no result to wait for the rest of the batch with: it has to be handed out again.
-    if (this.deps.registry.activityOf(id)?.outcome?.refused) return true;
-    const loop = this.loopOf(id);
-    return loop !== undefined && (loop.note !== undefined || loop.outcome?.passed === false);
+    return this.deps.registry.activityOf(id)?.outcome?.refused === true;
   }
 
   private holdInBatch(b: Batch, id: ConversationId): void {
@@ -2305,9 +2269,6 @@ export class Delegation {
     if (!words.text.trim() && words.attachments.length === 0) return;
     const parent = this.parentOf(id);
     if (!parent) return;
-    // The person took this part over: what they asked for is not what the loop was set up to check.
-    const at = this.place(id);
-    this.disarm(id, `the person wrote in ${at ? topicOf(at.platformId, at.address) : id}`);
     const s = this.said.get(id) ?? { text: '', total: 0, attachments: [], moreAttachments: 0, turns: [], unnumbered: false };
     if (words.text) {
       const sep = s.total > 0 ? '\n' : '';
@@ -2337,6 +2298,23 @@ export class Delegation {
     console.log(`[delegation] ${id}: woken by its own background command; its parent is told when the turn ends`);
   }
 
+  /** Whether `id` is a sub-agent topic whose parent still exists. */
+  hasParent(id: ConversationId): boolean {
+    return this.parentOf(id) !== undefined;
+  }
+
+  /**
+   * A sub-agent's out-of-turn follow-up burst (woken by its harness's own background task) finished:
+   * mark it owed so even after a BACKGROUND_HOLD_MS "still running" card the final result reaches
+   * its parent, then notify like any other turn end.
+   */
+  followUpEnded(id: ConversationId): void {
+    if (!this.parentOf(id)) return;
+    this.owed.add(id);
+    console.log(`[delegation] ${id}: background follow-up ended; its parent is told`);
+    this.childChanged(id);
+  }
+
   /** The conversation that opened this one, while both are still there. */
   private parentOf(id: ConversationId): Place | undefined {
     const lane = this.deps.registry.laneFor(id);
@@ -2353,22 +2331,10 @@ export class Delegation {
     this.updates.delete(key);
     const here = this.place(key, u?.at);
     if (!u || !here) return;
-    this.takeLoopEnds(u.children, u.fromLoop, here);
-    // A loop that ended just now (a review passed) has reported already: on this card, not the next,
-    // or its batch would be read as done without it.
-    const late = this.updates.get(key);
-    if (late) {
-      late.cancel();
-      this.updates.delete(key);
-      for (const id of late.children) u.children.add(id);
-      for (const id of late.fromLoop) u.fromLoop.add(id);
-    }
     // A card sent now would wait behind the agent's turn as it reads now, and every end after it
     // would queue one more. Gather on, and write one card once the agent is free.
     if (!this.externalOf(here) && this.deps.registry.isBusy(here.key)) {
-      const again = [...u.children];
-      this.queueUpdates(key, again.filter((id) => !u.fromLoop.has(id)), u.at);
-      this.queueUpdates(key, again.filter((id) => u.fromLoop.has(id)), u.at, true);
+      this.queueUpdates(key, u.children, u.at);
       return;
     }
     const children = this.release(key, u.children);
@@ -2421,25 +2387,6 @@ export class Delegation {
   }
 
   /**
-   * Take out of a gathered card the ends the review loop is waiting for, and act on them.
-   *
-   * Here rather than in `childChanged`: TurnRunner reports a turn's end before it unwinds and before
-   * the library has closed the turn, so at that moment the topic still reads as working and its reply
-   * is not there to forward (measured against a real gateway, 2026-11-20). After CARD_DELAY_MS both
-   * are settled — the reason the card re-reads every stage anyway. Ahead of the cooldown hold, too:
-   * the loop does not wake the reader, so a reader over its limit is no reason to keep the work
-   * waiting. What the loop itself queued (`fromLoop`) is never taken back.
-   */
-  private takeLoopEnds(children: Set<ConversationId>, fromLoop: Set<ConversationId>, here: Place): void {
-    for (const id of children) {
-      const loop = fromLoop.has(id) ? undefined : this.takenByLoop(id);
-      if (!loop) continue;
-      children.delete(id);
-      void this.advance(loop, id, here);
-    }
-  }
-
-  /**
    * One sub-agent on the card: where it is, how it stands, and what it said — after what the person
    * wrote to it directly, when they did.
    *
@@ -2450,17 +2397,9 @@ export class Delegation {
    */
   private entry(c: Place, row: TaskRow, stage: TopicStage, said: Said | undefined): CardEntry {
     const quote = this.quoteOf(c, row, stage);
-    // `row.review` already carries the one-off note (no commit, no reply); this card is where it is said.
-    const loop = this.loopOf(c.key);
-    if (loop && loop.note !== undefined) {
-      loop.note = undefined;
-      this.persistLoops();
-    }
     return {
       topic: row.topic,
-      head: `- topic ${row.topic} · "${row.title}" · ${row.agent}${row.cwd ? ` in ${row.cwd}` : ''} · ${describeEnd(stage, this.deps.registry.activityOf(c.key), this.deps.clock.now())}${
-        row.review ? ` · ${row.review}` : ''
-      }`,
+      head: `- topic ${row.topic} · "${row.title}" · ${row.agent}${row.cwd ? ` in ${row.cwd}` : ''} · ${describeEnd(stage, this.deps.registry.activityOf(c.key), this.deps.clock.now())}`,
       ...(said ? { said: saidQuote(said) } : {}),
       ...(quote ? { quote } : {}),
       ...(row.link ? { link: row.link } : {}),
@@ -2584,295 +2523,6 @@ export class Delegation {
     console.log(`[delegation] told ${here.key} about ${count} sub-agent(s)`);
   }
 
-  // ── The review loop ───────────────────────────────────────────────────────────────────────────
-
-  /**
-   * Set up the loop for a work topic that has just opened, and read the commit it starts from.
-   *
-   * Read after `openTask` has handed the task over, not before: the directory is the topic's only
-   * once openTask has set it. No harness here commits within the seconds its session takes to come
-   * up (a cbc child needs about 4.5 s, agent-acp.ts), so the read lands before the work's first
-   * commit; if it fails, the first review is of the commit the work ends on, without a range.
-   */
-  private arm(work: ConversationId, workTopic: string, plan: ReviewPlan): void {
-    const loop: ReviewLoop = { work, workTopic, plan, sentBack: 0, phase: 'work' };
-    this.loops.set(work, loop);
-    this.persistLoops();
-    void this.deps
-      .headOf?.(work)
-      .then((head) => {
-        if (head && loop.reviewed === undefined) {
-          loop.reviewed = head.sha;
-          this.persistLoops();
-        }
-      })
-      .catch(() => undefined);
-  }
-
-  private persistLoops(): void {
-    this.reviewLoopsStore?.save(this.loops.values());
-  }
-
-  private restoreLoops(): void {
-    const loaded = this.reviewLoopsStore?.load() ?? [];
-    let dropped = 0;
-    for (const loop of loaded) {
-      if (!this.loopTopicsExist(loop)) {
-        dropped++;
-        console.log(`[delegation] dropped stale review loop for ${loop.workTopic}: topic no longer exists`);
-        continue;
-      }
-      this.loops.set(loop.work, loop);
-      if (loop.review) this.reviewerOf.set(loop.review.key, loop.work);
-      if (!loop.outcome) {
-        // Keep the active loop's topics owed across restart so a continued/next turn still advances it.
-        this.owed.add(loop.work);
-        if (loop.review) this.owed.add(loop.review.key);
-      }
-    }
-    if (dropped > 0) this.persistLoops();
-  }
-
-  private loopTopicsExist(loop: ReviewLoop): boolean {
-    if (!this.place(loop.work) || !this.parentOf(loop.work)) return false;
-    if (loop.review && (!this.place(loop.review.key) || !this.parentOf(loop.review.key))) return false;
-    return true;
-  }
-
-  /** The loop a topic is part of — as the work or as its reviewer. */
-  private loopOf(id: ConversationId): ReviewLoop | undefined {
-    return this.loops.get(id) ?? this.loops.get(this.reviewerOf.get(id) ?? '');
-  }
-
-  /**
-   * The loop this end of a turn belongs to, when it is one the loop is waiting for: a turn of the
-   * work or of its reviewer that ended normally, at the step it expects. Anything else — a question,
-   * a failure, the work ending while its review runs (the asking agent sent it something) — is news
-   * for the asking agent as it always was, and the loop stays where it is.
-   */
-  private takenByLoop(id: ConversationId): ReviewLoop | undefined {
-    const loop = this.loopOf(id);
-    if (!loop || loop.outcome) return undefined;
-    const at = this.place(id);
-    const stage = at ? this.stageOf(at) : undefined;
-    // A verdict belongs to the turn that gave it; one that failed takes it along.
-    if (stage === 'failed' && id !== loop.work && loop.verdict !== undefined) {
-      loop.verdict = undefined;
-      this.persistLoops();
-    }
-    if (stage !== 'review') return undefined;
-    if (id === loop.work ? loop.phase === 'review' : loop.phase !== 'review') return undefined;
-    return loop;
-  }
-
-  /** Act on an end the loop was waiting for; a failure to act stops it and tells the asking agent. */
-  private async advance(loop: ReviewLoop, id: ConversationId, parent: Place): Promise<void> {
-    try {
-      if (id !== loop.work) await this.reviewEnded(loop, parent);
-      else if (loop.phase === 'finish') this.finish(loop, parent, true, 'passed, with the small fixes it asked for made');
-      else await this.workEnded(loop, parent);
-    } catch (e) {
-      const why = e instanceof Error ? e.message : String(e);
-      console.warn(`[delegation] ${loop.work}: the review loop stopped: ${why}`);
-      this.finish(loop, parent, false, `stopped: ${why}`);
-    }
-  }
-
-  /**
-   * The work's turn ended normally. New commits since the last review go to the reviewer — opened
-   * now if this is the first — under a heading naming the range. No new commit, no commit that can
-   * be read, or no reply to send: the asking agent is told why, and the loop waits for the next end,
-   * so a `task-send` that gets the work to commit picks it up again.
-   */
-  private async workEnded(loop: ReviewLoop, parent: Place): Promise<void> {
-    const work = this.place(loop.work);
-    if (!work) throw new Error('the work\'s topic is gone');
-    const head = await this.deps.headOf?.(loop.work);
-    if (loop.outcome) return this.report(parent, [loop.work]);
-    if (!head) return this.hold(loop, parent, 'no review started — no git commit could be read in its directory');
-    if (head.sha === loop.reviewed) return this.hold(loop, parent, `no review started — no new commit since ${short(head.sha)}`);
-    const range = loop.reviewed ? `${short(loop.reviewed)}..${short(head.sha)}` : short(head.sha);
-    const forward = this.forwardable(work, loop.workTopic, `commits ${range}${head.branch ? ` on ${head.branch}` : ''}`, true);
-    if ('problem' in forward) return this.hold(loop, parent, `no review started — ${forward.problem}`);
-    loop.pending = head.sha;
-    loop.phase = 'review';
-    this.persistLoops();
-    const header = this.loopHeaderOf(parent);
-    const round = loop.sentBack + 1;
-    const worked = subjectOf(this.titleOf(work.key, work));
-    if (!loop.review) {
-      // Where the work is now, as its next session would start: the reviewer reads the same tree.
-      const cwd = this.deps.registry.workdirOf(loop.work);
-      const opened = await this.deps.registry.openTask({
-        platform: parent.platformId,
-        parent: parent.address,
-        agentId: loop.plan.agent,
-        text: loop.plan.text,
-        header,
-        forward,
-        title: `Review: ${worked}`,
-        ...(cwd ? { cwd } : {}),
-      });
-      loop.review = { key: opened.key, address: opened.address, topic: topicOf(parent.platformId, opened.address) };
-      this.reviewerOf.set(opened.key, loop.work);
-      this.persistLoops();
-    } else {
-      await this.deps.registry.handTo(loop.review.key, parent.platformId, loop.review.address, '', header, { forward });
-    }
-    this.owed.add(loop.review.key);
-    this.showLoop(parent, `🔁 "${worked}" committed ${range} — review round ${round} by ${loop.plan.agent} started`);
-  }
-
-  /**
-   * The reviewer's turn ended normally: act on its verdict. `pass` ends the loop; `nits` sends its
-   * reply to the work, whose next end ends the loop; `changes` sends it back while rounds are left.
-   * No verdict, or the rounds used up, ends the loop with the asking agent told. A reply that cannot
-   * be forwarded holds the loop instead, so a continue in the reviewer's topic picks it up again.
-   */
-  private async reviewEnded(loop: ReviewLoop, parent: Place): Promise<void> {
-    const review = loop.review ? this.place(loop.review.key) : undefined;
-    if (!review || !loop.review) throw new Error('the reviewer\'s topic is gone');
-    const verdict = loop.verdict;
-    // The reply first: a turn cut off before it said anything (an upstream stream that broke — the
-    // cbc "no reply" ends of 2026-11-14..20) is held for a continue, not judged as a missing verdict.
-    const reply = this.forwardable(review, loop.review.topic, verdict ? `verdict: ${verdict}` : undefined, true);
-    if ('problem' in reply) return this.hold(loop, parent, `its verdict was not acted on — ${reply.problem}`, loop.review.key);
-    if (!verdict) return this.finish(loop, parent, false, 'stopped: the review ended without `fleetherd task-verdict`');
-    loop.verdict = undefined;
-    const round = loop.sentBack + 1;
-    if (loop.pending) loop.reviewed = loop.pending;
-    this.persistLoops();
-    if (verdict === 'pass') return this.finish(loop, parent, true, round === 1 ? 'passed' : `passed in round ${round}`);
-    if (verdict === 'changes' && loop.sentBack >= loop.plan.rounds) {
-      return this.finish(loop, parent, false, `stopped: the review still asks for changes after ${loop.plan.rounds} round${loop.plan.rounds === 1 ? '' : 's'} sent back`);
-    }
-    const work = this.place(loop.work);
-    if (!work) throw new Error('the work\'s topic is gone');
-    if (verdict === 'changes') loop.sentBack++;
-    loop.phase = verdict === 'nits' ? 'finish' : 'work';
-    this.persistLoops();
-    await this.deps.registry.handTo(loop.work, work.platformId, work.address, '', this.loopHeaderOf(parent), { forward: reply });
-    this.owed.add(loop.work);
-    const names = `"${subjectOf(this.titleOf(review.key, review))}"`;
-    const worked = `"${subjectOf(this.titleOf(work.key, work))}"`;
-    this.showLoop(
-      parent,
-      verdict === 'nits'
-        ? `🔁 ${names} passed it with small fixes — sent to ${worked} to make, with no further review`
-        : `🔁 ${names} asked for changes — sent back to ${worked} (${loop.sentBack} of ${loop.plan.rounds})`
-    );
-  }
-
-  /** The loop is over: say how, and tell the asking agent about the work and its review together. */
-  private finish(loop: ReviewLoop, parent: Place, passed: boolean, line: string): void {
-    loop.outcome = { passed, line };
-    this.persistLoops();
-    console.log(`[delegation] ${loop.work}: the review loop ended — ${line}`);
-    this.report(parent, loop.review ? [loop.work, loop.review.key] : [loop.work]);
-  }
-
-  /** The loop cannot move on by itself this time: the asking agent is told why, and it stays armed. */
-  private hold(loop: ReviewLoop, parent: Place, note: string, about: ConversationId = loop.work): void {
-    loop.note = note;
-    this.persistLoops();
-    this.report(parent, [about]);
-  }
-
-  /** The asking agent is told about these topics, as it is about any end of a turn. */
-  private report(parent: Place, ids: ConversationId[]): void {
-    this.queueUpdates(this.cardKey(parent), ids, { platform: parent.platformId, address: parent.address }, true);
-  }
-
-  /**
-   * Stop a topic's loop, when it is part of one still running. Says nothing by itself: the turn that
-   * is running or comes next is reported the ordinary way, and its card names the reason.
-   */
-  private disarm(id: ConversationId, why: string): void {
-    const loop = this.loopOf(id);
-    if (!loop || loop.outcome) return;
-    loop.outcome = { passed: false, line: `stopped: ${why}` };
-    this.persistLoops();
-    console.log(`[delegation] ${loop.work}: the review loop stopped — ${why}`);
-  }
-
-  /**
-   * `task-verdict`, from a reviewer's own topic: recorded for the turn now running, and acted on
-   * when it ends — so the verdict and the reply it is about leave together.
-   */
-  private verdict(here: Place, verdict: TaskVerdict): TaskActionResult {
-    const loop = this.loopOf(here.key);
-    if (!loop || loop.work === here.key) {
-      throw new Error('task-verdict is for a reviewer the gateway started (task-new --review-by), and this topic is not one');
-    }
-    if (loop.outcome) {
-      throw new Error(`the review this topic was part of has ended (${loop.outcome.line}); say your verdict in your reply instead`);
-    }
-    if (loop.phase !== 'review') {
-      throw new Error('no review of yours is waiting on a verdict: the work has not come back to you since your last one');
-    }
-    loop.verdict = verdict;
-    this.persistLoops();
-    const topic = topicOf(here.platformId, here.address);
-    const last = loop.sentBack >= loop.plan.rounds;
-    const result =
-      verdict === 'pass'
-        ? 'Recorded: pass. When this turn ends, the agent that set up the review is told the work passed, with your reply.'
-        : verdict === 'nits'
-          ? 'Recorded: nits. When this turn ends, your reply goes to the author to fix, with no further review — put every fix it needs in it.'
-          : last
-            ? `Recorded: changes. The work has been sent back ${loop.plan.rounds} time${loop.plan.rounds === 1 ? '' : 's'} already, so when this turn ends the agent that set up the review is told instead.`
-            : 'Recorded: changes. When this turn ends, your reply goes to the author, and the commits it makes next come back to you — put every fix it needs in it.';
-    return { topic, result };
-  }
-
-  /** A topic's part in a review loop, for `tasks` and the card; empty when it has none. */
-  private reviewLine(id: ConversationId): string {
-    const loop = this.loopOf(id);
-    if (!loop) return '';
-    const state = loop.outcome?.line ?? this.loopState(loop);
-    const note = loop.note ? ` (${loop.note})` : '';
-    return id === loop.work
-      ? `review by ${loop.plan.agent}${loop.review ? ` in ${loop.review.topic}` : ''}: ${state}${note}`
-      : `reviews ${loop.workTopic}: ${state}${note}`;
-  }
-
-  /** Where a running loop is waiting. */
-  private loopState(loop: ReviewLoop): string {
-    switch (loop.phase) {
-      case 'review':
-        return `round ${loop.sentBack + 1} under review`;
-      case 'finish':
-        return 'passed with small fixes, being made; no further review';
-      case 'work':
-        return loop.sentBack
-          ? `sent back ${loop.sentBack} of ${loop.plan.rounds}; the fix is reviewed once it is committed`
-          : 'reviewed once a turn ends with new commits';
-      default: {
-        const _exhaustive: never = loop.phase;
-        return String(_exhaustive);
-      }
-    }
-  }
-
-  /**
-   * What the loop's messages show above what they carry in the topic: that the gateway sent them,
-   * for the review set up in the asking conversation. Shown to the person only — the agent gets the
-   * forwarded reply under its heading (handTo).
-   */
-  private loopHeaderOf(parent: Place): string {
-    return `**↳ Automatic review, set up in [${subjectOf(this.titleOf(parent.key, parent))}](?t=${parent.address.thread ?? ''})**`;
-  }
-
-  /**
-   * A step of the loop, shown in the asking conversation's topic for the person, as a report: no
-   * turn runs for it — the asking agent hears of the loop only when it needs to.
-   */
-  private showLoop(parent: Place, line: string): void {
-    void parent.adapter
-      .sendMessage(parent.address, line, { kind: 'report' })
-      .catch((e) => console.warn('[delegation] could not show a review step:', e instanceof Error ? e.message : e));
-  }
-
   // ── Managed worktrees ─────────────────────────────────────────────────────────────────────────
 
   private getWorktree(id: ConversationId): ManagedWorktree | undefined {
@@ -2904,7 +2554,7 @@ export class Delegation {
 
   private recordWorktreeTurnEnd(id: ConversationId): void {
     if (!this.getWorktree(id)) return;
-    if (this.deps.registry.isBusy(id) || this.deps.registry.isAsking(id)) return;
+    if (this.deps.registry.isBusy(id) || this.deps.registry.backgroundActive?.(id) === true || this.deps.registry.isAsking(id)) return;
     const endedAt = this.deps.registry.activityOf(id)?.outcome?.at;
     if (endedAt !== undefined) this.touchWorktreeEnded(id, endedAt);
   }
@@ -3438,11 +3088,10 @@ function startedRow(t: OpenedTask, lead: boolean, locale: Locale = 'en'): string
       ? `\`${t.cwd}\``
       : '';
   const name = t.link ? `[${t.title}](${t.link})` : t.title;
-  const review = t.review ? tWorkflows(locale, 'delegation.started.reviewedBy', { reviewer: t.review }) : '';
   // The machine hangs off whichever of name/model comes first, so no row ever starts with "@ host".
   const fields = lead
-    ? [`**${t.agent}**${model ? '' : machine}`, model ? `${model}${machine}` : '', options, name, dir, review, t.topic]
-    : [`${name}${model ? '' : machine}`, model ? `${model}${machine}` : '', options, dir, review, t.topic];
+    ? [`**${t.agent}**${model ? '' : machine}`, model ? `${model}${machine}` : '', options, name, dir, t.topic]
+    : [`${name}${model ? '' : machine}`, model ? `${model}${machine}` : '', options, dir, t.topic];
   return `- ${fields.filter(Boolean).join(' · ')}`;
 }
 
@@ -3463,11 +3112,6 @@ function topicOf(platformId: string, address: ConversationAddress): string {
   return `${platformId}:${address.channel}${address.thread ? `/${address.thread}` : ''}`;
 }
 
-/** A commit as the review loop names it: the 12 characters `git diff a..b` takes as well as the whole. */
-function short(sha: string): string {
-  return sha.slice(0, 12);
-}
-
 /** Why a private agent's conversation cannot hand `what` to `to`. */
 function privateHandOff(asker: string, to: string, what: string): string {
   return (
@@ -3485,7 +3129,6 @@ function quoteLines(text: string): string[] {
 function buildProposedItem(
   agent: string,
   a: Extract<TaskAction, { kind: 'task-new' }>,
-  review: ReviewPlan | undefined,
   worktree: WorktreePlan | undefined
 ): Item {
   return {
@@ -3495,7 +3138,6 @@ function buildProposedItem(
     ...(a.title ? { title: a.title } : {}),
     ...(a.model ? { model: a.model } : {}),
     ...(a.options ? { options: a.options } : {}),
-    ...(review ? { review } : {}),
     ...(worktree ? { worktree } : {}),
   };
 }
@@ -3517,6 +3159,5 @@ function buildOpenedTask(
     ...(createdWt ? { worktree: { path: createdWt.path, branch: createdWt.branch } } : item.cwd ? { cwd: item.cwd } : {}),
     ...(item.model ? { model: item.model } : {}),
     ...(item.options ? { options: item.options } : {}),
-    ...(item.review ? { review: item.review.agent } : {}),
   };
 }

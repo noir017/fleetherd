@@ -61,9 +61,16 @@ type fakeGateway struct {
 	// asks are the grant requests made; strictGrants has a session refused under a grant that does not name its agent.
 	asks         []sdk.RequestScopeGrantParams
 	strictGrants bool
+	allowedTools map[string]bool
 	controls     []sdk.ControlTopicParams
 	visCalls     []sdk.SetTopicVisibilityParams
 	visErr       func(p sdk.SetTopicVisibilityParams) error
+	resets       []sdk.ResetTopicSessionParams
+	resetHook    func(p sdk.ResetTopicSessionParams) error
+	cards        []sdk.PostCardParams
+	cardHook     func(p sdk.PostCardParams) error
+	statusCalls  []sdk.SetTopicStatusParams
+	statusErr    func(p sdk.SetTopicStatusParams) error
 }
 
 func (g *fakeGateway) UpsertTrigger(_ context.Context, p sdk.UpsertTriggerParams) (sdk.UpsertTriggerResult, error) {
@@ -100,15 +107,18 @@ func (g *fakeGateway) triggerKeys() []string {
 
 type fakeTopic struct {
 	// cwd is where the session was opened; place is where its last message said to work.
-	id, key, agent, cwd, place string
+	id, key, agent, cwd, changesDir, place string
 	role                       sdk.ManagedTopicRole
 	scopeID                    string
 	visibility                 sdk.TopicVisibility
 	finished                   *sdk.TopicFinishedSummary
+	status                     *sdk.TopicStatus
 	tools                      []string
 	turns                      []*sdk.TopicTurnRecord
 	replies                    map[int]string
 	pending                    []sdk.TopicInboundMessage
+	generation                 int
+	bgTasks                    int
 	busy                       bool
 	paused                     bool
 	takenOver                  bool
@@ -390,13 +400,23 @@ func (g *fakeGateway) OpenWorkSession(_ context.Context, p sdk.OpenWorkSessionPa
 	if old, ok := g.ledger["open:"+p.OperationID]; ok {
 		return old.(sdk.OpenWorkSessionResult), nil
 	}
+	if len(g.allowedTools) > 0 {
+		for _, name := range p.Tools {
+			if !g.allowedTools[name] {
+				return sdk.OpenWorkSessionResult{}, sdk.NewRPCError(sdk.ErrCodeInvalidParams, "undeclared bound tool "+name, nil)
+			}
+		}
+	}
 	var res sdk.OpenWorkSessionResult
 	if id, ok := g.byKey[p.Key]; ok {
+		if p.ChangesDir != "" {
+			g.topics[id].changesDir = p.ChangesDir
+		}
 		res = sdk.OpenWorkSessionResult{Topic: g.summary(g.topics[id])}
 	} else {
 		g.opens++
 		tp := &fakeTopic{id: fmt.Sprintf("topic-%d", g.opens), key: p.Key, role: sdk.ManagedTopicRoleWork, scopeID: p.ScopeID,
-			agent: p.AgentID, cwd: p.Cwd, tools: p.Tools, replies: map[int]string{}}
+			agent: p.AgentID, cwd: p.Cwd, changesDir: p.ChangesDir, tools: p.Tools, replies: map[int]string{}}
 		g.topics[tp.id], g.byKey[p.Key] = tp, tp.id
 		res = sdk.OpenWorkSessionResult{Topic: g.summary(tp), Created: true}
 	}
@@ -409,6 +429,13 @@ func (g *fakeGateway) EnsureTopic(_ context.Context, p sdk.EnsureTopicParams, _ 
 	defer g.mu.Unlock()
 	if old, ok := g.ledger["ensure:"+p.OperationID]; ok {
 		return old.(sdk.EnsureTopicResult), nil
+	}
+	if len(g.allowedTools) > 0 {
+		for _, name := range p.Tools {
+			if !g.allowedTools[name] {
+				return sdk.EnsureTopicResult{}, sdk.NewRPCError(sdk.ErrCodeInvalidParams, "undeclared bound tool "+name, nil)
+			}
+		}
 	}
 	var res sdk.EnsureTopicResult
 	if id, ok := g.byKey[p.Key]; ok {
@@ -439,6 +466,10 @@ func (g *fakeGateway) pushInbound(topicID, sender, text string) sdk.TopicInbound
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	tp := g.topics[topicID]
+	nowFn := g.now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
 	inb := sdk.TopicInboundMessage{
 		InboundID: fmt.Sprintf("inb-%d", len(tp.pending)+1),
 		TopicID:   topicID,
@@ -447,7 +478,7 @@ func (g *fakeGateway) pushInbound(topicID, sender, text string) sdk.TopicInbound
 		Platform:  "web",
 		Channel:   "main",
 		MessageID: fmt.Sprintf("msg-%d", len(tp.pending)+1),
-		At:        time.Now().UnixMilli(),
+		At:        nowFn().UnixMilli(),
 		Source:    "user",
 	}
 	tp.pending = append(tp.pending, inb)
@@ -455,7 +486,7 @@ func (g *fakeGateway) pushInbound(topicID, sender, text string) sdk.TopicInbound
 }
 
 func (g *fakeGateway) summary(tp *fakeTopic) sdk.TopicSummary {
-	zero := 0
+	bg := tp.bgTasks
 	role := tp.role
 	if role == "" {
 		role = sdk.ManagedTopicRoleWork
@@ -466,7 +497,80 @@ func (g *fakeGateway) summary(tp *fakeTopic) sdk.TopicSummary {
 	} else if tp.paused {
 		status = sdk.TopicControlStatusPaused
 	}
-	return sdk.TopicSummary{TopicID: tp.id, Key: tp.key, Role: role, AgentID: tp.agent, Cwd: tp.cwd, Busy: tp.busy, BackgroundTasks: &zero, ControlStatus: status}
+	return sdk.TopicSummary{TopicID: tp.id, Key: tp.key, Role: role, AgentID: tp.agent, Cwd: tp.cwd, Busy: tp.busy, BackgroundTasks: &bg, Generation: tp.generation, ControlStatus: status}
+}
+
+func (g *fakeGateway) ResetTopicSession(_ context.Context, p sdk.ResetTopicSessionParams, _ ...sdk.CallOptions) (sdk.ResetTopicSessionResult, error) {
+	g.mu.Lock()
+	if p.OperationID != "" {
+		if old, ok := g.ledger["reset:"+p.OperationID]; ok {
+			g.mu.Unlock()
+			return old.(sdk.ResetTopicSessionResult), nil
+		}
+	}
+	tp := g.topics[p.TopicID]
+	if tp == nil {
+		g.mu.Unlock()
+		return sdk.ResetTopicSessionResult{}, sdk.NewRPCError(sdk.ErrCodePermissionDenied, "not owner", nil)
+	}
+	if tp.busy || tp.bgTasks > 0 {
+		g.mu.Unlock()
+		return sdk.ResetTopicSessionResult{}, sdk.NewRPCError(sdk.ErrCodePermissionDenied, "topic is busy", json.RawMessage(`{"reason":"topic_busy"}`))
+	}
+	hook := g.resetHook
+	g.mu.Unlock()
+	if hook != nil {
+		if err := hook(p); err != nil {
+			return sdk.ResetTopicSessionResult{}, err
+		}
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	tp.generation++
+	g.resets = append(g.resets, p)
+	res := sdk.ResetTopicSessionResult{
+		Topic:      g.summary(tp),
+		Generation: tp.generation,
+		SessionID:  fmt.Sprintf("sess-%s-g%d", tp.id, tp.generation),
+	}
+	if p.OperationID != "" {
+		g.remember("reset:"+p.OperationID, res)
+	}
+	return res, nil
+}
+
+func (g *fakeGateway) PostCard(_ context.Context, p sdk.PostCardParams) (sdk.PostCardResult, error) {
+	g.mu.Lock()
+	if p.OperationID != "" {
+		if old, ok := g.ledger["card:"+p.OperationID]; ok {
+			g.mu.Unlock()
+			return old.(sdk.PostCardResult), nil
+		}
+	}
+	hook := g.cardHook
+	g.mu.Unlock()
+	if hook != nil {
+		if err := hook(p); err != nil {
+			return sdk.PostCardResult{}, err
+		}
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.cards = append(g.cards, p)
+	res := sdk.PostCardResult{
+		Card: sdk.CardSummary{
+			CardID:   fmt.Sprintf("crd_%d", len(g.cards)),
+			PluginID: "iteration",
+			TopicID:  p.TopicID,
+			Title:    p.Title,
+			State:    sdk.CardStateOpen,
+		},
+		Created: true,
+	}
+	if p.OperationID != "" {
+		g.remember("card:"+p.OperationID, res)
+	}
+	return res, nil
 }
 
 func (g *fakeGateway) SendTopicMessage(_ context.Context, p sdk.SendTopicMessageParams, _ ...sdk.CallOptions) (sdk.SendTopicMessageResult, error) {
@@ -525,6 +629,9 @@ func (g *fakeGateway) SendTopicMessage(_ context.Context, p sdk.SendTopicMessage
 	tp.busy = true
 	stopCh := make(chan struct{})
 	tp.stopCh = stopCh
+	if p.ChangesDir != "" {
+		tp.changesDir = p.ChangesDir
+	}
 	g.prompts = append(g.prompts, prompt{topic: tp.id, key: tp.key, agent: p.AgentID, model: p.Model, text: text, grant: p.GrantID})
 	if m := placeRe.FindStringSubmatch(text); m != nil {
 		tp.place = m[1]
@@ -570,8 +677,8 @@ func (g *fakeGateway) SendTopicMessage(_ context.Context, p sdk.SendTopicMessage
 		if g.usage != nil {
 			turn.Usage = g.usage(tp.id, tp.agent, turn.TurnSeq)
 		}
-		zero := 0
-		turn.BackgroundTasks = &zero
+		bg := tp.bgTasks
+		turn.BackgroundTasks = &bg
 		tp.replies[turn.TurnSeq] = reply
 		tp.busy = false
 		g.live--
@@ -669,6 +776,32 @@ func (g *fakeGateway) SetTopicVisibility(_ context.Context, p sdk.SetTopicVisibi
 	res := sdk.SetTopicVisibilityResult{TopicID: p.TopicID, Visibility: p.Visibility, Changed: changed}
 	g.ledger["vis:"+p.OperationID] = res
 	return res, nil
+}
+
+func (g *fakeGateway) SetTopicStatus(_ context.Context, p sdk.SetTopicStatusParams, _ ...sdk.CallOptions) (sdk.SetTopicStatusResult, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	tp := g.topics[p.TopicID]
+	if tp == nil {
+		return sdk.SetTopicStatusResult{}, sdk.NewRPCError(sdk.ErrCodePermissionDenied, "topic is not owned by this plugin", json.RawMessage(`{"reason":"not_topic_owner"}`))
+	}
+	if g.statusErr != nil {
+		if err := g.statusErr(p); err != nil {
+			return sdk.SetTopicStatusResult{}, err
+		}
+	}
+	g.statusCalls = append(g.statusCalls, p)
+	var next *sdk.TopicStatus
+	if p.Text != nil {
+		s := sdk.TopicStatus{Text: *p.Text}
+		if p.Tooltip != nil {
+			tip := *p.Tooltip
+			s.Tooltip = &tip
+		}
+		next = &s
+	}
+	tp.status = next
+	return sdk.SetTopicStatusResult{TopicID: p.TopicID, Status: next, Changed: true}, nil
 }
 
 func (g *fakeGateway) controlCalls() []sdk.ControlTopicParams {
@@ -801,6 +934,17 @@ func (g *fakeGateway) cwds() (cwds, places []string) {
 		cwds, places = append(cwds, tp.cwd), append(places, tp.place)
 	}
 	return cwds, places
+}
+
+// changesDirs returns each topic's (changesDir, place) pair for verifying turn-changes directory marking.
+func (g *fakeGateway) changesDirs() [][2]string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	var out [][2]string
+	for _, tp := range g.topics {
+		out = append(out, [2]string{tp.changesDir, tp.place})
+	}
+	return out
 }
 
 func (g *fakeGateway) WorkspaceStat(_ context.Context, p sdk.WorkspaceStatParams, _ ...sdk.CallOptions) (sdk.WorkspaceStatResult, error) {

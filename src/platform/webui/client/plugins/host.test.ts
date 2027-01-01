@@ -250,7 +250,6 @@ describe('builtin plugins manifest', () => {
       'history',
       'schedules',
       'iterate',
-      'reviews',
       'skills',
       'gateway-plugins',
       'notifications',

@@ -146,7 +146,7 @@ plugins:
 | 字段 | 必填 | 说明 |
 |---|---|---|
 | `id` | 是 | 插件唯一标识，需满足 `^[a-z][a-z0-9-]{1,40}$`，不能与保留的内置标识（`topics`、`topic`、`history`、`schedules`、`reviews`、`skills`、`notifications`、`settings`、`changes`、`files`、`terminal`、`reader`、`status`、`palette`）冲突，也不能与同一批中的其他插件重复。 |
-| `name` | 是 | 非空显示名称。 |
+| `name` | 是 | 非空显示名称（`LocalizedText`：纯字符串或 `{ "default": "...", "<语言标签>": "..." }`）。 |
 | `version` | 是 | 符合 SemVer 2.0.0 格式的插件版本号（如 `1.0.0`、`0.2.0-beta.1`）。 |
 | `apiVersion` | 是 | 正整数协议大版本，本版只支持 `1`。 |
 | `engines.fleetherd` | 否 | 兼容的网关版本范围：由空格分隔的一个或多个比较器（`>=`、`<` 或 `^` 紧跟完整的三段 `major.minor.patch` 版本号），所有条件须同时满足。 |
@@ -157,10 +157,19 @@ plugins:
 | `capabilities.required` | 否 | 插件必需的能力名数组，无重复，格式为 `^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$`。清单校验只检查写法，网关是否支持在握手阶段协商。 |
 | `capabilities.optional` | 否 | 同格式的可选能力名数组，无重复，且不能与 `required` 中的能力重叠。 |
 | `contributes.settings` | 否 | 声明式设置数组，每项 `key`（`^[a-z][a-z0-9._-]{0,63}$`）须唯一，详见下表。 |
-| `contributes.commands` | 否 | 命令声明数组，每项包含唯一 `id`（`^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$`）、必填 `title` 和可选 `description`。 |
+| `contributes.commands` | 否 | 命令声明数组，每项包含唯一 `id`（`^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$`）、必填 `title`（`LocalizedText`）和可选 `description`（`LocalizedText`）。 |
 | `contributes.topicSection` | 否 | 可选的侧边栏话题栏目声明，目前支持 `"iterate"`，使该插件的托管会话归入带计数的「迭代」栏目并与内置迭代并列显示。 |
-| `services.provides` | 否 | 插件对外提供的服务数组，每项包含唯一 `id`（小写点分段，不允许大写或空格）、完整 SemVer `version`、非空 `title`，以及可选的 `actions`（唯一 `id`、`title`、布尔值 `effect` 表示是否有副作用）和 `events`（唯一 `id`、`title`）。 |
+| `services.provides` | 否 | 插件对外提供的服务数组，每项包含唯一 `id`（小写点分段，不允许大写或空格）、完整 SemVer `version`、非空 `title`（`LocalizedText`），以及可选的 `actions`（唯一 `id`、`title` 为 `LocalizedText`、布尔值 `effect` 表示是否有副作用）和 `events`（唯一 `id`、`title` 为 `LocalizedText`）。 |
 | `services.uses` | 否 | 插件要发现和使用的服务数组，每项包含唯一 `id`、版本范围 `version`（同 `engines.fleetherd` 语法）、可选布尔值 `optional`，以及可选的唯一 `actions` / `events` 标识列表。在 `config.yaml` 中启用插件即信任其清单声明：写明的才可见可用，没写的一律不可见。 |
+
+### 清单多语言文案（`LocalizedText`）
+
+清单中所有面向人展示的文本字段（`name`、`contributes.entries[].title`、`contributes.views[].title`、`contributes.settings[]` 的 `title` / `description` / `group` / `itemTitle` / `fields[].title` / `fields[].description`、`contributes.commands[]` 的 `title` / `description` 以及 `services.provides[]` 的 `title` / `actions[].title` / `events[].title`）统一支持以下两种写法：
+
+- 纯字符串（与旧版清单完全兼容）；或
+- 带必填 `"default"` 键的 JSON 对象，例如 `{ "default": "Iterations", "zh-CN": "迭代" }`。其余键须为符合 `^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$` 的 BCP-47 语言标签，且每个值均须满足对应字段的非空与长度约束。
+
+WebUI 会按当前界面语言即时解析（精确匹配 → 逐级去子标签回退，如 `zh-Hans-CN` → `zh-Hans` → `zh` → 回退到 `"default"`），切换语言后无需刷新页面立即生效。写给 agent 看的说明（`contributes.sessionActions`、`contributes.tools`）保持纯字符串不变。
 
 ### 插件间服务声明（`services`）
 
@@ -200,6 +209,7 @@ plugins:
 插件可以直接向网关驱动的智能体会话（本地与远端主机均支持）暴露动作，启用插件即信任，不弹人工确认卡片：
 
 - **CLI 入口（`fleetherd plugin-call`）**：在清单中声明 `capabilities.required: ["sessions.actions"]` 与 `contributes.sessionActions: [{ id, title, params? }]`，`params` 说明这个动作收什么样的 JSON 对象。`fleetherd plugin-actions [plugin]` 列出运行它的会话能调的动作及其标题和 `params`，智能体不用翻清单就能直接调。智能体通过自身会话令牌执行 `fleetherd plugin-call <plugin> <action> [<json> | -]`，网关在发往插件的 `sessions.call` 中自动注入真实会话身份（`conversation`、`platform`、`agent` 及可选 `topic`、`host`、`cwd`），绝不信任调用方传入的上下文。受信的外部 MCP 调用方（`trusted: true`）在 `agents:` 命中的 `hosted` 话题下可通过 `plugins` 工具（`tools` / `actions` / `call`）调用同类动作；不受信调用方、协调话题与非托管话题一律拒绝。
+- **插件独立 CLI 命令（`contributes.cli`）**：声明 `sessions.actions` 的插件还可在清单中声明 `contributes.cli: { name, description?, subcommands: [{ name, action, description?, args?, options? }] }`，把子命令映射到已声明的 `sessionActions` ID，并标注位置参数（`string`/`number`/`integer`/`boolean`/`json`）与选项（另支持 `string[]`/`number[]`/`integer[]`）。网关自动生成可执行 shim（本机在 `<configDir>/plugin-bin/<name>`，远端主机按网关隔离在 `~/.fleetherd/remote/run/<ns>/bin/<name>`，并通过 `BASH_ENV` 兼容 Codex 登录 shell）与 `--help`，执行路径、身份、权限、超时和退出码与 `plugin-call` 完全一致，并支持 `--json <json|->` 传复杂 JSON 或从 stdin 读取。绑定了 CLI 子命令的动作省略 `sessionActions[].params` 时，`plugin-actions` 会自动从 CLI 声明生成参数说明。若命令名与 `PATH` 已有可执行文件、网关命令（`fleetherd`/`fh`/`talkcode`）或更早配置的插件同名，网关会跳过生成并在日志与插件页说明原因。
 - **可选 MCP 工具暴露（`contributes.tools`）**：插件还可声明 `contributes.tools[]`（`{ name, description, action, inputSchema }`），其中 `action` 必须指向 `contributes.sessionActions` 中已声明的 ID，`inputSchema` 须符合严格 JSON Schema 子集（顶层 `type: "object"`，属性仅支持 `string`/`number`/`integer`/`boolean` 及可选 `enum`、`required`、`additionalProperties`；`array`、嵌套 `object`、`null`、`$ref`、`oneOf`/`anyOf`/`allOf`、`patternProperties` 在加载清单时直接拒绝）。
 - **命名与重名规则**：已启用且运行中的插件工具会出现在 `fleetherd mcp` 的 `tools/list` 中，命名为 `<plugin>_<tool>`（`<plugin>` 中的 `-` 转为 `_`）。内置原生工具（`send_file`、`schedule`、`skills`）永远优先；插件之间按 `config.yaml` 排列顺序，先声明者优先，后声明的重名工具会被省略并在插件详情视图给出提示。
 - **上下文开销与延迟加载**：插件工具刻意不加 `_meta["anthropic/alwaysLoad"]`（仅 3 个原生工具保留），让 Claude Code / Codex 等 harness 按需延迟加载。基于真实 `fleetherd mcp` `tools/list` 实测：增加 1 个典型的双参数插件工具约增加 **267 字节**（约 70 tokens）；无插件暴露工具时，`tools/list` 输出与之前逐字节一致。
@@ -394,4 +404,5 @@ Go SDK（`Plugin.ServeViewsFS` / `Plugin.ServeViewsDir`、`ReadViewAsset`）与 
 - **顶层入口选择**：当该作用域存在常驻主会话（`role: "primary"`，如迭代的常驻主聊）时，由它作为顶层入口，临时管理会话（`role: "work"`、`purpose: "manager"`）与任务/验收会话折叠在其下方；若不存在常驻主会话（如历史遗留的单一管理会话），则由 `purpose: "manager"` 作为顶层入口；若无主智能体，则以该作用域内最早创建的会话作为稳定的顶层入口。
 - **已结束会话收起（`topics.set-visibility`）**：插件可通过 `topics.set-visibility` 将已结束的工作会话设为 `visibility: "collapsed"` 并附带持久化摘要 `finished: { badge, title, finishedAt }`。WebUI 侧边栏会把这类会话按结束时间倒序收进所属分组下方的可折叠「已结束（数量）」行（每页 20 条，支持「加载更多已结束记录」），每行展示角色标签、标题与相对结束时间；点击即可打开原会话查看消息，不会把它拽回进行中列表；当插件通过 `topics.send` 复工或显式恢复可见时，会话自动回到进行中列表。
 - **展示层级与委派层级分离**：分组仅在展示层由持久化托管元数据（`pluginId`、`scopeId`、`purpose`、`createdAt`）推导，升级前已有的平铺会话与新会话重启后均生效；不会修改真实的 `Topic.parent` 委派关系、委派深度检查或子会话结束通知，也不会额外启动任何智能体。各会话内真实派出的子智能体仍保留在对应会话下方。
-- **归入指定侧栏栏目（`contributes.topicSection`）**：插件可在清单中声明 `contributes.topicSection`（如迭代插件声明 `"iterate"`），使所属托管会话在运行、空闲、暂停或全部完成时都稳定留在对应带计数栏目（无论有无主智能体，升级前已有会话及重启后均生效）；需要用户处理、失败或常驻主聊有未读回复时，按与内置迭代一致的规则上浮提示。
+- **归入指定侧栏栏目（`contributes.topicSection`）**：插件可在清单中声明 `contributes.topicSection`（如迭代插件声明 `"iterate"`），使所属托管会话在运行、空闲、暂停或全部完成时都稳定留在对应带计数栏目（无论有无主智能体，升级前已有会话及重启后均生效）；需要用户处理、失败，或者常驻主聊（或无常驻主聊时作为组顶层入口、未折叠的 `purpose: "manager"` 会话）有未读回复时，按与内置迭代一致的规则上浮提示。
+- **侧边栏短状态与悬停详情（`topics.set-status`）**：插件可通过 `topics.set-status` 为归属于本插件的话题设置短纯文本状态（`text`，最长 32 字符）和可选悬停提示（`tooltip`，最长 500 字符，支持按界面语言本地化），或清空状态（`text: null` 或省略）。状态会随话题元数据持久化，跨重启保留；所属插件停止或停用时自动隐藏，不展示陈旧状态。例如，迭代插件会在每条迭代的顶层话题行上展示 `剩余/已完成` 任务进度（已取消与已跳过不计入，退回返工的任务回退到剩余），悬停展示当前迭代状态及剩余、已完成、进行中、卡住、等待处理的数量。

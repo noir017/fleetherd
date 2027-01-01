@@ -57,7 +57,7 @@ files and the alternative was a second copy of that path, and two limits from `p
 | `satori-file-url.ts` | Repairs an upstream `http.file()` collision that broke every Telegram download |
 | `telegram-start-retry.ts` | Retries a Telegram bot's startup requests, which upstream lets fail once and never again |
 | `platform-factory.ts` | `type` → profile factory dispatch |
-| `state-file.ts` | What `conversations.json`, `schedules.json` and the web UI's table of sent files share on disk: the read, the atomic write, and setting aside a file that could not be read. Here because `daemon/` may import this module and not the other way round |
+| `state-file.ts` | What gateway JSON state files share on disk: the read (object or array), the atomic write (`0600`), and setting aside an unreadable file as `.damaged-<time>` (capped at 5 copies per file). Here because `daemon/` may import this module and not the other way round |
 | `profile-helpers.ts` | Shared pure utilities for profiles |
 | `profiles/*.ts` | The eight platform profiles |
 | `webui/` | The ninth platform, which is not a profile — see its [README](webui/README.md) |

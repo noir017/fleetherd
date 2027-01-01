@@ -266,11 +266,11 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       // cycle. That cycle ends first; then, after a pause, the prompt runs as a cycle of its own.
       text(sessionId, 'background check done. ');
       autonomousResultUsage(sessionId, 1100);
-      setTimeout(() => {
+      whenGo('go-1', () => {
         text(sessionId, 'and here is your answer');
         resultUsage(sessionId, 1300);
         reply(msg.id, { stopReason: 'end_turn' });
-      }, asked.includes('LATE') ? 1300 : 120);
+      });
       return;
     }
     if (asked.includes('NEXT_PROMPT')) {
@@ -1419,11 +1419,17 @@ describe('a prompt folded into an autonomous cycle (claude-agent-acp #1145)', ()
   });
 
   it('waits for a prompt that was only queued behind the cycle', async () => {
-    const { session } = rig({ turnTimeoutMs: TIMEOUT });
+    const time = manualClock();
+    const { session, go } = rig({ turnTimeoutMs: TIMEOUT, clock: time.clock });
     const sink = sinkSpy();
     sink.install(session);
     const turn = collector();
-    await session.runTurn({ prompt: 'QUEUED_BEHIND', sessionToken: 'tok' }, turn.handlers);
+    const pending = session.runTurn({ prompt: 'QUEUED_BEHIND', sessionToken: 'tok' }, turn.handlers);
+
+    await until(() => time.armedNow(TIMEOUT / 2));
+    time.advance(TIMEOUT / 4);
+    go(1);
+    await pending;
 
     // Its own output cancelled the wait, and it ended on its own stop — all of it in the turn.
     expect(turn.turn.join('')).toBe('background check done. and here is your answer');
@@ -1441,9 +1447,16 @@ describe('a prompt folded into an autonomous cycle (claude-agent-acp #1145)', ()
     // Reproduced 2026-12-23 with 0.119.2: the reply began after the grace, so the turn had ended without
     // it and the answer came as a background update.
     for (const [claudeAdapter, inTurn] of [['0.119.2', true], ['0.81.2', false]] as const) {
-      const { session } = rig({ turnTimeoutMs: 2000, claudeAdapter });
+      const time = manualClock();
+      const { session, go } = rig({ turnTimeoutMs: 2000, clock: time.clock, claudeAdapter });
       const turn = collector();
-      await session.runTurn({ prompt: 'QUEUED_BEHIND LATE', sessionToken: 'tok' }, turn.handlers);
+      const pending = session.runTurn({ prompt: 'QUEUED_BEHIND', sessionToken: 'tok' }, turn.handlers);
+
+      await until(() => turn.turn.join('').includes('background check done. ') && (inTurn || time.armedNow(1000)));
+      if (inTurn) expect(time.armedNow(1000)).toBe(false);
+      time.advance(1300);
+      go(1);
+      await pending;
       expect(turn.turn.join('').includes('and here is your answer')).toBe(inTurn);
       session.dispose();
     }

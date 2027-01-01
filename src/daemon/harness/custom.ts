@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { harnessKind, instructionsHome } from '../../config/instructions.js';
+import { isRemovedApiAgent } from '../../config/schema.js';
 import { codebuddyReferences, resolveAgainstFile } from '../instruction-imports.js';
 import type { HarnessProfile, SkillHome } from './profile.js';
 
@@ -19,11 +20,15 @@ export const customProfile: HarnessProfile = {
   id: 'custom',
   launch: (def) => {
     if (!def.command) throw new Error(`agent "${def.id}" is reached at ${def.connect?.url ?? '?'} (connect), not started`);
+    if (isRemovedApiAgent(def)) {
+      throw new Error(
+        `agent "${def.id}" uses \`fleetherd api-agent\`, which has been removed; remove it from config.yaml or switch to an ACP harness`
+      );
+    }
     return { command: def.command, args: [...def.args] };
   },
   // Probed 2026-11-10 on cursor-agent 2026.11.05: splits context/effort/fast into separate config options.
   capabilityMeta: (def) => (isCursorAgentCommand(def.command) ? { parameterizedModelPicker: true } : {}),
-  reviewIsolation: 'operator-args',
   doctor: {
     command: (def) => def.command ?? '(custom harness: no command configured)',
   },

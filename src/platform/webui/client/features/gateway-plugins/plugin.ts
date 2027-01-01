@@ -1,4 +1,5 @@
-import { t as tr } from '../../i18n/index.js';
+import { resolveLocalizedText } from '../../../../../core/localized-text.js';
+import { getLocale, t as tr } from '../../i18n/index.js';
 import { definePlugin, type PluginContext, type WebuiPlugin } from '../../plugins/api.js';
 import { createGatewayPluginEditor } from './editor.js';
 import { GatewayPluginEntriesController } from './entries-controller.js';
@@ -102,7 +103,7 @@ export function createGatewayPluginsPlugin(deps: GatewayPluginsPluginDeps = {}):
         kind: GATEWAY_PLUGIN_EDITOR_KIND,
         title: (input) => {
           const parsed = parseGatewayPluginEditorInput(input);
-          return parsed?.name ?? parsed?.id ?? tr('gwPlugins.title');
+          return parsed?.name ? resolveLocalizedText(parsed.name, getLocale()) : parsed?.id ?? tr('gwPlugins.title');
         },
         component: () => createGatewayPluginEditor(store, effectiveDeps, ctx),
       });
@@ -111,7 +112,7 @@ export function createGatewayPluginsPlugin(deps: GatewayPluginsPluginDeps = {}):
         kind: GATEWAY_PLUGIN_VIEW_EDITOR_KIND,
         title: (input) => {
           const parsed = parseGatewayPluginViewEditorInput(input);
-          return parsed?.title ?? parsed?.view ?? tr('gwPlugins.title');
+          return parsed?.title ? resolveLocalizedText(parsed.title, getLocale()) : parsed?.view ?? tr('gwPlugins.title');
         },
         component: () => createGatewayPluginViewEditor(ctx, store, runtime, effectiveDeps),
       });

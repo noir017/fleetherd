@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { secrets } from '../../config/redact.js';
 import type { ConversationAddress } from '../../core/conversation.js';
+import { sameLocalizedText, type LocalizedText } from '../../core/localized-text.js';
 import {
   blocksIdleReclaim,
   canPluginSchedule,
@@ -31,6 +32,7 @@ import type {
   ManagedTopicDefect,
   ManagedTopicRecord,
   ManagedTopicRole,
+  ManagedTopicStatusRecord,
   ManagedTopicVisibility,
 } from '../conversation-store.js';
 import type { HistoryTurnReply } from '../../history/store.js';
@@ -41,6 +43,7 @@ import {
   type PluginCapabilitySpec,
 } from './capabilities.js';
 import type { PluginEvent, PluginEventBus } from './events.js';
+import { localizedTextSchema } from './manifest.js';
 import { PROTOCOL_ERROR_CODES } from './protocol.js';
 import { PluginRpcError } from './rpc.js';
 import {
@@ -70,6 +73,7 @@ export const TOPICS_METHODS = {
   resumeAll: 'topics.resume-all',
   reset: 'topics.reset',
   setVisibility: 'topics.set-visibility',
+  setStatus: 'topics.set-status',
 } as const;
 
 export const TOPIC_EVENT_TYPES = {
@@ -93,6 +97,10 @@ const MAX_TURNS_PER_TOPIC = 50;
 const PROMPT_PREVIEW_CHARS = 400;
 const PERMISSION_SUMMARY_MAX_CHARS = 120;
 const DEFAULT_HISTORY_REPLY_KEEP = 4_000;
+export const MAX_TOPIC_STATUS_TEXT_LENGTH = 32;
+export const MAX_TOPIC_STATUS_TOOLTIP_LENGTH = 500;
+const STATUS_TEXT_FORBIDDEN_CONTROL_RE = /[\x00-\x1f\x7f]/;
+const STATUS_TOOLTIP_FORBIDDEN_CONTROL_RE = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/;
 
 export type TopicFullReplyStatus = 'complete' | 'empty' | 'truncated' | 'unavailable';
 export type TopicPermissionOutcome = 'approved' | 'denied' | 'timeout' | 'cancelled' | 'unavailable';
@@ -158,10 +166,12 @@ export interface PluginTopicSummary {
   readonly parentTopicId?: string;
   readonly title?: string;
   readonly cwd?: string;
+  readonly changesDir?: string;
   readonly model?: string;
   readonly effort?: string;
   readonly pinned?: boolean;
   readonly visibility: ManagedTopicVisibility;
+  readonly status?: ManagedTopicStatusRecord;
   readonly busy: boolean;
   /** What will bring the agent back by itself between its turns. Absent when the gateway cannot tell. */
   readonly backgroundTasks?: number;
@@ -395,6 +405,7 @@ const EnsureParamsSchema = z
     channel: OptionalShortString,
     title: OptionalShortString,
     cwd: z.string().min(1).max(1024).optional(),
+    changesDir: z.string().min(1).max(1024).optional(),
     model: OptionalShortString,
     effort: OptionalShortString,
     tools: z.array(z.string().min(1).max(64)).max(64).optional(),
@@ -412,6 +423,7 @@ const OpenParamsSchema = z
     channel: OptionalShortString,
     title: OptionalShortString,
     cwd: z.string().min(1).max(1024).optional(),
+    changesDir: z.string().min(1).max(1024).optional(),
     model: OptionalShortString,
     effort: OptionalShortString,
     prompt: z.string().min(1).max(65_536).optional(),
@@ -432,6 +444,7 @@ const SendParamsSchema = z
     model: OptionalShortString,
     effort: OptionalShortString,
     queue: z.boolean().optional(),
+    changesDir: z.string().min(1).max(1024).optional(),
     grantId: z.string().min(1).max(128).optional(),
     scopeId: z.string().min(1).max(128).optional(),
     purpose: z.string().min(1).max(128).optional(),
@@ -519,6 +532,56 @@ const SetVisibilityParamsSchema = z
   })
   .strict();
 
+function hasForbiddenControlChars(value: LocalizedText, re: RegExp): boolean {
+  if (typeof value === 'string') return re.test(value);
+  return Object.values(value).some((v) => re.test(v));
+}
+
+function sameManagedStatus(
+  a: ManagedTopicStatusRecord | undefined,
+  b: ManagedTopicStatusRecord | undefined
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (!sameLocalizedText(a.text, b.text)) return false;
+  if (a.tooltip === b.tooltip) return true;
+  if (!a.tooltip || !b.tooltip) return false;
+  return sameLocalizedText(a.tooltip, b.tooltip);
+}
+
+const StatusTextSchema = localizedTextSchema({
+  trim: true,
+  min: 1,
+  max: MAX_TOPIC_STATUS_TEXT_LENGTH,
+}).refine((v) => !hasForbiddenControlChars(v, STATUS_TEXT_FORBIDDEN_CONTROL_RE), {
+  message: 'status text must not contain control characters or newlines',
+});
+
+const StatusTooltipSchema = localizedTextSchema({
+  trim: true,
+  min: 1,
+  max: MAX_TOPIC_STATUS_TOOLTIP_LENGTH,
+}).refine((v) => !hasForbiddenControlChars(v, STATUS_TOOLTIP_FORBIDDEN_CONTROL_RE), {
+  message: 'status tooltip must not contain control characters',
+});
+
+const SetStatusParamsSchema = z
+  .object({
+    topicId: z.string().min(1).max(256),
+    text: StatusTextSchema.nullable().optional(),
+    tooltip: StatusTooltipSchema.nullable().optional(),
+  })
+  .strict()
+  .superRefine((val, ctx) => {
+    if ((val.text === undefined || val.text === null) && val.tooltip !== undefined && val.tooltip !== null) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['tooltip'],
+        message: 'tooltip requires text',
+      });
+    }
+  });
+
 function deny(message: string, data?: Record<string, unknown>): never {
   throw new PluginRpcError(PROTOCOL_ERROR_CODES.PERMISSION_DENIED, message, data);
 }
@@ -553,6 +616,7 @@ function buildWorkManagedRecord(
     ...(authVia === 'grant' ? pickGrantMeta(params) : {}),
     ...(params.scopeId ? { scopeId: params.scopeId } : {}),
     ...(params.purpose ? { purpose: params.purpose } : {}),
+    ...(params.changesDir ? { changesDir: params.changesDir } : {}),
     createdAt,
     ...(validatedTools && validatedTools.length > 0 ? { tools: validatedTools } : {}),
   };
@@ -776,7 +840,9 @@ function optionalManagedTopicFields(
 ): Partial<PluginTopicSummary> {
   return {
     ...(managed.parentTopicId ? { parentTopicId: managed.parentTopicId } : {}),
+    ...(managed.changesDir ? { changesDir: managed.changesDir } : {}),
     ...(managed.pinned ? { pinned: true } : {}),
+    ...(managed.status ? { status: managed.status } : {}),
     ...(pausedBy ? { pausedBy } : {}),
     ...(managed.tools && managed.tools.length > 0 ? { tools: [...managed.tools] } : {}),
     ...(pendingPermission ? { pendingPermission } : {}),
@@ -982,7 +1048,8 @@ export class PluginTopicManager {
   private buildUpdatedPrimaryManaged(
     cur: ManagedTopicRecord,
     desiredPinned: boolean | undefined,
-    desiredScopeId: string | undefined
+    desiredScopeId: string | undefined,
+    desiredChangesDir: string | undefined
   ): ManagedTopicRecord {
     const next: ManagedTopicRecord = {
       pluginId: cur.pluginId,
@@ -992,9 +1059,11 @@ export class PluginTopicManager {
       ...(cur.parentTopicId ? { parentTopicId: cur.parentTopicId } : {}),
       ...(desiredScopeId ? { scopeId: desiredScopeId } : {}),
       ...(cur.purpose ? { purpose: cur.purpose } : {}),
+      ...(desiredChangesDir ? { changesDir: desiredChangesDir } : {}),
       ...(desiredPinned ? { pinned: true } : {}),
       ...(cur.tools?.length ? { tools: cur.tools } : {}),
       ...(cur.control ? { control: cur.control } : {}),
+      ...(cur.status ? { status: cur.status } : {}),
     };
     return next;
   }
@@ -1013,8 +1082,13 @@ export class PluginTopicManager {
     }
     const desiredPinned = params.pinned ?? cur.pinned;
     const desiredScopeId = params.scopeId ?? cur.scopeId;
-    if (Boolean(desiredPinned) !== Boolean(cur.pinned) || desiredScopeId !== cur.scopeId) {
-      const nextManaged = this.buildUpdatedPrimaryManaged(cur, desiredPinned, desiredScopeId);
+    const desiredChangesDir = params.changesDir ?? cur.changesDir;
+    if (
+      Boolean(desiredPinned) !== Boolean(cur.pinned) ||
+      desiredScopeId !== cur.scopeId ||
+      desiredChangesDir !== cur.changesDir
+    ) {
+      const nextManaged = this.buildUpdatedPrimaryManaged(cur, desiredPinned, desiredScopeId, desiredChangesDir);
       this.deps.store.setManaged(existing.conversationId, params.agentId, nextManaged, existing.record.lane);
       const lane = existing.record.lane;
       if (lane) {
@@ -1047,6 +1121,7 @@ export class PluginTopicManager {
       key: params.key,
       role: 'primary',
       ...(params.scopeId ? { scopeId: params.scopeId } : {}),
+      ...(params.changesDir ? { changesDir: params.changesDir } : {}),
       ...(params.pinned ? { pinned: true } : {}),
       createdAt: this.clock.now(),
       ...(validatedTools && validatedTools.length > 0 ? { tools: validatedTools } : {}),
@@ -1077,7 +1152,13 @@ export class PluginTopicManager {
     const broken = existing !== undefined && this.deps.defectOf?.(existing.conversationId) !== undefined;
     if (existing) {
       const found = this.existingWorkSessionResult(existing, params.key);
-      if (!broken) return found;
+      if (!broken) {
+        if (this.maybeUpdateChangesDir(existing.conversationId, pluginId, existing.record.managed, params.changesDir)) {
+          const updated = this.deps.store.recordOf(existing.conversationId) ?? existing.record;
+          return { ...found, topic: this.describeTopic(existing.conversationId, updated) };
+        }
+        return found;
+      }
     }
     if (this.pauseStore.isPaused(pluginId)) {
       deny('plugin automation is paused', { reason: 'control_blocked', pausedAll: true });
@@ -1348,6 +1429,8 @@ export class PluginTopicManager {
     const grantId = await this.maybeAuthorizeWorkSend(opts?.alreadyAuthorized, pluginId, record, managed, params, targetAgentId, text!, address);
     assertOpen();
 
+    this.maybeUpdateChangesDir(topicId, pluginId, managed, params.changesDir);
+
     const turnId = `turn-${randomUUID().slice(0, 12)}`;
     const turnRecord: PluginTurnRecord = {
       turnId,
@@ -1410,6 +1493,16 @@ export class PluginTopicManager {
       agentId: targetAgentId,
       deduplicated: false,
     };
+  }
+
+  private maybeUpdateChangesDir(
+    topicId: ConversationId,
+    pluginId: string,
+    managed: ManagedTopicRecord | undefined,
+    changesDir: string | undefined
+  ): boolean {
+    if (changesDir === undefined || managed?.changesDir === changesDir) return false;
+    return this.deps.store.setManagedChangesDir(topicId, pluginId, changesDir);
   }
 
   private restoreVisibilityOnResume(topicId: string): void {
@@ -1678,6 +1771,30 @@ export class PluginTopicManager {
     return {
       topicId: params.topicId,
       visibility: params.visibility,
+      changed,
+    };
+  }
+
+  /** Plugin RPC: set or clear a short plain-text sidebar status and optional hover tooltip on an owned topic. */
+  setTopicStatus(
+    pluginId: string,
+    params: z.infer<typeof SetStatusParamsSchema>
+  ): Record<string, unknown> {
+    const { managed } = this.requireOwned(pluginId, params.topicId);
+    const next: ManagedTopicStatusRecord | undefined =
+      params.text === undefined || params.text === null
+        ? undefined
+        : params.tooltip !== undefined && params.tooltip !== null
+          ? { text: params.text, tooltip: params.tooltip }
+          : { text: params.text };
+    const changed = !sameManagedStatus(managed.status, next);
+    if (changed) {
+      this.deps.store.setManagedStatus(params.topicId, next);
+      this.notifyControlListeners();
+    }
+    return {
+      topicId: params.topicId,
+      ...(next ? { status: next } : {}),
       changed,
     };
   }
@@ -2538,6 +2655,10 @@ export function createTopicsManageCapability(manager: PluginTopicManager): Plugi
         paramsSchema: SetVisibilityParamsSchema,
         sideEffect: true,
         handler: (params, ctx) => manager.setTopicVisibility(ctx.pluginId, params),
+      }),
+      [TOPICS_METHODS.setStatus]: defineCapabilityMethod({
+        paramsSchema: SetStatusParamsSchema,
+        handler: (params, ctx) => manager.setTopicStatus(ctx.pluginId, params),
       }),
     },
   };

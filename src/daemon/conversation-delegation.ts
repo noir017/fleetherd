@@ -53,8 +53,6 @@ export interface OpenTaskOptions {
   model?: string;
   /** The agent's own settings by id (`task-new --option`), applied after the model. */
   options?: Record<string, string>;
-  /** A reply handed over with the task, as `task-send --forward` attaches one (the review loop's first review). */
-  forward?: { heading: string; text: string };
 }
 
 /** How an iteration's agent starts its next piece of work (ConversationDelegation.renewTask). */
@@ -358,7 +356,7 @@ export class ConversationDelegation {
     // createThread announced the topic before bind/cwd were recorded, caching the default dir.
     adapter.workbench?.refreshWorkdir(opened);
     await this.applyTaskChoices(conv.key, opts, adapter, opened);
-    await this.handTo(conv.key, opts.platform, opened, opts.text, opts.header, opts.forward ? { forward: opts.forward } : {});
+    await this.handTo(conv.key, opts.platform, opened, opts.text, opts.header, {});
     // `name`, not the bare title: formatLaneTitle normalises it, and the card must match the topic.
     return { key: conv.key, address: opened, title: name };
   }

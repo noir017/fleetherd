@@ -1,6 +1,5 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import { bumpedScore, type FrecencyStat } from '../core/frecency.js';
+import { StateFile } from '../platform/state-file.js';
 
 /**
  * How often each directory has been chosen with `/cd` (`<configDir>/workdir-usage.json`).
@@ -27,16 +26,23 @@ import { bumpedScore, type FrecencyStat } from '../core/frecency.js';
  */
 export class WorkdirUsageStore {
   private map = new Map<string, FrecencyStat>();
+  private readonly stateFile: StateFile;
 
-  constructor(private readonly file: string) {
-    try {
-      const raw = JSON.parse(fs.readFileSync(this.file, 'utf8')) as Record<string, unknown>;
-      for (const [key, value] of Object.entries(raw)) {
-        const stat = toStat(value);
-        if (stat) this.map.set(key, stat);
-      }
-    } catch {
-      /* first run or corrupt file: start with no history, i.e. alphabetical order */
+  constructor(file: string) {
+    this.stateFile = new StateFile(file, {
+      tag: 'workdir',
+      unsaved: 'directory usage updates will not be saved',
+      lost: 'Directory ranking fell back to alphabetical order.',
+    });
+    const res = this.stateFile.read();
+    if ('missing' in res) return;
+    if ('damage' in res) {
+      this.stateFile.recover(res.damage, () => this.flush());
+      return;
+    }
+    for (const [key, value] of Object.entries(res.data)) {
+      const stat = toStat(value);
+      if (stat) this.map.set(key, stat);
     }
   }
 
@@ -62,8 +68,7 @@ export class WorkdirUsageStore {
 
   private flush(): void {
     try {
-      fs.mkdirSync(path.dirname(this.file), { recursive: true });
-      fs.writeFileSync(this.file, JSON.stringify(Object.fromEntries(this.map), null, 2) + '\n');
+      this.stateFile.write(JSON.stringify(Object.fromEntries(this.map), null, 2) + '\n');
     } catch (e) {
       // Warn, never throw: this is a ranking hint, and failing a directory change over one would
       // trade a working feature for a cosmetic one.

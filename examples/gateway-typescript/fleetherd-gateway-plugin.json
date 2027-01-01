@@ -6,5 +6,49 @@
   "entry": {
     "runtime": "node",
     "path": "dist/index.js"
+  },
+  "capabilities": {
+    "required": ["sessions.actions"]
+  },
+  "contributes": {
+    "sessionActions": [
+      {
+        "id": "echo.say",
+        "title": "Echo a message with optional uppercase and repeat"
+      }
+    ],
+    "cli": {
+      "name": "echo-ts",
+      "description": "Echo example plugin CLI",
+      "subcommands": [
+        {
+          "name": "say",
+          "action": "echo.say",
+          "description": "Echo a message back with caller context",
+          "args": [
+            {
+              "name": "message",
+              "type": "string",
+              "required": true,
+              "description": "Message to echo"
+            }
+          ],
+          "options": [
+            {
+              "name": "upper",
+              "short": "u",
+              "type": "boolean",
+              "description": "Convert message to uppercase"
+            },
+            {
+              "name": "repeat",
+              "short": "r",
+              "type": "integer",
+              "description": "Number of times to repeat (default 1)"
+            }
+          ]
+        }
+      ]
+    }
   }
 }

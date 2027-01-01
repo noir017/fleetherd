@@ -17,7 +17,7 @@ import type { IterateService } from './iterate-service.js';
 
 export const CROSS_SESSION_WINDOW_MS = 60_000;
 export const CROSS_SESSION_MAX_PER_WINDOW = 5;
-export const CROSS_SESSION_MAX_HOPS = 3;
+export const CROSS_SESSION_MAX_HOPS = 20;
 
 export interface CrossSessionGuardOptions {
   windowMs?: number;
@@ -29,7 +29,7 @@ export interface CrossSessionGuardOptions {
 /**
  * In-memory anti-loop & rate-limit circuit breaker for `sessions send`:
  * - caps sends from any single source conversation within a sliding window (default 5 per 60s);
- * - caps consecutive hops between any unordered pair `{A, B}` without human input (default 3);
+ * - caps consecutive hops between any unordered pair `{A, B}` without human input (default 20);
  * - tracks per-conversation `'first'` confirmations under `delegation.confirm`.
  */
 export class CrossSessionGuard {

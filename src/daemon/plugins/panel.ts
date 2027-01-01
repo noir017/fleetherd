@@ -3,8 +3,10 @@ import path from 'node:path';
 import { secrets } from '../../config/redact.js';
 import type { Locale } from '../../core/i18n/index.js';
 import { tPlugins } from '../../core/i18n/plugins.js';
+import type { LocalizedText } from '../../core/localized-text.js';
 import type {
   GatewayPluginDetail,
+  GatewayPluginCliView,
   GatewayPluginListItem,
   GatewayPluginListFieldView,
   GatewayPluginListRowView,
@@ -29,6 +31,7 @@ import {
   type PluginSettingsUpdateResult,
   type PluginSettingsView,
 } from './settings.js';
+import type { PluginCliEntry } from './plugin-cli-manager.js';
 import type { PluginServicesView } from './services.js';
 import type { PluginToolsView } from './plugin-tools.js';
 import type { GatewayPluginSnapshot, GatewayPluginSupervisor } from './supervisor.js';
@@ -250,6 +253,49 @@ function toToolsView(
   };
 }
 
+function toCliView(
+  entry: PluginCliEntry,
+  knownPath: string | undefined,
+  redact: (value: string) => string
+): GatewayPluginCliView {
+  const notices: string[] = [];
+  if (entry.collision) {
+    let raw: string;
+    switch (entry.collision.reason) {
+      case 'gateway_command':
+        raw = `Command "${entry.name}" was skipped because it collides with gateway command "${entry.collision.detail}".`;
+        break;
+      case 'plugin_command':
+        raw = `Command "${entry.name}" was skipped because it collides with earlier plugin "${entry.collision.detail}".`;
+        break;
+      case 'path_command':
+        raw = `Command "${entry.name}" was skipped because an executable with the same name already exists on PATH (${entry.collision.detail}).`;
+        break;
+    }
+    notices.push(sanitizePanelText(raw, knownPath, redact));
+  }
+  for (const skip of entry.remoteSkips ?? []) {
+    notices.push(
+      sanitizePanelText(
+        `Command "${entry.name}" was skipped on host "${skip.host}" because an executable with the same name already exists on PATH (${skip.path}).`,
+        knownPath,
+        redact
+      )
+    );
+  }
+  return {
+    name: entry.name,
+    ...(entry.cli.description ? { description: entry.cli.description } : {}),
+    status: entry.status,
+    subcommands: entry.cli.subcommands.map((sub) => ({
+      name: sub.name,
+      action: sub.action,
+      ...(sub.description ? { description: sub.description } : {}),
+    })),
+    notices,
+  };
+}
+
 function resolveEntries(supervisor: GatewayPluginSupervisor): ResolvedPluginEntry[] {
   const seenFallbackKeys = new Map<string, number>();
   return supervisor.list().map((snapshot) => {
@@ -263,13 +309,13 @@ function resolveEntries(supervisor: GatewayPluginSupervisor): ResolvedPluginEntr
   });
 }
 
-function displayNameForPlugin(snapshot: GatewayPluginSnapshot, dirName: string, id: string): string {
+function displayNameForPlugin(snapshot: GatewayPluginSnapshot, dirName: string, id: string): LocalizedText {
   return snapshot.name ?? (dirName || snapshot.configId || id);
 }
 
 function mapViewSummaries(
   views: GatewayPluginSnapshot['views']
-): { readonly views: readonly { readonly id: string; readonly title: string; readonly place: GatewayPluginViewPlace }[] } | Record<string, never> {
+): { readonly views: readonly { readonly id: string; readonly title: LocalizedText; readonly place: GatewayPluginViewPlace }[] } | Record<string, never> {
   if (!views || views.length === 0) return {};
   return { views: views.map((v) => ({ id: v.id, title: v.title, place: v.place })) };
 }
@@ -477,12 +523,17 @@ export function buildGatewayPluginsPanel(
         entry.snapshot.id && typeof supervisor.viewTools === 'function'
           ? supervisor.viewTools(entry.snapshot.id)
           : undefined;
+      const cliView =
+        entry.snapshot.id && typeof supervisor.viewCli === 'function'
+          ? supervisor.viewCli(entry.snapshot.id)
+          : undefined;
       const plugin = toListItem(entry, view, redact);
       return {
         plugin,
         ...(view ? { settings: toSettingsView(view, redact) } : {}),
         ...(servicesView ? { services: toServicesView(servicesView, entry.snapshot.path, redact) } : {}),
         ...(toolsView ? { tools: toToolsView(toolsView, entry.snapshot.path, redact) } : {}),
+        ...(cliView ? { cli: toCliView(cliView, entry.snapshot.path, redact) } : {}),
       };
     },
 

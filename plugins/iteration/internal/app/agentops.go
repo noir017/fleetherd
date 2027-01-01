@@ -180,7 +180,7 @@ func mergeForm(c store.Config, given map[string]json.RawMessage) map[string]json
 		m := *c.Manager
 		form.Manager = &m
 	}
-	if len(c.Commands.Prepare) > 0 || len(c.Commands.Check) > 0 || len(c.Commands.Post) > 0 {
+	if len(c.Commands.Check) > 0 {
 		cmds := c.Commands
 		form.Commands = &cmds
 	}

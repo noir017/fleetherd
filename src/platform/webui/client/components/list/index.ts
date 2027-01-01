@@ -750,6 +750,7 @@ export function attachListNavigation(opts: DomListNavigationOptions): DomListNav
         return;
       }
       if (!row || !currentId) return;
+      if (ev.target !== row) return;
       if (ev.key === ' ') {
         ev.preventDefault();
         toggleId(currentId, ev.shiftKey);

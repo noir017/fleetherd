@@ -43,11 +43,11 @@ describe('features/palette/format', () => {
     ).toBe('Split Editor');
     expect(
       formatCommandTitle({
-        id: 'reviews.refresh',
+        id: 'skills.refresh',
         run: () => undefined,
-        meta: { title: 'Refresh Reviews' },
+        meta: { title: 'Refresh Skills' },
       }),
-    ).toBe('Refresh Reviews');
+    ).toBe('Refresh Skills');
   });
 
   it('ranks topics by active, running/asking, starred, then recency and includes platform/status metadata', () => {
@@ -109,9 +109,9 @@ describe('features/palette/format', () => {
         meta: { title: 'Quick Open Topic', category: 'Palette', keybinding: 'Mod+K' },
       },
       {
-        id: 'reviews.refresh',
+        id: 'skills.refresh',
         run: () => undefined,
-        meta: { title: 'Refresh Reviews' },
+        meta: { title: 'Refresh Skills' },
       },
     ];
 
@@ -119,7 +119,7 @@ describe('features/palette/format', () => {
     expect(cmdItems.map((c) => c.id)).toEqual([
       'workbench.action.splitEditor',
       'palette.quickOpenTopic',
-      'reviews.refresh',
+      'skills.refresh',
     ]);
     expect(cmdItems[0]?.group).toBe('Layout');
     expect(cmdItems[0]?.shortcut).toBe('Ctrl+\\');

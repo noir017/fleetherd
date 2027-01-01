@@ -204,16 +204,16 @@ what a task IS: `--prompt` on a bash task, `--bash` on a prompt task, `--session
 (the context's, as for add). What the task had carries over only where its new shape keeps a place
 for it — `SHAPE_SETTINGS`, the table of which settings each of bash/fixed/new/daily keeps, checked
 against `buildTask` setting by setting in the tests and handed to the web UI's form so it shows the
-same fields. A fixed-session task keeps its original 24 h window only while it stays a fixed session
-in the same conversation; one that becomes fixed (from another mode, or moved to another
-conversation) gets add's window from the edit, and one that stops being fixed has none. A changed
+same fields. A changed
 time rule resets `lastPlannedAt` to now, so an edit never catches up a run that never existed; an
 unchanged one keeps it — a change of kind or target included — so an edit cannot swallow a due run.
 A daily task whose agent, directory or target changes, or that stops being daily, drops today's
 `daySession`, because the topic keeps its agent and was opened under the old target: the next run
 opens a new topic for the rest of the day. `decide` is the whole
-timing policy: the next planned time strictly after the last one handled, catch-up to the
-LATEST missed time within an hour, a fixed-session window of 24 h. Times are computed with
+timing policy: the next planned time strictly after the last one handled, and catch-up to the
+LATEST missed time within an hour. Fixed-session tasks no longer expire; legacy `expiresAt` fields
+in `schedules.json` are ignored for active/paused tasks, while already-`expired` tasks remain ended.
+Times are computed with
 [croner](https://github.com/hexagon/croner) (MIT, no dependencies, time-zone and DST aware) given
 an explicit reference date; nothing here reads a clock, and croner is constructed without a
 callback so it arms no timer. `--at` accepts relative (`+30m`), clock (`08:00`, the next time the
@@ -227,7 +227,7 @@ after midnight still joins the day it was meant for.
 `withReason` is the rule on a prompt that comes back to a conversation long after its last turn: by then the
 model's cache of it has most likely expired, and the run pays for the whole conversation again. A
 fixed-session prompt with a gap over the context's `longGap.limitMs` (`schedule.keepContextMs`) — up to its
-first run, or between two in its window — is refused once, with a new session as the way out and
+first run, or between two consecutive runs — is refused once, with a new session as the way out and
 `--keep-context "<why>"` as the way through; a reason is kept on the task (`keepContext`) for the card and
 `schedule show` for as long as there is such a gap. It looks at times alone: no harness, no agent's cache
 figures. `asker` says who gave the task: a person is never refused, and a caller from outside, which has no
@@ -260,7 +260,7 @@ timeout, output rule, wake prompt) are in the data and left out of the text.
 
 An update is told against the task the edit started from. `taskChanges` names every field an edit
 can change that differs — text, time, name, kind, agent, model, session, target, notify targets,
-tags, directory, machine, timeout, output rule, wake settings, window, the reason for a long gap — and never run state. The
+tags, directory, machine, timeout, output rule, wake settings, the reason for a long gap — and never run state. The
 card lists them under its header, marks each row changed (with its old value) or not, and for a
 changed text carries `lineDiff`: removed lines before added ones, two lines of context, longer
 unchanged runs as one `skip`, and past 250k cells the middle said as all removed then all added.
@@ -667,9 +667,10 @@ submit(job) ─▶ [ per-chat FIFO ] ─▶ bucket (chat) ─▶ bucket (instanc
 - **Keyed on `<platformInstance>:<channel>`, never the thread.** A Telegram forum topic
   shares its parent chat's flood budget; keying by lane would hand every topic a full
   allowance and reproduce the flood one level down. The exception is a platform that declares
-  `paceByLane` — the web UI, which has no flood budget at all and puts every topic on one
-  channel, so on the channel key a menu tap in one topic queued behind every other topic's
-  streaming. `daemon/paced-adapter.ts` builds the key; this module only sees the string.
+  `paceByLane`, which gives each thread its own budget. A platform with no remote flood limit
+  at all — the web UI — declares `unpaced` instead, so `daemon/paced-adapter.ts` bypasses
+  this module altogether and lets the room's own hold queue coalesce streaming edits.
+  `daemon/paced-adapter.ts` builds the key; this module only sees the string.
 - **Token bucket, not a fixed interval.** An idle chat writes immediately; a busy one
   paces. `burst` is sized so a whole ordinary turn goes out with no delay at all and only
   sustained traffic is metered — the failure this exists to prevent was hundreds of writes,
@@ -687,10 +688,10 @@ submit(job) ─▶ [ per-chat FIFO ] ─▶ bucket (chat) ─▶ bucket (instanc
   untouched, which is what makes "a progress update is never lost" structural rather than
   lucky.
 - **An idle lane is forgotten** (since 2.47.0). Under `paceByLane` every web UI topic — each
-  sub-agent's, each scheduled run's — is a lane, so the map grew for the daemon's whole life. At
-  most once a minute, `submit` drops the lanes a fresh one would equal: nothing queued or running,
-  no timer, not paused, bucket full. A paused lane or one still refilling is kept, or forgetting it
-  would hand the chat a fresh allowance.
+  lane gets its own entry, so a platform with many transient lanes would grow the map for the
+  daemon's whole life. At most once a minute, `submit` drops the lanes a fresh one would equal:
+  nothing queued or running, no timer, not paused, bucket full. A paused lane or one still
+  refilling is kept, or forgetting it would hand the chat a fresh allowance.
 
 The pacer is pure; `daemon/paced-adapter.ts` applies it to every `PlatformAdapter` method
 and is the one place a `RateLimitedError` becomes a lane pause.
@@ -1074,8 +1075,6 @@ The editable set is deliberately narrow (`model` expands to one row per configur
 | `stream` | `stream.enabled` | `on` / `off` | **now** — `TurnRunner` resolves the delivery mode per turn |
 | `voice` | `voice.confirm` | `on` / `off` | **now** — read when each transcript is ready. A row only where a `voice:` block exists |
 | `cleanup` | `voice.cleanup` | `on` / `off` | **now** — read when each voice note's transcription starts. A row only where a `voice:` block exists |
-| `review.agent` | `review.agent` | `off`, or a configured `agy` agent id | **now** — `ReviewService.reviewer()` re-reads it at the start of every sweep (within a minute) |
-| `review.model` | `review.model` | the reviewer's reported list, any name, or `-` to follow its own | **now** — read before each review |
 | `iterate.<role>.agent` | `iterate.<role>.agent` | a configured agent id, or `-` for the default agent | **the role's next conversation** — `resolveRole` reads it when one starts. A new agent takes the model and effort with it |
 | `iterate.<role>.model`, `.effort` | the same path | the agent's reported models or levels, any name, or `-` to clear | the same. A row only once the role has an agent |
 

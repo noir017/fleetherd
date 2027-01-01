@@ -1,5 +1,5 @@
-// Package app is the plugin's front door: the page's view calls, the agents' session actions and tools, the
-// supervision service and the gateway's events all come in here and go to the engine.
+// Package app is the plugin's front door: the page's view calls, the agents' session actions and tools,
+// and the gateway's events all come in here and go to the engine.
 package app
 
 import (
@@ -12,7 +12,6 @@ import (
 	"time"
 
 	sdk "github.com/noir017/fleetherd/sdk/go"
-	"github.com/noir017/fleetherd/sdk/go/memory"
 
 	"github.com/noir017/fleetherd/plugins/iteration/internal/engine"
 	"github.com/noir017/fleetherd/plugins/iteration/internal/store"
@@ -25,8 +24,8 @@ const (
 
 // Capabilities are what the plugin asks the gateway for when it starts; the manifest lists the same.
 var Capabilities = []string{
-	"agents.health", "events.subscribe", "grants.scope", "operations.query", "services.provide", "sessions.actions",
-	"topics.manage", "triggers.manage", "ui.entries", "ui.views", "workspace.exec", "workspace.files",
+	"agents.health", "events.subscribe", "grants.scope", "operations.query", "sessions.actions",
+	"topics.manage", "triggers.manage", "ui.cards", "ui.entries", "ui.views", "workspace.exec", "workspace.files",
 }
 
 type App struct {
@@ -37,11 +36,9 @@ type App struct {
 	p     *sdk.Plugin
 	eng   *engine.Engine
 	st    *store.Store
-	mem   *memory.Store
 	err   error
 
 	previews *previews
-	publish  func(ctx context.Context, params sdk.ServicePublishParams) error
 	listAgents func(ctx context.Context) ([]agentOption, error)
 
 	pushMu  sync.Mutex
@@ -69,9 +66,6 @@ func (a *App) Handlers() (map[string]sdk.Handler, error) {
 		sdk.MethodViewsAsset:     assets,
 		sdk.MethodEventsDeliver:  a.eventsDeliver,
 		sdk.MethodSessionsCall:   a.sessionCall,
-		sdk.MethodServicesInvoke: a.serviceInvoke,
-		sdk.MethodServicesAuthorize: a.serviceAuthorize,
-		sdk.MethodServicesSnapshot:  a.serviceSnapshot,
 	}, nil
 }
 
@@ -97,14 +91,8 @@ func (a *App) start(ctx context.Context, p *sdk.Plugin) error {
 	if err != nil {
 		return err
 	}
-	mem, err := memory.Open(ctx, dir)
-	if err != nil {
-		_ = st.Close()
-		return err
-	}
 	a.st = st
-	a.mem = mem
-	a.eng = engine.New(engine.Options{Store: st, Memory: mem, Gateway: p, Logf: a.logf, Changed: a.push})
+	a.eng = engine.New(engine.Options{Store: st, Gateway: p, Logf: a.logf, Changed: a.push})
 	if _, err := p.Call(ctx, sdk.MethodEventsSubscribe, map[string]any{"source": sdk.EventSourceGatewayTopics}); err != nil {
 		a.logf("subscribe to topic events: %v; sessions are checked on a timer instead", err)
 	}
@@ -128,9 +116,6 @@ func (a *App) Stop() {
 	}
 	if a.st != nil {
 		_ = a.st.Close()
-	}
-	if a.mem != nil {
-		_ = a.mem.Close()
 	}
 }
 
@@ -208,15 +193,6 @@ func (a *App) eventsDeliver(ctx context.Context, raw json.RawMessage) (any, erro
 			if err := eng.TurnEnded(ctx, ev.ID, turn); err != nil {
 				return nil, err
 			}
-		case sdk.EventTopicControlChanged:
-			var cev engine.ControlEvent
-			if err := json.Unmarshal(ev.Data, &cev); err != nil || cev.TopicID == "" {
-				a.logf("event %s: unreadable control event: %v", ev.ID, err)
-				continue
-			}
-			if err := eng.ControlChanged(ctx, cev); err != nil {
-				return nil, err
-			}
 		}
 	}
 	return map[string]any{}, nil
@@ -272,21 +248,6 @@ func (a *App) push(iid string) {
 			}
 		}
 	})
-}
-
-func (a *App) publishEvent(ctx context.Context, params sdk.ServicePublishParams) {
-	var err error
-	switch {
-	case a.publish != nil:
-		err = a.publish(ctx, params)
-	case a.p != nil:
-		_, err = a.p.PublishServiceEvent(ctx, params)
-	default:
-		return
-	}
-	if err != nil {
-		a.logf("publish %s/%s: %v", params.Service, params.Event, err)
-	}
 }
 
 // rpcError turns an engine refusal into what the caller is told; anything else is logged and kept vague.

@@ -1355,7 +1355,7 @@ describe('webui page: sub-agent bubbles', () => {
       sub('m2', renderWebToolLines('🔔 a — done.'), 'report'),
     ];
     await first.emit(sync(T, messages, [T]));
-    await saved();
+    await saved(first, T);
     first.window.close();
 
     const again = await open({ url: at, idb: first.idb });
@@ -1552,7 +1552,7 @@ describe('webui page: side questions (/btw)', () => {
     const messages = [asked('w1', 'which branch?'), answer('w2', 'w1', '<p>↪ btw: which branch?</p><p>feat/x</p>'), message('w3', '<p>next</p>')];
     const first = await open({ url: at });
     await first.emit(sync(T, messages, [T]));
-    await saved();
+    await saved(first, T);
     first.window.close();
 
     const again = await open({ url: at, idb: first.idb });

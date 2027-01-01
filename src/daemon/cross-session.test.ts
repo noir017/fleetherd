@@ -69,6 +69,41 @@ describe('CrossSessionGuard', () => {
     expect(guard.check('B', 'A')).toBeUndefined();
   });
 
+  it('allows 20 consecutive default hops between A and B, rejects the 21st with 20, resets on human input, and keeps 5/min rate limit', () => {
+    let now = 10_000;
+    const guard = new CrossSessionGuard({ now: () => now });
+
+    // Default per-minute rate limit remains 5 per source conversation.
+    for (let i = 0; i < 5; i++) {
+      expect(guard.check('rate-src', `dst-${i}`)).toBeUndefined();
+      guard.record('rate-src', `dst-${i}`);
+    }
+    const rateRefusal = guard.refusal('rate-src', 'dst-5');
+    expect(rateRefusal?.message).toMatch(/already sent 5 cross-session messages in the last 60s/);
+    expect(rateRefusal?.vars).toEqual({ count: 5, seconds: 60 });
+
+    // Default hop limit allows 20 consecutive alternating messages across A <-> B.
+    for (let i = 0; i < 20; i++) {
+      const [from, to] = i % 2 === 0 ? ['A', 'B'] : ['B', 'A'];
+      if (i > 0 && i % 10 === 0) now += 60_001;
+      expect(guard.check(from, to)).toBeUndefined();
+      guard.record(from, to);
+    }
+
+    // 21st consecutive message is refused with count 20 (advance clock so rate limit does not mask hop limit).
+    now += 60_001;
+    const hopRefusal = guard.refusal('A', 'B');
+    expect(hopRefusal?.message).toMatch(/hop limit reached \(20 consecutive messages/);
+    expect(hopRefusal?.note).toBe('relay_failed_hops');
+    expect(hopRefusal?.vars).toEqual({ count: 20 });
+    expect(guard.check('B', 'A')).toMatch(/hop limit reached \(20 consecutive messages/);
+
+    // Human speaks in A -> resets A <-> B counter.
+    guard.resetFor('A');
+    expect(guard.check('A', 'B')).toBeUndefined();
+    expect(guard.check('B', 'A')).toBeUndefined();
+  });
+
   it('tracks first-tier confirmations and clears on forgetConfirmations or tier change', () => {
     const guard = new CrossSessionGuard();
     expect(guard.isConfirmedOnce('A', 'first')).toBe(false);
@@ -526,7 +561,7 @@ describe('deliverCrossSession', () => {
       const failing = (error: Error) => (r: ReturnType<typeof createRig>) => void vi.mocked(r.ctx.registry.handTo).mockRejectedValueOnce(error);
       const cases: Array<[(r: ReturnType<typeof createRig>) => void, RegExp, RegExp]> = [
         [(r) => [1, 2, 3, 4, 5].forEach((n) => r.crossSessionGuard.record(r.sourceKey, `other-${n}`)), /60 秒内已经给别的话题发过 5 条/, /^rate limit reached/],
-        [(r) => [1, 2, 3].forEach(() => r.crossSessionGuard.record(r.targetKey, r.sourceKey)), /连着互发了 3 条/, /hop limit reached/],
+        [(r) => Array.from({ length: 20 }).forEach(() => r.crossSessionGuard.record(r.targetKey, r.sourceKey)), /连着互发了 20 条/, /hop limit reached \(20 consecutive/],
         [failing(new GatewayRestarting('the gateway is restarting')), /网关正在重启/, /^the gateway is restarting$/],
         [failing(new Error('HTTP 502')), /^HTTP 502$/, /^HTTP 502$/],
       ];

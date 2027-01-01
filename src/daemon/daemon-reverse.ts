@@ -8,7 +8,7 @@ import {
   type ConversationAddress,
 } from '../core/conversation.js';
 import { DEFAULT_LIST_LIMIT, DEFAULT_SEARCH_LIMIT, type HistoryStore } from '../history/store.js';
-import type { FetchFileResult, IpcAction, IterateAskedAction, IterateListAskedAction, PluginActionsResult, PluginCallResult, PluginToolsResult, ScheduleOpResult, ScheduleTaskView, VoiceLogResult } from '../ipc/protocol.js';
+import type { FetchFileResult, IpcAction, IterateAskedAction, IterateListAskedAction, PluginActionsResult, PluginCallResult, PluginCliSpecResult, PluginToolsResult, ScheduleOpResult, ScheduleTaskView, VoiceLogResult } from '../ipc/protocol.js';
 import { PRIVATE_NO_SKILLS } from '../ipc/tools.js';
 import {
   DEFAULT_ASK_TIMEOUT_MS as PROTOCOL_DEFAULT_ASK_TIMEOUT_MS,
@@ -92,9 +92,9 @@ export type SessionsQuery = Extract<IpcAction, { kind: keyof typeof SESSIONS_QUE
 type SessionsAction = SessionsQuery | Extract<IpcAction, { kind: 'sessions-send' }>;
 const isSessionsAction = (a: IpcAction): a is SessionsAction => a.kind in SESSIONS_QUERY_KINDS || a.kind === 'sessions-send';
 
-type PluginAction = Extract<IpcAction, { kind: 'plugin-call' | 'plugin-tools' | 'plugin-actions' }>;
+type PluginAction = Extract<IpcAction, { kind: 'plugin-call' | 'plugin-tools' | 'plugin-actions' | 'plugin-cli-spec' }>;
 const isPluginAction = (a: IpcAction): a is PluginAction =>
-  a.kind === 'plugin-call' || a.kind === 'plugin-tools' || a.kind === 'plugin-actions';
+  a.kind === 'plugin-call' || a.kind === 'plugin-tools' || a.kind === 'plugin-actions' || a.kind === 'plugin-cli-spec';
 
 type TaskAction = Extract<IpcAction, { kind: `task-${string}` }>;
 type IterateAction = Extract<IpcAction, { kind: `iterate-${string}` }>;
@@ -314,12 +314,15 @@ export class DaemonReverse {
       external: boolean;
     },
     signal?: AbortSignal
-  ): Promise<PluginCallResult | PluginToolsResult | PluginActionsResult> {
+  ): Promise<PluginCallResult | PluginToolsResult | PluginActionsResult | PluginCliSpecResult> {
     if (action.kind === 'plugin-tools') {
       return this.handlePluginTools(source.conversationId, source.external);
     }
     if (action.kind === 'plugin-actions') {
       return this.handlePluginActions(source.conversationId, source.external, action.plugin);
+    }
+    if (action.kind === 'plugin-cli-spec') {
+      return this.handlePluginCliSpec(source.conversationId, source.external, action.command);
     }
     return this.handlePluginCall(
       action,
@@ -353,6 +356,20 @@ export class DaemonReverse {
       throw new Error('plugin-actions requires an active gateway agent session');
     }
     return { plugins: this.ctx.plugins?.listSessionActions(conversation, plugin) ?? [] };
+  }
+
+  private handlePluginCliSpec(
+    conversation: ConversationId | undefined,
+    external: boolean,
+    command: string
+  ): PluginCliSpecResult {
+    if (external || !conversation) {
+      throw new Error('plugin-cli-spec requires an active gateway agent session');
+    }
+    if (!this.ctx.plugins) {
+      return { found: false, error: `plugin CLI command "${command}" is not available` };
+    }
+    return this.ctx.plugins.lookupCliSpec(command);
   }
 
   private async handlePluginCall(
