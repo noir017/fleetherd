@@ -191,8 +191,6 @@ export class ScheduleService {
     private readonly lastReplyOf?: (key: ConversationId, since: number) => string | undefined,
     /** What a sub-agent's parent hears of the runs in the sub-agent's own topic (Delegation). */
     private readonly subAgents?: ScheduleSubAgentHooks,
-    /** The conversation of an iteration's topic, and since when it is on its present piece of work (IterateService.at). */
-    private readonly iterationAt: (platform: string, address: ConversationAddress) => { key: ConversationId; since: number } | undefined = () => undefined,
     private readonly onRunFailed?: (info: {
       taskId: string;
       taskName: string;
@@ -405,24 +403,8 @@ export class ScheduleService {
   }
 
   /**
-   * Refuse a task that would run or post in an iteration's topic: its agents take work from it alone,
-   * and words timed into the checker's would defeat the check (AGENTS.md security invariant 6). But what
-   * the agent there arranges for itself, a command it waits for above all. `by` is whoever asks now; a
-   * run that falls due has only the task to go by.
-   */
-  private assertNotIteration(task: ScheduleTask, by?: ChangedBy): void {
-    const places = [{ platform: task.target.platform, address: targetAddress(task) }];
-    for (const n of task.notifyChannels ?? []) places.push({ platform: n.platform, address: n.thread ? { channel: n.channel, thread: n.thread } : { channel: n.channel } });
-    for (const { platform, address } of places) {
-      const its = this.iterationAt(platform, address);
-      if (!its || (task.createdBy.conversation === its.key && (!by || (by.caller === its.key && !by.external)))) continue;
-      throw new Error(`"${formatTarget(platform, address)}" belongs to an iteration, whose agents get their work from it alone; no scheduled task of anybody else's can run or post there`);
-    }
-  }
-
-  /**
    * Refuse a command on the gateway's own machine to anyone but a person, an agent that runs there,
-   * or (when `delegation.confirm: false`) an own agent on a remote host (AGENTS.md security invariant 5).
+   * or (when `delegation.confirm: false`) an own agent on a remote host (AGENTS.md security invariants 5 & 6).
    * Non-hosted external callers and removed agents are always refused. Judged by the machine the finished
    * task names, so an explicit `--host gateway` and every default that ends there are one case.
    * `before` is the task an edit starts from: a change that leaves what runs, and where, alone passes.
@@ -440,7 +422,6 @@ export class ScheduleService {
   /** The model check, then the write and the card — the end of both adds. */
   private async commitAdd(given: ScheduleTask, by: ChangedBy): Promise<Committed> {
     this.assertNotCoordinationTopic(given);
-    this.assertNotIteration(given, by);
     this.assertMayRunOnGateway(given, by);
     const task = await this.withListedModel(given, by.caller);
     this.scheduler.add(task);
@@ -550,7 +531,6 @@ export class ScheduleService {
     by: ChangedBy
   ): Promise<Committed> {
     this.assertNotCoordinationTopic(given);
-    this.assertNotIteration(given, by);
     const named = input.model !== undefined || input.agent !== undefined;
     const next = named ? await this.withListedModel(given, by.caller) : given;
     const current = this.scheduler.get(task.id);
@@ -951,7 +931,6 @@ export class ScheduleService {
     if (op === 'run') {
       const task = this.scheduler.get(id);
       if (task) this.assertNotCoordinationTopic(task);
-      if (task) this.assertNotIteration(task);
       const started = this.scheduler.runNow(id);
       if (typeof started === 'string') throw new Error(started);
       return this.viewOf(started.task, now, { here: caller });
@@ -980,7 +959,7 @@ export class ScheduleService {
   async runTask(id: string, caller: ConversationId | undefined, waitMs: number | undefined, external = false): Promise<ScheduleOpResult> {
     const before = this.scheduler.get(id);
     if (before) this.assertNotCoordinationTopic(before);
-    if (before) this.assertNotIteration(before, { caller, external });
+    void external;
     const started = this.scheduler.runNow(id);
     if (typeof started === 'string') throw new Error(started);
     if (waitMs === undefined) return { task: this.viewOf(started.task, this.clock.now(), { here: caller }) };
@@ -1162,8 +1141,7 @@ export class ScheduleService {
   }
 
   /**
-   * The runs no gateway saw the end of, of commands here (`going`) and of connected tasks (`bringing`): what they came to
-   * is lost, and their record says so. One that is on the list all the same was cut off right after that.
+   * The runs no gateway saw the end of, of commands here (`going`): what they came to is lost, and their record says so.
    */
   private recordCutRuns(): void {
     for (const task of this.store.list()) {
@@ -1196,7 +1174,6 @@ export class ScheduleService {
     this.tellingCut++;
     try {
       this.assertNotCoordinationTopic(task);
-      this.assertNotIteration(task);
       const cut: CutRun = { cut: { outcome, stamp, logFile: outcome.logFile }, woke };
       const told = await this.runBash(task, run, platform, going.planned, new AbortController().signal, cut);
       const said = told.error?.endsWith(why) ? told.error : withNote(told.error, why);
@@ -1248,7 +1225,6 @@ export class ScheduleService {
       // opened after it was added: refuse at the run too, never only at add/edit — for a bash task
       // as well, whose output must not be written into the caller's topic either.
       this.assertNotCoordinationTopic(task);
-      this.assertNotIteration(task);
       if (task.run.kind === 'bash') return await this.runBash(task, task.run, platform, planned, signal);
       return await this.runAgent(task, task.run, platform, planned, signal);
     } catch (e) {
@@ -1690,10 +1666,6 @@ export class ScheduleService {
     task: ScheduleTask,
     opts: Parameters<Registry['runScheduledPrompt']>[0]
   ): Promise<{ result: ScheduleRunResult; reply?: string; reported?: string; refused?: true }> {
-    const its = this.iterationAt(opts.platform, opts.address);
-    if (its?.key === opts.key && task.createdAt < its.since) {
-      return { result: toResult({ refused: 'the agent there is on another piece of work by now, and knows nothing of the one this was for' }), refused: true };
-    }
     const run: TurnInFlight = { task };
     const queue = this.inFlight.get(opts.key) ?? [];
     queue.push(run);
@@ -1772,7 +1744,6 @@ export class ScheduleService {
       if (!back || !this.get(task.id)) return;
       // Hours may have passed: the topic can have become another's meanwhile.
       this.assertNotCoordinationTopic(task);
-      this.assertNotIteration(task);
       await held.wake();
     } catch (e) {
       warn('wake its agent was owed', e);
@@ -1829,7 +1800,6 @@ export class ScheduleService {
     if (signal.aborted) return { status: 'interrupted', error: tWorkflows(locale, 'schedule.bash.stopped') };
     // Ten minutes on, the topic can have become another's.
     this.assertNotCoordinationTopic(task);
-    this.assertNotIteration(task);
     if (!host) return undefined;
     const away: HostAway = { host: host.id, sent: false };
     const why = hostAwayText(away, locale);

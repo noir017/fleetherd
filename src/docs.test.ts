@@ -19,7 +19,7 @@ const GUARDS: Readonly<Record<number, readonly string[]>> = {
   1: ['src/daemon/agent-acp.ts', 'src/core/permission-levels.ts', 'src/core/settings.ts'],
   2: ['src/ipc/protocol.ts', 'src/ipc/server.ts', 'src/daemon/handover.ts', 'src/daemon/conversation-token-registry.ts'],
   3: ['src/daemon/attachment-io.ts'],
-  4: ['src/config/load.ts', 'src/daemon/settings-store.ts', 'src/daemon/iterate-repo.ts'],
+  4: ['src/config/load.ts', 'src/daemon/settings-store.ts'],
   5: [
     'src/remote/binaries.ts',
     'src/daemon/remote-hosts.ts',
@@ -29,15 +29,11 @@ const GUARDS: Readonly<Record<number, readonly string[]>> = {
     'src/daemon/skills-repo.ts',
     'src/daemon/schedule-service.ts',
     'src/daemon/shell-run.ts',
-    'src/daemon/iterate-git.ts',
-    'src/daemon/iterate-service.ts',
   ],
   6: [
     'src/daemon/delegation.ts',
     'src/daemon/cross-session.ts',
     'src/daemon/schedule-service.ts',
-    'src/daemon/iterate-service.ts',
-    'src/daemon/iterate-panel.ts',
     'src/daemon/plugins/session-actions.ts',
     'src/daemon/plugins/scope-grants.ts',
   ],
@@ -47,7 +43,7 @@ const GUARDS: Readonly<Record<number, readonly string[]>> = {
     'src/daemon/skills-panel.ts',
     'src/ipc/external-tools.ts',
   ],
-  9: ['src/daemon/file-reach.ts', 'src/daemon/file-panel.ts', 'src/platform/webui/server.ts', 'src/daemon/iterate-panel.ts', 'src/daemon/iterate-page.ts', 'src/daemon/iterate-git.ts'],
+  9: ['src/daemon/file-reach.ts', 'src/daemon/file-panel.ts', 'src/platform/webui/server.ts'],
   10: ['src/daemon/instructions-panel.ts', 'src/daemon/harness/index.ts', 'src/platform/webui/server.ts'],
   11: [
     'src/daemon/external-mcp.ts',

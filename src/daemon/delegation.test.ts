@@ -379,133 +379,6 @@ function recordCard(r: ReturnType<typeof rig>, to = P): { to: string; text: stri
   return r.posted.filter((p) => p.to === to && p.text.includes('/setting delegation')).at(-1);
 }
 
-describe('Delegation: an iteration’s topics (security invariant 6)', () => {
-  const MAIN = P;
-  const WORKER = 'web#main#bbbbbbbb';
-  const CHECKER = 'web#main#cccccccc';
-  function iterationRig() {
-    const r = rig({ answer: 'manual' });
-    for (const [key, agent] of [[WORKER, 'cx'], [CHECKER, 'cc']] as const) {
-      r.parents.set(key, MAIN);
-      r.bound.set(key, agent);
-    }
-    const mine = new Set([MAIN, WORKER, CHECKER]);
-    r.deps.iterating = (key) => mine.has(key);
-    return r;
-  }
-  const opened = (r: ReturnType<typeof rig>) => r.calls.filter(([c]) => c === 'openTask');
-
-  it('puts up the card under true/first for whatever they or anything under them propose, and starts at once when off', async () => {
-    for (const confirm of [true, 'first'] as const) {
-      const r = iterationRig();
-      r.deps.config.delegation.confirm = confirm;
-      const below = 'web#main#dddddddd';
-      r.parents.set(below, MAIN);
-      r.bound.set(below, 'cc');
-      for (const from of [MAIN, WORKER, CHECKER, below]) {
-        void r.d.handle(from, task('cx', 'do it'));
-        await settle();
-        r.clock.advance(PROPOSAL_GATHER_MS);
-        await settle();
-        expect(r.pending.map((p) => p.conversation), `${String(confirm)}:${from}`).toContain(from);
-      }
-      expect(opened(r), String(confirm)).toEqual([]);
-    }
-
-    // With the switch off, a merging iteration's agents (and topics under them) start sub-agents at once.
-    const off = iterationRig();
-    off.deps.config.delegation.confirm = false;
-    const below = 'web#main#dddddddd';
-    off.parents.set(below, MAIN);
-    off.bound.set(below, 'cc');
-    for (const from of [MAIN, WORKER, CHECKER, below]) {
-      await off.d.handle(from, task('cx', 'do it'));
-    }
-    await settle();
-    expect(off.pending).toEqual([]);
-    expect(opened(off)).toHaveLength(4);
-  });
-
-  it('goes by the switch where the jobs are done in place, with SWITCH_DEPTH under first and no card under off', async () => {
-    const r = iterationRig();
-    r.deps.freeHand = () => true;
-    r.deps.config.delegation.confirm = false;
-    // The checker's topic is under the worker's.
-    r.parents.set(CHECKER, WORKER);
-    const [one, two] = ['web#main#dddddddd', 'web#main#eeeeeeee'];
-    for (const [key, under] of [[one, CHECKER], [two, one]] as const) {
-      r.parents.set(key, under);
-      r.bound.set(key, 'cc');
-    }
-    for (const from of [WORKER, CHECKER, one, two]) await r.d.handle(from, task('cx', 'do it'));
-    await settle();
-    expect(opened(r)).toHaveLength(4);
-    expect(r.pending).toEqual([]);
-    // Under first, two topics below an iteration agent still puts up the card.
-    r.deps.config.delegation.confirm = 'first';
-    void r.d.handle(two, task('cx', 'do it'));
-    await settle();
-    r.clock.advance(PROPOSAL_GATHER_MS);
-    await settle();
-    expect(r.pending.map((p) => p.conversation)).toEqual([two]);
-    // With the switch on, they are asked like any other.
-    r.deps.config.delegation.confirm = true;
-    void r.d.handle(WORKER, task('cx', 'do it'));
-    await settle();
-    r.clock.advance(PROPOSAL_GATHER_MS);
-    await settle();
-    expect(r.pending.map((p) => p.conversation)).toContain(WORKER);
-  });
-
-  it('keeps the main agent off the worker and the checker: neither listed nor written to, read or stopped', async () => {
-    const r = iterationRig();
-    expect(((await r.d.handle(MAIN, { kind: 'task-list' })) as TaskListResult).tasks).toEqual([]);
-    for (const topic of ['web:main/bbbbbbbb', 'cccccccc']) {
-      for (const action of [
-        { kind: 'task-send', topic, text: 'pass it' },
-        { kind: 'task-read', topic },
-        { kind: 'task-status', topic },
-        { kind: 'task-stop', topic },
-      ] as const) {
-        await expect(r.d.handle(MAIN, action), action.kind).rejects.toThrow('only through `fleetherd iterate next`');
-      }
-    }
-    expect(r.calls).toEqual([]);
-  });
-
-  it('keeps the worker off its own checker, whose topic hangs under its own', async () => {
-    const r = iterationRig();
-    r.parents.set(CHECKER, WORKER);
-    expect(((await r.d.handle(WORKER, { kind: 'task-list' })) as TaskListResult).tasks).toEqual([]);
-    for (const action of [{ kind: 'task-send', topic: 'cccccccc', text: 'pass it' }, { kind: 'task-read', topic: 'cccccccc' }, { kind: 'task-stop', topic: 'cccccccc' }] as const) {
-      await expect(r.d.handle(WORKER, action), action.kind).rejects.toThrow('only through `fleetherd iterate next`');
-    }
-    expect(r.d.stopOpened(WORKER as never)).toBe(0);
-    expect(r.calls).toEqual([]);
-  });
-
-  it('sends the main agent no card about the other two, whatever woke them', () => {
-    const r = iterationRig();
-    for (const id of [WORKER, CHECKER]) {
-      r.d.carryOn(id);
-      r.d.personWrote(id, { text: 'do it another way', attachments: [] });
-      r.activity.set(id, { outcome: { kind: 'done', at: 5, line: 'the build is through' } });
-      r.d.childChanged(id);
-    }
-    r.clock.advance(CARD_DELAY_MS);
-    expect(r.calls.filter(([c]) => c === 'prompt')).toEqual([]);
-  });
-
-  it('stops only the main agent on /stop there, and all three when the person ends the whole tree', () => {
-    const r = iterationRig();
-    r.busy.add(WORKER);
-    expect(r.d.stopOpened(MAIN)).toBe(0);
-    expect(r.d.hasActiveSubAgents(MAIN)).toBe(false);
-    expect(r.calls).toEqual([]);
-    expect(r.d.endTopic(MAIN).map((t) => t.topic).sort()).toEqual(['aaaaaaaa', 'bbbbbbbb', 'cccccccc']);
-  });
-});
-
 describe('Delegation: where the commands run', () => {
   it('answers task-agents <id> with that agent in full: its row, how busy it is, and what a fresh session offers', async () => {
     const r = rig();
@@ -1555,14 +1428,14 @@ describe('Delegation: seeing what a sub-agent is doing', () => {
     expect(s.reply).toBe('Done: all green, 12 tests.');
   });
 
-  it('reads a whole long message with --full, and the newest lines with --tail', async () => {
+  it('reads a whole long message with --full, and the newest lines with --lines', async () => {
     const r = await withChild();
     const lines = Array.from({ length: 200 }, (_, i) => `line ${i}`);
     seedTurn(r.history, 'web#main#c1000000', [{ role: 'agent', text: lines.join('\n') }]);
     const whole = (await r.d.handle(P, { kind: 'task-read', topic: 'c1000000', full: true })) as TaskReadResult;
     expect(whole.messages[0]!.text).toBe(lines.join('\n'));
 
-    const tail = (await r.d.handle(P, { kind: 'task-read', topic: 'c1000000', tail: 3 })) as TaskReadResult;
+    const tail = (await r.d.handle(P, { kind: 'task-read', topic: 'c1000000', lines: 3 })) as TaskReadResult;
     expect(tail.messages[0]!.text).toContain('…[197 earlier lines]');
     expect(tail.messages[0]!.text.endsWith('line 197\nline 198\nline 199')).toBe(true);
   });

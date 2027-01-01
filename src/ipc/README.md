@@ -170,46 +170,6 @@ conversation, on a topic it opened, named as `topic`. `task-read` reads that top
 conversation library (`history/`), so its `--role`/`--turn`/`--turns`/`--since`/`--grep` are
 `READ_FILTER_OPTIONS`, the same definitions `sessions read` uses.
 
-### `iterate`: hand-ins, one page, five reads, and four things done for the person
-
-`iterate next|ask|none|decline|add|move|pause|unneeded|verdict` is how an iteration's agents hand in (`daemon/iterate-service.ts`). The
-spec checks the shape only and sends the command's words and the text as they are: what a hand-in must
-hold, and who may give it now, is `core/iterate-hand-in.ts` (`parseHandIn`, `refusalOf`), because an agent that
-cannot run commands ends its reply with a block holding the same words and text. The messages those
-agents are sent show the command (`core/i18n/iterate.ts`); `commands/reverse-cli.test.ts` parses every
-one of them, so the two cannot drift. Not a native tool: only the agents of an iteration need it, and each is told in the
-message that starts its turn. Offered to the external entrance only for `trusted: true` callers granted `iterate` on a `hosted` topic, acting as that topic's agent (including hand-in actions `next`, `none`, `ask`, `done`, `unneeded`, `verdict`).
-
-A number after `next` or `decline` is the entry it is about, and only where a text follows it. `move` has all it
-says in its words, so `words` holds up to four, and `pause` may come without a text. In a block the same line is read by
-`parseHandIn` alone, so what the spec does with words that are not quoted it does too, and a test compares them. `next`, `none`,
-`decline` and `add` are taken where jobs are picked, `unneeded` from the worker. In the main topic the ones that change the list have no
-place in the state yet: they are read, checked for who sends them, and answered that they cannot be used yet
-(`takenNow`), so that a command never seems to have worked.
-
-`page` with a text is the main agent's page of what it found out written anew (`iterate-page-write`), taken from no
-other conversation and for no other iteration: the action names none. Without a text it reads
-(`iterate-page`), as do `records`, `jobs`, `list` and `show`. **A single word after `page` is an id, never a
-page**, or `iterate page <id>`, typed after the pattern of `show <id>`, would leave a main agent with that
-id for its whole memory. What a read or a write answers is written by the daemon
-(`daemon/iterate-page.ts`), in the person's language, and printed as it is. A page that was not saved
-because it had been changed is answered with the page as it is now, so it is a result and no error, which
-would be one quoted line; `refused` makes the command exit with 1 all the same.
-
-Who may read what is the daemon's (`IterateService.look`). The agent doing the job gets neither page nor
-records nor the list of jobs, and `show` without the direction, the page and the settings: the person may have written there what only its
-check is to go by, and a record says how its job is checked. It keeps that agent from coming across them and is no more than that.
-
-`iterate set|new|start|resume` are what an agent does when the person asks it to. The options are sent as they were typed
-(`IterateTyped` in `types.ts`, by option): `core/iterate-typed.ts` reads them, and what each may be is the page's own shape.
-Whether it is done at once, waits for a tap or is refused is `daemon/iterate-asked.ts`'s to say. They are commands alone: the same
-words in a block are refused, since a block is read when the turn is over and nobody can tell any more who asked.
-
-Under `delegation.confirm: false`, `iterate accept|refuse|back|skip|go|after|when|routine|verify` and `set --daily-tokens` run the
-matching panel operations via `daemon/iterate-asked.ts` (refused without a card under `true`/`'first'` or in external coordination
-topics). There is no action that changes an existing direction, answers asks, clears the main topic, ends, or deletes an iteration
-(AGENTS.md security invariant 6). `pause` only stops starting new jobs.
-
 ### The external entrance: the same commands, a third door
 
 `daemon/external-mcp.ts` serves MCP over HTTP to callers outside the gateway (docs/external-mcp.md,
@@ -230,13 +190,7 @@ The calls do not cross the socket: the entrance is in the daemon, so it calls th
 it opened, not a conversation's turn token.
 
 Trusted callers (`trusted: true`) may additionally be granted `schedule`, `send_file`, `messages`,
-`gateway`, and `iterate`. `iterate` is built directly from `REVERSE_COMMANDS`'s `iterate` spec
-without hardcoding an action enum, taking `topic` (required, must be a `hosted` topic matching
-`agents:`), `action`, `args` (string array for multi-argument and multiline actions), `clear` (on
-`set`, to clear optional settings while empty strings on other parameters are ignored), and all
-non-`cliOnly` command options. The six hand-in actions (`next`, `none`, `ask`, `done`, `unneeded`,
-`verdict`) are excluded from its description and refused in both `external-tools.ts` and
-`daemon/external-calls.ts` because agents behind one caller share a single token.
+`gateway`, and `plugins`.
 
 ### How it got here
 
@@ -317,11 +271,9 @@ Timeout precedence is deliberate:
   an operator's misconfiguration gets no feedback.
 - Blocking commands pass an explicit larger `timeoutMs`; the effective value is
   `max(env, explicit)`, so a small operator-set env cannot truncate a long wait and make
-  the client give up before the daemon does. `ask` relies on this, and what may wait for a tap (`sessions send`,
-  `iterate set`, `new`, `start`, `resume`).
+  the client give up before the daemon does. `ask` relies on this, and what may wait for a tap (`sessions send`).
 - Otherwise: env, or a 10 s default. The actions that outlast it — `schedule add`/`edit`,
-  `task-new`, `reload`, `pod-add`, `fetch-file`, `iterate-hand-in` (a verdict's evidence is copied off
-  the machine first), `iterate-page` and `iterate-page-write` (a file on the project's machine), and a
+  `task-new`, `reload`, `pod-add`, `fetch-file`, and a
   `skills` WRITE (which ends in a commit in the skills
   repository) — get 60 s instead; a `skills` read is a local file read and stays on the default.
   The write's failure mode is the bad one: the daemon finishes and the change lands after the
@@ -352,8 +304,7 @@ validation errors to stdout for the same reason, and the top-level catch emits
 
 Some answers are deliberately not TOON, because the text itself is the answer: `skills show`
 prints the file, `task-read --reply` / `--turn <n> --full` print a header line and then the
-reply or the turn verbatim, `iterate show` prints a header and then the direction, the status page,
-what was used and the records, and `iterate page` / `records` print what the daemon wrote — prose in a TOON cell becomes
+reply or the turn verbatim — prose in a TOON cell becomes
 one quoted line of `\n` escapes.
 
 `fetch-messages` truncates each row's content at 500 chars with a `…` marker, keeping a

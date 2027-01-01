@@ -36,7 +36,7 @@
 
 Web UI 里 `/setting` 是一个设置页：话题列表底部 ⚙ 菜单里的 **All settings** 打开
 它，直接输入 `/setting` 也一样。页面是一列分组 —— Agents、Sub-agents、Conversations、
-Replies、Voice、Iterations、General —— 每一行用适合它的控件就地修改：
+Replies、Voice、General —— 每一行用适合它的控件就地修改：
 
 - **开关类**（流式输出、两个语音开关）是开关，点一下就写入；
 - **短列表**是分段按钮，当前值是蓝底白字（空闲回收：off、15m、1h、4h、12h；别的时长直接输入，如 `/setting idle 90m`）或下拉框（默认智能体、

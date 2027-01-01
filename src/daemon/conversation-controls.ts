@@ -167,7 +167,7 @@ export class ConversationControls {
     try {
       const lane = this.ctx.laneOf(id);
       if (!this.ctx.conversations.has(id) || !lane || !seed.trim()) return;
-      if (this.ctx.config.platforms[lane.platformId]?.autoRenameThread === false || this.ctx.hooks?.keepsName?.(id)) return;
+      if (this.ctx.config.platforms[lane.platformId]?.autoRenameThread === false) return;
       // Ask whether the rename could land BEFORE paying a model call for the name.
       if (!this.canRetitle(lane.platformId, lane.address)) return;
       if (this.ctx.store?.conversationTitle(id) !== undefined) return;

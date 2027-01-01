@@ -33,7 +33,6 @@ import { AGY_CONTEXT_REFRESH_MS, readAgyContext } from './agy-transcript.js';
 import { connectAddress, connectHere, connectMeta, topicGranted } from './connect-agent.js';
 import { HARNESS_PROFILES } from './harness/index.js';
 import { harnessLogProbe, readHarnessErrors } from './harness-log.js';
-import { agentMark } from './iterate-strays.js';
 import { openAgentRelay } from './relay.js';
 import type { PromptEnd } from './turn-meter.js';
 import { remoteHosts } from './remote-hosts.js';
@@ -348,14 +347,14 @@ function spawnChild(
       : { child: connectHere(def.connect), mcpServers: () => acpMcpServers(sessionToken, socketPath, cwd) };
   }
   if (!place) {
-    const env = { ...buildAgentEnv(def, sessionToken, socketPath, provisions), ...relay, ...agentMark(cwd) };
+    const env = { ...buildAgentEnv(def, sessionToken, socketPath, provisions), ...relay };
     return {
       child: spawn(command, args, { cwd, env, ...windowsSpawnOptions(command, env) }),
       mcpServers: () => acpMcpServers(sessionToken, socketPath, cwd),
     };
   }
   return {
-    child: place.host.spawn(command, args, { cwd, env: { ...remoteAgentEnv(def, sessionToken), ...relay, ...agentMark(cwd) } }),
+    child: place.host.spawn(command, args, { cwd, env: { ...remoteAgentEnv(def, sessionToken), ...relay } }),
     mcpServers: () => remoteMcpServers(sessionToken, place.host.paths(place.welcome), cwd),
   };
 }

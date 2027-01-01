@@ -147,14 +147,6 @@ proxy variables: `PLAIN_ENV`) stays even where the config refers to it, and so d
 the operator exported. It keeps secrets out of output and logs; it is not a wall around them, since a
 command running as the gateway's user can still read its files.
 
-**Both hold for an iteration's own commands** (`daemon/iterate-git.ts`): the project's checks, the
-command that sets up a fresh copy, and `after`. They are set on the iteration's page or via
-`iterate set` (waiting for a confirmation card under `delegation.confirm: true` or `'first'`, or
-applying at once with a main-topic record under `false`; the agent that drafts the direction only
-lists the ones it found in its reply). On the gateway's
-machine they run through `commandEnv` like a scheduled command, never through `Workspace.run`, which
-would hand them the gateway's environment, since what they print reaches a topic and an agent.
-
 ## 6. Sub-agents and the Start card
 
 **No sub-agent starts without the person — unless the operator lowered the gate.**
@@ -167,12 +159,12 @@ anywhere in that tree start at once and post the record card. That memory is in-
 (keyed by its top conversation) — a restart or another conversation asks again, and changing the
 tier clears the record. `false`: every sub-task starts at once, and a card listing every one and its
 topic is still posted afterwards, without buttons — but the agent may now spend the operator's
-machines and money without being asked. Decided with the operator on 2026-12-27, all three
-confirmation gates — sub-agent starts (`daemon/delegation.ts`), agent-requested iteration changes
-(`daemon/iterate-asked.ts`), and cross-session `sessions send` (`daemon/cross-session.ts`) — route
+machines and money without being asked. Decided with the operator on 2026-12-27, both
+confirmation gates — sub-agent starts (`daemon/delegation.ts`) and cross-session `sessions send`
+(`daemon/cross-session.ts`) — route
 through `core/confirm.ts` `needsConfirm(confirm, whenOn)`: when `delegation.confirm` is `false`,
 own agents execute without a confirmation card and post a post-action record instead (including at
-any sub-agent depth and inside merging iterations). Under `true` and `'first'`, the 4.1.1 rules
+any sub-agent depth). Under `true` and `'first'`, the 4.1.1 rules
 stay unchanged: `SWITCH_DEPTH` = 2 (decided with the operator on 2026-12-15, for coordinators that
 hand out their own parts) still puts up the card two levels down under `'first'`. External
 coordination topics (`externalOf` / `externalTopics`) and unhosted external callers
@@ -186,208 +178,6 @@ cannot steer or stop another's.
 Enabling or disabling `super-agent` offline permission proxy (`proxy.enabled`) never bypasses or
 alters `delegation.confirm` or ordinary agent permission gates; focus follow-up watches never expand
 proxy scope beyond `proxy.scope` (`work_sessions`, `agents`, or `all_except`).
-
-**An iteration is the one exception** (`daemon/iterate-service.ts`, decided with the operator on
-2026-12-23). It starts turns of its three agents for days with no card, so the yes is given once, for
-all of it: pressing Start on its page. That covers the agents chosen for its three roles and nothing
-else, and only the person can change who they are: on the page, as the default in `/setting`, or by an agent they ask
-for it, as below. What keeps it that narrow:
-
-- Changing the direction of an iteration that is there, answering asks, clearing the main topic, ending,
-  and deleting come from the page's routes only (`IteratePanel`, `platform/webui/iterate-routes.ts`).
-  Under `delegation.confirm: true` or `'first'`, accepting, sending back, turning down, skipping, going on,
-  re-running `after`, scheduling a job (`when`), routines, and toggling per-job `verify` also stay on the
-  page alone; under `delegation.confirm: false`, an eligible own agent may run those panel operations via
-  CLI (`daemon/iterate-asked.ts`, detailed below). The hand-in and read reverse commands hand in a result
-  (`iterate next | ask | none | done | unneeded | verdict`), read (`list | show | page | records | jobs`),
-  or write the main agent's own status page (`iterate page <text>`, main agent alone for its own iteration).
-- An agent sets one up, changes its settings, starts it and goes on with it **for the person** (`iterate new | set | start | resume`,
-  `daemon/iterate-asked.ts`; decided with the operator on 2026-12-25, who did not want to do each by hand on the page). Who may:
-
-  | who asks | what comes of it |
-  |---|---|
-  | an agent in a topic of the person's, in a turn they wrote something in (`TurnRunner.askedByPerson`) | it is done at once |
-  | the main agent in the main topic, in such a turn, for its own iteration alone | it is done at once |
-  | a scheduled run, a sub-agent, a turn another agent's message began, anything under a topic an outside caller opened or under the main topic | the person gets a card; no tap, a cancel, a timeout or a card that cannot be shown is a no |
-  | whoever picks, does or checks a job and every sub-agent under them, a caller of the MCP entrance, a plugin's message, a private agent | refused by name, and no card is shown |
-
-  Whoever asks, a card is waited for with what is run on the person's machine (`settings.setup`, `checks`, `after`, `afterAuto`,
-  coming or going) and with `verify: 'none'` (`needsTap`), and everything given in the same command waits with it: never half of
-  it first — when `delegation.confirm` is `true` or `'first'`. When `delegation.confirm` is `false` (decided with the operator on
-  2026-12-27), non-person turns, command settings, `verify: 'none'`, and `--in-place` apply at once via `needsConfirm` and are
-  recorded in the main topic as applied with confirmation off (`how = 'auto'`), never as person-instructed; anything under an
-  external coordination topic (`externalTopics`) still waits for a tap. The card has each thing whole with what it was and what it becomes, in a block that nothing in it closes, and a command
-  with characters nobody can see is not taken; only its button counts. After the tap all of it is looked at anew, and where one
-  thing the card showed is another by then nothing is done and they are told. What is checked of a change is what the page's
-  is (`daemon/iterate-edit.ts`, `core/iterate-request.ts`), private agents among it. Each one is told in the iteration's
-  main topic, with the agent, the topic and what became what, and logged; that line starts no turn and is no word of the
-  person's. A block at the end of a reply does none of it (`refuse.command`): it is read when the turn is over, and by then nobody can
-  tell who asked. What it costs: an agent that is misled in the middle of the person's own turn can change settings,
-  such as what goes in by itself or what every check has to do, or start an iteration they had set up. Under `delegation.confirm: true` or `'first'`,
-  it cannot get at a command or do away with the checks without their tap, and the main topic says what was done. Do not have a tap count for the next
-  one, and do not take a scheduled run's or another agent's word that the person asked (`daemon/iterate-asked.test.ts`).
-- Decided with the operator on 2026-12-27, when `delegation.confirm` is `false`, an own agent (or a trusted MCP caller in a
-  hosted topic) may also run `iterate accept <n…> | refuse <n> <reason> | back <n> <text> | skip [n] [reason] | go [n] | after`
-  and `iterate when <n> <time>|now | routine add|edit|drop|list | verify <n> on|off` (with `--id <id>` outside the main topic;
-  `daemon/iterate-asked.ts`, reusing `performPanelOp` in `daemon/iterate-panel.ts`), as well as `iterate set --daily-tokens <n>|none`
-  (reusing the web UI's `dailyTokenBudget` validation). Under `delegation.confirm: true` or `'first'`, and from any external
-  coordination topic (`Leave.outside`), these commands—and any `iterate set` that includes `--daily-tokens`, even mixed with other
-  settings—are refused without showing a card (`refuse.persons`), even in a person-initiated turn. Worker, reviewer, picker, their
-  sub-agents, unhosted external callers, plugins, private agents, and another iteration's main agent are always refused.
-  Every mutating execution posts a record in the main topic without waking the main agent (read-only `routine list` posts nothing),
-  and agent-supplied reasons or instructions for `refuse`, `back`, and `skip` are kept on the job/record (`byAgent: true`) without
-  entering `it.words`. Reply-end code blocks remain refused (`refuse.command`). Changing direction, answering asks, clearing,
-  ending, and deleting remain on the web UI alone.
-- The list of jobs is the one thing both write (decided with the operator on 2026-12-24). In the topic where the
-  person talks to it the main agent may add a job, put them in order, cross one off and pause
-  (`iterate add | move | decline | pause`); where it picks, only add and cross off (`core/iterate-list.ts`
-  `mayDo`, asked in `core/iterate-hand-in.ts` `listRefusal`, for a command and for a block at the end of a reply
-  alike). Decided with the operator on 2026-12-27, an agent outside the iteration may also run
-  `iterate add | move | decline | pause --id <id>` directly through `daemon/iterate-asked.ts` (reusing the web UI's
-  `performOnList` / `performPause`, without waking the main agent), under the same caller table and `delegation.confirm`
-  gate as `set | new | start | resume` (including external coordination topics always waiting for a tap, and worker/reviewer/pick
-  and their sub-agents, external callers, plugins, private agents, and another iteration's main agent refused without a card);
-  entries added this way record their agent and source topic (`EntryOrigin`) and post a record in the main topic. Under
-  `delegation.confirm: true | 'first'`, an agent crosses off only what an agent added or what a scheduled task brought when there is nothing to do about that (decided
-  with the operator on 2026-12-25, or they would be asked about every night that went well), and never without the
-  reason, which the record keeps beside what was brought; what the person wrote and a routine of theirs stay theirs to take away.
-  When `delegation.confirm` is `false` (decided with the operator on 2026-12-27), the main agent in the main topic and an agent
-  outside with `--id` may also cross off person-added and routine entries with a reason (keeping the original words and reason in
-  the declined record; `pick` still cannot, and begun entries remain immovable and uncrossable). The result of a scheduled task goes on the list only where a
-  person connected the two on the web UI's page (decided with the operator on 2026-12-24), or — when `delegation.confirm` is `false`
-  (decided with the operator on 2026-12-27) — where an authorized own agent connected it with `schedule add | edit --iterate <id>|none`
-  (still validated by `assertOpenIteration`, posting an audit note in the affected iteration's main topic). Under `delegation.confirm: true`
-  or `'first'`, `--iterate` is refused to every agent and nobody but a person changes what a connected task runs (`assertMayChangeWork`);
-  under `false`, an authorized own agent may also change what a connected task runs (with a main-topic audit note). Non-hosted external
-  callers, private agents, and an iteration's picker, worker, or reviewer (and their sub-agents) are always refused both `--iterate` and
-  connected work edits regardless of `delegation.confirm`. What it
-  brought is quoted as data wherever an agent reads it, on the list, in a message and in the record of what was crossed off
-  or done (`IterateRecord.task`): in a fence that nothing in it closes, or in part on one line in quotes. A hand-in or a
-  page inside it that a reply only shows is not taken (`withoutSent`), also when the list has the next result already. The small things a check names go on the list as
-  candidates, which nobody works on until one is picked and written out. Nothing is moved or crossed off once it is begun. A pause
-  only stops what they started, and going on again is via `iterate resume`. Under `delegation.confirm: true` or `'first'`
-  (and in external coordination topics), taking a job or turning it down — and in all tiers, changing the direction, answering asks,
-  clearing, ending, and deleting — are refused by name (`refuse.persons`): the agent is told
-  that the person does that on the page, or it would look for another way. What a reply only shows
-  is not done (`talkBlocks`): only the blocks it ends with count, nothing but blank lines between and after them, and each has
-  to name its command. One further up counts for nothing, whatever other block the reply ends with, and never becomes a part of
-  it. What was not taken is said to the person in the topic, never to the agent.
-- Under `delegation.confirm: true` or `'first'` (and in external coordination topics), the time of a job and its routines stay on
-  the page alone (`IteratePanelOp` `when`, `routine`, `routineDrop`), refused by name (`refuse.persons`), while how jobs are looked
-  for (`settings.look`) and working hours are settings like the others. Decided with the operator on 2026-12-27, when
-  `delegation.confirm` is `false`, an authorized own agent may also schedule jobs (`iterate when`) and manage routines
-  (`iterate routine add|edit|drop|list`) with the same validation and main-topic audit trail (reply-end blocks and worker/reviewer/pick
-  remain refused); `iterate jobs` also shows routines. What the main agent finds by itself beyond the limit is refused as
-  it is handed in (`core/iterate-picking.ts` `beyondRoom`), not only asked of it.
-- The main topic is the person's talk with the main agent. Once the iteration has started the gateway runs no turn in it,
-  and only the person clears it, on the page or with `/clear` (`IterateService.clearChat`): not the loop, not the length
-  of the talk, no command. Their next words then go to the agent with the list, the direction and what they said lately
-  before them, under a label, once (`IterateService.introduce`; decided with the operator on 2026-12-24). The
-  text is the gateway's and what it quotes the person's or on the list already; the topic shows all of it, and the
-  library has their words alone.
-- Another agent may tell the main agent something there with `sessions send`, and it alone (decided with the operator on
-  2026-12-25: having to add every job by hand was too much). `daemon/cross-session.ts` asks `IterateService.notHeard`: the main
-  topic only, from Start until it is over, and none of the iteration's own agents, or the one doing a job would order the next.
-  It goes without a tap only out of a turn that a person wrote something in (`TurnRunner.askedByPerson`; a plugin's text is not a
-  person's), because that is them asking for it; out of a scheduled run, a sub-agent's turn or one another agent's message began
-  it waits for a tap under `delegation.confirm: true` or `'first'` (and one tap is none for the next), and sends directly with a
-  record under `false` (decided with the operator on 2026-12-27). A web agent that comes in through the
-  external MCP entrance is under the same rule when it is trusted and names its hosted topic (invariant 11), and any other trusted
-  caller always waits for a tap; until 2026-12-27 all of them were refused, which the operator had taken out: the agent
-  was in a turn of theirs like any other, and could have started a sub-agent to say the same. What arrives stands under the topic it comes from
-  and is never the person's word: it is under a gateway sender, so `personWrote` does not see it, it answers no question, is
-  not among what they said and changes no direction (event `passed`), and after a clearing it has how things stand before it
-  under a label of its own (`chat.passed`). What the main agent may do about it is what it may do anyway (`mayDo`): changing the direction
-  stays on the page whoever asks; under `delegation.confirm: true` or `'first'`, taking a job stays on the page and settings, starting, and
-  going on wait for their tap (such a turn is not one they wrote in), whereas under `false`, eligible panel ops and settings/lifecycle commands
-  apply at once with a main-topic record. What is left: an agent
-  misled in the middle of the person's turn can have a job added, the order changed or the loop paused. All of that is in the
-  main topic and can be undone, and code still waits to be taken unless they said otherwise.
-- `Delegation.startsAtOnce` answers no for a conversation of an iteration that merges and for every one under it under
-  `delegation.confirm: true` or `'first'`, so a sub-agent proposed there waits on the card, and a `sessions send` from one waits
-  for the person too. Under `delegation.confirm: false` (decided with the operator on 2026-12-27), both run at once and post a record.
-- **An iteration whose jobs are done in place** (`core/iterate.ts` `inPlace`, no `project.branch`; decided with the operator on
-  2026-12-26, who wants a framework that leaves the work to the agents) differs in three things, and in nothing else of this section:
-  - Its agents' sub-agents follow `delegation.confirm` like those of any conversation (`IterateService.freeHand`), with `SWITCH_DEPTH`
-    counted from the iteration's agent under `'first'`. With the switch off nobody is asked at any depth, and it runs with nobody watching: that is what they
-    lowered the switch for, and an agent that has no sub-agents of its own could otherwise not do a job in several steps.
-  - What its agents change counts at once, whatever file it is, what agents are run by among it. There is no copy, so there is
-    nothing to hold back and nothing to undo. So under `true` or `'first'` nobody has one without the person: the page's form, or `iterate new --in-place`, which
-    waits for a tap whoever asks (`iterate-asked.ts` `planNew`), and under `false` applies with a main-topic record. The kind is in no change of the settings, and one that
-    merges cannot be told to let everything in (`settingsFor`, `notThere`: `merge: 'all'` is refused there).
-  - A check may pass without evidence, and is off unless they turn it on. What nobody checked is marked as ever.
-  None of the person's commands is run for one (`setup`, `checks`, `after`): it has none of these settings.
-  Panel operations (`accept`/`refuse`/`back`/`skip`/`go`/`when`/`routine`/`verify`) follow the same
-  `delegation.confirm: false` rule as code-project iterations, while changing direction, answering asks,
-  clearing, ending, and deleting remain on the web UI alone.
-- `Delegation.child` refuses an iteration's topics as a target, and so does `daemon/cross-session.ts` but for the main one (above):
-  the one jobs are picked in, new each time (2026-12-25), and the two each job has. Words passed to whoever
-  picks would be another agent choosing what is done. What they ask, `IterateService.roleOf`, knows every topic
-  the iteration ever had, from its state and its log (`daemon/iterate-topics.ts`), so one is refused while its
-  job is under way, while that waits for the person, and after it is off the list. That is why a picking always
-  leaves its topic on record, whatever came of it: with its one job, or on a record of its own
-  (`core/iterate-picking.ts` `endPicking`). A topic is taken off only after whatever was opened
-  under it, or that would be left as a topic of the person's own, for which the card may be off. Its agents
-  get their work from the gateway alone; otherwise the main agent, or any other, could tell the reviewer
-  what to conclude and the check would be worth nothing. So does `ScheduleService` when a task is added,
-  edited, started by hand or due: nothing timed runs or posts there but what the topic's own agent
-  arranged (a command it waits for), and that only starts a turn while it is still on the same piece of
-  work (`IterateService.at`): never in the topic of a job that is done. An external caller counts as
-  somebody else unless it is `trusted` and acting from that topic as a `hosted` one (section 11;
-  decided with the operator on 2026-12-27), and a plugin (`PluginHost.topics.send`), whose
-  words would pass for the person's.
-- No agent starts in the topic of a job that is done or of a picking that is over, for the person either
-  (`ConversationHooks.overIn`, asked wherever one would be): the copies are the next job's by then, and what an
-  agent of the last one did there would be checked and merged as part of it. Nothing more is taken from one: a
-  verdict, a job or "nothing to change" from there would count for what is under way now.
-- What goes in without a tap is what the person said beforehand may (`landsItself`): documentation, and,
-  where they list paths on the page (`settings.paths`, 2026-12-24), a change of which every file is under one
-  of them or is documentation, and only with every check of the project passing. What agents are run by, a
-  skill's directory and any name with a dot wait whatever is listed, or an iteration could rewrite its own
-  rules or the project's CI. The list is changed on the page or by `iterate set`, as above; no hand-in reaches it.
-- How many jobs are done at a time (`settings.lines`, 2026-12-25) is a setting like the others, and no hand-in's to change: each line is two
-  more agents that nobody is asked about, and quota spent as much faster.
-- What its jobs may change at all (`settings.only`, 2026-12-25) is the person's to say as well, on the page or by `iterate set`,
-  and no hand-in reaches it (`core/iterate-only.test.ts`). It is held against every commit before that is checked,
-  or goes to its merge without a check (`core/iterate-reduce.ts` `committedAt`), by the names git has for what was changed,
-  and once more against what a merge comes to, which does not go in without the person if it is anywhere else. It bounds
-  what is committed, not what an agent can write to: do not describe it as a sandbox.
-- The command that runs once work is in (`settings.after`, 2026-12-24) is written and switched on for what goes in
-  by itself (`afterAuto`, off by default) on the page, or by `iterate set` (waiting for a card under `true`/`'first'`,
-  or at once with a main-topic record under `false`), and re-run on the page or via `iterate after` under `false`. No hand-in or block has a field for it,
-  and a direction the person agrees to is text (`core/iterate-after.test.ts`, `daemon/iterate-after.test.ts` "who gets
-  at the command"). It runs on the project's machine as the user the agents run as, so it reaches whatever that user does: git and ssh
-  credentials, other directories, running services. It is given no secret variable of the gateway's (`commandRunner`, as the
-  checks). What it calls inside the project is a file a job may have changed. That is why it runs for what a person took and,
-  unless they say so, for nothing else: do not turn that round, and do not run it for a job nobody looked at, which is one that
-was not checked and went in by itself, `afterAuto` or not (`owesAfter`). It is started once. `Iteration.after.ran` is on the disk before
-  that, and a gateway that finds it without a result calls the run failed and starts nothing.
-- Whether a job is checked is the person's to say (2026-12-25): for all of them (`settings.verify`; by `iterate set` too — waiting for a tap on `none` under `true`/`'first'`, or at once with a record under `false`), for one (`EntryBase.check`; on the page, or via `iterate verify <n> on|off` under `false`), or by
-  letting the main agent say it of a simple job it hands in, with its reason (`verify: 'some'`). `needsCheck`
-  (`core/iterate-check.ts`) is the one place that decides, and what the main agent said counts only while they let it. The
-  worker, the checker and everybody under them have no way to it: no command, block or hand-in, and nothing that is said of a job which is
-  under way. A job without a check is on record as that, and never as one that passed (`core/iterate-check.test.ts` and
-  `daemon/iterate-check.test.ts`, "nobody else"). Do not take an agent's word for a check, and do not have a check left out because
-  its agent cannot be started, broke off or gave no verdict.
-- The gateway merges. The agents' copies have no remote, nothing is pushed by force, and where a job is checked a pass
-  without evidence, or about another commit than the one checked, does not merge. It merges in a copy no agent works in, with
-  git settings of its own (`daemon/iterate-repo.ts`), and takes a job by the id of its commit from the state, never by a
-  name: neither a branch of the repository all copies share nor `refs/iterate/<id>/job/<n>` in the person's can be moved
-  to have something else merged.
-
-**That last part guards against mistakes, not against intent.** The three run as the same system user
-as every other agent on their machine: any of them can read that user's git credentials and push
-itself. The gateway notices afterwards. Each time it looks at the project's branch it compares the new
-commits, by id and by patch, with what was committed in any of its copies, the main agent's included, and pauses the
-iteration over one it did not merge itself. Where several iterations work on one project, what the gateway merged for
-another of them is none (`broughtBeside`): by the merges it has on record, and of each only what that merge brought. What
-was on the branch before it is looked at as ever, or a commit that an agent pushed would be excused by the next job of
-another iteration that began from it (`daemon/iterate-many.test.ts`). A change altered first, or pushed to another branch or repository, goes
-unnoticed. Nor is the reviewer kept from reading the worker's topic; it is only not told of it. The same
-goes for the worker and the direction, the page, the list and the records: the commands do not show it those of
-its own iteration, the files are there to be read. Tell
-the operator so where they start one ([docs/iterations.md](iterations.md#what-it-does-not-stop)); do
-not describe any of it as isolation.
 
 **Plugin-managed work sessions and startup scope grants (`grants.scope`, decided with the operator on
 2026-12-29)** (`daemon/plugins/topics.ts`, `daemon/plugins/scope-grants.ts`, `daemon/plugins/views.ts`).
@@ -418,7 +208,7 @@ the same `startsAtOnce`): under `false` it is approved and a record card without
 in that conversation; under `'first'` the same once the person has approved every requested agent in
 that conversation's tree, on a sub-task's card or a grant's, which share one record
 (`confirmedOnce`), and otherwise its card goes up there; under `true`, and under `'first'` two levels
-down or in a merging iteration, its card goes up there; an external coordination topic always gets
+down, its card goes up there; an external coordination topic always gets
 the card. A request without a token, or with one that is spent, another plugin's or unknown, asks as
 before. What it costs: under `false` an agent in any of the person's conversations can have a plugin
 authorized, through that plugin's action, for agents, directories and commands with no tap; the
@@ -513,15 +303,6 @@ always an attachment
 (`application/octet-stream`, `nosniff`, a CSP that allows nothing), streamed in pieces, never rendered
 under this origin.
 
-An iteration's page writes one file by this rule without the window being on: the status page, `status.md`
-in the iteration's own directory (`daemon/iterate-panel.ts`). The daemon names the path, no part of it
-comes from the request, and it goes through `Workspace.writeFile` with the version the page read. The
-iteration's main agent writes the same file by the same call (`daemon/iterate-page.ts`), with the version the
-gateway read after comparing the text with what that agent last saw. Never with `force`: the person's edit
-would be gone without either of them hearing of it. The
-evidence a reviewer leaves is served from the gateway's copy, by a closed list of types: pictures and two
-kinds of video, everything else as an attachment.
-
 Do not add a route that writes without that check or serves a file's bytes under a type of its own, a
 second root rule that resolves links, or a page-side path check standing in for the daemon's.
 
@@ -592,13 +373,10 @@ the web UI. What holds it:
   (decided with the operator on 2026-12-27; `DaemonReverse.handleExternalReverse`): any reverse
   command from a trusted caller in a `hosted` topic goes as that topic's agent — local if that agent
   runs on the gateway, on its host if it runs on a host — including `sessions send`, `schedule`
-  (such as `schedule background` in an iteration's worker or reviewer topic), `iterate`, and
-  `plugin-tools` / `plugin-call`.
+  and `plugin-tools` / `plugin-call`.
   From anywhere else — no topic, a coordination topic, a topic not bound to `agents:`, or a topic
   named only through `channel` — it stays an external caller (`sessions send` waits for a tap
-  whatever is set, gateway bash commands and iteration topics are refused). The same bypass-free
-  rule holds for `iterate` requests from under an external coordination topic
-  (`daemon/iterate-asked.ts` `Leave.outside`): `core/confirm.ts` `needsConfirm` is never applied to
+  whatever is set, gateway bash commands are refused); `core/confirm.ts` `needsConfirm` is never applied to
   external callers. What is left: the agents behind one caller share its token, so one of them can
   name a topic another is answering in, and its call then goes as from there. A typed reply in a
   coordination topic reaches no agent (the daemon answers it, `ExternalCalls.intercept`), so Cancel

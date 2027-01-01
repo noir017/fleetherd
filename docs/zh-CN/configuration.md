@@ -93,7 +93,7 @@ plugins:
 > 启用插件就是信任它：插件以网关同一系统账号运行代码，插件自己的页面脚本不经人点也能启动迭代。
 
 - **插件参数存放位置**：声明了全局参数的网关插件，其运行参数独立保存在 `<配置目录>/plugin-settings.json`（`0600`），通过网页端「网关插件」管理页修改，不写回 `config.yaml`。秘密项只保存 `{ "$env": "VAR" }` 引用（实际值从 `<配置目录>/.env` 或守护进程环境读取，不落盘明文）。插件连续失败或遇到不可重试错误被自动停用后，排除原因并执行 `/reload`（或发 `SIGHUP`）即可清零计数并重新启动。
-- **迭代插件的参数与默认值**：`iteration` 插件不在 `plugin-settings.json` 中设全局参数，每个迭代在网页端「迭代」页新建（列表按进行中、已暂停、已完成、已终止分组），保存在 `<配置目录>/plugin-data/iteration/files/iteration-v2.db`。4.5.0 之前建的迭代（`files/store/iteration.db`）不迁移，旧版内置迭代的网页入口、命令与外部 MCP 工具已下线。新建页默认值：
+- **迭代插件的参数与默认值**：`iteration` 插件不在 `plugin-settings.json` 中设全局参数，每个迭代在网页端「迭代」页新建（列表按进行中、已暂停、已完成、已终止分组），保存在 `<配置目录>/plugin-data/iteration/files/iteration-v2.db`。4.5.0 之前建的迭代（`files/store/iteration.db`）不迁移，旧版内置迭代的后台模块、`iterate:` 配置段、网页入口、命令与外部 MCP 工具均已下线。新建页默认值：
   - 位置：git 仓库（`targetBranch: main`；启动时在仓库里打 tag `iteration/<id>/start`，不克隆；每件任务在 `.worktrees/` 下有自己的 worktree，会话开在仓库根目录），或普通目录（任务一件接一件，回复就是成果）。目录必须在某个 agent 的工作目录里。
   - `concurrency: 2`（并发名额空出时先看优先级，同一优先级下待验收任务排在待开工任务前面，同类之间仍按位置排序），验收 `all`（`all` | `pick` | `none`；结论用 `iterations verify` 或绑定工具 `verify` 交，外部 MCP 调用方仍用 `plugins` 调 `manage.verify`），接收 `pick`（`auto` | `pick` | `all`），计划审核 `first`（`auto` | `first` | `each`），返工上限 `3`。
   - 可选：主 Agent（你写的指令、按时间复盘间隔 `wakeEveryMinutes`、按完成任务数复盘间隔 `reviewEveryTasks`（各自设 `0` 关闭）、卡住唤醒开关 `wakeOnStuck`（默认开启）与主对话空闲自动清空上下文时间 `idleResetMinutes`（分钟，留空或 `0` 关闭））和定时（cron 表达式加每次触发要加的任务）。
@@ -107,6 +107,7 @@ plugins:
   - 插件网页端以单个缓存产物交付（消除按页/按标签的动态分块串行等待），点击时与 `views/open` 并行预取数据，首屏渲染后在后台预热计划、记录与设置缓存并复用内存去重，再次打开时先显示上次内容再刷新。`ui.iteration.board` 列表行不再重复携带 `effectiveMethod` 与完整 `review.basis`（展开单条任务时由 `ui.iteration.task` 按需加载），并支持 `sinceSeq` 增量/未变更返回与带 `seq` 的 `changed` 推送，刷新时保留已展开行与草稿（断线漏事件时通过 `onMissedEvents` 全量重拉）。
   - `workers` 与 `reviewers` 中的每个候选支持可选的续聊开头语（`followUpPrefix`，默认留空；主 Agent 不设此项），可在新建页、设置页以及 `manage.create` / `manage.settings` 中设置或清空。插件向该候选的已有会话发送后续消息（返工退回、合并冲突、合入前检查失败、立即暂停后恢复、原会话失败重试、同一会话上的后续合入消息，以及长消息写文件后的提示消息）时，会将该开头语原样拼在消息最前面；新会话首条消息不加，留空时消息内容保持不变。单件任务指定执行者时自动沿用该候选的 `followUpPrefix`。
   - 每次验收发给验收者的说明在有提交时也包含执行者这一版的回复。第 2 版及以后还会附上之前各版被退回的理由原文（包含验收者、人或其他 Agent 的退回；内容过长时最近一次退回完整给出，更早的说明查阅文件位置及 `iterations view <iteration> <task>`，并在任务要求中途修改过时标注），以及这一版相对上一版有没有新提交（有新提交时给出从哪个提交到哪个提交）。插件只提供事实，不自动退回，也不新增状态或次数限制。
+  - `iterations view <iteration>`（以及智能体调用不带 `task` 的 `manage.view` / 绑定工具 `view`）默认只返回未完成任务，并附带 `omitted` 汇总（`total`、`done`、`cancelled` 以及查看全部的提示）。传入 `--all`（`all: true`）即可返回包含已完成与已取消在内的全部任务；指定单件任务（`iterations view <iteration> <task>`）不受影响，已完成或已取消的任务也能直接查看；网页端（`ui.iteration.board`）继续显示全部任务。
   - 主对话空闲自动清空上下文（`manager.idleResetMinutes`，可在新建页、设置页及 `manage.create` / `manage.settings` 中配置；留空或 `0` 表示不自动清空）：当常驻主对话距上次用户发消息或主 Agent 完成回复的空闲时间达到阈值，且当前不在执行或无未完成后台任务时，插件会在处理下一条用户消息或后台管理汇报前通过 `topics.reset` 切换底层会话上下文。话题 ID、URL、聊天历史与绑定的迭代查询工具均保持不变，并在主对话中发出提示卡片；并发连发消息或插件重启时最多清空一次且不丢消息、不重复处理；若清空失败仍会照常送达消息并记录失败历史。
   - 后台管理会话结束汇报：当临时管理会话正常结束且有非空回复、且该迭代建有常驻主对话时，插件通过 `topics.send` 将回复原文发往主对话（附带简短说明：属于后台管理会话汇报、唤醒原因、后台会话/运行编号，并告知主 Agent 只需向用户转达而不重做已完成动作）。每次后台会话最多投递一次，跨插件/网关重启与重试不丢不重（不补发升级前已结束的运行）；主对话正忙时自动排队不打断；迭代处于 `completed` 或 `paused` 时照常投递；发送前与用户消息一样遵循 `manager.idleResetMinutes` 空闲清空规则；主对话收到并回复不会再次触发后台管理唤醒，发送失败会写入历史且不阻塞任务。
 - **尚未验证**：真手机、真的远程主机。

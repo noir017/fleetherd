@@ -4,7 +4,6 @@ import { tRuntime } from '../core/i18n/runtime.js';
 import { addressOf, type ConversationAddress, type ConversationRef } from '../core/conversation.js';
 import { InboundMerger, quoteMessages, stopInputNote } from '../core/inbound-merger.js';
 import { formatLaneTitle } from '../core/lane-title.js';
-import { parseTextCommand } from '../core/text-command.js';
 import { fallbackTitle } from '../core/title-namer.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
 import type { BackgroundTasksView, ConversationId, InboundMessage, PendingQueueItem, ToolEvent } from '../types.js';
@@ -23,7 +22,7 @@ import {
   type TurnEnd,
   type TurnRunnerDeps,
 } from './turn-runner.js';
-import { attachmentNames, CONTINUE_SENDER, GATEWAY_SENDERS, isPersons, RECONNECT_SENDER, SCHEDULED_SENDER } from './turn-senders.js';
+import { CONTINUE_SENDER, GATEWAY_SENDERS, isPersons, RECONNECT_SENDER, SCHEDULED_SENDER } from './turn-senders.js';
 
 /** What `/stop` found; `background` is what the merger cannot see (AgentSession.stopBackground). */
 export type StopOutcome = 'running' | 'collecting' | 'background' | 'idle';
@@ -195,7 +194,6 @@ export class ConversationTurns {
         ctx.status.usage(id, usage);
       },
       recordTurnUsage: (id, used) => ctx.hooks?.onTurnUsage?.(id, used),
-      onTurnOutput: (id) => ctx.hooks?.onTurnOutput?.(id),
       recordModel: (id, model) => ctx.status.model(id, model),
       // The footer's level drops `default`; the strip's switch shows it, so it reads the session's selector.
       recordEffort: (id, effort) => ctx.status.effort(id, ctx.agents.peek(id)?.effortSelector?.()?.current ?? effort),
@@ -242,7 +240,6 @@ export class ConversationTurns {
       },
       recordFollowUpEnd: (id, end) => ctx.hooks?.onFollowUpEnd?.(id, end),
       recordPersonWords: (id, words) => ctx.hooks?.onPersonWords?.(id, words),
-      introduce: (id, says, of) => ctx.hooks?.introduce?.(id, says, of),
       takeUndelivered: (id) => this.failedInputs.take(id),
       keepFailedInput: (id, failure) => this.failedInputs.failed(id, failure),
       failureNoticeSent: (retryId, notice) => this.failedInputs.noticeSent(retryId, notice),
@@ -433,17 +430,13 @@ export class ConversationTurns {
   turnedAway(key: ConversationId, msg: InboundMessage, opts?: { transcript?: boolean }): boolean {
     if (this.ctx.hooks?.overIn?.(key) === undefined || /^\/(stop|kill)(@\S+)?$/.test(msg.content.trim())) return false;
     if (this.takesVoice(key, msg, opts)) return true;
-    const command = parseTextCommand(msg.content) !== null;
-    this.ctx.hooks.onWroteInOver?.(key, command ? { text: '', attachments: [] } : { text: msg.content, attachments: attachmentNames([msg]) });
     return true;
   }
 
   /** The same for whatever else would start a turn there: a message kept over a restart, a sub-agent's report, a continue. Not a turn that is with its agent already. */
   private refusesTurn(key: ConversationId, batch: readonly InboundMessage[]): boolean {
     if (this.ctx.hooks?.overIn?.(key) === undefined || batch.every((m) => m.conversation.user === RECONNECT_SENDER)) return false;
-    const theirs = batch.filter((m) => !GATEWAY_SENDERS.has(m.conversation.user));
     console.log(`[conversation] ${key}: no turn for ${batch.length} message(s), nobody works here any more`);
-    if (theirs.length > 0) this.ctx.hooks.onWroteInOver?.(key, { text: theirs.map((m) => m.content).join('\n'), attachments: attachmentNames(theirs) });
     return true;
   }
 

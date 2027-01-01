@@ -122,13 +122,15 @@ describe('task-new on the command line', () => {
     });
   });
 
-  it('parses task-read --tail as an integer on the CLI', () => {
-    expect(parse(['task-read', 'web:main/t1', '--tail', '20'], taskReadSpec)).toMatchObject({
+  it('parses task-read --lines as an integer on the CLI and refuses --tail with guidance', () => {
+    expect(parse(['task-read', 'web:main/t1', '--lines', '20'], taskReadSpec)).toMatchObject({
       kind: 'task-read',
       topic: 'web:main/t1',
-      tail: 20,
+      lines: 20,
     });
-    expect(() => parse(['task-read', 'web:main/t1', '--tail', 'abc'], taskReadSpec)).toThrow(/must be an integer/);
+    expect(() => parse(['task-read', 'web:main/t1', '--lines', 'abc'], taskReadSpec)).toThrow(/must be an integer/);
+    expect(() => parse(['task-read', 'web:main/t1', '--tail', '20'], taskReadSpec)).toThrow(/--lines.*--limit/);
+    expect(() => parse(['task-read', 'web:main/t1', '--tail'], taskReadSpec)).toThrow(/--lines.*--limit/);
   });
 });
 

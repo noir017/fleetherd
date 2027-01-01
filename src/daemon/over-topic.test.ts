@@ -5,12 +5,11 @@ import type { ConversationId, InboundMessage } from '../types.js';
 import type { AgentFactory, AgentSession } from './agent.js';
 import { ConversationRegistry } from './conversation.js';
 import { parseRetryButtonId } from '../core/turn-retry.js';
-import { DELEGATE_SENDER, RECONNECT_SENDER, SCHEDULED_SENDER, UPDATE_SENDER, type PersonWords } from './turn-senders.js';
+import { DELEGATE_SENDER, RECONNECT_SENDER, SCHEDULED_SENDER, UPDATE_SENDER } from './turn-senders.js';
 
 /**
- * A conversation no agent may start in any more (ConversationHooks.overIn): the topic of a finished
- * job of an iteration, whose copy of the project the next job has by now. Every way there is to start
- * one is tried, and each of them does start one where the hook has nothing against it.
+ * A conversation no agent may start in any more (ConversationHooks.overIn). Every way there is to
+ * start one is tried, and each of them does start one where the hook has nothing against it.
  */
 
 const KEY = 'web#main#t1' as ConversationId;
@@ -24,7 +23,7 @@ const clock = {
 };
 const settled = (): Promise<void> => new Promise((r) => setTimeout(r, 30));
 
-function rig(over: boolean, named = false) {
+function rig(over: boolean) {
   const parsed = parseConfig({
     platforms: { web: { type: 'webui', token: 'a-secret-of-some-length-0123' } },
     agents: [{ id: 'cc', harness: 'claude' }, { id: 'oc', harness: 'opencode' }],
@@ -77,18 +76,15 @@ function rig(over: boolean, named = false) {
     stopTyping: async () => {},
     measureRendered: (t: string) => t.length,
   } as unknown as PlatformAdapter;
-  const wrote: PersonWords[] = [];
   const voices: string[] = [];
   const reg = new ConversationRegistry(cfg, new Map([['web', platform]]), agents, clock, {
-    keepsName: () => named,
     overIn: (id) => (state.over && id === KEY ? 'nobody works here' : undefined),
-    onWroteInOver: (_id, words) => void wrote.push(words),
     takeVoice: (_id, m) => m.attachments?.[0]?.name === 'voice.webm' && voices.push('taken') > 0,
   });
   const message = (content: string, more: Partial<InboundMessage> = {}, user = 'me'): InboundMessage =>
     ({ conversation: { platform: 'web', ...AT, kind: 'direct', user }, messageId: `u${Math.random()}`, content, timestamp: 0, ...more }) as InboundMessage;
   return {
-    reg, state, started, sent, names, retries, wrote, voices, message,
+    reg, state, started, sent, names, retries, voices, message,
     says: async (text: string, more: Partial<InboundMessage> = {}, transcript = false) => {
       reg.route(message(text, more), { transcript });
       await settled();
@@ -140,29 +136,21 @@ describe('the topic of a job that is over', () => {
     expect(await r.reg.retryTurn({ retryId: retryId!, user: 'me' })).toMatchObject({ done: true });
   });
 
-  it('hands on what the person said, and only that', async () => {
+  it('turns away messages and commands without starting an agent', async () => {
     const r = rig(true);
     await r.says('make it blue', { attachments: [{ url: 'x', name: 'shot.png' }] as never });
     await r.says('/oc make it red');
     for (const command of ['/new', '/fork', '/model opus', '/oc', '/btw why?', '/compact']) await r.says(command);
-    expect(r.wrote).toEqual([
-      { text: 'make it blue', attachments: ['shot.png'] },
-      { text: 'make it red', attachments: [] },
-      ...Array.from({ length: 6 }, () => ({ text: '', attachments: [] })),
-    ]);
     expect(r.started).toEqual([]);
-    // Nothing of the gateway's own answers beside the one who takes the words.
     expect(r.sent).toEqual([]);
   });
 
-  it('hands on a recording once it is words, and lets a turn from before be stopped', async () => {
+  it('still accepts voice intake and lets a turn from before be stopped', async () => {
     const r = rig(true);
     await r.says('', { attachments: [{ url: 'x', name: 'voice.webm' }] as never });
-    expect([r.voices, r.wrote]).toEqual([['taken'], []]);
+    expect(r.voices).toEqual(['taken']);
     await r.says('make it blue', {}, true);
-    expect(r.wrote).toEqual([{ text: 'make it blue', attachments: [] }]);
     await r.says('/stop');
-    expect(r.wrote).toHaveLength(1);
     expect(r.sent.at(-1)).toMatch(/Nothing is running/);
   });
 
@@ -171,16 +159,5 @@ describe('the topic of a job that is over', () => {
     r.reg.restoreInbox([{ conversationId: KEY, agentId: 'cc', input: { held: [], queued: [], solo: [[r.message('', {}, RECONNECT_SENDER)]] } }]);
     await settled();
     expect(r.started).toHaveLength(1);
-  });
-});
-
-describe('a topic whose name says what it is for', () => {
-  it('is not given another by the namer, also after a /clear took the one on record', async () => {
-    const [any, named] = [rig(false), rig(false, true)];
-    for (const r of [any, named]) {
-      await r.says('/clear');
-      await r.says('why is the button blue?');
-    }
-    expect([any.names, named.names]).toEqual([['[cc] why is the button blue?'], []]);
   });
 });

@@ -100,6 +100,20 @@ describe('externalAction: tasks', () => {
     expect(externalAction('tasks', { action: 'read', topic: 'c1000000', full: 'true', turn: 3, reply: false })).toMatchObject({
       action: { kind: 'task-read', topic: 'c1000000', full: true, turn: '3' },
     });
+    expect(externalAction('tasks', { action: 'read', topic: 'c1000000', lines: 20 })).toMatchObject({
+      action: { kind: 'task-read', topic: 'c1000000', lines: 20 },
+    });
+    expect(() => externalAction('tasks', { action: 'read', topic: 'c1000000', tail: 20 })).toThrow(/lines.*limit/);
+    const tasksProps = (externalToolDefinition('tasks').inputSchema as { properties: Record<string, unknown> }).properties;
+    expect(tasksProps.lines).toBeDefined();
+    expect(tasksProps.tail).toBeUndefined();
+    const trustedTasksProps = (externalToolDefinition('tasks', { trusted: true }).inputSchema as { properties: Record<string, unknown> }).properties;
+    expect(trustedTasksProps.lines).toBeDefined();
+    expect(trustedTasksProps.tail).toBeUndefined();
+    expect(externalAction('tasks', { action: 'read', topic: 'c1000000', lines: 15 }, { trusted: true })).toMatchObject({
+      action: { kind: 'task-read', topic: 'c1000000', lines: 15 },
+    });
+    expect(() => externalAction('tasks', { action: 'read', topic: 'c1000000', tail: 15 }, { trusted: true })).toThrow(/lines.*limit/);
     expect(externalAction('tasks', { action: 'status', topic: 'c1000000' })).toEqual({
       kind: 'task',
       action: { kind: 'task-status', topic: 'c1000000' },
@@ -411,5 +425,49 @@ describe('externalAction: plugins', () => {
       topic,
       action: { kind: 'plugin-call', plugin: 'demo', action: 'run', params: { x: 1 } },
     });
+  });
+});
+
+describe('externalAction: messages fetch fields', () => {
+  const trusted = { trusted: true };
+
+  it('accepts id, author, time, text aliases, canonical names, and mixed lists', () => {
+    expect(externalAction('messages', { action: 'fetch', fields: 'id,author,time,text' }, trusted)).toEqual({
+      kind: 'reverse',
+      action: { kind: 'fetch-messages', channelId: undefined, limit: undefined, before: undefined, fields: ['messageId', 'userId', 'timestamp', 'content'] },
+    });
+    expect(externalAction('messages', { action: 'fetch', fields: 'messageId,userId,content,attachments' }, trusted)).toEqual({
+      kind: 'reverse',
+      action: { kind: 'fetch-messages', channelId: undefined, limit: undefined, before: undefined, fields: ['messageId', 'userId', 'content', 'attachments'] },
+    });
+    expect(externalAction('messages', { action: 'fetch', fields: 'id,messageId,text,content' }, trusted)).toEqual({
+      kind: 'reverse',
+      action: { kind: 'fetch-messages', channelId: undefined, limit: undefined, before: undefined, fields: ['messageId', 'content'] },
+    });
+    expect(() => externalAction('messages', { action: 'fetch', fields: 'id,bogus' }, trusted)).toThrow(
+      /unknown column\(s\) bogus.*messageId.*id=messageId/
+    );
+  });
+
+  it('accepts every field name listed in the messages tool schema description', () => {
+    const def = externalToolDefinition('messages', trusted) as {
+      inputSchema: { properties: Record<string, { description?: string }> };
+    };
+    const desc = def.inputSchema.properties.fields?.description ?? '';
+    const listed = new Set<string>();
+    for (const m of desc.matchAll(/(?:default|available|aliases)\s+([^;)]+)/g)) {
+      for (const item of m[1]!.split(',')) {
+        for (const token of item.split('=')) {
+          const name = token.trim();
+          if (name) listed.add(name);
+        }
+      }
+    }
+    expect([...listed]).toEqual(
+      expect.arrayContaining(['messageId', 'userId', 'content', 'timestamp', 'quoteId', 'platform', 'channelId', 'attachments', 'id', 'author', 'time', 'text'])
+    );
+    for (const name of listed) {
+      expect(() => externalAction('messages', { action: 'fetch', fields: name }, trusted)).not.toThrow();
+    }
   });
 });

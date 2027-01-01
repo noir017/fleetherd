@@ -12,7 +12,6 @@ import { managedSkillsProvision } from '../daemon/managed-skills.js';
 import { bundledSkillProvision } from '../daemon/skill-link.js';
 import { ConversationStore, migrateLegacySessions } from '../daemon/conversation-store.js';
 import { WorkdirUsageStore } from '../daemon/workdir-usage.js';
-import { IterateStore } from '../daemon/iterate-store.js';
 import { ScheduleStore } from '../daemon/schedule-store.js';
 import { ensureReverseCliShim } from '../daemon/reverse-cli-shim.js';
 import { gatewayNamespace, remoteHosts } from '../daemon/remote-hosts.js';
@@ -120,7 +119,7 @@ export async function runStart(): Promise<void> {
       })
     );
   }
-  const daemon = new Daemon(cfg, platforms, agents, socket, store, workdirUsage, schedules, openHistory(locale), new IterateStore(path.join(configDir(), 'iterate')));
+  const daemon = new Daemon(cfg, platforms, agents, socket, store, workdirUsage, schedules, openHistory(locale));
   if (handover) daemon.expectHandover(handover.conversations, handover.inbox, handover.delegation, handover.runs);
   daemon.renderToolsWith((action, data) => {
     const out = renderResult(action, data);

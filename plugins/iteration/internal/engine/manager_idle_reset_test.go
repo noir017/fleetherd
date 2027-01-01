@@ -157,8 +157,16 @@ func TestMainChatIdleResetControllableClock(t *testing.T) {
 		t.Fatalf("View from main topic after reset failed: %v", err)
 	}
 	board, ok := res.(Board)
-	if !ok || board.Iteration.ID != it.ID || len(board.Tasks) != 1 {
+	if !ok || board.Iteration.ID != it.ID || len(board.Tasks) != 0 || board.Omitted == nil || board.Omitted.Done != 1 {
 		t.Fatalf("unexpected board after reset: %#v", res)
+	}
+	resAll, err := r.eng.View(ctx, Actor{Kind: ActorAgent, ID: mainTopicID, Agent: "boss"}, ViewInput{All: true})
+	if err != nil {
+		t.Fatalf("View(all=true) from main topic after reset failed: %v", err)
+	}
+	boardAll, ok := resAll.(Board)
+	if !ok || boardAll.Iteration.ID != it.ID || len(boardAll.Tasks) != 1 || boardAll.Omitted != nil {
+		t.Fatalf("unexpected all=true board after reset: %#v", resAll)
 	}
 }
 

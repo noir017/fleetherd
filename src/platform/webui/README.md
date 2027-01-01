@@ -800,6 +800,19 @@ that loops is drawn as roots rather than lost. A sub-agent topic is in Needs you
 for a question of its own (`operatorStage`, and the same rule in the page's `needsYou`): its
 replies and failures are its parent agent's to read.
 
+**A plugin section's main row says what its plugin says of it** (`sectionMainDetailHtml` in `row-render.ts`): the
+`topics.set-status` text takes the whole second line, yellow with `tone: 'warn'`, and the agent, machine and directory,
+the same on every such row, are in its tooltip. The fold button keeps its arrow and has the number of sessions as its
+tooltip only. A machine that is away is still named, and a question or a failure still takes the line; an unread reply does not.
+
+**What has a page of its own leaves the topic list once it is stopped** (`listedElsewhere` in `tree.ts`): a
+starred topic, and the group of a plugin that declares `contributes.topicSection` and is running, for while it is
+off it shows no page. Until then a starred one stands by its state like any topic, and an iteration in a section of
+its own under Idle, at work or not, which Running's number leaves out and the filter still counts by state
+(`stateRank`). Kept in: what needs the person, what has work under it, and the one they are in, or are in something
+under. A fork goes by itself (`releaseForks`). A search or a filter looks at all of them, so their counts include
+what the plain list leaves out.
+
 **A parent is working while its children are** (`rowRunning`). A /super dispatcher hands its work
 to topics of its own and then sits idle between turns, so a row drawn from its own `running` flag
 alone was the one row that looked dead while the job ran — and since the children are folded away by
@@ -980,9 +993,7 @@ and reads the detail again when a run started or ended.
 the same form empty (`openNewTask`, filled from `GET api/schedules/form`). The form holds everything
 `schedule add` takes: what it runs (an agent prompt or a bash command), the session, the agent, the
 model, the machine a command runs on, the directory, the timeout, the time and zone, "Posts to" and
-the tags, and which iteration the results go to. That one is there only when the daemon offers any (`iterates` of the
-form) or the task still has one that is over, and is asked for again when **Edit** is pressed: the page may have been open
-since before one was made. Which fields are on screen follows the shape the form is set to, from `shapes` — core's
+the tags. Which fields are on screen follows the shape the form is set to, from `shapes` — core's
 `SHAPE_SETTINGS`, handed over rather than copied — so switching a task to a fixed session hides its
 directory and model, and a daily one hides the one-shot switch; a hidden field keeps what was typed
 in it but is not sent. "Posts to" lists this page's topics by title (`{topic}`) and "Another chat…",
@@ -1573,231 +1584,6 @@ prompt or command as escaped text, never markdown, so what is shown is what the 
   card's do; only the toggle follows the page's language.
 - **The History tab has no card.** The conversation library records turns, and a card is not one.
 
-## Iterations
-
-An iteration (`core/iterate.ts`, `daemon/iterate-panel.ts`) picks, does and checks one job after
-another: a main topic, and under it one for each job, with the job's check under that, and one jobs are picked in. The page talks
-to the daemon's `IteratePanel` (`platform/workbench.ts`) and knows nothing of how that goes: it is
-sent codes and times, and `features/iterate/words.ts` alone turns those into words, for the topic row,
-the strip, the list and the page alike.
-
-**Its state rides on the topic rows** (`Topic.iterate`, asked of `panel.markOf` whenever the list is
-built, never stored). There is no event of its own: `panel.onChange` announces the topics, and rows
-already have versions, deltas and a resumed stream. The main topic's mark carries the whole
-`IteratePanelRow`; the list and the page read `/api/iterate*` again when that row changes
-(`IterateStore.follow`), and the open page asks every 10 seconds for what no row tells: the order of
-the list, a job on its way in, and the status page. `/api/iterate/records` is a page of short records, with
-`q` of those that mention it; `/api/iterate/record?id=&key=` is one of them whole, with what was asked and
-every reason, which is too long to send for all of them, and `/api/iterate/entry?id=&n=` the same of one that
-is not over.
-
-**The page is three tabs, and the first is one list** (`list.ts`, with a file for each part: `needs.ts`,
-`doing.ts`, `queue.ts`, `done.ts`). `IterateList` holds what the person has on it that the daemon knows nothing of
-(open, ticked, typed, dragged, searched), and a part draws what it is handed. The page is drawn again every few
-seconds while the iteration works, so everything there is kept by the number of its job, rows are drawn by key, and
-`keepPlace` puts the reader back where they were when rows come in above: by the box they type in while there is one
-on screen, else by the row at the top. Words typed about a job that has moved on
-are given back in the notice, never dropped. What was a tab of its own is still asked for by its name, in a saved
-layout or by a page from before: `types.ts` `placeOf` knows where that is now.
-
-**A move says what goes before what, never the whole order**, so two windows can sort at once. The entries come in the
-order they are to be shown in (`core/iterate-entries.ts` `asSeen`), and are not sorted here. It is done here at
-once and sent after the one before it; until the daemon's own order has it, it is laid over that
-(`IterateList._next`). A row is dragged by its grip, with pointer events and not the browser's own drag, whose
-picture of the row would go with the first redraw. The list stands still as it was when the row was taken, news or
-not, and a line shows where it would go: nothing in the page moves under the pointer. Let go beside the page, where
-there is no line, it stays where it was. Without a mouse, or on a narrow
-page, there are buttons instead of the grip.
-
-**Every time of an iteration is in the zone of the gateway's schedules** (`IteratePanelRow.tz`), on its page, the strip and the
-topic rows, and that zone is named where the reader's is another. What is chosen or planned is said as the tasks' page says it
-(`features/iterate/when.ts`, over `schedules/describe.ts`), a wait and a record as before (`iterateTime`, `ageClock`), since
-the page script has none of the `sched.` strings. What a date field holds becomes a moment here (`momentOf`), since `at` is sent as one.
-
-**A routine's own id is `routine` in a request**, where `id` is the iteration's as everywhere: `store.ts` and
-`iterate-routes.ts` (`opOf`) turn one into the other. It is written in the box a job is added in, or in its row, and what is
-typed there is kept like anything else that is (`IterateList.unsent`).
-
-**The button to look for jobs at once is the daemon's to offer** (`IteratePanelRow.canPick`): how many are enough is in the
-settings, and what `go` would find to do is `toPick`'s to say.
-
-**Whether a job is checked comes worked out** (`IteratePanelEntry.check`: `need`, `open`, who said so), so the page has no
-rule of its own for it, and `check.ts` draws it: the switch of a row and of the job under way, gone once `open` is false, and the
-mark on what was not checked. Where none is checked the reviewer's row in the settings is dim, says that it is not needed and still
-opens, and keeps what was chosen for when there is something to check again; the daemon does not ask for that agent before.
-
-**The settings are a row each, and a row opens a sheet** (`settings.ts` is the list of them: what a row says, what its sheet has
-and what a change sends; `setting-fields.ts` what there is to fill in; `setting-sheet.ts` the sheet, from the bottom under 640px
-and a dialog elsewhere). A page has no words to explain anything: those are in the sheet, a sentence a choice, and under a row only
-where something is up (`Setting.note`). A choice without `fields` is saved as it is taken, everything else by the button. Neither
-file knows where a change goes: a sheet reads and saves through a `SettingsHost`, and `editor.ts` `_settingsHost` makes the two there are.
-
-**A new one has the same rows and the same sheets**, under its directory and its direction (`form.ts`), which are all
-that form has of its own. Its host saves into the form (`withEdit`), and nothing goes to the gateway before *Create* sends
-all of it (`newRequest`). `withEdit` takes what an edit would have sent and not what is in the sheet, so that what was
-typed beside another choice does not go along; each setting is checked in its sheet, and `newProblem` asks only for the
-directory and the three agents. `SettingsNow.id` is empty for a new one, and that is what its rows go by where they say
-something else: the directory's name while it has none of its own, and that an agent is to be chosen where the default is
-on another machine, which of one that is there the gateway tells (`problem`).
-
-**They carry no version**, so a sheet reads the iteration again right before it saves, and sends its one setting alone
-(`Setting.edit`). When that setting is not what it was as the sheet opened, however much of it the page has shown since, the sheet
-says what it is now and saves when it is told to once more. Of a setting that is several things sent together (`Setting.apart`: the
-two rules, the command and its switch) only what was touched here then goes over theirs (`overTheirs`). What else was changed
-meanwhile is no concern of it. When that reading fails nothing is saved: it would go over whatever it could not see. It is a check
-before the write, not a lock. What came of taking a choice is said in the place of its own hint, so that the choices stay where they
-are for the second tap.
-
-**A sheet with something typed in it asks before it goes**: `mayClose` of `openBottomSheet` and `openDialog` for a press beside it,
-its × and Escape, `base/back.ts` for going back, and `IterateEditor.unsaved` for the tab and the window. `close()` never asks.
-
-**What lies over the page has an entry of its own in the history** (`base/back.ts` `onBack`), which says what is open at it and in
-which load of the page. A reload keeps the entry and closes the sheet: the next one takes that entry over, so going back once is
-always enough. Closed in any other way its entry is left with `history.go()`, and as that lands later, a sheet opened meanwhile gets
-its entry only then; pushed before, it would be taken for gone back from.
-
-A routine is saved the same way as a setting (`list.ts` `_saveRoutine`,
-`mergedRoutine`), is switched on or off as it is by then, and another time for a job is told before it is written over
-(`_time`).
-
-**That others work on the project is worked out on the page** (`form.ts` `besideOf`), from the rows it has of all of them, by
-machine and directory: under the directory of a new one, which may be any in the repository, and under the row of
-what one may change, as long as that is the whole project. It is a
-reminder and stops nobody. What waits for another iteration's merge is told by the daemon: `queue` as the `wait` of the
-line, and of an entry that was accepted, whose tag then says so.
-
-**A reading that failed is not an answer to anything the person did.** The page reads by itself all the time, and a
-gateway that restarts fails one. So it is kept apart (`editor.ts` `_unread`) and goes with the next that gets through,
-while what an operation was refused for stays until it is put away. What failed to be read of the records says so in
-their place, with a way to try again, and is read again with the iteration.
-
-**What a job took is said by `took.ts` and worked out in `core/iterate-tally.ts`**, which `iterate records` goes by
-too: no sum and no `-` or "at least" is decided here. The details have the numbers (`IteratePanelDetail.spent`,
-`picked` and `steps` of an `IteratePanelItem`), never what was said of a step. A job on the shelf goes before its
-record there: the record is not written again when the person takes it, and would have it wait on.
-
-**A record opens on all there is of it** (`renderJobRecord` in `job-record.ts`, which draws a record it is given and
-knows nothing of the list), fetched only then (`wholes.ts`, for what is not over too). `record-list.ts` keeps what
-the person has read of the records while the iteration goes on: a record that is written again goes to the top of the log, so the newest are read from the
-top until one is still as it was, and all below that is held already. One that is open is fetched again when its
-short form changed, and what was there stays until the answer. A search is a list of its own beside it, and the last one stays until the
-next is there. A job that is listed above has a line in the log already, and is left out here.
-
-**The command for once work is in** (`after.ts`) is told of from `IteratePanelRow.after`, the daemon's own state: owed, or running
-since `ran`. That it failed, and can be run again, is worked out from the records by the function the daemon asks
-too (`core/iterate-after.ts` `failedAfter`), and so is the last step of a job's record. The end of an output is what
-counts, so a long one is drawn from there, there and in the notice of a pause (`column-reverse` in `iterate.css`), and the
-line in the list of topics has how it ended and the last line of it (`iterate-stage.ts` `commandLine`).
-
-**A job's card in the main topic is one message under a name** (`SendOptions.card`, kept on
-`WebMessage.card`): sent again under it, `room.ts` edits the one that stands, or posts anew where it is
-gone. By name, not by message id: a crash can lose the end of a transcript, and the ids lost with it are
-given out again. **A finished job's topics go in two steps.** The page stops drawing them at once
-(`IterateMark.state` `over`), and `TopicTree.retireThread` deletes them once no page's stream carries them
-and they are not starred, so nothing has to say which topic is on screen.
-
-**A row of the list opens the iteration's page**, and is marked while that page or one of its topics, a
-finished job's too, is on screen (`plugin.ts` `inFront`). The plugin API names no editor in front, so each page tells
-of its own visibility, and the topics are `readsService.onScreen`.
-
-**A topic jobs are picked in** (`IterateMark.role` `pick`, one for each time) speaks of the picking, whatever else is
-being done, and goes like that of a finished job. It asks for nobody.
-
-**A job's topic speaks of that job, not of the one under way.** `iterateHere` (`words.ts`) puts the
-mark's `job` and `state` beside the main topic's row, for the topic row and the strip alike: a
-finished one says where it stands and leads to it on the list, and the message box says that the main agent
-reads what is typed there (`IterateStripDeps.input`), since no agent works in it any more. Without a
-`state` a job other than those under way is taken to wait for the person.
-
-**With several jobs under way a line is drawn as if it were the whole iteration** (`iterateOnLine`), so that where it stands is said in the
-same words everywhere. The row itself then says only how many there are (`iterateState`); `item`, `phase` and `topics` on it are those of the
-one taken up first. A request to drop one names it, and one without a number is refused where there are several.
-
-**Its rows name whoever is at work** (`atWorkOf` in `row-render.ts`), drawn as on any other topic: the main
-topic's and that of the job under way have the worker's agent while it is done and the reviewer's while it is
-checked, whose own row is mostly folded away. In every other phase, while it waits or is paused
-(`iterateState`), and on every other row it is the topic's own, as it is where the one at work is not in the list.
-
-**A plugin section's main row says what its plugin says of it** (`sectionMainDetailHtml` in `row-render.ts`): the
-`topics.set-status` text takes the whole second line, yellow with `tone: 'warn'`, and the agent, machine and directory,
-the same on every such row, are in its tooltip. The fold button keeps its arrow and has the number of sessions as its
-tooltip only. A machine that is away is still named, and a question or a failure still takes the line; an unread reply does not.
-
-**A job that is over (`state: 'over'`) leaves the lists at once** (`tree.ts` `withoutOver`, applied by
-`main.ts` `shownTopics` to the topic list, its counts, its filters and the quick pick), because the
-gateway deletes its topics only once no page follows them. A topic held by a panel, in front or behind
-another tab, or starred, which the gateway does not delete, stays, under the nearest topic above it
-that does; `onScreenSig` draws the lists again when the panels change. The strip then says what came of
-the job, asked of the records. Everything that opens a topic by its id still finds it: only the lists
-leave it out.
-
-**A job's conversation outlives its topic.** The list and the card in the main topic
-all open one through `main.ts` `openTalk`: the topic while it exists, else what the history has of it,
-else nothing. One deleted while it is read is replaced by its history in the same place
-(`keepReading`), with the iteration's main topic behind it, and a page loaded on a topic already gone
-asks the history before it settles for another.
-
-**What a person hears of it is a question, a pause, and the answer to what they said themselves**
-(`iterate-stage.ts`). Its agents finish a turn every few minutes with nobody meant to read it, so
-`iterateStanding` turns *finished*, *failed* and *waiting for a go-ahead* into `idle`, and a question or
-a pause that is not the person's own into `answer` with the words in `line`. The main agent's reply to
-the person is told apart by the daemon (`IteratePanelRow.answered`, `core/iterate-reduce.ts` `heard`): it is
-`review`, or `failed`, until they looked, beside whatever the other two do and whatever the main agent
-does next. Only a question and a pause are pushed; `iterateNewsAt` makes a second question news while
-the first still waits. A permission request of one of its agents stays what it is.
-The main row counts as running from one agent to the next (`rowRunning`), so its dot does not go out
-every time the gateway prepares or merges. *Clear all topics* leaves its topics alone.
-
-**What has a page of its own leaves the topic list once it is stopped** (`listedElsewhere` in `tree.ts`): a
-starred topic, an iteration's main topic, and the group of a plugin that declares `contributes.topicSection`
-and is running, for while it is off it shows no page. Until then a starred one stands by its state like any
-topic, and an iteration in a section of its own under Idle, at work or not, which Running's number leaves out
-and the filter still counts by state (`stateRank`). It goes by the topic, not by the iteration: one at rest until its next round is
-out of the list when its agent is, and comes back with the next turn. Kept in: what needs the person, what has
-work under it, and the one they are in, or are in something under. A fork goes by itself (`releaseForks`). A
-search or a filter looks at all of them, so their counts include what the plain list leaves out, and *Clear all
-topics* spares the starred and the main topics, listed or not (`WebRoom.clearTopics`).
-
-**The routes are a person's** (`iterate-routes.ts`, security invariant 6). *Start* there is the yes
-for the three agents chosen on the page, so none of these is reachable from a reverse command, and
-every body is a `.strict()` schema with its limits in `protocol.ts`. The one file the page writes is
-the status page, at a path the daemon names and with the version the page read (invariant 9); a
-direction carries its version the same way, and a delete the list of jobs the person was shown. Each
-of the three answers 409 when that is no longer what is there. The version is the one the text in the
-box started from (`editor.ts` `Draft.base`), not the one read last: the page reads the iteration again
-while somebody types.
-
-**Proof is written by an agent.** `GET /api/iterate/evidence` serves pictures and `mp4`/`webm` as
-themselves, by the closed lists of `file-kinds.ts`, with `nosniff` and a `sandbox` CSP; everything
-else is a download, or escaped source through `reading.ts` (`view=1`). `parseRange` answers `206`,
-because Safari plays nothing from a server that ignores `Range`, and the page's CSP has `media-src
-'self'` for this alone.
-
-**The line that says going on costs more** (`topic/status/iterate-cost.ts`), under that strip in the main topic, goes by
-the topic's own status: over 80,000 tokens in context and a `cacheExpiresAt` that is past. An agent that does not
-tell when its cache expires has none, so the line never guesses. It is gone while a turn runs, which has the whole read
-again. Its button runs `iterate.clear`, which asks first, as the menu's does. A command that anything outside the feature
-runs has to be in `lazy-extras.ts` too, or a press before the feature's code is there does nothing;
-`lazy-extras.test.ts` holds the two together.
-
-**The strip over the composer** (`topic/status/iterate-strip.ts`) and **the questions under the log**
-(`topic/transcript/iterate-ask-card.ts`) are drawn from the row and are in `app-*.js`: they are there
-before the feature's own code is, which their buttons load. Whatever the person says in the main topic
-answers every open question (`core/iterate-reduce.ts` `said`). So an option is sent as it is when one question
-is open, and goes into the message box beside its question when there are more. A suggested direction
-has no yes on the card: the page shows what it changes, and the yes is there.
-
-**A long task handed to an agent is folded** at 12 lines (`markup.ts` `foldsTask`), an iteration's
-openings and `/super`'s tasks alike. Never while it has buttons: that is the card a person starts a
-sub-agent from, which shows the task in full. Nor is a job's card, a line a stage: its last line says how
-the job stands.
-
-**A refusal is shown above what scrolls** (`it-noticebar`): the button that was pressed can be at the
-end of a long form.
-
-Tests and screenshots need no daemon: `iterate.test-helpers.ts` is an `IteratePanel` in memory,
-`test/e2e/webui/iterate-server.mjs` serves the page over it, and `wb2-iterate.spec.ts` drives that.
-
 ## Side questions
 
 A `/btw` and its answer are not drawn as messages. The question stays where it was asked as one line
@@ -2029,15 +1815,6 @@ each place says what to do about it:
 - **a new topic's launcher** and a `/cd` message (`topic/transcript/`: `banners.ts`, `markup.ts`,
   `events.ts`): the head, the folding and the loading are the topic's own, because its choices go to the
   daemon at once and its folders come from the launcher cache;
-- **a form's field** (`createWorkdirField` in a new iteration's form, `iterate/form.ts`; `createAgentField` in the
-  sheet of a role, `iterate/setting-sheet.ts`): one line with what is chosen, which opens into the picker and closes on a choice.
-  The field owns its element. The form is drawn again on every keystroke and tick and only puts that
-  element back where it is, so an open list keeps its scroll, its filter and the focus; a field redraws
-  itself only when its own markup differs, and then gives the focus to what took the place of the button
-  that had it. It has no **New folder**: a project is a repository that is there already.
-
-A form takes its cards from its own answer (`IteratePanelForm.groups`, made by `agentCatalog` like the
-launcher's), not from the launcher cache, which holds none when there is a single agent.
 
 ## Built for a bad connection
 
@@ -2972,7 +2749,7 @@ A panel with something to lose declares it: `PanelComponent.unsaved()` (`client/
 returns the question to ask, naming what would go, or `null` when nothing would. Nothing is also a text
 typed and put back, or a form as it was filled in, so an editor whose dirty flag stays up compares with
 what it read. **A person's close asks**: the tab's ×, the middle button, **Close Active Editor** and the
-Cancel of a new iteration (`PanelRef.requestClose`) all go through `EditorGroup.requestClose`, which
+panel's Cancel (`PanelRef.requestClose`) all go through `EditorGroup.requestClose`, which
 closes at once on `null`, puts up no second dialog while one is open, and acts on the tab it asked about
 wherever that is by the time of the answer. **The program's close never does**: `PanelRef.close()` and
 `DockEngine.removePanel()` are for a topic, file or task that is gone, a plugin taken out, a form just
@@ -3085,7 +2862,7 @@ shared secret is what stands in its place.
 
 ### Showing a picture instead of a download
 
-Point 5 has an exception, and with an iteration's proof ([Iterations](#iterations)) it is the only
+Point 5 has an exception, and it is the only
 place in this directory where a file leaves the daemon as its own type. An agent that takes a screenshot is expecting it to be *looked at*, and
 a download that has to be found in a folder and opened in another application is not that.
 

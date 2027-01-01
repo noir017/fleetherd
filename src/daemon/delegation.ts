@@ -312,10 +312,6 @@ export interface DelegationDeps {
    * bash run posting there: what the web UI counts as running (`bg`). Absent = never.
    */
   waitingOnBackground?(at: { key: ConversationId; platform: string; address: ConversationAddress }): boolean;
-  /** This conversation is one of an iteration's three agents (iterate-service.ts), whose work only the iteration hands out. */
-  iterating?(key: ConversationId): boolean;
-  /** … and of one whose agents hand out work of their own like any other conversation (`IterateService.freeHand`). */
-  freeHand?(key: ConversationId): boolean;
   /** Path to `<configDir>/worktrees.json` for persisting gateway-created worktrees; in-memory when omitted. */
   worktreesFile?: string;
   /** Path to `<configDir>/delegation-proposals.json` for persisting pending confirmation cards across restarts; in-memory when omitted. */
@@ -1016,18 +1012,6 @@ export class Delegation {
     return out;
   }
 
-  /** The nearest of an iteration's agents, itself or above it, and how many topics down from that it is. */
-  private iterationOver(here: Place): { key: ConversationId; down: number } | undefined {
-    const { iterating, registry } = this.deps;
-    if (!iterating) return undefined;
-    if (iterating(here.key)) return { key: here.key, down: 0 };
-    for (const [i, a] of this.ancestors(here).entries()) {
-      const key = registry.conversationAt(here.platformId, a)?.key;
-      if (key !== undefined && iterating(key)) return { key, down: i + 1 };
-    }
-    return undefined;
-  }
-
   /** The conversation at the top of this one's tree: itself, for the person's own. */
   private rootOf(here: Place): ConversationId {
     const top = this.ancestors(here).at(-1);
@@ -1039,14 +1023,12 @@ export class Delegation {
    * person has already confirmed every one of these agents somewhere in this tree.
    *
    * Never in an external caller's coordination topic (invariant 11). When `delegation.confirm` is
-   * `false`, own agents start at once regardless of depth or iteration (decided 2026-12-27); under
-   * `true` or `'first'`, SWITCH_DEPTH and merging iterations still wait on the card (invariant 6).
+   * `false`, own agents start at once regardless of depth (decided 2026-12-27); under
+   * `true` or `'first'`, SWITCH_DEPTH still waits on the card (invariant 6).
    */
   private startsAtOnce(here: Place, agents: readonly string[]): boolean {
     if (this.externalOf(here)) return false;
-    const over = this.iterationOver(here);
-    const blocked = (over !== undefined && !this.deps.freeHand?.(over.key))
-      || (over?.down ?? this.ancestors(here, SWITCH_DEPTH).length) >= SWITCH_DEPTH;
+    const blocked = this.ancestors(here, SWITCH_DEPTH).length >= SWITCH_DEPTH;
     const confirm = this.deps.config.delegation.confirm;
     const known = this.confirmedOnce.get(this.rootOf(here));
     const whenOn = blocked || confirm === true || (confirm === 'first' && !agents.every((a) => known?.has(a) === true));
@@ -1567,7 +1549,7 @@ export class Delegation {
       id: m.id,
       role: roleOf(m.role),
       at: m.at,
-      text: clip(m.text, cap, a.tail),
+      text: clip(m.text, cap, a.lines),
       ...(m.turn !== undefined ? { turn: m.turn } : {}),
       ...(m.outcome !== undefined ? { outcome: m.outcome } : {}),
     }));
@@ -1584,7 +1566,7 @@ export class Delegation {
       result.note,
       dropped > 0
         ? `the ${dropped} oldest of ${shaped.length} messages were left out to keep this under ` +
-          `${total} characters; ask for fewer messages (--limit) or fewer lines (--tail) to fit the rest`
+          `${total} characters; ask for fewer messages (--limit) or fewer lines (--lines) to fit the rest`
         : undefined,
     ].filter((n): n is string => n !== undefined);
     // Only a read scoped to ONE turn has a record worth carrying: it is where a failed turn's whole
@@ -1942,19 +1924,15 @@ export class Delegation {
     }
     const conv = this.deps.registry.conversationAt(here.platformId, address);
     if (!conv?.agent) throw new Error(`nothing has happened in "${topic}" yet`);
-    // Through here the main agent would brief the worker and the checker past the program (invariant 6).
-    if (this.deps.iterating?.(conv.key)) {
-      throw new Error(`"${topic}" is one of the iteration's own agents: a job reaches it only through \`fleetherd iterate next\``);
-    }
     return { key: conv.key, platformId: here.platformId, address, adapter: here.adapter };
   }
 
-  /** The topics a conversation opened, as places; not an iteration's own, which no command here acts on. */
+  /** The topics a conversation opened, as places. */
   private childrenOf(here: Place): Place[] {
-    return this.topicsUnder(here).filter((c) => !this.deps.iterating?.(c.key));
+    return this.topicsUnder(here);
   }
 
-  /** Every topic under this one, an iteration's included: for what the person does to the whole tree. */
+  /** Every topic under this one: for what the person does to the whole tree. */
   private topicsUnder(here: Place): Place[] {
     const out: Place[] = [];
     for (const address of here.adapter.topics?.childrenOf(here.address) ?? []) {
@@ -2776,19 +2754,19 @@ function sendResult(how: 'started' | 'joined' | 'queued', stopped: boolean): str
 /**
  * One message as `task-read` returns it.
  *
- * `tail` is the half that matters for a tool bubble: accumulate mode keeps the turn's newest lines
+ * `maxLines` (`--lines`) is the half that matters for a tool bubble: accumulate mode keeps the turn's newest lines
  * in the bubble, so a head cut shows the oldest of what is still there — the commands it ran ten
  * minutes ago, not the one it is running now. `cap` is raised whenever either flag is used, and what
  * was left out is said in the text rather than silently gone.
  */
-function clip(text: string, cap: number, tail: number | undefined): string {
+function clip(text: string, cap: number, maxLines: number | undefined): string {
   let out = text;
   let droppedLines = 0;
-  if (tail !== undefined) {
+  if (maxLines !== undefined) {
     const lines = out.split('\n');
-    if (lines.length > tail) {
-      droppedLines = lines.length - tail;
-      out = lines.slice(-tail).join('\n');
+    if (lines.length > maxLines) {
+      droppedLines = lines.length - maxLines;
+      out = lines.slice(-maxLines).join('\n');
     }
   }
   let droppedChars = 0;
@@ -2928,7 +2906,7 @@ function taskReadOptions(
  */
 function readCuts(a: Extract<TaskAction, { kind: 'task-read' }>): { cap: number; total: number } {
   if (a.turn !== undefined && a.full === true) return { cap: READ_CHAR_BUDGET, total: READ_CHAR_BUDGET };
-  return a.full || a.tail !== undefined
+  return a.full || a.lines !== undefined
     ? { cap: READ_FULL_CHARS, total: READ_TOTAL_CHARS }
     : { cap: READ_CHARS, total: READ_TOTAL_CHARS };
 }

@@ -56,8 +56,6 @@ const RELOAD_KIND = {
   delegation: 'live',
   // Live: ScheduleService reads it for each task an agent adds or edits.
   schedule: 'live',
-  // Live: read whenever one of an iteration's agents starts a session.
-  iterate: 'live',
   // Live: the external MCP entrance reads its callers on every request, so a caller removed by a
   // reload is refused on its next call; a moved host or port re-binds the listener
   // (Daemon.reloadConfig → ExternalMcp.configure).

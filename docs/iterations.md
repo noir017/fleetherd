@@ -2,7 +2,7 @@
 
 English | [简体中文](zh-CN/iterations.md)
 
-The legacy built-in `iterate` Web UI, `fleetherd iterate` CLI commands, `schedule --iterate`, `/setting iterate.*`, and external MCP `iterate` tool have been removed.
+The legacy built-in `iterate` backend, `iterate:` configuration block, Web UI, `fleetherd iterate` CLI commands, `schedule --iterate`, `/setting iterate.*`, and external MCP `iterate` tool have been removed. Existing `iterate:` blocks and legacy files under `<configDir>/iterate/` are ignored with a startup notice and left untouched.
 
 Iterations are now provided by the bundled **Iteration plugin** (`id: iteration`):
 

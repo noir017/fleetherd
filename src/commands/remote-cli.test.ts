@@ -55,11 +55,13 @@ describe('planRemoteCli', () => {
   it('refuses the gateway\'s own administration here, naming the command', () => {
     const { shim } = fakeShim();
     const env = { FLEETHERD_REMOTE_SOCK: '/tmp/s', FLEETHERD_REMOTE_CLI: shim };
-    for (const cmd of ['start', 'setup', 'doctor', 'usage']) {
+    for (const cmd of ['start', 'setup', 'doctor', 'usage', 'status', 'logs', 'update', 'restart']) {
       const plan = planRemoteCli([cmd], env);
       expect(plan.kind).toBe('refuse');
       expect(plan.kind === 'refuse' && plan.message).toContain(`"${cmd}"`);
       expect(plan.kind === 'refuse' && plan.message).toMatch(/administration/);
+      expect(plan.kind === 'refuse' && plan.message).toMatch(/gateway's own machine/);
+      expect(plan.kind === 'refuse' && plan.message).not.toContain('Did you mean');
       // The binary is not the CLI here, and the operator can have it back in this shell.
       expect(plan.kind === 'refuse' && plan.message).toContain('env -u FLEETHERD_REMOTE_SOCK');
     }

@@ -411,9 +411,8 @@ const IpcActionSchema = z.discriminatedUnion('kind', [
       topic: z.string().min(1).max(200),
       limit: z.number().int().positive().max(100).optional(),
       full: z.boolean().optional(),
-      // task-read's own `--tail`: the last n lines of each message. Not sessions read's, which
-      // counts tool rows and is refused without --role tool (ipc/commands.ts).
-      tail: z.number().int().positive().max(500).optional(),
+      // task-read's own `--lines`: the last n lines of each message.
+      lines: z.number().int().positive().max(500).optional(),
       // The library's read filters, shared with `sessions read` (READ_FILTER_OPTIONS).
       role: z.enum(['user', 'agent', 'tool']).optional(),
       turn: z.string().min(1).max(20).optional(),
@@ -672,7 +671,7 @@ export type IpcAction =
       worktree?: true | string;
     }
   | { kind: 'task-send'; topic: string; text: string; interrupt?: boolean; forward?: string }
-  | { kind: 'task-read'; topic: string; limit?: number; full?: boolean; tail?: number; role?: 'user' | 'agent' | 'tool'; turn?: string; turns?: number; since?: number; grep?: string; reply?: boolean }
+  | { kind: 'task-read'; topic: string; limit?: number; full?: boolean; lines?: number; role?: 'user' | 'agent' | 'tool'; turn?: string; turns?: number; since?: number; grep?: string; reply?: boolean }
   | { kind: 'task-status'; topic: string }
   | { kind: 'task-stop'; topic: string }
   | { kind: 'task-reconnect'; topic: string }
@@ -1003,7 +1002,7 @@ export interface TaskReadResult {
   reply?: { turn: number; at: string; text: string };
   /** With `--turn`: that turn's record, with a failure's whole error in `detail`. */
   turn?: { turn: number; at: string; outcome: string; agent: string; detail?: string };
-  /** What was left out, when a budget cut it (`full`, `--tail`, `--limit`): said so nobody reads it as whole. */
+  /** What was left out, when a budget cut it (`full`, `--lines`, `--limit`): said so nobody reads it as whole. */
   note?: string;
 }
 

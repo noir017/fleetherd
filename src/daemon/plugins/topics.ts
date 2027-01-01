@@ -435,7 +435,6 @@ export interface PluginTopicManagerDeps {
     workId?: string;
   }) => Promise<'started' | 'queued'>;
   readonly isExternalTopic?: (platform: string, address: ConversationAddress) => boolean;
-  readonly isIterationTopic?: (platform: string, address: ConversationAddress) => boolean;
   readonly checkCrossSession?: (sourceKey: string, targetKey: string) => string | undefined;
   readonly recordCrossSession?: (sourceKey: string, targetKey: string) => void;
   readonly isPrivateAgent?: (agentId: string) => boolean;
@@ -3219,9 +3218,6 @@ export class PluginTopicManager {
     if (target.isPrivate) deny(`topic "${topicId}" belongs to a private agent`);
     if (this.deps.isExternalTopic?.(target.platform, target.address)) {
       deny(`topic "${topicId}" is an external coordination topic`);
-    }
-    if (this.deps.isIterationTopic?.(target.platform, target.address)) {
-      deny(`topic "${topicId}" is managed by an active iteration`);
     }
     return target;
   }

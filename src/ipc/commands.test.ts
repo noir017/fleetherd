@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
+  GATEWAY_HOST_COMMANDS,
   HELP_QUICK_MAX,
   HELP_TOPICS,
   READ_FILTER_OPTIONS,
@@ -14,6 +15,7 @@ import {
   renderHelpCommand,
   renderHelpIndex,
   renderHelpTopic,
+  unbridgedCommandMessage,
 } from './commands.js';
 import type { IpcAction } from './protocol.js';
 
@@ -54,8 +56,11 @@ describe('help topics', () => {
   it('points a name that is not a command at the nearest one, or at its topic', () => {
     // A help topic is a page, not a command.
     expect(commandHint('history')).toMatch(/help topic.*help history/);
-    // `status` and `agents` are the tails of real commands.
-    expect(commandHint('status')).toBe('Did you mean `task-status`?');
+    // Gateway administration / host wrapper commands are never guessed as unrelated reverse commands.
+    for (const cmd of ['start', 'setup', 'doctor', 'status', 'logs', 'update', 'restart']) {
+      expect(commandHint(cmd), cmd).toBeUndefined();
+    }
+    // `agents` is the tail of a real command.
     expect(commandHint('agents')).toBe('Did you mean `task-agents`?');
     expect(commandHint('task')).toBe('Did you mean `tasks`?');
     // A typo is still found.
@@ -203,13 +208,13 @@ describe('help topics', () => {
 });
 
 describe('task commands', () => {
-  it('builds task-read’s --full and --tail, task-send’s --interrupt, and task-status', () => {
-    expect(spec('task-read').build(['web:main/t1'], { full: true, tail: 20, limit: 5 })).toEqual({
+  it('builds task-read’s --full and --lines, task-send’s --interrupt, and task-status', () => {
+    expect(spec('task-read').build(['web:main/t1'], { full: true, lines: 20, limit: 5 })).toEqual({
       kind: 'task-read',
       topic: 'web:main/t1',
       limit: 5,
       full: true,
-      tail: 20,
+      lines: 20,
     });
     expect(spec('task-send').build(['web:main/t1', 'go'], { interrupt: true })).toEqual({
       kind: 'task-send',
@@ -270,35 +275,34 @@ describe('task commands', () => {
     expect(parse('constructor=x')).toEqual({ constructor: 'x' });
   });
 
-  it('task-read reuses the sessions-read filters, and its own --tail stays out of them', () => {
+  it('task-read reuses the sessions-read filters, uses --lines for per-message lines, and refuses --tail', () => {
     const action = spec('task-read').build(['t'], {
       role: 'tool',
       turn: 'done',
       grep: 'test',
-      tail: 5,
+      lines: 5,
     }) as Extract<IpcAction, { kind: 'task-read' }>;
-    expect(action).toMatchObject({ role: 'tool', turn: 'done', grep: 'test', tail: 5 });
+    expect(action).toMatchObject({ role: 'tool', turn: 'done', grep: 'test', lines: 5 });
     expect(spec('task-read').build(['t'], { since: 12 })).toMatchObject({ since: 12 });
-    // One `--tail`, two meanings: task-read's is lines of each message, so it must not be taken
-    // for the tool-row count sessions read refuses without --role tool.
-    expect(() => spec('task-read').build(['t'], { turns: 2, tail: 5 })).not.toThrow();
-    expect(spec('task-read').build(['t'], { turns: 2, tail: 5 })).toMatchObject({ turns: 2, tail: 5 });
+    expect(() => spec('task-read').build(['t'], { turns: 2, lines: 5 })).not.toThrow();
+    expect(spec('task-read').build(['t'], { turns: 2, lines: 5 })).toMatchObject({ turns: 2, lines: 5 });
+    expect(() => spec('task-read').build(['t'], { tail: 5 })).toThrow(/--lines.*--limit/);
     // The same validation as sessions read, from the same builder.
     expect(() => spec('task-read').build(['t'], { role: 'bot' })).toThrow(/--role must be user, agent or tool/);
     expect(() => spec('task-read').build(['t'], { turn: 'soon' })).toThrow(/--turn takes last, done/);
     expect(() => spec('task-read').build(['t'], { turn: 'last', turns: 2 })).toThrow(/use one/);
     // A page of a forward read: the first five after #3.
     expect(spec('task-read').build(['t'], { since: 3, limit: 5 })).toMatchObject({ since: 3, limit: 5 });
-    expect(() => spec('task-read').build(['t'], { tail: 0 })).toThrow(/--tail must be between 1 and 500/);
-    expect(() => spec('task-read').build(['t'], { tail: 501 })).toThrow(/--tail must be between 1 and 500/);
-    expect(spec('task-read').options.find((o) => o.flags.includes('--tail'))?.parse?.('20')).toBe(20);
+    expect(() => spec('task-read').build(['t'], { lines: 0 })).toThrow(/--lines must be between 1 and 500/);
+    expect(() => spec('task-read').build(['t'], { lines: 501 })).toThrow(/--lines must be between 1 and 500/);
+    expect(spec('task-read').options.find((o) => o.flags.includes('--lines'))?.parse?.('20')).toBe(20);
   });
 
   it('task-read --reply stands alone: it selects the turn itself', () => {
     expect(spec('task-read').build(['t'], { reply: true })).toEqual({ kind: 'task-read', topic: 't', reply: true });
     // `--full` is the one it tolerates: the reply is whole either way, and agents type them together.
     expect(spec('task-read').build(['t'], { reply: true, full: true })).toEqual({ kind: 'task-read', topic: 't', reply: true });
-    for (const extra of [{ limit: 5 }, { tail: 3 }, { role: 'agent' }, { turn: 'last' }, { grep: 'x' }]) {
+    for (const extra of [{ limit: 5 }, { lines: 3 }, { role: 'agent' }, { turn: 'last' }, { grep: 'x' }]) {
       expect(() => spec('task-read').build(['t'], { reply: true, ...extra })).toThrow(/--reply reads one turn's whole reply/);
     }
   });
@@ -904,5 +908,71 @@ describe('isBridgedCommand', () => {
 
   it('follows the catalog, so a new reverse command is bridged without a second list', () => {
     for (const spec of REVERSE_COMMANDS) expect(isBridgedCommand([spec.usage.split(' ')[0]!])).toBe(true);
+  });
+
+  it('keeps gateway administration and host wrapper commands unbridged and points them at the gateway machine', () => {
+    for (const cmd of GATEWAY_HOST_COMMANDS) {
+      expect(isBridgedCommand([cmd]), cmd).toBe(false);
+      const msg = unbridgedCommandMessage(cmd);
+      expect(msg, cmd).toContain(`"${cmd}"`);
+      expect(msg, cmd).toMatch(/gateway's own machine/);
+      expect(msg, cmd).not.toContain('Did you mean');
+    }
+    expect(unbridgedCommandMessage('sesions')).toContain('Did you mean `sessions`?');
+    expect(unbridgedCommandMessage(undefined)).toMatch(/only the reverse commands/);
+  });
+});
+
+describe('fetch-messages --fields', () => {
+  const fieldsOpt = () => spec('fetch-messages').options.find((o) => o.flags.includes('--fields'))!;
+  const parseFields = (value: string, prev?: string[]) =>
+    (fieldsOpt().parse as (v: string, p?: string[]) => string[])(value, prev);
+
+  it('accepts id, author, time, text aliases and canonical names', () => {
+    expect(parseFields('id,author,time,text')).toEqual(['messageId', 'userId', 'timestamp', 'content']);
+    expect(parseFields('messageId,userId,content,timestamp,quoteId,platform,channelId,attachments')).toEqual([
+      'messageId',
+      'userId',
+      'content',
+      'timestamp',
+      'quoteId',
+      'platform',
+      'channelId',
+      'attachments',
+    ]);
+  });
+
+  it('deduplicates mixed aliases and canonical names in first-seen order', () => {
+    expect(parseFields('id,content,messageId,text,attachments')).toEqual(['messageId', 'content', 'attachments']);
+    const first = parseFields('id,author');
+    expect(parseFields('messageId,time,userId', first)).toEqual(['messageId', 'userId', 'timestamp']);
+  });
+
+  it('rejects unknown names and lists allowed columns and aliases', () => {
+    expect(() => parseFields('id,bogus')).toThrow(/unknown column\(s\) bogus.*messageId.*id=messageId/);
+    expect(() => parseFields('toString')).toThrow(/unknown column\(s\) toString/);
+  });
+
+  it('accepts every column and alias named in the help text', () => {
+    const desc = fieldsOpt().description ?? '';
+    const help = renderHelpTopic('history');
+    expect(help).toContain(desc);
+    expect(desc).toMatch(/canonical names/);
+    const listed = new Set<string>();
+    for (const m of desc.matchAll(/(?:default|available|aliases)\s+([^;)]+)/g)) {
+      for (const item of m[1]!.split(',')) {
+        for (const token of item.split('=')) {
+          const name = token.trim();
+          if (name) listed.add(name);
+        }
+      }
+    }
+    const unique = [...listed];
+    expect(unique).toEqual(
+      expect.arrayContaining(['messageId', 'userId', 'content', 'timestamp', 'quoteId', 'platform', 'channelId', 'attachments', 'id', 'author', 'time', 'text'])
+    );
+    for (const name of unique) {
+      expect(() => parseFields(name)).not.toThrow();
+    }
   });
 });

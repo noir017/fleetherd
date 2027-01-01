@@ -257,12 +257,6 @@ const CALL_OFF_NOTES = {
   'agent process ended': 'ask_off_process_ended',
   'context cleared': 'ask_off_cleared',
   'stopped from the topic that opened it': 'ask_off_opener',
-  'stopped from the iteration page': 'ask_off_iteration',
-  'its job is over': 'ask_off_job_over',
-  'its conversation is cleared': 'ask_off_cleared',
-  'its check is called off': 'ask_off_check',
-  'the iteration moved on': 'ask_off_moved_on',
-  'its iteration is deleted': 'ask_off_iteration_gone',
 } as const satisfies Record<CallOffReason, MenusMessageKey>;
 
 /** What ends a posted question: an answer to one, or a form submitted whole. */

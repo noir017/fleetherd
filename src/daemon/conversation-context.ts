@@ -29,7 +29,7 @@ import type { StatusBoard } from './status-board.js';
 import type { TurnChanges } from './turn-changes.js';
 import type { TurnProgressBoard } from './turn-progress.js';
 import type { TurnEnd } from './turn-runner.js';
-import type { Introduction, PersonWords, WordsOf } from './turn-senders.js';
+import type { PersonWords } from './turn-senders.js';
 import type { WorkdirUsageStore } from './workdir-usage.js';
 
 /** All per-conversation runtime state; the reverse-command token lives in SessionTokenRegistry. */
@@ -65,13 +65,7 @@ export type CallOffReason =
   | 'rewound'
   | 'agent process ended'
   | 'context cleared'
-  | 'stopped from the topic that opened it'
-  | 'stopped from the iteration page'
-  | 'its job is over'
-  | 'its conversation is cleared'
-  | 'its check is called off'
-  | 'the iteration moved on'
-  | 'its iteration is deleted';
+  | 'stopped from the topic that opened it';
 
 export interface ConversationClock {
   now(): number;
@@ -179,22 +173,12 @@ export interface ConversationHooks {
   onPersonWords?(id: ConversationId, words: PersonWords): void;
   /** Somebody asked for the turn the agent has here (ConversationTurns.reconnect). */
   onReconnect?(id: ConversationId): void;
-  /** What a person or another agent says here goes to the agent with something before it (an iteration's main topic that was cleared). The library and the chat keep their own words. */
-  introduce?(id: ConversationId, says: string, of: WordsOf): Introduction | undefined;
   /** A turn of the agent's is over, the person's or one of its own: what it used. Before the conversation reads as idle. */
   onTurnUsage?(id: ConversationId, used: TurnUsage): void;
-  /** First visible output (text, tool, media, compaction) arrived on an in-flight turn. */
-  onTurnOutput?(id: ConversationId): void;
-  /** `/new` or `/clear` was typed and is done. True: this conversation's directory is not the person's to pick, so no menu asks. */
-  onContextCleared?(id: ConversationId): boolean;
   onCooldownOver?(agentId: string): void;
   onCooldownChange?(agentId: string): void;
   /** Why no agent may start in this conversation any more, for the person; undefined where one may. Asked wherever one would be. */
   overIn?(id: ConversationId): string | undefined;
-  /** What a person wrote in such a conversation, in place of a turn. */
-  onWroteInOver?(id: ConversationId, words: PersonWords): void;
-  /** The topic's name says what it is for (an iteration's): the namer finds none for it, also after a `/clear` that took the one on record. */
-  keepsName?(id: ConversationId): boolean;
   /** A turn began running on this conversation. */
   onTurnStarted?(id: ConversationId): void;
   /** A turn finished (done, failed, or stopped) on this conversation. */

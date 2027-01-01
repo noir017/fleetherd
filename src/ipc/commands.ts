@@ -289,7 +289,7 @@ export const HELP_TOPICS: HelpTopic[] = [
       ['fh task-new --agent <agent> --title "Fix the login test" - <<\'EOF\'', 'propose one sub-task, its whole brief on stdin'],
       ['fh tasks', 'this conversation\'s sub-agents and what each is doing now'],
       ['fh task-read <topic> --reply', 'a finished sub-agent\'s last reply, whole'],
-      ['fh task-read <topic> --tail 20', 'the last 20 lines of each recent message'],
+      ['fh task-read <topic> --lines 20', 'the last 20 lines of each recent message'],
       ['fh task-send <topic> "Also update the docs"', 'a follow-up: into its running turn, or as its next one'],
       ['fh task-stop <topic>', 'stop what it is doing; its topic and context stay'],
       ['fh task-reconnect <topic>', 'follow its turn again after the gateway lost sight of it; sends nothing'],
@@ -305,7 +305,7 @@ export const HELP_TOPICS: HelpTopic[] = [
       '`task-agents <agent>` is one agent in full: its models (default marks the one used without --model), every setting with its values and the agent\'s note on each, its permission level (plan, ask and edits put its requests to the person, so it may stop and wait), how many turns are running on it now across the gateway, and whether it is cooling down from a usage limit. It starts a session of that agent to ask, so call it for the agent you mean to use, not for every row.',
       'When a sub-agent finishes, fails or asks something, you are told here in a message beginning `[sub-agent updates]`, which says how many are still working. Its questions are the person\'s to answer in its topic unless they are only about what your task meant.',
       'A topic is the id `tasks` and the updates print. task-send, task-read, task-status, task-stop and task-reconnect act only on topics this conversation opened.',
-      '`tasks` shows what a working sub-agent is doing now: the tool it is running, its step count, how long the turn has gone and its context. `task-status` is one topic in detail, with its last three tool calls. `task-read <topic>` reads its messages from the conversation library (newest 10 by default; `--limit <n>` for more), cut at 1500 characters each; `--tail 20` keeps the last 20 lines of each message, `--full` raises the cut, `--role`/`--turn`/`--turns`/`--since`/`--grep` select rows as they do for `sessions read`.',
+      '`tasks` shows what a working sub-agent is doing now: the tool it is running, its step count, how long the turn has gone and its context. `task-status` is one topic in detail, with its last three tool calls. `task-read <topic>` reads its messages from the conversation library (newest 10 by default; `--limit <n>` for more), cut at 1500 characters each; `--lines 20` keeps the last 20 lines of each message, `--full` raises the cut, `--role`/`--turn`/`--turns`/`--since`/`--grep` select rows as they do for `sessions read`.',
       '`task-read <topic> --reply` is the last turn that ended normally and said something, its reply whole — what a finished sub-agent concluded, whatever tools it ran by itself afterwards. `--turn <n>` is one turn\'s record, including the whole error when it failed. A cut update card names the turn it quoted (`--turn <n>`): read that one, not `--turn last` — the topic may have run again since.',
       'A failure that says the task may still be running is a lost connection, not an end: `task-reconnect <topic>` picks that turn up. A `continue` is held back while the task runs, and another agent started in the same directory would work beside it.',
       'task-send only reaches a turn that is still running when the harness accepts input mid-turn (claude and codex do; agy does not). The answer says which happened: joined, queued behind the turn, or started. To redirect a harness that is not listening, `--interrupt` stops the turn and sends the message as the next one — its context is kept.',
@@ -560,13 +560,15 @@ function escapeRe(text: string): string {
  * What an agent probably meant by a name that is not a command.
  *
  * The refusals used to say only "not a command an agent can run here; `fleetherd help` lists
- * them", which is true and useless: `history` and `sessions` are help TOPICS, and `status` /
- * `agents` are the tails of `task-status` / `task-agents` (seven calls lost to this in a week).
+ * them", which is true and useless: `history` and `sessions` are help TOPICS, and `agents` is
+ * the tail of `task-agents`. Gateway administration and host wrapper commands are excluded so
+ * `status` / `logs` are never guessed as unrelated reverse commands (`task-status` / `pods`).
  * A topic gets the page that lists its commands; anything else gets the nearest command name.
  */
 export function commandHint(name: string): string | undefined {
   const word = name.trim().toLowerCase();
   if (!word) return undefined;
+  if (GATEWAY_HOST_COMMANDS.has(word)) return undefined;
   if (HELP_TOPICS.some((t) => t.name === word)) {
     return `\`${name}\` is a help topic, not a command; \`fh help ${word}\` lists its commands.`;
   }
@@ -708,10 +710,9 @@ const taskOptionsArg = (value: string, previous: Record<string, string> = {}): R
  * read` and `task-read` both build their action from `readFilters()`. A second copy would drift in
  * wording first and in meaning next, and both are consumed by agents that cannot see the source.
  *
- * `--tail` is deliberately NOT in this list. `task-read` already has a `--tail` meaning "the last
- * n lines of each message", which is about a row's text, not about choosing rows — one command
- * cannot carry both under one name. `sessions read` adds its own `SESSIONS_READ_TAIL`; `task-read`
- * keeps its text one.
+ * `--tail` is deliberately NOT in this list: `sessions read` uses `--tail` for newest n matching
+ * messages, while `task-read` uses `--limit` for messages and `--lines` for the last n lines of
+ * each message (and refuses `--tail` so callers do not confuse the two).
  */
 export const READ_FILTER_OPTIONS: ReverseOption[] = [
   { flags: '--role <role>', description: 'only user | agent | tool rows' },
@@ -733,7 +734,7 @@ export const READ_FILTER_OPTIONS: ReverseOption[] = [
   { flags: '--grep <text>', description: 'only rows of this conversation containing this text' },
 ];
 
-/** `sessions read --tail`, which `task-read`'s differently-meant `--tail` keeps out of the list above. */
+/** `sessions read --tail`, kept out of `READ_FILTER_OPTIONS` because `task-read` uses `--limit` / `--lines`. */
 const SESSIONS_READ_TAIL: ReverseOption = {
   flags: '--tail <n>',
   description: 'read: the newest n matching messages, oldest first (same as --limit; with --role tool, the newest n tool lines)',
@@ -839,6 +840,23 @@ export const ALLOWED_FETCH_FIELDS = [
   'attachments',
 ] as const;
 
+export type FetchField = (typeof ALLOWED_FETCH_FIELDS)[number];
+
+export const FETCH_FIELD_ALIASES = {
+  id: 'messageId',
+  author: 'userId',
+  time: 'timestamp',
+  text: 'content',
+} as const satisfies Record<string, FetchField>;
+
+const FETCH_ALIAS_SUMMARY = Object.entries(FETCH_FIELD_ALIASES)
+  .map(([alias, canonical]) => `${alias}=${canonical}`)
+  .join(', ');
+
+export const FETCH_FIELDS_DESCRIPTION =
+  `comma-separated columns (default ${DEFAULT_FETCH_FIELDS.join(', ')}; ` +
+  `available ${ALLOWED_FETCH_FIELDS.join(', ')}; aliases ${FETCH_ALIAS_SUMMARY}; output uses canonical names)`;
+
 /**
  * --fields parser: split a comma-separated list, validate against ALLOWED_FETCH_FIELDS, and
  * fail fast on an unknown column (AXI §6 — surface the mistake instead of silently dropping it).
@@ -846,13 +864,26 @@ export const ALLOWED_FETCH_FIELDS = [
  */
 const fieldsArg = (value: string, previous: string[] = []): string[] => {
   const parts = value.split(',').map((s) => s.trim()).filter(Boolean);
-  const invalid = parts.filter((p) => !(ALLOWED_FETCH_FIELDS as readonly string[]).includes(p));
+  const invalid: string[] = [];
+  const next = [...previous];
+  for (const part of parts) {
+    const canonical = Object.hasOwn(FETCH_FIELD_ALIASES, part)
+      ? FETCH_FIELD_ALIASES[part as keyof typeof FETCH_FIELD_ALIASES]
+      : (ALLOWED_FETCH_FIELDS as readonly string[]).includes(part)
+        ? part
+        : undefined;
+    if (!canonical) {
+      invalid.push(part);
+      continue;
+    }
+    if (!next.includes(canonical)) next.push(canonical);
+  }
   if (invalid.length) {
     throw new Error(
-      `--fields: unknown column(s) ${invalid.join(', ')}; allowed: ${ALLOWED_FETCH_FIELDS.join(', ')}`
+      `--fields: unknown column(s) ${invalid.join(', ')}; allowed: ${ALLOWED_FETCH_FIELDS.join(', ')} (aliases: ${FETCH_ALIAS_SUMMARY})`
     );
   }
-  return [...previous, ...parts];
+  return next;
 };
 
 const DURATION_UNITS = { ms: 1, s: 1_000, m: 60_000, h: 3_600_000 } as const;
@@ -1308,28 +1339,31 @@ function assertLimit(limit: number | undefined, max: number, command: string): v
 
 /**
  * `task-read`: the shared read filters plus the two things only it has — the last finished reply,
- * and the per-message text cuts (`--full`, its own `--tail`).
+ * and the per-message text cuts (`--full`, `--lines`).
  *
  * `--reply` selects a turn by itself, so it stands alone: a filter beside it would name a different
- * selection, and `--tail`/`--limit` would cut the one text it promises whole. `--full` is the
+ * selection, and `--lines`/`--limit` would cut the one text it promises whole. `--full` is the
  * exception — it is already true of a reply, so it is accepted and ignored.
  */
+export const TASK_READ_TAIL_RENAMED_ERROR =
+  '--tail was renamed on task-read: use --lines <n> for the last n lines of each message, or --limit <n> for the newest n messages';
+
 function buildTaskRead(positionals: string[], opts: Record<string, unknown>): IpcAction {
   refuseChannel('task-read', opts);
+  if (opts.tail !== undefined) {
+    throw new Error(TASK_READ_TAIL_RENAMED_ERROR);
+  }
   const topic = pos(positionals, 0, 'topic');
   if (opts.reply === true) {
     // `--full` is accepted and ignored: the reply is already whole, and agents type the two
     // together (one was refused for it on 2026-11-13). The other flags would select or cut a
     // different answer.
-    const stray = ['limit', 'tail', 'role', 'turn', 'turns', 'since', 'grep'].find(
+    const stray = ['limit', 'lines', 'role', 'turn', 'turns', 'since', 'grep'].find(
       (key) => opts[key] !== undefined
     );
     if (stray) throw new Error(`--reply reads one turn's whole reply; --${stray} does not apply`);
     return { kind: 'task-read', topic, reply: true };
   }
-  // The filters are readFilters' own, not a second copy — but task-read's `--tail` is the last
-  // lines of each message, so it is not passed in: readFilters would take it for the row count
-  // that only `sessions read --role tool` uses.
   const filters = readFilters({
     role: opts.role,
     turn: opts.turn,
@@ -1338,16 +1372,16 @@ function buildTaskRead(positionals: string[], opts: Record<string, unknown>): Ip
     grep: opts.grep,
   });
   const limit = typeof opts.limit === 'number' ? opts.limit : undefined;
-  const tail = typeof opts.tail === 'number' ? opts.tail : undefined;
-  if (tail !== undefined && (tail < 1 || tail > 500)) {
-    throw new Error(`--tail must be between 1 and 500, got ${tail}`);
+  const lines = typeof opts.lines === 'number' ? opts.lines : undefined;
+  if (lines !== undefined && (lines < 1 || lines > 500)) {
+    throw new Error(`--lines must be between 1 and 500, got ${lines}`);
   }
   return {
     kind: 'task-read',
     topic,
     limit,
     full: opts.full === true ? true : undefined,
-    tail,
+    lines,
     ...(filters.role !== undefined ? { role: filters.role } : {}),
     ...(filters.turn !== undefined ? { turn: filters.turn } : {}),
     ...(filters.turns !== undefined ? { turns: filters.turns } : {}),
@@ -1618,7 +1652,7 @@ export const REVERSE_COMMANDS: ReverseCommandSpec[] = [
       { flags: '--before <messageId>' },
       {
         flags: '-f, --fields <list>',
-        description: `comma-separated columns (default ${DEFAULT_FETCH_FIELDS.join(',')}; available ${ALLOWED_FETCH_FIELDS.join(',')})`,
+        description: FETCH_FIELDS_DESCRIPTION,
         parse: fieldsArg,
       },
     ],
@@ -1928,11 +1962,11 @@ export const REVERSE_COMMANDS: ReverseCommandSpec[] = [
     topic: 'tasks',
     channel: false,
     description:
-      'A sub-agent topic from the conversation library: its messages, oldest first, cut at 1500 characters each; --full raises the cut, --tail shows the end of each, --reply the last finished reply whole, and the read filters select rows as they do for `sessions read`',
+      'A sub-agent topic from the conversation library: its messages, oldest first, cut at 1500 characters each; --full raises the cut, --lines shows the end of each, --reply the last finished reply whole, and the read filters select rows as they do for `sessions read`',
     options: [
       { flags: '-l, --limit <n>', description: 'how many messages (default 10)', parse: intArg('--limit') },
       { flags: '--full', description: 'up to 20000 characters per message, 80000 in all (the whole command list, not just its start); with --turn, that turn whole — up to the library\'s 200000' },
-      { flags: '--tail <n>', description: 'the last n lines of each message — what it is doing now, without the earlier ones', parse: intArg('--tail') },
+      { flags: '--lines <n>', description: 'the last n lines of each message — what it is doing now, without the earlier ones', parse: intArg('--lines') },
       {
         flags: '--reply',
         description: 'the reply of the last turn that ended normally and said something, whole (stands alone: it selects the turn itself)',
@@ -2280,6 +2314,34 @@ function buildPluginManageAction(positionals: string[], opts: Record<string, unk
  */
 const BRIDGED = new Set([...REVERSE_COMMANDS.map((s) => s.usage.split(' ')[0]!), 'mcp', 'plugin-cli', 'help', '--help', '-h', '--version', '-V']);
 
+/**
+ * Gateway CLI administration commands (src/cli.ts) and host wrapper commands (docker/fleetherd-host)
+ * that are not bridged to agents. Refused with a pointer to the gateway's own machine instead of
+ * guessing a reverse command. (`reload` is a bridged reverse command and stays out of this set.)
+ */
+export const GATEWAY_HOST_COMMANDS: ReadonlySet<string> = new Set([
+  'start',
+  'setup',
+  'doctor',
+  'usage',
+  'status',
+  'logs',
+  'update',
+  'restart',
+]);
+
 export function isBridgedCommand(argv: string[]): boolean {
   return argv.length > 0 && BRIDGED.has(argv[0]!);
+}
+
+/** Shared refusal wording for both the gateway bridge (daemon/remote-hosts.ts) and host CLI wrapper (commands/remote-cli.ts). */
+export function unbridgedCommandMessage(command: string | undefined): string {
+  if (!command) {
+    return 'an agent on a host can run only the reverse commands, `mcp` and `help`; `fleetherd help` lists them.';
+  }
+  if (GATEWAY_HOST_COMMANDS.has(command.toLowerCase())) {
+    return `"${command}" is a gateway administration command — run it on the gateway's own machine; an agent can run only the reverse commands, \`mcp\` and \`help\` (\`fleetherd help\` lists them).`;
+  }
+  const hint = commandHint(command);
+  return `"${command}" is not a command an agent can run here; \`fleetherd help\` lists them.${hint ? ` ${hint}` : ''}`;
 }
