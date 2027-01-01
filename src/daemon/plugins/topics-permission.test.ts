@@ -8,6 +8,8 @@ import { REVERSE_COMMANDS } from '../../ipc/commands.js';
 import type { AgentPermissionRequest, ConversationId } from '../../types.js';
 import { createAcpAgentFactory } from '../agent-acp.js';
 import { ConversationStore } from '../conversation-store.js';
+import { HumanPresenceTracker } from '../human-presence.js';
+import { PermissionHub } from '../permission-hub.js';
 import { PluginCapabilityRegistry } from './capabilities.js';
 import { PluginEventBus, type PluginEvent } from './events.js';
 import {
@@ -211,6 +213,7 @@ describe('PluginTopicManager read-only permission events (C7c / Security Invaria
     // 1. No topics.manage method approves/denies/answers permissions.
     const methodNames = Object.values(TOPICS_METHODS);
     for (const m of methodNames) {
+      if (m === TOPICS_METHODS.permissions || m === TOPICS_METHODS.permissionDecide) continue;
       expect(m).not.toMatch(/permission|approve|allow|grant/i);
     }
 
@@ -300,5 +303,229 @@ describe('PluginTopicManager read-only permission events (C7c / Security Invaria
       sig
     );
     expect(fullResp.outcome).toEqual({ outcome: 'selected', optionId: 'allow-1' });
+  });
+});
+
+describe('PluginTopicManager S06 presence & permission-decide security boundaries', () => {
+  const cleanups: Array<() => void> = [];
+
+  afterEach(() => {
+    while (cleanups.length > 0) cleanups.pop()?.();
+  });
+
+  it('enforces super-agent-only access, single-use options, self-approval ban, identity verification, and private agent ban', async () => {
+    let now = 1_700_000_000_000;
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'topics-perm-s06-'));
+    cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const store = new ConversationStore(path.join(dir, 'conversations.json'));
+    const eventBus = new PluginEventBus();
+    const presence = new HumanPresenceTracker({ clock: { now: () => now } });
+    const hub = new PermissionHub({
+      clock: { now: () => now },
+      presence,
+      isPrivateAgent: (agentId) => agentId === 'private-worker',
+    });
+    const tokens = new Map<string, { conversation: string; platform: string; agent: string }>();
+    const manager = new PluginTopicManager({
+      store,
+      eventBus,
+      isPluginReady: () => true,
+      platforms: new Map(),
+      defaultPlatform: () => ({ platform: 'web', channel: 'main' }),
+      conversationKeyForMessage: () => 'web:t:main:th-work' as ConversationId,
+      openManagedTopic: async ({ platform, channel, title }) => ({
+        key: `${platform}:t:${channel}:th-new` as ConversationId,
+        platform,
+        address: { channel, thread: 'th-new' },
+        title: title ?? 'topic',
+      }),
+      sendManagedMessage: async () => 'started',
+      closeManagedSession: () => {},
+      isBusy: () => true,
+      humanPresence: presence,
+      permissionHub: hub,
+      isPrivateAgent: (agentId) => agentId === 'private-worker',
+      canObserveOrdinaryTopics: (pluginId) => pluginId === 'super-agent',
+      consumeSessionCallToken: (_pluginId, token) => {
+        const ctx = tokens.get(token);
+        if (ctx) tokens.delete(token);
+        return ctx;
+      },
+      clock: { now: () => now, schedule: () => () => {} },
+    });
+    cleanups.push(() => manager.dispose());
+
+    const workTopic = 'web:t:main:th-work' as ConversationId;
+    const dutyTopic = 'web:t:main:th-duty' as ConversationId;
+    const primaryTopic = 'web:t:main:th-primary' as ConversationId;
+    store.setManaged(
+      workTopic,
+      'worker-a',
+      { pluginId: 'super-agent', key: 'work:1', role: 'work', createdAt: now },
+      { platform: 'web', channel: 'main', thread: 'th-work' }
+    );
+    store.setManaged(
+      dutyTopic,
+      'duty-a',
+      { pluginId: 'super-agent', key: 'duty', role: 'work', createdAt: now },
+      { platform: 'web', channel: 'main', thread: 'th-duty' }
+    );
+    store.setManaged(
+      primaryTopic,
+      'main-a',
+      { pluginId: 'super-agent', key: 'main', role: 'primary', createdAt: now },
+      { platform: 'web', channel: 'main', thread: 'th-primary' }
+    );
+
+    // 1. Non-super-agent plugin is denied presence and permission-decide.
+    expect(() => manager.getHumanPresence('other-plugin', {})).toThrow(/not allowed/i);
+    const otherDecide = manager.decidePermission('other-plugin', {
+      requestId: 'req-1',
+      mode: 'duty_proxy',
+      decision: 'select',
+      reason: 'unauthorized plugin',
+    });
+    expect(otherDecide.ok).toBe(false);
+    if (!otherDecide.ok) expect(otherDecide.code).toBe('plugin_forbidden');
+
+    // 2. Post-restart unknown presence fails closed (known=false, offline=false).
+    expect(manager.getHumanPresence('super-agent', { offlineThresholdMs: 1_800_000 })).toMatchObject({
+      known: false,
+      offline: false,
+    });
+
+    // Register a pending permission on workTopic (1h deadline).
+    const settled: Array<string | null> = [];
+    hub.register({
+      requestId: 'req-1',
+      topicId: workTopic,
+      agentId: 'worker-a',
+      request: {
+        title: 'Run tests',
+        options: [
+          { optionId: 'opt-once', label: 'Allow once', allows: true, always: false },
+          { optionId: 'opt-always', label: 'Always allow', allows: true, always: true },
+          { optionId: 'opt-deny', label: 'Reject', allows: false, always: false },
+        ],
+      },
+      timeoutMs: 3_600_000,
+      isWorkSession: true,
+      ownerPluginId: 'super-agent',
+      settleExternal: (optionId) => {
+        settled.push(optionId);
+        return true;
+      },
+    });
+
+    // 3. Unknown/unverified identity fails closed.
+    const unverified = manager.decidePermission('super-agent', {
+      requestId: 'req-1',
+      mode: 'chat_user',
+      decision: 'select',
+      optionId: 'opt-once',
+      reason: 'forged call without token',
+    });
+    expect(unverified.ok).toBe(false);
+    if (!unverified.ok) expect(unverified.code).toBe('identity_unknown');
+
+    // 4. Self-approval (callerTopicId === target topicId) fails closed.
+    tokens.set('tok-self', { conversation: workTopic, platform: 'web', agent: 'worker-a' });
+    const selfApprove = manager.decidePermission('super-agent', {
+      requestId: 'req-1',
+      mode: 'chat_user',
+      decision: 'select',
+      optionId: 'opt-once',
+      reason: 'self approve attempt',
+      sessionCallToken: 'tok-self',
+    });
+    expect(selfApprove.ok).toBe(false);
+    if (!selfApprove.ok) expect(selfApprove.code).toBe('self_approval_forbidden');
+
+    // 5. allow_always option is strictly forbidden.
+    tokens.set('tok-always', { conversation: primaryTopic, platform: 'web', agent: 'main-a' });
+    const alwaysAttempt = manager.decidePermission('super-agent', {
+      requestId: 'req-1',
+      mode: 'chat_user',
+      decision: 'select',
+      optionId: 'opt-always',
+      reason: 'try always',
+      sessionCallToken: 'tok-always',
+    });
+    expect(alwaysAttempt.ok).toBe(false);
+    if (!alwaysAttempt.ok) expect(alwaysAttempt.code).toBe('permanent_option_forbidden');
+
+    // 5b. Duty/work background topic holding a valid sessionCallToken cannot spoof chat_user mode.
+    tokens.set('tok-duty-spoof', { conversation: dutyTopic, platform: 'web', agent: 'duty-a' });
+    const dutySpoof = manager.decidePermission('super-agent', {
+      requestId: 'req-1',
+      mode: 'chat_user',
+      decision: 'select',
+      optionId: 'opt-once',
+      reason: 'duty trying to bypass offline policy via chat_user',
+      sessionCallToken: 'tok-duty-spoof',
+    });
+    expect(dutySpoof.ok).toBe(false);
+    if (!dutySpoof.ok) expect(dutySpoof.code).toBe('proxy_forbidden');
+    expect(settled).toHaveLength(0);
+
+    // 6. Valid online chat_user single-use decision settles once; duplicate fails closed.
+    tokens.set('tok-ok', { conversation: primaryTopic, platform: 'web', agent: 'main-a' });
+    const okRes = manager.decidePermission('super-agent', {
+      requestId: 'req-1',
+      mode: 'chat_user',
+      decision: 'select',
+      optionId: 'opt-once',
+      reason: 'user approved in chat',
+      sessionCallToken: 'tok-ok',
+    });
+    expect(okRes.ok).toBe(true);
+    if (okRes.ok) expect(okRes.outcome).toBe('settled');
+    expect(settled).toEqual(['opt-once']);
+
+    tokens.set('tok-dup', { conversation: primaryTopic, platform: 'web', agent: 'main-a' });
+    const dupRes = manager.decidePermission('super-agent', {
+      requestId: 'req-1',
+      mode: 'chat_user',
+      decision: 'select',
+      optionId: 'opt-deny',
+      reason: 'duplicate',
+      sessionCallToken: 'tok-dup',
+    });
+    expect(dupRes.ok).toBe(false);
+    if (!dupRes.ok) expect(dupRes.code).toBe('not_found');
+
+    // 7. Private agent is hidden from listPendingPermissions and denied by decidePermission.
+    hub.register({
+      requestId: 'req-priv',
+      topicId: 'web:t:main:th-priv',
+      agentId: 'private-worker',
+      request: {
+        title: 'Private op',
+        options: [{ optionId: 'opt-once', label: 'Allow once', allows: true, always: false }],
+      },
+      timeoutMs: 3_600_000,
+      isWorkSession: false,
+      settleExternal: () => true,
+    });
+    expect(manager.listPendingPermissions('super-agent', {}).permissions.map((p) => p.requestId)).not.toContain('req-priv');
+    presence.recordHumanActivity({ source: 'webui:pointer', platform: 'web' });
+    now += 31 * 60_000;
+    const privRes = manager.decidePermission('super-agent', {
+      requestId: 'req-priv',
+      mode: 'duty_proxy',
+      decision: 'select',
+      optionId: 'opt-once',
+      reason: 'try private',
+      callerTopicId: dutyTopic,
+      policy: {
+        enabled: true,
+        scope: 'all_except',
+        allowedAgents: [],
+        excludedAgents: [],
+        offlineThresholdMs: 30 * 60_000,
+      },
+    });
+    expect(privRes.ok).toBe(false);
+    if (!privRes.ok) expect(privRes.code).toBe('private_agent');
   });
 });

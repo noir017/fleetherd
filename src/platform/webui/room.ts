@@ -738,6 +738,7 @@ export class WebRoom {
   private locale: Locale = 'en';
   private onMsg: ((m: InboundMessage) => void) | null = null;
   private onBtn: ((ev: ButtonInteraction) => void) | null = null;
+  private onActivity: ((ev: { source: string; platform: string; actorId?: string }) => void) | null = null;
   private pendingActions: PendingQueueActions | null = null;
   /** Injected by the daemon; absent in a deployment (or a test) that never offered one. */
   private workdir: ((ref: ConversationRef) => ConversationWorkdir | undefined) | null = null;
@@ -4072,6 +4073,14 @@ export class WebRoom {
 
   onButton(handler: (ev: ButtonInteraction) => void): void {
     this.onBtn = handler;
+  }
+
+  onHumanActivity(handler: (ev: { source: string; platform: string; actorId?: string }) => void): void {
+    this.onActivity = handler;
+  }
+
+  recordHumanActivity(kind: 'pointer' | 'keyboard' | 'touch' | 'scroll' | 'topic'): void {
+    this.onActivity?.({ source: `webui:${kind}`, platform: this.instance.id });
   }
 
   /**

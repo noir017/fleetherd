@@ -193,6 +193,15 @@ export const StarTopicRequestSchema = z.object({ topic: TopicId, starred: z.bool
  */
 export const SeenRequestSchema = z.object({ topic: TopicId, notNow: z.number().optional() }).strict();
 /**
+ * Real human interaction on the web page (`POST /api/activity`). Carries only the coarse input kind
+ * (never keystroke content or client timestamps — the gateway stamps its own clock).
+ */
+export const ActivityRequestSchema = z
+  .object({
+    kind: z.enum(['pointer', 'keyboard', 'touch', 'scroll', 'topic']),
+  })
+  .strict();
+/**
  * A device asking to be notified: `PushSubscription.toJSON()` as the browser makes it. Shape only
  * here; whether the endpoint is a push service this server will POST to is webpush.ts's call
  * (allowedEndpoint), because that is the check that matters and it must not live in two places.

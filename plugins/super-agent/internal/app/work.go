@@ -142,6 +142,15 @@ func (a *App) handleTopicEvent(ctx context.Context, ev sdk.PluginEvent) {
 	case sdk.EventTopicInbound:
 		a.onDutyTopicInbound(ctx, ev)
 
+	case sdk.EventHumanActivity:
+		a.onHumanActivity(ctx, ev)
+
+	case sdk.EventTopicPermissionWaiting:
+		a.onTopicPermissionWaiting(ctx, ev)
+
+	case sdk.EventTopicPermissionResolved:
+		a.onTopicPermissionResolved(ctx, ev)
+
 	case sdk.EventTopicTurnEnded:
 		var turn sdk.TopicTurnRecord
 		if json.Unmarshal(ev.Data, &turn) != nil || turn.TopicID == "" {

@@ -72,6 +72,7 @@ const PACING = {
   presence: 'unpaced',
   workbench: 'unpaced',
   sendUrgentPush: 'unpaced',
+  onHumanActivity: 'unpaced',
 } satisfies Record<keyof PlatformAdapter, 'write' | 'edit' | 'unpaced'>;
 
 /** A paced adapter, plus a way to ask for a view of it in a different lane. */

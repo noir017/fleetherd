@@ -79,6 +79,7 @@ import { CommandRegistry } from './services/commands.js';
 import { KeybindingService } from './services/keybindings.js';
 import { OverlayManager } from './services/overlays.js';
 import { createReadsService, type ReadsService } from './services/reads.js';
+import { createActivityService, type ActivityService } from './services/activity.js';
 import { StorageService } from './services/storage.js';
 import {
   applyTopicRows,
@@ -238,6 +239,7 @@ interface AppRuntime {
   streamClient: StreamClient;
   cacheService: CacheService;
   readsService: ReadsService;
+  activityService?: ActivityService;
   topicHistory?: TopicHistory;
   externalPluginsStarted: boolean;
   externalPluginLoader?: ExternalPluginLoader;
@@ -3661,6 +3663,8 @@ function wireStreamAndCache(rt: AppRuntime): void {
     },
   });
   rt.readsService.attachWindowEvents(document, window);
+  rt.activityService = createActivityService();
+  rt.activityService.attachWindowEvents(document, window);
 }
 
 const BUILTIN_MORE_IDS = new Set(['history', 'settings']);

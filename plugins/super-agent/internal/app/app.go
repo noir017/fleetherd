@@ -65,6 +65,8 @@ type App struct {
 	pausedAll       bool
 	dutyControl     string
 	patrolTriggerID string
+
+	presenceMu sync.Mutex
 }
 
 // New constructs a Super Agent application instance.
@@ -149,6 +151,10 @@ func (a *App) sessionActionMap() map[string]sdk.SessionActionHandler {
 		"source.snapshot.record": a.actionSourceSnapshotRecord,
 		"source.snapshot.get":    a.actionSourceSnapshotGet,
 		"source.ingest":          a.actionSourceIngest,
+		"permission.list":        a.actionPermissionList,
+		"permission.decide":      a.actionPermissionDecide,
+		"presence.status":        a.actionPresenceStatus,
+		"handover.check":         a.actionHandoverCheck,
 	}
 }
 
@@ -240,6 +246,7 @@ func (a *App) handleSettingsChanged(ctx context.Context, raw json.RawMessage) (a
 	if prev.Collaboration.DefaultDepth != nextCfg.Collaboration.DefaultDepth {
 		a.invalidateOnGlobalDepthDrop(ctx, prev.Collaboration.DefaultDepth, nextCfg.Collaboration.DefaultDepth)
 	}
+	a.onProxySettingsChanged(ctx, prev, nextCfg)
 	return map[string]any{"applied": true, "revision": nextCfg.Revision}, nil
 }
 

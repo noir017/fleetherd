@@ -222,6 +222,36 @@ CREATE TABLE IF NOT EXISTS source_snapshots (
 	updated_at INTEGER NOT NULL,
 	PRIMARY KEY (source, target_ref)
 );
+
+CREATE TABLE IF NOT EXISTS proxy_audit (
+	audit_id TEXT PRIMARY KEY,
+	request_id TEXT NOT NULL,
+	topic_id TEXT NOT NULL,
+	agent_id TEXT NOT NULL,
+	mode TEXT NOT NULL,
+	decision TEXT NOT NULL,
+	option_id TEXT NOT NULL DEFAULT '',
+	allows INTEGER,
+	decider TEXT NOT NULL DEFAULT '',
+	reason TEXT NOT NULL DEFAULT '',
+	outcome TEXT NOT NULL,
+	summary TEXT NOT NULL DEFAULT '',
+	at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_proxy_audit_at
+	ON proxy_audit (at DESC);
+
+CREATE TABLE IF NOT EXISTS presence_state (
+	id INTEGER PRIMARY KEY CHECK (id = 1),
+	offline INTEGER NOT NULL DEFAULT 0,
+	offline_entered_at INTEGER NOT NULL DEFAULT 0,
+	last_activity_at INTEGER NOT NULL DEFAULT 0,
+	last_source TEXT NOT NULL DEFAULT '',
+	last_platform TEXT NOT NULL DEFAULT '',
+	handover_sent_for_offline_at INTEGER NOT NULL DEFAULT 0,
+	updated_at INTEGER NOT NULL
+);
 `
 
 // WorkRecord tracks a unit of work managed by Super Agent (not raw conversation history).

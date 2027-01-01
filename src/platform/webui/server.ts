@@ -88,6 +88,7 @@ import {
   ScheduleTaskId,
   ModelChooseRequestSchema,
   OptionChooseRequestSchema,
+  ActivityRequestSchema,
   SeenRequestSchema,
   SkillOpRequestSchema,
   FilesWriteRequestSchema,
@@ -515,6 +516,7 @@ const GUARDED: Route[] = [
   { method: 'POST', path: '/api/topics/promote', run: promoteTopic },
   { method: 'POST', path: '/api/topics/star', run: starTopic },
   { method: 'POST', path: '/api/seen', run: seen },
+  { method: 'POST', path: '/api/activity', run: humanActivity },
   { method: 'GET', path: '/api/push', run: pushKey },
   { method: 'POST', path: '/api/push/subscribe', run: pushSubscribe },
   { method: 'POST', path: '/api/push/unsubscribe', run: pushUnsubscribe },
@@ -1333,6 +1335,14 @@ async function seen({ req, res }: Req, ctx: Ctx): Promise<void> {
   if (!parsed) return;
   if (parsed.notNow === undefined) ctx.room.markSeen(parsed.topic);
   else ctx.room.putAside(parsed.topic, parsed.notNow);
+  send(req, res, 200, { ok: true });
+}
+
+/** Rate-limited real human interaction signal from the web page (never heartbeats or visibility). */
+async function humanActivity({ req, res }: Req, ctx: Ctx): Promise<void> {
+  const parsed = await readBody(req, res, ActivityRequestSchema);
+  if (!parsed) return;
+  ctx.room.recordHumanActivity(parsed.kind);
   send(req, res, 200, { ok: true });
 }
 
