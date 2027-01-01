@@ -46,8 +46,13 @@ describe('iteration plugin standalone CLI (`iterations`)', () => {
     // `view` is declared before `list` so `plugin-actions` derives manage.view params from `view`.
     const firstView = cli!.subcommands.find((s) => s.action === 'manage.view');
     expect(firstView?.name).toBe('view');
-    expect(formatPluginCliActionParams(firstView!)).toBe('{ iteration: string, task?: string, body?: boolean }');
-    expect(formatPluginCliActionUsage('iterations', firstView!)).toBe('iterations view <iteration> [task] [--body]');
+    expect(formatPluginCliActionParams(firstView!)).toBe('{ iteration: string, task?: string, all?: boolean, body?: boolean }');
+    expect(formatPluginCliActionUsage('iterations', firstView!)).toBe('iterations view <iteration> [task] [--all] [--body]');
+    const manageViewAction = manageActions.find((a) => a.id === 'manage.view');
+    expect(manageViewAction?.title).toContain('unfinished');
+    expect(manageViewAction?.title).toContain('all');
+    expect(firstView?.description).toContain('unfinished');
+    expect(firstView?.description).toContain('--all');
 
     // Top-level help renders cleanly.
     const help = formatPluginCliHelp(cli!);
@@ -70,6 +75,12 @@ describe('iteration plugin standalone CLI (`iterations`)', () => {
       argv: ['view', 'i1'],
       action: 'manage.view',
       params: { iteration: 'i1' },
+    },
+    {
+      name: 'view iteration all',
+      argv: ['view', 'i1', '--all'],
+      action: 'manage.view',
+      params: { iteration: 'i1', all: true },
     },
     {
       name: 'view task with body',

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -115,7 +116,112 @@ func TestBoardSinceIncrementalAndUnchanged(t *testing.T) {
 	if len(inc.TaskOrder) != 4 || inc.TaskOrder[1] != "t2" {
 		t.Fatalf("want 4-item taskOrder, got %+v", inc.TaskOrder)
 	}
-	if inc.Seq <= full.Seq {
-		t.Fatalf("want seq > %d, got %d", full.Seq, inc.Seq)
+		if inc.Seq <= full.Seq {
+			t.Fatalf("want seq > %d, got %d", full.Seq, inc.Seq)
+		}
+	}
+
+func TestAgentViewDefaultsToUnfinishedTasks(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	err := r.st.Tx(ctx, func(tx *store.Tx) error {
+		cfg := store.Config{Title: "mixed", Workspace: WorkspaceWorktree, PlanReview: "first", Stop: "list"}
+		if _, _, err := tx.InsertIteration(ctx, store.Iteration{ID: "i-mix", CreateKey: "k-mix", State: store.StatePaused, Config: cfg}); err != nil {
+			return err
+		}
+		_, err := tx.AddTasks(ctx, "i-mix", []store.NewTask{
+			{SourceKey: "s1", Spec: store.TaskSpec{Title: "done one"}, Approved: true},
+			{SourceKey: "s2", Spec: store.TaskSpec{Title: "done two"}, Approved: true},
+			{SourceKey: "s3", Spec: store.TaskSpec{Title: "cancelled one"}, Approved: true},
+			{SourceKey: "s4", Spec: store.TaskSpec{Title: "working one"}, Approved: true},
+			{SourceKey: "s5", Spec: store.TaskSpec{Title: "review one"}, Approved: true},
+			{SourceKey: "s6", Spec: store.TaskSpec{Title: "stuck one"}, Approved: true},
+		})
+		if err != nil {
+			return err
+		}
+		if err := tx.UpdateTask(ctx, "i-mix", "t1", store.TaskUpdate{Phase: store.PhaseDone}); err != nil {
+			return err
+		}
+		if err := tx.UpdateTask(ctx, "i-mix", "t2", store.TaskUpdate{Phase: store.PhaseDone}); err != nil {
+			return err
+		}
+		if err := tx.UpdateTask(ctx, "i-mix", "t3", store.TaskUpdate{Phase: store.PhaseCancelled}); err != nil {
+			return err
+		}
+		if err := tx.UpdateTask(ctx, "i-mix", "t5", store.TaskUpdate{Phase: store.PhaseReview}); err != nil {
+			return err
+		}
+		stuck := WaitRunFailed
+		return tx.UpdateTask(ctx, "i-mix", "t6", store.TaskUpdate{Wait: &stuck})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	agent := Actor{Kind: ActorAgent, ID: "web#main#agent", Agent: "cc"}
+	rawDefault, err := r.eng.View(ctx, agent, ViewInput{Iteration: "i-mix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	def := rawDefault.(Board)
+	if len(def.Tasks) != 3 {
+		t.Fatalf("default agent view should return only 3 unfinished tasks, got %d", len(def.Tasks))
+	}
+	gotIDs := []string{def.Tasks[0].ID, def.Tasks[1].ID, def.Tasks[2].ID}
+	if strings.Join(gotIDs, ",") != "t4,t5,t6" {
+		t.Fatalf("default agent view task IDs = %v, want [t4 t5 t6]", gotIDs)
+	}
+	if def.Omitted == nil {
+		t.Fatalf("default agent view missing omitted summary")
+	}
+	if def.Omitted.Total != 3 || def.Omitted.Done != 2 || def.Omitted.Cancelled != 1 || def.Omitted.Skipped != 0 {
+		t.Fatalf("unexpected omitted counts: %+v", def.Omitted)
+	}
+	if !strings.Contains(def.Omitted.Hint, "--all") || !strings.Contains(def.Omitted.Hint, "all=true") {
+		t.Fatalf("omitted hint should explain how to see all tasks, got %q", def.Omitted.Hint)
+	}
+	if def.Iteration.Counts.Total != 6 || def.Iteration.Counts.Done != 3 {
+		t.Fatalf("iteration counts should reflect full iteration, got %+v", def.Iteration.Counts)
+	}
+
+	// Agent view with All: true matches the full board returned to the web UI (ActorHuman).
+	rawAll, err := r.eng.View(ctx, agent, ViewInput{Iteration: "i-mix", All: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	allBoard := rawAll.(Board)
+	if allBoard.Omitted != nil {
+		t.Fatalf("all=true board should not include omitted summary, got %+v", allBoard.Omitted)
+	}
+	if len(allBoard.Tasks) != 6 {
+		t.Fatalf("all=true board want 6 tasks, got %d", len(allBoard.Tasks))
+	}
+
+	human := Actor{Kind: ActorHuman, ID: "me"}
+	rawHuman, err := r.eng.View(ctx, human, ViewInput{Iteration: "i-mix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	humanBoard := rawHuman.(Board)
+	if humanBoard.Omitted != nil || len(humanBoard.Tasks) != 6 {
+		t.Fatalf("human board should return all 6 tasks without omitted, got len=%d omitted=%+v", len(humanBoard.Tasks), humanBoard.Omitted)
+	}
+	allJSON, _ := json.Marshal(allBoard)
+	humanJSON, _ := json.Marshal(humanBoard)
+	if string(allJSON) != string(humanJSON) {
+		t.Fatalf("agent all=true board differs from human board:\nall:   %s\nhuman: %s", allJSON, humanJSON)
+	}
+
+	// Viewing a specific finished task (done or cancelled) still works directly.
+	for _, tid := range []string{"t1", "t3"} {
+		rawDetail, err := r.eng.View(ctx, agent, ViewInput{Iteration: "i-mix", Task: tid})
+		if err != nil {
+			t.Fatalf("view finished task %s: %v", tid, err)
+		}
+		d, ok := rawDetail.(TaskDetail)
+		if !ok || d.ID != tid {
+			t.Fatalf("view finished task %s returned %#v", tid, rawDetail)
+		}
 	}
 }

@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -137,10 +138,20 @@ type TaskRow struct {
 type Board struct {
 	Iteration   IterationSummary `json:"iteration"`
 	Tasks       []TaskRow        `json:"tasks"`
+	Omitted     *OmittedTasks    `json:"omitted,omitempty"`
 	TaskOrder   []string         `json:"taskOrder,omitempty"`
 	Seq         int64            `json:"seq"`
 	Incremental bool             `json:"incremental,omitempty"`
 	Unchanged   bool             `json:"unchanged,omitempty"`
+}
+
+// OmittedTasks summarizes finished tasks omitted from a default agent board view.
+type OmittedTasks struct {
+	Total     int    `json:"total"`
+	Done      int    `json:"done"`
+	Cancelled int    `json:"cancelled"`
+	Skipped   int    `json:"skipped,omitempty"`
+	Hint      string `json:"hint"`
 }
 
 type RunRow struct {
@@ -547,6 +558,10 @@ func (e *Engine) Decisions(ctx context.Context, a Actor, iid string) (map[string
 }
 
 func (e *Engine) Board(ctx context.Context, it store.Iteration) (Board, error) {
+	return e.board(ctx, it, true)
+}
+
+func (e *Engine) board(ctx context.Context, it store.Iteration, includeFinished bool) (Board, error) {
 	f, err := e.facts(ctx, it)
 	if err != nil {
 		return Board{}, err
@@ -556,8 +571,30 @@ func (e *Engine) Board(ctx context.Context, it store.Iteration) (Board, error) {
 		return Board{}, err
 	}
 	b := Board{Iteration: sum, Tasks: make([]TaskRow, 0, len(f.tasks))}
-	for _, t := range f.tasks {
-		b.Tasks = append(b.Tasks, f.listRow(t))
+	if includeFinished {
+		for _, t := range f.tasks {
+			b.Tasks = append(b.Tasks, f.listRow(t))
+		}
+	} else {
+		omitted := &OmittedTasks{
+			Hint: fmt.Sprintf("Finished tasks are omitted by default; pass --all (`iterations view %s --all`) or all=true to see all tasks, or specify a task ID to view any task.", it.ID),
+		}
+		for _, t := range f.tasks {
+			if store.IsFinishedPhase(t.Phase) {
+				omitted.Total++
+				switch t.Phase {
+				case store.PhaseDone:
+					omitted.Done++
+				case store.PhaseCancelled:
+					omitted.Cancelled++
+				case store.PhaseSkipped:
+					omitted.Skipped++
+				}
+				continue
+			}
+			b.Tasks = append(b.Tasks, f.listRow(t))
+		}
+		b.Omitted = omitted
 	}
 	b.Seq, err = e.st.LatestSeq(ctx)
 	return b, err

@@ -1470,6 +1470,73 @@ func TestManifestBoundToolsAndNoOrphanToolActions(t *testing.T) {
 	}
 }
 
+func TestManageViewAndPageBoardFiltering(t *testing.T) {
+	a, st := newApp(t)
+	ctx := context.Background()
+	err := st.Tx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.AddTasks(ctx, "i1", []store.NewTask{
+			{SourceKey: "s2", Spec: store.TaskSpec{Title: "done task"}, Approved: true},
+			{SourceKey: "s3", Spec: store.TaskSpec{Title: "cancelled task"}, Approved: true},
+		}); err != nil {
+			return err
+		}
+		if err := tx.UpdateTask(ctx, "i1", "t2", store.TaskUpdate{Phase: store.PhaseDone}); err != nil {
+			return err
+		}
+		return tx.UpdateTask(ctx, "i1", "t3", store.TaskUpdate{Phase: store.PhaseCancelled})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// manage.view and tool.view default to unfinished tasks only.
+	for _, action := range []string{"manage.view", "tool.view"} {
+		out, err := session(a, "web#main#agent", action, map[string]any{"iteration": "i1"})
+		if err != nil {
+			t.Fatalf("%s default: %v", action, err)
+		}
+		b := out.(engine.Board)
+		if len(b.Tasks) != 1 || b.Tasks[0].ID != "t1" {
+			t.Fatalf("%s default tasks = %+v, want only t1", action, b.Tasks)
+		}
+		if b.Omitted == nil || b.Omitted.Total != 2 || b.Omitted.Done != 1 || b.Omitted.Cancelled != 1 {
+			t.Fatalf("%s default omitted = %+v", action, b.Omitted)
+		}
+
+		outAll, err := session(a, "web#main#agent", action, map[string]any{"iteration": "i1", "all": true})
+		if err != nil {
+			t.Fatalf("%s all=true: %v", action, err)
+		}
+		bAll := outAll.(engine.Board)
+		if len(bAll.Tasks) != 3 || bAll.Omitted != nil {
+			t.Fatalf("%s all=true: len=%d omitted=%+v", action, len(bAll.Tasks), bAll.Omitted)
+		}
+	}
+
+	// Single finished task is still directly viewable via manage.view.
+	outDone, err := session(a, "web#main#agent", "manage.view", map[string]any{"iteration": "i1", "task": "t2"})
+	if err != nil {
+		t.Fatalf("manage.view finished task: %v", err)
+	}
+	if outDone.(engine.TaskDetail).ID != "t2" {
+		t.Fatalf("unexpected finished task detail: %+v", outDone)
+	}
+
+	// Web UI ui.iteration.board still returns all tasks without omitted.
+	pageOut, err := a.viewCallRaw(ctx, raw(map[string]any{
+		"instance": "x", "view": ViewPage, "method": "ui.iteration.board",
+		"params":  map[string]any{"iteration": "i1"},
+		"context": map[string]any{"operator": "owner", "actor": "operator", "view": ViewPage},
+	}))
+	if err != nil {
+		t.Fatalf("ui.iteration.board: %v", err)
+	}
+	pageBoard := pageOut.(engine.Board)
+	if len(pageBoard.Tasks) != 3 || pageBoard.Omitted != nil {
+		t.Fatalf("ui.iteration.board should return all 3 tasks without omitted, got len=%d omitted=%+v", len(pageBoard.Tasks), pageBoard.Omitted)
+	}
+}
+
 func TestManagerIdleResetMinutesConfigAndSettings(t *testing.T) {
 	a, st := newApp(t)
 	a.listAgents = func(context.Context) ([]agentOption, error) {

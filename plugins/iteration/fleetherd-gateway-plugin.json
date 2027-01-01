@@ -68,7 +68,7 @@
     "sessionActions": [
       {
         "id": "manage.view",
-        "title": "Show iterations, one iteration's tasks, or one task with its outputs and verdicts"
+        "title": "Show iterations, one iteration's unfinished tasks by default (pass all=true for all tasks), or one task with its outputs and verdicts"
       },
       {
         "id": "manage.tasks.add",
@@ -176,7 +176,7 @@
         {
           "name": "view",
           "action": "manage.view",
-          "description": "Show one iteration's tasks, or one task with its outputs and verdicts",
+          "description": "Show one iteration's unfinished tasks by default (use --all for all), or one task with its outputs and verdicts",
           "args": [
             {
               "name": "iteration",
@@ -189,6 +189,11 @@
             }
           ],
           "options": [
+            {
+              "name": "all",
+              "type": "boolean",
+              "description": "Include finished (done, cancelled, skipped) tasks"
+            },
             {
               "name": "body",
               "type": "boolean",
@@ -678,7 +683,7 @@
     "tools": [
       {
         "name": "view",
-        "description": "Show iteration task list, or one task's outputs and verdicts.",
+        "description": "Show iteration's unfinished tasks by default (set all=true for all), or one task's outputs and verdicts.",
         "action": "tool.view",
         "scope": "bound",
         "inputSchema": {
@@ -691,6 +696,10 @@
             "task": {
               "type": "string",
               "description": "Task ID (default: current)."
+            },
+            "all": {
+              "type": "boolean",
+              "description": "Include finished (done, cancelled, skipped) tasks (default: unfinished only)."
             },
             "body": {
               "type": "boolean",
