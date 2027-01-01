@@ -923,3 +923,57 @@ describe('isBridgedCommand', () => {
     expect(unbridgedCommandMessage(undefined)).toMatch(/only the reverse commands/);
   });
 });
+
+describe('fetch-messages --fields', () => {
+  const fieldsOpt = () => spec('fetch-messages').options.find((o) => o.flags.includes('--fields'))!;
+  const parseFields = (value: string, prev?: string[]) =>
+    (fieldsOpt().parse as (v: string, p?: string[]) => string[])(value, prev);
+
+  it('accepts id, author, time, text aliases and canonical names', () => {
+    expect(parseFields('id,author,time,text')).toEqual(['messageId', 'userId', 'timestamp', 'content']);
+    expect(parseFields('messageId,userId,content,timestamp,quoteId,platform,channelId,attachments')).toEqual([
+      'messageId',
+      'userId',
+      'content',
+      'timestamp',
+      'quoteId',
+      'platform',
+      'channelId',
+      'attachments',
+    ]);
+  });
+
+  it('deduplicates mixed aliases and canonical names in first-seen order', () => {
+    expect(parseFields('id,content,messageId,text,attachments')).toEqual(['messageId', 'content', 'attachments']);
+    const first = parseFields('id,author');
+    expect(parseFields('messageId,time,userId', first)).toEqual(['messageId', 'userId', 'timestamp']);
+  });
+
+  it('rejects unknown names and lists allowed columns and aliases', () => {
+    expect(() => parseFields('id,bogus')).toThrow(/unknown column\(s\) bogus.*messageId.*id=messageId/);
+    expect(() => parseFields('toString')).toThrow(/unknown column\(s\) toString/);
+  });
+
+  it('accepts every column and alias named in the help text', () => {
+    const desc = fieldsOpt().description ?? '';
+    const help = renderHelpTopic('history');
+    expect(help).toContain(desc);
+    expect(desc).toMatch(/canonical names/);
+    const listed = new Set<string>();
+    for (const m of desc.matchAll(/(?:default|available|aliases)\s+([^;)]+)/g)) {
+      for (const item of m[1]!.split(',')) {
+        for (const token of item.split('=')) {
+          const name = token.trim();
+          if (name) listed.add(name);
+        }
+      }
+    }
+    const unique = [...listed];
+    expect(unique).toEqual(
+      expect.arrayContaining(['messageId', 'userId', 'content', 'timestamp', 'quoteId', 'platform', 'channelId', 'attachments', 'id', 'author', 'time', 'text'])
+    );
+    for (const name of unique) {
+      expect(() => parseFields(name)).not.toThrow();
+    }
+  });
+});
