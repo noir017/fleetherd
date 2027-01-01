@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { AgentDef, Config, HostDef } from '../config/schema.js';
 import { configDir } from '../config/load.js';
-import { commandHint, isBridgedCommand } from '../ipc/commands.js';
+import { isBridgedCommand, unbridgedCommandMessage } from '../ipc/commands.js';
 import { packageVersion, remoteBinary, sshTransport } from '../remote/binaries.js';
 import type { RemoteArch, RemoteBinary, Transport } from '../remote/connection.js';
 import { isMcpCli, RemoteHost, type CliBridge, type CliSession, type HostHandover, type HostKeep } from '../remote/host.js';
@@ -277,11 +277,7 @@ export class RemoteHosts {
     // The command is judged before this process's own shape: a forbidden command is forbidden
     // whatever the gateway runs as, and the message about it is the useful one.
     if (!isBridgedCommand(req.argv)) {
-      const hint = commandHint(req.argv[0] ?? '');
-      return refuse(
-        `"${req.argv[0] ?? ''}" is not a command an agent can run here; \`fleetherd help\` lists them` +
-          (hint ? `. ${hint}` : '')
-      );
+      return refuse(unbridgedCommandMessage(req.argv[0]));
     }
     const cwd = envOf('CWD', req.env) || req.cwd;
     const home = (): string => req.host.conn.welcome?.home || '/';

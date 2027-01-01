@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
-import { commandHint, isBridgedCommand } from '../ipc/commands.js';
+import { isBridgedCommand, unbridgedCommandMessage } from '../ipc/commands.js';
 import { envOf } from '../legacy-name.js';
 
 /**
@@ -46,13 +46,6 @@ export type RemoteCliPlan =
 const SELF_ANSWERED = new Set(['help', '--help', '-h', '--version', '-V']);
 
 /**
- * The commands the gateway runs for itself (cli.ts registers these three). On a host they are not
- * merely unknown — they are the gateway's administration, which is why they get their own sentence.
- * A typo (`task-agent`) is just a command that does not exist here.
- */
-const MANAGEMENT = new Set(['start', 'setup', 'doctor']);
-
-/**
  * The decision, with everything it reads passed in: the CLI calls it with process.argv and
  * process.env, tests call it with whatever they are pinning.
  */
@@ -70,15 +63,7 @@ export function planRemoteCli(argv: string[], env: NodeJS.ProcessEnv): RemoteCli
     const unset =
       `${set.join(' and ')} ${set.length > 1 ? 'are' : 'is'} set in this environment; ` +
       `to run the full CLI on this machine, unset ${set.length > 1 ? 'both' : 'it'} first: \`env ${unsets} fleetherd …\`.`;
-    const hint = commandHint(command ?? '');
-    const why =
-      command === undefined
-        ? 'fleetherd: an agent on a host can run only the reverse commands, `mcp` and `help`; `fleetherd help` lists them.'
-        : MANAGEMENT.has(command)
-          ? `fleetherd: "${command}" is the gateway's own administration; an agent on a host can run only the reverse commands, \`mcp\` and \`help\` (\`fleetherd help\` lists them).`
-          : // The gateway's own wording for a command it turns away, so the two sides say the same thing.
-            `fleetherd: "${command}" is not a command an agent can run here; \`fleetherd help\` lists them.`;
-    return { kind: 'refuse', message: [why, hint, unset].filter(Boolean).join(' ') };
+    return { kind: 'refuse', message: `fleetherd: ${unbridgedCommandMessage(command)} ${unset}` };
   }
   if (SELF_ANSWERED.has(command!)) return { kind: 'local' };
   const shim = envOf('REMOTE_CLI', env);

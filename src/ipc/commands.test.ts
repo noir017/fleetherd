@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
+  GATEWAY_HOST_COMMANDS,
   HELP_QUICK_MAX,
   HELP_TOPICS,
   READ_FILTER_OPTIONS,
@@ -14,6 +15,7 @@ import {
   renderHelpCommand,
   renderHelpIndex,
   renderHelpTopic,
+  unbridgedCommandMessage,
 } from './commands.js';
 import type { IpcAction } from './protocol.js';
 
@@ -54,8 +56,11 @@ describe('help topics', () => {
   it('points a name that is not a command at the nearest one, or at its topic', () => {
     // A help topic is a page, not a command.
     expect(commandHint('history')).toMatch(/help topic.*help history/);
-    // `status` and `agents` are the tails of real commands.
-    expect(commandHint('status')).toBe('Did you mean `task-status`?');
+    // Gateway administration / host wrapper commands are never guessed as unrelated reverse commands.
+    for (const cmd of ['start', 'setup', 'doctor', 'status', 'logs', 'update', 'restart']) {
+      expect(commandHint(cmd), cmd).toBeUndefined();
+    }
+    // `agents` is the tail of a real command.
     expect(commandHint('agents')).toBe('Did you mean `task-agents`?');
     expect(commandHint('task')).toBe('Did you mean `tasks`?');
     // A typo is still found.
@@ -904,5 +909,17 @@ describe('isBridgedCommand', () => {
 
   it('follows the catalog, so a new reverse command is bridged without a second list', () => {
     for (const spec of REVERSE_COMMANDS) expect(isBridgedCommand([spec.usage.split(' ')[0]!])).toBe(true);
+  });
+
+  it('keeps gateway administration and host wrapper commands unbridged and points them at the gateway machine', () => {
+    for (const cmd of GATEWAY_HOST_COMMANDS) {
+      expect(isBridgedCommand([cmd]), cmd).toBe(false);
+      const msg = unbridgedCommandMessage(cmd);
+      expect(msg, cmd).toContain(`"${cmd}"`);
+      expect(msg, cmd).toMatch(/gateway's own machine/);
+      expect(msg, cmd).not.toContain('Did you mean');
+    }
+    expect(unbridgedCommandMessage('sesions')).toContain('Did you mean `sessions`?');
+    expect(unbridgedCommandMessage(undefined)).toMatch(/only the reverse commands/);
   });
 });

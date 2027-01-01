@@ -87,11 +87,16 @@ describe('the shim bridge', () => {
 
   it('turns away a command an agent may not run here — the boundary itself, not just the list', () => {
     // If the isBridgedCommand call here is dropped, the run falls through to the CLI and this fails.
-    for (const argv of [['start'], ['setup'], ['doctor'], ['--migrate-config']]) {
+    for (const argv of [['start'], ['setup'], ['doctor'], ['status'], ['logs'], ['update'], ['restart']]) {
       const r = run(argv);
       expect(r.code).toBe(2);
-      expect(r.out).toContain(`"${argv[0]}" is not a command an agent can run here`);
+      expect(r.out).toContain(`"${argv[0]}" is a gateway administration command`);
+      expect(r.out).toMatch(/gateway's own machine/);
+      expect(r.out).not.toContain('Did you mean');
     }
+    const flag = run(['--migrate-config']);
+    expect(flag.code).toBe(2);
+    expect(flag.out).toContain('"--migrate-config" is not a command an agent can run here');
   });
 
   it('points a name that is not a command at the topic or command that is', () => {
@@ -99,6 +104,9 @@ describe('the shim bridge', () => {
     // commands, and the bare "not a command" sentence left the caller to search.
     expect(run(['history']).out).toContain('`history` is a help topic');
     expect(run(['agents']).out).toContain('Did you mean `task-agents`?');
+    const typo = run(['sesions']);
+    expect(typo.code).toBe(2);
+    expect(typo.out).toContain('Did you mean `sessions`?');
   });
 
   it('lets the reverse commands, mcp and help through to the CLI', () => {
@@ -139,7 +147,7 @@ describe('the shim bridge', () => {
       }
       const r = runWith(['start']);
       expect(r.served).toEqual([]);
-      expect(r.out).toContain('"start" is not a command an agent can run here');
+      expect(r.out).toContain('"start" is a gateway administration command');
     });
   });
 });
