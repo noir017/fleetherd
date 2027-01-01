@@ -15,6 +15,10 @@ const (
 // inlineReply is how much of a reply a message carries itself; the rest is read from where it was written.
 const inlineReply = 2000
 
+// inlineRejections is the rune budget for carrying earlier rejection reasons inline; the latest rejection is always
+// given in full, and older ones that exceed this budget are omitted with a pointer to where they can be read.
+const inlineRejections = 4000
+
 // effectiveMethod returns the task's method override when set, otherwise the iteration's default method.
 func effectiveMethod(c store.Config, t store.Task) string {
 	if m := strings.TrimSpace(t.Spec.Method); m != "" {
@@ -281,20 +285,42 @@ var gapWords = map[string]string{
 	GapNoCommits:        "there is no commit, only the executor's reply",
 }
 
+// ReviewContext carries optional task history for ReviewBrief when reviewing version 2 or later.
+type ReviewContext struct {
+	Prior          []store.Output
+	RejectionsNote string
+}
+
+type priorRejection struct {
+	Rev     int
+	SpecRev int
+	By      store.ActorRef
+	Source  string
+	Text    string
+}
+
 // ReviewBrief asks a reviewer for a verdict on one version: the person's requirements, what the version is and
-// where to look at it, and what is known to be missing. The executor's own account of its work is not in it; when
-// the version is a reply and no commit, that reply is the work itself.
-func ReviewBrief(it store.Iteration, t store.Task, run store.Run, out store.Output, body string) string {
+// where to look at it, the executor's reply, what is known to be missing, and (from version 2 on) prior rejection
+// reasons and whether there are new commits since the previous version.
+func ReviewBrief(it store.Iteration, t store.Task, run store.Run, out store.Output, body string, extra ...ReviewContext) string {
+	var rc ReviewContext
+	if len(extra) > 0 {
+		rc = extra[0]
+	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "Review version %d of a task of the iteration %q, and give your verdict.\n\nThe task:\n", out.Rev, it.Config.Title)
 	writeTask(&b, t)
 	if d := strings.TrimSpace(it.Config.Direction); d != "" {
 		b.WriteString("\n\nThe iteration's direction:\n" + d)
 	}
+	if out.Rev > 1 {
+		writePriorRejections(&b, it, t, out, rc)
+	}
 	b.WriteString("\n\nWhat there is to look at:")
 	g := out.Manifest.Git
+	hasCommits := g != nil && g.Commits > 0
 	switch {
-	case g != nil && g.Commits > 0:
+	case hasCommits:
 		fmt.Fprintf(&b, "\n%d commit(s) on branch %s, from %s to %s, changing %d file(s): %s.", g.Commits, g.Branch, short(g.Base), short(g.Head),
 			g.FilesTotal, list(g.Files, g.FilesTotal, 50))
 		if run.Input.Cwd != "" {
@@ -304,7 +330,9 @@ func ReviewBrief(it store.Iteration, t store.Task, run store.Run, out store.Outp
 		if g != nil && run.Input.Cwd != "" {
 			fmt.Fprintf(&b, "\nNo commit: the branch is where it started, %s, checked out at %s to look at.", short(g.Base), run.Input.Cwd)
 		}
-		writeReply(&b, out, body)
+	}
+	if out.Rev > 1 {
+		writeCommitDelta(&b, out, rc.Prior)
 	}
 	if g != nil && g.DirtyTotal > 0 {
 		fmt.Fprintf(&b, "\nNot committed in the executor's worktree: %s.", list(g.Dirty, g.DirtyTotal, 20))
@@ -314,12 +342,114 @@ func ReviewBrief(it store.Iteration, t store.Task, run store.Run, out store.Outp
 			b.WriteString("\nMissing: " + w + ".")
 		}
 	}
+	writeReply(&b, out, body, hasCommits)
 	fmt.Fprintf(&b, "\n\nGive your verdict with the verify tool: pass or reject, with its basis: what you checked and what it showed, "+
 		"or for a reject what is wrong. It is for version %d only.", out.Rev)
 	return b.String()
 }
 
-func writeReply(b *strings.Builder, out store.Output, body string) {
+func collectPriorRejections(prior []store.Output) []priorRejection {
+	var out []priorRejection
+	for _, o := range prior {
+		if v := o.Review; v != nil && v.Decision == verdictReject {
+			out = append(out, priorRejection{Rev: o.Rev, SpecRev: o.SpecRev, By: v.By, Source: "review", Text: strings.TrimSpace(v.Basis)})
+		}
+		if a := o.Acceptance; a != nil && a.Decision == store.Rejected {
+			out = append(out, priorRejection{Rev: o.Rev, SpecRev: o.SpecRev, By: a.By, Source: "acceptance", Text: strings.TrimSpace(a.Reason)})
+		}
+	}
+	return out
+}
+
+func selectRejections(all []priorRejection, budget int) (included, omitted []priorRejection) {
+	if len(all) == 0 {
+		return nil, nil
+	}
+	used := len([]rune(all[len(all)-1].Text))
+	start := len(all) - 1
+	for i := len(all) - 2; i >= 0; i-- {
+		n := len([]rune(all[i].Text))
+		if used+n > budget {
+			break
+		}
+		used += n
+		start = i
+	}
+	return all[start:], all[:start]
+}
+
+func writeRejectionEntry(b *strings.Builder, t store.Task, r priorRejection) {
+	action := "sent back by"
+	if r.Source == "review" {
+		action = "rejected in review by"
+	}
+	note := ""
+	if r.SpecRev > 0 && t.SpecRev > 0 && r.SpecRev != t.SpecRev {
+		note = " (task requirements changed since this version)"
+	}
+	text := r.Text
+	if text == "" {
+		text = "(no reason given)"
+	}
+	fmt.Fprintf(b, "\n- Version %d, %s %s%s:\n%s", r.Rev, action, who(r.By), note, indent(text))
+}
+
+func formatRejectionsDoc(t store.Task, all []priorRejection) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Prior rejections for task %s (%s):", t.ID, strings.TrimSpace(t.Spec.Title))
+	for _, r := range all {
+		writeRejectionEntry(&b, t, r)
+	}
+	return b.String()
+}
+
+func writePriorRejections(b *strings.Builder, it store.Iteration, t store.Task, out store.Output, rc ReviewContext) {
+	all := collectPriorRejections(rc.Prior)
+	if len(all) == 0 {
+		if out.SpecRev > 0 && t.SpecRev > 0 && out.SpecRev != t.SpecRev {
+			fmt.Fprintf(b, "\n\nNote: the task requirements changed after version %d was started.", out.Rev)
+		}
+		return
+	}
+	included, omitted := selectRejections(all, inlineRejections)
+	b.WriteString("\n\nWhy earlier version(s) were sent back:")
+	if len(omitted) > 0 {
+		revs := make([]string, 0, len(omitted))
+		for _, r := range omitted {
+			revs = append(revs, fmt.Sprintf("version %d", r.Rev))
+		}
+		if rc.RejectionsNote != "" {
+			fmt.Fprintf(b, "\nEarlier rejection(s) (%s) are omitted for length; read them in %s or via `iterations view %s %s`.",
+				strings.Join(revs, ", "), rc.RejectionsNote, it.ID, t.ID)
+		} else {
+			fmt.Fprintf(b, "\nEarlier rejection(s) (%s) are omitted for length; check them via `iterations view %s %s`.",
+				strings.Join(revs, ", "), it.ID, t.ID)
+		}
+	}
+	for _, r := range included {
+		writeRejectionEntry(b, t, r)
+	}
+	if out.SpecRev > 0 && t.SpecRev > 0 && out.SpecRev != t.SpecRev {
+		fmt.Fprintf(b, "\nNote: the task requirements changed after version %d was started.", out.Rev)
+	}
+}
+
+func writeCommitDelta(b *strings.Builder, out store.Output, prior []store.Output) {
+	if len(prior) == 0 || out.Manifest.Git == nil || out.Manifest.Git.Head == "" {
+		return
+	}
+	prev := prior[len(prior)-1]
+	if prev.Manifest.Git == nil || prev.Manifest.Git.Head == "" {
+		return
+	}
+	if out.Manifest.Git.Head == prev.Manifest.Git.Head {
+		fmt.Fprintf(b, "\nNo new commits since version %d (still at %s).", prev.Rev, short(out.Manifest.Git.Head))
+		return
+	}
+	fmt.Fprintf(b, "\nNew commits since version %d: from %s to %s.", prev.Rev, short(prev.Manifest.Git.Head), short(out.Manifest.Git.Head))
+}
+
+func writeReply(b *strings.Builder, out store.Output, body string, hasCommits bool) {
 	switch out.Manifest.Reply.Status {
 	case "empty":
 		b.WriteString("\nThe executor's reply is empty.")
@@ -330,11 +460,22 @@ func writeReply(b *strings.Builder, out store.Output, body string) {
 	case "none":
 		return
 	}
-	b.WriteString("\nThe work is the executor's reply")
+	trimmed := strings.TrimSpace(body)
+	if trimmed == "" {
+		if !hasCommits {
+			b.WriteString("\nThe executor's reply is empty.")
+		}
+		return
+	}
+	if hasCommits {
+		b.WriteString("\nThe executor's reply")
+	} else {
+		b.WriteString("\nThe work is the executor's reply")
+	}
 	if out.Manifest.Reply.Status == "truncated" {
 		fmt.Fprintf(b, " (the gateway gave its first %d characters only)", out.Manifest.Reply.Chars)
 	}
-	b.WriteString(":\n\n" + strings.TrimSpace(body))
+	b.WriteString(":\n\n" + trimmed)
 }
 
 func list(items []string, total, n int) string {

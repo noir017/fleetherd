@@ -1294,7 +1294,20 @@ func (e *Engine) message(ctx context.Context, it store.Iteration, run store.Run)
 			if err != nil {
 				return "", err
 			}
-			text = ReviewBrief(it, task, run, out, body)
+			var rc ReviewContext
+			if out.Rev > 1 {
+				all, err := e.st.TaskOutputs(ctx, it.ID, run.Task)
+				if err != nil {
+					return "", err
+				}
+				for _, o := range all {
+					if o.Rev < out.Rev {
+						rc.Prior = append(rc.Prior, o)
+					}
+				}
+				rc.RejectionsNote = e.writeRejectionsNote(ctx, it, task, out, rc.Prior)
+			}
+			text = ReviewBrief(it, task, run, out, body, rc)
 		case run.Input.Conflict != nil:
 			text = ConflictBrief(it, task, run)
 		case run.Input.CheckFailure != nil:
@@ -1331,6 +1344,24 @@ func (e *Engine) message(ctx context.Context, it store.Iteration, run store.Run)
 		note += "\n\n" + s
 	}
 	return prependFollowUpPrefix(prefix, note), nil
+}
+
+func (e *Engine) writeRejectionsNote(ctx context.Context, it store.Iteration, t store.Task, out store.Output, prior []store.Output) string {
+	all := collectPriorRejections(prior)
+	_, omitted := selectRejections(all, inlineRejections)
+	if len(omitted) == 0 || it.Config.Root == "" {
+		return ""
+	}
+	h, err := gitops.Repo{WS: e.gw, Host: it.Config.Host, Root: it.Config.Root, GrantID: it.GrantID}.Open(ctx)
+	if err != nil {
+		return ""
+	}
+	defer h.Close()
+	rel := notesRel(it.ID, fmt.Sprintf("%s-v%d-rejections.md", t.ID, out.Rev))
+	if _, err := h.WriteNote(ctx, rel, formatRejectionsDoc(t, all)); err != nil {
+		return ""
+	}
+	return path.Join(h.Root(), rel)
 }
 
 func (e *Engine) isExistingSession(ctx context.Context, run store.Run) (bool, error) {
