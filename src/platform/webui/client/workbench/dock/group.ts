@@ -686,9 +686,9 @@ export class EditorGroup implements Disposable {
 
   private _renderHeader(): void {
     this._headerDisposables.clear();
-    // The strip is rebuilt on every change (a badge, a title), and it is what scrolls.
-    const scrolled = this.headerElement.querySelector<HTMLElement>('.wb-tab-strip')?.scrollLeft ?? 0;
     const multi = this._panels.length >= 2;
+    // The strip is rebuilt on every change (a badge, a title), and it is what scrolls.
+    const scrolled = multi ? (this.headerElement.querySelector<HTMLElement>('.wb-tab-strip')?.scrollLeft ?? 0) : 0;
     // Empty too: on a phone the strip's ☰ is the only way back to the topic list.
     const showTabBar = multi || this._alwaysShowTabs;
     this.headerElement.classList.toggle('wb-single-tab', !multi);
@@ -807,6 +807,10 @@ export class EditorGroup implements Disposable {
   /** Scrolls a newly active tab into the strip's view once, so the person's own scrolling is left alone. */
   private _revealActiveTab(): void {
     if (this._revealedPanelId === this._activePanelId) return;
+    if (this._panels.length <= 1) {
+      this._revealedPanelId = this._activePanelId;
+      return;
+    }
     const strip = this.headerElement.querySelector<HTMLElement>('.wb-tab-strip');
     // Not laid out yet (hidden, or still being built): layout() tries again.
     if (!strip || strip.clientWidth === 0) return;

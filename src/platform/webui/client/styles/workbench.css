@@ -924,22 +924,19 @@
   width: var(--wb-mobile-drawer-w) !important;
   z-index: 20;
   box-shadow: 6px 0 18px var(--shadow-drawer);
-  transform: translateX(calc(-1 * var(--wb-mobile-drawer-w)));
-  visibility: hidden;
-  pointer-events: none;
-  transition: transform 0.2s ease, visibility 0s linear 0.2s;
+  transform: translateX(calc(-1 * var(--wb-mobile-drawer-w) - 24px));
+  will-change: transform;
+  content-visibility: hidden;
+  transition: transform 0.2s ease, content-visibility 0.2s allow-discrete;
 }
 
 .wb-root[data-wb-mode="mobile"] .wb-shell.is-sidebar-open .wb-sidebar {
   transform: translateX(0);
-  visibility: visible;
-  pointer-events: auto;
-  transition: transform 0.2s ease, visibility 0s;
+  content-visibility: visible;
 }
 
 .wb-root[data-wb-mode="mobile"] .wb-shell.is-drawer-dragging .wb-sidebar {
-  visibility: visible;
-  pointer-events: auto;
+  content-visibility: visible;
   transition: none;
   transform: translateX(var(--wb-drawer-tx, 0px));
 }
@@ -953,17 +950,15 @@
   width: min(92vw, 480px) !important;
   z-index: 20;
   box-shadow: -6px 0 18px var(--shadow-drawer);
-  transform: translateX(100%);
-  visibility: hidden;
-  pointer-events: none;
-  transition: transform 0.2s ease, visibility 0s linear 0.2s;
+  transform: translateX(calc(100% + 24px));
+  will-change: transform;
+  content-visibility: hidden;
+  transition: transform 0.2s ease, content-visibility 0.2s allow-discrete;
 }
 
 .wb-root[data-wb-mode="mobile"] .wb-shell.is-secondary-open .wb-secondary {
   transform: translateX(0);
-  visibility: visible;
-  pointer-events: auto;
-  transition: transform 0.2s ease, visibility 0s;
+  content-visibility: visible;
 }
 
 .wb-root[data-wb-mode="mobile"] .wb-drawer-backdrop {

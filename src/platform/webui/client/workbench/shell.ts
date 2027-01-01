@@ -394,6 +394,7 @@ export class WorkbenchShell implements Disposable {
       partSizes: { ...this._sideWidths, panel: this.panel.getHeight() },
     });
     this.dock.getDndController().setEnabled(this._mode !== 'mobile');
+    this.dock.setKeepPartActiveShown(this._mode === 'mobile' ? ['sidebar', 'secondary'] : []);
     this._dockReady = true;
 
     this._moveMenu = createMenu({
@@ -729,6 +730,7 @@ export class WorkbenchShell implements Disposable {
     this.root.dataset.wbMode = nextMode;
     this.dock.setAllowSplit(nextMode === 'desktop');
     this.dock.getDndController().setEnabled(nextMode !== 'mobile');
+    this.dock.setKeepPartActiveShown(nextMode === 'mobile' ? ['sidebar', 'secondary'] : []);
 
     this._desktopShell.hidden = false;
     if (isDrawerMode(nextMode) && this.dock.getGroups().length > 1) {
@@ -1347,8 +1349,6 @@ export class WorkbenchShell implements Disposable {
       this.activityBar.element.hidden = this._solo;
       this.activityBar.element.inert = mobile;
       this.secondaryActivityBar.element.inert = mobile;
-      this.sidebar.element.inert = mobile && !sbVisible;
-      this.secondary.element.inert = mobile && !secVisible;
       this._mobileDrawer.syncDrawerHistory(mobile && (sbVisible || secVisible));
 
       this.dock.layout(workW, workH);
