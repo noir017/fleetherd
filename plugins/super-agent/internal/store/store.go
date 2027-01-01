@@ -621,55 +621,79 @@ func (s *Store) UpsertWatch(ctx context.Context, w WatchRecord) (WatchRecord, bo
 	if w.TopicID == "" {
 		return WatchRecord{}, false, errors.New("watch topicId is required")
 	}
+	w.ConversationKey = strings.TrimSpace(w.ConversationKey)
+	if w.ConversationKey == "" {
+		if ck := CanonicalConversationKey(w.TopicID); strings.Contains(ck, "#") {
+			w.ConversationKey = ck
+		}
+	}
 	if strings.TrimSpace(w.Level) == "" {
 		w.Level = "focus"
 	}
 	if strings.TrimSpace(w.Status) == "" {
 		w.Status = "active"
 	}
-	existing, found, err := s.GetWatch(ctx, w.TopicID)
+	matches, err := s.findWatchesByAliases(ctx, w.TopicID, w.ConversationKey)
 	if err != nil {
 		return WatchRecord{}, false, err
 	}
 	now := s.now()
-	if found {
-		if w.ConversationKey == "" {
-			w.ConversationKey = existing.ConversationKey
+	if len(matches) > 0 {
+		primary := matches[0]
+		w.TopicID = primary.TopicID
+		w.CreatedAt = primary.CreatedAt
+		for _, existing := range matches {
+			if w.ConversationKey == "" {
+				w.ConversationKey = existing.ConversationKey
+			}
+			if w.WorkID == "" {
+				w.WorkID = existing.WorkID
+			}
+			if w.SourceTopicID == "" {
+				w.SourceTopicID = existing.SourceTopicID
+			}
+			if w.TopicLink == "" {
+				w.TopicLink = existing.TopicLink
+			}
+			if w.AgentID == "" {
+				w.AgentID = existing.AgentID
+			}
+			if w.Cwd == "" {
+				w.Cwd = existing.Cwd
+			}
+			if w.Title == "" {
+				w.Title = existing.Title
+			}
+			if w.LastMessageID < existing.LastMessageID {
+				w.LastMessageID = existing.LastMessageID
+			}
+			if w.ReportedAt == 0 && existing.ReportedAt > 0 {
+				w.ReportedAt = existing.ReportedAt
+			}
+			if w.ReportReceipt == "" && existing.ReportReceipt != "" {
+				w.ReportReceipt = existing.ReportReceipt
+			}
+			if existing.CreatedAt > 0 && (w.CreatedAt == 0 || existing.CreatedAt < w.CreatedAt) {
+				w.CreatedAt = existing.CreatedAt
+			}
 		}
-		if w.WorkID == "" {
-			w.WorkID = existing.WorkID
-		}
-		if w.SourceTopicID == "" {
-			w.SourceTopicID = existing.SourceTopicID
-		}
-		if w.TopicLink == "" {
-			w.TopicLink = existing.TopicLink
-		}
-		if w.AgentID == "" {
-			w.AgentID = existing.AgentID
-		}
-		if w.Cwd == "" {
-			w.Cwd = existing.Cwd
-		}
-		if w.Title == "" {
-			w.Title = existing.Title
-		}
-		if w.LastMessageID < existing.LastMessageID {
-			w.LastMessageID = existing.LastMessageID
-		}
-		w.ReportedAt = existing.ReportedAt
-		w.ReportReceipt = existing.ReportReceipt
-		w.CreatedAt = existing.CreatedAt
 		w.UpdatedAt = now
 		_, err = s.db.ExecContext(ctx, `
 			UPDATE watches
 			SET conversation_key = ?, work_id = ?, level = ?, source_topic_id = ?, topic_link = ?,
-			    agent_id = ?, cwd = ?, title = ?, status = ?, last_message_id = ?, updated_at = ?
+			    agent_id = ?, cwd = ?, title = ?, status = ?, last_message_id = ?,
+			    reported_at = ?, report_receipt = ?, updated_at = ?
 			WHERE topic_id = ?
 		`, w.ConversationKey, w.WorkID, w.Level, w.SourceTopicID, w.TopicLink,
-			w.AgentID, w.Cwd, w.Title, w.Status, w.LastMessageID, w.UpdatedAt, w.TopicID)
+			w.AgentID, w.Cwd, w.Title, w.Status, w.LastMessageID,
+			w.ReportedAt, w.ReportReceipt, w.UpdatedAt, w.TopicID)
 		if err != nil {
 			return WatchRecord{}, false, fmt.Errorf("update watch: %w", err)
+		}
+		for _, dup := range matches[1:] {
+			if dup.TopicID != w.TopicID {
+				_, _ = s.db.ExecContext(ctx, `DELETE FROM watches WHERE topic_id = ?`, dup.TopicID)
+			}
 		}
 		return w, false, nil
 	}
@@ -694,22 +718,52 @@ func (s *Store) GetWatch(ctx context.Context, topicID string) (WatchRecord, bool
 	if topicID == "" {
 		return WatchRecord{}, false, errors.New("watch topicId is required")
 	}
-	var w WatchRecord
-	err := s.db.QueryRowContext(ctx, `
-		SELECT topic_id, conversation_key, work_id, level, source_topic_id, topic_link,
-		       agent_id, cwd, title, status, last_message_id, reported_at, report_receipt, created_at, updated_at
-		FROM watches WHERE topic_id = ?
-	`, topicID).Scan(
-		&w.TopicID, &w.ConversationKey, &w.WorkID, &w.Level, &w.SourceTopicID, &w.TopicLink,
-		&w.AgentID, &w.Cwd, &w.Title, &w.Status, &w.LastMessageID, &w.ReportedAt, &w.ReportReceipt, &w.CreatedAt, &w.UpdatedAt,
-	)
-	if errors.Is(err, sql.ErrNoRows) {
-		return WatchRecord{}, false, nil
-	}
+	matches, err := s.findWatchesByAliases(ctx, topicID)
 	if err != nil {
 		return WatchRecord{}, false, fmt.Errorf("get watch: %w", err)
 	}
-	return w, true, nil
+	if len(matches) == 0 {
+		return WatchRecord{}, false, nil
+	}
+	return matches[0], true, nil
+}
+
+func (s *Store) findWatchesByAliases(ctx context.Context, ids ...string) ([]WatchRecord, error) {
+	aliases := collectTopicAliases(ids...)
+	if len(aliases) == 0 {
+		return nil, nil
+	}
+	ph := sqlPlaceholders(len(aliases))
+	args := make([]any, 0, len(aliases)*2)
+	for _, a := range aliases {
+		args = append(args, a)
+	}
+	for _, a := range aliases {
+		args = append(args, a)
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT topic_id, conversation_key, work_id, level, source_topic_id, topic_link,
+		       agent_id, cwd, title, status, last_message_id, reported_at, report_receipt, created_at, updated_at
+		FROM watches
+		WHERE topic_id IN (`+ph+`) OR conversation_key IN (`+ph+`)
+		ORDER BY CASE WHEN status = 'active' THEN 0 ELSE 1 END, updated_at DESC, topic_id ASC
+	`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]WatchRecord, 0, 2)
+	for rows.Next() {
+		var w WatchRecord
+		if err := rows.Scan(
+			&w.TopicID, &w.ConversationKey, &w.WorkID, &w.Level, &w.SourceTopicID, &w.TopicLink,
+			&w.AgentID, &w.Cwd, &w.Title, &w.Status, &w.LastMessageID, &w.ReportedAt, &w.ReportReceipt, &w.CreatedAt, &w.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		out = append(out, w)
+	}
+	return out, rows.Err()
 }
 
 // ListWatches lists watches optionally filtered by status (e.g. "active", "completed", "removed"; empty for all).
@@ -756,10 +810,21 @@ func (s *Store) RemoveWatch(ctx context.Context, topicID string) (WatchRecord, b
 	if topicID == "" {
 		return WatchRecord{}, false, errors.New("watch topicId is required")
 	}
+	aliases := collectTopicAliases(topicID)
+	ph := sqlPlaceholders(len(aliases))
 	now := s.now()
+	args := make([]any, 0, 1+len(aliases)*2)
+	args = append(args, now)
+	for _, a := range aliases {
+		args = append(args, a)
+	}
+	for _, a := range aliases {
+		args = append(args, a)
+	}
 	res, err := s.db.ExecContext(ctx, `
-		UPDATE watches SET status = 'removed', updated_at = ? WHERE topic_id = ? AND status != 'removed'
-	`, now, topicID)
+		UPDATE watches SET status = 'removed', updated_at = ?
+		WHERE (topic_id IN (`+ph+`) OR conversation_key IN (`+ph+`)) AND status != 'removed'
+	`, args...)
 	if err != nil {
 		return WatchRecord{}, false, fmt.Errorf("remove watch: %w", err)
 	}
@@ -777,17 +842,24 @@ func (s *Store) UpdateWatchCursor(ctx context.Context, topicID string, lastMessa
 	if topicID == "" {
 		return WatchRecord{}, errors.New("watch topicId is required")
 	}
+	existing, found, err := s.GetWatch(ctx, topicID)
+	if err != nil {
+		return WatchRecord{}, err
+	}
+	if !found {
+		return WatchRecord{}, fmt.Errorf("watch not found: %s", topicID)
+	}
 	now := s.now()
-	_, err := s.db.ExecContext(ctx, `
+	_, err = s.db.ExecContext(ctx, `
 		UPDATE watches
 		SET last_message_id = CASE WHEN ? > last_message_id THEN ? ELSE last_message_id END,
 		    updated_at = ?
 		WHERE topic_id = ?
-	`, lastMessageID, lastMessageID, now, topicID)
+	`, lastMessageID, lastMessageID, now, existing.TopicID)
 	if err != nil {
 		return WatchRecord{}, fmt.Errorf("update watch cursor: %w", err)
 	}
-	w, found, err := s.GetWatch(ctx, topicID)
+	w, found, err := s.GetWatch(ctx, existing.TopicID)
 	if err != nil {
 		return WatchRecord{}, err
 	}
@@ -804,7 +876,17 @@ func (s *Store) MarkWatchCompleted(ctx context.Context, topicID string, lastMess
 	if topicID == "" {
 		return WatchRecord{}, false, errors.New("watch topicId is required")
 	}
+	aliases := collectTopicAliases(topicID)
+	ph := sqlPlaceholders(len(aliases))
 	now := s.now()
+	args := make([]any, 0, 5+len(aliases)*2)
+	args = append(args, lastMessageID, lastMessageID, now, receiptKey, now)
+	for _, a := range aliases {
+		args = append(args, a)
+	}
+	for _, a := range aliases {
+		args = append(args, a)
+	}
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE watches
 		SET status = 'completed',
@@ -812,8 +894,8 @@ func (s *Store) MarkWatchCompleted(ctx context.Context, topicID string, lastMess
 		    reported_at = CASE WHEN reported_at = 0 THEN ? ELSE reported_at END,
 		    report_receipt = CASE WHEN report_receipt = '' THEN ? ELSE report_receipt END,
 		    updated_at = ?
-		WHERE topic_id = ? AND status = 'active'
-	`, lastMessageID, lastMessageID, now, receiptKey, now, topicID)
+		WHERE (topic_id IN (`+ph+`) OR conversation_key IN (`+ph+`)) AND status = 'active'
+	`, args...)
 	if err != nil {
 		return WatchRecord{}, false, fmt.Errorf("mark watch completed: %w", err)
 	}

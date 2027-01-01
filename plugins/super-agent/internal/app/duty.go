@@ -70,7 +70,7 @@ func (a *App) seedPatrolBaselineLocked(ctx context.Context, st *store.Store, p *
 	dutyID := a.currentDutyTopicID()
 	scanned := 0
 	for _, t := range listed.Topics {
-		if !t.Ordinary || t.TopicID == "" || t.TopicID == primaryID || t.TopicID == dutyID {
+		if !t.Ordinary || t.TopicID == "" || store.SameTopicID(t.TopicID, primaryID) || store.SameTopicID(t.TopicID, dutyID) {
 			continue
 		}
 		scanned++
@@ -230,7 +230,7 @@ func (a *App) onDutyControlChanged(ctx context.Context, topicID, action, control
 		a.pausedAll = false
 		shouldDrain = true
 	}
-	if topicID != "" && topicID == a.dutyTopicID {
+	if topicID != "" && store.SameTopicID(topicID, a.dutyTopicID) {
 		if controlStatus != "" {
 			a.dutyControl = controlStatus
 		}
@@ -260,7 +260,7 @@ func (a *App) onDutyTopicInbound(ctx context.Context, ev sdk.PluginEvent) {
 	if json.Unmarshal(ev.Data, &data) != nil || data.TopicID == "" {
 		return
 	}
-	if data.TopicID == a.primaryTopicID() || data.TopicID == a.currentDutyTopicID() {
+	if store.SameTopicID(data.TopicID, a.primaryTopicID()) || store.SameTopicID(data.TopicID, a.currentDutyTopicID()) {
 		return
 	}
 	st, err := a.requireStore()
@@ -293,11 +293,11 @@ func (a *App) onDutyTopicTurnEnded(ctx context.Context, turn sdk.TopicTurnRecord
 	if turn.TopicID == "" {
 		return false
 	}
-	if turn.TopicID == a.currentDutyTopicID() {
+	if store.SameTopicID(turn.TopicID, a.currentDutyTopicID()) {
 		a.finishDutyBatch(ctx, turn)
 		return true
 	}
-	if turn.TopicID == a.primaryTopicID() {
+	if store.SameTopicID(turn.TopicID, a.primaryTopicID()) {
 		return false
 	}
 	st, err := a.requireStore()
@@ -331,10 +331,19 @@ func (a *App) onDutyTopicTurnEnded(ctx context.Context, turn sdk.TopicTurnRecord
 		return false
 	}
 
-	// Focus-followed topics are monitored turn-by-turn.
-	if cfg.Subscriptions.FocusEvents {
-		w, ok, err := st.GetWatch(ctx, turn.TopicID)
-		if err == nil && ok && w.Status == "active" && w.Level == "focus" {
+	// Focus-followed topics are checked on turn end: final completion reports once and ends the watch,
+	// while intermediate progress replies stay active without reporting.
+	if w, ok, err := st.GetWatch(ctx, turn.TopicID); err == nil && ok && w.Status == "active" && w.Level == "focus" {
+		if p := a.currentPlugin(); p != nil && p.HasCapability(sdk.CapabilityTopicsManage) {
+			eval, evalErr := a.evaluateWatch(ctx, st, p, w.TopicID, watchEvalOptions{
+				Report:        true,
+				FallbackReply: turn.Reply,
+			})
+			if evalErr == nil && (eval.State == "completed" || eval.State == "in_progress" || eval.State == "running") {
+				return false
+			}
+		}
+		if cfg.Subscriptions.FocusEvents {
 			summary := fmt.Sprintf("Focus topic %s turn ended (%s): %s", turn.TopicID, turn.Status, truncateSummary(firstNonEmpty(turn.Reply, turn.Error), 180))
 			payload, _ := json.Marshal(map[string]any{
 				"topicId": turn.TopicID,
@@ -549,9 +558,11 @@ func (a *App) runIncrementalPatrol(ctx context.Context, nowMs int64) (patrolResu
 	focusSet := make(map[string]bool, len(watches))
 	for _, w := range watches {
 		if w.Level == "focus" {
-			focusSet[w.TopicID] = true
-			if w.ConversationKey != "" {
-				focusSet[w.ConversationKey] = true
+			for _, alias := range store.TopicIDAliases(w.TopicID) {
+				focusSet[alias] = true
+			}
+			for _, alias := range store.TopicIDAliases(w.ConversationKey) {
+				focusSet[alias] = true
 			}
 		}
 	}
@@ -562,7 +573,7 @@ func (a *App) runIncrementalPatrol(ctx context.Context, nowMs int64) (patrolResu
 		if !t.Ordinary {
 			continue
 		}
-		if t.TopicID == "" || t.TopicID == primaryID || t.TopicID == dutyID {
+		if t.TopicID == "" || store.SameTopicID(t.TopicID, primaryID) || store.SameTopicID(t.TopicID, dutyID) {
 			continue
 		}
 		if focusSet[t.TopicID] {

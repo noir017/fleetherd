@@ -29,6 +29,7 @@ type fakeGateway struct {
 	topicOrder     []string
 	nextMsgID      int64
 	dutySends      []sdk.SendTopicMessageParams
+	deliveries     []sdk.DeliverTopicMessageParams
 	ensureCalls    []sdk.EnsureTopicParams
 	triggerUpserts []sdk.UpsertTriggerParams
 	triggerPauses  []sdk.MutateTriggerParams
@@ -417,6 +418,13 @@ func (g *fakeGateway) handlePluginRPC(frame map[string]any) {
 		g.dutySends = append(g.dutySends, p)
 		g.mu.Unlock()
 		reply(sdk.SendTopicMessageResult{TopicID: p.TopicID, Status: "started"})
+	case sdk.MethodTopicsDeliver:
+		var p sdk.DeliverTopicMessageParams
+		_ = json.Unmarshal(paramsBytes, &p)
+		g.mu.Lock()
+		g.deliveries = append(g.deliveries, p)
+		g.mu.Unlock()
+		reply(sdk.DeliverTopicMessageResult{TopicID: p.TopicID, Status: "delivered"})
 	case sdk.MethodTopicsReset:
 		reply(map[string]any{"topicId": "web:main/duty", "generation": 1})
 	case sdk.MethodTopicsPresence:
@@ -447,6 +455,14 @@ func (g *fakeGateway) dutyMessages() []sdk.SendTopicMessageParams {
 	defer g.mu.Unlock()
 	out := make([]sdk.SendTopicMessageParams, len(g.dutySends))
 	copy(out, g.dutySends)
+	return out
+}
+
+func (g *fakeGateway) deliveredMessages() []sdk.DeliverTopicMessageParams {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	out := make([]sdk.DeliverTopicMessageParams, len(g.deliveries))
+	copy(out, g.deliveries)
 	return out
 }
 

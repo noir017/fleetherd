@@ -277,13 +277,20 @@ func (s *Store) GetDutyIntervention(ctx context.Context, targetKey string) (Duty
 	if targetKey == "" {
 		return DutyIntervention{}, false, nil
 	}
+	aliases := collectTopicAliases(targetKey)
+	ph := sqlPlaceholders(len(aliases))
+	args := make([]any, 0, len(aliases))
+	for _, a := range aliases {
+		args = append(args, a)
+	}
 	var rec DutyIntervention
 	var q int
 	err := s.db.QueryRowContext(ctx, `
 		SELECT target_key, nudge_count, retry_count, last_nudge_at, last_retry_at,
 		       last_fingerprint, same_fingerprint_count, quota_exhausted, quota_error, quota_at, updated_at
-		FROM duty_interventions WHERE target_key = ?
-	`, targetKey).Scan(
+		FROM duty_interventions WHERE target_key IN (`+ph+`)
+		ORDER BY updated_at DESC LIMIT 1
+	`, args...).Scan(
 		&rec.TargetKey, &rec.NudgeCount, &rec.RetryCount, &rec.LastNudgeAt, &rec.LastRetryAt,
 		&rec.LastFingerprint, &rec.SameFingerprintCount, &q, &rec.QuotaError, &rec.QuotaAt, &rec.UpdatedAt,
 	)
@@ -302,6 +309,9 @@ func (s *Store) UpsertDutyIntervention(ctx context.Context, rec DutyIntervention
 	rec.TargetKey = strings.TrimSpace(rec.TargetKey)
 	if rec.TargetKey == "" {
 		return DutyIntervention{}, errors.New("target key is required")
+	}
+	if existing, ok, err := s.GetDutyIntervention(ctx, rec.TargetKey); err == nil && ok && existing.TargetKey != "" {
+		rec.TargetKey = existing.TargetKey
 	}
 	rec.UpdatedAt = s.now()
 	q := 0

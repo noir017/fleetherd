@@ -32,7 +32,7 @@ func (a *App) handleUIAction(ctx context.Context, raw json.RawMessage) (any, err
 	}
 	switch action {
 	case "watch.toggle":
-		target := firstNonEmpty(req.Context.Topic, req.Context.Conversation)
+		target := firstNonEmpty(req.Context.Conversation, req.Context.Topic)
 		if target == "" {
 			return nil, sdk.NewRPCError(sdk.ErrCodeInvalidParams, "topic context is required for watch.toggle", nil)
 		}
@@ -120,7 +120,7 @@ func (a *App) actionTasksDelegate(ctx context.Context, raw json.RawMessage, call
 	}
 
 	agentID := firstNonEmpty(in.AgentID, in.Agent)
-	sourceTopicID := firstNonEmpty(in.SourceTopicID, callCtx.Topic, callCtx.Conversation, a.primaryTopicID())
+	sourceTopicID := firstNonEmpty(in.SourceTopicID, callCtx.Conversation, callCtx.Topic, a.primaryTopicID())
 	source := strings.TrimSpace(in.Source)
 	if source == "" {
 		source = "super-agent:main"
@@ -217,11 +217,17 @@ func (a *App) actionWatchAdd(ctx context.Context, raw json.RawMessage, callCtx s
 	if err := decodeParams(raw, &in); err != nil {
 		return nil, err
 	}
-	topicID := firstNonEmpty(in.TopicID, callCtx.Topic, callCtx.Conversation)
+	topicID := firstNonEmpty(in.TopicID, callCtx.Conversation, callCtx.Topic)
 	if topicID == "" {
 		return nil, sdk.NewRPCError(sdk.ErrCodeInvalidParams, "topicId is required", nil)
 	}
-	sourceTopicID := firstNonEmpty(in.SourceTopicID, callCtx.Topic, callCtx.Conversation, a.primaryTopicID())
+	sourceTopicID := strings.TrimSpace(in.SourceTopicID)
+	if sourceTopicID == "" {
+		sourceTopicID = firstNonEmpty(callCtx.Conversation, callCtx.Topic, a.primaryTopicID())
+		if store.SameTopicID(sourceTopicID, topicID) {
+			sourceTopicID = a.primaryTopicID()
+		}
+	}
 	watchRec, created, err := a.addWatch(ctx, store.WatchRecord{
 		TopicID:       topicID,
 		WorkID:        strings.TrimSpace(in.WorkID),
@@ -249,7 +255,7 @@ func (a *App) actionWatchRemove(ctx context.Context, raw json.RawMessage, callCt
 	if err := decodeParams(raw, &in); err != nil {
 		return nil, err
 	}
-	topicID := firstNonEmpty(in.TopicID, callCtx.Topic, callCtx.Conversation)
+	topicID := firstNonEmpty(in.TopicID, callCtx.Conversation, callCtx.Topic)
 	if topicID == "" {
 		return nil, sdk.NewRPCError(sdk.ErrCodeInvalidParams, "topicId is required", nil)
 	}
@@ -279,11 +285,17 @@ func (a *App) actionWatchToggle(ctx context.Context, raw json.RawMessage, callCt
 	if err := decodeParams(raw, &in); err != nil {
 		return nil, err
 	}
-	topicID := firstNonEmpty(in.TopicID, callCtx.Topic, callCtx.Conversation)
+	topicID := firstNonEmpty(in.TopicID, callCtx.Conversation, callCtx.Topic)
 	if topicID == "" {
 		return nil, sdk.NewRPCError(sdk.ErrCodeInvalidParams, "topicId is required", nil)
 	}
-	sourceTopicID := firstNonEmpty(in.SourceTopicID, callCtx.Topic, callCtx.Conversation, a.primaryTopicID())
+	sourceTopicID := strings.TrimSpace(in.SourceTopicID)
+	if sourceTopicID == "" {
+		sourceTopicID = firstNonEmpty(callCtx.Conversation, callCtx.Topic, a.primaryTopicID())
+		if store.SameTopicID(sourceTopicID, topicID) {
+			sourceTopicID = a.primaryTopicID()
+		}
+	}
 	return a.toggleWatch(ctx, topicID, callCtx.Conversation, sourceTopicID)
 }
 
@@ -360,8 +372,8 @@ func (a *App) toggleWatch(ctx context.Context, topicID, conversationKey, sourceT
 
 func (a *App) resolveWatchTopicID(ctx context.Context, st *store.Store, rawID string) string {
 	id := strings.TrimSpace(rawID)
-	if _, found, err := st.GetWatch(ctx, id); err == nil && found {
-		return id
+	if existing, found, err := st.GetWatch(ctx, id); err == nil && found {
+		return existing.TopicID
 	}
 	if p := a.currentPlugin(); p != nil && p.HasCapability(sdk.CapabilityTopicsManage) {
 		if snap, err := p.ReadTopicMessages(ctx, sdk.ReadTopicMessagesParams{
@@ -449,31 +461,103 @@ func (a *App) actionWatchCheck(ctx context.Context, raw json.RawMessage, _ sdk.S
 		return nil, sdk.NewRPCError(sdk.ErrCodeInvalidParams, fmt.Sprintf("topic %q is not watched", in.TopicID), nil)
 	}
 
+	shouldReport := in.Report == nil || *in.Report
+	eval, err := a.evaluateWatch(ctx, st, p, watchRec.TopicID, watchEvalOptions{
+		DeepVerify: in.DeepVerify,
+		Limit:      in.Limit,
+		Report:     shouldReport,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{
+		"topicId":           eval.Watch.TopicID,
+		"state":             eval.State,
+		"watch":             eval.Watch,
+		"previousMessageId": eval.PrevCursor,
+		"nextMessageId":     eval.Watch.LastMessageID,
+		"newMessages":       eval.ReadRes.Messages,
+		"hasMore":           eval.ReadRes.HasMore,
+		"busy":              eval.ReadRes.Busy,
+		"waitingForHuman":   eval.ReadRes.WaitingForHuman,
+		"includedTools":     in.DeepVerify,
+		"reported":          eval.Reported,
+		"alreadyReported":   eval.AlreadyReported,
+		"reportTarget":      eval.ReportTarget,
+		"unwatched":         eval.Unwatched,
+	}, nil
+}
+
+type watchEvalOptions struct {
+	DeepVerify    bool
+	Limit         int
+	Report        bool
+	FallbackReply string
+}
+
+type watchEvalResult struct {
+	State           string
+	Watch           store.WatchRecord
+	PrevCursor      int64
+	ReadRes         sdk.ReadTopicMessagesResult
+	Reported        bool
+	AlreadyReported bool
+	ReportTarget    string
+	Unwatched       bool
+}
+
+func (a *App) evaluateWatch(ctx context.Context, st *store.Store, p *sdk.Plugin, topicID string, opts watchEvalOptions) (watchEvalResult, error) {
+	a.watchMu.Lock()
+	defer a.watchMu.Unlock()
+
+	watchRec, found, err := st.GetWatch(ctx, topicID)
+	if err != nil {
+		return watchEvalResult{}, sdk.NewRPCError(sdk.ErrCodeInternalError, err.Error(), nil)
+	}
+	if !found {
+		return watchEvalResult{}, sdk.NewRPCError(sdk.ErrCodeInvalidParams, fmt.Sprintf("topic %q is not watched", topicID), nil)
+	}
+
 	prevCursor := watchRec.LastMessageID
 	readRes, err := p.ReadTopicMessages(ctx, sdk.ReadTopicMessagesParams{
 		TopicID:        watchRec.TopicID,
 		SinceMessageID: prevCursor,
-		Limit:          in.Limit,
-		IncludeTools:   in.DeepVerify,
+		Limit:          opts.Limit,
+		IncludeTools:   opts.DeepVerify,
 	})
 	if err != nil {
-		return nil, mapSDKError(err)
+		return watchEvalResult{}, mapSDKError(err)
 	}
 
 	state, finalMsg := classifyWatchState(readRes)
-	shouldReport := in.Report == nil || *in.Report
+	if state == "idle" && strings.TrimSpace(opts.FallbackReply) != "" {
+		if isIntermediateReply(opts.FallbackReply) {
+			state = "in_progress"
+		} else {
+			state = "completed"
+		}
+		finalMsg = opts.FallbackReply
+	}
+
 	reported := false
 	alreadyReported := watchRec.Status == "completed" && watchRec.ReportedAt > 0
 	unwatched := false
-	reportTarget := firstNonEmpty(watchRec.SourceTopicID, a.primaryTopicID())
+	reportTarget := strings.TrimSpace(watchRec.SourceTopicID)
+	if reportTarget == "" || store.SameTopicID(reportTarget, watchRec.TopicID) {
+		reportTarget = a.primaryTopicID()
+	} else if !strings.ContainsAny(reportTarget, "#/:") {
+		if primary := a.primaryTopicID(); primary != "" && (strings.HasSuffix(primary, "#"+reportTarget) || strings.HasSuffix(primary, "/"+reportTarget)) {
+			reportTarget = primary
+		}
+	}
 
 	switch {
 	case state == "running":
 		// Do not advance the message cursor past unsettled messages while busy,
 		// waiting for human input, or running background tasks.
 	case state == "completed" && watchRec.Status == "active":
-		receiptKey := "report:" + firstNonEmpty(watchRec.WorkID, watchRec.TopicID)
-		if shouldReport && reportTarget != "" && reportTarget != watchRec.TopicID {
+		receiptKey := "report:" + firstNonEmpty(watchRec.WorkID, store.CanonicalConversationKey(watchRec.TopicID))
+		if opts.Report && reportTarget != "" && !store.SameTopicID(reportTarget, watchRec.TopicID) {
 			if _, exists, _ := st.GetReceipt(ctx, receiptKey); !exists {
 				reportText := formatCompletionReport(watchRec, readRes, finalMsg)
 				deliveryOpID := fmt.Sprintf("%s:%d", receiptKey, time.Now().UnixNano())
@@ -485,7 +569,7 @@ func (a *App) actionWatchCheck(ctx context.Context, raw json.RawMessage, _ sdk.S
 					SourceTopicID: watchRec.TopicID,
 					WorkID:        watchRec.WorkID,
 				}); err != nil {
-					return nil, mapSDKError(err)
+					return watchEvalResult{}, mapSDKError(err)
 				}
 				_, _, _ = st.RecordReceipt(ctx, store.Receipt{
 					ID:     receiptKey,
@@ -501,7 +585,7 @@ func (a *App) actionWatchCheck(ctx context.Context, raw json.RawMessage, _ sdk.S
 		}
 		updated, changed, err := st.MarkWatchCompleted(ctx, watchRec.TopicID, readRes.NextMessageID, receiptKey)
 		if err != nil {
-			return nil, sdk.NewRPCError(sdk.ErrCodeInternalError, err.Error(), nil)
+			return watchEvalResult{}, sdk.NewRPCError(sdk.ErrCodeInternalError, err.Error(), nil)
 		}
 		watchRec = updated
 		if changed {
@@ -532,25 +616,19 @@ func (a *App) actionWatchCheck(ctx context.Context, raw json.RawMessage, _ sdk.S
 	default:
 		watchRec, err = st.UpdateWatchCursor(ctx, watchRec.TopicID, readRes.NextMessageID)
 		if err != nil {
-			return nil, sdk.NewRPCError(sdk.ErrCodeInternalError, err.Error(), nil)
+			return watchEvalResult{}, sdk.NewRPCError(sdk.ErrCodeInternalError, err.Error(), nil)
 		}
 	}
 
-	return map[string]any{
-		"topicId":           watchRec.TopicID,
-		"state":             state,
-		"watch":             watchRec,
-		"previousMessageId": prevCursor,
-		"nextMessageId":     watchRec.LastMessageID,
-		"newMessages":       readRes.Messages,
-		"hasMore":           readRes.HasMore,
-		"busy":              readRes.Busy,
-		"waitingForHuman":   readRes.WaitingForHuman,
-		"includedTools":     in.DeepVerify,
-		"reported":          reported,
-		"alreadyReported":   alreadyReported,
-		"reportTarget":      reportTarget,
-		"unwatched":         unwatched,
+	return watchEvalResult{
+		State:           state,
+		Watch:           watchRec,
+		PrevCursor:      prevCursor,
+		ReadRes:         readRes,
+		Reported:        reported,
+		AlreadyReported: alreadyReported,
+		ReportTarget:    reportTarget,
+		Unwatched:       unwatched,
 	}, nil
 }
 
@@ -583,7 +661,7 @@ func (a *App) actionMessagesDeliver(ctx context.Context, raw json.RawMessage, ca
 			source = "super-agent:main"
 		}
 	}
-	sourceTopicID := firstNonEmpty(in.SourceTopicID, callCtx.Topic, callCtx.Conversation)
+	sourceTopicID := firstNonEmpty(in.SourceTopicID, callCtx.Conversation, callCtx.Topic)
 	opID := strings.TrimSpace(in.OperationID)
 	if opID == "" {
 		opID = a.nextOpID("deliver")
@@ -753,10 +831,14 @@ func formatCompletionReport(w store.WatchRecord, res sdk.ReadTopicMessagesResult
 
 func truncateSummary(s string, max int) string {
 	trimmed := strings.TrimSpace(s)
-	if len(trimmed) <= max {
+	if max <= 0 {
+		return ""
+	}
+	runes := []rune(trimmed)
+	if len(runes) <= max {
 		return trimmed
 	}
-	return trimmed[:max] + "..."
+	return string(runes[:max]) + "..."
 }
 
 func firstNonEmpty(vals ...string) string {

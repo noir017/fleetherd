@@ -198,7 +198,16 @@ func (s *Store) GetWorkSession(ctx context.Context, workKey string) (WorkSession
 
 // GetWorkSessionByTopicID looks up a work session by its gateway topicId.
 func (s *Store) GetWorkSessionByTopicID(ctx context.Context, topicID string) (WorkSession, bool, error) {
-	row := s.db.QueryRowContext(ctx, `SELECT `+workSessionCols+` FROM work_sessions WHERE topic_id = ? LIMIT 1`, strings.TrimSpace(topicID))
+	aliases := collectTopicAliases(topicID)
+	if len(aliases) == 0 {
+		return WorkSession{}, false, nil
+	}
+	ph := sqlPlaceholders(len(aliases))
+	args := make([]any, 0, len(aliases))
+	for _, a := range aliases {
+		args = append(args, a)
+	}
+	row := s.db.QueryRowContext(ctx, `SELECT `+workSessionCols+` FROM work_sessions WHERE topic_id IN (`+ph+`) ORDER BY updated_at DESC LIMIT 1`, args...)
 	w, err := scanWorkSession(row.Scan)
 	if errors.Is(err, sql.ErrNoRows) {
 		return WorkSession{}, false, nil
