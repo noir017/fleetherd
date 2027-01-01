@@ -71,6 +71,30 @@ export const INSTRUCTIONS_DIR = 'instructions';
  */
 export const INSTRUCTIONS_MAX_BYTES = 32 * 1024;
 
+export type InstructionValidationResult =
+  | { readonly ok: true; readonly text: string; readonly bytes: number; readonly sha256: string }
+  | { readonly ok: false; readonly error: string };
+
+/**
+ * Validate instruction markdown text against the gateway's shared limits: UTF-8 string, no NUL
+ * bytes, normalized LF line endings, and within `INSTRUCTIONS_MAX_BYTES` (32 KiB).
+ */
+export function validateInstructionText(raw: string): InstructionValidationResult {
+  if (raw.includes('\0')) {
+    return { ok: false, error: 'instruction text must not contain NUL bytes' };
+  }
+  const text = raw.replace(/\r\n?/g, '\n');
+  const bytes = Buffer.byteLength(text, 'utf8');
+  if (bytes > INSTRUCTIONS_MAX_BYTES) {
+    return {
+      ok: false,
+      error: `instruction text is ${bytes} bytes — over the ${INSTRUCTIONS_MAX_BYTES}-byte limit`,
+    };
+  }
+  const sha256 = createHash('sha256').update(text, 'utf8').digest('hex');
+  return { ok: true, text, bytes, sha256 };
+}
+
 /** The gateway's directory of instructions. */
 export function instructionsDir(): string {
   return path.join(configDir(), INSTRUCTIONS_DIR);

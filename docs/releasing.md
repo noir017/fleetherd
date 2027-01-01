@@ -47,6 +47,10 @@ a host set up before 3.0.0).
 
 ## Step 1: `npm run release`
 
+- **Collect the changelog first.** Changes carry their entry in the commit message, after
+  `Changelog:`, so that parallel work does not conflict in one file. Before the release, read them
+  (`git log vPREV..HEAD --no-merges --format='%h %s%n%b'`), write them under `## [Unreleased]` in
+  `CHANGELOG.md` grouped by kind, one entry per thing the user notices, and commit.
 - **`npm run release` is the whole of "commit + compile".** It stamps the CHANGELOG, bumps
   `package.json`, runs typecheck/lint/test:remote/build as local gates, commits, and tags — and
   deliberately does **not** push unless given `--push`. Do not hand-roll those edits: four things have

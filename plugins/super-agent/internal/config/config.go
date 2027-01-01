@@ -1,0 +1,235 @@
+package config
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+)
+
+const (
+	DefaultPrimaryTitle            = "管家"
+	DefaultOfflineThresholdMinutes = 30
+	DefaultPatrolIntervalMinutes   = 30
+	DefaultArchiveDelayHours       = 24
+	DefaultMaxConcurrentWork       = 3
+	DefaultMaxAutoRetries          = 3
+	DefaultNudgeIntervalMinutes    = 30
+)
+
+// RoleSpec holds raw agent/model/effort settings for one role.
+type RoleSpec struct {
+	Agent  string `json:"agent"`
+	Model  string `json:"model"`
+	Effort string `json:"effort"`
+}
+
+// EffectiveRole shows the resolved role values after inheritance from main.
+type EffectiveRole struct {
+	Agent     string `json:"agent"`
+	Model     string `json:"model"`
+	Effort    string `json:"effort"`
+	Inherited bool   `json:"inherited"`
+}
+
+// RuntimeConfig holds operational thresholds from §7.
+type RuntimeConfig struct {
+	OfflineThresholdMinutes int `json:"offlineThresholdMinutes"`
+	PatrolIntervalMinutes   int `json:"patrolIntervalMinutes"`
+	ArchiveDelayHours       int `json:"archiveDelayHours"`
+	MaxConcurrentWork       int `json:"maxConcurrentWork"`
+	MaxAutoRetries          int `json:"maxAutoRetries"`
+	NudgeIntervalMinutes    int `json:"nudgeIntervalMinutes"`
+}
+
+// Config is the validated Super Agent settings snapshot.
+type Config struct {
+	Revision     int           `json:"revision"`
+	PrimaryTitle string        `json:"primaryTitle"`
+	Main         RoleSpec      `json:"main"`
+	Duty         RoleSpec      `json:"duty"`
+	Work         RoleSpec      `json:"work"`
+	Runtime      RuntimeConfig `json:"runtime"`
+}
+
+// ResolvedRoles holds effective main/duty/work role bindings.
+type ResolvedRoles struct {
+	Main EffectiveRole `json:"main"`
+	Duty EffectiveRole `json:"duty"`
+	Work EffectiveRole `json:"work"`
+}
+
+// Defaults returns the baseline §7 configuration.
+func Defaults() Config {
+	return Config{
+		PrimaryTitle: DefaultPrimaryTitle,
+		Runtime: RuntimeConfig{
+			OfflineThresholdMinutes: DefaultOfflineThresholdMinutes,
+			PatrolIntervalMinutes:   DefaultPatrolIntervalMinutes,
+			ArchiveDelayHours:       DefaultArchiveDelayHours,
+			MaxConcurrentWork:       DefaultMaxConcurrentWork,
+			MaxAutoRetries:          DefaultMaxAutoRetries,
+			NudgeIntervalMinutes:    DefaultNudgeIntervalMinutes,
+		},
+	}
+}
+
+// ResolveRoles resolves duty and work by inheriting unset fields from main.
+// fallbackMainAgent is used when roles.main.agent is empty.
+func (c Config) ResolveRoles(fallbackMainAgent string) ResolvedRoles {
+	mainAgent := strings.TrimSpace(c.Main.Agent)
+	if mainAgent == "" {
+		mainAgent = strings.TrimSpace(fallbackMainAgent)
+	}
+	mainRole := EffectiveRole{
+		Agent:     mainAgent,
+		Model:     strings.TrimSpace(c.Main.Model),
+		Effort:    strings.TrimSpace(c.Main.Effort),
+		Inherited: false,
+	}
+	return ResolvedRoles{
+		Main: mainRole,
+		Duty: resolveChild(c.Duty, mainRole),
+		Work: resolveChild(c.Work, mainRole),
+	}
+}
+
+func resolveChild(raw RoleSpec, parent EffectiveRole) EffectiveRole {
+	agent := strings.TrimSpace(raw.Agent)
+	model := strings.TrimSpace(raw.Model)
+	effort := strings.TrimSpace(raw.Effort)
+	inherited := agent == "" && model == "" && effort == ""
+	if agent == "" {
+		agent = parent.Agent
+	}
+	if model == "" {
+		model = parent.Model
+	}
+	if effort == "" {
+		effort = parent.Effort
+	}
+	return EffectiveRole{
+		Agent:     agent,
+		Model:     model,
+		Effort:    effort,
+		Inherited: inherited,
+	}
+}
+
+// ParseMap decodes a gateway settings map into a validated Config.
+func ParseMap(revision int, raw map[string]json.RawMessage) (Config, error) {
+	cfg := Defaults()
+	cfg.Revision = revision
+	if len(raw) == 0 {
+		return cfg, nil
+	}
+
+	var err error
+	if v, ok := raw["primary.title"]; ok {
+		s, e := decodeString(v, "primary.title")
+		if e != nil {
+			return cfg, e
+		}
+		if strings.TrimSpace(s) != "" {
+			cfg.PrimaryTitle = strings.TrimSpace(s)
+		}
+	}
+
+	if cfg.Main, err = parseRole(raw, "roles.main"); err != nil {
+		return cfg, err
+	}
+	if cfg.Duty, err = parseRole(raw, "roles.duty"); err != nil {
+		return cfg, err
+	}
+	if cfg.Work, err = parseRole(raw, "roles.work"); err != nil {
+		return cfg, err
+	}
+
+	intFields := []struct {
+		key      string
+		min, max int
+		dst      *int
+	}{
+		{"runtime.offline_threshold_minutes", 1, 1440, &cfg.Runtime.OfflineThresholdMinutes},
+		{"runtime.patrol_interval_minutes", 1, 1440, &cfg.Runtime.PatrolIntervalMinutes},
+		{"runtime.archive_delay_hours", 0, 720, &cfg.Runtime.ArchiveDelayHours},
+		{"runtime.max_concurrent_work", 1, 20, &cfg.Runtime.MaxConcurrentWork},
+		{"runtime.max_auto_retries", 0, 20, &cfg.Runtime.MaxAutoRetries},
+		{"runtime.nudge_interval_minutes", 1, 1440, &cfg.Runtime.NudgeIntervalMinutes},
+	}
+	for _, f := range intFields {
+		v, ok := raw[f.key]
+		if !ok {
+			continue
+		}
+		n, e := decodeInt(v, f.key, f.min, f.max)
+		if e != nil {
+			return cfg, e
+		}
+		*f.dst = n
+	}
+	return cfg, nil
+}
+
+// ParseInitJSON decodes the raw protocol.initialize config JSON object.
+func ParseInitJSON(raw json.RawMessage) (Config, error) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return Defaults(), nil
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return Defaults(), fmt.Errorf("decode initial config: %w", err)
+	}
+	return ParseMap(0, m)
+}
+
+func parseRole(raw map[string]json.RawMessage, prefix string) (RoleSpec, error) {
+	var spec RoleSpec
+	var err error
+	if v, ok := raw[prefix+".agent"]; ok {
+		if spec.Agent, err = decodeString(v, prefix+".agent"); err != nil {
+			return spec, err
+		}
+	}
+	if v, ok := raw[prefix+".model"]; ok {
+		if spec.Model, err = decodeString(v, prefix+".model"); err != nil {
+			return spec, err
+		}
+	}
+	if v, ok := raw[prefix+".effort"]; ok {
+		if spec.Effort, err = decodeString(v, prefix+".effort"); err != nil {
+			return spec, err
+		}
+		if err = validateEffort(spec.Effort, prefix+".effort"); err != nil {
+			return spec, err
+		}
+	}
+	return spec, nil
+}
+
+func validateEffort(v, key string) error {
+	switch strings.TrimSpace(v) {
+	case "", "low", "medium", "high":
+		return nil
+	default:
+		return fmt.Errorf("%s must be one of \"\", low, medium, high (got %q)", key, v)
+	}
+}
+
+func decodeString(raw json.RawMessage, key string) (string, error) {
+	var s string
+	if err := json.Unmarshal(raw, &s); err != nil {
+		return "", fmt.Errorf("%s must be a string", key)
+	}
+	return strings.TrimSpace(s), nil
+}
+
+func decodeInt(raw json.RawMessage, key string, minVal, maxVal int) (int, error) {
+	var n int
+	if err := json.Unmarshal(raw, &n); err != nil {
+		return 0, fmt.Errorf("%s must be an integer", key)
+	}
+	if n < minVal || n > maxVal {
+		return 0, fmt.Errorf("%s must be between %d and %d (got %d)", key, minVal, maxVal, n)
+	}
+	return n, nil
+}

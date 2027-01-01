@@ -623,6 +623,25 @@ const IpcActionSchema = z.discriminatedUnion('kind', [
       command: z.string().min(1).max(64),
     })
     .strict(),
+  z
+    .object({
+      kind: z.literal('plugin-manage'),
+      op: z.enum(['list', 'enable', 'disable', 'settings', 'set', 'instructions']),
+      plugin: z.string().min(1).max(64).optional(),
+      values: z.record(z.string(), z.unknown()).optional(),
+      unset: z.array(z.string().min(1).max(128)).max(100).optional(),
+      expectedRevision: z.number().int().min(0).optional(),
+      subop: z.enum(['get', 'propose', 'proposals', 'versions', 'apply', 'reject', 'rollback']).optional(),
+      content: z.string().max(64 * 1024).optional(),
+      reason: z.string().min(1).max(512).optional(),
+      proposalId: z.string().min(1).max(128).optional(),
+      baseVersion: z.number().int().min(0).optional(),
+      targetVersion: z.number().int().min(0).optional(),
+      ttlMs: z.number().int().positive().max(7 * 24 * 60 * 60 * 1000).optional(),
+      status: z.enum(['pending', 'applied', 'rejected', 'expired', 'superseded']).optional(),
+      confirm: z.boolean().optional(),
+    })
+    .strict(),
 ]);
 
 const IpcRequestSchema = z
@@ -802,7 +821,24 @@ export type IpcAction =
   | { kind: 'plugin-call'; plugin: string; action: string; params?: Record<string, unknown>; timeoutMs?: number }
   | { kind: 'plugin-tools' }
   | { kind: 'plugin-actions'; plugin?: string }
-  | { kind: 'plugin-cli-spec'; command: string };
+  | { kind: 'plugin-cli-spec'; command: string }
+  | {
+      kind: 'plugin-manage';
+      op: 'list' | 'enable' | 'disable' | 'settings' | 'set' | 'instructions';
+      plugin?: string;
+      values?: Record<string, unknown>;
+      unset?: string[];
+      expectedRevision?: number;
+      subop?: 'get' | 'propose' | 'proposals' | 'versions' | 'apply' | 'reject' | 'rollback';
+      content?: string;
+      reason?: string;
+      proposalId?: string;
+      baseVersion?: number;
+      targetVersion?: number;
+      ttlMs?: number;
+      status?: 'pending' | 'applied' | 'rejected' | 'expired' | 'superseded';
+      confirm?: boolean;
+    };
 
 // Compile-time alignment: the zod-inferred type must equal the hand-written union;
 // if either side drifts, this type errors.

@@ -21,7 +21,8 @@ plugins:
 - **两种写法（`id` 或 `path`）**：每条配置必须在 `id`（随包官方插件名，按本机架构从 `dist/gateway-plugins/<id>/linux-<amd64|arm64>/` 查找）与 `path`（本地插件目录路径）之间二选一，同时填写或都不填会在配置校验阶段直接报错。随包插件走与 `path` 完全相同的禁放目录、清单、版本与重复标识校验，且清单中的 `id` 必须与所写一致。
 - **如何启用**：直接在 `config.yaml` 中填写 `id` 或 `path` 以及布尔值 `enabled: true`，然后执行 `/reload`（或 `fleetherd reload`）。字符串 `"true"`、环境变量展开 `${VAR}` 或拼错成 `enable` 都会在配置校验阶段直接报错。
 - **如何关闭**：将 `enabled` 设为 `false`、省略 `enabled`（默认 `false`）或删除该条目后重载。未启用的条目不会读取目录，也不会占用插件 `id`。
-- **只能通过 `config.yaml` 变更**：`/setting plugins` 会被点名拒绝，没有网页路由、反向命令或 MCP 工具可以安装或启用插件。
+- **在普通聊天中管理插件（`fleetherd plugins`，无需打开网页端）**：`/setting plugins` 仍会被拒绝，网页端与全局 MCP 工具也不提供第三方插件安装。在普通聊天中，可通过反向命令 `fleetherd plugins list|enable|disable|settings|set|instructions` 启停或恢复随包及已登记的插件、按与网页端完全一致的 `PluginSettingsStore` 校验和持久化规则读写插件设置，以及提案、确认、拒绝或回滚插件行为指令（`instructions.manage` 能力；仅允许非值班/工作会话在独立轮次经用户显式确认生效）。
+- **随包 `super-agent`（管家）插件**：默认关闭，未启用时不拉起进程，且不向普通会话增加全局 MCP 工具。启用后幂等创建唯一置顶主话题（`key: "main"`），支持分别配置 `main` / `duty` / `work` 角色（`duty` 与 `work` 默认继承 `main`），并用插件自带的纯 Go SQLite 持久化进度、游标和回执，原始对话历史保留在网关。
 - **禁放目录**：已启用的插件若位于任意网页端实例的 `files.roots`、任意本机智能体的 `cwd` 或 `~/.fleetherd/agents/<id>` 内（含软链接绕入），一律拒绝。单个无效或不兼容条目不影响其他插件，也不阻止网关启动。
 - **重复标识**：两个已启用条目的 `id` 相同时，先写的生效，后写的被拒绝。
 - **信任意味着什么**：启用网关插件等同于信任它以运行 `fleetherd` 的操作系统账户身份执行代码；独立进程只隔离崩溃，挡不住它读写该账户的文件和访问网络。它的视图（`ui.views`）和网页端插件一样，以已登录会话的身份在网页里运行。`fleetherd doctor` 会列出所有登记条目、状态与这条安全提示。

@@ -382,6 +382,27 @@ export function ensureIterationPlugin(): void {
   });
 }
 
+export function ensureSuperAgentPlugin(): void {
+  const pluginDir = path.join(REPO_ROOT, 'plugins', 'super-agent');
+  const goArch = process.arch === 'x64' ? 'amd64' : process.arch;
+  const target = `${process.platform}-${goArch}`;
+  const outputPath = path.join(REPO_ROOT, 'dist', 'gateway-plugins', 'super-agent', target, 'bin', 'super-agent');
+  ensureArtifact({
+    lockKey: 'super-agent-plugin',
+    outputPath,
+    sourcePaths: [pluginDir, path.join(REPO_ROOT, 'sdk', 'go')],
+    kind: 'binary',
+    build: () => {
+      requireGoToolchain(`dist/gateway-plugins/super-agent/${target}/bin/super-agent`);
+      execFileSync(process.execPath, [path.join(REPO_ROOT, 'scripts', 'build-plugins.mjs'), '--native'], {
+        cwd: REPO_ROOT,
+        stdio: 'inherit',
+        env: cleanBuildEnv(),
+      });
+    },
+  });
+}
+
 export function ensureTsSdk(): void {
   const sdkDir = path.join(REPO_ROOT, 'sdk', 'typescript');
   ensureArtifact({

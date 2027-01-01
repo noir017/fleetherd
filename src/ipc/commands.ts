@@ -360,12 +360,17 @@ export const HELP_TOPICS: HelpTopic[] = [
       ['fh plugin-actions', 'every running plugin\'s actions you may call, with the JSON each takes'],
       ['fh plugin-actions iteration', 'one plugin\'s actions and its standalone `iterations` CLI'],
       ['fh plugin-call <plugin> <action> [json]', 'call a plugin action directly by id with optional JSON params'],
+      ['fh plugins list', 'configured and bundled gateway plugins and their states'],
+      ['fh plugins enable super-agent', 'enable or disable a bundled/configured plugin from chat'],
+      ['fh plugins settings super-agent', 'inspect or update plugin settings (same store as WebUI)'],
+      ['fh plugins instructions super-agent get', 'read, propose, confirm, or roll back behavioral instructions'],
     ],
     notes: [
       'When the person asks for something a plugin runs to change — work added to it, a decision on it, its settings — make the call yourself. Do not ask an agent that works for the plugin to do it for you: that spends a turn of its on the same call.',
       '`plugin-actions [plugin]` lists, for each running plugin, the actions this conversation may call: the id, what it does, its standalone CLI command (when the plugin declares one), and the JSON object it takes. An action reached only through a tool bound to a plugin\'s own sessions is listed only there.',
       'When a plugin declares a standalone CLI command (shown in `plugin-actions`, e.g. `iterations list` or `iterations view <id>`), call `<command> <subcommand> [args] [options]` directly in your shell — run `<command> --help` or `<command> <subcommand> --help` for arguments and flags, and pass `--json <json|->` for large/complex payloads (reading from stdin with `-`). It runs through the same permission checks, session identity, timeout and exit codes as `plugin-call`.',
       '`plugin-call <plugin> <action> [json]` invokes one on behalf of this session (pass `-` for [json] to read a JSON object up to 64 KiB from stdin). The gateway attaches your verified session identity; concurrent calls within one session have no ordering guarantee. Exit codes: 0 ok, 1 auth/IPC error, 2 invalid/oversized params, 3 plugin not enabled or not running, 4 undeclared action, 5 plugin rejected, 6 timeout (5 s default).',
+      '`plugins <op> [args...]` manages bundled or configured gateway plugins directly from chat without the Web UI: `list`, `enable <id>`, `disable <id>`, `settings <id>`, `set <id> <json> [--unset k1,k2] [--revision n]`, and `instructions <id> <get|propose|proposals|versions|apply|reject|rollback>`. Applying or rolling back behavioral instructions requires `--confirm` after user approval and is refused from duty/work sessions or the same turn that proposed the change.',
     ],
   },
   {
@@ -2584,7 +2589,157 @@ export const REVERSE_COMMANDS: ReverseCommandSpec[] = [
       return { kind: 'plugin-call', plugin, action, params: parsed as Record<string, unknown> };
     },
   },
+  {
+    usage: 'plugins <op> [args...]',
+    topic: 'plugins',
+    channel: false,
+    description: 'List, enable, disable, configure settings, or manage behavioral instructions of gateway plugins from chat',
+    options: [
+      { flags: '--unset <keys>', description: 'Comma-separated setting keys to unset (with `set`)' },
+      { flags: '--revision <n>', description: 'Expected settings revision for optimistic concurrency (with `set`)' },
+      { flags: '--reason <text>', description: 'Reason for an instruction proposal, apply, reject, or rollback' },
+      { flags: '--base-version <n>', description: 'Expected active instruction version (with `instructions ... propose`)' },
+      { flags: '--ttl-ms <ms>', description: 'Proposal expiry in milliseconds (with `instructions ... propose`)' },
+      { flags: '--status <status>', description: 'Filter proposals by status (pending|applied|rejected|expired|superseded)' },
+      { flags: '--confirm', description: 'Confirm applying or rolling back behavioral instructions after user approval' },
+    ],
+    stdin: [
+      { kind: 'positional', index: 3, label: '<content>', actions: ['instructions'], maxBytes: 64 * 1024 },
+    ],
+    build: (positionals, opts) => buildPluginManageAction(positionals, opts),
+  },
 ];
+
+function parseOptionalNonNegInt(raw: string | undefined, flag: string): number | undefined {
+  if (raw === undefined) return undefined;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 0) throw new Error(`${flag} must be a non-negative integer`);
+  return n;
+}
+
+function buildPluginSetAction(plugin: string, rawJson: string | undefined, opts: Record<string, unknown>): IpcAction {
+  let values: Record<string, unknown> | undefined;
+  if (rawJson !== undefined) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(rawJson);
+    } catch (err) {
+      throw new Error(`plugins set <json> must be valid JSON: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      throw new Error('plugins set <json> must be a JSON object');
+    }
+    values = parsed as Record<string, unknown>;
+  }
+  const rawUnset = str(opts.unset);
+  const unset = rawUnset ? rawUnset.split(',').map((s) => s.trim()).filter(Boolean) : undefined;
+  if (!values && (!unset || unset.length === 0)) {
+    throw new Error('plugins set requires <json> or --unset <keys>');
+  }
+  const expectedRevision = parseOptionalNonNegInt(str(opts.revision), '--revision');
+  return {
+    kind: 'plugin-manage',
+    op: 'set',
+    plugin,
+    ...(values ? { values } : {}),
+    ...(unset?.length ? { unset } : {}),
+    ...(expectedRevision !== undefined ? { expectedRevision } : {}),
+  };
+}
+
+function buildPluginInstructionsPropose(
+  plugin: string,
+  positionals: string[],
+  opts: Record<string, unknown>,
+  reason: string | undefined
+): IpcAction {
+  const content = positionals[3];
+  if (content === undefined) throw new Error('plugins instructions <plugin> propose requires <content> (or `-` for stdin)');
+  if (!reason) throw new Error('plugins instructions propose requires --reason <text>');
+  const baseVersion = parseOptionalNonNegInt(str(opts.baseVersion), '--base-version');
+  const ttlRaw = str(opts.ttlMs);
+  const ttlMs = ttlRaw !== undefined ? Number(ttlRaw) : undefined;
+  if (ttlMs !== undefined && (!Number.isInteger(ttlMs) || ttlMs <= 0)) {
+    throw new Error('--ttl-ms must be a positive integer');
+  }
+  return {
+    kind: 'plugin-manage',
+    op: 'instructions',
+    plugin,
+    subop: 'propose',
+    content,
+    reason,
+    ...(baseVersion !== undefined ? { baseVersion } : {}),
+    ...(ttlMs !== undefined ? { ttlMs } : {}),
+  };
+}
+
+function buildPluginInstructionsAction(
+  plugin: string,
+  positionals: string[],
+  opts: Record<string, unknown>
+): IpcAction {
+  const subop = positionals[2]?.trim() ?? 'get';
+  const reason = str(opts.reason);
+  const confirm = opts.confirm === true;
+  if (subop === 'get' || subop === 'versions') {
+    return { kind: 'plugin-manage', op: 'instructions', plugin, subop };
+  }
+  if (subop === 'proposals') {
+    const status = str(opts.status) as 'pending' | 'applied' | 'rejected' | 'expired' | 'superseded' | undefined;
+    return { kind: 'plugin-manage', op: 'instructions', plugin, subop, ...(status ? { status } : {}) };
+  }
+  if (subop === 'propose') {
+    return buildPluginInstructionsPropose(plugin, positionals, opts, reason);
+  }
+  if (subop === 'apply' || subop === 'reject') {
+    const proposalId = positionals[3]?.trim();
+    if (!proposalId) throw new Error(`plugins instructions ${subop} requires <proposalId>`);
+    return {
+      kind: 'plugin-manage',
+      op: 'instructions',
+      plugin,
+      subop,
+      proposalId,
+      ...(reason ? { reason } : {}),
+      ...(subop === 'apply' ? { confirm } : {}),
+    };
+  }
+  if (subop === 'rollback') {
+    const targetVersion = parseOptionalNonNegInt(positionals[3]?.trim(), '<version>');
+    if (targetVersion === undefined) throw new Error('plugins instructions rollback requires <version>');
+    return {
+      kind: 'plugin-manage',
+      op: 'instructions',
+      plugin,
+      subop,
+      targetVersion,
+      confirm,
+      ...(reason ? { reason } : {}),
+    };
+  }
+  throw new Error(`unknown instructions subcommand "${subop}" (expected get|propose|proposals|versions|apply|reject|rollback)`);
+}
+
+function buildPluginManageAction(positionals: string[], opts: Record<string, unknown>): IpcAction {
+  if (str(opts.channel) !== undefined) {
+    throw new Error('plugins manages gateway plugins; --channel does not apply');
+  }
+  const op = positionals[0]?.trim() ?? '';
+  if (op === 'list') {
+    if (positionals.length > 1) throw new Error('plugins list takes no extra arguments');
+    return { kind: 'plugin-manage', op: 'list' };
+  }
+  const plugin = positionals[1]?.trim() ?? '';
+  if (!plugin) throw new Error(`plugins ${op || '<op>'} requires <plugin>`);
+  if (op === 'enable' || op === 'disable' || op === 'settings') {
+    if (positionals.length > 2) throw new Error(`plugins ${op} takes only <plugin>`);
+    return { kind: 'plugin-manage', op, plugin };
+  }
+  if (op === 'set') return buildPluginSetAction(plugin, positionals[2], opts);
+  if (op === 'instructions') return buildPluginInstructionsAction(plugin, positionals, opts);
+  throw new Error(`unknown plugins op "${op}" (expected list|enable|disable|settings|set|instructions)`);
+}
 
 /**
  * The commands an agent on a host the gateway reaches over ssh may run back here: the reverse

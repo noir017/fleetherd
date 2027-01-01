@@ -138,6 +138,10 @@ import {
   registerAgentsHealthCapability,
   type PluginAgentHealthDeps,
 } from './agent-health.js';
+import {
+  PluginInstructionsStore,
+  registerInstructionsManageCapability,
+} from './instructions.js';
 
 export const BUILTIN_EVENT_SOURCES: readonly string[] = Object.freeze(
   [
@@ -252,6 +256,7 @@ export interface GatewayPluginSupervisorOptions {
   readonly triggers?: PluginTriggerManager;
   readonly agentHealth?: PluginAgentHealthService;
   readonly agentHealthDeps?: Omit<PluginAgentHealthDeps, 'eventBus' | 'clock'>;
+  readonly instructionsStore?: PluginInstructionsStore;
   readonly dataChannels?: PluginDataChannelServer;
   readonly hostForwards?: PluginHostForwardManager;
   readonly getRemoteHost?: (hostId: string) => RemoteHost | undefined;
@@ -578,6 +583,7 @@ export class GatewayPluginSupervisor {
   private readonly cardManager: PluginCardManager | undefined;
   private readonly triggerManager: PluginTriggerManager;
   private readonly agentHealthService: PluginAgentHealthService;
+  private readonly instructionsStore: PluginInstructionsStore;
   private readonly dataChannelServer: PluginDataChannelServer;
   private readonly hostForwardManager: PluginHostForwardManager;
   private readonly registry: PluginCapabilityRegistry;
@@ -679,6 +685,7 @@ export class GatewayPluginSupervisor {
     this.cardManager = services.cards;
     this.triggerManager = this.initTriggerManager(options.triggers);
     this.agentHealthService = this.initAgentHealthService(options);
+    this.instructionsStore = this.initInstructionsStore(options);
     this.dataChannelServer =
       options.dataChannels ??
       new PluginDataChannelServer({
@@ -711,6 +718,17 @@ export class GatewayPluginSupervisor {
         eventBus: this.eventBus,
         clock: this.clock,
         ...options.agentHealthDeps,
+      })
+    );
+  }
+
+  private initInstructionsStore(options: GatewayPluginSupervisorOptions): PluginInstructionsStore {
+    return (
+      options.instructionsStore ??
+      new PluginInstructionsStore({
+        baseDir: this.dataBaseDir,
+        clock: this.clock,
+        onLog: (msg) => this.safeError(msg),
       })
     );
   }
@@ -856,6 +874,7 @@ export class GatewayPluginSupervisor {
     }
     registerTriggersManageCapability(registry, this.triggerManager);
     registerAgentsHealthCapability(registry, this.agentHealthService);
+    registerInstructionsManageCapability(registry, this.instructionsStore);
     this.hostForwardManager.registerOn(registry);
     return registry;
   }
@@ -902,6 +921,10 @@ export class GatewayPluginSupervisor {
 
   triggers(): PluginTriggerManager {
     return this.triggerManager;
+  }
+
+  instructions(): PluginInstructionsStore {
+    return this.instructionsStore;
   }
 
   serviceCalls(): PluginServiceCaller {

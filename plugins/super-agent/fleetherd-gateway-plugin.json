@@ -1,0 +1,232 @@
+{
+  "id": "super-agent",
+  "name": "Super Agent",
+  "version": "0.1.0",
+  "apiVersion": 1,
+  "entry": {
+    "runtime": "exec",
+    "path": "bin/super-agent"
+  },
+  "activation": [
+    "onStartup"
+  ],
+  "capabilities": {
+    "required": [
+      "sessions.actions",
+      "instructions.manage"
+    ],
+    "optional": [
+      "topics.manage",
+      "agents.health"
+    ]
+  },
+  "contributes": {
+    "settings": [
+      {
+        "key": "primary.title",
+        "title": "Primary Topic Title",
+        "description": "Title of the pinned primary Super Agent conversation topic.",
+        "group": "general",
+        "type": "string",
+        "default": "管家"
+      },
+      {
+        "key": "roles.main.agent",
+        "title": "Main Agent",
+        "description": "Agent ID for the main conversation role. Leave empty to pick the first available configured agent.",
+        "group": "roles",
+        "type": "string",
+        "default": ""
+      },
+      {
+        "key": "roles.main.model",
+        "title": "Main Model",
+        "description": "Optional model override for the main conversation role.",
+        "group": "roles",
+        "type": "string",
+        "default": ""
+      },
+      {
+        "key": "roles.main.effort",
+        "title": "Main Effort",
+        "description": "Optional reasoning effort override for the main conversation role.",
+        "group": "roles",
+        "type": "string",
+        "enum": ["", "low", "medium", "high"],
+        "default": ""
+      },
+      {
+        "key": "roles.duty.agent",
+        "title": "Duty Agent",
+        "description": "Agent ID for duty / patrol runs. Leave empty to inherit Main Agent.",
+        "group": "roles",
+        "type": "string",
+        "default": ""
+      },
+      {
+        "key": "roles.duty.model",
+        "title": "Duty Model",
+        "description": "Optional model override for duty runs. Leave empty to inherit Main Model.",
+        "group": "roles",
+        "type": "string",
+        "default": ""
+      },
+      {
+        "key": "roles.duty.effort",
+        "title": "Duty Effort",
+        "description": "Optional effort override for duty runs. Leave empty to inherit Main Effort.",
+        "group": "roles",
+        "type": "string",
+        "enum": ["", "low", "medium", "high"],
+        "default": ""
+      },
+      {
+        "key": "roles.work.agent",
+        "title": "Work Agent",
+        "description": "Agent ID for delegated work sessions. Leave empty to inherit Main Agent.",
+        "group": "roles",
+        "type": "string",
+        "default": ""
+      },
+      {
+        "key": "roles.work.model",
+        "title": "Work Model",
+        "description": "Optional model override for work sessions. Leave empty to inherit Main Model.",
+        "group": "roles",
+        "type": "string",
+        "default": ""
+      },
+      {
+        "key": "roles.work.effort",
+        "title": "Work Effort",
+        "description": "Optional effort override for work sessions. Leave empty to inherit Main Effort.",
+        "group": "roles",
+        "type": "string",
+        "enum": ["", "low", "medium", "high"],
+        "default": ""
+      },
+      {
+        "key": "runtime.offline_threshold_minutes",
+        "title": "Offline Threshold (minutes)",
+        "description": "Minutes before an unresponsive host or agent is considered offline.",
+        "group": "runtime",
+        "type": "integer",
+        "min": 1,
+        "max": 1440,
+        "default": 30
+      },
+      {
+        "key": "runtime.patrol_interval_minutes",
+        "title": "Patrol Interval (minutes)",
+        "description": "Default interval in minutes between duty patrol checks.",
+        "group": "runtime",
+        "type": "integer",
+        "min": 1,
+        "max": 1440,
+        "default": 30
+      },
+      {
+        "key": "runtime.archive_delay_hours",
+        "title": "Archive Delay (hours)",
+        "description": "Hours after completion before finished work records/topics are archived (0 archives immediately).",
+        "group": "runtime",
+        "type": "integer",
+        "min": 0,
+        "max": 720,
+        "default": 24
+      },
+      {
+        "key": "runtime.max_concurrent_work",
+        "title": "Max Concurrent Work",
+        "description": "Maximum number of concurrent work items active at once.",
+        "group": "runtime",
+        "type": "integer",
+        "min": 1,
+        "max": 20,
+        "default": 3
+      },
+      {
+        "key": "runtime.max_auto_retries",
+        "title": "Max Auto Retries",
+        "description": "Maximum automatic retry attempts before escalating to the user.",
+        "group": "runtime",
+        "type": "integer",
+        "min": 0,
+        "max": 20,
+        "default": 3
+      },
+      {
+        "key": "runtime.nudge_interval_minutes",
+        "title": "Nudge Interval (minutes)",
+        "description": "Minutes between gentle follow-up nudges for pending approvals or blocked items.",
+        "group": "runtime",
+        "type": "integer",
+        "min": 1,
+        "max": 1440,
+        "default": 30
+      }
+    ],
+    "sessionActions": [
+      {
+        "id": "status",
+        "title": "Show Super Agent status, pinned primary topic, effective roles, active instructions, and store counts",
+        "params": "{}"
+      },
+      {
+        "id": "roles",
+        "title": "Show configured and resolved role assignments (main, duty, work with inheritance)",
+        "params": "{}"
+      },
+      {
+        "id": "records.upsert",
+        "title": "Create or update a work progress record in Super Agent's SQLite store",
+        "params": "{id, title, status?, summary?, topicId?, role?, meta?}"
+      },
+      {
+        "id": "records.list",
+        "title": "List work progress records from Super Agent's SQLite store",
+        "params": "{status?, limit?}"
+      },
+      {
+        "id": "records.get",
+        "title": "Get one work progress record by id",
+        "params": "{id}"
+      },
+      {
+        "id": "cursors.set",
+        "title": "Save or advance a named read/event cursor",
+        "params": "{name, value, meta?}"
+      },
+      {
+        "id": "cursors.get",
+        "title": "Read a named cursor",
+        "params": "{name}"
+      },
+      {
+        "id": "cursors.list",
+        "title": "List all saved cursors",
+        "params": "{}"
+      },
+      {
+        "id": "receipts.record",
+        "title": "Record an idempotent delivery or action receipt",
+        "params": "{id, kind, target?, status, detail?}"
+      },
+      {
+        "id": "receipts.list",
+        "title": "List recorded delivery/action receipts",
+        "params": "{kind?, limit?}"
+      },
+      {
+        "id": "instructions.status",
+        "title": "Show the active confirmed behavioral instructions version and pending proposal count",
+        "params": "{}"
+      },
+      {
+        "id": "instructions.propose",
+        "title": "Propose a behavioral instruction change (returns unified diff; requires human confirmation via gateway)",
+        "params": "{content, reason, baseVersion?, ttlMs?}"
+      }
+    ]
+  }
+}

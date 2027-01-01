@@ -452,3 +452,22 @@ export {
   type LocalizedText,
   type LocalizedTextMap,
 } from './localized-text.js';
+
+export {
+  INSTRUCTIONS_MANAGE_CAPABILITY,
+  INSTRUCTIONS_METHODS,
+  getInstructions,
+  listInstructionProposals,
+  listInstructionVersions,
+  proposeInstructions,
+  type ActiveInstructionsView,
+  type InstructionProposalRecord,
+  type InstructionProposalStatus,
+  type InstructionVersionEntry,
+  type InstructionsRpcCaller,
+  type ListInstructionProposalsParams,
+  type ListInstructionProposalsResult,
+  type ListInstructionVersionsResult,
+  type ProposeInstructionsParams,
+  type ProposeInstructionsResult,
+} from './instructions.js';

@@ -232,8 +232,9 @@ A change that touches one of these needs a test that fails when the rule is brok
 - `main` is the only branch, and work lands on it; do not recreate `dev`. Merge with `--no-ff`.
   Worktrees go under `.worktrees/`.
 - Commits carry no AI attribution or generated-with trailers.
-- A user-visible change gets an entry under `## [Unreleased]` in `CHANGELOG.md`: a bold first
-  sentence saying what the user will notice, then the why.
+- A user-visible change carries its changelog text at the end of the commit message, after
+  `Changelog:`: a bold first sentence saying what the user will notice, then the why. Leave
+  `CHANGELOG.md` alone; whoever releases collects the entries into it.
 - This repository is public: no real host names, addresses, private project names or paths outside
   the repository, in code, tests, comments or docs.
 
