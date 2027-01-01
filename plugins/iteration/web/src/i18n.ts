@@ -49,6 +49,11 @@ const zh: Table = {
   clearSelection: '取消选择',
   batchDone: '收下 {ok} 件，{bad} 件没收下',
 
+  'list.active': '进行中',
+  'list.paused': '已暂停',
+  'list.completed': '已完成',
+  'list.terminated': '已终止',
+
   'state.creating': '创建中',
   'state.running': '运行中',
   'state.draining': '收尾中',
@@ -283,6 +288,11 @@ const en: Table = {
   acceptSelected: 'Accept selected',
   clearSelection: 'Clear',
   batchDone: '{ok} accepted, {bad} not',
+
+  'list.active': 'In progress',
+  'list.paused': 'Paused',
+  'list.completed': 'Completed',
+  'list.terminated': 'Ended',
 
   'state.creating': 'Creating',
   'state.running': 'Running',

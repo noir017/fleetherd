@@ -35,6 +35,14 @@ export function grouped(rows: readonly TaskRow[]): Record<Group, TaskRow[]> {
   return out;
 }
 
+export type ListGroup = 'active' | 'paused' | 'completed' | 'terminated';
+export const LIST_GROUPS: readonly ListGroup[] = ['active', 'paused', 'completed', 'terminated'];
+
+/** Which heading of the list an iteration stands under; a state this page does not know stays on top. */
+export function listGroupOf(s: Pick<Summary, 'state'>): ListGroup {
+  return s.state === 'paused' || s.state === 'completed' || s.state === 'terminated' ? s.state : 'active';
+}
+
 /** The person's count for an iteration: the plugin's own when it gives one. */
 export function needsCount(s: Summary): number {
   return s.needs ?? s.counts.waiting;
