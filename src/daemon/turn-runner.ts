@@ -418,6 +418,24 @@ export interface TurnRunnerDeps {
     platform: PlatformAdapter,
     address: ConversationAddress
   ): Promise<TurnChangesHandle | undefined>;
+  /** Observe a tool start mid-turn so newly mentioned repos are snapshotted in the background. */
+  turnChangesToolStart?(
+    handle: TurnChangesHandle | undefined,
+    id: ConversationId,
+    ref: ConversationRef,
+    platform: PlatformAdapter,
+    address: ConversationAddress,
+    input: unknown
+  ): TurnChangesHandle | undefined;
+  /** Observe a tool finish mid-turn to discover new repos/worktrees and checkpoint extra roots. */
+  turnChangesToolFinish?(
+    handle: TurnChangesHandle | undefined,
+    id: ConversationId,
+    ref: ConversationRef,
+    platform: PlatformAdapter,
+    address: ConversationAddress,
+    input: unknown
+  ): TurnChangesHandle | undefined;
   /**
    * The turn is over: take the "after" snapshot, record the turn and hang the summary off its
    * reply. Called once per successful start, never awaited, and it must not throw.
@@ -884,7 +902,9 @@ export class TurnRunner {
     let turnAnchor: TurnAnchor | undefined;
     let refused: string | undefined;
     const turnHandlers: AgentStreamHandlers = {
-      ...render.handlers,
+      ...this.withTurnChangesTools(render.handlers, conversationId, last.conversation, platform, address, () => changes, (h) => {
+        changes = h;
+      }),
       onTurnAnchor: (anchor) => {
         turnAnchor = anchor;
       },
@@ -1027,6 +1047,42 @@ export class TurnRunner {
     } catch (e) {
       console.warn(`[turn] ${handle.id} could not finish the turn's changes:`, e instanceof Error ? e.message : e);
     }
+  }
+
+  private withTurnChangesTools(
+    handlers: AgentStreamHandlers,
+    id: ConversationId,
+    ref: ConversationRef,
+    platform: PlatformAdapter,
+    address: ConversationAddress,
+    get: () => TurnChangesHandle | undefined,
+    set: (h: TurnChangesHandle | undefined) => void
+  ): AgentStreamHandlers {
+    const onStart = this.deps.turnChangesToolStart;
+    const onFinish = this.deps.turnChangesToolFinish;
+    if (!onStart && !onFinish) return handlers;
+    const observe = (
+      fn: NonNullable<TurnRunnerDeps['turnChangesToolStart']>,
+      phase: string,
+      input: unknown
+    ): void => {
+      try {
+        set(fn(get(), id, ref, platform, address, input));
+      } catch (e) {
+        console.warn(`[turn] ${id} turn-changes tool ${phase} failed:`, e instanceof Error ? e.message : e);
+      }
+    };
+    return {
+      ...handlers,
+      onToolStart: (evt) => {
+        if (onStart) observe(onStart, 'start', evt.input);
+        handlers.onToolStart(evt);
+      },
+      onToolFinish: (evt) => {
+        if (onFinish) observe(onFinish, 'finish', evt.input);
+        handlers.onToolFinish(evt);
+      },
+    };
   }
 
   /**

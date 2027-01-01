@@ -560,6 +560,7 @@ const GUARDED: Route[] = [
   // What one turn changed in its workspace, and one of those files read out of the turn's two
   // snapshots. Both are read-only and both take a topic id, a turn number and (for the file) a
   // path relative to the repository root; the daemon refuses a path that turn did not change.
+  { method: 'GET', path: '/api/turn-changes/turns', run: turnChangesList },
   { method: 'GET', path: '/api/turn-changes/status', run: turnChangesStatus },
   { method: 'GET', path: '/api/turn-changes/file', run: turnChangesFile },
   { method: 'GET', path: '/api/skills', run: skillsList },
@@ -1563,12 +1564,26 @@ async function optionChoose({ req, res }: Req, ctx: Ctx): Promise<void> {
  * the daemon's own — a positive integer, bounded so a nonsense number never reaches a lookup.
  * Anything else is a 400: these are GETs, so there is no schema to hold the check.
  */
-function turnChangeQuery(url: URL): { topic: string; turn: number } | undefined {
+function turnChangeQuery(url: URL): { topic: string; turn: number; root?: number } | undefined {
   const topic = url.searchParams.get('t') ?? '';
   const turn = Number(url.searchParams.get('turn') ?? '');
   if (!/^[0-9a-f]{8}$/.test(topic)) return undefined;
   if (!Number.isInteger(turn) || turn < 1 || turn > 1_000_000) return undefined;
-  return { topic, turn };
+  const rawRoot = url.searchParams.get('root');
+  let root: number | undefined;
+  if (rawRoot !== null) {
+    if (!/^\d+$/.test(rawRoot)) return undefined;
+    root = Number(rawRoot);
+    if (!Number.isSafeInteger(root) || root < 0 || root > 1_000) return undefined;
+  }
+  return { topic, turn, ...(root !== undefined ? { root } : {}) };
+}
+
+/** Recent turns' stored change summaries for a topic (turn descending, no git). */
+async function turnChangesList({ req, res, url }: Req, ctx: Ctx): Promise<void> {
+  const topic = url.searchParams.get('t') ?? '';
+  if (!/^[0-9a-f]{8}$/.test(topic)) return send(req, res, 400, { error: 'a topic id is required' });
+  send(req, res, 200, await ctx.room.turnChangesList(topic));
 }
 
 /** One turn's changed files — the answer the git window's status tab reads. */
@@ -1577,7 +1592,7 @@ async function turnChangesStatus({ req, res, url }: Req, ctx: Ctx): Promise<void
   if (!q) return send(req, res, 400, { error: 'a topic id and a turn number are required' });
   // A well-formed question with no record answers with the failure shape, 200: the window shows
   // the daemon's own sentence rather than a protocol error.
-  send(req, res, 200, await ctx.room.turnChangesStatus(q.topic, q.turn));
+  send(req, res, 200, await ctx.room.turnChangesStatus(q.topic, q.turn, q.root));
 }
 
 /** One changed file of one turn: both sides whole, and its unified diff. */
@@ -1588,7 +1603,7 @@ async function turnChangesFile({ req, res, url }: Req, ctx: Ctx): Promise<void> 
   // A path is only ever a repository-relative name; this bound is about absurd input, and the
   // daemon's own check — was it changed in this turn — is what actually decides.
   if (p.length > 4096) return send(req, res, 400, { error: 'that path is too long' });
-  const answer = await ctx.room.turnChangesFile(q.topic, q.turn, p);
+  const answer = await ctx.room.turnChangesFile(q.topic, q.turn, p, q.root);
   send(req, res, answer.ok ? 200 : 404, answer);
 }
 

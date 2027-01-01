@@ -1384,6 +1384,14 @@ matters here is the page's half:
   own "after", so when two topics work in the same directory at the same time each one's diff
   contains the other's edits. Splitting them would need a barrier across agents; the honest answer
   is the one in [docs/web-ui.md](../../../docs/web-ui.md).
+- **Multiple roots per turn.** Besides `cwd` (or `changesDir`), `daemon/turn-changes.ts` snapshots
+  up to 4 recently changed extra roots concurrently at turn start (within the same 3 s budget) and
+  discovers newly mentioned git repositories or worktrees mid-turn from unified tool events (capped
+  at 6 roots per turn; extra roots without changes are dropped at turn end). `WebMessage.turnChanges`
+  sums totals across all kept roots. `GET /api/turn-changes/turns?t=<topic>` returns recent turns'
+  stored per-root summaries (turn descending, without running `git`), and
+  `GET /api/turn-changes/status` / `GET /api/turn-changes/file` accept an optional 0-based numeric
+  `&root=<index>` selector into that turn's stored roots (never an arbitrary path).
 
 ## Code blocks in a reply
 

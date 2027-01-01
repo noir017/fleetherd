@@ -9,10 +9,14 @@ import type {
   TurnChangeEntry,
   TurnChangeFile,
   TurnChangeFileResult,
+  TurnChangeListResult,
+  TurnChangeRootSummary,
   TurnChangesAway,
   TurnChangeStatusResult,
+  TurnChangeTurnSummary,
 } from '../platform/workbench.js';
 import type { MessageRef } from '../types.js';
+import { extractToolPaths } from './turn-changes-paths.js';
 import {
   DEFAULT_RUN_TIMEOUT_MS,
   workspaceOn,
@@ -94,6 +98,12 @@ import {
 export const SNAPSHOT_START_TIMEOUT_MS = 3_000;
 /** How many turns of one conversation keep their trees. */
 export const KEEP_TURNS = 50;
+/** Extra roots from recent turns snapshotted alongside `cwd` at turn start (within the same 3 s budget). */
+export const MAX_EXTRA_START_ROOTS = 4;
+/** Hard cap on tracked roots in one turn (primary + discovered). */
+export const MAX_ROOTS_PER_TURN = 6;
+/** Minimum interval between mid-turn checkpoints for an extra root. */
+export const CHECKPOINT_INTERVAL_MS = 30_000;
 /** The file under `configDir()` the records live in. */
 export const TURN_CHANGES_FILE = 'turn-changes.json';
 /** After a snapshot that failed or ran out of time, its directory is left alone this long. */
@@ -155,6 +165,25 @@ const RM_SCRIPT = 'rm -f -- "$1" "$1.lock"';
 const ANYWHERE = '/';
 const UNREACHABLE = 'the repository is no longer reachable on that machine';
 
+/** One repository root inside a finished turn's record. */
+export interface TurnRootRecord {
+  /** The repository root on the machine the agent runs on (absolute there). */
+  root: string;
+  /** The snapshot repository's git directory on that machine. */
+  gitDir: string;
+  branch?: string;
+  startTree: string;
+  endTree: string;
+  startHead?: string;
+  endHead?: string;
+  committed?: boolean;
+  deleted?: boolean;
+  files: number;
+  additions: number;
+  deletions: number;
+  truncated?: true;
+}
+
 /** One finished turn, as the file keeps it. Small on purpose: the counts, not the file list. */
 interface TurnRecord {
   turn: number;
@@ -168,16 +197,45 @@ interface TurnRecord {
   branch?: string;
   startTree: string;
   endTree: string;
+  startHead?: string;
+  endHead?: string;
+  committed?: boolean;
+  deleted?: boolean;
   files: number;
   additions: number;
   deletions: number;
   truncated?: true;
+  /** All roots kept for this turn (absent in legacy single-root records). */
+  roots?: TurnRootRecord[];
 }
 
 interface State {
   v: 1;
   /** `next`: the number after the last turn whose record was let go of, so that no later turn is taken for it. */
   conversations: Record<string, { turns: TurnRecord[]; next?: number }>;
+}
+
+/** Context needed to lazily open a turn-changes handle during a turn when `start()` had no git roots. */
+export interface TurnChangesToolContext {
+  id: string;
+  ref: ConversationRef;
+  platform: PlatformAdapter;
+  address: ConversationAddress;
+}
+
+/** Live tracking state for one git root during a running turn. */
+interface ActiveRoot {
+  root: string;
+  gitDir: string;
+  primary: boolean;
+  startTree: string;
+  startHead?: string;
+  branch?: string;
+  latestTree?: string;
+  latestHead?: string;
+  latestBranch?: string;
+  lastCheckpointAt: number;
+  checkpointing?: Promise<void>;
 }
 
 /** One turn's start snapshot, handed back to the turn so it can take the end one later. */
@@ -190,6 +248,22 @@ export interface TurnChangesHandle {
   startTree: string;
   root: string;
   gitDir: string;
+  /** Resolved `$HOME` on `ws`'s machine (used for `~` expansion and snapshot dir hashing). */
+  home?: string;
+  /** Timestamp (ms) when this turn started, used to detect worktrees created mid-turn. */
+  startedAt?: number;
+  /** Active roots tracked during this turn, keyed by normalized root path (primary first). */
+  roots?: Map<string, ActiveRoot>;
+  /** Pending mid-turn discovery root paths (counted toward `MAX_ROOTS_PER_TURN`). */
+  pendingRoots?: Set<string>;
+  /** Candidate directories already probed and resolved (or confirmed non-git). */
+  seenDirs?: Set<string>;
+  /** Candidate paths that did not exist when probed at tool start (re-probed on finish). */
+  missingDirs?: Set<string>;
+  /** Background mid-turn discovery promises awaited before settling. */
+  discoveries?: Set<Promise<void>>;
+  /** True once hitting `MAX_ROOTS_PER_TURN` has been logged for this turn. */
+  capLogged?: boolean;
   /**
    * The message this turn last posted, as the runner captured it at turn end. The entry is hung
    * off exactly this one — see the header for why not "the last message in the topic".
@@ -215,6 +289,8 @@ export interface TurnChangesOptions {
   /** Tests only: overrides REACH_TIMEOUT_MS. */
   reachTimeoutMs?: number;
   keepTurns?: number;
+  /** Tests only: overrides CHECKPOINT_INTERVAL_MS. */
+  checkpointIntervalMs?: number;
 }
 
 /** One resolved repository: where its work tree is, and where our snapshots of it live. */
@@ -324,10 +400,12 @@ export class TurnChanges {
     const ws = this.opts.workspaceFor(ref);
     if (!ws) return undefined;
     const key = `${ws.host}\u0000${ws.root}`;
-    if ((this.slow.get(key) ?? 0) > Date.now()) return undefined;
+    const extraDirs = this.recentChangedExtraRoots(id, ws.host, ws.root);
+    const primarySlow = (this.slow.get(key) ?? 0) > Date.now();
+    if (primarySlow && extraDirs.length === 0) return undefined;
     const budget = this.opts.startTimeoutMs ?? SNAPSHOT_START_TIMEOUT_MS;
     let timedOut = false;
-    const work = this.begin(id, ref, platform, address, ws, key).catch((e) => {
+    const work = this.begin(id, ref, platform, address, ws, key, primarySlow, extraDirs).catch((e) => {
       this.log(`[changes] ${id}: no start snapshot (${reasonOf(e)})`);
       return undefined;
     });
@@ -335,15 +413,114 @@ export class TurnChanges {
       timedOut = true;
     });
     if (handle) {
-      this.slow.delete(key);
+      if (!primarySlow && handle.roots?.has(handle.root)) this.slow.delete(key);
       this.openHandles.set(id, (this.openHandles.get(id) ?? 0) + 1);
       return handle;
     }
     if (timedOut) {
-      this.markSlow(key);
+      if (!primarySlow) this.markSlow(key);
       this.log(`[changes] ${id}: the start snapshot took over ${budget} ms; no entry this turn`);
     }
     return undefined;
+  }
+
+  /**
+   * Observe a tool call starting during a turn: extract candidate paths from its structured input
+   * and asynchronously snapshot any newly mentioned git repo not yet tracked in this turn.
+   * Never throws or blocks the turn.
+   */
+  observeToolStart(
+    handle: TurnChangesHandle | undefined,
+    ctx: TurnChangesToolContext,
+    input: unknown
+  ): TurnChangesHandle | undefined {
+    return this.observeTool(handle, ctx, input, false);
+  }
+
+  /**
+   * Observe a tool call finishing: discover any repo created or revealed by the tool (e.g. a new
+   * worktree) and checkpoint extra roots at most once every `CHECKPOINT_INTERVAL_MS`.
+   */
+  observeToolFinish(
+    handle: TurnChangesHandle | undefined,
+    ctx: TurnChangesToolContext,
+    input: unknown
+  ): TurnChangesHandle | undefined {
+    return this.observeTool(handle, ctx, input, true);
+  }
+
+  private observeTool(
+    handle: TurnChangesHandle | undefined,
+    ctx: TurnChangesToolContext,
+    input: unknown,
+    finished: boolean
+  ): TurnChangesHandle | undefined {
+    if (!ctx.platform.workbench) return handle;
+    const ws = handle?.ws ?? this.opts.workspaceFor(ctx.ref);
+    if (!ws) return handle;
+    const home = handle?.home || (ws.host === 'local' ? os.homedir().replaceAll('\\', '/') : '');
+    const baseCwd = ws.root.startsWith('~/') && home ? path.posix.join(home, ws.root.slice(2)) : ws.root;
+    const paths = extractToolPaths(input, baseCwd, home || baseCwd);
+
+    let current = handle;
+    if (!current && paths.length > 0) {
+      current = this.createLazyHandle(ctx, ws, home);
+    }
+    if (!current) return undefined;
+
+    this.ensureHandleTracking(current);
+    if (paths.length > 0) {
+      const job = this.discoverPaths(current, paths, finished).catch((e) => {
+        this.log(`[changes] ${current.id}: mid-turn discovery failed (${reasonOf(e)})`);
+      });
+      current.discoveries!.add(job);
+      void job.finally(() => current.discoveries?.delete(job));
+    }
+    if (finished) {
+      this.maybeCheckpointExtraRoots(current);
+    }
+    return current;
+  }
+
+  private createLazyHandle(ctx: TurnChangesToolContext, ws: Workspace, home: string): TurnChangesHandle {
+    this.openHandles.set(ctx.id, (this.openHandles.get(ctx.id) ?? 0) + 1);
+    return {
+      id: ctx.id,
+      ref: ctx.ref,
+      ws,
+      platform: ctx.platform,
+      address: ctx.address,
+      startTree: '',
+      root: '',
+      gitDir: '',
+      home: home || undefined,
+      startedAt: this.opts.clock.now(),
+      roots: new Map(),
+      pendingRoots: new Set(),
+      seenDirs: new Set(),
+      missingDirs: new Set(),
+      discoveries: new Set(),
+    };
+  }
+
+  private ensureHandleTracking(handle: TurnChangesHandle): void {
+    if (!handle.roots) {
+      handle.roots = new Map();
+      if (handle.root && handle.startTree && handle.gitDir) {
+        handle.roots.set(handle.root, {
+          root: handle.root,
+          gitDir: handle.gitDir,
+          primary: true,
+          startTree: handle.startTree,
+          lastCheckpointAt: 0,
+        });
+      }
+    }
+    handle.pendingRoots ??= new Set();
+    handle.seenDirs ??= new Set();
+    handle.missingDirs ??= new Set();
+    handle.discoveries ??= new Set();
+    handle.startedAt ??= this.opts.clock.now();
   }
 
   /**
@@ -377,26 +554,30 @@ export class TurnChanges {
   }
 
   /** One turn's change list, for the git window's status tab. */
-  async status(id: string, ref: ConversationRef, turn: number): Promise<TurnChangeStatusResult> {
+  async status(id: string, ref: ConversationRef, turn: number, rootIndex = 0): Promise<TurnChangeStatusResult> {
     const record = this.record(id, turn);
     if (!record) return { ok: false, reason: 'error', text: this.whyNone(id, turn) };
-    const { ws, refusal } = this.sourceOf(ref, record);
-    const diff = ws && (await this.diffOf(ws, record));
+    const selected = selectRoot(record, rootIndex);
+    if (!selected) return { ok: false, reason: 'error', text: `no such root ${rootIndex} in turn ${turn}` };
+    const { ws, refusal } = this.sourceOf(ref, { host: record.host, root: selected.root });
+    const diff = ws && (await this.diffOf(ws, selected));
     if (!diff) return { ok: false, reason: 'error', ...refusal() };
     return {
       ok: true,
-      repo: { root: record.root, ...(record.branch ? { branch: record.branch } : {}), base: record.startTree },
+      repo: { root: selected.root, ...(selected.branch ? { branch: selected.branch } : {}), base: selected.startTree },
       files: diff.files,
       ...(diff.truncated ? { truncated: true as const } : {}),
     };
   }
 
   /** One changed file of one turn: both sides whole (for a code view) and the unified diff. */
-  async file(id: string, ref: ConversationRef, turn: number, rel: string): Promise<TurnChangeFileResult> {
+  async file(id: string, ref: ConversationRef, turn: number, rel: string, rootIndex = 0): Promise<TurnChangeFileResult> {
     const record = this.record(id, turn);
     if (!record) return { ok: false, text: this.whyNone(id, turn) };
-    const { ws, refusal } = this.sourceOf(ref, record);
-    const diff = ws && (await this.diffOf(ws, record));
+    const selected = selectRoot(record, rootIndex);
+    if (!selected) return { ok: false, text: `no such root ${rootIndex} in turn ${turn}` };
+    const { ws, refusal } = this.sourceOf(ref, { host: record.host, root: selected.root });
+    const diff = ws && (await this.diffOf(ws, selected));
     if (!diff) return { ok: false, ...refusal() };
     const entry = diff.files.find((f) => f.path === rel);
     if (!entry) return { ok: false, text: `${rel} did not change in that turn` };
@@ -409,18 +590,52 @@ export class TurnChanges {
       patch: '',
     };
     if (entry.binary) return { ...answer, binary: true as const };
-    const env = { GIT_DIR: record.gitDir };
-    const before = entry.status === 'added' ? { text: '' } : await this.blobOf(ws, env, record.startTree, rel);
-    const after = entry.status === 'deleted' ? { text: '' } : await this.blobOf(ws, env, record.endTree, rel);
+    const env = { GIT_DIR: selected.gitDir };
+    const before = entry.status === 'added' ? { text: '' } : await this.blobOf(ws, env, selected.startTree, rel);
+    const after = entry.status === 'deleted' ? { text: '' } : await this.blobOf(ws, env, selected.endTree, rel);
     if (before.tooLarge || after.tooLarge) return { ...answer, tooLarge: true as const };
-    const patch = await this.patchOf(ws, env, record, rel);
+    const patch = await this.patchOf(ws, env, selected, rel);
     if (!patch) return { ok: false, ...refusal() };
     if (patch.tooLarge) return { ...answer, tooLarge: true as const };
     return { ...answer, original: before.text ?? '', modified: after.text ?? '', patch: patch.text ?? '' };
   }
 
+  /**
+   * Recent turns' stored change summaries for one conversation, ordered by turn descending.
+   * Reads only stored records — never runs `git`.
+   */
+  list(id: string): TurnChangeListResult {
+    const turns = this.state.conversations[id]?.turns ?? [];
+    const summaries: TurnChangeTurnSummary[] = [];
+    for (let i = turns.length - 1; i >= 0; i--) {
+      const rec = turns[i]!;
+      const roots: TurnChangeRootSummary[] = recordRoots(rec).map((r, index) => ({
+        index,
+        name: path.posix.basename(r.root.replaceAll('\\', '/')) || r.root,
+        root: r.root,
+        ...(r.branch ? { branch: r.branch } : {}),
+        files: r.files,
+        additions: r.additions,
+        deletions: r.deletions,
+        ...(r.committed !== undefined ? { committed: r.committed } : {}),
+        ...(r.deleted ? { deleted: true } : {}),
+        ...(r.truncated ? { truncated: true as const } : {}),
+      }));
+      summaries.push({
+        turn: rec.turn,
+        at: rec.at,
+        files: rec.files,
+        additions: rec.additions,
+        deletions: rec.deletions,
+        ...(rec.truncated ? { truncated: true as const } : {}),
+        roots,
+      });
+    }
+    return { ok: true, turns: summaries };
+  }
+
   /** Where one turn is read: the topic's workspace while it is on that machine, else the machine itself. */
-  private sourceOf(ref: ConversationRef, { host, root }: TurnRecord): Source {
+  private sourceOf(ref: ConversationRef, { host, root }: Pick<TurnRecord, 'host' | 'root'>): Source {
     const now = this.opts.workspaceFor(ref);
     if (now?.host === host) return { ws: now, refusal: () => ({ text: UNREACHABLE }) };
     const there = (this.opts.workspaceOn ?? workspaceOn)(host, root);
@@ -470,7 +685,7 @@ export class TurnChanges {
     if (!home) return;
     const snapDir = snapshotDirOf(home, root);
     const gitDir = `${snapDir}/.git`;
-    const inThere = (t: TurnRecord): boolean => t.host === ws.host && t.gitDir === gitDir;
+    const inThere = (t: TurnRecord): boolean => t.host === ws.host && recordRoots(t).some((r) => r.gitDir === gitDir);
     const ids = Object.entries(this.state.conversations).flatMap(([id, { turns }]) => (turns.some(inThere) ? [id] : []));
     if (!ids.every((id) => this.opts.isPlugins?.(id))) return;
     this.gone.add(placeOf(ws.host, gitDir));
@@ -513,80 +728,371 @@ export class TurnChanges {
     platform: PlatformAdapter,
     address: ConversationAddress,
     ws: Workspace,
-    key: string
+    key: string,
+    primarySlow: boolean,
+    extraDirs: string[]
   ): Promise<TurnChangesHandle | undefined> {
     const deadline = Date.now() + (this.opts.startTimeoutMs ?? SNAPSHOT_START_TIMEOUT_MS);
-    const repo = await this.repoOf(ws, deadline);
-    if (!repo) return undefined;
-    this.gone.delete(placeOf(ws.host, repo.gitDir));
-    const start = await this.treeOf(ws, repo, deadline);
-    if (!start.tree) {
-      // "Slow" (no answer, or git reporting a failure) is remembered; a directory that was merely
-      // busy taking its turn elsewhere is not — see TreeResult.
-      if (start.slow) this.markSlow(key);
-      this.log(`[changes] ${id}: no start snapshot (${start.slow ? 'the directory is not answering' : 'busy'}); no entry this turn`);
+    const home = await this.homeOf(ws, deadline);
+    if (!home) {
+      this.log(`[changes] cannot read $HOME on ${ws.host}; no turn changes for ${ws.root}`);
       return undefined;
     }
-    return { id, ref, ws, platform, address, startTree: start.tree, root: repo.root, gitDir: repo.gitDir };
+
+    const primaryTask = primarySlow
+      ? Promise.resolve<ActiveRoot | undefined>(undefined)
+      : this.snapshotStartRoot(id, ws, home, ws.root, true, key, deadline);
+    const extraTasks = extraDirs.map((dir) => {
+      const ek = `${ws.host}\u0000${dir}`;
+      if ((this.slow.get(ek) ?? 0) > Date.now()) return Promise.resolve<ActiveRoot | undefined>(undefined);
+      return this.snapshotStartRoot(id, ws, home, dir, false, ek, deadline);
+    });
+
+    const [primary, ...extras] = await Promise.all([primaryTask, ...extraTasks]);
+    const roots = new Map<string, ActiveRoot>();
+    if (primary) roots.set(primary.root, primary);
+    for (const extra of extras) {
+      if (extra && !roots.has(extra.root) && roots.size < MAX_ROOTS_PER_TURN) {
+        roots.set(extra.root, extra);
+      }
+    }
+    if (roots.size === 0) return undefined;
+
+    const first = roots.values().next().value!;
+    return {
+      id,
+      ref,
+      ws,
+      platform,
+      address,
+      startTree: first.startTree,
+      root: first.root,
+      gitDir: first.gitDir,
+      home,
+      startedAt: this.opts.clock.now(),
+      roots,
+      pendingRoots: new Set(),
+      seenDirs: new Set(roots.keys()),
+      missingDirs: new Set(),
+      discoveries: new Set(),
+    };
+  }
+
+  /** Up to `MAX_EXTRA_START_ROOTS` distinct non-primary roots that had changes in recent turns. */
+  private recentChangedExtraRoots(id: string, host: string, primaryDir: string): string[] {
+    const turns = this.state.conversations[id]?.turns;
+    if (!turns || turns.length === 0) return [];
+    const out: string[] = [];
+    const seen = new Set<string>([primaryDir]);
+    for (let i = turns.length - 1; i >= 0 && out.length < MAX_EXTRA_START_ROOTS; i--) {
+      const rec = turns[i]!;
+      if (rec.host !== host) continue;
+      for (const r of recordRoots(rec)) {
+        if (r.files <= 0 || r.deleted) continue;
+        if (seen.has(r.root)) continue;
+        seen.add(r.root);
+        out.push(r.root);
+        if (out.length >= MAX_EXTRA_START_ROOTS) break;
+      }
+    }
+    return out;
+  }
+
+  private async snapshotStartRoot(
+    id: string,
+    ws: Workspace,
+    home: string,
+    dir: string,
+    primary: boolean,
+    slowKey: string,
+    deadline: number
+  ): Promise<ActiveRoot | undefined> {
+    const repo = await this.repoOf(ws, deadline, dir, home, !primary);
+    if (!repo) return undefined;
+    const rootSlowKey = `${ws.host}\u0000${repo.root}`;
+    if ((this.slow.get(rootSlowKey) ?? 0) > Date.now()) return undefined;
+    this.gone.delete(placeOf(ws.host, repo.gitDir));
+    const [start, startHead] = await Promise.all([
+      this.treeOf(ws, repo, deadline),
+      this.headOf(ws, repo.root, deadline),
+    ]);
+    if (!start.tree) {
+      if (start.slow) {
+        this.markSlow(slowKey);
+        this.markSlow(rootSlowKey);
+      }
+      if (primary) {
+        this.log(`[changes] ${id}: no start snapshot (${start.slow ? 'the directory is not answering' : 'busy'}); no entry this turn`);
+      }
+      return undefined;
+    }
+    this.slow.delete(slowKey);
+    this.slow.delete(rootSlowKey);
+    return {
+      root: repo.root,
+      gitDir: repo.gitDir,
+      primary,
+      startTree: start.tree,
+      ...(startHead ? { startHead } : {}),
+      lastCheckpointAt: 0,
+    };
+  }
+
+  /** Probe candidate paths from a tool event and snapshot newly encountered git roots in the background. */
+  private async discoverPaths(handle: TurnChangesHandle, paths: readonly string[], finished: boolean): Promise<void> {
+    const ws = handle.ws;
+    const deadline = Date.now() + END_TIMEOUT_MS;
+    if (!handle.home) {
+      handle.home = (await this.homeOf(ws, deadline)) || undefined;
+      if (!handle.home) return;
+    }
+    for (const candidate of paths) {
+      if (this.atRootCap(handle)) return;
+      await this.discoverOnePath(handle, candidate, finished, deadline);
+    }
+  }
+
+  private atRootCap(handle: TurnChangesHandle): boolean {
+    const total = (handle.roots?.size ?? 0) + (handle.pendingRoots?.size ?? 0);
+    if (total < MAX_ROOTS_PER_TURN) return false;
+    if (!handle.capLogged) {
+      handle.capLogged = true;
+      this.log(`[changes] ${handle.id}: reached max ${MAX_ROOTS_PER_TURN} roots for this turn; ignoring further repos`);
+    }
+    return true;
+  }
+
+  private async resolveProbeDir(
+    handle: TurnChangesHandle,
+    candidate: string,
+    finished: boolean
+  ): Promise<{ dir: string; wasMissing: boolean } | undefined> {
+    const seenDirs = handle.seenDirs!;
+    const missingDirs = handle.missingDirs!;
+    if (seenDirs.has(candidate)) return undefined;
+
+    let wasMissing = missingDirs.has(candidate);
+    const st = await handle.ws.stat(candidate).catch(() => ({ exists: false }) as WorkspaceStat);
+    let probeDir: string | undefined;
+    if (!st.exists) {
+      if (!finished) missingDirs.add(candidate);
+      const parent = path.posix.dirname(candidate);
+      if (parent && parent !== candidate && !seenDirs.has(parent)) {
+        const pst = await handle.ws.stat(parent).catch(() => ({ exists: false }) as WorkspaceStat);
+        if (pst.exists && pst.dir) probeDir = parent;
+      }
+    } else {
+      missingDirs.delete(candidate);
+      probeDir = st.dir ? candidate : path.posix.dirname(candidate);
+      if (!wasMissing && probeDir && missingDirs.has(probeDir)) {
+        wasMissing = true;
+        missingDirs.delete(probeDir);
+      }
+    }
+    if (!probeDir || seenDirs.has(probeDir)) return undefined;
+    seenDirs.add(probeDir);
+    return { dir: probeDir, wasMissing };
+  }
+
+  private async discoverOnePath(
+    handle: TurnChangesHandle,
+    candidate: string,
+    finished: boolean,
+    deadline: number
+  ): Promise<void> {
+    const resolved = await this.resolveProbeDir(handle, candidate, finished);
+    if (!resolved) return;
+    const probed = await this.probeGitDir(handle.ws, resolved.dir, deadline);
+    if (!probed) return;
+
+    const { root, isLinkedWorktree } = probed;
+    handle.seenDirs!.add(root);
+    if (handle.roots!.has(root) || handle.pendingRoots!.has(root)) return;
+    const rootSlowKey = `${handle.ws.host}\u0000${root}`;
+    if ((this.slow.get(rootSlowKey) ?? 0) > Date.now() || this.atRootCap(handle)) return;
+
+    handle.pendingRoots!.add(root);
+    try {
+      await this.registerDiscoveredRoot(handle, root, isLinkedWorktree, resolved.wasMissing, rootSlowKey, deadline);
+    } finally {
+      handle.pendingRoots!.delete(root);
+    }
+  }
+
+  private async isNewLinkedWorktree(handle: TurnChangesHandle, root: string, wasMissing: boolean): Promise<boolean> {
+    if (wasMissing || handle.missingDirs!.has(root)) return true;
+    const dotGit = await handle.ws.stat(path.posix.join(root, '.git')).catch(() => ({ exists: false }) as WorkspaceStat);
+    return Boolean(dotGit.exists && dotGit.mtimeMs !== undefined && dotGit.mtimeMs >= (handle.startedAt ?? 0) - 1_000);
+  }
+
+  private async registerDiscoveredRoot(
+    handle: TurnChangesHandle,
+    root: string,
+    isLinkedWorktree: boolean,
+    wasMissing: boolean,
+    rootSlowKey: string,
+    deadline: number
+  ): Promise<void> {
+    const repo = await this.prepareSnapshotRepo(handle.ws, handle.home!, root, deadline);
+    if (!repo) return;
+    this.gone.delete(placeOf(handle.ws.host, repo.gitDir));
+
+    if (isLinkedWorktree && (await this.isNewLinkedWorktree(handle, root, wasMissing))) {
+      const base = await this.creationBaseTree(handle.ws, repo, deadline);
+      if (base) {
+        const [curTree, curHead, curBranch] = await Promise.all([
+          this.treeOf(handle.ws, repo, deadline),
+          this.headOf(handle.ws, repo.root, deadline),
+          this.branchOf(handle.ws, repo, deadline),
+        ]);
+        handle.roots!.set(repo.root, {
+          root: repo.root,
+          gitDir: repo.gitDir,
+          primary: false,
+          startTree: base.tree,
+          startHead: base.commit,
+          ...(curBranch ? { branch: curBranch, latestBranch: curBranch } : {}),
+          ...(curTree.tree ? { latestTree: curTree.tree } : {}),
+          ...(curHead ? { latestHead: curHead } : {}),
+          lastCheckpointAt: 0,
+        });
+        return;
+      }
+    }
+
+    const [start, startHead] = await Promise.all([
+      this.treeOf(handle.ws, repo, deadline),
+      this.headOf(handle.ws, repo.root, deadline),
+    ]);
+    if (!start.tree) {
+      if (start.slow) this.markSlow(rootSlowKey);
+      return;
+    }
+    handle.roots!.set(repo.root, {
+      root: repo.root,
+      gitDir: repo.gitDir,
+      primary: false,
+      startTree: start.tree,
+      ...(startHead ? { startHead } : {}),
+      lastCheckpointAt: 0,
+    });
+  }
+
+  /** Resolve a directory's git toplevel and whether it is a linked worktree (in one git call). */
+  private async probeGitDir(
+    ws: Workspace,
+    dir: string,
+    deadline: number
+  ): Promise<{ root: string; isLinkedWorktree: boolean } | undefined> {
+    const r = await git(ws, ['rev-parse', '--show-toplevel', '--git-dir', '--git-common-dir'], {
+      cwd: dir,
+      timeoutMs: left(deadline),
+    });
+    if (!r || r.code !== 0) return undefined;
+    const lines = r.output
+      .toString('utf8')
+      .split('\n')
+      .map((l) => l.trim())
+      .filter(Boolean);
+    if (lines.length < 3) return undefined;
+    const root = lines[0]!;
+    const absGitDir = path.posix.resolve(dir, lines[1]!);
+    const absCommonDir = path.posix.resolve(dir, lines[2]!);
+    return { root, isLinkedWorktree: absGitDir !== absCommonDir };
+  }
+
+  /**
+   * For a worktree created mid-turn, fetch its creation commit (last line of `reflog`, fallback `HEAD`)
+   * into our snapshot store with `--depth=1` and resolve its tree so the whole repo is not counted as added.
+   */
+  private async creationBaseTree(
+    ws: Workspace,
+    repo: Repo,
+    deadline: number
+  ): Promise<{ commit: string; tree: string } | undefined> {
+    const reflog = await git(ws, ['reflog', '--format=%H'], { cwd: repo.root, timeoutMs: left(deadline) });
+    const lines =
+      reflog?.code === 0
+        ? reflog.output
+            .toString('utf8')
+            .split('\n')
+            .map((l) => l.trim())
+            .filter((l) => /^[0-9a-f]{40}([0-9a-f]{24})?$/.test(l))
+        : [];
+    const commit = lines[lines.length - 1] ?? (await this.headOf(ws, repo.root, deadline));
+    if (!commit) return undefined;
+    const fetched = await git(
+      ws,
+      ['fetch', '-q', '--depth=1', '--no-tags', '--no-write-fetch-head', `file://${repo.root}`, commit],
+      { cwd: ANYWHERE, env: { GIT_DIR: repo.gitDir }, timeoutMs: left(deadline) }
+    );
+    if (!fetched || fetched.code !== 0) return undefined;
+    const treeRes = await git(ws, ['rev-parse', `${commit}^{tree}`], {
+      cwd: ANYWHERE,
+      env: { GIT_DIR: repo.gitDir },
+      timeoutMs: left(deadline),
+    });
+    const tree = treeRes?.code === 0 ? treeRes.output.toString('utf8').trim() : '';
+    if (!/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(tree)) return undefined;
+    return { commit, tree };
+  }
+
+  /** Update the latest snapshot of each extra root after tool completion, throttled to >= 30 s. */
+  private maybeCheckpointExtraRoots(handle: TurnChangesHandle): void {
+    const roots = handle.roots;
+    if (!roots || roots.size === 0) return;
+    const interval = this.opts.checkpointIntervalMs ?? CHECKPOINT_INTERVAL_MS;
+    const now = this.opts.clock.now();
+    for (const active of roots.values()) {
+      if (active.primary || active.checkpointing) continue;
+      if (active.lastCheckpointAt > 0 && now - active.lastCheckpointAt < interval) continue;
+      active.lastCheckpointAt = now;
+      const job = this.takeCheckpoint(handle.ws, active).finally(() => {
+        if (active.checkpointing === job) active.checkpointing = undefined;
+      });
+      active.checkpointing = job;
+    }
+  }
+
+  private async takeCheckpoint(ws: Workspace, active: ActiveRoot): Promise<void> {
+    const st = await ws.stat(active.root).catch(() => ({ exists: false }) as WorkspaceStat);
+    if (!st.exists) return;
+    const deadline = Date.now() + END_TIMEOUT_MS;
+    const repo: Repo = { root: active.root, gitDir: active.gitDir };
+    const [snap, head, branch] = await Promise.all([
+      this.treeOf(ws, repo, deadline),
+      this.headOf(ws, active.root, deadline),
+      this.branchOf(ws, repo, deadline),
+    ]);
+    if (snap.tree) active.latestTree = snap.tree;
+    if (head) active.latestHead = head;
+    if (branch) active.latestBranch = branch;
   }
 
   private async settle(handle: TurnChangesHandle, turn: number): Promise<void> {
-    const repo: Repo = { root: handle.root, gitDir: handle.gitDir };
-    const end = await this.treeOf(handle.ws, repo, Date.now() + END_TIMEOUT_MS);
-    const endTree = end.tree;
-    if (!endTree) {
-      this.log(`[changes] ${handle.id}: the end snapshot failed; turn ${turn} is not recorded`);
-      return;
-    }
-    // Read at the end, from the PROJECT's repository: at the start the budget is spent, and our
-    // snapshot repository's HEAD would name the wrong branch (and its own, at that).
-    const branch = await this.branchOf(handle.ws, repo, Date.now() + END_TIMEOUT_MS);
-    const diff = await this.diffOf(handle.ws, { startTree: handle.startTree, endTree, gitDir: handle.gitDir });
-    if (!diff) {
-      this.log(`[changes] ${handle.id}: could not diff the two trees of turn ${turn}`);
-      return;
-    }
-    // The topic went while this snapshot was running: its records were forgotten on purpose, and
-    // writing this one back would recreate them (and their refs) for a page that no longer has it.
+    this.ensureHandleTracking(handle);
+    await this.drainInFlight(handle);
+    const keptRoots = await this.collectFinalRoots(handle, turn);
+    if (keptRoots.length === 0) return;
     if (this.forgotten.has(handle.id)) {
       this.log(`[changes] ${handle.id}: turn ${turn} finished after its topic was dropped; not recorded`);
       return;
     }
-    if (this.gone.has(placeOf(handle.ws.host, handle.gitDir))) {
-      this.log(`[changes] ${handle.id}: turn ${turn} finished after its work tree was deleted; not recorded`);
-      return;
-    }
-    const additions = diff.files.reduce((n, f) => n + f.additions, 0);
-    const deletions = diff.files.reduce((n, f) => n + f.deletions, 0);
-    const record: TurnRecord = {
-      turn,
-      at: this.opts.clock.now(),
-      root: handle.root,
-      gitDir: handle.gitDir,
-      host: handle.ws.host,
-      ...(branch ? { branch } : {}),
-      startTree: handle.startTree,
-      endTree,
-      files: diff.files.length,
-      additions,
-      deletions,
-      ...(diff.truncated ? { truncated: true as const } : {}),
-    };
+
+    const record = buildTurnRecord(handle, turn, keptRoots, this.opts.clock.now());
     await this.keepRefs(handle.ws, handle.id, record);
     if (this.forgotten.has(handle.id)) {
       this.log(`[changes] ${handle.id}: turn ${turn} finished after its topic was dropped; not recorded`);
-      void this.releaseRefs(handle.ws, handle.gitDir, handle.id, [record], DROPPED);
+      for (const [gitDir, list] of byGitDir([record])) {
+        void this.releaseRefs(handle.ws, gitDir, handle.id, list, DROPPED);
+      }
       return;
     }
-    if (this.gone.has(placeOf(handle.ws.host, handle.gitDir))) {
+    if (keptRoots.every((r) => this.gone.has(placeOf(handle.ws.host, r.gitDir)))) {
       this.log(`[changes] ${handle.id}: turn ${turn} finished after its work tree was deleted; not recorded`);
       return;
     }
-    const turns = (this.state.conversations[handle.id] ??= { turns: [] });
-    // Kept in turn order even though the snapshots finish in their own: a slow one must not look
-    // like a later turn.
-    const at = turns.turns.findIndex((t) => t.turn > turn);
-    turns.turns.splice(at < 0 ? turns.turns.length : at, 0, record);
+    this.insertRecord(handle.id, record);
     this.dropOld(handle.ws, handle.id);
     await this.save();
     // A turn that changed nothing has nothing to open; its record still keeps the numbering.
@@ -594,31 +1100,125 @@ export class TurnChanges {
       this.attach(handle, {
         turn,
         files: record.files,
-        additions,
-        deletions,
+        additions: record.additions,
+        deletions: record.deletions,
         ...(record.truncated ? { truncated: true as const } : {}),
       });
     }
-    this.maybeGc(handle.ws, handle.gitDir);
+    for (const r of keptRoots) this.maybeGc(handle.ws, r.gitDir);
   }
 
-  /** Where this work tree's snapshots live, or undefined when the directory is not a git tree. */
-  private async repoOf(ws: Workspace, deadline: number): Promise<Repo | undefined> {
-    const top = await git(ws, ['rev-parse', '--show-toplevel'], { timeoutMs: left(deadline) });
-    const root = top?.code === 0 ? top.output.toString('utf8').trim().split('\n').pop()?.trim() : '';
-    if (!root) {
-      if (!this.notGit.has(ws.root)) {
-        this.notGit.add(ws.root);
-        this.log(`[changes] not a git work tree, so no turn changes here: ${ws.root}`);
+  private async drainInFlight(handle: TurnChangesHandle): Promise<void> {
+    if (handle.discoveries && handle.discoveries.size > 0) {
+      await withinDeadline(Promise.allSettled([...handle.discoveries]).then(() => true), END_TIMEOUT_MS, () => {});
+    }
+    const checkpoints = [...handle.roots!.values()].flatMap((r) => (r.checkpointing ? [r.checkpointing] : []));
+    if (checkpoints.length > 0) {
+      await withinDeadline(Promise.allSettled(checkpoints).then(() => true), END_TIMEOUT_MS, () => {});
+    }
+  }
+
+  private async collectFinalRoots(handle: TurnChangesHandle, turn: number): Promise<TurnRootRecord[]> {
+    const keptRoots: TurnRootRecord[] = [];
+    for (const active of handle.roots!.values()) {
+      if (this.gone.has(placeOf(handle.ws.host, active.gitDir))) continue;
+      const finalized = await this.finalizeRoot(handle, active, turn);
+      if (finalized && (active.primary || finalized.files > 0)) keptRoots.push(finalized);
+    }
+    return keptRoots;
+  }
+
+  private insertRecord(id: string, record: TurnRecord): void {
+    const turns = (this.state.conversations[id] ??= { turns: [] });
+    const at = turns.turns.findIndex((t) => t.turn > record.turn);
+    turns.turns.splice(at < 0 ? turns.turns.length : at, 0, record);
+  }
+
+  private async finalizeRoot(handle: TurnChangesHandle, active: ActiveRoot, turn: number): Promise<TurnRootRecord | undefined> {
+    const repo: Repo = { root: active.root, gitDir: active.gitDir };
+    const st = await handle.ws.stat(active.root).catch(() => ({ exists: false }) as WorkspaceStat);
+    let endTree: string | undefined;
+    let endHead: string | undefined;
+    let branch: string | undefined;
+    let deleted = false;
+
+    if (st.exists) {
+      const deadline = Date.now() + END_TIMEOUT_MS;
+      const [end, head, br] = await Promise.all([
+        this.treeOf(handle.ws, repo, deadline),
+        this.headOf(handle.ws, active.root, deadline),
+        this.branchOf(handle.ws, repo, deadline),
+      ]);
+      endTree = end.tree;
+      endHead = head;
+      branch = br;
+    } else if (!active.primary && active.latestTree) {
+      endTree = active.latestTree;
+      endHead = active.latestHead;
+      branch = active.latestBranch ?? active.branch;
+      deleted = true;
+    }
+
+    if (!endTree) {
+      if (active.primary) {
+        this.log(`[changes] ${handle.id}: the end snapshot failed; turn ${turn} is not recorded`);
       }
       return undefined;
     }
-    const dir = await this.homeOf(ws, deadline);
-    if (!dir) {
+
+    const diff = await this.diffOf(handle.ws, { root: active.root, startTree: active.startTree, endTree, gitDir: active.gitDir });
+    if (!diff) {
+      this.log(`[changes] ${handle.id}: could not diff the two trees of turn ${turn}`);
+      return undefined;
+    }
+    const additions = diff.files.reduce((n, f) => n + f.additions, 0);
+    const deletions = diff.files.reduce((n, f) => n + f.deletions, 0);
+    const committed = Boolean(active.startHead && endHead && active.startHead !== endHead);
+    return {
+      root: active.root,
+      gitDir: active.gitDir,
+      ...(branch ? { branch } : {}),
+      startTree: active.startTree,
+      endTree,
+      ...(active.startHead ? { startHead: active.startHead } : {}),
+      ...(endHead ? { endHead } : {}),
+      committed,
+      ...(deleted ? { deleted: true } : {}),
+      files: diff.files.length,
+      additions,
+      deletions,
+      ...(diff.truncated ? { truncated: true as const } : {}),
+    };
+  }
+
+  /** Where this work tree's snapshots live, or undefined when the directory is not a git tree. */
+  private async repoOf(
+    ws: Workspace,
+    deadline: number,
+    dir?: string,
+    knownHome?: string,
+    quietNotGit = false
+  ): Promise<Repo | undefined> {
+    const top = await git(ws, ['rev-parse', '--show-toplevel'], { ...(dir ? { cwd: dir } : {}), timeoutMs: left(deadline) });
+    const root = top?.code === 0 ? top.output.toString('utf8').trim().split('\n').pop()?.trim() : '';
+    if (!root) {
+      const label = dir ?? ws.root;
+      if (!quietNotGit && !this.notGit.has(label)) {
+        this.notGit.add(label);
+        this.log(`[changes] not a git work tree, so no turn changes here: ${label}`);
+      }
+      return undefined;
+    }
+    const home = knownHome ?? (await this.homeOf(ws, deadline));
+    if (!home) {
       this.log(`[changes] cannot read $HOME on ${ws.host}; no turn changes for ${ws.root}`);
       return undefined;
     }
-    const snapDir = snapshotDirOf(dir, root);
+    return this.prepareSnapshotRepo(ws, home, root, deadline);
+  }
+
+  private async prepareSnapshotRepo(ws: Workspace, home: string, root: string, deadline: number): Promise<Repo | undefined> {
+    const snapDir = snapshotDirOf(home, root);
     const gitDir = `${snapDir}/.git`;
     // Idempotent, and cheap next to `add -A`; re-running it is what makes a wiped snapshot
     // directory recover without a daemon restart. One at a time, though: see `initSnapshot`.
@@ -816,6 +1416,13 @@ export class TurnChanges {
     return name && name !== 'HEAD' ? name : undefined;
   }
 
+  /** The project's current HEAD commit SHA, or undefined on an unborn branch. */
+  private async headOf(ws: Workspace, root: string, deadline: number): Promise<string | undefined> {
+    const r = await git(ws, ['rev-parse', '--verify', 'HEAD'], { cwd: root, timeoutMs: left(deadline) });
+    const sha = r?.code === 0 ? r.output.toString('utf8').trim() : '';
+    return /^[0-9a-f]{40}([0-9a-f]{24})?$/.test(sha) ? sha : undefined;
+  }
+
   // ── Reading the two trees ─────────────────────────────────────────────────
 
   /**
@@ -825,12 +1432,12 @@ export class TurnChanges {
    */
   private async diffOf(
     ws: Workspace,
-    t: { startTree: string; endTree: string; gitDir: string }
+    t: { startTree: string; endTree: string; gitDir: string; root?: string }
   ): Promise<Diff | undefined> {
     const key = `${t.gitDir}\u0000${t.startTree}\u0000${t.endTree}`;
     const hit = this.diffs.get(key);
     if (hit) return hit;
-    const here = await this.readDiff(ws, t, key);
+    const here = await this.readDiff(ws, t, key, t.root);
     if (here !== 'no directory') return here;
     const bare = `${key}\u0000${ANYWHERE}`;
     const there = this.diffs.get(bare) ?? (await this.readDiff(ws, t, bare, ANYWHERE));
@@ -902,11 +1509,11 @@ export class TurnChanges {
   private async patchOf(
     ws: Workspace,
     env: Record<string, string>,
-    record: Pick<TurnRecord, 'startTree' | 'endTree'>,
+    record: Pick<TurnRecord, 'startTree' | 'endTree'> & { root?: string },
     rel: string
   ): Promise<{ text?: string; tooLarge?: boolean } | undefined> {
     const argv = ['diff', '--no-color', '--no-ext-diff', '--no-renames', record.startTree, record.endTree, '--', `:(literal)${rel}`];
-    const o = { env, timeoutMs: END_TIMEOUT_MS, maxBytes: PATCH_MAX_BYTES };
+    const o = { ...(record.root ? { cwd: record.root } : {}), env, timeoutMs: END_TIMEOUT_MS, maxBytes: PATCH_MAX_BYTES };
     // From the topic's directory while it is there, for its .gitattributes — see `diffOf`.
     let out = await git(ws, argv, o);
     if (couldNotStart(out)) out = await git(ws, argv, { ...o, cwd: ANYWHERE });
@@ -917,10 +1524,15 @@ export class TurnChanges {
   // ── Keeping the objects ───────────────────────────────────────────────────
 
   /** Refs keep the two trees alive: a gc collects trees nobody points at, and our file is not git. */
-  private keepRefs(ws: Workspace, id: string, r: TurnRecord): Promise<void> {
-    const head = refHead(id, r);
-    const input = `update ${head}/start ${r.startTree}\nupdate ${head}/end ${r.endTree}\n`;
-    return this.checkRefs(ws, r.gitDir, input, `turn ${r.turn}`);
+  private async keepRefs(ws: Workspace, id: string, r: TurnRecord): Promise<void> {
+    const roots = recordRoots(r);
+    await Promise.all(
+      roots.map((rr) => {
+        const head = refHead(id, { root: rr.root, turn: r.turn });
+        const input = `update ${head}/start ${rr.startTree}\nupdate ${head}/end ${rr.endTree}\n`;
+        return this.checkRefs(ws, rr.gitDir, input, `turn ${r.turn}`);
+      })
+    );
   }
 
   /** Drop this conversation's oldest turns, records and refs, past KEEP_TURNS. */
@@ -936,7 +1548,13 @@ export class TurnChanges {
     }
   }
 
-  private releaseRefs(ws: Workspace, gitDir: string, id: string, list: TurnRecord[], why: string): Promise<void> {
+  private releaseRefs(
+    ws: Workspace,
+    gitDir: string,
+    id: string,
+    list: Array<Pick<TurnRecord, 'root' | 'turn'>>,
+    why: string
+  ): Promise<void> {
     const input = list.map((r) => `delete ${refHead(id, r)}/start\ndelete ${refHead(id, r)}/end\n`).join('');
     return this.checkRefs(ws, gitDir, input, why);
   }
@@ -1109,14 +1727,73 @@ function awayRefusal(away: TurnChangesAway): { text: string; away: TurnChangesAw
 }
 
 /** Group records by the snapshot repository they belong to, keeping the file's order. */
-function byGitDir(records: readonly TurnRecord[]): Map<string, TurnRecord[]> {
-  const out = new Map<string, TurnRecord[]>();
+function byGitDir(records: readonly TurnRecord[]): Map<string, Array<Pick<TurnRecord, 'root' | 'turn'>>> {
+  const out = new Map<string, Array<Pick<TurnRecord, 'root' | 'turn'>>>();
   for (const r of records) {
-    const list = out.get(r.gitDir);
-    if (list) list.push(r);
-    else out.set(r.gitDir, [r]);
+    for (const rr of recordRoots(r)) {
+      const item = { root: rr.root, turn: r.turn };
+      const list = out.get(rr.gitDir);
+      if (list) list.push(item);
+      else out.set(rr.gitDir, [item]);
+    }
   }
   return out;
+}
+
+/** Normalize a stored TurnRecord (legacy single-root or multi-root) into its list of roots. */
+function recordRoots(r: TurnRecord): TurnRootRecord[] {
+  if (Array.isArray(r.roots) && r.roots.length > 0) return r.roots;
+  return [
+    {
+      root: r.root,
+      gitDir: r.gitDir,
+      ...(r.branch ? { branch: r.branch } : {}),
+      startTree: r.startTree,
+      endTree: r.endTree,
+      ...(r.startHead ? { startHead: r.startHead } : {}),
+      ...(r.endHead ? { endHead: r.endHead } : {}),
+      ...(r.committed !== undefined ? { committed: r.committed } : {}),
+      ...(r.deleted ? { deleted: true } : {}),
+      files: r.files,
+      additions: r.additions,
+      deletions: r.deletions,
+      ...(r.truncated ? { truncated: true as const } : {}),
+    },
+  ];
+}
+
+/** Select one root from a turn record by 0-based index, rejecting invalid or out-of-range indices. */
+function selectRoot(r: TurnRecord, rootIndex: number): TurnRootRecord | undefined {
+  if (!Number.isInteger(rootIndex) || rootIndex < 0) return undefined;
+  const roots = recordRoots(r);
+  return roots[rootIndex];
+}
+
+function buildTurnRecord(handle: TurnChangesHandle, turn: number, keptRoots: TurnRootRecord[], at: number): TurnRecord {
+  const first = keptRoots[0]!;
+  const files = keptRoots.reduce((n, r) => n + r.files, 0);
+  const additions = keptRoots.reduce((n, r) => n + r.additions, 0);
+  const deletions = keptRoots.reduce((n, r) => n + r.deletions, 0);
+  const truncated = keptRoots.some((r) => r.truncated);
+  return {
+    turn,
+    at,
+    root: first.root,
+    gitDir: first.gitDir,
+    host: handle.ws.host,
+    ...(first.branch ? { branch: first.branch } : {}),
+    startTree: first.startTree,
+    endTree: first.endTree,
+    ...(first.startHead ? { startHead: first.startHead } : {}),
+    ...(first.endHead ? { endHead: first.endHead } : {}),
+    ...(first.committed !== undefined ? { committed: first.committed } : {}),
+    ...(first.deleted ? { deleted: true } : {}),
+    files,
+    additions,
+    deletions,
+    ...(truncated ? { truncated: true as const } : {}),
+    roots: keptRoots,
+  };
 }
 
 const placeOf = (host: string, gitDir: string): string => `${host}\0${gitDir}`;

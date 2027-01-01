@@ -730,9 +730,12 @@ may hop instances between turns, so this is per-turn) → resolves the outbound 
 (opening a thread first when `autoThread: perTurn`, so the whole turn lands in it) →
 starts a typing keep-alive loop (Discord's indicator self-expires ~10 s) → builds a
 `StreamBuffer` factory and a `ToolRenderer` → takes the turn's first workspace snapshot when
-the platform shows changes (`turn-changes.ts`, three seconds at most) → runs the agent turn →
-final-flushes with the footer → takes the second snapshot in the background, after the reply
-has gone.
+the platform shows changes (`turn-changes.ts`, `cwd`/`changesDir` plus up to 4 recent changed
+roots concurrently within the same three-second budget) → runs the agent turn (while
+`turn-changes-paths.ts` extracts paths from unified tool events to discover newly mentioned
+git repos/worktrees in the background up to 6 roots per turn, using creation commits for newly
+created worktrees and >=30 s checkpoints for extra roots) → final-flushes with the footer →
+takes the end snapshots in the background, keeping primary and changed extra roots.
 
 Two mechanisms worth understanding before editing:
 

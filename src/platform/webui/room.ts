@@ -143,6 +143,7 @@ import type {
   SkillPanelSearches,
   TurnChangeEntry,
   TurnChangeFileResult,
+  TurnChangeListResult,
   TurnChangesPanel,
   TurnChangeStatusResult,
   VoiceTranscribeResult,
@@ -1743,17 +1744,24 @@ export class WebRoom {
   }
 
   /** One turn's changed files, for the window the change entry opens. */
-  async turnChangesStatus(topic: string, turn: number): Promise<TurnChangeStatusResult> {
+  async turnChangesStatus(topic: string, turn: number, root?: number): Promise<TurnChangeStatusResult> {
     if (!this.turnChangesPanel) return { ok: false, reason: 'error', text: 'This daemon records no turn changes.' };
     if (!this.topics.has(topic)) return { ok: false, reason: 'error', text: 'No such topic.' };
-    return this.turnChangesPanel.status(this.conversation(topic), turn);
+    return this.turnChangesPanel.status(this.conversation(topic), turn, root);
   }
 
   /** One changed file of one turn: both sides and its unified diff. */
-  async turnChangesFile(topic: string, turn: number, rel: string): Promise<TurnChangeFileResult> {
+  async turnChangesFile(topic: string, turn: number, rel: string, root?: number): Promise<TurnChangeFileResult> {
     if (!this.turnChangesPanel) return { ok: false, text: 'This daemon records no turn changes.' };
     if (!this.topics.has(topic)) return { ok: false, text: 'No such topic.' };
-    return this.turnChangesPanel.file(this.conversation(topic), turn, rel);
+    return this.turnChangesPanel.file(this.conversation(topic), turn, rel, root);
+  }
+
+  /** Recent turns' stored change summaries for one topic (no git). */
+  async turnChangesList(topic: string): Promise<TurnChangeListResult> {
+    if (!this.turnChangesPanel?.list) return { ok: false, text: 'This daemon records no turn changes.' };
+    if (!this.topics.has(topic)) return { ok: false, text: 'No such topic.' };
+    return this.turnChangesPanel.list(this.conversation(topic));
   }
 
   /**

@@ -38,6 +38,7 @@ import type {
   SessionOptionResult,
   TopicSetupResult,
   TurnChangeFileResult,
+  TurnChangeListResult,
   TurnChangeStatusResult,
   WorkdirBrowseResult,
   WorkdirCreateResult,
@@ -1074,12 +1075,16 @@ export class ConversationRegistry {
     return workspaceFor(def, changesDir ? taskDirectory(def, changesDir) : resolveConversationCwd(def, id, this.store));
   }
 
-  turnChangesStatusForRef(ref: ConversationRef, turn: number): Promise<TurnChangeStatusResult> {
-    return this.turnChanges.status(this.idForRef(ref), ref, turn);
+  turnChangesStatusForRef(ref: ConversationRef, turn: number, root?: number): Promise<TurnChangeStatusResult> {
+    return this.turnChanges.status(this.idForRef(ref), ref, turn, root);
   }
 
-  turnChangesFileForRef(ref: ConversationRef, turn: number, path: string): Promise<TurnChangeFileResult> {
-    return this.turnChanges.file(this.idForRef(ref), ref, turn, path);
+  turnChangesFileForRef(ref: ConversationRef, turn: number, path: string, root?: number): Promise<TurnChangeFileResult> {
+    return this.turnChanges.file(this.idForRef(ref), ref, turn, path, root);
+  }
+
+  turnChangesListForRef(ref: ConversationRef): TurnChangeListResult {
+    return this.turnChanges.list(this.idForRef(ref));
   }
 
   turnChangesForgetForRef(ref: ConversationRef): void {
