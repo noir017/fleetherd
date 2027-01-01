@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ButtonSpec, PlatformAdapter, SendOptions } from '../../platform/adapter.js';
-import type { ButtonInteraction, MessageRef, PluginCard } from '../../types.js';
+import { PLUGIN_CARD_ICONS, type ButtonInteraction, type MessageRef, type PluginCard } from '../../types.js';
 import { ConversationStore } from '../conversation-store.js';
 import { PluginCapabilityRegistry } from './capabilities.js';
 import {
@@ -201,6 +201,20 @@ describe('PluginCardManager (R01)', () => {
     expect(parseCardButtonId(cardSubmitButtonId('crd_1'))).toEqual({ kind: 'submit', cardId: 'crd_1' });
     expect(parseCardButtonId(cardCancelButtonId('crd_1'))).toEqual({ kind: 'cancel', cardId: 'crd_1' });
     expect(parseCardButtonId('ptc:web:main/t1:pause')).toBeNull();
+  });
+
+  it('accepts every card icon, each drawn by the page, and refuses others', async () => {
+    const env = makeEnv();
+    expect(PLUGIN_CARD_ICONS).toContain('browser');
+    for (const icon of PLUGIN_CARD_ICONS) {
+      const res = (await env.call(CARDS_METHODS.post, { operationId: `op-${icon}`, topicId: 'web:main/t1', title: icon, icon })) as {
+        card: { messageId: string };
+      };
+      expect(env.messages.get(res.card.messageId)?.pluginCard?.icon).toBe(icon);
+    }
+    await expect(
+      env.call(CARDS_METHODS.post, { operationId: 'op-bad', topicId: 'web:main/t1', title: 'x', icon: 'nope' }),
+    ).rejects.toThrow();
   });
 
   it('posts a button card, delivers isolated card.action, and rejects stale clicks after closeOnAction', async () => {

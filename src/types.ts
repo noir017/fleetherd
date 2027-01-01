@@ -1273,6 +1273,7 @@ export type AskCardState = 'open' | 'answered' | 'timeout' | 'replaced' | 'withd
 export const PLUGIN_CARD_ICONS = [
   'bell',
   'bolt',
+  'browser',
   'check',
   'clock',
   'done',
