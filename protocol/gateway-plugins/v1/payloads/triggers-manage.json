@@ -43,6 +43,16 @@
       "mode": "light"
     }
   },
+  "scheduleFailedEvent": {
+    "taskId": "sch_0123456789abcdef",
+    "taskName": "nightly-backup",
+    "kind": "bash",
+    "error": "exit code 1",
+    "plannedAt": "2026-12-28T03:00:00.000Z",
+    "failedAt": "2026-12-28T03:00:02.000Z",
+    "platform": "webui",
+    "channel": "main"
+  },
   "pauseRequest": {
     "operationId": "op-trigger-pause-01",
     "key": "nightly-sweep"

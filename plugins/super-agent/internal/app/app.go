@@ -37,6 +37,7 @@ var OptionalCapabilities = []string{
 	sdk.CapabilityUIEntries,
 	sdk.CapabilityEventsSubscribe,
 	sdk.CapabilityOperationsQuery,
+	sdk.CapabilityTriggersManage,
 }
 
 // App coordinates the Super Agent plugin lifecycle, SQLite store, pinned primary topic, and session actions.
@@ -54,6 +55,16 @@ type App struct {
 	readyOnce     sync.Once
 	readyCh       chan struct{}
 	earlyTurnEnds map[string]sdk.TopicTurnRecord
+
+	dutyMu          sync.Mutex
+	dutyTopicID     string
+	dutyBusy        bool
+	dutyActiveBatch string
+	dutyBatchCount  int
+	dutyNeedsReset  bool
+	pausedAll       bool
+	dutyControl     string
+	patrolTriggerID string
 }
 
 // New constructs a Super Agent application instance.
@@ -117,6 +128,16 @@ func (a *App) sessionActionMap() map[string]sdk.SessionActionHandler {
 		"work.reconcile":       a.actionWorkReconcile,
 		"history.read_batch":   a.actionHistoryReadBatch,
 		"session.rotate":       a.actionSessionRotate,
+		"duty.status":          a.actionDutyStatus,
+		"duty.patrol":          a.actionDutyPatrol,
+		"duty.drain":           a.actionDutyDrain,
+		"duty.notify":          a.actionDutyNotify,
+		"duty.intervene":       a.actionDutyIntervene,
+		"duty.briefing":        a.actionDutyBriefing,
+		"review.schedule":      a.actionReviewSchedule,
+		"review.reschedule":    a.actionReviewReschedule,
+		"review.cancel":        a.actionReviewCancel,
+		"review.list":          a.actionReviewList,
 	}
 }
 
@@ -167,6 +188,7 @@ func (a *App) Start(ctx context.Context, p *sdk.Plugin) {
 	a.ensurePrimaryTopic(ctx)
 	a.subscribeTopicEvents(ctx)
 	a.reconcileOnStart(ctx)
+	a.initDuty(ctx)
 }
 
 // Stop cleanly closes the SQLite store.
@@ -199,6 +221,10 @@ func (a *App) handleSettingsChanged(ctx context.Context, raw json.RawMessage) (a
 
 	if prev.Main != nextCfg.Main || prev.PrimaryTitle != nextCfg.PrimaryTitle {
 		a.ensurePrimaryTopic(ctx)
+	}
+	if prev.Runtime.PatrolIntervalMinutes != nextCfg.Runtime.PatrolIntervalMinutes ||
+		prev.Subscriptions.PatrolEnabled != nextCfg.Subscriptions.PatrolEnabled {
+		a.syncPatrolTrigger(ctx)
 	}
 	return map[string]any{"applied": true, "revision": nextCfg.Revision}, nil
 }

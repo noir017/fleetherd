@@ -113,6 +113,7 @@ type TopicSummary struct {
 	Role          ManagedTopicRole `json:"role"`
 	PluginID      string           `json:"pluginId"`
 	AgentID       string           `json:"agentId"`
+	Ordinary      bool             `json:"ordinary,omitempty"`
 	Platform      string           `json:"platform,omitempty"`
 	Channel       string           `json:"channel,omitempty"`
 	Thread        string           `json:"thread,omitempty"`
@@ -290,8 +291,9 @@ type GetTopicResult struct {
 }
 
 type ListTopicsParams struct {
-	Role          ManagedTopicRole `json:"role,omitempty"`
-	ParentTopicID string           `json:"parentTopicId,omitempty"`
+	Role            ManagedTopicRole `json:"role,omitempty"`
+	ParentTopicID   string           `json:"parentTopicId,omitempty"`
+	IncludeOrdinary bool             `json:"includeOrdinary,omitempty"`
 }
 
 type ListTopicsResult struct {
@@ -652,6 +654,9 @@ type DeliverTopicMessageParams struct {
 	Source        string `json:"source"`
 	SourceTopicID string `json:"sourceTopicId,omitempty"`
 	WorkID        string `json:"workId,omitempty"`
+	NoticeOnly    bool   `json:"noticeOnly,omitempty"`
+	Urgent        bool   `json:"urgent,omitempty"`
+	NotifyTitle   string `json:"notifyTitle,omitempty"`
 }
 
 // DeliverTopicMessageResult reports how a cross-session delivery was scheduled.
@@ -662,6 +667,7 @@ type DeliverTopicMessageResult struct {
 	Source          string `json:"source"`
 	WorkID          string `json:"workId,omitempty"`
 	Deduplicated    bool   `json:"deduplicated"`
+	PushStatus      string `json:"pushStatus,omitempty"`
 }
 
 // CreateOrdinaryTopic opens a non-managed ordinary topic following manual topic creation defaults.

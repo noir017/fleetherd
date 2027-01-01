@@ -196,7 +196,18 @@ export class ScheduleService {
     private readonly subAgents?: ScheduleSubAgentHooks,
     /** The conversation of an iteration's topic, and since when it is on its present piece of work (IterateService.at). */
     private readonly iterationAt: (platform: string, address: ConversationAddress) => { key: ConversationId; since: number } | undefined = () => undefined,
-    private readonly iterates: () => ScheduleIterates | undefined = () => undefined
+    private readonly iterates: () => ScheduleIterates | undefined = () => undefined,
+    private readonly onRunFailed?: (info: {
+      taskId: string;
+      taskName: string;
+      kind: string;
+      error: string;
+      plannedAt: string;
+      topicId?: string;
+      platform?: string;
+      channel?: string;
+      thread?: string;
+    }) => void
   ) {
     // The daemon's own zone (TZ, else the host's) is what "8 o'clock" means to whoever set it up.
     this.defaultTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
@@ -211,7 +222,13 @@ export class ScheduleService {
     this.outbox = new ScheduleOutbox(platforms, store, coordinationTopic, () => localeOf(this.config), () => this.clock.now());
     this.archive = new ScheduleArchive(runsDir);
     const executor: ScheduleExecutor = {
-      run: (task, planned, signal) => this.run(task, planned, signal),
+      run: async (task, planned, signal) => {
+        const res = await this.run(task, planned, signal);
+        if (res.status === 'failed') {
+          this.notifyRunFailed(task, planned, res.error ?? 'scheduled run failed', res.conversation);
+        }
+        return res;
+      },
       notify: (task, notice) => {
         if (notice.event === 'wake-cap') {
           this.sayWakeCap(task);
@@ -224,6 +241,25 @@ export class ScheduleService {
       },
     };
     this.scheduler = new Scheduler(store, clock, executor, this.archive);
+  }
+
+  private notifyRunFailed(task: ScheduleTask, planned: number, error: string, conversation?: ConversationId): void {
+    if (!this.onRunFailed) return;
+    try {
+      this.onRunFailed({
+        taskId: task.id,
+        taskName: task.name,
+        kind: task.run.kind,
+        error,
+        plannedAt: new Date(planned).toISOString(),
+        ...(conversation ? { topicId: conversation } : {}),
+        platform: task.target.platform,
+        channel: task.target.channel,
+        ...(task.target.thread ? { thread: task.target.thread } : {}),
+      });
+    } catch {
+      // Hook failure must never break scheduled execution bookkeeping.
+    }
   }
 
   // ─────────────────────────────── the agent's commands ───────────────────────────────

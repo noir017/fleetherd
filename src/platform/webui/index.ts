@@ -274,6 +274,15 @@ export function createWebuiAdapter(instance: WebuiInstance, opts?: WebuiAdapterO
     workbench,
     ...outbound(room, topicOf),
     ...lifecycle(room, server, pluginHost),
+    async sendUrgentPush(address, notice) {
+      if (!push || push.count === 0) return false;
+      const results = await push.notifyAll({
+        topic: topicOf(address, 'sendUrgentPush'),
+        title: notice.title,
+        body: notice.body,
+      });
+      return results.includes('sent');
+    },
   };
 }
 

@@ -475,9 +475,10 @@
 | --- | --- | --- | --- |
 | `topics.create-ordinary` | 插件 → 网关 | `{ operationId?, platform?, channel?, under?, agentId?, host?, cwd?, project?, title?, task?, source?, workId?, model?, effort? }` | `{ topicId, conversationKey, platform, channel, thread?, link, agentId, host?, cwd, title, deliveryStatus?, deduplicated }` |
 | `topics.read-messages` | 插件 → 网关 | `{ topicId, sinceMessageId?, limit?, includeTools? }` | `{ topicId, conversationKey, link, agentId, host?, cwd, title?, busy, backgroundTasks?, waitingForHuman, latestTurn?, messages, nextMessageId, hasMore }` |
-| `topics.deliver` | 插件 → 网关 | `{ operationId?, topicId, text, source, sourceTopicId?, workId? }` | `{ topicId, conversationKey, status, source, workId?, deduplicated }` |
+| `topics.deliver` | 插件 → 网关 | `{ operationId?, topicId, text, source, sourceTopicId?, workId?, noticeOnly?, urgent?, notifyTitle? }` | `{ topicId, conversationKey, status, source, workId?, deduplicated, pushStatus? }` |
 
 - **与手动建话题一致且独立于插件（`topics.create-ordinary`）**：显式传入的 `agentId`、`host`、`cwd`、`project` 优先；未指定时按普通新话题默认智能体（`routing.default`）及默认服务器工作目录解析。创建结果不写 `managed` 记录，插件停用或停止后普通话题保持完整可用。相同 `operationId` 重复调用直接返回缓存结果，不重复建话题或派工。
 - **按消息 ID 游标增量读取（`topics.read-messages`）**：仅读取大于 `sinceMessageId` 的原文消息并返回单调推进的 `nextMessageId`。默认（`includeTools: false`）过滤工具调用日志（`role === "tool"`）但仍推进游标；仅在显式要求深入验收时传 `includeTools: true`。
-- **受保护的跨会话投递（`topics.deliver`）**：要求显式来源 `source`（可选 `workId`），目标忙碌时自动排队（`queue: true`），执行 `CrossSessionGuard` 防环与限流，并拒绝私密智能体、外部协调话题、迭代话题及已暂停插件的投递。
+- **受保护的跨会话投递（`topics.deliver`）**：要求显式来源 `source`（可选 `workId`），目标忙碌时自动排队（`queue: true`），执行 `CrossSessionGuard` 防环与限流，并拒绝私密智能体、外部协调话题、迭代话题及已暂停插件的投递。设置 `noticeOnly: true` 时仅向话题投递未读提示而不唤醒智能体回合（`status: "posted"`）；设置 `urgent: true` 时会尝试触发平台 Web Push（`pushStatus: "sent" | "unavailable"`），推送不可用时降级为页内话题提示。
+- **普通话题只读观测与定时任务失败事件**：经授权的插件（如 `super-agent`）可在 `topics.list` 传入 `includeOrdinary: true`，并订阅带 `ordinary: true` 标记的只读 `topic.inbound` / `topic.turn.ended` 事件（始终排除私密智能体）；网关定时任务失败会通过 `gateway.triggers` 发布 `schedule.failed` 事件。
 - **共用样例数据**：[`protocol/gateway-plugins/v1/payloads/topics-manage.json`](../../protocol/gateway-plugins/v1/payloads/topics-manage.json)（`createOrdinary*`、`readMessages*`、`deliver*`），由网关、Go SDK（`sdk/go/topics.go`）与 TypeScript SDK（`sdk/typescript/src/topics.ts`）共同校验。
