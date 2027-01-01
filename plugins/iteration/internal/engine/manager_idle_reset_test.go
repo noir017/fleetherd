@@ -438,3 +438,48 @@ func TestMainChatIdleResetFailureStillDeliversAndRecords(t *testing.T) {
 		t.Fatalf("expected main_reset_failed history entry, got %+v", entries)
 	}
 }
+
+func TestMainChatIdleResetProceedsAfterBackgroundTasksFinish(t *testing.T) {
+	r, clk, _, mainTopicID := setupIdleResetRig(t, 5)
+	ctx := context.Background()
+
+	// Complete turn 1 while a background task is active so LatestTurn.BackgroundTasks snapshots 1.
+	r.gw.mu.Lock()
+	r.gw.topics[mainTopicID].bgTasks = 1
+	r.gw.mu.Unlock()
+
+	inb0 := r.gw.pushInbound(mainTopicID, "alice", "start-bg")
+	if err := r.eng.TopicInbound(ctx, "evt-0", inb0); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool {
+		r.gw.mu.Lock()
+		defer r.gw.mu.Unlock()
+		return len(r.gw.topics[mainTopicID].turns) == 1 && !r.gw.topics[mainTopicID].busy
+	})
+
+	// Background task finishes later without triggering a new turn:
+	// live Topic.BackgroundTasks is now 0, while LatestTurn.BackgroundTasks remains 1.
+	r.gw.mu.Lock()
+	r.gw.topics[mainTopicID].bgTasks = 0
+	r.gw.mu.Unlock()
+
+	clk.Advance(10 * time.Minute)
+	inb1 := r.gw.pushInbound(mainTopicID, "alice", "after-bg-done")
+	if err := r.eng.TopicInbound(ctx, "evt-1", inb1); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool {
+		r.gw.mu.Lock()
+		defer r.gw.mu.Unlock()
+		return len(r.gw.topics[mainTopicID].turns) == 2 && !r.gw.topics[mainTopicID].busy
+	})
+
+	r.gw.mu.Lock()
+	gen := r.gw.topics[mainTopicID].generation
+	resets := len(r.gw.resets)
+	r.gw.mu.Unlock()
+	if gen != 1 || resets != 1 {
+		t.Fatalf("after background tasks finished, got generation=%d resets=%d, want 1 and 1", gen, resets)
+	}
+}

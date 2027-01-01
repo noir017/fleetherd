@@ -366,6 +366,11 @@ export function mount(ctx: Ctx, host: HTMLElement): { refresh(): Promise<void> }
 
   async function doStart(): Promise<void> {
     if (!form || !preview?.previewId) return;
+    if (form.manager && !parseIdleReset(form.idleResetRaw).valid) {
+      note = t('c.idleResetBad');
+      draw();
+      return;
+    }
     busy = true;
     note = '';
     draw();
@@ -540,8 +545,9 @@ export function mount(ctx: Ctx, host: HTMLElement): { refresh(): Promise<void> }
     const here = meta.agents.filter((a) => a.host === f.host);
     const roots = (meta.roots ?? []).filter((r) => r.host === f.host);
     const git = f.workspace !== 'dir';
+    const idleResetBad = !!f.manager && !parseIdleReset(f.idleResetRaw).valid;
     const stale = !!preview && previewed !== JSON.stringify(body(f));
-    const canStart = !!preview?.ok && !!preview.previewId && !stale && !busy;
+    const canStart = !!preview?.ok && !!preview.previewId && !stale && !busy && !idleResetBad;
     ui.render(
       ui.html`<div class="itp-create-col">
         <h2>${t('c.title')}</h2>

@@ -336,12 +336,20 @@ test('create form configures, disables, and validates manager idleResetMinutes',
   const sent2 = calls.filter((c) => c.method === 'ui.create.preview').at(-1)!.params;
   assert.equal((sent2.manager as Record<string, unknown>).idleResetMinutes, undefined);
 
-  // Invalid input -> shows inline error and blocks preview call.
+  // Invalid input after previewing 0 -> shows inline error, disables Start, and blocks both preview and start.
+  const startBtn = [...host.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === 'Start')!;
+  assert.equal(startBtn.disabled, false, 'Start should be enabled right after valid preview of 0');
+
   const countBefore = calls.filter((c) => c.method === 'ui.create.preview').length;
+  const startBefore = calls.filter((c) => c.method === 'ui.create.start').length;
   idleInput.value = '-5';
   idleInput.dispatchEvent(new Event('input', { bubbles: true }));
   await flush();
   assert.ok(host.querySelector('[role="alert"]'), 'invalid idleResetMinutes should show inline alert');
+  assert.equal(startBtn.disabled, true, 'invalid idleResetMinutes after previewing 0 must disable Start');
+  startBtn.click();
+  await flush();
+  assert.equal(calls.filter((c) => c.method === 'ui.create.start').length, startBefore, 'invalid input must block start');
   previewBtn.click();
   await flush();
   assert.equal(calls.filter((c) => c.method === 'ui.create.preview').length, countBefore, 'invalid input must block preview');

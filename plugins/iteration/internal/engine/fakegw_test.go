@@ -677,8 +677,8 @@ func (g *fakeGateway) SendTopicMessage(_ context.Context, p sdk.SendTopicMessage
 		if g.usage != nil {
 			turn.Usage = g.usage(tp.id, tp.agent, turn.TurnSeq)
 		}
-		zero := 0
-		turn.BackgroundTasks = &zero
+		bg := tp.bgTasks
+		turn.BackgroundTasks = &bg
 		tp.replies[turn.TurnSeq] = reply
 		tp.busy = false
 		g.live--

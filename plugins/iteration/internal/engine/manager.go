@@ -232,7 +232,7 @@ func (e *Engine) maybeIdleResetMain(ctx context.Context, it store.Iteration, m s
 		if lt.Status == sdk.TopicTurnStatusRunning {
 			return
 		}
-		if lt.BackgroundTasks != nil && *lt.BackgroundTasks > 0 {
+		if got.Topic.BackgroundTasks == nil && lt.BackgroundTasks != nil && *lt.BackgroundTasks > 0 {
 			return
 		}
 		if lt.EndedAt > lastActive {
