@@ -372,6 +372,7 @@ export class Daemon {
                 consumeSessionCallToken,
                 humanPresence: this.humanPresence,
                 permissionHub: this.permissionHub,
+                askedByPerson: (key) => this.registry.askedByPerson(key),
                 platforms: this.platforms,
                 clock,
                 isPrivateAgent,

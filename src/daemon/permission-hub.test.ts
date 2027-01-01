@@ -374,5 +374,39 @@ describe('PermissionHub (Security Invariants #1 & #6)', () => {
     expect(unready.ok).toBe(false);
     if (!unready.ok) expect(unready.code).toBe('plugin_forbidden');
     expect(settled).toHaveLength(0);
+
+    // chat_user without an active human-prompted turn (false or omitted) fails closed.
+    pluginReady = true;
+    const notHumanFalse = hub.decide({
+      requestId: reqId,
+      mode: 'chat_user',
+      decision: 'select',
+      optionId: 'allow-once',
+      reason: 'scheduled or plugin-triggered turn',
+      pluginId: SUPER_AGENT_PLUGIN_ID,
+      callerTopicId: 'web:main/user-chat',
+      callerAgentId: 'super',
+      identityVerified: true,
+      callerIsBackgroundTopic: false,
+      callerAskedByPerson: false,
+    });
+    expect(notHumanFalse.ok).toBe(false);
+    if (!notHumanFalse.ok) expect(notHumanFalse.code).toBe('not_human_turn');
+
+    const notHumanUnwired = hub.decide({
+      requestId: reqId,
+      mode: 'chat_user',
+      decision: 'select',
+      optionId: 'allow-once',
+      reason: 'askedByPerson not wired',
+      pluginId: SUPER_AGENT_PLUGIN_ID,
+      callerTopicId: 'web:main/user-chat',
+      callerAgentId: 'super',
+      identityVerified: true,
+      callerIsBackgroundTopic: false,
+    });
+    expect(notHumanUnwired.ok).toBe(false);
+    if (!notHumanUnwired.ok) expect(notHumanUnwired.code).toBe('not_human_turn');
+    expect(settled).toHaveLength(0);
   });
 });
