@@ -404,7 +404,7 @@ export class ScheduleService {
 
   /**
    * Refuse a command on the gateway's own machine to anyone but a person, an agent that runs there,
-   * or (when `delegation.confirm: false`) an own agent on a remote host (AGENTS.md security invariant 5).
+   * or (when `delegation.confirm: false`) an own agent on a remote host (AGENTS.md security invariants 5 & 6).
    * Non-hosted external callers and removed agents are always refused. Judged by the machine the finished
    * task names, so an explicit `--host gateway` and every default that ends there are one case.
    * `before` is the task an edit starts from: a change that leaves what runs, and where, alone passes.

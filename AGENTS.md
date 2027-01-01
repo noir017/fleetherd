@@ -37,7 +37,7 @@ GitHub tarballs (not npm). Formerly `agent-anywhere` (<2.0.0) and `talkcode` (<3
 | `src/config/` | config schema, loading, `${VAR}` expansion, migration |
 | `src/core/` | platform-agnostic pure logic: gating, merging, streaming, menus, commands, footer |
 | `src/platform/` | IM adapters and markdown renderers; `webui/` is the browser UI, server and client |
-| `src/daemon/` | the running system: routing, conversations, turns, agent runtimes (all ACP), sub-agents, iterations, schedules |
+| `src/daemon/` | the running system: routing, conversations, turns, agent runtimes (all ACP), sub-agents, schedules |
 | `src/ipc/` | reverse commands over a unix socket (agent → daemon → chat), and the native and external MCP tools made from them |
 | `src/history/` | the conversation library, `<configDir>/history.db` |
 | `src/remote/`, `remote/` | agents on other machines: the gateway's side, and the Go helper on the host |
@@ -83,8 +83,8 @@ or throws a sentence written for the user. Truncated and dropped items are logge
 **Nothing of the gateway's in the agent's prompt.** Agents read only user text—no gateway preamble,
 reminders, or instructions; capabilities arrive via harness MCP tools and a skill. Operator-approved
 exceptions (sub-agent update cards, failed-turn notice, `--forward`, waking bash task,
-cross-session messages, `connect` project context, iteration agent messages, post-clear main-topic
-status) are listed in `src/daemon/README.md`; adding one requires operator approval.
+cross-session messages, `connect` project context) are listed in `src/daemon/README.md`; adding one
+requires operator approval.
 
 **Compaction is the harness's.** The harness and adapter decide when/whether/how to compact; the
 gateway only displays what they report and never triggers, times, or configures it (sole legacy
@@ -139,7 +139,7 @@ files named here (under `src/`, except `remote/*.go`).
    server answers, goes through `config/redact.ts`; redact proxy URLs before logging.
 5. **Hosts** (`remote/binaries.ts`, `daemon/remote-hosts.ts`, `daemon/pod-admin.ts`,
    `daemon/pod-peers.ts`, `daemon/schedule-service.ts`, `daemon/shell-run.ts`,
-   `daemon/iterate-git.ts`, `remote/relay.go`, `remote/proc.go`). ssh is pinned: `-F none`, the
+   `remote/relay.go`, `remote/proc.go`). ssh is pinned: `-F none`, the
    gateway's own key and known_hosts, strict host key checking, host certificates refused. The
    helper opens no port of its own accord; a relay the gateway asked for listens on 127.0.0.1 only,
    forwards only to the upstream named, adds no credential, and is told what to change by the
@@ -157,13 +157,8 @@ files named here (under `src/`, except `remote/*.go`).
    `delegation.confirm`. The card shows the task in full. Start is a button; a typed reply is never
    a yes, and nothing an agent says can start one. Under `'first'`, a topic two levels down
    (`SWITCH_DEPTH`) still puts up the card; under `false`, own agents start at any depth (including
-   inside iterations). Only a person changes the setting: no reverse command
-   may reach it. A conversation acts only on the topics it opened (`Delegation.child`). An iteration
-   (`daemon/iterate-service.ts`) is the one exception, decided with the operator on 2026-12-23: Start
-   is the yes for its three agents only. Under `true`/`'first'`, their sub-agents and `sessions send`
-   wait on the card; under `false`, both run at once with a record. No other agent writes to picker,
-   worker, or reviewer topics (`IterateService.notHeard`). What agents are run by never auto-merges; `after` runs only
-   for accepted work unless `afterAuto` is on; a checked pass without evidence never merges (`needsCheck`).
+   nested sub-agents). Only a person changes the setting: no reverse command
+   may reach it. A conversation acts only on the topics it opened (`Delegation.child`).
    A plugin's grant asked for inside an agent's `sessions.call` (`sessionCallToken`) goes by
    `delegation.confirm` like a sub-agent of that conversation (`daemon/plugins/scope-grants.ts`).
 7. **The web UI POSTs only to push services** (`platform/webui/webpush.ts`). `allowedEndpoint` holds

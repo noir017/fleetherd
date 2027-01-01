@@ -44,32 +44,7 @@ conversation, not part of its name — see [`daemon/README.md`](../daemon/README
 | `channel-list.ts` | `fleetherd channels` as data: the places a turn has run, in the qualified id form, roots first then recent topics |
 | `schedule.ts` | Scheduled tasks as data: building one from `schedule add`, changing one with `schedule edit`, when it runs next, catch-up and expiry, every sentence about one |
 | `schedule-time.ts` | When a task runs, from its cron or one time alone, and the rule on long gaps. The web UI's page bundles it, so it imports nothing a browser has not got |
-| `schedule-result.ts` | What a run of a scheduled task puts on an iteration's list: the end of a command's output, the beginning of an agent's reply |
-| `iterate-list.ts` | What is on an iteration's list, as types: the states and sources of an entry, and what a queued one waits for |
-| `iterate-record.ts` | What stays on record of a job: what was asked, each step with its times and reasons, the short form the state keeps, and the steps as text |
-| `iterate-check.ts` | Whether a job of an iteration is checked: who said so, whether that counts, and which one nobody looked at |
-| `iterate-tally.ts` | What an iteration, a job or a step comes to: tallies that add up, how long a job took, and the words for both, for the gateway's texts and the page alike |
-| `iterate-usage.ts` | What the agents of an iteration used: one turn against the last of its conversation, and the tallies as the gateway's text |
 | `token-count.ts` | Adding up tokens |
-| `iterate.ts` | An iteration as data: the state and what is read of it everywhere |
-| `iterate-reduce.ts` | Every event of an iteration and `reduce`, the only writer of its state |
-| `iterate-due.ts` | `stepsOf`: what is due in an iteration, for the main topic, each line and the picking, or what it waits for; and when jobs are picked and which is done next |
-| `iterate-entries.ts` | The changes of the list `reduce` makes: one more on it, one written out, one crossed off |
-| `iterate-when.ts` | The times an iteration goes by: its hours, when jobs are looked for and up to how many, what is still made up for |
-| `iterate-routine.ts` | What has come due (`dueNow`), and its routines in `reduce` |
-| `iterate-picking.ts` | The picking of jobs in `reduce`: how it begins, what it hands in, and what becomes of it |
-| `iterate-merging.ts` | What of a checked job may land and whether the person is asked: documentation, listed paths, the project's checks, commits that went around the program |
-| `iterate-messages.ts` | Every message the loop sends its agents, its records as text, the results card |
-| `iterate-list.ts` | The list of jobs that are not over: the order they are handed out in, what each waits for, which two change the same place, who may do what to it |
-| `iterate-entries.ts` | What `reduce` does to that list: one more, one written out, crossed off or moved, the small things of a check, and what a scheduled task brings |
-| `iterate-work.ts` | What the worker and the checker are told of a job, and where changes may be made |
-| `iterate-list-text.ts` | That list in words, for `iterate jobs` and for the messages |
-| `iterate-pick.ts` | What the main agent is sent once there is a list: the one that picks, and before the person's first words in a main topic that was cleared |
-| `iterate-hand-in.ts` | What an agent hands in, read from its command or a block at the end of its reply, and who may hand in what now |
-| `iterate-request.ts` | What the name, agents and settings of an iteration may be, as shapes: for the page's requests and for `iterate set` alike |
-| `iterate-typed.ts` | The settings as they are typed (`iterate set`, `new`), as `iterate show` prints them, and what a change comes to: which of it waits for the person's tap, and how they read it |
-| `iterate-older.ts` | The state as versions 1 and 2 have it, and `fromOlder`, which makes it into this one's |
-| `iterate-text.ts` | The small pieces those texts are made of, and how a job gets its name |
 | `project-path.ts` | A file or directory of a project as a person writes it, the way git names it; imported by the page too, so it imports nothing |
 | `named-docs.ts` | Which documents a project's agents are sent to by what their rule files say: by path, name, a list in braces, a pattern or a directory |
 | `schedule-card.ts` | The card a task's change posts: built once as data (`taskCard`), said as chat text (`cardText`) or handed whole to a platform that draws it |
@@ -271,243 +246,6 @@ which task and where without it.
 
 `schedule-menu.ts` is the `/setting` → ⏰ task menu: list, one task, the delete confirmation,
 and the append-only `sca:` action indices (a posted menu's buttons carry them).
-
-## `iterate.ts`
-
-The iteration loop (daemon README, *Iterations*) without the daemon, in `iterate.ts` and the `iterate-*.ts`
-beside it. `reduce(state, event, now)` (`iterate-reduce.ts`) returns the next state, the records for the log and
-what to say, and is the only thing that changes a state. `stepsOf(state, facts, now)` (`iterate-due.ts`) names
-what is due, or what is being waited for and until when, for each of the things that go on side by side: the
-main topic, each line of jobs, the picking. The facts are the few that are not in the
-state: who is busy, whether the machine is away, a quota. The others import from `iterate.ts` and it from none
-of them.
-
-- **What is stored is what should happen, never what is going on.** A message that is owed is
-  `turn: { sent: false }` and an effect has no entry of its own, so a restart needs no recovery: the same
-  state gives the same step. At worst a message goes out twice, and each that begins a piece of work
-  clears its conversation first.
-- **The main agent has two desks** (`Desk`): the topic a person talks to it in, `main`, and the one it picks jobs in, `pick`,
-  a new one each time. Whatever is asked, counted or tried again says at which: `owedOf(it, desk, n)`, `turnOf(it, desk, n)`,
-  `placeOf(it, desk, n)`, where `n` is the job for one of a job's two desks. Left out it is the job taken up first, for tests with
-  one line; the daemon always gives it. `roleAt` is whose settings and quota go for it.
-- **`gen` moves whenever what is asked changes**, and whoever something is asked of has one of its own: each line, the
-  picking (`pick`) and the main topic. The numbers all come from one count (`gens`), so no two are ever the same: an
-  answer brings the one it was begun under, `owedAt` finds who it is for by that alone, and for what has moved on there
-  is nobody. A merge that was called off half-way cannot land on the next job, and a picking that goes on does not call
-  off the merge beside it. How often something failed, when it is tried again and which quota it waits for go by the same three.
-- **Every job that is not over is in `entries`, in the order the person sees them**; one that is over is in the log
-  alone. `state` says how far it is, and what waits for the person has `shelf` for how it stands. An entry keeps its
-  number whatever becomes of it. What the person adds is `rough` and what a check came across is a `candidate`, until
-  they are written out and `queued`. An entry has no `steps`, and with them no card, before it is begun.
-- **A move is counted from what the person sees, and leaves the list like that** (`iterate-entries.ts` `asSeen`,
-  `moveEntry`). The page is sent the same order. What is begun stands behind everything that is not: `inOrder` keeps
-  one that was moved behind all it stands behind, so a finished job in front of it would hold it back. The reason a
-  person gives for crossing one off goes to whoever picks (`Iteration.words`).
-- **The words an entry came in stay with it to its record** (`IterateRecord.words`), beside the four parts that were made
-  of them. One that was crossed off before that has only these.
-- **What a check names under "Notes" is put on the list as it is handed in** (`addNotes`), whatever the verdict and
-  whatever becomes of the job. Its words say which job it was found with, in the gateway's language, so the service
-  writes them (`foundIn`). Where a job is sent back, its worker and its next check are told the rest of the verdict
-  (`withoutNotes`), or it would be done twice; its record has all of it. A paragraph below the notes is one or the
-  other, never both. The same line is not added twice, and only the latest 50 are kept (`Reduced.dropped`, which
-  goes to the log).
-- **A job under way holds a line** (`lines`, at most `settings.lines` of them): its phase, the turn that is owed for it, how often
-  that failed and when it is tried again. What stays with the job when it is off the line is in its entry. The same
-  fields beside `lines` are the main topic's, which is asked something only for the draft of the direction.
-  Nobody but `reduce` goes into `lines`: `jobOf(it, n)` and `lineOf(it, n)` give the job and
-  the line, `phaseOf` the iteration in one word, `shelfOf` and `waitingItems` what is done.
-- **Which line a job is on is in its entry** (`IterateEntry.line`, absent for the first): it says whose copies its agents have, and stays
-  when the job is off the line, for they may still be busy in those. A job that is done over goes back to that one, or
-  leaves its topics behind where another is on it by now (`freeLine`). An event of one of a job's two desks names the job (`n`), and
-  one about a job that is not under way is about nobody (`onLine`): with several, "the one there is" would be somebody else's.
-- **Lines have nothing to do with each other** but for what `nextJob` begins: failures, retries, waits and `gen` are each line's
-  own. With several (`several`) a `/stop` holds that line (`stopped`) where with one it is a pause; a job that got through ends
-  `slow`, which can only have been about the others; and a collision counts against a job only when its worker had been given
-  that very commit to merge, since the others go in all the time.
-- **What goes side by side is decided before a job is begun** (`iterate-list.ts` `handedOut`). What waits for nothing but a job under way
-  keeps its place, or a job that changes much would never find all of it free; and one that does not say what it changes is
-  begun when nothing else is under way, with nothing behind it going first. It is known once its worker has committed (`files`). `lineFree`
-  is one line while the quota is near its floor (`quotaNear`), and none beside those there are once the shelf is full, or the pause for that would never come.
-- **What waits for the person and collides goes back by itself** (`collides`), as one they took does, but waits for them
-  again after that: `accepted` is not set. It has all its `conflicts` before it again.
-- **A job is handed out as soon as a line is free** (`nextJob`): one that has to be done over, then
-  the first of the queue that nothing holds (`nextUp`). It stays on the list while its worker's quota is short, where the
-  person sees what it waits for. Nobody is told how a job came out: whoever picks next has the records.
-- **Jobs are picked beside the one being done** (`pickStep`), one picking at a time, for one of two reasons. Something
-  was put on the list as a sentence since the last picking began (`round.items`, a number and no time, so that two
-  events in one moment cannot be confused): then at once, whatever else is waited for. Or no more are left in the queue than there are
-  lines (`isShort`): then up to two more than that again (`lowStock`, `stockFor`; three with one line), since whoever picks reads everything anew and would
-  else be woken for each job. So it is where all that is queued waits for something of its own and a line would be
-  idle, while there are fewer than that. This is not done in the wait after none were found (`rest`) or after jobs
-  that came to nothing (`slow`). A sentence the last picking left as it was is no reason by itself, or it would be asked
-  about it over and over; but while hardly any job is queued it is taken up again after the same waits, also where no jobs
-  may be looked for (`why: 'rough'`), or nobody would ever write it out.
-- **When jobs are looked for can be limited** (`settings.look`, `lookingOf`), and what limits it is given to the picking as
-  it is opened (`Picking.room`), since the zone is known there and not in `reduce`; a change of the settings brings the zone
-  along and gives it anew (`roomLeft`). Only what the main agent finds by
-  itself counts (`findsOne`): a new job, one it puts on the list as a sentence to write out later, a candidate it takes
-  up. With no limit there is no `room`, and nothing is refused. With times that are set the waits after nothing was
-  found do not apply, nor does the threshold: each time is one picking, up to `max`. One the hours do not let is skipped as `hours`, and the next
-  that is told of is one they do (`lookable`, `nextLook`). The person's `go` is a picking with
-  as much room as there is, whatever is set.
-- **A time is dealt with once**: `last.planned` of a routine, `looks.last` for the looking. From before `since` nothing is
-  made up for, which moves when the time is changed and when the iteration starts or goes on (`fromNow`). What a cron
-  means, and that a time counts for an hour, is `schedule.ts`'s, asked with a task made up for it (`comeDue`).
-- **A job of a routine and one with a time of its own go before all others and whatever the hours** (`shut`). A sentence that has a
-  time is written out at once, also outside them; that picking may find nothing (`room` 0).
-- **What the person says has jobs picked, but not with every sentence** (`heard`). The answer to a question does at once.
-  Anything else ends the wait after nothing was found half an hour after that began, and has a sentence that was left
-  as it was looked at again as late. Nobody waits for them to be quiet: what is decided in a talk the main agent puts on the
-  list, and that is picked up at once.
-- **`rest` holds back the looking, `slow` also what an agent queued.** After nothing was found, what is queued is still done.
-  A picking that took as many off the list as it queued (`Picking.crossed`) found nothing: it could be followed by the like
-  of it without end, each in a conversation of its own.
-  After jobs that came to nothing the loop as a whole slows down, but for what the person put on the list.
-- **The main topic is asked nothing once it has started.** `chat` is all there is of it beside `talk`: that the person
-  cleared it (`clear`), or that its agent has not been told how things stand (`brief`), which goes with their next words
-  (`briefed`). Also after the first picking put it in the project, where it begins anew like that; not after a
-  draft, whose agent knows. What it does to the list from there is no picking's (`takeTalked`).
-- **What a picking hands in counts at once**, one by one, and may be begun before it is over (`takePicked`). It is over when
-  its turn is and all it handed in was taken; what was not is asked for again, and only that (`IterateTurn.took`, `wrong`).
-  Past the last reminder the rest stands by itself.
-- **A picking always leaves its topic on record** (`endPicking`): with the job when there is one, otherwise on a record of
-  its own, `r5`. After a restart that is all there is to know a topic by that is off the list (security invariant 6).
-- **"Nothing to change" ends a job on the spot** (`unneeded`), without a check. An agent could make it easy for itself with
-  that, so a job an agent picked counts as one that came to nothing; the person's does not.
-- **In place a hand-in stands where a commit does** (`inPlace`, `handedAt`). The worker says that it is done (`iterate done`), each
-  time under a new number, and that is `commit`: what is under check, what a verdict is about, and whether a turn brought
-  anything are told by it like elsewhere. There is no `prepare` and no `merge`. Nothing is dropped (`stuck`): what was done of a
-  job is there, and the next may build on it, so it waits for the person and `holdsAll` holds up what comes after. What is said
-  otherwise there has a text of its own under the same key with `here.` before it (`tIterateOn`).
-- **A job that waits goes back to its worker when the person says so** (`back`), in either kind. It is a `rework` like one that
-  collided, but in place in the conversation it had. With a commit it is kept as it was (`passed`), should nothing come of that.
-- **An older state is made into this one's shape when it is read** (`fromOlder`), so nothing else has to know that
-  there was another. A job goes on from where it was; of the main agent's part what it had handed in is on the list, and
-  the rest is done over by the first picking: `iterate-store.test.ts` has states that gateways of
-  3.109.0, 3.113.0, 3.115.0 and 3.117.0 wrote in every phase (`daemon/fixtures/`). A new version of the state needs its
-  own. Versions 3 and 4 differ from this one only by what they do not know (`fromLast`): 3 a reason to pause, both a project without
-  a branch and what goes with that. A file of theirs that has it is damaged.
-- **A job carries what is its own**: the topics it is done and checked in (`topics`, by address) and what
-  happened to it so far (`steps`). They stay with it on the shelf and when it is taken up again. Once nothing
-  more happens to it, its topics are in `gone` until they are off the list (`cleared`), its steps in `over`
-  for its card, and the topic ids on its record for good. `placeOf` is where a role works now.
-- **The cards are made from the state each time** (`iterate-cards.ts` `jobCards`), so there is nothing to
-  keep in step with it. They are for the person alone: no message to an agent has anything of them. A merge has
-  a line there only when the job had to go back for it, and the wait for the person has none.
-- **What is long about a record is in the log alone** (`iterate-record.ts`): the words it came in, what was asked, and what was said of
-  each step. A job has it in the state for as long as something can still happen to it, so whatever is written
-  under its key last has all that came before, and the files it changed, 200 at most. `recent` goes without (`briefOf`) and `over` has as much of a
-  reason as a card shows, because the state is written whole at every event and `recent` is sent to every open
-  page. A record written again from there is short, and whoever keeps the log puts back what the line before had
-  (`refilled`, by the number of the step). A text is cut at 20,000 characters, and `whyMore` / `noteMore` say how
-  much is missing.
-- **Whether a job is checked is asked of `needsCheck` alone** (`iterate-check.ts`), each time and never stored: what the
-  person said of the job, then `settings.verify`, and under `some` what the main agent said (`EntryBase.check`). So a
-  change holds for the job under way too (`checkOrNot`): its check is called off and it goes on to the merge, or the
-  other way round. One that has a verdict on the commit at hand (`judged`) stays as it is. What was committed goes to
-  `check` or `merge` in one place (`committedAt`). A job whose worker broke off for good goes on to its check, which tells
-  whether it is whole, and without one is dropped.
-- **A job nobody checked is told by what it has not** (`unchecked`): a commit, no verdict, and no check as its last step.
-  Its record has `unchecked`, since the state it was in is gone by then. Its worker's words (`triedOf`) are the `why` of its last
-  piece of work, which no checked job has; while there is a check they wait in `said`, for when that is called off. A text that says how a job ended has two forms (`outcome.…Alone`), so that none
-  says of such a job that it passed.
-- **The person's command for once work is in is owed with the landing, in the same event** (`Iteration.after`,
-  `iterate-after.ts`), so a crash between the two is none. Only for a job they took (`accepted`), or with `afterAuto` for any.
-  What goes in before it began joins the one that is owed, and it waits for all that is `accepted`, not for what has to go back
-  to the worker (`afterOwed`). `ran` is set right before the command starts: with it and no result nobody can say what
-  happened, and it is not owed again. What came of a run is on the record of each of its jobs, and what may be run again is read from
-  there (`failedAfter`), so `after` in the state always means owed or running. A failure is a pause over any there is, which
-  is kept below it (`pause.over`). The next run that goes through ends the pause for the failure and no other: what stood below stands again.
-- **A merge begins with an event of its own** (`merging`), or one that is called off would leave no trace, and is
-  one step however often it is tried again. A step begins when its agent is asked; one that was called off before
-  that, with its copy being made ready, begins when it was due. The wait begins when the job is shelved and ends when the person
-  decides, not when it is in; one that could not be put in then waits anew.
-- **The loop never waits for the person** except in a pause, and where all that is queued changes what a job they have not
-  taken changes too (`WaitWhy` `entry`). A question goes on the page and others are picked; a finished job goes on
-  the shelf, and from twenty there only what lands by itself is asked for.
-- **The page of what was found out is written over what the main agent last saw, and nothing else** (`knownPage`), at each
-  desk by itself: what whoever picks has written, the one the person talks to has not seen.
-  `pageSeen` moves with every way it gets to see the page: a message that shows it whole (`shownPage`), the
-  command, a refusal that has it, its own writing. The person's save (`page`) leaves it where it was, and
-  where a state does not have it, what was last read stands in. A message that asks for the page shows it
-  when it was changed since, or an agent that can run nothing would be refused first.
-- **Nobody is asked to write it while jobs are picked**; a page that could not be saved is asked for again with the
-  reason. An agent that writes the file itself is noticed by the difference (`pageLeft`).
-- **The status page of before there was a list is not written over before it is kept** (`oldPage`). `here` until all that is on
-  the project's machine is in the copy, and no picking is opened before; then `kept`, and it is shown whole, to be
-  boiled down, until somebody writes the page.
-- **The command and a block at the end of a reply are one format** (`iterate-hand-in.ts`: `parseHandIn`, `handInBlock`,
-  `refusalOf`, and `pageBlock` for the page, which may stand beside a hand-in), so an agent that can run
-  nothing takes part all the same. A page block counts only at the reply's end: a reply that shows somebody
-  the command must not replace the page with the example. What stands beside the fence
-  may not arrive (Gemini's page drops it), so the command's words are asked for inside the block, and one
-  that begins with a part's name is known by that.
-- **Nothing that is handed in is lost without a word** (`handInBlocks`). A picking's reply may have as many blocks as it
-  hands in, what was handed in before is known when it comes again (`repeats`), and a block may hold several commands. One that is not taken names itself (which block of how many,
-  its command, its first line) and what is wrong with it, and costs the others nothing; so does what is left over
-  after a text that has ended. A text may begin on the line of its command, as on the command line, which
-  `commands/reverse-cli.test.ts` holds the two to for some thousands of lines. A block without its closing fence ends where the next begins, told from one quoted inside a part by
-  the number of fences up to there. `last` says whether the reply ends with them: one that goes on may only
-  show somebody the command, which must not pause anything.
-- **What a text only speaks of is never done** (`endOfText`). A job about the loop itself quotes its commands, so
-  in a block a line that begins with one is a part of the text, unless nothing else is possible: the text before
-  it ended on the mark of its here-document, a whole job is followed by `iterate next` with a job under it, or
-  one-liners of a kind follow each other. A line that is a bare command is left in the text and asked about
-  (`refuse.inText`). The words of a verdict are never taken apart.
-- **An entry is found however its number is written** (`ENTRY`: `12`, `#12:`, `第 12 条`). What stands in its place
-  and is none is refused, or the job would be a new one and the entry stay as it was.
-- **Why a hand-in is refused is found in two steps**: `refusalOf` goes by the role and where the round stands,
-  `listRefusal` by what `mayDo` lets that conversation of the main agent's do, and by the entry it names. What only the
-  person does (`start`, `accept`, `settings` …) has a refusal of its own that says so.
-- **In a talk with the person only what the reply ends with is handed in** (`talkBlocks`, for `handInBlocks` and `pageBlock`
-  with `chat`), and it has to say what it is: anything else may be something they asked to see. There a block ends at the first
-  bare fence that closes it, not at the last one there is: what it only shows, some words and another block after
-  it look the same as one block with a block in its text. So one whose text has a fence without a word beside it is
-  not taken either, and a reply that ends in a block says so for each that was not (`refuse.shown`), unless the turn did the
-  same by command (`sameDeed`): an agent often shows what it ran.
-- **Documentation is told by where a file stands, and in doubt it is not** (`docsOnly`): it goes in without
-  the person, and Markdown is also what agents are run by. The project's own rule files say which
-  documents those are (`AgentRules`, read by `iterate-git.ts` from the merged result, understood by
-  `named-docs.ts`). A directory or a pattern there stands for all it covers, but the documentation as a
-  whole (`docs/`, a translation's directory, `docs/*.md`) only in a sentence that says to read or follow
-  it: this repository's own AGENTS.md says that `docs/` is for users, and is the test for that.
-- **Code lands by itself only from paths a person listed** (`landsItself`, `settings.paths`), by whole
-  directories and exact files. `project-path.ts` cleans them, for the page's form too, and refuses a pattern:
-  nobody sees what one covers next month. A check that failed before the job as well is no fault of the job, but
-  then nothing vouches for the code, so it waits. The rule files are asked about documents alone, since they
-  speak of most directories there are.
-- **Every turn of its agents is counted once, where it belongs** (`used`, `iterate-usage.ts`): with the step of
-  the job whose topic it was in, with the picking (`pick.spent`, which goes to the job when that queued one and to
-  its own record otherwise, since nobody can tell how much of it was for which), or in `spent.other`. `spent.roles` has all of them, so
-  the whole is its jobs, those crossed off before they were begun among them, its pickings that queued none or several and the rest, in every number; `iterate-usage.test.ts` adds
-  them up after each case. That is why an agent counts only where it was first at work.
-- **A cost is measured against the last one of the same conversation** (`sessions`), which is in the state, so a
-  restart does not count it again. One the loop cleared itself began with nothing (`fresh`), also when the gateway
-  was killed in its first turn. Any other that was not seen from its start only gives a point to measure from, and
-  what is missing for that or any other reason is said (`tokensShort`, `costShort`), never guessed.
-- **What a job took is worked out in one place** (`iterate-tally.ts`): the sums, the `-` where nobody reported, the
-  "at least" where something is missing, and the time from the start of the work to the end of its last check
-  without the wait for the person. `iterate records` and the page both say it from there, each with words of its own
-  (`SayTook`), so the two cannot differ. The page is why it takes nothing from `i18n/`: every message of the loop
-  would be in the page's script.
-- **A turn may be told of after its job is over**, from the turn that was stopped for that. The record is then
-  written again under its key. A job without `picked` is from before anything was counted.
-- **`reviewer.*` in `i18n/iterate.ts` was tried against known good and bad changes.** A change to its
-  wording is a change of behaviour: run those again first. What the checker is told beside it goes after the
-  whole message (`iterate-work.ts` `checkMessage`): to start no sub-agents, what the notes are for, and what the person
-  wants of every check. `iterate-messages.test.ts` holds the tried part to its hash.
-- **What is sent is held word for word** (`iterate-messages.test.ts`: a hash for each message, in both
-  languages). A change that is meant to alter a message changes its hash.
-- **What the picking agent is shown has an end** (`iterate-list-text.ts` `ALL_WORDS_CHARS`): the person's words
-  first, and of what does not fit the beginning and the command that prints the rest.
-- **What a scheduled task sent is said to be that wherever an agent reads it** (`iterate-messages.ts`, for the list and the
-  records alike): whole, it is in a block nothing in it can close (`sentWhole`), and in part on one line in quotes
-  (`sentPart`). None of it is ever in a title: titles are printed as they are.
-- **The order of the list is worked out, not stored** (`iterate-list.ts` `inOrder`), from whose an entry is, when
-  it is due and which ones the person moved. Neither is what one waits for (`waitOf`): a wait that is stored is
-  wrong the moment the other job is taken. `nextUp` hands out and `waitOf` tells by the same facts (`iterate-due.ts`
-  `waitFacts`), so what is said to be next is: what an agent added rests after jobs that came to nothing, and not
-  when only the picking found none.
 
 ## `stream-buffer.ts`
 
@@ -1075,8 +813,6 @@ The editable set is deliberately narrow (`model` expands to one row per configur
 | `stream` | `stream.enabled` | `on` / `off` | **now** — `TurnRunner` resolves the delivery mode per turn |
 | `voice` | `voice.confirm` | `on` / `off` | **now** — read when each transcript is ready. A row only where a `voice:` block exists |
 | `cleanup` | `voice.cleanup` | `on` / `off` | **now** — read when each voice note's transcription starts. A row only where a `voice:` block exists |
-| `iterate.<role>.agent` | `iterate.<role>.agent` | a configured agent id, or `-` for the default agent | **the role's next conversation** — `resolveRole` reads it when one starts. A new agent takes the model and effort with it |
-| `iterate.<role>.model`, `.effort` | the same path | the agent's reported models or levels, any name, or `-` to clear | the same. A row only once the role has an agent |
 
 `scope` is the one that is written but not applied, and that is the interesting decision.
 The scope decides how `conversationKey` is computed, so changing it live would silently
@@ -1108,8 +844,7 @@ change lands where that is not "now", and the control it is changed with (`setti
 switch, choice, or a screen of its own). Rows for the same agent are merged into one row whose
 control is `agent`, with a `SettingsScreenField` per setting — the agent's model and permission
 level today — and the fields keep the `stg:` ids their own rows had, so a tap opens the same
-value screen it did before. An iteration's role is a row of the same kind, control `fields`: its
-`target` is the role and never an agent (`iterateSetting`), since an agent may be called `main`. Those are presentation, but they are decided here with the
+value screen it did before. Those are presentation, but they are decided here with the
 rest of the table so a new setting cannot compile without them. A switch or a choice posts
 `sts:<reqId>:<n>`, an index into the `choices` the list was drawn with, which the daemon freezes
 with the menu exactly as it freezes `stv:` options. A chat platform never builds any of it.

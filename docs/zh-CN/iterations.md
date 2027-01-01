@@ -2,7 +2,7 @@
 
 [English](../iterations.md) | 简体中文
 
-旧版内置迭代的网页入口、`fleetherd iterate` 命令、`schedule --iterate`、`/setting iterate.*` 以及外部 MCP `iterate` 工具均已下线移除。
+旧版内置迭代的后台模块、`iterate:` 配置段、网页入口、`fleetherd iterate` 命令、`schedule --iterate`、`/setting iterate.*` 以及外部 MCP `iterate` 工具均已下线移除。旧配置中的 `iterate:` 段会被忽略并在启动时打印一行提示，`<configDir>/iterate/` 下的旧文件保持原样不读写。
 
 迭代功能现由随包**迭代插件**（`id: iteration`）提供：
 

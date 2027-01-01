@@ -153,8 +153,8 @@ this is web UI only.
   confirmed and new agents starts the former and puts only the latter on the card. That memory
   lives in the gateway's process and per conversation, so a restart or another conversation asks
   again; changing the setting, in either direction, forgets it too. `off` (or
-  `delegation.confirm: false`) starts your own agents' sub-tasks at once at any depth (including in
-  merging iterations) and posts the card afterwards as a record — and also skips confirmation cards
+  `delegation.confirm: false`) starts your own agents' sub-tasks at once at any depth and posts the
+  card afterwards as a record — and also skips confirmation cards
   for cross-session sends. Under `first`, a sub-agent of a
   sub-agent still confirms every time. Only you can change it — no agent command reaches it.
 - A caller outside the gateway can propose sub-tasks too, from a topic of its own, through the

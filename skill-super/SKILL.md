@@ -55,7 +55,7 @@ confirms every start, and can talk to any of them directly.
   absolute path; with `--worktree [name]`, the gateway creates `<repo>/.worktrees/<name>` on a new
   branch when the part starts (nothing is created at proposal time) and starts the part there. With confirmation on, they all land on the card waiting for the person, however far
   apart you send them; only the first waits a few seconds for the rest. With `delegation.confirm: false`,
-  each starts at once at any depth (including inside iterations) and the card lists what started. With
+  each starts at once at any depth and the card lists what started. With
   `delegation.confirm: 'first'`, once an agent is confirmed in this conversation tree, later tasks for it
   start at once in the top topic and its direct sub-agents, while two levels down (`SWITCH_DEPTH`) still waits.
 - `--model <id>` runs a part on another model from that agent's `/model` list — when the person

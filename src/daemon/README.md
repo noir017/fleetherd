@@ -76,19 +76,7 @@ session id, agy's conversation id). One conversation holds one session *per agen
 | `schedule-service.ts` | Scheduled tasks wired to the rest: a run as a bash process or a turn, the agent's `schedule` commands, the cards |
 | `schedule-outbox.ts` | The one way out for what a schedule posts: a card, a result or a notice, to the target or the task's alert topic |
 | `scheduled-runs.ts` | A scheduled bash run, while it goes, as a background task of the topic it posts to (the web UI's tray), and which topic may stop it |
-| `iterate-service.ts` | [Iterations](#iterations): asks `core/iterate.ts` what is due, does it, feeds the answer back; the hooks that tell it a turn is over, the messages to its three agents, their hand-ins |
-| `iterate-store.ts` | `<configDir>/iterate/<id>.json`, 0600 and atomic, one file each so a damaged one costs only itself, and `<id>/` beside it: the log, the evidence, the output of the project's commands. `STATE_VERSION` goes up when a field gets a new value, or a gateway that is rolled back takes the file for damaged. A file of an older version is written in this one's shape as it is loaded, and kept beside it as it was (`<id>.json.v3`): once, never written over, gone with the iteration |
-| `iterate-git.ts` | What an iteration does with the copies it works in on the project's machine: putting them at a commit, merging, the project's own checks, landing, keeping what passed, and commits that went around it |
-| `iterate-repo.ts` | The one repository those copies are working trees of: the way in for every command, making it, making it anew, and what an older version left |
-| `iterate-gateway.ts` | The way to those copies for one gateway process: none begins a command there once it is to stop, nor before what the last one left running is over |
-| `iterate-tree.ts` | The names of the copies (`copyDir`), and the scripts for them and their repository |
-| `iterate-strays.ts` | What an agent left running in its copy, for the log; none of it is ended |
-| `iterate-evidence.ts` | What a check left as proof, copied to the gateway: only what got here counts |
-| `iterate-topics.ts` | Whose topic is which: every one an iteration has or had, opening those of a job as its agents are needed, and the jobs' cards in the main one |
-| `iterate-page.ts` | `fleetherd iterate page` and `records`: the main agent's page of what it found out, written over what it last saw only, and what both print |
-| `iterate-panel.ts`, `iterate-view.ts` | The web UI's page: the only way to accept, end or delete one (security invariant 6). One iteration as a line, also for `fleetherd iterate list` and `show` |
-| `iterate-edit.ts`, `iterate-asked.ts` | Setting one up, its settings, Start and going on, with every check on that, for the page and for an agent alike. That agent: who may do it for the person at once, for whom they tap a card, and who is refused (security invariant 6) |
-| `shell-run.ts` | General shell command runner (local and remote): its own process group, a bounded output tail, and the full log on disk. Shared by scheduled `--bash` tasks, `agent-hooks.ts`, `quota-meter.ts` and an iteration's checks |
+| `shell-run.ts` | General shell command runner (local and remote): its own process group, a bounded output tail, and the full log on disk. Shared by scheduled `--bash` tasks, `agent-hooks.ts`, and `quota-meter.ts` |
 | `restart-drain.ts` | A SIGTERM with work in progress that cannot cross the restart — a turn of an agent on the gateway's own machine, a reply being put on screen (`ConversationTurns.atWork`), a scheduled run that is on no host yet, a command on the gateway's own machine or one still waiting for its host (`ScheduleService.runsHoldingRestart`): the bounded wait for it before the daemon stops (`Daemon.beginDrain` refuses new turns and holds the scheduler meanwhile). Everything else is handed over or carried (`handover.ts`), so most restarts do not wait at all |
 | `handover.ts` | A restart that leaves the agents on hosts running: on SIGTERM/SIGINT the registry lets go of every conversation whose agent runs on a host and is between turns or in one it can go on with (`ConversationTurns.turnSurvivesRestart`) (`ConversationRegistry.handOver` → `AgentFactory.handOver` → `AcpSession.handOver`), each host is handed over (`RemoteHosts.handOverAll`), and `handover.json` carries both to the next process, which takes them back before any platform starts (`takeBack`, the same chain). The runtime's half — the `initialize` answers, the session's options and background tasks — is `AcpSession`'s own and opaque to the rest; an agent whose definition changed (`agentFingerprint`) is taken back only to finish what it is on — a turn, the person's or its own, or live background work — with its harness, host and relay unchanged (`worthFinishing`), then restarts on the new one (`runsOldDefinition`, `respawnOnIdle`), and the host stops what nobody took (`RemoteHosts.endUntaken`). A turn crosses on its unanswered `session/prompt`: `acp-rpc-ledger.ts` numbers each connection's requests on the wire from where the previous process stopped, and the next process's reconnect turn adopts that prompt instead of sending one (`AcpSession.startTakeover`, `ConversationRegistry.resumeTakenOverTurns`); the old process's turn never ends (`neverEnds`), so it reports nothing and leaves the in-flight mark to the next. A permission or question the agent waits on crosses the same way: the ledger keeps the agent's unanswered requests, the stopping side is sealed so its card answers nothing, and the next connection reads them again first, to be put to the person by the turn taken over. What no agent has yet — messages queued behind a turn, a turn whose prompt never went out (`AcpSession.letGoOfTurnStart`), solo turns waiting, what a `/stop` kept — is taken out of each merger (`InboundMerger.handOff`, which keeps whatever arrives after it too), written as `inbox`, and put back by the next process once the platforms are up, behind the turns it carries on (`ConversationRegistry.restoreInbox`, `InboundMerger.restore`). A scheduled bash run on a host crosses as its `run` request: the stopping process leaves it unanswered (`Scheduler.stop` keeps it, `ScheduleService.letGoOfRuns`, `RemoteHost.handOver` `keep.run`), writes it as `runs`, and the next one claims the host's answer (`ScheduleService.takeBack` → `RemoteHost.takeBackRun`) and puts it in flight before the scheduler starts (`resumeCarried` → `Scheduler.adopt`), so it posts, records and wakes as any run; one it cannot claim — the handover ran out, the host's daemon was replaced — ends `lost`: recorded interrupted, and it still wakes |
 | `reverse-cli-shim.ts` | Guarantees `fleetherd` is on the agent's PATH; `selfInvocation` — how to re-run this CLI, shared with the tool server entry |
@@ -312,8 +300,7 @@ per_channel  → <platform>#<channel>
 per_thread   → <platform>#<channel>#<thread|>      (default)
 ```
 
-**A conversation can be closed to agents** (`ConversationHooks.overIn`: the topic of an iteration's finished
-job). `route` hands what the person writes there to `onWroteInOver` instead, past the gate and after a
+**A conversation can be closed to agents** (`ConversationHooks.overIn`). `route` hands what the person writes there to `onWroteInOver` instead, past the gate and after a
 recording is words, and lets only `/stop` and `/kill` through. Everything that starts a turn another way (a
 message carried over a restart, a sub-agent's report, a continue, a scheduled run) meets the same question in
 the merger's `runTurn`, but for the turn an agent is in already, taken back after a restart. A Retry button and
@@ -449,7 +436,7 @@ into a turn that may run for minutes.
 
 Every early return is a decision: no lane yet (nothing to point at); no `thread` (the address is
 the whole chat — renaming a group after one conversation is indefensible); already named (the
-once rule); a topic whose name says what it is for (`keepsName`, an iteration's; a plugin's topic keeps its name over `/new`, `keepSetup`); a naming call in flight (the model takes seconds, and the store records nothing until
+once rule); a topic whose name says what it is for (a plugin's topic keeps its name over `/new`, `keepSetup`); a naming call in flight (the model takes seconds, and the store records nothing until
 the platform accepts the rename); `autoRenameThread: false`; and the platform refusing (nothing is
 recorded, so the next turn tries again). The thread and capability checks run *before* the model
 call as well as inside `retitleLane`, because thread-less platforms otherwise paid one summary per
@@ -690,21 +677,6 @@ What each piece is shaped by, one line each:
   print. The wait is 10m by default, at most 1h, refused in words outside that range; when it runs
   out the answer says the run is still going and the run carries on — the output still reaches the
   conversation and the history still keeps the record.
-- **What a run comes to can go on an iteration's list as well** (`iterate` on the task; `bring`): a
-  command's output or the last reply of a prompt's turn, cut and labelled by `core/schedule-result.ts`,
-  whatever the chat hears of it. How much of an output was left out is counted in `raw`, the bytes as they
-  were written: as text, what is no UTF-8 is longer. It is put there in the tick the run ends, before
-  anything is posted and before an agent is woken with it, because those take time and a gateway that goes
-  away then would lose it. `bringing` on the task, written before the run, is what is left when that tick
-  never came: at the next start `recordCutRuns` writes an `interrupted` run that says nothing was sent,
-  unless the list has it all the same (`hasBrought`). So it is there once or the record says it is not, and
-  it is never sent again. What the record says of it is in the run's `error` in `history` and not in
-  `lastRun`, by which a repeated failure is told to be the same. The reply is that turn's own: one from
-  before the run, or of a turn the schedule did not start, is somebody else's (`daemon.ts` `lastReplyIn`).
-  Under `delegation.confirm: true | 'first'`, only `addFromPanel` and `editFromPanel` set which iteration and
-  an edit from a conversation may not change what a connected task runs (`assertMayChangeWork`,
-  [security invariant #6](../../AGENTS.md#security-invariants)). When `delegation.confirm` is `false`, an
-  authorized own agent may also pass `--iterate <id>|none` and edit connected work (posting a main-topic audit note).
 - **An ended task is archived a day later** (`Scheduler.tidy`, at start and hourly; the rules are
   `core/schedule-archive.ts`): out of `schedules.json`, which is rewritten whole on every run and read
   whole by every `list`, into the directory of its logs. Whatever reads a task by id goes through
@@ -744,414 +716,6 @@ into the task menu (`core/schedule-menu.ts`), and "◀ Settings" edits it back: 
 between `pendingSettingsMenus` and `pendingScheduleMenus` under the same reqId. Pause and resume are
 one tap; delete asks twice. Where there are no buttons, `/setting schedule [pause|resume|delete|run
 <id>]` does the same by typing and answers with the card.
-
-## Iterations
-
-One agent picks jobs in a project, a second does one, a third checks it by using it, the gateway
-merges and hands out the next, for days. `docs/iterations.md` is the person's page. The rules are pure and in
-[`core/iterate*.ts`](../core/README.md#iteratets): `reduce` is the only writer of the state, `stepsOf`
-says what is due. `IterateService` runs that and keeps nothing of its own that matters, so **a restart
-is: load the state and ask again**. Every step can be done again from its start, and an answer carries
-the `gen` it was started under and is dropped once that has moved on.
-
-```
-hook, command, click, timer ─► poke ─► pump ─┬─ a turn that was owed is over ─► collect ─► reduce
-                                             └─ stepsOf ─► send │ pick │ begin │ prepare │ merge ─► reduce
-a job the person took ─► land, beside it, one at a time in the copy the gateway merges in
-```
-
-**Where jobs are done** is an `IterateSite` (`iterate-site.ts`): copies that are merged (`iterate-git.ts`), or the project's
-directory itself (`iterate-place.ts`, `inPlace`). The second gets nothing ready and merges nothing, and the gateway never looks
-at what is in it: `reduce` takes a job from `work` to `check` or straight to its end, so none of the steps, queues and looks at
-the project below is there for one. `siteOf` is either, `copiesOf` the first alone. Its agents all stand in one directory, so
-there is one line, and a job that is not over (`holdsAll`) holds up the rest.
-
-**When a turn is over** is the question that goes wrong first. A hook fires before its turn has
-unwound, one can be missed, and a restart forgets them all. So a hook only means "look in three
-seconds", everything is looked at again once a minute, and what decides is the registry: no turn, no
-open question, no automatic continue waiting, nothing being said out of turn. An agent's own
-background work is waited for half an hour at most, and only while the turn has nothing to show for
-itself. Work the agent waits on (`BackgroundTask.holds`) keeps its turn open, and so do sub-agents it handed work to, without an end: it has a turn
-of its own when it is told of theirs (`Delegation.awaitsSubAgents`). A server or a build it
-left running does so only while nothing is committed or handed in. A hand-in ends the wait.
-
-- **A failed turn is that turn's failure, not the job's.** It is tried again after 1, 5 and 15 minutes.
-  The worker goes on in its conversation, with whatever it committed, and the other two begin again. That
-  covers the silence watchdog ending an agent that answered long ago and hung on a sub-agent of its own
-  (`sent no update for 600000ms`). What was handed in before the turn broke off stands. When the tries
-  are used up and the commit is there with nothing beside it, the check decides whether it is a whole job.
-- **A machine that is away is waited for**, with nothing counted, and neither is a copy that cannot be
-  read in the first five minutes: a link takes that long to be known as down. A machine or an agent
-  that is gone from the configuration is a pause, because it does not come back by itself.
-- **Each copy is used by one at a time, and no copy waits for another** (`inCopy`). Preparing has `work/`, a check
-  `check/`, merging and landing `merge/`, and showing the main agent the project `main/`, with the message to whoever
-  picks. So a merge waits for nobody's turn: `merge/` is the gateway's alone. A step is called off when what is due
-  changes under it; a job being landed is not. Two things have a queue across all of them: the look at the project
-  (`sync`), or two would report the same commit twice, and what is written that all copies go by, which
-  `IterateRepo` sees to itself (`shared`).
-- **One merge at a time into a project, whichever of its iterations it is for** (`inProject`): inside the turn for `merge/`,
-  first come first served, by machine and directory. It is for the project's checks: beside each other, whoever comes
-  second finds the branch moved on and has all of them run again, three times over until it gives up. Nothing would be
-  lost without it, since nothing goes in but forward. Whoever waits is in `queued`, which the page shows (`queue`) and
-  nothing else goes by; one whose job is called off leaves at once. It is not on record: after a restart everybody
-  queues again. The command for once work is in runs in the same turn, so that of two iterations' never go on together.
-- **What went in is shown to the main agent as soon as nobody is at work in `main/`** (`catchUp`): not by the merge, as
-  it was when both used one copy, and never under an agent that is reading there.
-- **With several lines each has its steps done beside the others'** (`takeNext`, `takeBeside`): one that installs or is checked for
-  half an hour holds up none of them, and neither does it hold up what is no line's, the main topic and the picking. A lane (`laneOf`) has
-  one step at a time, whatever is asked meanwhile, or a message would go out twice; what it is at is in memory only, so a
-  restart asks anew. What all lanes share has a queue: `merge/`, the look at the project, and opening topics, since one that
-  another lane has just opened looks like one that a crash left over (`leftOpen`).
-- **Picking goes on beside a job, the gateway's own steps do not, while there is one line.** One pump does them one after another, a job's before
-  the picking's. Three things are waited for each by itself, and none calls another off.
-- **A merge holds up nothing but its own line, with one line too** (`takeNext`): it has the project's checks to run and can be behind
-  another iteration's, which may be hours. Jobs are picked meanwhile, what was said in the main topic is taken, and
-  other lines go on. It is the one step that is done beside the pump there.
-- **The main topic is put in the project with the first picking** (`seatMain`), without a word: nothing is asked there
-  any more, and what a person writes in a topic no agent was put in gets the default one, in its own directory. Where
-  there was a draft its agent is there already, and stays.
-- **After Start no turn of the loop's runs in the main topic**, and nothing of the loop waits for the talk there to go quiet: it picks
-  and hands out while the main agent answers. That agent reads the copy in `main/`, so a picking that begins
-  meanwhile takes it as it is (`showMain`).
-- **Only the person clears the main topic** (`clearChat`), at once, with no turn before it or after it. The state says
-  what is still to be done (`Iteration.chat`): `clear` until the conversation is a new one with the role's settings, which
-  the next gateway process does if this one goes away, and `brief` until the agent has been told how things stand,
-  which goes with the person's next words. That process does it before its platforms start (`clearAsked`): words
-  that came first would go to the old conversation and count as told. An older state's clearing is finished the
-  same way, unless its agent was in the new conversation already.
-- **What the main agent does to the list from there is taken as it comes**, by command, or as the blocks at the very end of its reply
-  (`takeAll`). It is owed no answer and gets no reminder; what came of the blocks is posted for the person to read (`answerChat`).
-- **What a picking hands in is taken one by one**, by command as it comes, or all the blocks of its reply at its end
-  (`takeAll`). Each is answered at once, and a job is on its way as soon as it is on the list.
-- **A check that is called off is stopped at once** (`partsOver`, `callOff`): the state is at the merge by then, so what its agent
-  still hands in is refused, the copy that was made ready for it is given up (`gen`), and the merge waits for neither. It is told by
-  the change of the state and not by who asked, since a setting does it as well as the switch of one job.
-- **A stop is a pause, or with several lines the end of that one's part until the person says so** (`IterateLine.stopped`). `/stop` on the agent whose turn is owed pauses the iteration, or the loop would
-  start it again behind the person's back. `/clear` there sends it the whole message again.
-- **A gateway that is stopping** (`hold`) takes in what ends and begins nothing. The project's checks
-  are cut off and run again. The turn of an agent on a host goes on into the next process like any other
-  (`handover.ts`).
-- **One gateway process at a time in the copies** (`oneGateway`, `iterate-gateway.ts`). Once `stop` was called no other command of its is
-  begun there, whatever step is half done. A step goes on by itself otherwise, and one that fails since the next process
-  has the copy by then is done again from its start (`mended`): it cleared the worker's copy under the worker, whose commit was
-  gone or could not be made (2026-12-25). What is still running as the process goes away is on record, on this machine in
-  `running/` beside the iteration's log, and the next process begins with nothing in the copies before it is over. It is
-  waited for and not ended: it may be moving the person's branch. On a host the helper ends it, when the link is handed over
-  or another process connects.
-
-**The person's command for once work is in** (`settings.after`; `runAfter`) comes right after the landings, in the same queue
-for `merge/`, so nothing is merged while it runs, and nothing else waits for it. Where it runs is said in one place,
-`AFTER_IN` of `iterate-git.ts`: put at the commit with its dependencies like anything that is judged there, and emptied afterwards.
-
-- **Until `begins` was asked it did not run**, and whatever went wrong is tried again like a landing (`afterFails`): the
-  machine is waited for, an install that fails is tried again three times, and a job taken meanwhile goes in first.
-- **From there on it is never started again by the gateway.** That it is begun has to be on the disk first, and synced
-  (`IterateStore.holds`), or it is not. An answer that does not come is a failure that says so: the
-  link to the host is gone for good, or the process is. The next process finds `ran` with no result (`start`). One that goes on
-  without its gateway is waited for first (`afterLeft`), at the head of the queue for the copies and shown as running: whoever
-  opens a copy next ends what still runs there (`endUnfinished`), in the middle of a deployment too.
-- **A restart waits for it** (`commandsRunning`, `restart-drain.ts`), as for a scheduled command on this machine: a check can
-  be done over, this cannot. Deleting the iteration ends it, which goes on record at once (`remove`), because the deletion can hang on a machine that is away, or fail; pausing and ending do not. An iteration that has ended has nothing to pause: there a failure
-  is told in the main topic alone.
-
-**What it may do to the project** (`iterate-git.ts`, where each rule stands beside its command). The
-person's repository is read, and written in three places: refs of its own under `refs/iterate/<id>/`, the
-branch on the remote, and the branch in the repository when there is no remote. Never by force, never
-over changes, never through a hook or a setting of theirs. Everything else happens in one repository
-without a remote on the project's machine, and in working trees of it:
-
-```
-~/.fleetherd/iterate/<id>/
-  repo.git                    bare; its objects are hard links to the project's
-  repo.git/fleetherd/         the same repository as the gateway goes by it, with a configuration of its own
-  repo.git/worktrees/fleetherd-<copy>/   what git keeps of one copy; any other name in there is a tree an agent added
-  main                        read by the main agent, at both its desks
-  merge                       the gateway's alone: merging, and the project's checks on the result
-  work, check                 the worker's and the reviewer's; work-2 and check-2, work-3 and check-3 for further lines
-```
-
-`copyDir(name, line)` is the one place that makes these names, and `COPY_DIRS` has all of them. An agent there can still
-read the machine's git credentials. That there is no remote keeps it from pushing by accident; commits that came from
-there and went in around the program are found afterwards, and pause it.
-
-**All copies share what git keeps, and an agent can write to it from any of them.** What follows from that:
-
-- **The gateway's git goes by none of an agent's settings.** `git config` in one copy sets it for all, and so do hooks.
-  `GIT_COMMON_DIR` is `repo.git/fleetherd` for every command of the gateway's: links to all of the repository but its
-  configuration and its hooks.
-- **Nor does the next job.** Where a worker or a checker begins, the agents' settings and hooks are put back to what the
-  repository was made with (`SETTLE`), and the setup that runs next makes the project's own again. While another agent is at
-  work they are put back to what the setup before that one had made of them (`fleetherd/setup`): that agent commits by the
-  project's hooks and filters, and an install takes minutes, or fails. In between, what they set stays, unless nobody
-  can read it any more. That configuration does not say that the repository is bare: with
-  `extensions.worktreeConfig`, which git's own message tells an agent to set, that went for every copy, none of them had
-  a working tree any more, and each job after that came to nothing.
-- **Every job has a branch of its own, and the project's branch is checked out nowhere.** git has a branch in one tree
-  only, and moving one under a tree that has it makes all that is new look like changes of whoever sits there. So `main/`
-  is at a commit on no branch, and before the gateway moves a branch, whoever has that checked out is put at the
-  commit it was at (`MOVE`), holding the lock git takes for that: they may just be on their way to another branch. The project's branch moves when a job is prepared or handed back, never in between: what a
-  worker merges is then what its job is compared with. **With several lines it moves under the others**, so the
-  files of a job are told from where it left the project last (`leftAt`), not from its `base` alone, and a worker that only took in what others
-  put there has committed nothing. It never moves back: a line that asked for the latest commit a while ago may come after one that
-  was told of a later one (`newest`).
-- **Clearing away for one copy must not reach into another** (`SETTLE`). A lock is deleted when nobody took it for two
-  seconds, since git holds none for that long; one that comes and goes is somebody at work. Its time tells, never its
-  inode: most file systems give the next file of that name the number of the last. A working tree an agent
-  added goes when nobody of the iteration is at work, when its own files are gone, or with the copy it stands in: the
-  agents are told to compare with the old code in such a tree, and one may be in the middle of that. Those of the
-  gateway's are never dropped, and are locked against `git worktree prune`.
-- **What a setup left beside the commit is ignored in all copies** (`INSTALLED`), by one file in which each copy has a
-  part of its own, written anew with each install. Lines that somebody else put there stay.
-- **`git stash` is shared**, which the worker is told.
-
-**Commits that went around it** (`foreignIn`) cannot be told by which copy has them any more, since every commit is in all
-of them. So it goes by who put one there (`MADE`). What is on any branch or on record in any copy counts as an agent's, but
-
-- the gateway's own merges: `refs/iterate/landing`, and all that `merge/` was ever at,
-- all the project was ever seen at (`fleetherd/mains`, a line for each). A copy stands at a commit of the person's until it
-  is next used, and its record names that for months. Whoever takes theirs back, words it better and puts it there again
-  was reported for it while only the project's latest commit was left out.
-
-What was once found in the project of an agent's is on record too (`fleetherd/around`): it is among those the project was
-seen at, and has to be found again when the person took it out and it is back. This takes in what is committed in
-`main/`, which it did not with three clones. When a tree, a clone or a whole repository goes, the commits made there go on
-record in `repo.git/logs/HEAD` first (`NOTE`), or nothing would know them when they turn up; a job's commit has a ref of its
-own as well (`refs/iterate/item/<n>`), for good.
-
-**Of several iterations on one project each looks for what came from its own copies.** Two agents can make the same change, and one
-that the gateway merged for another iteration is then like one of here (`besideOf`, from the records of all of them,
-those that ended included). What is excused is what such a merge itself brought, its second parent without its first.
-Not all that is behind it: a job of the other may have begun from the very commit that an agent here pushed. A merge
-that is not on record yet, because the gateway was cut off in between, is known by the job it is of. The iterations
-share nothing else but the person's repository, where each writes under its own `refs/iterate/<id>/`.
-
-**A job is held to the places its iteration may change** (`settings.only`) by the names in its diff, both of a file that was
-moved, whenever there is a new commit, whether that is checked or not (`core/iterate-reduce.ts` `committedAt`). A merge can still end up elsewhere, in a
-file that somebody moved meanwhile: that one waits for the person whatever may go in by itself (`mergeItem`). The three
-agents are all told: a worker that is not would keep to the project's rules and bring the changelog along, and a
-reviewer would send the job back for leaving it out.
-
-**What is checked is in the person's repository**, as `refs/iterate/<id>/job/<n>`, from before its checker begins until its
-job is off the list (`keepResults`). It is the only copy that no agent works in. All of `~/.fleetherd/iterate/<id>/` can go
-and what waits for the person can still be taken, and a checker that wrecks the repository and passes the job costs
-nothing. It is looked at with every look at the project, for what is missing and for what is over, so a gateway that went away
-in between is made up for, and once when a gateway starts, for the iterations that rest, are paused or are over and do not
-look at theirs. A job that is under way again keeps its earlier one. Where one cannot be kept (a full disk, a directory of
-another user's), the job is not held up: it goes in if it may. If it would wait, it is on the shelf as blocked, with the
-reason, so that the person knows it is in one place only, and it is tried again each time.
-
-**An iteration of 3.117.0 or before has three clones**, and goes on without a pause. The order is what makes it safe to be cut off
-anywhere: first what waits for the person is kept in their repository, and nothing is touched while that fails; then
-`repo.git` is made beside the clones; then each clone becomes a working tree when it is next put at a commit. Until
-then a clone is used as it is, so a worker in the middle of a job notices nothing (`at` in `iterate-tree.ts` tells one
-from the other). What was committed in a clone goes on record before it is deleted. One that is broken, or leads
-elsewhere, is not read, and what only that had is said to be lost in the log.
-
-**A copy holds a commit, what was installed for it, and nothing else** (`IterateCopies.place`). Each time
-one is put at a commit, everything in it is deleted, what git kept of it is written anew, the commit is checked out, and the setup
-command runs from its start: what a check says, or the checker sees, must not depend on what the copy was
-used for before. A build directory of the job before made a broken job pass and a good one fail
-(2026-12-23). What was installed is no exception. An older version kept it for as long as it could tell that
-nothing had changed, and was wrong in one more way each time it was looked at: `npm ci` builds a
-`binding.gyp` from the project's own code, a requirements file names another one, `git clean` does not look
-into a submodule, and a setup that only starts something leaves no file to go by. So do not bring that back;
-what makes an install quick is the package manager's own cache. A job has it run three times (worker,
-checker, merged result), and once more for each time its checks are run without it. The one that is not done
-over is for the main agent to read `main/` at the commit it is at already (`stands`); nothing is judged there. What was
-installed takes most of the room, so it goes when it is not needed: from `merge/` with the merge, from `work/` and
-`check/` when their job is over (`leave`), which leaves the code there and what nobody committed.
-
-Within one run the checks share what they make, so a check that is run again is run with those before it.
-Nothing outside the copy is cleared: a global cache, a database, `/tmp`, a server that a check left running.
-That a check passed once is not kept either: whether a failure is the job's is found out by running it
-without the job, there and then. An install that fails is judged the same way (`equip`): it is the commit's
-doing only when the project installs without it at that moment and it fails once more, or a network that was
-away for a minute would cost a job.
-
-**Nothing goes into what is not the iteration's own** (`guarded`). An agent can put a link to the project in the place of
-its copy, of the repository, or of something git writes to in that, and a `.git` file, `commondir` or `alternates` do the
-same without a link. What is done to the copy is done to the person's repository then: their `config` and `HEAD` were
-written over that way, and their index deleted. So every git command and every script for a copy runs behind
-one check that all of it is its own (`OWN` and `at`, `iterate-tree.ts`): a copy's `.git` may lead to this iteration's `repo.git`
-and nowhere else, and that may have objects from elsewhere only where the project itself does. A repository that is not is
-given up, and before anything is read from it for the new one, all that leads elsewhere is taken out of it (`SALVAGE`): the
-link, never what is behind it. A copy that is not costs that copy alone. Links in `hooks` are left alone: many a project's own setup makes them. A setup that writes to `.git/hooks` by that name fails, since `.git` is a
-file in a working tree; `git rev-parse --git-path hooks` names the place in either.
-
-**That a job is in is never told by its commit alone** (`foundIn`). One that is in the project already was put there by the gateway,
-which was cut off before it said so: there is its merge, with that commit as the second parent. Or the person put it there, and takes it. Any
-other waits for them, and one from before the job began has nothing of the job's in it: that is `blocked`, whoever took it. An agent can leave the
-worker's copy at a commit of the project's, and what was then taken for the job's went down as merged with nothing in the
-project (2026-12-25). So a copy that is back where the job began has no new commit to check either (`committed`): the one that
-was checked stands, and is had from where it is kept.
-
-**A repository nothing works in any more is made anew, all of it** (`mended`), when that check, git or a deletion fails in
-it for the second time: the first may have been an agent's git at the same reference. Trying again later would meet the
-same, and the ways an agent can leave one in are more than can be put right one by one. The new one is whole before it
-takes the old one's place, so a project that cannot be cloned at the moment costs nothing. What the person's repository
-cannot fetch from it counts too, if a look says that it cannot be read (`give`, `SOUND`): one damaged object of one
-job would keep all others from going in. Of what is damaged, each commit that can be had is brought along by itself.
-
-The copies follow into the new one (`FOLLOW`): each keeps its files, its branch and its commit, though nothing is staged any
-more, so an agent at work in one goes on. A gateway that goes away before that is done leaves the old one beside it, and
-the next process does it then (`settleIn`, once in each). Where nothing of the old one is left, the worker's copy gets
-its place again at the commit that was checked last, or the one the job began from, with its files as they are
-(`IterateCopies.work`): what it had committed since is there to be committed once more. So a job under way is lost with its
-files alone. The checker's copy needs none of that, since it is made anew every time it is put at a commit, and the main
-agent's is shown the project again (`adrift`). What cannot be deleted of a copy, as files of root's that a container left,
-stays beside it as `<copy>.old-<n>`, named in the log. When no repository can be made the step fails with a sentence for the
-person (`copy.stuck`), which its record and the pause after five of those show. What it is made on is the project's latest commit as
-it is on record (`CopiesOptions.main`), also in a process that has not looked at the project yet: with none git takes the
-person's HEAD, and a gateway that started with a job waiting and looked at that first made the repository anew, under whoever
-was at work. Deleting an iteration never waits for a file it
-cannot delete, nor for a project that is gone: the page says what is left, and where.
-
-**What an agent leaves running** (`iterate-strays.ts`) is written to the log and left alone. The gateway sends
-no signal to a process it found by looking. The first agent to need a tunnel, a build daemon or a terminal
-multiplexer is the one it comes up under, with that agent's environment and directory, and everybody on
-the machine uses it from then on; a search that ended what it found took other people's services with it
-(2026-12-23), and no rule by name, parent or command line made that safe. So the agents are told to stop
-what they started. When a part is over, and again before its copy is used, there is one line for each process
-that has the mark of an agent of this copy (`agentMark`), works in the copy and has lost its parent, the
-first time it is met, with its command line masked. A look that fails is one warning.
-
-What the gateway does end is what it started and can name. An agent's process and a command that is called
-off or runs too long are ended as ever, by their own process group. A check that a gateway did not see the
-end of would go on in the copy where it is run again: on this machine its process and when it began are on
-record beside the copy while it runs (`<copy>.run`), and the next gateway process ends that process group,
-if its shell is still that very one, before it touches the copy (`endUnfinished`). A host's helper does it by
-itself as soon as another gateway process connects (`remote/daemon.go` `resetAll`). It asks with SIGTERM, as
-a gateway that stops in good order does here: a program that ignores that, under a shell that does not, can
-outlive its check in both cases, and is not looked for.
-
-**A job has two topics of its own**, its worker's under the main one and its checker's under that, and each picking has
-one beside them (`iterate-topics.ts`). Each is opened by the message that first needs it, after everything else is ready: in a
-topic no agent was put in yet, a person's message would start the default one in its own directory. One that
-is opened is on record before it is used, and one that a crash left between the two is found again, because
-every other topic under these has an agent (`leftOpen`).
-
-- **While a job is under way** its topics are gone back to for every rework and recheck. One the person
-  deletes is opened again when it is next needed, and with the worker's the checker's too, which would hang
-  under nothing. The main one gone is a pause.
-- **When nobody works on it any more**, waiting for the person included, no agent starts there
-  (`overIn`; [Routing](#routing-binding-and-conversation-keys)) and those that run are ended (`clearAway`).
-  A turn the person began before that is let finish, and the next job's copy waits for it (`busy` looks at the
-  former topics too). Its questions are called off: the topic is about to go, and nobody would see them.
-- **When it is over**, its topics go off the list, after what was opened under them, and a picking's as soon as that is. `retireThread` says
-  whether one can go: not while a page may have it open. It is asked again every minute. Until then the row
-  says `over`, which the page does not draw, and which neither asks for the person nor holds a place in a full
-  list.
-- **Nothing of a topic may be looked up by the role alone.** Between jobs, and before the first message of
-  one, there is none. The quota is asked for by the conversation that desk had last (`lastRan`), which is
-  kept for that long after its topic is gone.
-
-**What waits for the person is tried against each new commit of the project** (`checkShelf`), by whoever that is from: a landing and every
-look at the project ask for it, and with nothing going on the sweep looks every ten minutes (`watchProject`), one look at a time.
-`git merge-tree` says yes without a working tree (`goesOnto`). Its no is not believed: it does not know what `.gitattributes`
-says of merging, and a git before 2.38 cannot answer at all. So the merge is made then, in `merge/`, without the project's checks
-(`collides`), and that gives the files and the commits that changed them. What was found is kept in memory alone, by job, commit and
-commit of the project. Nothing is taken off the shelf while nothing is begun: paused, ended, or outside the hours.
-
-**A line there is no more of leaves its copies when its job is over** (`dropLines`, `IterateCopies.drop`): first what git kept of each, with its
-commits noted as an agent's, then the directory. Each gateway process looks once for what the one before it did not get to.
-
-**The card of a job** is a message under a name (`SendOptions.card`), sent again whenever its text is another
-one, and once for each when the gateway starts. The web UI edits the one that has the name, or posts it. No
-message id is kept: a crash can lose the last seconds of a transcript, and the id with them is given out again.
-
-**The page of what was found out has one copy**, `status.md` beside the copies, and two writers: the person on the web
-page (`iterate-panel.ts`) and the main agent (`iterate-page.ts`, by `iterate page` or a block at the end of
-its reply). Both go through `IterateCopies.writeStatusPage` with the version they read (security invariant
-9). For the main agent that version is only half of it: the gateway reads the file and first compares it
-with what this agent last saw (`core/iterate.ts` `knownPage`), so what the person saved an hour ago is
-noticed like what they save between that look and the write. The agent never handles a version. What a block
-could not save is asked for again in the next message, and in the main topic told to the person: the agent was not there to
-read the refusal. A conversation that is cleared has seen nothing of it. The file is not hidden from an agent that writes it itself, and a turn that ends with it
-changed counts as having written it. What an iteration of 3.116.0 or before had on it is kept beside the log as
-`page-before-list.md`: what the state had as that is taken over, and what is on the project's machine before the first
-picking is opened (`IterateStore.keepPage`). Where that fails nobody is asked to boil it down, and the failure is tried again like any other.
-
-**A state of an older version is read into this one's shape** (`IterateStore`, `core/iterate-older.ts`). The copy of
-the old file is on the disk, whole, before anything is written in its place; until then a crash leaves the old one,
-which is read again. Where no copy can be kept the file is left alone and the iteration is not loaded, which the page
-says: a gateway that is rolled back does not read the new shape, so the copy is the only way back.
-
-**The records are only in the gateway's log** (`log.jsonl`), and `iterate records` reads them from there. What was
-asked and why each step went wrong are nowhere else once a job is over: the state and the pages of
-`/api/iterate/records` have the short form, and `IteratePanel.record` gives one whole
-([`core/iterate-record.ts`](../core/README.md#iteratets)). A record written again from the state is filled up
-from the line before in `IterateStore.append`, the one place that writes the log.
-
-**The list of jobs is changed from the page through events of its own** (`add`, `move`, `cross`), after `mayDo` said yes
-and in the same tick as it was looked at (`iterate-panel.ts` `performOnList`). What is gone or begun by then is a
-conflict and changes nothing. What an entry waits for is worked out for each reading (`entriesOf`), so taking or
-declining the job in its way is all there is to do. A topic's row has only how many entries there are in each state: it
-goes out to every open page with every change, and the list itself is read when the row or ten seconds say so.
-
-**What a connected scheduled task brings** (`bring`) is one more rough entry, in the task's name, taken in every state
-but `ended`. While nobody did anything about the one before, it takes that one's place (`core/iterate-entries.ts`
-`bringEntry`): under the same number as long as nobody was told of that, and under a new one after, which is what has
-jobs picked for it. While jobs are picked it is always a new one: whoever picks can look the list up in the middle of
-it, and what they write out by a number has to be of the text they read there. One that is gone is refused, and they
-are told to look again. The same text again changes the time and nothing else, or a task that runs more often than a
-picking takes would have jobs picked without end. A picking under way keeps the one it was shown beside the latest,
-until it is over (`onlyLatest`). What it was shown is settled as its message is put together and not as that is `sent`
-(`tellList`, `deliver`): a result that comes between the two would else stand under a number whose old text it is
-about to write out.
-
-**What it does by the clock** is worked out from the state each time ([`core/iterate-when.ts`, `iterate-routine.ts`](../core/README.md#iteratets)),
-in the zone of the schedules (`deps.tz`), and there is no timer for it beside the pump's: that wakes at the next time
-there is, and the look around once a minute finds what it missed. What has come due is put down before anything else is
-done (`takeDue`), a routine's job with it in one `reduce`, so a gateway that is killed there neither loses one nor does it
-twice. A picking that is for a time (`Picking.look`) has dealt with that only once it is over: when nobody could pick,
-it is due again within the hour. Where jobs are not picked at the start, the main topic is put in the project by itself
-(`seat`), for the person to talk there; it holds up nothing and is tried again each minute. Hours that end when they begin,
-and times to look for jobs of which none is within the hours, are refused when they are set, whichever of the two is
-set last (`timesProblem`). A change of the limit counts for the picking under way too (`roomLeft`).
-
-| while it is | jobs looked for at a time | a job with its time | a routine |
-|---|---|---|---|
-| a draft | not, and nothing is noted | written out and done after Start | not, and nothing is noted |
-| paused | skipped, noted as `paused` | waits, and is done once it goes on | skipped, noted as `paused` |
-| ended | not, and nothing is noted; from now on when it is started again | stays on the list | as with a draft |
-| without its machine | once it is back, if that is within the hour; else `missed` | when it is back | comes on the list at its time and waits there |
-| short of quota | the picking is opened, and its message waits | waits for its worker's quota | comes on the list and waits there |
-| at 20 jobs that wait for the person | as ever, for what lands by itself alone | done | done |
-| at 25 | paused, as above | as above | as above |
-| slowed down after jobs that came to nothing | all the same, but what it queues waits | done | done, and `unneeded` counts for nothing |
-| outside its hours | once they begin, if that is within the hour; else skipped within a minute, noted as `hours` | written out and done | done |
-
-**What the person wants of every job and of every check** (`settings.rules`) stands in the first message of each
-conversation, wherever one begins: a rework in a new one, or one that lost its conversation. A message into a conversation
-that has it does not repeat it, and a change to it counts from the next that begins.
-
-**What the agents use** goes to the state and the log as each turn ends (`used`), by the conversation it was in
-and not by what is due: the turn that was stopped with a job tells of it when the job's record is already
-written. The rules are in [`core/iterate-usage.ts`](../core/README.md#iteratets).
-
-**Who may do what** (security invariant 6). Start on the page is the yes for the three agents chosen
-there, whose topics are opened without the card. Whatever those propose waits on the card at any setting
-(`Delegation.underIteration`), no other conversation can write to them (`Delegation.child`,
-`cross-session.ts`), save to the main agent in the main topic (`notHeard`), nor time anything into them (`ScheduleService.assertNotIteration`), whatever became of the
-job a topic was for, and no reverse
-command accepts, ends or deletes one. `iterate new | set | start | resume` go past the service to `askIteration`
-(`iterate-asked.ts`): `leaveOf` says who may, before anything is waited for, since the turn that asks may be over by then; a planner looks at what is to be done and
-says it in rows; the card shows those, and after the tap the planner looks again and has to come to the same ones, or nothing
-is done. The rows are what the main topic is told as well. How a setting is typed is
-[`core/iterate-typed.ts`](../core/iterate-typed.ts)'s, what it may be `core/iterate-request.ts`'s, for the page too. The page is written by its own main agent
-alone. The worker is not shown the direction, the page, the list or the records (`look`): that spares it what the
-person wrote there for the check, and how a job is checked, which the list and its record have. It stops nobody, since
-the files are its own user's.
-
-`iterate-service*.test.ts` run the loop against real repositories with scripted agents, and take the
-gateway away in every phase. They are several files because the tests of one run one after another; what they share is
-`iterate-world.test-helpers.ts`; `iterate-flow.test.ts` is about picking several jobs beside one that is done, and
-`iterate-chat.test.ts` about the main topic, `iterate-asked.test.ts` about what an agent does for the person, and `iterate-many.test.ts` about several iterations of one project and one that is
-kept to some directories. The copies have three: what one has to be is in `iterate-git.test.ts`, what they
-share in `iterate-repo.test.ts`, and how three clones become that in `iterate-moved.test.ts`.
-`iterate-lines.test.ts` and `iterate-lines-git.test.ts` are about several lines and about what waits while the project goes on.
-`iterate-restart.test.ts` has the next gateway process come while the last one is in the middle of a step, and `iterate-gateway.test.ts` is about
-what that one leaves running. `iterate.integration.test.ts` does them through the real helper.
 
 ## `TurnRunner`
 
@@ -2005,7 +1569,7 @@ event that does arrive is **logged** rather than dropped silently.
 
 `AgentStreamHandlers.onTurnUsage` is told once, before the conversation reads as idle, for every turn the
 agent got, however it ended, and for every stretch it worked with no turn open. `TurnRunner` passes it on to
-`ConversationHooks.onTurnUsage`; iterations are the one thing that counts it so far. The prompt's answer has the
+`ConversationHooks.onTurnUsage`. The prompt's answer has the
 tokens and is read before anything about it can throw (`createTurnPromptDriver`). What the harnesses do, recorded
 on the real adapters on 2026-12-24 (claude-agent-acp 0.119.2, codex-acp 2.5.0) and replayed in the test:
 
@@ -2418,9 +1982,9 @@ text the gateway puts in front of the work tells the model what kind of job this
 the job, and no wording avoids that. A change that adds text to what an agent receives needs to say
 why the harness could not carry it.
 
-#### The eight things the person did not type
+#### The six things the person did not type
 
-Each was decided with the operator and is kept to the one place it is for. A ninth is the
+Each was decided with the operator and is kept to the one place it is for. A seventh is the
 operator's decision, not yours.
 
 1. **What its sub-agents did** (`delegation.ts`, 2026-11-02), in a `[sub-agent updates]` card, because
@@ -2450,8 +2014,7 @@ operator's decision, not yours.
    another conversation arrives under a one-line
    `↳ Message from <sourceTitle> (<sourceTopicId> · <agentId>)` source label and nothing else from the
    gateway. It is gated by `delegation.confirm` (buttons only, `acceptsText: false`), private-agent
-   isolation, external-coordination-topic refusal (`COORDINATION_WRITE_ACTIONS`), an iteration's own rule (its main
-   topic alone, and a tap unless a person is in the turn: `assertHeard`), internal `handTo`
+   isolation, external-coordination-topic refusal (`COORDINATION_WRITE_ACTIONS`), internal `handTo`
    queueing (never interrupts, never parses slash commands), and `CrossSessionGuard` rate/hop limits.
    The web UI gets the confirmation as a card (`relayCard`), drawn once more through the outcome's `redraw` when the
    message is delivered or was refused after the tap; a chat platform gets the same text and buttons without one.
@@ -2461,25 +2024,6 @@ operator's decision, not yours.
    down to the working directory, and the skills they name. The section headings are the gateway's, and
    two sentences: that a file over 32 KiB was left out and where it is, and which MCP servers a
    `.mcp.json` defines. Facts only; how to reach them is the operator's instructions' to say.
-
-7. **An iteration's messages to its three agents** (`iterate-service.ts` `deliver`, 2026-12-23): the
-   gateway drives that loop, so each message is the whole of what an agent there goes by — what its
-   part is, the job, how to hand in, the commands there are, the list and the page when jobs are picked. All of the words are in
-   `core/i18n/iterate.ts` and nowhere else. The first one of each conversation says at its top which
-   directory the agent has been put in (`compose`: the very path `renewTask` is given), so that it does not
-   `cd` there before every command; it stands outside `reviewer.body`, whose wording was tried out.
-   Each goes out through `handTo`, so the topic shows it whole, under a header the agent is not sent.
-   No other conversation gets any of it.
-8. **What stands before the first words in an iteration's main topic once that was cleared**
-   (`iterate-service.ts` `introduce`, `core/iterate-pick.ts` `chatMessage`, 2026-12-24): the list of jobs, the
-   direction, what the person said lately, the questions still open and the commands there are, under a one-line
-   `↳ Iteration "<name>" · …` source label. Their own words come last and as they are, under a label of their own.
-   Clearing costs nothing then: what was decided is on the list or on the direction page, and an agent that has just
-   been cleared sees both. `TurnRunner` asks for it (`ConversationHooks.introduce`) before a turn, or a message joined
-   into one, that a person wrote or another agent sent (5; under `chat.passed` then, 2026-12-25); never before a command, which an agent runs only as the first thing in a prompt. It
-   counts as told once the prompt is with the agent (`onPrompted`), and no longer when it turns out not to be. The
-   library and the person's bubble keep their words alone; the topic shows the rest under them, folded, under a header
-   the agent is not sent.
 
 A sub-agent gets the task text it was handed — and, when one is forwarded, that heading and the reply
 under it — and nothing else; how to split a job and use the updates is the `super` skill's
@@ -2725,7 +2269,7 @@ ACP `session/load`. While pending, an ask also holds its conversation against id
 
 **At a stop, what a command waits on ends first.** `IpcServer.stop()` waits for every connection, and a
 command's stays open until its question ends, so `stop()` calls `DaemonMenus.stopCommandAsks()` before it:
-the command (`ask`, the confirmation of `sessions send`, `iterate set` and the like) gets `GatewayStopping`,
+the command (`ask`, the confirmation of `sessions send`, and the like) gets `GatewayStopping`,
 an error and never a yes, and its card says so. Whatever a command waits on goes through
 `DaemonContext.askButtons`, which is what puts it under this. For an agent on a host, `stop()` then waits up to
 two seconds for one-shot commands to flush and exit (`RemoteHosts.commandsOver`); anything still open at the handover
