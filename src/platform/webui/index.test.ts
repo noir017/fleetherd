@@ -11,6 +11,7 @@ import { KEEP_DOWNLOADS_MS, createWebuiAdapter, diskDownloadStore, diskTranscrip
 import { CHANNEL, WebRoom, type Kept } from './room.js';
 import type { ConversationAddress } from '../../core/conversation.js';
 import type { PlatformAdapter } from '../adapter.js';
+import { StateFile } from '../state-file.js';
 
 let dir = '';
 let saved: string | undefined;
@@ -1446,7 +1447,9 @@ describe('webui adapter: push storage access errors', () => {
     if (process.getuid?.() === 0) {
       const write = fs.writeFileSync;
       vi.spyOn(fs, 'writeFileSync').mockImplementation(((...args: Parameters<typeof write>) => {
-        if (args[0] === keyFile) throw Object.assign(new Error(`EACCES: permission denied, open '${keyFile}'`), { code: 'EACCES' });
+        if (typeof args[0] === 'string' && args[0].startsWith(keyFile)) {
+          throw Object.assign(new Error(`EACCES: permission denied, open '${args[0]}'`), { code: 'EACCES' });
+        }
         return write(...args);
       }) as typeof write);
     }
@@ -1474,12 +1477,15 @@ describe('webui adapter: push storage access errors', () => {
   });
 
   it('does not swallow startup exceptions from non-storage push errors or other modules', () => {
-    const pushDir = path.join(dir, 'webui-push-webui');
-    fs.mkdirSync(pushDir, { recursive: true, mode: 0o700 });
-    fs.writeFileSync(path.join(pushDir, 'vapid.json'), JSON.stringify({ kty: 'EC', crv: 'P-256', x: 'bad', y: 'bad', d: 'bad' }), { mode: 0o600 });
-    expect(() => adapter()).toThrow();
+    vi.spyOn(StateFile.prototype, 'readArray').mockImplementationOnce(() => {
+      throw new Error('unexpected push error');
+    });
+    try {
+      expect(() => adapter()).toThrow('unexpected push error');
+    } finally {
+      vi.restoreAllMocks();
+    }
 
-    fs.rmSync(pushDir, { recursive: true, force: true });
     vi.spyOn(WebRoom.prototype, 'useBookmarks').mockImplementationOnce(() => {
       throw new Error('bookmark startup failure');
     });
