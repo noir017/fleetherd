@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [4.21.0] - 2027-01-02
+
 ### Added
 
 - **Plugin cards can follow the language of the Web UI.** A card's `title`, `statusText` and button `label` accept `{ "default": "...", "<locale>": "..." }` alongside a plain string, and cards already on the page change with the language switch. Other platforms show the default text. An older gateway refuses such a card, so a plugin that uses it should ask for `>=4.21.0`.
