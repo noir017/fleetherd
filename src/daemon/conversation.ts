@@ -84,6 +84,23 @@ import type { CompactionPoints } from './compaction-points.js';
 import type { WorkdirUsageStore } from './workdir-usage.js';
 import { workspaceFor, type Workspace } from './workspace.js';
 
+function withManagedInstructions(instructions: string | undefined, text: string): string {
+  return instructions ? `${instructions}\n\n${text}` : text;
+}
+
+function buildManagedInboundExtras(opts: {
+  instructions?: string;
+  attachments?: InboundMessage['attachments'];
+  linkedFiles?: InboundMessage['linkedFiles'];
+  linkedText?: string;
+}): Partial<InboundMessage> {
+  const extra: Partial<InboundMessage> = {};
+  if (opts.attachments?.length) extra.attachments = opts.attachments;
+  if (opts.linkedFiles?.length) extra.linkedFiles = opts.linkedFiles;
+  if (opts.linkedText !== undefined) extra.linkedText = withManagedInstructions(opts.instructions, opts.linkedText);
+  return extra;
+}
+
 /**
  * A refused agent switch: a handover note carrying what the NEXT agent needs to find this
  * conversation on disk (session id, directory), in code spans so a tap copies them whole.
@@ -1743,6 +1760,10 @@ export class ConversationRegistry {
     source: 'user' | 'plugin';
     sender: string;
     pluginId: string;
+    instructions?: string;
+    attachments?: InboundMessage['attachments'];
+    linkedFiles?: InboundMessage['linkedFiles'];
+    linkedText?: string;
     messageId?: string;
     model?: string;
     effort?: string;
@@ -1762,10 +1783,11 @@ export class ConversationRegistry {
     await this.applyManagedChoices(opts.key, opts.platform, opts.agentId, opts.model, opts.effort);
     opts.assertOpen?.();
     if (opts.source === 'plugin') {
-      return this.delegation.handTo(opts.key, opts.platform, opts.address, opts.text, `[plugin:${opts.pluginId}]`, {
+      const pluginText = withManagedInstructions(opts.instructions, opts.text);
+      return this.delegation.handTo(opts.key, opts.platform, opts.address, pluginText, `[plugin:${opts.pluginId}]`, {
         ...(opts.queue ? { queue: true } : {}),
         onPosted: (messageId) => opts.goesIn?.(messageId),
-        promptText: opts.text,
+        promptText: pluginText,
       });
     }
     if (this.turns.draining && state.merger.isIdle()) throw new Error('the gateway is restarting');
@@ -1783,9 +1805,10 @@ export class ConversationRegistry {
         user: opts.sender,
       },
       messageId: opts.messageId ?? '',
-      content: opts.text,
+      content: withManagedInstructions(opts.instructions, opts.text),
       timestamp: this.clock.now(),
       immediate: !opts.queue,
+      ...buildManagedInboundExtras(opts),
     };
     opts.goesIn?.(msg.messageId);
     if (opts.queue) state.merger.queueBehind(msg);

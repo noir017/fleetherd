@@ -406,7 +406,7 @@ describe('Super Agent S01 end-to-end (isolated gateway, WebUI closed)', () => {
         expect(active.pendingCount).toBe(1);
       }
 
-      // Rollback to v0 (empty) with confirm=true.
+      // Rollback to v0 (plugin default instructions) with confirm=true.
       const rb = await handlePluginManage(
         { kind: 'plugin-manage', op: 'instructions', plugin: 'super-agent', subop: 'rollback', targetVersion: 0, confirm: true },
         { ...ordinaryChat, callerTurn: 4 }
@@ -417,7 +417,8 @@ describe('Super Agent S01 end-to-end (isolated gateway, WebUI closed)', () => {
       if (instrAfterRb.ok) {
         const active = (instrAfterRb.result as { active: { activeVersion: number; content: string } }).active;
         expect(active.activeVersion).toBe(2);
-        expect(active.content).toBe('');
+        expect(active.content).toContain('plugin-actions super-agent');
+        expect(active.content).toContain('tasks.delegate');
       }
     } finally {
       await supervisor.stop();

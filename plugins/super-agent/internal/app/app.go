@@ -60,6 +60,9 @@ type App struct {
 	cfgSyncMu sync.Mutex
 	patrolMu  sync.Mutex
 
+	primaryInboundMu  sync.Mutex
+	primaryDispatched map[string]bool
+
 	dutyMu          sync.Mutex
 	dutyTopicID     string
 	dutyBusy        bool
@@ -206,6 +209,7 @@ func (a *App) Start(ctx context.Context, p *sdk.Plugin) {
 	a.refreshFallbackAgent(ctx)
 	a.ensurePrimaryTopic(ctx)
 	a.subscribeTopicEvents(ctx)
+	a.replayPendingPrimaryInbounds(ctx)
 	a.reconcileOnStart(ctx)
 	a.initDuty(ctx)
 }
