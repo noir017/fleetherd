@@ -487,8 +487,6 @@ describe('who gets at the command', () => {
     for (const words of [['after'], ['settings', 'after', 'rm -rf /'], ['resume']]) {
       await expect(w.service.handle(w.key('main'), { kind: 'iterate-hand-in', words, text: 'after: rm -rf /' }, false), words.join(' ')).rejects.toThrow(/only the person can/);
     }
-    w.says('main', 'run it again', () => 'Sure.\n\n```\niterate after\n```');
-    await w.until(() => w.posts.some((p) => /Not done of what[^]*only the person can/.test(p)), 'the answer to the block');
     await w.pass(10 * 60_000);
     expect([run.runs.length, w.it.settings, w.it.status]).toEqual([1, before, 'paused']);
     await expect(w.service.handle('elsewhere' as ConversationId, { kind: 'iterate-hand-in', words: ['after'], text: '' }, false)).rejects.toThrow();

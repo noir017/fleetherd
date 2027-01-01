@@ -14,7 +14,6 @@ const HOUR = 60 * MIN;
 const at = (day: number, h: number, m = 0): number => Date.UTC(2026, 0, day, h, m);
 const NEVER: Partial<IterateSettings> = { look: { when: 'never' } };
 const WEED = { op: 'routine' as const, cron: '0 9 * * *', what: 'Weed the README', verify: 'read it' };
-const block = (words: string, text: string): string => `\`\`\`\niterate ${words}\n${text}\n\`\`\``;
 
 const started = (settings: Partial<IterateSettings>, files = DOCS): Promise<World> => World.started(files, { remote: false, settings });
 const detail = async (w: World): Promise<IteratePanelDetail> => (await w.panel.detail(w.id))!;
@@ -46,22 +45,6 @@ describe('no jobs are looked for', () => {
     expect(w.it.items).toBe(1);
     await w.pass(2 * HOUR);
     expect(w.to('pick')).toHaveLength(1);
-  }, LONG);
-
-  it('and what a reply has beyond that is not asked for again, but the topic says what became of it', async () => {
-    const w = await started({ look: { when: 'always', perDay: 1 } });
-    w.acts.pick = () => [block('next', JOB), block('next', JOB.replace('what the app is', 'who made it'))].join('\n\n');
-    await w.until(() => w.it.round.n === 1 && w.it.pick === undefined, 'the picking over');
-    expect(w.to('pick')).toHaveLength(1);
-    expect(w.to('pick')[0]!.text).toContain('Of jobs you find yourself, 1 at most this time');
-    expect(w.said.map((s) => s.text)).toContainEqual('**Not put on the list: more than “Looking for jobs” allows (New jobs a day, at most / Lined up after that, at most)**\n- Say who made it');
-    expect(w.it.items).toBe(1);
-    // None more today, and one tomorrow.
-    await w.pass(HOUR);
-    expect(w.to('pick')).toHaveLength(1);
-    away(w, at(5, 23, 50) - w.now);
-    await w.until(() => w.to('pick').length === 2, 'the next day');
-    expect(new Date(w.now).toISOString()).toMatch(/^2026-01-06T00:0[0-1]:/);
   }, LONG);
 
   it('and the main agent is in the project all the same, for the person to talk with', async () => {

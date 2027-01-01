@@ -245,16 +245,6 @@ describe('the small things a check came across', () => {
     expect(r.panel.record(r.it.id, '1')!.steps!.find((s) => s.bad === 'redo')!.why).toContain('- a typo in the footer');
   }, LONG);
 
-  it('are taken from a block at the end of a reply too, and are none where the check says so', async () => {
-    const r = await started();
-    r.acts.reviewer = (_t, n) => {
-      r.evidence();
-      return `Done.\n\n\`\`\`\niterate verdict ${n === 1 ? 'redo' : 'pass'}\nReason: ok\nNotes: ${n === 1 ? 'the menu flickers' : 'none'}\n\`\`\``;
-    };
-    await r.until(() => finished(r), 'a job for the person');
-    expect((await detail(r)).entries.filter((e) => e.state === 'candidate').map((e) => e.title)).toEqual(['the menu flickers']);
-  }, LONG);
-
   it('that are too many go, the oldest first, and the log says which', async () => {
     const said = vi.spyOn(console, 'log').mockImplementation(() => undefined);
     const r = await started();
@@ -312,7 +302,8 @@ describe('what a scheduled task brings', () => {
       times++;
       if (!text.includes('EVIL_TASK_1')) return void (await r.handIn('pick', ['none'], 'looked everywhere'));
       // It shows what it read, and then hands in.
-      return `The task sent:\n\n\`\`\`\`\n${evil}\n\`\`\`\`\n\n\`\`\`iterate next 1\n${JOB}\n\`\`\``;
+      await r.handIn('pick', ['next', '1'], JOB);
+      return `The task sent:\n\n\`\`\`\`\n${evil}\n\`\`\`\``;
     };
     await op(r, { op: 'start' });
     await r.until(() => times === 1 && r.it.rest !== undefined, 'a picking that found nothing');

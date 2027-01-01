@@ -13,7 +13,6 @@ useWorlds();
 
 const job = (what: string, touches = ''): string => `what: ${what}\nevidence: seen it\ndone: it is there\nverify: look${touches ? `\ntouches: ${touches}` : ''}`;
 const THREE = ['Say what the app is', 'Say how to start it', 'Say who made it'];
-const block = (words: string, text: string): string => `\`\`\`\niterate ${words}\n${text}\n\`\`\``;
 
 /** Started, with the first picking handing in these by command and every later one nothing. */
 async function picking(jobs: readonly string[], files = CODE): Promise<World> {
@@ -31,16 +30,15 @@ const never = (): Promise<void> => gate().wait;
 const thread = (key: ConversationId): string => key.split('#').at(-1)!;
 
 describe('several jobs in one picking', () => {
-  it.each(['commands', 'blocks at the end of a reply'] as const)('are handed in by %s, and done one after another without asking again', async (how) => {
+  it('are handed in by commands, and done one after another without asking again', async () => {
     const w = await World.started(DOCS);
     const answers: string[] = [];
     w.acts.pick = async (_t, n) => {
       if (n > 1) return void (await w.handIn('pick', ['none'], 'nothing else'));
-      if (how !== 'commands') return `Found three.\n\n${THREE.map((t) => block('next', job(t))).join('\n\n')}\n\nThat is all.`;
       for (const t of THREE) answers.push((await w.handIn('pick', ['next'], job(t))).text);
     };
     await w.until(() => w.landed(3), 'all three in');
-    expect(answers).toEqual(how === 'commands' ? ['#1 is queued', '#2 is queued', '#3 is queued'] : []);
+    expect(answers).toEqual(['#1 is queued', '#2 is queued', '#3 is queued']);
     expect(w.log()).toEqual(['Merge: job 3', 'job 3', 'Merge: job 2', 'job 2', 'Merge: job 1', 'job 1', 'first']);
     expect(w.to('worker').map((s) => THREE.findIndex((t) => s.text.includes(t)))).toEqual([0, 1, 2]);
     // One message for all three, in a topic of its own; the main one was sent nothing.
@@ -49,21 +47,6 @@ describe('several jobs in one picking', () => {
     expect(w.to('main')).toEqual([]);
     expect([1, 2, 3].map((n) => w.panel.record(w.id, String(n))!.topics!.pick)).toEqual(Array(3).fill(w.panel.record(w.id, 'r1')!.topics!.pick));
     expect(w.panel.record(w.id, 'r1')).toMatchObject({ outcome: 'picked', title: '#1, #2, #3' });
-  }, LONG);
-
-  it('are asked for once more where one was not taken, and only that one', async () => {
-    const w = await World.started(CODE);
-    const wrong = block('next', 'what: Say how to start it\nevidence: seen it');
-    w.acts.worker = never;
-    w.acts.pick = (_t, n) => (n === 1 ? [block('next', job(THREE[0]!)), wrong, block('next', job(THREE[2]!))].join('\n') : n === 2 ? THREE.map((t) => block('next', job(t))).join('\n') : block('none', 'nothing'));
-    await w.until(() => w.to('pick').length === 2, 'the reminder');
-    const [, reminder] = w.to('pick');
-    expect(reminder!.header).toBe('**Iteration · reminder**');
-    expect(reminder!.text).toMatch(/do not hand it in again:\n- #1 is queued\n- #2 is queued[^]*Block 2 of 3 \(`iterate next`[^]*missing: done, verify/);
-    await w.until(() => w.it.recent.some((r) => r.key === 'r1'), 'the picking over');
-    // It handed in all three again: two of them are there already.
-    expect(byNumber(w).map((e) => e.title)).toEqual([THREE[0], THREE[2], THREE[1]]);
-    expect(w.renewed.filter((r) => r.title === 'Picking, round 1')).toHaveLength(1);
   }, LONG);
 
   it('go on beside the job under way: that is done, checked and goes in while others are still picked', async () => {
@@ -217,7 +200,7 @@ describe('a job nothing has to be changed for', () => {
     const w = await picking(THREE.slice(0, 2));
     const answers: string[] = [];
     w.acts.worker = async (_t, n) => {
-      if (n === 1) return block('unneeded', 'README.md says so in line 3');
+      if (n === 1) return void (await w.handIn('worker', ['unneeded'], 'README.md says so in line 3'));
       w.commit(w.copy('work'), CODE(2), 'job 2');
       await w.handIn('worker', ['unneeded'], 'x').catch((e: Error) => answers.push(e.message));
       git(w.copy('work'), 'reset', '-q', '--hard', 'main');

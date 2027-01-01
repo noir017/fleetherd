@@ -102,14 +102,6 @@ describe('the main agent', () => {
     expect([1, 2, 3].map((n) => record(w, n)!.unchecked)).toEqual([true, undefined, undefined]);
     expect(w.to('reviewer').map((s) => s.header)).toEqual(['**Iteration · check of #2**', '**Iteration · check of #3**']);
   }, LONG);
-
-  it('is told in its topic when a block that says so does not count, and the job is done and checked', async () => {
-    const w = await world({});
-    w.acts.pick = () => `Here it is.\n\n\`\`\`\niterate next\n${JOB}\ncheck: not needed, one word\n\`\`\``;
-    await w.until(() => w.landed(1), 'it is in');
-    expect(w.said.map((s) => s.text).join('\n')).toContain('only the person can say so here');
-    expect([record(w, 1)!.unchecked, w.to('reviewer').length]).toEqual([undefined, 1]);
-  }, LONG);
 });
 
 describe('the person', () => {
