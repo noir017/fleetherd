@@ -68,9 +68,39 @@ export function setUnauthorizedListener(listener: (() => void) | undefined): voi
   unauthorizedListener = listener;
 }
 
+type RequestListener = (url: string, status: number, ms: number, tries: number) => void;
+
+let requestListener: RequestListener | undefined;
+
+/** Who hears how every request went (services/usage.ts). As above, the extras chunk's copy tells nobody. */
+export function setRequestListener(listener: RequestListener | undefined): void {
+  requestListener = listener;
+}
+
+/** Status 0: no answer, a limit run out (`gaveUp`) included. A request called off is not told of. */
+async function told(
+  url: string,
+  tries: number,
+  asked: () => Promise<Response>,
+  gaveUp: () => boolean = () => false,
+): Promise<Response> {
+  const listener = requestListener;
+  if (!listener) return asked();
+  const from = performance.now();
+  try {
+    const res = await asked();
+    listener(url, res.status, performance.now() - from, tries);
+    return res;
+  } catch (err) {
+    if (gaveUp() || (err as Error | undefined)?.name !== 'AbortError') listener(url, 0, performance.now() - from, tries);
+    throw err;
+  }
+}
+
 /** `fetch`, for a request made without an ApiClient: its 401 is heard like any other. */
 export const pageFetch: typeof fetch = async (input, init) => {
-  const res = await fetch(input, init);
+  const url = typeof input === 'string' ? input : input instanceof URL ? input.pathname : input.url;
+  const res = await told(url, 1, () => fetch(input, init));
   if (res.status === 401) unauthorizedListener?.();
   return res;
 };
@@ -111,7 +141,7 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
   const retryDelayMs = options.retryDelayMs ?? 700;
   const onUnauthorized = options.onUnauthorized ?? (() => unauthorizedListener?.());
 
-  function post(path: string, body: unknown, tries = 0, limit = 0): Promise<Response> {
+  function post(path: string, body: unknown, tries = 0, limit = 0, nth = 1): Promise<Response> {
     // Built first: JSON.stringify can throw synchronously before any timer or request is armed.
     const bytes = ArrayBuffer.isView(body);
     const headers: Record<string, string> = {
@@ -134,12 +164,12 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
         ctl.abort();
       }, limit);
     }
-    return fetchFn(path, init).then(
+    return told(path, nth, () => fetchFn(path, init), () => expired).then(
       (res) => {
         if (timer !== undefined) clearTimeout(timer);
         if (res.status === 401) onUnauthorized();
         if (!res.ok && res.status >= 500 && tries > 0) {
-          return wait(retryDelayMs).then(() => post(path, body, tries - 1, limit));
+          return wait(retryDelayMs).then(() => post(path, body, tries - 1, limit, nth + 1));
         }
         return res;
       },
@@ -147,7 +177,7 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
         if (timer !== undefined) clearTimeout(timer);
         // Attempts given >60s carry uploads; fail once instead of restarting from byte 0.
         if (tries > 0 && !(expired && limit > 60000)) {
-          return wait(retryDelayMs).then(() => post(path, body, tries - 1, limit));
+          return wait(retryDelayMs).then(() => post(path, body, tries - 1, limit, nth + 1));
         }
         throw err;
       },
@@ -159,7 +189,7 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
       ...localeHeader(getLocaleFn),
       ...(init.headers as Record<string, string> | undefined),
     };
-    return fetchFn(path, { ...init, method: 'GET', headers, credentials: 'same-origin' }).then((res) => {
+    return told(path, 1, () => fetchFn(path, { ...init, method: 'GET', headers, credentials: 'same-origin' })).then((res) => {
       if (res.status === 401) onUnauthorized();
       return res;
     });

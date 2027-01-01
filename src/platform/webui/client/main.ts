@@ -65,7 +65,7 @@ import { PluginManager } from './plugins/host.js';
 import { ExternalPluginLoader, type PluginLoadFailure } from './plugins/loader.js';
 import { createExtrasLoader } from './plugins/lazy-extras.js';
 import { ContributionRegistry, titleText, WebuiEventBus } from './plugins/registry.js';
-import { createApiClient, pageFetch, post, setUnauthorizedListener, type ApiClient } from './services/api.js';
+import { createApiClient, pageFetch, post, setRequestListener, setUnauthorizedListener, type ApiClient } from './services/api.js';
 import { readBootConfig, type BootConfig } from './services/boot.js';
 import {
   collectCacheableMessages,
@@ -76,6 +76,7 @@ import {
   type CacheService,
 } from './services/cache.js';
 import { CommandRegistry } from './services/commands.js';
+import { postUsage, usageName, UsageRecorder } from './services/usage.js';
 import { KeybindingService } from './services/keybindings.js';
 import { OverlayManager } from './services/overlays.js';
 import { createReadsService, type ReadsService } from './services/reads.js';
@@ -234,6 +235,8 @@ interface AppRuntime {
   readonly bootStatus: HTMLElement | null;
   readonly workbenchRoot: HTMLElement;
   readonly notifyBridge: StatusNotifyBridge;
+  /** Records how the page is used; absent unless the gateway asks for it. */
+  usage?: UsageRecorder;
   streamClient: StreamClient;
   cacheService: CacheService;
   readsService: ReadsService;
@@ -601,6 +604,7 @@ function adoptCachedCopy(
   const row = topicById(rt.state, id);
   const current = resume && isRowCurrent(row, c.last, (a, b) => rt.cacheService.isNewer(a, b));
   editor?.transcript?.adopt(c.msgs as unknown as readonly TranscriptMessage[], current);
+  if (session.panelId === MAIN_PANEL_ID) rt.usage?.arrivals.seen(id);
   if (resume) syncOlderIndicator(session);
 }
 
@@ -873,6 +877,7 @@ function switchTopic(rt: AppRuntime, id: string, opts?: SwitchTopicOptions): voi
   }
   const session = mainSession(rt.state);
   const prev = session ? session.topicId : rt.state.topic;
+  if (prev !== id) rt.usage?.arrivals.begin(id);
   if (!opts?.alreadyLeft) leaveForSwitch(rt, session, prev, id);
   rt.state.topic = id;
   rt.state.focusedPanelId = MAIN_PANEL_ID;
@@ -2793,6 +2798,7 @@ function syncSessionFromEvent(
   session.launch = mergeSyncLaunch(session, ev);
   applySyncToSession(rt, session, ev, named, arriving, stick, overlaps);
   if (named) adoptCachedTopicMessages(rt, session, ev.topic);
+  if (session.panelId === MAIN_PANEL_ID) rt.usage?.arrivals.current(session.topicId);
 }
 
 function mergeSyncLaunch(session: TopicEditorSession, ev: Extract<WebEvent, { t: 'sync' }>): LaunchChoice | null {
@@ -3142,6 +3148,7 @@ function finishSessionResume(rt: AppRuntime, session: TopicEditorSession, visibl
   rt.cacheService.scheduleSave(session.topicId);
   consumePendingJump(rt, session);
   maybeFillShortViewport(rt, session);
+  if (session.panelId === MAIN_PANEL_ID) rt.usage?.arrivals.current(session.topicId);
 }
 
 function handleResumedEvent(rt: AppRuntime, ev: Extract<WebEvent, { t: 'resumed' }>): void {
@@ -3521,6 +3528,8 @@ function hideBootStatus(rt: AppRuntime): void {
 
 /** The page gives way to the login gate. It is hidden as it stands: what is typed in it is there after signing in. */
 function showGate(rt: AppRuntime): void {
+  // What follows is someone typing a password, not a page being slow.
+  rt.usage?.arrivals.drop();
   rt.signInCheck = undefined;
   // It may well be up still: it was admitted when it was opened, and is not asked again.
   rt.streamClient.close();
@@ -3933,6 +3942,7 @@ function bootstrap(): void {
     notifyBridge,
   } as unknown as AppRuntime;
 
+  if (boot.usage) rt.usage = recordUsage(rt);
   wireStreamAndCache(rt);
   setUnauthorizedListener(() => checkSignIn(rt, true));
 
@@ -3977,6 +3987,32 @@ function bootstrap(): void {
   });
 
   wireLoginGate(rt);
+}
+
+function recordUsage(rt: AppRuntime): UsageRecorder {
+  const { commands, shell, state } = rt;
+  const names = (list: readonly string[]): string[] => list.flatMap((id) => usageName(id) ?? []);
+  const usage = new UsageRecorder({
+    doc: document,
+    win: window,
+    send: postUsage,
+    topic: () => state.topic,
+    device: () => (shell.getMode() === 'desktop' ? 'desktop' : 'phone'),
+    views: () => shell.shownKinds(),
+    known: () => ({
+      version: usageName(rt.boot.version) ?? 'unknown',
+      commands: names(commands.list().map((c) => c.id)),
+      views: names(shell.knownKinds()),
+    }),
+  });
+  usage.watchCommands(commands);
+  setRequestListener((...request) => usage.requested(...request));
+  const sync = (): void => {
+    if (state.bootstrapped) usage.syncViews();
+  };
+  shell.dock.onDidLayoutChange(sync);
+  shell.dock.onDidActivePanelChange(sync);
+  return usage;
 }
 
 function dropPinnedIfNonDesktop(rt: AppRuntime): void {
@@ -4031,6 +4067,7 @@ function finishBootstrap(rt: AppRuntime): void {
     initialSessions.push({ session, topicId: session.topicId, token: session.enterToken });
   }
   state.bootstrapped = true;
+  rt.usage?.syncViews();
   wireLaunchRefresh(rt);
   wireTopicHistory(rt);
   startBootstrapStream(rt, initialSessions);

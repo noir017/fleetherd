@@ -3,6 +3,7 @@ import { type Disposable, toDisposable } from '../../base/lifecycle.js';
 import { openQuickPick } from '../../components/quickpick/index.js';
 import { definePlugin, type PluginContext, type WebuiPlugin } from '../../plugins/api.js';
 import type { CommandEntry } from '../../services/commands.js';
+import { noteUsage } from '../../services/usage-event.js';
 import { detectMac } from '../../services/keybindings.js';
 import { buildCommandQuickPickItems, buildTopicQuickPickItems } from './format.js';
 import { PALETTE_I18N_EN, PALETTE_I18N_ZH_CN } from './i18n.js';
@@ -20,6 +21,14 @@ interface ActiveOverlay {
 }
 
 const PALETTE_CATEGORY = 'Palette';
+
+/** A palette closed with a search in it. */
+function noteSearch(name: string): (results: number, position: number) => void {
+  return (results, position) => {
+    noteUsage({ kind: 'search', name, n: results });
+    if (position > 0) noteUsage({ kind: 'pick', name, n: position });
+  };
+}
 
 function resolveCommandList(deps: PalettePluginDeps): readonly CommandEntry[] {
   if (deps.listCommands) return deps.listCommands();
@@ -100,6 +109,8 @@ export function createPalettePlugin(deps: PalettePluginDeps = {}): WebuiPlugin {
 
       const openTopicQuickPick = (): void => {
         if (!toggleOrReplace('topics')) return;
+        // `>` turns this box into the command palette: that text is not a search for a topic.
+        let toCommands = false;
         const items = buildTopicQuickPickItems(deps.listTopics?.() ?? ctx.topics.list(), ctx.topics.active()?.id, t);
         const qp = openQuickPick({
           items,
@@ -111,8 +122,12 @@ export function createPalettePlugin(deps: PalettePluginDeps = {}): WebuiPlugin {
           container: deps.container,
           doc: deps.doc,
           className: 'fh-palette-topics',
+          onSearched: (results, position) => {
+            if (!toCommands) noteSearch('palette.topics')(results, position);
+          },
           onQueryChange: (val) => {
             if (val.startsWith('>')) {
+              toCommands = true;
               openCommandPalette(val.slice(1).trimStart());
             }
           },
@@ -142,6 +157,7 @@ export function createPalettePlugin(deps: PalettePluginDeps = {}): WebuiPlugin {
           container: deps.container,
           doc: deps.doc,
           className: 'fh-palette-commands',
+          onSearched: noteSearch('palette.commands'),
           onSelect: (picked) => {
             clearOverlayIfCurrent('commands');
             if (!picked.data) return;

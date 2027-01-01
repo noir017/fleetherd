@@ -157,6 +157,8 @@ files:                    # optional; off by default (security decision: remote 
   roots: [~/projects]     # extra absolute or ~/... directories beyond each topic's cwd
 instructions:             # optional; off by default (security decision: global agent instructions)
   enabled: false
+usage:                    # optional; off by default. Record names and times of what is pressed, slow or failing
+  enabled: false          # in <configDir>/usage/ (90 days, never content); read with `fleetherd usage --days 7`
 # Its identity for access.allowFrom is "<this instance id>:owner".
 # It binds every interface and speaks plain HTTP: the token is the only protection.
 # Two instances cannot share a host:port — config validation refuses it.

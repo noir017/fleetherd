@@ -38,6 +38,8 @@ export interface QuickPickOptions<T = unknown> {
   readonly onQueryChange?: (query: string) => void;
   readonly onSelect?: (item: QuickPickItem<T>) => void;
   readonly onCancel?: () => void;
+  /** It closed with a search in it: how many items matched, and which was taken, from 1 (0: none). */
+  readonly onSearched?: (results: number, position: number) => void;
 }
 
 export interface QuickPickController<T = unknown> extends Disposable {
@@ -257,6 +259,7 @@ export function openQuickPick<T = unknown>(
   const finish = (selected: QuickPickItem<T> | undefined): void => {
     if (closed) return;
     closed = true;
+    if (query.trim()) opts.onSearched?.(filtered.length, filtered.findIndex((m) => m.item === selected) + 1);
     listeners.dispose();
     render(nothing, backdrop);
     backdrop.remove();

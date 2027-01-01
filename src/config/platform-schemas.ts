@@ -424,6 +424,16 @@ export const WebuiConfigSchema = z.object({
     })
     .prefault({}),
   /**
+   * Record how the page is used — what is pressed, how long things take, what fails — in
+   * `<configDir>/usage/`, for `fleetherd usage` to read. Names and times only, never what was typed,
+   * searched or opened, and nothing leaves this machine (webui/usage.ts). Off by default.
+   */
+  usage: z
+    .object({
+      enabled: z.boolean().default(false),
+    })
+    .prefault({}),
+  /**
    * External Web UI plugins loaded from local directories (each containing `fleetherd-plugin.json`).
    *
    * Empty by default, and the sixth security decision in this schema. A plugin's server module runs

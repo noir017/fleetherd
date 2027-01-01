@@ -1193,7 +1193,7 @@ describe('isBridgedCommand', () => {
     for (const ok of [['send-message', 'hi'], ['send-file', 'x'], ['schedule', 'list'], ['schedule', 'edit', 'a1b2c3', '--name', 'x'], ['mcp'], ['help'], ['--help']]) {
       expect(isBridgedCommand(ok)).toBe(true);
     }
-    for (const no of [[], ['start'], ['setup'], ['doctor'], ['--migrate-config']]) {
+    for (const no of [[], ['start'], ['setup'], ['doctor'], ['usage'], ['--migrate-config']]) {
       expect(isBridgedCommand(no)).toBe(false);
     }
   });

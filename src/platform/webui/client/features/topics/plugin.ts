@@ -68,6 +68,7 @@ import {
   subtreeOf,
   toMarkRead,
 } from './tree.js';
+import { TypedSearch } from '../../services/usage-event.js';
 import type {
   FilterBarGroup,
   ListSection,
@@ -726,6 +727,8 @@ class TopicsViewPanel implements TopicsViewInstance {
   private readonly listeners = new DisposableStore();
   private readonly actionBar: ActionBarController;
   private readonly filterBar: FilterBarController;
+  private matched = 0;
+  private readonly search = new TypedSearch('topics', () => this.matched);
   private readonly topicRows: TopicRowInteractionController;
   private readonly listNav: DomListNavigationController;
   private readonly starredFiles: StarredFiles | null;
@@ -794,7 +797,10 @@ class TopicsViewPanel implements TopicsViewInstance {
           getItem: (k) => rt.ctx.storage.get<string>(k) ?? null,
           setItem: (k, v) => rt.ctx.storage.set(k, v),
         },
-        onChange: () => this.paint(),
+        onChange: () => {
+          this.paint();
+          this.search.typed(this.filterBar.state().q);
+        },
       },
       doc,
     );
@@ -830,6 +836,8 @@ class TopicsViewPanel implements TopicsViewInstance {
       onActivate: (id) => {
         if (this.topicRows.consumeSuppressedClick()) return;
         if (this.topicRows.closeGesturesIfOpen()) return;
+        const rows = [...this.listEl.querySelectorAll('[data-topic]')];
+        this.search.picked(rows.findIndex((row) => row.getAttribute('data-topic') === id) + 1);
         this.rt.openTopic(id);
       },
     });
@@ -1011,6 +1019,7 @@ class TopicsViewPanel implements TopicsViewInstance {
       openKey,
       this.filterBar.state(),
     );
+    this.matched = rendered.matched;
     this.filterBar.setCounts(rendered.matched, rendered.total);
     if (rendered.html !== this.lastListHtml) {
       this.applyRenderedList(rendered.html, rendered.items);
@@ -1070,6 +1079,7 @@ class TopicsViewPanel implements TopicsViewInstance {
     this.listNav.dispose();
     this.topicRows.dispose();
     this.filterBar.dispose();
+    this.search.dispose();
     this.actionBar.dispose();
     this.listeners.dispose();
     this.element.remove();

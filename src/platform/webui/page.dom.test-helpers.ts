@@ -527,11 +527,12 @@ export function pageOf(
   files = false,
   instructions = false,
   styles = false,
-  history = false
+  history = false,
+  usage = false
 ): string {
   // Without styles the <style> is left empty: that skips jsdom's slow CSSOM parser (~43% of per-test
   // cost); pass styles: true for CSS tests.
-  return servePage('Chat', terminal, password, terminalEnd, codeview ?? null, files, instructions, { as: 'built', styles, history }).html;
+  return servePage('Chat', terminal, password, terminalEnd, codeview ?? null, files, instructions, { as: 'built', styles, history, usage }).html;
 }
 
 /**
@@ -586,6 +587,8 @@ export async function open(
     instructions?: boolean;
     /** Whether the daemon has a conversation library. */
     history?: boolean;
+    /** Whether the page records how it is used (platforms.<id>.usage.enabled). */
+    usage?: boolean;
     /** Whether the shared secret is still a way in, i.e. which of the two gates is served. */
     password?: boolean;
     /** More of the lazily loaded bundle, by its exports: this one runs outside the page, where lit draws nothing. */
@@ -674,6 +677,7 @@ export async function open(
     files = false,
     instructions = false,
     history = false,
+    usage,
     password = true,
     extras = {},
     mic,
@@ -710,7 +714,7 @@ export async function open(
   let currentScheme: 'dark' | 'light' = colorScheme ?? 'dark';
   const schemeListeners = new Set<(e: { matches: boolean; media: string }) => void>();
 
-  const dom = new JSDOM(pageOf(terminal, password, terminalEnd, codeviewUrl, files, instructions, styles, history), {
+  const dom = new JSDOM(pageOf(terminal, password, terminalEnd, codeviewUrl, files, instructions, styles, history, usage), {
     url,
     runScripts: 'dangerously',
     pretendToBeVisual: true,

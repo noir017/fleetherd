@@ -75,6 +75,7 @@ import {
 import { createWebServer, type WebServer } from './server.js';
 import { WebSso } from './sso.js';
 import { TerminalSessions } from './terminal-sessions.js';
+import { UsageStore } from './usage.js';
 import { WebPush, WebPushStorageError } from './webpush.js';
 
 export { WebRoom, TopicStore, type Topic, type WebuiInstance } from './room.js';
@@ -261,7 +262,8 @@ export function createWebuiAdapter(instance: WebuiInstance, opts?: WebuiAdapterO
     push,
     loadAssets(),
     plugins,
-    pluginHost
+    pluginHost,
+    instance.usage?.enabled ? new UsageStore(path.join(configDir(), 'usage')) : undefined
   );
   const topicOf = makeTopicOf(room, instance);
   const topicTree = buildTopicTree(room);

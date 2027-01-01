@@ -110,6 +110,7 @@ describe('webui page', () => {
      files: true,
      instructions: true,
      history: false,
+     usage: false,
      password: false,
      codeview: null,
       instance: 'web',

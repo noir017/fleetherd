@@ -46,11 +46,11 @@ export type RemoteCliPlan =
 const SELF_ANSWERED = new Set(['help', '--help', '-h', '--version', '-V']);
 
 /**
- * The commands the gateway runs for itself (cli.ts registers these three). On a host they are not
+ * The commands the gateway runs for itself (cli.ts registers them). On a host they are not
  * merely unknown — they are the gateway's administration, which is why they get their own sentence.
  * A typo (`task-agent`) is just a command that does not exist here.
  */
-const MANAGEMENT = new Set(['start', 'setup', 'doctor']);
+const MANAGEMENT = new Set(['start', 'setup', 'doctor', 'usage']);
 
 /**
  * The decision, with everything it reads passed in: the CLI calls it with process.argv and

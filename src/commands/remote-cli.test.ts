@@ -55,7 +55,7 @@ describe('planRemoteCli', () => {
   it('refuses the gateway\'s own administration here, naming the command', () => {
     const { shim } = fakeShim();
     const env = { FLEETHERD_REMOTE_SOCK: '/tmp/s', FLEETHERD_REMOTE_CLI: shim };
-    for (const cmd of ['start', 'setup', 'doctor']) {
+    for (const cmd of ['start', 'setup', 'doctor', 'usage']) {
       const plan = planRemoteCli([cmd], env);
       expect(plan.kind).toBe('refuse');
       expect(plan.kind === 'refuse' && plan.message).toContain(`"${cmd}"`);

@@ -29,6 +29,8 @@ export interface GatewayOptions {
   gatewayPlugins?: readonly DaemonPluginOption[];
   /** Extra environment variables passed to the gateway process (e.g. for secret settings). */
   extraEnv?: Readonly<Record<string, string>>;
+  /** platforms.web.usage.enabled */
+  usage?: boolean;
   /** platforms.web.decide */
   decide?: readonly string[];
   /** agents[].permissions of both agents: with `ask`, mode `permission` puts its request to the person. */
@@ -157,6 +159,7 @@ export function buildConfigYaml(params: {
   plugins?: readonly GatewayPluginOption[];
   gatewayPlugins?: readonly DaemonPluginOption[];
   decide?: readonly string[];
+  usage?: boolean;
   permissions?: string;
   locale?: string;
 }): string {
@@ -198,6 +201,7 @@ export function buildConfigYaml(params: {
     '    instructions:',
     '      enabled: true',
     ...(params.decide ? [`    decide: ${JSON.stringify(params.decide)}`] : []),
+    ...(params.usage ? ['    usage:', '      enabled: true'] : []),
     ...pluginLines,
     'agents:',
     '  - id: alpha',
@@ -312,6 +316,7 @@ export async function startGateway(options: GatewayOptions = {}): Promise<Gatewa
       plugins: options.plugins,
       gatewayPlugins: options.gatewayPlugins,
       decide: options.decide,
+      usage: options.usage,
       permissions: options.permissions,
       locale: options.locale,
     })

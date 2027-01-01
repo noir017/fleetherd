@@ -8,6 +8,7 @@ commander; this module implements them.
 | `setup` | `setup.ts` | Interactive configuration wizard |
 | `doctor` | `doctor.ts` | Environment self-check — **the default command**. its probe of each remote host, in the PATH each agent will really have, is `daemon/host-probe.ts` (the daemon reads pods with it too) |
 | `start` | `start.ts` | Run the daemon |
+| `usage` | `usage.ts` | What the web UI recorded of its own use, read off the disk: works with the daemon stopped. The report is `platform/webui/usage-report.ts` |
 | *(reverse)* | `reverse.ts` | The agent-facing chat actions |
 | *(top level)* | `program.ts` | The `fleetherd` command and its global options, read only before the subcommand — two subcommand options share their names |
 | *(reverse wiring)* | `reverse-cli.ts` | Registers `REVERSE_COMMANDS` on commander — the one place an omitted optional positional's `undefined` is filtered out before `build()` |

@@ -1,5 +1,6 @@
 import { t as tr } from '../../../i18n/index.js';
 import { post, sendLimit, text } from '../../../services/api.js';
+import { noteUsage } from '../../../services/usage-event.js';
 import { DRAFT_MAX } from './drafts.js';
 import type {
   ComposerAttachment,
@@ -317,6 +318,11 @@ class UnsentControllerImpl implements UnsentController {
     const body = this.outbox[nonce];
     if (!body) return;
     this.setLocal(nonce, 'sending');
+    const from = performance.now();
+    const over = (ok: boolean): void => {
+      this.setLocal(nonce, ok ? 'sent' : 'failed');
+      noteUsage({ kind: 'send', ok, ms: Math.round(performance.now() - from), ...(body.topic ? { topic: body.topic } : {}) });
+    };
     let sent: Promise<Response>;
     try {
       sent = this.postFn('api/send', body.files ? framed(body) : body, 2, sendLimit(body));
@@ -324,12 +330,8 @@ class UnsentControllerImpl implements UnsentController {
       sent = Promise.reject(err);
     }
     sent.then(
-      (res) => {
-        this.setLocal(nonce, res && res.ok ? 'sent' : 'failed');
-      },
-      () => {
-        this.setLocal(nonce, 'failed');
-      },
+      (res) => over(Boolean(res && res.ok)),
+      () => over(false),
     );
   }
 
