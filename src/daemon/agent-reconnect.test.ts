@@ -6,7 +6,7 @@ import type { PlatformAdapter } from '../platform/adapter.js';
 import type { ConversationId, InboundMessage } from '../types.js';
 import { promptUndelivered, type AgentFactory, type AgentSession, type AgentStreamHandlers } from './agent.js';
 import { createAcpAgentFactory } from './agent-acp.js';
-import { canPickUp, readResumeSupport, Redialer } from './agent-reconnect.js';
+import { canPickUp, readResumeSupport, Redialer, type RedialTiming } from './agent-reconnect.js';
 import { ConversationRegistry } from './conversation.js';
 import { useTempDirs } from '../test-utils/temp-dir.test-helpers.js';
 
@@ -99,8 +99,11 @@ class FlakyAgent {
   readonly methods: string[] = [];
   readonly prompts: Heard[] = [];
   connections = 0;
-  /** How `initialize` is met from now on: answered after 300ms, with an error, or not at all. */
+  /** How `initialize` is met from now on: answered after `initDelayMs` (default 300ms), with an error, or not at all. */
   startsWith: 'ok' | 'slow' | 'error' | 'silence' = 'ok';
+  initDelayMs = 300;
+  loadDelayMs = 0;
+  loadWith: 'ok' | 'silence' = 'ok';
   private srv: net.Server | undefined;
   private readonly sockets = new Set<net.Socket>();
 
@@ -142,32 +145,47 @@ class FlakyAgent {
       for (let nl = buf.indexOf('\n'); nl >= 0; nl = buf.indexOf('\n')) {
         const msg = JSON.parse(buf.slice(0, nl)) as { id?: number; method?: string; params?: Record<string, unknown> };
         buf = buf.slice(nl + 1);
-        if (msg.method) this.methods.push(msg.method);
-        if (msg.method === 'initialize' && this.startsWith === 'slow') {
-          setTimeout(() => send({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1, agentCapabilities: this.caps } }), 300);
-        } else if (msg.method === 'initialize' && this.startsWith !== 'ok') {
-          if (this.startsWith === 'error') send({ jsonrpc: '2.0', id: msg.id, error: { code: -32603, message: 'profile is locked' } });
-        } else if (msg.method === 'initialize') {
-          send({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1, agentCapabilities: this.caps } });
-        } else if (msg.method === 'session/new') {
-          send({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 's1' } });
-        } else if (msg.method === 'session/load') {
-          send({ jsonrpc: '2.0', id: msg.id, result: {} });
-        } else if (msg.method === 'session/prompt') {
-          const blocks = (msg.params?.['prompt'] ?? []) as Array<{ text?: string; _meta?: { fleetherd?: { promptId?: string; reconnect?: boolean } } }>;
-          const f = blocks.at(-1)?._meta?.fleetherd;
-          const heard: Heard = { text: blocks.map((b) => b.text ?? '').join(''), ...(f?.promptId ? { promptId: f.promptId } : {}), ...(f?.reconnect ? { reconnect: true } : {}) };
-          this.prompts.push(heard);
-          const update = (u: object): void => send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 's1', update: u } });
-          this.onPrompt(heard, {
-            text: (t) => update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: t } }),
-            tool: (title) => update({ sessionUpdate: 'tool_call', toolCallId: `t${this.prompts.length}`, title, kind: 'other', status: 'in_progress' }),
-            end: () => send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } }),
-            error: (message, data) => send({ jsonrpc: '2.0', id: msg.id, error: { code: -32603, message, ...(data ? { data } : {}) } }),
-          }, this.prompts.length);
-        }
+        this.handleRpc(msg, send);
       }
     });
+  }
+
+  private handleRpc(msg: { id?: number; method?: string; params?: Record<string, unknown> }, send: (o: object) => void): void {
+    if (msg.method) this.methods.push(msg.method);
+    if (msg.method === 'initialize') {
+      const ok = { jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1, agentCapabilities: this.caps } };
+      if (this.startsWith === 'slow') setTimeout(() => send(ok), this.initDelayMs);
+      else if (this.startsWith === 'error') send({ jsonrpc: '2.0', id: msg.id, error: { code: -32603, message: 'profile is locked' } });
+      else if (this.startsWith === 'ok') send(ok);
+      return;
+    }
+    if (msg.method === 'session/new') {
+      send({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 's1' } });
+      return;
+    }
+    if (msg.method === 'session/load') {
+      if (this.loadWith === 'silence') return;
+      if (this.loadDelayMs > 0) setTimeout(() => send({ jsonrpc: '2.0', id: msg.id, result: {} }), this.loadDelayMs);
+      else send({ jsonrpc: '2.0', id: msg.id, result: {} });
+      return;
+    }
+    if (msg.method === 'session/prompt') {
+      this.handlePrompt(msg, send);
+    }
+  }
+
+  private handlePrompt(msg: { id?: number; params?: Record<string, unknown> }, send: (o: object) => void): void {
+    const blocks = (msg.params?.['prompt'] ?? []) as Array<{ text?: string; _meta?: { fleetherd?: { promptId?: string; reconnect?: boolean } } }>;
+    const f = blocks.at(-1)?._meta?.fleetherd;
+    const heard: Heard = { text: blocks.map((b) => b.text ?? '').join(''), ...(f?.promptId ? { promptId: f.promptId } : {}), ...(f?.reconnect ? { reconnect: true } : {}) };
+    this.prompts.push(heard);
+    const update = (u: object): void => send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 's1', update: u } });
+    this.onPrompt(heard, {
+      text: (t) => update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: t } }),
+      tool: (title) => update({ sessionUpdate: 'tool_call', toolCallId: `t${this.prompts.length}`, title, kind: 'other', status: 'in_progress' }),
+      end: () => send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } }),
+      error: (message, data) => send({ jsonrpc: '2.0', id: msg.id, error: { code: -32603, message, ...(data ? { data } : {}) } }),
+    }, this.prompts.length);
   }
 }
 
@@ -190,7 +208,7 @@ describe('a connect agent whose connection goes away', () => {
     return agent;
   }
 
-  function factoryOn(agent: FlakyAgent, timing = { windowMs: 5_000, delaysMs: [100] }): { cfg: Config; factory: AgentFactory } {
+  function factoryOn(agent: FlakyAgent, timing: RedialTiming = { windowMs: 5_000, delaysMs: [100] }): { cfg: Config; factory: AgentFactory } {
     const dir = makeTempDir('fh-reconnect-');
     const cfg: Config = parseConfig({
       platforms: { discord: { type: 'discord', token: 't' } },
@@ -207,7 +225,7 @@ describe('a connect agent whose connection goes away', () => {
     return { cfg, factory: createAcpAgentFactory(cfg, join(dir, 'ipc.sock'), store, { redial: timing, provisions: [] }) };
   }
 
-  function sessionOn(agent: FlakyAgent, timing?: { windowMs: number; delaysMs: number[] }): AgentSession {
+  function sessionOn(agent: FlakyAgent, timing?: RedialTiming): AgentSession {
     live = factoryOn(agent, timing).factory.getOrCreate('conv#1', 'web');
     return live;
   }
@@ -241,6 +259,78 @@ describe('a connect agent whose connection goes away', () => {
     expect(agent.prompts).toEqual([{ text: 'deploy it', promptId: 'pid-1' }, { text: '', promptId: 'pid-1', reconnect: true }]);
     expect(agent.methods).toEqual(['initialize', 'session/new', 'session/prompt', 'initialize', 'session/load', 'session/prompt']);
     expect(out.notices).toEqual([]);
+  });
+
+  it('redials when a mid-turn reconnect connects but gets no answer to initialize, and picks up once it answers', async () => {
+    const agent = await agentOf(TAKES_ONCE, (p, reply) => {
+      if (p.reconnect) {
+        reply.text('part two');
+        reply.end();
+        return;
+      }
+      reply.text('part one\n');
+      setTimeout(() => {
+        agent.startsWith = 'silence';
+        agent.drop();
+        setTimeout(() => {
+          agent.startsWith = 'ok';
+        }, 450);
+      }, 50);
+    });
+    const out = recorder();
+    await sessionOn(agent, { windowMs: 5_000, delaysMs: [100], initTimeoutMs: 250 }).runTurn(
+      { prompt: 'deploy it', sessionToken: 'tok', promptId: 'pid-silent' },
+      out.handlers
+    );
+
+    expect(out.text()).toBe('part one\npart two');
+    expect(agent.connections).toBeGreaterThanOrEqual(3);
+    expect(agent.prompts).toEqual([{ text: 'deploy it', promptId: 'pid-silent' }, { text: '', promptId: 'pid-silent', reconnect: true }]);
+  }, 4_000);
+
+  it('keeps redialing on silent initialize until the window closes, then fails without resending', async () => {
+    const agent = await agentOf(TAKES_ONCE, (_p, reply) => {
+      reply.text('part one\n');
+      setTimeout(() => {
+        agent.startsWith = 'silence';
+        agent.drop();
+      }, 50);
+    });
+    const out = recorder();
+    const err = await sessionOn(agent, { windowMs: 600, delaysMs: [100], initTimeoutMs: 200 })
+      .runTurn({ prompt: 'deploy it', sessionToken: 'tok', promptId: 'pid-silent-fail' }, out.handlers)
+      .then(() => undefined, (e: unknown) => e);
+
+    expect(String(err)).toMatch(/agent "web" lost its connection mid-turn and could not get it back: .*no answer to initialize.*\(tried again for [1-9]\d*s\)/);
+    expect(promptUndelivered(err)).toBe(false);
+    expect(agent.connections).toBeGreaterThanOrEqual(3);
+    expect(agent.prompts).toHaveLength(1);
+  });
+
+  it('does not cut off a slow-but-healthy reconnect whose initialize answers within the deadline and session/load takes longer', async () => {
+    const agent = await agentOf(TAKES_ONCE, (p, reply) => {
+      if (p.reconnect) {
+        reply.text('part two');
+        reply.end();
+        return;
+      }
+      reply.text('part one\n');
+      setTimeout(() => {
+        agent.startsWith = 'slow';
+        agent.initDelayMs = 200;
+        agent.loadDelayMs = 700;
+        agent.drop();
+      }, 50);
+    });
+    const out = recorder();
+    await sessionOn(agent, { windowMs: 5_000, delaysMs: [100], initTimeoutMs: 600 }).runTurn(
+      { prompt: 'deploy it', sessionToken: 'tok', promptId: 'pid-slow-ok' },
+      out.handlers
+    );
+
+    expect(out.text()).toBe('part one\npart two');
+    expect(agent.connections).toBe(2);
+    expect(agent.prompts).toEqual([{ text: 'deploy it', promptId: 'pid-slow-ok' }, { text: '', promptId: 'pid-slow-ok', reconnect: true }]);
   });
 
   it('sends the message, under the same id, only once the agent says it never took it', async () => {
@@ -344,8 +434,8 @@ describe('a connect agent whose connection goes away', () => {
   });
 
   /** The registry with the real runtime: what the chat shows, and how the turn is recorded. */
-  function chatOn(agent: FlakyAgent) {
-    const { cfg, factory } = factoryOn(agent);
+  function chatOn(agent: FlakyAgent, timing?: RedialTiming) {
+    const { cfg, factory } = factoryOn(agent, timing);
     const said: string[] = [];
     const buttons: string[][] = [];
     const marks: string[] = [];
@@ -423,11 +513,12 @@ describe('a connect agent whose connection goes away', () => {
     afterEach(() => vi.restoreAllMocks());
 
     /** Half a reply, then the connection drops and every later start is met with `startsWith`. */
-    async function dropsMidReply(startsWith: 'error' | 'silence'): Promise<FlakyAgent> {
+    async function dropsMidReply(mode: 'error' | 'silence' | 'load-silence'): Promise<FlakyAgent> {
       const agent = await agentOf(TAKES_ONCE, (_p, reply) => {
         reply.text('step 1 of 5 done.');
         setTimeout(() => {
-          agent.startsWith = startsWith;
+          if (mode === 'load-silence') agent.loadWith = 'silence';
+          else agent.startsWith = mode;
           agent.drop();
         }, 50);
       });
@@ -435,12 +526,21 @@ describe('a connect agent whose connection goes away', () => {
     }
 
     it.each([
-      ['answers the start with an error', 'error' as const, /profile is locked/],
-      ['does not answer within the startup deadline', 'silence' as const, /no answer to initialize within 30s/],
-    ])('fails the turn when it %s: the half reply stays, and the chat says the connection was lost and offers Retry', async (_name, startsWith, why) => {
+      ['answers the start with an error', 'error' as const, /profile is locked/, undefined, 2],
+      ['answers initialize but stalls on session/load past the startup deadline', 'load-silence' as const, /session\/load got no answer within 30s/, undefined, 2],
+      [
+        'never answers initialize before the reconnect window closes',
+        'silence' as const,
+        /no answer to initialize within \ds.*\(tried again for [1-9]\d*s\)/,
+        { windowMs: 600, delaysMs: [100], initTimeoutMs: 200 } as RedialTiming,
+        3,
+      ],
+    ])(
+      'fails the turn when it %s: the half reply stays, and the chat says the connection was lost and offers Retry',
+      async (_name, mode, why, timing, minConnections) => {
       shortStartDeadline();
-      const agent = await dropsMidReply(startsWith);
-      const chat = chatOn(agent);
+      const agent = await dropsMidReply(mode);
+      const chat = chatOn(agent, timing);
       chat.send('deploy it');
       await vi.waitFor(() => expect(chat.reg.isBusy(chat.id())).toBe(false), { timeout: 4_000 });
 
@@ -455,6 +555,21 @@ describe('a connect agent whose connection goes away', () => {
       expect(chat.reg.failureOf(chat.id())?.text).toMatch(/lost its connection mid-turn/);
       // Never sent again on the gateway's own initiative.
       expect(agent.prompts).toHaveLength(1);
+      if (mode === 'silence') expect(agent.connections).toBeGreaterThanOrEqual(minConnections);
+      else expect(agent.connections).toBe(minConnections);
+    });
+
+    it('keeps the 30s startup deadline without redialing on an initial silent start', async () => {
+      shortStartDeadline();
+      const agent = await agentOf(TAKES_ONCE, () => {});
+      agent.startsWith = 'silence';
+      const err = await sessionOn(agent, { windowMs: 5_000, delaysMs: [100], initTimeoutMs: 100 })
+        .runTurn({ prompt: 'hi', sessionToken: 'tok' }, recorder().handlers)
+        .then(() => undefined, (e: unknown) => e);
+
+      expect(String(err)).toMatch(/no answer to initialize within 30s/);
+      expect(promptUndelivered(err)).toBe(true);
+      expect(agent.connections).toBe(1);
     });
 
     it('a /stop while that start is pending is still a stop: no failure, no Retry', async () => {
@@ -465,6 +580,22 @@ describe('a connect agent whose connection goes away', () => {
       chat.send('/stop');
       await vi.waitFor(() => expect(chat.reg.isBusy(chat.id())).toBe(false), { timeout: 4_000 });
 
+      expect(chat.said.join('\n')).toMatch(/⏹ Stopped\. The reply above is as far as it got/);
+      expect(chat.said.join('\n')).not.toMatch(/❌/);
+      expect(chat.buttons).toEqual([]);
+      expect(chat.reg.activityOf(chat.id())?.outcome).toBeUndefined();
+    });
+
+    it('a /stop mid-redial on silent initialize stops promptly without failure or Retry', async () => {
+      const agent = await dropsMidReply('silence');
+      const chat = chatOn(agent, { windowMs: 60_000, delaysMs: [100], initTimeoutMs: 200 });
+      chat.send('deploy it');
+      await vi.waitFor(() => expect(agent.connections).toBeGreaterThanOrEqual(3), { timeout: 4_000 });
+      const stoppedAt = Date.now();
+      chat.send('/stop');
+      await vi.waitFor(() => expect(chat.reg.isBusy(chat.id())).toBe(false), { timeout: 4_000 });
+
+      expect(Date.now() - stoppedAt).toBeLessThan(1_500);
       expect(chat.said.join('\n')).toMatch(/⏹ Stopped\. The reply above is as far as it got/);
       expect(chat.said.join('\n')).not.toMatch(/❌/);
       expect(chat.buttons).toEqual([]);

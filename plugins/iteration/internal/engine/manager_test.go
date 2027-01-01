@@ -340,8 +340,22 @@ func TestPersistentMainChatParallelWithTempManagementAndStaleRevisionGuard(t *te
 	if got := len(r.gw.topic(recs[1].topic).turns); got != 1 {
 		t.Fatalf("subsequent wake topic has %d turns, want 1 (clean history)", got)
 	}
-	if got := len(r.gw.topic(mainTopicID).turns); got != 1 {
-		t.Fatalf("main topic has %d turns, want 1 (user message only, no background wakes or duplicates)", got)
+	waitFor(t, func() bool {
+		r.gw.mu.Lock()
+		defer r.gw.mu.Unlock()
+		return len(r.gw.topics[mainTopicID].turns) == 3 && !r.gw.topics[mainTopicID].busy
+	})
+	var userTurns, pluginTurns int
+	for _, tr := range r.gw.topic(mainTopicID).turns {
+		switch tr.Source {
+		case "user":
+			userTurns++
+		case "plugin":
+			pluginTurns++
+		}
+	}
+	if userTurns != 1 || pluginTurns != 2 {
+		t.Fatalf("main topic turns: user=%d plugin=%d, want 1 user (no duplicate) and 2 background reports", userTurns, pluginTurns)
 	}
 }
 
@@ -814,6 +828,10 @@ func TestSessionBoundToolsByRole(t *testing.T) {
 	for _, pr := range r.gw.sent() {
 		tp := r.gw.topic(pr.topic)
 		switch {
+		case tp.id == updated.MainTopicID:
+			if got := strings.Join(tp.tools, ","); got != wantManager {
+				t.Fatalf("persistent main topic tools = %q, want %q", got, wantManager)
+			}
 		case strings.Contains(tp.key, ":manager:"):
 			sawManager = true
 			if got := strings.Join(tp.tools, ","); got != wantManager {

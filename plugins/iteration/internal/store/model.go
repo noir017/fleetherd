@@ -21,6 +21,11 @@ const (
 	PhaseCancelled = "cancelled"
 )
 
+// IsFinishedPhase reports whether a task phase is terminal (done, skipped, or cancelled).
+func IsFinishedPhase(phase string) bool {
+	return phase == PhaseDone || phase == PhaseSkipped || phase == PhaseCancelled
+}
+
 // Run states, in the order a run goes through them; an ended run is collected, failed or cancelled.
 const (
 	RunPreparing  = "preparing"

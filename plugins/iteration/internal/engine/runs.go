@@ -256,7 +256,7 @@ func agentsBack(ctx context.Context, tx *store.Tx, it store.Iteration, hm health
 	var earliest int64
 	updated := false
 	for _, t := range tasks {
-		if !isAgentWait(t.WaitReason) {
+		if store.IsFinishedPhase(t.Phase) || !isAgentWait(t.WaitReason) {
 			continue
 		}
 		role := store.RoleWork
@@ -741,18 +741,24 @@ func (e *Engine) failRun(ctx context.Context, runID string, cause error) error {
 			if err != nil {
 				return err
 			}
-			u := store.TaskUpdate{Wait: &reason, Detail: detail}
-			if sessionFailure(cause, from) {
-				n, err := failedInARow(ctx, tx, run)
-				if err != nil {
+			applies, err := runAffectsTask(ctx, tx, run, task)
+			if err != nil {
+				return err
+			}
+			if applies {
+				u := store.TaskUpdate{Wait: &reason, Detail: detail}
+				if sessionFailure(cause, from) {
+					n, err := failedInARow(ctx, tx, run)
+					if err != nil {
+						return err
+					}
+					if n < len(taskCandidates(it.Config, task, run.Role)) {
+						u = store.TaskUpdate{Wait: str("")}
+					}
+				}
+				if err := tx.UpdateTask(ctx, run.IID, run.Task, u); err != nil {
 					return err
 				}
-				if n < len(taskCandidates(it.Config, task, run.Role)) {
-					u = store.TaskUpdate{Wait: str("")}
-				}
-			}
-			if err := tx.UpdateTask(ctx, run.IID, run.Task, u); err != nil {
-				return err
 			}
 		}
 		_, err = tx.Record(ctx, store.HistoryEntry{IID: run.IID, Task: run.Task, EventKey: "failed:" + run.ID, Actor: "plugin", Kind: "run_failed",
@@ -850,6 +856,13 @@ func (e *Engine) failRunUnavailable(ctx context.Context, it store.Iteration, run
 				if err != nil {
 					return err
 				}
+				applies, err := runAffectsTask(ctx, tx, r, task)
+				if err != nil {
+					return err
+				}
+				if !applies {
+					break
+				}
 				cands := taskCandidates(curIt.Config, task, r.Role)
 				anyUp := false
 				for _, c := range cands {
@@ -908,6 +921,32 @@ func (e *Engine) failRunUnavailable(ctx context.Context, it store.Iteration, run
 		e.Wake(it.ID)
 	}
 	return nil
+}
+
+func runAffectsTask(ctx context.Context, tx *store.Tx, run store.Run, task store.Task) (bool, error) {
+	if store.IsFinishedPhase(task.Phase) {
+		return false, nil
+	}
+	switch run.Role {
+	case store.RoleWork:
+		return task.Phase == store.PhaseWork, nil
+	case store.RoleReview:
+		if task.Phase != store.PhaseReview || task.OutputRev != run.Input.OutputRev {
+			return false, nil
+		}
+		if task.OutputRev > 0 {
+			out, err := tx.Output(ctx, run.IID, task.ID, task.OutputRev)
+			if err != nil {
+				return false, err
+			}
+			if out.Review != nil {
+				return false, nil
+			}
+		}
+		return true, nil
+	default:
+		return true, nil
+	}
 }
 
 func landingFailedInARow(ctx context.Context, tx *store.Tx, run store.Run) (int, error) {

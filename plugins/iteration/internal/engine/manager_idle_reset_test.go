@@ -23,6 +23,13 @@ func setupIdleResetRig(t *testing.T, idleMinutes int) (*rig, *fakeClock, store.I
 
 	p := r.withManager(r.plan("idle-k", "sample task"), 0)
 	p.Config.Manager.IdleResetMinutes = idleMinutes
+	// Let the initial setup task and start wake finish silently so mainTopicID starts with 0 turns and no in-flight background reports.
+	r.gw.agent = func(topic, cwd, prompt string) (string, error) {
+		if r.gw.agentOf(topic) == "boss" {
+			return "", nil
+		}
+		return committer(topic, cwd, prompt)
+	}
 	it, err := r.eng.Begin(context.Background(), p, Approval{ViewToken: "approval-token-0123456789"})
 	if err != nil {
 		t.Fatal(err)
@@ -36,6 +43,12 @@ func setupIdleResetRig(t *testing.T, idleMinutes int) (*rig, *fakeClock, store.I
 		}
 		return false
 	})
+	r.waitState(it.ID, store.StateCompleted, 15*time.Second)
+	waitFor(t, func() bool {
+		runs, err := r.st.ActiveRuns(context.Background(), it.ID)
+		return err == nil && len(runs) == 0
+	})
+	r.gw.agent = committer
 	return r, clk, it, mainTopicID
 }
 
@@ -442,6 +455,7 @@ func TestMainChatIdleResetFailureStillDeliversAndRecords(t *testing.T) {
 func TestMainChatIdleResetProceedsAfterBackgroundTasksFinish(t *testing.T) {
 	r, clk, _, mainTopicID := setupIdleResetRig(t, 5)
 	ctx := context.Background()
+	baseTurns := 0
 
 	// Complete turn 1 while a background task is active so LatestTurn.BackgroundTasks snapshots 1.
 	r.gw.mu.Lock()
@@ -455,7 +469,7 @@ func TestMainChatIdleResetProceedsAfterBackgroundTasksFinish(t *testing.T) {
 	waitFor(t, func() bool {
 		r.gw.mu.Lock()
 		defer r.gw.mu.Unlock()
-		return len(r.gw.topics[mainTopicID].turns) == 1 && !r.gw.topics[mainTopicID].busy
+		return len(r.gw.topics[mainTopicID].turns) == baseTurns+1 && !r.gw.topics[mainTopicID].busy
 	})
 
 	// Background task finishes later without triggering a new turn:
@@ -472,7 +486,7 @@ func TestMainChatIdleResetProceedsAfterBackgroundTasksFinish(t *testing.T) {
 	waitFor(t, func() bool {
 		r.gw.mu.Lock()
 		defer r.gw.mu.Unlock()
-		return len(r.gw.topics[mainTopicID].turns) == 2 && !r.gw.topics[mainTopicID].busy
+		return len(r.gw.topics[mainTopicID].turns) == baseTurns+2 && !r.gw.topics[mainTopicID].busy
 	})
 
 	r.gw.mu.Lock()

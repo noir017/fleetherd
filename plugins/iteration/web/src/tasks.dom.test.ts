@@ -5,6 +5,7 @@ import type { Board, TaskRow } from './api.js';
 
 // lit-html reads `document` when it loads, so the DOM goes up before anything that imports it.
 let tasks: typeof import('./tasks.js');
+let card: typeof import('./card.js');
 let api: typeof import('./api.js');
 let i18n: typeof import('./i18n.js');
 let lit: typeof import('lit-html');
@@ -19,6 +20,7 @@ before(async () => {
   api = await import('./api.js');
   i18n = await import('./i18n.js');
   tasks = await import('./tasks.js');
+  card = await import('./card.js');
 });
 
 function fakeUi(toasts: string[], onMenuOpen?: (entries: readonly { id?: string }[], select: (id: string) => void) => void): FleetherdUI {
@@ -96,7 +98,7 @@ function mount(current: Record<string, number> = {}) {
   document.body.replaceChildren(host);
   let reloads = 0;
   const tab = new tasks.TasksTab({ ctx, iteration: `i${Math.random()}`, reload: () => reloads++, applied: () => {} }, host);
-  return { tab, host, opened, calls, toasts, reloads: () => reloads, menu: () => lastMenu };
+  return { tab, host, ctx, opened, calls, toasts, reloads: () => reloads, menu: () => lastMenu };
 }
 
 const settle = () => new Promise((r) => setTimeout(r, 0));
@@ -655,4 +657,60 @@ test('quota wait task and landing show waited agents and recovery time or unknow
   assert.equal(m.host.querySelector('.itp-itdec .itp-row.is-needs'), null);
   assert.match(landingCard.textContent ?? '', /waiting for quota · recovery time unknown/);
   assert.match(landingCard.textContent ?? '', /Waiting for quota: fake/);
+});
+
+test('finished task with stale waitReason renders as done in list and never enters Needs you', () => {
+  const m = mount();
+  m.tab.update(
+    board([
+      row({
+        id: 't1',
+        phase: 'done',
+        waitReason: 'run_failed',
+        waitDetail: { code: 'run_error', params: { error: 'session dropped' } },
+        outputRev: 1,
+      }),
+      row({
+        id: 't2',
+        phase: 'work',
+        waitReason: 'run_failed',
+        waitDetail: { code: 'run_error', params: { error: 'still broken' } },
+      }),
+    ]),
+  );
+  assert.equal(m.host.querySelectorAll('.itp-group.is-needs .itp-row').length, 1);
+  q<HTMLButtonElement>(m.host, '.itp-group.is-done .itp-group-toggle').click();
+  assert.equal(q(m.host, '.itp-row[data-task="t1"] .itp-standing').textContent, 'Done');
+  assert.equal(m.host.querySelector('.itp-row[data-task="t1"] .itp-card'), null);
+  assert.ok(!(m.host.querySelector('.itp-row[data-task="t1"]')?.textContent ?? '').includes('session dropped'));
+  assert.equal(q(m.host, '.itp-row[data-task="t2"] .itp-standing').textContent, 'The run did not succeed');
+  assert.ok((m.host.querySelector('.itp-row[data-task="t2"] .itp-card')?.textContent ?? '').includes('still broken'));
+
+  // Even when rendered with card: true (e.g. a stale decision card), renderCard shows Done and hides waitDetail.
+  const cardHost = document.createElement('div');
+  const staleDone = row({
+    id: 't1',
+    phase: 'done',
+    waitReason: 'run_failed',
+    waitDetail: { code: 'run_error', params: { error: 'session dropped' } },
+    outputRev: 1,
+  });
+  lit.render(
+    card.renderRow(
+      {
+        ctx: m.ctx,
+        state: new card.RowState(),
+        byId: () => new Map([[staleDone.id, staleDone]]),
+        redraw: () => {},
+        changed: () => {},
+        reload: () => {},
+      },
+      'i1',
+      staleDone,
+      { selectable: false, card: true },
+    ),
+    cardHost,
+  );
+  assert.equal(q(cardHost, '.itp-card .itp-reason').textContent, 'Done');
+  assert.equal(cardHost.querySelector('.itp-card .itp-why'), null);
 });

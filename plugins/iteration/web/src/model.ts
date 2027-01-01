@@ -62,7 +62,8 @@ export function blockers(row: TaskRow, byId: ReadonlyMap<string, TaskRow>): stri
 
 /** Where a task stands, in one short phrase. */
 export function standing(row: TaskRow, t: T, byId: ReadonlyMap<string, TaskRow>, locale: string): string {
-  if (!row.approved && !isFinished(row)) return t('notApproved');
+  if (isFinished(row)) return word(t, 'phase', row.phase);
+  if (!row.approved) return t('notApproved');
   if (row.waitReason) {
     const until = row.waitUntil
       ? ` · ${t('until', { time: clock(row.waitUntil, locale) })}`

@@ -215,10 +215,14 @@ func (f *facts) current(t store.Task) (store.Output, bool) {
 
 // row is a task as the person sees it, with what they can do with it now.
 func (f *facts) row(t store.Task) TaskRow {
-	row := TaskRow{ID: t.ID, Title: t.Spec.Title, Phase: t.Phase, WaitReason: t.WaitReason, WaitDetail: t.WaitDetail, Approved: t.Approved,
+	waitReason, waitDetail := t.WaitReason, t.WaitDetail
+	if store.IsFinishedPhase(t.Phase) {
+		waitReason, waitDetail = "", nil
+	}
+	row := TaskRow{ID: t.ID, Title: t.Spec.Title, Phase: t.Phase, WaitReason: waitReason, WaitDetail: waitDetail, Approved: t.Approved,
 		Needs: t.Needs, Revision: t.Revision, SpecRev: t.SpecRev, Priority: t.Priority, Position: t.Position, Reworks: t.Reworks, Verify: t.Spec.Verify, SelfAccept: t.Spec.SelfAccept,
 		OutputRev: t.OutputRev, Source: t.Spec.Source}
-	if isAgentWait(t.WaitReason) && t.WakeAt > 0 {
+	if isAgentWait(waitReason) && t.WakeAt > 0 {
 		row.WaitUntil = t.WakeAt
 	}
 	if cands := workCandidates(f.it.Config, t); len(cands) > 0 {
@@ -486,6 +490,9 @@ type Decision struct {
 func (f *facts) decisions() []Decision {
 	var out []Decision
 	for _, t := range f.tasks {
+		if store.IsFinishedPhase(t.Phase) {
+			continue
+		}
 		kind := t.WaitReason
 		since := t.UpdatedAt
 		if kind == "" && !t.Approved && t.Phase == store.PhaseWork {

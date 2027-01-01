@@ -149,6 +149,25 @@ func (s *Store) Action(ctx context.Context, id string) (Action, error) {
 	return a, err
 }
 
+// ReadyActions lists ready actions of one kind for an iteration, oldest first.
+func (s *Store) ReadyActions(ctx context.Context, iid, kind string) ([]Action, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+actionCols+` FROM actions WHERE iid = ? AND kind = ? AND state = ? ORDER BY updated_at, id`,
+		iid, kind, ActionReady)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Action
+	for rows.Next() {
+		a, err := scanAction(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
 // PutAction writes an action the first time its id is seen; later calls leave it as it is.
 func (t *Tx) PutAction(ctx context.Context, a Action) error {
 	if len(a.Expected) == 0 {

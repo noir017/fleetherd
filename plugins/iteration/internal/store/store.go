@@ -11,7 +11,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const schemaVersion = 5
+const schemaVersion = 6
 
 const schema = `
 CREATE TABLE iterations (
@@ -178,7 +178,7 @@ func (s *Store) migrate(ctx context.Context) error {
 		return nil
 	case v > schemaVersion:
 		return fmt.Errorf("iteration database is version %d, this plugin knows up to %d", v, schemaVersion)
-	case v == 1, v == 2, v == 3, v == 4:
+	case v == 1, v == 2, v == 3, v == 4, v == 5:
 		return s.tx(ctx, func(tx *sql.Tx) error {
 			if v == 1 {
 				if _, err := tx.ExecContext(ctx, `DROP INDEX IF EXISTS one_manager_run; CREATE UNIQUE INDEX one_role_run ON runs(iid, role) WHERE ended_at IS NULL AND task IS NULL;`); err != nil {
@@ -211,6 +211,11 @@ CREATE INDEX IF NOT EXISTS turn_usage_at ON turn_usage(iid, at);`); err != nil {
 			}
 			if v < 5 {
 				if _, err := tx.ExecContext(ctx, `ALTER TABLE iterations ADD COLUMN main_last_active_at INTEGER;`); err != nil {
+					return err
+				}
+			}
+			if v < 6 {
+				if _, err := tx.ExecContext(ctx, `UPDATE tasks SET wait_reason = NULL, wait_detail = NULL, wake_at = NULL WHERE phase IN ('done', 'skipped', 'cancelled') AND (wait_reason IS NOT NULL OR wait_detail IS NOT NULL OR wake_at IS NOT NULL);`); err != nil {
 					return err
 				}
 			}
