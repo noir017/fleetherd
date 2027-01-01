@@ -22,6 +22,7 @@ import {
 import { getLocale, t as tr } from '../../i18n/index.js';
 import type { PluginContext } from '../../plugins/api.js';
 import { text } from '../../services/api.js';
+import { noteUsage } from '../../services/usage-event.js';
 import {
   buildHistoryFilterGroups,
   copyWithFallback,
@@ -540,6 +541,7 @@ class HistoryViewPanel implements HistoryViewInstance {
         this.state.query = q;
         this.state.hits = res.hits ?? [];
         this.state.moreHits = Boolean(res.more);
+        noteUsage({ kind: 'search', name: 'history', n: this.state.hits.length });
         this.paintList();
       },
       (err: unknown) => {
@@ -578,6 +580,9 @@ class HistoryViewPanel implements HistoryViewInstance {
     if (!id) return;
     const title = row.getAttribute('data-hist-title') || undefined;
     const message = parseHistoryMessageId(row.getAttribute('data-hist-msg'));
+    if (this.state.query) {
+      noteUsage({ kind: 'pick', name: 'history', n: [...this.listEl.querySelectorAll('[data-hist]')].indexOf(row) + 1 });
+    }
     this.state.activeId = id;
     this.state.activeMessage = message ?? null;
     this.paintList();

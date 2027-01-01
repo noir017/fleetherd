@@ -81,6 +81,11 @@ program
   .option('--migrate-config', 'rewrite a v0 config file to the v1 `platforms:` map format (backs up to config.yaml.bak first)')
   .action((opts: { migrateConfig?: boolean }) => runDoctor({ migrateConfig: opts.migrateConfig }));
 program.command('start').description('Start the daemon').action(() => runStart().catch(exitFailedStart));
+program
+  .command('usage')
+  .description('How the web UI is used: most used, slow, failing, possibly awkward (needs `usage.enabled`)')
+  .option('--days <n>', 'how many days back, today included', '7')
+  .action((opts: { days: string }) => import('./commands/usage.js').then((m) => m.runUsage(opts)));
 
 // --- Reverse commands (run by the agent in a shell; located by FLEETHERD_TURN_TOKEN) ---
 // All derived from the single REVERSE_COMMANDS source, keeping cli, help pages, tools and IPC protocol consistent.

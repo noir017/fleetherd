@@ -583,6 +583,27 @@ export class WorkbenchShell implements Disposable {
     this._morePanel.paint();
   }
 
+  /** What is on show, by kind and never by title: each open part's view and each group's front tab. */
+  shownKinds(): readonly string[] {
+    const parts = (['sidebar', 'secondary', 'panel'] as const)
+      .filter((part) => this.dock.isPartVisible(part))
+      .flatMap((part) => this.dock.getActivePartPanel(part) ?? []);
+    const tabs = this.dock.getGroups().flatMap((g) => {
+      const front = g.getPanels().find((p) => p.id === g.activePanelId);
+      return front ? [front.componentName] : [];
+    });
+    return [...new Set([...parts, ...tabs])];
+  }
+
+  /** Every kind `shownKinds` can name. */
+  knownKinds(): readonly string[] {
+    return [
+      ...this._views.keys(),
+      ...[...this._tools.keys()].map((id) => `tool:${id}`),
+      ...[...this._editors.keys()].map((kind) => `editor:${kind}`),
+    ];
+  }
+
   isPartVisible(part: PartId): boolean {
     return this.dock.isPartVisible(part);
   }

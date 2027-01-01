@@ -12,6 +12,8 @@ export interface BootConfig {
   readonly instructions: boolean;
   /** The daemon has a conversation library (`/api/history`). */
   readonly history: boolean;
+  /** The page records how it is used (`POST /api/usage`). */
+  readonly usage: boolean;
   readonly password: boolean;
   readonly codeview: string | null;
   readonly instance: string;
@@ -26,6 +28,7 @@ const DEFAULT_BOOT: BootConfig = {
   files: false,
   instructions: false,
   history: false,
+  usage: false,
   password: true,
   codeview: null,
   instance: 'web',
@@ -64,6 +67,7 @@ export function readBootConfig(doc: Pick<Document, 'getElementById'> = document)
       files: Boolean(parsed.files),
       instructions: Boolean(parsed.instructions),
       history: Boolean(parsed.history),
+      usage: Boolean(parsed.usage),
       password: parsed.password === undefined ? true : Boolean(parsed.password),
       codeview: typeof parsed.codeview === 'string' ? parsed.codeview : null,
       instance: typeof parsed.instance === 'string' && parsed.instance ? parsed.instance : 'web',

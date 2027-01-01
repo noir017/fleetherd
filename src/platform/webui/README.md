@@ -53,6 +53,7 @@ naming it, and they are all of them:
 | `terminal-proxy.ts` | Byte-for-byte reverse proxy to the terminal's ttyd over a unix socket. Speaks no WebSocket. |
 | `terminal-sessions.ts` | The bookkeeping either side of those bytes: who is attached, and the operator's command for ending a session |
 | `protocol.ts` | `.strict()` zod schemas for every inbound body; the outbound event union |
+| `usage.ts`, `usage-report.ts` | The page's record of its own use: schema, files and reading them; what `fleetherd usage` says of them — see [How the page is used](#how-the-page-is-used) |
 | `file-kinds.ts` | By a file's name: what may be served as itself (pictures, recordings) and what the page can read in place. Closed lists, shared by the server and the page's script |
 | `reading.ts` | The HTML the page is given for a file it reads in place. Pure. |
 | `iterate-routes.ts`, `iterate-stage.ts` | The iterations: the routes behind their page, and where their topics stand in the list — see [Iterations](#iterations) |
@@ -2880,6 +2881,37 @@ Routes: `GET /api/instructions` (the list), `GET /api/instructions/refs?agent=` 
 which reads its machine), `GET /api/instructions/read`, `POST /api/instructions/write`. All 404
 when the feature is off, whether or not a panel was handed over, and the page is told at render
 time (`INSTR_OK`).
+
+## How the page is used
+
+Off by default (`platforms.<id>.usage.enabled`). On, the page sends what was done on it to
+`POST /api/usage`, and `UsageStore` appends it to `<configDir>/usage/<day>.jsonl` (90 days, then
+deleted). Off, the route is a 404 and the page makes no `UsageRecorder`, so it listens to nothing.
+
+**The page records facts, the report judges.** That three quick clicks are a button that seems dead is
+decided in `usage-report.ts` (`AWKWARD`), so a changed threshold reads the days already kept anew.
+
+| `kind` | From | Fields |
+|---|---|---|
+| `click` | one capture listener on `<html>` (`describePress`) | `area`, `name` |
+| `command` | `CommandRegistry.onDidExecute` | `name`, `ok`, `ms` |
+| `request` | `setRequestListener` in `api.ts`: each try, only failed or over 1 s | `name`, `status` (0: no answer), `ok`, `ms`, `n` (which try) |
+| `switch` | `ArrivalClock`, from `switchTopic` in the main panel | `topic`, `first` (something to read), `ms` (up to date), `ok: false` when left before that |
+| `send` | `UnsentStore.deliver` | `ok`, `ms`, `topic` |
+| `search`, `pick` | topics, history, files, the palette | `name`, `n`: results, or which one was opened |
+| `view` | the workbench's layout events (`shownKinds`) | `op`, `name`, on closing `ms` on show |
+| `page` | the window | `op`: `load` (`first`, `ms`), `hide`, `show` (`ms` away), `error` (`name`, `area`: script position) |
+
+Every record also has `t` (on the gateway's clock), `page` (one opening of it), `device` and the topic
+in front.
+
+- **No content.** A button is known by its class and the *name* of a `data-` attribute. Values may be
+  ids, paths or an agent's text, so only those in `WORD_DATA`, which hold words of this page's own, are
+  kept. A feature that notes something (`noteUsage`) passes names and counts, never what was typed.
+- **Nothing waits for it.** A batch goes at 50 events, at 30 s and as the page is hidden, by a
+  `keepalive` fetch outside `api.ts`; one that fails is forgotten.
+- **Not seen:** anything inside a frame, which is the terminal and the plugin views.
+- `noteUsage` is a DOM event because the extras chunk has its own copy of every module it imports.
 
 ## Closing a tab
 

@@ -127,7 +127,9 @@ export function servePage(
   /** Package version from package.json, shown in the workbench status bar. */
   version: string | undefined = PACKAGE_VERSION,
   /** Whether the daemon has a conversation library: what a deleted topic's link opens instead. */
-  history = false
+  history = false,
+  /** Whether the page records how it is used (`platforms.<id>.usage`). */
+  usage?: boolean
 ): { html: string; build: string } {
   const boot = bootConfig({
     terminal,
@@ -135,6 +137,7 @@ export function servePage(
     files,
     instructions,
     history,
+    usage: usage === true,
     password,
     codeview: assets.codeview,
     ...(assets.extras !== undefined ? { extras: assets.extras } : {}),

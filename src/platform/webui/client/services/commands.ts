@@ -15,11 +15,21 @@ export interface CommandEntry {
   readonly meta?: CommandMetadata;
 }
 
+export interface CommandRun {
+  readonly id: string;
+  readonly ok: boolean;
+  readonly ms: number;
+}
+
 export class CommandRegistry implements Disposable {
   private readonly _commands = new Map<string, CommandEntry>();
   private readonly _onDidChange = new Emitter<void>();
 
+  private readonly _onDidExecute = new Emitter<CommandRun>();
+
   readonly onDidChange: Event<void> = this._onDidChange.event;
+  /** Each run once it is over, however it ended. */
+  readonly onDidExecute: Event<CommandRun> = this._onDidExecute.event;
 
   register(id: string, run: CommandHandler, meta?: CommandMetadata): Disposable {
     if (!id) throw new Error('Command id must not be empty');
@@ -52,11 +62,21 @@ export class CommandRegistry implements Disposable {
   async execute(id: string, ...args: unknown[]): Promise<unknown> {
     const entry = this._commands.get(id);
     if (!entry) throw new Error(`Unknown command: ${id}`);
-    return await entry.run(...args);
+    if (!this._onDidExecute.hasListeners()) return await entry.run(...args);
+    const from = performance.now();
+    let ok = false;
+    try {
+      const result = await entry.run(...args);
+      ok = true;
+      return result;
+    } finally {
+      this._onDidExecute.fire({ id, ok, ms: performance.now() - from });
+    }
   }
 
   dispose(): void {
     this._commands.clear();
     this._onDidChange.dispose();
+    this._onDidExecute.dispose();
   }
 }

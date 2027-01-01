@@ -60,6 +60,7 @@ import { FilesLocationStore } from './location-store.js';
 import { PathBar } from './path-bar.js';
 import { buildPlacesEntries, hostLabel, type PlaceTarget } from './places-menu.js';
 import { RowMenus, type RowMenu } from './row-menu.js';
+import { noteUsage } from '../../services/usage-event.js';
 import type { FileTabStore } from './tab-store.js';
 import type {
   FeaturePanelComponent,
@@ -583,6 +584,7 @@ class FilesTool {
         return;
       }
       const hits = Array.isArray(res.body.hits) ? (res.body.hits as FilesPanelHit[]) : [];
+      noteUsage({ kind: 'search', name: 'files', n: hits.length });
       this._search = { ...this._search, hits, truncated: Boolean(res.body.truncated) };
       this.paint();
     } catch {
@@ -818,12 +820,13 @@ class FilesTool {
     render(
       html`<div class="fh-files-hits-head">${heading}</div>
         ${hits.map(
-          (hit) => html`<button
+          (hit, i) => html`<button
             type="button"
             class="fh-files-hit-row"
             data-files-hit=${hit.path}
             title=${hit.path}
             @click=${() => {
+              noteUsage({ kind: 'pick', name: 'files', n: i + 1 });
               if (hit.dir) void this.store.navigate(host, hit.path);
               else this.openInEditor(hit.path, host);
             }}

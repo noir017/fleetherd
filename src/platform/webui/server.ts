@@ -114,6 +114,7 @@ import type { SsoRefusal, WebSso } from './sso.js';
 import { proxyRequest, proxyUpgrade, type UpstreamSet } from './terminal-proxy.js';
 import type { TerminalSessions } from './terminal-sessions.js';
 import { SERVICE_WORKER } from './sw.js';
+import { MAX_USAGE_BODY_BYTES, UsageBatchSchema, type UsageStore } from './usage.js';
 import type { WebPush } from './webpush.js';
 
 export interface WebServer {
@@ -203,7 +204,8 @@ export function createWebServer(
   push?: WebPush,
   assets: WebAssets = loadAssets(),
   plugins: readonly LoadedPluginEntry[] = [],
-  pluginHost?: PluginRouteDispatcher
+  pluginHost?: PluginRouteDispatcher,
+  usage?: UsageStore
 ): WebServer {
   const sockets = new Set<Socket>();
   const streams = new Set<Stream>();
@@ -223,6 +225,7 @@ export function createWebServer(
     plugins: pluginMap,
     bootPlugins,
     pluginHost,
+    usage,
     warned: new Map(),
     assetCache: new Map(),
   };
@@ -373,6 +376,8 @@ interface Ctx {
   sso?: WebSso;
   /** Last time each (reason, source) refusal was logged; see `noteRefusal`. */
   warned: Map<string, number>;
+  /** Where the page's own usage records go (usage.ts); absent when `usage.enabled` is off. */
+  usage?: UsageStore;
   /** Push notifications (webpush.ts); absent in a test that does not care, which then offers none. */
   push?: WebPush;
   /** The built code view, if a build ever ran — see `assets.ts`. */
@@ -515,6 +520,8 @@ const GUARDED: Route[] = [
   { method: 'POST', path: '/api/topics/promote', run: promoteTopic },
   { method: 'POST', path: '/api/topics/star', run: starTopic },
   { method: 'POST', path: '/api/seen', run: seen },
+  // How the page is used, in names and times. 404 when off, like the file window.
+  { method: 'POST', path: '/api/usage', run: usage },
   { method: 'GET', path: '/api/push', run: pushKey },
   { method: 'POST', path: '/api/push/subscribe', run: pushSubscribe },
   { method: 'POST', path: '/api/push/unsubscribe', run: pushUnsubscribe },
@@ -792,6 +799,7 @@ function servedPage(ctx: Ctx): ServedPage {
     ctx.bootPlugins,
     undefined,
     ctx.room.hasHistory(),
+    ctx.usage !== undefined,
   ] as const;
   const key = JSON.stringify(args);
   if (ctx.page?.key === key) return ctx.page;
@@ -1333,6 +1341,14 @@ async function seen({ req, res }: Req, ctx: Ctx): Promise<void> {
   if (!parsed) return;
   if (parsed.notNow === undefined) ctx.room.markSeen(parsed.topic);
   else ctx.room.putAside(parsed.topic, parsed.notNow);
+  send(req, res, 200, { ok: true });
+}
+
+async function usage({ req, res }: Req, ctx: Ctx): Promise<void> {
+  if (!ctx.usage) return send(req, res, 404, { error: 'no such route' });
+  const batch = await readBody(req, res, UsageBatchSchema, false, MAX_USAGE_BODY_BYTES);
+  if (!batch) return;
+  ctx.usage.add(batch);
   send(req, res, 200, { ok: true });
 }
 

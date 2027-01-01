@@ -1051,6 +1051,38 @@ The settings page can also edit the instructions every agent reads — the gatew
 agent's on its machine — in this same editor, with its own switch, `instructions.enabled`; see
 [Your instructions](instructions.md#editing-them-in-the-web-ui).
 
+## How you use it
+
+The page can keep a record of how it is used, so that you can see which parts get in your way. It is
+off by default:
+
+```yaml
+platforms:
+  web:
+    type: webui
+    token: ${WEB_TOKEN}
+    usage:
+      enabled: true
+```
+
+Restart the gateway, use the page for a week or two, then run this on the gateway's machine:
+
+```bash
+fleetherd usage --days 7
+```
+
+It lists what is used most and what was never used, what is slowest (a phone apart from a desktop),
+what failed, and what looks awkward: a button pressed again and again, a panel opened and closed at
+once, going back and forth between topics, searches that led nowhere, something tried again right
+after it failed, the same steps over and over.
+
+- **What is kept:** which button or command, when, how long it took, whether it worked, the topic's
+  id, and whether it was a phone or a desktop (by the width of the window).
+- **What is not:** messages, searches, file names, paths, the text on buttons, error messages.
+- **Where:** `usage/` in the gateway's config directory, one file a day, for 90 days. Nothing is sent
+  anywhere else.
+- Inside the terminal and plugin pages nothing is seen, only how long they were open.
+
 ## Exposing it
 
 > [!WARNING]

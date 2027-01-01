@@ -31,6 +31,7 @@ import { createWebServer, type PluginRouteDispatcher, type WebServer } from './s
 import { WebSso, type SsoOptions } from './sso.js';
 import { TerminalSessions } from './terminal-sessions.js';
 import { TopicStore } from './topics.js';
+import { MAX_USAGE_EVENTS, UsageStore } from './usage.js';
 import { WebPush } from './webpush.js';
 
 /**
@@ -85,7 +86,8 @@ async function boot(
   push?: WebPush,
   assets?: WebAssets,
   plugins: readonly LoadedPluginEntry[] = [],
-  pluginHost?: PluginRouteDispatcher
+  pluginHost?: PluginRouteDispatcher,
+  usage?: UsageStore
 ): Promise<Booted> {
   const port = await freePort();
   const instance: WebuiInstance = {
@@ -112,7 +114,8 @@ async function boot(
     // on every machine, and this file does not read outside its own temp directory.
     assets ?? loadAssets(path.join(dir, `no-assets-${port}`)),
     plugins,
-    pluginHost
+    pluginHost,
+    usage
   );
   await server.start();
   running.push(server);
@@ -4656,5 +4659,72 @@ describe('webui server: GET /api/messages paging', () => {
     expect(p2.messages[0]?.html).toBe('<p>m1</p>');
     expect(p2.hasMore).toBe(false);
     expect(p2.oldestSeq).toBe(1);
+  });
+});
+
+describe('POST /api/usage', () => {
+  const batch = (over: Record<string, unknown> = {}, event: Record<string, unknown> = {}): string =>
+    JSON.stringify({
+      page: 'abc123',
+      device: 'phone',
+      now: 1_700_000_001_000,
+      events: [{ t: 1_700_000_000_000, kind: 'click', name: 'wb-activity-item', area: 'activity-bar', ...event }],
+      ...over,
+    });
+  const bootUsage = async (): Promise<Booted & { post: (body: string, cookie?: string) => Promise<Response>; kept: () => string[] }> => {
+    const store = new UsageStore(path.join(dir, 'usage'));
+    const b = await boot({}, undefined, undefined, undefined, undefined, [], undefined, store);
+    const signedIn = await signIn(b.base);
+    return {
+      ...b,
+      post: async (body, cookie = signedIn) => {
+        const res = await fetch(`${b.base}/api/usage`, { method: 'POST', headers: { ...JSON_HEADERS, cookie }, body });
+        await store.settled();
+        return res;
+      },
+      kept: () =>
+        fs.existsSync(path.join(dir, 'usage'))
+          ? fs.readdirSync(path.join(dir, 'usage')).flatMap((n) => fs.readFileSync(path.join(dir, 'usage', n), 'utf8').split('\n').filter(Boolean))
+          : [],
+    };
+  };
+
+  it('is not there when recording is off, and the page is told so', async () => {
+    const { base } = await boot();
+    const cookie = await signIn(base);
+    const res = await fetch(`${base}/api/usage`, { method: 'POST', headers: { ...JSON_HEADERS, cookie }, body: batch() });
+    expect(res.status).toBe(404);
+    expect(bootOf(await (await fetch(`${base}/`)).text()).usage).toBe(false);
+  });
+
+  it('keeps a batch of a page that is signed in, and nobody else’s', async () => {
+    const { base, post, kept } = await bootUsage();
+    expect(bootOf(await (await fetch(`${base}/`)).text()).usage).toBe(true);
+    expect((await post(batch(), '')).status).toBe(401);
+    expect(kept()).toEqual([]);
+    expect((await post(batch())).status).toBe(200);
+    expect(kept()).toHaveLength(1);
+    expect(JSON.parse(kept()[0]!)).toMatchObject({ kind: 'click', name: 'wb-activity-item', page: 'abc123', device: 'phone' });
+  });
+
+  it('refuses a batch with anything in it that is not a name, a number or a known field', async () => {
+    const { post, kept } = await bootUsage();
+    for (const event of [
+      { text: 'hello' },
+      { name: 'two words' },
+      { name: '中文' },
+      { name: 'x'.repeat(81) },
+      { area: '<b>' },
+      { topic: 'not-a-topic' },
+      { kind: 'message' },
+      { ms: -1 },
+    ]) {
+      expect((await post(batch({}, event))).status, JSON.stringify(event)).toBe(400);
+    }
+    expect((await post(batch({ note: 'x' }))).status).toBe(400);
+    const many = Array.from({ length: MAX_USAGE_EVENTS + 1 }, () => ({ t: 1, kind: 'click' }));
+    expect((await post(batch({ events: many }))).status).toBe(400);
+    expect((await post(' '.repeat(65 * 1024))).status).toBe(413);
+    expect(kept()).toEqual([]);
   });
 });
