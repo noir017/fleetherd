@@ -22,6 +22,9 @@ export const TOPICS_METHODS = {
   createOrdinary: 'topics.create-ordinary',
   readMessages: 'topics.read-messages',
   deliver: 'topics.deliver',
+  presence: 'topics.presence',
+  permissions: 'topics.permissions',
+  permissionDecide: 'topics.permission-decide',
 } as const;
 
 export const TOPIC_EVENT_TYPES = {
@@ -35,6 +38,7 @@ export const TOPIC_EVENT_TYPES = {
   visibilityChanged: 'topic.visibility.changed',
   permissionWaiting: 'topic.permission.waiting',
   permissionResolved: 'topic.permission.resolved',
+  humanActivity: 'human.activity',
 } as const;
 
 export type ManagedTopicRole = 'primary' | 'work';
@@ -47,6 +51,13 @@ export type TopicControlActor = 'human' | 'plugin';
 export type TopicPermissionOutcome = 'approved' | 'denied' | 'timeout' | 'cancelled' | 'unavailable';
 export type TopicPermissionScope = 'once' | 'always';
 
+export interface TopicPermissionOption {
+  readonly optionId: string;
+  readonly label: string;
+  readonly allows: boolean;
+  readonly always: boolean;
+}
+
 export interface TopicPermissionPending {
   readonly requestId: string;
   readonly topicId: string;
@@ -55,6 +66,8 @@ export interface TopicPermissionPending {
   readonly summary: string;
   readonly askedAt: number;
   readonly expiresAt?: number;
+  readonly ordinary?: boolean;
+  readonly options?: readonly TopicPermissionOption[];
 }
 
 export interface TopicPermissionResolution {
@@ -624,4 +637,123 @@ export function deliverTopicMessage(
   options?: RequestOptions
 ): Promise<DeliverTopicMessageResult> {
   return caller.request<DeliverTopicMessageResult>(TOPICS_METHODS.deliver, toRecord(params), options);
+}
+
+export interface GetHumanPresenceParams {
+  readonly offlineThresholdMs?: number;
+}
+
+export interface HumanPresenceSnapshot {
+  readonly known: boolean;
+  readonly offline: boolean;
+  readonly lastActivityAt?: number;
+  readonly idleMs?: number;
+  readonly lastSource?: string;
+  readonly lastPlatform?: string;
+  readonly serverNow: number;
+}
+
+export interface HumanActivityEvent {
+  readonly source: string;
+  readonly platform?: string;
+  readonly actorId?: string;
+  readonly at: number;
+}
+
+export interface ListPendingPermissionsParams {
+  readonly topicId?: string;
+}
+
+export interface PendingPermissionView {
+  readonly requestId: string;
+  readonly topicId: string;
+  readonly agentId: string;
+  readonly summary: string;
+  readonly options: readonly TopicPermissionOption[];
+  readonly askedAt: number;
+  readonly expiresAt: number;
+  readonly isWorkSession: boolean;
+  readonly ownerPluginId?: string;
+  readonly controlStatus?: TopicControlStatus;
+}
+
+export interface ListPendingPermissionsResult {
+  readonly permissions: readonly PendingPermissionView[];
+}
+
+export type PermissionProxyScope = 'work_sessions' | 'agents' | 'all_except';
+
+export interface PermissionProxyPolicy {
+  readonly enabled: boolean;
+  readonly scope: PermissionProxyScope;
+  readonly allowedAgents: readonly string[];
+  readonly excludedAgents: readonly string[];
+  readonly offlineThresholdMs: number;
+}
+
+export type PermissionDecisionMode = 'duty_proxy' | 'chat_user';
+
+export interface DecidePermissionParams {
+  readonly operationId?: string;
+  readonly requestId: string;
+  readonly mode: PermissionDecisionMode;
+  readonly decision: 'select' | 'escalate';
+  readonly optionId?: string;
+  readonly reason: string;
+  readonly sessionCallToken?: string;
+  readonly callerTopicId?: string;
+  readonly expectedTopicId?: string;
+  readonly expectedAgentId?: string;
+  readonly policy?: PermissionProxyPolicy;
+}
+
+export interface PermissionAuditEntry {
+  readonly auditId: string;
+  readonly requestId: string;
+  readonly topicId: string;
+  readonly agentId: string;
+  readonly mode: string;
+  readonly decision: string;
+  readonly optionId?: string;
+  readonly allows?: boolean;
+  readonly decider: string;
+  readonly executor: string;
+  readonly reason: string;
+  readonly outcome: string;
+  readonly at: number;
+}
+
+export interface DecidePermissionResult {
+  readonly ok: boolean;
+  readonly requestId: string;
+  readonly outcome?: 'settled' | 'escalated';
+  readonly optionId?: string;
+  readonly allows?: boolean;
+  readonly code?: string;
+  readonly message?: string;
+  readonly audit?: PermissionAuditEntry;
+}
+
+export function getHumanPresence(
+  caller: TopicRpcCaller,
+  params: GetHumanPresenceParams = {},
+  options?: RequestOptions
+): Promise<HumanPresenceSnapshot> {
+  return caller.request<HumanPresenceSnapshot>(TOPICS_METHODS.presence, toRecord(params), options);
+}
+
+export function listPendingPermissions(
+  caller: TopicRpcCaller,
+  params: ListPendingPermissionsParams = {},
+  options?: RequestOptions
+): Promise<ListPendingPermissionsResult> {
+  return caller.request<ListPendingPermissionsResult>(TOPICS_METHODS.permissions, toRecord(params), options);
+}
+
+export function decidePermission(
+  caller: TopicRpcCaller,
+  params: DecidePermissionParams,
+  options?: RequestOptions
+): Promise<DecidePermissionResult> {
+  return caller.request<DecidePermissionResult>(TOPICS_METHODS.permissionDecide, toRecord(params), options);
 }

@@ -407,3 +407,11 @@ Go SDK（`Plugin.ServeViewsFS` / `Plugin.ServeViewsDir`、`ReadViewAsset`）与 
 - **展示层级与委派层级分离**：分组仅在展示层由持久化托管元数据（`pluginId`、`scopeId`、`purpose`、`createdAt`）推导，升级前已有的平铺会话与新会话重启后均生效；不会修改真实的 `Topic.parent` 委派关系、委派深度检查或子会话结束通知，也不会额外启动任何智能体。各会话内真实派出的子智能体仍保留在对应会话下方。
 - **插件自己的页面（`contributes.topicSection`）**：插件可在清单中声明 `contributes.topicSection`（如迭代插件声明 `"iterate"`），表示它的托管会话在插件自己的页面里有列表。话题列表在这组会话运行或空闲时按状态显示，停止后不再列出，重新运行再回来；搜索仍能找到，插件停用期间已停止的会话留在列表里。需要用户处理、失败，或者常驻主聊（或无常驻主聊时作为组顶层入口、未折叠的 `purpose: "manager"` 会话）有未读回复时，按与内置迭代一致的规则上浮提示。
 - **侧边栏短状态与悬停详情（`topics.set-status`）**：插件可通过 `topics.set-status` 为归属于本插件的话题设置短纯文本状态（`text`，最长 32 字符）和可选悬停提示（`tooltip`，最长 500 字符，支持按界面语言本地化），或清空状态（`text: null` 或省略）。状态会随话题元数据持久化，跨重启保留；所属插件停止或停用时自动隐藏，不展示陈旧状态。例如，迭代插件会在每条迭代的顶层话题行上展示 `剩余/已完成` 任务进度（已取消与已跳过不计入，退回返工的任务回退到剩余），悬停展示当前迭代状态及剩余、已完成、进行中、卡住、等待处理的数量。
+
+### 超级代理离线代审与回归交接
+
+- **默认关闭**：`proxy.enabled` 默认为 `false`。关闭时，所有 ACP 工具权限请求仅等待人工确认（卡片点击或聊天回复），不走值班代审。
+- **跨端真人在线判定**：网关合并多端 WebUI 真实交互（`POST /api/activity`，仅限指针/键盘/触控/滚动/话题切换）与 IM 真人消息；页面心跳、`visibilitychange`、定时刷新及机器人/代理/插件活动不计入在线。网关重启后未知在线状态 fail-closed，继续要求人工审批。
+- **范围与单次授权边界**：`proxy.scope` 支持 `work_sessions`（默认，仅超级代理自有工作会话）、`agents`（`proxy.allowed_agents` 白名单）和 `all_except`（`proxy.excluded_agents` 排除名单）。重点跟进（`focus`）不会扩大代审范围；`private` 代理、自批、永久授权（`always` 选项）及人工接管/暂停/终止会话一律拒绝。
+- **纯聊天审批与回归交接**：在线时可通过 `permission.list` 查看待确认请求并用 `permission.decide`（`mode: "chat_user"`）下发单次决定。空闲达到 `runtime.offline_threshold_minutes`（默认 `30`）后，范围内请求进入单一值班代理队列且不延长原 1 小时超时；用户从任意设备或 IM 回归即刻回收未用代审资格，并对该离线周期仅发送一次回归交接报告。
+- **回滚步骤**：将 `proxy.enabled` 设为 `false` 或停用超级代理（`fh plugins disable super-agent`），未执行的代审队列立即失效，普通代理权限与 `delegation.confirm` 行为保持不变。

@@ -449,6 +449,7 @@ func (a *App) runIncrementalPatrol(ctx context.Context, nowMs int64) (patrolResu
 	if p == nil || !p.HasCapability(sdk.CapabilityTopicsManage) {
 		return res, nil
 	}
+	_, _ = a.syncPresenceAndHandover(ctx, nowMs)
 	listed, err := p.ListTopics(ctx, sdk.ListTopicsParams{IncludeOrdinary: true})
 	if err != nil {
 		return res, mapSDKError(err)
@@ -589,6 +590,17 @@ func (a *App) drainDutyQueue(ctx context.Context, nowMs int64) (drainResult, err
 	dutyTopicID := a.dutyTopicID
 	needsReset := a.dutyNeedsReset || a.dutyBatchCount > 0
 	a.dutyMu.Unlock()
+
+	claimed = a.filterValidDutyEventsBeforeDispatch(ctx, st, claimed)
+	if len(claimed) == 0 {
+		a.dutyMu.Lock()
+		a.dutyBusy = false
+		a.dutyActiveBatch = ""
+		a.dutyMu.Unlock()
+		_, _ = st.CompleteDutyBatch(ctx, batchID, "done")
+		res.Reason = "queue_empty"
+		return res, nil
+	}
 
 	rollback := func(reason string, rerr error) (drainResult, error) {
 		if rerr != nil {

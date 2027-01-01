@@ -1301,6 +1301,7 @@ function lifecycle(
   | 'onMessage'
   | 'onButton'
   | 'onCommand'
+  | 'onHumanActivity'
   | 'registerCommands'
   | 'start'
   | 'stop'
@@ -1308,6 +1309,7 @@ function lifecycle(
   return {
     onMessage: (handler) => room.onMessage(handler),
     onButton: (handler) => room.onButton(handler),
+    onHumanActivity: (handler) => room.onHumanActivity(handler),
     /**
      * Accepted and never called.
      *

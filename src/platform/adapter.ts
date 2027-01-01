@@ -225,6 +225,9 @@ export interface PlatformAdapter {
   /** Receive slash invocations. Optional: safely ignored if daemon hasn't registered this round. */
   onCommand(handler: (ev: CommandInteraction) => void): void;
 
+  /** Optional real-human interaction signal (WebUI pointer/keyboard/touch/scroll/topic). Never fired for heartbeats or visibility alone. */
+  onHumanActivity?(handler: (ev: { source: string; platform: string; actorId?: string }) => void): void;
+
   start(): Promise<void>;
   stop(): Promise<void>;
 }

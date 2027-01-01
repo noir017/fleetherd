@@ -626,3 +626,38 @@ func TestTopicsSetStatusFixtureAndRPC(t *testing.T) {
 		t.Fatalf("unexpected results: err=%v set=%+v cleared=%+v", gotErr, gotSet, gotCleared)
 	}
 }
+
+func TestTopicsPresenceAndPermissionFixtures(t *testing.T) {
+	fixturePath := filepath.Join("..", "..", "protocol", "gateway-plugins", "v1", "payloads", "topics-manage.json")
+	raw, err := os.ReadFile(fixturePath)
+	if err != nil {
+		t.Fatalf("read fixture: %v", err)
+	}
+	var fix struct {
+		PresenceRequest         GetHumanPresenceParams       `json:"presenceRequest"`
+		PresenceResult          HumanPresenceSnapshot        `json:"presenceResult"`
+		HumanActivityEvent      HumanActivityEvent           `json:"humanActivityEvent"`
+		PermissionsRequest      ListPendingPermissionsParams `json:"permissionsRequest"`
+		PermissionsResult       ListPendingPermissionsResult `json:"permissionsResult"`
+		PermissionDecideRequest DecidePermissionParams       `json:"permissionDecideRequest"`
+		PermissionDecideResult  DecidePermissionResult       `json:"permissionDecideResult"`
+	}
+	if err := json.Unmarshal(raw, &fix); err != nil {
+		t.Fatalf("unmarshal presence/permission fixtures: %v", err)
+	}
+	if !fix.PresenceResult.Known || !fix.PresenceResult.Offline || fix.PresenceRequest.OfflineThresholdMs != 1800000 {
+		t.Fatalf("unexpected presence fixture: req=%+v res=%+v", fix.PresenceRequest, fix.PresenceResult)
+	}
+	if fix.HumanActivityEvent.Source != "im:message" || fix.HumanActivityEvent.At == 0 {
+		t.Fatalf("unexpected humanActivityEvent fixture: %+v", fix.HumanActivityEvent)
+	}
+	if len(fix.PermissionsResult.Permissions) != 1 || len(fix.PermissionsResult.Permissions[0].Options) != 2 {
+		t.Fatalf("unexpected permissionsResult fixture: %+v", fix.PermissionsResult)
+	}
+	if fix.PermissionDecideRequest.Mode != PermissionDecisionModeDutyProxy || fix.PermissionDecideRequest.Policy == nil || !fix.PermissionDecideRequest.Policy.Enabled {
+		t.Fatalf("unexpected permissionDecideRequest fixture: %+v", fix.PermissionDecideRequest)
+	}
+	if !fix.PermissionDecideResult.OK || fix.PermissionDecideResult.Outcome != "settled" || fix.PermissionDecideResult.Audit == nil {
+		t.Fatalf("unexpected permissionDecideResult fixture: %+v", fix.PermissionDecideResult)
+	}
+}

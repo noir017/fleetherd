@@ -122,7 +122,7 @@
       {
         "key": "runtime.offline_threshold_minutes",
         "title": "Offline Threshold (minutes)",
-        "description": "Minutes before an unresponsive host or agent is considered offline.",
+        "description": "Minutes of real human inactivity across WebUI and IM before entering offline duty mode.",
         "group": "runtime",
         "type": "integer",
         "min": 1,
@@ -229,6 +229,39 @@
         "type": "string",
         "enum": ["off", "observe", "assist", "manage"],
         "default": "assist"
+      },
+      {
+        "key": "proxy.enabled",
+        "title": "Enable Offline Permission Proxy",
+        "description": "Allow the single duty agent to perform single-use permission proxy decisions only while the user is verified offline. Off by default.",
+        "group": "proxy",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "key": "proxy.scope",
+        "title": "Offline Proxy Scope",
+        "description": "Which topics may be proxy-approved when offline: work_sessions (default), agents (allowlist), or all_except (exclusion list). Focus follow-up never expands proxy scope.",
+        "group": "proxy",
+        "type": "string",
+        "enum": ["work_sessions", "agents", "all_except"],
+        "default": "work_sessions"
+      },
+      {
+        "key": "proxy.allowed_agents",
+        "title": "Proxy Allowed Agents",
+        "description": "Comma-separated agent IDs eligible when proxy.scope is agents (private agents are always excluded).",
+        "group": "proxy",
+        "type": "string",
+        "default": ""
+      },
+      {
+        "key": "proxy.excluded_agents",
+        "title": "Proxy Excluded Agents",
+        "description": "Comma-separated agent IDs excluded when proxy.scope is all_except (private agents are always excluded).",
+        "group": "proxy",
+        "type": "string",
+        "default": ""
       }
     ],
     "sessionActions": [
@@ -516,6 +549,26 @@
         "id": "source.ingest",
         "title": "Ingest a generic external source event (eventId, targetRef, readCmd, actionEntry) into the unified duty queue",
         "params": "{source, eventId, targetRef, kind?, summary, readCmd, actionEntry, requiredDepth?, payload?, wake?, nowMs?}"
+      },
+      {
+        "id": "permission.list",
+        "title": "List currently pending tool-permission requests visible to Super Agent alongside presence and proxy policy",
+        "params": "{topicId?}"
+      },
+      {
+        "id": "permission.decide",
+        "title": "Submit a single-use permission decision (chat_user or offline duty_proxy) or escalate a pending permission request to the user",
+        "params": "{requestId, mode?, decision?, optionId?, reason, expectedTopicId?, expectedAgentId?}"
+      },
+      {
+        "id": "presence.status",
+        "title": "Inspect merged real-human presence across WebUI and IM platforms and offline duty/handover state",
+        "params": "{}"
+      },
+      {
+        "id": "handover.check",
+        "title": "Synchronize offline duty mode, enqueue eligible pending permissions when offline, or revoke unused proxy queue and emit the single return handover report",
+        "params": "{nowMs?}"
       }
     ]
   }
