@@ -65,6 +65,10 @@ type fakeGateway struct {
 	controls     []sdk.ControlTopicParams
 	visCalls     []sdk.SetTopicVisibilityParams
 	visErr       func(p sdk.SetTopicVisibilityParams) error
+	resets       []sdk.ResetTopicSessionParams
+	resetHook    func(p sdk.ResetTopicSessionParams) error
+	cards        []sdk.PostCardParams
+	cardHook     func(p sdk.PostCardParams) error
 }
 
 func (g *fakeGateway) UpsertTrigger(_ context.Context, p sdk.UpsertTriggerParams) (sdk.UpsertTriggerResult, error) {
@@ -110,6 +114,8 @@ type fakeTopic struct {
 	turns                      []*sdk.TopicTurnRecord
 	replies                    map[int]string
 	pending                    []sdk.TopicInboundMessage
+	generation                 int
+	bgTasks                    int
 	busy                       bool
 	paused                     bool
 	takenOver                  bool
@@ -457,6 +463,10 @@ func (g *fakeGateway) pushInbound(topicID, sender, text string) sdk.TopicInbound
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	tp := g.topics[topicID]
+	nowFn := g.now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
 	inb := sdk.TopicInboundMessage{
 		InboundID: fmt.Sprintf("inb-%d", len(tp.pending)+1),
 		TopicID:   topicID,
@@ -465,7 +475,7 @@ func (g *fakeGateway) pushInbound(topicID, sender, text string) sdk.TopicInbound
 		Platform:  "web",
 		Channel:   "main",
 		MessageID: fmt.Sprintf("msg-%d", len(tp.pending)+1),
-		At:        time.Now().UnixMilli(),
+		At:        nowFn().UnixMilli(),
 		Source:    "user",
 	}
 	tp.pending = append(tp.pending, inb)
@@ -473,7 +483,7 @@ func (g *fakeGateway) pushInbound(topicID, sender, text string) sdk.TopicInbound
 }
 
 func (g *fakeGateway) summary(tp *fakeTopic) sdk.TopicSummary {
-	zero := 0
+	bg := tp.bgTasks
 	role := tp.role
 	if role == "" {
 		role = sdk.ManagedTopicRoleWork
@@ -484,7 +494,80 @@ func (g *fakeGateway) summary(tp *fakeTopic) sdk.TopicSummary {
 	} else if tp.paused {
 		status = sdk.TopicControlStatusPaused
 	}
-	return sdk.TopicSummary{TopicID: tp.id, Key: tp.key, Role: role, AgentID: tp.agent, Cwd: tp.cwd, Busy: tp.busy, BackgroundTasks: &zero, ControlStatus: status}
+	return sdk.TopicSummary{TopicID: tp.id, Key: tp.key, Role: role, AgentID: tp.agent, Cwd: tp.cwd, Busy: tp.busy, BackgroundTasks: &bg, Generation: tp.generation, ControlStatus: status}
+}
+
+func (g *fakeGateway) ResetTopicSession(_ context.Context, p sdk.ResetTopicSessionParams, _ ...sdk.CallOptions) (sdk.ResetTopicSessionResult, error) {
+	g.mu.Lock()
+	if p.OperationID != "" {
+		if old, ok := g.ledger["reset:"+p.OperationID]; ok {
+			g.mu.Unlock()
+			return old.(sdk.ResetTopicSessionResult), nil
+		}
+	}
+	tp := g.topics[p.TopicID]
+	if tp == nil {
+		g.mu.Unlock()
+		return sdk.ResetTopicSessionResult{}, sdk.NewRPCError(sdk.ErrCodePermissionDenied, "not owner", nil)
+	}
+	if tp.busy || tp.bgTasks > 0 {
+		g.mu.Unlock()
+		return sdk.ResetTopicSessionResult{}, sdk.NewRPCError(sdk.ErrCodePermissionDenied, "topic is busy", json.RawMessage(`{"reason":"topic_busy"}`))
+	}
+	hook := g.resetHook
+	g.mu.Unlock()
+	if hook != nil {
+		if err := hook(p); err != nil {
+			return sdk.ResetTopicSessionResult{}, err
+		}
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	tp.generation++
+	g.resets = append(g.resets, p)
+	res := sdk.ResetTopicSessionResult{
+		Topic:      g.summary(tp),
+		Generation: tp.generation,
+		SessionID:  fmt.Sprintf("sess-%s-g%d", tp.id, tp.generation),
+	}
+	if p.OperationID != "" {
+		g.remember("reset:"+p.OperationID, res)
+	}
+	return res, nil
+}
+
+func (g *fakeGateway) PostCard(_ context.Context, p sdk.PostCardParams) (sdk.PostCardResult, error) {
+	g.mu.Lock()
+	if p.OperationID != "" {
+		if old, ok := g.ledger["card:"+p.OperationID]; ok {
+			g.mu.Unlock()
+			return old.(sdk.PostCardResult), nil
+		}
+	}
+	hook := g.cardHook
+	g.mu.Unlock()
+	if hook != nil {
+		if err := hook(p); err != nil {
+			return sdk.PostCardResult{}, err
+		}
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.cards = append(g.cards, p)
+	res := sdk.PostCardResult{
+		Card: sdk.CardSummary{
+			CardID:   fmt.Sprintf("crd_%d", len(g.cards)),
+			PluginID: "iteration",
+			TopicID:  p.TopicID,
+			Title:    p.Title,
+			State:    sdk.CardStateOpen,
+		},
+		Created: true,
+	}
+	if p.OperationID != "" {
+		g.remember("card:"+p.OperationID, res)
+	}
+	return res, nil
 }
 
 func (g *fakeGateway) SendTopicMessage(_ context.Context, p sdk.SendTopicMessageParams, _ ...sdk.CallOptions) (sdk.SendTopicMessageResult, error) {

@@ -497,9 +497,9 @@ func TestAToolsJSONTextIsTheFormsList(t *testing.T) {
 	}
 	// Manager retrospective and stuck-wake fields round-trip cleanly through settings merge.
 	in2, err := decodeForm(mergeForm(cur, map[string]json.RawMessage{
-		"manager": raw(map[string]any{"agent": "boss", "instructions": "retro", "wakeEveryMinutes": 360, "reviewEveryTasks": 10, "wakeOnStuck": false}),
+		"manager": raw(map[string]any{"agent": "boss", "instructions": "retro", "wakeEveryMinutes": 360, "reviewEveryTasks": 10, "wakeOnStuck": false, "idleResetMinutes": 45}),
 	}))
-	if err != nil || in2.Manager == nil || in2.Manager.WakeEveryMinutes != 360 || in2.Manager.ReviewEveryTasks != 10 || in2.Manager.WakesOnStuck() {
+	if err != nil || in2.Manager == nil || in2.Manager.WakeEveryMinutes != 360 || in2.Manager.ReviewEveryTasks != 10 || in2.Manager.WakesOnStuck() || in2.Manager.IdleResetMinutes != 45 {
 		t.Fatalf("merged manager settings %+v %v", in2.Manager, err)
 	}
 }
@@ -1467,5 +1467,121 @@ func TestManifestBoundToolsAndNoOrphanToolActions(t *testing.T) {
 		if _, ok := sessionOps[manageAction]; !ok {
 			t.Errorf("manage action %s must remain in sessionOps", manageAction)
 		}
+	}
+}
+
+func TestManagerIdleResetMinutesConfigAndSettings(t *testing.T) {
+	a, st := newApp(t)
+	a.listAgents = func(context.Context) ([]agentOption, error) {
+		return []agentOption{
+			{AgentID: "worker", Host: "local", Availability: "available"},
+			{AgentID: "boss", Host: "local", Availability: "available"},
+		}, nil
+	}
+	ctx := context.Background()
+	if err := st.Tx(ctx, func(tx *store.Tx) error {
+		_, _, err := tx.InsertIteration(ctx, store.Iteration{
+			ID: "i-idle", CreateKey: "k-idle", State: store.StatePaused,
+			Config: store.Config{
+				Title: "demo", Workspace: engine.WorkspaceDir, Host: "local", Root: "/tmp",
+				Workers: []store.Candidate{{Agent: "worker"}},
+				Manager: &store.Manager{Candidate: store.Candidate{Agent: "boss"}, Instructions: "watch"},
+				Concurrency: 1, Verification: "none", Acceptance: "auto", PlanReview: "first", ReworkLimit: 3, Stop: engine.StopList,
+			},
+		})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. config rejects negative idleResetMinutes.
+	_, issues := a.config(ctx, createInput{
+		Title:        "t",
+		Root:         "/tmp",
+		TargetBranch: "main",
+		Concurrency:  1,
+		Workers:      []store.Candidate{{Agent: "worker"}},
+		Manager:      &store.Manager{Candidate: store.Candidate{Agent: "boss"}, IdleResetMinutes: -5},
+	})
+	foundBad := false
+	for _, iss := range issues {
+		if iss.Code == "bad_idle_reset" {
+			foundBad = true
+		}
+	}
+	if !foundBad {
+		t.Fatalf("expected bad_idle_reset issue for negative value, got %+v", issues)
+	}
+
+	// 2. manage.settings can set, read back, disable (0), and reject negative idleResetMinutes.
+	setOut, err := session(a, "web#main#agent", "manage.settings", map[string]any{
+		"iteration": "i-idle",
+		"manager":   map[string]any{"agent": "boss", "instructions": "watch", "idleResetMinutes": 30},
+	})
+	if err != nil {
+		t.Fatalf("manage.settings set idleResetMinutes: %v", err)
+	}
+	var setRes struct {
+		OK     bool         `json:"ok"`
+		Issues []*store.Msg `json:"issues"`
+		Config store.Config `json:"config"`
+	}
+	if err := json.Unmarshal(raw(setOut), &setRes); err != nil {
+		t.Fatal(err)
+	}
+	if !setRes.OK || setRes.Config.Manager == nil || setRes.Config.Manager.IdleResetMinutes != 30 {
+		t.Fatalf("expected ok=true idleResetMinutes=30 after set, got ok=%v issues=%+v mgr=%+v", setRes.OK, setRes.Issues, setRes.Config.Manager)
+	}
+
+	readOut, err := session(a, "web#main#agent", "manage.settings", map[string]any{"iteration": "i-idle"})
+	if err != nil {
+		t.Fatalf("manage.settings read: %v", err)
+	}
+	var readRes struct {
+		Config store.Config `json:"config"`
+	}
+	if err := json.Unmarshal(raw(readOut), &readRes); err != nil {
+		t.Fatal(err)
+	}
+	if readRes.Config.Manager == nil || readRes.Config.Manager.IdleResetMinutes != 30 {
+		t.Fatalf("expected idleResetMinutes=30 on read, got %+v", readRes.Config.Manager)
+	}
+
+	// Disable with 0.
+	offOut, err := session(a, "web#main#agent", "manage.settings", map[string]any{
+		"iteration": "i-idle",
+		"manager":   map[string]any{"agent": "boss", "instructions": "watch", "idleResetMinutes": 0},
+	})
+	if err != nil {
+		t.Fatalf("manage.settings disable idleResetMinutes: %v", err)
+	}
+	var offRes struct {
+		OK     bool         `json:"ok"`
+		Config store.Config `json:"config"`
+	}
+	if err := json.Unmarshal(raw(offOut), &offRes); err != nil {
+		t.Fatal(err)
+	}
+	if !offRes.OK || offRes.Config.Manager == nil || offRes.Config.Manager.IdleResetMinutes != 0 {
+		t.Fatalf("expected ok=true idleResetMinutes=0 after disable, got ok=%v mgr=%+v", offRes.OK, offRes.Config.Manager)
+	}
+
+	// Reject negative via manage.settings.
+	negOut, err := session(a, "web#main#agent", "manage.settings", map[string]any{
+		"iteration": "i-idle",
+		"manager":   map[string]any{"agent": "boss", "instructions": "watch", "idleResetMinutes": -1},
+	})
+	if err != nil {
+		t.Fatalf("manage.settings negative call err: %v", err)
+	}
+	var negRes struct {
+		OK     bool         `json:"ok"`
+		Issues []*store.Msg `json:"issues"`
+	}
+	if err := json.Unmarshal(raw(negOut), &negRes); err != nil {
+		t.Fatal(err)
+	}
+	if negRes.OK || len(negRes.Issues) == 0 || negRes.Issues[0].Code != "bad_idle_reset" {
+		t.Fatalf("expected ok=false bad_idle_reset for negative value, got ok=%v issues=%+v", negRes.OK, negRes.Issues)
 	}
 }

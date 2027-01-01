@@ -41,6 +41,8 @@ extend({
     'c.wake': '按时间复盘：每隔几分钟（留空或 0 关闭，建议 360）',
     'c.reviewTasks': '按进度复盘：每完成几件任务（留空或 0 关闭，建议 10）',
     'c.wakeStuck': '任务卡住需要处理时唤醒主 Agent',
+    'c.idleReset': '空闲多久后清空上下文（分钟，留空或 0 不清空）',
+    'c.idleResetBad': '空闲清空上下文分钟数请填大于等于 0 的整数',
     'c.schedules': '定时',
     'c.schedulesHint': '每次到点加一件任务',
     'c.addSchedule': '添加定时',
@@ -109,6 +111,8 @@ extend({
     'c.wake': 'Time retrospective: every N minutes (empty or 0 to disable, e.g. 360)',
     'c.reviewTasks': 'Task retrospective: every N completed tasks (empty or 0 to disable, e.g. 10)',
     'c.wakeStuck': 'Wake main agent when a task gets stuck',
+    'c.idleReset': 'Auto-clear context after idle (minutes, empty or 0 to disable)',
+    'c.idleResetBad': 'Enter a whole number 0 or greater for idle reset minutes',
     'c.schedules': 'Schedules',
     'c.schedulesHint': 'Each time it comes round, one task is added',
     'c.addSchedule': 'Add a schedule',
@@ -191,6 +195,7 @@ interface Form {
   wakeEveryMinutes: number | undefined;
   reviewEveryTasks: number | undefined;
   wakeOnStuck: boolean;
+  idleResetRaw: string;
   schedules: Schedule[];
   tasksText: string;
   direction: string;
@@ -223,6 +228,7 @@ const blank = (d: Readonly<Record<string, unknown>> = {}, keep?: Form): Form => 
   wakeEveryMinutes: undefined,
   reviewEveryTasks: undefined,
   wakeOnStuck: true,
+  idleResetRaw: '',
   schedules: [],
   tasksText: '',
   direction: '',
@@ -245,6 +251,15 @@ const blank = (d: Readonly<Record<string, unknown>> = {}, keep?: Form): Form => 
   more: false,
 });
 
+function parseIdleReset(raw: string): { valid: boolean; value?: number } {
+  const trimmed = raw.trim();
+  if (!trimmed) return { valid: true };
+  if (!/^\d+$/.test(trimmed)) return { valid: false };
+  const n = Number(trimmed);
+  if (!Number.isSafeInteger(n) || n < 0) return { valid: false };
+  return { valid: true, value: n > 0 ? n : undefined };
+}
+
 /** The form outlives the view: closing the tab by mistake loses nothing typed. */
 let form: Form | undefined;
 let preview: Preview | undefined;
@@ -264,6 +279,7 @@ function body(f: Form): Record<string, unknown> {
         .map((s) => s.trim())
         .filter(Boolean)
     : [];
+  const idleReset = parseIdleReset(f.idleResetRaw);
   return {
     createKey: f.createKey,
     title: f.title.trim(),
@@ -280,6 +296,7 @@ function body(f: Form): Record<string, unknown> {
             ...(f.wakeEveryMinutes ? { wakeEveryMinutes: f.wakeEveryMinutes } : {}),
             ...(f.reviewEveryTasks ? { reviewEveryTasks: f.reviewEveryTasks } : {}),
             ...(!f.wakeOnStuck ? { wakeOnStuck: false } : {}),
+            ...(idleReset.valid && idleReset.value ? { idleResetMinutes: idleReset.value } : {}),
           },
         }
       : {}),
@@ -327,6 +344,12 @@ export function mount(ctx: Ctx, host: HTMLElement): { refresh(): Promise<void> }
 
   async function doPreview(): Promise<void> {
     if (!form) return;
+    if (form.manager && !parseIdleReset(form.idleResetRaw).valid) {
+      note = t('c.idleResetBad');
+      preview = undefined;
+      draw();
+      return;
+    }
     busy = true;
     note = '';
     draw();
@@ -419,7 +442,11 @@ export function mount(ctx: Ctx, host: HTMLElement): { refresh(): Promise<void> }
             ${field('', ui.html`<label class="itp-check"><input type="checkbox" .checked=${f.wakeOnStuck} @change=${(ev: Event) => {
               f.wakeOnStuck = (ev.target as HTMLInputElement).checked;
               touch();
-            }}><span>${t('c.wakeStuck')}</span></label>`)}`
+            }}><span>${t('c.wakeStuck')}</span></label>`)}
+            ${field(t('c.idleReset'), ui.html`<input type="text" inputmode="numeric" class="fh-input itp-num" name="idleResetMinutes" .value=${f.idleResetRaw} @input=${(ev: Event) => {
+              f.idleResetRaw = (ev.target as HTMLInputElement).value;
+              touch();
+            }}>${!parseIdleReset(f.idleResetRaw).valid ? ui.html`<div class="itp-err" role="alert">${t('c.idleResetBad')}</div>` : ui.nothing}`)}`
         : ui.nothing}
       <div class="itp-muted">${t('c.managerHint')}</div>
     </section>`;

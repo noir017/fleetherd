@@ -295,6 +295,9 @@ func (a *App) config(ctx context.Context, in createInput) (store.Config, []*stor
 		if m.ReviewEveryTasks < 0 {
 			issues = append(issues, engine.Say("bad_review_every_tasks"))
 		}
+		if m.IdleResetMinutes < 0 {
+			issues = append(issues, engine.Say("bad_idle_reset"))
+		}
 		var got []store.Candidate
 		got, bad = candidates(known, c.Host, []store.Candidate{m.Candidate})
 		issues = append(issues, bad...)
@@ -311,6 +314,7 @@ func (a *App) config(ctx context.Context, in createInput) (store.Config, []*stor
 				WakeEveryMinutes: m.WakeEveryMinutes,
 				ReviewEveryTasks: m.ReviewEveryTasks,
 				WakeOnStuck:      wakeOnStuck,
+				IdleResetMinutes: m.IdleResetMinutes,
 			}
 		}
 	}

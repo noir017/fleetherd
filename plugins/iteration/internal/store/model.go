@@ -69,6 +69,7 @@ type Manager struct {
 	WakeEveryMinutes int    `json:"wakeEveryMinutes,omitempty"`
 	ReviewEveryTasks int    `json:"reviewEveryTasks,omitempty"`
 	WakeOnStuck      *bool  `json:"wakeOnStuck,omitempty"`
+	IdleResetMinutes int    `json:"idleResetMinutes,omitempty"`
 }
 
 // WakesOnStuck reports whether a stuck task needing attention wakes the main agent (default true).
@@ -150,6 +151,7 @@ type Iteration struct {
 	GrantID     string `json:"grantId,omitempty"`
 	BaselineOID string `json:"baselineOid,omitempty"`
 	MainTopicID string `json:"mainTopicId,omitempty"`
+	MainLastActiveAt int64 `json:"-"`
 	WakeAt      int64  `json:"wakeAt,omitempty"`
 	CreatedAt   int64  `json:"createdAt"`
 	UpdatedAt   int64  `json:"updatedAt"`

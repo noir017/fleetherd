@@ -118,6 +118,11 @@ extend({
     's.wakeStuck': '任务卡住时唤醒',
     's.wakeStuckOnHint': '任务停下需要处理时唤醒主 Agent（不含自动恢复的等待和指定用户收下）',
     's.wakeStuckOffHint': '任务卡住时不自动唤醒主 Agent',
+    's.idleReset': '空闲多久后清空上下文',
+    's.idleResetInput': '主对话空闲超过多少分钟后，下次发消息前自动清空上下文（留空或 0 表示不清空）',
+    's.idleResetAfter': '空闲 {n} 分钟后清空',
+    's.idleResetOff': '不自动清空',
+    's.idleResetBad': '请输入大于等于 0 的整数',
     's.on': '开启',
     's.off': '关闭',
     's.tag': '基线',
@@ -240,6 +245,11 @@ extend({
     's.wakeStuck': 'Wake on stuck task',
     's.wakeStuckOnHint': 'Wake the main agent when a task stops and needs attention (excludes auto-recovering waits and human-only acceptance)',
     's.wakeStuckOffHint': 'Do not automatically wake the main agent when a task gets stuck',
+    's.idleReset': 'Auto-clear context after idle',
+    's.idleResetInput': 'Clear main chat context before the next message after N idle minutes (0 or empty to disable)',
+    's.idleResetAfter': 'after {n} min idle',
+    's.idleResetOff': 'never',
+    's.idleResetBad': 'Enter a whole number 0 or greater',
     's.on': 'on',
     's.off': 'off',
     's.tag': 'Baseline',
@@ -270,6 +280,7 @@ interface Manager extends Candidate {
   readonly wakeEveryMinutes?: number;
   readonly reviewEveryTasks?: number;
   readonly wakeOnStuck?: boolean;
+  readonly idleResetMinutes?: number;
 }
 
 interface Config {
@@ -418,6 +429,7 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
     const wake = override.wakeEveryMinutes ?? c.manager?.wakeEveryMinutes ?? 0;
     const reviewTasks = override.reviewEveryTasks ?? c.manager?.reviewEveryTasks ?? 0;
     const wakeOnStuck = override.wakeOnStuck ?? c.manager?.wakeOnStuck;
+    const idleReset = override.idleResetMinutes ?? c.manager?.idleResetMinutes ?? 0;
     return {
       agent,
       ...(model ? { model } : {}),
@@ -426,6 +438,7 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
       wakeEveryMinutes: wake,
       ...(reviewTasks ? { reviewEveryTasks: reviewTasks } : { reviewEveryTasks: 0 }),
       ...(wakeOnStuck !== undefined ? { wakeOnStuck } : {}),
+      ...(idleReset ? { idleResetMinutes: idleReset } : { idleResetMinutes: 0 }),
     };
   }
 
@@ -780,6 +793,35 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
     };
   }
 
+  function managerIdleResetItem(): SettingItem<Settings, string> {
+    const norm = (v: string): string => {
+      const trimmed = v.trim();
+      if (!trimmed) return '0';
+      return /^\d+$/.test(trimmed) ? String(Number(trimmed)) : `raw:${trimmed}`;
+    };
+    return {
+      id: 'managerIdleReset',
+      label: t('s.idleReset'),
+      read: (s) => (s.config.manager?.idleResetMinutes ? String(s.config.manager.idleResetMinutes) : ''),
+      same: (a, b) => norm(a) === norm(b),
+      whole: (s) => (s.config.manager?.idleResetMinutes ? t('s.idleResetAfter', { n: s.config.manager.idleResetMinutes }) : t('s.idleResetOff')),
+      fields: ({ draft, busy, update }) =>
+        ui.html`<input type="text" inputmode="numeric" class="fh-input itp-num" name="managerIdleReset" ?disabled=${busy} .value=${draft} @input=${(ev: Event) => update((ev.target as HTMLInputElement).value)}>`,
+      foot: () => t('s.idleResetInput'),
+      validate: (draft) => {
+        const trimmed = draft.trim();
+        if (!trimmed) return undefined;
+        if (!/^\d+$/.test(trimmed)) return t('s.idleResetBad');
+        const n = Number(trimmed);
+        return Number.isSafeInteger(n) && n >= 0 ? undefined : t('s.idleResetBad');
+      },
+      patch: (draft, s) => {
+        const n = draft.trim() ? Math.trunc(Number(draft.trim())) : 0;
+        return { manager: managerPayload(s.config, { idleResetMinutes: n }) };
+      },
+    };
+  }
+
   function candidatesItem(key: 'workers' | 'reviewers'): SettingItem<Settings, Candidate[]> {
     return {
       id: key,
@@ -1061,6 +1103,15 @@ export function mount(env: TabEnv, host: HTMLElement): TabPart {
                     value: c.manager?.wakeOnStuck === false ? t('s.off') : t('s.on'),
                     own: c.manager?.wakeOnStuck === false,
                     onOpen: () => openItem(managerWakeStuckItem()),
+                  }),
+                  row({
+                    id: 'managerIdleReset',
+                    label: t('s.idleReset'),
+                    value: c.manager?.idleResetMinutes
+                      ? t('s.idleResetAfter', { n: c.manager.idleResetMinutes })
+                      : t('s.idleResetOff'),
+                    own: !!c.manager?.idleResetMinutes,
+                    onOpen: () => openItem(managerIdleResetItem()),
                   }),
                 ]
               : []),

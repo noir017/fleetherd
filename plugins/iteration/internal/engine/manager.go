@@ -170,9 +170,32 @@ func (e *Engine) TopicInbound(ctx context.Context, eventID string, inb sdk.Topic
 	if !fresh && !strings.HasPrefix(eventID, "recover:") {
 		return nil
 	}
-	m := *it.Config.Manager
 	e.spawn(it.ID, "inbound:"+inb.InboundID, func(ctx context.Context) error {
-		_, err := e.gw.SendTopicMessage(ctx, sdk.SendTopicMessageParams{
+		lock := e.keyLock(e.begins, "main-inbound:"+it.ID)
+		lock.Lock()
+		defer lock.Unlock()
+
+		cur, err := e.st.Iteration(ctx, it.ID)
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				return nil
+			}
+			return err
+		}
+		if cur.Config.Manager == nil || cur.State == store.StateTerminated {
+			return nil
+		}
+		m := *cur.Config.Manager
+		if m.IdleResetMinutes > 0 {
+			e.maybeIdleResetMain(ctx, cur, m, inb)
+		}
+		at := inb.At
+		if now := e.nowMs(); at <= 0 || now > at {
+			at = now
+		}
+		_ = e.st.SetMainLastActiveAt(ctx, cur.ID, at)
+
+		_, err = e.gw.SendTopicMessage(ctx, sdk.SendTopicMessageParams{
 			OperationID: "inbound:" + inb.InboundID,
 			TopicID:     inb.TopicID,
 			InboundID:   inb.InboundID,
@@ -188,6 +211,117 @@ func (e *Engine) TopicInbound(ctx context.Context, eventID string, inb sdk.Topic
 		return err
 	})
 	return nil
+}
+
+// maybeIdleResetMain resets the main chat's underlying harness session before handling an inbound
+// message when the main chat has been idle for at least IdleResetMinutes and is not currently busy.
+func (e *Engine) maybeIdleResetMain(ctx context.Context, it store.Iteration, m store.Manager, inb sdk.TopicInboundMessage) {
+	got, err := e.gw.GetTopic(ctx, sdk.GetTopicParams{TopicID: inb.TopicID})
+	if err != nil {
+		e.logf("iteration %s: inspect main topic before idle reset: %v", it.ID, err)
+		return
+	}
+	if got.Topic.Busy {
+		return
+	}
+	if got.Topic.BackgroundTasks != nil && *got.Topic.BackgroundTasks > 0 {
+		return
+	}
+	lastActive := it.MainLastActiveAt
+	if lt := got.LatestTurn; lt != nil {
+		if lt.Status == sdk.TopicTurnStatusRunning {
+			return
+		}
+		if lt.BackgroundTasks != nil && *lt.BackgroundTasks > 0 {
+			return
+		}
+		if lt.EndedAt > lastActive {
+			lastActive = lt.EndedAt
+		}
+		if lt.StartedAt > lastActive {
+			lastActive = lt.StartedAt
+		}
+	}
+	if lastActive <= 0 {
+		return
+	}
+	now := e.nowMs()
+	if inb.At > now {
+		now = inb.At
+	}
+	idleMs := now - lastActive
+	thresholdMs := (time.Duration(m.IdleResetMinutes) * e.minute).Milliseconds()
+	if idleMs < thresholdMs {
+		return
+	}
+	res, err := e.gw.ResetTopicSession(ctx, sdk.ResetTopicSessionParams{
+		OperationID: "idle-reset:" + inb.InboundID,
+		TopicID:     inb.TopicID,
+	})
+	if err != nil {
+		if rpcReason(err) == "topic_busy" {
+			return
+		}
+		e.logf("iteration %s: idle reset main topic %s: %v", it.ID, inb.TopicID, err)
+		_ = e.st.Tx(ctx, func(tx *store.Tx) error {
+			_, err := tx.Record(ctx, store.HistoryEntry{
+				IID:      it.ID,
+				EventKey: "idle-reset-fail:" + inb.InboundID,
+				Actor:    "plugin",
+				Kind:     "main_reset_failed",
+				Detail: mustJSON(map[string]any{
+					"topicId":          inb.TopicID,
+					"inboundId":        inb.InboundID,
+					"idleMinutes":      idleMs / int64(e.minute/time.Millisecond),
+					"thresholdMinutes": m.IdleResetMinutes,
+					"error":            err.Error(),
+				}),
+			})
+			return err
+		})
+		return
+	}
+	_ = e.st.Tx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Record(ctx, store.HistoryEntry{
+			IID:      it.ID,
+			EventKey: "idle-reset:" + inb.InboundID,
+			Actor:    "plugin",
+			Kind:     "main_context_reset",
+			Detail: mustJSON(map[string]any{
+				"topicId":          inb.TopicID,
+				"inboundId":        inb.InboundID,
+				"idleMinutes":      idleMs / int64(e.minute/time.Millisecond),
+				"thresholdMinutes": m.IdleResetMinutes,
+				"generation":       res.Topic.Generation,
+			}),
+		})
+		return err
+	})
+	notPersistent := false
+	if _, cardErr := e.gw.PostCard(ctx, sdk.PostCardParams{
+		OperationID: "idle-reset-card:" + inb.InboundID,
+		TopicID:     inb.TopicID,
+		Title:       "已自动清空上下文",
+		Body:        fmt.Sprintf("主对话已空闲超过 %d 分钟，已自动开启新会话上下文（原聊天记录保留）。", m.IdleResetMinutes),
+		Persistent:  &notPersistent,
+	}); cardErr != nil {
+		e.logf("iteration %s: post idle reset card: %v", it.ID, cardErr)
+	}
+}
+
+func (e *Engine) noteMainTurnEnded(ctx context.Context, turn sdk.TopicTurnRecord) {
+	if turn.TopicID == "" {
+		return
+	}
+	it, err := e.st.IterationByMainTopic(ctx, turn.TopicID)
+	if err != nil {
+		return
+	}
+	at := turn.EndedAt
+	if at <= 0 {
+		at = e.nowMs()
+	}
+	_ = e.st.SetMainLastActiveAt(ctx, it.ID, at)
 }
 
 func finished(tasks []store.Task) bool {

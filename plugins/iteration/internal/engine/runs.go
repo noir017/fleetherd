@@ -1447,6 +1447,7 @@ func (e *Engine) TurnEnded(ctx context.Context, eventID string, turn sdk.TopicTu
 	fact := store.TurnFact{TurnID: turn.TurnID, TurnSeq: turn.TurnSeq, Status: string(turn.Status), Background: turn.BackgroundTasks,
 		StartedAt: turn.StartedAt, EndedAt: turn.EndedAt, Error: firstNonEmpty(turn.Error, turn.FailureReason, turn.Refused), FailureReason: turn.FailureReason,
 		Tokens: tokens, TokensShort: tokensShort}
+	e.noteMainTurnEnded(ctx, turn)
 	return e.noteTurn(ctx, "evt:"+eventID, turn.TopicID, fact)
 }
 
