@@ -587,7 +587,7 @@ export function diskTranscriptStore(dir: string): TranscriptStore {
   // topics come and go by the thousand over a daemon's life (a scheduled run opens one each time),
   // and a number kept for every id ever written would be a leak of its own.
   /** The end of each topic's queue of writes. */
-  const tails = new Map<string, Promise<void>>();
+  const tails = new Map<string, Promise<boolean>>();
   /** The newest `save` asked for, so an older one still queued can step aside. */
   const latest = new Map<string, number>();
   /** Moved by a `saveNow` or `drop` that finds a write queued or under way; see above. */
@@ -642,8 +642,8 @@ export function diskTranscriptStore(dir: string): TranscriptStore {
     return res;
   };
 
-  const write = async (topicId: string, messages: Kept[], mine: number, fence: number): Promise<void> => {
-    if (latest.get(topicId) !== mine || fenceOf(topicId) !== fence) return;
+  const write = async (topicId: string, messages: Kept[], mine: number, fence: number): Promise<boolean> => {
+    if (latest.get(topicId) !== mine || fenceOf(topicId) !== fence) return true;
     // Its own name, not `saveNow`'s: the exit write can run while this one's bytes are still going
     // out on the thread pool, and two writers on one file would interleave.
     const tmp = `${file(topicId)}.tmp`;
@@ -652,15 +652,17 @@ export function diskTranscriptStore(dir: string): TranscriptStore {
       await writeOut(tmp, messages);
       if (fenceOf(topicId) !== fence) {
         await fs.promises.rm(tmp, { force: true });
-        return;
+        return true;
       }
       if (!setAsideIfDamaged(topicId)) {
         await fs.promises.rm(tmp, { force: true });
-        return;
+        return false;
       }
       fs.renameSync(tmp, file(topicId));
+      return true;
     } catch (e) {
       failed(`keep the transcript of ${topicId}`, e);
+      return false;
     }
   };
 
@@ -679,7 +681,7 @@ export function diskTranscriptStore(dir: string): TranscriptStore {
       const mine = ++asked;
       latest.set(topicId, mine);
       const fence = fenceOf(topicId);
-      const next = (tails.get(topicId) ?? Promise.resolve()).then(() => write(topicId, messages, mine, fence));
+      const next = (tails.get(topicId) ?? Promise.resolve(true)).then(() => write(topicId, messages, mine, fence));
       tails.set(topicId, next);
       void next.finally(() => {
         if (tails.get(topicId) !== next) return;
@@ -764,7 +766,7 @@ function parseKept(value: unknown): Kept | null {
   if (!value || typeof value !== 'object') return null;
   const { msg, text } = value as { msg?: Record<string, unknown>; text?: unknown };
   if (!msg || typeof text !== 'string') return null;
-  const { id, own, html, at, g, reactions, quote, file, nonce, kind, series, subagentEnd, turnChanges, handoff, card } = msg;
+  const { id, own, html, at, g, reactions, quote, file, nonce, kind, series, subagentEnd, turnChanges, handoff, card, wasSettings } = msg;
   const rewindTurn = msg.rewindTurn;
   if (typeof id !== 'string' || typeof html !== 'string' || typeof at !== 'number' || typeof g !== 'number') return null;
   const k = keptKind(kind);
@@ -800,10 +802,15 @@ function parseKept(value: unknown): Kept | null {
       ...keptAsk(msg.ask),
       ...keptPluginCard(msg.pluginCard),
       ...(typeof card === 'string' ? { card } : {}),
+      ...keptWasSettings(wasSettings),
       ...keptQuiet(msg.quiet),
       ...keptRewindTurn(rewindTurn),
     },
   };
+}
+
+function keptWasSettings(value: unknown): { wasSettings?: true } {
+  return value === true ? { wasSettings: true } : {};
 }
 
 function keptQuiet(value: unknown): { quiet?: true } {

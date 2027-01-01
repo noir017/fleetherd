@@ -549,7 +549,7 @@ export interface TranscriptStore {
    * Writes to one topic land in the order asked, and one superseded before it starts is skipped.
    * Best-effort: never rejects, a failure is logged by the store.
    */
-  save(topicId: string, messages: Kept[]): Promise<void>;
+  save(topicId: string, messages: Kept[]): Promise<boolean | void>;
   /**
    * The same, finished before it returns: the exit path, where a promise would be abandoned by the
    * exit it is racing. Supersedes any `save` of that topic still in flight.
@@ -580,6 +580,12 @@ const KEEP_MS = 3_000;
 
 /** How long a change to the download table is gathered before it is written (see `keepDownloads`). */
 const DOWNLOADS_KEEP_MS = 1_000;
+
+/** How long an inactive loaded topic stays in memory before its message bodies are released back to disk. */
+export const IDLE_UNLOAD_MS = 10 * 60_000;
+
+/** How often loaded topics are checked for idle release. */
+const IDLE_SWEEP_MS = 60_000;
 
 /** One entry of the download table. `ready`/`owned`/`at` only on a file this room wrote itself. */
 export interface Download {
@@ -672,6 +678,12 @@ interface Room {
   pendingRewindTurns: Map<string, number>;
   /** What the gateway posts while the daemon is being handed a message, kept to stand below it (`handOver`). */
   behind?: Array<{ msg: WebMessage; text: string; buttonsOnly?: boolean }>;
+  /** Last time this topic's room was read, written, or closed by a viewer. */
+  lastUsedAt: number;
+  /** True once this topic's current transcript has been read from or written to disk. */
+  persisted: boolean;
+  /** Exact per-message `seq` values preserved across an idle unload so pagination cursors never shift. */
+  unloadedSeqs?: Uint32Array;
 }
 
 export class WebRoom {
@@ -697,6 +709,9 @@ export class WebRoom {
   private readonly unloaded = new Set<string>();
   /** Topics whose transcript file on disk failed to read; surfaced to the UI and never silently overwritten. */
   private readonly damagedTranscripts = new Set<string>();
+  /** Topics whose last async disk write failed; kept in memory until a subsequent write succeeds. */
+  private readonly writeFailed = new Set<string>();
+  private idleTimer: NodeJS.Timeout | null = null;
   private readonly clients = new Set<Client>();
   private readonly downloads = new Map<string, Download>();
   /** See `UploadStore`; set once by `useUploads`. */
@@ -714,7 +729,7 @@ export class WebRoom {
    * `dispose` writes these again, synchronously: a write handed over a moment before the exit would
    * otherwise be abandoned half-way and its topic left at the copy before it.
    */
-  private readonly writing = new Map<string, Promise<void>>();
+  private readonly writing = new Map<string, Promise<boolean>>();
   private readonly nonces = new Set<string>();
   private commands: SlashCommandSpec[] = [];
 
@@ -1112,6 +1127,7 @@ export class WebRoom {
     this.summaries.delete(id);
     this.unloaded.delete(id);
     this.damagedTranscripts.delete(id);
+    this.writeFailed.delete(id);
     this.dirCache.delete(id);
     this.launchCwdChosen.delete(id);
     for (const known of [this.lastStage, this.lastNews, this.notified]) known.delete(id);
@@ -1158,6 +1174,8 @@ export class WebRoom {
    */
   markSeen(topicId: string): boolean {
     if (!this.topics.markSeen(topicId, Date.now())) return false;
+    const room = this.rooms.get(topicId);
+    if (room) room.lastUsedAt = Date.now();
     this.announceTopics();
     return true;
   }
@@ -2679,7 +2697,14 @@ export class WebRoom {
       console.log(`[webui] client attached to ${label} (${mode}); ${this.clients.size} watching`);
     }
     return () => {
-      if (this.clients.delete(client)) console.log(`[webui] client left (${this.clients.size} watching)`);
+      if (this.clients.delete(client)) {
+        const now = Date.now();
+        for (const topicId of client.topics) {
+          const room = this.rooms.get(topicId);
+          if (room) room.lastUsedAt = now;
+        }
+        console.log(`[webui] client left (${this.clients.size} watching)`);
+      }
     };
   }
 
@@ -3265,6 +3290,7 @@ export class WebRoom {
 
   setTyping(topicId: string, on: boolean): void {
     const room = this.roomOf(topicId);
+    room.lastUsedAt = Date.now();
     if (room.typing === on) return;
     room.typing = on;
     // The row's age counts from here while the topic works. Set only on the edge, not on every
@@ -3334,6 +3360,7 @@ export class WebRoom {
    */
   setBackgroundTasks(topicId: string, given: BackgroundTasksView, source: BackgroundTaskSource = 'agent'): void {
     const room = this.roomOf(topicId);
+    room.lastUsedAt = Date.now();
     room.bgBy = { ...room.bgBy, [source]: given };
     const view = mergeBackgroundViews(Object.values(room.bgBy));
     const key = JSON.stringify(view);
@@ -3391,6 +3418,7 @@ export class WebRoom {
 
   setPendingQueue(topicId: string, items: readonly PendingQueueItem[]): void {
     const room = this.roomOf(topicId);
+    room.lastUsedAt = Date.now();
     const next: WebPendingItem[] = items.map((item) => {
       const nonce = room.pendingDrafts.get(item.id)?.req.nonce;
       return nonce !== undefined ? { ...item, nonce } : { ...item };
@@ -3416,6 +3444,7 @@ export class WebRoom {
 
   markPendingDelivered(topicId: string, messageIds: readonly string[]): void {
     const room = this.roomOf(topicId);
+    room.lastUsedAt = Date.now();
     for (const id of messageIds) {
       const draft = room.pendingDrafts.get(id);
       if (!draft) continue;
@@ -3795,6 +3824,10 @@ export class WebRoom {
         top = Math.max(top, summary.maxSeqId);
       }
       if (!this.topics.complete && restored.length > 0) this.restoreTopicsMeta(restored);
+      if (!this.idleTimer) {
+        this.idleTimer = setInterval(() => this.unloadIdle(), IDLE_SWEEP_MS);
+        this.idleTimer.unref?.();
+      }
     } else {
       const loaded = store.load();
       if (!this.topics.complete) this.restoreTopics(loaded);
@@ -3845,6 +3878,7 @@ export class WebRoom {
    */
   private ensureLoaded(topicId: string): Room {
     const room = this.roomOf(topicId);
+    room.lastUsedAt = Date.now();
     if (!this.unloaded.has(topicId)) return room;
     this.unloaded.delete(topicId);
     const res = this.transcripts?.loadTopic?.(topicId);
@@ -3867,22 +3901,88 @@ export class WebRoom {
   /** Like `ensureLoaded`, without creating an empty `Room` for a topic with no kept transcript. */
   private ensureLoadedIfPresent(topicId: string): Room | undefined {
     if (this.unloaded.has(topicId)) return this.ensureLoaded(topicId);
-    return this.rooms.get(topicId);
+    const room = this.rooms.get(topicId);
+    if (room) room.lastUsedAt = Date.now();
+    return room;
   }
 
   private hydrateFromKept(room: Room, kept: readonly Kept[]): TranscriptSummary {
+    room.persisted = true;
     const summary = emptySummary();
-    for (const k of kept.slice(-MAX_MESSAGES)) {
-      const { workdir: _dropped, ...rest } = k.msg;
-      room.nextMsgSeq += 1;
+    const slice = kept.slice(-MAX_MESSAGES);
+    const savedSeqs = room.unloadedSeqs;
+    delete room.unloadedSeqs;
+    const useSavedSeqs = savedSeqs !== undefined && savedSeqs.length === slice.length;
+    for (let i = 0; i < slice.length; i += 1) {
+      const k = slice[i]!;
+      const { workdir: _dropped, g, ...rest } = k.msg;
+      const seq = useSavedSeqs ? savedSeqs[i]! : (room.nextMsgSeq += 1);
+      if (seq > room.nextMsgSeq) room.nextMsgSeq = seq;
       const prev = room.stored.get(k.msg.id);
       if (prev) removeFromSummary(summary, prev);
-      const rec: Stored = { text: k.text, msg: { ...rest, buttons: [] }, seq: room.nextMsgSeq };
+      const msg: WebMessage = { ...rest, ...(g !== this.startedAt ? { g } : {}), buttons: [] };
+      const rec: Stored = { text: k.text, msg, seq };
       room.stored.set(k.msg.id, rec);
       addToSummary(summary, rec);
     }
-    room.msgCount = summary.newsCount;
+    room.msgCount = Math.max(room.msgCount, summary.newsCount);
     return summary;
+  }
+
+  /**
+   * Release message bodies of idle topics back to disk, keeping only their summaries and lightweight
+   * room metadata. Returns the number of topics unloaded.
+   */
+  unloadIdle(now = Date.now()): number {
+    if (!this.transcripts?.loadTopic) return 0;
+    let count = 0;
+    for (const [topicId, room] of [...this.rooms]) {
+      if (!this.canUnload(topicId, room, now)) continue;
+      this.unloadTopic(topicId, room);
+      count += 1;
+    }
+    return count;
+  }
+
+  private isWatched(topicId: string): boolean {
+    for (const client of this.clients) {
+      if (client.topics.has(topicId)) return true;
+    }
+    return false;
+  }
+
+  private canUnload(topicId: string, room: Room, now: number): boolean {
+    if (this.unloaded.has(topicId) || room.stored.size === 0 || !room.persisted) return false;
+    if (!this.topics.has(topicId) || room.lastUsedAt <= 0 || now - room.lastUsedAt < IDLE_UNLOAD_MS) return false;
+    if (this.isWatched(topicId) || this.hasUnsettledDiskState(topicId)) return false;
+    if (hasPendingRoomWork(room) || hasLiveInteractiveContent(room)) return false;
+    return true;
+  }
+
+  private hasUnsettledDiskState(topicId: string): boolean {
+    return (
+      this.unsaved.has(topicId) ||
+      this.writing.has(topicId) ||
+      this.writeFailed.has(topicId) ||
+      this.damagedTranscripts.has(topicId)
+    );
+  }
+
+  private unloadTopic(topicId: string, room: Room): void {
+    if (canDropEmptyRoom(room)) {
+      this.rooms.delete(topicId);
+      this.unloaded.add(topicId);
+      return;
+    }
+    const seqs = new Uint32Array(room.stored.size);
+    let i = 0;
+    for (const rec of room.stored.values()) {
+      seqs[i] = rec.seq;
+      i += 1;
+    }
+    room.unloadedSeqs = seqs;
+    room.stored.clear();
+    this.unloaded.add(topicId);
   }
 
   /** Note that a topic's ring changed; it is written within `KEEP_MS`. */
@@ -3917,10 +4017,21 @@ export class WebRoom {
         store.saveNow(topicId, kept);
         continue;
       }
-      const written = store.save(topicId, kept);
+      const written = Promise.resolve(store.save(topicId, kept)).then(
+        (ok) => ok !== false,
+        () => false
+      );
       this.writing.set(topicId, written);
-      void written.then(() => {
-        if (this.writing.get(topicId) === written) this.writing.delete(topicId);
+      void written.then((ok) => {
+        if (this.writing.get(topicId) !== written) return;
+        this.writing.delete(topicId);
+        if (ok) {
+          this.writeFailed.delete(topicId);
+          const current = this.rooms.get(topicId);
+          if (current) current.persisted = true;
+        } else {
+          this.writeFailed.add(topicId);
+        }
       });
     }
     this.unsaved.clear();
@@ -3930,11 +4041,14 @@ export class WebRoom {
   private forgetKept(topicId: string): void {
     this.unsaved.delete(topicId);
     this.writing.delete(topicId);
+    this.writeFailed.delete(topicId);
     this.transcripts?.drop(topicId);
   }
 
   /** Send everything being held, write what topics have not, and stop every timer. Called on shutdown. */
   dispose(): void {
+    if (this.idleTimer) clearInterval(this.idleTimer);
+    this.idleTimer = null;
     for (const [topicId, room] of this.rooms) this.flush(room, topicId);
     this.writeKept(true);
     if (this.downloadsTimer) this.writeDownloads();
@@ -3969,6 +4083,8 @@ export class WebRoom {
    */
   submit(req: SendRequest, locale?: string): 'accepted' | 'duplicate' | 'unknown-topic' {
     if (!this.topics.has(req.topic)) return 'unknown-topic';
+    const existingRoom = this.rooms.get(req.topic);
+    if (existingRoom) existingRoom.lastUsedAt = Date.now();
     if (locale) this.locale = normalizeLocale(locale) ?? this.locale;
     if (this.claimNonce(req.nonce)) return 'duplicate';
     const attachments = (req.files ?? []).map(toAttachment);
@@ -4182,6 +4298,8 @@ export class WebRoom {
         pending: [],
         pendingDrafts: new Map(),
         pendingRewindTurns: new Map(),
+        lastUsedAt: 0,
+        persisted: false,
       };
       this.rooms.set(topicId, room);
     }
@@ -4423,6 +4541,51 @@ function summarizeKept(kept: readonly Kept[]): TranscriptSummary {
     addToSummary(summary, k);
   }
   return summary;
+}
+
+function hasPendingRoomWork(room: Room): boolean {
+  return (
+    room.typing ||
+    (room.bg?.tasks.length ?? 0) > 0 ||
+    room.behind !== undefined ||
+    room.pending.length > 0 ||
+    room.pendingDrafts.size > 0 ||
+    room.pendingRewindTurns.size > 0 ||
+    room.queue.length > 0 ||
+    room.timer !== null
+  );
+}
+
+function hasLiveInteractiveContent(room: Room): boolean {
+  if (room.awaiting.size > 0) return true;
+  for (const rec of room.stored.values()) {
+    const m = rec.msg;
+    if (m.buttons.length > 0 || m.settings !== undefined || m.workdir !== undefined) return true;
+    if (m.g === undefined && (m.ask?.state === 'open' || m.pluginCard?.state === 'open')) return true;
+  }
+  return false;
+}
+
+function isContiguousSeq(stored: Map<string, Stored>): boolean {
+  let expected = 1;
+  for (const rec of stored.values()) {
+    if (rec.seq !== expected) return false;
+    expected += 1;
+  }
+  return true;
+}
+
+function canDropEmptyRoom(room: Room): boolean {
+  return (
+    room.seq === 0 &&
+    room.backlog.length === 0 &&
+    room.nextMsgSeq === room.stored.size &&
+    room.status === undefined &&
+    room.bg === undefined &&
+    room.subagentEnds === undefined &&
+    room.asksKey === undefined &&
+    isContiguousSeq(room.stored)
+  );
 }
 
 /**

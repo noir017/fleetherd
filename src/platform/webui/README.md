@@ -283,7 +283,8 @@ cover that, can only give back what that browser received. Two reports moved thi
 
 `room.ts` writes every topic's ring through a `TranscriptStore` (`index.ts`:
 `webui-transcripts-<id>/<topic>.json`, `0600` in a `0700` directory, written to a temporary name and
-renamed) and `useTranscripts` reads them back before anything can attach. Decisions in it:
+renamed); `useTranscripts` scans them at startup into compact `TranscriptSummary` entries, loads a
+topic's messages on demand, and releases idle ones back to disk. Decisions in it:
 
 - **Every topic, not only starred ones.** The 2.5.0 argument against this was cost: rewriting every
   topic's ring on every streamed edit. But the write is paid per topic that is *changing*, and the
@@ -325,13 +326,26 @@ renamed) and `useTranscripts` reads them back before anything can attach. Decisi
   schema is typed by `AskCard`, so a field added there does not compile until it is read back too. A
   card still open stays `open`; without its buttons the page draws it as **Unanswered**, and the topic
   is not waiting on anyone.
-- **On-demand body load and damaged-file protection.** At start, `useTranscripts` scans each
-  transcript file one at a time via `listTopics`/`loadTopic`, records its `TranscriptSummary` (for
-  `nextId`, download retention, `hasMessages`, and missing-topic restoration), and immediately
-  drops the messages. A topic's body is loaded on first real access through `ensureLoaded`
-  (snapshot, subscribe, pagination, posting/editing, rewind, history, button click); unloaded
-  topics are never written back as `[]`, and deleting/clearing/evicting an unloaded topic still
-  removes its file on disk. If reading a topic's file fails (at start or on demand), the original
+- **Summaries at startup, on-demand load, and idle release.** At start, `useTranscripts` scans each
+  transcript file one at a time via `listTopics`/`loadTopic`, records its `TranscriptSummary`
+  (`count`, `newsCount`, `ownCount`, `maxSeqId`, and shown file tokens — enough for `nextId`,
+  download retention, `hasMessages`, `topicList`, and missing-topic restoration), and immediately
+  drops the message bodies. A topic's body is loaded on first real access through `ensureLoaded` /
+  `ensureLoadedIfPresent` (snapshot, subscribe, pagination, posting/editing, rewind, history,
+  button click). Once a loaded topic has been idle for `IDLE_UNLOAD_MS` (10 minutes, swept every
+  minute by `unloadIdle`), `room.ts` releases `room.stored` back to disk and keeps only the summary
+  (plus lightweight room metadata and per-message `unloadedSeqs` when the room has session events,
+  backlog, or non-contiguous `seq`; read-only rooms drop their empty `Room` shell entirely). A
+  topic is never released while: a browser page is subscribed to it; a turn is running (`typing`)
+  or background tasks are active (`bg.tasks`); an open question, permission, or plugin card or any
+  clickable button / live `settings` / `workdir` menu remains on its messages; a disk write is
+  pending (`unsaved`), in flight (`writing`), or failed on the last attempt (`writeFailed`); its
+  file is damaged; or outgoing messages (`pending` / drafts) or held edits (`queue` / `timer`) are
+  waiting. Reloading restores `file.view`, preserves `wasSettings` and exact per-message `seq`, and
+  omits `g` on current-run messages (`g === startedAt`), so a reloaded topic is indistinguishable
+  from one that never left memory. Unloaded topics are never written back as `[]`, and
+  deleting/clearing/evicting an unloaded topic still removes its file on disk.
+- **Damaged-file protection.** If reading a topic's file fails (at start or on demand), the original
   file stays untouched and the topic is marked `transcriptDamaged` (shown as a banner on the page
   and kept out of stale-reset/cache-eviction); if new writes later land on that topic,
   `diskTranscriptStore` first moves the unreadable file aside to `<topic>.json.damaged-<time>`
@@ -3120,12 +3134,14 @@ temporary name and renamed) injected by `useDownloads`. Decisions in it:
 - **The directory is swept at start, not emptied.** Everything in it no surviving entry names is
   removed: an expired file, a `.part-` a killed write left, a link (never what it points at), a file
   from before tables were kept. A part never matches the name pattern, so no table can name one.
-- **A file nothing shows is let go.** `useDownloads` runs after `useTranscripts` and drops every kept
-  token no restored message shows — `showsToken`, the rule `publishedIn` reads, so nothing dropped
-  here could ever have been granted — deleting its file through the `UploadStore` (not while the topic
-  list is not `complete`, [above](#every-topic-keeps-its-transcript), or the table not `intact`). A deleted or
-  evicted topic's files go this way at the next start, not at the delete. Then the 200 cap, oldest
-  first, as at runtime.
+- **A file nothing shows is let go.** `useDownloads` runs after `useTranscripts` and checks each kept
+  token against the startup `TranscriptSummary` (`summaryShowsToken`, matching `showsToken` without
+  loading message bodies into memory), dropping tokens no topic shows and deleting their files
+  through the `UploadStore` (not while the topic list is not `complete`,
+  [above](#every-topic-keeps-its-transcript), or the table not `intact`). A deleted or evicted
+  topic's files go this way at the next start, not at the delete. Then the 200 cap, oldest first,
+  as at runtime. Reader links (`file.view`) are restored lazily whenever a topic is loaded on demand
+  or reloaded after an idle release (`restoreRoomViews`).
 - **The 30 days are counted at start only.** A gateway that runs longer serves a file past them until
   the next restart or until the table evicts it; nothing promised more precision, and a timer per
   file would be machinery for it.

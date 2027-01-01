@@ -16,7 +16,7 @@ platforms:
     host: 0.0.0.0             # default; 127.0.0.1 to keep it to an SSH tunnel
     port: 8787                # default
     title: Chat               # default; the browser tab's title
-    maxTopics: 200            # default (10–2000); past this, quiet scheduled runs are evicted first, then the oldest unstarred topic
+    maxTopics: 200            # default (10–2000); past this, quiet scheduled runs are evicted first, then the oldest unstarred topic; idle transcripts stay on disk (summaries only in memory), so raising it mainly affects disk rather than RAM
     decide: [Go ahead]        # default empty = off; see "Waiting for your go-ahead"
 
 access:
