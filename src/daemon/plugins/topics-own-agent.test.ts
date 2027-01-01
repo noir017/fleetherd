@@ -529,4 +529,22 @@ describe("a plugin's topic is worked in by its own agent, in its own directory",
     expect(r.versions.length).toBeGreaterThan(0);
     for (const v of r.versions) expect(v[id]).toMatchObject({ agent: 'other', cwd: next, model: 'model-b', managed: { key: 'k' } });
   });
+
+  it('a reset keeps the name its plugin gave it, and an ordinary topic is named afresh', async () => {
+    const r = start();
+    const id = await r.open('k', { title: 'Job' });
+    const name = r.store.conversationTitle(id);
+    expect(name).toContain('Job');
+    r.versions.length = 0;
+    r.registry.resetConversation(id);
+    for (const v of r.versions) expect(v[id]).toMatchObject({ title: name, titlePinned: true });
+    expect([r.store.conversationTitle(id), r.store.titlePinned(id)]).toEqual([name, true]);
+    await r.manager.resetTopic('p', { topicId: id });
+    expect(r.store.conversationTitle(id)).toBe(name);
+
+    r.store.bind('web#main#plain', 'worker');
+    r.store.setConversationTitle('web#main#plain', 'worker', 'What was asked first');
+    r.registry.resetConversation('web#main#plain');
+    expect(r.store.conversationTitle('web#main#plain')).toBeUndefined();
+  });
 });
