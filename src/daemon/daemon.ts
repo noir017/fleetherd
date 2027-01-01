@@ -401,6 +401,7 @@ export class Daemon {
                   }
                 },
                 deliverToTopic: (opts) => this.registry.deliverToTopic(opts),
+                setTopicHistoryTitle: (key, title) => this.history?.setTitle(key, title),
                 isExternalTopic: (platform, address) => this.externalTopics.get(platform, address) !== undefined,
                 checkCrossSession: (sourceKey, targetKey) => this.crossSessionGuard.check(sourceKey, targetKey),
                 recordCrossSession: (sourceKey, targetKey) => this.crossSessionGuard.record(sourceKey, targetKey),
