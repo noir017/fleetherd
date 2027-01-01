@@ -58,7 +58,7 @@ export interface ConversationWorkdir {
   agent?: { id: string; harness: string; canFork?: boolean };
 }
 
-/** Dedicated sidebar topic sections a gateway plugin manifest may claim via `contributes.topicSection`. */
+/** What a gateway plugin may claim via `contributes.topicSection`: a page of its own that lists its topics. */
 export const MANAGED_TOPIC_SECTIONS = ['iterate'] as const;
 export type ManagedTopicSection = (typeof MANAGED_TOPIC_SECTIONS)[number];
 
@@ -87,7 +87,7 @@ export interface ManagedTopicMeta {
   readonly group?: string;
   /** True when this topic is the designated group entry (e.g. primary or manager session within its `group`). */
   readonly groupRoot?: boolean;
-  /** Optional dedicated sidebar section declared by the owning plugin manifest (`contributes.topicSection`). */
+  /** The owning plugin's page for its topics (`contributes.topicSection`): Topics leaves the stopped ones to it. */
   readonly section?: ManagedTopicSection;
   /** Creation timestamp (ms) used to pick a stable group entry when no `groupRoot` exists. */
   readonly createdAt?: number;

@@ -57,7 +57,7 @@ describe('iteration main fold count after folding with stale finished cache', ()
     await h.emit(sync(PLAIN, [], [], {
       topics: [
         { id: PLAIN, title: 'Login page', lastAt: 1_000, unread: 0 },
-        { id: MAIN, title: 'app', lastAt: 2_000, unread: 0, iterate: { id: 'iter-fold', role: 'main', row: rowTwo } },
+        { id: MAIN, title: 'app', lastAt: 2_000, unread: 0, live: true, iterate: { id: 'iter-fold', role: 'main', row: rowTwo } },
       ],
       tv: 1,
     }));
@@ -86,7 +86,7 @@ describe('iteration main fold count after folding with stale finished cache', ()
       tv: 2,
       topics: [
         { id: PLAIN, title: 'Login page', lastAt: 1_000, unread: 0 },
-        { id: MAIN, title: 'app', lastAt: 3_000, unread: 0, iterate: { id: 'iter-fold', role: 'main', row: rowThree } },
+        { id: MAIN, title: 'app', lastAt: 3_000, unread: 0, live: true, iterate: { id: 'iter-fold', role: 'main', row: rowThree } },
       ],
     });
 
@@ -147,7 +147,7 @@ describe('iteration main fold count after folding with stale finished cache', ()
     await h.emit(sync(PLAIN, [], [], {
       topics: [
         { id: PLAIN, title: 'Login page', lastAt: 1_000, unread: 0 },
-        { id: MAIN, title: 'app', lastAt: 2_500, unread: 0, iterate: { id: 'iter-fold', role: 'main', row: rowRunning } },
+        { id: MAIN, title: 'app', lastAt: 2_500, unread: 0, live: true, iterate: { id: 'iter-fold', role: 'main', row: rowRunning } },
         { id: STARRED_NEW, title: 'Job 3: Starred job', parent: MAIN, lastAt: 2_400, unread: 0, starred: true, running: true, iterate: { id: 'iter-fold', role: 'worker', job: 3 } },
       ],
       tv: 1,
@@ -174,7 +174,7 @@ describe('iteration main fold count after folding with stale finished cache', ()
       tv: 2,
       topics: [
         { id: PLAIN, title: 'Login page', lastAt: 1_000, unread: 0 },
-        { id: MAIN, title: 'app', lastAt: 3_000, unread: 0, iterate: { id: 'iter-fold', role: 'main', row: rowFinished } },
+        { id: MAIN, title: 'app', lastAt: 3_000, unread: 0, live: true, iterate: { id: 'iter-fold', role: 'main', row: rowFinished } },
         { id: STARRED_NEW, title: 'Job 3: Starred job', parent: MAIN, lastAt: 3_000, unread: 0, starred: true, iterate: { id: 'iter-fold', role: 'worker', job: 3, state: 'over' } },
       ],
     });
@@ -213,7 +213,7 @@ describe('iteration main fold count after folding with stale finished cache', ()
     await h.emit(sync(PLAIN, [], [], {
       topics: [
         { id: PLAIN, title: 'Login page', lastAt: 1_000, unread: 0 },
-        { id: MAIN, title: 'app', lastAt: 2_000, unread: 0, iterate: { id: 'iter-fold', role: 'main', row: rowTwo } },
+        { id: MAIN, title: 'app', lastAt: 2_000, unread: 0, live: true, iterate: { id: 'iter-fold', role: 'main', row: rowTwo } },
       ],
       tv: 1,
     }));
@@ -235,7 +235,7 @@ describe('iteration main fold count after folding with stale finished cache', ()
       tv: 2,
       topics: [
         { id: PLAIN, title: 'Login page', lastAt: 1_000, unread: 0 },
-        { id: MAIN, title: 'app', lastAt: 4_000, unread: 0, iterate: { id: 'iter-fold', role: 'main', row: rowPaused } },
+        { id: MAIN, title: 'app', lastAt: 4_000, unread: 0, live: true, iterate: { id: 'iter-fold', role: 'main', row: rowPaused } },
         { id: PAUSED_WORK, title: 'Job 4: Paused job', parent: MAIN, lastAt: 3_500, unread: 0, starred: true, iterate: { id: 'iter-fold', role: 'worker', job: 4, state: 'over' } },
       ],
     });
