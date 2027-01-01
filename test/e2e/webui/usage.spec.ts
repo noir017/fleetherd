@@ -41,7 +41,7 @@ async function leave(page: Page, device: string): Promise<Kept[]> {
 }
 
 // The second reads what the first left.
-test.describe.configure({ mode: 'serial' });
+test.describe.configure({ mode: 'serial', timeout: 60_000 });
 
 test.describe('Web UI usage records', () => {
   test.beforeAll(async () => {
@@ -71,7 +71,8 @@ test.describe('Web UI usage records', () => {
     await page.keyboard.press('Enter');
     await page.locator('.fh-files-hit-row').first().click();
     const history = page.locator('.wb-activity-bar [data-activity-id="history"]').first();
-    for (let i = 0; i < 4; i++) await history.click();
+    const at = (await history.boundingBox())!;
+    await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2, { clickCount: 4 });
     await page.keyboard.press('Escape');
 
     const all = await leave(page, 'desktop');
@@ -99,6 +100,8 @@ test.describe('Web UI usage records', () => {
     await page.locator('#expand-sidebar').click();
     await page.locator(`#topics [data-topic="${ids[`${SECRET} one`]}"]`).first().click();
     await expect(page.locator('#log')).toContainText(`${SECRET} typed`);
+    // The text may be this browser's own copy; a switch left before the gateway answered is not timed.
+    await page.waitForTimeout(3000);
     const all = await leave(page, 'phone');
     expect(all.filter((e) => e.kind === 'click' && e.name?.endsWith(':topic'))).toHaveLength(1);
     expect(all.filter((e) => e.kind === 'switch')).toMatchObject([{ ok: true, topic: ids[`${SECRET} one`] }]);

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { parseConfig, type Config } from '../../src/config/schema.js';
 import type { ConversationAddress } from '../../src/core/conversation.js';
@@ -289,12 +289,18 @@ describe('Super Agent S02 end-to-end (ordinary delegation, focus follow-up, incr
           return r.result;
         });
 
-      // Wait briefly for primary topic ensure to settle.
-      await new Promise((r) => setTimeout(r, 250));
-      const status = (await callAction('status', {})) as {
-        primaryTopic?: { topicId: string };
-        roles: { main: { agent: string } };
-      };
+      // The settings are read and the topic made after the plugin says it is ready.
+      const status = await vi.waitFor(
+        async () => {
+          const now = (await callAction('status', {})) as {
+            primaryTopic?: { topicId: string };
+            roles: { main: { agent: string } };
+          };
+          expect(now.primaryTopic?.topicId).toBeTruthy();
+          return now;
+        },
+        { timeout: 15_000 }
+      );
       expect(status.roles.main.agent).toBe('main-butler');
       const primaryTopicId = status.primaryTopic?.topicId;
       expect(primaryTopicId).toBeTruthy();

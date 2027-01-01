@@ -2908,8 +2908,12 @@ in front.
 - **No content.** A button is known by its class and the *name* of a `data-` attribute. Values may be
   ids, paths or an agent's text, so only those in `WORD_DATA`, which hold words of this page's own, are
   kept. A feature that notes something (`noteUsage`) passes names and counts, never what was typed.
-- **Nothing waits for it.** A batch goes at 50 events, at 30 s and as the page is hidden, by a
-  `keepalive` fetch outside `api.ts`; one that fails is forgotten.
+- **Nothing waits for it, on a bad network least of all.** A batch goes every 5 minutes and as the page
+  is hidden, by a low-priority `keepalive` fetch outside `api.ts`. One at a time, given up after 10 s,
+  never while a message or a topic is on its way, and not for 10 minutes after one that failed; one that
+  fails is forgotten. Meanwhile the page holds the newest 200 events. Without the limit, batches that
+  neither arrive nor fail pile up until they have all six connections a browser opens to an HTTP/1.1
+  gateway.
 - **Not seen:** anything inside a frame, which is the terminal and the plugin views.
 - `noteUsage` is a DOM event because the extras chunk has its own copy of every module it imports.
 

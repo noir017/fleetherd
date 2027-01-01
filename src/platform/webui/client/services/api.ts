@@ -68,7 +68,8 @@ export function setUnauthorizedListener(listener: (() => void) | undefined): voi
   unauthorizedListener = listener;
 }
 
-type RequestListener = (url: string, status: number, ms: number, tries: number) => void;
+/** Told of a request as it goes out; what it returns, of how it ended and after how long. */
+type RequestListener = (url: string, tries: number) => (status: number, ms: number) => void;
 
 let requestListener: RequestListener | undefined;
 
@@ -77,22 +78,23 @@ export function setRequestListener(listener: RequestListener | undefined): void 
   requestListener = listener;
 }
 
-/** Status 0: no answer, a limit run out (`gaveUp`) included. A request called off is not told of. */
+/** Status 0: no answer, a limit run out (`gaveUp`) included. 200 for one called off: that is no failure. */
 async function told(
   url: string,
   tries: number,
   asked: () => Promise<Response>,
   gaveUp: () => boolean = () => false,
 ): Promise<Response> {
-  const listener = requestListener;
-  if (!listener) return asked();
+  const ended = requestListener?.(url, tries);
+  if (!ended) return asked();
   const from = performance.now();
   try {
     const res = await asked();
-    listener(url, res.status, performance.now() - from, tries);
+    ended(res.status, performance.now() - from);
     return res;
   } catch (err) {
-    if (gaveUp() || (err as Error | undefined)?.name !== 'AbortError') listener(url, 0, performance.now() - from, tries);
+    if (!gaveUp() && (err as Error | undefined)?.name === 'AbortError') ended(200, 0);
+    else ended(0, performance.now() - from);
     throw err;
   }
 }

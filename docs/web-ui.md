@@ -1081,6 +1081,8 @@ after it failed, the same steps over and over.
 - **What is not:** messages, searches, file names, paths, the text on buttons, error messages.
 - **Where:** `usage/` in the gateway's config directory, one file a day, for 90 days. Nothing is sent
   anywhere else.
+- **On a bad network:** records are sent every 5 minutes at most and when you leave the page, a few KB at
+  a time, and give way to your messages and to switching topics. What cannot be sent is dropped.
 - Inside the terminal and plugin pages nothing is seen, only how long they were open.
 
 ## Exposing it
