@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [4.14.0] - 2027-01-01
+
 ### Changed
 
 - **Iterations have a section of their own in the topic list again, with only those that are not stopped.** 4.13.0 had put them among Running and Idle. Stopped ones stay on the Iterations page.
