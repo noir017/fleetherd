@@ -907,10 +907,13 @@ func (a *App) formatDutyBatchPrompt(ctx context.Context, st *store.Store, batchI
 	}
 	// Reuse existing recovery brief for handover context when a briefing is requested or unfinished work exists.
 	hasBriefing := false
+	hasPatrolDelta := false
 	for _, ev := range events {
 		if ev.Kind == "briefing_due" || ev.Kind == "review_due" {
 			hasBriefing = true
-			break
+		}
+		if ev.Kind == "patrol_delta" {
+			hasPatrolDelta = true
 		}
 	}
 	if hasBriefing {
@@ -919,6 +922,11 @@ func (a *App) formatDutyBatchPrompt(ctx context.Context, st *store.Store, batchI
 			b.WriteString("\nHandover brief:\n")
 			b.WriteString(brief)
 			b.WriteByte('\n')
+		}
+	}
+	if hasPatrolDelta {
+		if iterGuidance := a.formatIterationPatrolGuidance(ctx, st); iterGuidance != "" {
+			b.WriteString(iterGuidance)
 		}
 	}
 	b.WriteString("\nHandle these events by calling super-agent actions via `fleetherd plugin-call super-agent <action> '<json>'` (or the `plugins` tool with `op: \"call\"`, `plugin: \"super-agent\"` when no shell is available; list schemas with `fleetherd plugin-actions super-agent` / `plugins` `op: \"actions\"`):\n")
@@ -933,14 +941,65 @@ func (a *App) formatDutyBatchPrompt(ctx context.Context, st *store.Store, batchI
 	return b.String()
 }
 
+func (a *App) iterationPatrolScope(ctx context.Context, st *store.Store) (baseDepth string, enabledTargets []string, offTargets []string) {
+	globalDefault := a.globalCollabDepth()
+	if st == nil {
+		return globalDefault, nil, nil
+	}
+	baseDepth, _, err := st.ResolveCollabDepth(ctx, "iteration", store.WildcardTarget, globalDefault)
+	if err != nil || !store.IsValidDepth(baseDepth) {
+		baseDepth = globalDefault
+	}
+	policies, err := st.ListCollabPolicies(ctx, "iteration")
+	if err != nil {
+		return baseDepth, nil, nil
+	}
+	for _, pol := range policies {
+		if pol.TargetRef == "" || pol.TargetRef == store.WildcardTarget {
+			continue
+		}
+		if pol.Depth == store.DepthOff {
+			offTargets = append(offTargets, pol.TargetRef)
+		} else if baseDepth == store.DepthOff {
+			enabledTargets = append(enabledTargets, fmt.Sprintf("%s=%s", pol.TargetRef, pol.Depth))
+		}
+	}
+	return baseDepth, enabledTargets, offTargets
+}
+
+func (a *App) formatIterationPatrolGuidance(ctx context.Context, st *store.Store) string {
+	baseDepth, enabledTargets, offTargets := a.iterationPatrolScope(ctx, st)
+	if baseDepth == store.DepthOff && len(enabledTargets) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\nIteration check (alongside patrol, ")
+	if baseDepth == store.DepthOff {
+		fmt.Fprintf(&b, "default depth: off; enabled targets: %s):\n", strings.Join(enabledTargets, ", "))
+	} else {
+		fmt.Fprintf(&b, "effective depth: %s):\n", baseDepth)
+	}
+	b.WriteString("- Check active iterations using `iterations list` and `iterations view <id>` for tasks that are stuck, failed, or have made no progress for a long time (when no shell is available, call the `plugins` tool with `op: \"call\"`, `plugin: \"iteration\"`, `action: \"manage.view\"`, passing `{}` to list or `{\"iteration\":\"<id>\"}` to view).\n")
+	b.WriteString("- Ignore tasks the iteration is already handling normally (queued, running, reworking, or waiting on an active prerequisite); do not interfere.\n")
+	b.WriteString("- Act according to intervention depth: `observe` reports only; `assist` and `manage` must check `collab.check` (`{\"source\":\"iteration\",\"targetRef\":\"<id>\",\"action\":\"<action>\"}`) before taking allowed actions; skip any iteration with depth `off`")
+	if len(offTargets) > 0 {
+		fmt.Fprintf(&b, " (currently off: %s)", strings.Join(offTargets, ", "))
+	}
+	b.WriteString(".\n")
+	b.WriteString("- Avoid duplicate reports across batches: pass a stable `alertKey` (e.g. `iteration:<id>:<taskId>`) and `stateFingerprint` (e.g. `<phase>:<runState>:<waitReason>`) to `duty.notify` (or check existing `records.get` / `receipts.list`); do not re-report while the state is unchanged, and report again when the state changes.\n")
+	b.WriteString("- If the `iteration` plugin is disabled or unavailable, note that it could not be read and continue handling ordinary topics normally.\n")
+	return b.String()
+}
+
 type dutyNotifyRequest struct {
-	Tier     string `json:"tier"`
-	AlertKey string `json:"alertKey"`
-	Summary  string `json:"summary"`
-	Detail   string `json:"detail"`
-	TopicID  string `json:"topicId"`
-	Title    string `json:"title"`
-	NowMs    int64  `json:"nowMs"`
+	Tier             string `json:"tier"`
+	AlertKey         string `json:"alertKey"`
+	Summary          string `json:"summary"`
+	Detail           string `json:"detail"`
+	TopicID          string `json:"topicId"`
+	Title            string `json:"title"`
+	StateFingerprint string `json:"stateFingerprint"`
+	NowMs            int64  `json:"nowMs"`
 }
 
 func tierRank(tier string) int {
@@ -1006,7 +1065,36 @@ func (a *App) emitTieredNotification(ctx context.Context, st *store.Store, in du
 
 	cfg := a.currentConfig()
 	windowMs := int64(cfg.Notifications.AlertMergeWindowMinutes) * 60_000
-	if existing, ok, err := st.GetAlertState(ctx, alertKey); err == nil && ok {
+	stateFP := strings.TrimSpace(in.StateFingerprint)
+	existing, hasExisting, _ := st.GetAlertState(ctx, alertKey)
+	if stateFP != "" {
+		if lastState, ok, err := st.GetLatestReceiptByKindTarget(ctx, "duty_alert_state", alertKey); err == nil && ok {
+			if lastState.Status == stateFP && (!hasExisting || tierRank(tier) <= tierRank(existing.Tier)) {
+				if !hasExisting {
+					existing = store.AlertState{
+						AlertKey:       alertKey,
+						Tier:           tier,
+						Summary:        summary,
+						MergedCount:    1,
+						LastNotifiedAt: nowMs,
+					}
+				}
+				existing.MergedCount++
+				existing.Summary = summary
+				updated, _ := st.UpsertAlertState(ctx, existing)
+				return map[string]any{
+					"tier":             tier,
+					"alertKey":         alertKey,
+					"delivered":        false,
+					"merged":           true,
+					"unchanged":        true,
+					"stateFingerprint": stateFP,
+					"mergeCount":       updated.MergedCount,
+					"state":            updated,
+				}, nil
+			}
+		}
+	} else if hasExisting {
 		if nowMs-existing.LastNotifiedAt < windowMs && tierRank(tier) <= tierRank(existing.Tier) {
 			existing.MergedCount++
 			existing.Summary = summary
@@ -1124,6 +1212,15 @@ func (a *App) deliverTieredNotification(
 		Status: firstNonEmpty(pushStatus, "posted"),
 		Detail: summary,
 	})
+	if stateFP != "" {
+		_, _, _ = st.RecordReceipt(ctx, store.Receipt{
+			ID:     fmt.Sprintf("alert-state:%s:%s", alertKey, a.nextOpID("st")),
+			Kind:   "duty_alert_state",
+			Target: alertKey,
+			Status: stateFP,
+			Detail: summary,
+		})
+	}
 	state, _ := st.UpsertAlertState(ctx, store.AlertState{
 		AlertKey:       alertKey,
 		Tier:           tier,
@@ -1133,7 +1230,7 @@ func (a *App) deliverTieredNotification(
 		PushStatus:     pushStatus,
 		ReceiptID:      rcpt.ID,
 	})
-	return map[string]any{
+	out := map[string]any{
 		"tier":       tier,
 		"alertKey":   alertKey,
 		"delivered":  true,
@@ -1142,7 +1239,12 @@ func (a *App) deliverTieredNotification(
 		"fallback":   tier == "urgent" && pushStatus == "unavailable",
 		"state":      state,
 		"receipt":    rcpt,
-	}, nil
+	}
+	if stateFP != "" {
+		out["unchanged"] = false
+		out["stateFingerprint"] = stateFP
+	}
+	return out, nil
 }
 
 func (a *App) flushPendingNotifications(ctx context.Context) {

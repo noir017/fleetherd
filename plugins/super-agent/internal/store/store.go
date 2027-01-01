@@ -611,6 +611,30 @@ func (s *Store) ListReceipts(ctx context.Context, kind string, limit int) ([]Rec
 	return out, rows.Err()
 }
 
+// GetLatestReceiptByKindTarget returns the most recently inserted receipt matching kind and target.
+func (s *Store) GetLatestReceiptByKindTarget(ctx context.Context, kind, target string) (Receipt, bool, error) {
+	kind = strings.TrimSpace(kind)
+	target = strings.TrimSpace(target)
+	if kind == "" || target == "" {
+		return Receipt{}, false, nil
+	}
+	var r Receipt
+	err := s.db.QueryRowContext(ctx, `
+		SELECT id, kind, target, status, detail, created_at
+		FROM receipts
+		WHERE kind = ? AND target = ?
+		ORDER BY rowid DESC
+		LIMIT 1
+	`, kind, target).Scan(&r.ID, &r.Kind, &r.Target, &r.Status, &r.Detail, &r.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Receipt{}, false, nil
+	}
+	if err != nil {
+		return Receipt{}, false, fmt.Errorf("get latest receipt: %w", err)
+	}
+	return r, true, nil
+}
+
 // GetReceipt returns one receipt by id, if present.
 func (s *Store) GetReceipt(ctx context.Context, id string) (Receipt, bool, error) {
 	id = strings.TrimSpace(id)

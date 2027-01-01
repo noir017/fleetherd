@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"io"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	sdk "github.com/noir017/fleetherd/sdk/go"
 
+	"github.com/noir017/fleetherd/plugins/super-agent/internal/config"
 	"github.com/noir017/fleetherd/plugins/super-agent/internal/store"
 )
 
@@ -150,5 +152,154 @@ func TestDutyInterveneGuardsAndQuotaBlock(t *testing.T) {
 	res2 := resAny2.(map[string]any)
 	if res2["allowed"] != false || res2["reason"] != "paused_all" {
 		t.Fatalf("expected paused_all refusal, got %+v", res2)
+	}
+}
+
+func TestFormatDutyBatchPromptIterationGuidance(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(filepath.Join(t.TempDir(), "sa.db"))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer st.Close()
+
+	a := New(io.Discard)
+	a.st = st
+
+	patrolEvents := []store.DutyEvent{
+		{ID: 1, Kind: "patrol_delta", TopicID: "web:main/t-1", Summary: "Ordinary topic web:main/t-1 has 1 new message(s)"},
+	}
+	nonPatrolEvents := []store.DutyEvent{
+		{ID: 2, Kind: "turn_failed", TopicID: "web:main/t-2", Summary: "Topic web:main/t-2 turn failed"},
+		{ID: 3, Kind: "focus_turn", TopicID: "web:main/t-3", Summary: "Focus topic web:main/t-3 turn ended"},
+	}
+
+	// 1. Batch with patrol_delta under default depth (assist) includes iteration check commands.
+	gotPatrol := a.formatDutyBatchPrompt(ctx, st, "batch-1", patrolEvents)
+	for _, want := range []string{
+		"iterations list",
+		"iterations view <id>",
+		"manage.view",
+		"collab.check",
+		"effective depth: assist",
+		"stateFingerprint",
+	} {
+		if !strings.Contains(gotPatrol, want) {
+			t.Fatalf("patrol_delta batch prompt missing %q:\n%s", want, gotPatrol)
+		}
+	}
+
+	// 2. Batch with only non-patrol events must NOT include iteration check commands.
+	gotOther := a.formatDutyBatchPrompt(ctx, st, "batch-2", nonPatrolEvents)
+	for _, forbidden := range []string{"iterations list", "iterations view", "manage.view"} {
+		if strings.Contains(gotOther, forbidden) {
+			t.Fatalf("non-patrol batch prompt should not contain %q:\n%s", forbidden, gotOther)
+		}
+	}
+
+	// 3. Global collaboration.default_depth = off omits iteration check completely.
+	cfgOff := config.Defaults()
+	cfgOff.Collaboration.DefaultDepth = store.DepthOff
+	a.applyConfig(cfgOff, false)
+	gotGlobalOff := a.formatDutyBatchPrompt(ctx, st, "batch-3", patrolEvents)
+	for _, forbidden := range []string{"iterations list", "iterations view", "manage.view"} {
+		if strings.Contains(gotGlobalOff, forbidden) {
+			t.Fatalf("depth=off batch prompt should not contain %q:\n%s", forbidden, gotGlobalOff)
+		}
+	}
+
+	// 4. Source-level override (iteration/* = off) omits iteration check even when global default is assist.
+	a.applyConfig(config.Defaults(), false)
+	if _, err := st.SetCollabPolicy(ctx, store.CollabPolicy{
+		Source:    "iteration",
+		TargetRef: store.WildcardTarget,
+		Depth:     store.DepthOff,
+	}); err != nil {
+		t.Fatalf("SetCollabPolicy: %v", err)
+	}
+	gotSourceOff := a.formatDutyBatchPrompt(ctx, st, "batch-4", patrolEvents)
+	for _, forbidden := range []string{"iterations list", "iterations view", "manage.view"} {
+		if strings.Contains(gotSourceOff, forbidden) {
+			t.Fatalf("source iteration/*=off batch prompt should not contain %q:\n%s", forbidden, gotSourceOff)
+		}
+	}
+
+	// 5. Target-level override enables iteration check for that target even when source wildcard is off.
+	if _, err := st.SetCollabPolicy(ctx, store.CollabPolicy{
+		Source:    "iteration",
+		TargetRef: "iter-1",
+		Depth:     store.DepthObserve,
+	}); err != nil {
+		t.Fatalf("SetCollabPolicy target: %v", err)
+	}
+	gotTargetEnabled := a.formatDutyBatchPrompt(ctx, st, "batch-5", patrolEvents)
+	if !strings.Contains(gotTargetEnabled, "iterations list") || !strings.Contains(gotTargetEnabled, "iter-1=observe") {
+		t.Fatalf("target-enabled batch prompt missing expected guidance:\n%s", gotTargetEnabled)
+	}
+}
+
+func TestDutyNotifyStateFingerprintCrossBatchDedupe(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(filepath.Join(t.TempDir(), "sa.db"))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer st.Close()
+
+	a := New(io.Discard)
+	a.st = st
+
+	// 1. First report for iter-1:t2 in state work:failed:run_failed -> not merged.
+	r1, err := a.emitTieredNotification(ctx, st, dutyNotifyRequest{
+		Tier:             "important",
+		AlertKey:         "iteration:iter-1:t2",
+		StateFingerprint: "work:failed:run_failed",
+		Summary:          "Iteration iter-1 task t2 failed (run_failed)",
+		NowMs:            10_000,
+	})
+	if err != nil || r1["merged"] != false {
+		t.Fatalf("first report expected merged=false, got %+v err=%v", r1, err)
+	}
+
+	// 2. Next batch 3 hours later (well beyond 30m alert merge window) with UNCHANGED state -> suppressed.
+	r2, err := a.emitTieredNotification(ctx, st, dutyNotifyRequest{
+		Tier:             "important",
+		AlertKey:         "iteration:iter-1:t2",
+		StateFingerprint: "work:failed:run_failed",
+		Summary:          "Iteration iter-1 task t2 still failed (run_failed)",
+		NowMs:            10_000 + 3*60*60_000,
+	})
+	if err != nil || r2["merged"] != true || r2["unchanged"] != true {
+		t.Fatalf("unchanged cross-batch report should be suppressed, got %+v err=%v", r2, err)
+	}
+
+	// 3. Another batch 5 minutes later (within 30m merge window) with CHANGED state -> reported again.
+	r3, err := a.emitTieredNotification(ctx, st, dutyNotifyRequest{
+		Tier:             "important",
+		AlertKey:         "iteration:iter-1:t2",
+		StateFingerprint: "work:blocked:rework_limit",
+		Summary:          "Iteration iter-1 task t2 now blocked (rework_limit)",
+		NowMs:            10_000 + 3*60*60_000 + 5*60_000,
+	})
+	if err != nil || r3["merged"] != false || r3["unchanged"] != false {
+		t.Fatalf("changed state should re-report even within merge window, got %+v err=%v", r3, err)
+	}
+
+	// 4. Subsequent batch with the new state unchanged -> suppressed again.
+	r4, err := a.emitTieredNotification(ctx, st, dutyNotifyRequest{
+		Tier:             "important",
+		AlertKey:         "iteration:iter-1:t2",
+		StateFingerprint: "work:blocked:rework_limit",
+		Summary:          "Iteration iter-1 task t2 still blocked (rework_limit)",
+		NowMs:            10_000 + 6*60*60_000,
+	})
+	if err != nil || r4["merged"] != true || r4["unchanged"] != true {
+		t.Fatalf("subsequent unchanged state should be suppressed, got %+v err=%v", r4, err)
+	}
+
+	// Verify state tracking used existing receipts table (no new tables).
+	receipts, err := st.ListReceipts(ctx, "duty_alert_state", 10)
+	if err != nil || len(receipts) != 2 {
+		t.Fatalf("expected 2 duty_alert_state receipts, got len=%d err=%v", len(receipts), err)
 	}
 }

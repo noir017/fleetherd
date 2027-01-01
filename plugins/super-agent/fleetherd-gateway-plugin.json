@@ -464,7 +464,7 @@
       {
         "id": "duty.notify",
         "title": "Emit a tiered notification (normal=ledger only, important=primary topic notice, urgent=primary topic + Web Push with fallback) with duplicate merging",
-        "params": "{tier, alertKey, summary, detail?, topicId?, title?, nowMs?}"
+        "params": "{tier, alertKey, summary, detail?, topicId?, title?, stateFingerprint?, nowMs?}"
       },
       {
         "id": "duty.intervene",
