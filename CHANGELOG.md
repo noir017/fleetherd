@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [4.15.0] - 2027-01-01
+
 ### Added
 
 - **Super Agent can run several background tasks side by side, and you can step into any of them.** Each has a topic of its own: speak in it, pause it, take it over and hand it back, or stop it; "pause all" and "resume all" keep what each was doing. A finished one frees its agent at once and is archived, a click reopens it. After a restart, a message whose delivery is uncertain is looked up, never blindly sent again. Agents marked `private: true` are never used.
