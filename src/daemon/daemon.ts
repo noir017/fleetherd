@@ -73,7 +73,7 @@ import { DEFAULT_ASK_TIMEOUT_MS, type IpcAction } from '../ipc/protocol.js';
 import { VoiceIntake } from './voice.js';
 import { IterateService, type IterateMachine } from './iterate-service.js';
 import type { IterateStore } from './iterate-store.js';
-import { ScheduleService } from './schedule-service.js';
+import { combineBackgroundTasks, ScheduleService } from './schedule-service.js';
 import { attachWorkbench } from './workbench-wiring.js';
 import { SkillsRepo, prepareSkillsRepo, skillsRemoteOf } from './skills-repo.js';
 import { SkillLibrary } from './skill-library.js';
@@ -386,7 +386,7 @@ export class Daemon {
                 replaceManagedSession: (opts) => this.registry.replaceManagedSession(opts),
                 controlStateFile: path.join(configDir(), 'plugin-topics-control.json'),
                 isBusy: (key) => this.registry.isBusy(key),
-                backgroundTasks: (key) => this.registry.backgroundLeft(key),
+                backgroundTasks: (key) => combineBackgroundTasks(this.registry.backgroundLeft(key), this.schedules?.wakingRunsIn(key) ?? 0),
                 isWaitingForHuman: (key) => this.menus.hasPendingWork(key),
                 isTopicFailed: (key) => {
                   try {
