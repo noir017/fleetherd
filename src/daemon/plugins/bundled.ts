@@ -56,6 +56,15 @@ function listSourcePluginIds(sourceDir: string): string[] {
   );
 }
 
+/** List all known bundled gateway plugin IDs (built in `dist/gateway-plugins/` or present in `plugins/`). */
+export function listBundledGatewayPluginIds(opts: BundledPluginResolveOptions = {}): string[] {
+  const distRoot = opts.bundledDir ?? bundledPluginsDir();
+  const srcRoot = opts.sourceDir ?? sourcePluginsDir();
+  const distIds = listSubdirs(distRoot);
+  const srcIds = listSourcePluginIds(srcRoot);
+  return [...new Set([...distIds, ...srcIds])].filter((id) => PLUGIN_ID_RE.test(id)).sort();
+}
+
 /**
  * Resolve a bundled gateway plugin by `id` into `dist/gateway-plugins/<id>/<platform>-<arch>/`.
  * Returns a specific diagnostic message distinguishing:

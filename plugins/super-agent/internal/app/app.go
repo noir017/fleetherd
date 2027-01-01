@@ -1,0 +1,502 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+
+	sdk "github.com/noir017/fleetherd/sdk/go"
+
+	"github.com/noir017/fleetherd/plugins/super-agent/internal/config"
+	"github.com/noir017/fleetherd/plugins/super-agent/internal/store"
+)
+
+const (
+	PluginID        = "super-agent"
+	PluginVersion   = "0.1.0"
+	PrimaryTopicKey = "main"
+)
+
+// RequiredCapabilities are capabilities super-agent must have to operate.
+var RequiredCapabilities = []string{
+	sdk.CapabilitySessionsActions,
+	sdk.CapabilityInstructionsManage,
+}
+
+// OptionalCapabilities are capabilities super-agent uses when granted.
+var OptionalCapabilities = []string{
+	sdk.CapabilityTopicsManage,
+	sdk.CapabilityAgentsHealth,
+}
+
+// App coordinates the Super Agent plugin lifecycle, SQLite store, pinned primary topic, and session actions.
+type App struct {
+	stderr io.Writer
+
+	mu            sync.RWMutex
+	plugin        *sdk.Plugin
+	st            *store.Store
+	cfg           config.Config
+	fallbackAgent string
+	primaryTopic  *sdk.TopicSummary
+	instructions  sdk.ActiveInstructionsView
+	ensureSeq     atomic.Int64
+}
+
+// New constructs a Super Agent application instance.
+func New(stderr io.Writer) *App {
+	if stderr == nil {
+		stderr = os.Stderr
+	}
+	return &App{
+		stderr: stderr,
+		cfg:    config.Defaults(),
+	}
+}
+
+// Handlers returns the top-level JSON-RPC handlers registered before RunStdio starts.
+func (a *App) Handlers() map[string]sdk.Handler {
+	return map[string]sdk.Handler{
+		"settings.changed":     a.handleSettingsChanged,
+		sdk.MethodSessionsCall: a.handleSessionCall,
+	}
+}
+
+func (a *App) sessionActionMap() map[string]sdk.SessionActionHandler {
+	return map[string]sdk.SessionActionHandler{
+		"status":               a.actionStatus,
+		"roles":                a.actionRoles,
+		"records.upsert":       a.actionRecordsUpsert,
+		"records.list":         a.actionRecordsList,
+		"records.get":          a.actionRecordsGet,
+		"cursors.set":          a.actionCursorsSet,
+		"cursors.get":          a.actionCursorsGet,
+		"cursors.list":         a.actionCursorsList,
+		"receipts.record":      a.actionReceiptsRecord,
+		"receipts.list":        a.actionReceiptsList,
+		"instructions.status":  a.actionInstructionsStatus,
+		"instructions.propose": a.actionInstructionsPropose,
+	}
+}
+
+func (a *App) handleSessionCall(ctx context.Context, raw json.RawMessage) (any, error) {
+	req, err := sdk.ParseSessionCallRequest(raw)
+	if err != nil {
+		return nil, sdk.NewRPCError(sdk.ErrCodeInvalidParams, err.Error(), nil)
+	}
+	h := a.sessionActionMap()[req.Action]
+	if h == nil {
+		return nil, sdk.NewRPCError(sdk.ErrCodeMethodNotFound, fmt.Sprintf("session action not found: %s", req.Action), nil)
+	}
+	return h(ctx, req.Params, req.Context)
+}
+
+// Start initializes the SQLite database, loads active instructions, and ensures the pinned primary topic.
+func (a *App) Start(ctx context.Context, p *sdk.Plugin) {
+	a.mu.Lock()
+	a.plugin = p
+	a.mu.Unlock()
+
+	if cfg, err := config.ParseInitJSON(p.Config()); err == nil {
+		a.mu.Lock()
+		a.cfg = cfg
+		a.mu.Unlock()
+	} else {
+		a.logf("initial config parse failed (using defaults): %v", err)
+	}
+
+	dataDir, ok := p.DataDir()
+	if !ok || strings.TrimSpace(dataDir) == "" {
+		dataDir = filepath.Join(os.TempDir(), "fleetherd-super-agent")
+	}
+	dbPath := filepath.Join(dataDir, "super-agent.db")
+	st, err := store.Open(dbPath)
+	if err != nil {
+		a.logf("open sqlite store %s failed: %v", dbPath, err)
+	} else {
+		a.mu.Lock()
+		a.st = st
+		a.mu.Unlock()
+	}
+
+	a.refreshInstructions(ctx)
+	a.refreshFallbackAgent(ctx)
+	a.ensurePrimaryTopic(ctx)
+}
+
+// Stop cleanly closes the SQLite store.
+func (a *App) Stop() {
+	a.mu.Lock()
+	st := a.st
+	a.st = nil
+	a.mu.Unlock()
+	if st != nil {
+		if err := st.Close(); err != nil {
+			a.logf("close sqlite store: %v", err)
+		}
+	}
+}
+
+func (a *App) handleSettingsChanged(ctx context.Context, raw json.RawMessage) (any, error) {
+	var params sdk.SettingsChangedParams
+	if err := json.Unmarshal(raw, &params); err != nil {
+		return nil, fmt.Errorf("invalid settings.changed params: %w", err)
+	}
+	nextCfg, err := config.ParseMap(params.Revision, params.Values)
+	if err != nil {
+		return nil, err
+	}
+	a.mu.Lock()
+	prev := a.cfg
+	a.cfg = nextCfg
+	a.mu.Unlock()
+
+	if prev.Main != nextCfg.Main || prev.PrimaryTitle != nextCfg.PrimaryTitle {
+		a.ensurePrimaryTopic(ctx)
+	}
+	return map[string]any{"applied": true, "revision": nextCfg.Revision}, nil
+}
+
+func (a *App) refreshInstructions(ctx context.Context) {
+	a.mu.RLock()
+	p := a.plugin
+	a.mu.RUnlock()
+	if p == nil || !p.HasCapability(sdk.CapabilityInstructionsManage) {
+		return
+	}
+	active, err := p.GetInstructions(ctx)
+	if err != nil {
+		a.logf("load active instructions failed: %v", err)
+		return
+	}
+	a.mu.Lock()
+	a.instructions = active
+	a.mu.Unlock()
+}
+
+func (a *App) refreshFallbackAgent(ctx context.Context) {
+	a.mu.RLock()
+	p := a.plugin
+	a.mu.RUnlock()
+	if p == nil || !p.HasCapability(sdk.CapabilityAgentsHealth) {
+		return
+	}
+	res, err := p.GetAgentsHealth(ctx, sdk.GetAgentsHealthParams{})
+	if err != nil {
+		a.logf("agents.health failed: %v", err)
+		return
+	}
+	picked := ""
+	for _, rec := range res.Agents {
+		if rec.Availability == sdk.AgentAvailabilityAvailable && rec.AgentID != "" {
+			picked = rec.AgentID
+			break
+		}
+	}
+	if picked == "" && len(res.Agents) > 0 {
+		picked = res.Agents[0].AgentID
+	}
+	if picked != "" {
+		a.mu.Lock()
+		a.fallbackAgent = picked
+		a.mu.Unlock()
+	}
+}
+
+func (a *App) ensurePrimaryTopic(ctx context.Context) {
+	a.mu.RLock()
+	p := a.plugin
+	cfg := a.cfg
+	fallback := a.fallbackAgent
+	st := a.st
+	a.mu.RUnlock()
+
+	if p == nil || !p.HasCapability(sdk.CapabilityTopicsManage) {
+		return
+	}
+	roles := cfg.ResolveRoles(fallback)
+	if roles.Main.Agent == "" {
+		return
+	}
+	pinned := true
+	seq := a.ensureSeq.Add(1)
+	res, err := p.EnsureTopic(ctx, sdk.EnsureTopicParams{
+		OperationID: fmt.Sprintf("super-agent:ensure-main:rev-%d:%d", cfg.Revision, seq),
+		Key:         PrimaryTopicKey,
+		Role:        sdk.ManagedTopicRolePrimary,
+		AgentID:     roles.Main.Agent,
+		Title:       cfg.PrimaryTitle,
+		Model:       roles.Main.Model,
+		Effort:      roles.Main.Effort,
+		Pinned:      &pinned,
+	})
+	if err != nil {
+		a.logf("ensure primary topic failed: %v", err)
+		return
+	}
+	topic := res.Topic
+	a.mu.Lock()
+	a.primaryTopic = &topic
+	a.mu.Unlock()
+	if st != nil {
+		_ = st.SetMeta(ctx, "primary_topic_id", topic.TopicID)
+	}
+}
+
+func (a *App) requireStore() (*store.Store, error) {
+	a.mu.RLock()
+	st := a.st
+	a.mu.RUnlock()
+	if st == nil {
+		return nil, errors.New("sqlite store is not initialized")
+	}
+	return st, nil
+}
+
+func (a *App) actionStatus(ctx context.Context, _ json.RawMessage, _ sdk.SessionActionContext) (any, error) {
+	a.refreshInstructions(ctx)
+	a.mu.RLock()
+	cfg := a.cfg
+	fallback := a.fallbackAgent
+	primary := a.primaryTopic
+	instr := a.instructions
+	st := a.st
+	a.mu.RUnlock()
+
+	var counts store.Counts
+	dbPath := ""
+	if st != nil {
+		dbPath = st.Path()
+		if c, err := st.Counts(ctx); err == nil {
+			counts = c
+		}
+	}
+	return map[string]any{
+		"pluginId":     PluginID,
+		"version":      PluginVersion,
+		"revision":     cfg.Revision,
+		"primaryTopic": primary,
+		"roles":        cfg.ResolveRoles(fallback),
+		"runtime":      cfg.Runtime,
+		"instructions": map[string]any{
+			"activeVersion": instr.ActiveVersion,
+			"sha256":        instr.SHA256,
+			"content":       instr.Content,
+			"pendingCount":  instr.PendingCount,
+		},
+		"store": map[string]any{
+			"path":   dbPath,
+			"counts": counts,
+		},
+	}, nil
+}
+
+func (a *App) actionRoles(_ context.Context, _ json.RawMessage, _ sdk.SessionActionContext) (any, error) {
+	a.mu.RLock()
+	cfg := a.cfg
+	fallback := a.fallbackAgent
+	a.mu.RUnlock()
+	return map[string]any{
+		"revision": cfg.Revision,
+		"raw": map[string]any{
+			"main": cfg.Main,
+			"duty": cfg.Duty,
+			"work": cfg.Work,
+		},
+		"resolved": cfg.ResolveRoles(fallback),
+	}, nil
+}
+
+func (a *App) actionRecordsUpsert(ctx context.Context, params json.RawMessage, _ sdk.SessionActionContext) (any, error) {
+	st, err := a.requireStore()
+	if err != nil {
+		return nil, err
+	}
+	var req store.WorkRecord
+	if err := json.Unmarshal(params, &req); err != nil {
+		return nil, fmt.Errorf("invalid records.upsert params: %w", err)
+	}
+	rec, err := st.UpsertWorkRecord(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"record": rec}, nil
+}
+
+func (a *App) actionRecordsList(ctx context.Context, params json.RawMessage, _ sdk.SessionActionContext) (any, error) {
+	st, err := a.requireStore()
+	if err != nil {
+		return nil, err
+	}
+	var req struct {
+		Status string `json:"status"`
+		Limit  int    `json:"limit"`
+	}
+	if len(params) > 0 {
+		if err := json.Unmarshal(params, &req); err != nil {
+			return nil, fmt.Errorf("invalid records.list params: %w", err)
+		}
+	}
+	recs, err := st.ListWorkRecords(ctx, req.Status, req.Limit)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"records": recs}, nil
+}
+
+func (a *App) actionRecordsGet(ctx context.Context, params json.RawMessage, _ sdk.SessionActionContext) (any, error) {
+	st, err := a.requireStore()
+	if err != nil {
+		return nil, err
+	}
+	var req struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(params, &req); err != nil {
+		return nil, fmt.Errorf("invalid records.get params: %w", err)
+	}
+	rec, ok, err := st.GetWorkRecord(ctx, req.ID)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return map[string]any{"found": false}, nil
+	}
+	return map[string]any{"found": true, "record": rec}, nil
+}
+
+func (a *App) actionCursorsSet(ctx context.Context, params json.RawMessage, _ sdk.SessionActionContext) (any, error) {
+	st, err := a.requireStore()
+	if err != nil {
+		return nil, err
+	}
+	var req struct {
+		Name  string          `json:"name"`
+		Value string          `json:"value"`
+		Meta  json.RawMessage `json:"meta"`
+	}
+	if err := json.Unmarshal(params, &req); err != nil {
+		return nil, fmt.Errorf("invalid cursors.set params: %w", err)
+	}
+	cur, err := st.SetCursor(ctx, req.Name, req.Value, req.Meta)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"cursor": cur}, nil
+}
+
+func (a *App) actionCursorsGet(ctx context.Context, params json.RawMessage, _ sdk.SessionActionContext) (any, error) {
+	st, err := a.requireStore()
+	if err != nil {
+		return nil, err
+	}
+	var req struct {
+		Name string `json:"name"`
+	}
+	if err := json.Unmarshal(params, &req); err != nil {
+		return nil, fmt.Errorf("invalid cursors.get params: %w", err)
+	}
+	cur, ok, err := st.GetCursor(ctx, req.Name)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return map[string]any{"found": false}, nil
+	}
+	return map[string]any{"found": true, "cursor": cur}, nil
+}
+
+func (a *App) actionCursorsList(ctx context.Context, _ json.RawMessage, _ sdk.SessionActionContext) (any, error) {
+	st, err := a.requireStore()
+	if err != nil {
+		return nil, err
+	}
+	cursors, err := st.ListCursors(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"cursors": cursors}, nil
+}
+
+func (a *App) actionReceiptsRecord(ctx context.Context, params json.RawMessage, _ sdk.SessionActionContext) (any, error) {
+	st, err := a.requireStore()
+	if err != nil {
+		return nil, err
+	}
+	var req store.Receipt
+	if err := json.Unmarshal(params, &req); err != nil {
+		return nil, fmt.Errorf("invalid receipts.record params: %w", err)
+	}
+	rcpt, created, err := st.RecordReceipt(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"receipt": rcpt, "created": created}, nil
+}
+
+func (a *App) actionReceiptsList(ctx context.Context, params json.RawMessage, _ sdk.SessionActionContext) (any, error) {
+	st, err := a.requireStore()
+	if err != nil {
+		return nil, err
+	}
+	var req struct {
+		Kind  string `json:"kind"`
+		Limit int    `json:"limit"`
+	}
+	if len(params) > 0 {
+		if err := json.Unmarshal(params, &req); err != nil {
+			return nil, fmt.Errorf("invalid receipts.list params: %w", err)
+		}
+	}
+	receipts, err := st.ListReceipts(ctx, req.Kind, req.Limit)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"receipts": receipts}, nil
+}
+
+func (a *App) actionInstructionsStatus(ctx context.Context, _ json.RawMessage, _ sdk.SessionActionContext) (any, error) {
+	a.mu.RLock()
+	p := a.plugin
+	a.mu.RUnlock()
+	if p == nil || !p.HasCapability(sdk.CapabilityInstructionsManage) {
+		return nil, errors.New("instructions.manage capability is not available")
+	}
+	active, err := p.GetInstructions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	a.mu.Lock()
+	a.instructions = active
+	a.mu.Unlock()
+	return map[string]any{"active": active}, nil
+}
+
+func (a *App) actionInstructionsPropose(ctx context.Context, params json.RawMessage, _ sdk.SessionActionContext) (any, error) {
+	a.mu.RLock()
+	p := a.plugin
+	a.mu.RUnlock()
+	if p == nil || !p.HasCapability(sdk.CapabilityInstructionsManage) {
+		return nil, errors.New("instructions.manage capability is not available")
+	}
+	var req sdk.ProposeInstructionsParams
+	if err := json.Unmarshal(params, &req); err != nil {
+		return nil, fmt.Errorf("invalid instructions.propose params: %w", err)
+	}
+	res, err := p.ProposeInstructions(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	return res, nil
+}
+
+func (a *App) logf(format string, args ...any) {
+	_, _ = fmt.Fprintf(a.stderr, "[super-agent] "+format+"\n", args...)
+}

@@ -27,6 +27,8 @@ import { addPod, gatewayKeyLine, removePod } from './pod-admin.js';
 import { leaveMesh } from './pod-peers.js';
 import { remoteHosts } from './remote-hosts.js';
 import type { SessionActionContext } from './plugins/session-actions.js';
+import { handlePluginManage } from './plugins/chat-manage.js';
+import type { InstructionCallerRole } from './plugins/instructions.js';
 import type { ScheduleService } from './schedule-service.js';
 import type { LibraryAsker } from './skill-library.js';
 import {
@@ -92,9 +94,12 @@ export type SessionsQuery = Extract<IpcAction, { kind: keyof typeof SESSIONS_QUE
 type SessionsAction = SessionsQuery | Extract<IpcAction, { kind: 'sessions-send' }>;
 const isSessionsAction = (a: IpcAction): a is SessionsAction => a.kind in SESSIONS_QUERY_KINDS || a.kind === 'sessions-send';
 
-type PluginAction = Extract<IpcAction, { kind: 'plugin-call' | 'plugin-tools' | 'plugin-actions' }>;
+type PluginAction = Extract<IpcAction, { kind: 'plugin-call' | 'plugin-tools' | 'plugin-actions' | 'plugin-manage' }>;
 const isPluginAction = (a: IpcAction): a is PluginAction =>
-  a.kind === 'plugin-call' || a.kind === 'plugin-tools' || a.kind === 'plugin-actions';
+  a.kind === 'plugin-call' ||
+  a.kind === 'plugin-tools' ||
+  a.kind === 'plugin-actions' ||
+  a.kind === 'plugin-manage';
 
 type TaskAction = Extract<IpcAction, { kind: `task-${string}` }>;
 type IterateAction = Extract<IpcAction, { kind: `iterate-${string}` }>;
@@ -314,12 +319,15 @@ export class DaemonReverse {
       external: boolean;
     },
     signal?: AbortSignal
-  ): Promise<PluginCallResult | PluginToolsResult | PluginActionsResult> {
+  ): Promise<PluginCallResult | PluginToolsResult | PluginActionsResult | Record<string, unknown>> {
     if (action.kind === 'plugin-tools') {
       return this.handlePluginTools(source.conversationId, source.external);
     }
     if (action.kind === 'plugin-actions') {
       return this.handlePluginActions(source.conversationId, source.external, action.plugin);
+    }
+    if (action.kind === 'plugin-manage') {
+      return this.handlePluginManageAction(action, source.conversationId, source.external);
     }
     return this.handlePluginCall(
       action,
@@ -353,6 +361,42 @@ export class DaemonReverse {
       throw new Error('plugin-actions requires an active gateway agent session');
     }
     return { plugins: this.ctx.plugins?.listSessionActions(conversation, plugin) ?? [] };
+  }
+
+  private resolveInstructionCallerRole(conversation: ConversationId): InstructionCallerRole {
+    const record = this.ctx.store?.recordOf(conversation);
+    const managed = record?.managed;
+    if (!managed) return 'ordinary';
+    if (managed.key === 'duty' || managed.key.startsWith('duty:') || managed.key.startsWith('duty-')) {
+      return 'duty';
+    }
+    if (managed.role === 'work') return 'work';
+    if (managed.role === 'primary' || managed.key === 'main' || managed.pinned) return 'main';
+    return 'work';
+  }
+
+  private async handlePluginManageAction(
+    action: Extract<IpcAction, { kind: 'plugin-manage' }>,
+    conversation: ConversationId | undefined,
+    external: boolean
+  ): Promise<Record<string, unknown>> {
+    if (external || !conversation) {
+      throw new Error('plugins requires an active gateway agent session');
+    }
+    const plugins = this.ctx.plugins;
+    if (!plugins) {
+      throw new Error('gateway plugin supervisor is not initialized');
+    }
+    const callerRole = this.resolveInstructionCallerRole(conversation);
+    const callerTurn = this.ctx.registry.currentTurnNumber?.(conversation);
+    return handlePluginManage(action, {
+      supervisor: plugins,
+      reloadAll: () => this.ctx.reloadAll(),
+      callerRole,
+      callerActor: `chat:${callerRole}:${conversation}`,
+      callerConversationId: conversation,
+      ...(callerTurn !== undefined ? { callerTurn } : {}),
+    });
   }
 
   private async handlePluginCall(

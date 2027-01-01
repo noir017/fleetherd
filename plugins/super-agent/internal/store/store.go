@@ -1,0 +1,409 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	_ "modernc.org/sqlite"
+)
+
+const schemaSQL = `
+CREATE TABLE IF NOT EXISTS work_records (
+	id TEXT PRIMARY KEY,
+	title TEXT NOT NULL,
+	status TEXT NOT NULL,
+	summary TEXT NOT NULL DEFAULT '',
+	topic_id TEXT NOT NULL DEFAULT '',
+	role TEXT NOT NULL DEFAULT 'work',
+	meta_json TEXT NOT NULL DEFAULT '{}',
+	created_at INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_work_records_status_updated
+	ON work_records (status, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS cursors (
+	name TEXT PRIMARY KEY,
+	value TEXT NOT NULL,
+	meta_json TEXT NOT NULL DEFAULT '{}',
+	updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS receipts (
+	id TEXT PRIMARY KEY,
+	kind TEXT NOT NULL,
+	target TEXT NOT NULL DEFAULT '',
+	status TEXT NOT NULL,
+	detail TEXT NOT NULL DEFAULT '',
+	created_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_receipts_kind_created
+	ON receipts (kind, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS meta (
+	key TEXT PRIMARY KEY,
+	value TEXT NOT NULL,
+	updated_at INTEGER NOT NULL
+);
+`
+
+// WorkRecord tracks a unit of work managed by Super Agent (not raw conversation history).
+type WorkRecord struct {
+	ID        string          `json:"id"`
+	Title     string          `json:"title"`
+	Status    string          `json:"status"`
+	Summary   string          `json:"summary,omitempty"`
+	TopicID   string          `json:"topicId,omitempty"`
+	Role      string          `json:"role"`
+	Meta      json.RawMessage `json:"meta,omitempty"`
+	CreatedAt int64           `json:"createdAt"`
+	UpdatedAt int64           `json:"updatedAt"`
+}
+
+// Cursor tracks a named read/event watermark.
+type Cursor struct {
+	Name      string          `json:"name"`
+	Value     string          `json:"value"`
+	Meta      json.RawMessage `json:"meta,omitempty"`
+	UpdatedAt int64           `json:"updatedAt"`
+}
+
+// Receipt records an idempotent delivery or action receipt.
+type Receipt struct {
+	ID        string `json:"id"`
+	Kind      string `json:"kind"`
+	Target    string `json:"target,omitempty"`
+	Status    string `json:"status"`
+	Detail    string `json:"detail,omitempty"`
+	CreatedAt int64  `json:"createdAt"`
+}
+
+// Counts summarizes persisted rows in the plugin SQLite store.
+type Counts struct {
+	WorkRecords int `json:"workRecords"`
+	Cursors     int `json:"cursors"`
+	Receipts    int `json:"receipts"`
+}
+
+// Store owns Super Agent's private SQLite database.
+type Store struct {
+	db   *sql.DB
+	path string
+	now  func() int64
+}
+
+// Open opens (and initializes) the SQLite store at dbPath.
+func Open(dbPath string) (*Store, error) {
+	if strings.TrimSpace(dbPath) == "" {
+		return nil, errors.New("store: dbPath is required")
+	}
+	if err := os.MkdirAll(filepath.Dir(dbPath), 0o700); err != nil {
+		return nil, fmt.Errorf("store: mkdir %s: %w", filepath.Dir(dbPath), err)
+	}
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		return nil, fmt.Errorf("store: open sqlite: %w", err)
+	}
+	db.SetMaxOpenConns(1)
+	pragmas := []string{
+		"PRAGMA journal_mode=WAL;",
+		"PRAGMA busy_timeout=5000;",
+		"PRAGMA foreign_keys=ON;",
+	}
+	for _, p := range pragmas {
+		if _, err := db.Exec(p); err != nil {
+			_ = db.Close()
+			return nil, fmt.Errorf("store: %s: %w", p, err)
+		}
+	}
+	if _, err := db.Exec(schemaSQL); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("store: init schema: %w", err)
+	}
+	return &Store{
+		db:   db,
+		path: dbPath,
+		now:  func() int64 { return time.Now().UnixMilli() },
+	}, nil
+}
+
+// Path returns the filesystem path of the SQLite database.
+func (s *Store) Path() string { return s.path }
+
+// Close closes the underlying SQLite connection.
+func (s *Store) Close() error {
+	if s == nil || s.db == nil {
+		return nil
+	}
+	return s.db.Close()
+}
+
+// UpsertWorkRecord inserts or updates a work progress record.
+func (s *Store) UpsertWorkRecord(ctx context.Context, rec WorkRecord) (WorkRecord, error) {
+	rec.ID = strings.TrimSpace(rec.ID)
+	rec.Title = strings.TrimSpace(rec.Title)
+	if rec.ID == "" {
+		return WorkRecord{}, errors.New("work record id is required")
+	}
+	if rec.Title == "" {
+		return WorkRecord{}, errors.New("work record title is required")
+	}
+	if strings.TrimSpace(rec.Status) == "" {
+		rec.Status = "open"
+	}
+	if strings.TrimSpace(rec.Role) == "" {
+		rec.Role = "work"
+	}
+	metaJSON := normalizeMeta(rec.Meta)
+	now := s.now()
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO work_records (id, title, status, summary, topic_id, role, meta_json, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET
+			title = excluded.title,
+			status = excluded.status,
+			summary = excluded.summary,
+			topic_id = excluded.topic_id,
+			role = excluded.role,
+			meta_json = excluded.meta_json,
+			updated_at = excluded.updated_at
+	`, rec.ID, rec.Title, rec.Status, rec.Summary, rec.TopicID, rec.Role, metaJSON, now, now)
+	if err != nil {
+		return WorkRecord{}, fmt.Errorf("upsert work record: %w", err)
+	}
+	got, ok, err := s.GetWorkRecord(ctx, rec.ID)
+	if err != nil {
+		return WorkRecord{}, err
+	}
+	if !ok {
+		return WorkRecord{}, fmt.Errorf("work record %q missing after upsert", rec.ID)
+	}
+	return got, nil
+}
+
+// GetWorkRecord retrieves a work progress record by ID.
+func (s *Store) GetWorkRecord(ctx context.Context, id string) (WorkRecord, bool, error) {
+	row := s.db.QueryRowContext(ctx, `
+		SELECT id, title, status, summary, topic_id, role, meta_json, created_at, updated_at
+		FROM work_records WHERE id = ?
+	`, strings.TrimSpace(id))
+	var rec WorkRecord
+	var metaStr string
+	err := row.Scan(&rec.ID, &rec.Title, &rec.Status, &rec.Summary, &rec.TopicID, &rec.Role, &metaStr, &rec.CreatedAt, &rec.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return WorkRecord{}, false, nil
+	}
+	if err != nil {
+		return WorkRecord{}, false, fmt.Errorf("get work record: %w", err)
+	}
+	rec.Meta = json.RawMessage(metaStr)
+	return rec, true, nil
+}
+
+// ListWorkRecords lists work progress records optionally filtered by status.
+func (s *Store) ListWorkRecords(ctx context.Context, status string, limit int) ([]WorkRecord, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	var rows *sql.Rows
+	var err error
+	if strings.TrimSpace(status) != "" {
+		rows, err = s.db.QueryContext(ctx, `
+			SELECT id, title, status, summary, topic_id, role, meta_json, created_at, updated_at
+			FROM work_records WHERE status = ? ORDER BY updated_at DESC, id ASC LIMIT ?
+		`, strings.TrimSpace(status), limit)
+	} else {
+		rows, err = s.db.QueryContext(ctx, `
+			SELECT id, title, status, summary, topic_id, role, meta_json, created_at, updated_at
+			FROM work_records ORDER BY updated_at DESC, id ASC LIMIT ?
+		`, limit)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("list work records: %w", err)
+	}
+	defer rows.Close()
+
+	out := make([]WorkRecord, 0)
+	for rows.Next() {
+		var rec WorkRecord
+		var metaStr string
+		if err := rows.Scan(&rec.ID, &rec.Title, &rec.Status, &rec.Summary, &rec.TopicID, &rec.Role, &metaStr, &rec.CreatedAt, &rec.UpdatedAt); err != nil {
+			return nil, fmt.Errorf("scan work record: %w", err)
+		}
+		rec.Meta = json.RawMessage(metaStr)
+		out = append(out, rec)
+	}
+	return out, rows.Err()
+}
+
+// SetCursor saves or updates a named cursor.
+func (s *Store) SetCursor(ctx context.Context, name, value string, meta json.RawMessage) (Cursor, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return Cursor{}, errors.New("cursor name is required")
+	}
+	metaJSON := normalizeMeta(meta)
+	now := s.now()
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO cursors (name, value, meta_json, updated_at)
+		VALUES (?, ?, ?, ?)
+		ON CONFLICT(name) DO UPDATE SET
+			value = excluded.value,
+			meta_json = excluded.meta_json,
+			updated_at = excluded.updated_at
+	`, name, value, metaJSON, now)
+	if err != nil {
+		return Cursor{}, fmt.Errorf("set cursor: %w", err)
+	}
+	return Cursor{Name: name, Value: value, Meta: json.RawMessage(metaJSON), UpdatedAt: now}, nil
+}
+
+// GetCursor reads a named cursor.
+func (s *Store) GetCursor(ctx context.Context, name string) (Cursor, bool, error) {
+	row := s.db.QueryRowContext(ctx, `
+		SELECT name, value, meta_json, updated_at FROM cursors WHERE name = ?
+	`, strings.TrimSpace(name))
+	var c Cursor
+	var metaStr string
+	err := row.Scan(&c.Name, &c.Value, &metaStr, &c.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Cursor{}, false, nil
+	}
+	if err != nil {
+		return Cursor{}, false, fmt.Errorf("get cursor: %w", err)
+	}
+	c.Meta = json.RawMessage(metaStr)
+	return c, true, nil
+}
+
+// ListCursors returns all saved cursors ordered by name.
+func (s *Store) ListCursors(ctx context.Context) ([]Cursor, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT name, value, meta_json, updated_at FROM cursors ORDER BY name ASC`)
+	if err != nil {
+		return nil, fmt.Errorf("list cursors: %w", err)
+	}
+	defer rows.Close()
+	out := make([]Cursor, 0)
+	for rows.Next() {
+		var c Cursor
+		var metaStr string
+		if err := rows.Scan(&c.Name, &c.Value, &metaStr, &c.UpdatedAt); err != nil {
+			return nil, fmt.Errorf("scan cursor: %w", err)
+		}
+		c.Meta = json.RawMessage(metaStr)
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// RecordReceipt stores an idempotent delivery or action receipt.
+// Returns (receipt, created, err). If id already exists, returns the existing receipt with created=false.
+func (s *Store) RecordReceipt(ctx context.Context, r Receipt) (Receipt, bool, error) {
+	r.ID = strings.TrimSpace(r.ID)
+	r.Kind = strings.TrimSpace(r.Kind)
+	r.Status = strings.TrimSpace(r.Status)
+	if r.ID == "" || r.Kind == "" || r.Status == "" {
+		return Receipt{}, false, errors.New("receipt id, kind, and status are required")
+	}
+	now := s.now()
+	res, err := s.db.ExecContext(ctx, `
+		INSERT OR IGNORE INTO receipts (id, kind, target, status, detail, created_at)
+		VALUES (?, ?, ?, ?, ?, ?)
+	`, r.ID, r.Kind, r.Target, r.Status, r.Detail, now)
+	if err != nil {
+		return Receipt{}, false, fmt.Errorf("record receipt: %w", err)
+	}
+	affected, _ := res.RowsAffected()
+	row := s.db.QueryRowContext(ctx, `
+		SELECT id, kind, target, status, detail, created_at FROM receipts WHERE id = ?
+	`, r.ID)
+	var got Receipt
+	if err := row.Scan(&got.ID, &got.Kind, &got.Target, &got.Status, &got.Detail, &got.CreatedAt); err != nil {
+		return Receipt{}, false, fmt.Errorf("read receipt: %w", err)
+	}
+	return got, affected > 0, nil
+}
+
+// ListReceipts lists receipts optionally filtered by kind.
+func (s *Store) ListReceipts(ctx context.Context, kind string, limit int) ([]Receipt, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	var rows *sql.Rows
+	var err error
+	if strings.TrimSpace(kind) != "" {
+		rows, err = s.db.QueryContext(ctx, `
+			SELECT id, kind, target, status, detail, created_at
+			FROM receipts WHERE kind = ? ORDER BY created_at DESC, id ASC LIMIT ?
+		`, strings.TrimSpace(kind), limit)
+	} else {
+		rows, err = s.db.QueryContext(ctx, `
+			SELECT id, kind, target, status, detail, created_at
+			FROM receipts ORDER BY created_at DESC, id ASC LIMIT ?
+		`, limit)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("list receipts: %w", err)
+	}
+	defer rows.Close()
+	out := make([]Receipt, 0)
+	for rows.Next() {
+		var r Receipt
+		if err := rows.Scan(&r.ID, &r.Kind, &r.Target, &r.Status, &r.Detail, &r.CreatedAt); err != nil {
+			return nil, fmt.Errorf("scan receipt: %w", err)
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// SetMeta saves an internal key-value metadata string.
+func (s *Store) SetMeta(ctx context.Context, key, value string) error {
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO meta (key, value, updated_at) VALUES (?, ?, ?)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+	`, key, value, s.now())
+	return err
+}
+
+// GetMeta retrieves an internal metadata string.
+func (s *Store) GetMeta(ctx context.Context, key string) (string, bool, error) {
+	var v string
+	err := s.db.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = ?`, key).Scan(&v)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	return v, err == nil, err
+}
+
+// Counts returns row counts across the three domain tables.
+func (s *Store) Counts(ctx context.Context) (Counts, error) {
+	var c Counts
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM work_records`).Scan(&c.WorkRecords); err != nil {
+		return c, err
+	}
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM cursors`).Scan(&c.Cursors); err != nil {
+		return c, err
+	}
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM receipts`).Scan(&c.Receipts); err != nil {
+		return c, err
+	}
+	return c, nil
+}
+
+func normalizeMeta(raw json.RawMessage) string {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return "{}"
+	}
+	return trimmed
+}

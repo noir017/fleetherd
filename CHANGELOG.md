@@ -5,6 +5,12 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **Bundled Super Agent (`super-agent`) gateway plugin foundation (S01), disabled by default with zero processes spawned until enabled and zero new global MCP tools for ordinary sessions.** Configurable `main` / `duty` / `work` agent roles (with `duty` and `work` inheriting `main` by default), §7 runtime defaults (`offline_threshold_minutes`, `patrol_interval_minutes`, `archive_delay_hours`, `max_concurrent_work`, `max_auto_retries`, `nudge_interval_minutes`), single pinned primary topic (`key: "main"`, `pinned: true`), and a pure-Go (`CGO_ENABLED=0`) SQLite store (`work_records`, `cursors`, `receipts`) persisting across restarts while keeping original conversation history in the gateway's `history.db`.
+- **Generic gateway plugin management from ordinary chat (`fleetherd plugins list|enable|disable|settings|set|instructions`) without requiring Web UI.** Enabling, disabling, and recovering plugins works directly from chat while sharing the exact same `PluginSettingsStore` validation and persistence as Web UI (`GatewayPluginsPanel`).
+- **Gateway `instructions.manage` capability (`PluginInstructionsStore`, Go SDK, TypeScript SDK, and `protocol/gateway-plugins/v1/payloads/instructions-manage.json`).** Reuses gateway instruction validation (`32 KiB`, NUL rejection, CRLF normalization) and adds proposal creation with unified diffs, TTL expiry, same-base optimistic concurrency conflict checks, non-duty/work + non-same-turn explicit user confirmation, active-version-only loading across restarts, and rollback.
+
 ## [4.11.0] - 2026-12-31
 
 ### Added

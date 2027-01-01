@@ -1,0 +1,69 @@
+{
+  "getRequest": {},
+  "getResult": {
+    "pluginId": "super-agent",
+    "activeVersion": 2,
+    "content": "Always confirm before modifying production settings.\n",
+    "sha256": "8c54f9c23f67434e1be5bc9c9075bf8a2e62d48f6e86b04b6ce17df75f55e30a",
+    "updatedAt": 1735689600000,
+    "pendingCount": 1
+  },
+  "proposeRequest": {
+    "content": "Always confirm before modifying production settings.\nKeep replies concise.\n",
+    "reason": "Prefer concise status summaries",
+    "baseVersion": 2,
+    "ttlMs": 86400000,
+    "proposerRole": "main"
+  },
+  "proposeResult": {
+    "proposal": {
+      "id": "prop_0123456789abcdef",
+      "baseVersion": 2,
+      "baseSha256": "8c54f9c23f67434e1be5bc9c9075bf8a2e62d48f6e86b04b6ce17df75f55e30a",
+      "proposedContent": "Always confirm before modifying production settings.\nKeep replies concise.\n",
+      "proposedSha256": "f6a4b0b61cb1b7c216e11859d2a1b43b8d9f0639d8be1c12f4ab6e6271d91a01",
+      "diff": "--- v2\n+++ proposed\n@@ -1,1 +1,2 @@\n Always confirm before modifying production settings.\n+Keep replies concise.",
+      "reason": "Prefer concise status summaries",
+      "proposer": "plugin:super-agent",
+      "proposerRole": "main",
+      "createdAt": 1735689605000,
+      "expiresAt": 1735776005000,
+      "status": "pending"
+    }
+  },
+  "listProposalsRequest": {
+    "status": "pending"
+  },
+  "listProposalsResult": {
+    "proposals": [
+      {
+        "id": "prop_0123456789abcdef",
+        "baseVersion": 2,
+        "baseSha256": "8c54f9c23f67434e1be5bc9c9075bf8a2e62d48f6e86b04b6ce17df75f55e30a",
+        "proposedContent": "Always confirm before modifying production settings.\nKeep replies concise.\n",
+        "proposedSha256": "f6a4b0b61cb1b7c216e11859d2a1b43b8d9f0639d8be1c12f4ab6e6271d91a01",
+        "diff": "--- v2\n+++ proposed\n@@ -1,1 +1,2 @@\n Always confirm before modifying production settings.\n+Keep replies concise.",
+        "reason": "Prefer concise status summaries",
+        "proposer": "plugin:super-agent",
+        "proposerRole": "main",
+        "createdAt": 1735689605000,
+        "expiresAt": 1735776005000,
+        "status": "pending"
+      }
+    ]
+  },
+  "listVersionsRequest": {},
+  "listVersionsResult": {
+    "versions": [
+      {
+        "version": 1,
+        "content": "Always confirm before modifying production settings.\n",
+        "sha256": "8c54f9c23f67434e1be5bc9c9075bf8a2e62d48f6e86b04b6ce17df75f55e30a",
+        "reason": "Initial rule",
+        "actor": "chat:ordinary",
+        "appliedAt": 1735689500000,
+        "proposalId": "prop_aaaa1111bbbb2222"
+      }
+    ]
+  }
+}

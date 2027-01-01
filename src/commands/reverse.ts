@@ -693,6 +693,7 @@ const DATA_PRINTERS: Partial<Record<IpcAction['kind'], (data: unknown, action: I
   'voice-log': renderVoiceLog,
   'fetch-file': renderFetchFile,
   'plugin-actions': renderPluginActions,
+  'plugin-manage': (data) => JSON.stringify(data ?? { ok: true }, null, 2),
   'list-channels': renderChannels,
   'schedule-add': renderScheduleTask,
   'schedule-edit': renderScheduleTask,
