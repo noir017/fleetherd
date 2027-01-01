@@ -35,6 +35,8 @@ var OptionalCapabilities = []string{
 	sdk.CapabilityTopicsManage,
 	sdk.CapabilityAgentsHealth,
 	sdk.CapabilityUIEntries,
+	sdk.CapabilityEventsSubscribe,
+	sdk.CapabilityOperationsQuery,
 }
 
 // App coordinates the Super Agent plugin lifecycle, SQLite store, pinned primary topic, and session actions.
@@ -49,6 +51,9 @@ type App struct {
 	primaryTopic  *sdk.TopicSummary
 	instructions  sdk.ActiveInstructionsView
 	ensureSeq     atomic.Int64
+	readyOnce     sync.Once
+	readyCh       chan struct{}
+	earlyTurnEnds map[string]sdk.TopicTurnRecord
 }
 
 // New constructs a Super Agent application instance.
@@ -57,8 +62,10 @@ func New(stderr io.Writer) *App {
 		stderr = os.Stderr
 	}
 	return &App{
-		stderr: stderr,
-		cfg:    config.Defaults(),
+		stderr:        stderr,
+		cfg:           config.Defaults(),
+		readyCh:       make(chan struct{}),
+		earlyTurnEnds: make(map[string]sdk.TopicTurnRecord),
 	}
 }
 
@@ -68,6 +75,7 @@ func (a *App) Handlers() map[string]sdk.Handler {
 		"settings.changed":     a.handleSettingsChanged,
 		sdk.MethodSessionsCall: a.handleSessionCall,
 		sdk.MethodUIAction:     a.handleUIAction,
+		sdk.MethodEventsDeliver: a.handleEventsDeliver,
 	}
 }
 
@@ -93,10 +101,27 @@ func (a *App) sessionActionMap() map[string]sdk.SessionActionHandler {
 		"watch.get":            a.actionWatchGet,
 		"watch.check":          a.actionWatchCheck,
 		"messages.deliver":     a.actionMessagesDeliver,
+		"work.start":           a.actionWorkStart,
+		"work.send":            a.actionWorkSend,
+		"work.list":            a.actionWorkList,
+		"work.get":             a.actionWorkGet,
+		"work.pause":           a.actionWorkPause,
+		"work.resume":          a.actionWorkResume,
+		"work.terminate":       a.actionWorkTerminate,
+		"work.pause_all":       a.actionWorkPauseAll,
+		"work.resume_all":      a.actionWorkResumeAll,
+		"work.complete":        a.actionWorkComplete,
+		"work.archive":         a.actionWorkArchive,
+		"work.sweep_archive":   a.actionWorkSweepArchive,
+		"work.reopen":          a.actionWorkReopen,
+		"work.reconcile":       a.actionWorkReconcile,
+		"history.read_batch":   a.actionHistoryReadBatch,
+		"session.rotate":       a.actionSessionRotate,
 	}
 }
 
 func (a *App) handleSessionCall(ctx context.Context, raw json.RawMessage) (any, error) {
+	a.waitReady(ctx)
 	req, err := sdk.ParseSessionCallRequest(raw)
 	if err != nil {
 		return nil, sdk.NewRPCError(sdk.ErrCodeInvalidParams, err.Error(), nil)
@@ -110,6 +135,7 @@ func (a *App) handleSessionCall(ctx context.Context, raw json.RawMessage) (any, 
 
 // Start initializes the SQLite database, loads active instructions, and ensures the pinned primary topic.
 func (a *App) Start(ctx context.Context, p *sdk.Plugin) {
+	defer a.readyOnce.Do(func() { close(a.readyCh) })
 	a.mu.Lock()
 	a.plugin = p
 	a.mu.Unlock()
@@ -139,10 +165,13 @@ func (a *App) Start(ctx context.Context, p *sdk.Plugin) {
 	a.refreshInstructions(ctx)
 	a.refreshFallbackAgent(ctx)
 	a.ensurePrimaryTopic(ctx)
+	a.subscribeTopicEvents(ctx)
+	a.reconcileOnStart(ctx)
 }
 
 // Stop cleanly closes the SQLite store.
 func (a *App) Stop() {
+	a.readyOnce.Do(func() { close(a.readyCh) })
 	a.mu.Lock()
 	st := a.st
 	a.st = nil
@@ -257,6 +286,16 @@ func (a *App) ensurePrimaryTopic(ctx context.Context) {
 	a.mu.Unlock()
 	if st != nil {
 		_ = st.SetMeta(ctx, "primary_topic_id", topic.TopicID)
+	}
+}
+
+func (a *App) waitReady(ctx context.Context) {
+	if a.readyCh == nil {
+		return
+	}
+	select {
+	case <-a.readyCh:
+	case <-ctx.Done():
 	}
 }
 

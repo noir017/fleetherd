@@ -75,6 +75,52 @@ CREATE TABLE IF NOT EXISTS watches (
 
 CREATE INDEX IF NOT EXISTS idx_watches_status_updated
 	ON watches (status, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS work_sessions (
+	work_key TEXT PRIMARY KEY,
+	topic_id TEXT NOT NULL DEFAULT '',
+	parent_topic_id TEXT NOT NULL DEFAULT '',
+	title TEXT NOT NULL DEFAULT '',
+	agent_id TEXT NOT NULL DEFAULT '',
+	cwd TEXT NOT NULL DEFAULT '',
+	model TEXT NOT NULL DEFAULT '',
+	effort TEXT NOT NULL DEFAULT '',
+	status TEXT NOT NULL DEFAULT 'running',
+	control_status TEXT NOT NULL DEFAULT 'active',
+	paused_by TEXT NOT NULL DEFAULT '',
+	visibility TEXT NOT NULL DEFAULT 'visible',
+	last_turn_id TEXT NOT NULL DEFAULT '',
+	result_summary TEXT NOT NULL DEFAULT '',
+	completed_at INTEGER NOT NULL DEFAULT 0,
+	archive_after INTEGER NOT NULL DEFAULT 0,
+	archived_at INTEGER NOT NULL DEFAULT 0,
+	closed_at INTEGER NOT NULL DEFAULT 0,
+	terminated_at INTEGER NOT NULL DEFAULT 0,
+	created_at INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_work_sessions_status_updated
+	ON work_sessions (status, updated_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_work_sessions_topic_id
+	ON work_sessions (topic_id);
+
+CREATE TABLE IF NOT EXISTS inflight_ops (
+	operation_id TEXT PRIMARY KEY,
+	kind TEXT NOT NULL,
+	target_topic_id TEXT NOT NULL DEFAULT '',
+	work_key TEXT NOT NULL DEFAULT '',
+	work_id TEXT NOT NULL DEFAULT '',
+	payload_summary TEXT NOT NULL DEFAULT '',
+	status TEXT NOT NULL DEFAULT 'inflight',
+	detail TEXT NOT NULL DEFAULT '',
+	created_at INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_inflight_ops_status_updated
+	ON inflight_ops (status, updated_at DESC);
 `
 
 // WorkRecord tracks a unit of work managed by Super Agent (not raw conversation history).
@@ -133,6 +179,8 @@ type Counts struct {
 	Cursors     int `json:"cursors"`
 	Receipts    int `json:"receipts"`
 	Watches     int `json:"watches"`
+	WorkSessions int `json:"workSessions"`
+	InflightOps  int `json:"inflightOps"`
 }
 
 // Store owns Super Agent's private SQLite database.
@@ -668,6 +716,12 @@ func (s *Store) Counts(ctx context.Context) (Counts, error) {
 		return c, err
 	}
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM watches`).Scan(&c.Watches); err != nil {
+		return c, err
+	}
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM work_sessions`).Scan(&c.WorkSessions); err != nil {
+		return c, err
+	}
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM inflight_ops`).Scan(&c.InflightOps); err != nil {
 		return c, err
 	}
 	return c, nil
