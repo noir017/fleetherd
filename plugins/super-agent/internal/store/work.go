@@ -22,6 +22,7 @@ type WorkSession struct {
 	Model         string `json:"model,omitempty"`
 	Effort        string `json:"effort,omitempty"`
 	Status        string `json:"status"`        // running | completed | failed | terminated | archived
+	Outcome       string `json:"outcome,omitempty"`
 	ControlStatus string `json:"controlStatus"` // active | paused | taken_over | terminated
 	PausedBy      string `json:"pausedBy,omitempty"`
 	Visibility    string `json:"visibility"` // visible | collapsed
@@ -52,14 +53,14 @@ type InflightOp struct {
 }
 
 const workSessionCols = `work_key, topic_id, parent_topic_id, title, agent_id, cwd, model, effort,
-	status, control_status, paused_by, visibility, last_turn_id, result_summary,
+	status, outcome, control_status, paused_by, visibility, last_turn_id, result_summary,
 	completed_at, archive_after, archived_at, closed_at, terminated_at, created_at, updated_at`
 
 func scanWorkSession(scan func(dest ...any) error) (WorkSession, error) {
 	var w WorkSession
 	err := scan(
 		&w.WorkKey, &w.TopicID, &w.ParentTopicID, &w.Title, &w.AgentID, &w.Cwd, &w.Model, &w.Effort,
-		&w.Status, &w.ControlStatus, &w.PausedBy, &w.Visibility, &w.LastTurnID, &w.ResultSummary,
+		&w.Status, &w.Outcome, &w.ControlStatus, &w.PausedBy, &w.Visibility, &w.LastTurnID, &w.ResultSummary,
 		&w.CompletedAt, &w.ArchiveAfter, &w.ArchivedAt, &w.ClosedAt, &w.TerminatedAt, &w.CreatedAt, &w.UpdatedAt,
 	)
 	return w, err
@@ -140,6 +141,24 @@ func (s *Store) UpsertWorkSession(ctx context.Context, w WorkSession) (WorkSessi
 		w.CreatedAt = now
 	}
 	w.UpdatedAt = now
+	switch w.Status {
+	case "completed", "failed":
+		w.Outcome = w.Status
+	case "running":
+		w.Outcome = ""
+	case "archived":
+		if w.Outcome == "" && found {
+			if existing.Outcome != "" {
+				w.Outcome = existing.Outcome
+			} else if existing.Status == "completed" || existing.Status == "failed" {
+				w.Outcome = existing.Status
+			}
+		}
+	default:
+		if w.Outcome == "" && found {
+			w.Outcome = existing.Outcome
+		}
+	}
 	if w.Status == "terminated" || w.ControlStatus == "terminated" {
 		w.Status = "terminated"
 		w.ControlStatus = "terminated"
@@ -151,7 +170,7 @@ func (s *Store) UpsertWorkSession(ctx context.Context, w WorkSession) (WorkSessi
 	_, err = s.db.ExecContext(ctx, `
 		INSERT INTO work_sessions (
 			`+workSessionCols+`
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(work_key) DO UPDATE SET
 			topic_id = excluded.topic_id,
 			parent_topic_id = excluded.parent_topic_id,
@@ -161,6 +180,7 @@ func (s *Store) UpsertWorkSession(ctx context.Context, w WorkSession) (WorkSessi
 			model = excluded.model,
 			effort = excluded.effort,
 			status = excluded.status,
+			outcome = excluded.outcome,
 			control_status = excluded.control_status,
 			paused_by = excluded.paused_by,
 			visibility = excluded.visibility,
@@ -174,7 +194,7 @@ func (s *Store) UpsertWorkSession(ctx context.Context, w WorkSession) (WorkSessi
 			updated_at = excluded.updated_at
 	`,
 		w.WorkKey, w.TopicID, w.ParentTopicID, w.Title, w.AgentID, w.Cwd, w.Model, w.Effort,
-		w.Status, w.ControlStatus, w.PausedBy, w.Visibility, w.LastTurnID, w.ResultSummary,
+		w.Status, w.Outcome, w.ControlStatus, w.PausedBy, w.Visibility, w.LastTurnID, w.ResultSummary,
 		w.CompletedAt, w.ArchiveAfter, w.ArchivedAt, w.ClosedAt, w.TerminatedAt, w.CreatedAt, w.UpdatedAt,
 	)
 	if err != nil {

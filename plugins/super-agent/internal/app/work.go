@@ -119,10 +119,15 @@ func (a *App) handleTopicEvent(ctx context.Context, ev sdk.PluginEvent) {
 			ws.Visibility = data.Visibility
 		}
 		if data.Visibility == "collapsed" && (ws.Status == "completed" || ws.Status == "failed") {
+			ws.Outcome = ws.Status
 			ws.Status = "archived"
 			ws.ArchivedAt = time.Now().UnixMilli()
 		} else if data.Visibility == "visible" && ws.Status == "archived" {
-			ws.Status = "completed"
+			if ws.Outcome == "failed" {
+				ws.Status = "failed"
+			} else {
+				ws.Status = "completed"
+			}
 		}
 		if _, err := st.UpsertWorkSession(ctx, ws); err == nil {
 			a.syncWorkRecord(ctx, ws)
@@ -855,6 +860,7 @@ func (a *App) finishWorkSession(ctx context.Context, ws store.WorkSession, statu
 		now = time.Now().UnixMilli()
 	}
 	ws.Status = status
+	ws.Outcome = status
 	if summary != "" {
 		ws.ResultSummary = truncateSummary(summary, 500)
 	}
@@ -955,6 +961,9 @@ func (a *App) actionWorkArchive(ctx context.Context, raw json.RawMessage, _ sdk.
 		return nil, err
 	}
 	ws.Visibility = "collapsed"
+	if ws.Status == "completed" || ws.Status == "failed" {
+		ws.Outcome = ws.Status
+	}
 	if ws.Status != "terminated" {
 		ws.Status = "archived"
 	}
@@ -1013,6 +1022,9 @@ func (a *App) sweepDueArchives(ctx context.Context, nowMs int64) []string {
 			continue
 		}
 		ws.Visibility = "collapsed"
+		if ws.Status == "completed" || ws.Status == "failed" {
+			ws.Outcome = ws.Status
+		}
 		ws.Status = "archived"
 		ws.ArchivedAt = effectiveNow
 		if saved, err := st.UpsertWorkSession(ctx, ws); err == nil {
@@ -1076,8 +1088,13 @@ func (a *App) actionWorkReopen(ctx context.Context, raw json.RawMessage, _ sdk.S
 		sendRes = &res
 		ws.LastTurnID = res.TurnID
 		ws.Status = "running"
+		ws.Outcome = ""
 	} else if ws.Status == "archived" {
-		ws.Status = "completed"
+		if ws.Outcome == "failed" {
+			ws.Status = "failed"
+		} else {
+			ws.Status = "completed"
+		}
 	}
 	saved, err := st.UpsertWorkSession(ctx, ws)
 	if err != nil {

@@ -86,6 +86,7 @@ CREATE TABLE IF NOT EXISTS work_sessions (
 	model TEXT NOT NULL DEFAULT '',
 	effort TEXT NOT NULL DEFAULT '',
 	status TEXT NOT NULL DEFAULT 'running',
+	outcome TEXT NOT NULL DEFAULT '',
 	control_status TEXT NOT NULL DEFAULT 'active',
 	paused_by TEXT NOT NULL DEFAULT '',
 	visibility TEXT NOT NULL DEFAULT 'visible',
@@ -371,6 +372,10 @@ func Open(dbPath string) (*Store, error) {
 	if err := ensureColumn(db, "pending_notifications", "state_fingerprint", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("store: migrate pending_notifications: %w", err)
+	}
+	if err := ensureColumn(db, "work_sessions", "outcome", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("store: migrate work_sessions: %w", err)
 	}
 	return &Store{
 		db:   db,

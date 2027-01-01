@@ -173,6 +173,13 @@ func formatWithLink(textZH, textEN, link string) (string, string) {
 	return fmt.Sprintf("%s（%s）", textZH, link), fmt.Sprintf("%s (%s)", textEN, link)
 }
 
+func handoverWorkSessionStatus(ws store.WorkSession) string {
+	if ws.Status == "archived" && (ws.Outcome == "completed" || ws.Outcome == "failed") {
+		return ws.Outcome
+	}
+	return ws.Status
+}
+
 func handoverOutcomeLabels(status string) (string, string) {
 	switch strings.ToLower(strings.TrimSpace(status)) {
 	case "completed", "done":
@@ -430,6 +437,7 @@ func (a *App) buildHandoverReport(ctx context.Context, st *store.Store, offlineS
 	// 3. Background work sessions created/completed/failed during offline.
 	for _, ws := range sessions {
 		canon := firstNonEmpty(store.CanonicalConversationKey(ws.TopicID), ws.WorkKey)
+		effStatus := handoverWorkSessionStatus(ws)
 		if ws.CreatedAt >= offlineSince || ws.CompletedAt >= offlineSince {
 			ts := ws.UpdatedAt
 			if ws.CompletedAt > ts {
@@ -437,7 +445,7 @@ func (a *App) buildHandoverReport(ctx context.Context, st *store.Store, offlineS
 			}
 			labelZH := idx.labelFor(ws.TopicID, firstNonEmpty(ws.Title, "后台任务"))
 			labelEN := idx.labelFor(ws.TopicID, firstNonEmpty(ws.Title, "background task"))
-			outZH, outEN := handoverOutcomeLabels(ws.Status)
+			outZH, outEN := handoverOutcomeLabels(effStatus)
 			zh, en := formatWithLink(
 				fmt.Sprintf("派出任务「%s」— %s", labelZH, outZH),
 				fmt.Sprintf("Dispatched task %q — %s", labelEN, outEN),
@@ -450,7 +458,11 @@ func (a *App) buildHandoverReport(ctx context.Context, st *store.Store, offlineS
 				EN:        en,
 			})
 		}
-		if ws.Status == "failed" && ws.UpdatedAt >= offlineSince {
+		failTS := ws.CompletedAt
+		if failTS == 0 {
+			failTS = ws.UpdatedAt
+		}
+		if effStatus == "failed" && failTS >= offlineSince {
 			labelZH := idx.labelFor(ws.TopicID, firstNonEmpty(ws.Title, "后台任务"))
 			labelEN := idx.labelFor(ws.TopicID, firstNonEmpty(ws.Title, "background task"))
 			reason := sanitizeHandoverInline(ws.ResultSummary, 90)
@@ -462,7 +474,7 @@ func (a *App) buildHandoverReport(ctx context.Context, st *store.Store, offlineS
 			}
 			zh, en = formatWithLink(zh, en, idx.linkFor(ws.TopicID))
 			addHandoverEntry(probMap, handoverEntry{
-				Timestamp: ws.UpdatedAt,
+				Timestamp: failTS,
 				Key:       "fail:" + canon,
 				ZH:        zh,
 				EN:        en,

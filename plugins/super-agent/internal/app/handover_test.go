@@ -533,3 +533,265 @@ func TestHandoverProxyEnabledIncludesDecisionsAndRevokesImmediately(t *testing.T
 		}
 	}
 }
+
+func TestHandoverPreservesOutcomeAfterDueArchiveAndRestart(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	gw1 := newFakeGateway(t)
+
+	nowMs := int64(1_700_400_000_000)
+	a1, cleanup1 := gw1.startApp(dataDir, map[string]any{
+		"proxy.enabled":               false,
+		"runtime.archive_delay_hours": 24,
+	}, nil)
+	<-a1.readyCh
+
+	st1, err := a1.requireStore()
+	if err != nil {
+		cleanup1()
+		t.Fatalf("requireStore: %v", err)
+	}
+	st1.SetClock(func() int64 { return nowMs })
+
+	offlineAt := nowMs
+	_ = st1.SavePresenceState(ctx, store.PresenceState{
+		Offline:          true,
+		OfflineEnteredAt: offlineAt,
+		LastActivityAt:   offlineAt - 10*60_000,
+	})
+
+	nowMs += 60_000
+	wsDone, err := st1.UpsertWorkSession(ctx, store.WorkSession{
+		WorkKey:   "wk-due-done",
+		TopicID:   "web:main/th-due-done",
+		Title:     "Build release bundle",
+		AgentID:   "worker-a",
+		Status:    "running",
+		CreatedAt: nowMs,
+	})
+	if err != nil {
+		cleanup1()
+		t.Fatalf("upsert wsDone: %v", err)
+	}
+	wsFail, err := st1.UpsertWorkSession(ctx, store.WorkSession{
+		WorkKey:   "wk-due-fail",
+		TopicID:   "web:main/th-due-fail",
+		Title:     "Deploy staging",
+		AgentID:   "worker-b",
+		Status:    "running",
+		CreatedAt: nowMs,
+	})
+	if err != nil {
+		cleanup1()
+		t.Fatalf("upsert wsFail: %v", err)
+	}
+
+	nowMs += 5 * 60_000
+	if _, err := a1.finishWorkSession(ctx, wsDone, "completed", "Bundle ready", false, nowMs); err != nil {
+		cleanup1()
+		t.Fatalf("finish wsDone: %v", err)
+	}
+	if _, err := a1.finishWorkSession(ctx, wsFail, "failed", "missing staging token", false, nowMs); err != nil {
+		cleanup1()
+		t.Fatalf("finish wsFail: %v", err)
+	}
+
+	// Advance past 24h archive delay and run sweepDueArchives.
+	nowMs += 25 * int64(time.Hour/time.Millisecond)
+	archivedKeys := a1.sweepDueArchives(ctx, nowMs)
+	if len(archivedKeys) != 2 {
+		cleanup1()
+		t.Fatalf("expected 2 due work sessions archived, got %v", archivedKeys)
+	}
+
+	// Check handover report right after due archive.
+	rep := a1.buildHandoverReport(ctx, st1, offlineAt, nowMs)
+	loc := formatHandoverReport(rep)
+	zh := loc.Resolve("zh-CN")
+	en := loc.Resolve("en")
+	for _, want := range []string{
+		"做了什么",
+		"派出任务「Build release bundle」— 已完成",
+		"派出任务「Deploy staging」— 失败",
+		"出了什么问题",
+		"执行失败「Deploy staging」：missing staging token",
+		"?t=th-due-done",
+		"?t=th-due-fail",
+	} {
+		if !strings.Contains(zh, want) {
+			cleanup1()
+			t.Fatalf("zh handover after due archive missing %q:\n%s", want, zh)
+		}
+	}
+	if strings.Contains(zh, "已归档") {
+		cleanup1()
+		t.Fatalf("zh handover after due archive should not lose outcome to 已归档:\n%s", zh)
+	}
+	for _, want := range []string{
+		"What was done",
+		`Dispatched task "Build release bundle" — completed`,
+		`Dispatched task "Deploy staging" — failed`,
+		"Problems",
+		`Failed on "Deploy staging": missing staging token`,
+	} {
+		if !strings.Contains(en, want) {
+			cleanup1()
+			t.Fatalf("en handover after due archive missing %q:\n%s", want, en)
+		}
+	}
+
+	// Restart plugin on the same dataDir, then return from offline and verify emitted handover.
+	cleanup1()
+
+	gw2 := newFakeGateway(t)
+	a2, cleanup2 := gw2.startApp(dataDir, map[string]any{
+		"proxy.enabled":               false,
+		"runtime.archive_delay_hours": 24,
+	}, nil)
+	defer cleanup2()
+	<-a2.readyCh
+
+	nowMs += 60_000
+	actReturn, _ := json.Marshal(sdk.HumanActivityEvent{Source: "web:message", Platform: "web", ActorID: "u1", At: nowMs})
+	a2.onHumanActivity(ctx, sdk.PluginEvent{Source: sdk.EventSourceGatewayTopics, Type: sdk.EventHumanActivity, Data: actReturn})
+
+	var handovers []sdk.DeliverTopicMessageParams
+	for _, d := range gw2.deliveredMessages() {
+		if d.Source == "super-agent:handover" {
+			handovers = append(handovers, d)
+		}
+	}
+	if len(handovers) != 1 {
+		t.Fatalf("expected 1 handover after restart, got %d", len(handovers))
+	}
+	zhAfterRestart := handovers[0].LocalizedText.Resolve("zh-CN")
+	for _, want := range []string{
+		"派出任务「Build release bundle」— 已完成",
+		"派出任务「Deploy staging」— 失败",
+		"出了什么问题",
+		"执行失败「Deploy staging」：missing staging token",
+	} {
+		if !strings.Contains(zhAfterRestart, want) {
+			t.Fatalf("zh handover after restart missing %q:\n%s", want, zhAfterRestart)
+		}
+	}
+	if strings.Contains(zhAfterRestart, "已归档") {
+		t.Fatalf("zh handover after restart should not degrade to 已归档:\n%s", zhAfterRestart)
+	}
+}
+
+func TestHandoverPreservesOutcomeWithZeroArchiveDelayAndReopen(t *testing.T) {
+	ctx := context.Background()
+	gw := newFakeGateway(t)
+
+	nowMs := int64(1_700_500_000_000)
+	a, cleanup := gw.startApp(t.TempDir(), map[string]any{
+		"proxy.enabled":               false,
+		"runtime.archive_delay_hours": 0,
+	}, nil)
+	defer cleanup()
+	<-a.readyCh
+
+	st, err := a.requireStore()
+	if err != nil {
+		t.Fatalf("requireStore: %v", err)
+	}
+	st.SetClock(func() int64 { return nowMs })
+
+	offlineAt := nowMs
+	_ = st.SavePresenceState(ctx, store.PresenceState{
+		Offline:          true,
+		OfflineEnteredAt: offlineAt,
+		LastActivityAt:   offlineAt - 10*60_000,
+	})
+
+	nowMs += 60_000
+	wsDone, _ := st.UpsertWorkSession(ctx, store.WorkSession{
+		WorkKey:   "wk-zero-done",
+		TopicID:   "web:main/th-zero-done",
+		Title:     "Generate changelog",
+		AgentID:   "worker-a",
+		Status:    "running",
+		CreatedAt: nowMs,
+	})
+	wsFail, _ := st.UpsertWorkSession(ctx, store.WorkSession{
+		WorkKey:   "wk-zero-fail",
+		TopicID:   "web:main/th-zero-fail",
+		Title:     "Publish artifact",
+		AgentID:   "worker-b",
+		Status:    "running",
+		CreatedAt: nowMs,
+	})
+	// Legacy pre-upgrade archived record without outcome must keep "已归档" (do not guess).
+	_, _ = st.UpsertWorkSession(ctx, store.WorkSession{
+		WorkKey:     "wk-legacy-archived",
+		TopicID:     "web:main/th-legacy-arch",
+		Title:       "Legacy task",
+		AgentID:     "worker-c",
+		Status:      "archived",
+		Visibility:  "collapsed",
+		CompletedAt: nowMs,
+		ArchivedAt:  nowMs,
+		CreatedAt:   nowMs,
+	})
+
+	nowMs += 5 * 60_000
+	resDone, err := a.finishWorkSession(ctx, wsDone, "completed", "Done", false, nowMs)
+	if err != nil || resDone["archived"] != true {
+		t.Fatalf("expected immediate archive for wsDone, res=%v err=%v", resDone, err)
+	}
+	resFail, err := a.finishWorkSession(ctx, wsFail, "failed", "registry auth expired", false, nowMs)
+	if err != nil || resFail["archived"] != true {
+		t.Fatalf("expected immediate archive for wsFail, res=%v err=%v", resFail, err)
+	}
+
+	rep := a.buildHandoverReport(ctx, st, offlineAt, nowMs)
+	loc := formatHandoverReport(rep)
+	zh := loc.Resolve("zh-CN")
+	en := loc.Resolve("en")
+	for _, want := range []string{
+		"派出任务「Generate changelog」— 已完成",
+		"派出任务「Publish artifact」— 失败",
+		"派出任务「Legacy task」— 已归档",
+		"出了什么问题",
+		"执行失败「Publish artifact」：registry auth expired",
+	} {
+		if !strings.Contains(zh, want) {
+			t.Fatalf("zh handover with zero archive delay missing %q:\n%s", want, zh)
+		}
+	}
+	for _, want := range []string{
+		`Dispatched task "Generate changelog" — completed`,
+		`Dispatched task "Publish artifact" — failed`,
+		`Dispatched task "Legacy task" — archived`,
+		`Failed on "Publish artifact": registry auth expired`,
+	} {
+		if !strings.Contains(en, want) {
+			t.Fatalf("en handover with zero archive delay missing %q:\n%s", want, en)
+		}
+	}
+
+	// Reopen the failed archived session with a prompt, then complete it -> new outcome wins.
+	nowMs += 60_000
+	reopenRaw, _ := json.Marshal(map[string]any{"workKey": "wk-zero-fail", "prompt": "retry after token refresh"})
+	if _, err := a.actionWorkReopen(ctx, reopenRaw, sdk.SessionActionContext{}); err != nil {
+		t.Fatalf("actionWorkReopen: %v", err)
+	}
+	reloaded, ok, err := st.GetWorkSession(ctx, "wk-zero-fail")
+	if err != nil || !ok {
+		t.Fatalf("GetWorkSession after reopen: ok=%v err=%v", ok, err)
+	}
+	nowMs += 60_000
+	if _, err := a.finishWorkSession(ctx, reloaded, "completed", "Published successfully", false, nowMs); err != nil {
+		t.Fatalf("finishWorkSession after reopen: %v", err)
+	}
+
+	rep2 := a.buildHandoverReport(ctx, st, offlineAt, nowMs)
+	zh2 := formatHandoverReport(rep2).Resolve("zh-CN")
+	if !strings.Contains(zh2, "派出任务「Publish artifact」— 已完成") {
+		t.Fatalf("expected reopened-then-completed task to show 已完成:\n%s", zh2)
+	}
+	if len(rep2.Problems) != 0 || strings.Contains(zh2, "执行失败「Publish artifact」") {
+		t.Fatalf("expected reopened-then-completed task not to remain in Problems:\n%s", zh2)
+	}
+}
