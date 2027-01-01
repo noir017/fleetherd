@@ -841,6 +841,23 @@ export const ALLOWED_FETCH_FIELDS = [
   'attachments',
 ] as const;
 
+export type FetchField = (typeof ALLOWED_FETCH_FIELDS)[number];
+
+export const FETCH_FIELD_ALIASES = {
+  id: 'messageId',
+  author: 'userId',
+  time: 'timestamp',
+  text: 'content',
+} as const satisfies Record<string, FetchField>;
+
+const FETCH_ALIAS_SUMMARY = Object.entries(FETCH_FIELD_ALIASES)
+  .map(([alias, canonical]) => `${alias}=${canonical}`)
+  .join(', ');
+
+export const FETCH_FIELDS_DESCRIPTION =
+  `comma-separated columns (default ${DEFAULT_FETCH_FIELDS.join(', ')}; ` +
+  `available ${ALLOWED_FETCH_FIELDS.join(', ')}; aliases ${FETCH_ALIAS_SUMMARY}; output uses canonical names)`;
+
 /**
  * --fields parser: split a comma-separated list, validate against ALLOWED_FETCH_FIELDS, and
  * fail fast on an unknown column (AXI §6 — surface the mistake instead of silently dropping it).
@@ -848,13 +865,26 @@ export const ALLOWED_FETCH_FIELDS = [
  */
 const fieldsArg = (value: string, previous: string[] = []): string[] => {
   const parts = value.split(',').map((s) => s.trim()).filter(Boolean);
-  const invalid = parts.filter((p) => !(ALLOWED_FETCH_FIELDS as readonly string[]).includes(p));
+  const invalid: string[] = [];
+  const next = [...previous];
+  for (const part of parts) {
+    const canonical = Object.hasOwn(FETCH_FIELD_ALIASES, part)
+      ? FETCH_FIELD_ALIASES[part as keyof typeof FETCH_FIELD_ALIASES]
+      : (ALLOWED_FETCH_FIELDS as readonly string[]).includes(part)
+        ? part
+        : undefined;
+    if (!canonical) {
+      invalid.push(part);
+      continue;
+    }
+    if (!next.includes(canonical)) next.push(canonical);
+  }
   if (invalid.length) {
     throw new Error(
-      `--fields: unknown column(s) ${invalid.join(', ')}; allowed: ${ALLOWED_FETCH_FIELDS.join(', ')}`
+      `--fields: unknown column(s) ${invalid.join(', ')}; allowed: ${ALLOWED_FETCH_FIELDS.join(', ')} (aliases: ${FETCH_ALIAS_SUMMARY})`
     );
   }
-  return [...previous, ...parts];
+  return next;
 };
 
 const DURATION_UNITS = { ms: 1, s: 1_000, m: 60_000, h: 3_600_000 } as const;
@@ -1620,7 +1650,7 @@ export const REVERSE_COMMANDS: ReverseCommandSpec[] = [
       { flags: '--before <messageId>' },
       {
         flags: '-f, --fields <list>',
-        description: `comma-separated columns (default ${DEFAULT_FETCH_FIELDS.join(',')}; available ${ALLOWED_FETCH_FIELDS.join(',')})`,
+        description: FETCH_FIELDS_DESCRIPTION,
         parse: fieldsArg,
       },
     ],
