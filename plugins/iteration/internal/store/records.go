@@ -327,7 +327,11 @@ func (t *Tx) UpdateTask(ctx context.Context, iid, id string, u TaskUpdate) error
 	args := []any{t.now}
 	if u.Phase != "" {
 		sets, args = append(sets, "phase = ?"), append(args, u.Phase)
-		if u.Wait == nil {
+		if IsFinishedPhase(u.Phase) {
+			empty := ""
+			var zero int64
+			u.Wait, u.Detail, u.WakeAt = &empty, &Msg{}, &zero
+		} else if u.Wait == nil {
 			empty := ""
 			u.Wait = &empty
 		}

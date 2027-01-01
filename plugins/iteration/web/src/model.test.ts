@@ -136,3 +136,25 @@ test('quota and agent unavailability waits stay out of Needs you and show recove
   assert.equal(standing(noTime, translator('en'), new Map(), 'en'), 'Waiting for quota · recovery time unknown');
   assert.equal(standing(unavail, translator('en'), new Map(), 'en'), 'No candidate is available; waiting · recovery time unknown');
 });
+
+test('finished tasks ignore stale waitReason while unfinished tasks still show it', () => {
+  const done = row({ id: 'd1', phase: 'done', waitReason: 'run_failed' });
+  const cancelled = row({ id: 'd2', phase: 'cancelled', waitReason: 'run_failed' });
+  const skipped = row({ id: 'd3', phase: 'skipped', waitReason: 'run_failed' });
+  const active = row({ id: 'w1', phase: 'work', waitReason: 'run_failed' });
+
+  assert.equal(needsPerson(done), false);
+  assert.equal(needsPerson(cancelled), false);
+  assert.equal(needsPerson(skipped), false);
+  assert.equal(needsPerson(active), true);
+
+  assert.equal(standing(done, translator('zh-CN'), new Map(), 'zh-CN'), '已完成');
+  assert.equal(standing(cancelled, translator('zh-CN'), new Map(), 'zh-CN'), '已取消');
+  assert.equal(standing(skipped, translator('zh-CN'), new Map(), 'zh-CN'), '已跳过');
+  assert.equal(standing(active, translator('zh-CN'), new Map(), 'zh-CN'), '执行没成功');
+
+  assert.equal(standing(done, translator('en'), new Map(), 'en'), 'Done');
+  assert.equal(standing(cancelled, translator('en'), new Map(), 'en'), 'Cancelled');
+  assert.equal(standing(skipped, translator('en'), new Map(), 'en'), 'Skipped');
+  assert.equal(standing(active, translator('en'), new Map(), 'en'), 'The run did not succeed');
+});
