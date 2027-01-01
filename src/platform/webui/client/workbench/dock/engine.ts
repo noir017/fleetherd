@@ -178,6 +178,7 @@ export class DynamicDockEngine implements DockEngine {
   private readonly _editorPanelGroup = new Map<string, string>();
   private readonly _groupSubs = new Map<string, DisposableStore>();
   private readonly _parts: Record<PartId, PartState>;
+  private readonly _keepPartActiveShown = new Set<PartId>();
 
   private _activePanelId: string | undefined;
   private _activeTopicId: string | undefined;
@@ -294,6 +295,12 @@ export class DynamicDockEngine implements DockEngine {
 
   setAllowSplit(allow: boolean): void {
     this._dnd.setAllowSplit(allow);
+  }
+
+  setKeepPartActiveShown(parts: readonly PartId[]): void {
+    this._keepPartActiveShown.clear();
+    for (const part of parts) this._keepPartActiveShown.add(part);
+    this._syncPartPanelVisibility();
   }
 
   getAllowSplit(): boolean {
@@ -1414,9 +1421,9 @@ export class DynamicDockEngine implements DockEngine {
 
   private _syncPartPanelVisibility(): void {
     for (const panel of this._partPanels.values()) {
-      const next =
-        this.isPartVisible(panel.group) && this._parts[panel.group].activePanel === panel.id;
-      panel.component.element.hidden = !next;
+      const isActive = this._parts[panel.group].activePanel === panel.id;
+      const next = this.isPartVisible(panel.group) && isActive;
+      panel.component.element.hidden = this._keepPartActiveShown.has(panel.group) ? !isActive : !next;
       if (panel.visible !== next) {
         panel.visible = next;
         panel.visibilityEmitter.fire(next);

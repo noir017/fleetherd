@@ -390,5 +390,8 @@ describe('webui page', () => {
     expect(html).toContain('env(safe-area-inset-bottom');
     // Where the composer is narrow, a handset included, its text takes a row of its own.
     expect(html).toMatch(/@container \(max-width:620px\)\{\s*\.wb-topic-editor \.wb-topic-composer-row,\s*\.wb-topic-editor #row\{flex-wrap:wrap;/);
+    // Mobile drawers hide with content-visibility instead of visibility/pointer-events toggles.
+    expect(html).toContain('content-visibility: hidden');
+    expect(html).toContain('content-visibility: visible');
   });
 });

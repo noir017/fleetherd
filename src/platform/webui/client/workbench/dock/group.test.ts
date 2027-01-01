@@ -286,6 +286,27 @@ describe('workbench/dock/group (EditorGroup)', () => {
     }
   });
 
+  it('does not measure the tab strip when there is only one tab', () => {
+    const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(0);
+    const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({ left: 0, right: 0 } as DOMRect);
+    const group = new EditorGroup({ id: 'g1', doc: document, alwaysShowTabs: true });
+    document.body.appendChild(group.element);
+    try {
+      group.addPanel({ id: 'topic:active', componentName: 'editor:topic', component: createStubComponent('t').component, title: 'Topic' });
+      width.mockClear();
+      rect.mockClear();
+      group.layout(390, 844);
+      group.refreshHeader();
+      expect(width).not.toHaveBeenCalled();
+      expect(rect).not.toHaveBeenCalled();
+    } finally {
+      group.dispose();
+      group.element.remove();
+      width.mockRestore();
+      rect.mockRestore();
+    }
+  });
+
   it("shows the active panel's actions after the tabs, before what the workbench adds, and runs the newest one", () => {
     const group = new EditorGroup({
       id: 'g1',

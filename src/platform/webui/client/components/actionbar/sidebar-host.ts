@@ -32,7 +32,9 @@ export function createSidebarActionBarHost(opts: SidebarActionBarHostOptions): S
   const sync = (): void => {
     if (disposed) return;
     const allowTitleBar = opts.canHostInTitleBar ? opts.canHostInTitleBar() : true;
-    const titleBarActions = visible && allowTitleBar ? findSidebarActionsHost(opts.viewEl) : null;
+    const activeInMobileDrawer =
+      !opts.viewEl.hidden && Boolean(opts.viewEl.closest('.wb-root[data-wb-mode="mobile"]'));
+    const titleBarActions = (visible || activeInMobileDrawer) && allowTitleBar ? findSidebarActionsHost(opts.viewEl) : null;
     if (titleBarActions) {
       if (opts.actionBarEl.parentElement !== titleBarActions) {
         titleBarActions.appendChild(opts.actionBarEl);

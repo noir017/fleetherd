@@ -1402,6 +1402,62 @@ describe('the names of the activities', () => {
     shell.dispose();
     registry.dispose();
   });
+
+  it('keeps the active drawer panel un-hidden and both sidebars non-inert on mobile, while desktop still hides closed sidebars', () => {
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    const shell = new WorkbenchShell({
+      root,
+      storage: makeMemoryStorage(),
+      initialWidth: 390,
+      initialHeight: 844,
+    });
+    const topicsPanel = makePanel('topics');
+    const starredPanel = makePanel('starred');
+    const schedPanel = makePanel('schedules');
+    shell.views.register({ id: 'topics', title: 'Topics', part: 'sidebar', component: () => topicsPanel });
+    shell.views.register({ id: 'starred', title: 'Starred', part: 'sidebar', component: () => starredPanel });
+    shell.views.register({ id: 'schedules', title: 'Scheduled', part: 'secondary', component: () => schedPanel });
+
+    // Activate both drawers once so panels are mounted, then close them.
+    shell.toggleView('topics');
+    shell.toggleView('schedules');
+    shell.closeMobileDrawers();
+
+    // Closed on mobile: active panel stays un-hidden (no display:none toggle), inactive stays hidden, sidebars stay non-inert.
+    expect(shell.isPartVisible('sidebar')).toBe(false);
+    expect(shell.isPartVisible('secondary')).toBe(false);
+    expect(topicsPanel.element.hidden).toBe(false);
+    expect(schedPanel.element.hidden).toBe(false);
+    expect(Boolean(shell.sidebar.element.inert)).toBe(false);
+    expect(Boolean(shell.secondary.element.inert)).toBe(false);
+
+    // Opening and closing the mobile drawers never toggles active panel.hidden or sidebar.inert.
+    shell.setPartVisible('sidebar', true);
+    expect(topicsPanel.element.hidden).toBe(false);
+    expect(Boolean(shell.sidebar.element.inert)).toBe(false);
+    shell.setPartVisible('sidebar', false);
+    expect(topicsPanel.element.hidden).toBe(false);
+    expect(Boolean(shell.sidebar.element.inert)).toBe(false);
+
+    // Switching tabs in the drawer hides the inactive tab and keeps the new active tab un-hidden when closed.
+    shell.toggleView('starred');
+    shell.closeMobileDrawers();
+    expect(topicsPanel.element.hidden).toBe(true);
+    expect(starredPanel.element.hidden).toBe(false);
+
+    // Desktop behavior is unchanged: closing a sidebar hides its active panel.
+    shell.layout(1440, 900);
+    shell.setPartVisible('sidebar', true);
+    expect(starredPanel.element.hidden).toBe(false);
+    shell.setPartVisible('sidebar', false);
+    expect(starredPanel.element.hidden).toBe(true);
+    shell.setPartVisible('secondary', false);
+    expect(schedPanel.element.hidden).toBe(true);
+
+    shell.dispose();
+    root.remove();
+  });
 });
 
 describe('leaving the page', () => {
