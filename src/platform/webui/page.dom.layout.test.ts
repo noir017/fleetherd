@@ -436,6 +436,20 @@ describe('webui page: the project\'s tools beside the transcript', () => {
     expect(ids(bare)).toEqual(['terminal']);
   });
 
+  it('does not put the sign-in over the page for the number on Changes', async () => {
+    const count = `/api/git/status?t=${T}&mode=working`;
+    const h = await open({ width: 1280, height: 800 });
+    Object.assign(h.status, { [count]: 401, 'api/push': 401 });
+    await h.emit(sync(T, [], [T], { topics }));
+    const asked = () => h.calls.filter((c) => c.path === count).length;
+    for (let i = 0; i < 40 && asked() === 0; i++) await new Promise((r) => setTimeout(r, 100));
+    expect(asked()).toBe(1);
+    await tick();
+    await tick();
+    expect(h.el('gate').hidden).toBe(true);
+    expect(h.doc.querySelector(`${button('changes')} .fh-badge`)).toBeNull();
+  });
+
   it('opens and closes its view at the right, without a tab strip for the one no bar has', async () => {
     const h = await open({ width: 1280, height: 800, files: true });
     await h.emit(sync(T, [], [T], { topics }));

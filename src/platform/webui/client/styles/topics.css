@@ -330,7 +330,7 @@
 #topics.wb-topics-list .wb-topic-row.needs.on,.wb-topics-list .wb-topic-row.needs.on{--row-bg:var(--fh-sel);background:var(--row-bg)}
 #topics.wb-topics-list .wb-topic-row.needs:not(.on) .topic-title,.wb-topics-list .wb-topic-row.needs:not(.on) .topic-title{color:var(--fh-fg-hi)}
 .wb-topics-list .wb-topic-row.is-untitled .topic-title{color:var(--fh-fg-dim)}
-#topics.wb-topics-list .wb-topic-row.after-needs,.wb-topics-list .wb-topic-row.after-needs{margin-top:1px}
+#topics.wb-topics-list .wb-topic-row.after-needs,.wb-topics-list .wb-topic-row.after-needs{margin-top:0}
 #topics.wb-topics-list .wb-topic-row.after-needs::before,.wb-topics-list .wb-topic-row.after-needs::before{display:none}
 .wb-topics-list .wb-topic-row.sub{width:calc(100% - 16px);margin-left:8px}
 .wb-topics-list .wb-topic-row.sub::before{display:none}

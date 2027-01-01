@@ -3923,7 +3923,7 @@ function bootstrap(): void {
     commands,
     keybindings,
     api,
-    changedCounts: createChangedCounts(api, state),
+    changedCounts: createChangedCounts(state),
     events,
     registry,
     shell,
@@ -4167,9 +4167,10 @@ function toggleQuickTool(rt: AppRuntime, toolId: string, topicId: string): void 
   for (const s of rt.state.sessions.values()) s.editor?.refreshHeader();
 }
 
-function createChangedCounts(api: ApiClient, state: AppRuntime['state']): ChangedCounts {
+function createChangedCounts(state: AppRuntime['state']): ChangedCounts {
   return new ChangedCounts({
-    api,
+    // Nobody asked for this number: a sign-in that ran out is for the next thing the person does to tell.
+    api: createApiClient({ onUnauthorized: () => {} }),
     activeTopic: () => {
       const topic = topicById(state, state.topic);
       return topic?.dir?.path ? { id: topic.id, running: Boolean(topic.running) } : undefined;
