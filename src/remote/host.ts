@@ -514,6 +514,56 @@ export class RemoteHost extends EventEmitter {
       | { ok: false; conflict: true; exists: boolean; size?: number; mtimeMs?: number };
   }
 
+  /** Write one piece of a daemon-tracked staged upload beside the resolved target (remote/ops.go opStageWrite). */
+  async stageWrite(
+    id: string,
+    path: string,
+    offset: number,
+    data: Uint8Array,
+    timeoutMs?: number
+  ): Promise<{ size: number }> {
+    if (data.length > FILE_CHUNK) throw new Error(`one staged piece takes one frame: ${data.length} bytes is over ${FILE_CHUNK}`);
+    const { res } = await this.rpc('stageWrite', { id, path, offset }, data, { timeoutMs });
+    return { size: typeof res.size === 'number' ? res.size : 0 };
+  }
+
+  /** Finalize a staged upload with the same symlink, mode, and version checks as `editWrite` (remote/ops.go opStageCommit). */
+  async stageCommit(
+    id: string,
+    path: string,
+    totalBytes: number,
+    expect: { mtimeMs?: number; size?: number; sha256?: string; missing?: boolean; force?: boolean },
+    timeoutMs?: number
+  ): Promise<
+    | { ok: true; mtimeMs: number; size: number }
+    | { ok: false; conflict: true; exists: boolean; size?: number; mtimeMs?: number }
+  > {
+    const { res } = await this.rpc(
+      'stageCommit',
+      {
+        id,
+        path,
+        offset: totalBytes,
+        mtimeMs: expect.mtimeMs,
+        size: expect.size,
+        sha256: expect.sha256,
+        expectMissing: expect.missing === true,
+        force: expect.force === true,
+      },
+      undefined,
+      { timeoutMs }
+    );
+    return res as
+      | { ok: true; mtimeMs: number; size: number }
+      | { ok: false; conflict: true; exists: boolean; size?: number; mtimeMs?: number };
+  }
+
+  /** Discard a staged upload and remove its temp file (remote/ops.go opStageAbort). */
+  async stageAbort(id: string, timeoutMs?: number): Promise<{ removed: boolean }> {
+    const { res } = await this.rpc('stageAbort', { id }, undefined, { timeoutMs });
+    return { removed: res.removed === true };
+  }
+
   /** Move one entry within `owned` (remote/ops.go opRename). Refuses to overwrite. */
   async renameEntry(from: string, to: string, owned: string, timeoutMs?: number): Promise<void> {
     await this.rpc('rename', { path: from, target: to, owned }, undefined, { timeoutMs });

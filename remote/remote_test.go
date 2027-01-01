@@ -452,6 +452,38 @@ func TestALateHandoverStopsWhatTheGatewayLeft(t *testing.T) {
 	}
 }
 
+// A handover frame read from an old connection after a newer connection has already replaced it
+// must be ignored; otherwise handoverUntil stays set and stops the new gateway's agents early on a
+// later disconnect.
+func TestStaleConnectionHandoverDoesNotStick(t *testing.T) {
+	d := testDaemon(t, "staleho")
+	g1 := dialGateway(t, d.sockPath, "E1", 0, 0)
+	defer g1.conn.Close()
+	g2 := dialGateway(t, d.sockPath, "E2", 0, 0)
+	g2.send(&Header{T: "spawn", ID: "p1", Cmd: "sleep", Args: []string{"600"}}, nil)
+	h, _ := g2.next()
+	if h.T != "spawned" {
+		t.Fatalf("expected spawned, got %+v", h)
+	}
+	pid := h.Pid
+
+	buf, err := encodeFrame(&Header{T: "handover", TimeoutMs: 1000}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = d.readLink(g1.conn, bufio.NewReader(bytes.NewReader(buf)))
+	if handoverPending(d) {
+		t.Fatal("a stale connection's handover must not set handoverUntil")
+	}
+	g2.hangUp(d)
+	if d.expireHandover(time.Now().Add(10 * time.Second)) {
+		t.Fatal("a normal disconnect after a stale handover must not expire early")
+	}
+	if gone(pid) {
+		t.Fatal("the active gateway's agent was stopped")
+	}
+}
+
 // A daemon retired with an agent still running stops listening at once, and its successor binds the
 // same path while it waits for the agent to go. Its last step must not remove the successor's
 // socket and pid file: that left every shim on the host with "cannot reach daemon" (2026-11-23).
@@ -1001,6 +1033,122 @@ func TestEditWriteRefusesASameSizeSameMtimeChangeByHash(t *testing.T) {
 	}
 }
 
+func TestStageWriteCommitOverwriteAndCleanup(t *testing.T) {
+	d := testDaemon(t, "stage")
+	g := dialGateway(t, d.sockPath, "E1", 0, 0)
+	dir := t.TempDir()
+
+	// 1. Overwrite existing file with force=true, keeping its permission mode.
+	existing := filepath.Join(dir, "existing.bin")
+	if err := os.WriteFile(existing, []byte("old"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(existing, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	// Without force (expectMissing=true), commit returns a conflict and deletes the temp file.
+	_, _, _ = rpc(t, g, &Header{Op: "stageWrite", ID: "u-conflict", Path: existing, Offset: 0}, []byte("abc"))
+	_, res, _ := rpc(t, g, &Header{Op: "stageCommit", ID: "u-conflict", Path: existing, Offset: 3, ExpectMissing: true}, nil)
+	if res["ok"] != false || res["conflict"] != true {
+		t.Fatalf("expected conflict, got %v", res)
+	}
+	// With force=true, commit overwrites and preserves 0o640.
+	_, _, _ = rpc(t, g, &Header{Op: "stageWrite", ID: "u-force", Path: existing, Offset: 0}, []byte("hello "))
+	_, _, _ = rpc(t, g, &Header{Op: "stageWrite", ID: "u-force", Path: existing, Offset: 6}, []byte("world"))
+	_, res, _ = rpc(t, g, &Header{Op: "stageCommit", ID: "u-force", Path: existing, Offset: 11, Force: true}, nil)
+	if res["ok"] != true || res["size"] != float64(11) {
+		t.Fatalf("expected ok overwrite, got %v", res)
+	}
+	got, err := os.ReadFile(existing)
+	if err != nil || string(got) != "hello world" {
+		t.Fatalf("overwritten content: %q %v", got, err)
+	}
+	st, err := os.Stat(existing)
+	if err != nil || st.Mode().Perm() != 0o640 {
+		t.Fatalf("expected mode 0640 preserved, got %#o (%v)", st.Mode().Perm(), err)
+	}
+
+	// 2. Overwrite through a symlink: link stays a symlink, target content updated and mode kept.
+	targetDir := t.TempDir()
+	realTarget := filepath.Join(targetDir, "real.bin")
+	if err := os.WriteFile(realTarget, []byte("before"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(realTarget, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	linkPath := filepath.Join(dir, "link.bin")
+	if err := os.Symlink(realTarget, linkPath); err != nil {
+		t.Fatal(err)
+	}
+	_, _, _ = rpc(t, g, &Header{Op: "stageWrite", ID: "u-link", Path: linkPath, Offset: 0}, []byte("part1"))
+	_, _, _ = rpc(t, g, &Header{Op: "stageWrite", ID: "u-link", Path: linkPath, Offset: 5}, []byte("part2"))
+	_, res, _ = rpc(t, g, &Header{Op: "stageCommit", ID: "u-link", Path: linkPath, Offset: 10, Force: true}, nil)
+	if res["ok"] != true {
+		t.Fatalf("symlink overwrite: %v", res)
+	}
+	if lst, err := os.Lstat(linkPath); err != nil || lst.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("symlink was replaced: %v", err)
+	}
+	if got, err := os.ReadFile(realTarget); err != nil || string(got) != "part1part2" {
+		t.Fatalf("symlink target content: %q %v", got, err)
+	}
+	if st, err := os.Stat(realTarget); err != nil || st.Mode().Perm() != 0o640 {
+		t.Fatalf("symlink target mode: %#o (%v)", st.Mode().Perm(), err)
+	}
+
+	// 3. Dangling symlink is refused without replacing the link.
+	dangling := filepath.Join(dir, "dangling")
+	if err := os.Symlink(filepath.Join(dir, "nowhere"), dangling); err != nil {
+		t.Fatal(err)
+	}
+	g.send(&Header{T: "rpc", Rid: "r-dang", Op: "stageWrite", ID: "u-dang", Path: dangling, Offset: 0}, []byte("x"))
+	h, _ := g.next()
+	if h.T != "rpc-err" {
+		t.Fatalf("expected rpc-err on dangling symlink, got %+v", h)
+	}
+	if lst, err := os.Lstat(dangling); err != nil || lst.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("dangling symlink was touched: %v", err)
+	}
+
+	// 4. Idle expiry removes abandoned upload while keeping a concurrent active upload in the same dir.
+	cleanDir := t.TempDir()
+	_, _, _ = rpc(t, g, &Header{Op: "stageWrite", ID: "u-stale", Path: filepath.Join(cleanDir, "a.bin"), Offset: 0}, []byte("stale"))
+	_, _, _ = rpc(t, g, &Header{Op: "stageWrite", ID: "u-active", Path: filepath.Join(cleanDir, "b.bin"), Offset: 0}, []byte("active"))
+	d.mu.Lock()
+	d.uploads["u-stale"].mu.Lock()
+	d.uploads["u-stale"].lastTouch = time.Now().Add(-uploadIdleTTL - time.Second)
+	d.uploads["u-stale"].mu.Unlock()
+	d.mu.Unlock()
+	if n := d.expireUploads(time.Now()); n != 1 {
+		t.Fatalf("expected 1 expired upload, got %d", n)
+	}
+	entries, err := os.ReadDir(cleanDir)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("expected only active temp file remaining, got %v (%v)", entries, err)
+	}
+	// The active upload still commits cleanly.
+	_, res, _ = rpc(t, g, &Header{Op: "stageCommit", ID: "u-active", Path: filepath.Join(cleanDir, "b.bin"), Offset: 6, ExpectMissing: true}, nil)
+	if res["ok"] != true {
+		t.Fatalf("active upload failed to commit after peer expired: %v", res)
+	}
+
+	// 5. Gateway crash / new epoch resets and removes in-flight staged uploads immediately.
+	resetDir := t.TempDir()
+	_, _, _ = rpc(t, g, &Header{Op: "stageWrite", ID: "u-crash", Path: filepath.Join(resetDir, "c.bin"), Offset: 0}, []byte("partial"))
+	entries, _ = os.ReadDir(resetDir)
+	if len(entries) != 1 {
+		t.Fatalf("expected 1 staged temp file before crash, got %v", entries)
+	}
+	g.conn.Close()
+	g2 := dialGateway(t, d.sockPath, "E2", 0, 0)
+	defer g2.conn.Close()
+	entries, _ = os.ReadDir(resetDir)
+	if len(entries) != 0 {
+		t.Fatalf("expected staged temp file removed on new gateway epoch, got %v", entries)
+	}
+}
+
 func TestRenameAndRemoveEntryStayInRoot(t *testing.T) {
 	d := testDaemon(t, "rename")
 	g := dialGateway(t, d.sockPath, "E1", 0, 0)
@@ -1200,6 +1348,83 @@ func TestRunCollectsOutputAndKillsTheGroupOnTimeout(t *testing.T) {
 	_, res, _ = rpc(t, g, &Header{Op: "run", Argv: []string{"no-such-command-xyz"}}, nil)
 	if res["spawnError"] == nil {
 		t.Fatalf("spawn error: %v", res)
+	}
+}
+
+// A child in the run's process group that ignores SIGTERM must still be gone before killGroupAndWait
+// returns — on timeout, on rpc-cancel, and on a disconnect/reset that cancels in-flight RPCs.
+func TestRunKillsTermIgnoringGroupMembers(t *testing.T) {
+	d := testDaemon(t, "killgrp")
+	dir := t.TempDir()
+
+	waitPid := func(path string) int {
+		t.Helper()
+		var pid int
+		if !waitFor(func() bool {
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				return false
+			}
+			n, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+			if err != nil || n <= 0 {
+				return false
+			}
+			pid = n
+			return true
+		}) {
+			t.Fatalf("child pid file %s was never written", path)
+		}
+		return pid
+	}
+
+	scriptFor := func(pidFile string) string {
+		return `trap - TERM; (trap "" TERM; exec sleep 600 </dev/null >/dev/null 2>&1) & echo $! > "` + pidFile + `"; exec sleep 600`
+	}
+
+	// 1. Timeout
+	g := dialGateway(t, d.sockPath, "E1", 0, 0)
+	pidTimeout := filepath.Join(dir, "timeout.pid")
+	_, res, _ := rpc(t, g, &Header{Op: "run", Bash: scriptFor(pidTimeout), TimeoutMs: 300}, nil)
+	if res["timedOut"] != true {
+		t.Fatalf("expected timedOut, got %v", res)
+	}
+	child := waitPid(pidTimeout)
+	if !gone(child) {
+		_ = syscall.Kill(child, syscall.SIGKILL)
+		t.Fatalf("timeout: SIGTERM-ignoring child %d survived after run returned", child)
+	}
+
+	// 2. Cancel (rpc-cancel)
+	pidCancel := filepath.Join(dir, "cancel.pid")
+	g.send(&Header{T: "rpc", Rid: "cancel-1", Op: "run", Bash: scriptFor(pidCancel)}, nil)
+	child = waitPid(pidCancel)
+	g.send(&Header{T: "rpc-cancel", Rid: "cancel-1"}, nil)
+	h, _ := g.next()
+	if h.T != "rpc-ok" || h.Rid != "cancel-1" {
+		t.Fatalf("cancel: unexpected reply %+v", h)
+	}
+	var cancelRes map[string]any
+	if err := json.Unmarshal(h.Res, &cancelRes); err != nil {
+		t.Fatal(err)
+	}
+	if cancelRes["cancelled"] != true {
+		t.Fatalf("cancel: expected cancelled=true, got %v", cancelRes)
+	}
+	if !gone(child) {
+		_ = syscall.Kill(child, syscall.SIGKILL)
+		t.Fatalf("cancel: SIGTERM-ignoring child %d survived after rpc-cancel returned", child)
+	}
+
+	// 3. Disconnect / new gateway reset
+	pidReset := filepath.Join(dir, "reset.pid")
+	g.send(&Header{T: "rpc", Rid: "reset-1", Op: "run", Bash: scriptFor(pidReset)}, nil)
+	child = waitPid(pidReset)
+	g.conn.Close()
+	g2 := dialGateway(t, d.sockPath, "E2", 0, 0)
+	defer g2.conn.Close()
+	if !waitFor(func() bool { return gone(child) }) {
+		_ = syscall.Kill(child, syscall.SIGKILL)
+		t.Fatalf("disconnect/reset: SIGTERM-ignoring child %d survived", child)
 	}
 }
 
