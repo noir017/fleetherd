@@ -250,7 +250,7 @@ describe('Super Agent S02 end-to-end (ordinary delegation, focus follow-up, incr
           id: 'super-agent',
           enabled: true,
           config: {
-            'primary.title': '管家',
+            'primary.title': 'Super Agent',
             'roles.main.agent': 'main-butler',
           },
         },
