@@ -102,8 +102,7 @@ For an operator-controlled agent behind a private MCP proxy, set `trusted: true`
 
 - **`tasks`**: unlocks `send` (`interrupt` / `forward`), `reconnect` (follow a sub-task the gateway lost sight of), full `read` filters (`role` / `turns` / `since` / `grep`), and honours `/setting delegation` on `hosted` (`agents:`) topics.
 - **`skills`**: unlocks full CRUD and history in place (`create`, `patch`, `write-file`, `remove-file`, `list`, `categories`, `history`, `revert`, `archive`, `restore`, `pin`, `unpin`), including changing `fleetherd-resident`.
-- **`sessions`**: unlocks `send`, a [message to another conversation's agent](conversation-history.md#sending-to-another-session), an
-  iteration's main agent among them. With `topic` set to a `hosted` topic it goes by `/setting delegation`, as if the agent there had sent
+- **`sessions`**: unlocks `send`, a [message to another conversation's agent](conversation-history.md#sending-to-another-session). With `topic` set to a `hosted` topic it goes by `/setting delegation`, as if the agent there had sent
   it; from anywhere else it waits for your tap on a card in `topic`.
 - **Additional tools** (permitted in `tools` only when `trusted: true`):
   - `schedule`: full scheduled-task management (`background`, `add`, `list`, `show`, `edit`, `pause`, `resume`, `run`, `rm`),
@@ -117,8 +116,9 @@ For an operator-controlled agent behind a private MCP proxy, set `trusted: true`
   - `send_file`: upload a file or image into a `topic` or `channel`;
   - `messages`: `channels`, `send`, `reply`, `edit`, `react`, `delete`, `fetch`, `thread`, `ask`, `voice_log`;
   - `gateway`: `pods`, `pod_add`, `pod_remove`, `reload`.
-  - `iterate`: read, manage, and hand in work for [iterations](iterations.md) (`list`, `show`, `page`, `records`, `jobs`, `new`, `set`, `start`, `resume`, `add`, `move`, `decline`, `pause`, `accept`, `refuse`, `back`, `skip`, `go`, `after`, `when`, `routine`, `verify`, and hand-in actions `next`, `none`, `ask`, `done`, `unneeded`, `verdict`). Requires `trusted: true`, `agents:` configured on the caller, and a required `topic` naming a `hosted` topic matching `agents:` — the call then runs as that topic's agent (following its role restrictions and `/setting delegation`); missing topics, coordination topics, other agents' topics, and nonexistent topics are refused identically. Positional arguments go in `args` (a string array), and `set` clears optional settings (`only`, `workRules`, `checkRules`, `setup`, `checks`, `after`) via `clear` (empty strings on other parameters are ignored).
-  - `plugins`: list the plugin tools of the topic (`op: "tools"`), list the session actions the topic may call with the JSON each takes (`op: "actions"`, optional `plugin`), and invoke one (`op: "call"`, with `plugin`, `action`, and optional `params` JSON object) of a [gateway plugin](gateway-plugins.md), matching `fleetherd mcp`, `fleetherd plugin-actions` and `fleetherd plugin-call` for a local agent. Requires `trusted: true`, `agents:` configured on the caller, and a required `topic` naming a `hosted` topic matching `agents:`; missing topics, coordination topics, other agents' topics, and nonexistent topics are refused identically. Any `grants.request` carrying `sessionCallToken` follows that conversation's `/setting delegation`.
+  - `plugins`: list the plugin tools of the topic (`op: "tools"`), list the session actions the topic may call with the JSON each takes (`op: "actions"`, optional `plugin`), and invoke one (`op: "call"`, with `plugin`, `action`, and optional `params` JSON object) of a [gateway plugin](gateway-plugins.md) (including the bundled iteration plugin), matching `fleetherd mcp`, `fleetherd plugin-actions` and `fleetherd plugin-call` for a local agent. Requires `trusted: true`, `agents:` configured on the caller, and a required `topic` naming a `hosted` topic matching `agents:`; missing topics, coordination topics, other agents' topics, and nonexistent topics are refused identically. Any `grants.request` carrying `sessionCallToken` follows that conversation's `/setting delegation`.
+
+  *(The legacy built-in `iterate` tool has been removed; existing `config.yaml` files that still list `iterate` in `mcp.callers[].tools` log a startup notice and ignore it so other tools continue to work.)*
 
 ## Revoking a caller
 

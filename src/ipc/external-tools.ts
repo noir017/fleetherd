@@ -1,7 +1,6 @@
-import { REVERSE_COMMANDS, type ReverseCommandSpec, type ReverseOption } from './commands.js';
 import { PLUGIN_CALL_MAX_PARAMS_BYTES, publishedFileToken, type IpcAction } from './protocol.js';
 import type { McpTool, McpToolAnnotations } from './mcp-rpc.js';
-import { findNativeTool, isSwitch, optionKey, SKILLS_TOOL_ACTIONS, toolAction, toolInputSchema, type NativeTool } from './tools.js';
+import { findNativeTool, SKILLS_TOOL_ACTIONS, toolAction, toolInputSchema, type NativeTool } from './tools.js';
 
 /**
  * The tools the external MCP entrance offers (daemon/external-mcp.ts): what a caller outside the
@@ -28,7 +27,7 @@ import { findNativeTool, isSwitch, optionKey, SKILLS_TOOL_ACTIONS, toolAction, t
  *
  * Callers explicitly marked `trusted: true` also unlock write/admin actions on `skills`, `sessions`
  * (`send`), and `tasks` (`send`, `reconnect`, and extra `read` filters), plus the trusted-only tools (`schedule`,
- * `send_file`, `messages`, `gateway`, and — scoped to `hosted` topics — `iterate` and `plugins`).
+ * `send_file`, `messages`, `gateway`, and — scoped to `hosted` topics — `plugins`).
  *
  * Grouped by tool with an `action` rather than one tool per sub-command: an external caller pays
  * for every definition in every request the same way a harness does (tools.ts "Why three"), and
@@ -47,8 +46,6 @@ export type SessionsCommand = Extract<
   { kind: 'sessions-list' | 'sessions-search' | 'sessions-read' }
 >;
 
-/** `iterate` reverse commands offered to `trusted: true` external callers on hosted topics. */
-export type IterateExternalCommand = Extract<IpcAction, { kind: `iterate-${string}` }>;
 /** `plugin-tools` / `plugin-actions` / `plugin-call` commands offered to `trusted: true` external callers on hosted topics. */
 export type PluginExternalCommand = Extract<IpcAction, { kind: 'plugin-tools' | 'plugin-actions' | 'plugin-call' }>;
 
@@ -90,14 +87,12 @@ export type ExternalAction =
   | { kind: 'task'; in?: string; action: TaskCommand }
   /** A reverse command run on behalf of a trusted external caller, optionally scoped to `topic`. */
   | { kind: 'reverse'; topic?: string; action: ReverseExternalCommand }
-  /** An `iterate` command run on behalf of a trusted external caller from a hosted `topic`. */
-  | { kind: 'iterate'; topic: string; action: IterateExternalCommand }
   /** A plugin command (`plugin-tools`, `plugin-actions` or `plugin-call`) run on behalf of a trusted external caller from a hosted `topic`. */
   | { kind: 'plugin'; topic: string; action: PluginExternalCommand }
   /** A file the web UI shows (`file` is its token), read from `topic` — one the caller may act from. */
   | { kind: 'file'; topic: string; file: string };
 
-export type ExternalToolName = 'skills' | 'tasks' | 'sessions' | 'fetch_file' | 'schedule' | 'send_file' | 'messages' | 'gateway' | 'iterate' | 'plugins';
+export type ExternalToolName = 'skills' | 'tasks' | 'sessions' | 'fetch_file' | 'schedule' | 'send_file' | 'messages' | 'gateway' | 'plugins';
 export const EXTERNAL_TOOL_NAMES: readonly ExternalToolName[] = [
   'skills',
   'tasks',
@@ -107,12 +102,11 @@ export const EXTERNAL_TOOL_NAMES: readonly ExternalToolName[] = [
   'send_file',
   'messages',
   'gateway',
-  'iterate',
   'plugins',
 ];
 
 /** The tools only a `trusted: true` caller may list (config/schema.ts checkMcp) or call. */
-const TRUSTED_ONLY_TOOLS: ReadonlySet<ExternalToolName> = new Set(['schedule', 'send_file', 'messages', 'gateway', 'iterate', 'plugins']);
+const TRUSTED_ONLY_TOOLS: ReadonlySet<ExternalToolName> = new Set(['schedule', 'send_file', 'messages', 'gateway', 'plugins']);
 
 export function isTrustedOnlyExternalTool(name: ExternalToolName): boolean {
   return TRUSTED_ONLY_TOOLS.has(name);
@@ -586,8 +580,6 @@ export function externalToolDefinition(name: ExternalToolName, opts?: ExternalTo
         inputSchema: actionInputSchema('gateway', GATEWAY_ACTIONS, GATEWAY_PARAMS),
         annotations: TASKS_ANNOTATIONS,
       };
-    case 'iterate':
-      return iterateToolDefinition();
     case 'plugins':
       return {
         name,
@@ -627,8 +619,6 @@ export function externalAction(name: ExternalToolName, args: unknown, opts?: Ext
       return messagesAction(args);
     case 'gateway':
       return gatewayAction(args);
-    case 'iterate':
-      return iterateActionFor(args);
     case 'plugins':
       return pluginsAction(args);
     default: {
@@ -870,215 +860,6 @@ function gatewayAction(args: unknown): ExternalAction {
   };
   const action = toolAction(view, given) as ReverseExternalCommand;
   return { kind: 'reverse', action };
-}
-
-function iterateSpec(): ReverseCommandSpec {
-  const spec = REVERSE_COMMANDS.find((s) => s.usage.split(' ')[0] === 'iterate');
-  if (!spec) throw new Error('internal: no iterate reverse command');
-  return spec;
-}
-
-/** Split top-level ` | ` segments, keeping `|` inside parentheses intact. */
-function splitTopLevelPipes(text: string): string[] {
-  const parts: string[] = [];
-  let depth = 0;
-  let start = 0;
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (ch === '(') depth++;
-    else if (ch === ')' && depth > 0) depth--;
-    else if (depth === 0 && text.slice(i, i + 3) === ' | ') {
-      parts.push(text.slice(start, i).trim());
-      start = i + 3;
-      i += 2;
-    }
-  }
-  const tail = text.slice(start).trim();
-  if (tail) parts.push(tail);
-  return parts;
-}
-
-function formatNameList(names: readonly string[]): string {
-  if (names.length <= 1) return names[0] ?? '';
-  if (names.length === 2) return `${names[0]} and ${names[1]}`;
-  return `${names.slice(0, -1).join(', ')}, and ${names[names.length - 1]}`;
-}
-
-function stripActionFlags(part: string, flagActions: Map<string, string[]>): string {
-  const verb = part.split(/\s+/)[0] ?? '';
-  const cleaned = part.replace(/\s*\[--([a-z0-9-]+)(?:\s+[^\]]+)?\]/g, (_, rawFlag: string) => {
-    const key = rawFlag.replace(/-([a-z])/g, (__, c: string) => c.toUpperCase());
-    const verbs = flagActions.get(key) ?? [];
-    if (verb && !verbs.includes(verb)) verbs.push(verb);
-    flagActions.set(key, verbs);
-    return '';
-  });
-  return cleaned.trim();
-}
-
-function iterateOptionDescription(key: string, raw: string | undefined): string | undefined {
-  if (raw === undefined) return undefined;
-  return raw
-    .replace(/;\s*`?-`?\s+reads stdin(?=[;\s.(]|$)/gi, '')
-    .replace(/\s*\(`?-`?\s+reads stdin\)/gi, '')
-    .replace(/`?-`?\s+reads stdin;\s*/gi, '')
-    .replace(/,?\s*`?-`?\s+reads stdin\b/gi, '')
-    .replace(/;\s*""\s+for\b/g, `; use clear: [${JSON.stringify(key)}] for`)
-    .replace(/""/g, `clear: [${JSON.stringify(key)}]`)
-    .replace(/\s{2,}/g, ' ')
-    .trim();
-}
-
-function iterateDescription(raw: string): string {
-  const colon = raw.indexOf(': ');
-  const head = colon >= 0 ? raw.slice(0, colon) : raw;
-  const flagActions = new Map<string, string[]>();
-  const actions =
-    colon >= 0
-      ? splitTopLevelPipes(raw.slice(colon + 2))
-          .map((part) => stripActionFlags(part, flagActions))
-      : [];
-  const summary = actions.length ? `${head}: ${actions.join(' | ')}` : head;
-  const flagSummary = flagActions.size
-    ? `Pass ${formatNameList([...flagActions.keys()])} as separate parameters, not in args (${[...flagActions.entries()].map(([k, verbs]) => `${k}: ${verbs.join('/')}`).join('; ')}). `
-    : 'Pass id, each, and all as separate parameters, not in args. ';
-  return (
-    `${summary}. ` +
-    'Pass topic (the hosted topic you are in; tasks list without a topic shows it) and positional arguments after action in args as a string array. ' +
-    flagSummary +
-    'To clear a setting on set (such as only, workRules, checkRules, setup, checks, after), list its name in clear; empty strings on other parameters are ignored.'
-  );
-}
-
-/** Build the external `iterate` tool definition directly from the `iterate` spec in REVERSE_COMMANDS. */
-export function iterateToolDefinition(spec: ReverseCommandSpec = iterateSpec()): McpTool {
-  const properties: Record<string, Record<string, unknown>> = {
-    topic: {
-      type: 'string',
-      description: 'The hosted topic you are in (e.g. web:main/3a9f0c12); required. Use tasks list without a topic if you do not know it.',
-    },
-    action: {
-      type: 'string',
-      description: 'The iterate action to run.',
-    },
-    args: {
-      type: 'array',
-      items: { type: 'string' },
-      description:
-        'Positional arguments after action, one array element per argument (e.g. ["12", "13"] for accept, ["12", "before", "7"] for move, ["12", "reason"] for refuse, ["line 1\\nline 2"] for multiline add or page).',
-    },
-    clear: {
-      type: 'array',
-      items: { type: 'string' },
-      description:
-        'set: option names to clear to empty (e.g. ["only"], ["workRules", "checkRules", "setup", "checks", "after"]); kebab-case (work-rules) or camelCase (workRules) both work. Empty strings on other parameters are ignored.',
-    },
-  };
-  for (const opt of spec.options.filter((o) => !o.cliOnly)) {
-    const key = optionKey(opt);
-    properties[key] = {
-      type: isSwitch(opt) ? 'boolean' : 'string',
-      description: iterateOptionDescription(key, opt.description),
-    };
-  }
-  return {
-    name: 'iterate',
-    description: iterateDescription(spec.description),
-    inputSchema: { type: 'object', properties, required: ['topic', 'action'], additionalProperties: false },
-    annotations: TASKS_ANNOTATIONS,
-  };
-}
-
-function parseIterateArgs(raw: unknown): string[] {
-  if (raw === undefined || raw === null || raw === '') return [];
-  if (Array.isArray(raw)) {
-    return raw.map((el) => {
-      if (typeof el !== 'string' && typeof el !== 'number' && typeof el !== 'boolean') {
-        throw new Error('iterate: args must be a list of strings');
-      }
-      return String(el);
-    });
-  }
-  if (typeof raw === 'string' || typeof raw === 'number' || typeof raw === 'boolean') return [String(raw)];
-  throw new Error('iterate: args must be a list of strings');
-}
-
-function parseIterateClear(raw: unknown, optionByKey: ReadonlyMap<string, ReverseOption>): string[] {
-  if (raw === undefined || raw === null || raw === '') return [];
-  const items = Array.isArray(raw) ? raw : typeof raw === 'string' ? [raw] : undefined;
-  if (!items) throw new Error('iterate: clear must be a list of option names');
-  const keys: string[] = [];
-  for (const item of items) {
-    if (typeof item !== 'string') throw new Error('iterate: clear must be a list of option names');
-    const trimmed = item.trim();
-    if (!trimmed) continue;
-    const key = trimmed.replace(/^--/, '').replace(/-([a-z])/g, (_, c: string) => c.toUpperCase());
-    const opt = optionByKey.get(key);
-    if (!opt || isSwitch(opt) || key === 'id') throw new Error(`iterate: cannot clear unknown option "${trimmed}"`);
-    keys.push(key);
-  }
-  return keys;
-}
-
-function readIterateSwitch(name: string, v: unknown): true | undefined {
-  if (v === true || v === 'true') return true;
-  if (v === undefined || v === null || v === false || v === 'false' || v === '') return undefined;
-  throw new Error(`iterate: ${name} is true or false`);
-}
-
-function readIterateOptions(
-  given: Record<string, unknown>,
-  options: readonly ReverseOption[],
-  clearList: readonly string[]
-): Record<string, unknown> {
-  const opts: Record<string, unknown> = {};
-  for (const opt of options) {
-    const key = optionKey(opt);
-    if (isSwitch(opt)) {
-      if (readIterateSwitch(key, given[key])) opts[key] = true;
-      continue;
-    }
-    const v = given[key];
-    if (v === undefined || v === null || v === '') continue;
-    if (typeof v !== 'string' && typeof v !== 'number' && typeof v !== 'boolean') {
-      throw new Error(`iterate: ${key} must be a string`);
-    }
-    const s = String(v);
-    opts[key] = opt.parse ? opt.parse(s) : s;
-  }
-  for (const key of clearList) {
-    if (opts[key] !== undefined) throw new Error(`iterate: cannot both set and clear "${key}"`);
-    opts[key] = '';
-  }
-  return opts;
-}
-
-/** Build an `iterate` external action directly through the `iterate` spec's own `build`. */
-export function iterateActionFor(args: unknown, spec: ReverseCommandSpec = iterateSpec()): Extract<ExternalAction, { kind: 'iterate' }> {
-  const raw = args ?? {};
-  if (typeof raw !== 'object' || Array.isArray(raw)) throw new Error('iterate: arguments must be an object');
-  const given = raw as Record<string, unknown>;
-  const options = spec.options.filter((o) => !o.cliOnly);
-  const optionByKey = new Map(options.map((o) => [optionKey(o), o]));
-  const known = new Set(['topic', 'action', 'args', 'clear', ...optionByKey.keys()]);
-  const unknown = Object.keys(given).filter((k) => !known.has(k));
-  if (unknown.length) throw new Error(`iterate: unknown parameter(s) ${unknown.join(', ')}; accepted: ${[...known].join(', ')}`);
-
-  if (typeof given.topic !== 'string' || !given.topic.trim()) {
-    throw new Error('iterate: topic is required — pass the hosted topic you are in (tasks list without a topic shows it)');
-  }
-  const topic = given.topic.trim();
-
-  if (typeof given.action !== 'string' || !given.action.trim()) throw new Error('iterate: action is required');
-  const verb = given.action.trim();
-
-  const clearList = parseIterateClear(given.clear, optionByKey);
-  if (clearList.length && verb.toLowerCase() !== 'set') throw new Error('iterate: clear only applies to action "set"');
-
-  const extraArgs = parseIterateArgs(given.args);
-  const opts = readIterateOptions(given, options, clearList);
-  const built = spec.build([verb, ...extraArgs], opts);
-  return { kind: 'iterate', topic, action: built as IterateExternalCommand };
 }
 
 /**

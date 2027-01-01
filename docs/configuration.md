@@ -58,10 +58,6 @@ schedule:                     # optional
 access:
   allowFrom: ["discord-main:123456"]   # <instanceId>:userId; empty = anyone
 
-iterate:                      # optional; who does what in an iteration that names no agent of its own
-  worker: { agent: codex }    # main | worker | reviewer; left out: routing.default
-  reviewer: { agent: ag, model: gemini-3.8-flash-high, effort: high }
-
 skills:                       # optional; the managed skills' shared git repository
   repo: ssh://git@git.example:22/you/agent-skills.git
 
@@ -83,7 +79,7 @@ UI's `terminal:` and `sso:` in [Web UI](web-ui.md), `title:` in [Topic names](to
 `voice:` in [Voice messages](voice.md), `hosts:` with `agents[].host` in
 [Remote hosts](remote-hosts.md), `agents[].hooks` in [Agents](agents.md#pre-launch-hook),
 `skills:` in [Skills](skills.md), `delegation:` in
-[Sub-agents](sub-agents.md), `iterate:` in [Iterations](iterations.md), `mcp:` in [Callers from outside](external-mcp.md), and `plugins:` (default off) in [Gateway plugins](gateway-plugins.md). A handful of fields can also be changed from chat, without a
+[Sub-agents](sub-agents.md), `mcp:` in [Callers from outside](external-mcp.md), and `plugins:` (default off) in [Gateway plugins](gateway-plugins.md). A handful of fields can also be changed from chat, without a
 restart — see [Settings from chat](settings.md).
 
 ## Gateway plugins and the iteration plugin
@@ -102,7 +98,7 @@ plugins:
 > Enabling a plugin means trusting it: it runs code as the gateway OS account, and a plugin's own page script can start an iteration without a human click.
 
 - **Where plugin settings live**: runtime settings for gateway plugins that declare them are stored separately from `config.yaml` in `<configDir>/plugin-settings.json` (`0600`) and edited from the Web UI's Gateway Plugins page. Secret settings store only `{ "$env": "VAR" }` references (resolved from `<configDir>/.env` or the daemon environment, never plaintext). When a plugin is auto-disabled after repeated crashes or a non-retryable failure, fix the cause and run `/reload` (or `SIGHUP`) to reset its failure count and start it again.
-- **Iteration plugin settings and defaults**: the bundled `iteration` plugin declares no global entries in `plugin-settings.json`; each iteration is set up on the Web UI's **Iterations** page and stored in `<configDir>/plugin-data/iteration/files/iteration-v2.db`. Iterations made before 4.5.0 (`files/store/iteration.db`) are not carried over, and built-in `iterate:` keeps working as before. Defaults on the create form:
+- **Iteration plugin settings and defaults**: the bundled `iteration` plugin declares no global entries in `plugin-settings.json`; each iteration is set up on the Web UI's **Iterations** page and stored in `<configDir>/plugin-data/iteration/files/iteration-v2.db`. Iterations made before 4.5.0 (`files/store/iteration.db`) are not carried over; the legacy built-in `iterate` UI, CLI, and external MCP entry points have been removed. Defaults on the create form:
   - Where: a git repository (`targetBranch: main`; starting tags it `iteration/<id>/start` instead of cloning it, each task gets its own worktree under `.worktrees/`, and its session opens in the repository root), or a plain folder (tasks one after another, the reply is the result). The directory has to be inside an agent's working directories.
   - `concurrency: 2` (when a concurrency slot opens, higher priority runs first; at the same priority, tasks waiting for review are dispatched ahead of tasks waiting to start, keeping position order within each group), verification `all` (`all` | `pick` | `none`; a verdict is given with `iterations verify` or the bound `verify` tool, or `plugins` `manage.verify` for external MCP callers), acceptance `pick` (`auto` | `pick` | `all`), plan review `first` (`auto` | `first` | `each`), rework limit `3`.
   - Optional: a main agent (your instructions, periodic retrospective interval `wakeEveryMinutes`, task-count retrospective cadence `reviewEveryTasks` — `0` disables each — `wakeOnStuck` toggle defaulting to on, and `idleResetMinutes` to auto-clear the main chat context before the next message after N idle minutes, `0` or unset to disable) and schedules (a cron expression and the task each firing adds).

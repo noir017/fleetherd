@@ -11,8 +11,6 @@ export interface ReadTopicLike {
   readonly parent?: string | null;
   readonly seenAt?: number;
   readonly outcome?: { readonly at: number };
-  /** One of an iteration's topics: its agents talk there all day, and none of it waits to be read. */
-  readonly iterate?: unknown;
   readonly scheduled?: boolean;
   readonly running?: boolean;
   readonly lastAt?: number;
@@ -199,7 +197,7 @@ class ReadsServiceImpl implements ReadsService {
 
   unreadOf(topic: ReadTopicLike): number {
     const count = topic.msgCount || 0;
-    return topic.iterate || this._isVisible(topic.id)
+    return this._isVisible(topic.id)
       ? 0
       : Math.max(0, count - (this._counts[topic.id] || 0));
   }

@@ -8,9 +8,6 @@ import { publishedFileToken } from '../ipc/protocol.js';
 import type {
   FetchFileResult,
   IpcAction,
-  IterateListResult,
-  IterateShowResult,
-  IterateTextResult,
   ListChannelsResult,
   PluginActionsResult,
   PluginCallResult,
@@ -182,7 +179,7 @@ function renderPluginTools(data: unknown): ReverseOutput {
 export function renderResult(action: IpcAction, data: unknown): ReverseOutput {
   // Commands whose answer depends only on the data, not on the options that asked for it.
   const tabular = DATA_PRINTERS[action.kind];
-  if (tabular) return withOutcome({ stdout: tabular(data, action) }, action, data);
+  if (tabular) return { stdout: tabular(data, action) };
   switch (action.kind) {
     case 'skills':
       return renderSkills(action, data);
@@ -724,18 +721,6 @@ const DATA_PRINTERS: Partial<Record<IpcAction['kind'], (data: unknown, action: I
   'task-status': renderTaskStatus,
   'task-stop': renderTaskAction,
   'task-reconnect': renderTaskAction,
-  'iterate-hand-in': renderIterateText,
-  'iterate-page': renderIterateText,
-  'iterate-page-write': renderIterateText,
-  'iterate-records': renderIterateText,
-  'iterate-jobs': renderIterateText,
-  'iterate-set': renderIterateText,
-  'iterate-new': renderIterateText,
-  'iterate-start': renderIterateText,
-  'iterate-resume': renderIterateText,
-  'iterate-op': renderIterateText,
-  'iterate-list': renderIterateList,
-  'iterate-show': renderIterateShow,
   // Both need the action: the empty note depends on which agent was asked for, and the cut note on
   // the limit that was applied.
   'sessions-search': (data, action) =>
@@ -746,46 +731,6 @@ const DATA_PRINTERS: Partial<Record<IpcAction['kind'], (data: unknown, action: I
   'sessions-list': renderSessionList,
   'sessions-send': renderSessionSend,
 };
-
-/** A page that was not saved prints more than an error's one line, and has failed all the same. */
-function withOutcome(out: ReverseOutput, action: IpcAction, data: unknown): ReverseOutput {
-  const refused = action.kind === 'iterate-page-write' && (data as Partial<IterateTextResult> | undefined)?.refused;
-  return refused ? { ...out, failed: true } : out;
-}
-
-/** Written for the agent already, prose and all. */
-function renderIterateText(data: unknown): string {
-  return (data as Partial<IterateTextResult> | undefined)?.text ?? toon({ ok: true });
-}
-
-function renderIterateList(data: unknown): string {
-  const rows = (data as Partial<IterateListResult> | undefined)?.iterations ?? [];
-  if (rows.length === 0) return toon({ count: 0, note: 'no iterations; the person sets one up on the web UI, or asks for one: `fleetherd help iterate new`' });
-  return toon({
-    count: rows.length,
-    iterations: rows,
-    help: ['waiting: finished jobs for the person to take. asks: questions for them to answer. show <id> prints one with its direction, status page and records.'],
-  });
-}
-
-/** iterate show: its row as a header, then the pages as they are written. */
-function renderIterateShow(data: unknown): string {
-  const result = data as IterateShowResult | undefined;
-  if (!result) return toon({ ok: true });
-  const { id, name, ...row } = result.iteration;
-  const section = (title: string, body: string): string => `# ${title}\n${body.trim() || '(empty)'}`;
-  const list = (lines: string[]): string => lines.map((l) => (l.startsWith('- ') ? l : `- ${l}`)).join('\n');
-  return verbatim(
-    [`iteration: ${id} · ${name}`, ...Object.entries(row).map(([key, value]) => `${key}: ${value}`)],
-    [
-      ...(result.withheld ? [section('Direction, status page', result.withheld)] : [section('Direction', result.direction ?? ''), section('Status page', result.page ?? '')]),
-      ...(result.settings ? [section('Settings, as `iterate set` takes them', result.settings.join('\n'))] : []),
-      ...(result.usage ? [section('Usage', list(result.usage))] : []),
-      section('Finished, waiting for the person', list(result.shelf)),
-      section('Latest records', list(result.records)),
-    ].join('\n\n')
-  );
-}
 
 /** sessions send: target, delivery status (`started` | `queued`), and optional messageId. */
 function renderSessionSend(data: unknown): string {

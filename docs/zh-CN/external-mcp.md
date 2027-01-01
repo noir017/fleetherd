@@ -88,7 +88,7 @@ FLEETHERD_MCP_GEMINI_TOKEN=<至少 24 个随机字符，比如 openssl rand -hex
 
 - **`tasks`**：开放 `send`（含 `interrupt` / `forward`）、`reconnect`（接着收失联的子任务）、`read` 补齐 `role` / `turns` / `since` / `grep`；在 `agents:` 命中的真实话题下遵循网关的 `/setting delegation` 设置（不再强制每次弹 Start 卡）。
 - **`skills`**：在同一个工具里开放完整读写与管理（`create / patch / write-file / remove-file / list / categories / history / revert / archive / restore / pin / unpin`），可修改 `fleetherd-resident`。
-- **`sessions`**：开放 `send`，[给另一个会话的智能体发消息](conversation-history.md#向另一个会话投递消息)，迭代的主 agent 也收得到。`topic` 填 `agents:` 命中的真实话题时，遵循 `/setting delegation`，等于那个话题里的智能体自己发的；从别处发，都要你在 `topic` 里的卡片上点一下。
+- **`sessions`**：开放 `send`，[给另一个会话的智能体发消息](conversation-history.md#向另一个会话投递消息)。`topic` 填 `agents:` 命中的真实话题时，遵循 `/setting delegation`，等于那个话题里的智能体自己发的；从别处发，都要你在 `topic` 里的卡片上点一下。
 - **扩展工具**（仅 `trusted: true` 时允许在 `tools` 中配置）：
   - `schedule`：定时/循环任务完整管理（`background / add / list / show / edit / pause / resume / run / rm`），
     以及托管 agent 在自己话题的一次定时运行里用的 `fail`。这个入口自己没有会话，所以 `add`、`edit`
@@ -97,8 +97,9 @@ FLEETHERD_MCP_GEMINI_TOKEN=<至少 24 个随机字符，比如 openssl rand -hex
   - `send_file`：往指定 `topic` / `channel` 发送文件或图片附件；
   - `messages`：`channels / send / reply / edit / react / delete / fetch / thread / ask / voice_log`；
   - `gateway`：`pods / pod_add / pod_remove / reload`。
-  - `iterate`：查看、管理和交活[迭代](iterations.md)（`list / show / page / records / jobs / new / set / start / resume / add / move / decline / pause / accept / refuse / back / skip / go / after / when / routine / verify`，以及交活动作 `next / none / ask / done / unneeded / verdict`）。必须同时满足 `trusted: true`、调用方配置了 `agents:`、且每次调用都带 `topic` 指向 `agents:` 命中的托管话题——命中后等同该话题里的智能体（沿用其角色限制和 `/setting delegation`）；不带 `topic`、带协调话题、别人的话题或不存在的话题都会被拒，后三种报错相同。位置参数通过字符串数组 `args` 传入，`set` 要清空可选设置（`only`、`workRules`、`checkRules`、`setup`、`checks`、`after`）时通过 `clear` 列出字段名（其他参数的空字符串一律忽略）。
-  - `plugins`：列出话题里的插件工具（`op: "tools"`）、列出话题能调的会话动作及各自要传的 JSON（`op: "actions"`，可选 `plugin`），以及调用其中一个（`op: "call"`，传 `plugin`、`action` 和可选 `params` JSON 对象）[网关插件](gateway-plugins.md)的动作，与本地智能体的 `fleetherd mcp`、`fleetherd plugin-actions` 和 `fleetherd plugin-call` 一致。必须同时满足 `trusted: true`、调用方配置了 `agents:`、且每次调用都带 `topic` 指向 `agents:` 命中的托管话题；不带 `topic`、带协调话题、别人的话题或不存在的话题报错相同。插件里带 `sessionCallToken` 的 `grants.request` 按该对话的 `/setting delegation` 处理。
+  - `plugins`：列出话题里的插件工具（`op: "tools"`）、列出话题能调的会话动作及各自要传的 JSON（`op: "actions"`，可选 `plugin`），以及调用其中一个（`op: "call"`，传 `plugin`、`action` 和可选 `params` JSON 对象）[网关插件](gateway-plugins.md)（含随包迭代插件）的动作，与本地智能体的 `fleetherd mcp`、`fleetherd plugin-actions` 和 `fleetherd plugin-call` 一致。必须同时满足 `trusted: true`、调用方配置了 `agents:`、且每次调用都带 `topic` 指向 `agents:` 命中的托管话题；不带 `topic`、带协调话题、别人的话题或不存在的话题报错相同。插件里带 `sessionCallToken` 的 `grants.request` 按该对话的 `/setting delegation` 处理。
+
+  *（旧版内置 `iterate` 工具已移除；若 `config.yaml` 的 `mcp.callers[].tools` 仍写有 `iterate`，网关会在启动时打一条提示并忽略它，其余工具照常可用。）*
 
 ## 吊销调用方
 

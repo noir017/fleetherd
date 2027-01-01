@@ -474,4 +474,63 @@ describe('loadConfig unknown config fields', () => {
     expect(warns[1]).toContain('legacy-mb');
     expect(warns[1]).toContain('removed');
   });
+
+  it('loads config when mcp.callers[].tools still lists removed iterate, logs a warning, and rejects unknown tools', () => {
+    makeCfgDir(
+      [
+        'version: 1',
+        'platforms:',
+        '  web:',
+        '    type: webui',
+        '    token: test-token',
+        'agents:',
+        '  - id: cc',
+        '    harness: claude',
+        'routing:',
+        '  default: cc',
+        'access:',
+        '  allowFrom: ["web:user"]',
+        'mcp:',
+        '  callers:',
+        '    - name: gwt',
+        '      tokenEnv: MCP_TOK',
+        '      trusted: true',
+        '      tools: [skills, iterate, plugins]',
+      ].join('\n')
+    );
+
+    const warns: string[] = [];
+    vi.spyOn(console, 'warn').mockImplementation((msg: string) => {
+      warns.push(String(msg));
+    });
+
+    const cfg = loadConfig();
+    expect(cfg.mcp?.callers[0]?.tools).toEqual(['skills', 'plugins']);
+    expect(warns).toHaveLength(1);
+    expect(warns[0]).toContain('iterate');
+    expect(warns[0]).toContain('removed');
+
+    makeCfgDir(
+      [
+        'version: 1',
+        'platforms:',
+        '  web:',
+        '    type: webui',
+        '    token: test-token',
+        'agents:',
+        '  - id: cc',
+        '    harness: claude',
+        'routing:',
+        '  default: cc',
+        'access:',
+        '  allowFrom: ["web:user"]',
+        'mcp:',
+        '  callers:',
+        '    - name: gwt',
+        '      tokenEnv: MCP_TOK',
+        '      tools: [skills, nonexistent]',
+      ].join('\n')
+    );
+    expect(() => loadConfig()).toThrow(/config validation failed/);
+  });
 });

@@ -155,7 +155,7 @@ this is web UI only.
   again; changing the setting, in either direction, forgets it too. `off` (or
   `delegation.confirm: false`) starts your own agents' sub-tasks at once at any depth (including in
   merging iterations) and posts the card afterwards as a record — and also skips confirmation cards
-  for agent-requested iteration changes and cross-session sends. Under `first`, a sub-agent of a
+  for cross-session sends. Under `first`, a sub-agent of a
   sub-agent still confirms every time. Only you can change it — no agent command reaches it.
 - A caller outside the gateway can propose sub-tasks too, from a topic of its own, through the
   [MCP entrance](external-mcp.md). Its cards always wait for Start, whatever this setting says.

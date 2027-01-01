@@ -11,8 +11,6 @@ import {
   type GatewayPluginViewEditorInput,
 } from '../features/gateway-plugins/types.js';
 import type { HistoryPluginDeps } from '../features/history/helpers.js';
-import { iterateBadge, iterateIn } from '../features/iterate/words.js';
-import type { IteratePluginDeps } from '../features/iterate/types.js';
 import type { PalettePluginDeps } from '../features/palette/types.js';
 import type { ReaderPluginDeps } from '../features/reader/plugin.js';
 import { createFoldPrefSection } from '../features/schedules/fold-pref.js';
@@ -43,7 +41,6 @@ export interface WorkbenchExtrasModule {
   readonly createFilesPlugin: (deps?: FilesPluginDeps) => WebuiPlugin;
   readonly createGatewayPluginsPlugin: (deps?: GatewayPluginsPluginDeps) => WebuiPlugin;
   readonly createHistoryPlugin: (deps?: HistoryPluginDeps) => WebuiPlugin;
-  readonly createIteratePlugin: (deps?: IteratePluginDeps) => WebuiPlugin;
   readonly createPalettePlugin: (deps?: PalettePluginDeps) => WebuiPlugin;
   readonly createReaderPlugin: (deps?: ReaderPluginDeps) => WebuiPlugin;
   readonly createSchedulesPlugin: (deps?: SchedulesPluginDeps) => WebuiPlugin;
@@ -589,35 +586,6 @@ export function createLazySchedulesPlugin(loader: ExtrasLoader, deps?: Schedules
       { id: 'schedules.refresh', title: tr('common.refresh') },
     ],
     settingsSections: (ctx) => [createFoldPrefSection(ctx)],
-  });
-}
-
-export function createLazyIteratePlugin(loader: ExtrasLoader, deps?: IteratePluginDeps): WebuiPlugin {
-  return createLazyPluginShell(loader, {
-    id: 'iterate',
-    loadPlugin: async () => (await loader())?.createIteratePlugin(deps) ?? null,
-    activities: [
-      {
-        id: 'iterate',
-        title: () => tr('iter.title'),
-        icon: 'iterate',
-        view: 'iterate',
-        order: 22,
-        // What waits to be accepted can wait: a question already puts the topic among those that need the person.
-        quietBadge: true,
-        badge: (ctx) => iterateBadge(iterateIn(ctx.topics.list())),
-      },
-    ],
-    views: [{ id: 'iterate', title: () => tr('iter.title'), icon: 'iterate', part: 'secondary' }],
-    editors: [{ kind: 'iterate', title: (input) => stringField(input, 'title') ?? tr('iter.title') }],
-    commands: [
-      { id: 'iterate.new', title: tr('iter.new') },
-      { id: 'iterate.refresh', title: tr('common.refresh') },
-      { id: 'iterate.open' },
-      { id: 'iterate.op' },
-      { id: 'iterate.clear' },
-      { id: 'iterate.menu' },
-    ],
   });
 }
 

@@ -25,7 +25,6 @@ import { buildFilesPanel, type FilesMachine } from './file-panel.js';
 import { buildGitPanel } from './git-panel.js';
 import { buildHistoryPanel } from './history-panel.js';
 import { buildInstructionsPanel } from './instructions-panel.js';
-import { buildIteratePanel } from './iterate-panel.js';
 import type { IterateService } from './iterate-service.js';
 import {
   buildGatewayPluginEntriesPanel,
@@ -34,7 +33,7 @@ import {
 } from './plugins/panel.js';
 import type { GatewayPluginSupervisor } from './plugins/supervisor.js';
 import { remoteHosts } from './remote-hosts.js';
-import { panelEditInput, panelForm, panelNewInput, panelTarget, panelTask, panelTaskDetail, panelTasks, type IterationOf } from './schedule-panel.js';
+import { panelEditInput, panelForm, panelNewInput, panelTarget, panelTask, panelTaskDetail, panelTasks } from './schedule-panel.js';
 import type { ScheduleService } from './schedule-service.js';
 import { buildSkillsPanel } from './skills-panel.js';
 import type { SkillsRepo } from './skills-repo.js';
@@ -84,7 +83,6 @@ export function attachWorkbench(wb: WorkbenchHost, deps: WorkbenchWiringDeps): v
     });
     if (conv) deps.plugins?.notifyConversationEnded(conv.key, 'deleted');
   });
-  if (deps.iterates) wb.useIteratePanel?.(buildIteratePanel(deps.iterates, deps.instance, (id) => deps.schedules?.get(id)?.name));
   wireGatewayPlugins(wb, deps);
 
   const schedulePanel = buildSchedulePanel(deps);
@@ -274,9 +272,8 @@ function buildSchedulePanel(deps: WorkbenchWiringDeps): SchedulePanel | undefine
   const schedules = deps.schedules;
   if (!schedules) return undefined;
   const { instance } = deps;
-  const iterationOf: IterationOf = (id) => deps.iterates?.get(id);
   const list = (): SchedulePanelTask[] =>
-    panelTasks(schedules.tasks(), schedules.now(), (id) => schedules.scheduler.isRunning(id), instance, iterationOf);
+    panelTasks(schedules.tasks(), schedules.now(), (id) => schedules.scheduler.isRunning(id), instance);
   const form = (): SchedulePanelFormContext => {
     const cfg = deps.config();
     return panelForm({
@@ -284,7 +281,6 @@ function buildSchedulePanel(deps: WorkbenchWiringDeps): SchedulePanel | undefine
       hosts: Object.keys(cfg.hosts ?? {}),
       channels: deps.registry.listChannels({ limit: PANEL_CHANNEL_LIMIT }).channels,
       instance,
-      iterations: deps.iterates?.deps.store.list() ?? [],
       tz: schedules.defaultZone(),
       agent: cfg.routing.default,
       keepContextMs: cfg.schedule.keepContextMs,
@@ -299,7 +295,6 @@ function buildSchedulePanel(deps: WorkbenchWiringDeps): SchedulePanel | undefine
       instance,
       form: form(),
       laneOf: (key) => deps.registry.placeOf(key),
-      iterationOf,
     });
     return schedules.scheduler.get(id) ? page : { ...page, archived: true };
   };
@@ -328,14 +323,13 @@ function buildSchedulePanel(deps: WorkbenchWiringDeps): SchedulePanel | undefine
     },
     detail,
     form,
-    add: (task) => answer(() => schedules.addFromPanel(panelNewInput(task), panelTarget(task.target, instance, instances), task.iterate)),
+    add: (task) => answer(() => schedules.addFromPanel(panelNewInput(task), panelTarget(task.target, instance, instances))),
     edit: (id, change) =>
       answer(() =>
         schedules.editFromPanel(
           id,
           panelEditInput(change),
-          change.target !== undefined ? panelTarget(change.target, instance, instances) : undefined,
-          change.iterate
+          change.target !== undefined ? panelTarget(change.target, instance, instances) : undefined
         )
       ),
     log: (id, stamp) => {
@@ -346,7 +340,7 @@ function buildSchedulePanel(deps: WorkbenchWiringDeps): SchedulePanel | undefine
     },
     archive: {
       count: () => schedules.archive.count,
-      page: (offset) => schedules.archive.page(offset, ARCHIVE_PAGE).map((t) => panelTask(t, schedules.now(), false, instance, iterationOf)),
+      page: (offset) => schedules.archive.page(offset, ARCHIVE_PAGE).map((t) => panelTask(t, schedules.now(), false, instance)),
       name: (id) => {
         const t = schedules.archive.brief(id);
         return t && { id: t.id, name: t.name, kind: t.kind, ...(t.priority ? { priority: t.priority } : {}) };

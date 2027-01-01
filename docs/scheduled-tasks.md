@@ -398,7 +398,7 @@ form filled from the task. It holds everything `schedule add` takes: what it run
 or a bash command), the session (a new topic each run, one topic a day, or a turn in the topic it
 posts to), the agent and the model, the machine a command runs on (the gateway's, or a [remote
 host](remote-hosts.md)), the directory, a command's timeout (with a unit such as `90s`, `10m`, or `1h`), the time (a cron, or one run at a date
-and time) and its zone, where it posts, the iteration its [results go to](#sending-the-results-to-an-iteration), the tags and the priority. **Posts to** lists the web UI's topics by name;
+and time) and its zone, where it posts, the tags and the priority. **Posts to** lists the web UI's topics by name;
 **Another chat…** takes any id `fleetherd channels` prints, so a task can post to Telegram or any
 other chat the gateway has answered in. The form shows only the fields the kind and session you pick
 have a place for: a fixed session has no directory or model of its own (they are its topic's,
@@ -436,42 +436,6 @@ which groups are open are kept in this browser.
 `/setting` has a **⏰ Scheduled tasks** button everywhere: every task with its
 next and last run, and pause, resume and delete (delete asks twice). Where there are no buttons,
 `/setting schedule [pause|resume|delete|run <id>]` does the same by typing.
-
-### Sending the results to an iteration
-
-A task can feed an [iteration](iterations.md): a nightly test run, a scan of the logs, a look at what users wrote. In
-the task's form on the web UI, **Results go to iteration** lists the iterations that have not ended; choose one, or
-**None** to stop. The field is not there while you have no iteration. The task runs and posts as before, and each run
-brings one thing more to that iteration's list:
-
-- **a command its output**, the end of it when it is long, also when it wakes an agent and whatever `--notify` says;
-- **a prompt the last reply** of that run's turn, the beginning of it when it is long.
-
-At most 4,000 characters go there, and the text says how much was left out. A run that says nothing brings nothing, so
-have a check print only what is wrong. Codes for colours are taken out. One that failed, timed out or was reported
-failed brings what there is, and says so on the first line, with the reason where there is one. One that was stopped
-brings nothing, and its record says so; so does the record of a run that was cut off because the gateway went away.
-
-On the list it is marked **Rough**, under the task's name, and is worked out the next time jobs are picked. Where there is
-nothing to do about it, the main agent crosses it off and says why; you find it under **Done**. While
-nobody has done anything about it, the next result takes its place, so there is one for each task and not one for each
-run. While jobs are being picked there may be two: the one that is being read, and the latest. A result that says the
-same as the one before only changes its time, and has no jobs picked for it. One that says something else does, each
-time, so leave out what changes with every run, like the time of day. A paused iteration, or one that is still being
-set up, takes results too.
-
-Once the iteration has ended or is deleted, the task goes on without it: its row and its page say **ended** or
-**deleted**, and each run's record says that nothing was sent. An ended one you go on with takes results again.
-
-**Under default confirmation (`delegation.confirm: true` or `'first'`), only you can connect a task, on the web UI.**
-Agents see which iteration it is in `schedule list` and `show`, and any agent that tries to pass `--iterate` or change
-what a connected task runs (its command, prompt, agent, model, session, directory or machine) is refused; it can still
-change its time, name and tags, pause it and delete it. When `delegation.confirm` is `false`, an authorized own agent
-can also pass `--iterate <id>` on `schedule add` / `edit` (`--iterate none` to disconnect; ended or unknown iterations
-are still refused) and edit what a connected task runs, with an audit note posted in the iteration's main topic.
-Non-hosted external callers, private agents, and an iteration's picker, worker, or reviewer (and their sub-agents) are
-always refused. This guards the task, not what it runs: a script on the disk can be changed by any agent that can write
-there.
 
 ## If `schedules.json` cannot be read
 

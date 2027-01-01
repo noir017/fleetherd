@@ -118,8 +118,6 @@ export interface TranscriptTopicLike {
   readonly forkOf?: string;
   readonly forkTurn?: number;
   readonly dir?: { readonly host?: string; readonly path?: string } | null;
-  /** Set to how its job stands once that is done: no agent is there to go on with. */
-  readonly iterate?: { readonly state?: string };
 }
 
 export interface TranscriptIcons {

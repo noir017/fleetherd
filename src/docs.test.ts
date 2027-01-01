@@ -38,7 +38,6 @@ const GUARDS: Readonly<Record<number, readonly string[]>> = {
     'src/daemon/schedule-service.ts',
     'src/daemon/iterate-service.ts',
     'src/daemon/iterate-panel.ts',
-    'src/platform/webui/plugins/host.ts',
     'src/daemon/plugins/session-actions.ts',
     'src/daemon/plugins/scope-grants.ts',
   ],

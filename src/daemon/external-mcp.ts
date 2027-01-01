@@ -294,8 +294,6 @@ function describe(a: ExternalAction): string {
       return a.in ? `${a.action.kind} in ${a.in}` : a.action.kind;
     case 'reverse':
       return a.topic ? `${a.action.kind} in ${a.topic}` : a.action.kind;
-    case 'iterate':
-      return `${a.action.kind} in ${a.topic}`;
     case 'plugin':
       return a.action.kind === 'plugin-call' ? `${a.action.plugin}.${a.action.action} in ${a.topic}` : `${a.action.kind} in ${a.topic}`;
     case 'file':

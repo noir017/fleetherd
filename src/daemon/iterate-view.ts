@@ -12,12 +12,47 @@ import { holdsAll, needsDirection, jobOf, lineNo, linesOf, phaseOf, placeOf, rol
 import { toPick, waitNow, type Step, type Steps } from '../core/iterate-due.js';
 import { budgetUntil } from '../core/iterate-when.js';
 import { formatDay, formatInZone, zonedToEpoch } from '../core/schedule.js';
-import type { IterateListResult, IterateRow, IterateShowResult } from '../ipc/protocol.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
-import type { IteratePanelRow } from '../platform/workbench.js';
+import type { IteratePanelRow } from './iterate-panel-types.js';
 import type { IterateStore } from './iterate-store.js';
 
 /** An iteration as one line: on the page's list and its topic, and for `fleetherd iterate list` and `show`. Nothing here changes one. */
+
+/** Internal text response shape for legacy IterateService helpers. */
+export interface IterateTextResult {
+  text: string;
+  refused?: true;
+}
+
+/** Internal row shape for legacy IterateService helpers. */
+export interface IterateRow {
+  id: string;
+  name: string;
+  project: string;
+  status: string;
+  now: string;
+  job: string;
+  waiting: number;
+  asks: number;
+  topic: string;
+}
+
+/** Internal list response shape for legacy IterateService helpers. */
+export interface IterateListResult {
+  iterations: IterateRow[];
+}
+
+/** Internal show response shape for legacy IterateService helpers. */
+export interface IterateShowResult {
+  iteration: IterateRow;
+  direction?: string;
+  page?: string;
+  withheld?: string;
+  settings?: string[];
+  usage?: string[];
+  shelf: string[];
+  records: string[];
+}
 
 export interface IterateSource {
   readonly deps: {

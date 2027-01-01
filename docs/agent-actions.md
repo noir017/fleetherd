@@ -51,9 +51,7 @@ you answer in the next message.
 ## Acting in the chat
 
 Plain text streams back automatically. The gateway adds **nothing** to what the agent reads — no
-preamble, no reminder about where it is running; it gets your words and your attachments. (In the
-topics of an [iteration](iterations.md) the gateway writes the messages itself, and you can read
-them there.) What it can do beyond answering reaches it the way any capability does, through its own harness:
+preamble, no reminder about where it is running; it gets your words and your attachments. What it can do beyond answering reaches it the way any capability does, through its own harness:
 
 - **Three native tools**, `send_file`, `schedule` and `skills`, on every ACP agent (Claude Code,
   Codex, OpenCode, Antigravity, …): the daemon hands each session a small MCP server, so they sit in
@@ -67,16 +65,15 @@ them there.) What it can do beyond answering reaches it the way any capability d
   needed, it costs the one line of description every skill costs, which ends with the library
   skills that agent can reach ([how](skills.md#how-it-reaches-an-agent)). Its body points at
   `fh help <topic>` (`fh` is the short alias for `fleetherd`; both work identically) — `files`, `schedule`, `channels`, `history`, `messages`,
-  `threads`, `ask`, `voice`, `sessions`, `tasks`, `iterate` — which prints that topic's commands and rules,
+  `threads`, `ask`, `voice`, `sessions`, `tasks`, `plugins` — which prints that topic's commands and rules,
   the long pages opening with a few lines of the commands used most; `fh help <topic>
   <command>` (`help schedule add`, `help tasks task-read`) prints one command's options and the
   notes about it.
   `sessions` covers both reading past conversations and delivering one-way messages to another
   session's agent (`sessions send <target> <text>`, see [Past conversations](conversation-history.md#sending-to-another-session)). A second
   skill, `super`, is linked beside it: how to split a job across [sub-agents](sub-agents.md) when
-  you write `/super`. `iterate list` and `iterate show` read how an [iteration](iterations.md)
-  stands; `iterate set`, `new`, `start` and `resume` [change one for you](iterations.md#having-an-agent-change-it) when you ask
-  for it, and the rest of `iterate` is how its three agents hand in their part.
+  you write `/super`. `plugins` (`plugin-actions` / `plugin-call`, or standalone plugin CLIs such as
+  `iterations` for the bundled [iteration plugin](iterations.md)) operates gateway plugins.
 
 Antigravity (`agy`) has the tools too, because it runs as `agy acp`. See
 [`src/ipc/README.md`](../src/ipc/README.md) for why exactly these tools, and how the prompt injection

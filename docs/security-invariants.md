@@ -568,22 +568,16 @@ the web UI. What holds it:
   `fetch_file` (a file the web UI shows in a topic the caller may act from, never one only an
   agent's own text names — `WebRoom.publishedIn`), and `tasks` minus `task-send` / `task-reconnect`,
   with every sub-task waiting on the Start card; write/admin tools (`schedule`, `send_file`,
-  `messages`, `gateway`, `iterate`, `plugins`) are refused at config load and at call time. When the operator explicitly
+  `messages`, `gateway`, `plugins`) are refused at config load and at call time (legacy `iterate` in `mcp.callers[].tools` is ignored with a startup notice). When the operator explicitly
   sets `trusted: true` on a caller (e.g. a hosted web agent behind a private MCP proxy), `skills`
   unlocks full CRUD/history/revert, `tasks` unlocks `send` (`interrupt`/`forward`), `reconnect`, full `read`
   filters, and `/setting delegation` on `hosted` (`agents:`) topics, and the caller may also be
-  granted `schedule`, `send_file`, `messages`, `gateway`, `iterate` (decided with the operator on
-  2026-12-27), and `plugins` (decided with the operator on 2026-12-31). Both `iterate` and `plugins`
-  require a `hosted` topic matching `agents:` (non-hosted, coordination, other agents', and missing
+  granted `schedule`, `send_file`, `messages`, `gateway`, and `plugins` (decided with the operator on 2026-12-31). `plugins`
+  requires a `hosted` topic matching `agents:` (non-hosted, coordination, other agents', and missing
   topics are refused with the same error before reaching `DaemonReverse`). Decided with the operator
   on 2026-12-31, a trusted caller acting from a `hosted` topic can do everything a local agent in
   that topic can do — including `plugins` (`plugin-tools` and `plugin-call`, with `grants.request`
-  carrying `sessionCallToken` following that conversation's `delegation.confirm`),
-  and all built-in `iterate` actions including hand-ins (`next`, `none`, `ask`,
-  `done`, `unneeded`, `verdict`). Rationale: agents behind one caller share its token, so one can
-  name another hosted topic to hand in work or verdicts, but the iteration plugin already allows any
-  agent to verify and accept — so this grants no new privilege, and at worst records the wrong actor
-  in history; the same holds for built-in `iterate`. Non-hosted topics,
+  carrying `sessionCallToken` following that conversation's `delegation.confirm`). Non-hosted topics,
   coordination topics, and untrusted callers remain refused as before.
 - **Every sub-task proposed from a caller's own coordination topic waits on the card**, trusted or
   not and whatever `delegation.confirm` says (`Delegation.startsAtOnce`): invariant 6's lowered

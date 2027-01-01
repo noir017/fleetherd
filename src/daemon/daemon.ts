@@ -286,7 +286,6 @@ export class Daemon {
           ranOut: (key) => this.delegation.backgroundSettled(key),
         },
         (platform, address) => this.iterates?.at(platform, address),
-        () => this.iterates,
         (info) => this.plugins?.triggers().publishScheduleFailed(info)
       );
     }

@@ -27,7 +27,6 @@ import {
   topicTree,
   turnsBelow,
   waitingTopics,
-  withoutOver,
 } from './tree.js';
 import type { ListView, Topic } from './types.js';
 
@@ -297,8 +296,6 @@ describe('topics/tree', () => {
   });
 
   describe('what has a page of its own', () => {
-    const iterate = (id: string, over: Partial<Topic> = {}): Topic =>
-      makeTopic({ id, title: id, iterate: { id, role: 'main', row: { status: 'running', phase: 'rest', asks: [] } } as unknown as Topic['iterate'], ...over });
     const managed = (id: string, over: Partial<Topic> = {}, more: Partial<NonNullable<Topic['managed']>> = {}): Topic =>
       makeTopic({
         id,
@@ -315,14 +312,14 @@ describe('topics/tree', () => {
     };
 
     it('leaves the topic list once it is stopped, and an ordinary topic stays', () => {
-      expect(ids([plain, star('s'), iterate('built-in'), managed('m')])).toEqual(['plain']);
+      expect(ids([plain, star('s'), managed('m')])).toEqual(['plain']);
     });
 
     it('is in the list while it runs, is idle or needs the person, by its state and not in a section of its own', () => {
-      const all = [plain, star('s-idle', live), managed('m-idle', live), iterate('i-run', { ...live, running: true }), managed('m-ask', { stage: 'answer', asking: true }), star('s-read', { stage: 'review' })];
+      const all = [plain, star('s-idle', live), managed('m-idle', live), managed('m-run', { ...live, running: true }), managed('m-ask', { stage: 'answer', asking: true }), star('s-read', { stage: 'review' })];
       const view = viewOf(all);
-      expect(ids(all)).toEqual(['m-ask', 's-read', 'i-run', 's-idle', 'm-idle', 'plain']);
-      expect(['i-run', 's-idle', 'm-idle'].map((id) => listSection(all.find((t) => t.id === id)!, view))).toEqual(['running', 'idle', 'idle']);
+      expect(ids(all)).toEqual(['m-ask', 's-read', 'm-run', 's-idle', 'm-idle', 'plain']);
+      expect(['m-run', 's-idle', 'm-idle'].map((id) => listSection(all.find((t) => t.id === id)!, view))).toEqual(['running', 'idle', 'idle']);
     });
 
     it('is running while something under it is, and takes what is under it along when it stops', () => {
@@ -623,71 +620,6 @@ describe('topics/tree', () => {
     expect(rowBusy(parent, all)).toBe(true);
     expect(turnsBelow('p', all)).toBe(false);
     expect(idleTopics(all)).toEqual([]);
-  });
-
-  it('keeps an iteration’s topic among the running ones from one agent to the next, and not while it waits for a time', () => {
-    const going = (row: Record<string, unknown>): Topic =>
-      makeTopic({ id: 'i', live: true, iterate: { id: 'abc123', role: 'main', row: { status: 'running', phase: 'merge', ...row } } as unknown as Topic['iterate'] });
-    const running = (t: Topic): boolean => rowRunning(t, [t]) && rowBusy(t, [t]) && idleTopics([t]).length === 0;
-    expect(running(going({}))).toBe(true);
-    expect(running(going({ phase: 'check', wait: { why: 'turn', role: 'reviewer' } }))).toBe(true);
-    expect(running(going({ phase: 'choose', wait: { why: 'quota', role: 'main', until: 5 } }))).toBe(false);
-    expect(running(going({ phase: 'rest' }))).toBe(false);
-    expect(running(going({ status: 'paused' }))).toBe(false);
-  });
-
-  it('keeps the topic of the job under way running with it, and no other', () => {
-    const row = { status: 'running', phase: 'merge', item: { n: 9 } };
-    const of = (id: string, iterate: object): Topic => makeTopic({ id, live: true, ...(id === 'i' ? {} : { parent: 'i' }), iterate: { id: 'abc123', ...iterate } as unknown as Topic['iterate'] });
-    const topics = [of('i', { role: 'main', row }), of('w9', { role: 'worker', job: 9 }), of('c9', { role: 'reviewer', job: 9 }), of('w8', { role: 'worker', job: 8, state: 'waiting' }), of('old', { role: 'worker' })];
-    expect(topics.filter((t) => rowRunning(t, topics)).map((t) => t.id)).toEqual(['i', 'w9']);
-  });
-
-  it('leaves out the topics of jobs that are over, and hangs an open one from the nearest that is left', () => {
-    const of = (id: string, parent: string | undefined, state?: string): Topic =>
-      makeTopic({ id, ...(parent ? { parent } : {}), iterate: { id: 'abc123', role: parent ? 'worker' : 'main', ...(state ? { state } : {}) } as unknown as Topic['iterate'] });
-    const list = [of('i', undefined), of('w7', 'i', 'over'), of('c7', 'w7', 'over'), of('w8', 'i', 'waiting'), of('c8', 'w8', 'waiting')];
-    const shown = (...open: string[]): string[] => withoutOver(list, (id) => open.includes(id)).map((t) => `${t.id}<${t.parent ?? ''}`);
-    expect(shown()).toEqual(['i<', 'w8<i', 'c8<w8']);
-    expect(shown('c7')).toEqual(['i<', 'c7<i', 'w8<i', 'c8<w8']);
-    expect(shown('w7')).toEqual(['i<', 'w7<i', 'w8<i', 'c8<w8']);
-    // The person's star holds on to one, and counts it on the row above.
-    const starred = withoutOver(list.map((t) => (t.id === 'c7' ? { ...t, starred: true } : t)), () => false);
-    expect(starred.map((t) => `${t.id}<${t.parent ?? ''}`)).toEqual(['i<', 'c7<i', 'w8<i', 'c8<w8']);
-    const kept = list.filter((t) => t.iterate?.state !== 'over');
-    expect(withoutOver(kept, () => false)).toBe(kept);
-  });
-
-  it('lists an iteration’s answer to the person while its other agents work on', () => {
-    const main = makeTopic({ id: 'i', live: true, stage: 'review', iterate: { id: 'abc123', role: 'main', row: { status: 'running', phase: 'work' } } as unknown as Topic['iterate'] });
-    const worker = makeTopic({ id: 'w', parent: 'i', live: true, running: true, iterate: { id: 'abc123', role: 'worker' } });
-    const topics = [main, worker];
-    const view = { topics, activeTopicId: '', onScreen: [], now: 1 };
-    expect(needsGroup(main, view)).toBe('review');
-    expect(needsGroup(main, { ...view, onScreen: ['i'] })).toBeNull();
-    expect(needsGroup({ ...main, iterate: undefined }, view)).toBeNull();
-  });
-
-  it('does not fold an iteration main topic for finished history while filtering', () => {
-    const main = makeTopic({
-      id: 'i',
-      title: 'Iteration · sample-app',
-      live: true,
-      iterate: {
-        id: 'abc123',
-        role: 'main',
-        row: { status: 'running', phase: 'rest', subagents: { total: 3, running: 0, finished: 3 } },
-      } as unknown as Topic['iterate'],
-    });
-    const view = { topics: [main], activeTopicId: '', onScreen: [], now: 1 };
-    const forest = buildTopicForest(view);
-    const unfiltered = buildTopicRows(forest, view, {}, null);
-    expect(unfiltered.rows[0]?.shut).toBe(true);
-    expect(unfiltered.rows[0]?.kids).toBe(0);
-
-    const filtered = buildTopicRows(forest, view, {}, { q: 'sample-app', sel: {}, sort: '', dir: '', open: false });
-    expect(filtered.filtering).toBe(true);
-    expect(filtered.rows[0]?.shut).toBe(false);
   });
 
   it('pins managed primary topic uniquely at the top across refreshes and filter toggles, folds work children, and preserves starred order (B04)', () => {

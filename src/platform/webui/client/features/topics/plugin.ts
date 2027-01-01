@@ -38,12 +38,6 @@ import {
   managedFinishedBadge,
   renderCompactFinishedRowHtml,
 } from './finished-rows.js';
-import {
-  effectiveFinishedCount,
-  FINISHED_INLINE_MAX,
-  IterateSubagentsStore,
-  renderFinishedSubagentRows,
-} from './iterate-subagents.js';
 import { createTopicPrefetcher, type TopicPrefetchDeps, type TopicPrefetcher } from './prefetch.js';
 import {
   createTopicRowInteraction,
@@ -108,8 +102,6 @@ export interface TopicsPluginDeps {
   readonly offSince?: (host: string) => number;
   readonly offTitle?: (host: string) => string;
   readonly onSelectTopic?: (id: string) => void;
-  /** Open an iteration sub-agent topic (live topic if still present, otherwise read-only history). */
-  readonly onOpenIterateSubagent?: (id: string, title?: string) => void;
   /** Open a topic at what it waits on: the end of its transcript, whatever the scroll was left at. */
   readonly onGoToWaiting?: (id: string) => void;
   readonly canOpenInNewTab?: () => boolean;
@@ -191,7 +183,6 @@ interface TopicsRuntime {
   olderOpen: boolean;
   managedCollapsedOpen: Record<string, boolean>;
   managedCollapsedLimit: Record<string, number>;
-  readonly iterSubagents: IterateSubagentsStore;
   toggleFold(topicId: string): void;
   paintAll(): void;
   refreshLocale(): void;
@@ -366,51 +357,6 @@ function collectShownChildren(
   return { end, shownChildren, shownLiveIds };
 }
 
-function appendMainFinishedSubagents(
-  rt: TopicsRuntime,
-  painted: ReturnType<typeof buildTopicRows>,
-  mainIdx: number,
-  pushTopicRow: (idx: number) => void,
-  items: RenderedTopicItem[],
-  liveTopicIds: ReadonlySet<string>,
-  icons: TopicIcons,
-  now: number,
-): number {
-  const row = painted.rows[mainIdx]!;
-  const t = row.t;
-  const iterRow = t.iterate?.row;
-  const finishedCount = iterRow?.subagents?.finished ?? 0;
-  if (painted.filtering || t.iterate?.role !== 'main' || row.shut || finishedCount <= 0) return mainIdx;
-  const iterId = t.iterate.id;
-  const { end, shownChildren, shownLiveIds } = collectShownChildren(painted.rows, mainIdx, row.depth, pushTopicRow);
-  const state = rt.iterSubagents.stateOf(iterId);
-  const effectiveCount = effectiveFinishedCount({
-    iterId,
-    iterRow,
-    expectedFinished: finishedCount,
-    shownChildren,
-    state,
-  });
-  if (effectiveCount > 0 && (effectiveCount <= FINISHED_INLINE_MAX || state.open)) {
-    rt.iterSubagents.ensureLoaded(iterId, finishedCount);
-  }
-  items.push(
-    ...renderFinishedSubagentRows({
-      iterId,
-      iterRow,
-      depth: row.depth + 1,
-      expectedFinished: finishedCount,
-      shownChildren,
-      shownLiveIds,
-      liveTopicIds,
-      state,
-      icons,
-      now,
-    }),
-  );
-  return end;
-}
-
 function renderManagedCollapsedChildHtml(
   child: Topic,
   depth: number,
@@ -526,8 +472,6 @@ function renderTopicRowsHtml(
   const offTitle = rt.deps.offTitle ?? ((host: string) => host);
   const byId = new Map<string, Topic>();
   for (const item of topics) byId.set(item.id, item);
-  const allTopics = rt.deps.getAllTopics ? rt.deps.getAllTopics() : topics;
-  const liveTopicIds = new Set(allTopics.map((item) => item.id));
   const ctx = {
     activeTopicId: view.activeTopicId,
     topics,
@@ -539,7 +483,6 @@ function renderTopicRowsHtml(
     offTitle,
     now: view.now,
     filtering: painted.filtering,
-    iterFinishedState: (iterId: string) => rt.iterSubagents.stateOf(iterId),
   };
   const items: RenderedTopicItem[] = [];
   let current: ListSection | null = null;
@@ -583,7 +526,6 @@ function renderTopicRowsHtml(
     olderAt(i);
     if (row.depth === 0) head(listSection(t, view));
     pushTopicRow(i);
-    i = appendMainFinishedSubagents(rt, painted, i, pushTopicRow, items, liveTopicIds, icons, view.now);
     i = appendManagedCollapsedTopics(rt, painted, tabForest, i, pushTopicRow, items, topics, ctx, icons);
   }
   olderAt(painted.rows.length);
@@ -825,7 +767,7 @@ class TopicsViewPanel implements TopicsViewInstance {
       batchBarHost: this.batchBarHost,
       rowSelector: '[data-topic]',
       getRowId: (row) => row.getAttribute('data-topic'),
-      ignoreSelector: '[data-rm],[data-fold],[data-older],[data-filter-clear],[data-swipe-act],[data-iter-finished-toggle],[data-iter-finished-more],[data-iter-subagent],[data-managed-collapsed-toggle],[data-managed-collapsed-more],[data-managed-finished-topic]',
+      ignoreSelector: '[data-rm],[data-fold],[data-older],[data-filter-clear],[data-swipe-act],[data-managed-collapsed-toggle],[data-managed-collapsed-more],[data-managed-finished-topic]',
       ctrlSelect: false,
       getBatchActions: (ids) => buildTopicsBatchActions(this.rt, ids, () => this.listNav.clearSelection()),
       onActivate: (id) => {
@@ -882,35 +824,6 @@ class TopicsViewPanel implements TopicsViewInstance {
       if (topicId) this.rt.openTopic(topicId);
       return;
     }
-    this.handleIterSubagentClick(e, el);
-  }
-
-  private handleIterSubagentClick(e: Event, el: Element): void {
-    const toggleBtn = el.closest<HTMLElement>('[data-iter-finished-toggle]');
-    if (toggleBtn) {
-      e.stopPropagation();
-      const iterId = toggleBtn.getAttribute('data-iter-finished-toggle');
-      if (iterId) {
-        const main = this.rt.getTopics().find((t) => t.iterate?.role === 'main' && t.iterate.id === iterId);
-        this.rt.iterSubagents.toggle(iterId, main?.iterate?.row?.subagents?.finished ?? 0);
-      }
-      return;
-    }
-    const moreBtn = el.closest<HTMLElement>('[data-iter-finished-more]');
-    if (moreBtn) {
-      e.stopPropagation();
-      const iterId = moreBtn.getAttribute('data-iter-finished-more');
-      if (iterId) this.rt.iterSubagents.loadMore(iterId);
-      return;
-    }
-    const subBtn = el.closest<HTMLElement>('[data-iter-subagent]');
-    if (!subBtn) return;
-    e.stopPropagation();
-    const topicId = subBtn.getAttribute('data-iter-subagent');
-    if (!topicId) return;
-    const title = subBtn.getAttribute('data-iter-subagent-title') ?? undefined;
-    if (this.rt.deps.onOpenIterateSubagent) this.rt.deps.onOpenIterateSubagent(topicId, title);
-    else this.rt.openTopic(topicId);
   }
 
   private createStarredFiles(files: StarredFilesDeps): StarredFiles {
@@ -1434,10 +1347,6 @@ export function createTopicsPlugin(deps: TopicsPluginDeps = {}): WebuiPlugin {
         olderOpen: false,
         managedCollapsedOpen: {},
         managedCollapsedLimit: {},
-        iterSubagents: new IterateSubagentsStore(
-          (path) => ctx.api.get(path),
-          () => rt.paintAll(),
-        ),
         toggleFold(topicId) {
           rt.folded[topicId] = rt.folded[topicId] === false;
           ctx.storage.set('folded', rt.folded);

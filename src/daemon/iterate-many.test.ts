@@ -14,8 +14,8 @@ const LANDS: Partial<IterateSettings> = { merge: 'paths', paths: ['src'] };
 const of = (w: World, id: string): Iteration => w.service.get(id)!;
 const copy = (w: World, id: string, name: string): string => path.join(of(w, id).home, name);
 const landed = (w: World, id: string): number => of(w, id).recent.filter((r) => r.outcome === 'landed').length;
-const hand = (w: World, id: string, desk: Desk, words: string[], text: string): Promise<unknown> =>
-  w.service.handle(w.service.keyOf(of(w, id), desk), { kind: 'iterate-hand-in', words, text }, false);
+const hand = (w: World, id: string, desk: Desk, words: string[], text: string, n?: number): Promise<unknown> =>
+  w.service.handle(w.service.keyOf(of(w, id), desk, n), { kind: 'iterate-hand-in', words, text }, false);
 const row = (w: World, id: string) => w.panel.list().rows.find((r) => r.id === id)!;
 const everybody = (w: World, ids: readonly string[]): Record<string, string> => Object.fromEntries(ids.map((id) => [of(w, id).name, `${of(w, id).status} ${of(w, id).pause?.note ?? ''}`.trim()]));
 
@@ -131,9 +131,9 @@ describe('several iterations of one project', () => {
       const { home, name } = of(w, b);
       w.commit(path.join(home, turn.n === 1 || lines === 1 ? 'work' : 'work-2'), { [`src/${name}-${turn.n}.ts`]: 'x\n' }, `${name} ${turn.n}`);
     };
-    w.acts.reviewer = ({ n }) => {
+    w.acts.reviewer = async ({ n }) => {
       fs.writeFileSync(path.join(of(w, b).home, 'evidence', `${n}-1`, 'seen.txt'), 'it works\n');
-      return `${'```'}iterate verdict pass\nit works\n${'```'}`;
+      await hand(w, b, 'reviewer', ['verdict', 'pass'], 'it works', n);
     };
     await start(w, b);
     const merging = (): number => of(w, b).lines.filter((l) => l.phase === 'merge').length;
@@ -144,7 +144,9 @@ describe('several iterations of one project', () => {
     expect(await w.panel.op(b, { op: 'add', text: 'theirs' })).toMatchObject({ ok: true });
     await w.until(() => w.sent.filter((s) => s.id === b && s.role === 'pick').length > picked && !of(w, b).pick, 'that written out');
     const main = w.service.keyOf(of(w, b), 'main')!;
-    w.turn(main, () => `${'```'}iterate add\nmore of it\n${'```'}`);
+    w.turn(main, async () => {
+      await hand(w, b, 'main', ['add'], 'more of it');
+    });
     w.service.personWrote(main, { text: 'more', attachments: [] });
     await w.until(() => of(w, b).talk === undefined, 'what was said taken');
     expect(of(w, b).entries.some((e) => (e.words ?? e.title).includes('more of it'))).toBe(true);

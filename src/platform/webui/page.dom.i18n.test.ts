@@ -92,7 +92,6 @@ describe('webui page: the title over a view', () => {
     { view: 'topics', key: 'sidebar.topics', part: 'sidebar' },
     { view: 'schedules', key: 'sideTasks.tabScheduled', part: 'secondary' },
     { view: 'schedule-sessions', key: 'sideTasks.sessionsTitle', part: 'secondary' },
-    { view: 'iterate', key: 'iter.title', part: 'secondary' },
     { view: 'notifications', key: 'notifications.title', part: 'secondary' },
     { view: 'changes', key: 'git.title', part: 'secondary' },
     { view: 'skills', key: 'skills.title', part: 'secondary', moved: 'Secondary' },
@@ -218,7 +217,6 @@ describe('webui page: the names on the icons and buttons', () => {
     changes: 'git.title',
     schedules: 'sideTasks.tabScheduled',
     'schedule-sessions': 'sideTasks.sessions',
-    iterate: 'iter.title',
     notifications: 'notifications.title',
   } as const;
   /** Two topics that wait for the person, for the count on Topics. */

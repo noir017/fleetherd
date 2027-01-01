@@ -57,10 +57,6 @@ schedule:                     # 可选
 access:
   allowFrom: ["discord-main:123456"]   # <实例id>:userId；留空 = 任何人
 
-iterate:                      # 可选；迭代里没单独指定智能体时，由谁做什么
-  worker: { agent: codex }    # main | worker | reviewer；不写就用 routing.default
-  reviewer: { agent: ag, model: gemini-3.8-flash-high, effort: high }
-
 skills:                       # 可选；自管技能共用的 git 仓库
   repo: ssh://git@git.example:22/you/agent-skills.git
 
@@ -78,7 +74,7 @@ workdir:                      # 可选；目录选择菜单（/cd、/new）
 见[网页端](web-ui.md)，`title:` 见[话题命名](topic-names.md)，`voice:` 见[语音消息](voice.md)，`hosts:` 和
 `agents[].host` 见[远程主机](remote-hosts.md)，`agents[].hooks` 见
 [智能体](agents.md#启动前钩子)，`skills:` 见[技能](skills.md)，`delegation:` 见
-[子代理](sub-agents.md)，`iterate:` 见[迭代](iterations.md)，`mcp:` 见[外部调用方](external-mcp.md)，`plugins:`（默认关闭）见[网关插件](gateway-plugins.md)。
+[子代理](sub-agents.md)，`mcp:` 见[外部调用方](external-mcp.md)，`plugins:`（默认关闭）见[网关插件](gateway-plugins.md)。
 其中几项也能在聊天里直接改、不用重启——见[在聊天里改配置](settings.md)。
 
 ## 网关插件与新版迭代插件
@@ -97,7 +93,7 @@ plugins:
 > 启用插件就是信任它：插件以网关同一系统账号运行代码，插件自己的页面脚本不经人点也能启动迭代。
 
 - **插件参数存放位置**：声明了全局参数的网关插件，其运行参数独立保存在 `<配置目录>/plugin-settings.json`（`0600`），通过网页端「网关插件」管理页修改，不写回 `config.yaml`。秘密项只保存 `{ "$env": "VAR" }` 引用（实际值从 `<配置目录>/.env` 或守护进程环境读取，不落盘明文）。插件连续失败或遇到不可重试错误被自动停用后，排除原因并执行 `/reload`（或发 `SIGHUP`）即可清零计数并重新启动。
-- **迭代插件的参数与默认值**：`iteration` 插件不在 `plugin-settings.json` 中设全局参数，每个迭代在网页端「迭代」页新建，保存在 `<配置目录>/plugin-data/iteration/files/iteration-v2.db`。4.5.0 之前建的迭代（`files/store/iteration.db`）不迁移，旧版内置 `iterate:` 照旧可用。新建页默认值：
+- **迭代插件的参数与默认值**：`iteration` 插件不在 `plugin-settings.json` 中设全局参数，每个迭代在网页端「迭代」页新建，保存在 `<配置目录>/plugin-data/iteration/files/iteration-v2.db`。4.5.0 之前建的迭代（`files/store/iteration.db`）不迁移，旧版内置迭代的网页入口、命令与外部 MCP 工具已下线。新建页默认值：
   - 位置：git 仓库（`targetBranch: main`；启动时在仓库里打 tag `iteration/<id>/start`，不克隆；每件任务在 `.worktrees/` 下有自己的 worktree，会话开在仓库根目录），或普通目录（任务一件接一件，回复就是成果）。目录必须在某个 agent 的工作目录里。
   - `concurrency: 2`（并发名额空出时先看优先级，同一优先级下待验收任务排在待开工任务前面，同类之间仍按位置排序），验收 `all`（`all` | `pick` | `none`；结论用 `iterations verify` 或绑定工具 `verify` 交，外部 MCP 调用方仍用 `plugins` 调 `manage.verify`），接收 `pick`（`auto` | `pick` | `all`），计划审核 `first`（`auto` | `first` | `each`），返工上限 `3`。
   - 可选：主 Agent（你写的指令、按时间复盘间隔 `wakeEveryMinutes`、按完成任务数复盘间隔 `reviewEveryTasks`（各自设 `0` 关闭）、卡住唤醒开关 `wakeOnStuck`（默认开启）与主对话空闲自动清空上下文时间 `idleResetMinutes`（分钟，留空或 `0` 关闭））和定时（cron 表达式加每次触发要加的任务）。

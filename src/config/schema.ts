@@ -988,12 +988,18 @@ export const ConfigSchema = z
                  * shows in a topic it may act from.
                  */
                 tools: z
-                  .array(z.enum(['skills', 'tasks', 'sessions', 'fetch_file', 'schedule', 'send_file', 'messages', 'gateway', 'iterate', 'plugins']))
-                  .min(1),
+                  .array(
+                    z.union([
+                      z.enum(['skills', 'tasks', 'sessions', 'fetch_file', 'schedule', 'send_file', 'messages', 'gateway', 'plugins']),
+                      z.literal('iterate'),
+                    ])
+                  )
+                  .min(1)
+                  .transform((list) => list.filter((t) => t !== 'iterate')),
                 /**
                  * Opt-in full trust for callers operated by the user (e.g. a hosted web agent behind
                  * a private MCP proxy): unlocks `tasks` send and `delegation.confirm` on hosted
-                 * topics, `skills` writes, and the `schedule` / `send_file` / `messages` / `gateway` / `iterate` / `plugins`
+                 * topics, `skills` writes, and the `schedule` / `send_file` / `messages` / `gateway` / `plugins`
                  * tools. Defaults to false (read-only + confirmation-gated proposals).
                  */
                 trusted: z.boolean().optional(),
@@ -1425,7 +1431,7 @@ function checkMcp(
   const issue = (path: Array<string | number>, message: string): void =>
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['mcp', ...path], message });
   const seen = new Set<string>();
-  const trustedOnly = new Set(['schedule', 'send_file', 'messages', 'gateway', 'iterate', 'plugins']);
+  const trustedOnly = new Set(['schedule', 'send_file', 'messages', 'gateway', 'plugins']);
   mcp.callers.forEach((c, i) => {
     if (seen.has(c.name)) issue(['callers', i, 'name'], `caller "${c.name}" is listed twice`);
     seen.add(c.name);
@@ -1537,4 +1543,23 @@ export function removedApiAgentWarnings(cfg: Pick<UserConfig, 'agents'>): string
       (a) =>
         `[config] ⚠️  agent "${a.id}" uses \`fleetherd api-agent\`, which has been removed; you can remove it from config.yaml`
     );
+}
+
+export function removedMcpToolWarnings(raw: unknown): string[] {
+  if (!raw || typeof raw !== 'object') return [];
+  const mcp = (raw as { mcp?: unknown }).mcp;
+  if (!mcp || typeof mcp !== 'object') return [];
+  const callers = (mcp as { callers?: unknown }).callers;
+  if (!Array.isArray(callers)) return [];
+  const out: string[] = [];
+  for (const caller of callers) {
+    if (!caller || typeof caller !== 'object') continue;
+    const { name, tools } = caller as { name?: unknown; tools?: unknown };
+    if (typeof name === 'string' && Array.isArray(tools) && tools.includes('iterate')) {
+      out.push(
+        `[config] ⚠️  mcp.callers["${name}"].tools lists "iterate", which has been removed and is ignored; you can remove it from config.yaml`
+      );
+    }
+  }
+  return out;
 }

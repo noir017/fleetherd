@@ -32,7 +32,7 @@ This module imports nothing from the project except `types.ts` and `legacy-name.
 |---|---|
 | `commands.ts` | `REVERSE_COMMANDS` — the single source of truth for the command catalog |
 | `tools.ts` | `NATIVE_TOOLS` — the commands an agent also gets as native tools, as views of their specs |
-| `external-tools.ts` | The external MCP entrance's tools (`skills`, `tasks`, `sessions`, `fetch_file`, and trusted-only `schedule`, `send_file`, `messages`, `gateway`, `iterate`), as views of the same specs |
+| `external-tools.ts` | The external MCP entrance's tools (`skills`, `tasks`, `sessions`, `fetch_file`, and trusted-only `schedule`, `send_file`, `messages`, `gateway`, `plugins`), as views of the same specs |
 | `mcp-rpc.ts` | MCP's JSON-RPC half (initialize, ping, tools/list, tools/call), shared by `fleetherd mcp` on stdio and the external entrance over HTTP |
 | `protocol.ts` | The `IpcAction` union + its zod validation schema |
 | `server.ts` | Daemon-side socket server |
@@ -67,8 +67,7 @@ front door rather than a command of its own.)
 The catalog: `send-message`, `reply`, `edit-message`, `send-file`, `fetch-file` (a web UI
 `f/<id>` file, written where the agent runs — `daemon/fetch-file.ts`), `react`, `delete`,
 `fetch-messages`, `create-thread`, `ask`, `voice-log`, `channels`, `sessions`, `schedule`, the
-sub-agent `task-*` commands, `iterate` (what an iteration's agents hand in, the main agent's status
-page, and read-only `list` / `show` / `page` / `records`), `reload`, `pods` / `pod-add` / `pod-remove`
+sub-agent `task-*` commands, `plugin-actions` / `plugin-call`, `reload`, `pods` / `pod-add` / `pod-remove`
 (the machines agents run on, `daemon/pod-admin.ts`), and `skills` (the gateway's own skills: list, show, create, patch,
 archive, history, revert — `daemon/skills-store.ts`, each write a commit in the skills repository).
 

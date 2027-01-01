@@ -8,7 +8,7 @@ import {
   type ConversationAddress,
 } from '../core/conversation.js';
 import { DEFAULT_LIST_LIMIT, DEFAULT_SEARCH_LIMIT, type HistoryStore } from '../history/store.js';
-import type { FetchFileResult, IpcAction, IterateAskedAction, IterateListAskedAction, PluginActionsResult, PluginCallResult, PluginCliSpecResult, PluginToolsResult, ScheduleOpResult, ScheduleTaskView, VoiceLogResult } from '../ipc/protocol.js';
+import type { FetchFileResult, IpcAction, PluginActionsResult, PluginCallResult, PluginCliSpecResult, PluginToolsResult, ScheduleOpResult, ScheduleTaskView, VoiceLogResult } from '../ipc/protocol.js';
 import { PRIVATE_NO_SKILLS } from '../ipc/tools.js';
 import {
   DEFAULT_ASK_TIMEOUT_MS as PROTOCOL_DEFAULT_ASK_TIMEOUT_MS,
@@ -18,7 +18,6 @@ import type { PlatformAdapter } from '../platform/adapter.js';
 import type { ConversationId } from '../types.js';
 import { sendBytesAsFile } from './agent-files.js';
 import { deliverCrossSession, type CrossSessionSource } from './cross-session.js';
-import { askIteration } from './iterate-asked.js';
 import { hostFileTarget, localFileTarget, placeFetchedFile } from './fetch-file.js';
 import { RELOAD_POD_TIMEOUT_MS, type DaemonContext } from './daemon-context.js';
 import { questionCard } from './daemon-menus.js';
@@ -106,11 +105,8 @@ const isPluginAction = (a: IpcAction): a is PluginAction =>
   a.kind === 'plugin-manage';
 
 type TaskAction = Extract<IpcAction, { kind: `task-${string}` }>;
-type IterateAction = Extract<IpcAction, { kind: `iterate-${string}` }>;
-/** Commands about the asking conversation's own part in something: its sub-agents, or an iteration. */
-const isOwnAction = (a: IpcAction): a is TaskAction | IterateAction => a.kind.startsWith('task-') || a.kind.startsWith('iterate-');
-const isTaskAction = (a: TaskAction | IterateAction): a is TaskAction => a.kind.startsWith('task-');
-const isAsked = (a: IterateAction): a is IterateAskedAction => a.kind === 'iterate-set' || a.kind === 'iterate-new' || a.kind === 'iterate-start' || a.kind === 'iterate-resume' || a.kind === 'iterate-op';
+/** Commands about the asking conversation's own sub-agents. */
+const isOwnAction = (a: IpcAction): a is TaskAction => a.kind.startsWith('task-');
 
 const SKILL_READS = ['list', 'search', 'categories', 'show', 'history'] as const;
 type SkillRead = (typeof SKILL_READS)[number];
@@ -474,17 +470,8 @@ export class DaemonReverse {
     return { threadId: formatAddress((await platform.createThread({ address, messageId: action.messageId }, action.name)).address) };
   }
 
-  private dispatchOwn(action: TaskAction | IterateAction, source: CrossSessionSource): Promise<unknown> {
-    if (isTaskAction(action)) return this.ctx.delegation.handle(source.conversationId, action);
-    const { iterates } = this.ctx;
-    if (!iterates) throw new Error('iterations are not enabled in this daemon');
-    if (isAsked(action)) return askIteration({ ...this.ctx, iterates }, action, source);
-    if (action.kind === 'iterate-hand-in' && action.id !== undefined) {
-      const seat = source.conversationId === undefined ? undefined : iterates.roleOf(source.conversationId);
-      const ownMain = seat?.role === 'main' && seat.id === action.id && iterates.topics.sits(seat, source.conversationId!);
-      if (!ownMain) return askIteration({ ...this.ctx, iterates }, action as IterateListAskedAction, source);
-    }
-    return iterates.handle(source.conversationId, action, source.external);
+  private dispatchOwn(action: TaskAction, source: CrossSessionSource): Promise<unknown> {
+    return this.ctx.delegation.handle(source.conversationId, action);
   }
 
   private dispatchSessions(action: SessionsAction, source: CrossSessionSource): unknown {
@@ -564,16 +551,16 @@ export class DaemonReverse {
         if (!caller) throw noConversation(external);
         const platform = this.lastResolvedPlatform ?? this.ctx.registry.platformFor(caller);
         if (!platform) throw new Error('cannot resolve the platform for this conversation');
-        const { kind: _kind, channelId, iterate, ...input } = action;
-        return changed(await schedules.add(input, caller, { platform, address, typed: channelId }, { channel: channelId !== undefined, external }, iterate), external);
+        const { kind: _kind, channelId, ...input } = action;
+        return changed(await schedules.add(input, caller, { platform, address, typed: channelId }, { channel: channelId !== undefined, external }), external);
       }
       case 'schedule-edit': {
         if (!caller) throw noConversation(external);
-        const { kind: _kind, id: taskId, channelId, iterate, ...input } = action;
-        if (channelId === undefined) return changed(await schedules.edit(taskId, input, caller, undefined, external, iterate), external);
+        const { kind: _kind, id: taskId, channelId, ...input } = action;
+        if (channelId === undefined) return changed(await schedules.edit(taskId, input, caller, undefined, external), external);
         const platform = this.lastResolvedPlatform ?? this.ctx.registry.platformFor(caller);
         if (!platform) throw new Error('cannot resolve the platform for this conversation');
-        return changed(await schedules.edit(taskId, input, caller, { platform, address, typed: channelId }, external, iterate), external);
+        return changed(await schedules.edit(taskId, input, caller, { platform, address, typed: channelId }, external), external);
       }
       case 'schedule-list':
         return schedules.list(caller, action.id, action.archived);
