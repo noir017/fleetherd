@@ -289,6 +289,9 @@ func (e *Engine) advance(ctx context.Context, iid string) error {
 		if err := e.stepRuns(ctx, it); err != nil {
 			return err
 		}
+		if err := e.stepManagerReports(ctx, it); err != nil {
+			return err
+		}
 		if err := e.stepTopicVisibilities(ctx, it); err != nil {
 			return err
 		}
@@ -301,6 +304,9 @@ func (e *Engine) advance(ctx context.Context, iid string) error {
 	}
 	e.stepMainTopic(ctx, it)
 	if err := e.stepRuns(ctx, it); err != nil {
+		return err
+	}
+	if err := e.stepManagerReports(ctx, it); err != nil {
 		return err
 	}
 	if err := e.stepSchedules(ctx, it); err != nil {

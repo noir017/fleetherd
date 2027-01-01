@@ -71,6 +71,8 @@ type fakeGateway struct {
 	cardHook     func(p sdk.PostCardParams) error
 	statusCalls  []sdk.SetTopicStatusParams
 	statusErr    func(p sdk.SetTopicStatusParams) error
+	sendHook     func(p sdk.SendTopicMessageParams) error
+	sendCalls    []sdk.SendTopicMessageParams
 }
 
 func (g *fakeGateway) UpsertTrigger(_ context.Context, p sdk.UpsertTriggerParams) (sdk.UpsertTriggerResult, error) {
@@ -123,6 +125,14 @@ type fakeTopic struct {
 	paused                     bool
 	takenOver                  bool
 	stopCh                     chan struct{}
+	queued                     []queuedTurn
+}
+
+type queuedTurn struct {
+	turn   *sdk.TopicTurnRecord
+	place  string
+	text   string
+	stopCh chan struct{}
 }
 
 type prompt struct{ topic, key, agent, model, text, grant string }
@@ -575,6 +585,15 @@ func (g *fakeGateway) PostCard(_ context.Context, p sdk.PostCardParams) (sdk.Pos
 
 func (g *fakeGateway) SendTopicMessage(_ context.Context, p sdk.SendTopicMessageParams, _ ...sdk.CallOptions) (sdk.SendTopicMessageResult, error) {
 	g.mu.Lock()
+	g.sendCalls = append(g.sendCalls, p)
+	if g.sendHook != nil {
+		hook := g.sendHook
+		g.mu.Unlock()
+		if err := hook(p); err != nil {
+			return sdk.SendTopicMessageResult{}, err
+		}
+		g.mu.Lock()
+	}
 	if old, ok := g.ledger["send:"+p.OperationID]; ok {
 		g.mu.Unlock()
 		return old.(sdk.SendTopicMessageResult), nil
@@ -588,7 +607,7 @@ func (g *fakeGateway) SendTopicMessage(_ context.Context, p sdk.SendTopicMessage
 		g.mu.Unlock()
 		return sdk.SendTopicMessageResult{}, sdk.NewRPCError(sdk.ErrCodePermissionDenied, "topic is paused", json.RawMessage(`{"reason":"control_blocked"}`))
 	}
-	if gr, ok := g.grants[p.GrantID]; g.strictGrants && p.InboundID == "" && (!ok || !slicesContains(gr.Agents, tp.agent)) {
+	if gr, ok := g.grants[p.GrantID]; g.strictGrants && tp.role == sdk.ManagedTopicRoleWork && p.InboundID == "" && (!ok || !slicesContains(gr.Agents, tp.agent)) {
 		g.mu.Unlock()
 		return sdk.SendTopicMessageResult{}, sdk.NewRPCError(sdk.ErrCodePermissionDenied, "grant "+p.GrantID+" does not name "+tp.agent, nil)
 	}
@@ -626,9 +645,7 @@ func (g *fakeGateway) SendTopicMessage(_ context.Context, p sdk.SendTopicMessage
 	turn := &sdk.TopicTurnRecord{TurnID: fmt.Sprintf("turn-%s-%d", tp.id, seq), TopicID: tp.id, AgentID: tp.agent, Source: source,
 		Status: sdk.TopicTurnStatusRunning, StartedAt: nowFn().UnixMilli(), TurnSeq: seq}
 	tp.turns = append(tp.turns, turn)
-	tp.busy = true
 	stopCh := make(chan struct{})
-	tp.stopCh = stopCh
 	if p.ChangesDir != "" {
 		tp.changesDir = p.ChangesDir
 	}
@@ -639,57 +656,90 @@ func (g *fakeGateway) SendTopicMessage(_ context.Context, p sdk.SendTopicMessage
 		tp.place = tp.cwd
 	}
 	place := tp.place
-	res := sdk.SendTopicMessageResult{TopicID: tp.id, TurnID: turn.TurnID, Status: "started"}
+	wasBusy := tp.busy
+	status := "started"
+	if p.Queue && wasBusy {
+		status = "queued"
+		tp.queued = append(tp.queued, queuedTurn{turn: turn, place: place, text: text, stopCh: stopCh})
+	} else {
+		tp.busy = true
+		tp.stopCh = stopCh
+	}
+	res := sdk.SendTopicMessageResult{TopicID: tp.id, TurnID: turn.TurnID, Status: status}
 	g.remember("send:"+p.OperationID, res)
 	crash := g.maybeCrash("send", g.sends)
-	agent, hold := g.agent, g.holdTurn
 	g.mu.Unlock()
-	go func() {
+	if status != "queued" {
+		go g.runTurn(tp, queuedTurn{turn: turn, place: place, text: text, stopCh: stopCh})
+	}
+	return res, crash
+}
+
+func (g *fakeGateway) runTurn(tp *fakeTopic, item queuedTurn) {
+	for {
+		g.mu.Lock()
+		agent, hold := g.agent, g.holdTurn
+		nowFn := g.now
+		if nowFn == nil {
+			nowFn = time.Now
+		}
+		g.mu.Unlock()
 		stopped := false
 		if hold != nil {
 			select {
 			case <-hold:
-			case <-stopCh:
+			case <-item.stopCh:
 				stopped = true
 			}
 		}
 		var reply string
 		var err error
 		if !stopped {
-			reply, err = agent(tp.id, place, text)
+			reply, err = agent(tp.id, item.place, item.text)
 		}
 		g.mu.Lock()
-		if tp.stopCh == stopCh {
+		if tp.stopCh == item.stopCh {
 			tp.stopCh = nil
 		}
 		if stopped {
-			turn.Status, turn.EndedAt, turn.Error = sdk.TopicTurnStatusStopped, nowFn().UnixMilli(), "paused by plugin"
+			item.turn.Status, item.turn.EndedAt, item.turn.Error = sdk.TopicTurnStatusStopped, nowFn().UnixMilli(), "paused by plugin"
 		} else {
-			turn.Status, turn.EndedAt = sdk.TopicTurnStatusDone, nowFn().UnixMilli()
+			item.turn.Status, item.turn.EndedAt = sdk.TopicTurnStatusDone, nowFn().UnixMilli()
 			if err != nil {
-				turn.Status, turn.Error = sdk.TopicTurnStatusFailed, err.Error()
+				item.turn.Status, item.turn.Error = sdk.TopicTurnStatusFailed, err.Error()
 				var te *turnErr
 				if errors.As(err, &te) && te.reason != "" {
-					turn.FailureReason = te.reason
+					item.turn.FailureReason = te.reason
 				}
 			}
 		}
 		if g.usage != nil {
-			turn.Usage = g.usage(tp.id, tp.agent, turn.TurnSeq)
+			item.turn.Usage = g.usage(tp.id, tp.agent, item.turn.TurnSeq)
 		}
 		bg := tp.bgTasks
-		turn.BackgroundTasks = &bg
-		tp.replies[turn.TurnSeq] = reply
-		tp.busy = false
+		item.turn.BackgroundTasks = &bg
+		tp.replies[item.turn.TurnSeq] = reply
 		g.live--
 		sink := g.sink
-		rec := *turn
+		rec := *item.turn
+		var next *queuedTurn
+		if len(tp.queued) > 0 {
+			q := tp.queued[0]
+			tp.queued = tp.queued[1:]
+			tp.stopCh = q.stopCh
+			next = &q
+		} else {
+			tp.busy = false
+		}
 		g.mu.Unlock()
 		if sink != nil {
 			sink(fmt.Sprintf("evt-%s-%d", tp.id, rec.TurnSeq), rec)
 		}
-	}()
-	return res, crash
+		if next == nil {
+			return
+		}
+		item = *next
+	}
 }
 
 func (g *fakeGateway) ControlTopic(_ context.Context, p sdk.ControlTopicParams, _ ...sdk.CallOptions) (sdk.ControlTopicResult, error) {
