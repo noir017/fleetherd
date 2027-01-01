@@ -67,11 +67,19 @@ function countingStore(dir: string): TranscriptStore & {
   };
 }
 
-function eagerStore(dir: string): TranscriptStore {
+function eagerStore(dir: string): TranscriptStore & {
+  savePromises: Promise<boolean | void>[];
+} {
   const real = diskTranscriptStore(dir);
+  const savePromises: Promise<boolean | void>[] = [];
   return {
+    savePromises,
     load: () => real.load(),
-    save: (topicId, messages) => real.save(topicId, messages),
+    save: (topicId, messages) => {
+      const p = real.save(topicId, messages);
+      savePromises.push(p);
+      return p;
+    },
     saveNow: (topicId, messages) => real.saveNow(topicId, messages),
     drop: (topicId) => real.drop(topicId),
   };
@@ -547,16 +555,17 @@ describe('idle topic transcript unloading', () => {
       const bootPair = () => {
         const tsRef = new TopicStore(topicsFileRef, 20);
         const rRef = new WebRoom(INSTANCE, tsRef);
-        rRef.useTranscripts(eagerStore(txRef));
+        const sRef = eagerStore(txRef);
+        rRef.useTranscripts(sRef);
 
         const tsTest = new TopicStore(topicsFileTest, 20);
         const rTest = new WebRoom(INSTANCE, tsTest);
         const sTest = countingStore(txTest);
         rTest.useTranscripts(sTest);
-        return { tsRef, tsTest, rRef, rTest, sTest };
+        return { tsRef, tsTest, rRef, rTest, sRef, sTest };
       };
 
-      let { tsRef, tsTest, rRef, rTest, sTest } = bootPair();
+      let { tsRef, tsTest, rRef, rTest, sRef, sTest } = bootPair();
       const topicIds: string[] = [];
       const lastIdsRef = new Map<string, string>();
       const lastIdsTest = new Map<string, string>();
@@ -623,7 +632,10 @@ describe('idle topic transcript unloading', () => {
         } else if (pick < 0.78) {
           // Flush writes, advance time past IDLE_UNLOAD_MS, and unload idle topics on rTest only
           await vi.advanceTimersByTimeAsync(4_000);
-          await flushWrites(rTest, sTest.savePromises);
+          await Promise.all([
+            flushWrites(rRef, sRef.savePromises),
+            flushWrites(rTest, sTest.savePromises),
+          ]);
           now = Date.now() + IDLE_UNLOAD_MS + 5_000;
           vi.setSystemTime(now);
           unloadedTotal += rTest.unloadIdle();
@@ -637,11 +649,15 @@ describe('idle topic transcript unloading', () => {
           }
         } else {
           // Restart both
+          await Promise.all([
+            flushWrites(rRef, sRef.savePromises),
+            flushWrites(rTest, sTest.savePromises),
+          ]);
           rRef.dispose();
           rTest.dispose();
           now = Date.now() + 5_000;
           vi.setSystemTime(now);
-          ({ tsRef, tsTest, rRef, rTest, sTest } = bootPair());
+          ({ tsRef, tsTest, rRef, rTest, sRef, sTest } = bootPair());
           lastIdsRef.clear();
           lastIdsTest.clear();
         }
@@ -653,6 +669,10 @@ describe('idle topic transcript unloading', () => {
         compareViews(rRef, rTest, tid);
       }
 
+      await Promise.all([
+        flushWrites(rRef, sRef.savePromises),
+        flushWrites(rTest, sTest.savePromises),
+      ]);
       rRef.dispose();
       rTest.dispose();
       expect(snapshotFiles(txTest)).toEqual(snapshotFiles(txRef));
@@ -675,7 +695,8 @@ describe('idle topic transcript unloading', () => {
 
     const tsCtrl = new TopicStore(path.join(dirCtrl, 'topics.json'), 30);
     const rCtrl = new WebRoom(INSTANCE, tsCtrl);
-    rCtrl.useTranscripts(eagerStore(txCtrl));
+    const sCtrl = eagerStore(txCtrl);
+    rCtrl.useTranscripts(sCtrl);
 
     const tsTest = new TopicStore(path.join(dirTest, 'topics.json'), 30);
     const rTest = new WebRoom(INSTANCE, tsTest);
@@ -697,7 +718,10 @@ describe('idle topic transcript unloading', () => {
 
     // Wait for routine async write (KEEP_MS) so files are on disk, then unload t1/t2 in rTest
     await vi.advanceTimersByTimeAsync(5_000);
-    await flushWrites(rTest, sTest.savePromises);
+    await Promise.all([
+      flushWrites(rCtrl, sCtrl.savePromises),
+      flushWrites(rTest, sTest.savePromises),
+    ]);
     vi.setSystemTime(Date.now() + IDLE_UNLOAD_MS + 1_000);
     expect(rTest.unloadIdle()).toBe(2);
 
@@ -705,7 +729,10 @@ describe('idle topic transcript unloading', () => {
     rCtrl.post(t2, { own: false, html: '<p>after unload</p>' }, 'after unload');
     rTest.post(t2, { own: false, html: '<p>after unload</p>' }, 'after unload');
     await vi.advanceTimersByTimeAsync(5_000);
-    await flushWrites(rTest, sTest.savePromises);
+    await Promise.all([
+      flushWrites(rCtrl, sCtrl.savePromises),
+      flushWrites(rTest, sTest.savePromises),
+    ]);
     tsCtrl.save();
     tsTest.save();
     fs.writeFileSync(path.join(txTest, `${t2}.json.tmp`), '[{"partial":', 'utf8');
