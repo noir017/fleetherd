@@ -248,10 +248,30 @@ export class PluginInstructionsStore {
   private readonly clock: { readonly now: () => number };
   private readonly cache = new Map<string, StoredPluginInstructions>();
   private readonly files = new Map<string, StateFile>();
+  private readonly defaults = new Map<string, { readonly content: string; readonly sha256: string }>();
 
   constructor(options: PluginInstructionsStoreOptions) {
     this.baseDir = options.baseDir;
     this.clock = options.clock ?? { now: () => Date.now() };
+  }
+
+  /** Register a plugin's built-in default behavioral instructions (shown at v0 and restored on rollback to v0). */
+  registerDefault(pluginId: string, content: string | undefined): void {
+    if (content === undefined || content.trim() === '') {
+      this.defaults.delete(pluginId);
+      return;
+    }
+    const checked = validateInstructionText(content);
+    if (!checked.ok) return;
+    this.defaults.set(pluginId, { content: checked.text, sha256: checked.sha256 });
+  }
+
+  private effectiveActive(pluginId: string, state: StoredPluginInstructions): { readonly content: string; readonly sha256: string } {
+    if (state.activeVersion === 0 && state.versions.length === 0) {
+      const def = this.defaults.get(pluginId);
+      if (def) return def;
+    }
+    return { content: state.activeContent, sha256: state.activeSha256 };
   }
 
   private stateFile(pluginId: string): StateFile {
@@ -303,11 +323,12 @@ export class PluginInstructionsStore {
 
   private toActiveView(pluginId: string, state: StoredPluginInstructions): ActiveInstructionsView {
     const pendingCount = state.proposals.filter((p) => p.status === 'pending').length;
+    const effective = this.effectiveActive(pluginId, state);
     return {
       pluginId,
       activeVersion: state.activeVersion,
-      content: state.activeContent,
-      sha256: state.activeSha256,
+      content: effective.content,
+      sha256: effective.sha256,
       updatedAt: state.updatedAt,
       pendingCount,
     };
@@ -354,13 +375,14 @@ export class PluginInstructionsStore {
     }
     const now = this.clock.now();
     const ttlMs = clampTtlMs(input.ttlMs);
+    const current = this.effectiveActive(pluginId, state);
     const proposal: InstructionProposalRecord = {
       id: `prop_${randomBytes(6).toString('hex')}`,
       baseVersion: state.activeVersion,
-      baseSha256: state.activeSha256,
+      baseSha256: current.sha256,
       proposedContent: checked.text,
       proposedSha256: checked.sha256,
-      diff: buildInstructionDiff(state.activeContent, checked.text, state.activeVersion),
+      diff: buildInstructionDiff(current.content, checked.text, state.activeVersion),
       reason,
       proposer: input.proposer?.trim() || 'agent',
       proposerRole: input.proposerRole ?? 'main',
@@ -542,8 +564,9 @@ export class PluginInstructionsStore {
         error: `targetVersion must be an integer between 0 and ${state.activeVersion - 1}`,
       };
     }
-    let targetContent = '';
-    let targetSha = EMPTY_SHA256;
+    const def = this.defaults.get(pluginId);
+    let targetContent = def?.content ?? '';
+    let targetSha = def?.sha256 ?? EMPTY_SHA256;
     if (target > 0) {
       const found = state.versions.find((v) => v.version === target);
       if (!found) {

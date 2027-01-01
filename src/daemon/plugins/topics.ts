@@ -219,6 +219,9 @@ export interface PendingInboundItem {
   readonly thread?: string;
   readonly messageId: string;
   readonly at: number;
+  readonly attachments?: InboundMessage['attachments'];
+  readonly linkedFiles?: InboundMessage['linkedFiles'];
+  readonly linkedText?: string;
   consumed: boolean;
   dispatchedTurnId?: string;
 }
@@ -353,6 +356,10 @@ export interface PluginTopicManagerDeps {
     source: PluginTurnSource;
     sender: string;
     pluginId: string;
+    instructions?: string;
+    attachments?: InboundMessage['attachments'];
+    linkedFiles?: InboundMessage['linkedFiles'];
+    linkedText?: string;
     messageId?: string;
     model?: string;
     effort?: string;
@@ -529,6 +536,7 @@ const SendParamsSchema = z
   .object({
     topicId: z.string().min(1).max(256),
     text: z.string().min(1).max(65_536).optional(),
+    instructions: z.string().min(1).max(65_536).optional(),
     inboundId: z.string().min(1).max(128).optional(),
     agentId: AgentIdSchema.optional(),
     model: OptionalShortString,
@@ -1138,6 +1146,27 @@ function buildPermissionResolution(input: {
   };
 }
 
+function optionalManagedSendFields(
+  params: z.infer<typeof SendParamsSchema>,
+  extra: {
+    messageId?: string;
+    attachments?: InboundMessage['attachments'];
+    linkedFiles?: InboundMessage['linkedFiles'];
+    linkedText?: string;
+  }
+) {
+  return {
+    ...(params.instructions ? { instructions: params.instructions } : {}),
+    ...(extra.attachments?.length ? { attachments: extra.attachments } : {}),
+    ...(extra.linkedFiles?.length ? { linkedFiles: extra.linkedFiles } : {}),
+    ...(extra.linkedText !== undefined ? { linkedText: extra.linkedText } : {}),
+    ...(extra.messageId ? { messageId: extra.messageId } : {}),
+    ...(params.model ? { model: params.model } : {}),
+    ...(params.effort ? { effort: params.effort } : {}),
+    ...(params.queue ? { queue: true } : {}),
+  };
+}
+
 export class PluginTopicManager {
   private readonly clock: PluginTopicClock;
   private readonly confirmTimeoutMs: number;
@@ -1730,7 +1759,7 @@ export class PluginTopicManager {
 
     const resolved = this.resolveDispatchInput(topicId, params);
     if (resolved.deduplicated) return resolved.response;
-    const { source, sender, text, messageId, inboundItem } = resolved;
+    const { source, sender, text, messageId, inboundItem, attachments, linkedFiles, linkedText } = resolved;
 
     const targetAgentId = params.agentId ?? record.agent;
     this.assertAgentNotPrivate(targetAgentId);
@@ -1770,10 +1799,7 @@ export class PluginTopicManager {
         source,
         sender,
         pluginId,
-        ...(messageId ? { messageId } : {}),
-        ...(params.model ? { model: params.model } : {}),
-        ...(params.effort ? { effort: params.effort } : {}),
-        ...(params.queue ? { queue: true } : {}),
+        ...optionalManagedSendFields(params, { messageId, attachments, linkedFiles, linkedText }),
         assertOpen,
         goesIn: (id) => {
           assertOpen();
@@ -1863,6 +1889,9 @@ export class PluginTopicManager {
         text: string;
         messageId?: string;
         inboundItem?: PendingInboundItem;
+        attachments?: InboundMessage['attachments'];
+        linkedFiles?: InboundMessage['linkedFiles'];
+        linkedText?: string;
       } {
     if (params.inboundId !== undefined) {
       const inboundItem = (this.pendingInbounds.get(topicId) ?? []).find(
@@ -1887,6 +1916,9 @@ export class PluginTopicManager {
         text: inboundItem.text,
         messageId: inboundItem.messageId,
         inboundItem,
+        ...(inboundItem.attachments?.length ? { attachments: inboundItem.attachments } : {}),
+        ...(inboundItem.linkedFiles?.length ? { linkedFiles: inboundItem.linkedFiles } : {}),
+        ...(inboundItem.linkedText !== undefined ? { linkedText: inboundItem.linkedText } : {}),
       };
     }
     if (!params.text) invalidParams('text is required when inboundId is not provided');
@@ -2612,6 +2644,9 @@ export class PluginTopicManager {
       ...(msg.conversation.thread ? { thread: msg.conversation.thread } : {}),
       messageId: msg.messageId,
       at: msg.timestamp,
+      ...(msg.attachments?.length ? { attachments: msg.attachments } : {}),
+      ...(msg.linkedFiles?.length ? { linkedFiles: msg.linkedFiles } : {}),
+      ...(msg.linkedText !== undefined ? { linkedText: msg.linkedText } : {}),
       consumed: false,
     };
     const queue = this.pendingInbounds.get(topicId) ?? [];

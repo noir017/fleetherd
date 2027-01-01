@@ -237,6 +237,7 @@ export interface SendTopicMessageParams {
   readonly operationId: string;
   readonly topicId: string;
   readonly text?: string;
+  readonly instructions?: string;
   readonly inboundId?: string;
   readonly agentId?: string;
   readonly model?: string;

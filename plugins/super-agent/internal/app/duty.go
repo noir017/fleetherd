@@ -757,15 +757,19 @@ func (a *App) drainDutyQueue(ctx context.Context, nowMs int64) (drainResult, err
 			return rollback("reset_failed", mapSDKError(rerr))
 		}
 		rotated = true
+		a.clearInstructionsDelivered(ctx, dutyTopicID)
 	}
 
+	dutyInstrBlock, dutyInstrFP := a.instructionsForTopic(ctx, dutyTopicID)
 	prompt := a.formatDutyBatchPrompt(ctx, st, batchID, claimed)
-	if _, serr := p.SendTopicMessage(ctx, sdk.SendTopicMessageParams{
+	if sendRes, serr := p.SendTopicMessage(ctx, sdk.SendTopicMessageParams{
 		OperationID: a.nextOpID("duty-send"),
 		TopicID:     dutyTopicID,
-		Text:        prompt,
+		Text:        prependInstructions(dutyInstrBlock, prompt),
 	}); serr != nil {
 		return rollback("send_failed", mapSDKError(serr))
+	} else if !sendRes.Deduplicated && dutyInstrFP != "" {
+		a.markInstructionsDelivered(ctx, dutyTopicID, dutyInstrFP)
 	}
 
 	a.dutyMu.Lock()
@@ -820,7 +824,7 @@ func (a *App) formatDutyBatchPrompt(ctx context.Context, st *store.Store, batchI
 			b.WriteByte('\n')
 		}
 	}
-	b.WriteString("\nHandle these events using duty.notify (normal=ledger only, important=primary notice, urgent=push) and duty.intervene when guarded action is needed.")
+	b.WriteString("\nHandle these events by calling super-agent actions via `fleetherd plugin-call super-agent <action> '<json>'` (or the `plugins` tool with `op: \"call\"`, `plugin: \"super-agent\"` when no shell is available; list schemas with `fleetherd plugin-actions super-agent` / `plugins` `op: \"actions\"`): use `duty.notify` (normal=ledger only, important=primary notice, urgent=push) and `duty.intervene` when guarded action is needed.")
 	return b.String()
 }
 

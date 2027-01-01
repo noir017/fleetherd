@@ -1199,6 +1199,7 @@ export class GatewayPluginSupervisor {
     const desired = this.buildDesired(resolved.entries);
     for (const item of desired.startable) {
       this.settingsStore.registerManifest(item.plugin.id, item.plugin.manifest);
+      this.instructionsStore.registerDefault(item.plugin.id, item.plugin.manifest.contributes?.defaultInstructions);
     }
     const plan = this.computePlan(desired);
 
@@ -1580,6 +1581,7 @@ export class GatewayPluginSupervisor {
     }
 
     this.settingsStore.registerManifest(plugin.id, plugin.manifest);
+    this.instructionsStore.registerDefault(plugin.id, plugin.manifest.contributes?.defaultInstructions);
     const initialConfig = this.settingsStore.resolveInitialConfig(plugin.id).values;
 
     const launchOpts: LaunchGatewayPluginOptions = {

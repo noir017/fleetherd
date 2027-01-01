@@ -1052,6 +1052,7 @@ const ContributesSchema = z
       .optional(),
     cli: GatewayPluginCliSchema.optional(),
     topicSection: z.enum(MANAGED_TOPIC_SECTIONS).optional(),
+    defaultInstructions: z.string().min(1).max(32_768).optional(),
   })
   .strict()
   .superRefine((contributes, ctx) => {

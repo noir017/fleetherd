@@ -140,7 +140,18 @@ func (a *App) handleTopicEvent(ctx context.Context, ev sdk.PluginEvent) {
 		_, _ = st.UpsertWorkSession(ctx, ws)
 
 	case sdk.EventTopicInbound:
+		if a.handlePrimaryTopicInbound(ctx, ev) {
+			return
+		}
 		a.onDutyTopicInbound(ctx, ev)
+
+	case sdk.EventTopicSessionReset:
+		var data struct {
+			TopicID string `json:"topicId"`
+		}
+		if json.Unmarshal(ev.Data, &data) == nil && data.TopicID != "" {
+			a.clearInstructionsDelivered(ctx, data.TopicID)
+		}
 
 	case sdk.EventHumanActivity:
 		a.onHumanActivity(ctx, ev)
@@ -490,13 +501,20 @@ func (a *App) actionWorkStart(ctx context.Context, raw json.RawMessage, _ sdk.Se
 		Status:         "inflight",
 	})
 
+	openPrompt := in.Prompt
+	openInstrFP := ""
+	if strings.TrimSpace(openPrompt) != "" {
+		var instrBlock string
+		instrBlock, openInstrFP = a.instructionsForNewSession(ctx)
+		openPrompt = prependInstructions(instrBlock, openPrompt)
+	}
 	openRes, err := p.OpenWorkSession(ctx, sdk.OpenWorkSessionParams{
 		OperationID:   opID,
 		Key:           workKey,
 		AgentID:       agentID,
 		Title:         firstNonEmpty(in.Title, workKey),
 		ParentTopicID: parentID,
-		Prompt:        in.Prompt,
+		Prompt:        openPrompt,
 		Cwd:           strings.TrimSpace(in.Cwd),
 		Model:         strings.TrimSpace(in.Model),
 		Effort:        strings.TrimSpace(in.Effort),
@@ -504,6 +522,9 @@ func (a *App) actionWorkStart(ctx context.Context, raw json.RawMessage, _ sdk.Se
 	if err != nil {
 		_ = st.UpdateInflightOpStatus(ctx, opID, "failed", err.Error())
 		return nil, mapSDKError(err)
+	}
+	if openInstrFP != "" {
+		a.markInstructionsDelivered(ctx, openRes.Topic.TopicID, openInstrFP)
 	}
 	_ = st.UpdateInflightOpStatus(ctx, opID, "succeeded", openRes.Topic.TopicID)
 
@@ -596,10 +617,11 @@ func (a *App) actionWorkSend(ctx context.Context, raw json.RawMessage, _ sdk.Ses
 		PayloadSummary: truncateSummary(in.Text, 160),
 		Status:         "inflight",
 	})
+	sendInstrBlock, sendInstrFP := a.instructionsForTopic(ctx, ws.TopicID)
 	res, err := p.SendTopicMessage(ctx, sdk.SendTopicMessageParams{
 		OperationID: opID,
 		TopicID:     ws.TopicID,
-		Text:        in.Text,
+		Text:        prependInstructions(sendInstrBlock, in.Text),
 		AgentID:     strings.TrimSpace(in.Agent),
 		Model:       strings.TrimSpace(in.Model),
 		Effort:      strings.TrimSpace(in.Effort),
@@ -608,6 +630,9 @@ func (a *App) actionWorkSend(ctx context.Context, raw json.RawMessage, _ sdk.Ses
 	if err != nil {
 		_ = st.UpdateInflightOpStatus(ctx, opID, "failed", err.Error())
 		return nil, mapSDKError(err)
+	}
+	if !res.Deduplicated && sendInstrFP != "" {
+		a.markInstructionsDelivered(ctx, ws.TopicID, sendInstrFP)
 	}
 	_ = st.UpdateInflightOpStatus(ctx, opID, "succeeded", res.TurnID)
 	ws.LastTurnID = res.TurnID
@@ -1003,13 +1028,17 @@ func (a *App) actionWorkReopen(ctx context.Context, raw json.RawMessage, _ sdk.S
 	ws.ArchiveAfter = 0
 	var sendRes *sdk.SendTopicMessageResult
 	if strings.TrimSpace(in.Prompt) != "" {
+		reopenInstrBlock, reopenInstrFP := a.instructionsForTopic(ctx, ws.TopicID)
 		res, err := p.SendTopicMessage(ctx, sdk.SendTopicMessageParams{
 			OperationID: a.nextOpID("reopen-send"),
 			TopicID:     ws.TopicID,
-			Text:        in.Prompt,
+			Text:        prependInstructions(reopenInstrBlock, in.Prompt),
 		})
 		if err != nil {
 			return nil, mapSDKError(err)
+		}
+		if !res.Deduplicated && reopenInstrFP != "" {
+			a.markInstructionsDelivered(ctx, ws.TopicID, reopenInstrFP)
 		}
 		sendRes = &res
 		ws.LastTurnID = res.TurnID
@@ -1362,15 +1391,20 @@ func (a *App) actionSessionRotate(ctx context.Context, raw json.RawMessage, _ sd
 	if err != nil {
 		return nil, mapSDKError(err)
 	}
+	a.clearInstructionsDelivered(ctx, topicID)
 
 	brief, counts := a.buildRecoveryBrief(ctx, st)
 	injected := false
 	if in.InjectBrief && brief != "" {
-		if _, err := p.SendTopicMessage(ctx, sdk.SendTopicMessageParams{
+		rotInstrBlock, rotInstrFP := a.instructionsForTopic(ctx, topicID)
+		if res, err := p.SendTopicMessage(ctx, sdk.SendTopicMessageParams{
 			OperationID: a.nextOpID("rotate-brief"),
 			TopicID:     topicID,
-			Text:        brief,
+			Text:        prependInstructions(rotInstrBlock, brief),
 		}); err == nil {
+			if !res.Deduplicated && rotInstrFP != "" {
+				a.markInstructionsDelivered(ctx, topicID, rotInstrFP)
+			}
 			injected = true
 		}
 	}
