@@ -175,3 +175,54 @@ func TestReadyPrioritizesReviewOverWorkAtSamePriority(t *testing.T) {
 		}
 	})
 }
+
+func TestUpdateTaskClearsWaitOnFinishedPhases(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t)
+	if err := st.Tx(ctx, func(tx *Tx) error {
+		if _, _, err := tx.InsertIteration(ctx, Iteration{
+			ID: "i-fin", CreateKey: "ck-fin", State: StateRunning,
+			Config: Config{Title: "fin", Concurrency: 1},
+		}); err != nil {
+			return err
+		}
+		_, err := tx.AddTasks(ctx, "i-fin", []NewTask{
+			{SourceKey: "a", Spec: TaskSpec{Title: "done"}, Approved: true},
+			{SourceKey: "b", Spec: TaskSpec{Title: "cancelled"}, Approved: true},
+			{SourceKey: "c", Spec: TaskSpec{Title: "skipped"}, Approved: true},
+		})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	wait := "run_failed"
+	wake := int64(1_700_000_999_000)
+	detail := &Msg{Code: "run_error", Params: map[string]any{"error": "boom"}}
+	cases := []struct {
+		id    string
+		phase string
+	}{
+		{"t1", PhaseDone},
+		{"t2", PhaseCancelled},
+		{"t3", PhaseSkipped},
+	}
+	for _, tc := range cases {
+		if err := st.Tx(ctx, func(tx *Tx) error {
+			if err := tx.UpdateTask(ctx, "i-fin", tc.id, TaskUpdate{Wait: &wait, Detail: detail, WakeAt: &wake}); err != nil {
+				return err
+			}
+			// Even if Wait/Detail/WakeAt are passed alongside a finished phase, they must be cleared.
+			return tx.UpdateTask(ctx, "i-fin", tc.id, TaskUpdate{Phase: tc.phase, Wait: &wait, Detail: detail, WakeAt: &wake})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		got, err := st.Task(ctx, "i-fin", tc.id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Phase != tc.phase || got.WaitReason != "" || got.WaitDetail != nil || got.WakeAt != 0 {
+			t.Fatalf("task %s after %s: phase=%s wait=%q detail=%v wake=%d", tc.id, tc.phase, got.Phase, got.WaitReason, got.WaitDetail, got.WakeAt)
+		}
+	}
+}

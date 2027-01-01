@@ -298,7 +298,7 @@ export function renderRow(host: RowHost, iteration: string, row: TaskRow, opts: 
     </div>
     ${opts.card || attn
       ? renderCard(host, iteration, row, actions)
-      : isAgentWait(row.waitReason) && waitDetail(host, row)
+      : !isFinished(row) && isAgentWait(row.waitReason) && waitDetail(host, row)
         ? ui.html`<div class="itp-card is-soft"><div class="itp-why">${waitDetail(host, row)}</div></div>`
       : row.phase === 'work' && row.delivery?.kind === 'conflict'
         ? ui.html`<div class="itp-card is-soft">${renderConflict(host, row)}</div>`
@@ -391,8 +391,15 @@ function renderCheckFailure(host: RowHost, row: TaskRow): unknown {
 function renderCard(host: RowHost, iteration: string, row: TaskRow, actions: readonly string[]): unknown {
   const { ui, t } = host.ctx;
   const f = facts(host, row);
-  const detail = waitDetail(host, row);
-  const reason = !row.approved ? t('notApproved') : row.waitReason ? word(t, 'wait', row.waitReason) : standing(row, t, host.byId(iteration), host.ctx.locale);
+  const finished = isFinished(row);
+  const detail = finished ? '' : waitDetail(host, row);
+  const reason = finished
+    ? standing(row, t, host.byId(iteration), host.ctx.locale)
+    : !row.approved
+      ? t('notApproved')
+      : row.waitReason
+        ? word(t, 'wait', row.waitReason)
+        : standing(row, t, host.byId(iteration), host.ctx.locale);
   return ui.html`<div class="itp-card">
     <div class="itp-reason">${reason}</div>
     ${detail ? ui.html`<div class="itp-why">${detail}</div>` : ui.nothing}
