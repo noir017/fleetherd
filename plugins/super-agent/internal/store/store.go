@@ -54,6 +54,27 @@ CREATE TABLE IF NOT EXISTS meta (
 	value TEXT NOT NULL,
 	updated_at INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS watches (
+	topic_id TEXT PRIMARY KEY,
+	conversation_key TEXT NOT NULL DEFAULT '',
+	work_id TEXT NOT NULL DEFAULT '',
+	level TEXT NOT NULL DEFAULT 'focus',
+	source_topic_id TEXT NOT NULL DEFAULT '',
+	topic_link TEXT NOT NULL DEFAULT '',
+	agent_id TEXT NOT NULL DEFAULT '',
+	cwd TEXT NOT NULL DEFAULT '',
+	title TEXT NOT NULL DEFAULT '',
+	status TEXT NOT NULL DEFAULT 'active',
+	last_message_id INTEGER NOT NULL DEFAULT 0,
+	reported_at INTEGER NOT NULL DEFAULT 0,
+	report_receipt TEXT NOT NULL DEFAULT '',
+	created_at INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_watches_status_updated
+	ON watches (status, updated_at DESC);
 `
 
 // WorkRecord tracks a unit of work managed by Super Agent (not raw conversation history).
@@ -87,11 +108,31 @@ type Receipt struct {
 	CreatedAt int64  `json:"createdAt"`
 }
 
+// WatchRecord tracks focus follow-up state and incremental message cursor for a topic.
+type WatchRecord struct {
+	TopicID         string `json:"topicId"`
+	ConversationKey string `json:"conversationKey,omitempty"`
+	WorkID          string `json:"workId,omitempty"`
+	Level           string `json:"level"`
+	SourceTopicID   string `json:"sourceTopicId,omitempty"`
+	TopicLink       string `json:"topicLink,omitempty"`
+	AgentID         string `json:"agentId,omitempty"`
+	Cwd             string `json:"cwd,omitempty"`
+	Title           string `json:"title,omitempty"`
+	Status          string `json:"status"`
+	LastMessageID   int64  `json:"lastMessageId"`
+	ReportedAt      int64  `json:"reportedAt,omitempty"`
+	ReportReceipt   string `json:"reportReceipt,omitempty"`
+	CreatedAt       int64  `json:"createdAt"`
+	UpdatedAt       int64  `json:"updatedAt"`
+}
+
 // Counts summarizes persisted rows in the plugin SQLite store.
 type Counts struct {
 	WorkRecords int `json:"workRecords"`
 	Cursors     int `json:"cursors"`
 	Receipts    int `json:"receipts"`
+	Watches     int `json:"watches"`
 }
 
 // Store owns Super Agent's private SQLite database.
@@ -366,6 +407,235 @@ func (s *Store) ListReceipts(ctx context.Context, kind string, limit int) ([]Rec
 	return out, rows.Err()
 }
 
+// GetReceipt returns one receipt by id, if present.
+func (s *Store) GetReceipt(ctx context.Context, id string) (Receipt, bool, error) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return Receipt{}, false, errors.New("receipt id is required")
+	}
+	var r Receipt
+	err := s.db.QueryRowContext(ctx, `
+		SELECT id, kind, target, status, detail, created_at FROM receipts WHERE id = ?
+	`, id).Scan(&r.ID, &r.Kind, &r.Target, &r.Status, &r.Detail, &r.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Receipt{}, false, nil
+	}
+	if err != nil {
+		return Receipt{}, false, fmt.Errorf("get receipt: %w", err)
+	}
+	return r, true, nil
+}
+
+// UpsertWatch inserts or updates a watched topic while never moving last_message_id backward.
+func (s *Store) UpsertWatch(ctx context.Context, w WatchRecord) (WatchRecord, bool, error) {
+	w.TopicID = strings.TrimSpace(w.TopicID)
+	if w.TopicID == "" {
+		return WatchRecord{}, false, errors.New("watch topicId is required")
+	}
+	if strings.TrimSpace(w.Level) == "" {
+		w.Level = "focus"
+	}
+	if strings.TrimSpace(w.Status) == "" {
+		w.Status = "active"
+	}
+	existing, found, err := s.GetWatch(ctx, w.TopicID)
+	if err != nil {
+		return WatchRecord{}, false, err
+	}
+	now := s.now()
+	if found {
+		if w.ConversationKey == "" {
+			w.ConversationKey = existing.ConversationKey
+		}
+		if w.WorkID == "" {
+			w.WorkID = existing.WorkID
+		}
+		if w.SourceTopicID == "" {
+			w.SourceTopicID = existing.SourceTopicID
+		}
+		if w.TopicLink == "" {
+			w.TopicLink = existing.TopicLink
+		}
+		if w.AgentID == "" {
+			w.AgentID = existing.AgentID
+		}
+		if w.Cwd == "" {
+			w.Cwd = existing.Cwd
+		}
+		if w.Title == "" {
+			w.Title = existing.Title
+		}
+		if w.LastMessageID < existing.LastMessageID {
+			w.LastMessageID = existing.LastMessageID
+		}
+		w.ReportedAt = existing.ReportedAt
+		w.ReportReceipt = existing.ReportReceipt
+		w.CreatedAt = existing.CreatedAt
+		w.UpdatedAt = now
+		_, err = s.db.ExecContext(ctx, `
+			UPDATE watches
+			SET conversation_key = ?, work_id = ?, level = ?, source_topic_id = ?, topic_link = ?,
+			    agent_id = ?, cwd = ?, title = ?, status = ?, last_message_id = ?, updated_at = ?
+			WHERE topic_id = ?
+		`, w.ConversationKey, w.WorkID, w.Level, w.SourceTopicID, w.TopicLink,
+			w.AgentID, w.Cwd, w.Title, w.Status, w.LastMessageID, w.UpdatedAt, w.TopicID)
+		if err != nil {
+			return WatchRecord{}, false, fmt.Errorf("update watch: %w", err)
+		}
+		return w, false, nil
+	}
+	w.CreatedAt = now
+	w.UpdatedAt = now
+	_, err = s.db.ExecContext(ctx, `
+		INSERT INTO watches (
+			topic_id, conversation_key, work_id, level, source_topic_id, topic_link,
+			agent_id, cwd, title, status, last_message_id, reported_at, report_receipt, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, '', ?, ?)
+	`, w.TopicID, w.ConversationKey, w.WorkID, w.Level, w.SourceTopicID, w.TopicLink,
+		w.AgentID, w.Cwd, w.Title, w.Status, w.LastMessageID, w.CreatedAt, w.UpdatedAt)
+	if err != nil {
+		return WatchRecord{}, false, fmt.Errorf("insert watch: %w", err)
+	}
+	return w, true, nil
+}
+
+// GetWatch retrieves one watch record by topicId.
+func (s *Store) GetWatch(ctx context.Context, topicID string) (WatchRecord, bool, error) {
+	topicID = strings.TrimSpace(topicID)
+	if topicID == "" {
+		return WatchRecord{}, false, errors.New("watch topicId is required")
+	}
+	var w WatchRecord
+	err := s.db.QueryRowContext(ctx, `
+		SELECT topic_id, conversation_key, work_id, level, source_topic_id, topic_link,
+		       agent_id, cwd, title, status, last_message_id, reported_at, report_receipt, created_at, updated_at
+		FROM watches WHERE topic_id = ?
+	`, topicID).Scan(
+		&w.TopicID, &w.ConversationKey, &w.WorkID, &w.Level, &w.SourceTopicID, &w.TopicLink,
+		&w.AgentID, &w.Cwd, &w.Title, &w.Status, &w.LastMessageID, &w.ReportedAt, &w.ReportReceipt, &w.CreatedAt, &w.UpdatedAt,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return WatchRecord{}, false, nil
+	}
+	if err != nil {
+		return WatchRecord{}, false, fmt.Errorf("get watch: %w", err)
+	}
+	return w, true, nil
+}
+
+// ListWatches lists watches optionally filtered by status (e.g. "active", "completed", "removed"; empty for all).
+func (s *Store) ListWatches(ctx context.Context, status string, limit int) ([]WatchRecord, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	var rows *sql.Rows
+	var err error
+	if strings.TrimSpace(status) != "" {
+		rows, err = s.db.QueryContext(ctx, `
+			SELECT topic_id, conversation_key, work_id, level, source_topic_id, topic_link,
+			       agent_id, cwd, title, status, last_message_id, reported_at, report_receipt, created_at, updated_at
+			FROM watches WHERE status = ? ORDER BY updated_at DESC, topic_id ASC LIMIT ?
+		`, strings.TrimSpace(status), limit)
+	} else {
+		rows, err = s.db.QueryContext(ctx, `
+			SELECT topic_id, conversation_key, work_id, level, source_topic_id, topic_link,
+			       agent_id, cwd, title, status, last_message_id, reported_at, report_receipt, created_at, updated_at
+			FROM watches ORDER BY updated_at DESC, topic_id ASC LIMIT ?
+		`, limit)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("list watches: %w", err)
+	}
+	defer rows.Close()
+	out := make([]WatchRecord, 0)
+	for rows.Next() {
+		var w WatchRecord
+		if err := rows.Scan(
+			&w.TopicID, &w.ConversationKey, &w.WorkID, &w.Level, &w.SourceTopicID, &w.TopicLink,
+			&w.AgentID, &w.Cwd, &w.Title, &w.Status, &w.LastMessageID, &w.ReportedAt, &w.ReportReceipt, &w.CreatedAt, &w.UpdatedAt,
+		); err != nil {
+			return nil, fmt.Errorf("scan watch: %w", err)
+		}
+		out = append(out, w)
+	}
+	return out, rows.Err()
+}
+
+// RemoveWatch marks a watched topic as removed while preserving its cursor.
+func (s *Store) RemoveWatch(ctx context.Context, topicID string) (WatchRecord, bool, error) {
+	topicID = strings.TrimSpace(topicID)
+	if topicID == "" {
+		return WatchRecord{}, false, errors.New("watch topicId is required")
+	}
+	now := s.now()
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE watches SET status = 'removed', updated_at = ? WHERE topic_id = ? AND status != 'removed'
+	`, now, topicID)
+	if err != nil {
+		return WatchRecord{}, false, fmt.Errorf("remove watch: %w", err)
+	}
+	affected, _ := res.RowsAffected()
+	w, found, err := s.GetWatch(ctx, topicID)
+	if err != nil || !found {
+		return WatchRecord{}, false, err
+	}
+	return w, affected > 0, nil
+}
+
+// UpdateWatchCursor monotonically advances last_message_id (never decreases).
+func (s *Store) UpdateWatchCursor(ctx context.Context, topicID string, lastMessageID int64) (WatchRecord, error) {
+	topicID = strings.TrimSpace(topicID)
+	if topicID == "" {
+		return WatchRecord{}, errors.New("watch topicId is required")
+	}
+	now := s.now()
+	_, err := s.db.ExecContext(ctx, `
+		UPDATE watches
+		SET last_message_id = CASE WHEN ? > last_message_id THEN ? ELSE last_message_id END,
+		    updated_at = ?
+		WHERE topic_id = ?
+	`, lastMessageID, lastMessageID, now, topicID)
+	if err != nil {
+		return WatchRecord{}, fmt.Errorf("update watch cursor: %w", err)
+	}
+	w, found, err := s.GetWatch(ctx, topicID)
+	if err != nil {
+		return WatchRecord{}, err
+	}
+	if !found {
+		return WatchRecord{}, fmt.Errorf("watch not found: %s", topicID)
+	}
+	return w, nil
+}
+
+// MarkWatchCompleted atomically transitions an active watch to completed with its report receipt.
+// Returns changed=true only on the first transition so completion reports are sent at most once.
+func (s *Store) MarkWatchCompleted(ctx context.Context, topicID string, lastMessageID int64, receiptKey string) (WatchRecord, bool, error) {
+	topicID = strings.TrimSpace(topicID)
+	if topicID == "" {
+		return WatchRecord{}, false, errors.New("watch topicId is required")
+	}
+	now := s.now()
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE watches
+		SET status = 'completed',
+		    last_message_id = CASE WHEN ? > last_message_id THEN ? ELSE last_message_id END,
+		    reported_at = CASE WHEN reported_at = 0 THEN ? ELSE reported_at END,
+		    report_receipt = CASE WHEN report_receipt = '' THEN ? ELSE report_receipt END,
+		    updated_at = ?
+		WHERE topic_id = ? AND status = 'active'
+	`, lastMessageID, lastMessageID, now, receiptKey, now, topicID)
+	if err != nil {
+		return WatchRecord{}, false, fmt.Errorf("mark watch completed: %w", err)
+	}
+	affected, _ := res.RowsAffected()
+	w, found, err := s.GetWatch(ctx, topicID)
+	if err != nil || !found {
+		return WatchRecord{}, false, err
+	}
+	return w, affected > 0, nil
+}
+
 // SetMeta saves an internal key-value metadata string.
 func (s *Store) SetMeta(ctx context.Context, key, value string) error {
 	_, err := s.db.ExecContext(ctx, `
@@ -395,6 +665,9 @@ func (s *Store) Counts(ctx context.Context) (Counts, error) {
 		return c, err
 	}
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM receipts`).Scan(&c.Receipts); err != nil {
+		return c, err
+	}
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM watches`).Scan(&c.Watches); err != nil {
 		return c, err
 	}
 	return c, nil

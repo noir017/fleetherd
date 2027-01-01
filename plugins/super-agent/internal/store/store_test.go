@@ -83,3 +83,62 @@ func TestStorePersistenceAcrossReopen(t *testing.T) {
 		t.Fatalf("Counts after reopen: got=(%+v, %v)", counts, err)
 	}
 }
+
+func TestWatchLifecycleAndMonotonicCursor(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "super-agent.db")
+	st, err := Open(dbPath)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer st.Close()
+
+	ctx := context.Background()
+	w, created, err := st.UpsertWatch(ctx, WatchRecord{
+		TopicID:       "web:main/th-1",
+		WorkID:        "work-1",
+		Level:         "focus",
+		SourceTopicID: "web:main/th-main",
+		TopicLink:     "?t=th-1",
+		AgentID:       "worker",
+		Cwd:           "/tmp/demo",
+		Title:         "Demo task",
+	})
+	if err != nil || !created || w.Status != "active" || w.LastMessageID != 0 {
+		t.Fatalf("UpsertWatch: got=(%+v, %v, %v)", w, created, err)
+	}
+
+	// Cursor advances monotonically and never decreases.
+	w, err = st.UpdateWatchCursor(ctx, "web:main/th-1", 12)
+	if err != nil || w.LastMessageID != 12 {
+		t.Fatalf("UpdateWatchCursor(12): got=(%+v, %v)", w, err)
+	}
+	w, err = st.UpdateWatchCursor(ctx, "web:main/th-1", 5)
+	if err != nil || w.LastMessageID != 12 {
+		t.Fatalf("UpdateWatchCursor(5) should not regress: got=(%+v, %v)", w, err)
+	}
+
+	// MarkWatchCompleted transitions active -> completed at most once.
+	w, changed, err := st.MarkWatchCompleted(ctx, "web:main/th-1", 15, "report:work-1")
+	if err != nil || !changed || w.Status != "completed" || w.LastMessageID != 15 || w.ReportReceipt != "report:work-1" {
+		t.Fatalf("MarkWatchCompleted first: got=(%+v, %v, %v)", w, changed, err)
+	}
+	w2, changed2, err := st.MarkWatchCompleted(ctx, "web:main/th-1", 15, "report:work-1")
+	if err != nil || changed2 || w2.Status != "completed" {
+		t.Fatalf("MarkWatchCompleted second should be no-op: got=(%+v, %v, %v)", w2, changed2, err)
+	}
+
+	// RemoveWatch marks removed while preserving cursor.
+	_, _, err = st.UpsertWatch(ctx, WatchRecord{TopicID: "web:main/th-2", Level: "focus", LastMessageID: 7})
+	if err != nil {
+		t.Fatalf("UpsertWatch th-2: %v", err)
+	}
+	removedRec, removed, err := st.RemoveWatch(ctx, "web:main/th-2")
+	if err != nil || !removed || removedRec.Status != "removed" || removedRec.LastMessageID != 7 {
+		t.Fatalf("RemoveWatch: got=(%+v, %v, %v)", removedRec, removed, err)
+	}
+
+	counts, err := st.Counts(ctx)
+	if err != nil || counts.Watches != 2 {
+		t.Fatalf("Counts watches: got=(%+v, %v)", counts, err)
+	}
+}

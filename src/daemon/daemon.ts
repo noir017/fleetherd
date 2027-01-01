@@ -393,6 +393,23 @@ export class Daemon {
                   }
                 },
                 readTurnFromHistory: (key, turnSeq) => this.history?.turnReply(key, turnSeq ?? 'last'),
+                createOrdinaryTopic: (opts) => this.registry.createOrdinaryTopic(opts),
+                resolveTopicTarget: (ref) => this.registry.resolveTopicTarget(ref),
+                readTopicHistory: (key, opts) => {
+                  try {
+                    return this.history?.read(key, {
+                      ...(opts.since !== undefined ? { since: opts.since } : {}),
+                      limit: opts.limit,
+                    });
+                  } catch {
+                    return undefined;
+                  }
+                },
+                deliverToTopic: (opts) => this.registry.deliverToTopic(opts),
+                isExternalTopic: (platform, address) => this.externalTopics.get(platform, address) !== undefined,
+                isIterationTopic: (platform, address) => this.iterates?.at(platform, address) !== undefined,
+                checkCrossSession: (sourceKey, targetKey) => this.crossSessionGuard.check(sourceKey, targetKey),
+                recordCrossSession: (sourceKey, targetKey) => this.crossSessionGuard.record(sourceKey, targetKey),
               }),
             createCards: ({ eventBus, isPluginEnabled, isPluginReady, pluginDisplayName, hasCalledPlugin, declaresView }) =>
               new PluginCardManager({
