@@ -40,8 +40,7 @@ reference), or `fh help <topic> <command>` for one command's options and notes
 | `pods` | the machines agents run on: adding or removing one, the agents it declares, ssh between them |
 | `skills` | the skills the gateway keeps for every agent: reading one, writing or changing one, archiving |
 | `tasks` | handing parts of a job to other agents (sub-agents) that run in parallel — the person confirms starts according to `delegation.confirm` (every time, once per agent per conversation, or never); web UI only |
-| `iterate` | an iteration made with `iterate new`, the loop in which agents do one job after another in a project, or with `new <dir> --in-place` in any directory: reading how one stands (`iterate list`, `iterate show`, `iterate page`, `iterate jobs`, `iterate records`), handing in or writing its page for the agents that are part of one, updating the list from elsewhere (`iterate add|move|decline|pause --id <id>`, or `sessions send <topic from iterate list> <text>` when discussion is needed; an iteration a plugin runs is not one of these: see `plugins`), and managing settings/lifecycle (`iterate new`, `set`, `start`, `resume`: `fh help iterate set`). Under `delegation.confirm: false`, eligible agents can also run panel operations (`accept/refuse/back/skip/go/after/when/routine/verify`) and `set --daily-tokens`; changing direction, answering asks, clearing, ending, and deleting stay on the web UI |
-| `plugins` | what a gateway plugin runs, such as an iteration of the iteration plugin: `plugin-actions` lists what you may call, its standalone CLI command (if declared — run `<command> --help` and call it directly, with `--json -` for large stdin payloads), and `plugin-call <plugin> <action> [json]`. Asked to add to, decide on or change something a plugin runs, make the call yourself, never through an agent that works for it |
+| `plugins` | what a gateway plugin runs, such as an iteration of the iteration plugin (`iterations --help`): `plugin-actions` lists what you may call, its standalone CLI command (if declared — run `<command> --help` and call it directly, with `--json -` for large stdin payloads), and `plugin-call <plugin> <action> [json]`. Asked to add to, decide on or change something a plugin runs, make the call yourself, never through an agent that works for it |
 
 ### Common commands
 
@@ -49,14 +48,12 @@ reference), or `fh help <topic> <command>` for one command's options and notes
 - **`sessions`**: `sessions search "<words>" [-a <agent>] [-d <days>] [-l <n>] [--tools]` · `sessions list [-d <days>] [-l <n>] [--before <id>]` · `sessions read <id|key|8hex> [--reply | --tail <n> --limit <n> --role <r> --turn <w> --turns <n> --since <id> --grep <t> | --around <msg> --window <n>]` · `sessions send <id|key|8hex> <text|->`
 - **`skills`**: `skills search <words>` · `skills show <name> [file] [--again | --raw]` · `skills patch <name> --version <v> (--content <text|-> | --replace <old> <new> | --replace -)`
 
-Commands accepting long text (`task-new`, `task-send`, `sessions send`, `schedule add/edit --prompt`, `skills create --body` / `patch --content` / `write-file --content`, `send-message`, `reply`, `edit-message`, `iterate next/ask/none/verdict/page`, `iterate set/new --work-rules`, `--after` and the other long ones) accept `-` to read from stdin (e.g. `fh task-new --title "x" - <<'EOF'`).
+Commands accepting long text (`task-new`, `task-send`, `sessions send`, `schedule add/edit --prompt`, `skills create --body` / `patch --content` / `write-file --content`, `send-message`, `reply`, `edit-message`) accept `-` to read from stdin (e.g. `fh task-new --title "x" - <<'EOF'`).
 
 ## Output and errors
 
 Most commands print TOON on stdout, failures included (with exit code 1). `skills show`,
-`iterate show`, `iterate page`, `task-read --reply` and `--turn <n> --full` print a header and then plain
-text, and so does an iteration's page that was not saved because somebody had changed it (exit code 1);
-`iterate records` prints one line per job;
+`task-read --reply` and `--turn <n> --full` print a header and then plain text;
 `ask` prints the chosen label.
 
 - `unsupported operation: …` — this platform cannot do that (editing, threads and buttons vary).
