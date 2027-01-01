@@ -647,6 +647,8 @@ describe('Super Agent S08 primary topic reply & behavioral instructions E2E', ()
       expect(initialGet.ok).toBe(true);
       expect(initialGet.active.activeVersion).toBe(0);
       const defaultInstr = initialGet.active.content.trim();
+      expect(defaultInstr).toContain('用户在 Super Agent 管家话题里交办任务和询问进展。');
+      expect(defaultInstr).not.toContain('这是 Super Agent 管家话题');
       expect(defaultInstr).toContain('plugin-actions super-agent');
       expect(defaultInstr).toContain('plugin-call super-agent');
       expect(defaultInstr).toContain('plugins');
@@ -725,6 +727,10 @@ describe('Super Agent S08 primary topic reply & behavioral instructions E2E', ()
       expect(dutyTurn1.prompt).toContain('fleetherd plugin-call super-agent');
       expect(dutyTurn1.prompt).toContain('duty.notify');
       expect(dutyTurn1.prompt).toContain('duty.intervene');
+      expect(dutyTurn1.prompt).toContain('"tier":"urgent"');
+      expect(dutyTurn1.prompt).toContain('"summary"');
+      expect(dutyTurn1.prompt).toContain('"targetTopicId"');
+      expect(dutyTurn1.prompt).toContain('"text"');
 
       // 5. Unconfirmed proposal MUST NOT appear in any session.
       const unconfirmedRule = 'UNCONFIRMED_DRAFT_RULE_NEVER_SEND';

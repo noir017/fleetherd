@@ -836,7 +836,13 @@ func (a *App) formatDutyBatchPrompt(ctx context.Context, st *store.Store, batchI
 			b.WriteByte('\n')
 		}
 	}
-	b.WriteString("\nHandle these events by calling super-agent actions via `fleetherd plugin-call super-agent <action> '<json>'` (or the `plugins` tool with `op: \"call\"`, `plugin: \"super-agent\"` when no shell is available; list schemas with `fleetherd plugin-actions super-agent` / `plugins` `op: \"actions\"`): use `duty.notify` (normal=ledger only, important=primary notice, urgent=push) and `duty.intervene` when guarded action is needed.")
+	b.WriteString("\nHandle these events by calling super-agent actions via `fleetherd plugin-call super-agent <action> '<json>'` (or the `plugins` tool with `op: \"call\"`, `plugin: \"super-agent\"` when no shell is available; list schemas with `fleetherd plugin-actions super-agent` / `plugins` `op: \"actions\"`):\n")
+	b.WriteString("- `duty.notify` (`summary` required; `tier`: `normal` = ledger only [default if omitted], `important` = notice in primary topic, `urgent` = push):\n")
+	b.WriteString("  `fleetherd plugin-call super-agent duty.notify '{\"tier\":\"normal\",\"summary\":\"progress recorded\"}'`\n")
+	b.WriteString("  `fleetherd plugin-call super-agent duty.notify '{\"tier\":\"important\",\"summary\":\"needs attention in primary topic\"}'`\n")
+	b.WriteString("  `fleetherd plugin-call super-agent duty.notify '{\"tier\":\"urgent\",\"summary\":\"needs immediate push alert\"}'`\n")
+	b.WriteString("- `duty.intervene` (`targetTopicId` and `text` required; `kind`: `nudge` [default] | `retry`, when guarded action is needed):\n")
+	b.WriteString("  `fleetherd plugin-call super-agent duty.intervene '{\"targetTopicId\":\"web:main/topic-id\",\"kind\":\"nudge\",\"text\":\"please share current status\"}'`")
 	return b.String()
 }
 
