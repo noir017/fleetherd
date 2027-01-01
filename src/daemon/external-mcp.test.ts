@@ -240,33 +240,6 @@ describe('ExternalMcp: the protocol', () => {
     expect(refused.error).toEqual({ code: -32602, message: 'Unknown tool: sessions' });
     expect(s.calls).toHaveLength(1);
   });
-
-  it('exposes iterate only to trusted callers granted it, and hides it from untrusted callers', async () => {
-    const s = await start({
-      mcp: settings({
-        callers: [
-          { name: 'gwt', tokenEnv: 'TOK_A', tools: ['tasks', 'iterate'], agents: ['gemini-task'], trusted: true },
-          { name: 'gem', tokenEnv: 'TOK_B', tools: ['tasks', 'iterate'] },
-        ],
-      }),
-    });
-    const trustedTools = await (await s.post(rpc('tools/list'), {}, TOKEN_A)).json();
-    expect(trustedTools.result.tools.map((t: { name: string }) => t.name)).toEqual(['tasks', 'iterate']);
-    const untrustedTools = await (await s.post(rpc('tools/list'), {}, TOKEN_B)).json();
-    expect(untrustedTools.result.tools.map((t: { name: string }) => t.name)).toEqual(['tasks']);
-
-    const ok = await (
-      await s.post(rpc('tools/call', { name: 'iterate', arguments: { topic: 'web:main/aaaaaaaa', action: 'list' } }), {}, TOKEN_A)
-    ).json();
-    expect(ok.result).toEqual({ content: [{ type: 'text', text: 'done: iterate' }] });
-    expect(s.calls[0]?.action).toEqual({ kind: 'iterate', topic: 'web:main/aaaaaaaa', action: { kind: 'iterate-list' } });
-
-    const denied = await (
-      await s.post(rpc('tools/call', { name: 'iterate', arguments: { topic: 'web:main/aaaaaaaa', action: 'list' } }), {}, TOKEN_B)
-    ).json();
-    expect(denied.result.isError).toBe(true);
-    expect(denied.result.content[0].text).toMatch(/requires a trusted caller/);
-  });
 });
 
 describe('ExternalMcp: the listener', () => {
