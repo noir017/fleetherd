@@ -16,6 +16,7 @@ All notable changes to this project are documented here. The format is based on
 
 ### Changed
 
+- **An iteration's row in the topic list says how far it is and what it is doing.** It reads `55/58 · 3 in progress: …`: done out of all, then what waits for you (in yellow), what is stuck and why, the task under way, or when it goes on. The agent, machine and directory moved to the tooltip. Plugins can set a longer status (160 characters) and mark it `tone: "warn"`.
 - **The gateway no longer keeps every topic's messages in memory.** A topic is read from disk when it is opened and let go after ten idle minutes, so the gateway starts faster and needs less memory. A record that cannot be read is kept as it is, and the topic says so.
 
 ### Removed
