@@ -5,6 +5,16 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [4.13.0] - 2027-01-01
+
+### Added
+
+- **Super Agent can now delegate ordinary tasks and follow them through to completion.** Delegated topics use the same default agent and working directory as manual topics, share a single focus-follow toggle between chat and the Web UI topic menu, read updates incrementally without tool logs unless deep verification is requested, report completion once before unwatching, and remain usable after disabling the plugin.
+
+### Changed
+
+- **The topic list keeps to what is in use: a stopped starred topic is on the Starred page only, and a stopped iteration on the Iterations page only.** Both come back to the list when they run again or need you, and the separate Iterations section is gone: an iteration at work stands under Running or Idle like any topic. Searching or filtering the list still finds them, and the one you have open stays.
+
 ## [4.12.0] - 2027-01-01
 
 ### Added

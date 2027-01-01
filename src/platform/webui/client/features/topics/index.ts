@@ -535,7 +535,7 @@ class TopicsFeatureImpl implements TopicsFeature {
     const forest = buildTabForest(fullForest, sbTab);
     const fg = buildTopicFilterGroups(forest, sbTab);
     filter.setGroups(fg.groups);
-    const painted = buildTopicRows(forest, view, this.folded, filter.state());
+    const painted = buildTopicRows(forest, view, this.folded, filter.state(), false, sbTab);
     filter.setCounts(painted.matched, painted.total);
     this.deps.syncReads(topics, activeId);
     const cur = this.topicById(activeId);

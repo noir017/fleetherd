@@ -191,13 +191,13 @@ describe('wb2 topics alignment', () => {
     h.cleanup();
   });
 
-  it('gives the iterations that are on a counted section of their own under Idle, and Running counts them no more', async () => {
+  it('lists an iteration by the state of its main topic, and not once that is stopped', async () => {
     const iterate = (id: string, row: object, over: Partial<Topic> = {}): Topic =>
       makeTopic({ id, title: id, live: true, iterate: { id, role: 'main', row: { topics: {}, asks: [], waiting: 0, project: { dir: '/w', branch: 'main' }, ...row } } as unknown as Topic['iterate'], ...over });
     const topics = [
       makeTopic({ id: 'i1', title: 'Old PR', live: true }),
       iterate('paused', { status: 'paused', phase: 'work', pause: { why: 'person', at: 1 } }),
-      iterate('rests', { status: 'running', phase: 'rest', wait: { why: 'none', until: 1_800_000_000_000 } }),
+      iterate('rests', { status: 'running', phase: 'rest', wait: { why: 'none', until: 1_800_000_000_000 } }, { live: false }),
       iterate('works', { status: 'running', phase: 'work', wait: { why: 'turn', role: 'worker' } }),
       makeTopic({ id: 'job', title: 'Job 3', parent: 'works', live: true, running: true, iterate: { id: 'works', role: 'worker', job: 3 } }),
       makeTopic({ id: 'r1', title: 'Refactor panels', running: true, live: true }),
@@ -207,9 +207,9 @@ describe('wb2 topics alignment', () => {
     const heads = (el: HTMLElement): (string | null)[] => Array.from(el.querySelectorAll('.wb-topics-grp'), (g) => g.textContent);
     const h = setupWorkbenchTopics(topics, 'job');
     const view = await h.mountView();
-    expect(heads(view.element)).toEqual(['Running 1', 'Idle', 'Iterations 2', 'Stopped']);
+    expect(heads(view.element)).toEqual(['Running 2', 'Idle', 'Stopped']);
     const order = Array.from(view.element.querySelectorAll<HTMLElement>('[data-topic]'), (r) => r.dataset.topic);
-    expect(order).toEqual(['r1', 's1', 'i1', 'paused', 'rests', 'works', 'job', 'x1']);
+    expect(order).toEqual(['works', 'job', 'r1', 's1', 'i1', 'paused', 'x1']);
     expect(view.element.querySelector('[data-topic="job"]')?.classList.contains('sub')).toBe(true);
     view.dispose();
 
@@ -217,7 +217,7 @@ describe('wb2 topics alignment', () => {
     const zh = h.registry.getView('topics')!.component();
     document.getElementById('mount')!.appendChild(zh.element);
     zh.init(undefined, makePanelInitCtx('topics'));
-    expect(heads(zh.element)).toEqual(['进行中 1', '空闲', '迭代 2', '已停止']);
+    expect(heads(zh.element)).toEqual(['进行中 2', '空闲', '已停止']);
     zh.dispose();
     h.cleanup();
   });
@@ -470,7 +470,7 @@ describe('wb2 topics alignment', () => {
     h.cleanup();
   });
 
-  it('places plugin iterations alongside built-in iterations in the counted Iterations section and leaves other plugins untouched', async () => {
+  it('lists plugin iterations by their state beside built-in ones, and not those that are stopped', async () => {
     const builtinIter = makeTopic({
       id: 'builtin-1',
       title: 'Built-in iter',
@@ -530,9 +530,9 @@ describe('wb2 topics alignment', () => {
     const heads = (el: HTMLElement): (string | null)[] => Array.from(el.querySelectorAll('.wb-topics-grp'), (g) => g.textContent);
     const h = setupWorkbenchTopics(topics, '');
     const view = await h.mountView();
-    expect(heads(view.element)).toEqual(['Needs your decision 1', 'Running 1', 'Idle', 'Iterations 3']);
+    expect(heads(view.element)).toEqual(['Needs your decision 1', 'Running 3', 'Idle']);
     const ids = Array.from(view.element.querySelectorAll<HTMLElement>('.wb-topic-row'), (r) => r.dataset.topic);
-    expect(ids).toEqual(['plug-ask', 'other-plug', 'ord-1', 'builtin-1', 'plug-main', 'plug-nomain']);
+    expect(ids).toEqual(['plug-ask', 'builtin-1', 'plug-main', 'other-plug', 'ord-1']);
     // Fold badge preserved on plugin iteration with main agent
     expect(view.element.querySelector<HTMLElement>('[data-fold="plug-main"]')?.textContent?.trim()).toContain('1');
     view.dispose();
@@ -541,7 +541,7 @@ describe('wb2 topics alignment', () => {
     const zh = h.registry.getView('topics')!.component();
     document.getElementById('mount')!.appendChild(zh.element);
     zh.init(undefined, makePanelInitCtx('topics'));
-    expect(heads(zh.element)).toEqual(['等你拍板 1', '进行中 1', '空闲', '迭代 3']);
+    expect(heads(zh.element)).toEqual(['等你拍板 1', '进行中 3', '空闲']);
     zh.dispose();
     h.cleanup();
   });
@@ -609,7 +609,7 @@ describe('wb2 topics alignment', () => {
       });
     });
 
-    // No-main-agent iteration where all sessions are finished: anchor stays visible, remaining fold into 已结束（2）
+    // No-main-agent iteration where all sessions are finished
     const noMainFinished: Topic[] = [1, 2, 3].map((n) =>
       makeTopic({
         id: `nomain-fin-${n}`,
@@ -663,11 +663,8 @@ describe('wb2 topics alignment', () => {
     expect(h.openTopic).toHaveBeenCalledWith(firstFinId);
     expect(view.element.querySelector(`[data-topic="${firstFinId}"]`)).toBeNull();
 
-    // No-main-agent all-finished iteration stays visible via anchor nomain-fin-1 and folds the other 2
-    expect(view.element.querySelector('[data-topic="nomain-fin-1"]')).not.toBeNull();
-    view.element.querySelector<HTMLElement>('[data-fold="nomain-fin-1"]')?.click();
-    const noMainToggle = view.element.querySelector<HTMLButtonElement>('[data-managed-collapsed-toggle="nomain-fin-1"]');
-    expect(noMainToggle?.textContent?.trim()).toBe('已结束（2）');
+    // An iteration without a main agent, all of it finished: on its page, no longer here.
+    expect(view.element.querySelector('[data-topic^="nomain-fin-"]')).toBeNull();
 
     view.dispose();
     h.cleanup();

@@ -245,8 +245,7 @@ for the default. On a narrow screen it becomes a drawer. Above the list, a searc
 path and the machine, word by word, and a row of four state chips under the search — **Needs
 you**, **Running** (a turn in progress, or background tasks the agent left going after it),
 **Idle** (its agent process is up with nothing to do), **Stopped** (no agent process) — is always on
-screen; the list's group headings use the same states, and an
-[iteration](iterations.md) that is on, which has a heading of its own, counts as **Running**. **Filter** holds the rest: star,
+screen; the list's group headings use the same states. **Filter** holds the rest: star,
 agent and host. Several values in one group widen the result, values in different groups narrow
 it. When the column is too narrow for the state words, the chips keep their icon and count and
 the full name moves to the hover text. Filtering keeps or drops a whole conversation — the root
@@ -419,9 +418,11 @@ topic that started it is what turns green when the answer is waiting for you.
 
 Below that group, a topic with no title yet comes first, under **New** — a new conversation is where
 you are about to work — and the rest is ordered by what each topic is doing: **Running**, then
-**Idle** (an agent that is up with nothing to do), then **Iterations** (the
-[iterations](iterations.md) that are on), then **Stopped** (no agent process). **Iterations** says how
-many it holds, and one that rests until its next round stays in it. **Idle** and **Stopped** are in the
+**Idle** (an agent that is up with nothing to do), then **Stopped** (no agent process). A starred topic
+and the main topic of an [iteration](iterations.md) are among them while their agent is up, something
+under them is at work, or they need you; once stopped they are on their own page only, **Starred** or
+**Iterations**, until they run again. Searching or filtering the list still finds them, and one you have
+open stays while you are in it. **Idle** and **Stopped** are in the
 order of the time on their rows, the latest first, and a topic moves by itself when its turn ends or its
 agent is ended. Starred topics come first in every section, the ones that need you included. A
 [fork](chat-commands.md#forking-a-topic-fork) stands below the topic it was made from while both belong in
@@ -1118,7 +1119,8 @@ were kept this way; an unstarred topic from then shows what your browser had of 
 A **starred** topic (a lit star at the end of its row) is never removed to make room for a new one, and "Clear
 unstarred topics" leaves it alone. Starred topics also have a list of their own, **Starred**, behind
 the star below **Topics** on the left activity bar (on a phone, a tab of the drawer's bottom bar), under
-the same headings as in the topic list, where they come first in their sections. With the
+the same headings as in the topic list. That list has them too, first in their sections, until their
+agent is stopped. With the
 [file window](#files) on, bookmarked files and folders are listed below them.
 
 ### If the topic list cannot be read
