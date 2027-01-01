@@ -5,6 +5,29 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **Super Agent can run several background tasks side by side, and you can step into any of them.** Each has a topic of its own: speak in it, pause it, take it over and hand it back, or stop it; "pause all" and "resume all" keep what each was doing. A finished one frees its agent at once and is archived, a click reopens it. After a restart, a message whose delivery is uncertain is looked up, never blindly sent again. Agents marked `private: true` are never used.
+- **Super Agent can keep watch on its own.** It looks over the topics it follows without calling a model when nothing changed, sorts alerts by urgency, sends the urgent ones as a notification, reports an exhausted quota instead of working around it, and schedules rechecks and briefings.
+- **How far Super Agent may step into other plugins' work is a setting: `off`, `observe`, `assist` (default) or `manage`.** It can be set for everything or for one target, and lowering it drops what was queued beyond it. A source that is offline is reported with the time it was last seen.
+- **While you are away, Super Agent can answer permission requests for you, if you turn that on.** Off by default, and only for the agents and sessions you allow. Each answer is used once, it can never approve its own, coming back takes the right away at once, and you get one report of what was decided. Without it, an agent can only pass on an approval you gave in that same turn.
+- **Reconnect is always there for web agents, as a button in the topic's toolbar and as `/reconnect`.** It used to hang on the latest failure notice and was gone after a refused message, `/stop`, a finished turn or a gateway restart. It never sends your message again or repeats a reply you have seen. Agents can follow a sub-agent they lost with `fh task-reconnect <topic>`.
+- **The Web UI can keep a record of how you use it, and `fleetherd usage` shows what is used, slow, failing or awkward.** Off by default; turn it on with `usage: { enabled: true }` on the web UI platform. Only names and times are kept, on the gateway's own disk for 90 days: never messages, searches or file names.
+
+### Changed
+
+- **The gateway no longer keeps every topic's messages in memory.** A topic is read from disk when it is opened and let go after ten idle minutes, so the gateway starts faster and needs less memory. A record that cannot be read is kept as it is, and the topic says so.
+
+### Removed
+
+- **The old built-in iterations are gone; use the iteration plugin.** Removed are their pages, `fleetherd iterate`, `schedule --iterate`, `/setting iterate.*` and the external MCP tool `iterate`. Configurations and schedules that still mention them load: `iterate` in `mcp.callers[].tools` is ignored with a notice.
+
+### Fixed
+
+- **An iteration waits for background commands to finish.** A command a task left running with `schedule background` or `--wake` was not counted, so the task could be sent to review too early or be reported as ending without a result.
+- **Uploading a file over 8 MB to a remote host can replace an existing one, and leaves nothing behind when it is cut off.** Programs that ignore a request to stop are now also ended with the command that started them.
+- **`fleetherd update` and `fleetherd restart` no longer report a failure after a switch that worked.** The wrapper on the gateway host has to be installed again for this.
+
 ## [4.14.0] - 2027-01-01
 
 ### Changed
