@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ITERATE } from '../core/iterate.js';
-import type { IterateShowResult } from '../ipc/protocol.js';
+import type { IterateShowResult } from './iterate-view.js';
 import { iterateStanding } from '../platform/webui/iterate-stage.js';
 import { gate, LONG, useWorlds, World } from './iterate-world.test-helpers.js';
 

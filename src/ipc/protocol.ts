@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { InboundMessage, IterateTyped } from '../types.js';
+import type { InboundMessage } from '../types.js';
 import type { PluginCliSpec } from './plugin-cli.js';
 import type { PluginMcpToolDescriptor } from './plugin-tool-schema.js';
 
@@ -160,33 +160,6 @@ export type PluginCliSpecResult =
  * a new action must be added in both, kept aligned at compile time via z.infer.
  * strict() rejects extra fields, narrowing the trusted input surface.
  */
-const TypedText = z.string().max(60_000).optional();
-/** An iteration's settings as typed: core/iterate-typed.ts reads them, by the same rules as the web UI's. */
-const IterateTypedSchema = z
-  .object({
-    name: TypedText,
-    main: TypedText,
-    worker: TypedText,
-    reviewer: TypedText,
-    look: TypedText,
-    'look-max': TypedText,
-    hours: TypedText,
-    lines: TypedText,
-    verify: TypedText,
-    merge: TypedText,
-    only: TypedText,
-    'work-rules': TypedText,
-    'check-rules': TypedText,
-    setup: TypedText,
-    checks: TypedText,
-    after: TypedText,
-    'after-auto': TypedText,
-    'card-at': TypedText,
-    'quota-floor': TypedText,
-    'daily-tokens': TypedText,
-  } satisfies Record<keyof IterateTyped, typeof TypedText>)
-  .strict();
-
 const IpcActionSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('send-message'), channelId, text: z.string() }).strict(),
   z
@@ -291,7 +264,6 @@ const IpcActionSchema = z.discriminatedUnion('kind', [
       wakePrompt: z.string().min(1).max(20_000).optional(),
       // Shape only: core/schedule.ts withReason reads a blank one as none, and says how long one may be.
       keepContext: z.string().max(20_000).optional(),
-      iterate: z.string().min(1).max(64).nullable().optional(),
     })
     .strict(),
   // The same fields as schedule-add, plus the task's id. `channelId` moves the task: it is where its
@@ -326,7 +298,6 @@ const IpcActionSchema = z.discriminatedUnion('kind', [
       wakePrompt: z.string().min(1).max(20_000).optional(),
       // Shape only: core/schedule.ts withReason reads a blank one as none, and says how long one may be.
       keepContext: z.string().max(20_000).optional(),
-      iterate: z.string().min(1).max(64).nullable().optional(),
     })
     .strict(),
   z.object({ kind: z.literal('schedule-list'), id: z.string().min(1).optional(), archived: z.number().int().min(1).max(MAX_ARCHIVED_ROWS).optional() }).strict(),
@@ -453,92 +424,6 @@ const IpcActionSchema = z.discriminatedUnion('kind', [
       reply: z.boolean().optional(),
     })
     .strict(),
-  // An iteration's agent hands in: `words` are the command's (`next`, `verdict pass`, `move 12 before 7`), read with the
-  // text by core/iterate-hand-in.ts parseHandIn, as a block at the end of a reply is.
-  z
-    .object({
-      kind: z.literal('iterate-hand-in'),
-      // One word may be all that stood on the line before a text of several lines.
-      words: z.array(z.string().min(1).max(400)).min(1).max(4),
-      text: z.string().max(60_000),
-      /** Target iteration when acting on its list (`add|move|decline|pause`) from outside its topic. */
-      id: z.string().min(1).max(40).optional(),
-      /** `add --each`: each non-empty line is added as its own job. */
-      each: z.literal(true).optional(),
-    })
-    .strict(),
-  z.object({ kind: z.literal('iterate-list') }).strict(),
-  z.object({ kind: z.literal('iterate-show'), id: z.string().min(1).max(40).optional() }).strict(),
-  z.object({ kind: z.literal('iterate-page'), id: z.string().min(1).max(40).optional() }).strict(),
-  // Always the page of the iteration it is sent from: it names none.
-  z.object({ kind: z.literal('iterate-page-write'), text: z.string().max(60_000) }).strict(),
-  z
-    .object({
-      kind: z.literal('iterate-records'),
-      id: z.string().min(1).max(40).optional(),
-      /** `12` for a job, `r3` for a round that found none. */
-      job: z.string().regex(/^r?\d{1,9}$/).optional(),
-      all: z.boolean().optional(),
-    })
-    .strict(),
-  // Done for the person who asked for it, or once they tap a card (daemon/iterate-asked.ts, security invariant 6).
-  z.object({ kind: z.literal('iterate-set'), id: z.string().min(1).max(40).optional(), typed: IterateTypedSchema }).strict(),
-  z
-    .object({
-      kind: z.literal('iterate-new'),
-      dir: z.string().min(1).max(4096),
-      host: z.string().min(1).max(200).optional(),
-      direction: z.string().max(60_000).optional(),
-      inPlace: z.literal(true).optional(),
-      typed: IterateTypedSchema,
-    })
-    .strict(),
-  z.object({ kind: z.literal('iterate-start'), id: z.string().min(1).max(40).optional() }).strict(),
-  z.object({ kind: z.literal('iterate-resume'), id: z.string().min(1).max(40).optional() }).strict(),
-  z
-    .object({
-      kind: z.literal('iterate-op'),
-      id: z.string().min(1).max(40).optional(),
-      op: z.discriminatedUnion('op', [
-        z.object({ op: z.literal('accept'), items: z.array(z.number().int().positive().max(99_999)).min(1).max(100) }).strict(),
-        z.object({ op: z.literal('refuse'), item: z.number().int().positive().max(99_999), reason: z.string().min(1).max(60_000) }).strict(),
-        z.object({ op: z.literal('back'), item: z.number().int().positive().max(99_999), text: z.string().min(1).max(60_000) }).strict(),
-        z.object({ op: z.literal('skip'), item: z.number().int().positive().max(99_999).optional(), reason: z.string().max(60_000).optional() }).strict(),
-        z.object({ op: z.literal('go'), item: z.number().int().positive().max(99_999).optional() }).strict(),
-        z.object({ op: z.literal('after') }).strict(),
-        z.object({ op: z.literal('when'), item: z.number().int().positive().max(99_999), at: z.string().min(1).max(200).nullable() }).strict(),
-        z.object({ op: z.literal('verify'), item: z.number().int().positive().max(99_999), need: z.boolean() }).strict(),
-        z.object({ op: z.literal('routineList') }).strict(),
-        z
-          .object({
-            op: z.literal('routine'),
-            cron: z.string().min(1).max(200),
-            what: z.string().min(1).max(8000),
-            verify: z.string().min(1).max(8000),
-            done: z.string().min(1).max(8000).optional(),
-            touches: z.array(z.string().min(1).max(500)).max(50).optional(),
-            check: z.boolean().optional(),
-            off: z.boolean().optional(),
-          })
-          .strict(),
-        z
-          .object({
-            op: z.literal('routineEdit'),
-            id: z.string().min(1).max(40),
-            cron: z.string().min(1).max(200).optional(),
-            what: z.string().min(1).max(8000).optional(),
-            verify: z.string().min(1).max(8000).optional(),
-            done: z.string().min(1).max(8000).nullable().optional(),
-            touches: z.array(z.string().min(1).max(500)).max(50).nullable().optional(),
-            check: z.boolean().nullable().optional(),
-            off: z.boolean().optional(),
-          })
-          .strict(),
-        z.object({ op: z.literal('routineDrop'), id: z.string().min(1).max(40) }).strict(),
-      ]),
-    })
-    .strict(),
-  z.object({ kind: z.literal('iterate-jobs'), id: z.string().min(1).max(40).optional(), n: z.number().int().positive().max(99_999).optional() }).strict(),
   z.object({ kind: z.literal('task-status'), topic: z.string().min(1).max(200) }).strict(),
   z.object({ kind: z.literal('task-stop'), topic: z.string().min(1).max(200) }).strict(),
   z.object({ kind: z.literal('task-reconnect'), topic: z.string().min(1).max(200) }).strict(),
@@ -704,7 +589,6 @@ export type IpcAction =
       wakeMax?: number;
       wakePrompt?: string;
       keepContext?: string;
-      iterate?: string | null;
     }
   | {
       kind: 'schedule-edit';
@@ -731,7 +615,6 @@ export type IpcAction =
       wakeMax?: number;
       wakePrompt?: string;
       keepContext?: string;
-      iterate?: string | null;
     }
   | { kind: 'schedule-list'; id?: string; /** The newest this many archived tasks, instead of the list. */ archived?: number }
   | { kind: 'schedule-log'; id: string; run?: number }
@@ -790,17 +673,6 @@ export type IpcAction =
     }
   | { kind: 'task-send'; topic: string; text: string; interrupt?: boolean; forward?: string }
   | { kind: 'task-read'; topic: string; limit?: number; full?: boolean; tail?: number; role?: 'user' | 'agent' | 'tool'; turn?: string; turns?: number; since?: number; grep?: string; reply?: boolean }
-  | { kind: 'iterate-hand-in'; words: string[]; text: string; id?: string; each?: true }
-  | { kind: 'iterate-list' }
-  | { kind: 'iterate-show'; id?: string }
-  | { kind: 'iterate-page'; id?: string }
-  | { kind: 'iterate-page-write'; text: string }
-  | { kind: 'iterate-records'; id?: string; job?: string; all?: boolean }
-  | { kind: 'iterate-jobs'; id?: string; n?: number }
-  | { kind: 'iterate-set'; id?: string; typed: IterateTyped }
-  | { kind: 'iterate-new'; dir: string; host?: string; direction?: string; inPlace?: true; typed: IterateTyped }
-  | { kind: 'iterate-start' | 'iterate-resume'; id?: string }
-  | { kind: 'iterate-op'; id?: string; op: IterateOp }
   | { kind: 'task-status'; topic: string }
   | { kind: 'task-stop'; topic: string }
   | { kind: 'task-reconnect'; topic: string }
@@ -950,8 +822,6 @@ export interface ScheduleTaskView {
   next: string;
   runs: string;
   target: string;
-  /** The iteration its results go to as well: its id, its name, and that it is over where it is. Empty without one. */
-  iterate: string;
   last: string;
   count: number;
   here: boolean;
@@ -1057,72 +927,6 @@ export interface TaskRow {
   worktree: string;
   /** A link that opens it on the platform it is on, where there is one (the web UI's `?t=<topic>`). */
   link?: string;
-}
-
-/** Panel operations an agent may invoke via `fleetherd iterate` when `delegation.confirm` is `false`. */
-export type IterateOp =
-  | { op: 'accept'; items: number[] }
-  | { op: 'refuse'; item: number; reason: string }
-  | { op: 'back'; item: number; text: string }
-  | { op: 'skip'; item?: number; reason?: string }
-  | { op: 'go'; item?: number }
-  | { op: 'after' }
-  | { op: 'when'; item: number; at: string | null }
-  | { op: 'verify'; item: number; need: boolean }
-  | { op: 'routineList' }
-  | { op: 'routine'; cron: string; what: string; verify: string; done?: string; touches?: string[]; check?: boolean; off?: boolean }
-  | { op: 'routineEdit'; id: string; cron?: string; what?: string; verify?: string; done?: string | null; touches?: string[] | null; check?: boolean | null; off?: boolean }
-  | { op: 'routineDrop'; id: string };
-
-/** What an agent does with an iteration for the person who asked for it. */
-export type IterateAskedAction = Extract<IpcAction, { kind: 'iterate-set' | 'iterate-new' | 'iterate-start' | 'iterate-resume' | 'iterate-op' }>;
-/** Cross-topic list action (`add|move|decline|pause --id <id>`) handled through the asked-for confirmation path. */
-export type IterateListAskedAction = Extract<IpcAction, { kind: 'iterate-hand-in' }> & { id: string };
-
-/** Response body for every iterate command but list and show: what to print, as it is. */
-export interface IterateTextResult {
-  text: string;
-  /** Nothing was saved: the command fails, though what it prints is more than an error's one line. */
-  refused?: true;
-}
-
-/** One iteration as `iterate list` prints it. */
-export interface IterateRow {
-  id: string;
-  name: string;
-  /** `<machine>:<directory>` */
-  project: string;
-  status: string;
-  /** What it is doing, or waits for. */
-  now: string;
-  /** The job under way, `#12 title`; empty when there is none. */
-  job: string;
-  /** Finished jobs waiting for the person, and questions waiting for an answer. */
-  waiting: number;
-  asks: number;
-  /** Its main topic, as other commands take one. */
-  topic: string;
-}
-
-/** Response body for iterate-list. */
-export interface IterateListResult {
-  iterations: IterateRow[];
-}
-
-/** Response body for iterate-show: the iteration named, or the one this conversation belongs to. */
-export interface IterateShowResult {
-  iteration: IterateRow;
-  /** Both absent for the agent doing the job, with the reason in `withheld`. */
-  direction?: string;
-  page?: string;
-  withheld?: string;
-  /** Every setting, a line each as `iterate set` takes it; withheld with those two, and absent from a gateway of 3.119.2 or before. */
-  settings?: string[];
-  /** What its agents used, whole and by role, one a line; absent from a gateway of 3.113.0 or before. */
-  usage?: string[];
-  /** Finished jobs waiting for the person, and the latest records, one a line. */
-  shelf: string[];
-  records: string[];
 }
 
 /** Response body for task-list. */

@@ -1183,7 +1183,6 @@ export type ScheduleCardRowKey =
   | 'runs'
   | 'keepContext'
   | 'postsTo'
-  | 'iterate'
   | 'notifyChannels'
   | 'tags'
   | 'priority'

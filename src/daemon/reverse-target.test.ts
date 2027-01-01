@@ -4,8 +4,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { Daemon, COORDINATION_WRITE_ACTIONS } from './daemon.js';
 import { ConversationStore } from './conversation-store.js';
-import { IterateStore } from './iterate-store.js';
-import { newIteration } from '../core/iterate.js';
 import { parseConfig } from '../config/schema.js';
 import { configDir } from '../config/load.js';
 import { callDaemon } from '../ipc/client.js';
@@ -56,7 +54,7 @@ afterEach(async () => {
   for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
 });
 
-async function rig(config: typeof cfg = cfg, seed?: (dir: string, iterateStore: IterateStore) => void) {
+async function rig(config: typeof cfg = cfg) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aa-target-'));
   dirs.push(dir);
   const socket = path.join(dir, 'd.sock');
@@ -81,8 +79,6 @@ async function rig(config: typeof cfg = cfg, seed?: (dir: string, iterateStore: 
     dispose: (id) => void sessions.delete(id),
   };
   const store = new ConversationStore(path.join(dir, 'conversations.json'));
-  const iterateStore = new IterateStore(path.join(dir, 'iterations'));
-  seed?.(dir, iterateStore);
   const daemon = new Daemon(
     config,
     new Map([
@@ -91,11 +87,7 @@ async function rig(config: typeof cfg = cfg, seed?: (dir: string, iterateStore: 
     ]),
     agents,
     socket,
-    store,
-    undefined,
-    undefined,
-    undefined,
-    iterateStore
+    store
   );
   daemons.push(daemon);
   await (daemon as unknown as { ipc: { start(): Promise<void> } }).ipc.start();
@@ -169,56 +161,6 @@ describe('`sessions send` through the external MCP entrance', () => {
     await r.inbound(TG_TOPIC, 'hello');
     await r.inbound(WEB_TOPIC, 'hello');
     await expect(r.external(send, { ...here, hosted: true })).rejects.toThrow('requires confirmation');
-  });
-});
-
-describe('`iterate` through the external MCP entrance', () => {
-  const here = { conversationId: 'web#main#t1', platformId: 'web', address: { channel: 'main', thread: 't1' } };
-
-  it('treats a hosted topic as that topic\'s agent (can list, still bound by role), while non-hosted stays external', async () => {
-    const r = await rig(cfg, (dir, iterateStore) => {
-      const now = Date.now();
-      const it = newIteration(
-        {
-          id: 'it0001',
-          name: 'demo',
-          project: { host: 'local', dir, branch: 'main' },
-          home: path.join(dir, 'it0001'),
-          platform: 'web',
-          roles: { main: { follow: false, agent: 'cc' }, worker: { follow: false, agent: 'cc' }, reviewer: { follow: false, agent: 'cc' } },
-          direction: 'keep tests green',
-        },
-        now
-      );
-      it.topics = { main: { channel: 'main', thread: 'm1' } };
-      it.entries = [
-        {
-          n: 1,
-          title: 'task 1',
-          state: 'doing',
-          source: 'main',
-          at: now,
-          checks: 0,
-          sentBack: 0,
-          conflicts: 0,
-          rechecks: 0,
-          topics: { worker: { channel: 'main', thread: 't1' } },
-        },
-      ];
-      iterateStore.save(it);
-    });
-    await r.inbound(WEB_TOPIC, 'hello');
-
-    // Non-hosted external caller is still refused as external.
-    await expect(r.external({ kind: 'iterate-list' }, here)).rejects.toThrow(/iteration/);
-    await expect(r.external({ kind: 'iterate-set', id: 'it0001', typed: { lines: '2' } }, here)).rejects.toThrow(/caller from outside/);
-
-    // Hosted topic is treated as that topic's agent: can read iterate-list, but still obeys worker role restrictions.
-    await expect(r.external({ kind: 'iterate-list' }, { ...here, hosted: true })).resolves.toMatchObject({
-      iterations: [expect.objectContaining({ id: 'it0001', name: 'demo' })],
-    });
-    await expect(r.external({ kind: 'iterate-jobs', id: 'it0001' }, { ...here, hosted: true })).rejects.toThrow(/agent doing one/);
-    await expect(r.external({ kind: 'iterate-set', id: 'it0001', typed: { lines: '2' } }, { ...here, hosted: true })).rejects.toThrow(/picks, does or checks/);
   });
 });
 

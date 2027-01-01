@@ -508,7 +508,6 @@ export class ConversationCommands {
   /** Whether what this row offers (models, modes or levels) has yet to be asked of its agent. */
   private mustAsk(row: SettingRow, agentId: string): boolean {
     if (row.id === 'permissions') return this.ctx.modelCatalog.shouldAskModes(agentId);
-    if (row.id === 'iterate.effort') return this.ctx.modelCatalog.shouldAskEfforts(agentId);
     return this.ctx.modelCatalog.shouldAsk(agentId);
   }
 
@@ -568,7 +567,7 @@ export class ConversationCommands {
     // The review model's list belongs to the reviewer, so the list screen and this agree.
     const listAgent = modelListAgent(row, this.ctx.config);
     // The models of the agent answering here are read off its own session.
-    const here = ctx.models.length > 0 && listAgent === ctx.boundAgent && row.id !== 'permissions' && row.id !== 'iterate.effort';
+    const here = ctx.models.length > 0 && listAgent === ctx.boundAgent && row.id !== 'permissions';
     if (ask && listAgent && !here && this.mustAsk(row, listAgent)) {
       asking = this.ctx.modelCatalog.ask(listAgent);
       ctx = this.settingsContext(id, this.ctx.config.routing.default);

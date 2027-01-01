@@ -85,29 +85,6 @@ describe('a whole round', () => {
     expect(await w.panel.op(w.id, { op: 'accept', items: [1] })).toMatchObject({ ok: false, conflict: true });
   }, LONG);
 
-  it('takes them from an agent whose page drops what stands beside a fence, once it is told where to write it', async () => {
-    const w = await World.started(DOCS);
-    w.acts.pick = () => `Found one.\n\n\`\`\`\n${JOB}\n\`\`\``;
-    w.acts.reviewer = () => {
-      w.evidence();
-      return w.to('reviewer').length === 1 ? '```\nReason: it reads well\n```' : '```\niterate verdict pass\nReason: it reads well\n```';
-    };
-    await w.until(() => w.landed(1), 'the job in');
-    expect(w.to('pick').filter((m) => m.text.includes('not what it is'))).toHaveLength(0);
-    expect(w.to('reviewer')).toHaveLength(2);
-    expect(w.to('reviewer')[1]!.text).toContain('for example `iterate verdict pass`');
-  }, LONG);
-
-  it('takes the block at the end of a reply from an agent that cannot run the command', async () => {
-    const w = await World.started(DOCS);
-    w.acts.pick = () => `Found one.\n\n\`\`\`iterate next\n${JOB}\n\`\`\``;
-    w.acts.reviewer = () => {
-      w.evidence();
-      return 'Looked at it.\n\n```iterate verdict pass\nit reads well\n```';
-    };
-    await w.until(() => w.landed(1), 'a job in');
-  }, LONG);
-
   it('is not talked into ending: an agent that hands in nothing is told again, and a pass without evidence is refused', async () => {
     const w = await World.started(DOCS);
     w.acts.pick = async (_t, n) => {

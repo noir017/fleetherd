@@ -7,7 +7,6 @@ import type { ConversationAddress } from '../core/conversation.js';
 import type { Desk, Iteration } from '../core/iterate.js';
 import type { OlderIteration } from '../core/iterate-older.js';
 import { asVersion2 } from '../core/iterate.test-helpers.js';
-import type { IpcAction, IterateAskedAction } from '../ipc/protocol.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
 import type { IteratePanel, IteratePanelDetail, IteratePanelOp } from '../platform/workbench.js';
 import { useTempDirs } from '../test-utils/temp-dir.test-helpers.js';
@@ -15,7 +14,7 @@ import type { ConversationId, TurnOutcome } from '../types.js';
 import { commandRunner } from './iterate-git.js';
 import { turnFailureReason } from './agent.js';
 import { buildIteratePanel } from './iterate-panel.js';
-import { IterateService, type IterateDeps, type IterateRegistry } from './iterate-service.js';
+import { IterateService, type IterateDeps, type IterateRegistry, type IterateServiceAction } from './iterate-service.js';
 import { IterateStore } from './iterate-store.js';
 import { localWorkspace, type Workspace } from './workspace.js';
 
@@ -452,7 +451,7 @@ export class World {
     return fs.readFileSync(path.join(this.it.home, 'status.md'), 'utf8');
   }
   /** `fleetherd iterate page|records|show` in one of its topics, or in a conversation that has nothing to do with it. */
-  run(role: Desk | 'elsewhere', action: Exclude<Extract<IpcAction, { kind: `iterate-${string}` }>, IterateAskedAction>): Promise<{ text: string; refused?: true }> {
+  run(role: Desk | 'elsewhere', action: IterateServiceAction): Promise<{ text: string; refused?: true }> {
     const key = role === 'elsewhere' ? ('web#main#elsewhere' as ConversationId) : this.key(role);
     return this.service.handle(key, action, false) as Promise<{ text: string; refused?: true }>;
   }

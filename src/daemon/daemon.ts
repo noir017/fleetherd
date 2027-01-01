@@ -269,8 +269,7 @@ export class Daemon {
           carryOn: (key) => this.delegation.carryOn(key),
           ranOut: (key) => this.delegation.backgroundSettled(key),
         },
-        (platform, address) => this.iterates?.at(platform, address),
-        () => this.iterates
+        (platform, address) => this.iterates?.at(platform, address)
       );
     }
     if (iterateStore) this.iterates = this.buildIterates(iterateStore, clock);
