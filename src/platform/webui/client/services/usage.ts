@@ -4,8 +4,19 @@ import { type Disposable, DisposableStore } from '../base/lifecycle.js';
 import type { CommandRegistry } from './commands.js';
 import { USAGE_EVENT, type UsageNote } from './usage-event.js';
 
-const BATCH_EVENTS = 50;
-const BATCH_MS = 30_000;
+/** As many as the daemon takes in one batch (`MAX_USAGE_EVENTS`); past it the oldest goes. */
+const KEPT_EVENTS = 200;
+const BATCH_MS = 5 * 60_000;
+/** A batch still on its way by then is given up, so that it cannot hold a connection on a bad network. */
+const SEND_LIMIT_MS = 10_000;
+/** No batch this soon after one that did not arrive. */
+const REST_MS = 10 * 60_000;
+/** How soon to look again when the page was busy with something a person waits for. */
+const BUSY_MS = 10_000;
+/** A switch that has not arrived by then is not about to, and holds nothing up. */
+const ARRIVAL_MS = 60_000;
+/** By now the features loaded late have named their commands. */
+const SETTLED_MS = 30_000;
 const SLOW_REQUEST_MS = 1000;
 /** The daemon's own limit (usage.ts `Millis`): a page left open can wait longer, a clock can go back. */
 const MOST_MS = 7 * 86_400_000;
@@ -168,6 +179,11 @@ export class ArrivalClock {
     this.at = undefined;
   }
 
+  /** Somebody is waiting for a topic to show. */
+  waiting(): boolean {
+    return this.at !== undefined && this.now() - this.at.from < ARRIVAL_MS;
+  }
+
   private waitingFor(topic: string): Arrival | undefined {
     return this.at && (this.at.load || this.at.topic === topic) ? this.at : undefined;
   }
@@ -187,7 +203,8 @@ export class ArrivalClock {
 export interface UsageRecorderDeps {
   readonly doc: Document;
   readonly win: Window;
-  readonly send: (batch: UsageBatch) => void;
+  /** Whether the batch arrived. */
+  readonly send: (batch: UsageBatch) => Promise<boolean>;
   readonly topic: () => string;
   readonly device: () => UsageBatch['device'];
   /** What is on show, by kind. */
@@ -207,6 +224,11 @@ export class UsageRecorder implements Disposable {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private knownSent = false;
   private hiddenAt = 0;
+  private readonly madeAt = Date.now();
+  /** Messages on their way to the gateway. */
+  private posting = 0;
+  private sending = false;
+  private restUntil = 0;
 
   constructor(private readonly deps: UsageRecorderDeps) {
     const { doc, win } = deps;
@@ -233,13 +255,21 @@ export class UsageRecorder implements Disposable {
     );
   }
 
-  /** One try at one request. Only the failed and the slow are kept: the rest is the page's own traffic. */
-  requested(url: string, status: number, ms: number, tries: number): void {
-    const ok = status >= 200 && status < 400;
+  /**
+   * One try at one request, as it goes out; what it returns is told how it ended. Only the failed and
+   * the slow are kept: the rest is the page's own traffic.
+   */
+  requested(url: string, tries: number): (status: number, ms: number) => void {
     const name = requestName(url);
-    // 401 is a page that is not signed in, and it says so itself.
-    if (!name || status === 401 || (ok && ms < SLOW_REQUEST_MS)) return;
-    this.add({ kind: 'request', name, status, ok, ms: Math.round(ms), n: tries });
+    const message = name === 'api/send';
+    if (message) this.posting += 1;
+    return (status, ms) => {
+      if (message) this.posting -= 1;
+      const ok = status >= 200 && status < 400;
+      // 401 is a page that is not signed in, and it says so itself.
+      if (!name || status === 401 || (ok && ms < SLOW_REQUEST_MS)) return;
+      this.add({ kind: 'request', name, status, ok, ms: Math.round(ms), n: tries });
+    };
   }
 
   syncViews(): void {
@@ -255,25 +285,37 @@ export class UsageRecorder implements Disposable {
       ...(note.ms !== undefined ? { ms: held(note.ms) } : {}),
       ...(note.first !== undefined ? { first: held(note.first) } : {}),
     });
-    if (this.queue.length >= BATCH_EVENTS) this.flush();
-    else this.timer ??= setTimeout(() => this.flush(true), BATCH_MS);
+    if (this.queue.length > KEPT_EVENTS) this.queue.shift();
+    this.arm(BATCH_MS);
   }
 
-  /** What was sent is forgotten, whether or not it arrives: a record is never worth a second request. */
-  flush(settled = false): void {
+  /**
+   * Sends what there is, unless something else needs the network more: one batch at a time, none while
+   * a message or a topic is on its way, none for a while after one that failed. What is held back stays
+   * in the queue; what was sent is forgotten whether or not it arrives.
+   */
+  flush(): void {
     clearTimeout(this.timer);
     this.timer = undefined;
-    if (this.queue.length === 0) return;
+    if (this.queue.length === 0 || this.sending) return;
+    const rest = this.restUntil - Date.now();
+    if (rest > 0) return this.arm(rest);
+    if (this.posting > 0 || this.arrivals.waiting()) return this.arm(BUSY_MS);
     const events = this.queue;
     this.queue = [];
-    // Not with a batch sent early: the features loaded late have not named their commands yet.
-    const known = settled && !this.knownSent ? this.deps.known() : undefined;
-    if (known) this.knownSent = true;
-    try {
-      this.deps.send({ page: this.page, device: this.deps.device(), now: Date.now(), ...(known ? { known } : {}), events });
-    } catch {
-      // As a request that did not arrive.
-    }
+    const known = !this.knownSent && Date.now() - this.madeAt >= SETTLED_MS ? this.deps.known() : undefined;
+    const batch: UsageBatch = { page: this.page, device: this.deps.device(), now: Date.now(), ...(known ? { known } : {}), events };
+    this.sending = true;
+    void this.deps.send(batch).then((ok) => {
+      this.sending = false;
+      if (ok && known) this.knownSent = true;
+      if (!ok) this.restUntil = Date.now() + REST_MS;
+      if (this.queue.length > 0) this.arm(BATCH_MS);
+    });
+  }
+
+  private arm(ms: number): void {
+    this.timer ??= setTimeout(() => this.flush(), ms);
   }
 
   dispose(): void {
@@ -311,13 +353,19 @@ export class UsageRecorder implements Disposable {
   }
 }
 
-/** `keepalive` so that the batch sent as the page is hidden or closed still goes out. */
-export function postUsage(batch: UsageBatch): void {
-  void fetch('api/usage', {
+/** `keepalive` so that the batch sent as the page is hidden or closed still goes out. Never rejects. */
+export function postUsage(batch: UsageBatch): Promise<boolean> {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), SEND_LIMIT_MS);
+  return fetch('api/usage', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(batch),
     credentials: 'same-origin',
     keepalive: true,
-  }).catch(() => undefined);
+    priority: 'low',
+    signal: ctl.signal,
+  })
+    .then((res) => res.ok, () => false)
+    .finally(() => clearTimeout(timer));
 }

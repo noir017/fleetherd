@@ -6,7 +6,7 @@ import { LiftClick } from '../base/lift-click.js';
 import { CommandRegistry } from './commands.js';
 import { createApiClient, setRequestListener } from './api.js';
 import { noteUsage, TypedSearch } from './usage-event.js';
-import { describePress, requestName, UsageRecorder } from './usage.js';
+import { describePress, postUsage, requestName, UsageRecorder } from './usage.js';
 
 const A = 'a1b2c3d4';
 const B = 'b2c3d4e5';
@@ -14,9 +14,14 @@ let sent: UsageBatch[] = [];
 let views: string[] = [];
 let recorder: UsageRecorder;
 let visibility = 'visible';
+/** How the next batches end; `undefined` leaves one hanging until `settle` is called. */
+let arrives: boolean | undefined = true;
+let settle: (ok: boolean) => void = () => {};
+const MIN = 60_000;
 
 const events = (kind?: string) => {
-  recorder.flush(true);
+  recorder.arrivals.drop();
+  recorder.flush();
   return sent.flatMap((b) => b.events).filter((e) => !kind || e.kind === kind);
 };
 const setVisible = (v: 'visible' | 'hidden'): void => {
@@ -29,11 +34,15 @@ beforeEach(() => {
   sent = [];
   views = [];
   visibility = 'visible';
+  arrives = true;
   Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => visibility });
   recorder = new UsageRecorder({
     doc: document,
     win: window,
-    send: (b) => sent.push(JSON.parse(JSON.stringify(b)) as UsageBatch),
+    send: (b) => {
+      sent.push(JSON.parse(JSON.stringify(b)) as UsageBatch);
+      return arrives === undefined ? new Promise((r) => (settle = r)) : Promise.resolve(arrives);
+    },
     topic: () => A,
     device: () => 'desktop',
     views: () => views,
@@ -95,27 +104,79 @@ describe('the recorder', () => {
     expect(events('click')).toMatchObject([{ name: 'stopper', topic: A }]);
   });
 
-  it('sends at 50 events, after 30 seconds, and as the page is hidden', () => {
-    for (let i = 0; i < 50; i++) noteUsage({ kind: 'send', ok: true, ms: i });
-    expect(sent.map((b) => b.events.length)).toEqual([50]);
-    noteUsage({ kind: 'send', ok: true });
-    vi.advanceTimersByTime(29_000);
-    expect(sent).toHaveLength(1);
-    vi.advanceTimersByTime(1_000);
-    expect(sent).toHaveLength(2);
+  it('sends every 5 minutes and as the page is hidden, the newest 200 at most', async () => {
+    recorder.arrivals.drop();
+    for (let i = 0; i < 250; i++) noteUsage({ kind: 'send', ok: true, ms: i });
+    await vi.advanceTimersByTimeAsync(5 * MIN - 1);
+    expect(sent).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(sent.map((b) => [b.events.length, b.events[0]!.ms, b.events.at(-1)!.ms])).toEqual([[200, 50, 249]]);
     noteUsage({ kind: 'send', ok: true });
     setVisible('hidden');
-    expect(sent[2]!.events.map((e) => e.op ?? e.kind)).toEqual(['send', 'hide']);
+    expect(sent[1]!.events.map((e) => e.op ?? e.kind)).toEqual(['send', 'hide']);
   });
 
-  it('says what the page has once, and not with a batch sent before the page has settled', () => {
+  it('never has two batches on their way, and keeps what happens meanwhile for the next', async () => {
+    recorder.arrivals.drop();
+    arrives = undefined;
+    noteUsage({ kind: 'send', ok: true, ms: 1 });
+    recorder.flush();
+    noteUsage({ kind: 'send', ok: true, ms: 2 });
+    recorder.flush();
+    await vi.advanceTimersByTimeAsync(20 * MIN);
+    expect(sent).toHaveLength(1);
+    arrives = true;
+    settle(true);
+    await vi.advanceTimersByTimeAsync(5 * MIN);
+    expect(sent.map((b) => b.events.map((e) => e.ms))).toEqual([[1], [2]]);
+  });
+
+  it('leaves the network alone for 10 minutes after a batch that did not arrive, hidden or not', async () => {
+    recorder.arrivals.drop();
+    arrives = false;
     noteUsage({ kind: 'send', ok: true });
     recorder.flush();
+    await vi.advanceTimersByTimeAsync(0);
+    arrives = true;
     noteUsage({ kind: 'send', ok: true });
-    vi.advanceTimersByTime(30_000);
-    noteUsage({ kind: 'send', ok: true });
-    vi.advanceTimersByTime(30_000);
-    expect(sent.map((b) => Boolean(b.known))).toEqual([false, true, false]);
+    setVisible('hidden');
+    await vi.advanceTimersByTimeAsync(10 * MIN - 1);
+    expect(sent).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(sent).toHaveLength(2);
+  });
+
+  it('waits for a message on its way, and for a topic, but not for one that never comes', async () => {
+    recorder.arrivals.drop();
+    const ended = recorder.requested('api/send', 1);
+    noteUsage({ kind: 'pick', name: 'topics', n: 1 });
+    recorder.flush();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(sent).toHaveLength(0);
+    ended(200, 5);
+    recorder.arrivals.begin(B);
+    await vi.advanceTimersByTimeAsync(50_000);
+    expect(sent).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(sent).toHaveLength(1);
+  });
+
+  it('says what the page has once it has arrived, and not before the page has settled', async () => {
+    const batch = async (): Promise<void> => {
+      noteUsage({ kind: 'pick', name: 'topics', n: 1 });
+      recorder.flush();
+      await vi.advanceTimersByTimeAsync(0);
+    };
+    recorder.arrivals.drop();
+    await batch();
+    await vi.advanceTimersByTimeAsync(30_000);
+    arrives = false;
+    await batch();
+    arrives = true;
+    await vi.advanceTimersByTimeAsync(11 * MIN);
+    await batch();
+    await batch();
+    expect(sent.map((b) => Boolean(b.known))).toEqual([false, true, true, false]);
   });
 
   it('times a switch to the first thing to read and to up to date', () => {
@@ -155,7 +216,7 @@ describe('the recorder', () => {
     expect(events('switch')).toEqual([]);
   });
 
-  it('times a view only while the page is on show', () => {
+  it('times a view only while the page is on show', async () => {
     views = ['topics', 'editor:topic'];
     recorder.syncViews();
     vi.advanceTimersByTime(1_000);
@@ -166,6 +227,7 @@ describe('the recorder', () => {
     views = ['editor:topic'];
     recorder.syncViews();
     recorder.syncViews();
+    await vi.advanceTimersByTimeAsync(0);
     expect(events('view').map((e) => [e.op, e.name, e.ms])).toEqual([
       ['open', 'topics', undefined],
       ['open', 'editor:topic', undefined],
@@ -199,6 +261,8 @@ describe('the recorder', () => {
     await vi.advanceTimersByTimeAsync(10);
     await posted;
     await api.get('api/git/log?t=secret');
+    const off = createApiClient({ fetchFn: () => Promise.reject(new DOMException('', 'AbortError')) });
+    await expect(off.get('api/files/list')).rejects.toThrow();
     expect(events('request').map((e) => [e.name, e.status, e.ok, e.n])).toEqual([['api/send', 500, false, 1], ['api/git/log', 200, true, 1]]);
   });
 
@@ -209,7 +273,7 @@ describe('the recorder', () => {
   });
 
   it('does not call a page that is not signed in a failure', () => {
-    recorder.requested('api/push', 401, 5, 1);
+    recorder.requested('api/push', 1)(401, 5);
     expect(events('request')).toEqual([]);
   });
 
@@ -235,15 +299,20 @@ describe('the recorder', () => {
     expect(events().filter((e) => e.name === 'topics').map((e) => [e.kind, e.n])).toEqual([['search', 2], ['pick', 1], ['search', 2], ['pick', 2]]);
   });
 
-  it('goes on when a batch cannot be sent, and does not keep it', () => {
-    const broken = new UsageRecorder({
-      doc: document, win: window, topic: () => '', device: () => 'phone', views: () => [], known: () => ({ version: '1', commands: [], views: [] }),
-      send: () => { throw new Error('offline'); },
+  it('gives a batch up after 10 seconds, and a failed one never throws', async () => {
+    const batch: UsageBatch = { page: 'p', device: 'phone', now: 1, events: [] };
+    let signal: AbortSignal | undefined;
+    vi.stubGlobal('fetch', (_: string, init: RequestInit) => {
+      signal = init.signal!;
+      return new Promise((_ok, no) => signal!.addEventListener('abort', () => no(new DOMException('', 'AbortError'))));
     });
-    expect(() => {
-      for (let i = 0; i < 120; i++) broken.add({ kind: 'send', ok: false });
-      broken.flush();
-    }).not.toThrow();
-    broken.dispose();
+    const posted = postUsage(batch);
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(signal!.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(posted).resolves.toBe(false);
+    vi.stubGlobal('fetch', async () => ({ ok: false, status: 404 }));
+    await expect(postUsage(batch)).resolves.toBe(false);
+    vi.unstubAllGlobals();
   });
 });
