@@ -275,6 +275,14 @@ export function isManagedFinished(t: Topic): boolean {
   return isManagedCollapsed(t) && Boolean(t.managed?.finished);
 }
 
+/** A plugin-owned main/manager entry in a dedicated sidebar section (not a collapsed background run). */
+export function isManagedSectionMain(t: Topic): boolean {
+  const m = t.managed;
+  if (!m?.section) return false;
+  if (m.role === 'primary') return true;
+  return m.role === 'work' && Boolean(m.groupRoot) && !isManagedCollapsed(t);
+}
+
 /**
  * The section a topic needs the person in, or null. A question and a proposal wait wherever the
  * person is, the topic in front of them included. A result does not: one on screen is being read, and
@@ -287,7 +295,7 @@ export function needsGroup(t: Topic, view: ListView): NeedsGroup | null {
   if (t.parent || displayParents(view.topics).has(t.id)) return t.stage === 'answer' ? group : null;
   if (group === 'decide') return group;
   if (view.onScreen.includes(t.id)) return null;
-  if (group === 'review' && t.managed?.section && t.managed.role === 'work') return null;
+  if (group === 'review' && t.managed?.section && !isManagedSectionMain(t)) return null;
   return group === 'review' && !t.iterate && !t.managed?.section && busyBelow(t.id, view.topics) ? null : group;
 }
 
