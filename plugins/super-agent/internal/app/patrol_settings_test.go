@@ -1,0 +1,815 @@
+package app
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	sdk "github.com/noir017/fleetherd/sdk/go"
+
+	"github.com/noir017/fleetherd/plugins/super-agent/internal/store"
+)
+
+type fakeTopicState struct {
+	summary  sdk.TopicSummary
+	messages []sdk.TopicMessageItem
+}
+
+type fakeGateway struct {
+	t *testing.T
+
+	mu             sync.Mutex
+	topics         map[string]*fakeTopicState
+	topicOrder     []string
+	nextMsgID      int64
+	dutySends      []sdk.SendTopicMessageParams
+	ensureCalls    []sdk.EnsureTopicParams
+	triggerUpserts []sdk.UpsertTriggerParams
+	triggerPauses  []sdk.MutateTriggerParams
+	onAgentsHealth func()
+
+	gwToPlugin *io.PipeWriter
+	pluginToGw *io.PipeReader
+	writeMu    sync.Mutex
+
+	respMu    sync.Mutex
+	respChans map[string]chan map[string]any
+	nextReqID int
+}
+
+func newFakeGateway(t *testing.T) *fakeGateway {
+	t.Helper()
+	return &fakeGateway{
+		t:         t,
+		topics:    make(map[string]*fakeTopicState),
+		respChans: make(map[string]chan map[string]any),
+	}
+}
+
+func (g *fakeGateway) addOrdinaryTopic(topicID, title string, msgs ...string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	ts := &fakeTopicState{
+		summary: sdk.TopicSummary{
+			TopicID:  topicID,
+			AgentID:  "worker",
+			Title:    title,
+			Ordinary: true,
+		},
+	}
+	g.topics[topicID] = ts
+	g.topicOrder = append(g.topicOrder, topicID)
+	for _, m := range msgs {
+		g.nextMsgID++
+		ts.messages = append(ts.messages, sdk.TopicMessageItem{
+			ID:   g.nextMsgID,
+			Role: "user",
+			Kind: "normal",
+			Text: m,
+		})
+	}
+}
+
+func (g *fakeGateway) appendMessage(topicID, role, text string) int64 {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	ts := g.topics[topicID]
+	if ts == nil {
+		g.t.Fatalf("unknown topic %s", topicID)
+	}
+	g.nextMsgID++
+	ts.messages = append(ts.messages, sdk.TopicMessageItem{
+		ID:   g.nextMsgID,
+		Role: role,
+		Kind: "normal",
+		Text: text,
+	})
+	return g.nextMsgID
+}
+
+func (g *fakeGateway) startApp(
+	dataDir string,
+	initCfg map[string]any,
+	beforeStart func(ctx context.Context, p *sdk.Plugin),
+) (*App, func()) {
+	g.t.Helper()
+	pr1, pw1 := io.Pipe()
+	pr2, pw2 := io.Pipe()
+	g.gwToPlugin = pw1
+	g.pluginToGw = pr2
+
+	a := New(io.Discard)
+	p, err := sdk.NewPlugin(sdk.Options{
+		Reader:        pr1,
+		Writer:        pw2,
+		Logger:        io.Discard,
+		PluginID:      PluginID,
+		PluginVersion: PluginVersion,
+		Handlers:      a.Handlers(),
+		Capabilities: sdk.Capabilities{
+			Required: RequiredCapabilities,
+			Optional: OptionalCapabilities,
+		},
+		OnInitialized: func(ctx context.Context, plugin *sdk.Plugin) {
+			if beforeStart != nil {
+				beforeStart(ctx, plugin)
+			}
+			a.Start(context.WithoutCancel(ctx), plugin)
+		},
+		OnShutdown: func(context.Context) error {
+			a.Stop()
+			return nil
+		},
+	})
+	if err != nil {
+		g.t.Fatalf("NewPlugin: %v", err)
+	}
+
+	runDone := make(chan struct{})
+	go func() {
+		defer close(runDone)
+		_ = p.Run()
+	}()
+
+	readerDone := make(chan struct{})
+	go func() {
+		defer close(readerDone)
+		g.serveFrames(pr2)
+	}()
+
+	granted := append(append([]string{}, RequiredCapabilities...), OptionalCapabilities...)
+	if initCfg == nil {
+		initCfg = map[string]any{}
+	}
+	initRes := g.request("protocol.initialize", map[string]any{
+		"apiVersion":     1,
+		"pluginId":       PluginID,
+		"gatewayVersion": "4.15.0",
+		"dataDir":        dataDir,
+		"capabilities":   map[string]any{"available": granted},
+		"config":         initCfg,
+	})
+	if initRes["error"] != nil {
+		g.t.Fatalf("protocol.initialize failed: %+v", initRes["error"])
+	}
+	g.notify("protocol.initialized", map[string]any{
+		"grantedCapabilities": granted,
+	})
+
+	cleanup := func() {
+		_ = g.request("protocol.shutdown", map[string]any{})
+		_ = pw1.Close()
+		_ = pw2.Close()
+		<-runDone
+		<-readerDone
+	}
+	return a, cleanup
+}
+
+func (g *fakeGateway) writeJSON(v any) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		g.t.Fatalf("marshal frame: %v", err)
+	}
+	g.writeMu.Lock()
+	defer g.writeMu.Unlock()
+	_, _ = g.gwToPlugin.Write(append(b, '\n'))
+}
+
+func (g *fakeGateway) notify(method string, params any) {
+	g.writeJSON(map[string]any{
+		"jsonrpc": "2.0",
+		"method":  method,
+		"params":  params,
+	})
+}
+
+func (g *fakeGateway) request(method string, params any) map[string]any {
+	g.respMu.Lock()
+	g.nextReqID++
+	id := g.nextReqID
+	key := fmt.Sprintf("%d", id)
+	ch := make(chan map[string]any, 1)
+	g.respChans[key] = ch
+	g.respMu.Unlock()
+
+	g.writeJSON(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      id,
+		"method":  method,
+		"params":  params,
+	})
+	return <-ch
+}
+
+func (g *fakeGateway) callAction(action string, params map[string]any) map[string]any {
+	g.t.Helper()
+	if params == nil {
+		params = map[string]any{}
+	}
+	resp := g.request(sdk.MethodSessionsCall, map[string]any{
+		"action": action,
+		"params": params,
+		"context": map[string]any{
+			"conversation": "web:t:main:th-1",
+			"platform":     "web",
+			"topic":        "web:main/th-1",
+			"agent":        "main-butler",
+			"turn":         1,
+		},
+	})
+	if resp["error"] != nil {
+		g.t.Fatalf("sessions.call %s failed: %+v", action, resp["error"])
+	}
+	res, _ := resp["result"].(map[string]any)
+	return res
+}
+
+func (g *fakeGateway) sendSettingsChanged(revision int, values map[string]any) map[string]any {
+	g.t.Helper()
+	resp := g.request("settings.changed", map[string]any{
+		"revision": revision,
+		"values":   values,
+	})
+	if resp["error"] != nil {
+		g.t.Fatalf("settings.changed rev=%d failed: %+v", revision, resp["error"])
+	}
+	res, _ := resp["result"].(map[string]any)
+	return res
+}
+
+func (g *fakeGateway) serveFrames(r io.Reader) {
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" {
+			continue
+		}
+		var frame map[string]any
+		if err := json.Unmarshal([]byte(line), &frame); err != nil {
+			continue
+		}
+		if _, hasMethod := frame["method"]; hasMethod {
+			go g.handlePluginRPC(frame)
+			continue
+		}
+		if idRaw, ok := frame["id"]; ok {
+			key := fmt.Sprintf("%v", idRaw)
+			g.respMu.Lock()
+			ch := g.respChans[key]
+			delete(g.respChans, key)
+			g.respMu.Unlock()
+			if ch != nil {
+				ch <- frame
+			}
+		}
+	}
+}
+
+func (g *fakeGateway) handlePluginRPC(frame map[string]any) {
+	method, _ := frame["method"].(string)
+	id := frame["id"]
+	paramsBytes, _ := json.Marshal(frame["params"])
+
+	reply := func(result any) {
+		g.writeJSON(map[string]any{
+			"jsonrpc": "2.0",
+			"id":      id,
+			"result":  result,
+		})
+	}
+
+	switch method {
+	case sdk.MethodInstructionsGet:
+		reply(sdk.ActiveInstructionsView{})
+	case sdk.MethodAgentsHealth:
+		g.mu.Lock()
+		hook := g.onAgentsHealth
+		g.mu.Unlock()
+		if hook != nil {
+			hook()
+		}
+		reply(sdk.GetAgentsHealthResult{
+			Agents: []sdk.AgentHealthRecord{
+				{AgentID: "main-butler", Availability: sdk.AgentAvailabilityAvailable},
+				{AgentID: "duty-worker", Availability: sdk.AgentAvailabilityAvailable},
+			},
+		})
+	case sdk.MethodEventsSubscribe:
+		reply(map[string]any{})
+	case sdk.MethodTopicsEnsure:
+		var p sdk.EnsureTopicParams
+		_ = json.Unmarshal(paramsBytes, &p)
+		g.mu.Lock()
+		g.ensureCalls = append(g.ensureCalls, p)
+		g.mu.Unlock()
+		reply(sdk.EnsureTopicResult{
+			Topic: sdk.TopicSummary{
+				TopicID: "web:main/primary",
+				Key:     p.Key,
+				Role:    p.Role,
+				AgentID: p.AgentID,
+				Title:   p.Title,
+			},
+		})
+	case sdk.MethodTopicsList:
+		var p sdk.ListTopicsParams
+		_ = json.Unmarshal(paramsBytes, &p)
+		g.mu.Lock()
+		out := make([]sdk.TopicSummary, 0, len(g.topicOrder))
+		for _, tid := range g.topicOrder {
+			ts := g.topics[tid]
+			if ts.summary.Ordinary && !p.IncludeOrdinary {
+				continue
+			}
+			out = append(out, ts.summary)
+		}
+		g.mu.Unlock()
+		reply(sdk.ListTopicsResult{Topics: out})
+	case sdk.MethodTopicsReadMessages:
+		var raw map[string]any
+		_ = json.Unmarshal(paramsBytes, &raw)
+		topicID, _ := raw["topicId"].(string)
+		limit := 50
+		if lv, ok := raw["limit"].(float64); ok && int(lv) > 0 {
+			limit = int(lv)
+		}
+		includeTools, _ := raw["includeTools"].(bool)
+		sinceVal, hasSince := raw["sinceMessageId"].(float64)
+		since := int64(sinceVal)
+
+		g.mu.Lock()
+		ts := g.topics[topicID]
+		var selected []sdk.TopicMessageItem
+		var nextID int64
+		hasMore := false
+		if ts != nil {
+			if hasSince {
+				nextID = since
+				var after []sdk.TopicMessageItem
+				for _, m := range ts.messages {
+					if m.ID > since {
+						after = append(after, m)
+					}
+				}
+				if len(after) > limit {
+					hasMore = true
+					after = after[:limit]
+				}
+				for _, m := range after {
+					if m.ID > nextID {
+						nextID = m.ID
+					}
+					if !includeTools && m.Role == "tool" {
+						continue
+					}
+					selected = append(selected, m)
+				}
+			} else {
+				// Tail read: mirrors gateway HistoryStore.read(key, { limit }).
+				start := len(ts.messages) - limit
+				if start < 0 {
+					start = 0
+				}
+				tail := ts.messages[start:]
+				for _, m := range tail {
+					if m.ID > nextID {
+						nextID = m.ID
+					}
+					if !includeTools && m.Role == "tool" {
+						continue
+					}
+					selected = append(selected, m)
+				}
+			}
+		}
+		g.mu.Unlock()
+		reply(sdk.ReadTopicMessagesResult{
+			TopicID:       topicID,
+			Messages:      selected,
+			NextMessageID: nextID,
+			HasMore:       hasMore,
+		})
+	case sdk.MethodTopicsOpen:
+		var p sdk.OpenWorkSessionParams
+		_ = json.Unmarshal(paramsBytes, &p)
+		reply(sdk.OpenWorkSessionResult{
+			Topic: sdk.TopicSummary{
+				TopicID:       "web:main/duty",
+				Key:           p.Key,
+				Role:          sdk.ManagedTopicRoleWork,
+				AgentID:       p.AgentID,
+				Title:         p.Title,
+				ControlStatus: sdk.TopicControlStatusActive,
+			},
+		})
+	case sdk.MethodTopicsSend:
+		var p sdk.SendTopicMessageParams
+		_ = json.Unmarshal(paramsBytes, &p)
+		g.mu.Lock()
+		g.dutySends = append(g.dutySends, p)
+		g.mu.Unlock()
+		reply(sdk.SendTopicMessageResult{TopicID: p.TopicID, Status: "started"})
+	case sdk.MethodTopicsReset:
+		reply(map[string]any{"topicId": "web:main/duty", "generation": 1})
+	case sdk.MethodTopicsPresence:
+		reply(map[string]any{"online": true})
+	case sdk.MethodTriggersUpsert:
+		var p sdk.UpsertTriggerParams
+		_ = json.Unmarshal(paramsBytes, &p)
+		g.mu.Lock()
+		g.triggerUpserts = append(g.triggerUpserts, p)
+		g.mu.Unlock()
+		reply(sdk.UpsertTriggerResult{
+			Trigger: sdk.TriggerSummary{TriggerID: "trg-" + p.Key, Key: p.Key},
+		})
+	case sdk.MethodTriggersPause:
+		var p sdk.MutateTriggerParams
+		_ = json.Unmarshal(paramsBytes, &p)
+		g.mu.Lock()
+		g.triggerPauses = append(g.triggerPauses, p)
+		g.mu.Unlock()
+		reply(map[string]any{"paused": true})
+	default:
+		reply(map[string]any{})
+	}
+}
+
+func (g *fakeGateway) dutyMessages() []sdk.SendTopicMessageParams {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	out := make([]sdk.SendTopicMessageParams, len(g.dutySends))
+	copy(out, g.dutySends)
+	return out
+}
+
+func (g *fakeGateway) finishDutyTurn(a *App) {
+	a.onDutyTopicTurnEnded(context.Background(), sdk.TopicTurnRecord{
+		TopicID: "web:main/duty",
+		TurnID:  "duty-turn",
+		Status:  sdk.TopicTurnStatusDone,
+		Reply:   "ok",
+	})
+}
+
+func TestPatrolFirstEnableDoesNotBackfill(t *testing.T) {
+	gw := newFakeGateway(t)
+	gw.addOrdinaryTopic("web:main/old-1", "Old 1", "old-1a", "old-1b")
+	gw.addOrdinaryTopic("web:main/old-2", "Old 2", "old-2a")
+	gw.addOrdinaryTopic("web:main/old-3", "Old 3", "old-3a", "old-3b", "old-3c")
+	longMsgs := make([]string, 70)
+	for i := range longMsgs {
+		longMsgs[i] = fmt.Sprintf("long-old-%d", i+1)
+	}
+	gw.addOrdinaryTopic("web:main/old-long", "Old Long", longMsgs...)
+
+	dataDir := t.TempDir()
+	a, cleanup := gw.startApp(dataDir, map[string]any{
+		"roles.main.agent":            "main-butler",
+		"roles.duty.agent":            "duty-worker",
+		"subscriptions.patrol_enabled": true,
+	}, nil)
+	defer cleanup()
+
+	a.waitReady(context.Background())
+
+	for round := 1; round <= 2; round++ {
+		res := gw.callAction("duty.patrol", nil)
+		if res["changed"] != float64(0) || res["queued"] != float64(0) || res["woke"] != false {
+			t.Fatalf("round %d: expected changed=0 queued=0 woke=false, got %+v", round, res)
+		}
+		pending, processing, done, err := a.st.CountDutyEvents(context.Background())
+		if err != nil {
+			t.Fatalf("CountDutyEvents: %v", err)
+		}
+		if pending != 0 || processing != 0 || done != 0 {
+			t.Fatalf("round %d: expected 0 duty events in store, got pending=%d processing=%d done=%d", round, pending, processing, done)
+		}
+		if msgs := gw.dutyMessages(); len(msgs) != 0 {
+			t.Fatalf("round %d: expected 0 messages sent to duty agent, got %d: %+v", round, len(msgs), msgs)
+		}
+	}
+}
+
+func TestPatrolCapturesMessagesAfterEnableBeforeFirstPatrolAndNewTopics(t *testing.T) {
+	gw := newFakeGateway(t)
+	gw.addOrdinaryTopic("web:main/existing", "Existing", "old-before-enable-1", "old-before-enable-2")
+
+	dataDir := t.TempDir()
+	a, cleanup := gw.startApp(dataDir, map[string]any{
+		"roles.main.agent":            "main-butler",
+		"roles.duty.agent":            "duty-worker",
+		"subscriptions.patrol_enabled": true,
+	}, nil)
+	defer cleanup()
+
+	a.waitReady(context.Background())
+
+	// Messages arriving AFTER enable but BEFORE the first patrol, plus a brand-new topic.
+	gw.appendMessage("web:main/existing", "user", "fresh-after-enable")
+	gw.addOrdinaryTopic("web:main/new-topic", "New Topic", "brand-new-topic-msg")
+
+	res := gw.callAction("duty.patrol", nil)
+	if res["changed"] != float64(2) || res["queued"] != float64(2) || res["woke"] != true {
+		t.Fatalf("expected changed=2 queued=2 woke=true, got %+v", res)
+	}
+	pending, processing, done, err := a.st.CountDutyEvents(context.Background())
+	if err != nil {
+		t.Fatalf("CountDutyEvents: %v", err)
+	}
+	if pending+processing+done != 2 {
+		t.Fatalf("expected 2 queued duty events, got pending=%d processing=%d done=%d", pending, processing, done)
+	}
+	msgs := gw.dutyMessages()
+	if len(msgs) != 1 {
+		t.Fatalf("expected 1 duty batch message, got %d", len(msgs))
+	}
+	prompt := msgs[0].Text
+	if !strings.Contains(prompt, "fresh-after-enable") || !strings.Contains(prompt, "brand-new-topic-msg") {
+		t.Fatalf("duty prompt missing post-enable messages: %s", prompt)
+	}
+	if strings.Contains(prompt, "old-before-enable") {
+		t.Fatalf("duty prompt leaked pre-enable message: %s", prompt)
+	}
+	if !strings.Contains(prompt, "web:main/existing (Existing) has 1 new message(s)") {
+		t.Fatalf("expected existing topic delta count to be 1 (excluding pre-enable messages), got: %s", prompt)
+	}
+}
+
+func TestPatrolToggleOffToOnDoesNotBackfillGap(t *testing.T) {
+	gw := newFakeGateway(t)
+	gw.addOrdinaryTopic("web:main/t1", "T1", "before-start")
+
+	dataDir := t.TempDir()
+	a, cleanup := gw.startApp(dataDir, map[string]any{
+		"roles.main.agent":            "main-butler",
+		"roles.duty.agent":            "duty-worker",
+		"subscriptions.patrol_enabled": false,
+	}, nil)
+	defer cleanup()
+
+	a.waitReady(context.Background())
+
+	// Messages arrive while patrol is disabled.
+	gw.appendMessage("web:main/t1", "user", "during-disabled-gap")
+	gw.addOrdinaryTopic("web:main/t2", "T2", "created-while-disabled")
+
+	// Enable patrol via settings.changed.
+	gw.sendSettingsChanged(1, map[string]any{
+		"roles.main.agent":            "main-butler",
+		"roles.duty.agent":            "duty-worker",
+		"subscriptions.patrol_enabled": true,
+	})
+
+	// First patrol after enabling must not backfill messages from the disabled period.
+	res1 := gw.callAction("duty.patrol", nil)
+	if res1["changed"] != float64(0) || res1["queued"] != float64(0) || res1["woke"] != false {
+		t.Fatalf("expected no backfill after false->true, got %+v", res1)
+	}
+	if msgs := gw.dutyMessages(); len(msgs) != 0 {
+		t.Fatalf("expected 0 duty messages after false->true, got %d: %+v", len(msgs), msgs)
+	}
+
+	// Message arriving AFTER enabling patrol IS discovered.
+	gw.appendMessage("web:main/t1", "user", "after-patrol-enabled")
+	res2 := gw.callAction("duty.patrol", nil)
+	if res2["changed"] != float64(1) || res2["queued"] != float64(1) || res2["woke"] != true {
+		t.Fatalf("expected 1 new message after enable, got %+v", res2)
+	}
+	msgs := gw.dutyMessages()
+	if len(msgs) != 1 || !strings.Contains(msgs[0].Text, "after-patrol-enabled") || strings.Contains(msgs[0].Text, "during-disabled-gap") {
+		t.Fatalf("unexpected duty messages: %+v", msgs)
+	}
+	gw.finishDutyTurn(a)
+
+	// Toggle true -> false, add messages during disabled window, then false -> true again.
+	gw.sendSettingsChanged(2, map[string]any{
+		"roles.main.agent":            "main-butler",
+		"roles.duty.agent":            "duty-worker",
+		"subscriptions.patrol_enabled": false,
+	})
+	gw.appendMessage("web:main/t1", "user", "second-disabled-gap")
+	gw.sendSettingsChanged(3, map[string]any{
+		"roles.main.agent":            "main-butler",
+		"roles.duty.agent":            "duty-worker",
+		"subscriptions.patrol_enabled": true,
+	})
+	res3 := gw.callAction("duty.patrol", nil)
+	if res3["changed"] != float64(0) || res3["queued"] != float64(0) || res3["woke"] != false {
+		t.Fatalf("expected no backfill on second false->true, got %+v", res3)
+	}
+	if len(gw.dutyMessages()) != 1 {
+		t.Fatalf("expected duty message count to stay 1, got %d", len(gw.dutyMessages()))
+	}
+}
+
+func TestPatrolNormalRestartResumesWithoutLossOrDuplication(t *testing.T) {
+	gw := newFakeGateway(t)
+	gw.addOrdinaryTopic("web:main/t1", "T1", "old-1", "old-2")
+	dataDir := t.TempDir()
+
+	a1, cleanup1 := gw.startApp(dataDir, map[string]any{
+		"roles.main.agent":            "main-butler",
+		"roles.duty.agent":            "duty-worker",
+		"subscriptions.patrol_enabled": true,
+	}, nil)
+	a1.waitReady(context.Background())
+
+	gw.appendMessage("web:main/t1", "user", "before-restart-msg")
+	res1 := gw.callAction("duty.patrol", nil)
+	if res1["queued"] != float64(1) || res1["woke"] != true {
+		t.Fatalf("pre-restart patrol: %+v", res1)
+	}
+	gw.finishDutyTurn(a1)
+	cleanup1()
+
+	// While plugin is stopped, a new message arrives on t1 and a new topic t2 is created.
+	gw.appendMessage("web:main/t1", "user", "missed-during-restart")
+	gw.addOrdinaryTopic("web:main/t2", "T2", "new-topic-during-restart")
+
+	a2, cleanup2 := gw.startApp(dataDir, map[string]any{
+		"roles.main.agent":            "main-butler",
+		"roles.duty.agent":            "duty-worker",
+		"subscriptions.patrol_enabled": true,
+	}, nil)
+	defer cleanup2()
+	a2.waitReady(context.Background())
+
+	res2 := gw.callAction("duty.patrol", nil)
+	if res2["changed"] != float64(2) || res2["queued"] != float64(2) || res2["woke"] != true {
+		t.Fatalf("post-restart patrol expected changed=2 queued=2 woke=true, got %+v", res2)
+	}
+	msgs := gw.dutyMessages()
+	if len(msgs) != 2 {
+		t.Fatalf("expected 2 total duty messages (1 before + 1 after restart), got %d", len(msgs))
+	}
+	afterPrompt := msgs[1].Text
+	if !strings.Contains(afterPrompt, "missed-during-restart") || !strings.Contains(afterPrompt, "new-topic-during-restart") {
+		t.Fatalf("post-restart duty prompt missing messages: %s", afterPrompt)
+	}
+	if strings.Contains(afterPrompt, "before-restart-msg") || strings.Contains(afterPrompt, "old-1") {
+		t.Fatalf("post-restart duty prompt repeated old messages: %s", afterPrompt)
+	}
+
+	// Next patrol must be clean (no duplicates).
+	gw.finishDutyTurn(a2)
+	res3 := gw.callAction("duty.patrol", nil)
+	if res3["changed"] != float64(0) || res3["queued"] != float64(0) || res3["woke"] != false {
+		t.Fatalf("expected clean follow-up patrol, got %+v", res3)
+	}
+}
+
+func TestPatrolUpgradeFrom4150WithLegacyCursorsDoesNotBackfill(t *testing.T) {
+	gw := newFakeGateway(t)
+	longMsgs := make([]string, 120)
+	for i := range longMsgs {
+		longMsgs[i] = fmt.Sprintf("legacy-long-%d", i+1)
+	}
+	gw.addOrdinaryTopic("web:main/legacy-long", "Legacy Long", longMsgs...)
+	gw.addOrdinaryTopic("web:main/legacy-unseen", "Legacy Unseen", "unseen-old-1", "unseen-old-2")
+
+	// Pre-populate SQLite DB as 4.15.0 would leave it: partial cursor at 50, no baseline meta.
+	dataDir := t.TempDir()
+	st, err := store.Open(filepath.Join(dataDir, "super-agent.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	if _, err := st.SetCursor(context.Background(), patrolCursorPrefix+"web:main/legacy-long", "50", nil); err != nil {
+		t.Fatalf("SetCursor: %v", err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatalf("store.Close: %v", err)
+	}
+
+	a, cleanup := gw.startApp(dataDir, map[string]any{
+		"roles.main.agent":            "main-butler",
+		"roles.duty.agent":            "duty-worker",
+		"subscriptions.patrol_enabled": true,
+	}, nil)
+	defer cleanup()
+	a.waitReady(context.Background())
+
+	res1 := gw.callAction("duty.patrol", nil)
+	if res1["changed"] != float64(0) || res1["queued"] != float64(0) || res1["woke"] != false {
+		t.Fatalf("upgrade patrol must not backfill legacy cursors, got %+v", res1)
+	}
+	if msgs := gw.dutyMessages(); len(msgs) != 0 {
+		t.Fatalf("expected 0 duty messages after upgrade, got %d: %+v", len(msgs), msgs)
+	}
+
+	// New message after upgrade IS detected.
+	gw.appendMessage("web:main/legacy-long", "user", "brand-new-after-upgrade")
+	res2 := gw.callAction("duty.patrol", nil)
+	if res2["changed"] != float64(1) || res2["queued"] != float64(1) || res2["woke"] != true {
+		t.Fatalf("expected 1 new message after upgrade, got %+v", res2)
+	}
+	msgs := gw.dutyMessages()
+	if len(msgs) != 1 || !strings.Contains(msgs[0].Text, "brand-new-after-upgrade") || strings.Contains(msgs[0].Text, "legacy-long-51") {
+		t.Fatalf("unexpected duty messages after upgrade: %+v", msgs)
+	}
+}
+
+func TestSettingsChangedDuringStartupIsNotOverwrittenByInitialConfig(t *testing.T) {
+	gw := newFakeGateway(t)
+	startEntered := make(chan struct{})
+	releaseStart := make(chan struct{})
+
+	a, cleanup := gw.startApp(
+		t.TempDir(),
+		map[string]any{
+			"primary.title":               "旧管家",
+			"roles.main.agent":            "old-main",
+			"roles.duty.agent":            "old-duty",
+			"subscriptions.patrol_enabled": true,
+		},
+		func(_ context.Context, _ *sdk.Plugin) {
+			close(startEntered)
+			<-releaseStart
+		},
+	)
+	defer cleanup()
+
+	<-startEntered
+	// settings.changed (rev 1) arrives and completes BEFORE Start writes initial config (rev 0).
+	changedRes := gw.sendSettingsChanged(1, map[string]any{
+		"primary.title":               "新管家",
+		"roles.main.agent":            "new-main",
+		"roles.duty.agent":            "new-duty",
+		"subscriptions.patrol_enabled": false,
+	})
+	if changedRes["applied"] != true || changedRes["revision"] != float64(1) {
+		t.Fatalf("unexpected settings.changed result: %+v", changedRes)
+	}
+
+	close(releaseStart)
+	a.waitReady(context.Background())
+
+	cfg := a.currentConfig()
+	if cfg.Revision != 1 {
+		t.Fatalf("cfg.Revision = %d, want 1 (stale initial config overwrote newer settings)", cfg.Revision)
+	}
+	if cfg.Subscriptions.PatrolEnabled {
+		t.Fatalf("PatrolEnabled = true, want false from rev 1")
+	}
+	roles := a.resolvedRoles()
+	if roles.Main.Agent != "new-main" || roles.Duty.Agent != "new-duty" {
+		t.Fatalf("resolved roles = %+v, want main=new-main duty=new-duty", roles)
+	}
+
+	gw.mu.Lock()
+	ensureCalls := append([]sdk.EnsureTopicParams(nil), gw.ensureCalls...)
+	triggerUpserts := append([]sdk.UpsertTriggerParams(nil), gw.triggerUpserts...)
+	triggerPauses := append([]sdk.MutateTriggerParams(nil), gw.triggerPauses...)
+	gw.mu.Unlock()
+
+	if len(ensureCalls) == 0 {
+		t.Fatal("expected at least one topics.ensure call")
+	}
+	lastEnsure := ensureCalls[len(ensureCalls)-1]
+	if lastEnsure.AgentID != "new-main" || lastEnsure.Title != "新管家" {
+		t.Fatalf("last topics.ensure = %+v, want agentId=new-main title=新管家", lastEnsure)
+	}
+	if len(triggerUpserts) != 0 {
+		t.Fatalf("expected 0 patrol trigger upserts when rev 1 disabled patrol, got %+v", triggerUpserts)
+	}
+	if len(triggerPauses) == 0 {
+		t.Fatal("expected patrol trigger pause when rev 1 disabled patrol")
+	}
+}
+
+func TestStaleSettingsRevisionDoesNotOverwriteNewerRevision(t *testing.T) {
+	gw := newFakeGateway(t)
+	a, cleanup := gw.startApp(t.TempDir(), map[string]any{
+		"roles.main.agent":            "init-main",
+		"subscriptions.patrol_enabled": true,
+	}, nil)
+	defer cleanup()
+	a.waitReady(context.Background())
+
+	// Apply rev 2 first, then deliver a stale rev 1 out of order.
+	res2 := gw.sendSettingsChanged(2, map[string]any{
+		"roles.main.agent":            "rev2-main",
+		"subscriptions.patrol_enabled": false,
+	})
+	if res2["applied"] != true || res2["revision"] != float64(2) {
+		t.Fatalf("rev 2 result = %+v", res2)
+	}
+	res1 := gw.sendSettingsChanged(1, map[string]any{
+		"roles.main.agent":            "rev1-stale-main",
+		"subscriptions.patrol_enabled": true,
+	})
+	if res1["applied"] != false || res1["revision"] != float64(2) {
+		t.Fatalf("stale rev 1 should be ignored, got %+v", res1)
+	}
+	cfg := a.currentConfig()
+	if cfg.Revision != 2 || cfg.Main.Agent != "rev2-main" || cfg.Subscriptions.PatrolEnabled {
+		t.Fatalf("stale rev 1 mutated config: %+v", cfg)
+	}
+}
