@@ -245,12 +245,12 @@ function renderCacheSegment(cacheExpiresAt: number, now: number): string {
   const clock = stClock(cacheExpiresAt);
   if (left > 0) {
     return seg(
-      left < 5 * 60000 ? 'warn' : '',
+      left < 5 * 60000 ? 'st-cache warn' : 'st-cache',
       tr('status.cacheTip', { clock }),
       text(tr('status.cacheLeft', { left: stLeft(left) })),
     );
   }
-  return seg('', tr('status.cacheExpiredTip', { clock }), text(tr('status.cacheExpired')));
+  return seg('st-cache', tr('status.cacheExpiredTip', { clock }), text(tr('status.cacheExpired')));
 }
 
 export function renderQuotaSegments(
@@ -264,16 +264,29 @@ export function renderQuotaSegments(
     if (p.account) accounts.add(p.account);
   }
   const multiAcct = accounts.size > 1;
-  return pools
-    .filter((p) => open || !anyActive || p.active)
-    .map((p) => quotaSegment(p, now, multiAcct, anyActive && !p.active));
+  const shown = pools.filter((p) => open || !anyActive || p.active);
+  const oneFamily = new Set(shown.map((p) => splitPool(p.id)[0])).size === 1;
+  return shown.map((p) => quotaSegment(p, now, multiAcct, anyActive && !p.active, oneFamily));
 }
 
-function quotaSegment(p: QuotaPool, now: number, multiAcct: boolean, off: boolean): string {
+/** A label's family and its window apart: what a phone leaves out when every pool shown is of one family. */
+function splitPool(id: string): readonly [family: string, window: string] {
+  const label = poolLabel(id);
+  const cut = label.lastIndexOf(' ');
+  return cut > 0 ? [label.slice(0, cut + 1), label.slice(cut + 1)] : ['', label];
+}
+
+/** `4h 3m` with its smaller unit marked, for a phone to leave out. */
+function leftHtml(left: string): string {
+  const cut = left.indexOf(' ');
+  return cut < 0 ? text(left) : `${text(left.slice(0, cut))}<span class="st-fine">${text(left.slice(cut))}</span>`;
+}
+
+function quotaSegment(p: QuotaPool, now: number, multiAcct: boolean, off: boolean, oneFamily: boolean): string {
   // Past its reset the window has refilled, whatever the reading said: never a `<1m` frozen at zero.
   const refilled = p.resetsAt !== undefined && p.resetsAt <= now;
   const rp = refilled ? 100 : Math.round(p.remaining * 100);
-  const reset = refilled ? ` (${tr('status.quotaRefilled')})` : p.resetsAt && rp < 100 ? ` (${stLeft(p.resetsAt - now)})` : '';
+  const reset = refilled ? text(tr('status.quotaRefilled')) : p.resetsAt && rp < 100 ? leftHtml(stLeft(p.resetsAt - now)) : '';
   const acctPrefix = multiAcct && p.account ? `${p.account.split('@')[0] ?? ''} ` : '';
   const when = p.resetsAt
     ? tr(refilled ? 'status.refilled' : 'status.refills', { when: new Date(p.resetsAt).toLocaleString() })
@@ -281,7 +294,11 @@ function quotaSegment(p: QuotaPool, now: number, multiAcct: boolean, off: boolea
   const read = p.readAt ? tr('status.quotaReadAt', { ago: stLeft(now - p.readAt) }) : '';
   const tip = [p.account, p.detail, when, read].filter(Boolean).join(' \u00b7 ');
   const level = rp <= 15 ? 'bad' : rp <= 40 ? 'warn' : '';
-  return seg(`${level}${off ? ' off' : ''}`, tip, text(`${acctPrefix}${poolLabel(p.id)} ${rp}%${reset}`));
+  const [family, window] = splitPool(p.id);
+  const label =
+    `<span>${text(acctPrefix)}${oneFamily && family ? `<span class="st-fine">${text(family)}</span>` : text(family)}${text(window)} ${rp}%` +
+    `${reset ? `<span class="st-reset"> (${reset})</span>` : ''}</span>`;
+  return seg(`${level}${off ? ' off' : ''}`, tip, label);
 }
 
 export function statusSegments(

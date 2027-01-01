@@ -18,6 +18,9 @@ import {
 import { EFFORT_OPT_ID } from './model-pop.js';
 import type { AgentStatus, QuotaPool } from './types.js';
 
+/** What a reader sees of it, the parts a phone leaves out included. */
+const plain = (html: string | undefined): string => (html ?? '').replace(/<[^>]+>/g, '');
+
 describe('features/topic/status/format', () => {
   beforeEach(() => {
     setLocale('en');
@@ -79,9 +82,9 @@ describe('features/topic/status/format', () => {
       { id: 'usd-monthly', remaining: 0.875, resetsAt: now + 10 * 86_400_000, detail: '$12.50 / $100' },
     ];
     const segs = renderQuotaSegments(pools, now, false);
-    expect(segs[0]).toContain('Codex 5h 59% (1h 30m)');
-    expect(segs[1]).toContain('Codex wk 94% (2d)');
-    expect(segs[2]).toContain('USD mo 88% (10d)');
+    expect(plain(segs[0])).toContain('Codex 5h 59% (1h 30m)');
+    expect(plain(segs[1])).toContain('Codex wk 94% (2d)');
+    expect(plain(segs[2])).toContain('USD mo 88% (10d)');
     expect(segs[2]).toContain('$12.50 / $100');
   });
   it('renders a Claude subscription’s pools as Claude 5h / Claude wk with their countdowns', () => {
@@ -91,8 +94,8 @@ describe('features/topic/status/format', () => {
       { id: 'claude-weekly', remaining: 0.4, resetsAt: now + 2 * 86_400_000 + 3 * 3_600_000 },
     ];
     const segs = renderQuotaSegments(pools, now, false);
-    expect(segs[0]).toContain('Claude 5h 73% (1h 30m)');
-    expect(segs[1]).toContain('Claude wk 40% (2d 3h)');
+    expect(plain(segs[0])).toContain('Claude 5h 73% (1h 30m)');
+    expect(plain(segs[1])).toContain('Claude wk 40% (2d 3h)');
   });
 
   it('shows a window past its reset as refilled, never a countdown stuck at <1m on the old figure', () => {
@@ -102,11 +105,11 @@ describe('features/topic/status/format', () => {
       { id: 'claude-weekly', remaining: 0.4, resetsAt: now + 3_600_000, readAt: now - 3 * 3_600_000 },
     ];
     const segs = renderQuotaSegments(pools, now, false);
-    expect(segs[0]).toContain('Claude 5h 100% (refilled)');
+    expect(plain(segs[0])).toContain('Claude 5h 100% (refilled)');
     expect(segs[0]).not.toContain('<1m');
     expect(segs[0]).not.toContain('class="st bad"');
     expect(segs[0]).toContain('title="Refilled ');
-    expect(segs[1]).toContain('Claude wk 40% (1h)');
+    expect(plain(segs[1])).toContain('Claude wk 40% (1h)');
     // When the reading was taken, so a stale one shows itself as stale.
     expect(segs[1]).toContain('read 3h ago');
   });
@@ -161,8 +164,8 @@ describe('features/topic/status/format', () => {
     expect(closed).toContain('83%');
     expect(closed).toContain('$0.42');
     expect(closed).toContain('cache 3m');
-    expect(closed).toContain('a Gemini 5h 30% (45m)');
-    expect(closed).not.toContain('3P wk');
+    expect(plain(closed)).toContain('a Gemini 5h 30% (45m)');
+    expect(plain(closed)).not.toContain('3P wk');
 
     const opened = statusSegments(status, now, true, {
       fallbackOptions: [],
@@ -170,7 +173,7 @@ describe('features/topic/status/format', () => {
       openOptId: null,
     });
     expect(opened).toContain('class="st bad off"');
-    expect(opened).toContain('b 3P wk 10% (2h)');
+    expect(plain(opened)).toContain('b 3P wk 10% (2h)');
   });
 
   it('says how far the next compaction is once it is near, against the full window', () => {
@@ -193,6 +196,20 @@ describe('features/topic/status/format', () => {
     expect(strip(368_000)).toContain('<span class="st-near">about to compact</span>');
   });
 
+  it('marks what a phone leaves out: the family every pool shares, and the smaller unit of a countdown', () => {
+    const now = 1_800_000_000_000;
+    const left = (h: number, m: number) => now + (h * 60 + m) * 60_000 + 500;
+    const short = (pools: Parameters<typeof renderQuotaSegments>[0]) =>
+      renderQuotaSegments(pools, now, false).map((seg) => plain(seg.replace(/<span class="st-fine">[^<]*<\/span>/g, '')));
+    const claude = [
+      { id: 'claude-5h', remaining: 0.93, resetsAt: left(4, 3), active: true },
+      { id: 'claude-weekly', remaining: 0.31, resetsAt: left(22, 33), active: true },
+    ];
+    expect(short(claude)).toEqual(['5h 93% (4h)', 'wk 31% (22h)']);
+    // Two families on the line: each is still named.
+    expect(short([claude[0]!, { id: 'gemini-5h', remaining: 0.5, active: true }])).toEqual(['Claude 5h 93% (4h)', 'Gemini 5h 50%']);
+  });
+
   it('omits quota reset countdown when pool is at 100% and renders expired cache', () => {
     const now = 1_700_000_000_000;
     const pools: QuotaPool[] = [
@@ -200,7 +217,7 @@ describe('features/topic/status/format', () => {
     ];
     const segs = renderQuotaSegments(pools, now, false);
     expect(segs).toHaveLength(1);
-    expect(segs[0]).toContain('Gemini 5h 100%');
+    expect(plain(segs[0])).toContain('Gemini 5h 100%');
     expect(segs[0]).not.toContain('(30m)');
 
     const expired = statusSegments(
@@ -285,7 +302,7 @@ describe('features/topic/status/format', () => {
     // Marked, so a phone can move the running cost to the end of its one line (composer.css).
     expect(infoPart).toContain('<span class="st st-cost" title="');
     expect(infoPart).toContain('cache 10m');
-    expect(infoPart).toContain('3P 5h 80%');
+    expect(plain(infoPart)).toContain('3P 5h 80%');
 
     const settingsOnly = statusSegments(
       { agent: 'cc', model: 'opus', effort: 'high' },

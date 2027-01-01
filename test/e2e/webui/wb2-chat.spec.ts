@@ -40,6 +40,10 @@ test.describe('wb2-chat topic editor alignment', () => {
     // Changes and files are on the activity bars; with no terminal the header has no tools to show.
     await expect(page.locator('.wb-topic-editor .wb-topic-tools')).toBeHidden();
     await expect(page.locator('.wb-topic-editor .tl').first()).toBeVisible();
+    const run = page.locator('.wb-topic-editor .m.steps').first();
+    const middle = async (sel: string) => { const b = (await run.locator(sel).first().boundingBox())!; return b.y + b.height / 2; };
+    expect(Math.abs((await middle('.t')) - (await middle('.tl, .steps-sum')))).toBeLessThan(8);
+    await expect(page.locator('.wb-topic-editor .reply-act[data-msg-act="copy"]')).toBeVisible();
     await expect(page.locator('.wb-topic-editor .wb-topic-status-row')).toBeVisible();
     await expect(page.locator('.wb-topic-editor .wb-topic-dir')).toBeVisible();
 

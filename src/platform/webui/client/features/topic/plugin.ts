@@ -688,6 +688,7 @@ export function createTopicPlugin(deps: TopicPluginDeps = {}): WebuiPlugin {
 
       if (deps.registry) {
         ctx.subscriptions.add(deps.registry.onDidChangeTopicTools(() => refreshAll()));
+        ctx.subscriptions.add(deps.registry.onDidChangeActivity(() => refreshAll()));
         ctx.subscriptions.add(deps.registry.onDidChangeMenus((where) => {
           if (where === 'topic.title') refreshAll();
         }));

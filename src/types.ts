@@ -411,6 +411,8 @@ export interface ToolEvent {
   name: string;
   /** Input summary for preview (the renderer truncates). */
   inputPreview: string;
+  /** What the command is for, in the agent's words, when its harness asks it to say (daemon/agent-common.ts commandNote). */
+  note?: string;
   /** Full args shown in verbose mode. */
   input?: unknown;
   /**

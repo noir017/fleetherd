@@ -30,7 +30,7 @@
   --fh-toggle:rgba(255,255,255,.14);
   --fh-toggle-line:#6a6a6a;
   --fh-own:rgba(0,120,212,.10);
-  --fh-own-m:rgba(0,120,212,.26);
+  --fh-own-m:#282828;
   --fh-own-edge:#0078d4;
   --fh-ok:#89d185;
   --fh-running:#38bdf8;
@@ -109,7 +109,7 @@
   --active-3:#2c2c2c;
   --surface-tag:#232323;
   --surface-skel:#242424;
-  --surface-skel-own:#2b333e;
+  --surface-skel-own:#3a3a3a;
   --surface-subtle:rgba(255,255,255,.06);
   --surface-subtle-2:rgba(255,255,255,.08);
   --term-bg:#000;
@@ -220,10 +220,10 @@
   --own-edge:var(--fh-own-edge);
   --own-hover:#212a35;
   --own-hover-edge:#4b78a8;
-  --own-quote-edge:#3d4a5a;
-  --own-quote-fg:#8b96a3;
-  --own-code-bg:#161b22;
-  --own-code-edge:#2b3441;
+  --own-quote-edge:#484848;
+  --own-quote-fg:#a0a0a0;
+  --own-code-bg:#1a1a1a;
+  --own-code-edge:#3a3a3a;
   --disp:#1a1622;
   --disp-edge:#8b6cc1;
   --disp-tag-fg:#cbb5ee;
@@ -311,7 +311,7 @@
   --fh-toggle:rgba(0,0,0,.08);
   --fh-toggle-line:#8a8a88;
   --fh-own:rgba(0,95,184,.06);
-  --fh-own-m:rgba(0,95,184,.11);
+  --fh-own-m:#efefed;
   --fh-own-edge:#005fb8;
   --fh-ok:#388a34;
   --fh-running:#0284c7;
@@ -372,7 +372,7 @@
   --active-3:#d6dce6;
   --surface-tag:#eef1f5;
   --surface-skel:#e5e7eb;
-  --surface-skel-own:#cbd5e1;
+  --surface-skel-own:#dcdcd8;
   --surface-subtle:rgba(0,0,0,.05);
   --surface-subtle-2:rgba(0,0,0,.09);
   --term-bg:#111318;
@@ -483,10 +483,10 @@
   --own-edge:var(--fh-own-edge);
   --own-hover:#dbeafe;
   --own-hover-edge:#2563eb;
-  --own-quote-edge:#93c5fd;
-  --own-quote-fg:#475569;
-  --own-code-bg:#e0edff;
-  --own-code-edge:#bfdbfe;
+  --own-quote-edge:#c9c9c5;
+  --own-quote-fg:#5c5c58;
+  --own-code-bg:#e3e3e0;
+  --own-code-edge:#d6d6d2;
   --disp:#f5f3ff;
   --disp-edge:#7c3aed;
   --disp-tag-fg:#6d28d9;
@@ -573,7 +573,7 @@
   --fh-toggle:rgba(0,0,0,.08);
   --fh-toggle-line:#8a8a88;
   --fh-own:rgba(0,95,184,.06);
-  --fh-own-m:rgba(0,95,184,.11);
+  --fh-own-m:#efefed;
   --fh-own-edge:#005fb8;
   --fh-ok:#388a34;
   --fh-running:#0284c7;
@@ -634,7 +634,7 @@
   --active-3:#d6dce6;
   --surface-tag:#eef1f5;
   --surface-skel:#e5e7eb;
-  --surface-skel-own:#cbd5e1;
+  --surface-skel-own:#dcdcd8;
   --surface-subtle:rgba(0,0,0,.05);
   --surface-subtle-2:rgba(0,0,0,.09);
   --term-bg:#111318;
@@ -745,10 +745,10 @@
   --own-edge:var(--fh-own-edge);
   --own-hover:#dbeafe;
   --own-hover-edge:#2563eb;
-  --own-quote-edge:#93c5fd;
-  --own-quote-fg:#475569;
-  --own-code-bg:#e0edff;
-  --own-code-edge:#bfdbfe;
+  --own-quote-edge:#c9c9c5;
+  --own-quote-fg:#5c5c58;
+  --own-code-bg:#e3e3e0;
+  --own-code-edge:#d6d6d2;
   --disp:#f5f3ff;
   --disp-edge:#7c3aed;
   --disp-tag-fg:#6d28d9;

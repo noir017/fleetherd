@@ -169,6 +169,20 @@ describe('separate mode', () => {
   });
 });
 
+describe('what a command is for', () => {
+  const start = { name: 'Bash', inputPreview: 'npx vitest', note: 'Run the "login"\n tests', index: 0 };
+
+  it('leads the row where the platform asks for it, and is left out where it does not', async () => {
+    for (const [notes, line] of [[true, `Bash: Run the 'login' tests · "npx vitest"`], [false, 'Bash: "npx vitest"']] as const) {
+      const s = makeSink({ withEdit: true });
+      const r = new ToolRenderer(makeOpts({ notes }), s.sink);
+      r.onToolStart(start);
+      await s.flush();
+      expect(s.sends[0]).toContain(line);
+    }
+  });
+});
+
 describe('accumulate mode', () => {
   it('a second start for the same index rewrites that line instead of adding one', async () => {
     // CodeBuddy Code announces a call before its parameters: `Tool: "Bash"`, then the same index

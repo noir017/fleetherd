@@ -147,6 +147,7 @@ describe('banners pure helpers', () => {
       discardLocal: () => {},
       toggleAll: () => {},
       toggleLine: () => {},
+      toggleSteps: () => {},
       revealSubagent: () => {},
       openTurnChanges: () => {},
     });

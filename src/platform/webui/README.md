@@ -631,7 +631,11 @@ which filled a phone with the cost cut off; it went back to two. Decisions in it
   directory before. They grow to `max-content`, the chips 1000 times faster, so the directory is
   the first to sit at its 64px floor; inside `.st-who` only the agent can shrink (to 56px); only
   then does the line scroll. The row still wraps, but only to put `.st-info` under it.
-- **Each line keeps its scroll across a repaint** (`paintStatus` restores `scrollLeft`): the strip
+- **The readings fit, they do not scroll.** Real quota labels (`Claude 5h 93% (4h 3m)`, two of them) ran off
+  a phone when they did. `format.ts` marks what can go (`.st-fine`: the family all shown pools share, the
+  smaller unit of a countdown; `.st-reset`, `.st-cache`) and the 640px block hides it until the strip is
+  opened; during a turn the step takes the place of cache, cost and resets. What still does not fit wraps.
+- **The chips' line keeps its scroll across a repaint** (`paintStatus` restores `scrollLeft`): the strip
   is redrawn from HTML when a switch opens or the countdown ticks, which would otherwise throw a
   reader who had scrolled to the permission switch back to the start the moment it opened.
 - **The cost goes last** on that line (`.st-cost`, CSS `order`), as the reading nobody acts on
@@ -873,6 +877,8 @@ terminal, which is a topic tool kept off the header and the tab strip for it.
   loads so one project is never shown under another's name, and its open folders are remembered apart
   from the window's. Its view is registered with `ownButton`: no activity leads to it, so its part draws
   no tab strip.
+- **Browser** is the BrowserMux plugin's own activity, found by its id (`BROWSER_ACTIVITY_PREFIX`), so it is
+  there only while that plugin offers it. **Side chat** makes what is in the box a `/btw` (`startAside`).
 - **The number on Changes** (`features/changes/changed-count.ts`) is one `git status` for the topic in
   front, 1.2 s after it came there and when its turn ends. Never on a timer: it runs on the agent's machine.
 - **Where it fits** is decided from the editor's width (`quickLayout` → `data-quick`), since two docked
@@ -1462,6 +1468,14 @@ This page can fold a line itself, so it asks for more of it and does the cutting
   the command and never the ✓ — the one part that says the tool is done. `room.ts` hands it
   `toolGlyph` (`icons.ts`) for a tool bubble, which draws the head emoji, a sub-agent's `↳` and
   the ✓ / ✗ as [icons](#icons); a sub-agent report goes through it without, its `🔔` left as text.
+- **A run folds to one line** (`transcript/steps.ts`): `readSteps` reads the rows back from the markup above,
+  so bubbles kept from before fold too; change the two together. `liveSteps` is the bubble the running turn
+  ends in (`transcript/index.ts` `_readEnd`), which keeps its last row and any unfinished one in view. It is
+  told from the log's order and the topic's `running`, never from a row without a ✓: a turn cut off leaves
+  those behind. `ScrollManager.keepPlace` holds the reader's place when a bubble above folds.
+- **`PlatformCapabilities.toolNotes`** puts what a command is for before it (`ToolEvent.note`, from
+  `agent-common.ts` `commandNote`): `Bash: {note} · "{command}"`, which `noteHtml` splits into `.tl-n` and
+  `.tl-p`. No other platform asks for it, so their lines are unchanged.
 - **The page** keeps which lines are open per message key, in script state rather than as a class
   on the element: a bubble is edited at every tool start and finish, and each edit rewrites its
   markup, so a class would snap shut at the next ✓. `foldLines` stamps the state into the markup

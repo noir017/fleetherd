@@ -16,6 +16,7 @@ import {
   extractSelectedMessageText,
   formatQuoteReply,
   polishLabel,
+  replyActsMarkup,
 } from './message-actions.js';
 import { createRelayFolds } from './relay-card.js';
 import { createScrollManager, type ScrollManager } from './scroll.js';
@@ -137,6 +138,8 @@ export interface TranscriptController extends Disposable {
   msgMarkup(key: string, m: TranscriptMessage, hist: boolean): MsgMarkupResult;
   toggleAll(key: string): void;
   toggleLine(line: HTMLElement): void;
+  /** Shows a run of tools row by row, or folds it back to its line. */
+  toggleSteps(key: string): void;
   repaintKey(key: string): void;
   forgetOpenedPrefix(prefix: string): void;
   upsert(m: TranscriptMessage): void;
@@ -202,6 +205,13 @@ function moveToEnd(log: HTMLElement, els: readonly HTMLElement[], before: Node |
   });
 }
 
+/** Drawn in the log, and no step of the turn: a subagent's line, a side question and its answer. */
+const besideTheTurn = (key: string, m: TranscriptMessage): boolean =>
+  m.kind === 'subagent' || m.kind === 'aside' || btwAsked(key, m) !== null;
+
+/** What the agent said, rather than something it posted to be answered. */
+const isReply = (m: TranscriptMessage): boolean => !m.own && !m.kind && !m.buttons?.length && !m.ask && !m.pluginCard && !m.workdir;
+
 class TranscriptControllerImpl implements TranscriptController {
   private readonly _deps: TranscriptDeps;
   private _sig: Record<string, string> = {};
@@ -211,6 +221,11 @@ class TranscriptControllerImpl implements TranscriptController {
   private _olderBar: HTMLElement | null = null;
   private _olderState: OlderPagingState = { hasMore: false, loading: false };
   private _actionsOpenKey: string | null = null;
+  /** The tool bubble the running turn is still adding to. */
+  private _liveKey: string | null = null;
+  /** The newest reply, once the turn is over: it keeps its copy and quote buttons in view. */
+  private _replyKey: string | null = null;
+  private readonly _replyActs: HTMLElement;
   private readonly _relays = createRelayFolds();
   readonly scroll: ScrollManager;
   readonly codeBlocks: CodeBlocksController;
@@ -222,6 +237,8 @@ class TranscriptControllerImpl implements TranscriptController {
 
   constructor(deps: TranscriptDeps) {
     this._deps = deps;
+    this._replyActs = deps.log.ownerDocument.createElement('span');
+    this._replyActs.className = 'reply-acts';
     this.scroll = createScrollManager(deps.log, deps.onLoadOlder, deps.onViewportShown);
     this.codeBlocks = createCodeBlocksController({
       log: deps.log,
@@ -309,6 +326,7 @@ class TranscriptControllerImpl implements TranscriptController {
       canOpenSideDiff,
       sideDiffs: this._sideDiffs,
       topicBusy: this._isTopicBusy(),
+      liveSteps: (k) => k === this._liveKey,
       hasOutbox: this._deps.hasOutbox,
       isBtwHeld: (k, msg) => this.btw.isHeld(k, msg),
       subagentRow: (k) => this.subagents.rowOf(k),
@@ -368,6 +386,7 @@ class TranscriptControllerImpl implements TranscriptController {
         deferHighlight ? { defer: true, skipHighlight, liveEl: null } : undefined,
       );
     }
+    this._placeReplyActs(key);
     this.forms.painted(key, m, this._deps.isHistory(m));
     if (m.kind === 'subagent') this._repaintSubagentLine(key);
   }
@@ -410,8 +429,59 @@ class TranscriptControllerImpl implements TranscriptController {
   toggleAll(key: string): void {
     if (!this._msgAt(key)) return;
     const st = this._opened[key];
-    this._opened[key] = { all: !(st && st.all), lines: {} };
+    this._opened[key] = { ...(st?.steps ? { steps: true } : {}), all: !(st && st.all), lines: {} };
     this.repaintKey(key);
+  }
+
+  toggleSteps(key: string): void {
+    if (!this._msgAt(key)) return;
+    const st = this._opened[key] || (this._opened[key] = { all: false, lines: {} });
+    st.steps = !st.steps;
+    this.repaintKey(key);
+  }
+
+  /** What the log ends in: the bubble a running turn still adds to, or the reply it ended with. */
+  private _readEnd(busy: boolean): { readonly live: string | null; readonly reply: string | null } {
+    const data = this._deps.getData();
+    for (let n: ChildNode | null = this._deps.log.lastChild; n; n = n.previousSibling) {
+      const key = n instanceof Element ? n.getAttribute('data-k') : null;
+      const m = key ? data[key] : undefined;
+      if (!key || !m || besideTheTurn(key, m) || (busy && m.own)) continue;
+      if (busy) return { live: m.kind === 'tools' && !this._deps.isHistory(m) ? key : null, reply: null };
+      if (m.own) break;
+      if (isReply(m)) return { live: null, reply: key };
+    }
+    return { live: null, reply: null };
+  }
+
+  /** Folds the run of tools the turn has moved on from, and gives the newest reply its buttons. */
+  private _syncEnd(): void {
+    const busy = Boolean(this._deps.topicById(this._deps.getTopic())?.running);
+    const { live, reply } = this._readEnd(busy);
+    if (live === this._liveKey && reply === this._replyKey) return;
+    const stick = this.scroll.atBottom();
+    const changed = live === this._liveKey ? [] : [this._liveKey, live];
+    this._liveKey = live;
+    for (const key of changed) {
+      const el = key ? this._deps.getEls()[key] : undefined;
+      if (key && el) this.scroll.keepPlace(el, () => this.paint(key));
+    }
+    this._replyKey = reply;
+    if (reply) this._placeReplyActs(reply);
+    else this._replyActs.remove();
+    if (stick && !this._deps.isEntering()) this.scroll.toBottom();
+  }
+
+  /** Puts the buttons beside the time of `key`, if it is the reply that has them: a repaint drops them. */
+  private _placeReplyActs(key: string): void {
+    if (key !== this._replyKey) return;
+    const at = this._deps.getEls()[key]?.querySelector<HTMLElement>(':scope > .t');
+    if (!at) return;
+    if (this._replyActs.dataset.k !== key) {
+      this._replyActs.dataset.k = key;
+      this._replyActs.innerHTML = replyActsMarkup(key, this._deps.getIcons());
+    }
+    if (this._replyActs.parentNode !== at) at.append(this._replyActs);
   }
 
   toggleLine(line: HTMLElement): void {
@@ -441,6 +511,7 @@ class TranscriptControllerImpl implements TranscriptController {
     const key = this._deps.keyOf(m);
     this._deps.getData()[key] = m;
     this.paint(key);
+    this._syncEnd();
     this.banners.syncEmptyNote();
     if (stick) this.scroll.toBottom();
   }
@@ -468,6 +539,7 @@ class TranscriptControllerImpl implements TranscriptController {
       const first = rest ? this.subagents.rowOf(rest)?.key : undefined;
       if (first && els[first]) this.paint(first);
     }
+    if (key === this._liveKey || key === this._replyKey) this._syncEnd();
     this.banners.syncEmptyNote();
   }
 
@@ -497,6 +569,7 @@ class TranscriptControllerImpl implements TranscriptController {
 
   syncRewindButtons(busyOverride?: boolean): void {
     const busy = busyOverride ?? this._isTopicBusy();
+    this._syncEnd();
     const title = polishLabel(busy ? 'msg.rewindBusyTitle' : 'msg.rewind');
     const btns = this._deps.log.querySelectorAll<HTMLButtonElement>('button[data-msg-act="rewind"]');
     for (let i = 0; i < btns.length; i++) {
@@ -645,6 +718,7 @@ class TranscriptControllerImpl implements TranscriptController {
     if (!opts?.rewindAbove) this._clearRewindMarks(keep);
     if (!areNodesContiguousInParent(this._deps.log, orderedEls)) moveToEnd(this._deps.log, orderedEls, this._card());
     this.sinkLocals();
+    this._syncEnd();
     if (bulk) this.codeBlocks.scheduleSweep();
   }
 
@@ -788,6 +862,7 @@ class TranscriptControllerImpl implements TranscriptController {
       this._deps.cacheSave();
     }
     this.sinkLocals();
+    this._syncEnd();
     this.banners.placeDivider();
     this.banners.syncEmptyNote();
     if (!current) this.banners.showSyncing();
@@ -925,6 +1000,9 @@ class TranscriptControllerImpl implements TranscriptController {
     this._deps.log.innerHTML = '';
     this._sig = {};
     this._sideDiffs = {};
+    this._liveKey = null;
+    this._replyKey = null;
+    this._replyActs.remove();
     this.banners.resetForTopicSwitch();
     this.btw.close(false);
     this.scroll.prepareEnter(nextTopicId);
@@ -994,6 +1072,7 @@ class TranscriptControllerImpl implements TranscriptController {
         copyLocal: this._deps.copyLocal,
         discardLocal: this._deps.discardLocal,
         toggleAll: (key) => this.toggleAll(key),
+        toggleSteps: (key) => this.toggleSteps(key),
         toggleLine: (line) => this.toggleLine(line),
         revealSubagent: (key) => this.subagents.reveal(key),
         openTurnChanges: (turn) => this.openTurnChanges(turn),

@@ -55,7 +55,9 @@ Changes, Files, Terminal, Reader, and Status):
 - **The project's tools**: a short list beside the conversation with what belongs to the topic's own
   project — **Project files** (the topic's working directory and nothing above it, when the
   [file window](#files) is on; it changes with the topic, unlike **Files** on the left, which goes
-  anywhere on any machine), **Changes**, with the number of uncommitted files, and **Terminal**.
+  anywhere on any machine), **Changes**, with the number of uncommitted files, **Terminal**,
+  the **Browser** of the BrowserMux plugin when it is installed, and **Side chat**, which makes what is in
+  the message box a `/btw` question, answered beside the conversation.
   Press one to open it, press it again to close it. Where there is no room for the names the list is
   a column of icons. On a phone the icons lie over the top-right corner of the conversation: they
   slide away while you read on, and come back when you scroll back or reach the end.
@@ -191,9 +193,10 @@ not a button's.
 
 **The status line on a phone.** It takes two lines. The first has the agent, its permissions and the
 working directory, with the power button that ends the agent at its end; the second has the readings —
-context, cache, quota, and the running cost last. Neither wraps: one that does not fit scrolls
-sideways. A tap on the readings shows the token counts and any quota pool the current model is not
-spending from.
+context, cache, quota, and the running cost last. They are said short: no name on the quota while it is
+all one provider's, only the larger unit of a countdown, and during a turn just the step, the context and
+the quota. A tap on the readings shows everything, with the token counts and any quota pool the current
+model is not spending from.
 
 **The agent's plan, the turn in flight, and where it compacts.** When the agent keeps a task list —
 Claude Code's TodoWrite or Task tools, or any ACP agent that sends a `plan` — a card above the
@@ -488,12 +491,17 @@ screen, a `|` inside a cell's `` `code` `` (or written `\|`) no longer splits th
 `- [ ]` / `- [x]` items show as boxes, unticked and ticked — read-only, since ticking one would
 tell the agent nothing.
 
-**Tool calls, in full.** Each tool the agent runs is one row in its tool bubble, and here
-a row carries the whole command — up to 2000 characters — where a chat app gets the
-first 40 (`tools.previewLimit`). The row is cut at the edge of the bubble, so a wide
-screen shows as much as fits, and the ✓ and duration at its end always stay visible.
-Click a row to read it in full, and again to fold it; **Show all** under the bubble
-opens every row, including the ones the agent adds after you press it.
+**Tool calls, folded and in full.** A run of tools is one line once the agent has moved on: what it
+came to — **Done** read 2 files, ran 3 commands — how many of them failed, in red, and its time. While
+the run goes on, the step being taken stays in view under that line. Click the line to see every call, a
+row each, and again to fold it. A command the agent said the purpose of (Claude Code and Antigravity do)
+shows that instead of the command; the others show the command itself. Click a row to read the whole
+command — up to 2000 characters, where a chat app gets the first 40 (`tools.previewLimit`); its ✓ and
+duration always stay visible. **Show all** beside the time opens every row, including the ones the agent
+adds after you press it. A run of one call is just that row.
+
+**Copy and quote under the newest reply.** Once the turn is over, the last reply keeps the two buttons
+beside its time; every other message has them in the bar that hovering or tapping it brings up.
 
 **The agent's thinking, folded.** When the agent thinks out loud before it acts — what its harness
 sends as thought (Claude Code's extended thinking, and any other ACP agent that reports one) — it is

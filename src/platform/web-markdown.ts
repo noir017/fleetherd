@@ -90,6 +90,19 @@ const TOOL_HEAD_RE = /^(?:(↳) ((?:.*? · )??))?(\p{Extended_Pictographic}️?)
  */
 export type ToolGlyph = (glyph: string) => string | undefined;
 
+/**
+ * ` Bash: {note} · "{command}"` (core/tool-renderer.ts toolNote), split so the page can show the note and
+ * keep the command for when the row is opened. A note holds no quote, so the first one starts the command.
+ */
+const TOOL_NOTE_RE = /^( [^:"]+: )([^"]+) · (".*")(.*)$/s;
+
+function noteHtml(call: string): string {
+  const m = TOOL_NOTE_RE.exec(call);
+  if (!m) return escapeHtml(call);
+  const [, name = '', note = '', command = '', rest = ''] = m;
+  return `${escapeHtml(name)}<span class="tl-n">${escapeHtml(note)}</span><span class="tl-p"> · ${escapeHtml(command)}</span>${escapeHtml(rest)}`;
+}
+
 /** The escaped line body, with its head's glyphs swapped where `glyph` has something for them. */
 function toolBodyHtml(body: string, glyph: ToolGlyph | undefined): string {
   if (!glyph) return escapeHtml(body);
@@ -97,7 +110,7 @@ function toolBodyHtml(body: string, glyph: ToolGlyph | undefined): string {
   const head = TOOL_HEAD_RE.exec(body);
   if (head) {
     const owner = head[1] !== undefined ? `${as(head[1])} ${escapeHtml(head[2] ?? '')}` : '';
-    return owner + as(head[3] ?? '') + escapeHtml(body.slice(head[0].length));
+    return owner + as(head[3] ?? '') + noteHtml(body.slice(head[0].length));
   }
   // A sub-agent's line whose emoji is not one (an operator's own emojiMap value): the ↳ still is.
   if (body.startsWith('↳ ')) return as('↳') + escapeHtml(body.slice(1));
