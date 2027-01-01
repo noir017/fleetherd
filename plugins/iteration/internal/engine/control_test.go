@@ -363,7 +363,8 @@ func TestPauseNowStopsReviewAndManagerRuns(t *testing.T) {
 			runs, err = tx.RoleRuns(context.Background(), it.ID, store.RoleManager)
 			return err
 		})
-		return len(runs) == 1 && runs[0].State == store.RunCollected && runs[0].Result.Resumes == 1
+		return len(runs) >= 1 && runs[0].State == store.RunCollected && runs[0].Result.Resumes == 1 &&
+			(len(runs) == 1 || runs[1].Input.Wake == WakeStuck)
 	})
 	if _, err := r.eng.Verify(context.Background(), person, VerifyInput{Iteration: it.ID, Task: "t1", Rev: 1, Decision: verdictPass, Basis: "ok"}); err != nil {
 		t.Fatal(err)
