@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [4.19.1] - 2027-01-01
+
 ### Fixed
 
 - **The Super Agent's own topic answers.** What you write there reaches the main agent, attachments included, and what arrives while the plugin is offline is delivered once when it is back. `/stop`, `/new` and the other gateway commands act there as in any topic, and `access.allowFrom` is checked before a plugin is given the message; both hold for every topic a plugin manages.
