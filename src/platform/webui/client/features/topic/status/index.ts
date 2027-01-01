@@ -5,8 +5,6 @@ import { pageFetch } from '../../../services/api.js';
 import { hasCountdown, renderBareStatus, statusSegments, stElapsed } from './format.js';
 import { renderPlanCard, planSummary } from './plan-card.js';
 import { createGoalBanner, type GoalBanner } from './goal.js';
-import { createIterateCost, type IterateCost } from './iterate-cost.js';
-import { createIterateStrip, type IterateStrip, type IterateStripActions, type IterateStripDeps } from './iterate-strip.js';
 import { createModelPopController, EFFORT_OPT_ID, PERM_OPT_ID, type ModelPopElements } from './model-pop.js';
 import { createPendingQueueController } from './pending-queue.js';
 import { createAskBarController, type AskBarController, type AskBarDeps } from './ask-bar.js';
@@ -43,13 +41,6 @@ export interface TopicStatusDeps {
   readonly planEl?: HTMLElement | null;
   /** The goal banner above the strip (status/goal.ts); absent where the layout has none. */
   readonly goalEl?: HTMLElement | null;
-  /** The strip of an iteration's topics (status/iterate-strip.ts); absent where the page has none. */
-  readonly iterate?: Pick<IterateStripDeps, 'el' | 'input' | 'hereOf' | 'outcomeOf'> & {
-    readonly actions: IterateStripActions;
-    /** The hint that going on in the main topic costs more (status/iterate-cost.ts). */
-    readonly costEl: HTMLElement | null;
-    readonly clear: (id: string) => void;
-  };
   readonly pendingQueueEl: HTMLElement | null;
   /** Jump bar above the composer for off-screen / unloaded unanswered ask cards. */
   readonly askBar?: AskBarDeps;
@@ -93,8 +84,6 @@ export interface TopicStatusController extends Disposable {
   paintPending(): void;
   setAsks(items: readonly WebPendingAsk[] | null | undefined, resetCursor?: boolean): void;
   refreshAskBar(): void;
-  /** The topic rows changed: draw the iteration's strip as they say. */
-  syncIterate(): void;
   addLocalPending(item: LocalPendingItem): void;
   hasLocalPending(nonce: string): boolean;
   removeLocalPending(nonce: string): boolean;
@@ -123,8 +112,6 @@ class TopicStatusControllerImpl implements TopicStatusController {
   private readonly pendingQueue: ReturnType<typeof createPendingQueueController>;
   private readonly askBar: AskBarController | undefined;
   private readonly goal: GoalBanner;
-  private readonly iterate: IterateStrip | undefined;
-  private readonly cost: IterateCost | undefined;
 
   private agentStatus: AgentStatus | null = null;
   private statusTimer: ReturnType<typeof setInterval> | null = null;
@@ -193,12 +180,6 @@ class TopicStatusControllerImpl implements TopicStatusController {
       now: this.nowFn,
       icon: () => deps.getIcons().goal ?? '',
     });
-    this.iterate = deps.iterate
-      ? createIterateStrip({ ...deps.iterate, doc: this.doc, now: this.nowFn, getTopic: deps.getTopic })
-      : undefined;
-    this.cost = deps.iterate
-      ? createIterateCost({ el: deps.iterate.costEl, now: this.nowFn, getTopic: deps.getTopic, hereOf: deps.iterate.hereOf, status: () => this.agentStatus, clear: deps.iterate.clear })
-      : undefined;
     this.pendingQueue = createPendingQueueController({
       pendingQueueEl: deps.pendingQueueEl,
       getTopic: deps.getTopic,
@@ -388,7 +369,6 @@ class TopicStatusControllerImpl implements TopicStatusController {
   }
 
   paintStatus(): void {
-    this.cost?.sync();
     const statusEl = this.deps.statusEl;
     if (!statusEl) return;
     const t = this.statusKey();
@@ -492,11 +472,6 @@ class TopicStatusControllerImpl implements TopicStatusController {
     this.askBar?.refresh();
   }
 
-  syncIterate(): void {
-    this.iterate?.sync();
-    this.cost?.sync();
-  }
-
   addLocalPending(item: LocalPendingItem): void {
     this.pendingQueue.addLocal(item);
   }
@@ -515,8 +490,6 @@ class TopicStatusControllerImpl implements TopicStatusController {
     this.paintStatus();
     this.paintPlan();
     this.goal.repaint();
-    this.iterate?.repaint();
-    this.cost?.repaint();
     this.askBar?.repaint();
     this.pop.refreshI18n();
   }
@@ -602,7 +575,6 @@ class TopicStatusControllerImpl implements TopicStatusController {
         if (this.doc.visibilityState !== 'hidden') this.paintStatus();
         this.armStatusTick();
         this.goal.repaint();
-        this.iterate?.sync();
         this.askBar?.refresh();
       }),
     );
@@ -611,8 +583,6 @@ class TopicStatusControllerImpl implements TopicStatusController {
   dispose(): void {
     this.listeners.dispose();
     this.goal.dispose();
-    this.iterate?.dispose();
-    this.cost?.dispose();
     if (this.statusTimer) {
       clearInterval(this.statusTimer);
       this.statusTimer = null;

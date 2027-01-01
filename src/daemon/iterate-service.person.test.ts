@@ -331,15 +331,3 @@ describe('what only the page may do', () => {
     await expect.poll(() => fs.existsSync(evidence)).toBe(false);
   }, LONG);
 });
-
-describe('a command that is not taken', () => {
-  it('is said so of a block too, in the reminder that follows', async () => {
-    const w = await World.started(CODE);
-    const mine = w.acts.pick;
-    w.acts.pick = (t, n) => (n === 1 ? 'Not worth it.\n\n```\niterate decline 7\nmended\n```' : mine(t, n));
-    await w.until(() => w.flat.phase === 'work', 'a job after the reminder');
-    expect(w.to('pick')).toHaveLength(2);
-    expect(w.to('pick')[1]!.header).toContain('reminder');
-    expect(w.to('pick')[1]!.text).toContain('there is no #7 on the list');
-  }, LONG);
-});

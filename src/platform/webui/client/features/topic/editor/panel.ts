@@ -252,12 +252,9 @@ export class TopicEditorPanel implements TopicEditorHandle {
     this.els.stopBtn.title = tr(below ? 'composer.stopSubTitle' : 'composer.stopTitle');
   }
 
-  /** What is drawn from the topic rows rather than from the stream: the cards under the log, an iteration's strip. */
+  /** What is drawn from the topic rows rather than from the stream: the cards under the log. */
   private _syncFromRows(): void {
     this._transcript?.decision.sync();
-    this._transcript?.iterateAsks?.sync();
-    this._status?.syncIterate?.();
-    this.els.log.classList.toggle('is-iterate', !this.els.iterateEl.hidden);
   }
 
   // The tab strip carries the topic's tools wherever it shows; the header row is hidden there (workbench.css).
@@ -274,6 +271,8 @@ export class TopicEditorPanel implements TopicEditorHandle {
         active: Boolean(tool.active),
         badge: tool.badge ?? null,
         ...(tool.danger ? { danger: true } : {}),
+        disabledReason: tool.disabledReason,
+        hint: tool.hint,
         run: () => this._deps.onToggleTopicTool?.(tool.id, topicId),
       })),
     );

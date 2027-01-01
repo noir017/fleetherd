@@ -8,6 +8,7 @@ import {
   accessUnrestricted,
   privateAgentWarnings,
   removedApiAgentWarnings,
+  removedMcpToolWarnings,
   withExperienceDefaults,
   type Config,
   type UserConfig,
@@ -194,6 +195,7 @@ export function readConfig(): ReadConfig {
   }
   for (const line of privateAgentWarnings(result.data)) console.warn(line);
   for (const line of removedApiAgentWarnings(result.data)) console.warn(line);
+  for (const line of removedMcpToolWarnings(rawBeforePods)) console.warn(line);
   const unknownFields = findUnknownConfigFields(rawBeforePods);
   return {
     // The file only carries the slim user surface; merge in the frozen experience defaults.

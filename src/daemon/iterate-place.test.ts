@@ -128,29 +128,24 @@ describe('jobs done in the directory itself', () => {
     expect(w.it.status).toBe('running');
   }, LONG);
 
-  it('preserves valid delivery across disconnect (CLI and fenced block) and never infers delivery from files on disk', async () => {
-    const w = await writing({}, ['Chapter 1', 'Chapter 2', 'Chapter 3']);
+  it('preserves valid delivery across disconnect and never infers delivery from files on disk', async () => {
+    const w = await writing({}, ['Chapter 1', 'Chapter 2']);
     w.acts.worker = async (t) => {
       if (t.n === 1) {
         fs.writeFileSync(book(w, '1.txt'), 'cli hand-in\n');
         await w.handIn('worker', ['done'], DONE(1));
         throw new Error('stream disconnected after hand-in');
       }
-      if (t.n === 2) {
-        fs.writeFileSync(book(w, '2.txt'), 'block hand-in\n');
-        return `Finished chapter 2.\n\n\`\`\`iterate done\n${DONE(2)}\n\`\`\``;
-      }
-      // Job 3 writes a file on disk without handing in and disconnects every time.
-      fs.writeFileSync(book(w, '3.txt'), 'unhanded draft\n');
+      // Job 2 writes a file on disk without handing in and disconnects every time.
+      fs.writeFileSync(book(w, '2.txt'), 'unhanded draft\n');
       throw new Error('disconnected before hand-in');
     };
-    await w.until(() => w.it.entries.some((e) => e.n === 3 && e.shelf === 'blocked'), 'job 3 blocked after retries');
+    await w.until(() => w.it.entries.some((e) => e.n === 2 && e.shelf === 'blocked'), 'job 2 blocked after retries');
     const recs = w.service.deps.store.records(w.id);
     expect(recs.find((r) => r.key === '1')).toMatchObject({ outcome: 'landed', delivery: 'delivered', verification: 'waived' });
-    expect(recs.find((r) => r.key === '2')).toMatchObject({ outcome: 'landed', delivery: 'delivered', verification: 'waived' });
-    expect(recs.find((r) => r.key === '3')).toMatchObject({ outcome: 'waiting', delivery: 'none', verification: 'none', note: 'disconnected before hand-in' });
-    expect(fs.existsSync(book(w, '3.txt'))).toBe(true);
-    expect((await w.panel.detail(w.id))!.row.counts.doneToday).toBe(2);
+    expect(recs.find((r) => r.key === '2')).toMatchObject({ outcome: 'waiting', delivery: 'none', verification: 'none', note: 'disconnected before hand-in' });
+    expect(fs.existsSync(book(w, '2.txt'))).toBe(true);
+    expect((await w.panel.detail(w.id))!.row.counts.doneToday).toBe(1);
   }, LONG);
 
   it('keeps legacy log records without delivery or verification evidence as needing check without reopening or counting them', async () => {

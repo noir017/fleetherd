@@ -44,7 +44,6 @@ const ROW_KEY = {
   runs: 'schedule.field.runs',
   keepContext: 'schedule.field.keepContext',
   postsTo: 'schedule.field.postsTo',
-  iterate: 'schedule.field.iterate',
   notifyChannels: 'schedule.field.notifyChannels',
   tags: 'schedule.field.tags',
   priority: 'schedule.field.priority',
@@ -62,7 +61,6 @@ const ROW_ORDER: readonly ScheduleCardRowKey[] = [
   'runs',
   'keepContext',
   'postsTo',
-  'iterate',
   'notifyChannels',
   'tags',
   'priority',
@@ -74,7 +72,7 @@ const ROW_ORDER: readonly ScheduleCardRowKey[] = [
 ];
 
 /** The rows the text card prints above the task's text; tags and priority come after it, the rest only on a page. */
-const TEXT_HEAD_ROWS: readonly ScheduleCardRowKey[] = ['when', 'runs', 'keepContext', 'postsTo', 'iterate', 'notifyChannels'];
+const TEXT_HEAD_ROWS: readonly ScheduleCardRowKey[] = ['when', 'runs', 'keepContext', 'postsTo', 'notifyChannels'];
 
 /** The value of a setting an update took away or added. */
 const NONE = '—';
@@ -97,7 +95,6 @@ export type TaskField =
   | 'session'
   | 'keepContext'
   | 'postsTo'
-  | 'iterate'
   | 'notifyChannels'
   | 'tags'
   | 'priority'
@@ -117,7 +114,6 @@ const FIELD_KEY = {
   session: 'schedule.field.session',
   keepContext: 'schedule.field.keepContext',
   postsTo: 'schedule.field.postsTo',
-  iterate: 'schedule.field.iterate',
   notifyChannels: 'schedule.field.notifyChannels',
   tags: 'schedule.field.tags',
   priority: 'schedule.field.priority',
@@ -143,7 +139,6 @@ function fieldKeys(task: ScheduleTask): Record<TaskField, string> {
     session: run.session ?? 'fixed',
     keepContext: task.keepContext ?? '',
     postsTo: targetId(task.target),
-    iterate: task.iterate ?? '',
     notifyChannels: (task.notifyChannels ?? []).map(targetId).join('\n'),
     tags: (task.tags ?? []).join('\n'),
     priority: String(task.priority ?? 0),
@@ -264,7 +259,7 @@ function withSkips(ops: readonly LineOp[], context: number): LineOp[] {
 /**
  * The card as data. `opensTopics` is whether the target's platform can open a topic with no message
  * (where a `new` run goes). `before` is the task an update started from; without it an update is
- * told like a registration. `iterateName` says which iteration an id is.
+ * told like a registration.
  */
 export function taskCard(
   task: ScheduleTask,
@@ -272,8 +267,7 @@ export function taskCard(
   now: number,
   locale: Locale = 'en',
   opensTopics = true,
-  before?: ScheduleTask,
-  iterateName: (id: string) => string = (id) => id
+  before?: ScheduleTask
 ): ScheduleCard {
   const was = verb === 'updated' ? before : undefined;
   const changes = was ? taskChanges(was, task) : undefined;
@@ -286,7 +280,7 @@ export function taskCard(
     state: task.state,
     stateLabel: stateLabel(task.state, locale, false),
     ...(changes ? { changes: changes.map((f) => fieldLabel(f, task, locale)) } : {}),
-    rows: cardRows(task, was, (of) => rowValues(of, now, locale, opensTopics, iterateName), locale),
+    rows: cardRows(task, was, (of) => rowValues(of, now, locale, opensTopics), locale),
     body: cardBody(task, locale, was),
     words: {
       changes: t('schedule.card.changes'),
@@ -354,14 +348,13 @@ const codes = (list: readonly string[]): string => list.map((v) => `\`${v}\``).j
 type RowValues = Partial<Record<ScheduleCardRowKey, string>>;
 
 /** Each row's value as inline markdown, or nothing where the task has none. */
-function rowValues(task: ScheduleTask, now: number, locale: Locale, opensTopics: boolean, iterateName: (id: string) => string): RowValues {
+function rowValues(task: ScheduleTask, now: number, locale: Locale, opensTopics: boolean): RowValues {
   return {
     name: task.name,
     when: `${describeWhen(task.when, false, locale)}${nextSuffix(task, now, locale)}`,
     runs: describeRun(task.run, locale),
     ...(task.keepContext !== undefined ? { keepContext: task.keepContext } : {}),
     postsTo: postsTo(task, opensTopics, locale),
-    ...(task.iterate !== undefined ? { iterate: iterateName(task.iterate) } : {}),
     ...(task.notifyChannels?.length ? { notifyChannels: codes(task.notifyChannels.map(targetId)) } : {}),
     ...(task.tags?.length ? { tags: codes(task.tags) } : {}),
     ...(task.priority ? { priority: String(task.priority) } : {}),

@@ -3,7 +3,7 @@ import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { phaseOf, type Phase } from '../core/iterate.js';
 import { asVersion2 } from '../core/iterate.test-helpers.js';
-import { CODE, DOCS, gate, git, JOB, LONG, picksOne, useWorlds, willing, World } from './iterate-world.test-helpers.js';
+import { CODE, DOCS, gate, git, LONG, picksOne, useWorlds, willing, World } from './iterate-world.test-helpers.js';
 
 /** The loop from end to end: a whole round, the copies it is done in, and a gateway that is taken away in any phase. */
 
@@ -83,29 +83,6 @@ describe('a whole round', () => {
     await w.until(() => w.landed(1), 'the accepted job to land');
     expect(w.log()).toContain('Merge: job 1');
     expect(await w.panel.op(w.id, { op: 'accept', items: [1] })).toMatchObject({ ok: false, conflict: true });
-  }, LONG);
-
-  it('takes them from an agent whose page drops what stands beside a fence, once it is told where to write it', async () => {
-    const w = await World.started(DOCS);
-    w.acts.pick = () => `Found one.\n\n\`\`\`\n${JOB}\n\`\`\``;
-    w.acts.reviewer = () => {
-      w.evidence();
-      return w.to('reviewer').length === 1 ? '```\nReason: it reads well\n```' : '```\niterate verdict pass\nReason: it reads well\n```';
-    };
-    await w.until(() => w.landed(1), 'the job in');
-    expect(w.to('pick').filter((m) => m.text.includes('not what it is'))).toHaveLength(0);
-    expect(w.to('reviewer')).toHaveLength(2);
-    expect(w.to('reviewer')[1]!.text).toContain('for example `iterate verdict pass`');
-  }, LONG);
-
-  it('takes the block at the end of a reply from an agent that cannot run the command', async () => {
-    const w = await World.started(DOCS);
-    w.acts.pick = () => `Found one.\n\n\`\`\`iterate next\n${JOB}\n\`\`\``;
-    w.acts.reviewer = () => {
-      w.evidence();
-      return 'Looked at it.\n\n```iterate verdict pass\nit reads well\n```';
-    };
-    await w.until(() => w.landed(1), 'a job in');
   }, LONG);
 
   it('is not talked into ending: an agent that hands in nothing is told again, and a pass without evidence is refused', async () => {

@@ -31,6 +31,24 @@ cannot be put to anyone — or that nobody answers, that the agent took back (`$
 whose agent went away — is declined, never approved (`daemon/agent-acp.ts` answerPermission). Keep that direction: a failure to ask must never turn into
 a yes.
 
+**Guarded offline proxy and chat decisions (`PermissionHub` + `HumanPresenceTracker`).** Only the
+bundled `super-agent` plugin may call `topics.presence`, `topics.permissions`, or
+`topics.permission-decide`; all other plugins fail closed (`plugin_forbidden`). Offline proxy
+approval is off by default (`proxy.enabled: false`), activates only after verified real-human idle
+time reaches `offline_threshold_minutes` (page heartbeats, `visibilitychange`, periodic refreshes,
+and bot/agent/plugin traffic never count as online; post-restart unknown presence fails closed to
+human approval; IM activity requires passing `access.allowFrom`), and never extends a request's
+original deadline (default 1 h) when queued. `chat_user` decisions are allowed only during a
+gateway-verified human-prompted turn (`registry.askedByPerson(topicId) === true`) on a
+non-background topic — scheduled runs, plugin/agent-triggered turns, idle topics, and missing
+wiring all fail closed (`not_human_turn`), and duty/work topics cannot spoof `chat_user`. Both
+modes enforce single-use options only (`always` options rejected), forbid self-approval, private
+agents, human-controlled (`taken_over`/`paused`/`terminated`) topics, and unverified identities,
+settle each request at most once with card synchronization and redacted audit, and revoke unused
+proxy eligibility immediately on cross-device human return. Counterexamples:
+`src/daemon/human-presence.test.ts`, `src/daemon/permission-hub.test.ts`,
+`src/daemon/plugins/topics-permission.test.ts`, and `test/gateway-plugins/super-agent-s06.test.ts`.
+
 The level is the one in force when the request arrives, looked up by agent id
 (`daemon/config-reload.ts` permissionLevelOf), never the one in the definition a session was created
 with: a `/reload` replaces every definition, so a session reading its own would go on approving after
@@ -164,6 +182,10 @@ command reaches it. That is an interface boundary, not code enforcement: an agen
 own machine as the same user can edit config.yaml, which is invariant 1's existing trust boundary.
 Either way a conversation acts only on the topics it opened (`Delegation.child`), so one agent
 cannot steer or stop another's.
+
+Enabling or disabling `super-agent` offline permission proxy (`proxy.enabled`) never bypasses or
+alters `delegation.confirm` or ordinary agent permission gates; focus follow-up watches never expand
+proxy scope beyond `proxy.scope` (`work_sessions`, `agents`, or `all_except`).
 
 **An iteration is the one exception** (`daemon/iterate-service.ts`, decided with the operator on
 2026-12-23). It starts turns of its three agents for days with no card, so the yes is given once, for
@@ -402,6 +424,18 @@ before. What it costs: under `false` an agent in any of the person's conversatio
 authorized, through that plugin's action, for agents, directories and commands with no tap; the
 record card shows what (`src/daemon/plugins/scope-grants.test.ts`, `src/daemon/delegation.test.ts`).
 
+**Built-in `super-agent` unified work-session authorization** (`daemon/plugins/topics.ts`
+`createSuperAgentWorkSessionAuthorizer`, `daemon/daemon.ts`). Enabling the built-in `super-agent`
+plugin in `config.yaml` grants it autonomous dispatch for its own `topics.open`/`topics.send`
+work sessions even when ordinary `delegation.confirm` is `true` or `'first'`, without weakening
+ordinary `delegation.confirm` or other plugins' `grants.scope` / `ptp:` confirmation-card
+requirements. Hard boundaries: `private: true` agents are always denied (`private_agent`) on
+`topics.ensure`, `topics.open`, `topics.send`, and `topics.reset`; only the enabled, ready `super-agent` plugin
+receives this authorization (other plugins still require a valid scope grant or human tap);
+plugin-wide `pause-all`, per-topic human `pause` / `taken_over` / `terminated` states, and
+cross-plugin topic ownership isolation remain strictly enforced
+(`src/daemon/plugins/topics-super-agent-auth.test.ts`).
+
 ## 7. Push endpoints
 
 **The web UI POSTs only to push services.** A push subscription's endpoint is a URL a browser chose,
@@ -472,9 +506,10 @@ overwrite is an explicit `force`. Every write is logged with who, which machine 
 
 An upload is such a write: it expects no file at the path (`{missing: true}`), and only the person's
 explicit "replace" overwrites. Its size is capped before and while the body is read. To a host, one
-over the link's 8 MiB frame goes in pieces to a hidden file beside its place and is renamed there,
-which the helper refuses when something has the name; neither step follows a link or keeps a mode, so
-an upload that large never replaces a file on a host. A download is always an attachment
+over the link's 8 MiB frame goes in pieces via `stageWrite` to a daemon-tracked hidden file beside
+the resolved target and is finalized by `stageCommit` with the same symlink, mode, and version-check
+rules as `editWrite` (leftovers are removed on abort, idle timeout, or gateway reset). A download is
+always an attachment
 (`application/octet-stream`, `nosniff`, a CSP that allows nothing), streamed in pieces, never rendered
 under this origin.
 
@@ -536,24 +571,18 @@ the web UI. What holds it:
 - **Opt-in trust per caller (`trusted: true`, default `false`).** By default (`trusted: false`),
   callers get only read-only `skills` (`search`/`show`), read-only `sessions`, read-only
   `fetch_file` (a file the web UI shows in a topic the caller may act from, never one only an
-  agent's own text names — `WebRoom.publishedIn`), and `tasks` minus `task-send`,
+  agent's own text names — `WebRoom.publishedIn`), and `tasks` minus `task-send` / `task-reconnect`,
   with every sub-task waiting on the Start card; write/admin tools (`schedule`, `send_file`,
-  `messages`, `gateway`, `iterate`, `plugins`) are refused at config load and at call time. When the operator explicitly
+  `messages`, `gateway`, `plugins`) are refused at config load and at call time (legacy `iterate` in `mcp.callers[].tools` is ignored with a startup notice). When the operator explicitly
   sets `trusted: true` on a caller (e.g. a hosted web agent behind a private MCP proxy), `skills`
-  unlocks full CRUD/history/revert, `tasks` unlocks `send` (`interrupt`/`forward`), full `read`
+  unlocks full CRUD/history/revert, `tasks` unlocks `send` (`interrupt`/`forward`), `reconnect`, full `read`
   filters, and `/setting delegation` on `hosted` (`agents:`) topics, and the caller may also be
-  granted `schedule`, `send_file`, `messages`, `gateway`, `iterate` (decided with the operator on
-  2026-12-27), and `plugins` (decided with the operator on 2026-12-31). Both `iterate` and `plugins`
-  require a `hosted` topic matching `agents:` (non-hosted, coordination, other agents', and missing
+  granted `schedule`, `send_file`, `messages`, `gateway`, and `plugins` (decided with the operator on 2026-12-31). `plugins`
+  requires a `hosted` topic matching `agents:` (non-hosted, coordination, other agents', and missing
   topics are refused with the same error before reaching `DaemonReverse`). Decided with the operator
   on 2026-12-31, a trusted caller acting from a `hosted` topic can do everything a local agent in
   that topic can do — including `plugins` (`plugin-tools` and `plugin-call`, with `grants.request`
-  carrying `sessionCallToken` following that conversation's `delegation.confirm`),
-  and all built-in `iterate` actions including hand-ins (`next`, `none`, `ask`,
-  `done`, `unneeded`, `verdict`). Rationale: agents behind one caller share its token, so one can
-  name another hosted topic to hand in work or verdicts, but the iteration plugin already allows any
-  agent to verify and accept — so this grants no new privilege, and at worst records the wrong actor
-  in history; the same holds for built-in `iterate`. Non-hosted topics,
+  carrying `sessionCallToken` following that conversation's `delegation.confirm`). Non-hosted topics,
   coordination topics, and untrusted callers remain refused as before.
 - **Every sub-task proposed from a caller's own coordination topic waits on the card**, trusted or
   not and whatever `delegation.confirm` says (`Delegation.startsAtOnce`): invariant 6's lowered

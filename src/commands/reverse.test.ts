@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { renderResult, runReverse } from './reverse.js';
-import type { IterateRow, ScheduleTaskView, SessionListResult, SessionReadResult, SessionSearchResult, TaskReadResult } from '../ipc/protocol.js';
+import type { ScheduleTaskView, SessionListResult, SessionReadResult, SessionSearchResult, TaskReadResult } from '../ipc/protocol.js';
 import { SkillLibrary } from '../daemon/skill-library.js';
 import { createSkill, writeSkillFile } from '../daemon/skills-store.js';
 
@@ -380,7 +380,6 @@ describe('schedule run --wait output', () => {
     next: '2026-11-14 03:00',
     runs: 'gateway · bash · 10m limit',
     target: 'web:main/t1',
-    iterate: '',
     last: 'ok 2026-11-13 03:00',
     count: 4,
     here: true,
@@ -411,66 +410,6 @@ describe('schedule run --wait output', () => {
     // A run has no card, and an older gateway does not say.
     expect(pause()).not.toMatch(/card/i);
     for (const out of [pause(['web:main/t1']), pause([])]) expect(out).not.toContain('carded');
-  });
-});
-
-describe('iterate output', () => {
-  const iteration: IterateRow = {
-    id: 'a1b2c3',
-    name: 'app',
-    project: 'local:/home/me/projects/app',
-    status: 'running',
-    now: 'job #12 is being checked',
-    job: '#12 Fix the search box',
-    waiting: 3,
-    asks: 1,
-    topic: 'web:main/0c1d2e3f',
-  };
-
-  it('prints a hand-in\'s answer as the sentence it is', () => {
-    const out = renderResult({ kind: 'iterate-hand-in', words: ['none'], text: 'x' }, { text: 'noted; end your turn' });
-    expect(out.stdout).toBe('noted; end your turn');
-  });
-
-  it('prints the list as a table, and says so when there is none', () => {
-    const out = renderResult({ kind: 'iterate-list' }, { iterations: [iteration] }).stdout;
-    expect(out).toContain('count: 1');
-    expect(out).toContain('#12 Fix the search box');
-    expect(renderResult({ kind: 'iterate-list' }, { iterations: [] }).stdout).toMatch(/count: 0\n.*sets one up on the web UI/);
-  });
-
-  it('prints one as a header and its pages verbatim', () => {
-    const out = renderResult(
-      { kind: 'iterate-show' },
-      { iteration, direction: '# Goals\n- search first', page: '', shelf: ['#9 Faster start'], records: ['- #8 Dark mode (in main)'] }
-    ).stdout;
-    expect(out).toMatch(/^iteration: a1b2c3 · app\nproject: local:/);
-    expect(out).toContain('waiting: 3');
-    expect(out).toContain('# Direction\n# Goals\n- search first');
-    expect(out).toContain('# Status page\n(empty)');
-    expect(out).toContain('# Finished, waiting for the person\n- #9 Faster start');
-    expect(out).toContain('# Latest records\n- #8 Dark mode (in main)');
-    // A gateway of before this says nothing of what was used.
-    expect(out).not.toContain('# Usage');
-    const usage = ['Since 2026-01-05 02:00 (UTC): agents 3', 'main agent: agents 1'];
-    expect(renderResult({ kind: 'iterate-show' }, { iteration, direction: 'd', page: 'p', usage, shelf: [], records: [] }).stdout).toContain(`# Usage\n- ${usage[0]}\n- ${usage[1]}\n\n# Finished`);
-    const worker = renderResult({ kind: 'iterate-show' }, { iteration, withheld: 'not for the one doing the job', shelf: [], records: [] }).stdout;
-    expect(worker).toContain('# Direction, status page\nnot for the one doing the job');
-    expect(worker).not.toMatch(/# Status page|undefined/);
-    expect(renderResult({ kind: 'iterate-show' }, { iteration, direction: 'd', page: 'p', settings: ['lines: 2', 'after: |\n    x\n    y'], shelf: [], records: [] }).stdout).toContain(
-      '# Settings, as `iterate set` takes them\nlines: 2\nafter: |\n    x\n    y\n\n# Finished'
-    );
-  });
-});
-
-describe('iterate page and records', () => {
-  it('prints what the daemon wrote as it is, and fails for a page that was not saved', () => {
-    const text = 'Status page of "app": 5 of at most 4000 characters\n\n# Now\n- a, b: c';
-    expect(renderResult({ kind: 'iterate-page' }, { text })).toEqual({ stdout: text });
-    expect(renderResult({ kind: 'iterate-records', job: '12' }, { text })).toEqual({ stdout: text });
-    expect(renderResult({ kind: 'iterate-jobs', n: 12 }, { text })).toEqual({ stdout: text });
-    expect(renderResult({ kind: 'iterate-page-write', text: 'x y' }, { text: 'saved' })).toEqual({ stdout: 'saved' });
-    expect(renderResult({ kind: 'iterate-page-write', text: 'x y' }, { text, refused: true })).toEqual({ stdout: text, failed: true });
   });
 });
 

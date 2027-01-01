@@ -56,7 +56,6 @@ naming it, and they are all of them:
 | `usage.ts`, `usage-report.ts` | The page's record of its own use: schema, files and reading them; what `fleetherd usage` says of them — see [How the page is used](#how-the-page-is-used) |
 | `file-kinds.ts` | By a file's name: what may be served as itself (pictures, recordings) and what the page can read in place. Closed lists, shared by the server and the page's script |
 | `reading.ts` | The HTML the page is given for a file it reads in place. Pure. |
-| `iterate-routes.ts`, `iterate-stage.ts` | The iterations: the routes behind their page, and where their topics stand in the list — see [Iterations](#iterations) |
 | `gateway-plugin-routes.ts` | The four `GUARDED` HTTP routes for gateway plugins (`GET /api/gateway-plugins`, `/detail`, `/logs`, `POST /api/gateway-plugins/settings` with `64 KiB` body cap), mounted before `/api/plugins/` and paired with the `{ t: 'gateway-plugins-changed' }` SSE notice |
 | `codeview/` | The CodeMirror bundle the page loads on demand: the editor and the diff — see [The code view](#the-code-view) |
 | `assets.ts` | Where the built assets are, and the three names the page links: its script, its stylesheet, the code view's entry |
@@ -81,7 +80,6 @@ naming it, and they are all of them:
 | `client/features/topic/` | Built-in `topic` plugin (`plugin.ts`, `editor/{index,dom,header,panel,selection-bubble,types}.ts`, `status/`, `transcript/`, `composer/`): per-topic editor panel with header, transcript, `/btw` card, model/option switcher, status strip, the bar over a text selection (`message.selection` menu), the sheet a long press on a link opens (`message.link` menu), and composer (attachments, image shrink, drafts, voice, slash hints, unsent queue) |
 | `client/features/history/` | Built-in `history` plugin (`plugin.ts`, `view.ts`, `editor.ts`, `helpers.ts`): conversation library sidebar view and read-only transcript editor |
 | `client/features/schedules/` | Built-in `schedules` plugin (`plugin.ts`, `store.ts`, `view.ts`, `editor.ts`, `helpers.ts`, `types.ts`): scheduled Tasks/Sessions sidebar view and task detail/edit/create editor |
-| `client/features/iterate/` | Built-in `iterate` plugin (`plugin.ts`, `store.ts`, `view.ts`, `actions.ts`, `editor.ts`, `form.ts`, `list.ts`, `needs.ts`, `doing.ts`, `queue.ts`, `done.ts`, `sorting.ts`, `wholes.ts`, `check.ts`, `evidence.ts`, `pages.ts`, `record-list.ts`, `job-record.ts`, `took.ts`, `project-dirs.ts`, `words.ts`, `types.ts`): the list on the right side and an iteration's page. `words.ts` is in `app-*.js` too, for the topic rows and the strip — see [Iterations](#iterations) |
 | `client/features/skills/` | Built-in `skills` plugin (`plugin.ts`, `store.ts`, `view.ts`, `editor.ts`, `filtering.ts`, `new-dialog.ts`, `types.ts`): managed skills sidebar view and `SKILL.md` / file / history editor; `searches-source.ts` hands the library's missed and unread searches (`/api/skills/searches`) to the notifications view |
 | `client/features/gateway-plugins/` | Built-in `gateway-plugins` plugin (`plugin.ts`, `shell-state.ts`, `store.ts`, `view.ts`, `editor.ts`, `settings-form.ts`, `logs-section.ts`, `types.ts` + `styles/gateway-plugins.css`): lazy-loaded management page for out-of-process gateway plugins (distinct from browser Web UI plugins); hides its activity-bar entry when no gateway plugins are configured, shows an attention badge for rejected/auto-disabled plugins without loading the extras chunk, renders grouped schema-driven settings (`{ "$env": "VAR" }` for secrets, 409 conflict diff/retry) and redacted logs with SSE refreshes, and exposes no install/enable/restart controls. Plugin views (`ui.views`) run on the page, not in iframes: `view-runtime.ts` imports each view module and links each stylesheet once per content-hashed address and puts the page's component runtime (`plugin-ui/`) where `requireUI()` looks; `view-host.ts` mounts a view into an element of its own with a bridge for calls, pushes, theme, language and visibility (`view-bridge.ts` mirrors `sdk/webview`'s side of it); `view-placement.ts` keeps views mounted when hidden, parked with their topic, or closed (`MAX_KEPT_PLUGIN_VIEWS`), and shows `side` views in the right side bar through `entries-controller.ts` |
 | `client/features/notifications/` | Built-in `notifications` plugin (`plugin.ts`, `store.ts`, `view.ts`, `types.ts`), loaded eagerly so its badge counts from the first paint: a right-side view of the groups its `NotificationSource`s answer (wired in `main.ts`), polled while the page is in front, with a per-device seen set and a `quietBadge` that stays off the hidden-bar toggle |
@@ -93,9 +91,9 @@ naming it, and they are all of them:
 | `client/features/status/` | Built-in `status` plugin (`plugin.ts`, `device-settings.ts`, `idle-dialog.ts`, `notify-bridge.ts`, `topics-stats.ts`, `i18n.ts`, `icons.ts`, `types.ts`): status bar items (connection, running/idle agents, plugin errors, notifications, low attention, language, theme, version) |
 | `client/features/notify/index.ts` | Web Push subscription controller (`createNotifyController`), VAPID key decoding, permission/toggle flow, and Service Worker `message` listener (`cached` → `cacheService.noteVersion`, `goto` → topic switch) |
 | `client/features/palette/` | Built-in `palette` plugin (`plugin.ts`, `format.ts`, `keybindings-dialog.ts`): `Mod+K` topic quick-open, `Mod+Shift+P` command palette, and `Mod+/` keyboard shortcuts overview |
-| `client/plugins/lazy-extras.ts` | On-demand ESM loader (`workbench-extras-<hash>.js`) and lightweight shells for lower-frequency built-in plugins (`history`, `schedules`, `iterate`, `skills`, `gateway-plugins`, `settings`, `changes`, `files`, `reader`, `palette`) to keep `app-*.js` gzip under 160 KiB |
+| `client/plugins/lazy-extras.ts` | On-demand ESM loader (`workbench-extras-<hash>.js`) and lightweight shells for lower-frequency built-in plugins (`history`, `schedules`, `skills`, `gateway-plugins`, `settings`, `changes`, `files`, `reader`, `palette`) to keep `app-*.js` gzip under 160 KiB |
 | `client/i18n/` | `t()`, locale detection and `applyDomI18n` (`index.ts`). `en.ts` / `zh-CN.ts` hold the strings `app-*.js` itself shows; `en-extras.ts` / `zh-CN-extras.ts` the ones only the extras chunk shows. `app-*.js` is built with the extras pair emptied (`scripts/webui-client.mjs`) and receives them from the chunk when it loads (`extrasMessages` → `extendMessages`, which `ctx.i18n` falls back to). A new string goes in `en-extras.ts` unless something in `app-*.js` names it; `page.test.ts` fails when the page script names an extras key, and `test/e2e/webui/i18n-extras.spec.ts` opens every lazily loaded view in both locales looking for a bare key |
-| `client/styles/main.css` | Stylesheet entrypoint importing `tokens.css` (default VS Code Dark Modern / Light Modern `--fh-*` semantic tokens and legacy aliases), modular CSS files (`components`, `base`, `layout`, `topics`, `terminal`, `schedules`, `git`, `history`, `skills`, `transcript`, `pickers`, `settings`, `composer`, `overlays`, `status`, `files`, `iterate`, `responsive`, `workbench`), and `workbench-theme.css` (global §4.2 control/shape/typography/scrollbar rules) in cascade order, bundled into `dist/webui-assets/style-<hash>.css` |
+| `client/styles/main.css` | Stylesheet entrypoint importing `tokens.css` (default VS Code Dark Modern / Light Modern `--fh-*` semantic tokens and legacy aliases), modular CSS files (`components`, `base`, `layout`, `topics`, `terminal`, `schedules`, `git`, `history`, `skills`, `transcript`, `pickers`, `settings`, `composer`, `overlays`, `status`, `files`, `responsive`, `workbench`), and `workbench-theme.css` (global §4.2 control/shape/typography/scrollbar rules) in cascade order, bundled into `dist/webui-assets/style-<hash>.css` |
 | `manifest.ts` | The web app manifest and the icon, as strings, for the same reason `page.ts` is a module |
 | `icons.ts` | The page's icons, hand-drawn inline SVG, and which emoji each one replaces — see [Icons](#icons) |
 | `webpush.ts` | Web Push, server half: the VAPID key, the subscribed devices, RFC 8291 encryption, the endpoint allowlist |
@@ -284,7 +282,8 @@ cover that, can only give back what that browser received. Two reports moved thi
 
 `room.ts` writes every topic's ring through a `TranscriptStore` (`index.ts`:
 `webui-transcripts-<id>/<topic>.json`, `0600` in a `0700` directory, written to a temporary name and
-renamed) and `useTranscripts` reads them back before anything can attach. Decisions in it:
+renamed); `useTranscripts` scans them at startup into compact `TranscriptSummary` entries, loads a
+topic's messages on demand, and releases idle ones back to disk. Decisions in it:
 
 - **Every topic, not only starred ones.** The 2.5.0 argument against this was cost: rewriting every
   topic's ring on every streamed edit. But the write is paid per topic that is *changing*, and the
@@ -326,6 +325,30 @@ renamed) and `useTranscripts` reads them back before anything can attach. Decisi
   schema is typed by `AskCard`, so a field added there does not compile until it is read back too. A
   card still open stays `open`; without its buttons the page draws it as **Unanswered**, and the topic
   is not waiting on anyone.
+- **Summaries at startup, on-demand load, and idle release.** At start, `useTranscripts` scans each
+  transcript file one at a time via `listTopics`/`loadTopic`, records its `TranscriptSummary`
+  (`count`, `newsCount`, `ownCount`, `maxSeqId`, and shown file tokens — enough for `nextId`,
+  download retention, `hasMessages`, `topicList`, and missing-topic restoration), and immediately
+  drops the message bodies. A topic's body is loaded on first real access through `ensureLoaded` /
+  `ensureLoadedIfPresent` (snapshot, subscribe, pagination, posting/editing, rewind, history,
+  button click). Once a loaded topic has been idle for `IDLE_UNLOAD_MS` (10 minutes, swept every
+  minute by `unloadIdle`), `room.ts` releases `room.stored` back to disk and keeps only the summary
+  (plus lightweight room metadata and per-message `unloadedSeqs` when the room has session events,
+  backlog, or non-contiguous `seq`; read-only rooms drop their empty `Room` shell entirely). A
+  topic is never released while: a browser page is subscribed to it; a turn is running (`typing`)
+  or background tasks are active (`bg.tasks`); an open question, permission, or plugin card or any
+  clickable button / live `settings` / `workdir` menu remains on its messages; a disk write is
+  pending (`unsaved`), in flight (`writing`), or failed on the last attempt (`writeFailed`); its
+  file is damaged; or outgoing messages (`pending` / drafts) or held edits (`queue` / `timer`) are
+  waiting. Reloading restores `file.view`, preserves `wasSettings` and exact per-message `seq`, and
+  omits `g` on current-run messages (`g === startedAt`), so a reloaded topic is indistinguishable
+  from one that never left memory. Unloaded topics are never written back as `[]`, and
+  deleting/clearing/evicting an unloaded topic still removes its file on disk.
+- **Damaged-file protection.** If reading a topic's file fails (at start or on demand), the original
+  file stays untouched and the topic is marked `transcriptDamaged` (shown as a banner on the page
+  and kept out of stale-reset/cache-eviction); if new writes later land on that topic,
+  `diskTranscriptStore` first moves the unreadable file aside to `<topic>.json.damaged-<time>`
+  and refuses to overwrite if the move fails.
 - **What is kept is what the ring had**: up to 1000 messages. A file shown in one comes back
   openable, because the download table is kept too ([below](#files-outlive-a-restart)); one the
   table let go of answers 404, and a picture hides itself, as it does from the browser's cache.
@@ -2785,13 +2808,11 @@ directory owns the page, the routes and the bookmarks (`bookmarks.ts`). The deci
   the page learns it from `hosts` (`maxUpload`) and refuses a larger file without sending it.
 - **On a host, more than one frame goes in pieces.** Up to 8 MiB (`EDIT_WRITE_MAX`) an upload is the
   same checked write as a save. A larger one is written 1 MiB at a time to a hidden
-  `.fleetherd-upload-<uuid>` beside its place, its size checked, and renamed into place — a rename
-  the helper refuses where something is, which is the "nothing there" check (`writeInPieces` in
-  `daemon/workspace.ts`). Each piece has 30 s. Whatever fails, the hidden file is deleted, once the
-  host answers again if the link was down, and a deletion that fails is logged; only a gateway that
-  dies in the middle leaves it behind. These operations neither follow a link nor keep a mode, so
-  they never replace a file: that is refused with `replaceLimit`, and the page says to delete the old
-  one or keep both.
+  `.fleetherd-upload-*` beside the resolved target via `stageWrite` and committed via `stageCommit`
+  with the same symlink, mode, and version-check rules as `editWrite` (`writeInPieces` in
+  `daemon/workspace.ts`). Each piece has 30 s. Whatever fails, `stageAbort` deletes the hidden file
+  once the host answers again, and a gateway that dies in the middle has its staged uploads cleaned
+  up by the host daemon on reset or idle timeout without touching active uploads.
 - **A download is never rendered under this origin.** Always `attachment`, `application/octet-stream`,
   `nosniff` and a CSP that allows nothing, whatever the file is: it is a file an agent may have
   written. It is streamed in pieces (`Workspace.readPieces`), and one that shrinks on the way breaks
@@ -3144,12 +3165,14 @@ temporary name and renamed) injected by `useDownloads`. Decisions in it:
 - **The directory is swept at start, not emptied.** Everything in it no surviving entry names is
   removed: an expired file, a `.part-` a killed write left, a link (never what it points at), a file
   from before tables were kept. A part never matches the name pattern, so no table can name one.
-- **A file nothing shows is let go.** `useDownloads` runs after `useTranscripts` and drops every kept
-  token no restored message shows — `showsToken`, the rule `publishedIn` reads, so nothing dropped
-  here could ever have been granted — deleting its file through the `UploadStore` (not while the topic
-  list is not `complete`, [above](#every-topic-keeps-its-transcript), or the table not `intact`). A deleted or
-  evicted topic's files go this way at the next start, not at the delete. Then the 200 cap, oldest
-  first, as at runtime.
+- **A file nothing shows is let go.** `useDownloads` runs after `useTranscripts` and checks each kept
+  token against the startup `TranscriptSummary` (`summaryShowsToken`, matching `showsToken` without
+  loading message bodies into memory), dropping tokens no topic shows and deleting their files
+  through the `UploadStore` (not while the topic list is not `complete`,
+  [above](#every-topic-keeps-its-transcript), or the table not `intact`). A deleted or evicted
+  topic's files go this way at the next start, not at the delete. Then the 200 cap, oldest first,
+  as at runtime. Reader links (`file.view`) are restored lazily whenever a topic is loaded on demand
+  or reloaded after an idle release (`restoreRoomViews`).
 - **The 30 days are counted at start only.** A gateway that runs longer serves a file past them until
   the next restart or until the table evicts it; nothing promised more precision, and a timer per
   file would be machinery for it.

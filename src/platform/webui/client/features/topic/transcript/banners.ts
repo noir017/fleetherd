@@ -96,6 +96,7 @@ export interface BannersDeps {
   readonly getEls: () => Readonly<Record<string, HTMLElement | undefined>>;
   readonly isSynced: () => boolean;
   readonly isStale: () => boolean;
+  readonly isTranscriptDamaged?: () => boolean;
   readonly getLaunch: () => LaunchChoice | null;
   readonly isHistory: (m: TranscriptMessage | undefined) => boolean;
   readonly getIcons: () => TranscriptIcons;
@@ -459,18 +460,24 @@ class BannersControllerImpl implements BannersController {
   syncEmptyNote(): void {
     const empty = !this.hasMessages();
     this.syncLaunch(Boolean(this._deps.getLaunch()) && empty);
-    const want = this._deps.isStale() && empty && !this._launchEl;
-    if (want === Boolean(this._emptyEl)) return;
-    if (want) {
+    const damaged = Boolean(this._deps.isTranscriptDamaged?.());
+    const noteKey = damaged ? 'chat.transcriptDamagedNote' : this._deps.isStale() && empty && !this._launchEl ? 'chat.emptyNote' : null;
+    if (!noteKey) {
+      if (this._emptyEl) {
+        if (this._emptyEl.parentNode) this._emptyEl.parentNode.removeChild(this._emptyEl);
+        this._emptyEl = null;
+      }
+      return;
+    }
+    if (!this._emptyEl) {
       this.clearSkeleton();
       this._emptyEl = this._deps.log.ownerDocument.createElement('div');
       this._emptyEl.className = 'empty';
-      this._emptyEl.textContent = tr('chat.emptyNote');
-      this._deps.log.appendChild(this._emptyEl);
-    } else if (this._emptyEl) {
-      if (this._emptyEl.parentNode) this._emptyEl.parentNode.removeChild(this._emptyEl);
-      this._emptyEl = null;
+      if (damaged && this._deps.log.firstChild) this._deps.log.insertBefore(this._emptyEl, this._deps.log.firstChild);
+      else this._deps.log.appendChild(this._emptyEl);
     }
+    this._emptyEl.classList.toggle('damaged', damaged);
+    this._emptyEl.textContent = tr(noteKey);
   }
 
   takeMachines(list: readonly OfflineMachine[] | null | undefined): boolean {
@@ -519,9 +526,7 @@ class BannersControllerImpl implements BannersController {
   placeDivider(): void {
     const data = this._deps.getData();
     let last: ChildNode | null = null;
-    // It says to carry on below, which nobody does in the topic of an iteration's finished job.
-    const over = this._deps.topicById(this._deps.getTopic())?.iterate?.state !== undefined;
-    for (let n: ChildNode | null = over ? null : this._deps.log.firstChild; n; n = n.nextSibling) {
+    for (let n: ChildNode | null = this._deps.log.firstChild; n; n = n.nextSibling) {
       const k = n instanceof Element ? n.getAttribute('data-k') : null;
       if (k && this._deps.isHistory(data[k])) last = n;
     }
@@ -581,7 +586,9 @@ class BannersControllerImpl implements BannersController {
     this._forkNoteKey = '';
     this._launchSig = '';
     if (this._launchEl) this.syncLaunch(true);
-    if (this._emptyEl) this._emptyEl.textContent = tr('chat.emptyNote');
+    if (this._emptyEl) {
+      this._emptyEl.textContent = tr(this._deps.isTranscriptDamaged?.() ? 'chat.transcriptDamagedNote' : 'chat.emptyNote');
+    }
     if (this._dividerEl) this._dividerEl.textContent = tr('chat.dividerNote');
     if (this._syncingEl) {
       const sp = this._syncingEl.querySelectorAll('span');

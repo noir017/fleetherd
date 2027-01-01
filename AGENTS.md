@@ -162,16 +162,7 @@ files named here (under `src/`, except `remote/*.go`).
    (`daemon/iterate-service.ts`) is the one exception, decided with the operator on 2026-12-23: Start
    is the yes for its three agents only. Under `true`/`'first'`, their sub-agents and `sessions send`
    wait on the card; under `false`, both run at once with a record. No other agent writes to picker,
-   worker, or reviewer topics (`IterateService.notHeard`). Through `daemon/iterate-asked.ts`, an own
-   agent may run `new|set|start|resume` and `add|move|decline|pause --id`: at once in a person's turn,
-   else on a card under `true`/`'first'` (always on a card for `--setup`/`--checks`/`--after`/`--after-auto`,
-   `--verify none`, and `--in-place`), and at once with a main-topic record under `false` (external
-   coordination topics always wait for a tap). Also under `false` only, an own agent may run panel ops
-   (`accept/refuse/back/skip/go/after/when/routine/verify`), `set --daily-tokens`, cross off person or
-   routine entries with a reason, and link or edit `--iterate` schedules (`ScheduleTask.iterate`);
-   pickers, workers, checkers, their sub-agents, non-hosted external callers, plugins, and private
-   agents are always refused. Changing direction, answering asks, clearing the main topic, ending, and
-   deleting remain on the web UI alone. What agents are run by never auto-merges; `after` runs only
+   worker, or reviewer topics (`IterateService.notHeard`). What agents are run by never auto-merges; `after` runs only
    for accepted work unless `afterAuto` is on; a checked pass without evidence never merges (`needsCheck`).
    A plugin's grant asked for inside an agent's `sessions.call` (`sessionCallToken`) goes by
    `delegation.confirm` like a sub-agent of that conversation (`daemon/plugins/scope-grants.ts`).
@@ -207,7 +198,7 @@ files named here (under `src/`, except `remote/*.go`).
     `trusted: true` only reads and proposes sub-tasks. What is proposed from a topic a caller opened
     always waits on the card, trusted or not and whatever `delegation.confirm` says; only a trusted
     caller inside a `hosted` topic (`agents:`) acts as that topic's agent — following `delegation.confirm`
-    for `tasks`, `sessions send`, `schedule`, `iterate` (including hand-ins), and `plugins`. A caller
+    for `tasks`, `sessions send`, `schedule`, and `plugins`. A caller
     acts only from topics it opened (at most `MAX_TOPICS_PER_CALLER`) and from conversations of the
     agents on that list; another caller's topic and a missing one get the same refusal, and it can
     fetch only a file the web UI shows there, never one an agent's text merely names. No turn runs in a coordination topic, and only the gateway writes

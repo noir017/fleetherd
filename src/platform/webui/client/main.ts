@@ -28,9 +28,7 @@ import {
   type TopicEditorToolDescriptor,
 } from './features/topic/editor/index.js';
 import { LaunchCache, type LaunchSnapshot } from './features/topic/launch-cache.js';
-import type { IterateRecordsResponse } from './features/iterate/types.js';
-import { iterateHere } from './features/iterate/words.js';
-import { stClock, type TopicStatusDeps } from './features/topic/status/index.js';
+import { stClock } from './features/topic/status/index.js';
 import type { AskFormDrafts } from './features/topic/transcript/ask-form.js';
 import type {
   HandoffAction,
@@ -45,7 +43,7 @@ import type { FilesPluginDeps, TopicAgentPlace } from './features/files/types.js
 import { xhrUpload } from './features/files/upload.js';
 import { isBeforeLoaded, isRowCurrent, planStreamTopics, withinBacklog, type TopicSnapshotPayload } from './features/topics/index.js';
 import type { HistoryReadResponse } from './features/history/helpers.js';
-import { countWaiting, subtreeOf, waitingTopics, withoutOver } from './features/topics/tree.js';
+import { countWaiting, subtreeOf, waitingTopics } from './features/topics/tree.js';
 import type { DraftTopic, ListView } from './features/topics/types.js';
 import { createSkillSearchesSource } from './features/skills/searches-source.js';
 import {
@@ -80,6 +78,7 @@ import { postUsage, usageName, UsageRecorder } from './services/usage.js';
 import { KeybindingService } from './services/keybindings.js';
 import { OverlayManager } from './services/overlays.js';
 import { createReadsService, type ReadsService } from './services/reads.js';
+import { createActivityService, type ActivityService } from './services/activity.js';
 import { StorageService } from './services/storage.js';
 import {
   applyTopicRows,
@@ -145,6 +144,7 @@ interface TopicEditorSession {
   synced: boolean;
   entering: boolean;
   stale: boolean;
+  transcriptDamaged: boolean;
   launch: LaunchChoice | null;
   launchWdSeq: number;
   launchSetupTopic: string;
@@ -240,6 +240,7 @@ interface AppRuntime {
   streamClient: StreamClient;
   cacheService: CacheService;
   readsService: ReadsService;
+  activityService?: ActivityService;
   topicHistory?: TopicHistory;
   externalPluginsStarted: boolean;
   externalPluginLoader?: ExternalPluginLoader;
@@ -296,6 +297,7 @@ function createSession(): TopicEditorSession {
     synced: false,
     entering: true,
     stale: false,
+    transcriptDamaged: false,
     launch: null,
     launchWdSeq: 0,
     launchSetupTopic: '',
@@ -552,6 +554,7 @@ function resetSessionView(session: TopicEditorSession, id: string): void {
   session.data = {};
   session.els = {};
   session.stale = false;
+  session.transcriptDamaged = false;
   session.entering = true;
   session.synced = false;
   session.launch = null;
@@ -1211,9 +1214,8 @@ function openDraftRow(rt: AppRuntime, key: string): void {
   paintTopicList(rt);
 }
 
-/** The topics the lists show and a search finds: all but those of finished jobs, neither open nor starred. */
 function shownTopics(state: AppState): readonly Topic[] {
-  return withoutOver(state.topics, (id) => sessionsForTopic(state, id).length > 0);
+  return state.topics;
 }
 
 /** The list's rows: one per draft without an id, before the topics. */
@@ -1277,28 +1279,6 @@ function buildDecisionDeps(rt: AppRuntime): NonNullable<TranscriptDeps['decision
     },
     othersWaiting: (id) => waitingTopics(listView(rt)).filter((t) => t.id !== id).length,
     goNext: (id) => void rt.commands.execute('topics.nextWaiting', id),
-  };
-}
-
-function iterateStripDeps(rt: AppRuntime, els: TopicEditorElements): NonNullable<TopicStatusDeps['iterate']> {
-  const run = (command: string, ...args: unknown[]): void => void rt.commands.execute(command, ...args);
-  return {
-    el: els.iterateEl,
-    costEl: els.iterateCostEl,
-    clear: (id) => run('iterate.clear', id),
-    input: els.input,
-    hereOf: (id) => iterateHere(topicById(rt.state, id), rt.state.topics),
-    outcomeOf: async (id, job) => {
-      const { records } = await rt.api.getJson<IterateRecordsResponse>(`/api/iterate/records?id=${encodeURIComponent(id)}`);
-      const record = records.find((r) => r.key === String(job));
-      return !record || record.outcome === 'waiting' ? undefined : record;
-    },
-    actions: {
-      open: (id, tab, job) => run('iterate.open', id, tab, job),
-      op: (id, op) => run('iterate.op', id, op),
-      menu: (id, anchor) => run('iterate.menu', id, anchor),
-      goTopic: (id) => switchTopic(rt, id),
-    },
   };
 }
 
@@ -1379,11 +1359,6 @@ function keepReadingGone(rt: AppRuntime, was: readonly Topic[]): void {
   const known = new Set(rt.state.topics.map((t) => t.id));
   const main = mainSession(rt.state);
   if (!was.length && main?.topicId && !known.has(main.topicId)) return readLost(rt, main.topicId);
-  for (const session of [...rt.state.sessions.values()]) {
-    const topic = known.has(session.topicId) || rt.state.deletedHere.has(session.topicId) ? undefined : was.find((t) => t.id === session.topicId);
-    const up = topic?.iterate && rt.state.topics.find((t) => t.iterate?.row && t.iterate.id === topic.iterate?.id);
-    if (topic && up) keepReading(rt, session, topic, up.id);
-  }
 }
 
 function readLost(rt: AppRuntime, id: string): void {
@@ -2156,6 +2131,7 @@ function buildTranscriptDeps(rt: AppRuntime, els: TopicEditorElements, getTopicI
     getEpoch: () => state.epoch,
     isSynced: () => session.synced,
     isStale: () => session.stale,
+    isTranscriptDamaged: () => session.transcriptDamaged,
     isEntering: () => session.entering,
     getLaunch: () => session.launch,
     keyOf,
@@ -2242,10 +2218,6 @@ function buildTranscriptDeps(rt: AppRuntime, els: TopicEditorElements, getTopicI
       void jumpToMessage(rt, session, msgId);
     },
     decision: buildDecisionDeps(rt),
-    iterate: {
-      rowOf: (id: string) => topicById(state, id)?.iterate?.row,
-      openDirection: (id: string) => void rt.commands.execute('iterate.open', id, 'direction'),
-    },
   };
 }
 
@@ -2256,7 +2228,6 @@ function buildStatusDeps(rt: AppRuntime, els: TopicEditorElements, getTopicId: (
     statusEl: els.statusEl,
     planEl: els.planEl,
     goalEl: els.goalEl,
-    iterate: iterateStripDeps(rt, els),
     pendingQueueEl: els.pendingQueueEl,
     askBar: {
       el: els.askBarEl,
@@ -2325,7 +2296,6 @@ function buildComposerDeps(rt: AppRuntime, els: TopicEditorElements, getTopicId:
         const cards = s.editor?.transcript;
         if (accepted) cards?.decision.accepted(id);
         else cards?.decision.sync();
-        if (accepted) cards?.iterateAsks.accepted(id);
       }
     },
     draftKey: () => (isDraft(session) ? session.pending.key : ''),
@@ -2399,9 +2369,6 @@ function buildTopicPluginDeps(rt: AppRuntime): Pick<BuiltinPluginsDeps, 'topics'
       canOpenInNewTab: () => shell.getMode() === 'desktop',
       canOpenInNewWindow: () => canOpenTopicWindow(shell),
       onOpenInNewWindow: (id) => openTopicWindow(rt, id),
-      onOpenIterateSubagent: (id, title) => {
-        void openTalk(rt, id, title, { notifyUnavailable: true });
-      },
       onGoToWaiting: (id) => goToWaiting(rt, id),
       onCreateTopic: () => createTopic(rt),
       ...(rt.boot.files ? { files: { api: rt.api, open: (b: FilesPanelBookmark) => openBookmark(rt, b) } } : {}),
@@ -2460,6 +2427,8 @@ function buildTopicPluginDeps(rt: AppRuntime): Pick<BuiltinPluginsDeps, 'topics'
             shell.dock.getActivePartPanel(tool.defaultPart) === `tool:${tool.id}`,
           badge: tool.badge?.(topic) ?? null,
           ...(tool.danger ? { danger: true } : {}),
+          disabledReason: tool.disabled?.(topic),
+          hint: tool.hint?.(topic),
         })),
       onToggleTopicTool: (toolId, topicId) => {
         const tool = registry.getTopicTool(toolId);
@@ -2503,16 +2472,6 @@ function buildTopicPluginDeps(rt: AppRuntime): Pick<BuiltinPluginsDeps, 'topics'
       },
       ...buildTopicEditorDeps(rt),
     },
-  };
-}
-
-function buildIterateDeps(rt: AppRuntime): NonNullable<BuiltinPluginsDeps['iterate']> {
-  return {
-    overlays: rt.overlays,
-    notify: (msg) => rt.shell.notify(msg),
-    offline: () => rt.state.offline,
-    getOnScreen: () => rt.readsService.onScreen(),
-    talks: { recorded: rt.boot.history, open: (id, title) => void openTalk(rt, id, title) },
   };
 }
 
@@ -2612,7 +2571,6 @@ function buildBuiltinDeps(rt: AppRuntime): BuiltinPluginsDeps {
       },
       onBadgeChange: () => registry.refreshActivityBadges(),
     },
-    iterate: buildIterateDeps(rt),
     skills: {
       icons: () => icons.icon,
       codeView,
@@ -2794,6 +2752,7 @@ function syncSessionFromEvent(
   session.settleOnResume = false;
   session.synced = true;
   session.stale = Boolean(ev.stale);
+  session.transcriptDamaged = Boolean(ev.transcriptDamaged);
   if (ev.agents) rt.state.launchCache.takeAgents(ev.agents);
   session.launch = mergeSyncLaunch(session, ev);
   applySyncToSession(rt, session, ev, named, arriving, stick, overlaps);
@@ -3663,6 +3622,8 @@ function wireStreamAndCache(rt: AppRuntime): void {
     },
   });
   rt.readsService.attachWindowEvents(document, window);
+  rt.activityService = createActivityService();
+  rt.activityService.attachWindowEvents(document, window);
 }
 
 const BUILTIN_MORE_IDS = new Set(['history', 'settings']);

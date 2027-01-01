@@ -90,21 +90,6 @@ describe('when a turn is over', () => {
     await w.until(() => w.landed(1), 'the job in');
   }, LONG);
 
-  it('counts only with what it says itself: an earlier reply\'s hand-in is not taken again', async () => {
-    const w = await World.started(CODE);
-    let checks = 0;
-    w.acts.reviewer = () => {
-      w.evidence();
-      // Says nothing at all the second time.
-      return ++checks === 1 ? '```iterate verdict redo\nnot yet\n```' : checks === 2 ? undefined : '```iterate verdict pass\nfine\n```';
-    };
-    w.acts.worker = (_t, n) => void w.commit(w.copy('work'), { 'src/a.ts': `${n}\n` }, `try ${n}`);
-    await w.until(() => w.flat.shelf.length === 1, 'the job on the shelf');
-    expect(w.flat.shelf[0]).toMatchObject({ sentBack: 1 });
-    expect(w.to('reviewer').map((s) => s.header.includes('check'))).toEqual([true, true, true]);
-    expect(w.to('reviewer')[2]!.text).toContain('no verdict yet');
-  }, LONG);
-
   it('is a pause when somebody stopped it, and goes on from there when told to', async () => {
     const w = await World.started(DOCS);
     const held = gate();
@@ -175,35 +160,15 @@ describe('a turn that hangs on something it left running', () => {
     expect(w.it.troubles).toBe(0);
   }, LONG);
 
-  it('does not undo what was handed in, by command or in a reply that got that far', async () => {
+  it('does not undo what was handed in by command before a turn hung', async () => {
     const w = await World.started(DOCS);
-    w.acts.reviewer = () => {
-      w.evidence();
-      const k = w.key('reviewer');
-      w.replies.set(k, { text: 'Tried it.\n\n```iterate verdict pass\nit reads well\n```\nWaiting for the browser to close.', at: w.now });
-      throw new Error(HUNG);
-    };
     const { pick } = w.acts;
     w.acts.pick = async (t, n) => {
       await pick(t, n);
       if (n === 1) throw new Error(HUNG);
     };
     await w.until(() => w.landed(1), 'the job in');
-    expect(w.to('reviewer')).toHaveLength(1);
     expect(w.to('pick').filter((s) => s.header.includes('round 1'))).toHaveLength(1);
-  }, LONG);
-
-  it('takes no verdict from a reply that broke off in the middle of it', async () => {
-    const w = await World.started(DOCS);
-    const { reviewer } = w.acts;
-    w.acts.reviewer = (t, n) => {
-      if (n > 1) return reviewer(t, n);
-      w.evidence();
-      w.replies.set(w.key('reviewer'), { text: '```iterate verdict pass\nit reads well, but', at: w.now });
-      throw new Error(HUNG);
-    };
-    await w.until(() => w.landed(1), 'the job in');
-    expect(w.to('reviewer')).toHaveLength(2);
   }, LONG);
 });
 

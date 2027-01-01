@@ -29,7 +29,6 @@ import type { IterateEvent } from '../core/iterate-reduce.js';
 import { asksPerson } from '../core/permission-levels.js';
 import { projectPath } from '../core/project-path.js';
 import type {
-  FilesPanelExpect,
   IterateMark,
   IteratePanel,
   IteratePanelDetail,
@@ -40,7 +39,8 @@ import type {
   IteratePanelPage,
   IteratePanelPageResult,
   IteratePanelResult,
-} from '../platform/workbench.js';
+} from './iterate-panel-types.js';
+import type { FilesPanelExpect } from '../platform/workbench.js';
 import type { ConversationRef } from '../types.js';
 import { addIteration, cronError, editIteration, editProblem, newId, planIteration, resumeIteration, startIteration, startProblem, type SayErr } from './iterate-edit.js';
 import { scrub } from './iterate-git.js';

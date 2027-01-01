@@ -664,11 +664,6 @@ describe('the iteration a task sends its results to', () => {
     expect((rebaseEdit(linked, { ...r.task, iterate: 'abc123' }, before) as { task: ScheduleTask }).task).not.toHaveProperty('iterate');
   });
 
-  it('is on every row of the list, empty without one', () => {
-    expect(taskView(linked, NOW, { iterate: 'abc123 app' }).iterate).toBe('abc123 app');
-    expect(taskView(built({ cron: '0 8 * * *', prompt: 'x' }), NOW).iterate).toBe('');
-  });
-
   it('gets another text only when something else runs: not by when, for how long, or who hears of it', () => {
     const same = (a: ScheduleTask, input: Parameters<typeof editTask>[1]): boolean => sameWork(a, edit(a, input));
     for (const input of [{ name: 'y' }, { cron: '0 9 * * *' }, { tz: 'UTC' }, { tags: ['ci'] }, { priority: 2 }]) expect(same(linked, input), JSON.stringify(input)).toBe(true);

@@ -535,6 +535,11 @@
   color: var(--fh-err);
 }
 
+.wb-group-action.is-disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .wb-group-action .wb-badge {
   position: absolute;
   top: 5px;

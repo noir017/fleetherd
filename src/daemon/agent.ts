@@ -475,8 +475,9 @@ export interface AgentSession {
   /**
    * Whether this agent supports reconnecting to an interrupted turn to fetch its latest output
    * without resending the user's message (advertised in ACP `agentCapabilities._meta.fleetherd.reconnectTurn`).
+   * Undefined while it has not said.
    */
-  supportsReconnect?(): boolean;
+  supportsReconnect?(): boolean | undefined;
   /**
    * Ask a side question (`/btw`): answered from everything the conversation holds, without
    * stopping the turn that may be running, and without the question or its answer becoming part of
@@ -691,7 +692,8 @@ export class TurnFailure extends Error {
      * a runtime that knows (a startup that failed), and read by the registry, which keeps such a
      * turn's input for the next one rather than letting it fall between them (TurnOutcomes).
      */
-    readonly undelivered = false
+    readonly undelivered = false,
+    readonly facts?: TurnFacts
   ) {
     super(message);
     this.name = 'TurnFailure';
@@ -700,6 +702,30 @@ export class TurnFailure extends Error {
 
 /** What a message a plugin's topic had taken fails with when the topic is closed. */
 export const CLOSED_BEFORE_DONE = 'the topic was closed before this message was answered';
+
+/** What an agent's error says of its turn (`error.data`; README "An agent that goes away mid-turn"). */
+export interface TurnFacts {
+  /** This prompt did not go out. */
+  notSent?: true;
+  /** A task is, or may be, at work there with nobody following it: `promptId` names its message. */
+  mayBeRunning?: true;
+  promptId?: string;
+}
+
+const PROMPT_ID_MAX = 200;
+
+export function turnFactsOf(err: unknown): TurnFacts | undefined {
+  if (err instanceof TurnFailure) return err.facts;
+  const data = err && typeof err === 'object' ? (err as { data?: unknown }).data : undefined;
+  if (!data || typeof data !== 'object') return undefined;
+  const { notSent, mayBeRunning, promptId } = data as Record<string, unknown>;
+  if (notSent !== true && mayBeRunning !== true) return undefined;
+  return {
+    ...(notSent === true ? { notSent } : {}),
+    ...(mayBeRunning === true ? { mayBeRunning } : {}),
+    ...(typeof promptId === 'string' && promptId && promptId.length <= PROMPT_ID_MAX ? { promptId } : {}),
+  };
+}
 
 /** The reason a turn failed with, `other` for anything a runtime did not classify. */
 export function turnFailureReason(err: unknown): TurnFailureReason {
@@ -717,7 +743,7 @@ export function promptUndelivered(err: unknown): boolean {
  */
 export function asUndelivered(err: unknown): TurnFailure {
   if (err instanceof TurnFailure && err.undelivered) return err;
-  const marked = new TurnFailure(err instanceof Error ? err.message : String(err), turnFailureReason(err), true);
+  const marked = new TurnFailure(err instanceof Error ? err.message : String(err), turnFailureReason(err), true, turnFactsOf(err));
   if (err instanceof Error && err.stack) marked.stack = err.stack;
   return marked;
 }
@@ -757,6 +783,16 @@ export class ForkRefused extends Error {
   }
 }
 
+/**
+ * What a reconnect picks up: the last prompt an agent that can pick a turn up took, and in which of
+ * its sessions. `before` is the one it had until then, should this one turn out to be refused.
+ */
+export interface PickUp {
+  session: string;
+  promptId?: string;
+  before?: string;
+}
+
 /** The runtime choices persisted per conversation for its bound agent. */
 export type ConversationChoice = 'model' | 'effort';
 
@@ -766,6 +802,9 @@ export interface SessionMemory {
   setAgentSession: (key: string, agentId: string, sessionId: string) => void;
   conversationCwd: (key: string) => string | undefined;
   conversationChoice?: (key: string, agentId: string, which: ConversationChoice) => string | undefined;
+  /** What a reconnect picks up in that agent's present session (agent-reconnect.ts). */
+  pickUp?: (key: string, agentId: string) => PickUp | undefined;
+  setPickUp?: (key: string, pickUp: PickUp) => void;
   managedOf?: (key: string) => { readonly pluginId: string; readonly tools?: readonly string[] } | undefined;
 }
 

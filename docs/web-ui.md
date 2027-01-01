@@ -16,7 +16,7 @@ platforms:
     host: 0.0.0.0             # default; 127.0.0.1 to keep it to an SSH tunnel
     port: 8787                # default
     title: Chat               # default; the browser tab's title
-    maxTopics: 200            # default (10–2000); past this, quiet scheduled runs are evicted first, then the oldest unstarred topic
+    maxTopics: 200            # default (10–2000); past this, quiet scheduled runs are evicted first, then the oldest unstarred topic; idle transcripts stay on disk (summaries only in memory), so raising it mainly affects disk rather than RAM
     decide: [Go ahead]        # default empty = off; see "Waiting for your go-ahead"
 
 access:
@@ -28,14 +28,14 @@ every other platform gets: streaming replies, tool bubbles, the `/model`, `/effo
 and `/cd` button menus, `ask` questions, file upload and download. Menus are
 laid out as a grid with the current choice lit, and hold 24 to a page where chat apps hold 12.
 
-**Workbench layout.** The page is assembled as a plugin-driven workbench (13 built-in plugins:
-Topics, Topic editor, History, Scheduled, Iterations, Skills, Notifications, Settings,
+**Workbench layout.** The page is assembled as a plugin-driven workbench (12 built-in plugins:
+Topics, Topic editor, History, Scheduled, Skills, Notifications, Settings,
 Changes, Files, Terminal, Reader, and Status):
 
 - **Activity bars** (a rail at each edge, mirror images of each other): the left one switches the
   primary sidebar between **Topics**, **Files** (when the [file window](#files) is on), **Skills**,
   **History**, and **Settings** (pinned at the bottom); the right one holds **Changes**,
-  **Scheduled**, **Iterations** and **Notifications**, each opening and closing the secondary sidebar, so the topic list stays beside
+  **Scheduled** and **Notifications** (plus any enabled gateway plugin side views, such as the bundled Iteration plugin), each opening and closing the secondary sidebar, so the topic list stays beside
   them. The right rail and the secondary sidebar show and hide together, never one without the
   other. They start closed; the button at the top-right corner of the editor area, at the end of the
   tab row, opens both on the view you had last (Changes the first time), and then sits at the top of
@@ -46,7 +46,7 @@ Changes, Files, Terminal, Reader, and Status):
   the other side bar and its button moves with it.
 - **Primary sidebar, editor area, secondary sidebar, and bottom panel**: lists and the file tree
   live in the primary sidebar, conversations and editors (settings, skills, history, files, diffs,
-  document reader) open in the center editor area, **Changes**, **Scheduled**, **Iterations** and
+  document reader) open in the center editor area, **Changes**, **Scheduled** and
   **Notifications** open in the secondary sidebar on the right — Changes and Scheduled follow the
   topic you are in — and per-topic **Terminal**
   docks in the resizable bottom panel, opened from its button at the right end of the editor's tab
@@ -65,7 +65,7 @@ Changes, Files, Terminal, Reader, and Status):
   keeps the topic view as the main screen and slides the sidebar drawer in over it via the header
   menu button or a swipe from the left edge, with a bottom tab bar of the left rail's first four
   (**Topics**, **Files** when it is on, **Skills**, **History**) and **More** for the
-  rest, **Settings**, device preferences, and gateway status. **Changes**, **Scheduled**, **Iterations** and
+  rest, **Settings**, device preferences, and gateway status. **Changes**, **Scheduled** and
   **Notifications** slide in from the right instead, from the same toggle the desktop has at the right end of the topic header —
   or of the tab strip, when more than one tab is open — into a drawer on the view it last showed,
   with a bottom tab bar of its own to move between them. Picking a topic or a task, tapping outside,
@@ -82,7 +82,7 @@ Changes, Files, Terminal, Reader, and Status):
   go: the ones you set, not the narrower ones a small window makes of them. On tablet widths
   (`640–1023px`), editor splitting is disabled while tab reordering stays enabled.
 - **Closing a tab**: its ×, a middle click on it, or **Close Active Editor** in the command palette
-  (`Ctrl/Cmd+Shift+P`). A file, skill, instruction file, scheduled task or iteration with something
+  (`Ctrl/Cmd+Shift+P`). A file, skill, instruction file or scheduled task with something
   you have not saved asks before it is thrown away; with nothing unsaved the tab closes at once.
   Reloading the page, **Update available** in the status bar included, or closing the browser tab
   asks as well while any open tab holds such a change, whichever tab is in front: that is the
@@ -308,8 +308,7 @@ timeout reclaims it (the dim blue dot). Clicking the **Idle** counter in the sta
 of them at once: it lists the topics it is about to close, asks, and then says which were closed.
 Each conversation is kept, and the next message in a topic starts its agent again where
 it left off. A topic that starts working in the meantime is left running, and starred topics are
-closed like the rest. **Clear all topics** is an icon button beside Topics in the sidebar header; it
-leaves the topics of an [iteration](iterations.md) alone, which go with the iteration.
+closed like the rest. **Clear all topics** is an icon button beside Topics in the sidebar header.
 Beside it, **Mark all read** clears every unread badge in the topic list and tells the daemon the
 finished replies it had not seen have been read, as the Sessions view's button does for scheduled
 runs; of those it takes only the failures that stand in the topic list. It is greyed out while there is
@@ -357,24 +356,6 @@ like deleting a topic. The **+** in the panel's head adds a task on the same for
 or ask an agent in a topic, which registers one the same way. When a prompt set to run **In its topic** would come back
 to it [long after the last turn](scheduled-tasks.md#when-the-next-run-is-a-long-way-off), the form says that this costs
 more; it is saved all the same. A task an agent gave a reason for keeping there has that reason on its page.
-
-**Iterations.** **Iterations** on the right activity bar lists the projects three agents keep
-improving job by job (see [Iterations](iterations.md)), each with the job it is on, where that stands
-and how many finished jobs wait for you; the button counts what is yours to do. When more than one
-iteration exists, the top of the list shows a status filter bar (**All**, **Needs me**, **Running**,
-**Paused** — counts are per iteration and may overlap) and a collapsible **Needs your action** group
-that totals pending items across projects, shows how long the oldest has waited, orders blockers and
-decisions before items waiting to be accepted, excludes auto-recoverable waits (quota, hours, offline
-machines), and jumps straight to a blocked job, the waiting section, or a decision (notifying and
-refreshing if already handled elsewhere); returning to the list keeps your filter, fold state, and
-scroll position. A row opens its page, where you take or decline the results and change its direction and its settings (a row each, with what is set; a
-tap changes it), and **Open its
-topic** in the row's ⋯ menu its main topic. The **+** in the panel's head is **New iteration**. In its
-topics a strip over the message box says how it stands; a tap opens the page, and beside it are
-**Pause** or **Go on** (in a job's topics, the way back to the main one) and a ⋯ menu with the
-rest. The main topic moves up under **Needs your decision** for a
-question, and for a pause you did not ask for, and for nothing else: its agents end a turn every few
-minutes, and none of those is news for you.
 
 **Notifications**, the bell on the right activity bar, collects what is worth a look but waits on
 no one: for now the skill library's searches that found nothing and the searches whose hits nobody
@@ -844,8 +825,7 @@ the page that is already open if there is one. The topic is
 fetched into the browser when the notification arrives, so it opens on the reply at once.
 
 What notifies: any topic that starts needing you — for a sub-agent's topic, only a question of its
-own. An [iteration](iterations.md) notifies for a question and for a pause you did not ask for, never for
-a turn that ended. A topic you are reading when it happens does not notify, nor does a reply given while
+own. A topic you are reading when it happens does not notify, nor does a reply given while
 the topic's sub-agents still work. The title says what is asked and in which topic (**Needs your
 decision**, **Needs your approval**, **Question for you**, **Form to fill in**, **Failed**, **Done**), the text is the
 thing itself: the command, the question with its choices, the reason, the conclusion. Notifications
@@ -993,8 +973,7 @@ had open, and the directories you visited lately, in the browser.
   about, for that file or for all the rest: replace it, keep both (`report (1).pdf`), or skip it.
   Progress shows above the tree, where it can be stopped, and a file that was refused is named with
   the reason. **Download** is one file at a time, never a folder. Either way a file is at most
-  25 MiB, on every machine. On a host under `hosts:`, a file over 8 MiB cannot replace one that is
-  there: delete the old one first, or keep both.
+  25 MiB, on every machine.
 - **Search** finds file names under the current location — with `git ls-files` inside a
   repository, by a bounded walk elsewhere.
 - **Open in terminal**, with the [terminal](#terminal) on as well and a topic open, opens a new tab

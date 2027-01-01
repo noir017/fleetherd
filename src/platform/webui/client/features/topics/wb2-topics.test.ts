@@ -192,14 +192,14 @@ describe('wb2 topics alignment', () => {
   });
 
   it('gives the iterations that are not stopped a counted section of their own under Idle', async () => {
-    const iterate = (id: string, row: object, over: Partial<Topic> = {}): Topic =>
-      makeTopic({ id, title: id, live: true, iterate: { id, role: 'main', row: { topics: {}, asks: [], waiting: 0, project: { dir: '/w', branch: 'main' }, ...row } } as unknown as Topic['iterate'], ...over });
+    const iteration = (id: string, over: Partial<Topic> = {}): Topic =>
+      makeTopic({ id, title: id, live: true, managed: { pluginId: 'iteration', key: `iter:${id}:main`, role: 'primary', group: `iteration:${id}`, groupRoot: true, section: 'iterate', createdAt: 1000, pluginActive: true }, ...over });
     const topics = [
       makeTopic({ id: 'i1', title: 'Old PR', live: true }),
-      iterate('paused', { status: 'paused', phase: 'work', pause: { why: 'person', at: 1 } }),
-      iterate('rests', { status: 'running', phase: 'rest', wait: { why: 'none', until: 1_800_000_000_000 } }, { live: false }),
-      iterate('works', { status: 'running', phase: 'work', wait: { why: 'turn', role: 'worker' } }),
-      makeTopic({ id: 'job', title: 'Job 3', parent: 'works', live: true, running: true, iterate: { id: 'works', role: 'worker', job: 3 } }),
+      iteration('paused'),
+      iteration('rests', { live: false }),
+      iteration('works'),
+      makeTopic({ id: 'job', title: 'Job 3', parent: 'works', live: true, running: true, managed: { pluginId: 'iteration', key: 'iter:works:t3', role: 'work', group: 'iteration:works', section: 'iterate', createdAt: 1100, pluginActive: true } }),
       makeTopic({ id: 'r1', title: 'Refactor panels', running: true, live: true }),
       makeTopic({ id: 's1', title: 'Pinned work', live: true, starred: true }),
       makeTopic({ id: 'x1', title: 'Ended work' }),
@@ -470,17 +470,7 @@ describe('wb2 topics alignment', () => {
     h.cleanup();
   });
 
-  it('lists plugin iterations beside built-in ones in the Iterations section, and not those that are stopped', async () => {
-    const builtinIter = makeTopic({
-      id: 'builtin-1',
-      title: 'Built-in iter',
-      live: true,
-      iterate: {
-        id: 'b1',
-        role: 'main',
-        row: { topics: {}, asks: [], waiting: 0, project: { dir: '/w', branch: 'main' }, status: 'running', phase: 'work', wait: { why: 'turn', role: 'worker' } },
-      } as unknown as Topic['iterate'],
-    });
+  it('lists plugin iterations in the Iterations section, and not those that are stopped', async () => {
     const pluginWithMain = makeTopic({
       id: 'plug-main',
       title: 'Plugin iter · main',
@@ -519,7 +509,6 @@ describe('wb2 topics alignment', () => {
     const ordinary = makeTopic({ id: 'ord-1', title: 'Regular chat', live: true });
 
     const topics = [
-      builtinIter,
       pluginWithMain,
       pluginWithMainChild,
       pluginNoMainPaused,
@@ -530,9 +519,9 @@ describe('wb2 topics alignment', () => {
     const heads = (el: HTMLElement): (string | null)[] => Array.from(el.querySelectorAll('.wb-topics-grp'), (g) => g.textContent);
     const h = setupWorkbenchTopics(topics, '');
     const view = await h.mountView();
-    expect(heads(view.element)).toEqual(['Needs your decision 1', 'Running 1', 'Idle', 'Iterations 2']);
+    expect(heads(view.element)).toEqual(['Needs your decision 1', 'Running 1', 'Idle', 'Iterations 1']);
     const ids = Array.from(view.element.querySelectorAll<HTMLElement>('.wb-topic-row'), (r) => r.dataset.topic);
-    expect(ids).toEqual(['plug-ask', 'other-plug', 'ord-1', 'builtin-1', 'plug-main']);
+    expect(ids).toEqual(['plug-ask', 'other-plug', 'ord-1', 'plug-main']);
     // Fold badge preserved on plugin iteration with main agent
     expect(view.element.querySelector<HTMLElement>('[data-fold="plug-main"]')?.textContent?.trim()).toContain('1');
     view.dispose();
@@ -541,7 +530,7 @@ describe('wb2 topics alignment', () => {
     const zh = h.registry.getView('topics')!.component();
     document.getElementById('mount')!.appendChild(zh.element);
     zh.init(undefined, makePanelInitCtx('topics'));
-    expect(heads(zh.element)).toEqual(['等你拍板 1', '进行中 1', '空闲', '迭代 2']);
+    expect(heads(zh.element)).toEqual(['等你拍板 1', '进行中 1', '空闲', '迭代 1']);
     zh.dispose();
     h.cleanup();
   });
@@ -650,7 +639,7 @@ describe('wb2 topics alignment', () => {
     const allFinishedRows = Array.from(view.element.querySelectorAll<HTMLButtonElement>('[data-managed-finished-topic]'));
     expect(allFinishedRows.length).toBe(25);
     // Verify role badges appear (干活 / 验收 / 主 Agent / 合入)
-    const roleTexts = new Set(Array.from(view.element.querySelectorAll('.wb-iter-role'), (r) => r.textContent?.trim()));
+    const roleTexts = new Set(Array.from(view.element.querySelectorAll('.wb-finished-role'), (r) => r.textContent?.trim()));
     expect(roleTexts.has('干活')).toBe(true);
     expect(roleTexts.has('验收')).toBe(true);
     expect(roleTexts.has('主 Agent')).toBe(true);

@@ -42,10 +42,6 @@ describe('parseIpcRequest — valid requests round-trip', () => {
     { kind: 'schedule-edit', id: 'a1b2c3', priority: 0 },
     // An edit may change what a task is and where it posts: the session and --channel ride with it.
     { kind: 'schedule-edit', id: 'a1b2c3', session: 'daily', channelId: 'tg:-100/7', prompt: 'brief' },
-    { kind: 'schedule-add', cron: '0 8 * * *', bash: 'make', iterate: 'abc123' },
-    { kind: 'schedule-add', cron: '0 8 * * *', bash: 'make', iterate: null },
-    { kind: 'schedule-edit', id: 'a1b2c3', iterate: 'abc123' },
-    { kind: 'schedule-edit', id: 'a1b2c3', iterate: null },
     { kind: 'schedule-list' },
     { kind: 'schedule-list', id: 'a1b2c3' },
     { kind: 'schedule-log', id: 'a1b2c3' },
@@ -59,6 +55,7 @@ describe('parseIpcRequest — valid requests round-trip', () => {
     { kind: 'task-new', text: 'go', title: 'Part A', worktree: true },
     { kind: 'task-new', text: 'go', worktree: 'part-a' },
     { kind: 'task-send', topic: 'web:main/t1', text: 'go' },
+    { kind: 'task-reconnect', topic: 'web:main/t1' },
     { kind: 'task-send', topic: 'web:main/t1', text: 'go', interrupt: true },
     { kind: 'task-send', topic: 'web:main/t1', text: 'go', forward: 'web:main/t2' },
     { kind: 'task-read', topic: 'web:main/t1' },
@@ -141,9 +138,6 @@ describe('parseIpcRequest — rejects malformed / hostile input', () => {
     ['schedule-edit with a session that is not one', { token: TOKEN, action: { kind: 'schedule-edit', id: 'a', session: 'forever' } }],
     ['schedule-edit with an empty channel', { token: TOKEN, action: { kind: 'schedule-edit', id: 'a', channelId: '' } }],
     ['schedule-edit empty prompt', { token: TOKEN, action: { kind: 'schedule-edit', id: 'a', prompt: '' } }],
-    ['schedule-add empty iterate', { token: TOKEN, action: { kind: 'schedule-add', cron: 'x', bash: 'make', iterate: '' } }],
-    ['schedule-edit empty iterate', { token: TOKEN, action: { kind: 'schedule-edit', id: 'a', iterate: '' } }],
-    ['schedule-edit iterate too long', { token: TOKEN, action: { kind: 'schedule-edit', id: 'a', iterate: 'x'.repeat(65) } }],
     // Task commands are strict too, and their bounds are real.
     ['task-new empty agent', { token: TOKEN, action: { kind: 'task-new', agent: '', text: 'x' } }],
     ['task-agents empty agent', { token: TOKEN, action: { kind: 'task-agents', agent: '' } }],

@@ -75,6 +75,183 @@ CREATE TABLE IF NOT EXISTS watches (
 
 CREATE INDEX IF NOT EXISTS idx_watches_status_updated
 	ON watches (status, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS work_sessions (
+	work_key TEXT PRIMARY KEY,
+	topic_id TEXT NOT NULL DEFAULT '',
+	parent_topic_id TEXT NOT NULL DEFAULT '',
+	title TEXT NOT NULL DEFAULT '',
+	agent_id TEXT NOT NULL DEFAULT '',
+	cwd TEXT NOT NULL DEFAULT '',
+	model TEXT NOT NULL DEFAULT '',
+	effort TEXT NOT NULL DEFAULT '',
+	status TEXT NOT NULL DEFAULT 'running',
+	control_status TEXT NOT NULL DEFAULT 'active',
+	paused_by TEXT NOT NULL DEFAULT '',
+	visibility TEXT NOT NULL DEFAULT 'visible',
+	last_turn_id TEXT NOT NULL DEFAULT '',
+	result_summary TEXT NOT NULL DEFAULT '',
+	completed_at INTEGER NOT NULL DEFAULT 0,
+	archive_after INTEGER NOT NULL DEFAULT 0,
+	archived_at INTEGER NOT NULL DEFAULT 0,
+	closed_at INTEGER NOT NULL DEFAULT 0,
+	terminated_at INTEGER NOT NULL DEFAULT 0,
+	created_at INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_work_sessions_status_updated
+	ON work_sessions (status, updated_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_work_sessions_topic_id
+	ON work_sessions (topic_id);
+
+CREATE TABLE IF NOT EXISTS inflight_ops (
+	operation_id TEXT PRIMARY KEY,
+	kind TEXT NOT NULL,
+	target_topic_id TEXT NOT NULL DEFAULT '',
+	work_key TEXT NOT NULL DEFAULT '',
+	work_id TEXT NOT NULL DEFAULT '',
+	payload_summary TEXT NOT NULL DEFAULT '',
+	status TEXT NOT NULL DEFAULT 'inflight',
+	detail TEXT NOT NULL DEFAULT '',
+	created_at INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_inflight_ops_status_updated
+	ON inflight_ops (status, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS duty_queue (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	dedupe_key TEXT NOT NULL DEFAULT '',
+	kind TEXT NOT NULL,
+	topic_id TEXT NOT NULL DEFAULT '',
+	summary TEXT NOT NULL,
+	payload_json TEXT NOT NULL DEFAULT '{}',
+	status TEXT NOT NULL DEFAULT 'pending',
+	batch_id TEXT NOT NULL DEFAULT '',
+	created_at INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_duty_queue_status_id
+	ON duty_queue (status, id ASC);
+
+CREATE INDEX IF NOT EXISTS idx_duty_queue_batch
+	ON duty_queue (batch_id);
+
+CREATE TABLE IF NOT EXISTS duty_interventions (
+	target_key TEXT PRIMARY KEY,
+	nudge_count INTEGER NOT NULL DEFAULT 0,
+	retry_count INTEGER NOT NULL DEFAULT 0,
+	last_nudge_at INTEGER NOT NULL DEFAULT 0,
+	last_retry_at INTEGER NOT NULL DEFAULT 0,
+	last_fingerprint TEXT NOT NULL DEFAULT '',
+	same_fingerprint_count INTEGER NOT NULL DEFAULT 0,
+	quota_exhausted INTEGER NOT NULL DEFAULT 0,
+	quota_error TEXT NOT NULL DEFAULT '',
+	quota_at INTEGER NOT NULL DEFAULT 0,
+	updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS alert_state (
+	alert_key TEXT PRIMARY KEY,
+	tier TEXT NOT NULL,
+	summary TEXT NOT NULL,
+	merged_count INTEGER NOT NULL DEFAULT 1,
+	last_notified_at INTEGER NOT NULL,
+	push_status TEXT NOT NULL DEFAULT '',
+	receipt_id TEXT NOT NULL DEFAULT '',
+	updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS review_schedules (
+	review_key TEXT PRIMARY KEY,
+	trigger_key TEXT NOT NULL UNIQUE,
+	trigger_id TEXT NOT NULL DEFAULT '',
+	kind TEXT NOT NULL DEFAULT 'recheck',
+	schedule_spec TEXT NOT NULL DEFAULT '',
+	tz TEXT NOT NULL DEFAULT '',
+	topic_id TEXT NOT NULL DEFAULT '',
+	work_id TEXT NOT NULL DEFAULT '',
+	summary TEXT NOT NULL DEFAULT '',
+	status TEXT NOT NULL DEFAULT 'active',
+	fire_count INTEGER NOT NULL DEFAULT 0,
+	created_at INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS collab_policies (
+	source TEXT NOT NULL,
+	target_ref TEXT NOT NULL,
+	depth TEXT NOT NULL,
+	reason TEXT NOT NULL DEFAULT '',
+	updated_at INTEGER NOT NULL,
+	PRIMARY KEY (source, target_ref)
+);
+
+CREATE TABLE IF NOT EXISTS collab_actions (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	dedupe_key TEXT NOT NULL DEFAULT '',
+	source TEXT NOT NULL,
+	target_ref TEXT NOT NULL,
+	action TEXT NOT NULL,
+	required_depth TEXT NOT NULL,
+	params_json TEXT NOT NULL DEFAULT '{}',
+	summary TEXT NOT NULL DEFAULT '',
+	status TEXT NOT NULL DEFAULT 'pending',
+	reason TEXT NOT NULL DEFAULT '',
+	result_json TEXT NOT NULL DEFAULT '',
+	created_at INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_collab_actions_status_source
+	ON collab_actions (status, source, target_ref, id ASC);
+
+CREATE TABLE IF NOT EXISTS source_snapshots (
+	source TEXT NOT NULL,
+	target_ref TEXT NOT NULL,
+	status TEXT NOT NULL DEFAULT '',
+	summary TEXT NOT NULL DEFAULT '',
+	read_cmd TEXT NOT NULL DEFAULT '',
+	action_entry TEXT NOT NULL DEFAULT '',
+	data_json TEXT NOT NULL DEFAULT '{}',
+	captured_at INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL,
+	PRIMARY KEY (source, target_ref)
+);
+
+CREATE TABLE IF NOT EXISTS proxy_audit (
+	audit_id TEXT PRIMARY KEY,
+	request_id TEXT NOT NULL,
+	topic_id TEXT NOT NULL,
+	agent_id TEXT NOT NULL,
+	mode TEXT NOT NULL,
+	decision TEXT NOT NULL,
+	option_id TEXT NOT NULL DEFAULT '',
+	allows INTEGER,
+	decider TEXT NOT NULL DEFAULT '',
+	reason TEXT NOT NULL DEFAULT '',
+	outcome TEXT NOT NULL,
+	summary TEXT NOT NULL DEFAULT '',
+	at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_proxy_audit_at
+	ON proxy_audit (at DESC);
+
+CREATE TABLE IF NOT EXISTS presence_state (
+	id INTEGER PRIMARY KEY CHECK (id = 1),
+	offline INTEGER NOT NULL DEFAULT 0,
+	offline_entered_at INTEGER NOT NULL DEFAULT 0,
+	last_activity_at INTEGER NOT NULL DEFAULT 0,
+	last_source TEXT NOT NULL DEFAULT '',
+	last_platform TEXT NOT NULL DEFAULT '',
+	handover_sent_for_offline_at INTEGER NOT NULL DEFAULT 0,
+	updated_at INTEGER NOT NULL
+);
 `
 
 // WorkRecord tracks a unit of work managed by Super Agent (not raw conversation history).
@@ -129,10 +306,15 @@ type WatchRecord struct {
 
 // Counts summarizes persisted rows in the plugin SQLite store.
 type Counts struct {
-	WorkRecords int `json:"workRecords"`
-	Cursors     int `json:"cursors"`
-	Receipts    int `json:"receipts"`
-	Watches     int `json:"watches"`
+	WorkRecords     int `json:"workRecords"`
+	Cursors         int `json:"cursors"`
+	Receipts        int `json:"receipts"`
+	Watches         int `json:"watches"`
+	WorkSessions    int `json:"workSessions"`
+	InflightOps     int `json:"inflightOps"`
+	CollabPolicies  int `json:"collabPolicies"`
+	CollabActions   int `json:"collabActions"`
+	SourceSnapshots int `json:"sourceSnapshots"`
 }
 
 // Store owns Super Agent's private SQLite database.
@@ -179,6 +361,13 @@ func Open(dbPath string) (*Store, error) {
 
 // Path returns the filesystem path of the SQLite database.
 func (s *Store) Path() string { return s.path }
+
+// SetClock overrides the store's millisecond clock (used in deterministic tests).
+func (s *Store) SetClock(fn func() int64) {
+	if fn != nil {
+		s.now = fn
+	}
+}
 
 // Close closes the underlying SQLite connection.
 func (s *Store) Close() error {
@@ -668,6 +857,21 @@ func (s *Store) Counts(ctx context.Context) (Counts, error) {
 		return c, err
 	}
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM watches`).Scan(&c.Watches); err != nil {
+		return c, err
+	}
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM work_sessions`).Scan(&c.WorkSessions); err != nil {
+		return c, err
+	}
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM inflight_ops`).Scan(&c.InflightOps); err != nil {
+		return c, err
+	}
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM collab_policies`).Scan(&c.CollabPolicies); err != nil {
+		return c, err
+	}
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM collab_actions`).Scan(&c.CollabActions); err != nil {
+		return c, err
+	}
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM source_snapshots`).Scan(&c.SourceSnapshots); err != nil {
 		return c, err
 	}
 	return c, nil

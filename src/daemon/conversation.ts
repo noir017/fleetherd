@@ -795,10 +795,13 @@ export class ConversationRegistry {
     if (!def) return undefined;
     const host = agentPlaceOf(def);
     const canFork = bound ? this.modelCatalog.canFork(def.id) : undefined;
+    const reconnect = bound !== '' && this.turns.reconnectable(id) === 'yes';
     return {
       path: resolveConversationCwd(def, id, this.store),
       ...(host ? { host } : {}),
-      ...(bound ? { agent: { id: def.id, harness: def.harness, ...(canFork !== undefined ? { canFork } : {}) } } : {}),
+      ...(bound
+        ? { agent: { id: def.id, harness: def.harness, ...(canFork !== undefined ? { canFork } : {}), ...(reconnect ? { reconnect } : {}) } }
+        : {}),
     };
   }
 
@@ -1235,8 +1238,12 @@ export class ConversationRegistry {
     return this.agents.peek(id)?.processSignal?.();
   }
 
-  retryTurn(opts: { retryId: string; user: string; agentId?: string; reconnect?: boolean }): Promise<{ done: boolean; text: string }> {
+  retryTurn(opts: Parameters<ConversationTurns['retryTurn']>[0]): Promise<{ done: boolean; text: string }> {
     return this.turns.retryTurn(opts);
+  }
+
+  reconnect(key: ConversationId): { done: boolean; text: string } {
+    return this.turns.reconnect(key);
   }
 
   retryRecord(retryId: string): { conversation: ConversationId; agentId: string } | undefined {
@@ -1284,6 +1291,7 @@ export class ConversationRegistry {
     agentId: string;
     prompt: string;
     user?: string;
+    onStart?: () => void;
   }): Promise<SoloOutcome | { refused: string }> {
     return this.delegation.runScheduledPrompt(opts);
   }

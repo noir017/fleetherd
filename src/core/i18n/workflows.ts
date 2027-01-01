@@ -202,6 +202,8 @@ const en = {
   'delegation.stop.held':
     ' {count} message(s) sent there while it ran never reached it; they are kept and go in with the next message there.',
   'delegation.stop.nothingRunning': 'Nothing was running there.',
+  'delegation.reconnect.by': '↻ Reconnecting, asked for in [{title}](?t={thread}).',
+  'delegation.reconnect.done': 'Reconnecting: it follows the turn that agent already has, and nothing was sent to it. You are told when that turn ends.',
   'delegation.stop.stoppedKept': 'Stopped. Its context is kept; a message there carries on from it.',
   'delegation.limit.exceeded':
     '⏸ {agentId} is over its usage limit — {updates} from {count} sub-agent{s} will reach it once the limit lifts.',
@@ -421,6 +423,8 @@ const zhCN: DictOf<typeof en> = {
   'delegation.stop.held':
     ' 运行期间向其发送的 {count} 条消息未送达；这些消息已保留，将在下次发送消息时一并进入。',
   'delegation.stop.nothingRunning': '该话题下当前没有正在运行的任务。',
+  'delegation.reconnect.by': '↻ 正在重新连接，由 [{title}](?t={thread}) 发起。',
+  'delegation.reconnect.done': '正在重新连接：接着收它手上那一轮，没有给它发任何内容。那一轮结束时会通知你。',
   'delegation.stop.stoppedKept': '已停止。上下文已保留；向其发送消息可继续。',
   'delegation.limit.exceeded':
     '⏸ {agentId} 已超出使用限额 — 来自 {count} 个子 Agent 的{updates}将在限额解除后送达。',

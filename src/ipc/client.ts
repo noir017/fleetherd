@@ -33,8 +33,7 @@ import { envOf } from '../legacy-name.js';
  * reporting "IPC timeout" for a change that had gone through.
  */
 const SLOW_ACTION_TIMEOUT_MS = 60_000;
-// fetch-file and iterate-hand-in: up to the attachment cap, over a host's link (a verdict's evidence is copied before it is answered).
-// iterate-page-write: four round trips on that link, and saved all the same when nobody waits for the answer.
+// fetch-file: up to the attachment cap, over a host's link.
 const SLOW_ACTIONS: ReadonlySet<IpcAction['kind']> = new Set([
   'schedule-add',
   'schedule-edit',
@@ -42,13 +41,10 @@ const SLOW_ACTIONS: ReadonlySet<IpcAction['kind']> = new Set([
   'reload-config',
   'pod-add',
   'fetch-file',
-  'iterate-hand-in',
-  'iterate-page',
-  'iterate-page-write',
 ]);
 
 /** The ones that may wait for a tap. */
-const CONFIRMED_ACTIONS: ReadonlySet<IpcAction['kind']> = new Set(['sessions-send', 'iterate-set', 'iterate-new', 'iterate-start', 'iterate-resume', 'iterate-op']);
+const CONFIRMED_ACTIONS: ReadonlySet<IpcAction['kind']> = new Set(['sessions-send']);
 
 /** The `skills` actions that write — each one ends in a commit, and the repository round trip. */
 const SKILLS_WRITES: ReadonlySet<string> = new Set([
@@ -76,7 +72,7 @@ export function clientTimeoutFor(action: IpcAction): number | undefined {
     return (action.timeoutMs ?? PLUGIN_CALL_DEFAULT_TIMEOUT_MS) + PLUGIN_CALL_CLIENT_TIMEOUT_MARGIN_MS;
   }
   // These may block waiting for a human confirmation card (same timeout as `ask`).
-  if (CONFIRMED_ACTIONS.has(action.kind) || (action.kind === 'iterate-hand-in' && action.id !== undefined)) {
+  if (CONFIRMED_ACTIONS.has(action.kind)) {
     return DEFAULT_ASK_TIMEOUT_MS + ASK_CLIENT_TIMEOUT_MARGIN_MS;
   }
   if (action.kind === 'skills' && SKILLS_WRITES.has(action.action)) return SLOW_ACTION_TIMEOUT_MS;

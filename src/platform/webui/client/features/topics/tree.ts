@@ -1,6 +1,5 @@
 import { t as tr, type MessageKey } from '../../i18n/index.js';
 import { text } from '../../services/api.js';
-import { iterateJobs, iterateOnLine, iterateRowOf } from '../iterate/words.js';
 import { lastActive, subtreeRun } from './age.js';
 import { displayParents } from './group.js';
 import type {
@@ -49,27 +48,6 @@ export const NEEDS_WHAT: Readonly<Record<string, MessageKey>> = {
 };
 
 export const STATE_KEYS = ['needs', 'running', 'idle', 'none'] as const;
-
-/**
- * The topics less those of jobs that are over: the gateway deletes these only once no page follows
- * them, which can take hours. One that is `open` or starred stays, under the nearest topic above it
- * that does: the gateway does not delete a starred one.
- */
-export function withoutOver(topics: readonly Topic[], open: (id: string) => boolean): readonly Topic[] {
-  const left = new Map<string, string | undefined>();
-  for (const t of topics) if (t.iterate?.state === 'over' && !t.starred && !open(t.id)) left.set(t.id, t.parent);
-  if (!left.size) return topics;
-  const under = (parent: string | undefined): string | undefined => {
-    let up = parent;
-    for (let hops = 0; up !== undefined && left.has(up) && hops < 32; hops++) up = left.get(up);
-    return up;
-  };
-  return topics.flatMap((t) => {
-    if (left.has(t.id)) return [];
-    const parent = under(t.parent);
-    return [parent === t.parent ? t : { ...t, parent }];
-  });
-}
 
 export function runOwners(topics: readonly Topic[]): Record<string, string> {
   const byId: Record<string, Topic> = {};
@@ -229,21 +207,8 @@ export function turnsBelow(id: string, topics: readonly RunRow[]): boolean {
   return subtreeRun(id, topics, false).turns;
 }
 
-/**
- * An iteration at work, also in the minutes between two agents when the gateway itself prepares or
- * merges: its main topic, and that of the job under way.
- */
-function iterateGoing(t: Topic, topics: readonly Topic[]): boolean {
-  const mark = t.iterate;
-  const row = mark && iterateRowOf(t, topics);
-  if (!row || (mark.role !== 'main' && (mark.role !== 'worker' || mark.job === undefined || !iterateJobs(row).some((l) => l.n === mark.job)))) return false;
-  const line = mark.job === undefined ? undefined : row.lines?.find((l) => l.n === mark.job);
-  const { phase, wait } = line ? iterateOnLine(row, line) : row;
-  return row.status === 'running' && phase !== 'rest' && wait?.until === undefined && wait?.why !== 'machine' && wait?.why !== 'stopped';
-}
-
 export function rowRunning(t: Topic, topics: readonly Topic[]): boolean {
-  return Boolean(t.running) || busyBelow(t.id, topics) || iterateGoing(t, topics);
+  return Boolean(t.running) || busyBelow(t.id, topics);
 }
 
 /** Work still going: a turn here or below, or background tasks the agent left running after its turn. */
@@ -278,6 +243,11 @@ export function isManagedSectionMain(t: Topic): boolean {
   return m.role === 'work' && Boolean(m.groupRoot) && !isManagedCollapsed(t);
 }
 
+/** A parent topic that may surface a `review` result even while child topics are still busy. */
+function allowsReviewWhileBusy(t: Topic): boolean {
+  return Boolean(t.managed?.section);
+}
+
 /**
  * The section a topic needs the person in, or null. A question and a proposal wait wherever the
  * person is, the topic in front of them included. A result does not: one on screen is being read, and
@@ -291,7 +261,7 @@ export function needsGroup(t: Topic, view: ListView): NeedsGroup | null {
   if (group === 'decide') return group;
   if (view.onScreen.includes(t.id)) return null;
   if (group === 'review' && t.managed?.section && !isManagedSectionMain(t)) return null;
-  return group === 'review' && !t.iterate && !t.managed?.section && busyBelow(t.id, view.topics) ? null : group;
+  return group === 'review' && !allowsReviewWhileBusy(t) && busyBelow(t.id, view.topics) ? null : group;
 }
 
 export function needsYou(t: Topic, view: ListView): boolean {
@@ -362,14 +332,14 @@ export function listSection(t: Topic, view: ListView): ListSection {
   return rank === 1 ? 'running' : 'idle';
 }
 
-/** An iteration's main topic, built in or a plugin's. */
+/** An iteration's main topic. */
 function isIteration(t: Topic): boolean {
-  return t.iterate?.role === 'main' || t.managed?.section === 'iterate';
+  return t.managed?.section === 'iterate';
 }
 
 /** A page of its own lists it: the starred, and an iteration's. A plugin that is off shows no page. */
 function hasOwnPage(t: Topic): boolean {
-  return Boolean(t.starred || t.iterate?.role === 'main' || (t.managed?.section && t.managed.pluginActive));
+  return Boolean(t.starred || (t.managed?.section && t.managed.pluginActive));
 }
 
 /** Stopped, and listed on a page of its own: out of Topics until it runs or needs the person again. */
@@ -720,7 +690,6 @@ function bySection(roots: readonly Topic[], forks: TopicForest['forks'], view: L
 function hasFoldableChildren(t: Topic, ch: readonly Topic[], veiled: ReadonlySet<string>, filtering: boolean): boolean {
   if (ch.some((c) => !veiled.has(c.id))) return true;
   if (filtering) return false;
-  if (t.iterate?.role === 'main' && (t.iterate.row?.subagents?.finished ?? 0) > 0) return true;
   return ch.some((c) => veiled.has(c.id) && isManagedCollapsed(c));
 }
 

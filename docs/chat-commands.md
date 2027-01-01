@@ -10,6 +10,7 @@ Discord, Slack), and equally usable as plain text everywhere else.
 | `/help` | everything below, for the agent currently answering |
 | `/new`, `/clear` | start a fresh conversation (clears context) |
 | `/stop` | stop the current turn — or background work reporting in after one — keeping the conversation |
+| `/reconnect` | follow the agent's last turn again after its connection was lost, sending nothing (web agents) — see [below](#reconnecting-to-a-turn-reconnect) |
 | `/kill` | end the agent process, keeping the conversation — the next message resumes it |
 | `/recall [all]` (`/unqueue`) | withdraw the message you sent mid-turn that has not reached the agent yet (`all`: every such message) — see [below](#sending-while-the-agent-works) |
 | `/sendnow` | send the held mid-turn messages to the agent at once (agents that accept mid-turn messages only) — see [below](#sending-while-the-agent-works) |
@@ -115,6 +116,26 @@ send pictures as an ordinary message.
 | `custom` | if the agent declares `session/fork` (CodeBuddy does not); otherwise it says so |
 
 A conversation that has not started yet has nothing to ask about, and says so.
+
+## Reconnecting to a turn (`/reconnect`)
+
+An agent that is a service of its own — one on a web page, say — can go on working after the gateway
+lost sight of it. `/reconnect`, or **Reconnect** in the web UI's topic toolbar, follows its last turn
+again and shows what is still missing of the reply. It never sends the agent anything: not your last
+message again, nor one it refused in the meantime.
+
+- **Where**: agents that can pick a turn up — a [`connect` agent](agents.md#an-agent-that-is-already-running-connect),
+  or one that declares `reconnectTurn` — in any topic that was sent a message. It needs no ❌ notice,
+  and works after `/stop`, after a finished turn and right after a gateway restart.
+- **While a turn runs** the button is greyed and the command says so.
+- **A finished turn** is not repeated: an agent that takes each message by an id adds only what you
+  have not seen.
+- **When there is nothing to follow** — the agent never got the message, or its session is gone — it
+  says so, and sends nothing. The message is yours to send again.
+- **After `/new` or `/cd`** there is nothing to reconnect to until the next message.
+
+A message the agent refuses because it is still on the one before gets a ❌ of its own. **Reconnect**
+there is to the earlier turn; **Resend** is the refused message, which otherwise goes with your next one.
 
 ## Forking a topic (`/fork`)
 

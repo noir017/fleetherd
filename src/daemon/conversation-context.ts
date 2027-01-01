@@ -177,6 +177,8 @@ export interface ConversationHooks {
   /** An out-of-turn follow-up burst finished normally on this conversation. */
   onFollowUpEnd?(id: ConversationId, end: { text: string; turn?: number }): void;
   onPersonWords?(id: ConversationId, words: PersonWords): void;
+  /** Somebody asked for the turn the agent has here (ConversationTurns.reconnect). */
+  onReconnect?(id: ConversationId): void;
   /** What a person or another agent says here goes to the agent with something before it (an iteration's main topic that was cleared). The library and the chat keep their own words. */
   introduce?(id: ConversationId, says: string, of: WordsOf): Introduction | undefined;
   /** A turn of the agent's is over, the person's or one of its own: what it used. Before the conversation reads as idle. */

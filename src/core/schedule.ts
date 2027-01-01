@@ -1581,7 +1581,7 @@ export function taskWakeCapText(task: ScheduleTask, locale: Locale = 'en'): stri
  * on every row. `detail` adds what it does and where, for `schedule show`; `here` marks the tasks
  * the asking conversation registered or runs in.
  */
-export function taskView(task: ScheduleTask, now: number, opts: { detail?: boolean; here?: string; runningSince?: number; iterate?: string } = {}) {
+export function taskView(task: ScheduleTask, now: number, opts: { detail?: boolean; here?: string; runningSince?: number } = {}) {
   const tz = task.when.tz;
   const next = nextRunOf(task, now);
   const view = {
@@ -1595,7 +1595,6 @@ export function taskView(task: ScheduleTask, now: number, opts: { detail?: boole
     next: next !== undefined ? formatInZone(next, tz) : '',
     runs: describeRun(task.run),
     target: targetId(task.target),
-    iterate: iterateCell(task, opts.iterate),
     last: task.lastRun ? `${task.lastRun.status} ${formatInZone(task.lastRun.at, tz)}${task.lastRun.error ? ` (${task.lastRun.error})` : ''}` : '',
     count: task.runs,
     here: opts.here !== undefined && (task.createdBy.conversation === opts.here || task.conversation === opts.here),
@@ -1611,8 +1610,6 @@ export function taskView(task: ScheduleTask, now: number, opts: { detail?: boole
     ...(task.history?.length ? { history: task.history.map((r) => runView(r, tz)) } : {}),
   };
 }
-
-const iterateCell = ({ iterate = '' }: ScheduleTask, named = iterate): string => named;
 
 /** A run going now, as `list`, `show` and `log` say it: since when, how long so far, and a bash run's limit. */
 export function runningText(task: ScheduleTask, since: number, now: number): string {

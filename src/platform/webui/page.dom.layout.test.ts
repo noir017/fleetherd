@@ -169,7 +169,6 @@ describe('webui page: workbench responsive layout (desktop, tablet, mobile)', ()
       'changes',
       'schedules',
       'schedule-sessions',
-      'iterate',
       'notifications',
     ]);
     expect(rightBar.querySelector('.wb-stack-tab.is-active')?.getAttribute('data-tab-id')).toBe('changes');
@@ -223,7 +222,7 @@ describe('webui page: workbench activity bar and built-in views', () => {
       'history',
       'settings',
     ]);
-    expect(items('.wb-activity-bar--secondary')).toEqual(['changes', 'schedules', 'schedule-sessions', 'iterate', 'notifications']);
+    expect(items('.wb-activity-bar--secondary')).toEqual(['changes', 'schedules', 'schedule-sessions', 'notifications']);
 
     const topicsBtn = h.doc.querySelector('.wb-activity-item[data-activity-id="topics"]') as HTMLElement;
     const historyBtn = h.doc.querySelector('.wb-activity-item[data-activity-id="history"]') as HTMLElement;
