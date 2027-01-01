@@ -14,7 +14,7 @@ import (
 )
 
 // DefaultBehavioralInstructions is used when the operator has not saved custom behavioral instructions yet.
-const DefaultBehavioralInstructions = "这是 Super Agent 管家话题，用户在这里交办任务和询问进展。\n" +
+const DefaultBehavioralInstructions = "用户在 Super Agent 管家话题里交办任务和询问进展。\n" +
 	"查看可用操作：运行 `fleetherd plugin-actions super-agent`；调用操作：运行 `fleetherd plugin-call super-agent <action> [json]`（无命令行、走外部 MCP 的会话改用 `plugins` 工具，传 `op: \"actions\"` / `op: \"call\"` 与 `plugin: \"super-agent\"`）。\n" +
 	"用户交办的任务通过 `tasks.delegate` 创建普通话题并跟进。"
 
