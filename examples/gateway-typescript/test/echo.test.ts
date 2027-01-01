@@ -5,7 +5,12 @@ import path from 'node:path';
 import type { Readable, Writable } from 'node:stream';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { API_VERSION, ERROR_CODES, METHODS } from 'fleetherd-gateway-plugin-sdk';
+import {
+  API_VERSION,
+  ERROR_CODES,
+  METHODS,
+  SESSIONS_ACTIONS_CAPABILITY,
+} from 'fleetherd-gateway-plugin-sdk';
 
 function findPackageRoot(): string {
   let dir = path.dirname(fileURLToPath(import.meta.url));
@@ -27,6 +32,7 @@ interface PluginProcess {
   readonly readNextFrame: () => Promise<Record<string, unknown>>;
   readonly waitForExit: () => Promise<{ code: number | null; signal: NodeJS.Signals | null }>;
   readonly getStderr: () => string;
+  readonly cleanup: () => Promise<void>;
 }
 
 function spawnExamplePlugin(): PluginProcess {
@@ -101,11 +107,36 @@ function spawnExamplePlugin(): PluginProcess {
     },
     waitForExit: () => exitPromise,
     getStderr: () => Buffer.concat(stderrChunks).toString('utf8'),
+    cleanup: async () => {
+      if (proc.exitCode !== null || proc.signalCode !== null) {
+        return;
+      }
+      try {
+        proc.stdin.end();
+      } catch {
+        // ignore already-closed stdin
+      }
+      proc.kill('SIGTERM');
+      const killer = setTimeout(() => {
+        if (proc.exitCode === null && proc.signalCode === null) {
+          proc.kill('SIGKILL');
+        }
+      }, 1_000);
+      killer.unref();
+      try {
+        await exitPromise;
+      } catch {
+        // ignore spawn errors during teardown
+      } finally {
+        clearTimeout(killer);
+      }
+    },
   };
 }
 
-test('echo-typescript completes handshake, bidirectional ping, shutdown, and exits 0', async () => {
+test('echo-typescript completes handshake, bidirectional ping, shutdown, and exits 0', async (t) => {
   const child = spawnExamplePlugin();
+  t.after(() => child.cleanup());
 
   child.sendLine({
     jsonrpc: '2.0',
@@ -115,7 +146,7 @@ test('echo-typescript completes handshake, bidirectional ping, shutdown, and exi
       apiVersion: API_VERSION,
       pluginId: 'echo-typescript',
       gatewayVersion: '4.2.0',
-      capabilities: { available: [] },
+      capabilities: { available: [SESSIONS_ACTIONS_CAPABILITY] },
       config: {},
     },
   });
@@ -128,14 +159,14 @@ test('echo-typescript completes handshake, bidirectional ping, shutdown, and exi
       apiVersion: API_VERSION,
       pluginId: 'echo-typescript',
       pluginVersion: '0.1.0',
-      capabilities: { required: [], optional: [] },
+      capabilities: { required: [SESSIONS_ACTIONS_CAPABILITY], optional: [] },
     },
   });
 
   child.sendLine({
     jsonrpc: '2.0',
     method: METHODS.initialized,
-    params: { grantedCapabilities: [] },
+    params: { grantedCapabilities: [SESSIONS_ACTIONS_CAPABILITY] },
   });
 
   // Plugin initiates protocol.ping back to gateway once initialized.
@@ -187,8 +218,9 @@ test('echo-typescript completes handshake, bidirectional ping, shutdown, and exi
   assert.ok(stderr.includes('shutting down'), `expected shutdown log in stderr, got: ${stderr}`);
 });
 
-test('echo-typescript catches outgoing protocol.ping failure without crashing', async () => {
+test('echo-typescript catches outgoing protocol.ping failure without crashing', async (t) => {
   const child = spawnExamplePlugin();
+  t.after(() => child.cleanup());
 
   child.sendLine({
     jsonrpc: '2.0',
@@ -198,7 +230,7 @@ test('echo-typescript catches outgoing protocol.ping failure without crashing', 
       apiVersion: API_VERSION,
       pluginId: 'echo-typescript',
       gatewayVersion: '4.2.0',
-      capabilities: { available: [] },
+      capabilities: { available: [SESSIONS_ACTIONS_CAPABILITY] },
       config: {},
     },
   });
@@ -207,7 +239,7 @@ test('echo-typescript catches outgoing protocol.ping failure without crashing', 
   child.sendLine({
     jsonrpc: '2.0',
     method: METHODS.initialized,
-    params: { grantedCapabilities: [] },
+    params: { grantedCapabilities: [SESSIONS_ACTIONS_CAPABILITY] },
   });
 
   const pluginPing = await child.readNextFrame();
