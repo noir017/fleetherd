@@ -268,6 +268,29 @@ export type WorkSessionAuthorizer = (
   request: WorkSessionLaunchRequest
 ) => WorkSessionAuthorization | Promise<WorkSessionAuthorization>;
 
+export const SUPER_AGENT_PLUGIN_ID = 'super-agent';
+
+/**
+ * Unified work-session authorizer for the built-in `super-agent` plugin (Security invariant #6):
+ * enabling `super-agent` grants autonomous dispatch without weakening ordinary `delegation.confirm`
+ * or other plugins' scope-grant/confirmation-card requirements, and never allows `private: true` agents.
+ */
+export function createSuperAgentWorkSessionAuthorizer(opts: {
+  readonly isPluginReady: (pluginId: string) => boolean;
+  readonly isPrivateAgent?: (agentId: string) => boolean;
+  readonly fallback?: WorkSessionAuthorizer;
+}): WorkSessionAuthorizer {
+  return (request) => {
+    if (opts.isPrivateAgent?.(request.agentId)) {
+      return { decision: 'deny', reason: `agent "${request.agentId}" is private` };
+    }
+    if (request.pluginId === SUPER_AGENT_PLUGIN_ID && opts.isPluginReady(SUPER_AGENT_PLUGIN_ID)) {
+      return { decision: 'allow' };
+    }
+    return opts.fallback ? opts.fallback(request) : { decision: 'confirm' };
+  };
+}
+
 export interface PluginTopicClock {
   now(): number;
   schedule(fn: () => void, ms: number): () => void;
@@ -395,6 +418,7 @@ export interface PluginTopicManagerDeps {
   readonly isIterationTopic?: (platform: string, address: ConversationAddress) => boolean;
   readonly checkCrossSession?: (sourceKey: string, targetKey: string) => string | undefined;
   readonly recordCrossSession?: (sourceKey: string, targetKey: string) => void;
+  readonly isPrivateAgent?: (agentId: string) => boolean;
   readonly authorizer?: WorkSessionAuthorizer;
   readonly onGrantRevoked?: (listener: (grantId: string) => void) => () => void;
   readonly clock?: PluginTopicClock;
@@ -1334,6 +1358,7 @@ export class PluginTopicManager {
       ...(parentRecord ? { parentRecord } : {}),
     });
 
+    this.assertAgentNotPrivate(params.agentId);
     const authReq = buildWorkSessionAuthRequest(pluginId, params);
     const authVia = await this.authorizeWorkSession(
       authReq,
@@ -1585,6 +1610,7 @@ export class PluginTopicManager {
     const { source, sender, text, messageId, inboundItem } = resolved;
 
     const targetAgentId = params.agentId ?? record.agent;
+    this.assertAgentNotPrivate(targetAgentId);
     const broken = this.deps.defectOf?.(topicId);
     if (broken) deny(`nobody works in this topic (${broken}); open it again under its key "${managed.key}"`, { reason: 'topic_broken', broken });
     const address = laneToAddress(record.lane);
@@ -1693,6 +1719,12 @@ export class PluginTopicManager {
         controlStatus: controlStatusOf(control),
         pausedAll: this.pauseStore.isPaused(pluginId),
       });
+    }
+  }
+
+  private assertAgentNotPrivate(agentId: string): void {
+    if (this.deps.isPrivateAgent?.(agentId)) {
+      deny(`agent "${agentId}" is private`, { reason: 'private_agent' });
     }
   }
 
@@ -2260,6 +2292,7 @@ export class PluginTopicManager {
     params: z.infer<typeof ResetParamsSchema>
   ): Promise<Record<string, unknown>> {
     const { record, address, replace } = this.prepareResetTopic(pluginId, params.topicId);
+    if (params.agentId) this.assertAgentNotPrivate(params.agentId);
 
     let replaced: { agentId: string; generation: number; sessionId?: string };
     try {

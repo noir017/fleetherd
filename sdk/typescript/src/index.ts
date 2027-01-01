@@ -482,3 +482,13 @@ export {
   type ProposeInstructionsParams,
   type ProposeInstructionsResult,
 } from './instructions.js';
+
+export {
+  OPERATIONS_METHODS,
+  OPERATIONS_QUERY_CAPABILITY,
+  getOperation,
+  type OperationError,
+  type OperationQueryResult,
+  type OperationStatus,
+  type OperationsRpcCaller,
+} from './operations.js';

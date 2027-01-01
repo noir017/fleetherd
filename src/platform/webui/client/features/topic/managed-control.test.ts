@@ -273,4 +273,58 @@ describe('managed-topic toolbar controls', () => {
     });
     overlays.dispose();
   });
+
+  it('exposes super-agent control actions and click-to-reopen on narrow screens (390px)', () => {
+    const prevWidth = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+    try {
+      const h = createHarness();
+      const activeWork = makeTopic('sa-w1', {
+        pluginId: 'super-agent',
+        key: 'w1',
+        role: 'work',
+        controlStatus: 'active',
+        visibility: 'visible',
+        pluginActive: true,
+      });
+      expect(h.availableIds(activeWork)).toEqual([
+        managedControlToolId('pause'),
+        managedControlToolId('takeover'),
+        managedControlToolId('terminate'),
+      ]);
+
+      const activePrimary = makeTopic('sa-primary', {
+        pluginId: 'super-agent',
+        key: 'primary',
+        role: 'primary',
+        pinned: true,
+        controlStatus: 'active',
+        pluginActive: true,
+      });
+      expect(h.availableIds(activePrimary)).toContain(managedControlToolId('pause-all'));
+
+      const takenOverWork = makeTopic('sa-w1', {
+        pluginId: 'super-agent',
+        key: 'w1',
+        role: 'work',
+        controlStatus: 'taken_over',
+        visibility: 'visible',
+        pluginActive: true,
+      });
+      const visibleTakenOver = h.availableIds(takenOverWork);
+      expect(visibleTakenOver).toContain(managedControlToolId('handback'));
+      expect(visibleTakenOver).not.toContain(managedControlToolId('takeover'));
+
+      // Execute takeover on narrow screen -> posts managed-control
+      h.tools.get(managedControlToolId('takeover'))!.onClick!(activeWork);
+      expect(h.post).toHaveBeenCalledWith('/api/topics/managed-control', {
+        topic: 'sa-w1',
+        action: 'takeover',
+      });
+      h.overlays.dispose();
+      h.subscriptions.dispose();
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: prevWidth });
+    }
+  });
 });

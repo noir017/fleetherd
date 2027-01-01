@@ -402,6 +402,18 @@ before. What it costs: under `false` an agent in any of the person's conversatio
 authorized, through that plugin's action, for agents, directories and commands with no tap; the
 record card shows what (`src/daemon/plugins/scope-grants.test.ts`, `src/daemon/delegation.test.ts`).
 
+**Built-in `super-agent` unified work-session authorization** (`daemon/plugins/topics.ts`
+`createSuperAgentWorkSessionAuthorizer`, `daemon/daemon.ts`). Enabling the built-in `super-agent`
+plugin in `config.yaml` grants it autonomous dispatch for its own `topics.open`/`topics.send`
+work sessions even when ordinary `delegation.confirm` is `true` or `'first'`, without weakening
+ordinary `delegation.confirm` or other plugins' `grants.scope` / `ptp:` confirmation-card
+requirements. Hard boundaries: `private: true` agents are always denied (`private_agent`) on
+`topics.open`, `topics.send`, and `topics.reset`; only the enabled, ready `super-agent` plugin
+receives this authorization (other plugins still require a valid scope grant or human tap);
+plugin-wide `pause-all`, per-topic human `pause` / `taken_over` / `terminated` states, and
+cross-plugin topic ownership isolation remain strictly enforced
+(`src/daemon/plugins/topics-super-agent-auth.test.ts`).
+
 ## 7. Push endpoints
 
 **The web UI POSTs only to push services.** A push subscription's endpoint is a URL a browser chose,
