@@ -48,6 +48,7 @@ type App struct {
 	plugin        *sdk.Plugin
 	st            *store.Store
 	cfg           config.Config
+	cfgApplied    bool
 	fallbackAgent string
 	primaryTopic  *sdk.TopicSummary
 	instructions  sdk.ActiveInstructionsView
@@ -55,6 +56,9 @@ type App struct {
 	readyOnce     sync.Once
 	readyCh       chan struct{}
 	earlyTurnEnds map[string]sdk.TopicTurnRecord
+
+	cfgSyncMu sync.Mutex
+	patrolMu  sync.Mutex
 
 	dutyMu          sync.Mutex
 	dutyTopicID     string
@@ -179,9 +183,7 @@ func (a *App) Start(ctx context.Context, p *sdk.Plugin) {
 	a.mu.Unlock()
 
 	if cfg, err := config.ParseInitJSON(p.Config()); err == nil {
-		a.mu.Lock()
-		a.cfg = cfg
-		a.mu.Unlock()
+		a.applyConfig(cfg, true)
 	} else {
 		a.logf("initial config parse failed (using defaults): %v", err)
 	}
@@ -231,23 +233,37 @@ func (a *App) handleSettingsChanged(ctx context.Context, raw json.RawMessage) (a
 	if err != nil {
 		return nil, err
 	}
-	a.mu.Lock()
-	prev := a.cfg
-	a.cfg = nextCfg
-	a.mu.Unlock()
+	prev, applied := a.applyConfig(nextCfg, false)
+	if !applied {
+		return map[string]any{"applied": false, "revision": prev.Revision}, nil
+	}
 
 	if prev.Main != nextCfg.Main || prev.PrimaryTitle != nextCfg.PrimaryTitle {
 		a.ensurePrimaryTopic(ctx)
 	}
 	if prev.Runtime.PatrolIntervalMinutes != nextCfg.Runtime.PatrolIntervalMinutes ||
 		prev.Subscriptions.PatrolEnabled != nextCfg.Subscriptions.PatrolEnabled {
-		a.syncPatrolTrigger(ctx)
+		a.syncPatrolState(ctx, !prev.Subscriptions.PatrolEnabled && nextCfg.Subscriptions.PatrolEnabled)
 	}
 	if prev.Collaboration.DefaultDepth != nextCfg.Collaboration.DefaultDepth {
 		a.invalidateOnGlobalDepthDrop(ctx, prev.Collaboration.DefaultDepth, nextCfg.Collaboration.DefaultDepth)
 	}
 	a.onProxySettingsChanged(ctx, prev, nextCfg)
 	return map[string]any{"applied": true, "revision": nextCfg.Revision}, nil
+}
+
+func (a *App) applyConfig(next config.Config, isInit bool) (config.Config, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	prev := a.cfg
+	if a.cfgApplied {
+		if isInit || next.Revision < a.cfg.Revision {
+			return prev, false
+		}
+	}
+	a.cfg = next
+	a.cfgApplied = true
+	return prev, true
 }
 
 func (a *App) refreshInstructions(ctx context.Context) {
@@ -297,6 +313,9 @@ func (a *App) refreshFallbackAgent(ctx context.Context) {
 }
 
 func (a *App) ensurePrimaryTopic(ctx context.Context) {
+	a.cfgSyncMu.Lock()
+	defer a.cfgSyncMu.Unlock()
+
 	a.mu.RLock()
 	p := a.plugin
 	cfg := a.cfg

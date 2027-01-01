@@ -20,12 +20,89 @@ const (
 	OfflineProxyTriggerKey = "super-agent:offline-proxy"
 	ReviewTriggerPrefix = "super-agent:review:"
 	patrolCursorPrefix  = "patrol:msg:"
+	patrolBaselineMetaKey  = "patrol_baseline_state"
+	patrolBaselineSeeded   = "seeded"
+	patrolBaselineDisabled = "disabled"
 )
 
 func (a *App) initDuty(ctx context.Context) {
 	a.subscribeTriggerEvents(ctx)
 	a.syncPausedAllFromGateway(ctx)
+	a.syncPatrolState(ctx, false)
+}
+
+func (a *App) syncPatrolState(ctx context.Context, forceReseed bool) {
+	a.cfgSyncMu.Lock()
+	defer a.cfgSyncMu.Unlock()
+
+	cfg := a.currentConfig()
+	st, _ := a.requireStore()
+	if !cfg.Subscriptions.PatrolEnabled {
+		if st != nil {
+			_ = st.SetMeta(ctx, patrolBaselineMetaKey, patrolBaselineDisabled)
+		}
+		a.syncPatrolTrigger(ctx)
+		return
+	}
+	if st != nil {
+		a.patrolMu.Lock()
+		if forceReseed || !a.isPatrolBaselineSeeded(ctx, st) {
+			if p := a.currentPlugin(); p != nil && p.HasCapability(sdk.CapabilityTopicsManage) {
+				_, _ = a.seedPatrolBaselineLocked(ctx, st, p, true)
+			}
+		}
+		a.patrolMu.Unlock()
+	}
 	a.syncPatrolTrigger(ctx)
+}
+
+func (a *App) isPatrolBaselineSeeded(ctx context.Context, st *store.Store) bool {
+	v, ok, err := st.GetMeta(ctx, patrolBaselineMetaKey)
+	return err == nil && ok && v == patrolBaselineSeeded
+}
+
+func (a *App) seedPatrolBaselineLocked(ctx context.Context, st *store.Store, p *sdk.Plugin, markSeeded bool) (int, error) {
+	listed, err := p.ListTopics(ctx, sdk.ListTopicsParams{IncludeOrdinary: true})
+	if err != nil {
+		return 0, mapSDKError(err)
+	}
+	primaryID := a.primaryTopicID()
+	dutyID := a.currentDutyTopicID()
+	scanned := 0
+	for _, t := range listed.Topics {
+		if !t.Ordinary || t.TopicID == "" || t.TopicID == primaryID || t.TopicID == dutyID {
+			continue
+		}
+		scanned++
+		cursorName := patrolCursorPrefix + t.TopicID
+		var existingID int64
+		hasCursor := false
+		if cur, ok, cerr := st.GetCursor(ctx, cursorName); cerr == nil && ok {
+			hasCursor = true
+			if parsed, perr := strconv.ParseInt(strings.TrimSpace(cur.Value), 10, 64); perr == nil && parsed > 0 {
+				existingID = parsed
+			}
+		}
+		readRes, rerr := p.ReadTopicMessages(ctx, sdk.ReadTopicMessagesParams{
+			TopicID:      t.TopicID,
+			Limit:        1,
+			IncludeTools: false,
+		})
+		if rerr != nil {
+			continue
+		}
+		targetID := readRes.NextMessageID
+		if targetID < existingID {
+			targetID = existingID
+		}
+		if !hasCursor || targetID > existingID {
+			_, _ = st.SetCursor(ctx, cursorName, strconv.FormatInt(targetID, 10), nil)
+		}
+	}
+	if markSeeded {
+		_ = st.SetMeta(ctx, patrolBaselineMetaKey, patrolBaselineSeeded)
+	}
+	return scanned, nil
 }
 
 func (a *App) subscribeTriggerEvents(ctx context.Context) {
@@ -454,9 +531,18 @@ func (a *App) runIncrementalPatrol(ctx context.Context, nowMs int64) (patrolResu
 	if p == nil || !p.HasCapability(sdk.CapabilityTopicsManage) {
 		return res, nil
 	}
+
+	a.patrolMu.Lock()
+	if !a.isPatrolBaselineSeeded(ctx, st) {
+		scanned, serr := a.seedPatrolBaselineLocked(ctx, st, p, a.currentConfig().Subscriptions.PatrolEnabled)
+		a.patrolMu.Unlock()
+		res.Scanned = scanned
+		return res, serr
+	}
 	_, _ = a.syncPresenceAndHandover(ctx, nowMs)
 	listed, err := p.ListTopics(ctx, sdk.ListTopicsParams{IncludeOrdinary: true})
 	if err != nil {
+		a.patrolMu.Unlock()
 		return res, mapSDKError(err)
 	}
 	watches, _ := st.ListWatches(ctx, "active", 200)
@@ -527,6 +613,7 @@ func (a *App) runIncrementalPatrol(ctx context.Context, nowMs int64) (patrolResu
 			res.Queued++
 		}
 	}
+	a.patrolMu.Unlock()
 
 	// Zero model calls when nothing changed.
 	if res.Queued == 0 {
