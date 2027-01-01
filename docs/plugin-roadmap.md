@@ -13,7 +13,7 @@ English | [简体中文](zh-CN/plugin-roadmap.md)
 | [Browser](browser-plugin-plan.md) | One context model, shared input, direct and forwarded routes, adapters |
 | [Super Agent](super-agent-plan.md) | Global follow-up, duty transitions, delegated permissions and collaboration |
 
-All three plugins run as independent Go processes. Phase order governs development and verification only: Iteration moved ahead of Browser and Super Agent, while operators can enable Iteration alone and defer Super Agent collaboration (`I41`) until Super Agent is built. Demonstrate new host interfaces with examples independent of official application logic.
+All three plugins run as independent Go processes. Phase order governs development and verification only: Iteration moved ahead of Browser and Super Agent, while operators can enable Iteration alone without Super Agent (collaboration via `I41` is implemented in S05). Demonstrate new host interfaces with examples independent of official application logic.
 
 ## 2. Five phases
 
@@ -22,9 +22,9 @@ The table below reflects the current delivery order (Iteration before Browser an
 | Phase | Items | Status | Entry condition | Acceptance and delivery |
 | --- | ---: | --- | --- | --- |
 | P1 Infrastructure | 21 | Done | [Wire contract](gateway-plugin-protocol.md) and [manifest](gateway-plugins.md) | A17 verifies both SDKs and isolated recovery. A21 verifies discovery, calls, events, revocation and reconciliation |
-| Iteration (originally P4) | 46 | Code landed (`I01`–`I40`, `I42`–`I45` done; `I41` not done; `I46` failed, issues fixed, not re-verified independently) | A21 plus shared host/Webview items (`D01`–`D02`, `R01`–`R03`, `R06`, `R10`, `R12`, `R21`, managed topics and triggers) | I46 runs overnight work, blocked branches, handoff, permissions and manual acceptance with and without Super Agent |
+| Iteration (originally P4) | 46 | Code landed (`I01`–`I45` done, with `I41` completed in S05; `I46` failed, issues fixed, not re-verified independently) | A21 plus shared host/Webview items (`D01`–`D02`, `R01`–`R03`, `R06`, `R10`, `R12`, `R21`, managed topics and triggers) | I46 runs overnight work, blocked branches, handoff, permissions and manual acceptance with and without Super Agent |
 | Browser (originally P2) | 27 | Shared host/Webview items done (`D01`–`D02`, `R01`–`R03`, `R06`, `R10`, `R12`, `R21`); the plugin itself moved to [its own repository](https://github.com/noir017/fleetherd-browsermux) on 2026-12-31 with a new design | A21 | Complete isolated Webviews in D01 and D02 before connecting the live UI. R25 verifies two routes, shared and separate contexts, both tools, concurrent input, mobile and files |
-| Super Agent (originally P3) | 6 | Gateway supports managed topics and triggers. Plugin pending | A21 | S01–S03 cover chat controls, assignments and parallel work. S04 adds duty. S05 covers I41 through ordinary agent commands and tests a simulated source. S06 checks offline delegation, handback and recovery |
+| Super Agent (originally P3) | 6 | Implemented, disabled by default (`S01`–`S06` done, including `I41`) | A21 | S01–S03 cover chat controls, assignments and parallel work. S04 adds duty. S05 covers I41 through ordinary agent commands and tests a simulated source. S06 checks offline delegation, handback and recovery |
 | P5 Retirement and ecosystem | 17 | Legacy retirement done (`F01`–`F02` skipped with operator approval; `F03`–`F07` done); packaging and distribution (`D03`–`D09`, `F08`–`F10`) not done | I46 independently verified and an independent executor | F10 checks combinations and slim builds, D09 covers installation, upgrades, diagnostics, rollback and bilingual operations |
 
 Use reproducible evidence. Retain commit, steps, output, negative cases and relevant screenshots. Use isolated gateways, fake agents, fake clocks and temporary data. Choose focused tests from [verification](verification.md). Update guards and refusal tests for affected [security invariants](security-invariants.md). Record simulation and real-tool integration separately. Leave unverified checks outstanding.
