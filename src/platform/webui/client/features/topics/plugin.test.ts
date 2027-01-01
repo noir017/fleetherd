@@ -273,7 +273,7 @@ describe('topics built-in plugin', () => {
     h.cleanup();
   });
 
-  it('heads the starred view by state, as the list does, and lists the same starred topics in both', async () => {
+  it('heads the starred view by state, as the list does, and only there lists the starred that are stopped', async () => {
     const topics = [
       makeTopic({ id: 'plain', title: 'Plain', live: true }),
       makeTopic({ id: 's-run', title: 'Runs', starred: true, live: true, running: true }),
@@ -288,11 +288,11 @@ describe('topics built-in plugin', () => {
       h.doc.getElementById('mount')!.append(view.element);
       view.init(undefined, makePanelInitCtx(id));
       const out = [...view.element.querySelectorAll<HTMLElement>('.wb-topics-grp, [data-topic]')].map((el) => el.dataset.topic ?? el.textContent);
-      expect(view.element.querySelector('[data-topic="s-off"] .topic-star-mark')).not.toBeNull();
+      expect(view.element.querySelector('[data-topic="s-idle"] .topic-star-mark')).not.toBeNull();
       view.dispose();
       return out;
     };
-    expect(drawn('topics')).toEqual(['Running 1', 's-run', 'Idle', 's-idle', 'plain', 'Stopped', 's-off', 'off']);
+    expect(drawn('topics')).toEqual(['Running 1', 's-run', 'Idle', 's-idle', 'plain', 'Stopped', 'off']);
     expect(drawn('starred')).toEqual(['Running 1', 's-run', 'Idle', 's-idle', 'Stopped', 's-off']);
     h.cleanup();
   });
@@ -328,8 +328,8 @@ describe('topics built-in plugin', () => {
     foldBtn.click();
     expect(view.element.querySelector('[data-topic="c1"]')).not.toBeNull();
 
-    // A starred topic whose agent is not running is listed here too.
-    expect(view.element.querySelector('[data-topic="s1"]')).not.toBeNull();
+    // A starred topic whose agent is not running is on the starred page only.
+    expect(view.element.querySelector('[data-topic="s1"]')).toBeNull();
 
     // Click row to open topic
     view.element.querySelector<HTMLElement>('[data-topic="c1"]')!.click();

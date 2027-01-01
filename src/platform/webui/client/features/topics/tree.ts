@@ -242,11 +242,6 @@ function iterateGoing(t: Topic, topics: readonly Topic[]): boolean {
   return row.status === 'running' && phase !== 'rest' && wait?.until === undefined && wait?.why !== 'machine' && wait?.why !== 'stopped';
 }
 
-/** The main topic of an iteration nobody paused or ended: one at rest until its next round is on too. */
-export function iterateOn(t: Topic, topics: readonly Topic[]): boolean {
-  return t.iterate?.role === 'main' && iterateRowOf(t, topics)?.status === 'running';
-}
-
 export function rowRunning(t: Topic, topics: readonly Topic[]): boolean {
   return Boolean(t.running) || busyBelow(t.id, topics) || iterateGoing(t, topics);
 }
@@ -351,7 +346,7 @@ export function nextWaiting(view: ListView, from: string): Topic | null {
 
 export function stateRank(t: Topic, view: ListView): number {
   if (needsYou(t, view)) return 0;
-  if (rowBusy(t, view.topics) || iterateOn(t, view.topics)) return 1;
+  if (rowBusy(t, view.topics)) return 1;
   return t.live ? 2 : 3;
 }
 
@@ -361,10 +356,19 @@ export function listSection(t: Topic, view: ListView): ListSection {
   const needs = needsGroup(t, view);
   if (needs) return needs;
   if (!t.title) return 'new';
-  if (t.managed?.section) return t.managed.section;
   const rank = stateRank(t, view);
-  if (rank === 1) return iterateOn(t, view.topics) ? 'iterate' : 'running';
+  if (rank === 1) return 'running';
   return rank === 2 ? 'idle' : 'stopped';
+}
+
+/** A page of its own lists it: the starred, and an iteration's. A plugin that is off shows no page. */
+function hasOwnPage(t: Topic): boolean {
+  return Boolean(t.starred || t.iterate?.role === 'main' || (t.managed?.section && t.managed.pluginActive));
+}
+
+/** Stopped, and listed on a page of its own: out of Topics until it runs or needs the person again. */
+function standsElsewhere(t: Topic, view: ListView): boolean {
+  return hasOwnPage(t) && listSection(t, view) === 'stopped';
 }
 
 /** The order of the sections from top to bottom; the three that need the person are put in theirs by `byNeed`. */
@@ -376,8 +380,7 @@ const SECTION_RANK: Readonly<Record<ListSection, number>> = {
   new: 1,
   running: 2,
   idle: 3,
-  iterate: 4,
-  stopped: 5,
+  stopped: 4,
 };
 
 export function listRank(t: Topic, view: ListView): number {
@@ -647,9 +650,28 @@ function isNested(
   return false;
 }
 
+/** The topics at the top that Topics leaves to their own page; not the one the person is in. */
+function listedElsewhere(forest: TopicForest, view: ListView, list: string): string[] {
+  if (list !== 'topics') return [];
+  return forest.visible
+    .filter((t) => standsElsewhere(t, view) && !isNested(t, forest.byId, forest.parentOf) && !holds(t.id, view.activeTopicId, forest))
+    .map((t) => t.id);
+}
+
+/** Whether `id` is `root` or hangs somewhere below it by `parent`. */
+function holds(root: string, id: string, forest: TopicForest): boolean {
+  let cur: string | undefined = id;
+  for (let hops = 0; cur && hops < 32; hops++) {
+    if (cur === root) return true;
+    cur = forest.parentOf ? forest.parentOf.get(cur) : forest.byId[cur]?.parent;
+  }
+  return false;
+}
+
 /**
  * The forks that let go of their source: all of a topic that needs the person, and any that belongs elsewhere
- * than its source does, in another section or, only one of the two being starred, another part of the same.
+ * than its source does, in another section or, only one of the two being starred or having a page of its own,
+ * another part of the same.
  * Drawn after the source, as forks are, it would stand under the wrong heading and cut that section in two.
  */
 function releaseForks(forest: TopicForest, pinned: readonly Topic[], view: ListView): { forks: TopicForest['forks']; loose: Topic[] } {
@@ -665,7 +687,8 @@ function releaseForks(forest: TopicForest, pinned: readonly Topic[], view: ListV
   for (const source of forest.visible) {
     if (!forks[source.id]?.length || isNested(source, forest.byId, forest.parentOf)) continue;
     const section = listSection(source, view);
-    letGo(source, (fork) => listSection(fork, view) !== section || starredFirst(fork, source) !== 0);
+    const own = hasOwnPage(source);
+    letGo(source, (fork) => listSection(fork, view) !== section || starredFirst(fork, source) !== 0 || hasOwnPage(fork) !== own);
   }
   return { forks, loose };
 }
@@ -722,6 +745,7 @@ export function buildTopicRows(
   folded: Readonly<Record<string, boolean>>,
   filterState: FilterBarState | null,
   olderOpen = false,
+  tab = 'topics',
 ): TopicRowsResult {
   const { keep, matched, filtering } = filterForestConversations(forest, filterState);
   const kept = (t: Topic): boolean => !keep || Boolean(keep[t.id]);
@@ -747,6 +771,7 @@ export function buildTopicRows(
         .map((t) => t.id);
   const effectiveFolded = unfoldMatchedCollapsedParents(forest.visible, folded, filterState, filtering, forest.parentOf);
   const hidden = [
+    ...listedElsewhere(forest, view, filtering ? 'found' : tab),
     ...(open ? [] : olderIds.filter((id) => id !== view.activeTopicId)),
     ...collapsedManagedIds,
   ];

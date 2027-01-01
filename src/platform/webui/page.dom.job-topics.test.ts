@@ -24,7 +24,7 @@ const topic = (id: string, title: string, over: Record<string, unknown> = {}) =>
 const list = (state: State, ...gone: string[]) =>
   [
     topic(PLAIN, 'Login page'),
-    topic(MAIN, 'Iteration · sample-app', { iterate: { id: 'abc123', role: 'main', row: ROW } }),
+    topic(MAIN, 'Iteration · sample-app', { live: true, iterate: { id: 'abc123', role: 'main', row: ROW } }),
     topic(WORK, 'Job 33: Name the file', { parent: MAIN, iterate: { id: 'abc123', role: 'worker', job: 33, state } }),
     topic(CHECK, 'Check of job 33', { parent: WORK, iterate: { id: 'abc123', role: 'reviewer', job: 33, state } }),
     topic(NEXT, 'Job 34: Say why', { parent: MAIN, iterate: { id: 'abc123', role: 'worker', job: 34 } }),
@@ -72,7 +72,7 @@ describe('whose agent the rows of an iteration name', () => {
         t: 'topics',
         tv,
         topics: [
-          topic(MAIN, 'Iteration · sample-app', { agent: { id: 'cc', harness: 'claude' }, iterate: { id: 'abc123', role: 'main', row: { ...ROW, status, phase, item: { n: 34, title: 'Say why', sentBack: 0, since: 1_000 }, topics: { main: MAIN, worker: NEXT, reviewer: CHECK } } } }),
+          topic(MAIN, 'Iteration · sample-app', { live: true, agent: { id: 'cc', harness: 'claude' }, iterate: { id: 'abc123', role: 'main', row: { ...ROW, status, phase, item: { n: 34, title: 'Say why', sentBack: 0, since: 1_000 }, topics: { main: MAIN, worker: NEXT, reviewer: CHECK } } } }),
           topic(NEXT, 'Job 34: Say why', { parent: MAIN, agent: { id: 'cx', harness: 'codex' }, iterate: { id: 'abc123', role: 'worker', job: 34 } }),
           topic(CHECK, 'Check of job 34', { parent: NEXT, agent: { id: 'oc', harness: 'opencode' }, iterate: { id: 'abc123', role: 'reviewer', job: 34 } }),
         ],
@@ -297,7 +297,7 @@ describe('iteration main topic sub-agent counts and finished list', () => {
     win = h.window as unknown as Window;
     const topicsList = [
       { id: PLAIN, title: 'Login page', lastAt: 1_000, unread: 0 },
-      { id: MAIN, title: 'app', lastAt: 4_000, unread: 0, iterate: { id: 'abc123', role: 'main', row: rowWithCounts } },
+      { id: MAIN, title: 'app', lastAt: 4_000, unread: 0, live: true, iterate: { id: 'abc123', role: 'main', row: rowWithCounts } },
       // Still live on the gateway as an unopened, unstarred `over` topic (filtered out of listedTopics).
       { id: 'f0000001', title: 'Picking, round 4', parent: MAIN, lastAt: now - 20 * 60_000, unread: 0, iterate: { id: 'abc123', role: 'pick', state: 'over' } },
       { id: NEXT, title: 'Job 34: Say why', parent: MAIN, lastAt: 3_500, unread: 0, running: true, iterate: { id: 'abc123', role: 'worker', job: 34 } },
@@ -364,7 +364,7 @@ describe('iteration main topic sub-agent counts and finished list', () => {
     win = h.window as unknown as Window;
     const topicsList = [
       { id: PLAIN, title: 'Login page', lastAt: 1_000, unread: 0 },
-      { id: MAIN, title: 'app', lastAt: 8_000, unread: 0, iterate: { id: 'abc123', role: 'main', row: rowWithCounts } },
+      { id: MAIN, title: 'app', lastAt: 8_000, unread: 0, live: true, iterate: { id: 'abc123', role: 'main', row: rowWithCounts } },
       // Starred finished topic stays visible as live child and must NOT be duplicated in finished list.
       { id: WORK, title: 'Job 33: Name the file', parent: MAIN, lastAt: 7_000, unread: 0, starred: true, iterate: { id: 'abc123', role: 'worker', job: 33, state: 'over', outcome: 'landed' } },
       { id: NEXT, title: 'Job 34: Say why', parent: MAIN, lastAt: 7_500, unread: 0, running: true, iterate: { id: 'abc123', role: 'worker', job: 34 } },
@@ -437,7 +437,7 @@ describe('iteration main topic sub-agent counts and finished list', () => {
     win = h.window as unknown as Window;
     const topicsList = [
       { id: PLAIN, title: 'Login page', lastAt: 1_000, unread: 0 },
-      { id: MAIN, title: 'app', lastAt: 4_000, unread: 0, iterate: { id: 'abc123', role: 'main', row: rowWithCounts } },
+      { id: MAIN, title: 'app', lastAt: 4_000, unread: 0, live: true, iterate: { id: 'abc123', role: 'main', row: rowWithCounts } },
     ];
     await h.emit(sync(PLAIN, [], [], { topics: topicsList, tv: 1 }));
 
@@ -476,7 +476,7 @@ describe('iteration main topic sub-agent counts and finished list', () => {
     win = h.window as unknown as Window;
     const topicsList = [
       { id: PLAIN, title: 'Login page', lastAt: 1_000, unread: 0 },
-      { id: MAIN, title: 'app', lastAt: 8_000, unread: 0, iterate: { id: 'abc123', role: 'main', row: rowPaused } },
+      { id: MAIN, title: 'app', lastAt: 8_000, unread: 0, live: true, iterate: { id: 'abc123', role: 'main', row: rowPaused } },
       // Starred finished topic (in allFinished).
       { id: WORK, title: 'Job 33: Name the file', parent: MAIN, lastAt: 7_000, unread: 0, starred: true, iterate: { id: 'abc123', role: 'worker', job: 33, state: 'over' } },
       // Paused `doing` entry topic currently open and marked `over`, NOT in allFinished.
@@ -522,7 +522,7 @@ describe('iteration main topic sub-agent counts and finished list', () => {
     await h.emit(sync(PLAIN, [], [], {
       topics: [
         { id: PLAIN, title: 'Login page', lastAt: 1_000, unread: 0 },
-        { id: MAIN, title: 'app', lastAt: 2_000, unread: 0, iterate: { id: 'abc123', role: 'main', row: emptyRow } },
+        { id: MAIN, title: 'app', lastAt: 2_000, unread: 0, live: true, iterate: { id: 'abc123', role: 'main', row: emptyRow } },
       ],
       tv: 1,
     }));
@@ -536,7 +536,7 @@ describe('iteration main topic sub-agent counts and finished list', () => {
     await h.emit(sync(WORK, [], [], {
       topics: [
         { id: PLAIN, title: 'Login page', lastAt: 1_000, unread: 0 },
-        { id: MAIN, title: 'app', lastAt: 4_000, unread: 0, iterate: { id: 'abc123', role: 'main', row: rowMixed } },
+        { id: MAIN, title: 'app', lastAt: 4_000, unread: 0, live: true, iterate: { id: 'abc123', role: 'main', row: rowMixed } },
         { id: WORK, title: 'Job 33: Name the file', parent: MAIN, lastAt: 3_000, unread: 0, iterate: { id: 'abc123', role: 'worker', job: 33, state: 'over' } },
         { id: NEXT, title: 'Job 34: Say why', parent: MAIN, lastAt: 3_500, unread: 0, running: true, iterate: { id: 'abc123', role: 'worker', job: 34 } },
       ],
@@ -580,7 +580,7 @@ describe('iteration main topic sub-agent counts and finished list', () => {
     await h.emit(sync(PLAIN, [], [], {
       topics: [
         { id: PLAIN, title: 'Login page', lastAt: 1_000, unread: 0 },
-        { id: MAIN, title: 'app', lastAt: 8_000, unread: 0, iterate: { id: 'abc123', role: 'main', row: rowWithCounts } },
+        { id: MAIN, title: 'app', lastAt: 8_000, unread: 0, live: true, iterate: { id: 'abc123', role: 'main', row: rowWithCounts } },
         { id: WORK, title: 'Job 33: Name the file', parent: MAIN, lastAt: 6_000, unread: 0, starred: true, iterate: { id: 'abc123', role: 'worker', job: 33, state: 'over' } },
         { id: NEXT, title: 'Job 34: Say why', parent: MAIN, lastAt: 7_500, unread: 0, running: true, iterate: { id: 'abc123', role: 'worker', job: 34 } },
       ],
@@ -623,7 +623,7 @@ describe('iteration main topic sub-agent counts and finished list', () => {
     await h.emit(sync(WORK, [], [], {
       topics: [
         { id: PLAIN, title: 'Login page', lastAt: 1_000, unread: 0 },
-        { id: MAIN, title: 'app', lastAt: 8_000, unread: 0, iterate: { id: 'abc123', role: 'main', row: rowWithCounts } },
+        { id: MAIN, title: 'app', lastAt: 8_000, unread: 0, live: true, iterate: { id: 'abc123', role: 'main', row: rowWithCounts } },
         { id: WORK, title: 'Job 33: Name the file', parent: MAIN, lastAt: 6_000, unread: 0, iterate: { id: 'abc123', role: 'worker', job: 33, state: 'over' } },
         { id: NEXT, title: 'Job 34: Say why', parent: MAIN, lastAt: 7_500, unread: 0, running: true, iterate: { id: 'abc123', role: 'worker', job: 34 } },
       ],
@@ -676,7 +676,7 @@ describe('iteration main topic sub-agent counts and finished list', () => {
     await h1.emit(sync(PLAIN, [], [], {
       topics: [
         { id: PLAIN, title: 'Login page', lastAt: 1_000, unread: 0 },
-        { id: MAIN, title: 'app', lastAt: 8_000, unread: 0, iterate: { id: 'abc123', role: 'main', row: rowSix } },
+        { id: MAIN, title: 'app', lastAt: 8_000, unread: 0, live: true, iterate: { id: 'abc123', role: 'main', row: rowSix } },
         { id: WORK, title: 'Job 33: Name the file', parent: MAIN, lastAt: 6_000, unread: 0, starred: true, iterate: { id: 'abc123', role: 'worker', job: 33, state: 'over' } },
         { id: NEXT, title: 'Job 34: Say why', parent: MAIN, lastAt: 7_500, unread: 0, running: true, iterate: { id: 'abc123', role: 'worker', job: 34 } },
       ],
@@ -705,7 +705,7 @@ describe('iteration main topic sub-agent counts and finished list', () => {
     await h2.emit(sync(PLAIN, [], [], {
       topics: [
         { id: PLAIN, title: 'Login page', lastAt: 1_000, unread: 0 },
-        { id: MAIN, title: 'app', lastAt: 8_000, unread: 0, iterate: { id: 'abc123', role: 'main', row: rowSeven } },
+        { id: MAIN, title: 'app', lastAt: 8_000, unread: 0, live: true, iterate: { id: 'abc123', role: 'main', row: rowSeven } },
         { id: WORK, title: 'Job 30: Name the file', parent: MAIN, lastAt: 1_000, unread: 0, starred: true, iterate: { id: 'abc123', role: 'worker', job: 30, state: 'over' } },
         { id: NEXT, title: 'Job 34: Say why', parent: MAIN, lastAt: 7_500, unread: 0, running: true, iterate: { id: 'abc123', role: 'worker', job: 34 } },
       ],
@@ -758,7 +758,7 @@ describe('finished job strip before workbench-extras loads', () => {
         await h.emit(sync(WORK, [message('w1', '<p>done</p>')], [], {
           topics: [
             topic(PLAIN, 'Login page'),
-            topic(MAIN, 'Iteration · sample-app', { iterate: { id: 'abc123', role: 'main', row: inPlaceRow } }),
+            topic(MAIN, 'Iteration · sample-app', { live: true, iterate: { id: 'abc123', role: 'main', row: inPlaceRow } }),
             topic(WORK, 'Job 33: Name the file', { parent: MAIN, iterate: { id: 'abc123', role: 'worker', job: 33, state: 'over' } }),
           ],
           tv: 1,
