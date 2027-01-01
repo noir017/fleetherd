@@ -73,9 +73,6 @@ describe('the Agents group', () => {
       ['Scheduled prompts: new session past', undefined, 'Conversations'],
       ['Conversation scope', undefined, 'Conversations'],
       ['Live streaming', undefined, 'Replies'],
-      ['Main agent', undefined, 'Iterations'],
-      ['Worker', undefined, 'Iterations'],
-      ['Reviewer', undefined, 'Iterations'],
       ['Language', undefined, 'General'],
     ]);
     // The model rows' order, which is config order, is the agent rows' order too.
