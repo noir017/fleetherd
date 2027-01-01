@@ -786,7 +786,7 @@ func TestSettingsChangedDuringStartupIsNotOverwrittenByInitialConfig(t *testing.
 	a, cleanup := gw.startApp(
 		t.TempDir(),
 		map[string]any{
-			"primary.title":               "旧管家",
+			"primary.title":               "旧标题",
 			"roles.main.agent":            "old-main",
 			"roles.duty.agent":            "old-duty",
 			"subscriptions.patrol_enabled": true,
@@ -801,7 +801,7 @@ func TestSettingsChangedDuringStartupIsNotOverwrittenByInitialConfig(t *testing.
 	<-startEntered
 	// settings.changed (rev 1) arrives and completes BEFORE Start writes initial config (rev 0).
 	changedRes := gw.sendSettingsChanged(1, map[string]any{
-		"primary.title":               "新管家",
+		"primary.title":               "新标题",
 		"roles.main.agent":            "new-main",
 		"roles.duty.agent":            "new-duty",
 		"subscriptions.patrol_enabled": false,
@@ -835,8 +835,8 @@ func TestSettingsChangedDuringStartupIsNotOverwrittenByInitialConfig(t *testing.
 		t.Fatal("expected at least one topics.ensure call")
 	}
 	lastEnsure := ensureCalls[len(ensureCalls)-1]
-	if lastEnsure.AgentID != "new-main" || lastEnsure.Title != "新管家" {
-		t.Fatalf("last topics.ensure = %+v, want agentId=new-main title=新管家", lastEnsure)
+	if lastEnsure.AgentID != "new-main" || lastEnsure.Title != "新标题" {
+		t.Fatalf("last topics.ensure = %+v, want agentId=new-main title=新标题", lastEnsure)
 	}
 	if len(triggerUpserts) != 0 {
 		t.Fatalf("expected 0 patrol trigger upserts when rev 1 disabled patrol, got %+v", triggerUpserts)

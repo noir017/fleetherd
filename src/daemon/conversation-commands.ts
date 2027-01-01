@@ -198,6 +198,7 @@ export class ConversationCommands {
     console.log(`[conversation] ${key} context cleared by ${conv.platform}:${conv.user}`);
     ack('context clear', withInputNote(tMenus(locale, 'cmd_context_cleared'), [], dropped));
     // A reset is the one moment "where should this happen" costs nothing to ask.
+    if (this.ctx.store?.managedOf?.(key)) return;
     this.controls.afterRemoteListing(findAgent(this.ctx.config, agentId), () => this.controls.offerWorkdirMenu(key, agentId, conv));
   }
 

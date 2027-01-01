@@ -33,6 +33,7 @@ interface PostedCard {
 function makeFakeAdapter(opts: { buttons?: boolean } = {}) {
   const sent: Array<{ address: ConversationAddress; text: string }> = [];
   const cards: PostedCard[] = [];
+  const renamed: Array<{ address: ConversationAddress; name: string }> = [];
   let seq = 0;
   const adapter = {
     platform: 'web',
@@ -40,6 +41,7 @@ function makeFakeAdapter(opts: { buttons?: boolean } = {}) {
       thread: true,
       buttons: opts.buttons ?? true,
       editButtons: true,
+      renameThread: true,
     },
     sendMessage: vi.fn(async (address: ConversationAddress, text: string): Promise<MessageRef> => {
       sent.push({ address, text });
@@ -55,8 +57,11 @@ function makeFakeAdapter(opts: { buttons?: boolean } = {}) {
       const last = cards[cards.length - 1];
       if (last) last.edits.push({ text, buttons });
     }),
+    renameThread: vi.fn(async (address: ConversationAddress, name: string) => {
+      renamed.push({ address, name });
+    }),
   } as unknown as PlatformAdapter;
-  return { adapter, sent, cards };
+  return { adapter, sent, cards, renamed };
 }
 
 class FakeClock {
@@ -105,6 +110,7 @@ function makeHarness(opts: {
   const openCalls: Array<Record<string, unknown>> = [];
   const sendCalls: Array<Record<string, unknown>> = [];
   const closedKeys: ConversationId[] = [];
+  const historyTitles = new Map<ConversationId, string>();
   const historyReplies = new Map<ConversationId, { text: string; outcome?: 'done'; turnSeq?: number }>();
   const background: { tasks: number | undefined } = { tasks: undefined };
 
@@ -123,7 +129,11 @@ function makeHarness(opts: {
       const thread = `th-${++threadSeq}`;
       const key = `web:t:${openOpts.channel}:${thread}`;
       const address = { channel: openOpts.channel, thread };
-      const title = `[${openOpts.agentId}] ${openOpts.title ?? openOpts.managed.key}`;
+      const baseTitle = openOpts.title ?? openOpts.managed.key;
+      const title =
+        openOpts.managed.pluginId === 'super-agent' && openOpts.managed.role === 'primary'
+          ? baseTitle
+          : `[${openOpts.agentId}] ${baseTitle}`;
       const ok = store.setManaged(key, openOpts.agentId, openOpts.managed, {
         platform: openOpts.platform,
         channel: openOpts.channel,
@@ -142,6 +152,9 @@ function makeHarness(opts: {
     },
     closeManagedSession: (key) => {
       closedKeys.push(key);
+    },
+    setTopicHistoryTitle: (key, title) => {
+      historyTitles.set(key, title);
     },
     lastReplyFromHistory: (key) => historyReplies.get(key),
     ...(opts.readTurnFromHistory ? { readTurnFromHistory: opts.readTurnFromHistory } : {}),
@@ -180,6 +193,7 @@ function makeHarness(opts: {
     openCalls,
     sendCalls,
     closedKeys,
+    historyTitles,
     historyReplies,
     background,
     manager,
@@ -1252,5 +1266,77 @@ describe('PluginTopicManager (B02, B03, B16 gateway half)', () => {
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it('S12: syncs super-agent primary topic title without [agent] prefix, upgrades legacy title, preserves manual rename, and leaves other plugins unchanged', async () => {
+    const dir = mkDir();
+    const h = makeHarness({ dir, readyPlugins: new Set(['super-agent', 'alpha']) });
+
+    const created = (await h.callAs('super-agent', TOPICS_METHODS.ensure, {
+      operationId: 'op-sa-1',
+      key: 'primary',
+      agentId: 'agent-a',
+      title: 'Super Agent',
+    })) as { topic: { topicId: string }; created: boolean };
+    expect(created.created).toBe(true);
+    expect(h.store.conversationTitle(created.topic.topicId)).toBe('Super Agent');
+
+    // Changing agent + title updates title without [agent] prefix via adapter.renameThread and history.
+    await h.callAs('super-agent', TOPICS_METHODS.ensure, {
+      operationId: 'op-sa-2',
+      key: 'primary',
+      agentId: 'agent-b',
+      title: 'Ops Desk',
+    });
+    expect(h.store.conversationTitle(created.topic.topicId)).toBe('Ops Desk');
+    expect(h.historyTitles.get(created.topic.topicId)).toBe('Ops Desk');
+    expect(h.fake.renamed.at(-1)?.name).toBe('Ops Desk');
+
+    // Manual rename is preserved across subsequent primary.title changes.
+    h.store.setConversationTitle(created.topic.topicId, 'agent-b', 'My Custom Title', true);
+    const renameCountBefore = h.fake.renamed.length;
+    await h.callAs('super-agent', TOPICS_METHODS.ensure, {
+      operationId: 'op-sa-3',
+      key: 'primary',
+      agentId: 'agent-b',
+      title: 'Should Not Overwrite',
+    });
+    expect(h.store.conversationTitle(created.topic.topicId)).toBe('My Custom Title');
+    expect(h.fake.renamed.length).toBe(renameCountBefore);
+
+    // Legacy "[agent-a] 管家" title upgrades automatically.
+    const dirLegacy = mkDir();
+    const hLegacy = makeHarness({ dir: dirLegacy, readyPlugins: new Set(['super-agent']) });
+    hLegacy.store.setManaged(
+      'web:t:main:th-legacy',
+      'agent-a',
+      { pluginId: 'super-agent', key: 'primary', role: 'primary', createdAt: 1 },
+      { platform: 'web', channel: 'main', thread: 'th-legacy' }
+    );
+    hLegacy.store.setConversationTitle('web:t:main:th-legacy', 'agent-a', '[agent-a] 管家', true);
+    await hLegacy.callAs('super-agent', TOPICS_METHODS.ensure, {
+      operationId: 'op-legacy-1',
+      key: 'primary',
+      agentId: 'agent-a',
+      title: 'Super Agent',
+    });
+    expect(hLegacy.store.conversationTitle('web:t:main:th-legacy')).toBe('Super Agent');
+    expect(hLegacy.fake.renamed.at(-1)?.name).toBe('Super Agent');
+
+    // Other plugin keeps its existing "[agent] <title>" format untouched.
+    const other = (await h.callAs('alpha', TOPICS_METHODS.ensure, {
+      operationId: 'op-alpha-1',
+      key: 'main',
+      agentId: 'agent-a',
+      title: 'Alpha Main',
+    })) as { topic: { topicId: string } };
+    expect(h.store.conversationTitle(other.topic.topicId)).toBe('[agent-a] Alpha Main');
+    await h.callAs('alpha', TOPICS_METHODS.ensure, {
+      operationId: 'op-alpha-2',
+      key: 'main',
+      agentId: 'agent-b',
+      title: 'Alpha Renamed',
+    });
+    expect(h.store.conversationTitle(other.topic.topicId)).toBe('[agent-a] Alpha Main');
   });
 });

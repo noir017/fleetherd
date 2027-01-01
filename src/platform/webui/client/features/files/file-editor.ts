@@ -1,6 +1,6 @@
 import type { EditorHandle } from '../../../codeview/app.js';
 import { icon } from '../../../icons.js';
-import { addDisposableListener } from '../../base/dom.js';
+import { addDisposableListener, suppressAutoInputFocus } from '../../base/dom.js';
 import { html, nothing, render } from '../../base/html.js';
 import { type Disposable, DisposableStore } from '../../base/lifecycle.js';
 import {
@@ -792,7 +792,7 @@ export function createFileEditorPanel(
     const nextKey = keyOfInput(cleanInput);
     if (state.tabKey === nextKey && state.dirty) {
       tabStore?.setActive(nextKey);
-      state.view?.focus();
+      if (!suppressAutoInputFocus(element)) state.view?.focus();
       return;
     }
     if (state.tabKey !== nextKey) {
@@ -808,7 +808,6 @@ export function createFileEditorPanel(
           panelApi: ec.panelApi,
           focus: () => {
             ec.panelApi?.focus();
-            state.view?.focus();
           },
           requestClose: () => ec.requestClose(),
         });

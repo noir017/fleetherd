@@ -70,6 +70,22 @@ type delegateTaskParams struct {
 	Level         string `json:"level"`
 }
 
+func (a *App) isInternalManagedTopic(ctx context.Context, topicID string) bool {
+	topicID = strings.TrimSpace(topicID)
+	if topicID == "" {
+		return false
+	}
+	if dutyID := a.currentDutyTopicID(); dutyID != "" && store.SameTopicID(topicID, dutyID) {
+		return true
+	}
+	if st, err := a.requireStore(); err == nil {
+		if _, found, err := st.GetWorkSessionByTopicID(ctx, topicID); err == nil && found {
+			return true
+		}
+	}
+	return false
+}
+
 func (a *App) actionTasksDelegate(ctx context.Context, raw json.RawMessage, callCtx sdk.SessionActionContext) (any, error) {
 	var in delegateTaskParams
 	if err := decodeParams(raw, &in); err != nil {
@@ -120,10 +136,23 @@ func (a *App) actionTasksDelegate(ctx context.Context, raw json.RawMessage, call
 	}
 
 	agentID := firstNonEmpty(in.AgentID, in.Agent)
-	sourceTopicID := firstNonEmpty(in.SourceTopicID, callCtx.Conversation, callCtx.Topic, a.primaryTopicID())
+	callerTopic := firstNonEmpty(callCtx.Conversation, callCtx.Topic)
+	fromDuty := false
+	if dutyID := a.currentDutyTopicID(); dutyID != "" && callerTopic != "" && store.SameTopicID(callerTopic, dutyID) {
+		fromDuty = true
+	}
+	reportSource := callerTopic
+	if a.isInternalManagedTopic(ctx, reportSource) {
+		reportSource = a.primaryTopicID()
+	}
+	sourceTopicID := firstNonEmpty(in.SourceTopicID, reportSource, a.primaryTopicID())
 	source := strings.TrimSpace(in.Source)
 	if source == "" {
-		source = "super-agent:main"
+		if fromDuty {
+			source = "super-agent:duty"
+		} else {
+			source = "super-agent:main"
+		}
 	}
 	level := firstNonEmpty(in.Level, "focus")
 
@@ -543,7 +572,7 @@ func (a *App) evaluateWatch(ctx context.Context, st *store.Store, p *sdk.Plugin,
 	alreadyReported := watchRec.Status == "completed" && watchRec.ReportedAt > 0
 	unwatched := false
 	reportTarget := strings.TrimSpace(watchRec.SourceTopicID)
-	if reportTarget == "" || store.SameTopicID(reportTarget, watchRec.TopicID) {
+	if reportTarget == "" || store.SameTopicID(reportTarget, watchRec.TopicID) || a.isInternalManagedTopic(ctx, reportTarget) {
 		reportTarget = a.primaryTopicID()
 	} else if !strings.ContainsAny(reportTarget, "#/:") {
 		if primary := a.primaryTopicID(); primary != "" && (strings.HasSuffix(primary, "#"+reportTarget) || strings.HasSuffix(primary, "/"+reportTarget)) {

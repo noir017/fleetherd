@@ -112,6 +112,8 @@ export interface ManagedTopicRecord {
   readonly host?: string;
   /** Directory whose git changes belong to this topic's turns when work runs outside the session cwd (e.g. a worktree). */
   readonly changesDir?: string;
+  /** Last title set by the owning plugin on this topic; used to preserve manual user renames. */
+  readonly managedTitle?: string;
   readonly pinned?: boolean;
   readonly createdAt: number;
   readonly tools?: readonly string[];
@@ -902,13 +904,15 @@ function managedMetaFields(o: {
   purpose?: unknown;
   host?: unknown;
   changesDir?: unknown;
-}): Pick<ManagedTopicRecord, 'parentTopicId' | 'grantId' | 'scopeId' | 'purpose' | 'host' | 'changesDir'> {
+  managedTitle?: unknown;
+}): Pick<ManagedTopicRecord, 'parentTopicId' | 'grantId' | 'scopeId' | 'purpose' | 'host' | 'changesDir' | 'managedTitle'> {
   const parentTopicId = optStr(o.parentTopicId);
   const grantId = optStr(o.grantId);
   const scopeId = optStr(o.scopeId);
   const purpose = optStr(o.purpose);
   const host = optStr(o.host);
   const changesDir = optStr(o.changesDir);
+  const managedTitle = optStr(o.managedTitle);
   return {
     ...(parentTopicId ? { parentTopicId } : {}),
     ...(grantId ? { grantId } : {}),
@@ -916,6 +920,7 @@ function managedMetaFields(o: {
     ...(purpose ? { purpose } : {}),
     ...(host ? { host } : {}),
     ...(changesDir ? { changesDir } : {}),
+    ...(managedTitle ? { managedTitle } : {}),
   };
 }
 

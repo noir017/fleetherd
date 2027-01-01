@@ -647,8 +647,8 @@ describe('Super Agent S08 primary topic reply & behavioral instructions E2E', ()
       expect(initialGet.ok).toBe(true);
       expect(initialGet.active.activeVersion).toBe(0);
       const defaultInstr = initialGet.active.content.trim();
-      expect(defaultInstr).toContain('用户在 Super Agent 管家话题里交办任务和询问进展。');
-      expect(defaultInstr).not.toContain('这是 Super Agent 管家话题');
+      expect(defaultInstr).toContain('你是 Super Agent，负责派活、盯异常、跟进和汇报，自己不干活。');
+      expect(defaultInstr).not.toContain('管家');
       expect(defaultInstr).toContain('plugin-actions super-agent');
       expect(defaultInstr).toContain('plugin-call super-agent');
       expect(defaultInstr).toContain('plugins');

@@ -1662,3 +1662,165 @@ describe('WorkbenchShell turn-diff side-by-side placement', () => {
     root.remove();
   });
 });
+
+describe('mobile/touch soft-keyboard focus suppression', () => {
+    function makeInputPanel(kind: 'input' | 'textarea' | 'contenteditable'): {
+      component: PanelComponent;
+      field: HTMLElement;
+    } {
+      const element = document.createElement('div');
+      let field: HTMLElement;
+      if (kind === 'input') {
+        const input = document.createElement('input');
+        input.type = 'search';
+        field = input;
+      } else if (kind === 'textarea') {
+        field = document.createElement('textarea');
+      } else {
+        const div = document.createElement('div');
+        div.setAttribute('contenteditable', 'true');
+        div.tabIndex = 0;
+        field = div;
+      }
+      element.appendChild(field);
+      return {
+        field,
+        component: {
+          element,
+          init: vi.fn(),
+          focus: () => field.focus(),
+          dispose: vi.fn(),
+        },
+      };
+    }
+
+    function isSoftKeyboardTarget(el: Element | null): boolean {
+      if (!el) return false;
+      const tag = el.tagName.toUpperCase();
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return true;
+      return (el as HTMLElement).isContentEditable || el.getAttribute('contenteditable') === 'true';
+    }
+
+    it('keeps focus on panel containers instead of inputs when revealing and re-tapping views in mobile mode', () => {
+      document.body.innerHTML = '<div id="workbench-root"></div>';
+      const registry = new ContributionRegistry();
+      const shell = mountWorkbench(document, {
+        storage: makeMemoryStorage(),
+        registry,
+        initialWidth: 390,
+        initialHeight: 844,
+      })!;
+      expect(shell.getMode()).toBe('mobile');
+
+      const topics = makeInputPanel('input');
+      const history = makeInputPanel('input');
+      const pluginView = makeInputPanel('contenteditable');
+      const noteEditor = makeInputPanel('textarea');
+
+      registry.registerView({ id: 'topics', title: 'Topics', part: 'sidebar', component: () => topics.component });
+      registry.registerView({ id: 'history', title: 'History', part: 'sidebar', component: () => history.component });
+      registry.registerView({ id: 'gwp:demo', title: 'Demo Plugin', part: 'secondary', component: () => pluginView.component });
+      registry.registerEditor({ kind: 'note', title: () => 'Note', component: () => noteEditor.component });
+
+      for (const [id, panel] of [
+        ['topics', topics],
+        ['history', history],
+        ['gwp:demo', pluginView],
+      ] as const) {
+        shell.views.reveal(id);
+        expect(isSoftKeyboardTarget(document.activeElement)).toBe(false);
+        // Second reveal hits existing.focus() -> dock focus path.
+        shell.views.reveal(id);
+        expect(isSoftKeyboardTarget(document.activeElement)).toBe(false);
+        expect(document.activeElement).toBe(panel.component.element);
+        expect(panel.component.element.getAttribute('tabindex')).toBe('-1');
+      }
+
+      // Switching back to an already-created view also focuses container, never the input.
+      shell.views.reveal('topics');
+      expect(document.activeElement).toBe(topics.component.element);
+      expect(isSoftKeyboardTarget(document.activeElement)).toBe(false);
+
+      // Editor panel focus in mobile mode focuses container, never textarea.
+      const editorRef = shell.editors.open('note', {}, { id: 'note:1' })!;
+      editorRef.focus();
+      expect(document.activeElement).toBe(noteEditor.component.element);
+      expect(isSoftKeyboardTarget(document.activeElement)).toBe(false);
+
+      // Direct user tap/focus on the search box still works.
+      shell.views.reveal('topics');
+      topics.field.focus();
+      expect(document.activeElement).toBe(topics.field);
+
+      shell.dispose();
+    });
+
+    it('suppresses auto input focus when primary pointer is coarse even at desktop width', () => {
+      const origMatchMedia = window.matchMedia;
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        value: vi.fn((q: string) => ({ matches: q === '(pointer: coarse)' })),
+      });
+      try {
+        document.body.innerHTML = '<div id="workbench-root"></div>';
+        const registry = new ContributionRegistry();
+        const shell = mountWorkbench(document, {
+          storage: makeMemoryStorage(),
+          registry,
+          initialWidth: 1400,
+          initialHeight: 900,
+        })!;
+        expect(shell.getMode()).toBe('desktop');
+
+        const topics = makeInputPanel('input');
+        registry.registerView({ id: 'topics', title: 'Topics', part: 'sidebar', component: () => topics.component });
+
+        shell.views.reveal('topics');
+        shell.views.reveal('topics');
+        expect(document.activeElement).toBe(topics.component.element);
+        expect(isSoftKeyboardTarget(document.activeElement)).toBe(false);
+
+        shell.dispose();
+      } finally {
+        Object.defineProperty(window, 'matchMedia', { configurable: true, value: origMatchMedia });
+      }
+    });
+
+    it('keeps desktop behavior: revealing views and focusing editors focuses their inputs directly', () => {
+      document.body.innerHTML = '<div id="workbench-root"></div>';
+      const registry = new ContributionRegistry();
+      const shell = mountWorkbench(document, {
+        storage: makeMemoryStorage(),
+        registry,
+        initialWidth: 1400,
+        initialHeight: 900,
+      })!;
+      expect(shell.getMode()).toBe('desktop');
+
+      const topics = makeInputPanel('input');
+      const history = makeInputPanel('input');
+      const pluginView = makeInputPanel('contenteditable');
+      const noteEditor = makeInputPanel('textarea');
+
+      registry.registerView({ id: 'topics', title: 'Topics', part: 'sidebar', component: () => topics.component });
+      registry.registerView({ id: 'history', title: 'History', part: 'sidebar', component: () => history.component });
+      registry.registerView({ id: 'gwp:demo', title: 'Demo Plugin', part: 'secondary', component: () => pluginView.component });
+      registry.registerEditor({ kind: 'note', title: () => 'Note', component: () => noteEditor.component });
+
+      for (const [id, panel] of [
+        ['topics', topics],
+        ['history', history],
+        ['gwp:demo', pluginView],
+      ] as const) {
+        shell.views.reveal(id);
+        shell.views.reveal(id);
+        expect(document.activeElement).toBe(panel.field);
+      }
+
+      const editorRef = shell.editors.open('note', {}, { id: 'note:1' })!;
+      editorRef.focus();
+      expect(document.activeElement).toBe(noteEditor.field);
+
+      shell.dispose();
+    });
+  });
