@@ -5,6 +5,21 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- **`iterations view` lists only the tasks that are not finished.** What is left out is counted in `omitted`, and `--all` (`all: true` for the plugin's `manage.view` and `view`) brings the whole list. Asking for one task, and the Web UI, work as before.
+- **`task-read` takes `--lines` instead of `--tail` for the last lines of each message**, and so does `tasks` `read` of the external MCP (`lines`). `sessions read --tail` means the newest messages, and the two were easily mixed up. The old name is refused with a pointer to `--lines` and `--limit`.
+- **`fetch-messages --fields` also takes `id`, `author`, `time` and `text`**, as does the external MCP tool `messages`. Its description named these while only `messageId`, `userId`, `timestamp` and `content` were accepted; the output keeps the full names.
+- **The `schedule` tool takes about 40% less of an agent's context.** Its descriptions are shorter; what it does and its parameters are the same.
+
+### Removed
+
+- **What was left of the old built-in iterations is gone: the code behind them and the `iterate:` block of the configuration.** A configuration that still has the block starts with a notice, and the files under `<configDir>/iterate/` are left alone. Use the iteration plugin.
+
+### Fixed
+
+- **A command that belongs to the gateway's own machine says so when an agent runs it.** `status`, `logs`, `update`, `restart` and `usage` used to be answered with a guess such as `task-status`.
+
 ## [4.16.0] - 2027-01-01
 
 ### Added
