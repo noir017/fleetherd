@@ -881,7 +881,9 @@ func (a *App) formatDutyBatchPrompt(ctx context.Context, st *store.Store, batchI
 	b.WriteString("  `fleetherd plugin-call super-agent duty.notify '{\"tier\":\"important\",\"summary\":\"needs attention in primary topic\"}'`\n")
 	b.WriteString("  `fleetherd plugin-call super-agent duty.notify '{\"tier\":\"urgent\",\"summary\":\"needs immediate push alert\"}'`\n")
 	b.WriteString("- `duty.intervene` (`targetTopicId` and `text` required; `kind`: `nudge` [default] | `retry`, when guarded action is needed):\n")
-	b.WriteString("  `fleetherd plugin-call super-agent duty.intervene '{\"targetTopicId\":\"web:main/topic-id\",\"kind\":\"nudge\",\"text\":\"please share current status\"}'`")
+	b.WriteString("  `fleetherd plugin-call super-agent duty.intervene '{\"targetTopicId\":\"web:main/topic-id\",\"kind\":\"nudge\",\"text\":\"please share current status\"}'`\n")
+	b.WriteString("- `tasks.delegate` (`task` required; delegate to an ordinary topic when another agent should handle it, including the diagnosed cause in `task`):\n")
+	b.WriteString("  `fleetherd plugin-call super-agent tasks.delegate '{\"task\":\"investigate and fix diagnosed cause\"}'`")
 	return b.String()
 }
 

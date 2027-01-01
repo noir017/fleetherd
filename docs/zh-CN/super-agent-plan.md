@@ -2,7 +2,7 @@
 
 [English](../super-agent-plan.md) | 简体中文
 
-**设计已确认，尚未实施。** Super Agent 是帮用户留意异常的管家。它通过一个置顶话题接收交办、协调处理并汇报结果。只有用户明确要求时才深入验收项目。人回来时能直接看到发生了什么、哪些问题已经处理、哪些仍需决定。当前可用的功能见[网页端插件](webui-plugins.md)、[会话历史](conversation-history.md)和[设置](settings.md)。
+**设计已确认，尚未实施。** Super Agent 帮用户留意异常，通过一个置顶话题接收交办、协调处理并汇报结果。只有用户明确要求时才深入验收项目。人回来时能直接看到发生了什么、哪些问题已经处理、哪些仍需决定。当前可用的功能见[网页端插件](webui-plugins.md)、[会话历史](conversation-history.md)和[设置](settings.md)。
 
 按[五阶段计划](plugin-roadmap.md)中的[六项任务](super-agent-tasks.md)交付。所有来源共用一条流程。网关送来事件，插件去重排队并唤醒值班 Agent，Agent 决定如何处理，结果和回执写回工作记录。
 

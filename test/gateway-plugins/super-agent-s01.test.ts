@@ -135,7 +135,7 @@ describe('Super Agent S01 end-to-end (isolated gateway, WebUI closed)', () => {
               topicId: `web:main/topic-${topicSeq}`,
               key: params.key,
               agentId: params.agentId,
-              title: params.title ?? '管家',
+              title: params.title ?? 'Super Agent',
               pinned: params.pinned === true,
             };
             topicsByKey.set(composite, created);

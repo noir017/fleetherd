@@ -1402,7 +1402,8 @@ export class ConversationRegistry {
 
     const cwd = opts.cwd ? taskDirectory(def, opts.cwd) : resolveAgentCwd(def);
     const bare = opts.title?.trim() || opts.managed.key;
-    const name = formatLaneTitle(opts.agentId, bare);
+    const plainPrimaryTitle = opts.managed.pluginId === 'super-agent' && opts.managed.role === 'primary';
+    const name = plainPrimaryTitle ? bare : formatLaneTitle(opts.agentId, bare);
     const opened = (
       await adapter.createThread(
         { address: { channel: opts.channel }, messageId: '' },
