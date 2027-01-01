@@ -127,7 +127,7 @@ test.describe('Web UI mobile shell, palette, and login alignment', () => {
 
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
     const darkBg = await page.locator('#workbench-root').evaluate((el) => getComputedStyle(el).backgroundColor);
-    expect(darkBg).toBe('rgb(31, 31, 31)');
+    expect(darkBg).toBe('rgb(20, 20, 20)');
     await expect(page.locator('#workbench-root')).toHaveAttribute('data-wb-mode', 'mobile');
     await expect(page.locator('.wb-shell')).toBeVisible();
     await expect(page.locator('.wb-stack')).toHaveCount(0);
@@ -280,7 +280,7 @@ test.describe('Web UI mobile drawer navigation and cached topic open', () => {
     expect(await page.evaluate(() => localStorage.getItem('fh_theme'))).toBe('dark');
     await expect
       .poll(() => page.locator('#workbench-root').evaluate((el) => getComputedStyle(el).backgroundColor))
-      .toBe('rgb(31, 31, 31)');
+      .toBe('rgb(20, 20, 20)');
     await page.locator('.wb-tab.is-active .wb-tab-close').click();
 
     // Close drawer via backdrop and open the right side from its one toggle at the end of the topic header
