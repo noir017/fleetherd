@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [4.23.1] - 2027-01-02
+
 ### Fixed
 
 - **An iteration waits for a gateway restart instead of failing its tasks.** A task, a review or the main agent's wake-up that was being sent out during a restart was recorded as failed and waited for someone to retry it. It now goes out once the gateway is back, without counting as a failure. Plugins are told of a restart with a retryable error, `gateway_restarting`, in place of `INVALID_PARAMS`.
