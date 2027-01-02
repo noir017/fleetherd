@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [4.23.0] - 2027-01-02
+
 ### Added
 
 - **`topics.deliver` takes `display`**: what the topic's page shows in place of `text`, for a message whose answer says it in full. An older gateway refuses the field, so a plugin that uses it should ask for `>=4.23.0`.
