@@ -10,7 +10,7 @@ import { en } from '../platform/webui/client/i18n/en.js';
 import { zhCN } from '../platform/webui/client/i18n/zh-CN.js';
 import type { AskCard, ConversationId } from '../types.js';
 import type { ConversationRegistry } from './conversation.js';
-import { GatewayRestarting } from './conversation-delegation.js';
+import { GatewayRestarting } from './gateway-restarting.js';
 import type { ConversationStore } from './conversation-store.js';
 import {
   CrossSessionGuard,

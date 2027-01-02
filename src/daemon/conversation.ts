@@ -61,16 +61,8 @@ import type {
   SwitchRefusal,
 } from './conversation-context.js';
 import { ConversationControls } from './conversation-controls.js';
-import {
-  type AgentLists,
-  ConversationDelegation,
-  GatewayRestarting,
-  type OpenTaskOptions,
-  type Resolved,
-  type ScheduledConversationOptions,
-  type TaskChoice,
-  taskDirectory,
-} from './conversation-delegation.js';
+import { type AgentLists, ConversationDelegation, type OpenTaskOptions, type Resolved, type ScheduledConversationOptions, type TaskChoice, taskDirectory } from './conversation-delegation.js';
+import { GatewayRestarting } from './gateway-restarting.js';
 import { ConversationHistory } from './conversation-history.js';
 import type { ConversationRecord, ConversationStore, ManagedTopicDefect, ManagedTopicRecord } from './conversation-store.js';
 import { SessionTokenRegistry } from './conversation-token-registry.js';

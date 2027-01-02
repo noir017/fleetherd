@@ -10,7 +10,7 @@ import { DEFAULT_ASK_TIMEOUT_MS, type IpcAction, type SessionSendResult } from '
 import type { MessageKind, PlatformAdapter } from '../platform/adapter.js';
 import type { AskCard, ConversationId } from '../types.js';
 import type { ConversationRegistry } from './conversation.js';
-import { GatewayRestarting } from './conversation-delegation.js';
+import { GatewayRestarting } from './gateway-restarting.js';
 import type { ConversationStore } from './conversation-store.js';
 import type { ExternalTopics } from './external-topics.js';
 

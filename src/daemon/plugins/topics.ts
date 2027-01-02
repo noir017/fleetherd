@@ -28,7 +28,7 @@ import type {
   TurnUsage,
 } from '../../types.js';
 import { CLOSED_BEFORE_DONE, TurnFailure, turnFailureReason } from '../agent.js';
-import { GatewayRestarting } from '../conversation-delegation.js';
+import { GatewayRestarting } from '../gateway-restarting.js';
 import type { HumanPresenceSnapshot, HumanPresenceTracker } from '../human-presence.js';
 import type {
   PermissionDecisionResult,
