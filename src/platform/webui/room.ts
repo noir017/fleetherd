@@ -61,7 +61,6 @@ import type {
   PluginCard,
   SettingsScreen,
   SlashCommandSpec,
-  StatusOption,
   SubagentEnd,
   TopicActivity,
   TopicKillResult,
@@ -72,65 +71,17 @@ import type { ButtonSpec } from '../adapter.js';
 import type {
   BackgroundTasksPanel,
   ConversationWorkdir,
-  GitBranchesResult,
-  GitCommitResult,
-  GitFileResult,
-  GitLogResult,
-  GitMode,
-  GitPanel,
-  GitStatusResult,
   PendingQueueActions,
-  FilesPanel,
-  FilesPanelBookmarksResult,
-  FilesPanelCreateResult,
-  FilesPanelDownloadResult,
-  FilesPanelHostsResult,
-  FilesPanelListResult,
-  FilesPanelReadResult,
-  FilesPanelRemoveResult,
-  FilesPanelRenameResult,
-  FilesPanelSearchResult,
-  FilesPanelUploadResult,
-  FilesPanelWriteResult,
-  FilesTarget,
   GatewayPluginsPanel,
   GatewayPluginEntriesPanel,
   GatewayPluginViewEvent,
   GatewayPluginViewsPanel,
-  HistoryPanel,
   InstructionsPanel,
   ManagedTopicMeta,
   ManagedTopicControlActionName,
   ManagedTopicControlResult,
   ManagedTopicVisibilityResult,
-  HistoryPanelHit,
-  HistoryPanelPage,
-  SchedulePanel,
-  ModelPicker,
-  ModelPickerList,
-  ModelPickerResult,
-  SessionOptionList,
-  SessionOptionPeek,
-  SessionOptionPicker,
-  SessionOptionResult,
   TopicSetupResult,
-  WorkdirBrowseResult,
-  WorkdirCreateResult,
-  SchedulePanelAction,
-  SchedulePanelDetailResult,
-  SchedulePanelEdit,
-  SchedulePanelFormContext,
-  SchedulePanelLogResult,
-  SchedulePanelNew,
-  SchedulePanelResult,
-  SchedulePanelTask,
-  SchedulePanelTaskDetail,
-  SchedulePanelTaskName,
-  SkillPanelEntry,
-  SkillPanelOp,
-  SkillPanelResult,
-  SkillsPanel,
-  SkillPanelSearches,
   TurnChangeEntry,
   TurnChangeFileResult,
   TurnChangeListResult,
@@ -142,10 +93,8 @@ import type {
 } from '../workbench.js';
 import type { WebuiPlatformConfig } from '../../config/platform-schemas.js';
 import { withoutThoughts } from '../web-markdown.js';
-import { BookmarkStore, type BookmarkOp } from './bookmarks.js';
 import type {
   ClickRequest,
-  LaunchSnapshot,
   MessagesPage,
   ScheduleTargetRequest,
   SendRequest,
@@ -163,7 +112,6 @@ import {
 } from './turn-changes-tree.js';
 import { linkedTokens } from './linked-files.js';
 import {
-  drawnRead,
   filesNote,
   publishedFiles,
   renderBody,
@@ -172,10 +120,15 @@ import {
   toAttachment,
   unlinked,
   webMessageHtml,
-  withPromptHtml,
-  withPromptHtmlResult,
-  type WebHistoryRead,
 } from './message-html.js';
+import { RoomFilesPanel } from './panels/files.js';
+import { RoomGitPanel } from './panels/git.js';
+import { RoomHistoryPanel } from './panels/history.js';
+import { UNOPENED_TOPIC, type PanelHost } from './panels/host.js';
+import { RoomLaunchPanel } from './panels/launch.js';
+import { RoomOptionPanel } from './panels/options.js';
+import { RoomSchedulePanel } from './panels/schedules.js';
+import { RoomSkillsPanel } from './panels/skills.js';
 import type { TerminalSessions } from './terminal-sessions.js';
 import {
   isControlMenu,
@@ -202,9 +155,6 @@ import { countsAsNews } from './unread.js';
 /** A `platforms.<id>` entry of type `webui`, plus its map key. */
 export type WebuiInstance = WebuiPlatformConfig & { id: string };
 
-/** Where a file-window request is aimed: one of the room's topics, or a machine by id. */
-export type FilesSelector = { topic: string } | { host: string };
-
 /**
  * The one channel, and the one operator.
  *
@@ -214,17 +164,6 @@ export type FilesSelector = { topic: string } | { host: string };
  */
 export const CHANNEL = 'main';
 export const OWNER = 'owner';
-
-/** A topic id no topic has yet: what a dry-run setup and the launcher's agent list are asked about. */
-const UNOPENED_TOPIC = '00000000';
-
-/**
- * How long a launch snapshot (`launchSnapshot`) is handed out before a page's ask lists the folders
- * again. Pages ask about this often while they are open, and nothing lists when none is.
- */
-export const LAUNCH_TTL_MS = 60 * 60_000;
-/** A host that has not listed its folder by then is left out of a snapshot; its last listing stays. */
-const LAUNCH_LIST_WAIT_MS = 10_000;
 
 /**
  * How long a topic must stay in a needs-you stage before a push notification goes out for it. The
@@ -632,8 +571,13 @@ export class WebRoom {
   private readonly nonces = new Set<string>();
   private commands: SlashCommandSpec[] = [];
 
-  /** Read-only git for a topic's directory — see `useGitPanel`. */
-  private gitPanel: GitPanel | null = null;
+  readonly schedulePanel: RoomSchedulePanel;
+  readonly gitPanel: RoomGitPanel;
+  readonly skillsPanel = new RoomSkillsPanel();
+  readonly historyPanel: RoomHistoryPanel;
+  readonly filesPanel: RoomFilesPanel;
+  readonly optionPanel: RoomOptionPanel;
+  readonly launchPanel: RoomLaunchPanel;
   private locale: Locale = 'en';
   private onMsg: ((m: InboundMessage) => void) | null = null;
   private onBtn: ((ev: ButtonInteraction) => void) | null = null;
@@ -647,8 +591,6 @@ export class WebRoom {
   private scheduled: ((ref: ConversationRef) => boolean) | null = null;
   /** Told of each quiet topic given up to make room (`WorkbenchHost.useQuietGone`). */
   private quietGone: ((ref: ConversationRef) => void) | null = null;
-  /** The daemon's task list and its four operations — see `useSchedulePanel`. */
-  private schedulePanel: SchedulePanel | null = null;
   /** Gateway plugin status, logs, and settings — see `useGatewayPlugins`. */
   private gatewayPluginsPanel: GatewayPluginsPanel | null = null;
   /** Isolated Webview lifecycle and rendering panel for gateway plugins. */
@@ -664,22 +606,10 @@ export class WebRoom {
     | null = null;
   /** Human reveal handler when opening a plugin-managed work session. */
   private managedReveal: ((ref: ConversationRef) => ManagedTopicVisibilityResult) | null = null;
-  /** The model switch for a topic's conversation — see `useModelPicker`. */
-  private modelPicker: ModelPicker | null = null;
-  /** The agent's own settings for a topic's conversation — see `useOptionPicker`. */
-  private optionPicker: SessionOptionPicker | null = null;
   /** A turn's changed files, for the transcript's change entry — see `useTurnChanges`. */
   private turnChangesPanel: TurnChangesPanel | null = null;
   /** On-demand voice transcription for the composer — see `useVoiceTranscriber`. */
   private voiceTranscriber: VoiceTranscriber | null = null;
-  /** The daemon's managed skills and every operation on them — see `useSkillsPanel`. */
-  private skillsPanel: SkillsPanel | null = null;
-  /** The conversation library, for the history page — see `useHistoryPanel`. */
-  private historyPanel: HistoryPanel | null = null;
-  /** The files of each topic's machine, for the file window — see `useFilesPanel`. */
-  private filesPanel: FilesPanel | null = null;
-  /** The file window's bookmarks; in memory until `useBookmarks` hands over the one on disk. */
-  private bookmarks = new BookmarkStore();
   /** The operator's instructions, for the settings page — see `useInstructionsPanel`. */
   private instructionsPanel: InstructionsPanel | null = null;
   /** Likewise, but it acts: ends an idle topic's agent process. See `closeIdle`. */
@@ -691,26 +621,9 @@ export class WebRoom {
   private topicPromote: ((ref: ConversationRef) => void) | null = null;
   /** Likewise — see `useAgentCatalog`. Only ever read for a sync of an empty room. */
   private catalog: ((ref: ConversationRef) => AgentCatalog | undefined) | null = null;
-  /** The last launch snapshot, and when it was listed. See `launchSnapshot`. */
-  private launchHeld: { at: number; agents?: AgentCatalog; roots: Map<string, WorkdirScreen> } | null = null;
-  private launchListing: Promise<void> | null = null;
   /** Bind a new/empty topic's agent and working directory in one step. */
   private topicSetup:
     | ((ref: ConversationRef, opts: { agent?: string; cwd?: string; dryRun?: boolean }) => TopicSetupResult)
-    | null = null;
-  /** Browse one level of directories for a topic's selected agent. */
-  private workdirBrowser:
-    | ((
-        ref: ConversationRef,
-        opts?: { agent?: string; dir?: string; atRoot?: boolean; cachedOnly?: boolean; refresh?: boolean }
-      ) => Promise<WorkdirBrowseResult>)
-    | null = null;
-  /** Create one subdirectory inside a browsed directory for a topic's agent. */
-  private workdirCreator:
-    | ((
-        ref: ConversationRef,
-        opts: { agent?: string; dir: string; name: string }
-      ) => Promise<WorkdirCreateResult>)
     | null = null;
   /** Machines the daemon cannot reach — see `setOfflineMachines`. */
   private offline: readonly OfflineMachine[] = [];
@@ -767,6 +680,16 @@ export class WebRoom {
     readonly topics: TopicStore
   ) {
     this.decideWords = [...new Set(instance.decide)];
+    const host: PanelHost = {
+      topics,
+      conversation: (topicId) => this.conversation(topicId),
+    };
+    this.schedulePanel = new RoomSchedulePanel(host, (target) => this.scheduleTarget(target));
+    this.gitPanel = new RoomGitPanel(host);
+    this.historyPanel = new RoomHistoryPanel(host);
+    this.filesPanel = new RoomFilesPanel(host);
+    this.optionPanel = new RoomOptionPanel(host);
+    this.launchPanel = new RoomLaunchPanel(host, (topicId) => this.catalogFor(topicId));
   }
 
   // ── Topics ─────────────────────────────────────────────────────────────────
@@ -1269,18 +1192,6 @@ export class WebRoom {
     this.quietGone = gone;
   }
 
-  /**
-   * Accept the daemon's scheduled tasks and the four operations on them, which the page draws in
-   * a panel of its own rather than in the topic list.
-   *
-   * A facade rather than a copy: the list is read on every request and every operation goes
-   * through `ScheduleService.op`, so a change made in the panel is the same change the agent's
-   * `schedule` commands and `/setting schedule` make, with the same state checks.
-   */
-  useSchedulePanel(panel: SchedulePanel): void {
-    this.schedulePanel = panel;
-  }
-
   /** Accept the daemon's gateway plugins panel (status, logs, and settings only). */
   useGatewayPlugins(panel: GatewayPluginsPanel): void {
     this.gatewayPluginsPanel = panel;
@@ -1422,39 +1333,6 @@ export class WebRoom {
     }
   }
 
-  /**
-   * Accept the daemon's model switch: what a topic's conversation can switch to, and the switch,
-   * which is `/model`'s (ConversationRegistry.modelPickerForRef / chooseModelForRef).
-   */
-  useModelPicker(picker: ModelPicker): void {
-    this.modelPicker = picker;
-  }
-
-  /** What a topic can switch its model to, or why not. */
-  async models(topic: string): Promise<ModelPickerList | { ok: false; reason: 'off'; text: string }> {
-    if (!this.modelPicker) return { ok: false, reason: 'off', text: 'This daemon offers no model switch.' };
-    if (!this.topics.has(topic)) return { ok: false, reason: 'off', text: 'No such topic.' };
-    return this.modelPicker.list(this.conversation(topic));
-  }
-
-  /** What an agent can be given as a model, for the task page, which names an agent rather than a topic. */
-  async modelsForAgent(agent: string): Promise<ModelPickerList | { ok: false; reason: 'off'; text: string }> {
-    if (!this.modelPicker) return { ok: false, reason: 'off', text: 'This daemon offers no model switch.' };
-    return this.modelPicker.listForAgent(agent);
-  }
-
-  /** Switch a topic's model, as `/model <id>` would. */
-  async chooseModel(topic: string, value: string): Promise<ModelPickerResult> {
-    if (!this.modelPicker) return { ok: false, text: 'This daemon offers no model switch.' };
-    if (!this.topics.has(topic)) return { ok: false, text: 'No such topic.' };
-    return this.modelPicker.choose(this.conversation(topic), value);
-  }
-
-  /** Accept the daemon's switch for the agent's own settings (ConversationRegistry.optionsForRef …). */
-  useOptionPicker(picker: SessionOptionPicker): void {
-    this.optionPicker = picker;
-  }
-
   useTopicSetup(
     setup: (ref: ConversationRef, opts: { agent?: string; cwd?: string; dryRun?: boolean }) => TopicSetupResult
   ): void {
@@ -1466,50 +1344,14 @@ export class WebRoom {
     return this.topicSetup(this.conversation(UNOPENED_TOPIC), { ...opts, dryRun: true });
   }
 
-  /**
-   * What a new topic offers, for the page to keep and draw every new topic from: the agents, and
-   * each agent's starting folder. Listed at most once per `LAUNCH_TTL_MS` however many pages ask,
-   * unless `refresh` (the launcher's refresh button). Nothing lists it unless a page asks.
-   */
-  async launchSnapshot(refresh = false): Promise<LaunchSnapshot> {
-    const held = this.launchHeld;
-    if (refresh || !held || Date.now() - held.at >= LAUNCH_TTL_MS) {
-      this.launchListing ??= this.listLaunch().finally(() => {
-        this.launchListing = null;
-      });
-      await this.launchListing;
-    }
-    const now = this.launchHeld;
-    if (!now) return { roots: [], age: 0 };
-    return { ...(now.agents ? { agents: now.agents } : {}), roots: [...now.roots.values()], age: Date.now() - now.at };
-  }
-
-  private async listLaunch(): Promise<void> {
-    const agents = this.catalogFor(UNOPENED_TOPIC);
-    const roots = new Map<string, WorkdirScreen>();
-    const browse = this.workdirBrowser;
-    if (agents && browse) {
-      const ref = this.conversation(UNOPENED_TOPIC);
-      const ids = agents.groups.flatMap((g) => g.agents.map((a) => a.id));
-      const listed = await Promise.all(ids.map((agent) => listRoot(browse, ref, agent)));
-      const before = this.launchHeld?.roots;
-      ids.forEach((agent, i) => {
-        // A host that did not answer this time keeps the folders it listed last.
-        const screen = listed[i] ?? before?.get(agent);
-        if (screen) roots.set(agent, screen);
-      });
-    }
-    this.launchHeld = { at: Date.now(), ...(agents ? { agents } : {}), roots };
-  }
-
   /** The configured agents changed: every page is told the list a new topic offers now. */
   agentsChanged(): void {
     const agents = this.catalogFor(UNOPENED_TOPIC);
-    if (this.launchHeld) {
-      const { at, roots } = this.launchHeld;
+    if (this.launchPanel.launchHeld) {
+      const { at, roots } = this.launchPanel.launchHeld;
       const known = new Set(agents?.groups.flatMap((g) => g.agents.map((a) => a.id)) ?? []);
       for (const id of [...roots.keys()]) if (!known.has(id)) roots.delete(id);
-      this.launchHeld = { at, roots, ...(agents ? { agents } : {}) };
+      this.launchPanel.launchHeld = { at, roots, ...(agents ? { agents } : {}) };
     }
     const ev: WebEvent = { t: 'launch', ...(agents ? { agents } : {}) };
     const data = JSON.stringify(ev);
@@ -1526,91 +1368,6 @@ export class WebRoom {
       this.refreshWorkdir(topic);
     }
     return res;
-  }
-
-  useWorkdirBrowser(
-    browse: (
-      ref: ConversationRef,
-      opts?: { agent?: string; dir?: string; atRoot?: boolean; cachedOnly?: boolean; refresh?: boolean }
-    ) => Promise<WorkdirBrowseResult>
-  ): void {
-    this.workdirBrowser = browse;
-  }
-
-  /** `topic` '' is a new topic the page has not opened yet: the folders of `opts.agent`, as one would start. */
-  async browseWorkdir(
-    topic: string,
-    opts?: { agent?: string; dir?: string; atRoot?: boolean; cachedOnly?: boolean; refresh?: boolean }
-  ): Promise<WorkdirBrowseResult> {
-    if (!this.workdirBrowser) return { ok: false, error: 'This daemon does not support directory browsing.' };
-    const ref = this.launchRef(topic);
-    if (!ref) return { ok: false, error: 'No such topic.' };
-    return this.workdirBrowser(ref, opts);
-  }
-
-  private launchRef(topic: string): ConversationRef | undefined {
-    if (!topic) return this.conversation(UNOPENED_TOPIC);
-    return this.topics.has(topic) ? this.conversation(topic) : undefined;
-  }
-
-  useWorkdirCreator(
-    create: (
-      ref: ConversationRef,
-      opts: { agent?: string; dir: string; name: string }
-    ) => Promise<WorkdirCreateResult>
-  ): void {
-    this.workdirCreator = create;
-  }
-
-  async createWorkdir(
-    topic: string,
-    opts: { agent?: string; dir: string; name: string }
-  ): Promise<WorkdirCreateResult> {
-    if (!this.workdirCreator) return { ok: false, error: 'This daemon does not support creating directories.' };
-    const ref = this.launchRef(topic);
-    if (!ref) return { ok: false, error: 'No such topic.' };
-    return this.workdirCreator(ref, opts);
-  }
-
-  /**
-   * Launcher payload for a newly created empty topic: the agent catalog plus the default agent's
-   * directory screen when already local or cached (never blocks on a cold remote host scan).
-   */
-  async launchData(topicId: string): Promise<{ agents?: AgentCatalog; workdir?: WorkdirScreen }> {
-    const agents = this.catalogFor(topicId);
-    if (!agents) return {};
-    if (!this.workdirBrowser) return { agents };
-    try {
-      const res = await this.workdirBrowser(this.conversation(topicId), { agent: agents.current, cachedOnly: true });
-      return res.ok ? { agents, workdir: res.screen } : { agents };
-    } catch {
-      return { agents };
-    }
-  }
-
-  /**
-   * Which of the agent's own settings to draw for a topic that has no status yet, without starting
-   * its agent. Empty, never an error: a status line that has nothing extra to show shows nothing.
-   */
-  async optionStatus(topic: string, agent?: string): Promise<SessionOptionPeek | { options: StatusOption[] }> {
-    if (!this.optionPicker) return { options: [] };
-    if (!topic) return agent ? this.optionPicker.peek(this.conversation(UNOPENED_TOPIC), agent) : { options: [] };
-    if (!this.topics.has(topic)) return { options: [] };
-    return this.optionPicker.peek(this.conversation(topic));
-  }
-
-  /** A topic's settings with their choices, or why not. Starts a cold agent, as the model list does. */
-  async options(topic: string): Promise<SessionOptionList | { ok: false; reason: 'off'; text: string }> {
-    if (!this.optionPicker) return { ok: false, reason: 'off', text: 'This daemon offers no setting switch.' };
-    if (!this.topics.has(topic)) return { ok: false, reason: 'off', text: 'No such topic.' };
-    return this.optionPicker.list(this.conversation(topic));
-  }
-
-  /** Set one of a topic's settings. A refusal is the agent's own sentence. */
-  async chooseOption(topic: string, id: string, value: string): Promise<SessionOptionResult> {
-    if (!this.optionPicker) return { ok: false, text: 'This daemon offers no setting switch.' };
-    if (!this.topics.has(topic)) return { ok: false, text: 'No such topic.' };
-    return this.optionPicker.choose(this.conversation(topic), id, value);
   }
 
   /**
@@ -1829,126 +1586,6 @@ export class WebRoom {
   }
 
   /**
-   * Accept the daemon's read-only view of the repository a topic's directory sits in. A facade
-   * like the panels above: the git commands run on the machine the agent runs on, through
-   * `ConversationRegistry.workspaceForRef`, so this side never assumes the daemon's own filesystem.
-   */
-  useGitPanel(panel: GitPanel): void {
-    this.gitPanel = panel;
-  }
-
-  /** One comparison's change list, for the git window. */
-  async gitStatus(topic: string, mode: GitMode, base?: string): Promise<GitStatusResult> {
-    if (!this.gitPanel) return { ok: false, reason: 'error', text: 'This daemon offers no git window.' };
-    if (!this.topics.has(topic)) return { ok: false, reason: 'error', text: 'No such topic.' };
-    return this.gitPanel.status(this.conversation(topic), mode, base);
-  }
-
-  /** One changed file's two sides and patch, for the git window's diff. */
-  async gitFile(topic: string, mode: GitMode, base: string | undefined, path: string): Promise<GitFileResult> {
-    if (!this.gitPanel) return { ok: false, text: 'This daemon offers no git window.' };
-    if (!this.topics.has(topic)) return { ok: false, text: 'No such topic.' };
-    return this.gitPanel.file(this.conversation(topic), mode, base, path);
-  }
-
-  /** The branches a base may name, for the git window's picker. */
-  async gitBranches(topic: string): Promise<GitBranchesResult> {
-    if (!this.gitPanel) return { ok: false, text: 'This daemon offers no git window.' };
-    if (!this.topics.has(topic)) return { ok: false, text: 'No such topic.' };
-    return this.gitPanel.branches(this.conversation(topic));
-  }
-
-  /** One page of the repository's history, newest first. */
-  async gitLog(topic: string, skip: number): Promise<GitLogResult> {
-    if (!this.gitPanel) return { ok: false, reason: 'error', text: 'This daemon offers no git window.' };
-    if (!this.topics.has(topic)) return { ok: false, reason: 'error', text: 'No such topic.' };
-    return this.gitPanel.log(this.conversation(topic), skip);
-  }
-
-  /** One commit and the files it changed. */
-  async gitCommit(topic: string, sha: string): Promise<GitCommitResult> {
-    if (!this.gitPanel) return { ok: false, reason: 'error', text: 'This daemon offers no git window.' };
-    if (!this.topics.has(topic)) return { ok: false, reason: 'error', text: 'No such topic.' };
-    return this.gitPanel.commit(this.conversation(topic), sha);
-  }
-
-  /** One file of one commit, from its parent's version to the commit's. */
-  async gitCommitFile(topic: string, sha: string, path: string): Promise<GitFileResult> {
-    if (!this.gitPanel) return { ok: false, text: 'This daemon offers no git window.' };
-    if (!this.topics.has(topic)) return { ok: false, text: 'No such topic.' };
-    return this.gitPanel.commitFile(this.conversation(topic), sha, path);
-  }
-
-  /** Every task, for the panel. `enabled: false` when the daemon offered none (a test daemon). */
-  schedules(): { enabled: boolean; tasks: SchedulePanelTask[]; archived?: { count: number; names: SchedulePanelTaskName[] } } {
-    const panel = this.schedulePanel;
-    if (!panel) return { enabled: false, tasks: [] };
-    const tasks = panel.list();
-    if (!panel.archive) return { enabled: true, tasks };
-    // The archive grows for months; the page only needs the names its own topics' groups go by.
-    const ids = new Set(this.topics.list().flatMap((t) => t.task ?? []));
-    const names = [...ids].flatMap((id) => panel.archive?.name(id) ?? []);
-    return { enabled: true, tasks, archived: { count: panel.archive.count(), names } };
-  }
-
-  /** A page of the archived tasks, for the panel's last group. */
-  scheduleArchive(offset: number): { count: number; tasks: SchedulePanelTask[] } {
-    const archive = this.schedulePanel?.archive;
-    return archive ? { count: archive.count(), tasks: archive.page(offset) } : { count: 0, tasks: [] };
-  }
-
-  /** Carry out one action on a task, with the fresh list when it worked. */
-  scheduleOp(id: string, action: SchedulePanelAction, tags?: string[]): SchedulePanelResult {
-    if (!this.schedulePanel) return { ok: false, error: 'scheduled tasks are not enabled in this daemon' };
-    return this.schedulePanel.op(id, action, tags);
-  }
-
-  /** One task's page, or why there is none. */
-  scheduleDetail(id: string): { ok: true; detail: SchedulePanelTaskDetail } | { ok: false; error: string } {
-    if (!this.schedulePanel) return { ok: false, error: 'scheduled tasks are not enabled in this daemon' };
-    const detail = this.schedulePanel.detail(id);
-    return detail ? { ok: true, detail: withPromptHtml(detail) } : { ok: false, error: `no scheduled task #${id}` };
-  }
-
-  /** One bash run's full log file, looked up by task id and recorded log stamp. */
-  scheduleLog(id: string, stamp: string): SchedulePanelLogResult {
-    if (!this.schedulePanel?.log) {
-      return { ok: false, status: 404, error: 'scheduled task logs are not enabled in this daemon' };
-    }
-    return this.schedulePanel.log(id, stamp);
-  }
-
-  /**
-   * Change a task in place, with its page and the list as they are after the change. A `target`
-   * naming one of this page's topics becomes that topic's lane here, where the lanes are known.
-   */
-  async scheduleEdit(
-    id: string,
-    edit: Omit<SchedulePanelEdit, 'target'> & { target?: ScheduleTargetRequest }
-  ): Promise<SchedulePanelDetailResult> {
-    if (!this.schedulePanel) return { ok: false, error: 'scheduled tasks are not enabled in this daemon' };
-    const { target, ...rest } = edit;
-    if (target === undefined) return withPromptHtmlResult(await this.schedulePanel.edit(id, rest));
-    const to = this.scheduleTarget(target);
-    if (!to.ok) return to;
-    return withPromptHtmlResult(await this.schedulePanel.edit(id, { ...rest, target: to.target }));
-  }
-
-  /** What the task form offers: the daemon's agents, machines, places and defaults. */
-  scheduleForm(): { ok: true; form: SchedulePanelFormContext } | { ok: false; error: string } {
-    if (!this.schedulePanel) return { ok: false, error: 'scheduled tasks are not enabled in this daemon' };
-    return { ok: true, form: this.schedulePanel.form() };
-  }
-
-  /** Register a task from the form, answering with its page and the list. */
-  async scheduleAdd(task: Omit<SchedulePanelNew, 'target'> & { target: ScheduleTargetRequest }): Promise<SchedulePanelDetailResult> {
-    if (!this.schedulePanel) return { ok: false, error: 'scheduled tasks are not enabled in this daemon' };
-    const to = this.scheduleTarget(task.target);
-    if (!to.ok) return to;
-    return withPromptHtmlResult(await this.schedulePanel.add({ ...task, target: to.target }));
-  }
-
-  /**
    * The page's "Posts to" as the `<instance>:<channel>/<thread>` id `--channel` takes. A topic is a
    * lane of this instance's one channel; one this page no longer has is refused here, by name,
    * rather than becoming a target nobody can read.
@@ -1957,203 +1594,6 @@ export class WebRoom {
     if ('channel' in target) return { ok: true, target: target.channel };
     if (!this.topics.has(target.topic)) return { ok: false, error: 'That topic is not on this page any more; pick another.' };
     return { ok: true, target: formatTarget(this.instance.id, { channel: CHANNEL, thread: target.topic }) };
-  }
-
-  /**
-   * Accept the daemon's managed skills and every operation on them, which the page draws in a
-   * window of its own rather than as a chat command.
-   *
-   * A facade, like the schedule panel above: every write is `daemon/skills-store.ts`'s, so the
-   * page gets the same name/path validation, the same version guard on `patch`, the same
-   * commit per change, and the same archive-instead-of-delete as `fleetherd skills`.
-   */
-  useSkillsPanel(panel: SkillsPanel): void {
-    this.skillsPanel = panel;
-  }
-
-  /** Every managed skill, for the page. `enabled: false` when the daemon offered none. */
-  skills(): { enabled: boolean; skills: SkillPanelEntry[]; agents?: string[] } {
-    if (!this.skillsPanel) return { enabled: false, skills: [] };
-    const agents = this.skillsPanel.agents?.();
-    return {
-      enabled: true,
-      skills: this.skillsPanel.list(),
-      ...(agents ? { agents } : {}),
-    };
-  }
-
-  /**
-   * The searches of the library worth a look, for the notifications view. A route of its own so
-   * the page can poll it without reading every skill.
-   */
-  skillSearches(): { enabled: boolean; searches?: SkillPanelSearches } {
-    if (!this.skillsPanel) return { enabled: false };
-    const searches = this.skillsPanel.searches?.();
-    return { enabled: true, ...(searches ? { searches } : {}) };
-  }
-
-  /** Carry out one skills operation, with the fresh list (and detail, for `show`). */
-  async skillOp(op: SkillPanelOp): Promise<SkillPanelResult> {
-    if (!this.skillsPanel) return { ok: false, error: 'skills are not enabled in this daemon' };
-    return this.skillsPanel.op(op);
-  }
-
-  /**
-   * Accept the conversation library, for the history page.
-   *
-   * A facade like the panels above, and read-only: the library is written as
-   * turns happen, and nothing the page sends adds, changes or deletes a row. A topic cleared from
-   * the switcher is still in here — that is the point of the page — but the only way back into one
-   * is a topic this instance still lists, which `session.topic` carries.
-   */
-  useHistoryPanel(panel: HistoryPanel): void {
-    this.historyPanel = panel;
-  }
-
-  /** One page of every conversation the library holds. `enabled: false` when the daemon has none. */
-  historyPage(opts: { before?: string; limit?: number } = {}): HistoryPanelPage {
-    if (!this.historyPanel) return { enabled: false, sessions: [] };
-    return this.historyPanel.list(opts);
-  }
-
-  /** Keyword matches across the library. */
-  historySearch(query: string): { enabled: boolean; hits: HistoryPanelHit[]; more?: boolean } {
-    if (!this.historyPanel) return { enabled: false, hits: [] };
-    return { enabled: true, ...this.historyPanel.search(query) };
-  }
-
-  /**
-   * One conversation whole, drawn as a topic is (`historyMessages`). The store's own sentence is
-   * thrown for an id that names none.
-   */
-  historyRead(id: number): WebHistoryRead {
-    return drawnRead(this.library().read(id));
-  }
-
-  /** The same for what was said in a topic, whether or not it is still listed; undefined when nothing was recorded there. */
-  historyReadTopic(topicId: string): WebHistoryRead | undefined {
-    const read = this.library().readTopic(this.conversation(topicId));
-    return read && drawnRead(read);
-  }
-
-  hasHistory(): boolean {
-    return this.historyPanel !== null;
-  }
-
-  private library(): HistoryPanel {
-    if (!this.historyPanel) throw new Error('the conversation library is not enabled in this daemon');
-    return this.historyPanel;
-  }
-
-  /**
-   * Accept the daemon's file window: the machines and their roots, and list, read, write, create,
-   * rename, delete and search on one of them (`daemon/file-panel.ts`).
-   *
-   * A facade, and the one panel here that writes: every request is aimed at a topic or a machine,
-   * and every path is resolved and fenced by the daemon against what that target may reach, so the
-   * page cannot name a file outside it however it spells the path. A machine target carries every
-   * topic this room has: their working directories are part of that machine's reach.
-   */
-  useFilesPanel(panel: FilesPanel): void {
-    this.filesPanel = panel;
-  }
-
-  /** The file window's bookmarks, kept beside the topic list (index.ts). */
-  useBookmarks(store: BookmarkStore): void {
-    this.bookmarks = store;
-  }
-
-  /**
-   * The panel and the target a selector names, or the sentence for why there is none: the files
-   * off, or no such topic — the same shape for both, because the page can do nothing about either.
-   */
-  private filesAim(sel: FilesSelector): { panel: FilesPanel; target: FilesTarget } | { ok: false; error: string } {
-    const panel = this.filesPanel;
-    if (!panel) return { ok: false, error: 'the file window is turned off in this daemon' };
-    if ('host' in sel) {
-      return { panel, target: { kind: 'host', host: sel.host, topics: this.topics.list().map((t) => this.conversation(t.id)) } };
-    }
-    if (!this.topics.has(sel.topic)) return { ok: false, error: `no such topic: ${sel.topic}` };
-    return { panel, target: { kind: 'topic', ref: this.conversation(sel.topic) } };
-  }
-
-  /** Every machine with something reachable, its topic roots labelled with those topics' titles. */
-  async filesHosts(): Promise<FilesPanelHostsResult> {
-    if (!this.filesPanel) return { ok: false, error: 'the file window is turned off in this daemon' };
-    return this.filesPanel.hosts(this.topics.list().map((t) => ({ ref: this.conversation(t.id), title: t.title })));
-  }
-
-  async filesList(sel: FilesSelector, path: string): Promise<FilesPanelListResult> {
-    const aim = this.filesAim(sel);
-    return 'target' in aim ? aim.panel.list(aim.target, path) : aim;
-  }
-
-  async filesRead(sel: FilesSelector, path: string, preview = false): Promise<FilesPanelReadResult> {
-    const aim = this.filesAim(sel);
-    return 'target' in aim ? aim.panel.read(aim.target, path, { preview }) : aim;
-  }
-
-  async filesWrite(
-    sel: FilesSelector,
-    path: string,
-    text: string,
-    expect: { mtimeMs?: number; size?: number; sha256?: string; missing?: boolean; force?: boolean }
-  ): Promise<FilesPanelWriteResult> {
-    const aim = this.filesAim(sel);
-    return 'target' in aim ? aim.panel.write(aim.target, path, text, expect) : aim;
-  }
-
-  async filesCreate(sel: FilesSelector, path: string, dir: boolean): Promise<FilesPanelCreateResult> {
-    const aim = this.filesAim(sel);
-    return 'target' in aim ? aim.panel.create(aim.target, path, dir) : aim;
-  }
-
-  async filesRename(sel: FilesSelector, from: string, to: string): Promise<FilesPanelRenameResult> {
-    const aim = this.filesAim(sel);
-    if (!('target' in aim)) return aim;
-    const r = await aim.panel.rename(aim.target, from, to);
-    if (r.ok && 'host' in sel) this.bookmarks.moved(sel.host, from, r.path);
-    return r;
-  }
-
-  async filesRemove(sel: FilesSelector, path: string): Promise<FilesPanelRemoveResult> {
-    const aim = this.filesAim(sel);
-    if (!('target' in aim)) return aim;
-    const r = await aim.panel.remove(aim.target, path);
-    if (r.ok && 'host' in sel) this.bookmarks.gone(sel.host, path);
-    return r;
-  }
-
-  /** The most an upload's body may be, for the server to stop reading at. 0 with no panel. */
-  filesMaxTransfer(): number {
-    return this.filesPanel?.maxTransferBytes ?? 0;
-  }
-
-  async filesUpload(sel: FilesSelector, path: string, data: Uint8Array, overwrite: boolean): Promise<FilesPanelUploadResult> {
-    const aim = this.filesAim(sel);
-    return 'target' in aim ? aim.panel.upload(aim.target, path, data, overwrite ? { overwrite } : {}) : aim;
-  }
-
-  async filesDownload(sel: FilesSelector, path: string): Promise<FilesPanelDownloadResult> {
-    const aim = this.filesAim(sel);
-    return 'target' in aim ? aim.panel.download(aim.target, path) : aim;
-  }
-
-  async filesSearch(
-    sel: FilesSelector,
-    query: string,
-    under?: string
-  ): Promise<FilesPanelSearchResult | { ok: false; error: string }> {
-    const aim = this.filesAim(sel);
-    return 'target' in aim ? aim.panel.search(aim.target, query, under) : aim;
-  }
-
-  filesBookmarks(): FilesPanelBookmarksResult {
-    return this.bookmarks.list();
-  }
-
-  filesBookmark(op: BookmarkOp): FilesPanelBookmarksResult {
-    return this.bookmarks.apply(op);
   }
 
   /**
@@ -4523,24 +3963,6 @@ function flagsOf(topics: Topic[]): string {
         `${t.id}${t.live ? 'L' : ''}${t.asking ? 'A' : ''}${t.running ? 'R' : ''}${t.dir ? `@${t.dir.host ?? ''}:${t.dir.path}` : ''}${t.agent ? `=${t.agent.id}${t.agent.canFork === false ? '!f' : t.agent.canFork === true ? '+f' : ''}${t.agent.reconnect ? '+r' : ''}` : ''}`
     )
     .join(',');
-}
-
-/** One agent's starting folder, listed afresh; undefined when it failed or took past `LAUNCH_LIST_WAIT_MS`. */
-async function listRoot(
-  browse: (ref: ConversationRef, opts: { agent: string; atRoot: true; refresh: true }) => Promise<WorkdirBrowseResult>,
-  ref: ConversationRef,
-  agent: string
-): Promise<WorkdirScreen | undefined> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<undefined>((resolve) => {
-    timer = setTimeout(() => resolve(undefined), LAUNCH_LIST_WAIT_MS);
-  });
-  try {
-    const res = await Promise.race([browse(ref, { agent, atRoot: true, refresh: true }).catch(() => undefined), late]);
-    return res?.ok && !res.screen.error ? res.screen : undefined;
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 export { inlineImageType } from './file-kinds.js';

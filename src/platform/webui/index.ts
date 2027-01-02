@@ -220,7 +220,7 @@ export function createWebuiAdapter(instance: WebuiInstance, opts?: WebuiAdapterO
   // After the transcripts: a kept file is served only while a restored message still shows it.
   room.useDownloads(diskDownloadStore(path.join(configDir(), `webui-downloads-${instance.id}.json`), uploads));
   // The file window's bookmarks, per instance like the topic list: kept here so every device shows the same ones.
-  room.useBookmarks(new BookmarkStore(path.join(configDir(), `webui-bookmarks-${instance.id}.json`)));
+  room.filesPanel.useBookmarks(new BookmarkStore(path.join(configDir(), `webui-bookmarks-${instance.id}.json`)));
   // Owned here because both ends of it are wired here: the server feeds it (a pane attaches on
   // every proxied handshake) and the room reads it (the switcher's terminal marker). Given the
   // command up front, since whether a session can be ended at all decides whether the page
@@ -1158,7 +1158,7 @@ function buildWorkbenchHost(room: WebRoom, instanceId: string): WorkbenchHost {
       if (address.channel === CHANNEL && address.thread) room.refreshWorkdir(address.thread);
     },
     useLivenessLookup: (lookup) => room.useLivenessLookup(lookup),
-    useGitPanel: (panel) => room.useGitPanel(panel),
+    useGitPanel: (panel) => room.gitPanel.useGitPanel(panel),
     useScheduleLookup: (lookup) => room.useScheduleLookup(lookup),
     useQuietGone: (gone) => room.useQuietGone(gone),
     useTopicDeleted: (deleted) => {
@@ -1169,7 +1169,7 @@ function buildWorkbenchHost(room: WebRoom, instanceId: string): WorkbenchHost {
         }
       });
     },
-    useSchedulePanel: (panel) => room.useSchedulePanel(panel),
+    useSchedulePanel: (panel) => room.schedulePanel.useSchedulePanel(panel),
     useGatewayPlugins: (panel) => room.useGatewayPlugins(panel),
     useGatewayPluginViews: (panel) => room.useGatewayPluginViews(panel),
     useGatewayPluginEntries: (panel) => room.useGatewayPluginEntries(panel),
@@ -1179,9 +1179,9 @@ function buildWorkbenchHost(room: WebRoom, instanceId: string): WorkbenchHost {
     useManagedTopicControl: (control) => room.useManagedTopicControl(control),
     useManagedTopicReveal: (reveal) => room.useManagedTopicReveal(reveal),
     managedTopicsChanged: () => room.managedTopicsChanged(),
-    useSkillsPanel: (panel) => room.useSkillsPanel(panel),
-    useHistoryPanel: (panel) => room.useHistoryPanel(panel),
-    useFilesPanel: (panel) => room.useFilesPanel(panel),
+    useSkillsPanel: (panel) => room.skillsPanel.useSkillsPanel(panel),
+    useHistoryPanel: (panel) => room.historyPanel.useHistoryPanel(panel),
+    useFilesPanel: (panel) => room.filesPanel.useFilesPanel(panel),
     useInstructionsPanel: (panel) => room.useInstructionsPanel(panel),
     useIdleReclaim: (reclaim) => room.useIdleReclaim(reclaim),
     useBackgroundTasks: (panel) => room.useBackgroundTasks(panel),
@@ -1190,10 +1190,10 @@ function buildWorkbenchHost(room: WebRoom, instanceId: string): WorkbenchHost {
     useAgentCatalog: (lookup) => room.useAgentCatalog(lookup),
     agentsChanged: () => room.agentsChanged(),
     useTopicSetup: (setup) => room.useTopicSetup(setup),
-    useWorkdirBrowser: (browse) => room.useWorkdirBrowser(browse),
-    useWorkdirCreator: (create) => room.useWorkdirCreator(create),
-    useModelPicker: (picker) => room.useModelPicker(picker),
-    useOptionPicker: (picker) => room.useOptionPicker(picker),
+    useWorkdirBrowser: (browse) => room.launchPanel.useWorkdirBrowser(browse),
+    useWorkdirCreator: (create) => room.launchPanel.useWorkdirCreator(create),
+    useModelPicker: (picker) => room.optionPanel.useModelPicker(picker),
+    useOptionPicker: (picker) => room.optionPanel.useOptionPicker(picker),
     useTurnChanges: (panel) => room.useTurnChanges(panel),
     useVoiceTranscriber: (transcriber) => room.useVoiceTranscriber(transcriber),
     attachTurnChanges: (address, entry, reply) => {

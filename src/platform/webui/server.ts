@@ -109,7 +109,8 @@ import {
 import { ABSOLUTE_PATH, BOOKMARK_HOST } from './bookmarks.js';
 import { inlineImageType, readableKind } from './file-kinds.js';
 import { MAX_READ_BYTES, renderReading } from './reading.js';
-import { PAGE_DEFAULT_LIMIT, PAGE_MAX_LIMIT, type FilesSelector, type WebRoom, type WebuiInstance } from './room.js';
+import type { FilesSelector } from './panels/files.js';
+import { PAGE_DEFAULT_LIMIT, PAGE_MAX_LIMIT, type WebRoom, type WebuiInstance } from './room.js';
 import type { SsoRefusal, WebSso } from './sso.js';
 import { proxyRequest, proxyUpgrade, type UpstreamSet } from './terminal-proxy.js';
 import type { TerminalSessions } from './terminal-sessions.js';
@@ -798,7 +799,7 @@ function servedPage(ctx: Ctx): ServedPage {
     ctx.instance.id,
     ctx.bootPlugins,
     undefined,
-    ctx.room.hasHistory(),
+    ctx.room.historyPanel.hasHistory(),
     ctx.usage !== undefined,
   ] as const;
   const key = JSON.stringify(args);
@@ -1194,10 +1195,10 @@ async function createTopic({ req, res }: Req, ctx: Ctx): Promise<void> {
         return send(req, res, 409, { error: setup.error });
       }
       const enriched = ctx.room.topicList().find((t) => t.id === created.id) ?? created;
-      const launch = await ctx.room.launchData(created.id);
+      const launch = await ctx.room.launchPanel.launchData(created.id);
       return send(req, res, 201, { topic: enriched, agent: setup.agent, cwd: setup.cwd, ...launch });
     }
-    const launch = await ctx.room.launchData(created.id);
+    const launch = await ctx.room.launchPanel.launchData(created.id);
     send(req, res, 201, { topic: created, ...launch });
   } catch (e) {
     // The room evicts the oldest topic to make room, so reaching this means every topic is starred
@@ -1221,7 +1222,7 @@ async function setupTopic({ req, res }: Req, ctx: Ctx): Promise<void> {
 
 /** What a new topic offers (`WebRoom.launchSnapshot`); `?refresh=1` lists it again now. */
 async function launchSnapshot({ req, res, url }: Req, ctx: Ctx): Promise<void> {
-  send(req, res, 200, await ctx.room.launchSnapshot(url.searchParams.get('refresh') === '1'));
+  send(req, res, 200, await ctx.room.launchPanel.launchSnapshot(url.searchParams.get('refresh') === '1'));
 }
 
 /** The topic, agent and folder a directory listing is asked for; a string is why it is refused. */
@@ -1243,7 +1244,7 @@ async function browseTopicWorkdirs({ req, res, url }: Req, ctx: Ctx): Promise<vo
   const { topic, agent, dir } = q;
   const atRoot = url.searchParams.get('root') === '1';
   const refresh = url.searchParams.get('refresh') === '1';
-  const result = await ctx.room.browseWorkdir(topic, {
+  const result = await ctx.room.launchPanel.browseWorkdir(topic, {
     ...(agent !== undefined ? { agent } : {}),
     ...(dir !== undefined ? { dir } : {}),
     ...(atRoot ? { atRoot: true } : {}),
@@ -1255,7 +1256,7 @@ async function browseTopicWorkdirs({ req, res, url }: Req, ctx: Ctx): Promise<vo
 async function createTopicWorkdir({ req, res }: Req, ctx: Ctx): Promise<void> {
   const parsed = await readBody(req, res, CreateWorkdirRequestSchema);
   if (!parsed) return;
-  const result = await ctx.room.createWorkdir(parsed.topic ?? '', {
+  const result = await ctx.room.launchPanel.createWorkdir(parsed.topic ?? '', {
     ...(parsed.agent !== undefined ? { agent: parsed.agent } : {}),
     dir: parsed.dir,
     name: parsed.name,
@@ -1419,13 +1420,13 @@ async function backgroundTaskOutput({ req, res }: Req, ctx: Ctx): Promise<void> 
  * gateway has no tasks.
  */
 function scheduleList({ req, res }: Req, ctx: Ctx): void {
-  send(req, res, 200, ctx.room.schedules());
+  send(req, res, 200, ctx.room.schedulePanel.schedules());
 }
 
 function scheduleArchive({ req, res, url }: Req, ctx: Ctx): void {
   const offset = Number(url.searchParams.get('offset') ?? 0);
   if (!Number.isSafeInteger(offset) || offset < 0) return send(req, res, 400, { error: 'not an offset' });
-  send(req, res, 200, ctx.room.scheduleArchive(offset));
+  send(req, res, 200, ctx.room.schedulePanel.scheduleArchive(offset));
 }
 
 /**
@@ -1437,7 +1438,7 @@ function scheduleArchive({ req, res, url }: Req, ctx: Ctx): void {
 async function scheduleOp({ req, res }: Req, ctx: Ctx): Promise<void> {
   const parsed = await readBody(req, res, ScheduleOpRequestSchema);
   if (!parsed) return;
-  const result = ctx.room.scheduleOp(parsed.id, parsed.action, 'tags' in parsed ? parsed.tags : undefined);
+  const result = ctx.room.schedulePanel.scheduleOp(parsed.id, parsed.action, 'tags' in parsed ? parsed.tags : undefined);
   send(req, res, result.ok ? 200 : 400, result);
 }
 
@@ -1445,7 +1446,7 @@ async function scheduleOp({ req, res }: Req, ctx: Ctx): Promise<void> {
 function scheduleDetail({ req, res, url }: Req, ctx: Ctx): void {
   const id = ScheduleTaskId.safeParse(url.searchParams.get('id') ?? '');
   if (!id.success) return send(req, res, 400, { ok: false, error: 'not a task id' });
-  const result = ctx.room.scheduleDetail(id.data);
+  const result = ctx.room.schedulePanel.scheduleDetail(id.data);
   send(req, res, result.ok ? 200 : 404, result);
 }
 
@@ -1467,7 +1468,7 @@ function scheduleLog({ req, res, url }: Req, ctx: Ctx): void {
   if (!id.success) return refuse(400, 'not a task id');
   const stamp = url.searchParams.get('log') ?? '';
   if (!LOG_STAMP_RE.test(stamp)) return refuse(400, 'invalid log stamp');
-  const result = ctx.room.scheduleLog(id.data, stamp);
+  const result = ctx.room.schedulePanel.scheduleLog(id.data, stamp);
   if (!result.ok) return refuse(result.status, result.error);
   if (forReader) {
     const bytes = Buffer.from(result.content, 'utf8');
@@ -1491,13 +1492,13 @@ function scheduleLog({ req, res, url }: Req, ctx: Ctx): void {
 async function scheduleEdit({ req, res }: Req, ctx: Ctx): Promise<void> {
   const parsed = await readBody(req, res, ScheduleEditRequestSchema);
   if (!parsed) return;
-  const result = await ctx.room.scheduleEdit(parsed.id, parsed.edit);
+  const result = await ctx.room.schedulePanel.scheduleEdit(parsed.id, parsed.edit);
   send(req, res, result.ok ? 200 : 400, result);
 }
 
 /** What the new-task form offers. 404 when the daemon has no scheduled tasks, as a detail would be. */
 function scheduleForm({ req, res }: Req, ctx: Ctx): void {
-  const result = ctx.room.scheduleForm();
+  const result = ctx.room.schedulePanel.scheduleForm();
   send(req, res, result.ok ? 200 : 404, result);
 }
 
@@ -1508,7 +1509,7 @@ function scheduleForm({ req, res }: Req, ctx: Ctx): void {
 async function scheduleAdd({ req, res }: Req, ctx: Ctx): Promise<void> {
   const parsed = await readBody(req, res, ScheduleAddRequestSchema);
   if (!parsed) return;
-  const result = await ctx.room.scheduleAdd(parsed.task);
+  const result = await ctx.room.schedulePanel.scheduleAdd(parsed.task);
   send(req, res, result.ok ? 200 : 400, result);
 }
 
@@ -1521,16 +1522,16 @@ async function modelList({ req, res, url }: Req, ctx: Ctx): Promise<void> {
   const topic = url.searchParams.get('t') ?? '';
   // The task page names an agent instead: a task is not a topic, and its agent can change in the form.
   const agent = url.searchParams.get('agent') ?? '';
-  if (!topic && agent.length > 0 && agent.length <= 200) return send(req, res, 200, await ctx.room.modelsForAgent(agent));
+  if (!topic && agent.length > 0 && agent.length <= 200) return send(req, res, 200, await ctx.room.optionPanel.modelsForAgent(agent));
   if (!/^[0-9a-f]{8}$/.test(topic)) return send(req, res, 400, { error: 'not a topic id' });
-  send(req, res, 200, await ctx.room.models(topic));
+  send(req, res, 200, await ctx.room.optionPanel.models(topic));
 }
 
 /** Switch a topic's model. A refusal is `/model`'s own sentence, handed back to be shown. */
 async function modelChoose({ req, res }: Req, ctx: Ctx): Promise<void> {
   const parsed = await readBody(req, res, ModelChooseRequestSchema);
   if (!parsed) return;
-  const result = await ctx.room.chooseModel(parsed.topic, parsed.value);
+  const result = await ctx.room.optionPanel.chooseModel(parsed.topic, parsed.value);
   send(req, res, result.ok ? 200 : 409, result);
 }
 
@@ -1544,16 +1545,16 @@ async function optionList({ req, res, url }: Req, ctx: Ctx): Promise<void> {
   const peek = url.searchParams.get('peek') === '1';
   // A peek for a new topic the page has not opened yet names its agent instead.
   const agent = url.searchParams.get('agent') ?? '';
-  if (peek && !topic && agent.length > 0 && agent.length <= 200) return send(req, res, 200, await ctx.room.optionStatus('', agent));
+  if (peek && !topic && agent.length > 0 && agent.length <= 200) return send(req, res, 200, await ctx.room.optionPanel.optionStatus('', agent));
   if (!/^[0-9a-f]{8}$/.test(topic)) return send(req, res, 400, { error: 'not a topic id' });
-  send(req, res, 200, peek ? await ctx.room.optionStatus(topic) : await ctx.room.options(topic));
+  send(req, res, 200, peek ? await ctx.room.optionPanel.optionStatus(topic) : await ctx.room.optionPanel.options(topic));
 }
 
 /** Set one of a topic's settings. A refusal is the agent's (or the daemon's) sentence, handed back to be shown. */
 async function optionChoose({ req, res }: Req, ctx: Ctx): Promise<void> {
   const parsed = await readBody(req, res, OptionChooseRequestSchema);
   if (!parsed) return;
-  const result = await ctx.room.chooseOption(parsed.topic, parsed.id, parsed.value);
+  const result = await ctx.room.optionPanel.chooseOption(parsed.topic, parsed.id, parsed.value);
   send(req, res, result.ok ? 200 : 409, result);
 }
 
@@ -1645,11 +1646,11 @@ async function turnChangesFile({ req, res, url }: Req, ctx: Ctx): Promise<void> 
  * gateway has no skills.
  */
 function skillsList({ req, res }: Req, ctx: Ctx): void {
-  send(req, res, 200, ctx.room.skills());
+  send(req, res, 200, ctx.room.skillsPanel.skills());
 }
 
 function skillSearches({ req, res }: Req, ctx: Ctx): void {
-  send(req, res, 200, ctx.room.skillSearches());
+  send(req, res, 200, ctx.room.skillsPanel.skillSearches());
 }
 
 /**
@@ -1662,7 +1663,7 @@ function skillSearches({ req, res }: Req, ctx: Ctx): void {
 async function skillsOp({ req, res }: Req, ctx: Ctx): Promise<void> {
   const parsed = await readBody(req, res, SkillOpRequestSchema);
   if (!parsed) return;
-  const result = await ctx.room.skillOp(parsed);
+  const result = await ctx.room.skillsPanel.skillOp(parsed);
   send(req, res, result.ok ? 200 : 400, result);
 }
 
@@ -1680,7 +1681,7 @@ async function gitStatusView({ req, res, url }: Req, ctx: Ctx): Promise<void> {
     ...(base ? { base } : {}),
   });
   if (!parsed.ok) return send(req, res, 400, { error: parsed.error });
-  send(req, res, 200, await ctx.room.gitStatus(topic, parsed.value.mode, parsed.value.base));
+  send(req, res, 200, await ctx.room.gitPanel.gitStatus(topic, parsed.value.mode, parsed.value.base));
 }
 
 /** One file's two sides and patch, for the diff. The path is checked again in git-panel.ts. */
@@ -1694,14 +1695,14 @@ async function gitFileView({ req, res, url }: Req, ctx: Ctx): Promise<void> {
     path: url.searchParams.get('path') ?? '',
   });
   if (!parsed.ok) return send(req, res, 400, { error: parsed.error });
-  send(req, res, 200, await ctx.room.gitFile(topic, parsed.value.mode, parsed.value.base, parsed.value.path));
+  send(req, res, 200, await ctx.room.gitPanel.gitFile(topic, parsed.value.mode, parsed.value.base, parsed.value.path));
 }
 
 /** The branches a base may name, for the git window's picker. */
 async function gitBranchesView({ req, res, url }: Req, ctx: Ctx): Promise<void> {
   const topic = url.searchParams.get('t') ?? '';
   if (!TOPIC_ID.test(topic)) return send(req, res, 400, { error: 'not a topic id' });
-  send(req, res, 200, await ctx.room.gitBranches(topic));
+  send(req, res, 200, await ctx.room.gitPanel.gitBranches(topic));
 }
 
 /** One page of the history, newest first. A page past the end is an empty page, not an error. */
@@ -1710,7 +1711,7 @@ async function gitLogView({ req, res, url }: Req, ctx: Ctx): Promise<void> {
   if (!TOPIC_ID.test(topic)) return send(req, res, 400, { error: 'not a topic id' });
   const parsed = parseBody(GitLogQuerySchema, { skip: url.searchParams.get('skip') ?? '0' });
   if (!parsed.ok) return send(req, res, 400, { error: parsed.error });
-  send(req, res, 200, await ctx.room.gitLog(topic, parsed.value.skip));
+  send(req, res, 200, await ctx.room.gitPanel.gitLog(topic, parsed.value.skip));
 }
 
 /** One commit and the files it changed. The sha is resolved and the list checked in git-panel.ts. */
@@ -1719,7 +1720,7 @@ async function gitCommitView({ req, res, url }: Req, ctx: Ctx): Promise<void> {
   if (!TOPIC_ID.test(topic)) return send(req, res, 400, { error: 'not a topic id' });
   const parsed = parseBody(GitCommitQuerySchema, { sha: url.searchParams.get('sha') ?? '' });
   if (!parsed.ok) return send(req, res, 400, { error: parsed.error });
-  send(req, res, 200, await ctx.room.gitCommit(topic, parsed.value.sha));
+  send(req, res, 200, await ctx.room.gitPanel.gitCommit(topic, parsed.value.sha));
 }
 
 /** One file of one commit, from its parent's version to the commit's. */
@@ -1731,7 +1732,7 @@ async function gitCommitFileView({ req, res, url }: Req, ctx: Ctx): Promise<void
     path: url.searchParams.get('path') ?? '',
   });
   if (!parsed.ok) return send(req, res, 400, { error: parsed.error });
-  send(req, res, 200, await ctx.room.gitCommitFile(topic, parsed.value.sha, parsed.value.path));
+  send(req, res, 200, await ctx.room.gitPanel.gitCommitFile(topic, parsed.value.sha, parsed.value.path));
 }
 
 /** How many conversations one page may carry. The store's own ceiling; a page asks for 50. */
@@ -1753,7 +1754,7 @@ function historyList({ req, res, url }: Req, ctx: Ctx): void {
   if (raw && (!Number.isInteger(limit) || limit < 1 || limit > HISTORY_PAGE_MAX)) {
     return send(req, res, 400, { error: `limit must be 1..${HISTORY_PAGE_MAX}` });
   }
-  send(req, res, 200, ctx.room.historyPage({ ...(before ? { before } : {}), ...(raw ? { limit } : {}) }));
+  send(req, res, 200, ctx.room.historyPanel.historyPage({ ...(before ? { before } : {}), ...(raw ? { limit } : {}) }));
 }
 
 /**
@@ -1765,7 +1766,7 @@ function historySearch({ req, res, url }: Req, ctx: Ctx): void {
   if (!q) return send(req, res, 400, { error: 'a search needs a word to look for' });
   if (q.length > 200) return send(req, res, 400, { error: 'that search is too long' });
   try {
-    send(req, res, 200, ctx.room.historySearch(q));
+    send(req, res, 200, ctx.room.historyPanel.historySearch(q));
   } catch (e) {
     send(req, res, 400, { error: e instanceof Error ? e.message : 'could not search the library' });
   }
@@ -1782,7 +1783,7 @@ function historyRead(rq: Req, ctx: Ctx): void {
   const raw = url.searchParams.get('id') ?? '';
   if (!/^\d{1,15}$/.test(raw)) return send(req, res, 400, { error: 'not a conversation id' });
   try {
-    send(req, res, 200, ctx.room.historyRead(Number(raw)));
+    send(req, res, 200, ctx.room.historyPanel.historyRead(Number(raw)));
   } catch (e) {
     send(req, res, 404, { error: e instanceof Error ? e.message : 'no such conversation' });
   }
@@ -1792,7 +1793,7 @@ function historyReadTopic({ req, res, url }: Req, ctx: Ctx, topic: string): void
   if (url.searchParams.has('id')) return send(req, res, 400, { error: 'name exactly one of id and topic' });
   if (!TOPIC_ID.test(topic)) return send(req, res, 400, { error: 'not a topic id' });
   try {
-    const read = ctx.room.historyReadTopic(topic);
+    const read = ctx.room.historyPanel.historyReadTopic(topic);
     if (read) send(req, res, 200, read);
     else send(req, res, 404, { error: 'no conversation was recorded in that topic' });
   } catch (e) {
@@ -2178,7 +2179,7 @@ function bodySelector(body: { topic?: string; host?: string }): FilesSelector {
 /** The machines the window can switch between, each with what it reaches there. */
 async function filesHosts({ req, res }: Req, ctx: Ctx): Promise<void> {
   if (!filesOn(ctx)) return send(req, res, 404, { error: 'no such route' });
-  const r = await ctx.room.filesHosts();
+  const r = await ctx.room.filesPanel.filesHosts();
   send(req, res, r.ok ? 200 : 400, r);
 }
 
@@ -2187,7 +2188,7 @@ async function filesList({ req, res, url }: Req, ctx: Ctx): Promise<void> {
   if (!filesOn(ctx)) return send(req, res, 404, { error: 'no such route' });
   const q = filesQuery(url);
   if ('error' in q) return send(req, res, 400, q);
-  const r = await ctx.room.filesList(q.sel, q.path);
+  const r = await ctx.room.filesPanel.filesList(q.sel, q.path);
   send(req, res, r.ok ? 200 : 400, r);
 }
 
@@ -2197,7 +2198,7 @@ async function filesRead({ req, res, url }: Req, ctx: Ctx): Promise<void> {
   const q = filesQuery(url);
   if ('error' in q) return send(req, res, 400, q);
   const preview = url.searchParams.get('preview') === '1';
-  const r = await ctx.room.filesRead(q.sel, q.path, preview);
+  const r = await ctx.room.filesPanel.filesRead(q.sel, q.path, preview);
   send(req, res, r.ok ? 200 : 400, r);
 }
 
@@ -2214,7 +2215,7 @@ async function filesSearch({ req, res, url }: Req, ctx: Ctx): Promise<void> {
   if (q.length > 200) return send(req, res, 400, { error: 'that search is too long' });
   const under = url.searchParams.get('under') ?? undefined;
   if (under !== undefined && under.length > 4096) return send(req, res, 400, { error: 'that path is too long' });
-  const r = await ctx.room.filesSearch(sel, q, under);
+  const r = await ctx.room.filesPanel.filesSearch(sel, q, under);
   send(req, res, r.ok ? 200 : 400, r);
 }
 
@@ -2227,7 +2228,7 @@ async function filesWrite({ req, res }: Req, ctx: Ctx): Promise<void> {
   if (!filesOn(ctx)) return send(req, res, 404, { error: 'no such route' });
   const parsed = await readBody(req, res, FilesWriteRequestSchema);
   if (!parsed) return;
-  const r = await ctx.room.filesWrite(
+  const r = await ctx.room.filesPanel.filesWrite(
     bodySelector(parsed),
     parsed.path,
     parsed.text,
@@ -2249,7 +2250,7 @@ async function filesCreate({ req, res }: Req, ctx: Ctx): Promise<void> {
   if (!filesOn(ctx)) return send(req, res, 404, { error: 'no such route' });
   const parsed = await readBody(req, res, FilesCreateRequestSchema);
   if (!parsed) return;
-  const r = await ctx.room.filesCreate(bodySelector(parsed), parsed.path, parsed.dir === true);
+  const r = await ctx.room.filesPanel.filesCreate(bodySelector(parsed), parsed.path, parsed.dir === true);
   send(req, res, r.ok ? 200 : 400, r);
 }
 
@@ -2258,7 +2259,7 @@ async function filesRename({ req, res }: Req, ctx: Ctx): Promise<void> {
   if (!filesOn(ctx)) return send(req, res, 404, { error: 'no such route' });
   const parsed = await readBody(req, res, FilesRenameRequestSchema);
   if (!parsed) return;
-  const r = await ctx.room.filesRename(bodySelector(parsed), parsed.from, parsed.to);
+  const r = await ctx.room.filesPanel.filesRename(bodySelector(parsed), parsed.from, parsed.to);
   send(req, res, r.ok ? 200 : 400, r);
 }
 
@@ -2267,7 +2268,7 @@ async function filesRemove({ req, res }: Req, ctx: Ctx): Promise<void> {
   if (!filesOn(ctx)) return send(req, res, 404, { error: 'no such route' });
   const parsed = await readBody(req, res, FilesRemoveRequestSchema);
   if (!parsed) return;
-  const r = await ctx.room.filesRemove(bodySelector(parsed), parsed.path);
+  const r = await ctx.room.filesPanel.filesRemove(bodySelector(parsed), parsed.path);
   send(req, res, r.ok ? 200 : 400, r);
 }
 
@@ -2282,9 +2283,9 @@ async function filesUpload({ req, res, url }: Req, ctx: Ctx): Promise<void> {
   const q = filesQuery(url);
   if ('error' in q) return send(req, res, 400, q);
   if (!q.path) return send(req, res, 400, { error: 'an upload needs a path' });
-  const data = await readRaw(req, res, (why) => logRefused(req, `refused — ${why}`), ctx.room.filesMaxTransfer());
+  const data = await readRaw(req, res, (why) => logRefused(req, `refused — ${why}`), ctx.room.filesPanel.filesMaxTransfer());
   if (!data) return;
-  const r = await ctx.room.filesUpload(q.sel, q.path, data, url.searchParams.get('overwrite') === '1');
+  const r = await ctx.room.filesPanel.filesUpload(q.sel, q.path, data, url.searchParams.get('overwrite') === '1');
   send(req, res, r.ok ? 200 : 'conflict' in r ? 409 : 400, r);
 }
 
@@ -2297,7 +2298,7 @@ async function filesDownload({ req, res, url }: Req, ctx: Ctx): Promise<void> {
   if (!filesOn(ctx)) return send(req, res, 404, { error: 'no such route' });
   const q = filesQuery(url);
   if ('error' in q) return send(req, res, 400, q);
-  const r = await ctx.room.filesDownload(q.sel, q.path);
+  const r = await ctx.room.filesPanel.filesDownload(q.sel, q.path);
   if (!r.ok) return send(req, res, 400, r);
   if (url.searchParams.get('check') === '1') return send(req, res, 200, { ok: true, name: r.name, size: r.size });
   res.writeHead(200, {
@@ -2319,7 +2320,7 @@ async function filesDownload({ req, res, url }: Req, ctx: Ctx): Promise<void> {
 /** The bookmarks, every machine's, as the server keeps them for every device. */
 function filesBookmarks({ req, res }: Req, ctx: Ctx): void {
   if (!filesOn(ctx)) return send(req, res, 404, { error: 'no such route' });
-  send(req, res, 200, ctx.room.filesBookmarks());
+  send(req, res, 200, ctx.room.filesPanel.filesBookmarks());
 }
 
 /** Add or remove one bookmark; the answer is the whole list after the change. */
@@ -2327,7 +2328,7 @@ async function filesBookmark({ req, res }: Req, ctx: Ctx): Promise<void> {
   if (!filesOn(ctx)) return send(req, res, 404, { error: 'no such route' });
   const parsed = await readBody(req, res, FilesBookmarkRequestSchema);
   if (!parsed) return;
-  const r = ctx.room.filesBookmark({
+  const r = ctx.room.filesPanel.filesBookmark({
     op: parsed.op,
     host: parsed.host,
     path: parsed.path,
