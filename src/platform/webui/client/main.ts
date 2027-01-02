@@ -29,6 +29,7 @@ import {
 } from './features/topic/editor/index.js';
 import { LaunchCache, type LaunchSnapshot } from './features/topic/launch-cache.js';
 import { stClock } from './features/topic/status/index.js';
+import { offlineMarks } from './components/agentpicker/index.js';
 import type { AskFormDrafts } from './features/topic/transcript/ask-form.js';
 import type {
   HandoffAction,
@@ -2522,6 +2523,10 @@ function buildGatewayPluginsDeps(rt: AppRuntime): BuiltinPluginsDeps['gatewayPlu
     notify: (msg) => rt.shell.notify(msg),
     closeSide: () => rt.shell.setPartVisible('secondary', false),
     refreshViewTitles: () => rt.shell.refreshViewTitles(),
+    getAgentCatalog: () => rt.state.launchCache.agents(),
+    loadAgentCatalog: () => refreshLaunch(rt),
+    getOfflineMarks: () => offlineMarks(rt.state.offline, stClock),
+    getIcons: () => rt.icons,
   };
 }
 

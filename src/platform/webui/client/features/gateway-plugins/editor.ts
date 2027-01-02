@@ -13,10 +13,27 @@ import type {
 import { icon, isKnownIconName } from '../../../icons.js';
 import { html, nothing, render, type TemplateResult } from '../../base/html.js';
 import { DisposableStore, toDisposable } from '../../base/lifecycle.js';
-import { openConfirmDialog, renderEmptyState, renderNotice, renderStatusDot, renderTag } from '../../components/index.js';
+import type { OfflineMarks } from '../../components/agentpicker/index.js';
+import {
+  openConfirmDialog,
+  renderEmptyState,
+  renderNotice,
+  renderStatusDot,
+  renderTag,
+  type FhComboboxElement,
+} from '../../components/index.js';
+import type { IconSet } from '../../components/shared.js';
 import { getLocale, onLocaleChange, t as tr } from '../../i18n/index.js';
+import { AgentModels, type AgentModelChoices } from '../../services/agent-models.js';
 import { GATEWAY_PLUGIN_LOG_LIMIT, renderLogsSection } from './logs-section.js';
-import { renderSaveBar, renderSettingsSection, SettingsDraftModel, type SettingDraftValue } from './settings-form.js';
+import {
+  renderSaveBar,
+  renderSettingsSection,
+  resolveModelTargetAgent,
+  SettingsDraftModel,
+  type SettingDraftValue,
+  type SettingsFormRuntime,
+} from './settings-form.js';
 import type { GatewayPluginSaveOutcome, GatewayPluginsStore } from './store.js';
 import {
   GATEWAY_PLUGIN_VIEW_EDITOR_KIND,
@@ -29,6 +46,14 @@ import {
 import { pluginViewPanelId } from './view-placement.js';
 import type { PluginContext } from '../../plugins/api.js';
 import { stateLabel, stateTone } from './view.js';
+
+const EMPTY_OFFLINE_MARKS: OfflineMarks = {
+  offSince: () => 0,
+  offWhen: () => '',
+  offTitle: () => '',
+};
+
+const EMPTY_ICONS: IconSet = { icon: {} };
 
 function formatRetryText(nextRetryAt: number | undefined, nowMs: number): string | null {
   if (nextRetryAt === undefined) return null;
@@ -342,6 +367,9 @@ export class GatewayPluginEditor implements GatewayPluginPanelComponent {
   private readonly _store: GatewayPluginsStore;
   private readonly _deps: GatewayPluginsPluginDeps;
   private readonly _ctx: PluginContext | null;
+  private readonly _agentModels: AgentModels | null;
+  private readonly _modelLists = new Map<string, AgentModelChoices | 'loading'>();
+  private _catalogLoading = false;
   private readonly _extraSections: readonly GatewayPluginPageSection[];
   private readonly _disposables = new DisposableStore();
   private _panelCtx: GatewayPluginPanelInitContext | null = null;
@@ -364,6 +392,7 @@ export class GatewayPluginEditor implements GatewayPluginPanelComponent {
     this._store = store;
     this._deps = deps;
     this._ctx = ctx ?? null;
+    this._agentModels = ctx ? new AgentModels(ctx.api) : null;
     this._doc = deps.doc ?? document;
     this._win = deps.win ?? (this._doc.defaultView ?? window);
     this._extraSections = deps.sections ?? [];
@@ -541,6 +570,7 @@ export class GatewayPluginEditor implements GatewayPluginPanelComponent {
       } else if (replaceModel) {
         this._model = null;
       }
+      this._maybeLoadAgentCatalog();
       this._syncRetryTimer();
       this._updateTitle();
       this._paint();
@@ -574,6 +604,7 @@ export class GatewayPluginEditor implements GatewayPluginPanelComponent {
   private _handleInput(item: Parameters<SettingsDraftModel['setValue']>[0], val: SettingDraftValue): void {
     if (!this._model) return;
     this._model.setValue(item, val);
+    if (item.kind === 'agent') this._refreshLinkedOpenModels(item.key);
     this._updateTitle();
     this._paint();
   }
@@ -614,7 +645,72 @@ export class GatewayPluginEditor implements GatewayPluginPanelComponent {
   private _handleToggleItem(settingKey: string): void {
     if (!this._model) return;
     this._model.toggleItem(settingKey);
+    if (this._model.isItemOpen(settingKey)) {
+      const item = this._model.findItem(settingKey);
+      if (item?.kind === 'model') {
+        const agent = resolveModelTargetAgent(item, this._model, this._deps.getAgentCatalog?.() ?? null);
+        if (agent) this._wantModels(agent);
+      }
+    }
     this._paint();
+  }
+
+  private _maybeLoadAgentCatalog(): void {
+    if (!this._model || this._catalogLoading || !this._deps.loadAgentCatalog) return;
+    if (this._deps.getAgentCatalog?.()) return;
+    const needsCatalog = this._model
+      .baseline()
+      .groups.some((g) => g.items.some((i) => i.kind === 'agent' || i.kind === 'agents' || i.kind === 'model'));
+    if (!needsCatalog) return;
+    this._catalogLoading = true;
+    void this._deps.loadAgentCatalog().finally(() => {
+      this._catalogLoading = false;
+      if (!this._disposed) this._paint();
+    });
+  }
+
+  private _refreshLinkedOpenModels(agentSettingKey: string): void {
+    if (!this._model) return;
+    const catalog = this._deps.getAgentCatalog?.() ?? null;
+    for (const group of this._model.baseline().groups) {
+      for (const candidate of group.items) {
+        if (candidate.kind !== 'model' || !this._model.isItemOpen(candidate.key)) continue;
+        const refs =
+          typeof candidate.agentSetting === 'string'
+            ? [candidate.agentSetting]
+            : (candidate.agentSetting ?? []);
+        if (!refs.includes(agentSettingKey)) continue;
+        const agent = resolveModelTargetAgent(candidate, this._model, catalog);
+        if (agent) this._wantModels(agent);
+      }
+    }
+  }
+
+  private _wantModels(agent: string): void {
+    if (!agent || !this._agentModels) return;
+    const known = this._modelLists.get(agent);
+    if (known === 'loading' || known?.ok) return;
+    this._modelLists.set(agent, 'loading');
+    this._paint();
+    void this._agentModels.choices(agent).then((list) => {
+      if (this._disposed) return;
+      this._modelLists.set(agent, list);
+      this._paint();
+      const active = this._doc.activeElement;
+      if (list.ok && active?.classList.contains('fh-gwp-model-input')) {
+        active.closest<FhComboboxElement>('fh-combobox')?.open();
+      }
+    });
+  }
+
+  private _settingsRuntime(): SettingsFormRuntime {
+    return {
+      agentCatalog: this._deps.getAgentCatalog?.() ?? null,
+      offline: this._deps.getOfflineMarks?.() ?? EMPTY_OFFLINE_MARKS,
+      icons: this._deps.getIcons?.() ?? EMPTY_ICONS,
+      modelChoices: (agent) => this._modelLists.get(agent),
+      wantModels: (agent) => this._wantModels(agent),
+    };
   }
 
   private _handleListFieldInput(
@@ -772,7 +868,7 @@ export class GatewayPluginEditor implements GatewayPluginPanelComponent {
               onDiscard: () => this._handleDiscard(),
               onUseCurrent: () => this._handleUseCurrent(),
               onKeepMine: () => this._handleKeepMine(),
-            })}
+            }, this._settingsRuntime())}
             ${this._renderExtraSections(detail)}
             ${renderDevInfoSection(
               detail,

@@ -142,11 +142,25 @@ interface MockBackend {
   postHandler: (body: Record<string, unknown>) => Promise<{ status: number; body: unknown }>;
   postCalls: Record<string, unknown>[];
   entries?: unknown[];
+  modelsByAgent?: Record<
+    string,
+    { ok: true; options: { value: string; name?: string }[] } | { ok: false; reason?: string; text?: string }
+  >;
+  modelCalls?: string[];
 }
 
 function makeHarness(
   backend: MockBackend,
-  opts: { lazy?: boolean; now?: () => number; extraSections?: boolean; withDock?: boolean } = {},
+  opts: {
+    lazy?: boolean;
+    now?: () => number;
+    extraSections?: boolean;
+    withDock?: boolean;
+    agentCatalog?: {
+      current: string;
+      groups: { name: string; agents: { id: string; kind?: string; harness?: string; model?: string }[] }[];
+    } | null;
+  } = {},
 ) {
   document.body.innerHTML = '<div id="workbench-root"></div>';
   const registry = new ContributionRegistry();
@@ -191,6 +205,12 @@ function makeHarness(
         const id = new URL(path, 'http://localhost/').searchParams.get('id') ?? '';
         const found = backend.logs.get(id) ?? { pluginId: id, entries: [] };
         return { ok: true, ...found } as unknown as T;
+      }
+      if (path.startsWith('/api/models?')) {
+        const agent = new URL(path, 'http://localhost/').searchParams.get('agent') ?? '';
+        backend.modelCalls?.push(agent);
+        const reply = backend.modelsByAgent?.[agent] ?? { ok: false, reason: 'none', text: 'No models' };
+        return reply as unknown as T;
       }
       throw new Error(`Unexpected GET ${path}`);
   };
@@ -272,6 +292,7 @@ function makeHarness(
     now: opts.now,
     onBadgeChange: () => registry.refreshActivityBadges(),
     isDesktop: () => true,
+    ...(opts.agentCatalog !== undefined ? { getAgentCatalog: () => opts.agentCatalog ?? null } : {}),
     ...(dockAdapter ? { dock: dockAdapter } : {}),
     ...(opts.extraSections
       ? {
@@ -1421,6 +1442,298 @@ describe('page.dom.plugins: gateway plugins management page', () => {
     expect(reasonBanner.textContent).toContain('process exited with code 1');
     expect(svcDiag.textContent).toContain('auth.core has no provider');
     expect(cliDiag.textContent).toContain('demo-cli collides');
+
+    h.dispose();
+  });
+
+  it('selects single agent, multi-agent CSV, and linked model with manual fallback', async () => {
+    const plugin = sampleListItem({ id: 'picker.demo', name: 'Picker Demo' });
+    const settings: GatewayPluginSettingsView = {
+      revision: 1,
+      groups: [
+        {
+          name: 'Roles',
+          items: [
+            {
+              key: 'roles.main.agent',
+              title: 'Main Agent',
+              group: 'Roles',
+              type: 'string',
+              kind: 'agent',
+              secret: false,
+              default: '',
+              value: 'alpha',
+              isDefault: false,
+              emptyLabel: { default: 'Use default', 'zh-CN': '使用默认' },
+            },
+            {
+              key: 'roles.main.model',
+              title: 'Main Model',
+              group: 'Roles',
+              type: 'string',
+              kind: 'model',
+              agentSetting: 'roles.main.agent',
+              secret: false,
+              default: '',
+              value: '',
+              isDefault: true,
+              emptyLabel: { default: 'Follow Main Agent', 'zh-CN': '跟随主 Agent' },
+            },
+            {
+              key: 'proxy.allowed_agents',
+              title: 'Allowed Agents',
+              group: 'Roles',
+              type: 'string',
+              kind: 'agents',
+              secret: false,
+              default: '',
+              value: '',
+              isDefault: true,
+            },
+          ],
+        },
+      ],
+    };
+    const backend: MockBackend = {
+      list: [plugin],
+      details: new Map([[plugin.id, { plugin, settings }]]),
+      logs: new Map(),
+      postHandler: async () => ({
+        status: 200,
+        body: { ok: true, status: 'applied', revision: 2, message: 'Saved' },
+      }),
+      postCalls: [],
+      modelCalls: [],
+      modelsByAgent: {
+        alpha: { ok: true, options: [{ value: 'model-a1', name: 'Model A1' }] },
+        beta: { ok: false, reason: 'none', text: 'Not available' },
+      },
+    };
+    const catalog = {
+      current: 'alpha',
+      groups: [
+        {
+          name: 'local',
+          agents: [
+            { id: 'alpha', harness: 'codex' },
+            { id: 'beta', harness: 'claude' },
+            { id: 'gamma', harness: 'gemini' },
+          ],
+        },
+      ],
+    };
+    const h = makeHarness(backend, { agentCatalog: catalog });
+    await h.manager.activateAll();
+    h.events.emit('stream.state', { state: 'open' });
+    await flush();
+    document.querySelector<HTMLButtonElement>('.wb-activity-item[data-activity-id="gateway-plugins"]')!.click();
+    await flush();
+
+    const editor = document.querySelector('.fh-gwp-editor')!;
+    // Empty model row shows emptyLabel in summary
+    const modelRow = editor.querySelector('[data-setting-key="roles.main.model"]')!;
+    expect(modelRow.querySelector('.fh-gwp-row-summary')?.textContent?.trim()).toBe('Follow Main Agent');
+
+    // Open model row -> fetches models for alpha (linked via agentSetting)
+    modelRow.querySelector<HTMLButtonElement>('[data-gwp-row-toggle]')!.click();
+    await flush();
+    expect(backend.modelCalls).toContain('alpha');
+    expect(modelRow.querySelectorAll('datalist option').length).toBe(1);
+    expect(modelRow.querySelector<HTMLOptionElement>('datalist option')?.value).toBe('model-a1');
+
+    // Switch main agent to beta -> open model row fetches beta models (fails) -> manual input still works
+    const mainRow = editor.querySelector('[data-setting-key="roles.main.agent"]')!;
+    mainRow.querySelector<HTMLButtonElement>('[data-gwp-row-toggle]')!.click();
+    await flush();
+    mainRow.querySelector<HTMLButtonElement>('button[data-agent="beta"]')!.click();
+    await flush();
+    expect(backend.modelCalls).toContain('beta');
+    expect(modelRow.querySelector('.fh-gwp-model-hint')?.textContent).toContain('manually');
+    const modelInput = modelRow.querySelector<HTMLInputElement>('input[name="roles.main.model"]')!;
+    modelInput.value = 'custom-beta-model';
+    modelInput.dispatchEvent(new Event('input', { bubbles: true }));
+    await flush();
+
+    // Pick two agents in multi-agent picker -> saves CSV string
+    const multiRow = editor.querySelector('[data-setting-key="proxy.allowed_agents"]')!;
+    multiRow.querySelector<HTMLButtonElement>('[data-gwp-row-toggle]')!.click();
+    await flush();
+    multiRow.querySelector<HTMLButtonElement>('button[data-agent="alpha"]')!.click();
+    await flush();
+    multiRow.querySelector<HTMLButtonElement>('button[data-agent="gamma"]')!.click();
+    await flush();
+
+    editor.querySelector<HTMLButtonElement>('[data-gwp-save]')!.click();
+    await flush();
+    expect(backend.postCalls).toHaveLength(1);
+    expect(backend.postCalls[0]?.set).toEqual({
+      'roles.main.agent': 'beta',
+      'roles.main.model': 'custom-beta-model',
+      'proxy.allowed_agents': 'alpha,gamma',
+    });
+
+    h.dispose();
+  });
+
+  it('preserves missing saved agents with warning marks instead of silently clearing them', async () => {
+    const plugin = sampleListItem({ id: 'missing.demo', name: 'Missing Demo' });
+    const settings: GatewayPluginSettingsView = {
+      revision: 1,
+      groups: [
+        {
+          name: 'Roles',
+          items: [
+            {
+              key: 'roles.main.agent',
+              title: 'Main Agent',
+              group: 'Roles',
+              type: 'string',
+              kind: 'agent',
+              secret: false,
+              default: '',
+              value: 'retired-bot',
+              isDefault: false,
+            },
+            {
+              key: 'proxy.excluded_agents',
+              title: 'Excluded Agents',
+              group: 'Roles',
+              type: 'string',
+              kind: 'agents',
+              secret: false,
+              default: '',
+              value: 'ghost-a,alpha',
+              isDefault: false,
+            },
+          ],
+        },
+      ],
+    };
+    const backend: MockBackend = {
+      list: [plugin],
+      details: new Map([[plugin.id, { plugin, settings }]]),
+      logs: new Map(),
+      postHandler: async () => ({
+        status: 200,
+        body: { ok: true, status: 'applied', revision: 2, message: 'Saved' },
+      }),
+      postCalls: [],
+    };
+    const catalog = {
+      current: 'alpha',
+      groups: [{ name: 'local', agents: [{ id: 'alpha' }, { id: 'beta' }] }],
+    };
+    const h = makeHarness(backend, { agentCatalog: catalog });
+    await h.manager.activateAll();
+    h.events.emit('stream.state', { state: 'open' });
+    await flush();
+    document.querySelector<HTMLButtonElement>('.wb-activity-item[data-activity-id="gateway-plugins"]')!.click();
+    await flush();
+
+    const editor = document.querySelector('.fh-gwp-editor')!;
+    const mainRow = editor.querySelector('[data-setting-key="roles.main.agent"]')!;
+    // Summary keeps retired-bot and shows Not found tag
+    expect(mainRow.querySelector('.fh-gwp-row-summary')?.textContent).toContain('retired-bot');
+    expect(mainRow.querySelector('.fh-gwp-row-summary')?.textContent).toContain('Not found');
+    // Opening drawer shows warning without clearing value or marking form dirty
+    mainRow.querySelector<HTMLButtonElement>('[data-gwp-row-toggle]')!.click();
+    await flush();
+    expect(mainRow.querySelector('[data-gwp-missing-agent="retired-bot"]')).not.toBeNull();
+    expect(editor.querySelector('[data-gwp-save-bar]')).toBeNull();
+
+    // Multi-agent preserves ghost-a when toggling beta
+    const exclRow = editor.querySelector('[data-setting-key="proxy.excluded_agents"]')!;
+    exclRow.querySelector<HTMLButtonElement>('[data-gwp-row-toggle]')!.click();
+    await flush();
+    expect(exclRow.querySelector('[data-gwp-missing-agent="ghost-a"]')).not.toBeNull();
+    exclRow.querySelector<HTMLButtonElement>('button[data-agent="beta"]')!.click();
+    await flush();
+    editor.querySelector<HTMLButtonElement>('[data-gwp-save]')!.click();
+    await flush();
+    expect(backend.postCalls[0]?.set).toEqual({
+      'proxy.excluded_agents': 'ghost-a,alpha,beta',
+    });
+
+    h.dispose();
+  });
+
+  it('localizes enumLabels and shows shared emptyLabel on collapsed groups', async () => {
+    setLocale('zh-CN');
+    const plugin = sampleListItem({ id: 'i18n.demo', name: { default: 'I18n Demo', 'zh-CN': '中文演示' } });
+    const settings: GatewayPluginSettingsView = {
+      revision: 1,
+      groups: [
+        {
+          name: { default: 'Main Model & Effort', 'zh-CN': '主 Agent 的模型和思考强度' },
+          collapsed: true,
+          items: [
+            {
+              key: 'roles.main.model',
+              title: { default: 'Model', 'zh-CN': '模型' },
+              group: { default: 'Main Model & Effort', 'zh-CN': '主 Agent 的模型和思考强度' },
+              type: 'string',
+              kind: 'model',
+              secret: false,
+              default: '',
+              value: '',
+              isDefault: true,
+              emptyLabel: { default: 'Follow Main Agent', 'zh-CN': '跟随主 Agent' },
+            },
+            {
+              key: 'roles.main.effort',
+              title: { default: 'Effort', 'zh-CN': '思考强度' },
+              group: { default: 'Main Model & Effort', 'zh-CN': '主 Agent 的模型和思考强度' },
+              type: 'string',
+              enum: ['', 'low', 'medium', 'high'],
+              enumLabels: {
+                '': { default: 'Default', 'zh-CN': '默认' },
+                low: { default: 'Low', 'zh-CN': '低' },
+                medium: { default: 'Medium', 'zh-CN': '中' },
+                high: { default: 'High', 'zh-CN': '高' },
+              },
+              secret: false,
+              default: '',
+              value: '',
+              isDefault: true,
+              emptyLabel: { default: 'Follow Main Agent', 'zh-CN': '跟随主 Agent' },
+            },
+          ],
+        },
+      ],
+    };
+    const backend: MockBackend = {
+      list: [plugin],
+      details: new Map([[plugin.id, { plugin, settings }]]),
+      logs: new Map(),
+      postHandler: async () => ({ status: 200, body: { ok: true } }),
+      postCalls: [],
+    };
+    const h = makeHarness(backend);
+    await h.manager.activateAll();
+    h.events.emit('stream.state', { state: 'open' });
+    await flush();
+    document.querySelector<HTMLButtonElement>('.wb-activity-item[data-activity-id="gateway-plugins"]')!.click();
+    await flush();
+
+    const editor = document.querySelector('.fh-gwp-editor')!;
+    const group = editor.querySelector<HTMLElement>('.fh-gwp-group')!;
+    expect(group.dataset.settingGroup).toBe('Main Model & Effort');
+    expect(group.dataset.groupCollapsed).toBe('true');
+    // Collapsed group with all empty items sharing emptyLabel shows that label directly
+    expect(group.querySelector('[data-gwp-group-status]')?.textContent?.trim()).toBe('跟随主 Agent');
+
+    // Expand group and check localized enumLabels
+    group.querySelector<HTMLButtonElement>('[data-gwp-group-toggle]')!.click();
+    await flush();
+    const options = Array.from(group.querySelectorAll<HTMLOptionElement>('[data-setting-key="roles.main.effort"] option')).map(
+      (o) => [o.value, o.textContent?.trim()],
+    );
+    expect(options).toEqual([
+      ['', '默认'],
+      ['low', '低'],
+      ['medium', '中'],
+      ['high', '高'],
+    ]);
 
     h.dispose();
   });
