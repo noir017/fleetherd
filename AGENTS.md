@@ -83,7 +83,7 @@ or throws a sentence written for the user. Truncated and dropped items are logge
 **Nothing of the gateway's in the agent's prompt.** Agents read only user text—no gateway preamble,
 reminders, or instructions; capabilities arrive via harness MCP tools and a skill. Operator-approved
 exceptions (sub-agent update cards, failed-turn notice, `--forward`, waking bash task,
-cross-session messages, `connect` project context, super-agent behavioral instructions) are listed
+cross-session messages, `connect` project context, super-agent behavioral instructions and reports) are listed
 in `src/daemon/README.md`; adding one requires operator approval.
 
 **Compaction is the harness's.** The harness and adapter decide when/whether/how to compact; the

@@ -22,6 +22,13 @@ type fakeTopicState struct {
 	messages []sdk.TopicMessageItem
 }
 
+type fakeWorkTopic struct {
+	summary   sdk.TopicSummary
+	latest    *sdk.TopicTurnRecord
+	collapsed bool
+	line      string
+}
+
 type fakeGateway struct {
 	t *testing.T
 
@@ -33,6 +40,10 @@ type fakeGateway struct {
 	deliveries     []sdk.DeliverTopicMessageParams
 	ensureCalls    []sdk.EnsureTopicParams
 	openCalls      []sdk.OpenWorkSessionParams
+	workTopics     []*fakeWorkTopic
+	resetCalls     []sdk.ResetTopicSessionParams
+	sendFailLeft   int
+	primaryControl sdk.TopicControlStatus // what topics.get says of the primary topic; refused while empty
 	ensureFailLeft int
 	onNewApp       func(a *App)
 	triggerUpserts []sdk.UpsertTriggerParams
@@ -226,6 +237,11 @@ func (g *fakeGateway) request(method string, params any) map[string]any {
 
 func (g *fakeGateway) callAction(action string, params map[string]any) map[string]any {
 	g.t.Helper()
+	return g.callActionFrom("web:main/th-1", action, params)
+}
+
+func (g *fakeGateway) callActionFrom(topicID, action string, params map[string]any) map[string]any {
+	g.t.Helper()
 	if params == nil {
 		params = map[string]any{}
 	}
@@ -233,9 +249,9 @@ func (g *fakeGateway) callAction(action string, params map[string]any) map[strin
 		"action": action,
 		"params": params,
 		"context": map[string]any{
-			"conversation": "web:t:main:th-1",
+			"conversation": store.CanonicalConversationKey(topicID),
 			"platform":     "web",
-			"topic":        "web:main/th-1",
+			"topic":        topicID,
 			"agent":        "main-butler",
 			"turn":         1,
 		},
@@ -378,6 +394,9 @@ func (g *fakeGateway) handlePluginRPC(frame map[string]any) {
 			}
 			out = append(out, ts.summary)
 		}
+		for _, wt := range g.workTopics {
+			out = append(out, wt.summary)
+		}
 		pageMax := g.listPageMax
 		g.mu.Unlock()
 		if p.Limit > 0 || p.Cursor != "" {
@@ -476,23 +495,86 @@ func (g *fakeGateway) handlePluginRPC(frame map[string]any) {
 		_ = json.Unmarshal(paramsBytes, &p)
 		g.mu.Lock()
 		g.openCalls = append(g.openCalls, p)
-		g.mu.Unlock()
-		reply(sdk.OpenWorkSessionResult{
-			Topic: sdk.TopicSummary{
-				TopicID:       "web:main/duty",
+		var wt *fakeWorkTopic
+		for _, t := range g.workTopics {
+			if t.summary.Key == p.Key {
+				wt = t
+			}
+		}
+		created := wt == nil
+		if created {
+			wt = &fakeWorkTopic{summary: sdk.TopicSummary{
+				TopicID:       fmt.Sprintf("web:main/duty-%d", len(g.workTopics)+1),
 				Key:           p.Key,
 				Role:          sdk.ManagedTopicRoleWork,
 				AgentID:       p.AgentID,
-				Title:         p.Title,
 				ControlStatus: sdk.TopicControlStatusActive,
-			},
-		})
+			}}
+			g.workTopics = append(g.workTopics, wt)
+		}
+		wt.summary.Title = p.Title
+		summary := wt.summary
+		g.mu.Unlock()
+		reply(sdk.OpenWorkSessionResult{Topic: summary, Created: created})
+	case sdk.MethodTopicsGet:
+		var p sdk.GetTopicParams
+		_ = json.Unmarshal(paramsBytes, &p)
+		wt := g.workTopic(p.TopicID)
+		g.mu.Lock()
+		primary := g.primaryControl
+		g.mu.Unlock()
+		if primary != "" && p.TopicID == "web:main/primary" {
+			reply(sdk.GetTopicResult{Topic: sdk.TopicSummary{TopicID: p.TopicID, ControlStatus: primary}})
+			return
+		}
+		if wt == nil {
+			g.writeJSON(map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{
+				"code": sdk.ErrCodePermissionDenied, "message": "not owned", "data": map[string]any{"reason": "not_topic_owner"},
+			}})
+			return
+		}
+		g.mu.Lock()
+		res := sdk.GetTopicResult{Topic: wt.summary, LatestTurn: wt.latest}
+		g.mu.Unlock()
+		reply(res)
+	case sdk.MethodTopicsSetStatus:
+		var p sdk.SetTopicStatusParams
+		_ = json.Unmarshal(paramsBytes, &p)
+		if wt := g.workTopic(p.TopicID); wt != nil {
+			g.mu.Lock()
+			wt.line = ""
+			if p.Text != nil {
+				wt.line = p.Text.Plain
+			}
+			g.mu.Unlock()
+		}
+		reply(map[string]any{"topicId": p.TopicID, "changed": true})
+	case sdk.MethodTopicsSetVisibility:
+		var p sdk.SetTopicVisibilityParams
+		_ = json.Unmarshal(paramsBytes, &p)
+		if wt := g.workTopic(p.TopicID); wt != nil {
+			g.mu.Lock()
+			wt.collapsed = p.Visibility == sdk.TopicVisibilityCollapsed
+			g.mu.Unlock()
+		}
+		reply(sdk.SetTopicVisibilityResult{Visibility: p.Visibility, Changed: true})
 	case sdk.MethodTopicsSend:
 		var p sdk.SendTopicMessageParams
 		_ = json.Unmarshal(paramsBytes, &p)
 		g.mu.Lock()
-		g.dutySends = append(g.dutySends, p)
+		fail := g.sendFailLeft > 0
+		if fail {
+			g.sendFailLeft--
+		} else {
+			g.dutySends = append(g.dutySends, p)
+		}
 		g.mu.Unlock()
+		if fail {
+			g.writeJSON(map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{
+				"code": sdk.ErrCodeInternalError, "message": "temporary send failure",
+			}})
+			return
+		}
 		reply(sdk.SendTopicMessageResult{TopicID: p.TopicID, Status: "started"})
 	case sdk.MethodTopicsDeliver:
 		var p sdk.DeliverTopicMessageParams
@@ -502,7 +584,12 @@ func (g *fakeGateway) handlePluginRPC(frame map[string]any) {
 		g.mu.Unlock()
 		reply(sdk.DeliverTopicMessageResult{TopicID: p.TopicID, Status: "delivered"})
 	case sdk.MethodTopicsReset:
-		reply(map[string]any{"topicId": "web:main/duty", "generation": 1})
+		var p sdk.ResetTopicSessionParams
+		_ = json.Unmarshal(paramsBytes, &p)
+		g.mu.Lock()
+		g.resetCalls = append(g.resetCalls, p)
+		g.mu.Unlock()
+		reply(map[string]any{"topicId": p.TopicID, "generation": 1})
 	case sdk.MethodTopicsPresence:
 		var p sdk.GetHumanPresenceParams
 		_ = json.Unmarshal(paramsBytes, &p)
@@ -560,9 +647,20 @@ func (g *fakeGateway) deliveredMessages() []sdk.DeliverTopicMessageParams {
 	return out
 }
 
+func (g *fakeGateway) workTopic(topicID string) *fakeWorkTopic {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, t := range g.workTopics {
+		if store.SameTopicID(t.summary.TopicID, topicID) {
+			return t
+		}
+	}
+	return nil
+}
+
 func (g *fakeGateway) finishDutyTurn(a *App) {
 	a.onDutyTopicTurnEnded(context.Background(), sdk.TopicTurnRecord{
-		TopicID: "web:main/duty",
+		TopicID: a.currentDutyTopicID(),
 		TurnID:  "duty-turn",
 		Status:  sdk.TopicTurnStatusDone,
 		Reply:   "ok",

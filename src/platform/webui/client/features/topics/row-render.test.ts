@@ -353,6 +353,30 @@ describe('topics/row-render', () => {
     expect(htmlInactive).toContain('Plugin inactive (demo-plugin)');
   });
 
+  it("says only what changes on a pinned plugin's rows: no agent, host or directory", () => {
+    const place = { agent: { id: 'gwt@box', harness: 'claude' }, dir: { host: 'box', name: 'workspace', path: '/w' } };
+    const managed = { pluginId: 'demo', pluginActive: true } as const;
+    const main = makeTopic({ id: 'm', title: 'Main', ...place, managed: { ...managed, key: 'main', role: 'primary', pinned: true } });
+    const job = makeTopic({ id: 'j', title: 'Duty 10:30 · nothing new', parent: 'm', stage: 'answer', line: 'long reply', ...place, managed: { ...managed, key: 'duty:1', role: 'work' } });
+    const row = (t: Topic, all: readonly Topic[], off = 0) =>
+      wbTopicRowHtml({ t, depth: 0, kids: 0, shut: false, under: '' }, { attr: 'data-topic', menu: 'topic' }, {
+        activeTopicId: '', topics: all, rowMenuKey: null, icons: ICONS, unreadOf: () => 0,
+        topicById: (id) => all.find((x) => x.id === id) ?? null, offSince: () => off, offTitle: () => 'away',
+      });
+    for (const t of [main, job]) {
+      const html = row(t, [main, job]);
+      expect(html).not.toContain('topic-hc');
+      expect(html).not.toContain('workspace');
+      expect(html).not.toContain('long reply');
+    }
+    // What the person has to act on is still said, and so is a host that is away.
+    expect(row({ ...main, asking: true, line: 'Retry them?' }, [main])).toContain('Retry them?');
+    expect(row({ ...job, stage: 'failed', line: 'agent is down' }, [main, job])).toContain('agent is down');
+    expect(row(main, [main], 1)).toContain('topic-off');
+    // An ordinary topic under it, one it handed a task to say, keeps its place.
+    expect(row(makeTopic({ id: 'o', title: 'Task', parent: 'm', ...place }), [main])).toContain('workspace');
+  });
+
   it('matches built-in iteration review dot rules for managed topics with a declared section', () => {
     const primaryReply = makeTopic({
       id: 'pm-reply',

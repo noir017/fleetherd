@@ -529,6 +529,23 @@ describe('a sub-agent’s topic (openTask, handTo)', () => {
     expect(r.sent.at(-1)).toEqual({ to: 'main/new1', text: `${header}\n\nalso the docs`, kind: 'dispatch' });
   });
 
+  it('deliverToTopic shows `display` on the page and gives the agent the text whole', async () => {
+    const r = rig();
+    live = r.registry;
+    const opened = await r.registry.openTask({ platform: 'web', parent, agentId: 'oc', text: 'go', header });
+    await vi.waitFor(() => expect(r.activity.at(-1)?.a?.outcome?.kind).toBe('done'), WAIT);
+    await r.registry.deliverToTopic({
+      key: opened.key, platform: 'web', address: opened.address, source: 'super-agent:duty',
+      text: 'five tasks stopped; tell the user', display: '[Duty 10:30](?t=d) has something to report',
+    });
+    await vi.waitFor(() => expect(r.prompts).toHaveLength(2), WAIT);
+    const shown = r.sent.find((m) => m.text === '[Duty 10:30](?t=d) has something to report');
+    expect(shown).toBeDefined();
+    expect(shown!.kind).toBeUndefined();
+    expect(r.sent.some((m) => m.text.includes('five tasks stopped'))).toBe(false);
+    expect(r.prompts.at(-1)!.prompt).toBe('[from: super-agent:duty]\n\nfive tasks stopped; tell the user');
+  });
+
   it('handTo --forward shows the reply as a report first, folded, and gives the agent the whole text', async () => {
     const r = rig();
     live = r.registry;

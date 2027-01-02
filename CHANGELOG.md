@@ -5,6 +5,30 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [4.23.0] - 2027-01-02
+
+### Added
+
+- **`topics.deliver` takes `display`**: what the topic's page shows in place of `text`, for a message whose answer says it in full. An older gateway refuses the field, so a plugin that uses it should ask for `>=4.23.0`.
+
+### Changed
+
+- **Each time the Super Agent is on duty it gets a topic of its own.** They used to share one, which read as a single conversation although every batch starts afresh. The title says when it was and the line below how it ended; one with nothing to tell you is archived at once, and the topic shared so far is archived with its history.
+- **The Super Agent tells you what its duty found in plain words, and knows what you are answering.** Notices used to be pasted into its topic as the duty agent wrote them, internal fields and all, and its main agent never saw them. Now that agent puts them into words, under a line that links to the duty topic they came from. If it fails, is paused or has not answered within five minutes, you get the notice as it stands; an urgent one is still sent at once.
+- **The Super Agent's duty retries an iteration task that was stopped by something outside it**, such as a gateway restart or a lost connection, instead of asking you to. It still tells you when the work itself failed, or when the same thing stopped the task again. Cancelling, accepting, pausing and settings are still yours unless you raise its intervention depth to `manage`.
+- **The Super Agent's rows in the topic list say only what changes.** The agent, the machine and the folder, the same on every row, are gone.
+
+### Fixed
+
+- **The Super Agent's duty no longer takes up one of the places for background work.** After a restart it was counted as work that never ends, and the main topic said "1 running".
+- **The first duty batch after a restart starts afresh too.** It went on in the conversation of the batch before it.
+
+## [4.22.1] - 2027-01-02
+
+### Changed
+
+- **Subagents take one line in the conversation, and a plain list above the message box says what each is doing.** Three started together read "Started 3 subagents" instead of three cards. The list names each one with its current step and its time; tap a row for its tool count, tokens and calls. Background commands are in the same list, with their stop button.
+
 ## [4.22.0] - 2027-01-02
 
 ### Added

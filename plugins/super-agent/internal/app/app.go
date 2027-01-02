@@ -71,6 +71,7 @@ type App struct {
 	primaryRetryOn   bool
 	primaryRetryBase time.Duration
 	notifyFlushMu    sync.Mutex
+	noticeWait       time.Duration
 
 	primaryInboundMu  sync.Mutex
 	primaryDispatched map[string]bool
@@ -80,7 +81,6 @@ type App struct {
 	dutyBusy        bool
 	dutyActiveBatch string
 	dutyBatchCount  int
-	dutyNeedsReset  bool
 	pausedAll       bool
 	dutyControl     string
 	patrolTriggerID string
@@ -102,6 +102,7 @@ func New(stderr io.Writer) *App {
 		bootID:        fmt.Sprintf("%x-%d", time.Now().UnixNano(), bootN),
 		readyCh:       make(chan struct{}),
 		stopCh:        make(chan struct{}),
+		noticeWait:    noticeRelayWait,
 		earlyTurnEnds: make(map[string]sdk.TopicTurnRecord),
 	}
 }
@@ -404,8 +405,8 @@ func (a *App) onPrimaryTopicReady(ctx context.Context) {
 		return
 	}
 	a.replayPendingPrimaryInbounds(ctx)
+	a.resumeNoticeRelays(ctx)
 	a.flushPendingNotifications(ctx)
-	a.syncExistingDutyTopic(ctx)
 	_, _ = a.drainDutyQueue(ctx, 0)
 }
 

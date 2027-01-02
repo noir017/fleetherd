@@ -3,6 +3,7 @@ import { configDir } from '../config/load.js';
 import type { AgentDef, Config } from '../config/schema.js';
 import { agentDisplayName, findAgent } from '../config/schema.js';
 import { HARNESS_PROFILES } from './harness/index.js';
+import { isSuperAgentDutyTopic } from './plugins/duty-topics.js';
 import { laneFromLegacyKey } from '../core/channel-list.js';
 import { harnessCommandName } from '../core/command-translate.js';
 import { agentCatalog, agentGroups, agentPlaceOf } from '../core/agent-menu.js';
@@ -1409,8 +1410,8 @@ export class ConversationRegistry {
     const cwd = opts.cwd ? taskDirectory(def, opts.cwd) : resolveAgentCwd(def);
     const bare = opts.title?.trim() || opts.managed.key;
     const plainSuperAgentTitle =
-      opts.managed.pluginId === 'super-agent' &&
-      (opts.managed.role === 'primary' || (opts.managed.role === 'work' && opts.managed.key === 'duty'));
+      (opts.managed.pluginId === 'super-agent' && opts.managed.role === 'primary') ||
+      (opts.managed.role === 'work' && isSuperAgentDutyTopic(opts.managed.pluginId, opts.managed.key));
     const name = plainSuperAgentTitle ? bare : formatLaneTitle(opts.agentId, bare);
     const opened = (
       await adapter.createThread(
@@ -1625,6 +1626,8 @@ export class ConversationRegistry {
     platform: string;
     address: ConversationAddress;
     text: string;
+    /** What the topic's page shows in place of `text`; the agent is given `text`. */
+    display?: string;
     source: string;
     workId?: string;
   }): Promise<'started' | 'queued'> {
@@ -1632,6 +1635,7 @@ export class ConversationRegistry {
     const outcome = await this.delegation.handTo(opts.key, opts.platform, opts.address, opts.text, header, {
       queue: true,
       promptText: `${header}\n\n${opts.text}`,
+      ...(opts.display ? { display: opts.display } : {}),
     });
     return outcome === 'queued' ? 'queued' : 'started';
   }

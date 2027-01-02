@@ -386,6 +386,8 @@ export class ConversationDelegation {
       forward?: { heading: string; text: string };
       /** Optional prompt text sent to the agent instead of `text` (avoids duplicating `header` in chat). */
       promptText?: string;
+      /** What the chat shows in place of `header` and `text`, where the agent's answer says it in full. */
+      display?: string;
       /** Invoked with the posted chat message id once the dispatch message lands; when it throws, nothing goes to the agent. */
       onPosted?: (messageId: string) => void;
     } = {}
@@ -401,7 +403,7 @@ export class ConversationDelegation {
       await adapter.sendMessage(address, `${opts.forward.heading}\n${opts.forward.text}`, { kind: 'report' });
     }
     if (!text && !opts.forward) throw new Error('nothing to send');
-    const posted = await adapter.sendMessage(address, text ? `${header}\n\n${text}` : header, { kind: 'dispatch' });
+    const posted = await postHandTo(adapter, address, header, text, opts.display);
     opts.onPosted?.(posted.messageId);
     const busy = !state.merger.isIdle();
     const joins = !opts.queue && busy && this.turns.runner.canSteer(key);
@@ -425,6 +427,11 @@ export class ConversationDelegation {
 
 /** Refused only because the gateway is about to restart: the same call will do later. */
 export class GatewayRestarting extends Error {}
+
+function postHandTo(adapter: PlatformAdapter, address: ConversationAddress, header: string, text: string, display?: string) {
+  if (display) return adapter.sendMessage(address, display);
+  return adapter.sendMessage(address, text ? `${header}\n\n${text}` : header, { kind: 'dispatch' });
+}
 
 function buildHandToMessage(opts: {
   platformId: string;

@@ -142,6 +142,27 @@ CREATE INDEX IF NOT EXISTS idx_duty_queue_status_id
 CREATE INDEX IF NOT EXISTS idx_duty_queue_batch
 	ON duty_queue (batch_id);
 
+CREATE TABLE IF NOT EXISTS duty_topics (
+	topic_id TEXT PRIMARY KEY,
+	topic_key TEXT NOT NULL,
+	batch_id TEXT NOT NULL DEFAULT '',
+	title TEXT NOT NULL DEFAULT '',
+	status TEXT NOT NULL,
+	notices INTEGER NOT NULL DEFAULT 0,
+	notice_summary TEXT NOT NULL DEFAULT '',
+	archive_after INTEGER NOT NULL DEFAULT 0,
+	archived_at INTEGER NOT NULL DEFAULT 0,
+	created_at INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS notice_relays (
+	id TEXT PRIMARY KEY,
+	text TEXT NOT NULL,
+	title TEXT NOT NULL DEFAULT '',
+	created_at INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS duty_interventions (
 	target_key TEXT PRIMARY KEY,
 	nudge_count INTEGER NOT NULL DEFAULT 0,

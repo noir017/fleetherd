@@ -287,7 +287,7 @@ describe('Super Agent S06: offline proxy approval, presence merging, immediate r
           sendManagedMessage: async (opts) => {
             const managed = convStore.managedOf(opts.key);
             tm.onTurnStarted(opts.key);
-            if (managed?.pluginId === 'super-agent' && managed.key === 'duty') {
+            if (managed?.pluginId === 'super-agent' && managed.key.startsWith('duty:')) {
               dutyPrompts.push({ topicId: opts.key, text: opts.text });
               setTimeout(() => {
                 if (closed) return;
@@ -461,11 +461,11 @@ describe('Super Agent S06: offline proxy approval, presence merging, immediate r
       });
       // Wait for duty session to be created/woken by the automatic offline trigger.
       await waitUntil(() =>
-        convStore.listManaged('super-agent').some((r) => r.record.managed?.key === 'duty')
+        convStore.listManaged('super-agent').some((r) => r.record.managed?.key.startsWith('duty:'))
       );
       const dutyRec = convStore
         .listManaged('super-agent')
-        .find((r) => r.record.managed?.key === 'duty')!;
+        .find((r) => r.record.managed?.key.startsWith('duty:'))!;
       const dutyCtx: SessionActionContext = {
         conversation: dutyRec.conversationId as ConversationId,
         platform: 'web',
