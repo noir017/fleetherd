@@ -735,16 +735,20 @@ same time.
 
 The top switch chooses between **This topic** (the default) and **Repository**, and remembers your
 last choice. **This topic** lists the topic's changed turns newest first (skipping turns that
-changed nothing): each section starts with the user prompt excerpt, timestamp, file count, line
-totals, and a button to jump to that message in the conversation, followed by files grouped by
-directory (with directory name, branch, and **Committed** or **Removed** tags when applicable). The
-latest turn is expanded and earlier turns stay folded until you click them, loading their file list
-on demand. While a turn is running, a quiet note at the top says changes will appear when it
-finishes, and the new turn appears automatically once it ends. If the topic has no recorded changes
-yet, a short empty state offers a button to switch to **Repository**. Clicking a file opens that
-turn's diff (and on a phone, going back returns to your previous scroll position in the list). The
-badge on the **Changes** quick-tool button shows the file count of the most recent changed turn
-(hidden when zero).
+changed nothing), interleaved chronologically with turns from its direct and indirect sub-agents
+(including plugin child topics such as iteration work topics): each section starts with the user
+prompt excerpt, timestamp, file count, line totals, and a button to jump to that message in the
+conversation, followed by files grouped by directory (with directory name, branch, and
+**Committed** or **Removed** tags when applicable). Sections from a sub-agent show its topic title
+in the header — click it to open that topic (if the sub-agent topic was already deleted, its title
+is shown as plain text while its recorded changes remain readable). The list shows the 30 most
+recent turns first, with a **More** button to load older ones. The latest turn is expanded and
+earlier turns stay folded until you click them, loading their file list on demand. While a turn is
+running, a quiet note at the top says changes will appear when it finishes, and the new turn appears
+automatically once it ends. If the topic has no recorded changes yet, a short empty state offers a
+button to switch to **Repository**. Clicking a file opens that turn's diff (and on a phone, going
+back returns to your previous scroll position in the list). The badge on the **Changes** quick-tool
+button counts only the current topic's own most recent changed turn (hidden when zero).
 
 **Repository** opens the repository the topic's working directory sits in, with three comparisons
 and the history. **Working** is the working tree against `HEAD`,

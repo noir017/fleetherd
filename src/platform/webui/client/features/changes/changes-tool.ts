@@ -56,7 +56,9 @@ import {
   isChangesScope,
   renderTopicTurnsView,
   resetTopicTurnsState,
+  turnItemKey,
   turnRootKey,
+  turnSourceTopicId,
   turnStatusFailureText,
   visibleTurnRoots,
   type TopicTurnsState,
@@ -279,7 +281,7 @@ function resolvePreviewTarget(ct: ChangesToolCtx): PreviewTarget | null {
   if (state.scope === 'topic') {
     const sel = state.turns.selected;
     if (!sel) return null;
-    const flat = flattenTurnFiles(state.turns, sel.turn);
+    const flat = flattenTurnFiles(state.turns, state.topicId, sel.topicId, sel.turn);
     const idx = flat.findIndex((item) => item.rootIndex === sel.rootIndex && item.file.path === sel.path);
     return {
       path: sel.path,
@@ -288,7 +290,13 @@ function resolvePreviewTarget(ct: ChangesToolCtx): PreviewTarget | null {
       openEditor: () => openDiffEditor(ctx, buildTurnDiffInput(ctx, state.topicId, sel)),
       stepTo: (nextIndex) => {
         const next = flat[nextIndex];
-        if (next) selectTurnFileInline(ct, { turn: next.turn, rootIndex: next.rootIndex, path: next.file.path }, true);
+        if (next) {
+          selectTurnFileInline(
+            ct,
+            { topicId: next.topicId, turn: next.turn, rootIndex: next.rootIndex, path: next.file.path },
+            true,
+          );
+        }
       },
     };
   }
@@ -563,6 +571,8 @@ function paintList(ct: ChangesToolCtx): void {
         hasJumpToMessage: Boolean(ct.deps.jumpToMessage),
         onToggleTurn: (turn) => toggleTurn(ct, turn),
         onLocateTurn: (msgId) => ct.deps.jumpToMessage?.(state.topicId, msgId),
+        onOpenTopic: (id) => ctx.topics.open(id),
+        onLoadMore: () => void loadMoreTurns(ct),
         onSelectFile: (sel) => selectTurnFileInline(ct, sel, true),
         onOpenDiffEditor: (sel) => openDiffEditor(ctx, buildTurnDiffInput(ctx, state.topicId, sel)),
         onSwitchToRepo: () => setScope(ct, 'repo'),
@@ -847,16 +857,24 @@ async function openCommit(ct: ChangesToolCtx, sha: string): Promise<void> {
   }
 }
 
-async function loadTurnRootFiles(ct: ChangesToolCtx, turn: number, rootIndex: number): Promise<void> {
+async function loadTurnRootFiles(
+  ct: ChangesToolCtx,
+  sourceTopicId: string,
+  turn: number,
+  rootIndex: number,
+): Promise<void> {
   const topicId = ct.state.topicId;
   if (!topicId) return;
-  const key = turnRootKey(turn, rootIndex);
+  const key = turnRootKey(sourceTopicId, turn, rootIndex);
   const mine = (ct.state.turns.rootSeqs.get(key) ?? 0) + 1;
   ct.state.turns.rootSeqs.set(key, mine);
   ct.state.turns.roots.set(key, { loading: true, loaded: false, files: [] });
   paintList(ct);
   try {
-    const res = await fetchGitJson<TurnStatusPayload>(ct.api, buildTurnStatusUrl(topicId, turn, rootIndex));
+    const res = await fetchGitJson<TurnStatusPayload>(
+      ct.api,
+      buildTurnStatusUrl(topicId, sourceTopicId, turn, rootIndex),
+    );
     if (ct.state.disposed || ct.state.topicId !== topicId || ct.state.turns.rootSeqs.get(key) !== mine) return;
     if (!res.ok || !res.data?.ok) {
       ct.state.turns.roots.set(key, {
@@ -888,21 +906,23 @@ async function loadTurnRootFiles(ct: ChangesToolCtx, turn: number, rootIndex: nu
 }
 
 function ensureTurnLoaded(ct: ChangesToolCtx, turn: TurnChangeTurnSummary): void {
+  const sourceTopicId = turnSourceTopicId(ct.state.topicId, turn);
   for (const root of visibleTurnRoots(turn)) {
-    const entry = ct.state.turns.roots.get(turnRootKey(turn.turn, root.index));
+    const entry = ct.state.turns.roots.get(turnRootKey(sourceTopicId, turn.turn, root.index));
     if (!entry || (!entry.loading && !entry.loaded)) {
-      void loadTurnRootFiles(ct, turn.turn, root.index);
+      void loadTurnRootFiles(ct, sourceTopicId, turn.turn, root.index);
     }
   }
 }
 
 function toggleTurn(ct: ChangesToolCtx, turn: TurnChangeTurnSummary): void {
-  if (ct.state.turns.expanded.has(turn.turn)) {
-    ct.state.turns.expanded.delete(turn.turn);
+  const itemKey = turnItemKey(turnSourceTopicId(ct.state.topicId, turn), turn.turn);
+  if (ct.state.turns.expanded.has(itemKey)) {
+    ct.state.turns.expanded.delete(itemKey);
     paintList(ct);
     return;
   }
-  ct.state.turns.expanded.add(turn.turn);
+  ct.state.turns.expanded.add(itemKey);
   paintList(ct);
   ensureTurnLoaded(ct, turn);
 }
@@ -916,20 +936,29 @@ function applyTurnsFailure(ct: ChangesToolCtx, msg: string): void {
 function applyTurnsSuccess(
   ct: ChangesToolCtx,
   turns: readonly TurnChangeTurnSummary[],
-  prevTopTurn: number | undefined,
+  more: boolean,
+  prevTopKey: string | undefined,
+  prevTopAt: number | undefined,
   forceReloadExpanded: boolean,
 ): void {
   const nextTurns = turns.filter((t) => t.files > 0);
   ct.state.turns.turns = nextTurns;
+  ct.state.turns.more = more;
+  ct.state.turns.fetched = turns.length;
   if (forceReloadExpanded) ct.state.turns.roots.clear();
   const newest = nextTurns[0];
+  const newestKey = newest ? turnItemKey(turnSourceTopicId(ct.state.topicId, newest), newest.turn) : undefined;
   const shouldExpandNewest =
     newest !== undefined &&
-    (ct.state.turns.expanded.size === 0 || (prevTopTurn !== undefined && newest.turn > prevTopTurn));
-  if (shouldExpandNewest) ct.state.turns.expanded.add(newest.turn);
+    newestKey !== undefined &&
+    (ct.state.turns.expanded.size === 0 ||
+      (prevTopKey !== undefined && newestKey !== prevTopKey && newest.at >= (prevTopAt ?? 0)));
+  if (shouldExpandNewest) ct.state.turns.expanded.add(newestKey);
   paintAll(ct);
   for (const t of nextTurns) {
-    if (ct.state.turns.expanded.has(t.turn)) ensureTurnLoaded(ct, t);
+    if (ct.state.turns.expanded.has(turnItemKey(turnSourceTopicId(ct.state.topicId, t), t.turn))) {
+      ensureTurnLoaded(ct, t);
+    }
   }
 }
 
@@ -938,8 +967,11 @@ async function loadTurns(ct: ChangesToolCtx, forceReloadExpanded = false): Promi
   if (!topicId) return;
   const mine = ++ct.state.turns.listSeq;
   const isStale = (): boolean => ct.state.disposed || mine !== ct.state.turns.listSeq || ct.state.topicId !== topicId;
-  const prevTopTurn = ct.state.turns.turns[0]?.turn;
+  const prevTop = ct.state.turns.turns[0];
+  const prevTopKey = prevTop ? turnItemKey(turnSourceTopicId(topicId, prevTop), prevTop.turn) : undefined;
+  const prevTopAt = prevTop?.at;
   ct.state.turns.loading = true;
+  ct.state.turns.loadingMore = false;
   ct.state.turns.error = null;
   ct.state.notice = null;
   paintHeader(ct);
@@ -953,11 +985,63 @@ async function loadTurns(ct: ChangesToolCtx, forceReloadExpanded = false): Promi
       applyTurnsFailure(ct, res.data?.text || res.data?.error || ct.ctx.i18n.t('changes.readTurnsFailed'));
       return;
     }
-    applyTurnsSuccess(ct, res.data.turns ?? [], prevTopTurn, forceReloadExpanded);
+    applyTurnsSuccess(ct, res.data.turns ?? [], Boolean(res.data.more), prevTopKey, prevTopAt, forceReloadExpanded);
   } catch {
     if (isStale()) return;
     ct.state.turns.loading = false;
     applyTurnsFailure(ct, ct.ctx.i18n.t('common.reachServerError'));
+  }
+}
+
+function appendUniqueTurns(
+  existing: readonly TurnChangeTurnSummary[],
+  incoming: readonly TurnChangeTurnSummary[],
+  topicId: string,
+): TurnChangeTurnSummary[] {
+  const seen = new Set(existing.map((t) => turnItemKey(turnSourceTopicId(topicId, t), t.turn)));
+  const appended: TurnChangeTurnSummary[] = [];
+  for (const t of incoming) {
+    if (t.files <= 0) continue;
+    const key = turnItemKey(turnSourceTopicId(topicId, t), t.turn);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    appended.push(t);
+  }
+  return [...existing, ...appended];
+}
+
+async function loadMoreTurns(ct: ChangesToolCtx): Promise<void> {
+  const topicId = ct.state.topicId;
+  if (!topicId || ct.state.turns.loading || ct.state.turns.loadingMore || !ct.state.turns.more) return;
+  const mine = ct.state.turns.listSeq;
+  const skip = ct.state.turns.fetched;
+  ct.state.turns.loadingMore = true;
+  paintList(ct);
+  const stale = () => ct.state.disposed || mine !== ct.state.turns.listSeq || ct.state.topicId !== topicId;
+  try {
+    const res = await fetchGitJson<TurnListPayload>(ct.api, buildTurnListUrl(topicId, skip));
+    if (stale()) return;
+    ct.state.turns.loadingMore = false;
+    if (!res.ok || !res.data?.ok) {
+      ct.state.notice = {
+        text: res.data?.text || res.data?.error || ct.ctx.i18n.t('changes.readTurnsFailed'),
+        tone: 'err',
+      };
+      paintNotice(ct);
+      paintList(ct);
+      return;
+    }
+    const incoming = res.data.turns ?? [];
+    ct.state.turns.turns = appendUniqueTurns(ct.state.turns.turns, incoming, topicId);
+    ct.state.turns.fetched += incoming.length;
+    ct.state.turns.more = Boolean(res.data.more);
+    paintList(ct);
+  } catch {
+    if (stale()) return;
+    ct.state.turns.loadingMore = false;
+    ct.state.notice = { text: ct.ctx.i18n.t('common.reachServerError'), tone: 'err' };
+    paintNotice(ct);
+    paintList(ct);
   }
 }
 

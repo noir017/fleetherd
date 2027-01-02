@@ -74,4 +74,31 @@ describe('ChangedCounts', () => {
     await r.wait();
     expect(r.counts.get('bbbb0002')).toBeNull();
   });
+
+  it('counts only the active topic turns and ignores sub-agent turns', async () => {
+    const r = rig();
+    r.get.mockResolvedValueOnce(
+      answer({
+        ok: true,
+        turns: [
+          { turn: 1, files: 5, topicId: 'child001', topicTitle: 'Worker A' },
+          { turn: 2, files: 2 },
+        ],
+      }),
+    );
+    r.counts.sync();
+    await r.wait();
+    expect(r.counts.get('aaaa0001')).toBe(2);
+
+    r.state.topic = { id: 'bbbb0002', running: false };
+    r.get.mockResolvedValueOnce(
+      answer({
+        ok: true,
+        turns: [{ turn: 1, files: 4, topicId: 'child002', topicTitle: 'Worker B' }],
+      }),
+    );
+    r.counts.sync();
+    await r.wait();
+    expect(r.counts.get('bbbb0002')).toBe(0);
+  });
 });

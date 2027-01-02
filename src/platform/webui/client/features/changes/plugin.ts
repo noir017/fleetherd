@@ -44,6 +44,8 @@ const EN_DICT: Record<string, string> = {
   'changes.rootDeleted': 'Removed',
   'changes.locateTurn': 'Jump to message',
   'changes.readTurnsFailed': 'Could not read this topic’s changes.',
+  'changes.turnsMore': 'More',
+  'changes.openSubagentTopic': 'Open sub-agent topic: {title}',
 };
 
 const ZH_DICT: Record<string, string> = {
@@ -80,6 +82,8 @@ const ZH_DICT: Record<string, string> = {
   'changes.rootDeleted': '目录已删除',
   'changes.locateTurn': '定位到对话',
   'changes.readTurnsFailed': '无法读取本话题的更改记录。',
+  'changes.turnsMore': '更多',
+  'changes.openSubagentTopic': '打开子代理话题：{title}',
 };
 
 export function createChangesPlugin(deps: ChangesPluginDeps = {}): WebuiPlugin {

@@ -112,6 +112,7 @@ export function attachWorkbench(wb: WorkbenchHost, deps: WorkbenchWiringDeps): v
     status: (ref, turn, root) => deps.registry.turnChangesStatusForRef(ref, turn, root),
     file: (ref, turn, filePath, root) => deps.registry.turnChangesFileForRef(ref, turn, filePath, root),
     list: (ref) => deps.registry.turnChangesListForRef(ref),
+    storedDescendants: (ref) => deps.registry.turnChangesStoredDescendantsForRef(ref),
     forget: (ref) => deps.registry.turnChangesForgetForRef(ref),
   });
   wb.useGitPanel(buildGitPanel((ref) => deps.registry.workspaceForRef(ref)));
