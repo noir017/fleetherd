@@ -46,6 +46,14 @@ naming it, and they are all of them:
 | `room.ts` | The conversations — per-topic message rings, subscribers, the hold queue, both directions of traffic. No HTTP. |
 | `message-html.ts` | Stateless message, history, prompt and attachment HTML conversion helpers (`webMessageHtml`, `withPromptHtml`, `historyMessages`, `renderBody`, `toAttachment`, `publishedFiles`) |
 | `topic-stage.ts` | Stateless topic-stage, push-notification and control-menu classification helpers (`TopicNotice`, `operatorStage`, `worthNotifying`, `noticeOf`, `isControlMenuButton`, `isControlMenu`) |
+| `panels/host.ts` | Narrow `PanelHost` interface (`topics`, `conversation`) and `UNOPENED_TOPIC` shared by panel forwarders under `panels/` |
+| `panels/schedules.ts` | Scheduled-tasks panel forwarder (`RoomSchedulePanel`: `useSchedulePanel`, `schedules`, `scheduleArchive`, `scheduleOp`, `scheduleDetail`, `scheduleLog`, `scheduleEdit`, `scheduleForm`, `scheduleAdd`) |
+| `panels/git.ts` | Git window panel forwarder (`RoomGitPanel`: `useGitPanel`, `gitStatus`, `gitFile`, `gitBranches`, `gitLog`, `gitCommit`, `gitCommitFile`) |
+| `panels/skills.ts` | Managed-skills panel forwarder (`RoomSkillsPanel`: `useSkillsPanel`, `skills`, `skillSearches`, `skillOp`) |
+| `panels/history.ts` | Conversation-library panel forwarder (`RoomHistoryPanel`: `useHistoryPanel`, `historyPage`, `historySearch`, `historyRead`, `historyReadTopic`, `hasHistory`) |
+| `panels/files.ts` | File-window and bookmarks panel forwarder (`RoomFilesPanel`, `FilesSelector`: `useFilesPanel`, `useBookmarks`, `filesHosts`, `filesList`, `filesRead`, `filesWrite`, `filesCreate`, `filesRename`, `filesRemove`, `filesMaxTransfer`, `filesUpload`, `filesDownload`, `filesSearch`, `filesBookmarks`, `filesBookmark`) |
+| `panels/options.ts` | Model and session-option picker forwarder (`RoomOptionPanel`: `useModelPicker`, `models`, `modelsForAgent`, `chooseModel`, `useOptionPicker`, `optionStatus`, `options`, `chooseOption`) |
+| `panels/launch.ts` | New-topic launch snapshot and workdir browser/creator forwarder (`RoomLaunchPanel`, `LAUNCH_TTL_MS`: `launchSnapshot`, `useWorkdirBrowser`, `browseWorkdir`, `useWorkdirCreator`, `createWorkdir`, `launchData`) |
 | `unread.ts` | Which messages count as news: unread, and moving the topic up the list. A compaction line does neither. Asked by the room and by the page |
 | `topics.ts` | The topic list and its file. Shaped like `daemon/workdir-usage.ts`. |
 | `bookmarks.ts` | The file window's bookmarks (folders and files) and their file: changed by operation, at most 200, labels that grant nothing |
@@ -218,7 +226,7 @@ breadcrumbs/up/filter picker) on the same page before sending the first message,
 line immediately exposes the chosen agent's model and settings switches.
 
 **The launcher cache and the draft (`client/features/topic/launch-cache.ts`).** The page keeps the
-gateway's launch snapshot (`GET /api/launch`, `WebRoom.launchSnapshot`: the catalog for a topic not
+gateway's launch snapshot (`GET /api/launch`, `panels/launch.ts` `RoomLaunchPanel.launchSnapshot`: the catalog for a topic not
 yet opened, and each agent's root listing) plus every folder screen it is sent since, all in
 localStorage (`launch_cache_v1`), and draws every new topic from it. **+** waits on nothing: the
 main editor is switched to topic id `''` with the launcher drawn from the cache — a *draft*
@@ -1276,7 +1284,7 @@ was said in a topic of this page, listed or deleted, by its whole conversation k
 bare id of digits for a conversation's number). All three are reads behind the same
 session as everything else; nothing here writes a row. Whether there is a library is told at load
 (`boot.history`), so that no link is offered to a page that could show nothing. The read answers with the session, the note
-and the messages already rendered (`room.ts` historyRead), not the store's rows. Every parameter is in the query string, so
+and the messages already rendered (`panels/history.ts` `historyRead`), not the store's rows. Every parameter is in the query string, so
 `server.ts` validates each by shape — a cursor it did not hand out, a limit outside 1–200, a query
 with no word in it and an id that is not one are refused before they reach the store.
 

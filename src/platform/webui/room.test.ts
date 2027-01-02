@@ -3540,7 +3540,7 @@ describe('WebRoom: the agents a new topic offers', () => {
     const { room, seen } = attached();
     let catalog: { current: string; groups: typeof groups } | undefined = { current: 'cc', groups };
     room.useAgentCatalog(() => catalog);
-    room.useWorkdirBrowser(async (_ref, opts) => ({
+    room.launchPanel.useWorkdirBrowser(async (_ref, opts) => ({
       ok: true,
       screen: {
         reqId: 'launch',
@@ -3554,14 +3554,14 @@ describe('WebRoom: the agents a new topic offers', () => {
         truncated: 0,
       },
     }));
-    expect((await room.launchSnapshot()).roots.map((r) => r.agentId)).toEqual(['cc', 'oc']);
+    expect((await room.launchPanel.launchSnapshot()).roots.map((r) => r.agentId)).toEqual(['cc', 'oc']);
     seen.length = 0;
 
     catalog = { current: 'oc', groups: [{ name: 'box', agents: [groups[0]!.agents[1]!] }] };
     room.agentsChanged();
     expect(seen.map((s) => [s.ev.t, s.id])).toEqual([['launch', '']]);
     expect(last(seen)).toEqual({ t: 'launch', agents: catalog });
-    const after = await room.launchSnapshot();
+    const after = await room.launchPanel.launchSnapshot();
     expect(after.agents).toEqual(catalog);
     expect(after.roots.map((r) => r.agentId)).toEqual(['oc']);
 
@@ -3737,13 +3737,13 @@ describe('WebRoom: the scheduled-task panel', () => {
   it('says the daemon offered none rather than pretending there are no tasks', async () => {
     const { room } = attached();
 
-    expect(room.schedules()).toEqual({ enabled: false, tasks: [] });
+    expect(room.schedulePanel.schedules()).toEqual({ enabled: false, tasks: [] });
     const off = { ok: false, error: 'scheduled tasks are not enabled in this daemon' };
-    expect(room.scheduleOp('a1b2c3', 'pause')).toEqual(off);
-    expect(room.scheduleDetail('a1b2c3')).toEqual(off);
-    expect(await room.scheduleEdit('a1b2c3', { name: 'x' })).toEqual(off);
-    expect(room.scheduleForm()).toEqual(off);
-    expect(await room.scheduleAdd({ prompt: 'x', target: { channel: 'tg:-100/7' } })).toEqual(off);
+    expect(room.schedulePanel.scheduleOp('a1b2c3', 'pause')).toEqual(off);
+    expect(room.schedulePanel.scheduleDetail('a1b2c3')).toEqual(off);
+    expect(await room.schedulePanel.scheduleEdit('a1b2c3', { name: 'x' })).toEqual(off);
+    expect(room.schedulePanel.scheduleForm()).toEqual(off);
+    expect(await room.schedulePanel.scheduleAdd({ prompt: 'x', target: { channel: 'tg:-100/7' } })).toEqual(off);
   });
 
   it('renders an agent prompt as the transcript renders a message, escaped, and leaves a command alone', () => {
@@ -3771,7 +3771,7 @@ describe('WebRoom: the scheduled-task panel', () => {
     };
     const edits: unknown[] = [];
     const adds: unknown[] = [];
-    room.useSchedulePanel({
+    room.schedulePanel.useSchedulePanel({
       list: () => [task],
       op: () => ({ ok: true, tasks: [task] }),
       detail: (id) => (id === 'a1b2c3' ? page : undefined),
@@ -3788,20 +3788,20 @@ describe('WebRoom: the scheduled-task panel', () => {
 
     // The page is handed the prompt rendered as the transcript renders a message, beside its source.
     const shown = { ...page, promptHtml: '<p>p</p>' };
-    expect(room.scheduleDetail('a1b2c3')).toEqual({ ok: true, detail: shown });
-    expect(room.scheduleDetail('ffff00')).toEqual({ ok: false, error: 'no scheduled task #ffff00' });
-    expect(room.scheduleForm()).toEqual({ ok: true, form: FORM });
-    expect(await room.scheduleEdit('a1b2c3', { model: null })).toEqual({ ok: true, detail: shown, tasks: [task] });
+    expect(room.schedulePanel.scheduleDetail('a1b2c3')).toEqual({ ok: true, detail: shown });
+    expect(room.schedulePanel.scheduleDetail('ffff00')).toEqual({ ok: false, error: 'no scheduled task #ffff00' });
+    expect(room.schedulePanel.scheduleForm()).toEqual({ ok: true, form: FORM });
+    expect(await room.schedulePanel.scheduleEdit('a1b2c3', { model: null })).toEqual({ ok: true, detail: shown, tasks: [task] });
     expect(edits).toEqual([['a1b2c3', { model: null }]]);
 
     // "Posts to": one of this page's topics becomes its lane, as --channel would name it; any other
     // place goes as the id it was given, for the daemon to read; a topic the page lost is refused here.
     const here = room.createTopic('deploys');
-    await room.scheduleEdit('a1b2c3', { target: { topic: here.id } });
-    await room.scheduleAdd({ prompt: 'x', target: { channel: 'tg:-100/7' } });
+    await room.schedulePanel.scheduleEdit('a1b2c3', { target: { topic: here.id } });
+    await room.schedulePanel.scheduleAdd({ prompt: 'x', target: { channel: 'tg:-100/7' } });
     expect(edits.at(-1)).toEqual(['a1b2c3', { target: `webui:main/${here.id}` }]);
     expect(adds).toEqual([{ prompt: 'x', target: 'tg:-100/7' }]);
-    expect(await room.scheduleAdd({ prompt: 'x', target: { topic: 'ffffffff' } })).toEqual({
+    expect(await room.schedulePanel.scheduleAdd({ prompt: 'x', target: { topic: 'ffffffff' } })).toEqual({
       ok: false,
       error: 'That topic is not on this page any more; pick another.',
     });
@@ -3822,21 +3822,21 @@ describe('WebRoom: the scheduled-task panel', () => {
     room.createTopic('[cc] ⏰ old · 2026-11-16', undefined, { scheduled: true, task: 'a1b2c3' });
     room.createTopic('[cc] ⏰ gone · 2026-11-16', undefined, { scheduled: true, task: 'dddddd' });
     const name = { id: 'a1b2c3', name: 'old', kind: 'agent' as const, priority: -1 };
-    room.useSchedulePanel({
+    room.schedulePanel.useSchedulePanel({
       ...NO_DETAIL,
       list: () => [],
       op: () => ({ ok: true, tasks: [] }),
       archive: { count: () => 812, page: (offset) => (offset === 100 ? [task] : []), name: (id) => (id === 'a1b2c3' ? name : undefined) },
     });
 
-    expect(room.schedules()).toEqual({ enabled: true, tasks: [], archived: { count: 812, names: [name] } });
-    expect(room.scheduleArchive(100)).toEqual({ count: 812, tasks: [task] });
+    expect(room.schedulePanel.schedules()).toEqual({ enabled: true, tasks: [], archived: { count: 812, names: [name] } });
+    expect(room.schedulePanel.scheduleArchive(100)).toEqual({ count: 812, tasks: [task] });
   });
 
   it('reads the list through the daemon and forwards each action', () => {
     const { room } = attached();
     const ops: string[] = [];
-    room.useSchedulePanel({
+    room.schedulePanel.useSchedulePanel({
       ...NO_DETAIL,
       list: () => [task],
       op: (id, action) => {
@@ -3845,15 +3845,15 @@ describe('WebRoom: the scheduled-task panel', () => {
       },
     });
 
-    expect(room.schedules()).toEqual({ enabled: true, tasks: [task] });
-    expect(room.scheduleOp('a1b2c3', 'pause')).toEqual({ ok: true, tasks: [{ ...task, state: 'paused' }] });
+    expect(room.schedulePanel.schedules()).toEqual({ enabled: true, tasks: [task] });
+    expect(room.schedulePanel.scheduleOp('a1b2c3', 'pause')).toEqual({ ok: true, tasks: [{ ...task, state: 'paused' }] });
     expect(ops).toEqual(['a1b2c3:pause']);
   });
 
   it('forwards the whole tag set with the tags action', () => {
     const { room } = attached();
     const calls: Array<{ id: string; action: string; tags?: string[] }> = [];
-    room.useSchedulePanel({
+    room.schedulePanel.useSchedulePanel({
       ...NO_DETAIL,
       list: () => [task],
       op: (id, action, tags) => {
@@ -3862,7 +3862,7 @@ describe('WebRoom: the scheduled-task panel', () => {
       },
     });
 
-    expect(room.scheduleOp('a1b2c3', 'tags', ['ops'])).toEqual({ ok: true, tasks: [{ ...task, tags: ['ops'] }] });
+    expect(room.schedulePanel.scheduleOp('a1b2c3', 'tags', ['ops'])).toEqual({ ok: true, tasks: [{ ...task, tags: ['ops'] }] });
     expect(calls).toEqual([{ id: 'a1b2c3', action: 'tags', tags: ['ops'] }]);
   });
 });
@@ -3883,8 +3883,8 @@ describe('WebRoom: the skills page', () => {
   it('says the daemon offered none rather than pretending there are no skills', async () => {
     const { room } = attached();
 
-    expect(room.skills()).toEqual({ enabled: false, skills: [] });
-    expect(await room.skillOp({ action: 'show', name: 'deploy-check' })).toEqual({
+    expect(room.skillsPanel.skills()).toEqual({ enabled: false, skills: [] });
+    expect(await room.skillsPanel.skillOp({ action: 'show', name: 'deploy-check' })).toEqual({
       ok: false,
       error: 'skills are not enabled in this daemon',
     });
@@ -3893,7 +3893,7 @@ describe('WebRoom: the skills page', () => {
   it('reads the list through the daemon and forwards each operation', async () => {
     const { room } = attached();
     const ops: string[] = [];
-    room.useSkillsPanel({
+    room.skillsPanel.useSkillsPanel({
       list: () => [skill],
       op: async (op) => {
         ops.push(op.action);
@@ -3901,8 +3901,8 @@ describe('WebRoom: the skills page', () => {
       },
     });
 
-    expect(room.skills()).toEqual({ enabled: true, skills: [skill] });
-    expect(await room.skillOp({ action: 'pin', name: 'deploy-check', pinned: true })).toEqual({
+    expect(room.skillsPanel.skills()).toEqual({ enabled: true, skills: [skill] });
+    expect(await room.skillsPanel.skillOp({ action: 'pin', name: 'deploy-check', pinned: true })).toEqual({
       ok: true,
       skills: [{ ...skill, pinned: true }],
     });
@@ -3965,34 +3965,34 @@ describe('WebRoom: a conversation from the library, drawn as a topic', () => {
 
   it('answers a read with those messages, the session and the note, and refuses without a library', () => {
     const room = new WebRoom(instance(), new TopicStore(path.join(dir, `${Math.random()}.json`)));
-    expect(() => room.historyRead(1)).toThrow(/not enabled/);
+    expect(() => room.historyPanel.historyRead(1)).toThrow(/not enabled/);
     const session = { id: 1, key: 'webui#main#a1b2c3d4', title: 'Deploy', agent: 'cc', platform: 'webui', lastAt: at, messages: 2, topic: 'a1b2c3d4' };
-    room.useHistoryPanel({
+    room.historyPanel.useHistoryPanel({
       list: () => ({ enabled: true, sessions: [] }),
       search: () => ({ hits: [] }),
       read: () => ({ session, messages: [row(1, 'user', 'hi'), row(2, 'agent', 'hello')], note: 'cut' }),
       readTopic: () => undefined,
     });
-    const read = room.historyRead(1);
+    const read = room.historyPanel.historyRead(1);
     expect(read.session).toEqual(session);
     expect(read.note).toBe('cut');
     expect(read.messages.map((m) => m.id)).toEqual(['h1', 'h2']);
-    room.useHistoryPanel({
+    room.historyPanel.useHistoryPanel({
       list: () => ({ enabled: true, sessions: [] }),
       search: () => ({ hits: [] }),
       read: () => ({ session, messages: [] }),
       readTopic: () => undefined,
     });
-    expect('note' in room.historyRead(1)).toBe(false);
+    expect('note' in room.historyPanel.historyRead(1)).toBe(false);
   });
 
   it('answers the same for a topic, listed or not, and nothing where nothing was recorded', () => {
     const room = new WebRoom(instance(), new TopicStore(path.join(dir, `${Math.random()}.json`)));
-    expect(room.hasHistory()).toBe(false);
-    expect(() => room.historyReadTopic('a1b2c3d4')).toThrow(/not enabled/);
+    expect(room.historyPanel.hasHistory()).toBe(false);
+    expect(() => room.historyPanel.historyReadTopic('a1b2c3d4')).toThrow(/not enabled/);
     const session = { id: 1, key: 'webui#main#a1b2c3d4', title: 'Job 3', agent: 'cc', platform: 'webui', lastAt: at, messages: 1 };
     const asked: unknown[] = [];
-    room.useHistoryPanel({
+    room.historyPanel.useHistoryPanel({
       list: () => ({ enabled: true, sessions: [] }),
       search: () => ({ hits: [] }),
       read: () => ({ session, messages: [] }),
@@ -4001,9 +4001,9 @@ describe('WebRoom: a conversation from the library, drawn as a topic', () => {
         return ref.thread === 'a1b2c3d4' ? { session, messages: [row(1, 'user', 'hi')] } : undefined;
       },
     });
-    expect(room.hasHistory()).toBe(true);
-    expect(room.historyReadTopic('a1b2c3d4')).toMatchObject({ session, messages: [{ id: 'h1', own: true }] });
-    expect(room.historyReadTopic('ffffffff')).toBeUndefined();
+    expect(room.historyPanel.hasHistory()).toBe(true);
+    expect(room.historyPanel.historyReadTopic('a1b2c3d4')).toMatchObject({ session, messages: [{ id: 'h1', own: true }] });
+    expect(room.historyPanel.historyReadTopic('ffffffff')).toBeUndefined();
     expect(asked).toEqual([['webui', 'main', 'a1b2c3d4'], ['webui', 'main', 'ffffffff']]);
   });
 });

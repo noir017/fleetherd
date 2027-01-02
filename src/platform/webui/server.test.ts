@@ -930,7 +930,7 @@ describe('webui server: topics', () => {
     }
 
     const browseCalls: Array<{ topic: string; agent?: string; dir?: string; atRoot?: boolean; refresh?: boolean }> = [];
-    room.useWorkdirBrowser(async (ref, opts) => {
+    room.launchPanel.useWorkdirBrowser(async (ref, opts) => {
       browseCalls.push({ topic: ref.thread ?? '', ...opts });
       return {
         ok: true,
@@ -983,7 +983,7 @@ describe('webui server: topics', () => {
       groups: [{ name: 'box', agents: [{ id: 'cc', harness: 'claude', kind: 'Claude' }, { id: 'oc', harness: 'opencode', kind: 'OpenCode' }] }],
     }));
     const seenOpts: Array<{ agent?: string; cachedOnly?: boolean }> = [];
-    room.useWorkdirBrowser(async (_ref, opts) => {
+    room.launchPanel.useWorkdirBrowser(async (_ref, opts) => {
       seenOpts.push({ agent: opts?.agent, cachedOnly: opts?.cachedOnly });
       return {
         ok: true,
@@ -1012,7 +1012,7 @@ describe('webui server: topics', () => {
     expect(seenOpts).toEqual([{ agent: 'cc', cachedOnly: true }]);
 
     // When cachedOnly misses, POST /api/topics still succeeds with agents and omits workdir.
-    room.useWorkdirBrowser(async () => ({ ok: false, error: 'not cached' }));
+    room.launchPanel.useWorkdirBrowser(async () => ({ ok: false, error: 'not cached' }));
     const coldRes = await fetch(`${base}/api/topics`, {
       method: 'POST',
       headers: { ...JSON_HEADERS, cookie },
@@ -1036,7 +1036,7 @@ describe('webui server: topics', () => {
       };
     });
     const listed: Array<{ thread: string; agent?: string; atRoot?: boolean; refresh?: boolean }> = [];
-    room.useWorkdirBrowser(async (ref, opts) => {
+    room.launchPanel.useWorkdirBrowser(async (ref, opts) => {
       listed.push({ thread: ref.thread ?? '', ...opts });
       if (opts?.agent === 'oc') return { ok: false, error: 'host is offline' };
       return {
@@ -1086,7 +1086,7 @@ describe('webui server: topics', () => {
     const { base, room } = await boot();
     const cookie = await signIn(base);
     const asked: string[] = [];
-    room.useModelPicker({
+    room.optionPanel.useModelPicker({
       list: async () => ({ ok: false, agent: '', reason: 'none', text: '' }),
       listForAgent: async (agent) => {
         asked.push(agent);
@@ -1105,15 +1105,15 @@ describe('webui server: topics', () => {
     const { base, room } = await boot();
     const cookie = await signIn(base);
     const threads: string[] = [];
-    room.useWorkdirBrowser(async (ref, opts) => {
+    room.launchPanel.useWorkdirBrowser(async (ref, opts) => {
       threads.push(`${ref.thread}:${opts?.agent}:${opts?.dir}`);
       return { ok: false, error: 'stop here' };
     });
-    room.useWorkdirCreator(async (ref, opts) => {
+    room.launchPanel.useWorkdirCreator(async (ref, opts) => {
       threads.push(`${ref.thread}:${opts.agent}:${opts.name}`);
       return { ok: false, error: 'stop here' };
     });
-    room.useOptionPicker({
+    room.optionPanel.useOptionPicker({
       peek: async (ref, agent) => {
         threads.push(`${ref.thread}:peek:${agent}`);
         return { agent: agent ?? '?', options: [] };
@@ -1150,7 +1150,7 @@ describe('webui server: topics', () => {
     const cookie = await signIn(base);
     const topic = room.createTopic('mkdir-test').id;
     const calls: Array<{ agent?: string; dir: string; name: string }> = [];
-    room.useWorkdirCreator(async (_ref, opts) => {
+    room.launchPanel.useWorkdirCreator(async (_ref, opts) => {
       calls.push(opts);
       if (opts.name === 'exists') return { ok: false, error: 'Directory already exists: exists' };
       const next = `${opts.dir}/${opts.name}`;
@@ -2595,7 +2595,7 @@ describe('webui server: traffic', () => {
         tasks: [],
       });
 
-      room.useSchedulePanel({ ...NO_DETAIL, list: () => [task], op: () => ({ ok: true, tasks: [task] }) });
+      room.schedulePanel.useSchedulePanel({ ...NO_DETAIL, list: () => [task], op: () => ({ ok: true, tasks: [task] }) });
       const res = await fetch(`${base}/api/schedules`, { headers: { cookie } });
       expect(res.status).toBe(200);
       expect(await res.json()).toEqual({ enabled: true, tasks: [task] });
@@ -2606,7 +2606,7 @@ describe('webui server: traffic', () => {
       const cookie = await signIn(base);
       const calls: string[] = [];
       const paused: SchedulePanelTask = { ...task, state: 'paused' };
-      room.useSchedulePanel({
+      room.schedulePanel.useSchedulePanel({
         ...NO_DETAIL,
         list: () => [task],
         op: (id, action) => {
@@ -2629,7 +2629,7 @@ describe('webui server: traffic', () => {
       const { base, room } = await boot();
       const cookie = await signIn(base);
       const calls: Array<{ id: string; action: string; tags?: string[] }> = [];
-      room.useSchedulePanel({
+      room.schedulePanel.useSchedulePanel({
         ...NO_DETAIL,
         list: () => [task],
         op: (id, action, tags) => {
@@ -2660,7 +2660,7 @@ describe('webui server: traffic', () => {
       const { base, room } = await boot();
       const cookie = await signIn(base);
       let called = 0;
-      room.useSchedulePanel({
+      room.schedulePanel.useSchedulePanel({
         ...NO_DETAIL,
         list: () => [task],
         op: () => {
@@ -2689,7 +2689,7 @@ describe('webui server: traffic', () => {
     it("answers a task's page by id, 404 for a task that is not there, 400 for an id the store cannot hold", async () => {
       const { base, room } = await boot();
       const cookie = await signIn(base);
-      room.useSchedulePanel({ ...NO_DETAIL, list: () => [task], op: () => ({ ok: true, tasks: [task] }), detail: (id) => (id === 'a1b2c3' ? page : undefined) });
+      room.schedulePanel.useSchedulePanel({ ...NO_DETAIL, list: () => [task], op: () => ({ ok: true, tasks: [task] }), detail: (id) => (id === 'a1b2c3' ? page : undefined) });
 
       const res = await fetch(`${base}/api/schedules/task?id=a1b2c3`, { headers: { cookie } });
       expect(res.status).toBe(200);
@@ -2706,7 +2706,7 @@ describe('webui server: traffic', () => {
       const stamp = '2026-11-04T02-00-00-000Z';
       const rotated = '2026-11-01T02-00-00-000Z';
       const calls: Array<{ id: string; stamp: string }> = [];
-      room.useSchedulePanel({
+      room.schedulePanel.useSchedulePanel({
         ...NO_DETAIL,
         list: () => [task],
         op: () => ({ ok: true, tasks: [task] }),
@@ -2770,7 +2770,7 @@ describe('webui server: traffic', () => {
       const cookie = await signIn(base);
       const calls: Array<{ id: string; edit: SchedulePanelEdit }> = [];
       let refuse = false;
-      room.useSchedulePanel({
+      room.schedulePanel.useSchedulePanel({
         ...NO_DETAIL,
         list: () => [task],
         op: () => ({ ok: true, tasks: [task] }),
@@ -2822,7 +2822,7 @@ describe('webui server: traffic', () => {
       expect((await fetch(`${base}/api/schedules/form`, { headers: { cookie } })).status).toBe(404);
       const adds: unknown[] = [];
       let refuse = false;
-      room.useSchedulePanel({
+      room.schedulePanel.useSchedulePanel({
         ...NO_DETAIL,
         list: () => [task],
         op: () => ({ ok: true, tasks: [task] }),
@@ -2903,7 +2903,7 @@ describe('webui server: traffic', () => {
         skills: [],
       });
 
-      room.useSkillsPanel({ list: () => [skill], op: async () => ({ ok: true, skills: [skill] }) });
+      room.skillsPanel.useSkillsPanel({ list: () => [skill], op: async () => ({ ok: true, skills: [skill] }) });
       const res = await fetch(`${base}/api/skills`, { headers: { cookie } });
       expect(res.status).toBe(200);
       expect(await res.json()).toEqual({ enabled: true, skills: [skill] });
@@ -2921,7 +2921,7 @@ describe('webui server: traffic', () => {
         misses: [{ at: '2026-12-10T01:00:00.000Z', query: 'payments-api', agent: 'cc', hits: [] }],
         unread: [],
       };
-      room.useSkillsPanel({
+      room.skillsPanel.useSkillsPanel({
         list: () => {
           listed += 1;
           return [skill];
@@ -2941,7 +2941,7 @@ describe('webui server: traffic', () => {
       const { base, room } = await boot();
       const cookie = await signIn(base);
       const calls: string[] = [];
-      room.useSkillsPanel({
+      room.skillsPanel.useSkillsPanel({
         list: () => [skill],
         op: async (op) => {
           calls.push(op.action);
@@ -2963,7 +2963,7 @@ describe('webui server: traffic', () => {
       const { base, room } = await boot();
       const cookie = await signIn(base);
       let called = 0;
-      room.useSkillsPanel({
+      room.skillsPanel.useSkillsPanel({
         list: () => [skill],
         op: async () => {
           called += 1;
@@ -3001,7 +3001,7 @@ describe('webui server: traffic', () => {
       const { base, room } = await boot();
       const cookie = await signIn(base);
       const ids: string[] = [];
-      room.useSkillsPanel({
+      room.skillsPanel.useSkillsPanel({
         list: () => [skill],
         op: async (op) => {
           if (op.action === 'revert') ids.push(op.id);
@@ -3026,7 +3026,7 @@ describe('webui server: traffic', () => {
       const { base, room } = await boot();
       const cookie = await signIn(base);
       const saves: unknown[] = [];
-      room.useSkillsPanel({
+      room.skillsPanel.useSkillsPanel({
         list: () => [skill],
         op: async (op) => {
           saves.push(op);
@@ -3095,7 +3095,7 @@ describe('webui server: traffic', () => {
       });
 
       const asked: Array<{ before?: string; limit?: number }> = [];
-      room.useHistoryPanel({
+      room.historyPanel.useHistoryPanel({
         list: (opts) => {
           asked.push(opts ?? {});
           return page;
@@ -3114,7 +3114,7 @@ describe('webui server: traffic', () => {
       const { base, room } = await boot();
       const cookie = await signIn(base);
       const asked: unknown[] = [];
-      room.useHistoryPanel({ list: (opts) => (asked.push(opts), page), search: () => ({ hits: [] }), read: () => read, readTopic: () => undefined });
+      room.historyPanel.useHistoryPanel({ list: (opts) => (asked.push(opts), page), search: () => ({ hits: [] }), read: () => read, readTopic: () => undefined });
       for (const query of ['before=yesterday', 'before=1.2.3', 'before=-1.2', 'limit=0', 'limit=201', 'limit=abc', 'limit=1.5']) {
         expect((await fetch(`${base}/api/history?${query}`, { headers: { cookie } })).status, query).toBe(400);
       }
@@ -3126,7 +3126,7 @@ describe('webui server: traffic', () => {
       const { base, room } = await boot();
       const cookie = await signIn(base);
       const queries: string[] = [];
-      room.useHistoryPanel({
+      room.historyPanel.useHistoryPanel({
         list: () => page,
         search: (q) => {
           queries.push(q);
@@ -3149,7 +3149,7 @@ describe('webui server: traffic', () => {
     it('answers with the store\'s own sentence when the search cannot be made', async () => {
       const { base, room } = await boot();
       const cookie = await signIn(base);
-      room.useHistoryPanel({
+      room.historyPanel.useHistoryPanel({
         list: () => page,
         search: () => {
           throw new Error('search needs a word to look for');
@@ -3166,7 +3166,7 @@ describe('webui server: traffic', () => {
       const { base, room } = await boot();
       const cookie = await signIn(base);
       const ids: number[] = [];
-      room.useHistoryPanel({
+      room.historyPanel.useHistoryPanel({
         list: () => page,
         search: () => ({ hits: [hit] }),
         read: (id) => {
@@ -3190,7 +3190,7 @@ describe('webui server: traffic', () => {
     it('refuses an id that is not one, and 404s one that names no conversation', async () => {
       const { base, room } = await boot();
       const cookie = await signIn(base);
-      room.useHistoryPanel({
+      room.historyPanel.useHistoryPanel({
         list: () => page,
         search: () => ({ hits: [hit] }),
         read: () => {
@@ -3215,7 +3215,7 @@ describe('webui server: traffic', () => {
       const flag = async () => /"history":(true|false)/.exec(await (await fetch(base, { headers: { cookie } })).text())?.[1];
       expect([await flag(), (await get('topic=a1b2c3d4'))[0]]).toEqual(['false', 404]);
       const topics: Array<string | undefined> = [];
-      room.useHistoryPanel({
+      room.historyPanel.useHistoryPanel({
         list: () => page,
         search: () => ({ hits: [] }),
         read: () => read,
@@ -3275,7 +3275,7 @@ describe('webui server: the git window', () => {
     const { base, room, topic } = await boot();
     const cookie = await signIn(base);
     const calls: unknown[] = [];
-    room.useGitPanel({
+    room.gitPanel.useGitPanel({
       status: async (ref, mode, base) => {
         calls.push({ ref, mode, base });
         return status;
@@ -3299,7 +3299,7 @@ describe('webui server: the git window', () => {
     const { base, room, topic } = await boot();
     const cookie = await signIn(base);
     const calls: Array<{ mode: string; base: string | undefined; path: string }> = [];
-    room.useGitPanel({
+    room.gitPanel.useGitPanel({
       status: async () => status,
       file: async (_ref, mode, base, path) => {
         calls.push({ mode, base, path });
@@ -3325,7 +3325,7 @@ describe('webui server: the git window', () => {
     const { base, room, topic } = await boot();
     const cookie = await signIn(base);
     let called = false;
-    room.useGitPanel({
+    room.gitPanel.useGitPanel({
       status: async () => {
         called = true;
         return status;
@@ -3352,7 +3352,7 @@ describe('webui server: the git window', () => {
     const { base, room, topic } = await boot();
     const cookie = await signIn(base);
     const calls: unknown[] = [];
-    room.useGitPanel({
+    room.gitPanel.useGitPanel({
       status: async () => status,
       file: async () => file,
       branches: async () => ({ ok: true, branches: [] }),
@@ -3404,7 +3404,7 @@ describe('webui server: the git window', () => {
       called = true;
       return { ok: false as const, reason: 'error' as const, text: 'no' };
     };
-    room.useGitPanel({
+    room.gitPanel.useGitPanel({
       status: async () => status,
       file: async () => file,
       branches: async () => ({ ok: true, branches: [] }),
@@ -3936,7 +3936,7 @@ describe('webui server: the file window', () => {
   it('answers 404 on every route when the feature is off', async () => {
     const { base, room, topic } = await boot();
     // Even with a panel handed over: the switch is the config's, not the daemon's wiring.
-    room.useFilesPanel(fakePanel().panel);
+    room.filesPanel.useFilesPanel(fakePanel().panel);
     const cookie = await signIn(base);
     for (const q of [`topic=${topic}&path=a.txt&q=x`, 'host=local&path=/w&q=x&under=/w']) {
       for (const route of ['/api/files/list', '/api/files/read', '/api/files/search', '/api/files/hosts', '/api/files/bookmarks', '/api/files/download']) {
@@ -3963,7 +3963,7 @@ describe('webui server: the file window', () => {
   it('takes exactly one of a topic and a machine on every route, and passes it through', async () => {
     const { base, room, topic } = await boot({ files: { enabled: true, roots: [] } });
     const files = fakePanel();
-    room.useFilesPanel(files.panel);
+    room.filesPanel.useFilesPanel(files.panel);
     const cookie = await signIn(base);
     const get = (q: string) => fetch(`${base}/api/files/list?${q}`, { headers: { cookie } });
 
@@ -4010,7 +4010,7 @@ describe('webui server: the file window', () => {
   it('takes an upload as raw bytes, on the terms every write is taken on', async () => {
     const { base, room, topic } = await boot({ files: { enabled: true, roots: [] } });
     const files = fakePanel();
-    room.useFilesPanel(files.panel);
+    room.filesPanel.useFilesPanel(files.panel);
     const cookie = await signIn(base);
     const up = (q: string, body: string | Uint8Array<ArrayBuffer>, headers: Record<string, string> = {}) =>
       fetch(`${base}/api/files/upload?${q}`, { method: 'POST', headers: { ...OCTETS, cookie, origin: base, ...headers }, body });
@@ -4044,7 +4044,7 @@ describe('webui server: the file window', () => {
   it('serves a download as an attachment and never as a page', async () => {
     const { base, room, topic } = await boot({ files: { enabled: true, roots: [] } });
     const files = fakePanel();
-    room.useFilesPanel(files.panel);
+    room.filesPanel.useFilesPanel(files.panel);
     const cookie = await signIn(base);
     const down = (q: string, headers: Record<string, string> = { cookie }) => fetch(`${base}/api/files/download?${q}`, { headers });
 
@@ -4074,8 +4074,8 @@ describe('webui server: the file window', () => {
 
   it('moves a bookmark with what the window renames, and takes it out with what it deletes', async () => {
     const { base, room } = await boot({ files: { enabled: true, roots: [] } });
-    room.useFilesPanel(fakePanel().panel);
-    room.useBookmarks(new BookmarkStore());
+    room.filesPanel.useFilesPanel(fakePanel().panel);
+    room.filesPanel.useBookmarks(new BookmarkStore());
     const cookie = await signIn(base);
     const mark = async (body: unknown) => (await post(base, cookie, '/api/files/bookmarks', body)).json();
     expect(await mark({ op: 'add', host: 'local', path: '/w/a.txt', kind: 'file' })).toEqual({
@@ -4093,7 +4093,7 @@ describe('webui server: the file window', () => {
   it('lists the machines with the titles of the topics that work on them', async () => {
     const { base, room, topic } = await boot({ files: { enabled: true, roots: [] } });
     const files = fakePanel();
-    room.useFilesPanel(files.panel);
+    room.filesPanel.useFilesPanel(files.panel);
     room.topics.rename(topic, 'Fix the app');
     const cookie = await signIn(base);
     const r = await fetch(`${base}/api/files/hosts`, { headers: { cookie } });
@@ -4108,7 +4108,7 @@ describe('webui server: the file window', () => {
   it('keeps bookmarks by operation, for every device, across a restart', async () => {
     const file = path.join(dir, `bookmarks-${Date.now()}.json`);
     const { base, room } = await boot({ files: { enabled: true, roots: [] } });
-    room.useBookmarks(new BookmarkStore(file));
+    room.filesPanel.useBookmarks(new BookmarkStore(file));
     const cookie = await signIn(base);
     const mark = (body: unknown) => post(base, cookie, '/api/files/bookmarks', body);
 
@@ -4147,7 +4147,7 @@ describe('webui server: the file window', () => {
   it('lists, reads and writes through the injected panel when it is on', async () => {
     const { base, room, topic } = await boot({ files: { enabled: true, roots: [] } });
     const files = fakePanel();
-    room.useFilesPanel(files.panel);
+    room.filesPanel.useFilesPanel(files.panel);
     const cookie = await signIn(base);
 
     const list = await fetch(`${base}/api/files/list?topic=${topic}&path=`, { headers: { cookie } });
@@ -4184,7 +4184,7 @@ describe('webui server: the file window', () => {
 
   it('validates the query and the body before anything reaches a machine', async () => {
     const { base, room, topic } = await boot({ files: { enabled: true, roots: [] } });
-    room.useFilesPanel(fakePanel().panel);
+    room.filesPanel.useFilesPanel(fakePanel().panel);
     const cookie = await signIn(base);
 
     expect((await fetch(`${base}/api/files/list?topic=nope&path=`, { headers: { cookie } })).status).toBe(400);
@@ -4757,7 +4757,7 @@ describe('WebServer: the agent’s own settings', () => {
     const { base, room, topic } = await boot();
     const cookie = await signIn(base);
     const asked: string[] = [];
-    room.useOptionPicker({
+    room.optionPanel.useOptionPicker({
       peek: async (ref) => {
         asked.push(`peek ${ref.thread}`);
         return { agent: 'browser', options: [{ id: 'account', name: 'Account' }] };
@@ -4793,7 +4793,7 @@ describe('WebServer: the agent’s own settings', () => {
   it('hands an agent’s refusal back as a 409 with its sentence', async () => {
     const { base, room, topic } = await boot();
     const cookie = await signIn(base);
-    room.useOptionPicker({
+    room.optionPanel.useOptionPicker({
       peek: async () => ({ agent: 'browser', options: [] }),
       list: async () => ({ ok: false, agent: 'browser', reason: 'none', text: 'browser has no settings of its own to change.' }),
       choose: async () => ({ ok: false, text: 'This conversation already started on work; its account cannot change.' }),
@@ -4813,7 +4813,7 @@ describe('WebServer: the agent’s own settings', () => {
     // No picker handed over yet: nothing to draw, and words for the list.
     expect(await (await fetch(`${base}/api/options?peek=1&t=${topic}`, { headers: { cookie } })).json()).toEqual({ options: [] });
     expect(await (await fetch(`${base}/api/options?t=${topic}`, { headers: { cookie } })).json()).toMatchObject({ ok: false, reason: 'off' });
-    room.useOptionPicker({
+    room.optionPanel.useOptionPicker({
       peek: async () => ({ agent: 'browser', options: [{ id: 'account', name: 'Account' }] }),
       list: async () => ({ ok: true, agent: 'browser', options: [ACCOUNT] }),
       choose: async () => ({ ok: true, options: [ACCOUNT], text: '' }),

@@ -186,7 +186,7 @@ async function checkAllInvariants(state: SimState, afterRestart = false): Promis
     expect(snap).toBeDefined();
     expect(snap!.totalCount).toBe(msgs.filter((m) => countsAsNews(m.msg)).length);
 
-    const launch = await state.room.launchData(t.id);
+    const launch = await state.room.launchPanel.launchData(t.id);
     expect(launch.agents !== undefined).toBe(msgs.length === 0);
 
     if (afterRestart) {
