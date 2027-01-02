@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -203,11 +204,11 @@ func TestS17DutyEventWaitsForPrimaryThenOpensUnderPrimary(t *testing.T) {
 	g.mu.Lock()
 	openCall := g.openCalls[0]
 	g.mu.Unlock()
-	if openCall.Key != DutyTopicKey {
-		t.Fatalf("expected duty key %q, got %q", DutyTopicKey, openCall.Key)
+	if !strings.HasPrefix(openCall.Key, DutyTopicKeyPrefix) {
+		t.Fatalf("expected duty key %q…, got %q", DutyTopicKeyPrefix, openCall.Key)
 	}
-	if openCall.Title != DutyTopicTitle {
-		t.Fatalf("expected duty title %q, got %q", DutyTopicTitle, openCall.Title)
+	if !strings.HasPrefix(openCall.Title, DutyTopicTitle+" ") {
+		t.Fatalf("expected duty title %q and the time, got %q", DutyTopicTitle, openCall.Title)
 	}
 	if openCall.ParentTopicID != "web:main/primary" {
 		t.Fatalf("expected duty parentTopicId=web:main/primary, got %q", openCall.ParentTopicID)

@@ -310,7 +310,7 @@ function createIsolatedS13Gateway(dir: string) {
           const pluginId = managed?.pluginId ?? '';
           tm.onTurnStarted(opts.key);
 
-          if (pluginId === 'super-agent' && managed?.key === 'duty') {
+          if (pluginId === 'super-agent' && managed?.key.startsWith('duty:')) {
             const batchRec: DutyBatchRecord = {
               topicId: opts.key,
               text: opts.text,
@@ -615,7 +615,7 @@ describe('Super Agent S13 — iteration check during patrol', () => {
         expect(b1.notifyResults).toHaveLength(1);
         expect(b1.notifyResults[0]!.delivered).toBe(true);
         expect(b1.notifyResults[0]!.merged).toBe(false);
-        const primaryPosted = () => gw.posted.filter((m) => m.text.includes('[Important]'));
+        const primaryPosted = () => gw.primaryNotices.filter((m) => m.source === 'super-agent:duty');
         expect(primaryPosted()).toHaveLength(1);
         expect(primaryPosted()[0]!.text).toContain(iterId);
         expect(primaryPosted()[0]!.text).toContain('Stuck task');

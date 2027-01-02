@@ -51,6 +51,7 @@ import {
   type PluginCapabilityRegistry,
   type PluginCapabilitySpec,
 } from './capabilities.js';
+import { isSuperAgentDutyTopic } from './duty-topics.js';
 import type { PluginEvent, PluginEventBus } from './events.js';
 import { localizedTextSchema } from './manifest.js';
 import { PROTOCOL_ERROR_CODES } from './protocol.js';
@@ -451,6 +452,8 @@ export interface PluginTopicManagerDeps {
     platform: string;
     address: ConversationAddress;
     text: string;
+    /** What the topic's page shows in place of `text`; the agent is given `text`. */
+    display?: string;
     source: string;
     workId?: string;
   }) => Promise<'started' | 'queued'>;
@@ -852,6 +855,7 @@ const DeliverParamsSchema = z
     operationId: z.string().trim().min(1).max(128).optional(),
     topicId: z.string().trim().min(1).max(256),
     text: localizedTextSchema({ min: 1, max: 65_536 }),
+    display: localizedTextSchema({ min: 1, max: 1_000 }).optional(),
     source: z.string().trim().min(1).max(128),
     sourceTopicId: z.string().trim().min(1).max(256).optional(),
     workId: z.string().trim().min(1).max(128).optional(),
@@ -940,7 +944,7 @@ function buildWorkManagedRecord(
   validatedTools?: readonly string[]
 ): ManagedTopicRecord {
   const managedTitle =
-    pluginId === 'super-agent' && params.key === 'duty' ? params.title?.trim() || params.key : undefined;
+    isSuperAgentDutyTopic(pluginId, params.key) ? params.title?.trim() || params.key : undefined;
   return {
     pluginId,
     key: params.key,
@@ -1714,7 +1718,7 @@ export class PluginTopicManager {
     cur: ManagedTopicRecord,
     params: z.infer<typeof OpenParamsSchema>
   ): Promise<string | undefined> {
-    if (cur.pluginId !== 'super-agent' || cur.key !== 'duty') return cur.managedTitle;
+    if (!isSuperAgentDutyTopic(cur.pluginId, cur.key)) return cur.managedTitle;
     if (!isPluginManagedDutyTitle(existing.record.title, cur, existing.record.agent)) {
       return cur.managedTitle;
     }
@@ -3479,6 +3483,7 @@ export class PluginTopicManager {
         platform: target.platform,
         address: target.address,
         text,
+        ...(params.display ? { display: resolveLocalizedText(params.display, this.deps.locale?.() ?? 'en') } : {}),
         source: params.source,
         ...(params.workId ? { workId: params.workId } : {}),
       });
@@ -3579,7 +3584,8 @@ export class PluginTopicManager {
     text: string
   ): Promise<'sent' | 'unavailable'> {
     const title = notifyTitle?.trim() || 'Super Agent';
-    const body = text.length > 240 ? `${text.slice(0, 239)}…` : text;
+    const plain = text.replace(/\[([^\]\n]+)\]\([^)\s]*\)/g, '$1');
+    const body = plain.length > 240 ? `${plain.slice(0, 239)}…` : plain;
     try {
       const sent = this.deps.sendUrgentPush
         ? await this.deps.sendUrgentPush({ platform: target.platform, address: target.address, title, body })

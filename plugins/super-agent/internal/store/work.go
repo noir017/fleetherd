@@ -302,6 +302,12 @@ func (s *Store) ListDueArchiveWorkSessions(ctx context.Context, nowMs int64) ([]
 	return out, rows.Err()
 }
 
+// DeleteWorkSession forgets a work session; one that is not there is no error.
+func (s *Store) DeleteWorkSession(ctx context.Context, workKey string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM work_sessions WHERE work_key = ?`, strings.TrimSpace(workKey))
+	return err
+}
+
 // HasPendingArchiveWorkSessions reports whether any non-archived, non-taken-over,
 // non-terminated work session has a scheduled archive_after deadline.
 func (s *Store) HasPendingArchiveWorkSessions(ctx context.Context) (bool, error) {
