@@ -3,23 +3,21 @@
 // Bundled by `scripts/webui-client.mjs` into `dist/webui-assets/app-<hash>.js` with two build-time
 // markers replaced before bundling with `clientIcons()` (`icons.ts`) and `CACHE_CORE` (`cache-script.ts`).
 
-import type { BackgroundTasksView, OfflineMachine, PluginCard, PluginCardOpenView, SlashCommandSpec } from '../../../types.js';
-import type { WebEvent, WebMessage, WebPendingAsk } from '../protocol.js';
+import type { BackgroundTasksView, PluginCard, PluginCardOpenView } from '../../../types.js';
+import type { WebEvent, WebMessage } from '../protocol.js';
 import type { Topic } from '../topics.js';
 import { countsAsNews } from '../unread.js';
 import { Emitter } from './base/event.js';
 import { TopicHistory } from './base/topic-history.js';
-import type { ClientIconsBundle } from './build-markers.d.ts';
 import { createCodeViewLoader } from './features/reader/index.js';
 import { inlineCodeHtml as inl } from './features/settings/render.js';
-import type { SettingsPluginBridge } from './features/settings/plugin.js';
 import { createStatusNotifyBridge } from './features/status/notify-bridge.js';
-import type { StatusNotifyBridge, StatusPluginError } from './features/status/types.js';
+import type { StatusPluginError } from './features/status/types.js';
 import { TERMINAL_TOGGLE_COMMAND } from './features/terminal/plugin.js';
 import type { LocalBubbleMessage } from './features/topic/composer/index.js';
 import { createDraftStore, NEW_TOPIC_DRAFT, NEW_TOPIC_KEY_PREFIX } from './features/topic/composer/drafts.js';
 import { withCurrentWorkdir, type WorkdirMkdirRequest } from './components/workdirpicker/index.js';
-import type { ComposerAttachment, ComposerTopicStatusBridge, DraftStore, UnsentStore } from './features/topic/composer/types.js';
+import type { ComposerAttachment, ComposerTopicStatusBridge } from './features/topic/composer/types.js';
 import { createUnsentStore } from './features/topic/composer/unsent.js';
 import {
   paintTopicEditorTexts,
@@ -42,7 +40,7 @@ import type { FilesPanelBookmark } from '../../workbench.js';
 import { LOCAL_HOST } from './features/files/helpers.js';
 import type { FilesPluginDeps, TopicAgentPlace } from './features/files/types.js';
 import { xhrUpload } from './features/files/upload.js';
-import { isBeforeLoaded, isRowCurrent, planStreamTopics, withinBacklog, type TopicSnapshotPayload } from './features/topics/index.js';
+import { isBeforeLoaded, isRowCurrent, type TopicSnapshotPayload } from './features/topics/index.js';
 import type { HistoryReadResponse } from './features/history/helpers.js';
 import { countWaiting, subtreeOf, waitingTopics } from './features/topics/tree.js';
 import type { DraftTopic, ListView } from './features/topics/types.js';
@@ -65,31 +63,62 @@ import { PluginManager } from './plugins/host.js';
 import { ExternalPluginLoader, type PluginLoadFailure } from './plugins/loader.js';
 import { createExtrasLoader } from './plugins/lazy-extras.js';
 import { ContributionRegistry, titleText, WebuiEventBus } from './plugins/registry.js';
-import { createApiClient, pageFetch, post, setRequestListener, setUnauthorizedListener, type ApiClient } from './services/api.js';
-import { readBootConfig, type BootConfig } from './services/boot.js';
+import { createApiClient, pageFetch, post, setRequestListener, setUnauthorizedListener } from './services/api.js';
+import { readBootConfig } from './services/boot.js';
 import {
   collectCacheableMessages,
   createCacheService,
   type CacheCopy,
-  type CacheCore,
   type CacheMessage,
-  type CacheService,
 } from './services/cache.js';
 import { CommandRegistry } from './services/commands.js';
 import { postUsage, usageName, UsageRecorder } from './services/usage.js';
 import { KeybindingService } from './services/keybindings.js';
 import { OverlayManager } from './services/overlays.js';
-import { createReadsService, type ReadsService } from './services/reads.js';
-import { createActivityService, type ActivityService } from './services/activity.js';
+import { createReadsService } from './services/reads.js';
+import { createActivityService } from './services/activity.js';
 import { StorageService } from './services/storage.js';
 import {
   applyTopicRows,
   createStreamClient,
-  type StreamClient,
   type StreamEventPayload,
 } from './services/stream.js';
 import { mountWorkbench, type OpenEditorRequest, type WorkbenchShell } from './workbench/shell.js';
 import { isSoloWindow, openSoloWindow, soloWindowTitle } from './workbench/solo-window.js';
+import {
+  MAIN_PANEL_ID,
+  isDraft,
+  isHistory,
+  keyOf,
+  messageKey,
+  toTopicInfos,
+  topicById,
+  type AppRuntime,
+  type AppState,
+  type CacheCoreBundle,
+  type PendingTopic,
+  type TopicEditorSession,
+} from './app/state.js';
+import {
+  ensureTopicEditorOpen,
+  focusedSession,
+  getOrCreateSession,
+  isBackgroundTopic,
+  liveCopyOf,
+  mainSession,
+  markVisibleTopicsRead,
+  noteStreamEpoch,
+  onScreenSig,
+  replanStream,
+  resetSessionView,
+  scheduleStreamPlan,
+  sessionsForTopic,
+  setFocusedTopicSession,
+  streamTopics,
+  subscribedTopics,
+  syncOnScreen,
+  visibleTopicIds,
+} from './app/sessions.js';
 
 const READER_OPEN_COMMAND = 'reader.open';
 const READER_OPEN_IMAGE_COMMAND = 'reader.openImage';
@@ -98,179 +127,13 @@ const LOCAL_CACHE_WAIT_MS = 300;
 const LAUNCH_CHECK_MS = 5 * 60_000;
 const AUTO_FILL_TOP_BUFFER_PX = 240;
 const MAX_AUTO_FILL_PAGES = 3;
-/**
- * How long a change to the topics the stream follows in the background is left to settle before
- * it reopens: copies arrive a few at a time after a load, and each reopen is a round trip.
- */
-const STREAM_PLAN_MS = 1000;
-/** How long before a topic whose copy was not in the database is looked for there again. */
-const WARM_RETRY_MS = 30_000;
 /** How long an answer of `historyOf` is good for: until the page it was asked for has drawn it. */
 const HISTORY_READ_MS = 10_000;
-
-type TopicStatus = Extract<WebEvent, { t: 'status' }>['status'];
-type TopicPending = Extract<WebEvent, { t: 'pending' }>['items'];
-
-interface CacheCoreBundle extends CacheCore {
-  readonly snapshotMsgs: (d: TopicSnapshotPayload) => CacheMessage[];
-}
-
-/**
- * A new topic the page shows before the server has given it an id (a draft): opened in the
- * background as soon as it is made, with what its launcher had then; what is chosen meanwhile goes
- * to the topic before anything is sent there (`applyLateChoices`).
- */
-interface PendingTopic {
-  /** What its row and what is typed in it go by until it has an id (`new-…`). */
-  readonly key: string;
-  readonly at: number;
-  agent?: string;
-  cwd?: string;
-  /** Set while the server opens it (`openDraft`): every caller waits on the same answer. */
-  opening?: Promise<string | null>;
-  /** The server could not open it: its row says so, and the next send or tap on the row tries again. */
-  failed?: boolean;
-  /** A send from it is waiting for the id. */
-  sending?: boolean;
-  /** Thrown away, or left with nothing in it: a topic opened for it meanwhile is deleted. */
-  dropped?: boolean;
-}
-
-interface TopicEditorSession {
-  panelId: string;
-  pinned: boolean;
-  editor: TopicEditorHandle | null;
-  topicId: string;
-  data: Record<string, TranscriptMessage | undefined>;
-  els: Record<string, HTMLElement | undefined>;
-  synced: boolean;
-  entering: boolean;
-  stale: boolean;
-  transcriptDamaged: boolean;
-  launch: LaunchChoice | null;
-  launchWdSeq: number;
-  launchSetupTopic: string;
-  launchSetupSeq: number;
-  seedWorkdir: WorkdirScreen | null;
-  /** A new topic drawn from the launcher cache, not opened on the server yet (topicId ''). */
-  pending: PendingTopic | null;
-  settleOnResume: boolean;
-  enterToken: number;
-  hasMore: boolean;
-  oldestSeq: number;
-  loadingOlder: boolean;
-  /** Changes to messages not loaded yet that came while an older page was on its way: it may predate them. */
-  olderChanges: WebMessage[] | null;
-  olderError: boolean;
-  autoFillPages: number;
-  resumeHealAttempted: boolean;
-}
-
-interface AppState {
-  topics: Topic[];
-  topicsSynced: boolean;
-  topic: string;
-  focusedPanelId: string;
-  epoch: number;
-  epochConfirmed: boolean;
-  offline: OfflineMachine[];
-  commands: SlashCommandSpec[];
-  /** Each topic's background tasks as last pushed (`bgtasks`, a sync's `bgtasks`, none in it being none); absent = not told yet. */
-  readonly bgTasks: Map<string, BackgroundTasksView>;
-  /** Each topic's agent status and queued messages as last pushed, shown in a pane or not. */
-  readonly topicStatus: Map<string, TopicStatus>;
-  readonly topicPending: Map<string, TopicPending>;
-  readonly topicAsks: Map<string, readonly WebPendingAsk[]>;
-  /** The topics the event stream was last opened on (`streamTopics`): the panes', then the ones it follows. */
-  streamSet: string[];
-  /** The daemon said it is restarting, and no event of the new run has arrived: copies resume nothing yet. */
-  restarting: boolean;
-  planTimer: ReturnType<typeof setTimeout> | undefined;
-  /** When each topic was last looked for in the database to be followed (`warmTopics`). */
-  readonly warmTried: Map<string, number>;
-  readonly historyReads: Map<string, Promise<HistoryReadResponse>>;
-  /** Topics the person deleted on this page: nobody is reading those any more. */
-  readonly deletedHere: Set<string>;
-  sessions: Map<string, TopicEditorSession>;
-  sessionByRoot: WeakMap<HTMLElement, TopicEditorSession>;
-  bootstrapped: boolean;
-  creatingTopic: boolean;
-  /** New topics without an id yet, newest first: each is a row in the list. */
-  drafts: PendingTopic[];
-  /** Topics + opened here: one left with nothing in it is deleted (`dropIfUnused`). */
-  readonly freshTopics: Set<string>;
-  readonly launchCache: LaunchCache;
-  /** The launch snapshot being fetched (`refreshLaunch`), so asks made meanwhile share it. */
-  launchFetch: Promise<boolean> | null;
-  insertHandler: ((topicId: string, text: string) => boolean) | null;
-  settingsBridge: SettingsPluginBridge | null;
-  streamConnected: boolean;
-  /** The topics that were on screen when the lists were last drawn (`syncOnScreen`). */
-  onScreenSig: string;
-  pendingJumpMsgId: string;
-}
-
-interface AppRuntime {
-  readonly boot: BootConfig;
-  readonly icons: ClientIconsBundle;
-  readonly storage: StorageService;
-  readonly draftStore: DraftStore;
-  readonly unsentStore: UnsentStore;
-  readonly overlays: OverlayManager;
-  readonly commands: CommandRegistry;
-  readonly keybindings: KeybindingService;
-  readonly api: ApiClient;
-  readonly changedCounts: ChangedCounts;
-  readonly events: WebuiEventBus;
-  readonly registry: ContributionRegistry;
-  readonly shell: WorkbenchShell;
-  readonly pluginManager: PluginManager;
-  readonly cacheCore: CacheCoreBundle;
-  readonly codeView: ReturnType<typeof createCodeViewLoader>;
-  readonly updateEmitter: Emitter<boolean>;
-  readonly externalPluginErrors: StatusPluginError[];
-  readonly externalPluginErrorEmitter: Emitter<StatusPluginError>;
-  readonly state: AppState;
-  readonly gate: HTMLElement | null;
-  readonly gateForm: HTMLFormElement | null;
-  readonly secretInput: HTMLInputElement | null;
-  readonly errEl: HTMLElement | null;
-  readonly bootStatus: HTMLElement | null;
-  readonly workbenchRoot: HTMLElement;
-  readonly notifyBridge: StatusNotifyBridge;
-  /** Records how the page is used; absent unless the gateway asks for it. */
-  usage?: UsageRecorder;
-  streamClient: StreamClient;
-  cacheService: CacheService;
-  readsService: ReadsService;
-  activityService?: ActivityService;
-  topicHistory?: TopicHistory;
-  externalPluginsStarted: boolean;
-  externalPluginLoader?: ExternalPluginLoader;
-  /** The question `checkSignIn` has out, if any. */
-  signInCheck?: object;
-}
 
 function loadCacheCore(): CacheCoreBundle {
   // eslint-disable-next-line @typescript-eslint/no-unused-expressions -- replaced at build time with CACHE_CORE
   __FH_CACHE_CORE__;
   return { STORE, cacheOpen, newer, cacheRecord, cachePut, cacheEvict, snapshotMsgs };
-}
-
-function keyOf(m: TranscriptMessage): string {
-  return m._local ? m.id : `${m._g}:${m.id}`;
-}
-
-function isHistory(state: AppState, m: TranscriptMessage | undefined): boolean {
-  return Boolean(m) && !m?._local && state.epoch !== 0 && m?._g !== state.epoch;
-}
-
-function toTopicInfos(topics: readonly Topic[]): readonly TopicInfo[] {
-  return topics as unknown as readonly TopicInfo[];
-}
-
-function topicById(state: AppState, id: string): Topic | undefined {
-  return state.topics.find((t) => t.id === id);
 }
 
 function currentTopicUrl(topicId: string): string {
@@ -285,303 +148,6 @@ function readInitialJumpMsgId(): string {
   if (fromQuery) return fromQuery;
   const hash = location.hash;
   return hash.startsWith('#m=') ? decodeURIComponent(hash.slice(3)) : '';
-}
-
-const MAIN_PANEL_ID = 'topic:active';
-
-function createSession(): TopicEditorSession {
-  return {
-    panelId: '',
-    pinned: false,
-    editor: null,
-    topicId: '',
-    data: {},
-    els: {},
-    synced: false,
-    entering: true,
-    stale: false,
-    transcriptDamaged: false,
-    launch: null,
-    launchWdSeq: 0,
-    launchSetupTopic: '',
-    launchSetupSeq: 0,
-    seedWorkdir: null,
-    pending: null,
-    settleOnResume: false,
-    enterToken: 0,
-    hasMore: false,
-    oldestSeq: 0,
-    loadingOlder: false,
-    olderChanges: null,
-    olderError: false,
-    autoFillPages: 0,
-    resumeHealAttempted: false,
-  };
-}
-
-function getOrCreateSession(state: AppState, root: HTMLElement): TopicEditorSession {
-  let session = state.sessionByRoot.get(root);
-  if (!session) {
-    session = createSession();
-    state.sessionByRoot.set(root, session);
-  }
-  return session;
-}
-
-function mainSession(state: AppState): TopicEditorSession | null {
-  return state.sessions.get(MAIN_PANEL_ID) ?? null;
-}
-
-function focusedSession(state: AppState): TopicEditorSession | null {
-  const focused = state.sessions.get(state.focusedPanelId);
-  if (focused) return focused;
-  const main = mainSession(state);
-  if (main) return main;
-  for (const s of state.sessions.values()) return s;
-  return null;
-}
-
-function sessionsForTopic(state: AppState, topicId: string): TopicEditorSession[] {
-  const out: TopicEditorSession[] = [];
-  for (const s of state.sessions.values()) {
-    if (s.topicId === topicId) out.push(s);
-  }
-  return out;
-}
-
-function subscribedTopics(state: AppState): string[] {
-  const out: string[] = [];
-  const main = mainSession(state);
-  if (main?.topicId) out.push(main.topicId);
-  for (const s of state.sessions.values()) {
-    if (s.topicId && !out.includes(s.topicId)) out.push(s.topicId);
-  }
-  if (out.length === 0 && state.topic) out.push(state.topic);
-  return out;
-}
-
-/** The topic the stream falls back to when no pane names one; it is the main pane's to adopt. */
-function fallbackTopic(state: AppState): string {
-  for (const s of state.sessions.values()) if (s.topicId) return '';
-  return state.topic;
-}
-
-/** A topic the stream follows with no pane showing it: its events go to its copy, not to a screen. */
-function isBackgroundTopic(state: AppState, id: string): boolean {
-  return (
-    Boolean(id) &&
-    state.streamSet.includes(id) &&
-    sessionsForTopic(state, id).length === 0 &&
-    id !== fallbackTopic(state)
-  );
-}
-
-/** The page's copy of a topic as of this run, with the point it stands at: what the stream carries on. */
-function liveCopyOf(rt: AppRuntime, id: string): CacheCopy | null {
-  const c = rt.cacheService.memCopy(id);
-  const epoch = rt.state.epoch;
-  return c && c.last && epoch && c.epoch === epoch && c.last.startsWith(`${id}.`) ? c : null;
-}
-
-/** Whether a topic no pane shows can join the stream: a live copy the daemon's backlog still reaches. */
-function canFollow(rt: AppRuntime, t: Topic): boolean {
-  if (rt.state.restarting) return false;
-  const c = liveCopyOf(rt, t.id);
-  return Boolean(c && withinBacklog(c.last, t.last));
-}
-
-/**
- * The topics the stream is opened on, at most `MAX_STREAM_TOPICS`: every pane's, then the ones it
- * follows in the background — running, waiting on a person, recently active — when the page holds
- * a copy of this run to carry on from. Recorded as what the stream carries, and each followed
- * topic's resume point set from its copy, so the stream picks up exactly where the copy stops.
- */
-function streamTopics(rt: AppRuntime): string[] {
-  const { state } = rt;
-  const plan = planStreamTopics({
-    open: subscribedTopics(state),
-    topics: state.topics,
-    canFollow: (t) => canFollow(rt, t),
-    now: Date.now(),
-  });
-  for (const id of plan.ids) {
-    if (sessionsForTopic(state, id).length > 0) continue;
-    const c = liveCopyOf(rt, id);
-    if (c) rt.streamClient.setLastEventId(c.last, id);
-  }
-  state.streamSet = plan.ids;
-  warmTopics(rt, plan.waiting);
-  return plan.ids;
-}
-
-/** Read the database's copies of topics the stream would follow into memory, then plan again. */
-function warmTopics(rt: AppRuntime, ids: readonly string[]): void {
-  const { state } = rt;
-  if (!state.epoch || state.restarting || !rt.cacheService.isDbAvailable()) return;
-  const now = Date.now();
-  for (const id of ids) {
-    const at = state.warmTried.get(id);
-    if (at !== undefined && now - at < WARM_RETRY_MS) continue;
-    const v = rt.cacheService.getVersion(id);
-    if (v && (!v.last || v.epoch !== state.epoch)) continue;
-    state.warmTried.set(id, now);
-    void rt.cacheService.warm(id).then((c) => {
-      if (c && c.epoch === state.epoch) scheduleStreamPlan(rt);
-    });
-  }
-}
-
-function sameTopics(a: readonly string[], b: readonly string[]): boolean {
-  if (a.length !== b.length) return false;
-  const set = new Set(a);
-  return b.every((id) => set.has(id));
-}
-
-/** Reopen the stream on the topics it should follow now, if they are not the ones it carries. */
-function replanStream(rt: AppRuntime): void {
-  const { state } = rt;
-  if (state.planTimer !== undefined) {
-    clearTimeout(state.planTimer);
-    state.planTimer = undefined;
-  }
-  if (!state.bootstrapped) return;
-  if (!rt.streamClient.isOpen()) {
-    // Reopening: try again once it is up. A parked stream is planned afresh when it comes back.
-    if (!rt.streamClient.isParked() && !rt.workbenchRoot.hidden && document.visibilityState !== 'hidden') {
-      scheduleStreamPlan(rt);
-    }
-    return;
-  }
-  const next = planStreamTopics({
-    open: subscribedTopics(state),
-    topics: state.topics,
-    canFollow: (t) => canFollow(rt, t),
-    now: Date.now(),
-  });
-  warmTopics(rt, next.waiting);
-  if (sameTopics(next.ids, state.streamSet)) return;
-  rt.streamClient.retarget(true);
-}
-
-function scheduleStreamPlan(rt: AppRuntime): void {
-  if (rt.state.planTimer !== undefined) return;
-  rt.state.planTimer = setTimeout(() => {
-    rt.state.planTimer = undefined;
-    replanStream(rt);
-  }, STREAM_PLAN_MS);
-}
-
-function visibleTopicIds(rt: AppRuntime): string[] {
-  const out: string[] = [];
-  let laidOut = false;
-  for (const group of rt.shell.dock.getGroups()) {
-    const panelId = group.activePanelId;
-    if (!panelId) continue;
-    laidOut = true;
-    const session = rt.state.sessions.get(panelId);
-    if (session?.topicId && !out.includes(session.topicId)) out.push(session.topicId);
-  }
-  // Before the first panel only: a topic behind a file or a settings tab is not on screen.
-  if (!laidOut && rt.state.topic) out.push(rt.state.topic);
-  return out;
-}
-
-function setFocusedTopicSession(rt: AppRuntime, panelId: string): void {
-  const session = rt.state.sessions.get(panelId);
-  if (!session) return;
-  const changed = rt.state.focusedPanelId !== panelId || rt.state.topic !== session.topicId;
-  rt.state.focusedPanelId = panelId;
-  if (session.topicId) rt.state.topic = session.topicId;
-  if (!changed) return;
-  if (session.topicId) {
-    rt.readsService.markTopicFromList(session.topicId, rt.state.topics);
-    rt.readsService.reportSeen();
-    const active = topicById(rt.state, session.topicId);
-    rt.events.emit('topic.active', { id: session.topicId, topic: active as unknown as TopicInfo | undefined });
-  }
-}
-
-function markVisibleTopicsRead(rt: AppRuntime): void {
-  for (const id of visibleTopicIds(rt)) {
-    rt.readsService.markTopicFromList(id, rt.state.topics);
-  }
-  rt.readsService.reportSeen();
-}
-
-/**
- * Which topics are in front of the person decides what the lists and badges say needs them: draw them
- * again. After the caller is done: the dock tells of a change in the middle of a switch, when the
- * topic it goes to is not the active one yet.
- */
-function onScreenSig(rt: AppRuntime): string {
-  // A finished job's topic is listed for as long as a panel holds it, in front or behind another tab.
-  return `${rt.readsService.onScreen().join()}|${[...rt.state.sessions.values()].map((s) => s.topicId).join()}`;
-}
-
-function syncOnScreen(rt: AppRuntime): void {
-  queueMicrotask(() => {
-    if (!rt.state.bootstrapped) return;
-    const sig = onScreenSig(rt);
-    if (sig === rt.state.onScreenSig) return;
-    rt.state.onScreenSig = sig;
-    rt.events.emit('topic.list', { topics: toTopicInfos(rt.state.topics) });
-    rt.registry.refreshActivityBadges();
-  });
-}
-
-function ensureTopicEditorOpen(rt: AppRuntime, topicId: string): void {
-  const panel = rt.shell.dock.getPanel(MAIN_PANEL_ID);
-  const session = mainSession(rt.state);
-  const existing = session?.editor ?? null;
-  if (panel && existing) {
-    if (existing.getTopicId() !== topicId) {
-      rt.shell.editors.open('topic', { topicId }, { id: MAIN_PANEL_ID });
-    } else if (rt.shell.getMode() !== 'mobile' || rt.shell.dock.getActiveGroupPanel() !== MAIN_PANEL_ID) {
-      existing.update?.({ topicId });
-      panel.focus();
-      rt.shell.dock.setActiveGroup(panel.group);
-    } else {
-      existing.update?.({ topicId });
-    }
-    if (rt.shell.getMode() === 'mobile' && document.activeElement === existing.els.input) {
-      existing.els.input.blur();
-    }
-    return;
-  }
-  rt.shell.editors.open('topic', { topicId }, { id: MAIN_PANEL_ID });
-}
-
-function resetSessionView(session: TopicEditorSession, id: string): void {
-  const editor = session.editor;
-  session.topicId = id;
-  session.data = {};
-  session.els = {};
-  session.stale = false;
-  session.transcriptDamaged = false;
-  session.entering = true;
-  session.synced = false;
-  session.launch = null;
-  session.launchSetupTopic = '';
-  session.launchSetupSeq = 0;
-  session.seedWorkdir = null;
-  session.pending = null;
-  session.settleOnResume = false;
-  session.hasMore = false;
-  session.oldestSeq = 0;
-  session.loadingOlder = false;
-  session.olderChanges = null;
-  session.olderError = false;
-  session.autoFillPages = 0;
-  session.resumeHealAttempted = false;
-  if (editor) {
-    editor.transcript?.setOlderState({ hasMore: false, loading: false });
-    editor.els.log.replaceChildren();
-    editor.transcript?.subagents.reset();
-    editor.status?.closeModelPop();
-    editor.status?.setStatus(null);
-    editor.status?.setPending([]);
-    editor.status?.setAsks([], true);
-  }
 }
 
 function canResumeFromCache(c: CacheCopy | null, epoch: number): c is CacheCopy {
@@ -1120,10 +686,6 @@ function drawDraftLauncher(rt: AppRuntime, session: TopicEditorSession, late = f
   const cwd = session.pending?.cwd;
   session.seedWorkdir = root ? withCurrentWorkdir(root, cwd ?? (root.root || root.browsing)) : null;
   banners?.syncLaunch(Boolean(launch));
-}
-
-function isDraft(session: TopicEditorSession | null): session is TopicEditorSession & { pending: PendingTopic } {
-  return Boolean(session?.pending && !session.topicId);
 }
 
 /** Anything in the draft worth keeping: something typed or attached, a choice made, a send waiting. */
@@ -2954,11 +2516,6 @@ function eventTargetTopic(state: AppState, evTopic?: string): string {
   return evTopic || mainSession(state)?.topicId || state.topic;
 }
 
-/** A message's key, as the transcript keys it (`keyOf`): its run, then its id. */
-function messageKey(m: { readonly id?: unknown; readonly g?: unknown }, epoch: number): string {
-  return `${typeof m.g === 'number' && m.g ? m.g : epoch}:${String(m.id)}`;
-}
-
 /** Put a message on a pane; false for a change to one the pane has not loaded, which is left to paging. */
 function takeMessage(session: TopicEditorSession, ev: Extract<WebEvent, { t: 'msg' }>, epoch: number): boolean {
   const { msg, seq } = ev;
@@ -3465,19 +3022,6 @@ function handlePanelessEvent(rt: AppRuntime, ev: WebEvent, topic: string): boole
       return true;
     default:
       return false;
-  }
-}
-
-/** An event of the daemon's run arrived: after a restart, copies of this run can be followed again. */
-function noteStreamEpoch(rt: AppRuntime, epoch: number | undefined): void {
-  const { state } = rt;
-  if (!epoch) return;
-  if (state.epochConfirmed && state.epoch && epoch !== state.epoch) rt.streamClient.checkBuild();
-  state.epoch = epoch;
-  state.epochConfirmed = true;
-  if (state.restarting) {
-    state.restarting = false;
-    scheduleStreamPlan(rt);
   }
 }
 
