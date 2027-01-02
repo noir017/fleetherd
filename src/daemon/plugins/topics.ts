@@ -1480,16 +1480,16 @@ export class PluginTopicManager {
     return next;
   }
 
-  private async syncSuperAgentPrimaryTitle(
+  private async syncManagedPrimaryTitle(
     existing: { conversationId: ConversationId; record: ConversationRecord },
     cur: ManagedTopicRecord,
     params: z.infer<typeof EnsureParamsSchema>
   ): Promise<string | undefined> {
-    if (cur.pluginId !== 'super-agent') return cur.managedTitle;
-    if (!isPluginManagedPrimaryTitle(existing.record.title, cur, existing.record.agent)) {
+    const desiredTitle = desiredPrimaryManagedTitle(cur.pluginId, params.agentId, cur.key, params.title);
+    if (!desiredTitle) return cur.managedTitle;
+    if (!isPluginManagedPrimaryTitle(existing.record.title, cur, existing.record.agent, params.title)) {
       return cur.managedTitle;
     }
-    const desiredTitle = params.title?.trim() || cur.key;
     if (existing.record.title !== desiredTitle) {
       const lane = existing.record.lane;
       const adapter = lane ? this.deps.platforms.get(lane.platform) : undefined;
@@ -1523,7 +1523,7 @@ export class PluginTopicManager {
     const desiredPinned = params.pinned ?? cur.pinned;
     const desiredScopeId = params.scopeId ?? cur.scopeId;
     const desiredChangesDir = params.changesDir ?? cur.changesDir;
-    const desiredManagedTitle = await this.syncSuperAgentPrimaryTitle(existing, cur, params);
+    const desiredManagedTitle = await this.syncManagedPrimaryTitle(existing, cur, params);
     if (
       Boolean(desiredPinned) !== Boolean(cur.pinned) ||
       desiredScopeId !== cur.scopeId ||
@@ -1564,7 +1564,7 @@ export class PluginTopicManager {
       ...(params.platform ? { platform: params.platform } : {}),
       ...(params.channel ? { channel: params.channel } : {}),
     });
-    const managedTitle = pluginId === 'super-agent' ? params.title?.trim() || params.key : undefined;
+    const managedTitle = desiredPrimaryManagedTitle(pluginId, params.agentId, params.key, params.title);
     const managed: ManagedTopicRecord = {
       pluginId,
       key: params.key,
@@ -3629,18 +3629,49 @@ function rememberBounded<K, V>(map: Map<K, V>, key: K, value: V, max: number): v
   map.set(key, value);
 }
 
+function clipRunes(s: string, max: number): string {
+  const chars = Array.from(s);
+  return chars.length <= max ? s : `${chars.slice(0, max - 1).join('')}…`;
+}
+
+function desiredPrimaryManagedTitle(
+  pluginId: string,
+  agentId: string,
+  key: string,
+  title?: string
+): string | undefined {
+  const bare = title?.trim() || key;
+  if (pluginId === 'super-agent') return bare;
+  if (pluginId === 'iteration') return formatLaneTitle(agentId, bare);
+  return undefined;
+}
+
 function isPluginManagedPrimaryTitle(
   currentTitle: string | undefined,
   cur: ManagedTopicRecord,
-  currentAgent: string
+  currentAgent: string,
+  requestedTitle?: string
 ): boolean {
   if (!currentTitle) return true;
   if (cur.managedTitle !== undefined) return currentTitle === cur.managedTitle;
-  return (
-    currentTitle === '管家' ||
-    /^\[[^\]]+\]\s+管家$/.test(currentTitle) ||
-    currentTitle === formatLaneTitle(currentAgent, cur.key)
-  );
+  if (cur.pluginId === 'super-agent') {
+    return (
+      currentTitle === '管家' ||
+      /^\[[^\]]+\]\s+管家$/.test(currentTitle) ||
+      currentTitle === formatLaneTitle(currentAgent, cur.key)
+    );
+  }
+  if (cur.pluginId === 'iteration') {
+    const bare = requestedTitle?.trim() || cur.key;
+    const legacyClipped = clipRunes(`${bare} · main chat`, 120);
+    return (
+      currentTitle.endsWith(' · main chat') ||
+      currentTitle === formatLaneTitle(currentAgent, legacyClipped) ||
+      currentTitle === legacyClipped ||
+      currentTitle === formatLaneTitle(currentAgent, cur.key)
+    );
+  }
+  return false;
 }
 
 function isPluginManagedDutyTitle(

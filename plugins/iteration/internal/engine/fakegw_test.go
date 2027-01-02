@@ -111,7 +111,7 @@ func (g *fakeGateway) triggerKeys() []string {
 
 type fakeTopic struct {
 	// cwd is where the session was opened; place is where its last message said to work.
-	id, key, agent, cwd, changesDir, place string
+	id, key, agent, title, cwd, changesDir, place string
 	role                       sdk.ManagedTopicRole
 	scopeID                    string
 	visibility                 sdk.TopicVisibility
@@ -475,6 +475,9 @@ func (g *fakeGateway) EnsureTopic(_ context.Context, p sdk.EnsureTopicParams, _ 
 			return sdk.EnsureTopicResult{}, sdk.NewRPCError(sdk.ErrCodeInvalidParams, fmt.Sprintf("key %q is already bound to a work session", p.Key), nil)
 		}
 		tp.agent = p.AgentID
+		if p.Title != "" {
+			tp.title = p.Title
+		}
 		if p.Tools != nil {
 			tp.tools = p.Tools
 		}
@@ -485,7 +488,7 @@ func (g *fakeGateway) EnsureTopic(_ context.Context, p sdk.EnsureTopicParams, _ 
 	} else {
 		g.opens++
 		tp := &fakeTopic{id: fmt.Sprintf("topic-%d", g.opens), key: p.Key, role: sdk.ManagedTopicRolePrimary, scopeID: p.ScopeID,
-			agent: p.AgentID, cwd: p.Cwd, tools: p.Tools, replies: map[int]string{}}
+			agent: p.AgentID, title: p.Title, cwd: p.Cwd, tools: p.Tools, replies: map[int]string{}}
 		g.topics[tp.id], g.byKey[p.Key] = tp, tp.id
 		res = sdk.EnsureTopicResult{Topic: g.summary(tp), Created: true}
 	}
