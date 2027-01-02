@@ -4,7 +4,7 @@ import { text } from '../../services/api.js';
 import { ageHtml } from './age.js';
 import { displayParents } from './group.js';
 import { clockTitleHtml, runTitleParts } from './title.js';
-import { agentOf, agentTagHtml, isDraftTopic, rowRunning, splitTitle, subtreeOf } from './tree.js';
+import { agentOf, agentTagHtml, isDraftTopic, rowRunning, splitTitle, topicsUnder } from './tree.js';
 import { isManagedSectionMain, isPluginPinned } from './tree.js';
 import type { RowHtmlOpts, Topic, TopicIcons, TreeRow, TreeRowOpts } from './types.js';
 
@@ -342,7 +342,7 @@ function swipeActionsHtml(t: Topic, topics: readonly Topic[], icons: TopicIcons)
   const starLabel = tr(t.starred ? 'topics.swipeUnstar' : 'topics.swipeStar');
   const stopLabel = tr('topics.swipeStop');
   const moreLabel = tr('topics.swipeMore');
-  const able = subtreeOf(t.id, topics).some((item) => Boolean(item.live));
+  const able = Boolean(t.live) || topicsUnder(t.id, topics).some((item) => Boolean(item.live));
   const id = text(t.id);
   return (
     `<div class="wb-topic-swipe-actions" aria-hidden="true">` +

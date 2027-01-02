@@ -590,7 +590,7 @@ export class ConversationRegistry {
   laneFor(key: ConversationId): ConversationLane | undefined {
     const live = this.laneOf(key);
     if (live) return live;
-    const rec = this.store?.entries?.().find(([k]) => k === key)?.[1].lane;
+    const rec = this.store?.recordOf?.(key)?.lane;
     if (!rec) return undefined;
     return {
       platformId: rec.platform,
