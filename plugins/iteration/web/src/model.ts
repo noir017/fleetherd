@@ -20,12 +20,12 @@ export const isAgentWait = (reason: string | undefined): boolean => !!reason && 
 export const isActiveRun = (row: TaskRow): boolean => !!row.runState && ACTIVE_RUN.has(row.runState);
 export const isFinished = (row: TaskRow): boolean => FINISHED.has(row.phase);
 export const needsPerson = (row: TaskRow): boolean =>
-  !isFinished(row) && (!row.approved || (!!row.waitReason && !AUTO_WAIT.has(row.waitReason)));
+  !isFinished(row) && !row.managerHandling && (!row.approved || (!!row.waitReason && !AUTO_WAIT.has(row.waitReason)));
 
 export function groupOf(row: TaskRow): Group {
   if (isFinished(row)) return 'done';
   if (needsPerson(row)) return 'needs';
-  if (isActiveRun(row) || row.phase !== 'work') return 'working';
+  if (row.managerHandling || isActiveRun(row) || row.phase !== 'work') return 'working';
   return 'queued';
 }
 
@@ -72,6 +72,7 @@ export function blockers(row: TaskRow, byId: ReadonlyMap<string, TaskRow>): stri
 export function standing(row: TaskRow, t: T, byId: ReadonlyMap<string, TaskRow>, locale: string): string {
   if (isFinished(row)) return word(t, 'phase', row.phase);
   if (!row.approved) return t('notApproved');
+  if (row.managerHandling) return t('managerHandling');
   if (row.waitReason) {
     const until = row.waitUntil
       ? ` · ${t('until', { time: clock(row.waitUntil, locale) })}`

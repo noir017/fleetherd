@@ -406,6 +406,51 @@ func legacyStuckMark(t store.Task) string {
 	return fmt.Sprintf("%s@o%d:w%d", t.ID, t.OutputRev, t.Reworks)
 }
 
+func isTaskStuckHandled(t store.Task, handled map[string]bool) bool {
+	return handled[stuckMark(t)] || (t.WaitReason == WaitReworkLimit && handled[legacyStuckMark(t)])
+}
+
+func isStuckLanding(l *LandingSummary) bool {
+	if l == nil {
+		return false
+	}
+	return !l.Resolving && l.Reason != WaitMergeConflict && l.Reason != WaitCheckFailed && !isAgentWait(l.Reason)
+}
+
+func landingStuckMark(l *LandingSummary) string {
+	detailCode := ""
+	if l.Detail.Set() {
+		detailCode = l.Detail.Code
+	}
+	return fmt.Sprintf("landing@p%d:%s:%s", l.Pending, l.Reason, detailCode)
+}
+
+func handledStuckMarks(runs []store.Run) map[string]bool {
+	handled := map[string]bool{}
+	for _, r := range runs {
+		if r.Role != store.RoleManager || !runSettled(r) {
+			continue
+		}
+		for _, s := range r.Input.Stuck {
+			handled[s] = true
+		}
+	}
+	return handled
+}
+
+// managerCanHandleStuck reports whether the iteration's main agent can still handle an unhandled stuck
+// task or blocked landing. When false, stuck items go straight to the person ("Needs you").
+func managerCanHandleStuck(it store.Iteration) bool {
+	m := it.Config.Manager
+	if m == nil || !m.WakesOnStuck() || it.State != store.StateRunning {
+		return false
+	}
+	if it.StateReason.Set() && (it.StateReason.Code == "manager_failed" || isManagerWaitCode(it.StateReason.Code)) {
+		return false
+	}
+	return true
+}
+
 // runSettled reports whether a manager run actually finished (collected or failed), as opposed to still running
 // or cancelled before starting (e.g. pause-now during opening), or interrupted by temporary unavailability/quota.
 func runSettled(r store.Run) bool {
@@ -493,10 +538,6 @@ func (e *Engine) stepManager(ctx context.Context, it store.Iteration) error {
 	if m == nil {
 		return nil
 	}
-	var pendingLand int
-	if n, _, err := e.pendingLanding(ctx, it); err == nil {
-		pendingLand = n
-	}
 	hm := e.health(ctx, it)
 	var started *store.Run
 	var due time.Time
@@ -525,7 +566,20 @@ func (e *Engine) stepManager(ctx context.Context, it store.Iteration) error {
 		if err != nil {
 			return err
 		}
-		reasons, mark, stuck, doneCount, nextDue := e.managerReasons(cur, cfg, tasks, runs, activeRuns, pendingLand)
+		outs, err := tx.Outputs(ctx, it.ID)
+		if err != nil {
+			return err
+		}
+		landRuns, err := tx.RoleRuns(ctx, it.ID, store.RoleLanding)
+		if err != nil {
+			return err
+		}
+		landing := landingSummary(cur, outs, landRuns)
+		pendingLand := 0
+		if landing != nil {
+			pendingLand = landing.Pending
+		}
+		reasons, mark, stuck, doneCount, nextDue := e.managerReasons(cur, cfg, tasks, runs, activeRuns, landing)
 		due = nextDue
 		if len(reasons) == 0 {
 			if cur.StateReason.Set() && isManagerWaitCode(cur.StateReason.Code) {
@@ -614,7 +668,11 @@ func (e *Engine) stepManager(ctx context.Context, it store.Iteration) error {
 	return nil
 }
 
-func (e *Engine) managerReasons(it store.Iteration, m *store.Manager, tasks []store.Task, runs, activeRuns []store.Run, pendingLand int) (reasons []string, mark string, stuck []string, doneCount int, due time.Time) {
+func (e *Engine) managerReasons(it store.Iteration, m *store.Manager, tasks []store.Task, runs, activeRuns []store.Run, landing *LandingSummary) (reasons []string, mark string, stuck []string, doneCount int, due time.Time) {
+	pendingLand := 0
+	if landing != nil {
+		pendingLand = landing.Pending
+	}
 	doneCount = countDone(tasks)
 	var settled []store.Run
 	handledMark := map[string]bool{}
@@ -649,11 +707,16 @@ func (e *Engine) managerReasons(it store.Iteration, m *store.Manager, tasks []st
 			if !isStuckTask(t) {
 				continue
 			}
-			sm := stuckMark(t)
-			if handledStuck[sm] || (t.WaitReason == WaitReworkLimit && handledStuck[legacyStuckMark(t)]) {
+			if isTaskStuckHandled(t, handledStuck) {
 				continue
 			}
-			out = append(out, sm)
+			out = append(out, stuckMark(t))
+		}
+		if isStuckLanding(landing) {
+			lm := landingStuckMark(landing)
+			if !handledStuck[lm] {
+				out = append(out, lm)
+			}
 		}
 		return out
 	}
@@ -1302,7 +1365,14 @@ func ManagerBrief(it store.Iteration, run store.Run, mc ManagerContext) string {
 		case WakeFacts:
 			fmt.Fprintf(&b, "\n- New facts arrived (updated direction, criteria, constraints, or method) while waiting/sleeping. Re-evaluate and add tasks (or run `iterations complete %s --basis \"...\" --evidence <taskId>` in goal mode if verified), or end your reply without adding tasks to remain idle.", it.ID)
 		case WakeStuck:
-			b.WriteString("\n- One or more tasks are stuck and need attention.")
+			switch {
+			case len(mc.Stuck) > 0 && isStuckLanding(mc.Summary.Landing):
+				b.WriteString("\n- One or more tasks and final landing onto the target branch are stuck and need attention.")
+			case isStuckLanding(mc.Summary.Landing):
+				b.WriteString("\n- Final landing onto the target branch is stuck and needs attention.")
+			default:
+				b.WriteString("\n- One or more tasks are stuck and need attention.")
+			}
 		case WakeRetroTasks:
 			fmt.Fprintf(&b, "\n- Stage retrospective is due: %d task(s) completed (configured every %d completed task(s)).", run.Input.DoneCount, it.Config.Manager.ReviewEveryTasks)
 		case WakeInterval:
@@ -1346,6 +1416,18 @@ func ManagerBrief(it store.Iteration, run store.Run, mc ManagerContext) string {
 				fmt.Fprintf(&b, "; commands: %s", strings.Join(sc.Commands, ", "))
 			}
 		}
+	}
+	if l := mc.Summary.Landing; isStuckLanding(l) {
+		b.WriteString("\n- Final landing is stuck and needs attention:")
+		fmt.Fprintf(&b, "\n  - fallback branch %s -> target %s (%d pending, reason=%s)",
+			l.Branch, it.Config.TargetBranch, l.Pending, firstNonEmpty(l.Reason, WaitMergeBlocked))
+		if d := formatWaitDetail(l.Detail); d != "" {
+			fmt.Fprintf(&b, "; detail: %s", d)
+		}
+		if l.TopicID != "" {
+			fmt.Fprintf(&b, "; landingTopic=%s", l.TopicID)
+		}
+		fmt.Fprintf(&b, "; command: iterations landing-retry %s", it.ID)
 	}
 	if len(mc.Outcomes) > 0 {
 		fmt.Fprintf(&b, "\n- Recent outcomes (inspect details/diff via view):")

@@ -27,6 +27,7 @@ type LandingSummary struct {
 	Detail    *store.Msg `json:"detail,omitempty"`
 	WaitUntil int64      `json:"waitUntil,omitempty"`
 	Resolving bool       `json:"resolving,omitempty"`
+	ManagerHandling bool `json:"managerHandling,omitempty"`
 	Agent     string     `json:"agent,omitempty"`
 	TopicID   string     `json:"topicId,omitempty"`
 }
@@ -104,6 +105,7 @@ type TaskRow struct {
 	WaitReason    string            `json:"waitReason,omitempty"`
 	WaitDetail    *store.Msg        `json:"waitDetail,omitempty"`
 	WaitUntil     int64             `json:"waitUntil,omitempty"`
+	ManagerHandling bool            `json:"managerHandling,omitempty"`
 	Approved      bool              `json:"approved"`
 	Needs         []string          `json:"needs,omitempty"`
 	Revision      int               `json:"revision"`
@@ -192,6 +194,7 @@ type facts struct {
 	runs    []store.Run
 	outputs map[string]store.Output
 	byID    map[string]store.Task
+	handled map[string]bool
 }
 
 func outKey(task string, rev int) string { return task + "\x00" + strconv.Itoa(rev) }
@@ -224,6 +227,40 @@ func (f *facts) current(t store.Task) (store.Output, bool) {
 	return o, ok && t.OutputRev > 0
 }
 
+func (f *facts) handledStuck() map[string]bool {
+	if f.handled == nil {
+		f.handled = handledStuckMarks(f.runs)
+	}
+	return f.handled
+}
+
+func (f *facts) taskManagerHandling(t store.Task) bool {
+	if !isStuckTask(t) || !managerCanHandleStuck(f.it) {
+		return false
+	}
+	return !isTaskStuckHandled(t, f.handledStuck())
+}
+
+func (f *facts) landingManagerHandling(l *LandingSummary) bool {
+	if !isStuckLanding(l) || !managerCanHandleStuck(f.it) {
+		return false
+	}
+	return !f.handledStuck()[landingStuckMark(l)]
+}
+
+func (f *facts) managerHandlingKinds() []string {
+	var out []string
+	for _, t := range f.tasks {
+		if f.taskManagerHandling(t) {
+			out = append(out, t.WaitReason)
+		}
+	}
+	if l := f.landing(); l != nil && l.ManagerHandling {
+		out = append(out, "landing")
+	}
+	return out
+}
+
 // row is a task as the person sees it, with what they can do with it now.
 func (f *facts) row(t store.Task) TaskRow {
 	waitReason, waitDetail := t.WaitReason, t.WaitDetail
@@ -231,6 +268,7 @@ func (f *facts) row(t store.Task) TaskRow {
 		waitReason, waitDetail = "", nil
 	}
 	row := TaskRow{ID: t.ID, Title: t.Spec.Title, Phase: t.Phase, WaitReason: waitReason, WaitDetail: waitDetail, Approved: t.Approved,
+		ManagerHandling: f.taskManagerHandling(t),
 		Needs: t.Needs, Revision: t.Revision, SpecRev: t.SpecRev, Priority: t.Priority, Position: t.Position, Reworks: t.Reworks, Verify: t.Spec.Verify, SelfAccept: t.Spec.SelfAccept,
 		OutputRev: t.OutputRev, Source: t.Spec.Source}
 	if isAgentWait(waitReason) && t.WakeAt > 0 {
@@ -459,22 +497,22 @@ func (e *Engine) summary(ctx context.Context, it store.Iteration, f *facts) (Ite
 	return s, nil
 }
 
-func (f *facts) landing() *LandingSummary {
+func landingSummary(it store.Iteration, outputs []store.Output, runs []store.Run) *LandingSummary {
 	var l *LandingSummary
-	for _, o := range f.outputs {
+	for _, o := range outputs {
 		if d := o.Delivery; d.Pending() {
 			if l == nil {
 				l = &LandingSummary{Branch: d.Fallback.Branch}
 			}
 			l.Pending++
 			l.Reason, l.Detail = d.Fallback.Reason, d.Fallback.Detail
-			if isAgentWait(l.Reason) && f.it.WakeAt > 0 {
-				l.WaitUntil = f.it.WakeAt
+			if isAgentWait(l.Reason) && it.WakeAt > 0 {
+				l.WaitUntil = it.WakeAt
 			}
 		}
 	}
 	if l != nil {
-		for _, r := range f.runs {
+		for _, r := range runs {
 			if r.Role != store.RoleLanding {
 				continue
 			}
@@ -488,6 +526,18 @@ func (f *facts) landing() *LandingSummary {
 				l.TopicID = r.TopicID
 			}
 		}
+	}
+	return l
+}
+
+func (f *facts) landing() *LandingSummary {
+	outs := make([]store.Output, 0, len(f.outputs))
+	for _, o := range f.outputs {
+		outs = append(outs, o)
+	}
+	l := landingSummary(f.it, outs, f.runs)
+	if l != nil {
+		l.ManagerHandling = f.landingManagerHandling(l)
 	}
 	return l
 }
@@ -520,15 +570,16 @@ func (f *facts) decisions() []Decision {
 		if kind == "" || isAgentWait(kind) {
 			continue
 		}
+		if f.taskManagerHandling(t) {
+			continue
+		}
 		row := f.row(t)
 		out = append(out, Decision{ID: f.it.ID + "/" + t.ID, Iteration: f.it.ID, IterationTitle: f.it.Config.Title, Kind: kind, Since: since,
 			Detail: t.WaitDetail, Row: &row, Actions: row.Actions})
 	}
-	if l := f.landing(); l != nil {
-		if !l.Resolving && l.Reason != WaitMergeConflict && l.Reason != WaitCheckFailed && !isAgentWait(l.Reason) {
-			out = append(out, Decision{ID: f.it.ID + "/landing", Iteration: f.it.ID, IterationTitle: f.it.Config.Title, Kind: "landing",
-				Since: f.it.UpdatedAt, Detail: l.Detail, Actions: []string{"retry_landing"}})
-		}
+	if l := f.landing(); isStuckLanding(l) && !l.ManagerHandling {
+		out = append(out, Decision{ID: f.it.ID + "/landing", Iteration: f.it.ID, IterationTitle: f.it.Config.Title, Kind: "landing",
+			Since: f.it.UpdatedAt, Detail: l.Detail, Actions: []string{"retry_landing"}})
 	}
 	return out
 }
@@ -631,7 +682,8 @@ func (e *Engine) BoardSince(ctx context.Context, it store.Iteration, sinceSeq in
 	changed := map[string]bool{}
 	if !full {
 		for _, ent := range entries {
-			if ent.Kind == "settings" || ent.Kind == "terminated" {
+			if ent.Kind == "settings" || ent.Kind == "terminated" || ent.Kind == "paused" || ent.Kind == "resumed" ||
+				ent.Kind == "manager_woken" || ent.Kind == "manager_completed" || (ent.Kind == "run_failed" && ent.Task == "") {
 				full = true
 				break
 			}

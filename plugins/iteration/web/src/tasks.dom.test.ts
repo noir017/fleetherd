@@ -714,3 +714,54 @@ test('finished task with stale waitReason renders as done in list and never ente
   assert.equal(q(cardHost, '.itp-card .itp-reason').textContent, 'Done');
   assert.equal(cardHost.querySelector('.itp-card .itp-why'), null);
 });
+
+test('stuck task and blocked landing handled by main agent render under working with Main agent handling, then enter Needs you once settled', () => {
+  const m = mount();
+  const b = board([
+    row({
+      id: 't1',
+      phase: 'work',
+      waitReason: 'run_failed',
+      waitDetail: { code: 'run_error', params: { error: 'boom' } },
+      managerHandling: true,
+    }),
+  ]);
+  m.tab.update({
+    ...b,
+    iteration: {
+      ...b.iteration,
+      needs: 0,
+      landing: { pending: 1, branch: 'iter/i1/landing', reason: 'merge_blocked', managerHandling: true },
+    },
+  });
+  assert.equal(m.host.querySelectorAll('.itp-group.is-needs .itp-row').length, 0);
+  assert.equal(m.host.querySelectorAll('.itp-group.is-working .itp-row').length, 1);
+  assert.equal(q(m.host, '.itp-row[data-task="t1"] .itp-standing').textContent, 'Main agent handling');
+  assert.match(q(m.host, '.itp-row[data-task="t1"] .itp-card.is-soft').textContent ?? '', /The run did not succeed/);
+  const landingSoft = q(m.host, '.itp-itdec .itp-row.is-working .itp-card.is-soft');
+  assert.equal(m.host.querySelector('.itp-itdec .itp-row.is-needs'), null);
+  assert.match(landingSoft.textContent ?? '', /Main agent handling/);
+
+  // Once main agent settles without resolving: both move into Needs you.
+  m.tab.update({
+    ...b,
+    tasks: [
+      row({
+        id: 't1',
+        phase: 'work',
+        waitReason: 'run_failed',
+        waitDetail: { code: 'run_error', params: { error: 'boom' } },
+        managerHandling: false,
+      }),
+    ],
+    iteration: {
+      ...b.iteration,
+      needs: 2,
+      actions: ['retry_landing'],
+      landing: { pending: 1, branch: 'iter/i1/landing', reason: 'merge_blocked', managerHandling: false },
+    },
+  });
+  assert.equal(m.host.querySelectorAll('.itp-group.is-needs .itp-row').length, 1);
+  assert.equal(q(m.host, '.itp-row[data-task="t1"] .itp-standing').textContent, 'The run did not succeed');
+  assert.ok(m.host.querySelector('.itp-itdec .itp-row.is-needs'));
+});
