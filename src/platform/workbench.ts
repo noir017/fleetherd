@@ -1038,6 +1038,7 @@ export interface GatewayPluginSettingItem {
 export interface GatewayPluginSettingGroup {
   name: LocalizedText;
   items: GatewayPluginSettingItem[];
+  collapsed?: boolean;
 }
 
 export interface GatewayPluginSettingsView {
