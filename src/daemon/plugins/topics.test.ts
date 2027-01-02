@@ -1438,4 +1438,111 @@ describe('PluginTopicManager (B02, B03, B16 gateway half)', () => {
     await open('op-duty-3', '值班 10:30 · 2 条通知');
     expect(h.store.conversationTitle(topic.topicId)).toBe('留着看');
   });
+
+  it('syncs iteration primary topic title, upgrades legacy "· main chat" title, and preserves manual renames', async () => {
+    const dir = mkDir();
+    const h = makeHarness({ dir, readyPlugins: new Set(['iteration']) });
+
+    // 1. Newly created iteration primary topic keeps "[agent] <iteration title>" and tracks managedTitle.
+    const created = (await h.callAs('iteration', TOPICS_METHODS.ensure, {
+      operationId: 'op-iter-1',
+      key: 'iter:i1:main',
+      agentId: 'agent-a',
+      title: 'Gateway Fixes',
+    })) as { topic: { topicId: string }; created: boolean };
+    expect(created.created).toBe(true);
+    expect(h.store.conversationTitle(created.topic.topicId)).toBe('[agent-a] Gateway Fixes');
+
+    // 2. Updating iteration title/agent syncs title via adapter.renameThread and history.
+    await h.callAs('iteration', TOPICS_METHODS.ensure, {
+      operationId: 'op-iter-2',
+      key: 'iter:i1:main',
+      agentId: 'agent-b',
+      title: 'Gateway Polish',
+    });
+    expect(h.store.conversationTitle(created.topic.topicId)).toBe('[agent-b] Gateway Polish');
+    expect(h.historyTitles.get(created.topic.topicId)).toBe('[agent-b] Gateway Polish');
+    expect(h.fake.renamed.at(-1)?.name).toBe('[agent-b] Gateway Polish');
+
+    // 3. Re-ensuring with the same title/agent is a no-op (no redundant rename).
+    const renameCountSame = h.fake.renamed.length;
+    await h.callAs('iteration', TOPICS_METHODS.ensure, {
+      operationId: 'op-iter-3',
+      key: 'iter:i1:main',
+      agentId: 'agent-b',
+      title: 'Gateway Polish',
+    });
+    expect(h.fake.renamed.length).toBe(renameCountSame);
+
+    // 4. Manual rename after creation is preserved across subsequent ensure calls.
+    h.store.setConversationTitle(created.topic.topicId, 'agent-b', 'My Custom Iter Chat', true);
+    const renameCountManual = h.fake.renamed.length;
+    await h.callAs('iteration', TOPICS_METHODS.ensure, {
+      operationId: 'op-iter-4',
+      key: 'iter:i1:main',
+      agentId: 'agent-b',
+      title: 'Should Not Overwrite',
+    });
+    expect(h.store.conversationTitle(created.topic.topicId)).toBe('My Custom Iter Chat');
+    expect(h.fake.renamed.length).toBe(renameCountManual);
+
+    // 5. Legacy pre-upgrade "[agent-a] Legacy Iter · main chat" upgrades in place, keeping same topicId.
+    const legacyId = 'web:t:main:th-iter-legacy';
+    h.store.setManaged(
+      legacyId,
+      'agent-a',
+      { pluginId: 'iteration', key: 'iter:legacy:main', role: 'primary', createdAt: 1 },
+      { platform: 'web', channel: 'main', thread: 'th-iter-legacy' }
+    );
+    h.store.setConversationTitle(legacyId, 'agent-a', '[agent-a] Legacy Iter · main chat', true);
+    const upgraded = (await h.callAs('iteration', TOPICS_METHODS.ensure, {
+      operationId: 'op-iter-legacy-1',
+      key: 'iter:legacy:main',
+      agentId: 'agent-a',
+      title: 'Legacy Iter',
+    })) as { topic: { topicId: string }; created: boolean };
+    expect(upgraded.created).toBe(false);
+    expect(upgraded.topic.topicId).toBe(legacyId);
+    expect(h.store.conversationTitle(legacyId)).toBe('[agent-a] Legacy Iter');
+    expect(h.historyTitles.get(legacyId)).toBe('[agent-a] Legacy Iter');
+    expect(h.fake.renamed.at(-1)?.name).toBe('[agent-a] Legacy Iter');
+
+    // 6. Legacy pre-upgrade manually renamed topic (no "· main chat", no managedTitle) is NOT overwritten.
+    const legacyManualId = 'web:t:main:th-iter-legacy-manual';
+    h.store.setManaged(
+      legacyManualId,
+      'agent-a',
+      { pluginId: 'iteration', key: 'iter:legacy-manual:main', role: 'primary', createdAt: 1 },
+      { platform: 'web', channel: 'main', thread: 'th-iter-legacy-manual' }
+    );
+    h.store.setConversationTitle(legacyManualId, 'agent-a', 'Pinned Personal Name', true);
+    const renameCountLegacyManual = h.fake.renamed.length;
+    await h.callAs('iteration', TOPICS_METHODS.ensure, {
+      operationId: 'op-iter-legacy-manual-1',
+      key: 'iter:legacy-manual:main',
+      agentId: 'agent-a',
+      title: 'Legacy Manual Iter',
+    });
+    expect(h.store.conversationTitle(legacyManualId)).toBe('Pinned Personal Name');
+    expect(h.fake.renamed.length).toBe(renameCountLegacyManual);
+
+    // 7. Legacy pre-upgrade long title clipped at 120 runes (so " · main chat" itself was clipped) still upgrades.
+    const longTitle = '长'.repeat(115);
+    const clippedLegacy = `${longTitle} · m…`;
+    const legacyLongId = 'web:t:main:th-iter-legacy-long';
+    h.store.setManaged(
+      legacyLongId,
+      'agent-a',
+      { pluginId: 'iteration', key: 'iter:legacy-long:main', role: 'primary', createdAt: 1 },
+      { platform: 'web', channel: 'main', thread: 'th-iter-legacy-long' }
+    );
+    h.store.setConversationTitle(legacyLongId, 'agent-a', `[agent-a] ${clippedLegacy}`, true);
+    await h.callAs('iteration', TOPICS_METHODS.ensure, {
+      operationId: 'op-iter-legacy-long-1',
+      key: 'iter:legacy-long:main',
+      agentId: 'agent-a',
+      title: longTitle,
+    });
+    expect(h.store.conversationTitle(legacyLongId)).toBe(`[agent-a] ${longTitle}`);
+  });
 });
