@@ -24,7 +24,7 @@ describe('ChangedCounts', () => {
     r.counts.sync();
     await r.wait();
     expect(r.get).toHaveBeenCalledTimes(1);
-    expect(r.get.mock.calls[0]![0]).toBe('/api/turn-changes/turns?t=aaaa0001');
+    expect(r.get.mock.calls[0]![0]).toBe('/api/turn-changes/turns?t=aaaa0001&own=1');
     expect(r.counts.get('aaaa0001')).toBe(2);
     expect(r.changed).toHaveBeenCalledTimes(1);
   });
@@ -35,7 +35,7 @@ describe('ChangedCounts', () => {
     r.state.topic = { id: 'bbbb0002', running: false };
     r.counts.sync();
     await r.wait();
-    expect(r.get.mock.calls.map(([p]) => p)).toEqual(['/api/turn-changes/turns?t=bbbb0002']);
+    expect(r.get.mock.calls.map(([p]) => p)).toEqual(['/api/turn-changes/turns?t=bbbb0002&own=1']);
   });
 
   it('reads again when the turn ends, and not while it runs', async () => {

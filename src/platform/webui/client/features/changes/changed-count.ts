@@ -55,7 +55,7 @@ export class ChangedCounts implements Disposable {
     this._timer = null;
     let count = 0;
     try {
-      const res = await this.deps.api.get(`/api/turn-changes/turns?t=${encodeURIComponent(topicId)}`);
+      const res = await this.deps.api.get(`/api/turn-changes/turns?t=${encodeURIComponent(topicId)}&own=1`);
       if (!res.ok) return;
       const body = (await res.json()) as {
         ok?: boolean;

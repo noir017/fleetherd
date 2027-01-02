@@ -1401,7 +1401,8 @@ matters here is the page's half:
   page (`&skip=`, `&limit=`, returning `more: true` when more exist). Sub-agent entries carry
   `topicId`, `topicTitle`, and `topicOpenable` (`false` when removed from the sidebar); status and
   file routes accept `&source=<childTopicId>` only when verified as a descendant of `t`. The quick-tool
-  badge filters out entries with `topicId` so child activity never alters the parent's count.
+  badge requests `&own=1` (and still guards on `topicId`) so child activity never pushes the
+  parent's own turns off page 1 or alters the parent's count.
 
 ## Code blocks in a reply
 

@@ -4686,6 +4686,60 @@ describe('WebServer: a turn’s changes', () => {
     expect(body.turns).toHaveLength(2);
     expect(body.turns.map((t) => t.topicId ?? 'self')).toEqual([b.id, 'self']);
   });
+
+  it('returns only own turns when own=1 even if sub-agents have over 30 newer turns', async () => {
+    const { base, room, topic: parent } = await boot();
+    const cookie = await signIn(base);
+    const child = room.createTopic('Busy worker', parent);
+
+    const parentTurns = [
+      {
+        turn: 1,
+        at: 1000,
+        files: 2,
+        additions: 10,
+        deletions: 1,
+        roots: [{ index: 0, name: 'main', root: '/main', files: 2, additions: 10, deletions: 1 }],
+      },
+    ];
+    const childTurns = Array.from({ length: 32 }, (_, i) => ({
+      turn: i + 1,
+      at: 2000 + i * 100,
+      files: 1,
+      additions: 1,
+      deletions: 0,
+      roots: [{ index: 0, name: 'wt', root: '/wt', files: 1, additions: 1, deletions: 0 }],
+    })).reverse();
+
+    const listedThreads: string[] = [];
+    room.useTurnChanges({
+      status: async () => status,
+      file: async () => file,
+      list: (ref) => {
+        if (ref.thread) listedThreads.push(ref.thread);
+        return { ok: true, turns: ref.thread === parent ? parentTurns : ref.thread === child.id ? childTurns : [] };
+      },
+    });
+
+    const mergedRes = (await (
+      await fetch(`${base}/api/turn-changes/turns?t=${parent}`, { headers: { cookie } })
+    ).json()) as { ok: boolean; turns: Array<{ topicId?: string; files: number }>; more?: boolean };
+    expect(mergedRes.ok).toBe(true);
+    expect(mergedRes.turns).toHaveLength(30);
+    expect(mergedRes.more).toBe(true);
+    expect(mergedRes.turns.some((t) => t.topicId === undefined)).toBe(false);
+
+    listedThreads.length = 0;
+    const ownRes = (await (
+      await fetch(`${base}/api/turn-changes/turns?t=${parent}&own=1`, { headers: { cookie } })
+    ).json()) as { ok: boolean; turns: Array<{ topicId?: string; files: number }>; more?: boolean };
+    expect(ownRes.ok).toBe(true);
+    expect(ownRes.turns).toHaveLength(1);
+    expect(ownRes.turns[0]!.topicId).toBeUndefined();
+    expect(ownRes.turns[0]!.files).toBe(2);
+    expect(ownRes.more).toBeUndefined();
+    expect(listedThreads).toEqual([parent]);
+  });
 });
 
 describe('WebServer: the agent’s own settings', () => {

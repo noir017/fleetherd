@@ -561,7 +561,7 @@ describe('ChangedCounts uses latest turn changed file count', () => {
     const counts = new ChangedCounts({ api: { get }, activeTopic: () => state.topic, visible: () => state.visible });
     counts.sync();
     await vi.advanceTimersByTimeAsync(COUNT_DELAY_MS);
-    expect(get).toHaveBeenCalledWith('/api/turn-changes/turns?t=aaaa0001');
+    expect(get).toHaveBeenCalledWith('/api/turn-changes/turns?t=aaaa0001&own=1');
     expect(counts.get('aaaa0001')).toBe(5);
 
     // Empty turns -> 0 (not shown as a badge).
