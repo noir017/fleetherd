@@ -17,6 +17,7 @@ import {
 import { HistoryStore } from '../../src/history/store.js';
 import type { PlatformAdapter } from '../../src/platform/adapter.js';
 import { ensureIterationPlugin, ensureSuperAgentPlugin } from './ensure-artifacts.js';
+import { buildCleanTestEnv } from './plugin-test-helpers.js';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '../..');
 const BUNDLED_DIR = path.join(REPO_ROOT, 'dist', 'gateway-plugins');
@@ -28,17 +29,10 @@ function ensureBothBundledPlugins(): void {
   const target = `${process.platform}-${goArch}`;
   const iterBin = path.join(BUNDLED_DIR, 'iteration', target, 'bin', 'iteration');
   if (!fs.existsSync(iterBin)) {
-    const cleanEnv: NodeJS.ProcessEnv = {};
-    for (const [k, v] of Object.entries(process.env)) {
-      if (v === undefined) continue;
-      if (k.startsWith('FLEETHERD_') || k.startsWith('TALKCODE_')) continue;
-      cleanEnv[k] = v;
-    }
-    cleanEnv.OFFLOAD = '0';
     execFileSync(process.execPath, [path.join(REPO_ROOT, 'scripts', 'build-plugins.mjs'), '--native'], {
       cwd: REPO_ROOT,
       stdio: 'inherit',
-      env: cleanEnv,
+      env: buildCleanTestEnv(process.env, { OFFLOAD: '0' }),
     });
   }
 }

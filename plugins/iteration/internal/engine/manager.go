@@ -37,11 +37,11 @@ func mainTopicKey(iid string) string              { return "iter:" + iid + ":mai
 func legacyManagerTopicKey(iid string) string     { return "iter:" + iid + ":manager" }
 func managerRunTopicKey(iid, runID string) string { return "iter:" + iid + ":manager:" + runID }
 
-func mainSyncSig(topicID string, m *store.Manager) string {
+func mainSyncSig(topicID, title string, m *store.Manager) string {
 	if m == nil {
 		return ""
 	}
-	return topicID + "\x00" + m.Agent + "\x00" + m.Model + "\x00" + m.Effort
+	return topicID + "\x00" + title + "\x00" + m.Agent + "\x00" + m.Model + "\x00" + m.Effort
 }
 
 // stepMainTopic ensures the persistent primary chat session for an iteration with a main agent,
@@ -54,7 +54,7 @@ func (e *Engine) stepMainTopic(_ context.Context, it store.Iteration) {
 	if it.State == store.StateCompleted && it.MainTopicID == "" {
 		return
 	}
-	want := mainSyncSig(it.MainTopicID, m)
+	want := mainSyncSig(it.MainTopicID, it.Config.Title, m)
 	e.mu.Lock()
 	synced := e.mainSync[it.ID]
 	e.mu.Unlock()
@@ -81,11 +81,11 @@ func (e *Engine) ensureMainTopic(ctx context.Context, iid string) error {
 	}
 	key := mainTopicKey(it.ID)
 	res, err := e.gw.EnsureTopic(ctx, sdk.EnsureTopicParams{
-		OperationID: fmt.Sprintf("main:%s:r%d", it.ID, it.Revision),
+		OperationID: fmt.Sprintf("main:%s:r%d:v2", it.ID, it.Revision),
 		Key:         key,
 		Role:        sdk.ManagedTopicRolePrimary,
 		AgentID:     m.Agent,
-		Title:       clip(it.Config.Title+" · main chat", 120),
+		Title:       clip(it.Config.Title, 120),
 		Cwd:         it.Config.Root,
 		Model:       m.Model,
 		Effort:      m.Effort,
@@ -105,7 +105,7 @@ func (e *Engine) ensureMainTopic(ctx context.Context, iid string) error {
 		if permanent(err) {
 			e.logf("iteration %s: ensure main topic: %v", it.ID, err)
 			e.mu.Lock()
-			e.mainSync[it.ID] = mainSyncSig(it.MainTopicID, m)
+			e.mainSync[it.ID] = mainSyncSig(it.MainTopicID, it.Config.Title, m)
 			e.mu.Unlock()
 			return nil
 		}
@@ -128,7 +128,7 @@ func (e *Engine) ensureMainTopic(ctx context.Context, iid string) error {
 		})
 	}
 	e.mu.Lock()
-	e.mainSync[it.ID] = mainSyncSig(topicID, m)
+	e.mainSync[it.ID] = mainSyncSig(topicID, it.Config.Title, m)
 	e.mu.Unlock()
 	if topicID != "" {
 		if got, err := e.gw.GetTopic(ctx, sdk.GetTopicParams{TopicID: topicID}); err == nil {
