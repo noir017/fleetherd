@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [4.22.1] - 2027-01-02
+
 ### Changed
 
 - **Subagents take one line in the conversation, and a plain list above the message box says what each is doing.** Three started together read "Started 3 subagents" instead of three cards. The list names each one with its current step and its time; tap a row for its tool count, tokens and calls. Background commands are in the same list, with their stop button.
