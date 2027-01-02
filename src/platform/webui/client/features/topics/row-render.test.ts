@@ -354,7 +354,7 @@ describe('topics/row-render', () => {
   });
 
   it("says only what changes on a pinned plugin's rows: no agent, host or directory", () => {
-    const place = { agent: 'gwt', dir: { host: 'box', name: 'workspace', path: '/w' } };
+    const place = { agent: { id: 'gwt@box', harness: 'claude' }, dir: { host: 'box', name: 'workspace', path: '/w' } };
     const managed = { pluginId: 'demo', pluginActive: true } as const;
     const main = makeTopic({ id: 'm', title: 'Main', ...place, managed: { ...managed, key: 'main', role: 'primary', pinned: true } });
     const job = makeTopic({ id: 'j', title: 'Duty 10:30 · nothing new', parent: 'm', stage: 'answer', line: 'long reply', ...place, managed: { ...managed, key: 'duty:1', role: 'work' } });
