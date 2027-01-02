@@ -6,8 +6,8 @@ import type { LaunchAgent, LaunchGroup } from './types.js';
 
 export interface AgentCardsOptions {
   readonly groups: readonly LaunchGroup[];
-  /** The chosen agent's id. */
-  readonly current: string;
+  /** The chosen agent's id, or a set of chosen agent ids for multi-select pickers. */
+  readonly current: string | ReadonlySet<string>;
   readonly icons: IconSet;
   readonly offline: OfflineMarks;
   /** What the chosen card says it is. */
@@ -36,7 +36,8 @@ export function chosenMarks(tag: string, icons: IconSet): string {
 }
 
 function agentCardHtml(a: LaunchAgent, label: string, offSuffix: string, o: AgentCardsOptions): string {
-  const on = a.id === o.current;
+  const multi = typeof o.current !== 'string';
+  const on = multi ? o.current.has(a.id) : a.id === o.current;
   // A custom agent with no command has its id for a kind (agentKindOf); saying it twice says nothing.
   const kind = a.kind && a.kind !== a.id ? a.kind : '';
   const model = a.model ? `<span class="ac-model" title="${text(a.model)}">${text(a.model)}</span>` : '';
@@ -49,7 +50,7 @@ function agentCardHtml(a: LaunchAgent, label: string, offSuffix: string, o: Agen
         '</span>'
       : '';
   return (
-    `<button type="button" class="agent-card${on ? ' def' : ''}" data-agent="${text(a.id)}" title="${o.titlePrefix ?? ''}${text(a.id)}${kind ? ` \u00b7 ${text(kind)}` : ''}${offSuffix}">` +
+    `<button type="button" class="agent-card${on ? ' def' : ''}" data-agent="${text(a.id)}"${multi ? ` aria-pressed="${on}"` : ''} title="${o.titlePrefix ?? ''}${text(a.id)}${kind ? ` \u00b7 ${text(kind)}` : ''}${offSuffix}">` +
     `<span class="ac-top">${harnessBadge(a.harness)}<span class="ac-id">${text(label)}</span>${on ? chosenMarks(o.tag, o.icons) : ''}</span>` +
     kindLine +
     '</button>'

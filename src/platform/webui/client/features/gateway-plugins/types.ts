@@ -1,5 +1,7 @@
 import type { TemplateResult } from '../../base/html.js';
 import type { Disposable } from '../../base/lifecycle.js';
+import type { LaunchGroup, OfflineMarks } from '../../components/agentpicker/index.js';
+import type { IconSet } from '../../components/shared.js';
 import type { ViewContribution } from '../../plugins/api.js';
 import type { OverlayManager } from '../../services/overlays.js';
 import { isLocalizedText, type LocalizedText } from '../../../../../core/localized-text.js';
@@ -47,6 +49,11 @@ export interface GatewayPluginPageSection {
   readonly render: (detail: GatewayPluginDetail) => TemplateResult;
 }
 
+export interface GatewayPluginAgentCatalog {
+  readonly current: string;
+  readonly groups: readonly LaunchGroup[];
+}
+
 export interface GatewayPluginsPluginDeps {
   readonly doc?: Document;
   readonly win?: Window;
@@ -68,6 +75,14 @@ export interface GatewayPluginsPluginDeps {
   readonly closeSide?: () => void;
   /** Redraws titles given as functions, as after a language change: a side view's entry was renamed. */
   readonly refreshViewTitles?: () => void;
+  /** Configured agents for `kind: "agent" | "agents" | "model"` settings, from the page's launch cache. */
+  readonly getAgentCatalog?: () => GatewayPluginAgentCatalog | null;
+  /** Fetches the launch snapshot when no agent catalog is loaded yet. */
+  readonly loadAgentCatalog?: () => Promise<boolean>;
+  /** Offline machines for agent picker cards. */
+  readonly getOfflineMarks?: () => OfflineMarks;
+  /** Icon set for agent picker cards. */
+  readonly getIcons?: () => IconSet;
 }
 
 export interface GatewayPluginsListResponse {
