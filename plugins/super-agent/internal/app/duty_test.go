@@ -178,7 +178,7 @@ func TestFormatDutyBatchPromptIterationGuidance(t *testing.T) {
 	// 1. Batch with patrol_delta under default depth (assist) includes iteration check commands.
 	gotPatrol := a.formatDutyBatchPrompt(ctx, st, "batch-1", patrolEvents)
 	for _, want := range []string{
-		"iterations retry <id> <task>", "iterations list",
+		"iterations retry <id> <task>", "only when its `waitReason` is set", "iterations list",
 		"iterations view <id>",
 		"manage.view",
 		"collab.check",

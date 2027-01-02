@@ -24,6 +24,7 @@ const (
 	patrolBaselineSeeded   = "seeded"
 	patrolBaselineDisabled = "disabled"
 	patrolListPageLimit    = 100
+	patrolTimeout          = 10 * time.Minute
 )
 
 func (a *App) initDuty(ctx context.Context) {
@@ -612,9 +613,7 @@ func (a *App) handleTriggerEvent(ctx context.Context, ev sdk.PluginEvent) {
 		if data.Key == PatrolTriggerKey {
 			a.sweepDueArchives(ctx, triggerFiredMs(data))
 			if cfg.Subscriptions.PatrolEnabled {
-				if _, err := a.runIncrementalPatrol(ctx, 0); err != nil {
-					a.logf("incremental patrol failed: %v", err)
-				}
+				a.startPatrol()
 			}
 			return
 		}
@@ -694,6 +693,29 @@ type patrolResult struct {
 	Queued  int      `json:"queued"`
 	Woke    bool     `json:"woke"`
 	Topics  []string `json:"topics,omitempty"`
+}
+
+// startPatrol checks the topics apart from the event that asked for it: with thousands of them that takes longer than
+// the gateway waits for an event to be handled. One patrol at a time; the next one sees what came in meanwhile.
+func (a *App) startPatrol() {
+	if !a.patrolRunning.CompareAndSwap(false, true) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), patrolTimeout)
+	go func() {
+		select {
+		case <-a.stopCh:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	go func() {
+		defer a.patrolRunning.Store(false)
+		defer cancel()
+		if _, err := a.runIncrementalPatrol(ctx, 0); err != nil {
+			a.logf("incremental patrol failed: %v", err)
+		}
+	}()
 }
 
 func (a *App) runIncrementalPatrol(ctx context.Context, nowMs int64) (patrolResult, error) {
@@ -808,10 +830,10 @@ func (a *App) runIncrementalPatrol(ctx context.Context, nowMs int64) (patrolResu
 	}
 	a.patrolMu.Unlock()
 
-	// Zero model calls when nothing changed.
-	if res.Queued == 0 {
-		return res, nil
+	if err := ctx.Err(); err != nil {
+		return res, err
 	}
+	// Zero model calls when nothing changed: an empty queue wakes nobody. Events a patrol cut short had queued go now.
 	drainRes, derr := a.drainDutyQueue(ctx, nowMs)
 	if derr != nil {
 		return res, derr
@@ -1057,6 +1079,7 @@ func (a *App) formatIterationPatrolGuidance(ctx context.Context, st *store.Store
 		fmt.Fprintf(&b, "effective depth: %s):\n", baseDepth)
 	}
 	b.WriteString("- Check active iterations using `iterations list` and `iterations view <id>` for tasks that are stuck, failed, or have made no progress for a long time (when no shell is available, call the `plugins` tool with `op: \"call\"`, `plugin: \"iteration\"`, `action: \"manage.view\"`, passing `{}` to list or `{\"iteration\":\"<id>\"}` to view).\n")
+	b.WriteString("- A task needs attention only when its `waitReason` is set. `runState` is how its last run ended: `failed` without a `waitReason` means it is queued to run again, so neither report nor retry it.\n")
 	b.WriteString("- Ignore tasks the iteration is already handling normally (queued, running, reworking, or waiting on an active prerequisite); do not interfere.\n")
 	b.WriteString("- Act according to intervention depth: `observe` reports only; `assist` and `manage` must check `collab.check` (`{\"source\":\"iteration\",\"targetRef\":\"<id>\",\"action\":\"<action>\"}`) before taking allowed actions; skip any iteration with depth `off`")
 	if len(offTargets) > 0 {
@@ -1064,7 +1087,7 @@ func (a *App) formatIterationPatrolGuidance(ctx context.Context, st *store.Store
 	}
 	b.WriteString(".\n")
 	b.WriteString("- When a task stopped for a reason outside its work, such as the gateway restarting or a lost connection, retry it yourself if `collab.check` allows `manage.retry`: `iterations retry <id> <task>` (or `manage.retry` with `{\"iteration\":\"<id>\",\"task\":\"<task>\"}`), then record the retry with a `normal` `duty.notify` that names the task. Notify the user instead when the work itself failed, or when `receipts.list` shows it was retried before for the same reason.\n")
-	b.WriteString("- Avoid duplicate reports across batches: pass a stable `alertKey` (e.g. `iteration:<id>:<taskId>`) and `stateFingerprint` (e.g. `<phase>:<runState>:<waitReason>`) to `duty.notify` (or check existing `records.get` / `receipts.list`); do not re-report while the state is unchanged, and report again when the state changes.\n")
+	b.WriteString("- Avoid duplicate reports across batches: pass a stable `alertKey` (e.g. `iteration:<id>:<taskId>`) and `stateFingerprint` (e.g. `<phase>:<waitReason>`) to `duty.notify` (or check existing `records.get` / `receipts.list`); do not re-report while the state is unchanged, and report again when the state changes.\n")
 	b.WriteString("- If the `iteration` plugin is disabled or unavailable, note that it could not be read and continue handling ordinary topics normally.\n")
 	return b.String()
 }

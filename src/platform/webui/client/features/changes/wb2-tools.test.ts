@@ -118,6 +118,8 @@ describe('wb2-tools mockup alignment checks', () => {
     document.body.appendChild(panel.element);
     panel.init(undefined, makePanelInitCtx(CHANGES_VIEW_ID));
     await flushMicrotasks();
+    panel.element.querySelector<HTMLButtonElement>('[data-seg-value="repo"]')?.click();
+    await flushMicrotasks();
 
     // Auto-selects first file inline without opening a separate editor tab.
     expect(openEditor).not.toHaveBeenCalled();
@@ -164,6 +166,8 @@ describe('wb2-tools mockup alignment checks', () => {
     const panel = registry.getView(CHANGES_VIEW_ID)!.component();
     document.body.appendChild(panel.element);
     panel.init(undefined, makePanelInitCtx(CHANGES_VIEW_ID));
+    await flushMicrotasks();
+    panel.element.querySelector<HTMLButtonElement>('[data-seg-value="repo"]')?.click();
     await flushMicrotasks();
     panel.element.querySelector<HTMLButtonElement>('[data-open-file-editor]')!.click();
     await flushMicrotasks();

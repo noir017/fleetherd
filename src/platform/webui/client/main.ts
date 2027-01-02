@@ -2602,6 +2602,14 @@ function buildBuiltinDeps(rt: AppRuntime): BuiltinPluginsDeps {
       codeView,
       filesEnabled: Boolean(boot.files),
       narrow: () => shell.getMode() !== 'desktop',
+      lookupTurnMessage: (topicId, turn) => lookupTopicTurnMessage(state, topicId, turn),
+      jumpToMessage: (topicId, msgId) => {
+        const target =
+          sessionsForTopic(state, topicId).find((s) => s.panelId === state.focusedPanelId) ??
+          sessionsForTopic(state, topicId)[0];
+        if (shell.getMode() !== 'desktop') shell.setPartVisible('secondary', false);
+        if (target) void jumpToMessage(rt, target, msgId);
+      },
     },
     files: buildFilesDeps(rt, codeBlocks),
     terminal: {
@@ -4166,11 +4174,48 @@ function createChangedCounts(state: AppRuntime['state']): ChangedCounts {
   });
 }
 
+function plainTextFromHtml(rawHtml: string): string {
+  if (!rawHtml) return '';
+  const tpl = document.createElement('template');
+  tpl.innerHTML = rawHtml;
+  return (tpl.content.textContent ?? '').replace(/\s+/g, ' ').trim();
+}
+
+function lookupTopicTurnMessage(
+  state: AppRuntime['state'],
+  topicId: string,
+  turn: number,
+): { readonly text?: string; readonly msgId?: string } | null {
+  const session =
+    sessionsForTopic(state, topicId).find((s) => s.panelId === state.focusedPanelId) ??
+    sessionsForTopic(state, topicId)[0];
+  if (!session) return null;
+  const msgs = Object.values(session.data)
+    .filter((m): m is NonNullable<typeof m> => Boolean(m))
+    .sort((a, b) => (a.at || 0) - (b.at || 0));
+  const replyIdx = msgs.findIndex((m) => !m.own && m.turnChanges?.turn === turn);
+  if (replyIdx >= 0) {
+    for (let i = replyIdx - 1; i >= 0; i--) {
+      const prev = msgs[i];
+      if (prev?.own) return { text: plainTextFromHtml(prev.html || ''), msgId: prev.id };
+    }
+    const reply = msgs[replyIdx];
+    if (reply?.id) return { msgId: reply.id };
+  }
+  const rewindMatch = msgs.find((m) => m.own && m.rewindTurn === turn);
+  if (rewindMatch) return { text: plainTextFromHtml(rewindMatch.html || ''), msgId: rewindMatch.id };
+  return null;
+}
+
 function wireChangedCounts(rt: AppRuntime): void {
   const { changedCounts } = rt;
   const sync = (): void => changedCounts.sync();
   rt.events.on('topic.active', sync);
   rt.events.on('topic.list', sync);
+  rt.events.on('topic.message', ({ topicId, message }) => {
+    const tc = (message as { turnChanges?: { files?: unknown } } | null)?.turnChanges;
+    if (topicId && typeof tc?.files === 'number') changedCounts.record(topicId, tc.files);
+  });
   document.addEventListener('visibilitychange', sync);
   changedCounts.onDidChange(() => {
     for (const s of rt.state.sessions.values()) s.editor?.refreshHeader();

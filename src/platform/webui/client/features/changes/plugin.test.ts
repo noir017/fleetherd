@@ -196,6 +196,8 @@ describe('features/changes plugin', () => {
     document.body.appendChild(panel.element);
     panel.init(undefined, makePanelInitCtx('changes').ctx);
     await flushMicrotasks();
+    panel.element.querySelector<HTMLButtonElement>('[data-seg-value="repo"]')?.click();
+    await flushMicrotasks();
 
     const rows = panel.element.querySelectorAll<HTMLElement>('.fh-changes-file');
     expect(rows.length).toBe(3);
