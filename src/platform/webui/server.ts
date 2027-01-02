@@ -560,6 +560,7 @@ const GUARDED: Route[] = [
   // What one turn changed in its workspace, and one of those files read out of the turn's two
   // snapshots. Both are read-only and both take a topic id, a turn number and (for the file) a
   // path relative to the repository root; the daemon refuses a path that turn did not change.
+  { method: 'GET', path: '/api/turn-changes/turns', run: turnChangesList },
   { method: 'GET', path: '/api/turn-changes/status', run: turnChangesStatus },
   { method: 'GET', path: '/api/turn-changes/file', run: turnChangesFile },
   { method: 'GET', path: '/api/skills', run: skillsList },
@@ -1563,12 +1564,26 @@ async function optionChoose({ req, res }: Req, ctx: Ctx): Promise<void> {
  * the daemon's own — a positive integer, bounded so a nonsense number never reaches a lookup.
  * Anything else is a 400: these are GETs, so there is no schema to hold the check.
  */
-function turnChangeQuery(url: URL): { topic: string; turn: number } | undefined {
+function turnChangeQuery(url: URL): { topic: string; turn: number; root?: number } | undefined {
   const topic = url.searchParams.get('t') ?? '';
   const turn = Number(url.searchParams.get('turn') ?? '');
   if (!/^[0-9a-f]{8}$/.test(topic)) return undefined;
   if (!Number.isInteger(turn) || turn < 1 || turn > 1_000_000) return undefined;
-  return { topic, turn };
+  const rawRoot = url.searchParams.get('root');
+  let root: number | undefined;
+  if (rawRoot !== null) {
+    if (!/^\d+$/.test(rawRoot)) return undefined;
+    root = Number(rawRoot);
+    if (!Number.isSafeInteger(root) || root < 0 || root > 1_000) return undefined;
+  }
+  return { topic, turn, ...(root !== undefined ? { root } : {}) };
+}
+
+/** Recent turns' stored change summaries for a topic (turn descending, no git). */
+async function turnChangesList({ req, res, url }: Req, ctx: Ctx): Promise<void> {
+  const topic = url.searchParams.get('t') ?? '';
+  if (!/^[0-9a-f]{8}$/.test(topic)) return send(req, res, 400, { error: 'a topic id is required' });
+  send(req, res, 200, await ctx.room.turnChangesList(topic));
 }
 
 /** One turn's changed files — the answer the git window's status tab reads. */
@@ -1577,7 +1592,7 @@ async function turnChangesStatus({ req, res, url }: Req, ctx: Ctx): Promise<void
   if (!q) return send(req, res, 400, { error: 'a topic id and a turn number are required' });
   // A well-formed question with no record answers with the failure shape, 200: the window shows
   // the daemon's own sentence rather than a protocol error.
-  send(req, res, 200, await ctx.room.turnChangesStatus(q.topic, q.turn));
+  send(req, res, 200, await ctx.room.turnChangesStatus(q.topic, q.turn, q.root));
 }
 
 /** One changed file of one turn: both sides whole, and its unified diff. */
@@ -1588,7 +1603,7 @@ async function turnChangesFile({ req, res, url }: Req, ctx: Ctx): Promise<void> 
   // A path is only ever a repository-relative name; this bound is about absurd input, and the
   // daemon's own check — was it changed in this turn — is what actually decides.
   if (p.length > 4096) return send(req, res, 400, { error: 'that path is too long' });
-  const answer = await ctx.room.turnChangesFile(q.topic, q.turn, p);
+  const answer = await ctx.room.turnChangesFile(q.topic, q.turn, p, q.root);
   send(req, res, answer.ok ? 200 : 404, answer);
 }
 
@@ -1767,7 +1782,7 @@ async function download(req: IncomingMessage, res: ServerResponse, room: WebRoom
   const handle = await open(entry.path, 'r').catch(() => undefined);
   if (!handle) return send(req, res, 404, { error: 'that file is no longer on disk' });
   try {
-    const info = await handle.stat().catch(() => undefined);
+    const info = await handle.stat({ bigint: true }).catch(() => undefined);
     if (!info || !info.isFile()) return send(req, res, 404, { error: 'that file is no longer on disk' });
     if (responseClosed(req, res)) return;
     // Never the file's own type, and always an attachment: an agent that sent an .html or .svg
@@ -1778,16 +1793,23 @@ async function download(req: IncomingMessage, res: ServerResponse, room: WebRoom
     // that is safe; the rule it does not bend is `nosniff`, which is what stops a document being
     // sniffed out of a file merely NAMED .png.
     const image = inlineImageType(entry.name);
-    res.writeHead(200, {
+    const cache = downloadCacheHeaders(image, entry.owned, info.size, info.mtimeNs);
+    const headers: Record<string, string> = {
       'Content-Type': image ?? 'application/octet-stream',
-      'Content-Length': info.size,
       'Content-Disposition': disposition(entry.name, image !== undefined),
       'X-Content-Type-Options': 'nosniff',
       // Belt and braces for the inline case: even a browser that ignored the two headers above
       // and decided to treat this as a document would find a sandbox with no scripts and an
       // opaque origin, which is nobody's session.
       ...(image ? { 'Content-Security-Policy': "default-src 'none'; sandbox" } : {}),
-    });
+      ...cache,
+    };
+    if (cache.ETag && matchesEtag(req, cache.ETag)) {
+      res.writeHead(304, headers);
+      res.end();
+      return;
+    }
+    res.writeHead(200, { ...headers, 'Content-Length': info.size.toString() });
     await pipeline(handle.createReadStream(), res);
   } catch (e) {
     // The headers are gone, so the only honest end is a broken connection, which `pipeline` has made.
@@ -1795,6 +1817,17 @@ async function download(req: IncomingMessage, res: ServerResponse, room: WebRoom
   } finally {
     await handle.close().catch(() => undefined);
   }
+}
+
+function downloadCacheHeaders(
+  image: string | undefined,
+  owned: boolean | undefined,
+  size: bigint,
+  mtimeNs: bigint
+): { 'Cache-Control': string; ETag?: string } {
+  if (!image) return { 'Cache-Control': 'no-store' };
+  if (owned) return { 'Cache-Control': 'private, max-age=31536000, immutable' };
+  return { 'Cache-Control': 'private, no-cache', ETag: `W/"${size.toString(16)}-${mtimeNs.toString(16)}"` };
 }
 
 /** A `Content-Disposition` a filename cannot break out of, in both the ASCII and UTF-8 forms. */

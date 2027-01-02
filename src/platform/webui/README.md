@@ -1384,6 +1384,14 @@ matters here is the page's half:
   own "after", so when two topics work in the same directory at the same time each one's diff
   contains the other's edits. Splitting them would need a barrier across agents; the honest answer
   is the one in [docs/web-ui.md](../../../docs/web-ui.md).
+- **Multiple roots per turn.** Besides `cwd` (or `changesDir`), `daemon/turn-changes.ts` snapshots
+  up to 4 recently changed extra roots concurrently at turn start (within the same 3 s budget) and
+  discovers newly mentioned git repositories or worktrees mid-turn from unified tool events (capped
+  at 6 roots per turn; extra roots without changes are dropped at turn end). `WebMessage.turnChanges`
+  sums totals across all kept roots. `GET /api/turn-changes/turns?t=<topic>` returns recent turns'
+  stored per-root summaries (turn descending, without running `git`), and
+  `GET /api/turn-changes/status` / `GET /api/turn-changes/file` accept an optional 0-based numeric
+  `&root=<index>` selector into that turn's stored roots (never an arbitrary path).
 
 ## Code blocks in a reply
 
@@ -2925,7 +2933,17 @@ Three things hold it up:
 
 Tapping a picture fills the screen with it. Deliberately not a new tab: installed as an app
 this page has no tab bar to come back from, and leaving the app to look at a screenshot is the
-same friction the feature exists to remove.
+same friction the feature exists to remove. The lightbox uses the exact same `f/<token>` URL so
+opening a picture full-screen hits the browser's cache rather than fetching it a second time.
+
+**Inline images are cached privately; everything else on `/f/<token>` is `no-store`.** An `owned`
+entry — an operator upload or an agent's `publishCopy` — sits under a random token and its bytes
+never change, so `inlineImageType` images answer `Cache-Control: private, max-age=31536000,
+immutable`. A non-`owned` image points at someone else's path that may be rewritten in place, so it
+answers `Cache-Control: private, no-cache` with a weak `ETag` built from size and nanosecond mtime,
+returning `304` (with the same security headers and without reading the file) when `If-None-Match`
+matches. Non-image downloads and all 404/error responses stay `Cache-Control: no-store`, and the
+`private` directive keeps shared caches from storing authenticated files.
 
 **Before it is sent, the composer shows what is attached and lets any of it be taken back.** A
 picture is a 56px thumbnail that opens in the same full-screen view, and every attachment, picture

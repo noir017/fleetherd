@@ -325,7 +325,7 @@ export class ConversationDelegation {
     if (!def) {
       throw new Error(`no agent "${opts.agentId}" is configured; task-agents lists them: ${this.ctx.config.agents.map((a) => a.id).join(', ')}`);
     }
-    if (this.turns.draining) throw new Error('the gateway is restarting; open the task again in a minute');
+    if (this.turns.draining) throw new GatewayRestarting('the gateway is restarting; open the task again in a minute');
     const cwd = opts.cwd ? taskDirectory(def, opts.cwd) : undefined;
     const bare = opts.title ?? fallbackTitle(opts.text);
     const name = formatLaneTitle(opts.agentId, bare);

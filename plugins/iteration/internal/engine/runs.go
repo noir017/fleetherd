@@ -1246,9 +1246,12 @@ func (e *Engine) open(ctx context.Context, it store.Iteration, run store.Run) er
 		Cwd: it.Config.Root, ChangesDir: run.Input.Cwd, Model: c.Model, Effort: c.Effort, GrantID: runGrant(it, run), ScopeID: it.ID, Purpose: run.Input.Purpose, Host: c.Host,
 		Tools: toolsForRole(run.Role),
 	})
-	if err != nil && rpcReason(err) == "operation_conflict" {
+	if err != nil && (rpcReason(err) == "operation_conflict" || isOutcomeUnknown(err)) {
 		got, gerr := e.gw.GetTopic(ctx, sdk.GetTopicParams{Key: run.TopicKey})
 		if gerr != nil {
+			if sdk.IsGatewayRestarting(gerr) {
+				return gerr
+			}
 			return errors.Join(err, gerr)
 		}
 		res.Topic = got.Topic

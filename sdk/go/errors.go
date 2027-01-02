@@ -45,6 +45,34 @@ func (e *RPCError) Error() string {
 	return fmt.Sprintf("gatewayplugin: rpc error %d: %s", e.Code, e.Message)
 }
 
+// ErrReasonGatewayRestarting is the structured error.data.reason returned with ErrCodeInternalError
+// when the gateway refuses a call because it is draining for a restart.
+const ErrReasonGatewayRestarting = "gateway_restarting"
+
+// Reason extracts the optional string "reason" field from an RPCError's structured data payload.
+func (e *RPCError) Reason() string {
+	if e == nil || len(e.Data) == 0 {
+		return ""
+	}
+	var payload struct {
+		Reason string `json:"reason"`
+	}
+	if err := json.Unmarshal(e.Data, &payload); err != nil {
+		return ""
+	}
+	return payload.Reason
+}
+
+// IsGatewayRestarting reports whether err is a retryable gateway-restarting RPC error
+// (ErrCodeInternalError with data.reason == ErrReasonGatewayRestarting).
+func IsGatewayRestarting(err error) bool {
+	var rpcErr *RPCError
+	if !errors.As(err, &rpcErr) {
+		return false
+	}
+	return rpcErr.Code == ErrCodeInternalError && rpcErr.Reason() == ErrReasonGatewayRestarting
+}
+
 // StopReason identifies why Plugin.Run terminated.
 type StopReason int
 

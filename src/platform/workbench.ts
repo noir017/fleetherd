@@ -295,6 +295,36 @@ export interface TurnChangeEntry {
   truncated?: true;
 }
 
+/** One repository root inside a turn's stored change summary (no git needed to read). */
+export interface TurnChangeRootSummary {
+  /** 0-based index into this turn's roots, passed as `root` to `status` and `file`. */
+  index: number;
+  /** Short directory name (basename of `root`). */
+  name: string;
+  /** Full directory path on the agent's machine. */
+  root: string;
+  branch?: string;
+  files: number;
+  additions: number;
+  deletions: number;
+  committed?: boolean;
+  deleted?: boolean;
+  truncated?: true;
+}
+
+/** One turn's stored summary across all roots it changed, newest turn first. */
+export interface TurnChangeTurnSummary {
+  turn: number;
+  at: number;
+  files: number;
+  additions: number;
+  deletions: number;
+  truncated?: true;
+  roots: TurnChangeRootSummary[];
+}
+
+export type TurnChangeListResult = { ok: true; turns: TurnChangeTurnSummary[] } | { ok: false; text: string };
+
 export type VoiceTranscribeResult =
   | { ok: true; text: string; cleaned?: string; cleanupError?: string; model: string; latencyMs: number }
   | { ok: false; reason: string; noSpeech?: boolean };
@@ -305,9 +335,11 @@ export interface VoiceTranscriber {
 }
 
 export interface TurnChangesPanel {
-  status(ref: ConversationRef, turn: number): Promise<TurnChangeStatusResult>;
+  status(ref: ConversationRef, turn: number, root?: number): Promise<TurnChangeStatusResult>;
   /** `path` must be one of the turn's changed files; anything else is refused. */
-  file(ref: ConversationRef, turn: number, path: string): Promise<TurnChangeFileResult>;
+  file(ref: ConversationRef, turn: number, path: string, root?: number): Promise<TurnChangeFileResult>;
+  /** Recent turns' stored change summaries for a topic, ordered by turn descending (no git). */
+  list?(ref: ConversationRef): TurnChangeListResult | Promise<TurnChangeListResult>;
   forget?(ref: ConversationRef): void;
 }
 

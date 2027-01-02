@@ -71,6 +71,8 @@ type fakeGateway struct {
 	cardHook     func(p sdk.PostCardParams) error
 	statusCalls  []sdk.SetTopicStatusParams
 	statusErr    func(p sdk.SetTopicStatusParams) error
+	openHook     func(p sdk.OpenWorkSessionParams) error
+	ensureHook   func(p sdk.EnsureTopicParams) error
 	sendHook     func(p sdk.SendTopicMessageParams) error
 	sendCalls    []sdk.SendTopicMessageParams
 }
@@ -408,6 +410,15 @@ func (g *fakeGateway) GetScopeGrant(_ context.Context, p sdk.GetScopeGrantParams
 func (g *fakeGateway) OpenWorkSession(_ context.Context, p sdk.OpenWorkSessionParams, _ ...sdk.CallOptions) (sdk.OpenWorkSessionResult, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if g.openHook != nil {
+		hook := g.openHook
+		g.mu.Unlock()
+		err := hook(p)
+		g.mu.Lock()
+		if err != nil {
+			return sdk.OpenWorkSessionResult{}, err
+		}
+	}
 	if old, ok := g.ledger["open:"+p.OperationID]; ok {
 		return old.(sdk.OpenWorkSessionResult), nil
 	}
@@ -438,6 +449,15 @@ func (g *fakeGateway) OpenWorkSession(_ context.Context, p sdk.OpenWorkSessionPa
 func (g *fakeGateway) EnsureTopic(_ context.Context, p sdk.EnsureTopicParams, _ ...sdk.CallOptions) (sdk.EnsureTopicResult, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if g.ensureHook != nil {
+		hook := g.ensureHook
+		g.mu.Unlock()
+		err := hook(p)
+		g.mu.Lock()
+		if err != nil {
+			return sdk.EnsureTopicResult{}, err
+		}
+	}
 	if old, ok := g.ledger["ensure:"+p.OperationID]; ok {
 		return old.(sdk.EnsureTopicResult), nil
 	}

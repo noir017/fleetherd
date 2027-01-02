@@ -13,7 +13,7 @@ import {
 import type { PlatformAdapter } from '../platform/adapter.js';
 import type { ConversationId, MessageRef, TopicActivity, TurnFailureReason, TurnOutcome } from '../types.js';
 import { retryButtons } from '../core/turn-retry.js';
-import { turnFailureReason } from './agent.js';
+import { TurnFailure, turnFailureReason } from './agent.js';
 import { resolveConversationCwd } from './agent-common.js';
 import { runTurnFailedHook } from './agent-hooks.js';
 import type { ConversationStore } from './conversation-store.js';
@@ -76,6 +76,10 @@ export interface TurnOutcomesDeps {
   onCooldownChange?(agentId: string): void;
   /** The last process went away in a turn that began then, and nobody will hear how it ended. */
   onUnseenEnd?(id: ConversationId, agentId: string, began: number): void;
+  /** Startup recovery found an in-flight record whose topic no longer exists. */
+  onInterruptedTopicGone?(id: ConversationId): void;
+  /** Startup recovery gave up on an interrupted turn and ended it as failed. */
+  onInterruptedFailed?(id: ConversationId, end: TurnEnd): void;
 }
 
 /**
@@ -138,6 +142,8 @@ interface Cooldown {
 
 /** The first wait of a cooldown for an agent whose policy names no backoff for `limit`. */
 const LIMIT_WAIT_MS = 60_000;
+/** Consecutive restart-reconnects with no new text or tool call before giving up. */
+export const MAX_STALLED_RECONNECTS = 3;
 
 export class TurnOutcomes {
   private readonly activity = new Map<ConversationId, TopicActivity>();
@@ -212,17 +218,19 @@ export class TurnOutcomes {
    *
    * Also marks the conversation as mid-turn on disk (ConversationRecord.inFlight).
    */
-  turnStarted(id: ConversationId): void {
+  turnStarted(id: ConversationId, reconnect = false): void {
     this.callOffPending(id);
     this.replies.delete(id);
     this.failures.delete(id);
     this.set(id, {});
+    if (!reconnect) this.deps.store?.setReconnectStalls(id, 0);
     this.deps.store?.setInFlight(id, this.deps.clock.now());
   }
 
   /** A turn ended (TurnRunner.recordTurnEnd). */
   turnEnded(id: ConversationId, end: TurnEnd): void {
     this.deps.store?.setInFlight(id, undefined);
+    this.deps.store?.setReconnectStalls(id, 0);
     const at = this.deps.clock.now();
     switch (end.kind) {
       case 'done': {
@@ -284,6 +292,7 @@ export class TurnOutcomes {
    * the first of a new run.
    */
   personActed(id: ConversationId): void {
+    this.deps.store?.setReconnectStalls(id, 0);
     const had = this.continuing.get(id)?.cancel !== undefined || this.waitingOn(id) !== undefined;
     this.callOffPending(id);
     this.leaveCooldown(id);
@@ -334,31 +343,35 @@ export class TurnOutcomes {
       // Read before clearing: entries() hands out the store's own records, which this rewrites.
       const lane = rec.lane;
       const agent = rec.agent;
+      const stalls = rec.reconnectStalls ?? 0;
       store.setInFlight(id, undefined);
+      if (lane && this.isTopicGone(lane)) {
+        store.setReconnectStalls(id, 0);
+        console.warn(`[outcomes] ${id}: topic no longer exists; dropping interrupted turn`);
+        this.deps.onInterruptedTopicGone?.(id);
+        continue;
+      }
       found++;
       const since = new Date(startedAt).toISOString();
       console.warn(`[outcomes] ${id}: a turn started at ${since} was still running when the gateway last stopped`);
-      if (!lane || !ensure(id, lane.platform, agent)) continue;
-      if (resume?.(id, agent)) {
-        console.log(`[outcomes] ${id}: picking the turn up again on "${agent}"`);
+      if (!lane || !ensure(id, lane.platform, agent)) {
+        store.setReconnectStalls(id, 0);
         continue;
       }
-      const where = this.deps.laneOf(id);
-      if (where) {
-        const platform = this.deps.platforms.get(where.platformId);
-        const text = tRuntime(this.locale, 'gatewayRestartedInterrupted');
-        const recon = platform?.capabilities?.buttons ? reconnectFor?.(id, agent) : undefined;
-        if (platform && recon) {
-          void platform
-            .sendButtons(where.address, text, retryButtons(recon.retryId, { anotherAgent: false, reconnect: true, resend: false, locale: this.locale }))
-            .then((ref) => recon.onSent(where.platformId, ref, text))
-            .catch((e) => console.warn('[outcomes] could not report an interrupted turn:', e instanceof Error ? e.message : e));
-        } else {
-          void platform
-            ?.sendMessage(where.address, text)
-            .catch((e) => console.warn('[outcomes] could not report an interrupted turn:', e instanceof Error ? e.message : e));
-        }
+      if (stalls >= MAX_STALLED_RECONNECTS) {
+        store.setReconnectStalls(id, 0);
+        this.failStalledReconnect(id, agent, startedAt);
+        continue;
       }
+      if (resume) {
+        store.setReconnectStalls(id, stalls + 1);
+        if (resume(id, agent)) {
+          console.log(`[outcomes] ${id}: picking the turn up again on "${agent}"`);
+          continue;
+        }
+        store.setReconnectStalls(id, stalls);
+      }
+      this.notifyInterrupted(id, agent, reconnectFor);
       this.deps.onUnseenEnd?.(id, agent, startedAt);
       this.failed(id, 'restart', tRuntime(this.locale, 'reasonRestart'), this.deps.clock.now());
     }
@@ -367,17 +380,66 @@ export class TurnOutcomes {
 
   // ── internals ─────────────────────────────────────────────────────────────────
 
+  private notifyInterrupted(
+    id: ConversationId,
+    agent: string,
+    reconnectFor?: (id: ConversationId, agentId: string) => { retryId: string; onSent: (platformId: string, ref: MessageRef, text: string) => void } | undefined
+  ): void {
+    const where = this.deps.laneOf(id);
+    if (!where) return;
+    const platform = this.deps.platforms.get(where.platformId);
+    const text = tRuntime(this.locale, 'gatewayRestartedInterrupted');
+    const recon = platform?.capabilities?.buttons ? reconnectFor?.(id, agent) : undefined;
+    if (platform && recon) {
+      void platform
+        .sendButtons(where.address, text, retryButtons(recon.retryId, { anotherAgent: false, reconnect: true, resend: false, locale: this.locale }))
+        .then((ref) => recon.onSent(where.platformId, ref, text))
+        .catch((e) => console.warn('[outcomes] could not report an interrupted turn:', e instanceof Error ? e.message : e));
+    } else {
+      void platform
+        ?.sendMessage(where.address, text)
+        .catch((e) => console.warn('[outcomes] could not report an interrupted turn:', e instanceof Error ? e.message : e));
+    }
+  }
+
+  private isTopicGone(lane: { platform: string; channel: string; thread?: string }): boolean {
+    const platform = this.deps.platforms.get(lane.platform);
+    if (!platform?.topics) return false;
+    const address: ConversationAddress = {
+      channel: lane.channel,
+      ...(lane.thread !== undefined ? { thread: lane.thread } : {}),
+    };
+    return !platform.topics.hasThread(address);
+  }
+
+  private failStalledReconnect(id: ConversationId, agent: string, startedAt: number): void {
+    const reason = tRuntime(this.locale, 'reasonReconnectStalled', { count: MAX_STALLED_RECONNECTS });
+    console.warn(`[outcomes] ${id}: ${reason}`);
+    const where = this.deps.laneOf(id);
+    if (where) {
+      const platform = this.deps.platforms.get(where.platformId);
+      const text = tRuntime(this.locale, 'gatewayRestartedReconnectStalled', { count: MAX_STALLED_RECONNECTS });
+      void platform
+        ?.sendMessage(where.address, text)
+        .catch((e) => console.warn('[outcomes] could not report stalled reconnect:', e instanceof Error ? e.message : e));
+    }
+    this.deps.onUnseenEnd?.(id, agent, startedAt);
+    this.failed(id, 'other', reason, this.deps.clock.now(), undefined, { noContinue: true });
+    this.deps.onInterruptedFailed?.(id, { kind: 'failed', error: new TurnFailure(reason, 'other') });
+  }
+
   /** A failed turn: record it, run the operator's command, and continue if the policy says to. */
   private failed(
     id: ConversationId,
     reason: TurnFailureReason,
     message: string,
     at: number,
-    turn?: number
+    turn?: number,
+    opts?: { noContinue?: boolean }
   ): void {
     const outcome: TurnOutcome = { kind: 'failed', at, line: failureLine(message), reason };
     this.failures.set(id, kept(message, turn));
-    const scheduled = this.scheduleContinue(id, reason);
+    const scheduled = opts?.noContinue ? undefined : this.scheduleContinue(id, reason);
     this.set(id, { outcome, ...(scheduled ? { retry: scheduled } : {}) });
     this.reportToCommand(id, reason, message, at, scheduled);
     if (!scheduled) this.deps.onNeedsPerson?.(id);
