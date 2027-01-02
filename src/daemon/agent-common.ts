@@ -9,6 +9,7 @@ import { TurnFailure, type AgentStreamHandlers } from './agent.js';
 import { remoteHosts } from './remote-hosts.js';
 import type { AgentProvision } from './provision.js';
 import {
+  applyBashEnvChain,
   ensurePluginCliBinDir,
   ensureReverseCliEnvFile,
   ensureReverseCliShim,
@@ -164,10 +165,7 @@ export function buildAgentEnv(
   if (shimDir) prependPath(env, shimDir);
   const envFile = ensureReverseCliEnvFile(shimDir, pluginBinDir);
   if (envFile) {
-    if (env.BASH_ENV && env.BASH_ENV !== envFile) {
-      env.FLEETHERD_ORIG_BASH_ENV = env.BASH_ENV;
-    }
-    env.BASH_ENV = envFile;
+    applyBashEnvChain(env, envFile);
   }
   // Provisions go under the home THIS agent runs as — an `env.HOME` override included.
   const home = env.HOME || env.USERPROFILE || homedir();

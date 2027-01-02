@@ -42,6 +42,18 @@ func withLegacyNames(vars map[string]string) map[string]string {
 	return out
 }
 
+// withLegacyKeys returns keys together with the TALKCODE_* twin of every FLEETHERD_* key.
+func withLegacyKeys(keys ...string) []string {
+	out := make([]string, 0, 2*len(keys))
+	for _, k := range keys {
+		out = append(out, k)
+		if rest, ok := strings.CutPrefix(k, "FLEETHERD_"); ok {
+			out = append(out, "TALKCODE_"+rest)
+		}
+	}
+	return out
+}
+
 // legacyTwin is dir as it was spelled before the rename — ~/.fleetherd/… as ~/.talkcode/… — or ""
 // when dir is not under ~/.fleetherd.
 func legacyTwin(dir string) string {
