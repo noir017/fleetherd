@@ -1806,7 +1806,7 @@ function responseClosed(req: IncomingMessage, res: ServerResponse): boolean {
 }
 
 async function download(req: IncomingMessage, res: ServerResponse, room: WebRoom, token: string): Promise<void> {
-  const entry = room.resolveDownload(decodeURIComponent(token));
+  const entry = room.downloadTable.resolveDownload(decodeURIComponent(token));
   if (!entry) return send(req, res, 404, { error: 'no such file' });
   // An operator's own picture is published the moment it is sent and written alongside; the page
   // asks for it as soon as the echo lands, which can be before the write has finished.
@@ -1881,7 +1881,7 @@ function disposition(name: string, inline = false): string {
  * page only offers the reader for the first kind, so the second is the one a person will see.
  */
 async function view(req: IncomingMessage, res: ServerResponse, room: WebRoom, token: string): Promise<void> {
-  const entry = room.resolveDownload(decodeURIComponent(token));
+  const entry = room.downloadTable.resolveDownload(decodeURIComponent(token));
   if (!entry) return send(req, res, 404, { error: 'no such file' });
   const kind = readableKind(entry.name);
   if (!kind) return send(req, res, 415, { error: 'that kind of file is not shown here' });

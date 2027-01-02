@@ -59,19 +59,16 @@ import { loadPlugins } from './plugins/loader.js';
 import { PluginHostManager } from './plugins/host.js';
 import type { WebMessage } from './protocol.js';
 import { readableKind } from './file-kinds.js';
+import type { Download, DownloadStore, KeptDownload, UploadStore } from './downloads.js';
 import { webMessageHtml } from './message-html.js';
 import {
   CHANNEL,
   inlineImageType,
   TopicStore,
   WebRoom,
-  type Download,
-  type DownloadStore,
   type Kept,
-  type KeptDownload,
   type TranscriptReadResult,
   type TranscriptStore,
-  type UploadStore,
   type WebuiInstance,
 } from './room.js';
 import { createWebServer, type WebServer } from './server.js';
@@ -211,14 +208,14 @@ export function createWebuiAdapter(instance: WebuiInstance, opts?: WebuiAdapterO
   const topics = new TopicStore(path.join(configDir(), `webui-topics-${instance.id}.json`), instance.maxTopics);
   const room = new WebRoom(instance, topics);
   const uploads = path.join(configDir(), `webui-uploads-${instance.id}`);
-  room.useUploads(diskUploadStore(uploads));
+  room.downloadTable.useUploads(diskUploadStore(uploads));
   // Before anything can attach: a page that connects first would be handed an empty topic.
   room.useTranscripts(diskTranscriptStore(path.join(configDir(), `webui-transcripts-${instance.id}`)));
   // The page is never without a room to be in, including on a brand-new install. After the transcripts,
   // which may have topics to put back: made first, this one would be saved as the whole list.
   topics.current();
   // After the transcripts: a kept file is served only while a restored message still shows it.
-  room.useDownloads(diskDownloadStore(path.join(configDir(), `webui-downloads-${instance.id}.json`), uploads));
+  room.downloadTable.useDownloads(diskDownloadStore(path.join(configDir(), `webui-downloads-${instance.id}.json`), uploads));
   // The file window's bookmarks, per instance like the topic list: kept here so every device shows the same ones.
   room.filesPanel.useBookmarks(new BookmarkStore(path.join(configDir(), `webui-bookmarks-${instance.id}.json`)));
   // Owned here because both ends of it are wired here: the server feeds it (a pane attaches on
@@ -1063,7 +1060,7 @@ async function fetchLinked(room: WebRoom, url: string, maxBytes: number): Promis
   const token = /^f\/([0-9a-f]{32})$/.exec(url)?.[1];
   if (!token) return undefined;
   try {
-    const entry = room.resolveDownload(token);
+    const entry = room.downloadTable.resolveDownload(token);
     if (!entry) throw new Error('the page no longer keeps it');
     const file = await readDownload(entry, maxBytes);
     const mime = inlineImageType(file.name) ?? (/\.pdf$/i.test(file.name) ? 'application/pdf' : undefined);
@@ -1251,7 +1248,7 @@ function outbound(room: WebRoom, topicOf: TopicResolver): Outbound {
       const name = file.name ?? file.path.split('/').pop() ?? 'file';
       // Copied before this returns, because the path may not outlive the call — see `publishCopy`.
       const quiet = opts?.quiet === true;
-      const url = await room.publishCopy(file.path, name, quiet);
+      const url = await room.downloadTable.publishCopy(file.path, name, quiet);
       if (url === undefined) throw new Error('the page keeps no more files, and this one may not take the place of another');
       const caption = file.caption ?? '';
       // A screenshot the agent just took is worth more on screen than in the downloads folder,
@@ -1260,7 +1257,7 @@ function outbound(room: WebRoom, topicOf: TopicResolver): Outbound {
       // or a log gets a reader as well as the link: `readableKind` is that list, and `view` the
       // URL that renders one (see `reading.ts`).
       const image = inlineImageType(name) !== undefined;
-      const view = readableKind(name) !== undefined ? room.viewUrl(url) : undefined;
+      const view = readableKind(name) !== undefined ? room.downloadTable.viewUrl(url) : undefined;
       return ref(
         topic,
         room.post(
@@ -1376,7 +1373,7 @@ function outbound(room: WebRoom, topicOf: TopicResolver): Outbound {
       return room.history(topicOf(address, 'fetchHistory'), opts);
     },
     async readPublishedFile(address, token, maxBytes) {
-      const entry = room.publishedIn(topicOf(address, 'readPublishedFile'), token);
+      const entry = room.downloadTable.publishedIn(topicOf(address, 'readPublishedFile'), token);
       return entry && readDownload(entry, maxBytes);
     },
     fetchAttachment: (url, maxBytes = Infinity) => fetchLinked(room, url, maxBytes),
