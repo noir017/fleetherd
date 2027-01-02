@@ -391,7 +391,12 @@ export function createMobileMorePanel(options: MobileTabBarOptions = {}): Mobile
     paint();
   };
 
+  let painted = '';
+  // The handlers are left out: they differ on every call and do the same.
+  const signature = (): string => JSON.stringify(state);
+
   const paint = (): void => {
+    painted = signature();
     const tpl =
       subview === 'appearance'
         ? renderMoreAppearanceTemplate(state, iconTpl, () => { subview = 'main'; paint(); }, updateState)
@@ -413,7 +418,8 @@ export function createMobileMorePanel(options: MobileTabBarOptions = {}): Mobile
     component,
     setState(next: MobileMoreState) {
       state = { ...state, ...next };
-      paint();
+      // Told on every change of any topic, and the panel is rarely open.
+      if (signature() !== painted) paint();
     },
     resetSubview() {
       if (subview !== 'main') {

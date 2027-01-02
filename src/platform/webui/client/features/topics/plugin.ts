@@ -141,6 +141,12 @@ function toTopic(info: TopicInfo): Topic {
   return info as unknown as Topic;
 }
 
+/**
+ * A list nobody sees is still drawn now and then, so that opening it has little left to draw. Not more
+ * often: with agents at work it changes every second, and each drawing takes time from the chat.
+ */
+const HIDDEN_PAINT_GAP_MS = 5000;
+
 function resolveIcons(deps: TopicsPluginDeps): TopicIcons {
   return resolveTopicIcons(deps.getIcons?.());
 }
@@ -180,7 +186,9 @@ interface TopicsRuntime {
   getActiveTopicId(): string;
   topicById(id: string): Topic | null;
   view(): ListView;
+  /** One forest for everything drawn in the same turn of the event loop: the list, and each place with a badge. */
   getFullForest(): TopicForest;
+  forgetForest(): void;
   olderOpen: boolean;
   managedCollapsedOpen: Record<string, boolean>;
   managedCollapsedLimit: Record<string, number>;
@@ -397,28 +405,35 @@ function renderManagedCollapsedChildHtml(
   );
 }
 
+function collapsedUnder(tabForest: TopicForest, topics: readonly Topic[]): Map<string, Topic[]> {
+  const parents = displayParents(topics);
+  const out = new Map<string, Topic[]>();
+  for (const t of topics) {
+    if (!tabForest.byId[t.id] || !isManagedCollapsed(t)) continue;
+    const pid = parents.get(t.id) ?? t.parent;
+    if (!pid) continue;
+    const list = out.get(pid);
+    if (list) list.push(t);
+    else out.set(pid, [t]);
+  }
+  return out;
+}
+
 function appendManagedCollapsedTopics(
   rt: TopicsRuntime,
   painted: ReturnType<typeof buildTopicRows>,
-  tabForest: TopicForest,
+  collapsedByParent: ReadonlyMap<string, readonly Topic[]>,
   mainIdx: number,
   pushTopicRow: (idx: number) => void,
   items: RenderedTopicItem[],
-  allTopics: readonly Topic[],
   ctx: Parameters<typeof wbTopicRowHtml>[2],
   icons: TopicIcons,
 ): number {
   const row = painted.rows[mainIdx]!;
   const t = row.t;
   if (painted.filtering || row.shut) return mainIdx;
-  const parents = displayParents(allTopics);
-  const collapsed = allTopics
-    .filter((child) => {
-      if (!tabForest.byId[child.id] || !isManagedCollapsed(child)) return false;
-      const pid = parents.get(child.id) ?? child.parent;
-      if (pid !== t.id) return false;
-      return isManagedFinished(child) || child.id !== ctx.activeTopicId;
-    })
+  const collapsed = (collapsedByParent.get(t.id) ?? [])
+    .filter((child) => isManagedFinished(child) || child.id !== ctx.activeTopicId)
     .sort((a, b) => {
       const bAt = b.managed?.finished?.finishedAt ?? b.lastAt ?? 0;
       const aAt = a.managed?.finished?.finishedAt ?? a.lastAt ?? 0;
@@ -521,6 +536,7 @@ function renderTopicRowsHtml(
       ),
     });
   };
+  const collapsed = collapsedUnder(tabForest, topics);
   for (let i = 0; i < painted.rows.length; i++) {
     const row = painted.rows[i];
     if (!row) continue;
@@ -528,7 +544,7 @@ function renderTopicRowsHtml(
     olderAt(i);
     if (row.depth === 0) head(listSection(t, view));
     pushTopicRow(i);
-    i = appendManagedCollapsedTopics(rt, painted, tabForest, i, pushTopicRow, items, topics, ctx, icons);
+    i = appendManagedCollapsedTopics(rt, painted, collapsed, i, pushTopicRow, items, ctx, icons);
   }
   olderAt(painted.rows.length);
   return {
@@ -932,8 +948,8 @@ class TopicsViewPanel implements TopicsViewInstance {
     if (this.disposed || this.panelVisible) return;
     this.cancelIdlePaint();
     const now = this.rt.nowFn();
-    const sinceLast = this.lastIdlePaintAt > 0 ? now - this.lastIdlePaintAt : 1000;
-    const delay = Math.max(350, 1000 - sinceLast);
+    const sinceLast = this.lastIdlePaintAt > 0 ? now - this.lastIdlePaintAt : HIDDEN_PAINT_GAP_MS;
+    const delay = Math.max(350, HIDDEN_PAINT_GAP_MS - sinceLast);
     this.idleTimer = setTimeout(() => {
       this.idleTimer = null;
       if (this.disposed || this.panelVisible || !this.dirty || this.element.hidden) return;
@@ -959,7 +975,7 @@ class TopicsViewPanel implements TopicsViewInstance {
   private paintNow(): void {
     this.dirty = false;
     const view = this.rt.view();
-    const fullForest = buildTopicForest(view);
+    const fullForest = this.rt.getFullForest();
     const toolbarItems = buildToolbarActions(this.rt, fullForest, this.tab);
     const actSig = actionItemsSig(toolbarItems);
     if (actSig !== this.lastActSig) {
@@ -1014,9 +1030,12 @@ class TopicsViewPanel implements TopicsViewInstance {
       });
       const next = items.map((item) => kept.get(item.html)?.shift() ?? this.buildRow(item.html));
       for (const left of kept.values()) for (const el of left) el.remove();
-      next.filter((el): el is Element => el !== null).forEach((el, i) => {
-        if (this.listEl.children[i] !== el) this.listEl.insertBefore(el, this.listEl.children[i] ?? null);
-      });
+      let at = this.listEl.firstElementChild;
+      for (const el of next) {
+        if (!el) continue;
+        if (el === at) at = at.nextElementSibling;
+        else this.listEl.insertBefore(el, at);
+      }
     }
     this.lastListHtml = html;
     this.lastRowHtmls = items.map((it) => it.html);
@@ -1387,6 +1406,7 @@ export function createTopicsPlugin(deps: TopicsPluginDeps = {}): WebuiPlugin {
       ctx.subscriptions.add(menuSubs);
 
       let prefetcher: TopicPrefetcher | null = null;
+      let forest: { topics: readonly Topic[]; active: string; onScreen: string; built: TopicForest } | null = null;
 
       const rt: TopicsRuntime = {
         ctx,
@@ -1408,7 +1428,19 @@ export function createTopicsPlugin(deps: TopicsPluginDeps = {}): WebuiPlugin {
           const activeTopicId = rt.getActiveTopicId();
           return { topics: rt.getTopics(), activeTopicId, onScreen: deps.getOnScreen?.() ?? [activeTopicId], now: nowFn() };
         },
-        getFullForest: () => buildTopicForest(rt.view()),
+        getFullForest() {
+          const view = rt.view();
+          const onScreen = view.onScreen.join();
+          if (forest?.topics !== view.topics || forest.active !== view.activeTopicId || forest.onScreen !== onScreen) {
+            // For this turn only: the page also changes a topic in place (`running`, `starred`).
+            if (!forest) queueMicrotask(() => rt.forgetForest());
+            forest = { topics: view.topics, active: view.activeTopicId, onScreen, built: buildTopicForest(view) };
+          }
+          return forest.built;
+        },
+        forgetForest() {
+          forest = null;
+        },
         olderOpen: false,
         managedCollapsedOpen: {},
         managedCollapsedLimit: {},
@@ -1461,6 +1493,7 @@ export function createTopicsPlugin(deps: TopicsPluginDeps = {}): WebuiPlugin {
 
       ctx.events.on('topic.list', ({ topics }) => {
         rt.topics = topics.map(toTopic);
+        rt.forgetForest();
         rt.paintAll();
         rt.refreshBadges();
         rt.schedulePrefetch();

@@ -585,6 +585,43 @@ describe('topics built-in plugin', () => {
     h.cleanup();
   });
 
+  it('draws a long list and its badges without going through every topic for every row', async () => {
+    const SIZE = 400;
+    let reads = 0;
+    const counted = (i: number): Topic =>
+      Object.defineProperty(makeTopic({ id: `t${i}`, title: `Topic ${i}`, lastAt: 1000 + i, live: true }), 'parent', {
+        get: () => void reads++,
+        enumerable: true,
+      });
+    const h = setupHarness([], 't0');
+    await h.manager.activate('topics');
+    const view = h.registry.getView('topics')!.component();
+    h.doc.getElementById('mount')!.appendChild(view.element);
+    view.init(undefined, makePanelInitCtx('topics'));
+
+    h.setTopics(Array.from({ length: SIZE }, (_, i) => counted(i)));
+
+    expect(view.element.querySelectorAll('[data-topic]')).toHaveLength(SIZE);
+    expect(reads).toBeLessThan(SIZE * 40);
+
+    view.dispose();
+    h.cleanup();
+  });
+
+  it('counts a topic changed in place again, in the same turn of the event loop', async () => {
+    const topic = makeTopic({ id: 't1', title: 'Alpha', msgCount: 1 });
+    const h = setupHarness([topic], 'other');
+    await h.manager.activate('topics');
+    const badge = (): unknown => h.registry.listActivities().find((a) => a.id === 'topics')!.badge!();
+
+    expect(badge()).toBeNull();
+    topic.stage = 'decide';
+    topic.lastAt = 1_700_000_050_000;
+    h.events.emit('topic.list', { topics: [topic] });
+    expect(badge()).toBe(1);
+    h.cleanup();
+  });
+
   it('keeps an open row menu anchored at the same spot across list repaints and age ticks, and closes if the row disappears', async () => {
     let nowMs = 1_700_000_060_000;
     const t1 = makeTopic({ id: 't1', title: 'Alpha', lastAt: 1_700_000_000_000, msgCount: 2, live: true });
@@ -871,6 +908,8 @@ describe('topics built-in plugin', () => {
       h.setTopics([t1, t2]);
       h.setTopics([t1, makeTopic({ id: 't2', title: 'Beta v2', lastAt: 300 })]);
       expect(view.element.querySelectorAll('[data-topic]').length).toBe(1);
+      vi.advanceTimersByTime(4000);
+      expect(view.element.querySelectorAll('[data-topic]').length).toBe(1);
       vi.advanceTimersByTime(1100);
       expect(view.element.querySelectorAll('[data-topic]').length).toBe(2);
       expect(view.element.querySelector('[data-topic="t2"]')?.textContent).toContain('Beta v2');
@@ -878,7 +917,7 @@ describe('topics built-in plugin', () => {
       // When hidden (desktop closed / inactive tab), idle paint is skipped.
       view.element.hidden = true;
       h.setTopics([t1, makeTopic({ id: 't2', title: 'Beta v3', lastAt: 400 })]);
-      vi.advanceTimersByTime(1500);
+      vi.advanceTimersByTime(6000);
       expect(view.element.querySelector('[data-topic="t2"]')?.textContent).toContain('Beta v2');
 
       view.dispose();

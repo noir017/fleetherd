@@ -261,6 +261,16 @@ and keeps its last listing. `/reload` sends every page the new catalog (`{ t: 'l
 `WorkbenchHost.agentsChanged`). The agent card's refresh asks with `?refresh=1` and forgets every
 folder the page had.
 
+### What a change to one topic may cost
+
+The list changes about every second while agents work, and a full store is a thousand topics, so what a
+change sets off goes through the topics once, not once per row. Relations come from the indexes kept per
+list (`displayParents`, `childrenByParent`); the list and every place with a badge share one forest
+(`TopicsRuntime.getFullForest`), kept for one turn of the event loop because the page also changes a topic
+in place. A list nobody sees is drawn at most every `HIDDEN_PAINT_GAP_MS`. On the gateway `topicList()`
+looks up every topic's folder and agent together when `DIR_TTL_MS` runs out: what that asks of the
+conversation store is a lookup by key, never `entries()`.
+
 ### Every topic keeps its transcript
 
 Since 2.13.0 every topic's transcript is on disk; from 2.5.0 to then, only a starred one's was.

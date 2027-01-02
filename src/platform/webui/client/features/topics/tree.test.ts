@@ -613,6 +613,18 @@ describe('topics/tree', () => {
     expect(idleTopics(all).map((t) => t.id)).toEqual(['is', 'ip']);
   });
 
+  it('lists a subtree top down in list order, through a loop and with the top missing', () => {
+    const all = [
+      makeTopic({ id: 'a', parent: 'c' }),
+      makeTopic({ id: 'b', parent: 'a' }),
+      makeTopic({ id: 'd', parent: 'a' }),
+      makeTopic({ id: 'c', parent: 'b' }),
+      makeTopic({ id: 'e', parent: 'gone' }),
+    ];
+    expect(subtreeOf('a', all).map((t) => t.id)).toEqual(['a', 'b', 'c', 'd']);
+    expect(subtreeOf('gone', all).map((t) => t.id)).toEqual(['e']);
+  });
+
   it('shows a parent as running while its sub-agent waits on background work, with nothing for Stop', () => {
     const parent = makeTopic({ id: 'p', live: true });
     const kid = makeTopic({ id: 'k', parent: 'p', stage: 'monitoring', bg: 1 });

@@ -67,7 +67,9 @@ export function ageClock(at: number, now = new Date(), tz?: string): string {
 const displayChildrenIndexCache = new WeakMap<readonly RunRow[], { len: number; byParent: Map<string, RunRow[]> }>();
 const directChildrenIndexCache = new WeakMap<readonly RunRow[], { len: number; byParent: Map<string, RunRow[]> }>();
 
-function childrenByParent(topics: readonly RunRow[], includeGrouped: boolean): Map<string, RunRow[]> {
+/** The topics right under each one; indexed once per list, because every row of a list asks. */
+export function childrenByParent<T extends RunRow>(topics: readonly T[], includeGrouped: boolean): ReadonlyMap<string, readonly T[]>;
+export function childrenByParent(topics: readonly RunRow[], includeGrouped: boolean): ReadonlyMap<string, readonly RunRow[]> {
   const cache = includeGrouped ? displayChildrenIndexCache : directChildrenIndexCache;
   const cached = cache.get(topics);
   if (cached && cached.len === topics.length) return cached.byParent;

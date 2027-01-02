@@ -1,6 +1,6 @@
 import { t as tr, type MessageKey } from '../../i18n/index.js';
 import { text } from '../../services/api.js';
-import { lastActive, subtreeRun } from './age.js';
+import { childrenByParent, lastActive, subtreeRun } from './age.js';
 import { displayParents } from './group.js';
 import type {
   DraftTopic,
@@ -780,26 +780,25 @@ export function buildTopicRows(
   };
 }
 
-export function subtreeOf(id: string, topics: readonly Topic[]): Topic[] {
-  const byId: Record<string, Topic> = {};
-  for (const t of topics) byId[t.id] = t;
+/** Every topic under this one, top down, in list order. */
+export function topicsUnder(id: string, topics: readonly Topic[]): Topic[] {
+  const below = childrenByParent(topics, false);
   const out: Topic[] = [];
-  const seen: Record<string, boolean> = {};
-  const stack: string[] = [id];
+  const seen = new Set<string>([id]);
+  const stack = [...(below.get(id) ?? [])].reverse();
   while (stack.length) {
-    const cur = stack.pop();
-    if (!cur || seen[cur]) continue;
-    seen[cur] = true;
-    const t = byId[cur];
-    if (t) out.push(t);
-    const kids: string[] = [];
-    for (const item of topics) if (item.parent === cur) kids.push(item.id);
-    for (let j = kids.length - 1; j >= 0; j--) {
-      const kid = kids[j];
-      if (kid) stack.push(kid);
-    }
+    const t = stack.pop();
+    if (!t || seen.has(t.id)) continue;
+    seen.add(t.id);
+    out.push(t);
+    stack.push(...[...(below.get(t.id) ?? [])].reverse());
   }
   return out;
+}
+
+export function subtreeOf(id: string, topics: readonly Topic[]): Topic[] {
+  const top = topics.find((t) => t.id === id);
+  return [...(top ? [top] : []), ...topicsUnder(id, topics)];
 }
 
 export function idleTopics(topics: readonly Topic[]): Topic[] {

@@ -210,6 +210,21 @@ describe('wb2-mobile: login, mobile drawer, sheet, grouped form, and palette', (
     shell.dispose();
   });
 
+  it('leaves the More panel alone when told again of the state it shows', () => {
+    const resolveIcon = vi.fn(() => '<svg></svg>');
+    const more = createMobileMorePanel({ doc: document, resolveIcon });
+    more.setState({ locale: 'en', runningCount: 1, onOpenHistory: () => {} });
+    const drawn = resolveIcon.mock.calls.length;
+    expect(drawn).toBeGreaterThan(0);
+
+    more.setState({ locale: 'en', runningCount: 1, onOpenHistory: () => {} });
+    expect(resolveIcon).toHaveBeenCalledTimes(drawn);
+
+    more.setState({ runningCount: 2 });
+    expect(more.component.element.textContent).toContain('2');
+    expect(resolveIcon.mock.calls.length).toBeGreaterThan(drawn);
+  });
+
   it('renders mobile bottom tab bar with badges and More panel with History, Settings, and Appearance subview', () => {
     const tabBar = new MobileTabBar({ doc: document });
     document.body.appendChild(tabBar.element);
