@@ -187,13 +187,13 @@ WebUI 会按当前界面语言即时解析（精确匹配 → 逐级去子标签
 
 每条设置包含 `key`、`title`、可选 `description`、可选 `group`（1 到 40 个字的分组显示名；省略时归入「基础设置」，同组内按清单声明顺序排列）、可选 `secret`（`boolean`）和 `type`：
 
-若希望某个分组在 WebUI 设置页默认折叠，可在 `contributes.settingGroups` 中添加一项，包含唯一的 `name`（须与 `contributes.settings` 声明的分组默认文案或省略 `group` 时的 `"基础设置"` 一致）和 `"collapsed": true`（见上方完整清单示例）。未声明的分组默认保持展开；折叠态在组标题右侧展示摘要（全布尔组显示开启项数，其余显示默认或已改项数），组内项校验或保存失败时会自动展开并定位错误。
+若希望某个分组在 WebUI 设置页默认折叠，可在 `contributes.settingGroups` 中添加一项，包含唯一的 `name`（须与 `contributes.settings` 声明的分组默认文案或省略 `group` 时的 `"基础设置"` 一致）和 `"collapsed": true`（见上方完整清单示例）。未声明的分组默认保持展开；折叠态在组标题右侧展示摘要（全布尔组显示开启项数；组内各项均为空且声明了相同的 `emptyLabel` 时直接显示该文案，其余显示默认或已改项数），组内项校验或保存失败时会自动展开并定位错误。
 
 | `type` | 允许的附加字段 | 约束 |
 |---|---|---|
-| `"string"` | `default`（`string`）、`enum`（`string[]`） | `enum` 须非空且无重复；若设了 `default` 和 `enum`，`default` 必须在 `enum` 内。 |
-| `"number"` | `default`（`number`）、`min`（`number`）、`max`（`number`）、`enum`（`number[]`） | 仅接受有限数值；`min <= max`；`enum` 无重复且均在 `[min, max]` 内；`default` 须满足 `[min, max]` 和 `enum`。 |
-| `"integer"` | `default`（`integer`）、`min`（`integer`）、`max`（`integer`）、`enum`（`integer[]`） | 同 `"number"`，且全部值须为整数。 |
+| `"string"` | `default`（`string`）、`enum`（`string[]`）、`enumLabels`（`Record<string, LocalizedText>`）、`kind`（`"agent" \| "model" \| "agents"`）、`agentSetting`（`string \| string[]`）、`emptyLabel`（`LocalizedText`） | `enum` 须非空且无重复；若设了 `default` 和 `enum`，`default` 必须在 `enum` 内。`enumLabels` 仅在声明 `enum` 时可用，且每个键必须在 `enum` 内（未写的选项仍按原值显示）。`kind` 不可与 `secret: true` 或 `enum` 同时使用：`"agent"` 为单选 Agent、`"agents"` 为多选 Agent（按英文逗号分隔字符串保存）、`"model"` 为模型选择与输入。`agentSetting` 仅在 `kind: "model"` 时可用，指向同插件内一个或多个 `type: "string"` 且 `kind: "agent"` 的设置键（按顺序回退），使候选模型跟随对应 Agent；取不到候选时仍可手动输入。`emptyLabel` 不可用于 `secret: true` 设置，用于自定义空值展示文案（例如「跟随主 Agent」）。 |
+| `"number"` | `default`（`number`）、`min`（`number`）、`max`（`number`）、`enum`（`number[]`）、`enumLabels`（`Record<string, LocalizedText>`） | 仅接受有限数值；`min <= max`；`enum` 无重复且均在 `[min, max]` 内；`default` 须满足 `[min, max]` 和 `enum`；`enumLabels` 仅在声明 `enum` 时可用且键须与 `enum` 值字符串匹配。 |
+| `"integer"` | `default`（`integer`）、`min`（`integer`）、`max`（`integer`）、`enum`（`integer[]`）、`enumLabels`（`Record<string, LocalizedText>`） | 同 `"number"`，且全部值须为整数。 |
 | `"boolean"` | `default`（`boolean`） | 不允许 `min`、`max` 或 `enum`。 |
 | `"list"` | `itemTitle`（`string`）、`keyField`（`string`）、`fields`（字段数组） | 顶层不可设 `secret: true`；每项上限 50 条，不允许列表套列表。`fields` 中每项含 `key`、`title`、可选 `description` / `required` / `secret` / `default` 及 `type`（`"string"` / `"number"` / `"integer"` / `"boolean"` / `"host"`），标量复用上表 `min` / `max` / `enum` 规则；`keyField` 须指向 `fields` 中某个非秘密的 `"string"` 必填字段，且同一列表内值唯一；`"host"` 引用 `config.yaml` 中 `hosts:` 的主机 ID（留空表示网关本机），不可设 `secret: true`。 |
 

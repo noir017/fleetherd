@@ -569,6 +569,20 @@
   gap: 6px;
 }
 
+.fh-gwp-row-summary--warn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.fh-gwp-row-summary-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
 .fh-gwp-env-preview {
   font-family: var(--fh-font-mono);
   font-size: var(--fh-fs-xs);
@@ -739,6 +753,112 @@
 }
 
 .fh-gwp-secret-note {
+  font-size: var(--fh-fs-xs);
+  color: var(--fh-fg-dim);
+  line-height: 1.4;
+}
+
+/* Agent & model setting pickers */
+
+.fh-gwp-agent-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.fh-gwp-agent-picker .launch-agents {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.fh-gwp-agent-picker .launch-group {
+  margin: 0;
+}
+
+.fh-gwp-missing-agent {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: var(--fh-radius-ctrl);
+  background: var(--fh-bg-widget);
+  border: 1px solid var(--fh-line);
+  font-size: var(--fh-fs-xs);
+  color: var(--fh-warn);
+  line-height: 1.4;
+}
+
+.fh-gwp-missing-agent-text {
+  overflow-wrap: anywhere;
+}
+
+.fh-gwp-missing-agents {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: var(--fh-radius-ctrl);
+  background: var(--fh-bg-widget);
+  border: 1px solid var(--fh-line);
+}
+
+.fh-gwp-missing-agents-title {
+  font-size: var(--fh-fs-xs);
+  color: var(--fh-warn);
+  font-weight: 500;
+}
+
+.fh-gwp-missing-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.fh-gwp-missing-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 6px;
+  border-radius: var(--fh-radius-ctrl);
+  border: 1px solid var(--fh-line);
+  background: var(--fh-bg);
+  font-size: var(--fh-fs-xs);
+}
+
+.fh-gwp-missing-chip-id {
+  font-family: var(--fh-font-mono);
+  overflow-wrap: anywhere;
+}
+
+.fh-gwp-missing-chip-remove {
+  border: 0;
+  background: transparent;
+  color: var(--fh-fg-dim);
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+  padding: 0 2px;
+}
+
+.fh-gwp-missing-chip-remove:hover {
+  color: var(--fh-err);
+}
+
+.fh-gwp-model-control {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.fh-gwp-model-combobox {
+  width: 100%;
+}
+
+.fh-gwp-model-hint {
   font-size: var(--fh-fs-xs);
   color: var(--fh-fg-dim);
   line-height: 1.4;

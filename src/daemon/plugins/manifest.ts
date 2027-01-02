@@ -322,15 +322,97 @@ function hasDuplicateValues<T>(values: readonly T[]): T | undefined {
   return undefined;
 }
 
+export const SETTING_STRING_KINDS = ['agent', 'model', 'agents'] as const;
+export type GatewayPluginSettingKind = (typeof SETTING_STRING_KINDS)[number];
+
+const EnumLabelsSchema = z.record(z.string(), localizedTextSchema({ min: 1 }));
+
+const AgentSettingKeySchema = z
+  .string()
+  .regex(SETTING_KEY_RE, 'agentSetting must match /^[a-z][a-z0-9._-]{0,63}$/');
+
+const AgentSettingRefSchema = z.union([
+  AgentSettingKeySchema,
+  z.array(AgentSettingKeySchema).min(1, 'agentSetting array must not be empty'),
+]);
+
+function validateEnumLabels(
+  enumValues: readonly (string | number)[] | undefined,
+  enumLabels: Readonly<Record<string, LocalizedText>> | undefined,
+  ctx: z.RefinementCtx
+): void {
+  if (!enumLabels) return;
+  if (!enumValues) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['enumLabels'],
+      message: 'enumLabels requires enum to be declared',
+    });
+    return;
+  }
+  const allowed = new Set(enumValues.map((v) => String(v)));
+  for (const key of Object.keys(enumLabels)) {
+    if (!allowed.has(key)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['enumLabels', key],
+        message: `enumLabels key "${key}" is not in enum`,
+      });
+      return;
+    }
+  }
+}
+
 const StringSettingSchema = z
   .object({
     ...SettingBaseFields,
     type: z.literal('string'),
     default: z.string().optional(),
     enum: z.array(z.string()).min(1).optional(),
+    enumLabels: EnumLabelsSchema.optional(),
+    kind: z.enum(SETTING_STRING_KINDS).optional(),
+    agentSetting: AgentSettingRefSchema.optional(),
+    emptyLabel: localizedTextSchema({ min: 1 }).optional(),
   })
   .strict()
   .superRefine((s, ctx) => {
+    if (s.kind && s.secret) {
+      ctx.addIssue({ code: 'custom', path: ['kind'], message: 'kind cannot be used on secret settings' });
+      return;
+    }
+    if (s.kind && s.enum) {
+      ctx.addIssue({ code: 'custom', path: ['kind'], message: 'kind cannot be combined with enum' });
+      return;
+    }
+    if (s.agentSetting !== undefined) {
+      if (s.kind !== 'model') {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['agentSetting'],
+          message: 'agentSetting is only valid when kind is "model"',
+        });
+        return;
+      }
+      if (Array.isArray(s.agentSetting)) {
+        const dup = hasDuplicateValues(s.agentSetting);
+        if (dup !== undefined) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['agentSetting'],
+            message: `duplicate agentSetting reference "${dup}"`,
+          });
+          return;
+        }
+      }
+    }
+    if (s.emptyLabel !== undefined && s.secret) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['emptyLabel'],
+        message: 'emptyLabel cannot be used on secret settings',
+      });
+      return;
+    }
     if (s.enum) {
       const dup = hasDuplicateValues(s.enum);
       if (dup !== undefined) {
@@ -345,10 +427,11 @@ const StringSettingSchema = z
         });
       }
     }
+    validateEnumLabels(s.enum, s.enumLabels, ctx);
   });
 
 function validateNumericSetting(
-  s: { default?: number; min?: number; max?: number; enum?: number[] },
+  s: { default?: number; min?: number; max?: number; enum?: number[]; enumLabels?: Record<string, LocalizedText> },
   ctx: z.RefinementCtx
 ): void {
   if (s.min !== undefined && s.max !== undefined && s.min > s.max) {
@@ -369,6 +452,7 @@ function validateNumericSetting(
       }
     }
   }
+  validateEnumLabels(s.enum, s.enumLabels, ctx);
   if (s.default === undefined) return;
   if (s.min !== undefined && s.default < s.min) {
     ctx.addIssue({ code: 'custom', path: ['default'], message: `default (${s.default}) is below min (${s.min})` });
@@ -387,6 +471,7 @@ const NumberSettingSchema = z
     min: z.number().finite().optional(),
     max: z.number().finite().optional(),
     enum: z.array(z.number().finite()).min(1).optional(),
+    enumLabels: EnumLabelsSchema.optional(),
   })
   .strict()
   .superRefine(validateNumericSetting);
@@ -399,6 +484,7 @@ const IntegerSettingSchema = z
     min: z.number().int().optional(),
     max: z.number().int().optional(),
     enum: z.array(z.number().int()).min(1).optional(),
+    enumLabels: EnumLabelsSchema.optional(),
   })
   .strict()
   .superRefine(validateNumericSetting);
@@ -1032,6 +1118,48 @@ function validateSettingGroups(
   }
 }
 
+function validateModelAgentSettings(
+  contributes: { readonly settings?: readonly GatewayPluginSetting[] },
+  ctx: z.RefinementCtx
+): void {
+  const settings = contributes.settings;
+  if (!settings || settings.length === 0) return;
+  const byKey = new Map<string, GatewayPluginSetting>();
+  for (const s of settings) byKey.set(s.key, s);
+
+  for (let i = 0; i < settings.length; i++) {
+    const s = settings[i]!;
+    if (s.type !== 'string' || s.agentSetting === undefined) continue;
+    const refs = Array.isArray(s.agentSetting) ? s.agentSetting : [s.agentSetting];
+    const isList = Array.isArray(s.agentSetting);
+    for (let j = 0; j < refs.length; j++) {
+      const ref = refs[j]!;
+      const path = isList ? ['settings', i, 'agentSetting', j] : ['settings', i, 'agentSetting'];
+      if (ref === s.key) {
+        ctx.addIssue({ code: 'custom', path, message: 'agentSetting cannot reference itself' });
+        return;
+      }
+      const target = byKey.get(ref);
+      if (!target) {
+        ctx.addIssue({
+          code: 'custom',
+          path,
+          message: `agentSetting "${ref}" does not match any declared setting`,
+        });
+        return;
+      }
+      if (target.type !== 'string' || target.kind !== 'agent') {
+        ctx.addIssue({
+          code: 'custom',
+          path,
+          message: `agentSetting "${ref}" must reference a string setting with kind "agent"`,
+        });
+        return;
+      }
+    }
+  }
+}
+
 const ContributesSchema = z
   .object({
     settings: z
@@ -1109,6 +1237,7 @@ const ContributesSchema = z
   .strict()
   .superRefine((contributes, ctx) => {
     validateSettingGroups(contributes, ctx);
+    validateModelAgentSettings(contributes, ctx);
     const declaredActions = new Set((contributes.sessionActions ?? []).map((a) => a.id));
     if (contributes.tools && contributes.tools.length > 0) {
       for (let i = 0; i < contributes.tools.length; i++) {

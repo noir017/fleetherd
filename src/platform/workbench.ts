@@ -1019,12 +1019,17 @@ export interface GatewayPluginListRowView {
   issues?: GatewayPluginListItemIssue[];
 }
 
+export type GatewayPluginSettingKind = 'agent' | 'model' | 'agents';
+
 export interface GatewayPluginSettingItem {
   key: string;
   title: LocalizedText;
   description?: LocalizedText;
   group: LocalizedText;
   type: 'string' | 'number' | 'integer' | 'boolean' | 'list';
+  kind?: GatewayPluginSettingKind;
+  agentSetting?: string | string[];
+  emptyLabel?: LocalizedText;
   secret: boolean;
   isDefault: boolean;
   /** Present only for non-secret settings; never populated when `secret` is true. */
@@ -1032,6 +1037,7 @@ export interface GatewayPluginSettingItem {
   /** Present only for non-secret settings; never populated when `secret` is true. */
   default?: string | number | boolean;
   enum?: Array<string | number>;
+  enumLabels?: Record<string, LocalizedText>;
   min?: number;
   max?: number;
   /** Present only when `type === 'list'`. */

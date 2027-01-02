@@ -13,6 +13,11 @@ import type {
 import { icon } from '../../../icons.js';
 import { html, nothing, type TemplateResult } from '../../base/html.js';
 import {
+  agentCardsHtml,
+  chosenMarks,
+  type OfflineMarks,
+} from '../../components/agentpicker/index.js';
+import {
   renderNotice,
   renderSelect,
   renderSwitch,
@@ -20,7 +25,10 @@ import {
   renderTextInput,
   type SelectOption,
 } from '../../components/index.js';
+import type { IconSet } from '../../components/shared.js';
 import { getLocale, t as tr } from '../../i18n/index.js';
+import type { AgentModelChoices } from '../../services/agent-models.js';
+import { text as escapeHtml } from '../../services/api.js';
 import {
   baselineListRows,
   convertListDraftForSave,
@@ -33,9 +41,45 @@ import {
   type ScalarDraftValue,
 } from './list-setting.js';
 import type { GatewayPluginSettingsPayload } from './store.js';
+import type { GatewayPluginAgentCatalog } from './types.js';
 
 export type SettingDraftValue = string | boolean;
-export type SettingControlKind = 'secret' | 'enum' | 'boolean' | 'number' | 'integer' | 'string';
+export type SettingControlKind =
+  | 'secret'
+  | 'enum'
+  | 'boolean'
+  | 'number'
+  | 'integer'
+  | 'agent'
+  | 'model'
+  | 'agents'
+  | 'string';
+
+export type ModelChoicesState = AgentModelChoices | 'loading' | undefined;
+
+export interface SettingsFormRuntime {
+  readonly agentCatalog: GatewayPluginAgentCatalog | null;
+  readonly offline: OfflineMarks;
+  readonly icons: IconSet;
+  readonly modelChoices: (agent: string) => ModelChoicesState;
+  readonly wantModels: (agent: string) => void;
+}
+
+const EMPTY_OFFLINE: OfflineMarks = {
+  offSince: () => 0,
+  offWhen: () => '',
+  offTitle: () => '',
+};
+
+const EMPTY_ICONS: IconSet = { icon: {} };
+
+const DEFAULT_RUNTIME: SettingsFormRuntime = {
+  agentCatalog: null,
+  offline: EMPTY_OFFLINE,
+  icons: EMPTY_ICONS,
+  modelChoices: () => undefined,
+  wantModels: () => {},
+};
 
 export interface SettingsConflictDiff {
   readonly key: string;
@@ -77,6 +121,8 @@ export interface SettingsFormCallbacks {
 
 interface SettingRenderContext {
   readonly item: GatewayPluginSettingItem;
+  readonly model: SettingsDraftModel;
+  readonly runtime: SettingsFormRuntime;
   readonly inputId: string;
   readonly value: SettingDraftValue;
   readonly disabled: boolean;
@@ -92,6 +138,7 @@ export function resolveControlKind(item: GatewayPluginSettingItem): SettingContr
   if (item.type === 'boolean') return 'boolean';
   if (item.type === 'integer') return 'integer';
   if (item.type === 'number') return 'number';
+  if (item.kind === 'agent' || item.kind === 'model' || item.kind === 'agents') return item.kind;
   return 'string';
 }
 
@@ -109,8 +156,11 @@ export function defaultDraftValue(item: GatewayPluginSettingItem): SettingDraftV
 }
 
 function formatDisplayValue(item: GatewayPluginSettingItem, raw: SettingDraftValue | undefined): string {
-  if (raw === undefined || raw === '') return tr('gwPlugins.emptyValue');
+  if (raw === undefined || raw === '') {
+    return item.emptyLabel ? loc(item.emptyLabel) : tr('gwPlugins.emptyValue');
+  }
   if (typeof raw === 'boolean') return raw ? 'true' : 'false';
+  if (item.enum && item.enum.length > 0) return enumOptionLabel(item, raw);
   return item.secret ? `$env:${raw}` : String(raw);
 }
 
@@ -129,6 +179,70 @@ function formatRangeHint(item: GatewayPluginSettingItem): string {
 
 function loc(text: LocalizedText): string {
   return resolveLocalizedText(text, getLocale());
+}
+
+function enumOptionLabel(item: GatewayPluginSettingItem, raw: string | number | boolean): string {
+  const key = String(raw);
+  const label = item.enumLabels?.[key];
+  return label ? loc(label) : key;
+}
+
+function emptyLabelText(item: GatewayPluginSettingItem): string {
+  return item.emptyLabel ? loc(item.emptyLabel) : tr('gwPlugins.unsetValue');
+}
+
+function catalogAgentIds(catalog: GatewayPluginAgentCatalog | null): ReadonlySet<string> {
+  const ids = new Set<string>();
+  if (!catalog) return ids;
+  for (const group of catalog.groups) {
+    for (const agent of group.agents) {
+      ids.add(agent.id);
+    }
+  }
+  return ids;
+}
+
+export function parseAgentCsv(raw: string): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const part of raw.split(',')) {
+    const id = part.trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+  }
+  return out;
+}
+
+export function toggleAgentInCsv(raw: string, id: string): string {
+  const list = parseAgentCsv(raw);
+  const idx = list.indexOf(id);
+  if (idx >= 0) list.splice(idx, 1);
+  else list.push(id);
+  return list.join(',');
+}
+
+export function removeAgentFromCsv(raw: string, id: string): string {
+  return parseAgentCsv(raw)
+    .filter((entry) => entry !== id)
+    .join(',');
+}
+
+export function resolveModelTargetAgent(
+  item: GatewayPluginSettingItem,
+  model: SettingsDraftModel,
+  catalog: GatewayPluginAgentCatalog | null,
+): string {
+  if (item.agentSetting !== undefined) {
+    const refs = typeof item.agentSetting === 'string' ? [item.agentSetting] : item.agentSetting;
+    for (const refKey of refs) {
+      const refItem = model.findItem(refKey);
+      if (!refItem) continue;
+      const val = String(model.currentValue(refItem)).trim();
+      if (val) return val;
+    }
+  }
+  return catalog?.current?.trim() ?? '';
 }
 
 function formatGroupTitle(name: LocalizedText): string {
@@ -168,7 +282,7 @@ function renderNumberControl(ctx: SettingRenderContext, step: '1' | 'any'): Temp
 function renderEnumControl(ctx: SettingRenderContext): TemplateResult {
   const options: SelectOption[] = (ctx.item.enum ?? []).map((entry) => ({
     value: String(entry),
-    label: String(entry),
+    label: enumOptionLabel(ctx.item, entry),
   }));
   return renderSelect({
     id: ctx.inputId,
@@ -202,12 +316,177 @@ function renderSecretControl(ctx: SettingRenderContext): TemplateResult {
   </div>`;
 }
 
+function renderNoneAgentCardHtml(label: string, selected: boolean, icons: IconSet): string {
+  return (
+    `<section class="launch-group fh-gwp-agent-none-group"><div class="launch-grid">` +
+    `<button type="button" class="agent-card${selected ? ' def' : ''}" data-agent="">` +
+    `<span class="ac-top"><span class="ac-id">${escapeHtml(label)}</span>${selected ? chosenMarks(tr('workdir.currentTag'), icons) : ''}</span>` +
+    `</button></div></section>`
+  );
+}
+
+function renderAgentControl(ctx: SettingRenderContext): TemplateResult {
+  const current = String(ctx.value).trim();
+  const catalog = ctx.runtime.agentCatalog;
+  const groups = catalog?.groups ?? [];
+  if (groups.length === 0) {
+    return renderTextInput({
+      id: ctx.inputId,
+      name: ctx.item.key,
+      type: 'text',
+      value: String(ctx.value),
+      placeholder: ctx.item.emptyLabel ? loc(ctx.item.emptyLabel) : '',
+      ariaLabel: loc(ctx.item.title),
+      disabled: ctx.disabled,
+      invalid: ctx.invalid,
+      onInput: (val) => ctx.onInput(val),
+    });
+  }
+  const known = catalogAgentIds(catalog);
+  const isMissing = Boolean(current) && !known.has(current);
+  const cardsHtml =
+    renderNoneAgentCardHtml(emptyLabelText(ctx.item), current === '', ctx.runtime.icons) +
+    agentCardsHtml({
+      groups,
+      current,
+      icons: ctx.runtime.icons,
+      offline: ctx.runtime.offline,
+      tag: tr('workdir.currentTag'),
+    });
+  return html`<div class="fh-gwp-agent-picker" data-gwp-agent-picker="single">
+    ${isMissing
+      ? html`<div class="fh-gwp-missing-agent" data-gwp-missing-agent=${current}>
+          ${renderTag({ label: tr('gwPlugins.agentMissingTag'), tone: 'warn' })}
+          <span class="fh-gwp-missing-agent-text">${tr('gwPlugins.agentMissingHint', { agent: current })}</span>
+        </div>`
+      : nothing}
+    <div
+      class="launch-agents"
+      @click=${(ev: Event) => {
+        if (ctx.disabled) return;
+        const target = ev.target instanceof Element ? ev.target : null;
+        const btn = target?.closest('button[data-agent]');
+        if (!btn) return;
+        ctx.onInput(btn.getAttribute('data-agent') ?? '');
+      }}
+    >
+      ${unsafeHTML(cardsHtml)}
+    </div>
+  </div>`;
+}
+
+function renderAgentsControl(ctx: SettingRenderContext): TemplateResult {
+  const raw = String(ctx.value);
+  const catalog = ctx.runtime.agentCatalog;
+  const groups = catalog?.groups ?? [];
+  if (groups.length === 0) {
+    return renderTextInput({
+      id: ctx.inputId,
+      name: ctx.item.key,
+      type: 'text',
+      value: raw,
+      placeholder: ctx.item.emptyLabel ? loc(ctx.item.emptyLabel) : '',
+      ariaLabel: loc(ctx.item.title),
+      disabled: ctx.disabled,
+      invalid: ctx.invalid,
+      onInput: (val) => ctx.onInput(val),
+    });
+  }
+  const selected = parseAgentCsv(raw);
+  const selectedSet = new Set(selected);
+  const known = catalogAgentIds(catalog);
+  const missing = selected.filter((id) => !known.has(id));
+  const cardsHtml = agentCardsHtml({
+    groups,
+    current: selectedSet,
+    icons: ctx.runtime.icons,
+    offline: ctx.runtime.offline,
+    tag: tr('workdir.currentTag'),
+  });
+  return html`<div class="fh-gwp-agent-picker fh-gwp-agent-picker--multi" data-gwp-agent-picker="multi">
+    ${missing.length > 0
+      ? html`<div class="fh-gwp-missing-agents" data-gwp-missing-agents>
+          <span class="fh-gwp-missing-agents-title">${tr('gwPlugins.agentsMissingTitle')}</span>
+          <div class="fh-gwp-missing-chips">
+            ${missing.map(
+              (id) => html`<span class="fh-gwp-missing-chip" data-gwp-missing-agent=${id}>
+                ${renderTag({ label: tr('gwPlugins.agentMissingTag'), tone: 'warn' })}
+                <span class="fh-gwp-missing-chip-id">${id}</span>
+                <button
+                  type="button"
+                  class="fh-gwp-missing-chip-remove"
+                  data-gwp-remove-missing=${id}
+                  aria-label=${tr('gwPlugins.agentRemoveMissing', { agent: id })}
+                  ?disabled=${ctx.disabled}
+                  @click=${() => ctx.onInput(removeAgentFromCsv(raw, id))}
+                >&times;</button>
+              </span>`,
+            )}
+          </div>
+        </div>`
+      : nothing}
+    <div
+      class="launch-agents"
+      @click=${(ev: Event) => {
+        if (ctx.disabled) return;
+        const target = ev.target instanceof Element ? ev.target : null;
+        const id = target?.closest('button[data-agent]')?.getAttribute('data-agent');
+        if (!id) return;
+        ctx.onInput(toggleAgentInCsv(raw, id));
+      }}
+    >
+      ${unsafeHTML(cardsHtml)}
+    </div>
+  </div>`;
+}
+
+function renderModelControl(ctx: SettingRenderContext): TemplateResult {
+  const targetAgent = resolveModelTargetAgent(ctx.item, ctx.model, ctx.runtime.agentCatalog);
+  const state = targetAgent ? ctx.runtime.modelChoices(targetAgent) : undefined;
+  const options = state && state !== 'loading' && state.ok ? state.options : [];
+  const placeholder = ctx.item.emptyLabel ? loc(ctx.item.emptyLabel) : tr('gwPlugins.modelPlaceholder');
+  let hint = '';
+  if (state === 'loading') hint = tr('gwPlugins.modelLoading');
+  else if (state && !state.ok) hint = tr('gwPlugins.modelUnavailableHint');
+  else if (options.length > 0) hint = tr('gwPlugins.modelManualHint');
+
+  return html`<div class="fh-gwp-model-control" data-gwp-model-agent=${targetAgent}>
+    <fh-combobox class="fh-gwp-model-combobox">
+      <input
+        class=${`fh-input fh-gwp-model-input${ctx.invalid ? ' is-invalid' : ''}`}
+        id=${ctx.inputId}
+        name=${ctx.item.key}
+        type="text"
+        .value=${String(ctx.value)}
+        placeholder=${placeholder}
+        aria-label=${loc(ctx.item.title)}
+        aria-invalid=${ctx.invalid ? 'true' : nothing}
+        autocomplete="off"
+        spellcheck="false"
+        ?disabled=${ctx.disabled}
+        @focus=${() => {
+          if (targetAgent) ctx.runtime.wantModels(targetAgent);
+        }}
+        @input=${(ev: Event) => ctx.onInput((ev.currentTarget as HTMLInputElement).value)}
+        @change=${(ev: Event) => ctx.onInput((ev.currentTarget as HTMLInputElement).value)}
+      />
+      <datalist>
+        ${options.map((o) => html`<option value=${o.value} label=${o.name}></option>`)}
+      </datalist>
+    </fh-combobox>
+    ${hint ? html`<div class="fh-gwp-model-hint">${hint}</div>` : nothing}
+  </div>`;
+}
+
 /**
  * Type-dispatched setting renderers. Adding a new setting type only requires adding one entry here.
  */
 const SETTING_RENDERERS: Readonly<Record<SettingControlKind, SettingControlRenderer>> = {
   secret: renderSecretControl,
   enum: renderEnumControl,
+  agent: renderAgentControl,
+  model: renderModelControl,
+  agents: renderAgentsControl,
   boolean: (ctx) =>
     renderSwitch({
       id: ctx.inputId,
@@ -251,6 +530,15 @@ export class SettingsDraftModel {
 
   baseline(): GatewayPluginSettingsView {
     return this._baseline;
+  }
+
+  findItem(key: string): GatewayPluginSettingItem | undefined {
+    for (const group of this._baseline.groups) {
+      for (const item of group.items) {
+        if (item.key === key) return item;
+      }
+    }
+    return undefined;
   }
 
   banner(): SettingsBanner | null {
@@ -663,12 +951,30 @@ function isInlineKind(kind: SettingControlKind): boolean {
   return kind === 'boolean' || kind === 'enum' || kind === 'number' || kind === 'integer';
 }
 
+function sharedEmptyLabel(group: GatewayPluginSettingGroup, model: SettingsDraftModel): string | null {
+  const items = group.items;
+  if (items.length === 0) return null;
+  let shared: string | null = null;
+  for (const item of items) {
+    if (item.type === 'list' || item.type === 'boolean' || item.secret) return null;
+    if (!item.emptyLabel) return null;
+    if (String(model.currentValue(item)).trim() !== '') return null;
+    const label = loc(item.emptyLabel);
+    if (!label) return null;
+    if (shared === null) shared = label;
+    else if (shared !== label) return null;
+  }
+  return shared;
+}
+
 function formatGroupStatus(group: GatewayPluginSettingGroup, model: SettingsDraftModel): string {
   const items = group.items;
   if (items.length > 0 && items.every((item) => item.type !== 'list' && resolveControlKind(item) === 'boolean')) {
     const onCount = items.filter((item) => Boolean(model.currentValue(item))).length;
     return tr('gwPlugins.groupBooleansOn', { count: onCount });
   }
+  const emptyText = sharedEmptyLabel(group, model);
+  if (emptyText) return emptyText;
   const modifiedCount = items.filter((item) => model.canRestoreDefault(item)).length;
   if (modifiedCount === 0) return tr('gwPlugins.groupAllDefault');
   return tr('gwPlugins.groupModifiedCount', { count: modifiedCount });
@@ -681,10 +987,14 @@ function renderRowMeta(
   onRestoreDefault: () => void,
 ): TemplateResult | typeof nothing {
   if (!canReset) return nothing;
-  const defaultHint =
-    !item.secret && item.default !== undefined
-      ? tr('gwPlugins.defaultValueHint', { value: String(item.default) })
-      : null;
+  let defaultHint: string | null = null;
+  if (!item.secret && item.default !== undefined) {
+    let display: string;
+    if (item.enum && item.enum.length > 0) display = enumOptionLabel(item, item.default);
+    else if (item.default === '' && item.emptyLabel) display = loc(item.emptyLabel);
+    else display = String(item.default);
+    defaultHint = tr('gwPlugins.defaultValueHint', { value: display });
+  }
   return html`<div class="fh-gwp-row-meta">
     ${defaultHint ? html`<span class="fh-gwp-default-hint">${defaultHint}</span>` : nothing}
     <button
@@ -717,6 +1027,7 @@ function renderDrawerSummary(
   item: GatewayPluginSettingItem,
   kind: SettingControlKind,
   value: SettingDraftValue,
+  runtime: SettingsFormRuntime,
 ): TemplateResult {
   if (kind === 'secret') {
     const envName = String(value).trim();
@@ -725,9 +1036,35 @@ function renderDrawerSummary(
       ${envName ? html`<code class="fh-gwp-env-preview">${envName}</code>` : nothing}
     </span>`;
   }
+  const catalog = runtime.agentCatalog;
+  const hasCatalog = Boolean(catalog && catalog.groups.length > 0);
+  if (kind === 'agent') {
+    const id = String(value).trim();
+    if (!id) return html`<span class="fh-gwp-row-summary is-empty">${emptyLabelText(item)}</span>`;
+    if (hasCatalog && !catalogAgentIds(catalog).has(id)) {
+      return html`<span class="fh-gwp-row-summary fh-gwp-row-summary--warn">
+        ${renderTag({ label: tr('gwPlugins.agentMissingTag'), tone: 'warn' })}
+        <span class="fh-gwp-row-summary-text">${id}</span>
+      </span>`;
+    }
+    return html`<span class="fh-gwp-row-summary">${id}</span>`;
+  }
+  if (kind === 'agents') {
+    const ids = parseAgentCsv(String(value));
+    if (ids.length === 0) return html`<span class="fh-gwp-row-summary is-empty">${emptyLabelText(item)}</span>`;
+    const known = hasCatalog ? catalogAgentIds(catalog) : null;
+    const hasMissing = Boolean(known && ids.some((id) => !known.has(id)));
+    if (hasMissing) {
+      return html`<span class="fh-gwp-row-summary fh-gwp-row-summary--warn">
+        ${renderTag({ label: tr('gwPlugins.agentMissingTag'), tone: 'warn' })}
+        <span class="fh-gwp-row-summary-text">${ids.join(', ')}</span>
+      </span>`;
+    }
+    return html`<span class="fh-gwp-row-summary">${ids.join(', ')}</span>`;
+  }
   const text = String(value);
   return html`<span class="fh-gwp-row-summary${text ? '' : ' is-empty'}">
-    ${text || tr('gwPlugins.unsetValue')}
+    ${text || emptyLabelText(item)}
   </span>`;
 }
 
@@ -737,6 +1074,7 @@ function renderSettingRow(
   model: SettingsDraftModel,
   saving: boolean,
   cb: SettingsFormCallbacks,
+  runtime: SettingsFormRuntime,
 ): TemplateResult {
   if (item.type === 'list') {
     return renderListSetting({
@@ -772,6 +1110,8 @@ function renderSettingRow(
       : null;
   const control = renderer({
     item,
+    model,
+    runtime,
     inputId,
     value,
     disabled: saving,
@@ -811,7 +1151,7 @@ function renderSettingRow(
         ${item.description ? html`<span class="fh-gwp-row-desc">${loc(item.description)}</span>` : nothing}
       </span>
       <span class="fh-gwp-row-value">
-        ${renderDrawerSummary(item, kind, value)}
+        ${renderDrawerSummary(item, kind, value, runtime)}
         <span class="fh-gwp-chevron" aria-hidden="true">
           ${unsafeHTML(icon(expanded ? 'chevronDown' : 'chevronRight'))}
         </span>
@@ -889,6 +1229,7 @@ export function renderSettingsSection(
   model: SettingsDraftModel | null,
   saving: boolean,
   cb: SettingsFormCallbacks,
+  runtime: SettingsFormRuntime = DEFAULT_RUNTIME,
 ): TemplateResult {
   if (!model || model.baseline().groups.length === 0) {
     return html`<section class="fh-gwp-block fh-gwp-settings-block" data-gwp-section="settings">
@@ -955,7 +1296,7 @@ export function renderSettingsSection(
               : nothing}
           </button>
           <div class="fh-gwp-group-items" ?hidden=${!open}>
-            ${group.items.map((item) => renderSettingRow(pluginId, item, model, saving, cb))}
+            ${group.items.map((item) => renderSettingRow(pluginId, item, model, saving, cb, runtime))}
           </div>
         </section>`;
       })}

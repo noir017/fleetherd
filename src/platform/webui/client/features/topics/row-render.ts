@@ -90,10 +90,11 @@ function dotClassFor(t: Topic, isRunning: boolean, nested: boolean): string {
   if (t.asking || t.stage === 'answer') return 'topic-dot asking';
   const reviewable = canShowReviewDot(t, nested);
   if (reviewable && isPriorityReviewDot(t)) return 'topic-dot review';
-  if (isRunning) return 'topic-dot running';
+  if (t.running) return 'topic-dot running';
   if (t.stage === 'decide') return 'topic-dot decide';
-  if (isMonitoring(t)) return 'topic-dot monitoring';
   if (t.stage === 'failed') return 'topic-dot failed';
+  if (isRunning) return 'topic-dot running';
+  if (isMonitoring(t)) return 'topic-dot monitoring';
   if (reviewable) return 'topic-dot review';
   if (t.live) return 'topic-dot live';
   return 'topic-dot';

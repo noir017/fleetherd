@@ -312,6 +312,94 @@ describe('topics/row-render', () => {
       const regularChild = makeTopic({ id: 'c', parent: 'p', running: true });
       expect(renderDot(regularParent, [regularParent, regularChild])).toBe('topic-dot running');
     });
+
+    it('keeps decide and failed dots when a child or plugin-grouped task is still running', () => {
+      const now = 1_700_000_000_000;
+      const renderDot = (t: Topic, all: readonly Topic[]): string => {
+        const html = wbTopicRowHtml(
+          { t, depth: 0, kids: 1, shut: true, under: 'running' },
+          { attr: 'data-topic', menu: 'topic', needs: true },
+          {
+            activeTopicId: '',
+            topics: all,
+            rowMenuKey: null,
+            icons: ICONS,
+            unreadOf: () => 0,
+            topicById: (id) => all.find((x) => x.id === id) ?? null,
+            offSince: () => 0,
+            offTitle: () => '',
+            now,
+          },
+        );
+        return /<span class="(topic-dot[^"]*)">/.exec(html)![1]!;
+      };
+
+      const decideParent = makeTopic({ id: 'p-dec', stage: 'decide', live: true });
+      const decideChild = makeTopic({ id: 'c-dec', parent: 'p-dec', running: true, live: true });
+      expect(renderDot(decideParent, [decideParent, decideChild])).toBe('topic-dot decide');
+
+      const failedParent = makeTopic({ id: 'p-fail', stage: 'failed', live: true });
+      const failedChild = makeTopic({ id: 'c-fail', parent: 'p-fail', running: true, live: true });
+      expect(renderDot(failedParent, [failedParent, failedChild])).toBe('topic-dot failed');
+
+      const iterDecideMain = makeTopic({
+        id: 'iter-dec-main',
+        stage: 'decide',
+        live: true,
+        managed: {
+          pluginId: 'iteration',
+          key: 'iter:i10:main',
+          role: 'primary',
+          group: 'iteration:i10',
+          groupRoot: true,
+          section: 'iterate',
+          pluginActive: true,
+        },
+      });
+      const iterDecideWork = makeTopic({
+        id: 'iter-dec-w1',
+        running: true,
+        live: true,
+        managed: {
+          pluginId: 'iteration',
+          key: 'iter:i10:t1',
+          role: 'work',
+          group: 'iteration:i10',
+          section: 'iterate',
+          pluginActive: true,
+        },
+      });
+      expect(renderDot(iterDecideMain, [iterDecideMain, iterDecideWork])).toBe('topic-dot decide');
+
+      const iterFailedMain = makeTopic({
+        id: 'iter-fail-main',
+        stage: 'failed',
+        live: true,
+        managed: {
+          pluginId: 'iteration',
+          key: 'iter:i11:main',
+          role: 'primary',
+          group: 'iteration:i11',
+          groupRoot: true,
+          section: 'iterate',
+          pluginActive: true,
+        },
+      });
+      const iterFailedWork = makeTopic({
+        id: 'iter-fail-w1',
+        running: true,
+        live: true,
+        managed: {
+          pluginId: 'iteration',
+          key: 'iter:i11:t1',
+          role: 'work',
+          group: 'iteration:i11',
+          section: 'iterate',
+          pluginActive: true,
+        },
+      });
+      expect(renderDot(iterFailedMain, [iterFailedMain, iterFailedWork])).toBe('topic-dot failed');
+    });
   });
 
   it('renders pin mark for pinned managed primary topic and inactive label when plugin is stopped (B04)', () => {
