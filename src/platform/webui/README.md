@@ -63,6 +63,8 @@ naming it, and they are all of them:
 | `page-body.ts` | The page's markup — every element the script finds by id — as a template |
 | `page-body.ts` | Minimal body shell (`#workbench-root`) paired with the login gate in `page.ts` |
 | `client/main.ts` | Typed client entrypoint wiring `WorkbenchShell`, `ContributionRegistry`, `PluginManager`, all 16 built-in plugins, SSE stream, cache, and reads, bundled into `dist/webui-assets/app-<hash>.js` — see below |
+| `client/app/state.ts` | Shared client state/runtime types (`AppState`, `AppRuntime`, `TopicEditorSession`, `PendingTopic`, `CacheCoreBundle`) and pure key/lookup helpers (`MAIN_PANEL_ID`, `keyOf`, `isHistory`, `toTopicInfos`, `topicById`, `isDraft`, `messageKey`) |
+| `client/app/sessions.ts` | Topic editor session lifecycle, stream-set planning/warming (`streamTopics`, `replanStream`, `warmTopics`, `noteStreamEpoch`), and on-screen/read tracking (`visibleTopicIds`, `syncOnScreen`, `ensureTopicEditorOpen`, `resetSessionView`) |
 | `client/base/` | Typed foundation primitives: `lifecycle.ts` (`DisposableStore`, `MutableDisposable`), `event.ts` (`Emitter`), `html.ts` (`lit-html` re-exports + `escapeHtml`), `dom.ts` (disposable listeners, focus/class/attr/ResizeObserver helpers) |
 | `client/services/` | Typed client services: `boot.ts`, `storage.ts`, `store.ts`, `commands.ts`, `keybindings.ts`, `overlays.ts` (LIFO Esc stack), `api.ts` (`post`/`text`/`wait`/`sendLimit`), `stream.ts` (SSE lifecycle, backoff, parking, watchdog, `applyTopicRows`), `cache.ts` (two-layer memory + IndexedDB transcript cache wrapping `CACHE_CORE`), `reads.ts` (unread watermarks, `aa_reads` persistence/merging, `markAllRead`, `reportSeen`) |
 | `client/components/` | Reusable accessible `lit-html` + `--fh-*` workbench UI component library (only imports `base/`, `services/`, `i18n/`): `list/` (grouped list, keyboard nav, row `⋯` menu, empty state, multi-select), `searchbox/` (`<fh-search>`, every search box), `filterbar/` (search, pinned/panel chips, sort, persistence, i18n), `actionbar/`, `tabs/` (permanent tab strip + `nav`/`value` segmented control), `menu/` (fixed viewport-clamped context menu + `OverlayManager`), `dropdown/` (`<fh-dropdown>` and `<fh-combobox>`, see [Dropdowns](#dropdowns)), `dialog/` (focus-trapped modal & async confirm dialog), `sheet/` (mobile bottom action sheet), `quickpick/` (live fuzzy filter & grouped picker), `form/` (field rows, text input, switch, select, value segmented, grouped list, radio group), `tree/` (collapsible keyboard-navigable tree), `badge/` (capsule badge, harness/status tag, pulsing status dot), `notice/` (`Notice` & `EmptyState`), `splitter/` (pointer/keyboard resize handle), `agentpicker/` and `workdirpicker/` (the agent cards and the folder browser, see [Choosing an agent or a folder](#choosing-an-agent-or-a-folder)), `indexbar/` (A–Z jump column beside a grouped list — click, drag or arrow keys; hides while its list does not scroll; `indexKeyOf` files Han labels under their pinyin initial through the `zh` collator's CLDR index boundaries, and `compareIndexLabels` orders a list to match), and barrel `index.ts` |
@@ -751,7 +753,7 @@ compare a server's with. Posting only on those, and on a scheduled run that said
 
 **On screen is what counts as read, not "the topic last in front"** (`readsService.onScreen`, which
 the list is drawn with). A result or a failure in front of the person asks for nothing; one behind a
-file moves to its section the moment the turn ends, and `syncOnScreen` in `main.ts` redraws when what
+file moves to its section the moment the turn ends, and `syncOnScreen` in `client/app/sessions.ts` redraws when what
 is in front changes. A question and a proposal are not excluded even in front: reading does not answer them.
 
 **A proposal waits for its go-ahead** (`platforms.<id>.decide`; the stage `decide`). The daemon hands
@@ -2219,7 +2221,7 @@ a page left open over the update writes it again under the new run, so it would 
 a topic longer than a window can be hit, so a record without the mark is taken when it says the daemon
 holds no more and stands in order (`messagesOf`), and is otherwise no copy: a sync brings the topic.
 
-**Topics no pane shows are followed by the same stream** (`stream-set.ts`, `main.ts` `streamTopics`).
+**Topics no pane shows are followed by the same stream** (`stream-set.ts`, `client/app/sessions.ts` `streamTopics`).
 With several agents working at once, entering any of them used to wait on a stream reopened for it —
 on a link far from the gateway, a second or more of a pane that had stopped moving. Now the one event
 stream carries, besides every pane's topic, the topics running, waiting on a person, or recently
