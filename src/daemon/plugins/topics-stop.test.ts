@@ -81,8 +81,10 @@ function setupHarness(opts: {
     advance: (ms: number) => {
       now += ms;
     },
-    setTimeout: (fn: () => void, ms: number) => setTimeout(fn, ms),
-    clearTimeout: (t: ReturnType<typeof setTimeout>) => clearTimeout(t),
+    schedule: (fn: () => void, ms: number) => {
+      const t = setTimeout(fn, ms);
+      return () => clearTimeout(t);
+    },
   };
 
   // Seed primary topic, duty work topic, ordinary topic, private ordinary topic.
@@ -228,7 +230,7 @@ describe('topics.stop capability & authorization', () => {
     const tok = h.mintSessionToken('custom-ops', h.primaryKey, 'main-butler');
     const result = await stopEntry!.handler(
       { operationId: 'op-stop-1', topicId: h.ordKey, reason: 'human requested stop', sessionCallToken: tok },
-      { pluginId: 'custom-ops', requestId: 1 }
+      { pluginId: 'custom-ops', grantedCapabilities: new Set([TOPICS_STOP_CAPABILITY]), signal: new AbortController().signal }
     );
     expect(result).toMatchObject({
       topicId: h.ordKey,
@@ -260,7 +262,6 @@ describe('topics.stop capability & authorization', () => {
       capabilities: { required: [TOPICS_STOP_CAPABILITY], optional: [] },
     }).methods[TOPICS_STOP_METHODS.stop]!;
     const posted = await h.cardManager.postCard('custom-ops', {
-      operationId: 'op-card-1',
       topicId: h.primaryKey,
       cardKey: 'repeated_rerun:web:t:main:ord-1',
       title: 'Repeated rerun alert',
@@ -281,7 +282,7 @@ describe('topics.stop capability & authorization', () => {
     h.eventBus.subscribe(fakeSession as never, { source: CARDS_EVENT_SOURCE });
 
     const buttonEv: ButtonInteraction = {
-      conversation: { platform: 'web', channel: 'main', thread: 'primary', user: 'operator' },
+      conversation: { kind: 'thread', platform: 'web', channel: 'main', thread: 'primary', user: 'operator' },
       messageId: posted.card.messageId,
       buttonId: `${CARD_BUTTON_PREFIX}${posted.card.cardId}:btn:stop-topic`,
     };
@@ -293,7 +294,7 @@ describe('topics.stop capability & authorization', () => {
 
     const res = await stopEntry.handler(
       { operationId: 'op-stop-card-1', topicId: h.ordKey, reason: 'human clicked stop button', cardActionToken: actionToken },
-      { pluginId: 'custom-ops', requestId: 2 }
+      { pluginId: 'custom-ops', grantedCapabilities: new Set([TOPICS_STOP_CAPABILITY]), signal: new AbortController().signal }
     );
     expect(res).toMatchObject({
       status: 'stopped',
@@ -305,7 +306,7 @@ describe('topics.stop capability & authorization', () => {
     await expect(
       stopEntry.handler(
         { operationId: 'op-stop-card-replay', topicId: h.ordKey, cardActionToken: actionToken },
-        { pluginId: 'custom-ops', requestId: 3 }
+        { pluginId: 'custom-ops', grantedCapabilities: new Set([TOPICS_STOP_CAPABILITY]), signal: new AbortController().signal }
       )
     ).rejects.toMatchObject({
       code: PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
@@ -321,13 +322,13 @@ describe('topics.stop capability & authorization', () => {
     await expect(
       stopEntry.handler(
         { operationId: 'op-stop-duty-1', topicId: h.ordKey, sessionCallToken: dutyTok },
-        { pluginId: 'custom-ops', requestId: 4 }
+        { pluginId: 'custom-ops', grantedCapabilities: new Set([TOPICS_STOP_CAPABILITY]), signal: new AbortController().signal }
       )
     ).rejects.toThrow(PluginRpcError);
     await expect(
       stopEntry.handler(
         { operationId: 'op-stop-duty-2', topicId: h.ordKey, sessionCallToken: h.mintSessionToken('custom-ops', h.dutyKey, 'duty-worker') },
-        { pluginId: 'custom-ops', requestId: 5 }
+        { pluginId: 'custom-ops', grantedCapabilities: new Set([TOPICS_STOP_CAPABILITY]), signal: new AbortController().signal }
       )
     ).rejects.toMatchObject({
       code: PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
@@ -345,7 +346,7 @@ describe('topics.stop capability & authorization', () => {
     await expect(
       stopEntry.handler(
         { operationId: 'op-stop-nonhuman', topicId: h.ordKey, sessionCallToken: tok },
-        { pluginId: 'custom-ops', requestId: 6 }
+        { pluginId: 'custom-ops', grantedCapabilities: new Set([TOPICS_STOP_CAPABILITY]), signal: new AbortController().signal }
       )
     ).rejects.toMatchObject({
       code: PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
@@ -363,7 +364,7 @@ describe('topics.stop capability & authorization', () => {
     await expect(
       stopEntry.handler(
         { operationId: 'op-stop-private', topicId: h.privateOrdKey, sessionCallToken: tok1 },
-        { pluginId: 'custom-ops', requestId: 7 }
+        { pluginId: 'custom-ops', grantedCapabilities: new Set([TOPICS_STOP_CAPABILITY]), signal: new AbortController().signal }
       )
     ).rejects.toMatchObject({
       code: PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
@@ -374,7 +375,7 @@ describe('topics.stop capability & authorization', () => {
     await expect(
       stopEntry.handler(
         { operationId: 'op-stop-managed', topicId: h.dutyKey, sessionCallToken: tok2 },
-        { pluginId: 'custom-ops', requestId: 8 }
+        { pluginId: 'custom-ops', grantedCapabilities: new Set([TOPICS_STOP_CAPABILITY]), signal: new AbortController().signal }
       )
     ).rejects.toMatchObject({
       code: PROTOCOL_ERROR_CODES.PERMISSION_DENIED,
@@ -400,7 +401,7 @@ describe('topics.stop capability & authorization', () => {
     const tok = h.mintSessionToken('custom-ops', h.primaryKey, 'main-butler');
     const res = await stopEntry.handler(
       { operationId: 'op-stop-idle', topicId: h.ordKey, sessionCallToken: tok },
-      { pluginId: 'custom-ops', requestId: 9 }
+      { pluginId: 'custom-ops', grantedCapabilities: new Set([TOPICS_STOP_CAPABILITY]), signal: new AbortController().signal }
     );
     expect(res).toMatchObject({
       topicId: h.ordKey,
