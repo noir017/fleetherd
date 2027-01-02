@@ -158,7 +158,7 @@ function makeHarness(
     withDock?: boolean;
     agentCatalog?: {
       current: string;
-      groups: { name: string; agents: { id: string; kind?: string; harness?: string; model?: string }[] }[];
+      groups: { name: string; agents: { id: string; kind?: string; harness: string; model?: string }[] }[];
     } | null;
   } = {},
 ) {
@@ -292,7 +292,25 @@ function makeHarness(
     now: opts.now,
     onBadgeChange: () => registry.refreshActivityBadges(),
     isDesktop: () => true,
-    ...(opts.agentCatalog !== undefined ? { getAgentCatalog: () => opts.agentCatalog ?? null } : {}),
+    ...(opts.agentCatalog !== undefined
+      ? {
+          getAgentCatalog: () =>
+            opts.agentCatalog
+              ? {
+                  current: opts.agentCatalog.current,
+                  groups: opts.agentCatalog.groups.map((g) => ({
+                    name: g.name,
+                    agents: g.agents.map((a) => ({
+                      id: a.id,
+                      kind: a.kind ?? 'local',
+                      harness: a.harness ?? 'custom',
+                      ...(a.model !== undefined ? { model: a.model } : {}),
+                    })),
+                  })),
+                }
+              : null,
+        }
+      : {}),
     ...(dockAdapter ? { dock: dockAdapter } : {}),
     ...(opts.extraSections
       ? {
@@ -1621,7 +1639,7 @@ describe('page.dom.plugins: gateway plugins management page', () => {
     };
     const catalog = {
       current: 'alpha',
-      groups: [{ name: 'local', agents: [{ id: 'alpha' }, { id: 'beta' }] }],
+      groups: [{ name: 'local', agents: [{ id: 'alpha', harness: 'claude' }, { id: 'beta', harness: 'codex' }] }],
     };
     const h = makeHarness(backend, { agentCatalog: catalog });
     await h.manager.activateAll();
