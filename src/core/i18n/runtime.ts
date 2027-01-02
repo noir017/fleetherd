@@ -39,6 +39,7 @@ const en = {
   reasonStartup: 'the agent could not start',
   reasonPreLaunch: 'the preLaunch hook failed',
   reasonRestart: 'the gateway restarted mid-turn',
+  reasonReconnectStalled: 'stopped reconnecting after {count} restarts with no new progress',
   reasonOther: 'the turn failed',
 
   // ── inbound-merger (stopInputNote) ──
@@ -105,6 +106,7 @@ const en = {
   retryAgentNotConfigured: 'No agent "{target}" is configured.',
   retryNewTopicMappingFailed: 'The new topic does not map to a conversation of its own here — send the message there yourself.',
   gatewayRestartedInterrupted: '⚠️ The gateway restarted before this turn finished — the agent stopped where it was.',
+  gatewayRestartedReconnectStalled: '❌ Stopped reconnecting to this turn after {count} restarts with no new progress.',
   compacting: 'Compacting the context…',
   compacted: 'Context compacted; what came earlier is kept only as a summary',
   compactedTokens: 'Context compacted: {before} → {after}; what came earlier is kept only as a summary',
@@ -190,6 +192,7 @@ const zhCN: DictOf<typeof en> = {
   reasonStartup: 'Agent 启动失败',
   reasonPreLaunch: 'preLaunch 钩子执行失败',
   reasonRestart: '网关在中途重启',
+  reasonReconnectStalled: '连续 {count} 次重启续接均无新进展，已停止续接',
   reasonOther: '本轮运行失败',
 
   // ── inbound-merger (stopInputNote) ──
@@ -256,6 +259,7 @@ const zhCN: DictOf<typeof en> = {
   retryAgentNotConfigured: '未配置名为 "{target}" 的 Agent。',
   retryNewTopicMappingFailed: '新话题无法映射到对应的独立对话 — 请直接在该话题中发送消息。',
   gatewayRestartedInterrupted: '⚠️ 网关在本轮结束前已重启 — Agent 已在原处停止。',
+  gatewayRestartedReconnectStalled: '❌ 连续 {count} 次重启续接本轮均无新进展，已停止续接。',
   compacting: '正在压缩上下文…',
   compacted: '上下文已压缩，较早的内容只保留摘要',
   compactedTokens: '上下文已压缩：{before} → {after}，较早的内容只保留摘要',

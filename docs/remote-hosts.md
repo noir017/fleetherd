@@ -248,7 +248,11 @@ turns the person in the conversation sees nothing of it.
   screen. `update --force` does not wait for those, and cuts them off.
 - A `connect` agent's turn is not handed over but left with its service, which keeps it; the next
   gateway reconnects to it by itself and shows the rest (for a service that declares
-  `_meta.fleetherd.promptId`, see [agents](agents.md)).
+  `_meta.fleetherd.promptId`, see [agents](agents.md)). If the conversation's topic was deleted
+  while the turn was running, the gateway clears the stale state on startup and does not reconnect.
+  If the same turn reconnects across three consecutive restarts with no new text or tool calls, the
+  gateway stops reconnecting on the next restart and fails the turn so subscribers are notified;
+  any new progress resets that count.
 - The gateway that starts must be the same one: the same config directory, the host entry
   (`ssh`, key, known_hosts) unchanged. An agent whose definition changed meanwhile first finishes
   what it is on — its turn, its subagents, its background tasks — and starts on the new one with the

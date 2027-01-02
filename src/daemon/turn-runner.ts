@@ -344,7 +344,9 @@ export interface TurnRunnerDeps {
    * superseded by it. Also the moment the registry marks the conversation as mid-turn on disk, so a
    * gateway that goes down before the end can be found out on the next start (see recordTurnEnd).
    */
-  recordTurnStart?(id: ConversationId): void;
+  recordTurnStart?(id: ConversationId, reconnect?: boolean): void;
+  /** The running turn produced new text or a tool call (clears any stalled-reconnect streak). */
+  recordTurnProgress?(id: ConversationId): void;
   /**
    * How the turn ended — what the person's list of things to do is built from, and what
    * `hooks.turnFailed` acts on. Called exactly once per recordTurnStart, on every way out. `alone`: a
@@ -919,7 +921,7 @@ export class TurnRunner {
       input: [...batch],
     };
     this.running.set(conversationId, turn);
-    this.reportStart(conversationId);
+    this.reportStart(conversationId, isReconnect);
     this.reportPersonWords(conversationId, own, turnSeq);
     // Exactly one end per start, whichever way out the turn takes (see TurnRunnerDeps.recordTurnEnd).
     let end: TurnEnd = { kind: 'stopped' };
@@ -1182,9 +1184,9 @@ export class TurnRunner {
   }
 
   /** recordTurnStart, never allowed to break the turn it reports on. */
-  private reportStart(conversationId: ConversationId): void {
+  private reportStart(conversationId: ConversationId, reconnect = false): void {
     try {
-      this.deps.recordTurnStart?.(conversationId);
+      this.deps.recordTurnStart?.(conversationId, reconnect);
     } catch (e) {
       console.error('[turn] recordTurnStart failed:', e instanceof Error ? e.message : e);
     }
@@ -1366,22 +1368,21 @@ export class TurnRunner {
     let files = 0;
     const recordTool = (evt: ToolEvent, input: unknown): void => {
       this.recordHistory(conversationId, {
-        type: 'tool',
-        title: toolText(evt.name, evt.inputPreview, input, evt.agent),
+        type: 'tool', title: toolText(evt.name, evt.inputPreview, input, evt.agent),
         ...(evt.id !== undefined ? { call: evt.id } : {}),
-        kind: historyKind,
-        at: this.clock.now(),
-        turn: turnId,
+        kind: historyKind, at: this.clock.now(), turn: turnId,
       });
     };
     return {
       onText: (delta) => {
         if (delta) this.markOutput(conversationId, ref);
+        if (delta.trim().length > 0) this.deps.recordTurnProgress?.(conversationId);
         if (ref.segmentText.length < REPLY_TEXT_KEEP) ref.segmentText += delta;
         if (ref.replyText.length < HISTORY_REPLY_KEEP) ref.replyText += delta;
         enqueue(() => ref.stream.push(delta));
       },
       onToolStart: (evt) => {
+        this.deps.recordTurnProgress?.(conversationId);
         // Before the rendering chain: the live status is read while this turn runs, and must not
         // wait for a rate-limited bubble to be painted. See TurnRunnerDeps.recordTool.
         this.deps.recordTool?.(conversationId, evt);
@@ -2444,7 +2445,11 @@ export class TurnRunner {
         return;
       }
       this.typingHolds.delete(id);
-      await platform.stopTyping(address);
+      try {
+        await platform.stopTyping(address);
+      } catch (e) {
+        console.warn(`[turn] ${id}: failed to stop typing:`, e instanceof Error ? e.message : e);
+      }
     };
   }
 
