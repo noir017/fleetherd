@@ -245,6 +245,18 @@ const labels = (s: Shown): string[] => s.buttons.map((b) => b.label);
 const reconnects = (agent: WebAgent): Heard[] => agent.heard.filter((h) => h.reconnect);
 
 describe('after the agent lost sight of a turn', () => {
+  it('the topic list asks after a restart without going through every conversation', async () => {
+    const { start } = await rig();
+    const before = start();
+    await before.turn('build it');
+    before.stop();
+
+    const g = start();
+    const entries = vi.spyOn(g.store, 'entries');
+    expect(g.offered()).toBe(true);
+    expect(entries).not.toHaveBeenCalled();
+  });
+
   it('a later message it refuses leaves the way back to the earlier turn, and keeps its own Resend', async () => {
     const { agent, start } = await rig();
     const g = start();
