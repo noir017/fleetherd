@@ -8,6 +8,7 @@ import type { TurnChangeEntry } from '../platform/workbench.js';
 import { useTempDirs } from '../test-utils/temp-dir.test-helpers.js';
 import { TurnChanges } from './turn-changes.js';
 import { extractToolPaths } from './turn-changes-paths.js';
+import type { Workspace } from './workspace.js';
 import { localWorkspace } from './workspace.js';
 
 const makeTempDir = useTempDirs();
@@ -48,7 +49,17 @@ async function within(ok: () => boolean | Promise<boolean>, timeoutMs = 8000): P
   throw new Error('condition not met within timeout');
 }
 
-function makeHarness(cwd: string, opts?: { checkpointIntervalMs?: number; clock?: { now(): number }; log?: (msg: string) => void; keepTurns?: number }) {
+function makeHarness(
+  cwd: string,
+  opts?: {
+    ws?: Workspace;
+    startTimeoutMs?: number;
+    checkpointIntervalMs?: number;
+    clock?: { now(): number };
+    log?: (msg: string) => void;
+    keepTurns?: number;
+  }
+) {
   const stateDir = makeTempDir('tc-state-');
   const entries: TurnChangeEntry[] = [];
   const platform = {
@@ -58,13 +69,15 @@ function makeHarness(cwd: string, opts?: { checkpointIntervalMs?: number; clock?
       },
     },
   } as unknown as PlatformAdapter;
-  const ws = localWorkspace(cwd);
+  const ws = opts?.ws ?? localWorkspace(cwd);
   const changes = new TurnChanges({
     dir: stateDir,
     clock: opts?.clock ?? { now: () => Date.now() },
     workspaceFor: () => ws,
+    workspaceOn: (host) => (host === ws.host ? ws : undefined),
     log: opts?.log ?? (() => {}),
     keepTurns: opts?.keepTurns,
+    startTimeoutMs: opts?.startTimeoutMs,
     checkpointIntervalMs: opts?.checkpointIntervalMs,
   });
   return { stateDir, entries, platform, ws, changes };
@@ -356,6 +369,103 @@ describe('TurnChanges multi-root tracking', () => {
     // `forget` clears records and releases refs on both primary and extra[0].
     h.changes.forget(ID, REF);
     expect(h.changes.list(ID)).toEqual({ ok: true, turns: [] });
+  });
+
+  it('skips a timed-out extra root at start without dropping or marking primary slow, and marks only the extra root slow', async () => {
+    const primary = initCommittedRepo('tc-primary-fast-');
+    const slowExtra = initCommittedRepo('tc-extra-slow-');
+    const realWs = localWorkspace(primary);
+    let delaySlowExtra = false;
+    const ws: Workspace = {
+      ...realWs,
+      run(argv, opts) {
+        const hitsSlow =
+          opts?.cwd === slowExtra ||
+          opts?.env?.GIT_WORK_TREE === slowExtra ||
+          argv.some((a) => a === slowExtra || a.startsWith(`${slowExtra}/`));
+        if (delaySlowExtra && hitsSlow) {
+          return new Promise((resolve) => setTimeout(() => resolve(realWs.run(argv, opts)), 1200));
+        }
+        return realWs.run(argv, opts);
+      },
+    };
+    const h = makeHarness(primary, { ws, startTimeoutMs: 300 });
+    const ctx = { id: ID, ref: REF, platform: h.platform, address: ADDRESS };
+
+    // Turn 1: record a change in slowExtra so Turn 2 snapshots it at start alongside primary.
+    const h1 = await h.changes.start(ID, REF, h.platform, ADDRESS);
+    expect(h1).toBeDefined();
+    h.changes.observeToolStart(h1, ctx, { file_path: path.join(slowExtra, 'base.txt') });
+    await within(() => (h1?.roots?.size ?? 0) === 2);
+    fs.writeFileSync(path.join(slowExtra, 'extra.txt'), 'turn1\n');
+    h.changes.finish(h1!);
+    await within(() => h.entries.length === 1);
+
+    // Turn 2: slowExtra hangs past startTimeoutMs; primary must still succeed and not be marked slow.
+    delaySlowExtra = true;
+    const h2 = await h.changes.start(ID, REF, h.platform, ADDRESS);
+    expect(h2).toBeDefined();
+    expect(h2!.roots?.has(primary)).toBe(true);
+    expect(h2!.roots?.has(slowExtra)).toBe(false);
+    fs.writeFileSync(path.join(primary, 'base.txt'), 'line1\nturn2-primary\n');
+    h.changes.finish(h2!);
+    await within(() => h.entries.length === 2);
+    expect(h.entries[1]!.files).toBe(1);
+
+    // Turn 3: slowExtra recovers, but stays marked slow while primary still snapshots normally.
+    delaySlowExtra = false;
+    const h3 = await h.changes.start(ID, REF, h.platform, ADDRESS);
+    expect(h3).toBeDefined();
+    expect(h3!.roots?.has(primary)).toBe(true);
+    expect(h3!.roots?.has(slowExtra)).toBe(false);
+    fs.writeFileSync(path.join(primary, 'base.txt'), 'line1\nturn3-primary\n');
+    h.changes.finish(h3!);
+    await within(() => h.entries.length === 3);
+    expect(h.entries[2]!.files).toBe(1);
+  });
+
+  it('resolves ~ paths against remote $HOME when remote cwd is not a git repo', async () => {
+    const remoteHome = makeTempDir('tc-rhome-');
+    const workdir = path.join(remoteHome, 'workdir');
+    fs.mkdirSync(workdir, { recursive: true });
+    const myrepo = path.join(remoteHome, 'myrepo');
+    fs.mkdirSync(myrepo, { recursive: true });
+    git(myrepo, 'init', '-q', '-b', 'main');
+    fs.writeFileSync(path.join(myrepo, 'base.txt'), 'line1\n');
+    git(myrepo, 'add', '.');
+    git(myrepo, 'commit', '-q', '-m', 'init');
+
+    const realWs = localWorkspace(workdir);
+    const remoteWs: Workspace = {
+      ...realWs,
+      host: 'remote-box',
+      run(argv, opts) {
+        return realWs.run(argv, { ...opts, env: { ...opts?.env, HOME: remoteHome } });
+      },
+    };
+    const h = makeHarness(workdir, { ws: remoteWs });
+    const ctx = { id: ID, ref: REF, platform: h.platform, address: ADDRESS };
+
+    const h0 = await h.changes.start(ID, REF, h.platform, ADDRESS);
+    expect(h0).toBeUndefined();
+
+    const h1 = h.changes.observeToolStart(h0, ctx, { command: 'git -C ~/myrepo status' });
+    expect(h1).toBeDefined();
+    await within(() => (h1?.roots?.size ?? 0) === 1);
+
+    fs.writeFileSync(path.join(myrepo, 'a.txt'), 'from remote home\n');
+    h.changes.observeToolFinish(h1, ctx, { command: 'git -C ~/myrepo status' });
+    h.changes.finish(h1!);
+    await within(() => h.entries.length === 1);
+
+    expect(h.entries[0]!.files).toBe(1);
+    const list = h.changes.list(ID);
+    if (!list.ok) throw new Error(list.text);
+    expect(list.turns).toHaveLength(1);
+    expect(list.turns[0]!.roots[0]!.root).toBe(myrepo);
+    const fileRes = await h.changes.file(ID, REF, 1, 'a.txt', 0);
+    expect(fileRes.ok).toBe(true);
+    if (fileRes.ok) expect(fileRes.modified).toBe('from remote home\n');
   });
 });
 

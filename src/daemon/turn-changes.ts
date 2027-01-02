@@ -404,22 +404,13 @@ export class TurnChanges {
     const primarySlow = (this.slow.get(key) ?? 0) > Date.now();
     if (primarySlow && extraDirs.length === 0) return undefined;
     const budget = this.opts.startTimeoutMs ?? SNAPSHOT_START_TIMEOUT_MS;
-    let timedOut = false;
-    const work = this.begin(id, ref, platform, address, ws, key, primarySlow, extraDirs).catch((e) => {
+    const handle = await this.begin(id, ref, platform, address, ws, key, primarySlow, extraDirs, budget).catch((e) => {
       this.log(`[changes] ${id}: no start snapshot (${reasonOf(e)})`);
       return undefined;
     });
-    const handle = await withinDeadline(work, budget, () => {
-      timedOut = true;
-    });
     if (handle) {
-      if (!primarySlow && handle.roots?.has(handle.root)) this.slow.delete(key);
       this.openHandles.set(id, (this.openHandles.get(id) ?? 0) + 1);
       return handle;
-    }
-    if (timedOut) {
-      if (!primarySlow) this.markSlow(key);
-      this.log(`[changes] ${id}: the start snapshot took over ${budget} ms; no entry this turn`);
     }
     return undefined;
   }
@@ -459,18 +450,18 @@ export class TurnChanges {
     const ws = handle?.ws ?? this.opts.workspaceFor(ctx.ref);
     if (!ws) return handle;
     const home = handle?.home || (ws.host === 'local' ? os.homedir().replaceAll('\\', '/') : '');
-    const baseCwd = ws.root.startsWith('~/') && home ? path.posix.join(home, ws.root.slice(2)) : ws.root;
-    const paths = extractToolPaths(input, baseCwd, home || baseCwd);
+    const paths = home ? extractToolPaths(input, expandHomeRoot(ws.root, home), home) : undefined;
+    const hasCandidates = paths ? paths.length > 0 : extractToolPaths(input, ws.root, '/_').length > 0;
 
     let current = handle;
-    if (!current && paths.length > 0) {
+    if (!current && hasCandidates) {
       current = this.createLazyHandle(ctx, ws, home);
     }
     if (!current) return undefined;
 
     this.ensureHandleTracking(current);
-    if (paths.length > 0) {
-      const job = this.discoverPaths(current, paths, finished).catch((e) => {
+    if (hasCandidates) {
+      const job = this.discoverPaths(current, input, paths, finished).catch((e) => {
         this.log(`[changes] ${current.id}: mid-turn discovery failed (${reasonOf(e)})`);
       });
       current.discoveries!.add(job);
@@ -721,7 +712,7 @@ export class TurnChanges {
 
   // ── The turn's two snapshots ───────────────────────────────────────────────
 
-  /** Everything `start` waits for, and the half a hard deadline may abandon. */
+  /** Everything `start` waits for, racing each root individually against the shared budget. */
   private async begin(
     id: string,
     ref: ConversationRef,
@@ -730,10 +721,19 @@ export class TurnChanges {
     ws: Workspace,
     key: string,
     primarySlow: boolean,
-    extraDirs: string[]
+    extraDirs: string[],
+    budget: number
   ): Promise<TurnChangesHandle | undefined> {
-    const deadline = Date.now() + (this.opts.startTimeoutMs ?? SNAPSHOT_START_TIMEOUT_MS);
-    const home = await this.homeOf(ws, deadline);
+    const deadline = Date.now() + budget;
+    let homeTimedOut = false;
+    const home = await withinDeadline(this.homeOf(ws, deadline), left(deadline), () => {
+      homeTimedOut = true;
+    });
+    if (homeTimedOut) {
+      if (!primarySlow) this.markSlow(key);
+      this.log(`[changes] ${id}: the start snapshot took over ${budget} ms; no entry this turn`);
+      return undefined;
+    }
     if (!home) {
       this.log(`[changes] cannot read $HOME on ${ws.host}; no turn changes for ${ws.root}`);
       return undefined;
@@ -741,11 +741,11 @@ export class TurnChanges {
 
     const primaryTask = primarySlow
       ? Promise.resolve<ActiveRoot | undefined>(undefined)
-      : this.snapshotStartRoot(id, ws, home, ws.root, true, key, deadline);
+      : this.snapshotStartRootWithin(id, ws, home, ws.root, true, key, deadline, budget);
     const extraTasks = extraDirs.map((dir) => {
       const ek = `${ws.host}\u0000${dir}`;
       if ((this.slow.get(ek) ?? 0) > Date.now()) return Promise.resolve<ActiveRoot | undefined>(undefined);
-      return this.snapshotStartRoot(id, ws, home, dir, false, ek, deadline);
+      return this.snapshotStartRootWithin(id, ws, home, dir, false, ek, deadline, budget);
     });
 
     const [primary, ...extras] = await Promise.all([primaryTask, ...extraTasks]);
@@ -798,6 +798,36 @@ export class TurnChanges {
     return out;
   }
 
+  private async snapshotStartRootWithin(
+    id: string,
+    ws: Workspace,
+    home: string,
+    dir: string,
+    primary: boolean,
+    slowKey: string,
+    deadline: number,
+    budget: number
+  ): Promise<ActiveRoot | undefined> {
+    let timedOut = false;
+    const work = this.snapshotStartRoot(id, ws, home, dir, primary, slowKey, deadline).catch((e) => {
+      this.log(`[changes] ${id}: start snapshot failed for ${dir} (${reasonOf(e)})`);
+      return undefined;
+    });
+    const result = await withinDeadline(work, left(deadline), () => {
+      timedOut = true;
+    });
+    if (timedOut) {
+      this.markSlow(slowKey);
+      this.log(
+        primary
+          ? `[changes] ${id}: the start snapshot took over ${budget} ms; no entry this turn`
+          : `[changes] ${id}: extra root ${dir} timed out after ${budget} ms; skipping`
+      );
+      return undefined;
+    }
+    return result;
+  }
+
   private async snapshotStartRoot(
     id: string,
     ws: Workspace,
@@ -839,13 +869,19 @@ export class TurnChanges {
   }
 
   /** Probe candidate paths from a tool event and snapshot newly encountered git roots in the background. */
-  private async discoverPaths(handle: TurnChangesHandle, paths: readonly string[], finished: boolean): Promise<void> {
+  private async discoverPaths(
+    handle: TurnChangesHandle,
+    input: unknown,
+    knownPaths: readonly string[] | undefined,
+    finished: boolean
+  ): Promise<void> {
     const ws = handle.ws;
     const deadline = Date.now() + END_TIMEOUT_MS;
     if (!handle.home) {
       handle.home = (await this.homeOf(ws, deadline)) || undefined;
       if (!handle.home) return;
     }
+    const paths = knownPaths ?? extractToolPaths(input, expandHomeRoot(ws.root, handle.home), handle.home);
     for (const candidate of paths) {
       if (this.atRootCap(handle)) return;
       await this.discoverOnePath(handle, candidate, finished, deadline);
@@ -1871,6 +1907,12 @@ function parseRaw(out: string, truncated: boolean): Map<string, TurnChangeFile['
     map.set(p, letter === 'A' ? 'added' : letter === 'D' ? 'deleted' : 'modified');
   }
   return map;
+}
+
+function expandHomeRoot(root: string, home: string): string {
+  if (!home) return root;
+  if (root === '~') return home;
+  return root.startsWith('~/') ? path.posix.join(home, root.slice(2)) : root;
 }
 
 /** How much of a deadline is left, at least a moment — a negative timeout would mean "none". */
