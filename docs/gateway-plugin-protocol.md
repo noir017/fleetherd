@@ -435,7 +435,11 @@ their own side-effecting operations keyed by `operationId`. Ledger records are p
 - **Caller recovery after disconnect or timeout**:
   1. If a side-effecting call fails with `-32004` (`CONNECTION_CLOSED`), `-32002`
      (`REQUEST_TIMEOUT`), or across a restart, **do not generate a new `operationId` and retry**.
-  2. After reconnecting and completing handshake, call `operations.get({ operationId })` with the
+  2. If the gateway is draining for a restart and refuses a call before executing it, it returns
+     `-32603` (`INTERNAL_ERROR`) with `error.data.reason: "gateway_restarting"` and removes the
+     transient `running` ledger entry so the caller can retry with the same `operationId` after the
+     gateway returns.
+  3. After reconnecting and completing handshake, call `operations.get({ operationId })` with the
      original `operationId`:
      - `running`: still in progress; poll `operations.get` or re-send the exact same request to
        await the same result.

@@ -28,6 +28,7 @@ import type {
   TurnUsage,
 } from '../../types.js';
 import { CLOSED_BEFORE_DONE, TurnFailure, turnFailureReason } from '../agent.js';
+import { GatewayRestarting } from '../conversation-delegation.js';
 import type { HumanPresenceSnapshot, HumanPresenceTracker } from '../human-presence.js';
 import type {
   PermissionDecisionResult,
@@ -1624,6 +1625,7 @@ export class PluginTopicManager {
         ...(params.effort ? { effort: params.effort } : {}),
       });
     } catch (err) {
+      if (err instanceof GatewayRestarting) throw gatewayRestartingError(err);
       invalidParams(err instanceof Error ? err.message : String(err));
     }
     console.log(`[topics] ${key}: made whole again for "${params.agentId}"`);
@@ -1759,6 +1761,7 @@ export class PluginTopicManager {
     try {
       return await this.deps.openManagedTopic(opts);
     } catch (err) {
+      if (err instanceof GatewayRestarting) throw gatewayRestartingError(err);
       const message = err instanceof Error ? err.message : String(err);
       if (message.includes('already owned')) deny(message, { reason: 'not_topic_owner' });
       invalidParams(message);
@@ -1950,6 +1953,10 @@ export class PluginTopicManager {
       if (inboundItem) {
         inboundItem.consumed = false;
         inboundItem.dispatchedTurnId = undefined;
+      }
+      if (err instanceof GatewayRestarting) {
+        this.unrecordTurn(topicId, turnRecord);
+        throw gatewayRestartingError(err);
       }
       turnRecord.status = 'failed';
       turnRecord.error = err instanceof Error ? err.message : String(err);
@@ -2645,6 +2652,8 @@ export class PluginTopicManager {
         ...(params.effort ? { effort: params.effort } : {}),
       });
     } catch (err) {
+      if (err instanceof PluginRpcError) throw err;
+      if (err instanceof GatewayRestarting) throw gatewayRestartingError(err);
       const message = err instanceof Error ? err.message : String(err);
       throw new PluginRpcError(PROTOCOL_ERROR_CODES.INTERNAL_ERROR, message, {
         reason: 'session_reset_failed',
@@ -3167,6 +3176,16 @@ export class PluginTopicManager {
     this.turnsByTopic.set(topicId, list);
   }
 
+  private unrecordTurn(topicId: ConversationId, turn: PluginTurnRecord): void {
+    this.grantOf.delete(turn);
+    this.messageOf.delete(turn);
+    const list = this.turnsByTopic.get(topicId);
+    if (!list) return;
+    const idx = list.indexOf(turn);
+    if (idx !== -1) list.splice(idx, 1);
+    if (list.length === 0) this.turnsByTopic.delete(topicId);
+  }
+
   /** A turn no plugin asked for: a person's words, or the agent's own doing. */
   private recordOwnTurn(topicId: ConversationId, agentId: string): PluginTurnRecord {
     const turn: PluginTurnRecord = {
@@ -3302,6 +3321,8 @@ export class PluginTopicManager {
     try {
       created = await this.deps.createOrdinaryTopic(opts);
     } catch (err) {
+      if (err instanceof PluginRpcError) throw err;
+      if (err instanceof GatewayRestarting) throw gatewayRestartingError(err);
       const message = err instanceof Error ? err.message : String(err);
       if (message.includes('is private')) deny(message);
       invalidParams(message);
@@ -3397,14 +3418,21 @@ export class PluginTopicManager {
       : `plugin:${pluginId}:${params.source}`;
     const guardRefusal = this.deps.checkCrossSession?.(sourceKey, target.key);
     if (guardRefusal) deny(guardRefusal, { reason: 'cross_session_guard' });
-    const status = await this.deps.deliverToTopic!({
-      key: target.key,
-      platform: target.platform,
-      address: target.address,
-      text,
-      source: params.source,
-      ...(params.workId ? { workId: params.workId } : {}),
-    });
+    let status: 'started' | 'joined' | 'queued';
+    try {
+      status = await this.deps.deliverToTopic!({
+        key: target.key,
+        platform: target.platform,
+        address: target.address,
+        text,
+        source: params.source,
+        ...(params.workId ? { workId: params.workId } : {}),
+      });
+    } catch (err) {
+      if (err instanceof PluginRpcError) throw err;
+      if (err instanceof GatewayRestarting) throw gatewayRestartingError(err);
+      throw err;
+    }
     this.deps.recordCrossSession?.(sourceKey, target.key);
     return status;
   }
@@ -3754,4 +3782,12 @@ export function registerTopicsManageCapability(
   manager: PluginTopicManager
 ): void {
   registry.register(createTopicsManageCapability(manager));
+}
+
+function gatewayRestartingError(err: GatewayRestarting): PluginRpcError {
+  return new PluginRpcError(
+    PROTOCOL_ERROR_CODES.INTERNAL_ERROR,
+    err.message || 'the gateway is restarting',
+    { reason: 'gateway_restarting' }
+  );
 }

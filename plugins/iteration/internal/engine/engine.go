@@ -48,6 +48,8 @@ type Options struct {
 	CheckEvery time.Duration
 	// Minute is how long a minute of the main agent's wake interval is; tests make it short.
 	Minute time.Duration
+	// RestartRetry is how long to wait before retrying after a gateway-restarting error; defaults to 2s.
+	RestartRetry time.Duration
 }
 
 type Engine struct {
@@ -57,6 +59,7 @@ type Engine struct {
 	logf    func(format string, args ...any)
 	changed func(iid string)
 	every   time.Duration
+	restartRetry time.Duration
 
 	mu        sync.Mutex
 	ctx       context.Context
@@ -95,9 +98,13 @@ func New(o Options) *Engine {
 	if o.Minute <= 0 {
 		o.Minute = time.Minute
 	}
+	if o.RestartRetry <= 0 {
+		o.RestartRetry = 2 * time.Second
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Engine{
 		st: o.Store, gw: o.Gateway, now: o.Now, logf: o.Logf, changed: o.Changed, every: o.CheckEvery,
+		restartRetry: o.RestartRetry,
 		ctx: ctx, cancel: cancel, wakes: map[string]*wakeState{}, busy: map[string]bool{}, failures: map[string]int{},
 		checked: map[string]time.Time{}, repoLocks: map[string]*sync.Mutex{}, begins: map[string]*sync.Mutex{},
 		landing: map[string]landMemo{}, alarms: map[string]time.Time{}, mainSync: map[string]string{},
@@ -215,8 +222,12 @@ func (e *Engine) spawn(iid, key string, step func(ctx context.Context) error) {
 		delete(e.busy, key)
 		retry := time.Duration(0)
 		if err != nil && e.ctx.Err() == nil {
-			e.failures[key]++
-			retry = backoff(e.failures[key])
+			if sdk.IsGatewayRestarting(err) {
+				retry = e.restartRetry
+			} else {
+				e.failures[key]++
+				retry = backoff(e.failures[key])
+			}
 		} else {
 			delete(e.failures, key)
 		}
@@ -390,6 +401,11 @@ func rpcReason(err error) string {
 		_ = jsonUnmarshal(rpc.Data, &data)
 	}
 	return data.Reason
+}
+
+func isOutcomeUnknown(err error) bool {
+	var rpc *sdk.RPCError
+	return errors.As(err, &rpc) && rpc.Code == sdk.ErrCodeOutcomeUnknown
 }
 
 func errText(err error) string {
