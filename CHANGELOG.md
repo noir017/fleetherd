@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [4.24.0] - 2027-01-02
+
 ### Added
 
 - **The Super Agent notices topics that keep running again or answering with nothing.** It reports each one once, with a Stop button, and stops a running turn only when you say so.
