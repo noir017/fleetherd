@@ -16,20 +16,16 @@ import type {
 } from '../workbench.js';
 import type { ButtonSpec } from '../adapter.js';
 import { WebuiConfigSchema } from '../../config/platform-schemas.js';
+import { historyMessages, webMessageHtml, withPromptHtml } from './message-html.js';
 import {
   CHANNEL,
   DIR_TTL_MS,
-  historyMessages,
   inlineImageType,
-  isControlMenu,
-  isControlMenuButton,
   mergeReplay,
   OWNER,
   PAGE_MAX_LIMIT,
   SYNC_WINDOW_MESSAGES,
   WebRoom,
-  webMessageHtml,
-  withPromptHtml,
   type DownloadStore,
   type Kept,
   type KeptDownload,
@@ -37,6 +33,7 @@ import {
   type UploadStore,
   type WebuiInstance,
 } from './room.js';
+import { isControlMenu, isControlMenuButton } from './topic-stage.js';
 import { MAX_TOPICS, QUIET_KEPT, TopicStore, type Topic } from './topics.js';
 import { icon } from './icons.js';
 import { hasTopic } from './index.js';

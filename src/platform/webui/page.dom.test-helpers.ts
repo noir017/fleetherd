@@ -40,7 +40,7 @@ import { renderPage, servePage } from './page.test-helpers.js';
 import { createReaderPlugin } from './client/features/reader/plugin.js';
 export { renderPage, servePage };
 export { renderWebMarkdown, renderWebToolLines } from '../web-markdown.js';
-export { webMessageHtml } from './room.js';
+export { webMessageHtml } from './message-html.js';
 
 /** One `fetch` the page made, in the shape the assertions care about. */
 export interface Call {

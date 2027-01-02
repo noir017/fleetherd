@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { WebuiConfigSchema } from '../../config/platform-schemas.js';
 import type { AskCard } from '../../types.js';
-import { WebRoom, type TopicNotice, type WebuiInstance } from './room.js';
+import { WebRoom, type WebuiInstance } from './room.js';
+import type { TopicNotice } from './topic-stage.js';
 import { TopicStore } from './topics.js';
 
 /**

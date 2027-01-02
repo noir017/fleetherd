@@ -44,6 +44,8 @@ naming it, and they are all of them:
 |---|---|
 | `index.ts` | The `PlatformAdapter`: capability declaration + the outbound methods |
 | `room.ts` | The conversations — per-topic message rings, subscribers, the hold queue, both directions of traffic. No HTTP. |
+| `message-html.ts` | Stateless message, history, prompt and attachment HTML conversion helpers (`webMessageHtml`, `withPromptHtml`, `historyMessages`, `renderBody`, `toAttachment`, `publishedFiles`) |
+| `topic-stage.ts` | Stateless topic-stage, push-notification and control-menu classification helpers (`TopicNotice`, `operatorStage`, `worthNotifying`, `noticeOf`, `isControlMenuButton`, `isControlMenu`) |
 | `unread.ts` | Which messages count as news: unread, and moving the topic up the list. A compaction line does neither. Asked by the room and by the page |
 | `topics.ts` | The topic list and its file. Shaped like `daemon/workdir-usage.ts`. |
 | `bookmarks.ts` | The file window's bookmarks (folders and files) and their file: changed by operation, at most 200, labels that grant nothing |
@@ -992,7 +994,7 @@ fold under the row: the panel is 240–320px wide, room to show a prompt but not
 has the row's actions as buttons, a head line with the next run and the last result, a key/value
 summary (`schedules/task-view.ts`: schedule, next run, agent and model or a command's machine,
 timeout, wake and notify rules, session, target, directory, tags, id), the prompt or command, and
-one run list. The prompt arrives rendered as `promptHtml` — `room.ts` `withPromptHtml` runs it
+one run list. The prompt arrives rendered as `promptHtml` — `message-html.ts` `withPromptHtml` runs it
 through `renderWebMarkdown`, the transcript's own converter — and is put inside a `.b` like the file
 preview, so it takes the transcript's styles and its code blocks' Copy and Wrap; it folds to about
 twelve lines, and whether it is cut is measured after paint (`measurePromptFold`), so the toggle
@@ -1233,7 +1235,7 @@ the way `#chat.term` shows the terminal below them. A terminal that is open when
 opened is parked rather than left painted over it — see
 [the terminal pane](#the-terminal-pane). Decisions in it:
 
-- **The same bubbles.** The daemon renders the read as WebMessages (`room.ts` historyMessages): the
+- **The same bubbles.** The daemon renders the read as WebMessages (`message-html.ts` historyMessages): the
   operator's prompt escaped and unrendered, as `record` posts it; a reply as markdown; consecutive
   tool rows as one tool bubble, a line each; a gateway-written prompt as the dispatch or report it
   was in the topic. The page draws them with `msgMarkup`, the function `paint` uses, so one place
@@ -1528,7 +1530,7 @@ be read as the agent's next reply:
   `sendButtons`), the started card, and the `↳ From …` task text a sub-agent's topic is handed
   (`conversation.ts` `handTo`, which also covers every later `task-send`).
 - **`report`** — the `[sub-agent updates]` card (`delegation.ts` `tell`), which used to ride as
-  `tools` only to borrow its folding. It still folds: `webMessageHtml` (`room.ts`) is the one place
+  `tools` only to borrow its folding. It still folds: `webMessageHtml` (`message-html.ts`) is the one place
   that decides "line-based or prose", for the send and for every later edit, so a report reaches
   the page as one `.tl` per line exactly as a tool bubble does.
 
