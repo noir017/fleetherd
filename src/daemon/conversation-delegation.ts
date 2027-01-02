@@ -10,7 +10,7 @@ import { matchModels } from '../core/model-menu.js';
 import { fallbackTitle } from '../core/title-namer.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
 import type { ConversationId, InboundMessage, ModelSelector, SessionOption } from '../types.js';
-import type { AgentSession } from './agent.js';
+import { GatewayRestarting, type AgentSession } from './agent.js';
 import { expandHome, resolveAgentCwd } from './agent-common.js';
 import type { ConversationClock, ConversationContext } from './conversation-context.js';
 import type { ConversationControls } from './conversation-controls.js';
@@ -423,8 +423,7 @@ export class ConversationDelegation {
   }
 }
 
-/** Refused only because the gateway is about to restart: the same call will do later. */
-export class GatewayRestarting extends Error {}
+export { GatewayRestarting };
 
 function buildHandToMessage(opts: {
   platformId: string;
