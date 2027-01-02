@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	sdk "github.com/noir017/fleetherd/sdk/go"
 
@@ -43,6 +44,7 @@ type fakeGateway struct {
 	workTopics     []*fakeWorkTopic
 	resetCalls     []sdk.ResetTopicSessionParams
 	sendFailLeft   int
+	readGate       chan struct{} // while set, reading a topic waits until it is closed
 	primaryControl sdk.TopicControlStatus // what topics.get says of the primary topic; refused while empty
 	ensureFailLeft int
 	onNewApp       func(a *App)
@@ -427,6 +429,12 @@ func (g *fakeGateway) handlePluginRPC(frame map[string]any) {
 		}
 		reply(sdk.ListTopicsResult{Topics: out})
 	case sdk.MethodTopicsReadMessages:
+		g.mu.Lock()
+		gate := g.readGate
+		g.mu.Unlock()
+		if gate != nil {
+			<-gate
+		}
 		var raw map[string]any
 		_ = json.Unmarshal(paramsBytes, &raw)
 		topicID, _ := raw["topicId"].(string)
@@ -1073,5 +1081,52 @@ func TestPatrolPaginatesTopicsListAndRecoversFromFailedBaselineSeed(t *testing.T
 	msgs := gw.dutyMessages()
 	if len(msgs) != 1 || !strings.Contains(msgs[0].Text, "fresh-event-on-07") || strings.Contains(msgs[0].Text, "old-msg-") {
 		t.Fatalf("unexpected duty prompt: %+v", msgs)
+	}
+}
+
+func TestPatrolOutlivesTheEventThatAskedForIt(t *testing.T) {
+	gw := newFakeGateway(t)
+	gw.addOrdinaryTopic("web:main/a", "A", "old")
+	gw.addOrdinaryTopic("web:main/b", "B", "old")
+	a, cleanup := gw.startApp(t.TempDir(), nil, nil)
+	defer cleanup()
+	a.waitReady(context.Background())
+	gw.appendMessage("web:main/a", "agent", "new in a")
+	gw.appendMessage("web:main/b", "agent", "new in b")
+
+	gate := make(chan struct{})
+	gw.mu.Lock()
+	gw.readGate = gate
+	listed := len(gw.listCalls)
+	gw.mu.Unlock()
+	data, _ := json.Marshal(sdk.TriggerFiredEventData{Key: PatrolTriggerKey})
+	fire := func() {
+		// The gateway gives up on an event after 30 s, which ends the context it is handled under.
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() {
+			a.handleTriggerEvent(ctx, sdk.PluginEvent{Type: sdk.TriggerEventFired, Data: data})
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			t.Error("the event waited for the whole patrol")
+		}
+		cancel()
+	}
+	fire()
+	fire() // one patrol at a time
+	close(gate)
+
+	waitForCondition(t, 3*time.Second, "every topic is looked at", func() bool { return len(gw.dutyMessages()) == 1 })
+	text := gw.dutyMessages()[0].Text
+	if !strings.Contains(text, "new in a") || !strings.Contains(text, "new in b") {
+		t.Fatalf("expected both topics in the batch:\n%s", text)
+	}
+	gw.mu.Lock()
+	defer gw.mu.Unlock()
+	if n := len(gw.listCalls) - listed; n != 1 {
+		t.Fatalf("expected one patrol, topics were listed %d times", n)
 	}
 }

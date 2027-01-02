@@ -65,6 +65,7 @@ type App struct {
 
 	cfgSyncMu sync.Mutex
 	patrolMu  sync.Mutex
+	patrolRunning atomic.Bool
 	watchMu   sync.Mutex
 
 	primaryRetryMu   sync.Mutex
