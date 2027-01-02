@@ -559,6 +559,7 @@ export const enExtras = {
   'gwPlugins.cap.services.provide': 'Provide services for other plugins to call',
   'gwPlugins.cap.ui.views': 'Embed custom pages or sidebar views in the web UI',
   'gwPlugins.cap.ui.entries': 'Add UI entries to sidebars, toolbars, or menus',
+  'gwPlugins.cap.ui.notifications': 'Send notifications to the notifications panel and browser push',
   'gwPlugins.cap.workspace.files': 'Read and write files in the workspace',
   'gwPlugins.cap.workspace.exec': 'Run commands in the workspace',
   'gwPlugins.cap.sessions.actions': 'Register tools and CLI commands for agents',

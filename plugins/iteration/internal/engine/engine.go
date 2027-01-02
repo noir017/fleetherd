@@ -30,6 +30,7 @@ type Gateway interface {
 	GetTopic(ctx context.Context, params sdk.GetTopicParams, opts ...sdk.CallOptions) (sdk.GetTopicResult, error)
 	GetTopicTurn(ctx context.Context, params sdk.GetTopicTurnParams, opts ...sdk.CallOptions) (sdk.GetTopicTurnResult, error)
 	PostCard(ctx context.Context, params sdk.PostCardParams) (sdk.PostCardResult, error)
+	Notify(ctx context.Context, params sdk.NotifyParams) (sdk.NotifyResult, error)
 	RequestScopeGrant(ctx context.Context, params sdk.RequestScopeGrantParams) (sdk.RequestScopeGrantResult, error)
 	GetScopeGrant(ctx context.Context, params sdk.GetScopeGrantParams) (sdk.GetScopeGrantResult, error)
 	GetAgentsHealth(ctx context.Context, params sdk.GetAgentsHealthParams) (sdk.GetAgentsHealthResult, error)
@@ -301,6 +302,9 @@ func (e *Engine) advance(ctx context.Context, iid string) error {
 			return err
 		}
 		if err := e.stepManagerReports(ctx, it); err != nil {
+			return err
+		}
+		if err := e.stepCompletionNotifies(ctx, it); err != nil {
 			return err
 		}
 		if err := e.stepTopicVisibilities(ctx, it); err != nil {

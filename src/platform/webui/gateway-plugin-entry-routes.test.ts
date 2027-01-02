@@ -214,4 +214,40 @@ describe('gateway-plugin-entry-routes', () => {
     });
     expect(badRes.status).toBe(400);
   });
+
+  it('GET /api/gateway-plugins/notifications lists persisted notifications and resolves topic ids', async () => {
+    const { room, baseUrl, headers } = await startTestServer();
+    const topic = room.createTopic('Iter Main');
+    const convKey = room.conversationKeyForTopic(topic.id);
+    room.useGatewayPluginNotifications({
+      list: () => [
+        {
+          pluginId: 'iteration',
+          id: 'complete:it-1:r2',
+          groupId: 'iterations',
+          groupTitle: { default: 'Iterations', en: 'Iterations', 'zh-CN': '迭代' },
+          title: { default: 'Iteration completed: Auth', en: 'Iteration completed: Auth', 'zh-CN': '迭代已完成：Auth' },
+          body: { default: '2/2 tasks completed', en: '2/2 tasks completed', 'zh-CN': '已完成 2/2 项任务' },
+          at: 1700000000000,
+          topic: convKey,
+          openView: {
+            view: 'iterations',
+            topic: convKey,
+            params: { iteration: 'it-1' },
+          },
+        },
+      ],
+    });
+
+    const res = await fetch(`${baseUrl}/api/gateway-plugins/notifications`, { headers });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      ok: boolean;
+      notifications: Array<{ id: string; topic?: string; openView?: { topic?: string; view: string } }>;
+    };
+    expect(body.ok).toBe(true);
+    expect(body.notifications).toHaveLength(1);
+    expect(body.notifications[0]?.topic).toBe(topic.id);
+    expect(body.notifications[0]?.openView?.topic).toBe(topic.id);
+  });
 });

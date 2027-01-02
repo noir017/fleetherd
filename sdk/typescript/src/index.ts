@@ -400,6 +400,16 @@ export {
 } from './entries.js';
 
 export {
+  UI_NOTIFICATIONS_CAPABILITY,
+  UI_NOTIFY_METHOD,
+  notify,
+  type NotificationGroup,
+  type NotificationOpenView,
+  type NotifyParams,
+  type NotifyResult,
+} from './notifications.js';
+
+export {
   DataChannelError,
   HOSTS_FORWARD_CAPABILITY,
   HOSTS_OPEN_METHOD,

@@ -13,11 +13,24 @@ import type { TopicStage } from '../../types.js';
 import type { WebMessage } from './protocol.js';
 import type { Topic } from './topics.js';
 
+/** Optional plugin view target carried by a push notification so tapping opens the view. */
+export interface TopicNoticeOpenView {
+  plugin: string;
+  view: string;
+  title?: string;
+  key?: string;
+  topic?: string;
+  params?: Record<string, unknown>;
+  mode?: 'tab' | 'fullscreen';
+}
+
 /** One push notification, before it is addressed (see `useNotifier`). */
 export interface TopicNotice {
   topic: string;
   title: string;
   body: string;
+  tag?: string;
+  openView?: TopicNoticeOpenView;
 }
 
 export function operatorStage(t: Pick<Topic, 'stage' | 'parent'>): TopicStage {

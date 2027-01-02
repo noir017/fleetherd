@@ -80,6 +80,7 @@ import { ExternalCalls } from './external-calls.js';
 import { ExternalMcp } from './external-mcp.js';
 import { ExternalTopics } from './external-topics.js';
 import { GatewayPluginSupervisor, mergePluginCheckPlatforms } from './plugins/supervisor.js';
+import type { PluginNotificationPushPayload } from './plugins/notifications.js';
 import { PluginTopicManager, createSuperAgentWorkSessionAuthorizer } from './plugins/topics.js';
 import { HumanPresenceTracker, isAuthorizedHumanActivity, isHumanActivitySource } from './human-presence.js';
 import { PermissionHub } from './permission-hub.js';
@@ -313,6 +314,7 @@ export class Daemon {
         },
       },
       onTreeRemoved: (ws, root) => this.registry.workTreeRemoved(ws, root),
+      sendPluginPush: (payload) => this.dispatchPluginPush(payload),
       agentHealthDeps: {
         getQuota: () => this.registry.quotaReadout(),
         isHostOffline: (hostId) => this.availability.offline().has(hostId),
@@ -1176,6 +1178,16 @@ export class Daemon {
 
   gatewayPlugins(): GatewayPluginSupervisor {
     return this.plugins;
+  }
+
+  private dispatchPluginPush(payload: PluginNotificationPushPayload): boolean {
+    let dispatched = false;
+    for (const adapter of this.platforms.values()) {
+      if (adapter.workbench?.sendPluginPush?.(payload)) {
+        dispatched = true;
+      }
+    }
+    return dispatched;
   }
 
   /** What a running adapter takes from a reload; everything else in its entry waits for a restart (config-reload.ts). */

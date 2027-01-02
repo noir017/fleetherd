@@ -28,6 +28,17 @@ export interface NotificationsViewOptions {
 
 function renderItem(item: NotificationItem, fresh: boolean, formatAgo: (at: number) => string): TemplateResult {
   const meta = [formatAgo(item.at), item.meta].filter(Boolean).join(' · ');
+  if (item.onClick) {
+    return html`<button
+      type="button"
+      class=${`fh-notif-item fh-notif-item--action${fresh ? ' is-new' : ''}`}
+      data-notification=${item.id}
+      @click=${item.onClick}
+    >
+      <span class="fh-notif-title">${item.title}</span>
+      ${meta ? html`<small class="fh-notif-meta">${meta}</small>` : nothing}
+    </button>`;
+  }
   return html`<div class=${`fh-notif-item${fresh ? ' is-new' : ''}`} data-notification=${item.id}>
     <span class="fh-notif-title">${item.title}</span>
     ${meta ? html`<small class="fh-notif-meta">${meta}</small>` : nothing}

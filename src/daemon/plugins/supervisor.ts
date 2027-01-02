@@ -60,6 +60,11 @@ import {
   type PluginEntryRuntime,
 } from './entries.js';
 import {
+  PluginNotificationsManager,
+  registerUiNotificationsCapability,
+  type PluginNotificationPushPayload,
+} from './notifications.js';
+import {
   PluginServiceCaller,
   registerServicesCallCapability,
 } from './service-calls.js';
@@ -269,6 +274,7 @@ export interface GatewayPluginSupervisorOptions {
   readonly settingsTimeoutMs?: number;
   readonly getHosts?: () => readonly string[];
   readonly onTreeRemoved?: PluginWorkspaceServiceOptions['onTreeRemoved'];
+  readonly sendPluginPush?: (payload: PluginNotificationPushPayload) => boolean;
   readonly clock?: PluginLauncherClock;
   readonly timeouts?: Partial<PluginLauncherTimeouts>;
   readonly restartPolicy?: Partial<PluginRestartPolicy>;
@@ -584,6 +590,8 @@ export class GatewayPluginSupervisor {
   private readonly viewStreamManager: PluginViewStreamManager;
   private readonly entryManager: PluginEntryManager;
   private readonly entriesListeners = new Set<() => void>();
+  private readonly notificationManager: PluginNotificationsManager;
+  private readonly notificationsListeners = new Set<() => void>();
   private readonly sessionActionsManager: PluginSessionActions;
   private readonly workspaceService: PluginWorkspaceService;
   private readonly scopeGrantManager: PluginScopeGrantManager;
@@ -688,6 +696,7 @@ export class GatewayPluginSupervisor {
         this.topicManager?.isOwnedBy(pluginId, conversation) === true,
       onChange: () => this.emitEntriesChanged(),
     });
+    this.notificationManager = this.initNotificationManager(options);
     this.sessionActionsManager = services.sessionActions;
     this.topicManager = services.topics;
     this.cardManager = services.cards;
@@ -739,6 +748,20 @@ export class GatewayPluginSupervisor {
         onLog: (msg) => this.safeError(msg),
       })
     );
+  }
+
+  private initNotificationManager(options: GatewayPluginSupervisorOptions): PluginNotificationsManager {
+    return new PluginNotificationsManager({
+      getPlugin: (pluginId) => {
+        const rt = this.resolveViewRuntime(pluginId);
+        return rt ? { id: rt.id, manifest: rt.manifest } : undefined;
+      },
+      stateFilePath: path.join(this.dataBaseDir, 'plugin-notifications.json'),
+      now: () => this.clock.now(),
+      ...(options.sendPluginPush ? { sendPush: options.sendPluginPush } : {}),
+      onChange: () => this.emitNotificationsChanged(),
+      onLog: (msg) => this.safeError(msg),
+    });
   }
 
   private initTriggerManager(custom?: PluginTriggerManager): PluginTriggerManager {
@@ -872,6 +895,7 @@ export class GatewayPluginSupervisor {
     registerServicesProvideCapability(registry, this.serviceEventManager);
     registerUiViewsCapability(registry, this.viewManager);
     registerUiEntriesCapability(registry, this.entryManager);
+    registerUiNotificationsCapability(registry, this.notificationManager);
     registerWorkspaceFilesCapability(registry, this.workspaceService);
     registerWorkspaceExecCapability(registry, this.workspaceService);
     registerSessionsActionsCapability(registry);
@@ -963,6 +987,27 @@ export class GatewayPluginSupervisor {
     return () => {
       this.entriesListeners.delete(listener);
     };
+  }
+
+  notifications(): PluginNotificationsManager {
+    return this.notificationManager;
+  }
+
+  subscribeNotifications(listener: () => void): () => void {
+    this.notificationsListeners.add(listener);
+    return () => {
+      this.notificationsListeners.delete(listener);
+    };
+  }
+
+  private emitNotificationsChanged(): void {
+    for (const listener of this.notificationsListeners) {
+      try {
+        listener();
+      } catch {
+        // Listener failure must not break plugin lifecycle.
+      }
+    }
   }
 
   private emitEntriesChanged(): void {

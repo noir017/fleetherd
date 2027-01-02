@@ -1,4 +1,8 @@
 export { createGatewayPluginsPlugin } from './plugin.js';
+export {
+  createGatewayPluginNotificationsSource,
+  type GatewayPluginNotificationsSourceOptions,
+} from './notifications-source.js';
 export { GatewayPluginEntriesController, truncateEntryText } from './entries-controller.js';
 export { GatewayPluginsShellState } from './shell-state.js';
 export { GatewayPluginsStore } from './store.js';
@@ -44,10 +48,13 @@ export {
 export {
   PLUGIN_VIEW_SOLO_PARAMS_PARAM,
   PLUGIN_VIEW_SOLO_PLUGIN_PARAM,
+  PLUGIN_VIEW_SOLO_KEY_PARAM,
+  PLUGIN_VIEW_SOLO_MODE_PARAM,
   PLUGIN_VIEW_SOLO_TITLE_PARAM,
   PLUGIN_VIEW_SOLO_TOPIC_PARAM,
   PLUGIN_VIEW_SOLO_VIEW_PARAM,
   openPluginViewNewTab,
+  parsePluginViewQuery,
   parsePluginViewSoloQuery,
   pluginViewSoloUrl,
 } from './view-solo.js';

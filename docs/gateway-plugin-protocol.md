@@ -816,3 +816,17 @@ Plugins granted the `topics.manage` capability may create ordinary (unmanaged) t
 - **Target guards**: Topics belonging to `private: true` agents (`private_agent_forbidden`) and managed topics (`managed_topic_forbidden`) are always refused. When the target ordinary topic has nothing running, the gateway truthfully returns `{ status: "idle", stopped: false, outcome: "idle" }`.
 - **Stalled reconnect count (`reconnectStalls`)**: `topics.list` summaries include optional `reconnectStalls` (omitted when `0`) so patrol plugins can observe stalled restart-reconnect loops; stopping a running turn clears `reconnectStalls`.
 - **Shared payload fixtures**: [`protocol/gateway-plugins/v1/payloads/topics-stop.json`](../protocol/gateway-plugins/v1/payloads/topics-stop.json) and [`protocol/gateway-plugins/v1/payloads/ui-cards.json`](../protocol/gateway-plugins/v1/payloads/ui-cards.json) (`actionEvent.actionToken`), verified by the gateway, Go SDK (`sdk/go/topics.go`, `sdk/go/cards.go`), and TypeScript SDK (`sdk/typescript/src/topics.ts`, `sdk/typescript/src/cards.ts`).
+
+## 25. Plugin Notifications & Web Push: `ui.notify`
+
+Plugins granted the `ui.notifications` capability may publish user-facing notifications via `ui.notify`. Notifications persist across restarts, appear in the WebUI Notifications panel (with unread counts, mark-as-read, and click-to-open target view), and optionally trigger a browser Web Push.
+
+| Method | Direction | Request `params` | Response `result` |
+| --- | --- | --- | --- |
+| `ui.notify` | Plugin → Gateway | `{ id, operationId?, title: LocalizedText, body?: LocalizedText, groupId?, groupTitle?: LocalizedText, topic?, tag?, push?, openView?: { view, title?, key?, topic?, params?, mode? } }` | `{ id, at, deduplicated, pushStatus: "sent" \| "unavailable" \| "skipped" }` |
+
+- **Idempotency & persistence**: Notifications are persisted in `<configDir>/plugin-notifications.json` (capped at 50 per plugin and 200 total). Repeated calls with the same `(pluginId, id)` or `operationId` return `{ deduplicated: true, pushStatus: "skipped" }` without resending a Web Push. Persisted notifications remain visible in the WebUI panel after plugin or gateway restarts.
+- **Web Push & main-topic deduplication**: `push` defaults to `true`. When `topic` is supplied and resolves to a WebUI topic, the gateway cancels any pending stage-notification timer for that topic, suppresses non-answer stage pushes on that topic for 60 seconds (cleared on the next human message), and defaults the Web Push `tag` to the resolved topic ID so a completion push and a main-topic report do not stack duplicate browser notifications.
+- **Target view validation (`openView`)**: When `openView` is provided, `openView.view` must match a view declared in the plugin's `contributes.views`. Clicking either the browser push notification or the WebUI Notifications panel item opens that plugin view directly.
+- **HTTP route & SSE**: `GET /api/gateway-plugins/notifications` returns persisted notifications with resolved WebUI topic IDs; updates broadcast `gateway-plugin-notifications-changed` over WebUI SSE.
+- **Shared payload fixture**: [`protocol/gateway-plugins/v1/payloads/ui-notifications.json`](../protocol/gateway-plugins/v1/payloads/ui-notifications.json), verified by the gateway, Go SDK (`sdk/go/notifications.go`), and TypeScript SDK (`sdk/typescript/src/notifications.ts`).

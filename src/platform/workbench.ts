@@ -1453,6 +1453,42 @@ export interface GatewayPluginEntriesPanel {
   invokeAction(input: GatewayPluginEntryActionInput): Promise<GatewayPluginEntryActionResult>;
 }
 
+export interface GatewayPluginNotificationOpenView {
+  readonly view: string;
+  readonly title?: LocalizedText;
+  readonly key?: string;
+  readonly topic?: string;
+  readonly params?: Record<string, unknown>;
+  readonly mode?: 'tab' | 'fullscreen';
+}
+
+export interface GatewayPluginNotificationItem {
+  readonly pluginId: string;
+  readonly id: string;
+  readonly groupId: string;
+  readonly groupTitle: LocalizedText;
+  readonly title: LocalizedText;
+  readonly body?: LocalizedText;
+  readonly at: number;
+  readonly topic?: string;
+  readonly openView?: GatewayPluginNotificationOpenView;
+}
+
+export interface WorkbenchPluginPush {
+  readonly pluginId: string;
+  readonly id: string;
+  readonly title: LocalizedText;
+  readonly body?: LocalizedText;
+  readonly tag?: string;
+  readonly topic?: string;
+  readonly openView?: GatewayPluginNotificationOpenView;
+}
+
+/** Gateway plugin notifications (`ui.notifications`) panel. */
+export interface GatewayPluginNotificationsPanel {
+  list(): GatewayPluginNotificationItem[];
+}
+
 export type TopicSetupResult = { ok: true; agent: string; cwd: string } | { ok: false; error: string };
 export type WorkdirBrowseResult = { ok: true; screen: WorkdirScreen } | { ok: false; error: string };
 export type WorkdirCreateResult = { ok: true; path: string; screen: WorkdirScreen } | { ok: false; error: string };
@@ -1594,6 +1630,12 @@ export interface WorkbenchHost {
   useGatewayPluginEntries?: (panel: GatewayPluginEntriesPanel) => void;
   /** Gateway plugin entries changed (plugin lifecycle or ui.set-entries): notify open pages. */
   gatewayPluginEntriesChanged?: () => void;
+  /** Gateway plugin notifications panel (`ui.notifications`). */
+  useGatewayPluginNotifications?: (panel: GatewayPluginNotificationsPanel) => void;
+  /** Gateway plugin notifications changed (`ui.notify`): notify open pages. */
+  gatewayPluginNotificationsChanged?: () => void;
+  /** Dispatch a browser push notification originated by a gateway plugin (`ui.notify`). */
+  sendPluginPush?: (push: WorkbenchPluginPush) => boolean;
   /** Human control action on a plugin-managed topic (works even when the plugin is offline). */
   useManagedTopicControl?: (
     control: (ref: ConversationRef, action: ManagedTopicControlActionName) => ManagedTopicControlResult

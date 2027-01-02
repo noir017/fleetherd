@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type {
   GatewayPluginEntriesPanel,
+  GatewayPluginNotificationsPanel,
   ManagedTopicControlActionName,
   ManagedTopicControlResult,
   ManagedTopicVisibilityResult,
@@ -25,6 +26,7 @@ interface EntryRq {
 interface EntryRouteCtx {
   readonly room: {
     gatewayPluginEntries(): GatewayPluginEntriesPanel | null;
+    gatewayPluginNotifications(): GatewayPluginNotificationsPanel | null;
     resolveTopicIdForConversation(conversation: string): string | undefined;
     conversationKeyForTopic(topicId: string): string;
     controlManagedTopic(topicId: string, action: ManagedTopicControlActionName): ManagedTopicControlResult;
@@ -60,6 +62,32 @@ export function gatewayPluginEntryRoutes(tools: GatewayPluginEntryRouteTools): G
     }
     const entries = panel.list((conv) => ctx.room.resolveTopicIdForConversation(conv));
     send(req, res, 200, { ok: true, entries });
+  };
+
+  const listNotifications: GatewayPluginEntryRoute['run'] = ({ req, res }, ctx) => {
+    const panel = ctx.room.gatewayPluginNotifications();
+    if (!panel) {
+      return send(req, res, 200, { ok: true, notifications: [] });
+    }
+    const notifications = panel.list().map((item) => {
+      const resolvedTopic = item.topic ? ctx.room.resolveTopicIdForConversation(item.topic) : undefined;
+      const resolvedViewTopic = item.openView?.topic
+        ? ctx.room.resolveTopicIdForConversation(item.openView.topic)
+        : undefined;
+      return {
+        ...item,
+        ...(resolvedTopic !== undefined ? { topic: resolvedTopic } : {}),
+        ...(item.openView
+          ? {
+              openView: {
+                ...item.openView,
+                ...(resolvedViewTopic !== undefined ? { topic: resolvedViewTopic } : {}),
+              },
+            }
+          : {}),
+      };
+    });
+    send(req, res, 200, { ok: true, notifications });
   };
 
   const action: GatewayPluginEntryRoute['run'] = async ({ req, res, sessionKey }, ctx) => {
@@ -149,6 +177,7 @@ export function gatewayPluginEntryRoutes(tools: GatewayPluginEntryRouteTools): G
   return [
     { method: 'GET', path: '/api/gateway-plugins/entries', run: list },
     { method: 'POST', path: '/api/gateway-plugins/entries/action', run: action },
+    { method: 'GET', path: '/api/gateway-plugins/notifications', run: listNotifications },
     { method: 'POST', path: '/api/topics/managed-control', run: managedControl },
     { method: 'POST', path: '/api/topics/managed-visibility', run: managedVisibility },
   ];

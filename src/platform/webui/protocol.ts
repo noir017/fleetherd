@@ -935,6 +935,10 @@ export type WebEvent =
    */
   | { t: 'gateway-plugin-entries-changed' }
   /**
+   * Gateway plugin notifications changed (`ui.notify`): tell open pages to refresh the notifications panel.
+   */
+  | { t: 'gateway-plugin-notifications-changed' }
+  /**
    * Targeted gateway plugin view event (`ui.emit`), routed only to SSE connections belonging
    * to the login session that owns the target view instance.
    */
