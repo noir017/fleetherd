@@ -814,6 +814,7 @@
 
 .wb-topic-menu,
 .wb-group-mobile-menu,
+.wb-topic-quick-btn,
 .wb-group-side,
 .wb-topic-side {
   display: none;
@@ -1142,13 +1143,15 @@
 .wb-root[data-wb-mode="mobile"] .wb-topic-side:not([hidden]) {
   display: inline-flex;
   align-items: center;
+  flex: none;
 }
 
-.wb-root[data-wb-mode="mobile"] .wb-topic-side-btn {
+.wb-root[data-wb-mode="mobile"] .wb-topic-side-btn:not([hidden]) {
   position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex: none;
   min-width: 44px;
   height: 44px;
 }
@@ -1464,13 +1467,9 @@
 .wb-quick-icon svg{width:17px;height:17px}
 .wb-quick-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wb-quick-btn .fh-badge{min-width:0;height:auto;padding:0;background:none;color:var(--fh-fg-dim);font-size:var(--fh-fs-xs);font-weight:400;line-height:1}
-.wb-topic-editor:is([data-quick="icons"],[data-quick="inset"],[data-quick="float"]) .wb-quick-box{right:10px;width:auto;gap:0;padding:3px;border:1px solid var(--fh-line);border-radius:14px;background:var(--fh-bg-side)}
-.wb-topic-editor:is([data-quick="icons"],[data-quick="inset"],[data-quick="float"]) :is(.wb-quick-head,.wb-quick-label){display:none}
-.wb-topic-editor:is([data-quick="icons"],[data-quick="inset"],[data-quick="float"]) .wb-quick-btn{justify-content:center;width:36px;min-height:36px;padding:0;border-radius:11px}
-.wb-topic-editor:is([data-quick="icons"],[data-quick="inset"],[data-quick="float"]) .wb-quick-btn .fh-badge{position:absolute;top:4px;right:3px;font-size:10px}
+.wb-root[data-wb-mode="mobile"] .wb-topic-quick{display:none}
+.wb-topic-editor:is([data-quick="icons"],[data-quick="inset"]) .wb-quick-box{right:10px;width:auto;gap:0;padding:3px;border:1px solid var(--fh-line);border-radius:14px;background:var(--fh-bg-side)}
+.wb-topic-editor:is([data-quick="icons"],[data-quick="inset"]) :is(.wb-quick-head,.wb-quick-label){display:none}
+.wb-topic-editor:is([data-quick="icons"],[data-quick="inset"]) .wb-quick-btn{justify-content:center;width:36px;min-height:36px;padding:0;border-radius:11px}
+.wb-topic-editor:is([data-quick="icons"],[data-quick="inset"]) .wb-quick-btn .fh-badge{position:absolute;top:4px;right:3px;font-size:10px}
 .wb-topic-editor[data-quick="inset"]:has(>.wb-topic-quick:not([hidden])) :is(#log,#bar,.wb-topic-log,.wb-topic-bar){padding-right:64px}
-.wb-topic-editor[data-quick="float"] .wb-quick-box{top:10px;right:8px;transition:transform .18s ease,opacity .18s ease,visibility .18s}
-.wb-topic-editor[data-quick="float"] .wb-quick-btn{width:42px;min-height:42px}
-/* No further than the gap beside it: past the screen's edge it made the page scroll sideways. */
-.wb-topic-editor[data-quick="float"] .wb-topic-quick.is-away .wb-quick-box{transform:translateX(8px);opacity:0;visibility:hidden}
-@media (prefers-reduced-motion:reduce){.wb-topic-editor[data-quick="float"] .wb-quick-box{transition:none}}
