@@ -5,7 +5,7 @@ const answer = (body: unknown, ok = true): Response => ({ ok, json: async () => 
 
 function rig() {
   const state = { topic: { id: 'aaaa0001', running: false } as { id: string; running: boolean } | undefined, visible: true };
-  const get = vi.fn(async (_path: string) => answer({ ok: true, files: [{}, {}] }));
+  const get = vi.fn(async (_path: string) => answer({ ok: true, turns: [{ turn: 2, files: 2 }, { turn: 1, files: 1 }] }));
   const counts = new ChangedCounts({ api: { get }, activeTopic: () => state.topic, visible: () => state.visible });
   const changed = vi.fn();
   counts.onDidChange(changed);
@@ -24,7 +24,7 @@ describe('ChangedCounts', () => {
     r.counts.sync();
     await r.wait();
     expect(r.get).toHaveBeenCalledTimes(1);
-    expect(r.get.mock.calls[0]![0]).toBe('/api/git/status?t=aaaa0001&mode=working');
+    expect(r.get.mock.calls[0]![0]).toBe('/api/turn-changes/turns?t=aaaa0001');
     expect(r.counts.get('aaaa0001')).toBe(2);
     expect(r.changed).toHaveBeenCalledTimes(1);
   });
@@ -35,7 +35,7 @@ describe('ChangedCounts', () => {
     r.state.topic = { id: 'bbbb0002', running: false };
     r.counts.sync();
     await r.wait();
-    expect(r.get.mock.calls.map(([p]) => p)).toEqual(['/api/git/status?t=bbbb0002&mode=working']);
+    expect(r.get.mock.calls.map(([p]) => p)).toEqual(['/api/turn-changes/turns?t=bbbb0002']);
   });
 
   it('reads again when the turn ends, and not while it runs', async () => {

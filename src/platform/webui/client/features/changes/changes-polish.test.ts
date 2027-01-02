@@ -152,6 +152,8 @@ describe('features/changes P3-3 polish', () => {
     document.body.appendChild(toolPanel.element);
     toolPanel.init(undefined, makePanelInitCtx(CHANGES_VIEW_ID).ctx);
     await flushMicrotasks();
+    toolPanel.element.querySelector<HTMLButtonElement>('[data-seg-value="repo"]')?.click();
+    await flushMicrotasks();
 
     const openBtns = toolPanel.element.querySelectorAll<HTMLButtonElement>('[data-open-diff-editor]');
     openBtns[0]!.click();

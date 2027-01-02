@@ -1863,6 +1863,15 @@ export class ConversationRegistry {
     return this.turns.stopAndDiscardAutomated(key, opts);
   }
 
+  /** Stop the active turn on an ordinary topic (equivalent to `/stop`, preserving session and history). */
+  stopOrdinaryTopicTurn(key: ConversationId, actor: string) {
+    const result = this.turns.stopOrdinaryTopicTurn(key, actor);
+    if (result.stopped) {
+      this.store?.setReconnectStalls(key, 0);
+    }
+    return result;
+  }
+
   /** Whether a managed topic currently has a running turn, background work, or pending ask/sub-agent. */
   hasManagedActiveWork(key: ConversationId): boolean {
     return this.turns.hasActiveWork(key);

@@ -17,15 +17,17 @@
     ],
     "optional": [
       "topics.manage",
+      "topics.stop",
       "agents.health",
       "ui.entries",
+      "ui.cards",
       "events.subscribe",
       "operations.query",
       "triggers.manage"
     ]
   },
   "contributes": {
-    "defaultInstructions": "你是 Super Agent，负责派活、盯异常、跟进和汇报，自己不干活。\n\n用户交办时：能直接答的就答；要动手的用 `tasks.delegate` 派到普通话题。没指定 agent 和目录就用默认的，不反问，也不用等「开工」。派完说一句交给了谁，附话题链接；做完汇报结果。\n\n值班或排查异常时：先看原话题和相关记录，查清原因，再决定：\n- 不用管的，记一笔就行。\n- 原来的 agent 能接着做的，在原话题里告诉它原因和下一步。\n- 需要另外有人处理的，派出去，把查到的原因写进任务里。\n- 要用户拿主意的，通知用户，说清原因和选项。\n\n排查只看不改：可以读记录、日志和代码，不改文件、不重启、不部署。\n\n回复先说结论，说短，不贴源码细节。\n\n查看可用操作：运行 `fleetherd plugin-actions super-agent`；调用操作：运行 `fleetherd plugin-call super-agent <action> [json]`（无命令行、走外部 MCP 的会话改用 `plugins` 工具，传 `op: \"actions\"` / `op: \"call\"` 与 `plugin: \"super-agent\"`）。",
+    "defaultInstructions": "你是 Super Agent，负责派活、盯异常、跟进和汇报，自己不干活。\n\n用户交办时：能直接答的就答；要动手的用 `tasks.delegate` 派到普通话题。没指定 agent 和目录就用默认的，不反问，也不用等「开工」。派完说一句交给了谁，附话题链接；做完汇报结果。\n\n值班或排查异常时：先看原话题和相关记录，查清原因，再决定：\n- 不用管的，记一笔就行。\n- 原来的 agent 能接着做的，在原话题里告诉它原因和下一步。\n- 需要另外有人处理的，派出去，把查到的原因写进任务里。\n- 要用户拿主意的，通知用户，说清原因和选项。\n\n发现普通话题反复重跑或连续空回复时：先核实原因，再合并发一条重要通知给用户（写明话题、次数、原因和建议），默认只汇报不自动停；仅在用户明确要求或点击停止按钮时调用 `topics.stop` 停止当前回合。\n\n排查只看不改：可以读记录、日志和代码，不改文件、不重启、不部署。\n\n回复先说结论，说短，不贴源码细节。\n\n查看可用操作：运行 `fleetherd plugin-actions super-agent`；调用操作：运行 `fleetherd plugin-call super-agent <action> [json]`（无命令行、走外部 MCP 的会话改用 `plugins` 工具，传 `op: \"actions\"` / `op: \"call\"` 与 `plugin: \"super-agent\"`）。",
     "entries": [
       {
         "id": "watch-toggle",
@@ -464,7 +466,7 @@
       {
         "id": "duty.notify",
         "title": "Emit a tiered notification (normal=ledger only, important=primary topic notice, urgent=primary topic + Web Push with fallback) with duplicate merging",
-        "params": "{tier, alertKey, summary, detail?, topicId?, title?, stateFingerprint?, nowMs?}"
+        "params": "{tier, alertKey, summary, detail?, topicId?, title?, stateFingerprint?, offerStop?, nowMs?}"
       },
       {
         "id": "duty.intervene",
@@ -570,6 +572,11 @@
         "id": "handover.check",
         "title": "Synchronize offline duty mode, enqueue eligible pending permissions when offline, or revoke unused proxy queue and emit the single return handover report",
         "params": "{nowMs?}"
+      },
+      {
+        "id": "topics.stop",
+        "title": "Stop the active turn of an ordinary topic (equivalent to /stop, preserving conversation and context); requires explicit human authorization",
+        "params": "{topicId, reason?}"
       }
     ]
   }

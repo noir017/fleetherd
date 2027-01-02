@@ -27,8 +27,7 @@ import type {
   PermissionAnswer,
   TurnUsage,
 } from '../../types.js';
-import { CLOSED_BEFORE_DONE, TurnFailure, turnFailureReason } from '../agent.js';
-import { GatewayRestarting } from '../conversation-delegation.js';
+import { CLOSED_BEFORE_DONE, GatewayRestarting, TurnFailure, turnFailureReason } from '../agent.js';
 import type { HumanPresenceSnapshot, HumanPresenceTracker } from '../human-presence.js';
 import type {
   PermissionDecisionResult,
@@ -69,7 +68,12 @@ import {
 export { PLUGIN_TOPIC_CONTROL_PREFIX };
 
 export const TOPICS_MANAGE_CAPABILITY = 'topics.manage' as const;
+export const TOPICS_STOP_CAPABILITY = 'topics.stop' as const;
 export const TOPICS_EVENT_SOURCE = 'gateway.topics' as const;
+
+export const TOPICS_STOP_METHODS = {
+  stop: 'topics.stop',
+} as const;
 
 export const TOPICS_METHODS = {
   ensure: 'topics.ensure',
@@ -215,6 +219,7 @@ export interface PluginTopicSummary {
   readonly createdAt: number;
   readonly tools?: readonly string[];
   readonly pendingPermission?: TopicPermissionPending;
+  readonly reconnectStalls?: number;
 }
 
 export interface PendingInboundItem {
@@ -478,6 +483,30 @@ export interface PluginTopicManagerDeps {
   readonly permissionHub?: PermissionHub;
   readonly askedByPerson?: (key: ConversationId) => boolean;
   readonly consumeSessionCallToken?: (pluginId: string, token: string) => SessionActionContext | undefined;
+  readonly consumeCardActionToken?: (
+    pluginId: string,
+    token: string
+  ) =>
+    | {
+        readonly cardId: string;
+        readonly cardKey?: string;
+        readonly topicId: string;
+        readonly actionId: string;
+        readonly actor: { readonly platform: string; readonly userId: string };
+        readonly clickedAt: number;
+      }
+    | undefined;
+  readonly stopOrdinaryTopic?: (
+    key: ConversationId,
+    actor: string
+  ) => {
+    readonly stopped: boolean;
+    readonly outcome: string;
+    readonly calledOff: number;
+    readonly transcripts: number;
+    readonly subAgentsStopped: number;
+    readonly sideQuestionsStopped: number;
+  };
 }
 
 type ConfirmationOutcome = 'approved' | 'declined' | 'timeout' | 'withdrawn';
@@ -781,6 +810,18 @@ export interface DeliverTopicMessageResult {
   readonly pushStatus?: 'sent' | 'unavailable';
 }
 
+export interface StopTopicResult {
+  readonly topicId: string;
+  readonly conversationKey: ConversationId;
+  readonly status: 'stopped' | 'idle';
+  readonly stopped: boolean;
+  readonly outcome: string;
+  readonly actor: string;
+  readonly stoppedAt: number;
+  readonly subAgentsStopped?: number;
+  readonly sideQuestionsStopped?: number;
+}
+
 const CreateOrdinaryParamsSchema = z
   .object({
     operationId: z.string().trim().min(1).max(128).optional(),
@@ -861,6 +902,18 @@ const PermissionDecideParamsSchema = z
     policy: PermissionProxyPolicySchema.optional(),
   })
   .strict();
+
+const StopTopicParamsSchema = z
+  .object({
+    topicId: z.string().trim().min(1).max(256),
+    reason: z.string().trim().min(1).max(512).optional(),
+    sessionCallToken: z.string().min(16).max(128).optional(),
+    cardActionToken: z.string().min(16).max(128).optional(),
+  })
+  .strict()
+  .refine((v) => Boolean(v.sessionCallToken || v.cardActionToken), {
+    message: 'either sessionCallToken or cardActionToken is required',
+  });
 
 const MAX_ORDINARY_OP_CACHE = 512;
 
@@ -1115,6 +1168,7 @@ function optionalRecordTopicFields(
     ...(record.cwd ? { cwd: record.cwd } : {}),
     ...(record.model ? { model: record.model } : {}),
     ...(record.effort ? { effort: record.effort } : {}),
+    ...(record.reconnectStalls && record.reconnectStalls > 0 ? { reconnectStalls: record.reconnectStalls } : {}),
   };
 }
 
@@ -3442,6 +3496,79 @@ export class PluginTopicManager {
     return status;
   }
 
+  stopTopicTurn(
+    pluginId: string,
+    params: z.infer<typeof StopTopicParamsSchema>
+  ): StopTopicResult {
+    if (!this.deps.resolveTopicTarget || !this.deps.stopOrdinaryTopic) {
+      throw new PluginRpcError(PROTOCOL_ERROR_CODES.INTERNAL_ERROR, 'topic stopping is unavailable');
+    }
+    const actor = this.verifyStopAuthorization(pluginId, params);
+    const target = this.deps.resolveTopicTarget(params.topicId);
+    if (!target) invalidParams(`topic "${params.topicId}" not found`);
+    if (target.isPrivate) {
+      deny(`topic "${params.topicId}" belongs to a private agent`, { reason: 'private_agent_forbidden' });
+    }
+    const targetRec = this.deps.store.recordOf(target.key);
+    if (targetRec?.managed) {
+      deny(`topic "${params.topicId}" is a managed topic; topics.stop only stops ordinary topics`, {
+        reason: 'managed_topic_forbidden',
+      });
+    }
+    if (targetRec && this.deps.isPrivateAgent?.(targetRec.agent)) {
+      deny(`topic "${params.topicId}" belongs to a private agent`, { reason: 'private_agent_forbidden' });
+    }
+    const res = this.deps.stopOrdinaryTopic(target.key, actor);
+    return {
+      topicId: target.topicId,
+      conversationKey: target.key,
+      status: res.stopped ? 'stopped' : 'idle',
+      stopped: res.stopped,
+      outcome: res.outcome,
+      actor,
+      stoppedAt: this.clock.now(),
+      ...(res.subAgentsStopped > 0 ? { subAgentsStopped: res.subAgentsStopped } : {}),
+      ...(res.sideQuestionsStopped > 0 ? { sideQuestionsStopped: res.sideQuestionsStopped } : {}),
+    };
+  }
+
+  private verifyStopAuthorization(
+    pluginId: string,
+    params: z.infer<typeof StopTopicParamsSchema>
+  ): string {
+    if (params.cardActionToken !== undefined) {
+      const cardCtx = this.deps.consumeCardActionToken?.(pluginId, params.cardActionToken);
+      if (!cardCtx) {
+        deny('invalid or expired cardActionToken; human button click is required to stop a topic', {
+          reason: 'invalid_card_action_token',
+        });
+      }
+      return `card:${cardCtx.actor.platform}:${cardCtx.actor.userId}`;
+    }
+    if (params.sessionCallToken !== undefined) {
+      const callCtx = this.deps.consumeSessionCallToken?.(pluginId, params.sessionCallToken);
+      if (!callCtx) {
+        deny('invalid or expired sessionCallToken; human authorization is required to stop a topic', {
+          reason: 'invalid_session_call_token',
+        });
+      }
+      const callerRec = this.deps.store.recordOf(callCtx.conversation as ConversationId);
+      if (callerRec?.managed?.role === 'work') {
+        deny(
+          'duty and background work sessions cannot stop ordinary topics; only a human in chat or a card button click can authorize stopping a topic',
+          { reason: 'work_session_forbidden' }
+        );
+      }
+      if (this.deps.askedByPerson?.(callCtx.conversation as ConversationId) !== true) {
+        deny('stopping an ordinary topic requires an active human-initiated turn', {
+          reason: 'human_turn_required',
+        });
+      }
+      return `session:${callCtx.conversation}`;
+    }
+    deny('human authorization token is required to stop a topic', { reason: 'authorization_required' });
+  }
+
   private async postNoticeOnly(target: ResolvedTopicTarget, text: string): Promise<'posted'> {
     const adapter = this.deps.platforms.get(target.platform);
     if (!adapter) {
@@ -3788,6 +3915,26 @@ export function registerTopicsManageCapability(
   manager: PluginTopicManager
 ): void {
   registry.register(createTopicsManageCapability(manager));
+}
+
+export function createTopicsStopCapability(manager: PluginTopicManager): PluginCapabilitySpec {
+  return {
+    name: TOPICS_STOP_CAPABILITY,
+    methods: {
+      [TOPICS_STOP_METHODS.stop]: defineCapabilityMethod({
+        paramsSchema: StopTopicParamsSchema,
+        sideEffect: true,
+        handler: (params, ctx) => manager.stopTopicTurn(ctx.pluginId, params),
+      }),
+    },
+  };
+}
+
+export function registerTopicsStopCapability(
+  registry: PluginCapabilityRegistry,
+  manager: PluginTopicManager
+): void {
+  registry.register(createTopicsStopCapability(manager));
 }
 
 function gatewayRestartingError(err: GatewayRestarting): PluginRpcError {

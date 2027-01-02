@@ -1,0 +1,33 @@
+{
+  "stopBySessionRequest": {
+    "operationId": "op-topic-stop-1",
+    "topicId": "web:t:main:th-101",
+    "reason": "User asked to stop repeatedly rerunning turn",
+    "sessionCallToken": "sct_0123456789abcdef01234567"
+  },
+  "stopByCardRequest": {
+    "operationId": "op-topic-stop-2",
+    "topicId": "web:t:main:th-101",
+    "reason": "User clicked stop button on alert card",
+    "cardActionToken": "cat_0123456789abcdef01234567"
+  },
+  "stopResultStopped": {
+    "topicId": "web:t:main:th-101",
+    "conversationKey": "web:t:main:th-101",
+    "status": "stopped",
+    "stopped": true,
+    "outcome": "running",
+    "actor": "session:web:t:main:primary",
+    "stoppedAt": 1700001900000,
+    "subAgentsStopped": 1
+  },
+  "stopResultIdle": {
+    "topicId": "web:t:main:th-101",
+    "conversationKey": "web:t:main:th-101",
+    "status": "idle",
+    "stopped": false,
+    "outcome": "idle",
+    "actor": "card:web:operator",
+    "stoppedAt": 1700001905000
+  }
+}

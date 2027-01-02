@@ -81,6 +81,8 @@ async function mountChangesPanel(fetchFn: typeof fetch) {
   document.body.appendChild(panel.element);
   panel.init(undefined, makePanelInitCtx(CHANGES_VIEW_ID));
   await flushMicrotasks();
+  panel.element.querySelector<HTMLButtonElement>('[data-seg-value="repo"]')?.click();
+  await flushMicrotasks();
 
   const dispose = (): void => {
     panel.dispose();
