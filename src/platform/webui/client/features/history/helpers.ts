@@ -1,7 +1,7 @@
 import type { HistoryPanelHit, HistoryPanelPage, HistoryPanelSession } from '../../../../workbench.js';
 import { icon } from '../../../icons.js';
 import type { WebMessage } from '../../../protocol.js';
-import type { WebHistoryRead } from '../../../room.js';
+import type { WebHistoryRead } from '../../../message-html.js';
 import type { FilterBarGroup, FilterBarOption, FilterBarState } from '../../components/index.js';
 import { t as tr } from '../../i18n/index.js';
 import type { EditorContribution, ViewContribution } from '../../plugins/api.js';

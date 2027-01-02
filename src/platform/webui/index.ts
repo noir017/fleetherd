@@ -59,12 +59,12 @@ import { loadPlugins } from './plugins/loader.js';
 import { PluginHostManager } from './plugins/host.js';
 import type { WebMessage } from './protocol.js';
 import { readableKind } from './file-kinds.js';
+import { webMessageHtml } from './message-html.js';
 import {
   CHANNEL,
   inlineImageType,
   TopicStore,
   WebRoom,
-  webMessageHtml,
   type Download,
   type DownloadStore,
   type Kept,
