@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import { normalizeLocale, type Locale } from '../../core/i18n/index.js';
+import { defaultLocalizedText, isLocalizedText } from '../../core/localized-text.js';
 import type { ConversationAddress } from '../../core/conversation.js';
 import type { ButtonSpec, PlatformAdapter } from '../../platform/adapter.js';
 import { StateFile } from '../../platform/state-file.js';
@@ -25,6 +26,7 @@ import {
   type PluginCapabilitySpec,
 } from './capabilities.js';
 import type { PluginEventBus } from './events.js';
+import { localizedTextSchema } from './manifest.js';
 import { PROTOCOL_ERROR_CODES } from './protocol.js';
 import { PluginRpcError } from './rpc.js';
 
@@ -77,6 +79,13 @@ function safeString(max: number, min = 0) {
     });
 }
 
+function safeLocalizedText(max: number) {
+  return localizedTextSchema({ min: 1, max }).refine(
+    (value) => !(typeof value === 'string' ? [value] : Object.values(value)).some((text) => SCRIPT_INJECTION_RE.test(text)),
+    { message: 'script tags, javascript: URIs, and inline event handlers are not allowed' },
+  );
+}
+
 const CardRowSchema = z
   .object({
     label: safeString(MAX_LABEL_CHARS, 1),
@@ -100,7 +109,7 @@ const CardOpenViewSchema = z
 const CardActionSchema = z
   .object({
     id: z.string().regex(ACTION_ID_RE, 'action id must match ^[a-z0-9][a-z0-9._-]{0,63}$'),
-    label: safeString(MAX_LABEL_CHARS, 1),
+    label: safeLocalizedText(MAX_LABEL_CHARS),
     style: z.enum(['primary', 'secondary', 'danger']).optional(),
     disabled: z.boolean().optional(),
     openView: CardOpenViewSchema.optional(),
@@ -184,7 +193,7 @@ const CardPostParamsSchema = z
   .object({
     topicId: z.string().min(1).max(256),
     cardKey: z.string().regex(CARD_KEY_RE).optional(),
-    title: safeString(MAX_TITLE_CHARS, 1),
+    title: safeLocalizedText(MAX_TITLE_CHARS),
     subtitle: safeString(MAX_SUBTITLE_CHARS, 1).optional(),
     body: safeString(MAX_BODY_CHARS, 0).optional(),
     icon: z.enum(PLUGIN_CARD_ICONS).optional(),
@@ -193,7 +202,7 @@ const CardPostParamsSchema = z
     rows: z.array(CardRowSchema).max(MAX_ROWS).optional(),
     actions: ActionsListSchema.optional(),
     form: CardFormSchema.optional(),
-    statusText: safeString(MAX_STATUS_CHARS, 1).optional(),
+    statusText: safeLocalizedText(MAX_STATUS_CHARS).optional(),
     persistent: z.boolean().optional(),
     closeOnAction: z.boolean().optional(),
   })
@@ -202,7 +211,7 @@ const CardPostParamsSchema = z
 const CardUpdateParamsSchema = z
   .object({
     cardId: z.string().min(1).max(128),
-    title: safeString(MAX_TITLE_CHARS, 1).optional(),
+    title: safeLocalizedText(MAX_TITLE_CHARS).optional(),
     subtitle: safeString(MAX_SUBTITLE_CHARS, 1).nullable().optional(),
     body: safeString(MAX_BODY_CHARS, 0).nullable().optional(),
     icon: z.enum(PLUGIN_CARD_ICONS).nullable().optional(),
@@ -213,7 +222,7 @@ const CardUpdateParamsSchema = z
     form: CardFormSchema.nullable().optional(),
     problem: safeString(MAX_STATUS_CHARS, 1).nullable().optional(),
     submitted: FormValuesSchema.nullable().optional(),
-    statusText: safeString(MAX_STATUS_CHARS, 1).nullable().optional(),
+    statusText: safeLocalizedText(MAX_STATUS_CHARS).nullable().optional(),
     state: z.enum(['open', 'resolved', 'dismissed', 'expired']).optional(),
     closeOnAction: z.boolean().optional(),
   })
@@ -223,7 +232,7 @@ const CardCloseParamsSchema = z
   .object({
     cardId: z.string().min(1).max(128),
     state: z.enum(['resolved', 'dismissed', 'expired']).optional(),
-    statusText: safeString(MAX_STATUS_CHARS, 1).optional(),
+    statusText: safeLocalizedText(MAX_STATUS_CHARS).optional(),
     badge: safeString(MAX_BADGE_CHARS, 1).optional(),
     submitted: FormValuesSchema.optional(),
   })
@@ -359,7 +368,7 @@ function buildButtonsForCard(card: PluginCard): ButtonSpec[] {
     if (action.disabled || action.openView) continue;
     out.push({
       id: cardActionButtonId(card.cardId, action.id),
-      label: action.label,
+      label: defaultLocalizedText(action.label),
       ...(action.style ? { style: action.style } : {}),
     });
   }
@@ -368,14 +377,14 @@ function buildButtonsForCard(card: PluginCard): ButtonSpec[] {
 
 function webOnlyActions(card: PluginCard): string[] {
   if (card.state !== 'open') return [];
-  const labels = (card.actions ?? []).filter((a) => a.openView && !a.disabled).map((a) => a.label);
+  const labels = (card.actions ?? []).filter((a) => a.openView && !a.disabled).map((a) => defaultLocalizedText(a.label));
   return labels.length > 0 ? ['', `Open this topic in the web UI for: ${labels.join(', ')}`] : [];
 }
 
 function formatFallbackText(card: PluginCard, platformType: string): string {
   const lines: string[] = [];
   const prefix = card.pluginName ? `[${card.pluginName}] ` : `[${card.pluginId}] `;
-  lines.push(`${prefix}**${card.title}**${card.badge ? ` (${card.badge})` : ''}`);
+  lines.push(`${prefix}**${defaultLocalizedText(card.title)}**${card.badge ? ` (${card.badge})` : ''}`);
   if (card.subtitle) lines.push(card.subtitle);
   if (card.body) lines.push('', card.body);
   if (card.rows?.length) {
@@ -390,7 +399,7 @@ function formatFallbackText(card: PluginCard, platformType: string): string {
     }
   }
   if (card.form?.problem) lines.push('', `! ${card.form.problem}`);
-  if (card.statusText) lines.push('', card.statusText);
+  if (card.statusText) lines.push('', defaultLocalizedText(card.statusText));
   if (platformType !== 'webui') lines.push(...webOnlyActions(card));
   return lines.join('\n');
 }
@@ -402,7 +411,7 @@ function toSummary(rec: StoredPluginCard): PluginCardSummary {
     ...(rec.cardKey ? { cardKey: rec.cardKey } : {}),
     topicId: rec.topicId,
     messageId: rec.messageId,
-    title: rec.card.title,
+    title: defaultLocalizedText(rec.card.title),
     state: rec.card.state,
     version: rec.card.version,
     persistent: rec.persistent,
@@ -626,7 +635,7 @@ export class PluginCardManager {
         typeof item.channel === 'string' &&
         typeof item.messageId === 'string' &&
         item.card &&
-        typeof item.card.title === 'string'
+        isLocalizedText(item.card.title)
       ) {
         this.records.set(item.cardId, item);
       }
@@ -958,7 +967,7 @@ export class PluginCardManager {
         topicId: rec.topicId,
         messageId: rec.messageId,
         actionId: action.id,
-        actionLabel: action.label,
+        actionLabel: defaultLocalizedText(action.label),
         actor: { platform: ev.conversation.platform, userId: ev.conversation.user },
         clickedAt: new Date(now).toISOString(),
       },

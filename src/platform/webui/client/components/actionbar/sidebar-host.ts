@@ -19,9 +19,19 @@ export interface SidebarActionBarHost extends Disposable {
   isHostedInTitleBar(): boolean;
 }
 
-function findSidebarActionsHost(viewEl: HTMLElement): HTMLElement | null {
-  const part = viewEl.closest('.wb-sidebar, .wb-secondary');
+function findSidebarPart(viewEl: HTMLElement): HTMLElement | null {
+  return viewEl.closest<HTMLElement>('.wb-sidebar, .wb-secondary');
+}
+
+function findSidebarActionsHost(part: HTMLElement | null): HTMLElement | null {
   return part?.querySelector<HTMLElement>(':scope > .wb-part-head > .wb-part-actions') ?? null;
+}
+
+function isHiddenInPart(viewEl: HTMLElement, part: HTMLElement): boolean {
+  for (let cur: HTMLElement | null = viewEl; cur && cur !== part; cur = cur.parentElement) {
+    if (cur.hidden) return true;
+  }
+  return false;
 }
 
 export function createSidebarActionBarHost(opts: SidebarActionBarHostOptions): SidebarActionBarHost {
@@ -32,9 +42,10 @@ export function createSidebarActionBarHost(opts: SidebarActionBarHostOptions): S
   const sync = (): void => {
     if (disposed) return;
     const allowTitleBar = opts.canHostInTitleBar ? opts.canHostInTitleBar() : true;
+    const part = findSidebarPart(opts.viewEl);
     const activeInMobileDrawer =
-      !opts.viewEl.hidden && Boolean(opts.viewEl.closest('.wb-root[data-wb-mode="mobile"]'));
-    const titleBarActions = (visible || activeInMobileDrawer) && allowTitleBar ? findSidebarActionsHost(opts.viewEl) : null;
+      Boolean(part && !isHiddenInPart(opts.viewEl, part) && part.closest('.wb-root[data-wb-mode="mobile"]'));
+    const titleBarActions = (visible || activeInMobileDrawer) && allowTitleBar ? findSidebarActionsHost(part) : null;
     if (titleBarActions) {
       if (opts.actionBarEl.parentElement !== titleBarActions) {
         titleBarActions.appendChild(opts.actionBarEl);

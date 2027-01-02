@@ -42,6 +42,7 @@ import {
   type ConversationRef,
 } from '../../core/conversation.js';
 import { normalizeLocale, type Locale } from '../../core/i18n/index.js';
+import { resolveLocalizedText } from '../../core/localized-text.js';
 import { tSettings } from '../../core/i18n/settings.js';
 import { MessageNotEditableError, TopicsFullError } from '../../core/outbound-errors.js';
 import { DECIDE_CHARS, decisionAsked } from '../../core/decision.js';
@@ -1057,6 +1058,13 @@ export class WebRoom {
     return true;
   }
 
+  /** Nest an existing topic under `parentId` and announce the updated tree. */
+  reparentTopic(id: string, parentId: string): boolean {
+    if (!this.topics.reparent(id, parentId)) return false;
+    this.announceTopics();
+    return true;
+  }
+
   /** Name a topic — what `renameThread` lands on, i.e. what the harness decided it is about. */
   renameTopic(id: string, title: string): boolean {
     if (!this.topics.rename(id, title)) return false;
@@ -1250,7 +1258,7 @@ export class WebRoom {
 
   private askSummaryLine(rec: Stored): string {
     const pcard = rec.msg.pluginCard;
-    if (pcard) return oneLine(pcard.title);
+    if (pcard) return oneLine(resolveLocalizedText(pcard.title, this.locale));
     const ask = rec.msg.ask;
     if (ask?.variant === 'permission') return oneLine(ask.prompt);
     // A relayed message's prompt is for another topic, not a question to the person: what is asked is in the text.
@@ -1267,14 +1275,14 @@ export class WebRoom {
     if (!rec) return undefined;
     const pcard = rec.msg.pluginCard;
     if (pcard) {
-      const choices = (pcard.actions ?? []).map((a) => a.label).join(' / ');
+      const choices = (pcard.actions ?? []).map((a) => resolveLocalizedText(a.label, this.locale)).join(' / ');
       const wants = pcard.form?.fields
         ? new Intl.ListFormat(this.locale).format(pcard.form.fields.map((f) => f.label))
         : choices;
       return {
         permission: false,
         form: pcard.form !== undefined,
-        text: oneLine(pcard.title),
+        text: oneLine(resolveLocalizedText(pcard.title, this.locale)),
         wants,
       };
     }

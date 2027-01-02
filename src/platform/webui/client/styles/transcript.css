@@ -212,61 +212,43 @@
    dressed as dim text rather than as one of the message's buttons, which are things to answer. */
 .t .tl-all{background:none;border:0;padding:0 2px;margin-left:10px;font-size:inherit;color:var(--dim);text-decoration:underline;cursor:pointer}
 .t .tl-all:hover{color:var(--fg)}
-/* A subagent, as a row of the subagent bar (subagent-tray.ts) and as the one line in the transcript
-   where it started (markup.ts subagentMarker): the header names it, counts its tools and says whether
-   it still runs — the left edge says the same at a glance. */
-.sa,.sa-mark{border:1px solid var(--fh-line);border-left:3px solid var(--fh-running);border-radius:var(--fh-radius-card);background:var(--fh-bg-side)}
-.sa.st-ok,.sa-mark.st-ok{border-left-color:var(--fh-ok)}
-.sa.st-err,.sa-mark.st-err{border-left-color:var(--fh-err)}
-.sa-mark{display:inline-flex;align-items:center;gap:8px;max-width:100%;min-width:0;padding:4px 10px;color:var(--fh-fg);font:inherit;font-size:var(--fh-fs-sm);line-height:1.4;text-align:left;cursor:pointer}
-.sa-mark:hover{background:var(--fh-hover)}
-.sa-mark:focus-visible{outline:1px solid var(--fh-accent);outline-offset:-1px}
-.sa-mark .ic{width:14px;height:14px;flex:none}
-.sa-mark .ic-subagent{color:var(--fh-hc-claude)}
-.sa-mark .ic-chevronRight{color:var(--fh-fg-dim)}
-.sa-mark .sa-s{margin-left:4px}
-.sa-h{display:flex;align-items:center;gap:8px;width:100%;padding:6px 10px;border:0;border-radius:var(--fh-radius-card);background:none;color:var(--fh-fg);font:inherit;font-size:var(--fh-fs-sm);line-height:1.4;text-align:left;cursor:pointer}
-.sa-h:hover{background:var(--fh-hover)}
+/* A subagent or a background task, as a row of the bar above the composer (subagent-tray.ts): a mark
+   for its state, its name, what it is at, its time. */
+.sa-row{display:flex;align-items:center;gap:6px;min-width:0}
+.sa-h{display:flex;flex:1 1 auto;align-items:center;gap:8px;min-width:0;padding:5px 0;border:0;background:none;color:var(--fh-fg-dim);font:inherit;font-size:var(--fh-fs-sm);line-height:20px;text-align:left;cursor:pointer}
+.sa-h:hover{background:none}
+.sa-h:hover .sa-n,.sa.open .sa-n{color:var(--fh-fg-hi)}
 .sa-h:focus-visible{outline:1px solid var(--fh-accent);outline-offset:-1px}
-.sa-h .ic{width:14px;height:14px;flex:none}
-.sa-h .ic-subagent{color:var(--fh-hc-claude)}
-.sa-h .ic-chevronDown{color:var(--fh-fg-dim);transition:transform .15s}
-.sa.open .sa-h .ic-chevronDown{transform:rotate(180deg)}
-.sa-n{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;color:var(--fh-fg-hi)}
-.sa-m{flex:none;color:var(--fh-fg-dim);font-size:var(--fh-fs-xs);white-space:nowrap}
-.sa-s{margin-left:auto;flex:none;display:inline-flex;align-items:center;gap:4px;padding:1px 7px;border-radius:3px;font-size:var(--fh-fs-xs);white-space:nowrap;background:var(--fh-running-bg);color:var(--fh-running)}
-.sa-s .ic{width:12px;height:12px}
-.sa.st-ok .sa-s,.sa-mark.st-ok .sa-s{background:var(--fh-ok-bg);color:var(--fh-ok)}
-.sa.st-err .sa-s,.sa-mark.st-err .sa-s{background:var(--err-tint-3);color:var(--fh-err)}
+.sa-i{display:inline-flex;flex:none;align-items:center;justify-content:center;width:14px}
+.sa-i .ic{width:13px;height:13px}
+.sa-dot{width:5px;height:5px;border-radius:50%;background:var(--fh-fg-dim)}
+.sa.st-run .sa-dot{background:var(--fh-running)}
+.sa.st-err :is(.sa-i,.sa-w){color:var(--fh-err)}
+.sa-n{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--fh-fg)}
+.sa:is(.st-ok,.st-stop) .sa-n{color:var(--fh-fg-dim)}
+/* Gives way to the name: it shrinks first, down to a few letters. */
+.sa-w{flex:1 1000 0;min-width:3em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--fh-fs-xs)}
+.sa-w:empty{min-width:0}
+.sa-m{flex:none;font-size:var(--fh-fs-xs);font-variant-numeric:tabular-nums;white-space:nowrap}
 .sa-spin{width:10px;height:10px;border:2px solid var(--fh-running-bg);border-top-color:var(--fh-running);border-radius:50%;animation:sa-spin .8s linear infinite}
 @keyframes sa-spin{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){.sa-spin{animation:none}}
-.sa .tools{padding:0 8px 6px}
+.sa-f{padding:0 0 4px 22px;color:var(--fh-fg-dim);font-size:var(--fh-fs-xs)}
+.sa .tools{padding:0 0 6px 22px}
 .sa .tools:empty{display:none}
-/* A background task in the same bar (subagent-tray.ts taskHtml): its kind's icon, how long it has
-   run and its tokens, a state chip, Stop beside the row (a button cannot hold a button), and —
-   tapped — the end of its output. A stopped one is neither done nor failed: its edge goes grey. */
-.sa.st-stop,.sa-mark.st-stop,.sa.st-unknown,.sa-mark.st-unknown{border-left-color:var(--fh-fg-dim)}
-.sa.st-stop .sa-s,.sa-mark.st-stop .sa-s{background:var(--fh-hover);color:var(--fh-fg-dim)}
-.bt-row{display:flex;align-items:center;gap:4px;min-width:0}
-.bt-row>.sa-h{flex:1 1 auto;min-width:0}
-.bt .sa-h .ic-terminal,.bt .sa-h .ic-workflow,.bt .sa-h .ic-activity,.bt .sa-h .ic-clock{color:var(--fh-running)}
-.bt.st-ok .sa-h .ic-terminal,.bt.st-ok .sa-h .ic-workflow,.bt.st-ok .sa-h .ic-activity{color:var(--fh-fg-dim)}
-.bt-el{font-variant-numeric:tabular-nums}
-.bt-stop{flex:none;display:inline-flex;align-items:center;gap:4px;margin-right:6px;padding:2px 8px;border:1px solid var(--fh-line);border-radius:var(--fh-radius-card);background:var(--fh-bg);color:var(--fh-fg);font:inherit;font-size:var(--fh-fs-xs);cursor:pointer}
-.bt-stop:hover{border-color:var(--fh-err);color:var(--fh-err)}
+.bt-stop{flex:none;display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;padding:0;border:0;border-radius:var(--fh-radius-ctrl);background:none;color:var(--fh-fg-dim);cursor:pointer}
+.bt-stop:hover{background:var(--fh-hover);color:var(--fh-err)}
 .bt-stop:disabled{opacity:.6;cursor:default}
-.bt-stop .ic{width:10px;height:10px}
-.bt-out{padding:6px 10px 8px;border-top:1px solid var(--fh-line)}
+.bt-stop .ic{width:11px;height:11px}
+.bt-out{padding:0 0 8px 22px}
 .bt-sum{margin:0 0 6px;color:var(--fh-fg);font-size:var(--fh-fs-xs);white-space:pre-wrap;overflow-wrap:anywhere}
 .bt-note{color:var(--fh-fg-dim);font-size:var(--fh-fs-xs)}
 .bt-note.bt-err{color:var(--fh-err)}
-.bt-pre{margin:4px 0 0;max-height:min(32vh,280px);overflow:auto;padding:6px 8px;border-radius:var(--fh-radius-card);background:var(--fh-bg-side);font-family:var(--fh-font-mono,ui-monospace,monospace);font-size:var(--fh-fs-xs);line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere}
-.bt-reload{float:right;display:inline-flex;margin:-2px -4px 2px 8px;padding:3px;border:0;border-radius:var(--fh-radius-card);background:none;color:var(--fh-fg-dim);cursor:pointer}
+.bt-pre{margin:4px 0 0;max-height:min(32vh,280px);overflow:auto;padding:6px 8px;border-radius:var(--fh-radius-card);background:var(--fh-bg-code);font-family:var(--fh-font-mono,ui-monospace,monospace);font-size:var(--fh-fs-xs);line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere}
+.bt-reload{float:right;display:inline-flex;margin:-2px 0 2px 8px;padding:3px;border:0;border-radius:var(--fh-radius-card);background:none;color:var(--fh-fg-dim);cursor:pointer}
 .bt-out .bt-pre{clear:both}
 .bt-reload:hover{background:var(--fh-hover);color:var(--fh-fg)}
 .bt-reload .ic{width:13px;height:13px}
-@media (max-width:640px){.bt .sa-m{max-width:42vw;overflow:hidden;text-overflow:ellipsis}.bt-stop span{display:none}}
 /* A message's buttons, drawn as a menu — see menu() in the script for why a grid, and why sized
    from the widest label. The 50% term is the two-column floor, and it gives up a whole gap rather
    than half of one: two halves plus a gap is a pixel over the row, and the floor quietly becomes
@@ -465,8 +447,9 @@ label.ask-o:has(:focus-visible),.ask-ck:has(:focus-visible){outline:1px solid va
 .wb-topic-editor .wb-topic-log,
 .wb-topic-editor #log{max-width:none;width:100%;margin:0;padding:22px max(24px,calc((100% - 760px)/2)) 12px;contain:strict}
 .wb-topic-editor .m{margin:0 0 16px}
-.wb-topic-editor .m.own{width:fit-content;max-width:78%;margin-left:auto;background:var(--fh-own-m);border:0;border-radius:18px 18px 4px 18px;padding:9px 14px;color:var(--fh-fg-hi)}
-.wb-topic-editor .m.own .t{text-align:right}
+.wb-topic-editor .m.own{width:fit-content;max-width:78%;margin-left:auto;margin-bottom:36px;background:var(--fh-own-m);border:0;border-radius:18px 18px 4px 18px;padding:9px 14px;color:var(--fh-fg-hi)}
+/* Under the bubble, in the 20px its margin-bottom adds. */
+.wb-topic-editor .m.own>.t{position:absolute;top:100%;right:4px;margin-top:4px;line-height:16px;white-space:nowrap}
 .wb-topic-editor .sk.own{width:60%;margin-left:auto;background:var(--fh-own-m);border:0;border-radius:18px 18px 4px 18px}
 .wb-topic-editor .m .t{font-size:var(--fh-fs-xs);color:var(--fh-fg-dim);margin-top:4px}
 .wb-topic-editor .b :not(pre)>code{background:var(--fh-bg-code);font-size:var(--fh-fs-sm);padding:1px 4px;border-radius:3px}
@@ -513,8 +496,7 @@ label.ask-o:has(:focus-visible),.ask-ck:has(:focus-visible){outline:1px solid va
 .wb-topic-editor .tl-s .ic-cross{color:var(--fh-err)}
 .wb-topic-editor .tl:hover{background:var(--fh-hover);color:var(--fh-fg)}
 .wb-topic-editor .tl.open{display:block;padding:6px 10px}
-.wb-topic-editor .sa .tools{padding:0;border-top:1px solid var(--fh-line)}
-.wb-topic-editor .sa .tl{margin:0;background:transparent}
+.wb-topic-editor .sa .tl{margin:0;padding-left:0;padding-right:0;border:0;background:transparent}
 .wb-topic-editor .tc{margin-top:8px;border:1px solid var(--fh-line);border-radius:var(--fh-radius-card);padding:7px 10px;font-size:var(--fh-fs-sm);display:flex;flex-wrap:wrap;gap:10px;align-items:center;background:var(--fh-bg-side)}
 .wb-topic-editor .tc button,
 .wb-topic-editor .tc .tc-summary{padding:0;border:0;background:none;color:var(--fh-fg);font-size:var(--fh-fs-sm);gap:8px}
@@ -596,26 +578,24 @@ label.ask-o:has(:focus-visible),.ask-ck:has(:focus-visible){outline:1px solid va
   .wb-topic-editor #log{padding:14px 16px 18px}
   .wb-topic-editor .wb-topic-fork-note{padding:8px 16px;font-size:var(--fh-fs-ui)}
   .wb-topic-editor .m{font-size:var(--fh-fs-body);line-height:1.55;margin-bottom:18px}
-  .wb-topic-editor .m.own{max-width:86%}
-  /* Reserve bottom room under own bubble only while its action bar is revealed. */
+  .wb-topic-editor .m.own{max-width:86%;margin-bottom:38px}
+  /* Reserve room under own bubble's time only while its action bar is revealed. */
   .wb-topic-editor .m.own.actions-open:has(>.msg-actions),
-  .wb-topic-editor .m.own:focus-within:has(>.msg-actions){margin-bottom:54px}
+  .wb-topic-editor .m.own:focus-within:has(>.msg-actions){margin-bottom:74px}
   .wb-topic-editor .msg-actions{width:fit-content;flex-wrap:nowrap;white-space:nowrap}
-  .wb-topic-editor .m.own>.msg-actions{position:absolute;top:calc(100% + 4px);right:0;left:auto;margin-top:0;width:max-content}
+  .wb-topic-editor .m.own>.msg-actions{position:absolute;top:calc(100% + 24px);right:0;left:auto;margin-top:0;width:max-content}
   .wb-topic-editor .msg-act-btn{flex:none;width:28px;height:26px}
   .wb-topic-editor .b>.tools{border-radius:8px}
   .wb-topic-editor .tl{padding:4px 10px;font-size:var(--fh-fs-sm);line-height:1.45}
-  .wb-topic-editor .sa,
-  .wb-topic-editor .sa-mark{border-radius:10px}
-  .wb-topic-editor .sa-h{padding:9px 12px;font-size:var(--fh-fs-ui)}
-  .wb-topic-editor .sa-mark{padding:7px 12px}
+  .wb-topic-editor .sa-h{padding:6px 0}
+  .bt-stop{justify-content:flex-end;width:28px;height:32px}
   .wb-topic-editor .tc{border-radius:10px;padding:11px 12px;font-size:var(--fh-fs-ui)}
   .wb-topic-editor .tc button,
   .wb-topic-editor .tc .tc-summary{font-size:var(--fh-fs-ui)}
   .wb-topic-editor .launch-wd{margin-top:12px}
 }
 @media (max-width: 640px) and (hover: hover) {
-  .wb-topic-editor .m.own:hover:has(>.msg-actions){margin-bottom:54px}
+  .wb-topic-editor .m.own:hover:has(>.msg-actions){margin-bottom:74px}
 }
 
 .wb-topic-editor .wb-topic-log,

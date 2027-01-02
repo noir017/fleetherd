@@ -221,7 +221,7 @@ describe('Super Agent S06: offline proxy approval, presence merging, immediate r
       isPrivateAgent,
     });
 
-    const deliveredMessages: Array<{ topicId: string; text: string }> = [];
+    const deliveredMessages: Array<{ topicId: string; text: string; source: string }> = [];
     const dutyPrompts: Array<{ topicId: string; text: string }> = [];
     let closed = false;
     let turnSeq = 0;
@@ -313,8 +313,8 @@ describe('Super Agent S06: offline proxy approval, presence merging, immediate r
           resolveTopicTarget: (ref) => registry.resolveTopicTarget(ref),
           readTopicHistory: (key, opts) =>
             history.read(key, { ...(opts.since !== undefined ? { since: opts.since } : {}), limit: opts.limit }),
-          deliverToTopic: async ({ key, text }) => {
-            deliveredMessages.push({ topicId: key, text });
+          deliverToTopic: async ({ key, text, source }) => {
+            deliveredMessages.push({ topicId: key, text, source });
             return 'started';
           },
           humanPresence: presence,
@@ -501,7 +501,7 @@ describe('Super Agent S06: offline proxy approval, presence merging, immediate r
       // 5. 09:31 — Cross-device return on IM (Telegram) immediately revokes unused proxy eligibility & emits 1 handover report.
       now += 60_000;
       presence.recordHumanActivity({ source: 'im:message', platform: 'telegram', actorId: 'user-1' });
-      await waitUntil(() => deliveredMessages.some((m) => m.text.includes('离线回归交接')));
+      await waitUntil(() => deliveredMessages.some((m) => m.source === 'super-agent:handover'));
 
       // Late duty_proxy decision after user returned must fail closed with human_online.
       const lateDuty = (await call('permission.decide', {
@@ -519,7 +519,7 @@ describe('Super Agent S06: offline proxy approval, presence merging, immediate r
       now += 1000;
       presence.recordHumanActivity({ source: 'webui:keyboard', platform: 'web', actorId: 'user-1' });
       await new Promise((r) => setTimeout(r, 150));
-      expect(deliveredMessages.filter((m) => m.text.includes('离线回归交接'))).toHaveLength(1);
+      expect(deliveredMessages.filter((m) => m.source === 'super-agent:handover')).toHaveLength(1);
 
       // 6. Chat-only permanent option attempt must fail closed; single-use chat_user settles once.
       // 6a. Without an active human-prompted turn (idle), chat_user MUST fail closed with not_human_turn
@@ -799,9 +799,11 @@ describe('Super Agent S06: offline proxy approval, presence merging, immediate r
 
       now += 60_000;
       presence.recordHumanActivity({ source: 'im:message', platform: 'telegram', actorId: 'user-1' });
-      await waitUntil(() => deliveredMessages.filter((m) => m.text.includes('离线回归交接')).length === 2);
-      const handover2 = deliveredMessages.filter((m) => m.text.includes('离线回归交接'))[1]!;
-      expect(handover2.text).toContain(reqProxyLive);
+      await waitUntil(() => deliveredMessages.filter((m) => m.source === 'super-agent:handover').length === 2);
+      const handover2 = deliveredMessages.filter((m) => m.source === 'super-agent:handover')[1]!;
+      expect(handover2.text).toContain('safe test run in work session');
+      expect(handover2.text).not.toContain(reqProxyLive);
+      expect(handover2.text).not.toContain('settled');
 
       // 8. Disable proxy via settings -> verify duty_proxy fails closed with proxy_disabled;
       //    then disable super-agent cleanly and verify ordinary topic permission & non-super-agent boundaries remain intact.

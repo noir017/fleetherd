@@ -64,11 +64,13 @@ type CardOpenView struct {
 // CardAction is a button on a card. With OpenView set the Web UI opens that view itself and no
 // card.action event is delivered.
 type CardAction struct {
-	ID       string          `json:"id"`
-	Label    string          `json:"label"`
-	Style    CardActionStyle `json:"style,omitempty"`
-	Disabled bool            `json:"disabled,omitempty"`
-	OpenView *CardOpenView   `json:"openView,omitempty"`
+	ID    string `json:"id"`
+	Label string `json:"label"`
+	// LabelLocalized, when set, is sent instead of Label.
+	LabelLocalized *LocalizedText  `json:"-"`
+	Style          CardActionStyle `json:"style,omitempty"`
+	Disabled       bool            `json:"disabled,omitempty"`
+	OpenView       *CardOpenView   `json:"openView,omitempty"`
 }
 
 type CardChoiceOption struct {
@@ -115,21 +117,25 @@ type CardSummary struct {
 }
 
 type PostCardParams struct {
-	OperationID   string        `json:"operationId"`
-	TopicID       string        `json:"topicId"`
-	CardKey       string        `json:"cardKey,omitempty"`
-	Title         string        `json:"title"`
-	Subtitle      string        `json:"subtitle,omitempty"`
-	Body          string        `json:"body,omitempty"`
-	Icon          string        `json:"icon,omitempty"`
-	Tone          CardTone      `json:"tone,omitempty"`
-	Badge         string        `json:"badge,omitempty"`
-	Rows          []CardRow     `json:"rows,omitempty"`
-	Actions       []CardAction  `json:"actions,omitempty"`
-	Form          *CardFormSpec `json:"form,omitempty"`
-	StatusText    string        `json:"statusText,omitempty"`
-	Persistent    *bool         `json:"persistent,omitempty"`
-	CloseOnAction *bool         `json:"closeOnAction,omitempty"`
+	OperationID string `json:"operationId"`
+	TopicID     string `json:"topicId"`
+	CardKey     string `json:"cardKey,omitempty"`
+	Title       string `json:"title"`
+	// TitleLocalized, when set, is sent instead of Title.
+	TitleLocalized *LocalizedText `json:"-"`
+	Subtitle       string         `json:"subtitle,omitempty"`
+	Body           string         `json:"body,omitempty"`
+	Icon           string         `json:"icon,omitempty"`
+	Tone           CardTone       `json:"tone,omitempty"`
+	Badge          string         `json:"badge,omitempty"`
+	Rows           []CardRow      `json:"rows,omitempty"`
+	Actions        []CardAction   `json:"actions,omitempty"`
+	Form           *CardFormSpec  `json:"form,omitempty"`
+	StatusText     string         `json:"statusText,omitempty"`
+	// StatusTextLocalized, when set, is sent instead of StatusText.
+	StatusTextLocalized *LocalizedText `json:"-"`
+	Persistent          *bool          `json:"persistent,omitempty"`
+	CloseOnAction       *bool          `json:"closeOnAction,omitempty"`
 }
 
 type PostCardResult struct {
@@ -138,18 +144,22 @@ type PostCardResult struct {
 }
 
 type UpdateCardParams struct {
-	OperationID string        `json:"operationId"`
-	CardID      string        `json:"cardId"`
-	Title       string        `json:"title,omitempty"`
-	Subtitle    string        `json:"subtitle,omitempty"`
-	Body        string        `json:"body,omitempty"`
-	Icon        string        `json:"icon,omitempty"`
-	Tone        CardTone      `json:"tone,omitempty"`
-	Badge       string        `json:"badge,omitempty"`
-	Rows        []CardRow     `json:"rows,omitempty"`
-	Actions     []CardAction  `json:"actions,omitempty"`
-	Form        *CardFormSpec `json:"form,omitempty"`
-	StatusText  string        `json:"statusText,omitempty"`
+	OperationID string `json:"operationId"`
+	CardID      string `json:"cardId"`
+	Title       string `json:"title,omitempty"`
+	// TitleLocalized, when set, is sent instead of Title.
+	TitleLocalized *LocalizedText `json:"-"`
+	Subtitle       string         `json:"subtitle,omitempty"`
+	Body           string         `json:"body,omitempty"`
+	Icon           string         `json:"icon,omitempty"`
+	Tone           CardTone       `json:"tone,omitempty"`
+	Badge          string         `json:"badge,omitempty"`
+	Rows           []CardRow      `json:"rows,omitempty"`
+	Actions        []CardAction   `json:"actions,omitempty"`
+	Form           *CardFormSpec  `json:"form,omitempty"`
+	StatusText     string         `json:"statusText,omitempty"`
+	// StatusTextLocalized, when set, is sent instead of StatusText.
+	StatusTextLocalized *LocalizedText `json:"-"`
 }
 
 type CloseCardParams struct {
@@ -157,6 +167,8 @@ type CloseCardParams struct {
 	CardID      string    `json:"cardId"`
 	State       CardState `json:"state,omitempty"`
 	StatusText  string    `json:"statusText,omitempty"`
+	// StatusTextLocalized, when set, is sent instead of StatusText.
+	StatusTextLocalized *LocalizedText `json:"-"`
 }
 
 type GetCardParams struct {

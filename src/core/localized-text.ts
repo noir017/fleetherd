@@ -1,6 +1,6 @@
-export type LocalizedTextMap = Readonly<{ default: string } & Record<string, string>>;
+import type { LocalizedText, LocalizedTextMap } from '../types.js';
 
-export type LocalizedText = string | LocalizedTextMap;
+export type { LocalizedText, LocalizedTextMap };
 
 export const LOCALE_TAG_RE = /^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/;
 

@@ -1270,9 +1270,14 @@ export type AskCardState = 'open' | 'answered' | 'timeout' | 'replaced' | 'withd
 
 // ───────────────────────── Declarative plugin cards (R01) ─────────────────────────
 
+/** A text in several languages, by BCP-47 tag; `core/localized-text.ts` reads it. */
+export type LocalizedTextMap = Readonly<{ default: string } & Record<string, string>>;
+export type LocalizedText = string | LocalizedTextMap;
+
 export const PLUGIN_CARD_ICONS = [
   'bell',
   'bolt',
+  'browser',
   'check',
   'clock',
   'done',
@@ -1305,7 +1310,7 @@ export interface PluginCardOpenView {
 
 export interface PluginCardAction {
   id: string;
-  label: string;
+  label: LocalizedText;
   style?: 'primary' | 'secondary' | 'danger';
   disabled?: boolean;
   /** The page opens this view itself: no `card.action`, and the card does not wait for the person. */
@@ -1329,7 +1334,7 @@ export interface PluginCard {
   cardId: string;
   pluginId: string;
   pluginName?: string;
-  title: string;
+  title: LocalizedText;
   subtitle?: string;
   body?: string;
   icon?: PluginCardIcon;
@@ -1338,7 +1343,7 @@ export interface PluginCard {
   rows?: PluginCardRow[];
   actions?: PluginCardAction[];
   form?: PluginCardForm;
-  statusText?: string;
+  statusText?: LocalizedText;
   state: PluginCardState;
   version: number;
 }

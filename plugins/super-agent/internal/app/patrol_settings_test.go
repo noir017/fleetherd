@@ -32,12 +32,17 @@ type fakeGateway struct {
 	dutySends      []sdk.SendTopicMessageParams
 	deliveries     []sdk.DeliverTopicMessageParams
 	ensureCalls    []sdk.EnsureTopicParams
+	openCalls      []sdk.OpenWorkSessionParams
+	ensureFailLeft int
+	onNewApp       func(a *App)
 	triggerUpserts []sdk.UpsertTriggerParams
 	triggerPauses  []sdk.MutateTriggerParams
 	onAgentsHealth func()
 	listPageMax    int
 	listCalls      []sdk.ListTopicsParams
 	failListOnce   bool
+	presenceFn     func(sdk.GetHumanPresenceParams) sdk.HumanPresenceSnapshot
+	pendingPermsFn func() []sdk.PendingPermissionView
 
 	gwToPlugin *io.PipeWriter
 	pluginToGw *io.PipeReader
@@ -110,6 +115,12 @@ func (g *fakeGateway) startApp(
 	g.pluginToGw = pr2
 
 	a := New(io.Discard)
+	g.mu.Lock()
+	onNewApp := g.onNewApp
+	g.mu.Unlock()
+	if onNewApp != nil {
+		onNewApp(a)
+	}
 	p, err := sdk.NewPlugin(sdk.Options{
 		Reader:        pr1,
 		Writer:        pw2,
@@ -314,7 +325,23 @@ func (g *fakeGateway) handlePluginRPC(frame map[string]any) {
 		_ = json.Unmarshal(paramsBytes, &p)
 		g.mu.Lock()
 		g.ensureCalls = append(g.ensureCalls, p)
+		shouldFail := false
+		if g.ensureFailLeft > 0 {
+			g.ensureFailLeft--
+			shouldFail = true
+		}
 		g.mu.Unlock()
+		if shouldFail {
+			g.writeJSON(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      id,
+				"error": map[string]any{
+					"code":    sdk.ErrCodeInternalError,
+					"message": "temporary ensure primary failure",
+				},
+			})
+			return
+		}
 		reply(sdk.EnsureTopicResult{
 			Topic: sdk.TopicSummary{
 				TopicID: "web:main/primary",
@@ -447,6 +474,9 @@ func (g *fakeGateway) handlePluginRPC(frame map[string]any) {
 	case sdk.MethodTopicsOpen:
 		var p sdk.OpenWorkSessionParams
 		_ = json.Unmarshal(paramsBytes, &p)
+		g.mu.Lock()
+		g.openCalls = append(g.openCalls, p)
+		g.mu.Unlock()
 		reply(sdk.OpenWorkSessionResult{
 			Topic: sdk.TopicSummary{
 				TopicID:       "web:main/duty",
@@ -474,7 +504,25 @@ func (g *fakeGateway) handlePluginRPC(frame map[string]any) {
 	case sdk.MethodTopicsReset:
 		reply(map[string]any{"topicId": "web:main/duty", "generation": 1})
 	case sdk.MethodTopicsPresence:
-		reply(map[string]any{"online": true})
+		var p sdk.GetHumanPresenceParams
+		_ = json.Unmarshal(paramsBytes, &p)
+		g.mu.Lock()
+		fn := g.presenceFn
+		g.mu.Unlock()
+		if fn != nil {
+			reply(fn(p))
+		} else {
+			reply(map[string]any{"online": true})
+		}
+	case sdk.MethodTopicsPermissions:
+		g.mu.Lock()
+		fn := g.pendingPermsFn
+		g.mu.Unlock()
+		var perms []sdk.PendingPermissionView
+		if fn != nil {
+			perms = fn()
+		}
+		reply(sdk.ListPendingPermissionsResult{Permissions: perms})
 	case sdk.MethodTriggersUpsert:
 		var p sdk.UpsertTriggerParams
 		_ = json.Unmarshal(paramsBytes, &p)

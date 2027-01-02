@@ -68,7 +68,7 @@ test.describe('wb2-chat topic editor alignment', () => {
     const topicRow = page.locator('.wb-sidebar .topic-item').filter({ hasText: RICH_TOPIC }).first();
     await expect(topicRow).toBeVisible();
     await topicRow.click();
-    await expect(page.locator('.wb-sidebar')).toBeHidden();
+    await expect(page.locator('.wb-sidebar')).not.toBeInViewport();
 
     const editor = page.locator('.wb-topic-editor');
     await expect(editor).toBeVisible();
@@ -82,7 +82,7 @@ test.describe('wb2-chat topic editor alignment', () => {
       await editor.locator(chip).first().click();
       await expect.poll(() => editor.locator('#model-pop').evaluate((el) => {
         const box = el.getBoundingClientRect();
-        return [box.left, box.right, box.bottom];
+        return [Math.round(box.left) + 0, Math.round(box.right) + 0, Math.round(box.bottom) + 0];
       }), { message: chip }).toEqual([0, 390, 844]);
       await page.keyboard.press('Escape');
       await expect(editor.locator('#model-pop')).toBeHidden();

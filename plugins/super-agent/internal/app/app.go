@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	sdk "github.com/noir017/fleetherd/sdk/go"
 
@@ -23,6 +24,8 @@ const (
 	PluginVersion   = "0.1.0"
 	PrimaryTopicKey = "main"
 )
+
+var appBootSeq atomic.Int64
 
 // RequiredCapabilities are capabilities super-agent must have to operate.
 var RequiredCapabilities = []string{
@@ -52,14 +55,22 @@ type App struct {
 	fallbackAgent string
 	primaryTopic  *sdk.TopicSummary
 	instructions  sdk.ActiveInstructionsView
+	bootID        string
 	ensureSeq     atomic.Int64
 	readyOnce     sync.Once
 	readyCh       chan struct{}
+	stopOnce      sync.Once
+	stopCh        chan struct{}
 	earlyTurnEnds map[string]sdk.TopicTurnRecord
 
 	cfgSyncMu sync.Mutex
 	patrolMu  sync.Mutex
 	watchMu   sync.Mutex
+
+	primaryRetryMu   sync.Mutex
+	primaryRetryOn   bool
+	primaryRetryBase time.Duration
+	notifyFlushMu    sync.Mutex
 
 	primaryInboundMu  sync.Mutex
 	primaryDispatched map[string]bool
@@ -73,6 +84,8 @@ type App struct {
 	pausedAll       bool
 	dutyControl     string
 	patrolTriggerID string
+	archiveTriggerArmed bool
+	archiveTriggerCron  string
 
 	presenceMu sync.Mutex
 }
@@ -82,10 +95,13 @@ func New(stderr io.Writer) *App {
 	if stderr == nil {
 		stderr = os.Stderr
 	}
+	bootN := appBootSeq.Add(1)
 	return &App{
 		stderr:        stderr,
 		cfg:           config.Defaults(),
+		bootID:        fmt.Sprintf("%x-%d", time.Now().UnixNano(), bootN),
 		readyCh:       make(chan struct{}),
+		stopCh:        make(chan struct{}),
 		earlyTurnEnds: make(map[string]sdk.TopicTurnRecord),
 	}
 }
@@ -208,16 +224,23 @@ func (a *App) Start(ctx context.Context, p *sdk.Plugin) {
 
 	a.refreshInstructions(ctx)
 	a.refreshFallbackAgent(ctx)
-	a.ensurePrimaryTopic(ctx)
+	primaryReady := a.ensurePrimaryTopic(ctx)
 	a.subscribeTopicEvents(ctx)
-	a.replayPendingPrimaryInbounds(ctx)
 	a.reconcileOnStart(ctx)
 	a.initDuty(ctx)
+	if primaryReady {
+		a.onPrimaryTopicReady(ctx)
+	}
 }
 
 // Stop cleanly closes the SQLite store.
 func (a *App) Stop() {
 	a.readyOnce.Do(func() { close(a.readyCh) })
+	a.stopOnce.Do(func() {
+		if a.stopCh != nil {
+			close(a.stopCh)
+		}
+	})
 	a.mu.Lock()
 	st := a.st
 	a.st = nil
@@ -243,12 +266,17 @@ func (a *App) handleSettingsChanged(ctx context.Context, raw json.RawMessage) (a
 		return map[string]any{"applied": false, "revision": prev.Revision}, nil
 	}
 
-	if prev.Main != nextCfg.Main || prev.PrimaryTitle != nextCfg.PrimaryTitle {
-		a.ensurePrimaryTopic(ctx)
+	if prev.Main != nextCfg.Main || prev.PrimaryTitle != nextCfg.PrimaryTitle || a.primaryTopicID() == "" {
+		if a.ensurePrimaryTopic(ctx) {
+			a.onPrimaryTopicReady(ctx)
+		}
 	}
 	if prev.Runtime.PatrolIntervalMinutes != nextCfg.Runtime.PatrolIntervalMinutes ||
 		prev.Subscriptions.PatrolEnabled != nextCfg.Subscriptions.PatrolEnabled {
 		a.syncPatrolState(ctx, !prev.Subscriptions.PatrolEnabled && nextCfg.Subscriptions.PatrolEnabled)
+	}
+	if prev.Runtime.PatrolIntervalMinutes != nextCfg.Runtime.PatrolIntervalMinutes {
+		a.syncArchiveSweepTrigger(ctx)
 	}
 	if prev.Collaboration.DefaultDepth != nextCfg.Collaboration.DefaultDepth {
 		a.invalidateOnGlobalDepthDrop(ctx, prev.Collaboration.DefaultDepth, nextCfg.Collaboration.DefaultDepth)
@@ -317,7 +345,7 @@ func (a *App) refreshFallbackAgent(ctx context.Context) {
 	}
 }
 
-func (a *App) ensurePrimaryTopic(ctx context.Context) {
+func (a *App) ensurePrimaryTopic(ctx context.Context) bool {
 	a.cfgSyncMu.Lock()
 	defer a.cfgSyncMu.Unlock()
 
@@ -329,16 +357,25 @@ func (a *App) ensurePrimaryTopic(ctx context.Context) {
 	a.mu.RUnlock()
 
 	if p == nil || !p.HasCapability(sdk.CapabilityTopicsManage) {
-		return
+		return false
 	}
 	roles := cfg.ResolveRoles(fallback)
 	if roles.Main.Agent == "" {
-		return
+		a.refreshFallbackAgent(ctx)
+		a.mu.RLock()
+		cfg = a.cfg
+		fallback = a.fallbackAgent
+		a.mu.RUnlock()
+		roles = cfg.ResolveRoles(fallback)
+		if roles.Main.Agent == "" {
+			a.logf("ensure primary topic deferred: no main agent available")
+			a.schedulePrimaryRetry()
+			return false
+		}
 	}
 	pinned := true
-	seq := a.ensureSeq.Add(1)
 	res, err := p.EnsureTopic(ctx, sdk.EnsureTopicParams{
-		OperationID: fmt.Sprintf("super-agent:ensure-main:rev-%d:%d", cfg.Revision, seq),
+		OperationID: a.nextOpID("ensure-main"),
 		Key:         PrimaryTopicKey,
 		Role:        sdk.ManagedTopicRolePrimary,
 		AgentID:     roles.Main.Agent,
@@ -349,7 +386,8 @@ func (a *App) ensurePrimaryTopic(ctx context.Context) {
 	})
 	if err != nil {
 		a.logf("ensure primary topic failed: %v", err)
-		return
+		a.schedulePrimaryRetry()
+		return false
 	}
 	topic := res.Topic
 	a.mu.Lock()
@@ -358,6 +396,78 @@ func (a *App) ensurePrimaryTopic(ctx context.Context) {
 	if st != nil {
 		_ = st.SetMeta(ctx, "primary_topic_id", topic.TopicID)
 	}
+	return true
+}
+
+func (a *App) onPrimaryTopicReady(ctx context.Context) {
+	if a.primaryTopicID() == "" {
+		return
+	}
+	a.replayPendingPrimaryInbounds(ctx)
+	a.flushPendingNotifications(ctx)
+	a.syncExistingDutyTopic(ctx)
+	_, _ = a.drainDutyQueue(ctx, 0)
+}
+
+func (a *App) schedulePrimaryRetry() {
+	p := a.currentPlugin()
+	if p == nil || !p.HasCapability(sdk.CapabilityTopicsManage) {
+		return
+	}
+	a.primaryRetryMu.Lock()
+	if a.primaryRetryOn {
+		a.primaryRetryMu.Unlock()
+		return
+	}
+	a.primaryRetryOn = true
+	base := a.primaryRetryBase
+	a.primaryRetryMu.Unlock()
+
+	if base <= 0 {
+		base = time.Second
+	}
+	maxDelay := 30 * time.Second
+	if a.primaryRetryBase > 0 && base*8 < maxDelay {
+		maxDelay = base * 8
+	}
+
+	go func() {
+		defer func() {
+			a.primaryRetryMu.Lock()
+			a.primaryRetryOn = false
+			a.primaryRetryMu.Unlock()
+		}()
+		delay := base
+		for {
+			if a.primaryTopicID() != "" {
+				return
+			}
+			timer := time.NewTimer(delay)
+			select {
+			case <-a.stopCh:
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+			if a.primaryTopicID() != "" {
+				return
+			}
+			retryCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			ok := a.ensurePrimaryTopic(retryCtx)
+			if ok {
+				a.onPrimaryTopicReady(retryCtx)
+				cancel()
+				return
+			}
+			cancel()
+			if delay < maxDelay {
+				delay *= 2
+				if delay > maxDelay {
+					delay = maxDelay
+				}
+			}
+		}
+	}()
 }
 
 func (a *App) waitReady(ctx context.Context) {

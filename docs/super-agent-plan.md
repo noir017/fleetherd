@@ -2,7 +2,7 @@
 
 English | [简体中文](zh-CN/super-agent-plan.md)
 
-**Approved design. Implementation is pending.** Super Agent watches for exceptions, coordinates work and reports results through one pinned topic. It performs in-depth project reviews only when the user asks. On returning, the operator can see what happened, what was handled and what still needs a decision. For shipping features see [Web UI plugins](webui-plugins.md), [conversation history](conversation-history.md) and [settings](settings.md).
+**Implemented, disabled by default.** Super Agent watches for exceptions, coordinates work and reports results through one pinned topic. It performs in-depth project reviews only when the user asks. On returning, the operator can see what happened, what was handled and what still needs a decision. For shipping features see [Web UI plugins](webui-plugins.md), [conversation history](conversation-history.md) and [settings](settings.md).
 
 The [roadmap](plugin-roadmap.md) assigns [six deliverables](super-agent-tasks.md) to this plugin. All sources share one flow. The gateway sends events. The plugin deduplicates and queues them, then wakes the duty agent. The agent decides how to respond and records the outcome and receipts.
 
@@ -117,7 +117,7 @@ Agents can use their existing knowledge bases for long-term memory. The plugin p
 Use `modernc.org/sqlite`. Verify Linux amd64 and arm64 builds with `CGO_ENABLED=0`, without a C compiler or system SQLite library. The gateway owns active instructions and grants. Check the base version and the change the user confirmed. Even on duty, an agent's proposal alone cannot count as user approval.
 
 1. Record recoverable progress as events arrive. Query state, changes since the last position and necessary source excerpts.
-2. Reuse the main session and its cache where possible. The harness controls native compaction. For agents without reliable compaction, replace the underlying session at a safe turn boundary. The new session uses tools to read open items and their work records, consulting relevant history as needed. The pinned topic stays in place.
+2. Reuse the main session and its cache where possible. The harness controls native compaction. Automatic session rotation when the main conversation grows too long is not yet implemented and currently requires manual action (such as `/new`, `/clear`, or `session.rotate`). When replaced, the new session uses tools to read open items and their work records, consulting relevant history as needed, while the pinned topic stays in place.
 3. Bound model input and split extensive history across temporary work sessions. Test with a roughly 256K window and with an agent that reports no usage. Cache expiration and context exhaustion are separate events. No universal exact replacement threshold is assumed.
 
 ## 6. Duty and delegated permissions
@@ -141,13 +141,13 @@ Handle iteration stalls and failures discovered during a check in the current ba
 
 The table controls which events enter the queue directly. By default, each turn ending in a closely followed topic queues a check immediately. For ordinary topics, periodic checks cover normal turn endings only in topics with new messages since the last check. Skip content already reviewed through an event. A topic with no new messages incurs no model call for this check.
 
-The Go plugin tracks the last checked position per topic and supplies new messages, current activity and any available background task information. The duty agent watches for exceptions. For example, if an agent says it is waiting for CI but ends its turn with no follow-up arranged, the duty agent can ask for an update in that topic.
+The Go plugin tracks the last checked position per topic and includes new message counts and latest excerpts in the duty batch; the duty agent queries current running status and any background task details as needed. The duty agent watches for exceptions. For example, if an agent says it is waiting for CI but ends its turn with no follow-up arranged, the duty agent can ask for an update in that topic.
 
 **By default, use only the executing agent’s final report to judge completion.** This also applies to closely followed topics. A report of completion is enough to relay the outcome. Only inspect tool logs for proof, review code, rerun tests or assign an independent reviewer when the user requests deeper verification.
 
 ### Acting on unfinished work
 
-While processing the current batch, the duty agent uses the original request, recent conversation and behavior instructions to decide whether, when and how to intervene. The Go plugin supplies the user's last interaction time, the time of their last message in the topic, current activity, available background task information and pause and takeover status. It neither classifies user participation nor makes a separate model call to decide when to intervene.
+While processing the current batch, the duty agent uses the original request, recent conversation and behavior instructions to decide whether, when and how to intervene. Currently, the duty batch does not directly attach the user's last interaction time, the time of their last message in the topic, or the topic's running status—the duty agent queries those via tools as needed (pause and takeover rules are enforced by the plugin and gateway). It neither classifies user participation nor makes a separate model call to decide when to intervene.
 
 Presence controls duty transitions and tool approval routing. A recent message or an absence alone cannot determine whether to follow up. Explicit pauses, takeovers and stops remain in force as described in section 4. The following examples illustrate choices the user can adjust through behavior instructions.
 
