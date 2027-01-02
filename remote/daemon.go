@@ -200,13 +200,20 @@ func (d *daemon) ensurePluginCliEnv() error {
 		"  fi\n" +
 		"  unset _FLEETHERD_BASH_ENV_ACTIVE\n" +
 		"fi\n" +
-		"case \"${PATH:-}:\" in\n" +
-		"  " + bDir + ":" + pBin + ":*) ;;\n" +
-		"  *)\n" +
-		"    case \":${PATH:-}:\" in *:" + pBin + ":*) ;; *) PATH=" + pBin + "\"${PATH:+:$PATH}\" ;; esac\n" +
-		"    case \"${PATH:-}:\" in " + bDir + ":*) ;; *) PATH=" + bDir + "\"${PATH:+:$PATH}\" ;; esac\n" +
-		"    ;;\n" +
-		"esac\n" +
+		"_fh_path_new=" + bDir + ":" + pBin + "\n" +
+		"if [ -n \"${PATH:-}\" ]; then\n" +
+		"  _fh_path_rest=\"${PATH}:\"\n" +
+		"  while [ -n \"$_fh_path_rest\" ]; do\n" +
+		"    _fh_path_seg=\"${_fh_path_rest%%:*}\"\n" +
+		"    _fh_path_rest=\"${_fh_path_rest#*:}\"\n" +
+		"    if [ \"$_fh_path_seg\" != " + bDir + " ] && [ \"$_fh_path_seg\" != " + pBin + " ]; then\n" +
+		"      _fh_path_new=\"${_fh_path_new}:${_fh_path_seg}\"\n" +
+		"    fi\n" +
+		"  done\n" +
+		"  unset _fh_path_rest _fh_path_seg\n" +
+		"fi\n" +
+		"PATH=\"$_fh_path_new\"\n" +
+		"unset _fh_path_new\n" +
 		"export PATH\n"
 	if existing, err := os.ReadFile(d.envFile); err == nil && string(existing) == content {
 		return nil
