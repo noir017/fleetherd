@@ -71,6 +71,8 @@ type fakeGateway struct {
 	cardHook     func(p sdk.PostCardParams) error
 	statusCalls  []sdk.SetTopicStatusParams
 	statusErr    func(p sdk.SetTopicStatusParams) error
+	notifyCalls  []sdk.NotifyParams
+	notifyHook   func(p sdk.NotifyParams) error
 	openHook     func(p sdk.OpenWorkSessionParams) error
 	ensureHook   func(p sdk.EnsureTopicParams) error
 	sendHook     func(p sdk.SendTopicMessageParams) error
@@ -880,6 +882,29 @@ func (g *fakeGateway) SetTopicStatus(_ context.Context, p sdk.SetTopicStatusPara
 	}
 	tp.status = next
 	return sdk.SetTopicStatusResult{TopicID: p.TopicID, Status: next, Changed: true}, nil
+}
+
+func (g *fakeGateway) Notify(_ context.Context, p sdk.NotifyParams) (sdk.NotifyResult, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.notifyHook != nil {
+		if err := g.notifyHook(p); err != nil {
+			return sdk.NotifyResult{}, err
+		}
+	}
+	if prev, ok := g.ledger["notify:"+p.OperationID]; ok {
+		return prev.(sdk.NotifyResult), nil
+	}
+	g.notifyCalls = append(g.notifyCalls, p)
+	res := sdk.NotifyResult{OK: true, ID: p.ID, Pushed: p.Push == nil || *p.Push}
+	g.ledger["notify:"+p.OperationID] = res
+	return res, nil
+}
+
+func (g *fakeGateway) notifiedCalls() []sdk.NotifyParams {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return append([]sdk.NotifyParams(nil), g.notifyCalls...)
 }
 
 func (g *fakeGateway) controlCalls() []sdk.ControlTopicParams {

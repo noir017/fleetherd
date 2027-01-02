@@ -57,6 +57,7 @@ export interface WebuiEvents {
   'theme.change': { readonly theme: string };
   'gatewayPlugins.changed': undefined;
   'gatewayPlugins.entriesChanged': undefined;
+  'gatewayPlugins.notificationsChanged': undefined;
   'gatewayPlugins.viewEvent': {
     readonly instance: string;
     readonly plugin: string;

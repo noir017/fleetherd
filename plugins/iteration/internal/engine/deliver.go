@@ -499,6 +499,9 @@ func (e *Engine) finishIfDone(ctx context.Context, it store.Iteration) error {
 		if err := tx.UpdateIteration(ctx, it.ID, u); err != nil {
 			return err
 		}
+		if err := enqueueCompletionNotify(ctx, tx, cur, "completed", countDone(now), len(now)); err != nil {
+			return err
+		}
 		ended = true
 		_, err = tx.Record(ctx, store.HistoryEntry{IID: it.ID, EventKey: fmt.Sprintf("completed:%s:%d", it.ID, tx.Now()), Actor: "plugin", Kind: "completed",
 			Detail: mustJSON(map[string]int{"tasks": len(tasks)})})
@@ -509,6 +512,9 @@ func (e *Engine) finishIfDone(ctx context.Context, it store.Iteration) error {
 	}
 	if ended || stateUpdated {
 		e.changed(it.ID)
+	}
+	if ended {
+		e.Wake(it.ID)
 	}
 	if woke != nil {
 		e.changed(it.ID)
@@ -552,6 +558,9 @@ func (e *Engine) finishDrainingLimit(ctx context.Context, it store.Iteration) er
 		}); err != nil {
 			return err
 		}
+		if err := enqueueCompletionNotify(ctx, tx, cur, cur.StateReason.Code, countDone(tasks), len(tasks)); err != nil {
+			return err
+		}
 		ended = true
 		_, err = tx.Record(ctx, store.HistoryEntry{
 			IID:      it.ID,
@@ -564,6 +573,7 @@ func (e *Engine) finishDrainingLimit(ctx context.Context, it store.Iteration) er
 	})
 	if ended {
 		e.changed(it.ID)
+		e.Wake(it.ID)
 	}
 	return err
 }

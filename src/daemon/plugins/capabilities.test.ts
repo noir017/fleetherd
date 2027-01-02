@@ -12,6 +12,7 @@ import { zhCNExtras } from '../../platform/webui/client/i18n/zh-CN-extras.js';
 import { AGENTS_HEALTH_CAPABILITY } from './agent-health.js';
 import { UI_CARDS_CAPABILITY } from './cards.js';
 import { UI_ENTRIES_CAPABILITY } from './entries.js';
+import { UI_NOTIFICATIONS_CAPABILITY } from './notifications.js';
 import { EVENTS_SUBSCRIBE_CAPABILITY } from './events.js';
 import { HOST_FORWARD_CAPABILITY } from './host-forward.js';
 import { INSTRUCTIONS_MANAGE_CAPABILITY } from './instructions.js';
@@ -262,6 +263,7 @@ describe('PluginCapabilityRegistry', () => {
       SERVICES_PROVIDE_CAPABILITY,
       UI_VIEWS_CAPABILITY,
       UI_ENTRIES_CAPABILITY,
+      UI_NOTIFICATIONS_CAPABILITY,
       WORKSPACE_FILES_CAPABILITY,
       WORKSPACE_EXEC_CAPABILITY,
       SESSIONS_ACTIONS_CAPABILITY,

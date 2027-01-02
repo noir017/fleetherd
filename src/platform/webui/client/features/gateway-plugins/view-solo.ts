@@ -5,8 +5,10 @@ import type { GatewayPluginViewEditorInput } from './types.js';
 const SOLO_PARAM = 'solo';
 export const PLUGIN_VIEW_SOLO_PLUGIN_PARAM = 'pv_plugin';
 export const PLUGIN_VIEW_SOLO_VIEW_PARAM = 'pv_view';
+export const PLUGIN_VIEW_SOLO_KEY_PARAM = 'pv_key';
 export const PLUGIN_VIEW_SOLO_TOPIC_PARAM = 'pv_topic';
 export const PLUGIN_VIEW_SOLO_TITLE_PARAM = 'pv_title';
+export const PLUGIN_VIEW_SOLO_MODE_PARAM = 'pv_mode';
 export const PLUGIN_VIEW_SOLO_PARAMS_PARAM = 'pv_params';
 
 const MAX_SOLO_PARAMS_LEN = 16_384;
@@ -24,24 +26,47 @@ function parseSoloParams(raw: string | null): Record<string, unknown> | undefine
   return undefined;
 }
 
+function nonEmptyParam(sp: URLSearchParams, name: string): string | undefined {
+  const val = sp.get(name)?.trim();
+  return val || undefined;
+}
+
+export function parsePluginViewQuery(
+  search: string
+): (GatewayPluginViewEditorInput & { readonly title?: string; readonly mode?: 'tab' | 'fullscreen' }) | null {
+  const sp = new URLSearchParams(search);
+  const plugin = nonEmptyParam(sp, PLUGIN_VIEW_SOLO_PLUGIN_PARAM);
+  const view = nonEmptyParam(sp, PLUGIN_VIEW_SOLO_VIEW_PARAM);
+  if (!plugin || !view) return null;
+  const key = nonEmptyParam(sp, PLUGIN_VIEW_SOLO_KEY_PARAM);
+  const topic = nonEmptyParam(sp, PLUGIN_VIEW_SOLO_TOPIC_PARAM);
+  const title = nonEmptyParam(sp, PLUGIN_VIEW_SOLO_TITLE_PARAM);
+  const rawMode = nonEmptyParam(sp, PLUGIN_VIEW_SOLO_MODE_PARAM);
+  const mode = rawMode === 'tab' || rawMode === 'fullscreen' ? rawMode : undefined;
+  const params = parseSoloParams(sp.get(PLUGIN_VIEW_SOLO_PARAMS_PARAM));
+  const out: {
+    plugin: string;
+    view: string;
+    title?: string;
+    key?: string;
+    topic?: string;
+    mode?: 'tab' | 'fullscreen';
+    params?: Record<string, unknown>;
+  } = { plugin, view };
+  if (title) out.title = title;
+  if (key) out.key = key;
+  if (topic) out.topic = topic;
+  if (mode) out.mode = mode;
+  if (params) out.params = params;
+  return out;
+}
+
 export function parsePluginViewSoloQuery(
   search: string
 ): (GatewayPluginViewEditorInput & { readonly title?: string }) | null {
   const sp = new URLSearchParams(search);
   if (sp.get(SOLO_PARAM) !== '1') return null;
-  const plugin = sp.get(PLUGIN_VIEW_SOLO_PLUGIN_PARAM)?.trim();
-  const view = sp.get(PLUGIN_VIEW_SOLO_VIEW_PARAM)?.trim();
-  if (!plugin || !view) return null;
-  const topic = sp.get(PLUGIN_VIEW_SOLO_TOPIC_PARAM)?.trim() || undefined;
-  const title = sp.get(PLUGIN_VIEW_SOLO_TITLE_PARAM)?.trim() || undefined;
-  const params = parseSoloParams(sp.get(PLUGIN_VIEW_SOLO_PARAMS_PARAM));
-  return {
-    plugin,
-    view,
-    ...(title ? { title } : {}),
-    ...(topic ? { topic } : {}),
-    ...(params ? { params } : {}),
-  };
+  return parsePluginViewQuery(search);
 }
 
 export function pluginViewSoloUrl(href: string, input: GatewayPluginViewEditorInput): string {

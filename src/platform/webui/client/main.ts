@@ -39,6 +39,8 @@ import { subtreeOf } from './features/topics/tree.js';
 import { createSkillSearchesSource } from './features/skills/searches-source.js';
 import {
   CMD_GATEWAY_PLUGINS_OPEN_VIEW,
+  createGatewayPluginNotificationsSource,
+  parsePluginViewQuery,
   parsePluginViewSoloQuery,
   type PluginViewDockAdapter,
 } from './features/gateway-plugins/index.js';
@@ -624,6 +626,38 @@ function buildGatewayPluginsDeps(rt: AppRuntime): BuiltinPluginsDeps['gatewayPlu
   };
 }
 
+function buildStatusPluginDeps(rt: AppRuntime): BuiltinPluginsDeps['status'] {
+  const { boot, overlays, shell, storage, state } = rt;
+  return {
+    storage,
+    overlays,
+    appElement: rt.workbenchRoot,
+    notify: rt.notifyBridge,
+    version: boot.version ? `v${boot.version}` : boot.build ? boot.build.slice(0, 7) : '',
+    getPluginErrors: () => [...rt.pluginManager.getErrors(), ...rt.externalPluginErrors],
+    onPluginError: (cb) => {
+      const sub1 = rt.pluginManager.onDidError(cb);
+      const sub2 = rt.externalPluginErrorEmitter.event(cb);
+      return {
+        dispose: () => {
+          sub1.dispose();
+          sub2.dispose();
+        },
+      };
+    },
+    onUpdateAvailable: (cb) => rt.updateEmitter.event(cb),
+    onBeforeReload: () => {
+      for (const s of state.sessions.values()) {
+        if (s.topicId) s.editor?.composer?.stashDraft(s.topicId);
+      }
+    },
+    onResetLayout: () => shell.resetLayout(),
+    onRefreshStatusBar: (id) => shell.statusBarApi.refresh(id),
+    emitEvent: (key, payload) => rt.events.emit(key, payload),
+    postFn: post,
+  };
+}
+
 function buildBuiltinDeps(rt: AppRuntime): BuiltinPluginsDeps {
   const { boot, icons, overlays, commands, keybindings, registry, shell, storage, state, codeView, api } = rt;
   const codeBlocks = (root: Element): void => focusedSession(state)?.editor?.transcript?.codeBlocks.enhance(root);
@@ -675,7 +709,19 @@ function buildBuiltinDeps(rt: AppRuntime): BuiltinPluginsDeps {
     },
     gatewayPlugins: buildGatewayPluginsDeps(rt),
     notifications: {
-      sources: [createSkillSearchesSource()],
+      sources: [
+        createGatewayPluginNotificationsSource({
+          onOpenView: (req) => {
+            if (shell.getMode() !== 'desktop') shell.setPartVisible('secondary', false);
+            void rt.commands.execute(CMD_GATEWAY_PLUGINS_OPEN_VIEW, req);
+          },
+          onGotoTopic: (id) => {
+            if (shell.getMode() !== 'desktop') shell.setPartVisible('secondary', false);
+            goToWaiting(rt, id);
+          },
+        }),
+        createSkillSearchesSource(),
+      ],
       onBadgeChange: () => registry.refreshActivityBadges(),
     },
     settings: {
@@ -724,34 +770,7 @@ function buildBuiltinDeps(rt: AppRuntime): BuiltinPluginsDeps {
       codeView,
       codeBlocks,
     },
-    status: {
-      storage,
-      overlays,
-      appElement: rt.workbenchRoot,
-      notify: rt.notifyBridge,
-      version: boot.version ? `v${boot.version}` : boot.build ? boot.build.slice(0, 7) : '',
-      getPluginErrors: () => [...rt.pluginManager.getErrors(), ...rt.externalPluginErrors],
-      onPluginError: (cb) => {
-        const sub1 = rt.pluginManager.onDidError(cb);
-        const sub2 = rt.externalPluginErrorEmitter.event(cb);
-        return {
-          dispose: () => {
-            sub1.dispose();
-            sub2.dispose();
-          },
-        };
-      },
-      onUpdateAvailable: (cb) => rt.updateEmitter.event(cb),
-      onBeforeReload: () => {
-        for (const s of state.sessions.values()) {
-          if (s.topicId) s.editor?.composer?.stashDraft(s.topicId);
-        }
-      },
-      onResetLayout: () => shell.resetLayout(),
-      onRefreshStatusBar: (id) => shell.statusBarApi.refresh(id),
-      emitEvent: (key, payload) => rt.events.emit(key, payload),
-      postFn: post,
-    },
+    status: buildStatusPluginDeps(rt),
     palette: {
       listTopics: () => toTopicInfos(shownTopics(state)),
       commands,
@@ -1207,6 +1226,9 @@ function bootstrap(): void {
     win: window,
     postFn: post,
     onGotoTopic: (id) => goToWaiting(rt, id),
+    onOpenView: (view) => {
+      void rt.commands.execute(CMD_GATEWAY_PLUGINS_OPEN_VIEW, view);
+    },
     onCachedMessage: (id, last, epoch) => rt.cacheService.noteVersion(id, last, epoch),
   });
 
@@ -1269,9 +1291,15 @@ function bootstrap(): void {
   wireChangedCounts(rt);
   wireSoloTitle(rt);
 
+  registerWorkbenchFallbackControls(rt);
+
+  wireLoginGate(rt);
+}
+
+function registerWorkbenchFallbackControls(rt: AppRuntime): void {
+  const { commands, overlays, shell, state } = rt;
   commands.register('workbench.resetLayout', () => shell.resetLayout(), { title: 'Reset Layout' });
   commands.register('workbench.toggleTerminal', () => void commands.execute(TERMINAL_TOGGLE_COMMAND));
-
   overlays.registerFallback(() => {
     const editor = focusedSession(state)?.editor ?? null;
     if (editor?.composer?.isHintsOpen()) {
@@ -1284,8 +1312,6 @@ function bootstrap(): void {
     }
     return false;
   });
-
-  wireLoginGate(rt);
 }
 
 function recordUsage(rt: AppRuntime): UsageRecorder {
@@ -1370,6 +1396,10 @@ function finishBootstrap(rt: AppRuntime): void {
   wireLaunchRefresh(rt);
   wireTopicHistory(rt);
   startBootstrapStream(rt, initialSessions);
+  const initialPluginView = parsePluginViewQuery(location.search);
+  if (initialPluginView) {
+    void rt.commands.execute(CMD_GATEWAY_PLUGINS_OPEN_VIEW, initialPluginView);
+  }
 }
 
 function startBootstrapStream(

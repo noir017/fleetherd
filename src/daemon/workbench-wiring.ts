@@ -27,6 +27,7 @@ import { buildHistoryPanel } from './history-panel.js';
 import { buildInstructionsPanel } from './instructions-panel.js';
 import {
   buildGatewayPluginEntriesPanel,
+  buildGatewayPluginNotificationsPanel,
   buildGatewayPluginsPanel,
   buildGatewayPluginViewsPanel,
 } from './plugins/panel.js';
@@ -129,8 +130,12 @@ function wireGatewayPlugins(wb: WorkbenchHost, deps: WorkbenchWiringDeps): void 
     wb.useGatewayPlugins?.(buildGatewayPluginsPanel(deps.plugins, { locale }));
     wb.useGatewayPluginViews?.(buildGatewayPluginViewsPanel(deps.plugins, { locale }));
     wb.useGatewayPluginEntries?.(buildGatewayPluginEntriesPanel(deps.plugins, { locale }));
+    wb.useGatewayPluginNotifications?.(buildGatewayPluginNotificationsPanel(deps.plugins));
     if (wb.gatewayPluginsChanged) deps.plugins.subscribe(() => wb.gatewayPluginsChanged?.());
     if (wb.gatewayPluginEntriesChanged) deps.plugins.subscribeEntries(() => wb.gatewayPluginEntriesChanged?.());
+    if (wb.gatewayPluginNotificationsChanged) {
+      deps.plugins.subscribeNotifications(() => wb.gatewayPluginNotificationsChanged?.());
+    }
     const topicsMgr = deps.plugins.topics();
     if (topicsMgr && wb.managedTopicsChanged) topicsMgr.subscribeControlChange(() => wb.managedTopicsChanged?.());
   }

@@ -6,6 +6,7 @@ export interface NotificationItem {
   readonly at: number;
   readonly title: string;
   readonly meta?: string;
+  readonly onClick?: () => void;
 }
 
 export interface NotificationGroup {

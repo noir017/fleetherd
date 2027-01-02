@@ -697,5 +697,62 @@ describe('topics/row-render', () => {
       expect(plain).toContain('codex');
       expect(plain).toContain('box · repo');
     });
+
+    it('shows the review dot and completed status on an unread completed managerless anchor', () => {
+      const anchor = makeTopic({
+        id: 'nm-a',
+        title: 'No-main Iter · t1',
+        agent: { id: 'codex', harness: 'codex' },
+        dir: { name: 'repo', path: '/srv/repo' },
+        live: false,
+        stage: 'idle',
+        line: 'First task reply',
+        managed: {
+          pluginId: 'iteration',
+          key: 'iter:nm:t1:work',
+          role: 'work',
+          group: 'iteration:nm',
+          section: 'iterate',
+          visibility: 'collapsed',
+          finished: { badge: 'work', title: 't1', finishedAt: 100 },
+          status: { text: 'Completed · 2/2' },
+          createdAt: 100,
+          pluginActive: true,
+        },
+      });
+      const peer = makeTopic({
+        id: 'nm-b',
+        title: 'No-main Iter · t2',
+        live: false,
+        stage: 'review',
+        managed: {
+          pluginId: 'iteration',
+          key: 'iter:nm:t2:work',
+          role: 'work',
+          group: 'iteration:nm',
+          section: 'iterate',
+          visibility: 'collapsed',
+          finished: { badge: 'work', title: 't2', finishedAt: 200 },
+          createdAt: 200,
+          pluginActive: true,
+        },
+      });
+      const out = wbTopicRowHtml(
+        { t: anchor, depth: 0, kids: 1, shut: true, under: '' },
+        { attr: 'data-topic', menu: 'topic', needs: true },
+        {
+          activeTopicId: '',
+          topics: [anchor, peer],
+          rowMenuKey: null,
+          icons: ICONS,
+          unreadOf: () => 0,
+          topicById: () => null,
+          offSince: () => 0,
+          offTitle: () => '',
+        },
+      );
+      expect(out).toContain('topic-dot review');
+      expect(shown(out)).toBe('Completed · 2/2');
+    });
   });
 });

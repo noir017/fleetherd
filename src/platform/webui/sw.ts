@@ -66,35 +66,54 @@ function keepTopic(topic){
   }).catch(function () {});
 }
 
-// A push, as webpush.ts sends it: {topic, title, body}, encrypted to this browser.
+// A push, as webpush.ts sends it: {topic, title, body, tag?, openView?}, encrypted to this browser.
 self.addEventListener('push', function (e) {
   var d = {};
   try { d = e.data ? e.data.json() : {}; } catch (x) { d = {}; }
   var title = typeof d.title === 'string' && d.title ? d.title : 'fleetherd';
   var body = typeof d.body === 'string' ? d.body : '';
   var topic = typeof d.topic === 'string' ? d.topic : '';
+  var tag = typeof d.tag === 'string' && d.tag ? d.tag : (topic || 'fleetherd');
+  var openView = d.openView && typeof d.openView === 'object' && typeof d.openView.plugin === 'string' && typeof d.openView.view === 'string'
+    ? d.openView
+    : null;
   // One notification per topic (the tag): a second update replaces the first instead of stacking.
   // Shown first and at once — a push that shows nothing is one a browser holds against the site.
   var shown = self.registration.showNotification(title, {
     body: body,
-    tag: topic || 'fleetherd',
+    tag: tag,
     renotify: true,
     icon: 'icon.png',
-    data: { topic: topic }
+    data: openView ? { topic: topic, openView: openView } : { topic: topic }
   });
   e.waitUntil(Promise.all([shown, topic ? keepTopic(topic) : null]));
 });
 
-// Tapped: bring an open page to the topic, or open one there.
+function openViewUrl(ov) {
+  var qs = 'pv_plugin=' + encodeURIComponent(ov.plugin) + '&pv_view=' + encodeURIComponent(ov.view);
+  if (typeof ov.key === 'string' && ov.key) qs += '&pv_key=' + encodeURIComponent(ov.key);
+  if (typeof ov.title === 'string' && ov.title) qs += '&pv_title=' + encodeURIComponent(ov.title);
+  if (typeof ov.topic === 'string' && ov.topic) qs += '&pv_topic=' + encodeURIComponent(ov.topic);
+  if (typeof ov.mode === 'string' && ov.mode) qs += '&pv_mode=' + encodeURIComponent(ov.mode);
+  if (ov.params && typeof ov.params === 'object') {
+    try { qs += '&pv_params=' + encodeURIComponent(JSON.stringify(ov.params)); } catch (x) {}
+  }
+  return self.registration.scope + '?' + qs;
+}
+
+// Tapped: bring an open page to the target plugin view or topic, or open one there.
 self.addEventListener('notificationclick', function (e) {
   e.notification.close();
-  var topic = e.notification.data && e.notification.data.topic;
-  var url = self.registration.scope + (topic ? '?t=' + encodeURIComponent(topic) : '');
+  var data = e.notification.data || {};
+  var openView = data.openView && typeof data.openView === 'object' ? data.openView : null;
+  var topic = typeof data.topic === 'string' ? data.topic : '';
+  var url = openView ? openViewUrl(openView) : (self.registration.scope + (topic ? '?t=' + encodeURIComponent(topic) : ''));
   e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (list) {
     for (var i = 0; i < list.length; i++) {
       var c = list[i];
       if (c.url.indexOf(self.registration.scope) === 0 && 'focus' in c) {
-        if (topic) c.postMessage({ goto: topic });
+        if (openView) c.postMessage({ openView: openView });
+        else if (topic) c.postMessage({ goto: topic });
         return c.focus();
       }
     }

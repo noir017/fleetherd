@@ -5,6 +5,14 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **A finished iteration tells you.** The browser gets a push notification, and the Notifications panel an unread entry, naming the iteration and how many of its tasks were done; either one opens the iteration. It is sent once, also when the gateway restarts in between, and for iterations without a main agent too. Plugins can do the same with the new `ui.notifications` capability (`ui.notify`).
+
+### Fixed
+
+- **A finished iteration without a main agent stays under "Done to review" until you have seen it.** It used to disappear from the topic list the moment it ended. Opening it or "Mark all read" moves it to the Iterations page.
+
 ## [4.24.0] - 2027-01-02
 
 ### Added

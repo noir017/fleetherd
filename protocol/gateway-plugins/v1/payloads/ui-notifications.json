@@ -1,0 +1,40 @@
+{
+  "notifyRequest": {
+    "operationId": "notify-demo-1",
+    "id": "job:demo:r2",
+    "group": {
+      "id": "jobs",
+      "title": {
+        "default": "Jobs",
+        "zh-CN": "任务"
+      }
+    },
+    "title": {
+      "default": "Job completed: Build",
+      "zh-CN": "任务已完成：Build"
+    },
+    "body": {
+      "default": "3/3 steps completed",
+      "zh-CN": "已完成 3/3 步"
+    },
+    "push": true,
+    "tag": "job:demo",
+    "topic": "web:main/demo",
+    "openView": {
+      "view": "dashboard",
+      "title": "Build",
+      "key": "job:demo",
+      "topic": "web:main/demo",
+      "params": {
+        "job": "demo"
+      },
+      "mode": "tab"
+    },
+    "at": 1700000000000
+  },
+  "notifyResponse": {
+    "ok": true,
+    "id": "job:demo:r2",
+    "pushed": true
+  }
+}

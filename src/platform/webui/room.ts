@@ -42,6 +42,8 @@ import {
 } from '../../core/conversation.js';
 import { normalizeLocale, type Locale } from '../../core/i18n/index.js';
 import { resolveLocalizedText } from '../../core/localized-text.js';
+import { dispatchPluginPush, isTopicPushSuppressed } from './plugin-push.js';
+import { mergeReplay } from './replay.js';
 import { MessageNotEditableError, TopicsFullError } from '../../core/outbound-errors.js';
 import { DECIDE_CHARS, decisionAsked } from '../../core/decision.js';
 import { failureLine, needsPerson, replyLine, topicStage } from '../../core/topic-stage.js';
@@ -73,8 +75,10 @@ import type {
   PendingQueueActions,
   GatewayPluginsPanel,
   GatewayPluginEntriesPanel,
+  GatewayPluginNotificationsPanel,
   GatewayPluginViewEvent,
   GatewayPluginViewsPanel,
+  WorkbenchPluginPush,
   InstructionsPanel,
   ManagedTopicMeta,
   ManagedTopicControlActionName,
@@ -516,6 +520,8 @@ export class WebRoom {
   private unsubscribeGatewayPluginViewEvents: (() => void) | null = null;
   /** Declarative WebUI entries panel for gateway plugins (R01-1). */
   private gatewayPluginEntriesPanel: GatewayPluginEntriesPanel | null = null;
+  /** Gateway plugin notifications panel (`ui.notifications`). */
+  private gatewayPluginNotificationsPanel: GatewayPluginNotificationsPanel | null = null;
   /** Gateway-plugin ownership & pin metadata — see `useManagedTopicLookup`. */
   private managedLookup: ((ref: ConversationRef) => ManagedTopicMeta | undefined) | null = null;
   /** Human control action handler for plugin-managed topics. */
@@ -553,6 +559,8 @@ export class WebRoom {
   private readonly lastStage = new Map<string, TopicStage>();
   /** Notifications waiting out NOTIFY_GRACE_MS, by topic. */
   private readonly notifyTimers = new Map<string, NodeJS.Timeout>();
+  /** Suppress redundant stage pushes for topics that just received a plugin push (cleared on new user message). */
+  private readonly suppressTopicPushUntil = new Map<string, number>();
   /** What each topic's last notification stood for: an agent that works by itself and says nothing ends nothing new. */
   private readonly notified = new Map<string, string>();
   /**
@@ -965,6 +973,7 @@ export class WebRoom {
         const list = this.topicList();
         const now = list.find((x) => x.id === t.id);
         if (!now || !worthNotifying(now, list)) return;
+        if (isTopicPushSuppressed(this.suppressTopicPushUntil, now.id, now.stage)) return;
         const end = `${now.stage} ${now.outcome?.at} ${now.msgCount}`;
         if (now.stage !== 'answer' && this.notified.get(now.id) === end) return;
         this.notified.set(now.id, end);
@@ -1152,6 +1161,21 @@ export class WebRoom {
     const ev: WebEvent = { t: 'gateway-plugin-entries-changed' };
     const data = JSON.stringify(ev);
     for (const client of this.clients) this.deliver(client, ev, undefined, data);
+  }
+
+  useGatewayPluginNotifications(panel: GatewayPluginNotificationsPanel): void { this.gatewayPluginNotificationsPanel = panel; }
+  gatewayPluginNotifications(): GatewayPluginNotificationsPanel | null { return this.gatewayPluginNotificationsPanel; }
+  gatewayPluginNotificationsChanged(): void {
+    if (this.clients.size === 0) return;
+    const ev: WebEvent = { t: 'gateway-plugin-notifications-changed' };
+    const data = JSON.stringify(ev);
+    for (const client of this.clients) this.deliver(client, ev, undefined, data);
+  }
+  sendPluginPush(push: WorkbenchPluginPush): boolean {
+    return dispatchPluginPush({
+      locale: this.locale, notifier: this.notifier, notifyTimers: this.notifyTimers, suppressTopicPushUntil: this.suppressTopicPushUntil,
+      resolveTopic: (raw) => (raw ? (this.resolveTopicIdForConversation(raw) ?? (this.topics.has(raw) ? raw : undefined)) : undefined),
+    }, push);
   }
 
   resolveTopicIdForConversation(conversation: string): string | undefined {
@@ -3189,6 +3213,7 @@ export class WebRoom {
    */
   submit(req: SendRequest, locale?: string): 'accepted' | 'duplicate' | 'unknown-topic' {
     if (!this.topics.has(req.topic)) return 'unknown-topic';
+    this.suppressTopicPushUntil.delete(req.topic);
     const existingRoom = this.rooms.get(req.topic);
     if (existingRoom) existingRoom.lastUsedAt = Date.now();
     if (locale) this.locale = normalizeLocale(locale) ?? this.locale;
@@ -3626,27 +3651,7 @@ function withBodies(room: Room, entries: readonly BacklogEntry[]): Array<{ seq: 
  *   worse, sit on a number below the room's and look caught up while it is not. Ids only ever
  *   move forward here — the survivor keeps its first number and the tail is raised, never lowered.
  */
-export function mergeReplay(entries: ReadonlyArray<{ seq: number; ev: WebEvent }>): Array<{ seq: number; ev: WebEvent }> {
-  const out: Array<{ seq: number; ev: WebEvent }> = [];
-  const seen = new Map<string, number>();
-  for (const entry of entries) {
-    if (entry.ev.t === 'msg') {
-      const at = seen.get(entry.ev.msg.id);
-      const first = at === undefined ? undefined : out[at];
-      if (at !== undefined && first?.ev.t === 'msg') {
-        // Same place, newest body: the message as the room holds it, without a second copy.
-        out[at] = { ...first, ev: { ...first.ev, msg: entry.ev.msg } };
-        continue;
-      }
-      seen.set(entry.ev.msg.id, out.length);
-    }
-    out.push(entry);
-  }
-  const newest = entries[entries.length - 1]?.seq;
-  const tail = out[out.length - 1];
-  if (tail && newest !== undefined && tail.seq !== newest) out[out.length - 1] = { ...tail, seq: newest };
-  return out;
-}
+export { mergeReplay };
 
 /**
  * The order the page will put its list in after applying a `topic-rows` event, worked out the way

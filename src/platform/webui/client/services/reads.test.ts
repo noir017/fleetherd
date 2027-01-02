@@ -400,4 +400,47 @@ describe('services/reads', () => {
     reads.reportSeen();
     expect(posted).toEqual(['t1', 't1']);
   });
+
+  it('reportSeen on a completed managerless section anchor also marks unread collapsed peers seen', () => {
+    const { storage } = createMemoryStorage();
+    const posted: string[] = [];
+    const topics: ReadTopicLike[] = [
+      {
+        id: 'nm-1',
+        msgCount: 2,
+        stage: 'idle',
+        managed: { role: 'work', group: 'iteration:nm', section: 'iterate', visibility: 'collapsed' },
+      },
+      {
+        id: 'nm-2',
+        msgCount: 3,
+        stage: 'review',
+        managed: { role: 'work', group: 'iteration:nm', section: 'iterate', visibility: 'collapsed' },
+      },
+      {
+        id: 'nm-fail',
+        msgCount: 1,
+        stage: 'failed',
+        managed: { role: 'work', group: 'iteration:nm', section: 'iterate', visibility: 'collapsed' },
+      },
+      {
+        id: 'other-1',
+        msgCount: 2,
+        stage: 'review',
+        managed: { role: 'work', group: 'iteration:other', section: 'iterate', visibility: 'collapsed' },
+      },
+    ];
+    const reads = createReadsService({
+      storage,
+      getActiveTopic: () => 'nm-1',
+      getTopics: () => topics,
+      postSeen: async (id) => {
+        posted.push(id);
+        return { ok: true };
+      },
+    });
+
+    reads.reportSeen();
+    expect(posted).toEqual(['nm-2']);
+  });
 });

@@ -228,4 +228,49 @@ describe('features/notifications plugin', () => {
       vi.useRealTimers();
     }
   });
+
+  it('renders clickable items as buttons and refreshes immediately on gatewayPlugins.notificationsChanged', async () => {
+    const storage = new StorageService('', makeMemoryStorage());
+    storage.scope('plugin:notifications').setJson(SEEN_STORAGE_KEY, []);
+    const { registry, events, manager } = makeHarness(storage);
+    const clicked = vi.fn();
+    let calls = 0;
+    const source: NotificationSource = {
+      id: 'gateway-plugins',
+      async load() {
+        calls += 1;
+        if (calls === 1) return [];
+        return [
+          {
+            id: 'iteration:iterations',
+            title: 'Iterations',
+            items: [{ id: 'plugin:iteration:r2', at: 1000, title: 'Iteration completed: Auth', meta: '3/3 tasks', onClick: clicked }],
+          },
+        ];
+      },
+    };
+    manager.register(createNotificationsPlugin({ sources: [source], pollMs: 60_000, formatAgo: () => '1m' }), {
+      builtin: true,
+    });
+    await manager.activateAll();
+    await flush();
+    expect(registry.getActivityBadge('notifications')).toBeNull();
+
+    events.emit('gatewayPlugins.notificationsChanged', undefined);
+    await flush();
+    expect(registry.getActivityBadge('notifications')).toBe(1);
+
+    const view: Panel = registry.getView('notifications')!.component();
+    document.body.appendChild(view.element);
+    view.init(undefined, makePanelContext(true).ctx);
+    await flush();
+
+    expect(registry.getActivityBadge('notifications')).toBeNull();
+    const btn = view.element.querySelector<HTMLButtonElement>('button[data-notification="plugin:iteration:r2"]');
+    expect(btn).not.toBeNull();
+    btn!.click();
+    expect(clicked).toHaveBeenCalledTimes(1);
+    view.dispose();
+    manager.dispose();
+  });
 });

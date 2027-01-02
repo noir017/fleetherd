@@ -25,7 +25,7 @@ const (
 // Capabilities are what the plugin asks the gateway for when it starts; the manifest lists the same.
 var Capabilities = []string{
 	"agents.health", "events.subscribe", "grants.scope", "operations.query", "sessions.actions",
-	"topics.manage", "triggers.manage", "ui.cards", "ui.entries", "ui.views", "workspace.exec", "workspace.files",
+	"topics.manage", "triggers.manage", "ui.cards", "ui.entries", "ui.notifications", "ui.views", "workspace.exec", "workspace.files",
 }
 
 type App struct {

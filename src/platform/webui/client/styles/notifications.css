@@ -5,9 +5,12 @@
 .fh-notif-group{padding-bottom:4px}
 .fh-notif-group-title{font-size:var(--fh-fs-xs);font-weight:600;color:var(--fh-fg-dim);padding:8px 14px 4px;text-transform:uppercase;letter-spacing:.05em}
 .fh-notif-item{position:relative;display:flex;flex-direction:column;gap:2px;padding:6px 14px}
+.fh-notif-item--action{width:100%;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer;transition:background .12s ease}
+.fh-notif-item--action:hover{background:var(--fh-hover)}
+.fh-notif-item--action:focus-visible{outline:2px solid var(--fh-accent);outline-offset:-2px}
 .fh-notif-item.is-new::before{content:"";position:absolute;left:5px;top:13px;width:5px;height:5px;border-radius:50%;background:var(--fh-accent)}
 .fh-notif-title{font-size:var(--fh-fs-sm);font-weight:500;color:var(--fh-fg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.fh-notif-meta{font-size:var(--fh-fs-xs);color:var(--fh-fg-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fh-notif-meta{font-size:var(--fh-fs-xs);line-height:1.35;color:var(--fh-fg-dim);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 
 @media(max-width:639px){
   .fh-notifications-view{background:var(--fh-bg)}

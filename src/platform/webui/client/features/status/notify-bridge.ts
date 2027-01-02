@@ -1,6 +1,6 @@
 import { Emitter } from '../../base/event.js';
 import { DisposableStore } from '../../base/lifecycle.js';
-import { createNotifyController, isPushSupported } from '../notify/index.js';
+import { createNotifyController, isPushSupported, type SwOpenViewPayload } from '../notify/index.js';
 import type { StatusNotifyBridge, StatusNotifyState } from './types.js';
 
 export interface StatusNotifyBridgeOptions {
@@ -16,6 +16,7 @@ export interface StatusNotifyBridgeOptions {
     epoch: number | undefined,
   ) => void;
   readonly onGotoTopic?: (topicId: string) => void;
+  readonly onOpenView?: (view: SwOpenViewPayload) => void;
 }
 
 type NotificationWindow = Window & {
@@ -76,6 +77,7 @@ export function createStatusNotifyBridge(options: StatusNotifyBridgeOptions = {}
       alertFn: options.alertFn,
       onCachedMessage: options.onCachedMessage ?? (() => undefined),
       onGotoTopic: options.onGotoTopic ?? (() => undefined),
+      onOpenView: options.onOpenView,
     }),
   );
 

@@ -559,6 +559,7 @@ export const zhCNExtras = {
   'gwPlugins.cap.services.provide': '向其他插件提供可调用的服务',
   'gwPlugins.cap.ui.views': '在网页端嵌入自定义页面或侧栏视图',
   'gwPlugins.cap.ui.entries': '在侧栏、工具栏或菜单中添加界面入口',
+  'gwPlugins.cap.ui.notifications': '向通知面板和浏览器推送发送通知',
   'gwPlugins.cap.workspace.files': '读写工作区内的文件',
   'gwPlugins.cap.workspace.exec': '在工作区内执行命令',
   'gwPlugins.cap.sessions.actions': '注册供 Agent 调用的工具和 CLI 命令',

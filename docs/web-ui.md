@@ -414,9 +414,10 @@ with their number), then **Stopped** (no agent process). An iteration's
 row says how many tasks are done out of all and the most pressing thing about it: how many wait for you,
 what is stuck, the task under way, or when it goes on; its agent, machine and directory are in the
 tooltip. A starred topic
-and the main topic of an [iteration](iterations.md) are among them while their agent is up, something
-under them is at work, or they need you; once stopped they are on their own page only, **Starred** or
-**Iterations**, until they run again. Searching or filtering the list still finds them, and one you have
+and an [iteration](iterations.md) are among them while their agent is up, something
+under them is at work, or they need you (including a finished iteration you have not opened or marked read
+yet, which waits under **Done to review** even when it had no main agent); once stopped and read they are
+on their own page only, **Starred** or **Iterations**, until they run again. Searching or filtering the list still finds them, and one you have
 open stays while you are in it. **Idle** and **Stopped** are in the
 order of the time on their rows, the latest first, and a topic moves by itself when its turn ends or its
 agent is ended. Starred topics come first in every section, the ones that need you included. A

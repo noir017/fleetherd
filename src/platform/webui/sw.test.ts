@@ -17,15 +17,19 @@ interface Client {
   url: string;
   posted: unknown[];
   postMessage(m: unknown): void;
+  focus(): Promise<void>;
 }
 
 interface Worker {
   idb: IDBFactory;
   fetched: string[];
   shown: Array<{ title: string; tag: string }>;
+  shownData: Array<Record<string, unknown> | undefined>;
+  openedUrls: string[];
   clients: Client[];
   /** Dispatch a push with this payload and wait for everything it handed to waitUntil. */
   push(payload: unknown): Promise<void>;
+  click(data: Record<string, unknown>, opts?: { hasWindow?: boolean }): Promise<void>;
 }
 
 const TOPIC = 'b2c3d4e5';
@@ -45,6 +49,8 @@ function worker(opts: { visible?: boolean; status?: number; idb?: boolean; db?: 
   const payloadSnapshot = opts.snapshot ?? snapshot;
   const fetched: string[] = [];
   const shown: Array<{ title: string; tag: string }> = [];
+  const shownData: Array<Record<string, unknown> | undefined> = [];
+  const openedUrls: string[] = [];
   const handlers: Record<string, (e: unknown) => void> = {};
   const client: Client = {
     visibilityState: opts.visible ? 'visible' : 'hidden',
@@ -53,18 +59,28 @@ function worker(opts: { visible?: boolean; status?: number; idb?: boolean; db?: 
     postMessage(m) {
       this.posted.push(m);
     },
+    focus() {
+      return Promise.resolve();
+    },
   };
-  const clients = [client];
+  let clients = [client];
   const self = {
     addEventListener: (type: string, fn: (e: unknown) => void) => (handlers[type] = fn),
     registration: {
       scope: 'https://chat.example/',
-      showNotification: (title: string, o: { tag: string }) => {
+      showNotification: (title: string, o: { tag: string; data?: Record<string, unknown> }) => {
         shown.push({ title, tag: o.tag });
+        shownData.push(o.data);
         return Promise.resolve();
       },
     },
-    clients: { matchAll: () => Promise.resolve(clients) },
+    clients: {
+      matchAll: () => Promise.resolve(clients),
+      openWindow: (url: string) => {
+        openedUrls.push(url);
+        return Promise.resolve();
+      },
+    },
     indexedDB: opts.idb === false ? undefined : idb,
   };
   const fetch = (url: string): Promise<unknown> => {
@@ -77,11 +93,27 @@ function worker(opts: { visible?: boolean; status?: number; idb?: boolean; db?: 
     idb,
     fetched,
     shown,
+    shownData,
+    openedUrls,
     clients,
     async push(payload) {
       let wait: Promise<unknown> = Promise.resolve();
       handlers.push!({ data: { json: () => payload }, waitUntil: (p: Promise<unknown>) => (wait = p) });
       await wait;
+    },
+    async click(data, clickOpts = {}) {
+      const prev = clients;
+      if (clickOpts.hasWindow === false) clients = [];
+      try {
+        let wait: Promise<unknown> = Promise.resolve();
+        handlers.notificationclick!({
+          notification: { close: () => {}, data },
+          waitUntil: (p: Promise<unknown>) => (wait = p),
+        });
+        await wait;
+      } finally {
+        clients = prev;
+      }
     },
   };
 }
@@ -261,5 +293,29 @@ describe('service worker: the topic a push is about', () => {
     await w.push({ title: 'fleetherd', body: 'hello' });
     expect(w.shown).toEqual([{ title: 'fleetherd', tag: 'fleetherd' }]);
     expect(w.fetched).toEqual([]);
+  });
+
+  it('honors custom tag and openView payload on push and notificationclick', async () => {
+    const w = worker();
+    const openView = {
+      plugin: 'iteration',
+      view: 'iterations',
+      title: 'Auth',
+      key: 'iteration:it-1',
+      params: { iteration: 'it-1' },
+      mode: 'tab',
+    };
+    await w.push({ title: 'Iteration completed: Auth', body: '3/3 tasks', tag: 'iteration:it-1', openView });
+    expect(w.shown).toEqual([{ title: 'Iteration completed: Auth', tag: 'iteration:it-1' }]);
+    expect(w.shownData).toEqual([{ topic: '', openView }]);
+
+    await w.click({ topic: '', openView });
+    expect(w.clients[0]!.posted).toEqual([{ openView }]);
+
+    await w.click({ topic: '', openView }, { hasWindow: false });
+    expect(w.openedUrls).toHaveLength(1);
+    expect(w.openedUrls[0]).toContain('pv_plugin=iteration');
+    expect(w.openedUrls[0]).toContain('pv_view=iterations');
+    expect(w.openedUrls[0]).toContain('pv_key=iteration%3Ait-1');
   });
 });

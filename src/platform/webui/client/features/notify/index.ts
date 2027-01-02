@@ -13,6 +13,7 @@ export interface NotifyDeps {
     epoch: number | undefined,
   ) => void;
   readonly onGotoTopic: (topicId: string) => void;
+  readonly onOpenView?: (view: SwOpenViewPayload) => void;
   readonly win?: Window;
   readonly nav?: Navigator;
   readonly fetchFn?: typeof fetch;
@@ -41,9 +42,20 @@ interface SwCachedPayload {
   readonly epoch?: unknown;
 }
 
+export interface SwOpenViewPayload {
+  readonly plugin: string;
+  readonly view: string;
+  readonly title?: string;
+  readonly key?: string;
+  readonly topic?: string;
+  readonly params?: Record<string, unknown>;
+  readonly mode?: 'tab' | 'fullscreen';
+}
+
 interface SwMessageData {
   readonly cached?: unknown;
   readonly goto?: unknown;
+  readonly openView?: unknown;
 }
 
 type NotifyWindow = Window & {
@@ -78,6 +90,42 @@ function errorMessageOf(err: unknown): string {
     if (typeof msg === 'string' && msg) return msg;
   }
   return String(err);
+}
+
+function strField(obj: Record<string, unknown>, key: string): string | undefined {
+  const v = obj[key];
+  return typeof v === 'string' && v ? v : undefined;
+}
+
+function parseSwOpenView(raw: unknown): SwOpenViewPayload | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const ov = raw as Record<string, unknown>;
+  const plugin = strField(ov, 'plugin');
+  const view = strField(ov, 'view');
+  if (!plugin || !view) return null;
+  const params =
+    ov.params && typeof ov.params === 'object' && !Array.isArray(ov.params)
+      ? (ov.params as Record<string, unknown>)
+      : undefined;
+  const mode = ov.mode === 'tab' || ov.mode === 'fullscreen' ? ov.mode : undefined;
+  const title = strField(ov, 'title');
+  const key = strField(ov, 'key');
+  const topic = strField(ov, 'topic');
+  const out: {
+    plugin: string;
+    view: string;
+    title?: string;
+    key?: string;
+    topic?: string;
+    params?: Record<string, unknown>;
+    mode?: 'tab' | 'fullscreen';
+  } = { plugin, view };
+  if (title) out.title = title;
+  if (key) out.key = key;
+  if (topic) out.topic = topic;
+  if (params) out.params = params;
+  if (mode) out.mode = mode;
+  return out;
 }
 
 export function createNotifyController(deps: NotifyDeps): NotifyController {
@@ -199,6 +247,8 @@ export function createNotifyController(deps: NotifyDeps): NotifyController {
     if (typeof data.goto === 'string' && data.goto) {
       deps.onGotoTopic(data.goto);
     }
+    const openView = parseSwOpenView(data.openView);
+    if (openView) deps.onOpenView?.(openView);
   };
 
   disposables.add(

@@ -288,6 +288,9 @@ func (e *Engine) Complete(ctx context.Context, a Actor, in CompleteInput) (Itera
 		if err := tx.UpdateIteration(ctx, it.ID, store.IterationUpdate{State: store.StateCompleted, Reason: unsaid(), WakeAt: int64p(0)}); err != nil {
 			return err
 		}
+		if err := enqueueCompletionNotify(ctx, tx, it, "goal_completed", len(doneIDs), len(tasks)); err != nil {
+			return err
+		}
 		_, err = tx.Record(ctx, store.HistoryEntry{
 			IID:      it.ID,
 			EventKey: fmt.Sprintf("goal-completed:%s:%d", it.ID, tx.Now()),

@@ -18,6 +18,7 @@ import type {
   GatewayPluginSettingsView,
   GatewayPluginsPanel,
   GatewayPluginEntriesPanel,
+  GatewayPluginNotificationsPanel,
   GatewayPluginViewPlace,
   GatewayPluginViewsPanel,
   GatewayPluginToolsView,
@@ -680,6 +681,17 @@ export function buildGatewayPluginEntriesPanel(
         code: res.code,
         error: sanitizePanelText(res.error, undefined, redact),
       };
+    },
+  };
+}
+
+export function buildGatewayPluginNotificationsPanel(
+  supervisor: GatewayPluginSupervisor
+): GatewayPluginNotificationsPanel {
+  const manager = supervisor.notifications();
+  return {
+    list() {
+      return manager.list();
     },
   };
 }

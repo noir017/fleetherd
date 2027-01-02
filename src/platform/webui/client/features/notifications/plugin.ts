@@ -88,6 +88,9 @@ export function createNotificationsPlugin(deps: NotificationsPluginDeps = {}): W
       ctx.events.on('stream.state', ({ state }) => {
         if (state === 'open') void active.load();
       });
+      ctx.events.on('gatewayPlugins.notificationsChanged', () => {
+        void active.load();
+      });
       ctx.subscriptions.add(
         toDisposable(
           onLocaleChange(() => {

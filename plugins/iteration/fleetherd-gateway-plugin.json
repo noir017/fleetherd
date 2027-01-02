@@ -29,6 +29,7 @@
       "triggers.manage",
       "ui.cards",
       "ui.entries",
+      "ui.notifications",
       "ui.views",
       "workspace.exec",
       "workspace.files"
