@@ -57,6 +57,7 @@ export interface GatewayHandle {
   restart(): Promise<void>;
   stop(): Promise<void>;
 }
+import { buildCleanTestEnv } from '../../../src/test-utils/agent-env.test-helpers.js';
 
 const THIS_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(THIS_DIR, '../../..');
@@ -104,25 +105,15 @@ export function findFreePort(): Promise<number> {
   });
 }
 
-// Strip FLEETHERD_* and TALKCODE_* so the isolated daemon never inherits a live agent's environment.
+// Strip FLEETHERD_*, TALKCODE_*, BASH_ENV, and gateway PATH dirs so the isolated daemon never inherits a live agent's environment.
 export function buildIsolatedEnv(
   homeDir: string,
   configPath: string,
   extraEnv?: Readonly<Record<string, string>>
 ): NodeJS.ProcessEnv {
-  const clean: NodeJS.ProcessEnv = {};
-  for (const [key, value] of Object.entries(process.env)) {
-    if (value === undefined) continue;
-    if (
-      key.startsWith('FLEETHERD_') ||
-      key.startsWith('TALKCODE_') ||
-      key === 'CLAUDECODE' ||
-      key === 'CLAUDE_CODE_ENTRYPOINT'
-    ) {
-      continue;
-    }
-    clean[key] = value;
-  }
+  const clean = buildCleanTestEnv(process.env);
+  delete clean.CLAUDECODE;
+  delete clean.CLAUDE_CODE_ENTRYPOINT;
   clean.HOME = homeDir;
   clean.FLEETHERD_CONFIG_FILE = configPath;
   clean.FLEETHERD_NO_SKILL_LINK = '1';
