@@ -436,7 +436,7 @@ describe('webui page: the project\'s tools beside the transcript', () => {
   });
 
   it('does not put the sign-in over the page for the number on Changes', async () => {
-    const count = `/api/git/status?t=${T}&mode=working`;
+    const count = `/api/turn-changes/turns?t=${T}`;
     const h = await open({ width: 1280, height: 800 });
     Object.assign(h.status, { [count]: 401, 'api/push': 401 });
     await h.emit(sync(T, [], [T], { topics }));
