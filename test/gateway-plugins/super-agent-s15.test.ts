@@ -431,6 +431,12 @@ describe('Super Agent S15 — automatic archive sweep after archive delay', () =
         return g1.work.status === 'completed' && g1.work.archiveAfter > 0 && g2.work.status === 'completed' && g2.work.archiveAfter > 0;
       });
 
+      await waitUntil(
+        () => h.supervisor.triggers().listTriggers('super-agent').some((t) => t.key === 'super-agent:archive-sweep' && t.state === 'active'),
+        10_000,
+        () => `super-agent:archive-sweep trigger not active before advancing clock`
+      );
+
       // Human takes over w-taken before it becomes due.
       h.topicManager.humanControlTopic(sTaken.work.topicId, 'takeover');
       await waitUntil(async () => {
@@ -541,6 +547,12 @@ describe('Super Agent S15 — automatic archive sweep after archive delay', () =
         const g = await h.call<{ work: WorkRecordView }>('work.get', { workKey: 'w-patrol-off' });
         return g.work.status === 'completed' && g.work.archiveAfter > 0;
       });
+
+      await waitUntil(
+        () => h.supervisor.triggers().listTriggers('super-agent').some((t) => t.key === 'super-agent:archive-sweep' && t.state === 'active'),
+        10_000,
+        () => `super-agent:archive-sweep trigger not active before advancing clock`
+      );
 
       const modelCallsBeforeSweep = h.modelCalls();
 
