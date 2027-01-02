@@ -460,7 +460,7 @@ describe('page.dom.plugins: gateway plugins management page', () => {
     await flush();
 
     // Sidebar list shows plugin name and state, plus gateway-vs-webui subtitle
-    expect(document.querySelector('.fh-gwp-view-sub')?.textContent).toContain('config.yaml');
+    expect(document.querySelector('.fh-gwp-view-sub')).toBeNull();
     expect(document.querySelector('[data-gwp-id="demo.monitor"]')?.textContent).toContain('Demo Monitor');
 
     // Detail page auto-opened on desktop
@@ -1752,6 +1752,195 @@ describe('page.dom.plugins: gateway plugins management page', () => {
       ['medium', '中'],
       ['high', '高'],
     ]);
+
+    h.dispose();
+  });
+
+  it('renames to Plugins, sorts attention plugins first, shows description without running state/version, and hides empty settings', async () => {
+    setLocale('zh-CN');
+    const runningWithDesc = sampleListItem({
+      id: 'iter',
+      name: { default: 'Iteration', 'zh-CN': '迭代' },
+      description: { default: 'Queues tasks', 'zh-CN': '把一批任务排队交给 agent 做，自动验收' },
+      version: '0.7.0',
+      state: 'running',
+      hasSettings: false,
+    });
+    const runningNoDesc = sampleListItem({
+      id: 'plain',
+      name: 'Plain Plugin',
+      version: '1.2.3',
+      state: 'running',
+      hasSettings: false,
+    });
+    const failedPlugin = sampleListItem({
+      id: 'broken',
+      name: 'Broken Plugin',
+      description: 'Should sort to top',
+      state: 'failed',
+      reason: 'process crashed',
+      needsAttention: true,
+      hasSettings: false,
+    });
+    const backend: MockBackend = {
+      list: [runningWithDesc, runningNoDesc, failedPlugin],
+      details: new Map([
+        [runningWithDesc.id, { plugin: runningWithDesc }],
+        [runningNoDesc.id, { plugin: runningNoDesc }],
+        [failedPlugin.id, { plugin: failedPlugin }],
+      ]),
+      logs: new Map(),
+      postHandler: async () => ({ status: 200, body: { ok: true } }),
+      postCalls: [],
+    };
+    const h = makeHarness(backend);
+    await h.manager.activateAll();
+    h.events.emit('stream.state', { state: 'open' });
+    await flush();
+
+    const activityBtn = document.querySelector<HTMLButtonElement>('.wb-activity-item[data-activity-id="gateway-plugins"]')!;
+    expect(activityBtn.getAttribute('aria-label') || activityBtn.title).toBe('插件');
+    activityBtn.click();
+    await flush();
+
+    expect(document.querySelector('.fh-gwp-view-title')?.textContent?.trim()).toBe('插件');
+    expect(document.querySelector('.fh-gwp-view-sub')).toBeNull();
+
+    const items = Array.from(document.querySelectorAll<HTMLElement>('.fh-gwp-list-item'));
+    expect(items.map((el) => el.dataset.gwpId)).toEqual(['broken', 'iter', 'plain']);
+
+    // Failed row shows state in error color
+    const brokenRow = items[0]!;
+    const brokenState = brokenRow.querySelector('[data-gwp-list-state]')!;
+    expect(brokenState.textContent?.trim()).toBe('异常');
+    expect(brokenState.classList.contains('is-error')).toBe(true);
+
+    // Running row with description omits state text and version
+    const iterRow = items[1]!;
+    expect(iterRow.querySelector('[data-gwp-list-state]')).toBeNull();
+    expect(iterRow.textContent).toContain('把一批任务排队交给 agent 做，自动验收');
+    expect(iterRow.textContent).not.toContain('运行中');
+    expect(iterRow.textContent).not.toContain('0.7.0');
+
+    // Running row without description omits second line cleanly
+    const plainRow = items[2]!;
+    expect(plainRow.querySelector('.fh-gwp-list-row-sub')).toBeNull();
+
+    // Open running plugin with description and no settings
+    iterRow.click();
+    await flush();
+    const editors = Array.from(document.querySelectorAll('.fh-gwp-editor'));
+    const editor = editors[editors.length - 1]!;
+    const header = editor.querySelector('[data-gwp-section="header"]')!;
+    expect(header.textContent).toContain('迭代');
+    expect(header.querySelector('[data-gwp-description]')?.textContent?.trim()).toBe('把一批任务排队交给 agent 做，自动验收');
+    expect(header.textContent).not.toContain('运行中');
+    // No settings section rendered at all when plugin has no settings
+    expect(editor.querySelector('[data-gwp-section="settings"]')).toBeNull();
+    expect(editor.textContent).not.toContain('没有可配置的参数');
+
+    h.dispose();
+  });
+
+  it('merges capabilities with descriptions, surfaces missing required capabilities, merges UI with right-sidebar placement, and makes logs collapsible with error count', async () => {
+    setLocale('zh-CN');
+    const plugin = sampleListItem({
+      id: 'iter',
+      name: { default: 'Iteration', 'zh-CN': '迭代' },
+      capabilities: {
+        declared: {
+          required: ['sessions.actions', 'instructions.manage'],
+          optional: ['ui.views', 'custom.future'],
+        },
+        granted: ['sessions.actions', 'ui.views'],
+      },
+      views: [
+        { id: 'side', title: { default: 'Iterations', 'zh-CN': '迭代' }, place: 'side' },
+        { id: 'board', title: { default: 'Board', 'zh-CN': '看板' }, place: 'page' },
+      ],
+      entries: [
+        {
+          id: 'iter-side',
+          where: 'activity',
+          title: { default: 'Iterations', 'zh-CN': '迭代' },
+          icon: 'list',
+          resolvedIcon: 'list',
+          iconFallback: false,
+          show: 'always',
+          view: 'side',
+        },
+      ],
+    });
+    const backend: MockBackend = {
+      list: [plugin],
+      details: new Map([[plugin.id, { plugin }]]),
+      logs: new Map([
+        [
+          plugin.id,
+          {
+            pluginId: plugin.id,
+            entries: [
+              { ts: 1700000000000, line: 'INFO plugin started', truncated: false },
+              { ts: 1700000001000, line: 'ERROR failed to connect to upstream', truncated: false },
+              { ts: 1700000002000, line: 'level=error msg="timeout"', truncated: false },
+            ],
+          },
+        ],
+      ]),
+      postHandler: async () => ({ status: 200, body: { ok: true } }),
+      postCalls: [],
+    };
+    const h = makeHarness(backend);
+    await h.manager.activateAll();
+    h.events.emit('stream.state', { state: 'open' });
+    await flush();
+    document.querySelector<HTMLButtonElement>('.wb-activity-item[data-activity-id="gateway-plugins"]')!.click();
+    await flush();
+
+    const editor = document.querySelector('.fh-gwp-editor')!;
+    const devInfo = editor.querySelector<HTMLDetailsElement>('details[data-gwp-section="dev-info"]')!;
+    const logsDetails = editor.querySelector<HTMLDetailsElement>('details[data-gwp-section="logs"]')!;
+
+    // Missing required capability surfaces in top diagnostics outside dev-info
+    const missingBanner = editor.querySelector('[data-gwp-missing-capabilities]')!;
+    expect(missingBanner).not.toBeNull();
+    expect(devInfo.contains(missingBanner)).toBe(false);
+    expect(missingBanner.textContent).toContain('instructions.manage');
+    expect(missingBanner.textContent).toContain('读写并下发 Agent 的指令文件');
+
+    // Merged capabilities list in dev-info: known has description + raw ID, unknown has raw ID only, ungranted marked
+    const capKnown = devInfo.querySelector('[data-gwp-cap="sessions.actions"]')!;
+    expect(capKnown.getAttribute('data-gwp-cap-granted')).toBe('true');
+    expect(capKnown.querySelector('.fh-gwp-cap-desc')?.textContent).toContain('注册供 Agent 调用的工具和 CLI 命令');
+    expect(capKnown.querySelector('.fh-gwp-cap-id')?.textContent).toBe('sessions.actions');
+
+    const capMissing = devInfo.querySelector('[data-gwp-cap="instructions.manage"]')!;
+    expect(capMissing.getAttribute('data-gwp-cap-granted')).toBe('false');
+    expect(capMissing.textContent).toContain('未授予');
+
+    const capUnknown = devInfo.querySelector('[data-gwp-cap="custom.future"]')!;
+    expect(capUnknown.querySelector('.fh-gwp-cap-desc')).toBeNull();
+    expect(capUnknown.querySelector('.fh-gwp-cap-id')?.textContent).toBe('custom.future');
+    expect(capUnknown.textContent).toContain('未授予');
+
+    // Merged UI section: activity entry targeting side view shows 右侧栏 (not 左侧栏), standalone page view shows 页面：看板
+    const uiSec = devInfo.querySelector('[data-gwp-section="ui"]')!;
+    expect(uiSec).not.toBeNull();
+    expect(devInfo.querySelector('[data-gwp-section="views"]')).toBeNull();
+    expect(devInfo.querySelector('[data-gwp-section="entries"]')).toBeNull();
+    const entryRow = uiSec.querySelector('[data-gwp-entry-item="iter-side"]')!;
+    expect(entryRow.textContent).toContain('右侧栏：迭代');
+    expect(entryRow.textContent).not.toContain('左侧栏');
+    const pageRow = uiSec.querySelector('[data-gwp-view-item="board"]')!;
+    expect(pageRow.textContent).toContain('页面：看板');
+
+    // Logs is a collapsible <details> placed above dev-info, collapsed by default, showing error count on summary right
+    expect(logsDetails).not.toBeNull();
+    expect(logsDetails.open).toBe(false);
+    expect(logsDetails.compareDocumentPosition(devInfo) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+    const logsSummary = logsDetails.querySelector('[data-gwp-logs-summary]')!;
+    expect(logsSummary.textContent?.trim()).toBe('2 条错误');
+    expect(logsSummary.classList.contains('is-error')).toBe(true);
 
     h.dispose();
   });

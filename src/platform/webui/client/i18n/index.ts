@@ -149,6 +149,10 @@ export function t(key: MessageKey, params?: Record<string, string | number>): st
   });
 }
 
+export function tOptional(key: string): string | null {
+  return DICTS[currentLocale][key] || DICTS.en[key] || null;
+}
+
 function applyElementI18n(el: Element): void {
   const textKey = el.getAttribute('data-i18n');
   if (textKey) el.textContent = t(textKey as MessageKey);

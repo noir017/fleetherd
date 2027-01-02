@@ -60,6 +60,10 @@ plugins:
 {
   "id": "example-gateway",
   "name": "Example Gateway Plugin",
+  "description": {
+    "default": "Watches topics and sends scheduled reminders",
+    "zh-CN": "盯住话题并按时发提醒"
+  },
   "version": "1.2.0",
   "apiVersion": 1,
   "engines": {
@@ -170,7 +174,7 @@ plugins:
 
 ### 清单多语言文案（`LocalizedText`）
 
-清单中所有面向人展示的文本字段（`name`、`contributes.entries[].title`、`contributes.views[].title`、`contributes.settings[]` 的 `title` / `description` / `group` / `itemTitle` / `fields[].title` / `fields[].description`、`contributes.commands[]` 的 `title` / `description` 以及 `services.provides[]` 的 `title` / `actions[].title` / `events[].title`）统一支持以下两种写法：
+清单中所有面向人展示的文本字段（`name`、可选顶层 `description`（最长 120 字符）、`contributes.entries[].title`、`contributes.views[].title`、`contributes.settings[]` 的 `title` / `description` / `group` / `itemTitle` / `fields[].title` / `fields[].description`、`contributes.commands[]` 的 `title` / `description` 以及 `services.provides[]` 的 `title` / `actions[].title` / `events[].title`）统一支持以下两种写法：
 
 - 纯字符串（与旧版清单完全兼容）；或
 - 带必填 `"default"` 键的 JSON 对象，例如 `{ "default": "Iterations", "zh-CN": "迭代" }`。其余键须为符合 `^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$` 的 BCP-47 语言标签，且每个值均须满足对应字段的非空与长度约束。

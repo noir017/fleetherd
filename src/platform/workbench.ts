@@ -960,6 +960,7 @@ export interface GatewayPluginListItem {
   /** Last path segment of the plugin directory only (never the full filesystem path). */
   dirName: string;
   name: LocalizedText;
+  description?: LocalizedText;
   version?: string;
   state: GatewayPluginPanelState;
   reason?: string;

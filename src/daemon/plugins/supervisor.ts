@@ -171,6 +171,7 @@ export interface GatewayPluginSnapshot {
   readonly configId?: string;
   readonly state: GatewayPluginState;
   readonly name?: LocalizedText;
+  readonly description?: LocalizedText;
   readonly version?: string;
   readonly pid?: number;
   readonly reason?: string;
@@ -305,6 +306,7 @@ interface PluginRuntime {
   configPath?: string;
   configId?: string;
   name: LocalizedText;
+  description?: LocalizedText;
   version: string;
   declaredCapabilities: {
     readonly required: readonly string[];
@@ -320,6 +322,7 @@ interface ActivePlugin {
   readonly path?: string;
   readonly configId?: string;
   readonly name: LocalizedText;
+  readonly description?: LocalizedText;
   readonly version: string;
   readonly declaredCapabilities: {
     readonly required: readonly string[];
@@ -1354,6 +1357,7 @@ export class GatewayPluginSupervisor {
       runtime.configPath = target.configPath;
       runtime.configId = target.configId;
       runtime.name = target.plugin.manifest.name;
+      runtime.description = target.plugin.manifest.description;
       runtime.version = target.plugin.manifest.version;
       runtime.declaredCapabilities = declaredCapsOf(target.plugin);
       this.terminal.delete(id);
@@ -1367,6 +1371,7 @@ export class GatewayPluginSupervisor {
       existing.configPath = item.configPath;
       existing.configId = item.configId;
       existing.name = item.plugin.manifest.name;
+      existing.description = item.plugin.manifest.description;
       existing.version = item.plugin.manifest.version;
       existing.declaredCapabilities = declaredCapsOf(item.plugin);
       return existing;
@@ -1377,6 +1382,9 @@ export class GatewayPluginSupervisor {
       configPath: item.configPath,
       configId: item.configId,
       name: item.plugin.manifest.name,
+      ...(item.plugin.manifest.description !== undefined
+        ? { description: item.plugin.manifest.description }
+        : {}),
       version: item.plugin.manifest.version,
       declaredCapabilities: declaredCapsOf(item.plugin),
       restartState: INITIAL_PLUGIN_RESTART_STATE,
@@ -1615,6 +1623,9 @@ export class GatewayPluginSupervisor {
       ...(configPath !== undefined ? { path: configPath } : {}),
       ...(configId !== undefined ? { configId } : {}),
       name: plugin.manifest.name,
+      ...(plugin.manifest.description !== undefined
+        ? { description: plugin.manifest.description }
+        : {}),
       version: plugin.manifest.version,
       declaredCapabilities: declaredCapsOf(plugin),
       manifest: plugin.manifest,
@@ -1745,6 +1756,7 @@ export class GatewayPluginSupervisor {
         id: active.id,
         ...sourceFields,
         name: active.name,
+        ...(active.description !== undefined ? { description: active.description } : {}),
         version: active.version,
         state: 'stopped',
         declaredCapabilities: active.declaredCapabilities,
@@ -1763,6 +1775,7 @@ export class GatewayPluginSupervisor {
           id: active.id,
           ...sourceFields,
           name: active.name,
+          ...(active.description !== undefined ? { description: active.description } : {}),
           version: active.version,
           state: 'stopped',
           declaredCapabilities: active.declaredCapabilities,
@@ -1793,6 +1806,7 @@ export class GatewayPluginSupervisor {
         id: active.id,
         ...sourceFields,
         name: active.name,
+        ...(active.description !== undefined ? { description: active.description } : {}),
         version: active.version,
         state: 'stopped',
         declaredCapabilities: active.declaredCapabilities,
@@ -1814,6 +1828,7 @@ export class GatewayPluginSupervisor {
       id: active.id,
       ...sourceFields,
       name: active.name,
+      ...(active.description !== undefined ? { description: active.description } : {}),
       version: active.version,
       state: 'failed',
       reason: sanitizedReason,
@@ -1881,6 +1896,7 @@ export class GatewayPluginSupervisor {
       fingerprint: pluginFingerprint(decision.plugin),
     };
     runtime.name = decision.plugin.manifest.name;
+    runtime.description = decision.plugin.manifest.description;
     runtime.version = decision.plugin.manifest.version;
     runtime.declaredCapabilities = declaredCapsOf(decision.plugin);
     this.plannedFingerprints.set(id, item.fingerprint);
@@ -1904,6 +1920,7 @@ export class GatewayPluginSupervisor {
       ...(runtime.configPath !== undefined ? { path: runtime.configPath } : {}),
       ...(runtime.configId !== undefined ? { configId: runtime.configId } : {}),
       name: runtime.name,
+      ...(runtime.description !== undefined ? { description: runtime.description } : {}),
       version: runtime.version,
       state: 'disabled',
       reason,
@@ -1924,6 +1941,7 @@ export class GatewayPluginSupervisor {
       ...(active.path !== undefined ? { path: active.path } : {}),
       ...(active.configId !== undefined ? { configId: active.configId } : {}),
       name: active.name,
+      ...(active.description !== undefined ? { description: active.description } : {}),
       version: active.version,
       state: active.state,
       ...(active.proc.pid !== undefined ? { pid: active.proc.pid } : {}),
@@ -1974,6 +1992,9 @@ export class GatewayPluginSupervisor {
       id,
       ...sourceFields,
       name: decision.plugin.manifest.name,
+      ...(decision.plugin.manifest.description !== undefined
+        ? { description: decision.plugin.manifest.description }
+        : {}),
       version: decision.plugin.manifest.version,
       state: this.stopped ? 'stopped' : 'starting',
       declaredCapabilities: declaredCapsOf(decision.plugin),
