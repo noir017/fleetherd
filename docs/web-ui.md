@@ -59,8 +59,8 @@ Changes, Files, Terminal, Reader, and Status):
   the **Browser** of the BrowserMux plugin when it is installed, and **Side chat**, which makes what is in
   the message box a `/btw` question, answered beside the conversation.
   Press one to open it, press it again to close it. Where there is no room for the names the list is
-  a column of icons. On a phone the icons lie over the top-right corner of the conversation: they
-  slide away while you read on, and come back when you scroll back or reach the end.
+  a column of icons. On a phone they move into a button in the topic header beside the right-side
+  toggle, opening a menu of the same items so nothing covers the page.
 - **Status bar** (bottom strip): shows connection state, running/idle agent counts (**Close idle**),
   plugin errors, **Notifications**, **Low attention**, **Language** (`English` / `简体中文`),
   **Theme** (`System` / `Dark` / `Light`),

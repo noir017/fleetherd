@@ -465,6 +465,51 @@ describe('webui page: the project\'s tools beside the transcript', () => {
     expect(side.hidden).toBe(true);
     expect(h.doc.querySelector(button('project-files'))?.getAttribute('aria-pressed')).toBe('false');
   });
+
+  it('uses a header menu button on a phone and switches cleanly with the desktop strip on resize', async () => {
+    const h = await open({ width: 390, height: 844, files: true, terminal: true });
+    await h.emit(sync(T, [], [T], { topics }));
+    const quickNav = h.doc.querySelector('.wb-topic-quick') as HTMLElement;
+    const quickBtn = h.doc.querySelector('.wb-topic-header .wb-topic-quick-btn') as HTMLButtonElement;
+    expect(quickNav.hidden).toBe(true);
+    expect(quickBtn.hidden).toBe(false);
+    expect(quickBtn.getAttribute('aria-label')).toBe('Project tools');
+
+    quickBtn.click();
+    await tick();
+    const menu = h.doc.querySelector('.wb-topic-quick-menu') as HTMLElement;
+    expect(menu.hidden).toBe(false);
+    const itemIds = Array.from(menu.querySelectorAll('[role="menuitem"]'), (el) => el.getAttribute('data-menu-id'));
+    expect(itemIds).toEqual(['project-files', 'changes', 'terminal']);
+
+    menu.querySelector<HTMLButtonElement>('[data-menu-id="changes"]')!.click();
+    await tick();
+    const side = h.doc.querySelector('.wb-secondary') as HTMLElement;
+    expect(side.hidden).toBe(false);
+    expect(side.querySelector('.wb-part-title')?.textContent).toBe('Changes');
+
+    quickBtn.click();
+    await tick();
+    expect(menu.querySelector('[data-menu-id="changes"]')?.getAttribute('aria-checked')).toBe('true');
+
+    // Resizing to desktop hides the header button, closes its menu, and restores the side strip.
+    const setWidth = (w: number): void => {
+      Object.defineProperty(h.window, 'innerWidth', { value: w, configurable: true });
+      h.window.dispatchEvent(new h.window.Event('resize'));
+    };
+    setWidth(1280);
+    await tick();
+    expect(quickBtn.hidden).toBe(true);
+    expect(menu.hidden).toBe(true);
+    expect(quickNav.hidden).toBe(false);
+    expect(ids(h)).toEqual(['project-files', 'changes', 'terminal']);
+
+    // Resizing back to phone swaps them again.
+    setWidth(390);
+    await tick();
+    expect(quickNav.hidden).toBe(true);
+    expect(quickBtn.hidden).toBe(false);
+  });
 });
 
 describe('webui page: terminal topic tool in bottom panel', () => {

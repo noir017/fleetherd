@@ -23,6 +23,10 @@ const PATHS = {
   menu: '<path d="M4 6.5h16M4 12h16M4 17.5h16"/>',
   // Shows or hides the right activity bar: a window with its right-hand strip marked off.
   sideBarRight: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16M17.5 8.5h1M17.5 12h1"/>',
+  // The phone's topic header button that opens the project's tools menu: a 2x2 grid.
+  tools:
+    '<rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/>' +
+    '<rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/>',
   gear:
     '<circle cx="12" cy="12" r="6.6"/><circle cx="12" cy="12" r="2.4"/>' +
     '<path stroke-width="2.6" stroke-linecap="butt" d="M18.6 12h3M16.67 16.67l2.12 2.12M12 18.6v3M7.33 16.67l-2.12 2.12M5.4 12h-3M7.33 7.33 5.21 5.21M12 5.4v-3M16.67 7.33l2.12-2.12"/>',

@@ -51,27 +51,38 @@ test.describe("the project's tools beside the transcript", () => {
     await expect(page.locator('.wb-secondary')).toBeHidden();
   });
 
-  test('show the project only, and step aside on a phone while reading on', async ({ page }) => {
+  test('move into a topic header menu on a phone and swap cleanly with the desktop strip', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await loginViaUi(page, gateway.baseUrl, gateway.secret);
     await page.goto(`${gateway.baseUrl}/?t=${topicId}`);
-    await expect(tool(page, 'changes')).toBeVisible();
-    const scroll = (top: number) => page.evaluate((y) => void (document.querySelector('#log')!.scrollTop = y), top);
-    await scroll(0);
-    await expect(tool(page, 'changes')).toBeVisible();
-    await scroll(300);
-    await expect(tool(page, 'changes')).toBeHidden();
-    // Gone, they leave nothing to scroll sideways to.
+    await expect(page.locator('.wb-topic-quick')).toBeHidden();
+    const headerBtn = page.locator('.wb-topic-header .wb-topic-quick-btn');
+    await expect(headerBtn).toBeVisible();
+    await expect(page.locator('.wb-topic-header .wb-topic-secondary-btn')).toBeVisible();
     expect(await page.evaluate(() => [...document.querySelectorAll('.wb-topic-editor, :has(> .wb-topic-editor), .wb-group-body, .wb-root')]
       .filter((el) => el.scrollWidth > el.clientWidth).map((el) => el.className))).toEqual([]);
-    await scroll(200);
-    await expect(tool(page, 'changes')).toBeVisible();
 
-    await tool(page, 'project-files').click();
+    await headerBtn.click();
+    const menu = page.locator('.wb-topic-quick-menu');
+    await expect(menu).toBeVisible();
+    const menuBox = await menu.boundingBox();
+    expect(menuBox).not.toBeNull();
+    expect(menuBox!.x).toBeGreaterThanOrEqual(0);
+    expect(menuBox!.x + menuBox!.width).toBeLessThanOrEqual(390);
+
+    await menu.locator('[data-menu-id="project-files"]').click();
     const files = page.locator('.wb-secondary .fh-files-tool');
     await expect(files.locator('.fh-tree-row', { hasText: 'README.md' })).toBeVisible();
     await expect(files.locator('.fh-files-up')).toHaveCount(0);
     await expect(files.locator('.fh-files-machine')).toHaveCount(0);
     await expect(page.locator('.wb-secondary .wb-stack-tab.is-active')).toHaveCount(0);
+
+    // Switching to desktop restores the side strip and hides the header menu button.
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await expect(headerBtn).toBeHidden();
+    await expect(tool(page, 'changes')).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.locator('.wb-topic-quick')).toBeHidden();
+    await expect(headerBtn).toBeVisible();
   });
 });

@@ -4188,7 +4188,7 @@ function wireSideViewButtons(rt: AppRuntime): void {
   let last = '';
   const sync = (): void => {
     const quick = [rt.shell.isViewShowing(PROJECT_FILES_VIEW), rt.shell.isViewShowing(CHANGES_VIEW), rt.shell.isPartVisible('panel')];
-    const sig = JSON.stringify([sideViewDescriptors(rt.shell), rt.shell.secondaryToggleState() ?? null, quick]);
+    const sig = JSON.stringify([rt.shell.getMode(), sideViewDescriptors(rt.shell), rt.shell.secondaryToggleState() ?? null, quick]);
     if (sig === last) return;
     last = sig;
     for (const s of rt.state.sessions.values()) s.editor?.refreshHeader();

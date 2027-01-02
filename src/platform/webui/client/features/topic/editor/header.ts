@@ -30,6 +30,8 @@ export interface TopicHeaderDeps {
   readonly resolveIcon?: (name: string) => string;
   readonly getTopicTools?: (topic: TopicInfo) => readonly TopicEditorToolDescriptor[];
   readonly onToggleTopicTool?: (toolId: string, topicId: string) => void;
+  readonly getQuickTools?: (topic: TopicInfo) => readonly TopicEditorToolDescriptor[];
+  readonly onQuickTool?: (toolId: string, topicId: string) => void;
   readonly getTitleMenuGroups?: (topic: TopicInfo) => readonly (readonly TopicEditorMenuEntry[])[];
   readonly onBack?: () => void;
   readonly onToggleSidebar?: () => void;
@@ -145,6 +147,50 @@ function formatOverflowToolLabel(tool: TopicEditorToolDescriptor): string {
   return tool.title;
 }
 
+function openQuickToolsMenu(
+  deps: TopicHeaderDeps,
+  quickMenu: MenuController,
+  topic: TopicInfo | undefined,
+): void {
+  if (!topic || !deps.getQuickTools) return;
+  if (quickMenu.isOpen()) {
+    quickMenu.close(true);
+    return;
+  }
+  const tools = deps.getQuickTools(topic);
+  if (tools.length === 0) return;
+  const topicId = topic.id;
+  quickMenu.open(
+    deps.els.quickBtn,
+    tools.map((tool) => ({
+      id: tool.id,
+      label: formatOverflowToolLabel(tool),
+      icon: deps.resolveIcon ? deps.resolveIcon(tool.icon) : tool.icon,
+      title: tool.disabledReason ?? tool.hint ?? tool.title,
+      danger: tool.danger,
+      disabled: Boolean(tool.disabledReason),
+      checked: Boolean(tool.active),
+      onSelect: () => deps.onQuickTool?.(tool.id, topicId),
+    })),
+  );
+}
+
+function syncQuickButton(
+  deps: TopicHeaderDeps,
+  quickMenu: MenuController,
+  topic: TopicInfo | undefined,
+): void {
+  const mobile = deps.els.root.closest('[data-wb-mode="mobile"]') !== null;
+  const tools = mobile && topic && deps.getQuickTools ? deps.getQuickTools(topic) : [];
+  const show = tools.length > 0;
+  deps.els.quickBtn.hidden = !show;
+  deps.els.quickBtn.classList.toggle('is-active', tools.some((t) => Boolean(t.active)));
+  const label = tr('quick.aria');
+  deps.els.quickBtn.title = label;
+  deps.els.quickBtn.setAttribute('aria-label', label);
+  if (!show) quickMenu.close(false);
+}
+
 function renderToolsList(
   deps: TopicHeaderDeps,
   toolsOverflowMenu: MenuController,
@@ -233,6 +279,13 @@ export function createTopicHeaderController(deps: TopicHeaderDeps): TopicHeaderC
     align: 'end',
     className: 'wb-topic-tools-overflow-menu',
   });
+  const quickMenu: MenuController = createMenu({
+    doc: deps.doc,
+    win: deps.win,
+    overlays: deps.overlays,
+    align: 'end',
+    className: 'wb-topic-quick-menu',
+  });
 
   let currentTopic: TopicInfo | undefined;
 
@@ -258,6 +311,7 @@ export function createTopicHeaderController(deps: TopicHeaderDeps): TopicHeaderC
   }
 
   listeners.add(addDisposableListener(deps.els.moreBtn, 'click', () => openMenu()));
+  listeners.add(addDisposableListener(deps.els.quickBtn, 'click', () => openQuickToolsMenu(deps, quickMenu, currentTopic)));
 
   const renderSideViews = (): void => {
     const views = deps.getSideViews?.() ?? [];
@@ -320,6 +374,7 @@ export function createTopicHeaderController(deps: TopicHeaderDeps): TopicHeaderC
     }
 
     renderToolsList(deps, toolsOverflowMenu, topic);
+    syncQuickButton(deps, quickMenu, topic);
     renderSideViews();
 
     const hasMenu = Boolean(topic && deps.getTitleMenuGroups);
@@ -331,11 +386,16 @@ export function createTopicHeaderController(deps: TopicHeaderDeps): TopicHeaderC
   return {
     refresh,
     openMenu,
-    closeMenu: () => menu.close(false),
+    closeMenu: () => {
+      menu.close(false);
+      toolsOverflowMenu.close(false);
+      quickMenu.close(false);
+    },
     isMenuOpen: () => menu.isOpen(),
     dispose(): void {
       menu.dispose();
       toolsOverflowMenu.dispose();
+      quickMenu.dispose();
       listeners.dispose();
       render(nothing, deps.els.toolsHost);
       render(nothing, deps.els.sideHost);
