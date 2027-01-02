@@ -92,9 +92,12 @@ func (e *Engine) ensureMainTopic(ctx context.Context, iid string) error {
 		Tools:       managerTools,
 		ScopeID:     it.ID,
 	})
-	if err != nil && rpcReason(err) == "operation_conflict" {
+	if err != nil && (rpcReason(err) == "operation_conflict" || isOutcomeUnknown(err)) {
 		got, gerr := e.gw.GetTopic(ctx, sdk.GetTopicParams{Key: key})
 		if gerr != nil {
+			if sdk.IsGatewayRestarting(gerr) {
+				return gerr
+			}
 			return errors.Join(err, gerr)
 		}
 		res.Topic = got.Topic
@@ -209,6 +212,11 @@ func (e *Engine) TopicInbound(ctx context.Context, eventID string, inb sdk.Topic
 		if err != nil && permanent(err) {
 			e.logf("iteration %s: main inbound %s: %v", it.ID, inb.InboundID, err)
 			return nil
+		}
+		if err != nil {
+			e.mu.Lock()
+			delete(e.mainSync, it.ID)
+			e.mu.Unlock()
 		}
 		return err
 	})
@@ -1025,6 +1033,12 @@ func (e *Engine) sendManagerReport(ctx context.Context, iid, actID string) error
 		Queue:       true,
 	})
 	if sendErr != nil {
+		if sdk.IsGatewayRestarting(sendErr) {
+			_ = e.st.Tx(ctx, func(tx *store.Tx) error {
+				return tx.ReleaseAction(ctx, actID)
+			})
+			return sendErr
+		}
 		isPerm := permanent(sendErr)
 		nextState := store.ActionReady
 		evKey := fmt.Sprintf("manager-report-err:%s:%d", req.RunID, attempts)
