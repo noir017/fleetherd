@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildCleanTestEnv } from '../../src/test-utils/agent-env.test-helpers.js';
 
 const THIS_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(THIS_DIR, '../..');
@@ -38,12 +39,7 @@ function realUserHome(): string | null {
 }
 
 function cleanBuildEnv(extra: Readonly<Record<string, string>> = {}): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = {};
-  for (const [key, value] of Object.entries(process.env)) {
-    if (value === undefined) continue;
-    if (key.startsWith('FLEETHERD_') || key.startsWith('TALKCODE_')) continue;
-    env[key] = value;
-  }
+  const env = buildCleanTestEnv(process.env);
   // vitest.setup.ts redirects HOME into TMPDIR; point Go/npm caches at the real user home
   // so builds reuse the host cache and never leave read-only 0555 modcache dirs in TMPDIR.
   const realHome = realUserHome();
