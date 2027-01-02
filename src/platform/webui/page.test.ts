@@ -15,6 +15,7 @@ const PKG_VERSION = (
 ).version;
 const clientDir = path.join(path.dirname(fileURLToPath(import.meta.url)), 'client');
 const DRAFTS_SOURCE = fs.readFileSync(path.join(clientDir, 'app', 'drafts.ts'), 'utf8');
+const EVENTS_SOURCE = fs.readFileSync(path.join(clientDir, 'app', 'events.ts'), 'utf8');
 const BOOT_SOURCE = fs.readFileSync(path.join(clientDir, 'services', 'boot.ts'), 'utf8');
 const STREAM_SOURCE = fs.readFileSync(path.join(clientDir, 'services', 'stream.ts'), 'utf8');
 const CACHE_SOURCE = fs.readFileSync(path.join(clientDir, 'services', 'cache.ts'), 'utf8');
@@ -372,10 +373,10 @@ describe('webui page', () => {
     // lives in resolveSyncTargets: adopt the server-picked topic when the main session / state
     // has no topic yet, and ignore syncs for topics no open editor shows once topics are bound
     // (taking only the topic list they carry, which is everyone's).
-    expect(APP_SOURCE).toContain('if (main && !main.topicId)');
-    expect(APP_SOURCE).toContain('if (!state.topic)');
-    expect(APP_SOURCE).toContain('return { targets: [], named: false };');
-    expect(APP_SOURCE).toContain('if (targets.length === 0) {');
+    expect(EVENTS_SOURCE).toContain('if (main && !main.topicId)');
+    expect(EVENTS_SOURCE).toContain('if (!state.topic)');
+    expect(EVENTS_SOURCE).toContain('return { targets: [], named: false };');
+    expect(EVENTS_SOURCE).toContain('if (targets.length === 0) {');
   });
 
   it('adapts to a screen held upright', () => {
