@@ -1078,6 +1078,187 @@ describe('localized manifest text', () => {
     );
     expect(badCollapsed.ok).toBe(false);
   });
+
+  it('accepts valid kind, agentSetting, emptyLabel, and enumLabels declarations', () => {
+    const parsed = parseGatewayPluginManifest(
+      minimalManifest({
+        contributes: {
+          settings: [
+            {
+              key: 'main.agent',
+              title: { default: 'Main Agent', 'zh-CN': '主 Agent' },
+              type: 'string',
+              kind: 'agent',
+              emptyLabel: { default: 'Auto', 'zh-CN': '自动' },
+              default: '',
+            },
+            {
+              key: 'main.model',
+              title: 'Main Model',
+              type: 'string',
+              kind: 'model',
+              agentSetting: 'main.agent',
+              emptyLabel: { default: 'Follow Main Agent', 'zh-CN': '跟随主 Agent' },
+              default: '',
+            },
+            {
+              key: 'duty.agent',
+              title: 'Duty Agent',
+              type: 'string',
+              kind: 'agent',
+              emptyLabel: { default: 'Follow Main Agent', 'zh-CN': '跟随主 Agent' },
+              default: '',
+            },
+            {
+              key: 'duty.model',
+              title: 'Duty Model',
+              type: 'string',
+              kind: 'model',
+              agentSetting: ['duty.agent', 'main.agent'],
+              emptyLabel: { default: 'Follow Main Agent', 'zh-CN': '跟随主 Agent' },
+              default: '',
+            },
+            {
+              key: 'allowed.agents',
+              title: 'Allowed Agents',
+              type: 'string',
+              kind: 'agents',
+              emptyLabel: 'None',
+              default: '',
+            },
+            {
+              key: 'depth',
+              title: 'Depth',
+              type: 'string',
+              enum: ['off', 'assist'],
+              enumLabels: {
+                off: { default: 'Off', 'zh-CN': '不介入' },
+              },
+              default: 'assist',
+            },
+            {
+              key: 'level',
+              title: 'Level',
+              type: 'integer',
+              enum: [1, 2],
+              enumLabels: {
+                '1': { default: 'Low', 'zh-CN': '低' },
+              },
+              default: 1,
+            },
+          ],
+        },
+      })
+    );
+    expect(parsed.ok, parsed.ok ? '' : parsed.error).toBe(true);
+  });
+
+  it('rejects invalid kind, agentSetting, emptyLabel, and enumLabels with field paths', () => {
+    const cases: Array<{ name: string; settings: unknown[]; expectPath: string; expectMsg: string }> = [
+      {
+        name: 'unknown kind',
+        settings: [{ key: 'a', title: 'A', type: 'string', kind: 'workdir' }],
+        expectPath: 'contributes.settings.0.kind',
+        expectMsg: 'agent',
+      },
+      {
+        name: 'kind on secret',
+        settings: [{ key: 'a', title: 'A', type: 'string', secret: true, kind: 'agent' }],
+        expectPath: 'contributes.settings.0.kind',
+        expectMsg: 'secret',
+      },
+      {
+        name: 'kind with enum',
+        settings: [{ key: 'a', title: 'A', type: 'string', kind: 'agent', enum: ['a'] }],
+        expectPath: 'contributes.settings.0.kind',
+        expectMsg: 'enum',
+      },
+      {
+        name: 'agentSetting without kind model',
+        settings: [
+          { key: 'a', title: 'A', type: 'string', kind: 'agent' },
+          { key: 'b', title: 'B', type: 'string', agentSetting: 'a' },
+        ],
+        expectPath: 'contributes.settings.1.agentSetting',
+        expectMsg: 'model',
+      },
+      {
+        name: 'agentSetting referencing unknown key',
+        settings: [{ key: 'm', title: 'M', type: 'string', kind: 'model', agentSetting: 'missing.agent' }],
+        expectPath: 'contributes.settings.0.agentSetting',
+        expectMsg: 'does not match any declared setting',
+      },
+      {
+        name: 'agentSetting referencing non-agent setting',
+        settings: [
+          { key: 'plain', title: 'Plain', type: 'string' },
+          { key: 'm', title: 'M', type: 'string', kind: 'model', agentSetting: 'plain' },
+        ],
+        expectPath: 'contributes.settings.1.agentSetting',
+        expectMsg: 'kind "agent"',
+      },
+      {
+        name: 'agentSetting referencing itself',
+        settings: [{ key: 'm', title: 'M', type: 'string', kind: 'model', agentSetting: 'm' }],
+        expectPath: 'contributes.settings.0.agentSetting',
+        expectMsg: 'itself',
+      },
+      {
+        name: 'duplicate entries in agentSetting array',
+        settings: [
+          { key: 'a', title: 'A', type: 'string', kind: 'agent' },
+          { key: 'm', title: 'M', type: 'string', kind: 'model', agentSetting: ['a', 'a'] },
+        ],
+        expectPath: 'contributes.settings.1.agentSetting',
+        expectMsg: 'duplicate',
+      },
+      {
+        name: 'emptyLabel on secret',
+        settings: [{ key: 's', title: 'S', type: 'string', secret: true, emptyLabel: 'None' }],
+        expectPath: 'contributes.settings.0.emptyLabel',
+        expectMsg: 'secret',
+      },
+      {
+        name: 'emptyLabel blank string',
+        settings: [{ key: 's', title: 'S', type: 'string', emptyLabel: '' }],
+        expectPath: 'contributes.settings.0.emptyLabel',
+        expectMsg: 'Too small',
+      },
+      {
+        name: 'enumLabels without enum',
+        settings: [{ key: 's', title: 'S', type: 'string', enumLabels: { a: 'A' } }],
+        expectPath: 'contributes.settings.0.enumLabels',
+        expectMsg: 'requires enum',
+      },
+      {
+        name: 'enumLabels key not in enum',
+        settings: [{ key: 's', title: 'S', type: 'string', enum: ['a'], enumLabels: { b: 'B' } }],
+        expectPath: 'contributes.settings.0.enumLabels.b',
+        expectMsg: 'not in enum',
+      },
+      {
+        name: 'integer enumLabels key not in enum',
+        settings: [{ key: 'n', title: 'N', type: 'integer', enum: [1], enumLabels: { '2': 'Two' } }],
+        expectPath: 'contributes.settings.0.enumLabels.2',
+        expectMsg: 'not in enum',
+      },
+      {
+        name: 'kind on boolean setting rejected by strict object',
+        settings: [{ key: 'flag', title: 'Flag', type: 'boolean', kind: 'agent' }],
+        expectPath: 'contributes.settings.0',
+        expectMsg: 'Unrecognized key',
+      },
+    ];
+
+    for (const tc of cases) {
+      const res = parseGatewayPluginManifest(minimalManifest({ contributes: { settings: tc.settings } }));
+      expect(res.ok, tc.name).toBe(false);
+      if (!res.ok) {
+        expect(res.error, tc.name).toContain(tc.expectPath);
+        expect(res.error, tc.name).toContain(tc.expectMsg);
+      }
+    }
+  });
 });
 
 describe('bundled plugin manifests', () => {

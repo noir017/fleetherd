@@ -167,9 +167,15 @@ function toSettingItem(
   return {
     ...base,
     secret: false,
+    ...('kind' in decl && decl.kind !== undefined ? { kind: decl.kind } : {}),
+    ...('agentSetting' in decl && decl.agentSetting !== undefined
+      ? { agentSetting: Array.isArray(decl.agentSetting) ? [...decl.agentSetting] : decl.agentSetting }
+      : {}),
+    ...('emptyLabel' in decl && decl.emptyLabel !== undefined ? { emptyLabel: decl.emptyLabel } : {}),
     ...(item.value !== undefined ? { value: item.value as string | number | boolean } : {}),
     ...(decl.default !== undefined ? { default: decl.default as string | number | boolean } : {}),
     ...('enum' in decl && decl.enum !== undefined ? { enum: [...decl.enum] } : {}),
+    ...('enumLabels' in decl && decl.enumLabels !== undefined ? { enumLabels: { ...decl.enumLabels } } : {}),
     ...('min' in decl && decl.min !== undefined ? { min: decl.min } : {}),
     ...('max' in decl && decl.max !== undefined ? { max: decl.max } : {}),
   };
