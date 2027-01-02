@@ -5,6 +5,10 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+
+- **A gateway restart no longer sends a notification again for every unread topic.** Topics that were already waiting for you before the restart stay quiet; one that finishes, fails or asks something afterwards notifies as usual. With many unread topics the burst also made the browsers' push services refuse the notifications that followed.
+
 ## [4.25.0] - 2027-01-02
 
 ### Added
