@@ -545,6 +545,17 @@ export class TopicStore {
     return true;
   }
 
+  /** Nest an existing topic under `parentId` when both exist and are distinct. */
+  reparent(id: string, parentId: string): boolean {
+    if (!id || !parentId || id === parentId) return false;
+    const topic = this.topics.get(id);
+    if (!topic || !this.topics.has(parentId)) return false;
+    if (topic.parent === parentId) return true;
+    topic.parent = parentId;
+    this.flush();
+    return true;
+  }
+
   /**
    * Delete a topic from the store and persist the list. The topics it opened stay, as topics of
    * their own: their work is not this one's to throw away, and the × on a parent is not a promise

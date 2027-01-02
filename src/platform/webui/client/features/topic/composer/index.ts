@@ -455,6 +455,7 @@ class ComposerControllerImpl implements ComposerController {
 
   onLocaleChange(): void {
     this.voice.micLabel();
+    if (this.slashHints.isOpen()) this.slashHints.suggest();
   }
 
   attach(): void {
@@ -473,7 +474,7 @@ class ComposerControllerImpl implements ComposerController {
     );
     this.listeners.add(
       addDisposableListener(this.deps.els.input, 'keydown', (e) => {
-        if (e.key !== 'Enter' || e.isComposing) return;
+        if (e.defaultPrevented || e.key !== 'Enter' || e.isComposing || e.keyCode === 229) return;
         if (e.ctrlKey || e.metaKey) {
           e.preventDefault();
           this.send();

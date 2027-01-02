@@ -3,7 +3,8 @@ import { z } from 'zod';
 import { secrets } from '../../config/redact.js';
 import type { ConversationAddress } from '../../core/conversation.js';
 import { formatLaneTitle } from '../../core/lane-title.js';
-import { sameLocalizedText, type LocalizedText } from '../../core/localized-text.js';
+import type { Locale } from '../../core/i18n/index.js';
+import { resolveLocalizedText, sameLocalizedText, type LocalizedText } from '../../core/localized-text.js';
 import {
   blocksIdleReclaim,
   canPluginSchedule,
@@ -339,6 +340,7 @@ export interface PluginTopicManagerDeps {
   readonly isPluginReady: (pluginId: string) => boolean;
   readonly platforms: ReadonlyMap<string, PlatformAdapter>;
   readonly isUserAllowed?: (platform: string, userId: string) => boolean;
+  readonly locale?: () => Locale;
   readonly defaultPlatform?: () => { platform: string; channel: string; thread?: string } | undefined;
   readonly conversationKeyForMessage: (msg: InboundMessage) => ConversationId;
   readonly openManagedTopic: (opts: {
@@ -807,7 +809,7 @@ const DeliverParamsSchema = z
   .object({
     operationId: z.string().trim().min(1).max(128).optional(),
     topicId: z.string().trim().min(1).max(256),
-    text: z.string().min(1).max(65_536),
+    text: localizedTextSchema({ min: 1, max: 65_536 }),
     source: z.string().trim().min(1).max(128),
     sourceTopicId: z.string().trim().min(1).max(256).optional(),
     workId: z.string().trim().min(1).max(128).optional(),
@@ -883,6 +885,8 @@ function buildWorkManagedRecord(
   createdAt: number,
   validatedTools?: readonly string[]
 ): ManagedTopicRecord {
+  const managedTitle =
+    pluginId === 'super-agent' && params.key === 'duty' ? params.title?.trim() || params.key : undefined;
   return {
     pluginId,
     key: params.key,
@@ -892,6 +896,7 @@ function buildWorkManagedRecord(
     ...(params.scopeId ? { scopeId: params.scopeId } : {}),
     ...(params.purpose ? { purpose: params.purpose } : {}),
     ...(params.changesDir ? { changesDir: params.changesDir } : {}),
+    ...(managedTitle ? { managedTitle } : {}),
     createdAt,
     ...(validatedTools && validatedTools.length > 0 ? { tools: validatedTools } : {}),
   };
@@ -1539,7 +1544,7 @@ export class PluginTopicManager {
     if (existing) {
       const found = this.existingWorkSessionResult(existing, params.key);
       if (!broken) {
-        if (this.maybeUpdateChangesDir(existing.conversationId, pluginId, existing.record.managed, params.changesDir)) {
+        if (await this.syncExistingWorkSession(existing, pluginId, params)) {
           const updated = this.deps.store.recordOf(existing.conversationId) ?? existing.record;
           return { ...found, topic: this.describeTopic(existing.conversationId, updated) };
         }
@@ -1641,6 +1646,89 @@ export class PluginTopicManager {
       created: false,
       ...(latest ? { turn: toPublicTurn(latest) } : {}),
     };
+  }
+
+  /** Record that the operator explicitly promoted a managed topic to top-level. */
+  markTopicPromoted(topicId: ConversationId): boolean {
+    return this.deps.store.markManagedPromoted(topicId);
+  }
+
+  private async syncSuperAgentDutyTitle(
+    existing: { conversationId: ConversationId; record: ConversationRecord },
+    cur: ManagedTopicRecord,
+    params: z.infer<typeof OpenParamsSchema>
+  ): Promise<string | undefined> {
+    if (cur.pluginId !== 'super-agent' || cur.key !== 'duty') return cur.managedTitle;
+    if (!isPluginManagedDutyTitle(existing.record.title, cur, existing.record.agent)) {
+      return cur.managedTitle;
+    }
+    const desiredTitle = params.title?.trim() || cur.key;
+    if (existing.record.title !== desiredTitle) {
+      const lane = existing.record.lane;
+      const adapter = lane ? this.deps.platforms.get(lane.platform) : undefined;
+      if (lane?.thread && adapter?.capabilities.renameThread && adapter.renameThread) {
+        try {
+          await adapter.renameThread({ channel: lane.channel, thread: lane.thread }, desiredTitle);
+        } catch (err) {
+          console.warn(
+            `[plugin:${cur.pluginId}] failed to rename duty topic ${existing.conversationId}: ${err instanceof Error ? err.message : err}`
+          );
+        }
+      }
+      this.deps.store.setConversationTitle(existing.conversationId, existing.record.agent, desiredTitle, true);
+      this.deps.setTopicHistoryTitle?.(existing.conversationId, desiredTitle);
+    }
+    return desiredTitle;
+  }
+
+  private syncExistingWorkParent(
+    existing: { conversationId: ConversationId; record: ConversationRecord },
+    pluginId: string,
+    cur: ManagedTopicRecord,
+    desiredParentId: string | undefined
+  ): string | undefined {
+    if (!desiredParentId || cur.userPromoted) return cur.parentTopicId;
+    if (cur.parentTopicId === desiredParentId) return cur.parentTopicId;
+    const parentRecord = this.openParent(pluginId, desiredParentId);
+    const lane = existing.record.lane;
+    const parentLane = parentRecord.lane;
+    if (lane?.thread && parentLane?.thread && lane.platform === parentLane.platform && lane.channel === parentLane.channel) {
+      const adapter = this.deps.platforms.get(lane.platform);
+      adapter?.topics?.reparentThread?.(
+        { channel: lane.channel, thread: lane.thread },
+        { channel: parentLane.channel, thread: parentLane.thread }
+      );
+    }
+    return desiredParentId;
+  }
+
+  private async syncExistingWorkSession(
+    existing: { conversationId: ConversationId; record: ConversationRecord },
+    pluginId: string,
+    params: z.infer<typeof OpenParamsSchema>
+  ): Promise<boolean> {
+    let changed = this.maybeUpdateChangesDir(existing.conversationId, pluginId, existing.record.managed, params.changesDir);
+    const latest = this.deps.store.recordOf(existing.conversationId) ?? existing.record;
+    const cur = latest.managed;
+    if (!cur) return changed;
+    const desiredManagedTitle = await this.syncSuperAgentDutyTitle({ conversationId: existing.conversationId, record: latest }, cur, params);
+    const desiredParentId = this.syncExistingWorkParent({ conversationId: existing.conversationId, record: latest }, pluginId, cur, params.parentTopicId);
+    if (desiredManagedTitle !== cur.managedTitle || desiredParentId !== cur.parentTopicId) {
+      const nextManaged: ManagedTopicRecord = {
+        ...cur,
+        ...(desiredParentId ? { parentTopicId: desiredParentId } : {}),
+        ...(desiredManagedTitle ? { managedTitle: desiredManagedTitle } : {}),
+      };
+      this.deps.store.setManaged(existing.conversationId, latest.agent, nextManaged, latest.lane);
+      const lane = latest.lane;
+      if (lane) {
+        this.deps.platforms
+          .get(lane.platform)
+          ?.workbench?.refreshWorkdir({ channel: lane.channel, ...(lane.thread ? { thread: lane.thread } : {}) });
+      }
+      changed = true;
+    }
+    return changed;
   }
 
   private async dispatchInitialPrompt(
@@ -3278,11 +3366,12 @@ export class PluginTopicManager {
       deny(`plugin "${pluginId}" is paused; message delivery refused`, { reason: 'plugin_paused' });
     }
     const target = this.resolveDeliverableTarget(params.topicId);
+    const text = resolveLocalizedText(params.text, this.deps.locale?.() ?? 'en');
     const status = params.noticeOnly
-      ? await this.postNoticeOnly(target, params.text)
-      : await this.deliverToTopicSession(pluginId, target, params);
+      ? await this.postNoticeOnly(target, text)
+      : await this.deliverToTopicSession(pluginId, target, params, text);
     const pushStatus = params.urgent
-      ? await this.tryUrgentPush(target, params.notifyTitle, params.text)
+      ? await this.tryUrgentPush(target, params.notifyTitle, text)
       : undefined;
     const result: DeliverTopicMessageResult = {
       topicId: target.topicId,
@@ -3300,7 +3389,8 @@ export class PluginTopicManager {
   private async deliverToTopicSession(
     pluginId: string,
     target: ResolvedTopicTarget,
-    params: z.infer<typeof DeliverParamsSchema>
+    params: z.infer<typeof DeliverParamsSchema>,
+    text: string
   ): Promise<'started' | 'queued'> {
     const sourceKey = params.sourceTopicId
       ? (this.deps.resolveTopicTarget?.(params.sourceTopicId)?.key ?? params.sourceTopicId)
@@ -3311,7 +3401,7 @@ export class PluginTopicManager {
       key: target.key,
       platform: target.platform,
       address: target.address,
-      text: params.text,
+      text,
       source: params.source,
       ...(params.workId ? { workId: params.workId } : {}),
     });
@@ -3388,6 +3478,22 @@ function isPluginManagedPrimaryTitle(
   return (
     currentTitle === '管家' ||
     /^\[[^\]]+\]\s+管家$/.test(currentTitle) ||
+    currentTitle === formatLaneTitle(currentAgent, cur.key)
+  );
+}
+
+function isPluginManagedDutyTitle(
+  currentTitle: string | undefined,
+  cur: ManagedTopicRecord,
+  currentAgent: string
+): boolean {
+  if (!currentTitle) return true;
+  if (cur.managedTitle !== undefined) return currentTitle === cur.managedTitle;
+  return (
+    currentTitle === 'Duty' ||
+    /^\[[^\]]+\]\s+Duty$/.test(currentTitle) ||
+    currentTitle === '值班' ||
+    /^\[[^\]]+\]\s+值班$/.test(currentTitle) ||
     currentTitle === formatLaneTitle(currentAgent, cur.key)
   );
 }

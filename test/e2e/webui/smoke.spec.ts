@@ -113,7 +113,7 @@ test.describe('Web UI smoke suite', () => {
     await expect(page.locator('#workbench-root')).toHaveAttribute('data-wb-mode', 'mobile');
     await expect(page.locator('.wb-shell')).toBeVisible();
     await expect(page.locator('#expand-sidebar')).toBeVisible();
-    await expect(page.locator('.wb-sidebar')).toBeHidden();
+    await expect(page.locator('.wb-sidebar')).not.toBeInViewport();
     await expect(page.locator('#input')).toBeVisible();
 
     const hasOverflow = await page.evaluate(
@@ -122,18 +122,18 @@ test.describe('Web UI smoke suite', () => {
     expect(hasOverflow).toBe(false);
 
     await page.locator('#expand-sidebar').click();
-    await expect(page.locator('.wb-sidebar')).toBeVisible();
+    await expect(page.locator('.wb-sidebar')).toBeInViewport();
     const alphaRow = page.locator(`.wb-sidebar .topic-item[data-topic="${seededIds[TOPIC_ALPHA]}"]`);
     await expect(alphaRow).toBeVisible();
     await alphaRow.click();
 
-    await expect(page.locator('.wb-sidebar')).toBeHidden();
+    await expect(page.locator('.wb-sidebar')).not.toBeInViewport();
     await expect(page.locator('.wb-topic-title')).toContainText(TOPIC_ALPHA);
     await expect(page.locator('#input')).toBeVisible();
 
     await page.locator('#expand-sidebar').click();
-    await expect(page.locator('.wb-sidebar')).toBeVisible();
+    await expect(page.locator('.wb-sidebar')).toBeInViewport();
     await page.locator('.wb-drawer-backdrop').click({ position: { x: 375, y: 400 } });
-    await expect(page.locator('.wb-sidebar')).toBeHidden();
+    await expect(page.locator('.wb-sidebar')).not.toBeInViewport();
   });
 });

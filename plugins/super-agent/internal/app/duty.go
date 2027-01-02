@@ -16,7 +16,9 @@ import (
 
 const (
 	DutyTopicKey        = "duty"
+	DutyTopicTitle      = "值班"
 	PatrolTriggerKey    = "super-agent:patrol"
+	ArchiveSweepTriggerKey = "super-agent:archive-sweep"
 	OfflineProxyTriggerKey = "super-agent:offline-proxy"
 	ReviewTriggerPrefix = "super-agent:review:"
 	patrolCursorPrefix  = "patrol:msg:"
@@ -30,6 +32,46 @@ func (a *App) initDuty(ctx context.Context) {
 	a.subscribeTriggerEvents(ctx)
 	a.syncPausedAllFromGateway(ctx)
 	a.syncPatrolState(ctx, false)
+	a.syncArchiveSweepTrigger(ctx)
+}
+
+// syncExistingDutyTopic upgrades an already-existing duty work topic's title and parent
+// (e.g. legacy top-level "[agent] Duty" -> "值班" under primary) without creating one prematurely.
+func (a *App) syncExistingDutyTopic(ctx context.Context) {
+	primaryID := a.primaryTopicID()
+	dutyID := a.currentDutyTopicID()
+	if primaryID == "" || dutyID == "" {
+		return
+	}
+	p := a.currentPlugin()
+	if p == nil || !p.HasCapability(sdk.CapabilityTopicsManage) {
+		return
+	}
+	resolved := a.resolvedRoles()
+	if resolved.Duty.Agent == "" {
+		return
+	}
+	opened, err := p.OpenWorkSession(ctx, sdk.OpenWorkSessionParams{
+		OperationID:   a.nextOpID("duty-sync"),
+		Key:           DutyTopicKey,
+		AgentID:       resolved.Duty.Agent,
+		ParentTopicID: primaryID,
+		Title:         DutyTopicTitle,
+		Model:         resolved.Duty.Model,
+		Effort:        resolved.Duty.Effort,
+		Purpose:       "super-agent automated duty queue",
+	})
+	if err != nil {
+		a.logf("sync existing duty topic failed: %v", err)
+		return
+	}
+	a.dutyMu.Lock()
+	a.dutyTopicID = opened.Topic.TopicID
+	a.dutyControl = string(opened.Topic.ControlStatus)
+	if opened.Topic.PausedAll {
+		a.pausedAll = true
+	}
+	a.dutyMu.Unlock()
 }
 
 func (a *App) syncPatrolState(ctx context.Context, forceReseed bool) {
@@ -252,6 +294,79 @@ func (a *App) syncPatrolTrigger(ctx context.Context) {
 	a.dutyMu.Lock()
 	a.patrolTriggerID = res.Trigger.TriggerID
 	a.dutyMu.Unlock()
+}
+
+func (a *App) syncArchiveSweepTrigger(ctx context.Context) {
+	p := a.currentPlugin()
+	if p == nil || !p.HasCapability(sdk.CapabilityTriggersManage) {
+		return
+	}
+	st, err := a.requireStore()
+	if err != nil {
+		return
+	}
+	hasPending, err := st.HasPendingArchiveWorkSessions(ctx)
+	if err != nil {
+		a.logf("check pending archive sessions failed: %v", err)
+		return
+	}
+	if !hasPending {
+		a.dutyMu.Lock()
+		wasArmed := a.archiveTriggerArmed
+		a.archiveTriggerArmed = false
+		a.archiveTriggerCron = ""
+		a.dutyMu.Unlock()
+		if wasArmed {
+			_, _ = p.DeleteTrigger(ctx, sdk.MutateTriggerParams{
+				OperationID: a.nextOpID("archive-sweep-clear"),
+				Key:         ArchiveSweepTriggerKey,
+			})
+		}
+		return
+	}
+	cfg := a.currentConfig()
+	cron := patrolCronFromMinutes(cfg.Runtime.PatrolIntervalMinutes)
+	a.dutyMu.Lock()
+	alreadySynced := a.archiveTriggerArmed && a.archiveTriggerCron == cron
+	a.dutyMu.Unlock()
+	if alreadySynced {
+		return
+	}
+	if _, err := p.UpsertTrigger(ctx, sdk.UpsertTriggerParams{
+		OperationID: a.nextOpID("archive-sweep-upsert"),
+		Key:         ArchiveSweepTriggerKey,
+		Cron:        cron,
+		Payload: map[string]any{
+			"kind":            "archive_sweep",
+			"intervalMinutes": cfg.Runtime.PatrolIntervalMinutes,
+		},
+	}); err != nil {
+		a.logf("sync archive sweep trigger failed: %v", err)
+		return
+	}
+	a.dutyMu.Lock()
+	a.archiveTriggerArmed = true
+	a.archiveTriggerCron = cron
+	a.dutyMu.Unlock()
+}
+
+func triggerFiredMs(data sdk.TriggerFiredEventData) int64 {
+	for _, raw := range []string{data.FiredAt, data.PlannedAt} {
+		if raw == "" {
+			continue
+		}
+		if ts, err := time.Parse(time.RFC3339Nano, raw); err == nil {
+			return ts.UnixMilli()
+		}
+	}
+	return 0
+}
+
+func (a *App) handleArchiveSweepTriggerFired(ctx context.Context, data sdk.TriggerFiredEventData) {
+	a.dutyMu.Lock()
+	a.archiveTriggerArmed = true
+	a.dutyMu.Unlock()
+	a.sweepDueArchives(ctx, triggerFiredMs(data))
 }
 
 func (a *App) onDutyControlChanged(ctx context.Context, topicID, action, controlStatus string, pausedAll *bool) {
@@ -490,7 +605,12 @@ func (a *App) handleTriggerEvent(ctx context.Context, ev sdk.PluginEvent) {
 			a.handleOfflineProxyTriggerFired(ctx, data)
 			return
 		}
+		if data.Key == ArchiveSweepTriggerKey {
+			a.handleArchiveSweepTriggerFired(ctx, data)
+			return
+		}
 		if data.Key == PatrolTriggerKey {
+			a.sweepDueArchives(ctx, triggerFiredMs(data))
 			if cfg.Subscriptions.PatrolEnabled {
 				if _, err := a.runIncrementalPatrol(ctx, 0); err != nil {
 					a.logf("incremental patrol failed: %v", err)
@@ -697,6 +817,12 @@ func (a *App) drainDutyQueue(ctx context.Context, nowMs int64) (drainResult, err
 		res.Reason = "topics_manage_unavailable"
 		return res, nil
 	}
+	primaryID := a.primaryTopicID()
+	if primaryID == "" {
+		a.schedulePrimaryRetry()
+		res.Reason = "primary_topic_unavailable"
+		return res, nil
+	}
 
 	a.dutyMu.Lock()
 	if a.pausedAll {
@@ -769,8 +895,8 @@ func (a *App) drainDutyQueue(ctx context.Context, nowMs int64) (drainResult, err
 			OperationID:   a.nextOpID("duty-open"),
 			Key:           DutyTopicKey,
 			AgentID:       resolved.Duty.Agent,
-			ParentTopicID: a.primaryTopicID(),
-			Title:         "Duty",
+			ParentTopicID: primaryID,
+			Title:         DutyTopicTitle,
 			Model:         resolved.Duty.Model,
 			Effort:        resolved.Duty.Effort,
 			Purpose:       "super-agent automated duty queue",
@@ -861,10 +987,13 @@ func (a *App) formatDutyBatchPrompt(ctx context.Context, st *store.Store, batchI
 	}
 	// Reuse existing recovery brief for handover context when a briefing is requested or unfinished work exists.
 	hasBriefing := false
+	hasPatrolDelta := false
 	for _, ev := range events {
 		if ev.Kind == "briefing_due" || ev.Kind == "review_due" {
 			hasBriefing = true
-			break
+		}
+		if ev.Kind == "patrol_delta" {
+			hasPatrolDelta = true
 		}
 	}
 	if hasBriefing {
@@ -873,6 +1002,11 @@ func (a *App) formatDutyBatchPrompt(ctx context.Context, st *store.Store, batchI
 			b.WriteString("\nHandover brief:\n")
 			b.WriteString(brief)
 			b.WriteByte('\n')
+		}
+	}
+	if hasPatrolDelta {
+		if iterGuidance := a.formatIterationPatrolGuidance(ctx, st); iterGuidance != "" {
+			b.WriteString(iterGuidance)
 		}
 	}
 	b.WriteString("\nHandle these events by calling super-agent actions via `fleetherd plugin-call super-agent <action> '<json>'` (or the `plugins` tool with `op: \"call\"`, `plugin: \"super-agent\"` when no shell is available; list schemas with `fleetherd plugin-actions super-agent` / `plugins` `op: \"actions\"`):\n")
@@ -887,14 +1021,65 @@ func (a *App) formatDutyBatchPrompt(ctx context.Context, st *store.Store, batchI
 	return b.String()
 }
 
+func (a *App) iterationPatrolScope(ctx context.Context, st *store.Store) (baseDepth string, enabledTargets []string, offTargets []string) {
+	globalDefault := a.globalCollabDepth()
+	if st == nil {
+		return globalDefault, nil, nil
+	}
+	baseDepth, _, err := st.ResolveCollabDepth(ctx, "iteration", store.WildcardTarget, globalDefault)
+	if err != nil || !store.IsValidDepth(baseDepth) {
+		baseDepth = globalDefault
+	}
+	policies, err := st.ListCollabPolicies(ctx, "iteration")
+	if err != nil {
+		return baseDepth, nil, nil
+	}
+	for _, pol := range policies {
+		if pol.TargetRef == "" || pol.TargetRef == store.WildcardTarget {
+			continue
+		}
+		if pol.Depth == store.DepthOff {
+			offTargets = append(offTargets, pol.TargetRef)
+		} else if baseDepth == store.DepthOff {
+			enabledTargets = append(enabledTargets, fmt.Sprintf("%s=%s", pol.TargetRef, pol.Depth))
+		}
+	}
+	return baseDepth, enabledTargets, offTargets
+}
+
+func (a *App) formatIterationPatrolGuidance(ctx context.Context, st *store.Store) string {
+	baseDepth, enabledTargets, offTargets := a.iterationPatrolScope(ctx, st)
+	if baseDepth == store.DepthOff && len(enabledTargets) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\nIteration check (alongside patrol, ")
+	if baseDepth == store.DepthOff {
+		fmt.Fprintf(&b, "default depth: off; enabled targets: %s):\n", strings.Join(enabledTargets, ", "))
+	} else {
+		fmt.Fprintf(&b, "effective depth: %s):\n", baseDepth)
+	}
+	b.WriteString("- Check active iterations using `iterations list` and `iterations view <id>` for tasks that are stuck, failed, or have made no progress for a long time (when no shell is available, call the `plugins` tool with `op: \"call\"`, `plugin: \"iteration\"`, `action: \"manage.view\"`, passing `{}` to list or `{\"iteration\":\"<id>\"}` to view).\n")
+	b.WriteString("- Ignore tasks the iteration is already handling normally (queued, running, reworking, or waiting on an active prerequisite); do not interfere.\n")
+	b.WriteString("- Act according to intervention depth: `observe` reports only; `assist` and `manage` must check `collab.check` (`{\"source\":\"iteration\",\"targetRef\":\"<id>\",\"action\":\"<action>\"}`) before taking allowed actions; skip any iteration with depth `off`")
+	if len(offTargets) > 0 {
+		fmt.Fprintf(&b, " (currently off: %s)", strings.Join(offTargets, ", "))
+	}
+	b.WriteString(".\n")
+	b.WriteString("- Avoid duplicate reports across batches: pass a stable `alertKey` (e.g. `iteration:<id>:<taskId>`) and `stateFingerprint` (e.g. `<phase>:<runState>:<waitReason>`) to `duty.notify` (or check existing `records.get` / `receipts.list`); do not re-report while the state is unchanged, and report again when the state changes.\n")
+	b.WriteString("- If the `iteration` plugin is disabled or unavailable, note that it could not be read and continue handling ordinary topics normally.\n")
+	return b.String()
+}
+
 type dutyNotifyRequest struct {
-	Tier     string `json:"tier"`
-	AlertKey string `json:"alertKey"`
-	Summary  string `json:"summary"`
-	Detail   string `json:"detail"`
-	TopicID  string `json:"topicId"`
-	Title    string `json:"title"`
-	NowMs    int64  `json:"nowMs"`
+	Tier             string `json:"tier"`
+	AlertKey         string `json:"alertKey"`
+	Summary          string `json:"summary"`
+	Detail           string `json:"detail"`
+	TopicID          string `json:"topicId"`
+	Title            string `json:"title"`
+	StateFingerprint string `json:"stateFingerprint"`
+	NowMs            int64  `json:"nowMs"`
 }
 
 func tierRank(tier string) int {
@@ -960,7 +1145,36 @@ func (a *App) emitTieredNotification(ctx context.Context, st *store.Store, in du
 
 	cfg := a.currentConfig()
 	windowMs := int64(cfg.Notifications.AlertMergeWindowMinutes) * 60_000
-	if existing, ok, err := st.GetAlertState(ctx, alertKey); err == nil && ok {
+	stateFP := strings.TrimSpace(in.StateFingerprint)
+	existing, hasExisting, _ := st.GetAlertState(ctx, alertKey)
+	if stateFP != "" {
+		if lastState, ok, err := st.GetLatestReceiptByKindTarget(ctx, "duty_alert_state", alertKey); err == nil && ok {
+			if lastState.Status == stateFP && (!hasExisting || tierRank(tier) <= tierRank(existing.Tier)) {
+				if !hasExisting {
+					existing = store.AlertState{
+						AlertKey:       alertKey,
+						Tier:           tier,
+						Summary:        summary,
+						MergedCount:    1,
+						LastNotifiedAt: nowMs,
+					}
+				}
+				existing.MergedCount++
+				existing.Summary = summary
+				updated, _ := st.UpsertAlertState(ctx, existing)
+				return map[string]any{
+					"tier":             tier,
+					"alertKey":         alertKey,
+					"delivered":        false,
+					"merged":           true,
+					"unchanged":        true,
+					"stateFingerprint": stateFP,
+					"mergeCount":       updated.MergedCount,
+					"state":            updated,
+				}, nil
+			}
+		}
+	} else if hasExisting {
 		if nowMs-existing.LastNotifiedAt < windowMs && tierRank(tier) <= tierRank(existing.Tier) {
 			existing.MergedCount++
 			existing.Summary = summary
@@ -978,34 +1192,104 @@ func (a *App) emitTieredNotification(ctx context.Context, st *store.Store, in du
 
 	primaryID := a.primaryTopicID()
 	p := a.currentPlugin()
-	delivered := false
-	pushStatus := ""
-	if p != nil && p.HasCapability(sdk.CapabilityTopicsManage) && primaryID != "" {
-		prefix := "[Important]"
-		if tier == "urgent" {
-			prefix = "[Urgent]"
-		}
-		text := fmt.Sprintf("%s %s", prefix, summary)
-		if strings.TrimSpace(in.Detail) != "" {
-			text += "\n" + strings.TrimSpace(in.Detail)
-		}
-		delRes, derr := p.DeliverTopicMessage(ctx, sdk.DeliverTopicMessageParams{
-			OperationID:   a.nextOpID("duty-notify"),
-			TopicID:       primaryID,
-			Text:          text,
-			Source:        "super-agent:duty:" + tier,
-			SourceTopicID: in.TopicID,
-			NoticeOnly:    true,
-			Urgent:        tier == "urgent",
-			NotifyTitle:   firstNonEmpty(strings.TrimSpace(in.Title), "Super Agent"),
+	if p == nil || !p.HasCapability(sdk.CapabilityTopicsManage) {
+		receiptID := fmt.Sprintf("alert-undelivered:%s:%d", alertKey, nowMs)
+		rcpt, _, _ := st.RecordReceipt(ctx, store.Receipt{
+			ID:     receiptID,
+			Kind:   "duty_alert_" + tier,
+			Target: primaryID,
+			Status: "undelivered",
+			Detail: summary + " (reason: topics_manage_unavailable)",
 		})
-		if derr != nil {
-			return nil, mapSDKError(derr)
+		out := map[string]any{
+			"tier":      tier,
+			"alertKey":  alertKey,
+			"delivered": false,
+			"queued":    false,
+			"merged":    false,
+			"reason":    "topics_manage_unavailable",
+			"receipt":   rcpt,
 		}
-		delivered = true
-		pushStatus = delRes.PushStatus
+		if stateFP != "" {
+			out["unchanged"] = false
+			out["stateFingerprint"] = stateFP
+		}
+		return out, nil
+	}
+	if primaryID == "" {
+		_, qerr := st.UpsertPendingNotification(ctx, store.PendingNotification{
+			AlertKey:         alertKey,
+			Tier:             tier,
+			Summary:          summary,
+			Detail:           strings.TrimSpace(in.Detail),
+			TopicID:          strings.TrimSpace(in.TopicID),
+			Title:            strings.TrimSpace(in.Title),
+			StateFingerprint: stateFP,
+			OperationID:      a.nextOpID("duty-notify"),
+			CreatedAt:        nowMs,
+		})
+		receiptStatus := "pending"
+		queued := qerr == nil
+		if qerr != nil {
+			receiptStatus = "undelivered"
+			a.logf("persist pending notification failed: %v", qerr)
+		}
+		receiptID := fmt.Sprintf("alert-pending:%s:%d", alertKey, nowMs)
+		rcpt, _, _ := st.RecordReceipt(ctx, store.Receipt{
+			ID:     receiptID,
+			Kind:   "duty_alert_" + tier,
+			Target: "",
+			Status: receiptStatus,
+			Detail: summary + " (reason: primary_topic_unavailable)",
+		})
+		a.schedulePrimaryRetry()
+		return map[string]any{
+			"tier":      tier,
+			"alertKey":  alertKey,
+			"delivered": false,
+			"queued":    queued,
+			"merged":    false,
+			"reason":    "primary_topic_unavailable",
+			"receipt":   rcpt,
+		}, nil
 	}
 
+	return a.deliverTieredNotification(ctx, st, p, primaryID, tier, alertKey, summary, in.Detail, in.TopicID, in.Title, stateFP, nowMs, a.nextOpID("duty-notify"))
+}
+
+func (a *App) deliverTieredNotification(
+	ctx context.Context,
+	st *store.Store,
+	p *sdk.Plugin,
+	primaryID, tier, alertKey, summary, detail, sourceTopicID, title, stateFP string,
+	nowMs int64,
+	opID string,
+) (map[string]any, error) {
+	prefix := "[Important]"
+	if tier == "urgent" {
+		prefix = "[Urgent]"
+	}
+	text := fmt.Sprintf("%s %s", prefix, summary)
+	if strings.TrimSpace(detail) != "" {
+		text += "\n" + strings.TrimSpace(detail)
+	}
+	if strings.TrimSpace(opID) == "" {
+		opID = a.nextOpID("duty-notify")
+	}
+	delRes, derr := p.DeliverTopicMessage(ctx, sdk.DeliverTopicMessageParams{
+		OperationID:   opID,
+		TopicID:       primaryID,
+		Text:          text,
+		Source:        "super-agent:duty:" + tier,
+		SourceTopicID: sourceTopicID,
+		NoticeOnly:    true,
+		Urgent:        tier == "urgent",
+		NotifyTitle:   firstNonEmpty(strings.TrimSpace(title), "Super Agent"),
+	})
+	if derr != nil {
+		return nil, mapSDKError(derr)
+	}
+	pushStatus := delRes.PushStatus
 	receiptID := fmt.Sprintf("alert:%s:%d", alertKey, nowMs)
 	rcpt, _, _ := st.RecordReceipt(ctx, store.Receipt{
 		ID:     receiptID,
@@ -1014,6 +1298,15 @@ func (a *App) emitTieredNotification(ctx context.Context, st *store.Store, in du
 		Status: firstNonEmpty(pushStatus, "posted"),
 		Detail: summary,
 	})
+	if stateFP != "" {
+		_, _, _ = st.RecordReceipt(ctx, store.Receipt{
+			ID:     fmt.Sprintf("alert-state:%s:%s", alertKey, a.nextOpID("st")),
+			Kind:   "duty_alert_state",
+			Target: alertKey,
+			Status: stateFP,
+			Detail: summary,
+		})
+	}
 	state, _ := st.UpsertAlertState(ctx, store.AlertState{
 		AlertKey:       alertKey,
 		Tier:           tier,
@@ -1023,16 +1316,87 @@ func (a *App) emitTieredNotification(ctx context.Context, st *store.Store, in du
 		PushStatus:     pushStatus,
 		ReceiptID:      rcpt.ID,
 	})
-	return map[string]any{
+	out := map[string]any{
 		"tier":       tier,
 		"alertKey":   alertKey,
-		"delivered":  delivered,
+		"delivered":  true,
 		"merged":     false,
 		"pushStatus": pushStatus,
 		"fallback":   tier == "urgent" && pushStatus == "unavailable",
 		"state":      state,
 		"receipt":    rcpt,
-	}, nil
+	}
+	if stateFP != "" {
+		out["unchanged"] = false
+		out["stateFingerprint"] = stateFP
+	}
+	return out, nil
+}
+
+func (a *App) flushPendingNotifications(ctx context.Context) {
+	a.notifyFlushMu.Lock()
+	defer a.notifyFlushMu.Unlock()
+
+	primaryID := a.primaryTopicID()
+	if primaryID == "" {
+		return
+	}
+	st, err := a.requireStore()
+	if err != nil {
+		return
+	}
+	p := a.currentPlugin()
+	if p == nil || !p.HasCapability(sdk.CapabilityTopicsManage) {
+		return
+	}
+	items, err := st.ListPendingNotifications(ctx, 100)
+	if err != nil || len(items) == 0 {
+		return
+	}
+	cfg := a.currentConfig()
+	windowMs := int64(cfg.Notifications.AlertMergeWindowMinutes) * 60_000
+	for _, pn := range items {
+		nowMs := time.Now().UnixMilli()
+		stateFP := strings.TrimSpace(pn.StateFingerprint)
+		existing, hasExisting, _ := st.GetAlertState(ctx, pn.AlertKey)
+		if stateFP != "" {
+			if lastState, ok, err := st.GetLatestReceiptByKindTarget(ctx, "duty_alert_state", pn.AlertKey); err == nil && ok {
+				if lastState.Status == stateFP && (!hasExisting || tierRank(pn.Tier) <= tierRank(existing.Tier)) {
+					if !hasExisting {
+						existing = store.AlertState{
+							AlertKey:       pn.AlertKey,
+							Tier:           pn.Tier,
+							Summary:        pn.Summary,
+							MergedCount:    1,
+							LastNotifiedAt: nowMs,
+						}
+					}
+					existing.MergedCount++
+					existing.Summary = pn.Summary
+					_, _ = st.UpsertAlertState(ctx, existing)
+					_ = st.DeletePendingNotification(ctx, pn.AlertKey)
+					continue
+				}
+			}
+		} else if hasExisting {
+			if nowMs-existing.LastNotifiedAt < windowMs && tierRank(pn.Tier) <= tierRank(existing.Tier) {
+				existing.MergedCount++
+				existing.Summary = pn.Summary
+				_, _ = st.UpsertAlertState(ctx, existing)
+				_ = st.DeletePendingNotification(ctx, pn.AlertKey)
+				continue
+			}
+		}
+			if _, derr := a.deliverTieredNotification(
+				ctx, st, p, primaryID,
+				pn.Tier, pn.AlertKey, pn.Summary, pn.Detail, pn.TopicID, pn.Title, stateFP,
+				nowMs, pn.OperationID,
+			); derr != nil {
+			a.logf("flush pending notification %s failed: %v", pn.AlertKey, derr)
+			continue
+		}
+		_ = st.DeletePendingNotification(ctx, pn.AlertKey)
+	}
 }
 
 // ── Session actions ──

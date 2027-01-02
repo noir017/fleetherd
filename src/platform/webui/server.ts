@@ -1782,7 +1782,7 @@ async function download(req: IncomingMessage, res: ServerResponse, room: WebRoom
   const handle = await open(entry.path, 'r').catch(() => undefined);
   if (!handle) return send(req, res, 404, { error: 'that file is no longer on disk' });
   try {
-    const info = await handle.stat().catch(() => undefined);
+    const info = await handle.stat({ bigint: true }).catch(() => undefined);
     if (!info || !info.isFile()) return send(req, res, 404, { error: 'that file is no longer on disk' });
     if (responseClosed(req, res)) return;
     // Never the file's own type, and always an attachment: an agent that sent an .html or .svg
@@ -1793,16 +1793,23 @@ async function download(req: IncomingMessage, res: ServerResponse, room: WebRoom
     // that is safe; the rule it does not bend is `nosniff`, which is what stops a document being
     // sniffed out of a file merely NAMED .png.
     const image = inlineImageType(entry.name);
-    res.writeHead(200, {
+    const cache = downloadCacheHeaders(image, entry.owned, info.size, info.mtimeNs);
+    const headers: Record<string, string> = {
       'Content-Type': image ?? 'application/octet-stream',
-      'Content-Length': info.size,
       'Content-Disposition': disposition(entry.name, image !== undefined),
       'X-Content-Type-Options': 'nosniff',
       // Belt and braces for the inline case: even a browser that ignored the two headers above
       // and decided to treat this as a document would find a sandbox with no scripts and an
       // opaque origin, which is nobody's session.
       ...(image ? { 'Content-Security-Policy': "default-src 'none'; sandbox" } : {}),
-    });
+      ...cache,
+    };
+    if (cache.ETag && matchesEtag(req, cache.ETag)) {
+      res.writeHead(304, headers);
+      res.end();
+      return;
+    }
+    res.writeHead(200, { ...headers, 'Content-Length': info.size.toString() });
     await pipeline(handle.createReadStream(), res);
   } catch (e) {
     // The headers are gone, so the only honest end is a broken connection, which `pipeline` has made.
@@ -1810,6 +1817,17 @@ async function download(req: IncomingMessage, res: ServerResponse, room: WebRoom
   } finally {
     await handle.close().catch(() => undefined);
   }
+}
+
+function downloadCacheHeaders(
+  image: string | undefined,
+  owned: boolean | undefined,
+  size: bigint,
+  mtimeNs: bigint
+): { 'Cache-Control': string; ETag?: string } {
+  if (!image) return { 'Cache-Control': 'no-store' };
+  if (owned) return { 'Cache-Control': 'private, max-age=31536000, immutable' };
+  return { 'Cache-Control': 'private, no-cache', ETag: `W/"${size.toString(16)}-${mtimeNs.toString(16)}"` };
 }
 
 /** A `Content-Disposition` a filename cannot break out of, in both the ASCII and UTF-8 forms. */

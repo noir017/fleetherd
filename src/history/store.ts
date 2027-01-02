@@ -758,6 +758,22 @@ export class HistoryStore {
     });
   }
 
+  /** Close any still-running turns for `key` (e.g. startup recovery dropping a deleted topic). */
+  closeOpenTurns(key: string, end: Pick<HistoryTurnEnd, 'outcome' | 'at' | 'detail'>): void {
+    this.guard('close open turns', () => {
+      const db = this.db;
+      if (!db) return;
+      const session = this.findSession(key);
+      if (!session) return;
+      db.prepare('UPDATE turns SET outcome = ?, ended_at = ?, detail = ? WHERE session_id = ? AND outcome IS NULL').run(
+        end.outcome,
+        end.at,
+        end.detail ?? '',
+        session.id
+      );
+    });
+  }
+
   /** Resolve how to rewind `key` to before `targetSeq` within `generation`. */
   planRewind(key: string, targetSeq: number, generation: number): HistoryRewindPlan {
     if (!this.db) return { ok: false, reason: 'no-session' };

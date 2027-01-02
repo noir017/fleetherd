@@ -49,6 +49,20 @@ type AlertState struct {
 	UpdatedAt      int64  `json:"updatedAt"`
 }
 
+// PendingNotification is an important/urgent notification persisted while the primary topic is unavailable.
+type PendingNotification struct {
+	AlertKey         string `json:"alertKey"`
+	Tier             string `json:"tier"`
+	Summary          string `json:"summary"`
+	Detail           string `json:"detail,omitempty"`
+	TopicID          string `json:"topicId,omitempty"`
+	Title            string `json:"title,omitempty"`
+	StateFingerprint string `json:"stateFingerprint,omitempty"`
+	OperationID      string `json:"operationId,omitempty"`
+	CreatedAt        int64  `json:"createdAt"`
+	UpdatedAt        int64  `json:"updatedAt"`
+}
+
 // ReviewSchedule tracks an idempotent recheck or periodic briefing backed by a gateway trigger.
 type ReviewSchedule struct {
 	ReviewKey    string `json:"reviewKey"`
@@ -229,6 +243,32 @@ func (s *Store) ListDutyEvents(ctx context.Context, status string, limit int) ([
 			FROM duty_queue ORDER BY id DESC LIMIT ?
 		`, limit)
 	}
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := make([]DutyEvent, 0)
+	for rows.Next() {
+		var ev DutyEvent
+		var payloadStr string
+		if err := rows.Scan(&ev.ID, &ev.DedupeKey, &ev.Kind, &ev.TopicID, &ev.Summary, &payloadStr, &ev.Status, &ev.BatchID, &ev.CreatedAt, &ev.UpdatedAt); err != nil {
+			return nil, err
+		}
+		ev.Payload = json.RawMessage(payloadStr)
+		out = append(out, ev)
+	}
+	return out, rows.Err()
+}
+
+// ListDutyEventsSince returns duty queue events created at or after sinceMs, newest first.
+func (s *Store) ListDutyEventsSince(ctx context.Context, sinceMs int64, limit int) ([]DutyEvent, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 200
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, dedupe_key, kind, topic_id, summary, payload_json, status, batch_id, created_at, updated_at
+		FROM duty_queue WHERE created_at >= ? ORDER BY created_at DESC, id DESC LIMIT ?
+	`, sinceMs, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -551,4 +591,107 @@ func (s *Store) ListReviewSchedules(ctx context.Context, status string) ([]Revie
 		out = append(out, rec)
 	}
 	return out, rows.Err()
+}
+
+func pendingTierRank(tier string) int {
+	switch tier {
+	case "urgent":
+		return 3
+	case "important":
+		return 2
+	default:
+		return 1
+	}
+}
+
+// UpsertPendingNotification persists an undelivered notification keyed by alertKey,
+// preserving the higher tier and original created_at while refreshing changed content.
+func (s *Store) UpsertPendingNotification(ctx context.Context, rec PendingNotification) (PendingNotification, error) {
+	rec.AlertKey = strings.TrimSpace(rec.AlertKey)
+	rec.Tier = strings.TrimSpace(rec.Tier)
+	rec.Summary = strings.TrimSpace(rec.Summary)
+	rec.Detail = strings.TrimSpace(rec.Detail)
+	rec.TopicID = strings.TrimSpace(rec.TopicID)
+	rec.Title = strings.TrimSpace(rec.Title)
+	rec.StateFingerprint = strings.TrimSpace(rec.StateFingerprint)
+	rec.OperationID = strings.TrimSpace(rec.OperationID)
+	if rec.AlertKey == "" || rec.Summary == "" {
+		return PendingNotification{}, errors.New("alertKey and summary are required")
+	}
+	now := s.now()
+	var existing PendingNotification
+	err := s.db.QueryRowContext(ctx, `
+		SELECT alert_key, tier, summary, detail, topic_id, title, state_fingerprint, operation_id, created_at, updated_at
+		FROM pending_notifications WHERE alert_key = ?
+	`, rec.AlertKey).Scan(
+		&existing.AlertKey, &existing.Tier, &existing.Summary, &existing.Detail,
+		&existing.TopicID, &existing.Title, &existing.StateFingerprint, &existing.OperationID, &existing.CreatedAt, &existing.UpdatedAt,
+	)
+	if err == nil {
+		if pendingTierRank(existing.Tier) > pendingTierRank(rec.Tier) {
+			rec.Tier = existing.Tier
+		}
+		rec.CreatedAt = existing.CreatedAt
+		if existing.Tier == rec.Tier &&
+			existing.Summary == rec.Summary &&
+			existing.Detail == rec.Detail &&
+			existing.TopicID == rec.TopicID &&
+			existing.Title == rec.Title &&
+			existing.StateFingerprint == rec.StateFingerprint &&
+			existing.OperationID != "" {
+			rec.OperationID = existing.OperationID
+		}
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return PendingNotification{}, err
+	} else if rec.CreatedAt <= 0 {
+		rec.CreatedAt = now
+	}
+	rec.UpdatedAt = now
+	_, err = s.db.ExecContext(ctx, `
+		INSERT INTO pending_notifications (alert_key, tier, summary, detail, topic_id, title, state_fingerprint, operation_id, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(alert_key) DO UPDATE SET
+			tier = excluded.tier,
+			summary = excluded.summary,
+			detail = excluded.detail,
+			topic_id = excluded.topic_id,
+			title = excluded.title,
+			state_fingerprint = excluded.state_fingerprint,
+			operation_id = excluded.operation_id,
+			updated_at = excluded.updated_at
+	`, rec.AlertKey, rec.Tier, rec.Summary, rec.Detail, rec.TopicID, rec.Title, rec.StateFingerprint, rec.OperationID, rec.CreatedAt, rec.UpdatedAt)
+	return rec, err
+}
+
+// ListPendingNotifications returns persisted undelivered notifications in FIFO order.
+func (s *Store) ListPendingNotifications(ctx context.Context, limit int) ([]PendingNotification, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT alert_key, tier, summary, detail, topic_id, title, state_fingerprint, operation_id, created_at, updated_at
+		FROM pending_notifications ORDER BY created_at ASC, alert_key ASC LIMIT ?
+	`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := make([]PendingNotification, 0)
+	for rows.Next() {
+		var rec PendingNotification
+		if err := rows.Scan(
+			&rec.AlertKey, &rec.Tier, &rec.Summary, &rec.Detail,
+			&rec.TopicID, &rec.Title, &rec.StateFingerprint, &rec.OperationID, &rec.CreatedAt, &rec.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		out = append(out, rec)
+	}
+	return out, rows.Err()
+}
+
+// DeletePendingNotification removes a pending notification after it has been delivered.
+func (s *Store) DeletePendingNotification(ctx context.Context, alertKey string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM pending_notifications WHERE alert_key = ?`, strings.TrimSpace(alertKey))
+	return err
 }

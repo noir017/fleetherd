@@ -11,7 +11,7 @@ import { text } from '../../../services/api.js';
 import { createCodeBlocksController, type CodeBlocksController } from './code-blocks.js';
 import { createDecisionCard, type DecisionCard, type DecisionCardDeps } from './decision-card.js';
 import { attachLogEvents, postButton } from './events.js';
-import { clock, elapsedText, failedActions, renderMsgMarkup, stuck } from './markup.js';
+import { clock, elapsedText, failedActions, renderMsgMarkup, stuck, type ParsedSubagent } from './markup.js';
 import {
   extractMessageMarkdown,
   extractSelectedMessageText,
@@ -333,7 +333,7 @@ class TranscriptControllerImpl implements TranscriptController {
       liveSteps: (k) => k === this._liveKey,
       hasOutbox: this._deps.hasOutbox,
       isBtwHeld: (k, msg) => this.btw.isHeld(k, msg),
-      subagentRow: (k) => this.subagents.rowOf(k),
+      subagentsAt: (k) => this._subagentsAt(k),
       btwLineMarkup: (k, msg, asked, h) => this.btw.lineMarkup(k, msg, asked, h),
     });
   }
@@ -409,17 +409,67 @@ class TranscriptControllerImpl implements TranscriptController {
   /** The topic's background tasks changed: the bar, and the line of each subagent they now tell otherwise. */
   tasksChanged(): void {
     this.subagents.refresh();
-    const lines = this.subagents.rows().map((row) => row.key);
-    for (const key of lines) {
+    this._syncSubagentLines();
+  }
+
+  /** Repaints each subagent line that no longer says what it should: messages came in, moved, or ended. */
+  private _syncSubagentLines(): void {
+    for (const { key } of this.subagents.rows()) {
       const m = this._deps.getData()[key];
       if (m && this._deps.getEls()[key] && this.msgMarkup(key, m, this._deps.isHistory(m)).h !== this._sig[key]) this.paint(key);
     }
   }
 
-  /** A subagent's later message changed: its line in the transcript is its first message's. */
+  /** A subagent's message changed: the line that tells it may be another's. */
   private _repaintSubagentLine(key: string): void {
     const first = this.subagents.rowOf(key)?.key;
-    if (first && first !== key && this._deps.getEls()[first]) this.paint(first);
+    const line = first && first !== key ? first : this._subagentRun(key)[0];
+    if (line && line !== key && this._deps.getEls()[line]) this.paint(line);
+  }
+
+  /** The subagents started one after another around this one, by first message, oldest first. */
+  private _subagentRun(key: string): string[] {
+    const el = this._deps.getEls()[key];
+    const run = [key];
+    if (!el || !this._joinsRun(key)) return run;
+    for (const dir of ['previousElementSibling', 'nextElementSibling'] as const) {
+      for (let n = el[dir]; n; n = n[dir]) {
+        const k = n.getAttribute('data-k');
+        const m = k ? this._deps.getData()[k] : undefined;
+        if (!k || !m) break;
+        if (this.btw.isHeld(k, m)) continue;
+        const first = this.subagents.rowOf(k)?.key;
+        // A later message of some subagent shows nothing, so it parts nothing.
+        if (first && first !== k) continue;
+        if (!first || !this._joinsRun(k)) break;
+        if (dir === 'previousElementSibling') run.unshift(k);
+        else run.push(k);
+      }
+    }
+    return run;
+  }
+
+  /** A message is gone from between these two: what parted two runs of subagents, or one of a run. */
+  private _rejoinRuns(beside: readonly (Element | null | undefined)[]): void {
+    for (const el of beside) {
+      const k = el?.getAttribute('data-k');
+      if (k && this._deps.getData()[k]?.kind === 'subagent' && this._deps.getEls()[k]) this.paint(k);
+    }
+  }
+
+  /** One that carries something of its own, as the changes of the turn it ended, keeps its own line. */
+  private _joinsRun(key: string): boolean {
+    const m = this._deps.getData()[key];
+    return m?.kind === 'subagent' && !m.turnChanges && !m.reactions?.length;
+  }
+
+  private _subagentsAt(key: string): readonly ParsedSubagent[] | null | undefined {
+    const row = this.subagents.rowOf(key);
+    if (!row) return undefined;
+    if (row.key !== key) return null;
+    const run = this._subagentRun(key);
+    if (run[0] !== key) return null;
+    return run.flatMap((k) => this.subagents.rowOf(k)?.p ?? []);
   }
 
   private _msgAt(key: string): TranscriptMessage | undefined {
@@ -555,6 +605,7 @@ class TranscriptControllerImpl implements TranscriptController {
     const data = this._deps.getData();
     const els = this._deps.getEls();
     const m = data[key];
+    const beside = [els[key]?.previousElementSibling, els[key]?.nextElementSibling];
     if (els[key]) {
       this.forms.leave(els[key]);
       els[key].remove();
@@ -574,6 +625,7 @@ class TranscriptControllerImpl implements TranscriptController {
       const first = rest ? this.subagents.rowOf(rest)?.key : undefined;
       if (first && els[first]) this.paint(first);
     }
+    this._rejoinRuns(beside);
     if (key === this._liveKey || key === this._replyKey) this._syncEnd();
     this.banners.syncEmptyNote();
   }
@@ -752,6 +804,7 @@ class TranscriptControllerImpl implements TranscriptController {
     );
     if (!opts?.rewindAbove) this._clearRewindMarks(keep);
     if (!areNodesContiguousInParent(this._deps.log, orderedEls)) moveToEnd(this._deps.log, orderedEls, this._card());
+    this._syncSubagentLines();
     this.sinkLocals();
     this._syncEnd();
     if (bulk) this.codeBlocks.scheduleSweep();
@@ -787,6 +840,7 @@ class TranscriptControllerImpl implements TranscriptController {
     }
     if (added > 0) {
       this._insertBatch(frag, anchor ?? this._tail());
+      this._syncSubagentLines();
       this.scroll.adjustForPrepend(log.scrollHeight - prevHeight, prevTop);
       this.banners.placeDivider();
       this.codeBlocks.scheduleSweep();
@@ -892,6 +946,7 @@ class TranscriptControllerImpl implements TranscriptController {
       moved = this._adoptOne(m, synced, anchor, batchFrag, bulk, bulk && i < tailStart) || moved;
     }
     this._insertBatch(batchFrag, synced ? anchor : this._tail());
+    this._syncSubagentLines();
     if (moved) {
       this._deps.showUnsent(this._deps.getTopic());
       this._deps.cacheSave();
@@ -1112,7 +1167,7 @@ class TranscriptControllerImpl implements TranscriptController {
         toggleAll: (key) => this.toggleAll(key),
         toggleSteps: (key) => this.toggleSteps(key),
         toggleLine: (line) => this.toggleLine(line),
-        revealSubagent: (key) => this.subagents.reveal(key),
+        revealSubagent: (key) => this.subagents.reveal(this._subagentRun(key)),
         openTurnChanges: (turn) => this.openTurnChanges(turn),
         openTurnDiffSideBySide: (turn, btn) => {
           void this.openTurnDiffSideBySide(turn, btn);
@@ -1140,6 +1195,9 @@ class TranscriptControllerImpl implements TranscriptController {
   refreshI18n(): void {
     this.banners.refreshI18n();
     this.decision.refreshI18n();
+    for (const [key, m] of Object.entries(this._deps.getData())) {
+      if (m?.pluginCard && this._deps.getEls()[key]) this.paint(key);
+    }
     if (this._olderState.hasMore) this.setOlderState(this._olderState);
   }
 

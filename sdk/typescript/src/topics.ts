@@ -605,7 +605,7 @@ export interface ReadTopicMessagesResult {
 export interface DeliverTopicMessageParams {
   readonly operationId?: string;
   readonly topicId: string;
-  readonly text: string;
+  readonly text: LocalizedText;
   readonly source: string;
   readonly sourceTopicId?: string;
   readonly workId?: string;

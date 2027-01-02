@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"path/filepath"
 	"testing"
 )
@@ -125,5 +126,72 @@ func TestDutyInterventionsAlertsAndReviews(t *testing.T) {
 	rev, ok, err := st.GetReviewScheduleByTriggerKey(ctx, "super-agent:review:pr-42")
 	if err != nil || !ok || rev.ReviewKey != "pr-42" {
 		t.Fatalf("GetReviewScheduleByTriggerKey: %+v ok=%v err=%v", rev, ok, err)
+	}
+}
+
+func TestPendingNotificationMigrationAndFingerprint(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "legacy.db")
+
+	// Simulate an existing DB created before pending_notifications.state_fingerprint existed.
+	rawDB, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("sql.Open: %v", err)
+	}
+	if _, err := rawDB.Exec(`
+		CREATE TABLE pending_notifications (
+			alert_key TEXT PRIMARY KEY,
+			tier TEXT NOT NULL,
+			summary TEXT NOT NULL,
+			detail TEXT NOT NULL DEFAULT '',
+			topic_id TEXT NOT NULL DEFAULT '',
+			title TEXT NOT NULL DEFAULT '',
+			operation_id TEXT NOT NULL DEFAULT '',
+			created_at INTEGER NOT NULL,
+			updated_at INTEGER NOT NULL
+		);
+		INSERT INTO pending_notifications (alert_key, tier, summary, operation_id, created_at, updated_at)
+		VALUES ('legacy-1', 'important', 'Legacy alert', 'op-legacy', 1000, 1000);
+	`); err != nil {
+		_ = rawDB.Close()
+		t.Fatalf("seed legacy db: %v", err)
+	}
+	_ = rawDB.Close()
+
+	st, err := Open(dbPath)
+	if err != nil {
+		t.Fatalf("Open migrated db: %v", err)
+	}
+	defer st.Close()
+
+	items, err := st.ListPendingNotifications(ctx, 10)
+	if err != nil || len(items) != 1 || items[0].AlertKey != "legacy-1" || items[0].StateFingerprint != "" {
+		t.Fatalf("unexpected migrated items: %+v err=%v", items, err)
+	}
+
+	if _, err := st.UpsertPendingNotification(ctx, PendingNotification{
+		AlertKey:         "iteration:i1:t1",
+		Tier:             "important",
+		Summary:          "Task failed v1",
+		StateFingerprint: "v1",
+		OperationID:      "op-1",
+	}); err != nil {
+		t.Fatalf("UpsertPendingNotification v1: %v", err)
+	}
+	if _, err := st.UpsertPendingNotification(ctx, PendingNotification{
+		AlertKey:         "iteration:i1:t1",
+		Tier:             "important",
+		Summary:          "Task blocked v2",
+		StateFingerprint: "v2",
+		OperationID:      "op-2",
+	}); err != nil {
+		t.Fatalf("UpsertPendingNotification v2: %v", err)
+	}
+	items, err = st.ListPendingNotifications(ctx, 10)
+	if err != nil || len(items) != 2 {
+		t.Fatalf("ListPendingNotifications: %+v err=%v", items, err)
+	}
+	if items[1].StateFingerprint != "v2" || items[1].OperationID != "op-2" {
+		t.Fatalf("expected latest stateFingerprint v2 and op-2, got %+v", items[1])
 	}
 }

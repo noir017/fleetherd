@@ -3,10 +3,15 @@ button:hover{border-color:var(--line-3)}
 button:disabled{opacity:.5;cursor:default}
 #typing{color:var(--dim);font-size:var(--fh-fs-ui);padding:0 16px 6px;max-width:860px;width:100%;margin:0 auto}
 #bar{position:relative;border-top:1px solid var(--line);padding:10px 16px 14px;max-width:860px;width:100%;margin:0 auto}
-#hints{margin-bottom:8px;display:flex;flex-wrap:wrap;gap:6px}
-#hints button{font-size:var(--fh-fs-sm)}
-#hints .arg-hint{font-size:var(--fh-fs-sm);color:var(--dim)}
-#hints .arg-hint b{color:var(--fg);font-weight:600}
+#hints,.wb-topic-hints{position:absolute;left:0;right:0;bottom:calc(100% + 6px);z-index:16;display:flex;flex-direction:column;gap:2px;padding:6px;max-height:min(236px,calc(45dvh - 16px));overflow-y:auto;overscroll-behavior:contain;background:var(--fh-bg-widget);border:1px solid var(--fh-input-line);border-radius:20px;box-shadow:0 8px 28px var(--shadow)}
+#hints .sh-item,.wb-topic-hints .sh-item{display:flex;align-items:center;gap:12px;width:100%;min-width:0;min-height:36px;padding:6px 12px;border:0;border-radius:14px;background:transparent;color:var(--fh-fg);font:inherit;text-align:left;cursor:pointer}
+#hints .sh-item:hover,.wb-topic-hints .sh-item:hover{border-color:transparent}
+#hints .sh-item.is-active,.wb-topic-hints .sh-item.is-active{background:var(--fh-sel);color:var(--fh-fg-hi)}
+#hints .sh-name,.wb-topic-hints .sh-name{flex:0 0 auto;max-width:55%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--fh-font-mono);font-size:var(--fh-fs-sm);color:var(--fh-fg-hi)}
+#hints .sh-mark,.wb-topic-hints .sh-mark{background:transparent;color:var(--fh-link);font-weight:700}
+#hints .sh-desc,.wb-topic-hints .sh-desc{flex:1 1 0%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--fh-fs-xs);color:var(--fh-fg-dim)}
+#hints .arg-hint,.wb-topic-hints .arg-hint{display:flex;align-items:center;gap:12px;width:100%;min-width:0;min-height:36px;padding:6px 12px;font-size:var(--fh-fs-sm);color:var(--fh-fg-dim)}
+#hints .arg-hint .sh-name b,.wb-topic-hints .arg-hint .sh-name b{color:var(--fh-fg-hi);font-weight:600}
 #chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
 .chip{background:var(--field);border:1px solid var(--line);border-radius:3px;padding:1px 6px;font-size:var(--fh-fs-sm);color:var(--dim)}
 /* What is about to be sent, in the composer: a picture is shown, and anything can be taken back
@@ -50,7 +55,7 @@ button:disabled{opacity:.5;cursor:default}
 #input{flex:1;resize:none;max-height:40vh;max-height:40dvh;padding:8px 10px;background:var(--field);color:var(--fg);border:1px solid var(--line);border-radius:4px;font:inherit;font-size:var(--fh-fs-body);line-height:var(--fh-lh-body);overflow-y:auto}
 /* Whether the composer has room for one row is the composer's question, not the window's: with both
    side bars docked a 1024px window leaves it 512px. */
-#composer,.wb-topic-composer{container-type:inline-size}
+#composer,.wb-topic-composer{position:relative;container-type:inline-size}
 #input:focus,#login input:focus{outline:none;border-color:var(--line-focus)}
 #note{color:var(--dim);font-size:var(--fh-fs-sm);padding:0 16px 8px;max-width:860px;width:100%;margin:0 auto}
 
@@ -73,22 +78,22 @@ button:disabled{opacity:.5;cursor:default}
 .wb-topic-editor .wb-topic-bar,
 .wb-topic-editor #bar{max-width:none;width:100%;margin:0;border-top:0;padding:4px max(24px,calc((100% - 760px)/2)) 10px;background:var(--fh-bg)}
 
-/* The harness's own subagents (transcript/subagent-tray.ts): one line above the status row saying
-   how many run, opening upward into a list that scrolls on its own so the composer stays in view. */
-.wb-topic-subagents{margin:0 0 8px;border:1px solid var(--fh-line);border-radius:var(--fh-radius-card);background:var(--fh-bg-side);font-size:var(--fh-fs-sm)}
+/* The harness's own subagents and background tasks (transcript/subagent-tray.ts): how many run,
+   opening upward into a list that scrolls on its own so the composer stays in view. It comes out from
+   behind the composer (#row lies over its end), except while attachments stand between the two. */
+.wb-topic-subagents{margin:0 14px 8px;padding:0 14px;border:1px solid var(--fh-input-line);border-radius:16px;background:var(--fh-bg-side);font-size:var(--fh-fs-sm)}
+.wb-topic-subagents:has(~ .wb-topic-chips:empty){margin-bottom:-26px;padding-bottom:20px;border-bottom:0;border-radius:16px 16px 0 0}
 .wb-topic-subagents[hidden]{display:none}
-.sat-h{display:flex;align-items:center;gap:8px;width:100%;min-height:30px;padding:4px 10px;border:0;border-radius:var(--fh-radius-card);background:none;color:var(--fh-fg-dim);font:inherit;line-height:1.4;text-align:left;cursor:pointer}
-.sat-h.st-run{color:var(--fh-running)}
-.sat-h:hover{background:var(--fh-hover)}
+.sat-h{display:flex;align-items:center;gap:8px;width:100%;min-height:36px;padding:0;border:0;background:none;color:var(--fh-fg);font:inherit;line-height:1.4;text-align:left;cursor:pointer}
+.sat-h:hover{background:none;color:var(--fh-fg-hi)}
 .sat-h:focus-visible{outline:1px solid var(--fh-accent);outline-offset:-1px}
-.sat-h .ic{width:14px;height:14px;flex:none}
-.sat-h .ic-subagent{color:var(--fh-hc-claude)}
-.sat-h .ic-chevronDown{margin-left:auto;color:var(--fh-fg-dim);transition:transform .15s}
+.sat-h .ic{width:14px;height:14px;flex:none;color:var(--fh-fg-dim)}
+.sat-h .sa-spin{flex:none;margin:0 2px}
+.sat-h .ic-chevronDown{margin-left:auto;transition:transform .15s}
 .wb-topic-subagents.open .sat-h .ic-chevronDown{transform:rotate(180deg)}
 .sat-t{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.sat-list{position:relative;display:flex;flex-direction:column;gap:6px;max-height:min(40vh,360px);overflow-y:auto;overscroll-behavior:contain;padding:6px;border-top:1px solid var(--fh-line)}
+.sat-list{position:relative;max-height:min(40vh,360px);overflow:hidden auto;overscroll-behavior:contain;padding-bottom:6px}
 .sat-list[hidden]{display:none}
-.sat-list>.sa{flex:none;background:var(--fh-bg)}
 /* The agent's plan (status/plan-card.ts): one line folded, every step open, faded once all are done. */
 .wb-topic-plan{margin:0 0 8px;border:1px solid var(--fh-line);border-radius:var(--fh-radius-card);background:var(--fh-bg-side);font-size:var(--fh-fs-sm)}
 .wb-topic-plan[hidden]{display:none}
@@ -152,7 +157,7 @@ button:disabled{opacity:.5;cursor:default}
 
 /* The composer: one box that holds the text, what it is sent with, and the way to send it. */
 .wb-topic-editor .wb-topic-composer-row,
-.wb-topic-editor #row{display:flex;align-items:flex-end;gap:6px;padding:7px 8px;border:1px solid var(--fh-input-line);border-radius:26px;background:var(--fh-bg-widget)}
+.wb-topic-editor #row{position:relative;z-index:1;display:flex;align-items:flex-end;gap:6px;padding:7px 8px;border:1px solid var(--fh-input-line);border-radius:26px;background:var(--fh-bg-widget)}
 .wb-topic-editor .wb-topic-composer-row:focus-within,
 .wb-topic-editor #row:focus-within{border-color:var(--fh-fg-inactive)}
 .wb-topic-editor .wb-topic-input,
@@ -219,11 +224,9 @@ button:disabled{opacity:.5;cursor:default}
   .wb-topic-editor #note{padding-left:16px;padding-right:16px}
   .wb-topic-editor .wb-topic-bar,
   .wb-topic-editor #bar{padding:4px 10px calc(6px + env(safe-area-inset-bottom,0px))}
-  .wb-topic-subagents,
   .wb-topic-plan{margin:-2px 0 6px}
   .plan-h{min-height:32px;font-size:var(--fh-fs-xs)}
   .wb-topic-goal{margin:-2px 0 6px;font-size:var(--fh-fs-xs)}
-  .sat-h{min-height:32px;font-size:var(--fh-fs-xs)}
   /* Two lines, and neither wraps: who answers, with what permissions and where, with the way to end
      the agent at its end; under it the readings. The chips and the directory both start from a basis
      of 0, so neither can push the other onto another line, and the directory gives way first (README,
@@ -274,6 +277,11 @@ button:disabled{opacity:.5;cursor:default}
   .wb-topic-editor .mp-foot{padding:10px 20px 4px;font-size:var(--fh-fs-sm)}
   .wb-topic-editor .wb-topic-btw,
   .wb-topic-editor #btw{left:8px;right:8px;bottom:calc(100% + 6px);max-height:min(55dvh,480px)}
+  #hints,.wb-topic-hints{max-height:min(286px,calc(45dvh - 16px))}
+  #hints .sh-item,.wb-topic-hints .sh-item,
+  #hints .arg-hint,.wb-topic-hints .arg-hint{min-height:44px;padding:10px 12px}
+  #hints .sh-name,.wb-topic-hints .sh-name{font-size:var(--fh-fs-ui)}
+  #hints .sh-desc,.wb-topic-hints .sh-desc{font-size:var(--fh-fs-sm)}
 }
 @media (max-width: 389px) {
   #status:not(.open) .st-reset{display:none}

@@ -1,3 +1,4 @@
+import type { LocalizedText } from './localized-text.js';
 import type { RequestOptions } from './plugin.js';
 
 export const UI_CARDS_CAPABILITY = 'ui.cards' as const;
@@ -20,6 +21,7 @@ export const CARD_EVENT_TYPES = {
 export type CardIcon =
   | 'bell'
   | 'bolt'
+  | 'browser'
   | 'check'
   | 'clock'
   | 'done'
@@ -51,7 +53,7 @@ export interface CardOpenView {
 
 export interface CardAction {
   readonly id: string;
-  readonly label: string;
+  readonly label: LocalizedText;
   readonly style?: CardActionStyle;
   readonly disabled?: boolean;
   /** The Web UI opens this view itself; no `card.action` event is delivered. */
@@ -130,7 +132,7 @@ export interface PostCardParams {
   readonly operationId: string;
   readonly topicId: string;
   readonly cardKey?: string;
-  readonly title: string;
+  readonly title: LocalizedText;
   readonly subtitle?: string;
   readonly body?: string;
   readonly icon?: CardIcon;
@@ -139,7 +141,7 @@ export interface PostCardParams {
   readonly rows?: readonly CardRow[];
   readonly actions?: readonly CardAction[];
   readonly form?: CardFormSpec;
-  readonly statusText?: string;
+  readonly statusText?: LocalizedText;
   readonly persistent?: boolean;
   readonly closeOnAction?: boolean;
 }
@@ -152,7 +154,7 @@ export interface PostCardResult {
 export interface UpdateCardParams {
   readonly operationId: string;
   readonly cardId: string;
-  readonly title?: string;
+  readonly title?: LocalizedText;
   readonly subtitle?: string;
   readonly body?: string;
   readonly icon?: CardIcon;
@@ -161,14 +163,14 @@ export interface UpdateCardParams {
   readonly rows?: readonly CardRow[];
   readonly actions?: readonly CardAction[];
   readonly form?: CardFormSpec;
-  readonly statusText?: string;
+  readonly statusText?: LocalizedText;
 }
 
 export interface CloseCardParams {
   readonly operationId: string;
   readonly cardId: string;
   readonly state?: 'resolved' | 'dismissed' | 'expired';
-  readonly statusText?: string;
+  readonly statusText?: LocalizedText;
 }
 
 export interface GetCardParams {

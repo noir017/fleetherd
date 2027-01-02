@@ -227,7 +227,7 @@ function handleActionClick(target: Element, deps: LogEventsDeps): void {
 }
 
 const ACTIONS_TAP_IGNORE_SELECTOR =
-  'a, button, input, textarea, select, label, [contenteditable="true"], [role="button"], .msg-actions, .cb-b, .tl, .sa-mark, img.shot, .files, [data-jump-msg], .ask-form';
+  'a, button, input, textarea, select, label, [contenteditable="true"], [role="button"], .msg-actions, .cb-b, .tl, img.shot, .files, [data-jump-msg], .ask-form';
 
 function isTouchClick(ev: MouseEvent, win: Window | null, lastPointerType: string): boolean {
   const pt = (ev as MouseEvent & { readonly pointerType?: string }).pointerType || lastPointerType;
@@ -285,6 +285,23 @@ function attachMessageActionsTap(
   return store;
 }
 
+/** The one-line summaries (.steps-sum) are no buttons, so Enter and Space are theirs to answer. */
+function handleSummaryKeydown(target: Element | null, e: KeyboardEvent, deps: LogEventsDeps): boolean {
+  if (!target || (e.key !== 'Enter' && e.key !== ' ')) return false;
+  const agents = target.getAttribute('data-sa-jump');
+  const steps = target.getAttribute('data-steps');
+  if (!agents && !steps) return false;
+  e.preventDefault();
+  if (agents) {
+    deps.revealSubagent(agents);
+  } else if (steps) {
+    const bubble = target.closest('[data-k]');
+    deps.toggleSteps(steps);
+    bubble?.querySelector<HTMLElement>('[data-steps]')?.focus();
+  }
+  return true;
+}
+
 export function attachLogEvents(
   log: HTMLElement,
   deps: LogEventsDeps,
@@ -318,14 +335,7 @@ export function attachLogEvents(
         handleToolbarKeydown(e, toolbar);
         return;
       }
-      const steps = target?.getAttribute('data-steps');
-      if (steps && (e.key === 'Enter' || e.key === ' ')) {
-        e.preventDefault();
-        const bubble = target?.closest('[data-k]');
-        deps.toggleSteps(steps);
-        bubble?.querySelector<HTMLElement>('[data-steps]')?.focus();
-        return;
-      }
+      if (handleSummaryKeydown(target, e, deps)) return;
       const jumpQuote = target?.closest<HTMLElement>('[data-jump-msg]');
       if (jumpQuote && (e.key === 'Enter' || e.key === ' ')) {
         e.preventDefault();

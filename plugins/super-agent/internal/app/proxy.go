@@ -114,7 +114,9 @@ func (a *App) onProxySettingsChanged(ctx context.Context, prev, next config.Conf
 	}
 	if !next.Proxy.Enabled {
 		_, _ = st.RevokePendingPermissionProxyEvents(ctx)
-		a.clearOfflineProxyTrigger(ctx)
+		if ps, perr := st.GetPresenceState(ctx); perr == nil && ps.LastActivityAt > 0 && !ps.Offline {
+			a.syncOfflineProxyTrigger(ctx, next, ps.LastActivityAt)
+		}
 		return
 	}
 
@@ -196,7 +198,7 @@ func (a *App) syncOfflineProxyTrigger(ctx context.Context, cfg config.Config, la
 	if p == nil || !p.HasCapability(sdk.CapabilityTriggersManage) {
 		return
 	}
-	if !cfg.Proxy.Enabled || lastActivityAt <= 0 {
+	if lastActivityAt <= 0 {
 		a.clearOfflineProxyTrigger(ctx)
 		return
 	}
@@ -219,7 +221,7 @@ func (a *App) handleOfflineProxyTriggerFired(ctx context.Context, data sdk.Trigg
 		return
 	}
 	cfg := a.currentConfig()
-	if cfg.Proxy.Enabled && res.Presence.Known && !res.Presence.Offline {
+	if res.Presence.Known && !res.Presence.Offline {
 		a.syncOfflineProxyTrigger(ctx, cfg, res.Presence.LastActivityAt)
 	}
 }
@@ -287,11 +289,11 @@ func (a *App) onHumanActivity(ctx context.Context, ev sdk.PluginEvent) {
 	_ = st.SavePresenceState(ctx, ps)
 	a.presenceMu.Unlock()
 
-	if cfg := a.currentConfig(); cfg.Proxy.Enabled && lastAct > 0 {
-		a.syncOfflineProxyTrigger(ctx, cfg, lastAct)
+	if lastAct > 0 {
+		a.syncOfflineProxyTrigger(ctx, a.currentConfig(), lastAct)
 	}
 	if shouldSendHandover {
-		a.emitHandoverReport(ctx, st, enteredAt, data.Source, data.Platform)
+		a.emitHandoverReport(ctx, st, enteredAt, data.At)
 	}
 }
 
@@ -399,7 +401,11 @@ func (a *App) syncPresenceAndHandover(ctx context.Context, nowMs int64) (presenc
 	a.presenceMu.Unlock()
 
 	if emitHandover {
-		out.HandoverSent = a.emitHandoverReport(ctx, st, enteredAt, snap.LastSource, snap.LastPlatform)
+		reportNow := snap.ServerNow
+		if reportNow <= 0 {
+			reportNow = nowMs
+		}
+		out.HandoverSent = a.emitHandoverReport(ctx, st, enteredAt, reportNow)
 	}
 	return out, nil
 }
@@ -583,58 +589,32 @@ func (a *App) filterValidDutyEventsBeforeDispatch(ctx context.Context, st *store
 	return kept
 }
 
-func (a *App) emitHandoverReport(ctx context.Context, st *store.Store, offlineSince int64, source, platform string) bool {
-	audits, err := st.ListProxyAuditsSince(ctx, offlineSince, 50)
-	if err != nil {
-		audits = nil
+func (a *App) emitHandoverReport(ctx context.Context, st *store.Store, offlineSince, nowMs int64) bool {
+	receiptID := fmt.Sprintf("handover:%d", offlineSince)
+	if _, exists, err := st.GetReceipt(ctx, receiptID); err == nil && exists {
+		return false
 	}
-	p := a.currentPlugin()
-	var pendingCount int
-	if p != nil && p.HasCapability(sdk.CapabilityTopicsManage) {
-		if listed, lerr := p.ListPendingPermissions(ctx, sdk.ListPendingPermissionsParams{}); lerr == nil {
-			pendingCount = len(listed.Permissions)
-		}
+	report := a.buildHandoverReport(ctx, st, offlineSince, nowMs)
+	if report.isEmpty() {
+		return false
 	}
-	settledCount := 0
-	escalatedCount := 0
-	rejectedCount := 0
-	lines := make([]string, 0, len(audits)+3)
-	srcLabel := firstNonEmpty(platform, source, "unknown")
-	lines = append(lines, fmt.Sprintf("离线回归交接（触发来源：%s）：离线代审权限已立即回收。", srcLabel))
-	for _, rec := range audits {
-		if rec.Mode != string(sdk.PermissionDecisionModeDutyProxy) {
-			continue
-		}
-		switch rec.Outcome {
-		case "settled":
-			settledCount++
-		case "escalated":
-			escalatedCount++
-		default:
-			rejectedCount++
-		}
-		lines = append(lines, fmt.Sprintf("- [%s] %s (%s): %s → %s (%s)",
-			rec.Outcome, rec.RequestID, rec.AgentID, rec.Decision, firstNonEmpty(rec.OptionID, "-"), truncateSummary(rec.Reason, 100)))
-	}
-	lines = append(lines, fmt.Sprintf("统计：代审完成 %d 项，升级待人工 %d 项，拒绝/失效 %d 项；当前仍待确认 %d 项。",
-		settledCount, escalatedCount, rejectedCount, pendingCount))
-	body := strings.Join(lines, "\n")
-
+	localized := formatHandoverReport(report)
 	primaryID := a.primaryTopicID()
-	if p != nil && primaryID != "" && p.HasCapability(sdk.CapabilityTopicsManage) {
+	if p := a.currentPlugin(); p != nil && primaryID != "" && p.HasCapability(sdk.CapabilityTopicsManage) {
 		_, _ = p.DeliverTopicMessage(ctx, sdk.DeliverTopicMessageParams{
-			OperationID: a.nextOpID("handover"),
-			TopicID:     primaryID,
-			Text:        body,
-			Source:      "super-agent:handover",
+			OperationID:   receiptID,
+			TopicID:       primaryID,
+			Text:          localized.Default(),
+			LocalizedText: &localized,
+			Source:        "super-agent:handover",
 		})
 	}
 	_, _, _ = st.RecordReceipt(ctx, store.Receipt{
-		ID:     fmt.Sprintf("handover:%d", offlineSince),
+		ID:     receiptID,
 		Kind:   "handover_report",
 		Target: primaryID,
 		Status: "sent",
-		Detail: truncateSummary(body, 280),
+		Detail: truncateSummary(localized.Default(), 280),
 	})
 	return true
 }
