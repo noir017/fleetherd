@@ -40,10 +40,9 @@ import type { FilesPanelBookmark } from '../../workbench.js';
 import { LOCAL_HOST } from './features/files/helpers.js';
 import type { FilesPluginDeps, TopicAgentPlace } from './features/files/types.js';
 import { xhrUpload } from './features/files/upload.js';
-import { isBeforeLoaded, isRowCurrent, type TopicSnapshotPayload } from './features/topics/index.js';
+import { isBeforeLoaded, type TopicSnapshotPayload } from './features/topics/index.js';
 import type { HistoryReadResponse } from './features/history/helpers.js';
-import { countWaiting, subtreeOf, waitingTopics } from './features/topics/tree.js';
-import type { DraftTopic, ListView } from './features/topics/types.js';
+import { subtreeOf, waitingTopics } from './features/topics/tree.js';
 import { createSkillSearchesSource } from './features/skills/searches-source.js';
 import {
   CMD_GATEWAY_PLUGINS_OPEN_VIEW,
@@ -119,14 +118,43 @@ import {
   syncOnScreen,
   visibleTopicIds,
 } from './app/sessions.js';
+import {
+  cacheWorkdirScreen,
+  deleteTopic,
+  draftSession,
+  dropDraft,
+  isUnusedNew,
+  leaveDraft,
+  listView,
+  listedTopics,
+  paintTopicList,
+  pendingLaunch,
+  pendingWorkdir,
+  shownTopics,
+  waitingCount,
+} from './app/drafts.js';
+import {
+  LOCAL_CACHE_WAIT_MS,
+  adoptCachedCopy,
+  closeMobileSidebar,
+  consumePendingJump,
+  countLoadedMessages,
+  currentTopicUrl,
+  enterSession,
+  findPinnedTopicPanel,
+  finishSessionResume,
+  jumpToMessage,
+  leaveSessionTopic,
+  loadOlderPage,
+  maybeFillShortViewport,
+  switchTopic,
+  syncOlderIndicator,
+} from './app/navigation.js';
 
 const READER_OPEN_COMMAND = 'reader.open';
 const READER_OPEN_IMAGE_COMMAND = 'reader.openImage';
-const LOCAL_CACHE_WAIT_MS = 300;
 /** How often an open page checks whether its launch snapshot is an hour old (`maybeRefreshLaunch`). */
 const LAUNCH_CHECK_MS = 5 * 60_000;
-const AUTO_FILL_TOP_BUFFER_PX = 240;
-const MAX_AUTO_FILL_PAGES = 3;
 /** How long an answer of `historyOf` is good for: until the page it was asked for has drawn it. */
 const HISTORY_READ_MS = 10_000;
 
@@ -136,343 +164,11 @@ function loadCacheCore(): CacheCoreBundle {
   return { STORE, cacheOpen, newer, cacheRecord, cachePut, cacheEvict, snapshotMsgs };
 }
 
-function currentTopicUrl(topicId: string): string {
-  const url = new URL(location.href);
-  if (topicId) url.searchParams.set('t', topicId);
-  else url.searchParams.delete('t');
-  return `${url.pathname}${url.search}${url.hash}`;
-}
-
 function readInitialJumpMsgId(): string {
   const fromQuery = new URLSearchParams(location.search).get('m');
   if (fromQuery) return fromQuery;
   const hash = location.hash;
   return hash.startsWith('#m=') ? decodeURIComponent(hash.slice(3)) : '';
-}
-
-function canResumeFromCache(c: CacheCopy | null, epoch: number): c is CacheCopy {
-  return Boolean(c && c.msgs.length && c.last && epoch && c.epoch === epoch);
-}
-
-function adoptCachedCopy(
-  rt: AppRuntime,
-  session: TopicEditorSession,
-  id: string,
-  c: CacheCopy,
-  resume: boolean,
-): void {
-  const editor = session.editor;
-  const composer = editor?.composer;
-  if (composer) {
-    for (const msg of c.msgs) composer.claim(msg as unknown as WebMessage);
-  }
-  if (resume) {
-    session.stale = c.stale;
-    session.hasMore = Boolean(c.hasMore);
-    session.oldestSeq = c.oldestSeq || 0;
-    session.olderError = false;
-  }
-  if (!c.msgs.length) return;
-  const row = topicById(rt.state, id);
-  const current = resume && isRowCurrent(row, c.last, (a, b) => rt.cacheService.isNewer(a, b));
-  editor?.transcript?.adopt(c.msgs as unknown as readonly TranscriptMessage[], current);
-  if (session.panelId === MAIN_PANEL_ID) rt.usage?.arrivals.seen(id);
-  if (resume) syncOlderIndicator(session);
-}
-
-function syncOlderIndicator(session: TopicEditorSession): void {
-  session.editor?.transcript?.setOlderState({
-    hasMore: session.hasMore && session.oldestSeq > 0,
-    loading: session.loadingOlder,
-    error: session.olderError,
-  });
-}
-
-interface OlderMessagesPage {
-  readonly topic: string;
-  readonly epoch: number;
-  readonly messages: readonly WebMessage[];
-  readonly hasMore: boolean;
-  readonly oldestSeq?: number;
-  readonly totalCount: number;
-}
-
-function placeOlderPage(
-  session: TopicEditorSession,
-  page: OlderMessagesPage,
-  changes: readonly WebMessage[],
-  epoch: number,
-): void {
-  const transcript = session.editor?.transcript;
-  session.loadingOlder = false;
-  session.hasMore = Boolean(page.hasMore);
-  session.oldestSeq = page.oldestSeq ?? 0;
-  transcript?.prependOlder(page.messages as unknown as readonly TranscriptMessage[]);
-  for (const msg of changes) if (session.data[messageKey(msg, epoch)]) transcript?.upsert(msg);
-  syncOlderIndicator(session);
-}
-
-async function loadOlderPage(
-  rt: AppRuntime,
-  session: TopicEditorSession,
-  opts?: { readonly limit?: number },
-): Promise<boolean> {
-  const topicId = session.topicId;
-  if (!topicId || !session.hasMore || session.loadingOlder || session.oldestSeq <= 0) return false;
-  const token = session.enterToken;
-  const before = session.oldestSeq;
-  const limit = opts?.limit ?? 50;
-  session.loadingOlder = true;
-  const changes: WebMessage[] = [];
-  session.olderChanges = changes;
-  session.olderError = false;
-  syncOlderIndicator(session);
-  try {
-    const res = await pageFetch(
-      `api/messages?t=${encodeURIComponent(topicId)}&before=${encodeURIComponent(String(before))}&limit=${limit}`,
-      { credentials: 'same-origin', cache: 'no-store' },
-    );
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const page = (await res.json()) as OlderMessagesPage;
-    if (token !== session.enterToken || topicId !== session.topicId) return false;
-    placeOlderPage(session, page, changes, rt.state.epoch);
-    session.editor?.status?.refreshAskBar();
-    rt.cacheService.scheduleSave(topicId);
-    return true;
-  } catch {
-    if (token !== session.enterToken || topicId !== session.topicId) return false;
-    session.loadingOlder = false;
-    session.olderError = true;
-    syncOlderIndicator(session);
-    return false;
-  } finally {
-    if (session.olderChanges === changes) session.olderChanges = null;
-  }
-}
-
-function maybeFillShortViewport(rt: AppRuntime, session: TopicEditorSession): void {
-  const log = session.editor?.els.log;
-  if (!log || log.clientHeight <= 0) return;
-  if (!session.hasMore || session.oldestSeq <= 0 || session.loadingOlder || session.olderError) return;
-  if (session.autoFillPages >= MAX_AUTO_FILL_PAGES) return;
-  if (log.scrollHeight > log.clientHeight + AUTO_FILL_TOP_BUFFER_PX) return;
-  const token = session.enterToken;
-  const topicId = session.topicId;
-  session.autoFillPages += 1;
-  void loadOlderPage(rt, session).then((ok) => {
-    if (!ok || token !== session.enterToken || topicId !== session.topicId) return;
-    maybeFillShortViewport(rt, session);
-  });
-}
-
-async function jumpToMessage(rt: AppRuntime, session: TopicEditorSession, msgId: string): Promise<boolean> {
-  if (!msgId || !session.editor?.transcript) return false;
-  if (session.editor.transcript.scrollToMessage(msgId)) return true;
-  const topicId = session.topicId;
-  const token = session.enterToken;
-  while (session.hasMore && session.oldestSeq > 0 && topicId === session.topicId && token === session.enterToken) {
-    const ok = await loadOlderPage(rt, session, { limit: 100 });
-    if (!ok) return false;
-    if (session.editor?.transcript?.scrollToMessage(msgId)) return true;
-  }
-  return Boolean(session.editor?.transcript?.scrollToMessage(msgId));
-}
-
-function consumePendingJump(rt: AppRuntime, session: TopicEditorSession): void {
-  const target = rt.state.pendingJumpMsgId;
-  if (!target || session.panelId !== MAIN_PANEL_ID) return;
-  rt.state.pendingJumpMsgId = '';
-  void jumpToMessage(rt, session, target);
-}
-
-function applyCachedTopicEntry(
-  rt: AppRuntime,
-  session: TopicEditorSession,
-  id: string,
-  c: CacheCopy | null,
-): boolean {
-  const resume = canResumeFromCache(c, rt.state.epoch);
-  if (c) adoptCachedCopy(rt, session, id, c, resume);
-  if (id) session.editor?.composer?.showUnsent(id);
-  if (resume && c) {
-    rt.streamClient.setLastEventId(c.last, id);
-    session.settleOnResume = true;
-  } else if (id) {
-    rt.streamClient.clearLastEventId(id);
-  }
-  return resume;
-}
-
-/**
- * Enter a topic the stream already follows in the background, without touching the stream: its
- * copy is everything the stream has delivered for it, so the pane is painted from that and resumed
- * here, as a `resumed` from the daemon would. False when the copy is not exactly where the stream
- * stands, is empty, or another pane already shows the topic (then the copy is not the one kept current).
- */
-function enterFollowed(rt: AppRuntime, session: TopicEditorSession, id: string): boolean {
-  const { state } = rt;
-  // The stream need not be open this instant: reopening, it resumes the topic from the same point.
-  if (!id || state.restarting || !state.streamSet.includes(id)) return false;
-  if (sessionsForTopic(state, id).some((s) => s !== session)) return false;
-  const c = liveCopyOf(rt, id);
-  // An empty room's choice of agents comes only with a sync (`canResumeFromCache`).
-  if (!canResumeFromCache(c, state.epoch) || rt.streamClient.getLastEventId(id) !== c.last) return false;
-  applyCachedTopicEntry(rt, session, id, c);
-  const editor = session.editor;
-  editor?.status?.setStatus(state.topicStatus.get(id));
-  editor?.status?.setPending(state.topicPending.get(id) || []);
-  finishSessionResume(rt, session);
-  editor?.status?.setAsks(state.topicAsks.get(id) || [], true);
-  scheduleStreamPlan(rt);
-  return true;
-}
-
-function enterSession(
-  rt: AppRuntime,
-  session: TopicEditorSession,
-  id: string,
-  opts?: { readonly skipCache?: boolean },
-): void {
-  const mine = ++session.enterToken;
-  if (!opts?.skipCache && enterFollowed(rt, session, id)) return;
-  let used = false;
-  const multi = rt.state.sessions.size > 1;
-  const v = id ? rt.cacheService.getVersion(id) : undefined;
-  if (!multi) rt.streamClient.close();
-  const here = (): boolean =>
-    mine === session.enterToken &&
-    id === session.topicId &&
-    rt.state.sessions.get(session.panelId) === session;
-
-  const go = (c: CacheCopy | null): void => {
-    if (used) return;
-    used = true;
-    if (!here()) return;
-    const resume = applyCachedTopicEntry(rt, session, id, c);
-    if (multi) {
-      rt.streamClient.connect(true, true);
-    } else {
-      rt.streamClient.connect(resume);
-    }
-  };
-
-  if (opts?.skipCache || !id) {
-    go(null);
-    return;
-  }
-  const m = rt.cacheService.memCopy(id);
-  if (m) {
-    go(m);
-    return;
-  }
-  void rt.cacheService.get(id).then((c) => {
-    if (!used) {
-      go(c);
-      return;
-    }
-    if (c && c.msgs.length && here()) {
-      session.editor?.transcript?.adopt(c.msgs as unknown as readonly TranscriptMessage[]);
-    }
-  });
-  const epoch = rt.state.epoch;
-  if (epoch && rt.cacheService.isDbAvailable() && (!v || (v.last && v.epoch === epoch))) {
-    setTimeout(() => go(null), LOCAL_CACHE_WAIT_MS);
-  } else {
-    go(null);
-  }
-}
-
-interface SwitchTopicOptions {
-  readonly fresh?: boolean;
-  readonly alreadyLeft?: boolean;
-  readonly launch?: LaunchChoice;
-  readonly workdir?: WorkdirScreen;
-  readonly push?: boolean;
-  readonly fromHistory?: boolean;
-}
-
-function leaveSessionTopic(rt: AppRuntime, session: TopicEditorSession | null, topicId: string): void {
-  rt.cacheService.leave(topicId);
-  session?.editor?.transcript?.scroll.saveView(topicId, session.entering);
-  session?.editor?.transcript?.forms.leave();
-  session?.editor?.composer?.stashDraft(topicId);
-  if (session) dropIfUnused(rt, session, topicId);
-}
-
-function mountSeededLaunch(rt: AppRuntime, session: TopicEditorSession, opts: SwitchTopicOptions): void {
-  if (!opts.launch) {
-    session.editor?.transcript?.banners.showSkeleton();
-    return;
-  }
-  session.launch = opts.launch;
-  if (opts.workdir) {
-    cacheWorkdirScreen(rt.state, opts.workdir);
-    session.seedWorkdir = opts.workdir;
-  }
-  session.editor?.transcript?.banners.syncLaunch(true);
-}
-
-function closeMobileSidebar(rt: AppRuntime): void {
-  rt.shell.closeMobileDrawers();
-}
-
-/** What the editor keeps of the topic it leaves — or, leaving a draft, of what was typed there. */
-function leaveForSwitch(rt: AppRuntime, session: TopicEditorSession | null, prev: string, id: string): void {
-  if (prev && prev !== id) leaveSessionTopic(rt, session, prev);
-  else if (isDraft(session)) leaveDraft(rt, session);
-}
-
-function findPinnedTopicPanel(rt: AppRuntime, id: string) {
-  for (const session of sessionsForTopic(rt.state, id)) {
-    if (session.panelId === MAIN_PANEL_ID) continue;
-    const panel = rt.shell.dock.getPanel(session.panelId);
-    if (panel) return { session, panel };
-  }
-  return null;
-}
-
-function recordTopicHistory(rt: AppRuntime, id: string, prev: string, opts?: SwitchTopicOptions): void {
-  if (opts?.fromHistory) return;
-  if (opts?.push) rt.topicHistory?.pushTopic(id, prev);
-  else rt.topicHistory?.replace(id);
-}
-
-function switchTopic(rt: AppRuntime, id: string, opts?: SwitchTopicOptions): void {
-  if (!id) return;
-  const pinned = !opts?.fresh ? findPinnedTopicPanel(rt, id) : null;
-  if (pinned) {
-    pinned.panel.focus();
-    rt.shell.dock.setActiveGroup(pinned.panel.group);
-    setFocusedTopicSession(rt, pinned.session.panelId);
-    closeMobileSidebar(rt);
-    return;
-  }
-  const session = mainSession(rt.state);
-  const prev = session ? session.topicId : rt.state.topic;
-  if (prev !== id) rt.usage?.arrivals.begin(id);
-  if (!opts?.alreadyLeft) leaveForSwitch(rt, session, prev, id);
-  rt.state.topic = id;
-  rt.state.focusedPanelId = MAIN_PANEL_ID;
-  if (prev !== id) {
-    if (session) resetSessionView(session, id);
-    recordTopicHistory(rt, id, prev, opts);
-    ensureTopicEditorOpen(rt, id);
-    const activeMain = mainSession(rt.state);
-    rt.readsService.markTopicFromList(id, rt.state.topics);
-    rt.readsService.reportSeen();
-    const active = topicById(rt.state, id);
-    rt.events.emit('topic.active', { id, topic: active as unknown as TopicInfo | undefined });
-    if (activeMain) {
-      mountSeededLaunch(rt, activeMain, opts ?? {});
-      enterSession(rt, activeMain, id, opts?.fresh ? { skipCache: true } : undefined);
-    }
-  } else {
-    ensureTopicEditorOpen(rt, id);
-    rt.readsService.reportSeen();
-    const active = topicById(rt.state, id);
-    rt.events.emit('topic.active', { id, topic: active as unknown as TopicInfo | undefined });
-  }
-  closeMobileSidebar(rt);
 }
 
 interface CreateTopicResponse {
@@ -688,59 +384,6 @@ function drawDraftLauncher(rt: AppRuntime, session: TopicEditorSession, late = f
   banners?.syncLaunch(Boolean(launch));
 }
 
-/** Anything in the draft worth keeping: something typed or attached, a choice made, a send waiting. */
-function draftHolds(session: TopicEditorSession, pending: PendingTopic): boolean {
-  return Boolean(pending.agent || pending.cwd || pending.sending || session.editor?.composer?.holdsFor(pending.key));
-}
-
-/**
- * Nothing in what the editor shows yet: a draft with nothing in it, or a topic + opened here that
- * nobody has written in, named, starred, started an agent in or chosen an agent or folder for.
- * Reads the box as it is now (it is stashed first).
- */
-function isUnusedNew(rt: AppRuntime, session: TopicEditorSession): boolean {
-  const composer = session.editor?.composer;
-  if (isDraft(session)) {
-    composer?.stashDraft(session.pending.key);
-    return !draftHolds(session, session.pending);
-  }
-  const id = session.topicId;
-  if (!id || !rt.state.freshTopics.has(id)) return false;
-  composer?.stashDraft(id);
-  return unusedTopic(rt, session, id);
-}
-
-function unusedTopic(rt: AppRuntime, session: TopicEditorSession, id: string): boolean {
-  const t = topicById(rt.state, id);
-  if (!t || t.title || t.msgCount || t.starred || t.running || t.asking || t.live) return false;
-  if (session.launch?.agentChosen || session.launch?.cwdChosen) return false;
-  return !session.editor?.composer?.holdsFor(id);
-}
-
-/** A topic + opened here, left with nothing in it (stashed already), is deleted: it was never used. */
-function dropIfUnused(rt: AppRuntime, session: TopicEditorSession, id: string): void {
-  if (!rt.state.freshTopics.has(id) || !unusedTopic(rt, session, id)) return;
-  rt.state.freshTopics.delete(id);
-  // The stream would otherwise go on asking for it while a draft is in front.
-  if (rt.state.topic === id) rt.state.topic = '';
-  void deleteTopic(rt, id).catch(() => undefined);
-}
-
-/** The editor leaves a draft: what was typed stays with it, and one with nothing in it goes. */
-function leaveDraft(rt: AppRuntime, session: TopicEditorSession & { pending: PendingTopic }): void {
-  const pending = session.pending;
-  const composer = session.editor?.composer;
-  if (!pending.dropped) composer?.stashDraft(pending.key);
-  if (pending.dropped || !draftHolds(session, pending)) dropDraft(rt, pending);
-  paintTopicList(rt);
-}
-
-function dropDraft(rt: AppRuntime, pending: PendingTopic): void {
-  pending.dropped = true;
-  mainSession(rt.state)?.editor?.composer?.forgetTopic(pending.key);
-  rt.state.drafts = rt.state.drafts.filter((d) => d !== pending);
-}
-
 /** The row's Discard: the draft goes, and a topic opened for it meanwhile with it. */
 function discardDraft(rt: AppRuntime, key: string): void {
   const pending = rt.state.drafts.find((d) => d.key === key);
@@ -777,48 +420,6 @@ function openDraftRow(rt: AppRuntime, key: string): void {
   if (!showDraft(rt, pending)) return;
   void openDraft(rt, pending);
   paintTopicList(rt);
-}
-
-function shownTopics(state: AppState): readonly Topic[] {
-  return state.topics;
-}
-
-/** The list's rows: one per draft without an id, before the topics. */
-function listedTopics(state: AppState): readonly Topic[] {
-  const shown = shownTopics(state);
-  if (!state.drafts.length) return shown;
-  const agents = state.launchCache.agents();
-  const rows = state.drafts.map((d): DraftTopic => draftRow(state, d, agents));
-  return [...rows, ...shown];
-}
-
-function draftRow(state: AppState, pending: PendingTopic, agents: LaunchChoice | null): DraftTopic {
-  const agentId = pending.agent ?? agents?.current;
-  const entry = agentId ? agents?.groups.flatMap((g) => g.agents).find((a) => a.id === agentId) : undefined;
-  const host = agentId ? state.launchCache.screen(agentId)?.host : undefined;
-  const name = pending.cwd ? pending.cwd.replace(/\/+$/, '').split('/').pop() || pending.cwd : '';
-  return {
-    id: pending.key,
-    title: '',
-    lastAt: pending.at,
-    draft: pending.failed ? 'failed' : 'opening',
-    ...(agentId ? { agent: { id: agentId, harness: entry?.harness ?? '' } } : {}),
-    ...(pending.cwd ? { dir: { name, path: pending.cwd, ...(host ? { host } : {}) } } : {}),
-  };
-}
-
-function paintTopicList(rt: AppRuntime): void {
-  rt.events.emit('topic.list', { topics: toTopicInfos(rt.state.topics) });
-}
-
-function listView(rt: AppRuntime): ListView {
-  return { topics: shownTopics(rt.state), activeTopicId: rt.state.topic, onScreen: rt.readsService.onScreen(), now: Date.now() };
-}
-
-/** What the badges say: every decision and failure in the topic list, a scheduled run's included. */
-function waitingCount(rt: AppRuntime): number {
-  const view = listView(rt);
-  return countWaiting(view.topics, view);
 }
 
 /** Open a topic where it waits for the person: at its last line, wherever the reading was left. */
@@ -945,27 +546,6 @@ function openTopicOrDraft(rt: AppRuntime, id: string): void {
   else switchTopic(rt, id);
 }
 
-function pendingLaunch(agents: LaunchChoice, pending: PendingTopic): LaunchChoice {
-  return {
-    ...agents,
-    current: pending.agent ?? agents.current,
-    ...(pending.agent ? { agentChosen: true } : {}),
-    ...(pending.cwd ? { cwdChosen: true } : {}),
-  };
-}
-
-/** The folders the opened topic's launcher starts on: those on screen, else the server's for its agent. */
-function pendingWorkdir(
-  agentId: string,
-  pending: PendingTopic,
-  shown: WorkdirScreen | null,
-  sent: WorkdirScreen | undefined,
-): WorkdirScreen | undefined {
-  const screen = [shown, sent].find((s) => s?.agentId === agentId);
-  if (!screen) return undefined;
-  return withCurrentWorkdir(screen, pending.cwd ?? (screen.current || screen.root || screen.browsing));
-}
-
 /**
  * Open the draft on the server, with the agent and folder chosen in its launcher; the topic's id,
  * or null when it could not be opened. Asked again while it is opening, the same answer.
@@ -973,11 +553,6 @@ function pendingWorkdir(
 function openDraft(rt: AppRuntime, pending: PendingTopic): Promise<string | null> {
   pending.opening ??= createDraftTopic(rt, pending);
   return pending.opening;
-}
-
-function draftSession(state: AppState, pending: PendingTopic): TopicEditorSession | null {
-  for (const s of state.sessions.values()) if (s.pending === pending && !s.topicId) return s;
-  return null;
 }
 
 interface DraftChoices {
@@ -1251,11 +826,6 @@ function buildHandoffDraft(
   return `${lines.join('\n')}\n\n`;
 }
 
-async function deleteTopic(rt: AppRuntime, id: string): Promise<void> {
-  rt.state.deletedHere.add(id);
-  await post('api/topics/delete', { topic: id }, 0);
-}
-
 async function forkTopic(rt: AppRuntime, id: string): Promise<void> {
   const nonce = Math.random().toString(36).slice(2) + Date.now().toString(36);
   await post('api/send', { topic: id, text: '/fork', nonce }, 0);
@@ -1276,10 +846,6 @@ function buildTopicEditorDeps(rt: AppRuntime) {
     composerDeps: (els: TopicEditorElements, getTopicId: () => string) =>
       buildComposerDeps(rt, els, getTopicId),
   };
-}
-
-function cacheWorkdirScreen(state: AppState, screen: WorkdirScreen, isRoot = false): void {
-  state.launchCache.putScreen(screen, isRoot);
 }
 
 /**
@@ -2620,62 +2186,6 @@ function handleTypingEvent(rt: AppRuntime, on: boolean, evTopic?: string): void 
     editor?.refreshHeader();
   }
   if (!on) rt.events.emit('topic.turnEnd', { topicId: targetTopic });
-}
-
-function countLoadedMessages(session: TopicEditorSession): number {
-  let count = 0;
-  for (const k of Object.keys(session.els)) {
-    const m = session.data[k];
-    if (m && !m._local && countsAsNews(m)) count += 1;
-  }
-  return count;
-}
-
-function finishSessionResume(rt: AppRuntime, session: TopicEditorSession, visibleCount?: number): void {
-  if (session.synced) return;
-  // Self-heal cached transcripts whose paging cursor was lost (e.g. written before sw.ts kept hasMore/oldestSeq).
-  if (
-    !(session.hasMore && session.oldestSeq > 0) &&
-    !session.resumeHealAttempted &&
-    typeof visibleCount === 'number' &&
-    visibleCount > countLoadedMessages(session)
-  ) {
-    session.resumeHealAttempted = true;
-    rt.streamClient.clearLastEventId(session.topicId);
-    rt.streamClient.connect(rt.state.sessions.size > 1, true);
-    return;
-  }
-  const editor = session.editor;
-  session.synced = true;
-  session.entering = false;
-  session.autoFillPages = 0;
-  const settle = session.settleOnResume;
-  session.settleOnResume = false;
-  if (editor) {
-    const { transcript, composer, status } = editor;
-    if (settle && composer) composer.settleUnsure();
-    if (transcript) {
-      transcript.repaintHistory();
-      transcript.banners.clearSyncing();
-      transcript.banners.placeDivider();
-      transcript.banners.syncEmptyNote();
-      transcript.banners.paintMachineNote();
-      if (transcript.btw.isOpen()) transcript.btw.render(false);
-      transcript.scroll.clearView();
-    }
-    // Re-evaluate status now that session.synced is true: `status` events arrive before `resumed`.
-    if (status) {
-      status.paintStatus();
-      status.paintPending();
-    }
-    editor.els.noteEl.textContent = '';
-    editor.refreshHeader();
-  }
-  syncOlderIndicator(session);
-  rt.cacheService.scheduleSave(session.topicId);
-  consumePendingJump(rt, session);
-  maybeFillShortViewport(rt, session);
-  if (session.panelId === MAIN_PANEL_ID) rt.usage?.arrivals.current(session.topicId);
 }
 
 function handleResumedEvent(rt: AppRuntime, ev: Extract<WebEvent, { t: 'resumed' }>): void {
