@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [4.23.2] - 2027-01-02
+
 ### Fixed
 
 - **The page stays responsive while agents work in the background.** Every change to any topic had the whole topic list worked out again several times over, even with the list closed, which made switching topics and scrolling stutter on a phone.
