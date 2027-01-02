@@ -846,7 +846,8 @@ replies and failures are its parent agent's to read.
 
 **A plugin section's main row says what its plugin says of it** (`sectionMainDetailHtml` in `row-render.ts`): the
 `topics.set-status` text takes the whole second line, yellow with `tone: 'warn'`, and the agent, machine and directory,
-the same on every such row, are in its tooltip. The fold button keeps its arrow and has the number of sessions as its
+the same on every such row, are in its tooltip; the same applies to a completed managerless section anchor
+(`isCompletedWorkSectionAnchor`) while it waits in Done to review. The fold button keeps its arrow and has the number of sessions as its
 tooltip only. A machine that is away is still named, and a question or a failure still takes the line; an unread reply does not.
 
 **What has a page of its own leaves the topic list once it is stopped** (`listedElsewhere` in `tree.ts`): a
@@ -854,8 +855,10 @@ starred topic, and the group of a plugin that declares `contributes.topicSection
 off it shows no page. Until then a starred one stands by its state like any topic, and an iteration in a section of
 its own under Idle, at work or not, which Running's number leaves out and the filter still counts by state
 (`stateRank`). Kept in: what needs the person, what has work under it, and the one they are in, or are in something
-under. A fork goes by itself (`releaseForks`). A search or a filter looks at all of them, so their counts include
-what the plain list leaves out.
+under — including a completed managerless group whose collapsed sessions still hold an unread finish
+(`hasUnreadSectionCompletion`), which stays under Done to review until opened (marking collapsed peers seen too) or
+cleared by Mark all read. A fork goes by itself (`releaseForks`). A search or a filter looks at all of them, so their
+counts include what the plain list leaves out.
 
 **A parent is working while its children are** (`rowRunning`). A /super dispatcher hands its work
 to topics of its own and then sits idle between turns, so a row drawn from its own `running` flag

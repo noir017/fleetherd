@@ -1042,4 +1042,109 @@ describe('topics/tree', () => {
     expect(needsGroup(readTopics[0]!, readView)).toBeNull();
     expect(listSection(readTopics[0]!, readView)).toBe('iterate');
   });
+
+  it('keeps a completed managerless iteration in review until read, then withdraws it to the Iterations page', () => {
+    const t1 = makeTopic({
+      id: 'nm-t1',
+      title: 'No-main Iter · t1',
+      lastAt: 800,
+      live: false,
+      stage: 'review',
+      managed: {
+        pluginId: 'iteration',
+        key: 'iter:nm-done:t1:work',
+        role: 'work',
+        group: 'iteration:nm-done',
+        section: 'iterate',
+        visibility: 'collapsed',
+        finished: { badge: 'work', title: 't1 First task', finishedAt: 800 },
+        status: { text: { default: 'Completed · 2/2', 'zh-CN': '已完成 · 2/2' } },
+        createdAt: 100,
+        pluginActive: true,
+      },
+    });
+    const t2 = makeTopic({
+      id: 'nm-t2',
+      title: 'No-main Iter · t2',
+      lastAt: 900,
+      live: false,
+      stage: 'review',
+      managed: {
+        pluginId: 'iteration',
+        key: 'iter:nm-done:t2:work',
+        role: 'work',
+        group: 'iteration:nm-done',
+        section: 'iterate',
+        visibility: 'collapsed',
+        finished: { badge: 'work', title: 't2 Last task', finishedAt: 900 },
+        createdAt: 200,
+        pluginActive: true,
+      },
+    });
+    const primaryDone = makeTopic({
+      id: 'pm-done',
+      title: 'Main Iter',
+      lastAt: 850,
+      live: false,
+      stage: 'review',
+      managed: {
+        pluginId: 'iteration',
+        key: 'iter:pm-done:main',
+        role: 'primary',
+        group: 'iteration:pm-done',
+        groupRoot: true,
+        section: 'iterate',
+        status: { text: { default: 'Completed · 1/1', 'zh-CN': '已完成 · 1/1' } },
+        createdAt: 50,
+        pluginActive: true,
+      },
+    });
+    const plain = makeTopic({ id: 'plain-1', title: 'Plain', lastAt: 700, live: false });
+
+    const unreadView = viewOf([t1, t2, primaryDone, plain]);
+    expect(needsGroup(t1, unreadView)).toBe('review');
+    expect(listSection(t1, unreadView)).toBe('review');
+    expect(needsGroup(t2, unreadView)).toBeNull();
+    expect(needsGroup(primaryDone, unreadView)).toBe('review');
+    expect(listSection(primaryDone, unreadView)).toBe('review');
+
+    const unreadRows = buildTopicRows(buildTopicForest(unreadView), unreadView, {}, null);
+    expect(unreadRows.rows.map((r) => [r.t.id, r.depth, r.kids])).toEqual([
+      ['pm-done', 0, 0],
+      ['nm-t1', 0, 1],
+      ['plain-1', 0, 0],
+    ]);
+
+    // Even if the anchor (t1) was already read earlier, an unread last task (t2) keeps the group in review
+    const t1Read = { ...t1, stage: 'idle' as const };
+    const peerUnreadView = viewOf([t1Read, t2, plain]);
+    expect(needsGroup(t1Read, peerUnreadView)).toBe('review');
+    expect(listSection(t1Read, peerUnreadView)).toBe('review');
+    const peerUnreadRows = buildTopicRows(buildTopicForest(peerUnreadView), peerUnreadView, {}, null);
+    expect(peerUnreadRows.rows.map((r) => r.t.id)).toEqual(['nm-t1', 'plain-1']);
+
+    // Once all sessions in both completed iterations are read, both withdraw to the Iterations page
+    const allRead = [
+      { ...t1, stage: 'idle' as const },
+      { ...t2, stage: 'idle' as const },
+      { ...primaryDone, stage: 'idle' as const },
+      plain,
+    ];
+    const readView = viewOf(allRead);
+    expect(needsGroup(allRead[0]!, readView)).toBeNull();
+    expect(listSection(allRead[0]!, readView)).toBe('stopped');
+    expect(needsGroup(allRead[2]!, readView)).toBeNull();
+    expect(listSection(allRead[2]!, readView)).toBe('stopped');
+    const readRows = buildTopicRows(buildTopicForest(readView), readView, {}, null);
+    expect(readRows.rows.map((r) => r.t.id)).toEqual(['plain-1']);
+
+    // Search still finds the withdrawn completed iteration
+    const found = buildTopicRows(
+      buildTopicForest(readView),
+      readView,
+      {},
+      { q: 'no-main', sel: {}, sort: '', dir: '', open: false },
+    );
+    expect(found.rows.map((r) => r.t.id)).toEqual(['nm-t1', 'nm-t2']);
+  });
 });

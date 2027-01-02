@@ -73,10 +73,11 @@ function setupWorkbenchTopics(
     getJson: vi.fn(async () => ({})) as ApiClient['getJson'],
     postJson: vi.fn(async () => ({})) as ApiClient['postJson'],
   };
+  let currentTopics = initialTopics;
   const openTopic = vi.fn();
   const topicsBridge: PluginTopicsBridge = {
-    list: () => initialTopics,
-    active: () => initialTopics.find((t) => t.id === activeId),
+    list: () => currentTopics,
+    active: () => currentTopics.find((t) => t.id === activeId),
     open: openTopic,
     insertIntoComposer: vi.fn(),
   };
@@ -98,6 +99,10 @@ function setupWorkbenchTopics(
     openEditor,
     openTopic,
     manager,
+    setTopics: (next: Topic[]) => {
+      currentTopics = next;
+      events.emit('topic.list', { topics: next });
+    },
     mountView: async () => {
       await manager.activate('topics');
       const view = registry.getView('topics')!.component();
@@ -654,6 +659,76 @@ describe('wb2 topics alignment', () => {
 
     // An iteration without a main agent, all of it finished: on its page, no longer here.
     expect(view.element.querySelector('[data-topic^="nomain-fin-"]')).toBeNull();
+
+    view.dispose();
+    h.cleanup();
+  });
+
+  it('keeps an unread completed managerless iteration under Done to review with Finished (N) intact, and withdraws it after reading', async () => {
+    setLocale('zh-CN');
+    const now = Date.now();
+    const nm1 = makeTopic({
+      id: 'nm-done-1',
+      title: '无主迭代 · t1',
+      lastAt: now - 120_000,
+      live: false,
+      stage: 'review',
+      managed: {
+        pluginId: 'iteration',
+        key: 'iter:nm1:t1:work',
+        role: 'work',
+        group: 'iteration:nm1',
+        section: 'iterate',
+        visibility: 'collapsed',
+        finished: { badge: 'work', title: 't1 第一步', finishedAt: now - 120_000 },
+        status: { text: { default: 'Completed · 2/2', 'zh-CN': '已完成 · 2/2' } },
+        pluginActive: true,
+        createdAt: 100,
+      },
+    });
+    const nm2 = makeTopic({
+      id: 'nm-done-2',
+      title: '无主迭代 · t2',
+      lastAt: now - 60_000,
+      live: false,
+      stage: 'review',
+      managed: {
+        pluginId: 'iteration',
+        key: 'iter:nm1:t2:work',
+        role: 'work',
+        group: 'iteration:nm1',
+        section: 'iterate',
+        visibility: 'collapsed',
+        finished: { badge: 'work', title: 't2 最后一步', finishedAt: now - 60_000 },
+        pluginActive: true,
+        createdAt: 200,
+      },
+    });
+    const ordinary = makeTopic({ id: 'ord-idle', title: '普通对话', live: true, lastAt: now - 30_000 });
+
+    const h = setupWorkbenchTopics([nm1, nm2, ordinary], '');
+    const view = await h.mountView();
+
+    const heads = Array.from(view.element.querySelectorAll('.wb-topics-grp'), (g) => g.textContent);
+    expect(heads).toEqual(['做完待看 1', '空闲']);
+    const rowIds = Array.from(view.element.querySelectorAll<HTMLElement>('.wb-topic-row'), (r) => r.dataset.topic);
+    expect(rowIds).toEqual(['nm-done-1', 'ord-idle']);
+    const anchorRow = view.element.querySelector<HTMLElement>('[data-topic="nm-done-1"]')!;
+    expect(anchorRow.querySelector('.topic-dot')?.classList.contains('review')).toBe(true);
+    expect(anchorRow.querySelector('.topic-managed-status')?.textContent?.trim()).toBe('已完成 · 2/2');
+
+    // Unfolding reveals Finished (1) without flattening completed work rows into the top level
+    view.element.querySelector<HTMLElement>('[data-fold="nm-done-1"]')?.click();
+    expect(view.element.querySelector<HTMLButtonElement>('[data-managed-collapsed-toggle="nm-done-1"]')?.textContent?.trim()).toBe('已结束（1）');
+
+    // Once marked read, the completed managerless iteration withdraws to the Iterations page
+    h.setTopics([
+      { ...nm1, stage: 'idle' },
+      { ...nm2, stage: 'idle' },
+      ordinary,
+    ]);
+    expect(Array.from(view.element.querySelectorAll<HTMLElement>('.wb-topic-row'), (r) => r.dataset.topic)).toEqual(['ord-idle']);
+    expect(Array.from(view.element.querySelectorAll('.wb-topics-grp'), (g) => g.textContent)).toEqual(['空闲']);
 
     view.dispose();
     h.cleanup();
