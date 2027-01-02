@@ -354,6 +354,61 @@ describe('changes panel topic-turns view', () => {
     expect(h.panel.element.querySelector('[data-changes-path="src/new.ts"]')).not.toBeNull();
     h.dispose();
   });
+
+  it('repaints turn prompt and locate button when topic.active re-emits after sync', async () => {
+    let synced = false;
+    const jumpToMessage = vi.fn();
+    const fetchFn = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith('/api/turn-changes/turns')) {
+        return jsonResponse({
+          ok: true,
+          turns: [
+            {
+              turn: 1,
+              at: Date.now(),
+              files: 1,
+              additions: 3,
+              deletions: 0,
+              roots: [{ index: 0, name: 'app', root: '/workspace/app', branch: 'main', files: 1, additions: 3, deletions: 0 }],
+            },
+          ],
+        });
+      }
+      if (url.startsWith('/api/turn-changes/status')) {
+        return jsonResponse({
+          ok: true,
+          files: [{ path: 'src/a.ts', status: 'modified', additions: 3, deletions: 0 }],
+        });
+      }
+      return jsonResponse({ ok: true });
+    }) as unknown as typeof fetch;
+
+    const h = await mountPanel({
+      fetchFn,
+      extraDeps: {
+        lookupTurnMessage: (_topicId, turn) => (synced && turn === 1 ? { msgId: 'm-sync', text: 'Refactor router' } : null),
+        jumpToMessage,
+      },
+    });
+    await flushMicrotasks();
+
+    // Before sync populates messages, turn falls back to generic label without locate button.
+    expect(h.panel.element.querySelector('[data-turn-locate]')).toBeNull();
+    expect(h.panel.element.querySelector('.fh-changes-turn-prompt')?.textContent).not.toContain('Refactor router');
+
+    // After SSE sync completes and re-emits topic.active for the same topic, list repaints.
+    synced = true;
+    h.events.emit('topic.active', { id: BASE_TOPIC.id, topic: BASE_TOPIC });
+    await flushMicrotasks();
+
+    expect(h.panel.element.querySelector('.fh-changes-turn-prompt')?.textContent).toContain('Refactor router');
+    const locateBtn = h.panel.element.querySelector<HTMLButtonElement>('[data-turn-locate="1"]');
+    expect(locateBtn).not.toBeNull();
+    locateBtn?.click();
+    expect(jumpToMessage).toHaveBeenCalledWith(BASE_TOPIC.id, 'm-sync');
+    h.dispose();
+  });
 });
 
 describe('ChangedCounts uses latest turn changed file count', () => {

@@ -1017,9 +1017,10 @@ function bindTopic(ct: ChangesToolCtx, topic: TopicInfo | undefined): void {
   const nextId = topic?.dir?.path ? topic.id : '';
   const running = Boolean(topic?.running);
   if (nextId === ct.state.topicId && ct.state.topicId !== '') {
-    if (ct.state.topicRunning !== running) {
-      ct.state.topicRunning = running;
-      if (ct.state.scope === 'topic') paintList(ct);
+    const runningChanged = ct.state.topicRunning !== running;
+    ct.state.topicRunning = running;
+    if (ct.state.scope === 'topic' && (runningChanged || ct.state.turns.turns.length > 0)) {
+      paintList(ct);
     }
     return;
   }
