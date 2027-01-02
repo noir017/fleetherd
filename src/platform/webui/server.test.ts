@@ -607,7 +607,7 @@ describe('webui server: the code view’s bundle', () => {
     // type, so the CSP's 'self' never lets one run as the second.
     const { base, room } = await boot();
     const cookie = await signIn(base);
-    const url = room.publish(new URL(import.meta.url).pathname, 'evil.js');
+    const url = room.downloadTable.publish(new URL(import.meta.url).pathname, 'evil.js');
     const res = await fetch(`${base}/${url}`, { headers: { cookie } });
     expect(res.headers.get('content-type')).toBe('application/octet-stream');
     expect(res.headers.get('content-disposition')).toContain('attachment');
@@ -1933,7 +1933,7 @@ describe('webui server: traffic', () => {
     // An agent that sent an .html would otherwise get it rendered same-origin, holding this
     // session's cookie — so the type is always octet-stream and the disposition always
     // attachment, whatever the file actually is.
-    const url = room.publish(new URL(import.meta.url).pathname, 'evil.html');
+    const url = room.downloadTable.publish(new URL(import.meta.url).pathname, 'evil.html');
     const res = await fetch(`${base}/${url}`, { headers: { cookie } });
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toBe('application/octet-stream');
@@ -1944,7 +1944,7 @@ describe('webui server: traffic', () => {
   it('serves a raster image as itself, so the page can show it', async () => {
     const { base, room } = await boot();
     const cookie = await signIn(base);
-    const url = room.publish(new URL(import.meta.url).pathname, 'shot.png');
+    const url = room.downloadTable.publish(new URL(import.meta.url).pathname, 'shot.png');
     const res = await fetch(`${base}/${url}`, { headers: { cookie } });
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toBe('image/png');
@@ -1968,7 +1968,7 @@ describe('webui server: traffic', () => {
         resolve();
       };
     });
-    const url = room.publish(file, 'pasted-1.png', { ready });
+    const url = room.downloadTable.publish(file, 'pasted-1.png', { ready });
     const pending = fetch(`${base}/${url}`, { headers: { cookie } });
     setTimeout(finish, 50);
     const res = await pending;
@@ -1990,10 +1990,10 @@ describe('webui server: traffic', () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fleetherd-file-'));
     const kept = fs.mkdtempSync(path.join(os.tmpdir(), 'webui-kept-'));
     try {
-      room.useUploads(diskUploadStore(kept));
+      room.downloadTable.useUploads(diskUploadStore(kept));
       const source = path.join(tmp, 'pushme-0.1.1.apk');
       fs.writeFileSync(source, 'apk bytes');
-      const url = await room.publishCopy(source, 'pushme-0.1.1.apk');
+      const url = await room.downloadTable.publishCopy(source, 'pushme-0.1.1.apk');
       fs.rmSync(tmp, { recursive: true, force: true });
       const res = await fetch(`${base}/${url}`, { headers: { cookie } });
       expect(res.status).toBe(200);
@@ -2014,7 +2014,7 @@ describe('webui server: traffic', () => {
   ])('keeps %s a download', async (_label, name) => {
     const { base, room } = await boot();
     const cookie = await signIn(base);
-    const url = room.publish(new URL(import.meta.url).pathname, name);
+    const url = room.downloadTable.publish(new URL(import.meta.url).pathname, name);
     const res = await fetch(`${base}/${url}`, { headers: { cookie } });
     expect(res.headers.get('content-type')).toBe('application/octet-stream');
     expect(res.headers.get('content-disposition')).toContain('attachment');
@@ -2035,14 +2035,14 @@ describe('webui server: traffic', () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'webui-img-src-'));
     const kept = fs.mkdtempSync(path.join(os.tmpdir(), 'webui-img-kept-'));
     try {
-      room.useUploads(diskUploadStore(kept));
+      room.downloadTable.useUploads(diskUploadStore(kept));
       const uploadedFile = path.join(tmp, 'upload.png');
       fs.writeFileSync(uploadedFile, 'uploaded png');
-      const uploadUrl = room.publish(uploadedFile, 'upload.png', { ready: Promise.resolve() });
+      const uploadUrl = room.downloadTable.publish(uploadedFile, 'upload.png', { ready: Promise.resolve() });
 
       const copySource = path.join(tmp, 'copy.png');
       fs.writeFileSync(copySource, 'copied png');
-      const copyUrl = await room.publishCopy(copySource, 'copy.png');
+      const copyUrl = await room.downloadTable.publishCopy(copySource, 'copy.png');
 
       for (const [url, body] of [
         [uploadUrl, 'uploaded png'],
@@ -2072,7 +2072,7 @@ describe('webui server: traffic', () => {
     const cookie = await signIn(base);
     const file = path.join(dir, 'mutable.png');
     fs.writeFileSync(file, 'v1-bytes');
-    const url = room.publish(file, 'mutable.png');
+    const url = room.downloadTable.publish(file, 'mutable.png');
 
     const first = await fetch(`${base}/${url}`, { headers: { cookie } });
     expect(first.status).toBe(200);
@@ -2112,12 +2112,12 @@ describe('webui server: traffic', () => {
     const cookie = await signIn(base);
     const kept = fs.mkdtempSync(path.join(os.tmpdir(), 'webui-nonimg-kept-'));
     try {
-      room.useUploads(diskUploadStore(kept));
+      room.downloadTable.useUploads(diskUploadStore(kept));
       const textFile = path.join(dir, 'notes.txt');
       fs.writeFileSync(textFile, 'hello');
-      const ownedTxt = await room.publishCopy(textFile, 'notes.txt');
-      const plainSvg = room.publish(textFile, 'diagram.svg');
-      const missingUrl = room.publish(path.join(dir, 'does-not-exist.png'), 'missing.png');
+      const ownedTxt = await room.downloadTable.publishCopy(textFile, 'notes.txt');
+      const plainSvg = room.downloadTable.publish(textFile, 'diagram.svg');
+      const missingUrl = room.downloadTable.publish(path.join(dir, 'does-not-exist.png'), 'missing.png');
 
       for (const url of [ownedTxt, plainSvg]) {
         const res = await fetch(`${base}/${url}`, { headers: { cookie } });
@@ -2190,7 +2190,7 @@ describe('webui server: traffic', () => {
       expect(openFds()).toBe(0);
     };
 
-    const url = room.publish(file, 'sample.bin');
+    const url = room.downloadTable.publish(file, 'sample.bin');
     expect(openFds()).toBe(0);
     for (let i = 0; i < 5; i++) {
       const cut = await abortAfterFirstChunk(url);
@@ -2214,13 +2214,13 @@ describe('webui server: traffic', () => {
   it('answers 404 without sending 200 when the published path is missing or not a regular file', async () => {
     const { base, room } = await boot();
     const cookie = await signIn(base);
-    const missing = room.publish(path.join(dir, 'gone.bin'), 'gone.bin');
+    const missing = room.downloadTable.publish(path.join(dir, 'gone.bin'), 'gone.bin');
     const missingRes = await fetch(`${base}/${missing}`, { headers: { cookie } });
     expect(missingRes.status).toBe(404);
 
     const sub = path.join(dir, 'not-a-file');
     fs.mkdirSync(sub);
-    const dirUrl = room.publish(sub, 'not-a-file');
+    const dirUrl = room.downloadTable.publish(sub, 'not-a-file');
     const dirRes = await fetch(`${base}/${dirUrl}`, { headers: { cookie } });
     expect(dirRes.status).toBe(404);
   });
@@ -2233,8 +2233,8 @@ describe('webui server: traffic', () => {
       // Under the per-test directory, which afterEach removes.
       const file = path.join(dir, `source-${name}`);
       fs.writeFileSync(file, bytes);
-      const url = room.publish(file, name);
-      return { base, cookie, room, url, view: room.viewUrl(url) };
+      const url = room.downloadTable.publish(file, name);
+      return { base, cookie, room, url, view: room.downloadTable.viewUrl(url) };
     }
 
     it('renders a markdown file to HTML under the download token', async () => {
@@ -2286,8 +2286,8 @@ describe('webui server: traffic', () => {
     it('answers 404 for a token it never minted, and for a file gone from disk', async () => {
       const { base, cookie, room } = await sent('plan.md', 'x');
       expect((await fetch(`${base}/view/deadbeef`, { headers: { cookie } })).status).toBe(404);
-      const url = room.publish(path.join(dir, 'never-written.md'), 'gone.md');
-      expect((await fetch(`${base}/${room.viewUrl(url)}`, { headers: { cookie } })).status).toBe(404);
+      const url = room.downloadTable.publish(path.join(dir, 'never-written.md'), 'gone.md');
+      expect((await fetch(`${base}/${room.downloadTable.viewUrl(url)}`, { headers: { cookie } })).status).toBe(404);
     });
 
     it('is behind the session like the download it renders', async () => {

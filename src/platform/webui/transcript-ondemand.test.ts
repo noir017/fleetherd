@@ -487,13 +487,13 @@ describe('on-demand transcript loading', () => {
 
     const topics1 = new TopicStore(topicsFile, 30);
     const room1 = new WebRoom(INSTANCE, topics1);
-    room1.useUploads(diskUploadStore(upDir));
+    room1.downloadTable.useUploads(diskUploadStore(upDir));
     room1.useTranscripts(diskTranscriptStore(txDir));
-    room1.useDownloads(diskDownloadStore(dlFile, upDir));
+    room1.downloadTable.useDownloads(diskDownloadStore(dlFile, upDir));
     const tid = topics1.create('with-file').id;
     const saved = diskUploadStore(upDir).save('report.md', Buffer.from('# hi\n').toString('base64'));
     await saved.ready;
-    const url = room1.publish(saved.path, 'report.md', { ready: saved.ready });
+    const url = room1.downloadTable.publish(saved.path, 'report.md', { ready: saved.ready });
     room1.post(
       tid,
       {
@@ -519,9 +519,9 @@ describe('on-demand transcript loading', () => {
     // Restart: topic is unloaded; downloads stay alive via summary, and opening restores `file.view`.
     const topics2 = new TopicStore(topicsFile, 30);
     const room2 = new WebRoom(INSTANCE, topics2);
-    room2.useUploads(diskUploadStore(upDir));
+    room2.downloadTable.useUploads(diskUploadStore(upDir));
     room2.useTranscripts(diskTranscriptStore(txDir));
-    room2.useDownloads(diskDownloadStore(dlFile, upDir));
+    room2.downloadTable.useDownloads(diskDownloadStore(dlFile, upDir));
 
     const snap = room2.snapshot(tid);
     expect(snap?.messages).toHaveLength(1);

@@ -44,6 +44,7 @@ naming it, and they are all of them:
 |---|---|
 | `index.ts` | The `PlatformAdapter`: capability declaration + the outbound methods |
 | `room.ts` | The conversations — per-topic message rings, subscribers, the hold queue, both directions of traffic. No HTTP. |
+| `downloads.ts` | Published-file download table (`DownloadTable`, `UploadStore`, `KeptDownload`, `DownloadStore`, `Download`, `MAX_DOWNLOADS`, `DOWNLOADS_KEEP_MS`): upload/copy publishing, eviction, restart persistence, and topic-scoped visibility (`publishedIn`) |
 | `message-html.ts` | Stateless message, history, prompt and attachment HTML conversion helpers (`webMessageHtml`, `withPromptHtml`, `historyMessages`, `renderBody`, `toAttachment`, `publishedFiles`) |
 | `topic-stage.ts` | Stateless topic-stage, push-notification and control-menu classification helpers (`TopicNotice`, `operatorStage`, `worthNotifying`, `noticeOf`, `isControlMenuButton`, `isControlMenu`) |
 | `panels/host.ts` | Narrow `PanelHost` interface (`topics`, `conversation`) and `UNOPENED_TOPIC` shared by panel forwarders under `panels/` |
@@ -3019,7 +3020,7 @@ may not live that long. For an agent on a [remote host](../../../docs/remote-hos
 live at all: `daemon.ts` `sendAgentFile` fetches the file into a temporary one and removes it as
 soon as `sendFile` returns, so from 2.9.0, when remote hosts arrived, every such link answered 404 —
 and a browser following a `download` link saves that JSON body as `<token>.json`, which is how it
-was reported. So `room.ts` `publishCopy` has the `UploadStore` copy the file into the same directory
+was reported. So `downloads.ts` `publishCopy` has the `UploadStore` copy the file into the same directory
 before `sendFile` returns, and the copy is `owned` like an upload: `0600`, named by a UUID alone,
 deleted on eviction. A path that cannot be read now fails the agent's `send-file` instead of
 publishing a link to nothing. The agent's own file is only ever read.
@@ -3033,7 +3034,7 @@ because nothing could find its files again, and every `f/<token>` a restored mes
 404 — a person asking an agent about yesterday's screenshot got "links stop working when the gateway
 restarts".
 
-`room.ts` holds the table and `index.ts` the disk, as with uploads and transcripts: a `DownloadStore`
+`downloads.ts` holds the table (`WebRoom.downloadTable`) and `index.ts` the disk, as with uploads and transcripts: a `DownloadStore`
 (`diskDownloadStore`: `webui-downloads-<id>.json` beside the topic file, `0600`, written to a
 temporary name and renamed) injected by `useDownloads`. Decisions in it:
 
@@ -3119,7 +3120,7 @@ keeps the `<pre>`; both are the same cut of the same file. An `.html` or an `.sv
 *as source*: the browser never receives the file, so there is nothing that could render it.
 
 - **`file-kinds.ts` `readableKind` is the closed list, read by both ends** — the arrangement
-  `inlineImageType` has. `index.ts` sets `file.view` (the URL, from `WebRoom.viewUrl`, next to where
+  `inlineImageType` has. `index.ts` sets `file.view` (the URL, from `DownloadTable.viewUrl`, next to where
   `f/<token>` is minted) only for a name it accepts, and the page makes the name a preview only
   where `view` is set. PDF and office formats are absent on purpose: their text is not in their
   bytes, so they need a renderer — the browser's PDF viewer, which is exactly what the download
@@ -3130,7 +3131,7 @@ keeps the `<pre>`; both are the same cut of the same file. An `.html` or an `.sv
   else at a UTF-8 character boundary — never inside a character. The page writes "Showing the first
   512 KB of 2.0 MB" above it. In Chromium on 2026-10-31 a 2 MB log opened in under 200 ms.
 - **History keeps its preview while its file lasts.** `parseKept` drops `view`: whether the token is
-  still served is decided after the transcripts are read, and `WebRoom.useDownloads` puts `view`
+  still served is decided after the transcripts are read, and `DownloadTable.useDownloads` puts `view`
   back on each restored message whose file survived (by `readableKind`, as `sendFile` sets it). The
   page offers the reader wherever `view` is set, history included — unlike buttons, which nothing
   answers. A message only the browser's cache still holds keeps the `view` it was sent with, and if

@@ -4,14 +4,12 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AgentCatalog } from '../../types.js';
 import type { WebEvent, WebMessage } from './protocol.js';
+import type { DownloadStore, KeptDownload, UploadStore } from './downloads.js';
 import {
   TopicStore,
   WebRoom,
-  type DownloadStore,
   type Kept,
-  type KeptDownload,
   type TranscriptStore,
-  type UploadStore,
   type WebuiInstance,
 } from './room.js';
 import { summarizeMessages, type TranscriptSummary } from './transcript-summary.js';
@@ -196,8 +194,8 @@ async function checkAllInvariants(state: SimState, afterRestart = false): Promis
     }
 
     for (const token of state.publishedTokens) {
-      const expectedShown = state.room.resolveDownload(token) !== undefined && oracleShowsToken(msgs, token);
-      expect(state.room.publishedIn(t.id, token) !== undefined).toBe(expectedShown);
+      const expectedShown = state.room.downloadTable.resolveDownload(token) !== undefined && oracleShowsToken(msgs, token);
+      expect(state.room.downloadTable.publishedIn(t.id, token) !== undefined).toBe(expectedShown);
     }
   }
 }
@@ -226,7 +224,7 @@ function stepPost(state: SimState, topicId: string, step: number): void {
         own: false,
         html: '',
         ...(f.quiet ? { quiet: true as const } : {}),
-        file: { name, url: f.url, ...(f.readable ? { view: room.viewUrl(f.url) } : {}) },
+        file: { name, url: f.url, ...(f.readable ? { view: room.downloadTable.viewUrl(f.url) } : {}) },
       },
       ''
     );
@@ -370,9 +368,9 @@ describe('TranscriptSummary', () => {
       const boot = (): WebRoom => {
         const r = new WebRoom(instance(), new TopicStore(topicFile));
         r.useAgentCatalog(() => catalog());
-        r.useUploads(uploads);
+        r.downloadTable.useUploads(uploads);
         r.useTranscripts(transcripts);
-        r.useDownloads(downloads);
+        r.downloadTable.useDownloads(downloads);
         return r;
       };
 
@@ -392,7 +390,7 @@ describe('TranscriptSummary', () => {
         const readable = i % 2 === 0;
         const quiet = i === 5;
         const name = readable ? `doc-${i}.md` : `bin-${i}.pdf`;
-        const url = (await state.room.publishCopy(`/work/${name}`, name, quiet))!;
+        const url = (await state.room.downloadTable.publishCopy(`/work/${name}`, name, quiet))!;
         const token = url.slice(2);
         state.publishedTokens.add(token);
         state.seedFiles.push({ url, token, readable, quiet });
@@ -404,7 +402,7 @@ describe('TranscriptSummary', () => {
 
       // Overflow eviction (> MAX_MESSAGES) in one topic: push 1015 messages including early files & own messages
       const overflowTopic = ids[0] && state.room.topics.has(ids[0]) ? ids[0] : ensureTopics(state)[0]!;
-      const earlyFile = (await state.room.publishCopy('/work/early.md', 'early.md'))!;
+      const earlyFile = (await state.room.downloadTable.publishCopy('/work/early.md', 'early.md'))!;
       state.publishedTokens.add(earlyFile.slice(2));
       const earlyMsg = state.room.post(
         overflowTopic,
@@ -421,7 +419,7 @@ describe('TranscriptSummary', () => {
       await checkAllInvariants(state, false);
       expect(state.room.topicSummary(overflowTopic)?.count).toBe(MAX_MESSAGES);
       expect(state.room.topicSummary(overflowTopic)?.ownCount).toBe(0);
-      expect(state.room.publishedIn(overflowTopic, earlyFile.slice(2))).toBeUndefined();
+      expect(state.room.downloadTable.publishedIn(overflowTopic, earlyFile.slice(2))).toBeUndefined();
 
       state.room.dispose();
     }
@@ -435,9 +433,9 @@ describe('TranscriptSummary', () => {
 
     const boot = (): WebRoom => {
       const r = new WebRoom(instance(), new TopicStore(topicFile));
-      r.useUploads(uploads);
+      r.downloadTable.useUploads(uploads);
       r.useTranscripts(transcripts);
-      r.useDownloads(downloads);
+      r.downloadTable.useDownloads(downloads);
       return r;
     };
 
@@ -450,24 +448,24 @@ describe('TranscriptSummary', () => {
     const picUrl = /src="(f\/[0-9a-f]{32})"/.exec(syncOf(before, t1).messages.at(-1)!.html)![1]!;
 
     // 2. Gateway-posted readable file -> must survive with view restored
-    const planUrl = (await before.publishCopy('/work/plan.md', 'plan.md'))!;
-    before.post(t1, { own: false, html: '', file: { name: 'plan.md', url: planUrl, view: before.viewUrl(planUrl) } }, '');
+    const planUrl = (await before.downloadTable.publishCopy('/work/plan.md', 'plan.md'))!;
+    before.post(t1, { own: false, html: '', file: { name: 'plan.md', url: planUrl, view: before.downloadTable.viewUrl(planUrl) } }, '');
 
     // 3. Pasted link in own message -> must survive
-    const pastedUrl = (await before.publishCopy('/work/notes.txt', 'notes.txt'))!;
+    const pastedUrl = (await before.downloadTable.publishCopy('/work/notes.txt', 'notes.txt'))!;
     before.submit({ topic: t1, text: `check ${pastedUrl}` });
 
     // 4. File referenced only by agent text -> must be discarded
-    const agentQuotedUrl = (await before.publishCopy('/work/secret.txt', 'secret.txt'))!;
+    const agentQuotedUrl = (await before.downloadTable.publishCopy('/work/secret.txt', 'secret.txt'))!;
     before.post(t1, { own: false, html: `<p>${agentQuotedUrl}</p>` }, agentQuotedUrl);
 
     // 5. File whose message was deleted -> must be discarded
-    const deletedMsgUrl = (await before.publishCopy('/work/gone.md', 'gone.md'))!;
+    const deletedMsgUrl = (await before.downloadTable.publishCopy('/work/gone.md', 'gone.md'))!;
     const goneMsg = before.post(t1, { own: false, html: '', file: { name: 'gone.md', url: deletedMsgUrl } }, '');
     before.remove(t1, goneMsg.id);
 
     // 6. File on a deleted topic -> must be discarded
-    const deletedTopicUrl = (await before.publishCopy('/work/old.md', 'old.md'))!;
+    const deletedTopicUrl = (await before.downloadTable.publishCopy('/work/old.md', 'old.md'))!;
     before.post(t2, { own: false, html: '', file: { name: 'old.md', url: deletedTopicUrl } }, '');
     before.deleteTopic(t2);
 
@@ -475,24 +473,24 @@ describe('TranscriptSummary', () => {
 
     const after = boot();
     for (const url of [picUrl, planUrl, pastedUrl]) {
-      expect(after.resolveDownload(url.slice(2))).toBeDefined();
-      expect(after.publishedIn(t1, url.slice(2))).toBeDefined();
+      expect(after.downloadTable.resolveDownload(url.slice(2))).toBeDefined();
+      expect(after.downloadTable.publishedIn(t1, url.slice(2))).toBeDefined();
     }
     for (const url of [agentQuotedUrl, deletedMsgUrl, deletedTopicUrl]) {
-      expect(after.resolveDownload(url.slice(2))).toBeUndefined();
+      expect(after.downloadTable.resolveDownload(url.slice(2))).toBeUndefined();
     }
     const planMsg = syncOf(after, t1).messages.find((m) => m.file?.url === planUrl);
     expect(planMsg?.file?.view).toBe(planUrl.replace(/^f\//, 'view/'));
 
     // Now corrupt the topic list on disk and add an orphan download: nothing may be deleted!
-    const orphanUrl = (await after.publishCopy('/work/orphan.txt', 'orphan.txt'))!;
+    const orphanUrl = (await after.downloadTable.publishCopy('/work/orphan.txt', 'orphan.txt'))!;
     after.dispose();
     const discardedBeforeDamage = uploads.discarded.length;
     fs.writeFileSync(topicFile, '{not valid json');
 
     const damaged = boot();
     expect(damaged.topics.complete).toBe(false);
-    expect(damaged.resolveDownload(orphanUrl.slice(2))).toBeDefined();
+    expect(damaged.downloadTable.resolveDownload(orphanUrl.slice(2))).toBeDefined();
     expect(uploads.discarded.length).toBe(discardedBeforeDamage);
     damaged.dispose();
   });
