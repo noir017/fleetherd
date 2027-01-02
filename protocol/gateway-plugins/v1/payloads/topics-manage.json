@@ -455,6 +455,7 @@
     "operationId": "op-deliver-1",
     "topicId": "web:main/th-100",
     "text": "Task work-101 completed in ?t=th-201.",
+    "display": { "default": "Task completed", "zh-CN": "做完了" },
     "source": "super-agent:follow",
     "sourceTopicId": "web:main/th-201",
     "workId": "work-101"
@@ -584,5 +585,12 @@
       }
     ],
     "nextCursor": "web:t:main:th-101"
+  },
+  "gatewayRestartingError": {
+    "code": -32603,
+    "message": "the gateway is restarting",
+    "data": {
+      "reason": "gateway_restarting"
+    }
   }
 }

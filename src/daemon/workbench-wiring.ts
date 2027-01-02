@@ -109,8 +109,9 @@ export function attachWorkbench(wb: WorkbenchHost, deps: WorkbenchWiringDeps): v
     choose: (ref, optId, value) => deps.registry.chooseOptionForRef(ref, optId, value),
   });
   wb.useTurnChanges({
-    status: (ref, turn) => deps.registry.turnChangesStatusForRef(ref, turn),
-    file: (ref, turn, filePath) => deps.registry.turnChangesFileForRef(ref, turn, filePath),
+    status: (ref, turn, root) => deps.registry.turnChangesStatusForRef(ref, turn, root),
+    file: (ref, turn, filePath, root) => deps.registry.turnChangesFileForRef(ref, turn, filePath, root),
+    list: (ref) => deps.registry.turnChangesListForRef(ref),
     forget: (ref) => deps.registry.turnChangesForgetForRef(ref),
   });
   wb.useGitPanel(buildGitPanel((ref) => deps.registry.workspaceForRef(ref)));

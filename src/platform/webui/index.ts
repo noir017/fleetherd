@@ -29,6 +29,7 @@ import { z } from 'zod';
 import { configDir } from '../../config/load.js';
 import { secrets } from '../../config/redact.js';
 import type { ConversationAddress } from '../../core/conversation.js';
+import { isLocalizedText, type LocalizedText } from '../../core/localized-text.js';
 import { WORKDIR_PAGE_SIZE_MAX } from '../../core/paging.js';
 import {
   PLUGIN_CARD_ICONS,
@@ -927,11 +928,13 @@ const KeptAskSchema = z.object({
   problem: optionalText,
 } satisfies KeptShape<AskCard>);
 
+const keptLocalizedText = z.custom<LocalizedText>(isLocalizedText);
+
 const KeptPluginCardSchema = z.object({
   cardId: z.string(),
   pluginId: z.string(),
   pluginName: optionalText,
-  title: z.string(),
+  title: keptLocalizedText,
   subtitle: optionalText,
   body: optionalText,
   icon: z.enum(PLUGIN_CARD_ICONS).optional(),
@@ -942,7 +945,7 @@ const KeptPluginCardSchema = z.object({
     .array(
       z.object({
         id: z.string(),
-        label: z.string(),
+        label: keptLocalizedText,
         style: z.enum(['primary', 'secondary', 'danger']).optional(),
         disabled: z.boolean().optional(),
         openView: z
@@ -964,7 +967,7 @@ const KeptPluginCardSchema = z.object({
       problem: optionalText,
     } satisfies KeptShape<PluginCardForm>)
     .optional(),
-  statusText: optionalText,
+  statusText: keptLocalizedText.optional(),
   state: z.enum(['open', 'resolved', 'dismissed', 'expired', 'unavailable']),
   version: z.number(),
 } satisfies KeptShape<PluginCard>);
@@ -1114,6 +1117,10 @@ function buildTopicTree(room: WebRoom): TopicTree {
     defaultAddress: () => ({ channel: CHANNEL, thread: room.defaultTopicId() }),
     removeThread: (address) => hasTopic(room.topics, address) && room.deleteTopic(address.thread!),
     retireThread: (address) => hasTopic(room.topics, address) && room.retireTopic(address.thread!),
+    reparentThread: (address, parent) =>
+      hasTopic(room.topics, address) &&
+      hasTopic(room.topics, parent) &&
+      room.reparentTopic(address.thread!, parent.thread!),
     forkThread: async (source, opts) => {
       const topic = source.channel === CHANNEL && source.thread ? room.forkTopic(source.thread, opts.turn) : undefined;
       if (!topic) throw new Error('the topic to fork is gone');

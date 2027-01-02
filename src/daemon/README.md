@@ -730,9 +730,12 @@ may hop instances between turns, so this is per-turn) → resolves the outbound 
 (opening a thread first when `autoThread: perTurn`, so the whole turn lands in it) →
 starts a typing keep-alive loop (Discord's indicator self-expires ~10 s) → builds a
 `StreamBuffer` factory and a `ToolRenderer` → takes the turn's first workspace snapshot when
-the platform shows changes (`turn-changes.ts`, three seconds at most) → runs the agent turn →
-final-flushes with the footer → takes the second snapshot in the background, after the reply
-has gone.
+the platform shows changes (`turn-changes.ts`, `cwd`/`changesDir` plus up to 4 recent changed
+roots concurrently within the same three-second budget) → runs the agent turn (while
+`turn-changes-paths.ts` extracts paths from unified tool events to discover newly mentioned
+git repos/worktrees in the background up to 6 roots per turn, using creation commits for newly
+created worktrees and >=30 s checkpoints for extra roots) → final-flushes with the footer →
+takes the end snapshots in the background, keeping primary and changed extra roots.
 
 Two mechanisms worth understanding before editing:
 
@@ -897,7 +900,14 @@ runtimes wherever they know why; anything else is `other`). It pushes that to th
 - **Interrupted turns.** `conversations.json` marks a conversation `inFlight` from a turn's start to
   its end. A mark still there when the daemon starts (`recoverInterruptedTurns`, after the platforms
   and IPC) is a turn the last process never finished; it is said in its lane and handled as a failure
-  with reason `restart`. Two writes per turn, on top of the lane write that was already there.
+  with reason `restart` (or reconnected for a `connect` agent that supports reconnect). If the
+  platform exposes `topics.hasThread` and reports the topic gone, `recoverInterrupted` clears
+  `inFlight` and closes any open history turn without resuming. For reconnectable turns,
+  `conversations.json` also tracks `reconnectStalls`: each reconnect bumps the count, any new
+  non-whitespace text or tool call resets it to 0, and reaching `MAX_STALLED_RECONNECTS` (3) stops
+  reconnecting on the next restart, marks the turn failed, and fires the normal failure hooks once.
+  `TurnRunner`'s typing-indicator teardown (`stopTyping`) is best-effort so a deleted topic never
+  skips `reportEnd`, `closeHistoryTurn`, or `endTurnChanges`.
 - **A `limit` cools the agent down** (`Cooldown`, per agent id). A usage limit is the account's, so
   a `limit` failure does not schedule its conversation's own continue: it joins the agent's line.
   When the wait ends one waiting continue is sent (the probe); a probe that gets through, or any turn
@@ -2028,6 +2038,9 @@ operator's decision, not yours.
    before the first message of a new session in super-agent's primary, duty, and background work
    sessions, and once again when the active instruction version changes; never added to ordinary
    topics. The operator can view, edit, and roll back the active text.
+8. **What the Super Agent's own sessions report to its main agent** (`plugins/super-agent`, 2027-01-02): a duty
+   notice, or work that is done, followed by three sentences that say only the reply reaches the user and how to put
+   it. The topic's page shows one line in its place (`topics.deliver` `display`), with a link to where it came from.
 
 A sub-agent gets the task text it was handed — and, when one is forwarded, that heading and the reply
 under it — and nothing else; how to split a job and use the updates is the `super` skill's

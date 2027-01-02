@@ -3,7 +3,8 @@ import { type Disposable, NOOP_DISPOSABLE } from '../../../base/lifecycle.js';
 import { t as tr, type MessageKey } from '../../../i18n/index.js';
 import { post, text } from '../../../services/api.js';
 import type { BackgroundTask, BackgroundTaskOutput, BackgroundTasksView } from '../../../../../../types.js';
-import { elapsedText, foldLines, subagentHead } from './markup.js';
+import { elapsedText, foldLines, type SubagentState } from './markup.js';
+import { stepNow } from './steps.js';
 import { SubagentIndex, type SubagentRow } from './subagent-series.js';
 import type { ToolOpenState, TranscriptIcons, TranscriptMessage } from './types.js';
 
@@ -26,8 +27,8 @@ export interface SubagentTrayController extends Disposable {
   rowOf(key: string): SubagentRow | undefined;
   /** Every subagent of the topic, one row each. */
   rows(): readonly SubagentRow[];
-  /** Open the bar on one subagent, its tools shown (the transcript's one-line message, tapped). */
-  reveal(key: string): void;
+  /** Open the bar on the subagents a line of the transcript stands for, by key, oldest first; one alone with its tools. */
+  reveal(keys: readonly string[]): void;
   /** Another topic: folded, nothing open. */
   reset(): void;
   attach(): Disposable;
@@ -46,16 +47,6 @@ type Entry =
 
 const TASK_KEY = 't:';
 
-/** Kind → icon, as Orca's worker dock draws them (agent, workflow, command, monitor). */
-const KIND_ICON: Record<BackgroundTask['kind'], string> = {
-  agent: 'subagent',
-  workflow: 'workflow',
-  command: 'terminal',
-  monitor: 'activity',
-  unknown: 'clock',
-  scheduled: 'clock',
-};
-
 function isLive(t: BackgroundTask): boolean {
   return t.state === 'running' || t.state === 'paused';
 }
@@ -68,9 +59,8 @@ function tokensText(n: number): string {
  * The bar above the status line: the harness's own subagents (kind `subagent` messages) and the
  * background tasks it reports (`bgtasks`: background commands, monitors, workflows), one row each —
  * a task its subagent's call started is that subagent's row (by toolCallId). Folded to how many are
- * running; open to one row each with what it is, how long it has run, its tokens, Stop, and — tapped —
- * the end of its output, read from the agent's machine when asked. The information is Orca's worker
- * dock and T3 Code's BackgroundWorkDetails, drawn in this page's rows.
+ * running; open to one row each: what it is, what it is at, how long it has run, and Stop. Tapped, a
+ * row opens to its counts and its tools, or the end of its output, read from the agent's machine.
  */
 class SubagentTray implements SubagentTrayController {
   private expanded = false;
@@ -109,11 +99,14 @@ class SubagentTray implements SubagentTrayController {
     });
   }
 
-  reveal(key: string): void {
+  reveal(keys: readonly string[]): void {
+    // The bar lists the newest first, so the last of them is the top one.
+    const top = keys[keys.length - 1];
+    if (top === undefined) return;
     this.expanded = true;
-    this.open.add(key);
+    if (keys.length === 1) this.open.add(top);
     this.paint();
-    const item = this.items.get(key);
+    const item = this.items.get(top);
     if (item && this.list) this.list.scrollTop = Math.max(0, item.offsetTop - this.list.offsetTop);
     item?.querySelector<HTMLElement>('[data-sat]')?.focus({ preventScroll: true });
   }
@@ -279,13 +272,14 @@ class SubagentTray implements SubagentTrayController {
     const icons = this.deps.getIcons();
     const tasks = all.filter((e) => e.type === 'task' && e.task.kind !== 'agent').length;
     const running = all.filter((e) => (e.type === 'sub' ? e.row.p.st === 'run' : isLive(e.task))).length;
+    const of = running < all.length ? tr('bgtasks.ofAll', { count: all.length }) : '';
     const label =
       tasks === 0
         ? running
-          ? tr(running === 1 ? 'subagents.runningOne' : 'subagents.running', { count: running })
+          ? tr(running === 1 ? 'subagents.runningOne' : 'subagents.running', { count: running }) + of
           : tr(all.length === 1 ? 'subagents.endedOne' : 'subagents.ended', { count: all.length })
         : running
-          ? tr('bgtasks.running', { count: running })
+          ? tr('bgtasks.running', { count: running }) + of
           : tr(all.length === 1 ? 'bgtasks.endedOne' : 'bgtasks.ended', { count: all.length });
     const lead = running ? '<span class="sa-spin"></span>' : ((tasks ? icons.icon.activity : icons.icon.subagent) ?? '');
     const html = `${lead}<span class="sat-t">${text(label)}</span>${icons.icon.chevronDown ?? ''}`;
@@ -329,40 +323,51 @@ class SubagentTray implements SubagentTrayController {
   }
 
   private subHtml(e: Extract<Entry, { type: 'sub' }>, opened: boolean): string {
-    const icons = this.deps.getIcons();
-    const button =
-      `<button type="button" class="sa-h" data-sat="${text(e.key)}" aria-expanded="${opened}">` +
-      `${subagentHead(e.row.p, icons, e.task ? this.taskMeta(e.task, e.row.p.dur !== '') : '')}${icons.icon.chevronDown ?? ''}</button>`;
-    const stop = e.task ? this.stopButton(e.task) : '';
-    return (stop ? `<div class="bt-row">${button}${stop}</div>` : button) + (opened ? foldLines(e.key, e.row.p.body, this.lines) : '');
-  }
-
-  private taskHtml(task: BackgroundTask, key: string, opened: boolean): string {
-    const icons = this.deps.getIcons();
-    const label = task.description || task.name;
-    const state = isLive(task)
-      ? `<span class="sa-spin"></span>${text(tr(task.holds && task.kind !== 'agent' ? 'bgtasks.waiting' : 'bgtasks.runningState'))}`
-      : task.state === 'completed'
-        ? (icons.icon.check ?? '') + text(tr('msg.subagentDone'))
-        : task.state === 'failed'
-          ? (icons.icon.cross ?? '') + text(tr('msg.subagentFailed'))
-          : (icons.icon.stop ?? '') + text(tr(task.kind === 'agent' ? 'msg.subagentStopped' : 'bgtasks.stopped'));
+    const { p } = e.row;
+    const note = p.st === 'run' ? stepNow(p.body) : p.st === 'err' || p.st === 'stop' ? text(tr(STATE_SAID[p.st])) : '';
+    const time = p.dur || (e.task ? this.elapsed(e.task) : '');
+    // None reported is not none run: a subagent set going again sends no tools (daemon/acp-native-subagents.ts).
+    const tools = p.tools === 0 ? '' : tr(p.tools === 1 ? 'msg.subagentToolsOne' : 'msg.subagentToolsMany', { count: p.tools });
     return (
-      `<div class="bt-row"><button type="button" class="sa-h" data-sat="${text(key)}" aria-expanded="${opened}"` +
-      ` title="${text(label)}">${icons.icon[KIND_ICON[task.kind]] ?? ''}<span class="sa-n">${text(label)}</span>` +
-      `<span class="sa-m">${text(tr(`bgtasks.kind.${task.kind}`))}${this.taskMeta(task)}</span>` +
-      `<span class="sa-s">${state}</span>${icons.icon.chevronDown ?? ''}</button>${this.stopButton(task)}</div>` +
-      (opened ? this.outputHtml(task) : '')
+      this.rowHtml(e.key, opened, p.st, p.name, note, time, e.task) +
+      (opened ? factsHtml([tools, tokensSaid(e.task)]) + foldLines(e.key, p.body, this.lines) : '')
     );
   }
 
-  /** Elapsed (filled in by tick, so a second passing does not repaint the row), its limit, and tokens. */
-  private taskMeta(task: BackgroundTask, timed = false): string {
+  private taskHtml(task: BackgroundTask, key: string, opened: boolean): string {
+    const st = taskSt(task);
+    const kind = tr(`bgtasks.kind.${task.kind}`);
+    const note =
+      st === 'err'
+        ? tr(STATE_SAID.err)
+        : st === 'stop'
+          ? tr(task.kind === 'agent' ? STATE_SAID.stop : 'bgtasks.stopped')
+          : st === 'run' && task.holds && task.kind !== 'agent'
+            ? `${kind} · ${tr('bgtasks.waiting')}`
+            : kind;
+    return (
+      this.rowHtml(key, opened, st, text(task.description || task.name), text(note), this.elapsed(task), task) +
+      (opened ? factsHtml([tokensSaid(task)]) + this.outputHtml(task) : '')
+    );
+  }
+
+  /** One row: its state as a mark, its name, what it is at, its time, and Stop beside it (a button cannot hold one). */
+  private rowHtml(key: string, opened: boolean, st: SubagentState, name: string, note: string, time: string, task?: BackgroundTask): string {
+    const icon = this.deps.getIcons().icon;
+    const mark = st === 'ok' ? icon.check : st === 'err' ? icon.cross : st === 'stop' ? icon.stop : '<span class="sa-dot"></span>';
+    const said = st === 'unknown' ? '' : ` role="img" aria-label="${text(tr(STATE_SAID[st]))}"`;
+    return (
+      `<div class="sa-row"><button type="button" class="sa-h" data-sat="${text(key)}" aria-expanded="${opened}" title="${name}">` +
+      `<span class="sa-i"${said}>${mark ?? ''}</span><span class="sa-n">${name}</span>` +
+      `<span class="sa-w">${note}</span><span class="sa-m">${time}</span></button>${task ? this.stopButton(task) : ''}</div>`
+    );
+  }
+
+  /** Filled in by tick, so a second passing does not repaint the row; with the limit it runs under. */
+  private elapsed(task: BackgroundTask): string {
     const end = task.endedAt !== undefined ? ` data-bt-end="${task.endedAt}"` : '';
     const limit = task.limitMs !== undefined && isLive(task) ? ` / ${text(elapsedText(task.limitMs))}` : '';
-    const tokens = task.totalTokens ? ` · ${text(tokensText(task.totalTokens))}` : '';
-    const elapsed = timed ? '' : ` · <span class="bt-el" data-bt-since="${task.startedAt}"${end}></span>${limit}`;
-    return elapsed + tokens;
+    return `<span data-bt-since="${task.startedAt}"${end}></span>${limit}`;
   }
 
   private stopButton(task: BackgroundTask): string {
@@ -371,7 +376,7 @@ class SubagentTray implements SubagentTrayController {
     const label = tr(busy ? 'bgtasks.stopping' : 'bgtasks.stop');
     return (
       `<button type="button" class="bt-stop" data-bt-stop="${text(task.id)}"${busy ? ' disabled' : ''}` +
-      ` title="${text(label)}" aria-label="${text(label)}">${this.deps.getIcons().icon.stop ?? ''}<span>${text(label)}</span></button>`
+      ` title="${text(label)}" aria-label="${text(label)}">${this.deps.getIcons().icon.stop ?? ''}</button>`
     );
   }
 
@@ -430,6 +435,23 @@ function noOutputKey(task: BackgroundTask): MessageKey {
   if (task.kind !== 'scheduled') return 'bgtasks.noOutput';
   if (isLive(task)) return 'bgtasks.scheduledNote';
   return task.state === 'stopped' ? 'bgtasks.scheduledNoteStopped' : 'bgtasks.scheduledNoteEnded';
+}
+
+const STATE_SAID = {
+  run: 'msg.subagentRunning',
+  ok: 'msg.subagentDone',
+  err: 'msg.subagentFailed',
+  stop: 'msg.subagentStopped',
+} as const satisfies Record<Exclude<SubagentState, 'unknown'>, MessageKey>;
+
+function tokensSaid(task: BackgroundTask | undefined): string {
+  return task?.totalTokens ? tokensText(task.totalTokens) : '';
+}
+
+/** What an opened row counts, above what it shows. */
+function factsHtml(facts: readonly string[]): string {
+  const said = facts.filter(Boolean).join(' · ');
+  return said ? `<div class="sa-f">${text(said)}</div>` : '';
 }
 
 function taskSt(task: BackgroundTask): 'run' | 'ok' | 'err' | 'stop' {

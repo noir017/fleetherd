@@ -674,15 +674,75 @@ type ReadTopicMessagesResult struct {
 
 // DeliverTopicMessageParams delivers a queued cross-session message with explicit source attribution.
 type DeliverTopicMessageParams struct {
-	OperationID   string `json:"operationId,omitempty"`
-	TopicID       string `json:"topicId"`
-	Text          string `json:"text"`
-	Source        string `json:"source"`
-	SourceTopicID string `json:"sourceTopicId,omitempty"`
-	WorkID        string `json:"workId,omitempty"`
-	NoticeOnly    bool   `json:"noticeOnly,omitempty"`
-	Urgent        bool   `json:"urgent,omitempty"`
-	NotifyTitle   string `json:"notifyTitle,omitempty"`
+	OperationID   string         `json:"operationId,omitempty"`
+	TopicID       string         `json:"topicId"`
+	Text          string         `json:"-"`
+	LocalizedText *LocalizedText `json:"-"`
+	// Display is what the topic's page shows in place of Text; the agent is given Text.
+	Display       *LocalizedText `json:"display,omitempty"`
+	Source        string         `json:"source"`
+	SourceTopicID string         `json:"sourceTopicId,omitempty"`
+	WorkID        string         `json:"workId,omitempty"`
+	NoticeOnly    bool           `json:"noticeOnly,omitempty"`
+	Urgent        bool           `json:"urgent,omitempty"`
+	NotifyTitle   string         `json:"notifyTitle,omitempty"`
+}
+
+type deliverTopicMessageWire struct {
+	OperationID   string        `json:"operationId,omitempty"`
+	TopicID       string        `json:"topicId"`
+	Text          LocalizedText `json:"text"`
+	Display       *LocalizedText `json:"display,omitempty"`
+	Source        string        `json:"source"`
+	SourceTopicID string        `json:"sourceTopicId,omitempty"`
+	WorkID        string        `json:"workId,omitempty"`
+	NoticeOnly    bool          `json:"noticeOnly,omitempty"`
+	Urgent        bool          `json:"urgent,omitempty"`
+	NotifyTitle   string        `json:"notifyTitle,omitempty"`
+}
+
+func (p DeliverTopicMessageParams) MarshalJSON() ([]byte, error) {
+	text := PlainText(p.Text)
+	if p.LocalizedText != nil && !p.LocalizedText.IsEmpty() {
+		text = *p.LocalizedText
+	}
+	return json.Marshal(deliverTopicMessageWire{
+		OperationID:   p.OperationID,
+		TopicID:       p.TopicID,
+		Text:          text,
+		Display:       p.Display,
+		Source:        p.Source,
+		SourceTopicID: p.SourceTopicID,
+		WorkID:        p.WorkID,
+		NoticeOnly:    p.NoticeOnly,
+		Urgent:        p.Urgent,
+		NotifyTitle:   p.NotifyTitle,
+	})
+}
+
+func (p *DeliverTopicMessageParams) UnmarshalJSON(data []byte) error {
+	var wire deliverTopicMessageWire
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	p.OperationID = wire.OperationID
+	p.TopicID = wire.TopicID
+	p.Display = wire.Display
+	p.Source = wire.Source
+	p.SourceTopicID = wire.SourceTopicID
+	p.WorkID = wire.WorkID
+	p.NoticeOnly = wire.NoticeOnly
+	p.Urgent = wire.Urgent
+	p.NotifyTitle = wire.NotifyTitle
+	if len(wire.Text.Translations) > 0 {
+		lt := wire.Text
+		p.LocalizedText = &lt
+		p.Text = lt.Default()
+	} else {
+		p.LocalizedText = nil
+		p.Text = wire.Text.Plain
+	}
+	return nil
 }
 
 // DeliverTopicMessageResult reports how a cross-session delivery was scheduled.

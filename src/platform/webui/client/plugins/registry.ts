@@ -75,6 +75,7 @@ export const DEFAULT_PUBLIC_READONLY_API_PATHS: ReadonlySet<string> = new Set<st
   '/api/git/log',
   '/api/git/commit',
   '/api/git/commit-file',
+  '/api/turn-changes/turns',
   '/api/turn-changes/status',
   '/api/turn-changes/file',
 ]);

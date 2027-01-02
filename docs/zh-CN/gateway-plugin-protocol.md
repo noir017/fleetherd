@@ -274,7 +274,8 @@
 - **归属与清理**：按连接已认证的 `pluginId` 严格隔离，忽略 `params` 中自报的 `pluginId`。有结果（`succeeded`/`failed`）的记录保留 `7` 天，`unknown`（含损坏或遗留的未结束记录）保留 `30` 天；每个插件上限 `10_000` 条，超限时优先淘汰最旧的有结果记录，`running` 与 `unknown` 不会因数量上限被清理——若全部名额均被 `running`/`unknown` 占满，网关拒绝新操作并返回 `-32603`（`error.data.reason: "operation_ledger_full"`）。
 - **调用方断线或超时后的恢复流程**：
   1. 若调用有副作用的方法时遇到 `-32004`（`CONNECTION_CLOSED`）、`-32002`（`REQUEST_TIMEOUT`）或进程重启，**不要更换 `operationId` 重发**。
-  2. 重连并完成握手后，先使用原 `operationId` 调用 `operations.get({ operationId })`：
+  2. 若网关正处于重启排空阶段并在动作执行前拒绝请求，网关返回 `-32603`（`INTERNAL_ERROR`）且 `error.data.reason: "gateway_restarting"`，同时清除本次未生效的 `running` 账本记录，调用方可在网关恢复后沿用同一个 `operationId` 安全重试。
+  3. 重连并完成握手后，先使用原 `operationId` 调用 `operations.get({ operationId })`：
      - `running`：动作仍在执行，可稍后轮询 `operations.get`，或携带相同的 `operationId`、方法与参数重新调用以等待同一结果。
      - `succeeded` / `failed`：直接采用已落盘的终态结果或错误（若 `resultOmitted` 为 `true`，需结合业务查询接口核对最新状态）。
      - `not_found`：网关在落盘开始记录前即已中断，动作从未开始，可安全使用原 `operationId`（或新 ID）重发。
@@ -475,11 +476,11 @@
 | --- | --- | --- | --- |
 | `topics.create-ordinary` | 插件 → 网关 | `{ operationId?, platform?, channel?, under?, agentId?, host?, cwd?, project?, title?, task?, source?, workId?, model?, effort? }` | `{ topicId, conversationKey, platform, channel, thread?, link, agentId, host?, cwd, title, deliveryStatus?, deduplicated }` |
 | `topics.read-messages` | 插件 → 网关 | `{ topicId, sinceMessageId?, limit?, includeTools? }` | `{ topicId, conversationKey, link, agentId, host?, cwd, title?, busy, backgroundTasks?, waitingForHuman, latestTurn?, messages, nextMessageId, hasMore }` |
-| `topics.deliver` | 插件 → 网关 | `{ operationId?, topicId, text, source, sourceTopicId?, workId?, noticeOnly?, urgent?, notifyTitle? }` | `{ topicId, conversationKey, status, source, workId?, deduplicated, pushStatus? }` |
+| `topics.deliver` | 插件 → 网关 | `{ operationId?, topicId, text, display?, source, sourceTopicId?, workId?, noticeOnly?, urgent?, notifyTitle? }` | `{ topicId, conversationKey, status, source, workId?, deduplicated, pushStatus? }` |
 
 - **与手动建话题一致且独立于插件（`topics.create-ordinary`）**：显式传入的 `agentId`、`host`、`cwd`、`project` 优先；未指定时按普通新话题默认智能体（`routing.default`）及默认服务器工作目录解析。创建结果不写 `managed` 记录，插件停用或停止后普通话题保持完整可用。相同 `operationId` 重复调用直接返回缓存结果，不重复建话题或派工。
 - **按消息 ID 游标增量读取（`topics.read-messages`）**：仅读取大于 `sinceMessageId` 的原文消息并返回单调推进的 `nextMessageId`。默认（`includeTools: false`）过滤工具调用日志（`role === "tool"`）但仍推进游标；仅在显式要求深入验收时传 `includeTools: true`。
 - **话题 `backgroundTasks` 计数（`topics.get`、`topics.list`、`topics.read-messages`、`topic.turn.ended`）**：汇总智能体自身上报的后台任务与绑定本会话的唤醒型 `--bash` 命令（`schedule background`、`schedule add --bash … --wake`），从命令启动一直算到叫醒轮次开始（包含命令刚结束到叫醒开始之间的空当）。不唤醒本会话或属于其他话题的命令不计入；当智能体自身不上报后台任务且没有这类命令时省略该字段。
-- **受保护的跨会话投递（`topics.deliver`）**：要求显式来源 `source`（可选 `workId`），目标忙碌时自动排队（`queue: true`），执行 `CrossSessionGuard` 防环与限流，并拒绝私密智能体、外部协调话题、迭代话题及已暂停插件的投递。设置 `noticeOnly: true` 时仅向话题投递未读提示而不唤醒智能体回合（`status: "posted"`）；设置 `urgent: true` 时会尝试触发平台 Web Push（`pushStatus: "sent" | "unavailable"`），推送不可用时降级为页内话题提示。
+- **受保护的跨会话投递（`topics.deliver`）**：要求显式来源 `source`（可选 `workId`），目标忙碌时自动排队（`queue: true`），执行 `CrossSessionGuard` 防环与限流，并拒绝私密智能体、外部协调话题、迭代话题及已暂停插件的投递。`display` 是页面上代替 `text` 显示的文字，适合 Agent 的回复里会完整说明的消息；Agent 收到的仍是 `text`。设置 `noticeOnly: true` 时仅向话题投递未读提示而不唤醒智能体回合（`status: "posted"`）；设置 `urgent: true` 时会尝试触发平台 Web Push（`pushStatus: "sent" | "unavailable"`），推送不可用时降级为页内话题提示。
 - **普通话题只读观测、分页与定时任务失败事件**：经授权的插件（如 `super-agent`）可在 `topics.list` 传入 `includeOrdinary: true`，并订阅带 `ordinary: true` 标记的只读 `topic.inbound` / `topic.turn.ended` 事件（始终排除私密智能体）。`topics.list` 支持可选分页参数 `limit`（`1..500`，仅传 `cursor` 时默认 `100`）和 `cursor`（不含该 `topicId` 的升序游标），还有后续话题时返回 `nextCursor`，并自动按字节预算控制单页远低于 `MAX_FRAME_BYTES`；不传 `limit`/`cursor` 的老插件行为不变。任一网关回应超过 `MAX_FRAME_BYTES` 时，网关会立即返回 `-32603`（`INTERNAL_ERROR`）并附带 `data: { reason: "frame_too_large", method }`，且保持连接可用。网关定时任务失败会通过 `gateway.triggers` 发布 `schedule.failed` 事件。
 - **共用样例数据**：[`protocol/gateway-plugins/v1/payloads/topics-manage.json`](../../protocol/gateway-plugins/v1/payloads/topics-manage.json)（`listRequest`/`listResult`、`createOrdinary*`、`readMessages*`、`deliver*`），由网关、Go SDK（`sdk/go/topics.go`）与 TypeScript SDK（`sdk/typescript/src/topics.ts`）共同校验。

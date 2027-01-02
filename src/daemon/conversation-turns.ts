@@ -171,6 +171,14 @@ export class ConversationTurns {
         // Without one the agent was never handed anything.
         if (session) ctx.hooks?.onTurnUsage?.(id, { session, subagents: 0, unseen: began });
       },
+      onInterruptedTopicGone: (id) => {
+        this.history.closeOpenTurns(id, { outcome: 'restart', at: ctx.clock.now() });
+      },
+      onInterruptedFailed: (id, end) => {
+        const detail = end.kind === 'failed' ? (end.error instanceof Error ? end.error.message : String(end.error)) : undefined;
+        this.history.closeOpenTurns(id, { outcome: 'failed', at: ctx.clock.now(), ...(detail ? { detail } : {}) });
+        ctx.hooks?.onTurnEnded?.(id, end);
+      },
     });
   }
 
@@ -226,13 +234,16 @@ export class ConversationTurns {
       touch: (id) => ctx.touch(id),
       adoptThread: (id, address, platformId) => ctx.adoptThread(id, address, platformId),
       nameConversation: (id, seed) => this.controls.nameConversation(id, seed),
-      recordTurnStart: (id) => {
+      recordTurnStart: (id, reconnect) => {
         ctx.progress.started(id);
         this.liveTurns.add(id);
         this.showLive(id);
-        this.outcomes.turnStarted(id);
+        this.outcomes.turnStarted(id, reconnect);
         ctx.status.turn(id, true);
         ctx.hooks?.onTurnStarted?.(id);
+      },
+      recordTurnProgress: (id) => {
+        ctx.store?.setReconnectStalls(id, 0);
       },
       recordTurnEnd: (id, end, alone) => {
         ctx.status.turn(id, false);
@@ -249,6 +260,10 @@ export class ConversationTurns {
       canRewindTurn: (id, turnSeq) => this.history.canRewindTurn(id, turnSeq),
       // `start` refuses a platform with no `attachTurnChanges`, so every chat platform skips it.
       turnChangesStart: (id, ref, platform, address) => ctx.turnChanges.start(id, ref, platform, address),
+      turnChangesToolStart: (handle, id, ref, platform, address, input) =>
+        ctx.turnChanges.observeToolStart(handle, { id, ref, platform, address }, input),
+      turnChangesToolFinish: (handle, id, ref, platform, address, input) =>
+        ctx.turnChanges.observeToolFinish(handle, { id, ref, platform, address }, input),
       turnChangesEnd: (handle) => ctx.turnChanges.finish(handle),
     };
   }
