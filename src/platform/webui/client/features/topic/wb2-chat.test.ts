@@ -246,7 +246,7 @@ describe('wb2-chat topic editor alignment', () => {
 
   it('gives the text a row of its own where the composer is narrow, whatever the window', () => {
     const composerCss = fs.readFileSync(path.join(STYLES_DIR, 'composer.css'), 'utf8');
-    expect(composerCss).toContain('#composer,.wb-topic-composer{container-type:inline-size}');
+    expect(composerCss).toMatch(/#composer,\.wb-topic-composer\{[^}]*container-type:inline-size/);
     const narrow = composerCss.slice(composerCss.indexOf('@container (max-width:620px){'));
     expect(narrow).toMatch(/#row\{flex-wrap:wrap;/);
     expect(narrow).toMatch(/#input\{order:-2;flex:0 0 100%;/);

@@ -1423,8 +1423,10 @@ export class DynamicDockEngine implements DockEngine {
     for (const panel of this._partPanels.values()) {
       const isActive = this._parts[panel.group].activePanel === panel.id;
       const next = this.isPartVisible(panel.group) && isActive;
-      panel.component.element.hidden = this._keepPartActiveShown.has(panel.group) ? !isActive : !next;
-      if (panel.visible !== next) {
+      const nextHidden = this._keepPartActiveShown.has(panel.group) ? !isActive : !next;
+      const becameHidden = !panel.component.element.hidden && nextHidden;
+      panel.component.element.hidden = nextHidden;
+      if (panel.visible !== next || becameHidden) {
         panel.visible = next;
         panel.visibilityEmitter.fire(next);
       }

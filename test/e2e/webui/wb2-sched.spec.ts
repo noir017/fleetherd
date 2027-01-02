@@ -141,7 +141,7 @@ test.describe('wb2-sched schedules and history alignment', () => {
     await loginViaUi(page, gateway.baseUrl, gateway.secret);
 
     await page.locator('#expand-sidebar').click();
-    await expect(page.locator('.wb-sidebar')).toBeVisible();
+    await expect(page.locator('.wb-sidebar')).toBeInViewport();
 
     await page.locator('.wb-stack-tab[data-tab-id="more"]').click();
     await page.locator('.wb-stack-more [data-group-item="history"]').click();
@@ -152,11 +152,12 @@ test.describe('wb2-sched schedules and history alignment', () => {
 
     // Scheduled is in the drawer on the right, opened from the toggle at the end of the topic header.
     await page.keyboard.press('Escape');
-    await expect(page.locator('.wb-sidebar')).toBeHidden();
+    await expect(page.locator('.wb-sidebar')).not.toBeInViewport();
     await expect(page.locator('.wb-sidebar .wb-stack-tab[data-tab-id="schedules"]')).toHaveCount(0);
     await page.locator('.wb-topic-secondary-btn').click();
     await page.locator('.wb-secondary .wb-stack-tab[data-tab-id="schedules"]').click();
     await expect(page.locator('.wb-shell')).toHaveClass(/is-secondary-open/);
+    await expect(page.locator('.wb-secondary')).toBeInViewport();
     await expect(page.locator('.wb-secondary .fh-schedules-view .sched-row').first()).toBeVisible();
     await expect(page.locator('.wb-secondary-head > .wb-part-actions [data-action-id="schedules.refresh"]')).toBeVisible();
     await expect(page.locator('.wb-secondary-head > .wb-part-actions [data-action-id="schedules.new"]')).toBeVisible();
