@@ -1522,20 +1522,25 @@ have a kind of their own, drawn in two places rather than as a bubble:
   The server draws the header as
   `<div class="sa-h" data-st="run|ok|err" data-d="13.2s">{name}</div>` over the tool rows
   (`web-markdown.ts` `renderWebSubagent`, the header parsed with the tool line's own pattern), and
-  the page reads it back (`markup.ts` `parseSubagent`, `subagentHead`: the subagent icon, the name,
-  the tool count and duration, a state chip in the reader's language).
-  - In the transcript the message is one line (`subagentMarker`, `.sa-mark`) where the subagent
-    started; its rows are not drawn there, and it has no **Show all**.
+  the page reads it back (`markup.ts` `parseSubagent`).
+  - In the transcript the subagents started one after another are one line (`subagentLine`,
+    `.sa-line`, drawn as a folded run of steps is), on the first one's message; the others' nodes
+    stay in `#log`, empty (`.m.sa-cont`). `index.ts` `_subagentRun` reads a run off `#log` itself:
+    anything drawn between two subagents parts them, and a message that carries something of its own
+    (`_joinsRun`) keeps its line. So whatever inserts, moves or drops messages ends with
+    `_syncSubagentLines` or `_rejoinRuns`. The names, tools and states are the bar's to show.
   - The rows are in the **subagent bar** (`transcript/subagent-tray.ts`, `#subagents`, in the
-    bottom bar right above the status row). It reads the topic's messages of this kind — the same
+    bottom bar behind the top of the composer: `#row` lies over its end, except while attachments stand
+    between them). It reads the topic's messages of this kind — the same
     `data` the transcript paints from, so every edit reaches both: the transcript's `paint` and
     `drop` of a `subagent` message ask it to repaint (once per task), and `resetSessionView` folds
     it for the next topic. Folded it is one line counting the running ones (`.sat-h`); open, a
     `.sat-list` of every subagent newest first, capped at `min(40vh,360px)` and scrolling on its
-    own; a row (`[data-sat]`) opens to its tool lines, which fold and open like a tool bubble's.
+    own; a row is a state mark, the name, what it is at (`steps.ts` `stepNow`) and its time, and
+    (`[data-sat]`) opens to its counts and its tool lines, which fold and open like a tool bubble's.
     The list keeps an element per message and rewrites only the ones whose markup changed, so a
     running subagent's edits do not reset its scroll. A tap on the transcript's line
-    (`[data-sa-jump]`) opens the bar on that row. What is open is the bar's own state, not
+    (`[data-sa-jump]`) opens the bar on the rows it stands for. What is open is the bar's own state, not
     `ToolOpenState` in the transcript's.
   - One subagent can be several messages: a card that outgrew `maxMessageLength` goes on in a new
     one (`core/tool-renderer.ts` seal), and a subagent resumed after its turn ended gets a card in
