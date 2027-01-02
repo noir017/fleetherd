@@ -51,6 +51,8 @@ export const CARD_BUTTON_PREFIX = 'pcd:';
 
 const STORE_VERSION = 1;
 export const MAX_CARDS_PER_PLUGIN = 200;
+const ACTION_TOKEN_TTL_MS = 5 * 60 * 1_000;
+const MAX_ACTION_TOKENS = 256;
 const MAX_TITLE_CHARS = 200;
 const MAX_SUBTITLE_CHARS = 200;
 const MAX_BODY_CHARS = 8_000;
@@ -579,8 +581,21 @@ function mergeCardUpdate(prev: PluginCard, params: CardUpdateParams): PluginCard
   return next;
 }
 
+export interface CardActionTokenContext {
+  readonly cardId: string;
+  readonly cardKey?: string;
+  readonly topicId: string;
+  readonly actionId: string;
+  readonly actor: { readonly platform: string; readonly userId: string };
+  readonly clickedAt: number;
+}
+
 export class PluginCardManager {
   private readonly records = new Map<string, StoredPluginCard>();
+  private readonly actionTokens = new Map<
+    string,
+    { readonly pluginId: string; readonly context: CardActionTokenContext; readonly expiresAt: number }
+  >();
   private readonly now: () => number;
   private readonly stateFile: StateFile;
 
@@ -957,6 +972,16 @@ export class PluginCardManager {
       void this.renderUpdate(settled).catch(() => {});
     }
 
+    const actor = { platform: ev.conversation.platform, userId: ev.conversation.user };
+    const actionToken = this.mintActionToken(rec.pluginId, {
+      cardId: rec.cardId,
+      ...(rec.cardKey ? { cardKey: rec.cardKey } : {}),
+      topicId: rec.topicId,
+      actionId: action.id,
+      actor,
+      clickedAt: now,
+    });
+
     this.deps.eventBus.publish({
       source: CARDS_EVENT_SOURCE,
       object: rec.cardId,
@@ -968,10 +993,35 @@ export class PluginCardManager {
         messageId: rec.messageId,
         actionId: action.id,
         actionLabel: defaultLocalizedText(action.label),
-        actor: { platform: ev.conversation.platform, userId: ev.conversation.user },
+        actor,
         clickedAt: new Date(now).toISOString(),
+        actionToken,
       },
     });
+  }
+
+  consumeActionToken(pluginId: string, token: string): CardActionTokenContext | undefined {
+    const entry = this.actionTokens.get(token);
+    if (!entry) return undefined;
+    this.actionTokens.delete(token);
+    if (entry.pluginId !== pluginId) return undefined;
+    if (entry.expiresAt <= this.now()) return undefined;
+    return entry.context;
+  }
+
+  private mintActionToken(pluginId: string, context: CardActionTokenContext): string {
+    const now = this.now();
+    for (const [k, v] of this.actionTokens) {
+      if (v.expiresAt <= now) this.actionTokens.delete(k);
+    }
+    while (this.actionTokens.size >= MAX_ACTION_TOKENS) {
+      const oldest = this.actionTokens.keys().next().value;
+      if (oldest === undefined) break;
+      this.actionTokens.delete(oldest);
+    }
+    const token = `cat_${randomBytes(18).toString('base64url')}`;
+    this.actionTokens.set(token, { pluginId, context, expiresAt: now + ACTION_TOKEN_TTL_MS });
+    return token;
   }
 
   private handleFormSubmit(rec: StoredPluginCard, ev: ButtonInteraction): void {

@@ -43,6 +43,10 @@ type fakeGateway struct {
 	failListOnce   bool
 	presenceFn     func(sdk.GetHumanPresenceParams) sdk.HumanPresenceSnapshot
 	pendingPermsFn func() []sdk.PendingPermissionView
+	postedCards    []sdk.PostCardParams
+	updatedCards   []sdk.UpdateCardParams
+	stopCalls      []sdk.StopTopicParams
+	stopFn         func(sdk.StopTopicParams) (sdk.StopTopicResult, *sdk.RPCError)
 
 	gwToPlugin *io.PipeWriter
 	pluginToGw *io.PipeReader
@@ -503,6 +507,73 @@ func (g *fakeGateway) handlePluginRPC(frame map[string]any) {
 		reply(sdk.DeliverTopicMessageResult{TopicID: p.TopicID, Status: "delivered"})
 	case sdk.MethodTopicsReset:
 		reply(map[string]any{"topicId": "web:main/duty", "generation": 1})
+	case sdk.MethodTopicsStop:
+		var p sdk.StopTopicParams
+		_ = json.Unmarshal(paramsBytes, &p)
+		g.mu.Lock()
+		g.stopCalls = append(g.stopCalls, p)
+		fn := g.stopFn
+		g.mu.Unlock()
+		if fn != nil {
+			res, rpcErr := fn(p)
+			if rpcErr != nil {
+				g.writeJSON(map[string]any{
+					"jsonrpc": "2.0",
+					"id":      id,
+					"error": map[string]any{
+						"code":    rpcErr.Code,
+						"message": rpcErr.Message,
+					},
+				})
+				return
+			}
+			reply(res)
+			return
+		}
+		reply(sdk.StopTopicResult{
+			TopicID:         p.TopicID,
+			ConversationKey: p.TopicID,
+			Status:          "stopped",
+			Stopped:         true,
+			Outcome:         "running",
+			Actor:           "session:web:t:main:th-1",
+			StoppedAt:       1_700_000_000_000,
+		})
+	case sdk.MethodCardsPost:
+		var p sdk.PostCardParams
+		_ = json.Unmarshal(paramsBytes, &p)
+		g.mu.Lock()
+		g.postedCards = append(g.postedCards, p)
+		cardIdx := len(g.postedCards)
+		g.mu.Unlock()
+		reply(sdk.PostCardResult{
+			Card: sdk.CardSummary{
+				CardID:        fmt.Sprintf("crd_%04d", cardIdx),
+				PluginID:      PluginID,
+				CardKey:       p.CardKey,
+				TopicID:       p.TopicID,
+				MessageID:     fmt.Sprintf("msg_crd_%d", cardIdx),
+				Title:         p.Title,
+				State:         sdk.CardStateOpen,
+				Version:       1,
+				CloseOnAction: true,
+			},
+			Created: true,
+		})
+	case sdk.MethodCardsUpdate:
+		var p sdk.UpdateCardParams
+		_ = json.Unmarshal(paramsBytes, &p)
+		g.mu.Lock()
+		g.updatedCards = append(g.updatedCards, p)
+		g.mu.Unlock()
+		reply(sdk.GetCardResult{
+			Card: sdk.CardSummary{
+				CardID:   p.CardID,
+				PluginID: PluginID,
+				State:    sdk.CardStateResolved,
+				Version:  2,
+			},
+		})
 	case sdk.MethodTopicsPresence:
 		var p sdk.GetHumanPresenceParams
 		_ = json.Unmarshal(paramsBytes, &p)

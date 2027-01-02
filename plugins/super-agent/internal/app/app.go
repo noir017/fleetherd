@@ -36,8 +36,10 @@ var RequiredCapabilities = []string{
 // OptionalCapabilities are capabilities super-agent uses when granted.
 var OptionalCapabilities = []string{
 	sdk.CapabilityTopicsManage,
+	sdk.CapabilityTopicsStop,
 	sdk.CapabilityAgentsHealth,
 	sdk.CapabilityUIEntries,
+	sdk.CapabilityUiCards,
 	sdk.CapabilityEventsSubscribe,
 	sdk.CapabilityOperationsQuery,
 	sdk.CapabilityTriggersManage,
@@ -179,6 +181,7 @@ func (a *App) sessionActionMap() map[string]sdk.SessionActionHandler {
 		"permission.decide":      a.actionPermissionDecide,
 		"presence.status":        a.actionPresenceStatus,
 		"handover.check":         a.actionHandoverCheck,
+		"topics.stop":            a.actionTopicsStop,
 	}
 }
 

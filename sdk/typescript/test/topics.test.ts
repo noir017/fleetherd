@@ -7,6 +7,8 @@ import {
   TOPICS_EVENT_SOURCE,
   TOPICS_MANAGE_CAPABILITY,
   TOPICS_METHODS,
+  TOPICS_STOP_CAPABILITY,
+  TOPICS_STOP_METHODS,
   closeTopic,
   ensureTopic,
   getTopic,
@@ -27,6 +29,7 @@ import {
   getHumanPresence,
   listPendingPermissions,
   decidePermission,
+  stopTopic,
   type TopicRpcCaller,
 } from '../src/index.js';
 
@@ -385,4 +388,40 @@ test('topics-manage list pagination fixture', async () => {
   });
   assert.equal(res.topics.length, 1);
   assert.equal(res.nextCursor, 'web:t:main:th-101');
+});
+
+test('topics-stop fixture matches TypeScript SDK stopTopic wrapper', async () => {
+  const stopFixturePath = path.join(
+    REPO_ROOT,
+    'protocol/gateway-plugins/v1/payloads/topics-stop.json'
+  );
+  const fixture = JSON.parse(fs.readFileSync(stopFixturePath, 'utf8')) as Record<string, unknown>;
+  const calls: Array<{ method: string; params?: Record<string, unknown> }> = [];
+  let callIdx = 0;
+  const caller: TopicRpcCaller = {
+    async request<TResult>(method: string, params?: Record<string, unknown>): Promise<TResult> {
+      calls.push({ method, ...(params ? { params } : {}) });
+      return (callIdx++ === 0 ? fixture.stopResultStopped : fixture.stopResultIdle) as TResult;
+    },
+  };
+
+  assert.equal(TOPICS_STOP_CAPABILITY, 'topics.stop');
+  assert.equal(TOPICS_STOP_METHODS.stop, 'topics.stop');
+
+  const stopped = await stopTopic(
+    caller,
+    fixture.stopBySessionRequest as Parameters<typeof stopTopic>[1]
+  );
+  assert.equal(calls[0]?.method, TOPICS_STOP_METHODS.stop);
+  assert.equal(stopped.status, 'stopped');
+  assert.equal(stopped.stopped, true);
+  assert.equal(stopped.subAgentsStopped, 1);
+
+  const idle = await stopTopic(
+    caller,
+    fixture.stopByCardRequest as Parameters<typeof stopTopic>[1]
+  );
+  assert.equal(calls[1]?.method, TOPICS_STOP_METHODS.stop);
+  assert.equal(idle.status, 'idle');
+  assert.equal(idle.stopped, false);
 });

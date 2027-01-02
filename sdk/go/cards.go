@@ -202,6 +202,7 @@ type CardActionEventData struct {
 	ActionLabel string    `json:"actionLabel"`
 	Actor       CardActor `json:"actor"`
 	ClickedAt   string    `json:"clickedAt"`
+	ActionToken string    `json:"actionToken,omitempty"`
 }
 
 type CardSubmittedEventData struct {

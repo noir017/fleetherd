@@ -2,7 +2,12 @@ import type { LocalizedText } from './localized-text.js';
 import type { RequestOptions } from './plugin.js';
 
 export const TOPICS_MANAGE_CAPABILITY = 'topics.manage' as const;
+export const TOPICS_STOP_CAPABILITY = 'topics.stop' as const;
 export const TOPICS_EVENT_SOURCE = 'gateway.topics' as const;
+
+export const TOPICS_STOP_METHODS = {
+  stop: 'topics.stop',
+} as const;
 
 export const TOPICS_METHODS = {
   ensure: 'topics.ensure',
@@ -121,6 +126,7 @@ export interface TopicSummary {
   readonly generation?: number;
   readonly createdAt: number;
   readonly pendingPermission?: TopicPermissionPending;
+  readonly reconnectStalls?: number;
 }
 
 export interface TopicInboundMessage {
@@ -765,4 +771,32 @@ export function decidePermission(
   options?: RequestOptions
 ): Promise<DecidePermissionResult> {
   return caller.request<DecidePermissionResult>(TOPICS_METHODS.permissionDecide, toRecord(params), options);
+}
+
+export interface StopTopicParams {
+  readonly operationId: string;
+  readonly topicId: string;
+  readonly reason?: string;
+  readonly sessionCallToken?: string;
+  readonly cardActionToken?: string;
+}
+
+export interface StopTopicResult {
+  readonly topicId: string;
+  readonly conversationKey: string;
+  readonly status: 'stopped' | 'idle';
+  readonly stopped: boolean;
+  readonly outcome: string;
+  readonly actor: string;
+  readonly stoppedAt: number;
+  readonly subAgentsStopped?: number;
+  readonly sideQuestionsStopped?: number;
+}
+
+export function stopTopic(
+  caller: TopicRpcCaller,
+  params: StopTopicParams,
+  options?: RequestOptions
+): Promise<StopTopicResult> {
+  return caller.request<StopTopicResult>(TOPICS_STOP_METHODS.stop, toRecord(params), options);
 }

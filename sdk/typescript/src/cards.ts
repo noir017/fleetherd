@@ -204,6 +204,7 @@ export interface CardActionEventData {
   readonly actionLabel: string;
   readonly actor: CardActor;
   readonly clickedAt: string;
+  readonly actionToken?: string;
 }
 
 export interface CardSubmittedEventData {

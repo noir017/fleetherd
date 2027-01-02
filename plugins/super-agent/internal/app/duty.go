@@ -464,14 +464,23 @@ func (a *App) onDutyTopicTurnEnded(ctx context.Context, turn sdk.TopicTurnRecord
 			a.handleQuotaExhausted(ctx, st, turn)
 			return false
 		}
+		sig := a.recordTurnRerunSignal(ctx, st, turn)
 		summary := fmt.Sprintf("Topic %s turn failed (%s): %s", turn.TopicID, firstNonEmpty(turn.FailureReason, "error"), truncateSummary(turn.Error, 200))
-		payload, _ := json.Marshal(map[string]any{
+		payloadMap := map[string]any{
 			"topicId":       turn.TopicID,
 			"turnId":        turn.TurnID,
 			"agentId":       turn.AgentID,
 			"failureReason": turn.FailureReason,
 			"error":         turn.Error,
-		})
+		}
+		if sig.Detected {
+			summary = fmt.Sprintf("Topic %s repeated rerun (%s, count=%d): %s", turn.TopicID, sig.Cause, sig.Count, sig.Detail)
+			payloadMap["repeatedRerun"] = true
+			payloadMap["rerunCount"] = sig.Count
+			payloadMap["rerunCause"] = sig.Cause
+			payloadMap["suggestion"] = sig.Suggestion
+		}
+		payload, _ := json.Marshal(payloadMap)
 		_, _, _ = st.EnqueueDutyEvent(ctx, store.DutyEvent{
 			DedupeKey: "turn_failed:" + turn.TopicID + ":" + turn.TurnID,
 			Kind:      "turn_failed",
@@ -481,6 +490,29 @@ func (a *App) onDutyTopicTurnEnded(ctx context.Context, turn sdk.TopicTurnRecord
 		})
 		_, _ = a.drainDutyQueue(ctx, 0)
 		return false
+	}
+
+	if turn.Status == sdk.TopicTurnStatusDone {
+		if sig := a.recordTurnRerunSignal(ctx, st, turn); sig.Detected {
+			summary := fmt.Sprintf("Topic %s repeated rerun (%s, count=%d): %s", turn.TopicID, sig.Cause, sig.Count, sig.Detail)
+			payload, _ := json.Marshal(map[string]any{
+				"topicId":       turn.TopicID,
+				"turnId":        turn.TurnID,
+				"agentId":       turn.AgentID,
+				"repeatedRerun": true,
+				"rerunCount":    sig.Count,
+				"rerunCause":    sig.Cause,
+				"suggestion":    sig.Suggestion,
+			})
+			_, _, _ = st.EnqueueDutyEvent(ctx, store.DutyEvent{
+				DedupeKey: fmt.Sprintf("repeated_rerun:%s:%s:%d", store.CanonicalConversationKey(turn.TopicID), sig.Cause, sig.Count),
+				Kind:      "repeated_rerun",
+				TopicID:   turn.TopicID,
+				Summary:   summary,
+				Payload:   payload,
+			})
+			_, _ = a.drainDutyQueue(ctx, 0)
+		}
 	}
 
 	// Focus-followed topics are checked on turn end: final completion reports once and ends the watch,
@@ -759,21 +791,37 @@ func (a *App) runIncrementalPatrol(ctx context.Context, nowMs int64) (patrolResu
 		if readRes.NextMessageID > sinceID {
 			_, _ = st.SetCursor(ctx, cursorName, strconv.FormatInt(readRes.NextMessageID, 10), nil)
 		}
-		if len(readRes.Messages) == 0 {
+		rerunSig := detectPatrolRepeatedRerun(readRes.Messages, t.ReconnectStalls)
+		if len(readRes.Messages) == 0 && !rerunSig.Detected {
 			continue
 		}
 		res.Changed++
 		res.Topics = append(res.Topics, t.TopicID)
-		last := readRes.Messages[len(readRes.Messages)-1]
-		summary := fmt.Sprintf("Ordinary topic %s (%s) has %d new message(s); latest [%s]: %s",
-			t.TopicID, firstNonEmpty(t.Title, t.AgentID), len(readRes.Messages), last.Role, truncateSummary(last.Text, 160))
-		payload, _ := json.Marshal(map[string]any{
+		var summary string
+		dedupeKey := fmt.Sprintf("patrol:%s:%d", t.TopicID, readRes.NextMessageID)
+		payloadMap := map[string]any{
 			"topicId":       t.TopicID,
 			"messageCount":  len(readRes.Messages),
 			"nextMessageId": readRes.NextMessageID,
-		})
+		}
+		if rerunSig.Detected {
+			summary = fmt.Sprintf("Ordinary topic %s (%s) repeated rerun (%s, count=%d): %s",
+				t.TopicID, firstNonEmpty(t.Title, t.AgentID), rerunSig.Cause, rerunSig.Count, rerunSig.Detail)
+			payloadMap["repeatedRerun"] = true
+			payloadMap["rerunCount"] = rerunSig.Count
+			payloadMap["rerunCause"] = rerunSig.Cause
+			payloadMap["suggestion"] = rerunSig.Suggestion
+			if len(readRes.Messages) == 0 {
+				dedupeKey = fmt.Sprintf("patrol:stalls:%s:%d", t.TopicID, rerunSig.Count)
+			}
+		} else {
+			last := readRes.Messages[len(readRes.Messages)-1]
+			summary = fmt.Sprintf("Ordinary topic %s (%s) has %d new message(s); latest [%s]: %s",
+				t.TopicID, firstNonEmpty(t.Title, t.AgentID), len(readRes.Messages), last.Role, truncateSummary(last.Text, 160))
+		}
+		payload, _ := json.Marshal(payloadMap)
 		_, created, eerr := st.EnqueueDutyEvent(ctx, store.DutyEvent{
-			DedupeKey: fmt.Sprintf("patrol:%s:%d", t.TopicID, readRes.NextMessageID),
+			DedupeKey: dedupeKey,
 			Kind:      "patrol_delta",
 			TopicID:   t.TopicID,
 			Summary:   summary,
@@ -988,12 +1036,16 @@ func (a *App) formatDutyBatchPrompt(ctx context.Context, st *store.Store, batchI
 	// Reuse existing recovery brief for handover context when a briefing is requested or unfinished work exists.
 	hasBriefing := false
 	hasPatrolDelta := false
+	hasRepeatedRerun := false
 	for _, ev := range events {
 		if ev.Kind == "briefing_due" || ev.Kind == "review_due" {
 			hasBriefing = true
 		}
 		if ev.Kind == "patrol_delta" {
 			hasPatrolDelta = true
+		}
+		if eventHasRepeatedRerun(ev) {
+			hasRepeatedRerun = true
 		}
 	}
 	if hasBriefing {
@@ -1008,6 +1060,12 @@ func (a *App) formatDutyBatchPrompt(ctx context.Context, st *store.Store, batchI
 		if iterGuidance := a.formatIterationPatrolGuidance(ctx, st); iterGuidance != "" {
 			b.WriteString(iterGuidance)
 		}
+	}
+	if hasRepeatedRerun {
+		b.WriteString("\nRepeated rerun / consecutive empty reply handling:\n")
+		b.WriteString("- Inspect the target ordinary topic first to verify the rerun/empty-reply count and cause.\n")
+		b.WriteString("- Report once to the primary topic using `duty.notify` with `tier: \"important\"`, `alertKey: \"repeated_rerun:<topicId>\"`, `topicId: \"<topicId>\"`, and `offerStop: true`. Include which topic, how many times it reran/replied empty, the diagnosed cause, and your suggested action.\n")
+		b.WriteString("- Default is report-only: NEVER auto-stop an ordinary topic from duty. Only a human in the primary topic or clicking the Stop button on the alert card may authorize `topics.stop`.\n")
 	}
 	b.WriteString("\nHandle these events by calling super-agent actions via `fleetherd plugin-call super-agent <action> '<json>'` (or the `plugins` tool with `op: \"call\"`, `plugin: \"super-agent\"` when no shell is available; list schemas with `fleetherd plugin-actions super-agent` / `plugins` `op: \"actions\"`):\n")
 	b.WriteString("- `duty.notify` (`summary` required; `tier`: `normal` = ledger only [default if omitted], `important` = notice in primary topic, `urgent` = push):\n")
@@ -1079,6 +1137,7 @@ type dutyNotifyRequest struct {
 	TopicID          string `json:"topicId"`
 	Title            string `json:"title"`
 	StateFingerprint string `json:"stateFingerprint"`
+	OfferStop        bool   `json:"offerStop"`
 	NowMs            int64  `json:"nowMs"`
 }
 
@@ -1108,6 +1167,13 @@ func (a *App) emitTieredNotification(ctx context.Context, st *store.Store, in du
 	alertKey := strings.TrimSpace(in.AlertKey)
 	if alertKey == "" {
 		alertKey = tier + ":" + truncateSummary(summary, 64)
+	} else if strings.HasPrefix(alertKey, "repeated_rerun:") {
+		rawTopic := strings.TrimSpace(strings.TrimPrefix(alertKey, "repeated_rerun:"))
+		if rawTopic != "" {
+			alertKey = canonicalRepeatedRerunAlertKey(rawTopic)
+		}
+	} else if in.OfferStop && strings.TrimSpace(in.TopicID) != "" {
+		alertKey = canonicalRepeatedRerunAlertKey(in.TopicID)
 	}
 	nowMs := in.NowMs
 	if nowMs <= 0 {
@@ -1254,7 +1320,7 @@ func (a *App) emitTieredNotification(ctx context.Context, st *store.Store, in du
 		}, nil
 	}
 
-	return a.deliverTieredNotification(ctx, st, p, primaryID, tier, alertKey, summary, in.Detail, in.TopicID, in.Title, stateFP, nowMs, a.nextOpID("duty-notify"))
+	return a.deliverTieredNotification(ctx, st, p, primaryID, tier, alertKey, summary, in.Detail, in.TopicID, in.Title, stateFP, in.OfferStop, nowMs, a.nextOpID("duty-notify"))
 }
 
 func (a *App) deliverTieredNotification(
@@ -1262,6 +1328,7 @@ func (a *App) deliverTieredNotification(
 	st *store.Store,
 	p *sdk.Plugin,
 	primaryID, tier, alertKey, summary, detail, sourceTopicID, title, stateFP string,
+	offerStop bool,
 	nowMs int64,
 	opID string,
 ) (map[string]any, error) {
@@ -1276,20 +1343,29 @@ func (a *App) deliverTieredNotification(
 	if strings.TrimSpace(opID) == "" {
 		opID = a.nextOpID("duty-notify")
 	}
-	delRes, derr := p.DeliverTopicMessage(ctx, sdk.DeliverTopicMessageParams{
-		OperationID:   opID,
-		TopicID:       primaryID,
-		Text:          text,
-		Source:        "super-agent:duty:" + tier,
-		SourceTopicID: sourceTopicID,
-		NoticeOnly:    true,
-		Urgent:        tier == "urgent",
-		NotifyTitle:   firstNonEmpty(strings.TrimSpace(title), "Super Agent"),
-	})
-	if derr != nil {
-		return nil, mapSDKError(derr)
+	var pushStatus string
+	var cardID string
+	if (offerStop || strings.HasPrefix(alertKey, "repeated_rerun:")) && strings.TrimSpace(sourceTopicID) != "" && tier != "urgent" {
+		if cardRes, ok := a.postStopOfferCard(ctx, st, p, primaryID, alertKey, sourceTopicID, title, text, opID); ok {
+			cardID = cardRes.Card.CardID
+		}
 	}
-	pushStatus := delRes.PushStatus
+	if cardID == "" {
+		delRes, derr := p.DeliverTopicMessage(ctx, sdk.DeliverTopicMessageParams{
+			OperationID:   opID,
+			TopicID:       primaryID,
+			Text:          text,
+			Source:        "super-agent:duty:" + tier,
+			SourceTopicID: sourceTopicID,
+			NoticeOnly:    true,
+			Urgent:        tier == "urgent",
+			NotifyTitle:   firstNonEmpty(strings.TrimSpace(title), "Super Agent"),
+		})
+		if derr != nil {
+			return nil, mapSDKError(derr)
+		}
+		pushStatus = delRes.PushStatus
+	}
 	receiptID := fmt.Sprintf("alert:%s:%d", alertKey, nowMs)
 	rcpt, _, _ := st.RecordReceipt(ctx, store.Receipt{
 		ID:     receiptID,
@@ -1325,6 +1401,9 @@ func (a *App) deliverTieredNotification(
 		"fallback":   tier == "urgent" && pushStatus == "unavailable",
 		"state":      state,
 		"receipt":    rcpt,
+	}
+	if cardID != "" {
+		out["cardId"] = cardID
 	}
 	if stateFP != "" {
 		out["unchanged"] = false
@@ -1390,6 +1469,7 @@ func (a *App) flushPendingNotifications(ctx context.Context) {
 			if _, derr := a.deliverTieredNotification(
 				ctx, st, p, primaryID,
 				pn.Tier, pn.AlertKey, pn.Summary, pn.Detail, pn.TopicID, pn.Title, stateFP,
+				strings.HasPrefix(pn.AlertKey, "repeated_rerun:"),
 				nowMs, pn.OperationID,
 			); derr != nil {
 			a.logf("flush pending notification %s failed: %v", pn.AlertKey, derr)

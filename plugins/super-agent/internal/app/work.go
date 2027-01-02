@@ -40,6 +40,13 @@ func (a *App) subscribeTopicEvents(ctx context.Context) {
 	}); err != nil {
 		a.logf("subscribe %s failed: %v", sdk.EventSourceGatewayTopics, err)
 	}
+	if p.HasCapability(sdk.CapabilityUiCards) {
+		if _, err := p.Call(ctx, sdk.MethodEventsSubscribe, map[string]any{
+			"source": sdk.CardsEventSource,
+		}); err != nil {
+			a.logf("subscribe %s failed: %v", sdk.CardsEventSource, err)
+		}
+	}
 }
 
 func (a *App) handleEventsDeliver(ctx context.Context, raw json.RawMessage) (any, error) {
@@ -55,6 +62,8 @@ func (a *App) handleEventsDeliver(ctx context.Context, raw json.RawMessage) (any
 			a.handleTopicEvent(ctx, ev)
 		case sdk.TriggersEventSource:
 			a.handleTriggerEvent(ctx, ev)
+		case sdk.CardsEventSource:
+			a.handleCardEvent(ctx, ev)
 		}
 	}
 	return map[string]any{"ack": true}, nil

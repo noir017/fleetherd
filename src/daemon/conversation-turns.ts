@@ -551,6 +551,31 @@ export class ConversationTurns {
     return ack === STOP_ACK.idle ? `⏹ Stopped ${what}.` : `${ack}\n⏹ Also stopped ${what}.`;
   }
 
+  /** Equivalent to `/stop` on an ordinary topic, returning structured outcome for `topics.stop`. */
+  stopOrdinaryTopicTurn(
+    key: ConversationId,
+    actor: string
+  ): {
+    readonly stopped: boolean;
+    readonly outcome: StopOutcome;
+    readonly calledOff: number;
+    readonly transcripts: number;
+    readonly subAgentsStopped: number;
+    readonly sideQuestionsStopped: number;
+  } {
+    const { outcome, calledOff, transcripts, kept, dropped } = this.stopWithPending(key, 'stopped');
+    const subAgentsStopped = this.ctx.hooks?.stopSubAgents?.(key) ?? 0;
+    const sideQuestionsStopped = this.ctx.agents.peek(key)?.stopSideQuestions?.() ?? 0;
+    const stopped =
+      outcome !== 'idle' || calledOff > 0 || transcripts > 0 || subAgentsStopped > 0 || sideQuestionsStopped > 0;
+    console.log(
+      `[conversation] ${key} topics.stop by ${actor} → ${outcome}${subAgentsStopped ? ` (+${subAgentsStopped} sub-agent(s))` : ''}` +
+        `${sideQuestionsStopped ? ` (+${sideQuestionsStopped} side question(s))` : ''}` +
+        `${kept.length ? `, ${kept.length} message(s) kept` : ''}${dropped.length ? `, ${dropped.length} dropped` : ''}`
+    );
+    return { stopped, outcome, calledOff, transcripts, subAgentsStopped, sideQuestionsStopped };
+  }
+
   private stopTurnAndReport(key: ConversationId, conv: ConversationRef): string {
     const { outcome, calledOff, transcripts, kept, dropped } = this.stopWithPending(key, 'stopped');
     // A /super turn ends once it hands the work out; stopping it must reach the sub-agents too.

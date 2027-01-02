@@ -71,8 +71,10 @@ import {
 import {
   type PluginTopicManager,
   registerTopicsManageCapability,
+  registerTopicsStopCapability,
 } from './topics.js';
 import {
+  type CardActionTokenContext,
   type PluginCardManager,
   registerUiCardsCapability,
 } from './cards.js';
@@ -245,6 +247,7 @@ export interface GatewayPluginSupervisorOptions {
       tools: readonly string[]
     ) => { ok: true; tools: string[] } | { ok: false; error: string };
     readonly consumeSessionCallToken: (pluginId: string, token: string) => SessionActionContext | undefined;
+    readonly consumeCardActionToken?: (pluginId: string, token: string) => CardActionTokenContext | undefined;
   }) => PluginTopicManager;
   readonly cards?: PluginCardManager;
   readonly createCards?: (ctx: {
@@ -789,15 +792,6 @@ export class GatewayPluginSupervisor {
         ...(options.getTopicBinding ? { getTopicBinding: options.getTopicBinding } : {}),
         ...(options.cli ? { cli: options.cli } : {}),
       });
-    const topics =
-      options.topics ??
-      options.createTopics?.({
-        eventBus: this.eventBus,
-        isPluginReady: (pluginId) => this.getReadySession(pluginId) !== undefined,
-        scopeGrants: this.scopeGrantManager,
-        validateTools: (pluginId, tools) => sessionActions.validateDeclaredTools(pluginId, tools),
-        consumeSessionCallToken: (pluginId, token) => sessionActions.consumeCallToken(pluginId, token),
-      });
     const cards =
       options.cards ??
       options.createCards?.({
@@ -811,6 +805,16 @@ export class GatewayPluginSupervisor {
         hasCalledPlugin: (pluginId, conversation) => sessionActions.hasConversation(pluginId, conversation),
         declaresView: (pluginId, viewId) =>
           this.active.get(pluginId)?.manifest.contributes?.views?.some((v) => v.id === viewId) === true,
+      });
+    const topics =
+      options.topics ??
+      options.createTopics?.({
+        eventBus: this.eventBus,
+        isPluginReady: (pluginId) => this.getReadySession(pluginId) !== undefined,
+        scopeGrants: this.scopeGrantManager,
+        validateTools: (pluginId, tools) => sessionActions.validateDeclaredTools(pluginId, tools),
+        consumeSessionCallToken: (pluginId, token) => sessionActions.consumeCallToken(pluginId, token),
+        consumeCardActionToken: (pluginId, token) => cards?.consumeActionToken(pluginId, token),
       });
     return { catalog, caller, events, sessionActions, topics, cards };
   }
@@ -871,6 +875,7 @@ export class GatewayPluginSupervisor {
     registerGrantsScopeCapability(registry, this.scopeGrantManager);
     if (this.topicManager) {
       registerTopicsManageCapability(registry, this.topicManager);
+      registerTopicsStopCapability(registry, this.topicManager);
     }
     if (this.cardManager) {
       registerUiCardsCapability(registry, this.cardManager);

@@ -223,6 +223,8 @@ export {
   TOPICS_EVENT_SOURCE,
   TOPICS_MANAGE_CAPABILITY,
   TOPICS_METHODS,
+  TOPICS_STOP_CAPABILITY,
+  TOPICS_STOP_METHODS,
   TOPIC_EVENT_TYPES,
   closeTopic,
   ensureTopic,
@@ -244,6 +246,7 @@ export {
   getHumanPresence,
   listPendingPermissions,
   decidePermission,
+  stopTopic,
   type CloseTopicParams,
   type CloseTopicResult,
   type EnsureTopicParams,
@@ -312,6 +315,8 @@ export {
   type DecidePermissionParams,
   type PermissionAuditEntry,
   type DecidePermissionResult,
+  type StopTopicParams,
+  type StopTopicResult,
 } from './topics.js';
 
 export type {
