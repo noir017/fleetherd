@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [4.25.0] - 2027-01-02
+
 ### Added
 
 - **A finished iteration tells you.** The browser gets a push notification, and the Notifications panel an unread entry, naming the iteration and how many of its tasks were done; either one opens the iteration. It is sent once, also when the gateway restarts in between, and for iterations without a main agent too. Plugins can do the same with the new `ui.notifications` capability (`ui.notify`).
