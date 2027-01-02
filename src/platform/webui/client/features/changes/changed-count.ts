@@ -55,11 +55,16 @@ export class ChangedCounts implements Disposable {
     this._timer = null;
     let count = 0;
     try {
-      const res = await this.deps.api.get(`/api/turn-changes/turns?t=${encodeURIComponent(topicId)}`);
+      const res = await this.deps.api.get(`/api/turn-changes/turns?t=${encodeURIComponent(topicId)}&own=1`);
       if (!res.ok) return;
-      const body = (await res.json()) as { ok?: boolean; turns?: readonly { files?: unknown }[] };
+      const body = (await res.json()) as {
+        ok?: boolean;
+        turns?: readonly { files?: unknown; topicId?: unknown }[];
+      };
       if (body.ok && Array.isArray(body.turns)) {
-        const latest = body.turns.find((t) => typeof t?.files === 'number' && t.files > 0);
+        const latest = body.turns.find(
+          (t) => (t?.topicId === undefined || t.topicId === topicId) && typeof t?.files === 'number' && t.files > 0,
+        );
         if (latest && typeof latest.files === 'number') count = latest.files;
       }
     } catch {

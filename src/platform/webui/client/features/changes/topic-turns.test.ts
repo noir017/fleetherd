@@ -98,6 +98,7 @@ async function mountPanel(opts: {
     events,
     storage,
     openEditor,
+    topics,
     setTopic(next: TopicInfo | undefined) {
       activeTopic = next;
     },
@@ -409,6 +410,137 @@ describe('changes panel topic-turns view', () => {
     expect(jumpToMessage).toHaveBeenCalledWith(BASE_TOPIC.id, 'm-sync');
     h.dispose();
   });
+
+  it('renders sub-agent turn sections with clickable and deleted titles, avoids turn-number collisions, and paginates with More', async () => {
+    setLocale('zh-CN');
+    const fetchFn = vi.fn(async (input: RequestInfo | URL): Promise<Response> => {
+      const url = String(input);
+      if (url === `/api/turn-changes/turns?t=${BASE_TOPIC.id}`) {
+        return jsonResponse({
+          ok: true,
+          more: true,
+          turns: [
+            {
+              turn: 1,
+              at: 3000,
+              files: 1,
+              additions: 6,
+              deletions: 1,
+              topicId: 'child001',
+              topicTitle: '子代理 A',
+              topicOpenable: true,
+              roots: [{ index: 0, name: 'wt-a', root: '/workspace/wt-a', branch: 'feat/a', files: 1, additions: 6, deletions: 1, committed: true }],
+            },
+            {
+              turn: 1,
+              at: 2000,
+              files: 1,
+              additions: 4,
+              deletions: 0,
+              roots: [{ index: 0, name: 'app', root: '/workspace/app', branch: 'main', files: 1, additions: 4, deletions: 0 }],
+            },
+            {
+              turn: 2,
+              at: 1000,
+              files: 1,
+              additions: 2,
+              deletions: 1,
+              topicId: 'child002',
+              topicTitle: '已清理子代理',
+              topicOpenable: false,
+              roots: [{ index: 0, name: 'wt-b', root: '/workspace/wt-b', branch: 'feat/b', files: 1, additions: 2, deletions: 1, deleted: true }],
+            },
+          ],
+        });
+      }
+      if (url === `/api/turn-changes/turns?t=${BASE_TOPIC.id}&skip=3`) {
+        return jsonResponse({
+          ok: true,
+          turns: [
+            {
+              turn: 1,
+              at: 500,
+              files: 1,
+              additions: 1,
+              deletions: 0,
+              topicId: 'child002',
+              topicTitle: '已清理子代理',
+              topicOpenable: false,
+              roots: [{ index: 0, name: 'wt-b', root: '/workspace/wt-b', branch: 'feat/b', files: 1, additions: 1, deletions: 0 }],
+            },
+          ],
+        });
+      }
+      if (url === `/api/turn-changes/status?t=${BASE_TOPIC.id}&source=child001&turn=1&root=0`) {
+        return jsonResponse({
+          ok: true,
+          repo: { root: '/workspace/wt-a', branch: 'feat/a' },
+          files: [{ path: 'src/a.ts', status: 'modified', additions: 6, deletions: 1 }],
+        });
+      }
+      if (url === `/api/turn-changes/status?t=${BASE_TOPIC.id}&turn=1&root=0`) {
+        return jsonResponse({
+          ok: true,
+          repo: { root: '/workspace/app', branch: 'main' },
+          files: [{ path: 'src/main.ts', status: 'added', additions: 4, deletions: 0 }],
+        });
+      }
+      if (url.startsWith('/api/turn-changes/file')) {
+        return jsonResponse({ ok: true, path: 'src/a.ts', original: 'old', modified: 'new', patch: '@@ -1 +1 @@\n-old\n+new' });
+      }
+      return jsonResponse({ ok: false }, 404);
+    });
+
+    const h = await mountPanel({ fetchFn });
+    const el = h.panel.element;
+
+    // Clickable sub-agent title opens that topic; deleted sub-agent renders non-clickable label.
+    const openBtn = el.querySelector<HTMLButtonElement>('[data-turn-open-topic="child001"]');
+    expect(openBtn).not.toBeNull();
+    expect(openBtn!.textContent).toContain('子代理 A');
+    openBtn!.click();
+    expect(h.topics.open).toHaveBeenCalledWith('child001');
+
+    const deletedLabel = el.querySelector<HTMLElement>('[data-turn-deleted-topic="child002"]');
+    expect(deletedLabel).not.toBeNull();
+    expect(deletedLabel!.tagName).toBe('SPAN');
+    expect(deletedLabel!.textContent).toContain('已清理子代理');
+    expect(el.querySelector('[data-turn-open-topic="child002"]')).toBeNull();
+
+    // Newest section (child001 turn 1) is expanded and fetched with &source=child001.
+    expect(fetchFn.mock.calls.some(([u]) => String(u) === `/api/turn-changes/status?t=${BASE_TOPIC.id}&source=child001&turn=1&root=0`)).toBe(true);
+    expect(el.querySelector('[data-changes-path="src/a.ts"]')).not.toBeNull();
+
+    // Clicking file in child001 turn 1 requests file with &source=child001.
+    el.querySelector<HTMLButtonElement>('[data-changes-path="src/a.ts"] .fh-changes-file-main')!.click();
+    await flushMicrotasks();
+    expect(
+      fetchFn.mock.calls.some(
+        ([u]) => String(u) === `/api/turn-changes/file?t=${BASE_TOPIC.id}&source=child001&turn=1&root=0&path=src%2Fa.ts`,
+      ),
+    ).toBe(true);
+
+    // Parent's own turn 1 (same turn number!) stays folded until clicked, and fetches without &source.
+    const ownTurnEl = el.querySelector<HTMLElement>('[data-turn="1"]:not([data-turn-topic])');
+    expect(ownTurnEl).not.toBeNull();
+    expect(ownTurnEl!.dataset.expanded).toBe('false');
+    ownTurnEl!.querySelector<HTMLButtonElement>('[data-turn-toggle]')!.click();
+    await flushMicrotasks();
+    expect(fetchFn.mock.calls.some(([u]) => String(u) === `/api/turn-changes/status?t=${BASE_TOPIC.id}&turn=1&root=0`)).toBe(true);
+    expect(el.querySelector('[data-changes-path="src/main.ts"]')).not.toBeNull();
+
+    // Pagination button loads older turns with skip=3 and disappears when more is false.
+    const moreBtn = el.querySelector<HTMLButtonElement>('[data-turns-more]');
+    expect(moreBtn).not.toBeNull();
+    expect(moreBtn!.textContent).toContain('更多');
+    moreBtn!.click();
+    await flushMicrotasks();
+    expect(fetchFn.mock.calls.some(([u]) => String(u) === `/api/turn-changes/turns?t=${BASE_TOPIC.id}&skip=3`)).toBe(true);
+    expect(el.querySelectorAll('[data-turn]').length).toBe(4);
+    expect(el.querySelector('[data-turns-more]')).toBeNull();
+
+    h.dispose();
+  });
 });
 
 describe('ChangedCounts uses latest turn changed file count', () => {
@@ -429,7 +561,7 @@ describe('ChangedCounts uses latest turn changed file count', () => {
     const counts = new ChangedCounts({ api: { get }, activeTopic: () => state.topic, visible: () => state.visible });
     counts.sync();
     await vi.advanceTimersByTimeAsync(COUNT_DELAY_MS);
-    expect(get).toHaveBeenCalledWith('/api/turn-changes/turns?t=aaaa0001');
+    expect(get).toHaveBeenCalledWith('/api/turn-changes/turns?t=aaaa0001&own=1');
     expect(counts.get('aaaa0001')).toBe(5);
 
     // Empty turns -> 0 (not shown as a badge).

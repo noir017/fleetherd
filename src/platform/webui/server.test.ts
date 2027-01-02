@@ -4533,6 +4533,213 @@ describe('WebServer: a turn’s changes', () => {
       expect((await fetch(`${base}${bad}`, { headers: { cookie } })).status, bad).toBe(400);
     }
   });
+
+  it('includes direct and grandchild sub-agent turns sorted by time, excludes unrelated topics, and scopes source reads', async () => {
+    const { base, room, topic: parent } = await boot();
+    const cookie = await signIn(base);
+    const child = room.createTopic('Child worker', parent);
+    const grandchild = room.createTopic('Grandchild worker', child.id);
+    const unrelated = room.createTopic('Unrelated topic');
+
+    const mkTurn = (turn: number, at: number, name: string) => ({
+      turn,
+      at,
+      files: 1,
+      additions: 2,
+      deletions: 0,
+      roots: [{ index: 0, name, root: `/ws/${name}`, files: 1, additions: 2, deletions: 0 }],
+    });
+    const byTopic: Record<string, ReturnType<typeof mkTurn>[]> = {
+      [parent]: [mkTurn(1, 100, 'main'), mkTurn(2, 300, 'main')],
+      [child.id]: [mkTurn(1, 200, 'wt-a')],
+      [grandchild.id]: [mkTurn(1, 400, 'wt-b')],
+      [unrelated.id]: [mkTurn(1, 500, 'other')],
+    };
+    const asked: string[] = [];
+    room.useTurnChanges({
+      status: async (ref, turn, root) => {
+        asked.push(`status:${ref.thread}:${turn}:${root ?? 0}`);
+        return status;
+      },
+      file: async (ref, turn, p, root) => {
+        asked.push(`file:${ref.thread}:${turn}:${p}:${root ?? 0}`);
+        return file;
+      },
+      list: (ref) => ({ ok: true, turns: byTopic[ref.thread ?? ''] ?? [] }),
+    });
+
+    const res = await fetch(`${base}/api/turn-changes/turns?t=${parent}`, { headers: { cookie } });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { ok: boolean; turns: Array<Record<string, unknown>>; more?: boolean };
+    expect(body.ok).toBe(true);
+    expect(body.more).toBeUndefined();
+    expect(body.turns.map((t) => [t.topicId ?? 'self', t.turn, t.at, t.topicTitle, t.topicOpenable])).toEqual([
+      [grandchild.id, 1, 400, 'Grandchild worker', true],
+      ['self', 2, 300, undefined, undefined],
+      [child.id, 1, 200, 'Child worker', true],
+      ['self', 1, 100, undefined, undefined],
+    ]);
+
+    // Descendant status/file reads work via `source=`, while unrelated topics are refused.
+    const childSt = await fetch(`${base}/api/turn-changes/status?t=${parent}&source=${grandchild.id}&turn=1&root=0`, {
+      headers: { cookie },
+    });
+    expect(childSt.status).toBe(200);
+    expect((await childSt.json()).ok).toBe(true);
+
+    const childFile = await fetch(
+      `${base}/api/turn-changes/file?t=${parent}&source=${child.id}&turn=1&root=0&path=src/a.ts`,
+      { headers: { cookie } },
+    );
+    expect(childFile.status).toBe(200);
+    expect((await childFile.json()).ok).toBe(true);
+    expect(asked).toEqual([`status:${grandchild.id}:1:0`, `file:${child.id}:1:src/a.ts:0`]);
+
+    const badSourceSt = await fetch(
+      `${base}/api/turn-changes/status?t=${parent}&source=${unrelated.id}&turn=1`,
+      { headers: { cookie } },
+    );
+    expect((await badSourceSt.json()).ok).toBe(false);
+
+    const badSourceFile = await fetch(
+      `${base}/api/turn-changes/file?t=${parent}&source=${unrelated.id}&turn=1&path=src/a.ts`,
+      { headers: { cookie } },
+    );
+    expect(badSourceFile.status).toBe(404);
+  });
+
+  it('paginates merged turns at 30 per page and supports skip', async () => {
+    const { base, room, topic: parent } = await boot();
+    const cookie = await signIn(base);
+    const child = room.createTopic('Bulk child', parent);
+
+    const parentTurns = Array.from({ length: 15 }, (_, i) => ({
+      turn: i + 1,
+      at: (i + 1) * 20,
+      files: 1,
+      additions: 1,
+      deletions: 0,
+      roots: [{ index: 0, name: 'main', root: '/main', files: 1, additions: 1, deletions: 0 }],
+    })).reverse();
+    const childTurns = Array.from({ length: 20 }, (_, i) => ({
+      turn: i + 1,
+      at: (i + 1) * 20 + 5,
+      files: 1,
+      additions: 1,
+      deletions: 0,
+      roots: [{ index: 0, name: 'wt', root: '/wt', files: 1, additions: 1, deletions: 0 }],
+    })).reverse();
+
+    room.useTurnChanges({
+      status: async () => status,
+      file: async () => file,
+      list: (ref) => ({ ok: true, turns: ref.thread === parent ? parentTurns : ref.thread === child.id ? childTurns : [] }),
+    });
+
+    const page1 = (await (await fetch(`${base}/api/turn-changes/turns?t=${parent}`, { headers: { cookie } })).json()) as {
+      ok: boolean;
+      turns: Array<{ at: number }>;
+      more?: boolean;
+    };
+    expect(page1.ok).toBe(true);
+    expect(page1.turns).toHaveLength(30);
+    expect(page1.more).toBe(true);
+
+    const page2 = (await (
+      await fetch(`${base}/api/turn-changes/turns?t=${parent}&skip=30`, { headers: { cookie } })
+    ).json()) as { ok: boolean; turns: Array<{ at: number }>; more?: boolean };
+    expect(page2.ok).toBe(true);
+    expect(page2.turns).toHaveLength(5);
+    expect(page2.more).toBeUndefined();
+    expect(page1.turns[29]!.at).toBeGreaterThanOrEqual(page2.turns[0]!.at);
+  });
+
+  it('does not hang when parent relationships form a cycle', async () => {
+    const { base, room, topic: a } = await boot();
+    const cookie = await signIn(base);
+    const b = room.createTopic('Cycle B', a);
+    // Force a cycle: a -> b -> a
+    room.topics.get(a)!.parent = b.id;
+
+    room.useTurnChanges({
+      status: async () => status,
+      file: async () => file,
+      list: (ref) => ({
+        ok: true,
+        turns: [
+          {
+            turn: 1,
+            at: ref.thread === a ? 100 : 200,
+            files: 1,
+            additions: 1,
+            deletions: 0,
+            roots: [{ index: 0, name: 'r', root: '/r', files: 1, additions: 1, deletions: 0 }],
+          },
+        ],
+      }),
+    });
+
+    const res = await fetch(`${base}/api/turn-changes/turns?t=${a}`, { headers: { cookie } });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { ok: boolean; turns: Array<{ topicId?: string; turn: number }> };
+    expect(body.ok).toBe(true);
+    expect(body.turns).toHaveLength(2);
+    expect(body.turns.map((t) => t.topicId ?? 'self')).toEqual([b.id, 'self']);
+  });
+
+  it('returns only own turns when own=1 even if sub-agents have over 30 newer turns', async () => {
+    const { base, room, topic: parent } = await boot();
+    const cookie = await signIn(base);
+    const child = room.createTopic('Busy worker', parent);
+
+    const parentTurns = [
+      {
+        turn: 1,
+        at: 1000,
+        files: 2,
+        additions: 10,
+        deletions: 1,
+        roots: [{ index: 0, name: 'main', root: '/main', files: 2, additions: 10, deletions: 1 }],
+      },
+    ];
+    const childTurns = Array.from({ length: 32 }, (_, i) => ({
+      turn: i + 1,
+      at: 2000 + i * 100,
+      files: 1,
+      additions: 1,
+      deletions: 0,
+      roots: [{ index: 0, name: 'wt', root: '/wt', files: 1, additions: 1, deletions: 0 }],
+    })).reverse();
+
+    const listedThreads: string[] = [];
+    room.useTurnChanges({
+      status: async () => status,
+      file: async () => file,
+      list: (ref) => {
+        if (ref.thread) listedThreads.push(ref.thread);
+        return { ok: true, turns: ref.thread === parent ? parentTurns : ref.thread === child.id ? childTurns : [] };
+      },
+    });
+
+    const mergedRes = (await (
+      await fetch(`${base}/api/turn-changes/turns?t=${parent}`, { headers: { cookie } })
+    ).json()) as { ok: boolean; turns: Array<{ topicId?: string; files: number }>; more?: boolean };
+    expect(mergedRes.ok).toBe(true);
+    expect(mergedRes.turns).toHaveLength(30);
+    expect(mergedRes.more).toBe(true);
+    expect(mergedRes.turns.some((t) => t.topicId === undefined)).toBe(false);
+
+    listedThreads.length = 0;
+    const ownRes = (await (
+      await fetch(`${base}/api/turn-changes/turns?t=${parent}&own=1`, { headers: { cookie } })
+    ).json()) as { ok: boolean; turns: Array<{ topicId?: string; files: number }>; more?: boolean };
+    expect(ownRes.ok).toBe(true);
+    expect(ownRes.turns).toHaveLength(1);
+    expect(ownRes.turns[0]!.topicId).toBeUndefined();
+    expect(ownRes.turns[0]!.files).toBe(2);
+    expect(ownRes.more).toBeUndefined();
+    expect(listedThreads).toEqual([parent]);
+  });
 });
 
 describe('WebServer: the agent’s own settings', () => {

@@ -24,7 +24,7 @@ describe('ChangedCounts', () => {
     r.counts.sync();
     await r.wait();
     expect(r.get).toHaveBeenCalledTimes(1);
-    expect(r.get.mock.calls[0]![0]).toBe('/api/turn-changes/turns?t=aaaa0001');
+    expect(r.get.mock.calls[0]![0]).toBe('/api/turn-changes/turns?t=aaaa0001&own=1');
     expect(r.counts.get('aaaa0001')).toBe(2);
     expect(r.changed).toHaveBeenCalledTimes(1);
   });
@@ -35,7 +35,7 @@ describe('ChangedCounts', () => {
     r.state.topic = { id: 'bbbb0002', running: false };
     r.counts.sync();
     await r.wait();
-    expect(r.get.mock.calls.map(([p]) => p)).toEqual(['/api/turn-changes/turns?t=bbbb0002']);
+    expect(r.get.mock.calls.map(([p]) => p)).toEqual(['/api/turn-changes/turns?t=bbbb0002&own=1']);
   });
 
   it('reads again when the turn ends, and not while it runs', async () => {
@@ -73,5 +73,32 @@ describe('ChangedCounts', () => {
     r.counts.sync();
     await r.wait();
     expect(r.counts.get('bbbb0002')).toBeNull();
+  });
+
+  it('counts only the active topic turns and ignores sub-agent turns', async () => {
+    const r = rig();
+    r.get.mockResolvedValueOnce(
+      answer({
+        ok: true,
+        turns: [
+          { turn: 1, files: 5, topicId: 'child001', topicTitle: 'Worker A' },
+          { turn: 2, files: 2 },
+        ],
+      }),
+    );
+    r.counts.sync();
+    await r.wait();
+    expect(r.counts.get('aaaa0001')).toBe(2);
+
+    r.state.topic = { id: 'bbbb0002', running: false };
+    r.get.mockResolvedValueOnce(
+      answer({
+        ok: true,
+        turns: [{ turn: 1, files: 4, topicId: 'child002', topicTitle: 'Worker B' }],
+      }),
+    );
+    r.counts.sync();
+    await r.wait();
+    expect(r.counts.get('bbbb0002')).toBe(0);
   });
 });

@@ -166,6 +166,15 @@
 .fh-changes-running{padding:8px 12px;font-size:var(--fh-fs-xs);color:var(--fh-fg-dim);border-bottom:1px solid var(--fh-line);background:var(--fh-bg-side)}
 .fh-changes-turns{display:flex;flex-direction:column}
 .fh-changes-turn{border-bottom:1px solid var(--fh-line);min-width:0}
+.fh-changes-turn-source{display:flex;align-items:center;padding:6px 10px 0 10px;min-width:0}
+.fh-changes-turn-source-link,.fh-changes-turn-source-label{display:inline-flex;align-items:center;gap:5px;max-width:100%;min-width:0;font-size:var(--fh-fs-xs);line-height:1.3}
+.fh-changes-turn-source-link{padding:2px 4px;margin:-2px -4px;border:0;border-radius:var(--fh-radius-ctrl);background:none;color:var(--fh-link);font:inherit;font-size:var(--fh-fs-xs);font-weight:500;text-align:left;cursor:pointer}
+.fh-changes-turn-source-link:hover{background:var(--fh-hover);text-decoration:underline}
+.fh-changes-turn-source-label{color:var(--fh-fg-dim);cursor:default}
+.fh-changes-turn-source-icon{flex:none;display:inline-flex;align-items:center;opacity:.85}
+.fh-changes-turn-source-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fh-changes-turns-more{padding:10px 12px 14px;display:flex;justify-content:center}
+.fh-changes-turns-more-btn{width:100%}
 .fh-changes-turn-head{display:flex;align-items:center;gap:4px;padding:6px 6px 6px 8px;min-width:0}
 .fh-changes-turn-head:hover{background:var(--fh-hover)}
 .fh-changes-turn-toggle{flex:1;min-width:0;display:flex;align-items:flex-start;gap:6px;padding:2px 4px;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
@@ -236,6 +245,9 @@
   .fh-changes-summary{padding:4px 16px 10px;font-size:var(--fh-fs-ui)}
   .fh-changes-list{flex:1;max-height:none;border-bottom:0}
   .fh-changes-running{padding:10px 16px;font-size:var(--fh-fs-sm)}
+  .fh-changes-turn-source{padding:8px 16px 0 16px}
+  .fh-changes-turn-source-link,.fh-changes-turn-source-label{font-size:var(--fh-fs-sm);min-height:32px}
+  .fh-changes-turns-more{padding:12px 16px 16px}
   .fh-changes-turn-head{padding:8px 8px 8px 12px}
   .fh-changes-turn-toggle{min-height:44px;padding:4px}
   .fh-changes-turn-prompt{font-size:var(--fh-fs-body)}

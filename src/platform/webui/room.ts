@@ -147,6 +147,7 @@ import type {
   TurnChangeListResult,
   TurnChangesPanel,
   TurnChangeStatusResult,
+  TurnChangeTurnSummary,
   VoiceTranscribeResult,
   VoiceTranscriber,
 } from '../workbench.js';
@@ -175,6 +176,11 @@ import type {
   WebPendingItem,
 } from './protocol.js';
 import { inlineImageType, readableKind } from './file-kinds.js';
+import {
+  collectDescendantTopics,
+  DEFAULT_TURN_CHANGES_LIMIT,
+  sortAndPaginateTurns,
+} from './turn-changes-tree.js';
 import { linkedTokens, withoutLinks } from './linked-files.js';
 import type { TerminalSessions } from './terminal-sessions.js';
 import { QUIET_KEPT, TopicStore, type Topic } from './topics.js';
@@ -1752,24 +1758,87 @@ export class WebRoom {
   }
 
   /** One turn's changed files, for the window the change entry opens. */
-  async turnChangesStatus(topic: string, turn: number, root?: number): Promise<TurnChangeStatusResult> {
+  async turnChangesStatus(
+    topic: string,
+    turn: number,
+    root?: number,
+    source?: string,
+  ): Promise<TurnChangeStatusResult> {
     if (!this.turnChangesPanel) return { ok: false, reason: 'error', text: 'This daemon records no turn changes.' };
     if (!this.topics.has(topic)) return { ok: false, reason: 'error', text: 'No such topic.' };
-    return this.turnChangesPanel.status(this.conversation(topic), turn, root);
+    const target = this.resolveTurnChangeTarget(topic, source);
+    if (!target) return { ok: false, reason: 'error', text: 'No such topic.' };
+    return this.turnChangesPanel.status(this.conversation(target), turn, root);
   }
 
   /** One changed file of one turn: both sides and its unified diff. */
-  async turnChangesFile(topic: string, turn: number, rel: string, root?: number): Promise<TurnChangeFileResult> {
+  async turnChangesFile(
+    topic: string,
+    turn: number,
+    rel: string,
+    root?: number,
+    source?: string,
+  ): Promise<TurnChangeFileResult> {
     if (!this.turnChangesPanel) return { ok: false, text: 'This daemon records no turn changes.' };
     if (!this.topics.has(topic)) return { ok: false, text: 'No such topic.' };
-    return this.turnChangesPanel.file(this.conversation(topic), turn, rel, root);
+    const target = this.resolveTurnChangeTarget(topic, source);
+    if (!target) return { ok: false, text: 'No such topic.' };
+    return this.turnChangesPanel.file(this.conversation(target), turn, rel, root);
   }
 
   /** Recent turns' stored change summaries for one topic (no git). */
-  async turnChangesList(topic: string): Promise<TurnChangeListResult> {
+  async turnChangesList(
+    topic: string,
+    opts?: { skip?: number; limit?: number; own?: boolean },
+  ): Promise<TurnChangeListResult> {
     if (!this.turnChangesPanel?.list) return { ok: false, text: 'This daemon records no turn changes.' };
     if (!this.topics.has(topic)) return { ok: false, text: 'No such topic.' };
-    return this.turnChangesPanel.list(this.conversation(topic));
+    const ownRes = await this.turnChangesPanel.list(this.conversation(topic));
+    if (!ownRes.ok) return ownRes;
+    const skip = Math.max(0, opts?.skip ?? 0);
+    const limit = Math.max(1, opts?.limit ?? DEFAULT_TURN_CHANGES_LIMIT);
+    const descendants = opts?.own ? new Map() : this.descendantsOf(topic);
+    if (descendants.size === 0 && skip === 0 && ownRes.turns.length <= limit) return ownRes;
+    const merged = await this.mergeDescendantTurns(ownRes.turns, descendants);
+    const paged = sortAndPaginateTurns(merged, skip, limit);
+    return { ok: true, turns: paged.turns, ...(paged.more ? { more: true } : {}) };
+  }
+
+  private async mergeDescendantTurns(
+    ownTurns: readonly TurnChangeTurnSummary[],
+    descendants: ReadonlyMap<string, { id: string; title: string; openable: boolean }>,
+  ): Promise<TurnChangeTurnSummary[]> {
+    const merged: TurnChangeTurnSummary[] = [...ownTurns];
+    const listFn = this.turnChangesPanel?.list;
+    if (!listFn) return merged;
+    for (const desc of descendants.values()) {
+      const childRes = await listFn(this.conversation(desc.id));
+      if (!childRes.ok) continue;
+      for (const turn of childRes.turns) {
+        merged.push({
+          ...turn,
+          topicId: desc.id,
+          ...(desc.title ? { topicTitle: desc.title } : {}),
+          topicOpenable: desc.openable,
+        });
+      }
+    }
+    return merged;
+  }
+
+  private descendantsOf(topic: string) {
+    const stored = this.turnChangesPanel?.storedDescendants?.(this.conversation(topic)) ?? [];
+    return collectDescendantTopics(
+      topic,
+      this.topics.list(),
+      (id) => this.managedOf(id),
+      stored,
+    );
+  }
+
+  private resolveTurnChangeTarget(topic: string, source?: string): string | undefined {
+    if (!source || source === topic) return topic;
+    return this.descendantsOf(topic).has(source) ? source : undefined;
   }
 
   /**

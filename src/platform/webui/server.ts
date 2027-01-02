@@ -1564,7 +1564,7 @@ async function optionChoose({ req, res }: Req, ctx: Ctx): Promise<void> {
  * the daemon's own — a positive integer, bounded so a nonsense number never reaches a lookup.
  * Anything else is a 400: these are GETs, so there is no schema to hold the check.
  */
-function turnChangeQuery(url: URL): { topic: string; turn: number; root?: number } | undefined {
+function turnChangeQuery(url: URL): { topic: string; turn: number; root?: number; source?: string } | undefined {
   const topic = url.searchParams.get('t') ?? '';
   const turn = Number(url.searchParams.get('turn') ?? '');
   if (!/^[0-9a-f]{8}$/.test(topic)) return undefined;
@@ -1576,14 +1576,46 @@ function turnChangeQuery(url: URL): { topic: string; turn: number; root?: number
     root = Number(rawRoot);
     if (!Number.isSafeInteger(root) || root < 0 || root > 1_000) return undefined;
   }
-  return { topic, turn, ...(root !== undefined ? { root } : {}) };
+  const rawSource = url.searchParams.get('source');
+  let source: string | undefined;
+  if (rawSource !== null) {
+    if (!/^[0-9a-f]{8}$/.test(rawSource)) return undefined;
+    source = rawSource;
+  }
+  return { topic, turn, ...(root !== undefined ? { root } : {}), ...(source !== undefined ? { source } : {}) };
 }
 
 /** Recent turns' stored change summaries for a topic (turn descending, no git). */
 async function turnChangesList({ req, res, url }: Req, ctx: Ctx): Promise<void> {
   const topic = url.searchParams.get('t') ?? '';
   if (!/^[0-9a-f]{8}$/.test(topic)) return send(req, res, 400, { error: 'a topic id is required' });
-  send(req, res, 200, await ctx.room.turnChangesList(topic));
+  const rawSkip = url.searchParams.get('skip');
+  let skip: number | undefined;
+  if (rawSkip !== null) {
+    if (!/^\d+$/.test(rawSkip)) return send(req, res, 400, { error: 'skip must be a non-negative integer' });
+    skip = Number(rawSkip);
+    if (!Number.isSafeInteger(skip) || skip > 10_000) return send(req, res, 400, { error: 'skip is out of range' });
+  }
+  const rawLimit = url.searchParams.get('limit');
+  let limit: number | undefined;
+  if (rawLimit !== null) {
+    if (!/^\d+$/.test(rawLimit)) return send(req, res, 400, { error: 'limit must be a positive integer' });
+    limit = Number(rawLimit);
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 200) {
+      return send(req, res, 400, { error: 'limit is out of range' });
+    }
+  }
+  const own = url.searchParams.get('own') === '1' || url.searchParams.get('own') === 'true';
+  send(
+    req,
+    res,
+    200,
+    await ctx.room.turnChangesList(topic, {
+      ...(skip !== undefined ? { skip } : {}),
+      ...(limit !== undefined ? { limit } : {}),
+      ...(own ? { own: true } : {}),
+    }),
+  );
 }
 
 /** One turn's changed files — the answer the git window's status tab reads. */
@@ -1592,7 +1624,7 @@ async function turnChangesStatus({ req, res, url }: Req, ctx: Ctx): Promise<void
   if (!q) return send(req, res, 400, { error: 'a topic id and a turn number are required' });
   // A well-formed question with no record answers with the failure shape, 200: the window shows
   // the daemon's own sentence rather than a protocol error.
-  send(req, res, 200, await ctx.room.turnChangesStatus(q.topic, q.turn, q.root));
+  send(req, res, 200, await ctx.room.turnChangesStatus(q.topic, q.turn, q.root, q.source));
 }
 
 /** One changed file of one turn: both sides whole, and its unified diff. */
@@ -1603,7 +1635,7 @@ async function turnChangesFile({ req, res, url }: Req, ctx: Ctx): Promise<void> 
   // A path is only ever a repository-relative name; this bound is about absurd input, and the
   // daemon's own check — was it changed in this turn — is what actually decides.
   if (p.length > 4096) return send(req, res, 400, { error: 'that path is too long' });
-  const answer = await ctx.room.turnChangesFile(q.topic, q.turn, p, q.root);
+  const answer = await ctx.room.turnChangesFile(q.topic, q.turn, p, q.root, q.source);
   send(req, res, answer.ok ? 200 : 404, answer);
 }
 

@@ -37,6 +37,7 @@ import type {
   SessionOptionList,
   SessionOptionPeek,
   SessionOptionResult,
+  StoredDescendantTopic,
   TopicSetupResult,
   TurnChangeFileResult,
   TurnChangeListResult,
@@ -1087,6 +1088,33 @@ export class ConversationRegistry {
 
   turnChangesListForRef(ref: ConversationRef): TurnChangeListResult {
     return this.turnChanges.list(this.idForRef(ref));
+  }
+
+  /** Persisted managed descendants on the same platform and channel (including topics already removed from the sidebar). */
+  turnChangesStoredDescendantsForRef(ref: ConversationRef): StoredDescendantTopic[] {
+    if (!this.store || !ref.thread) return [];
+    const rootId = this.idForRef(ref);
+    const rootRec = this.store.recordOf(rootId);
+    const entries = this.store.entries();
+    const byId = new Map(entries);
+    const childrenByParent = buildStoredChildrenIndex(rootId, rootRec, ref, entries);
+    const visited = new Set<string>([rootId]);
+    const queue: string[] = [rootId];
+    const out: StoredDescendantTopic[] = [];
+    for (let head = 0; head < queue.length; head++) {
+      const cur = queue[head]!;
+      for (const nextId of childrenByParent.get(cur) ?? []) {
+        if (visited.has(nextId)) continue;
+        visited.add(nextId);
+        queue.push(nextId);
+        const rec = byId.get(nextId);
+        const thread = rec?.lane?.thread;
+        if (!thread || thread === ref.thread) continue;
+        const title = rec.title || rec.managed?.managedTitle;
+        out.push({ topicId: thread, ...(title ? { title } : {}) });
+      }
+    }
+    return out;
   }
 
   turnChangesForgetForRef(ref: ConversationRef): void {
@@ -2290,4 +2318,36 @@ function agentMatchesHost(def: AgentDef, wantedHost: string): boolean {
   const place = agentPlaceOf(def);
   if (place === wantedHost || def.host === wantedHost) return true;
   return wantedHost === 'local' && !def.host;
+}
+
+function buildStoredChildrenIndex(
+  rootId: string,
+  rootRec: ConversationRecord | undefined,
+  ref: ConversationRef,
+  entries: readonly (readonly [string, ConversationRecord])[],
+): Map<string, string[]> {
+  const childrenByParent = new Map<string, string[]>();
+  const addEdge = (parentId: string, childId: string): void => {
+    if (parentId === childId) return;
+    let list = childrenByParent.get(parentId);
+    if (!list) {
+      list = [];
+      childrenByParent.set(parentId, list);
+    }
+    list.push(childId);
+  };
+  const rootScope =
+    rootRec?.managed?.scopeId && (rootRec.managed.role === 'primary' || rootRec.managed.purpose === 'manager')
+      ? `${rootRec.managed.pluginId}:${rootRec.managed.scopeId}`
+      : undefined;
+  for (const [id, rec] of entries) {
+    const lane = rec.lane;
+    if (!lane || lane.platform !== ref.platform || lane.channel !== ref.channel || !lane.thread) continue;
+    if (rec.managed?.parentTopicId) {
+      addEdge(rec.managed.parentTopicId, id);
+    } else if (rootScope && rec.managed?.scopeId && `${rec.managed.pluginId}:${rec.managed.scopeId}` === rootScope) {
+      addEdge(rootId, id);
+    }
+  }
+  return childrenByParent;
 }

@@ -321,9 +321,22 @@ export interface TurnChangeTurnSummary {
   deletions: number;
   truncated?: true;
   roots: TurnChangeRootSummary[];
+  /** Present when this turn comes from a descendant (sub-agent or plugin child) topic. */
+  topicId?: string;
+  /** Last known display title of the descendant topic. */
+  topicTitle?: string;
+  /** False when the descendant topic has been removed from this page and cannot be opened. */
+  topicOpenable?: boolean;
 }
 
-export type TurnChangeListResult = { ok: true; turns: TurnChangeTurnSummary[] } | { ok: false; text: string };
+export type TurnChangeListResult =
+  | { ok: true; turns: TurnChangeTurnSummary[]; more?: boolean }
+  | { ok: false; text: string };
+
+export interface StoredDescendantTopic {
+  readonly topicId: string;
+  readonly title?: string;
+}
 
 export type VoiceTranscribeResult =
   | { ok: true; text: string; cleaned?: string; cleanupError?: string; model: string; latencyMs: number }
@@ -340,6 +353,8 @@ export interface TurnChangesPanel {
   file(ref: ConversationRef, turn: number, path: string, root?: number): Promise<TurnChangeFileResult>;
   /** Recent turns' stored change summaries for a topic, ordered by turn descending (no git). */
   list?(ref: ConversationRef): TurnChangeListResult | Promise<TurnChangeListResult>;
+  /** Persisted descendant topics on the same platform/channel (including topics removed from the sidebar). */
+  storedDescendants?(ref: ConversationRef): readonly StoredDescendantTopic[];
   forget?(ref: ConversationRef): void;
 }
 

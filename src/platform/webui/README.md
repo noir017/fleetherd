@@ -1394,6 +1394,15 @@ matters here is the page's half:
   stored per-root summaries (turn descending, without running `git`), and
   `GET /api/turn-changes/status` / `GET /api/turn-changes/file` accept an optional 0-based numeric
   `&root=<index>` selector into that turn's stored roots (never an arbitrary path).
+- **Descendant aggregation.** `GET /api/turn-changes/turns?t=<topic>` walks the current page's
+  `Topic.parent` edges, plugin `managed.group` children, and persisted `storedDescendants` on the
+  same platform/channel (with cycle protection) via `turn-changes-tree.ts`, interleaving descendant
+  turns chronologically with the topic's own turns without running `git`. Results paginate 30 per
+  page (`&skip=`, `&limit=`, returning `more: true` when more exist). Sub-agent entries carry
+  `topicId`, `topicTitle`, and `topicOpenable` (`false` when removed from the sidebar); status and
+  file routes accept `&source=<childTopicId>` only when verified as a descendant of `t`. The quick-tool
+  badge requests `&own=1` (and still guards on `topicId`) so child activity never pushes the
+  parent's own turns off page 1 or alters the parent's count.
 
 ## Code blocks in a reply
 
