@@ -5,6 +5,26 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **The Super Agent notices topics that keep running again or answering with nothing.** It reports each one once, with a Stop button, and stops a running turn only when you say so.
+- **Plugin settings can offer pickers for an agent, several agents or a model**, name their choices in your language, say what an empty value means, and fold into groups. The Super Agent's settings use them: in Chinese where the page is, in six groups with only the common one open. Plugins declare this with `agent`, `agents` and `model` settings, `agentSetting`, `emptyLabel`, `enumLabels` and `contributes.settingGroups`, and describe themselves with `description`.
+
+### Changed
+
+- **Changes opens on what this topic changed.** Each turn that changed something is listed, newest first, with your message, its totals and a button that jumps to it, and its files by directory. Edits and commits in other repositories and worktrees count, and so do those of sub-agents, each under a link to its topic. Repository, beside it, is the view there was before.
+- **On a phone, the project's tools open from a button in the topic's header.** They used to float over the conversation and cover the controls of a new topic.
+- **"Gateway plugins" is now "Plugins", and the page is shorter.** Plugins that need attention come first, each row says what its plugin does, and settings are at the top of the detail page; what only a developer needs is folded at the bottom, and the save bar is there only when something has changed.
+- **Pictures in a conversation are kept by the browser** instead of being downloaded again on every reload and every time one is opened.
+- **An iteration asks for you only when something is yours to do.** A stuck task or a blocked final merge that its main agent is handling says so and is left out of "Needs you"; the main agent is woken once for it.
+- **An iteration's main topic is named after the iteration**, without "· main chat". Existing ones are renamed, unless you gave them a name yourself.
+
+### Fixed
+
+- **A topic that waits for your decision or has failed keeps its amber or red dot** while topics under it are still running. It used to turn blue.
+- **A deleted topic no longer runs its unfinished turn again at every gateway restart**, and a topic that comes back three times without getting anywhere is not started again.
+- **A gateway or host helper started from inside an agent's terminal no longer makes bash crash.** Its `BASH_ENV` file ended up including itself. This changes the helper, so every agent on a host stops once with this update.
+
 ## [4.23.2] - 2027-01-02
 
 ### Fixed
