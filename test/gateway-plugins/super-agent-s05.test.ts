@@ -165,7 +165,7 @@ interface ActionAuditEntry {
   ok: boolean;
 }
 
-function createIsolatedS05Gateway(dir: string) {
+function createIsolatedS05Gateway(dir: string, options?: { holdDutyTurns?: boolean }) {
   const projectDir = path.join(dir, 'project');
   fs.mkdirSync(projectDir, { recursive: true });
   fs.writeFileSync(path.join(projectDir, 'README.md'), '# test project\n');
@@ -292,11 +292,13 @@ function createIsolatedS05Gateway(dir: string) {
             dutyPrompts.push({ topicId: opts.key, text: opts.text });
             const reply = 'Duty batch reviewed.';
             appendHistory(opts.key, 'agent', reply);
-            setTimeout(() => {
-              if (closed) return;
-              turnSeq++;
-              tm.onTurnEnded(opts.key, { kind: 'done', text: reply });
-            }, 10);
+            if (!options?.holdDutyTurns) {
+              setTimeout(() => {
+                if (closed) return;
+                turnSeq++;
+                tm.onTurnEnded(opts.key, { kind: 'done', text: reply });
+              }, 10);
+            }
             return 'started';
           }
           // Fake executor for iteration plugin work topics: fail tasks containing "FAIL_ME", complete others.
@@ -827,7 +829,7 @@ describe('Super Agent S05 — iteration extension & generic source validation', 
     'connects a simulated event source into the existing duty queue and loop without adding any global MCP tools',
     async () => {
       const dir = makeTempDir();
-      const gw = createIsolatedS05Gateway(dir);
+      const gw = createIsolatedS05Gateway(dir, { holdDutyTurns: true });
       try {
         await gw.applyPlugins({ superAgent: true, iteration: true });
         const caller = { conversation: 'web:main/ordinary-3', agent: 'worker-a', topic: 'ordinary-3' };
@@ -857,14 +859,7 @@ describe('Super Agent S05 — iteration extension & generic source validation', 
         expect(prompt).toContain('ci-cli run view run-9001');
         expect(prompt).toContain('ci-cli run --help');
 
-        // Wait for the first duty turn to finish so its turn.ended callback doesn't drain the next queued event before dedupe check.
-        await waitUntil(async () => {
-          const st = await gw.callPlugin('super-agent', 'duty.status', {}, caller);
-          if (!st.ok) return false;
-          const body = st.result as { duty?: { busy?: boolean }; queue?: { processing?: number; pending?: number } };
-          return body.duty?.busy === false && (body.queue?.processing ?? 1) === 0 && (body.queue?.pending ?? 1) === 0;
-        });
-
+        // Keep the first duty turn active (holdDutyTurns) so finishDutyBatch's trailing drain cannot claim the pending event before the dedupe check.
         // Duplicate pending event with same (source, eventId) is deduplicated by the existing duty queue.
         const second = await gw.callPlugin('super-agent', 'source.ingest', {
           source: 'ci-pipeline',
