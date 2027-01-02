@@ -14,6 +14,7 @@ const PKG_VERSION = (
   ) as { version: string }
 ).version;
 const clientDir = path.join(path.dirname(fileURLToPath(import.meta.url)), 'client');
+const DRAFTS_SOURCE = fs.readFileSync(path.join(clientDir, 'app', 'drafts.ts'), 'utf8');
 const BOOT_SOURCE = fs.readFileSync(path.join(clientDir, 'services', 'boot.ts'), 'utf8');
 const STREAM_SOURCE = fs.readFileSync(path.join(clientDir, 'services', 'stream.ts'), 'utf8');
 const CACHE_SOURCE = fs.readFileSync(path.join(clientDir, 'services', 'cache.ts'), 'utf8');
@@ -340,7 +341,7 @@ describe('webui page', () => {
 
   it('allows deleting topics from the row menu, with its confirmation', () => {
     expect(TOPICS_PLUGIN_SOURCE).toContain("id: 'topics.delete'");
-    expect(APP_SOURCE).toContain("post('api/topics/delete'");
+    expect(DRAFTS_SOURCE).toContain("post('api/topics/delete'");
   });
 
   it('caches topic messages in browser storage for instant switching', () => {

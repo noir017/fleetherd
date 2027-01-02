@@ -354,7 +354,7 @@ export async function until(what: string, ok: () => boolean): Promise<void> {
 
 const POLL_MS = 25;
 
-/** `LOCAL_CACHE_WAIT_MS` in client/main.ts; page.dom.helpers.test.ts fails when the two part. */
+/** `LOCAL_CACHE_WAIT_MS` in client/app/navigation.ts; page.dom.helpers.test.ts fails when the two part. */
 const CACHE_WAIT_MS = 300;
 
 /**
