@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [4.22.0] - 2027-01-02
+
 ### Added
 
 - **The Super Agent tells you what happened while you were away.** When you come back it sends one report to its own topic: what was done, what went wrong, and what still waits for your decision, each line linked to the topic it came from. Nothing is sent when nothing happened, it comes once however many devices you return on, and it works with the offline proxy off.
