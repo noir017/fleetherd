@@ -31,102 +31,79 @@
     "entries": [
       {
         "id": "watch-toggle",
-        "title": "Focus follow-up",
+        "title": {
+          "default": "Focus follow-up",
+          "zh-CN": "重点跟进"
+        },
         "icon": "eye",
         "where": "topic-menu",
         "show": "always",
         "action": "watch.toggle"
       }
     ],
+    "settingGroups": [
+      {
+        "name": "Common",
+        "collapsed": false
+      },
+      {
+        "name": "Main Agent Model & Effort",
+        "collapsed": true
+      },
+      {
+        "name": "Duty & Background Agents",
+        "collapsed": true
+      },
+      {
+        "name": "What to Watch",
+        "collapsed": true
+      },
+      {
+        "name": "Concurrency, Retries & Archiving",
+        "collapsed": true
+      },
+      {
+        "name": "Other",
+        "collapsed": true
+      }
+    ],
     "settings": [
       {
-        "key": "primary.title",
-        "title": "Primary Topic Title",
-        "description": "Title of the pinned primary Super Agent conversation topic.",
-        "group": "general",
-        "type": "string",
-        "default": "Super Agent"
-      },
-      {
         "key": "roles.main.agent",
-        "title": "Main Agent",
-        "description": "Agent ID for the main conversation role. Leave empty to pick the first available configured agent.",
-        "group": "roles",
+        "title": {
+          "default": "Main Agent",
+          "zh-CN": "主 Agent"
+        },
+        "description": {
+          "default": "Agent used for the main Super Agent conversation; leave empty to use the first available agent.",
+          "zh-CN": "主对话使用的 Agent，留空时自动选第一个可用的。"
+        },
+        "group": {
+          "default": "Common",
+          "zh-CN": "常用"
+        },
         "type": "string",
-        "default": ""
-      },
-      {
-        "key": "roles.main.model",
-        "title": "Main Model",
-        "description": "Optional model override for the main conversation role.",
-        "group": "roles",
-        "type": "string",
-        "default": ""
-      },
-      {
-        "key": "roles.main.effort",
-        "title": "Main Effort",
-        "description": "Optional reasoning effort override for the main conversation role.",
-        "group": "roles",
-        "type": "string",
-        "enum": ["", "low", "medium", "high"],
-        "default": ""
-      },
-      {
-        "key": "roles.duty.agent",
-        "title": "Duty Agent",
-        "description": "Agent ID for duty / patrol runs. Leave empty to inherit Main Agent.",
-        "group": "roles",
-        "type": "string",
-        "default": ""
-      },
-      {
-        "key": "roles.duty.model",
-        "title": "Duty Model",
-        "description": "Optional model override for duty runs. Leave empty to inherit Main Model.",
-        "group": "roles",
-        "type": "string",
-        "default": ""
-      },
-      {
-        "key": "roles.duty.effort",
-        "title": "Duty Effort",
-        "description": "Optional effort override for duty runs. Leave empty to inherit Main Effort.",
-        "group": "roles",
-        "type": "string",
-        "enum": ["", "low", "medium", "high"],
-        "default": ""
-      },
-      {
-        "key": "roles.work.agent",
-        "title": "Work Agent",
-        "description": "Agent ID for delegated work sessions. Leave empty to inherit Main Agent.",
-        "group": "roles",
-        "type": "string",
-        "default": ""
-      },
-      {
-        "key": "roles.work.model",
-        "title": "Work Model",
-        "description": "Optional model override for work sessions. Leave empty to inherit Main Model.",
-        "group": "roles",
-        "type": "string",
-        "default": ""
-      },
-      {
-        "key": "roles.work.effort",
-        "title": "Work Effort",
-        "description": "Optional effort override for work sessions. Leave empty to inherit Main Effort.",
-        "group": "roles",
-        "type": "string",
-        "enum": ["", "low", "medium", "high"],
+        "kind": "agent",
+        "emptyLabel": {
+          "default": "First available agent",
+          "zh-CN": "自动选第一个可用 Agent"
+        },
         "default": ""
       },
       {
         "key": "runtime.offline_threshold_minutes",
-        "title": "Offline Threshold (minutes)",
-        "description": "Minutes of real human inactivity across WebUI and IM before entering offline duty mode.",
-        "group": "runtime",
+        "title": {
+          "default": "Offline Threshold (minutes)",
+          "zh-CN": "离线判定时间（分钟）"
+        },
+        "description": {
+          "default": "Minutes without user activity before entering offline duty mode.",
+          "zh-CN": "你在网页和聊天里都没动静多久后，切入离线值班模式。"
+        },
+        "group": {
+          "default": "Common",
+          "zh-CN": "常用"
+        },
         "type": "integer",
         "min": 1,
         "max": 1440,
@@ -134,29 +111,319 @@
       },
       {
         "key": "runtime.patrol_interval_minutes",
-        "title": "Patrol Interval (minutes)",
-        "description": "Default interval in minutes between duty patrol checks.",
-        "group": "runtime",
+        "title": {
+          "default": "Patrol Interval (minutes)",
+          "zh-CN": "巡检间隔（分钟）"
+        },
+        "description": {
+          "default": "Minutes between automatic patrol checks.",
+          "zh-CN": "两次自动巡检之间隔多少分钟。"
+        },
+        "group": {
+          "default": "Common",
+          "zh-CN": "常用"
+        },
         "type": "integer",
         "min": 1,
         "max": 1440,
         "default": 30
       },
       {
-        "key": "runtime.archive_delay_hours",
-        "title": "Archive Delay (hours)",
-        "description": "Hours after completion before finished work records/topics are archived (0 archives immediately).",
-        "group": "runtime",
-        "type": "integer",
-        "min": 0,
-        "max": 720,
-        "default": 24
+        "key": "proxy.enabled",
+        "title": {
+          "default": "Enable Offline Permission Proxy",
+          "zh-CN": "开启离线权限代批"
+        },
+        "description": {
+          "default": "Allow the duty agent to approve one-time tool permissions while you are offline.",
+          "zh-CN": "确认你离线时，允许值班 Agent 一次性代批工具权限（默认关闭）。"
+        },
+        "group": {
+          "default": "Common",
+          "zh-CN": "常用"
+        },
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "key": "roles.main.model",
+        "title": {
+          "default": "Main Model",
+          "zh-CN": "主模型"
+        },
+        "description": {
+          "default": "Model override for the main conversation; leave empty to use the Main Agent's default.",
+          "zh-CN": "单独指定主对话用的模型，留空时跟随主 Agent 默认设置。"
+        },
+        "group": {
+          "default": "Main Agent Model & Effort",
+          "zh-CN": "主 Agent 的模型和思考强度"
+        },
+        "type": "string",
+        "kind": "model",
+        "agentSetting": "roles.main.agent",
+        "emptyLabel": {
+          "default": "Follow Main Agent",
+          "zh-CN": "跟随主 Agent"
+        },
+        "default": ""
+      },
+      {
+        "key": "roles.main.effort",
+        "title": {
+          "default": "Main Effort",
+          "zh-CN": "思考强度"
+        },
+        "description": {
+          "default": "Reasoning effort for the main conversation; leave empty to use the Main Agent's default.",
+          "zh-CN": "单独指定主对话的思考强度，留空时跟随主 Agent 默认设置。"
+        },
+        "group": {
+          "default": "Main Agent Model & Effort",
+          "zh-CN": "主 Agent 的模型和思考强度"
+        },
+        "type": "string",
+        "enum": ["", "low", "medium", "high"],
+        "enumLabels": {
+          "": { "default": "Default", "zh-CN": "默认" },
+          "low": { "default": "Low", "zh-CN": "低" },
+          "medium": { "default": "Medium", "zh-CN": "中" },
+          "high": { "default": "High", "zh-CN": "高" }
+        },
+        "emptyLabel": {
+          "default": "Follow Main Agent",
+          "zh-CN": "跟随主 Agent"
+        },
+        "default": ""
+      },
+      {
+        "key": "roles.duty.agent",
+        "title": {
+          "default": "Duty Agent",
+          "zh-CN": "值班 Agent"
+        },
+        "description": {
+          "default": "Agent used for duty checks and patrols; leave empty to follow Main Agent.",
+          "zh-CN": "值班和巡检用的 Agent，留空时跟随主 Agent。"
+        },
+        "group": {
+          "default": "Duty & Background Agents",
+          "zh-CN": "值班和后台 Agent"
+        },
+        "type": "string",
+        "kind": "agent",
+        "emptyLabel": {
+          "default": "Follow Main Agent",
+          "zh-CN": "跟随主 Agent"
+        },
+        "default": ""
+      },
+      {
+        "key": "roles.duty.model",
+        "title": {
+          "default": "Duty Model",
+          "zh-CN": "值班模型"
+        },
+        "description": {
+          "default": "Model override for duty checks; leave empty to follow Main Agent.",
+          "zh-CN": "值班和巡检用的模型，留空时跟随主 Agent。"
+        },
+        "group": {
+          "default": "Duty & Background Agents",
+          "zh-CN": "值班和后台 Agent"
+        },
+        "type": "string",
+        "kind": "model",
+        "agentSetting": ["roles.duty.agent", "roles.main.agent"],
+        "emptyLabel": {
+          "default": "Follow Main Agent",
+          "zh-CN": "跟随主 Agent"
+        },
+        "default": ""
+      },
+      {
+        "key": "roles.duty.effort",
+        "title": {
+          "default": "Duty Effort",
+          "zh-CN": "值班思考强度"
+        },
+        "description": {
+          "default": "Reasoning effort for duty checks; leave empty to follow Main Agent.",
+          "zh-CN": "值班和巡检的思考强度，留空时跟随主 Agent。"
+        },
+        "group": {
+          "default": "Duty & Background Agents",
+          "zh-CN": "值班和后台 Agent"
+        },
+        "type": "string",
+        "enum": ["", "low", "medium", "high"],
+        "enumLabels": {
+          "": { "default": "Default", "zh-CN": "默认" },
+          "low": { "default": "Low", "zh-CN": "低" },
+          "medium": { "default": "Medium", "zh-CN": "中" },
+          "high": { "default": "High", "zh-CN": "高" }
+        },
+        "emptyLabel": {
+          "default": "Follow Main Agent",
+          "zh-CN": "跟随主 Agent"
+        },
+        "default": ""
+      },
+      {
+        "key": "roles.work.agent",
+        "title": {
+          "default": "Background Agent",
+          "zh-CN": "后台 Agent"
+        },
+        "description": {
+          "default": "Agent used for background work sessions; leave empty to follow Main Agent.",
+          "zh-CN": "后台任务会话用的 Agent，留空时跟随主 Agent。"
+        },
+        "group": {
+          "default": "Duty & Background Agents",
+          "zh-CN": "值班和后台 Agent"
+        },
+        "type": "string",
+        "kind": "agent",
+        "emptyLabel": {
+          "default": "Follow Main Agent",
+          "zh-CN": "跟随主 Agent"
+        },
+        "default": ""
+      },
+      {
+        "key": "roles.work.model",
+        "title": {
+          "default": "Background Model",
+          "zh-CN": "后台模型"
+        },
+        "description": {
+          "default": "Model override for background work sessions; leave empty to follow Main Agent.",
+          "zh-CN": "后台任务会话用的模型，留空时跟随主 Agent。"
+        },
+        "group": {
+          "default": "Duty & Background Agents",
+          "zh-CN": "值班和后台 Agent"
+        },
+        "type": "string",
+        "kind": "model",
+        "agentSetting": ["roles.work.agent", "roles.main.agent"],
+        "emptyLabel": {
+          "default": "Follow Main Agent",
+          "zh-CN": "跟随主 Agent"
+        },
+        "default": ""
+      },
+      {
+        "key": "roles.work.effort",
+        "title": {
+          "default": "Background Effort",
+          "zh-CN": "后台思考强度"
+        },
+        "description": {
+          "default": "Reasoning effort for background work sessions; leave empty to follow Main Agent.",
+          "zh-CN": "后台任务会话的思考强度，留空时跟随主 Agent。"
+        },
+        "group": {
+          "default": "Duty & Background Agents",
+          "zh-CN": "值班和后台 Agent"
+        },
+        "type": "string",
+        "enum": ["", "low", "medium", "high"],
+        "enumLabels": {
+          "": { "default": "Default", "zh-CN": "默认" },
+          "low": { "default": "Low", "zh-CN": "低" },
+          "medium": { "default": "Medium", "zh-CN": "中" },
+          "high": { "default": "High", "zh-CN": "高" }
+        },
+        "emptyLabel": {
+          "default": "Follow Main Agent",
+          "zh-CN": "跟随主 Agent"
+        },
+        "default": ""
+      },
+      {
+        "key": "subscriptions.focus_events",
+        "title": {
+          "default": "Monitor Focus Topics",
+          "zh-CN": "跟进重点话题"
+        },
+        "description": {
+          "default": "Follow marked topics turn by turn and queue updates for duty review.",
+          "zh-CN": "逐轮跟进标了重点跟进的话题，有新进展就交给值班队列处理。"
+        },
+        "group": {
+          "default": "What to Watch",
+          "zh-CN": "留意哪些事"
+        },
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "subscriptions.execution_failures",
+        "title": {
+          "default": "Monitor Execution Failures",
+          "zh-CN": "盯普通话题失败"
+        },
+        "description": {
+          "default": "Queue failed topic turns for duty review; quota limits are only reported.",
+          "zh-CN": "普通话题跑失败时自动交给值班排查，额度耗尽只提醒不重试。"
+        },
+        "group": {
+          "default": "What to Watch",
+          "zh-CN": "留意哪些事"
+        },
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "subscriptions.schedule_failures",
+        "title": {
+          "default": "Monitor Scheduled Task Failures",
+          "zh-CN": "盯定时任务失败"
+        },
+        "description": {
+          "default": "Queue failed scheduled tasks for duty review.",
+          "zh-CN": "定时任务跑失败时自动交给值班排查。"
+        },
+        "group": {
+          "default": "What to Watch",
+          "zh-CN": "留意哪些事"
+        },
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "subscriptions.patrol_enabled",
+        "title": {
+          "default": "Enable Incremental Patrol",
+          "zh-CN": "定时巡检其他话题"
+        },
+        "description": {
+          "default": "Periodically scan other ordinary topics for new messages.",
+          "zh-CN": "按巡检间隔扫描其他普通话题的新消息。"
+        },
+        "group": {
+          "default": "What to Watch",
+          "zh-CN": "留意哪些事"
+        },
+        "type": "boolean",
+        "default": true
       },
       {
         "key": "runtime.max_concurrent_work",
-        "title": "Max Concurrent Work",
-        "description": "Maximum number of concurrent work items active at once.",
-        "group": "runtime",
+        "title": {
+          "default": "Max Concurrent Work",
+          "zh-CN": "最大并发任务数"
+        },
+        "description": {
+          "default": "Maximum number of background work sessions running at the same time.",
+          "zh-CN": "同时进行的后台任务会话最多几个。"
+        },
+        "group": {
+          "default": "Concurrency, Retries & Archiving",
+          "zh-CN": "并发、重试和归档"
+        },
         "type": "integer",
         "min": 1,
         "max": 20,
@@ -164,9 +431,18 @@
       },
       {
         "key": "runtime.max_auto_retries",
-        "title": "Max Auto Retries",
-        "description": "Maximum automatic retry attempts before escalating to the user.",
-        "group": "runtime",
+        "title": {
+          "default": "Max Auto Retries",
+          "zh-CN": "最大自动重试次数"
+        },
+        "description": {
+          "default": "Maximum automatic retry attempts before asking you to step in.",
+          "zh-CN": "自动重试最多几次，超过后转给你决定。"
+        },
+        "group": {
+          "default": "Concurrency, Retries & Archiving",
+          "zh-CN": "并发、重试和归档"
+        },
         "type": "integer",
         "min": 0,
         "max": 20,
@@ -174,96 +450,159 @@
       },
       {
         "key": "runtime.nudge_interval_minutes",
-        "title": "Nudge Interval (minutes)",
-        "description": "Minutes between gentle follow-up nudges for pending approvals or blocked items.",
-        "group": "runtime",
+        "title": {
+          "default": "Nudge Interval (minutes)",
+          "zh-CN": "催办间隔（分钟）"
+        },
+        "description": {
+          "default": "Minutes between follow-up reminders for blocked or pending items.",
+          "zh-CN": "卡住或待确认的事项，隔多少分钟再催一次。"
+        },
+        "group": {
+          "default": "Concurrency, Retries & Archiving",
+          "zh-CN": "并发、重试和归档"
+        },
         "type": "integer",
         "min": 1,
         "max": 1440,
         "default": 30
       },
       {
-        "key": "subscriptions.focus_events",
-        "title": "Monitor Focus Topics",
-        "description": "Watch focus-followed topics turn by turn and enqueue changes to the duty queue.",
-        "group": "subscriptions",
-        "type": "boolean",
-        "default": true
-      },
-      {
-        "key": "subscriptions.execution_failures",
-        "title": "Monitor Execution Failures",
-        "description": "Enqueue failed topic turns into the unified duty queue (quota exhaustion is reported only).",
-        "group": "subscriptions",
-        "type": "boolean",
-        "default": true
-      },
-      {
-        "key": "subscriptions.schedule_failures",
-        "title": "Monitor Scheduled Task Failures",
-        "description": "Enqueue gateway scheduled task failures into the unified duty queue.",
-        "group": "subscriptions",
-        "type": "boolean",
-        "default": true
-      },
-      {
-        "key": "subscriptions.patrol_enabled",
-        "title": "Enable Incremental Patrol",
-        "description": "Periodically scan non-focus ordinary topics for new messages via a gateway trigger.",
-        "group": "subscriptions",
-        "type": "boolean",
-        "default": true
+        "key": "runtime.archive_delay_hours",
+        "title": {
+          "default": "Archive Delay (hours)",
+          "zh-CN": "完成后延迟归档（小时）"
+        },
+        "description": {
+          "default": "Hours after completion before archiving finished background sessions (0 archives immediately).",
+          "zh-CN": "后台任务完成后隔多少小时自动归档，填 0 会立刻归档。"
+        },
+        "group": {
+          "default": "Concurrency, Retries & Archiving",
+          "zh-CN": "并发、重试和归档"
+        },
+        "type": "integer",
+        "min": 0,
+        "max": 720,
+        "default": 24
       },
       {
         "key": "notifications.alert_merge_window_minutes",
-        "title": "Alert Merge Window (minutes)",
-        "description": "Window in minutes within which duplicate anomalies with the same alertKey are merged.",
-        "group": "notifications",
+        "title": {
+          "default": "Alert Merge Window (minutes)",
+          "zh-CN": "异常通知合并窗口（分钟）"
+        },
+        "description": {
+          "default": "Minutes within which repeated alerts for the same issue are merged into one.",
+          "zh-CN": "同一个异常在多少分钟内重复出现时合并成一条通知。"
+        },
+        "group": {
+          "default": "Concurrency, Retries & Archiving",
+          "zh-CN": "并发、重试和归档"
+        },
         "type": "integer",
         "min": 1,
         "max": 1440,
         "default": 30
       },
       {
+        "key": "primary.title",
+        "title": {
+          "default": "Primary Topic Title",
+          "zh-CN": "主话题标题"
+        },
+        "description": {
+          "default": "Title of the pinned Super Agent main topic.",
+          "zh-CN": "置顶的 Super Agent 主话题名称。"
+        },
+        "group": {
+          "default": "Other",
+          "zh-CN": "其余"
+        },
+        "type": "string",
+        "default": "Super Agent"
+      },
+      {
         "key": "collaboration.default_depth",
-        "title": "Default Intervention Depth",
-        "description": "Default depth for Super Agent interventions on external sources such as iterations (off, observe, assist, manage).",
-        "group": "collaboration",
+        "title": {
+          "default": "Default Intervention Depth",
+          "zh-CN": "默认介入深度"
+        },
+        "description": {
+          "default": "Default level of involvement when working with external sources such as iterations.",
+          "zh-CN": "处理迭代等外部协作来源时，默认的介入程度。"
+        },
+        "group": {
+          "default": "Other",
+          "zh-CN": "其余"
+        },
         "type": "string",
         "enum": ["off", "observe", "assist", "manage"],
+        "enumLabels": {
+          "off": { "default": "Off", "zh-CN": "不介入" },
+          "observe": { "default": "Observe", "zh-CN": "只观察" },
+          "assist": { "default": "Assist", "zh-CN": "协助" },
+          "manage": { "default": "Manage", "zh-CN": "管理" }
+        },
         "default": "assist"
       },
       {
-        "key": "proxy.enabled",
-        "title": "Enable Offline Permission Proxy",
-        "description": "Allow the single duty agent to perform single-use permission proxy decisions only while the user is verified offline. Off by default.",
-        "group": "proxy",
-        "type": "boolean",
-        "default": false
-      },
-      {
         "key": "proxy.scope",
-        "title": "Offline Proxy Scope",
-        "description": "Which topics may be proxy-approved when offline: work_sessions (default), agents (allowlist), or all_except (exclusion list). Focus follow-up never expands proxy scope.",
-        "group": "proxy",
+        "title": {
+          "default": "Offline Proxy Scope",
+          "zh-CN": "离线代批范围"
+        },
+        "description": {
+          "default": "Which topics are eligible for offline permission approval; focus follow-up never expands this scope.",
+          "zh-CN": "离线时哪些话题允许代批权限，标了重点跟进也不会自动扩大范围。"
+        },
+        "group": {
+          "default": "Other",
+          "zh-CN": "其余"
+        },
         "type": "string",
         "enum": ["work_sessions", "agents", "all_except"],
+        "enumLabels": {
+          "work_sessions": { "default": "Background sessions only", "zh-CN": "只限后台会话" },
+          "agents": { "default": "Selected agents", "zh-CN": "指定的 Agent" },
+          "all_except": { "default": "All except excluded", "zh-CN": "除排除名单外全部" }
+        },
         "default": "work_sessions"
       },
       {
         "key": "proxy.allowed_agents",
-        "title": "Proxy Allowed Agents",
-        "description": "Comma-separated agent IDs eligible when proxy.scope is agents (private agents are always excluded).",
-        "group": "proxy",
+        "title": {
+          "default": "Proxy Allowed Agents",
+          "zh-CN": "允许代批的 Agent"
+        },
+        "description": {
+          "default": "Agents allowed for offline approval when scope is set to selected agents; private agents are always excluded.",
+          "zh-CN": "代批范围选「指定的 Agent」时生效，私密 Agent 永远不会被代批。"
+        },
+        "group": {
+          "default": "Other",
+          "zh-CN": "其余"
+        },
         "type": "string",
+        "kind": "agents",
         "default": ""
       },
       {
         "key": "proxy.excluded_agents",
-        "title": "Proxy Excluded Agents",
-        "description": "Comma-separated agent IDs excluded when proxy.scope is all_except (private agents are always excluded).",
-        "group": "proxy",
+        "title": {
+          "default": "Proxy Excluded Agents",
+          "zh-CN": "排除代批的 Agent"
+        },
+        "description": {
+          "default": "Agents excluded from offline approval when scope is set to all except excluded; private agents are always excluded.",
+          "zh-CN": "代批范围选「除排除名单外全部」时生效，私密 Agent 永远不会被代批。"
+        },
+        "group": {
+          "default": "Other",
+          "zh-CN": "其余"
+        },
         "type": "string",
+        "kind": "agents",
         "default": ""
       }
     ],

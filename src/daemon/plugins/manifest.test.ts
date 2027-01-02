@@ -1299,4 +1299,84 @@ describe('bundled plugin manifests', () => {
       }
     }
   });
+
+  it('validates plugins/super-agent/fleetherd-gateway-plugin.json zh-CN coverage, grouping, and key/default invariance', () => {
+    const manifestPath = path.join(REPO_ROOT, 'plugins', 'super-agent', GATEWAY_PLUGIN_MANIFEST_FILENAME);
+    const raw: unknown = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    const parsed = parseGatewayPluginManifest(raw);
+    expect(parsed.ok, parsed.ok ? '' : parsed.error).toBe(true);
+    if (!parsed.ok) return;
+
+    const hasZh = (value: unknown, label: string): void => {
+      expect(typeof value, `${label} should be localized object`).toBe('object');
+      expect(value, `${label} should not be null`).not.toBeNull();
+      const rec = value as Record<string, unknown>;
+      expect(typeof rec.default, `${label}.default`).toBe('string');
+      expect(typeof rec['zh-CN'], `${label}.zh-CN`).toBe('string');
+      expect(String(rec['zh-CN']).trim().length, `${label}.zh-CN non-empty`).toBeGreaterThan(0);
+    };
+
+    // Entries localized
+    const entries = parsed.manifest.contributes?.entries ?? [];
+    expect(entries.length).toBeGreaterThan(0);
+    for (const entry of entries) {
+      hasZh(entry.title, `entry.${entry.id}.title`);
+    }
+
+    // Exact settingGroups order and collapse state
+    expect(parsed.manifest.contributes?.settingGroups).toEqual([
+      { name: 'Common', collapsed: false },
+      { name: 'Main Agent Model & Effort', collapsed: true },
+      { name: 'Duty & Background Agents', collapsed: true },
+      { name: 'What to Watch', collapsed: true },
+      { name: 'Concurrency, Retries & Archiving', collapsed: true },
+      { name: 'Other', collapsed: true },
+    ]);
+
+    // All settings localized and key/default invariant (except primary.title default may evolve)
+    const settings = parsed.manifest.contributes?.settings ?? [];
+    const expectedDefaults: Record<string, unknown> = {
+      'roles.main.agent': '',
+      'roles.main.model': '',
+      'roles.main.effort': '',
+      'roles.duty.agent': '',
+      'roles.duty.model': '',
+      'roles.duty.effort': '',
+      'roles.work.agent': '',
+      'roles.work.model': '',
+      'roles.work.effort': '',
+      'runtime.offline_threshold_minutes': 30,
+      'runtime.patrol_interval_minutes': 30,
+      'runtime.archive_delay_hours': 24,
+      'runtime.max_concurrent_work': 3,
+      'runtime.max_auto_retries': 3,
+      'runtime.nudge_interval_minutes': 30,
+      'subscriptions.focus_events': true,
+      'subscriptions.execution_failures': true,
+      'subscriptions.schedule_failures': true,
+      'subscriptions.patrol_enabled': true,
+      'notifications.alert_merge_window_minutes': 30,
+      'collaboration.default_depth': 'assist',
+      'proxy.enabled': false,
+      'proxy.scope': 'work_sessions',
+      'proxy.allowed_agents': '',
+      'proxy.excluded_agents': '',
+    };
+    expect(settings.map((s) => s.key).sort()).toEqual([...Object.keys(expectedDefaults), 'primary.title'].sort());
+
+    for (const setting of settings) {
+      hasZh(setting.title, `${setting.key}.title`);
+      hasZh(setting.description, `${setting.key}.description`);
+      hasZh(setting.group, `${setting.key}.group`);
+      if (setting.key !== 'primary.title' && setting.type !== 'list') {
+        expect(setting.default, `${setting.key}.default`).toBe(expectedDefaults[setting.key]);
+      }
+      if (setting.type !== 'list' && setting.type !== 'boolean' && setting.enum) {
+        expect(setting.enumLabels, `${setting.key}.enumLabels`).toBeDefined();
+        for (const opt of setting.enum) {
+          hasZh(setting.enumLabels?.[String(opt)], `${setting.key}.enumLabels[${String(opt)}]`);
+        }
+      }
+    }
+  });
 });
