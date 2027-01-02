@@ -214,11 +214,12 @@ describe('wb2-chat topic editor alignment', () => {
 
     const mobileBlock = transcriptCss.slice(mobileStart, transcriptCss.indexOf('\n}', mobileStart));
     expect(mobileBlock).toContain(
-      '.wb-topic-editor .m.own>.msg-actions{position:absolute;top:calc(100% + 4px);right:0;left:auto;margin-top:0;width:max-content}',
+      '.wb-topic-editor .m.own>.msg-actions{position:absolute;top:calc(100% + 24px);right:0;left:auto;margin-top:0;width:max-content}',
     );
-    expect(mobileBlock).not.toContain('.wb-topic-editor .m.own:has(>.msg-actions){margin-bottom:54px}');
+    expect(mobileBlock).not.toContain('.wb-topic-editor .m.own:has(>.msg-actions){margin-bottom:');
     expect(mobileBlock).toContain('.wb-topic-editor .m.own.actions-open:has(>.msg-actions)');
-    expect(mobileBlock).toContain('.wb-topic-editor .m.own:focus-within:has(>.msg-actions){margin-bottom:54px}');
+    expect(mobileBlock).toContain('.wb-topic-editor .m.own:focus-within:has(>.msg-actions){margin-bottom:74px}');
+    expect(transcriptCss).toContain('.wb-topic-editor .m.own>.t{position:absolute;top:100%;');
     expect(mobileBlock).toContain('flex-wrap:nowrap;white-space:nowrap');
     expect(mobileBlock).toContain('.wb-topic-editor .msg-act-btn{flex:none;width:28px;height:26px}');
     expect(transcriptCss).toContain('.wb-topic-editor .b>.tools{border:1px solid var(--fh-line);');
