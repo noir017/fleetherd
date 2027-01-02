@@ -178,6 +178,22 @@ func assertPathOrder(t *testing.T, pathVal string, wantOrder ...string) {
 	}
 }
 
+func assertPathOnce(t *testing.T, pathVal string, dirs ...string) {
+	t.Helper()
+	parts := strings.Split(pathVal, string(os.PathListSeparator))
+	for _, dir := range dirs {
+		count := 0
+		for _, p := range parts {
+			if p == dir {
+				count++
+			}
+		}
+		if count != 1 {
+			t.Fatalf("PATH has %q %d times (want 1); PATH=%q", dir, count, pathVal)
+		}
+	}
+}
+
 func TestPluginCliEnv_NestedTwoAndThreeLevels(t *testing.T) {
 	home := t.TempDir()
 	userBin := filepath.Join(home, "user-bin")
@@ -221,62 +237,114 @@ func TestPluginCliEnv_NestedTwoAndThreeLevels(t *testing.T) {
 		}
 	}
 
-	runBashLC := func(d *daemon, script string) string {
-		t.Helper()
-		cmd := exec.Command("/bin/bash", "-lc", script)
-		cmd.Env = d.agentEnv(nil, nil)
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("bash -lc failed for %s: %v (out=%q)", d.ns, err, string(out))
-		}
-		return string(out)
-	}
+	for _, flag := range []string{"-lc", "-c"} {
+		t.Run("bash"+flag, func(t *testing.T) {
+			runBash := func(d *daemon, script string) string {
+				t.Helper()
+				cmd := exec.Command("/bin/bash", flag, script)
+				cmd.Env = d.agentEnv(nil, nil)
+				out, err := cmd.CombinedOutput()
+				if err != nil {
+					t.Fatalf("bash %s failed for %s: %v (out=%q)", flag, d.ns, err, string(out))
+				}
+				return string(out)
+			}
 
-	// Two-level nesting: mid inside outer.
-	out2 := runBashLC(dMid, "printf 'RAN=%s COUNT=%s\\n' \"$USER_ENV_RAN\" \"$USER_ENV_COUNT\"; printf 'SHARED=%s\\nOUTER=%s\\n' \"$(shared)\" \"$(command -v outer-only)\"; mid-only ok; printf 'PATH=%s\\n' \"$PATH\"")
-	if !strings.Contains(out2, "RAN=yes COUNT=1") {
-		t.Fatalf("two-level: user BASH_ENV did not run once: %q", out2)
-	}
-	if !strings.Contains(out2, "SHARED=mid") {
-		t.Fatalf("two-level: expected inner `shared` to win, got %q", out2)
-	}
-	if !strings.Contains(out2, "OUTER="+filepath.Join(dOuter.pluginBinDir, "outer-only")) {
-		t.Fatalf("two-level: expected outer-only command to remain reachable, got %q", out2)
-	}
-	if !strings.Contains(out2, "REMOTE_CLI:"+dMid.sockPath+":plugin-cli mid-only ok") {
-		t.Fatalf("two-level: expected `mid-only` to invoke mid cli, got %q", out2)
-	}
-	for _, line := range strings.Split(out2, "\n") {
-		if p, ok := strings.CutPrefix(line, "PATH="); ok {
-			assertPathOrder(t, p, dMid.binDir, dMid.pluginBinDir, dOuter.binDir, dOuter.pluginBinDir, userBin)
-		}
-	}
+			// Two-level nesting: mid inside outer.
+			out2 := runBash(dMid, "printf 'RAN=%s COUNT=%s\\n' \"$USER_ENV_RAN\" \"$USER_ENV_COUNT\"; printf 'SHARED=%s\\nOUTER=%s\\n' \"$(shared)\" \"$(command -v outer-only)\"; mid-only ok; printf 'PATH=%s\\n' \"$PATH\"")
+			if !strings.Contains(out2, "RAN=yes COUNT=1") {
+				t.Fatalf("two-level: user BASH_ENV did not run once: %q", out2)
+			}
+			if !strings.Contains(out2, "SHARED=mid") {
+				t.Fatalf("two-level: expected inner `shared` to win, got %q", out2)
+			}
+			if !strings.Contains(out2, "OUTER="+filepath.Join(dOuter.pluginBinDir, "outer-only")) {
+				t.Fatalf("two-level: expected outer-only command to remain reachable, got %q", out2)
+			}
+			if !strings.Contains(out2, "REMOTE_CLI:"+dMid.sockPath+":plugin-cli mid-only ok") {
+				t.Fatalf("two-level: expected `mid-only` to invoke mid cli, got %q", out2)
+			}
+			var gotPath2 string
+			for _, line := range strings.Split(out2, "\n") {
+				if p, ok := strings.CutPrefix(line, "PATH="); ok {
+					gotPath2 = p
+				}
+			}
+			assertPathOrder(t, gotPath2, dMid.binDir, dMid.pluginBinDir, dOuter.binDir, dOuter.pluginBinDir, userBin)
+			assertPathOnce(t, gotPath2, dMid.binDir, dMid.pluginBinDir, dOuter.binDir, dOuter.pluginBinDir)
 
-	// Three-level nesting: inner inside mid inside outer, including a sub-bash invocation.
-	out3 := runBashLC(dInner, "printf 'RAN=%s COUNT=%s\\n' \"$USER_ENV_RAN\" \"$USER_ENV_COUNT\"; printf 'SHARED=%s\\nSUB=%s\\nMID=%s\\nOUTER=%s\\n' \"$(shared)\" \"$(bash -lc shared)\" \"$(command -v mid-only)\" \"$(command -v outer-only)\"; inner-only hi; printf 'PATH=%s\\n' \"$PATH\"")
-	if !strings.Contains(out3, "RAN=yes COUNT=1") {
-		t.Fatalf("three-level: user BASH_ENV did not run once: %q", out3)
+			// Three-level nesting: inner inside mid inside outer, including a sub-bash invocation.
+			out3 := runBash(dInner, "printf 'RAN=%s COUNT=%s\\n' \"$USER_ENV_RAN\" \"$USER_ENV_COUNT\"; printf 'SHARED=%s\\nSUB=%s\\nMID=%s\\nOUTER=%s\\n' \"$(shared)\" \"$(bash "+flag+" shared)\" \"$(command -v mid-only)\" \"$(command -v outer-only)\"; inner-only hi; printf 'PATH=%s\\n' \"$PATH\"; printf 'SUBPATH=%s\\n' \"$(bash "+flag+" 'printf \"%s\" \"$PATH\"')\"")
+			if !strings.Contains(out3, "RAN=yes COUNT=1") {
+				t.Fatalf("three-level: user BASH_ENV did not run once: %q", out3)
+			}
+			if !strings.Contains(out3, "SHARED=inner") {
+				t.Fatalf("three-level: expected innermost `shared` to win, got %q", out3)
+			}
+			if !strings.Contains(out3, "SUB=inner") {
+				t.Fatalf("three-level: expected sub-bash `shared` to resolve to inner, got %q", out3)
+			}
+			if !strings.Contains(out3, "MID="+filepath.Join(dMid.pluginBinDir, "mid-only")) {
+				t.Fatalf("three-level: expected mid-only command to work, got %q", out3)
+			}
+			if !strings.Contains(out3, "OUTER="+filepath.Join(dOuter.pluginBinDir, "outer-only")) {
+				t.Fatalf("three-level: expected outer-only command to work, got %q", out3)
+			}
+			if !strings.Contains(out3, "REMOTE_CLI:"+dInner.sockPath+":plugin-cli inner-only hi") {
+				t.Fatalf("three-level: expected `inner-only` to invoke inner cli, got %q", out3)
+			}
+			var gotPath3, gotSubPath3 string
+			for _, line := range strings.Split(out3, "\n") {
+				if p, ok := strings.CutPrefix(line, "PATH="); ok {
+					gotPath3 = p
+				} else if p, ok := strings.CutPrefix(line, "SUBPATH="); ok {
+					gotSubPath3 = p
+				}
+			}
+			assertPathOrder(t, gotPath3, dInner.binDir, dInner.pluginBinDir, dMid.binDir, dMid.pluginBinDir, dOuter.binDir, dOuter.pluginBinDir, userBin)
+			assertPathOnce(t, gotPath3, dInner.binDir, dInner.pluginBinDir, dMid.binDir, dMid.pluginBinDir, dOuter.binDir, dOuter.pluginBinDir)
+			assertPathOrder(t, gotSubPath3, dInner.binDir, dInner.pluginBinDir, dMid.binDir, dMid.pluginBinDir, dOuter.binDir, dOuter.pluginBinDir, userBin)
+			assertPathOnce(t, gotSubPath3, dInner.binDir, dInner.pluginBinDir, dMid.binDir, dMid.pluginBinDir, dOuter.binDir, dOuter.pluginBinDir)
+		})
 	}
-	if !strings.Contains(out3, "SHARED=inner") {
-		t.Fatalf("three-level: expected innermost `shared` to win, got %q", out3)
+}
+
+func TestPluginCliEnv_PathsWithSpaces(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "my home dir")
+	if err := os.MkdirAll(home, 0o755); err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(out3, "SUB=inner") {
-		t.Fatalf("three-level: expected sub-bash `shared` to resolve to inner, got %q", out3)
+	userBin := filepath.Join(home, "user bin")
+	if err := os.MkdirAll(userBin, 0o755); err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(out3, "MID="+filepath.Join(dMid.pluginBinDir, "mid-only")) {
-		t.Fatalf("three-level: expected mid-only command to work, got %q", out3)
+	userEnv := filepath.Join(home, "user env.sh")
+	userEnvBody := "PATH=" + shellQuote(userBin) + "\"${PATH:+:$PATH}\"\nexport PATH\n"
+	if err := os.WriteFile(userEnv, []byte(userEnvBody), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(out3, "OUTER="+filepath.Join(dOuter.pluginBinDir, "outer-only")) {
-		t.Fatalf("three-level: expected outer-only command to work, got %q", out3)
+	baseEnv := []string{
+		"PATH=/usr/bin:/bin",
+		"HOME=" + home,
+		"BASH_ENV=" + userEnv,
 	}
-	if !strings.Contains(out3, "REMOTE_CLI:"+dInner.sockPath+":plugin-cli inner-only hi") {
-		t.Fatalf("three-level: expected `inner-only` to invoke inner cli, got %q", out3)
+	dOuter := newTestDaemonWithEnv(t, home, "gw-outer", "v-outer", baseEnv)
+	dInner := newTestDaemonWithEnv(t, home, "gw-inner", "v-inner", dOuter.agentEnv(nil, nil))
+
+	cmd := exec.Command("/bin/bash", "-c", "printf 'PATH=%s\\n' \"$PATH\"")
+	cmd.Env = dInner.agentEnv(nil, nil)
+	outBytes, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("bash -c with spaced paths failed: %v (out=%q)", err, string(outBytes))
 	}
-	for _, line := range strings.Split(out3, "\n") {
+	var gotPath string
+	for _, line := range strings.Split(string(outBytes), "\n") {
 		if p, ok := strings.CutPrefix(line, "PATH="); ok {
-			assertPathOrder(t, p, dInner.binDir, dInner.pluginBinDir, dMid.binDir, dMid.pluginBinDir, dOuter.binDir, dOuter.pluginBinDir, userBin)
+			gotPath = p
 		}
 	}
+	assertPathOrder(t, gotPath, dInner.binDir, dInner.pluginBinDir, dOuter.binDir, dOuter.pluginBinDir, userBin)
+	assertPathOnce(t, gotPath, dInner.binDir, dInner.pluginBinDir, dOuter.binDir, dOuter.pluginBinDir)
 }
 
 func TestPluginCliEnv_NestedInsideLegacyOuterEnv(t *testing.T) {

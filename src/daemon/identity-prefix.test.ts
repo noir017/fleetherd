@@ -85,6 +85,8 @@ function rig(kind: ConversationKind) {
     conversationTitle: () => undefined,
     titlePinned: () => false,
     setConversationTitle: () => {},
+    reconnectStalls: () => 0,
+    setReconnectStalls: () => {},
   } as never);
 
   let n = 0;
