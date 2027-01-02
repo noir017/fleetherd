@@ -80,7 +80,6 @@ type App struct {
 	dutyBusy        bool
 	dutyActiveBatch string
 	dutyBatchCount  int
-	dutyNeedsReset  bool
 	pausedAll       bool
 	dutyControl     string
 	patrolTriggerID string
@@ -405,7 +404,6 @@ func (a *App) onPrimaryTopicReady(ctx context.Context) {
 	}
 	a.replayPendingPrimaryInbounds(ctx)
 	a.flushPendingNotifications(ctx)
-	a.syncExistingDutyTopic(ctx)
 	_, _ = a.drainDutyQueue(ctx, 0)
 }
 

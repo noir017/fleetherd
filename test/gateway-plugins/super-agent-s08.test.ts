@@ -716,10 +716,10 @@ describe('Super Agent S08 primary topic reply & behavioral instructions E2E', ()
       // Patrol picks up the new delegated ordinary topic messages and wakes duty.
       const patrol1 = (await h.callAction('duty.patrol', {})) as { woke: boolean };
       expect(patrol1.woke).toBe(true);
-      await waitUntil(() => h.convStore.listManaged('super-agent').some((r) => r.record.managed?.key === 'duty'));
+      await waitUntil(() => h.convStore.listManaged('super-agent').some((r) => r.record.managed?.key.startsWith('duty:')));
       const dutyTopicId = h.convStore
         .listManaged('super-agent')
-        .find((r) => r.record.managed?.key === 'duty')!.conversationId as ConversationId;
+        .find((r) => r.record.managed?.key.startsWith('duty:'))!.conversationId as ConversationId;
       await waitUntil(() => h.turns.filter((t) => t.conversationId === dutyTopicId).length === 1);
       await waitUntil(() => h.registry.isBusy(dutyTopicId) === false);
       const dutyTurn1 = h.turns.find((t) => t.conversationId === dutyTopicId)!;
@@ -816,9 +816,13 @@ describe('Super Agent S08 primary topic reply & behavioral instructions E2E', ()
       h.appendHistory(watchTopicId, 'user', 'new patrol event 2 after v1', Date.now() + 2000);
       const patrol2 = (await h.callAction('duty.patrol', {})) as { woke: boolean };
       expect(patrol2).toMatchObject({ woke: true });
-      await waitUntil(() => h.turns.filter((t) => t.conversationId === dutyTopicId).length === 2);
-      await waitUntil(() => h.registry.isBusy(dutyTopicId) === false);
-      expect(h.turns.filter((t) => t.conversationId === dutyTopicId)[1]!.prompt).toContain(v1Rule);
+      const nextDuty = () =>
+        h.convStore
+          .listManaged('super-agent')
+          .find((r) => r.record.managed?.key.startsWith('duty:') && r.conversationId !== dutyTopicId)?.conversationId;
+      await waitUntil(() => h.turns.some((t) => t.conversationId === nextDuty()));
+      expect(h.turns.find((t) => t.conversationId === nextDuty())!.prompt).toContain(v1Rule);
+      expect(h.turns.filter((t) => t.conversationId === dutyTopicId)).toHaveLength(1);
 
       // 7. Rollback to v0 restores default instructions in `plugins instructions` and delivers them again.
       const rb = (await h.manage(

@@ -7,6 +7,7 @@ import type { ButtonSpec, PlatformAdapter } from '../../platform/adapter.js';
 import type { ButtonInteraction, ConversationId, InboundMessage, MessageRef } from '../../types.js';
 import { ConversationStore } from '../conversation-store.js';
 import { HistoryStore, READ_CHAR_BUDGET, type HistoryTurnReply } from '../../history/store.js';
+import { isSuperAgentDutyTopic } from './duty-topics.js';
 import { createPluginCapabilityRegistry } from './capabilities.js';
 import { PluginEventBus } from './events.js';
 import { PluginOperationLedger } from './operations.js';
@@ -138,7 +139,8 @@ function makeHarness(opts: {
       const address = { channel: openOpts.channel, thread };
       const baseTitle = openOpts.title ?? openOpts.managed.key;
       const title =
-        openOpts.managed.pluginId === 'super-agent' && openOpts.managed.role === 'primary'
+        (openOpts.managed.pluginId === 'super-agent' && openOpts.managed.role === 'primary') ||
+        isSuperAgentDutyTopic(openOpts.managed.pluginId, openOpts.managed.key)
           ? baseTitle
           : `[${openOpts.agentId}] ${baseTitle}`;
       const ok = store.setManaged(key, openOpts.agentId, openOpts.managed, {
@@ -1419,5 +1421,21 @@ describe('PluginTopicManager (B02, B03, B16 gateway half)', () => {
     expect(h.store.managedOf(legacyDutyId)?.parentTopicId).toBeUndefined();
     expect(h.store.managedOf(legacyDutyId)?.userPromoted).toBe(true);
     expect(h.fake.reparented.length).toBe(reparentCountBefore);
+  });
+
+  it('titles a duty topic of one batch as the plugin says, without the agent, until a person renames it', async () => {
+    const h = makeHarness({ dir: mkDir(), readyPlugins: new Set(['super-agent']), authorizer: () => ({ decision: 'allow' }) });
+    const open = (operationId: string, title: string) =>
+      h.callAs('super-agent', TOPICS_METHODS.open, { operationId, key: 'duty:batch-1', agentId: 'agent-a', title }) as Promise<{
+        topic: { topicId: string };
+      }>;
+
+    const { topic } = await open('op-duty-1', '值班 10:30');
+    await open('op-duty-2', '值班 10:30 · 无新通知');
+    expect(h.store.conversationTitle(topic.topicId)).toBe('值班 10:30 · 无新通知');
+
+    h.store.setConversationTitle(topic.topicId, 'agent-a', '留着看', true);
+    await open('op-duty-3', '值班 10:30 · 2 条通知');
+    expect(h.store.conversationTitle(topic.topicId)).toBe('留着看');
   });
 });

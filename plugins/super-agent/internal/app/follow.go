@@ -75,7 +75,7 @@ func (a *App) isInternalManagedTopic(ctx context.Context, topicID string) bool {
 	if topicID == "" {
 		return false
 	}
-	if dutyID := a.currentDutyTopicID(); dutyID != "" && store.SameTopicID(topicID, dutyID) {
+	if a.isDutyTopic(ctx, topicID) {
 		return true
 	}
 	if st, err := a.requireStore(); err == nil {
@@ -137,10 +137,7 @@ func (a *App) actionTasksDelegate(ctx context.Context, raw json.RawMessage, call
 
 	agentID := firstNonEmpty(in.AgentID, in.Agent)
 	callerTopic := firstNonEmpty(callCtx.Conversation, callCtx.Topic)
-	fromDuty := false
-	if dutyID := a.currentDutyTopicID(); dutyID != "" && callerTopic != "" && store.SameTopicID(callerTopic, dutyID) {
-		fromDuty = true
-	}
+	fromDuty := a.isDutyTopic(ctx, callerTopic)
 	reportSource := callerTopic
 	if a.isInternalManagedTopic(ctx, reportSource) {
 		reportSource = a.primaryTopicID()

@@ -179,7 +179,7 @@ The Go plugin queues matching events and deduplicates them by event ID. Periodic
 
 **Each time the duty agent wakes, it handles one batch of pending work in a fresh session.** Even two batches about the same issue seconds apart start with separate contexts. The plugin needs no reuse rules based on elapsed time, relatedness, turn count, cache status or token usage. A check that finds nothing to assess skips the model call.
 
-Keep the duty topic and its history. Before the next batch, replace the underlying session at a turn boundary using [ResetTopicSession](../sdk/go/topics.go). The main chat and active workers continue uninterrupted. The fresh session uses tools to read the active instructions, current batch and relevant work records, consulting original sources as needed. The duty agent records decisions, evidence and open items as it works. The next batch can continue from those records without replaying the previous conversation.
+**Each batch has a topic of its own** under the main topic, titled with its start time and outcome. One that told the user nothing is archived as soon as it is done; one with a notice follows the archive delay, and the notice links to it. A failed topic is used again by the next batch with a fresh session, so an agent that keeps failing does not pile them up. Pausing or taking over the current batch’s topic holds the batches after it too. The main chat and active workers continue uninterrupted. The fresh session uses tools to read the active instructions, current batch and relevant work records, consulting original sources as needed. The duty agent records decisions, evidence and open items as it works. The next batch can continue from those records without replaying the previous conversation.
 
 ### Presence
 

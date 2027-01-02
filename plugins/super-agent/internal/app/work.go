@@ -996,6 +996,7 @@ func (a *App) sweepDueArchives(ctx context.Context, nowMs int64) []string {
 		return nil
 	}
 	defer a.syncArchiveSweepTrigger(ctx)
+	a.sweepDutyTopics(ctx, nowMs)
 	due, err := st.ListDueArchiveWorkSessions(ctx, nowMs)
 	if err != nil || len(due) == 0 {
 		return nil
@@ -1137,6 +1138,13 @@ func (a *App) syncTopicsFromGateway(ctx context.Context) int {
 	synced := 0
 	for _, topic := range topics {
 		if topic.Role != sdk.ManagedTopicRoleWork {
+			continue
+		}
+		if isDutyTopicKey(topic.Key) {
+			// Duty is not background work. Up to 4.22 it was recorded as such, and held one of the places for good.
+			if err := st.DeleteWorkSession(ctx, topic.Key); err != nil {
+				a.logf("drop work session of duty topic %s failed: %v", topic.TopicID, err)
+			}
 			continue
 		}
 		ws, found, err := st.GetWorkSession(ctx, topic.Key)

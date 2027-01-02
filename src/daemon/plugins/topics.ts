@@ -51,6 +51,7 @@ import {
   type PluginCapabilityRegistry,
   type PluginCapabilitySpec,
 } from './capabilities.js';
+import { isSuperAgentDutyTopic } from './duty-topics.js';
 import type { PluginEvent, PluginEventBus } from './events.js';
 import { localizedTextSchema } from './manifest.js';
 import { PROTOCOL_ERROR_CODES } from './protocol.js';
@@ -886,7 +887,7 @@ function buildWorkManagedRecord(
   validatedTools?: readonly string[]
 ): ManagedTopicRecord {
   const managedTitle =
-    pluginId === 'super-agent' && params.key === 'duty' ? params.title?.trim() || params.key : undefined;
+    isSuperAgentDutyTopic(pluginId, params.key) ? params.title?.trim() || params.key : undefined;
   return {
     pluginId,
     key: params.key,
@@ -1658,7 +1659,7 @@ export class PluginTopicManager {
     cur: ManagedTopicRecord,
     params: z.infer<typeof OpenParamsSchema>
   ): Promise<string | undefined> {
-    if (cur.pluginId !== 'super-agent' || cur.key !== 'duty') return cur.managedTitle;
+    if (!isSuperAgentDutyTopic(cur.pluginId, cur.key)) return cur.managedTitle;
     if (!isPluginManagedDutyTitle(existing.record.title, cur, existing.record.agent)) {
       return cur.managedTitle;
     }
@@ -3424,7 +3425,8 @@ export class PluginTopicManager {
     text: string
   ): Promise<'sent' | 'unavailable'> {
     const title = notifyTitle?.trim() || 'Super Agent';
-    const body = text.length > 240 ? `${text.slice(0, 239)}…` : text;
+    const plain = text.replace(/\[([^\]\n]+)\]\([^)\s]*\)/g, '$1');
+    const body = plain.length > 240 ? `${plain.slice(0, 239)}…` : plain;
     try {
       const sent = this.deps.sendUrgentPush
         ? await this.deps.sendUrgentPush({ platform: target.platform, address: target.address, title, body })

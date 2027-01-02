@@ -298,10 +298,11 @@ function createIsolatedS04Gateway(dir: string, startIso = '2026-12-28T00:00:00.0
     sendManagedMessage: async (opts) => {
       appendHistory(opts.key, 'user', opts.text);
       const managed = convStore.managedOf(opts.key);
-      if (managed?.key === 'duty') {
+      if (managed?.key.startsWith('duty:')) {
         dutyCalls.push({ topicId: opts.key, text: opts.text, generation: generationSeq });
         busyDuty = true;
-        topicManager.onTurnStarted(opts.key);
+        // As in the gateway, the turn starts once the message is handed over.
+        setImmediate(() => topicManager.onTurnStarted(opts.key));
         const complete = () => {
           busyDuty = false;
           appendHistory(opts.key, 'agent', `handled batch #${dutyCalls.length}`);
@@ -326,11 +327,11 @@ function createIsolatedS04Gateway(dir: string, startIso = '2026-12-28T00:00:00.0
     },
     isBusy: (key) => {
       const managed = convStore.managedOf(key);
-      return managed?.key === 'duty' ? busyDuty : false;
+      return managed?.key.startsWith('duty:') ? busyDuty : false;
     },
     hasActiveWork: (key) => {
       const managed = convStore.managedOf(key);
-      return managed?.key === 'duty' ? busyDuty : false;
+      return managed?.key.startsWith('duty:') ? busyDuty : false;
     },
     createOrdinaryTopic: (opts) => registry.createOrdinaryTopic(opts),
     resolveTopicTarget: (ref) => registry.resolveTopicTarget(ref),
@@ -491,11 +492,10 @@ describe('S04 super-agent automated duty, alerts, and review scheduling', () => 
       expect(gw.dutyCalls.length).toBe(0);
 
       // 2) Busy-time events wait in queue without interrupting or spawning a 2nd concurrent duty session;
-      //    next batch rotates the duty session via topics.reset.
+      //    next batch gets a topic, and so a session, of its own.
       gw.setHoldDuty(true);
       gw.topicManager.onTurnEnded(ord.key, { kind: 'failed', error: new Error('build exit 1') });
       await waitUntil(() => gw.dutyCalls.length === 1);
-      expect(gw.resetCalls.length).toBe(0); // first batch does not need prior reset
 
       // While duty is busy, push a schedule.failed and another non-quota failure.
       gw.triggerManager.publishScheduleFailed({
@@ -515,12 +515,17 @@ describe('S04 super-agent automated duty, alerts, and review scheduling', () => 
       // Still only 1 concurrent duty session — never interrupted, never spawned a 2nd one.
       expect(gw.dutyCalls.length).toBe(1);
 
-      // Release Batch 1 -> duty rotates session (topics.reset) and drains Batch 2 with both queued events.
+      // Release Batch 1 -> Batch 2 drains both queued events in a new topic under the primary one.
       gw.setHoldDuty(false);
       gw.releaseNextDuty();
       await waitUntil(() => gw.dutyCalls.length === 2);
-      expect(gw.resetCalls.length).toBe(1);
-      expect(gw.dutyCalls[1]!.generation).toBe(1);
+      expect(gw.resetCalls.length).toBe(0);
+      const [batch1, batch2] = gw.dutyCalls.map((c) => c.topicId);
+      expect(batch2).not.toBe(batch1);
+      expect(gw.convStore.managedOf(batch2!)?.parentTopicId).toBe(gw.convStore.managedOf(batch1!)?.parentTopicId);
+      // Batch 1 told the user nothing: its title says so, and it is put away.
+      await waitUntil(() => gw.convStore.managedOf(batch1!)?.visibility === 'collapsed');
+      expect(gw.convStore.conversationTitle(batch1!)).toMatch(/^值班 \d\d:\d\d · 无新通知$/);
       expect(gw.dutyCalls[1]!.text).toContain('nightly-sync');
       expect(gw.dutyCalls[1]!.text).toContain('lint exit 1');
       // Wait for Batch 2 to settle.
@@ -556,7 +561,7 @@ describe('S04 super-agent automated duty, alerts, and review scheduling', () => 
 
       await callAction('work.resume_all', { reason: 'maintenance done' });
       await waitUntil(() => gw.dutyCalls.length === callsBeforePause + 1);
-      expect(gw.resetCalls.length).toBe(2);
+      expect(new Set(gw.dutyCalls.map((c) => c.topicId)).size).toBe(gw.dutyCalls.length);
       await waitUntil(async () => !(await callAction<{ duty: { busy: boolean } }>('duty.status')).duty.busy);
 
       // 4) Notification tiers + duplicate merge + Web Push + push unavailable fallback.

@@ -310,7 +310,7 @@ function createIsolatedS13Gateway(dir: string) {
           const pluginId = managed?.pluginId ?? '';
           tm.onTurnStarted(opts.key);
 
-          if (pluginId === 'super-agent' && managed?.key === 'duty') {
+          if (pluginId === 'super-agent' && managed?.key.startsWith('duty:')) {
             const batchRec: DutyBatchRecord = {
               topicId: opts.key,
               text: opts.text,
