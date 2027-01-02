@@ -107,6 +107,9 @@ plugins:
         "default": true
       }
     ],
+    "settingGroups": [
+      { "name": "巡检与通知", "collapsed": true }
+    ],
     "commands": [
       {
         "id": "brief.now",
@@ -159,6 +162,7 @@ plugins:
 | `capabilities.required` | 否 | 插件必需的能力名数组，无重复，格式为 `^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$`。清单校验只检查写法，网关是否支持在握手阶段协商。 |
 | `capabilities.optional` | 否 | 同格式的可选能力名数组，无重复，且不能与 `required` 中的能力重叠。 |
 | `contributes.settings` | 否 | 声明式设置数组，每项 `key`（`^[a-z][a-z0-9._-]{0,63}$`）须唯一，详见下表。 |
+| `contributes.settingGroups` | 否 | 可选的设置分组展示配置数组（`{ name, collapsed? }`）。`name` 须唯一且与 `contributes.settings` 使用的分组名（或省略 `group` 时的 `"基础设置"`）匹配；设为 `collapsed: true` 的分组在 WebUI 中默认折叠，未声明的分组默认展开。 |
 | `contributes.commands` | 否 | 命令声明数组，每项包含唯一 `id`（`^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$`）、必填 `title`（`LocalizedText`）和可选 `description`（`LocalizedText`）。 |
 | `contributes.topicSection` | 否 | 声明插件有自己的页面列出托管会话，话题列表因此不再显示其中已停止的。目前支持 `"iterate"`，没停止的归入「迭代」一段。 |
 | `services.provides` | 否 | 插件对外提供的服务数组，每项包含唯一 `id`（小写点分段，不允许大写或空格）、完整 SemVer `version`、非空 `title`（`LocalizedText`），以及可选的 `actions`（唯一 `id`、`title` 为 `LocalizedText`、布尔值 `effect` 表示是否有副作用）和 `events`（唯一 `id`、`title` 为 `LocalizedText`）。 |
@@ -182,6 +186,8 @@ WebUI 会按当前界面语言即时解析（精确匹配 → 逐级去子标签
 ### 声明式设置（`contributes.settings[]`）
 
 每条设置包含 `key`、`title`、可选 `description`、可选 `group`（1 到 40 个字的分组显示名；省略时归入「基础设置」，同组内按清单声明顺序排列）、可选 `secret`（`boolean`）和 `type`：
+
+若希望某个分组在 WebUI 设置页默认折叠，可在 `contributes.settingGroups` 中添加一项，包含唯一的 `name`（须与 `contributes.settings` 声明的分组默认文案或省略 `group` 时的 `"基础设置"` 一致）和 `"collapsed": true`（见上方完整清单示例）。未声明的分组默认保持展开；折叠态在组标题右侧展示摘要（全布尔组显示开启项数，其余显示默认或已改项数），组内项校验或保存失败时会自动展开并定位错误。
 
 | `type` | 允许的附加字段 | 约束 |
 |---|---|---|

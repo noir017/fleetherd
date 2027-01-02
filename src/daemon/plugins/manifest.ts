@@ -4,6 +4,7 @@ import path from 'node:path';
 import { MANAGED_TOPIC_SECTIONS } from '../../platform/workbench.js';
 import { z } from 'zod';
 import {
+  defaultLocalizedText,
   isValidLocaleKey,
   type LocalizedText,
   type LocalizedTextMap,
@@ -994,6 +995,43 @@ export const GatewayPluginServicesSchema = z
   })
   .strict();
 
+const GatewayPluginSettingGroupSchema = z
+  .object({
+    name: z
+      .string()
+      .trim()
+      .min(1, `setting group must be 1 to ${SETTING_GROUP_MAX_LENGTH} characters`)
+      .max(SETTING_GROUP_MAX_LENGTH, `setting group must be 1 to ${SETTING_GROUP_MAX_LENGTH} characters`),
+    collapsed: z.boolean().optional(),
+  })
+  .strict();
+
+function validateSettingGroups(
+  contributes: {
+    readonly settings?: readonly { readonly group?: LocalizedText }[];
+    readonly settingGroups?: readonly { readonly name: string; readonly collapsed?: boolean }[];
+  },
+  ctx: z.RefinementCtx
+): void {
+  if (!contributes.settingGroups || contributes.settingGroups.length === 0) return;
+  const declaredGroups = new Set(
+    (contributes.settings ?? []).map((s) =>
+      s.group === undefined ? DEFAULT_SETTING_GROUP : defaultLocalizedText(s.group)
+    )
+  );
+  for (let i = 0; i < contributes.settingGroups.length; i++) {
+    const entry = contributes.settingGroups[i]!;
+    if (!declaredGroups.has(entry.name)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['settingGroups', i, 'name'],
+        message: `setting group "${entry.name}" does not match any declared setting group`,
+      });
+      return;
+    }
+  }
+}
+
 const ContributesSchema = z
   .object({
     settings: z
@@ -1007,6 +1045,20 @@ const ContributesSchema = z
             return;
           }
           seen.add(key);
+        }
+      })
+      .optional(),
+    settingGroups: z
+      .array(GatewayPluginSettingGroupSchema)
+      .superRefine((items, ctx) => {
+        const seen = new Set<string>();
+        for (let i = 0; i < items.length; i++) {
+          const name = items[i]!.name;
+          if (seen.has(name)) {
+            ctx.addIssue({ code: 'custom', path: [i, 'name'], message: `duplicate setting group "${name}"` });
+            return;
+          }
+          seen.add(name);
         }
       })
       .optional(),
@@ -1056,6 +1108,7 @@ const ContributesSchema = z
   })
   .strict()
   .superRefine((contributes, ctx) => {
+    validateSettingGroups(contributes, ctx);
     const declaredActions = new Set((contributes.sessionActions ?? []).map((a) => a.id));
     if (contributes.tools && contributes.tools.length > 0) {
       for (let i = 0; i < contributes.tools.length; i++) {
@@ -1144,6 +1197,7 @@ export const GatewayPluginManifestSchema = z
 
 export type GatewayPluginManifest = z.infer<typeof GatewayPluginManifestSchema>;
 export type GatewayPluginSetting = z.infer<typeof GatewayPluginSettingSchema>;
+export type GatewayPluginSettingGroupDecl = z.infer<typeof GatewayPluginSettingGroupSchema>;
 export type GatewayPluginListField = z.infer<typeof GatewayPluginListFieldSchema>;
 export type GatewayPluginListSetting = z.infer<typeof ListSettingSchema>;
 export type GatewayPluginCommand = z.infer<typeof GatewayPluginCommandSchema>;

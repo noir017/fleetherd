@@ -198,6 +198,13 @@ func (t *Tx) FinishAction(ctx context.Context, id, state string, result any, due
 	return mustOne(res, err)
 }
 
+// ReleaseAction returns a running action to ready without counting the attempt.
+func (t *Tx) ReleaseAction(ctx context.Context, id string) error {
+	res, err := t.tx.ExecContext(ctx, `UPDATE actions SET state = ?, attempts = MAX(attempts - 1, 0), updated_at = ? WHERE id = ?`,
+		ActionReady, t.now, id)
+	return mustOne(res, err)
+}
+
 // RunningToReady puts back what was under way when the plugin stopped, to be checked before it is tried again.
 func (s *Store) RunningToReady(ctx context.Context) error {
 	_, err := s.db.ExecContext(ctx, "UPDATE actions SET state = ? WHERE state = ?", ActionReady, ActionRunning)
