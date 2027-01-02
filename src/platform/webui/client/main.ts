@@ -15,8 +15,8 @@ import { createStatusNotifyBridge } from './features/status/notify-bridge.js';
 import type { StatusPluginError } from './features/status/types.js';
 import { TERMINAL_TOGGLE_COMMAND } from './features/terminal/plugin.js';
 import type { LocalBubbleMessage } from './features/topic/composer/index.js';
-import { createDraftStore, NEW_TOPIC_DRAFT, NEW_TOPIC_KEY_PREFIX } from './features/topic/composer/drafts.js';
-import { withCurrentWorkdir, type WorkdirMkdirRequest } from './components/workdirpicker/index.js';
+import { createDraftStore } from './features/topic/composer/drafts.js';
+import type { WorkdirMkdirRequest } from './components/workdirpicker/index.js';
 import type { ComposerAttachment, ComposerTopicStatusBridge } from './features/topic/composer/types.js';
 import { createUnsentStore } from './features/topic/composer/unsent.js';
 import {
@@ -25,24 +25,20 @@ import {
   type TopicEditorHandle,
   type TopicEditorToolDescriptor,
 } from './features/topic/editor/index.js';
-import { LaunchCache, type LaunchSnapshot } from './features/topic/launch-cache.js';
+import { LaunchCache } from './features/topic/launch-cache.js';
 import { stClock } from './features/topic/status/index.js';
 import { offlineMarks } from './components/agentpicker/index.js';
 import type { AskFormDrafts } from './features/topic/transcript/ask-form.js';
 import type {
   HandoffAction,
   LaunchChoice,
-  TranscriptDeps,
   TranscriptMessage,
-  WorkdirScreen,
 } from './features/topic/transcript/index.js';
 import type { FilesPanelBookmark } from '../../workbench.js';
-import { LOCAL_HOST } from './features/files/helpers.js';
-import type { FilesPluginDeps, TopicAgentPlace } from './features/files/types.js';
+import type { FilesPluginDeps } from './features/files/types.js';
 import { xhrUpload } from './features/files/upload.js';
 import { isBeforeLoaded, type TopicSnapshotPayload } from './features/topics/index.js';
-import type { HistoryReadResponse } from './features/history/helpers.js';
-import { subtreeOf, waitingTopics } from './features/topics/tree.js';
+import { subtreeOf } from './features/topics/tree.js';
 import { createSkillSearchesSource } from './features/skills/searches-source.js';
 import {
   CMD_GATEWAY_PLUGINS_OPEN_VIEW,
@@ -82,7 +78,7 @@ import {
   createStreamClient,
   type StreamEventPayload,
 } from './services/stream.js';
-import { mountWorkbench, type OpenEditorRequest, type WorkbenchShell } from './workbench/shell.js';
+import { mountWorkbench, type WorkbenchShell } from './workbench/shell.js';
 import { isSoloWindow, openSoloWindow, soloWindowTitle } from './workbench/solo-window.js';
 import {
   MAIN_PANEL_ID,
@@ -95,7 +91,6 @@ import {
   type AppRuntime,
   type AppState,
   type CacheCoreBundle,
-  type PendingTopic,
   type TopicEditorSession,
 } from './app/state.js';
 import {
@@ -119,17 +114,8 @@ import {
   visibleTopicIds,
 } from './app/sessions.js';
 import {
-  cacheWorkdirScreen,
   deleteTopic,
-  draftSession,
-  dropDraft,
-  isUnusedNew,
-  leaveDraft,
-  listView,
   listedTopics,
-  paintTopicList,
-  pendingLaunch,
-  pendingWorkdir,
   shownTopics,
   waitingCount,
 } from './app/drafts.js';
@@ -141,22 +127,44 @@ import {
   countLoadedMessages,
   currentTopicUrl,
   enterSession,
-  findPinnedTopicPanel,
   finishSessionResume,
   jumpToMessage,
-  leaveSessionTopic,
   loadOlderPage,
   maybeFillShortViewport,
   switchTopic,
   syncOlderIndicator,
 } from './app/navigation.js';
+import {
+  browseLaunchWorkdir,
+  createTopicWorkdir,
+  handleLaunchShown,
+  maybeRefreshLaunch,
+  pickLaunchWorkdir,
+  refreshLaunch,
+  refreshLaunchAgents,
+  refreshLaunchWorkdir,
+  selectLaunchAgent,
+  wireLaunchRefresh,
+} from './app/launch.js';
+import {
+  buildDecisionDeps,
+  buildHandoffDraft,
+  createTopic,
+  discardDraft,
+  goToWaiting,
+  historyOf,
+  keepReadingGone,
+  openBookmark,
+  openDraft,
+  openDraftTopicAt,
+  openTalk,
+  openTopicOrDraft,
+  sendFromDraft,
+  topicAgentPlaces,
+} from './app/new-topic.js';
 
 const READER_OPEN_COMMAND = 'reader.open';
 const READER_OPEN_IMAGE_COMMAND = 'reader.openImage';
-/** How often an open page checks whether its launch snapshot is an hour old (`maybeRefreshLaunch`). */
-const LAUNCH_CHECK_MS = 5 * 60_000;
-/** How long an answer of `historyOf` is good for: until the page it was asked for has drawn it. */
-const HISTORY_READ_MS = 10_000;
 
 function loadCacheCore(): CacheCoreBundle {
   // eslint-disable-next-line @typescript-eslint/no-unused-expressions -- replaced at build time with CACHE_CORE
@@ -169,661 +177,6 @@ function readInitialJumpMsgId(): string {
   if (fromQuery) return fromQuery;
   const hash = location.hash;
   return hash.startsWith('#m=') ? decodeURIComponent(hash.slice(3)) : '';
-}
-
-interface CreateTopicResponse {
-  readonly id?: string;
-  readonly topic?: Topic;
-  readonly agents?: LaunchChoice;
-  readonly workdir?: WorkdirScreen;
-  readonly error?: string;
-}
-
-function beginCreateTopicView(rt: AppRuntime, prevTopic: string): void {
-  closeMobileSidebar(rt);
-  const session = mainSession(rt.state);
-  if (session) ++session.enterToken;
-  if (!prevTopic) return;
-  leaveSessionTopic(rt, session, prevTopic);
-  ensureTopicEditorOpen(rt, prevTopic);
-  const editor = mainSession(rt.state)?.editor;
-  if (!editor) return;
-  editor.els.log.replaceChildren();
-  editor.transcript?.banners.resetForTopicSwitch();
-  editor.transcript?.banners.showSkeleton();
-}
-
-function prependCreatedTopic(rt: AppRuntime, topic: Topic | undefined): void {
-  if (listCreatedTopic(rt, topic)) rt.events.emit('topic.list', { topics: toTopicInfos(rt.state.topics) });
-}
-
-function listCreatedTopic(rt: AppRuntime, topic: Topic | undefined): boolean {
-  if (!topic || rt.state.topics.some((t) => t.id === topic.id)) return false;
-  rt.state.topics = [topic, ...rt.state.topics];
-  return true;
-}
-
-function restoreAfterCreateFailure(rt: AppRuntime, prevTopic: string, message?: string): void {
-  const session = mainSession(rt.state);
-  const current = session ? session.topicId : rt.state.topic;
-  if (prevTopic && prevTopic === current) {
-    if (session) session.topicId = '';
-    rt.state.topic = '';
-    switchTopic(rt, prevTopic);
-  }
-  const editor = mainSession(rt.state)?.editor;
-  if (message && editor) {
-    editor.els.noteEl.textContent = message;
-  }
-}
-
-function applyCreatedTopicDraft(rt: AppRuntime, id: string, draft: string | undefined): void {
-  if (!draft) return;
-  const editor = mainSession(rt.state)?.editor;
-  if (editor?.composer) {
-    editor.composer.seedDraft(id, draft);
-  } else {
-    editor?.insertIntoComposer(draft);
-  }
-}
-
-interface CreateTopicSeed {
-  readonly text?: string;
-  readonly draft?: string;
-  readonly agent?: string;
-  readonly cwd?: string;
-  readonly onError?: (err: string) => void;
-}
-
-function buildCreateTopicBody(seed?: CreateTopicSeed): Record<string, string> {
-  const body: Record<string, string> = {};
-  if (seed?.agent) body.agent = seed.agent;
-  if (seed?.cwd) body.cwd = seed.cwd;
-  return body;
-}
-
-function finishCreatedTopic(
-  rt: AppRuntime,
-  id: string,
-  prevTopic: string,
-  data: CreateTopicResponse,
-  draft: string | undefined,
-): void {
-  prependCreatedTopic(rt, data.topic);
-  switchTopic(rt, id, {
-    fresh: true,
-    alreadyLeft: Boolean(prevTopic),
-    ...(data.agents ? { launch: data.agents } : {}),
-    ...(data.workdir ? { workdir: data.workdir } : {}),
-  });
-  applyCreatedTopicDraft(rt, id, draft);
-}
-
-/**
- * Open a new topic at once: the editor shows an empty, untitled topic (a draft) with the launcher
- * drawn from the cache, the list shows its row, and the server is asked for it in the background
- * (`openDraft`) — nothing waits on that answer. False when there is no editor to show it in, and the
- * caller opens one on the server instead.
- */
-function openDraftTopic(rt: AppRuntime): boolean {
-  const current = mainSession(rt.state);
-  // An empty new topic is already in front: + has nothing to add, but tries again one not opened.
-  if (current && isUnusedNew(rt, current)) {
-    closeMobileSidebar(rt);
-    if (isDraft(current) && !current.pending.opening) void openDraft(rt, current.pending);
-    return true;
-  }
-  const pending: PendingTopic = { key: `${NEW_TOPIC_KEY_PREFIX}${Math.random().toString(36).slice(2, 10)}`, at: Date.now() };
-  rt.state.drafts = [pending, ...rt.state.drafts];
-  if (!showDraft(rt, pending)) {
-    rt.state.drafts = rt.state.drafts.filter((d) => d !== pending);
-    return false;
-  }
-  void openDraft(rt, pending);
-  paintTopicList(rt);
-  return true;
-}
-
-/** A new topic with its agent and folder chosen already, as if picked in its launcher. */
-function openDraftTopicAt(rt: AppRuntime, at: { readonly agent?: string; readonly cwd: string }): void {
-  const pending: PendingTopic = {
-    key: `${NEW_TOPIC_KEY_PREFIX}${Math.random().toString(36).slice(2, 10)}`,
-    at: Date.now(),
-    ...(at.agent ? { agent: at.agent } : {}),
-    cwd: at.cwd,
-  };
-  rt.state.drafts = [pending, ...rt.state.drafts];
-  if (!showDraft(rt, pending)) {
-    rt.state.drafts = rt.state.drafts.filter((d) => d !== pending);
-    void createTopic(rt, at);
-    return;
-  }
-  void openDraft(rt, pending);
-  paintTopicList(rt);
-}
-
-/** The agents a new topic can start with: the default one, the active topic's, then the rest. */
-function topicAgentPlaces(rt: AppRuntime): TopicAgentPlace[] | null {
-  const { launchCache: cache, topic } = rt.state;
-  const agents = cache.agents();
-  if (!agents) return null;
-  const ids = [agents.current, topicById(rt.state, topic)?.agent?.id, ...agents.groups.flatMap((g) => g.agents.map((a) => a.id))];
-  const out: TopicAgentPlace[] = [];
-  for (const id of new Set(ids)) {
-    const root = id ? cache.screen(id) : undefined;
-    if (id && root?.root) out.push({ id, host: root.host ?? LOCAL_HOST, root: root.root });
-  }
-  return out;
-}
-
-/** A bookmark picked outside the file window: the window comes up there, and a file opens as well. */
-function openBookmark(rt: AppRuntime, b: FilesPanelBookmark): void {
-  const { host, path } = b;
-  rt.shell.views.reveal('files');
-  void rt.commands.execute('files.revealInTree', { host, path, ...(b.kind === 'file' ? {} : { enter: true }) });
-  if (b.kind === 'file') void rt.commands.execute('files.openFile', { host, path });
-}
-
-/** Put the draft `pending` in the main editor, leaving whatever it showed. False with no editor. */
-function showDraft(rt: AppRuntime, pending: PendingTopic): boolean {
-  const current = mainSession(rt.state);
-  closeMobileSidebar(rt);
-  if (current) {
-    ++current.enterToken;
-    if (current.topicId) leaveSessionTopic(rt, current, current.topicId);
-    else if (isDraft(current)) leaveDraft(rt, current);
-    resetSessionView(current, '');
-  }
-  ensureTopicEditorOpen(rt, '');
-  const session = mainSession(rt.state);
-  if (!session?.editor) return false;
-  if (session !== current) {
-    ++session.enterToken;
-    resetSessionView(session, '');
-  }
-  // The stream stays on the topic left, so the list goes on updating; nothing of it is drawn here.
-  session.pending = pending;
-  rt.events.emit('topic.active', { id: '', topic: undefined });
-  const composer = session.editor.composer;
-  if (composer && !composer.hasDraft(pending.key) && composer.hasDraft(NEW_TOPIC_DRAFT)) {
-    composer.moveDraft(NEW_TOPIC_DRAFT, pending.key);
-  }
-  composer?.loadDraft(pending.key);
-  drawDraftLauncher(rt, session);
-  if (pending.agent) {
-    session.editor.status?.onAgentChosen(pending.agent);
-    session.editor.status?.peekOptions();
-  }
-  return true;
-}
-
-/**
- * The draft's launcher from the cache, as its choices left it; placeholder blocks until the first
- * snapshot is here. `late`: drawn over those placeholders once it is.
- */
-function drawDraftLauncher(rt: AppRuntime, session: TopicEditorSession, late = false): void {
-  const cache = rt.state.launchCache;
-  const banners = session.editor?.transcript?.banners;
-  if (late) banners?.clearSkeleton();
-  else banners?.resetForTopicSwitch();
-  if (!cache.known()) {
-    banners?.showSkeleton();
-    const token = session.enterToken;
-    void refreshLaunch(rt).then((ok) => {
-      // Not to be had: an empty new topic still takes a message, which the default agent answers.
-      if (!ok && token === session.enterToken && isDraft(session)) session.editor?.transcript?.banners.clearSkeleton();
-    });
-    return;
-  }
-  const agents = cache.agents();
-  const launch = agents && session.pending ? pendingLaunch(agents, session.pending) : agents;
-  session.launch = launch;
-  const root = launch ? cache.screen(launch.current) : undefined;
-  const cwd = session.pending?.cwd;
-  session.seedWorkdir = root ? withCurrentWorkdir(root, cwd ?? (root.root || root.browsing)) : null;
-  banners?.syncLaunch(Boolean(launch));
-}
-
-/** The row's Discard: the draft goes, and a topic opened for it meanwhile with it. */
-function discardDraft(rt: AppRuntime, key: string): void {
-  const pending = rt.state.drafts.find((d) => d.key === key);
-  if (!pending) return;
-  const session = mainSession(rt.state);
-  pending.dropped = true;
-  if (session?.pending !== pending) {
-    dropDraft(rt, pending);
-    paintTopicList(rt);
-    return;
-  }
-  const back = topicById(rt.state, rt.state.topic)?.id ?? rt.state.topics[0]?.id;
-  if (back) {
-    if (findPinnedTopicPanel(rt, back)) {
-      dropDraft(rt, pending);
-      rt.shell.dock.removePanel(MAIN_PANEL_ID);
-    }
-    switchTopic(rt, back);
-    return;
-  }
-  dropDraft(rt, pending);
-  resetSessionView(session, '');
-  openDraftTopic(rt);
-}
-
-/** A tap on a draft's row: shown again, and opened again if the last try failed. */
-function openDraftRow(rt: AppRuntime, key: string): void {
-  const pending = rt.state.drafts.find((d) => d.key === key);
-  if (!pending) return;
-  if (mainSession(rt.state)?.pending === pending) {
-    closeMobileSidebar(rt);
-    return;
-  }
-  if (!showDraft(rt, pending)) return;
-  void openDraft(rt, pending);
-  paintTopicList(rt);
-}
-
-/** Open a topic where it waits for the person: at its last line, wherever the reading was left. */
-function goToWaiting(rt: AppRuntime, id: string): void {
-  if (!topicById(rt.state, id)) return;
-  closeMobileSidebar(rt);
-  const open = sessionsForTopic(rt.state, id)[0];
-  const scroll = () => (open ?? mainSession(rt.state))?.editor?.transcript?.scroll;
-  scroll()?.forgetView(id);
-  const here = Boolean(open);
-  switchTopic(rt, id);
-  if (here) scroll()?.toBottom();
-}
-
-/** The card under a proposal: what it asks of the page (transcript/decision-card.ts). */
-function buildDecisionDeps(rt: AppRuntime): NonNullable<TranscriptDeps['decision']> {
-  return {
-    isAnswering: (id) => sessionsForTopic(rt.state, id).some((s) => Boolean(s.editor?.composer?.isAnswering(id))),
-    notNow: async (topic, at) => {
-      const ok = await post('api/seen', { topic, notNow: at }, 1).then((r) => r.ok, () => false);
-      if (!ok) rt.shell.notify(tr('decide.notNowFailed'));
-      return ok;
-    },
-    othersWaiting: (id) => waitingTopics(listView(rt)).filter((t) => t.id !== id).length,
-    goNext: (id) => void rt.commands.execute('topics.nextWaiting', id),
-  };
-}
-
-/**
- * What a topic's history says, kept for a moment: whether there is anything to open is asked first,
- * and the page that then opens takes the same answer.
- */
-function historyOf(rt: AppRuntime, id: string): Promise<HistoryReadResponse> {
-  const { historyReads } = rt.state;
-  const asked = historyReads.get(id) ?? rt.api.getJson<HistoryReadResponse>(`/api/history/read?topic=${encodeURIComponent(id)}`);
-  if (!historyReads.has(id)) {
-    historyReads.set(id, asked);
-    asked.then(
-      () => setTimeout(() => historyReads.delete(id), HISTORY_READ_MS),
-      () => historyReads.delete(id),
-    );
-  }
-  return asked;
-}
-
-/** The topic, or once it was deleted what was said there, read-only. Nothing when the history has nothing. */
-async function openTalk(
-  rt: AppRuntime,
-  id: string,
-  title?: string,
-  opts?: { readonly push?: boolean; readonly notifyUnavailable?: boolean },
-): Promise<void> {
-  if (topicById(rt.state, id)) return switchTopic(rt, id, opts);
-  if (!rt.boot.history) {
-    if (opts?.notifyUnavailable) rt.shell.notify(tr('topics.iterHistoryDisabled'));
-    return;
-  }
-  const fromTopic = mainSession(rt.state)?.topicId || rt.state.topic;
-  const has = await historyOf(rt, id).then(() => true, (err: unknown) => (err as { status?: unknown } | null)?.status !== 404);
-  if (!has) {
-    if (opts?.notifyUnavailable) rt.shell.notify(tr('topics.iterHistoryUnavailable'));
-    return;
-  }
-  const panelId = `history:${id}`;
-  const alreadyActive = rt.shell.dock.getActiveGroupPanel() === panelId;
-  openHistoryOf(rt, id, title);
-  if (opts?.push && !alreadyActive) {
-    const curTopic = mainSession(rt.state)?.topicId || rt.state.topic || fromTopic;
-    rt.topicHistory?.pushHistory(id, curTopic);
-  }
-}
-
-function openHistoryOf(rt: AppRuntime, topic: string, title: string | undefined, opts?: OpenEditorRequest): void {
-  rt.shell.editors.open('history', { topic, ...(title ? { title } : {}) }, { ...opts, id: `history:${topic}` });
-}
-
-/**
- * The gateway deleted a finished job's topic that is open here: whoever reads it goes on reading, now
- * from the history, in the same place. The main pane goes to `up`, behind it.
- */
-function keepReading(rt: AppRuntime, session: TopicEditorSession, topic: Topic, up: string): void {
-  const { dock } = rt.shell;
-  const { panelId } = session;
-  const group = dock.getPanel(panelId)?.group;
-  const front = group === undefined ? undefined : dock.getActiveGroupPanel(group);
-  const focused = dock.getActiveGroupPanel();
-  if (!session.pinned) switchTopic(rt, up);
-  openHistoryOf(rt, topic.id, topic.title, {
-    keepDrawers: true,
-    ...(group === undefined ? {} : { position: { group } }),
-  });
-  if (session.pinned) dock.removePanel(panelId);
-  for (const id of [front, focused]) if (id && id !== panelId) dock.getPanel(id)?.focus();
-}
-
-/**
- * After the list changed from `was`: the panes on a finished job's topic that is not in it any more,
- * unless the person deleted it here, or its iteration went with it.
- * With no list before, the page was loaded on a topic already gone, as a phone does with one it
- * dropped meanwhile: nothing here says whose that was, only the history whether there is any.
- */
-function keepReadingGone(rt: AppRuntime, was: readonly Topic[]): void {
-  const known = new Set(rt.state.topics.map((t) => t.id));
-  const main = mainSession(rt.state);
-  if (!was.length && main?.topicId && !known.has(main.topicId)) return readLost(rt, main.topicId);
-}
-
-function readLost(rt: AppRuntime, id: string): void {
-  if (!rt.boot.history) return;
-  void historyOf(rt, id).then(
-    () => {
-      const main = mainSession(rt.state);
-      const first = rt.state.topics[0];
-      if (main?.topicId === id && first) keepReading(rt, main, { id, title: '', lastAt: 0 }, first.id);
-      else openHistoryOf(rt, id, undefined);
-    },
-    () => undefined,
-  );
-}
-
-/** What the plugin API's `topics.open` and a tap on a row reach: a topic, or a draft's row. */
-function openTopicOrDraft(rt: AppRuntime, id: string): void {
-  if (id.startsWith(NEW_TOPIC_KEY_PREFIX)) openDraftRow(rt, id);
-  else switchTopic(rt, id);
-}
-
-/**
- * Open the draft on the server, with the agent and folder chosen in its launcher; the topic's id,
- * or null when it could not be opened. Asked again while it is opening, the same answer.
- */
-function openDraft(rt: AppRuntime, pending: PendingTopic): Promise<string | null> {
-  pending.opening ??= createDraftTopic(rt, pending);
-  return pending.opening;
-}
-
-interface DraftChoices {
-  readonly agent?: string;
-  readonly cwd?: string;
-}
-
-function choiceBody(c: DraftChoices): Record<string, string> {
-  return { ...(c.agent ? { agent: c.agent } : {}), ...(c.cwd ? { cwd: c.cwd } : {}) };
-}
-
-async function createDraftTopic(rt: AppRuntime, pending: PendingTopic): Promise<string | null> {
-  const sent: DraftChoices = { agent: pending.agent, cwd: pending.cwd };
-  if (pending.failed) {
-    pending.failed = false;
-    paintTopicList(rt);
-  }
-  let failure: string;
-  try {
-    const res = await post('api/topics', choiceBody(sent), 0);
-    const { id, data } = await readCreateTopic(res);
-    if (id) {
-      await settleDraftTopic(rt, pending, id, data, sent);
-      return id;
-    }
-    failure = data.error || tr('common.networkError');
-  } catch {
-    failure = tr('common.networkError');
-  }
-  pending.opening = undefined;
-  if (pending.dropped) return null;
-  pending.failed = true;
-  const shown = draftSession(rt.state, pending);
-  if (shown?.editor) shown.editor.els.noteEl.textContent = tr('topic.createFailed', { err: failure });
-  paintTopicList(rt);
-  return null;
-}
-
-/** The draft has its id: given its late choices, then shown as the topic — or kept, or deleted. */
-async function settleDraftTopic(
-  rt: AppRuntime,
-  pending: PendingTopic,
-  id: string,
-  data: CreateTopicResponse,
-  sent: DraftChoices,
-): Promise<void> {
-  if (data.agents) rt.state.launchCache.takeAgents(data.agents);
-  if (!pending.dropped) await applyLateChoices(rt, pending, id, sent);
-  rt.state.drafts = rt.state.drafts.filter((d) => d !== pending);
-  if (pending.dropped) {
-    void deleteTopic(rt, id).catch(() => undefined);
-    paintTopicList(rt);
-    return;
-  }
-  rt.state.freshTopics.add(id);
-  // Listed, adopted, then painted once: the draft's row becomes the topic's in a single paint.
-  listCreatedTopic(rt, data.topic);
-  const session = draftSession(rt.state, pending);
-  if (session) adoptDraftTopic(rt, session, id, data, pending);
-  else mainSession(rt.state)?.editor?.composer?.moveDraft(pending.key, id);
-  paintTopicList(rt);
-}
-
-/**
- * What was chosen while the topic was being opened goes to it before it is shown or sent to; a
- * refusal leaves the topic as the server has it, and says why.
- */
-async function applyLateChoices(rt: AppRuntime, pending: PendingTopic, id: string, sent: DraftChoices): Promise<void> {
-  let applied = sent;
-  while (!pending.dropped && (pending.agent !== applied.agent || pending.cwd !== applied.cwd)) {
-    const want: DraftChoices = { agent: pending.agent, cwd: pending.cwd };
-    const refusal = await post('api/topics/setup', { topic: id, ...choiceBody(want) }, 1)
-      .then((r) =>
-        r
-          .json()
-          .catch(() => ({}))
-          .then((j: { ok?: boolean; error?: string }) => (r.ok && j.ok ? '' : j.error || tr('common.networkError'))),
-      )
-      .catch(() => tr('common.networkError'));
-    if (refusal) {
-      pending.agent = applied.agent;
-      pending.cwd = applied.cwd;
-      const shown = draftSession(rt.state, pending);
-      if (shown?.editor) shown.editor.els.noteEl.textContent = refusal;
-      return;
-    }
-    applied = want;
-  }
-}
-
-/** The launcher the adopted topic starts with: the draft's, with its choices and the folders on screen. */
-function adoptedLaunch(
-  session: TopicEditorSession,
-  data: CreateTopicResponse,
-  pending: PendingTopic,
-): { launch?: LaunchChoice; workdir?: WorkdirScreen } {
-  const base = data.agents ?? session.launch;
-  if (!base) return {};
-  const launch = pendingLaunch(base, pending);
-  const shown = session.editor?.transcript?.banners.getLaunchWorkdir() ?? null;
-  const workdir = pendingWorkdir(launch.current, pending, shown, data.workdir);
-  return workdir ? { launch, workdir } : { launch };
-}
-
-/**
- * The draft on screen is the topic `id` now, and nothing the person sees or is doing changes: the
- * launcher, the box (its text, caret and focus), a menu left open and the tab in front stay as
- * they are. Only what they belong to moves to the id, and the stream follows it unannounced. Not
- * `switchTopic`: that clears the transcript, reloads the box and brings the editor forward.
- */
-function adoptDraftTopic(
-  rt: AppRuntime,
-  session: TopicEditorSession,
-  id: string,
-  data: CreateTopicResponse,
-  pending: PendingTopic,
-): void {
-  const editor = session.editor;
-  const seeded = adoptedLaunch(session, data, pending);
-  // The box is the draft's text: a copy kept under the key would only come back over it later.
-  editor?.composer?.forgetTopic(pending.key);
-  session.topicId = id;
-  session.pending = null;
-  session.synced = true;
-  session.entering = false;
-  editor?.adoptTopicId(id);
-  rt.shell.editors.open('topic', { topicId: id }, { id: session.panelId, activate: false, keepDrawers: true });
-  adoptLaunch(rt, session, id, seeded, Boolean(pending.agent || pending.cwd));
-  editor?.status?.carryDraft(id);
-  editor?.status?.paintStatus();
-  if (session.panelId === MAIN_PANEL_ID) rt.topicHistory?.replace(id);
-  if (focusedSession(rt.state) === session) {
-    rt.state.topic = id;
-    rt.readsService.markTopicFromList(id, rt.state.topics);
-    rt.readsService.reportSeen();
-    rt.events.emit('topic.active', { id, topic: topicById(rt.state, id) as unknown as TopicInfo | undefined });
-  }
-  rt.streamClient.clearLastEventId(id);
-  rt.streamClient.retarget(rt.state.sessions.size > 1);
-}
-
-/**
- * The adopted topic's launcher: the one on screen, redrawn only if the gateway's answer differs from
- * it (a refused choice, a list changed meanwhile); drawn now if only placeholders were up.
- */
-function adoptLaunch(
-  rt: AppRuntime,
-  session: TopicEditorSession,
-  id: string,
-  seeded: { launch?: LaunchChoice; workdir?: WorkdirScreen },
-  chosen: boolean,
-): void {
-  const banners = session.editor?.transcript?.banners;
-  if (!seeded.launch) {
-    banners?.clearSkeleton();
-    return;
-  }
-  session.launch = seeded.launch;
-  if (chosen) {
-    // What the page chose is what a sync of the topic keeps (mergeSyncLaunch).
-    session.launchSetupTopic = id;
-    session.launchSetupSeq = Math.max(1, session.launchSetupSeq);
-  }
-  if (!banners?.hasLaunch() && seeded.workdir) {
-    cacheWorkdirScreen(rt.state, seeded.workdir);
-    session.seedWorkdir = seeded.workdir;
-  }
-  // Not over a message already sent from it (`holdSend`): the launcher only tops an empty topic.
-  banners?.syncEmptyNote();
-}
-
-/** The draft's first send: shown at once (`holdSend`), sent once its topic is open. */
-async function sendFromDraft(rt: AppRuntime, session: TopicEditorSession): Promise<void> {
-  const pending = session.pending;
-  if (!pending) return;
-  pending.sending = true;
-  const id = await openDraft(rt, pending);
-  pending.sending = false;
-  const composer = session.editor?.composer;
-  if (!composer) return;
-  if (pending.dropped) {
-    composer.takeHeld();
-    return;
-  }
-  if (id && session.topicId === id) {
-    composer.releaseHeld();
-    return;
-  }
-  if (id || session.pending !== pending) {
-    // The editor moved on before the topic opened: the message waits there as its draft.
-    const held = composer.takeHeld();
-    if (held) composer.keepDraft(id ?? pending.key, held.typed, held.files);
-    paintTopicList(rt);
-    return;
-  }
-  composer.restoreHeld();
-}
-
-function rememberLaunchAgents(rt: AppRuntime, data: CreateTopicResponse, seed?: CreateTopicSeed): void {
-  if (data.agents) rt.state.launchCache.takeAgents(data.agents);
-  else if (!seedsSetup(seed)) rt.state.launchCache.clearAgents();
-}
-
-function seedsSetup(seed?: CreateTopicSeed): boolean {
-  return Boolean(seed?.agent || seed?.cwd);
-}
-
-async function readCreateTopic(res: Response): Promise<{ id: string | undefined; data: CreateTopicResponse }> {
-  const data = (await res.json().catch(() => ({}))) as CreateTopicResponse;
-  return { id: res.ok ? (data.topic?.id ?? data.id) : undefined, data };
-}
-
-async function createTopic(rt: AppRuntime, seed?: CreateTopicSeed): Promise<boolean> {
-  if (!seed && openDraftTopic(rt)) return true;
-  if (rt.state.creatingTopic) return false;
-  rt.state.creatingTopic = true;
-  const prevTopic = mainSession(rt.state)?.topicId || rt.state.topic;
-  beginCreateTopicView(rt, prevTopic);
-  try {
-    const res = await post('api/topics', buildCreateTopicBody(seed), 0);
-    const { id, data } = await readCreateTopic(res);
-    if (!id) {
-      restoreAfterCreateFailure(rt, prevTopic, res.ok ? undefined : data.error || tr('common.networkError'));
-      if (!res.ok) seed?.onError?.(data.error || `HTTP ${res.status}`);
-      return false;
-    }
-    rememberLaunchAgents(rt, data, seed);
-    finishCreatedTopic(rt, id, prevTopic, data, seed?.draft);
-    return true;
-  } catch {
-    restoreAfterCreateFailure(rt, prevTopic, tr('common.networkError'));
-    seed?.onError?.(tr('topic.createReachErr'));
-    return false;
-  } finally {
-    rt.state.creatingTopic = false;
-  }
-}
-
-function buildHandoffDraft(
-  handoff: {
-    readonly fromAgent: string;
-    readonly sessionId: string;
-    readonly workdir?: string;
-    readonly fromTopicId?: string;
-    readonly fromTopicTitle?: string;
-  },
-  fallbackTopic: { readonly id: string; readonly title?: string } | null | undefined,
-): string {
-  const lines = [tr('msg.handoffDraftHead', { agent: handoff.fromAgent, sessionId: handoff.sessionId })];
-  if (handoff.workdir) {
-    lines.push(tr('msg.handoffDraftWorkdir', { workdir: handoff.workdir }));
-  }
-  const topicId = handoff.fromTopicId || fallbackTopic?.id;
-  const title = handoff.fromTopicTitle || fallbackTopic?.title;
-  let link: string | undefined;
-  if (topicId) {
-    const rel = `?t=${encodeURIComponent(topicId)}`;
-    try {
-      link = new URL(rel, window.location.href).href;
-    } catch {
-      link = rel;
-    }
-  }
-  if (title && link) {
-    lines.push(tr('msg.handoffDraftTopicWithLink', { title, link }));
-  } else if (link) {
-    lines.push(tr('msg.handoffDraftTopicLinkOnly', { link }));
-  } else if (title) {
-    lines.push(tr('msg.handoffDraftTopicTitleOnly', { title }));
-  }
-  return `${lines.join('\n')}\n\n`;
 }
 
 async function forkTopic(rt: AppRuntime, id: string): Promise<void> {
@@ -848,214 +201,6 @@ function buildTopicEditorDeps(rt: AppRuntime) {
   };
 }
 
-/**
- * An answer about `tid` still has its view: that topic — or, asked from a new topic (`tid` ''), the
- * same one since given its id, which keeps the view (`adoptDraftTopic` leaves `enterToken`).
- */
-function answersFor(session: TopicEditorSession, tid: string, token: number): boolean {
-  return session.topicId === tid || (!tid && token === session.enterToken);
-}
-
-/** A folder listing for the launcher; `tid` '' is a draft, whose folders are asked for by agent alone. */
-function loadLaunchWorkdirs(
-  rt: AppRuntime,
-  session: TopicEditorSession,
-  tid: string,
-  agentId: string,
-  opts?: {
-    readonly dir?: string;
-    readonly atRoot?: boolean;
-    readonly refresh?: boolean;
-    readonly preserveOnError?: boolean;
-  },
-): void {
-  const seq = ++session.launchWdSeq;
-  const token = session.enterToken;
-  const params = new URLSearchParams({ ...(tid ? { t: tid } : {}), agent: agentId });
-  if (opts?.dir) params.set('dir', opts.dir);
-  if (opts?.atRoot) params.set('root', '1');
-  if (opts?.refresh) params.set('refresh', '1');
-  const here = (): boolean => seq === session.launchWdSeq && token === session.enterToken && answersFor(session, tid, token);
-  void pageFetch(`api/topics/workdirs?${params.toString()}`, { credentials: 'same-origin' })
-    .then((r) => (r.ok ? (r.json() as Promise<WorkdirScreen>) : null))
-    .then((screen) => {
-      if (screen && typeof screen.browsing === 'string' && !screen.error) {
-        cacheWorkdirScreen(rt.state, screen, Boolean(opts?.atRoot));
-      }
-      if (!here()) return;
-      const banners = session.editor?.transcript?.banners;
-      if (screen && typeof screen.browsing === 'string') {
-        banners?.setLaunchWorkdir(screen, false);
-      } else if (opts?.preserveOnError) {
-        banners?.setLaunchWorkdirError(tr('common.networkError'));
-      } else {
-        banners?.setLaunchWorkdir(null, false);
-      }
-    })
-    .catch(() => {
-      if (!here()) return;
-      const banners = session.editor?.transcript?.banners;
-      if (opts?.preserveOnError) banners?.setLaunchWorkdirError(tr('common.networkError'));
-      else banners?.setLaunchWorkdir(null, false);
-    });
-}
-
-function handleLaunchShown(rt: AppRuntime, session: TopicEditorSession, tid: string, agentId: string): void {
-  if (!tid && !session.pending) return;
-  const banners = session.editor?.transcript?.banners;
-  const seeded = session.seedWorkdir;
-  session.seedWorkdir = null;
-  if (seeded && seeded.agentId === agentId) {
-    banners?.setLaunchWorkdir(seeded, false);
-    return;
-  }
-  const cached = rt.state.launchCache.screen(agentId);
-  if (cached && showCachedRoot(rt, session, tid, cached)) return;
-  // Never listed (its host did not answer the last snapshot): the one time it is asked for.
-  loadLaunchWorkdirs(rt, session, tid, agentId, cached ? { preserveOnError: true } : undefined);
-}
-
-/** Draw an agent's cached root for this topic; false when the topic's own folder still has to be asked for. */
-function showCachedRoot(rt: AppRuntime, session: TopicEditorSession, tid: string, cached: WorkdirScreen): boolean {
-  const knownCwd = tid ? topicById(rt.state, tid)?.dir?.path : undefined;
-  session.editor?.transcript?.banners.setLaunchWorkdir(withCurrentWorkdir(cached, knownCwd || cached.root || cached.browsing), false);
-  // A folder chosen earlier that the topic list has not named: only the server knows which.
-  return !tid || Boolean(knownCwd) || !session.launch?.cwdChosen;
-}
-
-/** An agent's folders in the launcher: from the cache when listed before, else fetched once. */
-function showAgentWorkdir(rt: AppRuntime, session: TopicEditorSession, tid: string, agentId: string): void {
-  const banners = session.editor?.transcript?.banners;
-  const cached = rt.state.launchCache.screen(agentId);
-  if (cached) {
-    banners?.setLaunchWorkdir(withCurrentWorkdir(cached, cached.root || cached.browsing), false);
-    return;
-  }
-  banners?.setLaunchWorkdir(null, true);
-  loadLaunchWorkdirs(rt, session, tid, agentId, { atRoot: true });
-}
-
-function rollbackAgentChoice(
-  session: TopicEditorSession,
-  els: TopicEditorElements,
-  prevLaunch: LaunchChoice | null,
-  prevScreen: WorkdirScreen | null,
-  errorMsg: string,
-): void {
-  ++session.launchWdSeq;
-  const banners = session.editor?.transcript?.banners;
-  if (prevLaunch && session.launch) {
-    session.launch = prevLaunch;
-    banners?.setLaunchAgent(prevLaunch.current, { fold: Boolean(prevLaunch.agentChosen) });
-  }
-  if (prevScreen) banners?.setLaunchWorkdir(prevScreen, false);
-  else banners?.setLaunchWorkdir(null, false);
-  session.editor?.status?.clearAgentChoice(prevLaunch?.agentChosen ? prevLaunch.current : undefined);
-  els.noteEl.textContent = errorMsg;
-}
-
-function selectLaunchAgent(
-  rt: AppRuntime,
-  session: TopicEditorSession,
-  els: TopicEditorElements,
-  tid: string,
-  agentId: string,
-): void {
-  const banners = session.editor?.transcript?.banners;
-  const prevLaunch = session.launch;
-  const prevScreen = banners?.getLaunchWorkdir() ?? null;
-  const sameAgent = prevLaunch?.current === agentId;
-  const pending = isDraft(session) ? session.pending : null;
-  // A draft only remembers the choice; it goes to the server when the topic is opened.
-  if (pending) {
-    pending.agent = agentId;
-    pending.cwd = undefined;
-  }
-
-  if (session.launch) session.launch = { ...session.launch, current: agentId, agentChosen: true };
-  banners?.setLaunchAgent(agentId, { fold: true });
-  session.editor?.status?.onAgentChosen(agentId);
-  // Re-confirming the agent already shown keeps its folders as they are.
-  if (!(sameAgent && prevScreen?.agentId === agentId)) showAgentWorkdir(rt, session, tid, agentId);
-
-  if (pending) {
-    session.editor?.status?.peekOptions();
-    paintTopicList(rt);
-    return;
-  }
-  const setupSeq = ++session.launchSetupSeq;
-  session.launchSetupTopic = tid;
-  void post('api/topics/setup', { topic: tid, agent: agentId }, 1)
-    .then((r) => r.json().then((j: { ok?: boolean; agent?: string; cwd?: string; error?: string }) => ({ r, j })))
-    .then(({ r, j }) => {
-      if (session.topicId !== tid || setupSeq !== session.launchSetupSeq) return;
-      if (!r.ok || !j.ok) {
-        rollbackAgentChoice(session, els, prevLaunch, prevScreen, j.error || tr('common.networkError'));
-        return;
-      }
-      if (j.cwd) banners?.setLaunchCwd(j.cwd);
-      session.editor?.status?.peekOptions();
-    })
-    .catch(() => {
-      if (session.topicId !== tid || setupSeq !== session.launchSetupSeq) return;
-      rollbackAgentChoice(session, els, prevLaunch, prevScreen, tr('common.networkError'));
-    });
-}
-
-function browseLaunchWorkdir(rt: AppRuntime, session: TopicEditorSession, tid: string, dir: string): void {
-  const agentId = session.launch?.current;
-  if (!agentId || (!tid && !session.pending)) return;
-  const banners = session.editor?.transcript?.banners;
-  const cached = rt.state.launchCache.screen(agentId, dir);
-  if (cached) {
-    const cwd = banners?.getLaunchWorkdir()?.current || cached.root || cached.browsing;
-    banners?.setLaunchWorkdir(withCurrentWorkdir(cached, cwd), false);
-    return;
-  }
-  banners?.setLaunchWorkdir(null, true);
-  loadLaunchWorkdirs(rt, session, tid, agentId, { dir });
-}
-
-function refreshLaunchWorkdir(rt: AppRuntime, session: TopicEditorSession, tid: string, dir: string): void {
-  const agentId = session.launch?.current;
-  if (!agentId || (!tid && !session.pending)) return;
-  session.editor?.transcript?.banners.setLaunchWorkdir(null, true);
-  loadLaunchWorkdirs(rt, session, tid, agentId, { dir, refresh: true, preserveOnError: true });
-}
-
-/**
- * Ask the gateway for its launch snapshot (`GET /api/launch`) and keep it. `force` (the launcher's
- * refresh) has it listed afresh and forgets every folder the page had; otherwise the gateway answers
- * from its own copy while that is under an hour old. One ask at a time unless forced.
- */
-function refreshLaunch(rt: AppRuntime, force = false): Promise<boolean> {
-  const { state } = rt;
-  if (state.launchFetch && !force) return state.launchFetch;
-  const asked = pageFetch(`api/launch${force ? '?refresh=1' : ''}`, { credentials: 'same-origin', cache: 'no-store' })
-    .then((r) => (r.ok ? (r.json() as Promise<LaunchSnapshot>) : null))
-    .then((snap) => {
-      if (!snap || !Array.isArray(snap.roots)) return false;
-      if (force) state.launchCache.clearScreens();
-      state.launchCache.takeSnapshot(snap, Date.now());
-      const main = mainSession(state);
-      // A draft opened before any snapshot was here is drawn now.
-      if (isDraft(main) && !main.launch && !main.editor?.transcript?.banners.hasLaunch()) drawDraftLauncher(rt, main, true);
-      return true;
-    })
-    .catch(() => false)
-    .finally(() => {
-      if (state.launchFetch === asked) state.launchFetch = null;
-    });
-  state.launchFetch = asked;
-  return asked;
-}
-
-/** The hourly ask: only from a page someone has in front of them, and only for a copy an hour old. */
-function maybeRefreshLaunch(rt: AppRuntime): void {
-  if (!rt.state.bootstrapped || document.visibilityState === 'hidden') return;
-  if (rt.state.launchCache.isStale(Date.now())) void refreshLaunch(rt);
-}
-
 function wireTopicHistory(rt: AppRuntime): void {
   rt.topicHistory = new TopicHistory({
     win: window,
@@ -1073,168 +218,6 @@ function wireTopicHistory(rt: AppRuntime): void {
       if (rt.shell.dock.getPanel(panelId)) rt.shell.dock.removePanel(panelId);
     },
   });
-}
-
-function wireLaunchRefresh(rt: AppRuntime): void {
-  document.addEventListener('visibilitychange', () => maybeRefreshLaunch(rt));
-  setInterval(() => maybeRefreshLaunch(rt), LAUNCH_CHECK_MS);
-}
-
-/**
- * The agent card's refresh: the gateway lists every agent and starting folder again, and every
- * folder the page had is forgotten; the one on screen is shown afresh. With the folder card's own
- * refresh, the only time the launcher asks for what it has already been shown.
- */
-function refreshLaunchAgents(rt: AppRuntime, session: TopicEditorSession, els: TopicEditorElements, tid: string): void {
-  const banners = session.editor?.transcript?.banners;
-  const token = session.enterToken;
-  banners?.setLaunchAgentsBusy(true);
-  void refreshLaunch(rt, true).then((ok) => {
-    if (token !== session.enterToken) return;
-    session.editor?.transcript?.banners.setLaunchAgentsBusy(false);
-    if (!ok) {
-      els.noteEl.textContent = tr('common.networkError');
-      return;
-    }
-    const agents = rt.state.launchCache.agents();
-    if (session.launch && agents) {
-      const { agentChosen, cwdChosen, current } = session.launch;
-      session.launch = { ...agents, current, ...(agentChosen ? { agentChosen } : {}), ...(cwdChosen ? { cwdChosen } : {}) };
-      session.editor?.transcript?.banners.syncLaunch(true);
-    }
-    showRefreshedWorkdir(rt, session, tid);
-  });
-}
-
-/** After a refresh, the folder on screen as listed now: the starting folder from the snapshot, any other asked for. */
-function showRefreshedWorkdir(rt: AppRuntime, session: TopicEditorSession, tid: string): void {
-  const banners = session.editor?.transcript?.banners;
-  const shown = banners?.getLaunchWorkdir();
-  const agentId = session.launch?.current;
-  if (!shown || !agentId || shown.agentId !== agentId) return;
-  const root = rt.state.launchCache.screen(agentId);
-  if (root && root.browsing === shown.browsing) {
-    banners?.setLaunchWorkdir(withCurrentWorkdir(root, shown.current || root.root || root.browsing), false);
-    return;
-  }
-  refreshLaunchWorkdir(rt, session, tid, shown.browsing);
-}
-
-function setMkdirBusy(picker: HTMLElement, busy: boolean, error?: string): void {
-  const input = picker.querySelector<HTMLInputElement>('.wd-mkdir-input');
-  const submit = picker.querySelector<HTMLButtonElement>('button[data-wd-mkdir-submit]');
-  const err = picker.querySelector<HTMLElement>('.wd-mkdir-err');
-  if (input) input.disabled = busy;
-  if (submit) {
-    submit.disabled = busy;
-    submit.textContent = busy ? tr('workdir.creating') : tr('workdir.create');
-  }
-  if (err) {
-    err.textContent = error ?? '';
-    err.hidden = !error;
-  }
-}
-
-function invalidateWorkdirCache(state: AppState, agentId: string, dir: string): void {
-  state.launchCache.dropScreen(agentId, dir);
-}
-
-function createTopicWorkdir(
-  rt: AppRuntime,
-  session: TopicEditorSession,
-  tid: string,
-  req: WorkdirMkdirRequest,
-): void {
-  if (!tid && !isDraft(session)) return;
-  const seq = req.mode === 'launch' ? ++session.launchWdSeq : 0;
-  const token = session.enterToken;
-  setMkdirBusy(req.picker, true);
-  const body = { ...(tid ? { topic: tid } : {}), agent: req.agentId, dir: req.dir, name: req.name };
-  void post('api/topics/workdirs/mkdir', body, 1)
-    .then((r) =>
-      r
-        .json()
-        .catch(() => ({}))
-        .then((j: { ok?: boolean; path?: string; screen?: WorkdirScreen; error?: string }) => ({ r, j })),
-    )
-    .then(({ r, j }) => {
-      if (!answersFor(session, tid, token)) return;
-      if (req.mode === 'launch' && seq !== session.launchWdSeq) return;
-      if (!r.ok || !j.ok) {
-        setMkdirBusy(req.picker, false, j.error || tr('common.networkError'));
-        req.picker.querySelector<HTMLInputElement>('.wd-mkdir-input')?.focus();
-        return;
-      }
-      invalidateWorkdirCache(rt.state, req.agentId, req.dir);
-      if (req.mode === 'launch' && j.screen && typeof j.screen.browsing === 'string') {
-        cacheWorkdirScreen(rt.state, j.screen);
-        session.editor?.transcript?.banners.setLaunchWorkdir(j.screen, false);
-        return;
-      }
-      setMkdirBusy(req.picker, false);
-      const bar = req.picker.querySelector<HTMLElement>('.wd-mkdir');
-      if (bar) bar.hidden = true;
-      const input = req.picker.querySelector<HTMLInputElement>('.wd-mkdir-input');
-      if (input) input.value = '';
-      req.picker.querySelector<HTMLButtonElement>('button.wd-refresh')?.click();
-    })
-    .catch(() => {
-      if (!answersFor(session, tid, token)) return;
-      if (req.mode === 'launch' && seq !== session.launchWdSeq) return;
-      setMkdirBusy(req.picker, false, tr('common.networkError'));
-      req.picker.querySelector<HTMLInputElement>('.wd-mkdir-input')?.focus();
-    });
-}
-
-/** A draft only remembers the folder; it goes to the server with the agent when the topic is opened. */
-function pickDraftWorkdir(session: TopicEditorSession & { pending: PendingTopic }, agentId: string, cwd: string): void {
-  const sameAgent = session.pending.agent === agentId;
-  session.pending.agent = agentId;
-  session.pending.cwd = cwd;
-  if (session.launch) session.launch = { ...session.launch, agentChosen: true, cwdChosen: true };
-  session.editor?.transcript?.banners.setLaunchCwd(cwd, { fold: true });
-  // The strip already reads this agent: picking its folder changes nothing there.
-  if (sameAgent) return;
-  session.editor?.status?.onAgentChosen(agentId);
-  session.editor?.status?.peekOptions();
-}
-
-function pickLaunchWorkdir(
-  rt: AppRuntime,
-  session: TopicEditorSession,
-  els: TopicEditorElements,
-  tid: string,
-  cwd: string,
-): void {
-  const agentId = session.launch?.current;
-  if (!agentId || (!tid && !session.pending)) return;
-  // Cancel any in-flight background directory refresh so it cannot overwrite the chosen path.
-  ++session.launchWdSeq;
-  if (isDraft(session)) {
-    pickDraftWorkdir(session, agentId, cwd);
-    paintTopicList(rt);
-    return;
-  }
-  if (session.launch) session.launch = { ...session.launch, agentChosen: true, cwdChosen: true };
-  session.editor?.transcript?.banners.setLaunchCwd(cwd, { fold: true });
-  session.editor?.status?.onAgentChosen(agentId);
-  const setupSeq = ++session.launchSetupSeq;
-  session.launchSetupTopic = tid;
-  void post('api/topics/setup', { topic: tid, agent: agentId, cwd }, 1)
-    .then((r) => r.json().then((j: { ok?: boolean; agent?: string; cwd?: string; error?: string }) => ({ r, j })))
-    .then(({ r, j }) => {
-      if (session.topicId !== tid || setupSeq !== session.launchSetupSeq) return;
-      if (!r.ok || !j.ok) {
-        els.noteEl.textContent = j.error || tr('common.networkError');
-        return;
-      }
-      if (j.cwd) session.editor?.transcript?.banners.setLaunchCwd(j.cwd);
-      session.editor?.status?.peekOptions();
-    })
-    .catch(() => {
-      if (session.topicId !== tid || setupSeq !== session.launchSetupSeq) return;
-      els.noteEl.textContent = tr('common.networkError');
-    });
 }
 
 const formDrafts: AskFormDrafts = new Map();
