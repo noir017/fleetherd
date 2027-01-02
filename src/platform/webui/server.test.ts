@@ -4468,8 +4468,69 @@ describe('WebServer: a turn’s changes', () => {
 
   it('is behind the session like every other route', async () => {
     const { base, topic } = await boot();
-    for (const path of ['/api/turn-changes/status?t=' + topic + '&turn=1', '/api/turn-changes/file?t=' + topic + '&turn=1&path=a']) {
+    for (const path of [
+      '/api/turn-changes/turns?t=' + topic,
+      '/api/turn-changes/status?t=' + topic + '&turn=1',
+      '/api/turn-changes/file?t=' + topic + '&turn=1&path=a',
+    ]) {
       expect((await fetch(`${base}${path}`)).status, path).toBe(401);
+    }
+  });
+
+  it('lists turn summaries, forwards numeric root index, and rejects arbitrary path root params', async () => {
+    const { base, room, topic } = await boot();
+    const cookie = await signIn(base);
+    const asked: string[] = [];
+    const summary = {
+      ok: true as const,
+      turns: [
+        {
+          turn: 2,
+          at: 200,
+          files: 2,
+          additions: 5,
+          deletions: 1,
+          roots: [
+            { index: 0, name: 'repo-a', root: '/repo-a', branch: 'main', files: 1, additions: 3, deletions: 1, committed: false },
+            { index: 1, name: 'repo-b', root: '/repo-b', branch: 'feat', files: 1, additions: 2, deletions: 0, committed: true },
+          ],
+        },
+      ],
+    };
+    room.useTurnChanges({
+      status: async (_ref, turn, root) => {
+        asked.push(`status:${turn}:${root ?? 'default'}`);
+        return status;
+      },
+      file: async (_ref, turn, p, root) => {
+        asked.push(`file:${turn}:${p}:${root ?? 'default'}`);
+        return file;
+      },
+      list: () => summary,
+    });
+
+    const turnsRes = await fetch(`${base}/api/turn-changes/turns?t=${topic}`, { headers: { cookie } });
+    expect(turnsRes.status).toBe(200);
+    expect(await turnsRes.json()).toEqual(summary);
+
+    expect((await fetch(`${base}/api/turn-changes/turns`, { headers: { cookie } })).status).toBe(400);
+    expect((await fetch(`${base}/api/turn-changes/turns?t=zzzz`, { headers: { cookie } })).status).toBe(400);
+
+    const st = await fetch(`${base}/api/turn-changes/status?t=${topic}&turn=2&root=1`, { headers: { cookie } });
+    expect(st.status).toBe(200);
+    const f = await fetch(`${base}/api/turn-changes/file?t=${topic}&turn=2&path=src/a.ts&root=1`, { headers: { cookie } });
+    expect(f.status).toBe(200);
+    expect(asked).toEqual(['status:2:1', 'file:2:src/a.ts:1']);
+
+    // Arbitrary paths, negative indices, or non-integers are rejected with 400.
+    for (const bad of [
+      `/api/turn-changes/status?t=${topic}&turn=2&root=/etc/passwd`,
+      `/api/turn-changes/status?t=${topic}&turn=2&root=-1`,
+      `/api/turn-changes/status?t=${topic}&turn=2&root=../other`,
+      `/api/turn-changes/file?t=${topic}&turn=2&path=src/a.ts&root=/etc/passwd`,
+      `/api/turn-changes/file?t=${topic}&turn=2&path=src/a.ts&root=abc`,
+    ]) {
+      expect((await fetch(`${base}${bad}`, { headers: { cookie } })).status, bad).toBe(400);
     }
   });
 });

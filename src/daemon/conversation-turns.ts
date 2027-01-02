@@ -260,6 +260,10 @@ export class ConversationTurns {
       canRewindTurn: (id, turnSeq) => this.history.canRewindTurn(id, turnSeq),
       // `start` refuses a platform with no `attachTurnChanges`, so every chat platform skips it.
       turnChangesStart: (id, ref, platform, address) => ctx.turnChanges.start(id, ref, platform, address),
+      turnChangesToolStart: (handle, id, ref, platform, address, input) =>
+        ctx.turnChanges.observeToolStart(handle, { id, ref, platform, address }, input),
+      turnChangesToolFinish: (handle, id, ref, platform, address, input) =>
+        ctx.turnChanges.observeToolFinish(handle, { id, ref, platform, address }, input),
       turnChangesEnd: (handle) => ctx.turnChanges.finish(handle),
     };
   }
