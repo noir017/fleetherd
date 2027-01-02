@@ -107,6 +107,9 @@ Every gateway plugin directory must contain a `fleetherd-gateway-plugin.json` fi
         "default": true
       }
     ],
+    "settingGroups": [
+      { "name": "Polling & Alerts", "collapsed": true }
+    ],
     "commands": [
       {
         "id": "brief.now",
@@ -159,6 +162,7 @@ Every gateway plugin directory must contain a `fleetherd-gateway-plugin.json` fi
 | `capabilities.required` | No | Array of unique capability names required by the plugin. Format: `^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$`. Manifest validation checks syntax only; whether the gateway supports a capability is negotiated during handshake. |
 | `capabilities.optional` | No | Array of unique optional capability names in the same format. A capability cannot appear in both `required` and `optional`. |
 | `contributes.settings` | No | Array of declarative setting definitions with unique `key` (`^[a-z][a-z0-9._-]{0,63}$`). See below. |
+| `contributes.settingGroups` | No | Optional array of group presentation metadata (`{ name, collapsed? }`). `name` must be unique and match a group used by `contributes.settings` (or `"基础设置"` when a setting omits `group`). Groups with `collapsed: true` start collapsed in the Web UI; undeclared groups start expanded. |
 | `contributes.commands` | No | Array of command declarations with unique `id` (`^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$`), required `title` (`LocalizedText`), and optional `description` (`LocalizedText`). |
 | `contributes.topicSection` | No | Says that the plugin lists its managed topics on a page of its own, so the topic list leaves out the stopped ones. Currently accepts `"iterate"`, which puts the others in the **Iterations** section. |
 | `services.provides` | No | Array of services this plugin exposes, with unique `id` (lowercase dot-separated segments, no uppercase or spaces), full SemVer `version`, non-empty `title` (`LocalizedText`), optional `actions` (unique `id`, `title` as `LocalizedText`, boolean `effect`), and optional `events` (unique `id`, `title` as `LocalizedText`). |
@@ -182,6 +186,8 @@ The Web UI resolves localized text against the active interface language (exact 
 ### Declarative settings (`contributes.settings[]`)
 
 Each setting declares `key`, `title`, optional `description`, optional `group` (1–40 characters display label; omitted settings fall under the default group `基础设置`, ordered by manifest order within each group), optional `secret` (`boolean`), and `type`:
+
+To make a group start collapsed in the Web UI, declare an entry in `contributes.settingGroups` with a unique `name` (matching the default text of a group declared by `contributes.settings`, or `"基础设置"` for settings without `group`) and `"collapsed": true` (see the full manifest example above). Undeclared groups remain expanded by default. Collapsed groups show a compact status summary (enabled count for all-boolean groups, or default/modified count otherwise) and auto-expand if validation or save fails for an item inside.
 
 | `type` | Allowed fields | Constraints |
 |---|---|---|
