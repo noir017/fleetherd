@@ -745,3 +745,32 @@ func TestDeliverTopicMessageParamsLocalizedJSON(t *testing.T) {
 		t.Fatalf("unexpected plain round-trip: %+v", outPlain)
 	}
 }
+
+func TestStopTopicFixtureAndRPC(t *testing.T) {
+fixturePath := filepath.Join("..", "..", "protocol", "gateway-plugins", "v1", "payloads", "topics-stop.json")
+raw, err := os.ReadFile(fixturePath)
+if err != nil {
+	t.Fatalf("read topics-stop fixture: %v", err)
+}
+var fix struct {
+	StopBySessionRequest StopTopicParams `json:"stopBySessionRequest"`
+	StopByCardRequest    StopTopicParams `json:"stopByCardRequest"`
+	StopResultStopped    StopTopicResult `json:"stopResultStopped"`
+	StopResultIdle       StopTopicResult `json:"stopResultIdle"`
+}
+if err := json.Unmarshal(raw, &fix); err != nil {
+	t.Fatalf("unmarshal topics-stop fixture: %v", err)
+}
+if fix.StopBySessionRequest.TopicID != "web:t:main:th-101" || fix.StopBySessionRequest.SessionCallToken == "" {
+	t.Fatalf("unexpected stopBySessionRequest: %+v", fix.StopBySessionRequest)
+}
+if fix.StopByCardRequest.CardActionToken == "" {
+	t.Fatalf("unexpected stopByCardRequest: %+v", fix.StopByCardRequest)
+}
+if !fix.StopResultStopped.Stopped || fix.StopResultStopped.Status != "stopped" || fix.StopResultStopped.SubAgentsStopped != 1 {
+	t.Fatalf("unexpected stopResultStopped: %+v", fix.StopResultStopped)
+}
+if fix.StopResultIdle.Stopped || fix.StopResultIdle.Status != "idle" {
+	t.Fatalf("unexpected stopResultIdle: %+v", fix.StopResultIdle)
+}
+}

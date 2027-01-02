@@ -332,8 +332,8 @@ describe('PluginTopicManager ordinary topics, incremental read, and cross-sessio
         cwd: '/repo',
         isPrivate: false,
       }),
-      deliverToTopic: async ({ text }) => {
-        delivered.push(text);
+      deliverToTopic: async ({ text, display }) => {
+        delivered.push(display ? `${text} | ${display}` : text);
         return 'started';
       },
     });
@@ -346,12 +346,19 @@ describe('PluginTopicManager ordinary topics, incremental read, and cross-sessio
     });
     currentLocale = 'en';
     await manager.deliverTopicMessage('super-agent', {
+      operationId: 'loc-3',
+      topicId: 'web:main/th-ok',
+      text: 'whole',
+      display: { default: 'one line', 'zh-CN': '一行' },
+      source: 'super-agent:duty',
+    });
+    await manager.deliverTopicMessage('super-agent', {
       operationId: 'loc-2',
       topicId: 'web:main/th-ok',
       text: { default: 'English handover', 'zh-CN': '中文交接' },
       source: 'super-agent:handover',
     });
 
-    expect(delivered).toEqual(['中文交接', 'English handover']);
+    expect(delivered).toEqual(['中文交接', 'whole | one line', 'English handover']);
   });
 });

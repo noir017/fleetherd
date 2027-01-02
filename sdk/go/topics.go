@@ -9,6 +9,8 @@ import (
 const (
 	// CapabilityTopicsManage is the capability required for managed topics and work sessions.
 	CapabilityTopicsManage = "topics.manage"
+	// CapabilityTopicsStop is the separate capability required to stop an ordinary topic's active turn.
+	CapabilityTopicsStop = "topics.stop"
 	// EventSourceGatewayTopics is the event source for managed topic and turn lifecycle events.
 	EventSourceGatewayTopics = "gateway.topics"
 
@@ -32,6 +34,7 @@ const (
 	MethodTopicsPresence       = "topics.presence"
 	MethodTopicsPermissions    = "topics.permissions"
 	MethodTopicsPermissionDecide = "topics.permission-decide"
+	MethodTopicsStop           = "topics.stop"
 
 	EventTopicInbound     = "topic.inbound"
 	EventTopicOpened      = "topic.opened"
@@ -154,6 +157,7 @@ type TopicSummary struct {
 	Generation    int                `json:"generation,omitempty"`
 	CreatedAt     int64            `json:"createdAt"`
 	PendingPermission *TopicPermissionPending `json:"pendingPermission,omitempty"`
+	ReconnectStalls   int                     `json:"reconnectStalls,omitempty"`
 }
 
 const (
@@ -678,6 +682,8 @@ type DeliverTopicMessageParams struct {
 	TopicID       string         `json:"topicId"`
 	Text          string         `json:"-"`
 	LocalizedText *LocalizedText `json:"-"`
+	// Display is what the topic's page shows in place of Text; the agent is given Text.
+	Display       *LocalizedText `json:"display,omitempty"`
 	Source        string         `json:"source"`
 	SourceTopicID string         `json:"sourceTopicId,omitempty"`
 	WorkID        string         `json:"workId,omitempty"`
@@ -690,6 +696,7 @@ type deliverTopicMessageWire struct {
 	OperationID   string        `json:"operationId,omitempty"`
 	TopicID       string        `json:"topicId"`
 	Text          LocalizedText `json:"text"`
+	Display       *LocalizedText `json:"display,omitempty"`
 	Source        string        `json:"source"`
 	SourceTopicID string        `json:"sourceTopicId,omitempty"`
 	WorkID        string        `json:"workId,omitempty"`
@@ -707,6 +714,7 @@ func (p DeliverTopicMessageParams) MarshalJSON() ([]byte, error) {
 		OperationID:   p.OperationID,
 		TopicID:       p.TopicID,
 		Text:          text,
+		Display:       p.Display,
 		Source:        p.Source,
 		SourceTopicID: p.SourceTopicID,
 		WorkID:        p.WorkID,
@@ -723,6 +731,7 @@ func (p *DeliverTopicMessageParams) UnmarshalJSON(data []byte) error {
 	}
 	p.OperationID = wire.OperationID
 	p.TopicID = wire.TopicID
+	p.Display = wire.Display
 	p.Source = wire.Source
 	p.SourceTopicID = wire.SourceTopicID
 	p.WorkID = wire.WorkID
@@ -920,4 +929,33 @@ func (p *Plugin) DecidePermission(ctx context.Context, params DecidePermissionPa
 		params.Policy = &pol
 	}
 	return callTopicRPC[DecidePermissionResult](p, ctx, MethodTopicsPermissionDecide, params, opts...)
+}
+
+// StopTopicParams requests stopping the active turn of an ordinary topic (equivalent to `/stop`).
+// Requires either SessionCallToken (from an active human-initiated chat turn) or CardActionToken
+// (from a human button click on a plugin card).
+type StopTopicParams struct {
+	OperationID      string `json:"operationId"`
+	TopicID          string `json:"topicId"`
+	Reason           string `json:"reason,omitempty"`
+	SessionCallToken string `json:"sessionCallToken,omitempty"`
+	CardActionToken  string `json:"cardActionToken,omitempty"`
+}
+
+// StopTopicResult reports whether an ordinary topic's active turn was stopped or was already idle.
+type StopTopicResult struct {
+	TopicID              string `json:"topicId"`
+	ConversationKey      string `json:"conversationKey"`
+	Status               string `json:"status"`
+	Stopped              bool   `json:"stopped"`
+	Outcome              string `json:"outcome"`
+	Actor                string `json:"actor"`
+	StoppedAt            int64  `json:"stoppedAt"`
+	SubAgentsStopped     int    `json:"subAgentsStopped,omitempty"`
+	SideQuestionsStopped int    `json:"sideQuestionsStopped,omitempty"`
+}
+
+// StopTopic stops the active turn of an ordinary topic while preserving its conversation and context.
+func (p *Plugin) StopTopic(ctx context.Context, params StopTopicParams, opts ...CallOptions) (StopTopicResult, error) {
+	return callTopicRPC[StopTopicResult](p, ctx, MethodTopicsStop, params, opts...)
 }

@@ -107,7 +107,8 @@
     "actionId": "approve",
     "actionLabel": "Approve",
     "actor": { "platform": "web", "userId": "operator" },
-    "clickedAt": "2026-12-28T00:05:00.000Z"
+    "clickedAt": "2026-12-28T00:05:00.000Z",
+    "actionToken": "cat_0123456789abcdef01234567"
   },
   "submittedEvent": {
     "cardId": "crd_fedcba9876543210",

@@ -177,6 +177,7 @@ describe('Super Agent S02 end-to-end (ordinary delegation, focus follow-up, incr
     const externalThreads = new Set<string>(['th-ext']);
     const iterThreads = new Set<string>(['th-iter']);
     let simulatedBg = 0;
+    const toldMainAgent: string[] = [];
     let failNextReportDelivery = false;
 
     const topicManager = new PluginTopicManager({
@@ -210,6 +211,7 @@ describe('Super Agent S02 end-to-end (ordinary delegation, focus follow-up, incr
           failNextReportDelivery = false;
           throw new Error('transient delivery failure');
         }
+        toldMainAgent.push(opts.text);
         return registry.deliverToTopic(opts);
       },
       isExternalTopic: (_p, a) => externalThreads.has(a.thread ?? ''),
@@ -523,7 +525,9 @@ describe('Super Agent S02 end-to-end (ordinary delegation, focus follow-up, incr
       expect(checkDone.watch.status).toBe('completed');
       const reportsAfterFirst = posted.filter((m) => m.text.includes('Task completed:')).length;
       expect(reportsAfterFirst).toBe(reportsBefore + 1);
-      expect(posted.some((m) => m.text.includes('已完成修复：改用满抖动退避并通过单元测试。'))).toBe(true);
+      // The main agent is given the whole report; the page shows one line, and then what the agent makes of it.
+      expect(toldMainAgent.some((t) => t.includes('已完成修复：改用满抖动退避并通过单元测试。'))).toBe(true);
+      expect(posted.some((m) => m.text.includes('已完成修复：改用满抖动退避并通过单元测试。'))).toBe(false);
 
       // WorkRecord Meta written during delegation must be preserved after completion update.
       const workAfter = (await callAction(

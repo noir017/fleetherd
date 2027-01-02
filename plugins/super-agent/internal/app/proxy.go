@@ -700,8 +700,7 @@ func (a *App) actionPermissionDecide(ctx context.Context, raw json.RawMessage, s
 		return nil, sdk.NewRPCError(sdk.ErrCodeInvalidParams, "mode must be duty_proxy or chat_user", nil)
 	}
 
-	dutyID := a.currentDutyTopicID()
-	isDutyCaller := dutyID != "" && (store.SameTopicID(sctx.Topic, dutyID) || store.SameTopicID(sctx.Conversation, dutyID))
+	isDutyCaller := a.isDutyTopic(ctx, sctx.Topic) || a.isDutyTopic(ctx, sctx.Conversation)
 	var isWorkCaller bool
 	if !isDutyCaller {
 		if callerTopic := firstNonEmpty(sctx.Conversation, sctx.Topic); callerTopic != "" {

@@ -40,6 +40,13 @@ func (a *App) subscribeTopicEvents(ctx context.Context) {
 	}); err != nil {
 		a.logf("subscribe %s failed: %v", sdk.EventSourceGatewayTopics, err)
 	}
+	if p.HasCapability(sdk.CapabilityUiCards) {
+		if _, err := p.Call(ctx, sdk.MethodEventsSubscribe, map[string]any{
+			"source": sdk.CardsEventSource,
+		}); err != nil {
+			a.logf("subscribe %s failed: %v", sdk.CardsEventSource, err)
+		}
+	}
 }
 
 func (a *App) handleEventsDeliver(ctx context.Context, raw json.RawMessage) (any, error) {
@@ -55,6 +62,8 @@ func (a *App) handleEventsDeliver(ctx context.Context, raw json.RawMessage) (any
 			a.handleTopicEvent(ctx, ev)
 		case sdk.TriggersEventSource:
 			a.handleTriggerEvent(ctx, ev)
+		case sdk.CardsEventSource:
+			a.handleCardEvent(ctx, ev)
 		}
 	}
 	return map[string]any{"ack": true}, nil
@@ -271,7 +280,8 @@ if ws.ResultSummary != "" {
 _, err := p.DeliverTopicMessage(ctx, sdk.DeliverTopicMessageParams{
 	OperationID:   a.nextOpID("work-report"),
 	TopicID:       primary.TopicID,
-	Text:          msg,
+	Text:          msg + "\n\n" + tellRule,
+	Display:       doneLine(firstNonEmpty(ws.Title, ws.WorkKey), ws.TopicID, status != "failed"),
 	Source:        "super-agent:work",
 	SourceTopicID: ws.TopicID,
 	WorkID:        ws.WorkKey,
@@ -375,18 +385,17 @@ func (a *App) refreshPrimaryStatus(ctx context.Context) {
 		}
 	}
 	var statusText *sdk.LocalizedText
-	if running > 0 || paused > 0 || takenOver > 0 {
-		parts := make([]string, 0, 3)
-		if running > 0 {
-			parts = append(parts, fmt.Sprintf("%d running", running))
+	var en, zh []string
+	for _, c := range []struct {
+		n      int
+		en, zh string
+	}{{running, "%d at work", "%d 件在做"}, {takenOver, "%d taken over", "%d 件由你接管"}, {paused, "%d paused", "%d 件暂停"}} {
+		if c.n > 0 {
+			en, zh = append(en, fmt.Sprintf(c.en, c.n)), append(zh, fmt.Sprintf(c.zh, c.n))
 		}
-		if takenOver > 0 {
-			parts = append(parts, fmt.Sprintf("%d taken over", takenOver))
-		}
-		if paused > 0 {
-			parts = append(parts, fmt.Sprintf("%d paused", paused))
-		}
-		lt := sdk.LocalizedText{Plain: strings.Join(parts, " · ")}
+	}
+	if len(en) > 0 {
+		lt := sdk.Localized(strings.Join(en, " · "), map[string]string{"zh-CN": strings.Join(zh, " · ")})
 		statusText = &lt
 	}
 	_, _ = p.SetTopicStatus(ctx, sdk.SetTopicStatusParams{
@@ -919,7 +928,8 @@ func (a *App) finishWorkSession(ctx context.Context, ws store.WorkSession, statu
 		if _, err := p.DeliverTopicMessage(ctx, sdk.DeliverTopicMessageParams{
 			OperationID:   a.nextOpID("work-report"),
 			TopicID:       primary.TopicID,
-			Text:          msg,
+			Text:          msg + "\n\n" + tellRule,
+			Display:       doneLine(firstNonEmpty(saved.Title, saved.WorkKey), saved.TopicID, status != "failed"),
 			Source:        "super-agent:work",
 			SourceTopicID: saved.TopicID,
 			WorkID:        saved.WorkKey,
@@ -996,6 +1006,7 @@ func (a *App) sweepDueArchives(ctx context.Context, nowMs int64) []string {
 		return nil
 	}
 	defer a.syncArchiveSweepTrigger(ctx)
+	a.sweepDutyTopics(ctx, nowMs)
 	due, err := st.ListDueArchiveWorkSessions(ctx, nowMs)
 	if err != nil || len(due) == 0 {
 		return nil
@@ -1137,6 +1148,13 @@ func (a *App) syncTopicsFromGateway(ctx context.Context) int {
 	synced := 0
 	for _, topic := range topics {
 		if topic.Role != sdk.ManagedTopicRoleWork {
+			continue
+		}
+		if isDutyTopicKey(topic.Key) {
+			// Duty is not background work. Up to 4.22 it was recorded as such, and held one of the places for good.
+			if err := st.DeleteWorkSession(ctx, topic.Key); err != nil {
+				a.logf("drop work session of duty topic %s failed: %v", topic.TopicID, err)
+			}
 			continue
 		}
 		ws, found, err := st.GetWorkSession(ctx, topic.Key)
