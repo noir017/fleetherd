@@ -2028,6 +2028,9 @@ operator's decision, not yours.
    before the first message of a new session in super-agent's primary, duty, and background work
    sessions, and once again when the active instruction version changes; never added to ordinary
    topics. The operator can view, edit, and roll back the active text.
+8. **What the Super Agent's own sessions report to its main agent** (`plugins/super-agent`, 2027-01-02): a duty
+   notice, or work that is done, followed by three sentences that say only the reply reaches the user and how to put
+   it. The topic's page shows one line in its place (`topics.deliver` `display`), with a link to where it came from.
 
 A sub-agent gets the task text it was handed — and, when one is forwarded, that heading and the reply
 under it — and nothing else; how to split a job and use the updates is the `super` skill's

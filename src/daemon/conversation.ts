@@ -1620,6 +1620,8 @@ export class ConversationRegistry {
     platform: string;
     address: ConversationAddress;
     text: string;
+    /** What the topic's page shows in place of `text`; the agent is given `text`. */
+    display?: string;
     source: string;
     workId?: string;
   }): Promise<'started' | 'queued'> {
@@ -1627,6 +1629,7 @@ export class ConversationRegistry {
     const outcome = await this.delegation.handTo(opts.key, opts.platform, opts.address, opts.text, header, {
       queue: true,
       promptText: `${header}\n\n${opts.text}`,
+      ...(opts.display ? { display: opts.display } : {}),
     });
     return outcome === 'queued' ? 'queued' : 'started';
   }

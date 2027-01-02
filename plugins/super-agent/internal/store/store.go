@@ -156,6 +156,13 @@ CREATE TABLE IF NOT EXISTS duty_topics (
 	updated_at INTEGER NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS notice_relays (
+	id TEXT PRIMARY KEY,
+	text TEXT NOT NULL,
+	title TEXT NOT NULL DEFAULT '',
+	created_at INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS duty_interventions (
 	target_key TEXT PRIMARY KEY,
 	nudge_count INTEGER NOT NULL DEFAULT 0,

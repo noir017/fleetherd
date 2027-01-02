@@ -606,6 +606,8 @@ export interface DeliverTopicMessageParams {
   readonly operationId?: string;
   readonly topicId: string;
   readonly text: LocalizedText;
+  /** What the topic's page shows in place of `text`; the agent is given `text`. */
+  readonly display?: LocalizedText;
   readonly source: string;
   readonly sourceTopicId?: string;
   readonly workId?: string;

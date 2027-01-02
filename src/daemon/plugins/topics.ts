@@ -446,6 +446,8 @@ export interface PluginTopicManagerDeps {
     platform: string;
     address: ConversationAddress;
     text: string;
+    /** What the topic's page shows in place of `text`; the agent is given `text`. */
+    display?: string;
     source: string;
     workId?: string;
   }) => Promise<'started' | 'queued'>;
@@ -811,6 +813,7 @@ const DeliverParamsSchema = z
     operationId: z.string().trim().min(1).max(128).optional(),
     topicId: z.string().trim().min(1).max(256),
     text: localizedTextSchema({ min: 1, max: 65_536 }),
+    display: localizedTextSchema({ min: 1, max: 1_000 }).optional(),
     source: z.string().trim().min(1).max(128),
     sourceTopicId: z.string().trim().min(1).max(256).optional(),
     workId: z.string().trim().min(1).max(128).optional(),
@@ -3403,6 +3406,7 @@ export class PluginTopicManager {
       platform: target.platform,
       address: target.address,
       text,
+      ...(params.display ? { display: resolveLocalizedText(params.display, this.deps.locale?.() ?? 'en') } : {}),
       source: params.source,
       ...(params.workId ? { workId: params.workId } : {}),
     });

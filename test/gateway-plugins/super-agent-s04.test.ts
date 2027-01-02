@@ -585,7 +585,11 @@ describe('S04 super-agent automated duty, alerts, and review scheduling', () => 
       });
       expect(imp1.delivered).toBe(true);
       expect(imp1.merged).toBe(false);
-      expect(gw.posted.length).toBe(postedBeforeNotify + 1);
+      // The main agent is given it, to tell the user in its own words.
+      expect(gw.posted.length).toBe(postedBeforeNotify);
+      const told = () => gw.deliveredOrdinary.filter((d) => d.source === 'super-agent:duty' && d.text.includes('CI '));
+      expect(told()).toHaveLength(1);
+      expect(told()[0]!.text).toContain('CI failed on branch');
       expect(gw.pushes.length).toBe(0);
 
       // Duplicate within 30m merge window -> merged, zero new posts or pushes.
@@ -599,7 +603,7 @@ describe('S04 super-agent automated duty, alerts, and review scheduling', () => 
       expect(imp2.delivered).toBe(false);
       expect(imp2.merged).toBe(true);
       expect(imp2.mergeCount).toBe(2);
-      expect(gw.posted.length).toBe(postedBeforeNotify + 1);
+      expect(told()).toHaveLength(1);
 
       // Urgent with Web Push available -> posts to primary + sends push.
       const urg1 = await callAction<{ delivered: boolean; pushStatus: string; fallback: boolean }>('duty.notify', {
@@ -629,10 +633,9 @@ describe('S04 super-agent automated duty, alerts, and review scheduling', () => 
 
       // 5) Quota exhaustion -> record and report ONLY; no duty wake, no nudge/retry/agent switch.
       const callsBeforeQuota = gw.dutyCalls.length;
-      const postedBeforeQuota = gw.posted.length;
       const origAgent = gw.convStore.recordOf(ord.key)?.agent;
       gw.topicManager.onTurnEnded(ord.key, { kind: 'failed', error: new Error('HTTP 429 rate_limit: quota exceeded') });
-      await waitUntil(() => gw.posted.length > postedBeforeQuota);
+      await waitUntil(() => gw.deliveredOrdinary.some((d) => d.source === 'super-agent:duty' && d.text.includes('quota exhausted')));
       expect(gw.dutyCalls.length).toBe(callsBeforeQuota);
       expect(gw.convStore.recordOf(ord.key)?.agent).toBe(origAgent);
 

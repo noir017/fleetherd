@@ -271,7 +271,8 @@ if ws.ResultSummary != "" {
 _, err := p.DeliverTopicMessage(ctx, sdk.DeliverTopicMessageParams{
 	OperationID:   a.nextOpID("work-report"),
 	TopicID:       primary.TopicID,
-	Text:          msg,
+	Text:          msg + "\n\n" + tellRule,
+	Display:       doneLine(firstNonEmpty(ws.Title, ws.WorkKey), ws.TopicID, status != "failed"),
 	Source:        "super-agent:work",
 	SourceTopicID: ws.TopicID,
 	WorkID:        ws.WorkKey,
@@ -375,18 +376,17 @@ func (a *App) refreshPrimaryStatus(ctx context.Context) {
 		}
 	}
 	var statusText *sdk.LocalizedText
-	if running > 0 || paused > 0 || takenOver > 0 {
-		parts := make([]string, 0, 3)
-		if running > 0 {
-			parts = append(parts, fmt.Sprintf("%d running", running))
+	var en, zh []string
+	for _, c := range []struct {
+		n      int
+		en, zh string
+	}{{running, "%d at work", "%d 件在做"}, {takenOver, "%d taken over", "%d 件由你接管"}, {paused, "%d paused", "%d 件暂停"}} {
+		if c.n > 0 {
+			en, zh = append(en, fmt.Sprintf(c.en, c.n)), append(zh, fmt.Sprintf(c.zh, c.n))
 		}
-		if takenOver > 0 {
-			parts = append(parts, fmt.Sprintf("%d taken over", takenOver))
-		}
-		if paused > 0 {
-			parts = append(parts, fmt.Sprintf("%d paused", paused))
-		}
-		lt := sdk.LocalizedText{Plain: strings.Join(parts, " · ")}
+	}
+	if len(en) > 0 {
+		lt := sdk.Localized(strings.Join(en, " · "), map[string]string{"zh-CN": strings.Join(zh, " · ")})
 		statusText = &lt
 	}
 	_, _ = p.SetTopicStatus(ctx, sdk.SetTopicStatusParams{
@@ -919,7 +919,8 @@ func (a *App) finishWorkSession(ctx context.Context, ws store.WorkSession, statu
 		if _, err := p.DeliverTopicMessage(ctx, sdk.DeliverTopicMessageParams{
 			OperationID:   a.nextOpID("work-report"),
 			TopicID:       primary.TopicID,
-			Text:          msg,
+			Text:          msg + "\n\n" + tellRule,
+			Display:       doneLine(firstNonEmpty(saved.Title, saved.WorkKey), saved.TopicID, status != "failed"),
 			Source:        "super-agent:work",
 			SourceTopicID: saved.TopicID,
 			WorkID:        saved.WorkKey,

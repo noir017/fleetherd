@@ -26,6 +26,7 @@ type fakeWorkTopic struct {
 	summary   sdk.TopicSummary
 	latest    *sdk.TopicTurnRecord
 	collapsed bool
+	line      string
 }
 
 type fakeGateway struct {
@@ -42,6 +43,7 @@ type fakeGateway struct {
 	workTopics     []*fakeWorkTopic
 	resetCalls     []sdk.ResetTopicSessionParams
 	sendFailLeft   int
+	primaryControl sdk.TopicControlStatus // what topics.get says of the primary topic; refused while empty
 	ensureFailLeft int
 	onNewApp       func(a *App)
 	triggerUpserts []sdk.UpsertTriggerParams
@@ -518,6 +520,13 @@ func (g *fakeGateway) handlePluginRPC(frame map[string]any) {
 		var p sdk.GetTopicParams
 		_ = json.Unmarshal(paramsBytes, &p)
 		wt := g.workTopic(p.TopicID)
+		g.mu.Lock()
+		primary := g.primaryControl
+		g.mu.Unlock()
+		if primary != "" && p.TopicID == "web:main/primary" {
+			reply(sdk.GetTopicResult{Topic: sdk.TopicSummary{TopicID: p.TopicID, ControlStatus: primary}})
+			return
+		}
 		if wt == nil {
 			g.writeJSON(map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{
 				"code": sdk.ErrCodePermissionDenied, "message": "not owned", "data": map[string]any{"reason": "not_topic_owner"},
@@ -528,6 +537,18 @@ func (g *fakeGateway) handlePluginRPC(frame map[string]any) {
 		res := sdk.GetTopicResult{Topic: wt.summary, LatestTurn: wt.latest}
 		g.mu.Unlock()
 		reply(res)
+	case sdk.MethodTopicsSetStatus:
+		var p sdk.SetTopicStatusParams
+		_ = json.Unmarshal(paramsBytes, &p)
+		if wt := g.workTopic(p.TopicID); wt != nil {
+			g.mu.Lock()
+			wt.line = ""
+			if p.Text != nil {
+				wt.line = p.Text.Plain
+			}
+			g.mu.Unlock()
+		}
+		reply(map[string]any{"topicId": p.TopicID, "changed": true})
 	case sdk.MethodTopicsSetVisibility:
 		var p sdk.SetTopicVisibilityParams
 		_ = json.Unmarshal(paramsBytes, &p)

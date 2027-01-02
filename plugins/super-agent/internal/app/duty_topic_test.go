@@ -40,6 +40,9 @@ func (g *fakeGateway) dutyView(topicID string) (title string, collapsed bool) {
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if wt.line != "" {
+		return wt.summary.Title + " | " + wt.line, wt.collapsed
+	}
 	return wt.summary.Title, wt.collapsed
 }
 
@@ -60,7 +63,7 @@ func TestEachDutyBatchGetsItsOwnTopic(t *testing.T) {
 	if notice["delivered"] != true {
 		t.Fatalf("notice not delivered: %+v", notice)
 	}
-	if text := fmt.Sprint(g.deliveredMessages()[0].Text); !strings.Contains(text, "](?t=duty-1)") {
+	if text := g.deliveredMessages()[0].Text; !strings.Contains(text, "](?t=duty-1)") {
 		t.Fatalf("the notice must link the batch it came from, got %q", text)
 	}
 	g.endDuty(a, sdk.TopicTurnStatusDone)
@@ -77,7 +80,7 @@ func TestEachDutyBatchGetsItsOwnTopic(t *testing.T) {
 		t.Fatalf("a new topic needs no reset, got %d", len(g.resetCalls))
 	}
 	title, collapsed := g.dutyView(first)
-	if !strings.HasPrefix(title, "值班 ") || !strings.HasSuffix(title, " · CI 一直红，要你决定") || collapsed {
+	if !strings.HasPrefix(title, "值班 ") || !strings.HasSuffix(title, " | CI 一直红，要你决定") || strings.Contains(title, "·") || collapsed {
 		t.Fatalf("a batch with a notice says so and stays in the list: title=%q collapsed=%v", title, collapsed)
 	}
 
@@ -96,8 +99,8 @@ func TestEachDutyBatchGetsItsOwnTopic(t *testing.T) {
 		t.Fatal("put away before its time")
 	}
 	a.sweepDueArchives(ctx, time.Now().Add(25*time.Hour).UnixMilli())
-	if _, collapsed = g.dutyView(first); !collapsed {
-		t.Fatal("expected the first topic to be put away after the delay")
+	if title, collapsed = g.dutyView(first); !collapsed || !strings.HasSuffix(title, " · CI 一直红，要你决定") {
+		t.Fatalf("expected the first topic to be put away after the delay, its title saying how it ended: %q", title)
 	}
 }
 
@@ -134,7 +137,7 @@ func TestFailedDutyBatchLeavesOneTopic(t *testing.T) {
 		t.Fatalf("an agent that is down must not leave a topic per batch: topics=%d resets=%d", len(g.workTopics), len(g.resetCalls))
 	}
 	title, collapsed := g.dutyView(a.currentDutyTopicID())
-	if strings.Count(title, "·") != 1 || !strings.HasSuffix(title, "出错，没做完") || collapsed {
+	if strings.Contains(title, "·") || !strings.HasSuffix(title, " | 出错，没做完") || collapsed {
 		t.Fatalf("unexpected failed topic: title=%q collapsed=%v", title, collapsed)
 	}
 

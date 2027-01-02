@@ -678,6 +678,8 @@ type DeliverTopicMessageParams struct {
 	TopicID       string         `json:"topicId"`
 	Text          string         `json:"-"`
 	LocalizedText *LocalizedText `json:"-"`
+	// Display is what the topic's page shows in place of Text; the agent is given Text.
+	Display       *LocalizedText `json:"display,omitempty"`
 	Source        string         `json:"source"`
 	SourceTopicID string         `json:"sourceTopicId,omitempty"`
 	WorkID        string         `json:"workId,omitempty"`
@@ -690,6 +692,7 @@ type deliverTopicMessageWire struct {
 	OperationID   string        `json:"operationId,omitempty"`
 	TopicID       string        `json:"topicId"`
 	Text          LocalizedText `json:"text"`
+	Display       *LocalizedText `json:"display,omitempty"`
 	Source        string        `json:"source"`
 	SourceTopicID string        `json:"sourceTopicId,omitempty"`
 	WorkID        string        `json:"workId,omitempty"`
@@ -707,6 +710,7 @@ func (p DeliverTopicMessageParams) MarshalJSON() ([]byte, error) {
 		OperationID:   p.OperationID,
 		TopicID:       p.TopicID,
 		Text:          text,
+		Display:       p.Display,
 		Source:        p.Source,
 		SourceTopicID: p.SourceTopicID,
 		WorkID:        p.WorkID,
@@ -723,6 +727,7 @@ func (p *DeliverTopicMessageParams) UnmarshalJSON(data []byte) error {
 	}
 	p.OperationID = wire.OperationID
 	p.TopicID = wire.TopicID
+	p.Display = wire.Display
 	p.Source = wire.Source
 	p.SourceTopicID = wire.SourceTopicID
 	p.WorkID = wire.WorkID

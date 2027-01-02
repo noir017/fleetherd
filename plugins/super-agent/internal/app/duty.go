@@ -417,6 +417,7 @@ func (a *App) onDutyTopicTurnEnded(ctx context.Context, turn sdk.TopicTurnRecord
 		return true
 	}
 	if store.SameTopicID(turn.TopicID, a.primaryTopicID()) {
+		a.settleNoticeRelays(ctx, turn)
 		return false
 	}
 	st, err := a.requireStore()
@@ -948,7 +949,7 @@ func (a *App) formatDutyBatchPrompt(ctx context.Context, st *store.Store, batchI
 		}
 	}
 	b.WriteString("\nHandle these events by calling super-agent actions via `fleetherd plugin-call super-agent <action> '<json>'` (or the `plugins` tool with `op: \"call\"`, `plugin: \"super-agent\"` when no shell is available; list schemas with `fleetherd plugin-actions super-agent` / `plugins` `op: \"actions\"`):\n")
-	b.WriteString("- `duty.notify` (`summary` required; `tier`: `normal` = ledger only [default if omitted], `important` = notice in primary topic, `urgent` = push):\n")
+	b.WriteString("- `duty.notify` (`summary` required; `tier`: `normal` = ledger only [default if omitted], `important` = the main agent tells the user, `urgent` = pushed to the user at once). `summary` and `detail` are read by people: say what happened, why, and what is needed from them in plain words, and keep `alertKey` and `stateFingerprint` in their own fields:\n")
 	b.WriteString("  `fleetherd plugin-call super-agent duty.notify '{\"tier\":\"normal\",\"summary\":\"progress recorded\"}'`\n")
 	b.WriteString("  `fleetherd plugin-call super-agent duty.notify '{\"tier\":\"important\",\"summary\":\"needs attention in primary topic\"}'`\n")
 	b.WriteString("  `fleetherd plugin-call super-agent duty.notify '{\"tier\":\"urgent\",\"summary\":\"needs immediate push alert\"}'`\n")
@@ -1019,6 +1020,8 @@ type dutyNotifyRequest struct {
 	Title            string `json:"title"`
 	StateFingerprint string `json:"stateFingerprint"`
 	NowMs            int64  `json:"nowMs"`
+
+	batchTopicID string // the duty topic it was called from
 }
 
 func tierRank(tier string) int {
@@ -1040,7 +1043,8 @@ func (a *App) emitTieredNotification(ctx context.Context, st *store.Store, in du
 	if tier != "normal" && tier != "important" && tier != "urgent" {
 		return nil, sdk.NewRPCError(sdk.ErrCodeInvalidParams, fmt.Sprintf("invalid notification tier: %s", tier), nil)
 	}
-	summary := strings.TrimSpace(in.Summary)
+	summary := cleanNotice(in.Summary)
+	in.Detail = cleanNotice(in.Detail)
 	if summary == "" {
 		return nil, sdk.NewRPCError(sdk.ErrCodeInvalidParams, "summary is required", nil)
 	}
@@ -1156,6 +1160,9 @@ func (a *App) emitTieredNotification(ctx context.Context, st *store.Store, in du
 		return out, nil
 	}
 	if primaryID == "" {
+		if t, ok, _ := st.GetDutyTopic(ctx, in.batchTopicID); ok {
+			in.Detail = strings.TrimSpace(in.Detail + "\n" + topicLinkMarkdown(t.Title, t.TopicID))
+		}
 		_, qerr := st.UpsertPendingNotification(ctx, store.PendingNotification{
 			AlertKey:         alertKey,
 			Tier:             tier,
@@ -1193,48 +1200,56 @@ func (a *App) emitTieredNotification(ctx context.Context, st *store.Store, in du
 		}, nil
 	}
 
-	return a.deliverTieredNotification(ctx, st, p, primaryID, tier, alertKey, summary, in.Detail, in.TopicID, in.Title, stateFP, nowMs, a.nextOpID("duty-notify"))
+	return a.deliverTieredNotification(ctx, st, p, primaryID, tier, alertKey, summary, in.Detail, in.TopicID, in.Title, stateFP, in.batchTopicID, nowMs, a.nextOpID("duty-notify"))
 }
 
 func (a *App) deliverTieredNotification(
 	ctx context.Context,
 	st *store.Store,
 	p *sdk.Plugin,
-	primaryID, tier, alertKey, summary, detail, sourceTopicID, title, stateFP string,
+	primaryID, tier, alertKey, summary, detail, sourceTopicID, title, stateFP, batchTopicID string,
 	nowMs int64,
 	opID string,
 ) (map[string]any, error) {
-	prefix := "[Important]"
-	if tier == "urgent" {
-		prefix = "[Urgent]"
-	}
-	text := fmt.Sprintf("%s %s", prefix, summary)
-	if strings.TrimSpace(detail) != "" {
-		text += "\n" + strings.TrimSpace(detail)
+	text := strings.TrimSpace(summary + "\n" + detail)
+	var batch *store.DutyTopic
+	if t, ok, _ := st.GetDutyTopic(ctx, batchTopicID); ok {
+		batch = &t
+		text += "\n" + topicLinkMarkdown(t.Title, t.TopicID)
 	}
 	if strings.TrimSpace(opID) == "" {
 		opID = a.nextOpID("duty-notify")
 	}
-	delRes, derr := p.DeliverTopicMessage(ctx, sdk.DeliverTopicMessageParams{
-		OperationID:   opID,
-		TopicID:       primaryID,
-		Text:          text,
-		Source:        "super-agent:duty:" + tier,
-		SourceTopicID: sourceTopicID,
-		NoticeOnly:    true,
-		Urgent:        tier == "urgent",
-		NotifyTitle:   firstNonEmpty(strings.TrimSpace(title), "Super Agent"),
-	})
-	if derr != nil {
-		return nil, mapSDKError(derr)
+	// An urgent notice goes out as it stands, without waiting for the main agent to put it into words.
+	urgent := tier == "urgent"
+	status, pushStatus := "relayed", ""
+	if urgent || !a.relayNotice(ctx, st, p, primaryID, text, title, batch, false) {
+		shown := noticeText(text, urgent)
+		delRes, derr := p.DeliverTopicMessage(ctx, sdk.DeliverTopicMessageParams{
+			OperationID:   opID,
+			TopicID:       primaryID,
+			LocalizedText: &shown,
+			Source:        "super-agent:duty:" + tier,
+			SourceTopicID: sourceTopicID,
+			NoticeOnly:    true,
+			Urgent:        urgent,
+			NotifyTitle:   firstNonEmpty(strings.TrimSpace(title), "Super Agent"),
+		})
+		if derr != nil {
+			return nil, mapSDKError(derr)
+		}
+		pushStatus = delRes.PushStatus
+		status = firstNonEmpty(pushStatus, "posted")
+		if urgent {
+			a.relayNotice(ctx, st, p, primaryID, text, title, batch, true)
+		}
 	}
-	pushStatus := delRes.PushStatus
 	receiptID := fmt.Sprintf("alert:%s:%d", alertKey, nowMs)
 	rcpt, _, _ := st.RecordReceipt(ctx, store.Receipt{
 		ID:     receiptID,
 		Kind:   "duty_alert_" + tier,
 		Target: primaryID,
-		Status: firstNonEmpty(pushStatus, "posted"),
+		Status: status,
 		Detail: summary,
 	})
 	if stateFP != "" {
@@ -1328,7 +1343,7 @@ func (a *App) flushPendingNotifications(ctx context.Context) {
 		}
 			if _, derr := a.deliverTieredNotification(
 				ctx, st, p, primaryID,
-				pn.Tier, pn.AlertKey, pn.Summary, pn.Detail, pn.TopicID, pn.Title, stateFP,
+				pn.Tier, pn.AlertKey, pn.Summary, pn.Detail, pn.TopicID, pn.Title, stateFP, "",
 				nowMs, pn.OperationID,
 			); derr != nil {
 			a.logf("flush pending notification %s failed: %v", pn.AlertKey, derr)
@@ -1407,7 +1422,7 @@ func (a *App) actionDutyNotify(ctx context.Context, raw json.RawMessage, sctx sd
 	caller := firstNonEmpty(sctx.Conversation, sctx.Topic)
 	batch, fromDuty, _ := st.GetDutyTopic(ctx, caller)
 	if fromDuty {
-		in.Detail = strings.TrimSpace(in.Detail + "\n" + fmt.Sprintf("[%s](%s)", batch.Title, deriveTopicLink(batch.TopicID)))
+		in.batchTopicID = batch.TopicID
 	}
 	out, err := a.emitTieredNotification(ctx, st, in)
 	if err == nil && fromDuty && (out["delivered"] == true || out["queued"] == true) {

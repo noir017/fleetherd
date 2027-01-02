@@ -21,7 +21,7 @@ const (
 	DutyTopicTitle     = "值班"
 
 	dutyTopicPurpose    = "super-agent automated duty batch"
-	dutyTitleNoticeRune = 30
+	dutyNoticeRunes  = 60
 )
 
 func isDutyTopicKey(key string) bool {
@@ -32,13 +32,13 @@ func dutyBatchTitle(at time.Time) string {
 	return DutyTopicTitle + " " + at.Format("15:04")
 }
 
-// dutyConclusion is what a finished batch's title says of it.
+// dutyConclusion says how a finished batch ended.
 func dutyConclusion(t store.DutyTopic, status sdk.TopicTurnStatus) string {
 	switch {
 	case t.Notices > 1:
 		return fmt.Sprintf("%d 条通知", t.Notices)
 	case t.Notices == 1:
-		return sanitizeHandoverInline(t.NoticeSummary, dutyTitleNoticeRune)
+		return sanitizeHandoverInline(t.NoticeSummary, dutyNoticeRunes)
 	case status == sdk.TopicTurnStatusFailed:
 		return "出错，没做完"
 	case status == sdk.TopicTurnStatusStopped:
@@ -84,6 +84,7 @@ func (a *App) prepareDutyTopic(ctx context.Context, st *store.Store, p *sdk.Plug
 		if rerr == nil {
 			a.clearInstructionsDelivered(ctx, prev.TopicID)
 			a.retitleDutyTopic(ctx, p, prev, title)
+			a.setDutyLine(ctx, p, prev.TopicID, "")
 			prev.BatchID, prev.Title, prev.Status = batchID, title, store.DutyTopicOpen
 			prev.Notices, prev.NoticeSummary = 0, ""
 			return prev, "", st.SaveDutyTopic(ctx, prev)
@@ -148,15 +149,29 @@ func (a *App) retitleDutyTopic(ctx context.Context, p *sdk.Plugin, t store.DutyT
 	}
 }
 
-// concludeDutyTopic writes the batch's outcome into its title. One that told the user nothing is put away at once,
-// the others after the archive delay; a failed one stays, and the next batch takes it over.
+// setDutyLine sets the line under a duty topic's title in the list; an empty one takes it away.
+func (a *App) setDutyLine(ctx context.Context, p *sdk.Plugin, topicID, line string) {
+	params := sdk.SetTopicStatusParams{TopicID: topicID}
+	if line != "" {
+		lt := sdk.PlainText(line)
+		params.Text = &lt
+	}
+	if _, err := p.SetTopicStatus(ctx, params); err != nil {
+		a.logf("set line of duty topic %s failed: %v", topicID, err)
+	}
+}
+
+// concludeDutyTopic says under the batch's title how it ended; the title takes it over when the topic is put away, where
+// a list shows titles only. One that told the user nothing is put away at once, the others after the archive delay; a
+// failed one stays, and the next batch takes it over.
 func (a *App) concludeDutyTopic(ctx context.Context, st *store.Store, turn sdk.TopicTurnRecord) {
 	t, ok, err := st.GetDutyTopic(ctx, turn.TopicID)
 	if err != nil || !ok || t.Status != store.DutyTopicActive {
 		return
 	}
 	nowMs := time.Now().UnixMilli()
-	t.Title += " · " + dutyConclusion(t, turn.Status)
+	conclusion := dutyConclusion(t, turn.Status)
+	t.Title += " · " + conclusion
 	t.Status, t.ArchiveAfter = store.DutyTopicDone, nowMs
 	if t.Notices > 0 {
 		t.ArchiveAfter += int64(a.currentConfig().Runtime.ArchiveDelayHours) * int64(time.Hour/time.Millisecond)
@@ -168,7 +183,7 @@ func (a *App) concludeDutyTopic(ctx context.Context, st *store.Store, turn sdk.T
 		a.logf("save duty topic %s failed: %v", t.TopicID, err)
 	}
 	if p := a.currentPlugin(); p != nil && p.HasCapability(sdk.CapabilityTopicsManage) {
-		a.retitleDutyTopic(ctx, p, t, t.Title)
+		a.setDutyLine(ctx, p, t.TopicID, conclusion)
 	}
 	a.sweepDutyTopics(ctx, nowMs)
 	a.syncArchiveSweepTrigger(ctx)
@@ -198,6 +213,8 @@ func (a *App) sweepDutyTopics(ctx context.Context, nowMs int64) {
 			continue
 		}
 		if err == nil {
+			a.retitleDutyTopic(ctx, p, t, t.Title)
+			a.setDutyLine(ctx, p, t.TopicID, "")
 			_, _ = p.CloseTopic(ctx, sdk.CloseTopicParams{OperationID: a.nextOpID("duty-close"), TopicID: t.TopicID})
 		}
 		t.ArchivedAt = time.Now().UnixMilli()
