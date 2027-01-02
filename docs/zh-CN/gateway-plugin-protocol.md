@@ -274,7 +274,8 @@
 - **归属与清理**：按连接已认证的 `pluginId` 严格隔离，忽略 `params` 中自报的 `pluginId`。有结果（`succeeded`/`failed`）的记录保留 `7` 天，`unknown`（含损坏或遗留的未结束记录）保留 `30` 天；每个插件上限 `10_000` 条，超限时优先淘汰最旧的有结果记录，`running` 与 `unknown` 不会因数量上限被清理——若全部名额均被 `running`/`unknown` 占满，网关拒绝新操作并返回 `-32603`（`error.data.reason: "operation_ledger_full"`）。
 - **调用方断线或超时后的恢复流程**：
   1. 若调用有副作用的方法时遇到 `-32004`（`CONNECTION_CLOSED`）、`-32002`（`REQUEST_TIMEOUT`）或进程重启，**不要更换 `operationId` 重发**。
-  2. 重连并完成握手后，先使用原 `operationId` 调用 `operations.get({ operationId })`：
+  2. 若网关正处于重启排空阶段并在动作执行前拒绝请求，网关返回 `-32603`（`INTERNAL_ERROR`）且 `error.data.reason: "gateway_restarting"`，同时清除本次未生效的 `running` 账本记录，调用方可在网关恢复后沿用同一个 `operationId` 安全重试。
+  3. 重连并完成握手后，先使用原 `operationId` 调用 `operations.get({ operationId })`：
      - `running`：动作仍在执行，可稍后轮询 `operations.get`，或携带相同的 `operationId`、方法与参数重新调用以等待同一结果。
      - `succeeded` / `failed`：直接采用已落盘的终态结果或错误（若 `resultOmitted` 为 `true`，需结合业务查询接口核对最新状态）。
      - `not_found`：网关在落盘开始记录前即已中断，动作从未开始，可安全使用原 `operationId`（或新 ID）重发。

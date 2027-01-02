@@ -50,7 +50,11 @@ export {
   type WriteResult,
 } from './frame.js';
 
-export { ProtocolError } from './error.js';
+export {
+  GATEWAY_RESTARTING_REASON,
+  ProtocolError,
+  isGatewayRestartingError,
+} from './error.js';
 
 export {
   Plugin,

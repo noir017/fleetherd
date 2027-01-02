@@ -4,6 +4,10 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
+  ERROR_CODES,
+  GATEWAY_RESTARTING_REASON,
+  ProtocolError,
+  isGatewayRestartingError,
   TOPICS_EVENT_SOURCE,
   TOPICS_MANAGE_CAPABILITY,
   TOPICS_METHODS,
@@ -424,4 +428,33 @@ test('topics-stop fixture matches TypeScript SDK stopTopic wrapper', async () =>
   assert.equal(calls[1]?.method, TOPICS_STOP_METHODS.stop);
   assert.equal(idle.status, 'idle');
   assert.equal(idle.stopped, false);
+});
+
+test('isGatewayRestartingError recognizes gatewayRestartingError fixture and rejects non-matching errors', () => {
+  const fixture = JSON.parse(fs.readFileSync(FIXTURE_PATH, 'utf8')) as {
+    gatewayRestartingError: { code: number; message: string; data: { reason: string } };
+  };
+  const fromFixture = new ProtocolError(
+    fixture.gatewayRestartingError.code,
+    fixture.gatewayRestartingError.message,
+    fixture.gatewayRestartingError.data
+  );
+  assert.equal(fixture.gatewayRestartingError.code, ERROR_CODES.INTERNAL_ERROR);
+  assert.equal(fixture.gatewayRestartingError.data.reason, GATEWAY_RESTARTING_REASON);
+  assert.equal(isGatewayRestartingError(fromFixture), true);
+  assert.equal(
+    isGatewayRestartingError(
+      new ProtocolError(ERROR_CODES.INVALID_PARAMS, 'the gateway is restarting', {
+        reason: GATEWAY_RESTARTING_REASON,
+      })
+    ),
+    false
+  );
+  assert.equal(
+    isGatewayRestartingError(
+      new ProtocolError(ERROR_CODES.INTERNAL_ERROR, 'offline', { reason: 'host_offline' })
+    ),
+    false
+  );
+  assert.equal(isGatewayRestartingError(new Error('the gateway is restarting')), false);
 });

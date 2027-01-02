@@ -584,5 +584,12 @@
       }
     ],
     "nextCursor": "web:t:main:th-101"
+  },
+  "gatewayRestartingError": {
+    "code": -32603,
+    "message": "the gateway is restarting",
+    "data": {
+      "reason": "gateway_restarting"
+    }
   }
 }
