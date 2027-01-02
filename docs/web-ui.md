@@ -55,7 +55,7 @@ Changes, Files, Terminal, Reader, and Status):
 - **The project's tools**: a short list beside the conversation with what belongs to the topic's own
   project — **Project files** (the topic's working directory and nothing above it, when the
   [file window](#files) is on; it changes with the topic, unlike **Files** on the left, which goes
-  anywhere on any machine), **Changes**, with the number of uncommitted files, **Terminal**,
+  anywhere on any machine), **Changes**, with the number of files changed in the latest turn, **Terminal**,
   the **Browser** of the BrowserMux plugin when it is installed, and **Side chat**, which makes what is in
   the message box a `/btw` question, answered beside the conversation.
   Press one to open it, press it again to close it. Where there is no room for the names the list is
@@ -728,13 +728,26 @@ these simply reads the latest.
 ## Changes
 
 **Changes**, on the right activity bar (opened with the button at the top-right corner of the editor
-area; on a phone, the toggle at the right end of the topic header), opens the repository the topic's working directory sits in, and follows you from topic to
-topic. It
-is read-only: it lists what changed, shows a diff, and takes comments into the composer — nothing
+area; on a phone, the toggle at the right end of the topic header), follows you from topic to topic.
+It is read-only: it lists what changed, shows a diff, and takes comments into the composer — nothing
 here stages, commits or discards, because an agent is usually working in that repository at the
 same time.
 
-The bar has three comparisons and the history. **Working** is the working tree against `HEAD`,
+The top switch chooses between **This topic** (the default) and **Repository**, and remembers your
+last choice. **This topic** lists the topic's changed turns newest first (skipping turns that
+changed nothing): each section starts with the user prompt excerpt, timestamp, file count, line
+totals, and a button to jump to that message in the conversation, followed by files grouped by
+directory (with directory name, branch, and **Committed** or **Removed** tags when applicable). The
+latest turn is expanded and earlier turns stay folded until you click them, loading their file list
+on demand. While a turn is running, a quiet note at the top says changes will appear when it
+finishes, and the new turn appears automatically once it ends. If the topic has no recorded changes
+yet, a short empty state offers a button to switch to **Repository**. Clicking a file opens that
+turn's diff (and on a phone, going back returns to your previous scroll position in the list). The
+badge on the **Changes** quick-tool button shows the file count of the most recent changed turn
+(hidden when zero).
+
+**Repository** opens the repository the topic's working directory sits in, with three comparisons
+and the history. **Working** is the working tree against `HEAD`,
 untracked files included; **Branch** is the working tree against the merge base of `HEAD` and a base
 branch, so committed and uncommitted work read together; **Committed** is `HEAD` against that merge
 base. The base starts at the repository's default branch (`origin/HEAD`, else `main` or `master`)
