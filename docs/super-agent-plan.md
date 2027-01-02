@@ -54,8 +54,8 @@ During existing checks, main and duty agents use the standalone `iterations` CLI
 | Super Agent involvement | What Super Agent does |
 | --- | --- |
 | Observe | Read progress, blockers and result references, analyze and report |
-| Assist (default) | Also add tasks, reprioritize and suggest solutions |
-| Manage | Also pause and resume iterations, change dependencies, reassign and retry failed tasks |
+| Assist (default) | Also add tasks, reprioritize, suggest solutions and retry stopped tasks (duty retries one stopped by something outside it, such as a gateway restart or a lost connection, and notifies the user when the work itself failed or the same thing stopped it again) |
+| Manage | Also pause and resume iterations, change dependencies and reassign tasks |
 
 **Super Agent stores and applies these levels.** Assist is the default. The operator can change or disable involvement per iteration. Super Agent checks its level before acting. When it only observes, it reads progress via `manage.*` while other agents can still edit the queue directly. The [iteration plugin](iteration-plugin-plan.md) exposes shared `manage.*` operations independently of these settings. Gateway tool permission requests follow global settings.
 

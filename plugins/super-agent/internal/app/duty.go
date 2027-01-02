@@ -1004,6 +1004,7 @@ func (a *App) formatIterationPatrolGuidance(ctx context.Context, st *store.Store
 		fmt.Fprintf(&b, " (currently off: %s)", strings.Join(offTargets, ", "))
 	}
 	b.WriteString(".\n")
+	b.WriteString("- When a task stopped for a reason outside its work, such as the gateway restarting or a lost connection, retry it yourself if `collab.check` allows `manage.retry`: `iterations retry <id> <task>` (or `manage.retry` with `{\"iteration\":\"<id>\",\"task\":\"<task>\"}`), then record the retry with a `normal` `duty.notify` that names the task. Notify the user instead when the work itself failed, or when `receipts.list` shows it was retried before for the same reason.\n")
 	b.WriteString("- Avoid duplicate reports across batches: pass a stable `alertKey` (e.g. `iteration:<id>:<taskId>`) and `stateFingerprint` (e.g. `<phase>:<runState>:<waitReason>`) to `duty.notify` (or check existing `records.get` / `receipts.list`); do not re-report while the state is unchanged, and report again when the state changes.\n")
 	b.WriteString("- If the `iteration` plugin is disabled or unavailable, note that it could not be read and continue handling ordinary topics normally.\n")
 	return b.String()
