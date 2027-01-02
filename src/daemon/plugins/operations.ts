@@ -605,6 +605,10 @@ export class PluginOperationLedger implements PluginOperationRunner {
       if (err instanceof PersistFinalError) {
         throw err.rpcError;
       }
+      if (isGatewayRestartingRpcError(err)) {
+        this.deleteIndexedFile(input.pluginId, opsDir, hash);
+        throw err;
+      }
       const finishedAtMs = this.clock.now();
       const { status, info } = buildRedactedError(err, this.redact, this.maxResultBytes);
       const finalRecord: StoredOperationRecord = {
@@ -898,6 +902,17 @@ class PersistFinalError extends Error {
     super(rpcError.message);
     this.rpcError = rpcError;
   }
+}
+
+function isGatewayRestartingRpcError(err: unknown): err is PluginRpcError {
+  return (
+    err instanceof PluginRpcError &&
+    err.code === PROTOCOL_ERROR_CODES.INTERNAL_ERROR &&
+    typeof err.data === 'object' &&
+    err.data !== null &&
+    !Array.isArray(err.data) &&
+    (err.data as Record<string, unknown>).reason === 'gateway_restarting'
+  );
 }
 
 const OperationGetParamsSchema = z.object({ operationId: z.string() }).passthrough();
