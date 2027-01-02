@@ -5,6 +5,29 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **The Super Agent tells you what happened while you were away.** When you come back it sends one report to its own topic: what was done, what went wrong, and what still waits for your decision, each line linked to the topic it came from. Nothing is sent when nothing happened, it comes once however many devices you return on, and it works with the offline proxy off.
+- **The Super Agent's patrol also looks at running iterations.** When it goes through the ordinary topics it checks whether an iteration is stuck or has failed. An unchanged problem is reported once; a changed one is reported at once.
+- **Pictures can be zoomed and moved.** Pinch or scroll around a point, drag when zoomed in, double-tap or double-click between fit and 2.5x, or use `+`, `-` and `0`, without moving the page underneath. A picture opened in the file window uses the same viewer.
+- **Folded tool steps show that they are running and how long they took.** A spinner and a running time while they work, then the total and the time they finished, still there after a reload.
+
+### Changed
+
+- **Slash commands open as a list above the message box.** It shows every match with its description instead of eight buttons, puts names that start with what you typed first, and works with the arrow keys.
+- **The Super Agent goes by that name everywhere**, and its topic no longer has the agent's name in front. The title follows the setting at once, unless you renamed the topic yourself. Its default instructions are rewritten: it hands work out, follows it up and reports.
+- **The Super Agent's duty conversation is called 值班 and sits under its main topic.** One left at the top level by an earlier version is moved there, unless you put it there yourself.
+- **Finished background work of the Super Agent is archived on time.** That used to happen only when the plugin started. It is done by the gateway's clock, without calling a model, and an archived conversation can still be opened again.
+
+### Fixed
+
+- **The Super Agent finds its main topic again after a restart.** Once its agent or title had been changed, a restart could leave it without one, and its notices went nowhere.
+- **A notice that could not be delivered is no longer recorded as sent.** It is kept, across restarts too, and sent once when the main topic is back.
+- **The Super Agent's patrol works with a thousand topics.** The list of topics did not fit in one answer, so the patrol failed every time. `topics.list` now takes `limit` and `cursor`, and an answer that is too large comes back as a `frame_too_large` error instead of no answer.
+- **`/clear` and `/new` no longer ask for a directory in a topic that a plugin manages.**
+- **The sidebars open much faster on a phone.** Opening and closing one no longer lays out the whole list again.
+- **Switching views on a phone no longer brings up the keyboard.**
+
 ## [4.21.0] - 2027-01-02
 
 ### Added
