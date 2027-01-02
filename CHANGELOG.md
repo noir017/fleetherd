@@ -15,6 +15,7 @@ All notable changes to this project are documented here. The format is based on
 ### Changed
 
 - **Slash commands open as a list above the message box.** It shows every match with its description instead of eight buttons, puts names that start with what you typed first, and works with the arrow keys.
+- **The time of your own messages sits under the bubble instead of inside it.** The bubble holds only what you wrote, so a short message is no longer stretched to fit its time and reactions.
 - **The Super Agent goes by that name everywhere**, and its topic no longer has the agent's name in front. The title follows the setting at once, unless you renamed the topic yourself. Its default instructions are rewritten: it hands work out, follows it up and reports.
 - **The Super Agent's duty conversation is called 值班 and sits under its main topic.** One left at the top level by an earlier version is moved there, unless you put it there yourself.
 - **Finished background work of the Super Agent is archived on time.** That used to happen only when the plugin started. It is done by the gateway's clock, without calling a model, and an archived conversation can still be opened again.
