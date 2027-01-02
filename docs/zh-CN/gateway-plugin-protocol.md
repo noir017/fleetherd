@@ -506,9 +506,9 @@
 
 | 方法 | 方向 | 请求 `params` | 响应 `result` |
 | --- | --- | --- | --- |
-| `ui.notify` | 插件 → 网关 | `{ id, operationId?, title: LocalizedText, body?: LocalizedText, groupId?, groupTitle?: LocalizedText, topic?, tag?, push?, openView?: { view, title?, key?, topic?, params?, mode? } }` | `{ id, at, deduplicated, pushStatus: "sent" \| "unavailable" \| "skipped" }` |
+| `ui.notify` | 插件 → 网关 | `{ operationId, id?, group?: { id?, title?: LocalizedText }, title: LocalizedText, body?: LocalizedText, push?, tag?, topic?, openView?: { view, title?: LocalizedText, key?, topic?, params?, mode?: "tab" \| "fullscreen" }, at? }` | `{ ok: true, id, pushed: boolean }` |
 
-- **幂等与持久化**：通知持久化保存在 `<configDir>/plugin-notifications.json`（单插件上限 50 条，总计上限 200 条）。相同 `(pluginId, id)` 或 `operationId` 的重复调用返回 `{ deduplicated: true, pushStatus: "skipped" }`，不会重复发送 Web Push；插件或网关重启后，历史通知仍保留在 WebUI 通知面板中。
+- **幂等与持久化**：`operationId` 为必填项（严格模式校验；省略 `id` 时默认取 `operationId`，省略 `at` 时默认取网关当前毫秒时间戳）。通知持久化保存在 `<configDir>/plugin-notifications.json`（单插件上限 50 条，总计上限 200 条）。相同 `operationId` 的重复调用由副作用操作账本直接幂等重放、不重复执行；不同 `operationId` 但相同 `(pluginId, id)` 的重复调用返回 `{ ok: true, id, pushed: false }`，不会重复发送 Web Push；插件或网关重启后，历史通知仍保留在 WebUI 通知面板中。
 - **Web Push 与主话题去重**：`push` 默认为 `true`。若传入 `topic` 且可解析为 WebUI 话题，网关会取消该话题待发的状态推送定时器、在 60 秒内抑制该话题的非提问阶段推送（用户再次发消息时立即解除），并默认以解析后的话题 ID 作为 Web Push `tag`，避免完成通知与主对话汇报连发多条重复推送。
 - **目标视图校验（`openView`）**：传入 `openView` 时，`openView.view` 必须是该插件在 `contributes.views` 中声明的视图。点击浏览器推送或通知面板条目均可直接打开对应插件视图。
 - **HTTP 路由与 SSE**：`GET /api/gateway-plugins/notifications` 返回持久化通知及解析后的 WebUI 话题 ID；变更时通过 WebUI SSE 广播 `gateway-plugin-notifications-changed`。
