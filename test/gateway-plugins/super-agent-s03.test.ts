@@ -343,7 +343,7 @@ function createIsolatedGateway(dir: string, pluginConfig: Record<string, unknown
         id: 'super-agent',
         enabled: true,
         config: {
-          'primary.title': '管家',
+          'primary.title': 'Super Agent',
           'roles.main.agent': 'main-butler',
           'roles.work.agent': 'no-usage-worker',
           'runtime.max_concurrent_work': 2,

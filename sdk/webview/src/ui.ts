@@ -313,6 +313,7 @@ export interface UiListOptions<T = unknown> {
   readonly menuIcon?: UiIconInput;
   readonly empty?: UiEmptyStateOptions | UiTemplate;
   readonly className?: string;
+  readonly framed?: boolean;
   readonly renderItem?: (item: UiListItem<T>, selected: boolean) => UiTemplate;
   readonly onSelect?: (item: UiListItem<T>, ev?: Event) => void;
   readonly onActivate?: (item: UiListItem<T>, ev?: Event) => void;

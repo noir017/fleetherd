@@ -487,8 +487,11 @@ label.ask-o:has(:focus-visible),.ask-ck:has(:focus-visible){outline:1px solid va
 .steps-sum em{font-style:normal;color:var(--fh-err)}
 .steps-sum .ic{width:13px;height:13px;margin-left:3px;vertical-align:-2px;transition:transform .15s}
 .steps-sum[aria-expanded="true"] .ic{transform:rotate(90deg)}
+.steps-sum .sa-spin,.wb-topic-editor .m.steps .t .sa-spin{display:inline-block;margin-right:5px;vertical-align:-1px}
+.steps-el,.steps-dur{font-variant-numeric:tabular-nums}
 .wb-topic-editor .m.steps .t{flex:none;margin:0}
 .wb-topic-editor .m.steps .steps-h>.t{display:inline;margin-left:10px;white-space:nowrap}
+.wb-topic-editor .m.steps.one>.t{white-space:nowrap}
 .m.steps .steps-h+.b{margin-top:6px}
 .wb-topic-editor .m.steps.one>.b{flex:0 1 auto;min-width:0}
 .wb-topic-editor .m.steps.one .b>.tools{border:0;border-radius:0;background:none}

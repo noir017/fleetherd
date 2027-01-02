@@ -99,6 +99,20 @@ func TestOnHumanActivityRevokesAndEmitsSingleHandover(t *testing.T) {
 		TopicID:   "t-1",
 		Summary:   "pending proxy",
 	})
+	allows := true
+	_ = st.RecordProxyAudit(ctx, store.ProxyAuditRecord{
+		AuditID:   "aud-rev-1",
+		RequestID: "req-rev-1",
+		TopicID:   "web:main/t-1",
+		AgentID:   "worker-a",
+		Mode:      string(sdk.PermissionDecisionModeDutyProxy),
+		Decision:  "select",
+		OptionID:  "allow-once",
+		Allows:    &allows,
+		Reason:    "safe lint check",
+		Outcome:   "settled",
+		At:        1810_000,
+	})
 
 	// Activity from device A (IM) arrives -> revokes pending proxy & emits 1 handover receipt.
 	ev1Data, _ := json.Marshal(sdk.HumanActivityEvent{Source: "im", Platform: "telegram", ActorID: "u1", At: 1860_000})
@@ -268,6 +282,22 @@ func TestMarkPresenceOfflineEnablesHandoverOnReturn(t *testing.T) {
 	if !entered {
 		t.Fatal("expected markPresenceOffline to report initial offline transition")
 	}
+
+	// Record an offline proxy decision so the handover report is non-empty on return.
+	allows := true
+	_ = st.RecordProxyAudit(ctx, store.ProxyAuditRecord{
+		AuditID:   "aud-offline-1",
+		RequestID: "req-offline-1",
+		TopicID:   "web:main/th-1",
+		AgentID:   "worker-a",
+		Mode:      string(sdk.PermissionDecisionModeDutyProxy),
+		Decision:  "select",
+		OptionID:  "allow-once",
+		Allows:    &allows,
+		Reason:    "routine test run",
+		Outcome:   "settled",
+		At:        2_810_000,
+	})
 
 	// User returns -> onHumanActivity must emit handover report once.
 	evData, _ := json.Marshal(sdk.HumanActivityEvent{Source: "im:message", Platform: "telegram", ActorID: "u1", At: 2_860_000})

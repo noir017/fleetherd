@@ -311,6 +311,8 @@ send the command, so a draft in the composer is left where it is.
 
 **Narrow composer.** When the message box is too narrow to hold the text and its buttons side by side (620px or less of its own width, not the window's), the text takes the whole first row and the buttons go under it: attach at the left, the model, voice and send at the right. On a handset (640px and below) it is always the layout.
 
+**Slash commands.** Typing `/` at the start of the composer opens a floating list of matching commands directly above it, each row showing the command and its description with the typed query highlighted — prefix matches first, then substring matches, scrolling when more than six match. Up and down arrows move the selection, **Enter** or **Tab** fills it, and **Esc** closes the list; once a complete command name is typed, **Enter** sends as usual. When a command takes options, following it with a space switches the panel to a single-row argument hint.
+
 **Closing idle agents.** An agent process stays up after its turn until the daemon's idle
 timeout reclaims it (the dim blue dot). Clicking the **Idle** counter in the status bar ends all
 of them at once: it lists the topics it is about to close, asks, and then says which were closed.
@@ -488,14 +490,16 @@ screen, a `|` inside a cell's `` `code` `` (or written `\|`) no longer splits th
 `- [ ]` / `- [x]` items show as boxes, unticked and ticked — read-only, since ticking one would
 tell the agent nothing.
 
-**Tool calls, folded and in full.** A run of tools is one line once the agent has moved on: what it
-came to — **Done** read 2 files, ran 3 commands — how many of them failed, in red, and its time. While
-the run goes on, the step being taken stays in view under that line. Click the line to see every call, a
-row each, and again to fold it. A command the agent said the purpose of (Claude Code and Antigravity do)
-shows that instead of the command; the others show the command itself. Click a row to read the whole
-command — up to 2000 characters, where a chat app gets the first 40 (`tools.previewLimit`); its ✓ and
-duration always stay visible. **Show all** beside the time opens every row, including the ones the agent
-adds after you press it. A run of one call is just that row.
+**Tool calls, folded and in full.** While a run of tools is in progress, its header shows a spinner,
+**Working**, what has finished so far, and a live elapsed timer at the end of the line, with the step
+being taken in view below (a single in-progress step shows the spinner and live timer beside its row).
+Once the run finishes, it settles into one line — **Done** read 2 files, ran 3 commands · 12s — with any
+failed count in red and the completion time at the end of the line (a run of one call stays that row with
+its completion time). Click the line to see every call, a row each, and again to fold it. A command the
+agent said the purpose of (Claude Code and Antigravity do) shows that instead of the command; the others
+show the command itself. Click a row to read the whole command — up to 2000 characters, where a chat app
+gets the first 40 (`tools.previewLimit`); its ✓ and duration always stay visible. **Show all** beside the
+time opens every row, including the ones the agent adds after you press it.
 
 **Copy and quote under the newest reply.** Once the turn is over, the last reply keeps the two buttons
 beside its time; every other message has them in the bar that hovering or tapping it brings up.
@@ -611,7 +615,10 @@ sent**, or **Could not be sent** and why. It reads **Not sent** when the gateway
 
 **Pictures.** Paste a screenshot (Ctrl-V) or attach one and it shows as a thumbnail in the
 composer, with an × to take it back off the message. Once sent, your message shows it too, and a
-tap fills the screen with it. The gateway keeps that copy on its disk, so the picture is still
+tap fills the screen with it. Inside the full-screen viewer, pinch or scroll to zoom around the
+focal point, drag to pan once zoomed, double-tap or double-click to toggle between fit-to-screen
+and 2.5×, or use `+`, `-` and `0` on a keyboard; tap or click outside the image (or anywhere while
+unzoomed), press `Esc`, use the close button, or press the phone's back button to close it. The gateway keeps that copy on its disk, so the picture is still
 there after a restart — for 30 days, among the newest 200 files the page has shown. Past either, the
 message keeps the picture's name but not the picture.
 
@@ -942,7 +949,8 @@ open there; a file is one tab however many topics open it, because a tab is the 
 path. Inside a git repository, changed files and directories carry git status badges (`M`, `A`, `?`,
 etc.), from the repository the listed directory is in. Files up to 1 MiB of UTF-8 text are
 editable; images (PNG, JPEG, GIF, WebP, up to 5 MiB) are shown, and anything else (binary, not
-UTF-8, or over the limit) is named with a sentence saying why it cannot be edited here. Markdown has
+UTF-8, or over the limit) is named with a sentence saying why it cannot be edited here. Clicking an
+image opens it in the same zoomable full-screen viewer. Markdown has
 a Preview tab.
 
 **Where it is: following, or pinned.** The window's location is a machine and a directory, not a

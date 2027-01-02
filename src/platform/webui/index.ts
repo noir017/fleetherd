@@ -770,7 +770,7 @@ function parseKept(value: unknown): Kept | null {
   if (!value || typeof value !== 'object') return null;
   const { msg, text } = value as { msg?: Record<string, unknown>; text?: unknown };
   if (!msg || typeof text !== 'string') return null;
-  const { id, own, html, at, g, reactions, quote, file, nonce, kind, series, subagentEnd, turnChanges, handoff, card, wasSettings } = msg;
+  const { id, own, html, at, endedAt, g, reactions, quote, file, nonce, kind, series, subagentEnd, turnChanges, handoff, card, wasSettings } = msg;
   const rewindTurn = msg.rewindTurn;
   if (typeof id !== 'string' || typeof html !== 'string' || typeof at !== 'number' || typeof g !== 'number') return null;
   const k = keptKind(kind);
@@ -786,6 +786,7 @@ function parseKept(value: unknown): Kept | null {
       own: own === true,
       html,
       at,
+      ...keptEndedAt(endedAt),
       g,
       buttons: [],
       reactions: Array.isArray(reactions) ? reactions.filter((r): r is string => typeof r === 'string') : [],
@@ -823,6 +824,10 @@ function keptQuiet(value: unknown): { quiet?: true } {
 
 function keptRewindTurn(value: unknown): { rewindTurn: number } | Record<string, never> {
   return typeof value === 'number' && Number.isInteger(value) && value >= 1 ? { rewindTurn: value } : {};
+}
+
+function keptEndedAt(value: unknown): { endedAt: number } | Record<string, never> {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? { endedAt: value } : {};
 }
 
 function keptSubagentEnd(value: unknown): SubagentEnd | undefined {
@@ -1112,6 +1117,10 @@ function buildTopicTree(room: WebRoom): TopicTree {
     defaultAddress: () => ({ channel: CHANNEL, thread: room.defaultTopicId() }),
     removeThread: (address) => hasTopic(room.topics, address) && room.deleteTopic(address.thread!),
     retireThread: (address) => hasTopic(room.topics, address) && room.retireTopic(address.thread!),
+    reparentThread: (address, parent) =>
+      hasTopic(room.topics, address) &&
+      hasTopic(room.topics, parent) &&
+      room.reparentTopic(address.thread!, parent.thread!),
     forkThread: async (source, opts) => {
       const topic = source.channel === CHANNEL && source.thread ? room.forkTopic(source.thread, opts.turn) : undefined;
       if (!topic) throw new Error('the topic to fork is gone');

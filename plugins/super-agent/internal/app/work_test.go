@@ -215,3 +215,23 @@ func TestEarlyTurnEndAndFailedFreesConcurrencySlot(t *testing.T) {
 		t.Fatalf("expected failed session to free concurrency slot, got %d active", after)
 	}
 }
+
+func TestTriggerFiredMsParsing(t *testing.T) {
+	ms := triggerFiredMs(sdk.TriggerFiredEventData{
+		FiredAt:   "2027-01-02T10:30:00.123Z",
+		PlannedAt: "2027-01-02T10:00:00Z",
+	})
+	if ms != 1798885800123 {
+		t.Fatalf("FiredAt parse = %d, want 1798885800123", ms)
+	}
+	fallback := triggerFiredMs(sdk.TriggerFiredEventData{
+		FiredAt:   "invalid",
+		PlannedAt: "2027-01-02T10:00:00Z",
+	})
+	if fallback != 1798884000000 {
+		t.Fatalf("PlannedAt fallback = %d, want 1798884000000", fallback)
+	}
+	if zero := triggerFiredMs(sdk.TriggerFiredEventData{}); zero != 0 {
+		t.Fatalf("empty triggerFiredMs = %d, want 0", zero)
+	}
+}

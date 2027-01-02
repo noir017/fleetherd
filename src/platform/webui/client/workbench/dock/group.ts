@@ -1,4 +1,4 @@
-import { addDisposableListener, focusSafely, setCountBadge } from '../../base/dom.js';
+import { addDisposableListener, focusPanelComponent, focusSafely, setCountBadge } from '../../base/dom.js';
 import { Emitter, type Event } from '../../base/event.js';
 import { icon } from '../../../icons.js';
 import { type Disposable, DisposableStore } from '../../base/lifecycle.js';
@@ -370,7 +370,7 @@ export class EditorGroup implements Disposable {
     managed.component.init(options.params, { id: managed.id, api: managed.ref });
 
     if (options.activate !== false || this._activePanelId === undefined) {
-      this._setActivePanelInternal(managed.id, false);
+      this._setActivePanelInternal(managed.id);
     }
 
     this._syncPanelVisibility();
@@ -396,7 +396,7 @@ export class EditorGroup implements Disposable {
     const wasActive = this._activePanelId === panelId;
     if (wasActive) {
       const nextId = pickAdjacentTabId(this.getPanelIds(), idx);
-      this._setActivePanelInternal(nextId, false);
+      this._setActivePanelInternal(nextId);
     }
 
     this._syncPanelVisibility();
@@ -422,7 +422,7 @@ export class EditorGroup implements Disposable {
     this.bodyElement.appendChild(panel.component.element);
 
     if (activate || this._activePanelId === undefined) {
-      this._setActivePanelInternal(panel.id, false);
+      this._setActivePanelInternal(panel.id);
     }
 
     this._syncPanelVisibility();
@@ -450,7 +450,7 @@ export class EditorGroup implements Disposable {
 
     if (this._activePanelId === panelId) {
       const nextId = pickAdjacentTabId(this.getPanelIds(), idx);
-      this._setActivePanelInternal(nextId, false);
+      this._setActivePanelInternal(nextId);
     }
 
     this._syncPanelVisibility();
@@ -496,14 +496,15 @@ export class EditorGroup implements Disposable {
   setActivePanel(panelId: string, focusComponent = false): void {
     const panel = this._findPanel(panelId);
     if (!panel) return;
-    const changed = this._setActivePanelInternal(panelId, focusComponent);
+    const changed = this._setActivePanelInternal(panelId);
     if (changed) {
       this._syncPanelVisibility();
       this._renderHeader();
       this._notifyDimensions();
       this._onDidChange.fire();
-    } else if (focusComponent) {
-      panel.component.focus?.();
+    }
+    if (focusComponent) {
+      focusPanelComponent(panel.component);
     }
     this._onDidFocus.fire();
   }
@@ -646,13 +647,10 @@ export class EditorGroup implements Disposable {
     };
   }
 
-  private _setActivePanelInternal(panelId: string | undefined, focusComponent: boolean): boolean {
+  private _setActivePanelInternal(panelId: string | undefined): boolean {
     if (this._activePanelId === panelId) return false;
     this._activePanelId = panelId;
     const panel = this._findPanel(panelId);
-    if (focusComponent) {
-      panel?.component.focus?.();
-    }
     this._onDidActivePanelChange.fire(panel?.ref);
     return true;
   }
@@ -686,9 +684,9 @@ export class EditorGroup implements Disposable {
 
   private _renderHeader(): void {
     this._headerDisposables.clear();
-    // The strip is rebuilt on every change (a badge, a title), and it is what scrolls.
-    const scrolled = this.headerElement.querySelector<HTMLElement>('.wb-tab-strip')?.scrollLeft ?? 0;
     const multi = this._panels.length >= 2;
+    // The strip is rebuilt on every change (a badge, a title), and it is what scrolls.
+    const scrolled = multi ? (this.headerElement.querySelector<HTMLElement>('.wb-tab-strip')?.scrollLeft ?? 0) : 0;
     // Empty too: on a phone the strip's ☰ is the only way back to the topic list.
     const showTabBar = multi || this._alwaysShowTabs;
     this.headerElement.classList.toggle('wb-single-tab', !multi);
@@ -807,6 +805,10 @@ export class EditorGroup implements Disposable {
   /** Scrolls a newly active tab into the strip's view once, so the person's own scrolling is left alone. */
   private _revealActiveTab(): void {
     if (this._revealedPanelId === this._activePanelId) return;
+    if (this._panels.length <= 1) {
+      this._revealedPanelId = this._activePanelId;
+      return;
+    }
     const strip = this.headerElement.querySelector<HTMLElement>('.wb-tab-strip');
     // Not laid out yet (hidden, or still being built): layout() tries again.
     if (!strip || strip.clientWidth === 0) return;

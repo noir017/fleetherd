@@ -200,7 +200,7 @@ function buildComposerDom(doc: Document, icons: TopicEditorIcons) {
   sendBtn.append(sendLabel, sendIcon);
 
   row.append(input, picker, attachBtn, modelEl, micBtn, stopBtn, sendBtn);
-  composerForm.append(row);
+  composerForm.append(hints, row);
 
   return { hints, chips, composerForm, input, picker, attachBtn, modelEl, micBtn, stopBtn, sendBtn };
 }
@@ -313,7 +313,6 @@ export function buildTopicEditorDom(doc: Document, icons: TopicEditorIcons): Top
     subagentTrayEl,
     popups.btwBox,
     popups.modelPop,
-    composer.hints,
     composer.chips,
     composer.composerForm,
     statusRowEl,

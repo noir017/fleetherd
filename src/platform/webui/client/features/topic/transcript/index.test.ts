@@ -860,4 +860,93 @@ describe('createTranscriptController', () => {
 
     h.controller.dispose();
   });
+
+  it('ticks live step elapsed time in place without replacing other bubble DOM nodes, pauses when hidden, and settles on completion', () => {
+    vi.useFakeTimers();
+    const startAt = new Date(2027, 0, 1, 14, 0, 0).getTime();
+    vi.setSystemTime(startAt);
+    setLocale('zh-CN');
+    const h = makeHarness();
+    h.topics[0] = { id: 't1', title: 'Topic 1', running: true };
+    h.controller.attachEvents(document);
+
+    try {
+      const twoRows =
+        '<div class="tools"><div class="tl">Read: a.ts<span class="tl-s">✓</span></div><div class="tl">Bash: npm test</div></div>';
+      h.controller.upsert({ id: 'm1', kind: 'tools', html: twoRows, at: startAt, endedAt: startAt });
+      const bubble = h.els['2:m1']!;
+      const sumBefore = bubble.querySelector('.steps-sum')!;
+      const rowBefore = bubble.querySelector('.tl')!;
+      const elSpan = bubble.querySelector('.steps-el')!;
+      expect(bubble.querySelector('.sa-spin')).not.toBeNull();
+      expect(sumBefore.textContent).toContain('处理中');
+      expect(elSpan.textContent).toBe('0s');
+
+      // Advance 3 seconds: only .steps-el textContent updates; other DOM nodes are NOT replaced.
+      vi.advanceTimersByTime(3_000);
+      expect(elSpan.textContent).toBe('3s');
+      expect(bubble.querySelector('.steps-sum')).toBe(sumBefore);
+      expect(bubble.querySelector('.tl')).toBe(rowBefore);
+      expect(bubble.querySelector('.steps-el')).toBe(elSpan);
+
+      // Hidden tab pauses ticking; returning visible catches up immediately.
+      Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+      vi.advanceTimersByTime(5_000);
+      expect(elSpan.textContent).toBe('3s');
+
+      Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+      expect(elSpan.textContent).toBe('8s');
+
+      // Interrupted / finished turn stops spinning, shows duration and completion time.
+      const endAt = startAt + 12_000;
+      h.controller.upsert({ id: 'm1', kind: 'tools', html: twoRows, at: startAt, endedAt: endAt });
+      h.topics[0] = { id: 't1', title: 'Topic 1', running: false };
+      h.controller.syncRewindButtons(false);
+
+      expect(bubble.querySelector('.sa-spin')).toBeNull();
+      expect(bubble.querySelector('.steps-sum')?.textContent).toContain('已处理');
+      expect(bubble.querySelector('.steps-dur')?.textContent).toBe('12s');
+      expect(bubble.querySelector('.steps-el')).toBeNull();
+      expect(bubble.querySelector('.t')?.textContent).toContain('14:00');
+    } finally {
+      Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+      h.controller.dispose();
+      setLocale('en');
+      vi.useRealTimers();
+    }
+  });
+
+  it('handles single-step live spinner/timer and clock skew without negative elapsed', () => {
+    vi.useFakeTimers();
+    const startAt = new Date(2027, 0, 1, 14, 5, 0).getTime();
+    // Browser clock 5s behind gateway clock.
+    vi.setSystemTime(startAt - 5_000);
+    const h = makeHarness();
+    h.topics[0] = { id: 't1', title: 'Topic 1', running: true };
+    h.controller.attachEvents(document);
+
+    try {
+      const oneRow = '<div class="tools"><div class="tl">Bash: sleep 5</div></div>';
+      h.controller.upsert({ id: 'm1', kind: 'tools', html: oneRow, at: startAt, endedAt: startAt });
+      const bubble = h.els['2:m1']!;
+      expect(bubble.classList.contains('one')).toBe(true);
+      expect(bubble.querySelector('.sa-spin')).not.toBeNull();
+      expect(bubble.querySelector('.steps-el')?.textContent).toBe('0s');
+
+      // Gateway revised at startAt + 4s while browser is still behind: floor is 4s, never 0s/negative.
+      h.controller.upsert({ id: 'm1', kind: 'tools', html: oneRow, at: startAt, endedAt: startAt + 4_000 });
+      expect(bubble.querySelector('.steps-el')?.textContent).toBe('4s');
+
+      // Switching topics stops the ticker cleanly.
+      const clearSpy = vi.spyOn(globalThis, 'clearInterval');
+      h.controller.resetForTopicSwitch('t2');
+      expect(clearSpy).toHaveBeenCalledTimes(1);
+      clearSpy.mockRestore();
+    } finally {
+      h.controller.dispose();
+      vi.useRealTimers();
+    }
+  });
 });

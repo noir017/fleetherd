@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -31,9 +32,17 @@ type fakeGateway struct {
 	dutySends      []sdk.SendTopicMessageParams
 	deliveries     []sdk.DeliverTopicMessageParams
 	ensureCalls    []sdk.EnsureTopicParams
+	openCalls      []sdk.OpenWorkSessionParams
+	ensureFailLeft int
+	onNewApp       func(a *App)
 	triggerUpserts []sdk.UpsertTriggerParams
 	triggerPauses  []sdk.MutateTriggerParams
 	onAgentsHealth func()
+	listPageMax    int
+	listCalls      []sdk.ListTopicsParams
+	failListOnce   bool
+	presenceFn     func(sdk.GetHumanPresenceParams) sdk.HumanPresenceSnapshot
+	pendingPermsFn func() []sdk.PendingPermissionView
 
 	gwToPlugin *io.PipeWriter
 	pluginToGw *io.PipeReader
@@ -106,6 +115,12 @@ func (g *fakeGateway) startApp(
 	g.pluginToGw = pr2
 
 	a := New(io.Discard)
+	g.mu.Lock()
+	onNewApp := g.onNewApp
+	g.mu.Unlock()
+	if onNewApp != nil {
+		onNewApp(a)
+	}
 	p, err := sdk.NewPlugin(sdk.Options{
 		Reader:        pr1,
 		Writer:        pw2,
@@ -310,7 +325,23 @@ func (g *fakeGateway) handlePluginRPC(frame map[string]any) {
 		_ = json.Unmarshal(paramsBytes, &p)
 		g.mu.Lock()
 		g.ensureCalls = append(g.ensureCalls, p)
+		shouldFail := false
+		if g.ensureFailLeft > 0 {
+			g.ensureFailLeft--
+			shouldFail = true
+		}
 		g.mu.Unlock()
+		if shouldFail {
+			g.writeJSON(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      id,
+				"error": map[string]any{
+					"code":    sdk.ErrCodeInternalError,
+					"message": "temporary ensure primary failure",
+				},
+			})
+			return
+		}
 		reply(sdk.EnsureTopicResult{
 			Topic: sdk.TopicSummary{
 				TopicID: "web:main/primary",
@@ -324,6 +355,21 @@ func (g *fakeGateway) handlePluginRPC(frame map[string]any) {
 		var p sdk.ListTopicsParams
 		_ = json.Unmarshal(paramsBytes, &p)
 		g.mu.Lock()
+		g.listCalls = append(g.listCalls, p)
+		if g.failListOnce && p.IncludeOrdinary {
+			g.failListOnce = false
+			g.mu.Unlock()
+			g.writeJSON(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      id,
+				"error": map[string]any{
+					"code":    sdk.ErrCodeInternalError,
+					"message": "Response for topics.list exceeded maximum frame size",
+					"data":    map[string]any{"reason": "frame_too_large", "method": sdk.MethodTopicsList},
+				},
+			})
+			return
+		}
 		out := make([]sdk.TopicSummary, 0, len(g.topicOrder))
 		for _, tid := range g.topicOrder {
 			ts := g.topics[tid]
@@ -332,7 +378,34 @@ func (g *fakeGateway) handlePluginRPC(frame map[string]any) {
 			}
 			out = append(out, ts.summary)
 		}
+		pageMax := g.listPageMax
 		g.mu.Unlock()
+		if p.Limit > 0 || p.Cursor != "" {
+			sort.Slice(out, func(i, j int) bool { return out[i].TopicID < out[j].TopicID })
+			if p.Cursor != "" {
+				filtered := out[:0]
+				for _, item := range out {
+					if item.TopicID > p.Cursor {
+						filtered = append(filtered, item)
+					}
+				}
+				out = filtered
+			}
+			limit := p.Limit
+			if limit <= 0 {
+				limit = 100
+			}
+			if pageMax > 0 && pageMax < limit {
+				limit = pageMax
+			}
+			nextCursor := ""
+			if len(out) > limit {
+				out = out[:limit]
+				nextCursor = out[len(out)-1].TopicID
+			}
+			reply(sdk.ListTopicsResult{Topics: out, NextCursor: nextCursor})
+			return
+		}
 		reply(sdk.ListTopicsResult{Topics: out})
 	case sdk.MethodTopicsReadMessages:
 		var raw map[string]any
@@ -401,6 +474,9 @@ func (g *fakeGateway) handlePluginRPC(frame map[string]any) {
 	case sdk.MethodTopicsOpen:
 		var p sdk.OpenWorkSessionParams
 		_ = json.Unmarshal(paramsBytes, &p)
+		g.mu.Lock()
+		g.openCalls = append(g.openCalls, p)
+		g.mu.Unlock()
 		reply(sdk.OpenWorkSessionResult{
 			Topic: sdk.TopicSummary{
 				TopicID:       "web:main/duty",
@@ -428,7 +504,25 @@ func (g *fakeGateway) handlePluginRPC(frame map[string]any) {
 	case sdk.MethodTopicsReset:
 		reply(map[string]any{"topicId": "web:main/duty", "generation": 1})
 	case sdk.MethodTopicsPresence:
-		reply(map[string]any{"online": true})
+		var p sdk.GetHumanPresenceParams
+		_ = json.Unmarshal(paramsBytes, &p)
+		g.mu.Lock()
+		fn := g.presenceFn
+		g.mu.Unlock()
+		if fn != nil {
+			reply(fn(p))
+		} else {
+			reply(map[string]any{"online": true})
+		}
+	case sdk.MethodTopicsPermissions:
+		g.mu.Lock()
+		fn := g.pendingPermsFn
+		g.mu.Unlock()
+		var perms []sdk.PendingPermissionView
+		if fn != nil {
+			perms = fn()
+		}
+		reply(sdk.ListPendingPermissionsResult{Permissions: perms})
 	case sdk.MethodTriggersUpsert:
 		var p sdk.UpsertTriggerParams
 		_ = json.Unmarshal(paramsBytes, &p)
@@ -740,7 +834,7 @@ func TestSettingsChangedDuringStartupIsNotOverwrittenByInitialConfig(t *testing.
 	a, cleanup := gw.startApp(
 		t.TempDir(),
 		map[string]any{
-			"primary.title":               "旧管家",
+			"primary.title":               "旧标题",
 			"roles.main.agent":            "old-main",
 			"roles.duty.agent":            "old-duty",
 			"subscriptions.patrol_enabled": true,
@@ -755,7 +849,7 @@ func TestSettingsChangedDuringStartupIsNotOverwrittenByInitialConfig(t *testing.
 	<-startEntered
 	// settings.changed (rev 1) arrives and completes BEFORE Start writes initial config (rev 0).
 	changedRes := gw.sendSettingsChanged(1, map[string]any{
-		"primary.title":               "新管家",
+		"primary.title":               "新标题",
 		"roles.main.agent":            "new-main",
 		"roles.duty.agent":            "new-duty",
 		"subscriptions.patrol_enabled": false,
@@ -789,8 +883,8 @@ func TestSettingsChangedDuringStartupIsNotOverwrittenByInitialConfig(t *testing.
 		t.Fatal("expected at least one topics.ensure call")
 	}
 	lastEnsure := ensureCalls[len(ensureCalls)-1]
-	if lastEnsure.AgentID != "new-main" || lastEnsure.Title != "新管家" {
-		t.Fatalf("last topics.ensure = %+v, want agentId=new-main title=新管家", lastEnsure)
+	if lastEnsure.AgentID != "new-main" || lastEnsure.Title != "新标题" {
+		t.Fatalf("last topics.ensure = %+v, want agentId=new-main title=新标题", lastEnsure)
 	}
 	if len(triggerUpserts) != 0 {
 		t.Fatalf("expected 0 patrol trigger upserts when rev 1 disabled patrol, got %+v", triggerUpserts)
@@ -827,5 +921,59 @@ func TestStaleSettingsRevisionDoesNotOverwriteNewerRevision(t *testing.T) {
 	cfg := a.currentConfig()
 	if cfg.Revision != 2 || cfg.Main.Agent != "rev2-main" || cfg.Subscriptions.PatrolEnabled {
 		t.Fatalf("stale rev 1 mutated config: %+v", cfg)
+	}
+}
+
+func TestPatrolPaginatesTopicsListAndRecoversFromFailedBaselineSeed(t *testing.T) {
+	gw := newFakeGateway(t)
+	gw.listPageMax = 3
+	gw.failListOnce = true // Startup baseline seed fails once; baseline must stay unseeded.
+	for i := 1; i <= 10; i++ {
+		gw.addOrdinaryTopic(
+			fmt.Sprintf("web:main/ord-%02d", i),
+			fmt.Sprintf("Topic %02d", i),
+			fmt.Sprintf("old-msg-%02d", i),
+		)
+	}
+
+	dataDir := t.TempDir()
+	a, cleanup := gw.startApp(dataDir, map[string]any{
+		"roles.main.agent":            "main-butler",
+		"roles.duty.agent":            "duty-worker",
+		"subscriptions.patrol_enabled": true,
+	}, nil)
+	defer cleanup()
+	a.waitReady(context.Background())
+
+	// Startup seed failed because list returned frame_too_large: baseline must NOT be marked seeded.
+	st, err := a.requireStore()
+	if err != nil {
+		t.Fatalf("requireStore: %v", err)
+	}
+	if a.isPatrolBaselineSeeded(context.Background(), st) {
+		t.Fatal("baseline should not be marked seeded after topics.list failure")
+	}
+
+	// First patrol after failed seed must build baseline across multiple pages and NOT backfill old messages.
+	res1 := gw.callAction("duty.patrol", nil)
+	if res1["scanned"] != float64(10) || res1["changed"] != float64(0) || res1["queued"] != float64(0) || res1["woke"] != false {
+		t.Fatalf("baseline recovery patrol must scan 10 with 0 changes, got %+v", res1)
+	}
+	if !a.isPatrolBaselineSeeded(context.Background(), st) {
+		t.Fatal("baseline should be marked seeded after paginated recovery")
+	}
+	if msgs := gw.dutyMessages(); len(msgs) != 0 {
+		t.Fatalf("expected 0 duty messages after baseline recovery, got %d", len(msgs))
+	}
+
+	// New message arrives in one topic; next paginated patrol picks up only that topic.
+	gw.appendMessage("web:main/ord-07", "user", "fresh-event-on-07")
+	res2 := gw.callAction("duty.patrol", nil)
+	if res2["scanned"] != float64(10) || res2["changed"] != float64(1) || res2["queued"] != float64(1) || res2["woke"] != true {
+		t.Fatalf("incremental patrol expected scanned=10 changed=1 queued=1 woke=true, got %+v", res2)
+	}
+	msgs := gw.dutyMessages()
+	if len(msgs) != 1 || !strings.Contains(msgs[0].Text, "fresh-event-on-07") || strings.Contains(msgs[0].Text, "old-msg-") {
+		t.Fatalf("unexpected duty prompt: %+v", msgs)
 	}
 }

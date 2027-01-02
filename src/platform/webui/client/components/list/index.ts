@@ -50,6 +50,7 @@ export interface ListOptions<T = unknown> {
   readonly menuIcon?: IconInput;
   readonly empty?: EmptyStateOptions | TemplateResult;
   readonly className?: string;
+  readonly framed?: boolean;
   readonly batchActions?: readonly ListBatchAction<T>[];
   readonly batchLabels?: ListBatchLabels;
   readonly renderItem?: (item: ListItem<T>, selected: boolean) => TemplateResult;
@@ -358,7 +359,9 @@ function renderListGroups<T>(
   multiSelect: boolean,
   rowCtx: ListRowContext<T>,
 ): TemplateResult {
-  const cls = `fh-list${opts.className ? ` ${opts.className}` : ''}`;
+  const cls = ['fh-list', opts.framed ? 'fh-list--framed' : '', opts.className ?? '']
+    .filter(Boolean)
+    .join(' ');
   return html`<div
     class=${cls}
     role="listbox"

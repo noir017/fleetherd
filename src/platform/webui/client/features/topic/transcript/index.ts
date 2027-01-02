@@ -1,4 +1,5 @@
 import type { BackgroundTasksView, PluginCard, PluginCardOpenView } from '../../../../../../types.js';
+import { addDisposableListener } from '../../../base/dom.js';
 import { type Disposable, DisposableStore } from '../../../base/lifecycle.js';
 import { unmountWorkdirIndexes, type WorkdirMkdirRequest } from '../../../components/workdirpicker/index.js';
 import { t as tr } from '../../../i18n/index.js';
@@ -10,7 +11,7 @@ import { text } from '../../../services/api.js';
 import { createCodeBlocksController, type CodeBlocksController } from './code-blocks.js';
 import { createDecisionCard, type DecisionCard, type DecisionCardDeps } from './decision-card.js';
 import { attachLogEvents, postButton } from './events.js';
-import { clock, failedActions, renderMsgMarkup, stuck } from './markup.js';
+import { clock, elapsedText, failedActions, renderMsgMarkup, stuck } from './markup.js';
 import {
   extractMessageMarkdown,
   extractSelectedMessageText,
@@ -223,6 +224,8 @@ class TranscriptControllerImpl implements TranscriptController {
   private _actionsOpenKey: string | null = null;
   /** The tool bubble the running turn is still adding to. */
   private _liveKey: string | null = null;
+  private _stepsTimer: ReturnType<typeof setInterval> | null = null;
+  private _doc: Document;
   /** The newest reply, once the turn is over: it keeps its copy and quote buttons in view. */
   private _replyKey: string | null = null;
   private readonly _replyActs: HTMLElement;
@@ -237,6 +240,7 @@ class TranscriptControllerImpl implements TranscriptController {
 
   constructor(deps: TranscriptDeps) {
     this._deps = deps;
+    this._doc = deps.log.ownerDocument;
     this._replyActs = deps.log.ownerDocument.createElement('span');
     this._replyActs.className = 'reply-acts';
     this.scroll = createScrollManager(deps.log, deps.onLoadOlder, deps.onViewportShown);
@@ -389,6 +393,7 @@ class TranscriptControllerImpl implements TranscriptController {
     this._placeReplyActs(key);
     this.forms.painted(key, m, this._deps.isHistory(m));
     if (m.kind === 'subagent') this._repaintSubagentLine(key);
+    this._tickSteps(key);
   }
 
   /** The card at the end of the log: a proposal's. */
@@ -469,7 +474,37 @@ class TranscriptControllerImpl implements TranscriptController {
     this._replyKey = reply;
     if (reply) this._placeReplyActs(reply);
     else this._replyActs.remove();
+    this._syncStepsTicker();
     if (stick && !this._deps.isEntering()) this.scroll.toBottom();
+  }
+
+  private _tickSteps(onlyKey?: string): void {
+    const key = this._liveKey;
+    if (!key || (onlyKey !== undefined && onlyKey !== key)) return;
+    const el = this._deps.getEls()[key];
+    const m = this._deps.getData()[key];
+    if (!el || !m) return;
+    const span = el.querySelector<HTMLElement>('[data-steps-since]');
+    if (!span) return;
+    const since = Number(span.getAttribute('data-steps-since'));
+    if (!Number.isFinite(since)) return;
+    const floor = m.endedAt !== undefined ? Math.max(since, m.endedAt) : since;
+    const value = elapsedText(Math.max(Date.now(), floor) - since);
+    if (span.textContent !== value) span.textContent = value;
+  }
+
+  private _stopStepsTicker(): void {
+    if (this._stepsTimer) clearInterval(this._stepsTimer);
+    this._stepsTimer = null;
+  }
+
+  private _syncStepsTicker(): void {
+    if (this._liveKey && this._doc.visibilityState !== 'hidden') {
+      this._tickSteps();
+      if (!this._stepsTimer) this._stepsTimer = setInterval(() => this._tickSteps(), 1000);
+    } else {
+      this._stopStepsTicker();
+    }
   }
 
   /** Puts the buttons beside the time of `key`, if it is the reply that has them: a repaint drops them. */
@@ -1001,6 +1036,7 @@ class TranscriptControllerImpl implements TranscriptController {
     this._sig = {};
     this._sideDiffs = {};
     this._liveKey = null;
+    this._stopStepsTicker();
     this._replyKey = null;
     this._replyActs.remove();
     this.banners.resetForTopicSwitch();
@@ -1039,8 +1075,10 @@ class TranscriptControllerImpl implements TranscriptController {
   }
 
   attachEvents(doc: Document = document): Disposable {
+    this._doc = doc;
     const store = new DisposableStore();
     store.add(this.codeBlocks.attachDocumentEvents(doc));
+    store.add(addDisposableListener(doc, 'visibilitychange', () => this._syncStepsTicker()));
     store.add(this.btw.attachCloseButton(this._deps.btwClose));
     store.add(this.banners.attachForkNoteClick());
     store.add(this.subagents.attach());
@@ -1095,6 +1133,7 @@ class TranscriptControllerImpl implements TranscriptController {
       }, doc),
     );
     this._disposables.add(store);
+    this._syncStepsTicker();
     return store;
   }
 
@@ -1120,6 +1159,7 @@ class TranscriptControllerImpl implements TranscriptController {
   }
 
   dispose(): void {
+    this._stopStepsTicker();
     this.forms.leave();
     this.scroll.dispose();
     this.codeBlocks.dispose();

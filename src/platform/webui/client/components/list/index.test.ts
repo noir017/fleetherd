@@ -370,4 +370,16 @@ describe('components/list', () => {
 
     nav.dispose();
   });
+
+  it('adds fh-list--framed class only when framed is enabled', () => {
+    const plain = createList({ groups: GROUPS });
+    expect(plain.el.querySelector('.fh-list')?.classList.contains('fh-list--framed')).toBe(false);
+    plain.dispose();
+
+    const framed = createList({ groups: GROUPS, framed: true, className: 'custom-list' });
+    const listEl = framed.el.querySelector('.fh-list')!;
+    expect(listEl.classList.contains('fh-list--framed')).toBe(true);
+    expect(listEl.classList.contains('custom-list')).toBe(true);
+    framed.dispose();
+  });
 });

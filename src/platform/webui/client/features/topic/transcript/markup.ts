@@ -590,9 +590,12 @@ function notABubble(key: string, m: TranscriptMessage, hist: boolean, ctx: MsgMa
   return null;
 }
 
+function reactionsHtml(m: TranscriptMessage, icons: TranscriptIcons): string {
+  return m.reactions?.length ? '  ' + m.reactions.map((e) => reactionMark(e, icons)).join(' ') : '';
+}
+
 function timeHtml(m: TranscriptMessage, icons: TranscriptIcons): string {
-  const reactions = m.reactions?.length ? '  ' + m.reactions.map((e) => reactionMark(e, icons)).join(' ') : '';
-  return text(clock(m.at)) + reactions;
+  return text(clock(m.at)) + reactionsHtml(m, icons);
 }
 
 function quoteHtml(m: TranscriptMessage): string {
@@ -605,14 +608,19 @@ function quoteHtml(m: TranscriptMessage): string {
 const isSteps = (m: TranscriptMessage): boolean => m.kind === 'tools' && !m.buttons?.length && !m.ask && !m.file && !m.quote;
 
 /** A run of tools: what it came to and when, on one line, and the rows that line does not stand for. */
-function stepsBubble(key: string, m: TranscriptMessage, hist: boolean, time: string, ctx: MsgMarkupContext): MsgMarkupResult {
+function stepsBubble(key: string, m: TranscriptMessage, hist: boolean, ctx: MsgMarkupContext): MsgMarkupResult {
   const live = !hist && Boolean(ctx.liveSteps?.(key));
-  const view = foldSteps(key, foldLines(key, m.html, ctx.opened), ctx.opened[key], live, ctx.icons);
+  const duration = !live && m.endedAt !== undefined ? elapsedText(m.endedAt - m.at) : undefined;
+  const view = foldSteps(key, foldLines(key, m.html, ctx.opened), ctx.opened[key], live, ctx.icons, duration);
+  const reactions = reactionsHtml(m, ctx.icons);
+  const time = live
+    ? `${view.head ? '' : '<span class="sa-spin" aria-hidden="true"></span>'}<span class="steps-el" data-steps-since="${m.at}"></span>${reactions}`
+    : `${text(clock(m.endedAt ?? m.at))}${reactions}`;
   const at = `<div class="t">${time}${view.open ? allToggle(key, ctx.opened) : ''}</div>`;
   // A turn that ended in a tool hangs what it changed on that bubble.
   const changes = turnChangeRow(m, ctx.icons, ctx.canOpenGit, Boolean(ctx.canOpenSideDiff), ctx.sideDiffs?.[key]);
   const body = (view.body ? `<div class="b">${view.body}</div>` : '') + changes;
-  const cls = `m steps${view.head || changes ? '' : ' one'}${hist ? ' hist' : ''}`;
+  const cls = `m steps${view.head || changes ? '' : ' one'}${live ? ' live' : ''}${hist ? ' hist' : ''}`;
   const actions = ctx.showMessageActions === false ? '' : messageActionsMarkup(key, m, ctx.icons, hist, Boolean(ctx.topicBusy));
   return { cls, h: (view.head ? `<div class="steps-h">${view.head}${at}</div>${body}` : body + at) + actions };
 }
@@ -628,8 +636,8 @@ export function renderMsgMarkup(
   const other = notABubble(key, m, hist, ctx);
   if (other) return other;
 
+  if (isSteps(m)) return stepsBubble(key, m, hist, ctx);
   const time = timeHtml(m, ctx.icons);
-  if (isSteps(m)) return stepsBubble(key, m, hist, time, ctx);
 
   const kind = m.kind;
   const folded = kind !== undefined && LINE_KINDS.has(kind);

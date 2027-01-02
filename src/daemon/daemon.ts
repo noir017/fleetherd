@@ -364,6 +364,7 @@ export class Daemon {
                 onGrantRevoked: (listener) =>
                   scopeGrants.grantStore().onRevoke((grant) => listener(grant.grantId)),
                 isUserAllowed,
+                locale: () => localeOf(this.config),
                 defaultPlatform,
                 conversationKeyForMessage: (msg) => this.registry.conversationKeyForMessage(msg),
                 openManagedTopic: (opts) => this.registry.openManagedTopic(opts),
@@ -401,6 +402,7 @@ export class Daemon {
                   }
                 },
                 deliverToTopic: (opts) => this.registry.deliverToTopic(opts),
+                setTopicHistoryTitle: (key, title) => this.history?.setTitle(key, title),
                 isExternalTopic: (platform, address) => this.externalTopics.get(platform, address) !== undefined,
                 checkCrossSession: (sourceKey, targetKey) => this.crossSessionGuard.check(sourceKey, targetKey),
                 recordCrossSession: (sourceKey, targetKey) => this.crossSessionGuard.record(sourceKey, targetKey),
@@ -822,6 +824,7 @@ export class Daemon {
     const conversation = this.registry.conversationAt(ref.platform, address);
     if (!conversation) return;
     this.delegation.promoteTopic(conversation.key);
+    this.store?.markManagedPromoted(conversation.key);
   }
 
   private installSignalHandlers(): void {

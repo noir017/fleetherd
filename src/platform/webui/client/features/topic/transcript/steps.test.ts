@@ -51,4 +51,29 @@ describe('steps', () => {
     expect(body).not.toContain('<img');
     expect(body).not.toContain('<b>note');
   });
+
+  it('shows spinner and Working while live, and Done with optional duration once finished', () => {
+    const html = drawn('📖 Read: "a.ts" ✓ 1ms', '💻 Bash: "npm test"');
+    const liveEn = foldSteps('k', html, undefined, true, ICONS);
+    expect(liveEn.head).toContain('class="sa-spin"');
+    expect(liveEn.head).toContain('<b>Working</b>');
+    expect(liveEn.head).not.toContain('<b>Done</b>');
+
+    setLocale('zh-CN');
+    const liveZh = foldSteps('k', html, undefined, true, ICONS);
+    expect(liveZh.head).toContain('class="sa-spin"');
+    expect(liveZh.head).toContain('<b>处理中</b>');
+    expect(liveZh.head).not.toContain('<b>已处理</b>');
+
+    const doneZh = foldSteps('k', drawn('📖 Read: "a.ts" ✓ 1ms', '💻 Bash: "npm test" ✓ 2s'), undefined, false, ICONS, '12s');
+    expect(doneZh.head).not.toContain('sa-spin');
+    expect(doneZh.head).toContain('<b>已处理</b>');
+    expect(doneZh.head).toContain('12s');
+
+    // Legacy message without duration must not fabricate one.
+    const legacyZh = foldSteps('k', drawn('📖 Read: "a.ts" ✓ 1ms', '💻 Bash: "npm test" ✓ 2s'), undefined, false, ICONS);
+    expect(legacyZh.head).toContain('<b>已处理</b>');
+    expect(legacyZh.head).not.toContain('steps-dur');
+    expect(legacyZh.head).not.toContain('·');
+  });
 });

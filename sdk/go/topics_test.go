@@ -685,3 +685,63 @@ func TestTopicsPresenceAndPermissionFixtures(t *testing.T) {
 		t.Fatalf("unexpected permissionDecideResult fixture: %+v", fix.PermissionDecideResult)
 	}
 }
+
+func TestTopicsListPaginationFixture(t *testing.T) {
+	fixturePath := filepath.Join("..", "..", "protocol", "gateway-plugins", "v1", "payloads", "topics-manage.json")
+	raw, err := os.ReadFile(fixturePath)
+	if err != nil {
+		t.Fatalf("read fixture: %v", err)
+	}
+	var fix struct {
+		ListRequest ListTopicsParams `json:"listRequest"`
+		ListResult  ListTopicsResult `json:"listResult"`
+	}
+	if err := json.Unmarshal(raw, &fix); err != nil {
+		t.Fatalf("unmarshal list pagination fixture: %v", err)
+	}
+	if !fix.ListRequest.IncludeOrdinary || fix.ListRequest.Limit != 100 || fix.ListRequest.Cursor != "web:t:main:th-100" {
+		t.Fatalf("unexpected listRequest fixture: %+v", fix.ListRequest)
+	}
+	if len(fix.ListResult.Topics) != 1 || fix.ListResult.NextCursor != "web:t:main:th-101" {
+		t.Fatalf("unexpected listResult fixture: %+v", fix.ListResult)
+	}
+}
+
+func TestDeliverTopicMessageParamsLocalizedJSON(t *testing.T) {
+	lt := Localized("Offline Handover", map[string]string{"zh-CN": "离线期间交接汇报"})
+	in := DeliverTopicMessageParams{
+		OperationID:   "handover:100",
+		TopicID:       "web:main/th-1",
+		Text:          lt.Default(),
+		LocalizedText: &lt,
+		Source:        "super-agent:handover",
+	}
+	raw, err := json.Marshal(in)
+	if err != nil {
+		t.Fatalf("marshal localized deliver: %v", err)
+	}
+	var out DeliverTopicMessageParams
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatalf("unmarshal localized deliver: %v", err)
+	}
+	if out.LocalizedText == nil || out.LocalizedText.Resolve("zh-CN") != "离线期间交接汇报" || out.LocalizedText.Resolve("en") != "Offline Handover" {
+		t.Fatalf("unexpected localized round-trip: %+v", out)
+	}
+
+	plain := DeliverTopicMessageParams{
+		TopicID: "web:main/th-1",
+		Text:    "plain update",
+		Source:  "super-agent:follow",
+	}
+	rawPlain, err := json.Marshal(plain)
+	if err != nil {
+		t.Fatalf("marshal plain deliver: %v", err)
+	}
+	var outPlain DeliverTopicMessageParams
+	if err := json.Unmarshal(rawPlain, &outPlain); err != nil {
+		t.Fatalf("unmarshal plain deliver: %v", err)
+	}
+	if outPlain.LocalizedText != nil || outPlain.Text != "plain update" {
+		t.Fatalf("unexpected plain round-trip: %+v", outPlain)
+	}
+}

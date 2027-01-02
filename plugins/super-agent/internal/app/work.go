@@ -14,7 +14,10 @@ import (
 
 func (a *App) nextOpID(prefix string) string {
 	seq := a.ensureSeq.Add(1)
-	return fmt.Sprintf("sa-%s-%d-%d", prefix, time.Now().UnixMilli(), seq)
+	if a.bootID != "" {
+		return fmt.Sprintf("sa-%s-%s-%d", prefix, a.bootID, seq)
+	}
+	return fmt.Sprintf("sa-%s-%d-%d", prefix, time.Now().UnixNano(), seq)
 }
 
 func rpcErrData(code int, msg string, data any) error {
@@ -93,6 +96,7 @@ func (a *App) handleTopicEvent(ctx context.Context, ev sdk.PluginEvent) {
 		if _, err := st.UpsertWorkSession(ctx, ws); err == nil {
 			a.syncWorkRecord(ctx, ws)
 			a.refreshPrimaryStatus(ctx)
+			a.syncArchiveSweepTrigger(ctx)
 			if data.Action == "handback" || (prevControl == "taken_over" && ws.ControlStatus == "active") {
 				a.recheckWorkProgress(ctx, st, ws)
 			}
@@ -115,14 +119,20 @@ func (a *App) handleTopicEvent(ctx context.Context, ev sdk.PluginEvent) {
 			ws.Visibility = data.Visibility
 		}
 		if data.Visibility == "collapsed" && (ws.Status == "completed" || ws.Status == "failed") {
+			ws.Outcome = ws.Status
 			ws.Status = "archived"
 			ws.ArchivedAt = time.Now().UnixMilli()
 		} else if data.Visibility == "visible" && ws.Status == "archived" {
-			ws.Status = "completed"
+			if ws.Outcome == "failed" {
+				ws.Status = "failed"
+			} else {
+				ws.Status = "completed"
+			}
 		}
 		if _, err := st.UpsertWorkSession(ctx, ws); err == nil {
 			a.syncWorkRecord(ctx, ws)
 			a.refreshPrimaryStatus(ctx)
+			a.syncArchiveSweepTrigger(ctx)
 		}
 
 	case sdk.EventTopicClosed:
@@ -227,7 +237,7 @@ hasBg := turn.BackgroundTasks != nil && *turn.BackgroundTasks > 0
 if ws.Status == "running" && ws.ControlStatus == "active" && !hasBg {
 	switch turn.Status {
 	case sdk.TopicTurnStatusDone:
-		_, _ = a.finishWorkSession(ctx, ws, "completed", ws.ResultSummary, true)
+		_, _ = a.finishWorkSession(ctx, ws, "completed", ws.ResultSummary, true, turn.EndedAt)
 		return
 	case sdk.TopicTurnStatusFailed:
 		ws.Status = "failed"
@@ -490,6 +500,16 @@ func (a *App) actionWorkStart(ctx context.Context, raw json.RawMessage, _ sdk.Se
 	if primary != nil {
 		parentID = primary.TopicID
 	}
+	if parentID == "" {
+		if a.ensurePrimaryTopic(ctx) {
+			parentID = a.primaryTopicID()
+		}
+	}
+	if parentID == "" {
+		return nil, rpcErrData(sdk.ErrCodeInternalError, "primary topic is not ready yet; background work must attach under primary topic", map[string]any{
+			"reason": "primary_topic_unavailable",
+		})
+	}
 	opID := strings.TrimSpace(in.OperationID)
 	if opID == "" {
 		opID = a.nextOpID("open")
@@ -743,6 +763,7 @@ func (a *App) controlWork(ctx context.Context, raw json.RawMessage, action sdk.T
 	}
 	a.syncWorkRecord(ctx, saved)
 	a.refreshPrimaryStatus(ctx)
+	a.syncArchiveSweepTrigger(ctx)
 	return map[string]any{"work": saved, "control": res}, nil
 }
 
@@ -809,6 +830,7 @@ func (a *App) actionWorkComplete(ctx context.Context, raw json.RawMessage, _ sdk
 		Status          string `json:"status"`
 		Summary         string `json:"summary"`
 		ReportToPrimary bool   `json:"reportToPrimary"`
+		NowMs           int64  `json:"nowMs"`
 	}
 	if err := decodeParams(raw, &in); err != nil {
 		return nil, err
@@ -824,17 +846,21 @@ func (a *App) actionWorkComplete(ctx context.Context, raw json.RawMessage, _ sdk
 	if status != "failed" {
 		status = "completed"
 	}
-	return a.finishWorkSession(ctx, ws, status, strings.TrimSpace(in.Summary), in.ReportToPrimary)
+	return a.finishWorkSession(ctx, ws, status, strings.TrimSpace(in.Summary), in.ReportToPrimary, in.NowMs)
 }
 
-func (a *App) finishWorkSession(ctx context.Context, ws store.WorkSession, status, summary string, reportToPrimary bool) (map[string]any, error) {
+func (a *App) finishWorkSession(ctx context.Context, ws store.WorkSession, status, summary string, reportToPrimary bool, nowMs int64) (map[string]any, error) {
 	p := a.currentPlugin()
 	st, err := a.requireStore()
 	if err != nil {
 		return nil, err
 	}
-	now := time.Now().UnixMilli()
+	now := nowMs
+	if now <= 0 {
+		now = time.Now().UnixMilli()
+	}
 	ws.Status = status
+	ws.Outcome = status
 	if summary != "" {
 		ws.ResultSummary = truncateSummary(summary, 500)
 	}
@@ -882,6 +908,7 @@ func (a *App) finishWorkSession(ctx context.Context, ws store.WorkSession, statu
 	}
 	a.syncWorkRecord(ctx, saved)
 	a.refreshPrimaryStatus(ctx)
+	a.syncArchiveSweepTrigger(ctx)
 
 	reported := false
 	if reportToPrimary && p != nil && primary != nil && primary.TopicID != "" {
@@ -934,6 +961,9 @@ func (a *App) actionWorkArchive(ctx context.Context, raw json.RawMessage, _ sdk.
 		return nil, err
 	}
 	ws.Visibility = "collapsed"
+	if ws.Status == "completed" || ws.Status == "failed" {
+		ws.Outcome = ws.Status
+	}
 	if ws.Status != "terminated" {
 		ws.Status = "archived"
 	}
@@ -944,6 +974,7 @@ func (a *App) actionWorkArchive(ctx context.Context, raw json.RawMessage, _ sdk.
 	}
 	a.syncWorkRecord(ctx, saved)
 	a.refreshPrimaryStatus(ctx)
+	a.syncArchiveSweepTrigger(ctx)
 	return map[string]any{"work": saved, "archived": true}, nil
 }
 
@@ -964,9 +995,14 @@ func (a *App) sweepDueArchives(ctx context.Context, nowMs int64) []string {
 	if err != nil || p == nil || !p.HasCapability(sdk.CapabilityTopicsManage) {
 		return nil
 	}
+	defer a.syncArchiveSweepTrigger(ctx)
 	due, err := st.ListDueArchiveWorkSessions(ctx, nowMs)
 	if err != nil || len(due) == 0 {
 		return nil
+	}
+	effectiveNow := nowMs
+	if effectiveNow <= 0 {
+		effectiveNow = time.Now().UnixMilli()
 	}
 	archived := make([]string, 0, len(due))
 	for _, ws := range due {
@@ -975,7 +1011,7 @@ func (a *App) sweepDueArchives(ctx context.Context, nowMs int64) []string {
 		}
 		if ws.ClosedAt == 0 {
 			if _, err := p.CloseTopic(ctx, sdk.CloseTopicParams{OperationID: a.nextOpID("close"), TopicID: ws.TopicID}); err == nil {
-				ws.ClosedAt = time.Now().UnixMilli()
+				ws.ClosedAt = effectiveNow
 			}
 		}
 		if _, err := p.SetTopicVisibility(ctx, sdk.SetTopicVisibilityParams{
@@ -986,8 +1022,11 @@ func (a *App) sweepDueArchives(ctx context.Context, nowMs int64) []string {
 			continue
 		}
 		ws.Visibility = "collapsed"
+		if ws.Status == "completed" || ws.Status == "failed" {
+			ws.Outcome = ws.Status
+		}
 		ws.Status = "archived"
-		ws.ArchivedAt = time.Now().UnixMilli()
+		ws.ArchivedAt = effectiveNow
 		if saved, err := st.UpsertWorkSession(ctx, ws); err == nil {
 			a.syncWorkRecord(ctx, saved)
 			archived = append(archived, saved.WorkKey)
@@ -1049,8 +1088,13 @@ func (a *App) actionWorkReopen(ctx context.Context, raw json.RawMessage, _ sdk.S
 		sendRes = &res
 		ws.LastTurnID = res.TurnID
 		ws.Status = "running"
+		ws.Outcome = ""
 	} else if ws.Status == "archived" {
-		ws.Status = "completed"
+		if ws.Outcome == "failed" {
+			ws.Status = "failed"
+		} else {
+			ws.Status = "completed"
+		}
 	}
 	saved, err := st.UpsertWorkSession(ctx, ws)
 	if err != nil {
@@ -1058,6 +1102,7 @@ func (a *App) actionWorkReopen(ctx context.Context, raw json.RawMessage, _ sdk.S
 	}
 	a.syncWorkRecord(ctx, saved)
 	a.refreshPrimaryStatus(ctx)
+	a.syncArchiveSweepTrigger(ctx)
 	return map[string]any{
 		"work":     saved,
 		"reopened": true,
@@ -1085,12 +1130,12 @@ func (a *App) syncTopicsFromGateway(ctx context.Context) int {
 	if p == nil || err != nil || !p.HasCapability(sdk.CapabilityTopicsManage) {
 		return 0
 	}
-	listed, err := p.ListTopics(ctx, sdk.ListTopicsParams{})
+	topics, err := listAllTopics(ctx, p, sdk.ListTopicsParams{})
 	if err != nil {
 		return 0
 	}
 	synced := 0
-	for _, topic := range listed.Topics {
+	for _, topic := range topics {
 		if topic.Role != sdk.ManagedTopicRoleWork {
 			continue
 		}

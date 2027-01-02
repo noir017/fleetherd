@@ -1402,6 +1402,62 @@ describe('the names of the activities', () => {
     shell.dispose();
     registry.dispose();
   });
+
+  it('keeps the active drawer panel un-hidden and both sidebars non-inert on mobile, while desktop still hides closed sidebars', () => {
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    const shell = new WorkbenchShell({
+      root,
+      storage: makeMemoryStorage(),
+      initialWidth: 390,
+      initialHeight: 844,
+    });
+    const topicsPanel = makePanel('topics');
+    const starredPanel = makePanel('starred');
+    const schedPanel = makePanel('schedules');
+    shell.views.register({ id: 'topics', title: 'Topics', part: 'sidebar', component: () => topicsPanel });
+    shell.views.register({ id: 'starred', title: 'Starred', part: 'sidebar', component: () => starredPanel });
+    shell.views.register({ id: 'schedules', title: 'Scheduled', part: 'secondary', component: () => schedPanel });
+
+    // Activate both drawers once so panels are mounted, then close them.
+    shell.toggleView('topics');
+    shell.toggleView('schedules');
+    shell.closeMobileDrawers();
+
+    // Closed on mobile: active panel stays un-hidden (no display:none toggle), inactive stays hidden, sidebars stay non-inert.
+    expect(shell.isPartVisible('sidebar')).toBe(false);
+    expect(shell.isPartVisible('secondary')).toBe(false);
+    expect(topicsPanel.element.hidden).toBe(false);
+    expect(schedPanel.element.hidden).toBe(false);
+    expect(Boolean(shell.sidebar.element.inert)).toBe(false);
+    expect(Boolean(shell.secondary.element.inert)).toBe(false);
+
+    // Opening and closing the mobile drawers never toggles active panel.hidden or sidebar.inert.
+    shell.setPartVisible('sidebar', true);
+    expect(topicsPanel.element.hidden).toBe(false);
+    expect(Boolean(shell.sidebar.element.inert)).toBe(false);
+    shell.setPartVisible('sidebar', false);
+    expect(topicsPanel.element.hidden).toBe(false);
+    expect(Boolean(shell.sidebar.element.inert)).toBe(false);
+
+    // Switching tabs in the drawer hides the inactive tab and keeps the new active tab un-hidden when closed.
+    shell.toggleView('starred');
+    shell.closeMobileDrawers();
+    expect(topicsPanel.element.hidden).toBe(true);
+    expect(starredPanel.element.hidden).toBe(false);
+
+    // Desktop behavior is unchanged: closing a sidebar hides its active panel.
+    shell.layout(1440, 900);
+    shell.setPartVisible('sidebar', true);
+    expect(starredPanel.element.hidden).toBe(false);
+    shell.setPartVisible('sidebar', false);
+    expect(starredPanel.element.hidden).toBe(true);
+    shell.setPartVisible('secondary', false);
+    expect(schedPanel.element.hidden).toBe(true);
+
+    shell.dispose();
+    root.remove();
+  });
 });
 
 describe('leaving the page', () => {
@@ -1606,3 +1662,165 @@ describe('WorkbenchShell turn-diff side-by-side placement', () => {
     root.remove();
   });
 });
+
+describe('mobile/touch soft-keyboard focus suppression', () => {
+    function makeInputPanel(kind: 'input' | 'textarea' | 'contenteditable'): {
+      component: PanelComponent;
+      field: HTMLElement;
+    } {
+      const element = document.createElement('div');
+      let field: HTMLElement;
+      if (kind === 'input') {
+        const input = document.createElement('input');
+        input.type = 'search';
+        field = input;
+      } else if (kind === 'textarea') {
+        field = document.createElement('textarea');
+      } else {
+        const div = document.createElement('div');
+        div.setAttribute('contenteditable', 'true');
+        div.tabIndex = 0;
+        field = div;
+      }
+      element.appendChild(field);
+      return {
+        field,
+        component: {
+          element,
+          init: vi.fn(),
+          focus: () => field.focus(),
+          dispose: vi.fn(),
+        },
+      };
+    }
+
+    function isSoftKeyboardTarget(el: Element | null): boolean {
+      if (!el) return false;
+      const tag = el.tagName.toUpperCase();
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return true;
+      return (el as HTMLElement).isContentEditable || el.getAttribute('contenteditable') === 'true';
+    }
+
+    it('keeps focus on panel containers instead of inputs when revealing and re-tapping views in mobile mode', () => {
+      document.body.innerHTML = '<div id="workbench-root"></div>';
+      const registry = new ContributionRegistry();
+      const shell = mountWorkbench(document, {
+        storage: makeMemoryStorage(),
+        registry,
+        initialWidth: 390,
+        initialHeight: 844,
+      })!;
+      expect(shell.getMode()).toBe('mobile');
+
+      const topics = makeInputPanel('input');
+      const history = makeInputPanel('input');
+      const pluginView = makeInputPanel('contenteditable');
+      const noteEditor = makeInputPanel('textarea');
+
+      registry.registerView({ id: 'topics', title: 'Topics', part: 'sidebar', component: () => topics.component });
+      registry.registerView({ id: 'history', title: 'History', part: 'sidebar', component: () => history.component });
+      registry.registerView({ id: 'gwp:demo', title: 'Demo Plugin', part: 'secondary', component: () => pluginView.component });
+      registry.registerEditor({ kind: 'note', title: () => 'Note', component: () => noteEditor.component });
+
+      for (const [id, panel] of [
+        ['topics', topics],
+        ['history', history],
+        ['gwp:demo', pluginView],
+      ] as const) {
+        shell.views.reveal(id);
+        expect(isSoftKeyboardTarget(document.activeElement)).toBe(false);
+        // Second reveal hits existing.focus() -> dock focus path.
+        shell.views.reveal(id);
+        expect(isSoftKeyboardTarget(document.activeElement)).toBe(false);
+        expect(document.activeElement).toBe(panel.component.element);
+        expect(panel.component.element.getAttribute('tabindex')).toBe('-1');
+      }
+
+      // Switching back to an already-created view also focuses container, never the input.
+      shell.views.reveal('topics');
+      expect(document.activeElement).toBe(topics.component.element);
+      expect(isSoftKeyboardTarget(document.activeElement)).toBe(false);
+
+      // Editor panel focus in mobile mode focuses container, never textarea.
+      const editorRef = shell.editors.open('note', {}, { id: 'note:1' })!;
+      editorRef.focus();
+      expect(document.activeElement).toBe(noteEditor.component.element);
+      expect(isSoftKeyboardTarget(document.activeElement)).toBe(false);
+
+      // Direct user tap/focus on the search box still works.
+      shell.views.reveal('topics');
+      topics.field.focus();
+      expect(document.activeElement).toBe(topics.field);
+
+      shell.dispose();
+    });
+
+    it('suppresses auto input focus when primary pointer is coarse even at desktop width', () => {
+      const origMatchMedia = window.matchMedia;
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        value: vi.fn((q: string) => ({ matches: q === '(pointer: coarse)' })),
+      });
+      try {
+        document.body.innerHTML = '<div id="workbench-root"></div>';
+        const registry = new ContributionRegistry();
+        const shell = mountWorkbench(document, {
+          storage: makeMemoryStorage(),
+          registry,
+          initialWidth: 1400,
+          initialHeight: 900,
+        })!;
+        expect(shell.getMode()).toBe('desktop');
+
+        const topics = makeInputPanel('input');
+        registry.registerView({ id: 'topics', title: 'Topics', part: 'sidebar', component: () => topics.component });
+
+        shell.views.reveal('topics');
+        shell.views.reveal('topics');
+        expect(document.activeElement).toBe(topics.component.element);
+        expect(isSoftKeyboardTarget(document.activeElement)).toBe(false);
+
+        shell.dispose();
+      } finally {
+        Object.defineProperty(window, 'matchMedia', { configurable: true, value: origMatchMedia });
+      }
+    });
+
+    it('keeps desktop behavior: revealing views and focusing editors focuses their inputs directly', () => {
+      document.body.innerHTML = '<div id="workbench-root"></div>';
+      const registry = new ContributionRegistry();
+      const shell = mountWorkbench(document, {
+        storage: makeMemoryStorage(),
+        registry,
+        initialWidth: 1400,
+        initialHeight: 900,
+      })!;
+      expect(shell.getMode()).toBe('desktop');
+
+      const topics = makeInputPanel('input');
+      const history = makeInputPanel('input');
+      const pluginView = makeInputPanel('contenteditable');
+      const noteEditor = makeInputPanel('textarea');
+
+      registry.registerView({ id: 'topics', title: 'Topics', part: 'sidebar', component: () => topics.component });
+      registry.registerView({ id: 'history', title: 'History', part: 'sidebar', component: () => history.component });
+      registry.registerView({ id: 'gwp:demo', title: 'Demo Plugin', part: 'secondary', component: () => pluginView.component });
+      registry.registerEditor({ kind: 'note', title: () => 'Note', component: () => noteEditor.component });
+
+      for (const [id, panel] of [
+        ['topics', topics],
+        ['history', history],
+        ['gwp:demo', pluginView],
+      ] as const) {
+        shell.views.reveal(id);
+        shell.views.reveal(id);
+        expect(document.activeElement).toBe(panel.field);
+      }
+
+      const editorRef = shell.editors.open('note', {}, { id: 'note:1' })!;
+      editorRef.focus();
+      expect(document.activeElement).toBe(noteEditor.field);
+
+      shell.dispose();
+    });
+  });

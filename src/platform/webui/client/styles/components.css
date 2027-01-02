@@ -627,6 +627,51 @@
   cursor: not-allowed;
 }
 
+/* Framed list rows: shared source for topic rows (#topics / .topic-item.framed) and framed generic lists. */
+.fh-list--framed {
+  padding: 2px 8px 8px;
+}
+
+.fh-list--framed .fh-list-group,
+#topics {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.fh-list--framed .fh-list-group {
+  min-width: 0;
+}
+
+.fh-list--framed .fh-list-group-head {
+  padding: 10px 6px 0;
+}
+
+.fh-list--framed .fh-list-row {
+  padding: 7px 10px;
+}
+
+.fh-list--framed .fh-list-row,
+.topic-item.framed {
+  border: 1px solid var(--line-frame);
+  border-radius: var(--fh-radius-row);
+}
+
+.fh-list--framed .fh-list-row:hover:not(.is-disabled),
+.topic-item.framed:hover {
+  --row-bg: var(--fh-hover);
+  background: var(--fh-hover);
+}
+
+.fh-list--framed .fh-list-row.is-selected,
+.fh-list--framed .fh-list-row[aria-selected="true"],
+.topic-item.framed.on {
+  --row-bg: var(--fh-sel);
+  background: var(--fh-sel);
+  border-color: var(--line-frame-on);
+  color: var(--fh-fg-hi);
+}
+
 .fh-list-check {
   flex: none;
   margin: 0;

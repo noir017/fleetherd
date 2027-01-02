@@ -8,7 +8,7 @@ import { MessageNotEditableError } from '../../core/outbound-errors.js';
 import { PAGE_SIZE, PAGE_SIZE_MAX, WORKDIR_PAGE_SIZE_MAX, resolvePageSize } from '../../core/paging.js';
 import { WebuiConfigSchema } from '../../config/platform-schemas.js';
 import { KEEP_DOWNLOADS_MS, createWebuiAdapter, diskDownloadStore, diskTranscriptStore, diskUploadStore } from './index.js';
-import { CHANNEL, WebRoom, type Kept } from './room.js';
+import { CHANNEL, historyMessages, WebRoom, type Kept } from './room.js';
 import type { ConversationAddress } from '../../core/conversation.js';
 import type { PlatformAdapter } from '../adapter.js';
 import { StateFile } from '../state-file.js';
@@ -333,6 +333,50 @@ describe('webui adapter: outbound', () => {
     expect(restored[1]?.msg).toMatchObject({ kind: 'aside', quote: { id: question.messageId } });
     // Prose, like any answer.
     expect(restored[1]?.msg.html).toContain('<p>feat/x</p>');
+  });
+
+  it('records and persists endedAt on tool bubbles across edits and restarts, leaving legacy rows without it', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2027-01-01T10:00:00.000Z'));
+      const a = adapter();
+      const address = await somewhere(a);
+      const toolRef = await a.sendMessage(address, '📖 Read: "a.ts"', { kind: 'tools' });
+      const replyRef = await a.sendMessage(address, 'hello');
+      vi.advanceTimersByTime(7_000);
+      await a.editMessage(toolRef, '📖 Read: "a.ts" ✓ 1ms\n💻 Bash: "ls" ✓ 2s');
+      await a.stop();
+
+      const at = path.join(dir, 'webui-transcripts-webui', `${address.thread ?? ''}.json`);
+      const restored = diskTranscriptStore(path.dirname(at)).load().get(address.thread ?? '') ?? [];
+      const toolMsg = restored.find((k) => k.msg.id === toolRef.messageId)?.msg;
+      const replyMsg = restored.find((k) => k.msg.id === replyRef.messageId)?.msg;
+      expect(toolMsg?.at).toBe(new Date('2027-01-01T10:00:00.000Z').getTime());
+      expect(toolMsg?.endedAt).toBe(new Date('2027-01-01T10:00:07.000Z').getTime());
+      expect(replyMsg?.endedAt).toBeUndefined();
+
+      // Legacy message without endedAt loads cleanly without fabricating endedAt.
+      const raw = JSON.parse(fs.readFileSync(at, 'utf8')) as Kept[];
+      delete raw[0]!.msg.endedAt;
+      fs.writeFileSync(at, JSON.stringify(raw));
+      const legacyRestored = diskTranscriptStore(path.dirname(at)).load().get(address.thread ?? '') ?? [];
+      expect(legacyRestored[0]?.msg.endedAt).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('sets endedAt on multi-step history tool runs when timestamps span time, without fabricating it on single rows', () => {
+    const msgs = historyMessages([
+      { id: 1, role: 'tool', kind: 'tool', at: 10_000, text: '📖 Read: "a.ts"' },
+      { id: 2, role: 'tool', kind: 'tool', at: 18_000, text: '💻 Bash: "npm test"' },
+      { id: 3, role: 'assistant', kind: 'reply', at: 19_000, text: 'done' },
+      { id: 4, role: 'tool', kind: 'tool', at: 25_000, text: '[12 tool calls: Bash ×12]' },
+    ]);
+    expect(msgs[0]).toMatchObject({ kind: 'tools', at: 10_000, endedAt: 18_000 });
+    expect(msgs[1]?.endedAt).toBeUndefined();
+    expect(msgs[2]).toMatchObject({ kind: 'tools', at: 25_000 });
+    expect(msgs[2]?.endedAt).toBeUndefined();
   });
 
   it('keeps a compaction a compaction through its edit and a restart', async () => {

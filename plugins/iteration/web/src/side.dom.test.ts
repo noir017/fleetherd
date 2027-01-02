@@ -28,6 +28,7 @@ const summary = (id: string, state: string): Summary =>
 
 test('the list is headed by state, each with its number, in the order the plugin gave within one', async () => {
   let groups: readonly UiListGroup<Summary>[] = [];
+  let listOpts: Record<string, unknown> | undefined;
   const ui = {
     html: lit.html,
     nothing: lit.nothing,
@@ -35,12 +36,15 @@ test('the list is headed by state, each with its number, in the order the plugin
     icon: () => '',
     renderStatusDot: () => '',
     renderBadge: () => '',
-    createList: () => ({
-      el: document.createElement('div'),
-      setGroups: (next: readonly UiListGroup<Summary>[]) => (groups = next),
-      setSelected: () => undefined,
-      dispose: () => undefined,
-    }),
+    createList: (opts: Record<string, unknown>) => {
+      listOpts = opts;
+      return {
+        el: document.createElement('div'),
+        setGroups: (next: readonly UiListGroup<Summary>[]) => (groups = next),
+        setSelected: () => undefined,
+        dispose: () => undefined,
+      };
+    },
   } as unknown as FleetherdUI;
   const iterations = [
     summary('run-1', 'running'),
@@ -63,4 +67,5 @@ test('the list is headed by state, each with its number, in the order the plugin
       ['已终止 1', ['ended']],
     ],
   );
+  assert.equal(listOpts?.framed, true);
 });

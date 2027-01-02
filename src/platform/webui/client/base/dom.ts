@@ -61,6 +61,26 @@ export function focusSafely(el: HTMLElement | null | undefined, options?: FocusO
   }
 }
 
+export function suppressAutoInputFocus(el: Element | null | undefined): boolean {
+  if (!el) return false;
+  if (el.closest('[data-wb-mode="mobile"]') !== null) return true;
+  const win = el.ownerDocument?.defaultView;
+  return typeof win?.matchMedia === 'function' && win.matchMedia('(pointer: coarse)').matches;
+}
+
+export function focusPanelComponent(
+  component: { readonly element: HTMLElement; focus?(): void } | undefined,
+): void {
+  if (!component) return;
+  if (suppressAutoInputFocus(component.element)) {
+    const el = component.element;
+    if (!el.hasAttribute('tabindex')) el.tabIndex = -1;
+    focusSafely(el, { preventScroll: true });
+    return;
+  }
+  component.focus?.();
+}
+
 export function isEditableTarget(target: EventTarget | null): boolean {
   if (!target || typeof target !== 'object') return false;
   const el = target as { tagName?: string; isContentEditable?: boolean };

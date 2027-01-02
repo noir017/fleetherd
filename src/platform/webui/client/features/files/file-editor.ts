@@ -1,6 +1,6 @@
 import type { EditorHandle } from '../../../codeview/app.js';
 import { icon } from '../../../icons.js';
-import { addDisposableListener } from '../../base/dom.js';
+import { addDisposableListener, suppressAutoInputFocus } from '../../base/dom.js';
 import { html, nothing, render } from '../../base/html.js';
 import { type Disposable, DisposableStore } from '../../base/lifecycle.js';
 import {
@@ -514,6 +514,10 @@ async function applyLoadedFile(ec: EditorContext, data: PartialFilesPanelFile, s
     img.className = 'fh-file-image';
     img.alt = state.name;
     img.src = data.dataUrl || '';
+    img.addEventListener('click', () => {
+      if (!img.src) return;
+      void ctx.commands.execute('reader.openImage', { src: img.src, alt: img.alt, restoreFocus: img });
+    });
     editorEl.appendChild(img);
     return;
   }
@@ -788,7 +792,7 @@ export function createFileEditorPanel(
     const nextKey = keyOfInput(cleanInput);
     if (state.tabKey === nextKey && state.dirty) {
       tabStore?.setActive(nextKey);
-      state.view?.focus();
+      if (!suppressAutoInputFocus(element)) state.view?.focus();
       return;
     }
     if (state.tabKey !== nextKey) {
@@ -804,7 +808,6 @@ export function createFileEditorPanel(
           panelApi: ec.panelApi,
           focus: () => {
             ec.panelApi?.focus();
-            state.view?.focus();
           },
           requestClose: () => ec.requestClose(),
         });

@@ -7,7 +7,7 @@ import (
 )
 
 const (
-	DefaultPrimaryTitle            = "管家"
+	DefaultPrimaryTitle            = "Super Agent"
 	DefaultOfflineThresholdMinutes = 30
 	DefaultPatrolIntervalMinutes   = 30
 	DefaultArchiveDelayHours       = 24

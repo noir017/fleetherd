@@ -90,7 +90,14 @@ export interface StepsView {
  * (`live`) the step being taken stays in view under that line. `html` is the bubble with its rows
  * already numbered (markup.ts foldLines), so a row keeps its number whichever are drawn.
  */
-export function foldSteps(key: string, html: string, st: ToolOpenState | undefined, live: boolean, icons: TranscriptIcons): StepsView {
+export function foldSteps(
+  key: string,
+  html: string,
+  st: ToolOpenState | undefined,
+  live: boolean,
+  icons: TranscriptIcons,
+  duration?: string,
+): StepsView {
   const rows = splitRows(html);
   const steps = rows.map(readStep);
   if (rows.length < 2) return { head: '', body: html, open: false };
@@ -100,11 +107,14 @@ export function foldSteps(key: string, html: string, st: ToolOpenState | undefin
   const body = `<div class="tools">${rows.filter((_, i) => open || shown(i)).join('')}</div>`;
   if (told.length === 0) return { head: '', body, open };
   const failed = told.filter((step) => step.failed).length;
+  const lead = live ? `<span class="sa-spin" aria-hidden="true"></span><b>${text(tr('steps.working'))}</b>` : `<b>${text(tr('steps.done'))}</b>`;
+  const dur = !live && duration ? ` · <span class="steps-dur">${text(duration)}</span>` : '';
   // Not a <button>: one cannot break across lines, and the time would be pushed to the far edge.
   const head =
     `<span class="steps-sum" role="button" tabindex="0" data-steps="${text(key)}" aria-expanded="${open}">` +
-    `<b>${text(tr('steps.done'))}</b> ${text(stepsSaid(told))}` +
+    `${lead} ${text(stepsSaid(told))}` +
     (failed ? ` · <em>${text(failed === 1 ? tr('steps.failedOne') : tr('steps.failedMany', { count: failed }))}</em>` : '') +
+    dur +
     `${icons.icon.chevronRight ?? ''}</span>`;
   return { head, body: open || live ? body : '', open };
 }

@@ -86,6 +86,7 @@ CREATE TABLE IF NOT EXISTS work_sessions (
 	model TEXT NOT NULL DEFAULT '',
 	effort TEXT NOT NULL DEFAULT '',
 	status TEXT NOT NULL DEFAULT 'running',
+	outcome TEXT NOT NULL DEFAULT '',
 	control_status TEXT NOT NULL DEFAULT 'active',
 	paused_by TEXT NOT NULL DEFAULT '',
 	visibility TEXT NOT NULL DEFAULT 'visible',
@@ -165,6 +166,22 @@ CREATE TABLE IF NOT EXISTS alert_state (
 	receipt_id TEXT NOT NULL DEFAULT '',
 	updated_at INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS pending_notifications (
+	alert_key TEXT PRIMARY KEY,
+	tier TEXT NOT NULL,
+	summary TEXT NOT NULL,
+	detail TEXT NOT NULL DEFAULT '',
+	topic_id TEXT NOT NULL DEFAULT '',
+	title TEXT NOT NULL DEFAULT '',
+	state_fingerprint TEXT NOT NULL DEFAULT '',
+	operation_id TEXT NOT NULL DEFAULT '',
+	created_at INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_pending_notifications_created
+	ON pending_notifications (created_at ASC);
 
 CREATE TABLE IF NOT EXISTS review_schedules (
 	review_key TEXT PRIMARY KEY,
@@ -352,11 +369,44 @@ func Open(dbPath string) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("store: init schema: %w", err)
 	}
+	if err := ensureColumn(db, "pending_notifications", "state_fingerprint", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("store: migrate pending_notifications: %w", err)
+	}
+	if err := ensureColumn(db, "work_sessions", "outcome", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("store: migrate work_sessions: %w", err)
+	}
 	return &Store{
 		db:   db,
 		path: dbPath,
 		now:  func() int64 { return time.Now().UnixMilli() },
 	}, nil
+}
+
+func ensureColumn(db *sql.DB, table, column, colDef string) error {
+	rows, err := db.Query(fmt.Sprintf("PRAGMA table_info(%s)", table))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var cid int
+		var name, typ string
+		var notNull, pk int
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &typ, &notNull, &dflt, &pk); err != nil {
+			return err
+		}
+		if name == column {
+			return nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	_, err = db.Exec(fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s", table, column, colDef))
+	return err
 }
 
 // Path returns the filesystem path of the SQLite database.
@@ -594,6 +644,54 @@ func (s *Store) ListReceipts(ctx context.Context, kind string, limit int) ([]Rec
 		out = append(out, r)
 	}
 	return out, rows.Err()
+}
+
+// ListReceiptsSince returns receipts created at or after sinceMs, newest first.
+func (s *Store) ListReceiptsSince(ctx context.Context, sinceMs int64, limit int) ([]Receipt, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 200
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, kind, target, status, detail, created_at
+		FROM receipts WHERE created_at >= ? ORDER BY created_at DESC, id ASC LIMIT ?
+	`, sinceMs, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list receipts since: %w", err)
+	}
+	defer rows.Close()
+	out := make([]Receipt, 0)
+	for rows.Next() {
+		var r Receipt
+		if err := rows.Scan(&r.ID, &r.Kind, &r.Target, &r.Status, &r.Detail, &r.CreatedAt); err != nil {
+			return nil, fmt.Errorf("scan receipt: %w", err)
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// GetLatestReceiptByKindTarget returns the most recently inserted receipt matching kind and target.
+func (s *Store) GetLatestReceiptByKindTarget(ctx context.Context, kind, target string) (Receipt, bool, error) {
+	kind = strings.TrimSpace(kind)
+	target = strings.TrimSpace(target)
+	if kind == "" || target == "" {
+		return Receipt{}, false, nil
+	}
+	var r Receipt
+	err := s.db.QueryRowContext(ctx, `
+		SELECT id, kind, target, status, detail, created_at
+		FROM receipts
+		WHERE kind = ? AND target = ?
+		ORDER BY rowid DESC
+		LIMIT 1
+	`, kind, target).Scan(&r.ID, &r.Kind, &r.Target, &r.Status, &r.Detail, &r.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Receipt{}, false, nil
+	}
+	if err != nil {
+		return Receipt{}, false, fmt.Errorf("get latest receipt: %w", err)
+	}
+	return r, true, nil
 }
 
 // GetReceipt returns one receipt by id, if present.

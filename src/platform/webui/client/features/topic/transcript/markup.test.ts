@@ -230,4 +230,55 @@ describe('markup helpers', () => {
       expect(draw(whole)).not.toMatch(/b cut|data-tl-all/);
     }
   });
+
+  it('renders live elapsed timer without clock time while running, and completion time + duration once done', () => {
+    const ctx = { icons: ICONS, opened: {}, canOpenGit: false, hasOutbox: () => false, isBtwHeld: () => false, btwLineMarkup: () => ({ cls: '', h: '' }) };
+    const startAt = new Date(2027, 0, 1, 10, 0, 0).getTime();
+    const endAt = new Date(2027, 0, 1, 10, 2, 15).getTime();
+    const twoRows = '<div class="tools"><div class="tl">Read: a.ts<span class="tl-s">✓</span></div><div class="tl">Bash: ls</div></div>';
+    const oneRow = '<div class="tools"><div class="tl">Bash: ls</div></div>';
+
+    const liveFolded = renderMsgMarkup('1:t1', { id: 't1', kind: 'tools', html: twoRows, at: startAt, endedAt: endAt }, false, {
+      ...ctx,
+      liveSteps: () => true,
+    });
+    expect(liveFolded.h).toContain('class="sa-spin"');
+    expect(liveFolded.h).toContain(`data-steps-since="${startAt}"`);
+    expect(liveFolded.h).not.toContain(clock(startAt));
+    expect(liveFolded.h).not.toContain(clock(endAt));
+
+    const liveOne = renderMsgMarkup('1:t2', { id: 't2', kind: 'tools', html: oneRow, at: startAt, endedAt: endAt }, false, {
+      ...ctx,
+      liveSteps: () => true,
+    });
+    expect(liveOne.cls).toContain('one');
+    expect(liveOne.h).toContain('class="sa-spin"');
+    expect(liveOne.h).toContain(`data-steps-since="${startAt}"`);
+    expect(liveOne.h).not.toContain(clock(startAt));
+
+    const doneFolded = renderMsgMarkup('1:t1', { id: 't1', kind: 'tools', html: twoRows, at: startAt, endedAt: endAt }, false, {
+      ...ctx,
+      liveSteps: () => false,
+    });
+    expect(doneFolded.h).not.toContain('sa-spin');
+    expect(doneFolded.h).toContain('2m 15s');
+    expect(doneFolded.h).toContain(clock(endAt));
+    expect(doneFolded.h).not.toContain(clock(startAt));
+
+    const doneOne = renderMsgMarkup('1:t2', { id: 't2', kind: 'tools', html: oneRow, at: startAt, endedAt: endAt }, false, {
+      ...ctx,
+      liveSteps: () => false,
+    });
+    expect(doneOne.h).not.toContain('sa-spin');
+    expect(doneOne.h).toContain(clock(endAt));
+    expect(doneOne.h).not.toContain(clock(startAt));
+
+    // Legacy tool message without endedAt keeps m.at and does not fabricate a duration.
+    const legacy = renderMsgMarkup('1:t3', { id: 't3', kind: 'tools', html: twoRows, at: startAt }, false, {
+      ...ctx,
+      liveSteps: () => false,
+    });
+    expect(legacy.h).toContain(clock(startAt));
+    expect(legacy.h).not.toContain('steps-dur');
+  });
 });

@@ -680,6 +680,9 @@ class TopicsViewPanel implements TopicsViewInstance {
   private panelVisible = true;
   private actionBarHost: SidebarActionBarHost | null = null;
   private dirty = false;
+  private idleTimer: ReturnType<typeof setTimeout> | null = null;
+  private idleHandle: number | null = null;
+  private lastIdlePaintAt = 0;
   private lastActSig = '';
   private lastFilterSig = '';
   private lastListHtml = '';
@@ -868,10 +871,15 @@ class TopicsViewPanel implements TopicsViewInstance {
       if (typeof ctx.api.isVisible === 'boolean') this.panelVisible = ctx.api.isVisible;
       const sub = ctx.api.onDidVisibilityChange?.((visible) => {
         this.panelVisible = visible;
-        if (visible) void this.starredFiles?.load();
-        if (visible && this.dirty) {
-          this.dirty = false;
-          this.paint();
+        if (visible) {
+          this.cancelIdlePaint();
+          void this.starredFiles?.load();
+          if (this.dirty) {
+            this.dirty = false;
+            this.paintNow();
+          }
+        } else if (this.dirty) {
+          this.scheduleIdlePaint();
         }
       });
       if (sub) this.listeners.add(sub);
@@ -900,8 +908,55 @@ class TopicsViewPanel implements TopicsViewInstance {
     if (this.disposed) return;
     if (!this.panelVisible) {
       this.dirty = true;
+      this.scheduleIdlePaint();
       return;
     }
+    this.cancelIdlePaint();
+    this.paintNow();
+  }
+
+  private cancelIdlePaint(): void {
+    if (this.idleTimer !== null) {
+      clearTimeout(this.idleTimer);
+      this.idleTimer = null;
+    }
+    if (this.idleHandle !== null) {
+      const cancel = (this.rt.win as (Window & { cancelIdleCallback?: (id: number) => void }) | undefined)
+        ?.cancelIdleCallback;
+      if (typeof cancel === 'function') cancel(this.idleHandle);
+      this.idleHandle = null;
+    }
+  }
+
+  private scheduleIdlePaint(): void {
+    if (this.disposed || this.panelVisible) return;
+    this.cancelIdlePaint();
+    const now = this.rt.nowFn();
+    const sinceLast = this.lastIdlePaintAt > 0 ? now - this.lastIdlePaintAt : 1000;
+    const delay = Math.max(350, 1000 - sinceLast);
+    this.idleTimer = setTimeout(() => {
+      this.idleTimer = null;
+      if (this.disposed || this.panelVisible || !this.dirty || this.element.hidden) return;
+      const run = (): void => {
+        this.idleHandle = null;
+        if (this.disposed || this.panelVisible || !this.dirty || this.element.hidden) return;
+        this.lastIdlePaintAt = this.rt.nowFn();
+        this.paintNow();
+      };
+      const ric = (
+        this.rt.win as
+          | (Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number })
+          | undefined
+      )?.requestIdleCallback;
+      if (typeof ric === 'function') {
+        this.idleHandle = ric(run, { timeout: 800 });
+      } else {
+        run();
+      }
+    }, delay);
+  }
+
+  private paintNow(): void {
     this.dirty = false;
     const view = this.rt.view();
     const fullForest = buildTopicForest(view);
@@ -988,6 +1043,7 @@ class TopicsViewPanel implements TopicsViewInstance {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.cancelIdlePaint();
     this.rt.views.delete(this);
     this.listNav.dispose();
     this.topicRows.dispose();
