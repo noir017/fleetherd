@@ -882,8 +882,10 @@ terminal, which is a topic tool kept off the header and the tab strip for it.
 - **The number on Changes** (`features/changes/changed-count.ts`) is one `git status` for the topic in
   front, 1.2 s after it came there and when its turn ends. Never on a timer: it runs on the agent's machine.
 - **Where it fits** is decided from the editor's width (`quickLayout` → `data-quick`), since two docked
-  side bars narrow an editor in a wide window: names in the margin, icons in it, icons with the
-  transcript and the composer giving way, and on a phone icons over the text, hidden while reading on.
+  side bars narrow an editor in a wide window: names in the margin, icons in it, and icons with the
+  transcript and the composer giving way. On a phone (`data-wb-mode="mobile"`), the strip is hidden
+  and the same tools open from a button in the topic header beside the right-side toggle (`header.ts`
+  `wb-topic-quick-btn` → `createMenu`), so nothing floats over the content.
 
 The model and effort switches are in the composer's box (`modelEl`, painted by `status/index.ts` from
 `modelChips`), and `#status` under it says the rest; `modelElsewhere` keeps them from being said twice.

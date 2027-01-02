@@ -52,6 +52,7 @@ export interface TopicEditorIcons {
   readonly menu?: string;
   readonly back: string;
   readonly more: string;
+  readonly tools?: string;
   readonly plus: string;
   readonly mic: string;
   readonly stop: string;
@@ -86,6 +87,8 @@ export interface TopicEditorElements {
   readonly connPillEl: HTMLElement;
   readonly toolsHost: HTMLElement;
   readonly moreBtn: HTMLButtonElement;
+  /** The project's tools menu trigger; shown only on a phone, beside the right-side toggle. */
+  readonly quickBtn: HTMLButtonElement;
   /** The right side's toggle and any view moved into the panel; shown only on a phone, where no activity bar is. */
   readonly sideHost: HTMLElement;
   readonly forkNote: HTMLButtonElement;
