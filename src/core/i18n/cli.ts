@@ -113,8 +113,8 @@ export const en = {
   'doctor.detail.webuiSsoPassword': '{id}: the shared token is still a second way in; set sso.password: false once sso works',
   'doctor.detail.webuiPlugins': '{id}: plugins ({count}) — {list}. Security: plugins run in the gateway process with full permissions and in the signed-in browser session with no sandbox',
 
-  'doctor.check.gatewayPlugins': 'Gateway plugins',
-  'doctor.detail.configUnavailablePlugins': 'config unavailable, cannot check gateway plugins',
+  'doctor.check.gatewayPlugins': 'Plugins',
+  'doctor.detail.configUnavailablePlugins': 'config unavailable, cannot check plugins',
   'doctor.detail.gatewayPluginsNone': 'none configured',
   'doctor.detail.gatewayPluginsList':
     '{count} registered — {list}. Security: plugins execute code as the gateway OS account; a separate process only isolates crashes and does not prevent file or network access as that account',
@@ -314,8 +314,8 @@ export const zhCN: DictOf<typeof en> = {
   'doctor.detail.webuiSsoPassword': '{id}：共享 Token 仍作为备用登录入口；SSO 验证正常后建议设置 sso.password: false',
   'doctor.detail.webuiPlugins': '{id}：插件（{count} 个）— {list}。安全提示：插件与网关同进程、同登录会话权限运行，无沙箱隔离',
 
-  'doctor.check.gatewayPlugins': '网关插件',
-  'doctor.detail.configUnavailablePlugins': '配置不可用，无法检查网关插件',
+  'doctor.check.gatewayPlugins': '插件',
+  'doctor.detail.configUnavailablePlugins': '配置不可用，无法检查插件',
   'doctor.detail.gatewayPluginsNone': '未配置',
   'doctor.detail.gatewayPluginsList':
     '已登记 {count} 个 — {list}。安全提示：插件以运行网关的账户身份执行代码，独立进程只隔离崩溃，挡不住它读写该账户的文件和网络',

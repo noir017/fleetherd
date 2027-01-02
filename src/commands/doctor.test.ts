@@ -287,7 +287,7 @@ describe('commands/doctor i18n', () => {
 
       await runDoctor();
 
-      const gwLine = logs.find((l) => l.includes('Gateway plugins'));
+      const gwLine = logs.find((l) => l.includes('Plugins'));
       expect(gwLine).toBeDefined();
       expect(gwLine!.startsWith('⚠️')).toBe(true);
       expect(gwLine).toContain('demo-gw@0.2.0 ✓');
@@ -368,7 +368,7 @@ describe('commands/doctor i18n', () => {
 
       await runDoctor();
 
-      const gwLine = logs.find((l) => l.includes('Gateway plugins'));
+      const gwLine = logs.find((l) => l.includes('Plugins'));
       expect(gwLine).toBeDefined();
       expect(gwLine!.startsWith('⚠️')).toBe(true);
       expect(gwLine).toContain('notes.store');
