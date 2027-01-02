@@ -169,6 +169,8 @@ function rig(
       conversationTitle: () => opts.title,
       titlePinned: () => false,
       setConversationTitle: () => {},
+      reconnectStalls: () => 0,
+      setReconnectStalls: () => {},
     } as never
   );
 

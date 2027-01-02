@@ -89,6 +89,23 @@ export function sanitizePanelText(
   return out;
 }
 
+function scalarDeclExtras(
+  decl: Exclude<PluginSettingViewItem['declaration'], { type: 'list' }>,
+): Partial<GatewayPluginSettingItem> {
+  const out: Record<string, unknown> = {};
+  if ('kind' in decl && decl.kind !== undefined) out.kind = decl.kind;
+  if ('agentSetting' in decl && decl.agentSetting !== undefined) {
+    out.agentSetting = Array.isArray(decl.agentSetting) ? [...decl.agentSetting] : decl.agentSetting;
+  }
+  if ('emptyLabel' in decl && decl.emptyLabel !== undefined) out.emptyLabel = decl.emptyLabel;
+  if (decl.default !== undefined) out.default = decl.default;
+  if ('enum' in decl && decl.enum !== undefined) out.enum = [...decl.enum];
+  if ('enumLabels' in decl && decl.enumLabels !== undefined) out.enumLabels = { ...decl.enumLabels };
+  if ('min' in decl && decl.min !== undefined) out.min = decl.min;
+  if ('max' in decl && decl.max !== undefined) out.max = decl.max;
+  return out as Partial<GatewayPluginSettingItem>;
+}
+
 function toSettingItem(
   item: PluginSettingViewItem,
   redact: (value: string) => string
@@ -167,11 +184,8 @@ function toSettingItem(
   return {
     ...base,
     secret: false,
+    ...scalarDeclExtras(decl),
     ...(item.value !== undefined ? { value: item.value as string | number | boolean } : {}),
-    ...(decl.default !== undefined ? { default: decl.default as string | number | boolean } : {}),
-    ...('enum' in decl && decl.enum !== undefined ? { enum: [...decl.enum] } : {}),
-    ...('min' in decl && decl.min !== undefined ? { min: decl.min } : {}),
-    ...('max' in decl && decl.max !== undefined ? { max: decl.max } : {}),
   };
 }
 
@@ -184,6 +198,7 @@ function toSettingsView(
     groups: view.groups.map((g) => ({
       name: g.name,
       items: g.items.map((item) => toSettingItem(item, redact)),
+      ...(g.collapsed ? { collapsed: true } : {}),
     })),
     hosts: [...view.hosts],
   };
@@ -343,6 +358,7 @@ function toListItem(
     id,
     dirName,
     name: displayNameForPlugin(snapshot, dirName, id),
+    ...(snapshot.description !== undefined ? { description: snapshot.description } : {}),
     ...(snapshot.version !== undefined ? { version: snapshot.version } : {}),
     state: snapshot.state,
     ...(reason !== undefined ? { reason } : {}),

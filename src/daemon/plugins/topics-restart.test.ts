@@ -8,7 +8,7 @@ import type { PlatformAdapter } from '../../platform/adapter.js';
 import type { ConversationId, MessageRef } from '../../types.js';
 import type { AgentFactory } from '../agent.js';
 import { ConversationRegistry } from '../conversation.js';
-import { GatewayRestarting } from '../gateway-restarting.js';
+import { GatewayRestarting } from '../conversation-delegation.js';
 import { ConversationStore } from '../conversation-store.js';
 import { createPluginCapabilityRegistry } from './capabilities.js';
 import { PluginEventBus } from './events.js';

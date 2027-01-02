@@ -45,5 +45,18 @@ export default tseslint.config(
         },
       ],
     },
+  },
+  // When exceeded, move code into modules like client/app/ or panels/ instead of raising the cap.
+  {
+    files: ['src/platform/webui/room.ts'],
+    rules: {
+      'max-lines': ['error', { max: 2500, skipBlankLines: true, skipComments: true }],
+    },
+  },
+  {
+    files: ['src/platform/webui/client/main.ts'],
+    rules: {
+      'max-lines': ['error', { max: 1550, skipBlankLines: true, skipComments: true }],
+    },
   }
 );

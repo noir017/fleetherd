@@ -135,3 +135,47 @@ describe('import cycles ratchet', () => {
     assertCyclesMatchAllowlist('value-level', sccs, ALLOWED_VALUE_IMPORT_CYCLES);
   });
 });
+
+function buildClientAppImportGraph(): Map<string, string[]> {
+  const appDir = path.join(SRC_ROOT, 'platform/webui/client/app');
+  const mainFile = path.join(SRC_ROOT, 'platform/webui/client/main.ts');
+  const files = [...walkProdTs(appDir), mainFile];
+  const nodes = new Set(files.map((f) => path.relative(SRC_ROOT, f).replace(/\\/g, '/')));
+  const adj = new Map<string, string[]>();
+  for (const node of nodes) adj.set(node, []);
+
+  for (const file of files) {
+    const fromRel = path.relative(SRC_ROOT, file).replace(/\\/g, '/');
+    const targets = new Set<string>();
+    for (const spec of collectImports(file, { valuesOnly: false })) {
+      const target = resolveTarget(file, spec);
+      if (target.kind !== 'src') continue;
+      const tsRel = target.rel.replace(/\.js$/, '.ts');
+      if (nodes.has(tsRel)) {
+        targets.add(tsRel);
+      } else if (nodes.has(`${target.rel}/index.ts`)) {
+        targets.add(`${target.rel}/index.ts`);
+      }
+    }
+    adj.set(fromRel, [...targets].sort());
+  }
+  return adj;
+}
+
+describe('webui client/app import graph', () => {
+  const MAIN_REL = 'platform/webui/client/main.ts';
+  const APP_PREFIX = 'platform/webui/client/app/';
+
+  it('has no import cycles (including type-only) across client/app/ and client/main.ts', () => {
+    const sccs = tarjanSccs(buildClientAppImportGraph());
+    assertCyclesMatchAllowlist('client/app all-import', sccs, []);
+  });
+
+  it('forbids client/app/ from importing client/main.ts', () => {
+    const adj = buildClientAppImportGraph();
+    const offenders = [...adj.entries()]
+      .filter(([from, targets]) => from.startsWith(APP_PREFIX) && targets.includes(MAIN_REL))
+      .map(([from]) => from);
+    expect(offenders).toEqual([]);
+  });
+});

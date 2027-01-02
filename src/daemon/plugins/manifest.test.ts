@@ -994,6 +994,306 @@ describe('localized manifest text', () => {
     );
     expect(badTool.ok).toBe(false);
   });
+
+  it('validates contributes.settingGroups positive and negative cases', () => {
+    const valid = parseGatewayPluginManifest(
+      minimalManifest({
+        contributes: {
+          settingGroups: [
+            { name: '基础设置', collapsed: false },
+            { name: 'Advanced', collapsed: true },
+          ],
+          settings: [
+            { key: 'enabled', title: 'Enabled', type: 'boolean', default: true },
+            {
+              key: 'timeout.sec',
+              title: 'Timeout',
+              group: { default: 'Advanced', 'zh-CN': '高级' },
+              type: 'integer',
+              default: 30,
+            },
+          ],
+        },
+      })
+    );
+    expect(valid.ok, valid.ok ? '' : valid.error).toBe(true);
+    if (valid.ok) {
+      expect(valid.manifest.contributes?.settingGroups).toEqual([
+        { name: '基础设置', collapsed: false },
+        { name: 'Advanced', collapsed: true },
+      ]);
+    }
+
+    const duplicate = parseGatewayPluginManifest(
+      minimalManifest({
+        contributes: {
+          settingGroups: [
+            { name: 'Advanced', collapsed: true },
+            { name: 'Advanced', collapsed: false },
+          ],
+          settings: [{ key: 'timeout.sec', title: 'Timeout', group: 'Advanced', type: 'integer' }],
+        },
+      })
+    );
+    expect(duplicate.ok).toBe(false);
+    if (!duplicate.ok) expect(duplicate.error).toContain('duplicate setting group');
+
+    const undeclared = parseGatewayPluginManifest(
+      minimalManifest({
+        contributes: {
+          settingGroups: [{ name: 'NoSuchGroup', collapsed: true }],
+          settings: [{ key: 'enabled', title: 'Enabled', group: 'General', type: 'boolean' }],
+        },
+      })
+    );
+    expect(undeclared.ok).toBe(false);
+    if (!undeclared.ok) expect(undeclared.error).toContain('does not match any declared setting group');
+
+    const withoutSettings = parseGatewayPluginManifest(
+      minimalManifest({
+        contributes: {
+          settingGroups: [{ name: 'Advanced', collapsed: true }],
+        },
+      })
+    );
+    expect(withoutSettings.ok).toBe(false);
+
+    const unknownField = parseGatewayPluginManifest(
+      minimalManifest({
+        contributes: {
+          settingGroups: [{ name: 'General', collapsed: true, extra: 1 }],
+          settings: [{ key: 'enabled', title: 'Enabled', group: 'General', type: 'boolean' }],
+        },
+      })
+    );
+    expect(unknownField.ok).toBe(false);
+
+    const badCollapsed = parseGatewayPluginManifest(
+      minimalManifest({
+        contributes: {
+          settingGroups: [{ name: 'General', collapsed: 'yes' }],
+          settings: [{ key: 'enabled', title: 'Enabled', group: 'General', type: 'boolean' }],
+        },
+      })
+    );
+    expect(badCollapsed.ok).toBe(false);
+  });
+
+  it('accepts valid kind, agentSetting, emptyLabel, and enumLabels declarations', () => {
+    const parsed = parseGatewayPluginManifest(
+      minimalManifest({
+        contributes: {
+          settings: [
+            {
+              key: 'main.agent',
+              title: { default: 'Main Agent', 'zh-CN': '主 Agent' },
+              type: 'string',
+              kind: 'agent',
+              emptyLabel: { default: 'Auto', 'zh-CN': '自动' },
+              default: '',
+            },
+            {
+              key: 'main.model',
+              title: 'Main Model',
+              type: 'string',
+              kind: 'model',
+              agentSetting: 'main.agent',
+              emptyLabel: { default: 'Follow Main Agent', 'zh-CN': '跟随主 Agent' },
+              default: '',
+            },
+            {
+              key: 'duty.agent',
+              title: 'Duty Agent',
+              type: 'string',
+              kind: 'agent',
+              emptyLabel: { default: 'Follow Main Agent', 'zh-CN': '跟随主 Agent' },
+              default: '',
+            },
+            {
+              key: 'duty.model',
+              title: 'Duty Model',
+              type: 'string',
+              kind: 'model',
+              agentSetting: ['duty.agent', 'main.agent'],
+              emptyLabel: { default: 'Follow Main Agent', 'zh-CN': '跟随主 Agent' },
+              default: '',
+            },
+            {
+              key: 'allowed.agents',
+              title: 'Allowed Agents',
+              type: 'string',
+              kind: 'agents',
+              emptyLabel: 'None',
+              default: '',
+            },
+            {
+              key: 'depth',
+              title: 'Depth',
+              type: 'string',
+              enum: ['off', 'assist'],
+              enumLabels: {
+                off: { default: 'Off', 'zh-CN': '不介入' },
+              },
+              default: 'assist',
+            },
+            {
+              key: 'level',
+              title: 'Level',
+              type: 'integer',
+              enum: [1, 2],
+              enumLabels: {
+                '1': { default: 'Low', 'zh-CN': '低' },
+              },
+              default: 1,
+            },
+          ],
+        },
+      })
+    );
+    expect(parsed.ok, parsed.ok ? '' : parsed.error).toBe(true);
+  });
+
+  it('rejects invalid kind, agentSetting, emptyLabel, and enumLabels with field paths', () => {
+    const cases: Array<{ name: string; settings: unknown[]; expectPath: string; expectMsg: string }> = [
+      {
+        name: 'unknown kind',
+        settings: [{ key: 'a', title: 'A', type: 'string', kind: 'workdir' }],
+        expectPath: 'contributes.settings.0.kind',
+        expectMsg: 'agent',
+      },
+      {
+        name: 'kind on secret',
+        settings: [{ key: 'a', title: 'A', type: 'string', secret: true, kind: 'agent' }],
+        expectPath: 'contributes.settings.0.kind',
+        expectMsg: 'secret',
+      },
+      {
+        name: 'kind with enum',
+        settings: [{ key: 'a', title: 'A', type: 'string', kind: 'agent', enum: ['a'] }],
+        expectPath: 'contributes.settings.0.kind',
+        expectMsg: 'enum',
+      },
+      {
+        name: 'agentSetting without kind model',
+        settings: [
+          { key: 'a', title: 'A', type: 'string', kind: 'agent' },
+          { key: 'b', title: 'B', type: 'string', agentSetting: 'a' },
+        ],
+        expectPath: 'contributes.settings.1.agentSetting',
+        expectMsg: 'model',
+      },
+      {
+        name: 'agentSetting referencing unknown key',
+        settings: [{ key: 'm', title: 'M', type: 'string', kind: 'model', agentSetting: 'missing.agent' }],
+        expectPath: 'contributes.settings.0.agentSetting',
+        expectMsg: 'does not match any declared setting',
+      },
+      {
+        name: 'agentSetting referencing non-agent setting',
+        settings: [
+          { key: 'plain', title: 'Plain', type: 'string' },
+          { key: 'm', title: 'M', type: 'string', kind: 'model', agentSetting: 'plain' },
+        ],
+        expectPath: 'contributes.settings.1.agentSetting',
+        expectMsg: 'kind "agent"',
+      },
+      {
+        name: 'agentSetting referencing itself',
+        settings: [{ key: 'm', title: 'M', type: 'string', kind: 'model', agentSetting: 'm' }],
+        expectPath: 'contributes.settings.0.agentSetting',
+        expectMsg: 'itself',
+      },
+      {
+        name: 'duplicate entries in agentSetting array',
+        settings: [
+          { key: 'a', title: 'A', type: 'string', kind: 'agent' },
+          { key: 'm', title: 'M', type: 'string', kind: 'model', agentSetting: ['a', 'a'] },
+        ],
+        expectPath: 'contributes.settings.1.agentSetting',
+        expectMsg: 'duplicate',
+      },
+      {
+        name: 'emptyLabel on secret',
+        settings: [{ key: 's', title: 'S', type: 'string', secret: true, emptyLabel: 'None' }],
+        expectPath: 'contributes.settings.0.emptyLabel',
+        expectMsg: 'secret',
+      },
+      {
+        name: 'emptyLabel blank string',
+        settings: [{ key: 's', title: 'S', type: 'string', emptyLabel: '' }],
+        expectPath: 'contributes.settings.0.emptyLabel',
+        expectMsg: 'Too small',
+      },
+      {
+        name: 'enumLabels without enum',
+        settings: [{ key: 's', title: 'S', type: 'string', enumLabels: { a: 'A' } }],
+        expectPath: 'contributes.settings.0.enumLabels',
+        expectMsg: 'requires enum',
+      },
+      {
+        name: 'enumLabels key not in enum',
+        settings: [{ key: 's', title: 'S', type: 'string', enum: ['a'], enumLabels: { b: 'B' } }],
+        expectPath: 'contributes.settings.0.enumLabels.b',
+        expectMsg: 'not in enum',
+      },
+      {
+        name: 'integer enumLabels key not in enum',
+        settings: [{ key: 'n', title: 'N', type: 'integer', enum: [1], enumLabels: { '2': 'Two' } }],
+        expectPath: 'contributes.settings.0.enumLabels.2',
+        expectMsg: 'not in enum',
+      },
+      {
+        name: 'kind on boolean setting rejected by strict object',
+        settings: [{ key: 'flag', title: 'Flag', type: 'boolean', kind: 'agent' }],
+        expectPath: 'contributes.settings.0',
+        expectMsg: 'Unrecognized key',
+      },
+    ];
+
+    for (const tc of cases) {
+      const res = parseGatewayPluginManifest(minimalManifest({ contributes: { settings: tc.settings } }));
+      expect(res.ok, tc.name).toBe(false);
+      if (!res.ok) {
+        expect(res.error, tc.name).toContain(tc.expectPath);
+        expect(res.error, tc.name).toContain(tc.expectMsg);
+      }
+    }
+  });
+
+  it('accepts optional top-level description (plain or localized, up to 120 chars) and rejects blank or overlong values', () => {
+    const omitted = parseGatewayPluginManifest(minimalManifest());
+    expect(omitted.ok).toBe(true);
+    if (omitted.ok) expect(omitted.manifest.description).toBeUndefined();
+
+    const plain = parseGatewayPluginManifest(minimalManifest({ description: '  Short summary  ' }));
+    expect(plain.ok).toBe(true);
+    if (plain.ok) expect(plain.manifest.description).toBe('Short summary');
+
+    const localized = parseGatewayPluginManifest(
+      minimalManifest({
+        description: { default: 'Short summary', 'zh-CN': '简短说明' },
+      })
+    );
+    expect(localized.ok).toBe(true);
+    if (localized.ok) {
+      expect(localized.manifest.description).toEqual({ default: 'Short summary', 'zh-CN': '简短说明' });
+    }
+
+    const maxLen = 'a'.repeat(120);
+    expect(parseGatewayPluginManifest(minimalManifest({ description: maxLen })).ok).toBe(true);
+
+    const tooLong = parseGatewayPluginManifest(minimalManifest({ description: 'a'.repeat(121) }));
+    expect(tooLong.ok).toBe(false);
+    if (!tooLong.ok) expect(tooLong.error).toContain('description');
+
+    const blank = parseGatewayPluginManifest(minimalManifest({ description: '   ' }));
+    expect(blank.ok).toBe(false);
+
+    const localizedTooLong = parseGatewayPluginManifest(
+      minimalManifest({ description: { default: 'ok', 'zh-CN': '字'.repeat(121) } })
+    );
+    expect(localizedTooLong.ok).toBe(false);
+  });
 });
 
 describe('bundled plugin manifests', () => {
@@ -1004,6 +1304,10 @@ describe('bundled plugin manifests', () => {
     expect(parsed.ok, parsed.ok ? '' : parsed.error).toBe(true);
     if (parsed.ok) {
       expect(parsed.manifest.name).toEqual({ default: 'Iteration', 'zh-CN': '迭代' });
+      expect(parsed.manifest.description).toEqual({
+        default: 'Queues a batch of tasks for agents and checks the results',
+        'zh-CN': '把一批任务排队交给 agent 做，自动验收',
+      });
       expect(parsed.manifest.contributes?.entries?.[0]?.title).toEqual({
         default: 'Iterations',
         'zh-CN': '迭代',
@@ -1031,6 +1335,86 @@ describe('bundled plugin manifests', () => {
       const toolNames = (parsed.manifest.contributes?.tools ?? []).map((t) => t.name);
       for (const removed of ['memory_list', 'memory_put', 'memory_delete', 'requirements']) {
         expect(toolNames).not.toContain(removed);
+      }
+    }
+  });
+
+  it('validates plugins/super-agent/fleetherd-gateway-plugin.json zh-CN coverage, grouping, and key/default invariance', () => {
+    const manifestPath = path.join(REPO_ROOT, 'plugins', 'super-agent', GATEWAY_PLUGIN_MANIFEST_FILENAME);
+    const raw: unknown = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    const parsed = parseGatewayPluginManifest(raw);
+    expect(parsed.ok, parsed.ok ? '' : parsed.error).toBe(true);
+    if (!parsed.ok) return;
+
+    const hasZh = (value: unknown, label: string): void => {
+      expect(typeof value, `${label} should be localized object`).toBe('object');
+      expect(value, `${label} should not be null`).not.toBeNull();
+      const rec = value as Record<string, unknown>;
+      expect(typeof rec.default, `${label}.default`).toBe('string');
+      expect(typeof rec['zh-CN'], `${label}.zh-CN`).toBe('string');
+      expect(String(rec['zh-CN']).trim().length, `${label}.zh-CN non-empty`).toBeGreaterThan(0);
+    };
+
+    // Entries localized
+    const entries = parsed.manifest.contributes?.entries ?? [];
+    expect(entries.length).toBeGreaterThan(0);
+    for (const entry of entries) {
+      hasZh(entry.title, `entry.${entry.id}.title`);
+    }
+
+    // Exact settingGroups order and collapse state
+    expect(parsed.manifest.contributes?.settingGroups).toEqual([
+      { name: 'Common', collapsed: false },
+      { name: 'Main Agent Model & Effort', collapsed: true },
+      { name: 'Duty & Background Agents', collapsed: true },
+      { name: 'What to Watch', collapsed: true },
+      { name: 'Concurrency, Retries & Archiving', collapsed: true },
+      { name: 'Other', collapsed: true },
+    ]);
+
+    // All settings localized and key/default invariant (except primary.title default may evolve)
+    const settings = parsed.manifest.contributes?.settings ?? [];
+    const expectedDefaults: Record<string, unknown> = {
+      'roles.main.agent': '',
+      'roles.main.model': '',
+      'roles.main.effort': '',
+      'roles.duty.agent': '',
+      'roles.duty.model': '',
+      'roles.duty.effort': '',
+      'roles.work.agent': '',
+      'roles.work.model': '',
+      'roles.work.effort': '',
+      'runtime.offline_threshold_minutes': 30,
+      'runtime.patrol_interval_minutes': 30,
+      'runtime.archive_delay_hours': 24,
+      'runtime.max_concurrent_work': 3,
+      'runtime.max_auto_retries': 3,
+      'runtime.nudge_interval_minutes': 30,
+      'subscriptions.focus_events': true,
+      'subscriptions.execution_failures': true,
+      'subscriptions.schedule_failures': true,
+      'subscriptions.patrol_enabled': true,
+      'notifications.alert_merge_window_minutes': 30,
+      'collaboration.default_depth': 'assist',
+      'proxy.enabled': false,
+      'proxy.scope': 'work_sessions',
+      'proxy.allowed_agents': '',
+      'proxy.excluded_agents': '',
+    };
+    expect(settings.map((s) => s.key).sort()).toEqual([...Object.keys(expectedDefaults), 'primary.title'].sort());
+
+    for (const setting of settings) {
+      hasZh(setting.title, `${setting.key}.title`);
+      hasZh(setting.description, `${setting.key}.description`);
+      hasZh(setting.group, `${setting.key}.group`);
+      if (setting.key !== 'primary.title' && setting.type !== 'list') {
+        expect(setting.default, `${setting.key}.default`).toBe(expectedDefaults[setting.key]);
+      }
+      if (setting.type !== 'list' && setting.type !== 'boolean' && setting.enum) {
+        expect(setting.enumLabels, `${setting.key}.enumLabels`).toBeDefined();
+        for (const opt of setting.enum) {
+          hasZh(setting.enumLabels?.[String(opt)], `${setting.key}.enumLabels[${String(opt)}]`);
+        }
       }
     }
   });

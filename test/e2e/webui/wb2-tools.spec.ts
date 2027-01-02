@@ -59,6 +59,8 @@ test.describe('wb2-tools: changes, files, terminal, reader', () => {
     // Open Changes from the right-hand activity bar
     await openRightView(page, 'changes');
     await expect(page.locator('.fh-changes-tool')).toBeVisible();
+    await expect(page.locator('.fh-changes-scope [data-seg-value="topic"]')).toHaveAttribute('aria-selected', 'true');
+    await page.locator('.fh-changes-scope [data-seg-value="repo"]').click();
     await expect(page.locator('.fh-changes-summary')).toBeVisible();
     await expect(page.locator('.fh-changes-file').first()).toBeVisible();
     // Auto-selected first file renders inline diff without switching away from chat
@@ -139,6 +141,8 @@ test.describe('wb2-tools: changes, files, terminal, reader', () => {
     await page.locator('.wb-topic-secondary-btn').click();
     await expect(page.locator('.wb-secondary')).toBeInViewport();
     await expect(page.locator('.fh-changes-tool')).toBeVisible();
+    await expect(page.locator('.fh-changes-scope [data-seg-value="topic"]')).toHaveAttribute('aria-selected', 'true');
+    await page.locator('.fh-changes-scope [data-seg-value="repo"]').click();
     await expect(page.locator('.fh-changes-summary')).toBeVisible();
     await page.screenshot({ path: path.join(SHOTS_DIR, 'mobile-dark-changes.png') });
 

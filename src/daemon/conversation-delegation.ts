@@ -10,8 +10,7 @@ import { matchModels } from '../core/model-menu.js';
 import { fallbackTitle } from '../core/title-namer.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
 import type { ConversationId, InboundMessage, ModelSelector, SessionOption } from '../types.js';
-import { GatewayRestarting } from './gateway-restarting.js';
-import type { AgentSession } from './agent.js';
+import { GatewayRestarting, type AgentSession } from './agent.js';
 import { expandHome, resolveAgentCwd } from './agent-common.js';
 import type { ConversationClock, ConversationContext } from './conversation-context.js';
 import type { ConversationControls } from './conversation-controls.js';
@@ -425,6 +424,8 @@ export class ConversationDelegation {
     return !busy ? 'started' : joins ? 'joined' : 'queued';
   }
 }
+
+export { GatewayRestarting };
 
 function postHandTo(adapter: PlatformAdapter, address: ConversationAddress, header: string, text: string, display?: string) {
   if (display) return adapter.sendMessage(address, display);

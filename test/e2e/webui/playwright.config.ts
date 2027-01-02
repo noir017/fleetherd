@@ -1,10 +1,9 @@
 import { defineConfig, devices } from '@playwright/test';
+import { stripAgentEnv } from '../../../src/test-utils/agent-env.test-helpers.js';
 
-// A run started from inside an agent must not hand its turn token or socket to the test workers or
-// to anything they start; harness.ts builds the gateway's own environment on top of this.
-for (const key of Object.keys(process.env)) {
-  if (key.startsWith('FLEETHERD_') || key.startsWith('TALKCODE_')) delete process.env[key];
-}
+// A run started from inside an agent must not hand its turn token, socket, BASH_ENV, or gateway
+// PATH dirs to the test workers or anything they start; harness.ts builds on top of this.
+stripAgentEnv(process.env);
 
 const isCdp = Boolean(process.env.PW_CDP_URL);
 

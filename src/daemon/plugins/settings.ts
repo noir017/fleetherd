@@ -64,6 +64,7 @@ export interface PluginSettingViewItem {
 export interface PluginSettingGroupView {
   readonly name: LocalizedText;
   readonly items: readonly PluginSettingViewItem[];
+  readonly collapsed?: boolean;
 }
 
 export interface PluginSettingsView {
@@ -497,9 +498,15 @@ export class PluginSettingsStore {
       bucket.push(item);
     }
 
+    const collapsedGroups = new Set<string>();
+    for (const g of manifest.contributes?.settingGroups ?? []) {
+      if (g.collapsed) collapsedGroups.add(g.name);
+    }
+
     const groups: PluginSettingGroupView[] = groupOrder.map((groupKey) => ({
       name: groupNames.get(groupKey)!,
       items: groupItems.get(groupKey)!,
+      ...(collapsedGroups.has(groupKey) ? { collapsed: true } : {}),
     }));
 
     const unknownStoredKeys = Object.keys(stored)

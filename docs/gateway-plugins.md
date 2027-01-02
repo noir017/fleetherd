@@ -60,6 +60,10 @@ Every gateway plugin directory must contain a `fleetherd-gateway-plugin.json` fi
 {
   "id": "example-gateway",
   "name": "Example Gateway Plugin",
+  "description": {
+    "default": "Watches topics and sends scheduled reminders",
+    "zh-CN": "盯住话题并按时发提醒"
+  },
   "version": "1.2.0",
   "apiVersion": 1,
   "engines": {
@@ -106,6 +110,9 @@ Every gateway plugin directory must contain a `fleetherd-gateway-plugin.json` fi
         "type": "boolean",
         "default": true
       }
+    ],
+    "settingGroups": [
+      { "name": "Polling & Alerts", "collapsed": true }
     ],
     "commands": [
       {
@@ -159,6 +166,7 @@ Every gateway plugin directory must contain a `fleetherd-gateway-plugin.json` fi
 | `capabilities.required` | No | Array of unique capability names required by the plugin. Format: `^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$`. Manifest validation checks syntax only; whether the gateway supports a capability is negotiated during handshake. |
 | `capabilities.optional` | No | Array of unique optional capability names in the same format. A capability cannot appear in both `required` and `optional`. |
 | `contributes.settings` | No | Array of declarative setting definitions with unique `key` (`^[a-z][a-z0-9._-]{0,63}$`). See below. |
+| `contributes.settingGroups` | No | Optional array of group presentation metadata (`{ name, collapsed? }`). `name` must be unique and match a group used by `contributes.settings` (or `"基础设置"` when a setting omits `group`). Groups with `collapsed: true` start collapsed in the Web UI; undeclared groups start expanded. |
 | `contributes.commands` | No | Array of command declarations with unique `id` (`^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$`), required `title` (`LocalizedText`), and optional `description` (`LocalizedText`). |
 | `contributes.topicSection` | No | Says that the plugin lists its managed topics on a page of its own, so the topic list leaves out the stopped ones. Currently accepts `"iterate"`, which puts the others in the **Iterations** section. |
 | `services.provides` | No | Array of services this plugin exposes, with unique `id` (lowercase dot-separated segments, no uppercase or spaces), full SemVer `version`, non-empty `title` (`LocalizedText`), optional `actions` (unique `id`, `title` as `LocalizedText`, boolean `effect`), and optional `events` (unique `id`, `title` as `LocalizedText`). |
@@ -166,7 +174,7 @@ Every gateway plugin directory must contain a `fleetherd-gateway-plugin.json` fi
 
 ### Localized manifest text (`LocalizedText`)
 
-All human-facing manifest strings (`name`, `contributes.entries[].title`, `contributes.views[].title`, `contributes.settings[]` `title` / `description` / `group` / `itemTitle` / `fields[].title` / `fields[].description`, `contributes.commands[]` `title` / `description`, and `services.provides[]` `title` / `actions[].title` / `events[].title`) accept either:
+All human-facing manifest strings (`name`, optional top-level `description` up to 120 characters, `contributes.entries[].title`, `contributes.views[].title`, `contributes.settings[]` `title` / `description` / `group` / `itemTitle` / `fields[].title` / `fields[].description`, `contributes.commands[]` `title` / `description`, and `services.provides[]` `title` / `actions[].title` / `events[].title`) accept either:
 
 - A plain string (fully compatible with existing manifests), or
 - A JSON object mapping locale tags to non-blank strings with a required `"default"` key, e.g. `{ "default": "Iterations", "zh-CN": "迭代" }`. Every other key must be a valid BCP-47 locale tag matching `^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$`, and every value must satisfy the field's length constraints.
@@ -183,11 +191,13 @@ The Web UI resolves localized text against the active interface language (exact 
 
 Each setting declares `key`, `title`, optional `description`, optional `group` (1–40 characters display label; omitted settings fall under the default group `基础设置`, ordered by manifest order within each group), optional `secret` (`boolean`), and `type`:
 
+To make a group start collapsed in the Web UI, declare an entry in `contributes.settingGroups` with a unique `name` (matching the default text of a group declared by `contributes.settings`, or `"基础设置"` for settings without `group`) and `"collapsed": true` (see the full manifest example above). Undeclared groups remain expanded by default. Collapsed groups show a compact status summary (enabled count for all-boolean groups, the shared `emptyLabel` when every item in the group is empty and shares the same resolved `emptyLabel`, or default/modified count otherwise) and auto-expand if validation or save fails for an item inside.
+
 | `type` | Allowed fields | Constraints |
 |---|---|---|
-| `"string"` | `default` (`string`), `enum` (`string[]`) | `enum` must be non-empty with unique values; `default`, if set, must be in `enum`. |
-| `"number"` | `default` (`number`), `min` (`number`), `max` (`number`), `enum` (`number[]`) | Finite numbers only; `min <= max`; `enum` values unique and within `[min, max]`; `default` within `[min, max]` and in `enum` if set. |
-| `"integer"` | `default` (`integer`), `min` (`integer`), `max` (`integer`), `enum` (`integer[]`) | Same rules as `"number"`, restricted to integers. |
+| `"string"` | `default` (`string`), `enum` (`string[]`), `enumLabels` (`Record<string, LocalizedText>`), `kind` (`"agent" \| "model" \| "agents"`), `agentSetting` (`string \| string[]`), `emptyLabel` (`LocalizedText`) | `enum` must be non-empty with unique values; `default`, if set, must be in `enum`. `enumLabels` requires `enum` and every key must exist in `enum` (omitted values display as-is). `kind` cannot be combined with `secret: true` or `enum`: `"agent"` picks one configured agent ID, `"agents"` picks multiple agent IDs stored as a comma-separated string, and `"model"` picks or enters a model ID. `agentSetting` requires `kind: "model"` and references one or more declared `type: "string"`, `kind: "agent"` setting keys (checked in order) so model candidates follow the linked agent; manual entry remains available when candidates cannot be fetched. `emptyLabel` cannot be used on `secret: true` settings and overrides the empty-state display text (e.g., `"Follow Main Agent"`). |
+| `"number"` | `default` (`number`), `min` (`number`), `max` (`number`), `enum` (`number[]`), `enumLabels` (`Record<string, LocalizedText>`) | Finite numbers only; `min <= max`; `enum` values unique and within `[min, max]`; `default` within `[min, max]` and in `enum` if set; `enumLabels` requires `enum` and keys must match stringified `enum` values. |
+| `"integer"` | `default` (`integer`), `min` (`integer`), `max` (`integer`), `enum` (`integer[]`), `enumLabels` (`Record<string, LocalizedText>`) | Same rules as `"number"`, restricted to integers. |
 | `"boolean"` | `default` (`boolean`) | No `min`, `max`, or `enum`. |
 | `"list"` | `itemTitle` (`string`), `keyField` (`string`), `fields` (field declaration array) | Top-level `secret: true` is forbidden; max 50 items per list; nested lists are forbidden. Each field declares `key`, `title`, optional `description` / `required` / `secret` / `default`, and `type` in `"string"` / `"number"` / `"integer"` / `"boolean"` / `"host"` (scalar fields reuse the `min` / `max` / `enum` rules above). `keyField` must reference a non-secret required `"string"` field in `fields` and values must be unique within the list. `"host"` references a host ID from `hosts:` in `config.yaml` (empty means the gateway's local host) and cannot be `secret: true`. |
 
@@ -337,7 +347,7 @@ Views use the Web UI's own components instead of bundling a toolkit: `requireUI(
 (cd examples/gateway-webview && CGO_ENABLED=0 go build -o bin/webview-demo-go .)
 ```
 
-To copy `examples/gateway-webview/` outside this repository, point `replace github.com/noir017/fleetherd/sdk/go` in `go.mod` and `"fleetherd-webview-sdk"` in `web/package.json` to your local `fleetherd/sdk/go` and `fleetherd/sdk/webview` directories, run steps 2 and 3, then add the directory under `gatewayPlugins.plugins` in `config.yaml` and open **Live Task Board** from the Gateway Plugins page.
+To copy `examples/gateway-webview/` outside this repository, point `replace github.com/noir017/fleetherd/sdk/go` in `go.mod` and `"fleetherd-webview-sdk"` in `web/package.json` to your local `fleetherd/sdk/go` and `fleetherd/sdk/webview` directories, run steps 2 and 3, then add the directory under `gatewayPlugins.plugins` in `config.yaml` and open **Live Task Board** from the Plugins page.
 
 ## Topic Cards (`ui.cards`)
 

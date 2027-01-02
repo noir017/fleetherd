@@ -37,9 +37,13 @@
     - ask-timeout、telegram-start-retry、`permission-ask.test.ts` 两条是同一个根因：`delegation-registry.test.ts` 有几条用例的回合永不结束，留下 5 毫秒一次的循环；`unit` 项目不隔离文件，同一个 worker 里后面的文件把假时钟快进 30 分钟，就要逐个触发 36 万次。`vitest.setup.ts` 现在在每个文件结束时收掉它留下的计时器。
     - `schedule-ipc.test.ts`「is refused outside a scheduled run, and in a person's turn」：断言抢在 socket 往返前面，改成等待。
   - [ ] **4.0 移除兼容层的时间**（P2，需你定）：`src/legacy-name.ts`、`remote/legacy.go`、`src/history/import-webui.ts` 到 3.86.0 仍在（12-19：3.95.0 也还在）。出处：[docs/legacy-name.md](docs/legacy-name.md)
-- [ ] **重新评估「不按行数拆」**（P2，需你定）：`docs/refactor-plan-decoupling.md` §5 定的是不按行数拆 delegation/turn-runner，要拍板的是：
+- [x] **重新评估「不按行数拆」**（P2，需你定）：`docs/refactor-plan-decoupling.md` §5 定的是不按行数拆 delegation/turn-runner，要拍板的是：
   - 要不要加文件行数棘轮：仿 `src/harness-seam.test.ts`，允许名单记下当前行数，只许变小。
   - 要不要按面板或职责拆 `WebRoom` 和 `Delegation`。
+
+  结论（2027-01）：
+  - `src/platform/webui/client/main.ts`（4,286 → 1,611 行）和 `src/platform/webui/room.ts`（4,871 → 3,691 行）已按职责拆出辅助与面板模块，并在 `eslint.config.js` 仅对这两个文件加了 `max-lines` 上限（忽略空行与注释：`room.ts` 2,500、`client/main.ts` 1,550），详见 [docs/refactor-plan-decoupling.md](docs/refactor-plan-decoupling.md) §9。
+  - `delegation.ts` 和 `turn-runner.ts` 维持不拆，其他文件不设行数上限。
 
   新证据：
   - 11-27 以后 `webui/room.ts` 从 3,080 行涨到 3,605，`delegation.ts` 从 2,880 涨到 3,208。

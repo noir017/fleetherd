@@ -540,7 +540,7 @@ describe('wb2 topics alignment', () => {
     const now = Date.now();
     const primary = makeTopic({
       id: 'iter-main',
-      title: 'Plugin Iter · main chat',
+      title: 'Plugin Iter',
       lastAt: now - 10_000,
       live: true,
       managed: {

@@ -40,7 +40,7 @@ import { renderPage, servePage } from './page.test-helpers.js';
 import { createReaderPlugin } from './client/features/reader/plugin.js';
 export { renderPage, servePage };
 export { renderWebMarkdown, renderWebToolLines } from '../web-markdown.js';
-export { webMessageHtml } from './room.js';
+export { webMessageHtml } from './message-html.js';
 
 /** One `fetch` the page made, in the shape the assertions care about. */
 export interface Call {
@@ -354,7 +354,7 @@ export async function until(what: string, ok: () => boolean): Promise<void> {
 
 const POLL_MS = 25;
 
-/** `LOCAL_CACHE_WAIT_MS` in client/main.ts; page.dom.helpers.test.ts fails when the two part. */
+/** `LOCAL_CACHE_WAIT_MS` in client/app/navigation.ts; page.dom.helpers.test.ts fails when the two part. */
 const CACHE_WAIT_MS = 300;
 
 /**

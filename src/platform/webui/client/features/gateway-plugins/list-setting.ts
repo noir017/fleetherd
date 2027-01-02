@@ -1,3 +1,4 @@
+import { unsafeHTML } from 'lit-html/directives/unsafe-html.js';
 import { resolveLocalizedText, type LocalizedText } from '../../../../../core/localized-text.js';
 import type {
   GatewayPluginListFieldView,
@@ -6,6 +7,7 @@ import type {
   GatewayPluginListSecretCell,
   GatewayPluginSettingItem,
 } from '../../../../workbench.js';
+import { icon } from '../../../icons.js';
 import { html, nothing, type TemplateResult } from '../../base/html.js';
 import {
   renderFieldRow,
@@ -49,6 +51,8 @@ export interface ListSettingRenderOptions {
   readonly item: GatewayPluginSettingItem;
   readonly rows: readonly ListDraftRow[];
   readonly hosts: readonly string[];
+  readonly expanded: boolean;
+  readonly onToggleExpand: () => void;
   readonly expandedRows: ReadonlySet<string>;
   readonly rowErrors: (rowId: string) => ReadonlyMap<string, string> | undefined;
   readonly topError: string | null;
@@ -524,12 +528,32 @@ export function renderListSetting(opts: ListSettingRenderOptions): TemplateResul
       ? tr('gwPlugins.invalidStored', { reason: item.invalidReason })
       : null;
 
-  return html`<div class="fh-gwp-setting-item fh-gwp-list-setting" data-setting-key=${item.key}>
-    <div class="fh-gwp-list-head">
-      <div class="fh-gwp-list-title-wrap">
-        <span class="fh-field-label">${loc(item.title)}</span>
-        ${item.description ? html`<span class="fh-field-hint">${loc(item.description)}</span>` : nothing}
-      </div>
+  return html`<div
+    class="fh-gwp-setting-item fh-gwp-list-setting"
+    data-setting-key=${item.key}
+    data-row-expanded=${opts.expanded ? 'true' : 'false'}
+  >
+    <button
+      type="button"
+      class="fh-gwp-row-trigger"
+      data-gwp-row-toggle=${item.key}
+      aria-expanded=${opts.expanded ? 'true' : 'false'}
+      @click=${opts.onToggleExpand}
+    >
+      <span class="fh-gwp-row-info">
+        <span class="fh-gwp-row-title">${loc(item.title)}</span>
+        ${item.description ? html`<span class="fh-gwp-row-desc">${loc(item.description)}</span>` : nothing}
+      </span>
+      <span class="fh-gwp-row-value">
+        <span class="fh-gwp-row-summary">${formatListSummary(item, rows)}</span>
+        <span class="fh-gwp-chevron" aria-hidden="true">
+          ${unsafeHTML(icon(opts.expanded ? 'chevronDown' : 'chevronRight'))}
+        </span>
+      </span>
+    </button>
+    ${opts.topError ? html`<div class="fh-field-msg fh-field-msg--err fh-gwp-row-msg" role="alert">${opts.topError}</div>` : nothing}
+    ${warning ? html`<div class="fh-field-msg fh-field-msg--warn fh-gwp-row-msg">${warning}</div>` : nothing}
+    <div class="fh-gwp-row-drawer" ?hidden=${!opts.expanded}>
       <div class="fh-gwp-list-toolbar">
         <span class="fh-gwp-list-count">${tr('gwPlugins.listCount', { count: rows.length, max: maxItems })}</span>
         <button
@@ -540,21 +564,21 @@ export function renderListSetting(opts: ListSettingRenderOptions): TemplateResul
           title=${atLimit ? tr('gwPlugins.listLimitReached', { max: maxItems }) : nothing}
           @click=${callbacks.onAdd}
         >${tr('gwPlugins.listAdd', { item: itemTitle })}</button>
-        <button
-          type="button"
-          class="fh-btn fh-btn--ghost fh-gwp-reset-btn"
-          data-gwp-reset=${item.key}
-          ?disabled=${disabled || !opts.canRestoreDefault}
-          @click=${callbacks.onRestoreDefault}
-        >${tr('gwPlugins.restoreDefault')}</button>
+        ${opts.canRestoreDefault
+          ? html`<button
+              type="button"
+              class="fh-btn fh-btn--ghost fh-gwp-reset-btn"
+              data-gwp-reset=${item.key}
+              ?disabled=${disabled}
+              @click=${callbacks.onRestoreDefault}
+            >${tr('gwPlugins.restoreDefault')}</button>`
+          : nothing}
       </div>
+      ${rows.length === 0
+        ? html`<div class="fh-gwp-list-empty">${tr('gwPlugins.listEmpty', { item: itemTitle })}</div>`
+        : html`<div class="fh-gwp-list-rows">
+            ${rows.map((row, idx) => renderListRow(opts, row, idx))}
+          </div>`}
     </div>
-    ${opts.topError ? html`<div class="fh-field-error" role="alert">${opts.topError}</div>` : nothing}
-    ${warning ? html`<div class="fh-field-warning">${warning}</div>` : nothing}
-    ${rows.length === 0
-      ? html`<div class="fh-gwp-list-empty">${tr('gwPlugins.listEmpty', { item: itemTitle })}</div>`
-      : html`<div class="fh-gwp-list-rows">
-          ${rows.map((row, idx) => renderListRow(opts, row, idx))}
-        </div>`}
   </div>`;
 }

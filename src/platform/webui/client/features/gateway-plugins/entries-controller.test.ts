@@ -377,7 +377,9 @@ describe('GatewayPluginEntriesController (R01-1)', () => {
     await flush();
     await flush();
 
-    const section = editor.element.querySelector('[data-gwp-section="entries"]');
+    const devInfo = editor.element.querySelector('[data-gwp-section="dev-info"]');
+    expect(devInfo).not.toBeNull();
+    const section = devInfo!.querySelector('[data-gwp-section="ui"]');
     expect(section).not.toBeNull();
     // No HTML injection
     expect(section!.querySelector('img')).toBeNull();
@@ -406,6 +408,7 @@ describe('GatewayPluginEntriesController (R01-1)', () => {
       toolsHost: document.createElement('div'),
       sideHost: document.createElement('div'),
       moreBtn: document.createElement('button'),
+      quickBtn: document.createElement('button'),
     } as unknown as TopicEditorElements;
     document.body.appendChild(els.toolsHost);
 

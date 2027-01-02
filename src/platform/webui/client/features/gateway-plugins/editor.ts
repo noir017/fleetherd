@@ -13,10 +13,27 @@ import type {
 import { icon, isKnownIconName } from '../../../icons.js';
 import { html, nothing, render, type TemplateResult } from '../../base/html.js';
 import { DisposableStore, toDisposable } from '../../base/lifecycle.js';
-import { openConfirmDialog, renderEmptyState, renderNotice, renderStatusDot, renderTag } from '../../components/index.js';
-import { getLocale, onLocaleChange, t as tr } from '../../i18n/index.js';
+import type { OfflineMarks } from '../../components/agentpicker/index.js';
+import {
+  openConfirmDialog,
+  renderEmptyState,
+  renderNotice,
+  renderStatusDot,
+  renderTag,
+  type FhComboboxElement,
+} from '../../components/index.js';
+import type { IconSet } from '../../components/shared.js';
+import { getLocale, onLocaleChange, t as tr, tOptional } from '../../i18n/index.js';
+import { AgentModels, type AgentModelChoices } from '../../services/agent-models.js';
 import { GATEWAY_PLUGIN_LOG_LIMIT, renderLogsSection } from './logs-section.js';
-import { renderSettingsSection, SettingsDraftModel, type SettingDraftValue } from './settings-form.js';
+import {
+  renderSaveBar,
+  renderSettingsSection,
+  resolveModelTargetAgent,
+  SettingsDraftModel,
+  type SettingDraftValue,
+  type SettingsFormRuntime,
+} from './settings-form.js';
 import type { GatewayPluginSaveOutcome, GatewayPluginsStore } from './store.js';
 import {
   GATEWAY_PLUGIN_VIEW_EDITOR_KIND,
@@ -30,6 +47,14 @@ import { pluginViewPanelId } from './view-placement.js';
 import type { PluginContext } from '../../plugins/api.js';
 import { stateLabel, stateTone } from './view.js';
 
+const EMPTY_OFFLINE_MARKS: OfflineMarks = {
+  offSince: () => 0,
+  offWhen: () => '',
+  offTitle: () => '',
+};
+
+const EMPTY_ICONS: IconSet = { icon: {} };
+
 function formatRetryText(nextRetryAt: number | undefined, nowMs: number): string | null {
   if (nextRetryAt === undefined) return null;
   const remaining = Math.ceil((nextRetryAt - nowMs) / 1000);
@@ -37,14 +62,64 @@ function formatRetryText(nextRetryAt: number | undefined, nowMs: number): string
   return tr('gwPlugins.retryingSoon');
 }
 
-function renderCapList(label: string, caps: readonly string[], tone: 'ok' | 'neutral' | 'accent'): TemplateResult {
-  return html`<div class="fh-gwp-cap-row">
-    <span class="fh-gwp-cap-label">${label}</span>
-    <span class="fh-gwp-cap-tags">
-      ${caps.length === 0
-        ? html`<span class="fh-gwp-muted">${tr('gwPlugins.capabilitiesNone')}</span>`
-        : caps.map((c) => renderTag({ label: c, tone }))}
-    </span>
+interface MergedCapability {
+  readonly id: string;
+  readonly granted: boolean;
+  readonly required: boolean;
+}
+
+function capabilityDescription(cap: string): string | null {
+  return tOptional(`gwPlugins.cap.${cap}`);
+}
+
+function missingRequiredCapabilities(plugin: GatewayPluginListItem): string[] {
+  const granted = new Set(plugin.capabilities.granted);
+  return plugin.capabilities.declared.required.filter((cap) => !granted.has(cap));
+}
+
+function mergeCapabilities(plugin: GatewayPluginListItem): MergedCapability[] {
+  const grantedSet = new Set(plugin.capabilities.granted);
+  const requiredSet = new Set(plugin.capabilities.declared.required);
+  const seen = new Set<string>();
+  const merged: MergedCapability[] = [];
+  const push = (id: string): void => {
+    if (seen.has(id)) return;
+    seen.add(id);
+    merged.push({ id, granted: grantedSet.has(id), required: requiredSet.has(id) });
+  };
+  for (const id of plugin.capabilities.declared.required) push(id);
+  for (const id of plugin.capabilities.granted) push(id);
+  for (const id of plugin.capabilities.declared.optional) push(id);
+  return merged;
+}
+
+function renderCapabilitiesSection(plugin: GatewayPluginListItem): TemplateResult {
+  const caps = mergeCapabilities(plugin);
+  return html`<div class="fh-gwp-caps" data-gwp-section="capabilities">
+    <div class="fh-gwp-caps-title">${tr('gwPlugins.capabilitiesTitle')}</div>
+    ${caps.length === 0
+      ? html`<div class="fh-gwp-muted">${tr('gwPlugins.capabilitiesNone')}</div>`
+      : html`<ul class="fh-gwp-cap-list">
+          ${caps.map((cap) => {
+            const desc = capabilityDescription(cap.id);
+            return html`<li
+              class=${`fh-gwp-cap-item${cap.granted ? '' : ' is-ungranted'}`}
+              data-gwp-cap=${cap.id}
+              data-gwp-cap-granted=${cap.granted ? 'true' : 'false'}
+            >
+              <div class="fh-gwp-cap-item-main">
+                ${desc ? html`<span class="fh-gwp-cap-desc">${desc}</span>` : nothing}
+                <code class="fh-gwp-cap-id">${cap.id}</code>
+              </div>
+              ${cap.granted
+                ? nothing
+                : renderTag({
+                    label: tr('gwPlugins.capabilityNotGranted'),
+                    tone: cap.required ? 'err' : 'neutral',
+                  })}
+            </li>`;
+          })}
+        </ul>`}
   </div>`;
 }
 
@@ -65,19 +140,8 @@ function cliStatusTone(status: 'active' | 'inactive' | 'shadowed'): 'ok' | 'warn
 function renderCliSection(cli: GatewayPluginCliView | undefined): TemplateResult | typeof nothing {
   if (!cli) return nothing;
   const statusLabel = tr(`gwPlugins.cliStatus.${cli.status}`);
-  return html`<section class="fh-gwp-block" data-gwp-section="cli">
-    <h3 class="fh-gwp-section-title">${tr('gwPlugins.cliTitle')}</h3>
-    ${cli.notices.length > 0
-      ? html`<div class="fh-gwp-banner" data-gwp-cli-diagnostics>
-          ${renderNotice({
-            tone: 'warn',
-            title: tr('gwPlugins.cliDiagnostics'),
-            message: html`<ul class="fh-gwp-service-diag-list">
-              ${cli.notices.map((n) => html`<li>${n}</li>`)}
-            </ul>`,
-          })}
-        </div>`
-      : nothing}
+  return html`<section class="fh-gwp-dev-subsection" data-gwp-section="cli">
+    <h4 class="fh-gwp-caps-title">${tr('gwPlugins.cliTitle')}</h4>
     <div class="fh-gwp-cap-row">
       <span class="fh-gwp-cap-label"><code>${cli.name}</code></span>
       <span class="fh-gwp-cap-tags">
@@ -90,22 +154,11 @@ function renderCliSection(cli: GatewayPluginCliView | undefined): TemplateResult
 
 function renderServicesSection(services: GatewayPluginServicesView | undefined): TemplateResult | typeof nothing {
   if (!services) return nothing;
-  const { provides, uses, diagnostics } = services;
-  if (provides.length === 0 && uses.length === 0 && diagnostics.length === 0) return nothing;
+  const { provides, uses } = services;
+  if (provides.length === 0 && uses.length === 0) return nothing;
 
-  return html`<section class="fh-gwp-block" data-gwp-section="services">
-    <h3 class="fh-gwp-section-title">${tr('gwPlugins.servicesTitle')}</h3>
-    ${diagnostics.length > 0
-      ? html`<div class="fh-gwp-banner" data-gwp-service-diagnostics>
-          ${renderNotice({
-            tone: 'warn',
-            title: tr('gwPlugins.servicesDiagnostics'),
-            message: html`<ul class="fh-gwp-service-diag-list">
-              ${diagnostics.map((d) => html`<li data-gwp-service-diag=${d.kind}>${d.message}</li>`)}
-            </ul>`,
-          })}
-        </div>`
-      : nothing}
+  return html`<section class="fh-gwp-dev-subsection" data-gwp-section="services">
+    <h4 class="fh-gwp-caps-title">${tr('gwPlugins.servicesTitle')}</h4>
     ${provides.length > 0
       ? html`<div class="fh-gwp-caps" data-gwp-services-provides>
           <div class="fh-gwp-caps-title">${tr('gwPlugins.servicesProvides')}</div>
@@ -140,35 +193,28 @@ function renderServicesSection(services: GatewayPluginServicesView | undefined):
   </section>`;
 }
 
-function renderViewsSection(
+function renderPageViewsStrip(
   plugin: GatewayPluginListItem,
   onOpenView: (view: GatewayPluginViewSummary) => void,
 ): TemplateResult | typeof nothing {
-  const views = plugin.views;
-  if (!views || views.length === 0) return nothing;
+  const pageViews = (plugin.views ?? []).filter((v) => v.place === 'page');
+  if (pageViews.length === 0) return nothing;
   const canOpen = plugin.state === 'running' && plugin.capabilities.granted.includes('ui.views');
   const missingCap = !plugin.capabilities.granted.includes('ui.views');
 
-  return html`<section class="fh-gwp-block" data-gwp-section="views">
-    <h3 class="fh-gwp-block-title">${tr('gwPlugins.viewsTitle')}</h3>
+  return html`<section class="fh-gwp-block fh-gwp-page-views-strip" data-gwp-section="page-views">
     ${missingCap ? html`<p class="fh-gwp-muted">${tr('gwPlugins.viewMissingCapability')}</p>` : nothing}
-    <div class="fh-gwp-views-list">
-      ${views.map(
-        (v) => html`<div class="fh-gwp-view-row" data-gwp-view-item=${v.id}>
-          <div class="fh-gwp-view-row-info">
-            <span class="fh-gwp-view-row-title">${resolveLocalizedText(v.title, getLocale())}</span>
-            <span class="fh-gwp-meta-id">${v.id}</span>
-            ${renderTag({ label: tr(`gwPlugins.viewPlace.${v.place}`), tone: 'neutral' })}
-          </div>
-          ${v.place === 'page'
-            ? html`<button
-                type="button"
-                class="fh-btn fh-btn--secondary"
-                data-gwp-view-open=${v.id}
-                ?disabled=${!canOpen}
-                @click=${() => onOpenView(v)}
-              >${tr('gwPlugins.viewOpen')}</button>`
-            : nothing}
+    <div class="fh-gwp-page-views-actions">
+      ${pageViews.map(
+        (v) => html`<div class="fh-gwp-page-view-action" data-gwp-page-view=${v.id}>
+          <span class="fh-gwp-view-row-title">${resolveLocalizedText(v.title, getLocale())}</span>
+          <button
+            type="button"
+            class="fh-btn fh-btn--secondary"
+            data-gwp-view-open=${v.id}
+            ?disabled=${!canOpen}
+            @click=${() => onOpenView(v)}
+          >${tr('gwPlugins.viewOpen')}</button>
         </div>`,
       )}
     </div>
@@ -185,21 +231,41 @@ function renderEntryTarget(entry: GatewayPluginEntrySummary): TemplateResult | t
   return nothing;
 }
 
-function renderEntriesSection(plugin: GatewayPluginListItem): TemplateResult | typeof nothing {
-  const entries = plugin.entries;
-  if (!entries || entries.length === 0) return nothing;
+function entryLocationLabel(
+  entry: GatewayPluginEntrySummary,
+  viewsById: ReadonlyMap<string, GatewayPluginViewSummary>,
+): string {
+  if (entry.where === 'activity' && entry.view && viewsById.get(entry.view)?.place === 'side') {
+    return tr('gwPlugins.entryWhere.right-sidebar');
+  }
+  return tr(`gwPlugins.entryWhere.${entry.where}`);
+}
 
-  return html`<section class="fh-gwp-block" data-gwp-section="entries">
-    <h3 class="fh-gwp-block-title">${tr('gwPlugins.entriesTitle')}</h3>
+function renderUiSection(plugin: GatewayPluginListItem): TemplateResult | typeof nothing {
+  const views = plugin.views ?? [];
+  const entries = plugin.entries ?? [];
+  if (views.length === 0 && entries.length === 0) return nothing;
+
+  const locale = getLocale();
+  const viewsById = new Map(views.map((v) => [v.id, v]));
+  const referencedViews = new Set<string>();
+  for (const entry of entries) {
+    if (entry.view) referencedViews.add(entry.view);
+  }
+  const standaloneViews = views.filter((v) => !referencedViews.has(v.id));
+
+  return html`<section class="fh-gwp-dev-subsection" data-gwp-section="ui">
+    <h4 class="fh-gwp-caps-title">${tr('gwPlugins.uiTitle')}</h4>
     <div class="fh-gwp-views-list">
       ${entries.map((entry) => {
         const svg = isKnownIconName(entry.resolvedIcon) ? icon(entry.resolvedIcon) : icon('plug');
+        const location = entryLocationLabel(entry, viewsById);
+        const title = resolveLocalizedText(entry.title, locale);
         return html`<div class="fh-gwp-view-row" data-gwp-entry-item=${entry.id}>
           <div class="fh-gwp-view-row-info">
             <span class="fh-gwp-entry-icon" aria-hidden="true">${unsafeHTML(svg)}</span>
-            <span class="fh-gwp-view-row-title">${resolveLocalizedText(entry.title, getLocale())}</span>
+            <span class="fh-gwp-view-row-title">${tr('gwPlugins.uiLocationItem', { location, title })}</span>
             <span class="fh-gwp-meta-id">${entry.id}</span>
-            ${renderTag({ label: tr(`gwPlugins.entryWhere.${entry.where}`), tone: 'neutral' })}
             ${renderTag({ label: tr(`gwPlugins.entryShow.${entry.show}`), tone: 'neutral' })}
             ${renderEntryTarget(entry)}
             ${entry.iconFallback
@@ -214,6 +280,16 @@ function renderEntriesSection(plugin: GatewayPluginListItem): TemplateResult | t
           </div>
         </div>`;
       })}
+      ${standaloneViews.map((v) => {
+        const location = tr(`gwPlugins.viewPlace.${v.place}`);
+        const title = resolveLocalizedText(v.title, locale);
+        return html`<div class="fh-gwp-view-row" data-gwp-view-item=${v.id}>
+          <div class="fh-gwp-view-row-info">
+            <span class="fh-gwp-view-row-title">${tr('gwPlugins.uiLocationItem', { location, title })}</span>
+            <span class="fh-gwp-meta-id">${v.id}</span>
+          </div>
+        </div>`;
+      })}
     </div>
   </section>`;
 }
@@ -221,27 +297,24 @@ function renderEntriesSection(plugin: GatewayPluginListItem): TemplateResult | t
 function renderPluginHeader(plugin: GatewayPluginListItem, nowMs: number, onRefresh: () => void): TemplateResult {
   const tone = stateTone(plugin.state, plugin.needsAttention);
   const retryText = formatRetryText(plugin.nextRetryAt, nowMs);
-  const showReason =
-    Boolean(plugin.reason) &&
-    (plugin.state === 'disabled' || plugin.state === 'rejected' || plugin.state === 'failed');
+  const locale = getLocale();
+  const desc = plugin.description ? resolveLocalizedText(plugin.description, locale) : '';
 
   return html`<section class="fh-gwp-block fh-gwp-header-block" data-gwp-section="header">
     <div class="fh-gwp-header-top">
       <div class="fh-gwp-header-main">
         <div class="fh-gwp-header-title-row">
           ${renderStatusDot({ status: tone.dot, pulsing: plugin.state === 'starting' })}
-          <h2 class="fh-gwp-plugin-name">${resolveLocalizedText(plugin.name, getLocale())}</h2>
-          ${renderTag({ label: stateLabel(plugin.state), tone: tone.tag })}
-          ${plugin.version ? renderTag({ label: tr('gwPlugins.version', { version: plugin.version }), tone: 'neutral' }) : nothing}
+          <h2 class="fh-gwp-plugin-name">${resolveLocalizedText(plugin.name, locale)}</h2>
+          ${plugin.state === 'running' ? nothing : renderTag({ label: stateLabel(plugin.state), tone: tone.tag })}
           ${plugin.failureCount > 0
             ? renderTag({ label: tr('gwPlugins.failureCount', { count: plugin.failureCount }), tone: 'warn' })
             : nothing}
         </div>
-        <div class="fh-gwp-header-meta">
-          <span class="fh-gwp-meta-id">${plugin.id}</span>
-          ${plugin.dirName ? html`<span class="fh-gwp-meta-dir">${tr('gwPlugins.directory', { dir: plugin.dirName })}</span>` : nothing}
-          ${retryText ? html`<span class="fh-gwp-retry" data-gwp-retry>${retryText}</span>` : nothing}
-        </div>
+        ${desc ? html`<p class="fh-gwp-plugin-desc" data-gwp-description>${desc}</p>` : nothing}
+        ${retryText
+          ? html`<div class="fh-gwp-header-meta"><span class="fh-gwp-retry" data-gwp-retry>${retryText}</span></div>`
+          : nothing}
       </div>
       <button
         type="button"
@@ -252,7 +325,20 @@ function renderPluginHeader(plugin: GatewayPluginListItem, nowMs: number, onRefr
         @click=${onRefresh}
       >${unsafeHTML(icon('refresh'))}</button>
     </div>
+  </section>`;
+}
 
+function renderTopDiagnostics(detail: GatewayPluginDetail): TemplateResult | typeof nothing {
+  const { plugin, services, cli } = detail;
+  const showReason =
+    Boolean(plugin.reason) &&
+    (plugin.state === 'disabled' || plugin.state === 'rejected' || plugin.state === 'failed');
+  const missingCaps = missingRequiredCapabilities(plugin);
+  const svcDiags = services?.diagnostics ?? [];
+  const cliNotices = cli?.notices ?? [];
+  if (!showReason && missingCaps.length === 0 && svcDiags.length === 0 && cliNotices.length === 0) return nothing;
+
+  return html`<div class="fh-gwp-diagnostics-stack" data-gwp-section="diagnostics">
     ${showReason
       ? html`<div class="fh-gwp-banner" data-gwp-reason-banner>
           ${renderNotice({
@@ -265,16 +351,74 @@ function renderPluginHeader(plugin: GatewayPluginListItem, nowMs: number, onRefr
           })}
         </div>`
       : nothing}
+    ${missingCaps.length > 0
+      ? html`<div class="fh-gwp-banner" data-gwp-missing-capabilities>
+          ${renderNotice({
+            tone: 'err',
+            title: tr('gwPlugins.capabilityMissingRequiredTitle'),
+            message: html`<ul class="fh-gwp-service-diag-list">
+              ${missingCaps.map((cap) => {
+                const desc = capabilityDescription(cap);
+                return html`<li data-gwp-missing-cap=${cap}>
+                  ${desc ? html`${desc} <code class="fh-gwp-cap-id">${cap}</code>` : html`<code>${cap}</code>`}
+                </li>`;
+              })}
+            </ul>`,
+          })}
+        </div>`
+      : nothing}
+    ${svcDiags.length > 0
+      ? html`<div class="fh-gwp-banner" data-gwp-service-diagnostics>
+          ${renderNotice({
+            tone: 'warn',
+            title: tr('gwPlugins.servicesDiagnostics'),
+            message: html`<ul class="fh-gwp-service-diag-list">
+              ${svcDiags.map((d) => html`<li data-gwp-service-diag=${d.kind}>${d.message}</li>`)}
+            </ul>`,
+          })}
+        </div>`
+      : nothing}
+    ${cliNotices.length > 0
+      ? html`<div class="fh-gwp-banner" data-gwp-cli-diagnostics>
+          ${renderNotice({
+            tone: 'warn',
+            title: tr('gwPlugins.cliDiagnostics'),
+            message: html`<ul class="fh-gwp-service-diag-list">
+              ${cliNotices.map((n) => html`<li>${n}</li>`)}
+            </ul>`,
+          })}
+        </div>`
+      : nothing}
+  </div>`;
+}
 
-    <div class="fh-gwp-caps">
-      <div class="fh-gwp-caps-title">${tr('gwPlugins.capabilitiesTitle')}</div>
-      ${renderCapList(tr('gwPlugins.capabilitiesGranted'), plugin.capabilities.granted, 'ok')}
-      ${renderCapList(tr('gwPlugins.capabilitiesRequired'), plugin.capabilities.declared.required, 'accent')}
-      ${renderCapList(tr('gwPlugins.capabilitiesOptional'), plugin.capabilities.declared.optional, 'neutral')}
+function renderDevInfoSection(detail: GatewayPluginDetail): TemplateResult {
+  const { plugin, services, cli } = detail;
+  return html`<details class="fh-gwp-block fh-gwp-collapsible fh-gwp-dev-info" data-gwp-section="dev-info">
+    <summary class="fh-gwp-dev-summary">
+      <span class="fh-gwp-dev-summary-left">
+        <span class="fh-gwp-chevron fh-gwp-dev-chevron" aria-hidden="true">${unsafeHTML(icon('chevronRight'))}</span>
+        <span class="fh-gwp-dev-summary-title">${tr('gwPlugins.devInfoSummary')}</span>
+      </span>
+      <span class="fh-gwp-dev-summary-meta">
+        <span class="fh-gwp-meta-id">${plugin.id}</span>
+        ${plugin.version ? html`<span class="fh-gwp-list-ver">${tr('gwPlugins.version', { version: plugin.version })}</span>` : nothing}
+      </span>
+    </summary>
+    <div class="fh-gwp-dev-body">
+      <div class="fh-gwp-header-meta">
+        <span class="fh-gwp-meta-id">${plugin.id}</span>
+        ${plugin.version ? renderTag({ label: tr('gwPlugins.version', { version: plugin.version }), tone: 'neutral' }) : nothing}
+        ${plugin.dirName ? html`<span class="fh-gwp-meta-dir">${tr('gwPlugins.directory', { dir: plugin.dirName })}</span>` : nothing}
+      </div>
+      <p class="fh-gwp-config-note">${tr('gwPlugins.configOnlyNote')}</p>
+
+      ${renderCapabilitiesSection(plugin)}
+      ${renderUiSection(plugin)}
+      ${renderServicesSection(services)}
+      ${renderCliSection(cli)}
     </div>
-
-    <p class="fh-gwp-config-note">${tr('gwPlugins.configOnlyNote')}</p>
-  </section>`;
+  </details>`;
 }
 
 export class GatewayPluginEditor implements GatewayPluginPanelComponent {
@@ -284,6 +428,9 @@ export class GatewayPluginEditor implements GatewayPluginPanelComponent {
   private readonly _store: GatewayPluginsStore;
   private readonly _deps: GatewayPluginsPluginDeps;
   private readonly _ctx: PluginContext | null;
+  private readonly _agentModels: AgentModels | null;
+  private readonly _modelLists = new Map<string, AgentModelChoices | 'loading'>();
+  private _catalogLoading = false;
   private readonly _extraSections: readonly GatewayPluginPageSection[];
   private readonly _disposables = new DisposableStore();
   private _panelCtx: GatewayPluginPanelInitContext | null = null;
@@ -306,6 +453,7 @@ export class GatewayPluginEditor implements GatewayPluginPanelComponent {
     this._store = store;
     this._deps = deps;
     this._ctx = ctx ?? null;
+    this._agentModels = ctx ? new AgentModels(ctx.api) : null;
     this._doc = deps.doc ?? document;
     this._win = deps.win ?? (this._doc.defaultView ?? window);
     this._extraSections = deps.sections ?? [];
@@ -326,6 +474,7 @@ export class GatewayPluginEditor implements GatewayPluginPanelComponent {
         }),
       ),
     );
+    this._bindKeyboardInset();
   }
 
   init(params: unknown, initCtx: GatewayPluginPanelInitContext): void {
@@ -410,6 +559,25 @@ export class GatewayPluginEditor implements GatewayPluginPanelComponent {
     }
   }
 
+  private _bindKeyboardInset(): void {
+    const view = this._win.visualViewport;
+    if (!view) return;
+    const update = (): void => {
+      const covered = view.scale > 1.01 ? 0 : Math.max(0, Math.round(this._win.innerHeight - view.height - view.offsetTop));
+      this.element.style.setProperty('--fh-gwp-kb-inset', `${covered}px`);
+    };
+    view.addEventListener('resize', update);
+    view.addEventListener('scroll', update);
+    update();
+    this._disposables.add(
+      toDisposable(() => {
+        view.removeEventListener('resize', update);
+        view.removeEventListener('scroll', update);
+        this.element.style.removeProperty('--fh-gwp-kb-inset');
+      }),
+    );
+  }
+
   private async _confirmSwitch(nextId: string, nextName: LocalizedText): Promise<void> {
     const question = this.unsaved();
     if (question) {
@@ -463,6 +631,7 @@ export class GatewayPluginEditor implements GatewayPluginPanelComponent {
       } else if (replaceModel) {
         this._model = null;
       }
+      this._maybeLoadAgentCatalog();
       this._syncRetryTimer();
       this._updateTitle();
       this._paint();
@@ -496,6 +665,7 @@ export class GatewayPluginEditor implements GatewayPluginPanelComponent {
   private _handleInput(item: Parameters<SettingsDraftModel['setValue']>[0], val: SettingDraftValue): void {
     if (!this._model) return;
     this._model.setValue(item, val);
+    if (item.kind === 'agent') this._refreshLinkedOpenModels(item.key);
     this._updateTitle();
     this._paint();
   }
@@ -525,6 +695,83 @@ export class GatewayPluginEditor implements GatewayPluginPanelComponent {
     if (!this._model) return;
     this._model.toggleListRow(item, rowId);
     this._paint();
+  }
+
+  private _handleToggleGroup(groupKey: string): void {
+    if (!this._model) return;
+    this._model.toggleGroup(groupKey);
+    this._paint();
+  }
+
+  private _handleToggleItem(settingKey: string): void {
+    if (!this._model) return;
+    this._model.toggleItem(settingKey);
+    if (this._model.isItemOpen(settingKey)) {
+      const item = this._model.findItem(settingKey);
+      if (item?.kind === 'model') {
+        const agent = resolveModelTargetAgent(item, this._model, this._deps.getAgentCatalog?.() ?? null);
+        if (agent) this._wantModels(agent);
+      }
+    }
+    this._paint();
+  }
+
+  private _maybeLoadAgentCatalog(): void {
+    if (!this._model || this._catalogLoading || !this._deps.loadAgentCatalog) return;
+    if (this._deps.getAgentCatalog?.()) return;
+    const needsCatalog = this._model
+      .baseline()
+      .groups.some((g) => g.items.some((i) => i.kind === 'agent' || i.kind === 'agents' || i.kind === 'model'));
+    if (!needsCatalog) return;
+    this._catalogLoading = true;
+    void this._deps.loadAgentCatalog().finally(() => {
+      this._catalogLoading = false;
+      if (!this._disposed) this._paint();
+    });
+  }
+
+  private _refreshLinkedOpenModels(agentSettingKey: string): void {
+    if (!this._model) return;
+    const catalog = this._deps.getAgentCatalog?.() ?? null;
+    for (const group of this._model.baseline().groups) {
+      for (const candidate of group.items) {
+        if (candidate.kind !== 'model' || !this._model.isItemOpen(candidate.key)) continue;
+        const refs =
+          typeof candidate.agentSetting === 'string'
+            ? [candidate.agentSetting]
+            : (candidate.agentSetting ?? []);
+        if (!refs.includes(agentSettingKey)) continue;
+        const agent = resolveModelTargetAgent(candidate, this._model, catalog);
+        if (agent) this._wantModels(agent);
+      }
+    }
+  }
+
+  private _wantModels(agent: string): void {
+    if (!agent || !this._agentModels) return;
+    const known = this._modelLists.get(agent);
+    if (known === 'loading' || known?.ok) return;
+    this._modelLists.set(agent, 'loading');
+    this._paint();
+    void this._agentModels.choices(agent).then((list) => {
+      if (this._disposed) return;
+      this._modelLists.set(agent, list);
+      this._paint();
+      const active = this._doc.activeElement;
+      if (list.ok && active?.classList.contains('fh-gwp-model-input')) {
+        active.closest<FhComboboxElement>('fh-combobox')?.open();
+      }
+    });
+  }
+
+  private _settingsRuntime(): SettingsFormRuntime {
+    return {
+      agentCatalog: this._deps.getAgentCatalog?.() ?? null,
+      offline: this._deps.getOfflineMarks?.() ?? EMPTY_OFFLINE_MARKS,
+      icons: this._deps.getIcons?.() ?? EMPTY_ICONS,
+      modelChoices: (agent) => this._modelLists.get(agent),
+      wantModels: (agent) => this._wantModels(agent),
+    };
   }
 
   private _handleListFieldInput(
@@ -584,6 +831,7 @@ export class GatewayPluginEditor implements GatewayPluginPanelComponent {
       return;
     }
     if (outcome.code === 'plugin_rejected') {
+      model.expandDirtyGroups();
       model.setBanner({ tone: 'err', message: outcome.error });
       return;
     }
@@ -647,12 +895,14 @@ export class GatewayPluginEditor implements GatewayPluginPanelComponent {
     if (this._disposed) return;
     if (!this._detail) {
       render(
-        html`<div class="fh-gwp-editor-inner">
-          ${this._detailError
-            ? renderNotice({ tone: 'err', message: this._detailError })
-            : this._loadingDetail
-              ? html`<div class="fh-gwp-muted">${tr('common.loading')}</div>`
-              : renderEmptyState({ title: tr('gwPlugins.empty') })}
+        html`<div class="fh-gwp-editor-scroll">
+          <div class="fh-gwp-editor-inner">
+            ${this._detailError
+              ? renderNotice({ tone: 'err', message: this._detailError })
+              : this._loadingDetail
+                ? html`<div class="fh-gwp-muted">${tr('common.loading')}</div>`
+                : renderEmptyState({ title: tr('gwPlugins.empty') })}
+          </div>
         </div>`,
         this.element,
       );
@@ -661,32 +911,41 @@ export class GatewayPluginEditor implements GatewayPluginPanelComponent {
 
     const detail = this._detail;
     render(
-      html`<div class="fh-gwp-editor-inner">
-        ${renderPluginHeader(detail.plugin, this._now(), () => void this._refreshLive())}
-        ${renderViewsSection(detail.plugin, (v) => this._handleOpenView(v))}
-        ${renderEntriesSection(detail.plugin)}
-        ${renderServicesSection(detail.services)}
-        ${renderCliSection(detail.cli)}
-        ${renderSettingsSection(this._pluginId, this._model, this._saving, {
-          onInput: (item, val) => this._handleInput(item, val),
-          onRestoreDefault: (item) => this._handleRestoreDefault(item),
-          onListAdd: (item) => this._handleListAdd(item),
-          onListRemove: (item, rowId) => this._handleListRemove(item, rowId),
-          onListToggle: (item, rowId) => this._handleListToggle(item, rowId),
-          onListFieldInput: (item, rowId, field, val) => this._handleListFieldInput(item, rowId, field, val),
-          onSave: () => void this._handleSave(),
-          onDiscard: () => this._handleDiscard(),
-          onUseCurrent: () => this._handleUseCurrent(),
-          onKeepMine: () => this._handleKeepMine(),
-        })}
-        ${this._renderExtraSections(detail)}
-        ${renderLogsSection({
-          entries: this._logs,
-          loading: this._loadingLogs,
-          error: this._logsError,
-          onRefresh: () => void this._loadLogs(this._pluginId),
-        })}
-      </div>`,
+      html`<div class="fh-gwp-editor-scroll">
+          <div class="fh-gwp-editor-inner">
+            ${renderPluginHeader(detail.plugin, this._now(), () => void this._refreshLive())}
+            ${renderTopDiagnostics(detail)}
+            ${renderPageViewsStrip(detail.plugin, (v) => this._handleOpenView(v))}
+            ${renderSettingsSection(this._pluginId, this._model, this._saving, {
+              onInput: (item, val) => this._handleInput(item, val),
+              onRestoreDefault: (item) => this._handleRestoreDefault(item),
+              onListAdd: (item) => this._handleListAdd(item),
+              onListRemove: (item, rowId) => this._handleListRemove(item, rowId),
+              onListToggle: (item, rowId) => this._handleListToggle(item, rowId),
+              onListFieldInput: (item, rowId, field, val) => this._handleListFieldInput(item, rowId, field, val),
+              onToggleGroup: (groupKey) => this._handleToggleGroup(groupKey),
+              onToggleItem: (settingKey) => this._handleToggleItem(settingKey),
+              onSave: () => void this._handleSave(),
+              onDiscard: () => this._handleDiscard(),
+              onUseCurrent: () => this._handleUseCurrent(),
+              onKeepMine: () => this._handleKeepMine(),
+            }, this._settingsRuntime())}
+            ${this._renderExtraSections(detail)}
+            ${renderLogsSection({
+              entries: this._logs,
+              loading: this._loadingLogs,
+              error: this._logsError,
+              onRefresh: () => void this._loadLogs(this._pluginId),
+            })}
+            ${renderDevInfoSection(detail)}
+          </div>
+        </div>
+        ${renderSaveBar(
+          this._model,
+          this._saving,
+          () => this._handleDiscard(),
+          () => void this._handleSave(),
+        )}`,
       this.element,
     );
   }

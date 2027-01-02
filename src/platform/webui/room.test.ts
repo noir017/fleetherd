@@ -16,27 +16,22 @@ import type {
 } from '../workbench.js';
 import type { ButtonSpec } from '../adapter.js';
 import { WebuiConfigSchema } from '../../config/platform-schemas.js';
+import type { DownloadStore, KeptDownload, UploadStore } from './downloads.js';
+import { historyMessages, webMessageHtml, withPromptHtml } from './message-html.js';
 import {
   CHANNEL,
   DIR_TTL_MS,
-  historyMessages,
   inlineImageType,
-  isControlMenu,
-  isControlMenuButton,
   mergeReplay,
   OWNER,
   PAGE_MAX_LIMIT,
   SYNC_WINDOW_MESSAGES,
   WebRoom,
-  webMessageHtml,
-  withPromptHtml,
-  type DownloadStore,
   type Kept,
-  type KeptDownload,
   type TranscriptStore,
-  type UploadStore,
   type WebuiInstance,
 } from './room.js';
+import { isControlMenu, isControlMenuButton } from './topic-stage.js';
 import { MAX_TOPICS, QUIET_KEPT, TopicStore, type Topic } from './topics.js';
 import { icon } from './icons.js';
 import { hasTopic } from './index.js';
@@ -1620,9 +1615,9 @@ describe('WebRoom: the files a transcript shows are kept across a restart', () =
   /** One run of the gateway over the same stores, wired in the order `index.ts` wires them. */
   const run = (d: Disks): WebRoom => {
     const room = new WebRoom(instance(), new TopicStore(d.file));
-    room.useUploads(d.uploads);
+    room.downloadTable.useUploads(d.uploads);
     room.useTranscripts(d.transcripts);
-    room.useDownloads(d.downloads);
+    room.downloadTable.useDownloads(d.downloads);
     return room;
   };
   const syncOf = (room: WebRoom, topic: string): Extract<WebEvent, { t: 'sync' }> => {
@@ -1643,21 +1638,21 @@ describe('WebRoom: the files a transcript shows are kept across a restart', () =
     before.submit({ topic, text: 'see', files: [{ name: 'shot.png', mime: 'image/png', data: 'iVBORw0K' }] });
     const picture = /src="(f\/[0-9a-f]{32})"/.exec(lastOwnHtml(before, topic))?.[1] ?? '';
     // Files the agent sent: a report the reader can open, and a PDF it cannot.
-    const plan = await before.publishCopy('/work/plan.md', 'plan.md');
-    before.post(topic, { own: false, html: '', file: { name: 'plan.md', url: plan, view: before.viewUrl(plan) } }, '');
-    const pdf = await before.publishCopy('/work/report.pdf', 'report.pdf');
+    const plan = await before.downloadTable.publishCopy('/work/plan.md', 'plan.md');
+    before.post(topic, { own: false, html: '', file: { name: 'plan.md', url: plan, view: before.downloadTable.viewUrl(plan) } }, '');
+    const pdf = await before.downloadTable.publishCopy('/work/report.pdf', 'report.pdf');
     before.post(topic, { own: false, html: '', file: { name: 'report.pdf', url: pdf } }, '');
     // A link the person pasted, for a file posted nowhere else.
-    const pasted = await before.publishCopy('/work/log.txt', 'log.txt');
+    const pasted = await before.downloadTable.publishCopy('/work/log.txt', 'log.txt');
     before.submit({ topic, text: `what about https://gw.example/f/${tokenOf(pasted)}` });
     // Named only by an agent's own text, which never grants a file: nothing shows it.
-    const quoted = await before.publishCopy('/work/quoted.txt', 'quoted.txt');
+    const quoted = await before.downloadTable.publishCopy('/work/quoted.txt', 'quoted.txt');
     before.post(topic, { own: false, html: `<p>${quoted}</p>` }, quoted);
     before.dispose();
 
     const after = run(d);
-    for (const url of [picture, plan, pdf, pasted]) expect(after.resolveDownload(tokenOf(url))).toMatchObject({ owned: true });
-    expect(after.resolveDownload(tokenOf(quoted))).toBeUndefined();
+    for (const url of [picture, plan, pdf, pasted]) expect(after.downloadTable.resolveDownload(tokenOf(url))).toMatchObject({ owned: true });
+    expect(after.downloadTable.resolveDownload(tokenOf(quoted))).toBeUndefined();
     expect(d.uploads.discarded).toEqual(['/uploads/copy-5']);
     expect(d.downloads.kept.map((k) => k.token)).toEqual([picture, plan, pdf, pasted].map(tokenOf));
 
@@ -1667,22 +1662,22 @@ describe('WebRoom: the files a transcript shows are kept across a restart', () =
       { name: 'report.pdf', url: pdf },
     ]);
     // fetch-file's rule, unchanged: the topic that shows it, and no other.
-    expect(after.publishedIn(topic, tokenOf(plan))).toBeDefined();
-    expect(after.publishedIn(topic, tokenOf(pasted))).toBeDefined();
-    expect(after.publishedIn(other, tokenOf(plan))).toBeUndefined();
+    expect(after.downloadTable.publishedIn(topic, tokenOf(plan))).toBeDefined();
+    expect(after.downloadTable.publishedIn(topic, tokenOf(pasted))).toBeDefined();
+    expect(after.downloadTable.publishedIn(other, tokenOf(plan))).toBeUndefined();
   });
 
   it('lets go of a file once the topic that showed it is gone', async () => {
     const d = disks();
     const before = run(d);
     const topic = before.topics.create('soon gone').id;
-    const url = await before.publishCopy('/work/a.md', 'a.md');
+    const url = await before.downloadTable.publishCopy('/work/a.md', 'a.md');
     before.post(topic, { own: false, html: '', file: { name: 'a.md', url } }, '');
     before.deleteTopic(topic);
     before.dispose();
 
     const after = run(d);
-    expect(after.resolveDownload(tokenOf(url))).toBeUndefined();
+    expect(after.downloadTable.resolveDownload(tokenOf(url))).toBeUndefined();
     expect(d.uploads.discarded).toEqual(['/uploads/copy-1']);
     expect(d.downloads.kept).toEqual([]);
   });
@@ -1692,7 +1687,7 @@ describe('WebRoom: the files a transcript shows are kept across a restart', () =
     const d = disks();
     const before = run(d);
     const topic = before.topics.create('files').id;
-    const url = await before.publishCopy('/work/a.md', 'a.md');
+    const url = await before.downloadTable.publishCopy('/work/a.md', 'a.md');
     before.post(topic, { own: false, html: '', file: { name: 'a.md', url } }, '');
     before.dispose();
     const typed = 'f'.repeat(32);
@@ -1715,8 +1710,8 @@ describe('WebRoom: the files a transcript shows are kept across a restart', () =
     const room = run(d);
     const topic = room.topics.create('t').id;
     const saves = d.downloads.saves;
-    room.publish('/work/theirs.txt', 'theirs.txt');
-    const copy = await room.publishCopy('/work/a.md', 'a.md');
+    room.downloadTable.publish('/work/theirs.txt', 'theirs.txt');
+    const copy = await room.downloadTable.publishCopy('/work/a.md', 'a.md');
     room.submit({ topic, text: '', files: [{ name: 'p.png', mime: 'image/png', data: 'AAAA' }] });
     expect(d.downloads.saves).toBe(saves);
     vi.advanceTimersByTime(1_000);
@@ -1726,11 +1721,11 @@ describe('WebRoom: the files a transcript shows are kept across a restart', () =
       { token: expect.stringMatching(/^[0-9a-f]{32}$/), path: '/uploads/2-p.png', name: 'p.png', at: 5_000_000 },
     ]);
     // Eviction is a change too: the oldest owned file goes from the table with its file.
-    for (let i = 0; i < 199; i++) room.publish(`/work/f${i}.txt`, `f${i}.txt`);
+    for (let i = 0; i < 199; i++) room.downloadTable.publish(`/work/f${i}.txt`, `f${i}.txt`);
     vi.advanceTimersByTime(1_000);
     expect(d.downloads.kept.map((k) => k.name)).toEqual(['p.png']);
     // And one still waiting when the gateway stops is written on the way out.
-    const last = await room.publishCopy('/work/b.md', 'b.md');
+    const last = await room.downloadTable.publishCopy('/work/b.md', 'b.md');
     room.dispose();
     expect(d.downloads.kept.map((k) => k.token)).toContain(tokenOf(last));
   });
@@ -1748,8 +1743,8 @@ describe('WebRoom: the files a transcript shows are kept across a restart', () =
     d.downloads.kept = tokens.map((t, i) => ({ token: t, path: `/uploads/${i}`, name: `${i}.txt`, at: 1 }));
 
     const after = run(d);
-    expect(after.resolveDownload(tokens[0]!)).toBeUndefined();
-    expect(after.resolveDownload(tokens[1]!)).toBeDefined();
+    expect(after.downloadTable.resolveDownload(tokens[0]!)).toBeUndefined();
+    expect(after.downloadTable.resolveDownload(tokens[1]!)).toBeDefined();
     expect(d.downloads.kept).toHaveLength(200);
     return Promise.resolve().then(() => expect(d.uploads.discarded).toEqual(['/uploads/0']));
   });
@@ -1910,7 +1905,7 @@ describe('WebRoom: inbound', () => {
   it('shows the pictures the operator sent, not just their names — the other files stay names', () => {
     const { room, topic } = attached();
     const uploads = fakeUploads();
-    room.useUploads(uploads);
+    room.downloadTable.useUploads(uploads);
     const seen: Seen[] = [];
     room.subscribe(topic, (id, ev) => seen.push({ id, ev }));
     room.submit({
@@ -1928,7 +1923,7 @@ describe('WebRoom: inbound', () => {
     const html = lastHtml(seen);
     const src = /<img class="shot" src="(f\/[0-9a-f]{32})" alt="pasted-1\.png" loading="lazy">/.exec(html)?.[1];
     expect(src).toBeDefined();
-    expect(room.resolveDownload(src!.slice(2))).toMatchObject({ path: '/uploads/1-pasted-1.png', name: 'pasted-1.png', owned: true });
+    expect(room.downloadTable.resolveDownload(src!.slice(2))).toMatchObject({ path: '/uploads/1-pasted-1.png', name: 'pasted-1.png', owned: true });
     // Every file keeps its name chip, the picture included: it is what is left once the file is gone.
     expect(html.match(/<span class="chip">[^<]*<\/span>/g)).toEqual([
       '<span class="chip">pasted-1.png</span>',
@@ -1941,7 +1936,7 @@ describe('WebRoom: inbound', () => {
 
   it('escapes a picture\'s name where it lands in an attribute', () => {
     const { room, topic } = attached();
-    room.useUploads(fakeUploads());
+    room.downloadTable.useUploads(fakeUploads());
     const seen: Seen[] = [];
     room.subscribe(topic, (id, ev) => seen.push({ id, ev }));
     room.submit({ topic, text: '', files: [{ name: '"><script>x</script>.png', mime: 'image/png', data: 'AAAA' }] });
@@ -1961,14 +1956,14 @@ describe('WebRoom: inbound', () => {
   it('deletes a kept picture once the download table lets it go — and never a path it was handed', async () => {
     const { room, topic } = attached();
     const uploads = fakeUploads();
-    room.useUploads(uploads);
-    room.publish('/work/agent-shot.png', 'agent-shot.png');
+    room.downloadTable.useUploads(uploads);
+    room.downloadTable.publish('/work/agent-shot.png', 'agent-shot.png');
     room.submit({ topic, text: '', files: [{ name: 'mine.png', mime: 'image/png', data: 'AAAA' }] });
     // Fill the table: each publish past its size evicts the oldest entry.
-    for (let i = 0; i < 199; i++) room.publish(`/work/f${i}.txt`, `f${i}.txt`);
+    for (let i = 0; i < 199; i++) room.downloadTable.publish(`/work/f${i}.txt`, `f${i}.txt`);
     expect(uploads.discarded).toEqual([]);
-    room.publish('/work/next.txt', 'next.txt'); // evicts the path it was handed
-    room.publish('/work/next2.txt', 'next2.txt'); // evicts the upload
+    room.downloadTable.publish('/work/next.txt', 'next.txt'); // evicts the path it was handed
+    room.downloadTable.publish('/work/next2.txt', 'next2.txt'); // evicts the upload
     await Promise.resolve();
     await Promise.resolve();
     expect(uploads.discarded).toEqual(['/uploads/1-mine.png']);
@@ -1979,11 +1974,11 @@ describe('WebRoom: inbound', () => {
     // daemon removes as soon as the call returns. Serving the path itself made every such link a 404.
     const { room } = attached();
     const uploads = fakeUploads();
-    room.useUploads(uploads);
-    const url = await room.publishCopy('/tmp/fleetherd-file-x/report.pdf', 'report.pdf');
+    room.downloadTable.useUploads(uploads);
+    const url = await room.downloadTable.publishCopy('/tmp/fleetherd-file-x/report.pdf', 'report.pdf');
     expect(uploads.copied).toEqual(['/tmp/fleetherd-file-x/report.pdf']);
-    expect(room.resolveDownload(url.slice(2))).toMatchObject({ path: '/uploads/copy-1', name: 'report.pdf', owned: true });
-    for (let i = 0; i < 200; i++) room.publish(`/work/f${i}.txt`, `f${i}.txt`);
+    expect(room.downloadTable.resolveDownload(url.slice(2))).toMatchObject({ path: '/uploads/copy-1', name: 'report.pdf', owned: true });
+    for (let i = 0; i < 200; i++) room.downloadTable.publish(`/work/f${i}.txt`, `f${i}.txt`);
     await Promise.resolve();
     await Promise.resolve();
     expect(uploads.discarded).toEqual(['/uploads/copy-1']);
@@ -1994,14 +1989,14 @@ describe('WebRoom: inbound', () => {
   it('lets the logs of runs nobody was told of go first, with their topics too, and never a file for one of them', async () => {
     const { room, topic } = attached();
     const uploads = fakeUploads();
-    room.useUploads(uploads);
+    room.downloadTable.useUploads(uploads);
     const log = async (): Promise<{ id: string; url: string | undefined }> => {
       const { id } = room.createTopic('[cc] ⏰ noisy', undefined, { scheduled: true, task: 'a1b2c3', quiet: true });
-      const url = await room.publishCopy('/runs/x.log', 'x.log', true);
+      const url = await room.downloadTable.publishCopy('/runs/x.log', 'x.log', true);
       if (url !== undefined) room.post(id, { own: false, html: '', quiet: true, file: { name: 'x.log', url } }, '');
       return { id, url };
     };
-    const report = await room.publishCopy('/work/report.pdf', 'report.pdf');
+    const report = await room.downloadTable.publishCopy('/work/report.pdf', 'report.pdf');
     room.post(topic, { own: false, html: '', file: { name: 'report.pdf', url: report! } }, '');
     const logs = [];
     for (let i = 0; i < QUIET_KEPT + 1; i++) logs.push(await log());
@@ -2010,26 +2005,26 @@ describe('WebRoom: inbound', () => {
     // The first run's topic made room for the last, and its log went with it.
     expect(uploads.discarded).toEqual(['/uploads/copy-2']);
 
-    for (let i = 0; i < 199; i++) room.publish(`/work/f${i}.txt`, `f${i}.txt`);
-    expect(logs.every((l) => room.resolveDownload(l.url!.slice(2)) === undefined)).toBe(true);
-    expect(room.resolveDownload(report!.slice(2))).toBeDefined();
+    for (let i = 0; i < 199; i++) room.downloadTable.publish(`/work/f${i}.txt`, `f${i}.txt`);
+    expect(logs.every((l) => room.downloadTable.resolveDownload(l.url!.slice(2)) === undefined)).toBe(true);
+    expect(room.downloadTable.resolveDownload(report!.slice(2))).toBeDefined();
     expect((await log()).url).toBeUndefined();
-    expect(room.resolveDownload(report!.slice(2))).toBeDefined();
+    expect(room.downloadTable.resolveDownload(report!.slice(2))).toBeDefined();
   });
 
   it('refuses a file the agent sent that cannot be read, rather than publishing a link to nothing', async () => {
     // Not a link that 404s later: the agent is still waiting on its send-file and hears the error.
     const { room } = attached();
     const uploads = fakeUploads();
-    room.useUploads(uploads);
-    await expect(room.publishCopy('/work/missing.pdf', 'missing.pdf')).rejects.toThrow(/ENOENT/);
+    room.downloadTable.useUploads(uploads);
+    await expect(room.downloadTable.publishCopy('/work/missing.pdf', 'missing.pdf')).rejects.toThrow(/ENOENT/);
     expect(uploads.copied).toEqual([]);
   });
 
   it('publishes the agent\'s path itself when nothing keeps copies', async () => {
     const { room } = attached();
-    const url = await room.publishCopy('/tmp/report.pdf', 'report.pdf');
-    expect(room.resolveDownload(url.slice(2))).toEqual({ path: '/tmp/report.pdf', name: 'report.pdf' });
+    const url = await room.downloadTable.publishCopy('/tmp/report.pdf', 'report.pdf');
+    expect(room.downloadTable.resolveDownload(url.slice(2))).toEqual({ path: '/tmp/report.pdf', name: 'report.pdf' });
   });
 
   it('ignores an empty submission', () => {
@@ -2203,10 +2198,10 @@ describe('WebRoom: outbound basics', () => {
 
   it('hands out an opaque, page-relative token for a file and resolves it back', () => {
     const { room } = attached();
-    const url = room.publish('/tmp/report.pdf', 'report.pdf');
+    const url = room.downloadTable.publish('/tmp/report.pdf', 'report.pdf');
     expect(url).toMatch(/^f\/[0-9a-f]{32}$/);
     expect(url).not.toContain('tmp');
-    expect(room.resolveDownload(url.slice(2))).toEqual({ path: '/tmp/report.pdf', name: 'report.pdf' });
+    expect(room.downloadTable.resolveDownload(url.slice(2))).toEqual({ path: '/tmp/report.pdf', name: 'report.pdf' });
   });
 });
 
@@ -3543,7 +3538,7 @@ describe('WebRoom: the agents a new topic offers', () => {
     const { room, seen } = attached();
     let catalog: { current: string; groups: typeof groups } | undefined = { current: 'cc', groups };
     room.useAgentCatalog(() => catalog);
-    room.useWorkdirBrowser(async (_ref, opts) => ({
+    room.launchPanel.useWorkdirBrowser(async (_ref, opts) => ({
       ok: true,
       screen: {
         reqId: 'launch',
@@ -3557,14 +3552,14 @@ describe('WebRoom: the agents a new topic offers', () => {
         truncated: 0,
       },
     }));
-    expect((await room.launchSnapshot()).roots.map((r) => r.agentId)).toEqual(['cc', 'oc']);
+    expect((await room.launchPanel.launchSnapshot()).roots.map((r) => r.agentId)).toEqual(['cc', 'oc']);
     seen.length = 0;
 
     catalog = { current: 'oc', groups: [{ name: 'box', agents: [groups[0]!.agents[1]!] }] };
     room.agentsChanged();
     expect(seen.map((s) => [s.ev.t, s.id])).toEqual([['launch', '']]);
     expect(last(seen)).toEqual({ t: 'launch', agents: catalog });
-    const after = await room.launchSnapshot();
+    const after = await room.launchPanel.launchSnapshot();
     expect(after.agents).toEqual(catalog);
     expect(after.roots.map((r) => r.agentId)).toEqual(['oc']);
 
@@ -3740,13 +3735,13 @@ describe('WebRoom: the scheduled-task panel', () => {
   it('says the daemon offered none rather than pretending there are no tasks', async () => {
     const { room } = attached();
 
-    expect(room.schedules()).toEqual({ enabled: false, tasks: [] });
+    expect(room.schedulePanel.schedules()).toEqual({ enabled: false, tasks: [] });
     const off = { ok: false, error: 'scheduled tasks are not enabled in this daemon' };
-    expect(room.scheduleOp('a1b2c3', 'pause')).toEqual(off);
-    expect(room.scheduleDetail('a1b2c3')).toEqual(off);
-    expect(await room.scheduleEdit('a1b2c3', { name: 'x' })).toEqual(off);
-    expect(room.scheduleForm()).toEqual(off);
-    expect(await room.scheduleAdd({ prompt: 'x', target: { channel: 'tg:-100/7' } })).toEqual(off);
+    expect(room.schedulePanel.scheduleOp('a1b2c3', 'pause')).toEqual(off);
+    expect(room.schedulePanel.scheduleDetail('a1b2c3')).toEqual(off);
+    expect(await room.schedulePanel.scheduleEdit('a1b2c3', { name: 'x' })).toEqual(off);
+    expect(room.schedulePanel.scheduleForm()).toEqual(off);
+    expect(await room.schedulePanel.scheduleAdd({ prompt: 'x', target: { channel: 'tg:-100/7' } })).toEqual(off);
   });
 
   it('renders an agent prompt as the transcript renders a message, escaped, and leaves a command alone', () => {
@@ -3774,7 +3769,7 @@ describe('WebRoom: the scheduled-task panel', () => {
     };
     const edits: unknown[] = [];
     const adds: unknown[] = [];
-    room.useSchedulePanel({
+    room.schedulePanel.useSchedulePanel({
       list: () => [task],
       op: () => ({ ok: true, tasks: [task] }),
       detail: (id) => (id === 'a1b2c3' ? page : undefined),
@@ -3791,20 +3786,20 @@ describe('WebRoom: the scheduled-task panel', () => {
 
     // The page is handed the prompt rendered as the transcript renders a message, beside its source.
     const shown = { ...page, promptHtml: '<p>p</p>' };
-    expect(room.scheduleDetail('a1b2c3')).toEqual({ ok: true, detail: shown });
-    expect(room.scheduleDetail('ffff00')).toEqual({ ok: false, error: 'no scheduled task #ffff00' });
-    expect(room.scheduleForm()).toEqual({ ok: true, form: FORM });
-    expect(await room.scheduleEdit('a1b2c3', { model: null })).toEqual({ ok: true, detail: shown, tasks: [task] });
+    expect(room.schedulePanel.scheduleDetail('a1b2c3')).toEqual({ ok: true, detail: shown });
+    expect(room.schedulePanel.scheduleDetail('ffff00')).toEqual({ ok: false, error: 'no scheduled task #ffff00' });
+    expect(room.schedulePanel.scheduleForm()).toEqual({ ok: true, form: FORM });
+    expect(await room.schedulePanel.scheduleEdit('a1b2c3', { model: null })).toEqual({ ok: true, detail: shown, tasks: [task] });
     expect(edits).toEqual([['a1b2c3', { model: null }]]);
 
     // "Posts to": one of this page's topics becomes its lane, as --channel would name it; any other
     // place goes as the id it was given, for the daemon to read; a topic the page lost is refused here.
     const here = room.createTopic('deploys');
-    await room.scheduleEdit('a1b2c3', { target: { topic: here.id } });
-    await room.scheduleAdd({ prompt: 'x', target: { channel: 'tg:-100/7' } });
+    await room.schedulePanel.scheduleEdit('a1b2c3', { target: { topic: here.id } });
+    await room.schedulePanel.scheduleAdd({ prompt: 'x', target: { channel: 'tg:-100/7' } });
     expect(edits.at(-1)).toEqual(['a1b2c3', { target: `webui:main/${here.id}` }]);
     expect(adds).toEqual([{ prompt: 'x', target: 'tg:-100/7' }]);
-    expect(await room.scheduleAdd({ prompt: 'x', target: { topic: 'ffffffff' } })).toEqual({
+    expect(await room.schedulePanel.scheduleAdd({ prompt: 'x', target: { topic: 'ffffffff' } })).toEqual({
       ok: false,
       error: 'That topic is not on this page any more; pick another.',
     });
@@ -3825,21 +3820,21 @@ describe('WebRoom: the scheduled-task panel', () => {
     room.createTopic('[cc] ⏰ old · 2026-11-16', undefined, { scheduled: true, task: 'a1b2c3' });
     room.createTopic('[cc] ⏰ gone · 2026-11-16', undefined, { scheduled: true, task: 'dddddd' });
     const name = { id: 'a1b2c3', name: 'old', kind: 'agent' as const, priority: -1 };
-    room.useSchedulePanel({
+    room.schedulePanel.useSchedulePanel({
       ...NO_DETAIL,
       list: () => [],
       op: () => ({ ok: true, tasks: [] }),
       archive: { count: () => 812, page: (offset) => (offset === 100 ? [task] : []), name: (id) => (id === 'a1b2c3' ? name : undefined) },
     });
 
-    expect(room.schedules()).toEqual({ enabled: true, tasks: [], archived: { count: 812, names: [name] } });
-    expect(room.scheduleArchive(100)).toEqual({ count: 812, tasks: [task] });
+    expect(room.schedulePanel.schedules()).toEqual({ enabled: true, tasks: [], archived: { count: 812, names: [name] } });
+    expect(room.schedulePanel.scheduleArchive(100)).toEqual({ count: 812, tasks: [task] });
   });
 
   it('reads the list through the daemon and forwards each action', () => {
     const { room } = attached();
     const ops: string[] = [];
-    room.useSchedulePanel({
+    room.schedulePanel.useSchedulePanel({
       ...NO_DETAIL,
       list: () => [task],
       op: (id, action) => {
@@ -3848,15 +3843,15 @@ describe('WebRoom: the scheduled-task panel', () => {
       },
     });
 
-    expect(room.schedules()).toEqual({ enabled: true, tasks: [task] });
-    expect(room.scheduleOp('a1b2c3', 'pause')).toEqual({ ok: true, tasks: [{ ...task, state: 'paused' }] });
+    expect(room.schedulePanel.schedules()).toEqual({ enabled: true, tasks: [task] });
+    expect(room.schedulePanel.scheduleOp('a1b2c3', 'pause')).toEqual({ ok: true, tasks: [{ ...task, state: 'paused' }] });
     expect(ops).toEqual(['a1b2c3:pause']);
   });
 
   it('forwards the whole tag set with the tags action', () => {
     const { room } = attached();
     const calls: Array<{ id: string; action: string; tags?: string[] }> = [];
-    room.useSchedulePanel({
+    room.schedulePanel.useSchedulePanel({
       ...NO_DETAIL,
       list: () => [task],
       op: (id, action, tags) => {
@@ -3865,7 +3860,7 @@ describe('WebRoom: the scheduled-task panel', () => {
       },
     });
 
-    expect(room.scheduleOp('a1b2c3', 'tags', ['ops'])).toEqual({ ok: true, tasks: [{ ...task, tags: ['ops'] }] });
+    expect(room.schedulePanel.scheduleOp('a1b2c3', 'tags', ['ops'])).toEqual({ ok: true, tasks: [{ ...task, tags: ['ops'] }] });
     expect(calls).toEqual([{ id: 'a1b2c3', action: 'tags', tags: ['ops'] }]);
   });
 });
@@ -3886,8 +3881,8 @@ describe('WebRoom: the skills page', () => {
   it('says the daemon offered none rather than pretending there are no skills', async () => {
     const { room } = attached();
 
-    expect(room.skills()).toEqual({ enabled: false, skills: [] });
-    expect(await room.skillOp({ action: 'show', name: 'deploy-check' })).toEqual({
+    expect(room.skillsPanel.skills()).toEqual({ enabled: false, skills: [] });
+    expect(await room.skillsPanel.skillOp({ action: 'show', name: 'deploy-check' })).toEqual({
       ok: false,
       error: 'skills are not enabled in this daemon',
     });
@@ -3896,7 +3891,7 @@ describe('WebRoom: the skills page', () => {
   it('reads the list through the daemon and forwards each operation', async () => {
     const { room } = attached();
     const ops: string[] = [];
-    room.useSkillsPanel({
+    room.skillsPanel.useSkillsPanel({
       list: () => [skill],
       op: async (op) => {
         ops.push(op.action);
@@ -3904,8 +3899,8 @@ describe('WebRoom: the skills page', () => {
       },
     });
 
-    expect(room.skills()).toEqual({ enabled: true, skills: [skill] });
-    expect(await room.skillOp({ action: 'pin', name: 'deploy-check', pinned: true })).toEqual({
+    expect(room.skillsPanel.skills()).toEqual({ enabled: true, skills: [skill] });
+    expect(await room.skillsPanel.skillOp({ action: 'pin', name: 'deploy-check', pinned: true })).toEqual({
       ok: true,
       skills: [{ ...skill, pinned: true }],
     });
@@ -3968,34 +3963,34 @@ describe('WebRoom: a conversation from the library, drawn as a topic', () => {
 
   it('answers a read with those messages, the session and the note, and refuses without a library', () => {
     const room = new WebRoom(instance(), new TopicStore(path.join(dir, `${Math.random()}.json`)));
-    expect(() => room.historyRead(1)).toThrow(/not enabled/);
+    expect(() => room.historyPanel.historyRead(1)).toThrow(/not enabled/);
     const session = { id: 1, key: 'webui#main#a1b2c3d4', title: 'Deploy', agent: 'cc', platform: 'webui', lastAt: at, messages: 2, topic: 'a1b2c3d4' };
-    room.useHistoryPanel({
+    room.historyPanel.useHistoryPanel({
       list: () => ({ enabled: true, sessions: [] }),
       search: () => ({ hits: [] }),
       read: () => ({ session, messages: [row(1, 'user', 'hi'), row(2, 'agent', 'hello')], note: 'cut' }),
       readTopic: () => undefined,
     });
-    const read = room.historyRead(1);
+    const read = room.historyPanel.historyRead(1);
     expect(read.session).toEqual(session);
     expect(read.note).toBe('cut');
     expect(read.messages.map((m) => m.id)).toEqual(['h1', 'h2']);
-    room.useHistoryPanel({
+    room.historyPanel.useHistoryPanel({
       list: () => ({ enabled: true, sessions: [] }),
       search: () => ({ hits: [] }),
       read: () => ({ session, messages: [] }),
       readTopic: () => undefined,
     });
-    expect('note' in room.historyRead(1)).toBe(false);
+    expect('note' in room.historyPanel.historyRead(1)).toBe(false);
   });
 
   it('answers the same for a topic, listed or not, and nothing where nothing was recorded', () => {
     const room = new WebRoom(instance(), new TopicStore(path.join(dir, `${Math.random()}.json`)));
-    expect(room.hasHistory()).toBe(false);
-    expect(() => room.historyReadTopic('a1b2c3d4')).toThrow(/not enabled/);
+    expect(room.historyPanel.hasHistory()).toBe(false);
+    expect(() => room.historyPanel.historyReadTopic('a1b2c3d4')).toThrow(/not enabled/);
     const session = { id: 1, key: 'webui#main#a1b2c3d4', title: 'Job 3', agent: 'cc', platform: 'webui', lastAt: at, messages: 1 };
     const asked: unknown[] = [];
-    room.useHistoryPanel({
+    room.historyPanel.useHistoryPanel({
       list: () => ({ enabled: true, sessions: [] }),
       search: () => ({ hits: [] }),
       read: () => ({ session, messages: [] }),
@@ -4004,9 +3999,9 @@ describe('WebRoom: a conversation from the library, drawn as a topic', () => {
         return ref.thread === 'a1b2c3d4' ? { session, messages: [row(1, 'user', 'hi')] } : undefined;
       },
     });
-    expect(room.hasHistory()).toBe(true);
-    expect(room.historyReadTopic('a1b2c3d4')).toMatchObject({ session, messages: [{ id: 'h1', own: true }] });
-    expect(room.historyReadTopic('ffffffff')).toBeUndefined();
+    expect(room.historyPanel.hasHistory()).toBe(true);
+    expect(room.historyPanel.historyReadTopic('a1b2c3d4')).toMatchObject({ session, messages: [{ id: 'h1', own: true }] });
+    expect(room.historyPanel.historyReadTopic('ffffffff')).toBeUndefined();
     expect(asked).toEqual([['webui', 'main', 'a1b2c3d4'], ['webui', 'main', 'ffffffff']]);
   });
 });
@@ -4666,22 +4661,22 @@ describe('a published file, for whoever acts from a topic', () => {
     const child = room.topics.create('sub-task', topic).id;
     const grandchild = room.topics.create('sub-sub-task', child).id;
     const other = room.topics.create('elsewhere').id;
-    const url = room.publish('/work/report.pdf', 'report.pdf');
+    const url = room.downloadTable.publish('/work/report.pdf', 'report.pdf');
     const token = url.slice('f/'.length);
     room.post(child, { own: false, html: '', file: { name: 'report.pdf', url } }, '');
 
-    expect(room.publishedIn(child, token)).toMatchObject({ path: '/work/report.pdf', name: 'report.pdf' });
-    expect(room.publishedIn(topic, token)).toMatchObject({ path: '/work/report.pdf' });
-    expect(room.publishedIn(grandchild, token)).toMatchObject({ path: '/work/report.pdf' });
+    expect(room.downloadTable.publishedIn(child, token)).toMatchObject({ path: '/work/report.pdf', name: 'report.pdf' });
+    expect(room.downloadTable.publishedIn(topic, token)).toMatchObject({ path: '/work/report.pdf' });
+    expect(room.downloadTable.publishedIn(grandchild, token)).toMatchObject({ path: '/work/report.pdf' });
     // Tokens are page-wide: holding one is not enough where nothing showed it.
-    expect(room.publishedIn(other, token)).toBeUndefined();
-    expect(room.publishedIn(child, 'a'.repeat(32))).toBeUndefined();
+    expect(room.downloadTable.publishedIn(other, token)).toBeUndefined();
+    expect(room.downloadTable.publishedIn(child, 'a'.repeat(32))).toBeUndefined();
     // An agent printing a token it learned elsewhere does not grant itself the file.
     room.post(other, { own: false, html: `<p>f/${token}</p>` }, `f/${token}`);
-    expect(room.publishedIn(other, token)).toBeUndefined();
+    expect(room.downloadTable.publishedIn(other, token)).toBeUndefined();
     // A link the person pasted counts as shown there.
     room.post(other, { own: true, html: '' }, `look at https://example.org/f/${token}`);
-    expect(room.publishedIn(other, token)).toMatchObject({ name: 'report.pdf' });
+    expect(room.downloadTable.publishedIn(other, token)).toMatchObject({ name: 'report.pdf' });
   });
 
   describe('linked to in a message the person sends', () => {
@@ -4694,9 +4689,9 @@ describe('a published file, for whoever acts from a topic', () => {
 
     it('goes with the message, whatever address the link has, and only its name is left of the link', () => {
       const { room, topic, got } = inbox();
-      const plan = room.publish('/work/plan.md', 'a&b.md');
-      const shot = room.publish('/work/shot.png', 'shot.png');
-      const text = `看 https://gw.example/sub/${plan}，和 http://127.0.0.1:8787/${room.viewUrl(shot)}?x=1 再看 ${plan}`;
+      const plan = room.downloadTable.publish('/work/plan.md', 'a&b.md');
+      const shot = room.downloadTable.publish('/work/shot.png', 'shot.png');
+      const text = `看 https://gw.example/sub/${plan}，和 http://127.0.0.1:8787/${room.downloadTable.viewUrl(shot)}?x=1 再看 ${plan}`;
       room.submit({ topic, text });
       // As typed for `/btw`, an answer and a rewind; the agent that gets the files reads the other.
       expect(got[0]?.content).toBe(text);
@@ -4715,17 +4710,17 @@ describe('a published file, for whoever acts from a topic', () => {
 
     it('names the topic by the file, not by the link, and is still shown there for fetch-file', () => {
       const { room, topic, got } = inbox();
-      const plan = room.publish('/work/plan.md', 'plan.md');
+      const plan = room.downloadTable.publish('/work/plan.md', 'plan.md');
       room.submit({ topic, text: `https://gw.example/${plan}` });
       expect(got[0]?.linkedText).toBe('');
       expect(room.topics.get(topic)?.title).toBe('plan.md');
       expect(room.snapshot(topic)?.messages.at(-1)?.html).toBe('<div class="raw"></div><div class="files"><span class="chip">plan.md</span></div>');
-      expect(room.publishedIn(topic, plan.slice(2))).toMatchObject({ name: 'plan.md' });
+      expect(room.downloadTable.publishedIn(topic, plan.slice(2))).toMatchObject({ name: 'plan.md' });
     });
 
     it('stays in a command as it is shown: `/btw` hands on the words', () => {
       const { room, topic, got } = inbox();
-      const text = `/btw is https://gw.example/${room.publish('/work/plan.md', 'plan.md')} old?`;
+      const text = `/btw is https://gw.example/${room.downloadTable.publish('/work/plan.md', 'plan.md')} old?`;
       room.submit({ topic, text });
       expect(got[0]?.content).toBe(text);
       expect(room.snapshot(topic)?.messages.at(-1)?.html).toContain(`<div class="raw">${text}</div>`);
@@ -4733,14 +4728,14 @@ describe('a published file, for whoever acts from a topic', () => {
 
     it('is left out when the page does not serve it, and past the most one message brings', () => {
       const { room, topic, got } = inbox();
-      const real = room.publish('/work/plan.md', 'plan.md');
+      const real = room.downloadTable.publish('/work/plan.md', 'plan.md');
       const text = [`https://gw.example/f/${'a'.repeat(32)}`, `https://gw.example/${real}0`, `https://gw.example/x${real}`, 'https://example.org/f/plan'].join(' ');
       room.submit({ topic, text });
       expect(got[0]?.linkedFiles).toBeUndefined();
       expect(room.snapshot(topic)?.messages.at(-1)?.html).toBe(`<div class="raw">${text}</div>`);
 
       const warned = vi.spyOn(console, 'warn').mockImplementation(() => {});
-      const many = Array.from({ length: 12 }, (_, i) => room.publish(`/work/${i}.md`, `${i}.md`));
+      const many = Array.from({ length: 12 }, (_, i) => room.downloadTable.publish(`/work/${i}.md`, `${i}.md`));
       room.submit({ topic, text: many.join('\n') });
       expect(got[1]?.linkedFiles?.map((f) => f.url)).toEqual(many.slice(0, 10));
       expect(got[1]?.linkedText).toBe(many.slice(10).join('\n'));
@@ -4751,13 +4746,13 @@ describe('a published file, for whoever acts from a topic', () => {
 
   it('lists the files a message shows as its attachments, by their page links', () => {
     const { room, topic } = attached();
-    room.useUploads({
+    room.downloadTable.useUploads({
       save: (name) => ({ path: `/uploads/${name}`, ready: Promise.resolve() }),
       copy: async (source) => source,
       discard: () => {},
     });
     room.submit({ topic, text: 'see', files: [{ name: 'a&b.png', mime: 'image/png', data: 'AAAA' }] });
-    const url = room.publish('/work/out.csv', 'out.csv');
+    const url = room.downloadTable.publish('/work/out.csv', 'out.csv');
     room.post(topic, { own: false, html: '', file: { name: 'out.csv', url } }, '');
     room.post(topic, { own: false, html: '<p>no files</p>' }, 'no files');
 

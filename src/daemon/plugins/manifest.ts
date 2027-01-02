@@ -4,6 +4,7 @@ import path from 'node:path';
 import { MANAGED_TOPIC_SECTIONS } from '../../platform/workbench.js';
 import { z } from 'zod';
 import {
+  defaultLocalizedText,
   isValidLocaleKey,
   type LocalizedText,
   type LocalizedTextMap,
@@ -45,6 +46,7 @@ export const ENTRY_ICON_NAME_RE = /^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/;
 export const SESSION_ACTION_ID_RE = /^[a-z][a-z0-9_-]*(\.[a-z][a-z0-9_-]*)*$/;
 export const SETTING_GROUP_MAX_LENGTH = 40;
 export const DEFAULT_SETTING_GROUP = '基础设置';
+export const PLUGIN_DESCRIPTION_MAX_LENGTH = 120;
 
 const SEMVER_RE =
   /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
@@ -321,15 +323,97 @@ function hasDuplicateValues<T>(values: readonly T[]): T | undefined {
   return undefined;
 }
 
+export const SETTING_STRING_KINDS = ['agent', 'model', 'agents'] as const;
+export type GatewayPluginSettingKind = (typeof SETTING_STRING_KINDS)[number];
+
+const EnumLabelsSchema = z.record(z.string(), localizedTextSchema({ min: 1 }));
+
+const AgentSettingKeySchema = z
+  .string()
+  .regex(SETTING_KEY_RE, 'agentSetting must match /^[a-z][a-z0-9._-]{0,63}$/');
+
+const AgentSettingRefSchema = z.union([
+  AgentSettingKeySchema,
+  z.array(AgentSettingKeySchema).min(1, 'agentSetting array must not be empty'),
+]);
+
+function validateEnumLabels(
+  enumValues: readonly (string | number)[] | undefined,
+  enumLabels: Readonly<Record<string, LocalizedText>> | undefined,
+  ctx: z.RefinementCtx
+): void {
+  if (!enumLabels) return;
+  if (!enumValues) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['enumLabels'],
+      message: 'enumLabels requires enum to be declared',
+    });
+    return;
+  }
+  const allowed = new Set(enumValues.map((v) => String(v)));
+  for (const key of Object.keys(enumLabels)) {
+    if (!allowed.has(key)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['enumLabels', key],
+        message: `enumLabels key "${key}" is not in enum`,
+      });
+      return;
+    }
+  }
+}
+
 const StringSettingSchema = z
   .object({
     ...SettingBaseFields,
     type: z.literal('string'),
     default: z.string().optional(),
     enum: z.array(z.string()).min(1).optional(),
+    enumLabels: EnumLabelsSchema.optional(),
+    kind: z.enum(SETTING_STRING_KINDS).optional(),
+    agentSetting: AgentSettingRefSchema.optional(),
+    emptyLabel: localizedTextSchema({ min: 1 }).optional(),
   })
   .strict()
   .superRefine((s, ctx) => {
+    if (s.kind && s.secret) {
+      ctx.addIssue({ code: 'custom', path: ['kind'], message: 'kind cannot be used on secret settings' });
+      return;
+    }
+    if (s.kind && s.enum) {
+      ctx.addIssue({ code: 'custom', path: ['kind'], message: 'kind cannot be combined with enum' });
+      return;
+    }
+    if (s.agentSetting !== undefined) {
+      if (s.kind !== 'model') {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['agentSetting'],
+          message: 'agentSetting is only valid when kind is "model"',
+        });
+        return;
+      }
+      if (Array.isArray(s.agentSetting)) {
+        const dup = hasDuplicateValues(s.agentSetting);
+        if (dup !== undefined) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['agentSetting'],
+            message: `duplicate agentSetting reference "${dup}"`,
+          });
+          return;
+        }
+      }
+    }
+    if (s.emptyLabel !== undefined && s.secret) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['emptyLabel'],
+        message: 'emptyLabel cannot be used on secret settings',
+      });
+      return;
+    }
     if (s.enum) {
       const dup = hasDuplicateValues(s.enum);
       if (dup !== undefined) {
@@ -344,10 +428,11 @@ const StringSettingSchema = z
         });
       }
     }
+    validateEnumLabels(s.enum, s.enumLabels, ctx);
   });
 
 function validateNumericSetting(
-  s: { default?: number; min?: number; max?: number; enum?: number[] },
+  s: { default?: number; min?: number; max?: number; enum?: number[]; enumLabels?: Record<string, LocalizedText> },
   ctx: z.RefinementCtx
 ): void {
   if (s.min !== undefined && s.max !== undefined && s.min > s.max) {
@@ -368,6 +453,7 @@ function validateNumericSetting(
       }
     }
   }
+  validateEnumLabels(s.enum, s.enumLabels, ctx);
   if (s.default === undefined) return;
   if (s.min !== undefined && s.default < s.min) {
     ctx.addIssue({ code: 'custom', path: ['default'], message: `default (${s.default}) is below min (${s.min})` });
@@ -386,6 +472,7 @@ const NumberSettingSchema = z
     min: z.number().finite().optional(),
     max: z.number().finite().optional(),
     enum: z.array(z.number().finite()).min(1).optional(),
+    enumLabels: EnumLabelsSchema.optional(),
   })
   .strict()
   .superRefine(validateNumericSetting);
@@ -398,6 +485,7 @@ const IntegerSettingSchema = z
     min: z.number().int().optional(),
     max: z.number().int().optional(),
     enum: z.array(z.number().int()).min(1).optional(),
+    enumLabels: EnumLabelsSchema.optional(),
   })
   .strict()
   .superRefine(validateNumericSetting);
@@ -994,6 +1082,85 @@ export const GatewayPluginServicesSchema = z
   })
   .strict();
 
+const GatewayPluginSettingGroupSchema = z
+  .object({
+    name: z
+      .string()
+      .trim()
+      .min(1, `setting group must be 1 to ${SETTING_GROUP_MAX_LENGTH} characters`)
+      .max(SETTING_GROUP_MAX_LENGTH, `setting group must be 1 to ${SETTING_GROUP_MAX_LENGTH} characters`),
+    collapsed: z.boolean().optional(),
+  })
+  .strict();
+
+function validateSettingGroups(
+  contributes: {
+    readonly settings?: readonly { readonly group?: LocalizedText }[];
+    readonly settingGroups?: readonly { readonly name: string; readonly collapsed?: boolean }[];
+  },
+  ctx: z.RefinementCtx
+): void {
+  if (!contributes.settingGroups || contributes.settingGroups.length === 0) return;
+  const declaredGroups = new Set(
+    (contributes.settings ?? []).map((s) =>
+      s.group === undefined ? DEFAULT_SETTING_GROUP : defaultLocalizedText(s.group)
+    )
+  );
+  for (let i = 0; i < contributes.settingGroups.length; i++) {
+    const entry = contributes.settingGroups[i]!;
+    if (!declaredGroups.has(entry.name)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['settingGroups', i, 'name'],
+        message: `setting group "${entry.name}" does not match any declared setting group`,
+      });
+      return;
+    }
+  }
+}
+
+function validateModelAgentSettings(
+  contributes: { readonly settings?: readonly GatewayPluginSetting[] },
+  ctx: z.RefinementCtx
+): void {
+  const settings = contributes.settings;
+  if (!settings || settings.length === 0) return;
+  const byKey = new Map<string, GatewayPluginSetting>();
+  for (const s of settings) byKey.set(s.key, s);
+
+  for (let i = 0; i < settings.length; i++) {
+    const s = settings[i]!;
+    if (s.type !== 'string' || s.agentSetting === undefined) continue;
+    const refs = Array.isArray(s.agentSetting) ? s.agentSetting : [s.agentSetting];
+    const isList = Array.isArray(s.agentSetting);
+    for (let j = 0; j < refs.length; j++) {
+      const ref = refs[j]!;
+      const path = isList ? ['settings', i, 'agentSetting', j] : ['settings', i, 'agentSetting'];
+      if (ref === s.key) {
+        ctx.addIssue({ code: 'custom', path, message: 'agentSetting cannot reference itself' });
+        return;
+      }
+      const target = byKey.get(ref);
+      if (!target) {
+        ctx.addIssue({
+          code: 'custom',
+          path,
+          message: `agentSetting "${ref}" does not match any declared setting`,
+        });
+        return;
+      }
+      if (target.type !== 'string' || target.kind !== 'agent') {
+        ctx.addIssue({
+          code: 'custom',
+          path,
+          message: `agentSetting "${ref}" must reference a string setting with kind "agent"`,
+        });
+        return;
+      }
+    }
+  }
+}
+
 const ContributesSchema = z
   .object({
     settings: z
@@ -1007,6 +1174,20 @@ const ContributesSchema = z
             return;
           }
           seen.add(key);
+        }
+      })
+      .optional(),
+    settingGroups: z
+      .array(GatewayPluginSettingGroupSchema)
+      .superRefine((items, ctx) => {
+        const seen = new Set<string>();
+        for (let i = 0; i < items.length; i++) {
+          const name = items[i]!.name;
+          if (seen.has(name)) {
+            ctx.addIssue({ code: 'custom', path: [i, 'name'], message: `duplicate setting group "${name}"` });
+            return;
+          }
+          seen.add(name);
         }
       })
       .optional(),
@@ -1056,6 +1237,8 @@ const ContributesSchema = z
   })
   .strict()
   .superRefine((contributes, ctx) => {
+    validateSettingGroups(contributes, ctx);
+    validateModelAgentSettings(contributes, ctx);
     const declaredActions = new Set((contributes.sessionActions ?? []).map((a) => a.id));
     if (contributes.tools && contributes.tools.length > 0) {
       for (let i = 0; i < contributes.tools.length; i++) {
@@ -1131,6 +1314,12 @@ export const GatewayPluginManifestSchema = z
       .regex(PLUGIN_ID_RE, 'plugin id must match /^[a-z][a-z0-9-]{1,40}$/')
       .refine((id) => !RESERVED_PLUGIN_IDS.has(id), 'plugin id collides with a built-in plugin'),
     name: localizedTextSchema({ min: 1 }),
+    description: localizedTextSchema({
+      trim: true,
+      min: 1,
+      max: PLUGIN_DESCRIPTION_MAX_LENGTH,
+      lengthMessage: `plugin description must be 1-${PLUGIN_DESCRIPTION_MAX_LENGTH} characters`,
+    }).optional(),
     version: SemverSchema,
     apiVersion: ApiVersionFieldSchema,
     engines: EnginesFieldSchema.optional(),
@@ -1144,6 +1333,7 @@ export const GatewayPluginManifestSchema = z
 
 export type GatewayPluginManifest = z.infer<typeof GatewayPluginManifestSchema>;
 export type GatewayPluginSetting = z.infer<typeof GatewayPluginSettingSchema>;
+export type GatewayPluginSettingGroupDecl = z.infer<typeof GatewayPluginSettingGroupSchema>;
 export type GatewayPluginListField = z.infer<typeof GatewayPluginListFieldSchema>;
 export type GatewayPluginListSetting = z.infer<typeof ListSettingSchema>;
 export type GatewayPluginCommand = z.infer<typeof GatewayPluginCommandSchema>;
