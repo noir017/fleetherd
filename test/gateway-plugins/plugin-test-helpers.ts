@@ -9,6 +9,11 @@ import {
   type DaemonPluginOption,
   type GatewayHandle,
 } from '../e2e/webui/harness.js';
+export {
+  buildCleanTestEnv,
+  stripAgentEnv,
+  stripGatewayPathEntries,
+} from '../../src/test-utils/agent-env.test-helpers.js';
 import { ensureExamplePlugins } from './ensure-artifacts.js';
 
 const THIS_DIR = path.dirname(fileURLToPath(import.meta.url));
