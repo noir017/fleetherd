@@ -515,17 +515,19 @@ neither the conversation library nor an agent reading the topic back (`fetch-mes
 **Subagents, in a bar above the message box.** When the agent starts subagents of its own —
 Claude Code's Agent tool, in the foreground or the background — their tool calls stay out of the
 agent's tool bubble, and the agent's reply is no longer split wherever a subagent happened to run
-a tool. The transcript keeps one line where each started: its name, how many tools it ran, and
-**Running**, **Done**, **Did not finish** or **Interrupted** — stopped, or cut off with the process it
-ran in, by a restart of the gateway say — with how long it took when that is known. The calls themselves are in a
-bar right above the agent and model chips, which stays folded to one line — **2 built-in subagents
-running**, or **… all ended** once none is — and opens upward into a list of every subagent in the
-topic, newest first, scrolling on its own so the message box stays in view. Tap a row to see that
-subagent's calls, and a call to read it in full; tapping a subagent's line in the transcript opens
-the bar on it. Each subagent is marked done the moment it finishes, not when the agent's turn ends,
-so a background one that finished early no longer reads **Running** while its siblings work.
-A subagent is one line and one row however it was drawn: one that ran so many tools its calls went
-on in another message, or one the agent picked up again later — which puts it back to **Running**
+a tool. The transcript keeps one line where they started — **Started 3 subagents**, or the name of one
+started alone — which also says how many **failed** or were **interrupted**: stopped, or cut off with
+the process they ran in, by a restart of the gateway say. Subagents started one right after another
+share a line, with the time of the first. Which they are is in a bar behind the top of the message box,
+which stays folded to one line — **2 subagents running, 5 in all**, or **… all ended** once none is —
+and opens upward into a list of every subagent in the topic, newest first, scrolling on its own so the
+message box stays in view. A row has a mark for its state, the name, what it is doing now (what the
+agent said the call is for, or else the tool) and how long it has taken. Tap a row to see how many tools
+it ran and each call, and a call to read it in full; tapping the line in the transcript opens the bar on
+its subagents. Each subagent is marked done the moment it finishes, not when the agent's turn ends,
+so a background one that finished early does not read as running while its siblings work.
+A subagent is one row however it was drawn: one that ran so many tools its calls went
+on in another message, or one the agent picked up again later — which puts it back to running
 until it is done again. Claude Code's adapter does not report the calls such a subagent makes after
 that, so the row shows its state and time without them.
 A chat platform gets the same thing as text: one message per subagent, `↳ {name}` on its first
@@ -535,10 +537,9 @@ tool; other harnesses' subagents still share the agent's bubble.
 **Background tasks, in the same bar.** What a `claude` agent leaves running when it ends its turn —
 a command it put in the background, a Monitor, a workflow — is listed there too, beside the
 subagents: folded, the bar says how many are running (**2 running**); open, each task is a row with
-its kind, how long it has run (counting while it runs), its tokens when it reports them, and
-**Running**, or **Waiting** for work the agent will act on when it ends (a subagent, a workflow, a
-`sleep` timer), or how it ended. **Stop** on a row stops that one task and nothing else — the
-conversation and its other tasks go on. Tap a row to read the last 32 KB of its output, read from
+its kind and how long it has run (counting while it runs), **Waiting** for work the agent will act on
+when it ends (a workflow, a `sleep` timer), or how it ended. The stop button on a row stops that one task and nothing else — the
+conversation and its other tasks go on. Tap a row to read its tokens, when it reports them, and the last 32 KB of its output, read from
 the machine the agent runs on when you open it (a remote host's too, with no file window needed);
 the page only ever names the task, never a file. The topic's row in the sidebar shows a small pulse
 and how many are running while no turn is (**monitoring**); it needs nothing from you, so it is not
