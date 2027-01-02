@@ -961,3 +961,73 @@ func TestLegacyPreUpgradeRunAndMainTopicContinueWithoutError(t *testing.T) {
 		t.Fatalf("opened legacy review run tools = %q, want view,verify", got)
 	}
 }
+
+func TestMainTopicTitleUsesIterationNameAndUpgradesWithoutConflict(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+
+	var ensureCalls []sdk.EnsureTopicParams
+	var mu sync.Mutex
+	r.gw.ensureHook = func(p sdk.EnsureTopicParams) error {
+		mu.Lock()
+		defer mu.Unlock()
+		ensureCalls = append(ensureCalls, p)
+		return nil
+	}
+	r.gw.agent = func(topic, cwd, text string) (string, error) {
+		if strings.Contains(r.gw.topic(topic).key, ":manager:") {
+			return "ok", nil
+		}
+		return committer(topic, cwd, text)
+	}
+
+	it := r.begin(func(c *store.Config) {
+		c.Title = "Gateway Fixes"
+		c.Manager = &store.Manager{Candidate: store.Candidate{Agent: "boss", Host: "local"}, Instructions: "manage"}
+	}, titled("task one")...)
+	r.waitState(it.ID, store.StateCompleted, 20*time.Second)
+
+	cur, err := r.st.Iteration(ctx, it.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cur.MainTopicID == "" {
+		t.Fatal("expected MainTopicID")
+	}
+	if got := r.gw.topic(cur.MainTopicID).title; got != "Gateway Fixes" {
+		t.Fatalf("main topic title = %q, want %q", got, "Gateway Fixes")
+	}
+
+	// Simulate an existing pre-upgrade iteration whose legacy operationId "main:<id>:r<rev>"
+	// is already recorded in the gateway ledger with the old "· main chat" title.
+	// Calling ensureMainTopic on the same revision must NOT reuse that old operationId.
+	legacyOpID := fmt.Sprintf("main:%s:r%d", cur.ID, cur.Revision)
+	r.gw.ensureHook = func(p sdk.EnsureTopicParams) error {
+		mu.Lock()
+		defer mu.Unlock()
+		ensureCalls = append(ensureCalls, p)
+		if p.OperationID == legacyOpID {
+			return sdk.NewRPCError(sdk.ErrCodeInvalidParams, "operation conflict", mustJSON(map[string]any{"reason": "operation_conflict"}))
+		}
+		return nil
+	}
+	r.gw.mu.Lock()
+	r.gw.topics[cur.MainTopicID].title = "Gateway Fixes · main chat"
+	r.gw.mu.Unlock()
+	r.eng.Recheck()
+	waitFor(t, func() bool {
+		return r.gw.topic(cur.MainTopicID).title == "Gateway Fixes"
+	})
+
+	// Changing the iteration title in settings syncs the main topic title immediately.
+	if _, err := r.eng.Reconfigure(ctx, Actor{Kind: ActorHuman, ID: "owner"}, cur.ID, Approval{}, func(it store.Iteration) (store.Config, []*store.Msg) {
+		c := it.Config
+		c.Title = "Gateway Polish"
+		return c, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool {
+		return r.gw.topic(cur.MainTopicID).title == "Gateway Polish"
+	})
+}

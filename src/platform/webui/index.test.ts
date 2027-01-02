@@ -8,7 +8,10 @@ import { MessageNotEditableError } from '../../core/outbound-errors.js';
 import { PAGE_SIZE, PAGE_SIZE_MAX, WORKDIR_PAGE_SIZE_MAX, resolvePageSize } from '../../core/paging.js';
 import { WebuiConfigSchema } from '../../config/platform-schemas.js';
 import { KEEP_DOWNLOADS_MS, createWebuiAdapter, diskDownloadStore, diskTranscriptStore, diskUploadStore } from './index.js';
-import { CHANNEL, historyMessages, WebRoom, type Kept } from './room.js';
+import { historyMessages } from './message-html.js';
+import { RoomFilesPanel } from './panels/files.js';
+import { RoomGitPanel } from './panels/git.js';
+import { CHANNEL, type Kept } from './room.js';
 import type { ConversationAddress } from '../../core/conversation.js';
 import type { PlatformAdapter } from '../adapter.js';
 import { StateFile } from '../state-file.js';
@@ -126,7 +129,7 @@ describe('webui adapter: the daemon\'s panels', () => {
   it('hands the git panel to the room, which is the only place the page can reach it', () => {
     // The adapter's optional member is easy to leave undefined: it type-checks, and the window
     // then answers "This daemon offers no git window" while every other test is green.
-    const handed = vi.spyOn(WebRoom.prototype, 'useGitPanel');
+    const handed = vi.spyOn(RoomGitPanel.prototype, 'useGitPanel');
     const a = adapter();
     const panel = {
       status: async () => ({ ok: false as const, reason: 'not-git' as const, text: 'no' }),
@@ -1530,7 +1533,7 @@ describe('webui adapter: push storage access errors', () => {
       vi.restoreAllMocks();
     }
 
-    vi.spyOn(WebRoom.prototype, 'useBookmarks').mockImplementationOnce(() => {
+    vi.spyOn(RoomFilesPanel.prototype, 'useBookmarks').mockImplementationOnce(() => {
       throw new Error('bookmark startup failure');
     });
     try {

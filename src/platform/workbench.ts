@@ -295,6 +295,49 @@ export interface TurnChangeEntry {
   truncated?: true;
 }
 
+/** One repository root inside a turn's stored change summary (no git needed to read). */
+export interface TurnChangeRootSummary {
+  /** 0-based index into this turn's roots, passed as `root` to `status` and `file`. */
+  index: number;
+  /** Short directory name (basename of `root`). */
+  name: string;
+  /** Full directory path on the agent's machine. */
+  root: string;
+  branch?: string;
+  files: number;
+  additions: number;
+  deletions: number;
+  committed?: boolean;
+  deleted?: boolean;
+  truncated?: true;
+}
+
+/** One turn's stored summary across all roots it changed, newest turn first. */
+export interface TurnChangeTurnSummary {
+  turn: number;
+  at: number;
+  files: number;
+  additions: number;
+  deletions: number;
+  truncated?: true;
+  roots: TurnChangeRootSummary[];
+  /** Present when this turn comes from a descendant (sub-agent or plugin child) topic. */
+  topicId?: string;
+  /** Last known display title of the descendant topic. */
+  topicTitle?: string;
+  /** False when the descendant topic has been removed from this page and cannot be opened. */
+  topicOpenable?: boolean;
+}
+
+export type TurnChangeListResult =
+  | { ok: true; turns: TurnChangeTurnSummary[]; more?: boolean }
+  | { ok: false; text: string };
+
+export interface StoredDescendantTopic {
+  readonly topicId: string;
+  readonly title?: string;
+}
+
 export type VoiceTranscribeResult =
   | { ok: true; text: string; cleaned?: string; cleanupError?: string; model: string; latencyMs: number }
   | { ok: false; reason: string; noSpeech?: boolean };
@@ -305,9 +348,13 @@ export interface VoiceTranscriber {
 }
 
 export interface TurnChangesPanel {
-  status(ref: ConversationRef, turn: number): Promise<TurnChangeStatusResult>;
+  status(ref: ConversationRef, turn: number, root?: number): Promise<TurnChangeStatusResult>;
   /** `path` must be one of the turn's changed files; anything else is refused. */
-  file(ref: ConversationRef, turn: number, path: string): Promise<TurnChangeFileResult>;
+  file(ref: ConversationRef, turn: number, path: string, root?: number): Promise<TurnChangeFileResult>;
+  /** Recent turns' stored change summaries for a topic, ordered by turn descending (no git). */
+  list?(ref: ConversationRef): TurnChangeListResult | Promise<TurnChangeListResult>;
+  /** Persisted descendant topics on the same platform/channel (including topics removed from the sidebar). */
+  storedDescendants?(ref: ConversationRef): readonly StoredDescendantTopic[];
   forget?(ref: ConversationRef): void;
 }
 
@@ -913,6 +960,7 @@ export interface GatewayPluginListItem {
   /** Last path segment of the plugin directory only (never the full filesystem path). */
   dirName: string;
   name: LocalizedText;
+  description?: LocalizedText;
   version?: string;
   state: GatewayPluginPanelState;
   reason?: string;
@@ -972,12 +1020,17 @@ export interface GatewayPluginListRowView {
   issues?: GatewayPluginListItemIssue[];
 }
 
+export type GatewayPluginSettingKind = 'agent' | 'model' | 'agents';
+
 export interface GatewayPluginSettingItem {
   key: string;
   title: LocalizedText;
   description?: LocalizedText;
   group: LocalizedText;
   type: 'string' | 'number' | 'integer' | 'boolean' | 'list';
+  kind?: GatewayPluginSettingKind;
+  agentSetting?: string | string[];
+  emptyLabel?: LocalizedText;
   secret: boolean;
   isDefault: boolean;
   /** Present only for non-secret settings; never populated when `secret` is true. */
@@ -985,6 +1038,7 @@ export interface GatewayPluginSettingItem {
   /** Present only for non-secret settings; never populated when `secret` is true. */
   default?: string | number | boolean;
   enum?: Array<string | number>;
+  enumLabels?: Record<string, LocalizedText>;
   min?: number;
   max?: number;
   /** Present only when `type === 'list'`. */
@@ -1006,6 +1060,7 @@ export interface GatewayPluginSettingItem {
 export interface GatewayPluginSettingGroup {
   name: LocalizedText;
   items: GatewayPluginSettingItem[];
+  collapsed?: boolean;
 }
 
 export interface GatewayPluginSettingsView {

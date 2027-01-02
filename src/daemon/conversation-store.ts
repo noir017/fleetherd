@@ -177,6 +177,11 @@ export interface ConversationRecord {
    */
   inFlight?: number;
   /**
+   * Consecutive restart recoveries that reconnected to this turn without any new text or tool
+   * call. Cleared on progress, turn end, or a fresh turn; stops reconnecting at MAX_STALLED_RECONNECTS.
+   */
+  reconnectStalls?: number;
+  /**
    * How many times this conversation's agent context has been discarded (`/new`, `/cd`). The
    * history library stamps every turn with it, which is what tells turns on either side of a
    * reset apart: the harness's own session id does not exist yet when a fresh session's first
@@ -490,6 +495,21 @@ export class ConversationStore {
     this.write();
   }
 
+  /** Consecutive no-progress restart-reconnects persisted for `key` (0 when unset). */
+  reconnectStalls(key: string): number {
+    return this.map.get(key)?.reconnectStalls ?? 0;
+  }
+
+  /** Update the consecutive no-progress restart-reconnect count; written immediately like `setInFlight`. */
+  setReconnectStalls(key: string, count: number): void {
+    const rec = this.map.get(key);
+    const next = count > 0 ? count : undefined;
+    if (!rec || rec.reconnectStalls === next) return;
+    if (next === undefined) delete rec.reconnectStalls;
+    else rec.reconnectStalls = next;
+    this.write();
+  }
+
   /** Every record, in insertion order (oldest conversation first). Read-only use: `channels`. */
   entries(): Array<[string, ConversationRecord]> {
     return [...this.map.entries()];
@@ -782,6 +802,7 @@ function toRecord(v: unknown): ConversationRecord | null {
     lane?: unknown;
     lastAt?: unknown;
     inFlight?: unknown;
+    reconnectStalls?: unknown;
     generation?: unknown;
     model?: unknown;
     effort?: unknown;
@@ -807,6 +828,7 @@ function toRecord(v: unknown): ConversationRecord | null {
     ...(lane ? { lane } : {}),
     ...(typeof o.lastAt === 'number' && Number.isFinite(o.lastAt) ? { lastAt: o.lastAt } : {}),
     ...(typeof o.inFlight === 'number' && Number.isFinite(o.inFlight) ? { inFlight: o.inFlight } : {}),
+    ...reconnectStallsField(o.reconnectStalls),
     ...generationField(o.generation),
     ...choiceFields(o.model, o.effort),
     ...pickUpField(o.pickUp),
@@ -816,6 +838,10 @@ function toRecord(v: unknown): ConversationRecord | null {
 
 function optStr(v: unknown): string | undefined {
   return typeof v === 'string' && v ? v : undefined;
+}
+
+function reconnectStallsField(v: unknown): Pick<ConversationRecord, 'reconnectStalls'> {
+  return typeof v === 'number' && Number.isInteger(v) && v > 0 ? { reconnectStalls: v } : {};
 }
 
 function pickUpField(v: unknown): Pick<ConversationRecord, 'pickUp'> {

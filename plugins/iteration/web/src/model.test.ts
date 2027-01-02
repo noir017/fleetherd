@@ -158,3 +158,17 @@ test('finished tasks ignore stale waitReason while unfinished tasks still show i
   assert.equal(standing(skipped, translator('en'), new Map(), 'en'), 'Skipped');
   assert.equal(standing(active, translator('en'), new Map(), 'en'), 'The run did not succeed');
 });
+
+test('stuck task handled by main agent stays out of Needs you and shows main agent handling in zh and en', () => {
+  const handling = row({ id: 'mh1', phase: 'work', waitReason: 'run_failed', managerHandling: true });
+  const settled = row({ id: 'mh2', phase: 'work', waitReason: 'run_failed', managerHandling: false });
+  assert.equal(needsPerson(handling), false);
+  assert.equal(needsPerson(settled), true);
+  const g = grouped([handling, settled]);
+  assert.deepEqual(g.needs.map((r) => r.id), ['mh2']);
+  assert.deepEqual(g.working.map((r) => r.id), ['mh1']);
+  assert.equal(standing(handling, translator('zh-CN'), new Map(), 'zh-CN'), '主 Agent 处理中');
+  assert.equal(standing(handling, translator('en'), new Map(), 'en'), 'Main agent handling');
+  assert.equal(standing(settled, translator('zh-CN'), new Map(), 'zh-CN'), '执行没成功');
+  assert.equal(standing(settled, translator('en'), new Map(), 'en'), 'The run did not succeed');
+});

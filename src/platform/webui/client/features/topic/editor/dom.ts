@@ -6,6 +6,7 @@ export const DEFAULT_TOPIC_EDITOR_ICONS: TopicEditorIcons = {
   menu: icon('menu'),
   back: icon('chevronLeft'),
   more: icon('more'),
+  tools: icon('tools'),
   plus: icon('plus'),
   mic: icon('mic'),
   stop: icon('stop'),
@@ -78,11 +79,20 @@ function buildHeaderDom(doc: Document, icons: TopicEditorIcons) {
   moreBtn.setAttribute('aria-expanded', 'false');
   moreBtn.innerHTML = icons.more;
 
+  const quickBtn = el(doc, 'button', 'wb-icon-btn wb-topic-side-btn wb-topic-quick-btn');
+  quickBtn.type = 'button';
+  quickBtn.hidden = true;
+  quickBtn.setAttribute('aria-haspopup', 'menu');
+  quickBtn.setAttribute('aria-expanded', 'false');
+  const quickIcon = el(doc, 'span', 'wb-topic-side-icon');
+  quickIcon.innerHTML = icons.tools ?? DEFAULT_TOPIC_EDITOR_ICONS.tools ?? '';
+  quickBtn.append(quickIcon);
+
   const sideHost = el(doc, 'div', 'wb-topic-side');
   sideHost.hidden = true;
 
-  header.append(menuBtn, backBtn, statusDotHost, titleEl, statePillEl, connPillEl, spacer, toolsHost, moreBtn, sideHost);
-  return { header, menuBtn, backBtn, statusDotHost, titleEl, statePillEl, connPillEl, toolsHost, moreBtn, sideHost };
+  header.append(menuBtn, backBtn, statusDotHost, titleEl, statePillEl, connPillEl, spacer, toolsHost, moreBtn, quickBtn, sideHost);
+  return { header, menuBtn, backBtn, statusDotHost, titleEl, statePillEl, connPillEl, toolsHost, moreBtn, quickBtn, sideHost };
 }
 
 function buildBtwAndModelPopDom(doc: Document, icons: TopicEditorIcons) {
@@ -218,6 +228,7 @@ export function paintTopicEditorTexts(els: TopicEditorElements): void {
   name(els.btwClose, 'common.closeEsc', 'common.close');
   name(els.mpClose, 'common.closeEsc', 'common.close');
   els.quickEl.setAttribute('aria-label', tr('quick.aria'));
+  name(els.quickBtn, 'quick.aria');
   name(els.attachBtn, 'composer.attachTitle');
   name(els.micBtn, 'composer.micTitle');
   name(els.stopBtn, 'composer.stopTitle');

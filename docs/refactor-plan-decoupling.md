@@ -239,7 +239,7 @@ src/core/harness-facts.ts   # 纯数据：命令映射、菜单标签、effort/�
 | 拆开 `config/schema.ts` → `platform/config-schemas.ts` | 校验配置本来就要知道各平台的凭据结构，`src/platform/README.md` 也写明了这条依赖。拆开得引入 schema 注册机制，换来的行为收益是零（第四批已改为把文件挪进 `config/`） |
 | 打散 `REVERSE_COMMANDS` 的整列依赖 | 有意设计的单一真源，处在下三角 |
 | 消除 `daemon.ts` 作为装配根对所有模块的 import | 装配根就该认识一切；WP4 之后它会少掉面板装配那一块 |
-| 按行数拆 `delegation.ts`（2595 行）、`turn-runner.ts`（2254 行） | 行数不等于耦合。WP1 之后如果出现自然的分界再说 |
+| 按行数拆 `delegation.ts`（2595 行）、`turn-runner.ts`（2254 行） | 行数不等于耦合。WP1 之后如果出现自然的分界再说。2027-01 重新评估过，维持原判；`platform/webui/` 的 `room.ts` 与 `client/main.ts` 不在这条里，已按职责拆开，见 [§9](#9-web-ui-大文件按职责拆分2027-01) |
 | 引入 DI 容器、事件总线、插件化 daemon | 违反原则 5：隐式连线比现在的显式构造更难追踪 |
 | 动 Go 端 `remote/*.go` | 不在耦合点上；所有工作包都不改主机端协议 |
 
@@ -320,3 +320,34 @@ WP6 随时可做（解环 D、E 的两项在 WP0 之后做）
 - 第三批：claude、codex、opencode、agy 真跑一轮加一次自动审阅，比对发给 harness 的全部 argv、env、ACP 消息和审阅隔离开关，新旧 diff 为空。
 - 第四批：假 connect 服务下本机和远程 connect agent 收到的 `_meta.fleetherd`（含 token、分层指令、指令超限、常驻技能排序与过滤、topic）、本机和远程投放快照、doctor 输出、7 份坏配置的报错、setup 向导 13 组屏幕文本，新旧一致。
 - 包含 WP3、WP4、WP5 的那个版本，发版前按 §4 各「实测」项已验过。远程主机上的真 harness 实跑、gemini、dsh、cursor-agent 未实跑，只比过纯函数和 doctor 输出。
+
+## 9. Web UI 大文件按职责拆分（2027-01）
+
+2027-01 重新评估 `TODO.md`「重新评估『不按行数拆』」后，`daemon/delegation.ts` 与 `daemon/turn-runner.ts` 维持不拆；Web UI 的两个入口/房间大文件已按职责做纯搬运拆分（不改行为与文案）：
+
+- **`src/platform/webui/client/main.ts`（4,286 → 1,611 行）**：拆出 `client/app/` 下 7 个模块：
+  - `client/app/state.ts`（共享状态/运行时类型与纯查询辅助）
+  - `client/app/sessions.ts`（话题编辑器会话生命周期、流订阅规划与在屏状态同步）
+  - `client/app/drafts.ts`（草稿/未使用新话题生命周期、列表行辅助与删除）
+  - `client/app/navigation.ts`（话题切换、本地缓存恢复与历史翻页/跳转）
+  - `client/app/launch.ts`（新话题智能体与工作目录启动器）
+  - `client/app/new-topic.ts`（新话题创建、草稿转正、待处理跳转、书签与只读历史打开）
+  - `client/app/events.ts`（服务端 SSE 事件分发与后台无面板话题缓存跟进）
+- **`src/platform/webui/room.ts`（4,871 → 3,691 行）**：拆出纯辅助模块、面板转发器与下载表：
+  - `message-html.ts`（消息、历史、提示与附件的 HTML 转换纯函数）
+  - `topic-stage.ts`（话题阶段、推送通知与控制菜单判定纯函数）
+  - `panels/` 下 8 个文件：`host.ts`（窄接口 `PanelHost`）、`schedules.ts`、`git.ts`、`skills.ts`、`history.ts`、`files.ts`、`options.ts`、`launch.ts`
+  - `downloads.ts`（已发布文件下载与上传表 `DownloadTable`）
+
+**依赖方向**
+- 客户端：`client/main.ts` 依赖 `client/app/*`；`client/app/` 内部呈单向有向无环图（`state.ts` ← `sessions.ts` ← `drafts.ts` ← `navigation.ts` / `launch.ts` ← `new-topic.ts` ← `events.ts`），无任何模块反向 import `client/main.ts`。
+- 服务端：`room.ts` 依赖 `message-html.ts`、`topic-stage.ts`、`panels/*`、`downloads.ts`；这些模块均不反向 import `room.ts`（`panels/*` 只依赖 `panels/host.ts` 的窄接口 `PanelHost`、`topics.ts`、`message-html.ts`、`protocol.ts` 等，`downloads.ts` 只依赖 `topics.ts` 与 `transcript-summary.ts`）。
+
+**有意未拆的部分**
+- `room.ts` 内的消息环形缓冲与收发、SSE/Web Push 推送、以及话题与 transcript 存盘保持原位：它们紧耦合在 `WebRoom` 的房间状态机上，强行拆开只会增加跨文件共享可变状态。
+
+**行数上限**
+- 守门规则在根目录 `eslint.config.js`，使用 ESLint 内置 `max-lines`（`error`，`skipBlankLines: true`、`skipComments: true`），只约束这两个文件：
+  - `src/platform/webui/room.ts`：上限 `2500`（拆分后 ESLint 计数 `2495`）
+  - `src/platform/webui/client/main.ts`：上限 `1550`（拆分后 ESLint 计数 `1519`）
+- 其余文件不设行数上限；这两个文件超限时应继续将代码搬入 `client/app/`、`panels/` 等模块，不抬高上限数字。

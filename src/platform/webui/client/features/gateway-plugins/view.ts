@@ -8,7 +8,6 @@ import {
   renderEmptyState,
   renderNotice,
   renderStatusDot,
-  renderTag,
   type BadgeTone,
   type StatusTone,
 } from '../../components/index.js';
@@ -66,6 +65,20 @@ export function stateTone(state: GatewayPluginPanelState, needsAttention: boolea
   }
 }
 
+export function isAttentionPlugin(plugin: GatewayPluginListItem): boolean {
+  return plugin.needsAttention || plugin.state === 'failed' || plugin.state === 'rejected';
+}
+
+export function sortPluginsForList(plugins: readonly GatewayPluginListItem[]): GatewayPluginListItem[] {
+  const attention: GatewayPluginListItem[] = [];
+  const normal: GatewayPluginListItem[] = [];
+  for (const p of plugins) {
+    if (isAttentionPlugin(p)) attention.push(p);
+    else normal.push(p);
+  }
+  return [...attention, ...normal];
+}
+
 export function createGatewayPluginsView(
   ctx: PluginContext,
   store: GatewayPluginsStore,
@@ -93,7 +106,7 @@ export function createGatewayPluginsView(
   const maybeAutoOpen = (): void => {
     if (autoOpened || disposed) return;
     if (deps.isDesktop && !deps.isDesktop()) return;
-    const first = store.plugins()[0];
+    const first = sortPluginsForList(store.plugins())[0];
     if (!first) return;
     autoOpened = true;
     openPlugin(first);
@@ -102,9 +115,13 @@ export function createGatewayPluginsView(
   const renderRow = (plugin: GatewayPluginListItem): TemplateResult => {
     const tone = stateTone(plugin.state, plugin.needsAttention);
     const active = selectedId === plugin.id;
+    const attention = isAttentionPlugin(plugin);
+    const desc = plugin.description ? resolveLocalizedText(plugin.description, getLocale()) : '';
+    const showState = plugin.state !== 'running';
+    const showSub = showState || Boolean(desc);
     return html`<button
       type="button"
-      class=${`fh-gwp-list-item${active ? ' is-selected' : ''}${plugin.needsAttention ? ' is-attention' : ''}`}
+      class=${`fh-gwp-list-item${active ? ' is-selected' : ''}${attention ? ' is-attention' : ''}`}
       data-gwp-id=${plugin.id}
       aria-current=${active ? 'true' : nothing}
       @click=${() => openPlugin(plugin)}
@@ -114,18 +131,22 @@ export function createGatewayPluginsView(
           ${renderStatusDot({ status: tone.dot, pulsing: plugin.state === 'starting' })}
           <span class="fh-gwp-list-name-text">${resolveLocalizedText(plugin.name, getLocale())}</span>
         </span>
-        ${renderTag({ label: stateLabel(plugin.state), tone: tone.tag })}
       </div>
-      <div class="fh-gwp-list-row-meta">
-        ${plugin.version ? html`<span class="fh-gwp-list-ver">v${plugin.version}</span>` : nothing}
-        ${plugin.needsAttention ? renderTag({ label: tr('gwPlugins.attentionBadge'), tone: 'err' }) : nothing}
-      </div>
+      ${showSub
+        ? html`<div class="fh-gwp-list-row-sub">
+            ${showState
+              ? html`<span class=${`fh-gwp-list-state${attention ? ' is-error' : ''}`} data-gwp-list-state>${stateLabel(plugin.state)}</span>`
+              : nothing}
+            ${showState && desc ? html`<span class="fh-gwp-list-sep" aria-hidden="true">·</span>` : nothing}
+            ${desc ? html`<span class="fh-gwp-list-desc" data-gwp-list-desc>${desc}</span>` : nothing}
+          </div>`
+        : nothing}
     </button>`;
   };
 
   const paint = (): void => {
     if (disposed) return;
-    const plugins = store.plugins();
+    const plugins = sortPluginsForList(store.plugins());
     const loading = store.loading();
     const hasError = store.hasError();
 
@@ -134,7 +155,6 @@ export function createGatewayPluginsView(
         <div class="fh-gwp-view-head">
           <div class="fh-gwp-view-titles">
             <h2 class="fh-gwp-view-title">${tr('gwPlugins.title')}</h2>
-            <p class="fh-gwp-view-sub">${tr('gwPlugins.subtitle')}</p>
           </div>
           <button
             type="button"

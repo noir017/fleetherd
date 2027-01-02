@@ -14,9 +14,6 @@ import (
 
 const maxStatusTitleRunes = 60
 
-// waitingForPerson are the waits only the person can end; every other one the main agent looks at first.
-var waitingForPerson = map[string]bool{"approve": true, WaitNeedsDecision: true, WaitHumanAccept: true}
-
 var stuckWords = map[string][2]string{
 	WaitRunFailed:     {"the run did not succeed", "执行没成功"},
 	WaitReviewMissing: {"the reviewer gave no verdict", "验收会话没交结论"},
@@ -118,7 +115,7 @@ func (f *facts) workingTask(cur *Current) (store.Task, bool) {
 }
 
 // standing is the one thing worth saying about an iteration now, the most pressing first.
-func (f *facts) standing(c Counts, cur *Current, asks int, stuck []string, now time.Time) (en, zh string) {
+func (f *facts) standing(c Counts, cur *Current, asks int, handling []string, now time.Time) (en, zh string) {
 	it := f.it
 	switch it.State {
 	case store.StateCreating, store.StateCompleted, store.StateTerminated:
@@ -130,12 +127,12 @@ func (f *facts) standing(c Counts, cur *Current, asks int, stuck []string, now t
 	if it.State == store.StatePaused {
 		return iterationStateLabels(it)
 	}
-	if len(stuck) > 0 {
-		en, zh = "Stuck", "卡住"
-		if len(stuck) > 1 {
-			en, zh = fmt.Sprintf("%d stuck", len(stuck)), fmt.Sprintf("%d 件卡住", len(stuck))
+	if len(handling) > 0 {
+		en, zh = "Main agent handling", "主 Agent 处理中"
+		if len(handling) > 1 {
+			en, zh = fmt.Sprintf("Main agent handling %d", len(handling)), fmt.Sprintf("主 Agent 处理中（%d 件）", len(handling))
 		}
-		if w, ok := stuckWords[stuck[0]]; ok {
+		if w, ok := stuckWords[handling[0]]; ok {
 			en, zh = en+": "+w[0], zh+"："+w[1]
 		}
 		return en, zh
@@ -178,15 +175,9 @@ func (f *facts) standing(c Counts, cur *Current, asks int, stuck []string, now t
 // the state first once it has ended.
 func (f *facts) topicLine(now time.Time) topicLine {
 	c, cur := f.progress()
-	asks, stuck := 0, []string(nil)
-	for _, d := range f.decisions() {
-		if waitingForPerson[d.Kind] {
-			asks++
-		} else {
-			stuck = append(stuck, d.Kind)
-		}
-	}
-	en, zh := f.standing(c, cur, asks, stuck, now)
+	asks := len(f.decisions())
+	handling := f.managerHandlingKinds()
+	en, zh := f.standing(c, cur, asks, handling, now)
 	ended := f.it.State == store.StateCompleted || f.it.State == store.StateTerminated
 	if c.Total > 0 {
 		count := fmt.Sprintf("%d/%d", c.Done, c.Total)
@@ -198,10 +189,10 @@ func (f *facts) topicLine(now time.Time) topicLine {
 	}
 	stateEN, stateZH := iterationStateLabels(f.it)
 	return topicLine{en: en, zh: zh, warn: asks > 0 && !ended, tip: [2]string{
-		fmt.Sprintf("State: %s\nDone: %d of %d\nIn progress: %d · Queued: %d · Stuck: %d · Waiting for you: %d",
-			stateEN, c.Done, c.Total, c.Working, c.Queued, len(stuck), asks),
-		fmt.Sprintf("状态：%s\n已完成：%d / %d\n进行中：%d · 排队：%d · 卡住：%d · 等你处理：%d",
-			stateZH, c.Done, c.Total, c.Working, c.Queued, len(stuck), asks),
+		fmt.Sprintf("State: %s\nDone: %d of %d\nIn progress: %d · Queued: %d · Main agent handling: %d · Waiting for you: %d",
+			stateEN, c.Done, c.Total, c.Working, c.Queued, len(handling), asks),
+		fmt.Sprintf("状态：%s\n已完成：%d / %d\n进行中：%d · 排队：%d · 主 Agent 处理中：%d · 等你处理：%d",
+			stateZH, c.Done, c.Total, c.Working, c.Queued, len(handling), asks),
 	}}
 }
 

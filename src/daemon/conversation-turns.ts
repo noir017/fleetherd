@@ -171,6 +171,14 @@ export class ConversationTurns {
         // Without one the agent was never handed anything.
         if (session) ctx.hooks?.onTurnUsage?.(id, { session, subagents: 0, unseen: began });
       },
+      onInterruptedTopicGone: (id) => {
+        this.history.closeOpenTurns(id, { outcome: 'restart', at: ctx.clock.now() });
+      },
+      onInterruptedFailed: (id, end) => {
+        const detail = end.kind === 'failed' ? (end.error instanceof Error ? end.error.message : String(end.error)) : undefined;
+        this.history.closeOpenTurns(id, { outcome: 'failed', at: ctx.clock.now(), ...(detail ? { detail } : {}) });
+        ctx.hooks?.onTurnEnded?.(id, end);
+      },
     });
   }
 
@@ -226,13 +234,16 @@ export class ConversationTurns {
       touch: (id) => ctx.touch(id),
       adoptThread: (id, address, platformId) => ctx.adoptThread(id, address, platformId),
       nameConversation: (id, seed) => this.controls.nameConversation(id, seed),
-      recordTurnStart: (id) => {
+      recordTurnStart: (id, reconnect) => {
         ctx.progress.started(id);
         this.liveTurns.add(id);
         this.showLive(id);
-        this.outcomes.turnStarted(id);
+        this.outcomes.turnStarted(id, reconnect);
         ctx.status.turn(id, true);
         ctx.hooks?.onTurnStarted?.(id);
+      },
+      recordTurnProgress: (id) => {
+        ctx.store?.setReconnectStalls(id, 0);
       },
       recordTurnEnd: (id, end, alone) => {
         ctx.status.turn(id, false);
@@ -249,6 +260,10 @@ export class ConversationTurns {
       canRewindTurn: (id, turnSeq) => this.history.canRewindTurn(id, turnSeq),
       // `start` refuses a platform with no `attachTurnChanges`, so every chat platform skips it.
       turnChangesStart: (id, ref, platform, address) => ctx.turnChanges.start(id, ref, platform, address),
+      turnChangesToolStart: (handle, id, ref, platform, address, input) =>
+        ctx.turnChanges.observeToolStart(handle, { id, ref, platform, address }, input),
+      turnChangesToolFinish: (handle, id, ref, platform, address, input) =>
+        ctx.turnChanges.observeToolFinish(handle, { id, ref, platform, address }, input),
       turnChangesEnd: (handle) => ctx.turnChanges.finish(handle),
     };
   }
@@ -538,6 +553,31 @@ export class ConversationTurns {
     if (asides === 0) return ack;
     const what = asides === 1 ? 'the side question' : `${asides} side questions`;
     return ack === STOP_ACK.idle ? `⏹ Stopped ${what}.` : `${ack}\n⏹ Also stopped ${what}.`;
+  }
+
+  /** Equivalent to `/stop` on an ordinary topic, returning structured outcome for `topics.stop`. */
+  stopOrdinaryTopicTurn(
+    key: ConversationId,
+    actor: string
+  ): {
+    readonly stopped: boolean;
+    readonly outcome: StopOutcome;
+    readonly calledOff: number;
+    readonly transcripts: number;
+    readonly subAgentsStopped: number;
+    readonly sideQuestionsStopped: number;
+  } {
+    const { outcome, calledOff, transcripts, kept, dropped } = this.stopWithPending(key, 'stopped');
+    const subAgentsStopped = this.ctx.hooks?.stopSubAgents?.(key) ?? 0;
+    const sideQuestionsStopped = this.ctx.agents.peek(key)?.stopSideQuestions?.() ?? 0;
+    const stopped =
+      outcome !== 'idle' || calledOff > 0 || transcripts > 0 || subAgentsStopped > 0 || sideQuestionsStopped > 0;
+    console.log(
+      `[conversation] ${key} topics.stop by ${actor} → ${outcome}${subAgentsStopped ? ` (+${subAgentsStopped} sub-agent(s))` : ''}` +
+        `${sideQuestionsStopped ? ` (+${sideQuestionsStopped} side question(s))` : ''}` +
+        `${kept.length ? `, ${kept.length} message(s) kept` : ''}${dropped.length ? `, ${dropped.length} dropped` : ''}`
+    );
+    return { stopped, outcome, calledOff, transcripts, subAgentsStopped, sideQuestionsStopped };
   }
 
   private stopTurnAndReport(key: ConversationId, conv: ConversationRef): string {

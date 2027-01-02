@@ -145,6 +145,11 @@ export class TasksTab implements RowHost {
               ${landing.detail ? ui.html`<div class="itp-why">${say(t, landing.detail)}</div>` : ui.nothing}
               ${landing.topicId ? ui.html`<div class="itp-acts"><button type="button" class="fh-btn fh-btn--secondary" @click=${() => this.ctx.client.openTopic(landing.topicId!)}>${ic(ui, 'chat')}<span>${t('act.chat')}</span></button></div>` : ui.nothing}
             </div></div>`
+          : landing.managerHandling
+          ? ui.html`<div class="itp-row is-working"><div class="itp-card is-soft">
+              <div class="itp-reason">${t('managerHandling')} · ${t('landingN', { n: landing.pending, branch: landing.branch })}${landing.reason ? ` · ${word(t, 'landing', landing.reason)}` : ''}</div>
+              ${landing.detail ? ui.html`<div class="itp-why">${say(t, landing.detail)}</div>` : ui.nothing}
+            </div></div>`
           : renderIterationDecision(
               this.ctx,
               {

@@ -152,6 +152,8 @@ export class TopicEditorPanel implements TopicEditorHandle {
       resolveIcon: (name) => this._resolveIcon(name),
       getTopicTools: this._deps.getTopicTools,
       onToggleTopicTool: this._deps.onToggleTopicTool,
+      getQuickTools: this._deps.getQuickTools,
+      onQuickTool: this._deps.onQuickTool,
       getTitleMenuGroups: this._deps.getTitleMenuGroups,
       onBack: this._deps.onBack,
       onToggleSidebar: this._deps.onToggleSidebar,

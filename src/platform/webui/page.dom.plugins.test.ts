@@ -142,11 +142,25 @@ interface MockBackend {
   postHandler: (body: Record<string, unknown>) => Promise<{ status: number; body: unknown }>;
   postCalls: Record<string, unknown>[];
   entries?: unknown[];
+  modelsByAgent?: Record<
+    string,
+    { ok: true; options: { value: string; name?: string }[] } | { ok: false; reason?: string; text?: string }
+  >;
+  modelCalls?: string[];
 }
 
 function makeHarness(
   backend: MockBackend,
-  opts: { lazy?: boolean; now?: () => number; extraSections?: boolean; withDock?: boolean } = {},
+  opts: {
+    lazy?: boolean;
+    now?: () => number;
+    extraSections?: boolean;
+    withDock?: boolean;
+    agentCatalog?: {
+      current: string;
+      groups: { name: string; agents: { id: string; kind?: string; harness: string; model?: string }[] }[];
+    } | null;
+  } = {},
 ) {
   document.body.innerHTML = '<div id="workbench-root"></div>';
   const registry = new ContributionRegistry();
@@ -191,6 +205,12 @@ function makeHarness(
         const id = new URL(path, 'http://localhost/').searchParams.get('id') ?? '';
         const found = backend.logs.get(id) ?? { pluginId: id, entries: [] };
         return { ok: true, ...found } as unknown as T;
+      }
+      if (path.startsWith('/api/models?')) {
+        const agent = new URL(path, 'http://localhost/').searchParams.get('agent') ?? '';
+        backend.modelCalls?.push(agent);
+        const reply = backend.modelsByAgent?.[agent] ?? { ok: false, reason: 'none', text: 'No models' };
+        return reply as unknown as T;
       }
       throw new Error(`Unexpected GET ${path}`);
   };
@@ -272,6 +292,25 @@ function makeHarness(
     now: opts.now,
     onBadgeChange: () => registry.refreshActivityBadges(),
     isDesktop: () => true,
+    ...(opts.agentCatalog !== undefined
+      ? {
+          getAgentCatalog: () =>
+            opts.agentCatalog
+              ? {
+                  current: opts.agentCatalog.current,
+                  groups: opts.agentCatalog.groups.map((g) => ({
+                    name: g.name,
+                    agents: g.agents.map((a) => ({
+                      id: a.id,
+                      kind: a.kind ?? 'local',
+                      harness: a.harness ?? 'custom',
+                      ...(a.model !== undefined ? { model: a.model } : {}),
+                    })),
+                  })),
+                }
+              : null,
+        }
+      : {}),
     ...(dockAdapter ? { dock: dockAdapter } : {}),
     ...(opts.extraSections
       ? {
@@ -421,7 +460,7 @@ describe('page.dom.plugins: gateway plugins management page', () => {
     await flush();
 
     // Sidebar list shows plugin name and state, plus gateway-vs-webui subtitle
-    expect(document.querySelector('.fh-gwp-view-sub')?.textContent).toContain('config.yaml');
+    expect(document.querySelector('.fh-gwp-view-sub')).toBeNull();
     expect(document.querySelector('[data-gwp-id="demo.monitor"]')?.textContent).toContain('Demo Monitor');
 
     // Detail page auto-opened on desktop
@@ -607,7 +646,7 @@ describe('page.dom.plugins: gateway plugins management page', () => {
       set: { endpoint: 'beta', apiToken: { $env: 'NEW_TOKEN_VAR' } },
     });
     expect(editor.textContent).toContain('Saved; will apply on next start.');
-    expect(saveBtn().disabled).toBe(true);
+    expect(editor.querySelector('[data-gwp-save]')).toBeNull();
 
     // 6. Network error keeps draft and offers Retry
     endpointInput.value = 'delta';
@@ -1200,6 +1239,708 @@ describe('page.dom.plugins: gateway plugins management page', () => {
     const iter2PanelId = h.shell.dock.getActiveGroupPanel()!;
     expect(iter2PanelId).toContain('iteration:it2');
     expect(h.shell.dock.getPanel(iter2PanelId)?.group).toBe(rightGroupId);
+
+    h.dispose();
+  });
+
+  it('places settings before collapsed dev-info, shows save bar only when dirty, and shows restore-default only on modified items', async () => {
+    const plugin = sampleListItem({
+      id: 'layout.demo',
+      name: 'Layout Demo',
+      views: [{ id: 'board', title: 'Board', place: 'page' }],
+      capabilities: {
+        granted: ['ui.views', 'events.read'],
+        declared: { required: ['events.read'], optional: ['ui.views'] },
+      },
+    });
+    const detail: GatewayPluginDetail = {
+      plugin,
+      settings: sampleSettings(3),
+    };
+    const backend: MockBackend = {
+      list: [plugin],
+      details: new Map([[plugin.id, detail]]),
+      logs: new Map([[plugin.id, { pluginId: plugin.id, entries: [{ ts: 1_700_000_001_000, line: 'boot ok', truncated: false }] }]]),
+      postHandler: async () => ({ status: 200, body: { ok: true } }),
+      postCalls: [],
+    };
+    const h = makeHarness(backend);
+    await h.manager.activateAll();
+    h.events.emit('stream.state', { state: 'open' });
+    await flush();
+    document.querySelector<HTMLButtonElement>('.wb-activity-item[data-activity-id="gateway-plugins"]')!.click();
+    await flush();
+
+    const editor = document.querySelector('.fh-gwp-editor')!;
+    const settingsSec = editor.querySelector('[data-gwp-section="settings"]')!;
+    const devInfo = editor.querySelector<HTMLDetailsElement>('details[data-gwp-section="dev-info"]')!;
+    expect(settingsSec).not.toBeNull();
+    expect(devInfo).not.toBeNull();
+    // Settings appear before developer info
+    expect(settingsSec.compareDocumentPosition(devInfo) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+    // Developer info is collapsed by default
+    expect(devInfo.open).toBe(false);
+    // Management note is inside developer info and reflects fh plugins
+    expect(devInfo.textContent).toContain('fh plugins');
+    // Page view open button appears above settings
+    const openBtn = editor.querySelector<HTMLButtonElement>('[data-gwp-view-open="board"]')!;
+    expect(openBtn).not.toBeNull();
+    expect(openBtn.compareDocumentPosition(settingsSec) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+
+    // No save bar when clean
+    expect(editor.querySelector('[data-gwp-save-bar]')).toBeNull();
+    expect(editor.querySelector('[data-gwp-save]')).toBeNull();
+
+    // Restore default only appears on modified/non-default items (intervalSec is non-default, endpoint is default)
+    expect(editor.querySelector('[data-gwp-reset="intervalSec"]')).not.toBeNull();
+    expect(editor.querySelector('[data-gwp-reset="endpoint"]')).toBeNull();
+
+    // Edit endpoint -> save bar appears and restore-default appears for endpoint
+    const endpointInput = editor.querySelector<HTMLInputElement>('input[name="endpoint"]')!;
+    endpointInput.value = 'gamma';
+    endpointInput.dispatchEvent(new Event('input', { bubbles: true }));
+    await flush();
+    expect(editor.querySelector('[data-gwp-save-bar]')).not.toBeNull();
+    expect(editor.querySelector('[data-gwp-save]')).not.toBeNull();
+    expect(editor.querySelector('[data-gwp-reset="endpoint"]')).not.toBeNull();
+
+    // Discard -> save bar disappears and endpoint restore-default disappears
+    editor.querySelector<HTMLButtonElement>('[data-gwp-discard]')!.click();
+    await flush();
+    expect(editor.querySelector('[data-gwp-save-bar]')).toBeNull();
+    expect(editor.querySelector('[data-gwp-reset="endpoint"]')).toBeNull();
+
+    h.dispose();
+  });
+
+  it('collapses declared setting groups with status summary and auto-expands on rejected save', async () => {
+    const plugin = sampleListItem({ id: 'group.demo', name: 'Group Demo' });
+    const settings: GatewayPluginSettingsView = {
+      revision: 1,
+      groups: [
+        {
+          name: 'Common',
+          items: [
+            { key: 'mainAgent', title: 'Main Agent', group: 'Common', type: 'string', secret: false, default: 'gwt', value: 'gwt', isDefault: true },
+          ],
+        },
+        {
+          name: 'Watches',
+          collapsed: true,
+          items: [
+            { key: 'w1', title: 'Watch 1', group: 'Watches', type: 'boolean', secret: false, default: true, value: true, isDefault: true },
+            { key: 'w2', title: 'Watch 2', group: 'Watches', type: 'boolean', secret: false, default: true, value: true, isDefault: true },
+            { key: 'w3', title: 'Watch 3', group: 'Watches', type: 'boolean', secret: false, default: false, value: false, isDefault: true },
+          ],
+        },
+        {
+          name: 'Roles',
+          collapsed: true,
+          items: [
+            { key: 'dutyAgent', title: 'Duty Agent', group: 'Roles', type: 'string', secret: false, default: '', value: '', isDefault: true },
+            { key: 'workAgent', title: 'Work Agent', group: 'Roles', type: 'string', secret: false, default: '', value: '', isDefault: true },
+          ],
+        },
+      ],
+    };
+    const backend: MockBackend = {
+      list: [plugin],
+      details: new Map([[plugin.id, { plugin, settings }]]),
+      logs: new Map(),
+      postHandler: async () => ({
+        status: 422,
+        body: {
+          ok: false,
+          status: 422,
+          code: 'validation_failed',
+          revision: 1,
+          error: 'Invalid settings',
+          errors: [{ key: 'dutyAgent', error: 'Unknown agent id' }],
+        },
+      }),
+      postCalls: [],
+    };
+    const h = makeHarness(backend);
+    await h.manager.activateAll();
+    h.events.emit('stream.state', { state: 'open' });
+    await flush();
+    document.querySelector<HTMLButtonElement>('.wb-activity-item[data-activity-id="gateway-plugins"]')!.click();
+    await flush();
+
+    const editor = document.querySelector('.fh-gwp-editor')!;
+    const commonGroup = editor.querySelector<HTMLElement>('[data-setting-group="Common"]')!;
+    const watchesGroup = editor.querySelector<HTMLElement>('[data-setting-group="Watches"]')!;
+    const rolesGroup = editor.querySelector<HTMLElement>('[data-setting-group="Roles"]')!;
+
+    // Undeclared group starts expanded; declared collapsed groups start collapsed with status
+    expect(commonGroup.dataset.groupCollapsed).toBe('false');
+    expect(watchesGroup.dataset.groupCollapsed).toBe('true');
+    expect(rolesGroup.dataset.groupCollapsed).toBe('true');
+    expect(watchesGroup.querySelector('[data-gwp-group-status]')?.textContent).toContain('2 on');
+    expect(rolesGroup.querySelector('[data-gwp-group-status]')?.textContent).toContain('Default');
+
+    // Edit dutyAgent inside Roles, collapse Roles again, then save -> server rejects -> Roles auto-expands & shows error
+    rolesGroup.querySelector<HTMLButtonElement>('[data-gwp-group-toggle]')!.click();
+    await flush();
+    expect(rolesGroup.dataset.groupCollapsed).toBe('false');
+    const dutyInput = rolesGroup.querySelector<HTMLInputElement>('input[name="dutyAgent"]')!;
+    dutyInput.value = 'bad-agent';
+    dutyInput.dispatchEvent(new Event('input', { bubbles: true }));
+    await flush();
+    rolesGroup.querySelector<HTMLButtonElement>('[data-gwp-group-toggle]')!.click();
+    await flush();
+    expect(rolesGroup.dataset.groupCollapsed).toBe('true');
+    expect(rolesGroup.querySelector('[data-gwp-group-status]')?.textContent).toContain('1 modified');
+
+    editor.querySelector<HTMLButtonElement>('[data-gwp-save]')!.click();
+    await flush();
+    expect(rolesGroup.dataset.groupCollapsed).toBe('false');
+    expect(rolesGroup.querySelector('[data-setting-key="dutyAgent"] .fh-field-msg--err')?.textContent).toContain('Unknown agent id');
+
+    h.dispose();
+  });
+
+  it('surfaces plugin failure reason, service diagnostics, and CLI diagnostics at the top outside dev-info', async () => {
+    const plugin = sampleListItem({
+      id: 'diag.demo',
+      name: 'Diag Demo',
+      state: 'failed',
+      reason: 'process exited with code 1',
+      needsAttention: true,
+    });
+    const backend: MockBackend = {
+      list: [plugin],
+      details: new Map([
+        [
+          plugin.id,
+          {
+            plugin,
+            settings: sampleSettings(1),
+            services: {
+              provides: [],
+              uses: [],
+              diagnostics: [
+                { kind: 'missing_provider', serviceId: 'auth.core', message: 'auth.core has no provider' },
+              ],
+            },
+            cli: {
+              name: 'demo-cli',
+              status: 'shadowed',
+              subcommands: [],
+              notices: ['demo-cli collides with an existing command on PATH'],
+            },
+          },
+        ],
+      ]),
+      logs: new Map(),
+      postHandler: async () => ({ status: 200, body: { ok: true } }),
+      postCalls: [],
+    };
+    const h = makeHarness(backend);
+    await h.manager.activateAll();
+    h.events.emit('stream.state', { state: 'open' });
+    await flush();
+    document.querySelector<HTMLButtonElement>('.wb-activity-item[data-activity-id="gateway-plugins"]')!.click();
+    await flush();
+
+    const editor = document.querySelector('.fh-gwp-editor')!;
+    const settingsSec = editor.querySelector('[data-gwp-section="settings"]')!;
+    const devInfo = editor.querySelector<HTMLDetailsElement>('details[data-gwp-section="dev-info"]')!;
+    const reasonBanner = editor.querySelector('[data-gwp-reason-banner]')!;
+    const svcDiag = editor.querySelector('[data-gwp-service-diagnostics]')!;
+    const cliDiag = editor.querySelector('[data-gwp-cli-diagnostics]')!;
+
+    expect(devInfo.open).toBe(false);
+    expect(devInfo.contains(reasonBanner)).toBe(false);
+    expect(devInfo.contains(svcDiag)).toBe(false);
+    expect(devInfo.contains(cliDiag)).toBe(false);
+    expect(reasonBanner.compareDocumentPosition(settingsSec) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+    expect(svcDiag.compareDocumentPosition(settingsSec) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+    expect(cliDiag.compareDocumentPosition(settingsSec) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+    expect(reasonBanner.textContent).toContain('process exited with code 1');
+    expect(svcDiag.textContent).toContain('auth.core has no provider');
+    expect(cliDiag.textContent).toContain('demo-cli collides');
+
+    h.dispose();
+  });
+
+  it('selects single agent, multi-agent CSV, and linked model with manual fallback', async () => {
+    const plugin = sampleListItem({ id: 'picker.demo', name: 'Picker Demo' });
+    const settings: GatewayPluginSettingsView = {
+      revision: 1,
+      groups: [
+        {
+          name: 'Roles',
+          items: [
+            {
+              key: 'roles.main.agent',
+              title: 'Main Agent',
+              group: 'Roles',
+              type: 'string',
+              kind: 'agent',
+              secret: false,
+              default: '',
+              value: 'alpha',
+              isDefault: false,
+              emptyLabel: { default: 'Use default', 'zh-CN': '使用默认' },
+            },
+            {
+              key: 'roles.main.model',
+              title: 'Main Model',
+              group: 'Roles',
+              type: 'string',
+              kind: 'model',
+              agentSetting: 'roles.main.agent',
+              secret: false,
+              default: '',
+              value: '',
+              isDefault: true,
+              emptyLabel: { default: 'Follow Main Agent', 'zh-CN': '跟随主 Agent' },
+            },
+            {
+              key: 'proxy.allowed_agents',
+              title: 'Allowed Agents',
+              group: 'Roles',
+              type: 'string',
+              kind: 'agents',
+              secret: false,
+              default: '',
+              value: '',
+              isDefault: true,
+            },
+          ],
+        },
+      ],
+    };
+    const backend: MockBackend = {
+      list: [plugin],
+      details: new Map([[plugin.id, { plugin, settings }]]),
+      logs: new Map(),
+      postHandler: async () => ({
+        status: 200,
+        body: { ok: true, status: 'applied', revision: 2, message: 'Saved' },
+      }),
+      postCalls: [],
+      modelCalls: [],
+      modelsByAgent: {
+        alpha: { ok: true, options: [{ value: 'model-a1', name: 'Model A1' }] },
+        beta: { ok: false, reason: 'none', text: 'Not available' },
+      },
+    };
+    const catalog = {
+      current: 'alpha',
+      groups: [
+        {
+          name: 'local',
+          agents: [
+            { id: 'alpha', harness: 'codex' },
+            { id: 'beta', harness: 'claude' },
+            { id: 'gamma', harness: 'gemini' },
+          ],
+        },
+      ],
+    };
+    const h = makeHarness(backend, { agentCatalog: catalog });
+    await h.manager.activateAll();
+    h.events.emit('stream.state', { state: 'open' });
+    await flush();
+    document.querySelector<HTMLButtonElement>('.wb-activity-item[data-activity-id="gateway-plugins"]')!.click();
+    await flush();
+
+    const editor = document.querySelector('.fh-gwp-editor')!;
+    // Empty model row shows emptyLabel in summary
+    const modelRow = editor.querySelector('[data-setting-key="roles.main.model"]')!;
+    expect(modelRow.querySelector('.fh-gwp-row-summary')?.textContent?.trim()).toBe('Follow Main Agent');
+
+    // Open model row -> fetches models for alpha (linked via agentSetting)
+    modelRow.querySelector<HTMLButtonElement>('[data-gwp-row-toggle]')!.click();
+    await flush();
+    expect(backend.modelCalls).toContain('alpha');
+    expect(modelRow.querySelectorAll('datalist option').length).toBe(1);
+    expect(modelRow.querySelector<HTMLOptionElement>('datalist option')?.value).toBe('model-a1');
+
+    // Switch main agent to beta -> open model row fetches beta models (fails) -> manual input still works
+    const mainRow = editor.querySelector('[data-setting-key="roles.main.agent"]')!;
+    mainRow.querySelector<HTMLButtonElement>('[data-gwp-row-toggle]')!.click();
+    await flush();
+    mainRow.querySelector<HTMLButtonElement>('button[data-agent="beta"]')!.click();
+    await flush();
+    expect(backend.modelCalls).toContain('beta');
+    expect(modelRow.querySelector('.fh-gwp-model-hint')?.textContent).toContain('manually');
+    const modelInput = modelRow.querySelector<HTMLInputElement>('input[name="roles.main.model"]')!;
+    modelInput.value = 'custom-beta-model';
+    modelInput.dispatchEvent(new Event('input', { bubbles: true }));
+    await flush();
+
+    // Pick two agents in multi-agent picker -> saves CSV string
+    const multiRow = editor.querySelector('[data-setting-key="proxy.allowed_agents"]')!;
+    multiRow.querySelector<HTMLButtonElement>('[data-gwp-row-toggle]')!.click();
+    await flush();
+    multiRow.querySelector<HTMLButtonElement>('button[data-agent="alpha"]')!.click();
+    await flush();
+    multiRow.querySelector<HTMLButtonElement>('button[data-agent="gamma"]')!.click();
+    await flush();
+
+    editor.querySelector<HTMLButtonElement>('[data-gwp-save]')!.click();
+    await flush();
+    expect(backend.postCalls).toHaveLength(1);
+    expect(backend.postCalls[0]?.set).toEqual({
+      'roles.main.agent': 'beta',
+      'roles.main.model': 'custom-beta-model',
+      'proxy.allowed_agents': 'alpha,gamma',
+    });
+
+    h.dispose();
+  });
+
+  it('preserves missing saved agents with warning marks instead of silently clearing them', async () => {
+    const plugin = sampleListItem({ id: 'missing.demo', name: 'Missing Demo' });
+    const settings: GatewayPluginSettingsView = {
+      revision: 1,
+      groups: [
+        {
+          name: 'Roles',
+          items: [
+            {
+              key: 'roles.main.agent',
+              title: 'Main Agent',
+              group: 'Roles',
+              type: 'string',
+              kind: 'agent',
+              secret: false,
+              default: '',
+              value: 'retired-bot',
+              isDefault: false,
+            },
+            {
+              key: 'proxy.excluded_agents',
+              title: 'Excluded Agents',
+              group: 'Roles',
+              type: 'string',
+              kind: 'agents',
+              secret: false,
+              default: '',
+              value: 'ghost-a,alpha',
+              isDefault: false,
+            },
+          ],
+        },
+      ],
+    };
+    const backend: MockBackend = {
+      list: [plugin],
+      details: new Map([[plugin.id, { plugin, settings }]]),
+      logs: new Map(),
+      postHandler: async () => ({
+        status: 200,
+        body: { ok: true, status: 'applied', revision: 2, message: 'Saved' },
+      }),
+      postCalls: [],
+    };
+    const catalog = {
+      current: 'alpha',
+      groups: [{ name: 'local', agents: [{ id: 'alpha', harness: 'claude' }, { id: 'beta', harness: 'codex' }] }],
+    };
+    const h = makeHarness(backend, { agentCatalog: catalog });
+    await h.manager.activateAll();
+    h.events.emit('stream.state', { state: 'open' });
+    await flush();
+    document.querySelector<HTMLButtonElement>('.wb-activity-item[data-activity-id="gateway-plugins"]')!.click();
+    await flush();
+
+    const editor = document.querySelector('.fh-gwp-editor')!;
+    const mainRow = editor.querySelector('[data-setting-key="roles.main.agent"]')!;
+    // Summary keeps retired-bot and shows Not found tag
+    expect(mainRow.querySelector('.fh-gwp-row-summary')?.textContent).toContain('retired-bot');
+    expect(mainRow.querySelector('.fh-gwp-row-summary')?.textContent).toContain('Not found');
+    // Opening drawer shows warning without clearing value or marking form dirty
+    mainRow.querySelector<HTMLButtonElement>('[data-gwp-row-toggle]')!.click();
+    await flush();
+    expect(mainRow.querySelector('[data-gwp-missing-agent="retired-bot"]')).not.toBeNull();
+    expect(editor.querySelector('[data-gwp-save-bar]')).toBeNull();
+
+    // Multi-agent preserves ghost-a when toggling beta
+    const exclRow = editor.querySelector('[data-setting-key="proxy.excluded_agents"]')!;
+    exclRow.querySelector<HTMLButtonElement>('[data-gwp-row-toggle]')!.click();
+    await flush();
+    expect(exclRow.querySelector('[data-gwp-missing-agent="ghost-a"]')).not.toBeNull();
+    exclRow.querySelector<HTMLButtonElement>('button[data-agent="beta"]')!.click();
+    await flush();
+    editor.querySelector<HTMLButtonElement>('[data-gwp-save]')!.click();
+    await flush();
+    expect(backend.postCalls[0]?.set).toEqual({
+      'proxy.excluded_agents': 'ghost-a,alpha,beta',
+    });
+
+    h.dispose();
+  });
+
+  it('localizes enumLabels and shows shared emptyLabel on collapsed groups', async () => {
+    setLocale('zh-CN');
+    const plugin = sampleListItem({ id: 'i18n.demo', name: { default: 'I18n Demo', 'zh-CN': '中文演示' } });
+    const settings: GatewayPluginSettingsView = {
+      revision: 1,
+      groups: [
+        {
+          name: { default: 'Main Model & Effort', 'zh-CN': '主 Agent 的模型和思考强度' },
+          collapsed: true,
+          items: [
+            {
+              key: 'roles.main.model',
+              title: { default: 'Model', 'zh-CN': '模型' },
+              group: { default: 'Main Model & Effort', 'zh-CN': '主 Agent 的模型和思考强度' },
+              type: 'string',
+              kind: 'model',
+              secret: false,
+              default: '',
+              value: '',
+              isDefault: true,
+              emptyLabel: { default: 'Follow Main Agent', 'zh-CN': '跟随主 Agent' },
+            },
+            {
+              key: 'roles.main.effort',
+              title: { default: 'Effort', 'zh-CN': '思考强度' },
+              group: { default: 'Main Model & Effort', 'zh-CN': '主 Agent 的模型和思考强度' },
+              type: 'string',
+              enum: ['', 'low', 'medium', 'high'],
+              enumLabels: {
+                '': { default: 'Default', 'zh-CN': '默认' },
+                low: { default: 'Low', 'zh-CN': '低' },
+                medium: { default: 'Medium', 'zh-CN': '中' },
+                high: { default: 'High', 'zh-CN': '高' },
+              },
+              secret: false,
+              default: '',
+              value: '',
+              isDefault: true,
+              emptyLabel: { default: 'Follow Main Agent', 'zh-CN': '跟随主 Agent' },
+            },
+          ],
+        },
+      ],
+    };
+    const backend: MockBackend = {
+      list: [plugin],
+      details: new Map([[plugin.id, { plugin, settings }]]),
+      logs: new Map(),
+      postHandler: async () => ({ status: 200, body: { ok: true } }),
+      postCalls: [],
+    };
+    const h = makeHarness(backend);
+    await h.manager.activateAll();
+    h.events.emit('stream.state', { state: 'open' });
+    await flush();
+    document.querySelector<HTMLButtonElement>('.wb-activity-item[data-activity-id="gateway-plugins"]')!.click();
+    await flush();
+
+    const editor = document.querySelector('.fh-gwp-editor')!;
+    const group = editor.querySelector<HTMLElement>('.fh-gwp-group')!;
+    expect(group.dataset.settingGroup).toBe('Main Model & Effort');
+    expect(group.dataset.groupCollapsed).toBe('true');
+    // Collapsed group with all empty items sharing emptyLabel shows that label directly
+    expect(group.querySelector('[data-gwp-group-status]')?.textContent?.trim()).toBe('跟随主 Agent');
+
+    // Expand group and check localized enumLabels
+    group.querySelector<HTMLButtonElement>('[data-gwp-group-toggle]')!.click();
+    await flush();
+    const options = Array.from(group.querySelectorAll<HTMLOptionElement>('[data-setting-key="roles.main.effort"] option')).map(
+      (o) => [o.value, o.textContent?.trim()],
+    );
+    expect(options).toEqual([
+      ['', '默认'],
+      ['low', '低'],
+      ['medium', '中'],
+      ['high', '高'],
+    ]);
+
+    h.dispose();
+  });
+
+  it('renames to Plugins, sorts attention plugins first, shows description without running state/version, and hides empty settings', async () => {
+    setLocale('zh-CN');
+    const runningWithDesc = sampleListItem({
+      id: 'iter',
+      name: { default: 'Iteration', 'zh-CN': '迭代' },
+      description: { default: 'Queues tasks', 'zh-CN': '把一批任务排队交给 agent 做，自动验收' },
+      version: '0.7.0',
+      state: 'running',
+      hasSettings: false,
+    });
+    const runningNoDesc = sampleListItem({
+      id: 'plain',
+      name: 'Plain Plugin',
+      version: '1.2.3',
+      state: 'running',
+      hasSettings: false,
+    });
+    const failedPlugin = sampleListItem({
+      id: 'broken',
+      name: 'Broken Plugin',
+      description: 'Should sort to top',
+      state: 'failed',
+      reason: 'process crashed',
+      needsAttention: true,
+      hasSettings: false,
+    });
+    const backend: MockBackend = {
+      list: [runningWithDesc, runningNoDesc, failedPlugin],
+      details: new Map([
+        [runningWithDesc.id, { plugin: runningWithDesc }],
+        [runningNoDesc.id, { plugin: runningNoDesc }],
+        [failedPlugin.id, { plugin: failedPlugin }],
+      ]),
+      logs: new Map(),
+      postHandler: async () => ({ status: 200, body: { ok: true } }),
+      postCalls: [],
+    };
+    const h = makeHarness(backend);
+    await h.manager.activateAll();
+    h.events.emit('stream.state', { state: 'open' });
+    await flush();
+
+    const activityBtn = document.querySelector<HTMLButtonElement>('.wb-activity-item[data-activity-id="gateway-plugins"]')!;
+    expect(activityBtn.getAttribute('aria-label') || activityBtn.title).toBe('插件');
+    activityBtn.click();
+    await flush();
+
+    expect(document.querySelector('.fh-gwp-view-title')?.textContent?.trim()).toBe('插件');
+    expect(document.querySelector('.fh-gwp-view-sub')).toBeNull();
+
+    const items = Array.from(document.querySelectorAll<HTMLElement>('.fh-gwp-list-item'));
+    expect(items.map((el) => el.dataset.gwpId)).toEqual(['broken', 'iter', 'plain']);
+
+    // Failed row shows state in error color
+    const brokenRow = items[0]!;
+    const brokenState = brokenRow.querySelector('[data-gwp-list-state]')!;
+    expect(brokenState.textContent?.trim()).toBe('异常');
+    expect(brokenState.classList.contains('is-error')).toBe(true);
+
+    // Running row with description omits state text and version
+    const iterRow = items[1]!;
+    expect(iterRow.querySelector('[data-gwp-list-state]')).toBeNull();
+    expect(iterRow.textContent).toContain('把一批任务排队交给 agent 做，自动验收');
+    expect(iterRow.textContent).not.toContain('运行中');
+    expect(iterRow.textContent).not.toContain('0.7.0');
+
+    // Running row without description omits second line cleanly
+    const plainRow = items[2]!;
+    expect(plainRow.querySelector('.fh-gwp-list-row-sub')).toBeNull();
+
+    // Open running plugin with description and no settings
+    iterRow.click();
+    await flush();
+    const editors = Array.from(document.querySelectorAll('.fh-gwp-editor'));
+    const editor = editors[editors.length - 1]!;
+    const header = editor.querySelector('[data-gwp-section="header"]')!;
+    expect(header.textContent).toContain('迭代');
+    expect(header.querySelector('[data-gwp-description]')?.textContent?.trim()).toBe('把一批任务排队交给 agent 做，自动验收');
+    expect(header.textContent).not.toContain('运行中');
+    // No settings section rendered at all when plugin has no settings
+    expect(editor.querySelector('[data-gwp-section="settings"]')).toBeNull();
+    expect(editor.textContent).not.toContain('没有可配置的参数');
+
+    h.dispose();
+  });
+
+  it('merges capabilities with descriptions, surfaces missing required capabilities, merges UI with right-sidebar placement, and makes logs collapsible with error count', async () => {
+    setLocale('zh-CN');
+    const plugin = sampleListItem({
+      id: 'iter',
+      name: { default: 'Iteration', 'zh-CN': '迭代' },
+      capabilities: {
+        declared: {
+          required: ['sessions.actions', 'instructions.manage'],
+          optional: ['ui.views', 'custom.future'],
+        },
+        granted: ['sessions.actions', 'ui.views'],
+      },
+      views: [
+        { id: 'side', title: { default: 'Iterations', 'zh-CN': '迭代' }, place: 'side' },
+        { id: 'board', title: { default: 'Board', 'zh-CN': '看板' }, place: 'page' },
+      ],
+      entries: [
+        {
+          id: 'iter-side',
+          where: 'activity',
+          title: { default: 'Iterations', 'zh-CN': '迭代' },
+          icon: 'list',
+          resolvedIcon: 'list',
+          iconFallback: false,
+          show: 'always',
+          view: 'side',
+        },
+      ],
+    });
+    const backend: MockBackend = {
+      list: [plugin],
+      details: new Map([[plugin.id, { plugin }]]),
+      logs: new Map([
+        [
+          plugin.id,
+          {
+            pluginId: plugin.id,
+            entries: [
+              { ts: 1700000000000, line: 'INFO plugin started', truncated: false },
+              { ts: 1700000001000, line: 'ERROR failed to connect to upstream', truncated: false },
+              { ts: 1700000002000, line: 'level=error msg="timeout"', truncated: false },
+            ],
+          },
+        ],
+      ]),
+      postHandler: async () => ({ status: 200, body: { ok: true } }),
+      postCalls: [],
+    };
+    const h = makeHarness(backend);
+    await h.manager.activateAll();
+    h.events.emit('stream.state', { state: 'open' });
+    await flush();
+    document.querySelector<HTMLButtonElement>('.wb-activity-item[data-activity-id="gateway-plugins"]')!.click();
+    await flush();
+
+    const editor = document.querySelector('.fh-gwp-editor')!;
+    const devInfo = editor.querySelector<HTMLDetailsElement>('details[data-gwp-section="dev-info"]')!;
+    const logsDetails = editor.querySelector<HTMLDetailsElement>('details[data-gwp-section="logs"]')!;
+
+    // Missing required capability surfaces in top diagnostics outside dev-info
+    const missingBanner = editor.querySelector('[data-gwp-missing-capabilities]')!;
+    expect(missingBanner).not.toBeNull();
+    expect(devInfo.contains(missingBanner)).toBe(false);
+    expect(missingBanner.textContent).toContain('instructions.manage');
+    expect(missingBanner.textContent).toContain('读写并下发 Agent 的指令文件');
+
+    // Merged capabilities list in dev-info: known has description + raw ID, unknown has raw ID only, ungranted marked
+    const capKnown = devInfo.querySelector('[data-gwp-cap="sessions.actions"]')!;
+    expect(capKnown.getAttribute('data-gwp-cap-granted')).toBe('true');
+    expect(capKnown.querySelector('.fh-gwp-cap-desc')?.textContent).toContain('注册供 Agent 调用的工具和 CLI 命令');
+    expect(capKnown.querySelector('.fh-gwp-cap-id')?.textContent).toBe('sessions.actions');
+
+    const capMissing = devInfo.querySelector('[data-gwp-cap="instructions.manage"]')!;
+    expect(capMissing.getAttribute('data-gwp-cap-granted')).toBe('false');
+    expect(capMissing.textContent).toContain('未授予');
+
+    const capUnknown = devInfo.querySelector('[data-gwp-cap="custom.future"]')!;
+    expect(capUnknown.querySelector('.fh-gwp-cap-desc')).toBeNull();
+    expect(capUnknown.querySelector('.fh-gwp-cap-id')?.textContent).toBe('custom.future');
+    expect(capUnknown.textContent).toContain('未授予');
+
+    // Merged UI section: activity entry targeting side view shows 右侧栏 (not 左侧栏), standalone page view shows 页面：看板
+    const uiSec = devInfo.querySelector('[data-gwp-section="ui"]')!;
+    expect(uiSec).not.toBeNull();
+    expect(devInfo.querySelector('[data-gwp-section="views"]')).toBeNull();
+    expect(devInfo.querySelector('[data-gwp-section="entries"]')).toBeNull();
+    const entryRow = uiSec.querySelector('[data-gwp-entry-item="iter-side"]')!;
+    expect(entryRow.textContent).toContain('右侧栏：迭代');
+    expect(entryRow.textContent).not.toContain('左侧栏');
+    const pageRow = uiSec.querySelector('[data-gwp-view-item="board"]')!;
+    expect(pageRow.textContent).toContain('页面：看板');
+
+    // Logs is a collapsible <details> placed above dev-info, collapsed by default, showing error count on summary right
+    expect(logsDetails).not.toBeNull();
+    expect(logsDetails.open).toBe(false);
+    expect(logsDetails.compareDocumentPosition(devInfo) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+    const logsSummary = logsDetails.querySelector('[data-gwp-logs-summary]')!;
+    expect(logsSummary.textContent?.trim()).toBe('2 条错误');
+    expect(logsSummary.classList.contains('is-error')).toBe(true);
 
     h.dispose();
   });

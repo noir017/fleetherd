@@ -30,7 +30,6 @@
  * Deliberately free of HTTP: everything here is exercisable without opening a port, which is
  * what `room.test.ts` drives.
  */
-import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
 
 import {
@@ -43,18 +42,9 @@ import {
 } from '../../core/conversation.js';
 import { normalizeLocale, type Locale } from '../../core/i18n/index.js';
 import { resolveLocalizedText } from '../../core/localized-text.js';
-import { tSettings } from '../../core/i18n/settings.js';
 import { MessageNotEditableError, TopicsFullError } from '../../core/outbound-errors.js';
 import { DECIDE_CHARS, decisionAsked } from '../../core/decision.js';
-import { describeFailureReason, failureLine, needsPerson, replyLine, topicStage } from '../../core/topic-stage.js';
-import { parseAgentButtonId } from '../../core/agent-menu.js';
-import { parsePickButtonId } from '../../core/button-id.js';
-import { parseEffortButtonId } from '../../core/effort-menu.js';
-import { parseModelButtonId } from '../../core/model-menu.js';
-import { parseScheduleButtonId } from '../../core/schedule-menu.js';
-import { parseSettingButtonId } from '../../core/settings.js';
-import { parseRetryButtonId } from '../../core/turn-retry.js';
-import { parseWorkdirButtonId } from '../../core/workdir-menu.js';
+import { failureLine, needsPerson, replyLine, topicStage } from '../../core/topic-stage.js';
 import type {
   AgentCatalog,
   AgentHandoffAction,
@@ -70,100 +60,40 @@ import type {
   PluginCard,
   SettingsScreen,
   SlashCommandSpec,
-  StatusOption,
   SubagentEnd,
   TopicActivity,
   TopicKillResult,
   TopicStage,
   WorkdirScreen,
 } from '../../types.js';
-import type { ButtonSpec, MessageKind } from '../adapter.js';
+import type { ButtonSpec } from '../adapter.js';
 import type {
   BackgroundTasksPanel,
   ConversationWorkdir,
-  GitBranchesResult,
-  GitCommitResult,
-  GitFileResult,
-  GitLogResult,
-  GitMode,
-  GitPanel,
-  GitStatusResult,
   PendingQueueActions,
-  FilesPanel,
-  FilesPanelBookmarksResult,
-  FilesPanelCreateResult,
-  FilesPanelDownloadResult,
-  FilesPanelHostsResult,
-  FilesPanelListResult,
-  FilesPanelReadResult,
-  FilesPanelRemoveResult,
-  FilesPanelRenameResult,
-  FilesPanelSearchResult,
-  FilesPanelUploadResult,
-  FilesPanelWriteResult,
-  FilesTarget,
   GatewayPluginsPanel,
   GatewayPluginEntriesPanel,
   GatewayPluginViewEvent,
   GatewayPluginViewsPanel,
-  HistoryPanel,
   InstructionsPanel,
   ManagedTopicMeta,
   ManagedTopicControlActionName,
   ManagedTopicControlResult,
   ManagedTopicVisibilityResult,
-  HistoryPanelHit,
-  HistoryPanelPage,
-  HistoryPanelRead,
-  HistoryPanelSession,
-  SchedulePanel,
-  ModelPicker,
-  ModelPickerList,
-  ModelPickerResult,
-  SessionOptionList,
-  SessionOptionPeek,
-  SessionOptionPicker,
-  SessionOptionResult,
   TopicSetupResult,
-  WorkdirBrowseResult,
-  WorkdirCreateResult,
-  SchedulePanelAction,
-  SchedulePanelDetailResult,
-  SchedulePanelEdit,
-  SchedulePanelFormContext,
-  SchedulePanelLogResult,
-  SchedulePanelNew,
-  SchedulePanelResult,
-  SchedulePanelTask,
-  SchedulePanelTaskDetail,
-  SchedulePanelTaskName,
-  SkillPanelEntry,
-  SkillPanelOp,
-  SkillPanelResult,
-  SkillsPanel,
-  SkillPanelSearches,
   TurnChangeEntry,
   TurnChangeFileResult,
+  TurnChangeListResult,
   TurnChangesPanel,
   TurnChangeStatusResult,
+  TurnChangeTurnSummary,
   VoiceTranscribeResult,
   VoiceTranscriber,
 } from '../workbench.js';
 import type { WebuiPlatformConfig } from '../../config/platform-schemas.js';
-import {
-  escapeHtml,
-  renderWebAsk,
-  renderWebMarkdown,
-  renderWebPluginCard,
-  renderWebSubagent,
-  renderWebToolLines,
-  withoutThoughts,
-} from '../web-markdown.js';
-import { BookmarkStore, type BookmarkOp } from './bookmarks.js';
-import { toolGlyph } from './icons.js';
+import { withoutThoughts } from '../web-markdown.js';
 import type {
   ClickRequest,
-  LaunchSnapshot,
   MessagesPage,
   ScheduleTargetRequest,
   SendRequest,
@@ -174,24 +104,55 @@ import type {
   WebPendingItem,
 } from './protocol.js';
 import { inlineImageType, readableKind } from './file-kinds.js';
-import { linkedTokens, withoutLinks } from './linked-files.js';
+import { DownloadTable } from './downloads.js';
+import {
+  collectDescendantTopics,
+  DEFAULT_TURN_CHANGES_LIMIT,
+  sortAndPaginateTurns,
+} from './turn-changes-tree.js';
+import { linkedTokens } from './linked-files.js';
+import {
+  filesNote,
+  publishedFiles,
+  renderBody,
+  shownText,
+  titleText,
+  toAttachment,
+  unlinked,
+  webMessageHtml,
+} from './message-html.js';
+import { RoomFilesPanel } from './panels/files.js';
+import { RoomGitPanel } from './panels/git.js';
+import { RoomHistoryPanel } from './panels/history.js';
+import { UNOPENED_TOPIC, type PanelHost } from './panels/host.js';
+import { RoomLaunchPanel } from './panels/launch.js';
+import { RoomOptionPanel } from './panels/options.js';
+import { RoomSchedulePanel } from './panels/schedules.js';
+import { RoomSkillsPanel } from './panels/skills.js';
 import type { TerminalSessions } from './terminal-sessions.js';
+import {
+  isControlMenu,
+  NOTICE_CHARS,
+  noticeOf,
+  oneLine,
+  operatorStage,
+  worthNotifying,
+  type PendingAsk,
+  type Standing,
+  type TopicNotice,
+} from './topic-stage.js';
 import { QUIET_KEPT, TopicStore, type Topic } from './topics.js';
 import {
   addToSummary,
   emptySummary,
   recomputeMaxSeqId,
   removeFromSummary,
-  summaryShowsToken,
   type TranscriptSummary,
 } from './transcript-summary.js';
 import { countsAsNews } from './unread.js';
 
 /** A `platforms.<id>` entry of type `webui`, plus its map key. */
 export type WebuiInstance = WebuiPlatformConfig & { id: string };
-
-/** Where a file-window request is aimed: one of the room's topics, or a machine by id. */
-export type FilesSelector = { topic: string } | { host: string };
 
 /**
  * The one channel, and the one operator.
@@ -203,17 +164,6 @@ export type FilesSelector = { topic: string } | { host: string };
 export const CHANNEL = 'main';
 export const OWNER = 'owner';
 
-/** A topic id no topic has yet: what a dry-run setup and the launcher's agent list are asked about. */
-const UNOPENED_TOPIC = '00000000';
-
-/**
- * How long a launch snapshot (`launchSnapshot`) is handed out before a page's ask lists the folders
- * again. Pages ask about this often while they are open, and nothing lists when none is.
- */
-export const LAUNCH_TTL_MS = 60 * 60_000;
-/** A host that has not listed its folder by then is left out of a snapshot; its last listing stays. */
-const LAUNCH_LIST_WAIT_MS = 10_000;
-
 /**
  * How long a topic must stay in a needs-you stage before a push notification goes out for it. The
  * page reports what the operator is looking at (`api/seen`), and a reply that lands in the topic on
@@ -221,13 +171,6 @@ const LAUNCH_LIST_WAIT_MS = 10_000;
  * the operator just read.
  */
 const NOTIFY_GRACE_MS = 3_000;
-
-/** One push notification, before it is addressed (see `useNotifier`). */
-export interface TopicNotice {
-  topic: string;
-  title: string;
-  body: string;
-}
 
 /**
  * How many messages a topic remembers across a page reload.
@@ -265,12 +208,6 @@ const MAX_BACKLOG = 300;
  * Short enough that a page opening a topic cannot routinely beat the row it is checking against.
  */
 const TOPIC_LIST_MS = 300;
-
-/**
- * How many files stay downloadable, across all topics: the agent's sent files and the operator's
- * own pictures (see `submit`) share the one table.
- */
-const MAX_DOWNLOADS = 200;
 
 /** Most files one message brings by linking to them. */
 const MAX_LINKED_FILES = 10;
@@ -350,124 +287,6 @@ interface Stored {
 }
 
 /**
- * One message body's html, from its kind and its text.
- *
- * A line-based kind is one row per line: a tool's progress, a subagent's card (under its header),
- * and a sub-agent report, whose whole
- * point is that a burst of `🔔` lines folds to one row each. Markdown would merge them into one
- * paragraph. Shared by the send path (`index.ts`) and every later edit (`revise`) because a
- * bubble's kind is given once and both ends must render the same way.
- */
-export function webMessageHtml(kind: MessageKind | undefined, text: string, ask?: AskCard, pluginCard?: PluginCard): string {
-  if (ask) return renderWebAsk(ask);
-  if (pluginCard) return renderWebPluginCard(pluginCard);
-  // Only a tool bubble's glyphs become icons: a report's lines are sub-agent updates, not tools.
-  if (kind === 'tools') return renderWebToolLines(text, toolGlyph);
-  if (kind === 'subagent') return renderWebSubagent(text, toolGlyph);
-  // A `schedule` card is drawn from its data when sent (index.ts) and never edited; its text alone
-  // can only be shown as the markdown it is.
-  return kind === 'report' ? renderWebToolLines(text) : renderWebMarkdown(text);
-}
-
-/**
- * A task's page with its prompt rendered the way the transcript renders a message, so the page shows
- * a long Markdown prompt as text rather than as source. A command is shown as typed, so it gets none.
- */
-export function withPromptHtml(detail: SchedulePanelTaskDetail): SchedulePanelTaskDetail {
-  const prompt = detail.fields.prompt;
-  return prompt === undefined || detail.task.kind === 'bash' ? detail : { ...detail, promptHtml: renderWebMarkdown(prompt) };
-}
-
-function withPromptHtmlResult(result: SchedulePanelDetailResult): SchedulePanelDetailResult {
-  return result.ok ? { ...result, detail: withPromptHtml(result.detail) } : result;
-}
-
-/** One conversation from the library, as the page opens it in the transcript's place. */
-export interface WebHistoryRead {
-  session: HistoryPanelSession;
-  messages: WebMessage[];
-  /** What the store's bound left out — see `HistoryPanelRead.note`. */
-  note?: string;
-}
-
-/** The card delegation.ts sends the agent that opened sub-agent topics; the library records it as a prompt. */
-const UPDATES_CARD = '[sub-agent updates]';
-
-function drawnRead(read: HistoryPanelRead): WebHistoryRead {
-  return { session: read.session, messages: historyMessages(read.messages), ...(read.note ? { note: read.note } : {}) };
-}
-
-/**
- * A library read as the messages a topic would have shown, so the page draws a recorded
- * conversation with the same bubbles, markdown and tool folding as a live one.
- *
- * Rendered here rather than in the page because this side is where markdown becomes markup: the
- * escaping lives in `web-markdown.ts`, and a second renderer in the page would be a second XSS
- * boundary. What the library keeps is less than a topic held, and the mapping says so in shape:
- * - the operator's prompt is their own bubble, escaped and not rendered, as `record` posts it;
- * - an agent reply is markdown;
- * - consecutive tool rows are one tool bubble, a line each. The store has already folded a run
- *   into one line (`[37 tool calls: Bash ×20, …]`) or cut a call to its first line, so a line is
- *   all there is — there is no ✓ and no duration, because the library never kept them;
- * - a prompt the gateway wrote rather than the person (`subagent`) is drawn as the bubble it was
- *   in the topic: the updates card as a report, a task handed to a sub-agent as a dispatch. The
- *   library tells the two apart only by its turn's trigger, which a read does not carry, so the
- *   card is known by the words delegation.ts starts it with.
- * Ids are `h<row id>`, which no live message can be (`nextId` writes `w<n>`).
- */
-export function historyMessages(rows: HistoryPanelRead['messages']): WebMessage[] {
-  const out: WebMessage[] = [];
-  let run: { id: number; at: number; endedAt: number; lines: string[] } | null = null;
-  const bubble = (id: number, at: number, own: boolean, html: string, kind?: MessageKind, endedAt?: number): WebMessage => ({
-    id: `h${id}`,
-    own,
-    html,
-    at,
-    ...(endedAt !== undefined ? { endedAt } : {}),
-    buttons: [],
-    reactions: [],
-    ...(kind ? { kind } : {}),
-  });
-  const flush = (): void => {
-    if (!run) return;
-    out.push(
-      bubble(
-        run.id,
-        run.at,
-        false,
-        webMessageHtml('tools', run.lines.join('\n')),
-        'tools',
-        run.endedAt > run.at ? run.endedAt : undefined,
-      ),
-    );
-    run = null;
-  };
-  for (const row of rows) {
-    if (row.role === 'tool') {
-      const line = row.text.split('\n', 1)[0] ?? '';
-      if (run) {
-        run.lines.push(line);
-        if (row.at > run.endedAt) run.endedAt = row.at;
-      } else {
-        run = { id: row.id, at: row.at, endedAt: row.at, lines: [line] };
-      }
-      continue;
-    }
-    flush();
-    if (row.role === 'user' && row.kind === 'subagent') {
-      const kind: MessageKind = row.text.startsWith(UPDATES_CARD) ? 'report' : 'dispatch';
-      out.push(bubble(row.id, row.at, false, webMessageHtml(kind, row.text), kind));
-    } else if (row.role === 'user') {
-      out.push(bubble(row.id, row.at, true, renderBody(row.text, [])));
-    } else {
-      out.push(bubble(row.id, row.at, false, webMessageHtml(undefined, row.text)));
-    }
-  }
-  flush();
-  return out;
-}
-
-/**
  * Where an event goes. `id` is the SSE event id a reconnect may resume from; `data` is `ev` as
  * JSON, made once per event however many clients it fans out to (see `deliver`).
  */
@@ -476,60 +295,6 @@ export type Sink = (id: string, ev: WebEvent, data: string) => void;
 /** Read-only lifecycle event channels exposed to server-side Web UI plugins (`PluginHost`). */
 export type RoomEventKind = 'topic' | 'message' | 'turn';
 export type RoomEventListener = (payload: unknown) => void;
-
-/**
- * Where the files this room serves from a copy of its own are kept: the operator's pictures, so the
- * message they sent can show them, and every file the agent sends (`publishCopy`).
- *
- * Injected (`useUploads`) rather than written here, so this file stays free of the disk the way it
- * is free of HTTP — `index.ts` owns the directory. Absent in a test that does not care, which then
- * renders sent pictures as names, as every message did before.
- */
-export interface UploadStore {
-  /**
-   * Start writing one upload; returns where it will be and when it is there. `ready` never
-   * rejects: a write that failed is logged by the store, and the download it backs answers 404,
-   * which the page already turns into "show the name, hide the frame".
-   */
-  save(name: string, base64: string): { path: string; ready: Promise<void> };
-  /**
-   * Copy a file the agent sent; resolves with where the copy is, once all of it is there. Unlike
-   * `save` this one rejects: the agent is still waiting on its `send-file`, and a file that cannot
-   * be read is its error to hear, not a link that will 404.
-   */
-  copy(source: string): Promise<string>;
-  /** Delete one the download table has let go of. Best-effort. */
-  discard(path: string): void;
-}
-
-/** One file of the download table as it is kept across a restart: only a file this room wrote itself. */
-export interface KeptDownload {
-  token: string;
-  path: string;
-  name: string;
-  /** When it was published (ms), which is what the retention period counts from. */
-  at: number;
-}
-
-/**
- * Where the download table is kept, so the files restored transcripts show still open after a restart
- * (README "Files outlive a restart"). Injected (`useDownloads`) for the reason `UploadStore` is.
- */
-export interface DownloadStore {
-  /**
-   * What an earlier run kept, oldest first — the order eviction depends on. The store has already
-   * dropped whatever it could judge on its own: a path outside its directory, a file gone or past
-   * the retention period. Never throws: a table it cannot read is an empty one.
-   */
-  load(): KeptDownload[];
-  /**
-   * After `load`: whether a file the table does not name may be deleted. False when the table could not be
-   * read, and for as long as a copy of such a one, set aside by this start or an earlier one, is beside it.
-   */
-  intact(): boolean;
-  /** Replace the kept table. Best-effort: a failure is logged by the store. */
-  save(entries: KeptDownload[]): void;
-}
 
 /**
  * Where every topic's transcript is kept, so a restart does not take it.
@@ -590,27 +355,11 @@ export interface Kept {
  */
 const KEEP_MS = 3_000;
 
-/** How long a change to the download table is gathered before it is written (see `keepDownloads`). */
-const DOWNLOADS_KEEP_MS = 1_000;
-
 /** How long an inactive loaded topic stays in memory before its message bodies are released back to disk. */
 export const IDLE_UNLOAD_MS = 10 * 60_000;
 
 /** How often loaded topics are checked for idle release. */
 const IDLE_SWEEP_MS = 60_000;
-
-/** One entry of the download table. `ready`/`owned`/`at` only on a file this room wrote itself. */
-export interface Download {
-  path: string;
-  name: string;
-  ready?: Promise<void>;
-  /** The file is ours to delete once nothing can reach it — never true of a path handed to `publish`. */
-  owned?: boolean;
-  /** When it was published; only an owned entry is kept across a restart, and this goes with it. */
-  at?: number;
-  /** The log of a run nobody was told of: the first to go. After a restart, what the message showing it says. */
-  quiet?: boolean;
-}
 
 interface Client {
   topics: Set<string>;
@@ -725,14 +474,8 @@ export class WebRoom {
   private readonly writeFailed = new Set<string>();
   private idleTimer: NodeJS.Timeout | null = null;
   private readonly clients = new Set<Client>();
-  private readonly downloads = new Map<string, Download>();
-  /** See `UploadStore`; set once by `useUploads`. */
-  private uploads: UploadStore | null = null;
   /** See `TranscriptStore`; set once by `useTranscripts`. */
   private transcripts: TranscriptStore | null = null;
-  /** See `DownloadStore`; set once by `useDownloads`, with the timer of a write it has not had yet. */
-  private downloadStore: DownloadStore | null = null;
-  private downloadsTimer: NodeJS.Timeout | null = null;
   /** Topics changed since they were last handed to the store, and the timer that will hand them over. */
   private readonly unsaved = new Set<string>();
   private keepTimer: NodeJS.Timeout | null = null;
@@ -745,8 +488,14 @@ export class WebRoom {
   private readonly nonces = new Set<string>();
   private commands: SlashCommandSpec[] = [];
 
-  /** Read-only git for a topic's directory — see `useGitPanel`. */
-  private gitPanel: GitPanel | null = null;
+  readonly schedulePanel: RoomSchedulePanel;
+  readonly gitPanel: RoomGitPanel;
+  readonly skillsPanel = new RoomSkillsPanel();
+  readonly historyPanel: RoomHistoryPanel;
+  readonly filesPanel: RoomFilesPanel;
+  readonly optionPanel: RoomOptionPanel;
+  readonly launchPanel: RoomLaunchPanel;
+  readonly downloadTable: DownloadTable;
   private locale: Locale = 'en';
   private onMsg: ((m: InboundMessage) => void) | null = null;
   private onBtn: ((ev: ButtonInteraction) => void) | null = null;
@@ -760,8 +509,6 @@ export class WebRoom {
   private scheduled: ((ref: ConversationRef) => boolean) | null = null;
   /** Told of each quiet topic given up to make room (`WorkbenchHost.useQuietGone`). */
   private quietGone: ((ref: ConversationRef) => void) | null = null;
-  /** The daemon's task list and its four operations — see `useSchedulePanel`. */
-  private schedulePanel: SchedulePanel | null = null;
   /** Gateway plugin status, logs, and settings — see `useGatewayPlugins`. */
   private gatewayPluginsPanel: GatewayPluginsPanel | null = null;
   /** Isolated Webview lifecycle and rendering panel for gateway plugins. */
@@ -777,22 +524,10 @@ export class WebRoom {
     | null = null;
   /** Human reveal handler when opening a plugin-managed work session. */
   private managedReveal: ((ref: ConversationRef) => ManagedTopicVisibilityResult) | null = null;
-  /** The model switch for a topic's conversation — see `useModelPicker`. */
-  private modelPicker: ModelPicker | null = null;
-  /** The agent's own settings for a topic's conversation — see `useOptionPicker`. */
-  private optionPicker: SessionOptionPicker | null = null;
   /** A turn's changed files, for the transcript's change entry — see `useTurnChanges`. */
   private turnChangesPanel: TurnChangesPanel | null = null;
   /** On-demand voice transcription for the composer — see `useVoiceTranscriber`. */
   private voiceTranscriber: VoiceTranscriber | null = null;
-  /** The daemon's managed skills and every operation on them — see `useSkillsPanel`. */
-  private skillsPanel: SkillsPanel | null = null;
-  /** The conversation library, for the history page — see `useHistoryPanel`. */
-  private historyPanel: HistoryPanel | null = null;
-  /** The files of each topic's machine, for the file window — see `useFilesPanel`. */
-  private filesPanel: FilesPanel | null = null;
-  /** The file window's bookmarks; in memory until `useBookmarks` hands over the one on disk. */
-  private bookmarks = new BookmarkStore();
   /** The operator's instructions, for the settings page — see `useInstructionsPanel`. */
   private instructionsPanel: InstructionsPanel | null = null;
   /** Likewise, but it acts: ends an idle topic's agent process. See `closeIdle`. */
@@ -804,26 +539,9 @@ export class WebRoom {
   private topicPromote: ((ref: ConversationRef) => void) | null = null;
   /** Likewise — see `useAgentCatalog`. Only ever read for a sync of an empty room. */
   private catalog: ((ref: ConversationRef) => AgentCatalog | undefined) | null = null;
-  /** The last launch snapshot, and when it was listed. See `launchSnapshot`. */
-  private launchHeld: { at: number; agents?: AgentCatalog; roots: Map<string, WorkdirScreen> } | null = null;
-  private launchListing: Promise<void> | null = null;
   /** Bind a new/empty topic's agent and working directory in one step. */
   private topicSetup:
     | ((ref: ConversationRef, opts: { agent?: string; cwd?: string; dryRun?: boolean }) => TopicSetupResult)
-    | null = null;
-  /** Browse one level of directories for a topic's selected agent. */
-  private workdirBrowser:
-    | ((
-        ref: ConversationRef,
-        opts?: { agent?: string; dir?: string; atRoot?: boolean; cachedOnly?: boolean; refresh?: boolean }
-      ) => Promise<WorkdirBrowseResult>)
-    | null = null;
-  /** Create one subdirectory inside a browsed directory for a topic's agent. */
-  private workdirCreator:
-    | ((
-        ref: ConversationRef,
-        opts: { agent?: string; dir: string; name: string }
-      ) => Promise<WorkdirCreateResult>)
     | null = null;
   /** Machines the daemon cannot reach — see `setOfflineMachines`. */
   private offline: readonly OfflineMachine[] = [];
@@ -880,6 +598,24 @@ export class WebRoom {
     readonly topics: TopicStore
   ) {
     this.decideWords = [...new Set(instance.decide)];
+    const host: PanelHost = {
+      topics,
+      conversation: (topicId) => this.conversation(topicId),
+    };
+    this.schedulePanel = new RoomSchedulePanel(host, (target) => this.scheduleTarget(target));
+    this.gitPanel = new RoomGitPanel(host);
+    this.historyPanel = new RoomHistoryPanel(host);
+    this.filesPanel = new RoomFilesPanel(host);
+    this.optionPanel = new RoomOptionPanel(host);
+    this.launchPanel = new RoomLaunchPanel(host, (topicId) => this.catalogFor(topicId));
+    this.downloadTable = new DownloadTable(
+      instance.id,
+      topics,
+      this.summaries,
+      (topicId) => this.parentOf(topicId),
+      (topicId) => this.childrenOf(topicId),
+      () => this.restoreViews()
+    );
   }
 
   // ── Topics ─────────────────────────────────────────────────────────────────
@@ -972,7 +708,7 @@ export class WebRoom {
   /** Take a topic off the list to make room, unannounced (`makeRoom`). */
   private giveUp(topic: Topic): void {
     const quiet = topic.quiet === true;
-    if (quiet) this.dropFilesOf(topic.id);
+    if (quiet) this.downloadTable.dropFilesOf(topic.id);
     this.disposeRoom(topic.id);
     this.forgetKept(topic.id);
     this.forgetTurnChanges(topic.id);
@@ -1382,18 +1118,6 @@ export class WebRoom {
     this.quietGone = gone;
   }
 
-  /**
-   * Accept the daemon's scheduled tasks and the four operations on them, which the page draws in
-   * a panel of its own rather than in the topic list.
-   *
-   * A facade rather than a copy: the list is read on every request and every operation goes
-   * through `ScheduleService.op`, so a change made in the panel is the same change the agent's
-   * `schedule` commands and `/setting schedule` make, with the same state checks.
-   */
-  useSchedulePanel(panel: SchedulePanel): void {
-    this.schedulePanel = panel;
-  }
-
   /** Accept the daemon's gateway plugins panel (status, logs, and settings only). */
   useGatewayPlugins(panel: GatewayPluginsPanel): void {
     this.gatewayPluginsPanel = panel;
@@ -1535,39 +1259,6 @@ export class WebRoom {
     }
   }
 
-  /**
-   * Accept the daemon's model switch: what a topic's conversation can switch to, and the switch,
-   * which is `/model`'s (ConversationRegistry.modelPickerForRef / chooseModelForRef).
-   */
-  useModelPicker(picker: ModelPicker): void {
-    this.modelPicker = picker;
-  }
-
-  /** What a topic can switch its model to, or why not. */
-  async models(topic: string): Promise<ModelPickerList | { ok: false; reason: 'off'; text: string }> {
-    if (!this.modelPicker) return { ok: false, reason: 'off', text: 'This daemon offers no model switch.' };
-    if (!this.topics.has(topic)) return { ok: false, reason: 'off', text: 'No such topic.' };
-    return this.modelPicker.list(this.conversation(topic));
-  }
-
-  /** What an agent can be given as a model, for the task page, which names an agent rather than a topic. */
-  async modelsForAgent(agent: string): Promise<ModelPickerList | { ok: false; reason: 'off'; text: string }> {
-    if (!this.modelPicker) return { ok: false, reason: 'off', text: 'This daemon offers no model switch.' };
-    return this.modelPicker.listForAgent(agent);
-  }
-
-  /** Switch a topic's model, as `/model <id>` would. */
-  async chooseModel(topic: string, value: string): Promise<ModelPickerResult> {
-    if (!this.modelPicker) return { ok: false, text: 'This daemon offers no model switch.' };
-    if (!this.topics.has(topic)) return { ok: false, text: 'No such topic.' };
-    return this.modelPicker.choose(this.conversation(topic), value);
-  }
-
-  /** Accept the daemon's switch for the agent's own settings (ConversationRegistry.optionsForRef …). */
-  useOptionPicker(picker: SessionOptionPicker): void {
-    this.optionPicker = picker;
-  }
-
   useTopicSetup(
     setup: (ref: ConversationRef, opts: { agent?: string; cwd?: string; dryRun?: boolean }) => TopicSetupResult
   ): void {
@@ -1579,50 +1270,14 @@ export class WebRoom {
     return this.topicSetup(this.conversation(UNOPENED_TOPIC), { ...opts, dryRun: true });
   }
 
-  /**
-   * What a new topic offers, for the page to keep and draw every new topic from: the agents, and
-   * each agent's starting folder. Listed at most once per `LAUNCH_TTL_MS` however many pages ask,
-   * unless `refresh` (the launcher's refresh button). Nothing lists it unless a page asks.
-   */
-  async launchSnapshot(refresh = false): Promise<LaunchSnapshot> {
-    const held = this.launchHeld;
-    if (refresh || !held || Date.now() - held.at >= LAUNCH_TTL_MS) {
-      this.launchListing ??= this.listLaunch().finally(() => {
-        this.launchListing = null;
-      });
-      await this.launchListing;
-    }
-    const now = this.launchHeld;
-    if (!now) return { roots: [], age: 0 };
-    return { ...(now.agents ? { agents: now.agents } : {}), roots: [...now.roots.values()], age: Date.now() - now.at };
-  }
-
-  private async listLaunch(): Promise<void> {
-    const agents = this.catalogFor(UNOPENED_TOPIC);
-    const roots = new Map<string, WorkdirScreen>();
-    const browse = this.workdirBrowser;
-    if (agents && browse) {
-      const ref = this.conversation(UNOPENED_TOPIC);
-      const ids = agents.groups.flatMap((g) => g.agents.map((a) => a.id));
-      const listed = await Promise.all(ids.map((agent) => listRoot(browse, ref, agent)));
-      const before = this.launchHeld?.roots;
-      ids.forEach((agent, i) => {
-        // A host that did not answer this time keeps the folders it listed last.
-        const screen = listed[i] ?? before?.get(agent);
-        if (screen) roots.set(agent, screen);
-      });
-    }
-    this.launchHeld = { at: Date.now(), ...(agents ? { agents } : {}), roots };
-  }
-
   /** The configured agents changed: every page is told the list a new topic offers now. */
   agentsChanged(): void {
     const agents = this.catalogFor(UNOPENED_TOPIC);
-    if (this.launchHeld) {
-      const { at, roots } = this.launchHeld;
+    if (this.launchPanel.launchHeld) {
+      const { at, roots } = this.launchPanel.launchHeld;
       const known = new Set(agents?.groups.flatMap((g) => g.agents.map((a) => a.id)) ?? []);
       for (const id of [...roots.keys()]) if (!known.has(id)) roots.delete(id);
-      this.launchHeld = { at, roots, ...(agents ? { agents } : {}) };
+      this.launchPanel.launchHeld = { at, roots, ...(agents ? { agents } : {}) };
     }
     const ev: WebEvent = { t: 'launch', ...(agents ? { agents } : {}) };
     const data = JSON.stringify(ev);
@@ -1639,91 +1294,6 @@ export class WebRoom {
       this.refreshWorkdir(topic);
     }
     return res;
-  }
-
-  useWorkdirBrowser(
-    browse: (
-      ref: ConversationRef,
-      opts?: { agent?: string; dir?: string; atRoot?: boolean; cachedOnly?: boolean; refresh?: boolean }
-    ) => Promise<WorkdirBrowseResult>
-  ): void {
-    this.workdirBrowser = browse;
-  }
-
-  /** `topic` '' is a new topic the page has not opened yet: the folders of `opts.agent`, as one would start. */
-  async browseWorkdir(
-    topic: string,
-    opts?: { agent?: string; dir?: string; atRoot?: boolean; cachedOnly?: boolean; refresh?: boolean }
-  ): Promise<WorkdirBrowseResult> {
-    if (!this.workdirBrowser) return { ok: false, error: 'This daemon does not support directory browsing.' };
-    const ref = this.launchRef(topic);
-    if (!ref) return { ok: false, error: 'No such topic.' };
-    return this.workdirBrowser(ref, opts);
-  }
-
-  private launchRef(topic: string): ConversationRef | undefined {
-    if (!topic) return this.conversation(UNOPENED_TOPIC);
-    return this.topics.has(topic) ? this.conversation(topic) : undefined;
-  }
-
-  useWorkdirCreator(
-    create: (
-      ref: ConversationRef,
-      opts: { agent?: string; dir: string; name: string }
-    ) => Promise<WorkdirCreateResult>
-  ): void {
-    this.workdirCreator = create;
-  }
-
-  async createWorkdir(
-    topic: string,
-    opts: { agent?: string; dir: string; name: string }
-  ): Promise<WorkdirCreateResult> {
-    if (!this.workdirCreator) return { ok: false, error: 'This daemon does not support creating directories.' };
-    const ref = this.launchRef(topic);
-    if (!ref) return { ok: false, error: 'No such topic.' };
-    return this.workdirCreator(ref, opts);
-  }
-
-  /**
-   * Launcher payload for a newly created empty topic: the agent catalog plus the default agent's
-   * directory screen when already local or cached (never blocks on a cold remote host scan).
-   */
-  async launchData(topicId: string): Promise<{ agents?: AgentCatalog; workdir?: WorkdirScreen }> {
-    const agents = this.catalogFor(topicId);
-    if (!agents) return {};
-    if (!this.workdirBrowser) return { agents };
-    try {
-      const res = await this.workdirBrowser(this.conversation(topicId), { agent: agents.current, cachedOnly: true });
-      return res.ok ? { agents, workdir: res.screen } : { agents };
-    } catch {
-      return { agents };
-    }
-  }
-
-  /**
-   * Which of the agent's own settings to draw for a topic that has no status yet, without starting
-   * its agent. Empty, never an error: a status line that has nothing extra to show shows nothing.
-   */
-  async optionStatus(topic: string, agent?: string): Promise<SessionOptionPeek | { options: StatusOption[] }> {
-    if (!this.optionPicker) return { options: [] };
-    if (!topic) return agent ? this.optionPicker.peek(this.conversation(UNOPENED_TOPIC), agent) : { options: [] };
-    if (!this.topics.has(topic)) return { options: [] };
-    return this.optionPicker.peek(this.conversation(topic));
-  }
-
-  /** A topic's settings with their choices, or why not. Starts a cold agent, as the model list does. */
-  async options(topic: string): Promise<SessionOptionList | { ok: false; reason: 'off'; text: string }> {
-    if (!this.optionPicker) return { ok: false, reason: 'off', text: 'This daemon offers no setting switch.' };
-    if (!this.topics.has(topic)) return { ok: false, reason: 'off', text: 'No such topic.' };
-    return this.optionPicker.list(this.conversation(topic));
-  }
-
-  /** Set one of a topic's settings. A refusal is the agent's own sentence. */
-  async chooseOption(topic: string, id: string, value: string): Promise<SessionOptionResult> {
-    if (!this.optionPicker) return { ok: false, text: 'This daemon offers no setting switch.' };
-    if (!this.topics.has(topic)) return { ok: false, text: 'No such topic.' };
-    return this.optionPicker.choose(this.conversation(topic), id, value);
   }
 
   /**
@@ -1751,17 +1321,87 @@ export class WebRoom {
   }
 
   /** One turn's changed files, for the window the change entry opens. */
-  async turnChangesStatus(topic: string, turn: number): Promise<TurnChangeStatusResult> {
+  async turnChangesStatus(
+    topic: string,
+    turn: number,
+    root?: number,
+    source?: string,
+  ): Promise<TurnChangeStatusResult> {
     if (!this.turnChangesPanel) return { ok: false, reason: 'error', text: 'This daemon records no turn changes.' };
     if (!this.topics.has(topic)) return { ok: false, reason: 'error', text: 'No such topic.' };
-    return this.turnChangesPanel.status(this.conversation(topic), turn);
+    const target = this.resolveTurnChangeTarget(topic, source);
+    if (!target) return { ok: false, reason: 'error', text: 'No such topic.' };
+    return this.turnChangesPanel.status(this.conversation(target), turn, root);
   }
 
   /** One changed file of one turn: both sides and its unified diff. */
-  async turnChangesFile(topic: string, turn: number, rel: string): Promise<TurnChangeFileResult> {
+  async turnChangesFile(
+    topic: string,
+    turn: number,
+    rel: string,
+    root?: number,
+    source?: string,
+  ): Promise<TurnChangeFileResult> {
     if (!this.turnChangesPanel) return { ok: false, text: 'This daemon records no turn changes.' };
     if (!this.topics.has(topic)) return { ok: false, text: 'No such topic.' };
-    return this.turnChangesPanel.file(this.conversation(topic), turn, rel);
+    const target = this.resolveTurnChangeTarget(topic, source);
+    if (!target) return { ok: false, text: 'No such topic.' };
+    return this.turnChangesPanel.file(this.conversation(target), turn, rel, root);
+  }
+
+  /** Recent turns' stored change summaries for one topic (no git). */
+  async turnChangesList(
+    topic: string,
+    opts?: { skip?: number; limit?: number; own?: boolean },
+  ): Promise<TurnChangeListResult> {
+    if (!this.turnChangesPanel?.list) return { ok: false, text: 'This daemon records no turn changes.' };
+    if (!this.topics.has(topic)) return { ok: false, text: 'No such topic.' };
+    const ownRes = await this.turnChangesPanel.list(this.conversation(topic));
+    if (!ownRes.ok) return ownRes;
+    const skip = Math.max(0, opts?.skip ?? 0);
+    const limit = Math.max(1, opts?.limit ?? DEFAULT_TURN_CHANGES_LIMIT);
+    const descendants = opts?.own ? new Map() : this.descendantsOf(topic);
+    if (descendants.size === 0 && skip === 0 && ownRes.turns.length <= limit) return ownRes;
+    const merged = await this.mergeDescendantTurns(ownRes.turns, descendants);
+    const paged = sortAndPaginateTurns(merged, skip, limit);
+    return { ok: true, turns: paged.turns, ...(paged.more ? { more: true } : {}) };
+  }
+
+  private async mergeDescendantTurns(
+    ownTurns: readonly TurnChangeTurnSummary[],
+    descendants: ReadonlyMap<string, { id: string; title: string; openable: boolean }>,
+  ): Promise<TurnChangeTurnSummary[]> {
+    const merged: TurnChangeTurnSummary[] = [...ownTurns];
+    const listFn = this.turnChangesPanel?.list;
+    if (!listFn) return merged;
+    for (const desc of descendants.values()) {
+      const childRes = await listFn(this.conversation(desc.id));
+      if (!childRes.ok) continue;
+      for (const turn of childRes.turns) {
+        merged.push({
+          ...turn,
+          topicId: desc.id,
+          ...(desc.title ? { topicTitle: desc.title } : {}),
+          topicOpenable: desc.openable,
+        });
+      }
+    }
+    return merged;
+  }
+
+  private descendantsOf(topic: string) {
+    const stored = this.turnChangesPanel?.storedDescendants?.(this.conversation(topic)) ?? [];
+    return collectDescendantTopics(
+      topic,
+      this.topics.list(),
+      (id) => this.managedOf(id),
+      stored,
+    );
+  }
+
+  private resolveTurnChangeTarget(topic: string, source?: string): string | undefined {
+    if (!source || source === topic) return topic;
+    return this.descendantsOf(topic).has(source) ? source : undefined;
   }
 
   /**
@@ -1872,126 +1512,6 @@ export class WebRoom {
   }
 
   /**
-   * Accept the daemon's read-only view of the repository a topic's directory sits in. A facade
-   * like the panels above: the git commands run on the machine the agent runs on, through
-   * `ConversationRegistry.workspaceForRef`, so this side never assumes the daemon's own filesystem.
-   */
-  useGitPanel(panel: GitPanel): void {
-    this.gitPanel = panel;
-  }
-
-  /** One comparison's change list, for the git window. */
-  async gitStatus(topic: string, mode: GitMode, base?: string): Promise<GitStatusResult> {
-    if (!this.gitPanel) return { ok: false, reason: 'error', text: 'This daemon offers no git window.' };
-    if (!this.topics.has(topic)) return { ok: false, reason: 'error', text: 'No such topic.' };
-    return this.gitPanel.status(this.conversation(topic), mode, base);
-  }
-
-  /** One changed file's two sides and patch, for the git window's diff. */
-  async gitFile(topic: string, mode: GitMode, base: string | undefined, path: string): Promise<GitFileResult> {
-    if (!this.gitPanel) return { ok: false, text: 'This daemon offers no git window.' };
-    if (!this.topics.has(topic)) return { ok: false, text: 'No such topic.' };
-    return this.gitPanel.file(this.conversation(topic), mode, base, path);
-  }
-
-  /** The branches a base may name, for the git window's picker. */
-  async gitBranches(topic: string): Promise<GitBranchesResult> {
-    if (!this.gitPanel) return { ok: false, text: 'This daemon offers no git window.' };
-    if (!this.topics.has(topic)) return { ok: false, text: 'No such topic.' };
-    return this.gitPanel.branches(this.conversation(topic));
-  }
-
-  /** One page of the repository's history, newest first. */
-  async gitLog(topic: string, skip: number): Promise<GitLogResult> {
-    if (!this.gitPanel) return { ok: false, reason: 'error', text: 'This daemon offers no git window.' };
-    if (!this.topics.has(topic)) return { ok: false, reason: 'error', text: 'No such topic.' };
-    return this.gitPanel.log(this.conversation(topic), skip);
-  }
-
-  /** One commit and the files it changed. */
-  async gitCommit(topic: string, sha: string): Promise<GitCommitResult> {
-    if (!this.gitPanel) return { ok: false, reason: 'error', text: 'This daemon offers no git window.' };
-    if (!this.topics.has(topic)) return { ok: false, reason: 'error', text: 'No such topic.' };
-    return this.gitPanel.commit(this.conversation(topic), sha);
-  }
-
-  /** One file of one commit, from its parent's version to the commit's. */
-  async gitCommitFile(topic: string, sha: string, path: string): Promise<GitFileResult> {
-    if (!this.gitPanel) return { ok: false, text: 'This daemon offers no git window.' };
-    if (!this.topics.has(topic)) return { ok: false, text: 'No such topic.' };
-    return this.gitPanel.commitFile(this.conversation(topic), sha, path);
-  }
-
-  /** Every task, for the panel. `enabled: false` when the daemon offered none (a test daemon). */
-  schedules(): { enabled: boolean; tasks: SchedulePanelTask[]; archived?: { count: number; names: SchedulePanelTaskName[] } } {
-    const panel = this.schedulePanel;
-    if (!panel) return { enabled: false, tasks: [] };
-    const tasks = panel.list();
-    if (!panel.archive) return { enabled: true, tasks };
-    // The archive grows for months; the page only needs the names its own topics' groups go by.
-    const ids = new Set(this.topics.list().flatMap((t) => t.task ?? []));
-    const names = [...ids].flatMap((id) => panel.archive?.name(id) ?? []);
-    return { enabled: true, tasks, archived: { count: panel.archive.count(), names } };
-  }
-
-  /** A page of the archived tasks, for the panel's last group. */
-  scheduleArchive(offset: number): { count: number; tasks: SchedulePanelTask[] } {
-    const archive = this.schedulePanel?.archive;
-    return archive ? { count: archive.count(), tasks: archive.page(offset) } : { count: 0, tasks: [] };
-  }
-
-  /** Carry out one action on a task, with the fresh list when it worked. */
-  scheduleOp(id: string, action: SchedulePanelAction, tags?: string[]): SchedulePanelResult {
-    if (!this.schedulePanel) return { ok: false, error: 'scheduled tasks are not enabled in this daemon' };
-    return this.schedulePanel.op(id, action, tags);
-  }
-
-  /** One task's page, or why there is none. */
-  scheduleDetail(id: string): { ok: true; detail: SchedulePanelTaskDetail } | { ok: false; error: string } {
-    if (!this.schedulePanel) return { ok: false, error: 'scheduled tasks are not enabled in this daemon' };
-    const detail = this.schedulePanel.detail(id);
-    return detail ? { ok: true, detail: withPromptHtml(detail) } : { ok: false, error: `no scheduled task #${id}` };
-  }
-
-  /** One bash run's full log file, looked up by task id and recorded log stamp. */
-  scheduleLog(id: string, stamp: string): SchedulePanelLogResult {
-    if (!this.schedulePanel?.log) {
-      return { ok: false, status: 404, error: 'scheduled task logs are not enabled in this daemon' };
-    }
-    return this.schedulePanel.log(id, stamp);
-  }
-
-  /**
-   * Change a task in place, with its page and the list as they are after the change. A `target`
-   * naming one of this page's topics becomes that topic's lane here, where the lanes are known.
-   */
-  async scheduleEdit(
-    id: string,
-    edit: Omit<SchedulePanelEdit, 'target'> & { target?: ScheduleTargetRequest }
-  ): Promise<SchedulePanelDetailResult> {
-    if (!this.schedulePanel) return { ok: false, error: 'scheduled tasks are not enabled in this daemon' };
-    const { target, ...rest } = edit;
-    if (target === undefined) return withPromptHtmlResult(await this.schedulePanel.edit(id, rest));
-    const to = this.scheduleTarget(target);
-    if (!to.ok) return to;
-    return withPromptHtmlResult(await this.schedulePanel.edit(id, { ...rest, target: to.target }));
-  }
-
-  /** What the task form offers: the daemon's agents, machines, places and defaults. */
-  scheduleForm(): { ok: true; form: SchedulePanelFormContext } | { ok: false; error: string } {
-    if (!this.schedulePanel) return { ok: false, error: 'scheduled tasks are not enabled in this daemon' };
-    return { ok: true, form: this.schedulePanel.form() };
-  }
-
-  /** Register a task from the form, answering with its page and the list. */
-  async scheduleAdd(task: Omit<SchedulePanelNew, 'target'> & { target: ScheduleTargetRequest }): Promise<SchedulePanelDetailResult> {
-    if (!this.schedulePanel) return { ok: false, error: 'scheduled tasks are not enabled in this daemon' };
-    const to = this.scheduleTarget(task.target);
-    if (!to.ok) return to;
-    return withPromptHtmlResult(await this.schedulePanel.add({ ...task, target: to.target }));
-  }
-
-  /**
    * The page's "Posts to" as the `<instance>:<channel>/<thread>` id `--channel` takes. A topic is a
    * lane of this instance's one channel; one this page no longer has is refused here, by name,
    * rather than becoming a target nobody can read.
@@ -2000,203 +1520,6 @@ export class WebRoom {
     if ('channel' in target) return { ok: true, target: target.channel };
     if (!this.topics.has(target.topic)) return { ok: false, error: 'That topic is not on this page any more; pick another.' };
     return { ok: true, target: formatTarget(this.instance.id, { channel: CHANNEL, thread: target.topic }) };
-  }
-
-  /**
-   * Accept the daemon's managed skills and every operation on them, which the page draws in a
-   * window of its own rather than as a chat command.
-   *
-   * A facade, like the schedule panel above: every write is `daemon/skills-store.ts`'s, so the
-   * page gets the same name/path validation, the same version guard on `patch`, the same
-   * commit per change, and the same archive-instead-of-delete as `fleetherd skills`.
-   */
-  useSkillsPanel(panel: SkillsPanel): void {
-    this.skillsPanel = panel;
-  }
-
-  /** Every managed skill, for the page. `enabled: false` when the daemon offered none. */
-  skills(): { enabled: boolean; skills: SkillPanelEntry[]; agents?: string[] } {
-    if (!this.skillsPanel) return { enabled: false, skills: [] };
-    const agents = this.skillsPanel.agents?.();
-    return {
-      enabled: true,
-      skills: this.skillsPanel.list(),
-      ...(agents ? { agents } : {}),
-    };
-  }
-
-  /**
-   * The searches of the library worth a look, for the notifications view. A route of its own so
-   * the page can poll it without reading every skill.
-   */
-  skillSearches(): { enabled: boolean; searches?: SkillPanelSearches } {
-    if (!this.skillsPanel) return { enabled: false };
-    const searches = this.skillsPanel.searches?.();
-    return { enabled: true, ...(searches ? { searches } : {}) };
-  }
-
-  /** Carry out one skills operation, with the fresh list (and detail, for `show`). */
-  async skillOp(op: SkillPanelOp): Promise<SkillPanelResult> {
-    if (!this.skillsPanel) return { ok: false, error: 'skills are not enabled in this daemon' };
-    return this.skillsPanel.op(op);
-  }
-
-  /**
-   * Accept the conversation library, for the history page.
-   *
-   * A facade like the panels above, and read-only: the library is written as
-   * turns happen, and nothing the page sends adds, changes or deletes a row. A topic cleared from
-   * the switcher is still in here — that is the point of the page — but the only way back into one
-   * is a topic this instance still lists, which `session.topic` carries.
-   */
-  useHistoryPanel(panel: HistoryPanel): void {
-    this.historyPanel = panel;
-  }
-
-  /** One page of every conversation the library holds. `enabled: false` when the daemon has none. */
-  historyPage(opts: { before?: string; limit?: number } = {}): HistoryPanelPage {
-    if (!this.historyPanel) return { enabled: false, sessions: [] };
-    return this.historyPanel.list(opts);
-  }
-
-  /** Keyword matches across the library. */
-  historySearch(query: string): { enabled: boolean; hits: HistoryPanelHit[]; more?: boolean } {
-    if (!this.historyPanel) return { enabled: false, hits: [] };
-    return { enabled: true, ...this.historyPanel.search(query) };
-  }
-
-  /**
-   * One conversation whole, drawn as a topic is (`historyMessages`). The store's own sentence is
-   * thrown for an id that names none.
-   */
-  historyRead(id: number): WebHistoryRead {
-    return drawnRead(this.library().read(id));
-  }
-
-  /** The same for what was said in a topic, whether or not it is still listed; undefined when nothing was recorded there. */
-  historyReadTopic(topicId: string): WebHistoryRead | undefined {
-    const read = this.library().readTopic(this.conversation(topicId));
-    return read && drawnRead(read);
-  }
-
-  hasHistory(): boolean {
-    return this.historyPanel !== null;
-  }
-
-  private library(): HistoryPanel {
-    if (!this.historyPanel) throw new Error('the conversation library is not enabled in this daemon');
-    return this.historyPanel;
-  }
-
-  /**
-   * Accept the daemon's file window: the machines and their roots, and list, read, write, create,
-   * rename, delete and search on one of them (`daemon/file-panel.ts`).
-   *
-   * A facade, and the one panel here that writes: every request is aimed at a topic or a machine,
-   * and every path is resolved and fenced by the daemon against what that target may reach, so the
-   * page cannot name a file outside it however it spells the path. A machine target carries every
-   * topic this room has: their working directories are part of that machine's reach.
-   */
-  useFilesPanel(panel: FilesPanel): void {
-    this.filesPanel = panel;
-  }
-
-  /** The file window's bookmarks, kept beside the topic list (index.ts). */
-  useBookmarks(store: BookmarkStore): void {
-    this.bookmarks = store;
-  }
-
-  /**
-   * The panel and the target a selector names, or the sentence for why there is none: the files
-   * off, or no such topic — the same shape for both, because the page can do nothing about either.
-   */
-  private filesAim(sel: FilesSelector): { panel: FilesPanel; target: FilesTarget } | { ok: false; error: string } {
-    const panel = this.filesPanel;
-    if (!panel) return { ok: false, error: 'the file window is turned off in this daemon' };
-    if ('host' in sel) {
-      return { panel, target: { kind: 'host', host: sel.host, topics: this.topics.list().map((t) => this.conversation(t.id)) } };
-    }
-    if (!this.topics.has(sel.topic)) return { ok: false, error: `no such topic: ${sel.topic}` };
-    return { panel, target: { kind: 'topic', ref: this.conversation(sel.topic) } };
-  }
-
-  /** Every machine with something reachable, its topic roots labelled with those topics' titles. */
-  async filesHosts(): Promise<FilesPanelHostsResult> {
-    if (!this.filesPanel) return { ok: false, error: 'the file window is turned off in this daemon' };
-    return this.filesPanel.hosts(this.topics.list().map((t) => ({ ref: this.conversation(t.id), title: t.title })));
-  }
-
-  async filesList(sel: FilesSelector, path: string): Promise<FilesPanelListResult> {
-    const aim = this.filesAim(sel);
-    return 'target' in aim ? aim.panel.list(aim.target, path) : aim;
-  }
-
-  async filesRead(sel: FilesSelector, path: string, preview = false): Promise<FilesPanelReadResult> {
-    const aim = this.filesAim(sel);
-    return 'target' in aim ? aim.panel.read(aim.target, path, { preview }) : aim;
-  }
-
-  async filesWrite(
-    sel: FilesSelector,
-    path: string,
-    text: string,
-    expect: { mtimeMs?: number; size?: number; sha256?: string; missing?: boolean; force?: boolean }
-  ): Promise<FilesPanelWriteResult> {
-    const aim = this.filesAim(sel);
-    return 'target' in aim ? aim.panel.write(aim.target, path, text, expect) : aim;
-  }
-
-  async filesCreate(sel: FilesSelector, path: string, dir: boolean): Promise<FilesPanelCreateResult> {
-    const aim = this.filesAim(sel);
-    return 'target' in aim ? aim.panel.create(aim.target, path, dir) : aim;
-  }
-
-  async filesRename(sel: FilesSelector, from: string, to: string): Promise<FilesPanelRenameResult> {
-    const aim = this.filesAim(sel);
-    if (!('target' in aim)) return aim;
-    const r = await aim.panel.rename(aim.target, from, to);
-    if (r.ok && 'host' in sel) this.bookmarks.moved(sel.host, from, r.path);
-    return r;
-  }
-
-  async filesRemove(sel: FilesSelector, path: string): Promise<FilesPanelRemoveResult> {
-    const aim = this.filesAim(sel);
-    if (!('target' in aim)) return aim;
-    const r = await aim.panel.remove(aim.target, path);
-    if (r.ok && 'host' in sel) this.bookmarks.gone(sel.host, path);
-    return r;
-  }
-
-  /** The most an upload's body may be, for the server to stop reading at. 0 with no panel. */
-  filesMaxTransfer(): number {
-    return this.filesPanel?.maxTransferBytes ?? 0;
-  }
-
-  async filesUpload(sel: FilesSelector, path: string, data: Uint8Array, overwrite: boolean): Promise<FilesPanelUploadResult> {
-    const aim = this.filesAim(sel);
-    return 'target' in aim ? aim.panel.upload(aim.target, path, data, overwrite ? { overwrite } : {}) : aim;
-  }
-
-  async filesDownload(sel: FilesSelector, path: string): Promise<FilesPanelDownloadResult> {
-    const aim = this.filesAim(sel);
-    return 'target' in aim ? aim.panel.download(aim.target, path) : aim;
-  }
-
-  async filesSearch(
-    sel: FilesSelector,
-    query: string,
-    under?: string
-  ): Promise<FilesPanelSearchResult | { ok: false; error: string }> {
-    const aim = this.filesAim(sel);
-    return 'target' in aim ? aim.panel.search(aim.target, query, under) : aim;
-  }
-
-  filesBookmarks(): FilesPanelBookmarksResult {
-    return this.bookmarks.list();
-  }
-
-  filesBookmark(op: BookmarkOp): FilesPanelBookmarksResult {
-    return this.bookmarks.apply(op);
   }
 
   /**
@@ -3528,208 +2851,13 @@ export class WebRoom {
     return rec ? materialize(rec).html : '';
   }
 
-  /**
-   * Register a file, and return the page-relative URL that serves it.
-   *
-   * The path never reaches the browser and the browser never names one: it gets an opaque
-   * token this map alone can resolve. Relative (`f/<token>`, no leading slash) so the page
-   * works unchanged when a reverse proxy mounts it under a sub-path.
-   *
-   * `upload` marks a file this room wrote itself (see `submit`, `publishCopy`): the download waits
-   * for its write, and when the table lets it go nothing else can reach it, so it is deleted then.
-   * A path published without it is someone else's and is never touched. Only the first kind is kept
-   * across a restart (`useDownloads`).
-   */
-  publish(path: string, name: string, upload?: { ready: Promise<void> }, quiet = false): string {
-    if (this.downloads.size >= MAX_DOWNLOADS) this.evictOldest();
-    const token = randomUUID().replace(/-/g, '');
-    this.downloads.set(token, { path, name, ...(upload ? { ready: upload.ready, owned: true, at: Date.now() } : {}), ...(quiet ? { quiet } : {}) });
-    if (upload) this.keepDownloads();
-    return `f/${token}`;
-  }
-
-  /** Let the oldest entry go, a quiet run's log before any other. */
-  private evictOldest(): void {
-    const oldest = this.oldestQuietFile() ?? this.downloads.keys().next().value;
-    if (oldest !== undefined) this.unpublish(oldest);
-  }
-
-  private oldestQuietFile(): string | undefined {
-    for (const [token, d] of this.downloads) if (d.quiet) return token;
-    return undefined;
-  }
-
-  /** The files a quiet run left go with its topic: nothing else shows them, and the task keeps its log. */
-  private dropFilesOf(topicId: string): void {
-    const summary = this.summaries.get(topicId);
-    if (!summary) return;
-    for (const token of summary.fileTokens.keys()) {
-      if (this.downloads.get(token)?.quiet) this.unpublish(token);
-    }
-  }
-
-  /** Take an entry out of the table, deleting its file when it is ours. */
-  private unpublish(token: string): void {
-    const gone = this.downloads.get(token);
-    this.downloads.delete(token);
-    if (!gone?.owned) return;
-    void (gone.ready ?? Promise.resolve()).then(() => this.uploads?.discard(gone.path));
-    this.keepDownloads();
-  }
-
-  /**
-   * Publish a file the agent sent, from a copy taken now rather than from where it lies.
-   *
-   * Every other platform uploads the bytes inside `sendFile`; this one reads them when someone
-   * clicks, which can be days later, and by then the path may name nothing. It names nothing at
-   * once for an agent on a remote host: the daemon fetches that file into a temporary one and
-   * removes it as soon as `sendFile` returns (`daemon.ts` sendAgentFile), so every such link was a
-   * 404 — which a browser following a `download` link saves as `<token>.json`. A local agent's
-   * `/tmp` is no better, and a report rewritten since would be served as its newer self. So the copy
-   * is complete before this resolves, and like an upload it is deleted when the table lets it go.
-   *
-   * Without a store (a test that does not care) the path itself is published, as before.
-   *
-   * `quiet`: the log of a run nobody is told of. It takes no other file's place: undefined where the
-   * table is full of them.
-   */
-  async publishCopy(path: string, name: string): Promise<string>;
-  async publishCopy(path: string, name: string, quiet: boolean): Promise<string | undefined>;
-  async publishCopy(path: string, name: string, quiet = false): Promise<string | undefined> {
-    const noRoom = (): boolean => quiet && this.downloads.size >= MAX_DOWNLOADS && this.oldestQuietFile() === undefined;
-    if (noRoom()) return undefined;
-    const store = this.uploads;
-    if (!store) return this.publish(path, name, undefined, quiet);
-    const copy = await store.copy(path);
-    if (!noRoom()) return this.publish(copy, name, { ready: Promise.resolve() }, quiet);
-    store.discard(copy);
-    return undefined;
-  }
-
-  resolveDownload(token: string): Download | undefined {
-    return this.downloads.get(token);
-  }
-
-  /**
-   * The published file `token` names, for whoever acts from `topicId`: only when that topic, a
-   * topic it sits under, or one opened under it shows the file. Tokens are global to this page, so
-   * without this an agent holding any link (another topic's, a log line's) could read a file no
-   * conversation of its own showed.
-   */
-  publishedIn(topicId: string, token: string): Download | undefined {
-    const entry = this.downloads.get(token);
-    if (!entry) return undefined;
-    const seen = new Set<string>();
-    for (let t = this.parentOf(topicId); t !== undefined && !seen.has(t); t = this.parentOf(t)) {
-      seen.add(t);
-      if (this.shows(t, token)) return entry;
-    }
-    const queue = [topicId];
-    for (let t = queue.shift(); t !== undefined; t = queue.shift()) {
-      if (seen.has(t)) continue;
-      seen.add(t);
-      if (this.shows(t, token)) return entry;
-      queue.push(...this.childrenOf(t));
-    }
-    return undefined;
-  }
-
-  /**
-   * Whether a topic shows a published file: as a file the gateway posted there, or in a message the
-   * person wrote (a picture they sent, a link they pasted). Never by an agent's own text — an agent
-   * that printed a token it learned elsewhere would otherwise grant itself that file.
-   */
-  private shows(topicId: string, token: string): boolean {
-    return summaryShowsToken(this.summaries.get(topicId), token);
-  }
-
-  /**
-   * Where the page fetches a published file rendered for reading: the same token, under the route
-   * that renders it (`server.ts` `view`) instead of the one that hands over the bytes. Here because
-   * this is where `f/<token>` is minted.
-   */
-  viewUrl(url: string): string {
-    return url.replace(/^f\//, 'view/');
-  }
-
-  useUploads(store: UploadStore): void {
-    this.uploads = store;
-  }
-
-  /**
-   * Take the kept download table back, and keep it from here on.
-   *
-   * Called once, AFTER `useUploads` and `useTranscripts`: a kept file no restored message shows is
-   * deleted through the upload store, so called first it would delete every one. Survivors give their
-   * restored messages the reader back (`file.view`, which `parseKept` never restores).
-   */
-  useDownloads(store: DownloadStore): void {
-    this.downloadStore = store;
-    const kept = store.load();
-    const shown = this.shownTokens(kept.map((k) => k.token));
-    const quiet = this.quietFiles();
-    let unshown = 0;
-    let over = 0;
-    for (const k of kept) {
-      // The store never hands one over twice; a second entry is not a reason to delete a file.
-      if (this.downloads.has(k.token)) continue;
-      // Not while the topic list is incomplete: the message showing it may be in a transcript nothing named.
-      // Nor while a damaged table is being repaired: the token beside the file may be the mistake.
-      if (this.topics.complete && store.intact() && !shown.has(k.token)) {
-        this.uploads?.discard(k.path);
-        unshown += 1;
-        continue;
-      }
-      this.downloads.set(k.token, { path: k.path, name: k.name, owned: true, at: k.at, ...(quiet.has(k.token) ? { quiet: true } : {}) });
-    }
-    while (this.downloads.size > MAX_DOWNLOADS) {
-      this.evictOldest();
-      over += 1;
-    }
-    this.restoreViews();
-    if (unshown + over > 0) {
-      console.log(
-        `[webui] "${this.instance.id}": kept ${this.downloads.size} file(s) from the last run; let go of ${unshown} no message shows` +
-          (over ? ` and ${over} past the ${MAX_DOWNLOADS}-file table` : '')
-      );
-    }
-    // Written back once whatever happened, so the file matches the table this run starts with.
-    this.writeDownloads();
-  }
-
-  /**
-   * Of `tokens`, those some message in some topic shows: `showsToken`'s rule, in one pass over every
-   * message rather than one per token — a restart can hold 200 topics of 1000 messages each.
-   */
-  private shownTokens(tokens: string[]): Set<string> {
-    const shown = new Set<string>();
-    if (tokens.length === 0) return shown;
-    for (const token of tokens) {
-      for (const summary of this.summaries.values()) {
-        if (summaryShowsToken(summary, token)) {
-          shown.add(token);
-          break;
-        }
-      }
-    }
-    return shown;
-  }
-
-  private quietFiles(): Set<string> {
-    const out = new Set<string>();
-    for (const summary of this.summaries.values()) {
-      for (const token of summary.quietFileTokens.keys()) out.add(token);
-    }
-    return out;
-  }
-
   /** Give the reader back to every restored message whose file the table still serves. */
   private restoreViews(): void {
     for (const [topicId, summary] of this.summaries) {
       if (summary.fileTokens.size === 0) continue;
       let hasDownload = false;
       for (const token of summary.fileTokens.keys()) {
-        if (this.downloads.has(token)) {
+        if (this.downloadTable.downloads.has(token)) {
           hasDownload = true;
           break;
         }
@@ -3744,26 +2872,9 @@ export class WebRoom {
     for (const s of room.stored.values()) {
       const f = s.msg.file;
       if (!f?.url.startsWith('f/') || f.view || readableKind(f.name) === undefined) continue;
-      if (!this.downloads.has(f.url.slice(2))) continue;
-      s.msg = { ...s.msg, file: { ...f, view: this.viewUrl(f.url) } };
+      if (!this.downloadTable.downloads.has(f.url.slice(2))) continue;
+      s.msg = { ...s.msg, file: { ...f, view: this.downloadTable.viewUrl(f.url) } };
     }
-  }
-
-  /** Note that the owned part of the table changed; it is written within `DOWNLOADS_KEEP_MS`. */
-  private keepDownloads(): void {
-    if (!this.downloadStore || this.downloadsTimer) return;
-    this.downloadsTimer = setTimeout(() => this.writeDownloads(), DOWNLOADS_KEEP_MS);
-    this.downloadsTimer.unref();
-  }
-
-  private writeDownloads(): void {
-    if (this.downloadsTimer) clearTimeout(this.downloadsTimer);
-    this.downloadsTimer = null;
-    const entries: KeptDownload[] = [];
-    for (const [token, d] of this.downloads) {
-      if (d.owned && d.at !== undefined) entries.push({ token, path: d.path, name: d.name, at: d.at });
-    }
-    this.downloadStore?.save(entries);
   }
 
   /**
@@ -4038,7 +3149,7 @@ export class WebRoom {
     this.idleTimer = null;
     for (const [topicId, room] of this.rooms) this.flush(room, topicId);
     this.writeKept(true);
-    if (this.downloadsTimer) this.writeDownloads();
+    if (this.downloadTable.downloadsTimer) this.downloadTable.writeDownloads();
     this.topics.save();
     if (this.liveTimer) clearInterval(this.liveTimer);
     this.liveTimer = null;
@@ -4171,12 +3282,12 @@ export class WebRoom {
 
   /** The files this page serves that a person's text links to, each once. A link it no longer serves stays words. */
   private linkedFiles(text: string): NonNullable<InboundMessage['attachments']> {
-    const tokens = linkedTokens(text).filter((t) => this.downloads.has(t));
+    const tokens = linkedTokens(text).filter((t) => this.downloadTable.downloads.has(t));
     if (tokens.length > MAX_LINKED_FILES) {
       console.warn(`[webui] "${this.instance.id}": a message links to ${tokens.length} files; only the first ${MAX_LINKED_FILES} go with it`);
     }
     return tokens.slice(0, MAX_LINKED_FILES).map((token) => {
-      const { name } = this.downloads.get(token)!;
+      const { name } = this.downloadTable.downloads.get(token)!;
       return { type: inlineImageType(name) ? 'image' : 'file', url: `f/${token}`, name };
     });
   }
@@ -4266,13 +3377,13 @@ export class WebRoom {
    * a name, as before.
    */
   private keepPictures(files: NonNullable<SendRequest['files']>): Array<{ name: string; url: string }> {
-    const store = this.uploads;
+    const store = this.downloadTable.uploads;
     if (!store) return [];
     return files
       .filter((f) => inlineImageType(f.name) !== undefined)
       .map((f) => {
         const { path, ready } = store.save(f.name, f.data);
-        return { name: f.name, url: this.publish(path, f.name, { ready }) };
+        return { name: f.name, url: this.downloadTable.publish(path, f.name, { ready }) };
       });
   }
   private roomOf(topicId: string): Room {
@@ -4416,111 +3527,6 @@ const MAX_SETTLED_SHOWN = 20;
 /** How many background tasks the daemon last said are still going in a room. */
 function liveTasksOf(room: Room | undefined): number {
   return room?.bg?.tasks.length ?? 0;
-}
-
-export function operatorStage(t: Pick<Topic, 'stage' | 'parent'>): TopicStage {
-  const stage = t.stage ?? 'idle';
-  return t.parent !== undefined && stage !== 'answer' && needsPerson(stage) ? 'idle' : stage;
-}
-
-type Standing = Pick<Topic, 'line' | 'asks' | 'decide'> & { stage: TopicStage };
-
-interface PendingAsk {
-  permission: boolean;
-  form: boolean;
-  text: string;
-  /** The options to pick from, or the names of what a form has filled in. */
-  wants: string;
-}
-
-/** How long a notification's body may be: what a phone shows of one unfolded. */
-const NOTICE_CHARS = 240;
-
-function oneLine(text: string): string {
-  return failureLine(text, NOTICE_CHARS);
-}
-
-/** Whether anything below a topic is still at work or waiting on the operator. */
-function busyBelow(id: string, topics: readonly Topic[], seen = new Set([id])): boolean {
-  return topics.some((t) => {
-    if (t.parent !== id || seen.has(t.id)) return false;
-    seen.add(t.id);
-    return Boolean(t.running || t.asking || t.bg) || busyBelow(t.id, topics, seen);
-  });
-}
-
-/**
- * Whether a topic is still worth a notification once NOTIFY_GRACE_MS is up. A proposal read
- * meanwhile keeps its place in the list and says no more; a reply given while the sub-agents under
- * it still run is not the end of anything, and the turn their reports start will notify.
- */
-function worthNotifying(t: Topic, topics: readonly Topic[]): boolean {
-  const stage = operatorStage(t);
-  if (stage === 'decide') return (t.seenAt ?? 0) < (t.outcome?.at ?? 0);
-  if (stage === 'review') return !busyBelow(t.id, topics);
-  return needsPerson(stage);
-}
-
-/**
- * What a notification says: the title names what is asked of the person and where, the body is the
- * thing itself. No buttons on any of them, and a permission request above all: approving a command
- * takes the card that shows it whole.
- */
-export function noticeOf(
-  t: Pick<Topic, 'title' | 'parent' | 'stage' | 'line' | 'outcome'>,
-  ask: PendingAsk | undefined,
-  locale: Locale = 'en'
-): Pick<TopicNotice, 'title' | 'body'> {
-  const titled = (key: Parameters<typeof tSettings>[1]): string => tSettings(locale, key, { topic: t.title || 'Untitled' });
-  switch (operatorStage(t)) {
-    case 'answer': {
-      // No message asks it: an iteration's question or its pause, which only its row says.
-      if (!ask) return { title: titled('push.decide'), body: oneLine(t.line ?? '') };
-      if (ask.permission) return { title: titled('push.permission'), body: ask.text };
-      return { title: titled(ask.form ? 'push.form' : 'push.question'), body: oneLine(`${ask.text}${ask.wants ? ` (${ask.wants})` : ''}`) };
-    }
-    case 'decide':
-      return { title: titled('push.decide'), body: t.line ?? '' };
-    case 'failed': {
-      const reason = t.outcome?.reason;
-      const named = reason && reason !== 'other' ? describeFailureReason(reason, locale) : t.line;
-      return { title: titled('push.failed'), body: named ?? '' };
-    }
-    default:
-      return { title: titled('push.finished'), body: t.line ?? '' };
-  }
-}
-
-/**
- * Whether a button id belongs to an operator control menu rather than a question.
- *
- * Menus opened by the operator (/cd, /model, /effort, /agent, /setting, scheduled tasks,
- * and command pickers) are controls for their own next step, not questions blocking the agent.
- * So are a failed turn's Retry buttons: the topic is already listed as failed, and reading it as a
- * question would say the agent is waiting on an answer when nothing is running at all.
- */
-export function isControlMenuButton(id: string): boolean {
-  return (
-    parseWorkdirButtonId(id) !== null ||
-    parseModelButtonId(id) !== null ||
-    parseEffortButtonId(id) !== null ||
-    parseAgentButtonId(id) !== null ||
-    parseSettingButtonId(id) !== null ||
-    parseScheduleButtonId(id) !== null ||
-    parsePickButtonId(id) !== null ||
-    parseRetryButtonId(id) !== null
-  );
-}
-
-/**
- * Whether a message is an operator control menu rather than a question.
- *
- * Fails safe: when buttons are present, every button must be a recognized control menu button,
- * even on a settings screen message. An ask or unrecognized button treats the message as a question.
- */
-export function isControlMenu(msg: WebMessage): boolean {
-  if (msg.buttons.length === 0) return msg.settings !== undefined || msg.workdir !== undefined;
-  return msg.buttons.every((b) => isControlMenuButton(b.id));
 }
 
 /** Build a `TranscriptSummary` from `Kept[]` using the same last-write-wins id deduplication as `room.stored`. */
@@ -4671,115 +3677,6 @@ function flagsOf(topics: Topic[]): string {
         `${t.id}${t.live ? 'L' : ''}${t.asking ? 'A' : ''}${t.running ? 'R' : ''}${t.dir ? `@${t.dir.host ?? ''}:${t.dir.path}` : ''}${t.agent ? `=${t.agent.id}${t.agent.canFork === false ? '!f' : t.agent.canFork === true ? '+f' : ''}${t.agent.reconnect ? '+r' : ''}` : ''}`
     )
     .join(',');
-}
-
-const UNESCAPES: Readonly<Record<string, string>> = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'" };
-
-/** `escapeHtml` undone, for a name read back out of html this file wrote. */
-function unescapeHtml(text: string): string {
-  return text.replace(/&(?:amp|lt|gt|quot|#39);/g, (e) => UNESCAPES[e] ?? e);
-}
-
-type FilesOf = NonNullable<InboundMessage['attachments']>;
-
-/** A text without its links to those of `files` it brought by link (`WebRoom.linkedFiles`). */
-function unlinked(text: string, files: FilesOf): string {
-  return withoutLinks(text, (token) => files.find((f) => f.url === `f/${token}`)?.name);
-}
-
-/** What the page shows of a message. A command is shown as typed: `/btw` hands its links on as words. */
-const shownText = (text: string, files: FilesOf): string => (text.trimStart().startsWith('/') ? text : unlinked(text, files));
-
-/** What a topic is named by: nobody knows a file by its link. */
-const titleText = (text: string, files: FilesOf): string => shownText(text, files) || (text.trim() ? files.map((f) => f.name ?? '').join(' ') : '');
-
-function filesNote(all: number, linked: number): string {
-  if (all === 0) return '';
-  return ` (+${all} file${all === 1 ? '' : 's'}${linked > 0 ? `, ${linked} by link` : ''})`;
-}
-
-/**
- * The files a message shows, as `fetch-messages` lists attachments: the one an agent sent, and the
- * pictures the person sent (`keepPictures`, drawn by `renderBody` as `img.shot`). Their URLs are the
- * page-relative `f/<token>` the page itself uses — reachable only through the page's login, which is
- * why `fetch-file` exists.
- */
-function publishedFiles(msg: WebMessage): NonNullable<InboundMessage['attachments']> {
-  const out: NonNullable<InboundMessage['attachments']> = [];
-  if (msg.file) out.push({ type: msg.file.image ? 'image' : 'file', url: msg.file.url, name: msg.file.name });
-  for (const m of msg.html.matchAll(/<img class="shot" src="(f\/[0-9a-f]{32})" alt="([^"]*)"/g)) {
-    out.push({ type: 'image', url: m[1]!, name: unescapeHtml(m[2]!) });
-  }
-  return out;
-}
-
-/** A browser upload, as the attachment pipeline wants it. */
-function toAttachment(file: { name: string; mime: string; data: string }): NonNullable<InboundMessage['attachments']>[number] {
-  return {
-    // `audio` for the page's own voice recordings (and any uploaded audio file): it is what makes a
-    // recording sent on its own a voice message the daemon transcribes (see core/voice.ts).
-    type: file.mime.startsWith('image/') ? 'image' : file.mime.startsWith('audio/') ? 'audio' : 'file',
-    // A `data:` URL, the shape `adapter-telegram` already hands over for every inbound photo —
-    // so `daemon/attachment-io.ts` has a branch for it, and the SSRF guard it would otherwise
-    // apply has nothing to act on (no host to resolve, no request to make). Writing the bytes
-    // to a temp file and passing `file://` was the obvious alternative and is refused outright
-    // by that same guard, which admits http(s) only.
-    url: `data:${file.mime || 'application/octet-stream'};base64,${file.data}`,
-    name: file.name,
-    ...(file.mime ? { mime: file.mime } : {}),
-  };
-}
-
-/**
- * The operator's own message: their text verbatim, the pictures they sent, and a line naming
- * whatever they attached.
- *
- * Verbatim, NOT through `renderWebMarkdown` the way the agent's side is. What the operator
- * typed is a prompt, and a prompt is the one text on this page whose exact characters matter:
- * it is what the agent received, and this echo is where you check that. Rendering it swallowed
- * the difference — a list written "1. … 2. …" and interrupted by a line the parser did not read
- * as an item came back "1. … 1. …", so the transcript disagreed with the compose box about what
- * had been sent. Every other platform in this directory shows the user's own message as their
- * client typed it; this is that same behaviour, arrived at from a bug report.
- *
- * `escapeHtml` still runs, and must: verbatim means the characters, not the markup.
- *
- * A picture is an `img.shot` — the class the page already opens full-screen on a tap and hides
- * when it 404s — and its name chip stays below it either way. That chip is what is left once the
- * download table forgets the file or a restart empties it, exactly as with a picture the agent sent.
- */
-function renderBody(
-  text: string,
-  attachments: ReadonlyArray<{ name?: string }>,
-  shots: ReadonlyArray<{ name: string; url: string }> = []
-): string {
-  const body = `<div class="raw">${escapeHtml(text)}</div>`;
-  if (attachments.length === 0) return body;
-  const pictures = shots.length
-    ? `<div class="shots">${shots
-        .map((s) => `<img class="shot" src="${escapeHtml(s.url)}" alt="${escapeHtml(s.name)}" loading="lazy">`)
-        .join('')}</div>`
-    : '';
-  const names = attachments.map((a) => `<span class="chip">${escapeHtml(a.name ?? 'file')}</span>`).join('');
-  return `${body}${pictures}<div class="files">${names}</div>`;
-}
-
-/** One agent's starting folder, listed afresh; undefined when it failed or took past `LAUNCH_LIST_WAIT_MS`. */
-async function listRoot(
-  browse: (ref: ConversationRef, opts: { agent: string; atRoot: true; refresh: true }) => Promise<WorkdirBrowseResult>,
-  ref: ConversationRef,
-  agent: string
-): Promise<WorkdirScreen | undefined> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<undefined>((resolve) => {
-    timer = setTimeout(() => resolve(undefined), LAUNCH_LIST_WAIT_MS);
-  });
-  try {
-    const res = await Promise.race([browse(ref, { agent, atRoot: true, refresh: true }).catch(() => undefined), late]);
-    return res?.ok && !res.screen.error ? res.screen : undefined;
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 export { inlineImageType } from './file-kinds.js';

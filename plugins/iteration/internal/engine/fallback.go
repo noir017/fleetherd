@@ -224,6 +224,7 @@ func (e *Engine) notLanded(ctx context.Context, it store.Iteration, reason strin
 	})
 	if changed {
 		e.changed(it.ID)
+		e.Wake(it.ID)
 	}
 	return err
 }

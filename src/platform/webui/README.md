@@ -44,25 +44,50 @@ naming it, and they are all of them:
 |---|---|
 | `index.ts` | The `PlatformAdapter`: capability declaration + the outbound methods |
 | `room.ts` | The conversations — per-topic message rings, subscribers, the hold queue, both directions of traffic. No HTTP. |
+| `downloads.ts` | Published-file download table (`DownloadTable`, `UploadStore`, `KeptDownload`, `DownloadStore`, `Download`, `MAX_DOWNLOADS`, `DOWNLOADS_KEEP_MS`): upload/copy publishing, eviction, restart persistence, and topic-scoped visibility (`publishedIn`) |
+| `message-html.ts` | Stateless message, history, prompt and attachment HTML conversion helpers (`webMessageHtml`, `withPromptHtml`, `historyMessages`, `renderBody`, `toAttachment`, `publishedFiles`) |
+| `topic-stage.ts` | Stateless topic-stage, push-notification and control-menu classification helpers (`TopicNotice`, `operatorStage`, `worthNotifying`, `noticeOf`, `isControlMenuButton`, `isControlMenu`) |
+| `panels/host.ts` | Narrow `PanelHost` interface (`topics`, `conversation`) and `UNOPENED_TOPIC` shared by panel forwarders under `panels/` |
+| `panels/schedules.ts` | Scheduled-tasks panel forwarder (`RoomSchedulePanel`: `useSchedulePanel`, `schedules`, `scheduleArchive`, `scheduleOp`, `scheduleDetail`, `scheduleLog`, `scheduleEdit`, `scheduleForm`, `scheduleAdd`) |
+| `panels/git.ts` | Git window panel forwarder (`RoomGitPanel`: `useGitPanel`, `gitStatus`, `gitFile`, `gitBranches`, `gitLog`, `gitCommit`, `gitCommitFile`) |
+| `panels/skills.ts` | Managed-skills panel forwarder (`RoomSkillsPanel`: `useSkillsPanel`, `skills`, `skillSearches`, `skillOp`) |
+| `panels/history.ts` | Conversation-library panel forwarder (`RoomHistoryPanel`: `useHistoryPanel`, `historyPage`, `historySearch`, `historyRead`, `historyReadTopic`, `hasHistory`) |
+| `panels/files.ts` | File-window and bookmarks panel forwarder (`RoomFilesPanel`, `FilesSelector`: `useFilesPanel`, `useBookmarks`, `filesHosts`, `filesList`, `filesRead`, `filesWrite`, `filesCreate`, `filesRename`, `filesRemove`, `filesMaxTransfer`, `filesUpload`, `filesDownload`, `filesSearch`, `filesBookmarks`, `filesBookmark`) |
+| `panels/options.ts` | Model and session-option picker forwarder (`RoomOptionPanel`: `useModelPicker`, `models`, `modelsForAgent`, `chooseModel`, `useOptionPicker`, `optionStatus`, `options`, `chooseOption`) |
+| `panels/launch.ts` | New-topic launch snapshot and workdir browser/creator forwarder (`RoomLaunchPanel`, `LAUNCH_TTL_MS`: `launchSnapshot`, `useWorkdirBrowser`, `browseWorkdir`, `useWorkdirCreator`, `createWorkdir`, `launchData`) |
 | `unread.ts` | Which messages count as news: unread, and moving the topic up the list. A compaction line does neither. Asked by the room and by the page |
 | `topics.ts` | The topic list and its file. Shaped like `daemon/workdir-usage.ts`. |
+| `transcript-summary.ts` | Compact per-topic transcript summary (`TranscriptSummary`) maintained on every mutation for global queries without full scans |
+| `turn-changes-tree.ts` | Turn-changes topic tree helpers: descendant collection, anchor selection, and pagination limits |
 | `bookmarks.ts` | The file window's bookmarks (folders and files) and their file: changed by operation, at most 200, labels that grant nothing |
 | `server.ts` | `node:http`: routes, auth gate, SSE, upload, download, the upgrade gate, shutdown |
 | `auth.ts` | Shared-secret login, session cookies, brute-force throttle |
 | `sso.ts` | The other door: an RS256 assertion from the proxy in front, verified against its JWKS |
+| `doctor.ts` | Web UI config, port availability, SSO JWKS, and plugin root checks used by `fleetherd doctor` |
 | `terminal-proxy.ts` | Byte-for-byte reverse proxy to the terminal's ttyd over a unix socket. Speaks no WebSocket. |
 | `terminal-sessions.ts` | The bookkeeping either side of those bytes: who is attached, and the operator's command for ending a session |
 | `protocol.ts` | `.strict()` zod schemas for every inbound body; the outbound event union |
 | `usage.ts`, `usage-report.ts` | The page's record of its own use: schema, files and reading them; what `fleetherd usage` says of them — see [How the page is used](#how-the-page-is-used) |
 | `file-kinds.ts` | By a file's name: what may be served as itself (pictures, recordings) and what the page can read in place. Closed lists, shared by the server and the page's script |
+| `linked-files.ts` | Extracts and strips `/f/<token>` and `/view/<token>` file links from user-written text |
 | `reading.ts` | The HTML the page is given for a file it reads in place. Pure. |
 | `gateway-plugin-routes.ts` | The four `GUARDED` HTTP routes for gateway plugins (`GET /api/gateway-plugins`, `/detail`, `/logs`, `POST /api/gateway-plugins/settings` with `64 KiB` body cap), mounted before `/api/plugins/` and paired with the `{ t: 'gateway-plugins-changed' }` SSE notice |
+| `gateway-plugin-entry-routes.ts` | `GUARDED` HTTP routes for gateway plugin entries and managed-topic control/visibility actions |
+| `gateway-plugin-view-routes.ts` | `GUARDED` HTTP and WebSocket upgrade routes for gateway plugin UI views, assets, calls, and streams |
+| `ws-frame.ts` | Minimal RFC 6455 WebSocket frame encoder/decoder shared by gateway plugin view streams |
+| `plugins/` | Server-side Web UI plugin support (`manifest.ts`, `loader.ts`, `host.ts`): manifest validation, safe path loading, and per-plugin HTTP route/event host |
 | `codeview/` | The CodeMirror bundle the page loads on demand: the editor and the diff — see [The code view](#the-code-view) |
 | `assets.ts` | Where the built assets are, and the three names the page links: its script, its stylesheet, the code view's entry |
 | `page.ts` | The page's HTML shell: head, gate, the `boot-config` JSON, and the links to its script and stylesheet |
-| `page-body.ts` | The page's markup — every element the script finds by id — as a template |
 | `page-body.ts` | Minimal body shell (`#workbench-root`) paired with the login gate in `page.ts` |
 | `client/main.ts` | Typed client entrypoint wiring `WorkbenchShell`, `ContributionRegistry`, `PluginManager`, all 16 built-in plugins, SSE stream, cache, and reads, bundled into `dist/webui-assets/app-<hash>.js` — see below |
+| `client/app/state.ts` | Shared client state/runtime types (`AppState`, `AppRuntime`, `TopicEditorSession`, `PendingTopic`, `CacheCoreBundle`) and pure key/lookup helpers (`MAIN_PANEL_ID`, `keyOf`, `isHistory`, `toTopicInfos`, `topicById`, `isDraft`, `messageKey`) |
+| `client/app/sessions.ts` | Topic editor session lifecycle, stream-set planning/warming (`streamTopics`, `replanStream`, `warmTopics`, `noteStreamEpoch`), and on-screen/read tracking (`visibleTopicIds`, `syncOnScreen`, `ensureTopicEditorOpen`, `resetSessionView`) |
+| `client/app/drafts.ts` | Draft/unused-topic lifecycle (`draftHolds`, `isUnusedNew`, `dropIfUnused`, `leaveDraft`, `dropDraft`, `draftSession`), topic-list view/row helpers (`shownTopics`, `listedTopics`, `draftRow`, `paintTopicList`, `listView`, `waitingCount`), launch/workdir draft helpers (`pendingLaunch`, `pendingWorkdir`, `cacheWorkdirScreen`), and `deleteTopic` |
+| `client/app/navigation.ts` | Topic switching (`switchTopic`, `leaveForSwitch`, `leaveSessionTopic`, `enterSession`, `enterFollowed`, `recordTopicHistory`, `findPinnedTopicPanel`, `currentTopicUrl`), cached transcript resume (`LOCAL_CACHE_WAIT_MS`, `canResumeFromCache`, `adoptCachedCopy`, `applyCachedTopicEntry`, `finishSessionResume`), and older-message paging/jumping (`loadOlderPage`, `placeOlderPage`, `maybeFillShortViewport`, `jumpToMessage`, `consumePendingJump`) |
+| `client/app/launch.ts` | New-topic agent and workdir launcher helpers (`LAUNCH_CHECK_MS`, `drawDraftLauncher`, `handleLaunchShown`, `selectLaunchAgent`, `rollbackAgentChoice`, `loadLaunchWorkdirs`, `browseLaunchWorkdir`, `refreshLaunchWorkdir`, `pickLaunchWorkdir`, `pickDraftWorkdir`, `createTopicWorkdir`, `refreshLaunch`, `refreshLaunchAgents`, `maybeRefreshLaunch`, `wireLaunchRefresh`) |
+| `client/app/new-topic.ts` | New-topic creation, draft lifecycle and adoption (`createTopic`, `openDraftTopic`, `openDraftTopicAt`, `showDraft`, `discardDraft`, `openDraftRow`, `openDraft`, `createDraftTopic`, `settleDraftTopic`, `applyLateChoices`, `adoptDraftTopic`, `adoptLaunch`, `sendFromDraft`, `buildHandoffDraft`), decision/waiting navigation (`goToWaiting`, `buildDecisionDeps`), bookmarks (`topicAgentPlaces`, `openBookmark`), and read-only history opening (`HISTORY_READ_MS`, `historyOf`, `openTalk`, `openHistoryOf`, `keepReading`, `keepReadingGone`, `readLost`, `openTopicOrDraft`) |
+| `client/app/events.ts` | Server SSE event dispatch (`handleStreamEvent`, `handleSyncEvent`, `adoptSync`, `resolveSyncTargets`, `handleMessageEvent`, `handleTopicsEvent`, `recoverMissingMainTopic`, `handleReactEvent`, `handleTypingEvent`, `handleResumedEvent`, `handleRewoundEvent`, `setTopicBgTasks`) and background paneless-topic cache following (`handlePanelessEvent`, `followSync`, `followEdit`, `followStep`, `upsertCached`, `reactCached`, `setRowRunning`) |
 | `client/base/` | Typed foundation primitives: `lifecycle.ts` (`DisposableStore`, `MutableDisposable`), `event.ts` (`Emitter`), `html.ts` (`lit-html` re-exports + `escapeHtml`), `dom.ts` (disposable listeners, focus/class/attr/ResizeObserver helpers) |
 | `client/services/` | Typed client services: `boot.ts`, `storage.ts`, `store.ts`, `commands.ts`, `keybindings.ts`, `overlays.ts` (LIFO Esc stack), `api.ts` (`post`/`text`/`wait`/`sendLimit`), `stream.ts` (SSE lifecycle, backoff, parking, watchdog, `applyTopicRows`), `cache.ts` (two-layer memory + IndexedDB transcript cache wrapping `CACHE_CORE`), `reads.ts` (unread watermarks, `aa_reads` persistence/merging, `markAllRead`, `reportSeen`) |
 | `client/components/` | Reusable accessible `lit-html` + `--fh-*` workbench UI component library (only imports `base/`, `services/`, `i18n/`): `list/` (grouped list, keyboard nav, row `⋯` menu, empty state, multi-select), `searchbox/` (`<fh-search>`, every search box), `filterbar/` (search, pinned/panel chips, sort, persistence, i18n), `actionbar/`, `tabs/` (permanent tab strip + `nav`/`value` segmented control), `menu/` (fixed viewport-clamped context menu + `OverlayManager`), `dropdown/` (`<fh-dropdown>` and `<fh-combobox>`, see [Dropdowns](#dropdowns)), `dialog/` (focus-trapped modal & async confirm dialog), `sheet/` (mobile bottom action sheet), `quickpick/` (live fuzzy filter & grouped picker), `form/` (field rows, text input, switch, select, value segmented, grouped list, radio group), `tree/` (collapsible keyboard-navigable tree), `badge/` (capsule badge, harness/status tag, pulsing status dot), `notice/` (`Notice` & `EmptyState`), `splitter/` (pointer/keyboard resize handle), `agentpicker/` and `workdirpicker/` (the agent cards and the folder browser, see [Choosing an agent or a folder](#choosing-an-agent-or-a-folder)), `indexbar/` (A–Z jump column beside a grouped list — click, drag or arrow keys; hides while its list does not scroll; `indexKeyOf` files Han labels under their pinyin initial through the `zh` collator's CLDR index boundaries, and `compareIndexLabels` orders a list to match), and barrel `index.ts` |
@@ -71,11 +96,14 @@ naming it, and they are all of them:
 | `client/workbench/parts/` | Workbench layout parts: `activity-bar.ts` (52px nav rail with SVG icons & badges; `side: 'secondary'` mirrors it at the right edge, `accepts` picks which registered items it shows, `is-open` marks an item whose view is showing in the bottom panel), `sidebar-part.ts` (both side bars: title, actions, `⋯`, ×, and a tab strip only when a panel no activity reaches is there), `secondary-part.ts` (`SidebarPart` at `position: 'secondary'`), `panel-part.ts` (resizable bottom panel; each with header `⋯` move-view menu trigger and tab context menu), and `status-bar.ts` (22px left/right aligned status bar) |
 | `client/workbench/solo-window.ts` | A topic in a browser window of its own: `?t=<id>&solo=1` (`isSoloWindow`, `soloWindowUrl`), opened by `openSoloWindow` under a window name per topic (`soloWindowName`) — opening that name with no URL finds a window already open, even one an earlier page opened, without reloading it, and only a fresh or wandered-off one is sent to the topic. `main.ts` passes `solo` to the shell (`WorkbenchShellOptions.solo`), which then shows the editor area alone at every width — the primary side bar never opens, no activity bar, corner toggle, side-view buttons or status bar, the tab strip hidden while the main topic editor is alone (`is-single-topic`, as on a phone) — and keeps its layout in a memory-only `StorageService`: the saved `aa_layout` and `aa_split_sizes` are the main window's, and a second window writing them would replace its layout on the next load. The topic's own tools still open in the secondary and the panel. The window's title follows the topic's (`soloWindowTitle`) |
 | `client/workbench/mobile-drawer.ts` | `< 640px` mobile drawer gesture controller (left-edge swipe open, swipe-back close, and `popstate` back-gesture dismiss) |
+| `client/workbench/mobile-tabbar.ts` | Mobile bottom navigation tab bar and "More" overflow sheet for `< 640px` viewports |
 | `client/workbench/shell.ts` | Default `WorkbenchShell` (`mountWorkbench`, `attachRegistry`) backed by `DynamicDockEngine`, auto-loading/saving `aa_layout` with corrupt-state fallback (a built-in view's, topic tool's or activity's `title` is a function: the title in the stored layout is in the language of the day it was stored, so a restore asks for it again, and so does a language change, `refreshViewTitles`, which writes the names on both activity bars' buttons in place; an editor tab's title is a name and is kept), wiring `registerLayoutCommands`, part-header `buildMoveViewMenuItems`, `onDidActiveTopicChange`, and three width breakpoints (`≥ 1024px` desktop keeping the editor ≥ 640px by narrowing the secondary to 264px before collapsing the primary sidebar, `640–1023px` tablet drawers with `setAllowSplit(false)`, `< 640px` mobile slide-out drawer reusing the workbench shell). The side bars' widths are kept as a person set them (`_sideWidths`, which is what `aa_layout` saves, once as an edge is let go), and what a window shows is worked out from those on every layout (`_fittedWidths`), so a width the window narrowed is never saved; the layout's `split`, the room and the editor's width after the last drag with both open, is what keeps a reload from narrowing them again. Every activity is registered on both bars and shown by the one on the side its view lives (`viewPart`): the left `activityBar` for the primary sidebar (and the bottom panel), `secondaryActivityBar` for the secondary, which shows only while the secondary does (`isSecondaryActivityBarShown`), so closing the secondary any way closes it too; one toggle opens and closes both (`toggleSecondarySide`, on the secondary's last view or the bar's first, also behind **Toggle Secondary Side Bar**): while closed it ends the top-right editor group's tab strip (`renderGroupHeaderEnd`, `cornerGroupId`) and carries a dot for the badges the hidden bar would show, while open it takes the logo's slot atop the bar (`ActivityBarOptions.head`) — and while shown is counted in the width the side bars and editor share. An activity outside the primary sidebar toggles its part (`toggleView`); phones list only primary-sidebar activities in the left drawer's bottom bar (`mobileNavActivities`), the secondary's in the right drawer's (`secondaryTabBar`), and reach the right drawer from the same one toggle as the desktop (`secondaryToggleState`, `toggleSecondarySide`) at the right end of the topic header and the editor tab strip — beside a button for any view moved into the panel (`panelActivities`), which no bar leads to there; the phone's topic header hides its ⋯, whose actions are on the topic's row |
 | `client/plugins/api.ts` | Frozen `WebuiPlugin`, `definePlugin`, `PluginContext`, `MenuItem`, `TopicInfo`, and `WebuiEvents` contracts |
 | `client/plugins/registry.ts` | `ContributionRegistry` (views, editors, topicTools, activity, statusBar, commands, menus, device-only settings), `WebuiEventBus`, `PluginI18nRegistry`, external-plugin API path allowlist/traversal guard (`assertPluginApiPath`), and unified `createPluginContext` factory |
 | `client/plugins/host.ts` | `PluginManager` lifecycle host: registration, async `activate`/`deactivate`, per-plugin error isolation with partial-registration rollback and status-bar error reporting, and automatic `DisposableStore` cleanup |
+| `client/plugins/loader.ts` | External Web UI plugin loader (`ExternalPluginLoader`) importing boot-configured plugin styles and modules with per-phase failure tracking |
 | `client/plugins/builtin.ts` | Built-in plugin manifest (`BUILTIN_PLUGIN_IDS`, `createBuiltinPlugins`, `createDefaultBuiltinPluginFactories`, `registerBuiltinPlugins`) wiring all 16 built-in feature plugins |
+| `client/plugin-ui/` | Shared UI component runtime exposed to gateway plugin views via `requireUI()` |
 | `client/features/topics/` | Built-in `topics` plugin (`plugin.ts`, `index.ts`, `age.ts`, `tree.ts`, `row-render.ts`, `filter-bar.ts`, `row-menu.ts`, `row-sheet.ts`, `gestures.ts`, `prefetch.ts`, `idle-dialog.ts`, `types.ts`): activity bar item, primary sidebar topic list, tree/folding, filter bar, row menu, mobile left-swipe/long-press gestures and action sheet, prefetch queue, and close-idle dialog |
 | `client/features/topic/` | Built-in `topic` plugin (`plugin.ts`, `editor/{index,dom,header,panel,quick-tools,selection-bubble,types}.ts`, `status/`, `transcript/`, `composer/`): per-topic editor panel with header, transcript, `/btw` card, model/option switcher, status strip, the bar over a text selection (`message.selection` menu), the sheet a long press on a link opens (`message.link` menu), and composer (attachments, image shrink, drafts, voice, slash hints, unsent queue) |
 | `client/features/history/` | Built-in `history` plugin (`plugin.ts`, `view.ts`, `editor.ts`, `helpers.ts`): conversation library sidebar view and read-only transcript editor |
@@ -93,6 +121,7 @@ naming it, and they are all of them:
 | `client/features/palette/` | Built-in `palette` plugin (`plugin.ts`, `format.ts`, `keybindings-dialog.ts`): `Mod+K` topic quick-open, `Mod+Shift+P` command palette, and `Mod+/` keyboard shortcuts overview |
 | `client/plugins/lazy-extras.ts` | On-demand ESM loader (`workbench-extras-<hash>.js`) and lightweight shells for lower-frequency built-in plugins (`history`, `schedules`, `skills`, `gateway-plugins`, `settings`, `changes`, `files`, `reader`, `palette`) to keep `app-*.js` gzip under 160 KiB |
 | `client/i18n/` | `t()`, locale detection and `applyDomI18n` (`index.ts`). `en.ts` / `zh-CN.ts` hold the strings `app-*.js` itself shows; `en-extras.ts` / `zh-CN-extras.ts` the ones only the extras chunk shows. `app-*.js` is built with the extras pair emptied (`scripts/webui-client.mjs`) and receives them from the chunk when it loads (`extrasMessages` → `extendMessages`, which `ctx.i18n` falls back to). A new string goes in `en-extras.ts` unless something in `app-*.js` names it; `page.test.ts` fails when the page script names an extras key, and `test/e2e/webui/i18n-extras.spec.ts` opens every lazily loaded view in both locales looking for a bare key |
+| `client/theme.ts`, `client/theme-boot.ts` | Theme preference (`system`/`dark`/`light`), `prefers-color-scheme` tracking, and early boot theme application before first paint |
 | `client/styles/main.css` | Stylesheet entrypoint importing `tokens.css` (`--fh-*` semantic tokens, near-neutral greys with colour kept for state and links and legacy aliases), modular CSS files (`components`, `base`, `layout`, `topics`, `terminal`, `schedules`, `git`, `history`, `skills`, `transcript`, `pickers`, `settings`, `composer`, `overlays`, `status`, `files`, `responsive`, `workbench`), and `workbench-theme.css` (global §4.2 control/shape/typography/scrollbar rules) in cascade order, bundled into `dist/webui-assets/style-<hash>.css` |
 | `manifest.ts` | The web app manifest and the icon, as strings, for the same reason `page.ts` is a module |
 | `icons.ts` | The page's icons, hand-drawn inline SVG, and which emoji each one replaces — see [Icons](#icons) |
@@ -209,7 +238,7 @@ breadcrumbs/up/filter picker) on the same page before sending the first message,
 line immediately exposes the chosen agent's model and settings switches.
 
 **The launcher cache and the draft (`client/features/topic/launch-cache.ts`).** The page keeps the
-gateway's launch snapshot (`GET /api/launch`, `WebRoom.launchSnapshot`: the catalog for a topic not
+gateway's launch snapshot (`GET /api/launch`, `panels/launch.ts` `RoomLaunchPanel.launchSnapshot`: the catalog for a topic not
 yet opened, and each agent's root listing) plus every folder screen it is sent since, all in
 localStorage (`launch_cache_v1`), and draws every new topic from it. **+** waits on nothing: the
 main editor is switched to topic id `''` with the launcher drawn from the cache — a *draft*
@@ -761,7 +790,7 @@ compare a server's with. Posting only on those, and on a scheduled run that said
 
 **On screen is what counts as read, not "the topic last in front"** (`readsService.onScreen`, which
 the list is drawn with). A result or a failure in front of the person asks for nothing; one behind a
-file moves to its section the moment the turn ends, and `syncOnScreen` in `main.ts` redraws when what
+file moves to its section the moment the turn ends, and `syncOnScreen` in `client/app/sessions.ts` redraws when what
 is in front changes. A question and a proposal are not excluded even in front: reading does not answer them.
 
 **A proposal waits for its go-ahead** (`platforms.<id>.decide`; the stage `decide`). The daemon hands
@@ -892,8 +921,10 @@ terminal, which is a topic tool kept off the header and the tab strip for it.
 - **The number on Changes** (`features/changes/changed-count.ts`) is one `git status` for the topic in
   front, 1.2 s after it came there and when its turn ends. Never on a timer: it runs on the agent's machine.
 - **Where it fits** is decided from the editor's width (`quickLayout` → `data-quick`), since two docked
-  side bars narrow an editor in a wide window: names in the margin, icons in it, icons with the
-  transcript and the composer giving way, and on a phone icons over the text, hidden while reading on.
+  side bars narrow an editor in a wide window: names in the margin, icons in it, and icons with the
+  transcript and the composer giving way. On a phone (`data-wb-mode="mobile"`), the strip is hidden
+  and the same tools open from a button in the topic header beside the right-side toggle (`header.ts`
+  `wb-topic-quick-btn` → `createMenu`), so nothing floats over the content.
 
 The model and effort switches are in the composer's box (`modelEl`, painted by `status/index.ts` from
 `modelChips`), and `#status` under it says the rest; `modelElsewhere` keeps them from being said twice.
@@ -993,7 +1024,7 @@ fold under the row: the panel is 240–320px wide, room to show a prompt but not
 has the row's actions as buttons, a head line with the next run and the last result, a key/value
 summary (`schedules/task-view.ts`: schedule, next run, agent and model or a command's machine,
 timeout, wake and notify rules, session, target, directory, tags, id), the prompt or command, and
-one run list. The prompt arrives rendered as `promptHtml` — `room.ts` `withPromptHtml` runs it
+one run list. The prompt arrives rendered as `promptHtml` — `message-html.ts` `withPromptHtml` runs it
 through `renderWebMarkdown`, the transcript's own converter — and is put inside a `.b` like the file
 preview, so it takes the transcript's styles and its code blocks' Copy and Wrap; it folds to about
 twelve lines, and whether it is cut is measured after paint (`measurePromptFold`), so the toggle
@@ -1234,7 +1265,7 @@ the way `#chat.term` shows the terminal below them. A terminal that is open when
 opened is parked rather than left painted over it — see
 [the terminal pane](#the-terminal-pane). Decisions in it:
 
-- **The same bubbles.** The daemon renders the read as WebMessages (`room.ts` historyMessages): the
+- **The same bubbles.** The daemon renders the read as WebMessages (`message-html.ts` historyMessages): the
   operator's prompt escaped and unrendered, as `record` posts it; a reply as markdown; consecutive
   tool rows as one tool bubble, a line each; a gateway-written prompt as the dispatch or report it
   was in the topic. The page draws them with `msgMarkup`, the function `paint` uses, so one place
@@ -1275,7 +1306,7 @@ was said in a topic of this page, listed or deleted, by its whole conversation k
 bare id of digits for a conversation's number). All three are reads behind the same
 session as everything else; nothing here writes a row. Whether there is a library is told at load
 (`boot.history`), so that no link is offered to a page that could show nothing. The read answers with the session, the note
-and the messages already rendered (`room.ts` historyRead), not the store's rows. Every parameter is in the query string, so
+and the messages already rendered (`panels/history.ts` `historyRead`), not the store's rows. Every parameter is in the query string, so
 `server.ts` validates each by shape — a cursor it did not hand out, a limit outside 1–200, a query
 with no word in it and an id that is not one are refused before they reach the store.
 
@@ -1308,7 +1339,7 @@ never a permission prompt nobody asked for.
 - **What it says** (`noticeOf`): what is asked and in which topic as the title, the thing itself as the
   text. **No buttons**, and never one that allows a permission: a lock screen does not show a whole command.
 - **A tap reaches the page already open** through `createStatusNotifyBridge`'s `onGotoTopic`
-  (`goToWaiting` in `main.ts`), which opens the topic at its last line, where its card is.
+  (`goToWaiting` in `client/app/new-topic.ts`), which opens the topic at its last line, where its card is.
 - **No dependency.** RFC 8291 and RFC 8292 are a hundred lines over `node:crypto`; `webpush.test.ts`
   checks the encryption byte for byte against RFC 8291's Appendix A and decrypts real messages as the
   browser would. Verified end to end on 2026-11-02 in Chromium through FCM to the worker's
@@ -1394,6 +1425,23 @@ matters here is the page's half:
   own "after", so when two topics work in the same directory at the same time each one's diff
   contains the other's edits. Splitting them would need a barrier across agents; the honest answer
   is the one in [docs/web-ui.md](../../../docs/web-ui.md).
+- **Multiple roots per turn.** Besides `cwd` (or `changesDir`), `daemon/turn-changes.ts` snapshots
+  up to 4 recently changed extra roots concurrently at turn start (within the same 3 s budget) and
+  discovers newly mentioned git repositories or worktrees mid-turn from unified tool events (capped
+  at 6 roots per turn; extra roots without changes are dropped at turn end). `WebMessage.turnChanges`
+  sums totals across all kept roots. `GET /api/turn-changes/turns?t=<topic>` returns recent turns'
+  stored per-root summaries (turn descending, without running `git`), and
+  `GET /api/turn-changes/status` / `GET /api/turn-changes/file` accept an optional 0-based numeric
+  `&root=<index>` selector into that turn's stored roots (never an arbitrary path).
+- **Descendant aggregation.** `GET /api/turn-changes/turns?t=<topic>` walks the current page's
+  `Topic.parent` edges, plugin `managed.group` children, and persisted `storedDescendants` on the
+  same platform/channel (with cycle protection) via `turn-changes-tree.ts`, interleaving descendant
+  turns chronologically with the topic's own turns without running `git`. Results paginate 30 per
+  page (`&skip=`, `&limit=`, returning `more: true` when more exist). Sub-agent entries carry
+  `topicId`, `topicTitle`, and `topicOpenable` (`false` when removed from the sidebar); status and
+  file routes accept `&source=<childTopicId>` only when verified as a descendant of `t`. The quick-tool
+  badge requests `&own=1` (and still guards on `topicId`) so child activity never pushes the
+  parent's own turns off page 1 or alters the parent's count.
 
 ## Code blocks in a reply
 
@@ -1512,7 +1560,7 @@ be read as the agent's next reply:
   `sendButtons`), the started card, and the `↳ From …` task text a sub-agent's topic is handed
   (`conversation.ts` `handTo`, which also covers every later `task-send`).
 - **`report`** — the `[sub-agent updates]` card (`delegation.ts` `tell`), which used to ride as
-  `tools` only to borrow its folding. It still folds: `webMessageHtml` (`room.ts`) is the one place
+  `tools` only to borrow its folding. It still folds: `webMessageHtml` (`message-html.ts`) is the one place
   that decides "line-based or prose", for the send and for every later edit, so a report reaches
   the page as one `.tl` per line exactly as a tool bubble does.
 
@@ -2210,7 +2258,7 @@ a page left open over the update writes it again under the new run, so it would 
 a topic longer than a window can be hit, so a record without the mark is taken when it says the daemon
 holds no more and stands in order (`messagesOf`), and is otherwise no copy: a sync brings the topic.
 
-**Topics no pane shows are followed by the same stream** (`stream-set.ts`, `main.ts` `streamTopics`).
+**Topics no pane shows are followed by the same stream** (`stream-set.ts`, `client/app/sessions.ts` `streamTopics`).
 With several agents working at once, entering any of them used to wait on a stream reopened for it —
 on a link far from the gateway, a second or more of a pane that had stopped moving. Now the one event
 stream carries, besides every pane's topic, the topics running, waiting on a person, or recently
@@ -2935,7 +2983,17 @@ Three things hold it up:
 
 Tapping a picture fills the screen with it. Deliberately not a new tab: installed as an app
 this page has no tab bar to come back from, and leaving the app to look at a screenshot is the
-same friction the feature exists to remove.
+same friction the feature exists to remove. The lightbox uses the exact same `f/<token>` URL so
+opening a picture full-screen hits the browser's cache rather than fetching it a second time.
+
+**Inline images are cached privately; everything else on `/f/<token>` is `no-store`.** An `owned`
+entry — an operator upload or an agent's `publishCopy` — sits under a random token and its bytes
+never change, so `inlineImageType` images answer `Cache-Control: private, max-age=31536000,
+immutable`. A non-`owned` image points at someone else's path that may be rewritten in place, so it
+answers `Cache-Control: private, no-cache` with a weak `ETag` built from size and nanosecond mtime,
+returning `304` (with the same security headers and without reading the file) when `If-None-Match`
+matches. Non-image downloads and all 404/error responses stay `Cache-Control: no-store`, and the
+`private` directive keeps shared caches from storing authenticated files.
 
 **Before it is sent, the composer shows what is attached and lets any of it be taken back.** A
 picture is a 56px thumbnail that opens in the same full-screen view, and every attachment, picture
@@ -2983,7 +3041,7 @@ may not live that long. For an agent on a [remote host](../../../docs/remote-hos
 live at all: `daemon.ts` `sendAgentFile` fetches the file into a temporary one and removes it as
 soon as `sendFile` returns, so from 2.9.0, when remote hosts arrived, every such link answered 404 —
 and a browser following a `download` link saves that JSON body as `<token>.json`, which is how it
-was reported. So `room.ts` `publishCopy` has the `UploadStore` copy the file into the same directory
+was reported. So `downloads.ts` `publishCopy` has the `UploadStore` copy the file into the same directory
 before `sendFile` returns, and the copy is `owned` like an upload: `0600`, named by a UUID alone,
 deleted on eviction. A path that cannot be read now fails the agent's `send-file` instead of
 publishing a link to nothing. The agent's own file is only ever read.
@@ -2997,7 +3055,7 @@ because nothing could find its files again, and every `f/<token>` a restored mes
 404 — a person asking an agent about yesterday's screenshot got "links stop working when the gateway
 restarts".
 
-`room.ts` holds the table and `index.ts` the disk, as with uploads and transcripts: a `DownloadStore`
+`downloads.ts` holds the table (`WebRoom.downloadTable`) and `index.ts` the disk, as with uploads and transcripts: a `DownloadStore`
 (`diskDownloadStore`: `webui-downloads-<id>.json` beside the topic file, `0600`, written to a
 temporary name and renamed) injected by `useDownloads`. Decisions in it:
 
@@ -3083,7 +3141,7 @@ keeps the `<pre>`; both are the same cut of the same file. An `.html` or an `.sv
 *as source*: the browser never receives the file, so there is nothing that could render it.
 
 - **`file-kinds.ts` `readableKind` is the closed list, read by both ends** — the arrangement
-  `inlineImageType` has. `index.ts` sets `file.view` (the URL, from `WebRoom.viewUrl`, next to where
+  `inlineImageType` has. `index.ts` sets `file.view` (the URL, from `DownloadTable.viewUrl`, next to where
   `f/<token>` is minted) only for a name it accepts, and the page makes the name a preview only
   where `view` is set. PDF and office formats are absent on purpose: their text is not in their
   bytes, so they need a renderer — the browser's PDF viewer, which is exactly what the download
@@ -3094,7 +3152,7 @@ keeps the `<pre>`; both are the same cut of the same file. An `.html` or an `.sv
   else at a UTF-8 character boundary — never inside a character. The page writes "Showing the first
   512 KB of 2.0 MB" above it. In Chromium on 2026-10-31 a 2 MB log opened in under 200 ms.
 - **History keeps its preview while its file lasts.** `parseKept` drops `view`: whether the token is
-  still served is decided after the transcripts are read, and `WebRoom.useDownloads` puts `view`
+  still served is decided after the transcripts are read, and `DownloadTable.useDownloads` puts `view`
   back on each restored message whose file survived (by `readableKind`, as `sendFile` sets it). The
   page offers the reader wherever `view` is set, history included — unlike buttons, which nothing
   answers. A message only the browser's cache still holds keeps the `view` it was sent with, and if

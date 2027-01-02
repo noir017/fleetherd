@@ -169,9 +169,9 @@ describe('idle topic transcript unloading', () => {
     const store = countingStore(txDir);
     const topics = new TopicStore(topicsFile, 30);
     const room = new WebRoom(INSTANCE, topics);
-    room.useUploads(diskUploadStore(upDir));
+    room.downloadTable.useUploads(diskUploadStore(upDir));
     room.useTranscripts(store);
-    room.useDownloads(diskDownloadStore(dlFile, upDir));
+    room.downloadTable.useDownloads(diskDownloadStore(dlFile, upDir));
 
     const t1 = topics.create('rich-topic').id;
     const m1 = room.post(t1, { own: true, html: '<p>hello</p>', nonce: 'n1' }, 'hello');
@@ -196,8 +196,8 @@ describe('idle topic transcript unloading', () => {
     // Post a file with view URL
     const samplePath = path.join(dir, 'note.md');
     fs.writeFileSync(samplePath, '# hi\n', 'utf8');
-    const fileUrl = await room.publishCopy(samplePath, 'note.md');
-    room.post(t1, { own: false, html: '<p>file</p>', file: { name: 'note.md', url: fileUrl, view: room.viewUrl(fileUrl) } }, 'note.md');
+    const fileUrl = await room.downloadTable.publishCopy(samplePath, 'note.md');
+    room.post(t1, { own: false, html: '<p>file</p>', file: { name: 'note.md', url: fileUrl, view: room.downloadTable.viewUrl(fileUrl) } }, 'note.md');
     // Post a settings screen and retire it so wasSettings is set
     const mSet = room.post(
       t1,
@@ -239,7 +239,7 @@ describe('idle topic transcript unloading', () => {
     expect(snapAfter?.messages.every((m) => m.g === undefined)).toBe(true);
     // File view must still be present
     const fileMsg = snapAfter?.messages.find((m) => m.file?.name === 'note.md');
-    expect(fileMsg?.file?.view).toBe(room.viewUrl(fileUrl));
+    expect(fileMsg?.file?.view).toBe(room.downloadTable.viewUrl(fileUrl));
     // wasSettings must survive unload/reload
     const setMsg = snapAfter?.messages.find((m) => m.id === mSet.id);
     expect(setMsg?.wasSettings).toBe(true);

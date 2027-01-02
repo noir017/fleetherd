@@ -972,4 +972,30 @@ describe('GatewayPluginSupervisor A14 live settings integration', () => {
     expect(upgradedView.items[0]!.listItems?.[0]!.issues?.some((i) => i.kind === 'missing_required' && i.field === 'endpoint')).toBe(true);
     expect(fs.readFileSync(store.path, 'utf8')).toBe(fileBefore);
   });
+
+  it('propagates collapsed group hints from contributes.settingGroups into view()', () => {
+    const baseDir = makeTempDir('cfg-collapsed-');
+    const store = new PluginSettingsStore({ baseDir, getEnv: () => ({}), getHosts: () => [] });
+    const parsed = parseGatewayPluginManifest({
+      id: 'collapse-demo',
+      name: 'Collapse Demo',
+      version: '1.0.0',
+      apiVersion: 1,
+      entry: { runtime: 'exec', path: 'bin/demo' },
+      contributes: {
+        settingGroups: [{ name: 'Watches', collapsed: true }],
+        settings: [
+          { key: 'main.agent', title: 'Main Agent', group: 'Common', type: 'string', default: 'gwt' },
+          { key: 'watch.errors', title: 'Watch Errors', group: 'Watches', type: 'boolean', default: true },
+        ],
+      },
+    });
+    if (!parsed.ok) throw new Error(parsed.error);
+    store.registerManifest('collapse-demo', parsed.manifest);
+    const view = store.view('collapse-demo')!;
+    expect(view.groups.map((g) => ({ name: g.name, collapsed: g.collapsed }))).toEqual([
+      { name: 'Common', collapsed: undefined },
+      { name: 'Watches', collapsed: true },
+    ]);
+  });
 });

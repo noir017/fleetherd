@@ -21,6 +21,7 @@ func TestTopicLine(t *testing.T) {
 	}
 	busy := func(id string, at int64) store.Run { return store.Run{ID: "r" + id, Task: id, StartedAt: at} }
 	tz := store.Config{Limits: &store.Limits{Timezone: "Asia/Shanghai"}}
+	withMgr := store.Config{Manager: &store.Manager{Candidate: store.Candidate{Agent: "boss"}}}
 	window := &store.Msg{Code: "limit_window"}
 	plan := task("p", store.PhaseWork, "")
 	plan.Approved = false
@@ -41,14 +42,18 @@ func TestTopicLine(t *testing.T) {
 			en: "1/3 · 2 in progress: Task b", zh: "1/3 · 2 件在做：Task b"},
 		{name: "past its work with no session yet", it: store.Iteration{State: store.StateRunning},
 			tasks: []store.Task{task("a", store.PhaseDeliver, "")}, en: "0/1 · Landing: Task a", zh: "0/1 · 合回中：Task a"},
-		{name: "the person comes before everything", it: store.Iteration{State: store.StateRunning},
+		{name: "the person comes before everything", it: store.Iteration{State: store.StateRunning, Config: withMgr},
 			tasks: []store.Task{task("a", store.PhaseWork, ""), task("b", store.PhaseWork, WaitRunFailed), task("c", store.PhaseAccept, WaitHumanAccept), plan},
 			runs:  []store.Run{busy("a", 5)}, en: "0/4 · 2 waiting for you", zh: "0/4 · 等你处理 2 件", warn: true},
-		{name: "stuck says why, before what is under way", it: store.Iteration{State: store.StateRunning},
+		{name: "manager-handled stuck says why, before what is under way", it: store.Iteration{State: store.StateRunning, Config: withMgr},
 			tasks: []store.Task{task("a", store.PhaseWork, ""), task("b", store.PhaseDeliver, WaitMergeConflict)},
-			runs:  []store.Run{busy("a", 5)}, en: "0/2 · Stuck: landing hit a conflict", zh: "0/2 · 卡住：合入有冲突"},
-		{name: "a reason this has no words for", it: store.Iteration{State: store.StateRunning},
-			tasks: []store.Task{task("a", store.PhaseWork, "new_reason"), task("b", store.PhaseWork, "new_reason")}, en: "0/2 · 2 stuck", zh: "0/2 · 2 件卡住"},
+			runs:  []store.Run{busy("a", 5)}, en: "0/2 · Main agent handling: landing hit a conflict", zh: "0/2 · 主 Agent 处理中：合入有冲突"},
+		{name: "stuck without manager waits for person", it: store.Iteration{State: store.StateRunning},
+			tasks: []store.Task{task("a", store.PhaseWork, ""), task("b", store.PhaseDeliver, WaitMergeConflict)},
+			runs:  []store.Run{busy("a", 5)}, en: "0/2 · 1 waiting for you", zh: "0/2 · 等你处理 1 件", warn: true},
+		{name: "an unknown reason waits for person", it: store.Iteration{State: store.StateRunning},
+			tasks: []store.Task{task("a", store.PhaseWork, "new_reason"), task("b", store.PhaseWork, "new_reason")},
+			en: "0/2 · 2 waiting for you", zh: "0/2 · 等你处理 2 件", warn: true},
 		{name: "asleep until today", it: store.Iteration{State: store.StateRunning, Config: tz, StateReason: window, WakeAt: now.Add(2 * time.Hour).UnixMilli()},
 			tasks: []store.Task{task("a", store.PhaseWork, "")}, en: "0/1 · Asleep until 20:00", zh: "0/1 · 休眠到 20:00"},
 		{name: "asleep until tomorrow, no tasks: no count", it: store.Iteration{State: store.StateRunning, Config: tz, StateReason: window, WakeAt: now.Add(15 * time.Hour).UnixMilli()},

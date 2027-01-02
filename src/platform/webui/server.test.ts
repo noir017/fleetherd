@@ -607,7 +607,7 @@ describe('webui server: the code view’s bundle', () => {
     // type, so the CSP's 'self' never lets one run as the second.
     const { base, room } = await boot();
     const cookie = await signIn(base);
-    const url = room.publish(new URL(import.meta.url).pathname, 'evil.js');
+    const url = room.downloadTable.publish(new URL(import.meta.url).pathname, 'evil.js');
     const res = await fetch(`${base}/${url}`, { headers: { cookie } });
     expect(res.headers.get('content-type')).toBe('application/octet-stream');
     expect(res.headers.get('content-disposition')).toContain('attachment');
@@ -930,7 +930,7 @@ describe('webui server: topics', () => {
     }
 
     const browseCalls: Array<{ topic: string; agent?: string; dir?: string; atRoot?: boolean; refresh?: boolean }> = [];
-    room.useWorkdirBrowser(async (ref, opts) => {
+    room.launchPanel.useWorkdirBrowser(async (ref, opts) => {
       browseCalls.push({ topic: ref.thread ?? '', ...opts });
       return {
         ok: true,
@@ -983,7 +983,7 @@ describe('webui server: topics', () => {
       groups: [{ name: 'box', agents: [{ id: 'cc', harness: 'claude', kind: 'Claude' }, { id: 'oc', harness: 'opencode', kind: 'OpenCode' }] }],
     }));
     const seenOpts: Array<{ agent?: string; cachedOnly?: boolean }> = [];
-    room.useWorkdirBrowser(async (_ref, opts) => {
+    room.launchPanel.useWorkdirBrowser(async (_ref, opts) => {
       seenOpts.push({ agent: opts?.agent, cachedOnly: opts?.cachedOnly });
       return {
         ok: true,
@@ -1012,7 +1012,7 @@ describe('webui server: topics', () => {
     expect(seenOpts).toEqual([{ agent: 'cc', cachedOnly: true }]);
 
     // When cachedOnly misses, POST /api/topics still succeeds with agents and omits workdir.
-    room.useWorkdirBrowser(async () => ({ ok: false, error: 'not cached' }));
+    room.launchPanel.useWorkdirBrowser(async () => ({ ok: false, error: 'not cached' }));
     const coldRes = await fetch(`${base}/api/topics`, {
       method: 'POST',
       headers: { ...JSON_HEADERS, cookie },
@@ -1036,7 +1036,7 @@ describe('webui server: topics', () => {
       };
     });
     const listed: Array<{ thread: string; agent?: string; atRoot?: boolean; refresh?: boolean }> = [];
-    room.useWorkdirBrowser(async (ref, opts) => {
+    room.launchPanel.useWorkdirBrowser(async (ref, opts) => {
       listed.push({ thread: ref.thread ?? '', ...opts });
       if (opts?.agent === 'oc') return { ok: false, error: 'host is offline' };
       return {
@@ -1086,7 +1086,7 @@ describe('webui server: topics', () => {
     const { base, room } = await boot();
     const cookie = await signIn(base);
     const asked: string[] = [];
-    room.useModelPicker({
+    room.optionPanel.useModelPicker({
       list: async () => ({ ok: false, agent: '', reason: 'none', text: '' }),
       listForAgent: async (agent) => {
         asked.push(agent);
@@ -1105,15 +1105,15 @@ describe('webui server: topics', () => {
     const { base, room } = await boot();
     const cookie = await signIn(base);
     const threads: string[] = [];
-    room.useWorkdirBrowser(async (ref, opts) => {
+    room.launchPanel.useWorkdirBrowser(async (ref, opts) => {
       threads.push(`${ref.thread}:${opts?.agent}:${opts?.dir}`);
       return { ok: false, error: 'stop here' };
     });
-    room.useWorkdirCreator(async (ref, opts) => {
+    room.launchPanel.useWorkdirCreator(async (ref, opts) => {
       threads.push(`${ref.thread}:${opts.agent}:${opts.name}`);
       return { ok: false, error: 'stop here' };
     });
-    room.useOptionPicker({
+    room.optionPanel.useOptionPicker({
       peek: async (ref, agent) => {
         threads.push(`${ref.thread}:peek:${agent}`);
         return { agent: agent ?? '?', options: [] };
@@ -1150,7 +1150,7 @@ describe('webui server: topics', () => {
     const cookie = await signIn(base);
     const topic = room.createTopic('mkdir-test').id;
     const calls: Array<{ agent?: string; dir: string; name: string }> = [];
-    room.useWorkdirCreator(async (_ref, opts) => {
+    room.launchPanel.useWorkdirCreator(async (_ref, opts) => {
       calls.push(opts);
       if (opts.name === 'exists') return { ok: false, error: 'Directory already exists: exists' };
       const next = `${opts.dir}/${opts.name}`;
@@ -1933,7 +1933,7 @@ describe('webui server: traffic', () => {
     // An agent that sent an .html would otherwise get it rendered same-origin, holding this
     // session's cookie — so the type is always octet-stream and the disposition always
     // attachment, whatever the file actually is.
-    const url = room.publish(new URL(import.meta.url).pathname, 'evil.html');
+    const url = room.downloadTable.publish(new URL(import.meta.url).pathname, 'evil.html');
     const res = await fetch(`${base}/${url}`, { headers: { cookie } });
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toBe('application/octet-stream');
@@ -1944,7 +1944,7 @@ describe('webui server: traffic', () => {
   it('serves a raster image as itself, so the page can show it', async () => {
     const { base, room } = await boot();
     const cookie = await signIn(base);
-    const url = room.publish(new URL(import.meta.url).pathname, 'shot.png');
+    const url = room.downloadTable.publish(new URL(import.meta.url).pathname, 'shot.png');
     const res = await fetch(`${base}/${url}`, { headers: { cookie } });
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toBe('image/png');
@@ -1968,7 +1968,7 @@ describe('webui server: traffic', () => {
         resolve();
       };
     });
-    const url = room.publish(file, 'pasted-1.png', { ready });
+    const url = room.downloadTable.publish(file, 'pasted-1.png', { ready });
     const pending = fetch(`${base}/${url}`, { headers: { cookie } });
     setTimeout(finish, 50);
     const res = await pending;
@@ -1990,10 +1990,10 @@ describe('webui server: traffic', () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fleetherd-file-'));
     const kept = fs.mkdtempSync(path.join(os.tmpdir(), 'webui-kept-'));
     try {
-      room.useUploads(diskUploadStore(kept));
+      room.downloadTable.useUploads(diskUploadStore(kept));
       const source = path.join(tmp, 'pushme-0.1.1.apk');
       fs.writeFileSync(source, 'apk bytes');
-      const url = await room.publishCopy(source, 'pushme-0.1.1.apk');
+      const url = await room.downloadTable.publishCopy(source, 'pushme-0.1.1.apk');
       fs.rmSync(tmp, { recursive: true, force: true });
       const res = await fetch(`${base}/${url}`, { headers: { cookie } });
       expect(res.status).toBe(200);
@@ -2014,7 +2014,7 @@ describe('webui server: traffic', () => {
   ])('keeps %s a download', async (_label, name) => {
     const { base, room } = await boot();
     const cookie = await signIn(base);
-    const url = room.publish(new URL(import.meta.url).pathname, name);
+    const url = room.downloadTable.publish(new URL(import.meta.url).pathname, name);
     const res = await fetch(`${base}/${url}`, { headers: { cookie } });
     expect(res.headers.get('content-type')).toBe('application/octet-stream');
     expect(res.headers.get('content-disposition')).toContain('attachment');
@@ -2027,6 +2027,113 @@ describe('webui server: traffic', () => {
     const { base } = await boot();
     const cookie = await signIn(base);
     expect((await fetch(`${base}/${p}`, { headers: { cookie } })).status).toBe(404);
+  });
+
+  it('caches owned inline images as private immutable and still requires sign-in', async () => {
+    const { base, room } = await boot();
+    const cookie = await signIn(base);
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'webui-img-src-'));
+    const kept = fs.mkdtempSync(path.join(os.tmpdir(), 'webui-img-kept-'));
+    try {
+      room.downloadTable.useUploads(diskUploadStore(kept));
+      const uploadedFile = path.join(tmp, 'upload.png');
+      fs.writeFileSync(uploadedFile, 'uploaded png');
+      const uploadUrl = room.downloadTable.publish(uploadedFile, 'upload.png', { ready: Promise.resolve() });
+
+      const copySource = path.join(tmp, 'copy.png');
+      fs.writeFileSync(copySource, 'copied png');
+      const copyUrl = await room.downloadTable.publishCopy(copySource, 'copy.png');
+
+      for (const [url, body] of [
+        [uploadUrl, 'uploaded png'],
+        [copyUrl, 'copied png'],
+      ] as const) {
+        const unauth = await fetch(`${base}/${url}`);
+        expect(unauth.status).toBe(401);
+        expect(unauth.headers.get('cache-control')).toBe('no-store');
+
+        const res = await fetch(`${base}/${url}`, { headers: { cookie } });
+        expect(res.status).toBe(200);
+        expect(res.headers.get('cache-control')).toBe('private, max-age=31536000, immutable');
+        expect(res.headers.get('content-type')).toBe('image/png');
+        expect(res.headers.get('content-disposition')).toContain('inline');
+        expect(res.headers.get('x-content-type-options')).toBe('nosniff');
+        expect(res.headers.get('content-security-policy')).toContain('sandbox');
+        expect(await res.text()).toBe(body);
+      }
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+      fs.rmSync(kept, { recursive: true, force: true });
+    }
+  });
+
+  it('validates non-owned inline images with ETag/304 and serves updated bytes after rewrite', async () => {
+    const { base, room } = await boot();
+    const cookie = await signIn(base);
+    const file = path.join(dir, 'mutable.png');
+    fs.writeFileSync(file, 'v1-bytes');
+    const url = room.downloadTable.publish(file, 'mutable.png');
+
+    const first = await fetch(`${base}/${url}`, { headers: { cookie } });
+    expect(first.status).toBe(200);
+    expect(first.headers.get('cache-control')).toBe('private, no-cache');
+    const etag = first.headers.get('etag');
+    expect(etag).toBeTruthy();
+    expect(first.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(first.headers.get('content-security-policy')).toContain('sandbox');
+    expect(first.headers.get('content-disposition')).toContain('inline');
+    expect(await first.text()).toBe('v1-bytes');
+
+    const notModified = await fetch(`${base}/${url}`, {
+      headers: { cookie, 'if-none-match': etag! },
+    });
+    expect(notModified.status).toBe(304);
+    expect(notModified.headers.get('cache-control')).toBe('private, no-cache');
+    expect(notModified.headers.get('etag')).toBe(etag);
+    expect(notModified.headers.get('content-type')).toBe('image/png');
+    expect(notModified.headers.get('content-disposition')).toContain('inline');
+    expect(notModified.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(notModified.headers.get('content-security-policy')).toContain('sandbox');
+    expect(await notModified.text()).toBe('');
+
+    fs.writeFileSync(file, 'v2-updated-bytes');
+    const updated = await fetch(`${base}/${url}`, {
+      headers: { cookie, 'if-none-match': etag! },
+    });
+    expect(updated.status).toBe(200);
+    expect(updated.headers.get('cache-control')).toBe('private, no-cache');
+    expect(updated.headers.get('etag')).toBeTruthy();
+    expect(updated.headers.get('etag')).not.toBe(etag);
+    expect(await updated.text()).toBe('v2-updated-bytes');
+  });
+
+  it('marks non-image downloads and 404 responses as no-store', async () => {
+    const { base, room } = await boot();
+    const cookie = await signIn(base);
+    const kept = fs.mkdtempSync(path.join(os.tmpdir(), 'webui-nonimg-kept-'));
+    try {
+      room.downloadTable.useUploads(diskUploadStore(kept));
+      const textFile = path.join(dir, 'notes.txt');
+      fs.writeFileSync(textFile, 'hello');
+      const ownedTxt = await room.downloadTable.publishCopy(textFile, 'notes.txt');
+      const plainSvg = room.downloadTable.publish(textFile, 'diagram.svg');
+      const missingUrl = room.downloadTable.publish(path.join(dir, 'does-not-exist.png'), 'missing.png');
+
+      for (const url of [ownedTxt, plainSvg]) {
+        const res = await fetch(`${base}/${url}`, { headers: { cookie } });
+        expect(res.status).toBe(200);
+        expect(res.headers.get('cache-control')).toBe('no-store');
+        expect(res.headers.get('etag')).toBeNull();
+      }
+
+      for (const url of ['f/deadbeef', missingUrl]) {
+        const res = await fetch(`${base}/${url}`, { headers: { cookie } });
+        expect(res.status).toBe(404);
+        expect(res.headers.get('cache-control')).toBe('no-store');
+      }
+    } finally {
+      fs.rmSync(kept, { recursive: true, force: true });
+    }
   });
 
   it('closes the file descriptor when a download is cancelled after the first chunk, and serves later downloads whole', async () => {
@@ -2083,7 +2190,7 @@ describe('webui server: traffic', () => {
       expect(openFds()).toBe(0);
     };
 
-    const url = room.publish(file, 'sample.bin');
+    const url = room.downloadTable.publish(file, 'sample.bin');
     expect(openFds()).toBe(0);
     for (let i = 0; i < 5; i++) {
       const cut = await abortAfterFirstChunk(url);
@@ -2107,13 +2214,13 @@ describe('webui server: traffic', () => {
   it('answers 404 without sending 200 when the published path is missing or not a regular file', async () => {
     const { base, room } = await boot();
     const cookie = await signIn(base);
-    const missing = room.publish(path.join(dir, 'gone.bin'), 'gone.bin');
+    const missing = room.downloadTable.publish(path.join(dir, 'gone.bin'), 'gone.bin');
     const missingRes = await fetch(`${base}/${missing}`, { headers: { cookie } });
     expect(missingRes.status).toBe(404);
 
     const sub = path.join(dir, 'not-a-file');
     fs.mkdirSync(sub);
-    const dirUrl = room.publish(sub, 'not-a-file');
+    const dirUrl = room.downloadTable.publish(sub, 'not-a-file');
     const dirRes = await fetch(`${base}/${dirUrl}`, { headers: { cookie } });
     expect(dirRes.status).toBe(404);
   });
@@ -2126,8 +2233,8 @@ describe('webui server: traffic', () => {
       // Under the per-test directory, which afterEach removes.
       const file = path.join(dir, `source-${name}`);
       fs.writeFileSync(file, bytes);
-      const url = room.publish(file, name);
-      return { base, cookie, room, url, view: room.viewUrl(url) };
+      const url = room.downloadTable.publish(file, name);
+      return { base, cookie, room, url, view: room.downloadTable.viewUrl(url) };
     }
 
     it('renders a markdown file to HTML under the download token', async () => {
@@ -2179,8 +2286,8 @@ describe('webui server: traffic', () => {
     it('answers 404 for a token it never minted, and for a file gone from disk', async () => {
       const { base, cookie, room } = await sent('plan.md', 'x');
       expect((await fetch(`${base}/view/deadbeef`, { headers: { cookie } })).status).toBe(404);
-      const url = room.publish(path.join(dir, 'never-written.md'), 'gone.md');
-      expect((await fetch(`${base}/${room.viewUrl(url)}`, { headers: { cookie } })).status).toBe(404);
+      const url = room.downloadTable.publish(path.join(dir, 'never-written.md'), 'gone.md');
+      expect((await fetch(`${base}/${room.downloadTable.viewUrl(url)}`, { headers: { cookie } })).status).toBe(404);
     });
 
     it('is behind the session like the download it renders', async () => {
@@ -2488,7 +2595,7 @@ describe('webui server: traffic', () => {
         tasks: [],
       });
 
-      room.useSchedulePanel({ ...NO_DETAIL, list: () => [task], op: () => ({ ok: true, tasks: [task] }) });
+      room.schedulePanel.useSchedulePanel({ ...NO_DETAIL, list: () => [task], op: () => ({ ok: true, tasks: [task] }) });
       const res = await fetch(`${base}/api/schedules`, { headers: { cookie } });
       expect(res.status).toBe(200);
       expect(await res.json()).toEqual({ enabled: true, tasks: [task] });
@@ -2499,7 +2606,7 @@ describe('webui server: traffic', () => {
       const cookie = await signIn(base);
       const calls: string[] = [];
       const paused: SchedulePanelTask = { ...task, state: 'paused' };
-      room.useSchedulePanel({
+      room.schedulePanel.useSchedulePanel({
         ...NO_DETAIL,
         list: () => [task],
         op: (id, action) => {
@@ -2522,7 +2629,7 @@ describe('webui server: traffic', () => {
       const { base, room } = await boot();
       const cookie = await signIn(base);
       const calls: Array<{ id: string; action: string; tags?: string[] }> = [];
-      room.useSchedulePanel({
+      room.schedulePanel.useSchedulePanel({
         ...NO_DETAIL,
         list: () => [task],
         op: (id, action, tags) => {
@@ -2553,7 +2660,7 @@ describe('webui server: traffic', () => {
       const { base, room } = await boot();
       const cookie = await signIn(base);
       let called = 0;
-      room.useSchedulePanel({
+      room.schedulePanel.useSchedulePanel({
         ...NO_DETAIL,
         list: () => [task],
         op: () => {
@@ -2582,7 +2689,7 @@ describe('webui server: traffic', () => {
     it("answers a task's page by id, 404 for a task that is not there, 400 for an id the store cannot hold", async () => {
       const { base, room } = await boot();
       const cookie = await signIn(base);
-      room.useSchedulePanel({ ...NO_DETAIL, list: () => [task], op: () => ({ ok: true, tasks: [task] }), detail: (id) => (id === 'a1b2c3' ? page : undefined) });
+      room.schedulePanel.useSchedulePanel({ ...NO_DETAIL, list: () => [task], op: () => ({ ok: true, tasks: [task] }), detail: (id) => (id === 'a1b2c3' ? page : undefined) });
 
       const res = await fetch(`${base}/api/schedules/task?id=a1b2c3`, { headers: { cookie } });
       expect(res.status).toBe(200);
@@ -2599,7 +2706,7 @@ describe('webui server: traffic', () => {
       const stamp = '2026-11-04T02-00-00-000Z';
       const rotated = '2026-11-01T02-00-00-000Z';
       const calls: Array<{ id: string; stamp: string }> = [];
-      room.useSchedulePanel({
+      room.schedulePanel.useSchedulePanel({
         ...NO_DETAIL,
         list: () => [task],
         op: () => ({ ok: true, tasks: [task] }),
@@ -2663,7 +2770,7 @@ describe('webui server: traffic', () => {
       const cookie = await signIn(base);
       const calls: Array<{ id: string; edit: SchedulePanelEdit }> = [];
       let refuse = false;
-      room.useSchedulePanel({
+      room.schedulePanel.useSchedulePanel({
         ...NO_DETAIL,
         list: () => [task],
         op: () => ({ ok: true, tasks: [task] }),
@@ -2715,7 +2822,7 @@ describe('webui server: traffic', () => {
       expect((await fetch(`${base}/api/schedules/form`, { headers: { cookie } })).status).toBe(404);
       const adds: unknown[] = [];
       let refuse = false;
-      room.useSchedulePanel({
+      room.schedulePanel.useSchedulePanel({
         ...NO_DETAIL,
         list: () => [task],
         op: () => ({ ok: true, tasks: [task] }),
@@ -2796,7 +2903,7 @@ describe('webui server: traffic', () => {
         skills: [],
       });
 
-      room.useSkillsPanel({ list: () => [skill], op: async () => ({ ok: true, skills: [skill] }) });
+      room.skillsPanel.useSkillsPanel({ list: () => [skill], op: async () => ({ ok: true, skills: [skill] }) });
       const res = await fetch(`${base}/api/skills`, { headers: { cookie } });
       expect(res.status).toBe(200);
       expect(await res.json()).toEqual({ enabled: true, skills: [skill] });
@@ -2814,7 +2921,7 @@ describe('webui server: traffic', () => {
         misses: [{ at: '2026-12-10T01:00:00.000Z', query: 'payments-api', agent: 'cc', hits: [] }],
         unread: [],
       };
-      room.useSkillsPanel({
+      room.skillsPanel.useSkillsPanel({
         list: () => {
           listed += 1;
           return [skill];
@@ -2834,7 +2941,7 @@ describe('webui server: traffic', () => {
       const { base, room } = await boot();
       const cookie = await signIn(base);
       const calls: string[] = [];
-      room.useSkillsPanel({
+      room.skillsPanel.useSkillsPanel({
         list: () => [skill],
         op: async (op) => {
           calls.push(op.action);
@@ -2856,7 +2963,7 @@ describe('webui server: traffic', () => {
       const { base, room } = await boot();
       const cookie = await signIn(base);
       let called = 0;
-      room.useSkillsPanel({
+      room.skillsPanel.useSkillsPanel({
         list: () => [skill],
         op: async () => {
           called += 1;
@@ -2894,7 +3001,7 @@ describe('webui server: traffic', () => {
       const { base, room } = await boot();
       const cookie = await signIn(base);
       const ids: string[] = [];
-      room.useSkillsPanel({
+      room.skillsPanel.useSkillsPanel({
         list: () => [skill],
         op: async (op) => {
           if (op.action === 'revert') ids.push(op.id);
@@ -2919,7 +3026,7 @@ describe('webui server: traffic', () => {
       const { base, room } = await boot();
       const cookie = await signIn(base);
       const saves: unknown[] = [];
-      room.useSkillsPanel({
+      room.skillsPanel.useSkillsPanel({
         list: () => [skill],
         op: async (op) => {
           saves.push(op);
@@ -2988,7 +3095,7 @@ describe('webui server: traffic', () => {
       });
 
       const asked: Array<{ before?: string; limit?: number }> = [];
-      room.useHistoryPanel({
+      room.historyPanel.useHistoryPanel({
         list: (opts) => {
           asked.push(opts ?? {});
           return page;
@@ -3007,7 +3114,7 @@ describe('webui server: traffic', () => {
       const { base, room } = await boot();
       const cookie = await signIn(base);
       const asked: unknown[] = [];
-      room.useHistoryPanel({ list: (opts) => (asked.push(opts), page), search: () => ({ hits: [] }), read: () => read, readTopic: () => undefined });
+      room.historyPanel.useHistoryPanel({ list: (opts) => (asked.push(opts), page), search: () => ({ hits: [] }), read: () => read, readTopic: () => undefined });
       for (const query of ['before=yesterday', 'before=1.2.3', 'before=-1.2', 'limit=0', 'limit=201', 'limit=abc', 'limit=1.5']) {
         expect((await fetch(`${base}/api/history?${query}`, { headers: { cookie } })).status, query).toBe(400);
       }
@@ -3019,7 +3126,7 @@ describe('webui server: traffic', () => {
       const { base, room } = await boot();
       const cookie = await signIn(base);
       const queries: string[] = [];
-      room.useHistoryPanel({
+      room.historyPanel.useHistoryPanel({
         list: () => page,
         search: (q) => {
           queries.push(q);
@@ -3042,7 +3149,7 @@ describe('webui server: traffic', () => {
     it('answers with the store\'s own sentence when the search cannot be made', async () => {
       const { base, room } = await boot();
       const cookie = await signIn(base);
-      room.useHistoryPanel({
+      room.historyPanel.useHistoryPanel({
         list: () => page,
         search: () => {
           throw new Error('search needs a word to look for');
@@ -3059,7 +3166,7 @@ describe('webui server: traffic', () => {
       const { base, room } = await boot();
       const cookie = await signIn(base);
       const ids: number[] = [];
-      room.useHistoryPanel({
+      room.historyPanel.useHistoryPanel({
         list: () => page,
         search: () => ({ hits: [hit] }),
         read: (id) => {
@@ -3083,7 +3190,7 @@ describe('webui server: traffic', () => {
     it('refuses an id that is not one, and 404s one that names no conversation', async () => {
       const { base, room } = await boot();
       const cookie = await signIn(base);
-      room.useHistoryPanel({
+      room.historyPanel.useHistoryPanel({
         list: () => page,
         search: () => ({ hits: [hit] }),
         read: () => {
@@ -3108,7 +3215,7 @@ describe('webui server: traffic', () => {
       const flag = async () => /"history":(true|false)/.exec(await (await fetch(base, { headers: { cookie } })).text())?.[1];
       expect([await flag(), (await get('topic=a1b2c3d4'))[0]]).toEqual(['false', 404]);
       const topics: Array<string | undefined> = [];
-      room.useHistoryPanel({
+      room.historyPanel.useHistoryPanel({
         list: () => page,
         search: () => ({ hits: [] }),
         read: () => read,
@@ -3168,7 +3275,7 @@ describe('webui server: the git window', () => {
     const { base, room, topic } = await boot();
     const cookie = await signIn(base);
     const calls: unknown[] = [];
-    room.useGitPanel({
+    room.gitPanel.useGitPanel({
       status: async (ref, mode, base) => {
         calls.push({ ref, mode, base });
         return status;
@@ -3192,7 +3299,7 @@ describe('webui server: the git window', () => {
     const { base, room, topic } = await boot();
     const cookie = await signIn(base);
     const calls: Array<{ mode: string; base: string | undefined; path: string }> = [];
-    room.useGitPanel({
+    room.gitPanel.useGitPanel({
       status: async () => status,
       file: async (_ref, mode, base, path) => {
         calls.push({ mode, base, path });
@@ -3218,7 +3325,7 @@ describe('webui server: the git window', () => {
     const { base, room, topic } = await boot();
     const cookie = await signIn(base);
     let called = false;
-    room.useGitPanel({
+    room.gitPanel.useGitPanel({
       status: async () => {
         called = true;
         return status;
@@ -3245,7 +3352,7 @@ describe('webui server: the git window', () => {
     const { base, room, topic } = await boot();
     const cookie = await signIn(base);
     const calls: unknown[] = [];
-    room.useGitPanel({
+    room.gitPanel.useGitPanel({
       status: async () => status,
       file: async () => file,
       branches: async () => ({ ok: true, branches: [] }),
@@ -3297,7 +3404,7 @@ describe('webui server: the git window', () => {
       called = true;
       return { ok: false as const, reason: 'error' as const, text: 'no' };
     };
-    room.useGitPanel({
+    room.gitPanel.useGitPanel({
       status: async () => status,
       file: async () => file,
       branches: async () => ({ ok: true, branches: [] }),
@@ -3829,7 +3936,7 @@ describe('webui server: the file window', () => {
   it('answers 404 on every route when the feature is off', async () => {
     const { base, room, topic } = await boot();
     // Even with a panel handed over: the switch is the config's, not the daemon's wiring.
-    room.useFilesPanel(fakePanel().panel);
+    room.filesPanel.useFilesPanel(fakePanel().panel);
     const cookie = await signIn(base);
     for (const q of [`topic=${topic}&path=a.txt&q=x`, 'host=local&path=/w&q=x&under=/w']) {
       for (const route of ['/api/files/list', '/api/files/read', '/api/files/search', '/api/files/hosts', '/api/files/bookmarks', '/api/files/download']) {
@@ -3856,7 +3963,7 @@ describe('webui server: the file window', () => {
   it('takes exactly one of a topic and a machine on every route, and passes it through', async () => {
     const { base, room, topic } = await boot({ files: { enabled: true, roots: [] } });
     const files = fakePanel();
-    room.useFilesPanel(files.panel);
+    room.filesPanel.useFilesPanel(files.panel);
     const cookie = await signIn(base);
     const get = (q: string) => fetch(`${base}/api/files/list?${q}`, { headers: { cookie } });
 
@@ -3903,7 +4010,7 @@ describe('webui server: the file window', () => {
   it('takes an upload as raw bytes, on the terms every write is taken on', async () => {
     const { base, room, topic } = await boot({ files: { enabled: true, roots: [] } });
     const files = fakePanel();
-    room.useFilesPanel(files.panel);
+    room.filesPanel.useFilesPanel(files.panel);
     const cookie = await signIn(base);
     const up = (q: string, body: string | Uint8Array<ArrayBuffer>, headers: Record<string, string> = {}) =>
       fetch(`${base}/api/files/upload?${q}`, { method: 'POST', headers: { ...OCTETS, cookie, origin: base, ...headers }, body });
@@ -3937,7 +4044,7 @@ describe('webui server: the file window', () => {
   it('serves a download as an attachment and never as a page', async () => {
     const { base, room, topic } = await boot({ files: { enabled: true, roots: [] } });
     const files = fakePanel();
-    room.useFilesPanel(files.panel);
+    room.filesPanel.useFilesPanel(files.panel);
     const cookie = await signIn(base);
     const down = (q: string, headers: Record<string, string> = { cookie }) => fetch(`${base}/api/files/download?${q}`, { headers });
 
@@ -3967,8 +4074,8 @@ describe('webui server: the file window', () => {
 
   it('moves a bookmark with what the window renames, and takes it out with what it deletes', async () => {
     const { base, room } = await boot({ files: { enabled: true, roots: [] } });
-    room.useFilesPanel(fakePanel().panel);
-    room.useBookmarks(new BookmarkStore());
+    room.filesPanel.useFilesPanel(fakePanel().panel);
+    room.filesPanel.useBookmarks(new BookmarkStore());
     const cookie = await signIn(base);
     const mark = async (body: unknown) => (await post(base, cookie, '/api/files/bookmarks', body)).json();
     expect(await mark({ op: 'add', host: 'local', path: '/w/a.txt', kind: 'file' })).toEqual({
@@ -3986,7 +4093,7 @@ describe('webui server: the file window', () => {
   it('lists the machines with the titles of the topics that work on them', async () => {
     const { base, room, topic } = await boot({ files: { enabled: true, roots: [] } });
     const files = fakePanel();
-    room.useFilesPanel(files.panel);
+    room.filesPanel.useFilesPanel(files.panel);
     room.topics.rename(topic, 'Fix the app');
     const cookie = await signIn(base);
     const r = await fetch(`${base}/api/files/hosts`, { headers: { cookie } });
@@ -4001,7 +4108,7 @@ describe('webui server: the file window', () => {
   it('keeps bookmarks by operation, for every device, across a restart', async () => {
     const file = path.join(dir, `bookmarks-${Date.now()}.json`);
     const { base, room } = await boot({ files: { enabled: true, roots: [] } });
-    room.useBookmarks(new BookmarkStore(file));
+    room.filesPanel.useBookmarks(new BookmarkStore(file));
     const cookie = await signIn(base);
     const mark = (body: unknown) => post(base, cookie, '/api/files/bookmarks', body);
 
@@ -4040,7 +4147,7 @@ describe('webui server: the file window', () => {
   it('lists, reads and writes through the injected panel when it is on', async () => {
     const { base, room, topic } = await boot({ files: { enabled: true, roots: [] } });
     const files = fakePanel();
-    room.useFilesPanel(files.panel);
+    room.filesPanel.useFilesPanel(files.panel);
     const cookie = await signIn(base);
 
     const list = await fetch(`${base}/api/files/list?topic=${topic}&path=`, { headers: { cookie } });
@@ -4077,7 +4184,7 @@ describe('webui server: the file window', () => {
 
   it('validates the query and the body before anything reaches a machine', async () => {
     const { base, room, topic } = await boot({ files: { enabled: true, roots: [] } });
-    room.useFilesPanel(fakePanel().panel);
+    room.filesPanel.useFilesPanel(fakePanel().panel);
     const cookie = await signIn(base);
 
     expect((await fetch(`${base}/api/files/list?topic=nope&path=`, { headers: { cookie } })).status).toBe(400);
@@ -4361,9 +4468,277 @@ describe('WebServer: a turn’s changes', () => {
 
   it('is behind the session like every other route', async () => {
     const { base, topic } = await boot();
-    for (const path of ['/api/turn-changes/status?t=' + topic + '&turn=1', '/api/turn-changes/file?t=' + topic + '&turn=1&path=a']) {
+    for (const path of [
+      '/api/turn-changes/turns?t=' + topic,
+      '/api/turn-changes/status?t=' + topic + '&turn=1',
+      '/api/turn-changes/file?t=' + topic + '&turn=1&path=a',
+    ]) {
       expect((await fetch(`${base}${path}`)).status, path).toBe(401);
     }
+  });
+
+  it('lists turn summaries, forwards numeric root index, and rejects arbitrary path root params', async () => {
+    const { base, room, topic } = await boot();
+    const cookie = await signIn(base);
+    const asked: string[] = [];
+    const summary = {
+      ok: true as const,
+      turns: [
+        {
+          turn: 2,
+          at: 200,
+          files: 2,
+          additions: 5,
+          deletions: 1,
+          roots: [
+            { index: 0, name: 'repo-a', root: '/repo-a', branch: 'main', files: 1, additions: 3, deletions: 1, committed: false },
+            { index: 1, name: 'repo-b', root: '/repo-b', branch: 'feat', files: 1, additions: 2, deletions: 0, committed: true },
+          ],
+        },
+      ],
+    };
+    room.useTurnChanges({
+      status: async (_ref, turn, root) => {
+        asked.push(`status:${turn}:${root ?? 'default'}`);
+        return status;
+      },
+      file: async (_ref, turn, p, root) => {
+        asked.push(`file:${turn}:${p}:${root ?? 'default'}`);
+        return file;
+      },
+      list: () => summary,
+    });
+
+    const turnsRes = await fetch(`${base}/api/turn-changes/turns?t=${topic}`, { headers: { cookie } });
+    expect(turnsRes.status).toBe(200);
+    expect(await turnsRes.json()).toEqual(summary);
+
+    expect((await fetch(`${base}/api/turn-changes/turns`, { headers: { cookie } })).status).toBe(400);
+    expect((await fetch(`${base}/api/turn-changes/turns?t=zzzz`, { headers: { cookie } })).status).toBe(400);
+
+    const st = await fetch(`${base}/api/turn-changes/status?t=${topic}&turn=2&root=1`, { headers: { cookie } });
+    expect(st.status).toBe(200);
+    const f = await fetch(`${base}/api/turn-changes/file?t=${topic}&turn=2&path=src/a.ts&root=1`, { headers: { cookie } });
+    expect(f.status).toBe(200);
+    expect(asked).toEqual(['status:2:1', 'file:2:src/a.ts:1']);
+
+    // Arbitrary paths, negative indices, or non-integers are rejected with 400.
+    for (const bad of [
+      `/api/turn-changes/status?t=${topic}&turn=2&root=/etc/passwd`,
+      `/api/turn-changes/status?t=${topic}&turn=2&root=-1`,
+      `/api/turn-changes/status?t=${topic}&turn=2&root=../other`,
+      `/api/turn-changes/file?t=${topic}&turn=2&path=src/a.ts&root=/etc/passwd`,
+      `/api/turn-changes/file?t=${topic}&turn=2&path=src/a.ts&root=abc`,
+    ]) {
+      expect((await fetch(`${base}${bad}`, { headers: { cookie } })).status, bad).toBe(400);
+    }
+  });
+
+  it('includes direct and grandchild sub-agent turns sorted by time, excludes unrelated topics, and scopes source reads', async () => {
+    const { base, room, topic: parent } = await boot();
+    const cookie = await signIn(base);
+    const child = room.createTopic('Child worker', parent);
+    const grandchild = room.createTopic('Grandchild worker', child.id);
+    const unrelated = room.createTopic('Unrelated topic');
+
+    const mkTurn = (turn: number, at: number, name: string) => ({
+      turn,
+      at,
+      files: 1,
+      additions: 2,
+      deletions: 0,
+      roots: [{ index: 0, name, root: `/ws/${name}`, files: 1, additions: 2, deletions: 0 }],
+    });
+    const byTopic: Record<string, ReturnType<typeof mkTurn>[]> = {
+      [parent]: [mkTurn(1, 100, 'main'), mkTurn(2, 300, 'main')],
+      [child.id]: [mkTurn(1, 200, 'wt-a')],
+      [grandchild.id]: [mkTurn(1, 400, 'wt-b')],
+      [unrelated.id]: [mkTurn(1, 500, 'other')],
+    };
+    const asked: string[] = [];
+    room.useTurnChanges({
+      status: async (ref, turn, root) => {
+        asked.push(`status:${ref.thread}:${turn}:${root ?? 0}`);
+        return status;
+      },
+      file: async (ref, turn, p, root) => {
+        asked.push(`file:${ref.thread}:${turn}:${p}:${root ?? 0}`);
+        return file;
+      },
+      list: (ref) => ({ ok: true, turns: byTopic[ref.thread ?? ''] ?? [] }),
+    });
+
+    const res = await fetch(`${base}/api/turn-changes/turns?t=${parent}`, { headers: { cookie } });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { ok: boolean; turns: Array<Record<string, unknown>>; more?: boolean };
+    expect(body.ok).toBe(true);
+    expect(body.more).toBeUndefined();
+    expect(body.turns.map((t) => [t.topicId ?? 'self', t.turn, t.at, t.topicTitle, t.topicOpenable])).toEqual([
+      [grandchild.id, 1, 400, 'Grandchild worker', true],
+      ['self', 2, 300, undefined, undefined],
+      [child.id, 1, 200, 'Child worker', true],
+      ['self', 1, 100, undefined, undefined],
+    ]);
+
+    // Descendant status/file reads work via `source=`, while unrelated topics are refused.
+    const childSt = await fetch(`${base}/api/turn-changes/status?t=${parent}&source=${grandchild.id}&turn=1&root=0`, {
+      headers: { cookie },
+    });
+    expect(childSt.status).toBe(200);
+    expect((await childSt.json()).ok).toBe(true);
+
+    const childFile = await fetch(
+      `${base}/api/turn-changes/file?t=${parent}&source=${child.id}&turn=1&root=0&path=src/a.ts`,
+      { headers: { cookie } },
+    );
+    expect(childFile.status).toBe(200);
+    expect((await childFile.json()).ok).toBe(true);
+    expect(asked).toEqual([`status:${grandchild.id}:1:0`, `file:${child.id}:1:src/a.ts:0`]);
+
+    const badSourceSt = await fetch(
+      `${base}/api/turn-changes/status?t=${parent}&source=${unrelated.id}&turn=1`,
+      { headers: { cookie } },
+    );
+    expect((await badSourceSt.json()).ok).toBe(false);
+
+    const badSourceFile = await fetch(
+      `${base}/api/turn-changes/file?t=${parent}&source=${unrelated.id}&turn=1&path=src/a.ts`,
+      { headers: { cookie } },
+    );
+    expect(badSourceFile.status).toBe(404);
+  });
+
+  it('paginates merged turns at 30 per page and supports skip', async () => {
+    const { base, room, topic: parent } = await boot();
+    const cookie = await signIn(base);
+    const child = room.createTopic('Bulk child', parent);
+
+    const parentTurns = Array.from({ length: 15 }, (_, i) => ({
+      turn: i + 1,
+      at: (i + 1) * 20,
+      files: 1,
+      additions: 1,
+      deletions: 0,
+      roots: [{ index: 0, name: 'main', root: '/main', files: 1, additions: 1, deletions: 0 }],
+    })).reverse();
+    const childTurns = Array.from({ length: 20 }, (_, i) => ({
+      turn: i + 1,
+      at: (i + 1) * 20 + 5,
+      files: 1,
+      additions: 1,
+      deletions: 0,
+      roots: [{ index: 0, name: 'wt', root: '/wt', files: 1, additions: 1, deletions: 0 }],
+    })).reverse();
+
+    room.useTurnChanges({
+      status: async () => status,
+      file: async () => file,
+      list: (ref) => ({ ok: true, turns: ref.thread === parent ? parentTurns : ref.thread === child.id ? childTurns : [] }),
+    });
+
+    const page1 = (await (await fetch(`${base}/api/turn-changes/turns?t=${parent}`, { headers: { cookie } })).json()) as {
+      ok: boolean;
+      turns: Array<{ at: number }>;
+      more?: boolean;
+    };
+    expect(page1.ok).toBe(true);
+    expect(page1.turns).toHaveLength(30);
+    expect(page1.more).toBe(true);
+
+    const page2 = (await (
+      await fetch(`${base}/api/turn-changes/turns?t=${parent}&skip=30`, { headers: { cookie } })
+    ).json()) as { ok: boolean; turns: Array<{ at: number }>; more?: boolean };
+    expect(page2.ok).toBe(true);
+    expect(page2.turns).toHaveLength(5);
+    expect(page2.more).toBeUndefined();
+    expect(page1.turns[29]!.at).toBeGreaterThanOrEqual(page2.turns[0]!.at);
+  });
+
+  it('does not hang when parent relationships form a cycle', async () => {
+    const { base, room, topic: a } = await boot();
+    const cookie = await signIn(base);
+    const b = room.createTopic('Cycle B', a);
+    // Force a cycle: a -> b -> a
+    room.topics.get(a)!.parent = b.id;
+
+    room.useTurnChanges({
+      status: async () => status,
+      file: async () => file,
+      list: (ref) => ({
+        ok: true,
+        turns: [
+          {
+            turn: 1,
+            at: ref.thread === a ? 100 : 200,
+            files: 1,
+            additions: 1,
+            deletions: 0,
+            roots: [{ index: 0, name: 'r', root: '/r', files: 1, additions: 1, deletions: 0 }],
+          },
+        ],
+      }),
+    });
+
+    const res = await fetch(`${base}/api/turn-changes/turns?t=${a}`, { headers: { cookie } });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { ok: boolean; turns: Array<{ topicId?: string; turn: number }> };
+    expect(body.ok).toBe(true);
+    expect(body.turns).toHaveLength(2);
+    expect(body.turns.map((t) => t.topicId ?? 'self')).toEqual([b.id, 'self']);
+  });
+
+  it('returns only own turns when own=1 even if sub-agents have over 30 newer turns', async () => {
+    const { base, room, topic: parent } = await boot();
+    const cookie = await signIn(base);
+    const child = room.createTopic('Busy worker', parent);
+
+    const parentTurns = [
+      {
+        turn: 1,
+        at: 1000,
+        files: 2,
+        additions: 10,
+        deletions: 1,
+        roots: [{ index: 0, name: 'main', root: '/main', files: 2, additions: 10, deletions: 1 }],
+      },
+    ];
+    const childTurns = Array.from({ length: 32 }, (_, i) => ({
+      turn: i + 1,
+      at: 2000 + i * 100,
+      files: 1,
+      additions: 1,
+      deletions: 0,
+      roots: [{ index: 0, name: 'wt', root: '/wt', files: 1, additions: 1, deletions: 0 }],
+    })).reverse();
+
+    const listedThreads: string[] = [];
+    room.useTurnChanges({
+      status: async () => status,
+      file: async () => file,
+      list: (ref) => {
+        if (ref.thread) listedThreads.push(ref.thread);
+        return { ok: true, turns: ref.thread === parent ? parentTurns : ref.thread === child.id ? childTurns : [] };
+      },
+    });
+
+    const mergedRes = (await (
+      await fetch(`${base}/api/turn-changes/turns?t=${parent}`, { headers: { cookie } })
+    ).json()) as { ok: boolean; turns: Array<{ topicId?: string; files: number }>; more?: boolean };
+    expect(mergedRes.ok).toBe(true);
+    expect(mergedRes.turns).toHaveLength(30);
+    expect(mergedRes.more).toBe(true);
+    expect(mergedRes.turns.some((t) => t.topicId === undefined)).toBe(false);
+
+    listedThreads.length = 0;
+    const ownRes = (await (
+      await fetch(`${base}/api/turn-changes/turns?t=${parent}&own=1`, { headers: { cookie } })
+    ).json()) as { ok: boolean; turns: Array<{ topicId?: string; files: number }>; more?: boolean };
+    expect(ownRes.ok).toBe(true);
+    expect(ownRes.turns).toHaveLength(1);
+    expect(ownRes.turns[0]!.topicId).toBeUndefined();
+    expect(ownRes.turns[0]!.files).toBe(2);
+    expect(ownRes.more).toBeUndefined();
+    expect(listedThreads).toEqual([parent]);
   });
 });
 
@@ -4382,7 +4757,7 @@ describe('WebServer: the agent’s own settings', () => {
     const { base, room, topic } = await boot();
     const cookie = await signIn(base);
     const asked: string[] = [];
-    room.useOptionPicker({
+    room.optionPanel.useOptionPicker({
       peek: async (ref) => {
         asked.push(`peek ${ref.thread}`);
         return { agent: 'browser', options: [{ id: 'account', name: 'Account' }] };
@@ -4418,7 +4793,7 @@ describe('WebServer: the agent’s own settings', () => {
   it('hands an agent’s refusal back as a 409 with its sentence', async () => {
     const { base, room, topic } = await boot();
     const cookie = await signIn(base);
-    room.useOptionPicker({
+    room.optionPanel.useOptionPicker({
       peek: async () => ({ agent: 'browser', options: [] }),
       list: async () => ({ ok: false, agent: 'browser', reason: 'none', text: 'browser has no settings of its own to change.' }),
       choose: async () => ({ ok: false, text: 'This conversation already started on work; its account cannot change.' }),
@@ -4438,7 +4813,7 @@ describe('WebServer: the agent’s own settings', () => {
     // No picker handed over yet: nothing to draw, and words for the list.
     expect(await (await fetch(`${base}/api/options?peek=1&t=${topic}`, { headers: { cookie } })).json()).toEqual({ options: [] });
     expect(await (await fetch(`${base}/api/options?t=${topic}`, { headers: { cookie } })).json()).toMatchObject({ ok: false, reason: 'off' });
-    room.useOptionPicker({
+    room.optionPanel.useOptionPicker({
       peek: async () => ({ agent: 'browser', options: [{ id: 'account', name: 'Account' }] }),
       list: async () => ({ ok: true, agent: 'browser', options: [ACCOUNT] }),
       choose: async () => ({ ok: true, options: [ACCOUNT], text: '' }),
