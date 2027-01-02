@@ -62,6 +62,14 @@ export class ConversationHistory {
     }
   }
 
+  closeOpenTurns(id: ConversationId, end: Pick<HistoryTurnEnd, 'outcome' | 'at' | 'detail'>): void {
+    try {
+      this.ctx.history?.closeOpenTurns(id, end);
+    } catch (e) {
+      console.error('[history] could not close open turns:', e instanceof Error ? e.message : e);
+    }
+  }
+
   /** The number of the last turn the library has for a conversation; undefined when it cannot say. */
   lastTurnOf(key: ConversationId): number | undefined {
     try {

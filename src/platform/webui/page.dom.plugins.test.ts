@@ -607,7 +607,7 @@ describe('page.dom.plugins: gateway plugins management page', () => {
       set: { endpoint: 'beta', apiToken: { $env: 'NEW_TOKEN_VAR' } },
     });
     expect(editor.textContent).toContain('Saved; will apply on next start.');
-    expect(saveBtn().disabled).toBe(true);
+    expect(editor.querySelector('[data-gwp-save]')).toBeNull();
 
     // 6. Network error keeps draft and offers Retry
     endpointInput.value = 'delta';
@@ -1200,6 +1200,227 @@ describe('page.dom.plugins: gateway plugins management page', () => {
     const iter2PanelId = h.shell.dock.getActiveGroupPanel()!;
     expect(iter2PanelId).toContain('iteration:it2');
     expect(h.shell.dock.getPanel(iter2PanelId)?.group).toBe(rightGroupId);
+
+    h.dispose();
+  });
+
+  it('places settings before collapsed dev-info, shows save bar only when dirty, and shows restore-default only on modified items', async () => {
+    const plugin = sampleListItem({
+      id: 'layout.demo',
+      name: 'Layout Demo',
+      views: [{ id: 'board', title: 'Board', place: 'page' }],
+      capabilities: {
+        granted: ['ui.views', 'events.read'],
+        declared: { required: ['events.read'], optional: ['ui.views'] },
+      },
+    });
+    const detail: GatewayPluginDetail = {
+      plugin,
+      settings: sampleSettings(3),
+    };
+    const backend: MockBackend = {
+      list: [plugin],
+      details: new Map([[plugin.id, detail]]),
+      logs: new Map([[plugin.id, { pluginId: plugin.id, entries: [{ ts: 1_700_000_001_000, line: 'boot ok', truncated: false }] }]]),
+      postHandler: async () => ({ status: 200, body: { ok: true } }),
+      postCalls: [],
+    };
+    const h = makeHarness(backend);
+    await h.manager.activateAll();
+    h.events.emit('stream.state', { state: 'open' });
+    await flush();
+    document.querySelector<HTMLButtonElement>('.wb-activity-item[data-activity-id="gateway-plugins"]')!.click();
+    await flush();
+
+    const editor = document.querySelector('.fh-gwp-editor')!;
+    const settingsSec = editor.querySelector('[data-gwp-section="settings"]')!;
+    const devInfo = editor.querySelector<HTMLDetailsElement>('details[data-gwp-section="dev-info"]')!;
+    expect(settingsSec).not.toBeNull();
+    expect(devInfo).not.toBeNull();
+    // Settings appear before developer info
+    expect(settingsSec.compareDocumentPosition(devInfo) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+    // Developer info is collapsed by default
+    expect(devInfo.open).toBe(false);
+    // Management note is inside developer info and reflects fh plugins
+    expect(devInfo.textContent).toContain('fh plugins');
+    // Page view open button appears above settings
+    const openBtn = editor.querySelector<HTMLButtonElement>('[data-gwp-view-open="board"]')!;
+    expect(openBtn).not.toBeNull();
+    expect(openBtn.compareDocumentPosition(settingsSec) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+
+    // No save bar when clean
+    expect(editor.querySelector('[data-gwp-save-bar]')).toBeNull();
+    expect(editor.querySelector('[data-gwp-save]')).toBeNull();
+
+    // Restore default only appears on modified/non-default items (intervalSec is non-default, endpoint is default)
+    expect(editor.querySelector('[data-gwp-reset="intervalSec"]')).not.toBeNull();
+    expect(editor.querySelector('[data-gwp-reset="endpoint"]')).toBeNull();
+
+    // Edit endpoint -> save bar appears and restore-default appears for endpoint
+    const endpointInput = editor.querySelector<HTMLInputElement>('input[name="endpoint"]')!;
+    endpointInput.value = 'gamma';
+    endpointInput.dispatchEvent(new Event('input', { bubbles: true }));
+    await flush();
+    expect(editor.querySelector('[data-gwp-save-bar]')).not.toBeNull();
+    expect(editor.querySelector('[data-gwp-save]')).not.toBeNull();
+    expect(editor.querySelector('[data-gwp-reset="endpoint"]')).not.toBeNull();
+
+    // Discard -> save bar disappears and endpoint restore-default disappears
+    editor.querySelector<HTMLButtonElement>('[data-gwp-discard]')!.click();
+    await flush();
+    expect(editor.querySelector('[data-gwp-save-bar]')).toBeNull();
+    expect(editor.querySelector('[data-gwp-reset="endpoint"]')).toBeNull();
+
+    h.dispose();
+  });
+
+  it('collapses declared setting groups with status summary and auto-expands on rejected save', async () => {
+    const plugin = sampleListItem({ id: 'group.demo', name: 'Group Demo' });
+    const settings: GatewayPluginSettingsView = {
+      revision: 1,
+      groups: [
+        {
+          name: 'Common',
+          items: [
+            { key: 'mainAgent', title: 'Main Agent', group: 'Common', type: 'string', secret: false, default: 'gwt', value: 'gwt', isDefault: true },
+          ],
+        },
+        {
+          name: 'Watches',
+          collapsed: true,
+          items: [
+            { key: 'w1', title: 'Watch 1', group: 'Watches', type: 'boolean', secret: false, default: true, value: true, isDefault: true },
+            { key: 'w2', title: 'Watch 2', group: 'Watches', type: 'boolean', secret: false, default: true, value: true, isDefault: true },
+            { key: 'w3', title: 'Watch 3', group: 'Watches', type: 'boolean', secret: false, default: false, value: false, isDefault: true },
+          ],
+        },
+        {
+          name: 'Roles',
+          collapsed: true,
+          items: [
+            { key: 'dutyAgent', title: 'Duty Agent', group: 'Roles', type: 'string', secret: false, default: '', value: '', isDefault: true },
+            { key: 'workAgent', title: 'Work Agent', group: 'Roles', type: 'string', secret: false, default: '', value: '', isDefault: true },
+          ],
+        },
+      ],
+    };
+    const backend: MockBackend = {
+      list: [plugin],
+      details: new Map([[plugin.id, { plugin, settings }]]),
+      logs: new Map(),
+      postHandler: async () => ({
+        status: 422,
+        body: {
+          ok: false,
+          status: 422,
+          code: 'validation_failed',
+          revision: 1,
+          error: 'Invalid settings',
+          errors: [{ key: 'dutyAgent', error: 'Unknown agent id' }],
+        },
+      }),
+      postCalls: [],
+    };
+    const h = makeHarness(backend);
+    await h.manager.activateAll();
+    h.events.emit('stream.state', { state: 'open' });
+    await flush();
+    document.querySelector<HTMLButtonElement>('.wb-activity-item[data-activity-id="gateway-plugins"]')!.click();
+    await flush();
+
+    const editor = document.querySelector('.fh-gwp-editor')!;
+    const commonGroup = editor.querySelector<HTMLElement>('[data-setting-group="Common"]')!;
+    const watchesGroup = editor.querySelector<HTMLElement>('[data-setting-group="Watches"]')!;
+    const rolesGroup = editor.querySelector<HTMLElement>('[data-setting-group="Roles"]')!;
+
+    // Undeclared group starts expanded; declared collapsed groups start collapsed with status
+    expect(commonGroup.dataset.groupCollapsed).toBe('false');
+    expect(watchesGroup.dataset.groupCollapsed).toBe('true');
+    expect(rolesGroup.dataset.groupCollapsed).toBe('true');
+    expect(watchesGroup.querySelector('[data-gwp-group-status]')?.textContent).toContain('2 on');
+    expect(rolesGroup.querySelector('[data-gwp-group-status]')?.textContent).toContain('Default');
+
+    // Edit dutyAgent inside Roles, collapse Roles again, then save -> server rejects -> Roles auto-expands & shows error
+    rolesGroup.querySelector<HTMLButtonElement>('[data-gwp-group-toggle]')!.click();
+    await flush();
+    expect(rolesGroup.dataset.groupCollapsed).toBe('false');
+    const dutyInput = rolesGroup.querySelector<HTMLInputElement>('input[name="dutyAgent"]')!;
+    dutyInput.value = 'bad-agent';
+    dutyInput.dispatchEvent(new Event('input', { bubbles: true }));
+    await flush();
+    rolesGroup.querySelector<HTMLButtonElement>('[data-gwp-group-toggle]')!.click();
+    await flush();
+    expect(rolesGroup.dataset.groupCollapsed).toBe('true');
+    expect(rolesGroup.querySelector('[data-gwp-group-status]')?.textContent).toContain('1 modified');
+
+    editor.querySelector<HTMLButtonElement>('[data-gwp-save]')!.click();
+    await flush();
+    expect(rolesGroup.dataset.groupCollapsed).toBe('false');
+    expect(rolesGroup.querySelector('[data-setting-key="dutyAgent"] .fh-field-msg--err')?.textContent).toContain('Unknown agent id');
+
+    h.dispose();
+  });
+
+  it('surfaces plugin failure reason, service diagnostics, and CLI diagnostics at the top outside dev-info', async () => {
+    const plugin = sampleListItem({
+      id: 'diag.demo',
+      name: 'Diag Demo',
+      state: 'failed',
+      reason: 'process exited with code 1',
+      needsAttention: true,
+    });
+    const backend: MockBackend = {
+      list: [plugin],
+      details: new Map([
+        [
+          plugin.id,
+          {
+            plugin,
+            settings: sampleSettings(1),
+            services: {
+              provides: [],
+              uses: [],
+              diagnostics: [
+                { kind: 'missing_provider', serviceId: 'auth.core', message: 'auth.core has no provider' },
+              ],
+            },
+            cli: {
+              name: 'demo-cli',
+              status: 'shadowed',
+              subcommands: [],
+              notices: ['demo-cli collides with an existing command on PATH'],
+            },
+          },
+        ],
+      ]),
+      logs: new Map(),
+      postHandler: async () => ({ status: 200, body: { ok: true } }),
+      postCalls: [],
+    };
+    const h = makeHarness(backend);
+    await h.manager.activateAll();
+    h.events.emit('stream.state', { state: 'open' });
+    await flush();
+    document.querySelector<HTMLButtonElement>('.wb-activity-item[data-activity-id="gateway-plugins"]')!.click();
+    await flush();
+
+    const editor = document.querySelector('.fh-gwp-editor')!;
+    const settingsSec = editor.querySelector('[data-gwp-section="settings"]')!;
+    const devInfo = editor.querySelector<HTMLDetailsElement>('details[data-gwp-section="dev-info"]')!;
+    const reasonBanner = editor.querySelector('[data-gwp-reason-banner]')!;
+    const svcDiag = editor.querySelector('[data-gwp-service-diagnostics]')!;
+    const cliDiag = editor.querySelector('[data-gwp-cli-diagnostics]')!;
+
+    expect(devInfo.open).toBe(false);
+    expect(devInfo.contains(reasonBanner)).toBe(false);
+    expect(devInfo.contains(svcDiag)).toBe(false);
+    expect(devInfo.contains(cliDiag)).toBe(false);
+    expect(reasonBanner.compareDocumentPosition(settingsSec) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+    expect(svcDiag.compareDocumentPosition(settingsSec) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+    expect(cliDiag.compareDocumentPosition(settingsSec) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+    expect(reasonBanner.textContent).toContain('process exited with code 1');
+    expect(svcDiag.textContent).toContain('auth.core has no provider');
+    expect(cliDiag.textContent).toContain('demo-cli collides');
 
     h.dispose();
   });

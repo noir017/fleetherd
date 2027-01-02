@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	sdk "github.com/noir017/fleetherd/sdk/go"
 
@@ -20,6 +21,13 @@ import (
 type fakeTopicState struct {
 	summary  sdk.TopicSummary
 	messages []sdk.TopicMessageItem
+}
+
+type fakeWorkTopic struct {
+	summary   sdk.TopicSummary
+	latest    *sdk.TopicTurnRecord
+	collapsed bool
+	line      string
 }
 
 type fakeGateway struct {
@@ -32,12 +40,26 @@ type fakeGateway struct {
 	dutySends      []sdk.SendTopicMessageParams
 	deliveries     []sdk.DeliverTopicMessageParams
 	ensureCalls    []sdk.EnsureTopicParams
+	openCalls      []sdk.OpenWorkSessionParams
+	workTopics     []*fakeWorkTopic
+	resetCalls     []sdk.ResetTopicSessionParams
+	sendFailLeft   int
+	readGate       chan struct{} // while set, reading a topic waits until it is closed
+	primaryControl sdk.TopicControlStatus // what topics.get says of the primary topic; refused while empty
+	ensureFailLeft int
+	onNewApp       func(a *App)
 	triggerUpserts []sdk.UpsertTriggerParams
 	triggerPauses  []sdk.MutateTriggerParams
 	onAgentsHealth func()
 	listPageMax    int
 	listCalls      []sdk.ListTopicsParams
 	failListOnce   bool
+	presenceFn     func(sdk.GetHumanPresenceParams) sdk.HumanPresenceSnapshot
+	pendingPermsFn func() []sdk.PendingPermissionView
+	postedCards    []sdk.PostCardParams
+	updatedCards   []sdk.UpdateCardParams
+	stopCalls      []sdk.StopTopicParams
+	stopFn         func(sdk.StopTopicParams) (sdk.StopTopicResult, *sdk.RPCError)
 
 	gwToPlugin *io.PipeWriter
 	pluginToGw *io.PipeReader
@@ -110,6 +132,12 @@ func (g *fakeGateway) startApp(
 	g.pluginToGw = pr2
 
 	a := New(io.Discard)
+	g.mu.Lock()
+	onNewApp := g.onNewApp
+	g.mu.Unlock()
+	if onNewApp != nil {
+		onNewApp(a)
+	}
 	p, err := sdk.NewPlugin(sdk.Options{
 		Reader:        pr1,
 		Writer:        pw2,
@@ -215,6 +243,11 @@ func (g *fakeGateway) request(method string, params any) map[string]any {
 
 func (g *fakeGateway) callAction(action string, params map[string]any) map[string]any {
 	g.t.Helper()
+	return g.callActionFrom("web:main/th-1", action, params)
+}
+
+func (g *fakeGateway) callActionFrom(topicID, action string, params map[string]any) map[string]any {
+	g.t.Helper()
 	if params == nil {
 		params = map[string]any{}
 	}
@@ -222,9 +255,9 @@ func (g *fakeGateway) callAction(action string, params map[string]any) map[strin
 		"action": action,
 		"params": params,
 		"context": map[string]any{
-			"conversation": "web:t:main:th-1",
+			"conversation": store.CanonicalConversationKey(topicID),
 			"platform":     "web",
-			"topic":        "web:main/th-1",
+			"topic":        topicID,
 			"agent":        "main-butler",
 			"turn":         1,
 		},
@@ -314,7 +347,23 @@ func (g *fakeGateway) handlePluginRPC(frame map[string]any) {
 		_ = json.Unmarshal(paramsBytes, &p)
 		g.mu.Lock()
 		g.ensureCalls = append(g.ensureCalls, p)
+		shouldFail := false
+		if g.ensureFailLeft > 0 {
+			g.ensureFailLeft--
+			shouldFail = true
+		}
 		g.mu.Unlock()
+		if shouldFail {
+			g.writeJSON(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      id,
+				"error": map[string]any{
+					"code":    sdk.ErrCodeInternalError,
+					"message": "temporary ensure primary failure",
+				},
+			})
+			return
+		}
 		reply(sdk.EnsureTopicResult{
 			Topic: sdk.TopicSummary{
 				TopicID: "web:main/primary",
@@ -351,6 +400,9 @@ func (g *fakeGateway) handlePluginRPC(frame map[string]any) {
 			}
 			out = append(out, ts.summary)
 		}
+		for _, wt := range g.workTopics {
+			out = append(out, wt.summary)
+		}
 		pageMax := g.listPageMax
 		g.mu.Unlock()
 		if p.Limit > 0 || p.Cursor != "" {
@@ -381,6 +433,12 @@ func (g *fakeGateway) handlePluginRPC(frame map[string]any) {
 		}
 		reply(sdk.ListTopicsResult{Topics: out})
 	case sdk.MethodTopicsReadMessages:
+		g.mu.Lock()
+		gate := g.readGate
+		g.mu.Unlock()
+		if gate != nil {
+			<-gate
+		}
 		var raw map[string]any
 		_ = json.Unmarshal(paramsBytes, &raw)
 		topicID, _ := raw["topicId"].(string)
@@ -447,22 +505,88 @@ func (g *fakeGateway) handlePluginRPC(frame map[string]any) {
 	case sdk.MethodTopicsOpen:
 		var p sdk.OpenWorkSessionParams
 		_ = json.Unmarshal(paramsBytes, &p)
-		reply(sdk.OpenWorkSessionResult{
-			Topic: sdk.TopicSummary{
-				TopicID:       "web:main/duty",
+		g.mu.Lock()
+		g.openCalls = append(g.openCalls, p)
+		var wt *fakeWorkTopic
+		for _, t := range g.workTopics {
+			if t.summary.Key == p.Key {
+				wt = t
+			}
+		}
+		created := wt == nil
+		if created {
+			wt = &fakeWorkTopic{summary: sdk.TopicSummary{
+				TopicID:       fmt.Sprintf("web:main/duty-%d", len(g.workTopics)+1),
 				Key:           p.Key,
 				Role:          sdk.ManagedTopicRoleWork,
 				AgentID:       p.AgentID,
-				Title:         p.Title,
 				ControlStatus: sdk.TopicControlStatusActive,
-			},
-		})
+			}}
+			g.workTopics = append(g.workTopics, wt)
+		}
+		wt.summary.Title = p.Title
+		summary := wt.summary
+		g.mu.Unlock()
+		reply(sdk.OpenWorkSessionResult{Topic: summary, Created: created})
+	case sdk.MethodTopicsGet:
+		var p sdk.GetTopicParams
+		_ = json.Unmarshal(paramsBytes, &p)
+		wt := g.workTopic(p.TopicID)
+		g.mu.Lock()
+		primary := g.primaryControl
+		g.mu.Unlock()
+		if primary != "" && p.TopicID == "web:main/primary" {
+			reply(sdk.GetTopicResult{Topic: sdk.TopicSummary{TopicID: p.TopicID, ControlStatus: primary}})
+			return
+		}
+		if wt == nil {
+			g.writeJSON(map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{
+				"code": sdk.ErrCodePermissionDenied, "message": "not owned", "data": map[string]any{"reason": "not_topic_owner"},
+			}})
+			return
+		}
+		g.mu.Lock()
+		res := sdk.GetTopicResult{Topic: wt.summary, LatestTurn: wt.latest}
+		g.mu.Unlock()
+		reply(res)
+	case sdk.MethodTopicsSetStatus:
+		var p sdk.SetTopicStatusParams
+		_ = json.Unmarshal(paramsBytes, &p)
+		if wt := g.workTopic(p.TopicID); wt != nil {
+			g.mu.Lock()
+			wt.line = ""
+			if p.Text != nil {
+				wt.line = p.Text.Plain
+			}
+			g.mu.Unlock()
+		}
+		reply(map[string]any{"topicId": p.TopicID, "changed": true})
+	case sdk.MethodTopicsSetVisibility:
+		var p sdk.SetTopicVisibilityParams
+		_ = json.Unmarshal(paramsBytes, &p)
+		if wt := g.workTopic(p.TopicID); wt != nil {
+			g.mu.Lock()
+			wt.collapsed = p.Visibility == sdk.TopicVisibilityCollapsed
+			g.mu.Unlock()
+		}
+		reply(sdk.SetTopicVisibilityResult{Visibility: p.Visibility, Changed: true})
 	case sdk.MethodTopicsSend:
 		var p sdk.SendTopicMessageParams
 		_ = json.Unmarshal(paramsBytes, &p)
 		g.mu.Lock()
-		g.dutySends = append(g.dutySends, p)
+		fail := g.sendFailLeft > 0
+		if fail {
+			g.sendFailLeft--
+		} else {
+			g.dutySends = append(g.dutySends, p)
+		}
 		g.mu.Unlock()
+		if fail {
+			g.writeJSON(map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{
+				"code": sdk.ErrCodeInternalError, "message": "temporary send failure",
+			}})
+			return
+		}
 		reply(sdk.SendTopicMessageResult{TopicID: p.TopicID, Status: "started"})
 	case sdk.MethodTopicsDeliver:
 		var p sdk.DeliverTopicMessageParams
@@ -472,9 +596,99 @@ func (g *fakeGateway) handlePluginRPC(frame map[string]any) {
 		g.mu.Unlock()
 		reply(sdk.DeliverTopicMessageResult{TopicID: p.TopicID, Status: "delivered"})
 	case sdk.MethodTopicsReset:
-		reply(map[string]any{"topicId": "web:main/duty", "generation": 1})
+		var p sdk.ResetTopicSessionParams
+		_ = json.Unmarshal(paramsBytes, &p)
+		g.mu.Lock()
+		g.resetCalls = append(g.resetCalls, p)
+		g.mu.Unlock()
+		reply(map[string]any{"topicId": p.TopicID, "generation": 1})
+	case sdk.MethodTopicsStop:
+		var p sdk.StopTopicParams
+		_ = json.Unmarshal(paramsBytes, &p)
+		g.mu.Lock()
+		g.stopCalls = append(g.stopCalls, p)
+		fn := g.stopFn
+		g.mu.Unlock()
+		if fn != nil {
+			res, rpcErr := fn(p)
+			if rpcErr != nil {
+				g.writeJSON(map[string]any{
+					"jsonrpc": "2.0",
+					"id":      id,
+					"error": map[string]any{
+						"code":    rpcErr.Code,
+						"message": rpcErr.Message,
+					},
+				})
+				return
+			}
+			reply(res)
+			return
+		}
+		reply(sdk.StopTopicResult{
+			TopicID:         p.TopicID,
+			ConversationKey: p.TopicID,
+			Status:          "stopped",
+			Stopped:         true,
+			Outcome:         "running",
+			Actor:           "session:web:t:main:th-1",
+			StoppedAt:       1_700_000_000_000,
+		})
+	case sdk.MethodCardsPost:
+		var p sdk.PostCardParams
+		_ = json.Unmarshal(paramsBytes, &p)
+		g.mu.Lock()
+		g.postedCards = append(g.postedCards, p)
+		cardIdx := len(g.postedCards)
+		g.mu.Unlock()
+		reply(sdk.PostCardResult{
+			Card: sdk.CardSummary{
+				CardID:        fmt.Sprintf("crd_%04d", cardIdx),
+				PluginID:      PluginID,
+				CardKey:       p.CardKey,
+				TopicID:       p.TopicID,
+				MessageID:     fmt.Sprintf("msg_crd_%d", cardIdx),
+				Title:         p.Title,
+				State:         sdk.CardStateOpen,
+				Version:       1,
+				CloseOnAction: true,
+			},
+			Created: true,
+		})
+	case sdk.MethodCardsUpdate:
+		var p sdk.UpdateCardParams
+		_ = json.Unmarshal(paramsBytes, &p)
+		g.mu.Lock()
+		g.updatedCards = append(g.updatedCards, p)
+		g.mu.Unlock()
+		reply(sdk.GetCardResult{
+			Card: sdk.CardSummary{
+				CardID:   p.CardID,
+				PluginID: PluginID,
+				State:    sdk.CardStateResolved,
+				Version:  2,
+			},
+		})
 	case sdk.MethodTopicsPresence:
-		reply(map[string]any{"online": true})
+		var p sdk.GetHumanPresenceParams
+		_ = json.Unmarshal(paramsBytes, &p)
+		g.mu.Lock()
+		fn := g.presenceFn
+		g.mu.Unlock()
+		if fn != nil {
+			reply(fn(p))
+		} else {
+			reply(map[string]any{"online": true})
+		}
+	case sdk.MethodTopicsPermissions:
+		g.mu.Lock()
+		fn := g.pendingPermsFn
+		g.mu.Unlock()
+		var perms []sdk.PendingPermissionView
+		if fn != nil {
+			perms = fn()
+		}
+		reply(sdk.ListPendingPermissionsResult{Permissions: perms})
 	case sdk.MethodTriggersUpsert:
 		var p sdk.UpsertTriggerParams
 		_ = json.Unmarshal(paramsBytes, &p)
@@ -512,9 +726,20 @@ func (g *fakeGateway) deliveredMessages() []sdk.DeliverTopicMessageParams {
 	return out
 }
 
+func (g *fakeGateway) workTopic(topicID string) *fakeWorkTopic {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, t := range g.workTopics {
+		if store.SameTopicID(t.summary.TopicID, topicID) {
+			return t
+		}
+	}
+	return nil
+}
+
 func (g *fakeGateway) finishDutyTurn(a *App) {
 	a.onDutyTopicTurnEnded(context.Background(), sdk.TopicTurnRecord{
-		TopicID: "web:main/duty",
+		TopicID: a.currentDutyTopicID(),
 		TurnID:  "duty-turn",
 		Status:  sdk.TopicTurnStatusDone,
 		Reply:   "ok",
@@ -927,5 +1152,52 @@ func TestPatrolPaginatesTopicsListAndRecoversFromFailedBaselineSeed(t *testing.T
 	msgs := gw.dutyMessages()
 	if len(msgs) != 1 || !strings.Contains(msgs[0].Text, "fresh-event-on-07") || strings.Contains(msgs[0].Text, "old-msg-") {
 		t.Fatalf("unexpected duty prompt: %+v", msgs)
+	}
+}
+
+func TestPatrolOutlivesTheEventThatAskedForIt(t *testing.T) {
+	gw := newFakeGateway(t)
+	gw.addOrdinaryTopic("web:main/a", "A", "old")
+	gw.addOrdinaryTopic("web:main/b", "B", "old")
+	a, cleanup := gw.startApp(t.TempDir(), nil, nil)
+	defer cleanup()
+	a.waitReady(context.Background())
+	gw.appendMessage("web:main/a", "agent", "new in a")
+	gw.appendMessage("web:main/b", "agent", "new in b")
+
+	gate := make(chan struct{})
+	gw.mu.Lock()
+	gw.readGate = gate
+	listed := len(gw.listCalls)
+	gw.mu.Unlock()
+	data, _ := json.Marshal(sdk.TriggerFiredEventData{Key: PatrolTriggerKey})
+	fire := func() {
+		// The gateway gives up on an event after 30 s, which ends the context it is handled under.
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() {
+			a.handleTriggerEvent(ctx, sdk.PluginEvent{Type: sdk.TriggerEventFired, Data: data})
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			t.Error("the event waited for the whole patrol")
+		}
+		cancel()
+	}
+	fire()
+	fire() // one patrol at a time
+	close(gate)
+
+	waitForCondition(t, 3*time.Second, "every topic is looked at", func() bool { return len(gw.dutyMessages()) == 1 })
+	text := gw.dutyMessages()[0].Text
+	if !strings.Contains(text, "new in a") || !strings.Contains(text, "new in b") {
+		t.Fatalf("expected both topics in the batch:\n%s", text)
+	}
+	gw.mu.Lock()
+	defer gw.mu.Unlock()
+	if n := len(gw.listCalls) - listed; n != 1 {
+		t.Fatalf("expected one patrol, topics were listed %d times", n)
 	}
 }

@@ -31,6 +31,19 @@ const EN_DICT: Record<string, string> = {
   'changes.fileCounter': '{current} / {total} files',
   'changes.backToList': 'Files',
   'changes.commentHint': 'Added to composer below, chat stays visible',
+  'changes.scopeAria': 'Changes scope',
+  'changes.scopeTopic': 'This topic',
+  'changes.scopeRepo': 'Repository',
+  'changes.topicEmpty': 'No changed files in this topic yet',
+  'changes.goToRepo': 'Repository',
+  'changes.turnRunning': 'This turn is still running — changes will appear when it finishes',
+  'changes.turnFallback': 'Turn {turn}',
+  'changes.turnFilesOne': '1 file',
+  'changes.turnFilesMany': '{count} files',
+  'changes.rootCommitted': 'Committed',
+  'changes.rootDeleted': 'Removed',
+  'changes.locateTurn': 'Jump to message',
+  'changes.readTurnsFailed': 'Could not read this topic’s changes.',
 };
 
 const ZH_DICT: Record<string, string> = {
@@ -54,6 +67,19 @@ const ZH_DICT: Record<string, string> = {
   'changes.fileCounter': '{current} / {total} 个文件',
   'changes.backToList': '返回',
   'changes.commentHint': '加到下方输入框，对话一直可见',
+  'changes.scopeAria': '更改范围',
+  'changes.scopeTopic': '本话题',
+  'changes.scopeRepo': '仓库',
+  'changes.topicEmpty': '这个话题还没有改动文件',
+  'changes.goToRepo': '去仓库',
+  'changes.turnRunning': '这一轮还在进行，结束后显示',
+  'changes.turnFallback': '第 {turn} 轮',
+  'changes.turnFilesOne': '1 个文件',
+  'changes.turnFilesMany': '{count} 个文件',
+  'changes.rootCommitted': '已提交',
+  'changes.rootDeleted': '目录已删除',
+  'changes.locateTurn': '定位到对话',
+  'changes.readTurnsFailed': '无法读取本话题的更改记录。',
 };
 
 export function createChangesPlugin(deps: ChangesPluginDeps = {}): WebuiPlugin {

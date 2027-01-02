@@ -994,6 +994,90 @@ describe('localized manifest text', () => {
     );
     expect(badTool.ok).toBe(false);
   });
+
+  it('validates contributes.settingGroups positive and negative cases', () => {
+    const valid = parseGatewayPluginManifest(
+      minimalManifest({
+        contributes: {
+          settingGroups: [
+            { name: '基础设置', collapsed: false },
+            { name: 'Advanced', collapsed: true },
+          ],
+          settings: [
+            { key: 'enabled', title: 'Enabled', type: 'boolean', default: true },
+            {
+              key: 'timeout.sec',
+              title: 'Timeout',
+              group: { default: 'Advanced', 'zh-CN': '高级' },
+              type: 'integer',
+              default: 30,
+            },
+          ],
+        },
+      })
+    );
+    expect(valid.ok, valid.ok ? '' : valid.error).toBe(true);
+    if (valid.ok) {
+      expect(valid.manifest.contributes?.settingGroups).toEqual([
+        { name: '基础设置', collapsed: false },
+        { name: 'Advanced', collapsed: true },
+      ]);
+    }
+
+    const duplicate = parseGatewayPluginManifest(
+      minimalManifest({
+        contributes: {
+          settingGroups: [
+            { name: 'Advanced', collapsed: true },
+            { name: 'Advanced', collapsed: false },
+          ],
+          settings: [{ key: 'timeout.sec', title: 'Timeout', group: 'Advanced', type: 'integer' }],
+        },
+      })
+    );
+    expect(duplicate.ok).toBe(false);
+    if (!duplicate.ok) expect(duplicate.error).toContain('duplicate setting group');
+
+    const undeclared = parseGatewayPluginManifest(
+      minimalManifest({
+        contributes: {
+          settingGroups: [{ name: 'NoSuchGroup', collapsed: true }],
+          settings: [{ key: 'enabled', title: 'Enabled', group: 'General', type: 'boolean' }],
+        },
+      })
+    );
+    expect(undeclared.ok).toBe(false);
+    if (!undeclared.ok) expect(undeclared.error).toContain('does not match any declared setting group');
+
+    const withoutSettings = parseGatewayPluginManifest(
+      minimalManifest({
+        contributes: {
+          settingGroups: [{ name: 'Advanced', collapsed: true }],
+        },
+      })
+    );
+    expect(withoutSettings.ok).toBe(false);
+
+    const unknownField = parseGatewayPluginManifest(
+      minimalManifest({
+        contributes: {
+          settingGroups: [{ name: 'General', collapsed: true, extra: 1 }],
+          settings: [{ key: 'enabled', title: 'Enabled', group: 'General', type: 'boolean' }],
+        },
+      })
+    );
+    expect(unknownField.ok).toBe(false);
+
+    const badCollapsed = parseGatewayPluginManifest(
+      minimalManifest({
+        contributes: {
+          settingGroups: [{ name: 'General', collapsed: 'yes' }],
+          settings: [{ key: 'enabled', title: 'Enabled', group: 'General', type: 'boolean' }],
+        },
+      })
+    );
+    expect(badCollapsed.ok).toBe(false);
+  });
 });
 
 describe('bundled plugin manifests', () => {

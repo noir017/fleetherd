@@ -882,8 +882,10 @@ terminal, which is a topic tool kept off the header and the tab strip for it.
 - **The number on Changes** (`features/changes/changed-count.ts`) is one `git status` for the topic in
   front, 1.2 s after it came there and when its turn ends. Never on a timer: it runs on the agent's machine.
 - **Where it fits** is decided from the editor's width (`quickLayout` → `data-quick`), since two docked
-  side bars narrow an editor in a wide window: names in the margin, icons in it, icons with the
-  transcript and the composer giving way, and on a phone icons over the text, hidden while reading on.
+  side bars narrow an editor in a wide window: names in the margin, icons in it, and icons with the
+  transcript and the composer giving way. On a phone (`data-wb-mode="mobile"`), the strip is hidden
+  and the same tools open from a button in the topic header beside the right-side toggle (`header.ts`
+  `wb-topic-quick-btn` → `createMenu`), so nothing floats over the content.
 
 The model and effort switches are in the composer's box (`modelEl`, painted by `status/index.ts` from
 `modelChips`), and `#status` under it says the rest; `modelElsewhere` keeps them from being said twice.
@@ -1384,6 +1386,14 @@ matters here is the page's half:
   own "after", so when two topics work in the same directory at the same time each one's diff
   contains the other's edits. Splitting them would need a barrier across agents; the honest answer
   is the one in [docs/web-ui.md](../../../docs/web-ui.md).
+- **Multiple roots per turn.** Besides `cwd` (or `changesDir`), `daemon/turn-changes.ts` snapshots
+  up to 4 recently changed extra roots concurrently at turn start (within the same 3 s budget) and
+  discovers newly mentioned git repositories or worktrees mid-turn from unified tool events (capped
+  at 6 roots per turn; extra roots without changes are dropped at turn end). `WebMessage.turnChanges`
+  sums totals across all kept roots. `GET /api/turn-changes/turns?t=<topic>` returns recent turns'
+  stored per-root summaries (turn descending, without running `git`), and
+  `GET /api/turn-changes/status` / `GET /api/turn-changes/file` accept an optional 0-based numeric
+  `&root=<index>` selector into that turn's stored roots (never an arbitrary path).
 
 ## Code blocks in a reply
 
@@ -1522,20 +1532,25 @@ have a kind of their own, drawn in two places rather than as a bubble:
   The server draws the header as
   `<div class="sa-h" data-st="run|ok|err" data-d="13.2s">{name}</div>` over the tool rows
   (`web-markdown.ts` `renderWebSubagent`, the header parsed with the tool line's own pattern), and
-  the page reads it back (`markup.ts` `parseSubagent`, `subagentHead`: the subagent icon, the name,
-  the tool count and duration, a state chip in the reader's language).
-  - In the transcript the message is one line (`subagentMarker`, `.sa-mark`) where the subagent
-    started; its rows are not drawn there, and it has no **Show all**.
+  the page reads it back (`markup.ts` `parseSubagent`).
+  - In the transcript the subagents started one after another are one line (`subagentLine`,
+    `.sa-line`, drawn as a folded run of steps is), on the first one's message; the others' nodes
+    stay in `#log`, empty (`.m.sa-cont`). `index.ts` `_subagentRun` reads a run off `#log` itself:
+    anything drawn between two subagents parts them, and a message that carries something of its own
+    (`_joinsRun`) keeps its line. So whatever inserts, moves or drops messages ends with
+    `_syncSubagentLines` or `_rejoinRuns`. The names, tools and states are the bar's to show.
   - The rows are in the **subagent bar** (`transcript/subagent-tray.ts`, `#subagents`, in the
-    bottom bar right above the status row). It reads the topic's messages of this kind — the same
+    bottom bar behind the top of the composer: `#row` lies over its end, except while attachments stand
+    between them). It reads the topic's messages of this kind — the same
     `data` the transcript paints from, so every edit reaches both: the transcript's `paint` and
     `drop` of a `subagent` message ask it to repaint (once per task), and `resetSessionView` folds
     it for the next topic. Folded it is one line counting the running ones (`.sat-h`); open, a
     `.sat-list` of every subagent newest first, capped at `min(40vh,360px)` and scrolling on its
-    own; a row (`[data-sat]`) opens to its tool lines, which fold and open like a tool bubble's.
+    own; a row is a state mark, the name, what it is at (`steps.ts` `stepNow`) and its time, and
+    (`[data-sat]`) opens to its counts and its tool lines, which fold and open like a tool bubble's.
     The list keeps an element per message and rewrites only the ones whose markup changed, so a
     running subagent's edits do not reset its scroll. A tap on the transcript's line
-    (`[data-sa-jump]`) opens the bar on that row. What is open is the bar's own state, not
+    (`[data-sa-jump]`) opens the bar on the rows it stands for. What is open is the bar's own state, not
     `ToolOpenState` in the transcript's.
   - One subagent can be several messages: a card that outgrew `maxMessageLength` goes on in a new
     one (`core/tool-renderer.ts` seal), and a subagent resumed after its turn ended gets a card in
@@ -2920,7 +2935,17 @@ Three things hold it up:
 
 Tapping a picture fills the screen with it. Deliberately not a new tab: installed as an app
 this page has no tab bar to come back from, and leaving the app to look at a screenshot is the
-same friction the feature exists to remove.
+same friction the feature exists to remove. The lightbox uses the exact same `f/<token>` URL so
+opening a picture full-screen hits the browser's cache rather than fetching it a second time.
+
+**Inline images are cached privately; everything else on `/f/<token>` is `no-store`.** An `owned`
+entry — an operator upload or an agent's `publishCopy` — sits under a random token and its bytes
+never change, so `inlineImageType` images answer `Cache-Control: private, max-age=31536000,
+immutable`. A non-`owned` image points at someone else's path that may be rewritten in place, so it
+answers `Cache-Control: private, no-cache` with a weak `ETag` built from size and nanosecond mtime,
+returning `304` (with the same security headers and without reading the file) when `If-None-Match`
+matches. Non-image downloads and all 404/error responses stay `Cache-Control: no-store`, and the
+`private` directive keeps shared caches from storing authenticated files.
 
 **Before it is sent, the composer shows what is attached and lets any of it be taken back.** A
 picture is a 56px thumbnail that opens in the same full-screen view, and every attachment, picture

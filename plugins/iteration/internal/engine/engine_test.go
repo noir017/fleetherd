@@ -25,7 +25,8 @@ type rig struct {
 	st   *store.Store
 	now  func() time.Time
 	// minute is the engine's minute, for the main agent's wake interval.
-	minute time.Duration
+	minute       time.Duration
+	restartRetry time.Duration
 }
 
 // newRig makes a repository whose checkout has the person's own unfinished work in it: a modified file, a staged
@@ -103,7 +104,7 @@ func (r *rig) start() {
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	eng := New(Options{Store: st, Gateway: r.gw, Now: nowFn, CheckEvery: time.Hour, Logf: r.t.Logf, Minute: r.minute})
+	eng := New(Options{Store: st, Gateway: r.gw, Now: nowFn, CheckEvery: time.Hour, Logf: r.t.Logf, Minute: r.minute, RestartRetry: r.restartRetry})
 	r.mu.Lock()
 	r.eng, r.st = eng, st
 	r.mu.Unlock()

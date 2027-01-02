@@ -700,6 +700,9 @@ export class TurnFailure extends Error {
   }
 }
 
+/** Refused only because the gateway is about to restart: the same call will do later. */
+export class GatewayRestarting extends Error {}
+
 /** What a message a plugin's topic had taken fails with when the topic is closed. */
 export const CLOSED_BEFORE_DONE = 'the topic was closed before this message was answered';
 

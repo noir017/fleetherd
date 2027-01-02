@@ -1,8 +1,8 @@
 /* The tapped-open view. display:flex has to be restated under [hidden] or it beats the
    attribute's UA display:none and the overlay is never actually hidden. */
-#lightbox{position:fixed;inset:0;z-index:20;background:var(--scrim-lightbox);display:flex;align-items:center;justify-content:center;padding:12px;cursor:zoom-out}
+#lightbox{position:fixed;inset:0;z-index:20;background:var(--scrim-lightbox);display:flex;align-items:center;justify-content:center;padding:12px;cursor:zoom-out;overflow:hidden;touch-action:none;overscroll-behavior:contain;user-select:none;-webkit-user-select:none}
 #lightbox[hidden]{display:none}
-#lightbox img{max-width:100%;max-height:100%;object-fit:contain}
+#lightbox img{max-width:100%;max-height:100%;object-fit:contain;transform-origin:center center;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-user-drag:none}
 /* A file the agent sent, read where it was sent (openReader; the HTML is reading.ts's). A window
    over the transcript and not a new tab, for the lightbox's reason: installed as an app there is no
    tab bar to come back from. The backdrop is dimmed and the box opaque, because this is read, not
@@ -160,9 +160,12 @@
 .wb-reader-body.cv>*{max-width:none;margin:0}
 .wb-reader-body.cv .reader-note{padding:8px 14px;margin:0;border-bottom:1px solid var(--fh-line);background:var(--fh-bg-widget);color:var(--fh-fg-dim);font-size:var(--fh-fs-sm)}
 .wb-reader-body.cv .cv-host{flex:1;min-height:0}
-.wb-lightbox{position:fixed;inset:0;z-index:40;background:var(--scrim-lightbox);display:flex;align-items:center;justify-content:center;padding:24px;cursor:zoom-out}
+.wb-lightbox{position:fixed;inset:0;z-index:40;background:var(--scrim-lightbox);display:flex;align-items:center;justify-content:center;padding:24px;cursor:zoom-out;overflow:hidden;touch-action:none;overscroll-behavior:contain;user-select:none;-webkit-user-select:none}
 .wb-lightbox[hidden]{display:none}
-.wb-lightbox img{max-width:100%;max-height:100%;object-fit:contain;border-radius:var(--fh-radius-card);box-shadow:0 12px 40px var(--shadow)}
-.wb-lightbox-close{position:fixed;top:14px;right:14px;width:36px;height:36px;border:1px solid var(--fh-line);border-radius:999px;background:var(--scrim-2);color:var(--fh-on-accent);display:grid;place-items:center;cursor:pointer}
+.wb-lightbox img{max-width:100%;max-height:100%;object-fit:contain;border-radius:var(--fh-radius-card);box-shadow:0 12px 40px var(--shadow);transform-origin:center center;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-user-drag:none;will-change:transform}
+.wb-lightbox.is-animating img{transition:transform 180ms ease-out}
+.wb-lightbox.is-zoomed img{cursor:grab}
+.wb-lightbox.is-dragging img{cursor:grabbing}
+.wb-lightbox-close{position:fixed;top:14px;right:14px;z-index:1;width:36px;height:36px;border:1px solid var(--fh-line);border-radius:999px;background:var(--scrim-2);color:var(--fh-on-accent);display:grid;place-items:center;cursor:pointer}
 .wb-lightbox-close:hover{background:var(--fh-bg-widget)}
 .wb-lightbox-close svg{width:18px;height:18px}

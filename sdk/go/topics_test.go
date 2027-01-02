@@ -706,3 +706,71 @@ func TestTopicsListPaginationFixture(t *testing.T) {
 		t.Fatalf("unexpected listResult fixture: %+v", fix.ListResult)
 	}
 }
+
+func TestDeliverTopicMessageParamsLocalizedJSON(t *testing.T) {
+	lt := Localized("Offline Handover", map[string]string{"zh-CN": "离线期间交接汇报"})
+	in := DeliverTopicMessageParams{
+		OperationID:   "handover:100",
+		TopicID:       "web:main/th-1",
+		Text:          lt.Default(),
+		LocalizedText: &lt,
+		Source:        "super-agent:handover",
+	}
+	raw, err := json.Marshal(in)
+	if err != nil {
+		t.Fatalf("marshal localized deliver: %v", err)
+	}
+	var out DeliverTopicMessageParams
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatalf("unmarshal localized deliver: %v", err)
+	}
+	if out.LocalizedText == nil || out.LocalizedText.Resolve("zh-CN") != "离线期间交接汇报" || out.LocalizedText.Resolve("en") != "Offline Handover" {
+		t.Fatalf("unexpected localized round-trip: %+v", out)
+	}
+
+	plain := DeliverTopicMessageParams{
+		TopicID: "web:main/th-1",
+		Text:    "plain update",
+		Source:  "super-agent:follow",
+	}
+	rawPlain, err := json.Marshal(plain)
+	if err != nil {
+		t.Fatalf("marshal plain deliver: %v", err)
+	}
+	var outPlain DeliverTopicMessageParams
+	if err := json.Unmarshal(rawPlain, &outPlain); err != nil {
+		t.Fatalf("unmarshal plain deliver: %v", err)
+	}
+	if outPlain.LocalizedText != nil || outPlain.Text != "plain update" {
+		t.Fatalf("unexpected plain round-trip: %+v", outPlain)
+	}
+}
+
+func TestStopTopicFixtureAndRPC(t *testing.T) {
+fixturePath := filepath.Join("..", "..", "protocol", "gateway-plugins", "v1", "payloads", "topics-stop.json")
+raw, err := os.ReadFile(fixturePath)
+if err != nil {
+	t.Fatalf("read topics-stop fixture: %v", err)
+}
+var fix struct {
+	StopBySessionRequest StopTopicParams `json:"stopBySessionRequest"`
+	StopByCardRequest    StopTopicParams `json:"stopByCardRequest"`
+	StopResultStopped    StopTopicResult `json:"stopResultStopped"`
+	StopResultIdle       StopTopicResult `json:"stopResultIdle"`
+}
+if err := json.Unmarshal(raw, &fix); err != nil {
+	t.Fatalf("unmarshal topics-stop fixture: %v", err)
+}
+if fix.StopBySessionRequest.TopicID != "web:t:main:th-101" || fix.StopBySessionRequest.SessionCallToken == "" {
+	t.Fatalf("unexpected stopBySessionRequest: %+v", fix.StopBySessionRequest)
+}
+if fix.StopByCardRequest.CardActionToken == "" {
+	t.Fatalf("unexpected stopByCardRequest: %+v", fix.StopByCardRequest)
+}
+if !fix.StopResultStopped.Stopped || fix.StopResultStopped.Status != "stopped" || fix.StopResultStopped.SubAgentsStopped != 1 {
+	t.Fatalf("unexpected stopResultStopped: %+v", fix.StopResultStopped)
+}
+if fix.StopResultIdle.Stopped || fix.StopResultIdle.Status != "idle" {
+	t.Fatalf("unexpected stopResultIdle: %+v", fix.StopResultIdle)
+}
+}

@@ -32,7 +32,7 @@ func RequiredDepthForAction(action, explicit string, params json.RawMessage) (st
 			return store.DepthObserve, nil
 		}
 		return store.DepthManage, nil
-	case "manage.tasks.add", "manage.task.move", "manage.create", "add", "suggest", "prioritize", "comment":
+	case "manage.tasks.add", "manage.task.move", "manage.create", "manage.retry", "add", "suggest", "prioritize", "comment":
 		return store.DepthAssist, nil
 	case "manage.task.edit":
 		if hasManageOnlyEditFields(params) {

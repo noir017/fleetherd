@@ -345,7 +345,7 @@ export class Daemon {
               const managed = store.managedOf(conversationId);
               return managed ? { pluginId: managed.pluginId, tools: managed.tools ?? [] } : undefined;
             },
-            createTopics: ({ eventBus, isPluginReady, scopeGrants, validateTools, consumeSessionCallToken }) => {
+            createTopics: ({ eventBus, isPluginReady, scopeGrants, validateTools, consumeSessionCallToken, consumeCardActionToken }) => {
               const isPrivateAgent = (agentId: string): boolean => findAgent(this.config, agentId)?.private === true;
               const authorizer = createSuperAgentWorkSessionAuthorizer({ isPluginReady, isPrivateAgent, fallback: scopeGrants.createWorkSessionAuthorizer() });
               return new PluginTopicManager({
@@ -354,6 +354,7 @@ export class Daemon {
                 isPluginReady,
                 validateTools,
                 consumeSessionCallToken,
+                ...(consumeCardActionToken ? { consumeCardActionToken } : {}),
                 humanPresence: this.humanPresence,
                 permissionHub: this.permissionHub,
                 askedByPerson: (key) => this.registry.askedByPerson(key),
@@ -364,6 +365,7 @@ export class Daemon {
                 onGrantRevoked: (listener) =>
                   scopeGrants.grantStore().onRevoke((grant) => listener(grant.grantId)),
                 isUserAllowed,
+                locale: () => localeOf(this.config),
                 defaultPlatform,
                 conversationKeyForMessage: (msg) => this.registry.conversationKeyForMessage(msg),
                 openManagedTopic: (opts) => this.registry.openManagedTopic(opts),
@@ -374,6 +376,7 @@ export class Daemon {
                 defectOf: (key) => this.registry.managedDefect(key),
                 mendManagedTopic: (opts) => this.registry.mendManagedTopic(opts),
                 stopManagedTopic: (key, opts) => this.registry.stopManagedTopic(key, opts),
+                stopOrdinaryTopic: (key, actor) => this.registry.stopOrdinaryTopicTurn(key, actor),
                 hasActiveWork: (key) => this.registry.hasManagedActiveWork(key),
                 replaceManagedSession: (opts) => this.registry.replaceManagedSession(opts),
                 controlStateFile: path.join(configDir(), 'plugin-topics-control.json'),
@@ -823,6 +826,7 @@ export class Daemon {
     const conversation = this.registry.conversationAt(ref.platform, address);
     if (!conversation) return;
     this.delegation.promoteTopic(conversation.key);
+    this.store?.markManagedPromoted(conversation.key);
   }
 
   private installSignalHandlers(): void {

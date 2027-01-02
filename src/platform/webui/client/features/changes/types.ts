@@ -7,7 +7,14 @@ export type FeaturePanelComponent = ReturnType<TopicToolContribution['component'
 export type FeaturePanelInitContext = Parameters<FeaturePanelComponent['init']>[1];
 export type FeaturePanelRef = FeaturePanelInitContext['api'];
 
+export type ChangesScope = 'topic' | 'repo';
+
 export type ChangesMode = GitMode | 'commits';
+
+export interface TurnMessageInfo {
+  readonly text?: string;
+  readonly msgId?: string;
+}
 
 export interface ChangesCustomSource {
   readonly title?: string;
@@ -37,6 +44,8 @@ export interface ChangesPluginDeps {
   readonly formatAgo?: (at: number) => string;
   readonly narrow?: () => boolean;
   readonly doc?: Document;
+  readonly lookupTurnMessage?: (topicId: string, turn: number) => TurnMessageInfo | null;
+  readonly jumpToMessage?: (topicId: string, msgId: string) => void;
 }
 
 export interface GitRepoInfo {

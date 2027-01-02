@@ -103,6 +103,7 @@ export class GatewayPluginsStore implements Disposable {
       plugin: GatewayPluginListItem;
       settings?: GatewayPluginDetail['settings'];
       services?: GatewayPluginDetail['services'];
+      cli?: GatewayPluginDetail['cli'];
     }>(
       `/api/gateway-plugins/detail?id=${q}`,
     );
@@ -110,6 +111,7 @@ export class GatewayPluginsStore implements Disposable {
       plugin: res.plugin,
       ...(res.settings ? { settings: res.settings } : {}),
       ...(res.services ? { services: res.services } : {}),
+      ...(res.cli ? { cli: res.cli } : {}),
     };
   }
 

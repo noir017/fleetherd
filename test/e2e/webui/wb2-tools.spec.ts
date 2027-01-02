@@ -59,6 +59,8 @@ test.describe('wb2-tools: changes, files, terminal, reader', () => {
     // Open Changes from the right-hand activity bar
     await openRightView(page, 'changes');
     await expect(page.locator('.fh-changes-tool')).toBeVisible();
+    await expect(page.locator('.fh-changes-scope [data-seg-value="topic"]')).toHaveAttribute('aria-selected', 'true');
+    await page.locator('.fh-changes-scope [data-seg-value="repo"]').click();
     await expect(page.locator('.fh-changes-summary')).toBeVisible();
     await expect(page.locator('.fh-changes-file').first()).toBeVisible();
     // Auto-selected first file renders inline diff without switching away from chat
@@ -131,14 +133,16 @@ test.describe('wb2-tools: changes, files, terminal, reader', () => {
 
     await expect(page.locator('#workbench-root')).toHaveAttribute('data-wb-mode', 'mobile');
     await page.locator('#expand-sidebar').click();
-    await expect(page.locator('.wb-sidebar')).toBeVisible();
+    await expect(page.locator('.wb-sidebar')).toBeInViewport();
     await page.locator(`.wb-sidebar .topic-item[data-topic="${topicId}"]`).click();
-    await expect(page.locator('.wb-sidebar')).toBeHidden();
+    await expect(page.locator('.wb-sidebar')).not.toBeInViewport();
 
     // Open the right drawer from its toggle at the end of the topic header: it starts on Changes
     await page.locator('.wb-topic-secondary-btn').click();
-    await expect(page.locator('.wb-secondary')).toBeVisible();
+    await expect(page.locator('.wb-secondary')).toBeInViewport();
     await expect(page.locator('.fh-changes-tool')).toBeVisible();
+    await expect(page.locator('.fh-changes-scope [data-seg-value="topic"]')).toHaveAttribute('aria-selected', 'true');
+    await page.locator('.fh-changes-scope [data-seg-value="repo"]').click();
     await expect(page.locator('.fh-changes-summary')).toBeVisible();
     await page.screenshot({ path: path.join(SHOTS_DIR, 'mobile-dark-changes.png') });
 
@@ -155,10 +159,10 @@ test.describe('wb2-tools: changes, files, terminal, reader', () => {
 
     // Files is a tab of the left drawer's bottom bar
     await page.locator('.wb-secondary .wb-part-close').click();
-    await expect(page.locator('.wb-secondary')).toBeHidden();
+    await expect(page.locator('.wb-secondary')).not.toBeInViewport();
     await page.locator('#expand-sidebar').click();
     await page.locator('.wb-sidebar .wb-stack-tab[data-tab-id="files"]').click();
-    await expect(page.locator('.wb-sidebar')).toBeVisible();
+    await expect(page.locator('.wb-sidebar')).toBeInViewport();
     await expect(page.locator('.wb-sidebar .fh-files-tool')).toBeVisible();
     await expect(page.locator('.fh-files-mpath')).toBeVisible();
     await page.screenshot({ path: path.join(SHOTS_DIR, 'mobile-dark-files.png') });
@@ -170,7 +174,7 @@ test.describe('wb2-tools: changes, files, terminal, reader', () => {
     });
     await page.screenshot({ path: path.join(SHOTS_DIR, 'mobile-light-files.png') });
     await page.keyboard.press('Escape');
-    await expect(page.locator('.wb-sidebar')).toBeHidden();
+    await expect(page.locator('.wb-sidebar')).not.toBeInViewport();
     await page.locator('.wb-topic-secondary-btn').click();
     await expect(page.locator('.fh-changes-tool')).toBeVisible();
     await page.screenshot({ path: path.join(SHOTS_DIR, 'mobile-light-changes.png') });

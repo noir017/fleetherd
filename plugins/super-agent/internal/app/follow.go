@@ -75,7 +75,7 @@ func (a *App) isInternalManagedTopic(ctx context.Context, topicID string) bool {
 	if topicID == "" {
 		return false
 	}
-	if dutyID := a.currentDutyTopicID(); dutyID != "" && store.SameTopicID(topicID, dutyID) {
+	if a.isDutyTopic(ctx, topicID) {
 		return true
 	}
 	if st, err := a.requireStore(); err == nil {
@@ -137,10 +137,7 @@ func (a *App) actionTasksDelegate(ctx context.Context, raw json.RawMessage, call
 
 	agentID := firstNonEmpty(in.AgentID, in.Agent)
 	callerTopic := firstNonEmpty(callCtx.Conversation, callCtx.Topic)
-	fromDuty := false
-	if dutyID := a.currentDutyTopicID(); dutyID != "" && callerTopic != "" && store.SameTopicID(callerTopic, dutyID) {
-		fromDuty = true
-	}
+	fromDuty := a.isDutyTopic(ctx, callerTopic)
 	reportSource := callerTopic
 	if a.isInternalManagedTopic(ctx, reportSource) {
 		reportSource = a.primaryTopicID()
@@ -593,7 +590,8 @@ func (a *App) evaluateWatch(ctx context.Context, st *store.Store, p *sdk.Plugin,
 				if _, err := p.DeliverTopicMessage(ctx, sdk.DeliverTopicMessageParams{
 					OperationID:   deliveryOpID,
 					TopicID:       reportTarget,
-					Text:          reportText,
+					Text:          reportText + "\n\n" + tellRule,
+					Display:       doneLine(firstNonEmpty(watchRec.Title, readRes.Title, watchRec.TopicID), firstNonEmpty(watchRec.TopicLink, readRes.Link, watchRec.TopicID), true),
 					Source:        "super-agent:follow",
 					SourceTopicID: watchRec.TopicID,
 					WorkID:        watchRec.WorkID,

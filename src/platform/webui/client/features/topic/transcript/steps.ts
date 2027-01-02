@@ -41,6 +41,15 @@ function readStep(row: string): Step {
 
 export const readSteps = (html: string): Step[] => splitRows(html).map(readStep);
 
+/** What a card's tools are at: the one still running, else the newest, by what it is for where that was said. Escaped. */
+export function stepNow(html: string): string {
+  const rows = splitRows(html);
+  const row = rows.filter((r) => !r.includes('tl-th') && !r.includes('<span class="tl-s">')).pop() ?? rows[rows.length - 1];
+  if (row === undefined) return '';
+  const step = readStep(row);
+  return /<span class="tl-n">([^<]*)<\/span>/.exec(row)?.[1] ?? (step.thought ? text(tr('msg.thought')) : step.name);
+}
+
 type Work = 'read' | 'search' | 'edit' | 'run' | 'fetch' | 'other';
 
 const WORK: Readonly<Record<string, Work>> = {

@@ -55,12 +55,12 @@ Changes, Files, Terminal, Reader, and Status):
 - **The project's tools**: a short list beside the conversation with what belongs to the topic's own
   project — **Project files** (the topic's working directory and nothing above it, when the
   [file window](#files) is on; it changes with the topic, unlike **Files** on the left, which goes
-  anywhere on any machine), **Changes**, with the number of uncommitted files, **Terminal**,
+  anywhere on any machine), **Changes**, with the number of files changed in the latest turn, **Terminal**,
   the **Browser** of the BrowserMux plugin when it is installed, and **Side chat**, which makes what is in
   the message box a `/btw` question, answered beside the conversation.
   Press one to open it, press it again to close it. Where there is no room for the names the list is
-  a column of icons. On a phone the icons lie over the top-right corner of the conversation: they
-  slide away while you read on, and come back when you scroll back or reach the end.
+  a column of icons. On a phone they move into a button in the topic header beside the right-side
+  toggle, opening a menu of the same items so nothing covers the page.
 - **Status bar** (bottom strip): shows connection state, running/idle agent counts (**Close idle**),
   plugin errors, **Notifications**, **Low attention**, **Language** (`English` / `简体中文`),
   **Theme** (`System` / `Dark` / `Light`),
@@ -515,17 +515,19 @@ neither the conversation library nor an agent reading the topic back (`fetch-mes
 **Subagents, in a bar above the message box.** When the agent starts subagents of its own —
 Claude Code's Agent tool, in the foreground or the background — their tool calls stay out of the
 agent's tool bubble, and the agent's reply is no longer split wherever a subagent happened to run
-a tool. The transcript keeps one line where each started: its name, how many tools it ran, and
-**Running**, **Done**, **Did not finish** or **Interrupted** — stopped, or cut off with the process it
-ran in, by a restart of the gateway say — with how long it took when that is known. The calls themselves are in a
-bar right above the agent and model chips, which stays folded to one line — **2 built-in subagents
-running**, or **… all ended** once none is — and opens upward into a list of every subagent in the
-topic, newest first, scrolling on its own so the message box stays in view. Tap a row to see that
-subagent's calls, and a call to read it in full; tapping a subagent's line in the transcript opens
-the bar on it. Each subagent is marked done the moment it finishes, not when the agent's turn ends,
-so a background one that finished early no longer reads **Running** while its siblings work.
-A subagent is one line and one row however it was drawn: one that ran so many tools its calls went
-on in another message, or one the agent picked up again later — which puts it back to **Running**
+a tool. The transcript keeps one line where they started — **Started 3 subagents**, or the name of one
+started alone — which also says how many **failed** or were **interrupted**: stopped, or cut off with
+the process they ran in, by a restart of the gateway say. Subagents started one right after another
+share a line, with the time of the first. Which they are is in a bar behind the top of the message box,
+which stays folded to one line — **2 subagents running, 5 in all**, or **… all ended** once none is —
+and opens upward into a list of every subagent in the topic, newest first, scrolling on its own so the
+message box stays in view. A row has a mark for its state, the name, what it is doing now (what the
+agent said the call is for, or else the tool) and how long it has taken. Tap a row to see how many tools
+it ran and each call, and a call to read it in full; tapping the line in the transcript opens the bar on
+its subagents. Each subagent is marked done the moment it finishes, not when the agent's turn ends,
+so a background one that finished early does not read as running while its siblings work.
+A subagent is one row however it was drawn: one that ran so many tools its calls went
+on in another message, or one the agent picked up again later — which puts it back to running
 until it is done again. Claude Code's adapter does not report the calls such a subagent makes after
 that, so the row shows its state and time without them.
 A chat platform gets the same thing as text: one message per subagent, `↳ {name}` on its first
@@ -535,10 +537,9 @@ tool; other harnesses' subagents still share the agent's bubble.
 **Background tasks, in the same bar.** What a `claude` agent leaves running when it ends its turn —
 a command it put in the background, a Monitor, a workflow — is listed there too, beside the
 subagents: folded, the bar says how many are running (**2 running**); open, each task is a row with
-its kind, how long it has run (counting while it runs), its tokens when it reports them, and
-**Running**, or **Waiting** for work the agent will act on when it ends (a subagent, a workflow, a
-`sleep` timer), or how it ended. **Stop** on a row stops that one task and nothing else — the
-conversation and its other tasks go on. Tap a row to read the last 32 KB of its output, read from
+its kind and how long it has run (counting while it runs), **Waiting** for work the agent will act on
+when it ends (a workflow, a `sleep` timer), or how it ended. The stop button on a row stops that one task and nothing else — the
+conversation and its other tasks go on. Tap a row to read its tokens, when it reports them, and the last 32 KB of its output, read from
 the machine the agent runs on when you open it (a remote host's too, with no file window needed);
 the page only ever names the task, never a file. The topic's row in the sidebar shows a small pulse
 and how many are running while no turn is (**monitoring**); it needs nothing from you, so it is not
@@ -615,7 +616,10 @@ sent**, or **Could not be sent** and why. It reads **Not sent** when the gateway
 
 **Pictures.** Paste a screenshot (Ctrl-V) or attach one and it shows as a thumbnail in the
 composer, with an × to take it back off the message. Once sent, your message shows it too, and a
-tap fills the screen with it. The gateway keeps that copy on its disk, so the picture is still
+tap fills the screen with it. Inside the full-screen viewer, pinch or scroll to zoom around the
+focal point, drag to pan once zoomed, double-tap or double-click to toggle between fit-to-screen
+and 2.5×, or use `+`, `-` and `0` on a keyboard; tap or click outside the image (or anywhere while
+unzoomed), press `Esc`, use the close button, or press the phone's back button to close it. The gateway keeps that copy on its disk, so the picture is still
 there after a restart — for 30 days, among the newest 200 files the page has shown. Past either, the
 message keeps the picture's name but not the picture.
 
@@ -724,13 +728,26 @@ these simply reads the latest.
 ## Changes
 
 **Changes**, on the right activity bar (opened with the button at the top-right corner of the editor
-area; on a phone, the toggle at the right end of the topic header), opens the repository the topic's working directory sits in, and follows you from topic to
-topic. It
-is read-only: it lists what changed, shows a diff, and takes comments into the composer — nothing
+area; on a phone, the toggle at the right end of the topic header), follows you from topic to topic.
+It is read-only: it lists what changed, shows a diff, and takes comments into the composer — nothing
 here stages, commits or discards, because an agent is usually working in that repository at the
 same time.
 
-The bar has three comparisons and the history. **Working** is the working tree against `HEAD`,
+The top switch chooses between **This topic** (the default) and **Repository**, and remembers your
+last choice. **This topic** lists the topic's changed turns newest first (skipping turns that
+changed nothing): each section starts with the user prompt excerpt, timestamp, file count, line
+totals, and a button to jump to that message in the conversation, followed by files grouped by
+directory (with directory name, branch, and **Committed** or **Removed** tags when applicable). The
+latest turn is expanded and earlier turns stay folded until you click them, loading their file list
+on demand. While a turn is running, a quiet note at the top says changes will appear when it
+finishes, and the new turn appears automatically once it ends. If the topic has no recorded changes
+yet, a short empty state offers a button to switch to **Repository**. Clicking a file opens that
+turn's diff (and on a phone, going back returns to your previous scroll position in the list). The
+badge on the **Changes** quick-tool button shows the file count of the most recent changed turn
+(hidden when zero).
+
+**Repository** opens the repository the topic's working directory sits in, with three comparisons
+and the history. **Working** is the working tree against `HEAD`,
 untracked files included; **Branch** is the working tree against the merge base of `HEAD` and a base
 branch, so committed and uncommitted work read together; **Committed** is `HEAD` against that merge
 base. The base starts at the repository's default branch (`origin/HEAD`, else `main` or `master`)
@@ -946,7 +963,8 @@ open there; a file is one tab however many topics open it, because a tab is the 
 path. Inside a git repository, changed files and directories carry git status badges (`M`, `A`, `?`,
 etc.), from the repository the listed directory is in. Files up to 1 MiB of UTF-8 text are
 editable; images (PNG, JPEG, GIF, WebP, up to 5 MiB) are shown, and anything else (binary, not
-UTF-8, or over the limit) is named with a sentence saying why it cannot be edited here. Markdown has
+UTF-8, or over the limit) is named with a sentence saying why it cannot be edited here. Clicking an
+image opens it in the same zoomable full-screen viewer. Markdown has
 a Preview tab.
 
 **Where it is: following, or pinned.** The window's location is a machine and a directory, not a

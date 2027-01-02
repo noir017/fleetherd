@@ -266,9 +266,37 @@ function sectionMainDetailHtml(t: Topic, ctx: TreeRowRenderContext, needs: boole
   const place = t.dir ? `${t.dir.host ? `${t.dir.host}:` : ''}${t.dir.path}` : '';
   const status = managedStatusHtml(t, [agentOf(t)?.label, place].filter(Boolean).join(' · '));
   if (!status) return undefined;
+  return [offHostHtml(t, ctx), status].filter(Boolean).join(SEP);
+}
+
+const SEP = '<span class="topic-sep" aria-hidden="true">·</span>';
+
+/** The topic's host, when it is away. */
+function offHostHtml(t: Topic, ctx: TreeRowRenderContext): string {
   const host = t.dir?.host;
-  const off = host && ctx.offSince(host) ? `<span class="topic-off" title="${text(ctx.offTitle(host))}">${ctx.icons.offline}${text(host)}</span>` : '';
-  return off ? `${off}<span class="topic-sep" aria-hidden="true">·</span>${status}` : status;
+  return host && ctx.offSince(host) ? `<span class="topic-off" title="${text(ctx.offTitle(host))}">${ctx.icons.offline}${text(host)}</span>` : '';
+}
+
+/** Whether a topic is a plugin's pinned main topic, or one the plugin opened under it. */
+function inPinnedPlugin(t: Topic, topics: readonly Topic[]): boolean {
+  let up: Topic | undefined = t;
+  for (let hops = 0; up?.managed?.pluginActive && hops < 32; hops++) {
+    if (isPluginPinned(up)) return true;
+    const parent: string | undefined = up.parent;
+    up = parent ? topics.find((x) => x.id === parent) : undefined;
+  }
+  return false;
+}
+
+/**
+ * The second line of a pinned plugin's rows: only what changes. They all run as the same agent in the same place, and
+ * the titles of those under the main one already say how they ended.
+ */
+function pinnedPluginDetailHtml(t: Topic, ctx: TreeRowRenderContext, needs: boolean): string | undefined {
+  if (!inPinnedPlugin(t, ctx.topics)) return undefined;
+  const says = isPluginPinned(t) ? saysItsLine(t, needs) : Boolean(t.line) && (Boolean(t.asking) || t.stage === 'failed');
+  if (says) return `<span class="topic-dir">${text(lineOf(t))}</span>`;
+  return [offHostHtml(t, ctx), managedStatusHtml(t)].filter(Boolean).join(SEP);
 }
 
 /** The second line's text when nothing more specific is given: a state worth saying, else where it works. */
@@ -286,6 +314,11 @@ function rowDetailHtml(t: Topic, ctx: TreeRowRenderContext, untitled: boolean, n
   return topicDirHtml(t, ctx.offSince, ctx.offTitle, ctx.icons);
 }
 
+/** A row's second line; none when there is nothing to say on it. */
+function subHtml(fold: string, detail: string): string {
+  return fold || detail ? `<span class="topic-sub">${fold}${detail}</span>` : '';
+}
+
 function wbMetaHtml(
   row: TreeRow,
   o: TreeRowOpts,
@@ -295,15 +328,15 @@ function wbMetaHtml(
   const t = row.t;
   const ownMain = isManagedSectionMain(t) && Boolean(t.managed?.pluginActive && t.managed.status);
   const main = sectionMainDetailHtml(t, ctx, Boolean(o.needs));
-  if (main !== undefined) return `<span class="topic-sub">${foldButtonHtml(row, ctx, true)}${main}</span>`;
+  if (main !== undefined) return subHtml(foldButtonHtml(row, ctx, true), main);
+  const plain = pinnedPluginDetailHtml(t, ctx, Boolean(o.needs));
+  if (plain !== undefined) return subHtml(foldButtonHtml(row, ctx), plain);
   const outcome = o.outcome && !untitled ? outcomeDetailHtml(t, o.outcome) : undefined;
   const hc = ownMain || (outcome !== undefined && !o.outcome?.agent) ? '' : harnessBadgeHtml(t);
   const fold = foldButtonHtml(row, ctx, ownMain);
   const status = ownMain ? '' : managedStatusHtml(t);
   const detail = outcome ?? o.sub ?? rowDetailHtml(t, ctx, untitled, Boolean(o.needs));
-  const parts = [hc, status, detail].filter(Boolean);
-  if (!fold && parts.length === 0) return '';
-  return `<span class="topic-sub">${fold}${parts.join('<span class="topic-sep" aria-hidden="true">·</span>')}</span>`;
+  return subHtml(fold, [hc, status, detail].filter(Boolean).join(SEP));
 }
 
 function swipeActionsHtml(t: Topic, topics: readonly Topic[], icons: TopicIcons): string {

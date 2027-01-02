@@ -294,7 +294,7 @@ function createIsolatedS05Gateway(dir: string) {
           const managed = convStore.managedOf(opts.key);
           const pluginId = managed?.pluginId ?? '';
           tm.onTurnStarted(opts.key);
-          if (pluginId === 'super-agent' && managed?.key === 'duty') {
+          if (pluginId === 'super-agent' && managed?.key.startsWith('duty:')) {
             dutyPrompts.push({ topicId: opts.key, text: opts.text });
             const reply = 'Duty batch reviewed.';
             appendHistory(opts.key, 'agent', reply);

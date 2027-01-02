@@ -12,9 +12,8 @@ export interface ChangedCountDeps {
 }
 
 /**
- * How many files the topic's project has uncommitted, for the number on its Changes button. Read for
- * the topic in front when it comes there and when its turn ends, never on a timer: each reading is
- * git on the agent's own machine.
+ * How many files the topic's most recent changed turn modified, for the number on its Changes button.
+ * Read for the topic in front when it comes there and when its turn ends, never on a timer.
  */
 export class ChangedCounts implements Disposable {
   private readonly _onDidChange = new Emitter<void>();
@@ -32,6 +31,15 @@ export class ChangedCounts implements Disposable {
     return this._counts.get(topicId) ?? null;
   }
 
+  /** Apply a count observed directly on a turn's reply (`msg.turnChanges`). */
+  record(topicId: string, files: number): void {
+    if (!topicId || !Number.isFinite(files)) return;
+    const count = Math.max(0, Math.floor(files));
+    if (this._counts.get(topicId) === count) return;
+    this._counts.set(topicId, count);
+    this._onDidChange.fire();
+  }
+
   /** The topic in front, or whether its turn runs, may have changed. */
   sync(): void {
     const topic = this.deps.activeTopic();
@@ -47,10 +55,13 @@ export class ChangedCounts implements Disposable {
     this._timer = null;
     let count = 0;
     try {
-      const res = await this.deps.api.get(`/api/git/status?t=${encodeURIComponent(topicId)}&mode=working`);
+      const res = await this.deps.api.get(`/api/turn-changes/turns?t=${encodeURIComponent(topicId)}`);
       if (!res.ok) return;
-      const body = (await res.json()) as { ok?: boolean; files?: readonly unknown[] };
-      if (body.ok && Array.isArray(body.files)) count = body.files.length;
+      const body = (await res.json()) as { ok?: boolean; turns?: readonly { files?: unknown }[] };
+      if (body.ok && Array.isArray(body.turns)) {
+        const latest = body.turns.find((t) => typeof t?.files === 'number' && t.files > 0);
+        if (latest && typeof latest.files === 'number') count = latest.files;
+      }
     } catch {
       return; // The number is a convenience; opening Changes says what is wrong.
     }

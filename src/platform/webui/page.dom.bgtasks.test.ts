@@ -43,19 +43,17 @@ describe('webui page: background tasks', () => {
     await h.emit(sync(T, [message('w1', '<p>hi</p>')], [T], { bgtasks: TASKS }));
     await tick();
     expect(tray(h).hidden).toBe(false);
-    expect(face(head(h))).toBe('2 running[chevronDown]');
+    expect(face(head(h))).toBe('2 running, 3 in all[chevronDown]');
 
     await h.click('#subagents .sat-h');
     expect(rows(h)).toEqual(['sleep 40 && echo done', 'watch the log', 'npm run build']);
     const b1 = tray(h).querySelector('[data-sat-k="t:b1"]');
-    expect(b1?.querySelector('.ic-terminal')).not.toBeNull();
-    expect(face(b1?.querySelector('.sa-m'))).toMatch(/^command · 1m 05s · 1\.5k tokens$/);
-    expect(face(b1?.querySelector('.sa-s'))).toBe('Waiting');
-    expect(tray(h).querySelector('[data-sat-k="t:m1"] .ic-activity')).not.toBeNull();
-    expect(face(tray(h).querySelector('[data-sat-k="t:m1"] .sa-s'))).toBe('Running');
+    expect(face(b1?.querySelector('.sa-h'))).toBe('sleep 40 && echo donebackground command · Waiting1m 05s');
+    expect(b1?.querySelector('.sa-i')?.getAttribute('aria-label')).toBe('Running');
+    expect(face(tray(h).querySelector('[data-sat-k="t:m1"] .sa-h'))).toBe('watch the logmonitor1m 05s');
     // Only a live task the harness can stop gets the button; an ended one says how it ended.
     expect(Array.from(tray(h).querySelectorAll('[data-bt-stop]')).map((b) => b.getAttribute('data-bt-stop'))).toEqual(['b1', 'm1']);
-    expect(face(tray(h).querySelector('[data-sat-k="t:s1"] .sa-s'))).toBe('[check]Done');
+    expect(face(tray(h).querySelector('[data-sat-k="t:s1"] .sa-h'))).toBe('[check]npm run buildbackground command1m 04s');
   });
 
   it('stops one with the topic and its id, nothing else', async () => {
@@ -75,6 +73,7 @@ describe('webui page: background tasks', () => {
     await tick();
     await tick();
     expect(h.calls.filter((c) => c.path === 'api/tasks/output').map((c) => c.body)).toEqual([{ topic: T, task: 'b1' }]);
+    expect(face(tray(h).querySelector('[data-sat-k="t:b1"] .sa-f'))).toBe('1.5k tokens');
     expect(tray(h).querySelector('[data-sat-k="t:b1"] .bt-pre')?.textContent).toBe('line1\ndone\n');
     expect(face(tray(h).querySelector('[data-sat-k="t:b1"] .bt-note'))).toBe('Showing the last 32 KB.');
 
@@ -94,7 +93,7 @@ describe('webui page: background tasks', () => {
     await h.emit(sync(T, [], [T], { bgtasks: TASKS }));
     await h.emit({ t: 'bgtasks', tasks: { tasks: [TASKS.tasks[1]], settled: [task('b1', { state: 'stopped', stoppable: false }), ...TASKS.settled] } });
     await tick();
-    expect(face(head(h))).toBe('1 running[chevronDown]');
+    expect(face(head(h))).toBe('1 running, 3 in all[chevronDown]');
     await h.emit({ t: 'bgtasks', tasks: { tasks: [], settled: TASKS.settled } });
     await tick();
     expect(face(head(h))).toBe('[activity]1 background item · ended[chevronDown]');
@@ -108,9 +107,11 @@ describe('webui page: background tasks', () => {
     await h.click('#subagents .sat-h');
     expect(tray(h).querySelectorAll('.sat-list > .sa')).toHaveLength(1);
     const row = tray(h).querySelector('[data-sat-k="1:m1"]');
-    expect(face(row?.querySelector('.sa-h'))).toMatch(/^\[subagent\]back end1 tool · 1m 05s · 2\.0k tokensRunning\[chevronDown\]$/);
+    expect(face(row?.querySelector('.sa-h'))).toBe('back endBash1m 05s');
     expect(row?.querySelector('[data-bt-stop="a1"]')).not.toBeNull();
-    expect(face(head(h))).toBe('1 built-in subagent running[chevronDown]');
+    expect(face(head(h))).toBe('1 subagent running[chevronDown]');
+    await h.click('#subagents [data-sat="1:m1"]');
+    expect(face(row?.querySelector('.sa-f'))).toBe('1 tool · 2.0k tokens');
   });
 
   it("says an ended subagent's time once, and counts one with no card yet as a subagent", async () => {
@@ -122,10 +123,10 @@ describe('webui page: background tasks', () => {
         bgtasks: { tasks: [agent('a2', { name: 'front end' })], settled: [agent('a1', { toolCallId: 'toolu_A', state: 'completed', endedAt: NOW })] },
       })
     );
-    expect(face(head(h))).toBe('1 built-in subagent running[chevronDown]');
+    expect(face(head(h))).toBe('1 subagent running, 2 in all[chevronDown]');
     await h.click('#subagents .sat-h');
-    expect(face(tray(h).querySelector('[data-sat-k="1:m1"] .sa-m'))).toBe('1 tool · 1m 05s');
-    expect(face(tray(h).querySelector('[data-sat-k="t:a2"] .sa-s'))).toBe('Running');
+    expect(face(tray(h).querySelector('[data-sat-k="1:m1"] .sa-h'))).toBe('[check]back end1m 05s');
+    expect(face(tray(h).querySelector('[data-sat-k="t:a2"] .sa-h'))).toBe('front endsubagent1m 05s');
   });
 
   it('counts a resumed subagent as running beside ended tasks, with no tool count it does not know', async () => {
@@ -135,13 +136,13 @@ describe('webui page: background tasks', () => {
     const again = { ...ended, tasks: [task('agent-1', { kind: 'agent', toolCallId: 'agent-1', stoppable: false, hasOutput: false })] };
     await h.emit(sync(T, [card('↳ second round', 'm1')], [T], { bgtasks: again }));
     await tick();
-    expect(face(head(h))).toBe('1 running[chevronDown]');
-    expect(face(h.doc.querySelector('#log .sa-mark'))).toBe('[subagent]second roundRunning[chevronRight]');
+    expect(face(head(h))).toBe('1 running, 2 in all[chevronDown]');
+    expect(face(h.doc.querySelector('#log .sa-line .steps-sum'))).toBe('Started subagent second round[chevronRight]');
 
     await h.emit(sync(T, [card('↳ probe ✓ 12.0s', 'm1')], [T], { bgtasks: ended }));
     await tick();
     expect(face(head(h))).toBe('[activity]2 background items · all ended[chevronDown]');
-    expect(face(h.doc.querySelector('#log .sa-mark'))).toBe('[subagent]probe12.0s[check]Done[chevronRight]');
+    expect(face(h.doc.querySelector('#log .sa-line .steps-sum'))).toBe('Started subagent probe[chevronRight]');
   });
 
   it('draws a scheduled run as one row with its limit, a Stop, and where its output will go', async () => {
@@ -159,8 +160,8 @@ describe('webui page: background tasks', () => {
     await h.click('#subagents .sat-h');
     const row = tray(h).querySelector('[data-sat-k="t:schedule:a1"]');
     expect(face(row?.querySelector('.sa-n'))).toBe('nightly build');
-    expect(row?.querySelector('.ic-clock')).not.toBeNull();
-    expect(face(row?.querySelector('.sa-m'))).toMatch(/^scheduled task · 1m 05s \/ 1h 00m$/);
+    expect(face(row?.querySelector('.sa-w'))).toBe('scheduled task');
+    expect(face(row?.querySelector('.sa-m'))).toBe('1m 05s / 1h 00m');
 
     await h.click('#subagents [data-sat="t:schedule:a1"]');
     await tick();
@@ -177,7 +178,7 @@ describe('webui page: background tasks', () => {
     await tick();
     const ended = tray(h).querySelector('[data-sat-k="t:schedule:a1"]');
     expect(face(ended?.querySelector('.bt-note'))).toBe('Stopped before it ended; nothing was posted.');
-    expect(face(ended?.querySelector('.sa-m'))).toMatch(/^scheduled task · 1m 05s$/);
+    expect(face(ended?.querySelector('.sa-h'))).toBe('[stop]nightly buildStopped1m 05s');
     await h.emit({ t: 'bgtasks', tasks: { tasks: [], settled: [{ ...run, state: 'completed', endedAt: NOW, stoppable: false }] } });
     await tick();
     expect(face(tray(h).querySelector('[data-sat-k="t:schedule:a1"] .bt-note'))).toBe('Its output was posted in this conversation.');
@@ -230,7 +231,7 @@ describe('webui page: background tasks', () => {
     await h.click(`[data-topic="${U}"]`);
     await opens(h, `api/events?t=${U}`);
     await emitId(sync(U, [message('m2', '<p>in B</p>')], [T, U], { tv: 7, bgtasks: TASKS }), `${U}.1.2`);
-    expect(face(head(h))).toBe('2 running[chevronDown]');
+    expect(face(head(h))).toBe('2 running, 3 in all[chevronDown]');
 
     await h.click(`[data-topic="${T}"]`);
     await tick();
@@ -241,6 +242,6 @@ describe('webui page: background tasks', () => {
     await tick();
     expect(h.live().url).toContain(`last=${U}.1.2`);
     expect(tray(h).hidden).toBe(false);
-    expect(face(head(h))).toBe('2 running[chevronDown]');
+    expect(face(head(h))).toBe('2 running, 3 in all[chevronDown]');
   });
 });

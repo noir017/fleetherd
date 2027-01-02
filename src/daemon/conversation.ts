@@ -3,6 +3,7 @@ import { configDir } from '../config/load.js';
 import type { AgentDef, Config } from '../config/schema.js';
 import { agentDisplayName, findAgent } from '../config/schema.js';
 import { HARNESS_PROFILES } from './harness/index.js';
+import { isSuperAgentDutyTopic } from './plugins/duty-topics.js';
 import { laneFromLegacyKey } from '../core/channel-list.js';
 import { harnessCommandName } from '../core/command-translate.js';
 import { agentCatalog, agentGroups, agentPlaceOf } from '../core/agent-menu.js';
@@ -38,6 +39,7 @@ import type {
   SessionOptionResult,
   TopicSetupResult,
   TurnChangeFileResult,
+  TurnChangeListResult,
   TurnChangeStatusResult,
   WorkdirBrowseResult,
   WorkdirCreateResult,
@@ -63,6 +65,7 @@ import { ConversationControls } from './conversation-controls.js';
 import {
   type AgentLists,
   ConversationDelegation,
+  GatewayRestarting,
   type OpenTaskOptions,
   type Resolved,
   type ScheduledConversationOptions,
@@ -1074,12 +1077,16 @@ export class ConversationRegistry {
     return workspaceFor(def, changesDir ? taskDirectory(def, changesDir) : resolveConversationCwd(def, id, this.store));
   }
 
-  turnChangesStatusForRef(ref: ConversationRef, turn: number): Promise<TurnChangeStatusResult> {
-    return this.turnChanges.status(this.idForRef(ref), ref, turn);
+  turnChangesStatusForRef(ref: ConversationRef, turn: number, root?: number): Promise<TurnChangeStatusResult> {
+    return this.turnChanges.status(this.idForRef(ref), ref, turn, root);
   }
 
-  turnChangesFileForRef(ref: ConversationRef, turn: number, path: string): Promise<TurnChangeFileResult> {
-    return this.turnChanges.file(this.idForRef(ref), ref, turn, path);
+  turnChangesFileForRef(ref: ConversationRef, turn: number, path: string, root?: number): Promise<TurnChangeFileResult> {
+    return this.turnChanges.file(this.idForRef(ref), ref, turn, path, root);
+  }
+
+  turnChangesListForRef(ref: ConversationRef): TurnChangeListResult {
+    return this.turnChanges.list(this.idForRef(ref));
   }
 
   turnChangesForgetForRef(ref: ConversationRef): void {
@@ -1398,12 +1405,14 @@ export class ConversationRegistry {
     const def = findAgent(this.config, opts.agentId);
     if (!def) throw new Error(`no agent "${opts.agentId}" is configured`);
     if (def.private) throw new Error(`agent "${opts.agentId}" is private`);
-    if (this.turns.draining) throw new Error('the gateway is restarting');
+    if (this.turns.draining) throw new GatewayRestarting('the gateway is restarting');
 
     const cwd = opts.cwd ? taskDirectory(def, opts.cwd) : resolveAgentCwd(def);
     const bare = opts.title?.trim() || opts.managed.key;
-    const plainPrimaryTitle = opts.managed.pluginId === 'super-agent' && opts.managed.role === 'primary';
-    const name = plainPrimaryTitle ? bare : formatLaneTitle(opts.agentId, bare);
+    const plainSuperAgentTitle =
+      (opts.managed.pluginId === 'super-agent' && opts.managed.role === 'primary') ||
+      (opts.managed.role === 'work' && isSuperAgentDutyTopic(opts.managed.pluginId, opts.managed.key));
+    const name = plainSuperAgentTitle ? bare : formatLaneTitle(opts.agentId, bare);
     const opened = (
       await adapter.createThread(
         { address: { channel: opts.channel }, messageId: '' },
@@ -1483,7 +1492,7 @@ export class ConversationRegistry {
     if (!adapter?.capabilities.thread) {
       throw new Error(`platform instance "${opts.platform}" cannot open a topic`);
     }
-    if (this.turns.draining) throw new Error('the gateway is restarting');
+    if (this.turns.draining) throw new GatewayRestarting('the gateway is restarting');
 
     const def = this.resolveOrdinaryAgent({
       platform: opts.platform,
@@ -1617,6 +1626,8 @@ export class ConversationRegistry {
     platform: string;
     address: ConversationAddress;
     text: string;
+    /** What the topic's page shows in place of `text`; the agent is given `text`. */
+    display?: string;
     source: string;
     workId?: string;
   }): Promise<'started' | 'queued'> {
@@ -1624,6 +1635,7 @@ export class ConversationRegistry {
     const outcome = await this.delegation.handTo(opts.key, opts.platform, opts.address, opts.text, header, {
       queue: true,
       promptText: `${header}\n\n${opts.text}`,
+      ...(opts.display ? { display: opts.display } : {}),
     });
     return outcome === 'queued' ? 'queued' : 'started';
   }
@@ -1710,7 +1722,7 @@ export class ConversationRegistry {
     const def = findAgent(this.config, opts.agentId);
     if (!def) throw new Error(`no agent "${opts.agentId}" is configured`);
     if (def.private) throw new Error(`agent "${opts.agentId}" is private`);
-    if (this.turns.draining) throw new Error('the gateway is restarting');
+    if (this.turns.draining) throw new GatewayRestarting('the gateway is restarting');
     const before = this.store?.recordOf(opts.key);
     const [snapshot, managed] = [snapshotRecord(before), before?.managed];
     const cwd = opts.cwd ? taskDirectory(def, opts.cwd) : resolveAgentCwd(def);
@@ -1796,7 +1808,7 @@ export class ConversationRegistry {
         promptText: pluginText,
       });
     }
-    if (this.turns.draining && state.merger.isIdle()) throw new Error('the gateway is restarting');
+    if (this.turns.draining && state.merger.isIdle()) throw new GatewayRestarting('the gateway is restarting');
     const busy = !state.merger.isIdle();
     const joins = !opts.queue && busy && this.turns.runner.canSteer(opts.key);
     this.turns.outcomes.personActed(opts.key);
@@ -1849,6 +1861,15 @@ export class ConversationRegistry {
     opts?: { stopRunning?: boolean; stopBackground?: boolean; dropAll?: boolean }
   ): { stopped: boolean; discarded: number; backgroundStopped: boolean } {
     return this.turns.stopAndDiscardAutomated(key, opts);
+  }
+
+  /** Stop the active turn on an ordinary topic (equivalent to `/stop`, preserving session and history). */
+  stopOrdinaryTopicTurn(key: ConversationId, actor: string) {
+    const result = this.turns.stopOrdinaryTopicTurn(key, actor);
+    if (result.stopped) {
+      this.store?.setReconnectStalls(key, 0);
+    }
+    return result;
   }
 
   /** Whether a managed topic currently has a running turn, background work, or pending ask/sub-agent. */
@@ -1936,7 +1957,7 @@ export class ConversationRegistry {
     snapshot: ReturnType<typeof snapshotRecord>;
     nextGeneration: number;
   } {
-    if (this.turns.draining) throw new Error('the gateway is restarting');
+    if (this.turns.draining) throw new GatewayRestarting('the gateway is restarting');
     if (this.turns.hasActiveWork(opts.key)) {
       throw new Error('topic has an active turn or background work; wait for turn boundary');
     }

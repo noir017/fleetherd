@@ -579,11 +579,10 @@ describe('Super Agent S09: real gateway event stream for delegated task completi
       });
 
       await waitUntil(() => {
-        const dutyEntry = h.convStore.listManaged('super-agent').find((r) => r.record.managed?.key === 'duty');
-        if (!dutyEntry) return false;
+        const duty = h.convStore.listManaged('super-agent').filter((r) => r.record.managed?.key.startsWith('duty:'));
         return h.turns.some(
           (t) =>
-            t.conversationId === dutyEntry.conversationId &&
+            duty.some((d) => d.conversationId === t.conversationId) &&
             t.prompt.includes('turn_failed') &&
             t.prompt.includes(failedDel.topic.conversationKey)
         );

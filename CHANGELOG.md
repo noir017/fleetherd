@@ -5,6 +5,76 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [4.23.1] - 2027-01-02
+
+### Fixed
+
+- **An iteration waits for a gateway restart instead of failing its tasks.** A task, a review or the main agent's wake-up that was being sent out during a restart was recorded as failed and waited for someone to retry it. It now goes out once the gateway is back, without counting as a failure. Plugins are told of a restart with a retryable error, `gateway_restarting`, in place of `INVALID_PARAMS`.
+- **The Super Agent's patrol gets through all topics however many there are.** With thousands of them it ran into a time limit and was started over.
+- **The Super Agent no longer reports an iteration task as failed while it is queued to run again.** It took how the last run ended for where the task stands.
+
+## [4.23.0] - 2027-01-02
+
+### Added
+
+- **`topics.deliver` takes `display`**: what the topic's page shows in place of `text`, for a message whose answer says it in full. An older gateway refuses the field, so a plugin that uses it should ask for `>=4.23.0`.
+
+### Changed
+
+- **Each time the Super Agent is on duty it gets a topic of its own.** They used to share one, which read as a single conversation although every batch starts afresh. The title says when it was and the line below how it ended; one with nothing to tell you is archived at once, and the topic shared so far is archived with its history.
+- **The Super Agent tells you what its duty found in plain words, and knows what you are answering.** Notices used to be pasted into its topic as the duty agent wrote them, internal fields and all, and its main agent never saw them. Now that agent puts them into words, under a line that links to the duty topic they came from. If it fails, is paused or has not answered within five minutes, you get the notice as it stands; an urgent one is still sent at once.
+- **The Super Agent's duty retries an iteration task that was stopped by something outside it**, such as a gateway restart or a lost connection, instead of asking you to. It still tells you when the work itself failed, or when the same thing stopped the task again. Cancelling, accepting, pausing and settings are still yours unless you raise its intervention depth to `manage`.
+- **The Super Agent's rows in the topic list say only what changes.** The agent, the machine and the folder, the same on every row, are gone.
+
+### Fixed
+
+- **The Super Agent's duty no longer takes up one of the places for background work.** After a restart it was counted as work that never ends, and the main topic said "1 running".
+- **The first duty batch after a restart starts afresh too.** It went on in the conversation of the batch before it.
+
+## [4.22.1] - 2027-01-02
+
+### Changed
+
+- **Subagents take one line in the conversation, and a plain list above the message box says what each is doing.** Three started together read "Started 3 subagents" instead of three cards. The list names each one with its current step and its time; tap a row for its tool count, tokens and calls. Background commands are in the same list, with their stop button.
+
+## [4.22.0] - 2027-01-02
+
+### Added
+
+- **The Super Agent tells you what happened while you were away.** When you come back it sends one report to its own topic: what was done, what went wrong, and what still waits for your decision, each line linked to the topic it came from. Nothing is sent when nothing happened, it comes once however many devices you return on, and it works with the offline proxy off.
+- **The Super Agent's patrol also looks at running iterations.** When it goes through the ordinary topics it checks whether an iteration is stuck or has failed. An unchanged problem is reported once; a changed one is reported at once.
+- **Pictures can be zoomed and moved.** Pinch or scroll around a point, drag when zoomed in, double-tap or double-click between fit and 2.5x, or use `+`, `-` and `0`, without moving the page underneath. A picture opened in the file window uses the same viewer.
+- **Folded tool steps show that they are running and how long they took.** A spinner and a running time while they work, then the total and the time they finished, still there after a reload.
+
+### Changed
+
+- **Slash commands open as a list above the message box.** It shows every match with its description instead of eight buttons, puts names that start with what you typed first, and works with the arrow keys.
+- **The time of your own messages sits under the bubble instead of inside it.** The bubble holds only what you wrote, so a short message is no longer stretched to fit its time and reactions.
+- **The Super Agent goes by that name everywhere**, and its topic no longer has the agent's name in front. The title follows the setting at once, unless you renamed the topic yourself. Its default instructions are rewritten: it hands work out, follows it up and reports.
+- **The Super Agent's duty conversation is called 值班 and sits under its main topic.** One left at the top level by an earlier version is moved there, unless you put it there yourself.
+- **Finished background work of the Super Agent is archived on time.** That used to happen only when the plugin started. It is done by the gateway's clock, without calling a model, and an archived conversation can still be opened again.
+
+### Fixed
+
+- **The Super Agent finds its main topic again after a restart.** Once its agent or title had been changed, a restart could leave it without one, and its notices went nowhere.
+- **A notice that could not be delivered is no longer recorded as sent.** It is kept, across restarts too, and sent once when the main topic is back.
+- **The Super Agent's patrol works with a thousand topics.** The list of topics did not fit in one answer, so the patrol failed every time. `topics.list` now takes `limit` and `cursor`, and an answer that is too large comes back as a `frame_too_large` error instead of no answer.
+- **`/clear` and `/new` no longer ask for a directory in a topic that a plugin manages.**
+- **The sidebars open much faster on a phone.** Opening and closing one no longer lays out the whole list again.
+- **Switching views on a phone no longer brings up the keyboard.**
+
+## [4.21.0] - 2027-01-02
+
+### Added
+
+- **Plugin cards can follow the language of the Web UI.** A card's `title`, `statusText` and button `label` accept `{ "default": "...", "<locale>": "..." }` alongside a plain string, and cards already on the page change with the language switch. Other platforms show the default text. An older gateway refuses such a card, so a plugin that uses it should ask for `>=4.21.0`.
+
+## [4.20.0] - 2027-01-02
+
+### Added
+
+- **Plugin cards can now show the browser icon.** `icon: "browser"` on `cards.post` and `cards.update` draws the same icon as the Browser entry in the activity bar, so a card that opens a browser is recognisable at a glance. An older gateway refuses a card with this icon, so a plugin that uses it should ask for `>=4.20.0`.
+
 ## [4.19.1] - 2027-01-01
 
 ### Fixed

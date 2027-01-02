@@ -167,43 +167,20 @@ export function parseSubagent(html: string): SubagentCard | null {
 }
 
 /**
- * A subagent's name, tool count, duration and state, in the reader's language. `meta` is markup
- * added to the counts — the elapsed time and tokens of the background task its call started.
+ * The line in the transcript for the subagents started one after another there (index.ts
+ * _subagentsAt): how many, and how many of them ended badly. One alone is named. They are told apart
+ * in the bar above the composer (subagent-tray.ts), which a tap opens on them.
  */
-export function subagentHead(p: ParsedSubagent, icons: TranscriptIcons, meta = ''): string {
-  // None reported is not none run: a subagent set going again sends no tools (daemon/acp-native-subagents.ts).
-  const count = p.tools === 0 ? '' : p.tools === 1 ? tr('msg.subagentToolsOne') : tr('msg.subagentToolsMany', { count: p.tools });
-  const facts = [text(count), p.dur].filter(Boolean).join(' · ');
-  const state =
-    p.st === 'ok'
-      ? (icons.icon.check ?? '') + text(tr('msg.subagentDone'))
-      : p.st === 'err'
-        ? (icons.icon.cross ?? '') + text(tr('msg.subagentFailed'))
-        : p.st === 'stop'
-          ? (icons.icon.stop ?? '') + text(tr('msg.subagentStopped'))
-          : p.st === 'run'
-            ? '<span class="sa-spin"></span>' + text(tr('msg.subagentRunning'))
-            : '';
+function subagentLine(key: string, all: readonly ParsedSubagent[], icons: TranscriptIcons): string {
+  const only = all.length === 1 ? all[0] : undefined;
+  const failed = all.filter((p) => p.st === 'err').length;
+  const stopped = all.filter((p) => p.st === 'stop').length;
   return (
-    `${icons.icon.subagent ?? ''}<span class="sa-n">${p.name}</span>` +
-    `<span class="sa-m">${facts}${facts ? meta : meta.replace(/^ · /, '')}</span>` +
-    (state ? `<span class="sa-s">${state}</span>` : '')
-  );
-}
-
-/**
- * Where a subagent started, in the transcript: one line that names it and says how it is doing.
- * Its tools are in the subagent bar above the status line (subagent-tray.ts), which a tap opens on it.
- * `row` is the subagent as all its messages and the topic's tasks tell it (subagent-series.ts); a
- * message outside the topic's own, in an older page, has only itself.
- */
-export function subagentMarker(key: string, m: TranscriptMessage, icons: TranscriptIcons, row?: ParsedSubagent): string {
-  const card = row ? null : parseSubagent(m.html);
-  const p = row ?? (card && standing(card, m.subagentEnd, undefined, true));
-  if (!p) return m.html;
-  return (
-    `<button type="button" class="sa-mark st-${p.st}" data-sa-jump="${text(key)}" title="${text(tr('subagents.show'))}">` +
-    `${subagentHead(p, icons)}${icons.icon.chevronRight ?? ''}</button>`
+    `<span class="steps-sum" role="button" tabindex="0" data-sa-jump="${text(key)}" title="${all.map((p) => p.name).join('\n')}">` +
+    (only ? `<b>${text(tr('subagents.startedOne'))}</b> ${only.name}` : `<b>${text(tr('subagents.started', { count: all.length }))}</b>`) +
+    (failed ? ` · <em>${text(only ? tr('msg.subagentFailed') : tr('subagents.failedOf', { count: failed }))}</em>` : '') +
+    (stopped ? ` · ${text(only ? tr('msg.subagentStopped') : tr('subagents.stoppedOf', { count: stopped }))}` : '') +
+    `${icons.icon.chevronRight ?? ''}</span>`
   );
 }
 
@@ -513,8 +490,8 @@ export interface MsgMarkupContext {
   readonly topicBusy?: boolean;
   readonly hasOutbox: (nonce: string) => boolean;
   readonly isBtwHeld: (key: string, m: TranscriptMessage) => boolean;
-  /** The subagent a message is part of: its first message's key, and its state across all of them. */
-  readonly subagentRow?: (key: string) => { readonly key: string; readonly p: ParsedSubagent } | undefined;
+  /** The subagents a message's line stands for; null when an earlier message's line tells this one's. */
+  readonly subagentsAt?: (key: string) => readonly ParsedSubagent[] | null | undefined;
   readonly btwLineMarkup: (
     key: string,
     m: TranscriptMessage,
@@ -543,7 +520,6 @@ function ownHtml(html: string): string {
 }
 
 function bubbleHtml(key: string, m: TranscriptMessage, folded: boolean, ctx: MsgMarkupContext): string {
-  if (m.kind === 'subagent') return `<div class="b">${subagentMarker(key, m, ctx.icons, ctx.subagentRow?.(key)?.p)}</div>`;
   const cut = foldsTask(m) && !ctx.opened[key]?.all;
   return `<div class="b${cut ? ' cut' : ''}">${folded ? foldLines(key, m.html, ctx.opened) : m.own ? ownHtml(m.html) : m.html}</div>`;
 }
@@ -568,22 +544,29 @@ function msgBodyHtml(
 }
 
 /**
- * A subagent's message after its first — the rest of a card that filled its message, or the card a
- * later turn resumed it in: its line in the transcript is the first one's, which tells all of them.
+ * Subagents, as one line. Empty for a message another's line tells: the rest of a card that filled
+ * its message, the card a later turn resumed a subagent in, one started right after another.
  */
-function continuesSubagent(key: string, m: TranscriptMessage, ctx: MsgMarkupContext): boolean {
-  if (m.kind !== 'subagent' || !ctx.subagentRow) return false;
-  const row = ctx.subagentRow(key);
-  return row !== undefined && row.key !== key;
+function subagentBubble(key: string, m: TranscriptMessage, hist: boolean, ctx: MsgMarkupContext): MsgMarkupResult | null {
+  const at = ctx.subagentsAt?.(key);
+  if (at === null) return { cls: 'm sa-cont', h: '' };
+  // A message outside the topic's own, in an older page, has only itself.
+  const card = at ? null : parseSubagent(m.html);
+  const all = at ?? (card ? [standing(card, m.subagentEnd, undefined, true)] : []);
+  if (all.length === 0) return null;
+  const changes = turnChangeRow(m, ctx.icons, ctx.canOpenGit, Boolean(ctx.canOpenSideDiff), ctx.sideDiffs?.[key]);
+  const actions = ctx.showMessageActions === false ? '' : messageActionsMarkup(key, m, ctx.icons, hist, Boolean(ctx.topicBusy));
+  const head = `<div class="steps-h">${subagentLine(key, all, ctx.icons)}<div class="t">${timeHtml(m, ctx.icons)}</div></div>`;
+  return { cls: `m steps sa-line${hist ? ' hist' : ''}`, h: head + changes + actions };
 }
 
 /**
- * A message that is not drawn as one. An answer read in #btw and a subagent's later message keep
+ * A message that is not drawn as one. An answer read in #btw and a subagent another line tells keep
  * their node in #log, empty; a compaction is a line across the transcript.
  */
 function notABubble(key: string, m: TranscriptMessage, hist: boolean, ctx: MsgMarkupContext): MsgMarkupResult | null {
   if (ctx.isBtwHeld(key, m)) return { cls: 'm aside-held', h: '' };
-  if (continuesSubagent(key, m, ctx)) return { cls: 'm sa-cont', h: '' };
+  if (m.kind === 'subagent') return subagentBubble(key, m, hist, ctx);
   if (m.kind === 'compaction') {
     return { cls: `m compaction${hist ? ' hist' : ''}`, h: `<div class="b">${m.html}</div><div class="t">${text(clock(m.at))}</div>` };
   }

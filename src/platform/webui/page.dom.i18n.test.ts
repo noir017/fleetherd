@@ -194,6 +194,14 @@ describe('webui page: the title over a view', () => {
     expect(names(h)).toEqual([zhCN['term.title'], zhCN['term.title']]);
     expect(names(await start({ ...old, [STORAGE_KEY]: 'zh-CN' }))).toEqual([zhCN['term.title'], zhCN['term.title']]);
   });
+
+  it('translates the phone header project tools button on language change', async () => {
+    const h = await start({ [STORAGE_KEY]: 'en' });
+    const btn = h.doc.querySelector<HTMLButtonElement>('.wb-topic-header .wb-topic-quick-btn')!;
+    expect([btn.title, btn.getAttribute('aria-label')]).toEqual([en['quick.aria'], en['quick.aria']]);
+    await h.click('[data-status-id="status.locale"]');
+    expect([btn.title, btn.getAttribute('aria-label')]).toEqual([zhCN['quick.aria'], zhCN['quick.aria']]);
+  });
 });
 
 describe('webui page: the names on the icons and buttons', () => {

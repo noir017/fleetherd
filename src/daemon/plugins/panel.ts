@@ -184,6 +184,7 @@ function toSettingsView(
     groups: view.groups.map((g) => ({
       name: g.name,
       items: g.items.map((item) => toSettingItem(item, redact)),
+      ...(g.collapsed ? { collapsed: true } : {}),
     })),
     hosts: [...view.hosts],
   };

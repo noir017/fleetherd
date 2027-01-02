@@ -3,7 +3,8 @@ import { z } from 'zod';
 import { secrets } from '../../config/redact.js';
 import type { ConversationAddress } from '../../core/conversation.js';
 import { formatLaneTitle } from '../../core/lane-title.js';
-import { sameLocalizedText, type LocalizedText } from '../../core/localized-text.js';
+import type { Locale } from '../../core/i18n/index.js';
+import { resolveLocalizedText, sameLocalizedText, type LocalizedText } from '../../core/localized-text.js';
 import {
   blocksIdleReclaim,
   canPluginSchedule,
@@ -26,7 +27,7 @@ import type {
   PermissionAnswer,
   TurnUsage,
 } from '../../types.js';
-import { CLOSED_BEFORE_DONE, TurnFailure, turnFailureReason } from '../agent.js';
+import { CLOSED_BEFORE_DONE, GatewayRestarting, TurnFailure, turnFailureReason } from '../agent.js';
 import type { HumanPresenceSnapshot, HumanPresenceTracker } from '../human-presence.js';
 import type {
   PermissionDecisionResult,
@@ -50,6 +51,7 @@ import {
   type PluginCapabilityRegistry,
   type PluginCapabilitySpec,
 } from './capabilities.js';
+import { isSuperAgentDutyTopic } from './duty-topics.js';
 import type { PluginEvent, PluginEventBus } from './events.js';
 import { localizedTextSchema } from './manifest.js';
 import { PROTOCOL_ERROR_CODES } from './protocol.js';
@@ -66,7 +68,12 @@ import {
 export { PLUGIN_TOPIC_CONTROL_PREFIX };
 
 export const TOPICS_MANAGE_CAPABILITY = 'topics.manage' as const;
+export const TOPICS_STOP_CAPABILITY = 'topics.stop' as const;
 export const TOPICS_EVENT_SOURCE = 'gateway.topics' as const;
+
+export const TOPICS_STOP_METHODS = {
+  stop: 'topics.stop',
+} as const;
 
 export const TOPICS_METHODS = {
   ensure: 'topics.ensure',
@@ -212,6 +219,7 @@ export interface PluginTopicSummary {
   readonly createdAt: number;
   readonly tools?: readonly string[];
   readonly pendingPermission?: TopicPermissionPending;
+  readonly reconnectStalls?: number;
 }
 
 export interface PendingInboundItem {
@@ -339,6 +347,7 @@ export interface PluginTopicManagerDeps {
   readonly isPluginReady: (pluginId: string) => boolean;
   readonly platforms: ReadonlyMap<string, PlatformAdapter>;
   readonly isUserAllowed?: (platform: string, userId: string) => boolean;
+  readonly locale?: () => Locale;
   readonly defaultPlatform?: () => { platform: string; channel: string; thread?: string } | undefined;
   readonly conversationKeyForMessage: (msg: InboundMessage) => ConversationId;
   readonly openManagedTopic: (opts: {
@@ -443,6 +452,8 @@ export interface PluginTopicManagerDeps {
     platform: string;
     address: ConversationAddress;
     text: string;
+    /** What the topic's page shows in place of `text`; the agent is given `text`. */
+    display?: string;
     source: string;
     workId?: string;
   }) => Promise<'started' | 'queued'>;
@@ -472,6 +483,30 @@ export interface PluginTopicManagerDeps {
   readonly permissionHub?: PermissionHub;
   readonly askedByPerson?: (key: ConversationId) => boolean;
   readonly consumeSessionCallToken?: (pluginId: string, token: string) => SessionActionContext | undefined;
+  readonly consumeCardActionToken?: (
+    pluginId: string,
+    token: string
+  ) =>
+    | {
+        readonly cardId: string;
+        readonly cardKey?: string;
+        readonly topicId: string;
+        readonly actionId: string;
+        readonly actor: { readonly platform: string; readonly userId: string };
+        readonly clickedAt: number;
+      }
+    | undefined;
+  readonly stopOrdinaryTopic?: (
+    key: ConversationId,
+    actor: string
+  ) => {
+    readonly stopped: boolean;
+    readonly outcome: string;
+    readonly calledOff: number;
+    readonly transcripts: number;
+    readonly subAgentsStopped: number;
+    readonly sideQuestionsStopped: number;
+  };
 }
 
 type ConfirmationOutcome = 'approved' | 'declined' | 'timeout' | 'withdrawn';
@@ -775,6 +810,18 @@ export interface DeliverTopicMessageResult {
   readonly pushStatus?: 'sent' | 'unavailable';
 }
 
+export interface StopTopicResult {
+  readonly topicId: string;
+  readonly conversationKey: ConversationId;
+  readonly status: 'stopped' | 'idle';
+  readonly stopped: boolean;
+  readonly outcome: string;
+  readonly actor: string;
+  readonly stoppedAt: number;
+  readonly subAgentsStopped?: number;
+  readonly sideQuestionsStopped?: number;
+}
+
 const CreateOrdinaryParamsSchema = z
   .object({
     operationId: z.string().trim().min(1).max(128).optional(),
@@ -807,7 +854,8 @@ const DeliverParamsSchema = z
   .object({
     operationId: z.string().trim().min(1).max(128).optional(),
     topicId: z.string().trim().min(1).max(256),
-    text: z.string().min(1).max(65_536),
+    text: localizedTextSchema({ min: 1, max: 65_536 }),
+    display: localizedTextSchema({ min: 1, max: 1_000 }).optional(),
     source: z.string().trim().min(1).max(128),
     sourceTopicId: z.string().trim().min(1).max(256).optional(),
     workId: z.string().trim().min(1).max(128).optional(),
@@ -855,6 +903,18 @@ const PermissionDecideParamsSchema = z
   })
   .strict();
 
+const StopTopicParamsSchema = z
+  .object({
+    topicId: z.string().trim().min(1).max(256),
+    reason: z.string().trim().min(1).max(512).optional(),
+    sessionCallToken: z.string().min(16).max(128).optional(),
+    cardActionToken: z.string().min(16).max(128).optional(),
+  })
+  .strict()
+  .refine((v) => Boolean(v.sessionCallToken || v.cardActionToken), {
+    message: 'either sessionCallToken or cardActionToken is required',
+  });
+
 const MAX_ORDINARY_OP_CACHE = 512;
 
 function deny(message: string, data?: Record<string, unknown>): never {
@@ -883,6 +943,8 @@ function buildWorkManagedRecord(
   createdAt: number,
   validatedTools?: readonly string[]
 ): ManagedTopicRecord {
+  const managedTitle =
+    isSuperAgentDutyTopic(pluginId, params.key) ? params.title?.trim() || params.key : undefined;
   return {
     pluginId,
     key: params.key,
@@ -892,6 +954,7 @@ function buildWorkManagedRecord(
     ...(params.scopeId ? { scopeId: params.scopeId } : {}),
     ...(params.purpose ? { purpose: params.purpose } : {}),
     ...(params.changesDir ? { changesDir: params.changesDir } : {}),
+    ...(managedTitle ? { managedTitle } : {}),
     createdAt,
     ...(validatedTools && validatedTools.length > 0 ? { tools: validatedTools } : {}),
   };
@@ -1105,6 +1168,7 @@ function optionalRecordTopicFields(
     ...(record.cwd ? { cwd: record.cwd } : {}),
     ...(record.model ? { model: record.model } : {}),
     ...(record.effort ? { effort: record.effort } : {}),
+    ...(record.reconnectStalls && record.reconnectStalls > 0 ? { reconnectStalls: record.reconnectStalls } : {}),
   };
 }
 
@@ -1539,7 +1603,7 @@ export class PluginTopicManager {
     if (existing) {
       const found = this.existingWorkSessionResult(existing, params.key);
       if (!broken) {
-        if (this.maybeUpdateChangesDir(existing.conversationId, pluginId, existing.record.managed, params.changesDir)) {
+        if (await this.syncExistingWorkSession(existing, pluginId, params)) {
           const updated = this.deps.store.recordOf(existing.conversationId) ?? existing.record;
           return { ...found, topic: this.describeTopic(existing.conversationId, updated) };
         }
@@ -1619,6 +1683,7 @@ export class PluginTopicManager {
         ...(params.effort ? { effort: params.effort } : {}),
       });
     } catch (err) {
+      if (err instanceof GatewayRestarting) throw gatewayRestartingError(err);
       invalidParams(err instanceof Error ? err.message : String(err));
     }
     console.log(`[topics] ${key}: made whole again for "${params.agentId}"`);
@@ -1641,6 +1706,89 @@ export class PluginTopicManager {
       created: false,
       ...(latest ? { turn: toPublicTurn(latest) } : {}),
     };
+  }
+
+  /** Record that the operator explicitly promoted a managed topic to top-level. */
+  markTopicPromoted(topicId: ConversationId): boolean {
+    return this.deps.store.markManagedPromoted(topicId);
+  }
+
+  private async syncSuperAgentDutyTitle(
+    existing: { conversationId: ConversationId; record: ConversationRecord },
+    cur: ManagedTopicRecord,
+    params: z.infer<typeof OpenParamsSchema>
+  ): Promise<string | undefined> {
+    if (!isSuperAgentDutyTopic(cur.pluginId, cur.key)) return cur.managedTitle;
+    if (!isPluginManagedDutyTitle(existing.record.title, cur, existing.record.agent)) {
+      return cur.managedTitle;
+    }
+    const desiredTitle = params.title?.trim() || cur.key;
+    if (existing.record.title !== desiredTitle) {
+      const lane = existing.record.lane;
+      const adapter = lane ? this.deps.platforms.get(lane.platform) : undefined;
+      if (lane?.thread && adapter?.capabilities.renameThread && adapter.renameThread) {
+        try {
+          await adapter.renameThread({ channel: lane.channel, thread: lane.thread }, desiredTitle);
+        } catch (err) {
+          console.warn(
+            `[plugin:${cur.pluginId}] failed to rename duty topic ${existing.conversationId}: ${err instanceof Error ? err.message : err}`
+          );
+        }
+      }
+      this.deps.store.setConversationTitle(existing.conversationId, existing.record.agent, desiredTitle, true);
+      this.deps.setTopicHistoryTitle?.(existing.conversationId, desiredTitle);
+    }
+    return desiredTitle;
+  }
+
+  private syncExistingWorkParent(
+    existing: { conversationId: ConversationId; record: ConversationRecord },
+    pluginId: string,
+    cur: ManagedTopicRecord,
+    desiredParentId: string | undefined
+  ): string | undefined {
+    if (!desiredParentId || cur.userPromoted) return cur.parentTopicId;
+    if (cur.parentTopicId === desiredParentId) return cur.parentTopicId;
+    const parentRecord = this.openParent(pluginId, desiredParentId);
+    const lane = existing.record.lane;
+    const parentLane = parentRecord.lane;
+    if (lane?.thread && parentLane?.thread && lane.platform === parentLane.platform && lane.channel === parentLane.channel) {
+      const adapter = this.deps.platforms.get(lane.platform);
+      adapter?.topics?.reparentThread?.(
+        { channel: lane.channel, thread: lane.thread },
+        { channel: parentLane.channel, thread: parentLane.thread }
+      );
+    }
+    return desiredParentId;
+  }
+
+  private async syncExistingWorkSession(
+    existing: { conversationId: ConversationId; record: ConversationRecord },
+    pluginId: string,
+    params: z.infer<typeof OpenParamsSchema>
+  ): Promise<boolean> {
+    let changed = this.maybeUpdateChangesDir(existing.conversationId, pluginId, existing.record.managed, params.changesDir);
+    const latest = this.deps.store.recordOf(existing.conversationId) ?? existing.record;
+    const cur = latest.managed;
+    if (!cur) return changed;
+    const desiredManagedTitle = await this.syncSuperAgentDutyTitle({ conversationId: existing.conversationId, record: latest }, cur, params);
+    const desiredParentId = this.syncExistingWorkParent({ conversationId: existing.conversationId, record: latest }, pluginId, cur, params.parentTopicId);
+    if (desiredManagedTitle !== cur.managedTitle || desiredParentId !== cur.parentTopicId) {
+      const nextManaged: ManagedTopicRecord = {
+        ...cur,
+        ...(desiredParentId ? { parentTopicId: desiredParentId } : {}),
+        ...(desiredManagedTitle ? { managedTitle: desiredManagedTitle } : {}),
+      };
+      this.deps.store.setManaged(existing.conversationId, latest.agent, nextManaged, latest.lane);
+      const lane = latest.lane;
+      if (lane) {
+        this.deps.platforms
+          .get(lane.platform)
+          ?.workbench?.refreshWorkdir({ channel: lane.channel, ...(lane.thread ? { thread: lane.thread } : {}) });
+      }
+      changed = true;
+    }
+    return changed;
   }
 
   private async dispatchInitialPrompt(
@@ -1671,6 +1819,7 @@ export class PluginTopicManager {
     try {
       return await this.deps.openManagedTopic(opts);
     } catch (err) {
+      if (err instanceof GatewayRestarting) throw gatewayRestartingError(err);
       const message = err instanceof Error ? err.message : String(err);
       if (message.includes('already owned')) deny(message, { reason: 'not_topic_owner' });
       invalidParams(message);
@@ -1862,6 +2011,10 @@ export class PluginTopicManager {
       if (inboundItem) {
         inboundItem.consumed = false;
         inboundItem.dispatchedTurnId = undefined;
+      }
+      if (err instanceof GatewayRestarting) {
+        this.unrecordTurn(topicId, turnRecord);
+        throw gatewayRestartingError(err);
       }
       turnRecord.status = 'failed';
       turnRecord.error = err instanceof Error ? err.message : String(err);
@@ -2557,6 +2710,8 @@ export class PluginTopicManager {
         ...(params.effort ? { effort: params.effort } : {}),
       });
     } catch (err) {
+      if (err instanceof PluginRpcError) throw err;
+      if (err instanceof GatewayRestarting) throw gatewayRestartingError(err);
       const message = err instanceof Error ? err.message : String(err);
       throw new PluginRpcError(PROTOCOL_ERROR_CODES.INTERNAL_ERROR, message, {
         reason: 'session_reset_failed',
@@ -3079,6 +3234,16 @@ export class PluginTopicManager {
     this.turnsByTopic.set(topicId, list);
   }
 
+  private unrecordTurn(topicId: ConversationId, turn: PluginTurnRecord): void {
+    this.grantOf.delete(turn);
+    this.messageOf.delete(turn);
+    const list = this.turnsByTopic.get(topicId);
+    if (!list) return;
+    const idx = list.indexOf(turn);
+    if (idx !== -1) list.splice(idx, 1);
+    if (list.length === 0) this.turnsByTopic.delete(topicId);
+  }
+
   /** A turn no plugin asked for: a person's words, or the agent's own doing. */
   private recordOwnTurn(topicId: ConversationId, agentId: string): PluginTurnRecord {
     const turn: PluginTurnRecord = {
@@ -3214,6 +3379,8 @@ export class PluginTopicManager {
     try {
       created = await this.deps.createOrdinaryTopic(opts);
     } catch (err) {
+      if (err instanceof PluginRpcError) throw err;
+      if (err instanceof GatewayRestarting) throw gatewayRestartingError(err);
       const message = err instanceof Error ? err.message : String(err);
       if (message.includes('is private')) deny(message);
       invalidParams(message);
@@ -3278,11 +3445,12 @@ export class PluginTopicManager {
       deny(`plugin "${pluginId}" is paused; message delivery refused`, { reason: 'plugin_paused' });
     }
     const target = this.resolveDeliverableTarget(params.topicId);
+    const text = resolveLocalizedText(params.text, this.deps.locale?.() ?? 'en');
     const status = params.noticeOnly
-      ? await this.postNoticeOnly(target, params.text)
-      : await this.deliverToTopicSession(pluginId, target, params);
+      ? await this.postNoticeOnly(target, text)
+      : await this.deliverToTopicSession(pluginId, target, params, text);
     const pushStatus = params.urgent
-      ? await this.tryUrgentPush(target, params.notifyTitle, params.text)
+      ? await this.tryUrgentPush(target, params.notifyTitle, text)
       : undefined;
     const result: DeliverTopicMessageResult = {
       topicId: target.topicId,
@@ -3300,23 +3468,105 @@ export class PluginTopicManager {
   private async deliverToTopicSession(
     pluginId: string,
     target: ResolvedTopicTarget,
-    params: z.infer<typeof DeliverParamsSchema>
+    params: z.infer<typeof DeliverParamsSchema>,
+    text: string
   ): Promise<'started' | 'queued'> {
     const sourceKey = params.sourceTopicId
       ? (this.deps.resolveTopicTarget?.(params.sourceTopicId)?.key ?? params.sourceTopicId)
       : `plugin:${pluginId}:${params.source}`;
     const guardRefusal = this.deps.checkCrossSession?.(sourceKey, target.key);
     if (guardRefusal) deny(guardRefusal, { reason: 'cross_session_guard' });
-    const status = await this.deps.deliverToTopic!({
-      key: target.key,
-      platform: target.platform,
-      address: target.address,
-      text: params.text,
-      source: params.source,
-      ...(params.workId ? { workId: params.workId } : {}),
-    });
+    let status: 'started' | 'joined' | 'queued';
+    try {
+      status = await this.deps.deliverToTopic!({
+        key: target.key,
+        platform: target.platform,
+        address: target.address,
+        text,
+        ...(params.display ? { display: resolveLocalizedText(params.display, this.deps.locale?.() ?? 'en') } : {}),
+        source: params.source,
+        ...(params.workId ? { workId: params.workId } : {}),
+      });
+    } catch (err) {
+      if (err instanceof PluginRpcError) throw err;
+      if (err instanceof GatewayRestarting) throw gatewayRestartingError(err);
+      throw err;
+    }
     this.deps.recordCrossSession?.(sourceKey, target.key);
     return status;
+  }
+
+  stopTopicTurn(
+    pluginId: string,
+    params: z.infer<typeof StopTopicParamsSchema>
+  ): StopTopicResult {
+    if (!this.deps.resolveTopicTarget || !this.deps.stopOrdinaryTopic) {
+      throw new PluginRpcError(PROTOCOL_ERROR_CODES.INTERNAL_ERROR, 'topic stopping is unavailable');
+    }
+    const actor = this.verifyStopAuthorization(pluginId, params);
+    const target = this.deps.resolveTopicTarget(params.topicId);
+    if (!target) invalidParams(`topic "${params.topicId}" not found`);
+    if (target.isPrivate) {
+      deny(`topic "${params.topicId}" belongs to a private agent`, { reason: 'private_agent_forbidden' });
+    }
+    const targetRec = this.deps.store.recordOf(target.key);
+    if (targetRec?.managed) {
+      deny(`topic "${params.topicId}" is a managed topic; topics.stop only stops ordinary topics`, {
+        reason: 'managed_topic_forbidden',
+      });
+    }
+    if (targetRec && this.deps.isPrivateAgent?.(targetRec.agent)) {
+      deny(`topic "${params.topicId}" belongs to a private agent`, { reason: 'private_agent_forbidden' });
+    }
+    const res = this.deps.stopOrdinaryTopic(target.key, actor);
+    return {
+      topicId: target.topicId,
+      conversationKey: target.key,
+      status: res.stopped ? 'stopped' : 'idle',
+      stopped: res.stopped,
+      outcome: res.outcome,
+      actor,
+      stoppedAt: this.clock.now(),
+      ...(res.subAgentsStopped > 0 ? { subAgentsStopped: res.subAgentsStopped } : {}),
+      ...(res.sideQuestionsStopped > 0 ? { sideQuestionsStopped: res.sideQuestionsStopped } : {}),
+    };
+  }
+
+  private verifyStopAuthorization(
+    pluginId: string,
+    params: z.infer<typeof StopTopicParamsSchema>
+  ): string {
+    if (params.cardActionToken !== undefined) {
+      const cardCtx = this.deps.consumeCardActionToken?.(pluginId, params.cardActionToken);
+      if (!cardCtx) {
+        deny('invalid or expired cardActionToken; human button click is required to stop a topic', {
+          reason: 'invalid_card_action_token',
+        });
+      }
+      return `card:${cardCtx.actor.platform}:${cardCtx.actor.userId}`;
+    }
+    if (params.sessionCallToken !== undefined) {
+      const callCtx = this.deps.consumeSessionCallToken?.(pluginId, params.sessionCallToken);
+      if (!callCtx) {
+        deny('invalid or expired sessionCallToken; human authorization is required to stop a topic', {
+          reason: 'invalid_session_call_token',
+        });
+      }
+      const callerRec = this.deps.store.recordOf(callCtx.conversation as ConversationId);
+      if (callerRec?.managed?.role === 'work') {
+        deny(
+          'duty and background work sessions cannot stop ordinary topics; only a human in chat or a card button click can authorize stopping a topic',
+          { reason: 'work_session_forbidden' }
+        );
+      }
+      if (this.deps.askedByPerson?.(callCtx.conversation as ConversationId) !== true) {
+        deny('stopping an ordinary topic requires an active human-initiated turn', {
+          reason: 'human_turn_required',
+        });
+      }
+      return `session:${callCtx.conversation}`;
+    }
+    deny('human authorization token is required to stop a topic', { reason: 'authorization_required' });
   }
 
   private async postNoticeOnly(target: ResolvedTopicTarget, text: string): Promise<'posted'> {
@@ -3334,7 +3584,8 @@ export class PluginTopicManager {
     text: string
   ): Promise<'sent' | 'unavailable'> {
     const title = notifyTitle?.trim() || 'Super Agent';
-    const body = text.length > 240 ? `${text.slice(0, 239)}…` : text;
+    const plain = text.replace(/\[([^\]\n]+)\]\([^)\s]*\)/g, '$1');
+    const body = plain.length > 240 ? `${plain.slice(0, 239)}…` : plain;
     try {
       const sent = this.deps.sendUrgentPush
         ? await this.deps.sendUrgentPush({ platform: target.platform, address: target.address, title, body })
@@ -3388,6 +3639,22 @@ function isPluginManagedPrimaryTitle(
   return (
     currentTitle === '管家' ||
     /^\[[^\]]+\]\s+管家$/.test(currentTitle) ||
+    currentTitle === formatLaneTitle(currentAgent, cur.key)
+  );
+}
+
+function isPluginManagedDutyTitle(
+  currentTitle: string | undefined,
+  cur: ManagedTopicRecord,
+  currentAgent: string
+): boolean {
+  if (!currentTitle) return true;
+  if (cur.managedTitle !== undefined) return currentTitle === cur.managedTitle;
+  return (
+    currentTitle === 'Duty' ||
+    /^\[[^\]]+\]\s+Duty$/.test(currentTitle) ||
+    currentTitle === '值班' ||
+    /^\[[^\]]+\]\s+值班$/.test(currentTitle) ||
     currentTitle === formatLaneTitle(currentAgent, cur.key)
   );
 }
@@ -3648,4 +3915,32 @@ export function registerTopicsManageCapability(
   manager: PluginTopicManager
 ): void {
   registry.register(createTopicsManageCapability(manager));
+}
+
+export function createTopicsStopCapability(manager: PluginTopicManager): PluginCapabilitySpec {
+  return {
+    name: TOPICS_STOP_CAPABILITY,
+    methods: {
+      [TOPICS_STOP_METHODS.stop]: defineCapabilityMethod({
+        paramsSchema: StopTopicParamsSchema,
+        sideEffect: true,
+        handler: (params, ctx) => manager.stopTopicTurn(ctx.pluginId, params),
+      }),
+    },
+  };
+}
+
+export function registerTopicsStopCapability(
+  registry: PluginCapabilityRegistry,
+  manager: PluginTopicManager
+): void {
+  registry.register(createTopicsStopCapability(manager));
+}
+
+function gatewayRestartingError(err: GatewayRestarting): PluginRpcError {
+  return new PluginRpcError(
+    PROTOCOL_ERROR_CODES.INTERNAL_ERROR,
+    err.message || 'the gateway is restarting',
+    { reason: 'gateway_restarting' }
+  );
 }
