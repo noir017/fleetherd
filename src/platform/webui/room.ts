@@ -134,17 +134,8 @@ import { RoomOptionPanel } from './panels/options.js';
 import { RoomSchedulePanel } from './panels/schedules.js';
 import { RoomSkillsPanel } from './panels/skills.js';
 import type { TerminalSessions } from './terminal-sessions.js';
-import {
-  isControlMenu,
-  NOTICE_CHARS,
-  noticeOf,
-  oneLine,
-  operatorStage,
-  worthNotifying,
-  type PendingAsk,
-  type Standing,
-  type TopicNotice,
-} from './topic-stage.js';
+import { isControlMenu, NOTICE_CHARS, noticeKey, noticeOf, oneLine, operatorStage, seedStageBaseline, worthNotifying } from './topic-stage.js';
+import type { PendingAsk, Standing, TopicNotice } from './topic-stage.js';
 import { QUIET_KEPT, TopicStore, type Topic } from './topics.js';
 import {
   addToSummary,
@@ -624,6 +615,7 @@ export class WebRoom {
       (topicId) => this.childrenOf(topicId),
       () => this.restoreViews()
     );
+    seedStageBaseline(this.topicList(), this.lastStage, this.notified);
   }
 
   // ── Topics ─────────────────────────────────────────────────────────────────
@@ -974,7 +966,7 @@ export class WebRoom {
         const now = list.find((x) => x.id === t.id);
         if (!now || !worthNotifying(now, list)) return;
         if (isTopicPushSuppressed(this.suppressTopicPushUntil, now.id, now.stage)) return;
-        const end = `${now.stage} ${now.outcome?.at} ${now.msgCount}`;
+        const end = noticeKey(now);
         if (now.stage !== 'answer' && this.notified.get(now.id) === end) return;
         this.notified.set(now.id, end);
         try {
@@ -2972,6 +2964,7 @@ export class WebRoom {
       // A full ring has let go of what came before, and nothing kept says nothing.
       return summary.count < MAX_MESSAGES ? false : undefined;
     });
+    seedStageBaseline(this.topicList(), this.lastStage, this.notified);
   }
 
   /** Rows for the kept topics the list lost, named from what was said in them — the person's words first. */

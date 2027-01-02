@@ -76,6 +76,22 @@ export function worthNotifying(t: Topic, topics: readonly Topic[]): boolean {
   return needsPerson(stage);
 }
 
+export function noticeKey(t: Pick<Topic, 'stage' | 'outcome' | 'msgCount'>): string {
+  return `${t.stage} ${t.outcome?.at} ${t.msgCount}`;
+}
+
+export function seedStageBaseline(
+  topics: readonly Topic[],
+  lastStage: Map<string, TopicStage>,
+  notified: Map<string, string>
+): void {
+  for (const t of topics) {
+    const stage = operatorStage(t);
+    lastStage.set(t.id, stage);
+    if (needsPerson(stage) && stage !== 'answer') notified.set(t.id, noticeKey(t));
+  }
+}
+
 /**
  * What a notification says: the title names what is asked of the person and where, the body is the
  * thing itself. No buttons on any of them, and a permission request above all: approving a command

@@ -389,6 +389,81 @@ describe('WebRoom: push notifications', () => {
     vi.advanceTimersByTime(3_000);
     expect(sent.map((n) => n.body)).toEqual(['All in']);
   });
+
+  it('do not re-notify pre-existing unread topics after a restart', () => {
+    vi.useFakeTimers();
+    const { room, store, file } = rig(['开工']);
+    const before: TopicNotice[] = [];
+    room.useNotifier((n) => before.push(n));
+
+    const doneIds = ['one', 'two', 'three'].map((title) => store.create(title).id);
+    const failedId = store.create('broken').id;
+    const decideId = store.create('proposal').id;
+    const at = Date.now() + 1;
+    for (const id of doneIds) room.setActivity(id, { outcome: { kind: 'done', at, line: 'Finished' } });
+    room.setActivity(failedId, { outcome: { kind: 'failed', at, line: 'exit 1', reason: 'other' } });
+    room.setActivity(decideId, { outcome: { kind: 'done', at, line: '方案如下。' } }, '没问题就回「开工」。');
+    vi.advanceTimersByTime(3_000);
+    expect(before).toHaveLength(5);
+
+    const restarted = new WebRoom(instance(['开工']), new TopicStore(file));
+    const after: TopicNotice[] = [];
+    restarted.useNotifier((n) => after.push(n));
+    restarted.createTopic('trigger');
+    vi.advanceTimersByTime(10_000);
+    expect(after).toEqual([]);
+
+    // An agent briefly typing without saying anything new must not re-notify the pre-restart outcome either.
+    restarted.setTyping(doneIds[0]!, true);
+    restarted.setTyping(doneIds[0]!, false);
+    vi.advanceTimersByTime(10_000);
+    expect(after).toEqual([]);
+  });
+
+  it('notify once for topics that finish, fail, or ask after restart, including a turn that was running at restart', () => {
+    vi.useFakeTimers();
+    const { room, store, file } = rig();
+    const before: TopicNotice[] = [];
+    room.useNotifier((n) => before.push(n));
+
+    const oldUnread = store.create('old-unread').id;
+    const inFlight = store.create('in-flight').id;
+    const afterDone = store.create('after-done').id;
+    const afterFail = store.create('after-fail').id;
+    const afterAsk = store.create('after-ask').id;
+
+    room.setActivity(oldUnread, { outcome: { kind: 'done', at: Date.now() + 1, line: 'Old reply' } });
+    // A running turn clears any prior outcome before the restart.
+    room.setActivity(inFlight, {});
+    room.setTyping(inFlight, true);
+    vi.advanceTimersByTime(3_000);
+    expect(before.map((n) => n.topic)).toEqual([oldUnread]);
+
+    const restarted = new WebRoom(instance(), new TopicStore(file));
+    const after: TopicNotice[] = [];
+    restarted.useNotifier((n) => after.push(n));
+    restarted.setTyping(inFlight, true);
+    vi.advanceTimersByTime(10_000);
+    expect(after).toEqual([]);
+
+    const now = Date.now() + 1;
+    restarted.setTyping(inFlight, false);
+    restarted.setActivity(inFlight, { outcome: { kind: 'done', at: now, line: 'Resumed and finished' } });
+    restarted.setActivity(afterDone, { outcome: { kind: 'done', at: now + 1, line: 'Fresh reply' } });
+    restarted.setActivity(afterFail, { outcome: { kind: 'failed', at: now + 2, line: 'boom', reason: 'other' } });
+    restarted.post(
+      afterAsk,
+      {
+        own: false,
+        html: '',
+        buttons: [{ id: 'ask:1:0', label: 'Yes' }],
+        ask: { variant: 'question', prompt: 'Continue?', options: [{ label: 'Yes' }], multi: false, acceptsText: false, state: 'open' },
+      },
+      'Continue?'
+    );
+    vi.advanceTimersByTime(3_000);
+    expect(after.map((n) => n.topic)).toEqual([inFlight, afterDone, afterFail, afterAsk]);
+  });
 });
 
 describe('WebRoom: a proposal waiting for a go-ahead (platforms.<id>.decide)', () => {

@@ -1339,6 +1339,9 @@ never a permission prompt nobody asked for.
   result given while sub-agents below still run does not notify: their end wakes the topic again.
   The same end notifies once (`notified`): an agent that works by itself and says nothing takes the
   topic out of its stage and back, with nothing new to tell.
+  Both `lastStage` and `notified` are seeded from persisted topics on startup (`seedStageBaseline`,
+  also refreshed after `useTranscripts` loads `msgCount`), so a restart never re-notifies topics
+  that were already waiting before it.
 - **What it says** (`noticeOf`): what is asked and in which topic as the title, the thing itself as the
   text. **No buttons**, and never one that allows a permission: a lock screen does not show a whole command.
 - **A tap reaches the page already open** through `createStatusNotifyBridge`'s `onGotoTopic`
