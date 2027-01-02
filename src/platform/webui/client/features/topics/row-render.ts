@@ -5,7 +5,7 @@ import { ageHtml } from './age.js';
 import { displayParents } from './group.js';
 import { clockTitleHtml, runTitleParts } from './title.js';
 import { agentOf, agentTagHtml, isDraftTopic, rowRunning, splitTitle, topicsUnder } from './tree.js';
-import { isManagedSectionMain, isPluginPinned } from './tree.js';
+import { hasUnreadSectionCompletion, isCompletedWorkSectionAnchor, isManagedSectionMain, isPluginPinned } from './tree.js';
 import type { RowHtmlOpts, Topic, TopicIcons, TreeRow, TreeRowOpts } from './types.js';
 
 export function rowHtml(o: RowHtmlOpts, rowMenuKey: string | null, icons: TopicIcons): string {
@@ -77,8 +77,10 @@ function isRowNested(row: TreeRow): boolean {
   return row.depth > 0 || Boolean(row.t.parent);
 }
 
-function canShowReviewDot(t: Topic, nested: boolean): boolean {
-  if (nested || t.stage !== 'review') return false;
+function canShowReviewDot(t: Topic, nested: boolean, topics: readonly Topic[]): boolean {
+  if (nested) return false;
+  if (hasUnreadSectionCompletion(t, topics)) return true;
+  if (t.stage !== 'review') return false;
   return !(t.managed?.section && !isManagedSectionMain(t));
 }
 
@@ -86,9 +88,9 @@ function isPriorityReviewDot(t: Topic): boolean {
   return isManagedSectionMain(t);
 }
 
-function dotClassFor(t: Topic, isRunning: boolean, nested: boolean): string {
+function dotClassFor(t: Topic, isRunning: boolean, nested: boolean, topics: readonly Topic[]): string {
   if (t.asking || t.stage === 'answer') return 'topic-dot asking';
-  const reviewable = canShowReviewDot(t, nested);
+  const reviewable = canShowReviewDot(t, nested, topics);
   if (reviewable && isPriorityReviewDot(t)) return 'topic-dot review';
   if (t.running) return 'topic-dot running';
   if (t.stage === 'decide') return 'topic-dot decide';
@@ -121,15 +123,16 @@ function dotOpts(
   isRunning: boolean,
   icons: TopicIcons,
   nested: boolean,
+  topics: readonly Topic[],
 ): Pick<RowHtmlOpts, 'dot' | 'dotInner' | 'dotTitle'> {
-  const dot = dotClassFor(t, isRunning, nested);
+  const dot = dotClassFor(t, isRunning, nested, topics);
   const mon = dot === 'topic-dot monitoring' ? monitoringDot(t, icons) : undefined;
   return mon ? { dot, dotInner: mon.inner, dotTitle: mon.title } : { dot };
 }
 
 /** The dot as markup: a dot, or for `monitoring` its glyph and count with a title saying what they are. */
-function dotHtmlFor(t: Topic, isRunning: boolean, icons: TopicIcons, nested: boolean): string {
-  const cls = dotClassFor(t, isRunning, nested);
+function dotHtmlFor(t: Topic, isRunning: boolean, icons: TopicIcons, nested: boolean, topics: readonly Topic[]): string {
+  const cls = dotClassFor(t, isRunning, nested, topics);
   const mon = cls === 'topic-dot monitoring' ? monitoringDot(t, icons) : undefined;
   if (!mon) return `<span class="${cls}"></span>`;
   return `<span class="${cls}" title="${text(mon.title)}" aria-label="${text(mon.title)}">${mon.inner}</span>`;
@@ -201,7 +204,7 @@ export function treeRowHtml(row: TreeRow, o: TreeRowOpts, ctx: TreeRowRenderCont
       attrs: ` ${o.attr}="${text(t.id)}" role="button" tabindex="0"${o.attrs || ''}`,
       key: `${o.menu}:${t.id}`,
       legend: agentTagHtml(t),
-      ...dotOpts(t, isRunning, ctx.icons, isRowNested(row)),
+      ...dotOpts(t, isRunning, ctx.icons, isRowNested(row), ctx.topics),
       title,
       sub: fold ? `<span class="topic-line">${fold}${line}</span>` : line,
       time: o.time !== undefined ? o.time : shown.time ?? ageHtml(t, ctx.topics, ctx.now),
@@ -248,12 +251,16 @@ function outcomeDetailHtml(t: Topic, o: NonNullable<TreeRowOpts['outcome']>): st
 }
 
 export function topicDotHtml(t: Topic, topics: readonly Topic[], icons: TopicIcons): string {
-  return dotHtmlFor(t, rowRunning(t, topics), icons, Boolean(t.parent) || displayParents(topics).has(t.id));
+  return dotHtmlFor(t, rowRunning(t, topics), icons, Boolean(t.parent) || displayParents(topics).has(t.id), topics);
 }
 
 /** Whether a row's second line is what the topic itself says: a question, a failure, a reply to read. */
 function saysItsLine(t: Topic, needs: boolean): boolean {
   return Boolean(t.line) && (needs || Boolean(t.asking) || t.stage === 'failed' || t.stage === 'answer');
+}
+
+function isSectionEntry(t: Topic, topics: readonly Topic[]): boolean {
+  return isManagedSectionMain(t) || isCompletedWorkSectionAnchor(t, topics);
 }
 
 /**
@@ -262,7 +269,8 @@ function saysItsLine(t: Topic, needs: boolean): boolean {
  */
 function sectionMainDetailHtml(t: Topic, ctx: TreeRowRenderContext, needs: boolean): string | undefined {
   // A reply merely unread does not take the line: where the whole thing stands says more than its first words.
-  if (!isManagedSectionMain(t) || saysItsLine(t, needs && t.stage !== 'review')) return undefined;
+  const reviewOnly = t.stage === 'review' || hasUnreadSectionCompletion(t, ctx.topics);
+  if (!isSectionEntry(t, ctx.topics) || saysItsLine(t, needs && !reviewOnly)) return undefined;
   const place = t.dir ? `${t.dir.host ? `${t.dir.host}:` : ''}${t.dir.path}` : '';
   const status = managedStatusHtml(t, [agentOf(t)?.label, place].filter(Boolean).join(' · '));
   if (!status) return undefined;
@@ -326,7 +334,7 @@ function wbMetaHtml(
   untitled: boolean,
 ): string {
   const t = row.t;
-  const ownMain = isManagedSectionMain(t) && Boolean(t.managed?.pluginActive && t.managed.status);
+  const ownMain = isSectionEntry(t, ctx.topics) && Boolean(t.managed?.pluginActive && t.managed.status);
   const main = sectionMainDetailHtml(t, ctx, Boolean(o.needs));
   if (main !== undefined) return subHtml(foldButtonHtml(row, ctx, true), main);
   const plain = pinnedPluginDetailHtml(t, ctx, Boolean(o.needs));
@@ -409,7 +417,7 @@ export function wbTopicRowHtml(row: TreeRow, o: TreeRowOpts, ctx: TreeRowRenderC
   const meta = wbMetaHtml(row, o, ctx, untitled);
   const rowMarkup =
     `<div class="topic-item wb-topic-row ${cls}" ${o.attr}="${text(t.id)}" role="button" tabindex="0"${o.attrs || ''}>` +
-    `${isDraftTopic(t) && t.draft === 'failed' ? '<span class="topic-dot failed"></span>' : dotHtmlFor(t, isRunning, ctx.icons, isRowNested(row))}` +
+    `${isDraftTopic(t) && t.draft === 'failed' ? '<span class="topic-dot failed"></span>' : dotHtmlFor(t, isRunning, ctx.icons, isRowNested(row), ctx.topics)}` +
     `${title}` +
     `<span class="topic-tail">${term}${badge}${pinMark}${starMark}${age}</span>` +
     `${meta}` +

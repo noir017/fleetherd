@@ -243,6 +243,30 @@ export function isManagedSectionMain(t: Topic): boolean {
   return m.role === 'work' && Boolean(m.groupRoot) && !isManagedCollapsed(t);
 }
 
+/**
+ * The top-level anchor of a managerless plugin-section group whose runs have all finished
+ * (`visibility: 'collapsed'`) and that is not paused or terminated.
+ */
+export function isCompletedWorkSectionAnchor(t: Topic, topics: readonly Topic[]): boolean {
+  const m = t.managed;
+  if (!m?.section || m.role !== 'work' || m.groupRoot || !isManagedCollapsed(t)) return false;
+  if (m.controlStatus === 'paused' || m.controlStatus === 'terminated') return false;
+  if (t.parent || displayParents(topics).has(t.id)) return false;
+  return !rowBusy(t, topics);
+}
+
+/** Whether a completed managerless section anchor still has an unread completion on itself or a collapsed peer. */
+export function hasUnreadSectionCompletion(t: Topic, topics: readonly Topic[]): boolean {
+  if (!isCompletedWorkSectionAnchor(t, topics)) return false;
+  if (t.stage === 'review') return true;
+  const group = t.managed?.group;
+  if (!group) return false;
+  const parents = displayParents(topics);
+  return topics.some(
+    (other) => other.id !== t.id && other.managed?.group === group && parents.get(other.id) === t.id && other.stage === 'review',
+  );
+}
+
 /** A parent topic that may surface a `review` result even while child topics are still busy. */
 function allowsReviewWhileBusy(t: Topic): boolean {
   return Boolean(t.managed?.section);
@@ -256,11 +280,13 @@ function allowsReviewWhileBusy(t: Topic): boolean {
  */
 export function needsGroup(t: Topic, view: ListView): NeedsGroup | null {
   const group = t.stage ? NEEDS_GROUP[t.stage] : undefined;
-  if (!group) return null;
-  if (t.parent || displayParents(view.topics).has(t.id)) return t.stage === 'answer' ? group : null;
+  if (t.parent || displayParents(view.topics).has(t.id)) return t.stage === 'answer' ? 'decide' : null;
   if (group === 'decide') return group;
   if (view.onScreen.includes(t.id)) return null;
-  if (group === 'review' && t.managed?.section && !isManagedSectionMain(t)) return null;
+  if (!group) return hasUnreadSectionCompletion(t, view.topics) ? 'review' : null;
+  if (group === 'review' && t.managed?.section && !isManagedSectionMain(t)) {
+    return hasUnreadSectionCompletion(t, view.topics) ? 'review' : null;
+  }
   return group === 'review' && !allowsReviewWhileBusy(t) && busyBelow(t.id, view.topics) ? null : group;
 }
 
@@ -289,7 +315,7 @@ const starredFirst = (a: Topic, b: Topic): number => Number(Boolean(b.starred)) 
  * starred lead, then questions, then the latest; proposals gone old end the decisions, starred or not.
  */
 export function byNeed(now: number): (a: Topic, b: Topic) => number {
-  const stage = (t: Topic): number => NEEDS_ORDER[t.stage ?? ''] ?? 99;
+  const stage = (t: Topic): number => NEEDS_ORDER[t.stage ?? ''] ?? NEEDS_ORDER.review!;
   const section = (t: Topic): number => (isOlderProposal(t, now) ? 1.5 : Math.max(1, stage(t)));
   return (a, b) => section(a) - section(b) || starredFirst(a, b) || stage(a) - stage(b) || (b.lastAt || 0) - (a.lastAt || 0);
 }

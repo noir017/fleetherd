@@ -14,6 +14,14 @@ export interface ReadTopicLike {
   readonly scheduled?: boolean;
   readonly running?: boolean;
   readonly lastAt?: number;
+  readonly managed?: {
+    readonly role?: 'primary' | 'work';
+    readonly group?: string;
+    readonly groupRoot?: boolean;
+    readonly section?: string;
+    readonly visibility?: 'visible' | 'collapsed';
+    readonly controlStatus?: string;
+  };
 }
 
 export interface ReadsServiceDeps {
@@ -271,25 +279,54 @@ class ReadsServiceImpl implements ReadsService {
     return topic.stage === 'review' || topic.stage === 'failed';
   }
 
+  private _unreadCompletedGroupPeers(
+    topic: ReadTopicLike,
+    topics: readonly ReadTopicLike[],
+  ): string[] {
+    const m = topic.managed;
+    if (
+      !m?.section ||
+      m.role !== 'work' ||
+      m.groupRoot ||
+      m.visibility !== 'collapsed' ||
+      !m.group ||
+      m.controlStatus === 'paused' ||
+      m.controlStatus === 'terminated'
+    ) {
+      return [];
+    }
+    const ids: string[] = [];
+    for (const other of topics) {
+      if (
+        other.id !== topic.id &&
+        other.managed?.group === m.group &&
+        other.managed.visibility === 'collapsed' &&
+        other.stage === 'review'
+      ) {
+        ids.push(other.id);
+      }
+    }
+    return ids;
+  }
+
   reportSeen(): void {
     const visibleIds = this.onScreen();
     if (visibleIds.length === 0) return;
     const topics = this._deps.getTopics();
     const now = this._now();
-    for (const topicId of visibleIds) {
-      let cur: ReadTopicLike | null = null;
-      for (let i = 0; i < topics.length; i++) {
-        const item = topics[i];
-        if (item && item.id === topicId) {
-          cur = item;
-          break;
-        }
-      }
-      if (!cur || !this._reportable(cur)) continue;
+    const postIfDue = (topicId: string): void => {
       const last = this._seenPosted[topicId];
-      if (last !== undefined && now - last < this._seenThrottleMs) continue;
+      if (last !== undefined && now - last < this._seenThrottleMs) return;
       this._seenPosted[topicId] = now;
       this._postSeen(topicId).catch(() => {});
+    };
+    for (const topicId of visibleIds) {
+      const cur = topics.find((item) => item.id === topicId);
+      if (!cur) continue;
+      if (this._reportable(cur)) postIfDue(topicId);
+      for (const peerId of this._unreadCompletedGroupPeers(cur, topics)) {
+        postIfDue(peerId);
+      }
     }
   }
 
