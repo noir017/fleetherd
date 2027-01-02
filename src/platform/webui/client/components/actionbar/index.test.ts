@@ -104,4 +104,89 @@ describe('components/actionbar', () => {
     visA.dispose();
     visB.dispose();
   });
+
+  it('drops inactive lazy-wrapped views in mobile left and right drawers while keeping the active view actions when closed', () => {
+    const root = document.createElement('div');
+    root.className = 'wb-root';
+    root.dataset.wbMode = 'mobile';
+    document.body.appendChild(root);
+
+    for (const partClass of ['wb-sidebar', 'wb-secondary'] as const) {
+      const part = document.createElement('aside');
+      part.className = partClass;
+      const head = document.createElement('div');
+      head.className = `wb-part-head ${partClass}-head`;
+      const actions = document.createElement('div');
+      actions.className = 'wb-part-actions';
+      const body = document.createElement('div');
+      body.className = `wb-part-body ${partClass}-body`;
+      head.appendChild(actions);
+      part.append(head, body);
+      root.appendChild(part);
+
+      const lazyA = document.createElement('div');
+      lazyA.className = 'wb-lazy-host';
+      const viewA = document.createElement('div');
+      lazyA.appendChild(viewA);
+
+      const lazyB = document.createElement('div');
+      lazyB.className = 'wb-lazy-host';
+      lazyB.hidden = true;
+      const viewB = document.createElement('div');
+      lazyB.appendChild(viewB);
+
+      body.append(lazyA, lazyB);
+
+      const barA = createActionBar({ items: [{ id: 'a.refresh', title: 'Refresh A' }, { id: 'a.new', title: 'New A' }] });
+      const barB = createActionBar({ items: [{ id: 'b.refresh', title: 'Refresh B' }] });
+      const visA = new Emitter<boolean>();
+      const visB = new Emitter<boolean>();
+
+      const hostA = createSidebarActionBarHost({
+        viewEl: viewA,
+        actionBarEl: barA.el,
+        api: { isVisible: true, onDidVisibilityChange: visA.event },
+      });
+      const hostB = createSidebarActionBarHost({
+        viewEl: viewB,
+        actionBarEl: barB.el,
+        api: { isVisible: false, onDidVisibilityChange: visB.event },
+      });
+
+      const actionIds = () =>
+        Array.from(actions.querySelectorAll<HTMLElement>('[data-action-id]')).map((el) => el.dataset.actionId);
+
+      expect(actionIds()).toEqual(['a.refresh', 'a.new']);
+
+      // Switch to B: engine hides lazyA wrapper, not viewA itself.
+      lazyA.hidden = true;
+      lazyB.hidden = false;
+      visA.fire(false);
+      visB.fire(true);
+      expect(hostA.isHostedInTitleBar()).toBe(false);
+      expect(hostB.isHostedInTitleBar()).toBe(true);
+      expect(actionIds()).toEqual(['b.refresh']);
+
+      // Close drawer: part is hidden, active lazyB stays un-hidden, B's actions stay without A's.
+      part.hidden = true;
+      visB.fire(false);
+      expect(hostB.isHostedInTitleBar()).toBe(true);
+      expect(actionIds()).toEqual(['b.refresh']);
+
+      // Switch to a view with no action bar (e.g. More): lazyB is hidden, title bar becomes empty.
+      part.hidden = false;
+      lazyB.hidden = true;
+      visB.fire(false);
+      expect(hostB.isHostedInTitleBar()).toBe(false);
+      expect(actionIds()).toEqual([]);
+
+      hostA.dispose();
+      hostB.dispose();
+      barA.dispose();
+      barB.dispose();
+      visA.dispose();
+      visB.dispose();
+      part.remove();
+    }
+  });
 });

@@ -155,14 +155,14 @@ test.describe('wb2-api: mobile workbench integrations', () => {
     const activeRow = page.locator('.wb-sidebar .topic-item').filter({ hasText: ACTIVE_TOPIC }).first();
     await expect(activeRow).toBeVisible();
     await activeRow.click();
-    await expect(page.locator('.wb-sidebar')).toBeHidden();
+    await expect(page.locator('.wb-sidebar')).not.toBeInViewport();
     await expect(page.locator('.wb-topic-editor #status .st-perm')).toBeVisible();
 
     await page.locator('#expand-sidebar').click();
     const freshRow = page.locator('.wb-sidebar .topic-item').filter({ hasText: MOBILE_NEW_TOPIC }).first();
     await expect(freshRow).toBeVisible();
     await freshRow.click();
-    await expect(page.locator('.wb-sidebar')).toBeHidden();
+    await expect(page.locator('.wb-sidebar')).not.toBeInViewport();
     const mobileLaunch = page.locator('.wb-topic-editor .launch');
     await expect(mobileLaunch.locator('.agent-card.def')).toBeVisible();
     await expect(page.locator('.wb-topic-editor .launch .launch-dirs')).toHaveCount(0);

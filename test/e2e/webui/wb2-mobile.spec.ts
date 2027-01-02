@@ -134,7 +134,7 @@ test.describe('Web UI mobile shell, palette, and login alignment', () => {
     await expect(page.locator('.wb-topic-editor .wb-topic-header')).toBeVisible();
     await expect(page.locator('#expand-sidebar')).toBeVisible();
     await expect(page.locator('.wb-topic-editor #input')).toBeVisible();
-    await expect(page.locator('.wb-sidebar')).toBeHidden();
+    await expect(page.locator('.wb-sidebar')).not.toBeInViewport();
     await expect(page.locator('.wb-drawer-backdrop')).toBeHidden();
 
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
@@ -144,7 +144,7 @@ test.describe('Web UI mobile shell, palette, and login alignment', () => {
     // Hamburger button opens the slide-out sidebar drawer with bottom tab bar and title-bar actions
     await page.locator('#expand-sidebar').click();
     await expect(page.locator('.wb-shell')).toHaveClass(/is-sidebar-open/);
-    await expect(page.locator('.wb-sidebar')).toBeVisible();
+    await expect(page.locator('.wb-sidebar')).toBeInViewport();
     await expect(page.locator('.wb-activity-bar').first()).toBeHidden();
     await expect(page.locator('.wb-activity-bar--secondary')).toBeHidden();
     await expect(page.locator('.wb-sidebar .wb-stack-tabbar')).toBeVisible();
@@ -178,7 +178,7 @@ test.describe('Web UI mobile shell, palette, and login alignment', () => {
     // Picking a topic switches to it and closes the drawer
     await page.locator('.wb-sidebar .topic-item').filter({ hasText: 'Slow cart API' }).first().click();
     await expect(page.locator('.wb-shell')).not.toHaveClass(/is-sidebar-open/);
-    await expect(page.locator('.wb-sidebar')).toBeHidden();
+    await expect(page.locator('.wb-sidebar')).not.toBeInViewport();
     await expect(page.locator('.wb-topic-title')).toContainText('Slow cart API');
 
     // Swipe from left edge opens the drawer; tapping backdrop closes it
@@ -187,7 +187,7 @@ test.describe('Web UI mobile shell, palette, and login alignment', () => {
     await page.mouse.move(220, 320, { steps: 10 });
     await page.mouse.up();
     await expect(page.locator('.wb-shell')).toHaveClass(/is-sidebar-open/);
-    await expect(page.locator('.wb-sidebar')).toBeVisible();
+    await expect(page.locator('.wb-sidebar')).toBeInViewport();
 
     // Swipe left on sidebar header closes the drawer
     const headBox = await page.locator('.wb-sidebar .wb-sidebar-head').boundingBox();
@@ -200,19 +200,19 @@ test.describe('Web UI mobile shell, palette, and login alignment', () => {
       await page.mouse.up();
     }
     await expect(page.locator('.wb-shell')).not.toHaveClass(/is-sidebar-open/);
-    await expect(page.locator('.wb-sidebar')).toBeHidden();
+    await expect(page.locator('.wb-sidebar')).not.toBeInViewport();
 
     // Tapping outside (backdrop) closes the drawer
     await page.locator('#expand-sidebar').click();
-    await expect(page.locator('.wb-sidebar')).toBeVisible();
+    await expect(page.locator('.wb-sidebar')).toBeInViewport();
     await page.mouse.click(345, 420);
-    await expect(page.locator('.wb-sidebar')).toBeHidden();
+    await expect(page.locator('.wb-sidebar')).not.toBeInViewport();
 
     // Phone back gesture (browser back / popstate) closes the drawer first
     await page.locator('#expand-sidebar').click();
-    await expect(page.locator('.wb-sidebar')).toBeVisible();
+    await expect(page.locator('.wb-sidebar')).toBeInViewport();
     await page.goBack();
-    await expect(page.locator('.wb-sidebar')).toBeHidden();
+    await expect(page.locator('.wb-sidebar')).not.toBeInViewport();
     await expect(page.locator('.wb-topic-editor')).toBeVisible();
 
     // Light theme topic screenshot
@@ -234,12 +234,12 @@ test.describe('Web UI mobile drawer navigation and cached topic open', () => {
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
 
     await page.locator('#expand-sidebar').click();
-    await expect(page.locator('.wb-sidebar')).toBeVisible();
+    await expect(page.locator('.wb-sidebar')).toBeInViewport();
 
     for (const id of ['starred', 'skills']) {
       await page.locator(`.wb-stack-tab[data-tab-id="${id}"]`).click();
       await expect(page.locator(`.wb-stack-tab[data-tab-id="${id}"]`)).toHaveClass(/is-active/);
-      await expect(page.locator('.wb-sidebar')).toBeVisible();
+      await expect(page.locator('.wb-sidebar')).toBeInViewport();
     }
 
     // More tab reveals History and Settings inside the drawer; Skills is a tab, so not listed again
@@ -252,7 +252,7 @@ test.describe('Web UI mobile drawer navigation and cached topic open', () => {
       await expect(item).toBeVisible();
       await item.click();
       await expect(page.locator('.wb-stack-tab[data-tab-id="more"]')).toHaveClass(/is-active/);
-      await expect(page.locator('.wb-sidebar')).toBeVisible();
+      await expect(page.locator('.wb-sidebar')).toBeInViewport();
       if (itemId === 'history') {
         await expect(page.locator('.wb-sidebar-head > .wb-part-actions [data-action-id]')).toHaveCount(1);
         await expect(page.locator(`.wb-sidebar-head > .wb-part-actions [data-action-id="${itemId}.refresh"]`)).toBeVisible();
@@ -268,7 +268,7 @@ test.describe('Web UI mobile drawer navigation and cached topic open', () => {
     const devItem = page.locator('.wb-sidebar .wb-set-catalog').getByRole('option', { name: 'Device preferences' });
     await expect(devItem).toBeVisible();
     await devItem.click();
-    await expect(page.locator('.wb-sidebar')).toBeHidden();
+    await expect(page.locator('.wb-sidebar')).not.toBeInViewport();
     const lightBtn = page.locator('.fh-device-prefs .fh-seg-item').filter({ hasText: 'Light' }).first();
     await expect(lightBtn).toBeVisible();
     await lightBtn.click();
@@ -284,7 +284,7 @@ test.describe('Web UI mobile drawer navigation and cached topic open', () => {
     await page.locator('.wb-tab.is-active .wb-tab-close').click();
 
     // Close drawer via backdrop and open the right side from its one toggle at the end of the topic header
-    await expect(page.locator('.wb-sidebar')).toBeHidden();
+    await expect(page.locator('.wb-sidebar')).not.toBeInViewport();
 
     await expect(page.locator('.wb-topic-tools [data-tool-id="changes"]')).toHaveCount(0);
     // The header keeps the tools and that toggle, as the desktop does: no button per view, no ⋯.
@@ -293,7 +293,7 @@ test.describe('Web UI mobile drawer navigation and cached topic open', () => {
     const sideToggle = page.locator('.wb-topic-secondary-btn');
     await expect(sideToggle).toBeVisible();
     await sideToggle.click();
-    await expect(page.locator('.wb-secondary')).toBeVisible();
+    await expect(page.locator('.wb-secondary')).toBeInViewport();
     await expect(page.locator('.wb-shell')).toHaveClass(/is-secondary-open/);
     // The right drawer has the left one's bottom bar, to move between its views.
     const rightTabs = page.locator('.wb-secondary .wb-stack-tabbar');
@@ -305,16 +305,17 @@ test.describe('Web UI mobile drawer navigation and cached topic open', () => {
     await expect(page.locator('.wb-secondary .fh-schedules-view')).toBeVisible();
     await expect(rightTabs.locator('.wb-stack-tab[data-tab-id="schedules"]')).toHaveClass(/\bis-active\b/);
     await page.locator('.wb-secondary .wb-part-close').click();
-    await expect(page.locator('.wb-secondary')).toBeHidden();
+    await expect(page.locator('.wb-secondary')).not.toBeInViewport();
 
     // Opened again, the right side slides in on the view it last showed.
     await expect(sideToggle).toHaveAttribute('aria-pressed', 'false');
     await sideToggle.click();
     await expect(page.locator('.wb-shell')).toHaveClass(/is-secondary-open/);
+    await expect(page.locator('.wb-secondary')).toBeInViewport();
     await expect(page.locator('.wb-secondary .fh-schedules-view')).toBeVisible();
     await expect(sideToggle).toHaveAttribute('aria-pressed', 'true');
     await page.locator('.wb-secondary .wb-part-close').click();
-    await expect(page.locator('.wb-secondary')).toBeHidden();
+    await expect(page.locator('.wb-secondary')).not.toBeInViewport();
     await expect(sideToggle).toHaveAttribute('aria-pressed', 'false');
   });
 
@@ -339,7 +340,7 @@ test.describe('Web UI mobile drawer navigation and cached topic open', () => {
 
     // 1st open of long topic: must land at the bottom, not the first message.
     await longRow.click();
-    await expect(page.locator('.wb-sidebar')).toBeHidden();
+    await expect(page.locator('.wb-sidebar')).not.toBeInViewport();
     await expect(page.locator('.wb-topic-editor #log .m').first()).toBeVisible();
     const firstScroll = await page.evaluate(() => {
       const log = document.querySelector<HTMLElement>('.wb-topic-editor #log')!;
@@ -356,7 +357,7 @@ test.describe('Web UI mobile drawer navigation and cached topic open', () => {
     await page.locator('#expand-sidebar').click();
     await expect(otherRow).toBeVisible();
     await otherRow.click();
-    await expect(page.locator('.wb-sidebar')).toBeHidden();
+    await expect(page.locator('.wb-sidebar')).not.toBeInViewport();
     await expect(page.locator('.wb-topic-editor #log .m').first()).toBeVisible();
     await page.locator('#expand-sidebar').click();
     await expect(longRow).toBeVisible();

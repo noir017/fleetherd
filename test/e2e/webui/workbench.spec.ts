@@ -82,12 +82,12 @@ test.describe('Web UI workbench cutover suite', () => {
     await expect(root).toHaveAttribute('data-wb-mode', 'mobile');
     await expect(page.locator('.wb-shell')).toBeVisible();
     await expect(page.locator('#expand-sidebar')).toBeVisible();
-    await expect(page.locator('.wb-sidebar')).toBeHidden();
+    await expect(page.locator('.wb-sidebar')).not.toBeInViewport();
     await page.locator('#expand-sidebar').click();
-    await expect(page.locator('.wb-sidebar')).toBeVisible();
+    await expect(page.locator('.wb-sidebar')).toBeInViewport();
     await expect(page.locator('.wb-drawer-backdrop')).toBeVisible();
     await page.mouse.click(375, 420);
-    await expect(page.locator('.wb-sidebar')).toBeHidden();
+    await expect(page.locator('.wb-sidebar')).not.toBeInViewport();
   });
 
   test('switches sidebar views via activity bar and interacts with status bar controls', async ({

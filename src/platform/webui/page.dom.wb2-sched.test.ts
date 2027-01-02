@@ -152,9 +152,23 @@ describe('wb2-sched workbench alignment', () => {
     expect(root.dataset.wbMode).toBe('mobile');
     expect(actionIds()).toEqual(['skills.refresh', 'skills.new']);
 
-    // Hiding the sidebar clears title-bar actions.
+    // Closing the mobile drawer keeps only the active view's title-bar actions (no reflow on reopen).
     shell.setPartVisible('sidebar', false);
-    expect(actionIds()).toEqual([]);
+    expect(actionIds()).toEqual(['skills.refresh', 'skills.new']);
+
+    // Switching views while closed or open replaces title-bar actions instead of accumulating them.
+    shell.views.reveal('history');
+    await flush();
+    expect(actionIds()).toEqual(['history.refresh']);
+    shell.setPartVisible('sidebar', false);
+    expect(actionIds()).toEqual(['history.refresh']);
+
+    // Right drawer on phone keeps only its active view's actions too.
+    shell.views.reveal('schedules');
+    await flush();
+    expect(secondaryActionIds()).toEqual(['schedules.refresh', 'schedules.new']);
+    shell.setPartVisible('secondary', false);
+    expect(secondaryActionIds()).toEqual(['schedules.refresh', 'schedules.new']);
 
     shell.dispose();
     manager.dispose();
