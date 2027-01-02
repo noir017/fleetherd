@@ -264,7 +264,7 @@ export function renderRow(host: RowHost, iteration: string, row: TaskRow, opts: 
   const actions = usable(host, row);
   const chip = reviewChip(row, t);
   const menu = menuEntries(host, iteration, row, actions);
-  const tone = attn ? 'warn' : isActiveRun(row) ? 'live' : isFinished(row) ? (row.phase === 'done' ? 'ok' : 'idle') : 'idle';
+  const tone = attn ? 'warn' : row.managerHandling || isActiveRun(row) ? 'live' : isFinished(row) ? (row.phase === 'done' ? 'ok' : 'idle') : 'idle';
   const selectable = opts.selectable && actions.includes('accept');
   const openMenu = (ev: MouseEvent): void => {
     const m = ui.createMenu({ align: 'end', onClose: () => m.dispose() });
@@ -280,7 +280,7 @@ export function renderRow(host: RowHost, iteration: string, row: TaskRow, opts: 
             host.redraw(iteration, '');
           }}>`
         : ui.nothing}
-      ${ui.renderStatusDot({ status: tone, pulsing: isActiveRun(row) })}
+      ${ui.renderStatusDot({ status: tone, pulsing: isActiveRun(row) || !!row.managerHandling })}
       <span class="itp-id">${row.id}</span>
       <button type="button" class="itp-title" title=${row.workTopicId ? t('act.chat') : open ? t('collapse') : t('expand')} @click=${() => titleClick(host, iteration, row)}>${row.title}</button>
       <span class="itp-tail">
@@ -298,6 +298,11 @@ export function renderRow(host: RowHost, iteration: string, row: TaskRow, opts: 
     </div>
     ${opts.card || attn
       ? renderCard(host, iteration, row, actions)
+      : !isFinished(row) && row.managerHandling
+        ? ui.html`<div class="itp-card is-soft">
+            <div class="itp-reason">${row.waitReason ? word(t, 'wait', row.waitReason) : t('managerHandling')}</div>
+            ${waitDetail(host, row) ? ui.html`<div class="itp-why">${waitDetail(host, row)}</div>` : ui.nothing}
+          </div>`
       : !isFinished(row) && isAgentWait(row.waitReason) && waitDetail(host, row)
         ? ui.html`<div class="itp-card is-soft"><div class="itp-why">${waitDetail(host, row)}</div></div>`
       : row.phase === 'work' && row.delivery?.kind === 'conflict'

@@ -60,7 +60,7 @@ func TestManagerWakeOnStuckReasons(t *testing.T) {
 				OutputRev:  1,
 				Reworks:    1,
 			}}
-			reasons, _, stuck, _, _ := e.managerReasons(it, mgrOn, tasks, settledStart, nil, 0)
+			reasons, _, stuck, _, _ := e.managerReasons(it, mgrOn, tasks, settledStart, nil, nil)
 			if !slices.Contains(reasons, WakeStuck) {
 				t.Fatalf("reason %q should trigger WakeStuck, got reasons=%v", reason, reasons)
 			}
@@ -70,7 +70,7 @@ func TestManagerWakeOnStuckReasons(t *testing.T) {
 
 			off := false
 			mgrOff := &store.Manager{Candidate: store.Candidate{Agent: "boss"}, WakeOnStuck: &off}
-			reasonsOff, _, stuckOff, _, _ := e.managerReasons(it, mgrOff, tasks, settledStart, nil, 0)
+			reasonsOff, _, stuckOff, _, _ := e.managerReasons(it, mgrOff, tasks, settledStart, nil, nil)
 			if slices.Contains(reasonsOff, WakeStuck) || len(stuckOff) != 0 {
 				t.Fatalf("reason %q with wakeOnStuck=false should not trigger WakeStuck, got reasons=%v stuck=%v", reason, reasonsOff, stuckOff)
 			}
@@ -88,7 +88,7 @@ func TestManagerWakeOnStuckReasons(t *testing.T) {
 				Revision:   3,
 				OutputRev:  1,
 			}}
-			reasons, _, stuck, _, _ := e.managerReasons(it, mgrOn, tasks, settledStart, nil, 0)
+			reasons, _, stuck, _, _ := e.managerReasons(it, mgrOn, tasks, settledStart, nil, nil)
 			if slices.Contains(reasons, WakeStuck) || len(stuck) != 0 {
 				t.Fatalf("excluded reason %q must not trigger WakeStuck, got reasons=%v stuck=%v", reason, reasons, stuck)
 			}
