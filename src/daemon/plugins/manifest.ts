@@ -46,6 +46,7 @@ export const ENTRY_ICON_NAME_RE = /^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/;
 export const SESSION_ACTION_ID_RE = /^[a-z][a-z0-9_-]*(\.[a-z][a-z0-9_-]*)*$/;
 export const SETTING_GROUP_MAX_LENGTH = 40;
 export const DEFAULT_SETTING_GROUP = '基础设置';
+export const PLUGIN_DESCRIPTION_MAX_LENGTH = 120;
 
 const SEMVER_RE =
   /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
@@ -1313,6 +1314,12 @@ export const GatewayPluginManifestSchema = z
       .regex(PLUGIN_ID_RE, 'plugin id must match /^[a-z][a-z0-9-]{1,40}$/')
       .refine((id) => !RESERVED_PLUGIN_IDS.has(id), 'plugin id collides with a built-in plugin'),
     name: localizedTextSchema({ min: 1 }),
+    description: localizedTextSchema({
+      trim: true,
+      min: 1,
+      max: PLUGIN_DESCRIPTION_MAX_LENGTH,
+      lengthMessage: `plugin description must be 1-${PLUGIN_DESCRIPTION_MAX_LENGTH} characters`,
+    }).optional(),
     version: SemverSchema,
     apiVersion: ApiVersionFieldSchema,
     engines: EnginesFieldSchema.optional(),

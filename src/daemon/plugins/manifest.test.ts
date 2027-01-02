@@ -1259,6 +1259,41 @@ describe('localized manifest text', () => {
       }
     }
   });
+
+  it('accepts optional top-level description (plain or localized, up to 120 chars) and rejects blank or overlong values', () => {
+    const omitted = parseGatewayPluginManifest(minimalManifest());
+    expect(omitted.ok).toBe(true);
+    if (omitted.ok) expect(omitted.manifest.description).toBeUndefined();
+
+    const plain = parseGatewayPluginManifest(minimalManifest({ description: '  Short summary  ' }));
+    expect(plain.ok).toBe(true);
+    if (plain.ok) expect(plain.manifest.description).toBe('Short summary');
+
+    const localized = parseGatewayPluginManifest(
+      minimalManifest({
+        description: { default: 'Short summary', 'zh-CN': '简短说明' },
+      })
+    );
+    expect(localized.ok).toBe(true);
+    if (localized.ok) {
+      expect(localized.manifest.description).toEqual({ default: 'Short summary', 'zh-CN': '简短说明' });
+    }
+
+    const maxLen = 'a'.repeat(120);
+    expect(parseGatewayPluginManifest(minimalManifest({ description: maxLen })).ok).toBe(true);
+
+    const tooLong = parseGatewayPluginManifest(minimalManifest({ description: 'a'.repeat(121) }));
+    expect(tooLong.ok).toBe(false);
+    if (!tooLong.ok) expect(tooLong.error).toContain('description');
+
+    const blank = parseGatewayPluginManifest(minimalManifest({ description: '   ' }));
+    expect(blank.ok).toBe(false);
+
+    const localizedTooLong = parseGatewayPluginManifest(
+      minimalManifest({ description: { default: 'ok', 'zh-CN': '字'.repeat(121) } })
+    );
+    expect(localizedTooLong.ok).toBe(false);
+  });
 });
 
 describe('bundled plugin manifests', () => {
@@ -1269,6 +1304,10 @@ describe('bundled plugin manifests', () => {
     expect(parsed.ok, parsed.ok ? '' : parsed.error).toBe(true);
     if (parsed.ok) {
       expect(parsed.manifest.name).toEqual({ default: 'Iteration', 'zh-CN': '迭代' });
+      expect(parsed.manifest.description).toEqual({
+        default: 'Queues a batch of tasks for agents and checks the results',
+        'zh-CN': '把一批任务排队交给 agent 做，自动验收',
+      });
       expect(parsed.manifest.contributes?.entries?.[0]?.title).toEqual({
         default: 'Iterations',
         'zh-CN': '迭代',

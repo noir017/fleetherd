@@ -4,6 +4,10 @@
     "default": "Iteration",
     "zh-CN": "迭代"
   },
+  "description": {
+    "default": "Queues a batch of tasks for agents and checks the results",
+    "zh-CN": "把一批任务排队交给 agent 做，自动验收"
+  },
   "version": "0.7.0",
   "apiVersion": 1,
   "entry": {

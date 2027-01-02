@@ -358,6 +358,7 @@ function toListItem(
     id,
     dirName,
     name: displayNameForPlugin(snapshot, dirName, id),
+    ...(snapshot.description !== undefined ? { description: snapshot.description } : {}),
     ...(snapshot.version !== undefined ? { version: snapshot.version } : {}),
     state: snapshot.state,
     ...(reason !== undefined ? { reason } : {}),

@@ -60,6 +60,10 @@ Every gateway plugin directory must contain a `fleetherd-gateway-plugin.json` fi
 {
   "id": "example-gateway",
   "name": "Example Gateway Plugin",
+  "description": {
+    "default": "Watches topics and sends scheduled reminders",
+    "zh-CN": "盯住话题并按时发提醒"
+  },
   "version": "1.2.0",
   "apiVersion": 1,
   "engines": {
@@ -170,7 +174,7 @@ Every gateway plugin directory must contain a `fleetherd-gateway-plugin.json` fi
 
 ### Localized manifest text (`LocalizedText`)
 
-All human-facing manifest strings (`name`, `contributes.entries[].title`, `contributes.views[].title`, `contributes.settings[]` `title` / `description` / `group` / `itemTitle` / `fields[].title` / `fields[].description`, `contributes.commands[]` `title` / `description`, and `services.provides[]` `title` / `actions[].title` / `events[].title`) accept either:
+All human-facing manifest strings (`name`, optional top-level `description` up to 120 characters, `contributes.entries[].title`, `contributes.views[].title`, `contributes.settings[]` `title` / `description` / `group` / `itemTitle` / `fields[].title` / `fields[].description`, `contributes.commands[]` `title` / `description`, and `services.provides[]` `title` / `actions[].title` / `events[].title`) accept either:
 
 - A plain string (fully compatible with existing manifests), or
 - A JSON object mapping locale tags to non-blank strings with a required `"default"` key, e.g. `{ "default": "Iterations", "zh-CN": "迭代" }`. Every other key must be a valid BCP-47 locale tag matching `^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$`, and every value must satisfy the field's length constraints.
@@ -343,7 +347,7 @@ Views use the Web UI's own components instead of bundling a toolkit: `requireUI(
 (cd examples/gateway-webview && CGO_ENABLED=0 go build -o bin/webview-demo-go .)
 ```
 
-To copy `examples/gateway-webview/` outside this repository, point `replace github.com/noir017/fleetherd/sdk/go` in `go.mod` and `"fleetherd-webview-sdk"` in `web/package.json` to your local `fleetherd/sdk/go` and `fleetherd/sdk/webview` directories, run steps 2 and 3, then add the directory under `gatewayPlugins.plugins` in `config.yaml` and open **Live Task Board** from the Gateway Plugins page.
+To copy `examples/gateway-webview/` outside this repository, point `replace github.com/noir017/fleetherd/sdk/go` in `go.mod` and `"fleetherd-webview-sdk"` in `web/package.json` to your local `fleetherd/sdk/go` and `fleetherd/sdk/webview` directories, run steps 2 and 3, then add the directory under `gatewayPlugins.plugins` in `config.yaml` and open **Live Task Board** from the Plugins page.
 
 ## Topic Cards (`ui.cards`)
 

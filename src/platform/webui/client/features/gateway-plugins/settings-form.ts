@@ -1230,12 +1230,9 @@ export function renderSettingsSection(
   saving: boolean,
   cb: SettingsFormCallbacks,
   runtime: SettingsFormRuntime = DEFAULT_RUNTIME,
-): TemplateResult {
+): TemplateResult | typeof nothing {
   if (!model || model.baseline().groups.length === 0) {
-    return html`<section class="fh-gwp-block fh-gwp-settings-block" data-gwp-section="settings">
-      <h3 class="fh-gwp-block-title">${tr('gwPlugins.settingsTitle')}</h3>
-      <p class="fh-gwp-muted">${tr('gwPlugins.noSettings')}</p>
-    </section>`;
+    return nothing;
   }
 
   const dirty = model.isDirty();
