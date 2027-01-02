@@ -209,7 +209,6 @@ test.describe('Gateway Plugins management page (configured plugins)', () => {
     await actBtn.click();
     const view = page.locator('.fh-gwp-view');
     await expect(view).toBeVisible();
-    await expect(view.locator('.fh-gwp-view-sub')).toContainText('config.yaml');
 
     // Both plugins appear in the sidebar list.
     const liveRow = view.locator('[data-gwp-id="demo-monitor"]');
@@ -219,16 +218,21 @@ test.describe('Gateway Plugins management page (configured plugins)', () => {
 
     // 3. Select the live plugin and verify header, grouped settings, logs, and no forbidden controls.
     await liveRow.click();
-    const editor = page.locator('.fh-gwp-editor');
+    const editor = page.locator('.fh-gwp-editor').filter({ hasText: 'demo-monitor' });
     await expect(editor).toBeVisible();
-    await expect(editor).toContainText('Version 1.4.2');
+    const devInfo = editor.locator('[data-gwp-section="dev-info"]');
+    await devInfo.locator('> summary').click();
+    await expect(devInfo).toContainText('Version 1.4.2');
+    await expect(devInfo.locator('.fh-gwp-config-note')).toContainText('config.yaml');
     await expect(editor.locator('.fh-gwp-group')).toHaveCount(2);
 
     // XSS payloads in manifest and logs are escaped as literal text; no script execution or injected tags.
     await expect(editor).toContainText(XSS_IMG);
     await expect(editor).toContainText(XSS_SCRIPT);
-    await expect(editor.locator('[data-gwp-section="logs"]')).toContainText('boot ok');
-    await expect(editor.locator('[data-gwp-section="logs"]')).toContainText('https://evil.example/link');
+    const logsSection = editor.locator('[data-gwp-section="logs"]');
+    await logsSection.locator('> summary').click();
+    await expect(logsSection).toContainText('boot ok');
+    await expect(logsSection).toContainText('https://evil.example/link');
     expect(await editor.locator('img, script, a').count()).toBe(0);
     expect(await page.evaluate(() => (window as unknown as { __gwpXss?: unknown }).__gwpXss)).toBeUndefined();
 
@@ -239,6 +243,8 @@ test.describe('Gateway Plugins management page (configured plugins)', () => {
     }
 
     // 4. Edit settings (string, integer, secret env var name) and save.
+    await editor.locator('[data-gwp-row-toggle="label"]').click();
+    await editor.locator('[data-gwp-row-toggle="api.token"]').click();
     const labelInput = editor.locator('[data-setting-key="label"] input');
     const intervalInput = editor.locator('[data-setting-key="interval.sec"] input');
     const secretInput = editor.locator('[data-setting-key="api.token"] input');
@@ -271,6 +277,8 @@ test.describe('Gateway Plugins management page (configured plugins)', () => {
     }
     await expect(view.locator('[data-gwp-id="demo-monitor"]')).toBeVisible();
     await view.locator('[data-gwp-id="demo-monitor"]').click();
+    await editor.locator('[data-gwp-row-toggle="label"]').click();
+    await editor.locator('[data-gwp-row-toggle="api.token"]').click();
     await expect(editor.locator('[data-setting-key="label"] input')).toHaveValue('beta-live');
     await expect(editor.locator('[data-setting-key="interval.sec"] input')).toHaveValue('45');
     await expect(editor.locator('[data-setting-key="api.token"] input')).toHaveValue(SECRET_ENV_NAME);

@@ -99,6 +99,7 @@ test.describe('A21 collaborative gateway plugins E2E', () => {
     await goRow.click();
     const editor = page.locator('.fh-gwp-editor');
     await expect(editor).toBeVisible();
+    await editor.locator('[data-gwp-section="dev-info"] > summary').click();
     await expect(editor.locator('[data-gwp-service-provide="collab.go"]')).toBeVisible({ timeout: 10_000 });
     await expect(editor.locator('[data-gwp-service-use="collab.typescript"]')).toBeVisible();
     await page.screenshot({ path: path.join(SHOT_DIR, 'desktop-running.png'), fullPage: true });
@@ -152,6 +153,7 @@ test.describe('A21 collaborative gateway plugins E2E', () => {
     await editor.locator('[data-gwp-save]').click();
     await expect(editor.locator('[data-gwp-section="settings"] .fh-gwp-banner')).toBeVisible({ timeout: 10_000 });
 
+    await editor.locator('[data-gwp-section="logs"] > summary').click();
     await expect
       .poll(
         async () => {

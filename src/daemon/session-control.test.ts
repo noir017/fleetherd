@@ -64,6 +64,8 @@ function makeStore(cleared: string[] = []) {
     conversationCwd: () => undefined,
     setConversationCwd: () => {},
     clearAgentSessions: () => {},
+    reconnectStalls: () => 0,
+    setReconnectStalls: () => {},
   };
 }
 
